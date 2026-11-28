@@ -34,7 +34,10 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   first, so that they are spread over the shards: two groups side by side take about twice as
   long each. A shard starts with its longest other task and its Better Auth groups, then runs
   the rest, longest first, instead of following the recipe; its log blocks and its receipt
-  follow that order (go-silex/unkillable-kit#235).
+  follow that order. On the hosted Kit runner the slowest `Validate tooling` step took 87 s
+  instead of 95 s, and the last Tooling job ended 115 s into the run instead of 126.5 s
+  (medians of six runs each; the slowest step ranged from 76 to 96 s, and from 88 to 103 s
+  before). Product runners were not measured (go-silex/unkillable-kit#235).
 
 ### Deploy
 
