@@ -70,6 +70,22 @@ migrations_dir = "migrations"
 EOF
 assert_exit "app-local migrations_dir → 0" 0 "${OK_TREE}" "check-wrangler-migrations-dir: OK"
 
+# --- fixture: the scratch folder is not part of the tree ---
+# `.tmp/` is git-ignored; other self-tests build and remove fixtures there while this check runs.
+SCRATCH="${TMP}/scratch"
+mkdir -p "${SCRATCH}/packages/auth/migrations" "${SCRATCH}/apps/foo-api/migrations" \
+  "${SCRATCH}/.tmp/fixture" "${SCRATCH}/apps/foo-api/.tmp"
+cp "${OK_TREE}/apps/foo-api/wrangler.toml" "${SCRATCH}/apps/foo-api/wrangler.toml"
+cat >"${SCRATCH}/.tmp/fixture/wrangler.toml" <<'EOF'
+name = "scratch"
+[[d1_databases]]
+binding = "DB"
+migrations_dir = "../../packages/auth/migrations"
+EOF
+printf 'name = "half-written' >"${SCRATCH}/apps/foo-api/.tmp/wrangler.toml"
+assert_exit "scratch .tmp/ is not scanned → 0" 0 "${SCRATCH}" \
+  "OK (1 wrangler files, 1 migrations_dir)"
+
 # --- fixture: TOML points at packages/auth/migrations ---
 BAD_TOML="${TMP}/bad-toml"
 mkdir -p "${BAD_TOML}/packages/auth/migrations" "${BAD_TOML}/apps/foo-api"

@@ -16,9 +16,11 @@ import { isAbsolute, join } from 'node:path'
 
 /** Wrangler config basenames: wrangler.toml|json|jsonc and wrangler.<name>.toml|json|jsonc. */
 const WRANGLER_CONFIG = /^wrangler(\.[^/]+)?\.(toml|json|jsonc)$/
-const SKIPPED_DIRS = new Set(['node_modules', '.git', 'coverage', '.turbo'])
+// `.tmp` is the git-ignored scratch folder: self-tests build and remove fixtures there while a
+// gate reads the tree, so a walk into it races with them and reads configs that are not the tree's.
+const SKIPPED_DIRS = new Set(['node_modules', '.git', 'coverage', '.turbo', '.tmp'])
 
-/** Every wrangler config under `root`, recursively, sorted; dependency and build dirs skipped. */
+/** Every wrangler config under `root`, recursively, sorted; `SKIPPED_DIRS` are not entered. */
 export function wranglerConfigs(root: string): string[] {
   const out: string[] = []
   const walk = (dir: string) => {
