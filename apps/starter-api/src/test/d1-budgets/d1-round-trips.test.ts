@@ -6,7 +6,7 @@ import { createDb } from '@kit/db'
 import { expect, it } from 'vitest'
 import { createApp } from '../../app'
 import { schema } from '../../platform/types'
-import { createRouteFixture } from '../d1-route-fixture'
+import { createRouteFixture } from './d1-route-budget-fixture'
 
 const orgId = 'org-route-budget'
 // One authorization batch, plus two profile reads or one member-list read.

@@ -47,6 +47,11 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   no Bun version file ([deploy runbook](docs/kit/deploy-cloudflare.md#4b-bun-and-node-versions),
   go-silex/unkillable-kit#213).
 
+### Product generation
+
+- Freshly generated Products no longer inherit unused Starter API budget helpers. The helpers
+  stay with the Starter-only D1 budget tests; the generated API still gets its HTTP test fixture.
+
 ### Local gates
 
 - Pre-push gates use Kit-owned Lefthook scripts so they still run when pushing
