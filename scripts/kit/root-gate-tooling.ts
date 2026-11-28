@@ -6,55 +6,69 @@ const count = 3
 // Tasks of one shard that run together. Measured on two- and four-CPU runners: two shortens
 // every shard, four does not shorten the longest one (go-silex/unkillable-kit#233).
 const together = 2
-// Slowest passing CI duration of each tooling task, in whole seconds, measured on Kit and Product
-// runners at unkillable-kit/v0.9.0. The four Better Auth groups were re-measured on the hosted Kit
-// runner, which runs four workspaces per group (go-silex/unkillable-kit#200); a two-CPU Product
-// runner runs two workspaces and takes longer.
+// Median passing duration of each tooling task over six hosted Kit runs with two tasks at a
+// time, in the shard plan before this one (go-silex/unkillable-kit#235): the median of samples
+// rounded to a tenth of a second, then rounded to whole seconds, at least 1. The four files of
+// the former `test:root-gate` are timed from the timestamps of its log. The duration of a task
+// depends on what runs beside it, so a duration read in one plan is an estimate in another.
+// Product runners are not measured.
 // Re-measure when a task changes cost: CI logs carry one `root-gate:task` record per task.
 export const toolingSeconds: ReadonlyMap<string, number> = new Map([
-  ['test:root-gate', 66],
-  ['test:create-product-preflight', 41],
-  ['test:release-prepare', 38],
-  ['test:root-gate-better-auth:resolution', 32],
-  ['test:kit-schema-sync', 29],
+  ['test:root-gate', 59],
+  ['test:release-prepare', 45],
+  ['test:create-product-preflight', 36],
+  ['test:root-gate-better-auth:issuers', 36],
+  ['test:root-gate-better-auth:resolution', 35],
+  ['test:kit-schema-sync', 27],
   ['test:root-gate-better-auth:cookies', 27],
-  ['test:dogfood-zero-edit', 24],
-  ['test:root-gate-better-auth:issuers', 23],
-  ['test:promote-deploy', 19],
-  ['test:kit-upgrade', 19],
-  ['test:root-gate-better-auth:enrollment', 18],
-  ['test:tsconfig-orphans', 18],
-  ['test:doc-hygiene', 16],
-  ['test:bar-ssot', 14],
-  ['test:coverage-order', 9],
-  ['test:lock-ranges', 8],
-  ['test:trufflehog-pin', 7],
+  ['test:dogfood-zero-edit', 21],
+  ['test:tsconfig-orphans', 19],
+  ['test:root-gate-better-auth:enrollment', 19],
+  ['test:kit-upgrade', 17],
+  ['test:bar-ssot', 16],
+  ['test:promote-deploy', 15],
+  ['test:product-root-gate', 15],
+  ['test:doc-hygiene', 15],
+  ['test:lock-ranges', 7],
+  ['test:typecheck-gate', 6],
   ['test:stack-contract', 6],
-  ['test:knip-config', 6],
-  ['test:tooling-selector', 5],
-  ['test:typecheck-gate', 5],
-  ['test:extract-dry-run', 5],
+  ['test:coverage-order', 5],
+  ['test:trufflehog-pin', 5],
   ['test:migrations-contract', 5],
-  ['test:import-boundary', 3],
-  ['test:deny-upstream', 3],
-  ['test:file-length', 3],
-  ['test:falsify', 3],
-  ['test:ts-major', 2],
-  ['test:debt', 2],
-  ['test:folder-size', 2],
-  ['test:wrangler-migrations', 2],
-  ['test:cf-builds', 2],
-  ['test:deploy-verify', 2],
-  ['test:release-age-excludes', 1],
-  ['test:actions-pin', 1],
-  ['test:biome-strict', 1],
+  ['test:falsify', 5],
+  ['test:knip-config', 5],
+  ['test:tooling-selector', 4],
+  ['test:extract-dry-run', 3],
+  ['test:deploy-verify', 3],
+  ['test:import-boundary', 2],
+  ['test:file-length', 2],
+  ['test:ts-major', 1],
   ['test:merge-gate', 1],
+  ['test:deny-upstream', 1],
   ['test:lefthook-deletes', 1],
   ['test:hermetic-git', 1],
-  ['test:deps-guard', 1],
+  ['test:folder-size', 1],
+  ['test:ci-preflight', 1],
+  ['test:root-gate-ci-context', 1],
+  ['test:wrangler-migrations', 1],
+  ['test:cf-builds', 1],
+  ['test:debt', 1],
   ['test:bun-version', 1],
+  ['test:release-age-excludes', 1],
+  ['test:actions-pin', 1],
+  ['test:deps-guard', 1],
+  ['test:biome-strict', 1],
 ])
 const unmeasuredSeconds = 10
+// Tasks that keep the runner busy on their own: a Better Auth group runs one workspace per CPU,
+// up to four (go-silex/unkillable-kit#200). On the hosted Kit runner two groups side by side take
+// about twice as long each (go-silex/unkillable-kit#235).
+export const wideTasks: ReadonlySet<string> = new Set([
+  'test:root-gate-better-auth:issuers',
+  'test:root-gate-better-auth:resolution',
+  'test:root-gate-better-auth:cookies',
+  'test:root-gate-better-auth:enrollment',
+])
 const fail = (message: string): never => {
   throw new Error(message)
 }
@@ -76,23 +90,46 @@ export function toolingPlan(tasks: string[]) {
 }
 
 /**
- * Longest task first onto the least-loaded shard (lowest index on ties), so shards finish
- * together whatever the recipe order. Each shard keeps recipe order.
+ * Deals the tasks onto the least-loaded shard (lowest index on ties): the wide ones first, then
+ * the others, longest first each time. The aim is shards of close estimated load whatever the
+ * recipe order, with the wide tasks spread over them.
+ *
+ * A shard runs `together` tasks at a time, started in the order listed: its longest other tasks,
+ * one fewer than that, then its wide tasks, then the rest, longest first. The wide tasks follow
+ * each other while those longest tasks last. Longest first leaves the short tasks for the end:
+ * the aim is a short stretch where one task runs alone, which the order does not guarantee. The
+ * order is no lock either: once those longest tasks have ended, the next task starts beside a
+ * wide task that still runs.
  */
-export function toolingShardTasks(tasks: string[], seconds = toolingSeconds): string[][] {
-  const shards = Array.from({ length: count }, () => ({ load: 0, tasks: new Set<string>() }))
+export function toolingShardTasks(
+  tasks: string[],
+  seconds = toolingSeconds,
+  wide = wideTasks,
+): string[][] {
+  const shards = Array.from({ length: count }, () => ({
+    load: 0,
+    wide: [] as string[],
+    others: [] as string[],
+  }))
   const weighed = tasks.map((task, position) => ({
     task,
     position,
+    wide: wide.has(task),
     weight: seconds.get(task) ?? unmeasuredSeconds,
   }))
-  weighed.sort((a, b) => b.weight - a.weight || a.position - b.position)
-  for (const { task, weight } of weighed) {
+  weighed.sort(
+    (a, b) => Number(b.wide) - Number(a.wide) || b.weight - a.weight || a.position - b.position,
+  )
+  for (const item of weighed) {
     const lightest = shards.reduce((best, shard) => (shard.load < best.load ? shard : best))
-    lightest.load += weight
-    lightest.tasks.add(task)
+    lightest.load += item.weight
+    lightest[item.wide ? 'wide' : 'others'].push(item.task)
   }
-  return shards.map((shard) => tasks.filter((task) => shard.tasks.has(task)))
+  return shards.map((shard) => [
+    ...shard.others.slice(0, together - 1),
+    ...shard.wide,
+    ...shard.others.slice(together - 1),
+  ])
 }
 
 function toolingTasks(tasks: string[], index: number) {

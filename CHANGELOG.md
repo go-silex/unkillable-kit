@@ -20,6 +20,25 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   e-mail, base URL, Google sign-in) still throw from the call. The OIDC provider's version check
   still runs when the instance initialises its context, which now happens only after first use.
 
+### CI
+
+- A Tooling CI job runs two tasks of its shard at a time, and its log keeps one block per task.
+  On the hosted Kit runner the slowest `Validate tooling` step took 93.5 s instead of 132 s, and
+  the last Tooling job ended 128 s into the run instead of 160 s (medians of six runs each).
+  Product runners were not measured (go-silex/unkillable-kit#233).
+- `test:root-gate` is now four tooling tasks, one per self-test file: `test:root-gate`,
+  `test:ci-preflight`, `test:root-gate-ci-context` and `test:product-root-gate`, each with its
+  own `root-gate:task` record. The shard plan weighs all 44 tasks by their median duration with
+  two tasks at a time (go-silex/unkillable-kit#235).
+- The Tooling shard plan is made for two tasks at a time. It deals the four Better Auth groups
+  first, so that they are spread over the shards: two groups side by side take about twice as
+  long each. A shard starts with its longest other task and its Better Auth groups, then runs
+  the rest, longest first, instead of following the recipe; its log blocks and its receipt
+  follow that order. On the hosted Kit runner the slowest `Validate tooling` step took 87 s
+  instead of 95 s, and the last Tooling job ended 115 s into the run instead of 126.5 s
+  (medians of six runs each; the slowest step ranged from 76 to 96 s, and from 88 to 103 s
+  before). Product runners were not measured (go-silex/unkillable-kit#235).
+
 ### Deploy
 
 - **Product action:** Workers Builds reads `package.json#packageManager`; Bun bumps need no

@@ -31,10 +31,12 @@ task output: `event` is `root-gate:task`, `task` names the task, `durationMs` is
 milliseconds rounded to three decimals, `status` is `passed` or `failed`, and `exitCode` is the
 child exit code (or 1 if unavailable). A failure is recorded before fail-fast stops execution;
 read-only plan modes emit no task timings. A CI Tooling shard runs two tasks at a time, whatever
-the runner's CPU count: tasks start in recipe order, each keeps its output and its record in one
-block, blocks follow recipe order, and `durationMs` includes the time a task shared with another.
-Once the gate has seen a failure, the shard starts no further task and records the ones still
-running. A shard that cannot capture a task's output, or whose log is refused, fails without a
+the runner's CPU count: tasks start in the order of the shard plan, its long tasks first rather
+than recipe order, each keeps its output and its record in one block, blocks follow that order,
+and `durationMs` includes the time a task shared with another. Once the gate has seen a failure,
+the shard starts no further task and records the ones still running. Its log shows the failed
+task once the blocks before it are closed, and its receipt is written when the running tasks have
+ended. A shard that cannot capture a task's output, or whose log is refused, fails without a
 receipt.
 
 Workspace Vitest configs use the shared `ciMaxWorkers` setting: CI uses all available CPUs;

@@ -20,7 +20,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { linkModules } from './lib/fixture-modules'
 import { gateFlags, recipeTasks, rootGateLaunch } from './root-gate-recipe'
-import { toolingSeconds, toolingShardTasks } from './root-gate-tooling'
+import { toolingSeconds, toolingShardTasks, wideTasks } from './root-gate-tooling'
 
 const kitScripts = import.meta.dirname
 
@@ -66,7 +66,7 @@ function assertTimings(
   }
 }
 
-/** Each task's output is one block, in recipe order: its header, its output, then its record. */
+/** Each task's output is one block, in the order given: its header, its output, its record. */
 function assertBlocks(output: string, tasks: string[]) {
   const blocks = output.split('root-gate: running ').slice(1)
   assert.equal(blocks.length, tasks.length, output)
@@ -875,7 +875,7 @@ function toolingShardOverlap() {
     assert.deepEqual(
       complete.results,
       shard.map((task) => ({ task, exitCode: 0 })),
-      'results keep recipe order although the second task ended first',
+      'results keep the order of the shard although the second task ended first',
     )
     assertBlocks(readFileSync(output, 'utf8'), shard)
     assertTimings(
@@ -1119,6 +1119,7 @@ function toolingLogRefused() {
 
 function toolingDurations() {
   // Round-robin would put heavy:1 and heavy:3 on one shard; duration keeps the heavy tasks apart.
+  // A shard lists its longest task first, whatever the recipe order.
   const recipe = ['light:1', 'heavy:1', 'heavy:2', 'light:2', 'heavy:3', 'light:3']
   const seconds = new Map([
     ['heavy:1', 100],
@@ -1131,8 +1132,42 @@ function toolingDurations() {
   assert.deepEqual(toolingShardTasks(recipe, seconds), [
     ['heavy:1'],
     ['heavy:2'],
-    ['light:1', 'light:2', 'heavy:3', 'light:3'],
+    ['heavy:3', 'light:1', 'light:2', 'light:3'],
   ])
+
+  // Duration alone would put the three wide tasks on the third shard, two of them side by side.
+  // Dealt first, they go one to a shard.
+  const wide = new Set(['wide:1', 'wide:2', 'wide:3', 'wide:4'])
+  const wideSeconds = new Map([
+    ['long:1', 100],
+    ['long:2', 90],
+    ['long:3', 60],
+    ['wide:1', 40],
+    ['wide:2', 40],
+    ['wide:3', 40],
+    ['mid:1', 30],
+    ['wide:4', 20],
+    ['short:1', 5],
+  ])
+  assert.deepEqual(
+    toolingShardTasks(['long:1', 'long:2', 'wide:1', 'wide:2', 'wide:3'], wideSeconds, wide),
+    [['long:1', 'wide:1'], ['long:2', 'wide:2'], ['wide:3']],
+  )
+  // A fourth wide task shares a shard. That shard lists its longest other task, then its wide
+  // tasks, then the rest: with two tasks at a time, the wide ones run one after the other beside
+  // that longest task.
+  assert.deepEqual(
+    toolingShardTasks(
+      ['short:1', 'wide:4', 'mid:1', 'wide:1', 'long:1', 'wide:2', 'long:3', 'long:2', 'wide:3'],
+      wideSeconds,
+      wide,
+    ),
+    [
+      ['long:3', 'wide:1', 'wide:4', 'mid:1'],
+      ['long:1', 'wide:2'],
+      ['long:2', 'wide:3', 'short:1'],
+    ],
+  )
 
   // The Kit recipe is fully measured, and its estimated slowest shard leaves room under the
   // five-minute job timeout for checkout, install (about 30 s) and runner variance.
@@ -1142,6 +1177,11 @@ function toolingDurations() {
     [...toolingSeconds.keys()].sort(),
     [...tasks].sort(),
     'root-gate-tooling.ts must hold one measured duration per validate:tooling task',
+  )
+  assert.deepEqual(
+    [...wideTasks].filter((task) => !tasks.includes(task)),
+    [],
+    'root-gate-tooling.ts names a wide task that validate:tooling does not run',
   )
   const loads = toolingShardTasks(tasks).map((shard) =>
     shard.reduce((sum, task) => sum + (toolingSeconds.get(task) ?? 0), 0),

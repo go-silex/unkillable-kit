@@ -3,9 +3,17 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 root=$PWD
-mkdir -p "$root/.tmp"
-tmp=$(mktemp -d "$root/.tmp/product-templates.XXXXXX")
-trap 'rm -rf "$tmp"' EXIT
+# The fixture lies in the temporary folder, `TMPDIR` or `/tmp`, not under the checkout's `.tmp/`.
+# With that folder outside the checkout, gates that walk the tree, like the wrangler config
+# checks, do not meet a fixture that is being built or removed.
+# The path is absolute, a relative `TMPDIR` being taken from here: the stub and the trace below
+# are reached from other folders. Beyond that, `tmp` stays what the allocator printed: a path
+# derived from it, a resolved one for instance, can name the checkout when the allocation went
+# wrong, and the cleanup would then remove the checkout.
+base=${TMPDIR:-/tmp}
+[[ "$base" == /* ]] || base="$PWD/$base"
+tmp=$(mktemp -d "${base%/}/product-templates-XXXXXX")
+trap 'rm -rf -- "$tmp"' EXIT
 export REAL_BUN
 REAL_BUN=$(command -v bun)
 export TRACE="$tmp/trace"
@@ -18,7 +26,9 @@ if [[ "$1 $2" == '--no-env-file -e' ]]; then
 fi
 if [[ "$*" == *' wrangler deploy '* ]]; then
   outdir="${@: -1}"
-  if [[ "$outdir" == "$PWD"/.wrangler-dry-run-*/* &&
+  # The validate script names this folder from the cwd of a process, a physical path, and the
+  # fixture can lie behind a symlink.
+  if [[ "$outdir" == "$(pwd -P)"/.wrangler-dry-run-*/* &&
     -d "${outdir%/*}" && ! -e "$outdir" ]]; then
     printf '%s %s .fresh/%s\n' "${PWD##*/}" "${*:1:$(($# - 1))}" "${outdir##*/}" >> "$TRACE"
     exit

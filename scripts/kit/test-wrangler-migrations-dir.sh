@@ -3,6 +3,8 @@
 #
 # Exit 0 only if fixture matrix + live kit tree pass.
 set -euo pipefail
+# shellcheck source=lib/hermetic-git.sh
+source "$(cd "$(dirname "$0")" && pwd -P)/lib/hermetic-git.sh"
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd -P)"
 SCRIPT="${ROOT}/scripts/kit/check-wrangler-migrations-dir.sh"
@@ -69,6 +71,26 @@ database_name = "foo"
 migrations_dir = "migrations"
 EOF
 assert_exit "app-local migrations_dir → 0" 0 "${OK_TREE}" "check-wrangler-migrations-dir: OK"
+
+# --- fixture: a config under `.tmp/` is read like any other, git-ignored and untracked or not ---
+# Wrangler can be redirected to a generated config (`.wrangler/deploy/config.json`), so the walk
+# cannot tell scratch space from a deploy input. Self-tests keep their fixtures out of the
+# checkout instead.
+SCRATCH="${TMP}/scratch"
+mkdir -p "${SCRATCH}/packages/auth/migrations" "${SCRATCH}/apps/foo-api/migrations" \
+  "${SCRATCH}/apps/foo-api/.tmp"
+git init -q "${SCRATCH}"
+echo '.tmp/' >"${SCRATCH}/.gitignore"
+cp "${OK_TREE}/apps/foo-api/wrangler.toml" "${SCRATCH}/apps/foo-api/wrangler.toml"
+cat >"${SCRATCH}/apps/foo-api/.tmp/wrangler.toml" <<'EOF'
+name = "generated"
+[[d1_databases]]
+binding = "DB"
+migrations_dir = "../../../packages/auth/migrations"
+EOF
+git -C "${SCRATCH}" add .gitignore apps/foo-api/wrangler.toml
+assert_exit "git-ignored config under .tmp/ → 1" 1 "${SCRATCH}" \
+  "packages/*/migrations are not the apply path"
 
 # --- fixture: TOML points at packages/auth/migrations ---
 BAD_TOML="${TMP}/bad-toml"
