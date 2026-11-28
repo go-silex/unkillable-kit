@@ -394,7 +394,8 @@ mkdir -p "${MISSING_PKG}"
 echo '# only agents' >"${MISSING_PKG}/AGENTS.md"
 assert_exit "missing package.json → 1" 1 "${MISSING_PKG}"
 
-# Git passes a literal URL as the remote name when pushing to it directly.
+# Git passes a literal URL as the remote name when pushing to it directly. The two lanes meet:
+# each one stays open until the other has started, which lanes run one after the other never do.
 (
   unset GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS
   export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
@@ -402,6 +403,7 @@ assert_exit "missing package.json → 1" 1 "${MISSING_PKG}"
   XDG_RUNTIME_DIR="${TMP}" source "${ROOT}/scripts/kit/lib/hermetic-git.sh"
   export PATH="${TMP}/bin:${ROOT}/node_modules/.bin:${PATH}"
   export PUSH_URL="${TMP}/remote's.git"
+  export MEET="${TMP}/meet"
   probe="${TMP}/push-probe"
   git init -q --template='' --initial-branch=main --bare "$PUSH_URL"
   git init -q --template='' --initial-branch=main "$probe"
@@ -411,18 +413,29 @@ assert_exit "missing package.json → 1" 1 "${MISSING_PKG}"
   git update-ref refs/heads/main "$head"
   git push -q "$PUSH_URL" main
 
-  mkdir -p "${TMP}/bin" .lefthook/pre-push scripts/kit config/product
+  mkdir -p "${TMP}/bin" "$MEET" .lefthook/pre-push scripts/kit config/product
   cp "${ROOT}/lefthook.yml" .
   cp "${ROOT}"/.lefthook/pre-push/{deny-upstream,validate-tooling}.sh .lefthook/pre-push/
   cp "${ROOT}/scripts/kit/deny-upstream-push.sh" scripts/kit/
-  for gate in trufflehog validate-full; do
-    printf '#!/usr/bin/env bash\nexit 0\n' >".lefthook/pre-push/${gate}.sh"
-  done
-  chmod +x .lefthook/pre-push/*.sh
+  printf '#!/usr/bin/env bash\nexit 0\n' >.lefthook/pre-push/trufflehog.sh
+  cat >"${TMP}/bin/meet-lane" <<'SH'
+#!/usr/bin/env bash
+# usage: meet-lane <own mark> <mark of the other lane>; exit 1 when the other never starts.
+: >"${MEET:?}/$1"
+for _ in $(seq 1 300); do
+  [[ -e "${MEET}/$2" ]] && exit 0
+  sleep 0.1
+done
+echo "fixture $1 lane: the $2 lane did not start while this one ran" >&2
+exit 1
+SH
+  printf '#!/usr/bin/env bash\nexec meet-lane full tooling\n' >.lefthook/pre-push/validate-full.sh
+  chmod +x .lefthook/pre-push/*.sh "${TMP}/bin/meet-lane"
   cat >"${TMP}/bin/bun" <<'SH'
 #!/usr/bin/env bash
 set -eu
 if [[ "$*" == 'run validate:tooling' ]]; then
+  meet-lane tooling full
   echo 'fixture tooling lane ran'
 else
   [[ $# == 3 && $1 == scripts/kit/select-tooling.ts && $2 == --pre-push && $3 == "$PUSH_URL" ]]
@@ -443,7 +456,7 @@ SH
     exit 1
   fi
   grep -Fq "remote=upstream url=$PUSH_URL" <<< "$out"
-  echo '  PASS: pre-push forwards apostrophe URL and stdin; deny-upstream still blocks'
+  echo '  PASS: pre-push runs both lanes at once, forwards apostrophe URL and stdin; deny-upstream still blocks'
 )
 PASS=$((PASS + 1))
 

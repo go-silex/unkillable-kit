@@ -34,29 +34,29 @@ commit-msg:
 # (no separate turbo `test` for all pkgs — coverage suites are the unit gate)
 # secret-scan: primary = trufflehog-check.sh (pre-commit + pre-push); CI = secondary filet
 pre-push:
-  parallel: false
+  # The four scripts start together and each runs to its end, whatever the others return; one
+  # failure refuses the push. Lefthook prints the output of a script in one block when it ends.
+  # The two lanes share the checkout while they run: docs/kit/testing.md says what a tooling
+  # self-test may read and write there.
+  parallel: true
   # Lefthook skips pre-push commands when HEAD has no diff against origin/<default>.
   scripts:
     # Product consumers: block push to kit upstream. Kit origin = no-op.
     "deny-upstream.sh":
       runner: bash
       args: '"{1}" "{2}"'
-      priority: 1
       skip: false
-    # Fail fast on secrets before long validate:full (CI is too late once pushed)
+    # Secrets are scanned before code leaves the machine (CI is too late once pushed).
     "trufflehog.sh":
       runner: bash
       args: "--"
-      priority: 2
       skip: false
     "validate-full.sh":
       runner: bash
       args: "--"
-      priority: 3
       skip: false
     "validate-tooling.sh":
       runner: bash
       args: '"{1}"'
-      priority: 4
       skip: false
       use_stdin: true
