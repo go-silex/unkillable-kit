@@ -7,7 +7,7 @@ import { kitAppPrefixes, productAppWorkspaces } from './root-gate-enrollment'
 import { mergeParts, runPart } from './root-gate-parts'
 import { gateEnv, gateFlags, recipeTasks, rootGateLaunch } from './root-gate-recipe'
 import { type Outcome, type Result, runTogether, taskEnd } from './root-gate-tasks'
-import { joinTooling, runToolingShard, toolingPlan } from './root-gate-tooling'
+import { joinTooling, localTogether, runToolingShard, toolingPlan } from './root-gate-tooling'
 
 const root = resolve(import.meta.dirname, '../..')
 const hash = (data: string | Buffer) => createHash('sha256').update(data).digest('hex')
@@ -447,7 +447,12 @@ try {
   } else if (options.length === 1 && options[0] === '--coverage-parts-plan') {
     console.log(JSON.stringify(partsPlan(productApps)))
   } else if (options.length === 0) {
-    const outcome = run(current.tasks)
+    // A tooling self-test works on fixtures in a temporary folder, so several run at a time. The
+    // tasks of `validate:full` build and test in the checkout: one at a time.
+    const outcome =
+      current.name === 'validate:tooling'
+        ? await together(current.tasks, localTogether)
+        : run(current.tasks)
     if (outcome.code === 0) console.log('root-gate: full Root passed')
     process.exitCode = outcome.code
   } else if (

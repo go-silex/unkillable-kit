@@ -20,7 +20,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { linkModules } from './lib/fixture-modules'
 import { gateFlags, recipeTasks, rootGateLaunch } from './root-gate-recipe'
-import { toolingSeconds, toolingShardTasks, wideTasks } from './root-gate-tooling'
+import { localTogether, toolingSeconds, toolingShardTasks, wideTasks } from './root-gate-tooling'
 
 const kitScripts = import.meta.dirname
 
@@ -90,17 +90,21 @@ function mostAtOnce(effects: string) {
 }
 
 // A fixture task records its start, then obeys the ROOT_FIXTURE_* variables of the test:
-// NOISE prints that many bytes, AWAIT holds a task until a file contains a text
-// ({"<task>": ["<file>", "<text>"]}, exit 98 after 30 s), HOLD keeps every task open that many
-// milliseconds and records its end.
+// NOISE prints that many bytes, AWAIT holds a task until a file contains every text given
+// ({"<task>": ["<file>", "<text>", …]}, exit 98 after 30 s), HOLD keeps every task open that
+// many milliseconds and records its end.
 const fixtureTask = `import { appendFileSync, existsSync, readFileSync, writeSync } from 'node:fs'
 const task = process.argv[2]
 appendFileSync('effects.txt', task + '\\n')
 if (process.env.ROOT_FIXTURE_PROGRESS) writeSync(1, 'progress:' + task)
 if (process.env.ROOT_FIXTURE_NOISE) writeSync(1, 'x'.repeat(Number(process.env.ROOT_FIXTURE_NOISE)))
-const [file, text] = JSON.parse(process.env.ROOT_FIXTURE_AWAIT ?? '{}')[task] ?? []
+const [file, ...texts] = JSON.parse(process.env.ROOT_FIXTURE_AWAIT ?? '{}')[task] ?? []
 const deadline = Date.now() + 30000
-while (file && !(existsSync(file) && readFileSync(file, 'utf8').includes(text))) {
+const written = () => {
+  const content = existsSync(file) ? readFileSync(file, 'utf8') : ''
+  return texts.every((text) => content.includes(text))
+}
+while (file && !written()) {
   if (Date.now() > deadline) process.exit(98)
   Bun.sleepSync(5)
 }
@@ -584,17 +588,20 @@ function toolingAndPlan() {
       success.stdout,
       parsed.tasks.map((task: string) => ({ task, status: 'passed', exitCode: 0 })),
     )
-    assert.equal(readFileSync(effects, 'utf8'), 'tooling:first\ntooling:last\ntooling:tail\n')
+    // The tasks run several at a time: toolingLocal pins how many, and what a failure stops.
+    assert.deepEqual(
+      readFileSync(effects, 'utf8').trimEnd().split('\n').sort(),
+      [...parsed.tasks].sort(),
+    )
     rmSync(effects)
     env.ROOT_FIXTURE_FAIL = 'tooling:last'
     const failed = invoke()
-    assert.ok(failed.status !== null && failed.status !== 0)
-    assert.ok(failed.stdout.includes('progress:tooling:last\n{"event":"root-gate:task"'))
-    assertTimings(failed.stdout, [
-      { task: 'tooling:first', status: 'passed', exitCode: 0 },
-      { task: 'tooling:last', status: 'failed', exitCode: 17 },
-    ])
-    assert.equal(readFileSync(effects, 'utf8'), 'tooling:first\ntooling:last\n')
+    assert.equal(failed.status, 17, failed.stderr)
+    // The block of the failed task holds what it wrote on both streams, then its record.
+    assert.match(
+      failed.stdout,
+      /progress:tooling:last[^{]*exited with code 17\n\n\{"event":"root-gate:task","task":"tooling:last","durationMs":[\d.]+,"status":"failed","exitCode":17\}/,
+    )
     rmSync(effects)
 
     const manifestPath = join(fixture, 'package.json')
@@ -680,7 +687,7 @@ function hermeticRunner() {
     for (const { name, target, files, gated, control } of channels) {
       for (const [path, text] of Object.entries(files)) writeFileSync(join(fixture, path), text)
       requireSuccess(command(fixture, env, process.execPath, gated))
-      assert.equal(readFileSync(effects, 'utf8'), `${tasks.join('\n')}\n`, name)
+      assert.deepEqual(readFileSync(effects, 'utf8').split('\n').sort(), ['', ...tasks], name)
       rmSync(effects)
       runToolingShards(fixture, env, gated)
       assert.deepEqual(readFileSync(effects, 'utf8').split('\n').sort(), ['', ...tasks], name)
@@ -939,6 +946,82 @@ function toolingShardOverlap() {
       { task: first, status: 'passed', exitCode: 0 },
       { task: second, status: 'failed', exitCode: 17 },
       { task: third, status: 'passed', exitCode: 0 },
+    ])
+  })
+}
+
+/**
+ * A local run of the lane takes `localTogether` tasks at a time, in recipe order, and starts
+ * none after a failure.
+ */
+function toolingLocal() {
+  withFixture('bun run task.ts test:coverage', (fixture, env) => {
+    const tasks = toolingTasks(fixture, localTogether + 2)
+    const batch = tasks.slice(0, localTogether)
+    const [first, ...beside] = batch
+    const next = tasks[localTogether]
+    const effects = join(fixture, 'effects.txt')
+    const output = join(fixture, 'gate.out')
+    // The gate prints to a file, so a fixture task can wait for what the gate has printed.
+    const runLane = () => {
+      rmSync(effects, { force: true })
+      const stdout = openSync(output, 'w')
+      try {
+        return spawnSync(process.execPath, ['run', 'validate:tooling'], {
+          cwd: fixture,
+          env,
+          stdio: ['ignore', stdout, 'pipe'],
+          encoding: 'utf8',
+        })
+      } finally {
+        closeSync(stdout)
+      }
+    }
+
+    // The tasks of the first batch are open together: none ends before all of them have started,
+    // and the first one stays until the next task has started, which takes another one ending.
+    // That next task stays until the batch has started, so one task too many would show.
+    env.ROOT_FIXTURE_PROGRESS = '1'
+    env.ROOT_FIXTURE_HOLD = '150'
+    const started = batch.map((task) => `${task}\n`)
+    env.ROOT_FIXTURE_AWAIT = JSON.stringify({
+      ...Object.fromEntries(batch.map((task) => [task, ['effects.txt', ...started]])),
+      [first]: ['effects.txt', ...started, `${next}\n`],
+      [next]: ['effects.txt', ...started],
+    })
+    const passed = runLane()
+    assert.equal(passed.status, 0, passed.stderr)
+    assert.equal(
+      mostAtOnce(readFileSync(effects, 'utf8')),
+      localTogether,
+      `${localTogether} tasks at a time, never one more`,
+    )
+    const log = readFileSync(output, 'utf8')
+    const verdict = 'root-gate: full Root passed\n'
+    assert.ok(log.endsWith(verdict), log)
+    assertBlocks(log.slice(0, -verdict.length), tasks)
+    assertTimings(
+      log,
+      tasks.map((task) => ({ task, status: 'passed', exitCode: 0 })),
+    )
+
+    // The first task fails while the rest of its batch runs: they end only once the gate has
+    // printed the failed record, so the gate knows of the failure before a slot frees.
+    delete env.ROOT_FIXTURE_HOLD
+    env.ROOT_FIXTURE_FAIL = first
+    env.ROOT_FIXTURE_AWAIT = JSON.stringify(
+      Object.fromEntries(beside.map((task) => [task, ['gate.out', `"task":"${first}"`]])),
+    )
+    const failed = runLane()
+    assert.equal(failed.status, 17, failed.stderr)
+    assert.deepEqual(
+      readFileSync(effects, 'utf8').trimEnd().split('\n').sort(),
+      [...batch].sort(),
+      'no task starts after a failure',
+    )
+    assertTimings(readFileSync(output, 'utf8'), [
+      { task: first, status: 'failed', exitCode: 17 },
+      ...beside.map((task) => ({ task, status: 'passed' as const, exitCode: 0 })),
     ])
   })
 }
@@ -1946,6 +2029,7 @@ toolingAndPlan()
 hermeticRunner()
 toolingShards()
 toolingShardOverlap()
+toolingLocal()
 toolingRunFaults()
 toolingLogRefused()
 toolingDurations()
