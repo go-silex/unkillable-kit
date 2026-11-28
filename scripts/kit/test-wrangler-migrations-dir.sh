@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # CP-KIT-SCHEMA — self-test for scripts/kit/check-wrangler-migrations-dir.sh
 #
-# Exit 0 only if fixture matrix + live kit tree pass.
+# Exit 0 only if the fixture matrix passes. The live tree is the business of
+# `wrangler-migrations:check`, in `validate:full`: that lane builds and tests in the checkout
+# while this self-test runs beside it, and a walk from here would meet folders that come and go.
 set -euo pipefail
 # shellcheck source=lib/hermetic-git.sh
 source "$(cd "$(dirname "$0")" && pwd -P)/lib/hermetic-git.sh"
@@ -55,10 +57,6 @@ assert_exit() {
 echo "== CP-KIT-SCHEMA wrangler migrations_dir =="
 TMP="$(mktemp -d -t cp-wrangler-mig-XXXXXX)"
 trap 'rm -rf "$TMP"' EXIT
-
-# --- live tree must be clean. Do not pin wrangler-file / migrations_dir
-# counts: product clones add apps/<product>-* wrangler files (LGU: 4/4).
-assert_exit "live kit tree → 0" 0 "${ROOT}" "check-wrangler-migrations-dir: OK"
 
 # --- fixture: app migrations_dir is relative local ---
 OK_TREE="${TMP}/ok"
