@@ -436,6 +436,7 @@ SH
 set -eu
 if [[ "$*" == 'run validate:tooling' ]]; then
   meet-lane tooling full
+  echo 'fixture tooling lane warns' >&2
   echo 'fixture tooling lane ran'
 else
   [[ $# == 3 && $1 == scripts/kit/select-tooling.ts && $2 == --pre-push && $3 == "$PUSH_URL" ]]
@@ -447,7 +448,13 @@ SH
   chmod +x "${TMP}/bin/bun"
   lefthook install
   out="$(git push "$PUSH_URL" main:probe 2>&1)" || { echo "$out" >&2; exit 1; }
-  grep -Fq 'fixture tooling lane ran' <<< "$out"
+  # Lefthook holds the stdout of a script until it ends, and hands a script that reads stdin its
+  # stderr as it comes: unless the wrapper merges them, the warning comes before the block.
+  if [[ "$out" != *$'fixture tooling lane warns\nfixture tooling lane ran'* ]]; then
+    echo 'FAIL: the stderr of the tooling lane is not in its block' >&2
+    echo "$out" >&2
+    exit 1
+  fi
 
   printf '{"version":1,"upstreamCommit":"%s"}\n' "$head" >config/product/inheritance.json
   git remote add upstream "$PUSH_URL"
