@@ -11,44 +11,21 @@
  *      `bun scripts/kit/lib/wrangler-d1.ts --configs <root>` prints one config path per line.
  *      Exit 1 + message on error.
  */
-import { spawnSync } from 'node:child_process'
 import { lstatSync, readdirSync, readFileSync, readlinkSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 
 /** Wrangler config basenames: wrangler.toml|json|jsonc and wrangler.<name>.toml|json|jsonc. */
 const WRANGLER_CONFIG = /^wrangler(\.[^/]+)?\.(toml|json|jsonc)$/
 const SKIPPED_DIRS = new Set(['node_modules', '.git', 'coverage', '.turbo'])
-// Scratch space of a checkout: self-tests build and remove fixtures there while a gate reads the
-// tree, so a walk into it races with them and reads configs that are not the tree's.
-const SCRATCH_DIR = '.tmp'
-// Git exports these to hooks. With them the folder would be looked up from the hook's work tree
-// root, whatever `cwd` is.
-const HOOK_ENV = new Set(['GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE'])
 
-/**
- * Whether the walk stays out of `dir/name`: one of `SKIPPED_DIRS`, or a `.tmp` folder known to
- * hold no file that git tracks. A tracked file makes such a folder part of the tree. Outside a
- * git work tree, or without git, nothing says it is not.
- */
-function skipped(dir: string, name: string): boolean {
-  if (name !== SCRATCH_DIR) return SKIPPED_DIRS.has(name)
-  const listed = spawnSync('git', ['ls-files', '-z', '--', name], {
-    cwd: dir,
-    env: Object.fromEntries(Object.entries(process.env).filter(([key]) => !HOOK_ENV.has(key))),
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'ignore'],
-  })
-  return listed.status === 0 && listed.stdout === ''
-}
-
-/** Every wrangler config under `root`, recursively, sorted, but for the folders `skipped`. */
+/** Every wrangler config under `root`, recursively, sorted; dependency and build dirs skipped. */
 export function wranglerConfigs(root: string): string[] {
   const out: string[] = []
   const walk = (dir: string) => {
     for (const e of readdirSync(dir, { withFileTypes: true })) {
       const p = join(dir, e.name)
       if (e.isDirectory()) {
-        if (!skipped(dir, e.name)) walk(p)
+        if (!SKIPPED_DIRS.has(e.name)) walk(p)
       } else if (e.isFile() && WRANGLER_CONFIG.test(e.name)) out.push(p)
     }
   }
