@@ -850,43 +850,62 @@ function toolingShardOverlap() {
   })
 }
 
-// A task for the tests that call the runner itself. `first` makes read-only what TMPDIR holds,
-// the folder of the capture files; `second` ends 300 ms after it.
+// A task for the tests that call the runner itself. Once `second` runs, `first` makes read-only
+// what TMPDIR holds, the folder of the capture files; `second` ends 300 ms after `first`. A task
+// that waits in vain exits 98 after 30 s.
 const runnerTask = `import { appendFileSync, chmodSync, existsSync, readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 const task = process.argv[2]
 const tmp = process.env.TMPDIR
+const deadline = Date.now() + 30000
+const until = (file) => {
+  while (!existsSync(file)) {
+    if (Date.now() > deadline) process.exit(98)
+    Bun.sleepSync(5)
+  }
+}
 if (task === 'first') {
+  until('second.started')
   for (const name of readdirSync(tmp)) chmodSync(join(tmp, name), 0o500)
   writeFileSync('first.done', '')
 }
 if (task === 'second') {
-  while (!existsSync('first.done')) Bun.sleepSync(5)
+  writeFileSync('second.started', '')
+  until('first.done')
   Bun.sleepSync(300)
   appendFileSync('effects.txt', 'end:second\\n')
 }
 `
 
 /**
- * Calls the runner in a process of its own, `before` first, over tasks run by `runnerTask`. That
- * process catches the error as the gate does, so a run that leaves something alive ends as a
- * timeout here. It then tells which task ends the run had waited for.
+ * Calls the runner in a process of its own, `before` first, over tasks of `root` run by
+ * `runnerTask`. That process catches the error as the gate does, so a run that leaves something
+ * alive ends as a timeout here. It then tells which task ends the run had waited for, and how
+ * many capture files it still holds open, where the system can tell.
  */
-function runTogetherIn(folder: string, tasks: string[], limit: number, before = '') {
+function runTogetherIn(folder: string, tasks: string[], limit: number, before = '', root = folder) {
   writeFileSync(join(folder, 'task.ts'), runnerTask)
   const scripts = Object.fromEntries(tasks.map((task) => [task, `bun run task.ts ${task}`]))
   writeFileSync(join(folder, 'package.json'), JSON.stringify({ scripts }))
-  const script = `import { existsSync, readFileSync } from 'node:fs'
+  const script = `import { existsSync, readdirSync, readFileSync, readlinkSync } from 'node:fs'
 import { runTogether } from ${JSON.stringify(join(kitScripts, 'root-gate-tasks.ts'))}
 ${before}
 try {
-  await runTogether(${JSON.stringify(folder)}, ${JSON.stringify(tasks)}, ${limit})
+  await runTogether(${JSON.stringify(root)}, ${JSON.stringify(tasks)}, ${limit})
   console.error('resolved')
 } catch (error) {
   console.error(String(error))
   process.exitCode = 1
 }
 console.error('waited for ' + (existsSync('effects.txt') ? readFileSync('effects.txt', 'utf8') : ''))
+const held = (existsSync('/proc/self/fd') ? readdirSync('/proc/self/fd') : []).filter((fd) => {
+  try {
+    return readlinkSync('/proc/self/fd/' + fd).includes('root-gate-output-')
+  } catch {
+    return false
+  }
+})
+console.error('capture files held: ' + held.length)
 `
   return spawnSync(process.execPath, ['-e', script], {
     cwd: folder,
@@ -946,6 +965,23 @@ process.stdout.write = (data, done) => {
     assert.equal(run.signal, null, 'the run ends on its own')
     assert.equal(run.status, 1, run.stderr)
     assert.match(run.stderr, /refused once/)
+  })
+
+  // The folder of the tasks is missing, so none can be started: the run rejects with that error.
+  scratch((folder) => {
+    const run = runTogetherIn(folder, ['one', 'two'], 2, '', join(folder, 'missing'))
+    assert.equal(run.signal, null, 'the run ends on its own')
+    assert.equal(run.status, 1, run.stderr)
+    assert.match(run.stderr, /ENOENT/)
+  })
+
+  // A task name with a NUL byte is refused before any process starts, its capture file already
+  // open: the run gives that file up with the others.
+  scratch((folder) => {
+    const run = runTogetherIn(folder, ['one', 'bad\0name'], 2)
+    assert.equal(run.status, 1, run.stderr)
+    assert.match(run.stderr, /ERR_INVALID_ARG_VALUE/)
+    assert.match(run.stderr, /^capture files held: 0$/m)
   })
 }
 

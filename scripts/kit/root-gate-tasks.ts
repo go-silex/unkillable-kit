@@ -47,6 +47,8 @@ export function runTogether(root: string, tasks: string[], limit: number): Promi
   const { promise, resolve, reject } = Promise.withResolvers<Outcome>()
   const folder = mkdtempSync(join(tmpdir(), 'root-gate-output-'))
   const started: Slot[] = []
+  // The capture files still open for reading.
+  const captures = new Set<number>()
   let running = 0
   let failed = false
   let head = 0
@@ -58,11 +60,13 @@ export function runTogether(root: string, tasks: string[], limit: number): Promi
   const guard = (work: () => void) => {
     try {
       work()
-      return true
     } catch (error) {
       refuse(error)
-      return false
     }
+  }
+  const release = (capture: number) => {
+    captures.delete(capture)
+    closeSync(capture)
   }
 
   // Only process.stdout.write: on a pipe, console.log would overtake what it has not flushed.
@@ -93,7 +97,7 @@ export function runTogether(root: string, tasks: string[], limit: number): Promi
         slot.printed += size
       }
       if (!slot.end) return
-      closeSync(slot.output)
+      release(slot.output)
       out(`${slot.end.record}\n`)
     }
   }
@@ -101,6 +105,7 @@ export function runTogether(root: string, tasks: string[], limit: number): Promi
   const live = setInterval(() => guard(print), 200)
   const finish = () => {
     clearInterval(live)
+    for (const capture of captures) guard(() => release(capture))
     guard(() => rmSync(folder, { recursive: true, force: true }))
     const ends = started.flatMap((slot) => (slot.end ? [slot.end] : []))
     const first = ends.find((end) => end.failed)
@@ -119,12 +124,12 @@ export function runTogether(root: string, tasks: string[], limit: number): Promi
   const launch = () => {
     const task = tasks[started.length]
     const path = join(folder, `${started.length}.log`)
-    const opened: number[] = []
-    const registered = guard(() => {
+    const sinks: number[] = []
+    guard(() => {
       const sink = openSync(path, 'a')
-      opened.push(sink)
+      sinks.push(sink)
       const output = openSync(path, 'r')
-      opened.push(output)
+      captures.add(output)
       const slot: Slot = { task, output, printed: 0, shown: false }
       const began = performance.now()
       const child = spawn(process.execPath, ['run', task], {
@@ -139,15 +144,17 @@ export function runTogether(root: string, tasks: string[], limit: number): Promi
         guard(print)
         start()
       }
-      child.on('error', () => ended(null, true))
+      // Emitted when the task could not be started: a fault of the run, not a task that failed.
+      child.on('error', (error) => {
+        refuse(error)
+        ended(null, true)
+      })
       child.on('exit', (status, signal) => ended(status, !!signal))
       started.push(slot)
       running += 1
     })
-    // The task holds a write end of its own; a file without a task has no reader either.
-    const [sink, output] = opened
-    if (sink !== undefined) guard(() => closeSync(sink))
-    if (!registered && output !== undefined) guard(() => closeSync(output))
+    // The task holds a write end of its own.
+    for (const sink of sinks) guard(() => closeSync(sink))
   }
   const start = () => {
     while (!(fault || failed) && running < limit && started.length < tasks.length) launch()
