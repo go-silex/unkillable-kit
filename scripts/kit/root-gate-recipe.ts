@@ -1,5 +1,6 @@
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { kitAppPrefixes } from './root-gate-enrollment'
 
 /**
  * The Bun flags of a gate launch: Bun loads no cwd `.env` and reads the empty gates config
@@ -36,12 +37,19 @@ export function gateEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv
 const installPolicy = ['minimumReleaseAge', 'minimumReleaseAgeExcludes']
 
 /**
- * Why the runner refuses the root `bunfig.toml` of `root`, if it does. The file may set install
- * policy only. Bun applies its other sections (`preload`, `define`, `[run]`, `[test]`…) to every
- * Bun launch in the tree that does not use the gates config, and the gate flags cannot reach the
- * launch that starts the runner. So the runner refuses such a file before any task runs.
+ * Why the runner refuses a `bunfig.toml` of the tree at `root`, if it does: the root one, then the
+ * one of a Kit-owned workspace. The runner refuses such a file before any task runs.
  */
 export function bunfigRefusal(root: string): string | undefined {
+  return rootBunfigRefusal(root) ?? workspaceBunfigRefusal(root)
+}
+
+/**
+ * The root `bunfig.toml` may set install policy only. Bun applies its other sections (`preload`,
+ * `define`, `[run]`, `[test]`…) to every Bun launch in the tree that does not use the gates
+ * config, and the gate flags cannot reach the launch that starts the runner.
+ */
+function rootBunfigRefusal(root: string): string | undefined {
   const path = join(root, 'bunfig.toml')
   if (!existsSync(path)) return undefined
   let config: Record<string, unknown>
@@ -59,6 +67,38 @@ export function bunfigRefusal(root: string): string | undefined {
       if (!installPolicy.includes(key)) extra.push(`install.${key}`)
   if (extra.length === 0) return undefined
   return `root bunfig.toml may set only [install] ${installPolicy.join(', ')}; found: ${extra.join(', ')}`
+}
+
+/**
+ * A Kit-owned workspace carries no `bunfig.toml`. Bun reads the one of the directory where it
+ * starts, and turbo and `bun run --filter` start a workspace task there
+ * (go-silex/unkillable-kit#259). Every workspace is Kit-owned except a Product app: a direct child
+ * of `apps/` outside the zero-edit protected prefixes. A `workspaces` entry that is not a path or
+ * `<path>/*` cannot be listed, so it is refused.
+ */
+function workspaceBunfigRefusal(root: string): string | undefined {
+  const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
+  const workspaces: unknown = manifest?.workspaces ?? []
+  if (!Array.isArray(workspaces)) return 'root package.json workspaces cannot be listed'
+  const found: string[] = []
+  for (const entry of workspaces) {
+    const dirs = workspaceDirs(root, entry)
+    if (!dirs) return `root package.json workspaces entry ${JSON.stringify(entry)} cannot be listed`
+    found.push(...dirs.filter((dir) => existsSync(join(root, dir, 'bunfig.toml'))))
+  }
+  const product = (dir: string) => /^apps\/[^/]+$/.test(dir) && !kitAppPrefixes(root).has(`${dir}/`)
+  const kit = found.filter((dir) => !product(dir)).map((dir) => `${dir}/bunfig.toml`)
+  if (kit.length === 0) return undefined
+  return `a Kit-owned workspace may not carry bunfig.toml: ${kit.join(', ')}`
+}
+
+/** The directories of one `workspaces` entry: a path, or the children of `<path>/*`. */
+function workspaceDirs(root: string, entry: unknown): string[] | undefined {
+  if (typeof entry !== 'string' || !/^[\w@.-]+(\/[\w@.-]+)*(\/\*)?$/.test(entry)) return undefined
+  if (!entry.endsWith('/*')) return [entry]
+  const base = entry.slice(0, -2)
+  if (!existsSync(join(root, base))) return []
+  return readdirSync(join(root, base)).map((name) => `${base}/${name}`)
 }
 
 /** The tasks of a lane recipe: the words after the runner script, whatever launch precedes it. */

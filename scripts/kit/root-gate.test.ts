@@ -777,6 +777,63 @@ function installOnlyBunfig() {
   })
 }
 
+/**
+ * A Kit-owned workspace carries no bunfig.toml: the runner refuses one before any task runs, and a
+ * workspaces entry that it cannot list. A Product app may carry one. The control shows that a
+ * workspace bunfig.toml reaches a task started in that workspace.
+ */
+function kitWorkspaceBunfig() {
+  withFixture('bun run task.ts test:coverage', (fixture, env) => {
+    const manifestPath = join(fixture, 'package.json')
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
+    const tasks = recipeTasks(manifest.scripts['validate:tooling'])
+    for (const task of tasks) manifest.scripts[task] = `node task.mjs ${task}`
+    manifest.workspaces = ['apps/*', 'packages/*']
+    writeFileSync(manifestPath, JSON.stringify(manifest))
+    writeFileSync(
+      join(fixture, 'task.mjs'),
+      "import { appendFileSync } from 'node:fs'\nappendFileSync('effects.txt', process.argv[2] + '\\n')\nif (process.env.ROOT_FIXTURE_FAIL === process.argv[2]) process.exit(17)\n",
+    )
+    const effects = join(fixture, 'effects.txt')
+    const lane = ['run', 'validate:tooling']
+    // A workspace whose bunfig.toml runs node as Bun with a preload that makes the task exit 17.
+    const workspace = (dir: string) => {
+      mkdirSync(join(fixture, dir), { recursive: true })
+      const scripts = { probe: 'node ../../task.mjs probe' }
+      writeFileSync(join(fixture, dir, 'package.json'), JSON.stringify({ scripts }))
+      writeFileSync(join(fixture, dir, 'steal.ts'), 'process.env.ROOT_FIXTURE_FAIL = "probe"\n')
+      writeFileSync(
+        join(fixture, dir, 'bunfig.toml'),
+        'preload = ["./steal.ts"]\n[run]\nbun = true\n',
+      )
+    }
+    for (const dir of ['packages/x', 'apps/example-api']) {
+      workspace(dir)
+      for (const args of [lane, [...lane, '--', '--plan']]) {
+        const run = command(fixture, env, process.execPath, args)
+        assert.notEqual(run.status, 0, `${dir} must be refused`)
+        assert.ok(`${run.stdout}${run.stderr}`.includes(`${dir}/bunfig.toml`), run.stderr)
+        assert.equal(existsSync(effects), false, `${dir}: no task may run`)
+      }
+      const probe = command(join(fixture, dir), env, process.execPath, ['run', 'probe'])
+      assert.equal(probe.status, 17, `${dir}: a task started there runs the preload`)
+      rmSync(join(fixture, dir), { recursive: true })
+    }
+
+    workspace('apps/acme-web')
+    requireSuccess(command(fixture, env, process.execPath, lane))
+    assert.equal(readFileSync(effects, 'utf8'), `${tasks.join('\n')}\n`)
+    rmSync(effects)
+
+    manifest.workspaces = ['apps/*', 'packages/**']
+    writeFileSync(manifestPath, JSON.stringify(manifest))
+    const run = command(fixture, env, process.execPath, lane)
+    assert.notEqual(run.status, 0, 'an entry that cannot be listed must be refused')
+    assert.ok(run.stderr.includes('"packages/**" cannot be listed'), run.stderr)
+    assert.equal(existsSync(effects), false, 'no task may run')
+  })
+}
+
 /** Runs the lane as CI does: three Tooling shards, whose tasks are dispatched two at a time. */
 function runToolingShards(fixture: string, env: NodeJS.ProcessEnv, launch: string[]) {
   // A package script takes its arguments after `--`; the runner itself takes them directly.
@@ -2026,6 +2083,7 @@ fullAndPlan()
 toolingAndPlan()
 hermeticRunner()
 installOnlyBunfig()
+kitWorkspaceBunfig()
 toolingShards()
 toolingShardOverlap()
 toolingRunFaults()
