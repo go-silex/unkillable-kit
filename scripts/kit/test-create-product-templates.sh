@@ -6,29 +6,13 @@ root=$PWD
 # The fixture lies in the temporary folder, `TMPDIR` or `/tmp`, not under the checkout's `.tmp/`.
 # With that folder outside the checkout, gates that walk the tree, like the wrangler config
 # checks, do not meet a fixture that is being built or removed.
-# Prints the physical path of a new folder under the folder given; fails, leaving nothing, when it
-# cannot be made. The template is explicit: `mktemp -t` does not read `TMPDIR` first on every
-# platform. Physical: the validate script names its dry-run folder from the cwd of a process, and
-# a temporary folder can lie behind a symlink.
-new_tmp() {
-  local base=${1%/} made
-  made=$(mktemp -d "$base/product-templates-XXXXXX") || return
-  [[ "$made" == "$base"/product-templates-* && -d "$made" ]] || return 1
-  (
-    unset CDPATH
-    cd -- "$made" > /dev/null && pwd -P
-  ) || {
-    rm -rf -- "$made"
-    return 1
-  }
-}
-# A failed allocation must stop the script: an empty path would resolve to the checkout, and the
-# cleanup below would remove it.
-if new_tmp /dev/null/missing > /dev/null 2>&1; then
-  echo 'Expected the temporary folder allocation to fail under a folder that cannot exist' >&2
-  exit 1
-fi
-tmp=$(new_tmp "${TMPDIR:-/tmp}")
+# The path is absolute, a relative `TMPDIR` being taken from here: the stub and the trace below
+# are reached from other folders. Beyond that, `tmp` stays what the allocator printed: a path
+# derived from it, a resolved one for instance, can name the checkout when the allocation went
+# wrong, and the cleanup would then remove the checkout.
+base=${TMPDIR:-/tmp}
+[[ "$base" == /* ]] || base="$PWD/$base"
+tmp=$(mktemp -d "${base%/}/product-templates-XXXXXX")
 trap 'rm -rf -- "$tmp"' EXIT
 export REAL_BUN
 REAL_BUN=$(command -v bun)
@@ -42,7 +26,9 @@ if [[ "$1 $2" == '--no-env-file -e' ]]; then
 fi
 if [[ "$*" == *' wrangler deploy '* ]]; then
   outdir="${@: -1}"
-  if [[ "$outdir" == "$PWD"/.wrangler-dry-run-*/* &&
+  # The validate script names this folder from the cwd of a process, a physical path, and the
+  # fixture can lie behind a symlink.
+  if [[ "$outdir" == "$(pwd -P)"/.wrangler-dry-run-*/* &&
     -d "${outdir%/*}" && ! -e "$outdir" ]]; then
     printf '%s %s .fresh/%s\n' "${PWD##*/}" "${*:1:$(($# - 1))}" "${outdir##*/}" >> "$TRACE"
     exit
