@@ -149,7 +149,7 @@ TMP="$(mktemp -d -t cp-extract-XXXXXX)"
 trap 'rm -rf "$TMP"' EXIT
 
 # 1) planted kit table under apps/example-api → residency exit ≠ 0
-FIX1="$TMP/residency-fail"
+FIX1="$TMP/residency"
 mkdir -p "$FIX1/packages/auth/src" "$FIX1/apps/example-api/src"
 cat >"$FIX1/packages/auth/src/schema.ts" <<'EOF'
 import { sqliteTable, text } from 'drizzle-orm/sqlite-core'
@@ -169,8 +169,15 @@ seed_extract_gate_stubs "${FIX2}"
 mkdir -p "${FIX2}/apps/acme-api"
 assert_exit "allowlist rejects acme-api in kit mode" 1 "run_extract_gate '${FIX2}'"
 
-# 3) clean worktree residency passes
-assert_exit "residency clean on live tree" 0 "EXTRACT_ROOT='$ROOT' bun run '$RESIDENCY'"
+# 3) the same tree once its app owns no kit table → residency passes. The live tree is the
+# business of `extract-dry-run`, in `validate:full`: that lane writes its compose proof into an
+# app while this self-test runs beside it, and a scan from here would meet a file that goes away.
+rm "$FIX1/apps/example-api/src/bad-schema.ts"
+cat >"$FIX1/apps/example-api/src/own-schema.ts" <<'EOF'
+import { sqliteTable, text } from 'drizzle-orm/sqlite-core'
+export const note = sqliteTable('demo_note', { id: text('id').primaryKey() })
+EOF
+assert_exit "residency passes once apps own no kit table" 0 "EXTRACT_ROOT='$FIX1' bun run '$RESIDENCY'"
 
 # 4) live tree classifies according to its own polarity marker.
 # Kit HEAD/mirrors have no inheritance marker -> kit; product consumers inherit this
