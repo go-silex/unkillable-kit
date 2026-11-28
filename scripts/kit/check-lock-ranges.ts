@@ -356,6 +356,10 @@ function resolveOperatorCache(root: string): string {
   // Same resolution as a frozen install: honour tree `.env` (no --no-env-file) unless the invoker's
   // own BUN_OPTIONS refuses it. Under the Root gate, BUN_OPTIONS also carries the gate's
   // --no-env-file and ROOT_GATE_INVOKER_BUN_OPTIONS the invoker's own value (see gateEnv).
+  // So the tree may choose the cache. It can fail the check, never pass an unstable candidate:
+  // the verdict is the candidate bun.lock bytes after the offline install, any re-resolution
+  // rewrites them whatever versions the cache offers, and a cache that lacks a package fails the
+  // install (go-silex/unkillable-kit#254).
   const invoker = process.env.ROOT_GATE_INVOKER_BUN_OPTIONS
   const result = spawnSync(process.execPath, ['pm', 'cache'], {
     cwd: root,
