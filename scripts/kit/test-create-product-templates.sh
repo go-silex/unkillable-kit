@@ -3,8 +3,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 root=$PWD
-mkdir -p "$root/.tmp"
-tmp=$(mktemp -d "$root/.tmp/product-templates.XXXXXX")
+# Outside the checkout: gates that walk the tree, like the wrangler config checks, must not meet
+# a fixture that is being built or removed.
+tmp=$(mktemp -d -t product-templates-XXXXXX)
 trap 'rm -rf "$tmp"' EXIT
 export REAL_BUN
 REAL_BUN=$(command -v bun)
