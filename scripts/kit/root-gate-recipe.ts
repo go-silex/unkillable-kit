@@ -29,6 +29,13 @@ export function gateEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv
 }
 
 /**
+ * The `[install]` settings the root `bunfig.toml` may carry: the Kit's release-age policy. Bun
+ * reads other `[install]` settings outside `bun install` (`auto`, `prefer`, `logLevel`) or runs
+ * code with them (`security.scanner`). A Kit change that needs another key adds it here.
+ */
+const installPolicy = ['minimumReleaseAge', 'minimumReleaseAgeExcludes']
+
+/**
  * Why the runner refuses the root `bunfig.toml` of `root`, if it does. The file may set install
  * policy only. Bun applies its other sections (`preload`, `define`, `[run]`, `[test]`…) to every
  * Bun launch in the tree that does not use the gates config, and the gate flags cannot reach the
@@ -37,15 +44,21 @@ export function gateEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv
 export function bunfigRefusal(root: string): string | undefined {
   const path = join(root, 'bunfig.toml')
   if (!existsSync(path)) return undefined
-  let sections: string[]
+  let config: Record<string, unknown>
   try {
-    sections = Object.keys(Bun.TOML.parse(readFileSync(path, 'utf8')) as object)
+    config = Bun.TOML.parse(readFileSync(path, 'utf8')) as Record<string, unknown>
   } catch {
     return 'root bunfig.toml cannot be read as TOML'
   }
-  const extra = sections.filter((section) => section !== 'install')
+  const { install = {}, ...sections } = config
+  const extra = Object.keys(sections)
+  if (typeof install !== 'object' || install === null || Array.isArray(install))
+    extra.push('install')
+  else
+    for (const key of Object.keys(install))
+      if (!installPolicy.includes(key)) extra.push(`install.${key}`)
   if (extra.length === 0) return undefined
-  return `root bunfig.toml may set [install] only; found: ${extra.join(', ')}`
+  return `root bunfig.toml may set only [install] ${installPolicy.join(', ')}; found: ${extra.join(', ')}`
 }
 
 /** The tasks of a lane recipe: the words after the runner script, whatever launch precedes it. */

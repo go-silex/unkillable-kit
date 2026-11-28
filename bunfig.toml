@@ -3,7 +3,8 @@
 #
 # `bun run` / `bun test` / gate launchers are unaffected: gates run with
 # `--config=config/kit/bunfig.gates.toml` (deliberately empty) and this file only sets [install].
-# The Root gate refuses to run when this file sets anything else (go-silex/unkillable-kit#252).
+# The Root gate refuses to run when this file sets anything but the [install] keys that
+# scripts/kit/root-gate-recipe.ts allows (go-silex/unkillable-kit#252).
 [install]
 # Never resolve a *new* version younger than 3 days (= Dependabot cooldown, seconds).
 # Applies to every install path, including an agent's `bun add`.

@@ -66,10 +66,12 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   launches it any other way. A gate task that needs a variable gets it from the environment, as
   in CI; `lock-ranges:check` still resolves the Bun cache like the invoker's `bun install`
   (go-silex/unkillable-kit#242).
-- The Root gate refuses to run when the root `bunfig.toml` sets anything outside `[install]`,
-  or does not parse, before any task runs or any plan is printed. Bun applies the other sections
-  to gate launches that do not use the gates config. **Product action:** none; the file is
-  Kit-owned (go-silex/unkillable-kit#252).
+- The Root gate refuses to run when the root `bunfig.toml` sets anything but the `[install]`
+  release-age keys (`minimumReleaseAge`, `minimumReleaseAgeExcludes`), or does not parse, before
+  any task runs or any plan is printed. Bun applies other settings to gate launches that do not
+  use the gates config. **Product action:** none for an unchanged Kit-owned `bunfig.toml`; a
+  zero-edit exception that adds another setting there now fails the Root gate
+  (go-silex/unkillable-kit#252).
 
 ### UI
 

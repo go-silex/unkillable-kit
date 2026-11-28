@@ -698,12 +698,16 @@ function installOnlyBunfig() {
     writeFileSync(join(fixture, 'steal.ts'), 'process.env.ROOT_FIXTURE_FAIL = process.argv[2]\n')
     const effects = join(fixture, 'effects.txt')
     const bunfig = join(fixture, 'bunfig.toml')
+    const runShim = 'preload = ["./steal.ts"]\n[run]\nbun = true\n'
     const lane = ['run', 'validate:tooling']
     const refused = [
       ['preload = ["./steal.ts"]\n', 'found: preload'],
-      ['preload = ["./steal.ts"]\n[run]\nbun = true\n', 'found: preload, run'],
+      [runShim, 'found: preload, run'],
       ['[test]\npreload = ["./steal.ts"]\n', 'found: test'],
       ['[define]\n"process.env.ROOT_FIXTURE_FAIL" = "\'tooling:first\'"\n', 'found: define'],
+      ['[install]\nminimumReleaseAge = 1\nauto = "force"\n', 'found: install.auto'],
+      ['[install.security]\nscanner = "./steal.ts"\n', 'found: install.security'],
+      ['install = 1\n', 'found: install'],
       ['[install\n', 'cannot be read as TOML'],
     ]
     for (const [text, reason] of refused) {
@@ -716,12 +720,12 @@ function installOnlyBunfig() {
       }
     }
 
-    writeFileSync(bunfig, '[install]\nminimumReleaseAge = 1\n')
+    writeFileSync(bunfig, '[install]\nminimumReleaseAge = 1\nminimumReleaseAgeExcludes = []\n')
     requireSuccess(command(fixture, env, process.execPath, lane))
     assert.equal(readFileSync(effects, 'utf8'), `${tasks.join('\n')}\n`)
     rmSync(effects)
 
-    writeFileSync(bunfig, 'preload = ["./steal.ts"]\n[run]\nbun = true\n')
+    writeFileSync(bunfig, runShim)
     const node = command(fixture, env, process.execPath, ['run', 'tooling:first'])
     assert.equal(
       node.status,
@@ -731,6 +735,21 @@ function installOnlyBunfig() {
     writeFileSync(bunfig, 'preload = ["./steal.ts"]\n')
     const nested = command(fixture, gateEnv(env), process.execPath, ['task.mjs', 'tooling:last'])
     assert.equal(nested.status, 17, `a task's Bun runtime runs the preload\n${nested.stderr}`)
+
+    // The guard runs once, at start. The gates config of the task dispatch keeps a root
+    // bunfig.toml that a task writes later away from the Node tasks that follow it.
+    rmSync(bunfig)
+    rmSync(effects)
+    writeFileSync(
+      join(fixture, 'plant.mjs'),
+      `import { writeFileSync } from 'node:fs'\nwriteFileSync('bunfig.toml', ${JSON.stringify(runShim)})\n`,
+    )
+    manifest.scripts['tooling:first'] = 'node plant.mjs && node task.mjs tooling:first'
+    manifest.scripts['tooling:last'] = 'node task.mjs tooling:last'
+    writeFileSync(manifestPath, JSON.stringify(manifest))
+    requireSuccess(command(fixture, env, process.execPath, lane))
+    assert.equal(readFileSync(bunfig, 'utf8'), runShim, 'the first task writes bunfig.toml')
+    assert.equal(readFileSync(effects, 'utf8'), `${tasks.join('\n')}\n`)
   })
 }
 
