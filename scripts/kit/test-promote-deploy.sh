@@ -1841,8 +1841,51 @@ if [[ "$RC" -eq 0 && "$OUT" == *"fixture actionlint ran: workflow.yml"* &&
   "$(ls -A "$AL_DIR" 2>/dev/null)" == actionlint && -x "${AL_DIR}/actionlint" ]]; then
   ok "the pinned actionlint reaches its cache path by a rename within that folder"
 else
-  ko "pinned actionlint install (rc=$RC, moved from and to: $(cat "$AL_MOVES" 2>/dev/null | tr '\n' ' '))"
+  ko "pinned actionlint install (rc=$RC, moved from and to: $(tr '\n' ' ' 2>/dev/null <"$AL_MOVES"))"
   echo "$OUT" >&2
+fi
+
+# An install that is interrupted takes its staged copy away: no later run removes a name it did
+# not make. The copy stops halfway, the installer gets a SIGTERM, and the folder stays empty.
+cat >"${AL_STUBS}/cp" <<'EOF'
+#!/usr/bin/env bash
+# Writes part of the binary onto the staged name, then waits to be released. Any other copy is
+# the real one.
+if [[ "$(basename -- "${@: -1}")" == .actionlint.* ]]; then
+  head -c 16 "${@: -2:1}" >"${@: -1}"
+  : >"${AL_PAUSE:?}/paused"
+  for _ in $(seq 1 300); do
+    [ -e "${AL_PAUSE}/release" ] && break
+    sleep 0.1
+  done
+  exit 1
+fi
+exec "${AL_REAL_CP:?}" "$@"
+EOF
+chmod +x "${AL_STUBS}/cp"
+AL_REAL_CP="$(command -v cp)"
+AL_PAUSE="${TMP}/actionlint-fetch-pause"
+rm -rf "${AL_TREE}/.cache"
+mkdir -p "$AL_PAUSE"
+PATH="${AL_STUBS}:${PATH}" AL_FIXTURE_ARCHIVE="${AL_ARCHIVE}/actionlint.tar.gz" \
+  AL_MOVE_LOG="$AL_MOVES" AL_REAL_MV="$AL_REAL_MV" AL_REAL_CP="$AL_REAL_CP" AL_PAUSE="$AL_PAUSE" \
+  bash "${AL_TREE}/scripts/kit/actionlint-check.sh" workflow.yml >"${AL_PAUSE}/out" 2>&1 &
+AL_PID=$!
+for _ in $(seq 1 300); do
+  [[ -e "${AL_PAUSE}/paused" ]] && break
+  sleep 0.1
+done
+AL_STAGED="$(ls -A "$AL_DIR" 2>/dev/null || true)"
+kill -TERM "$AL_PID" 2>/dev/null || true
+RC=0
+wait "$AL_PID" 2>/dev/null || RC=$?
+: >"${AL_PAUSE}/release"
+AL_LEFT="$(ls -A "$AL_DIR" 2>/dev/null || true)"
+if [[ "$AL_STAGED" == .actionlint.* && "$RC" -eq 143 && -z "$AL_LEFT" ]]; then
+  ok "an interrupted actionlint install leaves no staged copy"
+else
+  ko "interrupted actionlint install (rc=$RC, staged: ${AL_STAGED:-none}, left: ${AL_LEFT:-nothing})"
+  cat "${AL_PAUSE}/out" >&2
 fi
 
 echo "promote-deploy self-test: ${PASS} passed, ${FAIL} failed"
