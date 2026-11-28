@@ -296,6 +296,11 @@ migrations_dir = "migrations"
 EOF
 assert_exit "missing packages/ → 1" 1 "${NO_PKG}" "missing"
 
+# --- fixture: no wrangler config at all must fail: such a scan saw nothing ---
+NO_CONFIG="${TMP}/no-config"
+mkdir -p "${NO_CONFIG}/packages/auth/migrations" "${NO_CONFIG}/apps/foo-api/migrations"
+assert_exit "no wrangler config → 1" 1 "${NO_CONFIG}" "no wrangler config found"
+
 echo "== summary: ${PASS} passed, ${FAIL} failed =="
 if [[ "${FAIL}" -ne 0 ]]; then
   exit 1
