@@ -30,11 +30,11 @@ export function taskEnd(
 }
 
 /**
- * Runs the tasks `limit` at a time, started in recipe order. Once it has seen a failure it starts
- * no further task and waits for the running ones. `results` lists the started tasks in recipe
- * order.
+ * Runs the tasks `limit` at a time, started in the order given. Once it has seen a failure it
+ * starts no further task and waits for the running ones. `results` lists the started tasks in
+ * that order.
  *
- * Each task writes to a file of its own, so the log keeps one block per task, in recipe order:
+ * Each task writes to a file of its own, so the log keeps one block per task, in that order:
  * the earliest unfinished task is printed as it goes, a later one once those before it ended.
  * A file rather than a pipe: a task ends when its process exits, whatever it left running, and
  * its two streams stay in the order it wrote them. What it left running is printed until the

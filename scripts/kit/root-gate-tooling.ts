@@ -7,8 +7,8 @@ const count = 3
 // every shard, four does not shorten the longest one (go-silex/unkillable-kit#233).
 const together = 2
 // Median passing duration of each tooling task, in whole seconds, over six hosted Kit runs with
-// two tasks at a time (go-silex/unkillable-kit#235). A task takes longer beside another one than
-// alone, so these are not durations to add up. Product runners are not measured.
+// two tasks at a time (go-silex/unkillable-kit#235): the duration of a task beside another one,
+// which is longer than alone. Product runners are not measured.
 // Re-measure when a task changes cost: CI logs carry one `root-gate:task` record per task.
 export const toolingSeconds: ReadonlyMap<string, number> = new Map([
   ['test:root-gate', 59],
@@ -57,6 +57,15 @@ export const toolingSeconds: ReadonlyMap<string, number> = new Map([
   ['test:biome-strict', 1],
 ])
 const unmeasuredSeconds = 10
+// Tasks that keep the runner busy on their own: a Better Auth group runs one workspace per CPU,
+// up to four (go-silex/unkillable-kit#200). On the hosted Kit runner two groups side by side take
+// about twice as long each (go-silex/unkillable-kit#235).
+export const wideTasks: ReadonlySet<string> = new Set([
+  'test:root-gate-better-auth:issuers',
+  'test:root-gate-better-auth:resolution',
+  'test:root-gate-better-auth:cookies',
+  'test:root-gate-better-auth:enrollment',
+])
 const fail = (message: string): never => {
   throw new Error(message)
 }
@@ -78,23 +87,43 @@ export function toolingPlan(tasks: string[]) {
 }
 
 /**
- * Longest task first onto the least-loaded shard (lowest index on ties), so shards finish
- * together whatever the recipe order. Each shard keeps recipe order.
+ * Deals the tasks onto the least-loaded shard (lowest index on ties): the wide ones first, then
+ * the others, longest first each time. Shards finish together whatever the recipe order, and the
+ * wide tasks are spread over them.
+ *
+ * A shard runs `together` tasks at a time. It lists its longest other tasks, one fewer than that,
+ * then its wide tasks, then the rest, longest first: the wide tasks follow each other while those
+ * longest tasks last, and no long task starts late to end alone.
  */
-export function toolingShardTasks(tasks: string[], seconds = toolingSeconds): string[][] {
-  const shards = Array.from({ length: count }, () => ({ load: 0, tasks: new Set<string>() }))
+export function toolingShardTasks(
+  tasks: string[],
+  seconds = toolingSeconds,
+  wide = wideTasks,
+): string[][] {
+  const shards = Array.from({ length: count }, () => ({
+    load: 0,
+    wide: [] as string[],
+    others: [] as string[],
+  }))
   const weighed = tasks.map((task, position) => ({
     task,
     position,
+    wide: wide.has(task),
     weight: seconds.get(task) ?? unmeasuredSeconds,
   }))
-  weighed.sort((a, b) => b.weight - a.weight || a.position - b.position)
-  for (const { task, weight } of weighed) {
+  weighed.sort(
+    (a, b) => Number(b.wide) - Number(a.wide) || b.weight - a.weight || a.position - b.position,
+  )
+  for (const item of weighed) {
     const lightest = shards.reduce((best, shard) => (shard.load < best.load ? shard : best))
-    lightest.load += weight
-    lightest.tasks.add(task)
+    lightest.load += item.weight
+    lightest[item.wide ? 'wide' : 'others'].push(item.task)
   }
-  return shards.map((shard) => tasks.filter((task) => shard.tasks.has(task)))
+  return shards.map((shard) => [
+    ...shard.others.slice(0, together - 1),
+    ...shard.wide,
+    ...shard.others.slice(together - 1),
+  ])
 }
 
 function toolingTasks(tasks: string[], index: number) {

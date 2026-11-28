@@ -30,6 +30,11 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   `test:ci-preflight`, `test:root-gate-ci-context` and `test:product-root-gate`, each with its
   own `root-gate:task` record. The shard plan weighs all 44 tasks by their median duration with
   two tasks at a time (go-silex/unkillable-kit#235).
+- The Tooling shard plan is made for two tasks at a time. It deals the four Better Auth groups
+  first, so that they are spread over the shards: two groups side by side take about twice as
+  long each. A shard starts with its longest other task and its Better Auth groups, then runs
+  the rest, longest first, instead of following the recipe; its log blocks and its receipt
+  follow that order (go-silex/unkillable-kit#235).
 
 ### Deploy
 
