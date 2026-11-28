@@ -80,21 +80,21 @@ assert_output() {
 
 seed_extract_gate_stubs() {
   local dir="$1"
-  mkdir -p "${dir}/packages"/{core,types,auth,db,storage,ui,email,mcp,flows,tasks,comments,notifications,api-client,i18n}
+  mkdir -p "${dir}/packages"/{core,types,auth,db,storage,ui,email,mcp,flows,tasks,comments,notifications,api-client,i18n,changelog}
   mkdir -p "${dir}/apps"/{example-api,example-web,mcp-example}
   mkdir -p "${dir}/docs/kit/architecture/adr" "${dir}/scripts/kit"
   echo '{}' >"${dir}/package.json"
   echo '{}' >"${dir}/turbo.jsonc"
   echo '{}' >"${dir}/biome.json"
   local pkg app
-  for pkg in core types auth db storage ui email mcp flows tasks comments notifications api-client i18n; do
+  for pkg in core types auth db storage ui email mcp flows tasks comments notifications api-client i18n changelog; do
     printf '{"name":"@kit/%s"}\n' "$pkg" >"${dir}/packages/${pkg}/package.json"
   done
   for app in example-api example-web mcp-example; do
     echo '{}' >"${dir}/apps/${app}/package.json"
   done
-  printf "import '@kit/%s'\n" core auth db storage email flows tasks comments notifications >"${dir}/apps/example-api/imports.ts"
-  printf "import '@kit/%s'\n" ui types i18n api-client auth >"${dir}/apps/example-web/imports.ts"
+  printf "import '@kit/%s'\n" core auth db storage email flows tasks comments notifications changelog >"${dir}/apps/example-api/imports.ts"
+  printf "import '@kit/%s'\n" ui types i18n api-client auth changelog >"${dir}/apps/example-web/imports.ts"
   printf "import '@kit/mcp'\n" >"${dir}/apps/mcp-example/imports.ts"
   cp "${ROOT}/docs/kit/architecture/adr/0001-primary-axis-packages-compose-apps.md" \
     "${dir}/docs/kit/architecture/adr/"
