@@ -1,3 +1,6 @@
+import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+
 /**
  * The Bun flags of a gate launch: Bun loads no cwd `.env` and reads the empty gates config
  * instead of the tree's `bunfig.toml`, so neither file can set a variable, run a preload or
@@ -23,6 +26,39 @@ export function gateEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv
     ROOT_GATE_INVOKER_BUN_OPTIONS: invoker,
     BUN_OPTIONS: [invoker, '--no-env-file'].filter(Boolean).join(' '),
   }
+}
+
+/**
+ * The `[install]` settings the root `bunfig.toml` may carry: the Kit's release-age policy. Bun
+ * reads other `[install]` settings outside `bun install` (`auto`, `prefer`, `logLevel`) or runs
+ * code with them (`security.scanner`). A Kit change that needs another key adds it here.
+ */
+const installPolicy = ['minimumReleaseAge', 'minimumReleaseAgeExcludes']
+
+/**
+ * Why the runner refuses the root `bunfig.toml` of `root`, if it does. The file may set install
+ * policy only. Bun applies its other sections (`preload`, `define`, `[run]`, `[test]`…) to every
+ * Bun launch in the tree that does not use the gates config, and the gate flags cannot reach the
+ * launch that starts the runner. So the runner refuses such a file before any task runs.
+ */
+export function bunfigRefusal(root: string): string | undefined {
+  const path = join(root, 'bunfig.toml')
+  if (!existsSync(path)) return undefined
+  let config: Record<string, unknown>
+  try {
+    config = Bun.TOML.parse(readFileSync(path, 'utf8')) as Record<string, unknown>
+  } catch {
+    return 'root bunfig.toml cannot be read as TOML'
+  }
+  const { install = {}, ...sections } = config
+  const extra = Object.keys(sections)
+  // A table parses to a plain object; an array or a date value does not.
+  if (Object.prototype.toString.call(install) !== '[object Object]') extra.push('install')
+  else
+    for (const key of Object.keys(install as object))
+      if (!installPolicy.includes(key)) extra.push(`install.${key}`)
+  if (extra.length === 0) return undefined
+  return `root bunfig.toml may set only [install] ${installPolicy.join(', ')}; found: ${extra.join(', ')}`
 }
 
 /** The tasks of a lane recipe: the words after the runner script, whatever launch precedes it. */
