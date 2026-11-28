@@ -1,22 +1,25 @@
 /** Minimal R2 surface used by kit helpers (avoids workers-types DOM conflicts in packages). */
 export type KitR2Body = string | ArrayBuffer | ArrayBufferView
 
+export type KitR2Range = { offset: number; length?: number } | { suffix: number }
+
+type KitR2ObjectMetadata = { key: string; size?: number; httpEtag?: string }
+
 export type KitR2Bucket = {
   put(
     key: string,
     value: KitR2Body,
     options?: { httpMetadata?: { contentType?: string } },
   ): Promise<unknown>
-  get(key: string): Promise<KitR2ObjectBody | null>
+  get(key: string, options?: { range?: KitR2Range }): Promise<KitR2ObjectBody | null>
   delete(key: string): Promise<void>
-  head?(key: string): Promise<{ key: string } | null>
+  head?(key: string): Promise<KitR2ObjectMetadata | null>
   list?(opts?: { prefix?: string; limit?: number }): Promise<{
     objects: { key: string }[]
   }>
 }
 
-export type KitR2ObjectBody = {
-  key: string
+export type KitR2ObjectBody = KitR2ObjectMetadata & {
   body: ReadableStream
   httpMetadata?: { contentType?: string }
   text(): Promise<string>
@@ -119,10 +122,10 @@ export class StorageClient {
     return key
   }
 
-  async get(parts: string[]): Promise<KitR2ObjectBody | null> {
+  async get(parts: string[], options?: { range?: KitR2Range }): Promise<KitR2ObjectBody | null> {
     const key = this.key(...parts)
     this.assertUnderPrefix(key)
-    return this.bucket.get(key)
+    return options ? this.bucket.get(key, options) : this.bucket.get(key)
   }
 
   async delete(parts: string[]): Promise<void> {
@@ -131,14 +134,20 @@ export class StorageClient {
     await this.bucket.delete(key)
   }
 
-  async head(parts: string[]): Promise<{ key: string } | null> {
+  async head(parts: string[]): Promise<KitR2ObjectMetadata | null> {
     const key = this.key(...parts)
     this.assertUnderPrefix(key)
     if (typeof this.bucket.head === 'function') {
       return this.bucket.head(key)
     }
     const obj = await this.bucket.get(key)
-    return obj ? { key: obj.key } : null
+    if (!obj) return null
+    const { size, httpEtag } = obj
+    return {
+      key: obj.key,
+      ...(size !== undefined ? { size } : {}),
+      ...(httpEtag !== undefined ? { httpEtag } : {}),
+    }
   }
 
   async list(opts?: { subPrefix?: string; limit?: number }): Promise<{ key: string }[]> {

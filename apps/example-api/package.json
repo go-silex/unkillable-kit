@@ -21,6 +21,7 @@
     "@hono/zod-openapi": "1.6.3",
     "@kit/api-client": "workspace:*",
     "@kit/auth": "workspace:*",
+    "@kit/changelog": "workspace:*",
     "@kit/comments": "workspace:*",
     "@kit/core": "workspace:*",
     "@kit/db": "workspace:*",

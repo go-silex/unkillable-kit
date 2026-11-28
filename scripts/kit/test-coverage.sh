@@ -69,6 +69,7 @@ COVERAGE_MEDIUM=(
   packages/tasks
   packages/comments
   packages/notifications
+  packages/changelog
 )
 
 # Lower bar — large UI surface still expanding

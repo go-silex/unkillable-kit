@@ -20,6 +20,23 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   e-mail, base URL, Google sign-in) still throw from the call. The OIDC provider's version check
   still runs when the instance initialises its context, which now happens only after first use.
 
+### Changelog page
+
+- New `@kit/changelog`: a changelog page whose GIFs, videos and images live in the Product's own
+  R2 bucket. The root validates a source-controlled catalog (`defineChangelog`) and localizes it
+  (`changelogView`, `changelogViewSchema`); `@kit/changelog/server` serves only the media keys the
+  catalog lists, with `HEAD`, `ETag` and byte ranges; `@kit/changelog/react` renders the page.
+  The Kit mounts no route and adds no table: a Product composes it from the package README, and
+  nothing changes for a Product that does not (go-silex/unkillable-kit#257).
+- `bun run changelog:media` uploads media to the Product bucket under content-addressed keys
+  through Wrangler, without prompting; `--json` prints a machine-readable result.
+- Example API serves `GET /api/changelog` and `GET /api/changelog/media/{key}` behind the browser
+  session; Example Web's What's new page reads them. Its release notes no longer ship in the
+  SPA bundle.
+- `@kit/storage`: `KitR2Bucket.get` and `StorageClient.get` accept an optional byte range, and
+  `head` reports the object size and HTTP ETag when the binding does. Existing callers and test
+  doubles are unchanged.
+
 ### CI
 
 - A Tooling CI job runs two tasks of its shard at a time, and its log keeps one block per task.

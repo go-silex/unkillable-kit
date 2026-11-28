@@ -20,6 +20,8 @@ it('classifies the ALL registrations that do not have their own route budget', (
     '/api/admin/users': 1,
     '/api/admin/users/*': 1,
     '/api/auth/*': 2, // Native mount guard and handler; measured in the Better Auth suite.
+    '/api/changelog': 1,
+    '/api/changelog/*': 1,
     '/api/demo/*': 1,
     '/api/flows': 3,
     '/api/flows/*': 3,

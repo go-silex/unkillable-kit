@@ -70,6 +70,7 @@ required=(
   packages/notifications/package.json
   packages/api-client/package.json
   packages/i18n/package.json
+  packages/changelog/package.json
   apps/example-api/package.json
   apps/example-web/package.json
   apps/mcp-example/package.json
@@ -216,6 +217,10 @@ search_q '@kit/storage' apps/example-api || {
   echo "example-api must import @kit/storage" >&2
   exit 1
 }
+search_q '@kit/changelog' apps/example-api || {
+  echo "example-api must import @kit/changelog" >&2
+  exit 1
+}
 search_q '@kit/email' apps/example-api || {
   echo "example-api must import @kit/email" >&2
   exit 1
@@ -250,6 +255,10 @@ search_q '@kit/types' apps/example-web || {
 }
 search_q '@kit/i18n' apps/example-web || {
   echo "example-web must import @kit/i18n" >&2
+  exit 1
+}
+search_q '@kit/changelog' apps/example-web || {
+  echo "example-web must import @kit/changelog" >&2
   exit 1
 }
 search_q '@kit/api-client' apps/example-web || {

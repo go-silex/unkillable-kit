@@ -18,14 +18,25 @@ function memoryBucket(): KitR2Bucket & { keys: () => string[] } {
       store.set(key, typeof value === 'string' ? value : String(value))
       return { key }
     },
-    async get(key) {
+    async get(key, options) {
       const body = store.get(key)
       if (body === undefined) return null
+      const range = options?.range
+      const data = !range
+        ? body
+        : 'suffix' in range
+          ? body.slice(-range.suffix)
+          : body.slice(
+              range.offset,
+              range.length === undefined ? undefined : range.offset + range.length,
+            )
       return {
         key,
-        body: new Blob([body]).stream(),
+        body: new Blob([data]).stream(),
+        size: new Blob([body]).size,
+        httpEtag: '"fixture-etag"',
         async text() {
-          return body
+          return data
         },
       }
     },
@@ -33,7 +44,10 @@ function memoryBucket(): KitR2Bucket & { keys: () => string[] } {
       store.delete(key)
     },
     async head(key) {
-      return store.has(key) ? { key } : null
+      const body = store.get(key)
+      return body === undefined
+        ? null
+        : { key, size: new Blob([body]).size, httpEtag: '"fixture-etag"' }
     },
     async list(opts) {
       const p = opts?.prefix ?? ''
@@ -81,12 +95,39 @@ describe('StorageClient', () => {
     const key = await client.put(['n1', 'a.txt'], 'hello')
     expect(key).toBe('demo/n1/a.txt')
     expect(await (await client.get(['n1', 'a.txt']))!.text()).toBe('hello')
-    expect(await client.head(['n1', 'a.txt'])).toEqual({ key: 'demo/n1/a.txt' })
+    expect(await client.head(['n1', 'a.txt'])).toEqual({
+      key: 'demo/n1/a.txt',
+      size: 5,
+      httpEtag: '"fixture-etag"',
+    })
     const listed = await client.list({ subPrefix: 'n1' })
     expect(listed.some((o) => o.key === 'demo/n1/a.txt')).toBe(true)
     await client.delete(['n1', 'a.txt'])
     expect(await client.get(['n1', 'a.txt'])).toBeNull()
     expect(bucket.keys()).toEqual([])
+  })
+
+  it('reads only the selected bytes of an object under the prefix', async () => {
+    const bucket = memoryBucket()
+    await bucket.put('a.txt', 'outside')
+    await bucket.put('demo/a.txt', 'abcdef')
+    const client = new StorageClient(bucket, 'demo')
+    const range = await client.get(['a.txt'], { range: { offset: 2, length: 3 } })
+    expect(await new Response(range?.body).text()).toBe('cde')
+    const suffix = await client.get(['a.txt'], { range: { suffix: 2 } })
+    expect(await new Response(suffix?.body).text()).toBe('ef')
+  })
+
+  it('keeps metadata and missing-object behavior for buckets without head', async () => {
+    const { get, put, delete: remove } = memoryBucket()
+    const client = new StorageClient({ get, put, delete: remove }, 'demo')
+    await client.put(['a.txt'], 'été')
+    expect(await client.head(['a.txt'])).toEqual({
+      key: 'demo/a.txt',
+      size: 5,
+      httpEtag: '"fixture-etag"',
+    })
+    expect(await client.head(['missing.txt'])).toBeNull()
   })
 
   it('rejects path traversal in parts (put/get/delete)', async () => {
