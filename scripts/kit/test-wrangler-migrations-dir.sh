@@ -3,6 +3,8 @@
 #
 # Exit 0 only if fixture matrix + live kit tree pass.
 set -euo pipefail
+# shellcheck source=lib/hermetic-git.sh
+source "$(cd "$(dirname "$0")" && pwd -P)/lib/hermetic-git.sh"
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd -P)"
 SCRIPT="${ROOT}/scripts/kit/check-wrangler-migrations-dir.sh"
@@ -70,11 +72,13 @@ migrations_dir = "migrations"
 EOF
 assert_exit "app-local migrations_dir → 0" 0 "${OK_TREE}" "check-wrangler-migrations-dir: OK"
 
-# --- fixture: the scratch folder is not part of the tree ---
-# `.tmp/` is git-ignored; other self-tests build and remove fixtures there while this check runs.
+# --- fixture: a `.tmp/` folder in which git tracks no file is scratch space, not the tree ---
+# Other self-tests build and remove fixtures there while this check runs.
 SCRATCH="${TMP}/scratch"
 mkdir -p "${SCRATCH}/packages/auth/migrations" "${SCRATCH}/apps/foo-api/migrations" \
   "${SCRATCH}/.tmp/fixture" "${SCRATCH}/apps/foo-api/.tmp"
+git init -q "${SCRATCH}"
+echo '.tmp/' >"${SCRATCH}/.gitignore"
 cp "${OK_TREE}/apps/foo-api/wrangler.toml" "${SCRATCH}/apps/foo-api/wrangler.toml"
 cat >"${SCRATCH}/.tmp/fixture/wrangler.toml" <<'EOF'
 name = "scratch"
@@ -83,8 +87,40 @@ binding = "DB"
 migrations_dir = "../../packages/auth/migrations"
 EOF
 printf 'name = "half-written' >"${SCRATCH}/apps/foo-api/.tmp/wrangler.toml"
-assert_exit "scratch .tmp/ is not scanned → 0" 0 "${SCRATCH}" \
+git -C "${SCRATCH}" add .gitignore apps/foo-api/wrangler.toml
+assert_exit "untracked .tmp/ is not scanned → 0" 0 "${SCRATCH}" \
   "OK (1 wrangler files, 1 migrations_dir)"
+
+# A config that git tracks is part of the tree wherever it lies: its `.tmp/` folder is scanned.
+git -C "${SCRATCH}" add -f .tmp/fixture/wrangler.toml
+assert_exit "tracked config under .tmp/ → 1" 1 "${SCRATCH}" \
+  "packages/*/migrations are not the apply path"
+
+# Git exports GIT_DIR to hooks, and from a linked worktree it is absolute: the folder is still
+# looked up from where it lies, here two levels below the root.
+NESTED="${TMP}/scratch-nested"
+mkdir -p "${NESTED}/packages/auth/migrations" "${NESTED}/apps/foo-api/migrations" \
+  "${NESTED}/apps/foo-api/.tmp"
+git init -q "${NESTED}"
+cp "${OK_TREE}/apps/foo-api/wrangler.toml" "${NESTED}/apps/foo-api/wrangler.toml"
+cat >"${NESTED}/apps/foo-api/.tmp/wrangler.toml" <<'EOF'
+name = "nested"
+[[d1_databases]]
+binding = "DB"
+migrations_dir = "../../../packages/auth/migrations"
+EOF
+git -C "${NESTED}" add -f apps/foo-api/wrangler.toml apps/foo-api/.tmp/wrangler.toml
+GIT_DIR="${NESTED}/.git" assert_exit "tracked nested .tmp/ under a hook's GIT_DIR → 1" 1 \
+  "${NESTED}" "packages/*/migrations are not the apply path"
+
+# Outside a git work tree nothing says the folder is scratch space: it is scanned.
+NO_GIT="${TMP}/scratch-no-git"
+mkdir -p "${NO_GIT}/packages/auth/migrations" "${NO_GIT}/apps/foo-api/migrations" \
+  "${NO_GIT}/.tmp/fixture"
+cp "${OK_TREE}/apps/foo-api/wrangler.toml" "${NO_GIT}/apps/foo-api/wrangler.toml"
+cp "${SCRATCH}/.tmp/fixture/wrangler.toml" "${NO_GIT}/.tmp/fixture/wrangler.toml"
+GIT_CEILING_DIRECTORIES="${TMP}" assert_exit ".tmp/ outside a git work tree → 1" 1 \
+  "${NO_GIT}" "packages/*/migrations are not the apply path"
 
 # --- fixture: TOML points at packages/auth/migrations ---
 BAD_TOML="${TMP}/bad-toml"

@@ -64,9 +64,10 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   in CI; `lock-ranges:check` still resolves the Bun cache like the invoker's `bun install`
   (go-silex/unkillable-kit#242).
 - `wrangler-migrations:check` and `migrations-contract:check` no longer look for wrangler configs
-  under `.tmp/`, the git-ignored scratch folder where self-tests build and remove fixtures. A
-  check that ran beside such a self-test could read a half-built config or meet a folder that had
-  just been removed (go-silex/unkillable-kit#235).
+  in a `.tmp/` folder in which git tracks no file: scratch space, where self-tests build and
+  remove fixtures. A check that ran beside such a self-test could read a half-built config or
+  meet a folder that had just been removed. A `.tmp/` folder that holds a tracked file, or that
+  lies outside a git work tree, is read as before (go-silex/unkillable-kit#235).
 
 ### UI
 
