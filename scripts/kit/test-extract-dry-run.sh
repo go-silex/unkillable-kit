@@ -275,6 +275,27 @@ echo '#!/bin/sh' >"${FIX_TOOLS}/tools/checker.sh"
 assert_exit_match "tools/ resurrection fails" 1 'tools/ must stay empty' \
   "run_extract_gate '${FIX_TOOLS}'"
 
+# 11a) the launch line of `extract-dry-run` reads the tree it runs in. No case here runs the gate
+# on the checkout, so nothing else would notice an exported EXTRACT_ROOT that points it at another
+# tree. The real package.json line runs in a tree with a file under tools/, with the variable set
+# to a tree without one.
+BOUND="$TMP/bound"
+make_repo "${BOUND}"
+set_origin "${BOUND}" "https://github.com/Roxabi/roxabi-boilerplate-cf.git"
+seed_extract_gate_stubs "${BOUND}"
+mkdir -p "${BOUND}/tools" "${BOUND}/scripts/kit/lib"
+echo '#!/bin/sh' >"${BOUND}/tools/checker.sh"
+cp "${EXTRACT}" "${BOUND}/scripts/kit/"
+cp "${ROOT}/scripts/kit/lib/kit-apps.sh" "${BOUND}/scripts/kit/lib/"
+bun -e '
+  const fs = require("node:fs")
+  const launch = JSON.parse(fs.readFileSync(process.argv[1], "utf8")).scripts["extract-dry-run"]
+  fs.writeFileSync(process.argv[2], JSON.stringify({ scripts: { "extract-dry-run": launch } }))
+' "${ROOT}/package.json" "${BOUND}/package.json"
+assert_exit_match "an exported EXTRACT_ROOT cannot re-point extract-dry-run" 1 \
+  'tools/ must stay empty' \
+  "cd '${BOUND}' && env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GITHUB_REPOSITORY EXTRACT_ROOT='${KIT}' bun run extract-dry-run"
+
 # 11b) starter API with an opt-in schema set or no readable manifest → fail-closed (ADR-0022)
 FIX_STARTER="$TMP/starter-scope-fail"
 make_repo "${FIX_STARTER}"
