@@ -20,6 +20,13 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   e-mail, base URL, Google sign-in) still throw from the call. The OIDC provider's version check
   still runs when the instance initialises its context, which now happens only after first use.
 
+### CI
+
+- A Tooling CI job runs two tasks of its shard at a time, and its log keeps one block per task.
+  On the hosted Kit runner the slowest `Validate tooling` step took 93.5 s instead of 132 s, and
+  the last Tooling job ended 128 s into the run instead of 160 s (medians of six runs each).
+  Product runners were not measured (go-silex/unkillable-kit#233).
+
 ### Deploy
 
 - **Product action:** Workers Builds reads `package.json#packageManager`; Bun bumps need no
