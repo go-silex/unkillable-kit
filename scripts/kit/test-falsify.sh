@@ -239,7 +239,9 @@ fi
 TEMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/kit-falsify.XXXXXX")"
 trap 'rm -rf "${TEMP_DIR}"' EXIT
 mkdir -p "${TEMP_DIR}/packages/auth"
-tar -C "${ROOT}/packages/auth" --exclude=node_modules --exclude=.vitest -cf - . |
+# .turbo holds the log of a build of the workspace. A build beside this run (the other local
+# lane) rewrites it, and tar fails on a file that changes while it reads it.
+tar -C "${ROOT}/packages/auth" --exclude=node_modules --exclude=.vitest --exclude=.turbo -cf - . |
   tar -C "${TEMP_DIR}/packages/auth" -xf -
 ln -s "${ROOT}/packages/auth/node_modules" "${TEMP_DIR}/packages/auth/node_modules"
 ln -s "${ROOT}/node_modules" "${TEMP_DIR}/node_modules"
