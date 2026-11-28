@@ -8,6 +8,8 @@ const bytes = (...values: (number | string)[]): Uint8Array<ArrayBuffer> =>
     ),
   )
 
+const ebml = (...values: (number | string)[]) => bytes(0x1a, 0x45, 0xdf, 0xa3, ...values)
+
 describe('detectMediaExtension', () => {
   it.each([
     ['gif', bytes('GIF89a', 1, 0)],
@@ -17,7 +19,8 @@ describe('detectMediaExtension', () => {
     ['webp', bytes('RIFF', 0, 0, 0, 0, 'WEBPVP8 ')],
     ['mp4', bytes(0, 0, 0, 0x20, 'ftypisom', 0, 0, 2, 0)],
     ['mp4', bytes(0, 0, 0, 0x20, 'ftypmp42')],
-    ['webm', bytes(0x1a, 0x45, 0xdf, 0xa3, 0x9f, 0x42, 0x86, 0x81, 0x01, 0x42, 0x82, 0x84, 'webm')],
+    ['webm', ebml(0x8b, 0x42, 0x86, 0x81, 0x01, 0x42, 0x82, 0x84, 'webm')],
+    ['webm', ebml(0x40, 0x08, 0x42, 0x82, 0x40, 0x04, 'webm')],
   ])('detects %s', (extension, input) => {
     expect(detectMediaExtension(input)).toBe(extension)
   })
@@ -25,7 +28,16 @@ describe('detectMediaExtension', () => {
   it.each([
     ['QuickTime', bytes(0, 0, 0, 0x14, 'ftypqt  ')],
     ['HEIF', bytes(0, 0, 0, 0x18, 'ftypheic')],
-    ['Matroska', bytes(0x1a, 0x45, 0xdf, 0xa3, 0x42, 0x82, 0x88, 'matroska')],
+    ['Matroska', ebml(0x8b, 0x42, 0x82, 0x88, 'matroska')],
+    ['Matroska with webm in Void', ebml(0x91, 0x42, 0x82, 0x88, 'matroska', 0xec, 0x84, 'webm')],
+    ['webm only in Void', ebml(0x86, 0xec, 0x84, 'webm')],
+    ['webm beyond the header', ebml(0x80, 0x42, 0x82, 0x84, 'webm')],
+    ['DocType outside the header bound', ebml(0x86, 0x42, 0x82, 0x84, 'webm')],
+    ['DocType outside the available bytes', ebml(0x87, 0x42, 0x82, 0x84, 'web')],
+    ['longer DocType starting with webm', ebml(0x88, 0x42, 0x82, 0x85, 'webmX')],
+    ['truncated header size', ebml(0x40)],
+    ['unknown header size', ebml(0xff, 0x42, 0x82, 0x84, 'webm')],
+    ['unknown child size', ebml(0x89, 0x42, 0x82, 0x84, 'webm', 0xec, 0xff)],
     ['SVG', bytes('<svg xmlns="http://www.w3.org/2000/svg"/>')],
     ['truncated GIF', bytes('GIF8')],
     ['empty', bytes()],
@@ -44,6 +56,9 @@ describe('extensionForFileName', () => {
   it('refuses other or missing extensions', () => {
     expect(extensionForFileName('a.svg')).toBeNull()
     expect(extensionForFileName('README')).toBeNull()
+    expect(extensionForFileName('demo.constructor')).toBeNull()
+    expect(extensionForFileName('demo.toString')).toBeNull()
+    expect(extensionForFileName('demo.__proto__')).toBeNull()
   })
 })
 

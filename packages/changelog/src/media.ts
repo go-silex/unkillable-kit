@@ -62,7 +62,8 @@ const SOURCE_EXTENSIONS: Readonly<Record<string, ChangelogMediaExtension>> = {
 export function extensionForFileName(fileName: string): ChangelogMediaExtension | null {
   const dot = fileName.lastIndexOf('.')
   if (dot < 0) return null
-  return SOURCE_EXTENSIONS[fileName.slice(dot + 1).toLowerCase()] ?? null
+  const extension = fileName.slice(dot + 1).toLowerCase()
+  return Object.hasOwn(SOURCE_EXTENSIONS, extension) ? (SOURCE_EXTENSIONS[extension] ?? null) : null
 }
 
 const MP4_BRANDS: Readonly<Record<string, true>> = {
@@ -88,6 +89,40 @@ function startsWith(bytes: Uint8Array, signature: readonly number[]): boolean {
   return signature.every((byte, i) => bytes[i] === byte)
 }
 
+function readEbmlVint(bytes: Uint8Array, start: number, end: number, id = false) {
+  const first = bytes[start]
+  if (!first || start >= end) return null
+  // The first set bit marks the width: 1xxxxxxx is one byte, 01xxxxxx is two, etc.
+  const width = Math.clz32(first) - 23
+  const next = start + width
+  if (next > end || (id && width > 4)) return null
+  let value = id ? first : first & (0xff >>> width)
+  for (let i = start + 1; i < next; i++) value = value * 256 + bytes[i]!
+  // All value bits set denotes an unknown size; the header and its children need sizes.
+  if (!id && (!Number.isSafeInteger(value) || value === 2 ** (7 * width) - 1)) return null
+  return { value, next }
+}
+
+function isWebm(bytes: Uint8Array): boolean {
+  if (!startsWith(bytes, [0x1a, 0x45, 0xdf, 0xa3])) return false
+  const size = readEbmlVint(bytes, 4, bytes.length)
+  if (!size || size.value > bytes.length - size.next) return false
+  const end = size.next + size.value
+  let webm = false
+  for (let offset = size.next; offset < end; ) {
+    const id = readEbmlVint(bytes, offset, end, true)
+    if (!id) return false
+    const child = readEbmlVint(bytes, id.next, end)
+    if (!child || child.value > end - child.next) return false
+    if (id.value === 0x4282) {
+      if (webm || child.value !== 4 || ascii(bytes, child.next, 4) !== 'webm') return false
+      webm = true
+    }
+    offset = child.next + child.value
+  }
+  return webm
+}
+
 /**
  * Type of a media file from its first bytes, else `null`. An MP4 needs a known
  * ISO base media brand (QuickTime and HEIF are refused); a WebM needs the EBML
@@ -103,9 +138,7 @@ export function detectMediaExtension(bytes: Uint8Array): ChangelogMediaExtension
   if (bytes.length >= 12 && ascii(bytes, 4, 4) === 'ftyp' && MP4_BRANDS[ascii(bytes, 8, 4)]) {
     return 'mp4'
   }
-  if (startsWith(bytes, [0x1a, 0x45, 0xdf, 0xa3]) && ascii(bytes, 0, 64).includes('webm')) {
-    return 'webm'
-  }
+  if (isWebm(bytes)) return 'webm'
   return null
 }
 

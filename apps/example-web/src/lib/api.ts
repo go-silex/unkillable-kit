@@ -12,7 +12,7 @@ import type { Messages } from '../messages/fr'
 
 export { ApiError, apiErrorFieldErrors, fieldErrorsFirstMessages, HttpError }
 
-const API_BASE = import.meta.env.VITE_API_URL ?? ''
+export const API_BASE = import.meta.env.VITE_API_URL ?? ''
 let principalGeneration = 0
 let impersonationId = 'none'
 

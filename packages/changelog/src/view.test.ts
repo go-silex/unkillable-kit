@@ -24,8 +24,8 @@ const catalog = defineChangelog({
       title: { fr: 'Récente', en: '  ' },
       summary: { fr: 'Résumé', en: 'Summary' },
       items: [
-        { text: { fr: 'Nouveau', en: 'New' }, category: 'new' },
-        { text: { fr: 'Sans catégorie' } },
+        { text: { fr: 'Nouveau', en: ' New ' }, category: 'new' },
+        { text: { fr: ' Sans catégorie ', en: ' ' } },
       ],
       media: [
         { key: GIF, alt: { fr: 'Animation', en: 'Animation EN' }, width: 640, height: 360 },

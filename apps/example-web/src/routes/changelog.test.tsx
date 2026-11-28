@@ -1,9 +1,15 @@
-import { screen } from '@testing-library/react'
+import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { expect, it, vi } from 'vitest'
 import { useLocale } from '../lib/locale'
 import { renderWithAppProviders } from '../test/render'
 import { ChangelogPage } from './changelog'
+
+const apiBase = vi.hoisted(() => {
+  const base = 'https://api.example.com/gateway'
+  vi.stubEnv('VITE_API_URL', base)
+  return base
+})
 
 function LocaleButton() {
   const { setLocale } = useLocale()
@@ -14,7 +20,7 @@ function LocaleButton() {
   )
 }
 
-it('loads release notes and changes the API locale and visible copy when the user switches language', async () => {
+it('renders API-hosted media and keeps the previous release visible while switching locales', async () => {
   const release = {
     id: 'kit-media',
     anchor: 'v1-4-0',
@@ -22,23 +28,32 @@ it('loads release notes and changes the API locale and visible copy when the use
     date: '2026-09-24',
     latest: true,
     items: [],
-    media: [],
+    media: [
+      { kind: 'image', type: 'image/gif', url: '/api/changelog/media/demo.gif', alt: 'Demo GIF' },
+      {
+        kind: 'video',
+        type: 'video/mp4',
+        url: '/api/changelog/media/demo.mp4',
+        posterUrl: '/api/changelog/media/poster.png',
+        alt: 'Demo clip',
+      },
+    ],
   }
-  vi.stubGlobal('fetch', async (url: string) => {
-    if (url === '/api/changelog?locale=fr') {
+  let finishEnglish!: (response: Response) => void
+  const english = new Promise<Response>((resolve) => {
+    finishEnglish = resolve
+  })
+  const fetch = vi.fn(async (url: string) => {
+    if (url === `${apiBase}/api/changelog?locale=fr`) {
       return Response.json({
         locale: 'fr',
         releases: [{ ...release, title: 'Notes illustrées' }],
       })
     }
-    if (url === '/api/changelog?locale=en') {
-      return Response.json({
-        locale: 'en',
-        releases: [{ ...release, title: 'Illustrated notes' }],
-      })
-    }
+    if (url === `${apiBase}/api/changelog?locale=en`) return english
     return new Response(null, { status: 404 })
   })
+  vi.stubGlobal('fetch', fetch)
   renderWithAppProviders(
     <>
       <LocaleButton />
@@ -47,10 +62,33 @@ it('loads release notes and changes the API locale and visible copy when the use
   )
 
   expect(screen.getByRole('status')).toHaveTextContent('Chargement…')
-  expect(await screen.findByRole('region', { name: 'Notes illustrées' })).toBeVisible()
+  const french = await screen.findByRole('region', { name: 'Notes illustrées' })
+  expect(french).toBeVisible()
   expect(screen.getByText('Dernière version')).toBeVisible()
+  expect(screen.getByRole('img', { name: 'Demo GIF' })).toHaveAttribute(
+    'src',
+    'https://api.example.com/gateway/api/changelog/media/demo.gif',
+  )
+  const clip = screen.getByLabelText('Demo clip')
+  expect(clip).toHaveAttribute(
+    'src',
+    'https://api.example.com/gateway/api/changelog/media/demo.mp4',
+  )
+  expect(clip).toHaveAttribute(
+    'poster',
+    'https://api.example.com/gateway/api/changelog/media/poster.png',
+  )
 
   await userEvent.setup().click(screen.getByRole('button', { name: 'English' }))
+  await waitFor(() =>
+    expect(fetch).toHaveBeenCalledWith(`${apiBase}/api/changelog?locale=en`, expect.anything()),
+  )
+  expect(screen.getByRole('region', { name: 'Notes illustrées' })).toBe(french)
+  expect(screen.queryByRole('status')).not.toBeInTheDocument()
+
+  finishEnglish(
+    Response.json({ locale: 'en', releases: [{ ...release, title: 'Illustrated notes' }] }),
+  )
 
   expect(await screen.findByRole('region', { name: 'Illustrated notes' })).toBeVisible()
   expect(screen.queryByRole('region', { name: 'Notes illustrées' })).not.toBeInTheDocument()

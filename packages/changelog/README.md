@@ -40,7 +40,7 @@ export const changelog = defineChangelog({
       version: '1.4.0',
       date: '2026-11-28',
       title: { fr: 'Recherche plus rapide', en: 'Faster search' },
-      summary: { en: 'Results appear while you type.' },
+      summary: { fr: 'Les résultats arrivent pendant la saisie.', en: 'Results appear while you type.' },
       items: [
         { text: { fr: 'Résultats instantanés', en: 'Instant results' }, category: 'new' },
         { text: { fr: 'Filtres conservés', en: 'Filters are kept' }, category: 'fixed' },
@@ -51,7 +51,7 @@ export const changelog = defineChangelog({
 })
 ```
 
-Rules: release ids are lowercase slugs; versions are unique and give the anchor (`1.4.0` → `#v1-4-0`); dates are `YYYY-MM-DD`; the default locale has text for every title, summary, item and alt text; media keys are `<sha256>.<gif|png|jpg|webp|mp4|webm>`; a poster is an image key on a video. Text is plain: no Markdown, no HTML. Releases are shown newest first (date, then id); the first one carries the "latest" badge.
+Rules: release ids are lowercase slugs; versions are unique and give the anchor (`1.4.0` → `#v1-4-0`); dates are `YYYY-MM-DD`; the default locale has text for every title, summary, item and alt text, and within a release no two items show the same text in any locale (after fallback); media keys are `<sha256>.<gif|png|jpg|webp|mp4|webm>`; a poster is an image key on a video. Text is plain: no Markdown, no HTML. Releases are shown newest first (date, then id); the first one carries the "latest" badge. The returned catalog is a frozen copy: editing the input object afterwards changes nothing.
 
 ### 3. Mount the routes behind your guard
 
@@ -86,7 +86,7 @@ routes.get('/api/changelog/media/:key', (c) =>
 )
 ```
 
-`serveChangelogMedia` serves only keys listed in the catalog: any other key is a 404 before any storage read, so a request never chooses a bucket key. `Content-Type` comes from the key's extension, never from the stored object. Responses carry `X-Content-Type-Options: nosniff`, `Content-Disposition: inline`, `Cache-Control: private, max-age=31536000, immutable`, `ETag` and `Accept-Ranges: bytes`, and the handler answers `HEAD`, `If-None-Match` and single byte ranges (video seeking needs them). The long private cache is safe because a changed file gets a new key.
+`serveChangelogMedia` serves only keys listed in the catalog: any other key is a 404 before any storage read, so a request never chooses a bucket key. `Content-Type` comes from the key's extension, never from the stored object. Responses carry `X-Content-Type-Options: nosniff`, `Content-Disposition: inline`, `Cache-Control: private, no-cache`, `ETag` and `Accept-Ranges: bytes`, and the handler answers `HEAD`, `If-None-Match` and single byte ranges on `GET` (video seeking needs them). `no-cache` lets the browser keep the bytes but makes it ask the API before each reuse, so a signed-out or revoked session stops seeing the media; an unchanged file costs a `304`.
 
 Declare the routes with `createRoute` if your App publishes an OpenAPI document; the reference does.
 
@@ -99,16 +99,21 @@ import { changelogViewSchema } from '@kit/changelog'
 import { ChangelogView } from '@kit/changelog/react'
 
 const view = changelogViewSchema.parse(await apiFetch(`/api/changelog?locale=${locale}`))
-return <ChangelogView view={view} messages={m.changelog} />
+return (
+  <ChangelogView
+    view={view}
+    messages={{ versions: 'Versions', latest: 'Dernière version', categories: { new: 'Nouveau' } }}
+  />
+)
 ```
 
-`messages` overrides the English defaults (`changelogMessages` in `@kit/i18n`). Tailwind v4 only scans the sources you list: add the package to your App stylesheet, as Example Web does.
+`messages` overrides any of the English defaults (`changelogMessages` in `@kit/i18n`: `versions`, `latest`, `empty`, `categories.new|improved|fixed`, `mediaUnavailable`); Example Web maps its flat catalog keys onto it. The App needs `@kit/changelog`, `@kit/ui` and `@kit/i18n`, React 19 and Tailwind v4 with the Kit UI theme, as Example Web has; Tailwind only scans the sources you list, so add the package to your App stylesheet:
 
 ```css
 @source "../../../packages/changelog/src/react/**/*.{ts,tsx}";
 ```
 
-Media URLs are relative, so the reference assumes the SPA and the API share an origin and the session cookie. With another topology, the cookie, CORS and Content-Security-Policy (`img-src` and `media-src` for the API origin) are the Product's to configure.
+The DTO's media URLs are API paths (`/api/changelog/media/<key>`). When the SPA and the API share an origin, use them as they are. When the API has its own origin (Example Web with `VITE_API_URL`), resolve them against the API base, as Example Web's `useChangelog` does, and allow that origin in `img-src` and `media-src` of the SPA's Content-Security-Policy. Media elements send cookies without CORS, so the session cookie must reach the API origin from the SPA: same-site origins work; a cross-site API needs a same-origin proxy for both routes.
 
 ### 5. Upload the media
 
@@ -116,13 +121,15 @@ Media URLs are relative, so the reference assumes the SPA and the API share an o
 bun run changelog:media -- --bucket <bucket-name> --remote --config apps/<product>-api/wrangler.toml [--env production] clips/search.mp4 clips/search-poster.png
 ```
 
-The command never prompts. It checks every file before uploading any (a regular file of at most 50 MiB whose bytes match its extension), stores each one at `<prefix>/<sha256>.<ext>` through Wrangler, and prints a `media` entry to paste per file. `--json` prints one JSON array instead (`source`, `key`, `type`, `bytes`), `--dry-run` uploads nothing, `--prefix` changes the prefix (`changelog` by default) and `--local` writes to Wrangler's local state for `wrangler dev`. Any usage error exits 2; any validation or upload failure exits 1.
+The command never prompts. It checks every file before uploading any (a regular file of at most 50 MiB whose bytes match its extension), then streams the checked bytes to `wrangler r2 object put` at `<prefix>/<sha256>.<ext>`, and prints a `media` entry to paste per file (`{ key, alt: {} }`: fill the alt text, at least in the default locale; `defineChangelog` rejects it until then). `--json` prints one JSON array instead (`source`, `key`, `type`, `bytes`), `--dry-run` uploads nothing, and `--prefix` changes the prefix (`changelog` by default; lowercase letters, digits, `.`, `_`, `-` and `/`). Any usage error exits 2; any validation or upload failure exits 1.
 
-Keep the source files outside the repository. Upload first, then deploy the catalog that references them: a deployed key without its object answers 404.
+`--config` is required: the command runs the Wrangler installed for that App's workspace (never a global one) from the config's directory. With `--local`, objects land in that App's local state, where its `wrangler dev` reads them; `--persist-to <dir>` follows a custom `wrangler dev --persist-to`. With `--remote`, the command first asks Wrangler for the bucket's Basin Catalog status and refuses to upload if it is enabled or unknown, because Wrangler would otherwise force the write without asking.
+
+Keep the source files outside the repository. Upload first, then deploy the catalog that references them: a deployed key without its object answers 404, and an open page shows the alt text until it is reloaded.
 
 ## Limits
 
-- GIFs animate even under `prefers-reduced-motion`; videos do not autoplay there. Prefer MP4 or WebM for anything longer than a few seconds.
+- GIFs animate even under `prefers-reduced-motion`. Videos play only while visible and never under reduced motion. Prefer MP4 or WebM for anything longer than a few seconds.
 - No unread state, notifications, feed, search or per-release page.
 - Replacing a clip means uploading the new file and editing the catalog; the old object stays until you delete it (`wrangler r2 object delete`).
 

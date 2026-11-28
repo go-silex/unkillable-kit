@@ -1,7 +1,8 @@
 import { type ChangelogMessages, changelogMessages } from '@kit/i18n'
 import { Badge, Card, CardContent, CardDescription, CardHeader } from '@kit/ui'
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
 import type { ChangelogMediaView, ChangelogView as ChangelogViewData } from '../view'
+import { useChangelogAnchor } from './use-changelog-anchor'
 
 type MessageOverrides = Partial<Omit<ChangelogMessages, 'categories'>> & {
   categories?: Partial<ChangelogMessages['categories']>
@@ -26,14 +27,19 @@ function createDateFormatter(locale: string) {
   }
 }
 
+const reducedMotionQuery = '(prefers-reduced-motion: reduce)'
+
 function allowsAutoplay() {
-  const preference = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')
-  return preference?.matches === false
+  return globalThis.matchMedia?.(reducedMotionQuery).matches === false
+}
+
+function subscribeToReducedMotion(onChange: () => void) {
+  const preference = globalThis.matchMedia?.(reducedMotionQuery)
+  preference?.addEventListener('change', onChange)
+  return () => preference?.removeEventListener('change', onChange)
 }
 
 const mediaClass = 'max-h-64 w-full rounded-md border object-contain'
-const anchorReleaseEvents = ['wheel', 'touchstart', 'keydown', 'pointerdown'] as const
-const anchorSettleMs = 5_000
 
 function ReleaseMedia({
   media,
@@ -45,6 +51,39 @@ function ReleaseMedia({
   unavailable: string
 }) {
   const [failed, setFailed] = useState(false)
+  const videoRef = useRef<HTMLVideoElement>(null)
+
+  useEffect(() => {
+    const video = videoRef.current
+    if (!video || failed) return
+    if (!autoplay) {
+      if (!video.paused) video.pause()
+      return
+    }
+    if (typeof IntersectionObserver === 'undefined') return
+
+    let observing = true
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const entry = entries.at(-1)
+        if (!(observing && entry)) return
+        if (entry.isIntersecting && entry.intersectionRatio >= 0.5) {
+          // Autoplay can still be denied by the browser.
+          void video.play().catch(() => {})
+        } else {
+          video.pause()
+        }
+      },
+      { threshold: 0.5 },
+    )
+    observer.observe(video)
+    return () => {
+      observing = false
+      observer.disconnect()
+      if (!video.paused) video.pause()
+    }
+  }, [autoplay, failed])
+
   const onError = () => setFailed(true)
   if (failed) {
     return (
@@ -69,6 +108,7 @@ function ReleaseMedia({
   }
   return (
     <video
+      ref={videoRef}
       src={media.url}
       controls
       muted
@@ -79,7 +119,6 @@ function ReleaseMedia({
       width={media.width}
       height={media.height}
       aria-label={media.alt}
-      autoPlay={autoplay}
       className={mediaClass}
       onError={onError}
     />
@@ -89,49 +128,8 @@ function ReleaseMedia({
 export function ChangelogView({ view, messages, formatDate }: ChangelogViewProps) {
   const id = useId()
   const rootRef = useRef<HTMLDivElement>(null)
-  const [autoplay] = useState(allowsAutoplay)
-
-  useEffect(() => {
-    const root = rootRef.current
-    const hash = window.location.hash
-    if (!(root && hash)) return
-
-    let anchor: string
-    try {
-      anchor = decodeURIComponent(hash.slice(1))
-    } catch {
-      return
-    }
-    if (!view.releases.some((release) => release.anchor === anchor)) return
-
-    const target = root.ownerDocument.getElementById(anchor)
-    if (!(target && root.contains(target))) return
-    target.scrollIntoView?.()
-    if (typeof ResizeObserver === 'undefined') return
-
-    // Media above the target can change its position after the first scroll.
-    let following = true
-    const observer = new ResizeObserver(() => {
-      if (following) target.scrollIntoView?.()
-    })
-    const timer = window.setTimeout(stopFollowing, anchorSettleMs)
-
-    function stopFollowing() {
-      if (!following) return
-      following = false
-      observer.disconnect()
-      window.clearTimeout(timer)
-      for (const event of anchorReleaseEvents) {
-        window.removeEventListener(event, stopFollowing, true)
-      }
-    }
-
-    for (const event of anchorReleaseEvents) {
-      window.addEventListener(event, stopFollowing, { capture: true, passive: true })
-    }
-    observer.observe(root)
-    return stopFollowing
-  }, [view])
+  const autoplay = useSyncExternalStore(subscribeToReducedMotion, allowsAutoplay, () => false)
+  useChangelogAnchor(rootRef, view.releases)
 
   const labels = {
     ...changelogMessages,

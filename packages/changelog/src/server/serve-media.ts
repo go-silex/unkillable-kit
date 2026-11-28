@@ -35,7 +35,7 @@ export async function serveChangelogMedia({
   catalog,
   storage,
 }: ServeChangelogMediaOptions): Promise<Response> {
-  if (!catalog.mediaKeys.has(key)) throw AppError.notFound()
+  if (!catalog.mediaKeys.includes(key)) throw AppError.notFound()
   const media = parseMediaKey(key)
   if (!media) throw AppError.notFound()
 
@@ -51,7 +51,7 @@ export async function serveChangelogMedia({
     'Content-Type': media.type,
     'X-Content-Type-Options': 'nosniff',
     'Content-Disposition': 'inline',
-    'Cache-Control': 'private, max-age=31536000, immutable',
+    'Cache-Control': 'private, no-cache',
     'Accept-Ranges': 'bytes',
     'Content-Length': String(size),
   })
@@ -59,6 +59,7 @@ export async function serveChangelogMedia({
   if (matchesIfNoneMatch(request.headers.get('If-None-Match'), httpEtag)) {
     return new Response(null, { status: 304, headers })
   }
+  if (request.method === 'HEAD') return new Response(null, { headers })
 
   const range = rangeFor(request.headers, httpEtag, size)
   if (range === 'unsatisfiable') {
@@ -73,7 +74,6 @@ export async function serveChangelogMedia({
     headers.set('Content-Range', `bytes ${range.start}-${range.end}/${size}`)
     headers.set('Content-Length', String(length))
   }
-  if (request.method === 'HEAD') return new Response(null, { status, headers })
 
   const body = await storage.get(
     parts,

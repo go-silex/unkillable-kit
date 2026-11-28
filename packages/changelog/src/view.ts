@@ -4,6 +4,7 @@ import {
   type ChangelogCatalog,
   type ChangelogText,
   releaseAnchor,
+  resolveChangelogText,
 } from './catalog'
 import { CHANGELOG_MEDIA_TYPES, parseMediaKey } from './media'
 
@@ -61,10 +62,8 @@ export function changelogView<L extends string>(
   const locale: string = (catalog.locales as readonly string[]).includes(requested)
     ? requested
     : catalog.defaultLocale
-  const pick = (text: ChangelogText<L>): string => {
-    const value = (text as Record<string, string | undefined>)[locale]
-    return value?.trim() ? value : (text[catalog.defaultLocale] ?? '')
-  }
+  const pick = (text: ChangelogText<L>) =>
+    resolveChangelogText(text, locale, catalog.defaultLocale) ?? ''
 
   return {
     locale,
@@ -77,7 +76,7 @@ export function changelogView<L extends string>(
       title: pick(release.title),
       ...(release.summary ? { summary: pick(release.summary) } : {}),
       items: release.items.map((item) => ({
-        text: pick(item.text),
+        text: pick(item.text).trim(),
         ...(item.category ? { category: item.category } : {}),
       })),
       media: (release.media ?? []).map((media) => {

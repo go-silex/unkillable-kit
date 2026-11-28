@@ -27,13 +27,13 @@ const headersFor = (length: number) => ({
   'Content-Type': 'video/mp4',
   'X-Content-Type-Options': 'nosniff',
   'Content-Disposition': 'inline',
-  'Cache-Control': 'private, max-age=31536000, immutable',
+  'Cache-Control': 'private, no-cache',
   ETag: etag,
   'Accept-Ranges': 'bytes',
   'Content-Length': String(length),
 })
 
-function fixture() {
+function fixture(bytes: string = 'abcdefghij') {
   const head = vi.fn<NonNullable<KitR2Bucket['head']>>(async (name) =>
     name === objectKey ? { key: name, size: bytes.length, httpEtag: etag } : null,
   )
@@ -120,22 +120,60 @@ describe('serveChangelogMedia', () => {
     },
   )
 
-  it.each([
-    [undefined, 200, 10, null],
-    ['bytes=2-4', 206, 3, 'bytes 2-4/10'],
-    ['bytes=10-', 416, 0, 'bytes */10'],
-  ] as const)(
-    'answers HEAD %s without opening the body',
-    async (range, status, length, contentRange) => {
+  it('returns 304 instead of a partial GET for a matching validator', async () => {
+    const { serve, get } = fixture()
+    const response = await serve({ headers: { 'If-None-Match': etag, Range: 'bytes=2-4' } })
+    expect(response.status).toBe(304)
+    expect(response.headers.get('Content-Range')).toBeNull()
+    expect(response.body).toBeNull()
+    expect(get).not.toHaveBeenCalled()
+  })
+
+  it('streams the full GET for a non-matching validator', async () => {
+    const { serve } = fixture()
+    const response = await serve({ headers: { 'If-None-Match': '"different"' } })
+    expect(response.status).toBe(200)
+    expect(await response.text()).toBe(bytes)
+  })
+
+  it.each([undefined, 'bytes=2-4', 'bytes=10-'])(
+    'ignores Range %s on HEAD without opening the body',
+    async (range) => {
       const { serve, get } = fixture()
       const response = await serve({ method: 'HEAD', headers: range ? { Range: range } : {} })
-      expect(response.status).toBe(status)
-      expectHeaders(response, headersFor(length))
-      expect(response.headers.get('Content-Range')).toBe(contentRange)
+      expect(response.status).toBe(200)
+      expectHeaders(response, headersFor(10))
+      expect(response.headers.get('Content-Range')).toBeNull()
       expect(response.body).toBeNull()
       expect(get).not.toHaveBeenCalled()
     },
   )
+
+  it('honours If-None-Match on HEAD without opening the body', async () => {
+    const { serve, get } = fixture()
+    const response = await serve({
+      method: 'HEAD',
+      headers: { 'If-None-Match': etag, Range: 'bytes=2-4' },
+    })
+    expect(response.status).toBe(304)
+    expectHeaders(response, headersFor(10))
+    expect(response.headers.get('Content-Range')).toBeNull()
+    expect(response.body).toBeNull()
+    expect(get).not.toHaveBeenCalled()
+  })
+
+  it('streams an empty object but rejects ranges on it', async () => {
+    const { serve } = fixture('')
+    const full = await serve()
+    expect(full.status).toBe(200)
+    expectHeaders(full, headersFor(0))
+    expect(await full.text()).toBe('')
+
+    const partial = await serve({ headers: { Range: 'bytes=0-' } })
+    expect(partial.status).toBe(416)
+    expect(partial.headers.get('Content-Range')).toBe('bytes */0')
+    expect(partial.body).toBeNull()
+  })
 
   it.each([
     ['bytes=2-4', 'cde', 'bytes 2-4/10'],

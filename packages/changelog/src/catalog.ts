@@ -1,3 +1,4 @@
+import { snapshotRelease } from './catalog-snapshot'
 import { parseMediaKey } from './media'
 
 /** Text per locale; the catalog's default locale is required wherever text is. */
@@ -45,8 +46,8 @@ export type ChangelogCatalog<L extends string = string> = {
   readonly defaultLocale: L
   /** Newest first: date descending, then id ascending. */
   readonly releases: readonly ChangelogRelease<L>[]
-  /** Every object key the catalog references, posters included: the only keys a media route serves. */
-  readonly mediaKeys: ReadonlySet<string>
+  /** Sorted keys referenced by the catalog, posters included: the only keys a media route serves. */
+  readonly mediaKeys: readonly string[]
 }
 
 export class ChangelogCatalogError extends Error {
@@ -70,18 +71,34 @@ export function releaseAnchor(version: string): string {
 function isCalendarDate(value: string): boolean {
   const match = DATE_PATTERN.exec(value)
   if (!match) return false
-  const [year, month, day] = match.slice(1).map(Number) as [number, number, number]
-  const date = new Date(Date.UTC(year, month - 1, day))
-  return (
-    date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day
-  )
+  const year = Number(match[1])
+  const month = Number(match[2])
+  const day = Number(match[3])
+  if (month < 1 || month > 12 || day < 1) return false
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0)
+  const days = month === 2 ? (leap ? 29 : 28) : [4, 6, 9, 11].includes(month) ? 30 : 31
+  return day <= days
 }
 
 function isPositiveInteger(value: unknown): boolean {
-  return typeof value === 'number' && Number.isInteger(value) && value > 0
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0
 }
 
 type Check = (condition: boolean, issue: string) => void
+
+function ownText(text: ChangelogText, locale: string): string | undefined {
+  const value = Object.prototype.propertyIsEnumerable.call(text, locale) ? text[locale] : undefined
+  return typeof value === 'string' ? value : undefined
+}
+
+export function resolveChangelogText(
+  text: ChangelogText,
+  locale: string,
+  defaultLocale: string,
+): string | undefined {
+  const value = ownText(text, locale)
+  return value?.trim() ? value : ownText(text, defaultLocale)
+}
 
 function checkText(
   check: Check,
@@ -89,20 +106,20 @@ function checkText(
   where: string,
   locales: readonly string[],
   defaultLocale: string,
-): void {
-  if (text === null || typeof text !== 'object') {
+): text is ChangelogText {
+  if (text === null || typeof text !== 'object' || Array.isArray(text)) {
     check(false, `${where}: missing text`)
-    return
+    return false
   }
   for (const [locale, value] of Object.entries(text)) {
     check(locales.includes(locale), `${where}: unknown locale "${locale}"`)
     check(typeof value === 'string', `${where}.${locale}: not a string`)
   }
-  const fallback = text[defaultLocale]
   check(
-    typeof fallback === 'string' && fallback.trim() !== '',
+    Boolean(ownText(text, defaultLocale)?.trim()),
     `${where}: missing text for default locale "${defaultLocale}"`,
   )
+  return true
 }
 
 function checkMedia(
@@ -112,20 +129,59 @@ function checkMedia(
   locales: readonly string[],
   defaultLocale: string,
 ): void {
-  const parsed = parseMediaKey(media.key)
-  check(parsed !== null, `${where}: key "${media.key}" is not <sha256>.<gif|png|jpg|webp|mp4|webm>`)
-  checkText(check, media.alt, `${where}.alt`, locales, defaultLocale)
-  const sized = media.width !== undefined || media.height !== undefined
+  const parsed = typeof media.key === 'string' ? parseMediaKey(media.key) : null
   check(
-    !sized || (isPositiveInteger(media.width) && isPositiveInteger(media.height)),
-    `${where}: width and height must both be positive integers`,
+    parsed !== null,
+    `${where}.key: key "${media.key}" is not <sha256>.<gif|png|jpg|webp|mp4|webm>`,
   )
+  checkText(check, media.alt, `${where}.alt`, locales, defaultLocale)
+  if (media.width !== undefined || media.height !== undefined) {
+    for (const field of ['width', 'height'] as const) {
+      check(
+        isPositiveInteger(media[field]),
+        `${where}.${field}: width and height must both be positive safe integers`,
+      )
+    }
+  }
   if (media.poster !== undefined) {
-    check(parsed?.kind === 'video', `${where}: a poster is only allowed on a video`)
+    check(parsed?.kind === 'video', `${where}.poster: a poster is only allowed on a video`)
     check(
-      parseMediaKey(media.poster)?.kind === 'image',
-      `${where}: poster "${media.poster}" is not an image key`,
+      typeof media.poster === 'string' && parseMediaKey(media.poster)?.kind === 'image',
+      `${where}.poster: poster "${media.poster}" is not an image key`,
     )
+  }
+}
+
+function checkItems(
+  check: Check,
+  items: readonly ChangelogItem[],
+  where: string,
+  locales: readonly string[],
+  defaultLocale: string,
+): void {
+  if (!Array.isArray(items)) {
+    check(false, `${where}: must be an array`)
+    return
+  }
+  // The rendered text is the item's identity, including when it falls back.
+  const texts = new Map(locales.map((locale) => [locale, new Set<string>()]))
+  for (const [i, item] of items.entries()) {
+    const path = `${where}[${i}]`
+    if (item === null || typeof item !== 'object' || Array.isArray(item)) {
+      check(false, `${path}: must be an object`)
+      continue
+    }
+    check(
+      item.category === undefined || CHANGELOG_CATEGORIES.includes(item.category),
+      `${path}: unknown category "${item.category}"`,
+    )
+    if (!checkText(check, item.text, `${path}.text`, locales, defaultLocale)) continue
+    for (const [locale, seen] of texts) {
+      const value = resolveChangelogText(item.text, locale, defaultLocale)?.trim()
+      if (!value) continue
+      check(!seen.has(value), `${path}.text: duplicate "${locale}" text`)
+      seen.add(value)
+    }
   }
 }
 
@@ -152,25 +208,21 @@ function checkRelease(
   if (release.summary !== undefined) {
     checkText(check, release.summary, `${where}.summary`, locales, defaultLocale)
   }
-  check(Array.isArray(release.items), `${where}: items must be an array`)
-  // Item text is the item's identity on the page, so it must be unique per locale.
-  const texts = new Set<string>()
-  for (const [i, item] of (release.items ?? []).entries()) {
-    checkText(check, item.text, `${where}.items[${i}]`, locales, defaultLocale)
-    check(
-      item.category === undefined || CHANGELOG_CATEGORIES.includes(item.category),
-      `${where}.items[${i}]: unknown category "${item.category}"`,
-    )
-    for (const [locale, text] of Object.entries(item.text ?? {})) {
-      const entry = `${locale}:${String(text).trim()}`
-      check(!texts.has(entry), `${where}.items[${i}]: duplicate "${locale}" text`)
-      texts.add(entry)
-    }
+  checkItems(check, release.items, `${where}.items`, locales, defaultLocale)
+  if (release.media === undefined) return
+  if (!Array.isArray(release.media)) {
+    check(false, `${where}.media: must be an array`)
+    return
   }
   const keys = new Set<string>()
-  for (const [i, media] of (release.media ?? []).entries()) {
-    checkMedia(check, media, `${where}.media[${i}]`, locales, defaultLocale)
-    check(!keys.has(media.key), `${where}.media[${i}]: duplicate key "${media.key}"`)
+  for (const [i, media] of release.media.entries()) {
+    const path = `${where}.media[${i}]`
+    if (media === null || typeof media !== 'object' || Array.isArray(media)) {
+      check(false, `${path}: must be an object`)
+      continue
+    }
+    checkMedia(check, media, path, locales, defaultLocale)
+    check(!keys.has(media.key), `${path}.key: duplicate key "${media.key}"`)
     keys.add(media.key)
   }
 }
@@ -202,9 +254,8 @@ export function defineChangelog<L extends string>(input: ChangelogInput<L>): Cha
   const ids = new Set<string>()
   const versions = new Set<string>()
   const anchors = new Set<string>()
-  const mediaKeys = new Set<string>()
   for (const [i, release] of input.releases.entries()) {
-    const where = `releases[${i}] (${release.id})`
+    const where = `releases[${i}]`
     checkRelease(check, release, where, locales, input.defaultLocale)
     check(!ids.has(release.id), `${where}: duplicate id`)
     check(!versions.has(release.version), `${where}: duplicate version "${release.version}"`)
@@ -216,17 +267,22 @@ export function defineChangelog<L extends string>(input: ChangelogInput<L>): Cha
     ids.add(release.id)
     versions.add(release.version)
     anchors.add(anchor)
+  }
+  if (issues.length > 0) throw new ChangelogCatalogError(issues)
+
+  const releases = input.releases.map(snapshotRelease).sort(compareReleases)
+  const mediaKeys = new Set<string>()
+  for (const release of releases) {
     for (const media of release.media ?? []) {
       mediaKeys.add(media.key)
       if (media.poster !== undefined) mediaKeys.add(media.poster)
     }
   }
-  if (issues.length > 0) throw new ChangelogCatalogError(issues)
 
   return Object.freeze({
     locales: Object.freeze([...input.locales]),
     defaultLocale: input.defaultLocale,
-    releases: Object.freeze([...input.releases].sort(compareReleases)),
-    mediaKeys,
+    releases: Object.freeze(releases),
+    mediaKeys: Object.freeze([...mediaKeys].sort()),
   })
 }

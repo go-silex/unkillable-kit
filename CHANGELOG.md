@@ -25,14 +25,16 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 - New `@kit/changelog`: a changelog page whose GIFs, videos and images live in the Product's own
   R2 bucket. The root validates a source-controlled catalog (`defineChangelog`) and localizes it
   (`changelogView`, `changelogViewSchema`); `@kit/changelog/server` serves only the media keys the
-  catalog lists, with `HEAD`, `ETag` and byte ranges; `@kit/changelog/react` renders the page.
-  The Kit mounts no route and adds no table: a Product composes it from the package README, and
-  nothing changes for a Product that does not (go-silex/unkillable-kit#257).
-- `bun run changelog:media` uploads media to the Product bucket under content-addressed keys
-  through Wrangler, without prompting; `--json` prints a machine-readable result.
+  catalog lists, with `HEAD`, `ETag`, byte ranges and a revalidated private cache, so a signed-out
+  browser stops seeing them; `@kit/changelog/react` renders the page. The Kit mounts no route and
+  adds no table: a Product composes it from the package README, and nothing changes for a Product
+  that does not (go-silex/unkillable-kit#257).
+- `bun run changelog:media -- --config <wrangler.toml> …` uploads media to the Product bucket under
+  content-addressed keys with the App's own Wrangler, without prompting, and refuses a bucket with
+  Basin Catalog enabled; `--json` prints a machine-readable result.
 - Example API serves `GET /api/changelog` and `GET /api/changelog/media/{key}` behind the browser
-  session; Example Web's What's new page reads them. Its release notes no longer ship in the
-  SPA bundle.
+  session; Example Web's What's new page reads them, also when the API has its own origin. Its
+  release notes no longer ship in the SPA bundle.
 - `@kit/storage`: `KitR2Bucket.get` and `StorageClient.get` accept an optional byte range, and
   `head` reports the object size and HTTP ETag when the binding does. Existing callers and test
   doubles are unchanged.

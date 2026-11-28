@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import '@testing-library/jest-dom/vitest'
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ChangelogView as ChangelogViewData } from '../view'
 import { ChangelogView } from './index'
@@ -57,6 +57,62 @@ const view: ChangelogViewData = {
 const imageLabel = 'A link copied from the version menu'
 const videoLabel = 'Jumping to a release using the menu'
 
+function stubMotionPreference(initiallyReduced: boolean) {
+  const preference = Object.assign(new EventTarget(), { matches: initiallyReduced })
+  vi.stubGlobal('matchMedia', (query: string) =>
+    query === '(prefers-reduced-motion: reduce)' ? preference : { matches: false },
+  )
+  return (reduced: boolean) => {
+    preference.matches = reduced
+    act(() => {
+      preference.dispatchEvent(new Event('change'))
+    })
+  }
+}
+
+function stubVideoPlayback() {
+  type Intersection = Pick<IntersectionObserverEntry, 'intersectionRatio' | 'isIntersecting'>
+  const notify = new Map<Element, (entries: Intersection[]) => void>()
+  vi.stubGlobal(
+    'IntersectionObserver',
+    class {
+      private target?: Element
+      constructor(private callback: (entries: Intersection[]) => void) {}
+
+      observe(target: Element) {
+        this.target = target
+        notify.set(target, this.callback)
+      }
+
+      disconnect() {
+        if (this.target) notify.delete(this.target)
+      }
+    },
+  )
+  const playing = new Set<HTMLMediaElement>()
+  const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(async function (
+    this: HTMLMediaElement,
+  ) {
+    playing.add(this)
+  })
+  const pause = vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(function (
+    this: HTMLMediaElement,
+  ) {
+    playing.delete(this)
+  })
+  vi.spyOn(HTMLMediaElement.prototype, 'paused', 'get').mockImplementation(function (
+    this: HTMLMediaElement,
+  ) {
+    return !playing.has(this)
+  })
+  return {
+    play,
+    pause,
+    setVisibility: (video: Element, intersectionRatio: number) =>
+      notify.get(video)?.([{ intersectionRatio, isIntersecting: intersectionRatio > 0 }]),
+  }
+}
+
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
@@ -108,10 +164,8 @@ describe('ChangelogView', () => {
     expect(screen.getByText(imageLabel)).toBeVisible()
   })
 
-  it('renders a playable video, enables autoplay without reduced motion and recovers from failure', () => {
-    vi.stubGlobal('matchMedia', (query: string) => ({
-      matches: query !== '(prefers-reduced-motion: reduce)',
-    }))
+  it('renders a playable video with a poster and recovers from failure', () => {
+    vi.stubGlobal('IntersectionObserver', undefined)
     render(<ChangelogView view={view} />)
 
     const video = screen.getByLabelText(videoLabel)
@@ -124,88 +178,64 @@ describe('ChangelogView', () => {
     expect(video).toHaveAttribute('poster', '/api/changelog/media/poster.png')
     expect(video).toHaveAttribute('width', '320')
     expect(video).toHaveAttribute('height', '180')
-    expect(video).toHaveAttribute('autoplay')
+    expect(video).not.toHaveAttribute('autoplay')
     fireEvent.error(video)
     expect(video).not.toBeInTheDocument()
     expect(screen.getByText(videoLabel)).toBeVisible()
   })
 
-  it('disables autoplay when reduced motion matches', () => {
-    vi.stubGlobal('matchMedia', (query: string) => ({
-      matches: query === '(prefers-reduced-motion: reduce)',
-    }))
+  it('plays at half visibility and pauses when the video leaves view', () => {
+    stubMotionPreference(false)
+    const { play, pause, setVisibility } = stubVideoPlayback()
     render(<ChangelogView view={view} />)
-    expect(screen.getByLabelText(videoLabel)).not.toHaveAttribute('autoplay')
+    const video = screen.getByLabelText(videoLabel)
+    expect(play).not.toHaveBeenCalled()
+
+    setVisibility(video, 0.49)
+    expect(play).not.toHaveBeenCalled()
+
+    setVisibility(video, 0.5)
+    expect(play.mock.contexts).toEqual([video])
+    expect(video).toHaveProperty('paused', false)
+
+    setVisibility(video, 0)
+    expect(pause).toHaveBeenCalled()
+    expect(video).toHaveProperty('paused', true)
   })
 
-  it('disables autoplay when matchMedia is unavailable', () => {
-    vi.stubGlobal('matchMedia', undefined)
+  it.each(['reduced motion', 'missing matchMedia', 'missing IntersectionObserver'])(
+    'does not start visible videos with %s',
+    (condition) => {
+      const { play, setVisibility } = stubVideoPlayback()
+      stubMotionPreference(condition === 'reduced motion')
+      if (condition === 'missing matchMedia') vi.stubGlobal('matchMedia', undefined)
+      if (condition === 'missing IntersectionObserver') {
+        vi.stubGlobal('IntersectionObserver', undefined)
+      }
+      render(<ChangelogView view={view} />)
+      const video = screen.getByLabelText(videoLabel)
+
+      setVisibility(video, 1)
+      expect(video).not.toHaveAttribute('autoplay')
+      expect(play).not.toHaveBeenCalled()
+    },
+  )
+
+  it('pauses a playing video and stops autoplay when reduced motion is turned on', () => {
+    const setReducedMotion = stubMotionPreference(false)
+    const { play, pause, setVisibility } = stubVideoPlayback()
     render(<ChangelogView view={view} />)
-    expect(screen.getByLabelText(videoLabel)).not.toHaveAttribute('autoplay')
-  })
+    const video = screen.getByLabelText(videoLabel)
+    setVisibility(video, 1)
+    expect(video).toHaveProperty('paused', false)
 
-  it('scrolls the requested section when the release data arrives', () => {
-    window.history.replaceState(null, '', '#v1%2D3%2D0')
-    vi.stubGlobal('ResizeObserver', undefined)
-    const scroll = vi.spyOn(HTMLElement.prototype, 'scrollIntoView')
-    const { rerender } = render(<ChangelogView view={{ ...view, releases: [] }} />)
-    expect(scroll).not.toHaveBeenCalled()
+    setReducedMotion(true)
+    expect(pause.mock.contexts).toEqual([video])
+    expect(video).toHaveProperty('paused', true)
 
-    rerender(<ChangelogView view={view} />)
-
-    expect(scroll.mock.contexts).toEqual([screen.getByRole('region', { name: 'Release notes' })])
-  })
-
-  it('realigns a deep link when its layout changes until the user scrolls', () => {
-    window.history.replaceState(null, '', '#v1-3-0')
-    const scroll = vi.spyOn(HTMLElement.prototype, 'scrollIntoView')
-    const disconnect = vi.fn()
-    let resize: (() => void) | undefined
-    vi.stubGlobal(
-      'ResizeObserver',
-      class {
-        constructor(callback: () => void) {
-          resize = callback
-        }
-        observe = vi.fn()
-        disconnect = disconnect
-      },
-    )
-    render(<ChangelogView view={view} />)
-    const target = screen.getByRole('region', { name: 'Release notes' })
-
-    resize?.()
-    expect(scroll.mock.contexts).toEqual([target, target])
-
-    fireEvent.wheel(window)
-    resize?.()
-    expect(scroll.mock.contexts).toEqual([target, target])
-    expect(disconnect).toHaveBeenCalledOnce()
-  })
-
-  it('stops realigning the deep link on unmount', () => {
-    window.history.replaceState(null, '', '#v1-3-0')
-    const disconnect = vi.fn()
-    vi.stubGlobal(
-      'ResizeObserver',
-      class {
-        observe = vi.fn()
-        disconnect = disconnect
-      },
-    )
-    const { unmount } = render(<ChangelogView view={view} />)
-    expect(disconnect).not.toHaveBeenCalled()
-
-    unmount()
-    expect(disconnect).toHaveBeenCalledOnce()
-  })
-
-  it('ignores a malformed percent-encoded link', () => {
-    window.history.replaceState(null, '', '#v1%Z')
-    const scroll = vi.spyOn(HTMLElement.prototype, 'scrollIntoView')
-
-    render(<ChangelogView view={view} />)
-    expect(scroll).not.toHaveBeenCalled()
+    setVisibility(video, 0)
+    setVisibility(video, 1)
+    expect(play).toHaveBeenCalledOnce()
   })
 
   it('renders an overridable empty state without a version navigation', () => {

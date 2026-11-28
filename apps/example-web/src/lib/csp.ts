@@ -13,14 +13,15 @@ export function spaConnectSrc(apiBase: string | undefined): string[] {
 
 /** HTTP CSP. Do not put `ws:`/`wss:` here — same-origin HMR is `'self'`; blanket WS is a prod hole. */
 export function buildSpaCsp(apiBase: string | undefined): string {
-  const connect = spaConnectSrc(apiBase).join(' ')
+  const sources = spaConnectSrc(apiBase).join(' ')
   return [
     "default-src 'self'",
     "script-src 'self'",
     "style-src 'self' 'unsafe-inline'",
-    "img-src 'self' data:",
+    `img-src ${sources} data:`,
+    `media-src ${sources}`,
     "font-src 'self'",
-    `connect-src ${connect}`,
+    `connect-src ${sources}`,
     "frame-ancestors 'none'",
     "base-uri 'self'",
     "form-action 'self'",

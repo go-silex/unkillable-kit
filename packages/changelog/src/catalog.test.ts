@@ -6,6 +6,7 @@ import {
   defineChangelog,
   releaseAnchor,
 } from './catalog'
+import { changelogView } from './view'
 
 const GIF = `${'a'.repeat(64)}.gif`
 const MP4 = `${'b'.repeat(64)}.mp4`
@@ -56,8 +57,63 @@ describe('defineChangelog', () => {
       ]),
     )
     expect(catalog.releases.map((r) => r.id)).toEqual(['same-a', 'same-b', 'old'])
-    expect([...catalog.mediaKeys].sort()).toEqual([GIF, MP4, PNG].sort())
+    expect(catalog.mediaKeys).toEqual([GIF, MP4, PNG])
     expect(Object.isFrozen(catalog.releases)).toBe(true)
+  })
+
+  it('keeps only known fields in an immutable snapshot detached from the author input', () => {
+    const item = {
+      text: { fr: 'Une ligne' },
+      category: 'fixed',
+      internal: 'not catalogued',
+    } as const
+    const asset = { key: MP4, alt: { fr: 'Vidéo' }, poster: PNG, width: 10, height: 20, bytes: 42 }
+    const source = {
+      ...release(),
+      title: { fr: 'Premier' },
+      summary: { fr: 'Résumé' },
+      items: [item],
+      media: [asset],
+      internal: true,
+    }
+    const catalog = defineChangelog(input([source]))
+    const options = { mediaUrl: (key: string) => `/media/${key}` }
+    const originalView = changelogView(catalog, options)
+    source.title.fr = 'Changed'
+    source.summary.fr = 'Changed'
+    asset.key = GIF
+    asset.alt.fr = 'Changed'
+    source.items.length = 0
+    source.media.length = 0
+
+    const [snapshot] = catalog.releases
+    expect(snapshot).toEqual({
+      id: 'first',
+      version: '1.0.0',
+      date: '2026-11-01',
+      title: { fr: 'Premier' },
+      summary: { fr: 'Résumé' },
+      items: [{ text: { fr: 'Une ligne' }, category: 'fixed' }],
+      media: [{ key: MP4, alt: { fr: 'Vidéo' }, poster: PNG, width: 10, height: 20 }],
+    })
+    for (const value of [
+      catalog,
+      catalog.locales,
+      snapshot,
+      snapshot?.title,
+      snapshot?.summary,
+      snapshot?.items,
+      snapshot?.items[0],
+      snapshot?.items[0]?.text,
+      snapshot?.media,
+      snapshot?.media?.[0],
+      snapshot?.media?.[0]?.alt,
+    ]) {
+      expect(Object.isFrozen(value)).toBe(true)
+    }
+    expect(changelogView(catalog, options)).toEqual(originalView)
+    expect(() => (catalog.mediaKeys as string[]).push(GIF)).toThrow(TypeError)
+    expect(catalog.mediaKeys).toEqual([MP4, PNG])
   })
 
   it('accepts an empty catalog', () => {
@@ -78,11 +134,52 @@ describe('defineChangelog', () => {
         expect.stringContaining('version "" is not a version string'),
         expect.stringContaining('date "2026-02-30" is not a YYYY-MM-DD calendar date'),
         expect.stringContaining('title: missing text for default locale "fr"'),
-        expect.stringContaining('items[0]: missing text for default locale "fr"'),
+        expect.stringContaining('items[0].text: missing text for default locale "fr"'),
         expect.stringContaining('duplicate id'),
         expect.stringContaining('duplicate version "1.0.0"'),
       ]),
     )
+  })
+
+  it('collects malformed collection and text-map issues with other release issues', () => {
+    const issues = issuesOf(
+      input([
+        release({
+          items: {} as never,
+          title: [] as never,
+          media: [{ key: GIF, alt: '' as never }],
+        }),
+        release({
+          id: 'second',
+          version: '2.0.0',
+          media: null as never,
+          items: [
+            { text: null as never },
+            { text: false as never },
+            { text: { fr: 'Texte' }, category: 'unknown' as never },
+          ],
+        }),
+      ]),
+    )
+    expect(issues).toEqual([
+      'releases[0].title: missing text',
+      'releases[0].items: must be an array',
+      'releases[0].media[0].alt: missing text',
+      'releases[1].items[0].text: missing text',
+      'releases[1].items[1].text: missing text',
+      'releases[1].items[2]: unknown category "unknown"',
+      'releases[1].media: must be an array',
+    ])
+  })
+
+  it.each(['0099-01-01', '2000-02-29', '2028-02-29'])('accepts calendar date %s', (date) => {
+    expect(defineChangelog(input([release({ date })])).releases[0]?.date).toBe(date)
+  })
+
+  it.each(['1900-02-29', '2026-02-29', '2026-13-01'])('rejects calendar date %s', (date) => {
+    expect(issuesOf(input([release({ date })]))).toEqual([
+      expect.stringContaining(`date "${date}" is not a YYYY-MM-DD calendar date`),
+    ])
   })
 
   it('rejects versions whose anchors collide', () => {
@@ -105,9 +202,21 @@ describe('defineChangelog', () => {
       ]),
     )
     expect(issues).toEqual([
-      expect.stringContaining('items[1]: duplicate "en" text'),
-      expect.stringContaining('items[2]: duplicate "fr" text'),
+      'releases[0].items[1].text: duplicate "en" text',
+      'releases[0].items[2].text: duplicate "fr" text',
     ])
+  })
+
+  it.each([undefined, ' '])('rejects duplicate resolved text when a translation is %s', (en) => {
+    const fallback = en === undefined ? { fr: ' Shared ' } : { fr: ' Shared ', en }
+    const issues = issuesOf(
+      input([
+        release({
+          items: [{ text: { fr: 'Premier', en: 'Shared' } }, { text: fallback }],
+        }),
+      ]),
+    )
+    expect(issues).toEqual(['releases[0].items[1].text: duplicate "en" text'])
   })
 
   it('rejects unknown locales, categories and a default locale outside the list', () => {
@@ -144,18 +253,21 @@ describe('defineChangelog', () => {
             { key: `${'e'.repeat(64)}.webp`, alt: { fr: 'x' }, poster: PNG },
             { key: MP4, alt: { fr: 'x' }, poster: `${'f'.repeat(64)}.webm` },
             { key: GIF, alt: { fr: 'again' } },
+            { key: `${'8'.repeat(64)}.gif`, alt: { fr: 'x' }, width: 2 ** 53, height: -1 },
           ],
         }),
       ]),
     )
     expect(issues).toEqual([
-      expect.stringContaining('media[0]: key "clip.gif" is not'),
-      expect.stringContaining('media[1]: key'),
-      expect.stringContaining('media[2].alt: missing text for default locale "fr"'),
-      expect.stringContaining('media[3]: width and height must both be positive integers'),
-      expect.stringContaining('media[4]: a poster is only allowed on a video'),
-      expect.stringContaining('media[5]: poster'),
-      expect.stringContaining(`media[6]: duplicate key "${GIF}"`),
+      expect.stringContaining('releases[0].media[0].key: key "clip.gif" is not'),
+      expect.stringContaining('releases[0].media[1].key: key'),
+      'releases[0].media[2].alt: missing text for default locale "fr"',
+      'releases[0].media[3].height: width and height must both be positive safe integers',
+      'releases[0].media[4].poster: a poster is only allowed on a video',
+      expect.stringContaining('releases[0].media[5].poster: poster'),
+      `releases[0].media[6].key: duplicate key "${GIF}"`,
+      'releases[0].media[7].width: width and height must both be positive safe integers',
+      'releases[0].media[7].height: width and height must both be positive safe integers',
     ])
   })
 })
