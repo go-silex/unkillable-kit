@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process'
 import { closeSync, mkdtempSync, openSync, readSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { gateEnv, gateFlags } from './root-gate-recipe'
 
 export type Result = { task: string; exitCode: number }
 export type Outcome = { results: Result[]; code: number }
@@ -132,8 +133,9 @@ export function runTogether(root: string, tasks: string[], limit: number): Promi
       captures.add(output)
       const slot: Slot = { task, output, printed: 0, shown: false }
       const began = performance.now()
-      const child = spawn(process.execPath, ['run', task], {
+      const child = spawn(process.execPath, [...gateFlags, 'run', task], {
         cwd: root,
+        env: gateEnv(),
         stdio: ['ignore', sink, sink],
       })
       const ended = (status: number | null, abnormal: boolean) => {
