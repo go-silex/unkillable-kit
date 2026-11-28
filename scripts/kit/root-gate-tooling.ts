@@ -8,10 +8,10 @@ const count = 3
 const together = 2
 // Median passing duration of each tooling task over six hosted Kit runs with two tasks at a
 // time, in the shard plan before this one (go-silex/unkillable-kit#235): the median of samples
-// rounded to a tenth of a second, then rounded to whole seconds. The four files of the former
-// `test:root-gate` are timed from the timestamps of its log. The duration of a task depends on
-// what runs beside it, so a duration read in one plan is an estimate in another. Product
-// runners are not measured.
+// rounded to a tenth of a second, then rounded to whole seconds, at least 1. The four files of
+// the former `test:root-gate` are timed from the timestamps of its log. The duration of a task
+// depends on what runs beside it, so a duration read in one plan is an estimate in another.
+// Product runners are not measured.
 // Re-measure when a task changes cost: CI logs carry one `root-gate:task` record per task.
 export const toolingSeconds: ReadonlyMap<string, number> = new Map([
   ['test:root-gate', 59],
@@ -91,14 +91,15 @@ export function toolingPlan(tasks: string[]) {
 
 /**
  * Deals the tasks onto the least-loaded shard (lowest index on ties): the wide ones first, then
- * the others, longest first each time. Shards finish together whatever the recipe order, and the
- * wide tasks are spread over them.
+ * the others, longest first each time. The aim is shards of close estimated load whatever the
+ * recipe order, with the wide tasks spread over them.
  *
  * A shard runs `together` tasks at a time, started in the order listed: its longest other tasks,
  * one fewer than that, then its wide tasks, then the rest, longest first. The wide tasks follow
- * each other while those longest tasks last. Longest first leaves the short tasks for the end,
- * which shortens the time a task runs alone without ruling it out. The order is no lock: once
- * those longest tasks have ended, the next task starts beside a wide task that still runs.
+ * each other while those longest tasks last. Longest first leaves the short tasks for the end:
+ * the aim is a short stretch where one task runs alone, which the order does not guarantee. The
+ * order is no lock either: once those longest tasks have ended, the next task starts beside a
+ * wide task that still runs.
  */
 export function toolingShardTasks(
   tasks: string[],
