@@ -400,9 +400,10 @@ echo '# only agents' >"${MISSING_PKG}/AGENTS.md"
 assert_exit "missing package.json → 1" 1 "${MISSING_PKG}"
 
 # Git passes a literal URL as the remote name when pushing to it directly. The selector ends
-# before a lane starts, since a lane writes in the checkout that the selector reads. Then the two
-# lanes meet: each one stays open until the other has started, which lanes run one after the
-# other never do.
+# before a lane starts, since a lane writes in the checkout that the selector reads. Then, with
+# eight processors, the two lanes meet: each one stays open until the other has started, which
+# lanes run one after the other never do. With seven, the tooling lane starts once `validate:full`
+# has ended.
 (
   unset GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS
   export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
@@ -428,9 +429,11 @@ assert_exit "missing package.json → 1" 1 "${MISSING_PKG}"
   chmod +x .lefthook/pre-push/*.sh
   cat >"${TMP}/bin/bun" <<'SH'
 #!/usr/bin/env bash
-# Stands for the selector and for both lanes. FIXTURE_SELECT, FIXTURE_FULL and FIXTURE_TOOLING
-# are their exit statuses, FIXTURE_REF is the branch pushed to.
+# Stands for the selector, for the processor count and for both lanes. FIXTURE_SELECT,
+# FIXTURE_FULL and FIXTURE_TOOLING are exit statuses, FIXTURE_PROCESSORS is the count (eight
+# unless set), FIXTURE_REF is the branch pushed to.
 set -eu
+processors="${FIXTURE_PROCESSORS:-8}"
 lane() { # <own mark> <mark of the other lane> <exit status>
   # A lane prints its first line and leaves its mark at once. So the selector finds the mark of
   # a lane started beside it, and a tooling lane whose output is not held shows that line before
@@ -441,7 +444,7 @@ lane() { # <own mark> <mark of the other lane> <exit status>
     echo "fixture $1 lane: started before the selector had ended"
     exit 1
   fi
-  if [[ "${FIXTURE_SELECT:-0}" == 0 ]]; then
+  if [[ "${FIXTURE_SELECT:-0}" == 0 && "$processors" -ge 8 ]]; then
     for _ in $(seq 1 300); do
       [[ -e "${MEET}/$2" ]] && break
       sleep 0.1
@@ -450,14 +453,26 @@ lane() { # <own mark> <mark of the other lane> <exit status>
       echo "fixture $1 lane: the $2 lane did not start while this one ran"
       exit 1
     fi
+  elif [[ "${FIXTURE_SELECT:-0}" == 0 && $1 == full ]]; then
+    # A tooling lane started beside this one would have left its mark by the end of this pause.
+    sleep 0.3
+    if [[ -e "${MEET}/tooling" ]]; then
+      echo 'fixture full lane: the tooling lane started while this one ran'
+      exit 1
+    fi
+  elif [[ "${FIXTURE_SELECT:-0}" == 0 && ! -e "${MEET}/full.ended" ]]; then
+    echo 'fixture tooling lane: started before validate:full had ended'
+    exit 1
   fi
   echo "fixture $1 lane warns" >&2
   echo "fixture $1 lane ran"
+  : >"${MEET}/$1.ended"
   exit "$3"
 }
 case "$*" in
   'run validate:full') lane full tooling "${FIXTURE_FULL:-0}" ;;
   'run validate:tooling') lane tooling full "${FIXTURE_TOOLING:-0}" ;;
+  '-e '*) echo "$processors" ;;
   *)
     IFS=' ' read -r local_ref local_sha remote_ref remote_sha || true
     if [[ $# != 3 || $1 != scripts/kit/select-tooling.ts || $2 != --pre-push ||
@@ -516,6 +531,18 @@ SH
   expect_out 'a failed tooling lane must leave validate:full to its end' \
     $'fixture full lane ran\nfixture tooling lane starts\nfixture tooling lane warns\nfixture tooling lane ran\npre-push: validate:full exit 0, validate:tooling exit 7'
 
+  push_case few accepted FIXTURE_PROCESSORS=7
+  expect_out 'with seven processors each lane must still come as one block, validate:full first' \
+    $'fixture full lane starts\nfixture full lane warns\nfixture full lane ran\nfixture tooling lane starts\nfixture tooling lane warns\nfixture tooling lane ran\npre-push: validate:full exit 0, validate:tooling exit 0'
+
+  push_case few-full-fails refused FIXTURE_PROCESSORS=7 FIXTURE_FULL=7
+  expect_out 'with seven processors a failed validate:full must still be followed by the tooling lane' \
+    $'fixture tooling lane ran\npre-push: validate:full exit 7, validate:tooling exit 0'
+
+  push_case few-tooling-fails refused FIXTURE_PROCESSORS=7 FIXTURE_TOOLING=7
+  expect_out 'with seven processors a failed tooling lane must refuse the push' \
+    $'fixture tooling lane ran\npre-push: validate:full exit 0, validate:tooling exit 7'
+
   push_case skipped accepted FIXTURE_SELECT=1
   if [[ ! -e "${MEET}/full" || -e "${MEET}/tooling" ]]; then
     echo 'FAIL: a selector that skips must leave validate:full to run alone' >&2
@@ -537,7 +564,7 @@ SH
     exit 1
   fi
   grep -Fq "remote=upstream url=$PUSH_URL" <<< "$out"
-  echo '  PASS: pre-push selects, then runs both lanes at once and refuses on either failure; apostrophe URL and stdin forwarded; deny-upstream still blocks'
+  echo '  PASS: pre-push selects, then runs both lanes, at once from eight processors, and refuses on either failure; apostrophe URL and stdin forwarded; deny-upstream still blocks'
 )
 PASS=$((PASS + 1))
 

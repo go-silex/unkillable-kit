@@ -49,8 +49,9 @@ pre-push:
       args: "--"
       priority: 2
       skip: false
-    # The tooling selector, then `validate:full` and the tooling lane at once: the selector reads
-    # the checkout before a lane writes there. docs/kit/testing.md says what the lanes may share.
+    # The tooling selector, then `validate:full` and the tooling lane, at once from eight
+    # processors: the selector reads the checkout before a lane writes there.
+    # docs/kit/testing.md says what the lanes may share.
     "validate.sh":
       runner: bash
       args: '"{1}"'

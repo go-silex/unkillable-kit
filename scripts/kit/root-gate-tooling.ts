@@ -7,9 +7,10 @@ const count = 3
 // every shard, four does not shorten the longest one (go-silex/unkillable-kit#233).
 const together = 2
 // Tasks of a local run of the lane that go together, in recipe order. Measured beside
-// `validate:full`, as at pre-push, on a workstation of 24 logical CPUs and pinned to 8 and to 4
-// of them: with four the lane ends before `validate:full` in all three cases, and six, measured
-// on 24 and on 8, does not shorten the push (go-silex/unkillable-kit#248).
+// `validate:full`, as pre-push runs it from eight logical CPUs, on a workstation of 24 and
+// pinned to 8 and to 4 of them: with four the lane ends before `validate:full` in all three
+// cases, and six, measured on 24 and on 8, does not shorten the push
+// (go-silex/unkillable-kit#248).
 export const localTogether = 4
 // Median passing duration of each tooling task over six hosted Kit runs with two tasks at a
 // time, in the shard plan before this one (go-silex/unkillable-kit#235): the median of samples

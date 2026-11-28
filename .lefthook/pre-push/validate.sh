@@ -22,15 +22,23 @@ tooling() {
 full_status=0
 tooling_status=0
 if [ "$selection" -eq 0 ]; then
-  # Both lanes at once. The tooling lane writes to a file, printed once `validate:full` has
-  # ended: each lane comes as one block, and both run to their end whatever the other returns.
-  held="$(mktemp)"
-  trap 'rm -f "$held"' EXIT
-  tooling >"$held" 2>&1 &
-  tooling_pid=$!
-  full </dev/null || full_status=$?
-  wait "$tooling_pid" || tooling_status=$?
-  cat "$held"
+  # Both lanes at once take the processors for it: on four, a test of `validate:full` ran out of
+  # time beside the tooling lane. Under eight, one lane after the other.
+  processors="$(bun -e 'console.log(require("node:os").availableParallelism())' </dev/null)"
+  if [ "$processors" -ge 8 ]; then
+    # The tooling lane writes to a file, printed once `validate:full` has ended: each lane comes
+    # as one block, and both run to their end whatever the other returns.
+    held="$(mktemp)"
+    trap 'rm -f "$held"' EXIT
+    tooling >"$held" 2>&1 &
+    tooling_pid=$!
+    full </dev/null || full_status=$?
+    wait "$tooling_pid" || tooling_status=$?
+    cat "$held"
+  else
+    full </dev/null || full_status=$?
+    tooling </dev/null || tooling_status=$?
+  fi
   echo "pre-push: validate:full exit ${full_status}, validate:tooling exit ${tooling_status}"
 else
   full </dev/null || full_status=$?
