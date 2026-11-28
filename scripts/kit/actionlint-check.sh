@@ -60,7 +60,7 @@ file_sha256() {
 }
 
 ensure_repo_actionlint() {
-  local target archive want dir url sha bin_want got
+  local target archive want dir url sha bin_want got staged
   target="$(al_target)" || exit 1
   want="$(pin_get "sha256_${target}")" || {
     echo >&2 "ERROR: no checksum pin for ${target}"
@@ -104,8 +104,16 @@ ensure_repo_actionlint() {
     exit 1
   fi
   mkdir -p "$dir"
-  mv -f "${tmp}/actionlint" "$AL_BIN"
-  chmod +x "$AL_BIN"
+  # The fetch folder may be on another filesystem, where a move copies: a run beside this one
+  # could then read or execute a partial binary, and both local lanes fetch it on a cold cache.
+  # Copy under a name nobody reads, in the folder of the binary, then rename: such a run meets
+  # the previous file or the whole new one.
+  staged="$(mktemp "${dir}/.actionlint.XXXXXX")"
+  if ! cp "${tmp}/actionlint" "$staged" || ! chmod 755 "$staged" || ! mv -f "$staged" "$AL_BIN"; then
+    rm -f "$staged"
+    echo >&2 "ERROR: cannot install actionlint at ${AL_BIN}"
+    exit 1
+  fi
   rm -rf "$tmp"
 }
 

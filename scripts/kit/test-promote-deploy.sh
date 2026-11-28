@@ -1772,5 +1772,78 @@ else
   echo "$OUT" >&2
 fi
 
+# The pinned actionlint reaches its cache path by a rename within the folder of that path, so a
+# run beside this one reads or executes the previous file or the whole new one. Both local lanes
+# fetch it on a cold cache, and a move from the temporary folder copies when that folder is on
+# another filesystem. Fixture pin and archive, curl stubbed: no network.
+AL_TREE="${TMP}/actionlint-fetch"
+AL_STUBS="${TMP}/actionlint-fetch-bin"
+AL_ARCHIVE="${TMP}/actionlint-fetch-archive"
+AL_MOVES="${TMP}/actionlint-fetch-moves"
+mkdir -p "${AL_TREE}/scripts/kit" "${AL_TREE}/config/kit" "$AL_STUBS" "$AL_ARCHIVE"
+cp "${ROOT}/scripts/kit/actionlint-check.sh" "${AL_TREE}/scripts/kit/"
+: >"${AL_TREE}/config/kit/actionlint.yaml"
+cat >"${AL_ARCHIVE}/actionlint" <<'EOF'
+#!/usr/bin/env bash
+if [ "${1:-}" = -version ]; then
+  echo 0.0.0-fixture
+  exit 0
+fi
+echo "fixture actionlint ran: ${*: -1}"
+EOF
+chmod +x "${AL_ARCHIVE}/actionlint"
+tar -czf "${AL_ARCHIVE}/actionlint.tar.gz" -C "$AL_ARCHIVE" actionlint
+al_sha256() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum -- "$1" | cut -d' ' -f1
+  else
+    shasum -a 256 -- "$1" | cut -d' ' -f1
+  fi
+}
+{
+  echo 'version=0.0.0-fixture'
+  for target in linux_amd64 linux_arm64 darwin_amd64 darwin_arm64; do
+    echo "sha256_${target}=$(al_sha256 "${AL_ARCHIVE}/actionlint.tar.gz")"
+    echo "sha256_bin_${target}=$(al_sha256 "${AL_ARCHIVE}/actionlint")"
+  done
+} >"${AL_TREE}/config/kit/actionlint.version"
+cat >"${AL_STUBS}/curl" <<'EOF'
+#!/usr/bin/env bash
+# Writes the fixture archive where -o says.
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = -o ]; then
+    cp "${AL_FIXTURE_ARCHIVE:?}" "$2"
+    exit 0
+  fi
+  shift
+done
+echo "curl stub: no -o" >&2
+exit 1
+EOF
+cat >"${AL_STUBS}/mv" <<'EOF'
+#!/usr/bin/env bash
+# Records the folders of a move onto the binary, then moves.
+if [ "$(basename -- "${@: -1}")" = actionlint ]; then
+  printf '%s\n%s\n' "$(dirname -- "${@: -2:1}")" "$(dirname -- "${@: -1}")" >"${AL_MOVE_LOG:?}"
+fi
+exec "${AL_REAL_MV:?}" "$@"
+EOF
+chmod +x "${AL_STUBS}/curl" "${AL_STUBS}/mv"
+# Resolved before the stub folder is on PATH: the stub would otherwise run itself.
+AL_REAL_MV="$(command -v mv)"
+RC=0
+OUT="$(PATH="${AL_STUBS}:${PATH}" AL_FIXTURE_ARCHIVE="${AL_ARCHIVE}/actionlint.tar.gz" \
+  AL_MOVE_LOG="$AL_MOVES" AL_REAL_MV="$AL_REAL_MV" \
+  bash "${AL_TREE}/scripts/kit/actionlint-check.sh" workflow.yml 2>&1)" || RC=$?
+AL_DIR="$(printf '%s\n' "${AL_TREE}/.cache/actionlint/0.0.0-fixture"/*)"
+if [[ "$RC" -eq 0 && "$OUT" == *"fixture actionlint ran: workflow.yml"* &&
+  "$(cat "$AL_MOVES" 2>/dev/null)" == "${AL_DIR}"$'\n'"${AL_DIR}" &&
+  "$(ls -A "$AL_DIR" 2>/dev/null)" == actionlint && -x "${AL_DIR}/actionlint" ]]; then
+  ok "the pinned actionlint reaches its cache path by a rename within that folder"
+else
+  ko "pinned actionlint install (rc=$RC, moved from and to: $(cat "$AL_MOVES" 2>/dev/null | tr '\n' ' '))"
+  echo "$OUT" >&2
+fi
+
 echo "promote-deploy self-test: ${PASS} passed, ${FAIL} failed"
 [[ "$FAIL" -eq 0 ]]
