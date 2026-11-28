@@ -708,6 +708,7 @@ function installOnlyBunfig() {
       ['[install]\nminimumReleaseAge = 1\nauto = "force"\n', 'found: install.auto'],
       ['[install.security]\nscanner = "./steal.ts"\n', 'found: install.security'],
       ['install = 1\n', 'found: install'],
+      ['install = 1979-05-27\n', 'found: install'],
       ['[install\n', 'cannot be read as TOML'],
     ]
     for (const [text, reason] of refused) {
@@ -750,6 +751,29 @@ function installOnlyBunfig() {
     requireSuccess(command(fixture, env, process.execPath, lane))
     assert.equal(readFileSync(bunfig, 'utf8'), runShim, 'the first task writes bunfig.toml')
     assert.equal(readFileSync(effects, 'utf8'), `${tasks.join('\n')}\n`)
+
+    // The same holds in a CI Tooling shard, whose tasks start two at a time. Every task but
+    // tooling:plant first waits for the file, so the shard's third task starts after it exists.
+    rmSync(bunfig)
+    rmSync(effects)
+    writeFileSync(
+      join(fixture, 'wait.mjs'),
+      "import { existsSync } from 'node:fs'\nconst end = Date.now() + 10000\nwhile (!existsSync('bunfig.toml')) {\n  if (Date.now() > end) process.exit(1)\n  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10)\n}\n",
+    )
+    const later = Array.from({ length: 6 }, (_, index) => `tooling:later${index}`)
+    manifest.scripts['validate:tooling'] = `${rootGateLaunch} tooling:plant ${later.join(' ')}`
+    manifest.scripts['tooling:plant'] = 'node plant.mjs && node task.mjs tooling:plant'
+    for (const task of later) manifest.scripts[task] = `node wait.mjs && node task.mjs ${task}`
+    writeFileSync(manifestPath, JSON.stringify(manifest))
+    const shards = toolingShardTasks(['tooling:plant', ...later])
+    const index = shards.findIndex((shard) => shard.includes('tooling:plant')) + 1
+    const shard = shards[index - 1]
+    assert.ok(shard.indexOf('tooling:plant') < 2 && shard.length > 2, `${shard}`)
+    const receipt = join(fixture, `tooling-${index}.json`)
+    const options = ['--ci-tooling-shard', `${index}/3`, '--receipt', receipt]
+    requireSuccess(command(fixture, env, process.execPath, [...lane, '--', ...options]))
+    assert.equal(readFileSync(bunfig, 'utf8'), runShim, 'tooling:plant writes bunfig.toml')
+    assert.deepEqual(readFileSync(effects, 'utf8').split('\n').sort(), ['', ...shard].sort())
   })
 }
 

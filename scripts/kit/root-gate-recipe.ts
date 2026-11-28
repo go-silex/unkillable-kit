@@ -52,10 +52,10 @@ export function bunfigRefusal(root: string): string | undefined {
   }
   const { install = {}, ...sections } = config
   const extra = Object.keys(sections)
-  if (typeof install !== 'object' || install === null || Array.isArray(install))
-    extra.push('install')
+  // A table parses to a plain object; an array or a date value does not.
+  if (Object.prototype.toString.call(install) !== '[object Object]') extra.push('install')
   else
-    for (const key of Object.keys(install))
+    for (const key of Object.keys(install as object))
       if (!installPolicy.includes(key)) extra.push(`install.${key}`)
   if (extra.length === 0) return undefined
   return `root bunfig.toml may set only [install] ${installPolicy.join(', ')}; found: ${extra.join(', ')}`
