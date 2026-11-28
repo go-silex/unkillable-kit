@@ -20,7 +20,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { linkModules } from './lib/fixture-modules'
 import { gateFlags, recipeTasks, rootGateLaunch } from './root-gate-recipe'
-import { localTogether, toolingSeconds, toolingShardTasks, wideTasks } from './root-gate-tooling'
+import { toolingSeconds, toolingShardTasks, wideTasks } from './root-gate-tooling'
 
 const kitScripts = import.meta.dirname
 
@@ -951,15 +951,17 @@ function toolingShardOverlap() {
 }
 
 /**
- * A local run of the lane takes `localTogether` tasks at a time, in recipe order, and starts
- * none after a failure.
+ * A local run of the lane takes four tasks at a time, in recipe order, and starts none after a
+ * failure. Four is what `docs/kit/testing.md` promises: the fixture is built on that number, not on
+ * the constant of the runner, so a runner that takes another number fails here.
  */
 function toolingLocal() {
   withFixture('bun run task.ts test:coverage', (fixture, env) => {
-    const tasks = toolingTasks(fixture, localTogether + 2)
-    const batch = tasks.slice(0, localTogether)
+    const atOnce = 4
+    const tasks = toolingTasks(fixture, atOnce + 2)
+    const batch = tasks.slice(0, atOnce)
     const [first, ...beside] = batch
-    const next = tasks[localTogether]
+    const next = tasks[atOnce]
     const effects = join(fixture, 'effects.txt')
     const output = join(fixture, 'gate.out')
     // The gate prints to a file, so a fixture task can wait for what the gate has printed.
@@ -993,8 +995,8 @@ function toolingLocal() {
     assert.equal(passed.status, 0, passed.stderr)
     assert.equal(
       mostAtOnce(readFileSync(effects, 'utf8')),
-      localTogether,
-      `${localTogether} tasks at a time, never one more`,
+      atOnce,
+      'four tasks at a time, never one more',
     )
     const log = readFileSync(output, 'utf8')
     const verdict = 'root-gate: full Root passed\n'
