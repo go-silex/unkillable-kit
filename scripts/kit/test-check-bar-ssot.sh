@@ -94,22 +94,16 @@ EOF
 # steps = package.json `validate:full` — do not copy them here.
 pre-push:
   scripts:
-    "validate-full.sh":
-      runner: bash
-      args: "--"
-      skip: false
-    "validate-tooling.sh":
+    "validate.sh":
       runner: bash
       args: '"{1}"'
       skip: false
       use_stdin: true
 EOF
-  cat >"${tree}/.lefthook/pre-push/validate-full.sh" <<'EOF'
-exec bun run validate:full
-EOF
-  cat >"${tree}/.lefthook/pre-push/validate-tooling.sh" <<'EOF'
+  cat >"${tree}/.lefthook/pre-push/validate.sh" <<'EOF'
 bun scripts/kit/select-tooling.ts --pre-push "$1"
 bun run validate:tooling
+bun run validate:full
 EOF
 }
 
@@ -147,10 +141,12 @@ assert_exit "split testing section inventory → 1" 1 "${BAD_SPLIT}"
 
 BAD_WRAP="${TMP}/bad-wrap"
 seed_ok "${BAD_WRAP}"
-cat >"${BAD_WRAP}/.lefthook/pre-push/validate-full.sh" <<'EOF'
+cat >"${BAD_WRAP}/.lefthook/pre-push/validate.sh" <<'EOF'
 # validate:full = uniquely-zz-gate · lint ·
 #                 typecheck · banlist
-exec bun run validate:full
+bun scripts/kit/select-tooling.ts --pre-push "$1"
+bun run validate:tooling
+bun run validate:full
 EOF
 assert_exit "wrapped middot inventory → 1" 1 "${BAD_WRAP}"
 
@@ -178,14 +174,18 @@ assert_exit "tokenizer unique name from fixture package.json → 1" 1 "${NEW_MAR
 
 BAD_LH="${TMP}/bad-lefthook"
 seed_ok "${BAD_LH}"
-cat >"${BAD_LH}/.lefthook/pre-push/validate-full.sh" <<'EOF'
+cat >"${BAD_LH}/.lefthook/pre-push/validate.sh" <<'EOF'
+bun scripts/kit/select-tooling.ts --pre-push "$1"
+bun run validate:tooling
 bun run lint && bun run typecheck && bun run ts-major && bun run import-boundary
 EOF
 assert_exit "lefthook copies inner steps → 1" 1 "${BAD_LH}"
 
 PLAN_LH="${TMP}/plan-lefthook"
 seed_ok "${PLAN_LH}"
-cat >"${PLAN_LH}/.lefthook/pre-push/validate-full.sh" <<'EOF'
+cat >"${PLAN_LH}/.lefthook/pre-push/validate.sh" <<'EOF'
+bun scripts/kit/select-tooling.ts --pre-push "$1"
+bun run validate:tooling
 exec bun run validate:full -- --plan
 EOF
 assert_exit "lefthook plan is not full execution → 1" 1 "${PLAN_LH}"
@@ -308,18 +308,26 @@ seed_ok "${BAD_TOOLING_RECIPE}"
 TREE="${BAD_TOOLING_RECIPE}" bun -e 'const p = `${process.env.TREE}/package.json`; const j = await Bun.file(p).json(); j.scripts["validate:tooling"] += " validate:tooling"; await Bun.write(p, JSON.stringify(j))'
 assert_exit "recursive tooling recipe → 1" 1 "${BAD_TOOLING_RECIPE}"
 
-MISSING_TOOLING_HOOK="${TMP}/missing-tooling-hook"
-seed_ok "${MISSING_TOOLING_HOOK}"
-cat >"${MISSING_TOOLING_HOOK}/lefthook.yml" <<'EOF'
+UNREGISTERED_HOOK="${TMP}/unregistered-hook"
+seed_ok "${UNREGISTERED_HOOK}"
+cat >"${UNREGISTERED_HOOK}/lefthook.yml" <<'EOF'
 pre-push:
   scripts:
-    "validate-full.sh":
+    "trufflehog.sh":
       runner: bash
       args: "--"
       skip: false
-  # validate-tooling.sh exists but isn't registered
+  # validate.sh exists but isn't registered
 EOF
-assert_exit "missing tooling script registration → 1" 1 "${MISSING_TOOLING_HOOK}"
+assert_exit "missing lane script registration → 1" 1 "${UNREGISTERED_HOOK}"
+
+MISSING_TOOLING_HOOK="${TMP}/missing-tooling-hook"
+seed_ok "${MISSING_TOOLING_HOOK}"
+cat >"${MISSING_TOOLING_HOOK}/.lefthook/pre-push/validate.sh" <<'EOF'
+bun scripts/kit/select-tooling.ts --pre-push "$1"
+bun run validate:full
+EOF
+assert_exit "missing hook tooling lane → 1" 1 "${MISSING_TOOLING_HOOK}"
 
 COMMAND_HOOK="${TMP}/command-hook"
 seed_ok "${COMMAND_HOOK}"
@@ -340,17 +348,13 @@ seed_ok "${ECHO_HOOK}"
 cat >"${ECHO_HOOK}/lefthook.yml" <<'EOF'
 pre-push:
   scripts:
-    "validate-full.sh":
-      runner: bash
-      args: "--"
-      skip: false
-    "validate-tooling.sh":
+    "validate.sh":
       runner: echo
       args: '"{1}"'
       skip: false
       use_stdin: true
 EOF
-assert_exit "echo runner does not execute the tooling wrapper → 1" 1 "${ECHO_HOOK}"
+assert_exit "echo runner does not execute the lane script → 1" 1 "${ECHO_HOOK}"
 
 MISSING_TOOLING_CI="${TMP}/missing-tooling-ci"
 seed_ok "${MISSING_TOOLING_CI}"
@@ -367,8 +371,9 @@ assert_exit "missing tooling ci invocation → 1" 1 "${MISSING_TOOLING_CI}"
 
 MISSING_SELECTOR_HOOK="${TMP}/missing-selector-hook"
 seed_ok "${MISSING_SELECTOR_HOOK}"
-cat >"${MISSING_SELECTOR_HOOK}/.lefthook/pre-push/validate-tooling.sh" <<'EOF'
+cat >"${MISSING_SELECTOR_HOOK}/.lefthook/pre-push/validate.sh" <<'EOF'
 bun run validate:tooling
+bun run validate:full
 EOF
 assert_exit "missing hook selector → 1" 1 "${MISSING_SELECTOR_HOOK}"
 
@@ -394,8 +399,10 @@ mkdir -p "${MISSING_PKG}"
 echo '# only agents' >"${MISSING_PKG}/AGENTS.md"
 assert_exit "missing package.json → 1" 1 "${MISSING_PKG}"
 
-# Git passes a literal URL as the remote name when pushing to it directly. The two lanes meet:
-# each one stays open until the other has started, which lanes run one after the other never do.
+# Git passes a literal URL as the remote name when pushing to it directly. The selector ends
+# before a lane starts, since a lane writes in the checkout that the selector reads. Then the two
+# lanes meet: each one stays open until the other has started, which lanes run one after the
+# other never do.
 (
   unset GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS
   export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
@@ -413,45 +420,112 @@ assert_exit "missing package.json → 1" 1 "${MISSING_PKG}"
   git update-ref refs/heads/main "$head"
   git push -q "$PUSH_URL" main
 
-  mkdir -p "${TMP}/bin" "$MEET" .lefthook/pre-push scripts/kit config/product
+  mkdir -p "${TMP}/bin" .lefthook/pre-push scripts/kit config/product
   cp "${ROOT}/lefthook.yml" .
-  cp "${ROOT}"/.lefthook/pre-push/{deny-upstream,validate-tooling}.sh .lefthook/pre-push/
+  cp "${ROOT}"/.lefthook/pre-push/{deny-upstream,validate}.sh .lefthook/pre-push/
   cp "${ROOT}/scripts/kit/deny-upstream-push.sh" scripts/kit/
   printf '#!/usr/bin/env bash\nexit 0\n' >.lefthook/pre-push/trufflehog.sh
-  cat >"${TMP}/bin/meet-lane" <<'SH'
-#!/usr/bin/env bash
-# usage: meet-lane <own mark> <mark of the other lane>; exit 1 when the other never starts.
-: >"${MEET:?}/$1"
-for _ in $(seq 1 300); do
-  [[ -e "${MEET}/$2" ]] && exit 0
-  sleep 0.1
-done
-echo "fixture $1 lane: the $2 lane did not start while this one ran" >&2
-exit 1
-SH
-  printf '#!/usr/bin/env bash\nexec meet-lane full tooling\n' >.lefthook/pre-push/validate-full.sh
-  chmod +x .lefthook/pre-push/*.sh "${TMP}/bin/meet-lane"
+  chmod +x .lefthook/pre-push/*.sh
   cat >"${TMP}/bin/bun" <<'SH'
 #!/usr/bin/env bash
+# Stands for the selector and for both lanes. FIXTURE_SELECT, FIXTURE_FULL and FIXTURE_TOOLING
+# are their exit statuses, FIXTURE_REF is the branch pushed to.
 set -eu
-if [[ "$*" == 'run validate:tooling' ]]; then
-  meet-lane tooling full
-  echo 'fixture tooling lane warns' >&2
-  echo 'fixture tooling lane ran'
-else
-  [[ $# == 3 && $1 == scripts/kit/select-tooling.ts && $2 == --pre-push && $3 == "$PUSH_URL" ]]
-  IFS=' ' read -r local_ref local_sha remote_ref remote_sha
-  [[ $local_ref == refs/heads/main && $remote_ref == refs/heads/probe ]]
-  [[ $local_sha == "$(git rev-parse HEAD)" && $remote_sha == 0000000000000000000000000000000000000000 ]]
-fi
+lane() { # <own mark> <mark of the other lane> <exit status>
+  # A lane prints its first line and leaves its mark at once. So the selector finds the mark of
+  # a lane started beside it, and a tooling lane whose output is not held shows that line before
+  # `validate:full` has printed its last.
+  echo "fixture $1 lane starts"
+  : >"${MEET}/$1"
+  if [[ ! -e "${MEET}/selected" ]]; then
+    echo "fixture $1 lane: started before the selector had ended"
+    exit 1
+  fi
+  if [[ "${FIXTURE_SELECT:-0}" == 0 ]]; then
+    for _ in $(seq 1 300); do
+      [[ -e "${MEET}/$2" ]] && break
+      sleep 0.1
+    done
+    if [[ ! -e "${MEET}/$2" ]]; then
+      echo "fixture $1 lane: the $2 lane did not start while this one ran"
+      exit 1
+    fi
+  fi
+  echo "fixture $1 lane warns" >&2
+  echo "fixture $1 lane ran"
+  exit "$3"
+}
+case "$*" in
+  'run validate:full') lane full tooling "${FIXTURE_FULL:-0}" ;;
+  'run validate:tooling') lane tooling full "${FIXTURE_TOOLING:-0}" ;;
+  *)
+    IFS=' ' read -r local_ref local_sha remote_ref remote_sha || true
+    if [[ $# != 3 || $1 != scripts/kit/select-tooling.ts || $2 != --pre-push ||
+      $3 != "$PUSH_URL" || ${local_ref:-} != refs/heads/main ||
+      ${remote_ref:-} != "refs/heads/${FIXTURE_REF:-}" ||
+      ${local_sha:-} != "$(git rev-parse HEAD)" ||
+      ${remote_sha:-} != 0000000000000000000000000000000000000000 ]]; then
+      echo "fixture selector: unexpected arguments or refs: $* / ${local_ref:-} ${remote_ref:-}"
+      exit 64
+    fi
+    # A lane started beside the selector would be running by the end of this pause.
+    sleep 0.3
+    if [[ -e "${MEET}/full" || -e "${MEET}/tooling" ]]; then
+      echo 'fixture selector: a lane started before the selector had ended'
+      exit 64
+    fi
+    : >"${MEET}/selected"
+    exit "${FIXTURE_SELECT:-0}"
+    ;;
+esac
 SH
   chmod +x "${TMP}/bin/bun"
   lefthook install
-  out="$(git push "$PUSH_URL" main:probe 2>&1)" || { echo "$out" >&2; exit 1; }
-  # Lefthook holds the stdout of a script until it ends, and hands a script that reads stdin its
-  # stderr as it comes: unless the wrapper merges them, the warning comes before the block.
-  if [[ "$out" != *$'fixture tooling lane warns\nfixture tooling lane ran'* ]]; then
-    echo 'FAIL: the stderr of the tooling lane is not in its block' >&2
+
+  push_case() { # <branch> <accepted|refused> [NAME=value…]: pushes to the branch, leaves `out`
+    local ref="$1" expected="$2" got=accepted
+    shift 2
+    rm -rf "$MEET"
+    mkdir -p "$MEET"
+    out="$(env FIXTURE_REF="$ref" "$@" git push "$PUSH_URL" "main:${ref}" 2>&1)" || got=refused
+    if [[ "$got" != "$expected" ]]; then
+      echo "FAIL: the push to ${ref} was ${got}, expected ${expected}" >&2
+      echo "$out" >&2
+      exit 1
+    fi
+  }
+  expect_out() { # <what went wrong otherwise> <text that `out` must contain>
+    if [[ "$out" != *"$2"* ]]; then
+      echo "FAIL: $1" >&2
+      echo "$out" >&2
+      exit 1
+    fi
+  }
+
+  # Lefthook hands a script that reads stdin its stderr as it comes: unless the script merges
+  # them, a warning leaves the block of its lane.
+  push_case probe accepted
+  expect_out 'each lane must come as one block with its stderr, validate:full first' \
+    $'fixture full lane starts\nfixture full lane warns\nfixture full lane ran\nfixture tooling lane starts\nfixture tooling lane warns\nfixture tooling lane ran\npre-push: validate:full exit 0, validate:tooling exit 0'
+
+  push_case full-fails refused FIXTURE_FULL=7
+  expect_out 'a failed validate:full must leave the tooling lane to its end' \
+    $'fixture tooling lane ran\npre-push: validate:full exit 7, validate:tooling exit 0'
+
+  push_case tooling-fails refused FIXTURE_TOOLING=7
+  expect_out 'a failed tooling lane must leave validate:full to its end' \
+    $'fixture full lane ran\nfixture tooling lane starts\nfixture tooling lane warns\nfixture tooling lane ran\npre-push: validate:full exit 0, validate:tooling exit 7'
+
+  push_case skipped accepted FIXTURE_SELECT=1
+  if [[ ! -e "${MEET}/full" || -e "${MEET}/tooling" ]]; then
+    echo 'FAIL: a selector that skips must leave validate:full to run alone' >&2
+    echo "$out" >&2
+    exit 1
+  fi
+
+  push_case unselected refused FIXTURE_SELECT=2
+  if [[ -e "${MEET}/full" || -e "${MEET}/tooling" ]]; then
+    echo 'FAIL: a lane started although the selector had failed' >&2
     echo "$out" >&2
     exit 1
   fi
@@ -463,7 +537,7 @@ SH
     exit 1
   fi
   grep -Fq "remote=upstream url=$PUSH_URL" <<< "$out"
-  echo '  PASS: pre-push runs both lanes at once, forwards apostrophe URL and stdin; deny-upstream still blocks'
+  echo '  PASS: pre-push selects, then runs both lanes at once and refuses on either failure; apostrophe URL and stdin forwarded; deny-upstream still blocks'
 )
 PASS=$((PASS + 1))
 

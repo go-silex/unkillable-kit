@@ -16,8 +16,7 @@ FILES=(
   docs/kit/processes/dev-process.md
   docs/kit/testing.md
   lefthook.yml
-  .lefthook/pre-push/validate-full.sh
-  .lefthook/pre-push/validate-tooling.sh
+  .lefthook/pre-push/validate.sh
 )
 shopt -s nullglob
 for file in "${ROOT}"/docs/kit/testing/*.md; do
@@ -213,36 +212,28 @@ if [[ -f "${LEFTHOOK}" ]]; then
   # Validate the wiring as YAML; a script key alone does not mean Lefthook executes it.
   if ! bun - "${LEFTHOOK}" <<'JS'
 const config = Bun.YAML.parse(await Bun.file(process.argv[2]).text())
-const scripts = config?.['pre-push']?.scripts
-const full = scripts?.['validate-full.sh']
-const tooling = scripts?.['validate-tooling.sh']
+const lanes = config?.['pre-push']?.scripts?.['validate.sh']
 process.exitCode = (
-  full?.runner === 'bash' && full.skip === false && full.args === '--' &&
-  tooling?.runner === 'bash' && tooling.skip === false && tooling.args === '"{1}"' &&
-  tooling.use_stdin === true
+  lanes?.runner === 'bash' && lanes.skip === false && lanes.args === '"{1}"' &&
+  lanes.use_stdin === true
 ) ? 0 : 1
 JS
   then
-    echo "error: lefthook.yml: pre-push must run both lane scripts with Bash and pass the tooling selector its inputs" >&2
+    echo "error: lefthook.yml: pre-push must run the lane script with Bash and pass the tooling selector its inputs" >&2
     FAIL=1
   fi
   found=0 tooling_found=0 selector_found=0
-  full_script="${ROOT}/.lefthook/pre-push/validate-full.sh"
-  tooling_script="${ROOT}/.lefthook/pre-push/validate-tooling.sh"
-  if [[ -f "${full_script}" ]]; then
-    while IFS= read -r line || [[ -n "${line}" ]]; do
-      line_invokes_validate_full "${line#"${line%%[![:space:]]*}"}" hook && found=1
-    done <"${full_script}"
-  fi
-  if [[ -f "${tooling_script}" ]]; then
+  lane_script="${ROOT}/.lefthook/pre-push/validate.sh"
+  if [[ -f "${lane_script}" ]]; then
     while IFS= read -r line || [[ -n "${line}" ]]; do
       stripped="${line#"${line%%[![:space:]]*}"}"
+      line_invokes_validate_full "${stripped}" hook && found=1
       line_invokes_tooling "${stripped}" && tooling_found=1
       line_invokes_selector "${stripped}" && selector_found=1
-    done <"${tooling_script}"
+    done <"${lane_script}"
   fi
   if [[ "${found}" -eq 0 || "${tooling_found}" -eq 0 || "${selector_found}" -eq 0 ]]; then
-    echo "error: lefthook.yml: pre-push scripts must invoke both lanes and tooling selector" >&2
+    echo "error: lefthook.yml: the pre-push lane script must invoke both lanes and the tooling selector" >&2
     FAIL=1
   fi
 fi
