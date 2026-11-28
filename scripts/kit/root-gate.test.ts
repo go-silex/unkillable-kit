@@ -19,7 +19,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { linkModules } from './lib/fixture-modules'
-import { gateFlags, recipeTasks, rootGateLaunch } from './root-gate-recipe'
+import { gateEnv, recipeTasks, rootGateLaunch } from './root-gate-recipe'
 import { toolingSeconds, toolingShardTasks, wideTasks } from './root-gate-tooling'
 
 const kitScripts = import.meta.dirname
@@ -620,15 +620,15 @@ function toolingAndPlan() {
 }
 
 /**
- * A cwd .env or bunfig.toml must not reach the tasks through the runner or its task dispatch, and
- * a cwd .env must not reach a Bun runtime that a task starts without the gate flags.
+ * A cwd .env must not reach the tasks through the runner or its task dispatch, nor a Bun runtime
+ * that a task starts without the gate flags.
  */
 function hermeticRunner() {
   withFixture('bun run task.ts test:coverage', (fixture, env) => {
     const manifestPath = join(fixture, 'package.json')
     const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
     const tasks = recipeTasks(manifest.scripts['validate:tooling'])
-    // Node reads neither file, so only the runner or its dispatch can hand those tasks a variable.
+    // Node reads no .env, so only the runner or its dispatch can hand those tasks a variable.
     // tooling:last starts Bun without the gate flags.
     for (const task of tasks) manifest.scripts[task] = `node task.mjs ${task}`
     manifest.scripts['tooling:last'] = 'bun task.mjs tooling:last'
@@ -638,7 +638,6 @@ function hermeticRunner() {
       "import { appendFileSync } from 'node:fs'\nappendFileSync('effects.txt', process.argv[2] + '\\n')\nif (process.env.ROOT_FIXTURE_FAIL === process.argv[2]) process.exit(17)\n",
     )
     const effects = join(fixture, 'effects.txt')
-    const steal = "process.env.ROOT_FIXTURE_FAIL = 'tooling:first'\n"
     const runner = ['scripts/kit/root-gate.ts', ...tasks]
     // Each channel sets the variable that makes its target task exit 17. The control drops the
     // gate flags, or the gate environment, at the layer that reads the channel.
@@ -657,25 +656,6 @@ function hermeticRunner() {
         gated: ['run', 'validate:tooling'],
         control: ['run', 'tooling:last'],
       },
-      {
-        name: 'preload',
-        target: 'tooling:first',
-        files: { 'bunfig.toml': 'preload = ["./steal.ts"]\n', 'steal.ts': steal },
-        gated: ['run', 'validate:tooling'],
-        control: ['run', ...runner],
-      },
-      {
-        // `bun = true` runs `node` as Bun, which then runs the preload. This case covers the
-        // dispatch alone, so the runner is launched exactly as its recipe launches it.
-        name: '[run] bun',
-        target: 'tooling:first',
-        files: {
-          'bunfig.toml': 'preload = ["./steal.ts"]\n[run]\nbun = true\n',
-          'steal.ts': steal,
-        },
-        gated: [...gateFlags, 'run', ...runner],
-        control: ['run', 'tooling:first'],
-      },
     ]
     for (const { name, target, files, gated, control } of channels) {
       for (const [path, text] of Object.entries(files)) writeFileSync(join(fixture, path), text)
@@ -693,6 +673,64 @@ function hermeticRunner() {
       rmSync(effects)
       for (const path of Object.keys(files)) rmSync(join(fixture, path))
     }
+  })
+}
+
+/**
+ * The root bunfig.toml may set install policy only: whatever the launch, the runner refuses any
+ * other section before any task runs. The controls show that such a section reaches a Node task
+ * through the launch of a package script, and a Bun runtime that a task starts with the task
+ * environment.
+ */
+function installOnlyBunfig() {
+  withFixture('bun run task.ts test:coverage', (fixture, env) => {
+    const manifestPath = join(fixture, 'package.json')
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
+    const tasks = recipeTasks(manifest.scripts['validate:tooling'])
+    for (const task of tasks) manifest.scripts[task] = `node task.mjs ${task}`
+    manifest.scripts['tooling:last'] = 'bun task.mjs tooling:last'
+    writeFileSync(manifestPath, JSON.stringify(manifest))
+    writeFileSync(
+      join(fixture, 'task.mjs'),
+      "import { appendFileSync } from 'node:fs'\nappendFileSync('effects.txt', process.argv[2] + '\\n')\nif (process.env.ROOT_FIXTURE_FAIL === process.argv[2]) process.exit(17)\n",
+    )
+    // A preload that makes whatever task it runs in exit 17.
+    writeFileSync(join(fixture, 'steal.ts'), 'process.env.ROOT_FIXTURE_FAIL = process.argv[2]\n')
+    const effects = join(fixture, 'effects.txt')
+    const bunfig = join(fixture, 'bunfig.toml')
+    const lane = ['run', 'validate:tooling']
+    const refused = [
+      ['preload = ["./steal.ts"]\n', 'found: preload'],
+      ['preload = ["./steal.ts"]\n[run]\nbun = true\n', 'found: preload, run'],
+      ['[test]\npreload = ["./steal.ts"]\n', 'found: test'],
+      ['[define]\n"process.env.ROOT_FIXTURE_FAIL" = "\'tooling:first\'"\n', 'found: define'],
+      ['[install\n', 'cannot be read as TOML'],
+    ]
+    for (const [text, reason] of refused) {
+      writeFileSync(bunfig, text)
+      for (const args of [lane, [...lane, '--', '--plan']]) {
+        const run = command(fixture, env, process.execPath, args)
+        assert.notEqual(run.status, 0, `${text} must be refused`)
+        assert.ok(`${run.stdout}${run.stderr}`.includes(reason), `${reason}\n${run.stderr}`)
+        assert.equal(existsSync(effects), false, `${text}: no task may run`)
+      }
+    }
+
+    writeFileSync(bunfig, '[install]\nminimumReleaseAge = 1\n')
+    requireSuccess(command(fixture, env, process.execPath, lane))
+    assert.equal(readFileSync(effects, 'utf8'), `${tasks.join('\n')}\n`)
+    rmSync(effects)
+
+    writeFileSync(bunfig, 'preload = ["./steal.ts"]\n[run]\nbun = true\n')
+    const node = command(fixture, env, process.execPath, ['run', 'tooling:first'])
+    assert.equal(
+      node.status,
+      17,
+      `a package script runs node as Bun with the preload\n${node.stderr}`,
+    )
+    writeFileSync(bunfig, 'preload = ["./steal.ts"]\n')
+    const nested = command(fixture, gateEnv(env), process.execPath, ['task.mjs', 'tooling:last'])
+    assert.equal(nested.status, 17, `a task's Bun runtime runs the preload\n${nested.stderr}`)
   })
 }
 
@@ -1944,6 +1982,7 @@ consumerCoverageShardJoin()
 fullAndPlan()
 toolingAndPlan()
 hermeticRunner()
+installOnlyBunfig()
 toolingShards()
 toolingShardOverlap()
 toolingRunFaults()
