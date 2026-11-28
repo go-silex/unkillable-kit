@@ -4,8 +4,9 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 root=$PWD
 # Outside the checkout: gates that walk the tree, like the wrangler config checks, must not meet
-# a fixture that is being built or removed.
-tmp=$(mktemp -d -t product-templates-XXXXXX)
+# a fixture that is being built or removed. Physical path: the validate script names its dry-run
+# folder from the cwd of a process, and a temporary folder can lie behind a symlink.
+tmp=$(cd "$(mktemp -d -t product-templates-XXXXXX)" && pwd -P)
 trap 'rm -rf "$tmp"' EXIT
 export REAL_BUN
 REAL_BUN=$(command -v bun)
