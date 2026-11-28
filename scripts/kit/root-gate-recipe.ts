@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
 import { kitAppPrefixes } from './root-gate-enrollment'
 
@@ -72,13 +72,16 @@ function rootBunfigRefusal(root: string): string | undefined {
 /**
  * A Kit-owned workspace carries no `bunfig.toml`. Bun reads the one of the directory where it
  * starts, and turbo and `bun run --filter` start a workspace task there
- * (go-silex/unkillable-kit#259). Every workspace is Kit-owned except a Product app: a direct child
- * of `apps/` outside the zero-edit protected prefixes. A `workspaces` entry that is not a path or
- * `<path>/*` cannot be listed, so it is refused.
+ * (go-silex/unkillable-kit#259). Every directory that a `workspaces` entry matches, with or
+ * without a `package.json`, is Kit-owned unless it is a Product app. A `workspaces` entry that is
+ * not a path or `<path>/*` cannot be listed, so it is refused, and so is a second `workspaces`
+ * key: Bun reads the first and `JSON.parse` the last.
  */
 function workspaceBunfigRefusal(root: string): string | undefined {
-  const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
-  const workspaces: unknown = manifest?.workspaces ?? []
+  const text = readFileSync(join(root, 'package.json'), 'utf8')
+  if ((text.match(/"workspaces"\s*:/g) ?? []).length > 1)
+    return 'root package.json has more than one workspaces key'
+  const workspaces: unknown = JSON.parse(text)?.workspaces ?? []
   if (!Array.isArray(workspaces)) return 'root package.json workspaces cannot be listed'
   const found: string[] = []
   for (const entry of workspaces) {
@@ -86,10 +89,19 @@ function workspaceBunfigRefusal(root: string): string | undefined {
     if (!dirs) return `root package.json workspaces entry ${JSON.stringify(entry)} cannot be listed`
     found.push(...dirs.filter((dir) => existsSync(join(root, dir, 'bunfig.toml'))))
   }
-  const product = (dir: string) => /^apps\/[^/]+$/.test(dir) && !kitAppPrefixes(root).has(`${dir}/`)
-  const kit = found.filter((dir) => !product(dir)).map((dir) => `${dir}/bunfig.toml`)
+  const kit = found.filter((dir) => !productApp(root, dir)).map((dir) => `${dir}/bunfig.toml`)
   if (kit.length === 0) return undefined
   return `a Kit-owned workspace may not carry bunfig.toml: ${kit.join(', ')}`
+}
+
+/**
+ * Whether `dir` is a Product app: a direct child of `apps/` outside the zero-edit protected
+ * prefixes, with no symlink on its path. turbo keeps a symlink's name but starts the task in its
+ * target, which may be Kit-owned.
+ */
+function productApp(root: string, dir: string): boolean {
+  if (!/^apps\/[^/]+$/.test(dir) || kitAppPrefixes(root).has(`${dir}/`)) return false
+  return realpathSync(join(root, dir)) === join(realpathSync(root), dir)
 }
 
 /** The directories of one `workspaces` entry: a path, or the children of `<path>/*`. */

@@ -718,6 +718,7 @@ function installOnlyBunfig() {
         assert.notEqual(run.status, 0, `${text} must be refused`)
         assert.ok(`${run.stdout}${run.stderr}`.includes(reason), `${reason}\n${run.stderr}`)
         assert.equal(existsSync(effects), false, `${text}: no task may run`)
+        assert.equal(run.stdout.includes('recipeHash'), false, `${text}: no plan may print`)
       }
     }
 
@@ -814,6 +815,7 @@ function kitWorkspaceBunfig() {
         assert.notEqual(run.status, 0, `${dir} must be refused`)
         assert.ok(`${run.stdout}${run.stderr}`.includes(`${dir}/bunfig.toml`), run.stderr)
         assert.equal(existsSync(effects), false, `${dir}: no task may run`)
+        assert.equal(run.stdout.includes('recipeHash'), false, `${dir}: no plan may print`)
       }
       const probe = command(join(fixture, dir), env, process.execPath, ['run', 'probe'])
       assert.equal(probe.status, 17, `${dir}: a task started there runs the preload`)
@@ -824,6 +826,21 @@ function kitWorkspaceBunfig() {
     requireSuccess(command(fixture, env, process.execPath, lane))
     assert.equal(readFileSync(effects, 'utf8'), `${tasks.join('\n')}\n`)
     rmSync(effects)
+
+    // turbo keeps a symlinked workspace's name but starts its task in the target directory.
+    workspace('tooling/x')
+    symlinkSync(join(fixture, 'tooling/x'), join(fixture, 'apps/acme-alias'))
+    const alias = command(fixture, env, process.execPath, lane)
+    assert.notEqual(alias.status, 0, 'a symlinked app must not pass as a Product app')
+    assert.ok(alias.stderr.includes('apps/acme-alias/bunfig.toml'), alias.stderr)
+    assert.equal(existsSync(effects), false, 'no task may run')
+    rmSync(join(fixture, 'apps/acme-alias'))
+
+    // Bun reads the first of two workspaces keys, JSON.parse the last.
+    writeFileSync(manifestPath, JSON.stringify(manifest).replace(/}$/, ',"workspaces":["x/*"]}'))
+    const twice = command(fixture, env, process.execPath, lane)
+    assert.notEqual(twice.status, 0, 'two workspaces keys must be refused')
+    assert.ok(twice.stderr.includes('more than one workspaces key'), twice.stderr)
 
     manifest.workspaces = ['apps/*', 'packages/**']
     writeFileSync(manifestPath, JSON.stringify(manifest))
