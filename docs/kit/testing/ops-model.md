@@ -38,8 +38,8 @@ With selection false, all three jobs validate it and skip checkout, install, exe
 Invalid selection or a failed, cancelled or skipped producer blocks `ci`. When selected, `ci`
 joins exactly three separate artifact directories, requiring complete ordered task results bound
 to the tooling recipe, checkout, run, attempt and runner. This is separate from the Root join.
-Run `bun run validate:tooling` explicitly when needed; local runs are sequential and
-fail-fast. These self-tests do not replace live tree checks, Product validation or secret scanning.
+Run `bun run validate:tooling` explicitly when needed; a local run takes four tasks at a time.
+These self-tests do not replace live tree checks, Product validation or secret scanning.
 
 ### CI runtime budget
 
@@ -50,7 +50,7 @@ The measured path includes every producer's queue, checkout, install, controls, 
 Record runner, cache state and exit status; distinguish cold task/transform caches from warm runs. A cached download is not a cached task result. Local measurements do not prove GitHub performance; real successful CI is required separately in Kit and Product.
 
 See the [shared Vitest worker policy](../testing.md) for CI defaults and Product adoption.
-Local Root runs each ordered recipe sequentially, fail-fast. `COVERAGE_CHANGED_BASE` is local
+Local `validate:full` runs its tasks sequentially, fail-fast. `COVERAGE_CHANGED_BASE` is local
 and cannot execute Root.
 
 The Node Coverage plan uses full Git history to check inheritance and zero-edit

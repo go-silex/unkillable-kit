@@ -52,6 +52,20 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 - Pre-push gates use Kit-owned Lefthook scripts so they still run when pushing
   another ref from a checkout with no changes against the remote default branch.
   Products inherit the wrappers with the Kit upgrade.
+- Pre-push starts `validate:full` and the tooling lane together, beside the secret scan and the
+  upstream guard, and a local `validate:tooling` run takes four tasks at a time, in recipe
+  order, each with its log block and its record. Each script still runs to its end and one
+  failure refuses the push; after a failed task the tooling lane starts no further one. With
+  the two lanes called directly on a 24-thread workstation, the wait went from 219–225 s to
+  76 s, the duration of `validate:full`; pinned to 8 logical CPUs, from 231 s to 116 s; pinned
+  to 4, from 286 s to 204 s. No Product clone was measured. Products inherit the hook with the
+  Kit upgrade (go-silex/unkillable-kit#248).
+- Tooling self-tests no longer read what `validate:full` writes in the checkout while it runs
+  beside them. `test:wrangler-migrations` and `test:extract-dry-run` keep to their fixtures: the
+  live tree stays checked by `wrangler-migrations:check` and `extract-dry-run`. `test:falsify`
+  leaves the build log out of its copy of `packages/auth`, and the pinned actionlint binary
+  reaches its cache path by a rename within that folder. [`testing.md`](docs/kit/testing.md)
+  states the rule for a new self-test (go-silex/unkillable-kit#248).
 
 ### Root
 
