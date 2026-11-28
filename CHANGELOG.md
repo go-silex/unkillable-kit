@@ -26,6 +26,10 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   On the hosted Kit runner the slowest `Validate tooling` step took 93.5 s instead of 132 s, and
   the last Tooling job ended 128 s into the run instead of 160 s (medians of six runs each).
   Product runners were not measured (go-silex/unkillable-kit#233).
+- `test:root-gate` is now four tooling tasks, one per self-test file: `test:root-gate`,
+  `test:ci-preflight`, `test:root-gate-ci-context` and `test:product-root-gate`, each with its
+  own `root-gate:task` record. The shard plan weighs all 44 tasks by their median duration with
+  two tasks at a time (go-silex/unkillable-kit#235).
 
 ### Deploy
 
@@ -54,6 +58,10 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   launches it any other way. A gate task that needs a variable gets it from the environment, as
   in CI; `lock-ranges:check` still resolves the Bun cache like the invoker's `bun install`
   (go-silex/unkillable-kit#242).
+- `wrangler-migrations:check` and `migrations-contract:check` no longer look for wrangler configs
+  under `.tmp/`, the git-ignored scratch folder where self-tests build and remove fixtures. A
+  check that ran beside such a self-test could read a half-built config or meet a folder that had
+  just been removed (go-silex/unkillable-kit#235).
 
 ### UI
 
