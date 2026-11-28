@@ -72,6 +72,9 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 - `@kit/ui` accepts optional `closeLabel` on `DialogContent`, `DialogFooter`, and `SheetContent`,
   `mobileTitle` and `mobileDescription` on `Sidebar`, and `toggleLabel` on `SidebarTrigger` and
   `SidebarRail`. English defaults are unchanged (go-silex/unkillable-kit#202).
+- `@kit/ui` exports `toast` and the `ExternalToast` options type from the same Sonner instance
+  as its `Toaster`. No Product action is required; the exports are available at the next Kit
+  upgrade.
 
 ## unkillable-kit/v0.12.0 — 2026-11-27
 
