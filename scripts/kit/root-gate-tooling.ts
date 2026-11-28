@@ -7,8 +7,10 @@ const count = 3
 // every shard, four does not shorten the longest one (go-silex/unkillable-kit#233).
 const together = 2
 // Median passing duration of each tooling task, in whole seconds, over six hosted Kit runs with
-// two tasks at a time (go-silex/unkillable-kit#235): the duration of a task beside another one,
-// which is longer than alone. Product runners are not measured.
+// two tasks at a time, in the shard plan before this one (go-silex/unkillable-kit#235). The four
+// files of the former `test:root-gate` are timed from the timestamps of its log. A task takes
+// longer beside another one than alone, and longer still beside a wide task: a duration read in
+// one plan is an estimate in another. Product runners are not measured.
 // Re-measure when a task changes cost: CI logs carry one `root-gate:task` record per task.
 export const toolingSeconds: ReadonlyMap<string, number> = new Map([
   ['test:root-gate', 59],
@@ -91,9 +93,11 @@ export function toolingPlan(tasks: string[]) {
  * the others, longest first each time. Shards finish together whatever the recipe order, and the
  * wide tasks are spread over them.
  *
- * A shard runs `together` tasks at a time. It lists its longest other tasks, one fewer than that,
- * then its wide tasks, then the rest, longest first: the wide tasks follow each other while those
- * longest tasks last, and no long task starts late to end alone.
+ * A shard runs `together` tasks at a time, started in the order listed: its longest other tasks,
+ * one fewer than that, then its wide tasks, then the rest, longest first. The wide tasks follow
+ * each other while those longest tasks last, and no long task starts late to end alone. The order
+ * is no lock: once those longest tasks have ended, the next task starts beside a wide task that
+ * still runs.
  */
 export function toolingShardTasks(
   tasks: string[],
