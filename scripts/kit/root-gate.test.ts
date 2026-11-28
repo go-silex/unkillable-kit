@@ -822,6 +822,10 @@ function kitWorkspaceBunfig() {
       rmSync(join(fixture, dir), { recursive: true })
     }
 
+    // A nested `workspaces` key, or a `workspaces` value, is not a second root key.
+    manifest.scripts.workspaces = 'node task.mjs workspaces'
+    manifest.description = 'workspaces'
+    writeFileSync(manifestPath, JSON.stringify(manifest))
     workspace('apps/acme-web')
     requireSuccess(command(fixture, env, process.execPath, lane))
     assert.equal(readFileSync(effects, 'utf8'), `${tasks.join('\n')}\n`)
@@ -836,18 +840,24 @@ function kitWorkspaceBunfig() {
     assert.equal(existsSync(effects), false, 'no task may run')
     rmSync(join(fixture, 'apps/acme-alias'))
 
-    // Bun reads the first of two workspaces keys, JSON.parse the last.
-    writeFileSync(manifestPath, JSON.stringify(manifest).replace(/}$/, ',"workspaces":["x/*"]}'))
-    const twice = command(fixture, env, process.execPath, lane)
-    assert.notEqual(twice.status, 0, 'two workspaces keys must be refused')
-    assert.ok(twice.stderr.includes('more than one workspaces key'), twice.stderr)
+    // Bun reads the first of two workspaces keys, JSON.parse the last, whatever their spelling.
+    for (const key of ['"workspaces"', '"work\\u0073paces"']) {
+      const text = JSON.stringify(manifest).replace(/}$/, `,${key}:["x/*"]}`)
+      writeFileSync(manifestPath, text)
+      const twice = command(fixture, env, process.execPath, lane)
+      assert.notEqual(twice.status, 0, `${key}: two workspaces keys must be refused`)
+      assert.ok(twice.stderr.includes('more than one workspaces key'), twice.stderr)
+    }
 
-    manifest.workspaces = ['apps/*', 'packages/**']
-    writeFileSync(manifestPath, JSON.stringify(manifest))
-    const run = command(fixture, env, process.execPath, lane)
-    assert.notEqual(run.status, 0, 'an entry that cannot be listed must be refused')
-    assert.ok(run.stderr.includes('"packages/**" cannot be listed'), run.stderr)
-    assert.equal(existsSync(effects), false, 'no task may run')
+    for (const entry of ['packages/**', 'apps/.']) {
+      manifest.workspaces = ['apps/*', entry]
+      writeFileSync(manifestPath, JSON.stringify(manifest))
+      writeFileSync(join(fixture, 'apps/bunfig.toml'), 'preload = ["./x.ts"]\n')
+      const run = command(fixture, env, process.execPath, lane)
+      assert.notEqual(run.status, 0, `${entry}: an entry that cannot be listed must be refused`)
+      assert.ok(run.stderr.includes(`${JSON.stringify(entry)} cannot be listed`), run.stderr)
+      assert.equal(existsSync(effects), false, 'no task may run')
+    }
   })
 }
 

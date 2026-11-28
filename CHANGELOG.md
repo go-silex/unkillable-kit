@@ -79,8 +79,8 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   (go-silex/unkillable-kit#252).
 - The Root gate also refuses a `bunfig.toml` in a Kit-owned workspace (`packages/*` and the Kit
   apps), where turbo and `bun run --filter` start workspace tasks, and a root `workspaces` it
-  cannot list (an entry other than a path or `<path>/*`, or a second `workspaces` key). A Product
-  app (`apps/<product>-*`, not a symlink) may carry one. **Product action:** none
+  cannot list (an entry other than a plain path or `<path>/*`, or a second `workspaces` key). A
+  Product app (`apps/<product>-*`, not a symlink) may carry one. **Product action:** none
   (go-silex/unkillable-kit#259).
 
 ### UI

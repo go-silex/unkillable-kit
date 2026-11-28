@@ -74,14 +74,15 @@ function rootBunfigRefusal(root: string): string | undefined {
  * starts, and turbo and `bun run --filter` start a workspace task there
  * (go-silex/unkillable-kit#259). Every directory that a `workspaces` entry matches, with or
  * without a `package.json`, is Kit-owned unless it is a Product app. A `workspaces` entry that is
- * not a path or `<path>/*` cannot be listed, so it is refused, and so is a second `workspaces`
- * key: Bun reads the first and `JSON.parse` the last.
+ * not a plain path (no `.` or `..` segment) or `<path>/*` cannot be listed, so it is refused, and
+ * so is a second top-level `workspaces` key, however spelled: Bun reads the first and
+ * `JSON.parse` the last.
  */
 function workspaceBunfigRefusal(root: string): string | undefined {
   const text = readFileSync(join(root, 'package.json'), 'utf8')
-  if ((text.match(/"workspaces"\s*:/g) ?? []).length > 1)
-    return 'root package.json has more than one workspaces key'
   const workspaces: unknown = JSON.parse(text)?.workspaces ?? []
+  if (topLevelKeys(text).filter((key) => key === 'workspaces').length > 1)
+    return 'root package.json has more than one workspaces key'
   if (!Array.isArray(workspaces)) return 'root package.json workspaces cannot be listed'
   const found: string[] = []
   for (const entry of workspaces) {
@@ -107,10 +108,37 @@ function productApp(root: string, dir: string): boolean {
 /** The directories of one `workspaces` entry: a path, or the children of `<path>/*`. */
 function workspaceDirs(root: string, entry: unknown): string[] | undefined {
   if (typeof entry !== 'string' || !/^[\w@.-]+(\/[\w@.-]+)*(\/\*)?$/.test(entry)) return undefined
+  if (entry.split('/').some((segment) => segment === '.' || segment === '..')) return undefined
   if (!entry.endsWith('/*')) return [entry]
   const base = entry.slice(0, -2)
   if (!existsSync(join(root, base))) return []
   return readdirSync(join(root, base)).map((name) => `${base}/${name}`)
+}
+
+/** The decoded top-level keys of a valid JSON object text, duplicates included. */
+function topLevelKeys(text: string): string[] {
+  const keys: string[] = []
+  const nesting: Record<string, number> = { '{': 1, '[': 1, '}': -1, ']': -1 }
+  const colon = /\s*:/y
+  let depth = 0
+  for (let at = 0; at < text.length; at++) {
+    if (text[at] !== '"') {
+      depth += nesting[text[at]] ?? 0
+      continue
+    }
+    const end = stringEnd(text, at)
+    colon.lastIndex = end + 1
+    if (depth === 1 && colon.test(text)) keys.push(JSON.parse(text.slice(at, end + 1)))
+    at = end
+  }
+  return keys
+}
+
+/** The index of the quote that closes the JSON string opening at `start`. */
+function stringEnd(text: string, start: number): number {
+  let end = start + 1
+  while (text[end] !== '"') end += text[end] === '\\' ? 2 : 1
+  return end
 }
 
 /** The tasks of a lane recipe: the words after the runner script, whatever launch precedes it. */
