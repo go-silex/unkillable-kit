@@ -41,4 +41,5 @@ function Toaster({ theme = 'system', ...props }: ToasterProps) {
   )
 }
 
+export { type ExternalToast, toast } from 'sonner'
 export { Toaster }
