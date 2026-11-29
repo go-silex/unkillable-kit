@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { parseJsoncStrict } from '../lib/jsonc-strict'
 import { type Dict, record } from './input'
 import { historicalLockPolicy, type Policy } from './policy'
+import { parseReleaseAge } from './release-age'
 
 export type Git = (root: string, args: string[]) => string | undefined
 
@@ -32,7 +33,13 @@ function pushBefore(env: NodeJS.ProcessEnv): string | undefined {
   }
 }
 
-export type Base = { label: string; packages?: Dict; npmrc?: string; policy?: Policy }
+export type Base = {
+  label: string
+  packages?: Dict
+  npmrc?: string
+  policy?: Policy
+  age?: ReturnType<typeof parseReleaseAge>
+}
 const allRows = (why: string): Base => ({ label: `none (${why})` })
 
 function baseRevision(
@@ -98,11 +105,18 @@ export function resolveBase(
     } catch {
       // Without a readable policy, base registry bindings cannot establish equality.
     }
+    let age: Base['age']
+    try {
+      if (policy) age = parseReleaseAge(treeFile(run, rev, 'bunfig.toml'), policy.ageExcludes)
+    } catch {
+      // Unknown historical age settings cannot prove that a version was old enough.
+    }
     return {
       label: rev,
       packages: record(lock.packages, 'base bun.lock packages'),
       ...(npmrc === undefined ? {} : { npmrc }),
       ...(policy === undefined ? {} : { policy }),
+      ...(age === undefined ? {} : { age }),
     }
   } catch {
     return allRows(`cannot parse bun.lock at ${rev}`)

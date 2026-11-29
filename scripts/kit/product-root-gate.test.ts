@@ -120,6 +120,7 @@ function setup(root: string) {
   }
   for (const path of [
     'scripts/kit/check-lock-provenance.ts',
+    'scripts/kit/check-release-age-excludes.ts',
     'scripts/kit/lib/jsonc-strict.ts',
     'scripts/kit/select-tooling.ts',
     'scripts/kit/test-coverage.sh',

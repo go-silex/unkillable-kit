@@ -4,6 +4,22 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+### Root
+
+- `lock-provenance:check` accepts a young version that the Product lists under the optional
+  `minimumReleaseAgeExcludes` key of `config/product/lock-policy.json`: exact `name@version`
+  entries, with the grammar of the Kit list in `bunfig.toml`; `config/kit/lock-policy.json` refuses
+  the key. When the release-age settings get stricter against the base (an exclusion removed, a
+  higher `minimumReleaseAge`), it also checks the age of the locked rows they reach. Each commit's
+  lock thus stays within its own policy, and a Product that syncs a Kit commit never waits for
+  the Kit's rows (go-silex/unkillable-kit#296).
+- **Product action:** None to keep current behaviour. For a young Product dependency, a security
+  fix included, list each exact version, young transitives included, under
+  `minimumReleaseAgeExcludes` in `config/product/lock-policy.json` and resolve with Bun's one-shot
+  `--minimum-release-age-excludes` flag: since v0.14.0 the flag alone no longer passes the check.
+  Remove an entry once its version passes the three-day gate; removing it earlier is refused
+  (go-silex/unkillable-kit#296).
+
 ## unkillable-kit/v0.14.0 — 2026-11-29
 
 ### Root

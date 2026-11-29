@@ -159,10 +159,8 @@ function withFixture(
       join(kitScripts, 'lib/jsonc-strict.ts'),
       join(fixtureScripts, 'lib/jsonc-strict.ts'),
     )
-    copyFileSync(
-      join(kitScripts, 'check-lock-provenance.ts'),
-      join(fixtureScripts, 'check-lock-provenance.ts'),
-    )
+    for (const name of ['check-lock-provenance.ts', 'check-release-age-excludes.ts'])
+      copyFileSync(join(kitScripts, name), join(fixtureScripts, name))
     cpSync(join(kitScripts, 'lock-provenance'), join(fixtureScripts, 'lock-provenance'), {
       recursive: true,
     })

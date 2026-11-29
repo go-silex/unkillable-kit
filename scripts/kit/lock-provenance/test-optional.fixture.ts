@@ -89,6 +89,7 @@ export async function testOptionalDependencies(
     sources: new Set<string>(),
     scopes: new Map(),
     trusted: new Set<string>(),
+    ageExcludes: new Set<string>(),
     repairFile: '',
   }
   checkGraph(lock, graphPolicy)

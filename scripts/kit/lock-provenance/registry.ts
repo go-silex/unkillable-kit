@@ -13,7 +13,8 @@ import {
   validUnresolved,
 } from './metadata'
 import { lockPolicy } from './policy'
-import { npmSettings, releaseAge } from './registry-settings'
+import { npmSettings } from './registry-settings'
+import { ageSelection, releaseAge } from './release-age'
 import { type Registry, type Row, registryRows } from './selection'
 
 type Fetch = (url: string, init: RequestInit) => Promise<Response>
@@ -160,20 +161,34 @@ function checkBundle(row: Row, parentManifest: Dict | undefined) {
   }
 }
 
-type Task = { row: Row; verify: boolean; keepManifest: boolean }
+type Task = { row: Row; verify: boolean; keepManifest: boolean; checkAge: boolean }
 
-function registryTasks(changed: Row[], bundles: Row[], rows: Map<string, Row>) {
+function registryTasks(
+  changed: Row[],
+  bundles: Row[],
+  rows: Map<string, Row>,
+  needsAgeCheck: (id: string) => boolean,
+) {
   const tasks = new Map<string, Task>()
-  for (const row of changed) tasks.set(row.key, { row, verify: true, keepManifest: false })
+  function taskFor(row: Row) {
+    let task = tasks.get(row.key)
+    if (!task) {
+      task = { row, verify: false, keepManifest: false, checkAge: false }
+      tasks.set(row.key, task)
+    }
+    return task
+  }
+  for (const row of changed) taskFor(row).verify = true
+  for (const row of rows.values()) {
+    if (needsAgeCheck(row.id)) taskFor(row).checkAge = true
+  }
   for (const row of bundles) {
     const parent = rows.get(parentPath(row.key))
     if (!parent) {
       checkBundle(row, undefined)
       continue
     }
-    const task = tasks.get(parent.key)
-    if (task) task.keepManifest = true
-    else tasks.set(parent.key, { row: parent, verify: false, keepManifest: true })
+    taskFor(parent).keepManifest = true
   }
   const groups = new Map<string, Task[]>()
   for (const task of tasks.values()) {
@@ -216,13 +231,13 @@ export async function checkRegistry(root: string, all: boolean, options: Options
   const { rows, changed, bundles, knownIds } = registryRows(packages, base, policy, npm)
   const checked = changed.length
   let requests = 0
-  const groups = registryTasks(changed, bundles, rows)
+  const headAge = releaseAge(root, policy.ageExcludes)
+  const groups = registryTasks(changed, bundles, rows, ageSelection(headAge, base.age, knownIds))
   if (!groups.size) return { base: base.label, checked, requests }
   checkAppliedExtensions(changed, lock.packageExtensions)
   const placedNames = new Set(Object.keys(packages).map(dependencyName))
   const parents = new Map<string, Dict>()
-  const { seconds, excludes } = releaseAge(root)
-  const cutoff = now() - seconds * 1000
+  const cutoff = now() - headAge.seconds * 1000
   const fetcher = options.fetch ?? globalThis.fetch
   const fetch: Fetch = (url, init) => {
     requests++
@@ -230,19 +245,20 @@ export async function checkRegistry(root: string, all: boolean, options: Options
   }
   const queue = groups.values()
   let failure: unknown
+  function verifyTask({ row, verify, keepManifest, checkAge }: Task, packument: Dict) {
+    if (verify || keepManifest) {
+      const manifest = checkVersion(row, packument)
+      if (keepManifest) parents.set(row.key, manifest)
+      if (verify)
+        checkMetadata(row, manifest, packages, placedNames, !base.packages || knownIds.has(row.id))
+    }
+    if (checkAge) checkReleaseAge(row, packument, cutoff)
+  }
   async function verifyGroup(tasks: Task[]) {
     const { row } = tasks[0]!
     const packument = await getPackument(row.name, row, row.registry, fetch)
     if (failure) return
-    for (const { row, verify, keepManifest } of tasks) {
-      const manifest = checkVersion(row, packument)
-      if (keepManifest) parents.set(row.key, manifest)
-      if (!verify) continue
-      checkMetadata(row, manifest, packages, placedNames, !base.packages || knownIds.has(row.id))
-      if (seconds && !knownIds.has(row.id) && !excludes.has(row.id)) {
-        checkReleaseAge(row, packument, cutoff)
-      }
-    }
+    for (const task of tasks) verifyTask(task, packument)
   }
   async function worker() {
     while (!failure) {

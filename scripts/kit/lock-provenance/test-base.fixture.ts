@@ -62,7 +62,12 @@ export function testRegistryBases(scratch: string) {
   const pr = { GITHUB_ACTIONS: 'true', GITHUB_EVENT_NAME: 'pull_request', GITHUB_SHA: merge }
   const base = (env: NodeJS.ProcessEnv = {}) => resolveBase(root, false, env, reader)
   const assertBase = ({ policy, ...result }: ReturnType<typeof resolveBase>) => {
-    assert.deepEqual(result, { label: baseline, packages, npmrc })
+    assert.deepEqual(result, {
+      label: baseline,
+      packages,
+      npmrc,
+      age: { seconds: 0, excludes: new Set() },
+    })
     assert.deepEqual(
       [...(policy?.scopes.get('@sample') ?? [])],
       ['https://base.example.invalid/npm/'],

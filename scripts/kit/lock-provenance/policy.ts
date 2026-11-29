@@ -1,5 +1,6 @@
 import { lstatSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
+import { validateReleaseAgeExcludes } from '../check-release-age-excludes'
 import { type Dict, names, parseJson, readText, record, splitId } from './input'
 
 const policyFiles = ['config/kit/lock-policy.json', 'config/product/lock-policy.json'] as const
@@ -31,6 +32,7 @@ export type Policy = {
   sources: Set<string>
   scopes: Map<string, Set<string>>
   trusted: Set<string>
+  ageExcludes: Set<string>
   repairFile: string
 }
 
@@ -66,11 +68,17 @@ function addScopes(scopes: Policy['scopes'], value: unknown) {
   }
 }
 
-function addPolicy(policy: Policy, config: Dict) {
+function addPolicy(policy: Policy, config: Dict, file: string) {
+  const product = file === policyFiles[1]
   const unknown = Object.keys(config).find(
-    (key) => !['sources', 'scopes', 'trustedDependencies'].includes(key),
+    (key) =>
+      !(
+        ['sources', 'scopes', 'trustedDependencies'].includes(key) ||
+        (product && key === 'minimumReleaseAgeExcludes')
+      ),
   )
   if (unknown !== undefined) throw new Error(`unknown policy key ${JSON.stringify(unknown)}`)
+  if (product) policy.ageExcludes = validateReleaseAgeExcludes(config.minimumReleaseAgeExcludes)
   addSources(policy.sources, config.sources)
   addScopes(policy.scopes, config.scopes)
   const list = names(config.trustedDependencies, 'trustedDependencies')
@@ -83,13 +91,14 @@ function readPolicy(read: (file: string) => string | undefined, repairFile: stri
     sources: new Set(),
     scopes: new Map(),
     trusted: new Set(),
+    ageExcludes: new Set(),
     repairFile,
   }
   for (const file of policyFiles) {
     try {
       const contents = read(file)
       if (contents === undefined) continue
-      addPolicy(policy, record(parseJson(contents), 'policy'))
+      addPolicy(policy, record(parseJson(contents), 'policy'), file)
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
       throw new Error(`${file} cannot be read: ${message}; fix the policy file`)

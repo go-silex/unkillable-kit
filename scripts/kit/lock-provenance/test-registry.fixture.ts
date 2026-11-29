@@ -5,6 +5,7 @@ import type { Dict } from './input'
 import data from './packuments.fixture.json'
 import { checkTreeSettings, lockPolicy } from './policy'
 import { checkRegistry } from './registry'
+import { testKitSync, testRegistryAge } from './test-age.fixture'
 import { testRegistryBindings } from './test-bindings.fixture'
 import { testRegistryProjection } from './test-projection.fixture'
 
@@ -84,11 +85,15 @@ export type RegistryCase = {
   baseNpmrcUnreadable?: boolean
   baseScope?: string
   baseSources?: RegistryCase['sources']
+  baseToml?: string
+  baseTomlUnreadable?: boolean
+  baseProductExcludes?: string[]
   rows?: Record<string, Row>
   toml?: string
   npmrc?: string
   scope?: boolean | string
   productScope?: string
+  productExcludes?: string[]
   checkSettings?: boolean
   packageExtensions?: Dict
   sources?: { id: string; url: string; integrity: string }[]
@@ -99,6 +104,7 @@ export type RegistryCase = {
   packuments?: Record<string, unknown>
   expected?: RegExp | ((error: Error) => boolean)
   expectedRequest?: string
+  expectedChecked?: number
 }
 
 export async function testRegistryCases(scratch: string) {
@@ -111,11 +117,15 @@ export async function testRegistryCases(scratch: string) {
     baseNpmrcUnreadable,
     baseScope,
     baseSources,
+    baseToml,
+    baseTomlUnreadable,
+    baseProductExcludes,
     rows = { tslib: good.tslib },
     toml = '',
     npmrc = '',
     scope,
     productScope,
+    productExcludes,
     checkSettings,
     packageExtensions,
     sources = [],
@@ -126,28 +136,39 @@ export async function testRegistryCases(scratch: string) {
     packuments,
     expected,
     expectedRequest,
+    expectedChecked,
   }: RegistryCase = {}) {
     write('bun.lock', encode(rows, packageExtensions))
     write('bunfig.toml', toml)
     write('.npmrc', npmrc)
     const scopeRegistry = scope === true ? scoped : scope || undefined
-    const policy = (registry: string | undefined, pins: RegistryCase['sources'] = []) =>
+    const policy = (
+      registry: string | undefined,
+      pins: RegistryCase['sources'] = [],
+      minimumReleaseAgeExcludes?: string[],
+    ) =>
       JSON.stringify({
         sources: pins,
         scopes: registry ? { '@rollup': registry } : {},
         trustedDependencies: [],
+        minimumReleaseAgeExcludes,
       })
     write('config/kit/lock-policy.json', policy(scopeRegistry, sources))
     mkdirSync(join(root, 'config/product'), { recursive: true })
-    write('config/product/lock-policy.json', policy(productScope))
+    write('config/product/lock-policy.json', policy(productScope, [], productExcludes))
     const baseBlobs: Record<string, string | undefined> = {
       'bun.lock': base && encode(base),
       '.npmrc': baseNpmrc,
       'config/kit/lock-policy.json': baseScope && policy(baseScope, baseSources),
+      'bunfig.toml': baseTomlUnreadable ? undefined : baseToml,
+      'config/product/lock-policy.json':
+        baseProductExcludes && policy(undefined, [], baseProductExcludes),
     }
     const calls: { url: string; authorization: string | null }[] = []
     const baseFile = (path: string) =>
-      (path === '.npmrc' && baseNpmrcUnreadable) || baseBlobs[path] !== undefined
+      (path === '.npmrc' && baseNpmrcUnreadable) ||
+      (path === 'bunfig.toml' && baseTomlUnreadable) ||
+      baseBlobs[path] !== undefined
     const result = (async () => {
       if (checkSettings) checkTreeSettings(root, lockPolicy(root))
       return checkRegistry(root, !base, {
@@ -178,7 +199,11 @@ export async function testRegistryCases(scratch: string) {
       })
     })()
     if (expected) await assert.rejects(result, expected)
-    else assert.equal((await result).requests, calls.length)
+    else {
+      const summary = await result
+      assert.equal(summary.requests, calls.length)
+      if (expectedChecked !== undefined) assert.equal(summary.checked, expectedChecked)
+    }
     assert.equal(replies?.length ?? 0, 0, 'unconsumed reply')
     return calls
   }
@@ -270,31 +295,6 @@ export async function testRegistryCases(scratch: string) {
     expected: /answered 302.*tslib.*rerun with network access/,
   })
 
-  const toml = '[install]\nminimumReleaseAge = 3600\n'
-  const young = '2024-10-31T22:42:48.625Z'
-  const ageRepair = /younger than minimumReleaseAge.*wait.*minimumReleaseAgeExcludes/
-  await run({ toml, now: young, expected: ageRepair })
-  await run({ toml, now: '2024-10-31T23:42:48.624Z' })
-  await run({ toml: `${toml}minimumReleaseAgeExcludes = ["tslib@2.8.1"]`, now: young })
-  await run({
-    toml,
-    now: young,
-    packument: { versions: data.tslib.versions },
-    expected: /release age.*no valid time.*tslib/,
-  })
-  await run({
-    toml,
-    now: young,
-    packument: { ...data.tslib, time: { '2.8.1': 'not a date' } },
-    expected: /release age.*no valid time/,
-  })
-  assert.equal((await run({ toml, now: young, base: { tslib: corrupted } })).length, 1)
-  await run({
-    toml,
-    now: young,
-    base: { tslib: good.tslib },
-    rows: { tslib: corrupted },
-    expected: /integrity.*regenerate/,
-  })
-  await run({ now: young, packument: { versions: data.tslib.versions } })
+  await testRegistryAge(run, good, corrupted)
+  await testKitSync(scratch, good)
 }

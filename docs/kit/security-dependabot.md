@@ -136,16 +136,15 @@ entries, e.g. `@scope/package@1.2.3` or `package@1.2.3-beta.1`. Bare names, rang
 when publish timestamps exist.
 
 The PR records the exact list including transitives, why the change cannot wait, and when each
-version passes the three-day gate. For a Kit change, add each entry to `minimumReleaseAgeExcludes`
-under `[install]` in `bunfig.toml` with its reason and `Refs:` beside it.
-Remove it once the version passes the gate or the package is updated again.
-`validate:full` checks the list offline for exact entries.
+version passes the three-day gate. The Kit lists each entry, reason and `Refs:` beside it, in
+`bunfig.toml`; a Product never edits it and uses `config/product/lock-policy.json`, then resolves
+with Bun's one-shot `--minimum-release-age-excludes` flag. Both keys are
+`minimumReleaseAgeExcludes`, checked offline. `lock-provenance:check` accepts either list and
+refuses removing an entry while its version is young and locked. Kit rows never wait in a Product.
 
-`bunfig.toml` is Kit-owned. Products must not edit it: use Bun's one-shot
-`--minimum-release-age-excludes` flag with the same reviewed exact list, or upstream the
-exemption through the Kit. Never use `--minimum-release-age 0` for new resolutions: it disables
-the gate for the entire resolution, including transitives. The dependency guard's `TOO_YOUNG`
-finding still requires appropriate review and authorization; an exemption is not automatic admission.
+Never use `--minimum-release-age 0` for new resolutions: it disables the gate for the entire
+resolution, including transitives. The dependency guard's `TOO_YOUNG` finding still requires
+appropriate review and authorization; an exemption is not automatic admission.
 
 ## Auto-merge guard
 

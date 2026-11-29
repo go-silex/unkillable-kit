@@ -625,6 +625,18 @@ try {
     file(productFile, json({ ...basePolicy, extra: true })),
     /lock-policy\.json cannot be read: unknown policy key/,
   )
+  for (const entry of ['pkg', 'pkg@^1.0.0', 'pkg@latest', 'pkg@1.0.0 || 2.0.0']) {
+    verify(
+      `malformed Product release-age exemption ${entry}`,
+      file(productFile, json({ ...basePolicy, minimumReleaseAgeExcludes: [entry] })),
+      /config\/product\/lock-policy\.json.*minimumReleaseAgeExcludes\[0\].*not an exact package version/,
+    )
+  }
+  verify(
+    'Kit policy must not set release-age exemptions',
+    file(kitFile, json({ ...basePolicy, minimumReleaseAgeExcludes: ['pkg@1.0.0'] })),
+    /config\/kit\/lock-policy\.json.*unknown policy key "minimumReleaseAgeExcludes"/,
+  )
   verify(
     'wrong policy type',
     file(productFile, json({ ...basePolicy, scopes: [] })),

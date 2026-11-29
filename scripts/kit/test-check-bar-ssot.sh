@@ -43,7 +43,7 @@ seed_ok() {
   cp "${ROOT}/config/kit/bunfig.gates.toml" "${ROOT}/config/kit/lock-policy.json" "${tree}/config/kit/"
   mkdir -p "${tree}/.lefthook/pre-push"
   cp "${ROOT}/scripts/kit/root-gate.ts" "${ROOT}/scripts/kit/check-lock-provenance.ts" \
-    "${tree}/scripts/kit/"
+    "${ROOT}/scripts/kit/check-release-age-excludes.ts" "${tree}/scripts/kit/"
   cp -R "${ROOT}/scripts/kit/lib" "${ROOT}/scripts/kit/lock-provenance" "${tree}/scripts/kit/"
   local module
   for module in "${ROOT}"/scripts/kit/root-gate-*.ts; do
