@@ -270,6 +270,20 @@ function protectedDriftPreflight() {
     const cleanOutput: string[] = []
     assert.equal(preflight(fixture, env, cleanOutput), true, cleanOutput.join(''))
 
+    // A Product checkout without its marker fails before any producer, like an unreadable one.
+    git('rm', '-q', 'config/product/inheritance.json')
+    git('-c', 'maintenance.auto=false', '-c', 'gc.auto=0', 'commit', '-qm', 'marker removed')
+    const missingOutput: string[] = []
+    assert.equal(preflight(fixture, env, missingOutput), false, 'missing marker must fail')
+    assert.match(missingOutput.join(''), /cannot classify repo \(no marker/)
+    mkdirSync(join(fixture, 'config/product'), { recursive: true })
+    writeFileSync(
+      join(fixture, 'config/product/inheritance.json'),
+      JSON.stringify({ version: 1, upstreamCommit: base }),
+    )
+    git('add', 'config/product/inheritance.json')
+    git('-c', 'maintenance.auto=false', '-c', 'gc.auto=0', 'commit', '-qm', 'marker restored')
+
     writeFileSync(join(fixture, 'package.json'), '{"name":"product-drift"}\n')
     git('add', 'package.json')
     git('-c', 'maintenance.auto=false', '-c', 'gc.auto=0', 'commit', '-qm', 'protected drift')

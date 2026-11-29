@@ -397,7 +397,7 @@ The independent-history cases in `scripts/kit/dogfood-zero-edit.sh` exercise syn
 bun run zero-edit
 ```
 
-Root runs its current-tree checks in Kit and Product mode. After validating context, gate-tooling self-tests may skip in a Product clone: a push runs `validate:tooling` for a zero-edit exception covering a tooling input or changes to Product configuration, manifests or the shared, unprotected `bun.lock`; a pull request follows the live inputs of ADR-0024 D5; uncertainty runs it. An exception does not authorize a protected edit by itself. Run it explicitly when needed; it replaces neither live workspace checks nor Product deployment builds. The [ops model](./testing/ops-model.md#ops-model--local-first-ci-guardrail) documents selection.
+Root runs its current-tree checks in Kit and Product mode. After validating context, gate-tooling self-tests may skip in a Product clone: a push runs `validate:tooling` for a tooling zero-edit exception or changes to Product configuration, manifests or the unprotected `bun.lock`; a pull request follows the live inputs of ADR-0024 D5; uncertainty runs it. An exception does not authorize a protected edit by itself. Run it explicitly when needed; it replaces neither live workspace checks nor Product deployment builds. The [ops model](./testing/ops-model.md#ops-model--local-first-ci-guardrail) documents selection.
 
 Do **not** dual-edit kit `ci.yml` for this — the pattern lives in the kit.  
 Do **not** rely on org secrets to fetch private `upstream` solely for zero-edit when the kit tip is already in product history after merge.  
@@ -500,9 +500,9 @@ directory name in `makeCoverage` with a positive floor on a measured global metr
 Set a tier in `config/product/coverage-order.txt` and partitions as needed in
 `config/product/coverage-partitions.txt` ([ADR-0023](./architecture/adr/0023-ci-coverage-partitions.md)).
 
-Root validates the full Coverage bar before selection. Only a trusted, non-empty
-Product-only PR diff without a Kit upgrade omits Kit coverage. Product workspaces
-always run; local runs and pushes run the full bar.
+Root validates the full Coverage bar before selection. Only a PR that
+[ADR-0024](./architecture/adr/0024-root-single-quality-gate.md) D4 narrows omits Kit
+coverage. Product workspaces always run; local runs and pushes run the full bar.
 
 The [start checklist](./playbooks/start-product.md#day-0-checklist) requires Product CI:
 

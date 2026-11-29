@@ -90,7 +90,7 @@ Root reads `upstreamCommit` in `config/product/inheritance.json` at the trusted 
 Like inheritance preflight, it accepts a padded or uppercase SHA.
 A different commit, a marker on one side only, or a marker that does not hold one full commit SHA counts as an upgrade.
 A tree with no marker on either side is the Kit and never counts as one.
-Inheritance preflight already fails a Product checkout whose marker it cannot read, before either selector runs.
+In a Product, preflight already fails a checkout whose marker is missing or unreadable, before either selector runs; in CI, those cases widen the selection only for the base marker.
 
 A symlink in the base or checkout tree selects the full bar.
 Checks read files through the filesystem, so a change to a link target does not show under the path that a check reads.

@@ -53,7 +53,7 @@ Declarations never change local execution.
 
 CI is the second topology for the same bar.
 `--coverage-plan` emits selected workspaces without partition declarations; `--coverage-parts-plan` emits one descriptor per selected partitioned App: `id` equal to `apps__<name>`, `workspace`, `count` and `indices`, the part indices 1 to `count`.
-The plans validate the full bar before selection and together cover the selected bar exactly once. A proven, non-empty Product-only pull-request diff that does not upgrade the Kit selects only Product workspaces; pushes always select the full bar ([ADR-0024](./0024-root-single-quality-gate.md) D4).
+The plans validate the full bar before selection and together cover the selected bar exactly once. A pull request that [ADR-0024](./0024-root-single-quality-gate.md) D4 narrows selects only Product workspaces; pushes always select the full bar.
 When the topologies disagree, the local monolithic run is the reference.
 
 ### D3 — Parts produce RAW evidence, never a receipt
