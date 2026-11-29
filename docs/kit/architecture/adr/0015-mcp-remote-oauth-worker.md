@@ -239,7 +239,7 @@ required; source observations are not executed tests or hosted smoke results.
 
 ### D9 — Stdio smoke ≠ OAuth
 
-The probe implementation is `apps/mcp-example/scripts/stdio-smoke.mjs`.
+The probe implementation is `apps/mcp-example/scripts/stdio-smoke.ts`.
 
 `bun run smoke:mcp` (`CP-MCP-SMOKE`) stays the stdio JSON-RPC probe and does not claim HTTP or OAuth. Hosted connect is **CP-MCP-HTTP-OAUTH**.
 

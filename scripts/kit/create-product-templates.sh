@@ -44,14 +44,14 @@ if [[ "$mcp" == 1 ]]; then
     -e "s/'bun', \['run', entry\]/'bun', ['--no-env-file', 'run', entry]/" \
     -e "/stdio: \['pipe', 'pipe', 'pipe'\],/a\\  timeout: 8000,\\n  killSignal: 'SIGKILL'," \
     -e "/    API_KEY:/c\\    API_KEY: '',\\n    AUTHORIZATION: '',\\n    API_BASE_URL: '',\\n    MCP_ALLOWED_HOSTS: '',\\n    MCP_ALLOW_NONLOCAL_HOSTS: ''," \
-    apps/mcp-example/scripts/stdio-smoke.mjs > "$app/scripts/stdio-smoke.mjs"
+    apps/mcp-example/scripts/stdio-smoke.ts > "$app/scripts/stdio-smoke.ts"
   cat > "$app/src/stdio.test.ts" <<'EOF'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { expect, it } from 'vitest'
 
 it('serves ping and an unverified identity over stdio JSON-RPC', () => {
-  const smoke = fileURLToPath(new URL('../scripts/stdio-smoke.mjs', import.meta.url))
+  const smoke = fileURLToPath(new URL('../scripts/stdio-smoke.ts', import.meta.url))
   const child = spawnSync('bun', ['--no-env-file', 'run', smoke], {
     encoding: 'utf8',
     timeout: 12_000,
@@ -91,7 +91,7 @@ EOF
     "typecheck": "bun check --no-script --no-pretty -p tsconfig.json",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
-    "smoke:stdio": "bun --no-env-file run scripts/stdio-smoke.mjs"
+    "smoke:stdio": "bun --no-env-file run scripts/stdio-smoke.ts"
   },
   "dependencies": {
     "@kit/mcp": "workspace:*",

@@ -7,7 +7,7 @@
 #
 # PR path is `pull_request_target` so repo secrets exist. Dependabot
 # `pull_request` runs cannot read `SLACK_FLINT_BOT_TOKEN` (secret source =
-# Dependabot). No checkout — metadata only.
+# Dependabot). The PR job does not check out code; it uses metadata only.
 # The notify job must never fail a PR check: skip version bumps; warn+exit 0
 # on missing token or Slack errors. It is not a merge gate.
 #
@@ -35,10 +35,22 @@ concurrency:
 jobs:
   notify-alerts:
     name: Poll open alerts
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    # The poll uses secrets. Dispatch only from the default branch; checkout then
+    # uses the event commit that supplied this workflow, not a moving branch tip.
+    if: >-
+      github.event_name == 'schedule' ||
+      (github.event_name == 'workflow_dispatch' &&
+       github.ref == format('refs/heads/{0}', github.event.repository.default_branch))
     runs-on: ubuntu-slim
     timeout-minutes: 5
     steps:
+      # GitHub expression equality ignores case; the ref must match exactly.
+      - name: Require the exact default branch for dispatch
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          DEFAULT_REF: refs/heads/${{ github.event.repository.default_branch }}
+        run: test "$GITHUB_REF" = "$DEFAULT_REF"
+
       # GITHUB_TOKEN often 403s on Dependabot Alerts API for private repos.
       # Reuse kit-ci (same as merge-on-green) when configured.
       - name: Resolve kit-ci availability
@@ -62,6 +74,16 @@ jobs:
           client-id: ${{ vars.CI_APP_ID }}
           private-key: ${{ secrets.CI_APP_PRIVATE_KEY }}
 
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # no-cache: a job that holds a CI App token installs a fresh Bun, as deploy-verify does.
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+          no-cache: true
+
       - name: Post new / recent Dependabot alerts to Slack
         env:
           SLACK_BOT_TOKEN: ${{ secrets.SLACK_FLINT_BOT_TOKEN }}
@@ -71,168 +93,7 @@ jobs:
           # Minutes of lookback (cron 15m → 20m buffer)
           LOOKBACK_MIN: "20"
           EVENT_NAME: ${{ github.event_name }}
-        run: |
-          set -euo pipefail
-          if [ -z "${SLACK_BOT_TOKEN:-}" ]; then
-            echo "::error::Missing secret SLACK_FLINT_BOT_TOKEN"
-            exit 1
-          fi
-          python3 <<'PY'
-          import json, os, urllib.request, urllib.error
-          from datetime import datetime, timezone, timedelta
-
-          repo = os.environ["REPO"]
-          channel = os.environ["CHANNEL"]
-          token = os.environ["SLACK_BOT_TOKEN"]
-          gh = os.environ["GH_TOKEN"]
-          lookback = int(os.environ.get("LOOKBACK_MIN", "20"))
-          event_name = os.environ.get("EVENT_NAME", "schedule")
-          # workflow_dispatch: post all open (smoke / catch-up). schedule: only recent.
-          post_all_open = event_name == "workflow_dispatch"
-
-          def gh_get(url):
-              req = urllib.request.Request(
-                  url,
-                  headers={
-                      "Authorization": f"Bearer {gh}",
-                      "Accept": "application/vnd.github+json",
-                      "X-GitHub-Api-Version": "2022-11-28",
-                      "User-Agent": "kit-dependabot-slack",
-                  },
-              )
-              try:
-                  with urllib.request.urlopen(req) as r:
-                      return json.load(r)
-              except urllib.error.HTTPError as e:
-                  body = e.read().decode("utf-8", errors="replace")[:800]
-                  if e.code == 403 and "not accessible by integration" in body:
-                      # kit-ci lacks Dependabot alerts permission — do not red-spam cron.
-                      print(
-                          "::warning::Dependabot Alerts API 403 (Resource not accessible by integration). "
-                          "Add GitHub App permission **Dependabot alerts: Read** on kit-ci "
-                          "(+ re-approve install), see docs/kit/ci-app-setup.md. "
-                          "Security Dependabot *PR* notifications still work without this."
-                      )
-                      raise SystemExit(0)
-                  raise SystemExit(f"GitHub API {e.code} for {url}: {body}") from e
-
-          def severity(a):
-              return (
-                  a.get("severity")
-                  or (a.get("security_advisory") or {}).get("severity")
-                  or (a.get("security_vulnerability") or {}).get("severity")
-                  or "unknown"
-              ).lower()
-
-          def slack_post(text):
-              body = json.dumps(
-                  {
-                      "channel": channel,
-                      "text": text,
-                      "unfurl_links": False,
-                      "unfurl_media": False,
-                  }
-              ).encode()
-              req = urllib.request.Request(
-                  "https://slack.com/api/chat.postMessage",
-                  data=body,
-                  method="POST",
-                  headers={
-                      "Authorization": f"Bearer {token}",
-                      "Content-Type": "application/json; charset=utf-8",
-                  },
-              )
-              with urllib.request.urlopen(req) as r:
-                  data = json.load(r)
-              if not data.get("ok"):
-                  raise SystemExit(f"slack error: {data}")
-              return data.get("ts")
-
-          alerts = gh_get(
-              f"https://api.github.com/repos/{repo}/dependabot/alerts?state=open&per_page=100"
-          )
-          if not isinstance(alerts, list):
-              raise SystemExit(f"unexpected alerts payload: {type(alerts)}")
-
-          now = datetime.now(timezone.utc)
-          cutoff = now - timedelta(minutes=lookback)
-          posted = 0
-
-          if post_all_open:
-              if not alerts:
-                  slack_post(
-                      f":shield: *Dependabot → Slack smoke* (`{repo}`) — 0 open alerts · channel <#{channel}>"
-                  )
-                  print("smoke: 0 open")
-                  raise SystemExit(0)
-              lines = [
-                  f":shield: *{len(alerts)} Dependabot alert(s) open* on `{repo}` (manual dispatch):"
-              ]
-              for a in alerts:
-                  name = ((a.get("dependency") or {}).get("package") or {}).get("name") or "?"
-                  sev = severity(a)
-                  num = a.get("number")
-                  url = a.get("html_url") or f"https://github.com/{repo}/security/dependabot/{num}"
-                  ghsa = (a.get("security_advisory") or {}).get("ghsa_id") or "?"
-                  patched = (
-                      ((a.get("security_vulnerability") or {}).get("first_patched_version") or {}).get(
-                          "identifier"
-                      )
-                      or "—"
-                  )
-                  lines.append(
-                      f"• `#{num}` *{sev}* `{name}` · `{ghsa}` · fix `{patched}` · <{url}|open>"
-                  )
-              slack_post("\n".join(lines))
-              print(f"smoke posted {len(alerts)}")
-              raise SystemExit(0)
-
-          for a in alerts:
-              created = a.get("created_at") or a.get("updated_at")
-              if not created:
-                  continue
-              # GitHub ISO with Z
-              ts = datetime.fromisoformat(created.replace("Z", "+00:00"))
-              if ts < cutoff:
-                  continue
-              dep = (a.get("dependency") or {})
-              pkg = (dep.get("package") or {})
-              pkg_name = pkg.get("name") or "?"
-              eco = pkg.get("ecosystem") or "?"
-              manifest = dep.get("manifest_path") or "?"
-              adv = a.get("security_advisory") or {}
-              vuln = a.get("security_vulnerability") or {}
-              sev = severity(a)
-              ghsa = adv.get("ghsa_id") or "?"
-              cve = adv.get("cve_id") or ""
-              summary = (adv.get("summary") or "")[:200]
-              number = a.get("number")
-              html_url = a.get("html_url") or f"https://github.com/{repo}/security/dependabot/{number}"
-              first_patched = (vuln.get("first_patched_version") or {}).get("identifier") or "—"
-              vulnerable = vuln.get("vulnerable_version_range") or "—"
-              emoji = {
-                  "critical": ":rotating_light:",
-                  "high": ":warning:",
-                  "medium": ":large_orange_diamond:",
-                  "moderate": ":large_orange_diamond:",
-                  "low": ":large_yellow_circle:",
-              }.get(sev, ":shield:")
-              cve_bit = f" · `{cve}`" if cve else ""
-              text = (
-                  f"{emoji} *Dependabot alert* `{sev}` — *open*\n"
-                  f"*Repo:* `{repo}` · *#{number}*\n"
-                  f"*Package:* `{pkg_name}` (`{eco}`)\n"
-                  f"*Manifest:* `{manifest}`\n"
-                  f"*Advisory:* `{ghsa}`{cve_bit}\n"
-                  f"*Range:* `{vulnerable}` → patched `{first_patched}`\n"
-                  f"{summary}\n"
-                  f"<{html_url}|Open alert>"
-              )
-              slack_post(text)
-              posted += 1
-              print("posted", number, sev, pkg_name)
-          print(f"done posted={posted} open={len(alerts)}")
-          PY
+        run: bun --no-env-file --config=config/kit/bunfig.gates.toml scripts/kit/dependabot-alert-slack.ts
 
   notify-security-pr:
     name: Dependabot security PR opened

@@ -1,9 +1,13 @@
-#!/usr/bin/env node
+#!/usr/bin/env bun
 /** Inject a duplicate decoded key into a JSON lock for self-tests. */
 import { readFileSync, writeFileSync } from 'node:fs'
 
 const [lockPath, mode] = process.argv.slice(2)
-const lock = JSON.parse(readFileSync(lockPath, 'utf8'))
+const lock: {
+  lockfileVersion?: number
+  workspaces: Record<string, { dependencies?: Record<string, string> }>
+  packages: Record<string, unknown>
+} = JSON.parse(readFileSync(lockPath, 'utf8'))
 
 if (mode === 'nested') {
   const a = lock.workspaces['apps/a']

@@ -37,7 +37,7 @@ jobs:
             renovate[bot]
           # A bare #N is ambiguous across the kit and its mirror: no issue number in the scope or the
           # subject. Reference with owner/repo#N in the PR body (Refs: / Closes ...). Same rule as
-          # commitlint.config.cjs and `bun run doc:check`.
+          # commitlint.config.ts and `bun run doc:check`.
           disallowScopes: |
             .*#[0-9]+.*
           subjectPattern: "^(?!.*(?<![A-Za-z0-9_])#[0-9]).+$"

@@ -29,9 +29,11 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      # no-cache: a job that holds a CI App token installs a fresh Bun, as deploy-verify does.
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: package.json
+          no-cache: true
 
       - name: Decide
         id: pin

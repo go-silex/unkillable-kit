@@ -251,11 +251,12 @@ try {
   mkdirSync(join(root, 'scripts/kit'), { recursive: true })
   for (const name of [
     'select-tooling.ts',
-    'resolve-tree-identity.mjs',
+    'resolve-tree-identity.ts',
     'root-gate-ci-context.ts',
     'root-gate-enrollment.ts',
   ])
     cpSync(join(source, 'scripts/kit', name), join(root, 'scripts/kit', name))
+  put('config/kit/bunfig.gates.toml', '')
   put(
     'config/kit/zero-edit-zones.json',
     JSON.stringify({
@@ -372,8 +373,16 @@ try {
   rmSync(join(root, 'scripts/kit/untracked.sh'))
   for (const path of [
     'scripts/kit/helper.sh',
+    'scripts/kit/merge-gate-cases.fixture.json',
+    'scripts/kit/merge-gate-transport.fixture.json',
+    'scripts/kit/merge-gate-test-harness.ts',
+    'scripts/kit/record-merge-gate-transport.ts',
+    'scripts/kit/dependabot-alert-slack.ts',
+    'scripts/kit/dependabot-alert-slack.test.ts',
+    'scripts/kit/lib/build-hoist-fixture.ts',
     'config/kit/settings.json',
     '.github/workflows/example.yml',
+    '.github/workflows/dependabot-alert-slack.yml',
     'lefthook.yml',
     '.lefthook/pre-push/validate.sh',
     'package.json',
