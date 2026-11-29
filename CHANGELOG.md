@@ -4,6 +4,12 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+### CI
+
+- Jobs that hold a CI App token (deploy gate, release preparation, staging pin, Dependabot alerts)
+  install a fresh Bun instead of restoring one from the Actions cache, as deploy verification
+  already does. No Product action.
+
 ## unkillable-kit/v0.16.0 — 2026-11-29
 
 ### Root
