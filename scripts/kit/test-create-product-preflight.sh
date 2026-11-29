@@ -73,6 +73,30 @@ refuse dirty "$base" "$base" "${args[@]}"
 rm "$base/dirty-fixture"
 git -C "$base" remote add upstream https://github.com/example/other.git
 refuse extra-remote "$base" "$base" "${args[@]}"
+# A short-circuiting reader can kill a producer that is still writing this environment.
+# Keep the extra remote as a write-free stop if the guard is missed.
+printf -v pad '%100000s' ''
+runner=()
+if affinity=$(taskset -pc "$$" 2>/dev/null); then
+  cpu=${affinity##* }
+  cpu=${cpu%%[,-]*}
+  if taskset -c "$cpu" true 2>/dev/null; then
+    runner=(taskset -c "$cpu")
+  fi
+fi
+snapshot "$base" "$tmp/before"
+for ((attempt = 1; attempt <= 32; attempt++)); do
+  if (cd "$base" && env -i PATH="$PATH" HOME="$HOME" GIT_CONFIG_GLOBAL="$GIT_CONFIG_GLOBAL" \
+    GIT_CONFIG_NOSYSTEM=1 GIT_OPTIONAL_LOCKS=0 LEFTHOOK_OVERRIDE= PAD="$pad" \
+    "${runner[@]}" bash "$ROOT/scripts/kit/create-product.sh" "${args[@]}") >"$tmp/output" 2>&1 ||
+    ! grep -Fxq 'create-product: unset LEFTHOOK environment overrides so normal Kit hooks can run' "$tmp/output"; then
+    echo "FAIL: large-environment LEFTHOOK guard (attempt $attempt)" >&2
+    cat "$tmp/output" >&2
+    exit 1
+  fi
+done
+snapshot "$base" "$tmp/after"
+diff -u "$tmp/before" "$tmp/after"
 git -C "$base" remote remove upstream
 mkdir -p "$base/apps/sample-api"
 printf 'occupied\n' > "$base/apps/sample-api/fixture"

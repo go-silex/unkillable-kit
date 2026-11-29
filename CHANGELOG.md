@@ -14,6 +14,9 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   `git commit -m 'chore(kit): merge Kit'`, then run the Dependabot scan refresh and `zero-edit`
   as `docs/kit/product-consumer-contract.md` § Pulling kit upgrades describes
   (go-silex/unkillable-kit#258).
+- `create-product` consistently refuses exported `LEFTHOOK*` overrides, and the Dependabot
+  workflow no longer skips matching security PR alerts if the text writer gets a broken pipe
+  (go-silex/unkillable-kit#271).
 
 ## unkillable-kit/v0.15.0 — 2026-11-29
 
