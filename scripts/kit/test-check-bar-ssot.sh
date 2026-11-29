@@ -580,15 +580,22 @@ SH
   done
 
   # The count is that of the processors the push may use, not of the machine: the real count
-  # command, under an affinity mask of one processor.
+  # command, under an affinity mask of one processor. A place without `taskset`, or one that
+  # denies the mask, skips this case alone.
+  cpu=""
   if [[ -n "$real_bun" ]] && command -v taskset >/dev/null 2>&1; then
-    cpu="$(taskset -cp $$ | sed -E 's/^.*: *([0-9]+).*$/\1/')"
+    cpu="$(taskset -cp $$ 2>/dev/null | sed -E 's/^.*: *([0-9]+).*$/\1/')" || cpu=""
+    if ! [[ "$cpu" =~ ^[0-9]+$ ]] || ! taskset -c "$cpu" true 2>/dev/null; then
+      cpu=""
+    fi
+  fi
+  if [[ -n "$cpu" ]]; then
     push_case counted accepted FIXTURE_PROCESSORS=1 "FIXTURE_REAL_BUN=${real_bun}" \
       taskset -c "$cpu"
     expect_out 'the hook must count the processors that the push may use' \
       $'pre-push: processor count 1: one lane after the other\n'
   else
-    echo '  SKIP: no taskset here, so the count under an affinity mask is not exercised'
+    echo '  SKIP: no affinity mask can be set here, so the count under one is not exercised'
   fi
 
   push_case skipped accepted FIXTURE_SELECT=1
