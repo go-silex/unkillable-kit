@@ -106,5 +106,7 @@
   "403, 429, 503 and socket failures at App merge hold one candidate without retry or a fresh read",
   "403, 429, 503 and socket failures at Dependabot grant stop publication and require compensation",
   "403, 429, 503 and socket failures during revocation are not retried and stop dependent writes",
-  "Dependabot confirms a committed grant after socket loss without replaying the write"
+  "Dependabot confirms a committed grant after socket loss without replaying the write",
+  "workflow binding inventory preserves job graph, checkout trust and read, writer, merger and guard sources",
+  "a prioritised conflicted PR logs the initial eligibility reason and does not enter the queue"
 ]

@@ -130,7 +130,13 @@ function initialRequest({ client, basePath, operation }: WireInput): Request {
   const base = `{{origin}}${basePath}`
   const headers: Record<string, string> = {
     accept: 'application/vnd.github.v3+json',
+    'accept-encoding': 'gzip, deflate',
+    'accept-language': '*',
     authorization: `token fixture-${client === 'writer' ? 'writer' : 'reader'}`,
+    connection: 'keep-alive',
+    host: '{{host}}',
+    'sec-fetch-mode': 'cors',
+    'user-agent': 'actions/github-script octokit-core.js/7.0.6',
   }
   if (operation.kind === 'graphql') {
     headers['content-type'] = 'application/json; charset=utf-8'
@@ -191,7 +197,12 @@ async function replayFixture(input: WireInput, requests: Request[]) {
     let next = initial
     while (true) {
       const reply = input.replies[requests.length]
-      requests.push(next)
+      requests.push({
+        ...next,
+        headers: next.body
+          ? { ...next.headers, 'content-length': String(Buffer.byteLength(next.body)) }
+          : next.headers,
+      })
       assert.ok(reply, `${input.id}: unexpected request ${next.method} ${next.url}`)
       if ('close' in reply) {
         throw Object.assign(new Error('other side closed'), {
@@ -212,9 +223,15 @@ async function replayFixture(input: WireInput, requests: Request[]) {
     }
   }
   const first = initialRequest(input)
+  const fixtureOrigin = 'https://fixture.invalid'
   try {
     if (input.operation.kind === 'paginate') {
       const value = await collectPages(first.url, async (url) => {
+        const expanded = url
+          .replace('{{origin}}', fixtureOrigin)
+          .replace('{{linkedOrigin}}', 'https://linked.fixture.invalid')
+        if (new URL(expanded).origin !== fixtureOrigin)
+          throw new Error('Cross-origin pagination URL')
         const { data, headers } = await request({ ...first, url })
         return { data: data as ListBody<unknown>, headers }
       })
@@ -257,5 +274,28 @@ export async function checkTransportFixtures() {
     assert.deepEqual(requestLog, fixture.requests, `${fixture.id}: ordered wire requests`)
     assert.equal(requestLog.length, fixture.replies.length, `${fixture.id}: unused replies`)
     assert.deepEqual(actual, fixture.outcome, `${fixture.id}: client outcome`)
+  }
+
+  // This wire evidence is intentionally not a positive parity case: the pinned
+  // action followed the link with credentials, but the candidate must stop.
+  for (const fixture of contract.intentionalDifferences) {
+    assert.equal(fixture.candidate, 'refuse-cross-origin-pagination')
+    assert.equal(fixture.requests.length, 2)
+    const [first, linked] = fixture.requests
+    assert.ok(first && linked)
+    assert.ok(linked.url.startsWith('{{linkedOrigin}}/'))
+    assert.deepEqual(
+      linked.headers,
+      { ...first.headers, host: '{{linkedHost}}' },
+      `${fixture.id}: legacy replay forwarded all headers, including authorization`,
+    )
+    const requestLog: Request[] = []
+    const actual = await replayFixture(fixture as WireInput, requestLog)
+    assert.deepEqual(requestLog, [first], `${fixture.id}: no request to linked origin`)
+    assert.deepEqual(
+      actual,
+      { error: { name: 'Error', message: 'Cross-origin pagination URL' } },
+      `${fixture.id}: candidate refusal`,
+    )
   }
 }

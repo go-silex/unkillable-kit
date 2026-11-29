@@ -48,7 +48,7 @@ type Fixture = {
 type Request = {
   method: string | undefined
   url: string
-  headers: Record<string, string | string[] | undefined>
+  headers: Headers
   body: string
 }
 type RestResponse = { status: number; url: string; headers: Headers; data: unknown }
@@ -107,6 +107,7 @@ const failure = (status: number) =>
   )
 const next = (url: string) => ({ link: `<${url}>; rel="next", <{{origin}}/ignored>; rel="last"` })
 const second = next('{{origin}}/repos/acme/widgets/pulls?state=open&per_page=100&page=2')
+const fullCursor = '/different/path?cursor=opaque%2Bnext&per_page=2'
 const test = (
   id: string,
   operation: Operation,
@@ -141,11 +142,7 @@ const cases = [
   test('sha-text', sha, [response(200, { 'content-type': 'text/plain' }, 'fixture-head')]),
   test('malformed-json', raw, [response(200, { 'content-type': 'application/json' }, 'not JSON')]),
   test('full-link-url', list, [
-    json(
-      200,
-      [{ number: 7 }],
-      next('{{linkedOrigin}}/different/path?cursor=opaque%2Bnext&per_page=2'),
-    ),
+    json(200, [{ number: 7 }], next(`{{origin}}${fullCursor}`)),
     json(200, [{ number: 8 }]),
   ]),
   test('page-two-404', list, [json(200, [{ number: 7 }], second), failure(404)]),
@@ -211,6 +208,34 @@ const cases = [
     '/api/v3',
   ),
 ]
+const intentionalDifferences = [
+  {
+    ...test('cross-origin-pagination', list, [
+      json(200, [{ number: 7 }], next(`{{linkedOrigin}}${fullCursor}`)),
+      json(200, [{ number: 8 }]),
+    ]),
+    candidate: 'refuse-cross-origin-pagination',
+  },
+]
+
+// Keep every wire header; only ephemeral authorities and the UA runtime suffix vary.
+function normalizedRequestHeaders(
+  values: Record<string, string[] | undefined>,
+  hosts: Map<string, string>,
+) {
+  return Object.fromEntries(
+    Object.entries(values)
+      .sort(([left], [right]) => left.localeCompare(right))
+      .map(([key, entries]) => {
+        assert.ok(entries?.length === 1, `unexpected repeated or missing header: ${key}`)
+        const [value] = entries
+        if (key === 'host') return [key, hosts.get(value) ?? value]
+        if (key === 'user-agent')
+          return [key, value.replace(/ Node\.js\/\d+(?:\.\d+)*(?: \([^)]*\))?$/, '')]
+        return [key, value]
+      }),
+  )
+}
 
 // The child runs the unmodified bundle and serializes its public result/error. Keep
 // protocol headers and the fetch cause, excluding incidental server and runner fields.
@@ -288,10 +313,11 @@ try {
   const outputPath = join(scratch, 'output')
   await writeFile(actionPath, source)
   const recorded: Array<Fixture & { requests: Request[]; outcome: unknown }> = []
-  for (const scenario of cases) {
+  for (const scenario of [...cases, ...intentionalDifferences]) {
     const requests: Request[] = []
     let origin = ''
     let linkedOrigin = ''
+    const hosts = new Map<string, string>()
     const template = (value: string) =>
       value.replaceAll(origin, '{{origin}}').replaceAll(linkedOrigin, '{{linkedOrigin}}')
     const expand = (value: string) =>
@@ -306,11 +332,7 @@ try {
         requests.push({
           method: req.method,
           url: authority + req.url,
-          headers: Object.fromEntries(
-            ['accept', 'authorization', 'content-type']
-              .filter((key) => key in req.headers)
-              .map((key) => [key, req.headers[key]]),
-          ),
+          headers: normalizedRequestHeaders(req.headersDistinct, hosts),
           body: Buffer.concat(chunks).toString(),
         })
         if ('close' in reply) req.socket.destroy()
@@ -330,6 +352,8 @@ try {
       const [primaryUrl, linkedUrl] = await Promise.all([listen(primary), listen(linked)])
       origin = primaryUrl
       linkedOrigin = linkedUrl
+      hosts.set(new URL(origin).host, '{{host}}')
+      hosts.set(new URL(linkedOrigin).host, '{{linkedHost}}')
       await writeFile(outputPath, '')
       await run(process.execPath, [actionPath], {
         timeout: 10000,
@@ -354,10 +378,15 @@ try {
       }
     }
   }
-  // One line per case keeps input and output together and the review diff compact.
-  process.stdout.write(
-    `{\n  "action": ${JSON.stringify(action)},\n  "bundleSha256": "${bundleSha256}",\n  "node": "${process.version}",\n  "sources": ${JSON.stringify(sources)},\n  "cases": [\n${recorded.map((entry) => `    ${JSON.stringify(entry)}`).join(',\n')}\n  ]\n}\n`,
-  )
+  const output = {
+    action,
+    bundleSha256,
+    node: process.version,
+    sources,
+    cases: recorded.slice(0, cases.length),
+    intentionalDifferences: recorded.slice(cases.length),
+  }
+  process.stdout.write(`${JSON.stringify(output, null, 2)}\n`)
 } finally {
   await rm(scratch, { recursive: true, force: true })
 }

@@ -687,7 +687,11 @@ type Step = {
   id?: string
   name?: string
   run?: string
-  with?: { script?: string; ref?: string; retries?: number | string }
+  with?: Record<string, string | number | boolean | undefined> & {
+    script?: string
+    ref?: string
+    retries?: number | string
+  }
 }
 const shippedSteps = () => workflowJobs(WORKFLOW)['merge-on-green'].steps
 
@@ -709,26 +713,37 @@ function inline(source: string, role: 'writer' | 'merger' = 'writer') {
     getOctokit?: (token: unknown) => unknown,
     processValue = { env: process.env },
   ) =>
-    scriptStatus(
-      () =>
-        execute(
-          client('read', github),
-          context,
-          commands,
-          load,
-          (token: unknown) => {
-            assert.ok(getOctokit, 'unexpected privileged client request')
-            return client(role, getOctokit(token))
-          },
-          processValue,
-        ),
-      commands.failures,
-    )
+    scriptStatus(() => {
+      const { file, job, step, bindings } = shippedScriptBinding(source)
+      assert.equal(fixtureCredential(file, job, step, 'read'), readerCredential)
+      const privileged = bindings[role] !== undefined
+      if (getOctokit && privileged)
+        assert.equal(
+          bindings[role],
+          'steps.app.outputs.token',
+          `${job}/${step}: ${role} credential source`,
+        )
+      return execute(
+        client('read', github),
+        context,
+        commands,
+        load,
+        (token: unknown) => {
+          assert.ok(getOctokit && privileged, 'unexpected privileged client request')
+          return client(role, getOctokit(token))
+        },
+        processValue,
+      )
+    }, commands.failures)
 }
 
 async function runEvaluateWrapper(fake: Fake, outputFile: string) {
   const step = shippedSteps().find(({ id }) => id === 'evaluate')
   assert.ok(step?.with?.script)
+  const { job, context } = mergeDispatchContext()
+  assert.equal(guardOpen(job.if, context), true)
+  assert.equal(guardOpen(step.if, context), true)
+  assertTrustedCheckout(job, context, BASE_A)
   const commands = { ...core(), ...stepCore(outputFile) }
   await inline(step.with.script)(
     fake.github,
@@ -749,15 +764,16 @@ async function runMergeWrapper(
   const step = shippedSteps().find((step) => step.id === 'merge')
   assert.ok(step?.with?.script)
   const appCredential = 'fixture-app-merger'
-  const readCredential = 'fixture-read-only'
+  const { job, context: dispatch } = mergeDispatchContext()
   const context = {
+    ...dispatch,
     steps: {
       evaluate: { outputs: Array.isArray(queue) ? { to_merge: JSON.stringify(queue) } : queue },
       app: { outcome: 'success', outputs: { token: appCredential } },
     },
-    env: { CI_APP_ENABLED: 'true' },
-    secrets: { GITHUB_TOKEN: readCredential },
+    secrets: { GITHUB_TOKEN: readerCredential },
   }
+  assert.equal(guardOpen(job.if, context), true)
   assert.ok(
     step.if && guardOpen(step.if, context),
     'Merge must run with the App token and a nonempty queue',
@@ -1759,8 +1775,12 @@ test('check names with CRLF are escaped in both evaluate and land decision logs'
 
 test('land rechecks draft, closed, retargeted, conflicted and still-computing candidates without starving the next', async () => {
   const realTimeout = globalThis.setTimeout
-  globalThis.setTimeout = ((callback: () => void) =>
-    realTimeout(callback, 0)) as unknown as typeof setTimeout
+  const delays: Array<number | undefined> = []
+  globalThis.setTimeout = ((callback: () => void, delay?: number) => {
+    delays.push(delay)
+    record('mergeability-delay', { milliseconds: delay })
+    queueMicrotask(callback)
+  }) as unknown as typeof setTimeout
   try {
     for (const change of [
       { draft: true },
@@ -1779,6 +1799,7 @@ test('land rechecks draft, closed, retargeted, conflicted and still-computing ca
       assert.deepEqual(landed.unreadable, [], JSON.stringify(change))
       assert.deepEqual(landed.stale, [], JSON.stringify(change))
     }
+    assert.deepEqual(delays, Array(5).fill(3_000), 'six mergeability reads separated by 3 s')
   } finally {
     globalThis.setTimeout = realTimeout
   }
@@ -2351,6 +2372,8 @@ const VALID_POLICY = {
 type GateStep = Step & { if?: string; uses?: string; env?: Record<string, string> }
 type GateJob = {
   if?: string
+  needs?: string | string[]
+  permissions?: Permissions
   env?: Record<string, string>
   outputs?: Record<string, string>
   'continue-on-error'?: boolean
@@ -2359,12 +2382,179 @@ type GateJob = {
 type ExprNode = string | number | null | ExprNode[] | ExprContext
 type ExprContext = { [key: string]: ExprNode }
 
+type Permissions = Record<string, string> | 'read-all' | 'write-all'
+type GateWorkflow = { permissions?: Permissions; jobs: Record<string, GateJob> }
+const workflows = new WeakMap<typeof current, Map<string, GateWorkflow>>()
+
+function workflow(file: string) {
+  let files = workflows.get(active)
+  if (!files) {
+    files = new Map()
+    workflows.set(active, files)
+  }
+  let parsed = files.get(file)
+  if (!parsed) {
+    parsed = Bun.YAML.parse(active.source(file)) as GateWorkflow
+    files.set(file, parsed)
+  }
+  return parsed
+}
+
 function workflowJobs(file: string) {
-  return (
-    Bun.YAML.parse(active.source(file)) as {
-      jobs: Record<string, GateJob>
-    }
-  ).jobs
+  return workflow(file).jobs
+}
+
+function dependencyNames(job: GateJob): string[] {
+  return typeof job.needs === 'string' ? [job.needs] : (job.needs ?? [])
+}
+
+function declaredNeeds(job: GateJob, available: ExprContext): ExprContext {
+  return Object.fromEntries(
+    dependencyNames(job)
+      .filter((name) => name in available)
+      .map((name) => [name, available[name]]),
+  )
+}
+
+function mergeDispatchContext() {
+  const job = workflowJobs(WORKFLOW)['merge-on-green']
+  const context = {
+    github: {
+      event_name: 'workflow_dispatch',
+      ref: 'refs/heads/main',
+      event: { repository: { default_branch: 'main' } },
+    },
+    needs: declaredNeeds(job, {
+      preflight: {
+        result: 'success',
+        outputs: { eligible: 'true', policy_ready: 'true', trusted_sha: BASE_A },
+      },
+    }),
+    env: { CI_APP_ENABLED: 'true' },
+  }
+  return { job, context }
+}
+
+function assertTrustedCheckout(job: GateJob, context: ExprContext, expected: string) {
+  const checkout = job.steps.find(({ uses }) => uses?.startsWith('actions/checkout@'))
+  assert.ok(checkout?.with?.ref, 'trusted checkout missing')
+  assert.equal(checkout.with['persist-credentials'], false)
+  assert.equal(
+    workflowValue(checkout.with.ref, context),
+    expected,
+    'checkout must use the trusted ref',
+  )
+}
+
+function expressionBody(value: unknown) {
+  return typeof value === 'string'
+    ? value
+        .trim()
+        .replace(/^\$\{\{\s*/, '')
+        .replace(/\s*\}\}$/, '')
+        .replace(/'(?:[^']|'')*'|\s+/g, (part) => (part.startsWith("'") ? part : ' '))
+    : undefined
+}
+
+// PR 2 maps Bun command/env bindings here to the same roles, using the logical
+// step IDs/names. Compare affected runtime action pins and sparse paths separately
+// from the invariant binding fields; never infer a credential source from its role.
+function roleBindings(step: GateStep) {
+  return {
+    read: step.uses?.startsWith('actions/github-script@')
+      ? expressionBody(step.with?.['github-token'])
+      : undefined,
+    writer: expressionBody(step.env?.WRITE_TOKEN),
+    merger: expressionBody(step.env?.MERGE_TOKEN),
+    guard: expressionBody(step.env?.GITHUB_TOKEN),
+  }
+}
+
+function effectivePermissions(file: string, job: GateJob) {
+  return job.permissions ?? workflow(file).permissions
+}
+
+const readerCredential = String(31)
+function fixtureCredential(
+  file: string,
+  jobName: string,
+  stepName: string,
+  role: 'read' | 'guard',
+) {
+  const job = workflowJobs(file)[jobName]
+  const step = job.steps.find((step) => stepKey(step) === stepName)
+  assert.ok(step, `${jobName}/${stepName}: step absent`)
+  const source = roleBindings(step)[role]
+  assert.equal(source, 'secrets.GITHUB_TOKEN', `${jobName}/${stepName}: ${role} credential source`)
+  const names =
+    file === WORKFLOW
+      ? ['contents', 'pull-requests', 'checks', 'actions', 'statuses', 'issues']
+      : ['contents', 'pull-requests', 'issues']
+  assert.deepEqual(
+    effectivePermissions(file, job),
+    Object.fromEntries(names.map((name) => [name, 'read'])),
+    `${jobName}/${stepName}: read permission scope`,
+  )
+  return workflowValue(source, { secrets: { GITHUB_TOKEN: readerCredential } })
+}
+
+function stepKey(step: GateStep) {
+  return step.id ?? step.name ?? step.uses?.split('@', 1)[0] ?? '(unnamed run)'
+}
+
+function shippedScriptBinding(source: string) {
+  for (const file of [WORKFLOW, DEPS_WORKFLOW])
+    for (const [job, definition] of Object.entries(workflowJobs(file)))
+      for (const step of definition.steps)
+        if (step.with?.script === source)
+          return { file, job, step: stepKey(step), bindings: roleBindings(step) }
+  throw new Error('script did not come from a shipped workflow step')
+}
+
+function jobBindingInventory(file: string, job: GateJob) {
+  return {
+    permissions: effectivePermissions(file, job),
+    needs: [...dependencyNames(job)].sort(),
+    condition: expressionBody(job.if),
+    continueOnError: job['continue-on-error'] ?? false,
+    outputs: Object.fromEntries(
+      Object.entries(job.outputs ?? {}).map(([key, value]) => [key, expressionBody(value)]),
+    ),
+    actionPins: job.steps.filter(({ uses }) => uses).map((step) => [stepKey(step), step.uses]),
+    steps: job.steps.map((step) => ({
+      step: stepKey(step),
+      condition: expressionBody(step.if),
+      credentials: roleBindings(step),
+      runtime:
+        step.with?.script !== undefined
+          ? 'github-script'
+          : step.run !== undefined
+            ? 'run'
+            : undefined,
+      checkout: step.uses?.startsWith('actions/checkout@')
+        ? {
+            ref: expressionBody(step.with?.ref),
+            sparse: String(step.with?.['sparse-checkout'] ?? '')
+              .split('\n')
+              .map((path) => path.trim())
+              .filter(Boolean)
+              .sort(),
+            persistCredentials: step.with?.['persist-credentials'],
+            coneMode: step.with?.['sparse-checkout-cone-mode'],
+          }
+        : undefined,
+      appScope: step.uses?.startsWith('actions/create-github-app-token@')
+        ? Object.fromEntries(
+            Object.entries(step.with ?? {})
+              .filter(
+                ([key]) =>
+                  key.startsWith('permission-') || key === 'owner' || key === 'repositories',
+              )
+              .map(([key, value]) => [key, expressionBody(value) ?? value]),
+          )
+        : undefined,
+    })),
+  }
 }
 function exprData(item: ExprNode): data.ExpressionData {
   if (item === null) return new data.Null()
@@ -2388,11 +2578,7 @@ function workflowValue(
   guard = false,
   priorFailed = false,
 ) {
-  const body = expression
-    .replace(/\s+/g, ' ')
-    .trim()
-    .replace(/^\$\{\{\s*/, '')
-    .replace(/\s*\}\}$/, '')
+  const body = expressionBody(expression) ?? ''
   const source = guard ? `!!(${body})` : body
   const names = ['cancelled', 'success', 'always']
   const parsed = new Parser(
@@ -3994,6 +4180,16 @@ function depsFixture(directory: string) {
     )
   }
   async function capture(event = { head: { sha: HEAD }, base: { sha: BASE_A, ref: 'main' } }) {
+    const github = {
+      run_attempt: 1,
+      event: {
+        repository: { default_branch: 'main' },
+        pull_request: { ...event, user: { id: DEPENDABOT_ID } },
+      },
+    }
+    const context = { github, needs: declaredNeeds(jobs.capture, {}) }
+    assert.equal(guardOpen(jobs.capture.if, context), true)
+    assertTrustedCheckout(jobs.capture, context, 'main')
     const cfg = await script(externalStep('capture', 'cfg'), 'cfg', {}, {})
     steps.cfg = { outputs: outputsFrom(path('cfg')) }
     assert.deepEqual(cfg.outputs, { enabled: 'true' })
@@ -4027,17 +4223,20 @@ function depsFixture(directory: string) {
       ]),
     )
   }
-  function needs(guardResult?: {
-    outputs: Record<string, string>
-    exitCode: number | null
-  }): ExprContext {
+  function needs(
+    job: 'evaluate' | 'publish',
+    guardResult?: {
+      outputs: Record<string, string>
+      exitCode: number | null
+    },
+  ): ExprContext {
     // Job-level continuation reports success in needs but keeps the guard outcome.
     const outcome =
       guardResult === undefined ? 'skipped' : guardResult.exitCode === 0 ? 'success' : 'failure'
     const result =
       outcome === 'failure' && jobs.evaluate['continue-on-error'] === true ? 'success' : outcome
     record('job-result', { job: 'evaluate', outcome, result })
-    return {
+    return declaredNeeds(jobs[job], {
       capture: { result: 'success', outputs: jobOutputs('capture', steps) },
       evaluate: {
         result,
@@ -4045,12 +4244,14 @@ function depsFixture(directory: string) {
           guard: { outputs: guardResult?.outputs ?? {}, outcome },
         }),
       },
-    }
+    })
   }
   function guard(child: Parameters<typeof runGuard>[4]) {
     const step = externalStep('evaluate', 'guard')
-    const context = { needs: needs(), github: { repository: 'kit/fixture' } }
+    const context = { needs: needs('evaluate'), github: { repository: 'kit/fixture' } }
     assert.equal(guardOpen(jobs.evaluate.if, context), true)
+    assertTrustedCheckout(jobs.evaluate, context, BASE_A)
+    const credential = fixtureCredential(DEPS_WORKFLOW, 'evaluate', 'guard', 'guard')
     assert.ok(step.run)
     return runGuard(
       step.run,
@@ -4058,6 +4259,7 @@ function depsFixture(directory: string) {
       envValue(step, 'REPO', context),
       envValue(step, 'SNAPSHOT', context),
       child,
+      credential,
     )
   }
   async function publish(
@@ -4065,13 +4267,18 @@ function depsFixture(directory: string) {
     writer = fake.writer,
   ) {
     const step = externalStep('publish', 'publish')
-    const dependencies = needs(guardResult)
-    const context = { needs: dependencies, steps }
+    const dependencies = needs('publish', guardResult)
+    const context = {
+      needs: dependencies,
+      steps,
+      github: { event: { pull_request: { head: { sha: HEAD } } } },
+    }
     assert.equal(guardOpen(jobs.publish.if, context), true)
     assert.equal(guardOpen(jobs.publish.if, context, true), false)
+    assertTrustedCheckout(jobs.publish, context, BASE_A)
     assert.equal(
       guardOpen(jobs.publish.if, {
-        needs: { ...dependencies, evaluate: { result: 'failure' } },
+        needs: declaredNeeds(jobs.publish, { ...dependencies, evaluate: { result: 'failure' } }),
         steps,
       }),
       false,
@@ -4091,7 +4298,7 @@ function depsFixture(directory: string) {
   async function compensate() {
     const step = externalStep('publish', 'Withdraw possibly accepted failed publication')
     steps.publish = { outputs: outputsFrom(path('publish')) }
-    const context = { steps, needs: needs() }
+    const context = { steps, needs: needs('publish') }
     const required = guardOpen(step.if, context)
     assert.equal(guardOpen(step.if, context, true), required)
     if (required)
@@ -4168,7 +4375,7 @@ test('shipped Dependabot guard passes immutable argv and writes complete result 
     assert.deepEqual(result.outputs, { result: JSON.stringify(verdict) })
     const bytesBase64 = Buffer.from(`result=${JSON.stringify(verdict)}\n`).toString('base64')
     assert.deepEqual(result.journal, [
-      { event: 'guard-child', argv: result.argv },
+      { event: 'guard-child', argv: result.argv, reader: readerCredential },
       { event: 'guard-output-write', bytesBase64 },
     ])
     assert.equal(result.outputBytes, bytesBase64)
@@ -4236,9 +4443,9 @@ test('shipped Dependabot guard propagates nonzero and signalled children and sha
     for (const [child, status] of [
       [{ stdout: verdict, exit: 37 }, 37],
       [{ stdout: verdict, signal: 'SIGTERM' }, 1],
-      [{ stdout: `${full} ` }, 1],
-      [{ stdout: `${combined} `, stderr }, 1],
-      [{ stderr: `${'é'.repeat(bufferBytes / 2)}!` }, 1],
+      [{ stdout: `${full} `, linger: true }, 1],
+      [{ stdout: `${combined} `, stderr, linger: true }, 1],
+      [{ stderr: `${'é'.repeat(bufferBytes / 2)}!`, linger: true }, 1],
     ] as const) {
       const failed = guard(child)
       assert.equal(failed.exitCode, status)
@@ -4593,6 +4800,40 @@ test('Dependabot confirms a committed grant after socket loss without replaying 
     assert.equal((await readAuthorization(prAuthorization(fake))).allowed, true)
     assert.equal(await compensate(), false)
   }))
+
+test('workflow binding inventory preserves job graph, checkout trust and read, writer, merger and guard sources', async () => {
+  for (const file of [WORKFLOW, DEPS_WORKFLOW]) {
+    for (const [name, job] of Object.entries(workflowJobs(file))) {
+      const inventory = jobBindingInventory(file, job)
+      record('workflow-job-bindings', { file, job: name, inventory })
+      for (const [, pinnedAction] of inventory.actionPins)
+        assert.match(pinnedAction ?? '', /@[a-f0-9]{40}$/, 'workflow action must be pinned')
+    }
+  }
+  const { capture } = workflowJobs(DEPS_WORKFLOW)
+  const bot = (id: number, attempt: number) => ({
+    github: { run_attempt: attempt, event: { pull_request: { user: { id } } } },
+  })
+  assert.equal(guardOpen(capture.if, bot(DEPENDABOT_ID, 1)), true)
+  assert.equal(guardOpen(capture.if, bot(DEPENDABOT_ID, 2)), false)
+  assert.equal(guardOpen(capture.if, bot(10, 1)), false)
+})
+
+test('a prioritised conflicted PR logs the initial eligibility reason and does not enter the queue', async () => {
+  const fake = new Fake()
+  fake.prs[7].mergeable = false
+  const log = core()
+  const result = await evaluate({
+    github: fake.github,
+    repo,
+    payload: { inputs: { pr: '7' } },
+    core: log,
+    policy,
+  })
+  assert.deepEqual(result, { toMerge: [], unreadable: [] })
+  assert.ok(log.lines.includes(`${prTag(7)}: conflict — skip.`))
+  assert.deepEqual(fake.merges, [])
+})
 
 async function executeCase(set: typeof current, run: () => Promise<void>) {
   active = set
