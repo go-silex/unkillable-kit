@@ -4,6 +4,7 @@ import {
   accessSync,
   appendFileSync,
   constants,
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -18,7 +19,8 @@ import { gateFlags } from './lib/hook-runtime.ts'
 const root = resolve(import.meta.dirname, '../..')
 const biome = join(root, 'node_modules/.bin/biome')
 accessSync(biome, constants.X_OK)
-const cwd = mkdtempSync(join(tmpdir(), 'lefthook-del-'))
+const temp = mkdtempSync(join(tmpdir(), 'lefthook-del-'))
+const cwd = join(temp, 'repo')
 const bin = join(cwd, 'bin')
 const env: NodeJS.ProcessEnv = {
   ...process.env,
@@ -40,9 +42,9 @@ for (const key of [
 const opts = { cwd, env, encoding: 'utf8' } as const
 const git = (...args: string[]) => execFileSync('git', args, opts).replace(/\n+$/, '')
 const stage = (...paths: string[]) => git('--literal-pathspecs', 'add', '-u', '--', ...paths)
-const bunArgs = (name: string) => [
-  ...gateFlags(root),
-  join(root, `scripts/kit/lefthook-${name}.ts`),
+const bunArgs = (name: string, checkout = root) => [
+  ...gateFlags(checkout),
+  join(checkout, `scripts/kit/lefthook-${name}.ts`),
 ]
 const hook = (name: string) =>
   execFileSync(process.execPath, bunArgs(name), { cwd, env, stdio: 'inherit' })
@@ -63,7 +65,7 @@ function check(name: string, test: () => void): void {
 }
 
 try {
-  mkdirSync(bin)
+  mkdirSync(bin, { recursive: true })
   put('git-config', '[maintenance]\n\tauto = false\n[gc]\n\tauto = 0')
   writeFileSync(
     join(bin, 'bunx'),
@@ -106,26 +108,101 @@ try {
   check('M still staged in mixed', () => assert.ok(status.includes('M\tkeep.txt')))
 
   console.log('== fail-path restores D ==')
-  hook('snapshot-deletes')
-  git('checkout', 'HEAD', '--', 'gone.txt')
-  git('add', 'gone.txt')
-  // The Bash fixture restored in the EXIT trap of a failed gate (status 1).
-  // Keep the deliberate failure and its cleanup isolated from the parent test.
-  spawnSync(
-    process.execPath,
-    [
-      ...gateFlags(root),
-      '-e',
-      `try { process.exitCode = 1 } finally { require('node:child_process').spawnSync(${JSON.stringify(process.execPath)}, ${JSON.stringify(bunArgs('restore-deletes'))}, { stdio: 'inherit' }) }`,
-    ],
-    { cwd, env, stdio: 'inherit' },
-  )
-  status = git('diff', '--cached', '--name-status')
-  check('D restored after failed gate', () => assert.ok(status.includes('D\tgone.txt')))
-  const dir = git('rev-parse', '--git-dir')
-  check('no orphan leftover-index-tree', () =>
-    assert.equal(existsSync(join(cwd, dir, 'lefthook-index-tree')), false),
-  )
+  check('failed pre-commit gate restores D and removes the snapshot', () => {
+    const checkout = join(cwd, 'pre-commit')
+    const files = [
+      'config/kit/bunfig.gates.toml',
+      'scripts/kit/lefthook-pre-commit.ts',
+      'scripts/kit/lefthook-snapshot-deletes.ts',
+      'scripts/kit/lefthook-restore-deletes.ts',
+      'scripts/kit/lib/hook-runtime.ts',
+    ]
+    mkdirSync(join(checkout, 'config/kit'), { recursive: true })
+    mkdirSync(join(checkout, 'scripts/kit/lib'), { recursive: true })
+    for (const file of files) copyFileSync(join(root, file), join(checkout, file))
+    writeFileSync(
+      join(checkout, 'scripts/kit/check_file_length.sh'),
+      'set -eu\n' +
+        'test "$QG_FILE_MODE" = staged\n' +
+        'test -s .git/lefthook-index-tree\n' +
+        'git checkout HEAD -- gone.txt\n' +
+        'test -z "$(git diff --cached --name-status)"\n' +
+        'exit 23\n',
+    )
+    const atCheckout = (...args: string[]) => git('-C', checkout, ...args)
+    atCheckout('init', '-q', '--template=')
+    writeFileSync(join(checkout, 'gone.txt'), 'gone\n')
+    atCheckout('add', 'gone.txt')
+    atCheckout(
+      '-c',
+      'user.email=kit@example.com',
+      '-c',
+      'user.name=kit',
+      'commit',
+      '-q',
+      '-m',
+      'init',
+    )
+    atCheckout('rm', '-q', 'gone.txt')
+    const failed = spawnSync(process.execPath, bunArgs('pre-commit', checkout), {
+      ...opts,
+      cwd: checkout,
+    })
+    assert.equal(failed.status, 23, failed.stderr)
+    assert.equal(atCheckout('diff', '--cached', '--name-status'), 'D\tgone.txt')
+    assert.equal(existsSync(join(checkout, '.git/lefthook-index-tree')), false)
+  })
+
+  check('linked worktree snapshot and restore preserve non-UTF-8 Git directory bytes', () => {
+    const linked = join(temp, 'linked')
+    execFileSync(
+      'bash',
+      [
+        '-ec',
+        String.raw`
+base=$(printf 'base-\377')
+git init -q --template= "$base"
+printf 'gone\n' >"$base/gone.txt"
+git -C "$base" add gone.txt
+git -C "$base" -c user.email=kit@example.com -c user.name=kit commit -q -m init
+git -C "$base" worktree add -q --detach "$1" HEAD
+`,
+        'fixture',
+        linked,
+      ],
+      { ...opts, cwd: temp },
+    )
+    const atLinked = (...args: string[]) => git('-C', linked, ...args)
+    const linkedOpts = { ...opts, cwd: linked }
+    const snapshot = Buffer.concat([
+      Buffer.from(`${temp}/`),
+      Buffer.from('base-\xff/.git/worktrees/linked/lefthook-index-tree', 'latin1'),
+    ])
+    atLinked('rm', '-q', 'gone.txt')
+    const tree = atLinked('write-tree')
+    const saved = spawnSync(process.execPath, bunArgs('snapshot-deletes'), linkedOpts)
+    assert.equal(saved.status, 0, saved.stderr)
+    assert.equal(readFileSync(snapshot, 'utf8'), `${tree}\n`)
+    atLinked('checkout', 'HEAD', '--', 'gone.txt')
+    assert.equal(atLinked('diff', '--cached', '--name-status'), '')
+    const restored = spawnSync(process.execPath, bunArgs('restore-deletes'), linkedOpts)
+    assert.equal(restored.status, 0, restored.stderr)
+    assert.equal(atLinked('diff', '--cached', '--name-status'), 'D\tgone.txt')
+    assert.equal(existsSync(snapshot), false)
+  })
+
+  check('commit-msg reads a relative message from cwd even when PWD is stale', () => {
+    const actual = join(cwd, 'message-cwd')
+    mkdirSync(actual)
+    put('message-cwd/COMMIT_EDITMSG', 'fix: read the actual message')
+    put('COMMIT_EDITMSG', 'not a conventional commit')
+    const linted = spawnSync(process.execPath, [...bunArgs('commit-msg'), 'COMMIT_EDITMSG'], {
+      ...opts,
+      cwd: actual,
+      env: { ...env, PWD: cwd },
+    })
+    assert.equal(linted.status, 0, linted.stdout + linted.stderr)
+  })
 
   console.log('== indexed ignored paths and literal restaging ==')
   put('artifacts/added.txt', 'added staged')
@@ -241,7 +318,7 @@ try {
     assert.equal(readFileSync(fullPath, 'utf8'), 'unstaged bytes\n')
   })
 } finally {
-  rmSync(cwd, { recursive: true, force: true })
+  rmSync(temp, { recursive: true, force: true })
 }
 console.log(`== summary: ${passes} pass, ${failures} fail ==`)
 process.exitCode = failures ? 1 : 0

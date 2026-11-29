@@ -1,4 +1,5 @@
-import { spawnSync } from 'node:child_process'
+import { type ChildProcess, spawn, spawnSync } from 'node:child_process'
+import { once } from 'node:events'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { constants } from 'node:os'
 import { join } from 'node:path'
@@ -69,27 +70,40 @@ if (args[0] === '--pre-push') {
   checkPush(staging, sha, source)
 } else {
   const hooks = mkdtempSync(join(process.env.TMPDIR || '/tmp', 'push-staging.'))
+  const cleanup = () => rmSync(hooks, { recursive: true, force: true })
+  let child: ChildProcess | undefined
+  const interrupt = (signal: 'SIGINT' | 'SIGTERM') => {
+    child?.kill(signal)
+    cleanup()
+    process.exit(128 + constants.signals[signal])
+  }
+  process.once('SIGINT', interrupt)
+  process.once('SIGTERM', interrupt)
   try {
     const config = join(import.meta.dirname, '../../config/kit/bunfig.gates.toml')
     writeFileSync(
       join(hooks, 'pre-push'),
-      `#!/usr/bin/env bash\nexec ${quote(process.execPath)} --no-env-file --config=${quote(config)} ${quote(import.meta.path)} --pre-push\n`,
+      `#!/usr/bin/env bash\nexec ${quote(process.execPath)} --no-env-file --config=${quote(config)} --no-install ${quote(import.meta.path)} --pre-push\n`,
       { mode: 0o755 },
     )
-    const result = spawnSync(
-      'git',
-      [...args, '-c', `core.hooksPath=${hooks}`, 'push', 'origin', `${sha}:${stagingRef}`],
-      { stdio: 'inherit' },
-    )
-    if (result.error) {
-      console.error(`push-staging: ${result.error.message}`)
-      process.exitCode = (result.error as NodeJS.ErrnoException).code === 'ENOENT' ? 127 : 126
-    } else {
-      process.exitCode = result.signal
-        ? 128 + constants.signals[result.signal]
-        : (result.status ?? 1)
+    try {
+      child = spawn(
+        'git',
+        [...args, '-c', `core.hooksPath=${hooks}`, 'push', 'origin', `${sha}:${stagingRef}`],
+        { stdio: 'inherit' },
+      )
+      await once(child, 'exit')
+      process.exitCode = child.signalCode
+        ? 128 + constants.signals[child.signalCode]
+        : (child.exitCode ?? 1)
+    } catch (error) {
+      if (!(error instanceof Error)) throw error
+      console.error(`push-staging: ${error.message}`)
+      process.exitCode = (error as NodeJS.ErrnoException).code === 'ENOENT' ? 127 : 126
     }
   } finally {
-    rmSync(hooks, { recursive: true, force: true })
+    process.off('SIGINT', interrupt)
+    process.off('SIGTERM', interrupt)
+    cleanup()
   }
 }

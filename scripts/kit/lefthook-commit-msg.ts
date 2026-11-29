@@ -10,7 +10,7 @@ if (arg === undefined) {
   console.error('lefthook-commit-msg: missing message path')
   process.exit(1)
 }
-const message = arg.startsWith('/') ? arg : `${process.env.PWD ?? process.cwd()}/${arg}`
+const message = arg.startsWith('/') ? arg : `${process.cwd()}/${arg}`
 const cwd = mkdtempSync(join(tmpdir(), 'kit-commit-msg.'))
 try {
   const bin = join(root, 'node_modules/.bin/commitlint')

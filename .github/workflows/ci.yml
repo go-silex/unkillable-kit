@@ -48,7 +48,7 @@ jobs:
         id: preflight
         run: |
           set -euo pipefail
-          bun --no-env-file --config=config/kit/bunfig.gates.toml scripts/kit/inheritance-preflight.ts
+          bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install scripts/kit/inheritance-preflight.ts
           bash scripts/kit/check-zero-edit-zones.sh
       - name: Check lock registry provenance
         run: bun run lock-provenance:check
@@ -109,11 +109,11 @@ jobs:
           bun-version-file: package.json
       # Frozen install reproduces the reviewed lock regardless of its release age.
       - name: Install
-        run: bun --no-env-file --config=config/kit/bunfig.gates.toml scripts/kit/ci-install.ts
+        run: bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install scripts/kit/ci-install.ts
       - name: Validate core
         run: |
           set -euo pipefail
-          bun --no-env-file --config=config/kit/bunfig.gates.toml scripts/kit/inheritance-preflight.ts
+          bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install scripts/kit/inheritance-preflight.ts
           mkdir -p "$RUNNER_TEMP/root-receipts"
           bun run validate:full -- --ci-group core --receipt "$RUNNER_TEMP/root-receipts/root-core.json"
       - name: Upload group receipt
@@ -147,7 +147,7 @@ jobs:
         with:
           bun-version-file: package.json
       - name: Install
-        run: bun --no-env-file --config=config/kit/bunfig.gates.toml scripts/kit/ci-install.ts
+        run: bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install scripts/kit/ci-install.ts
       - name: Validate coverage group
         env:
           COVERAGE_GROUP: ${{ toJson(matrix.group) }}
@@ -171,7 +171,7 @@ jobs:
               throw new Error("invalid coverage group");
             await Bun.write(process.argv[1], group.workspaces.join("\n") + "\n");
           ' "$RUNNER_TEMP/coverage-workspaces.txt"
-          bun --no-env-file --config=config/kit/bunfig.gates.toml scripts/kit/inheritance-preflight.ts
+          bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install scripts/kit/inheritance-preflight.ts
           mkdir -p "$RUNNER_TEMP/root-receipts"
           mkdir "$RUNNER_TEMP/coverage-reports"
           if [ -e coverage ] || [ -L coverage ]; then

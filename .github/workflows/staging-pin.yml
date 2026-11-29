@@ -37,7 +37,7 @@ jobs:
 
       - name: Decide
         id: pin
-        run: bun --no-env-file --config=config/kit/bunfig.gates.toml scripts/kit/pin-staging.ts
+        run: bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install scripts/kit/pin-staging.ts
 
       - name: Require the kit-ci App
         if: steps.pin.outputs.push != ''
@@ -88,6 +88,6 @@ jobs:
           set -euo pipefail
           auth="$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
           echo "::add-mask::${auth}"
-          bun --no-env-file --config=config/kit/bunfig.gates.toml scripts/kit/push-staging.ts -c http.https://github.com/.extraheader= \
+          bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install scripts/kit/push-staging.ts -c http.https://github.com/.extraheader= \
             -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${auth}"
           echo "::notice title=Staging pin::staging → ${SHA}"

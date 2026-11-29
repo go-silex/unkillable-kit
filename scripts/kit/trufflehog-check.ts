@@ -1,5 +1,4 @@
 // Primary secret gate: lefthook pre-commit + pre-push. CI uses the same range scan.
-import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
   chmodSync,
@@ -26,6 +25,7 @@ const workDir = join(root, 'scripts/kit')
 const tempDirs: string[] = []
 const tempRoot = process.env.TMPDIR || '/tmp'
 const argvDecoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
+let activeChild: Bun.Subprocess | undefined
 
 class GateExit extends Error {
   constructor(readonly status: number) {
@@ -44,34 +44,53 @@ function tempDir(prefix: string, parent = tempRoot): string {
   return dir
 }
 
+function cleanup(): void {
+  while (tempDirs.length) rmSync(tempDirs.pop()!, { recursive: true, force: true })
+}
+
 function isFile(path: string | Buffer): boolean {
-  return statSync(path, { throwIfNoEntry: false })?.isFile() ?? false
+  try {
+    return statSync(path).isFile()
+  } catch {
+    // POSIX test -f is false for any failed stat, including loops and inaccessible targets.
+    return false
+  }
 }
 
 type Output = 'inherit' | 'pipe' | 'ignore' | number
 
-function run(
+async function run(
   command: string,
   args: string[],
   stdout: Output = 'inherit',
   stderr: Output = 'inherit',
+  stdin: 'inherit' | Buffer = 'inherit',
 ) {
-  const result = spawnSync(command, args, {
-    stdio: ['inherit', stdout, stderr],
-    // Capturing Git's pathname and commit lists must not impose a fixed output cap.
-    maxBuffer: Infinity,
-  })
-  if (result.error) {
-    const code = 'code' in result.error ? result.error.code : undefined
+  let child: Bun.Subprocess
+  try {
+    child = Bun.spawn([command, ...args], { stdin, stdout, stderr })
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code
     const status = code === 'ENOENT' ? 127 : code === 'EACCES' ? 126 : 1
-    refuse(result.error.message, status)
+    refuse(error instanceof Error ? error.message : String(error), status)
   }
-  const signal = result.signal && constants.signals[result.signal]
-  return { status: result.status ?? (signal ? 128 + signal : 1), stdout: result.stdout }
+  activeChild = child
+  try {
+    const stream = child.stdout
+    const [status, output] = await Promise.all([
+      child.exited,
+      stdout === 'pipe' && stream && typeof stream !== 'number'
+        ? new Response(stream).arrayBuffer()
+        : undefined,
+    ])
+    return { status, stdout: output ? Buffer.from(output) : Buffer.alloc(0) }
+  } finally {
+    activeChild = undefined
+  }
 }
 
-function checked(command: string, args: string[], stdout: Output = 'inherit') {
-  const result = run(command, args, stdout)
+async function checked(command: string, args: string[], stdout: Output = 'inherit') {
+  const result = await run(command, args, stdout)
   if (result.status !== 0) throw new GateExit(result.status)
   return result.stdout
 }
@@ -80,8 +99,14 @@ function shellText(output: Buffer): string {
   return output.toString().replace(/\n+$/, '')
 }
 
-function gitText(...args: string[]): string {
-  return shellText(checked('git', args, 'pipe'))
+async function gitText(...args: string[]): Promise<string> {
+  return shellText(await checked('git', args, 'pipe'))
+}
+
+function trimLineFeeds(bytes: Buffer): Buffer {
+  let end = bytes.length
+  while (bytes[end - 1] === 10) end--
+  return bytes.subarray(0, end)
 }
 
 function assertActionPin(version: string): void {
@@ -146,8 +171,8 @@ async function ensureBinary(version: string, pin: (key: string) => string): Prom
   const download = tempDir('thog-pin')
   const archivePath = join(download, archive)
   console.log(`trufflehog: fetching pinned v${version} (${target})`)
-  if (Bun.which('curl')) checked('curl', ['-fsSL', '--retry', '3', '-o', archivePath, url])
-  else if (Bun.which('wget')) checked('wget', ['-q', '-O', archivePath, url])
+  if (Bun.which('curl')) await checked('curl', ['-fsSL', '--retry', '3', '-o', archivePath, url])
+  else if (Bun.which('wget')) await checked('wget', ['-q', '-O', archivePath, url])
   else refuse('ERROR: need curl or wget to fetch pinned trufflehog')
   const archiveHash = await sha256(archivePath)
   if (archiveHash !== archivePin) {
@@ -156,7 +181,7 @@ async function ensureBinary(version: string, pin: (key: string) => string): Prom
     )
   }
 
-  checked('tar', ['-xzf', archivePath, '-C', download, 'trufflehog'])
+  await checked('tar', ['-xzf', archivePath, '-C', download, 'trufflehog'])
   const extracted = join(download, 'trufflehog')
   const extractedHash = await sha256(extracted)
   if (extractedHash !== binaryPin) {
@@ -177,49 +202,61 @@ async function ensureBinary(version: string, pin: (key: string) => string): Prom
   return binary
 }
 
-function resolveHead(
+async function resolveHead(
   commitsOnly: boolean,
   base: string | undefined,
   rangeHead: string | undefined,
-): string | undefined {
+): Promise<string | undefined> {
   if (commitsOnly || base !== undefined || rangeHead !== undefined) {
     return gitText('rev-parse', rangeHead || 'HEAD')
   }
   // Ordinary unborn HEAD: only `show-ref --exists` exit 2 proves a missing ref.
-  const head = run('git', ['rev-parse', '--verify', '--quiet', 'HEAD'], 'pipe')
+  const head = await run('git', ['rev-parse', '--verify', '--quiet', 'HEAD'], 'pipe')
   if (head.status === 0) return shellText(head.stdout)
-  const branch = head.status === 1 ? run('git', ['symbolic-ref', '-q', 'HEAD'], 'pipe') : undefined
+  const branch =
+    head.status === 1 ? await run('git', ['symbolic-ref', '-q', 'HEAD'], 'pipe') : undefined
   if (branch?.status === 0) {
-    let branchRef: string
-    try {
-      branchRef = argvDecoder.decode(branch.stdout).replace(/\n+$/, '')
-    } catch {
-      refuse('trufflehog: refusing unresolved HEAD: symbolic ref is not valid UTF-8', 128)
-    }
+    const branchRef = trimLineFeeds(branch.stdout)
     const diagnostics = join(tempDir('thog-ref'), 'show-ref.log')
     const fd = openSync(diagnostics, 'w')
     let status: number
     try {
-      // Preserve the diagnostic ordering of the shell's `2>&1`.
-      status = run('git', ['show-ref', '--exists', branchRef], fd, fd).status
+      // Git refs cannot contain a newline. Read the ref as bytes and exec Git
+      // directly so Bun needn't encode its argv and Git's exit status is retained.
+      status = (
+        await run(
+          '/bin/sh',
+          ['-c', 'IFS= read -r ref; exec git show-ref --exists "$ref"'],
+          fd,
+          fd,
+          branch.stdout,
+        )
+      ).status
     } finally {
       closeSync(fd)
     }
     if (status === 2) return undefined
-    if (status === 0)
-      refuse(`trufflehog: refusing unresolved HEAD (${branchRef}): branch ref exists`, 128)
-    console.error(
-      `trufflehog: refusing unresolved HEAD (${branchRef}): git show-ref --exists exited ${status}; not treating it as unborn`,
+    const reason =
+      status === 0
+        ? ': branch ref exists'
+        : `: git show-ref --exists exited ${status}; not treating it as unborn`
+    process.stderr.write(
+      Buffer.concat([
+        Buffer.from('trufflehog: refusing unresolved HEAD ('),
+        branchRef,
+        Buffer.from(`)${reason}\n`),
+      ]),
     )
-    const diagnostic = shellText(readFileSync(diagnostics))
-    if (diagnostic) console.error(diagnostic)
+    if (status === 0) throw new GateExit(128)
+    const diagnostic = trimLineFeeds(readFileSync(diagnostics))
+    if (diagnostic.length) process.stderr.write(Buffer.concat([diagnostic, Buffer.from('\n')]))
     throw new GateExit(status)
   }
-  run('git', ['rev-parse', '--verify', 'HEAD'], 'ignore')
+  await run('git', ['rev-parse', '--verify', 'HEAD'], 'ignore')
   throw new GateExit(head.status)
 }
 
-function detectBaseRef(): string | undefined {
+async function detectBaseRef(): Promise<string | undefined> {
   for (const candidate of [
     'origin/staging',
     'origin/main',
@@ -228,15 +265,19 @@ function detectBaseRef(): string | undefined {
     'main',
     'master',
   ]) {
-    const ref = run('git', ['rev-parse', '--verify', '--quiet', candidate], 'ignore')
+    const ref = await run('git', ['rev-parse', '--verify', '--quiet', candidate], 'ignore')
     if (ref.status === 0) return candidate
     if (ref.status !== 1) throw new GateExit(ref.status)
   }
   return undefined
 }
 
-function stagedFiles(): string[] {
-  const paths = checked('git', ['diff', '--cached', '--name-only', '--diff-filter=d', '-z'], 'pipe')
+async function stagedFiles(): Promise<string[]> {
+  const paths = await checked(
+    'git',
+    ['diff', '--cached', '--name-only', '--diff-filter=d', '-z'],
+    'pipe',
+  )
   const files: string[] = []
   // Filtering stat() with the raw pathname avoids mistaking an invalid UTF-8 path for an absent file.
   for (let from = 0; from < paths.length; ) {
@@ -255,55 +296,60 @@ function stagedFiles(): string[] {
   return files
 }
 
-function scanHistory(commitsOnly: boolean, scanFiles: (files: string[]) => void): void {
+async function scanHistory(
+  commitsOnly: boolean,
+  scanFiles: (files: string[]) => Promise<void>,
+): Promise<void> {
   const { THOG_RANGE_BASE: base, THOG_RANGE_HEAD: rangeHead } = process.env
-  const head = resolveHead(commitsOnly, base, rangeHead)
+  const head = await resolveHead(commitsOnly, base, rangeHead)
   if (head === undefined) return
   const tip = rangeHead || 'HEAD'
 
   // Scan a set difference rather than TruffleHog's date-ordered stop marker.
-  function scanPatches(label: string, since?: string): void {
-    if (!(Number(gitText('rev-list', '--count', since ? `${since}..${head}` : head!)) > 0)) return
-    const commits = gitText('rev-list', '--reverse', since ? `${since}..${tip}` : tip)
+  async function scanPatches(label: string, since?: string): Promise<void> {
+    const count = await gitText('rev-list', '--count', since ? `${since}..${head}` : head!)
+    if (!(Number(count) > 0)) return
+    const commits = (await gitText('rev-list', '--reverse', since ? `${since}..${tip}` : tip))
       .split('\n')
       .filter(Boolean)
     if (!commits.length) return
     console.log(`trufflehog: scanning ${commits.length} introduced commit(s) ${label}`)
     const patches = tempDir('thog-patches')
-    const files = commits.map((sha) => {
+    const files: string[] = []
+    for (const sha of commits) {
       const path = join(patches, `${sha}.patch`)
       const fd = openSync(path, 'w')
       try {
         // Combined diff includes merge resolutions.
-        checked('git', ['show', '--cc', '--format=medium', sha], fd)
+        await checked('git', ['show', '--cc', '--format=medium', sha], fd)
       } finally {
         closeSync(fd)
       }
-      return path
-    })
-    scanFiles(files)
+      files.push(path)
+    }
+    await scanFiles(files)
   }
 
   if (base === '') {
-    scanPatches('(THOG_RANGE empty base → full)')
+    await scanPatches('(THOG_RANGE empty base → full)')
     return
   }
-  const ref = base === undefined ? detectBaseRef() : 'THOG_RANGE_BASE'
+  const ref = base === undefined ? await detectBaseRef() : 'THOG_RANGE_BASE'
   if (ref === undefined) {
-    scanPatches('(no origin base — full local history)')
+    await scanPatches('(no origin base — full local history)')
     return
   }
-  const baseSha = base ?? gitText('rev-parse', ref)
+  const baseSha = base ?? (await gitText('rev-parse', ref))
   if (baseSha === head) return
 
-  const merge = run('git', ['merge-base', head, baseSha], 'pipe')
+  const merge = await run('git', ['merge-base', head, baseSha], 'pipe')
   if (merge.status === 1) {
-    scanPatches(`after ${ref} (full history, no merge-base)`)
+    await scanPatches(`after ${ref} (full history, no merge-base)`)
   } else if (merge.status !== 0) {
     throw new GateExit(merge.status)
   } else {
     const since = shellText(merge.stdout)
-    scanPatches(`after ${ref} (${since.slice(0, 7)}..${head.slice(0, 7)})`, since)
+    await scanPatches(`after ${ref} (${since.slice(0, 7)}..${head.slice(0, 7)})`, since)
   }
 }
 
@@ -348,14 +394,14 @@ async function main(args: string[]): Promise<void> {
   const binary = await ensureBinary(version, pin)
   let scanned = false
   let failed = false
-  function scanFiles(files: string[]): void {
+  async function scanFiles(files: string[]): Promise<void> {
     scanned = true
     for (const pass of custom
       ? ['--only-verified', `--config=${detectors}`]
       : ['--only-verified']) {
       // Without --no-update TruffleHog replaces its own pinned executable.
       try {
-        checked(binary, [
+        await checked(binary, [
           '--no-update',
           'filesystem',
           pass,
@@ -371,17 +417,32 @@ async function main(args: string[]): Promise<void> {
     }
   }
 
-  scanHistory(commitsOnly, scanFiles)
+  await scanHistory(commitsOnly, scanFiles)
 
   if (!commitsOnly) {
-    const files = stagedFiles()
+    const files = await stagedFiles()
     if (files.length > 0) {
       console.log(`trufflehog: scanning ${files.length} staged file(s)`)
-      scanFiles(files)
+      await scanFiles(files)
     }
   }
   if (!scanned) console.log('trufflehog: nothing in range (on base, no staged files) — ok')
   if (failed) refuse('trufflehog: secret(s) found — fix before commit/push (CI is too late)', 183)
+}
+
+// Synchronous subprocess waits defer Bun's signal callbacks until the child exits.
+for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+  process.once(signal, () => {
+    try {
+      activeChild?.kill(signal)
+    } finally {
+      try {
+        cleanup()
+      } finally {
+        process.exit(128 + constants.signals[signal])
+      }
+    }
+  })
 }
 
 try {
@@ -393,5 +454,5 @@ try {
     process.exitCode = 1
   }
 } finally {
-  for (const dir of tempDirs.reverse()) rmSync(dir, { recursive: true, force: true })
+  cleanup()
 }

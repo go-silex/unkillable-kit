@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Fixture only: exercise real argv parsing, status propagation and Git/filesystem scan dispatch offline.
 printf '%s\n' "$*" >>"${THOG_FAKE_LOG:?}"
+if [ "${THOG_FAKE_PAUSE:-}" = 1 ]; then
+  exec sleep 30
+fi
 sub="" narrowed=0 ended=0 seen=" " since=""
 paths=()
 for a in "$@"; do

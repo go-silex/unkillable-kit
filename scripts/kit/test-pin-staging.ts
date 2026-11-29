@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
@@ -171,6 +179,55 @@ function test(id: string, name: string, runCase: (f: ReturnType<typeof fixture>)
   } catch (error) {
     console.error(`FAIL: ${name}: ${String(error)}`)
     failed++
+  }
+}
+
+async function rejectsInterruptAndCleansHooks(signal: 'SIGTERM' | 'SIGINT'): Promise<void> {
+  const cwd = mkdtempSync(join(tmp, 'signal-'))
+  const bin = join(cwd, 'bin')
+  const scratch = join(cwd, 'tmp')
+  const ready = join(cwd, 'push-started')
+  mkdirSync(bin)
+  mkdirSync(scratch)
+  writeFileSync(join(bin, 'git'), '#!/bin/sh\n: > "$FIXTURE_READY"\nexec sleep 10\n', {
+    mode: 0o755,
+  })
+  const push = Bun.spawn(
+    [
+      process.execPath,
+      '--no-env-file',
+      `--config=${gatesConfig}`,
+      '--no-install',
+      join(import.meta.dirname, 'push-staging.ts'),
+    ],
+    {
+      cwd,
+      env: {
+        ...env,
+        FIXTURE_READY: ready,
+        PATH: `${bin}:${env.PATH}`,
+        TMPDIR: scratch,
+        STAGING: '1',
+        SHA: '2',
+        SOURCE: '3',
+      },
+      stdout: 'ignore',
+      stderr: 'ignore',
+    },
+  )
+  try {
+    const deadline = Date.now() + 2000
+    while (!existsSync(ready) && push.exitCode === null && Date.now() < deadline) {
+      await Bun.sleep(10)
+    }
+    assert.ok(existsSync(ready), 'fixture never entered git push')
+    assert.match(readdirSync(scratch).join('\n'), /^push-staging\./)
+    push.kill(signal)
+    assert.equal(await push.exited, signal === 'SIGTERM' ? 143 : 130)
+    assert.deepEqual(readdirSync(scratch), [], 'temporary pre-push hook survived interruption')
+  } finally {
+    if (push.exitCode === null && push.signalCode === null) push.kill()
+    await push.exited
   }
 }
 
@@ -360,6 +417,17 @@ try {
     f.noPush(1, 'conflicts: "shared.txt"', 'Manual sync')
     assert.equal(f.staging(), stage)
   })
+  for (const signal of ['SIGTERM', 'SIGINT'] as const) {
+    const name = `${signal} removes the temporary pre-push hook before exiting`
+    try {
+      await rejectsInterruptAndCleansHooks(signal)
+      console.log(`PASS: ${name}`)
+      passed++
+    } catch (error) {
+      console.error(`FAIL: ${name}: ${String(error)}`)
+      failed++
+    }
+  }
 } finally {
   rmSync(tmp, { recursive: true, force: true })
 }

@@ -9,6 +9,7 @@ import {
   mkdirSync,
   mkdtempSync,
   openSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -218,6 +219,70 @@ function assertRefusedBeforeScan(hook: HookResult): void {
   assert.doesNotMatch(hook.out, /nothing in range|scanning/)
 }
 
+function killInterruptedGroup(pid: number): void {
+  try {
+    process.kill(-pid, 'SIGKILL')
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error
+  }
+}
+
+async function interruptPatchScan(repo: string, signal: 'SIGTERM' | 'SIGINT'): Promise<void> {
+  const name = `interrupt-${signal}`
+  const scratch = join(temp, name)
+  const callsPath = join(temp, `${name}.log`)
+  mkdirSync(scratch)
+  writeFileSync(callsPath, '')
+  const child = Bun.spawn(
+    [process.execPath, '--no-env-file', `--config=${config}`, scanner, '--commits-only'],
+    {
+      cwd: repo,
+      env: {
+        ...gitEnv,
+        PATH: [nonet, process.env.PATH ?? ''].join(delimiter),
+        TMPDIR: scratch,
+        THOG_FAKE_LOG: callsPath,
+        THOG_FAKE_PAUSE: '1',
+      },
+      detached: true,
+      stdout: 'ignore',
+      stderr: 'inherit',
+    },
+  )
+  try {
+    const deadline = performance.now() + 3000
+    while (readFileSync(callsPath, 'utf8') === '' && child.exitCode === null) {
+      assert.ok(performance.now() < deadline, 'timed out waiting for the patch scanner')
+      await Bun.sleep(10)
+    }
+    assert.equal(countCalls(readFileSync(callsPath, 'utf8'), 'filesystem'), 1)
+    const patches = readdirSync(scratch).find((path) => path.startsWith('thog-patches.'))
+    assert.ok(patches, 'patch directory exists during the scan')
+    assert.match(
+      readFileSync(join(scratch, patches, `${git(repo, ['rev-parse', 'HEAD'])}.patch`), 'utf8'),
+      /^\+patch cleanup witness$/m,
+    )
+    child.kill(signal)
+    const { promise: killTimeout, resolve } = Promise.withResolvers<null>()
+    const timer = setTimeout(() => resolve(null), 3000)
+    try {
+      const exit = await Promise.race([child.exited, killTimeout])
+      const expected = signal === 'SIGTERM' ? 143 : 130
+      check(`${signal} during a patch scan exits ${expected} and removes scratch files`, () => {
+        assert.equal(exit, expected)
+        assert.deepEqual(readdirSync(scratch), [])
+        assert.equal(child.signalCode, null, 'exit must happen after the signal handler')
+      })
+    } finally {
+      clearTimeout(timer)
+    }
+  } finally {
+    // A failed regression can leave the fake scanner alive after the gate exits.
+    killInterruptedGroup(child.pid)
+    await child.exited
+  }
+}
+
 function configureFixtureGit(): void {
   const gitConfig = join(temp, 'hermetic-git.config')
   const global = gitEnv.GIT_CONFIG_GLOBAL
@@ -247,7 +312,43 @@ function configureFixtureGit(): void {
   }
 }
 
-function main(): void {
+function checkUnstatableStagedPaths(pinned: string): void {
+  for (const code of ['ELOOP', 'EACCES'] as const) {
+    if (code === 'EACCES' && process.getuid?.() === 0) {
+      console.log('SKIP: EACCES fixture requires an unprivileged user')
+      continue
+    }
+    const name = `staged-stat-${code}`
+    const repo = prepareRepo(name, pinned)
+    syncToBase(repo)
+    const inaccessible = join(repo, '.cache/inaccessible')
+    mkdirSync(inaccessible)
+    writeFileSync(join(inaccessible, 'target'), 'clean\n')
+    const link = `staged-${code}`
+    symlinkSync(code === 'ELOOP' ? link : join(inaccessible, 'target'), join(repo, link))
+    git(repo, ['add', '--', link])
+    stageFinding(repo, passes[0][1])
+    chmodSync(inaccessible, 0)
+    try {
+      assert.throws(() => statSync(join(repo, link)), { code })
+      const hook = runHook(repo, name)
+      check(
+        `staged path with stat ${code} is skipped without hiding a scannable finding`,
+        () => {
+          assert.equal(hook.rc, 183)
+          assert.match(hook.out, /scanning 1 staged file\(s\)/)
+          assert.equal(countCalls(hook.log, 'filesystem'), 2)
+          assert.ok(!hook.log.includes(link), 'unstatable path reached the scanner')
+        },
+        hook,
+      )
+    } finally {
+      chmodSync(inaccessible, 0o700)
+    }
+  }
+}
+
+async function main(): Promise<void> {
   configureFixtureGit()
   // An invalidated cache must reach a stub and fail immediately, never the network.
   mkdirSync(nonet)
@@ -582,6 +683,65 @@ fi`,
     )
   }
 
+  const rawRef = Buffer.from('refs/heads/byte-\xff', 'latin1')
+  const rawRefMissing = stageUnborn('unborn-byte-ref', pinned, passes[0][1])
+  const rawGitDir = git(rawRefMissing, ['rev-parse', '--absolute-git-dir'])
+  writeFileSync(
+    join(rawGitDir, 'HEAD'),
+    Buffer.concat([Buffer.from('ref: '), rawRef, Buffer.from('\n')]),
+  )
+  // Looking up a lossy UTF-8 round-trip would find this unrelated branch.
+  writeFileSync(join(rawGitDir, rawRef.toString()), `${unresolved}\n`)
+  const rawUnborn = runHook(rawRefMissing, 'unborn-byte-ref')
+  check(
+    'a missing non-UTF-8 symbolic ref still scans staged files',
+    () => {
+      assert.equal(rawUnborn.rc, 183)
+      assert.equal(countCalls(rawUnborn.log, 'filesystem'), 2)
+      assert.match(rawUnborn.out, /scanning \d+ staged file\(s\)/)
+    },
+    rawUnborn,
+  )
+
+  rmSync(join(rawGitDir, rawRef.toString()))
+  const rawPresentPath = gitWrapper(
+    'git-wrap-byte-ref-appears',
+    // The ref appears after symbolic-ref succeeds but before show-ref looks it up.
+    `if [ "$1 $2" = "show-ref --exists" ]; then
+  printf '%s\\n' '${unresolved}' > ".git/refs/heads/byte-$(printf '\\377')"
+fi`,
+  )
+  const rawPresent = runHook(rawRefMissing, 'present-byte-ref', { path: rawPresentPath })
+  check(
+    'a present non-UTF-8 symbolic ref is not mistaken for an unborn HEAD',
+    () => {
+      assert.equal(rawPresent.rc, 128)
+      assert.match(rawPresent.out, /branch ref exists/)
+      assertRefusedBeforeScan(rawPresent)
+    },
+    rawPresent,
+  )
+  rmSync(Buffer.concat([Buffer.from(`${rawGitDir}/`), rawRef]))
+
+  const rawErrorPath = gitWrapper(
+    'git-wrap-byte-ref-error',
+    `if [ "$*" = "show-ref --exists refs/heads/byte-$(printf '\\377')" ]; then
+  echo 'fatal: byte ref lookup failed (self-test)' >&2
+  exit 128
+fi`,
+  )
+  const rawError = runHook(rawRefMissing, 'error-byte-ref', { path: rawErrorPath })
+  check(
+    'a non-UTF-8 symbolic ref lookup preserves a true git show-ref error',
+    () => {
+      assert.equal(rawError.rc, 128)
+      assert.match(rawError.out, /git show-ref --exists exited 128; not treating it as unborn/)
+      assert.match(rawError.out, /fatal: byte ref lookup failed/)
+      assertRefusedBeforeScan(rawError)
+    },
+    rawError,
+  )
+
   for (const [id, options] of [
     ['explicit-head', { env: { THOG_RANGE_HEAD: unresolved } }],
     ['explicit-base', { env: { THOG_RANGE_BASE: '' } }],
@@ -656,6 +816,8 @@ fi`,
     invalidHook,
   )
 
+  checkUnstatableStagedPaths(pinned)
+
   const missingBase = prepareRepo('no-base', pinned)
   git(missingBase, ['remote', 'remove', 'origin'])
   git(missingBase, ['branch', '-m', 'topic'])
@@ -714,12 +876,18 @@ fi`,
     failedShowRef,
   )
 
+  const interrupted = prepareRepo('interrupt-patch-scan', pinned)
+  writeFileSync(join(interrupted, 'witness.txt'), 'patch cleanup witness\n')
+  git(interrupted, ['add', '--', 'witness.txt'])
+  git(interrupted, ['commit', '-qm', 'patch cleanup witness'])
+  for (const signal of ['SIGTERM', 'SIGINT'] as const) await interruptPatchScan(interrupted, signal)
+
   console.log(`trufflehog pin self-test: ${passed} passed, ${failed} failed`)
   if (failed) process.exitCode = 1
 }
 
 try {
-  main()
+  await main()
 } finally {
   rmSync(temp, { recursive: true, force: true })
 }

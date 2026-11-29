@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { type SpawnSyncReturns, spawnSync } from 'node:child_process'
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -39,6 +40,76 @@ const appWorkflow = Bun.YAML.parse(
   readFileSync(join(root, '.github/workflows/coverage-app.yml'), 'utf8'),
 ) as { jobs: Record<string, Job> }
 type Value = string | boolean | { [key: string]: Value }
+
+// A local hook can launch these fixtures with Git aimed at the hook's repository.
+function invocationEnv() {
+  return Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')))
+}
+
+function fixtureEnv(fixture: string) {
+  return {
+    ...invocationEnv(),
+    HOME: fixture,
+    XDG_CONFIG_HOME: join(fixture, 'xdg'),
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_CONFIG_GLOBAL: '/dev/null',
+    GIT_AUTHOR_NAME: 'Fixture',
+    GIT_AUTHOR_EMAIL: 'fixture@example.com',
+    GIT_COMMITTER_NAME: 'Fixture',
+    GIT_COMMITTER_EMAIL: 'fixture@example.com',
+  }
+}
+
+function fixtureGit(cwd: string, env: NodeJS.ProcessEnv) {
+  return (...args: string[]) => {
+    const result = spawnSync('git', args, { cwd, env, encoding: 'utf8' })
+    if (result.error) throw result.error
+    assert.equal(result.status, 0, `git ${args.join(' ')}: ${result.stderr}`)
+    return result.stdout.trim()
+  }
+}
+
+function portedLauncherInventory() {
+  const launchers = [
+    [
+      'ci.yml',
+      workflow,
+      [
+        'ci-install',
+        'ci-install',
+        'inheritance-preflight',
+        'inheritance-preflight',
+        'inheritance-preflight',
+      ],
+    ],
+    ['secret-scan.yml', null, ['trufflehog-check', 'trufflehog-check']],
+    ['staging-pin.yml', null, ['pin-staging', 'push-staging']],
+  ] as const
+  for (const [file, parsed, expected] of launchers) {
+    const { jobs: workflowJobs } =
+      parsed ??
+      (Bun.YAML.parse(
+        readFileSync(join(root, '.github/workflows', file), 'utf8'),
+      ) as typeof workflow)
+    const found: string[] = []
+    for (const [id, job] of Object.entries(workflowJobs)) {
+      for (const step of job.steps ?? []) {
+        const run = step.run?.replace(/\\\n/g, ' ') ?? ''
+        for (const [, flags, script] of run.matchAll(
+          /(?:^|[\s(])bun[ \t]+([^;\n]*?)scripts\/kit\/(ci-install|inheritance-preflight|trufflehog-check|pin-staging|push-staging)\.ts\b/g,
+        )) {
+          found.push(script)
+          assert.ok(
+            flags.split(/\s+/).includes('--no-install'),
+            `${file}:${id}:${step.name ?? step.id ?? 'run'}: ${script} needs --no-install`,
+          )
+        }
+      }
+    }
+    assert.deepEqual(found.sort(), expected, `${file} ported launcher inventory`)
+  }
+}
+
 function dictionary(input: Record<string, Value>): data.Dictionary {
   return new data.Dictionary(
     ...Object.entries(input).map(([key, value]) => ({
@@ -154,7 +225,7 @@ function rootJoin(
   const direct = Object.fromEntries(dependencies(job).map((id) => [id, results[id]]))
   const evaluationContext = context(event, direct, tooling)
   const env = {
-    ...process.env,
+    ...invocationEnv(),
     RUNNER_TEMP: '/fixture with spaces',
     ...Object.fromEntries(
       Object.entries(joinStep.env).map(([key, expression]) => [
@@ -180,7 +251,7 @@ function joinVerdict(
   return args[args.indexOf('--producers-result') + 1] ?? ''
 }
 
-function preflight(cwd: string, env = process.env, output: string[] = []): boolean {
+function preflight(cwd: string, env = invocationEnv(), output: string[] = []): boolean {
   const steps = jobs['coverage-plan'].steps
   assert.ok(steps)
   const step = steps.find((candidate) => candidate.id === 'preflight')
@@ -232,28 +303,12 @@ function protectedDriftPreflight() {
   const fixture = mkdtempSync(join(tmpdir(), 'ci-preflight-product-'))
   try {
     const env = Object.fromEntries(
-      Object.entries(process.env).filter(
-        ([key]) =>
-          !(key.startsWith('GIT_') || key.startsWith('ZERO_EDIT_')) && key !== 'GITHUB_REPOSITORY',
+      Object.entries(fixtureEnv(fixture)).filter(
+        ([key]) => !key.startsWith('ZERO_EDIT_') && key !== 'GITHUB_REPOSITORY',
       ),
     )
-    Object.assign(env, {
-      HOME: fixture,
-      XDG_CONFIG_HOME: join(fixture, 'xdg'),
-      GIT_CONFIG_NOSYSTEM: '1',
-      GIT_CONFIG_GLOBAL: '/dev/null',
-      GIT_AUTHOR_NAME: 'Fixture',
-      GIT_AUTHOR_EMAIL: 'fixture@example.com',
-      GIT_COMMITTER_NAME: 'Fixture',
-      GIT_COMMITTER_EMAIL: 'fixture@example.com',
-      GITHUB_REPOSITORY: 'example/product',
-    })
-    const git = (...args: string[]) => {
-      const result = spawnSync('git', args, { cwd: fixture, env, encoding: 'utf8' })
-      if (result.error) throw result.error
-      assert.equal(result.status, 0, `git ${args.join(' ')}: ${result.stderr}`)
-      return result.stdout.trim()
-    }
+    env.GITHUB_REPOSITORY = 'example/product'
+    const git = fixtureGit(fixture, env)
     git('init', '-q')
     mkdirSync(join(fixture, 'config/kit'), { recursive: true })
     mkdirSync(join(fixture, 'scripts/kit'), { recursive: true })
@@ -448,7 +503,9 @@ function rawArtifactPattern() {
     .replace(`\${{ github.run_attempt }}`, '1')
     .replace(`\${{ steps.target.outputs.safe }}`, 'apps__example-api')
   const matches = (name: string) =>
-    spawnSync('bash', ['-c', '[[ "$1" == $2 ]]', 'glob', name, pattern]).status === 0
+    spawnSync('bash', ['-c', '[[ "$1" == $2 ]]', 'glob', name, pattern], {
+      env: invocationEnv(),
+    }).status === 0
   assert.equal(matches('coverage-raw-123-1-apps__example-api-1-of-2'), true)
   assert.equal(matches('coverage-raw-123-1-apps__example-api-2-of-2'), true)
   assert.equal(matches('coverage-raw-123-1-apps__example-api-v2-1-of-2'), false)
@@ -501,7 +558,7 @@ function coverageReceiptStaging() {
       }
       const staged: SpawnSyncReturns<string> = spawnSync('bash', ['-euc', staging.run], {
         env: {
-          ...process.env,
+          ...invocationEnv(),
           RUNNER_TEMP: fixture,
           GITHUB_RUN_ID: '123',
           GITHUB_RUN_ATTEMPT: '1',
@@ -552,11 +609,70 @@ function appIsolation() {
   )
 }
 
+function gitSentinelPreflight() {
+  const sentinel = mkdtempSync(join(tmpdir(), 'ci-preflight-sentinel-'))
+  const git = fixtureGit(sentinel, fixtureEnv(sentinel))
+  const trace = join(sentinel, 'git-trace')
+  const poisoned = {
+    GIT_DIR: join(sentinel, '.git'),
+    GIT_WORK_TREE: sentinel,
+    GIT_INDEX_FILE: join(sentinel, '.git/index'),
+    GIT_OBJECT_DIRECTORY: join(sentinel, '.git/objects'),
+    GIT_TRACE: trace,
+  }
+  const original = Object.fromEntries(Object.keys(poisoned).map((key) => [key, process.env[key]]))
+  try {
+    git('init', '-q')
+    writeFileSync(join(sentinel, 'canary'), 'sentinel\n')
+    git('add', 'canary')
+    git('-c', 'maintenance.auto=false', '-c', 'gc.auto=0', 'commit', '-qm', 'sentinel')
+    const sentinelOid = git('rev-parse', 'HEAD')
+    const canaries = ['.git/config', '.git/index', 'canary'].map((path) => join(sentinel, path))
+    const before = canaries.map((path) => readFileSync(path))
+    Object.assign(process.env, poisoned)
+
+    failedPreflight()
+    protectedDriftPreflight()
+    successfulPreflight()
+
+    // Launch the harness as a hook would; do not sanitize the test's input.
+    const result = spawnSync(
+      process.execPath,
+      [
+        '--no-install',
+        '--no-env-file',
+        `--config=${join(root, 'config/kit/bunfig.gates.toml')}`,
+        join(import.meta.dirname, 'test-inheritance-preflight.ts'),
+      ],
+      { cwd: root, env: { ...invocationEnv(), ...poisoned }, encoding: 'utf8' },
+    )
+    if (result.error) throw result.error
+    assert.equal(result.status, 0, result.stdout + result.stderr)
+    // Empty SHA-1 tree, fixed author/committer and timestamp, subject "inheritance fixture".
+    assert.match(
+      result.stdout,
+      /^inheritance upstreamCommit=190e7a5beab6d2c738de2ddceaa69bb2d19d4466$/m,
+    )
+    assert.equal(existsSync(trace), false, 'fixture Git inherited the sentinel trace path')
+    assert.equal(git('rev-parse', 'HEAD'), sentinelOid, 'fixture changed the sentinel HEAD')
+    assert.deepEqual(
+      canaries.map((path) => readFileSync(path)),
+      before,
+      'fixture changed the sentinel',
+    )
+  } finally {
+    for (const [key, value] of Object.entries(original)) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+    rmSync(sentinel, { recursive: true, force: true })
+  }
+}
+
+portedLauncherInventory()
 coverageReceiptStaging()
 coverageParticipation()
-failedPreflight()
-protectedDriftPreflight()
-successfulPreflight()
+gitSentinelPreflight()
 appIsolation()
 rawArtifactPattern()
 console.log('CI preflight workflow fixtures passed')

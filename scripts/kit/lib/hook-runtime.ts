@@ -17,6 +17,18 @@ export function statusOf(
   return result.status ?? (result.signal ? 128 + constants.signals[result.signal] : 1)
 }
 
+export function indexSnapshotPath(): Buffer {
+  const gitDir = spawnSync('git', ['rev-parse', '--git-dir'], {
+    stdio: ['inherit', 'pipe', 'inherit'],
+  })
+  const status = statusOf(gitDir)
+  if (status !== 0) process.exit(status)
+  // Bash command substitution removed trailing newlines without decoding the path.
+  let end = gitDir.stdout.length
+  while (end > 0 && gitDir.stdout[end - 1] === 0x0a) end--
+  return Buffer.concat([gitDir.stdout.subarray(0, end), Buffer.from('/lefthook-index-tree')])
+}
+
 export function run(
   command: string,
   args: string[],
