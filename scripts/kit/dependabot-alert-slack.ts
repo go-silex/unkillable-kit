@@ -210,14 +210,23 @@ async function postManual(alerts: Alert[], repo: string, channel: string, token:
 }
 
 function timestampMicros(created: string): number {
-  if (!/[Tt ]\d.*(?:Z|[+-]\d{2}(?::?\d{2})?)$/.test(created)) {
-    throw new Error(`Alert timestamp must include a time zone: ${created}`)
+  const match =
+    /^(\d{4}-\d{2}-\d{2})[Tt ](\d{2}:\d{2}:\d{2})(?:\.(\d+))?(?:Z|([+-])(\d{2})(?::?(\d{2}))?)$/.exec(
+      created,
+    )
+  if (!match || match[0] !== created || match[1].startsWith('0000-')) {
+    throw new Error(`Invalid alert timestamp: ${created}`)
   }
-  const millis = Date.parse(created.replace(/([+-]\d{2})$/, '$1:00'))
-  if (!Number.isFinite(millis)) throw new Error(`Invalid alert timestamp: ${created}`)
-  // Date.parse discards fractional digits after milliseconds.
-  const fraction = created.match(/:\d{2}\.(\d+)/)?.[1] ?? ''
-  return millis * 1000 + Number(fraction.padEnd(6, '0').slice(3, 6))
+  const [, date, time, fraction = '', sign, hours = '0', minutes = '0'] = match
+  const wallTime = `${date}T${time}.000Z`
+  const millis = Date.parse(wallTime)
+  const offset = Number(hours) * 60 + Number(minutes)
+  // Reject calendar and clock fields that Date.parse silently rolls forward.
+  if (!Number.isFinite(millis) || new Date(millis).toISOString() !== wallTime || offset >= 1440) {
+    throw new Error(`Invalid alert timestamp: ${created}`)
+  }
+  const utcMillis = millis - (sign === '-' ? -offset : offset) * 60_000
+  return utcMillis * 1000 + Number(fraction.slice(0, 6).padEnd(6, '0'))
 }
 
 async function postRecent(

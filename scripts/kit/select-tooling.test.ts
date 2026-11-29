@@ -373,6 +373,7 @@ try {
   for (const path of [
     'scripts/kit/helper.sh',
     'scripts/kit/dependabot-alert-slack.ts',
+    'scripts/kit/dependabot-alert-slack.test.ts',
     'scripts/kit/lib/build-hoist-fixture.ts',
     'config/kit/settings.json',
     '.github/workflows/example.yml',

@@ -44,6 +44,13 @@ jobs:
     runs-on: ubuntu-slim
     timeout-minutes: 5
     steps:
+      # GitHub expression equality ignores case; the ref must match exactly.
+      - name: Require the exact default branch for dispatch
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          DEFAULT_REF: refs/heads/${{ github.event.repository.default_branch }}
+        run: test "$GITHUB_REF" = "$DEFAULT_REF"
+
       # GITHUB_TOKEN often 403s on Dependabot Alerts API for private repos.
       # Reuse kit-ci (same as merge-on-green) when configured.
       - name: Resolve kit-ci availability
