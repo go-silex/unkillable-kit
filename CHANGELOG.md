@@ -9,6 +9,15 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 - `PopoverContent` and `AlertDialogContent` accept an optional `container` for the portal. When omitted, placement is unchanged.
 - `DropdownMenuContent` accepts an optional portal `container`; the default is unchanged.
 
+### CI
+
+- A tooling selector that cannot load, that throws before it decides, or that ends with any other
+  unexpected status now runs the tooling lane, in the pre-push hook and in the CI step _Select
+  tooling lane_, which also writes a warning. Before, Bun's status 1 for such a selector read as a
+  decision to skip. Only the selector's own skip status, now 3, skips the lane; 2 still refuses a
+  push. Products inherit the hook and the workflow with the Kit upgrade
+  (go-silex/unkillable-kit#272).
+
 ## unkillable-kit/v0.13.0 — 2026-11-29
 
 ### Auth

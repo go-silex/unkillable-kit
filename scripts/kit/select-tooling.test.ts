@@ -1,5 +1,5 @@
 import { strict as assert } from 'node:assert'
-import { execFileSync, spawnSync } from 'node:child_process'
+import { execFileSync, type SpawnSyncReturns, spawnSync } from 'node:child_process'
 import {
   chmodSync,
   cpSync,
@@ -16,6 +16,9 @@ import { fileURLToPath } from 'node:url'
 const source = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const root = mkdtempSync(join(tmpdir(), 'tooling-selector-'))
 const bin = mkdtempSync(join(tmpdir(), 'tooling-selector-bin-'))
+const callerRoot = mkdtempSync(join(tmpdir(), 'tooling-selector-callers-'))
+// Only this status skips the tooling lane. Bun ends a selector that cannot load with 1.
+const SKIP = 3
 const env: NodeJS.ProcessEnv = {
   ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GITHUB_'))),
   GITHUB_REPOSITORY: 'kit',
@@ -116,7 +119,81 @@ function push(
   assert.equal(child.signal, null, child.stderr)
   return child.status
 }
+// Drive the selection lines of both callers as written, with a stand-in selector: only a
+// selector that decided may skip the lane, and the hook still refuses a non-HEAD push.
+function callers() {
+  writeFileSync(
+    join(callerRoot, 'package.json'),
+    JSON.stringify({
+      scripts: {
+        'validate:full': 'echo ran validate:full',
+        'validate:tooling': 'echo ran validate:tooling',
+      },
+    }),
+  )
+  mkdirSync(join(callerRoot, 'scripts/kit'), { recursive: true })
+  const workflow = Bun.YAML.parse(
+    readFileSync(join(source, '.github/workflows/ci.yml'), 'utf8'),
+  ) as { jobs: Record<string, { steps?: { id?: string; run?: string }[] }> }
+  const step = workflow.jobs['coverage-plan']?.steps?.find(
+    (candidate) => candidate.id === 'tooling',
+  )
+  assert.ok(step?.run, 'ci.yml selects the tooling lane in coverage-plan')
+  const output = join(callerRoot, 'github-output')
+  const both = ['validate:full', 'validate:tooling']
+  for (const [name, selector, hook, ci] of [
+    ['selector that throws while it loads', "throw new Error('cannot load')\n", both, 'true'],
+    ['selector whose import does not resolve', "import './not-there'\n", both, 'true'],
+    ['deliberate run', "console.log('tooling lane: run')\n", both, 'true'],
+    [
+      'deliberate skip',
+      `console.log('tooling lane: skip')\nprocess.exitCode = ${SKIP}\n`,
+      ['validate:full'],
+      'false',
+    ],
+    [
+      'refused push',
+      "console.error('tooling lane: refusing push (fixture)')\nprocess.exitCode = 2\n",
+      null,
+      null,
+    ],
+  ] as const) {
+    writeFileSync(join(callerRoot, 'scripts/kit/select-tooling.ts'), selector)
+    const pushed = spawnSync('bash', [join(source, '.lefthook/pre-push/validate.sh'), 'origin'], {
+      cwd: callerRoot,
+      env,
+      encoding: 'utf8',
+      input: '',
+    })
+    assert.equal(pushed.status, hook ? 0 : 2, `hook, ${name}:\n${pushed.stdout}`)
+    assert.deepEqual(
+      both.filter((lane) => new RegExp(`^ran ${lane}$`, 'm').test(pushed.stdout)),
+      hook ?? [],
+      `hook lanes, ${name}:\n${pushed.stdout}`,
+    )
+    if (!ci) continue
+    writeFileSync(output, '')
+    const selected: SpawnSyncReturns<string> = spawnSync(
+      'bash',
+      ['--noprofile', '--norc', '-eo', 'pipefail', '-c', step.run],
+      {
+        cwd: callerRoot,
+        env: {
+          ...env,
+          BASE_SHA: 'a'.repeat(40),
+          HEAD_SHA: 'b'.repeat(40),
+          KIT_MAIN_PUSH: 'false',
+          GITHUB_OUTPUT: output,
+        },
+        encoding: 'utf8',
+      },
+    )
+    assert.equal(selected.status, 0, `CI step, ${name}:\n${selected.stdout}${selected.stderr}`)
+    assert.equal(readFileSync(output, 'utf8'), `run=${ci}\n`, `CI step, ${name}`)
+  }
+}
 try {
+  callers()
   const realGit = execFileSync('which', ['git'], { encoding: 'utf8' }).trim()
   writeFileSync(
     join(bin, 'git'),
@@ -146,18 +223,18 @@ try {
   const base = commit('base')
   put('packages/core/src/value.ts', 'changed')
   let head = commit('source')
-  assert.equal(select('--base', base, '--head', head), 1, 'unrelated source skips')
+  assert.equal(select('--base', base, '--head', head), SKIP, 'unrelated source skips')
   assert.equal(select('--base', head, '--head', base), 0, 'head mismatch runs')
   put('apps/example-web/src/page.ts', 'app change')
   head = commit('app only')
-  assert.equal(select('--base', base, '--head', head), 1, 'app-only change skips')
+  assert.equal(select('--base', base, '--head', head), SKIP, 'app-only change skips')
   git('update-ref', 'refs/remotes/origin/main', base)
   const update = (local: string, destination: string, remote: string) =>
     `refs/heads/topic ${local} ${destination} ${remote}\n`
-  assert.equal(push(update(head, 'refs/heads/topic', base)), 1, 'main-only app push skips')
+  assert.equal(push(update(head, 'refs/heads/topic', base)), SKIP, 'main-only app push skips')
   git('update-ref', 'refs/remotes/origin/staging', base)
   git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main')
-  assert.equal(push(update(head, 'refs/heads/topic', base)), 1, 'local app-only push skips')
+  assert.equal(push(update(head, 'refs/heads/topic', base)), SKIP, 'local app-only push skips')
   assert.equal(
     push(update(head, 'refs/heads/topic', base), { unknown: true }),
     0,
@@ -234,13 +311,13 @@ try {
   const branch = git('symbolic-ref', '--short', 'HEAD')
   git('checkout', '-q', '--detach')
   assert.equal(select(), 0, 'detached local checkout runs')
-  assert.equal(select('--base', base, '--head', head), 1, 'explicit detached checkout selects')
+  assert.equal(select('--base', base, '--head', head), SKIP, 'explicit detached checkout selects')
   git('checkout', '-q', branch)
   assert.equal(select('--kit-main-push'), 0, 'kit main runs')
   assert.equal(select('--base', 'missing', '--head', head), 0, 'invalid git ref runs')
   assert.equal(select(), 0, 'missing default remote branch runs')
   put('untracked', 'dirty')
-  assert.equal(select('--base', base, '--head', head), 1, 'unrelated untracked file skips')
+  assert.equal(select('--base', base, '--head', head), SKIP, 'unrelated untracked file skips')
   rmSync(join(root, 'untracked'))
   put('scripts/kit/untracked.sh', 'dirty')
   assert.equal(select('--base', base, '--head', head), 0, 'untracked tooling input runs')
@@ -305,7 +382,11 @@ try {
   let beforeChange = commit('fixture root-level name')
   put('CHANGELOG.md', 'release notes')
   head = commit('changelog only')
-  assert.equal(select('--base', beforeChange, '--head', head), 1, 'fixture root-level name skips')
+  assert.equal(
+    select('--base', beforeChange, '--head', head),
+    SKIP,
+    'fixture root-level name skips',
+  )
   // This file is a self-test too: its live references must name paths absent from the Kit.
   put('scripts/kit/test-live-root.sh', 'grep -q notes "$ROOT/LIVE-NOTES.md"\n')
   put('LIVE-NOTES.md', 'notes')
@@ -322,7 +403,7 @@ try {
   beforeChange = commit('directory reference')
   put('apps/demo/src/index.ts', 'changed')
   head = commit('sibling of the referenced directory')
-  assert.equal(select('--base', beforeChange, '--head', head), 1, 'directory sibling skips')
+  assert.equal(select('--base', beforeChange, '--head', head), SKIP, 'directory sibling skips')
   beforeChange = head
   put('apps/demo/migrations/0001_init.sql', 'changed')
   head = commit('file under the referenced directory')
@@ -333,7 +414,7 @@ try {
   head = commit('product')
   assert.equal(
     select('--base', productBase, '--head', head, '--kit-main-push'),
-    1,
+    SKIP,
     'product main skips',
   )
   assert.equal(push(update(productBase, 'refs/heads/topic', head)), 2, 'product non-HEAD refused')
@@ -352,9 +433,9 @@ try {
     'config/product/zero-edit-exceptions.json',
     JSON.stringify({ version: 1, exceptions: [{ path: 'packages/core/src/unrelated.ts' }] }),
   )
-  assert.equal(select(...productArgs), 1, 'unrelated product exception skips')
+  assert.equal(select(...productArgs), SKIP, 'unrelated product exception skips')
   put('apps/widget-web/src/page.ts', 'product source')
-  assert.equal(select(...productArgs), 1, 'product app source skips')
+  assert.equal(select(...productArgs), SKIP, 'product app source skips')
   put('apps/widget-web/package.json', '{}')
   assert.equal(select(...productArgs), 0, 'product manifest runs')
   rmSync(join(root, 'apps/widget-web/package.json'))
@@ -379,4 +460,5 @@ try {
 } finally {
   rmSync(root, { recursive: true, force: true })
   rmSync(bin, { recursive: true, force: true })
+  rmSync(callerRoot, { recursive: true, force: true })
 }

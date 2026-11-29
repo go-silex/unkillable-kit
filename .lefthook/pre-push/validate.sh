@@ -5,11 +5,18 @@ set -euo pipefail
 exec 2>&1
 
 # The selector reads the checkout before a lane starts: a lane writes there while it runs.
+# Status 3 is its decision to skip the tooling lane and 2 refuses the push. Any other status,
+# such as Bun's 1 for a selector that cannot load or that throws, runs the lane.
 selection=0
 bun scripts/kit/select-tooling.ts --pre-push "$1" || selection=$?
-if [ "$selection" -gt 1 ]; then
-  exit "$selection"
-fi
+case "$selection" in
+  0 | 3) ;;
+  2) exit 2 ;;
+  *)
+    echo "pre-push: tooling selector exit ${selection} without a decision: the tooling lane runs"
+    selection=0
+    ;;
+esac
 
 full() {
   bun run validate:full

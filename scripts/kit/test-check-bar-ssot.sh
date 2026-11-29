@@ -598,7 +598,7 @@ SH
     echo '  SKIP: no affinity mask can be set here, so the count under one is not exercised'
   fi
 
-  push_case skipped accepted FIXTURE_SELECT=1
+  push_case skipped accepted FIXTURE_SELECT=3
   if [[ ! -e "${MEET}/full" || -e "${MEET}/tooling" ]]; then
     echo 'FAIL: a selector that skips must leave validate:full to run alone' >&2
     echo "$out" >&2
