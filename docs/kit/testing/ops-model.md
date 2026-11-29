@@ -147,8 +147,8 @@ A wakeup is an eligibility hint, never admission or evidence that a check passed
 Pre-runner filters skip ordinary or non-PR comments, unprivileged PR wakeups,
 irrelevant labels, title/body-only edits, off-default dispatch, Dependabot
 synchronize/reopen (handled by capture) and the completion of a same-repository,
-non-dispatch run whose payload `pull_requests` is an explicit empty list (no
-open PR on its head branch: a push or completion-triggered run on the default
+non-dispatch run whose payload `pull_requests` is an explicit empty list (the
+webhook lists no PR: a push or completion-triggered run on the default
 branch, a closed PR's run). Draft-to-ready relies on CI completion. Fresh reads
 can race new check registration; title validation is not atomic.
 
