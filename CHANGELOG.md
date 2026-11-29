@@ -4,6 +4,8 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+## unkillable-kit/v0.15.0 — 2026-11-29
+
 ### Root
 
 - `lock-provenance:check` accepts a young version that the Product lists under the optional
