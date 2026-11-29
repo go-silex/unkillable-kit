@@ -839,6 +839,16 @@ test('a completion skips evaluation only for a same-repository, non-dispatch run
       { event: 'pull_request', head_branch: 'merged', head_repository: same, pull_requests: [] },
       false,
     ],
+    [
+      'scheduled run on the default branch',
+      { event: 'schedule', head_branch: 'main', head_repository: same, pull_requests: [] },
+      false,
+    ],
+    [
+      'Dependabot version update run, whose event is dynamic',
+      { event: 'dynamic', head_branch: 'main', head_repository: same, pull_requests: [] },
+      false,
+    ],
   ] as Array<[string, ExprContext, boolean]>) {
     const context = completion(run)
     assert.equal(guardOpen(jobs['merge-on-green'].if, context), wakes, name)
