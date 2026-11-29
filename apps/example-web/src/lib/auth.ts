@@ -1,7 +1,13 @@
 import { type MeResponse, meResponseSchema, type PlatformRole, parseMe } from '@kit/api-client/me'
-import type { QueryClient } from '@tanstack/react-query'
+import type { Query, QueryClient } from '@tanstack/react-query'
 import { useQuery } from '@tanstack/react-query'
-import { apiFetch, HttpError, invalidatePrincipalGeneration, setImpersonationFence } from './api'
+import {
+  apiFetch,
+  getPrincipalGeneration,
+  HttpError,
+  invalidatePrincipalGeneration,
+  setImpersonationFence,
+} from './api'
 import { safeInviteReturnPath, safeMcpOAuthResumePath } from './safe-return-path'
 
 export {
@@ -93,8 +99,10 @@ export function dropPrincipalCache(qc: QueryClient): void {
 }
 
 const revalidatingSession = new WeakSet<QueryClient>()
+const recoveredQueries = new WeakMap<Query, { generation: number; subject: string }>()
 
-function resetProtectedQueries(qc: QueryClient): void {
+function resetProtectedQueries(qc: QueryClient): Set<Query> {
+  const reset = new Set<Query>()
   const queryCache = qc.getQueryCache()
   for (const query of queryCache.getAll()) {
     if (query.queryKey[0] === meQueryKey[0]) continue
@@ -102,6 +110,7 @@ function resetProtectedQueries(qc: QueryClient): void {
       queryCache.remove(query)
       continue
     }
+    reset.add(query)
     // Removing an observed query lets useQuery rebuild and fetch it on the next render.
     // Empty its state in place instead, retaining any 401 for retryOnMount.
     const unauthorized = isUnauthorized(query.state.error) ? query.state.error : null
@@ -115,6 +124,39 @@ function resetProtectedQueries(qc: QueryClient): void {
       })
     }
   }
+  return reset
+}
+
+function resumeProtectedQueries(qc: QueryClient, reset: Set<Query>, subject: string): void {
+  const principal = { generation: getPrincipalGeneration(), subject }
+  const queryCache = qc.getQueryCache()
+  for (const query of reset) {
+    if (queryCache.get(query.queryHash) !== query || query.state.data !== undefined) {
+      reset.delete(query)
+      continue
+    }
+    // A failed recovery cannot start another cycle until this query returns data.
+    recoveredQueries.set(query, principal)
+    if (isUnauthorized(query.state.error)) {
+      query.setState({ status: 'pending', error: null })
+    }
+  }
+  // Mounted queries need an explicit fetch; unmounted queries fetch on remount.
+  void qc.refetchQueries(
+    { type: 'active', predicate: (query) => reset.has(query) },
+    { cancelRefetch: false },
+  )
+}
+
+function alreadyRechecked(qc: QueryClient, queryKey?: readonly unknown[]): boolean {
+  if (!queryKey) return false
+  const query = qc.getQueryCache().find({ queryKey, exact: true })
+  if (!query || query.state.dataUpdateCount > 0) return false
+  const principal = recoveredQueries.get(query)
+  return (
+    principal?.generation === getPrincipalGeneration() &&
+    principal.subject === qc.getQueryData<MeResponse>(meQueryKey)?.subject
+  )
 }
 
 /** End the current principal and let the mounted AuthGate re-read /api/me. */
@@ -126,22 +168,31 @@ export function onSessionUnauthorized(
   if (!(error instanceof HttpError) || error.status !== 401) return
   if (sourceQueryKey?.[0] === meQueryKey[0]) return
   if (revalidatingSession.has(qc)) return
+  if (alreadyRechecked(qc, sourceQueryKey)) return
   revalidatingSession.add(qc)
 
   if (!setImpersonationFence(null)) invalidatePrincipalGeneration()
   const meFilter = { queryKey: meQueryKey, exact: true }
 
-  resetProtectedQueries(qc)
+  const reset = resetProtectedQueries(qc)
   qc.getMutationCache().clear()
 
   // Don't turn a confirmed anonymous principal back into a pending read.
-  const me = qc.getQueryState(meQueryKey)
-  if (me?.data === undefined && isUnauthorized(me?.error)) {
+  const me = qc.getQueryCache().find<MeResponse>(meFilter)
+  if (me?.state.data === undefined && isUnauthorized(me?.state.error)) {
     revalidatingSession.delete(qc)
     return
   }
   // resetQueries only refetches active queries; it also discards any stale principal.
-  void qc.resetQueries(meFilter).finally(() => revalidatingSession.delete(qc))
+  void qc
+    .resetQueries(meFilter)
+    .then(() => {
+      const principal = me?.state.data
+      if (principal && qc.getQueryCache().get(me.queryHash) === me) {
+        resumeProtectedQueries(qc, reset, principal.subject)
+      }
+    })
+    .finally(() => revalidatingSession.delete(qc))
 }
 
 /**

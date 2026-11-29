@@ -16,6 +16,10 @@ export const API_BASE = import.meta.env.VITE_API_URL ?? ''
 let principalGeneration = 0
 let impersonationId = 'none'
 
+export function getPrincipalGeneration(): number {
+  return principalGeneration
+}
+
 export function invalidatePrincipalGeneration(): void {
   principalGeneration += 1
 }

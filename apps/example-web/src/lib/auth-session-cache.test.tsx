@@ -45,6 +45,13 @@ function ProtectedProbe({ queryFn }: { queryFn: () => Promise<string> }) {
   )
 }
 
+async function flushQueryNotifications() {
+  // Allow React to commit between generations of query notifications.
+  for (let turn = 0; turn < 5; turn += 1) {
+    await act(() => vi.advanceTimersByTimeAsync(1))
+  }
+}
+
 it('does not repeat a protected request after a mounted query receives a 401', async () => {
   const qc = createAppQueryClient()
   const queryFn = vi
@@ -60,10 +67,7 @@ it('does not repeat a protected request after a mounted query receives a 401', a
   vi.useFakeTimers()
   try {
     fireEvent.click(refresh)
-    // Flush query notifications and allow React to commit between generations.
-    for (let turn = 0; turn < 5; turn += 1) {
-      await act(() => vi.advanceTimersByTimeAsync(1))
-    }
+    await flushQueryNotifications()
     expect(queryFn).toHaveBeenCalledTimes(2)
     expect(screen.queryByText('alice-plan')).toBeNull()
     expect(qc.getQueryData(['protected-probe'])).toBeUndefined()
@@ -122,6 +126,71 @@ describe('protected session errors', () => {
       expect(readItems).toHaveBeenCalledTimes(source === 'query' ? 2 : 1)
     },
   )
+
+  it.each([bob.subject, 'user_alice'])(
+    'fetches fresh items once when the principal recheck confirms %s',
+    async (subject) => {
+      const { qc, readMe, readItems, router } = await openItems()
+      readMe.mockReturnValue({ ...bob, subject })
+      readItems
+        .mockImplementationOnce(() => {
+          throw new HttpError(401)
+        })
+        .mockReturnValueOnce({ items: [{ ...items[0]!, label: 'Fresh item' }] })
+
+      vi.useFakeTimers()
+      try {
+        await act(() => qc.refetchQueries({ queryKey: itemsKey }))
+        await flushQueryNotifications()
+        expect(readMe).toHaveBeenCalledTimes(2)
+        expect(readItems).toHaveBeenCalledTimes(3)
+        expect(router.state.location.pathname).toBe('/app/items')
+        expect(screen.getByText('Fresh item')).toBeVisible()
+        expect(screen.queryByText('Private item')).toBeNull()
+      } finally {
+        vi.useRealTimers()
+      }
+    },
+  )
+
+  it('does not start another automatic cycle if the recovered query still returns 401', async () => {
+    const { qc, readMe, readItems, router } = await openItems()
+    const fail = () => {
+      throw new HttpError(401)
+    }
+    // Bound the repro even if the guard regresses and starts a second cycle.
+    readItems.mockImplementationOnce(fail).mockImplementationOnce(fail)
+
+    vi.useFakeTimers()
+    try {
+      await act(() => qc.refetchQueries({ queryKey: itemsKey }))
+      await flushQueryNotifications()
+      expect(readMe).toHaveBeenCalledTimes(2)
+      expect(readItems).toHaveBeenCalledTimes(3)
+      expect(router.state.location.pathname).toBe('/app/items')
+      expect(qc.getQueryState(itemsKey)).toMatchObject({ status: 'error', data: undefined })
+      expect(screen.queryByText('Private item')).toBeNull()
+
+      // An explicit retry can recover and re-arm session detection for this query.
+      await act(() => qc.refetchQueries({ queryKey: itemsKey }))
+      await flushQueryNotifications()
+      expect(readMe).toHaveBeenCalledTimes(2)
+      expect(readItems).toHaveBeenCalledTimes(4)
+      expect(screen.getByText('Private item')).toBeVisible()
+
+      readMe.mockImplementation(() => {
+        throw unauthorized
+      })
+      readItems.mockImplementationOnce(fail)
+      await act(() => qc.refetchQueries({ queryKey: itemsKey }))
+      await flushQueryNotifications()
+      expect(readMe).toHaveBeenCalledTimes(3)
+      expect(readItems).toHaveBeenCalledTimes(5)
+      expect(router.state.location.pathname).toBe('/login')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 
   it('does not re-read the principal or end the session on a protected 403', async () => {
     const { qc, readMe, readItems, router } = await openItems()

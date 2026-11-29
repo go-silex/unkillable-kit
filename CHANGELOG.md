@@ -6,8 +6,9 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ### Example Web
 
-- Expired sessions now return to sign-in without repeatedly requesting protected resources
-  or leaving the previous user's data visible (go-silex/unkillable-kit#262).
+- A protected 401 now checks the session once. If it expired, the app returns to sign-in
+  without showing stale data. If it is still valid, the app retries the affected requests
+  once without starting a request loop (go-silex/unkillable-kit#262).
 
 ## unkillable-kit/v0.16.0 — 2026-11-29
 
