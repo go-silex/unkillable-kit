@@ -112,7 +112,7 @@ for (const encoding of ['utf16le', 'utf16le-bom'] as const) {
         channel: 'test-channel',
         text:
           ':shield: *1 Dependabot alert(s) open* on `example/test` (manual dispatch):\n' +
-          '• `#7` *high* `café` · `GHSA-test` · fix `1.2.3` · <https://github.com/example/test/security/dependabot/7|open>',
+          '• `#7` *high* `café` · `GHSA-test` · fix `1.2.3` · <https://github.com/example/test/security/dependabot/7|open>', // qualified-refs:ignore
         unfurl_links: false,
         unfurl_media: false,
       },
@@ -130,8 +130,8 @@ check('skips the alert 1 µs before cutoff and posts the one exactly at cutoff',
   )
   assert.equal(result.exitCode, 0, result.stderr.toString())
   const stdout = result.stdout.toString()
-  assert.doesNotMatch(stdout, /^mock Slack post .*\*#21\*/m)
-  assert.match(stdout, /^mock Slack post .*\*#22\*/m)
+  assert.doesNotMatch(stdout, /^mock Slack post .*\*#21\*/m) // qualified-refs:ignore
+  assert.match(stdout, /^mock Slack post .*\*#22\*/m) // qualified-refs:ignore
   assert.match(stdout, /^done posted=1 open=2$/m)
 })
 
