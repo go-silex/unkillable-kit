@@ -4,6 +4,11 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+### Example Web
+
+- Expired sessions now return to sign-in without repeatedly requesting protected resources
+  or leaving the previous user's data visible (go-silex/unkillable-kit#262).
+
 ## unkillable-kit/v0.16.0 — 2026-11-29
 
 ### Root

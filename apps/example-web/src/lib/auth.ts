@@ -85,18 +85,39 @@ export function useMe(opts?: { enabled?: boolean }) {
 }
 
 /**
- * Drop every cached query when the principal changes.
- * Sign-in, sign-up, sign-out, and a protected 401 all call this — nothing else.
+ * Drop every cached query after explicit sign-in, sign-up, or sign-out.
  */
 export function dropPrincipalCache(qc: QueryClient): void {
   invalidatePrincipalGeneration()
   qc.clear()
 }
 
-/**
- * A 401 on a protected resource means the cached principal is gone.
- * The `me` query's own 401 is anonymous bootstrap — clearing there loops.
- */
+const revalidatingSession = new WeakSet<QueryClient>()
+
+function resetProtectedQueries(qc: QueryClient): void {
+  const queryCache = qc.getQueryCache()
+  for (const query of queryCache.getAll()) {
+    if (query.queryKey[0] === meQueryKey[0]) continue
+    if (query.getObserversCount() === 0) {
+      queryCache.remove(query)
+      continue
+    }
+    // Removing an observed query lets useQuery rebuild and fetch it on the next render.
+    // Empty its state in place instead, retaining any 401 for retryOnMount.
+    const unauthorized = isUnauthorized(query.state.error) ? query.state.error : null
+    query.reset()
+    if (unauthorized || query.state.data !== undefined) {
+      query.setState({
+        data: undefined,
+        dataUpdatedAt: 0,
+        error: unauthorized,
+        status: unauthorized ? 'error' : 'pending',
+      })
+    }
+  }
+}
+
+/** End the current principal and let the mounted AuthGate re-read /api/me. */
 export function onSessionUnauthorized(
   qc: QueryClient,
   error: unknown,
@@ -104,8 +125,23 @@ export function onSessionUnauthorized(
 ): void {
   if (!(error instanceof HttpError) || error.status !== 401) return
   if (sourceQueryKey?.[0] === meQueryKey[0]) return
-  setImpersonationFence(null)
-  dropPrincipalCache(qc)
+  if (revalidatingSession.has(qc)) return
+  revalidatingSession.add(qc)
+
+  if (!setImpersonationFence(null)) invalidatePrincipalGeneration()
+  const meFilter = { queryKey: meQueryKey, exact: true }
+
+  resetProtectedQueries(qc)
+  qc.getMutationCache().clear()
+
+  // Don't turn a confirmed anonymous principal back into a pending read.
+  const me = qc.getQueryState(meQueryKey)
+  if (me?.data === undefined && isUnauthorized(me?.error)) {
+    revalidatingSession.delete(qc)
+    return
+  }
+  // resetQueries only refetches active queries; it also discards any stale principal.
+  void qc.resetQueries(meFilter).finally(() => revalidatingSession.delete(qc))
 }
 
 /**

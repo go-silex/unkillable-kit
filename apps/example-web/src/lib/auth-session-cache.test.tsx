@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { RouterProvider } from '@tanstack/react-router'
-import { screen } from '@testing-library/react'
+import { act, fireEvent, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { routeTree } from '../routeTree'
@@ -10,6 +10,7 @@ import { createTestQueryClient } from '../test/query-client'
 import { createTestRouter, renderWithAppProviders } from '../test/render'
 import { ApiError, apiFetch, HttpError } from './api'
 import { onSessionUnauthorized, signOutAndClearSession } from './auth'
+import { createAppQueryClient } from './query-client'
 
 vi.mock('./api', async () => {
   const actual = await vi.importActual<typeof import('./api')>('./api')
@@ -34,6 +35,108 @@ function CacheProbe() {
   })
   return <span>{plans.data?.plans[0]?.planKey ?? 'empty'}</span>
 }
+
+function ProtectedProbe({ queryFn }: { queryFn: () => Promise<string> }) {
+  const query = useQuery({ queryKey: ['protected-probe'], queryFn })
+  return (
+    <button type="button" onClick={() => void query.refetch()}>
+      {query.data ?? query.status}
+    </button>
+  )
+}
+
+it('does not repeat a protected request after a mounted query receives a 401', async () => {
+  const qc = createAppQueryClient()
+  const queryFn = vi
+    .fn(async (): Promise<string> => {
+      throw new HttpError(401)
+    })
+    .mockResolvedValueOnce('alice-plan')
+
+  const view = renderWithAppProviders(<ProtectedProbe queryFn={queryFn} />, { queryClient: qc })
+  const refresh = await screen.findByRole('button', { name: 'alice-plan' })
+  expect(queryFn).toHaveBeenCalledOnce()
+
+  vi.useFakeTimers()
+  try {
+    fireEvent.click(refresh)
+    // Flush query notifications and allow React to commit between generations.
+    for (let turn = 0; turn < 5; turn += 1) {
+      await act(() => vi.advanceTimersByTimeAsync(1))
+    }
+    expect(queryFn).toHaveBeenCalledTimes(2)
+    expect(screen.queryByText('alice-plan')).toBeNull()
+    expect(qc.getQueryData(['protected-probe'])).toBeUndefined()
+  } finally {
+    view.unmount()
+    vi.useRealTimers()
+  }
+})
+
+describe('protected session errors', () => {
+  const itemsKey = ['items', '']
+  const items = [{ id: 'i1', code: 'A', label: 'Private item', description: '', active: true }]
+
+  async function openItems() {
+    const readMe = vi.fn(() => bob)
+    const readItems = vi.fn(() => ({ items }))
+    const api = createApiDispatcher()
+      .on('GET', '/api/me', readMe)
+      .on('GET', '/api/items', readItems)
+      .on('GET', '/health', () => ({ ok: true, environment: 'test', requestId: 'r' }))
+    fetchMock.mockImplementation(api.fetch)
+    localStorage.setItem('kit.locale', 'en')
+    const qc = createAppQueryClient()
+    const router = createTestRouter(routeTree, '/app/items', qc)
+    renderWithAppProviders(<RouterProvider router={router} />, { queryClient: qc })
+    expect(await screen.findByText('Private item')).toBeVisible()
+    expect(readMe).toHaveBeenCalledOnce()
+    expect(readItems).toHaveBeenCalledOnce()
+    return { qc, readMe, readItems, router }
+  }
+
+  it.each(['query', 'imperative'] as const)(
+    're-reads the principal once and redirects to login after a %s 401',
+    async (source) => {
+      const { qc, readMe, readItems, router } = await openItems()
+      readMe.mockImplementation(() => {
+        throw unauthorized
+      })
+      if (source === 'query') {
+        readItems.mockImplementation(() => {
+          throw new HttpError(401)
+        })
+        await act(() => qc.refetchQueries({ queryKey: itemsKey }))
+      } else {
+        act(() => {
+          onSessionUnauthorized(qc, unauthorized)
+          onSessionUnauthorized(qc, unauthorized)
+        })
+      }
+
+      expect(await screen.findByRole('button', { name: 'Sign in' })).toBeVisible()
+      expect(router.state.location.pathname).toBe('/login')
+      expect(screen.queryByText('Private item')).toBeNull()
+      expect(qc.getQueryData(itemsKey)).toBeUndefined()
+      expect(readMe).toHaveBeenCalledTimes(2)
+      expect(readItems).toHaveBeenCalledTimes(source === 'query' ? 2 : 1)
+    },
+  )
+
+  it('does not re-read the principal or end the session on a protected 403', async () => {
+    const { qc, readMe, readItems, router } = await openItems()
+    readItems.mockImplementation(() => {
+      throw new HttpError(403)
+    })
+    await act(() => qc.refetchQueries({ queryKey: itemsKey }))
+
+    expect(router.state.location.pathname).toBe('/app/items')
+    expect(screen.queryByRole('button', { name: 'Sign in' })).toBeNull()
+    expect(qc.getQueryData(itemsKey)).toEqual({ items })
+    expect(readMe).toHaveBeenCalledOnce()
+    expect(readItems).toHaveBeenCalledTimes(2)
+  })
+})
 
 describe('signOutAndClearSession', () => {
   it('does not keep the previous user plan after sign-out', async () => {
