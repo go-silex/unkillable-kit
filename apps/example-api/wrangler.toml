@@ -70,7 +70,7 @@ class_name = "NotificationDeliveryWorkflow"
 
 # ── production (kit showcase — resource ids are not secrets) ─────────
 # Account / zone: operator local config (config/kit/deploy.cf.local.toml).
-# CD: Cloudflare Workers Builds (git pull) — scripts/kit/cf-builds/ + docs/kit/deploy-cloudflare.md
+# CD: Cloudflare Workers Builds (git pull) — scripts/kit/cf-builds/api-deploy.ts + docs/kit/deploy-cloudflare.md
 # Do NOT set ENVIRONMENT=development here.
 
 [env.production]

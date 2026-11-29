@@ -26,6 +26,16 @@ running, so this install does not exercise a native compilation fallback. Prebui
 not prove source compilation. An explicit native source build is a separate proof and does not
 establish that an install fallback ran.
 
+The final `ci` job stages and joins receipts with Bash and Bun; its coverage discovery only
+lists workspaces and partitions. It does not install dependencies or execute Vitest. Merge on
+Green and Dependabot Auto-merge execute trusted Kit scripts with the same pinned Bun version,
+without installing Node for their shell steps. Coverage producers and Tooling shards still
+select Node for their native suites and fixtures. JavaScript actions use the runner's own runtime.
+
+Run `bun run test:ci-join-no-node` to replay the final job's shell steps on an isolated `PATH`
+without Node. It covers Kit and Product receipts with Tooling selected and skipped, and verifies
+that a missing Product receipt fails the join.
+
 The Root gate writes a JSON line per attempted task, alongside its running logs and
 task output: `event` is `root-gate:task`, `task` names the task, `durationMs` is monotonic elapsed
 milliseconds rounded to three decimals, `status` is `passed` or `failed`, and `exitCode` is the

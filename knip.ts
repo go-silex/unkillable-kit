@@ -24,6 +24,8 @@ const config: KnipConfig = {
       entry: [
         'commitlint.config.ts',
         'scripts/kit/actionlint-check.ts',
+        'scripts/kit/cf-builds/require-bun-version.ts',
+        'scripts/kit/cf-builds/require-deploy-sha.ts',
         'scripts/kit/configure-product-dependabot.cjs',
         'scripts/kit/configure-product-dependabot.ts',
         'scripts/kit/lib/product-dependabot.ts',
@@ -37,9 +39,7 @@ const config: KnipConfig = {
         'scripts/kit/root-gate-coverage-floors.ts',
         'scripts/kit/worktree-setup.ts',
         'scripts/kit/worktree-teardown.ts',
-        'scripts/kit/lib/merge-gate.cjs',
         'scripts/kit/record-merge-gate-transport.ts',
-        'scripts/kit/lib/head-authorization.cjs',
         'scripts/kit/lib/build-hoist-fixture.ts',
         'scripts/kit/lib/inject-lock-duplicate.ts',
         'scripts/kit/lib/materialize-memory-selftest.ts',

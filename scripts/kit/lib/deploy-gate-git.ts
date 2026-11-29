@@ -1,12 +1,12 @@
 /**
  * Git revision reader for a Product deploy-gate declaration (Roxabi/roxabi-boilerplate-cf#397).
  * Shared with the transition check (Roxabi/roxabi-boilerplate-cf#331). Reads blobs only — never
- * checks out or executes the revision. The pure parser stays in product-declaration.cjs.
+ * checks out or executes the revision. The pure parser stays in product-declaration.ts.
  *
  * A missing path is null. Any non-zero git exit throws: a read failure is not absence.
  */
 import { spawnSync } from 'node:child_process'
-import { INHERITANCE_MARKER, PRODUCT_CONFIG, parseDeclaration } from './product-declaration.cjs'
+import { INHERITANCE_MARKER, PRODUCT_CONFIG, parseDeclaration } from './product-declaration.ts'
 
 type RevisionFinding = { file: string; finding: string; refusal: string }
 
