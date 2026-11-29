@@ -16,8 +16,14 @@ const manifestSchema = z.object({
 })
 const binSchema = z.union([z.string(), z.object({ wrangler: z.string() })])
 
-export async function resolveWrangler(configDir: string): Promise<string | undefined> {
-  const app = await findApp(await realpath(configDir))
+export interface ResolvedWrangler {
+  bin: string
+  config: string
+}
+
+export async function resolveWrangler(configPath: string): Promise<ResolvedWrangler> {
+  const config = await realpath(configPath)
+  const app = await findApp(dirname(config))
   const workspace = await findWorkspace(app)
   for (const dir of workspace ? [app, workspace] : [app]) {
     const candidate = join(dir, 'node_modules', 'wrangler')
@@ -26,9 +32,12 @@ export async function resolveWrangler(configDir: string): Promise<string | undef
       if (!isInside(workspace ?? app, root)) {
         throw new Error(`${candidate} resolves outside the workspace`)
       }
-      return resolveBin(root)
+      return { bin: await resolveBin(root), config }
     }
   }
+  throw new Error(
+    `Wrangler is not installed in ${join(app, 'node_modules')} or in a workspace root that lists the App; run bun install`,
+  )
 }
 
 async function findApp(configDir: string): Promise<string> {
@@ -54,22 +63,62 @@ async function findWorkspace(app: string): Promise<string | undefined> {
     if (!workspaces) continue
     const patterns = Array.isArray(workspaces) ? workspaces : workspaces.packages
     const appPath = relative(dir, app).split(sep).join('/')
-    if (matchesWorkspace(appPath, patterns)) return dir
+    if (matchesWorkspace(appPath, patterns, path)) return dir
     // An outer workspace cannot claim an App excluded by the nearest workspace.
     return
   }
 }
 
-function matchesWorkspace(appPath: string, patterns: string[]): boolean {
+function matchesWorkspace(appPath: string, patterns: string[], manifest: string): boolean {
   let included = false
+  let excluded = false
+  let unknownInclude: string | undefined
+  let unknownExclude: string | undefined
   for (const pattern of patterns) {
-    const excludes = pattern.startsWith('!')
-    const glob = (excludes ? pattern.slice(1) : pattern).replace(/^\.\/|\/$/g, '')
-    if (!posix.matchesGlob(appPath, glob)) continue
-    if (excludes) return false
-    included = true
+    switch (classifyWorkspacePattern(appPath, pattern)) {
+      case 'exact':
+        return true
+      case 'include':
+        included = true
+        break
+      case 'exclude':
+        excluded = true
+        break
+      case 'unknown-include':
+        unknownInclude ??= pattern
+        break
+      case 'unknown-exclude':
+        unknownExclude ??= pattern
+    }
   }
+  if (excluded || !(included || unknownInclude)) return false
+  const unsupported = unknownExclude ?? (included ? undefined : unknownInclude)
+  if (unsupported !== undefined)
+    throw new Error(
+      `Workspace membership cannot be verified for ${appPath} in ${manifest}: unsupported pattern ${JSON.stringify(unsupported)}`,
+    )
   return included
+}
+
+function classifyWorkspacePattern(appPath: string, pattern: string) {
+  const negations = pattern.match(/^!+/)?.[0].length ?? 0
+  const negative = negations % 2 === 1
+  const glob = pattern
+    .slice(negations)
+    .replaceAll('\\', '/')
+    .replace(/^(?:\.\/)+|\/+$/g, '')
+  if (/[{}[\]]|[@+?!*]\(/.test(glob)) {
+    const literalPrefix = glob.split(/[*?{}[\]]|[@+!]\(/, 1)[0] ?? ''
+    if (!appPath.startsWith(literalPrefix)) return
+    return negative ? 'unknown-exclude' : 'unknown-include'
+  }
+  // An exact inclusion wins even if a negated glob matches.
+  if (!negative && glob === appPath && !/[*?]/.test(glob)) return 'exact'
+  if (posix.matchesGlob(appPath, glob)) return negative ? 'exclude' : 'include'
+  // Bun's negated `dir/**` also excludes `dir` itself.
+  if (negative && glob.endsWith('/**') && posix.matchesGlob(appPath, glob.slice(0, -3))) {
+    return 'exclude'
+  }
 }
 
 function* ancestors(start: string) {

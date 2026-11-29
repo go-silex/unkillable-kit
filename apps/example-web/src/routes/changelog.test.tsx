@@ -35,7 +35,7 @@ function LocaleButton() {
   )
 }
 
-it('renders API-hosted media and keeps the previous release visible while switching locales', async () => {
+it('renders API-hosted media and shows loading while switching locales', async () => {
   const illustratedRelease = {
     ...release,
     media: [
@@ -91,8 +91,8 @@ it('renders API-hosted media and keeps the previous release visible while switch
   await waitFor(() =>
     expect(fetch).toHaveBeenCalledWith(`${apiBase}/api/changelog?locale=en`, expect.anything()),
   )
-  expect(screen.getByRole('region', { name: 'Notes illustrées' })).toBe(french)
-  expect(screen.queryByRole('status')).not.toBeInTheDocument()
+  expect(french).not.toBeInTheDocument()
+  expect(screen.getByRole('status')).toHaveTextContent('Loading…')
 
   finishEnglish(
     Response.json({
@@ -159,60 +159,36 @@ it.each([
   expect(screen.queryByLabelText('Demo clip')).not.toBeInTheDocument()
 })
 
-it('keeps the release mounted through a failed background refetch and recovery', async () => {
+it.each([500, 403])('hides releases after a background %i until retry succeeds', async (status) => {
   const client = createTestQueryClient()
   const queryKey = ['changelog', 'fr']
-  const releases = [{ ...release, title: 'Notes illustrées' }]
+  let finishRetry!: (response: Response) => void
+  const retry = new Promise<Response>((resolve) => {
+    finishRetry = resolve
+  })
   const fetch = vi
     .fn()
-    .mockImplementationOnce(async () => Response.json({ locale: 'fr', releases }))
-    .mockImplementationOnce(async () => new Response(null, { status: 500 }))
-    .mockImplementationOnce(async () =>
-      Response.json({
-        locale: 'fr',
-        releases: releases.map((release) => ({ ...release, title: 'Notes actualisées' })),
-      }),
+    .mockResolvedValueOnce(
+      Response.json({ locale: 'fr', releases: [{ ...release, title: 'Notes illustrées' }] }),
     )
+    .mockResolvedValueOnce(new Response(null, { status }))
+    .mockReturnValueOnce(retry)
   vi.stubGlobal('fetch', fetch)
   renderWithAppProviders(<ChangelogPage />, { queryClient: client })
-  const original = await screen.findByRole('region', { name: 'Notes illustrées' })
+  expect(await screen.findByRole('region', { name: 'Notes illustrées' })).toBeVisible()
 
   await act(async () => client.invalidateQueries({ queryKey }))
   expect(await screen.findByRole('alert')).toHaveTextContent('Chargement impossible')
-  expect(screen.getByRole('region', { name: 'Notes illustrées' })).toBe(original)
+  expect(screen.queryByRole('region', { name: 'Notes illustrées' })).not.toBeInTheDocument()
 
   await userEvent.setup().click(screen.getByRole('button', { name: 'Réessayer' }))
-  expect(await screen.findByRole('region', { name: 'Notes actualisées' })).toBe(original)
+  expect(fetch).toHaveBeenCalledTimes(3)
+  expect(screen.getByRole('alert')).toHaveTextContent('Chargement impossible')
+  expect(screen.queryByRole('region', { name: 'Notes illustrées' })).not.toBeInTheDocument()
+
+  finishRetry(
+    Response.json({ locale: 'fr', releases: [{ ...release, title: 'Notes actualisées' }] }),
+  )
+  expect(await screen.findByRole('region', { name: 'Notes actualisées' })).toBeVisible()
   expect(screen.queryByRole('alert')).not.toBeInTheDocument()
 })
-
-it.each([401, 403])(
-  'removes retained releases when a background request returns %i',
-  async (status) => {
-    const client = createTestQueryClient()
-    const fetch = vi
-      .fn()
-      .mockImplementationOnce(async () =>
-        Response.json({ locale: 'fr', releases: [{ ...release, title: 'Notes illustrées' }] }),
-      )
-      .mockImplementationOnce(async () => new Response(null, { status }))
-      .mockImplementationOnce(() => new Promise<Response>(() => {}))
-    vi.stubGlobal('fetch', fetch)
-    renderWithAppProviders(
-      <>
-        <LocaleButton />
-        <ChangelogPage />
-      </>,
-      { queryClient: client },
-    )
-    expect(await screen.findByRole('region', { name: 'Notes illustrées' })).toBeVisible()
-
-    await act(async () => client.invalidateQueries({ queryKey: ['changelog', 'fr'] }))
-    expect(await screen.findByRole('alert')).toHaveTextContent('Chargement impossible')
-    expect(screen.queryByRole('region', { name: 'Notes illustrées' })).not.toBeInTheDocument()
-
-    await userEvent.setup().click(screen.getByRole('button', { name: 'English' }))
-    expect(screen.getByRole('status')).toBeVisible()
-    expect(screen.queryByRole('region', { name: 'Notes illustrées' })).not.toBeInTheDocument()
-  },
-)

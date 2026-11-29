@@ -20,7 +20,9 @@ function fixture(files: Record<string, Fixture> = { 'demo.gif': gif }) {
   const output: string[] = []
   const errors: string[] = []
   const run = vi.fn<Dependencies['run']>().mockResolvedValue(success)
-  const resolveWrangler = vi.fn<Dependencies['resolveWrangler']>().mockResolvedValue(wranglerBin)
+  const resolveWrangler = vi
+    .fn<Dependencies['resolveWrangler']>()
+    .mockResolvedValue({ bin: wranglerBin, config: configPath })
   const read = vi.fn(async (path: string) => {
     const file = files[path]
     if (!file) throw new Error('file does not exist')
@@ -166,7 +168,7 @@ describe('changelog:media', () => {
     ])
     expect(errors).toEqual([])
     expect(read.mock.calls).toEqual([[source], [source]])
-    expect(resolveWrangler.mock.calls).toEqual([[configDir]])
+    expect(resolveWrangler.mock.calls).toEqual([[configPath]])
     expect(run.mock.calls).toEqual([
       [
         {

@@ -9,7 +9,7 @@ import {
   mediaKeyFor,
 } from '../media'
 import type { CommandRequest, CommandResult } from './node-runner'
-import { catalogStatus, wranglerRunner } from './wrangler'
+import { catalogStatus, type ResolvedWrangler, wranglerRunner } from './wrangler'
 
 const USAGE = `Usage: bun run changelog:media -- --bucket <name> (--remote | --local) --config <wrangler.toml> [--env <env>] [--persist-to <dir> (local only)] [--prefix changelog] [--json] [--dry-run] <file>…
 With snippets, fill in the default-locale alt text before adding them to the catalog.
@@ -18,7 +18,7 @@ const PREFIX_PATTERN = /^[a-z0-9][a-z0-9._-]*(\/[a-z0-9][a-z0-9._-]*)*$/
 
 interface Dependencies {
   nodeCommand?: string
-  resolveWrangler(configDir: string): Promise<string | undefined>
+  resolveWrangler(configPath: string): Promise<ResolvedWrangler>
   read(path: string): Promise<Uint8Array<ArrayBuffer>>
   run(request: CommandRequest): Promise<CommandResult>
   stdout(text: string): void
@@ -176,14 +176,15 @@ interface Wrangler {
 }
 
 async function prepareWrangler(options: Options, deps: Dependencies) {
-  const cwd = dirname(options.config)
-  const bin = await deps.resolveWrangler(cwd).catch((error: unknown) => {
+  try {
+    const { bin, config } = await deps.resolveWrangler(options.config)
+    return {
+      config,
+      run: wranglerRunner(deps.nodeCommand ?? 'node', bin, dirname(config), deps.run),
+    }
+  } catch (error) {
     deps.stderr(`${singleLine(errorMessage(error))}\n`)
-    return null
-  })
-  if (bin === undefined)
-    deps.stderr(`Wrangler is not installed for ${singleLine(options.config)}; run bun install\n`)
-  if (bin) return { run: wranglerRunner(deps.nodeCommand ?? 'node', bin, cwd, deps.run) }
+  }
 }
 
 function uploadArgs(options: Options, file: ValidatedMedia): string[] {
@@ -203,9 +204,10 @@ function uploadArgs(options: Options, file: ValidatedMedia): string[] {
   return args
 }
 
-async function uploadFiles(options: Options, files: ValidatedMedia[], deps: Dependencies) {
-  const wrangler = await prepareWrangler(options, deps)
+async function uploadFiles(requestedOptions: Options, files: ValidatedMedia[], deps: Dependencies) {
+  const wrangler = await prepareWrangler(requestedOptions, deps)
   if (!wrangler) return false
+  const options = { ...requestedOptions, config: wrangler.config }
   // This preflight cannot prevent Basin Catalog from being enabled before the upload.
   if (options.mode === '--remote' && !(await checkCatalog(options, wrangler, deps.stderr)))
     return false
