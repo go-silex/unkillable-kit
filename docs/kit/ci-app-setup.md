@@ -183,7 +183,7 @@ execute trusted code, never PR-head code with credentials.
 
 Initial evaluation checks admission before quality: an unadmitted PR is reported with its authorization reason, not a green quality verdict. Admitted PRs receive the complete quality assessment. At landing, fresh quality precedes the final fresh authorization read and exact-receipt comparison.
 
-The completion filter is intended to cover arbitrary workflow names while excluding the reserved gate name. See the [wakeup contract](./testing/ops-model.md#merge-wakeup-contract) for bounded hosted evidence and delivery limits. Automatic evaluations without candidates do not mint a merge token; default-ref dispatch retains the configured-App mint diagnostic even with no candidates. Neither wakeup nor mint proves admission.
+Completions of any workflow but the reserved gate wake evaluation only for a PR-associated or fork run. See the [wakeup contract](./testing/ops-model.md#merge-wakeup-contract) for bounded hosted evidence and delivery limits. Automatic evaluations without candidates do not mint a merge token; default-ref dispatch retains the configured-App mint diagnostic even with no candidates. Neither wakeup nor mint proves admission.
 
 ## Holds, repair and residual risk
 

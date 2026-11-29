@@ -697,6 +697,7 @@ test('completion alone can enter the merge queue after skipped preflight, on the
           event: 'pull_request',
           head_repository: { id: '2', full_name: 'fork/fixture' },
           head_sha: BASE_A,
+          pull_requests: [],
         },
       },
     },
@@ -746,6 +747,83 @@ test('completion alone can enter the merge queue after skipped preflight, on the
       assert.equal(guardOpen(gate.if, context), expected && approved, `${event}/${result}`)
       if (expected && approved) assert.equal(workflowValue(checkoutRef, context), BASE_B)
     }
+  }
+})
+
+test('a completion wakes evaluation only when GitHub can associate its run with an open PR', async () => {
+  const jobs = workflowJobs(WORKFLOW)
+  const base = completionContext()
+  const completion = (workflow_run: ExprContext) => ({
+    ...base,
+    github: { ...base.github, event: { ...base.github.event, workflow_run } },
+  })
+  const same = { id: 1 }
+  for (const [name, run, wakes] of [
+    [
+      'PR run',
+      {
+        event: 'pull_request',
+        head_branch: 'feat',
+        head_repository: same,
+        pull_requests: [{ number: 7 }],
+      },
+      true,
+    ],
+    [
+      'rerun or dispatch on a PR branch',
+      {
+        event: 'workflow_dispatch',
+        head_branch: 'feat',
+        head_repository: same,
+        pull_requests: [{ number: 7 }],
+      },
+      true,
+    ],
+    [
+      'push run on a branch with an open PR, such as staging promotion',
+      {
+        event: 'push',
+        head_branch: 'staging',
+        head_repository: same,
+        pull_requests: [{ number: 9 }],
+      },
+      true,
+    ],
+    [
+      'fork PR run, which GitHub never associates',
+      { event: 'pull_request', head_branch: 'feat', head_repository: { id: 2 }, pull_requests: [] },
+      true,
+    ],
+    [
+      'run without a head repository',
+      { event: 'pull_request', head_branch: 'feat', head_repository: null, pull_requests: [] },
+      true,
+    ],
+    [
+      'run without an association list',
+      { event: 'push', head_branch: 'main', head_repository: same },
+      true,
+    ],
+    [
+      'push run on the default branch',
+      { event: 'push', head_branch: 'main', head_repository: same, pull_requests: [] },
+      false,
+    ],
+    [
+      'completion-triggered run such as Deploy gate',
+      { event: 'workflow_run', head_branch: 'main', head_repository: same, pull_requests: [] },
+      false,
+    ],
+    [
+      'run of a closed PR such as Close linked issues',
+      { event: 'pull_request', head_branch: 'merged', head_repository: same, pull_requests: [] },
+      false,
+    ],
+  ] as Array<[string, ExprContext, boolean]>) {
+    const context = completion(run)
+    assert.equal(guardOpen(jobs['merge-on-green'].if, context), wakes, name)
+    assert.equal(guardOpen(jobs.preflight.if, context), false, name)
+    assert.equal(guardOpen(jobs['revoke-reviewed-on-push'].if, context), false, name)
   }
 })
 
@@ -2112,7 +2190,7 @@ const VALID_POLICY = {
 }
 type GateStep = Step & { if?: string; uses?: string }
 type GateJob = { if?: string; env?: Record<string, string>; steps: GateStep[] }
-type ExprNode = string | ExprContext
+type ExprNode = string | number | null | ExprNode[] | ExprContext
 type ExprContext = { [key: string]: ExprNode }
 
 function workflowJobs(file: string) {
@@ -2122,11 +2200,18 @@ function workflowJobs(file: string) {
     }
   ).jobs
 }
+function exprData(item: ExprNode): data.ExpressionData {
+  if (item === null) return new data.Null()
+  if (typeof item === 'string') return new data.StringData(item)
+  if (typeof item === 'number') return new data.NumberData(item)
+  if (Array.isArray(item)) return new data.Array(...item.map(exprData))
+  return exprDictionary(item)
+}
 function exprDictionary(value: ExprContext): data.Dictionary {
   return new data.Dictionary(
     ...Object.entries(value).map(([key, item]): { key: string; value: data.ExpressionData } => ({
       key,
-      value: typeof item === 'string' ? new data.StringData(item) : exprDictionary(item),
+      value: exprData(item),
     })),
   )
 }
@@ -2181,8 +2266,14 @@ function completionContext(vars: Record<string, string> = EMPTY_AUTH) {
       repository: 'kit/fixture',
       event: {
         action: 'completed',
-        repository: { default_branch: 'main' },
-        workflow_run: { head_branch: 'feature', head_sha: HEAD },
+        repository: { id: 1, default_branch: 'main' },
+        workflow_run: {
+          event: 'pull_request',
+          head_branch: 'feature',
+          head_sha: HEAD,
+          head_repository: { id: 1 },
+          pull_requests: [{ number: 7 }],
+        },
       },
     },
     needs: { preflight: { result: 'skipped', outputs: {} } },

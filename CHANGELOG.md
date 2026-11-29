@@ -4,6 +4,19 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+### CI
+
+- `Merge on Green` no longer evaluates on a workflow completion whose run GitHub associates
+  with no open pull request: a push run on the default branch, a run started by another
+  completion (`Deploy gate`, `Deploy verify`, `Release preparation`) or a closed pull request's
+  run (`Close linked issues`). That completion still starts a run, whose jobs are skipped and
+  bill nothing. A run of a pull request's branch, a `staging` push with an open promotion pull
+  request and a fork run evaluate as before, and every evaluation still reads authorization and
+  checks afresh. Replayed over November, 39 % of the Kit's completions would have been skipped
+  (go-silex/unkillable-kit#277).
+- The three `Merge on Green` jobs run on the 1-vCPU `ubuntu-slim` runner, whose 15-minute job
+  limit equals the evaluation job's timeout.
+
 ### UI
 
 - `PopoverContent` and `AlertDialogContent` accept an optional `container` for the portal. When omitted, placement is unchanged.
