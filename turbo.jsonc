@@ -12,7 +12,7 @@
       "cache": false,
       "dependsOn": ["^typecheck"]
     },
-    // No `test:coverage` task: the root script is `scripts/kit/test-coverage.sh`
+    // No `test:coverage` task: the root script is `scripts/kit/test-coverage.ts`
     // (ordered bars, silent-exclusion detection, summary print), which drives
     // `bunx vitest run --coverage` per package directly — turbo never runs it.
     // No `lint` task either: Biome is a single root pass (`biome check .`) and no

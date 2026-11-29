@@ -4,6 +4,9 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+- The ordered coverage and local one-shot design-system smoke runners now use Bun and TypeScript.
+  `bun run test:coverage` and `bun run test:e2e:ci` are unchanged (go-silex/unkillable-kit#306).
+
 ## unkillable-kit/v0.16.0 — 2026-11-29
 
 ### Root

@@ -19,7 +19,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { linkModules } from './lib/fixture-modules'
-import { gateEnv, recipeTasks, rootGateLaunch } from './root-gate-recipe'
+import { gateEnv, gateFlags, recipeTasks, rootGateLaunch } from './root-gate-recipe'
 import { localTogether, toolingSeconds, toolingShardTasks, wideTasks } from './root-gate-tooling'
 
 const kitScripts = import.meta.dirname
@@ -171,7 +171,7 @@ function withFixture(
       'config/kit/lock-policy.json',
     ])
       copyFileSync(join(kitScripts, '../..', config), join(fixture, config))
-    writeFileSync(join(fixtureScripts, 'test-coverage.sh'), '#!/bin/bash\nexit 0\n')
+    writeFileSync(join(fixtureScripts, 'test-coverage.ts'), 'process.exit(0)\n')
     writeFileSync(
       join(fixture, 'package.json'),
       JSON.stringify({
@@ -213,8 +213,8 @@ function withFixture(
 
 function declareFixturePartition(fixture: string) {
   writeFileSync(
-    join(fixture, 'scripts/kit/test-coverage.sh'),
-    `#!/bin/bash\nif [[ "\${COVERAGE_LIST_PARTS:-}" == 1 ]]; then echo 'apps/example-api 2'; else echo 'apps/example-api'; fi\n`,
+    join(fixture, 'scripts/kit/test-coverage.ts'),
+    `console.log(process.env.COVERAGE_LIST_PARTS === '1' ? 'apps/example-api 2' : 'apps/example-api')\n`,
   )
 }
 
@@ -281,7 +281,7 @@ function sameRunJoin() {
 }
 
 function refuseCoverageListing() {
-  const coverageScript = `bash '${join(kitScripts, 'test-coverage.sh')}'`
+  const coverageScript = `bun ${gateFlags.join(' ')} run '${join(kitScripts, 'test-coverage.ts')}'`
   const failures: string[] = []
   const flags = [
     ['COVERAGE_LIST_ONLY', '1', 'coverage listing mode cannot execute the Root gate'],
@@ -388,8 +388,10 @@ function coverageShardJoin(repo: string, env: NodeJS.ProcessEnv) {
     recipeHash: string
     runnerHash: string
   }
-  const listed = command(repo, { ...env, COVERAGE_LIST_ONLY: '1' }, 'bash', [
-    'scripts/kit/test-coverage.sh',
+  const listed = command(repo, { ...env, COVERAGE_LIST_ONLY: '1' }, process.execPath, [
+    ...gateFlags,
+    'run',
+    'scripts/kit/test-coverage.ts',
   ])
   requireSuccess(listed)
   const workspaces = listed.stdout.trim().split('\n').filter(Boolean)
@@ -533,8 +535,8 @@ function coverageShardJoin(repo: string, env: NodeJS.ProcessEnv) {
 function consumerCoverageShardJoin() {
   withFixture('bun run task.ts test:coverage', (fixture, env) => {
     writeFileSync(
-      join(fixture, 'scripts/kit/test-coverage.sh'),
-      `#!/bin/bash\nif [[ "\${COVERAGE_LIST_PARTS:-}" == 1 ]]; then cat partitions.txt; else printf 'apps/example-api\\napps/acme-api\\npackages/core\\n'; fi\n`,
+      join(fixture, 'scripts/kit/test-coverage.ts'),
+      `import { readFileSync } from 'node:fs'\nif (process.env.COVERAGE_LIST_PARTS === '1') process.stdout.write(readFileSync('partitions.txt'))\nelse console.log('apps/example-api\\napps/acme-api\\npackages/core')\n`,
     )
     for (const count of [2, 3, 4]) {
       writeFileSync(join(fixture, 'partitions.txt'), `apps/example-api 2\napps/acme-api ${count}\n`)
@@ -1522,13 +1524,13 @@ function coveragePlan() {
   withFixture('bun run task.ts test:coverage', (fixture, env) => {
     const listing = join(fixture, 'listing.txt')
     writeFileSync(
-      join(fixture, 'scripts/kit/test-coverage.sh'),
+      join(fixture, 'scripts/kit/test-coverage.ts'),
       [
-        '#!/bin/bash',
-        `if [[ "\${COVERAGE_LIST_PARTS:-}" == 1 ]]; then echo 'apps/example-api 2';`,
-        `elif [[ -n "\${COVERAGE_ONLY:-}" ]]; then printf "%s\\n" "$COVERAGE_ONLY";`,
-        `elif [[ -n "\${COVERAGE_CHANGED_BASE:-}" || "\${COVERAGE_LIST_KIT:-}" == 1 ]]; then echo apps/truncated;`,
-        'else cat listing.txt; fi',
+        `import { readFileSync } from 'node:fs'`,
+        `if (process.env.COVERAGE_LIST_PARTS === '1') console.log('apps/example-api 2')`,
+        `else if (process.env.COVERAGE_ONLY) console.log(process.env.COVERAGE_ONLY)`,
+        `else if (process.env.COVERAGE_CHANGED_BASE || process.env.COVERAGE_LIST_KIT === '1') console.log('apps/truncated')`,
+        `else process.stdout.write(readFileSync('listing.txt'))`,
         '',
       ].join('\n'),
     )
@@ -1765,8 +1767,8 @@ function joinAdmission() {
 function emptyPartitionJoin() {
   withFixture('bun run task.ts test:coverage', (fixture, env) => {
     writeFileSync(
-      join(fixture, 'scripts/kit/test-coverage.sh'),
-      `#!/bin/bash\nif [[ "\${COVERAGE_LIST_PARTS:-}" == 1 ]]; then printf x >> partition-calls; exit 0; fi\nprintf "packages/core\\n"\n`,
+      join(fixture, 'scripts/kit/test-coverage.ts'),
+      `import { appendFileSync } from 'node:fs'\nif (process.env.COVERAGE_LIST_PARTS === '1') appendFileSync('partition-calls', 'x')\nelse console.log('packages/core')\n`,
     )
     const dir = join(fixture, 'receipts')
     mkdirSync(dir)
@@ -1796,11 +1798,11 @@ function emptyPartitionJoin() {
 
 function requiredKitPartition() {
   withFixture('bun run task.ts test:coverage', (fixture, env) => {
-    const listing = join(fixture, 'scripts/kit/test-coverage.sh')
+    const listing = join(fixture, 'scripts/kit/test-coverage.ts')
     const declarations = join(fixture, 'partitions.txt')
     writeFileSync(
       listing,
-      `#!/bin/bash\nif [[ "\${COVERAGE_LIST_PARTS:-}" == 1 ]]; then cat partitions.txt; else printf 'apps/example-api\\napps/acme-api\\n'; fi\n`,
+      `import { readFileSync } from 'node:fs'\nif (process.env.COVERAGE_LIST_PARTS === '1') process.stdout.write(readFileSync('partitions.txt'))\nelse console.log('apps/example-api\\napps/acme-api')\n`,
     )
     writeFileSync(declarations, 'apps/example-api 2\napps/acme-api 2\n')
     const dir = join(fixture, 'receipts')
@@ -1869,14 +1871,17 @@ function requiredKitPartition() {
 }
 
 function partitionVitest() {
-  withFixture('bash scripts/kit/test-coverage.sh', (fixture, env) => {
-    const kit = command(join(kitScripts, '../..'), { ...env, COVERAGE_LIST_KIT: '1' }, 'bash', [
-      join(kitScripts, 'test-coverage.sh'),
-    ])
+  withFixture(`bun ${gateFlags.join(' ')} run scripts/kit/test-coverage.ts`, (fixture, env) => {
+    const kit = command(
+      join(kitScripts, '../..'),
+      { ...env, COVERAGE_LIST_KIT: '1' },
+      process.execPath,
+      [...gateFlags, 'run', join(kitScripts, 'test-coverage.ts')],
+    )
     requireSuccess(kit)
     copyFileSync(
-      join(kitScripts, 'test-coverage.sh'),
-      join(fixture, 'scripts/kit/test-coverage.sh'),
+      join(kitScripts, 'test-coverage.ts'),
+      join(fixture, 'scripts/kit/test-coverage.ts'),
     )
     const pkgPath = join(fixture, 'package.json')
     const manifest = JSON.parse(readFileSync(pkgPath, 'utf8'))
