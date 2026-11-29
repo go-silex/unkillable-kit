@@ -7,7 +7,8 @@
 set -euo pipefail
 
 # Override for self-tests (never set in prod/CI to a path outside the monorepo).
-ROOT="${TS_MAJOR_ROOT:-$(cd "$(dirname "$0")/../.." && pwd)}"
+KIT_ROOT="$(cd "$(dirname "$0")/../.." && pwd -P)"
+ROOT="${TS_MAJOR_ROOT:-$KIT_ROOT}"
 cd "$ROOT"
 
 # Exclusive ^7 pin: caret + major 7 only — reject || dual-ranges, spaces, npm: aliases, 5/6.
@@ -19,29 +20,54 @@ stray_ok=0
 
 # Print every typescript range in dependencies / devDependencies / optionalDependencies.
 # rc 1 = none; rc 2 = present but not a string (unparseable).
-pin_values() {
-  local file="$1"
-  python3 - "$file" <<'PY'
-import json, sys
-path = sys.argv[1]
-try:
-    data = json.load(open(path))
-except (OSError, json.JSONDecodeError):
-    sys.exit(2)
-found = []
-for key in ("dependencies", "devDependencies", "optionalDependencies"):
-    block = data.get(key)
-    if not isinstance(block, dict) or "typescript" not in block:
-        continue
-    val = block["typescript"]
-    if not isinstance(val, str) or val == "":
-        sys.exit(2)
-    found.append(val)
-if not found:
-    sys.exit(1)
-print("\n".join(found))
-PY
+pin_values() (
+  local file="$PWD/$1"
+  # Bun also parses cwd's package.json at startup. The fixture is data, not a project.
+  cd /
+  bun --no-env-file --config="$KIT_ROOT/config/kit/bunfig.gates.toml" run - "$file" <<'TS'
+import { readFileSync } from 'node:fs'
+
+const [path] = process.argv.slice(2)
+let bytes: Buffer
+try {
+  bytes = readFileSync(path)
+} catch {
+  process.exit(2)
 }
+let text: string
+try {
+  // Keep the BOM so JSON.parse rejects it; don't replace invalid bytes.
+  text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
+} catch {
+  console.error(`check-typescript-major: ${path} is not valid UTF-8`)
+  process.exit(1)
+}
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+let data: unknown
+try {
+  // The old loader accepts non-finite numbers. Their values don't matter:
+  // a pin must be a string. Leave tokens inside string literals alone.
+  data = JSON.parse(text.replace(/"(?:[^"\\]|\\.)*"|(?:-?Infinity|NaN)/gs,
+    (token) => token.startsWith('"') ? token : 'null'))
+} catch {
+  process.exit(2)
+}
+if (!isRecord(data)) {
+  console.error(`check-typescript-major: ${path} must contain a JSON object`)
+  process.exit(1)
+}
+const pins: string[] = []
+for (const key of ['dependencies', 'devDependencies', 'optionalDependencies']) {
+  const block = data[key]
+  if (!isRecord(block) || !Object.hasOwn(block, 'typescript')) continue
+  if (typeof block.typescript !== 'string' || block.typescript === '') process.exit(2)
+  pins.push(block.typescript)
+}
+if (pins.length === 0) process.exit(1)
+console.log(pins.join('\n'))
+TS
+)
 
 if [[ ! -f package.json ]]; then
   echo "check-typescript-major: missing package.json" >&2

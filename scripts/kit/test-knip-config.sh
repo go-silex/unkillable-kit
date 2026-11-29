@@ -10,9 +10,7 @@
 # the repo. Does not mutate the repo. Exit 0 only if every case passes.
 set -euo pipefail
 
-for tool in bun python3; do
-  command -v "$tool" >/dev/null 2>&1 || { echo "FAIL: missing ${tool} on PATH" >&2; exit 1; }
-done
+command -v bun >/dev/null 2>&1 || { echo "FAIL: missing bun on PATH" >&2; exit 1; }
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd -P)"
 BIN="${ROOT}/node_modules/.bin"
@@ -45,19 +43,16 @@ plant() {
   local dir="$1" shadow="$2" knip_script="${3-}"
   mkdir -p "${dir}/src"
   ln -s "${ROOT}/node_modules" "${dir}/node_modules"
-  python3 - "${ROOT}/package.json" "${dir}/package.json" "$knip_script" <<'PY'
-import json, sys
-root = json.load(open(sys.argv[1]))
-script = sys.argv[3] if sys.argv[3] else root["scripts"]["knip"]
-fixture = {
-    "name": "cp-knip-fixture",
-    "private": True,
-    "scripts": {"knip": script},
-    "devDependencies": {"knip": root["devDependencies"]["knip"]},
-}
-with open(sys.argv[2], "w") as out:
-    json.dump(fixture, out)
-PY
+  bun --no-env-file --config="$ROOT/config/kit/bunfig.gates.toml" run - "${ROOT}/package.json" "${dir}/package.json" "$knip_script" <<'TS'
+const [source, target, override] = process.argv.slice(2)
+const root = await Bun.file(source).json()
+await Bun.write(target, JSON.stringify({
+  name: 'cp-knip-fixture',
+  private: true,
+  scripts: { knip: override || root.scripts.knip },
+  devDependencies: { knip: root.devDependencies.knip },
+}))
+TS
   cat >"${dir}/knip.ts" <<'EOF'
 export default {
   entry: ['src/index.ts'],
@@ -85,22 +80,16 @@ run_bare() {
 
 reports_unused() {
   [[ "$KNIP_RC" -eq 1 ]] || return 1
-  python3 -c '
-import json, sys
-try:
-    report = json.load(sys.stdin)
-except ValueError:
-    sys.exit(1)
-issues = report.get("issues") if isinstance(report, dict) else None
-sys.exit(not (
-    isinstance(issues, list) and any(
-        isinstance(issue, dict)
-        and issue.get("file") == "src/unused.ts"
-        and isinstance(issue.get("files"), list)
-        and bool(issue["files"])
-        for issue in issues
-    )
-))
+  bun --no-env-file --config="$ROOT/config/kit/bunfig.gates.toml" -e '
+try {
+  const report = JSON.parse(await Bun.stdin.text())
+  const found = Array.isArray(report?.issues) && report.issues.some((issue) =>
+    issue?.file === "src/unused.ts" && Array.isArray(issue.files) && issue.files.length > 0,
+  )
+  process.exit(found ? 0 : 1)
+} catch {
+  process.exit(1)
+}
 ' <<<"$KNIP_OUT"
 }
 

@@ -174,22 +174,41 @@ KIT_CHECKS="$TMP/kit-checks"
 cp -R "$KIT" "$KIT_CHECKS"
 printf '%s\n' '  required_checks: []' >>"$KIT_CHECKS/.dev/stack.yml"
 # required_checks must sit under landing. Rewrite the landing block instead.
-python3 - "$KIT_CHECKS/.dev/stack.yml" <<'PY'
-import pathlib, sys
-p = pathlib.Path(sys.argv[1])
-text = p.read_text()
-text = text.replace("landing:\n  mode: merge-on-green\n", "landing:\n  mode: merge-on-green\n  required_checks: []\n", 1)
-p.write_text(text)
-PY
+rewrite_fixture() {
+  bun --no-env-file --config="$ROOT/config/kit/bunfig.gates.toml" run - "$@" <<'TS'
+import { unlinkSync } from 'node:fs'
+
+const [path, operation, ...args] = process.argv.slice(2)
+if (operation === 'delete') {
+  unlinkSync(path)
+} else {
+  const file = Bun.file(path)
+  let text = await file.text()
+  switch (operation) {
+    case 'replace':
+      for (let i = 0; i < args.length; i += 2) text = text.replace(args[i], () => args[i + 1])
+      break
+    case 'replace-all': text = text.replaceAll(args[0], () => args[1]); break
+    case 'surround': text = args[0] + text + args[1]; break
+    case 'truncate': {
+      const start = text.indexOf(args[0])
+      if (start < 0) throw new Error(`missing fixture delimiter: ${args[0]}`)
+      text = text.slice(0, start).trimEnd() + '\n'
+      break
+    }
+    default: throw new Error(`unknown fixture operation: ${operation}`)
+  }
+  await Bun.write(file, text)
+}
+TS
+}
+rewrite_fixture "$KIT_CHECKS/.dev/stack.yml" replace \
+  $'landing:\n  mode: merge-on-green\n' $'landing:\n  mode: merge-on-green\n  required_checks: []\n'
 assert_case "kit forbids required_checks" 1 "$KIT_CHECKS" "landing.required_checks is forbidden"
 
 KIT_MODE="$TMP/kit-mode"
 cp -R "$KIT" "$KIT_MODE"
-python3 - "$KIT_MODE/.dev/stack.yml" <<'PY'
-import pathlib, sys
-p = pathlib.Path(sys.argv[1])
-p.write_text(p.read_text().replace("mode: merge-on-green", "mode: squash", 1))
-PY
+rewrite_fixture "$KIT_MODE/.dev/stack.yml" replace "mode: merge-on-green" "mode: squash"
 assert_case "kit rejects landing.mode outside the set" 1 "$KIT_MODE" "landing.mode must be merge-on-green or native"
 
 KIT_BUN="$TMP/kit-bun"
@@ -199,52 +218,35 @@ assert_case "kit forbids nested bun.*version" 1 "$KIT_BUN" "bun version key is f
 
 KIT_CMD="$TMP/kit-cmd"
 cp -R "$KIT" "$KIT_CMD"
-python3 - "$KIT_CMD/.dev/stack.yml" <<'PY'
-import pathlib, sys
-p = pathlib.Path(sys.argv[1])
-p.write_text(p.read_text().replace("validate: bun run validate", "validate: bun run nope", 1))
-PY
+rewrite_fixture "$KIT_CMD/.dev/stack.yml" replace "validate: bun run validate" "validate: bun run nope"
 assert_case "kit mode does not compare commands" 0 "$KIT_CMD" "check-stack-contract: OK (kit)"
 
-# stack.md status vs bun.lock (kit mode). The mutation sets `text` / `lock_text`; None deletes the file.
+# stack.md status vs bun.lock (kit mode).
 doc_mutant() {
-  local name="$1" marker="$2" py="$3"
+  local name="$1" marker="$2" path="$3"
+  shift 3
   local tree="$TMP/$name"
   rm -rf "$tree"
   cp -R "$KIT" "$tree"
-  python3 - "$tree" "$py" <<'PY'
-import pathlib, sys
-root = pathlib.Path(sys.argv[1])
-doc = root / "docs/kit/standards/stack.md"
-lock = root / "bun.lock"
-text = doc.read_text()
-lock_text = lock.read_text()
-exec(sys.argv[2])
-for path, body in ((doc, text), (lock, lock_text)):
-    if body is None:
-        path.unlink()
-    else:
-        path.write_text(body)
-PY
+  rewrite_fixture "$tree/$path" "$@"
   assert_case "$name" 1 "$tree" "$marker"
 }
 
-doc_mutant "livre-package-missing" "livré package hono is not in bun.lock" \
-  'lock_text = lock_text.replace("    \"hono\": [\"hono@4.13.9\", \"\", {}, \"sha512-x\"],\n", "", 1)'
-doc_mutant "cible-package-present" "cible package @kit/jobs is in bun.lock (stale status)" \
-  'lock_text = lock_text.replace("  },\n}", "    \"@kit/jobs\": [\"@kit/jobs@workspace:packages/jobs\"],\n  },\n}", 1)'
-doc_mutant "option-package-present" "option produit package @sentry/cloudflare is in bun.lock (stale status)" \
-  'lock_text = lock_text.replace("  },\n}", "    \"@sentry/cloudflare\": [\"@sentry/cloudflare@10.0.0\", \"\", {}],\n  },\n}", 1)'
-doc_mutant "status-unknown" 'status "prévu" must be one of' \
-  'text = text.replace("| cible | `@kit/jobs` |", "| prévu | `@kit/jobs` |", 1)'
-doc_mutant "package-not-npm-name" '"wrangler types" is not an npm package name' \
-  'text = text.replace("| livré | `hono` |", "| livré | `wrangler types` |", 1)'
-doc_mutant "no-status-table" "no table with a Statut column" \
-  'text = text.replace("| Statut |", "| Etat |", 1)'
-doc_mutant "no-livre-checked" "no livré package was checked against bun.lock" \
-  'text = text.replace("`hono`", "", 1).replace("`@kit/auth`", "", 1)'
-doc_mutant "doc-missing" "missing docs/kit/standards/stack.md" 'text = None'
-doc_mutant "lock-missing" "missing bun.lock" 'lock_text = None'
+doc="docs/kit/standards/stack.md"
+doc_mutant "livre-package-missing" "livré package hono is not in bun.lock" bun.lock replace \
+  $'    "hono": ["hono@4.13.9", "", {}, "sha512-x"],\n' ""
+doc_mutant "cible-package-present" "cible package @kit/jobs is in bun.lock (stale status)" bun.lock replace \
+  $'  },\n}' $'    "@kit/jobs": ["@kit/jobs@workspace:packages/jobs"],\n  },\n}'
+doc_mutant "option-package-present" "option produit package @sentry/cloudflare is in bun.lock (stale status)" bun.lock replace \
+  $'  },\n}' $'    "@sentry/cloudflare": ["@sentry/cloudflare@10.0.0", "", {}],\n  },\n}'
+doc_mutant "status-unknown" 'status "prévu" must be one of' "$doc" replace \
+  '| cible | `@kit/jobs` |' '| prévu | `@kit/jobs` |'
+doc_mutant "package-not-npm-name" '"wrangler types" is not an npm package name' "$doc" replace \
+  '| livré | `hono` |' '| livré | `wrangler types` |'
+doc_mutant "no-status-table" "no table with a Statut column" "$doc" replace '| Statut |' '| Etat |'
+doc_mutant "no-livre-checked" "no livré package was checked against bun.lock" "$doc" replace '`hono`' '' '`@kit/auth`' ''
+doc_mutant "doc-missing" "missing docs/kit/standards/stack.md" "$doc" delete
+doc_mutant "lock-missing" "missing bun.lock" bun.lock delete
 
 PROD="$TMP/product"
 init_repo "$PROD"
@@ -255,40 +257,28 @@ write_stack "$PROD" "$FILLED"
 assert_case "product fill passes" 0 "$PROD" "check-stack-contract: OK (product)"
 
 prod_mutant() {
-  local name="$1" marker="$2" py="$3"
+  local name="$1" marker="$2"
+  shift 2
   local tree="$TMP/$name"
   rm -rf "$tree"
   cp -R "$PROD" "$tree"
-  python3 - "$tree/.dev/stack.yml" "$py" <<'PY'
-import pathlib, sys
-p = pathlib.Path(sys.argv[1])
-text = p.read_text()
-exec(sys.argv[2])
-p.write_text(text)
-PY
+  rewrite_fixture "$tree/.dev/stack.yml" "$@"
   assert_case "$name" 1 "$tree" "$marker"
 }
 
-prod_mutant "never-override" "review.roster never override not in upstream: R-tester" \
-  'text = text.replace("R-security-auditor: never", "R-security-auditor: never\n      R-tester: never", 1)'
-prod_mutant "max-agents-below" "review.roster max_agents 1 is below upstream 3" \
-  'text = text.replace("max_agents: 4", "max_agents: 1", 1)'
-prod_mutant "required-checks" "landing.required_checks is forbidden" \
-  'text = text.replace("mode: merge-on-green", "mode: merge-on-green\n  required_checks:\n    - ci", 1)'
-prod_mutant "landing-mode" "landing.mode must be merge-on-green or native" \
-  'text = text.replace("mode: merge-on-green", "mode: squash", 1)'
-prod_mutant "command-changed" "commands.validate changed" \
-  'text = text.replace("validate: bun run validate", "validate: bun run nope", 1)'
-prod_mutant "command-removed" "commands.validate_full removed" \
-  'text = text.replace("  validate_full: bun run validate:full\n", "", 1)'
-prod_mutant "bun-version" "bun version key is forbidden: bun_version" \
-  'text = text + "\nbun_version: \"1.3.14\"\n"'
-prod_mutant "name-equal" "name must differ from upstream" \
-  'text = text.replace("name: acme", "name: cf-chemin-a", 1)'
-prod_mutant "component-equal" "release.component must differ from upstream" \
-  'text = text.replace("component: acme", "component: unkillable-kit", 1)'
-prod_mutant "component-legacy" "release.component must not reuse the legacy Kit component" \
-  'text = text.replace("component: acme", "component: roxabi-boilerplate-cf", 1)'
+prod_mutant "never-override" "review.roster never override not in upstream: R-tester" replace \
+  'R-security-auditor: never' $'R-security-auditor: never\n      R-tester: never'
+prod_mutant "max-agents-below" "review.roster max_agents 1 is below upstream 3" replace 'max_agents: 4' 'max_agents: 1'
+prod_mutant "required-checks" "landing.required_checks is forbidden" replace \
+  'mode: merge-on-green' $'mode: merge-on-green\n  required_checks:\n    - ci'
+prod_mutant "landing-mode" "landing.mode must be merge-on-green or native" replace 'mode: merge-on-green' 'mode: squash'
+prod_mutant "command-changed" "commands.validate changed" replace 'validate: bun run validate' 'validate: bun run nope'
+prod_mutant "command-removed" "commands.validate_full removed" replace $'  validate_full: bun run validate:full\n' ''
+prod_mutant "bun-version" "bun version key is forbidden: bun_version" surround '' $'\nbun_version: "1.3.14"\n'
+prod_mutant "name-equal" "name must differ from upstream" replace 'name: acme' 'name: cf-chemin-a'
+prod_mutant "component-equal" "release.component must differ from upstream" replace 'component: acme' 'component: unkillable-kit'
+prod_mutant "component-legacy" "release.component must not reuse the legacy Kit component" replace \
+  'component: acme' 'component: roxabi-boilerplate-cf'
 
 # Falsify the guard independently of the ordinary malformed-input fixtures.
 mutant_root="$TMP/allow-legacy-component-scanner"
@@ -318,40 +308,28 @@ else
   FAIL=$((FAIL + 1))
 fi
 
-prod_mutant "name-missing" "name must differ from upstream" \
-  'text = text.replace("name: acme\n", "", 1)'
-prod_mutant "path-equal" "backend.path must differ from upstream" \
-  'text = text.replace("path: apps/acme-api", "path: apps/example-api", 1)'
-prod_mutant "hash-glued" "glued # under review or landing" \
-  'text = text + "\nreview:\n  roster:\n    max_agents: 1#\n    agents:\n      R-tester: never#\n"'
-prod_mutant "dup-review" "Map keys must be unique" \
-  'text = "review:\n  roster:\n    max_agents: 1\n    agents:\n      R-tester: never\n" + text + "review:\n  roster:\n    max_agents: 3\n"'
-prod_mutant "block-scalar" "block scalar under review or landing" \
-  'text = text + "\nreview:\n  roster:\n    agents:\n      R-adversarial: default\n      note: |\n        R-tester: never\n"'
-prod_mutant "dup-roster" "Map keys must be unique" \
-  'text = text.replace("review:\n  roster:\n    max_agents: 4\n    agents:\n      R-security-auditor: never\n", "review:\n  roster:\n    max_agents: 1\n    agents:\n      R-tester: never\n  roster:\n    max_agents: 3\n", 1)'
-prod_mutant "nested-agent" "review.roster.agents.R-devops must be a scalar" \
-  'text = text.replace("R-security-auditor: never\n", "R-security-auditor: never\n      R-devops:\n        R-tester: never\n", 1)'
-prod_mutant "dup-landing" "Map keys must be unique" \
-  'text = text.replace("landing:\n  mode: merge-on-green\n", "landing:\n  mode: native\n  required_checks: [ci]\n", 1) + "landing:\n  mode: merge-on-green\n"'
+prod_mutant "name-missing" "name must differ from upstream" replace $'name: acme\n' ''
+prod_mutant "path-equal" "backend.path must differ from upstream" replace 'path: apps/acme-api' 'path: apps/example-api'
+prod_mutant "hash-glued" "glued # under review or landing" surround '' \
+  $'\nreview:\n  roster:\n    max_agents: 1#\n    agents:\n      R-tester: never#\n'
+prod_mutant "dup-review" "Map keys must be unique" surround \
+  $'review:\n  roster:\n    max_agents: 1\n    agents:\n      R-tester: never\n' $'review:\n  roster:\n    max_agents: 3\n'
+prod_mutant "block-scalar" "block scalar under review or landing" surround '' \
+  $'\nreview:\n  roster:\n    agents:\n      R-adversarial: default\n      note: |\n        R-tester: never\n'
+prod_mutant "dup-roster" "Map keys must be unique" replace \
+  $'review:\n  roster:\n    max_agents: 4\n    agents:\n      R-security-auditor: never\n' \
+  $'review:\n  roster:\n    max_agents: 1\n    agents:\n      R-tester: never\n  roster:\n    max_agents: 3\n'
+prod_mutant "nested-agent" "review.roster.agents.R-devops must be a scalar" replace \
+  $'R-security-auditor: never\n' $'R-security-auditor: never\n      R-devops:\n        R-tester: never\n'
+prod_mutant "dup-landing" "Map keys must be unique" replace \
+  $'landing:\n  mode: merge-on-green\n' $'landing:\n  mode: native\n  required_checks: [ci]\nlanding:\n  mode: merge-on-green\n'
 
 # API-only: replace the whole frontend block. A no-op replace would still pass the filled product.
 API_ONLY="$TMP/api-only"
 rm -rf "$API_ONLY"
 cp -R "$PROD" "$API_ONLY"
-python3 - "$API_ONLY/.dev/stack.yml" <<'PY'
-import pathlib, sys
-p = pathlib.Path(sys.argv[1])
-text = p.read_text()
-old = "frontend:\n  path: apps/acme-web\n"
-if old not in text:
-    raise SystemExit("api-only fixture: frontend block missing")
-text = text.replace(old, "frontend: null\n", 1)
-if "apps/acme-web" in text:
-    raise SystemExit("api-only fixture: replacement did not occur")
-p.write_text(text)
-PY
-if ! grep -qx 'frontend: null' "$API_ONLY/.dev/stack.yml"; then
+rewrite_fixture "$API_ONLY/.dev/stack.yml" replace $'frontend:\n  path: apps/acme-web\n' $'frontend: null\n'
+if ! grep -qx 'frontend: null' "$API_ONLY/.dev/stack.yml" || grep -q 'apps/acme-web' "$API_ONLY/.dev/stack.yml"; then
   echo "FAIL: api-only fixture replacement did not occur" >&2
   FAIL=$((FAIL + 1))
 else
@@ -363,16 +341,7 @@ assert_case "api-only explicit null passes" 0 "$API_ONLY" "check-stack-contract:
 API_ONLY_ANCHOR="$TMP/api-only-anchor"
 rm -rf "$API_ONLY_ANCHOR"
 cp -R "$API_ONLY" "$API_ONLY_ANCHOR"
-python3 - "$API_ONLY_ANCHOR/.dev/stack.yml" <<'PY'
-import pathlib, sys
-p = pathlib.Path(sys.argv[1])
-text = p.read_text()
-old = "frontend: null\n"
-if old not in text:
-    raise SystemExit("anchored fixture: explicit null missing")
-text = text.replace(old, "frontend: &noFrontend null\n", 1)
-p.write_text(text)
-PY
+rewrite_fixture "$API_ONLY_ANCHOR/.dev/stack.yml" replace $'frontend: null\n' $'frontend: &noFrontend null\n'
 if ! grep -qx 'frontend: &noFrontend null' "$API_ONLY_ANCHOR/.dev/stack.yml"; then
   echo "FAIL: anchored null fixture replacement did not occur" >&2
   FAIL=$((FAIL + 1))
@@ -383,16 +352,7 @@ fi
 API_ONLY_BACKEND="$TMP/api-only-backend-equal"
 rm -rf "$API_ONLY_BACKEND"
 cp -R "$API_ONLY" "$API_ONLY_BACKEND"
-python3 - "$API_ONLY_BACKEND/.dev/stack.yml" <<'PY'
-import pathlib, sys
-p = pathlib.Path(sys.argv[1])
-text = p.read_text()
-old = "path: apps/acme-api"
-if "frontend: null\n" not in text or old not in text:
-    raise SystemExit("api-only backend-equal fixture was not prepared")
-text = text.replace(old, "path: apps/example-api", 1)
-p.write_text(text)
-PY
+rewrite_fixture "$API_ONLY_BACKEND/.dev/stack.yml" replace 'path: apps/acme-api' 'path: apps/example-api'
 if ! grep -qx 'frontend: null' "$API_ONLY_BACKEND/.dev/stack.yml" \
   || ! grep -qx '  path: apps/example-api' "$API_ONLY_BACKEND/.dev/stack.yml"; then
   echo "FAIL: api-only backend-equal fixture was not prepared" >&2
@@ -402,24 +362,16 @@ else
     "backend.path must differ from upstream"
 fi
 
-prod_mutant "frontend-path-equal" "frontend.path must differ from upstream" \
-  'text = text.replace("path: apps/acme-web", "path: apps/example-web", 1)'
-prod_mutant "frontend-absent" "frontend.path must differ from upstream" \
-  'text = text.replace("frontend:\n  path: apps/acme-web\n", "", 1)'
-prod_mutant "frontend-path-missing" "frontend.path must differ from upstream" \
-  'text = text.replace("frontend:\n  path: apps/acme-web\n", "frontend:\n  framework: vite\n", 1)'
-prod_mutant "frontend-path-null" "frontend.path must differ from upstream" \
-  'text = text.replace("path: apps/acme-web", "path: null", 1)'
-prod_mutant "frontend-path-blank" "frontend.path must differ from upstream" \
-  'text = text.replace("path: apps/acme-web", "path: \"   \"", 1)'
-prod_mutant "frontend-quoted-null" "frontend.path must differ from upstream" \
-  'text = text.replace("frontend:\n  path: apps/acme-web\n", "frontend: \"null\"\n", 1)'
-prod_mutant "frontend-implicit-empty" "frontend.path must differ from upstream" \
-  'text = text.replace("frontend:\n  path: apps/acme-web\n", "frontend:\n", 1)'
-prod_mutant "frontend-tilde" "frontend.path must differ from upstream" \
-  'text = text.replace("frontend:\n  path: apps/acme-web\n", "frontend: ~\n", 1)'
-prod_mutant "frontend-Null" "frontend.path must differ from upstream" \
-  'text = text.replace("frontend:\n  path: apps/acme-web\n", "frontend: Null\n", 1)'
+prod_mutant "frontend-path-equal" "frontend.path must differ from upstream" replace 'path: apps/acme-web' 'path: apps/example-web'
+frontend_block=$'frontend:\n  path: apps/acme-web\n'
+prod_mutant "frontend-absent" "frontend.path must differ from upstream" replace "$frontend_block" ''
+prod_mutant "frontend-path-missing" "frontend.path must differ from upstream" replace "$frontend_block" $'frontend:\n  framework: vite\n'
+prod_mutant "frontend-path-null" "frontend.path must differ from upstream" replace 'path: apps/acme-web' 'path: null'
+prod_mutant "frontend-path-blank" "frontend.path must differ from upstream" replace 'path: apps/acme-web' 'path: "   "'
+prod_mutant "frontend-quoted-null" "frontend.path must differ from upstream" replace "$frontend_block" $'frontend: "null"\n'
+prod_mutant "frontend-implicit-empty" "frontend.path must differ from upstream" replace "$frontend_block" $'frontend:\n'
+prod_mutant "frontend-tilde" "frontend.path must differ from upstream" replace "$frontend_block" $'frontend: ~\n'
+prod_mutant "frontend-Null" "frontend.path must differ from upstream" replace "$frontend_block" $'frontend: Null\n'
 
 
 LAUNDER="$TMP/launder"
@@ -449,60 +401,34 @@ assert_case "marker deleted and re-added pinned to the deleting commit" 1 "$LAUN
 # worktree.setup must equal "bash <commands.worktree_setup>" (both modes).
 KIT_SETUP="$TMP/kit-setup-empty"
 cp -R "$KIT" "$KIT_SETUP"
-python3 - "$KIT_SETUP/.dev/stack.yml" <<'PY'
-import pathlib, sys
-path = pathlib.Path(sys.argv[1])
-text = path.read_text()
-path.write_text(text.replace("setup: bash scripts/kit/worktree-setup.sh", 'setup: ""'))
-PY
+rewrite_fixture "$KIT_SETUP/.dev/stack.yml" replace-all 'setup: bash scripts/kit/worktree-setup.sh' 'setup: ""'
 assert_case "kit rejects empty worktree.setup" 1 "$KIT_SETUP" 'worktree.setup must equal "bash scripts/kit/worktree-setup.sh"'
 
-prod_mutant "worktree-setup-mismatch" 'worktree.setup must equal "bash scripts/kit/worktree-setup.sh"' '
-text = text.replace("setup: bash scripts/kit/worktree-setup.sh", "setup: bash scripts/other.sh")
-'
+prod_mutant "worktree-setup-mismatch" 'worktree.setup must equal "bash scripts/kit/worktree-setup.sh"' replace-all \
+  'setup: bash scripts/kit/worktree-setup.sh' 'setup: bash scripts/other.sh'
 
 
 # RC-1: cmd absent / empty must not disable the pin (vacuous-guard).
 KIT_NO_CMD="$TMP/kit-setup-no-cmd"
 cp -R "$KIT" "$KIT_NO_CMD"
-python3 - "$KIT_NO_CMD/.dev/stack.yml" <<'PY'
-import pathlib, sys
-path = pathlib.Path(sys.argv[1])
-text = path.read_text()
-path.write_text(text.replace("  worktree_setup: scripts/kit/worktree-setup.sh\n", ""))
-PY
+rewrite_fixture "$KIT_NO_CMD/.dev/stack.yml" replace-all $'  worktree_setup: scripts/kit/worktree-setup.sh\n' ''
 assert_case "kit rejects missing worktree_setup command" 1 "$KIT_NO_CMD" \
   'commands.worktree_setup must be a non-empty string'
 
 KIT_EMPTY_CMD="$TMP/kit-setup-empty-cmd"
 cp -R "$KIT" "$KIT_EMPTY_CMD"
-python3 - "$KIT_EMPTY_CMD/.dev/stack.yml" <<'PY'
-import pathlib, sys
-path = pathlib.Path(sys.argv[1])
-text = path.read_text()
-path.write_text(text.replace(
-  "  worktree_setup: scripts/kit/worktree-setup.sh",
-  '  worktree_setup: ""',
-))
-PY
+rewrite_fixture "$KIT_EMPTY_CMD/.dev/stack.yml" replace-all '  worktree_setup: scripts/kit/worktree-setup.sh' '  worktree_setup: ""'
 assert_case "kit rejects empty worktree_setup command" 1 "$KIT_EMPTY_CMD" \
   'commands.worktree_setup must be a non-empty string'
 
 KIT_NO_BLOCK="$TMP/kit-setup-no-block"
 cp -R "$KIT" "$KIT_NO_BLOCK"
-python3 - "$KIT_NO_BLOCK/.dev/stack.yml" <<'PY'
-import pathlib, sys
-path = pathlib.Path(sys.argv[1])
-text = path.read_text()
-start = text.index("worktree:\n")
-path.write_text(text[:start].rstrip() + "\n")
-PY
+rewrite_fixture "$KIT_NO_BLOCK/.dev/stack.yml" truncate $'worktree:\n'
 assert_case "kit rejects missing worktree block" 1 "$KIT_NO_BLOCK" \
   'worktree.setup must equal "bash scripts/kit/worktree-setup.sh"'
 
-prod_mutant "worktree-setup-cmd-removed" 'commands.worktree_setup removed' '
-text = text.replace("  worktree_setup: scripts/kit/worktree-setup.sh\n", "")
-'
+prod_mutant "worktree-setup-cmd-removed" 'commands.worktree_setup removed' replace-all \
+  $'  worktree_setup: scripts/kit/worktree-setup.sh\n' ''
 
 assert_gate_launch STACK_CONTRACT_ROOT "$KIT_MODE" "landing.mode must be merge-on-green or native"
 assert_gate_requires_install stack-contract:check \

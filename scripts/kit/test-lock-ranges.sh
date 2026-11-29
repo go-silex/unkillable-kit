@@ -469,7 +469,7 @@ run_check() {
 }
 
 HOIST="$TMP/hoist-stable"
-python3 "$ROOT/scripts/kit/lib/build-hoist-fixture.py" "$HOIST" "$SUITE_CACHE" "$SCANNER"
+bun --no-env-file --config="$ROOT/config/kit/bunfig.gates.toml" "$ROOT/scripts/kit/lib/build-hoist-fixture.ts" "$HOIST" "$SUITE_CACHE" "$SCANNER"
 printf '%s\n' 'node_modules/' '.pkg/' '.hermetic-home/' >"$HOIST/.gitignore"
 rm -rf "$HOIST/node_modules" "$HOIST"/apps/*/node_modules "$HOIST/.pkg" "$HOIST/.hermetic-home"
 copy_scanner "$HOIST"
@@ -625,15 +625,28 @@ for kind in cr bom comment crdup; do
   rm -rf "$CANON"
   cp -a "$HOIST" "$CANON"
   case "$kind" in
-    cr) python3 -c 'from pathlib import Path; p=Path("'"$CANON"'/bun.lock"); p.write_bytes(p.read_bytes().replace(b"\n", b"\r\n"))' ;;
-    bom) python3 -c 'from pathlib import Path; p=Path("'"$CANON"'/bun.lock"); p.write_bytes(b"\xef\xbb\xbf"+p.read_bytes())' ;;
-    comment) python3 -c 'from pathlib import Path; p=Path("'"$CANON"'/bun.lock"); t=p.read_text(); p.write_text(t.replace("{", "{\n  // comment", 1))' ;;
-    crdup) python3 -c 'from pathlib import Path; p=Path("'"$CANON"'/bun.lock"); t=p.read_text();
-needle='"'"'"packages":'"'"'
-i=t.find(needle)
-assert i>0
-inj="// hide\r  \"packages\": {},\n  "
-p.write_text(t[:i]+inj+t[i:])' ;;
+    cr|bom|comment|crdup)
+      bun --no-env-file --config="$ROOT/config/kit/bunfig.gates.toml" run - "$CANON/bun.lock" "$kind" <<'TS'
+import { readFileSync, writeFileSync } from 'node:fs'
+
+const [path, kind] = process.argv.slice(2)
+const text = readFileSync(path, 'latin1')
+let mutated: string
+switch (kind) {
+  case 'cr': mutated = text.replaceAll('\n', '\r\n'); break
+  case 'bom': mutated = `\xef\xbb\xbf${text}`; break
+  case 'comment': mutated = text.replace('{', '{\n  // comment'); break
+  case 'crdup': {
+    const index = text.indexOf('"packages":')
+    if (index <= 0) throw new Error('canonical duplicate fixture: missing packages')
+    mutated = text.slice(0, index) + '// hide\r  "packages": {},\n  ' + text.slice(index)
+    break
+  }
+  default: throw new Error(`unknown canonical fixture: ${kind}`)
+}
+writeFileSync(path, mutated, 'latin1')
+TS
+      ;;
   esac
   git -C "$CANON" add bun.lock && git -C "$CANON" commit -qm "canon-$kind"
   output="$(run_check "$CANON" 2>&1)" && rc=0 || rc=$?
@@ -656,10 +669,18 @@ rm -f "$CRLF_WC/bun.lock"
 git -C "$CRLF_WC" checkout -- bun.lock
 if ! git -C "$CRLF_WC" ls-files --eol bun.lock | grep -q 'i/lf.*w/crlf\|i/lf.*w/mixed\|i/lf'; then
   # Force CRLF in working copy without committing
-  python3 -c 'from pathlib import Path; p=Path("'"$CRLF_WC"'/bun.lock"); b=p.read_bytes(); p.write_bytes(b.replace(b"\n", b"\r\n") if b"\r\n" not in b else b)'
+  bun --no-env-file --config="$ROOT/config/kit/bunfig.gates.toml" run - "$CRLF_WC/bun.lock" <<'TS'
+import { readFileSync, writeFileSync } from 'node:fs'
+
+const path = process.argv[2]
+const text = readFileSync(path, 'latin1')
+if (!text.includes('\r\n')) writeFileSync(path, text.replaceAll('\n', '\r\n'), 'latin1')
+TS
 fi
 # Ensure HEAD blob is still LF
-blob=$(git -C "$CRLF_WC" cat-file blob HEAD:bun.lock | python3 -c 'import sys; d=sys.stdin.buffer.read(); sys.exit(0 if b"\r" not in d else 1)') || { echo 'FAIL: setup LF blob'; FAIL=$((FAIL+1)); }
+git -C "$CRLF_WC" cat-file blob HEAD:bun.lock |
+  bun --no-env-file --config="$ROOT/config/kit/bunfig.gates.toml" -e 'process.exit((await Bun.stdin.bytes()).includes(13) ? 1 : 0)' ||
+  { echo 'FAIL: setup LF blob'; FAIL=$((FAIL+1)); }
 output="$(run_check "$CRLF_WC" 2>&1)" && rc=0 || rc=$?
 if [[ "$rc" -eq 0 ]]; then
   echo 'PASS: CRLF working copy of LF-committed lock accepted'
@@ -1102,11 +1123,16 @@ head -c 8193 /dev/zero > "$SHORT/repo/big.bin"
 git -C "$SHORT/repo" add -A && git -C "$SHORT/repo" commit -qm short-write
 SHORT_JS="import {materializeTree} from '$ROOT/scripts/kit/lib/materialize-tree.ts'; await materializeTree(process.cwd(), 'HEAD', '$SHORT/out')"
 # The file-size limit covers the git children too: keep them from writing trace files.
-short_out="$(cd "$SHORT/repo" && GIT_CONFIG_NOSYSTEM=1 python3 -c 'import os, resource, signal, sys
-for k in [k for k in os.environ if k.startswith("GIT_TRACE")]: del os.environ[k]
-signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
-resource.setrlimit(resource.RLIMIT_FSIZE, (8192, 8192))
-os.execvp("bun", ["bun", "--no-env-file", "-e", sys.argv[1]])' "$SHORT_JS" 2>&1)" && short_rc=0 || short_rc=$?
+short_out="$(
+  cd "$SHORT/repo" &&
+  export GIT_CONFIG_NOSYSTEM=1 &&
+  unset "${!GIT_TRACE@}" &&
+  trap '' XFSZ &&
+  # Bash uses KiB for -f outside POSIX mode.
+  set +o posix &&
+  ulimit -f 8 &&
+  exec bun --no-env-file --config="$ROOT/config/kit/bunfig.gates.toml" -e "$SHORT_JS" 2>&1
+)" && short_rc=0 || short_rc=$?
 if [[ "$short_rc" -ne 0 && "$short_out" == *EFBIG* ]]; then
   echo 'PASS: short write fails closed'
   PASS=$((PASS + 1))

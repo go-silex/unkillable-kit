@@ -361,14 +361,13 @@ EOF
   git -C "$tree" add -A
   LEFTHOOK=0 git -C "$tree" -c user.email=dogfood@example.com -c user.name=dogfood \
     commit -q -m "chore: pin inheritance"
-  python3 - "$tree/.dev/stack.yml" <<'PY'
-import pathlib, sys
-p = pathlib.Path(sys.argv[1])
-text = p.read_text()
-text = text.replace("name: cf-chemin-a", "name: acme", 1)
-text = text.replace("component: unkillable-kit", "component: acme", 1)
-p.write_text(text)
-PY
+  bun --no-env-file --config="$ROOT/config/kit/bunfig.gates.toml" run - "$tree/.dev/stack.yml" <<'TS'
+const file = Bun.file(process.argv[2])
+const text = (await file.text())
+  .replace('name: cf-chemin-a', 'name: acme')
+  .replace('component: unkillable-kit', 'component: acme')
+await Bun.write(file, text)
+TS
   local out rc
   set +e
   out="$(STACK_CONTRACT_ROOT="$tree" bun "$scanner" 2>&1)"

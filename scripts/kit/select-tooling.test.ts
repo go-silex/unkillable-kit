@@ -372,8 +372,11 @@ try {
   rmSync(join(root, 'scripts/kit/untracked.sh'))
   for (const path of [
     'scripts/kit/helper.sh',
+    'scripts/kit/dependabot-alert-slack.ts',
+    'scripts/kit/lib/build-hoist-fixture.ts',
     'config/kit/settings.json',
     '.github/workflows/example.yml',
+    '.github/workflows/dependabot-alert-slack.yml',
     'lefthook.yml',
     '.lefthook/pre-push/validate.sh',
     'package.json',

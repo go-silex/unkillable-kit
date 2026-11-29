@@ -14,176 +14,117 @@ REL="packages/auth/src/better-auth-env.ts"
 
 # shellcheck source=/dev/null
 source_classifier() {
-  python3 - "$@" <<'PY'
-import json
-import sys
+  bun --no-env-file --config="$ROOT/config/kit/bunfig.gates.toml" run - "$@" <<'TS'
+type Assertion = { status: string; failureMessages?: string[] }
+type Suite = { status: string; message?: string; assertionResults?: Assertion[] }
+type Report = {
+  numTotalTests?: number
+  numFailedTests?: number
+  success?: boolean
+  testResults?: Suite[]
+}
+type Kind = 'ok' | 'fail' | 'infra'
 
-
-def parse_vitest_report(text: str) -> dict | None:
-    stripped = text.strip()
-    if stripped.startswith("{"):
-        try:
-            return json.loads(stripped)
-        except json.JSONDecodeError:
-            pass
-    for line in text.splitlines():
-        line = line.strip()
-        if not line.startswith("{"):
-            continue
-        try:
-            return json.loads(line)
-        except json.JSONDecodeError:
-            continue
-    return None
-
-
-def assertion_failures(report: dict) -> tuple[int, list[str]]:
-    count = 0
-    snippets: list[str] = []
-    for suite in report.get("testResults", []):
-        for assertion in suite.get("assertionResults", []):
-            if assertion.get("status") != "failed":
-                continue
-            messages = assertion.get("failureMessages") or []
-            if not messages:
-                continue
-            count += 1
-            first = messages[0].splitlines()[0].strip()
-            snippets.append(first)
-    return count, snippets
-
-
-def suite_infra_messages(report: dict) -> list[str]:
-    msgs: list[str] = []
-    for suite in report.get("testResults", []):
-        if suite.get("status") != "failed":
-            continue
-        if suite.get("assertionResults"):
-            continue
-        msg = (suite.get("message") or "").strip()
-        if msg:
-            msgs.append(msg)
-    return msgs
-
-
-def classify(mode: str, exit_code: int, raw_output: str) -> tuple[str, str]:
-    report = parse_vitest_report(raw_output)
-    if report is None:
-        return "infra", "no parseable Vitest JSON report"
-
-    total = int(report.get("numTotalTests") or 0)
-    failed = int(report.get("numFailedTests") or 0)
-    success = bool(report.get("success"))
-    assertion_count, snippets = assertion_failures(report)
-    infra_msgs = suite_infra_messages(report)
-
-    if mode == "baseline":
-        if total <= 0:
-            hint = infra_msgs[0] if infra_msgs else "0 tests collected"
-            return "infra", f"baseline collected 0 tests: {hint}"
-        if exit_code != 0:
-            tail = "\n".join(raw_output.splitlines()[-12:])
-            return "fail", f"baseline exit {exit_code} (expected 0)\n{tail}"
-        if failed != 0 or not success:
-            return "fail", f"baseline unhealthy: {failed}/{total} failed"
-        return "ok", f"baseline green ({total} tests)"
-
-    if mode == "mutated":
-        if exit_code == 0:
-            return "fail", "mutated oracle still passed (tautological?)"
-        if total <= 0:
-            hint = infra_msgs[0] if infra_msgs else "0 tests collected"
-            return "infra", f"mutated run executed 0 tests: {hint}"
-        if assertion_count <= 0:
-            if infra_msgs:
-                return "infra", infra_msgs[0]
-            return (
-                "infra",
-                f"non-zero exit but no assertion failures (failedTests={failed})",
-            )
-        summary = "; ".join(snippets[:3])
-        return "ok", summary
-
-    raise SystemExit(f"unknown mode: {mode}")
-
-
-def run_self_test() -> None:
-    healthy = {
-        "numTotalTests": 6,
-        "numFailedTests": 0,
-        "success": True,
-        "testResults": [
-            {
-                "status": "passed",
-                "assertionResults": [{"status": "passed", "failureMessages": []}],
-            }
-        ],
+function parseReport(text: string): Report | undefined {
+  for (const candidate of [text.trim(), ...text.split(/\r?\n/).map((line) => line.trim())]) {
+    if (!candidate.startsWith('{')) continue
+    try {
+      return JSON.parse(candidate)
+    } catch {
+      // A noisy reporter can put the JSON report on one line among other output.
     }
-    mutated = {
-        "numTotalTests": 6,
-        "numFailedTests": 2,
-        "success": False,
-        "testResults": [
-            {
-                "status": "failed",
-                "assertionResults": [
-                    {
-                        "status": "failed",
-                        "failureMessages": ["AssertionError: expected throw"],
-                    }
-                ],
-            }
-        ],
+  }
+}
+
+function classify(mode: string, code: number, raw: string): [Kind, string] {
+  const report = parseReport(raw)
+  if (!report) return ['infra', 'no parseable Vitest JSON report']
+  const total = report.numTotalTests || 0
+  const failed = report.numFailedTests || 0
+  const assertions: string[] = []
+  const infra: string[] = []
+  for (const suite of report.testResults ?? []) {
+    if (suite.status === 'failed' && !suite.assertionResults?.length && suite.message?.trim()) {
+      infra.push(suite.message.trim())
     }
-    import_fail = {
-        "numTotalTests": 0,
-        "numFailedTests": 0,
-        "success": False,
-        "testResults": [
-            {
-                "status": "failed",
-                "message": 'Failed to resolve import "zod"',
-                "assertionResults": [],
-            }
-        ],
+    for (const assertion of suite.assertionResults ?? []) {
+      if (assertion.status === 'failed' && assertion.failureMessages?.length) {
+        assertions.push(assertion.failureMessages[0].split(/\r?\n/, 1)[0].trim())
+      }
     }
+  }
 
-    cases = [
-        ("baseline-healthy", "baseline", 0, json.dumps(healthy), "ok"),
-        ("mutated-assertions", "mutated", 1, json.dumps(mutated), "ok"),
-        ("baseline-no-report", "baseline", 1, "", "infra"),
-        ("baseline-import", "baseline", 1, json.dumps(import_fail), "infra"),
-        ("mutated-import", "mutated", 1, json.dumps(import_fail), "infra"),
-        ("mutated-still-green", "mutated", 0, json.dumps(healthy), "fail"),
-    ]
+  const hint = infra[0] ?? '0 tests collected'
+  if (mode === 'baseline') {
+    if (total <= 0) return ['infra', `baseline collected 0 tests: ${hint}`]
+    if (code !== 0) {
+      const tail = raw.replace(/\r?\n$/, '').split(/\r?\n/).slice(-12).join('\n')
+      return ['fail', `baseline exit ${code} (expected 0)\n${tail}`]
+    }
+    if (failed !== 0 || !report.success) return ['fail', `baseline unhealthy: ${failed}/${total} failed`]
+    return ['ok', `baseline green (${total} tests)`]
+  }
+  if (mode === 'mutated') {
+    if (code === 0) return ['fail', 'mutated oracle still passed (tautological?)']
+    if (total <= 0) return ['infra', `mutated run executed 0 tests: ${hint}`]
+    if (!assertions.length) {
+      return ['infra', infra[0] ?? `non-zero exit but no assertion failures (failedTests=${failed})`]
+    }
+    return ['ok', assertions.slice(0, 3).join('; ')]
+  }
+  throw new Error(`unknown mode: ${mode}`)
+}
 
-    failed = 0
-    for name, mode, code, payload, expect in cases:
-        kind, detail = classify(mode, code, payload)
-        if kind != expect:
-            print(f"  FAIL: {name} expected {expect}, got {kind}: {detail}", file=sys.stderr)
-            failed += 1
-        else:
-            print(f"  PASS: {name} ({kind})")
+function runSelfTest() {
+  const healthy = JSON.stringify({
+    numTotalTests: 6, numFailedTests: 0, success: true,
+    testResults: [{ status: 'passed', assertionResults: [{ status: 'passed', failureMessages: [] }] }],
+  })
+  const mutated = JSON.stringify({
+    numTotalTests: 6, numFailedTests: 2, success: false,
+    testResults: [{
+      status: 'failed',
+      assertionResults: [{ status: 'failed', failureMessages: ['AssertionError: expected throw'] }],
+    }],
+  })
+  const importFail = JSON.stringify({
+    numTotalTests: 0, numFailedTests: 0, success: false,
+    testResults: [{ status: 'failed', message: 'Failed to resolve import "zod"', assertionResults: [] }],
+  })
+  const cases = [
+    ['baseline-healthy', 'baseline', 0, healthy, 'ok'],
+    ['mutated-assertions', 'mutated', 1, mutated, 'ok'],
+    ['baseline-no-report', 'baseline', 1, '', 'infra'],
+    ['baseline-import', 'baseline', 1, importFail, 'infra'],
+    ['mutated-import', 'mutated', 1, importFail, 'infra'],
+    ['mutated-still-green', 'mutated', 0, healthy, 'fail'],
+  ] as const
+  let failed = 0
+  for (const [name, mode, code, payload, expected] of cases) {
+    const [kind, detail] = classify(mode, code, payload)
+    if (kind !== expected) {
+      console.error(`  FAIL: ${name} expected ${expected}, got ${kind}: ${detail}`)
+      failed++
+    } else {
+      console.log(`  PASS: ${name} (${kind})`)
+    }
+  }
+  if (failed) {
+    console.error(`self-test: ${failed} classifier case(s) failed`)
+    process.exit(1)
+  }
+  console.log('self-test: classifier OK')
+}
 
-    if failed:
-        raise SystemExit(f"self-test: {failed} classifier case(s) failed")
-    print("self-test: classifier OK")
-
-
-if __name__ == "__main__":
-    if len(sys.argv) >= 2 and sys.argv[1] == "--self-test":
-        run_self_test()
-        sys.exit(0)
-
-    mode = sys.argv[1]
-    exit_code = int(sys.argv[2])
-    raw_path = sys.argv[3]
-    raw_output = open(raw_path, encoding="utf-8").read()
-    kind, detail = classify(mode, exit_code, raw_output)
-    print(kind)
-    print(detail)
-PY
+const [mode, exitCode, rawPath] = process.argv.slice(2)
+if (mode === '--self-test') {
+  runSelfTest()
+} else {
+  const [kind, detail] = classify(mode, Number(exitCode), await Bun.file(rawPath).text())
+  console.log(kind)
+  console.log(detail)
+}
+TS
 }
 
 run_oracle() {
@@ -263,23 +204,17 @@ if [[ "${BASELINE_KIND}" != "ok" ]]; then
 fi
 echo "  ${BASELINE_DETAIL}"
 
-python3 - "${TEMP_DIR}/${REL}" <<'PY'
-import pathlib
-import re
-import sys
-
-path = pathlib.Path(sys.argv[1])
-text = path.read_text()
-pat = re.compile(
-    r"function isGlobOrNullOrigin\([^)]*\):\s*boolean\s*\{.*?\n\}",
-    re.S,
-)
-match = pat.search(text)
-if not match:
-    sys.exit(f"FAIL: could not locate isGlobOrNullOrigin body in {path}")
-mutated = "function isGlobOrNullOrigin(_o: string): boolean {\n  return false\n}"
-path.write_text(text[: match.start()] + mutated + text[match.end() :])
-PY
+bun --no-env-file --config="$ROOT/config/kit/bunfig.gates.toml" run - "${TEMP_DIR}/${REL}" <<'TS'
+const path = process.argv[2]
+const file = Bun.file(path)
+const text = await file.text()
+const pattern = /function isGlobOrNullOrigin\([^)]*\):\s*boolean\s*\{.*?\n\}/s
+if (!pattern.test(text)) {
+  console.error(`FAIL: could not locate isGlobOrNullOrigin body in ${path}`)
+  process.exit(1)
+}
+await Bun.write(file, text.replace(pattern, 'function isGlobOrNullOrigin(_o: string): boolean {\n  return false\n}'))
+TS
 
 echo "== CP-FALSIFY mutated oracle =="
 run_oracle "${TEMP_DIR}/packages/auth"
