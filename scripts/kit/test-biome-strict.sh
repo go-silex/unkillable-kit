@@ -54,39 +54,43 @@ cp "$ROOT/.gitignore" "$TMP/.gitignore"
 
 # Config contract. A raised threshold or a warn/info demotion fails here,
 # even if a later plant happens to sit under the new cap.
-if python3 - "$CFG" <<'PY'
-import json, sys
-cfg = json.load(open(sys.argv[1]))
-rules = cfg["linter"]["rules"]
-any_level = rules.get("suspicious", {}).get("noExplicitAny")
-complexity = rules.get("complexity")
-nursery = rules.get("nursery")
-errors = []
-if any_level != "error":
-    errors.append(f"noExplicitAny is {any_level!r}, want error")
-if not isinstance(complexity, dict) or complexity.get("preset") != "all":
-    errors.append(f"complexity group is not preset all: {complexity!r}")
-else:
-    cog = complexity.get("noExcessiveCognitiveComplexity")
-    level = cog.get("level") if isinstance(cog, dict) else cog
-    if level != "error":
-        errors.append(f"noExcessiveCognitiveComplexity level is {level!r}, want error")
-    options = cog.get("options") if isinstance(cog, dict) else None
-    cap = None if not options else options.get("maxAllowedComplexity")
-    if cap not in (None, 15):
-        errors.append(f"maxAllowedComplexity is {cap!r}, want default 15 (not raised)")
-    if complexity.get("noVoid") != "off":
-        errors.append("noVoid must stay off: void is the floating-promise marker")
-    if complexity.get("useMaxParams") != "off":
-        errors.append("useMaxParams must stay off: isolation coordinates exceed a 4-cap")
-if nursery is not None:
-    errors.append(f"nursery must stay unset (noise not tenable), got {nursery!r}")
-if errors:
-    print("FAIL: biome.json contract", file=sys.stderr)
-    for e in errors:
-        print("  " + e, file=sys.stderr)
-    sys.exit(1)
-PY
+if bun --no-env-file --config="$ROOT/config/kit/bunfig.gates.toml" run - "$CFG" <<'TS'
+const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
+const { linter: { rules } } = JSON.parse(decoder.decode(await Bun.file(process.argv[2]).bytes()))
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value)
+function pyTruthy(value: unknown): boolean {
+  if (Array.isArray(value)) return value.length > 0
+  if (isRecord(value)) return Object.keys(value).length > 0
+  return Boolean(value)
+}
+if (!isRecord(rules) || (Object.hasOwn(rules, 'suspicious') && !isRecord(rules.suspicious))) {
+  throw new Error('Biome rules and suspicious group must be objects')
+}
+const anyLevel = isRecord(rules.suspicious) ? rules.suspicious.noExplicitAny : undefined
+const { complexity, nursery } = rules
+const errors: string[] = []
+const show = (value: unknown) => JSON.stringify(value) ?? 'undefined'
+if (anyLevel !== 'error') errors.push(`noExplicitAny is ${show(anyLevel)}, want error`)
+if (!isRecord(complexity) || complexity.preset !== 'all') {
+  errors.push(`complexity group is not preset all: ${show(complexity)}`)
+} else {
+  const cog = complexity.noExcessiveCognitiveComplexity
+  const level = isRecord(cog) ? cog.level : cog
+  if (level !== 'error') errors.push(`noExcessiveCognitiveComplexity level is ${show(level)}, want error`)
+  const options = isRecord(cog) ? cog.options : undefined
+  if (pyTruthy(options) && !isRecord(options)) throw new Error('Complexity options must be an object')
+  const cap = isRecord(options) ? options.maxAllowedComplexity : undefined
+  if (cap != null && cap !== 15) errors.push(`maxAllowedComplexity is ${show(cap)}, want default 15 (not raised)`)
+  if (complexity.noVoid !== 'off') errors.push('noVoid must stay off: void is the floating-promise marker')
+  if (complexity.useMaxParams !== 'off') errors.push('useMaxParams must stay off: isolation coordinates exceed a 4-cap')
+}
+if (nursery != null) errors.push(`nursery must stay unset (noise not tenable), got ${show(nursery)}`)
+if (errors.length > 0) {
+  console.error(`FAIL: biome.json contract\n  ${errors.join('\n  ')}`)
+  process.exit(1)
+}
+TS
 then
   pass "biome.json contract"
 else

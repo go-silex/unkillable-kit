@@ -2,7 +2,14 @@ import { Button, Skeleton } from '@kit/ui'
 import { useNavigate, useRouterState } from '@tanstack/react-router'
 import { type ReactNode, useEffect } from 'react'
 import { toast } from 'sonner'
-import { isPlatformActor, isUnauthorized, type MeResponse, useMe } from '../lib/auth'
+import {
+  isPlatformActor,
+  isUnauthorized,
+  type MeResponse,
+  principalIdentity,
+  useMe,
+  useSessionRecheckBoundary,
+} from '../lib/auth'
 import { useImpersonationRecovery } from '../lib/impersonation'
 import { useLocale } from '../lib/locale'
 import { OrgProvider } from '../lib/org-context'
@@ -115,13 +122,14 @@ function AuthenticatedShell({
 
 export function AuthGate({ children, mode = 'app' }: { children: ReactNode; mode?: ShellMode }) {
   const me = useMe()
+  const unmounting = useSessionRecheckBoundary()
   const recovery = useImpersonationRecovery()
   const navigate = useNavigate()
   const { m } = useLocale()
   const pathname = useRouterState({ select: (state) => state.location.pathname })
-  const unauth =
-    !(recovery || me.isLoading) && (isUnauthorized(me.error) || !(me.isError || me.data))
-  const hardError = !me.isLoading && me.isError && !isUnauthorized(me.error)
+  const loading = unmounting || me.isPending || me.isLoading
+  const unauth = !(recovery || loading) && (isUnauthorized(me.error) || !(me.isError || me.data))
+  const hardError = !loading && me.isError && !isUnauthorized(me.error)
 
   useEffect(() => {
     if (unauth) {
@@ -129,13 +137,13 @@ export function AuthGate({ children, mode = 'app' }: { children: ReactNode; mode
     }
   }, [unauth, navigate])
 
-  useDelegationRedirect(Boolean(!recovery && me.data?.impersonation?.active), pathname)
+  useDelegationRedirect(Boolean(!(loading || recovery) && me.data?.impersonation?.active), pathname)
 
   if (recovery) {
     return <ImpersonationBanner recovery />
   }
 
-  if (me.isLoading) {
+  if (loading) {
     return (
       <div className="flex min-h-svh items-center justify-center p-8">
         <div className="w-full max-w-sm flex flex-col gap-3">
@@ -158,7 +166,12 @@ export function AuthGate({ children, mode = 'app' }: { children: ReactNode; mode
   }
 
   return (
-    <AuthenticatedShell me={me.data} pathname={pathname} mode={mode}>
+    <AuthenticatedShell
+      key={principalIdentity(me.data)}
+      me={me.data}
+      pathname={pathname}
+      mode={mode}
+    >
       {children}
     </AuthenticatedShell>
   )
