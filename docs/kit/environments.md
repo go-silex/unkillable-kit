@@ -13,14 +13,15 @@
 
 **Status**
 
-| Surface                            | Today                                                                                                                         |
-| ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| Protocol (this page)               | Normative                                                                                                                     |
-| Kit `apps/example-*/wrangler.toml` | Top-level = **local** · `[env.production]` = showcase · **no** `[env.staging]`                                                |
-| Kit git                            | **`main` only.** Do not create `staging` in the Kit.                                                                          |
-| Kit CD (`scripts/kit/cf-builds/*`) | Requires CI-gated `deploy/main` and always uses `--env production`; copying it to Product `staging` writes **production** D1. |
-| Product `apps/<product>-*`         | Owns `[env.staging]` / `[env.production]` (new files, zero-edit).                                                             |
-| Product git                        | **Trunk.** PRs land on `main`. Optional staging CD pins `staging` from `deploy/main`, not a second landing branch.            |
+- This page is normative.
+- Kit `apps/example-*/wrangler.toml`: top-level is **local**; `[env.production]` is
+  showcase; there is **no** `[env.staging]`.
+- Kit Git is **`main` only**. Do not create `staging` in the Kit.
+- Kit CD (`scripts/kit/cf-builds/*`) requires CI-gated `deploy/main` and always uses
+  `--env production`; copying it to Product `staging` writes **production** D1.
+- Product `apps/<product>-*` owns `[env.staging]` and `[env.production]` (new files,
+  zero-edit). Product PRs land on `main`; optional staging CD pins `staging` from
+  `deploy/main`, not a second landing branch.
 
 Provisioning kit example staging is **B4**. Products do not wait — they add `[env.staging]` in **product** wrangler and **product** CD.
 
