@@ -4,6 +4,8 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+## unkillable-kit/v0.16.0 — 2026-11-29
+
 ### Root
 
 - `bun run kit-upgrade` commits the Kit merge as `chore(kit): merge Kit <first 12 hex of the tip>`,
