@@ -1,4 +1,4 @@
-#!/usr/bin/env node
+#!/usr/bin/env bun
 import { execFileSync } from 'node:child_process'
 /**
  * ADR-0009 D5 tree classifier — shared by extract-dry-run and (future) zero-edit.
@@ -10,26 +10,32 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-function loadJson(path, label) {
+type Mode = 'kit' | 'product'
+type Options = { root: string; zonesFile?: string; modeEnv?: string; harnessSentinel?: string }
+
+function loadJson<T>(path: string, label: string): T | null {
   if (!existsSync(path)) return null
   try {
     return JSON.parse(readFileSync(path, 'utf8'))
   } catch (e) {
-    throw new Error(`invalid JSON (${label}): ${path}: ${e.message}`)
+    throw new Error(
+      `invalid JSON (${label}): ${path}: ${e instanceof Error ? e.message : String(e)}`,
+    )
   }
 }
 
-function git(root, args, { allowFail = false } = {}) {
+function git(root: string, args: string[], { allowFail = false } = {}) {
   try {
     return execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim()
   } catch (e) {
     if (allowFail) return ''
-    const err = (e.stderr || e.message || '').toString()
+    const error = e as { stderr?: Buffer | string; message?: string }
+    const err = (error.stderr || error.message || '').toString()
     throw new Error(`git ${args.join(' ')} failed:\n${err}`)
   }
 }
 
-function normalizeOriginUrl(url) {
+function normalizeOriginUrl(url: string) {
   let u = (url || '').trim()
   if (!u) return ''
   u = u.replace(/\.git$/, '')
@@ -40,7 +46,17 @@ function normalizeOriginUrl(url) {
   return u
 }
 
-function classifyFromMarkers({ hasInheritance, onAllowlist, identity, inheritanceFile }) {
+function classifyFromMarkers({
+  hasInheritance,
+  onAllowlist,
+  identity,
+  inheritanceFile,
+}: {
+  hasInheritance: boolean
+  onAllowlist: boolean
+  identity: string
+  inheritanceFile: string
+}): Mode {
   if (hasInheritance) {
     if (onAllowlist) {
       throw new Error(
@@ -57,7 +73,7 @@ function classifyFromMarkers({ hasInheritance, onAllowlist, identity, inheritanc
   )
 }
 
-function modeFromHarness(modeEnv, classifiedMode, harnessSentinel) {
+function modeFromHarness(modeEnv: string, classifiedMode: Mode, harnessSentinel: string): Mode {
   const harnessOk = modeEnv && harnessSentinel && existsSync(harnessSentinel)
   if (!harnessOk) {
     throw new Error(
@@ -72,23 +88,18 @@ function modeFromHarness(modeEnv, classifiedMode, harnessSentinel) {
   return classifiedMode === 'kit' ? 'kit' : 'product'
 }
 
-/**
- * @param {{
- *   root: string
- *   zonesFile?: string
- *   modeEnv?: string
- *   harnessSentinel?: string
- * }} opts
- * @returns {{ mode: 'kit' | 'product', identity: string, classifiedMode: 'kit' | 'product' }}
- */
 export function resolveTreeIdentity({
   root,
   zonesFile = 'config/kit/zero-edit-zones.json',
   modeEnv = '',
   harnessSentinel = '',
-}) {
+}: Options): { mode: Mode; identity: string; classifiedMode: Mode } {
   const zonesPath = join(root, zonesFile)
-  const zones = loadJson(zonesPath, 'zones')
+  const zones = loadJson<{
+    version?: number
+    inheritance_file?: string
+    kit_origin_allowlist?: string[]
+  }>(zonesPath, 'zones')
   if (zones?.version !== 1) {
     throw new Error(`zones config must have version: 1 (${zonesPath})`)
   }
@@ -103,7 +114,7 @@ export function resolveTreeIdentity({
   const identity = ghRepo || originId
   const onAllowlist = identity !== '' && allowlist.has(identity)
 
-  const inheritanceDoc = loadJson(inheritancePath, 'inheritance')
+  const inheritanceDoc = loadJson<{ upstreamCommit?: unknown }>(inheritancePath, 'inheritance')
   const hasInheritance = Boolean(inheritanceDoc?.upstreamCommit)
   const classifiedMode = classifyFromMarkers({
     hasInheritance,
@@ -130,7 +141,7 @@ if (isMain) {
     const { mode, identity } = resolveTreeIdentity({ root, modeEnv, harnessSentinel })
     console.log(`mode=${mode} identity=${identity || '(none)'}`)
   } catch (e) {
-    console.error(`resolve-tree-identity: ${e.message}`)
+    console.error(`resolve-tree-identity: ${e instanceof Error ? e.message : String(e)}`)
     process.exit(1)
   }
 }

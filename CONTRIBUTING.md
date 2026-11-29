@@ -90,7 +90,7 @@ test ! -e "$fresh/.git/objects/info/alternates"
 (
   cd "$fresh"
   bun install --frozen-lockfile --minimum-release-age 0
-  node scripts/kit/resolve-tree-identity.mjs
+  bun --no-env-file --config=config/kit/bunfig.gates.toml scripts/kit/resolve-tree-identity.ts
   bun run validate:full
 )
 ```

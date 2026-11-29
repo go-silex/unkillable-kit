@@ -1,6 +1,5 @@
-'use strict'
 // Bare issue/PR reference detector shared by check-qualified-refs.ts (files) and
-// commitlint.config.cjs (commit messages). One definition, so the two gates cannot drift.
+// commitlint.config.ts (commit messages). One definition, so the two gates cannot drift.
 //
 // Two repositories number their issues and PRs independently, so a bare `#N` is ambiguous.
 // A reference is qualified when written `owner/repo#N` or as a full URL. Bare means a `#`
@@ -14,20 +13,18 @@ const LINK_TARGET_RE = /\]\([^)\s]*/g
 const DEBT_PIN_RE = /DEBT:[a-z0-9]+(?:-[a-z0-9]+)*\s+#\d+/g
 const REF_RE = /(?<![\w&${])#(\d{1,5})(?!\w)/g
 
-function mask(text, re) {
+function mask(text: string, re: RegExp) {
   return text.replace(re, (m) => ' '.repeat(m.length))
 }
 
 /**
- * @param {string} text
- * @param {{ markdown?: boolean }} [options] markdown: a `[#N]` bracket is a reference,
+ * In Markdown, a `[#N]` bracket is a reference,
  *   not a CSS class such as `bg-[#333]`; outside Markdown it is only one when a link follows.
- * @returns {{ index: number, ref: string }[]}
  */
-function findBareRefs(text, options = {}) {
+export function findBareRefs(text: string, options: { markdown?: boolean } = {}) {
   const markdown = options.markdown === true
   const masked = mask(mask(mask(text, URL_RE), LINK_TARGET_RE), DEBT_PIN_RE)
-  const found = []
+  const found: { index: number; ref: string }[] = []
   for (const match of masked.matchAll(REF_RE)) {
     const before = masked[match.index - 1]
     if (before === '[' && !markdown && !masked.startsWith('](', match.index + match[0].length)) {
@@ -37,5 +34,3 @@ function findBareRefs(text, options = {}) {
   }
   return found
 }
-
-module.exports = { findBareRefs }

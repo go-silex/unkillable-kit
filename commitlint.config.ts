@@ -1,9 +1,13 @@
-const { findBareRefs } = require('./scripts/kit/lib/bare-issue-ref.cjs')
+import { findBareRefs } from './scripts/kit/lib/bare-issue-ref.ts'
 
 // Two repositories number their issues independently, so a bare `#N` is ambiguous. Header, body and
 // footer must reference issues as `owner/repo#N` (trailer `Refs: Roxabi/roxabi-boilerplate-cf#240`
 // or `Closes Roxabi/roxabi-boilerplate-cf#240`), never in the scope. Same detector as `doc:check`.
-const noBareIssueRef = (parsed) => {
+function noBareIssueRef(parsed: {
+  header?: string | null
+  body?: string | null
+  footer?: string | null
+}): [boolean, string] {
   const hits = [parsed.header, parsed.body, parsed.footer]
     .filter((part) => typeof part === 'string')
     .flatMap((part) => findBareRefs(part, { markdown: true }))
@@ -14,7 +18,7 @@ const noBareIssueRef = (parsed) => {
   ]
 }
 
-module.exports = {
+export default {
   extends: ['@commitlint/config-conventional'],
   plugins: [{ rules: { 'no-bare-issue-ref': noBareIssueRef } }],
   rules: { 'no-bare-issue-ref': [2, 'always'] },

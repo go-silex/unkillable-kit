@@ -128,15 +128,16 @@ HOOK_CMD='node_modules/.bin/lefthook run commit-msg {1}'
 PERMISSIVE='{"extends":["@commitlint/config-conventional"],"rules":{"type-enum":[2,"always",["feat","fix","wip"]]}}'
 BARE_MSG=$'feat(tasks): add tasks\n\nsee #12'  # qualified-refs:ignore — fixture data
 UNPINNED_CMD='bunx commitlint --edit {1}'
-PINNED_CMD='node_modules/.bin/commitlint --config commitlint.config.cjs --edit {1}'
+PINNED_CMD='bun --no-env-file --config=config/kit/bunfig.gates.toml node_modules/.bin/commitlint --config commitlint.config.ts --edit {1}'
 
 # shadow_fixture <name> <path> <content> — kit config + detector + a planted root config; node_modules shared.
 shadow_fixture() {
   local dir="$TMP/shadow-$1"
-  mkdir -p "$dir/scripts/kit/lib" "$(dirname "$dir/$2")"
+  mkdir -p "$dir/config/kit" "$dir/scripts/kit/lib" "$(dirname "$dir/$2")"
   git init -q "$dir"
-  cp "$ROOT/commitlint.config.cjs" "$dir/"
-  cp "$ROOT/scripts/kit/lib/bare-issue-ref.cjs" "$dir/scripts/kit/lib/"
+  cp "$ROOT/config/kit/bunfig.gates.toml" "$dir/config/kit/"
+  cp "$ROOT/commitlint.config.ts" "$dir/"
+  cp "$ROOT/scripts/kit/lib/bare-issue-ref.ts" "$dir/scripts/kit/lib/"
   cp "$ROOT/lefthook.yml" "$dir/"
   cp "$ROOT/scripts/kit/lefthook-commit-msg.sh" "$dir/scripts/kit/"
   ln -s "$ROOT/node_modules" "$dir/node_modules"

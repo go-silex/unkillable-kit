@@ -47,7 +47,7 @@ for flags in '0 0' '0 1' '1 0' '1 1'; do
   mkdir -p "$fixture/apps/fixture-api" "$fixture/scripts/kit" "$fixture/docs/kit/templates"
   mkdir -p "$fixture/apps/mcp-example/"{src,scripts}
   cp apps/mcp-example/src/{catalogue.ts,index.ts,index.test.ts} "$fixture/apps/mcp-example/src/"
-  cp apps/mcp-example/scripts/stdio-smoke.mjs "$fixture/apps/mcp-example/scripts/"
+  cp apps/mcp-example/scripts/stdio-smoke.ts "$fixture/apps/mcp-example/scripts/"
   cp apps/mcp-example/tsconfig.json "$fixture/apps/mcp-example/"
   cp docs/kit/templates/product-{ci.example.yml,validate.example.sh} "$fixture/docs/kit/templates/"
   printf '{}\n' > "$fixture/package.json"

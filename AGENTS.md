@@ -49,7 +49,7 @@ Product repositories inherit this kit through a fetch-only `upstream` and compos
 - Never dual-edit kit paths in a product without a documented, time-boxed exception.
 - Treat [`docs/kit/product-consumer-contract.md`](docs/kit/product-consumer-contract.md) as the complete contract and [`docs/kit/playbooks/start-product.md`](docs/kit/playbooks/start-product.md) as the onboarding path.
 
-Clone role ≠ this file — `node scripts/kit/resolve-tree-identity.mjs` (origin + inheritance marker). HEAD vs mirror URL: operator SSoT.
+Clone role ≠ this file — `bun --no-env-file --config=config/kit/bunfig.gates.toml scripts/kit/resolve-tree-identity.ts` (origin + inheritance marker). HEAD vs mirror URL: operator SSoT.
 
 ## Hard agent rules
 

@@ -3,7 +3,7 @@
  * Bare issue/PR references (`#N`) are ambiguous across the two repositories that number their
  * issues independently. Tracked Markdown and the comments and messages of code and config must write
  * `owner/repo#N` or a full URL. `bun run doc:check` runs this next to check-doc-hygiene.ts; the
- * detector (scripts/kit/lib/bare-issue-ref.cjs) is the one commitlint.config.cjs uses for commits.
+ * detector (scripts/kit/lib/bare-issue-ref.ts) is the one commitlint.config.ts uses for commits.
  *
  * Scope: tracked + untracked-not-ignored files. Out of scope: applied D1 migrations (any .sql
  * under a migrations directory): their bytes are sha256-pinned by the kit-schema catalog, so a
@@ -13,13 +13,8 @@
 
 import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
-import { createRequire } from 'node:module'
 import { extname, join, resolve } from 'node:path'
-
-// CommonJS on purpose: commitlint.config.cjs requires the same file.
-const { findBareRefs } = createRequire(import.meta.url)('./lib/bare-issue-ref.cjs') as {
-  findBareRefs: (text: string, options?: { markdown?: boolean }) => { index: number; ref: string }[]
-}
+import { findBareRefs } from './lib/bare-issue-ref.ts'
 
 const ROOT = realpathSync(
   resolve(process.env.QUALIFIED_REFS_ROOT ?? join(import.meta.dirname, '../..')),
