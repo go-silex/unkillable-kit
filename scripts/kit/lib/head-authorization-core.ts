@@ -1,14 +1,65 @@
 // Copyright (c) UnkillableCompanies
 // SPDX-License-Identifier: MIT
-'use strict'
-/** @typedef {{repositoryId:number, operatorIds:number[], appId:number, botUserId:number}} Policy */
-/** @typedef {{repositoryId:number, pullRequestId:number, pullRequest:number, headSha:string, baseRef:string, baseSha:string, authorId:number}} Scope */
-/** @typedef {{version:number, kind:string, operationId:string, repositoryId:number, pullRequestId:number, pullRequest:number, headSha:string, baseRef:string, baseSha:string, lane:string, source:string, previous:number|null, evidence:string}} AuthorizationRecord */
-/** @typedef {{id:number, node_id:string, body:string, created_at?:string, user:{id:number,type:string}, performed_via_github_app:{id:number}|null}} Comment */
-/** @typedef {{comment:Comment, issuer:'operator'|'machine'}} StreamEntry */
-/** @typedef {{id:number, nodeId:string, repositoryId:number, pullRequestId:number, lastEditedAt:string|null}} Proof */
-/** @typedef {{id:number, operationId:string|null, body:string, record:AuthorizationRecord|null}} Receipt */
-/** @typedef {{allowed:true, receipt:Receipt & {record:AuthorizationRecord}, reason:null, previous:number} | {allowed:false, receipt:Receipt|null, reason:string, previous:number|null}} Projection */
+export type Policy = {
+  repositoryId: number
+  operatorIds: number[]
+  appId: number
+  botUserId: number
+}
+export type Scope = {
+  repositoryId: number
+  pullRequestId: number
+  pullRequest: number
+  headSha: string
+  baseRef: string
+  baseSha: string
+  authorId: number
+}
+export type AuthorizationRecord = {
+  version: number
+  kind: string
+  operationId: string
+  repositoryId: number
+  pullRequestId: number
+  pullRequest: number
+  headSha: string
+  baseRef: string
+  baseSha: string
+  lane: string
+  source: string
+  previous: number | null
+  evidence: string
+}
+export type Comment = {
+  id: number
+  node_id: string
+  body: string
+  created_at?: string
+  user: { id: number; type: string }
+  performed_via_github_app: { id: number } | null
+}
+type StreamEntry = { comment: Comment; issuer: 'operator' | 'machine' }
+export type Proof = {
+  id: number
+  nodeId: string
+  repositoryId: number
+  pullRequestId: number
+  lastEditedAt: string | null
+}
+export type Receipt = {
+  id: number
+  operationId: string | null
+  body: string
+  record: AuthorizationRecord | null
+}
+type Projection =
+  | {
+      allowed: true
+      receipt: Receipt & { record: AuthorizationRecord }
+      reason: null
+      previous: number
+    }
+  | { allowed: false; receipt: Receipt | null; reason: string; previous: number | null }
 
 const PREFIX = '<!-- kit-head-authorization:v1 -->\n'
 const keys = [
@@ -26,16 +77,14 @@ const keys = [
   'previous',
   'evidence',
 ]
-/** @param {unknown} n @returns {n is number} */
-const positive = (n) => typeof n === 'number' && Number.isSafeInteger(n) && n > 0
-/** @param {unknown} s @returns {s is string} */
-const bounded = (s) => typeof s === 'string' && s.length > 0 && s.length <= 1024
-/** @param {unknown} s @returns {s is string} */
-const sha = (s) => typeof s === 'string' && /^[0-9a-f]{40}$/.test(s)
-/** @param {unknown} value @returns {value is AuthorizationRecord} */
-function valid(value) {
+const positive = (n: unknown): n is number =>
+  typeof n === 'number' && Number.isSafeInteger(n) && n > 0
+const bounded = (s: unknown): s is string =>
+  typeof s === 'string' && s.length > 0 && s.length <= 1024
+const sha = (s: unknown): s is string => typeof s === 'string' && /^[0-9a-f]{40}$/.test(s)
+function valid(value: unknown): value is AuthorizationRecord {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false
-  const r = /** @type {Record<string, unknown>} */ (value)
+  const r = value as Record<string, unknown>
   return (
     Object.keys(r).length === keys.length &&
     keys.every((k, i) => Object.keys(r)[i] === k) &&
@@ -55,24 +104,20 @@ function valid(value) {
           (r.lane === 'dependabot' && r.source === 'dependabot'))))
   )
 }
-/** @param {AuthorizationRecord} record */
-function render(record) {
+function render(record: AuthorizationRecord) {
   if (!valid(record)) throw new Error('invalid authorization record')
   return PREFIX + JSON.stringify(record)
 }
-/** @param {string} body @returns {AuthorizationRecord|null} */
-function decode(body) {
+function decode(body: string): AuthorizationRecord | null {
   if (typeof body !== 'string' || !body.startsWith(PREFIX)) return null
   try {
-    /** @type {unknown} */
-    const record = JSON.parse(body.slice(PREFIX.length))
+    const record: unknown = JSON.parse(body.slice(PREFIX.length))
     return valid(record) && render(record) === body ? record : null
   } catch {
     return null
   }
 }
-/** @param {Comment} comment @param {Policy} policy @returns {'operator'|'machine'|null} */
-function classifyIssuer(comment, policy) {
+function classifyIssuer(comment: Comment, policy: Policy): 'operator' | 'machine' | null {
   const id = comment?.user?.id
   const app = comment?.performed_via_github_app?.id
   if (
@@ -86,8 +131,7 @@ function classifyIssuer(comment, policy) {
     return 'machine'
   return null
 }
-/** @param {Comment} comment */
-function validateIssuerIdentity(comment) {
+function validateIssuerIdentity(comment: Comment) {
   if (
     typeof comment.body === 'string' &&
     comment.body.startsWith(PREFIX) &&
@@ -100,8 +144,7 @@ function validateIssuerIdentity(comment) {
     throw new Error('incomplete protocol issuer identity')
   }
 }
-/** @param {Comment[]} comments @param {Policy} policy */
-function authenticatedStream(comments, policy) {
+function authenticatedStream(comments: Comment[], policy: Policy) {
   if (!Array.isArray(comments)) throw new Error('incomplete authorization stream')
   let last = 0
   const stream = []
@@ -118,16 +161,14 @@ function authenticatedStream(comments, policy) {
 
 // Only the new CI App records are conditional. Historical and explicit stops
 // keep their original semantics, including for readers of protocol v1.
-/** @param {AuthorizationRecord|null} record @param {StreamEntry['issuer']} issuer */
-function eventWithdrawal(record, issuer) {
+function eventWithdrawal(record: AuthorizationRecord | null, issuer: StreamEntry['issuer']) {
   return (
     issuer === 'machine' &&
     record?.kind === 'withdraw' &&
     /^merge-revoke:event:[1-9][0-9]*$/.test(record.operationId)
   )
 }
-/** @param {StreamEntry[]} stream */
-function eventWithdrawalStart(stream) {
+function eventWithdrawalStart(stream: StreamEntry[]) {
   let start = stream.length
   while (start > 0) {
     const { comment, issuer } = stream[start - 1]
@@ -136,32 +177,27 @@ function eventWithdrawalStart(stream) {
   }
   return start
 }
-/** @param {Comment[]} comments @param {Policy} policy */
-function authorizationProofTargets(comments, policy) {
+function authorizationProofTargets(comments: Comment[], policy: Policy) {
   const stream = authenticatedStream(comments, policy)
   return stream.slice(Math.max(0, eventWithdrawalStart(stream) - 2)).map(({ comment }) => comment)
 }
-/** @param {Comment} comment @param {AuthorizationRecord|null} record */
-function toReceipt(comment, record) {
+function toReceipt(comment: Comment, record: AuthorizationRecord | null) {
   return { id: comment.id, operationId: record?.operationId ?? null, body: comment.body, record }
 }
-/** @param {StreamEntry[]} stream @param {number} index @param {string} operationId */
-function duplicateOperation(stream, index, operationId) {
+function duplicateOperation(stream: StreamEntry[], index: number, operationId: string) {
   for (let i = 0; i < index; i++) {
     if (decode(stream[i].comment.body)?.operationId === operationId) return true
   }
   return false
 }
-/** @param {AuthorizationRecord} record @param {Scope} scope */
-function wrongPullRequest(record, scope) {
+function wrongPullRequest(record: AuthorizationRecord, scope: Scope) {
   return (
     record.repositoryId !== scope.repositoryId ||
     record.pullRequestId !== scope.pullRequestId ||
     record.pullRequest !== scope.pullRequest
   )
 }
-/** @param {Policy} policy @param {Scope} scope */
-function validateContext(policy, scope) {
+function validateContext(policy: Policy, scope: Scope) {
   if (
     !(
       policy &&
@@ -187,24 +223,25 @@ function validateContext(policy, scope) {
   )
     throw new Error('invalid authorization scope')
 }
-/** @param {AuthorizationRecord} record @param {Scope} scope */
-function scopeMismatch(record, scope) {
+function scopeMismatch(record: AuthorizationRecord, scope: Scope) {
   return (
     wrongPullRequest(record, scope) ||
     record.headSha !== scope.headSha ||
     record.baseRef !== scope.baseRef
   )
 }
-/** @param {AuthorizationRecord} record @param {'operator'|'machine'} issuer @param {Scope} scope */
-function issuerMismatch(record, issuer, scope) {
+function issuerMismatch(record: AuthorizationRecord, issuer: 'operator' | 'machine', scope: Scope) {
   return (
     (record.lane === 'reviewed' && issuer !== 'operator') ||
     (record.lane === 'dependabot' &&
       (issuer !== 'machine' || scope.authorId !== 49699333 || record.baseSha !== scope.baseSha))
   )
 }
-/** @param {StreamEntry[]} stream @param {Scope} scope @param {(c:Comment,requireUnedited:boolean)=>unknown} proof */
-function selectAuthorization(stream, scope, proof) {
+function selectAuthorization(
+  stream: StreamEntry[],
+  scope: Scope,
+  proof: (c: Comment, requireUnedited: boolean) => unknown,
+) {
   const start = eventWithdrawalStart(stream)
   let index = start - 1
   for (let i = start; i < stream.length; i++) {
@@ -225,15 +262,23 @@ function selectAuthorization(stream, scope, proof) {
   return { index, reason: null }
 }
 
-/** @param {{comments:Comment[], policy:Policy, scope:Scope, proofs:Record<number,Proof>}} input @returns {Projection} */
-function project({ comments, policy, scope, proofs }) {
+function project({
+  comments,
+  policy,
+  scope,
+  proofs,
+}: {
+  comments: Comment[]
+  policy: Policy
+  scope: Scope
+  proofs: Record<number, Proof>
+}): Projection {
   validateContext(policy, scope)
   const stream = authenticatedStream(comments, policy)
   const previous = stream.at(-1)?.comment.id ?? null
   if (previous === null)
     return { allowed: false, receipt: null, reason: 'no authorization', previous }
-  /** @param {Comment} c @param {boolean} requireUnedited */
-  const proof = (c, requireUnedited) => {
+  const proof = (c: Comment, requireUnedited: boolean) => {
     const p = proofs?.[c.id]
     return (
       p &&
@@ -252,8 +297,7 @@ function project({ comments, policy, scope, proofs }) {
   const { comment, issuer } = stream[index]
   const record = decode(comment.body)
   const receipt = toReceipt(comment, record)
-  /** @param {string} reason @returns {Projection} */
-  const hold = (reason) => ({ allowed: false, receipt, reason, previous })
+  const hold = (reason: string): Projection => ({ allowed: false, receipt, reason, previous })
   if (reason) return hold(reason)
   if (!record) return hold('malformed authorization')
   if (duplicateOperation(stream, index, record.operationId)) return hold('duplicate operation ID')
@@ -268,4 +312,5 @@ function project({ comments, policy, scope, proofs }) {
   if (predecessor && !proof(predecessor.comment, false)) return hold('predecessor unproven')
   return { allowed: true, receipt: { ...receipt, record }, reason: null, previous }
 }
-module.exports = { PREFIX, render, decode, classifyIssuer, authorizationProofTargets, project }
+
+export { authorizationProofTargets, classifyIssuer, decode, PREFIX, project, render }
