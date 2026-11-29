@@ -33,6 +33,7 @@ const config: KnipConfig = {
         'scripts/kit/resolve-tree-identity.ts',
         'scripts/kit/root-gate-coverage-floors.ts',
         'scripts/kit/lib/merge-gate.cjs',
+        'scripts/kit/record-merge-gate-transport.ts',
         'scripts/kit/lib/head-authorization.cjs',
         'scripts/kit/lib/build-hoist-fixture.ts',
         'scripts/kit/lib/inject-lock-duplicate.ts',

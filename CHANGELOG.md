@@ -4,6 +4,21 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+### Example Web
+
+- On a protected 401, the app closes the protected screen and checks the session. An expired
+  session returns to sign-in; a valid session reloads the screen without retrying in a loop.
+  Changing principals also closes open dialogs from the previous session
+  (go-silex/unkillable-kit#262).
+
+### CI
+
+- Jobs that hold a CI App token (deploy gate, release preparation, staging pin, Dependabot alerts)
+  install a fresh Bun instead of restoring one from the Actions cache, as deploy verification
+  already does. No Product action.
+
+### Root
+
 - The file-length, folder-size, Zod-major, AGENTS ADR and Wrangler migrations checks now run on Bun. Existing package commands, environment controls and Product exemption registers are unchanged (go-silex/unkillable-kit#306).
 
 ## unkillable-kit/v0.16.0 — 2026-11-29
