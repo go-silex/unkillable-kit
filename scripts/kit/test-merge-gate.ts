@@ -770,6 +770,16 @@ test('a completion skips evaluation only for a same-repository, non-dispatch run
       true,
     ],
     [
+      'pull_request_target run of an open PR, such as Dependabot Auto-merge',
+      {
+        event: 'pull_request_target',
+        head_branch: 'dependabot/bun/hono-4.13.12',
+        head_repository: same,
+        pull_requests: [{ number: 8 }],
+      },
+      true,
+    ],
+    [
       'dispatch on a PR branch',
       {
         event: 'workflow_dispatch',
