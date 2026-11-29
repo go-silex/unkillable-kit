@@ -37,7 +37,7 @@ root=$(git rev-parse --show-toplevel 2>/dev/null) || die 'run at the root of a g
 if git config --get core.hooksPath >/dev/null 2>&1; then
   die 'custom core.hooksPath prevents installing Kit hooks; use a clone without an inherited hooksPath'
 fi
-if env | grep -q '^LEFTHOOK[^=]*='; then
+if grep -q '^LEFTHOOK[^=]*=' <<<"$(env)"; then
   die 'unset LEFTHOOK environment overrides so normal Kit hooks can run'
 fi
 [[ "$(git remote)" == origin ]] || die 'expected exactly one remote named origin; already rewired or not a fresh clone'
@@ -188,7 +188,7 @@ bun install
 git add -- "apps/$name-api/package.json"
 if ((web)); then git add -- "apps/$name-web/package.json"; fi
 if ((mcp)); then git add -- "apps/$name-mcp/package.json"; fi
-node scripts/kit/configure-product-dependabot.cjs
+bun --no-env-file --config=config/kit/bunfig.gates.toml scripts/kit/configure-product-dependabot.ts
 bun run zero-edit
 git add -- "apps/$name-api" scripts/product/validate.sh .github/workflows/product-ci.yml .github/dependabot.yml config/product/deploy-gate.json docs/product/AGENTS.md config/product/coverage-order.txt bun.lock
 if ((web)); then git add -- "apps/$name-web"; fi

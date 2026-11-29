@@ -13,7 +13,7 @@ it('preserves both teardown failures and the next consumer', { timeout: 30_000 }
   onTestFinished(() => rmSync(directory, { recursive: true, force: true }))
   const reportPath = join(directory, 'report.json')
   const runnerPath = fileURLToPath(
-    new URL('./shared-finalization.child-runner.mjs', import.meta.url),
+    new URL('./shared-finalization.child-runner.ts', import.meta.url),
   )
   const child = spawnSync(process.execPath, [runnerPath, reportPath], {
     cwd: fileURLToPath(new URL('../../', import.meta.url)),

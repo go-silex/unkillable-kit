@@ -124,7 +124,7 @@ function setup(root: string) {
     'scripts/kit/lib/jsonc-strict.ts',
     'scripts/kit/select-tooling.ts',
     'scripts/kit/test-coverage.sh',
-    'scripts/kit/print-coverage-summary.mjs',
+    'scripts/kit/print-coverage-summary.ts',
     'config/kit/zero-edit-zones.json',
     'config/kit/bunfig.gates.toml',
     'config/kit/lock-policy.json',

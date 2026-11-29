@@ -7,7 +7,7 @@ source "$(cd "$(dirname "$0")" && pwd -P)/lib/hermetic-git.sh"
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 RESIDENCY="${ROOT}/scripts/kit/extract-residency.ts"
-IDENTITY="${ROOT}/scripts/kit/resolve-tree-identity.mjs"
+IDENTITY="${ROOT}/scripts/kit/resolve-tree-identity.ts"
 EXTRACT="${ROOT}/scripts/kit/extract-dry-run.sh"
 BAN="${ROOT}/scripts/kit/check-banned-strings.sh"
 ZONES_SRC="${ROOT}/config/kit/zero-edit-zones.json"
@@ -102,7 +102,7 @@ seed_extract_gate_stubs() {
   cp "${ROOT}/docs/kit/architecture/adr/0001-primary-axis-packages-compose-apps.md" \
     "${dir}/docs/kit/architecture/adr/"
   cp "${ROOT}/scripts/kit/check-zero-edit-zones.sh" "${dir}/scripts/kit/"
-  cp "${ROOT}/scripts/kit/resolve-tree-identity.mjs" "${dir}/scripts/kit/"
+  cp "${ROOT}/scripts/kit/resolve-tree-identity.ts" "${dir}/scripts/kit/"
 }
 
 run_extract_gate() {
@@ -144,7 +144,7 @@ resolve_mode() {
   local dir="$1"
   shift
   env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GITHUB_REPOSITORY \
-    ROOT="${dir}" "$@" node "${IDENTITY}" 2>&1 | sed -n 's/^mode=\([^ ]*\).*/\1/p'
+    ROOT="${dir}" "$@" bun --no-env-file --config="${ROOT}/config/kit/bunfig.gates.toml" "${IDENTITY}" 2>&1 | sed -n 's/^mode=\([^ ]*\).*/\1/p'
 }
 
 echo "== CP-EXTRACT self-test =="
@@ -186,9 +186,9 @@ assert_exit "residency passes once apps own no kit table" 0 "EXTRACT_ROOT='$FIX1
 # Kit HEAD/mirrors have no inheritance marker -> kit; product consumers inherit this
 # self-test through `validate:full` (ci.yml), so their live tree must resolve product.
 if [[ -f "$ROOT/config/product/inheritance.json" ]]; then
-  assert_output "live tree classifies product" '^mode=product' "ROOT='$ROOT' node '$IDENTITY'"
+  assert_output "live tree classifies product" '^mode=product' "ROOT='$ROOT' bun --no-env-file --config='$ROOT/config/kit/bunfig.gates.toml' '$IDENTITY'"
 else
-  assert_output "live tree classifies kit" '^mode=kit' "ROOT='$ROOT' node '$IDENTITY'"
+  assert_output "live tree classifies kit" '^mode=kit' "ROOT='$ROOT' bun --no-env-file --config='$ROOT/config/kit/bunfig.gates.toml' '$IDENTITY'"
 fi
 
 # 5) product tree with acme-api classifies product + allowlist skipped
@@ -242,7 +242,7 @@ assert_exit "product + EXTRACT_MODE=kit + sentinel fails allowlist" 1 \
 
 # 8) EXTRACT_MODE=mono without sentinel → die
 assert_exit "EXTRACT_MODE=mono without sentinel rejected" 1 \
-  "env -u GITHUB_REPOSITORY ROOT='${KIT}' EXTRACT_MODE=mono node '${IDENTITY}'"
+  "env -u GITHUB_REPOSITORY ROOT='${KIT}' EXTRACT_MODE=mono bun --no-env-file --config='$ROOT/config/kit/bunfig.gates.toml' '${IDENTITY}'"
 
 # 9) kit tree + EXTRACT_MODE=mono with sentinel still kit mode (no allowlist bypass)
 mode="$(resolve_mode "${KIT}" EXTRACT_MODE=mono EXTRACT_HARNESS_SENTINEL="${SENTINEL}")"
@@ -289,6 +289,7 @@ seed_extract_gate_stubs "${BOUND}"
 mkdir -p "${BOUND}/tools" "${BOUND}/scripts/kit/lib"
 echo '#!/bin/sh' >"${BOUND}/tools/checker.sh"
 cp "${EXTRACT}" "${BOUND}/scripts/kit/"
+cp "${ROOT}/config/kit/bunfig.gates.toml" "${BOUND}/config/kit/"
 cp "${ROOT}/scripts/kit/lib/kit-apps.sh" "${BOUND}/scripts/kit/lib/"
 bun -e '
   const fs = require("node:fs")

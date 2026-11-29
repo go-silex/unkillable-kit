@@ -39,6 +39,7 @@
     "apps/*/vite.config.ts",
     "packages/*/vite.config.ts",
     "apps/*/scripts/**/*.ts",
+    "commitlint.config.ts",
     "knip.ts"
   ]
 }

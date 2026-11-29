@@ -11,7 +11,7 @@
     "typecheck": "bun check --no-script --no-pretty -p tsconfig.json && bun check --no-script --no-pretty -p tsconfig.test.json",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
-    "test:e2e:design-system": "bun scripts/e2e-design-system.mjs"
+    "test:e2e:design-system": "bun scripts/e2e-design-system.ts"
   },
   "dependencies": {
     "@kit/api-client": "workspace:*",

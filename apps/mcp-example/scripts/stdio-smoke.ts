@@ -20,19 +20,28 @@ const child = spawn('bun', ['run', entry], {
   },
 })
 
-let buf = ''
-const lines = []
-const transcript = []
+type Request = { jsonrpc: '2.0'; id?: number; method: string; params?: object }
+type ToolResult = { tools?: { name: string }[]; content?: { type: string; text?: unknown }[] }
+type Response = { id?: number; result?: ToolResult; error?: unknown }
+type Trace =
+  | { dir: 'out'; msg: Request }
+  | { dir: 'in'; msg: Response }
+  | { dir: 'in-raw'; line: string }
+  | { dir: 'stderr'; text: string }
 
-function send(msg) {
+let buf = ''
+const lines: Response[] = []
+const transcript: Trace[] = []
+
+function send(msg: Request) {
   const line = `${JSON.stringify(msg)}\n`
   transcript.push({ dir: 'out', msg })
   child.stdin.write(line)
 }
 
-function onLine(line) {
+function onLine(line: string) {
   if (!line.trim()) return
-  let msg
+  let msg: Response
   try {
     msg = JSON.parse(line)
   } catch {
@@ -58,26 +67,24 @@ child.stderr.on('data', (chunk) => {
   transcript.push({ dir: 'stderr', text: chunk.toString('utf8') })
 })
 
-function waitFor(pred, timeoutMs = 5000) {
+function waitFor(pred: (message: Response) => boolean, timeoutMs = 5000) {
   const start = Date.now()
-  return new Promise((resolve, reject) => {
-    const tick = () => {
-      const hit = lines.find(pred)
-      if (hit) return resolve(hit)
-      if (Date.now() - start > timeoutMs) {
-        return reject(
-          new Error(
-            `timeout waiting for MCP response: ${JSON.stringify(transcript).slice(0, 2000)}`,
-          ),
-        )
-      }
-      setTimeout(tick, 25)
+  const { promise, resolve, reject } = Promise.withResolvers<Response>()
+  const tick = () => {
+    const hit = lines.find(pred)
+    if (hit) return resolve(hit)
+    if (Date.now() - start > timeoutMs) {
+      return reject(
+        new Error(`timeout waiting for MCP response: ${JSON.stringify(transcript).slice(0, 2000)}`),
+      )
     }
-    tick()
-  })
+    setTimeout(tick, 25)
+  }
+  tick()
+  return promise
 }
 
-function toolText(result) {
+function toolText(result: ToolResult | undefined) {
   const content = result?.content
   if (!Array.isArray(content)) return null
   const text = content.find((c) => c?.type === 'text')?.text
@@ -133,7 +140,7 @@ async function main() {
   if (whoText.includes('sk_')) {
     throw new Error('whoami result leaked sk_ material')
   }
-  let whoBody
+  let whoBody: unknown
   try {
     whoBody = JSON.parse(whoText)
   } catch {

@@ -122,7 +122,7 @@ TOOLING='bun check --no-script --no-pretty -p tsconfig.json'
 write_root_manifest '["packages/*"]' "$TOOLING" >"$TREE/package.json"
 mkdir -p "$TREE/config/kit" "$TREE/config/product" "$TREE/scripts/kit"
 cp "$ROOT/config/kit/"{zero-edit-zones.json,bunfig.gates.toml} "$TREE/config/kit/"
-cp "$SCANNER" "$ROOT/scripts/kit/resolve-tree-identity.mjs" "$TREE/scripts/kit/"
+cp "$SCANNER" "$ROOT/scripts/kit/resolve-tree-identity.ts" "$TREE/scripts/kit/"
 ln -s "$ROOT/node_modules" "$TREE/node_modules"
 git -C "$TREE" init -q
 git -C "$TREE" remote add origin https://github.com/example/acme-product.git

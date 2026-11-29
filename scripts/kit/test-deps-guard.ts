@@ -1010,11 +1010,19 @@ test('bunfig.toml minimumReleaseAge equals every Dependabot cooldown — one age
     updates: { 'package-ecosystem': string; cooldown: { 'default-days': number } }[]
   }
   assert.ok(dependabot.updates.length >= 1)
-  const identity = execFileSync('node', [join(ROOT, 'scripts/kit/resolve-tree-identity.mjs')], {
-    cwd: ROOT,
-    encoding: 'utf8',
-    env: { ...process.env, ROOT, EXTRACT_MODE: '', EXTRACT_HARNESS_SENTINEL: '' },
-  })
+  const identity = execFileSync(
+    process.execPath,
+    [
+      '--no-env-file',
+      `--config=${join(ROOT, 'config/kit/bunfig.gates.toml')}`,
+      join(ROOT, 'scripts/kit/resolve-tree-identity.ts'),
+    ],
+    {
+      cwd: ROOT,
+      encoding: 'utf8',
+      env: { ...process.env, ROOT, EXTRACT_MODE: '', EXTRACT_HARNESS_SENTINEL: '' },
+    },
+  )
   assert.match(identity, /^mode=(kit|product) identity=/, 'tree identity must be explicit')
   if (identity.startsWith('mode=kit ')) {
     const ecosystems = dependabot.updates.map((u) => u['package-ecosystem'])
