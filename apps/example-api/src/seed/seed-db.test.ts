@@ -11,6 +11,9 @@ import { ensureDemoUsers, seedDemoDatabase } from './seed-db'
 import { TENANCY_PASSWORD } from './tenancy-data'
 
 describe('seedDemoDatabase', () => {
+  // Fixed CPU-bound cost: two fresh seeds hash every seeded credential with scrypt and four
+  // sign-ins verify one each, about 40 ms per operation. A shared CPU slows it past Vitest's
+  // default 5 s (go-silex/unkillable-kit#275); the work does not grow with the codebase.
   it('uses independent salted credentials across identities and fresh databases', async () => {
     const contexts = [createApiTestContext(), createApiTestContext()]
     const hashes: string[] = []
@@ -37,7 +40,7 @@ describe('seedDemoDatabase', () => {
       }
     }
     expect(new Set(hashes).size).toBe(hashes.length)
-  })
+  }, 30_000)
 
   it('inserts users and notes once (idempotent)', async () => {
     const env = createMemoryEnv()
