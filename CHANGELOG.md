@@ -9,6 +9,15 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 - `PopoverContent` and `AlertDialogContent` accept an optional `container` for the portal. When omitted, placement is unchanged.
 - `DropdownMenuContent` accepts an optional portal `container`; the default is unchanged.
 
+### CI
+
+- The short jobs of `PR Title`, `Close linked issues`, `Release preparation`, `Deploy gate`,
+  `Dependabot Auto-merge`, `Dependabot alert → Slack` and `Secret scan`, and the first job of
+  `Deploy verify`, run on the 1-vCPU `ubuntu-slim` runner instead of `ubuntu-latest`. Their steps
+  and timeouts are unchanged, all at 15 minutes or less. In a private repository, GitHub bills a
+  slim runner minute at a third of a standard one. The `Deploy verify` job that waits for a deploy
+  stays on `ubuntu-latest`: a slim runner stops a job at 15 minutes (go-silex/unkillable-kit#280).
+
 ## unkillable-kit/v0.13.0 — 2026-11-29
 
 ### Auth
