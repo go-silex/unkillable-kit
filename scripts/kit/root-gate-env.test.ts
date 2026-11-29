@@ -127,6 +127,7 @@ function scannerPolicyIsReviewed() {
     'check-agents-adr-hygiene.sh:AGENTS_ADR_MODE': 'Documented strict opt-in.',
     'check-bar-ssot.sh:RUNNER_TEMP': 'Literal CI receipt path inspected in workflow commands.',
     'check-bar-ssot.sh:PRODUCERS_RESULT': 'Literal argument inspected in workflow commands.',
+    'check-typescript-major.sh:BUN': 'The scanner assigns it from `type -P bun` before use.',
     'check-deps-guard.ts:GITHUB_TOKEN': 'Authentication for the standalone dependency report.',
     'extract-dry-run.sh:KIT_APP_ALLOW': 'The scanner populates this array from Kit zones.',
     'check_lib.sh:EXEMPT_FILE': 'Set by the calling quality checker.',
