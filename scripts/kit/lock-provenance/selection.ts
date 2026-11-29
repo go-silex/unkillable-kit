@@ -82,7 +82,9 @@ export function registryRows(
     if (
       parent
         ? known.paths.get(row.key) !== value ||
-          currentByPath.get(parent) !== known.paths.get(parent)
+          currentByPath.get(parent) !== known.paths.get(parent) ||
+          (!currentByPath.has(parent) &&
+            canonical(packages[parent]) !== canonical(base.packages?.[parent]))
         : Object.hasOwn(row.info, 'bundled')
     ) {
       bundles.push(row)

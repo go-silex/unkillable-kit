@@ -108,6 +108,38 @@ export async function testRegistryBindings(run: Run, good: Rows, rollup: string,
     assert.ok(!error.message.includes(sample), 'scope credential leaked in a refusal')
     return expected.test(error.message)
   }
+  assert.deepEqual(await run({ ...base, npmrc, checkSettings: true }), [
+    { url: `${scoped}${suffix}`, authorization: null },
+  ])
+  const embedded = redacted(/registry URL must not carry credentials or options in its path/)
+  const unsafeRegistry = `${scoped.replace('https:', 'http:')}:_authToken=${sample}/`
+  assert.deepEqual(await run({ ...base, scope: unsafeRegistry, expected: embedded }), [])
+  assert.deepEqual(
+    await run({
+      ...base,
+      npmrc: `@rollup:registry=${unsafeRegistry}\n`,
+      checkSettings: true,
+      expected: embedded,
+    }),
+    [],
+  )
+  for (const path of [`_auth=${sample}/`, `pkg:username=${sample}/`, ':misspelt=x/']) {
+    assert.deepEqual(await run({ ...base, scope: scoped + path, expected: embedded }), [])
+  }
+  const unsafeCanonical = `${scoped}:_authToken=${sample}/../`
+  const unsafeNpmrc = `@rollup:registry=${unsafeCanonical}\n`
+  assert.deepEqual(
+    await run({ ...base, npmrc: unsafeNpmrc, checkSettings: true, expected: embedded }),
+    [],
+  )
+  for (const settings of [
+    { baseScope: unsafeCanonical, baseNpmrc: npmrc },
+    { baseNpmrc: unsafeNpmrc },
+  ]) {
+    assert.deepEqual(await run({ ...sameScope, ...settings }), [
+      { url: `${scoped}${suffix}`, authorization: null },
+    ])
+  }
   const sent = await run({
     ...scopedCase,
     rows: { ...scopedCase.rows, tslib: good.tslib! },

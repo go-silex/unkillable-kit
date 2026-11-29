@@ -8,7 +8,16 @@ const sourceKey = (id: string, url: string, integrity: string) =>
   JSON.stringify([id, url, integrity])
 
 export function registryUrl(value: string): string | undefined {
-  if (!/^https?:\/\//i.test(value) || value.includes('${') || /[\s\\]/.test(value)) return undefined
+  if (!/^https?:\/\//i.test(value)) return undefined
+  // Bun 1.4.5 npm.rs:256–334, 504–528, 566–584 scans the raw pathname
+  // for slash/colon auth markers and trailing misspelt colon options before
+  // stripping them. src/url/lib.rs:750–829 takes a raw slice without decoding.
+  // Inspect before WHATWG URL parsing can collapse dot segments.
+  const path = /^https?:\/\/[^/?#]*(\/[^?#]*)/i.exec(value)?.[1]
+  if (path && /[:/](?:_authToken|_auth|username|_password)=|\/:[A-Za-z_][\w-]*=/.test(path)) {
+    throw new Error('registry URL must not carry credentials or options in its path')
+  }
+  if (value.includes('${') || /[\s\\]/.test(value)) return undefined
   try {
     const url = new URL(value)
     if (url.username || url.password || url.search || url.hash) return undefined

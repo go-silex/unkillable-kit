@@ -99,6 +99,36 @@ export async function testRegistryProjection(run: (scenario: RegistryCase) => Pr
     expected: /packages\["tslib"\] info\.bundled.*regenerate/,
   })
   assert.deepEqual(unexpectedRootMarker, [])
+  const pinnedParent = (revision: string) => {
+    const [id, , info, integrity] = parents[parent]!
+    const url = `https://fixture.invalid/${revision}.tgz`
+    const row: NonNullable<RegistryCase['rows']>[string] = [id, url, info, integrity]
+    return { row, source: { id, url, integrity } }
+  }
+  const oldPin = pinnedParent('old')
+  const newPin = pinnedParent('new')
+  const pinnedCase = {
+    baseScope: 'https://fixture.invalid/',
+    baseSources: [oldPin.source],
+    sources: [newPin.source],
+  }
+  assert.deepEqual(
+    await run({
+      ...pinnedCase,
+      base: { ...bundled, [parent]: oldPin.row },
+      rows: { ...bundled, [parent]: newPin.row },
+      expected: inverse,
+    }),
+    [],
+  )
+  assert.deepEqual(
+    await run({
+      ...pinnedCase,
+      base: { ...regularChild, [parent]: oldPin.row },
+      rows: { ...regularChild, [parent]: newPin.row },
+    }),
+    [],
+  )
   const destination = { 'ordinary-parent': ordinaryRows[parent]! }
   await run({
     base: { ...bundled, ...destination },
