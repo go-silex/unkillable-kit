@@ -300,8 +300,8 @@ awk '
 ' "$SCANNER" > "$mutant_scanner"
 if output="$(STACK_CONTRACT_ROOT="$TMP/component-legacy" bun "$mutant_scanner" 2>&1)" &&
   [[ "$output" == *'check-stack-contract: OK (product)'* ]]; then
-  echo 'PASS: mutant killed: allow-legacy-component'
-  printf 'FAIL: expected legacy Kit component refusal; mutant returned: %s\n' "$output"
+  # Only the guard refuses component-legacy: without it, the scanner accepts the fixture.
+  echo "PASS: mutant killed: allow-legacy-component (guard disabled, scanner returned: $output)"
   PASS=$((PASS + 1))
 else
   echo "FAIL: allow-legacy-component did not reproduce the acceptance hole: $output" >&2
