@@ -1,13 +1,20 @@
 import assert from 'node:assert/strict'
 import contract from './merge-gate-transport.fixture.json'
 
+const accept = {
+  raw: 'application/vnd.github.v3.raw',
+  sha: 'application/vnd.github.v3.sha',
+}
+
 type ListBody<R> =
   | R[]
   | { total_count: number; workflow_runs: R[] }
   | { total_count: number; jobs: R[] }
   | { total_count: number; check_runs: R[] }
+  | ''
 
 function unwrap<R>(data: ListBody<R>) {
+  if (data === '') return []
   if (Array.isArray(data)) return data
   if ('workflow_runs' in data) return data.workflow_runs
   if ('jobs' in data) return data.jobs
@@ -27,36 +34,48 @@ export async function paginatePages<P, R>(
   }>,
   params: P,
 ): Promise<R[]> {
+  return collectPages(`https://fixture.invalid?page=${firstPage(params)}`, (url) => {
+    const next = new URL(url).searchParams.get('page')
+    assert.ok(next, 'fixture Link must identify the next page')
+    return endpoint({ ...params, page: Number(next) })
+  })
+}
+
+async function collectPages<R>(
+  first: string,
+  request: (url: string) => Promise<{ data: ListBody<R>; headers?: { link?: string } }>,
+) {
   const items: R[] = []
-  let page = firstPage(params)
-  while (true) {
+  let url: string | undefined = first
+  while (url) {
     try {
-      const { data, headers } = await endpoint({ ...params, page })
+      const { data, headers } = await request(url)
       items.push(...unwrap(data))
-      const link = headers?.link?.match(/<([^<>]+)>;\s*rel="next"/)?.[1]
-      if (!link) return items
-      const next = new URL(link).searchParams.get('page')
-      assert.ok(next, 'fixture Link must identify the next page')
-      page = Number(next)
+      url = headers?.link?.match(/<([^<>]+)>;\s*rel="next"/)?.[1]
     } catch (error) {
-      if (
-        error instanceof Error &&
-        'status' in error &&
-        error.status === contract.pagination.terminalStatus
-      )
-        return items
+      if (error instanceof Error && 'status' in error && error.status === 409) return items
       throw error
     }
   }
+  return items
 }
 
-export function graphqlData<T>({ data, errors }: { data: T; errors?: { message: string }[] }) {
+export function graphqlData<T>(
+  envelope: { data: T; errors?: { message: string }[] },
+  headers?: Record<string, string>,
+) {
+  const { data, errors } = envelope
   if (errors) {
     const error = new Error(
       `Request failed due to following response errors:\n${errors.map(({ message }) => ` - ${message}`).join('\n')}`,
     )
-    error.name = 'GraphqlResponseError'
-    throw error
+    throw Object.assign(error, {
+      name: 'GraphqlResponseError',
+      response: envelope,
+      headers,
+      errors,
+      data,
+    })
   }
   return data
 }
@@ -76,43 +95,167 @@ export function responseData(contentType: string, body: string): unknown {
 }
 
 export function assertMediaType(format: 'raw' | 'sha', mediaType: { format?: string } | undefined) {
-  assert.equal(
-    mediaType?.format,
-    format,
-    `this endpoint requires Accept: ${contract.rest.accept[format]}`,
-  )
+  assert.equal(mediaType?.format, format, `this endpoint requires Accept: ${accept[format]}`)
 }
 
-export async function checkTransportFixtures() {
-  for (const fixture of contract.pagination.cases) {
-    const pages: number[] = []
-    const result = paginatePages(async ({ page }) => {
-      pages.push(page)
-      const response = fixture.pages.find((entry) => entry.page === page)
-      assert.ok(response, `unexpected page ${page}`)
-      if ('status' in response)
-        throw Object.assign(new Error('fixture REST failure'), { status: response.status })
-      assert.ok(response.data)
-      const link =
-        'next' in response ? `<https://api.github.com/items?page=${response.next}>; rel="next"` : ''
-      return { data: response.data, headers: { link } }
-    }, {})
-    if (fixture.error) await assert.rejects(result, { status: fixture.error })
-    else assert.deepEqual(await result, fixture.result)
-    assert.deepEqual(
-      pages,
-      fixture.pages.map(({ page }) => page),
-    )
+// Each case is a public client call plus scripted loopback responses and observations
+// from the unmodified pinned action. The candidate adapter can reuse the same corpus.
+type Endpoint = keyof typeof routes
+type Params = Record<string, number | string | { format: string }>
+type Operation =
+  | { kind: 'rest' | 'paginate'; endpoint: Endpoint; params: Params }
+  | { kind: 'graphql'; query: string; variables: Record<string, unknown> }
+type Reply = { close: true } | { status: number; headers: Record<string, string>; body: string }
+type Request = { method: string; url: string; headers: Record<string, string>; body: string }
+type WireInput = {
+  id: string
+  client: 'read' | 'writer'
+  basePath: string
+  operation: Operation
+  replies: Reply[]
+}
+
+const routes = {
+  'pulls.get': '/pulls/{pull_number}',
+  'pulls.merge': '/pulls/{pull_number}/merge',
+  'pulls.list': '/pulls',
+  'repos.getContent': '/contents/{path}',
+  'repos.getCommit': '/commits/{ref}',
+  'actions.listWorkflowRunsForRepo': '/actions/runs',
+  'actions.listJobsForWorkflowRunAttempt': '/actions/runs/{run_id}/attempts/{attempt_number}/jobs',
+  'checks.listForRef': '/commits/{ref}/check-runs',
+}
+
+function initialRequest({ client, basePath, operation }: WireInput): Request {
+  const base = `{{origin}}${basePath}`
+  const headers: Record<string, string> = {
+    accept: 'application/vnd.github.v3+json',
+    authorization: `token fixture-${client === 'writer' ? 'writer' : 'reader'}`,
   }
-  for (const fixture of contract.graphql.cases) {
-    if (fixture.error)
-      assert.throws(() => graphqlData(fixture.envelope), {
-        name: 'GraphqlResponseError',
-        message: /fixture partial error/,
+  if (operation.kind === 'graphql') {
+    headers['content-type'] = 'application/json; charset=utf-8'
+    return {
+      method: 'POST',
+      url: `${base.replace(/\/api\/v3\/?$/, '/api')}/graphql`,
+      headers,
+      body: JSON.stringify({ query: operation.query, variables: operation.variables }),
+    }
+  }
+  const { mediaType, ...params } = operation.params
+  if (typeof mediaType === 'object' && (mediaType.format === 'raw' || mediaType.format === 'sha'))
+    headers.accept = accept[mediaType.format]
+  const route = `/repos/{owner}/{repo}${routes[operation.endpoint]}`.replace(
+    /\{(\w+)\}/g,
+    (_, key: string) => {
+      const value = params[key]
+      assert.ok(
+        typeof value === 'string' || typeof value === 'number',
+        `missing path parameter ${key}`,
+      )
+      delete params[key]
+      return encodeURIComponent(value)
+    },
+  )
+  if (operation.endpoint === 'pulls.merge') {
+    headers['content-type'] = 'application/json; charset=utf-8'
+    return { method: 'PUT', url: base + route, headers, body: JSON.stringify(params) }
+  }
+  const query = Object.entries(params).map(
+    ([key, value]) => `${encodeURIComponent(key)}=${encodeURIComponent(String(value))}`,
+  )
+  return {
+    method: 'GET',
+    url: base + route + (query.length ? `?${query.join('&')}` : ''),
+    headers,
+    body: '',
+  }
+}
+
+function restResponse(reply: Exclude<Reply, { close: true }>, url: string) {
+  const { status, headers, body } = reply
+  const data =
+    status === 204 || status === 205 ? '' : responseData(headers['content-type'] ?? '', body)
+  const response = { status, url, headers, data }
+  if (status === 304 || status >= 400) {
+    let message: string
+    if (status === 304) message = 'Not modified'
+    else if (data && typeof data === 'object' && 'message' in data) message = String(data.message)
+    else message = String(data)
+    throw Object.assign(new Error(message), { name: 'HttpError', status, response })
+  }
+  return response
+}
+
+async function replayFixture(input: WireInput, requests: Request[]) {
+  async function request(initial: Request) {
+    let next = initial
+    while (true) {
+      const reply = input.replies[requests.length]
+      requests.push(next)
+      assert.ok(reply, `${input.id}: unexpected request ${next.method} ${next.url}`)
+      if ('close' in reply) {
+        throw Object.assign(new Error('other side closed'), {
+          name: 'HttpError',
+          status: 500,
+          cause: {
+            name: 'TypeError',
+            message: 'fetch failed',
+            cause: { name: 'SocketError', message: 'other side closed', code: 'UND_ERR_SOCKET' },
+          },
+        })
+      }
+      if (reply.status === 302 && reply.headers.location) {
+        next = { ...next, url: reply.headers.location }
+        continue
+      }
+      return restResponse(reply, next.url)
+    }
+  }
+  const first = initialRequest(input)
+  try {
+    if (input.operation.kind === 'paginate') {
+      const value = await collectPages(first.url, async (url) => {
+        const { data, headers } = await request({ ...first, url })
+        return { data: data as ListBody<unknown>, headers }
       })
-    else assert.deepEqual(graphqlData(fixture.envelope), fixture.result)
+      return { value }
+    }
+    const result = await request(first)
+    if (input.operation.kind === 'graphql')
+      return {
+        value: graphqlData(result.data as Parameters<typeof graphqlData>[0], result.headers),
+      }
+    return { value: result }
+  } catch (error) {
+    if (!(error instanceof Error)) throw error
+    return {
+      error: {
+        ...Object.fromEntries(Object.entries(error)),
+        name: error.name,
+        message: error.message,
+      },
+    }
   }
-  for (const fixture of contract.rest.cases) {
-    assert.deepEqual(responseData(fixture.contentType, fixture.body), fixture.result)
+}
+
+export const transportDecisionFailures = (['403', '429', '503', 'network'] as const).map((kind) => {
+  const read = contract.cases.find(({ id }) => id === `read-${kind}`)
+  const writer = contract.cases.find(({ id }) => id === `writer-${kind}`)
+  const status = read?.outcome.error?.status
+  assert.equal(status, kind === 'network' ? 500 : Number(kind))
+  assert.ok(typeof status === 'number')
+  assert.equal(writer?.outcome.error?.status, status)
+  assert.equal(read?.requests.length, 1)
+  assert.equal(writer?.requests.length, 1)
+  return { kind, status }
+})
+
+export async function checkTransportFixtures() {
+  for (const fixture of contract.cases) {
+    const requestLog: Request[] = []
+    const actual = await replayFixture(fixture as WireInput, requestLog)
+    assert.deepEqual(requestLog, fixture.requests, `${fixture.id}: ordered wire requests`)
+    assert.equal(requestLog.length, fixture.replies.length, `${fixture.id}: unused replies`)
+    assert.deepEqual(actual, fixture.outcome, `${fixture.id}: client outcome`)
   }
 }

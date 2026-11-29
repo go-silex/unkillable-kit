@@ -1,12 +1,15 @@
 #!/usr/bin/env bun
 import assert from 'node:assert/strict'
-import { writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { data, Evaluator, Lexer, Parser } from '@actions/expressions'
-import { outputsFrom, runGuard } from './merge-gate-guard.test-support'
+import frozenCases from './merge-gate-cases.fixture.json'
+import { assertGuardJournalIsolation, outputsFrom, runGuard } from './merge-gate-guard.test-support'
 import {
   AsyncFunction,
+  assertBaselineIgnoresReplaceRefs,
+  assertTraceCanonicalization,
   beginTrace,
   client,
   depsWorkflow as DEPS_WORKFLOW,
@@ -27,6 +30,7 @@ import {
   graphqlData,
   paginatePages,
   responseData,
+  transportDecisionFailures,
 } from './merge-gate-transport.test-support'
 
 type Queue = { number: number; sha: string; receipt: { id: number; body: string } }
@@ -130,19 +134,22 @@ const core = () => {
     lines,
     notices,
     warnings,
-    info: (line: string) => lines.push(line),
-    notice: (line: string, properties?: { title?: string }) => {
-      record('annotation', { level: 'notice', message: line, title: properties?.title })
+    info: (line: string) => {
+      record('info', { message: line })
+      return lines.push(line)
+    },
+    notice: (line: string, properties?: Record<string, unknown>) => {
+      record('annotation', { level: 'notice', message: line, properties })
       lines.push(line)
       notices.push(line)
     },
-    warning: (line: string, properties?: { title?: string }) => {
-      record('annotation', { level: 'warning', message: line, title: properties?.title })
+    warning: (line: string, properties?: Record<string, unknown>) => {
+      record('annotation', { level: 'warning', message: line, properties })
       lines.push(line)
       warnings.push(line)
     },
-    error: (line: string, properties?: { title?: string }) => {
-      record('annotation', { level: 'error', message: line, title: properties?.title })
+    error: (line: string, properties?: Record<string, unknown>) => {
+      record('annotation', { level: 'error', message: line, properties })
       lines.push(line)
     },
   }
@@ -191,10 +198,11 @@ class Fake {
   afterJobs?: () => void
   afterCheckRead?: () => Promise<void>
   switchAfterFirstBaseRead?: () => void
+  beforeContent?: (ref: string, path: string) => Promise<void> | undefined
   baseReads = 0
   merges: Array<{ number: number; sha: string }> = []
   calls: string[] = []
-  errors: Record<string, number> = {}
+  errors: Record<string, number | Error> = {}
   graphqlErrors?: Array<{ message: string }>
   mergeStatuses: Record<number, number> = {}
   commitAsObject = false
@@ -289,6 +297,7 @@ class Fake {
   }
   fail(key: string) {
     const status = this.errors[key]
+    if (status instanceof Error) throw status
     if (status !== undefined) throw Object.assign(new Error(key), { status })
   }
   assertRepo(params: { owner?: string; repo?: string }) {
@@ -487,6 +496,8 @@ class Fake {
           this.calls.push(`content:${ref}:${path}:${sha}`)
           if (ref === 'refs/heads/main' && ++this.baseReads === 1) this.switchAfterFirstBaseRead?.()
           const value = this.trees[sha]?.[path]
+          const barrier = this.beforeContent?.(ref, path)
+          if (barrier) await barrier
           if (value === undefined) throw Object.assign(new Error('missing'), { status: 404 })
           assertMediaType('raw', mediaType)
           return { data: responseData('text/plain', value) }
@@ -626,6 +637,7 @@ class Fake {
         }) => {
           this.assertRepo({ owner, repo: repoName })
           if (merge_method !== 'merge') throw new Error('non-merge method')
+          this.fail(`merge:${pull_number}`)
           const status = this.mergeStatuses[pull_number]
           if (status !== undefined) throw Object.assign(new Error('merge failed'), { status })
           if (this.prs[pull_number].head.sha !== sha)
@@ -671,7 +683,12 @@ const pair = (declared?: string[]) => {
   return fake
 }
 
-type Step = { id?: string; name?: string; run?: string; with?: { script?: string; ref?: string } }
+type Step = {
+  id?: string
+  name?: string
+  run?: string
+  with?: { script?: string; ref?: string; retries?: number | string }
+}
 const shippedSteps = () => workflowJobs(WORKFLOW)['merge-on-green'].steps
 
 function inline(source: string, role: 'writer' | 'merger' = 'writer') {
@@ -709,37 +726,100 @@ function inline(source: string, role: 'writer' | 'merger' = 'writer') {
     )
 }
 
-async function runMergeWrapper(fake: Fake, queue: Queue[]) {
-  const source = shippedSteps().find((step) => step.id === 'merge')?.with?.script
-  assert.ok(source)
-  const commands = { ...core(), ...stepCore() }
-  await inline(source, 'merger')(
+async function runEvaluateWrapper(fake: Fake, outputFile: string) {
+  const step = shippedSteps().find(({ id }) => id === 'evaluate')
+  assert.ok(step?.with?.script)
+  const commands = { ...core(), ...stepCore(outputFile) }
+  await inline(step.with.script)(
+    fake.github,
+    { repo, payload: { inputs: { pr: '7' } } },
+    commands,
+    active.load,
+    undefined,
+    { env: VALID_POLICY },
+  )
+  return outputsFrom(outputFile)
+}
+
+async function runMergeWrapper(
+  fake: Fake,
+  queue: Queue[] | Record<string, string>,
+  outputFile?: string,
+) {
+  const step = shippedSteps().find((step) => step.id === 'merge')
+  assert.ok(step?.with?.script)
+  const appCredential = 'fixture-app-merger'
+  const readCredential = 'fixture-read-only'
+  const context = {
+    steps: {
+      evaluate: { outputs: Array.isArray(queue) ? { to_merge: JSON.stringify(queue) } : queue },
+      app: { outcome: 'success', outputs: { token: appCredential } },
+    },
+    env: { CI_APP_ENABLED: 'true' },
+    secrets: { GITHUB_TOKEN: readCredential },
+  }
+  assert.ok(
+    step.if && guardOpen(step.if, context),
+    'Merge must run with the App token and a nonempty queue',
+  )
+  const env = stepEnv(step, context)
+  const commands = { ...core(), ...stepCore(outputFile) }
+  await inline(step.with.script, 'merger')(
     fake.github,
     { repo, payload: {} },
     commands,
     active.load,
-    () => fake.merger,
-    { env: { ...process.env, TO_MERGE: JSON.stringify(queue) } },
+    (credential) => {
+      assert.equal(credential, appCredential, 'Merge step must use the App credential')
+      return fake.merger
+    },
+    { env: { ...VALID_POLICY, ...env } },
   )
   return commands
 }
 
 function runFinalStep(evaluateUnreadable: string[], mergeUnreadable: string | undefined) {
-  const script = shippedSteps().find((step) => step.name === 'Fail on unreadable merge gate')?.run
-  assert.ok(script)
-  const result = Bun.spawnSync(['bash', '-c', script], {
-    env: {
-      ...process.env,
-      EVALUATE_UNREADABLE: JSON.stringify(evaluateUnreadable),
-      MERGE_UNREADABLE: mergeUnreadable ?? '[]',
-    },
-  })
+  const step = shippedSteps().find((step) => step.name === 'Fail on unreadable merge gate')
+  assert.ok(step?.run)
+  const steps = {
+    evaluate: { outputs: { unreadable: JSON.stringify(evaluateUnreadable) } },
+    merge: { outputs: { unreadable: mergeUnreadable ?? '' } },
+  }
+  const result = Bun.spawnSync(['bash', '-e', '-c', step.run], { env: stepEnv(step, { steps }) })
   record('step-status', {
     status: result.exitCode === 0 ? 'success' : 'failure',
     stdout: result.stdout.toString(),
     stderr: result.stderr.toString(),
   })
   return result
+}
+
+function runSummary(
+  steps: ExprContext,
+  appEnabled: boolean,
+  cancelled = false,
+  priorFailed = false,
+) {
+  const step = shippedSteps().find(({ name }) => name === 'Summary')
+  assert.ok(step?.run && step.if, 'missing always() merge summary')
+  assert.equal(workflowValue(step.if, { steps }, cancelled, true, priorFailed), 'true')
+  const directory = temporaryDirectory('kit-merge-summary-')
+  try {
+    const summaryFile = join(directory.path, 'summary')
+    const result = Bun.spawnSync(['bash', '-e', '-c', step.run], {
+      env: {
+        ...stepEnv(step, { steps }),
+        CI_APP_ENABLED: String(appEnabled),
+        GITHUB_STEP_SUMMARY: summaryFile,
+      },
+    })
+    assert.equal(result.exitCode, 0, result.stderr.toString())
+    const summary = readFileSync(summaryFile, 'utf8')
+    record('summary', { summary, status: 'success' })
+    return summary
+  } finally {
+    directory.dispose()
+  }
 }
 
 const cases: Array<[string, () => Promise<void>]> = []
@@ -2273,6 +2353,7 @@ type GateJob = {
   if?: string
   env?: Record<string, string>
   outputs?: Record<string, string>
+  'continue-on-error'?: boolean
   steps: GateStep[]
 }
 type ExprNode = string | number | null | ExprNode[] | ExprContext
@@ -2300,7 +2381,13 @@ function exprDictionary(value: ExprContext): data.Dictionary {
     })),
   )
 }
-function workflowValue(expression: string, context: ExprContext, cancelled = false, guard = false) {
+function workflowValue(
+  expression: string,
+  context: ExprContext,
+  cancelled = false,
+  guard = false,
+  priorFailed = false,
+) {
   const body = expression
     .replace(/\s+/g, ' ')
     .trim()
@@ -2310,7 +2397,7 @@ function workflowValue(expression: string, context: ExprContext, cancelled = fal
   const names = ['cancelled', 'success', 'always']
   const parsed = new Parser(
     new Lexer(source).lex().tokens,
-    ['github', 'needs', 'steps', 'vars', 'env'],
+    ['github', 'needs', 'steps', 'vars', 'env', 'secrets'],
     names.map((name) => ({ name, minArgs: 0, maxArgs: 0 })),
   ).parse()
   const result = new Evaluator(
@@ -2324,7 +2411,9 @@ function workflowValue(expression: string, context: ExprContext, cancelled = fal
           minArgs: 0,
           maxArgs: 0,
           call: () =>
-            new data.BooleanData(name === 'always' || (name === 'cancelled') === cancelled),
+            new data.BooleanData(
+              name === 'always' || (name === 'cancelled' ? cancelled : !(cancelled || priorFailed)),
+            ),
         },
       ]),
     ),
@@ -2333,6 +2422,15 @@ function workflowValue(expression: string, context: ExprContext, cancelled = fal
     .coerceString()
   record('workflow-expression', { expression: body, result, guard, cancelled })
   return result
+}
+
+function stepEnv(step: GateStep, context: ExprContext) {
+  return Object.fromEntries(
+    Object.entries(step.env ?? {}).map(([name, expression]) => [
+      name,
+      workflowValue(expression, context),
+    ]),
+  )
 }
 function guardOpen(expression: string | undefined, context: ExprContext, cancelled = false) {
   if (!expression?.trim()) return true
@@ -2457,11 +2555,13 @@ async function runPrRevocation(
     beforeWrite?: () => Promise<unknown>
   } = {},
 ) {
-  const script = workflowJobs(WORKFLOW)['revoke-reviewed-on-push'].steps.find(
+  const step = workflowJobs(WORKFLOW)['revoke-reviewed-on-push'].steps.find(
     (step) => step.with?.script,
-  )?.with?.script
-  assert.ok(script)
-  await inline(script)(
+  )
+  assert.ok(step?.with?.script)
+  const writerCredential = 'fixture-app-revocation'
+  const env = stepEnv(step, { steps: { app: { outputs: { token: writerCredential } } } })
+  await inline(step.with.script)(
     {
       ...fake.github,
       rest: {
@@ -2469,6 +2569,7 @@ async function runPrRevocation(
         actions: {
           getWorkflowRun: async ({ run_id }: { run_id: number }) => {
             assert.equal(run_id, runId)
+            fake.fail(`revoke-run:${run_id}`)
             return { data: { id: runId, event: 'pull_request_target', created_at: at } }
           },
         },
@@ -2486,20 +2587,28 @@ async function runPrRevocation(
     },
     { ...core(), ...stepCore() },
     active.load,
-    () => ({
-      rest: {
-        issues: {
-          createComment: async ({ issue_number, body }: { issue_number: number; body: string }) => {
-            await beforeWrite?.()
-            return { data: fake.addComment(issue_number, body, 'machine') }
-          },
-          removeLabel: async () => {
-            fake.prs[7].labels = fake.prs[7].labels.filter(({ name }) => name !== 'reviewed')
+    (credential) => {
+      assert.equal(credential, writerCredential, 'revocation requires the App credential')
+      return {
+        rest: {
+          issues: {
+            createComment: async ({
+              issue_number,
+              body,
+            }: {
+              issue_number: number
+              body: string
+            }) => {
+              await beforeWrite?.()
+              fake.fail(`write:${issue_number}`)
+              return { data: fake.addComment(issue_number, body, 'machine') }
+            },
+            removeLabel: fake.writer.rest.issues.removeLabel,
           },
         },
-      },
-    }),
-    { env: VALID_POLICY },
+      }
+    },
+    { env: { ...VALID_POLICY, ...env } },
   )
 }
 
@@ -3918,15 +4027,29 @@ function depsFixture(directory: string) {
       ]),
     )
   }
-  function needs(result: Record<string, string>, status = 'success'): ExprContext {
+  function needs(guardResult?: {
+    outputs: Record<string, string>
+    exitCode: number | null
+  }): ExprContext {
+    // Job-level continuation reports success in needs but keeps the guard outcome.
+    const outcome =
+      guardResult === undefined ? 'skipped' : guardResult.exitCode === 0 ? 'success' : 'failure'
+    const result =
+      outcome === 'failure' && jobs.evaluate['continue-on-error'] === true ? 'success' : outcome
+    record('job-result', { job: 'evaluate', outcome, result })
     return {
       capture: { result: 'success', outputs: jobOutputs('capture', steps) },
-      evaluate: { result: status, outputs: jobOutputs('evaluate', { guard: { outputs: result } }) },
+      evaluate: {
+        result,
+        outputs: jobOutputs('evaluate', {
+          guard: { outputs: guardResult?.outputs ?? {}, outcome },
+        }),
+      },
     }
   }
   function guard(child: Parameters<typeof runGuard>[4]) {
     const step = externalStep('evaluate', 'guard')
-    const context = { needs: needs({}), github: { repository: 'kit/fixture' } }
+    const context = { needs: needs(), github: { repository: 'kit/fixture' } }
     assert.equal(guardOpen(jobs.evaluate.if, context), true)
     assert.ok(step.run)
     return runGuard(
@@ -3937,12 +4060,22 @@ function depsFixture(directory: string) {
       child,
     )
   }
-  async function publish(outputs: Record<string, string>, writer = fake.writer) {
+  async function publish(
+    guardResult: { outputs: Record<string, string>; exitCode: number | null },
+    writer = fake.writer,
+  ) {
     const step = externalStep('publish', 'publish')
-    const context = { needs: needs(outputs), steps }
+    const dependencies = needs(guardResult)
+    const context = { needs: dependencies, steps }
     assert.equal(guardOpen(jobs.publish.if, context), true)
     assert.equal(guardOpen(jobs.publish.if, context, true), false)
-    assert.equal(guardOpen(jobs.publish.if, { needs: needs(outputs, 'failure'), steps }), false)
+    assert.equal(
+      guardOpen(jobs.publish.if, {
+        needs: { ...dependencies, evaluate: { result: 'failure' } },
+        steps,
+      }),
+      false,
+    )
     return script(
       step,
       'publish',
@@ -3958,7 +4091,7 @@ function depsFixture(directory: string) {
   async function compensate() {
     const step = externalStep('publish', 'Withdraw possibly accepted failed publication')
     steps.publish = { outputs: outputsFrom(path('publish')) }
-    const context = { steps, needs: needs({}) }
+    const context = { steps, needs: needs() }
     const required = guardOpen(step.if, context)
     assert.equal(guardOpen(step.if, context, true), required)
     if (required)
@@ -4033,6 +4166,12 @@ test('shipped Dependabot guard passes immutable argv and writes complete result 
     const result = guard({ stdout: JSON.stringify(verdict), stderr: 'child diagnostic\n' })
     assert.equal(result.exitCode, 0)
     assert.deepEqual(result.outputs, { result: JSON.stringify(verdict) })
+    const bytesBase64 = Buffer.from(`result=${JSON.stringify(verdict)}\n`).toString('base64')
+    assert.deepEqual(result.journal, [
+      { event: 'guard-child', argv: result.argv },
+      { event: 'guard-output-write', bytesBase64 },
+    ])
+    assert.equal(result.outputBytes, bytesBase64)
     assert.equal(result.stderr, 'child diagnostic\n')
     assert.deepEqual(result.argv, [
       '--no-env-file',
@@ -4139,7 +4278,7 @@ test('Dependabot ALLOW orders attempted, grant, hint and paginated report cleanu
         },
       },
     }
-    await publish(result.outputs, writer)
+    await publish(result, writer)
     assert.deepEqual(Object.entries(output('publish')), [
       ['attempted', 'true'],
       ['completed', 'true'],
@@ -4160,7 +4299,7 @@ test('Dependabot WITHHOLD updates only its own paginated report and does not att
       stdout: JSON.stringify({ ...snapshot, verdict: 'WITHHOLD', report: 'new report' }),
     })
     assert.equal(result.exitCode, 0)
-    const publication = await publish(result.outputs)
+    const publication = await publish(result)
     assert.equal(fake.comments[7].at(-1)?.id, original.id)
     assert.equal(original.body, `${depsMarker}\nnew report`)
     assert.equal(impostor.body, `${depsMarker}\nimpostor`)
@@ -4179,7 +4318,7 @@ test('Dependabot missing guard result creates the fallback report, not an author
     const result = guard({ exit: 1 })
     assert.equal(result.exitCode, 1)
     assert.deepEqual(result.outputs, {})
-    const publication = await publish(result.outputs)
+    const publication = await publish(result)
     const report = fake.comments[7].at(-1)
     assert.ok(report?.body.startsWith(`${depsMarker}\n### Dependabot authorization withheld`))
     assert.equal(impostor.body, `${depsMarker}\nimpostor`)
@@ -4197,7 +4336,10 @@ test('Dependabot publish rejects a mismatched result before attempting any mutat
     const count = fake.comments[7].length
     await assert.rejects(
       publish({
-        result: JSON.stringify({ ...snapshot, headSha: OTHER, verdict: 'ALLOW', report: '' }),
+        exitCode: 0,
+        outputs: {
+          result: JSON.stringify({ ...snapshot, headSha: OTHER, verdict: 'ALLOW', report: '' }),
+        },
       }),
       /Invalid or mismatched guard result/,
     )
@@ -4212,7 +4354,7 @@ test('Dependabot always withdraws a possibly accepted grant when publication fai
     fake.errors['add-labels:7'] = 503
     const result = guard({ stdout: JSON.stringify({ ...snapshot, verdict: 'ALLOW', report: '' }) })
     assert.equal(result.exitCode, 0)
-    await assert.rejects(publish(result.outputs), { status: 503 })
+    await assert.rejects(publish(result), { status: 503 })
     assert.deepEqual(output('publish'), { attempted: 'true' })
     assert.equal((await readAuthorization(prAuthorization(fake))).allowed, true)
     assert.equal(await compensate(), true)
@@ -4221,6 +4363,235 @@ test('Dependabot always withdraws a possibly accepted grant when publication fai
     assert.equal(state.reason, 'withdrawn')
     assert.match(state.receipt?.body ?? '', /deps-failed-publication:99/)
     assert.match(state.receipt?.body ?? '', /failed_dependabot_publication/)
+  }))
+
+test('baseline archives and blob lookups ignore Git replacement refs', async () => {
+  assertBaselineIgnoresReplaceRefs()
+})
+
+test(
+  'canonical traces distinguish nullish values, binary content and structured errors',
+  assertTraceCanonicalization,
+)
+
+test('guard file-command journal preserves repeated writes across the actual process boundary', async () => {
+  assertGuardJournalIsolation()
+})
+
+test('shipped github-script clients keep pinned zero-retry behavior for both workflow roles', async () => {
+  const pin = 'actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3'
+  const actions = [WORKFLOW, DEPS_WORKFLOW].flatMap((workflow) =>
+    Object.values(workflowJobs(workflow)).flatMap(({ steps }) =>
+      steps.filter((step) => step.uses?.startsWith('actions/github-script@')),
+    ),
+  )
+  assert.equal(actions.length, 8)
+  for (const step of actions) {
+    assert.equal(step.uses, pin)
+    assert.equal(
+      Number(step.with?.retries ?? 0),
+      0,
+      `${step.name ?? step.id}: retries must remain disabled`,
+    )
+  }
+})
+
+test('base and head declaration reads overlap before the deferred base response settles', async () => {
+  const fake = new Fake()
+  const ordering: string[] = []
+  fake.beforeContent = (ref, path) => {
+    if (path !== MARKER) return
+    if (ref === HEAD) {
+      ordering.push('head invoked')
+      return
+    }
+    if (ref !== BASE_A) return
+    ordering.push('base invoked')
+    const { promise, resolve } = Promise.withResolvers<void>()
+    queueMicrotask(() => {
+      ordering.push('base settled')
+      resolve()
+    })
+    return promise
+  }
+  const selected = await evaluateFake(fake)
+  assert.equal(selected.toMerge.length, 1)
+  assert.deepEqual(ordering, ['base invoked', 'head invoked', 'base settled'])
+})
+
+test('always merge summary reports real queue and unreadable outputs on success, failure and cancellation', async () => {
+  const files = temporaryDirectory('kit-merge-workflow-chain-')
+  try {
+    const fake = pair()
+    const evaluated = await runEvaluateWrapper(fake, join(files.path, 'evaluate'))
+    fake.mergeStatuses[7] = 403
+    const mergeFile = join(files.path, 'merge')
+    await runMergeWrapper(fake, evaluated, mergeFile)
+    const merged = outputsFrom(mergeFile)
+    assert.deepEqual(fake.merges, [{ number: 8, sha: OTHER }])
+    assert.equal(runFinalStep(JSON.parse(evaluated.unreadable), merged.unreadable).exitCode, 1)
+    const steps = {
+      evaluate: { outcome: 'success', outputs: evaluated },
+      merge: { outputs: merged },
+    }
+    const configured = `## Merge on Green\n\n- **kit-ci:** App ID configured\n- Candidates: \`${evaluated.to_merge}\`\n- Held, unreadable: evaluate=\`${evaluated.unreadable}\` merge=\`${merged.unreadable}\`\n`
+    assert.equal(runSummary(steps, true), configured)
+    assert.equal(runSummary(steps, true, false, true), configured)
+    assert.equal(
+      runSummary({ evaluate: { outcome: 'failure' } }, false, true, true),
+      '## Merge on Green\n\n- **kit-ci:** **not configured** (auto-merge OFF — operator-authorized merge after normal admission)\n- Setup: `docs/kit/ci-app-setup.md`\n- Evaluation: failure\n- Held, unreadable: evaluate=`[]` merge=`[]`\n',
+    )
+  } finally {
+    files.dispose()
+  }
+})
+
+function injectFailure(
+  fake: Fake,
+  failureKey: string,
+  failure: (typeof transportDecisionFailures)[number],
+) {
+  const attempted: string[] = []
+  const fail = fake.fail.bind(fake)
+  fake.fail = (key) => {
+    attempted.push(key)
+    fail(key)
+  }
+  fake.errors[failureKey] = Object.assign(
+    new Error(
+      `pinned transport ${failure.kind}`,
+      failure.kind === 'network' ? { cause: new Error('socket closed') } : undefined,
+    ),
+    { status: failure.status },
+  )
+  return attempted
+}
+
+const prTag = (number: number) => `PR #${number}`
+const afterAttempt = (attempts: string[], key: string) => attempts.slice(attempts.indexOf(key) + 1)
+
+function writeFailure(failure: (typeof transportDecisionFailures)[number], attempts: string[]) {
+  const ambiguous = failure.status >= 500
+  assert.equal(
+    afterAttempt(attempts, 'write:7').filter((attempt) => attempt === 'comments:7:1').length,
+    Number(ambiguous),
+  )
+}
+
+function expectedWriteFailure(error: unknown, failure: (typeof transportDecisionFailures)[number]) {
+  return failure.status >= 500
+    ? error instanceof Error && error.message === 'ambiguous authorization write'
+    : expectedStatus(error, failure.status)
+}
+
+function expectedStatus(error: unknown, status: number) {
+  return error instanceof Error && 'status' in error && error.status === status
+}
+
+test('403, 429, 503 and socket failures during evaluation hold one candidate and do not retry the read', async () => {
+  for (const failure of transportDecisionFailures) {
+    const fake = pair()
+    const key = `checks:${HEAD}`
+    const attempted = injectFailure(fake, key, failure)
+    const selected = await evaluateFake(fake)
+    assert.deepEqual(selected.unreadable, [prTag(7)])
+    assert.deepEqual(
+      selected.toMerge.map(({ number }) => number),
+      [8],
+    )
+    assert.equal(attempted.filter((value) => value === key).length, 1)
+    assert.equal(attempted.includes(`status:${HEAD}`), false)
+    assert.deepEqual(fake.merges, [])
+  }
+})
+
+test('403, 429, 503 and socket failures at App merge hold one candidate without retry or a fresh read', async () => {
+  for (const failure of transportDecisionFailures) {
+    const fake = pair()
+    const selected = await evaluateFake(fake)
+    const key = 'merge:7'
+    const attempted = injectFailure(fake, key, failure)
+    const { outputs } = await runMergeWrapper(fake, selected.toMerge)
+    assert.deepEqual(JSON.parse(outputs.unreadable), [prTag(7)])
+    assert.deepEqual(fake.merges, [{ number: 8, sha: OTHER }])
+    assert.equal(attempted.filter((value) => value === key).length, 1)
+    assert.equal(afterAttempt(attempted, key).includes('pulls.get:7'), false)
+  }
+})
+
+test('403, 429, 503 and socket failures at Dependabot grant stop publication and require compensation', async () => {
+  for (const failure of transportDecisionFailures) {
+    await depsCase(async ({ capture, guard, publish, compensate, fake, output }) => {
+      const snapshot = await capture()
+      const count = fake.comments[7].length
+      const key = 'write:7'
+      const attempted = injectFailure(fake, key, failure)
+      const result = guard({
+        stdout: JSON.stringify({ ...snapshot, verdict: 'ALLOW', report: '' }),
+      })
+      await assert.rejects(publish(result), (error: unknown) =>
+        expectedWriteFailure(error, failure),
+      )
+      writeFailure(failure, attempted)
+      assert.deepEqual(output('publish'), { attempted: 'true' })
+      assert.equal(attempted.filter((value) => value === key).length, 1)
+      assert.ok(!attempted.includes('add-labels:7'))
+      assert.equal(fake.comments[7].length, count)
+      assert.deepEqual(fake.prs[7].labels, [])
+      delete fake.errors[key]
+      assert.equal(await compensate(), true)
+      assert.equal((await readAuthorization(prAuthorization(fake))).allowed, false)
+    })
+  }
+})
+
+test('403, 429, 503 and socket failures during revocation are not retried and stop dependent writes', async () => {
+  for (const failure of transportDecisionFailures) {
+    for (const key of ['revoke-run:99', 'write:7', 'remove-label:7']) {
+      const fake = new Fake()
+      fake.prs[7].head.sha = OTHER
+      const attempted = injectFailure(fake, key, failure)
+      await assert.rejects(runPrRevocation(fake), (error: unknown) =>
+        key === 'write:7'
+          ? expectedWriteFailure(error, failure)
+          : expectedStatus(error, failure.status),
+      )
+      if (key === 'write:7') writeFailure(failure, attempted)
+      assert.equal(attempted.filter((value) => value === key).length, 1)
+      assert.equal(attempted.includes('write:7'), key !== 'revoke-run:99')
+      assert.equal(attempted.includes('remove-label:7'), key === 'remove-label:7')
+      assert.equal(fake.comments[7].length, key === 'remove-label:7' ? 2 : 1)
+      assert.deepEqual(fake.prs[7].labels, [{ name: 'reviewed' }])
+    }
+  }
+})
+
+test('Dependabot confirms a committed grant after socket loss without replaying the write', () =>
+  depsCase(async ({ capture, guard, publish, compensate, fake, output }) => {
+    const snapshot = await capture()
+    const result = guard({ stdout: JSON.stringify({ ...snapshot, verdict: 'ALLOW', report: '' }) })
+    const failure = transportDecisionFailures.find(({ kind }) => kind === 'network')
+    assert.ok(failure)
+    const count = fake.comments[7].length
+    const key = 'write:7'
+    let attempts = 0
+    const create = fake.writer.rest.issues.createComment
+    fake.writer.rest.issues.createComment = async (params) => {
+      attempts++
+      await create(params)
+      fake.errors[key] = Object.assign(
+        new Error('lost response', { cause: new Error('socket closed') }),
+        { status: failure.status },
+      )
+      fake.fail(key)
+      throw new Error('socket loss fixture must throw')
+    }
+    await publish(result)
+    assert.equal(attempts, 1)
+    assert.equal(fake.comments[7].length, count + 1)
+    assert.deepEqual(output('publish'), { attempted: 'true', completed: 'true' })
+    assert.equal((await readAuthorization(prAuthorization(fake))).allowed, true)
+    assert.equal(await compensate(), false)
   }))
 
 async function executeCase(set: typeof current, run: () => Promise<void>) {
@@ -4248,6 +4619,10 @@ function compareTrace(baseline: Trace, candidate: Trace) {
     }
   }
 }
+
+const caseIds = cases.map(([id]) => id)
+assert.equal(new Set(caseIds).size, caseIds.length, 'duplicate merge-gate case ID')
+assert.deepEqual(caseIds, frozenCases, 'pinned CJS case inventory lost or reordered a frozen case')
 
 const compare = process.argv.includes('--compare')
 const tracePath = process.argv.find((arg) => arg.startsWith('--trace='))?.slice('--trace='.length)

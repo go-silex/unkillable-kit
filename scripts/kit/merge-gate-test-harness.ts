@@ -46,32 +46,87 @@ export function temporaryDirectory(prefix: string) {
   return { path, dispose: () => rmSync(path, { recursive: true, force: true }) }
 }
 
-function command(argv: string[], cwd: string, stdin?: Uint8Array) {
-  const result = Bun.spawnSync(argv, { cwd, stdin, stdout: 'pipe', stderr: 'pipe' })
+function command(argv: string[], cwd: string, stdin?: Uint8Array, env?: NodeJS.ProcessEnv) {
+  const result = Bun.spawnSync(argv, { cwd, stdin, env, stdout: 'pipe', stderr: 'pipe' })
   assert.equal(result.exitCode, 0, `${argv.join(' ')}: ${result.stderr.toString()}`)
   return result.stdout
 }
 
+function baselineGit(cwd: string, env: NodeJS.ProcessEnv | undefined, ...args: string[]) {
+  return command(['git', '--no-replace-objects', ...args], cwd, undefined, env)
+}
+
 export function exportBaseline(root: string) {
+  return exportAt(root, BASELINE_SHA)
+}
+
+function exportAt(root: string, sha: string, env?: NodeJS.ProcessEnv) {
   const directory = temporaryDirectory('kit-gate-baseline-')
   try {
     const files = [...libraries, ...workflows]
-    const tar = command(['git', 'archive', BASELINE_SHA, '--', ...files], root)
-    command(['tar', '-xf', '-', '-C', directory.path], root, tar)
+    const tar = baselineGit(root, env, 'archive', sha, '--', ...files)
+    command(['tar', '-xf', '-', '-C', directory.path], root, tar, env)
     for (const path of files) {
       const file = join(directory.path, path)
       assert.ok(lstatSync(file).isFile(), `not a regular baseline file: ${path}`)
       assert.equal(realpathSync(file), join(realpathSync(directory.path), path))
-      const pinned = command(['git', 'rev-parse', `${BASELINE_SHA}:${path}`], root)
-        .toString()
-        .trim()
-      const exported = command(['git', 'hash-object', '--no-filters', file], root).toString().trim()
+      const pinned = baselineGit(root, env, 'rev-parse', `${sha}:${path}`).toString().trim()
+      const exported = baselineGit(root, env, 'hash-object', '--no-filters', file).toString().trim()
       assert.equal(exported, pinned, `baseline blob mismatch: ${path}`)
     }
     return directory
   } catch (error) {
     directory.dispose()
     throw error
+  }
+}
+
+export function assertBaselineIgnoresReplaceRefs() {
+  const scratch = temporaryDirectory('kit-gate-replace-')
+  try {
+    // Use fixture objects so ordinary CI can run on a shallow checkout with no oracle SHA.
+    const env = { PATH: process.env.PATH, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' }
+    const repo = scratch.path
+    const git = (...args: string[]) =>
+      command(['git', ...args], repo, undefined, env)
+        .toString()
+        .trim()
+    const original = Buffer.from('original pinned gate\n')
+    const blob = (bytes: Uint8Array) =>
+      command(['git', 'hash-object', '-w', '--stdin'], repo, bytes, env).toString().trim()
+    const commit = () =>
+      git(
+        '-c',
+        'user.name=Gate Test',
+        '-c',
+        'user.email=gate-test@example.invalid',
+        'commit-tree',
+        git('write-tree'),
+        '-m',
+        'Gate oracle fixture',
+      )
+    git('init', '-q')
+    const pinned = blob(original)
+    for (const path of [...libraries, ...workflows])
+      git('update-index', '--add', '--cacheinfo', `100644,${pinned},${path}`)
+    const pin = commit()
+    const replacement = blob(Buffer.from('deliberately substituted gate\n'))
+    git('update-index', '--cacheinfo', `100644,${replacement},${gatePath}`)
+    git('replace', pin, commit())
+    assert.equal(
+      git('rev-parse', `${pin}:${gatePath}`),
+      replacement,
+      'replace ref must affect ordinary Git',
+    )
+
+    const archive = exportAt(repo, pin, env)
+    try {
+      assert.deepEqual(readFileSync(join(archive.path, gatePath)), original)
+    } finally {
+      archive.dispose()
+    }
+  } finally {
+    scratch.dispose()
   }
 }
 
@@ -87,27 +142,65 @@ export function beginTrace() {
   return trace
 }
 
-function canonical(value: unknown): unknown {
-  if (value === undefined) return { $undefined: true }
-  if (typeof value === 'function') return { $endpoint: endpointNames.get(value) ?? value.name }
-  if (value instanceof Error) {
-    const error = value as Error & { status?: unknown; code?: unknown }
-    return {
+function canonicalError(error: Error, child: (item: unknown) => unknown) {
+  return [
+    'error',
+    {
       name: error.name,
       message: error.message,
-      ...('status' in error ? { status: error.status } : {}),
-      ...('code' in error ? { code: error.code } : {}),
-    }
+      ...Object.fromEntries(
+        ['status', 'code', 'cause', 'response', 'headers', 'errors'].flatMap((key) =>
+          key in error ? [[key, child(Reflect.get(error, key))]] : [],
+        ),
+      ),
+    },
+  ]
+}
+
+function canonicalObject(value: object, child: (item: unknown) => unknown): unknown {
+  if (value instanceof Error) return canonicalError(value, child)
+  if (value instanceof Headers)
+    return ['headers', child(Object.fromEntries(value)), child(value.getSetCookie())]
+  if (value instanceof Response) {
+    return [
+      'response',
+      child({
+        headers: value.headers,
+        status: value.status,
+        statusText: value.statusText,
+        url: value.url,
+      }),
+    ]
   }
-  if (Array.isArray(value)) return value.map(canonical)
-  if (value !== null && typeof value === 'object') {
-    return Object.fromEntries(
-      Object.entries(value)
-        .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-        .map(([key, item]) => [key, canonical(item)]),
-    )
+  if (value instanceof ArrayBuffer) return ['array-buffer', Buffer.from(value).toString('base64')]
+  if (ArrayBuffer.isView(value)) {
+    return [
+      'array-buffer-view',
+      value.constructor.name,
+      Buffer.from(value.buffer, value.byteOffset, value.byteLength).toString('base64'),
+    ]
   }
-  return value
+  if (Array.isArray(value)) return ['array', Array.from(value, child)]
+  return Object.fromEntries(
+    Object.keys(value)
+      .sort()
+      .map((key) => [key, child(Reflect.get(value, key))]),
+  )
+}
+
+// Every payload array is encoded, so a tagged value cannot alias literal payload data.
+function canonical(value: unknown, parents: object[] = []): unknown {
+  if (value === undefined) return ['undefined']
+  if (typeof value === 'function') return ['endpoint', endpointNames.get(value) ?? value.name]
+  if (typeof value === 'bigint') return ['bigint', value.toString()]
+  if (typeof value === 'number' && (!Number.isFinite(value) || Object.is(value, -0))) {
+    return ['number', Object.is(value, -0) ? '-0' : String(value)]
+  }
+  if (value === null || typeof value !== 'object') return value
+  const ancestor = parents.indexOf(value)
+  if (ancestor !== -1) return ['circular', ancestor]
+  const lineage = [...parents, value]
+  return canonicalObject(value, (item) => canonical(item, lineage))
 }
 
 export function record(event: string, fields: Record<string, unknown>) {
@@ -115,28 +208,38 @@ export function record(event: string, fields: Record<string, unknown>) {
   trace?.push(canonical(entry) as Record<string, unknown>)
 }
 
-// Reserve the slot when invoked: intentionally overlapping reads compare in invocation order.
 function observe(call: Record<string, unknown>, invoke: () => unknown) {
-  const entry = canonical(call) as Record<string, unknown>
-  trace?.push(entry)
+  const journal = trace
+  if (!journal) return invoke()
+  const callId = journal.length + 1
+  const { args, ...identity } = call
+  journal.push({
+    ...identity,
+    phase: 'invoke',
+    callId,
+    ...('args' in call ? { args: canonical(args) } : {}),
+  })
+  const settle = (key: 'result' | 'error', value: unknown) => {
+    journal.push({ ...identity, phase: 'settle', callId, [key]: canonical(value) })
+  }
   try {
     const value = invoke()
     if (value instanceof Promise) {
       return value.then(
         (result: unknown) => {
-          entry.result = canonical(result)
+          settle('result', result)
           return result
         },
         (error: unknown) => {
-          entry.error = canonical(error)
+          settle('error', error)
           throw error
         },
       )
     }
-    entry.result = canonical(value)
+    settle('result', value)
     return value
   } catch (error) {
-    entry.error = canonical(error)
+    settle('error', error)
     throw error
   }
 }
@@ -161,6 +264,94 @@ export function client<T>(role: Role, value: T, prefix = ''): T {
 
 export function decision<R>(method: string, invoke: () => R): R {
   return observe({ event: 'decision', method }, invoke) as R
+}
+
+export async function assertTraceCanonicalization() {
+  const outerTrace = trace
+  const outerWrapped = wrapped
+  try {
+    const journal = beginTrace()
+    const first = Promise.withResolvers<ArrayBuffer>()
+    const second = Promise.withResolvers<never>()
+    const api = client('read', { first: () => first.promise, second: () => second.promise })
+    const accepted = api.first()
+    const refused = api.second()
+    const cause = new Error('retry limit')
+    const error = Object.assign(new Error('read failed', { cause }), {
+      status: 429,
+      response: { headers: new Headers({ 'retry-after': '2' }) },
+    })
+    second.reject(error)
+    await assert.rejects(refused, (seen) => seen === error)
+    first.resolve(Uint8Array.of(0, 255).buffer)
+    await accepted
+    assert.deepEqual(journal, [
+      {
+        event: 'api',
+        role: 'read',
+        method: 'first',
+        phase: 'invoke',
+        callId: 1,
+        args: ['array', []],
+      },
+      {
+        event: 'api',
+        role: 'read',
+        method: 'second',
+        phase: 'invoke',
+        callId: 2,
+        args: ['array', []],
+      },
+      {
+        event: 'api',
+        role: 'read',
+        method: 'second',
+        phase: 'settle',
+        callId: 2,
+        error: [
+          'error',
+          {
+            name: 'Error',
+            message: 'read failed',
+            status: 429,
+            cause: ['error', { name: 'Error', message: 'retry limit' }],
+            response: { headers: ['headers', { 'retry-after': '2' }, ['array', []]] },
+          },
+        ],
+      },
+      {
+        event: 'api',
+        role: 'read',
+        method: 'first',
+        phase: 'settle',
+        callId: 1,
+        result: ['array-buffer', 'AP8='],
+      },
+    ])
+    assert.notDeepEqual(
+      canonical(Uint8Array.of(0, 255).buffer),
+      canonical(Uint8Array.of(0, 0).buffer),
+    )
+    assert.notDeepEqual(canonical(undefined), canonical({ $undefined: true }))
+    assert.notDeepEqual(canonical(undefined), canonical(['undefined']))
+
+    const pending = Promise.withResolvers<void>()
+    const observed = decision('pending', () => pending.promise)
+    const next = beginTrace()
+    pending.resolve()
+    await observed
+    assert.deepEqual(next, [], 'a late settlement must not enter the next case')
+    assert.deepEqual(journal.at(-1), {
+      event: 'decision',
+      method: 'pending',
+      phase: 'settle',
+      callId: 5,
+      result: ['undefined'],
+    })
+  } finally {
+    trace = outerTrace
+    wrapped = outerWrapped
+  }
 }
 
 export function invocation<T extends { github: unknown; writer?: unknown; merger?: unknown }>(

@@ -372,8 +372,10 @@ try {
   rmSync(join(root, 'scripts/kit/untracked.sh'))
   for (const path of [
     'scripts/kit/helper.sh',
+    'scripts/kit/merge-gate-cases.fixture.json',
     'scripts/kit/merge-gate-transport.fixture.json',
     'scripts/kit/merge-gate-test-harness.ts',
+    'scripts/kit/record-merge-gate-transport.ts',
     'config/kit/settings.json',
     '.github/workflows/example.yml',
     'lefthook.yml',
