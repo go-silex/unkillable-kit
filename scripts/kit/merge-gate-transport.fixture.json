@@ -1,0 +1,1965 @@
+{
+  "action": "actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3",
+  "bundleSha256": "a19dfa306ede723fc0f980dca2c5a81058a7acdf9dca945a1ca7acbd37376c5e",
+  "node": "v24.22.3",
+  "sources": {
+    "rest": ["dist/index.js:61060-61068", "dist/index.js:61419-61552"],
+    "pagination": ["dist/index.js:64366-64452"],
+    "graphql": ["dist/index.js:61667-61684"],
+    "retriesAndNoThrottling": [
+      "action.yml:26-31",
+      "src/main.ts:27-71",
+      "src/retry-options.ts:10-17",
+      "dist/index.js:64780-64789",
+      "dist/index.js:64915-64941"
+    ]
+  },
+  "cases": [
+    {
+      "id": "raw-content",
+      "client": "read",
+      "basePath": "",
+      "operation": {
+        "kind": "rest",
+        "endpoint": "repos.getContent",
+        "params": {
+          "owner": "acme",
+          "repo": "widgets",
+          "path": ".github/workflows/quality ci.yml",
+          "ref": "refs/heads/main+test",
+          "mediaType": {
+            "format": "raw"
+          }
+        }
+      },
+      "replies": [
+        {
+          "status": 200,
+          "headers": {
+            "content-type": "text/plain"
+          },
+          "body": "{\"workflows\":[]}"
+        }
+      ],
+      "requests": [
+        {
+          "method": "GET",
+          "url": "{{origin}}/repos/acme/widgets/contents/.github%2Fworkflows%2Fquality%20ci.yml?ref=refs%2Fheads%2Fmain%2Btest",
+          "headers": {
+            "accept": "application/vnd.github.v3.raw",
+            "accept-encoding": "gzip, deflate",
+            "accept-language": "*",
+            "authorization": "token fixture-reader",
+            "connection": "keep-alive",
+            "host": "{{host}}",
+            "sec-fetch-mode": "cors",
+            "user-agent": "actions/github-script octokit-core.js/7.0.6"
+          },
+          "body": ""
+        }
+      ],
+      "outcome": {
+        "value": {
+          "status": 200,
+          "url": "{{origin}}/repos/acme/widgets/contents/.github%2Fworkflows%2Fquality%20ci.yml?ref=refs%2Fheads%2Fmain%2Btest",
+          "headers": {
+            "content-type": "text/plain"
+          },
+          "data": "{\"workflows\":[]}"
+        }
+      }
+    },
+    {
+      "id": "sha-object",
+      "client": "read",
+      "basePath": "",
+      "operation": {
+        "kind": "rest",
+        "endpoint": "repos.getCommit",
+        "params": {
+          "owner": "acme",
+          "repo": "widgets",
+          "ref": "release/v1 + test",
+          "mediaType": {
+            "format": "sha"
+          }
+        }
+      },
+      "replies": [
+        {
+          "status": 200,
+          "headers": {
+            "content-type": "application/json"
+          },
+          "body": "{\"sha\":\"fixture-head\"}"
+        }
+      ],
+      "requests": [
+        {
+          "method": "GET",
+          "url": "{{origin}}/repos/acme/widgets/commits/release%2Fv1%20%2B%20test",
+          "headers": {
+            "accept": "application/vnd.github.v3.sha",
+            "accept-encoding": "gzip, deflate",
+            "accept-language": "*",
+            "authorization": "token fixture-reader",
+            "connection": "keep-alive",
+            "host": "{{host}}",
+            "sec-fetch-mode": "cors",
+            "user-agent": "actions/github-script octokit-core.js/7.0.6"
+          },
+          "body": ""
+        }
+      ],
+      "outcome": {
+        "value": {
+          "status": 200,
+          "url": "{{origin}}/repos/acme/widgets/commits/release%2Fv1%20%2B%20test",
+          "headers": {
+            "content-type": "application/json"
+          },
+          "data": {
+            "sha": "fixture-head"
+          }
+        }
+      }
+    },
+    {
+      "id": "sha-text",
+      "client": "read",
+      "basePath": "",
+      "operation": {
+        "kind": "rest",
+        "endpoint": "repos.getCommit",
+        "params": {
+          "owner": "acme",
+          "repo": "widgets",
+          "ref": "release/v1 + test",
+          "mediaType": {
+            "format": "sha"
+          }
+        }
+      },
+      "replies": [
+        {
+          "status": 200,
+          "headers": {
+            "content-type": "text/plain"
+          },
+          "body": "fixture-head"
+        }
+      ],
+      "requests": [
+        {
+          "method": "GET",
+          "url": "{{origin}}/repos/acme/widgets/commits/release%2Fv1%20%2B%20test",
+          "headers": {
+            "accept": "application/vnd.github.v3.sha",
+            "accept-encoding": "gzip, deflate",
+            "accept-language": "*",
+            "authorization": "token fixture-reader",
+            "connection": "keep-alive",
+            "host": "{{host}}",
+            "sec-fetch-mode": "cors",
+            "user-agent": "actions/github-script octokit-core.js/7.0.6"
+          },
+          "body": ""
+        }
+      ],
+      "outcome": {
+        "value": {
+          "status": 200,
+          "url": "{{origin}}/repos/acme/widgets/commits/release%2Fv1%20%2B%20test",
+          "headers": {
+            "content-type": "text/plain"
+          },
+          "data": "fixture-head"
+        }
+      }
+    },
+    {
+      "id": "malformed-json",
+      "client": "read",
+      "basePath": "",
+      "operation": {
+        "kind": "rest",
+        "endpoint": "repos.getContent",
+        "params": {
+          "owner": "acme",
+          "repo": "widgets",
+          "path": ".github/workflows/quality ci.yml",
+          "ref": "refs/heads/main+test",
+          "mediaType": {
+            "format": "raw"
+          }
+        }
+      },
+      "replies": [
+        {
+          "status": 200,
+          "headers": {
+            "content-type": "application/json"
+          },
+          "body": "not JSON"
+        }
+      ],
+      "requests": [
+        {
+          "method": "GET",
+          "url": "{{origin}}/repos/acme/widgets/contents/.github%2Fworkflows%2Fquality%20ci.yml?ref=refs%2Fheads%2Fmain%2Btest",
+          "headers": {
+            "accept": "application/vnd.github.v3.raw",
+            "accept-encoding": "gzip, deflate",
+            "accept-language": "*",
+            "authorization": "token fixture-reader",
+            "connection": "keep-alive",
+            "host": "{{host}}",
+            "sec-fetch-mode": "cors",
+            "user-agent": "actions/github-script octokit-core.js/7.0.6"
+          },
+          "body": ""
+        }
+      ],
+      "outcome": {
+        "value": {
+          "status": 200,
+          "url": "{{origin}}/repos/acme/widgets/contents/.github%2Fworkflows%2Fquality%20ci.yml?ref=refs%2Fheads%2Fmain%2Btest",
+          "headers": {
+            "content-type": "application/json"
+          },
+          "data": "not JSON"
+        }
+      }
+    },
+    {
+      "id": "full-link-url",
+      "client": "read",
+      "basePath": "",
+      "operation": {
+        "kind": "paginate",
+        "endpoint": "pulls.list",
+        "params": {
+          "owner": "acme",
+          "repo": "widgets",
+          "state": "open",
+          "per_page": 100
+        }
+      },
+      "replies": [
+        {
+          "status": 200,
+          "headers": {
+            "content-type": "application/json",
+            "link": "<{{origin}}/different/path?cursor=opaque%2Bnext&per_page=2>; rel=\"next\", <{{origin}}/ignored>; rel=\"last\""
+          },
+          "body": "[{\"number\":7}]"
+        },
+        {
+          "status": 200,
+          "headers": {
+            "content-type": "application/json"
+          },
+          "body": "[{\"number\":8}]"
+        }
+      ],
+      "requests": [
+        {
+          "method": "GET",
+          "url": "{{origin}}/repos/acme/widgets/pulls?state=open&per_page=100",
+          "headers": {
+            "accept": "application/vnd.github.v3+json",
+            "accept-encoding": "gzip, deflate",
+            "accept-language": "*",
+            "authorization": "token fixture-reader",
+            "connection": "keep-alive",
+            "host": "{{host}}",
+            "sec-fetch-mode": "cors",
+            "user-agent": "actions/github-script octokit-core.js/7.0.6"
+          },
+          "body": ""
+        },
+        {
+          "method": "GET",
+          "url": "{{origin}}/different/path?cursor=opaque%2Bnext&per_page=2",
+          "headers": {
+            "accept": "application/vnd.github.v3+json",
+            "accept-encoding": "gzip, deflate",
+            "accept-language": "*",
+            "authorization": "token fixture-reader",
+            "connection": "keep-alive",
+            "host": "{{host}}",
+            "sec-fetch-mode": "cors",
+            "user-agent": "actions/github-script octokit-core.js/7.0.6"
+          },
+          "body": ""
+        }
+      ],
+      "outcome": {
+        "value": [
+          {
+            "number": 7
+          },
+          {
+            "number": 8
+          }
+        ]
+      }
+    },
+    {
+      "id": "page-two-404",
+      "client": "read",
+      "basePath": "",
+      "operation": {
+        "kind": "paginate",
+        "endpoint": "pulls.list",
+        "params": {
+          "owner": "acme",
+          "repo": "widgets",
+          "state": "open",
+          "per_page": 100
+        }
+      },
+      "replies": [
+        {
+          "status": 200,
+          "headers": {
+            "content-type": "application/json",
+            "link": "<{{origin}}/repos/acme/widgets/pulls?state=open&per_page=100&page=2>; rel=\"next\", <{{origin}}/ignored>; rel=\"last\""
+          },
+          "body": "[{\"number\":7}]"
+        },
+        {
+          "status": 404,
+          "headers": {
+            "content-type": "application/json",
+            "x-github-request-id": "fixture-404"
+          },
+          "body": "{\"message\":\"fixture HTTP 404\"}"
+        }
+      ],
+      "requests": [
+        {
+          "method": "GET",
+          "url": "{{origin}}/repos/acme/widgets/pulls?state=open&per_page=100",
+          "headers": {
+            "accept": "application/vnd.github.v3+json",
+            "accept-encoding": "gzip, deflate",
+            "accept-language": "*",
+            "authorization": "token fixture-reader",
+            "connection": "keep-alive",
+            "host": "{{host}}",
+            "sec-fetch-mode": "cors",
+            "user-agent": "actions/github-script octokit-core.js/7.0.6"
+          },
+          "body": ""
+        },
+        {
+          "method": "GET",
+          "url": "{{origin}}/repos/acme/widgets/pulls?state=open&per_page=100&page=2",
+          "headers": {
+            "accept": "application/vnd.github.v3+json",
+            "accept-encoding": "gzip, deflate",
+            "accept-language": "*",
+            "authorization": "token fixture-reader",
+            "connection": "keep-alive",
+            "host": "{{host}}",
+            "sec-fetch-mode": "cors",
+            "user-agent": "actions/github-script octokit-core.js/7.0.6"
+          },
+          "body": ""
+        }
+      ],
+      "outcome": {
+        "error": {
+          "name": "HttpError",
+          "message": "fixture HTTP 404",
+          "status": 404,
+          "response": {
+            "status": 404,
+            "url": "{{origin}}/repos/acme/widgets/pulls?state=open&per_page=100&page=2",
+            "headers": {
+              "content-type": "application/json",
+              "x-github-request-id": "fixture-404"
+            },
+            "data": {
+              "message": "fixture HTTP 404"
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "page-two-409",
+      "client": "read",
+      "basePath": "",
+      "operation": {
+        "kind": "paginate",
+        "endpoint": "pulls.list",
+        "params": {
+          "owner": "acme",
+          "repo": "widgets",
+          "state": "open",
+          "per_page": 100
+        }
+      },
+      "replies": [
+        {
+          "status": 200,
+          "headers": {
+            "content-type": "application/json",
+            "link": "<{{origin}}/repos/acme/widgets/pulls?state=open&per_page=100&page=2>; rel=\"next\", <{{origin}}/ignored>; rel=\"last\""
+          },
+          "body": "[{\"number\":7}]"
+        },
+        {
+          "status": 409,
+          "headers": {
+            "content-type": "application/json",
+            "x-github-request-id": "fixture-409"
+          },
+          "body": "{\"message\":\"fixture HTTP 409\"}"
+        }
+      ],
+      "requests": [
+        {
+          "method": "GET",
+          "url": "{{origin}}/repos/acme/widgets/pulls?state=open&per_page=100",
+          "headers": {
+            "accept": "application/vnd.github.v3+json",
+            "accept-encoding": "gzip, deflate",
+            "accept-language": "*",
+            "authorization": "token fixture-reader",
+            "connection": "keep-alive",
+            "host": "{{host}}",
+            "sec-fetch-mode": "cors",
+            "user-agent": "actions/github-script octokit-core.js/7.0.6"
+          },
+          "body": ""
+        },
+        {
+          "method": "GET",
+          "url": "{{origin}}/repos/acme/widgets/pulls?state=open&per_page=100&page=2",
+          "headers": {
+            "accept": "application/vnd.github.v3+json",
+            "accept-encoding": "gzip, deflate",
+            "accept-language": "*",
+            "authorization": "token fixture-reader",
+            "connection": "keep-alive",
+            "host": "{{host}}",
+            "sec-fetch-mode": "cors",
+            "user-agent": "actions/github-script octokit-core.js/7.0.6"
+          },
+          "body": ""
+        }
+      ],
+      "outcome": {
+        "value": [
+          {
+            "number": 7
+          }
+        ]
+      }
+    },
+    {
+      "id": "page-two-503",
+      "client": "read",
+      "basePath": "",
+      "operation": {
+        "kind": "paginate",
+        "endpoint": "pulls.list",
+        "params": {
+          "owner": "acme",
+          "repo": "widgets",
+          "state": "open",
+          "per_page": 100
+        }
+      },
+      "replies": [
+        {
+          "status": 200,
+          "headers": {
+            "content-type": "application/json",
+            "link": "<{{origin}}/repos/acme/widgets/pulls?state=open&per_page=100&page=2>; rel=\"next\", <{{origin}}/ignored>; rel=\"last\""
+          },
+          "body": "[{\"number\":7}]"
+        },
+        {
+          "status": 503,
+          "headers": {
+            "content-type": "application/json",
+            "x-github-request-id": "fixture-503",
+            "retry-after": "1"
+          },
+          "body": "{\"message\":\"fixture HTTP 503\"}"
+        }
+      ],
+      "requests": [
+        {
+          "method": "GET",
+          "url": "{{origin}}/repos/acme/widgets/pulls?state=open&per_page=100",
+          "headers": {
+            "accept": "application/vnd.github.v3+json",
+            "accept-encoding": "gzip, deflate",
+            "accept-language": "*",
+            "authorization": "token fixture-reader",
+            "connection": "keep-alive",
+            "host": "{{host}}",
+            "sec-fetch-mode": "cors",
+            "user-agent": "actions/github-script octokit-core.js/7.0.6"
+          },
+          "body": ""
+        },
+        {
+          "method": "GET",
+          "url": "{{origin}}/repos/acme/widgets/pulls?state=open&per_page=100&page=2",
+          "headers": {
+            "accept": "application/vnd.github.v3+json",
+            "accept-encoding": "gzip, deflate",
+            "accept-language": "*",
+            "authorization": "token fixture-reader",
+            "connection": "keep-alive",
+            "host": "{{host}}",
+            "sec-fetch-mode": "cors",
+            "user-agent": "actions/github-script octokit-core.js/7.0.6"
+          },
+          "body": ""
+        }
+      ],
+      "outcome": {
+        "error": {
+          "name": "HttpError",
+          "message": "fixture HTTP 503",
+          "status": 503,
+          "response": {
+            "status": 503,
+            "url": "{{origin}}/repos/acme/widgets/pulls?state=open&per_page=100&page=2",
+            "headers": {
+              "content-type": "application/json",
+              "retry-after": "1",
+              "x-github-request-id": "fixture-503"
+            },
+            "data": {
+              "message": "fixture HTTP 503"
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "wrapped-workflow_runs",
+      "client": "read",
+      "basePath": "",
+      "operation": {
+        "kind": "paginate",
+        "endpoint": "actions.listWorkflowRunsForRepo",
+        "params": {
+          "owner": "acme",
+          "repo": "widgets",
+          "head_sha": "fixture-head",
+          "per_page": 100
+        }
+      },
+      "replies": [
+        {
+          "status": 200,
+          "headers": {
+            "content-type": "application/json"
+          },
+          "body": "{\"total_count\":1,\"workflow_runs\":[{\"id\":10}]}"
+        }
+      ],
+      "requests": [
+        {
+          "method": "GET",
+          "url": "{{origin}}/repos/acme/widgets/actions/runs?head_sha=fixture-head&per_page=100",
+          "headers": {
+            "accept": "application/vnd.github.v3+json",
+            "accept-encoding": "gzip, deflate",
+            "accept-language": "*",
+            "authorization": "token fixture-reader",
+            "connection": "keep-alive",
+            "host": "{{host}}",
+            "sec-fetch-mode": "cors",
+            "user-agent": "actions/github-script octokit-core.js/7.0.6"
+          },
+          "body": ""
+        }
+      ],
+      "outcome": {
+        "value": [
+          {
+            "id": 10
+          }
+        ]
+      }
+    },
+    {
+      "id": "wrapped-jobs",
+      "client": "read",
+      "basePath": "",
+      "operation": {
+        "kind": "paginate",
+        "endpoint": "actions.listJobsForWorkflowRunAttempt",
+        "params": {
+          "owner": "acme",
+          "repo": "widgets",
+          "run_id": 123,
+          "attempt_number": 2,
+          "per_page": 100
+        }
+      },
+      "replies": [
+        {
+          "status": 200,
+          "headers": {
+            "content-type": "application/json"
+          },
+          "body": "{\"total_count\":1,\"jobs\":[{\"id\":10}]}"
+        }
+      ],
+      "requests": [
+        {
+          "method": "GET",
+          "url": "{{origin}}/repos/acme/widgets/actions/runs/123/attempts/2/jobs?per_page=100",
+          "headers": {
+            "accept": "application/vnd.github.v3+json",
+            "accept-encoding": "gzip, deflate",
+            "accept-language": "*",
+            "authorization": "token fixture-reader",
+            "connection": "keep-alive",
+            "host": "{{host}}",
+            "sec-fetch-mode": "cors",
+            "user-agent": "actions/github-script octokit-core.js/7.0.6"
+          },
+          "body": ""
+        }
+      ],
+      "outcome": {
+        "value": [
+          {
+            "id": 10
+          }
+        ]
+      }
+    },
+    {
+      "id": "wrapped-check_runs",
+      "client": "read",
+      "basePath": "",
+      "operation": {
+        "kind": "paginate",
+        "endpoint": "checks.listForRef",
+        "params": {
+          "owner": "acme",
+          "repo": "widgets",
+          "ref": "fixture-head",
+          "per_page": 100
+        }
+      },
+      "replies": [
+        {
+          "status": 200,
+          "headers": {
+            "content-type": "application/json"
+          },
+          "body": "{\"total_count\":1,\"check_runs\":[{\"id\":10}]}"
+        }
+      ],
+      "requests": [
+        {
+          "method": "GET",
+          "url": "{{origin}}/repos/acme/widgets/commits/fixture-head/check-runs?per_page=100",
+          "headers": {
+            "accept": "application/vnd.github.v3+json",
+            "accept-encoding": "gzip, deflate",
+            "accept-language": "*",
+            "authorization": "token fixture-reader",
+            "connection": "keep-alive",
+            "host": "{{host}}",
+            "sec-fetch-mode": "cors",
+            "user-agent": "actions/github-script octokit-core.js/7.0.6"
+          },
+          "body": ""
+        }
+      ],
+      "outcome": {
+        "value": [
+          {
+            "id": 10
+          }
+        ]
+      }
+    },
+    {
+      "id": "paginated-empty-200",
+      "client": "read",
+      "basePath": "",
+      "operation": {
+        "kind": "paginate",
+        "endpoint": "pulls.list",
+        "params": {
+          "owner": "acme",
+          "repo": "widgets",
+          "state": "open",
+          "per_page": 100
+        }
+      },
+      "replies": [
+        {
+          "status": 200,
+          "headers": {
+            "content-type": "application/json"
+          },
+          "body": ""
+        }
+      ],
+      "requests": [
+        {
+          "method": "GET",
+          "url": "{{origin}}/repos/acme/widgets/pulls?state=open&per_page=100",
+          "headers": {
+            "accept": "application/vnd.github.v3+json",
+            "accept-encoding": "gzip, deflate",
+            "accept-language": "*",
+            "authorization": "token fixture-reader",
+            "connection": "keep-alive",
+            "host": "{{host}}",
+            "sec-fetch-mode": "cors",
+            "user-agent": "actions/github-script octokit-core.js/7.0.6"
+          },
+          "body": ""
+        }
+      ],
+      "outcome": {
+        "value": []
+      }
+    },
+    {
+      "id": "paginated-empty-204",
+      "client": "read",
+      "basePath": "",
+      "operation": {
+        "kind": "paginate",
+        "endpoint": "pulls.list",
+        "params": {
+          "owner": "acme",
+          "repo": "widgets",
+          "state": "open",
+          "per_page": 100
+        }
+      },
+      "replies": [
+        {
+          "status": 204,
+          "headers": {},
+          "body": ""
+        }
+      ],
+      "requests": [
+        {
+          "method": "GET",
+          "url": "{{origin}}/repos/acme/widgets/pulls?state=open&per_page=100",
+          "headers": {
+            "accept": "application/vnd.github.v3+json",
+            "accept-encoding": "gzip, deflate",
+            "accept-language": "*",
+            "authorization": "token fixture-reader",
+            "connection": "keep-alive",
+            "host": "{{host}}",
+            "sec-fetch-mode": "cors",
+            "user-agent": "actions/github-script octokit-core.js/7.0.6"
+          },
+          "body": ""
+        }
+      ],
+      "outcome": {
+        "value": []
+      }
+    },
+    {
+      "id": "direct-204",
+      "client": "read",
+      "basePath": "",
+      "operation": {
+        "kind": "rest",
+        "endpoint": "pulls.get",
+        "params": {
+          "owner": "acme",
+          "repo": "widgets",
+          "pull_number": 7
+        }
+      },
+      "replies": [
+        {
+          "status": 204,
+          "headers": {},
+          "body": ""
+        }
+      ],
+      "requests": [
+        {
+          "method": "GET",
+          "url": "{{origin}}/repos/acme/widgets/pulls/7",
+          "headers": {
+            "accept": "application/vnd.github.v3+json",
+            "accept-encoding": "gzip, deflate",
+            "accept-language": "*",
+            "authorization": "token fixture-reader",
+            "connection": "keep-alive",
+            "host": "{{host}}",
+            "sec-fetch-mode": "cors",
+            "user-agent": "actions/github-script octokit-core.js/7.0.6"
+          },
+          "body": ""
+        }
+      ],
+      "outcome": {
+        "value": {
+          "status": 204,
+          "url": "{{origin}}/repos/acme/widgets/pulls/7",
+          "headers": {},
+          "data": ""
+        }
+      }
+    },
+    {
+      "id": "direct-205",
+      "client": "read",
+      "basePath": "",
+      "operation": {
+        "kind": "rest",
+        "endpoint": "pulls.get",
+        "params": {
+          "owner": "acme",
+          "repo": "widgets",
+          "pull_number": 7
+        }
+      },
+      "replies": [
+        {
+          "status": 205,
+          "headers": {},
+          "body": ""
+        }
+      ],
+      "requests": [
+        {
+          "method": "GET",
+          "url": "{{origin}}/repos/acme/widgets/pulls/7",
+          "headers": {
+            "accept": "application/vnd.github.v3+json",
+            "accept-encoding": "gzip, deflate",
+            "accept-language": "*",
+            "authorization": "token fixture-reader",
+            "connection": "keep-alive",
+            "host": "{{host}}",
+            "sec-fetch-mode": "cors",
+            "user-agent": "actions/github-script octokit-core.js/7.0.6"
+          },
+          "body": ""
+        }
+      ],
+      "outcome": {
+        "value": {
+          "status": 205,
+          "url": "{{origin}}/repos/acme/widgets/pulls/7",
+          "headers": {},
+          "data": ""
+        }
+      }
+    },
+    {
+      "id": "not-modified",
+      "client": "read",
+      "basePath": "",
+      "operation": {
+        "kind": "rest",
+        "endpoint": "pulls.get",
+        "params": {
+          "owner": "acme",
+          "repo": "widgets",
+          "pull_number": 7
+        }
+      },
+      "replies": [
+        {
+          "status": 304,
+          "headers": {
+            "content-type": "application/json"
+          },
+          "body": ""
+        }
+      ],
+      "requests": [
+        {
+          "method": "GET",
+          "url": "{{origin}}/repos/acme/widgets/pulls/7",
+          "headers": {
+            "accept": "application/vnd.github.v3+json",
+            "accept-encoding": "gzip, deflate",
+            "accept-language": "*",
+            "authorization": "token fixture-reader",
+            "connection": "keep-alive",
+            "host": "{{host}}",
+            "sec-fetch-mode": "cors",
+            "user-agent": "actions/github-script octokit-core.js/7.0.6"
+          },
+          "body": ""
+        }
+      ],
+      "outcome": {
+        "error": {
+          "name": "HttpError",
+          "message": "Not modified",
+          "status": 304,
+          "response": {
+            "status": 304,
+            "url": "{{origin}}/repos/acme/widgets/pulls/7",
+            "headers": {
+              "content-type": "application/json"
+            },
+            "data": ""
+          }
+        }
+      }
+    },
+    {
+      "id": "redirect",
+      "client": "read",
+      "basePath": "",
+      "operation": {
+        "kind": "rest",
+        "endpoint": "pulls.get",
+        "params": {
+          "owner": "acme",
+          "repo": "widgets",
+          "pull_number": 7
+        }
+      },
+      "replies": [
+        {
+          "status": 302,
+          "headers": {
+            "location": "{{origin}}/redirected/pull?track=kept"
+          },
+          "body": ""
+        },
+        {
+          "status": 200,
+          "headers": {
+            "content-type": "application/json"
+          },
+          "body": "{\"number\":7}"
+        }
+      ],
+      "requests": [
+        {
+          "method": "GET",
+          "url": "{{origin}}/repos/acme/widgets/pulls/7",
+          "headers": {
+            "accept": "application/vnd.github.v3+json",
+            "accept-encoding": "gzip, deflate",
+            "accept-language": "*",
+            "authorization": "token fixture-reader",
+            "connection": "keep-alive",
+            "host": "{{host}}",
+            "sec-fetch-mode": "cors",
+            "user-agent": "actions/github-script octokit-core.js/7.0.6"
+          },
+          "body": ""
+        },
+        {
+          "method": "GET",
+          "url": "{{origin}}/redirected/pull?track=kept",
+          "headers": {
+            "accept": "application/vnd.github.v3+json",
+            "accept-encoding": "gzip, deflate",
+            "accept-language": "*",
+            "authorization": "token fixture-reader",
+            "connection": "keep-alive",
+            "host": "{{host}}",
+            "sec-fetch-mode": "cors",
+            "user-agent": "actions/github-script octokit-core.js/7.0.6"
+          },
+          "body": ""
+        }
+      ],
+      "outcome": {
+        "value": {
+          "status": 200,
+          "url": "{{origin}}/redirected/pull?track=kept",
+          "headers": {
+            "content-type": "application/json"
+          },
+          "data": {
+            "number": 7
+          }
+        }
+      }
+    },
+    {
+      "id": "merge-success",
+      "client": "writer",
+      "basePath": "",
+      "operation": {
+        "kind": "rest",
+        "endpoint": "pulls.merge",
+        "params": {
+          "owner": "acme",
+          "repo": "widgets",
+          "pull_number": 7,
+          "sha": "fixture-head",
+          "merge_method": "squash"
+        }
+      },
+      "replies": [
+        {
+          "status": 200,
+          "headers": {
+            "content-type": "application/json"
+          },
+          "body": "{\"merged\":true}"
+        }
+      ],
+      "requests": [
+        {
+          "method": "PUT",
+          "url": "{{origin}}/repos/acme/widgets/pulls/7/merge",
+          "headers": {
+            "accept": "application/vnd.github.v3+json",
+            "accept-encoding": "gzip, deflate",
+            "accept-language": "*",
+            "authorization": "token fixture-writer",
+            "connection": "keep-alive",
+            "content-length": "46",
+            "content-type": "application/json; charset=utf-8",
+            "host": "{{host}}",
+            "sec-fetch-mode": "cors",
+            "user-agent": "actions/github-script octokit-core.js/7.0.6"
+          },
+          "body": "{\"sha\":\"fixture-head\",\"merge_method\":\"squash\"}"
+        }
+      ],
+      "outcome": {
+        "value": {
+          "status": 200,
+          "url": "{{origin}}/repos/acme/widgets/pulls/7/merge",
+          "headers": {
+            "content-type": "application/json"
+          },
+          "data": {
+            "merged": true
+          }
+        }
+      }
+    },
+    {
+      "id": "read-403",
+      "client": "read",
+      "basePath": "",
+      "operation": {
+        "kind": "rest",
+        "endpoint": "pulls.get",
+        "params": {
+          "owner": "acme",
+          "repo": "widgets",
+          "pull_number": 7
+        }
+      },
+      "replies": [
+        {
+          "status": 403,
+          "headers": {
+            "content-type": "application/json",
+            "x-github-request-id": "fixture-403"
+          },
+          "body": "{\"message\":\"fixture HTTP 403\"}"
+        }
+      ],
+      "requests": [
+        {
+          "method": "GET",
+          "url": "{{origin}}/repos/acme/widgets/pulls/7",
+          "headers": {
+            "accept": "application/vnd.github.v3+json",
+            "accept-encoding": "gzip, deflate",
+            "accept-language": "*",
+            "authorization": "token fixture-reader",
+            "connection": "keep-alive",
+            "host": "{{host}}",
+            "sec-fetch-mode": "cors",
+            "user-agent": "actions/github-script octokit-core.js/7.0.6"
+          },
+          "body": ""
+        }
+      ],
+      "outcome": {
+        "error": {
+          "name": "HttpError",
+          "message": "fixture HTTP 403",
+          "status": 403,
+          "response": {
+            "status": 403,
+            "url": "{{origin}}/repos/acme/widgets/pulls/7",
+            "headers": {
+              "content-type": "application/json",
+              "x-github-request-id": "fixture-403"
+            },
+            "data": {
+              "message": "fixture HTTP 403"
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "writer-403",
+      "client": "writer",
+      "basePath": "",
+      "operation": {
+        "kind": "rest",
+        "endpoint": "pulls.merge",
+        "params": {
+          "owner": "acme",
+          "repo": "widgets",
+          "pull_number": 7,
+          "sha": "fixture-head",
+          "merge_method": "squash"
+        }
+      },
+      "replies": [
+        {
+          "status": 403,
+          "headers": {
+            "content-type": "application/json",
+            "x-github-request-id": "fixture-403"
+          },
+          "body": "{\"message\":\"fixture HTTP 403\"}"
+        }
+      ],
+      "requests": [
+        {
+          "method": "PUT",
+          "url": "{{origin}}/repos/acme/widgets/pulls/7/merge",
+          "headers": {
+            "accept": "application/vnd.github.v3+json",
+            "accept-encoding": "gzip, deflate",
+            "accept-language": "*",
+            "authorization": "token fixture-writer",
+            "connection": "keep-alive",
+            "content-length": "46",
+            "content-type": "application/json; charset=utf-8",
+            "host": "{{host}}",
+            "sec-fetch-mode": "cors",
+            "user-agent": "actions/github-script octokit-core.js/7.0.6"
+          },
+          "body": "{\"sha\":\"fixture-head\",\"merge_method\":\"squash\"}"
+        }
+      ],
+      "outcome": {
+        "error": {
+          "name": "HttpError",
+          "message": "fixture HTTP 403",
+          "status": 403,
+          "response": {
+            "status": 403,
+            "url": "{{origin}}/repos/acme/widgets/pulls/7/merge",
+            "headers": {
+              "content-type": "application/json",
+              "x-github-request-id": "fixture-403"
+            },
+            "data": {
+              "message": "fixture HTTP 403"
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "read-429",
+      "client": "read",
+      "basePath": "",
+      "operation": {
+        "kind": "rest",
+        "endpoint": "pulls.get",
+        "params": {
+          "owner": "acme",
+          "repo": "widgets",
+          "pull_number": 7
+        }
+      },
+      "replies": [
+        {
+          "status": 429,
+          "headers": {
+            "content-type": "application/json",
+            "x-github-request-id": "fixture-429",
+            "retry-after": "1"
+          },
+          "body": "{\"message\":\"fixture HTTP 429\"}"
+        }
+      ],
+      "requests": [
+        {
+          "method": "GET",
+          "url": "{{origin}}/repos/acme/widgets/pulls/7",
+          "headers": {
+            "accept": "application/vnd.github.v3+json",
+            "accept-encoding": "gzip, deflate",
+            "accept-language": "*",
+            "authorization": "token fixture-reader",
+            "connection": "keep-alive",
+            "host": "{{host}}",
+            "sec-fetch-mode": "cors",
+            "user-agent": "actions/github-script octokit-core.js/7.0.6"
+          },
+          "body": ""
+        }
+      ],
+      "outcome": {
+        "error": {
+          "name": "HttpError",
+          "message": "fixture HTTP 429",
+          "status": 429,
+          "response": {
+            "status": 429,
+            "url": "{{origin}}/repos/acme/widgets/pulls/7",
+            "headers": {
+              "content-type": "application/json",
+              "retry-after": "1",
+              "x-github-request-id": "fixture-429"
+            },
+            "data": {
+              "message": "fixture HTTP 429"
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "writer-429",
+      "client": "writer",
+      "basePath": "",
+      "operation": {
+        "kind": "rest",
+        "endpoint": "pulls.merge",
+        "params": {
+          "owner": "acme",
+          "repo": "widgets",
+          "pull_number": 7,
+          "sha": "fixture-head",
+          "merge_method": "squash"
+        }
+      },
+      "replies": [
+        {
+          "status": 429,
+          "headers": {
+            "content-type": "application/json",
+            "x-github-request-id": "fixture-429",
+            "retry-after": "1"
+          },
+          "body": "{\"message\":\"fixture HTTP 429\"}"
+        }
+      ],
+      "requests": [
+        {
+          "method": "PUT",
+          "url": "{{origin}}/repos/acme/widgets/pulls/7/merge",
+          "headers": {
+            "accept": "application/vnd.github.v3+json",
+            "accept-encoding": "gzip, deflate",
+            "accept-language": "*",
+            "authorization": "token fixture-writer",
+            "connection": "keep-alive",
+            "content-length": "46",
+            "content-type": "application/json; charset=utf-8",
+            "host": "{{host}}",
+            "sec-fetch-mode": "cors",
+            "user-agent": "actions/github-script octokit-core.js/7.0.6"
+          },
+          "body": "{\"sha\":\"fixture-head\",\"merge_method\":\"squash\"}"
+        }
+      ],
+      "outcome": {
+        "error": {
+          "name": "HttpError",
+          "message": "fixture HTTP 429",
+          "status": 429,
+          "response": {
+            "status": 429,
+            "url": "{{origin}}/repos/acme/widgets/pulls/7/merge",
+            "headers": {
+              "content-type": "application/json",
+              "retry-after": "1",
+              "x-github-request-id": "fixture-429"
+            },
+            "data": {
+              "message": "fixture HTTP 429"
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "read-503",
+      "client": "read",
+      "basePath": "",
+      "operation": {
+        "kind": "rest",
+        "endpoint": "pulls.get",
+        "params": {
+          "owner": "acme",
+          "repo": "widgets",
+          "pull_number": 7
+        }
+      },
+      "replies": [
+        {
+          "status": 503,
+          "headers": {
+            "content-type": "application/json",
+            "x-github-request-id": "fixture-503",
+            "retry-after": "1"
+          },
+          "body": "{\"message\":\"fixture HTTP 503\"}"
+        }
+      ],
+      "requests": [
+        {
+          "method": "GET",
+          "url": "{{origin}}/repos/acme/widgets/pulls/7",
+          "headers": {
+            "accept": "application/vnd.github.v3+json",
+            "accept-encoding": "gzip, deflate",
+            "accept-language": "*",
+            "authorization": "token fixture-reader",
+            "connection": "keep-alive",
+            "host": "{{host}}",
+            "sec-fetch-mode": "cors",
+            "user-agent": "actions/github-script octokit-core.js/7.0.6"
+          },
+          "body": ""
+        }
+      ],
+      "outcome": {
+        "error": {
+          "name": "HttpError",
+          "message": "fixture HTTP 503",
+          "status": 503,
+          "response": {
+            "status": 503,
+            "url": "{{origin}}/repos/acme/widgets/pulls/7",
+            "headers": {
+              "content-type": "application/json",
+              "retry-after": "1",
+              "x-github-request-id": "fixture-503"
+            },
+            "data": {
+              "message": "fixture HTTP 503"
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "writer-503",
+      "client": "writer",
+      "basePath": "",
+      "operation": {
+        "kind": "rest",
+        "endpoint": "pulls.merge",
+        "params": {
+          "owner": "acme",
+          "repo": "widgets",
+          "pull_number": 7,
+          "sha": "fixture-head",
+          "merge_method": "squash"
+        }
+      },
+      "replies": [
+        {
+          "status": 503,
+          "headers": {
+            "content-type": "application/json",
+            "x-github-request-id": "fixture-503",
+            "retry-after": "1"
+          },
+          "body": "{\"message\":\"fixture HTTP 503\"}"
+        }
+      ],
+      "requests": [
+        {
+          "method": "PUT",
+          "url": "{{origin}}/repos/acme/widgets/pulls/7/merge",
+          "headers": {
+            "accept": "application/vnd.github.v3+json",
+            "accept-encoding": "gzip, deflate",
+            "accept-language": "*",
+            "authorization": "token fixture-writer",
+            "connection": "keep-alive",
+            "content-length": "46",
+            "content-type": "application/json; charset=utf-8",
+            "host": "{{host}}",
+            "sec-fetch-mode": "cors",
+            "user-agent": "actions/github-script octokit-core.js/7.0.6"
+          },
+          "body": "{\"sha\":\"fixture-head\",\"merge_method\":\"squash\"}"
+        }
+      ],
+      "outcome": {
+        "error": {
+          "name": "HttpError",
+          "message": "fixture HTTP 503",
+          "status": 503,
+          "response": {
+            "status": 503,
+            "url": "{{origin}}/repos/acme/widgets/pulls/7/merge",
+            "headers": {
+              "content-type": "application/json",
+              "retry-after": "1",
+              "x-github-request-id": "fixture-503"
+            },
+            "data": {
+              "message": "fixture HTTP 503"
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "read-network",
+      "client": "read",
+      "basePath": "",
+      "operation": {
+        "kind": "rest",
+        "endpoint": "pulls.get",
+        "params": {
+          "owner": "acme",
+          "repo": "widgets",
+          "pull_number": 7
+        }
+      },
+      "replies": [
+        {
+          "close": true
+        }
+      ],
+      "requests": [
+        {
+          "method": "GET",
+          "url": "{{origin}}/repos/acme/widgets/pulls/7",
+          "headers": {
+            "accept": "application/vnd.github.v3+json",
+            "accept-encoding": "gzip, deflate",
+            "accept-language": "*",
+            "authorization": "token fixture-reader",
+            "connection": "keep-alive",
+            "host": "{{host}}",
+            "sec-fetch-mode": "cors",
+            "user-agent": "actions/github-script octokit-core.js/7.0.6"
+          },
+          "body": ""
+        }
+      ],
+      "outcome": {
+        "error": {
+          "name": "HttpError",
+          "message": "other side closed",
+          "status": 500,
+          "cause": {
+            "name": "TypeError",
+            "message": "fetch failed",
+            "cause": {
+              "name": "SocketError",
+              "message": "other side closed",
+              "code": "UND_ERR_SOCKET"
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "writer-network",
+      "client": "writer",
+      "basePath": "",
+      "operation": {
+        "kind": "rest",
+        "endpoint": "pulls.merge",
+        "params": {
+          "owner": "acme",
+          "repo": "widgets",
+          "pull_number": 7,
+          "sha": "fixture-head",
+          "merge_method": "squash"
+        }
+      },
+      "replies": [
+        {
+          "close": true
+        }
+      ],
+      "requests": [
+        {
+          "method": "PUT",
+          "url": "{{origin}}/repos/acme/widgets/pulls/7/merge",
+          "headers": {
+            "accept": "application/vnd.github.v3+json",
+            "accept-encoding": "gzip, deflate",
+            "accept-language": "*",
+            "authorization": "token fixture-writer",
+            "connection": "keep-alive",
+            "content-length": "46",
+            "content-type": "application/json; charset=utf-8",
+            "host": "{{host}}",
+            "sec-fetch-mode": "cors",
+            "user-agent": "actions/github-script octokit-core.js/7.0.6"
+          },
+          "body": "{\"sha\":\"fixture-head\",\"merge_method\":\"squash\"}"
+        }
+      ],
+      "outcome": {
+        "error": {
+          "name": "HttpError",
+          "message": "other side closed",
+          "status": 500,
+          "cause": {
+            "name": "TypeError",
+            "message": "fetch failed",
+            "cause": {
+              "name": "SocketError",
+              "message": "other side closed",
+              "code": "UND_ERR_SOCKET"
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "direct-404",
+      "client": "read",
+      "basePath": "",
+      "operation": {
+        "kind": "rest",
+        "endpoint": "pulls.get",
+        "params": {
+          "owner": "acme",
+          "repo": "widgets",
+          "pull_number": 7
+        }
+      },
+      "replies": [
+        {
+          "status": 404,
+          "headers": {
+            "content-type": "application/json",
+            "x-github-request-id": "fixture-404"
+          },
+          "body": "{\"message\":\"fixture HTTP 404\"}"
+        }
+      ],
+      "requests": [
+        {
+          "method": "GET",
+          "url": "{{origin}}/repos/acme/widgets/pulls/7",
+          "headers": {
+            "accept": "application/vnd.github.v3+json",
+            "accept-encoding": "gzip, deflate",
+            "accept-language": "*",
+            "authorization": "token fixture-reader",
+            "connection": "keep-alive",
+            "host": "{{host}}",
+            "sec-fetch-mode": "cors",
+            "user-agent": "actions/github-script octokit-core.js/7.0.6"
+          },
+          "body": ""
+        }
+      ],
+      "outcome": {
+        "error": {
+          "name": "HttpError",
+          "message": "fixture HTTP 404",
+          "status": 404,
+          "response": {
+            "status": 404,
+            "url": "{{origin}}/repos/acme/widgets/pulls/7",
+            "headers": {
+              "content-type": "application/json",
+              "x-github-request-id": "fixture-404"
+            },
+            "data": {
+              "message": "fixture HTTP 404"
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "direct-409",
+      "client": "read",
+      "basePath": "",
+      "operation": {
+        "kind": "rest",
+        "endpoint": "pulls.get",
+        "params": {
+          "owner": "acme",
+          "repo": "widgets",
+          "pull_number": 7
+        }
+      },
+      "replies": [
+        {
+          "status": 409,
+          "headers": {
+            "content-type": "application/json",
+            "x-github-request-id": "fixture-409"
+          },
+          "body": "{\"message\":\"fixture HTTP 409\"}"
+        }
+      ],
+      "requests": [
+        {
+          "method": "GET",
+          "url": "{{origin}}/repos/acme/widgets/pulls/7",
+          "headers": {
+            "accept": "application/vnd.github.v3+json",
+            "accept-encoding": "gzip, deflate",
+            "accept-language": "*",
+            "authorization": "token fixture-reader",
+            "connection": "keep-alive",
+            "host": "{{host}}",
+            "sec-fetch-mode": "cors",
+            "user-agent": "actions/github-script octokit-core.js/7.0.6"
+          },
+          "body": ""
+        }
+      ],
+      "outcome": {
+        "error": {
+          "name": "HttpError",
+          "message": "fixture HTTP 409",
+          "status": 409,
+          "response": {
+            "status": 409,
+            "url": "{{origin}}/repos/acme/widgets/pulls/7",
+            "headers": {
+              "content-type": "application/json",
+              "x-github-request-id": "fixture-409"
+            },
+            "data": {
+              "message": "fixture HTTP 409"
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "direct-writer-422",
+      "client": "writer",
+      "basePath": "",
+      "operation": {
+        "kind": "rest",
+        "endpoint": "pulls.merge",
+        "params": {
+          "owner": "acme",
+          "repo": "widgets",
+          "pull_number": 7,
+          "sha": "fixture-head",
+          "merge_method": "squash"
+        }
+      },
+      "replies": [
+        {
+          "status": 422,
+          "headers": {
+            "content-type": "application/json",
+            "x-github-request-id": "fixture-422"
+          },
+          "body": "{\"message\":\"fixture HTTP 422\"}"
+        }
+      ],
+      "requests": [
+        {
+          "method": "PUT",
+          "url": "{{origin}}/repos/acme/widgets/pulls/7/merge",
+          "headers": {
+            "accept": "application/vnd.github.v3+json",
+            "accept-encoding": "gzip, deflate",
+            "accept-language": "*",
+            "authorization": "token fixture-writer",
+            "connection": "keep-alive",
+            "content-length": "46",
+            "content-type": "application/json; charset=utf-8",
+            "host": "{{host}}",
+            "sec-fetch-mode": "cors",
+            "user-agent": "actions/github-script octokit-core.js/7.0.6"
+          },
+          "body": "{\"sha\":\"fixture-head\",\"merge_method\":\"squash\"}"
+        }
+      ],
+      "outcome": {
+        "error": {
+          "name": "HttpError",
+          "message": "fixture HTTP 422",
+          "status": 422,
+          "response": {
+            "status": 422,
+            "url": "{{origin}}/repos/acme/widgets/pulls/7/merge",
+            "headers": {
+              "content-type": "application/json",
+              "x-github-request-id": "fixture-422"
+            },
+            "data": {
+              "message": "fixture HTTP 422"
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "ghes-rest",
+      "client": "read",
+      "basePath": "/api/v3",
+      "operation": {
+        "kind": "rest",
+        "endpoint": "pulls.get",
+        "params": {
+          "owner": "acme",
+          "repo": "widgets",
+          "pull_number": 7
+        }
+      },
+      "replies": [
+        {
+          "status": 200,
+          "headers": {
+            "content-type": "application/json"
+          },
+          "body": "{\"number\":7}"
+        }
+      ],
+      "requests": [
+        {
+          "method": "GET",
+          "url": "{{origin}}/api/v3/repos/acme/widgets/pulls/7",
+          "headers": {
+            "accept": "application/vnd.github.v3+json",
+            "accept-encoding": "gzip, deflate",
+            "accept-language": "*",
+            "authorization": "token fixture-reader",
+            "connection": "keep-alive",
+            "host": "{{host}}",
+            "sec-fetch-mode": "cors",
+            "user-agent": "actions/github-script octokit-core.js/7.0.6"
+          },
+          "body": ""
+        }
+      ],
+      "outcome": {
+        "value": {
+          "status": 200,
+          "url": "{{origin}}/api/v3/repos/acme/widgets/pulls/7",
+          "headers": {
+            "content-type": "application/json"
+          },
+          "data": {
+            "number": 7
+          }
+        }
+      }
+    },
+    {
+      "id": "graphql",
+      "client": "read",
+      "basePath": "",
+      "operation": {
+        "kind": "graphql",
+        "query": "query($ids: [ID!]!) { nodes(ids: $ids) { id } }",
+        "variables": {
+          "ids": ["fixture-id"]
+        }
+      },
+      "replies": [
+        {
+          "status": 200,
+          "headers": {
+            "content-type": "application/json"
+          },
+          "body": "{\"data\":{\"nodes\":[null]}}"
+        }
+      ],
+      "requests": [
+        {
+          "method": "POST",
+          "url": "{{origin}}/graphql",
+          "headers": {
+            "accept": "application/vnd.github.v3+json",
+            "accept-encoding": "gzip, deflate",
+            "accept-language": "*",
+            "authorization": "token fixture-reader",
+            "connection": "keep-alive",
+            "content-length": "94",
+            "content-type": "application/json; charset=utf-8",
+            "host": "{{host}}",
+            "sec-fetch-mode": "cors",
+            "user-agent": "actions/github-script octokit-core.js/7.0.6"
+          },
+          "body": "{\"query\":\"query($ids: [ID!]!) { nodes(ids: $ids) { id } }\",\"variables\":{\"ids\":[\"fixture-id\"]}}"
+        }
+      ],
+      "outcome": {
+        "value": {
+          "nodes": [null]
+        }
+      }
+    },
+    {
+      "id": "ghes-graphql-partial",
+      "client": "read",
+      "basePath": "/api/v3",
+      "operation": {
+        "kind": "graphql",
+        "query": "query($ids: [ID!]!) { nodes(ids: $ids) { id } }",
+        "variables": {
+          "ids": ["fixture-id"]
+        }
+      },
+      "replies": [
+        {
+          "status": 200,
+          "headers": {
+            "content-type": "application/json",
+            "x-github-request-id": "fixture-graphql"
+          },
+          "body": "{\"data\":{\"nodes\":[null]},\"errors\":[{\"message\":\"fixture partial error\",\"path\":[\"nodes\",0]}]}"
+        }
+      ],
+      "requests": [
+        {
+          "method": "POST",
+          "url": "{{origin}}/api/graphql",
+          "headers": {
+            "accept": "application/vnd.github.v3+json",
+            "accept-encoding": "gzip, deflate",
+            "accept-language": "*",
+            "authorization": "token fixture-reader",
+            "connection": "keep-alive",
+            "content-length": "94",
+            "content-type": "application/json; charset=utf-8",
+            "host": "{{host}}",
+            "sec-fetch-mode": "cors",
+            "user-agent": "actions/github-script octokit-core.js/7.0.6"
+          },
+          "body": "{\"query\":\"query($ids: [ID!]!) { nodes(ids: $ids) { id } }\",\"variables\":{\"ids\":[\"fixture-id\"]}}"
+        }
+      ],
+      "outcome": {
+        "error": {
+          "name": "GraphqlResponseError",
+          "message": "Request failed due to following response errors:\n - fixture partial error",
+          "response": {
+            "data": {
+              "nodes": [null]
+            },
+            "errors": [
+              {
+                "message": "fixture partial error",
+                "path": ["nodes", 0]
+              }
+            ]
+          },
+          "headers": {
+            "content-type": "application/json",
+            "x-github-request-id": "fixture-graphql"
+          },
+          "errors": [
+            {
+              "message": "fixture partial error",
+              "path": ["nodes", 0]
+            }
+          ],
+          "data": {
+            "nodes": [null]
+          }
+        }
+      }
+    }
+  ],
+  "intentionalDifferences": [
+    {
+      "id": "cross-origin-pagination",
+      "client": "read",
+      "basePath": "",
+      "operation": {
+        "kind": "paginate",
+        "endpoint": "pulls.list",
+        "params": {
+          "owner": "acme",
+          "repo": "widgets",
+          "state": "open",
+          "per_page": 100
+        }
+      },
+      "replies": [
+        {
+          "status": 200,
+          "headers": {
+            "content-type": "application/json",
+            "link": "<{{linkedOrigin}}/different/path?cursor=opaque%2Bnext&per_page=2>; rel=\"next\", <{{origin}}/ignored>; rel=\"last\""
+          },
+          "body": "[{\"number\":7}]"
+        },
+        {
+          "status": 200,
+          "headers": {
+            "content-type": "application/json"
+          },
+          "body": "[{\"number\":8}]"
+        }
+      ],
+      "candidate": "refuse-cross-origin-pagination",
+      "requests": [
+        {
+          "method": "GET",
+          "url": "{{origin}}/repos/acme/widgets/pulls?state=open&per_page=100",
+          "headers": {
+            "accept": "application/vnd.github.v3+json",
+            "accept-encoding": "gzip, deflate",
+            "accept-language": "*",
+            "authorization": "token fixture-reader",
+            "connection": "keep-alive",
+            "host": "{{host}}",
+            "sec-fetch-mode": "cors",
+            "user-agent": "actions/github-script octokit-core.js/7.0.6"
+          },
+          "body": ""
+        },
+        {
+          "method": "GET",
+          "url": "{{linkedOrigin}}/different/path?cursor=opaque%2Bnext&per_page=2",
+          "headers": {
+            "accept": "application/vnd.github.v3+json",
+            "accept-encoding": "gzip, deflate",
+            "accept-language": "*",
+            "authorization": "token fixture-reader",
+            "connection": "keep-alive",
+            "host": "{{linkedHost}}",
+            "sec-fetch-mode": "cors",
+            "user-agent": "actions/github-script octokit-core.js/7.0.6"
+          },
+          "body": ""
+        }
+      ],
+      "outcome": {
+        "value": [
+          {
+            "number": 7
+          },
+          {
+            "number": 8
+          }
+        ]
+      }
+    }
+  ]
+}
