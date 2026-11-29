@@ -1,0 +1,99 @@
+{
+  "action": "https://github.com/actions/github-script/tree/3a2844b7e9c422d3c10d287c895573f7108da1b3",
+  "verification": {
+    "runtime": "Node 24.22.3",
+    "requests": 28,
+    "scope": "One-time loopback replay against the pinned action bundle; normal tests use this offline fixture."
+  },
+  "versions": {
+    "@actions/github": "9.1.0",
+    "@octokit/endpoint": "11.0.3",
+    "@octokit/graphql": "9.0.3",
+    "@octokit/plugin-paginate-rest": "14.0.0",
+    "@octokit/plugin-retry": "8.1.0",
+    "@octokit/request": "10.0.8"
+  },
+  "versionSources": ["package-lock.json:67-69", "package-lock.json:1320-1414"],
+  "pagination": {
+    "sources": ["dist/index.js:64366-64452"],
+    "arrayKeys": ["workflow_runs", "jobs", "check_runs"],
+    "terminalStatus": 409,
+    "cases": [
+      {
+        "pages": [{ "page": 1, "data": ["a"], "next": 3 }, { "page": 3, "data": ["b"] }],
+        "result": ["a", "b"]
+      },
+      {
+        "pages": [
+          { "page": 1, "data": { "total_count": 2, "workflow_runs": ["run"] }, "next": 2 },
+          { "page": 2, "status": 409 }
+        ],
+        "result": ["run"]
+      },
+      {
+        "pages": [{ "page": 1, "data": { "total_count": 1, "jobs": ["job"] } }],
+        "result": ["job"]
+      },
+      {
+        "pages": [{ "page": 1, "data": { "total_count": 1, "check_runs": ["check"] } }],
+        "result": ["check"]
+      },
+      {
+        "pages": [{ "page": 1, "data": ["a"], "next": 2 }, { "page": 2, "status": 503 }],
+        "error": 503
+      }
+    ]
+  },
+  "graphql": {
+    "sources": ["dist/index.js:61667-61684"],
+    "cases": [
+      { "envelope": { "data": { "nodes": [null] } }, "result": { "nodes": [null] } },
+      {
+        "envelope": {
+          "data": { "nodes": [null] },
+          "errors": [{ "message": "fixture partial error" }]
+        },
+        "error": "fixture partial error"
+      }
+    ]
+  },
+  "rest": {
+    "sources": ["dist/index.js:60792", "dist/index.js:61060-61068", "dist/index.js:61435-61541"],
+    "accept": { "raw": "application/vnd.github.v3.raw", "sha": "application/vnd.github.v3.sha" },
+    "cases": [
+      {
+        "format": "raw",
+        "contentType": "text/plain",
+        "body": "{\"workflows\":[]}",
+        "result": "{\"workflows\":[]}"
+      },
+      {
+        "format": "sha",
+        "contentType": "application/json",
+        "body": "{\"sha\":\"head\"}",
+        "result": { "sha": "head" }
+      },
+      { "format": "sha", "contentType": "text/plain", "body": "head", "result": "head" },
+      {
+        "format": "raw",
+        "contentType": "application/json",
+        "body": "not JSON",
+        "result": "not JSON"
+      }
+    ],
+    "directErrors": [403, 404, 409, 422, 429, 503],
+    "networkErrorStatus": 500
+  },
+  "retry": {
+    "sources": [
+      "action.yml:26-31",
+      "src/main.ts:27-71",
+      "src/retry-options.ts:10-17",
+      "dist/index.js:64780-64789",
+      "dist/index.js:64915-64941"
+    ],
+    "configuredRetries": 0,
+    "attemptsOnFailure": 1,
+    "throttling": false
+  }
+}
