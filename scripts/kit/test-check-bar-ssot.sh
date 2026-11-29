@@ -40,14 +40,17 @@ seed_ok() {
   local tree="$1"
   mkdir -p "${tree}/docs/kit/standards" "${tree}/docs/kit/processes" "${tree}/scripts/kit" \
     "${tree}/config/kit"
-  cp "${ROOT}/config/kit/bunfig.gates.toml" "${tree}/config/kit/bunfig.gates.toml"
+  cp "${ROOT}/config/kit/bunfig.gates.toml" "${ROOT}/config/kit/lock-policy.json" "${tree}/config/kit/"
   mkdir -p "${tree}/.lefthook/pre-push"
-  cp "${ROOT}/scripts/kit/root-gate.ts" "${tree}/scripts/kit/root-gate.ts"
+  cp "${ROOT}/scripts/kit/root-gate.ts" "${ROOT}/scripts/kit/check-lock-provenance.ts" \
+    "${tree}/scripts/kit/"
+  cp -R "${ROOT}/scripts/kit/lib" "${ROOT}/scripts/kit/lock-provenance" "${tree}/scripts/kit/"
   local module
   for module in "${ROOT}"/scripts/kit/root-gate-*.ts; do
     [[ -f "${module}" && "${module}" != *.test.ts ]] || continue
     cp "${module}" "${tree}/scripts/kit/"
   done
+  printf '%s\n' '{"lockfileVersion":1,"workspaces":{"":{}},"packages":{}}' >"${tree}/bun.lock"
   cat >"${tree}/scripts/kit/test-coverage.sh" <<'EOF'
 #!/usr/bin/env bash
 if [[ "${COVERAGE_LIST_PARTS:-}" == 1 ]]; then
@@ -58,6 +61,7 @@ fi
 EOF
   cat >"${tree}/package.json" <<'EOF'
 {
+  "trustedDependencies": [],
   "scripts": {
     "validate:full": "bun --no-env-file --config=config/kit/bunfig.gates.toml run scripts/kit/root-gate.ts uniquely-zz-gate lint typecheck banlist zod-major ts-major import-boundary test:kit-schema-sync wrangler-migrations:check test:wrangler-migrations zero-edit extract-dry-run test:coverage",
     "validate:tooling": "bun --no-env-file --config=config/kit/bunfig.gates.toml run scripts/kit/root-gate.ts tooling-one tooling-two tooling-three",

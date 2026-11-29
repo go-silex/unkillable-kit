@@ -86,6 +86,7 @@ function setup(root: string) {
     json('package.json', {
       name: 'root-gate-fixture',
       private: true,
+      trustedDependencies: [],
       packageManager: `bun@${Bun.version}`,
       workspaces,
       scripts: {
@@ -117,16 +118,23 @@ function setup(root: string) {
       copy(`scripts/kit/${name}`)
   }
   for (const path of [
+    'scripts/kit/check-lock-provenance.ts',
+    'scripts/kit/lib/jsonc-strict.ts',
+    'scripts/kit/lock-provenance/input.ts',
+    'scripts/kit/lock-provenance/policy.ts',
+    'scripts/kit/lock-provenance/graph.ts',
     'scripts/kit/select-tooling.ts',
     'scripts/kit/test-coverage.sh',
     'scripts/kit/print-coverage-summary.mjs',
     'config/kit/zero-edit-zones.json',
     'config/kit/bunfig.gates.toml',
+    'config/kit/lock-policy.json',
     'packages/config/vitest-coverage.mts',
   ]) {
     copy(path)
   }
   manifest()
+  json('bun.lock', { lockfileVersion: 1, workspaces: { '': {} }, packages: {} })
   json('turbo.json', { tasks: { typecheck: { cache: false } } })
   put('.gitignore', 'node_modules/\n/.turbo/\n/coverage/\n/receipts/\n/event.json\n')
   const listed = checked(

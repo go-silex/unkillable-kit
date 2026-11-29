@@ -62,6 +62,7 @@ export const toolingSeconds: ReadonlyMap<string, number> = new Map([
   ['test:debt', 1],
   ['test:bun-version', 1],
   ['test:release-age-excludes', 1],
+  ['test:lock-provenance', 1],
   ['test:actions-pin', 1],
   ['test:deps-guard', 1],
   ['test:biome-strict', 1],

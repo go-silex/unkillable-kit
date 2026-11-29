@@ -154,14 +154,31 @@ function withFixture(
         copyFileSync(join(kitScripts, name), join(fixtureScripts, name))
       }
     }
+    mkdirSync(join(fixtureScripts, 'lib'))
+    copyFileSync(
+      join(kitScripts, 'lib/jsonc-strict.ts'),
+      join(fixtureScripts, 'lib/jsonc-strict.ts'),
+    )
+    copyFileSync(
+      join(kitScripts, 'check-lock-provenance.ts'),
+      join(fixtureScripts, 'check-lock-provenance.ts'),
+    )
+    cpSync(join(kitScripts, 'lock-provenance'), join(fixtureScripts, 'lock-provenance'), {
+      recursive: true,
+    })
     mkdirSync(join(fixture, 'config/kit'), { recursive: true })
-    for (const config of ['config/kit/zero-edit-zones.json', 'config/kit/bunfig.gates.toml'])
+    for (const config of [
+      'config/kit/zero-edit-zones.json',
+      'config/kit/bunfig.gates.toml',
+      'config/kit/lock-policy.json',
+    ])
       copyFileSync(join(kitScripts, '../..', config), join(fixture, config))
     writeFileSync(join(fixtureScripts, 'test-coverage.sh'), '#!/bin/bash\nexit 0\n')
     writeFileSync(
       join(fixture, 'package.json'),
       JSON.stringify({
         private: true,
+        trustedDependencies: [],
         scripts: {
           'validate:full': `${rootGateLaunch} core:first test:coverage core:last core:tail`,
           'validate:tooling': `${rootGateLaunch} tooling:first tooling:last tooling:tail`,
@@ -174,6 +191,10 @@ function withFixture(
           'core:tail': 'bun run task.ts core:tail',
         },
       }),
+    )
+    writeFileSync(
+      join(fixture, 'bun.lock'),
+      JSON.stringify({ lockfileVersion: 1, workspaces: { '': {} }, packages: {} }),
     )
     writeFileSync(join(fixture, 'task.ts'), fixtureTask)
 
@@ -538,6 +559,17 @@ function fullAndPlan() {
       'core:tail',
     ])
     assert.equal(existsSync(effects), false, 'plan must not execute tasks')
+    const lockPath = join(fixture, 'bun.lock')
+    const validLock = readFileSync(lockPath)
+    rmSync(lockPath)
+    for (const args of [[], ['--', '--plan'], ['--', '--coverage-plan']]) {
+      const refused = invoke(...args)
+      assert.equal(refused.status, 1)
+      assert.match(refused.stderr, /lock-provenance: bun\.lock cannot be read/)
+      assert.doesNotMatch(refused.stdout, /recipeHash/)
+      assert.equal(existsSync(effects), false, 'refusal must not execute tasks')
+    }
+    writeFileSync(lockPath, validLock)
     const invalid = invoke('--', '--plan', '--ci-group', 'core')
     assert.ok(invalid.status !== null && invalid.status !== 0, 'mixed modes must fail')
     assert.equal(existsSync(effects), false, 'invalid CLI must not execute tasks')

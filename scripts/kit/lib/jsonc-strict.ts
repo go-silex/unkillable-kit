@@ -138,7 +138,17 @@ function readObject(c: Cursor): Record<string, unknown> {
     seen.add(key)
     skipWs(c)
     if (c.text[c.i++] !== ':') fail(c, 'expected colon')
-    obj[key] = readValue(c)
+    const value = readValue(c)
+    if (key === '__proto__') {
+      Object.defineProperty(obj, key, {
+        value,
+        enumerable: true,
+        configurable: true,
+        writable: true,
+      })
+    } else {
+      obj[key] = value
+    }
     if (finishCollection(c, '}')) break
   }
   return obj

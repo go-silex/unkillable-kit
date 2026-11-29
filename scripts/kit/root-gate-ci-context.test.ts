@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import {
   copyFileSync,
+  cpSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -14,6 +15,9 @@ import { dirname, join } from 'node:path'
 import { rootGateLaunch } from './root-gate-recipe'
 
 type BaseMove = 'none' | 'advanced' | 'unrelated'
+// The Root gate refuses an unreadable lock before it plans, so a changed lock stays valid.
+const lock = (indent?: number) =>
+  `${JSON.stringify({ lockfileVersion: 1, workspaces: { '': {} }, packages: {} }, null, indent)}\n`
 type Change = (paths: string[], removals?: string[], baseMove?: BaseMove) => void
 
 function fixture(exercise: (repo: string, env: NodeJS.ProcessEnv, change: Change) => void) {
@@ -45,6 +49,7 @@ function fixture(exercise: (repo: string, env: NodeJS.ProcessEnv, change: Change
       'package.json',
       JSON.stringify({
         workspaces: ['apps/*', 'packages/*'],
+        trustedDependencies: [],
         scripts: {
           'validate:full': `${rootGateLaunch} test:coverage`,
           'test:coverage': 'bash scripts/kit/test-coverage.sh',
@@ -55,10 +60,13 @@ function fixture(exercise: (repo: string, env: NodeJS.ProcessEnv, change: Change
       'config/kit/zero-edit-zones.json',
       '{"protected_prefixes":["apps/example-api/","apps/example-web/","packages/"]}\n',
     )
-    write(
-      'config/kit/bunfig.gates.toml',
-      readFileSync(join(import.meta.dirname, '../../config/kit/bunfig.gates.toml'), 'utf8'),
-    )
+    write('bun.lock', lock())
+    for (const config of ['bunfig.gates.toml', 'lock-policy.json']) {
+      write(
+        `config/kit/${config}`,
+        readFileSync(join(import.meta.dirname, '../../config/kit', config), 'utf8'),
+      )
+    }
     for (const app of ['fixture-web', 'fixture-api']) {
       write(
         `apps/${app}/package.json`,
@@ -80,9 +88,15 @@ fi
 `,
     )
     for (const name of readdirSync(import.meta.dirname)) {
-      if (/^(?:root-gate(?:-.+)?|select-tooling)\.ts$/.test(name) && !name.endsWith('.test.ts')) {
+      if (
+        /^(?:root-gate(?:-.+)?|select-tooling|check-lock-provenance)\.ts$/.test(name) &&
+        !name.endsWith('.test.ts')
+      ) {
         copyFileSync(join(import.meta.dirname, name), join(repo, 'scripts/kit', name))
       }
+    }
+    for (const path of ['lib', 'lock-provenance']) {
+      cpSync(join(import.meta.dirname, path), join(repo, 'scripts/kit', path), { recursive: true })
     }
     git('add', '--all')
     git('commit', '-qm', 'base')
@@ -90,7 +104,7 @@ fi
     const event = join(repo, '.git/event.json')
     function change(paths: string[], removals: string[] = [], baseMove: BaseMove = 'none') {
       git('checkout', '-q', '--detach', base)
-      for (const path of paths) write(path, 'change\n')
+      for (const path of paths) write(path, path === 'bun.lock' ? lock(2) : 'change\n')
       for (const path of removals) rmSync(join(repo, path))
       git('add', '--all')
       git('commit', '-qm', 'head', '--allow-empty')
