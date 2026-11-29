@@ -38,6 +38,13 @@ export function createSuite(name: string): SelfTestSuite {
   let fail = 0
   let skip = 0
   const pending: Promise<void>[] = []
+  let unsettled = 0
+  const requireSummary = () => {
+    const reason = unsettled > 0 ? `${unsettled} unsettled case(s)` : 'finish() was not called'
+    console.error(`FAIL: ${name}: ${reason}; no summary`)
+    process.exitCode = 1
+  }
+  process.once('exit', requireSummary)
   function report(caseName: string, passed: boolean, details?: unknown) {
     if (passed) {
       pass++
@@ -54,12 +61,16 @@ export function createSuite(name: string): SelfTestSuite {
       try {
         const result = fn()
         if (result instanceof Promise) {
+          unsettled++
           const settled = result.then(
             () => report(caseName, true),
             (error: unknown) => report(caseName, false, error),
           )
-          pending.push(settled)
-          return settled
+          const complete = settled.then(() => {
+            unsettled--
+          })
+          pending.push(complete)
+          return complete
         }
         report(caseName, true)
       } catch (error) {
@@ -72,6 +83,7 @@ export function createSuite(name: string): SelfTestSuite {
     },
     finish() {
       const summarize = () => {
+        process.removeListener('exit', requireSummary)
         console.log(`${name}: ${pass} passed, ${fail} failed${skip ? `, ${skip} skipped` : ''}`)
         if (fail > 0) process.exitCode = 1
       }

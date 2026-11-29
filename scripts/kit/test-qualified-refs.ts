@@ -33,7 +33,7 @@ function git(cwd: string, ...args: string[]) {
 
 function requireExecutable(path: string, name: string) {
   try {
-    accessSync(join(kitRoot, path), constants.X_OK)
+    accessSync(path, constants.X_OK)
   } catch (cause) {
     throw new Error(`${name} is not installed (run bun install)`, { cause })
   }
@@ -159,16 +159,16 @@ const shadows = [
 function shadowFixture(cwd: string, path: string, content: string) {
   mkdirSync(dirname(join(cwd, path)), { recursive: true })
   git(cwd, 'init', '-q')
-  for (const file of [
-    gateConfig,
-    'commitlint.config.ts',
-    'scripts/kit/lib/bare-issue-ref.ts',
-    'lefthook.yml',
-    hook,
+  for (const [source, file] of [
+    [join(kitRoot, 'config/kit/bunfig.gates.toml'), gateConfig],
+    [join(kitRoot, 'commitlint.config.ts'), 'commitlint.config.ts'],
+    [join(kitRoot, 'scripts/kit/lib/bare-issue-ref.ts'), 'scripts/kit/lib/bare-issue-ref.ts'],
+    [join(kitRoot, 'lefthook.yml'), 'lefthook.yml'],
+    [join(kitRoot, 'scripts/kit/lefthook-commit-msg.sh'), hook],
   ]) {
     const dest = join(cwd, file)
     mkdirSync(dirname(dest), { recursive: true })
-    copyFileSync(join(kitRoot, file), dest)
+    copyFileSync(source, dest)
   }
   symlinkSync(join(kitRoot, 'node_modules'), join(cwd, 'node_modules'), 'dir')
   writeFileSync(join(cwd, path), `${content}\n`)
@@ -212,7 +212,7 @@ try {
   // A cwd .env or bunfig preload can re-point the root unless package.json's flags close it.
   launch.assertLaunch(suite, tmp, 'QUALIFIED_REFS_ROOT', join(tmp, 'md-bare'), mdBareMarker)
 
-  requireExecutable(commitlint, 'commitlint')
+  requireExecutable(join(kitRoot, 'node_modules/.bin/commitlint'), 'commitlint')
   const messagePath = join(tmp, 'lint-msg.txt')
   for (const [name, expected, message] of messages) {
     writeFileSync(messagePath, `${message}\n`)
@@ -227,7 +227,7 @@ try {
   }
 
   // The old runner provides the positive control; Lefthook must still enforce Kit policy.
-  requireExecutable(lefthook, 'lefthook')
+  requireExecutable(join(kitRoot, 'node_modules/.bin/lefthook'), 'lefthook')
   for (const [name, path, content, control, refuseClean] of shadows) {
     const cwd = join(tmp, `shadow-${name}`)
     shadowFixture(cwd, path, content)

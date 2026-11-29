@@ -5,7 +5,7 @@ import { createSuite, run } from './lib/self-test'
 const kitRoot = resolve(import.meta.dir, '../..')
 const suite = createSuite('self-test runner')
 
-function probe(code: string) {
+function probe(code: string, finish = 'await suite.finish();') {
   return run(
     process.execPath,
     [
@@ -16,7 +16,7 @@ function probe(code: string) {
 import { createSuite } from ${JSON.stringify(join(import.meta.dir, 'lib/self-test.ts'))};
 const suite = createSuite('probe');
 ${code}
-await suite.finish();`,
+${finish}`,
     ],
     { mergeOutput: true },
   )
@@ -48,6 +48,21 @@ suite.test('a skip is neither a pass nor a failure', () => {
   const result = probe(`suite.skip('unsupported fixture');`)
   assert.equal(result.code, 0, result.stdout)
   assert.equal(result.stdout, 'SKIP: unsupported fixture\nprobe: 0 passed, 0 failed, 1 skipped\n')
+})
+
+suite.test('an unsettled callback cannot exit green without a summary', () => {
+  const result = probe(
+    "suite.test('never settles', async () => { await new Promise(() => {}); });",
+    'suite.finish();',
+  )
+  assert.equal(result.code, 1, result.stdout)
+  assert.equal(result.stdout, 'FAIL: probe: 1 unsettled case(s); no summary\n')
+})
+
+suite.test('omitting finish fails even when every case settled', () => {
+  const result = probe("suite.test('sync pass', () => {});", '')
+  assert.equal(result.code, 1, result.stdout)
+  assert.equal(result.stdout, 'PASS: sync pass\nFAIL: probe: finish() was not called; no summary\n')
 })
 
 await suite.finish()

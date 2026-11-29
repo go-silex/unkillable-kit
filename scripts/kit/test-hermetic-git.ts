@@ -6,6 +6,7 @@ import { chomp, createSuite, run, tempDir } from './lib/self-test'
 
 const kitRoot = resolve(import.meta.dirname, '../..')
 const scripts = join(kitRoot, 'scripts/kit')
+const bashHelper = join(scripts, 'lib/hermetic-git.sh')
 const suite = createSuite('hermetic-git')
 const tmp = tempDir('hermetic-git.')
 const emptyConfig = join(tmp, 'bootstrap.config')
@@ -125,7 +126,7 @@ try {
           if git -C "$fixture" cat-file -e "$object"; then exit 1; fi
         `,
         'hermetic-git-fixture',
-        join(scripts, 'lib/hermetic-git.sh'),
+        bashHelper,
         fixture,
         object,
         ...identity,
@@ -139,6 +140,37 @@ try {
     assert.deepEqual(sentinel(), before)
     assert.equal(result.code, 0, result.stdout)
     assert.ok(statSync(join(fixture, '.git')).isDirectory())
+  })
+
+  suite.test('Bash helper publishes a complete 0600 config without changing umask', () => {
+    const runtime = tempDir('hermetic-git-bash-config.')
+    try {
+      const result = run(
+        'bash',
+        [
+          '-euc',
+          'umask 0222; source "$1"; umask; printf "%s\\n" "$GIT_CONFIG_GLOBAL"',
+          'fixture',
+          bashHelper,
+        ],
+        {
+          env: { ...clean, GIT_CONFIG_GLOBAL: undefined, XDG_RUNTIME_DIR: runtime },
+          mergeOutput: true,
+        },
+      )
+      assert.equal(result.code, 0, result.stdout)
+      const [umask, config] = chomp(result.stdout).split('\n')
+      assert.equal(umask, '0222')
+      assert.equal(dirname(config), runtime)
+      assert.deepEqual(readdirSync(runtime), [basename(config)])
+      assert.equal(
+        readFileSync(config, 'utf8'),
+        '[maintenance]\n\tauto = false\n[gc]\n\tauto = 0\n',
+      )
+      assert.equal(statSync(config).mode & 0o777, 0o600)
+    } finally {
+      rmSync(runtime, { recursive: true, force: true })
+    }
   })
 
   const configRuntime = tempDir('hermetic-git-runtime.')
@@ -222,6 +254,34 @@ try {
     }
     assert.ok(trace.length > 0, 'GIT_TRACE is empty')
     assert.doesNotMatch(trace, /run --auto --quiet --detach/)
+  })
+
+  suite.test('GIT_TRACE shows 0 detached maintenance runs under the Bash helper', () => {
+    const result = run(
+      'bash',
+      [
+        '-euc',
+        `
+          source "$1"
+          export GIT_TRACE=1
+          repo="$2"
+          git init -q "$repo"
+          git -C "$repo" config user.email kit@example.com
+          git -C "$repo" config user.name kit
+          git -C "$repo" commit --allow-empty -q -m init
+          git clone -q --bare "$repo" "$repo.bare"
+          git -C "$repo" push -q "$repo.bare" HEAD:main
+          git -C "$repo" fetch -q "$repo.bare"
+        `,
+        'fixture',
+        bashHelper,
+        join(tmp, 'bash-trace'),
+      ],
+      { env: { ...clean, XDG_RUNTIME_DIR: tmp }, mergeOutput: true },
+    )
+    assert.equal(result.code, 0, result.stdout)
+    assert.match(result.stdout, /trace: built-in: git push/)
+    assert.doesNotMatch(result.stdout, /run --auto --quiet --detach/)
   })
 } finally {
   rmSync(tmp, { recursive: true, force: true })

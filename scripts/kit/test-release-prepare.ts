@@ -18,7 +18,7 @@ import { hermeticGitEnv } from './lib/hermetic-git'
 import { chomp, createSuite, run, tempDir } from './lib/self-test'
 
 const kitRoot = join(import.meta.dir, '../..')
-const suite = createSuite('release-prepare self-test')
+let suite: ReturnType<typeof createSuite>
 const releaseScript = join(kitRoot, 'scripts/kit/release-prepare.ts')
 const releaseDate = '2026-01-03'
 const fixtureReadToken = ['read', 'token'].join('-')
@@ -632,7 +632,7 @@ interface ReleaseWorkflow {
 }
 
 function readWorkflow(path: string) {
-  return Bun.YAML.parse(read(join(kitRoot, path))) as ReleaseWorkflow
+  return Bun.YAML.parse(read(path)) as ReleaseWorkflow
 }
 
 function eligibilityStep(workflow: ReleaseWorkflow) {
@@ -1398,7 +1398,9 @@ function killed(f: Fixture, name: string, expected: string, check: () => void) {
 }
 
 function checkProductWorkflow(f: ProductFixture, kitEligibility: () => string) {
-  const workflow = readWorkflow('docs/kit/templates/product-release-prepare.example.yml')
+  const workflow = readWorkflow(
+    join(kitRoot, 'docs/kit/templates/product-release-prepare.example.yml'),
+  )
   const eligibility = eligibilityStep(workflow)
   const eligibleOutput = f.state('eligible-output')
   const job = workflow.jobs.prepare
@@ -2340,6 +2342,7 @@ function runMutations(tmp: string) {
 }
 
 function main() {
+  suite = createSuite('release-prepare self-test')
   const tmp = tempDir('release-prepare-')
   try {
     const bin = join(tmp, 'bin')
@@ -2360,7 +2363,9 @@ function main() {
     )
     let step: string | undefined
     const kitEligibility = () =>
-      (step ??= eligibilityStep(readWorkflow('.github/workflows/release-prepare.yml')))
+      (step ??= eligibilityStep(
+        readWorkflow(join(kitRoot, '.github/workflows/release-prepare.yml')),
+      ))
     runKitCases(tmp, kitEligibility)
     runProductCases(tmp, kitEligibility)
     runMutations(tmp)

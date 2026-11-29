@@ -292,6 +292,18 @@ try {
     SKIP,
     'fixture source prefix skips',
   )
+  put(
+    'scripts/kit/test-falsify.ts',
+    readFileSync(join(source, 'scripts/kit/test-falsify.ts'), 'utf8'),
+  )
+  const falsifyBase = commit('falsify live inputs')
+  put(join('packages/config', 'vitest-workers.mts'), 'changed Vitest configuration')
+  const falsifyHead = commit('falsify dependency changed')
+  assert.equal(
+    select('--base', falsifyBase, '--head', falsifyHead),
+    0,
+    'changing only the Vitest config used by falsify selects tooling',
+  )
   git('checkout', '-q', originalBranch)
   assert.equal(select('--base', head, '--head', base), 0, 'head mismatch runs')
   put('apps/example-web/src/page.ts', 'app change')
@@ -557,7 +569,7 @@ try {
   put('scripts/kit/test-product-doc.sh', 'cat "$ROOT/docs/product/fixture-read.md"\n')
   put(
     'scripts/kit/test-product-doc.ts',
-    "readFileSync(join(kitRoot, './docs', 'product/fixture-review.md'))\nreadFileSync(join(kitRoot, './docs/product/../product/fixture-single.md'))\n",
+    "readFileSync(join(kitRoot, './docs', 'product/fixture-review.md'))\nreadFileSync(join(kitRoot, './docs/product/../product/fixture-single.md'))\nreadFileSync(join(kitRoot, './docs', 'product/fixture review notes.md'))\n",
   )
   const prBase = commit('product app')
   const proposal = (path: string, content = 'changed') => {
@@ -581,6 +593,7 @@ try {
     ['docs/product/fixture-read.md', 'changed', 0],
     ['docs/product/fixture-review.md', 'changed', 0],
     ['docs/product/fixture-single.md', 'changed', 0],
+    ['docs/product/fixture review notes.md', 'changed', 0],
     ['apps/notes/README.md', 'changed', 0],
     ['.dev/stack.yml', 'changed', 0],
     ['bun.lock', 'changed', 0],
@@ -589,6 +602,17 @@ try {
     const prHead = proposal(path, content)
     assert.equal(pullRequest(prBase, prHead), expected, `product PR: ${path}`)
   }
+  git('checkout', '-q', '--detach', prBase)
+  // Split the identifier here so this test's source is not itself a dynamic checkout reference.
+  const checkoutVar = 'kitRoot'
+  put('scripts/kit/test-dynamic-input.ts', `readFileSync(join(${checkoutVar}, inputPath))\n`)
+  const dynamicBase = commit('computed checkout input')
+  put('docs/product/fixture-notes.md', 'changed beside a computed checkout input')
+  assert.equal(
+    pullRequest(dynamicBase, commit('computed input candidate')),
+    0,
+    'computed input runs',
+  )
   // A tooling exception that the base already holds keeps the lane for any change.
   const excepted = proposal(
     'config/product/zero-edit-exceptions.json',

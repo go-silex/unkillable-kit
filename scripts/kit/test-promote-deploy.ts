@@ -818,9 +818,10 @@ function expectSyntaxFail(name: string, needle: string) {
 }
 
 function copyKitWorkflows(dir: string) {
+  const source = join(kitRoot, '.github/workflows')
+  const dest = join(dir, '.github/workflows')
   for (const name of ['ci.yml', 'coverage-app.yml', 'secret-scan.yml']) {
-    const path = `.github/workflows/${name}`
-    copyFileSync(join(kitRoot, path), join(dir, path))
+    copyFileSync(join(source, name), join(dest, name))
   }
 }
 

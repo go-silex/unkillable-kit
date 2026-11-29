@@ -55,6 +55,24 @@ function git(args: string[]): string {
 
 // Self-tests can read live checkout inputs outside the declared classes. A
 // root-relative TS call must use kitRoot; fixture path bases are not checkout inputs.
+// An unbounded checkout lookup cannot prove any changed path irrelevant.
+const checkoutCall = /\b(?:join|resolve)\s*\(\s*kitRoot\b/g
+const literalArguments = /^((?:\s*,\s*(?:'[^'\\\r\n]+'|"[^"\\\r\n]+"|`[^`\\$\r\n]+`"))+)\s*,?\s*\)/
+
+function checkoutReferences(text: string, matches: (ref: string) => boolean): boolean {
+  for (const call of text.matchAll(checkoutCall)) {
+    const args = literalArguments.exec(text.slice(call.index + call[0].length))
+    if (!args) return true
+    const parts = [...args[1].matchAll(/'([^']+)'|"([^"]+)"|`([^`]+)`/g)].map(
+      ([, single, double, template]) => single ?? double ?? template,
+    )
+    if (parts.some(posix.isAbsolute)) return true
+    const ref = posix.join(...parts).replace(/\/$/, '')
+    if (ref === '.' || matches(ref)) return true
+  }
+  return false
+}
+
 function testReferences(path: string): boolean {
   const dir = join(root, 'scripts/kit')
   const tests = readdirSync(dir).filter(
@@ -68,15 +86,7 @@ function testReferences(path: string): boolean {
     )
     const matches = (ref: string) => path === ref || path.startsWith(`${ref}/`)
     for (const [, ref] of refs) if (matches(ref.replace(/\/$/, ''))) return true
-    const calls = text.matchAll(
-      /\b(?:join|resolve)\(\s*kitRoot((?:\s*,\s*(?:'[A-Za-z0-9_.@/-]+'|"[A-Za-z0-9_.@/-]+"))+)\s*,?\s*\)/g,
-    )
-    for (const [, args] of calls) {
-      const parts = [...args.matchAll(/['"]([A-Za-z0-9_.@/-]+)['"]/g)].map(([, part]) => part)
-      const ref = posix.join(...parts).replace(/\/$/, '')
-      if (ref !== '.' && matches(ref)) return true
-    }
-    return false
+    return checkoutReferences(text, matches)
   })
 }
 

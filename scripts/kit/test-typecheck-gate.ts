@@ -60,11 +60,11 @@ function seedError(tree: string) {
 }
 
 function readManifest(path: string): { scripts?: Record<string, string>; workspaces: string[] } {
-  return JSON.parse(readFileSync(join(kitRoot, path), 'utf8'))
+  return JSON.parse(readFileSync(path, 'utf8'))
 }
 
 function writeWorkspaceManifest(workspace: string, shadow = false) {
-  const typecheck = readManifest('packages/core/package.json').scripts?.typecheck
+  const typecheck = readManifest(join(kitRoot, 'packages/core/package.json')).scripts?.typecheck
   assert.equal(typeof typecheck, 'string', 'missing live core typecheck script')
   // Bun forwards -p to the shadowing script; the comment makes exit 0 ignore those arguments.
   const scripts = shadow
@@ -77,7 +77,7 @@ function writeWorkspaceManifest(workspace: string, shadow = false) {
 }
 
 function writeRootManifest(tree: string, workspaces: string[] | null, tooling: string) {
-  const typecheck = readManifest('package.json').scripts?.['typecheck:reference']
+  const typecheck = readManifest(join(kitRoot, 'package.json')).scripts?.['typecheck:reference']
   assert.equal(typeof typecheck, 'string', 'missing live reference script')
   writeFileSync(
     join(tree, 'package.json'),
@@ -89,20 +89,22 @@ function writeRootManifest(tree: string, workspaces: string[] | null, tooling: s
 }
 
 function checkLiveFlags() {
-  const { workspaces } = readManifest('package.json')
+  const rootManifest = join(kitRoot, 'package.json')
+  const { workspaces } = readManifest(rootManifest)
+  // The selector already enrolls every workspace package manifest on Product PRs.
   const manifests = [
-    'package.json',
+    rootManifest,
     ...workspaces.flatMap((pattern) => [
-      ...new Bun.Glob(`${pattern}/package.json`).scanSync(kitRoot),
+      ...new Bun.Glob(`${pattern}/package.json`).scanSync({ cwd: kitRoot, absolute: true }),
     ]),
   ]
   for (const path of manifests) {
     const { scripts } = readManifest(path)
-    const task = path === 'package.json' ? 'typecheck:tooling' : 'typecheck'
+    const task = path === rootManifest ? 'typecheck:tooling' : 'typecheck'
     const commands = (scripts?.[task] ?? '')
       .split('&&')
       .filter((line) => /\bbun\s+check\b/.test(line))
-    if (path === 'package.json') assert.ok(commands.length > 0, `${path} ${task}: no bun check`)
+    if (path === rootManifest) assert.ok(commands.length > 0, `${path} ${task}: no bun check`)
     for (const command of commands) {
       assert.ok(
         command.trim().split(/\s+/).includes('--no-script'),
@@ -188,8 +190,9 @@ try {
   mkdirSync(join(tree, 'config/kit'), { recursive: true })
   mkdirSync(join(tree, 'config/product'), { recursive: true })
   mkdirSync(join(tree, 'scripts/kit'), { recursive: true })
+  const kitConfig = join(kitRoot, 'config/kit')
   for (const file of ['zero-edit-zones.json', 'bunfig.gates.toml']) {
-    copyFileSync(join(kitRoot, 'config/kit', file), join(tree, 'config/kit', file))
+    copyFileSync(join(kitConfig, file), join(tree, 'config/kit', file))
   }
   copyFileSync(scanner, join(tree, 'scripts/kit/typecheck-reference.ts'))
   copyFileSync(
