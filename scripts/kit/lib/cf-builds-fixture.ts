@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { cpSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { hermeticGitEnv } from './hermetic-git'
 
 export type CfEntry =
   | 'install-monorepo.ts'
@@ -22,16 +23,14 @@ export function cloudflareFixture(ROOT: string, TMP: string) {
   const pin = '9.8.7'
   const packageJson = (spec: string) =>
     `{\n  "name": "fixture",\n  "packageManager": "bun@${spec}"\n}\n`
-  const env: NodeJS.ProcessEnv = {
+  const env = hermeticGitEnv({
     PATH: `${bin}:/usr/bin:/bin`,
     HOME: TMP,
     BUN_INSTALL: TMP,
     CF_BUILDS_TEST_LOG: log,
     CF_BUILDS_REAL_BUN: process.execPath,
     KIT_SHOWCASE_DEPLOY: '1',
-    GIT_CONFIG_NOSYSTEM: '1',
-    GIT_CONFIG_GLOBAL: '/dev/null',
-  }
+  })
 
   function git(...args: string[]): string {
     const result = spawnSync('git', ['-C', fixture, ...args], { env, encoding: 'utf8' })
