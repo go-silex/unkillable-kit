@@ -3,7 +3,10 @@ import { createHash } from 'node:crypto'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { lockProvenanceRefusal } from './check-lock-provenance'
 import { parseJsoncStrict } from './lib/jsonc-strict'
+import { testRegistryBases } from './lock-provenance/test-base.fixture'
+import { testRegistryCases } from './lock-provenance/test-registry.fixture'
 
 const parent = '@fixture/parent'
 const leaf = '@fixture/leaf'
@@ -157,19 +160,12 @@ try {
     const cwd = mkdtempSync(join(scratch, 'case-'))
     mutate?.(files, cwd)
     for (const [path, text] of Object.entries(files)) put(cwd, path, text)
-    const result = Bun.spawnSync(
-      [process.execPath, '--no-env-file', `--config=${config}`, '--no-install', 'run', script],
-      {
-        cwd,
-        env: { LOCK_PROVENANCE_ROOT: cwd },
-      },
-    )
+    const refusal = lockProvenanceRefusal(cwd)
     if (expected) {
-      assert.equal(result.exitCode, 1, `${label}: ${result.stdout}\n${result.stderr}`)
-      assert.match(result.stderr.toString(), expected, label)
+      assert.ok(refusal, label)
+      assert.match(refusal, expected, label)
     } else {
-      assert.equal(result.exitCode, 0, `${label}: ${result.stdout}\n${result.stderr}`)
-      assert.match(result.stdout.toString(), /offline check passed/, label)
+      assert.equal(refusal, undefined, label)
     }
     count++
   }
@@ -813,9 +809,25 @@ try {
       delete value.packages[parent]
     }),
   )
+  testRegistryBases(scratch)
+  await testRegistryCases(scratch)
+  const unknown = Bun.spawnSync(
+    [
+      process.execPath,
+      '--no-env-file',
+      `--config=${config}`,
+      '--no-install',
+      'run',
+      script,
+      '--unknown',
+    ],
+    { env: { LOCK_PROVENANCE_ROOT: scratch } },
+  )
+  assert.equal(unknown.exitCode, 1)
+  assert.match(unknown.stderr.toString(), /unknown arguments.*no arguments or --all/)
 } finally {
   rmSync(scratch, { force: true, recursive: true })
 }
 console.log(
-  `PASS ${count} lock provenance checks and a clean frozen install from a local fixture registry`,
+  `PASS ${count} offline lock provenance cases, registry and base cases, and a clean frozen install from a local fixture registry`,
 )

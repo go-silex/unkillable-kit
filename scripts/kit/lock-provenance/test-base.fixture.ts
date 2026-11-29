@@ -1,0 +1,86 @@
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { type Git, resolveBase } from './base'
+
+export function testRegistryBases(scratch: string) {
+  const root = join(scratch, 'git-base')
+  mkdirSync(root)
+  const env: NodeJS.ProcessEnv = Object.fromEntries(
+    Object.entries(process.env).filter(([key]) => !/^(GIT_|GITHUB_)/.test(key)),
+  )
+  Object.assign(env, {
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_CONFIG_GLOBAL: '/dev/null',
+    GIT_AUTHOR_NAME: 'Fixture',
+    GIT_AUTHOR_EMAIL: 'lock-provenance@example.invalid',
+    GIT_COMMITTER_NAME: 'Fixture',
+    GIT_COMMITTER_EMAIL: 'lock-provenance@example.invalid',
+  })
+  const invoke = (args: string[]) =>
+    spawnSync('git', ['-C', root, ...args], { env, encoding: 'utf8' })
+  const git = (...args: string[]) => {
+    const result = invoke(args)
+    assert.equal(result.status, 0, result.stderr)
+    return result.stdout.trim()
+  }
+  const reader: Git = (requestedRoot, args) => {
+    assert.equal(requestedRoot, root)
+    assert.ok(['cat-file', 'merge-base', 'rev-list', 'rev-parse'].includes(args[0]!))
+    const result = invoke(args)
+    if (result.status === 0) return result.stdout
+  }
+  git('init', '-q')
+  const empty = git('commit-tree', git('write-tree'), '-m', 'without lock')
+  const packages = { tslib: ['tslib@2.8.1', '', {}, 'hash'] }
+  writeFileSync(join(root, 'bun.lock'), JSON.stringify({ lockfileVersion: 2, packages }))
+  git('add', 'bun.lock')
+  const tree = git('write-tree')
+  const baseline = git('commit-tree', tree, '-p', empty, '-m', 'base with lock')
+  const branch = git('commit-tree', tree, '-p', empty, '-m', 'other parent')
+  const merge = git('commit-tree', tree, '-p', baseline, '-p', branch, '-m', 'merge result')
+  writeFileSync(join(root, 'bun.lock'), '{ bad lock')
+  git('add', 'bun.lock')
+  const malformed = git('commit-tree', git('write-tree'), '-m', 'malformed lock')
+  git('update-ref', 'HEAD', merge)
+
+  const pr = { GITHUB_ACTIONS: 'true', GITHUB_EVENT_NAME: 'pull_request', GITHUB_SHA: merge }
+  const base = (env: NodeJS.ProcessEnv = {}) => resolveBase(root, false, env, reader)
+  assert.deepEqual(base(pr), { label: baseline, packages })
+  assert.match(base({ ...pr, GITHUB_SHA: baseline }).label, /none .*not the two-parent merge/)
+  git('update-ref', 'HEAD', baseline)
+  assert.match(base({ ...pr, GITHUB_SHA: baseline }).label, /none .*not the two-parent merge/)
+  git('update-ref', 'HEAD', merge)
+
+  const event = join(root, 'event.json')
+  const push = { GITHUB_ACTIONS: 'true', GITHUB_EVENT_NAME: 'push', GITHUB_EVENT_PATH: event }
+  for (const before of ['0'.repeat(40), undefined, '1'.repeat(40)]) {
+    writeFileSync(event, JSON.stringify({ before }))
+    assert.match(base(push).label, /none .*push before/)
+  }
+  for (const [before, reason] of [
+    [empty, /none .*no bun.lock/],
+    [malformed, /none .*cannot parse bun.lock/],
+  ] as const) {
+    writeFileSync(event, JSON.stringify({ before }))
+    assert.match(base(push).label, reason)
+  }
+  writeFileSync(event, JSON.stringify({ before: baseline }))
+  assert.deepEqual(base(push), { label: baseline, packages })
+  assert.match(
+    base({ ...push, GITHUB_EVENT_NAME: 'workflow_dispatch' }).label,
+    /none .*GitHub event/,
+  )
+  assert.match(base().label, /none .*git remote set-head origin --auto/)
+  const advanced = git('commit-tree', tree, '-p', baseline, '-m', 'remote advanced')
+  git('update-ref', 'refs/remotes/origin/main', advanced)
+  git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main')
+  assert.deepEqual(base(), { label: baseline, packages })
+  assert.deepEqual(
+    resolveBase(root, true, pr, () => assert.fail('git called for --all')),
+    {
+      label: 'none (--all)',
+    },
+  )
+}

@@ -19,6 +19,16 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   trusts a dependency: list the scope registry (its `.npmrc` credentials are then accepted),
   the exact source or the package in `config/product/lock-policy.json`, or remove the setting.
 - The strict JSONC reader that Root checks share keeps a `"__proto__"` key as an ordinary key.
+- `bun run lock-provenance:check`, the first task of `validate:full` and now also a step of the
+  CI `coverage-plan` job, before any install, checks each `bun.lock` registry row that is new or
+  changed against a base with the registry: the pull request's merge parent, the pushed
+  `before` commit, or locally the merge base with `origin/HEAD`; without a base, every row.
+  Integrity, dependency maps, `bin`, `os` and `cpu` must be what the registry published, and a
+  version new to the lock must be older than `minimumReleaseAge` unless listed in
+  `minimumReleaseAgeExcludes`. A lock change needs network access; an unchanged lock needs
+  none. `--all` checks every row (go-silex/unkillable-kit#266). **Product action:** none,
+  unless the Product's root `.npmrc` holds a literal registry credential: reference an
+  environment variable instead (`//<registry>/:_authToken=${NAME}`).
 
 ### UI
 
