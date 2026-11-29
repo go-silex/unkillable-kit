@@ -19,32 +19,38 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   `config/kit/lock-policy.json` and, in a Product, `config/product/lock-policy.json`
   (go-silex/unkillable-kit#265).
 - **Product action:** None for a Product whose locked packages all come from the default
-  registry, that trusts no dependency, and whose root `.npmrc` and `.env*` files set no package
-  source, proxy, TLS, cache, config-path or script setting that Bun reads. Otherwise add
+  registry, whose `bun.lock` is not version 3 (scoped overrides), that trusts no dependency, and
+  whose root `.npmrc` and `.env*` files set no package source, proxy, TLS, cache, config-path or
+  script setting that Bun reads. The `.env*` scan reads lines on their own, so such a key on a
+  line inside a quoted multiline value is refused too. Otherwise remove scoped overrides and
+  regenerate `bun.lock`, remove any setting that cannot be listed, and add
   `config/product/lock-policy.json` with all three keys `sources`, `scopes` and
-  `trustedDependencies`: each scope registry under `scopes` (its `.npmrc` credential is then
-  accepted), each other approved row (git, tarball, `file:`, `link:` or another URL) under
-  `sources` with the exact `id`, `url` and `integrity` of its lock row, and each trusted package
-  under `trustedDependencies`. The policy admits rows; it configures no install and enables no
-  script. Remove any other such setting, and remove scoped overrides, then regenerate `bun.lock`
-  (go-silex/unkillable-kit#265).
+  `trustedDependencies` to keep the rest: each scope registry under `scopes` (its `.npmrc`
+  credential is then accepted), each other approved row (git, tarball, `file:`, `link:` or
+  another URL) under `sources` with the exact `id`, `url` and `integrity` of its lock row (`""`
+  for an absent slot), and each trusted package under `trustedDependencies`. The policy admits
+  rows; it configures no install and enables no script (go-silex/unkillable-kit#265).
 - The strict JSONC reader that Root checks share keeps a `"__proto__"` key as an ordinary key.
 - `bun run lock-provenance:check`, the first task of `validate:full` and now also a step of the
   CI `coverage-plan` job, before any install, checks each `bun.lock` registry row that is new or
   changed against a base with the registry: the pull request's merge parent, the pushed
-  `before` commit, or locally the merge base with `origin/HEAD`; without a base, every row.
+  `before` commit, or locally the merge base with `origin/HEAD`; without a base, every registry row.
   Integrity, dependency maps, `bin`, `os` and `cpu` must be what the registry published, and a
-  version new to the lock must be older than `minimumReleaseAge` unless listed in
-  `minimumReleaseAgeExcludes`. Only selected rows are queried: a lock change, a changed registry
-  setting, a missing base or `--all` needs registry access, locally and in CI; an unchanged lock
-  with a usable base needs none. `--all` checks every row (go-silex/unkillable-kit#266).
-- **Product action:** None for a Product on the default registry. A root `.npmrc` registry
-  credential must reference an environment variable, one line per listed HTTPS registry, such as
-  `//<registry>/:_authToken=${NAME}`; a literal credential, a credential that also applies to an
-  `http:` registry (directly or from a parent path) and one in a registry URL path in `.npmrc` or
-  `lock-policy.json` are refused. Export the variable wherever rows are checked: inherited CI
-  provides no registry credential, to this check or to its installs. A checked row that
-  `packageExtensions` extends is refused: remove that rule (go-silex/unkillable-kit#266).
+  version new to the lock must be at least `minimumReleaseAge` old unless listed in
+  `minimumReleaseAgeExcludes`. Rows are selected, and the registry queried, for a new or changed
+  registry row, a changed registry setting, a missing base, or `--all`, which selects every
+  registry row; workspace rows and rows listed under `sources` are never queried. Without a
+  selected row the check needs no network access (go-silex/unkillable-kit#266).
+- **Product action:** These checks also apply on the default registry. A young version resolved
+  with the one-shot `--minimum-release-age-excludes` flag is refused: wait until it is old enough,
+  or upstream its exemption to the Kit. A selected row that `packageExtensions` extends is
+  refused; the rule lives in the Kit-owned root `package.json`, so its removal goes through the
+  Kit. A root `.npmrc` registry credential must reference an environment variable, one line per
+  listed HTTPS registry, such as `//<registry>/:_authToken=${NAME}`; a literal credential, one
+  that also applies to an `http:` registry (directly or from a parent path) and one in a registry
+  URL path in `.npmrc` or `lock-policy.json` are refused. Export the variable locally. Inherited
+  CI passes no registry credential to this check or to installs: if either needs authentication,
+  defer the upgrade until the Kit supports it (go-silex/unkillable-kit#266).
 
 ### UI
 
@@ -65,10 +71,11 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   new token pin (go-silex/unkillable-kit#281).
 - **Product action:** To opt in, on a trunk + staging pin Product (never a staging-train) whose
   CI App already runs the Deploy gate: create `staging` from an admitted commit if it is
-  missing, set the repository variable `HEAD_AUTH_BOT_USER_ID` to the CI App bot's numeric user
-  ID, and add `config/product/staging-pin.json` with `{"enabled": true}` on `main`. If the pin
-  fails on a conflict or a different tree, reconcile `staging` manually without rewriting
-  history (go-silex/unkillable-kit#281).
+  missing, check that the rules of `staging` let the CI App push to it, set the repository
+  variable `HEAD_AUTH_BOT_USER_ID` to the CI App bot's numeric user ID, and add
+  `config/product/staging-pin.json` with `{"enabled": true}` on `main`. If the pin fails on a
+  conflict or a different tree, reconcile `staging` manually without rewriting history
+  (go-silex/unkillable-kit#281).
 - The short jobs of `PR Title`, `Close linked issues`, `Release preparation`, `Deploy gate`,
   `Dependabot Auto-merge`, `Dependabot alert → Slack` and `Secret scan`, and the first job of
   `Deploy verify`, run on the 1-vCPU `ubuntu-slim` runner instead of `ubuntu-latest`. Their steps
