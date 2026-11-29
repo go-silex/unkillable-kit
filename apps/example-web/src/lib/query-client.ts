@@ -1,14 +1,15 @@
 import { MutationCache, QueryCache, QueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { apiErrorToMessage, HttpError } from './api'
-import { isUnauthorized, onSessionUnauthorized } from './auth'
+import { isUnauthorized, meQueryKey, onSessionQuerySuccess, onSessionUnauthorized } from './auth'
 import { defaultLocale, t } from './i18n'
 
 export function createAppQueryClient(): QueryClient {
   const queryClient = new QueryClient({
     queryCache: new QueryCache({
+      onSuccess: (_data, query) => onSessionQuerySuccess(queryClient, query),
       onError: (error, query) => {
-        onSessionUnauthorized(queryClient, error, query.queryKey)
+        onSessionUnauthorized(queryClient, error, query)
       },
     }),
     mutationCache: new MutationCache({
@@ -24,8 +25,9 @@ export function createAppQueryClient(): QueryClient {
       queries: {
         staleTime: 10_000,
         refetchOnWindowFocus: true,
-        // Remounts (including login's /api/me observer) reuse a known 401.
-        retryOnMount: (query) => !isUnauthorized(query.state.error),
+        // Login reuses the confirmed anonymous principal instead of immediately reading me again.
+        retryOnMount: (query) =>
+          query.queryKey[0] !== meQueryKey[0] || !isUnauthorized(query.state.error),
         retry: (failureCount, error) => {
           if (error instanceof HttpError && (error.status === 401 || error.status === 403)) {
             return false

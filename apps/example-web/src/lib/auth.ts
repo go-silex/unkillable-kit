@@ -1,13 +1,8 @@
 import { type MeResponse, meResponseSchema, type PlatformRole, parseMe } from '@kit/api-client/me'
-import type { Query, QueryClient } from '@tanstack/react-query'
-import { useQuery } from '@tanstack/react-query'
-import {
-  apiFetch,
-  getPrincipalGeneration,
-  HttpError,
-  invalidatePrincipalGeneration,
-  setImpersonationFence,
-} from './api'
+import { type Query, type QueryClient, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useCallback, useEffect, useSyncExternalStore } from 'react'
+import { apiFetch, HttpError, invalidatePrincipalGeneration, setImpersonationFence } from './api'
+import { healthQueryKey } from './health'
 import { safeInviteReturnPath, safeMcpOAuthResumePath } from './safe-return-path'
 
 export {
@@ -52,6 +47,10 @@ export async function fetchMe(context?: { signal: AbortSignal }): Promise<MeResp
 
 export const meQueryKey = ['me'] as const
 
+export function principalIdentity(me: MeResponse): string {
+  return JSON.stringify([me.subject, me.impersonation?.id])
+}
+
 /**
  * Sole me-cache writer besides fetchMe. Re-parses the full MeResponse so
  * ensureQueryData cannot serve an unvalidated optimistic patch to route gates.
@@ -94,105 +93,118 @@ export function useMe(opts?: { enabled?: boolean }) {
  * Drop every cached query after explicit sign-in, sign-up, or sign-out.
  */
 export function dropPrincipalCache(qc: QueryClient): void {
+  const session = sessionChecks.get(qc)
+  if (session) {
+    session.triggerHash = undefined
+    session.identity = undefined
+    session.checkedHashes.clear()
+    setSessionPhase(session, 'idle')
+  }
   invalidatePrincipalGeneration()
   qc.clear()
 }
 
-const revalidatingSession = new WeakSet<QueryClient>()
-const recoveredQueries = new WeakMap<Query, { generation: number; subject: string }>()
+type SessionPhase = 'idle' | 'unmounting' | 'checking'
+type SessionQuery = Pick<Query, 'queryKey' | 'queryHash'>
+type SessionCheck = {
+  phase: SessionPhase
+  listeners: Set<() => void>
+  identity?: string
+  triggerHash?: string
+  checkedHashes: Set<string>
+}
+const sessionChecks = new WeakMap<QueryClient, SessionCheck>()
 
-function resetProtectedQueries(qc: QueryClient): Set<Query> {
-  const reset = new Set<Query>()
-  const queryCache = qc.getQueryCache()
-  for (const query of queryCache.getAll()) {
-    if (query.queryKey[0] === meQueryKey[0]) continue
-    if (query.getObserversCount() === 0) {
-      queryCache.remove(query)
-      continue
-    }
-    reset.add(query)
-    // Removing an observed query lets useQuery rebuild and fetch it on the next render.
-    // Empty its state in place instead, retaining any 401 for retryOnMount.
-    const unauthorized = isUnauthorized(query.state.error) ? query.state.error : null
-    query.reset()
-    if (unauthorized || query.state.data !== undefined) {
-      query.setState({
-        data: undefined,
-        dataUpdatedAt: 0,
-        error: unauthorized,
-        status: unauthorized ? 'error' : 'pending',
-      })
-    }
-  }
-  return reset
+function setSessionPhase(session: SessionCheck, phase: SessionPhase): void {
+  if (session.phase === phase) return
+  const boundaryChanged = session.phase === 'unmounting' || phase === 'unmounting'
+  session.phase = phase
+  if (boundaryChanged) for (const listener of session.listeners) listener()
 }
 
-function resumeProtectedQueries(qc: QueryClient, reset: Set<Query>, subject: string): void {
-  const principal = { generation: getPrincipalGeneration(), subject }
-  const queryCache = qc.getQueryCache()
-  for (const query of reset) {
-    if (queryCache.get(query.queryHash) !== query || query.state.data !== undefined) {
-      reset.delete(query)
-      continue
-    }
-    // A failed recovery cannot start another cycle until this query returns data.
-    recoveredQueries.set(query, principal)
-    if (isUnauthorized(query.state.error)) {
-      query.setState({ status: 'pending', error: null })
-    }
-  }
-  // Mounted queries need an explicit fetch; unmounted queries fetch on remount.
-  void qc.refetchQueries(
-    { type: 'active', predicate: (query) => reset.has(query) },
-    { cancelRefetch: false },
+function isProtectedQuery(key: readonly unknown[]): boolean {
+  return key[0] !== meQueryKey[0] && key[0] !== healthQueryKey[0]
+}
+
+export function useSessionRecheckBoundary(): boolean {
+  const qc = useQueryClient()
+  const subscribe = useCallback(
+    (listener: () => void) => {
+      let session = sessionChecks.get(qc)
+      if (!session) {
+        session = { phase: 'idle', listeners: new Set(), checkedHashes: new Set() }
+        sessionChecks.set(qc, session)
+      }
+      session.listeners.add(listener)
+      return () => {
+        session.listeners.delete(listener)
+      }
+    },
+    [qc],
   )
-}
-
-function alreadyRechecked(qc: QueryClient, queryKey?: readonly unknown[]): boolean {
-  if (!queryKey) return false
-  const query = qc.getQueryCache().find({ queryKey, exact: true })
-  if (!query || query.state.dataUpdateCount > 0) return false
-  const principal = recoveredQueries.get(query)
-  return (
-    principal?.generation === getPrincipalGeneration() &&
-    principal.subject === qc.getQueryData<MeResponse>(meQueryKey)?.subject
+  const unmounting = useSyncExternalStore(
+    subscribe,
+    () => sessionChecks.get(qc)?.phase === 'unmounting',
+    () => false,
   )
+  useEffect(() => {
+    const session = sessionChecks.get(qc)
+    if (!unmounting || session?.phase !== 'unmounting') return
+    // This effect runs after the shell was removed, so its observers cannot recreate queries.
+    qc.removeQueries({ predicate: (query) => isProtectedQuery(query.queryKey) })
+    qc.getMutationCache().clear()
+    void qc.resetQueries({ queryKey: meQueryKey, exact: true })
+    setSessionPhase(session, 'checking')
+  }, [qc, unmounting])
+  return unmounting
 }
 
-/** End the current principal and let the mounted AuthGate re-read /api/me. */
+export function onSessionQuerySuccess(qc: QueryClient, query: SessionQuery): void {
+  const session = sessionChecks.get(qc)
+  if (!session) return
+  if (query.queryKey[0] !== meQueryKey[0]) {
+    session.checkedHashes.delete(query.queryHash)
+    return
+  }
+
+  const principal = qc.getQueryData<MeResponse>(meQueryKey)
+  if (!principal) return
+  const identity = principalIdentity(principal)
+  if (session.identity !== identity) {
+    session.identity = identity
+    session.checkedHashes.clear()
+  }
+  if (session.phase === 'checking') {
+    // Hashes survive a fence change evicting and recreating the query objects.
+    if (session.triggerHash !== undefined) session.checkedHashes.add(session.triggerHash)
+    session.triggerHash = undefined
+    setSessionPhase(session, 'idle')
+  }
+}
+
+/** Unmount the current shell before discarding and rechecking its principal. */
 export function onSessionUnauthorized(
   qc: QueryClient,
   error: unknown,
-  sourceQueryKey?: readonly unknown[],
+  source?: SessionQuery,
 ): void {
   if (!(error instanceof HttpError) || error.status !== 401) return
-  if (sourceQueryKey?.[0] === meQueryKey[0]) return
-  if (revalidatingSession.has(qc)) return
-  if (alreadyRechecked(qc, sourceQueryKey)) return
-  revalidatingSession.add(qc)
+  if (source && !isProtectedQuery(source.queryKey)) return
+  const session = sessionChecks.get(qc)
+  if (session && session.phase !== 'idle') return
+  if (source && session?.checkedHashes.has(source.queryHash)) return
 
   if (!setImpersonationFence(null)) invalidatePrincipalGeneration()
-  const meFilter = { queryKey: meQueryKey, exact: true }
-
-  const reset = resetProtectedQueries(qc)
-  qc.getMutationCache().clear()
-
-  // Don't turn a confirmed anonymous principal back into a pending read.
-  const me = qc.getQueryCache().find<MeResponse>(meFilter)
-  if (me?.state.data === undefined && isUnauthorized(me?.state.error)) {
-    revalidatingSession.delete(qc)
-    return
+  // Route loaders must not use the previous principal while React commits the boundary.
+  qc.getQueryCache().find({ queryKey: meQueryKey, exact: true })?.reset()
+  if (session?.listeners.size) {
+    session.triggerHash = source?.queryHash
+    setSessionPhase(session, 'unmounting')
+  } else {
+    // No shell is mounted to commit an unmount boundary.
+    qc.removeQueries({ type: 'inactive', predicate: (query) => isProtectedQuery(query.queryKey) })
+    qc.getMutationCache().clear()
   }
-  // resetQueries only refetches active queries; it also discards any stale principal.
-  void qc
-    .resetQueries(meFilter)
-    .then(() => {
-      const principal = me?.state.data
-      if (principal && qc.getQueryCache().get(me.queryHash) === me) {
-        resumeProtectedQueries(qc, reset, principal.subject)
-      }
-    })
-    .finally(() => revalidatingSession.delete(qc))
 }
 
 /**
