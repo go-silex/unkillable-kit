@@ -18,8 +18,9 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 - **Product action:** Run `bun --no-env-file --config=config/kit/bunfig.gates.toml scripts/kit/configure-product-dependabot.ts`
   instead of `node scripts/kit/configure-product-dependabot.cjs`. The old path delegates to Bun until
   go-silex/unkillable-kit#308; upgrade scripts already using it still work. Run
-  `bun --no-env-file --config=config/kit/bunfig.gates.toml scripts/kit/resolve-tree-identity.ts` to classify the checkout
-  (go-silex/unkillable-kit#305).
+  `bun --no-env-file --config=config/kit/bunfig.gates.toml scripts/kit/resolve-tree-identity.ts` to classify the checkout.
+  Run `zero-edit` with the Node version pinned in `.node-version`: its Product Dependabot check loads
+  a TypeScript module, which older Node releases cannot load (go-silex/unkillable-kit#305).
 
 ## unkillable-kit/v0.15.0 — 2026-11-29
 
