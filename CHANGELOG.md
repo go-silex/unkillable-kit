@@ -4,6 +4,17 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+### Root
+
+- `bun run kit-upgrade` commits the Kit merge as `chore(kit): merge Kit <first 12 hex of the tip>`,
+  which the inherited commitlint hook accepts. Git's default `Merge commit '<sha>'` was refused
+  and left the merge open (go-silex/unkillable-kit#258).
+- **Product action:** None once a Product has this fix. The upgrade that brings it still runs the
+  older script, which stops at commitlint: commit that open merge with
+  `git commit -m 'chore(kit): merge Kit'`, then run the Dependabot scan refresh and `zero-edit`
+  as `docs/kit/product-consumer-contract.md` § Pulling kit upgrades describes
+  (go-silex/unkillable-kit#258).
+
 ## unkillable-kit/v0.15.0 — 2026-11-29
 
 ### Root
