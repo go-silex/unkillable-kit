@@ -47,7 +47,7 @@
   "docs/kit/ci-app-setup.md": {
     "overLimitLines": 14,
     "maxLineBytes": 817,
-    "fileBytes": 22966
+    "fileBytes": 22653
   },
   "docs/kit/debt-tracking.md": {
     "overLimitLines": 1,
@@ -55,14 +55,14 @@
     "fileBytes": 11435
   },
   "docs/kit/deploy-cloudflare.md": {
-    "overLimitLines": 57,
-    "maxLineBytes": 3643,
-    "fileBytes": 107074
+    "overLimitLines": 56,
+    "maxLineBytes": 3641,
+    "fileBytes": 103949
   },
   "docs/kit/environments.md": {
-    "overLimitLines": 2,
-    "maxLineBytes": 834,
-    "fileBytes": 16986
+    "overLimitLines": 1,
+    "maxLineBytes": 421,
+    "fileBytes": 15532
   },
   "docs/kit/kit-schema-sync.md": {
     "overLimitLines": 5,
@@ -85,9 +85,9 @@
     "fileBytes": 19886
   },
   "docs/kit/product-consumer-contract.md": {
-    "overLimitLines": 120,
+    "overLimitLines": 118,
     "maxLineBytes": 1657,
-    "fileBytes": 175885
+    "fileBytes": 173172
   },
   "docs/kit/security-dependabot.md": {
     "overLimitLines": 10,

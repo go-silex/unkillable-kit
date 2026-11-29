@@ -195,12 +195,14 @@ The completion filter is intended to cover arbitrary workflow names while exclud
 
 ## Workflow consumers and operations
 
-| Workflow                     | Role                                                                                                     |
-| ---------------------------- | -------------------------------------------------------------------------------------------------------- |
-| `merge-on-green.yml`         | Evaluates the exact receipt and current checks; scoped App token performs the merge                      |
-| `dependabot-automerge.yml`   | Withdraws, captures and evaluates an immutable head/base, then publishes only an allowed machine receipt |
-| `deploy-gate.yml`            | Uses the CI App for a separately decided deploy-branch promotion                                         |
-| `dependabot-alert-slack.yml` | Optional alerts; may require Dependabot alerts read                                                      |
+- `merge-on-green.yml`: evaluates the exact receipt and current checks; a scoped App token
+  performs the merge.
+- `dependabot-automerge.yml`: withdraws, captures and evaluates an immutable head/base,
+  then publishes only an allowed machine receipt.
+- `deploy-gate.yml`: uses the CI App for a separately decided deploy-branch promotion.
+- `staging-pin.yml`: checks the push sender against required `HEAD_AUTH_BOT_USER_ID`
+  before checkout.
+- `dependabot-alert-slack.yml`: optional alerts; may require Dependabot alerts read.
 
 For a new Product, follow [the consumer contract](./product-consumer-contract.md) and [start-product playbook](./playbooks/start-product.md); configure the recommended target-only App, or an explicitly approved shared installation, with repository-level credentials rather than editing inherited Kit workflows. For rotation, generate a new key for that App, update every intended reader in the approved scope, verify the new mints under separately authorized conditions, then revoke the old key. A partial or unverified rotation is not complete.
 
