@@ -59,3 +59,65 @@ export function hasAppManifestAt(root: string, revision: string, workspace: stri
   const entry = git(root, 'ls-tree', '-rz', '--full-tree', revision, '--', manifest)
   return /^100(?:644|755) blob [0-9a-f]{40}\t/.test(entry)
 }
+
+// ADR-0024 D4 lists the Product-owned paths: Product Apps, the `product` trees under config/,
+// docs/ and scripts/, and Product workflows. Kit Apps are protected `apps/<name>/` prefixes.
+export function productOwnedPath(
+  path: string,
+  kitApps: Set<string>,
+  isProductApp: (workspace: string) => boolean,
+): boolean {
+  const app = /^(apps\/[^/]+)\//.exec(path)
+  if (app) return !kitApps.has(app[0]) && isProductApp(app[1])
+  return (
+    /^(?:config|docs|scripts)\/product\//.test(path) ||
+    /^\.github\/workflows\/product-[^/]*$/.test(path)
+  )
+}
+
+const marker = 'config/product/inheritance.json'
+
+// The Kit commit that a tree inherits: undefined without a marker, null for a marker that does
+// not name one full commit SHA. Like preflight, it accepts a padded or uppercase SHA.
+function kitPin(root: string, revision: string): string | null | undefined {
+  const entry = git(root, 'ls-tree', '-rz', '--full-tree', revision, '--', `:(literal)${marker}`)
+  if (!entry) return undefined
+  if (!/^100(?:644|755) blob [0-9a-f]{40}\t/.test(entry)) return null
+  try {
+    const pin: unknown = JSON.parse(
+      git(root, 'cat-file', 'blob', `${revision}:${marker}`),
+    ).upstreamCommit
+    const sha = typeof pin === 'string' ? pin.trim().toLowerCase() : ''
+    return isSha(sha) ? sha : null
+  } catch {
+    return null
+  }
+}
+
+// Checks read files through the filesystem. Behind a symlink, a change to the target does not
+// show under the path that a check reads, so a tree holding one cannot narrow a selection.
+export function hasSymlink(root: string, revision: string): boolean {
+  const modes = spawnSync(
+    'git',
+    ['ls-tree', '-r', '--full-tree', '--format=%(objectmode)', revision],
+    { cwd: root, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 },
+  )
+  if (modes.error) throw modes.error
+  if (modes.status !== 0) throw new Error(`git ls-tree ${revision} failed: ${modes.stderr}`)
+  return modes.stdout.split('\n').includes('120000')
+}
+
+// ADR-0024 D4: a Kit upgrade, or a symlink in either tree, keeps every pull-request selection.
+export function keepsFullSelection(root: string, base: string, head: string): boolean {
+  return kitUpgraded(root, base, head) || hasSymlink(root, base) || hasSymlink(root, head)
+}
+
+// ADR-0024 D4: a Kit upgrade changes the inherited Kit commit, and selects everything. A tree
+// with no marker on either side is not a Product; a marker on one side only, or one that does
+// not name a commit, is uncertain.
+export function kitUpgraded(root: string, base: string, head: string): boolean {
+  const before = kitPin(root, base)
+  const after = kitPin(root, head)
+  if (before === undefined && after === undefined) return false
+  return !before || before !== after
+}

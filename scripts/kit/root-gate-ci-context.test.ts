@@ -8,17 +8,24 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { hasSymlink, kitUpgraded } from './root-gate-ci-context'
 import { rootGateLaunch } from './root-gate-recipe'
 
 type BaseMove = 'none' | 'advanced' | 'unrelated'
 // The Root gate refuses an unreadable lock before it plans, so a changed lock stays valid.
 const lock = (indent?: number) =>
   `${JSON.stringify({ lockfileVersion: 1, workspaces: { '': {} }, packages: {} }, null, indent)}\n`
-type Change = (paths: string[], removals?: string[], baseMove?: BaseMove) => void
+const marker = 'config/product/inheritance.json'
+const pin = (upstreamCommit: string, extra: object = {}) =>
+  `${JSON.stringify({ upstreamCommit, ...extra })}\n`
+// A path alone gets a placeholder change; a pair also gives its new content or link target.
+type Entry = string | [string, string | { link: string }]
+type Change = (paths: Entry[], removals?: string[], baseMove?: BaseMove) => void
 
 function fixture(exercise: (repo: string, env: NodeJS.ProcessEnv, change: Change) => void) {
   const repo = mkdtempSync(join(tmpdir(), 'root-coverage-context-'))
@@ -38,10 +45,11 @@ function fixture(exercise: (repo: string, env: NodeJS.ProcessEnv, change: Change
     assert.equal(result.status, 0, result.stderr)
     return result.stdout.trim()
   }
-  function write(path: string, text: string) {
+  function write(path: string, content: string | { link: string }) {
     const target = join(repo, path)
     mkdirSync(dirname(target), { recursive: true })
-    writeFileSync(target, text)
+    if (typeof content === 'string') writeFileSync(target, content)
+    else symlinkSync(content.link, target)
   }
   try {
     git('init', '-q')
@@ -61,6 +69,7 @@ function fixture(exercise: (repo: string, env: NodeJS.ProcessEnv, change: Change
       '{"protected_prefixes":["apps/example-api/","apps/example-web/","packages/"]}\n',
     )
     write('bun.lock', lock())
+    write(marker, pin('a'.repeat(40)))
     for (const config of ['bunfig.gates.toml', 'lock-policy.json']) {
       write(
         `config/kit/${config}`,
@@ -102,9 +111,12 @@ fi
     git('commit', '-qm', 'base')
     const base = git('rev-parse', 'HEAD')
     const event = join(repo, '.git/event.json')
-    function change(paths: string[], removals: string[] = [], baseMove: BaseMove = 'none') {
+    function change(paths: Entry[], removals: string[] = [], baseMove: BaseMove = 'none') {
       git('checkout', '-q', '--detach', base)
-      for (const path of paths) write(path, path === 'bun.lock' ? lock(2) : 'change\n')
+      for (const entry of paths) {
+        if (Array.isArray(entry)) write(...entry)
+        else write(entry, entry === 'bun.lock' ? lock(2) : 'change\n')
+      }
       for (const path of removals) rmSync(join(repo, path))
       git('add', '--all')
       git('commit', '-qm', 'head', '--allow-empty')
@@ -180,6 +192,27 @@ fixture((repo, env, change) => {
     assert.deepEqual(plan(repo, env, '--coverage-parts-plan'), [productPart], path)
   }
 
+  // A marker change that keeps the Kit commit is a Product change like any other.
+  change([[marker, pin('a'.repeat(40), { note: 'kept' })]])
+  assert.deepEqual(plan(repo, env, '--coverage-plan'), productGroups, 'same Kit commit')
+  assert.deepEqual(plan(repo, env, '--coverage-parts-plan'), [productPart], 'same Kit commit')
+  // A Kit upgrade, or a marker that does not name the Kit commit, selects the full bar.
+  const upgrades: [string, [string, string][], string[]][] = [
+    ['Kit upgrade', [[marker, pin('b'.repeat(40))]], []],
+    ['unreadable marker', [[marker, '{\n']], []],
+    ['marker without a commit', [[marker, pin('main')]], []],
+    ['removed marker', [], [marker]],
+  ]
+  for (const [description, paths, removals] of upgrades) {
+    change([...paths, 'apps/fixture-web/src/main.ts'], removals)
+    assert.deepEqual(plan(repo, env, '--coverage-plan'), fullGroups, description)
+    assert.deepEqual(plan(repo, env, '--coverage-parts-plan'), fullParts, description)
+  }
+  // Behind a symlink, Git paths no longer show what a check reads.
+  change([['docs/product/fixture-link.md', { link: 'README.md' }], 'apps/fixture-web/src/main.ts'])
+  assert.deepEqual(plan(repo, env, '--coverage-plan'), fullGroups, 'symlink')
+  assert.deepEqual(plan(repo, env, '--coverage-parts-plan'), fullParts, 'symlink')
+
   for (const paths of [
     [],
     ['apps/example-web/src/main.ts'],
@@ -248,4 +281,64 @@ fixture((repo, env, change) => {
   assert.notEqual(missing.status, 0)
   assert.match(missing.stderr, /missing pull-request event payload/)
 })
+
+// The pin is read as preflight reads it, and any symlink in a tree is detected.
+function kitPins() {
+  for (const key of Object.keys(process.env)) if (key.startsWith('GIT_')) delete process.env[key]
+  Object.assign(process.env, {
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_CONFIG_GLOBAL: '/dev/null',
+    GIT_AUTHOR_NAME: 'Fixture',
+    GIT_AUTHOR_EMAIL: 'root-gate@example.invalid',
+    GIT_COMMITTER_NAME: 'Fixture',
+    GIT_COMMITTER_EMAIL: 'root-gate@example.invalid',
+  })
+  const repo = mkdtempSync(join(tmpdir(), 'root-kit-pin-'))
+  const git = (...args: string[]) => {
+    const result = spawnSync('git', args, { cwd: repo, encoding: 'utf8' })
+    assert.equal(result.status, 0, result.stderr)
+    return result.stdout.trim()
+  }
+  // Each tree holds exactly the given files and links.
+  const tree = (files: Record<string, string>, links: Record<string, string> = {}) => {
+    for (const name of readdirSync(repo)) {
+      if (name !== '.git') rmSync(join(repo, name), { recursive: true, force: true })
+    }
+    for (const [path, text] of Object.entries(files)) {
+      mkdirSync(dirname(join(repo, path)), { recursive: true })
+      writeFileSync(join(repo, path), text)
+    }
+    for (const [path, target] of Object.entries(links)) {
+      mkdirSync(dirname(join(repo, path)), { recursive: true })
+      symlinkSync(target, join(repo, path))
+    }
+    git('add', '--all')
+    git('commit', '-qm', 'tree', '--allow-empty')
+    return git('rev-parse', 'HEAD')
+  }
+  try {
+    git('init', '-q')
+    const sha = 'a'.repeat(40)
+    const kit = tree({ 'README.md': 'kit\n' })
+    const plain = tree({ [marker]: pin(sha), 'apps/web/package.json': '{}' })
+    const padded = tree({ [marker]: pin(` ${sha.toUpperCase()} `), 'apps/web/package.json': '{}' })
+    const linkedMarker = tree(
+      { 'real/inheritance.json': pin(sha) },
+      { 'config/product': '../real' },
+    )
+    const linkedManifest = tree(
+      { [marker]: pin(sha), 'apps/web/manifest.json': '{}' },
+      { 'apps/web/package.json': 'manifest.json' },
+    )
+    assert.equal(kitUpgraded(repo, kit, kit), false, 'no marker on either side')
+    assert.equal(kitUpgraded(repo, plain, padded), false, 'padded uppercase pin')
+    assert.equal(kitUpgraded(repo, plain, linkedMarker), true, 'marker hidden by a link')
+    assert.equal(hasSymlink(repo, plain), false, 'tree without a link')
+    assert.equal(hasSymlink(repo, linkedMarker), true, 'linked directory')
+    assert.equal(hasSymlink(repo, linkedManifest), true, 'linked file')
+  } finally {
+    rmSync(repo, { recursive: true, force: true })
+  }
+}
+kitPins()
 console.log('PR coverage selection fixtures passed')

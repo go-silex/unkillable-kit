@@ -135,22 +135,48 @@ function enabled(
     ) === 'true'
   )
 }
-function joinVerdict(
+// Exercise the checked-in Root join invocation with evaluated Actions expressions.
+function rootJoin(
   event: 'push' | 'pull_request',
   results: Record<string, Result>,
   tooling = '',
-): string {
+): string[] {
   const job = jobs.ci
   assert.ok(enabled(job, event, results), 'final ci must run after failure or skip')
   const joinStep = job.steps?.find((step) => step.name === 'Join Root receipts')
-  assert.ok(joinStep?.run, 'missing receipt join step')
+  assert.ok(joinStep?.run && joinStep.env, 'missing receipt join step')
   assert.ok(
     joinStep.if && /\b(always|failure|cancelled)\s*\(/.test(joinStep.if),
     'receipt join must run after earlier step failure',
   )
   assert.equal(evaluate(joinStep.if, context(event, results, tooling), false), 'true')
   const direct = Object.fromEntries(dependencies(job).map((id) => [id, results[id]]))
-  return evaluate(joinStep.env!.PRODUCERS_RESULT, context(event, direct, tooling), false)
+  const evaluationContext = context(event, direct, tooling)
+  const env = {
+    ...process.env,
+    RUNNER_TEMP: '/fixture with spaces',
+    ...Object.fromEntries(
+      Object.entries(joinStep.env).map(([key, expression]) => [
+        key,
+        evaluate(expression, evaluationContext, false),
+      ]),
+    ),
+  }
+  const args = spawnSync('bash', ['-euc', `bun() { printf '%s\\0' "$@"; }\n${joinStep.run}`], {
+    env,
+    encoding: 'utf8',
+  })
+  if (args.error) throw args.error
+  assert.equal(args.status, 0, args.stderr)
+  return args.stdout.split('\0').slice(0, -1)
+}
+function joinVerdict(
+  event: 'push' | 'pull_request',
+  results: Record<string, Result>,
+  tooling = '',
+): string {
+  const args = rootJoin(event, results, tooling)
+  return args[args.indexOf('--producers-result') + 1] ?? ''
 }
 
 function preflight(cwd: string, env = process.env, output: string[] = []): boolean {
@@ -244,6 +270,20 @@ function protectedDriftPreflight() {
     const cleanOutput: string[] = []
     assert.equal(preflight(fixture, env, cleanOutput), true, cleanOutput.join(''))
 
+    // A Product checkout without its marker fails before any producer, like an unreadable one.
+    git('rm', '-q', 'config/product/inheritance.json')
+    git('-c', 'maintenance.auto=false', '-c', 'gc.auto=0', 'commit', '-qm', 'marker removed')
+    const missingOutput: string[] = []
+    assert.equal(preflight(fixture, env, missingOutput), false, 'missing marker must fail')
+    assert.match(missingOutput.join(''), /cannot classify repo \(no marker/)
+    mkdirSync(join(fixture, 'config/product'), { recursive: true })
+    writeFileSync(
+      join(fixture, 'config/product/inheritance.json'),
+      JSON.stringify({ version: 1, upstreamCommit: base }),
+    )
+    git('add', 'config/product/inheritance.json')
+    git('-c', 'maintenance.auto=false', '-c', 'gc.auto=0', 'commit', '-qm', 'marker restored')
+
     writeFileSync(join(fixture, 'package.json'), '{"name":"product-drift"}\n')
     git('add', 'package.json')
     git('-c', 'maintenance.auto=false', '-c', 'gc.auto=0', 'commit', '-qm', 'protected drift')
@@ -291,28 +331,7 @@ function coverageParticipation() {
 }
 
 function coverageJoinArguments(event: 'push' | 'pull_request', results: Record<string, Result>) {
-  const joinStep = jobs.ci.steps?.find((step) => step.name === 'Join Root receipts')
-  assert.ok(joinStep?.run && joinStep.env)
-  const direct = Object.fromEntries(dependencies(jobs.ci).map((id) => [id, results[id]]))
-  const evaluationContext = context(event, direct, 'true')
-  // Exercise the checked-in shell invocation with evaluated Actions expressions.
-  const env = {
-    ...process.env,
-    RUNNER_TEMP: '/fixture with spaces',
-    ...Object.fromEntries(
-      Object.entries(joinStep.env).map(([key, expression]) => [
-        key,
-        evaluate(expression, evaluationContext, false),
-      ]),
-    ),
-  }
-  const args = spawnSync('bash', ['-euc', `bun() { printf '%s\\0' "$@"; }\n${joinStep.run}`], {
-    env,
-    encoding: 'utf8',
-  })
-  if (args.error) throw args.error
-  assert.equal(args.status, 0, args.stderr)
-  assert.deepEqual(args.stdout.split('\0').slice(0, -1), [
+  assert.deepEqual(rootJoin(event, results, 'true'), [
     'run',
     'validate:full',
     '--',
@@ -355,30 +374,7 @@ function successfulPreflight() {
     ] as const) {
       coverageJoinArguments(event, { ...results, coverage, 'coverage-partitions': parts })
     }
-    assert.equal(enabled(jobs.tooling, event, results, 'false'), true)
-    const toolingStep = jobs.tooling.steps?.find((step) => step.name === 'Validate tooling')
-    assert.ok(toolingStep?.if, 'tooling execution must be conditional')
-    assert.equal(evaluate(toolingStep.if, context(event, results, 'true'), true), 'true')
-    assert.equal(evaluate(toolingStep.if, context(event, results, 'false'), true), 'false')
-    const toolingJoin = jobs.ci.steps?.find((step) => step.name === 'Join Tooling receipts')
-    assert.ok(toolingJoin?.if && toolingJoin.env?.PRODUCERS_RESULT)
-    assert.equal(evaluate(toolingJoin.if, context(event, results, 'true'), false), 'true')
-    assert.equal(evaluate(toolingJoin.if, context(event, results, 'false'), false), 'false')
-    for (const result of ['failure', 'skipped', 'cancelled'] as const) {
-      assert.equal(joinVerdict(event, { ...results, tooling: result }, 'true'), 'failure')
-      assert.equal(joinVerdict(event, { ...results, tooling: result }, 'false'), 'failure')
-      assert.equal(
-        evaluate(
-          toolingJoin.env.PRODUCERS_RESULT,
-          context(event, { ...results, tooling: result }, 'true'),
-          false,
-        ),
-        'failure',
-      )
-    }
-    assert.equal(joinVerdict(event, results, 'invalid'), 'failure')
-    assert.equal(joinVerdict(event, results, 'false'), 'success')
-    assert.equal(joinVerdict(event, results), 'failure')
+    toolingProducer(event, results)
     for (const id of ['coverage-plan', 'quality']) {
       for (const result of ['failure', 'skipped', 'cancelled'] as const) {
         assert.equal(
@@ -389,6 +385,47 @@ function successfulPreflight() {
       }
     }
   }
+}
+
+// ADR-0024 D5: a pull request skips unselected Tooling jobs; a push starts them.
+function toolingProducer(event: 'push' | 'pull_request', results: Record<string, Result>) {
+  assert.equal(enabled(jobs.tooling, event, results, 'false'), event === 'push')
+  for (const invalid of ['', 'invalid']) {
+    assert.equal(enabled(jobs.tooling, event, results, invalid), event === 'push', invalid)
+  }
+  const toolingStep = jobs.tooling.steps?.find((step) => step.name === 'Validate tooling')
+  assert.ok(toolingStep?.if, 'tooling execution must be conditional')
+  assert.equal(evaluate(toolingStep.if, context(event, results, 'true'), true), 'true')
+  assert.equal(evaluate(toolingStep.if, context(event, results, 'false'), true), 'false')
+  const toolingJoin = jobs.ci.steps?.find((step) => step.name === 'Join Tooling receipts')
+  assert.ok(toolingJoin?.if && toolingJoin.env?.PRODUCERS_RESULT)
+  assert.equal(evaluate(toolingJoin.if, context(event, results, 'true'), false), 'true')
+  assert.equal(evaluate(toolingJoin.if, context(event, results, 'false'), false), 'false')
+  for (const result of ['failure', 'skipped', 'cancelled'] as const) {
+    assert.equal(joinVerdict(event, { ...results, tooling: result }, 'true'), 'failure')
+    assert.equal(
+      joinVerdict(event, { ...results, tooling: result }, 'false'),
+      result === 'skipped' && event === 'pull_request' ? 'success' : 'failure',
+      `${event}: tooling ${result}, selection false`,
+    )
+    // Actions compares strings without case; the join takes only the exact spelling.
+    for (const invalid of ['', 'invalid', 'FALSE', 'True']) {
+      assert.equal(joinVerdict(event, { ...results, tooling: result }, invalid), 'failure')
+    }
+    assert.equal(
+      evaluate(
+        toolingJoin.env.PRODUCERS_RESULT,
+        context(event, { ...results, tooling: result }, 'true'),
+        false,
+      ),
+      'failure',
+    )
+  }
+  for (const invalid of ['invalid', 'FALSE', 'True']) {
+    assert.equal(joinVerdict(event, results, invalid), 'failure', invalid)
+  }
+  assert.equal(joinVerdict(event, results, 'false'), 'success')
+  assert.equal(joinVerdict(event, results), 'failure')
 }
 
 function rawArtifactPattern() {

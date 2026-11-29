@@ -7,6 +7,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -248,7 +249,12 @@ try {
   chmodSync(join(bin, 'git'), 0o755)
   chmodSync(join(bin, 'gh'), 0o755)
   mkdirSync(join(root, 'scripts/kit'), { recursive: true })
-  for (const name of ['select-tooling.ts', 'resolve-tree-identity.mjs', 'root-gate-ci-context.ts'])
+  for (const name of [
+    'select-tooling.ts',
+    'resolve-tree-identity.mjs',
+    'root-gate-ci-context.ts',
+    'root-gate-enrollment.ts',
+  ])
     cpSync(join(source, 'scripts/kit', name), join(root, 'scripts/kit', name))
   put(
     'config/kit/zero-edit-zones.json',
@@ -470,6 +476,122 @@ try {
   const beforeLock = head
   head = commit('product lock')
   assert.equal(select('--base', beforeLock, '--head', head), 0, 'product committed lock runs')
+  // On a Product pull request the lane follows its live inputs (ADR-0024 D5); pushes stay broad.
+  const productBranch = git('symbolic-ref', '--short', 'HEAD')
+  const event = join(bin, 'event.json')
+  const pullRequest = (prBase: string, prHead: string) => {
+    const checkout = git(
+      '-c',
+      'user.name=Fixture',
+      '-c',
+      'user.email=fixture@example.invalid',
+      'commit-tree',
+      `${prHead}^{tree}`,
+      '-p',
+      prBase,
+      '-p',
+      prHead,
+      '-m',
+      'merge',
+    )
+    writeFileSync(
+      event,
+      JSON.stringify({ pull_request: { base: { sha: prBase }, head: { sha: prHead } } }),
+    )
+    git('checkout', '-q', '--detach', checkout)
+    const child = spawnSync(
+      process.execPath,
+      [join(root, 'scripts/kit/select-tooling.ts'), '--base', prBase, '--head', checkout],
+      {
+        cwd: root,
+        env: {
+          ...env,
+          GITHUB_EVENT_NAME: 'pull_request',
+          GITHUB_EVENT_PATH: event,
+          GITHUB_SHA: checkout,
+        },
+        encoding: 'utf8',
+      },
+    )
+    assert.equal(child.signal, null, child.stderr)
+    return child.status
+  }
+  // Fixture-only names: the selector also scans this file for literal paths.
+  git('checkout', '-q', '--detach')
+  put('apps/widget-web/package.json', '{}')
+  put('scripts/kit/test-product-doc.sh', 'cat "$ROOT/docs/product/fixture-read.md"\n')
+  const prBase = commit('product app')
+  const proposal = (path: string, content = 'changed') => {
+    git('checkout', '-q', '--detach', prBase)
+    put(path, content)
+    return commit(path)
+  }
+  for (const [path, content, expected] of [
+    ['apps/widget-web/src/page.ts', 'changed', SKIP],
+    ['apps/widget-web/scripts/fixture-build.sh', 'changed', SKIP],
+    ['scripts/product/fixture-check.sh', 'changed', SKIP],
+    ['config/product/custom.json', '{}', SKIP],
+    ['docs/product/fixture-notes.md', 'changed', SKIP],
+    ['.github/workflows/product-fixture.yml', 'changed', SKIP],
+    ['apps/widget-web/package.json', '{"private":true}', 0],
+    ['config/product/coverage-order.txt', 'changed', 0],
+    ['config/product/coverage-partitions.txt', 'changed', 0],
+    ['config/product/zero-edit-exceptions.json', '{"version":1,"exceptions":[]}', 0],
+    ['config/product/inheritance.json', JSON.stringify({ upstreamCommit: base, note: 1 }), 0],
+    ['config/product/inheritance.json', JSON.stringify({ upstreamCommit: head }), 0],
+    ['docs/product/fixture-read.md', 'changed', 0],
+    ['apps/notes/README.md', 'changed', 0],
+    ['.dev/stack.yml', 'changed', 0],
+    ['bun.lock', 'changed', 0],
+    ['packages/core/src/value.ts', 'changed', 0],
+  ] as const) {
+    const prHead = proposal(path, content)
+    assert.equal(pullRequest(prBase, prHead), expected, `product PR: ${path}`)
+  }
+  // A tooling exception that the base already holds keeps the lane for any change.
+  const excepted = proposal(
+    'config/product/zero-edit-exceptions.json',
+    JSON.stringify({ version: 1, exceptions: [{ path: 'scripts/kit/helper.sh' }] }),
+  )
+  git('checkout', '-q', '--detach', excepted)
+  put('docs/product/fixture-notes.md', 'changed')
+  assert.equal(pullRequest(excepted, commit('beside an exception')), 0, 'product PR exception')
+  // Behind a symlink, a change to the target changes what Root reads.
+  for (const [input, link] of [
+    ['apps/widget-web/package.json', '../../docs/product/fixture-manifest.json'],
+    ['config/product/coverage-partitions.txt', '../../docs/product/fixture-partitions.txt'],
+    ['fixture-root-link.json', 'config/product/fixture-root.json'],
+  ] as const) {
+    const target = join(dirname(input), link)
+    git('checkout', '-q', '--detach', prBase)
+    rmSync(join(root, input), { force: true })
+    put(target, '{}')
+    mkdirSync(dirname(join(root, input)), { recursive: true })
+    symlinkSync(link, join(root, input))
+    const linked = commit(`linked ${input}`)
+    git('checkout', '-q', '--detach', linked)
+    put(target, 'changed')
+    assert.equal(pullRequest(linked, commit(`${input} target`)), 0, `product PR link: ${input}`)
+  }
+  // A push outside a pull request keeps the broad Product rule.
+  const productConfig = proposal('config/product/custom.json', '{}')
+  assert.equal(select('--base', prBase, '--head', productConfig), 0, 'product push config runs')
+  git('update-ref', 'refs/remotes/origin/main', prBase)
+  git('update-ref', 'refs/remotes/origin/staging', prBase)
+  const productScript = proposal('scripts/product/fixture-check.sh')
+  assert.equal(
+    push(update(productScript, 'refs/heads/topic', prBase)),
+    SKIP,
+    'product pre-push script skips',
+  )
+  const productLock = proposal('bun.lock')
+  assert.equal(
+    push(update(productLock, 'refs/heads/topic', prBase)),
+    0,
+    'product pre-push lock runs',
+  )
+  git('checkout', '-q', productBranch)
+  rmSync(event)
   const productArgs = ['--base', head, '--head', head]
   put(
     'config/product/zero-edit-exceptions.json',

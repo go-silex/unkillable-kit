@@ -224,6 +224,9 @@ jobs:
 
   tooling:
     name: Tooling ${{ matrix.shard.id }}
+    # ADR-0024 D5: a pull request skips the jobs the selector did not select. A push always
+    # starts them, so the deploy-gate loader can prove this producer runs on push.
+    if: github.event_name != 'pull_request' || needs.coverage-plan.outputs.tooling == 'true'
     needs: coverage-plan
     strategy:
       fail-fast: false
@@ -353,10 +356,15 @@ jobs:
       - name: Join Root receipts
         if: always()
         env:
-          PRODUCERS_RESULT: ${{ (needs.coverage-plan.result == 'success' && needs.quality.result == 'success' && needs.tooling.result == 'success' && (needs.coverage-plan.outputs.tooling == 'true' || needs.coverage-plan.outputs.tooling == 'false')) && 'success' || 'failure' }}
+          # A skipped Tooling producer passes only on a pull request whose selection is false.
+          PRODUCERS_RESULT: ${{ (needs.coverage-plan.result == 'success' && needs.quality.result == 'success' && ((needs.tooling.result == 'success' && (needs.coverage-plan.outputs.tooling == 'true' || needs.coverage-plan.outputs.tooling == 'false')) || (github.event_name == 'pull_request' && needs.tooling.result == 'skipped' && needs.coverage-plan.outputs.tooling == 'false'))) && 'success' || 'failure' }}
+          # Actions compares strings without case: the join itself requires the exact spelling.
+          TOOLING_SELECTION: ${{ needs.coverage-plan.outputs.tooling }}
           COVERAGE_RESULT: ${{ needs.coverage.result }}
           PARTS_RESULT: ${{ needs.coverage-partitions.result }}
-        run: bun run validate:full -- --ci-join "$RUNNER_TEMP/root-receipts" --producers-result "$PRODUCERS_RESULT" --coverage-result "$COVERAGE_RESULT" --parts-result "$PARTS_RESULT"
+        run: |
+          case "$TOOLING_SELECTION" in true | false) ;; *) PRODUCERS_RESULT=failure ;; esac
+          bun run validate:full -- --ci-join "$RUNNER_TEMP/root-receipts" --producers-result "$PRODUCERS_RESULT" --coverage-result "$COVERAGE_RESULT" --parts-result "$PARTS_RESULT"
 
   # Showcase CD = Cloudflare Builds (git pull), not GH deploy. See docs/kit/deploy-cloudflare.md.
   # Browser e2e is local-only (Free CI minutes + flake risk).
