@@ -164,10 +164,11 @@ echo 'PASS: equal and strictly contained source commits do not move staging'
 fixture fast-forward
 promote '{"enabled":true}'
 set_staging "$base"
+git -C "$work" push -q origin "$base:refs/heads/zz/refs/heads/deploy/main"
 checkout
 push_decision
 assert_equal "$result" "$deploy"
-echo 'PASS: staging fast-forwards directly to deploy/main'
+echo 'PASS: staging fast-forwards directly to deploy/main despite a suffix-matching ref'
 
 fixture concurrent-advance
 printf 'intermediate\n' >"$work/intermediate.txt"

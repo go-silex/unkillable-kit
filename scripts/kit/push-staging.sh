@@ -24,7 +24,20 @@ if ! advertised="$(git ls-remote --exit-code --refs origin "$source_ref")"; then
   printf '%s\n' 'Cannot verify the current deploy/main tip; nothing written.' >&2
   exit 1
 fi
-if [[ "$advertised" != "$SOURCE"$'\t'"$source_ref" ]]; then
+# ls-remote patterns also match suffixes. Require exactly one exact ref.
+matches=0
+tip=
+while IFS=$'\t' read -r oid ref; do
+  if [[ "$ref" == "$source_ref" ]]; then
+    matches=$((matches + 1))
+    tip="$oid"
+  fi
+done <<<"$advertised"
+if [[ "$matches" != 1 ]]; then
+  printf '%s\n' 'Cannot identify a unique deploy/main tip; nothing written.' >&2
+  exit 1
+fi
+if [[ "$tip" != "$SOURCE" ]]; then
   printf '%s\n' 'deploy/main changed after evaluation; nothing written. A gate promotion of the current tip runs its own pin.' >&2
   exit 1
 fi
