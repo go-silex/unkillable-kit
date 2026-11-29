@@ -52,7 +52,7 @@
     "test:lock-ranges": "bun --no-env-file --config=config/kit/bunfig.gates.toml run scripts/kit/test-lock-ranges.ts",
     "better-auth:check": "bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install run scripts/kit/root-gate-better-auth.ts",
     "stack-contract:check": "bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install run scripts/kit/check-stack-contract.ts",
-    "test:stack-contract": "bash scripts/kit/test-stack-contract.sh",
+    "test:stack-contract": "bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install run scripts/kit/test-stack-contract.ts",
     "deps-guard": "bun --no-env-file --config=config/kit/bunfig.gates.toml scripts/kit/check-deps-guard.ts",
     "test:deps-guard": "bun --no-env-file --config=config/kit/bunfig.gates.toml scripts/kit/test-deps-guard.ts && bun --no-env-file --config=config/kit/bunfig.gates.toml scripts/kit/test-deps-label.ts",
     "actions-pin:check": "bun --no-env-file --config=config/kit/bunfig.gates.toml run scripts/kit/check-actions-pin.ts",
