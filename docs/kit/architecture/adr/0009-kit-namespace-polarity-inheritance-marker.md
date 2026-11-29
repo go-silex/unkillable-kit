@@ -102,7 +102,7 @@ The list shrinks only after a path moves under a kit namespace or after an expli
 - `knip.ts`: the protected root `knip` script loads it with `--config knip.ts`, so a product config bare Knip would discover first is never loaded. `package.json` protection closes a root `package.json#knip` key.
 - `pnpm-workspace.yaml`: Knip reads it at the root whatever `--config` names, and its `packages` list replaces `package.json#workspaces`. Listed so a product cannot remove a workspace from the Knip gate (Roxabi/roxabi-boilerplate-cf#422).
 - `.nvmrc`: build images read both `.node-version` and `.nvmrc`; listed so a product cannot add a second Node declaration (Roxabi/roxabi-boilerplate-cf#316).
-- `commitlint.config.{js,cjs,mjs,ts}`: kit-owned names, not an exhaustive discovery denylist. `scripts/kit/lefthook-commit-msg.sh` pins `commitlint.config.cjs` and runs from an empty directory, so cosmiconfig cannot discover product configs.
+- `commitlint.config.{js,cjs,mjs,ts}`: kit-owned names, not an exhaustive discovery denylist. `scripts/kit/lefthook-commit-msg.sh` pins `commitlint.config.ts` and runs from an empty directory, so cosmiconfig cannot discover product configs.
 
 Outside the list: `bun.lock` is product workspace co-owned (Roxabi/roxabi-boilerplate-cf#114) and is not re-added. `.dev/stack.yml` is product-owned.
 `scripts/kit/check-stack-contract.ts` checks its shape in kit mode and, in product mode, refuses weakening pinned review, landing and command fields against the inherited baseline; additive keys stay free.
@@ -129,7 +129,7 @@ Amendment 2026-11-12. This applies only when an external tool fixes the path, a 
 Each additional path requires an amendment of this ADR; this is not a general product configuration escape hatch.
 
 The only path is `.github/dependabot.yml`, fixed by GitHub; it stays in `protected_files`.
-A product may replace the inherited bytes only with `scripts/kit/configure-product-dependabot.cjs` output, derived from every tracked product `apps/*/package.json` outside protected paths: a nonempty Bun-only scan with explicit directories and inherited cooldown, never root manifests or inherited workflows.
+A product may replace the inherited bytes only with `scripts/kit/configure-product-dependabot.ts` output, derived from every tracked product `apps/*/package.json` outside protected paths: a nonempty Bun-only scan with explicit directories and inherited cooldown, never root manifests or inherited workflows.
 `.github/dependabot.yaml` is reserved, protected and forbidden in products. Arbitrary YAML, disabled scans and stale generated inventories fail, even under a time-boxed exception; an exception cannot redefine the renderer or the ownership policy.
 An unchanged inherited `.yml` is legacy, not evidence of product isolation.
 

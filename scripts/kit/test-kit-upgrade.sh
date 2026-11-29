@@ -41,7 +41,8 @@ fixture() {
   dir="$tmp/$name"
   export KIT_UPGRADE_TEST_LOG="$dir/bun.log"
   mkdir -p "$dir/seed/scripts/kit" "$dir/seed/config/kit" "$dir/seed/.github/workflows" "$dir/seed/.dev"
-  cp "$ROOT/scripts/kit/kit-upgrade.sh" "$ROOT/scripts/kit/resolve-tree-identity.mjs" "$dir/seed/scripts/kit/"
+  cp "$ROOT/scripts/kit/kit-upgrade.sh" "$ROOT/scripts/kit/resolve-tree-identity.ts" "$dir/seed/scripts/kit/"
+  cp "$ROOT/config/kit/bunfig.gates.toml" "$dir/seed/config/kit/"
   printf '{"version":1,"kit_origin_allowlist":["kit"]}\n' > "$dir/seed/config/kit/zero-edit-zones.json"
   printf '{"packageManager":"bun@1.0"}\n' > "$dir/seed/package.json"
   echo lock > "$dir/seed/bun.lock"
@@ -116,10 +117,10 @@ grep -q 'already up to date' "$dir/out"
 pass 'already up to date'
 fixture clean
 mkdir -p "$dir/product/scripts/kit/lib"
-cp "$ROOT/commitlint.config.cjs" "$dir/product/"
+cp "$ROOT/commitlint.config.ts" "$dir/product/"
 cp "$ROOT/scripts/kit/lefthook-commit-msg.sh" "$dir/product/scripts/kit/"
-cp "$ROOT/scripts/kit/lib/bare-issue-ref.cjs" "$dir/product/scripts/kit/lib/"
-git -C "$dir/product" add commitlint.config.cjs scripts/kit
+cp "$ROOT/scripts/kit/lib/bare-issue-ref.ts" "$dir/product/scripts/kit/lib/"
+git -C "$dir/product" add commitlint.config.ts scripts/kit
 git -C "$dir/product" commit -qm 'chore(test): add the Kit commitlint config'
 printf '/node_modules\n' >> "$dir/product/.git/info/exclude"
 ln -s "$ROOT/node_modules" "$dir/product/node_modules"
@@ -203,11 +204,11 @@ hoist_product_fixture() {
   dir="$tmp/$name"
   export KIT_UPGRADE_TEST_LOG="$dir/bun.log"
   mkdir -p "$dir"
-  python3 "$ROOT/scripts/kit/lib/build-hoist-fixture.py" "$dir/seed" "$SUITE_CACHE" "$ROOT/scripts/kit/check-lock-ranges.ts"
+  bun --no-env-file --config="$ROOT/config/kit/bunfig.gates.toml" "$ROOT/scripts/kit/lib/build-hoist-fixture.ts" "$dir/seed" "$SUITE_CACHE" "$ROOT/scripts/kit/check-lock-ranges.ts"
   printf '%s\n' 'node_modules/' '.pkg/' '.hermetic-home/' >"$dir/seed/.gitignore"
   rm -rf "$dir/seed/node_modules" "$dir/seed"/apps/*/node_modules "$dir/seed/.pkg" "$dir/seed/.hermetic-home"
   mkdir -p "$dir/seed/scripts/kit/lib" "$dir/seed/config/kit" "$dir/seed/config/product"
-  cp "$ROOT/scripts/kit/kit-upgrade.sh" "$ROOT/scripts/kit/resolve-tree-identity.mjs" "$dir/seed/scripts/kit/"
+  cp "$ROOT/scripts/kit/kit-upgrade.sh" "$ROOT/scripts/kit/resolve-tree-identity.ts" "$dir/seed/scripts/kit/"
   cp "$ROOT/scripts/kit/check-lock-ranges.ts" "$dir/seed/scripts/kit/"
   cp "$ROOT/scripts/kit/lib/jsonc-strict.ts" "$dir/seed/scripts/kit/lib/"
   cp "$ROOT/scripts/kit/lib/materialize-tree.ts" "$dir/seed/scripts/kit/lib/"

@@ -206,7 +206,11 @@ function select(args: string[], prePush = false): boolean {
   git(['rev-parse', '--git-dir'])
   const identity = execFileSync(
     process.execPath,
-    [join(root, 'scripts/kit/resolve-tree-identity.mjs')],
+    [
+      '--no-env-file',
+      `--config=${join(root, 'config/kit/bunfig.gates.toml')}`,
+      join(root, 'scripts/kit/resolve-tree-identity.ts'),
+    ],
     {
       cwd: root,
       encoding: 'utf8',

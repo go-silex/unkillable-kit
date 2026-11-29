@@ -188,7 +188,7 @@ bun install
 git add -- "apps/$name-api/package.json"
 if ((web)); then git add -- "apps/$name-web/package.json"; fi
 if ((mcp)); then git add -- "apps/$name-mcp/package.json"; fi
-node scripts/kit/configure-product-dependabot.cjs
+bun --no-env-file --config=config/kit/bunfig.gates.toml scripts/kit/configure-product-dependabot.ts
 bun run zero-edit
 git add -- "apps/$name-api" scripts/product/validate.sh .github/workflows/product-ci.yml .github/dependabot.yml config/product/deploy-gate.json docs/product/AGENTS.md config/product/coverage-order.txt bun.lock
 if ((web)); then git add -- "apps/$name-web"; fi

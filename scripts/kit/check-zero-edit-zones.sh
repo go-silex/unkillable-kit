@@ -512,7 +512,7 @@ if (alternateExists || gitPaths(['ls-files', '-z', '--', alternateDependabot]).l
 if (dependabotChanged || dependabotPreflight) {
   for (const [path, actual] of [
     ['config/kit/zero-edit-zones.json', zonesPath],
-    ['scripts/kit/lib/product-dependabot.cjs', join(process.env.CHECKER_DIR, 'lib/product-dependabot.cjs')],
+    ['scripts/kit/lib/product-dependabot.ts', join(process.env.CHECKER_DIR, 'lib/product-dependabot.ts')],
   ]) {
     try {
       if (!lstatSync(actual).isFile()) throw new Error('not a regular file')
@@ -536,7 +536,8 @@ if (dependabotChanged && !dependabotPreflight) {
     }
     const indexEntry = git(['ls-files', '--stage', '--', dependabotPath])
     if (!/^100644 [0-9a-f]+ 0\t\.github\/dependabot\.yml$/.test(indexEntry)) throw new Error('noncanonical index entry')
-    const { productManifestDirectories, renderProductDependabot } = require(join(process.env.CHECKER_DIR, 'lib/product-dependabot.cjs'))
+    // The pinned Node supports native TypeScript; load only after verifying inherited bytes.
+    const { productManifestDirectories, renderProductDependabot } = require(join(process.env.CHECKER_DIR, 'lib/product-dependabot.ts'))
     const expected = renderProductDependabot(productManifestDirectories(root, zones))
     if (readFileSync(join(root, dependabotPath), 'utf8') !== expected) throw new Error('content differs from canonical Product configuration')
     if (gitPaths(['diff', '--no-renames', '--name-only', '-z', baseRef, 'HEAD', '--', `:(literal)${dependabotPath}`]).length) {

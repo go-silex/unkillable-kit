@@ -395,7 +395,7 @@ for ws in "${COVERAGE_ORDER[@]}"; do
 done
 
 echo ""
-bun scripts/kit/print-coverage-summary.mjs || true
+bun --no-env-file --config=config/kit/bunfig.gates.toml scripts/kit/print-coverage-summary.ts || true
 
 if [[ "$fail" -ne 0 ]]; then
   echo ""
