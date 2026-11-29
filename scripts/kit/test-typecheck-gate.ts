@@ -1,4 +1,4 @@
-import './lib/hermetic-git'
+import './lib/hermetic-git-preload'
 
 import assert from 'node:assert/strict'
 import {

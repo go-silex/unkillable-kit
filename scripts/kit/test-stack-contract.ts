@@ -1,5 +1,5 @@
 // Hermetic self-test for check-stack-contract.ts. Fixtures only; no network.
-import './lib/hermetic-git'
+import './lib/hermetic-git-preload'
 
 import assert from 'node:assert/strict'
 import {

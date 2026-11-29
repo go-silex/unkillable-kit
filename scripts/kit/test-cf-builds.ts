@@ -1,5 +1,5 @@
 // Exercise Cloudflare entrypoints from an unrelated cwd with install/build/deploy tools stubbed.
-import './lib/hermetic-git'
+import './lib/hermetic-git-preload'
 
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'

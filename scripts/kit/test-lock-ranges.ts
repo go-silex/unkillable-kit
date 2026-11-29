@@ -1,4 +1,4 @@
-import './lib/hermetic-git.ts'
+import './lib/hermetic-git-preload.ts'
 
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'

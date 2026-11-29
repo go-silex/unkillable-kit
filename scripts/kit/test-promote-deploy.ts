@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 // Hermetic CLI coverage for promotion, working-tree validation and the pinned actionlint installer.
-import './lib/hermetic-git'
+import './lib/hermetic-git-preload'
 
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'

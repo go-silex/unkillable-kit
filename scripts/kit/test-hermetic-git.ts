@@ -1,7 +1,15 @@
-import './lib/hermetic-git'
+import './lib/hermetic-git-preload'
 
 import assert from 'node:assert/strict'
-import { readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { hermeticGitEnv } from './lib/hermetic-git'
 import { chomp, createSuite, run, tempDir } from './lib/self-test'
@@ -32,112 +40,79 @@ function requireGit(args: string[], env = clean) {
 }
 
 const createsShellRepo = /\bgit\b[^\n]*\b(?:init|clone)\b/
-const createsTsRepo =
-  /(?:\b(?:git|requireGit)\s*\(|['"]git['"]\s*,\s*\[?)[^;)]*?['"](?:init|clone)['"]/
-const ts = new Bun.Transpiler({ loader: 'ts' })
-// Check runtime dependencies in ESM evaluation order, not textual import lookalikes.
-const staticImports = (source: string) =>
-  ts.scanImports(source.replace(/^#![^\n]*/, '')).filter(({ kind }) => kind === 'import-statement')
-
-function unprotectedTsModules(
-  source: string,
-  loadFixture: (name: string) => string,
-): string[] | undefined {
-  const imports = staticImports(source)
-  const fixtures = imports.flatMap(({ path }) => {
-    const match = /^\.\/lib\/([\w-]+)(?:\.ts)?$/.exec(path)
-    if (!match || match[1] === 'hermetic-git') return []
-    const text = loadFixture(match[1])
-    return createsTsRepo.test(text) ? [{ path, text }] : []
-  })
-  if (!(createsTsRepo.test(source) || fixtures.length)) return undefined
-  const unprotected = []
-  if (!/^\.\/lib\/hermetic-git(?:\.ts)?$/.test(imports[0]?.path ?? '')) {
-    unprotected.push('suite')
-  }
-  for (const { path, text } of fixtures) {
-    if (!/^\.\/hermetic-git(?:\.ts)?$/.test(staticImports(text)[0]?.path ?? '')) {
-      unprotected.push(path)
-    }
-  }
-  return unprotected
-}
-
-function inspectHarness(path: string, shell: boolean): { path: string; unprotected: string[] }[] {
-  const source = readFileSync(path, 'utf8')
-  if (shell) {
-    return createsShellRepo.test(source)
-      ? [{ path, unprotected: /lib\/hermetic-git\.sh/.test(source) ? [] : ['suite'] }]
-      : []
-  }
-  const unprotected = unprotectedTsModules(source, (name) =>
-    readFileSync(join(scripts, 'lib', `${name}.ts`), 'utf8'),
-  )
-  return unprotected ? [{ path, unprotected }] : []
-}
-
-function harnesses(directory: string): { path: string; unprotected: string[] }[] {
+function bashHarnesses(directory: string): string[] {
   return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
     const path = join(directory, entry.name)
-    if (entry.isDirectory()) return harnesses(path)
-    const shell = entry.name.endsWith('.sh')
-    if (!shell && directory !== scripts) return []
-    if (!/^test-.*\.(?:sh|ts)$/.test(entry.name)) return []
-    return inspectHarness(path, shell)
+    if (entry.isDirectory()) return bashHarnesses(path)
+    return /^test-.*\.sh$/.test(entry.name) && createsShellRepo.test(readFileSync(path, 'utf8'))
+      ? [path]
+      : []
+  })
+}
+
+const preload = '--preload ./scripts/kit/lib/hermetic-git-preload.ts'
+const launch = 'bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install'
+const selfTestPath = String.raw`(?:\./)?scripts/kit/(?:[\w.-]+/)*(?:test-[\w.-]+|[\w.-]+\.test)\.ts`
+const selfTestArgument = new RegExp(String.raw`(?:^|[\s'"(])${selfTestPath}(?=$|[\s'")])`)
+const preloadedSelfTest = new RegExp(
+  String.raw`^${launch.replaceAll('.', '\\.')}\s+(?:run\s+)?${preload.replaceAll('.', '\\.')}\s+${selfTestPath}(?=\s|$)`,
+)
+
+function tsSelfTestScripts(packagePath: string): [string, boolean][] {
+  const { scripts } = JSON.parse(readFileSync(packagePath, 'utf8')) as {
+    scripts: Record<string, string>
+  }
+  return Object.entries(scripts).flatMap(([name, command]) => {
+    // Check each launch independently: a preceding safe launch can't cover a later unsafe one.
+    const launches = command.split(/[&|;\n]+/).map((part) => part.trim())
+    const tests = launches.filter((part) => selfTestArgument.test(part))
+    return tests.length ? [[name, tests.every((part) => preloadedSelfTest.test(part))]] : []
   })
 }
 
 suite.test('helper exists at scripts/kit/lib/hermetic-git.ts', () => {
   assert.ok(statSync(join(scripts, 'lib/hermetic-git.ts')).isFile())
 })
-const discovered = harnesses(scripts).sort((a, b) => a.path.localeCompare(b.path))
-suite.test(`discovered ${discovered.length} harness(es) that create git repos`, () => {
-  assert.ok(discovered.length > 0, 'discovery found zero harnesses')
+const discovered = bashHarnesses(scripts).sort()
+suite.test(`discovered ${discovered.length} Bash harness(es) that create git repos`, () => {
+  assert.ok(discovered.length > 0, 'Bash discovery found zero harnesses')
 })
-for (const { path, unprotected } of discovered) {
+for (const path of discovered) {
   const name = basename(path)
-  const shell = name.endsWith('.sh')
-  suite.test(`${name} ${shell ? 'sources hermetic-git.sh' : 'uses hermetic-git.ts'}`, () => {
-    assert.deepEqual(
-      unprotected,
-      [],
-      `${name}: ${shell ? 'source hermetic-git.sh' : 'import hermetic-git.ts first'} (${unprotected.join(', ')})`,
-    )
+  suite.test(`${name} sources hermetic-git.sh`, () => {
+    assert.match(readFileSync(path, 'utf8'), /lib\/hermetic-git\.sh/)
   })
 }
 
-suite.test('audit rejects a fixture imported before the Git helper', () => {
-  const fixture = `import { spawnSync } from 'node:child_process'
-    spawnSync('git', ['rev-parse', 'HEAD'])
-    spawnSync('git', ['init'])`
-  const loadFixture = () => fixture
-  const helper = "import './lib/hermetic-git'"
-  const early = "import './lib/early-fixture'"
-  assert.deepEqual(unprotectedTsModules(`${early}\n${helper}`, loadFixture), [
-    'suite',
-    './lib/early-fixture',
-  ])
-  assert.deepEqual(unprotectedTsModules(`${helper}\n${early}`, loadFixture), [
-    './lib/early-fixture',
-  ])
-  assert.deepEqual(
-    unprotectedTsModules(`${helper}\n${early}`, () => `import './hermetic-git'\n${fixture}`),
-    [],
-  )
+const tsScripts = tsSelfTestScripts(join(kitRoot, 'package.json'))
+suite.test(`discovered ${tsScripts.length} TypeScript self-test package scripts`, () => {
+  assert.ok(tsScripts.length > 0, 'no TypeScript self-test package scripts found')
 })
+for (const [name, protectedLaunch] of tsScripts) {
+  suite.test(`${name} preloads hermetic-git-preload.ts`, () => {
+    assert.ok(protectedLaunch, `${name}: launch every TypeScript self-test with ${preload}`)
+  })
+}
 
-suite.test('audit discovers multiline Git initializers without the helper', () => {
-  const fixture = `spawnSync(
-    'git',
-    [
-      'init',
-      '-q',
-    ],
-  )`
-  assert.deepEqual(
-    unprotectedTsModules(fixture, () => ''),
-    ['suite'],
+suite.test('package audit rejects a TypeScript self-test command without the preload', () => {
+  const packagePath = join(tmp, 'missing-preload.json')
+  writeFileSync(
+    packagePath,
+    JSON.stringify({
+      scripts: {
+        'test:bare': `${launch} ${preload} scripts/kit/nested/test-good.ts`,
+        'test:run': `${launch} run ${preload} ./scripts/kit/nested/good.test.ts`,
+        'test:missing': `${launch} run ${preload} scripts/kit/test-good.ts && bun scripts/kit/nested/bad.test.ts`,
+        'test:wrong-preload': `${launch} --preload ./scripts/kit/lib/hermetic-git.ts scripts/kit/test-good.ts`,
+      },
+    }),
   )
+  assert.deepEqual(tsSelfTestScripts(packagePath), [
+    ['test:bare', true],
+    ['test:run', true],
+    ['test:missing', false],
+    ['test:wrong-preload', false],
+  ])
 })
 
 try {
@@ -190,7 +165,7 @@ try {
     assert.ok(statSync(join(fixture, '.git')).isDirectory())
   })
 
-  suite.test('fixture library import makes implicit Git environments hermetic', () => {
+  suite.test('test-only preload makes implicit Git environments hermetic', () => {
     const { worktree, fixture, inherited, mainGit, object, sentinel } = linkedWorktree('implicit')
     const before = sentinel()
     const result = run(
@@ -200,6 +175,7 @@ try {
         `--config=${join(kitRoot, 'config/kit/bunfig.gates.toml')}`,
         '-e',
         `
+          import ${JSON.stringify(join(scripts, 'lib/hermetic-git-preload.ts'))}
           import assert from 'node:assert/strict'
           import { spawnSync } from 'node:child_process'
           import { repo } from ${JSON.stringify(join(scripts, 'lib/quality-gate-fixture.ts'))}
@@ -232,6 +208,59 @@ try {
     assert.deepEqual(sentinel(), before)
     assert.equal(result.code, 0, result.stdout)
     assert.ok(statSync(join(fixture, '.git')).isDirectory())
+  })
+
+  suite.test('package preload isolates Git before any module in a self-test evaluates', () => {
+    const { worktree, fixture, inherited, mainGit, object, sentinel } = linkedWorktree('preload')
+    const fixtureScripts = join(fixture, 'scripts/kit')
+    mkdirSync(fixtureScripts, { recursive: true })
+    symlinkSync(join(scripts, 'lib'), join(fixtureScripts, 'lib'), 'dir')
+    symlinkSync(join(kitRoot, 'config'), join(fixture, 'config'), 'dir')
+    writeFileSync(
+      join(fixtureScripts, 'early.ts'),
+      `import { spawnSync } from 'node:child_process'
+       import './lib/hermetic-git'
+       const head = spawnSync('git', ['rev-parse', '--verify', 'HEAD'], { encoding: 'utf8' })
+       // An unprotected process can resolve the caller repository's HEAD.
+       console.log(head.status === 0 ? head.stdout.trim() : 'no caller HEAD')
+       if (head.error) throw head.error`,
+    )
+    writeFileSync(
+      join(fixtureScripts, 'test-early.ts'),
+      "import './early'\nimport './lib/hermetic-git-preload'\n",
+    )
+    writeFileSync(
+      join(fixture, 'package.json'),
+      JSON.stringify({
+        scripts: {
+          'test:control': 'bun --no-env-file --no-install run scripts/kit/test-early.ts',
+          'test:bare': `${launch} ${preload} scripts/kit/test-early.ts`,
+          'test:run': `${launch} run ${preload} scripts/kit/test-early.ts`,
+        },
+      }),
+    )
+    const before = sentinel()
+    const options = {
+      cwd: fixture,
+      env: {
+        ...clean,
+        GIT_DIR: inherited,
+        GIT_WORK_TREE: worktree,
+        GIT_COMMON_DIR: mainGit,
+        GIT_INDEX_FILE: join(inherited, 'index'),
+        GIT_OBJECT_DIRECTORY: join(mainGit, 'objects'),
+      },
+    }
+    for (const [name, expected] of [
+      ['test:control', object],
+      ['test:bare', 'no caller HEAD'],
+      ['test:run', 'no caller HEAD'],
+    ]) {
+      const result = run(process.execPath, ['--no-env-file', 'run', name], options)
+      assert.equal(result.code, 0, result.stderr)
+      assert.equal(chomp(result.stdout), expected, name)
+      assert.deepEqual(sentinel(), before)
+    }
   })
 
   suite.test('Bash helper detaches an exported linked-worktree GIT_DIR', () => {
