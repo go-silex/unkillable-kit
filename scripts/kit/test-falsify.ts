@@ -185,11 +185,11 @@ function runSelfTest() {
   if (process.exitCode !== 1) console.log('self-test: classifier OK')
 }
 
-const root = resolve(import.meta.dir, '../..')
-const auth = join(root, 'packages/auth')
+const kitRoot = resolve(import.meta.dir, '../..')
+const auth = join(kitRoot, 'packages/auth')
 const relativeTarget = 'packages/auth/src/better-auth-env.ts'
 const oracleFile = 'src/better-auth-origins.test.ts'
-const target = join(root, relativeTarget)
+const target = join(kitRoot, relativeTarget)
 const testFile = join(auth, oracleFile)
 
 function falsify() {
@@ -223,7 +223,7 @@ function falsify() {
       'packages/config',
       'packages/ui',
     ]) {
-      symlinkSync(join(root, path), join(temp, path))
+      symlinkSync(join(kitRoot, path), join(temp, path))
     }
 
     const env = Object.fromEntries(
@@ -238,7 +238,7 @@ function falsify() {
         process.execPath,
         [
           '--no-env-file',
-          `--config=${join(root, 'config/kit/bunfig.gates.toml')}`,
+          `--config=${join(kitRoot, 'config/kit/bunfig.gates.toml')}`,
           '--bun',
           'run',
           'test',

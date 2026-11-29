@@ -21,9 +21,9 @@ import { join, resolve } from 'node:path'
 import { hermeticGitEnv } from './lib/hermetic-git'
 import { chomp, createSuite, run, tempDir } from './lib/self-test'
 
-const ROOT = resolve(import.meta.dirname, '../..')
-const SCRIPT = join(ROOT, 'scripts/kit/promote-deploy.ts')
-const INSTALLER = join(ROOT, 'scripts/kit/actionlint-check.sh')
+const kitRoot = resolve(import.meta.dirname, '../..')
+const SCRIPT = join(kitRoot, 'scripts/kit/promote-deploy.ts')
+const INSTALLER = join(kitRoot, 'scripts/kit/actionlint-check.sh')
 const BUN = process.execPath
 const suite = createSuite('promote-deploy self-test')
 const env = hermeticGitEnv()
@@ -222,7 +222,7 @@ function gate(source = 'main', split = false) {
   writeFileSync(output, '')
   const result = invoke(
     BUN,
-    ['--no-env-file', `--config=${join(ROOT, 'config/kit/bunfig.gates.toml')}`, SCRIPT],
+    ['--no-env-file', `--config=${join(kitRoot, 'config/kit/bunfig.gates.toml')}`, SCRIPT],
     work,
     {
       ...env,
@@ -773,7 +773,12 @@ function checkTree(dir: string, overrides: NodeJS.ProcessEnv = {}) {
   delete commandEnv.GITHUB_OUTPUT
   const result = invoke(
     BUN,
-    ['--no-env-file', `--config=${join(ROOT, 'config/kit/bunfig.gates.toml')}`, SCRIPT, '--check'],
+    [
+      '--no-env-file',
+      `--config=${join(kitRoot, 'config/kit/bunfig.gates.toml')}`,
+      SCRIPT,
+      '--check',
+    ],
     dir,
     commandEnv,
   )
@@ -815,7 +820,7 @@ function expectSyntaxFail(name: string, needle: string) {
 function copyKitWorkflows(dir: string) {
   for (const name of ['ci.yml', 'coverage-app.yml', 'secret-scan.yml']) {
     const path = `.github/workflows/${name}`
-    copyFileSync(join(ROOT, path), join(dir, path))
+    copyFileSync(join(kitRoot, path), join(dir, path))
   }
 }
 
@@ -1557,7 +1562,7 @@ jobs:
   const TPL = join(tmp, 'check-template')
   plantGate(TPL)
   copyFileSync(
-    join(ROOT, 'docs/kit/templates/product-ci.example.yml'),
+    join(kitRoot, 'docs/kit/templates/product-ci.example.yml'),
     join(TPL, '.github/workflows/product-ci.yml'),
   )
   checkTree(TPL)
@@ -2099,7 +2104,7 @@ process.exit(moved.exitCode)
   }
   const bash = which('bash')
   const args = [script, 'workflow.yml']
-  const first = invoke(bash, args, ROOT, cmdEnv)
+  const first = invoke(bash, args, kitRoot, cmdEnv)
   rc = first.code
   out = first.out
   // The shell glob selected the non-hidden platform directory and fails if several match.
@@ -2141,7 +2146,7 @@ process.exit(copy.exitCode)
   const fd = openSync(installerLog, 'w')
   try {
     const child = Bun.spawn([bash, ...args], {
-      cwd: ROOT,
+      cwd: kitRoot,
       env: { ...cmdEnv, AL_REAL_CP: which('cp'), AL_PAUSE: pause },
       stdout: fd,
       stderr: fd,

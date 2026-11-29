@@ -56,6 +56,7 @@ export const toolingSeconds: ReadonlyMap<string, number> = new Map([
   ['test:deny-upstream', 1],
   ['test:lefthook-deletes', 1],
   ['test:hermetic-git', 1],
+  ['test:self-test-runner', 1],
   ['test:folder-size', 1],
   ['test:ci-preflight', 1],
   ['test:root-gate-ci-context', 1],

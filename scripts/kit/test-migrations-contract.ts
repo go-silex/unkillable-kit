@@ -15,9 +15,9 @@ import { chomp, createSuite, run, tempDir } from './lib/self-test'
 
 // The old Worker serves the migrated schema until deploy finishes. A removal
 // must be a contract step after the release stopped using what it removes.
-const rootDir = resolve(import.meta.dir, '../..')
-const check = join(rootDir, 'scripts/kit/check-migrations-contract.ts')
-const config = join(rootDir, 'config/kit/bunfig.gates.toml')
+const kitRoot = resolve(import.meta.dir, '../..')
+const check = join(kitRoot, 'scripts/kit/check-migrations-contract.ts')
+const config = join(kitRoot, 'config/kit/bunfig.gates.toml')
 assert.ok(statSync(check).isFile(), `missing ${check}`)
 const env = hermeticGitEnv()
 const tmp = tempDir('migrations-contract.')
@@ -63,7 +63,7 @@ CREATE VIEW "v_notes" AS SELECT "id" FROM "notes";`,
   mkdirSync(join(tree, 'config/kit'), { recursive: true })
   writeFileSync(join(tree, 'config/kit/migrations-contract-grandfathered.txt'), '')
   copyFileSync(
-    join(rootDir, 'config/kit/zero-edit-zones.json'),
+    join(kitRoot, 'config/kit/zero-edit-zones.json'),
     join(tree, 'config/kit/zero-edit-zones.json'),
   )
   const init = run('git', ['init', '-q', '-b', 'main', tree], { env })

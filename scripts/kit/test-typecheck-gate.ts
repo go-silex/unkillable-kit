@@ -14,10 +14,10 @@ import { createGateLaunch } from './lib/gate-launch'
 import { hermeticGitEnv } from './lib/hermetic-git'
 import { createSuite, run, type SelfTestSuite, tempDir } from './lib/self-test'
 
-const root = resolve(import.meta.dir, '../..')
+const kitRoot = resolve(import.meta.dir, '../..')
 const scanner = join(import.meta.dir, 'typecheck-reference.ts')
-const tsc = join(root, 'node_modules/.bin/tsc')
-const { flags } = createGateLaunch(root, scanner)
+const tsc = join(kitRoot, 'node_modules/.bin/tsc')
+const { flags } = createGateLaunch(kitRoot, scanner)
 const env = hermeticGitEnv()
 delete env.GITHUB_REPOSITORY
 delete env.TYPECHECK_REFERENCE_ROOT
@@ -60,7 +60,7 @@ function seedError(tree: string) {
 }
 
 function readManifest(path: string): { scripts?: Record<string, string>; workspaces: string[] } {
-  return JSON.parse(readFileSync(join(root, path), 'utf8'))
+  return JSON.parse(readFileSync(join(kitRoot, path), 'utf8'))
 }
 
 function writeWorkspaceManifest(workspace: string, shadow = false) {
@@ -92,7 +92,9 @@ function checkLiveFlags() {
   const { workspaces } = readManifest('package.json')
   const manifests = [
     'package.json',
-    ...workspaces.flatMap((pattern) => [...new Bun.Glob(`${pattern}/package.json`).scanSync(root)]),
+    ...workspaces.flatMap((pattern) => [
+      ...new Bun.Glob(`${pattern}/package.json`).scanSync(kitRoot),
+    ]),
   ]
   for (const path of manifests) {
     const { scripts } = readManifest(path)
@@ -187,14 +189,14 @@ try {
   mkdirSync(join(tree, 'config/product'), { recursive: true })
   mkdirSync(join(tree, 'scripts/kit'), { recursive: true })
   for (const file of ['zero-edit-zones.json', 'bunfig.gates.toml']) {
-    copyFileSync(join(root, 'config/kit', file), join(tree, 'config/kit', file))
+    copyFileSync(join(kitRoot, 'config/kit', file), join(tree, 'config/kit', file))
   }
   copyFileSync(scanner, join(tree, 'scripts/kit/typecheck-reference.ts'))
   copyFileSync(
     join(import.meta.dir, 'resolve-tree-identity.ts'),
     join(tree, 'scripts/kit/resolve-tree-identity.ts'),
   )
-  symlinkSync(join(root, 'node_modules'), join(tree, 'node_modules'))
+  symlinkSync(join(kitRoot, 'node_modules'), join(tree, 'node_modules'))
   git(tree, 'init', '-q')
   git(tree, 'remote', 'add', 'origin', 'https://github.com/example/acme-product.git')
   const marker = join(tree, 'config/product/inheritance.json')

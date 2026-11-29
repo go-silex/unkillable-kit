@@ -3,14 +3,14 @@ import { copyFileSync, cpSync, readFileSync, rmSync, writeFileSync } from 'node:
 import { basename, join, resolve } from 'node:path'
 import { createSuite, run, tempDir } from './lib/self-test'
 
-const root = resolve(import.meta.dirname, '../..')
+const kitRoot = resolve(import.meta.dirname, '../..')
 const tmp = tempDir('adr-frontmatter.')
 const suite = createSuite('ADR frontmatter mutations')
-const source = join(root, 'docs/kit/architecture')
+const source = join(kitRoot, 'docs/kit/architecture')
 const architecture = join(tmp, 'docs/kit/architecture')
 const adrs = join(architecture, 'adr')
 const index = join(architecture, 'index.md')
-const gate = join(root, 'scripts/kit/check-adr-frontmatter.ts')
+const gate = join(kitRoot, 'scripts/kit/check-adr-frontmatter.ts')
 const adr = join(adrs, '0001-primary-axis-packages-compose-apps.md')
 const second = join(adrs, '0002-session-hmac-interim-vs-better-auth.md')
 const proposed = join(adrs, '9998-proposed-fixture.md')
@@ -20,7 +20,7 @@ function check(args: string[] = []) {
     'bun',
     [
       '--no-env-file',
-      `--config=${join(root, 'config/kit/bunfig.gates.toml')}`,
+      `--config=${join(kitRoot, 'config/kit/bunfig.gates.toml')}`,
       '--no-install',
       gate,
       ...args,

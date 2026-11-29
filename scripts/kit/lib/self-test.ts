@@ -25,8 +25,9 @@ export function run(
 
 export interface SelfTestSuite {
   report(caseName: string, passed: boolean, details?: unknown): void
-  test(caseName: string, fn: () => void): void
-  finish(): void
+  test(caseName: string, fn: () => void | Promise<void>): void | Promise<void>
+  skip(caseName: string): void
+  finish(): void | Promise<void>
 }
 
 export function tempDir(prefix: string): string {
@@ -35,6 +36,8 @@ export function tempDir(prefix: string): string {
 export function createSuite(name: string): SelfTestSuite {
   let pass = 0
   let fail = 0
+  let skip = 0
+  const pending: Promise<void>[] = []
   function report(caseName: string, passed: boolean, details?: unknown) {
     if (passed) {
       pass++
@@ -47,17 +50,33 @@ export function createSuite(name: string): SelfTestSuite {
   }
   return {
     report,
-    test(caseName: string, fn: () => void) {
+    test(caseName, fn) {
       try {
-        fn()
+        const result = fn()
+        if (result instanceof Promise) {
+          const settled = result.then(
+            () => report(caseName, true),
+            (error: unknown) => report(caseName, false, error),
+          )
+          pending.push(settled)
+          return settled
+        }
         report(caseName, true)
       } catch (error) {
         report(caseName, false, error)
       }
     },
+    skip(caseName) {
+      skip++
+      console.log(`SKIP: ${caseName}`)
+    },
     finish() {
-      console.log(`${name}: ${pass} passed, ${fail} failed`)
-      if (fail > 0) process.exitCode = 1
+      const summarize = () => {
+        console.log(`${name}: ${pass} passed, ${fail} failed${skip ? `, ${skip} skipped` : ''}`)
+        if (fail > 0) process.exitCode = 1
+      }
+      if (pending.length > 0) return Promise.all(pending).then(summarize)
+      summarize()
     },
   }
 }

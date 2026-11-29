@@ -1,37 +1,42 @@
-import { randomUUID } from 'node:crypto'
-import { closeSync, fchmodSync, openSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  closeSync,
+  fchmodSync,
+  mkdtempSync,
+  openSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { join } from 'node:path'
-import { run } from './self-test'
 
 const CONFIG = '[maintenance]\n\tauto = false\n[gc]\n\tauto = 0\n'
 
-function fileExists(path: string): boolean {
-  return statSync(path, { throwIfNoEntry: false })?.isFile() ?? false
-}
+const privateDirs: string[] = []
 
-function ensureConfig(config: string, env: NodeJS.ProcessEnv): void {
+function createConfig(runtime: string): string {
+  const prefix = join(runtime, 'kit-hermetic-git-')
+  let dir: string | undefined
   try {
-    if (!fileExists(config)) {
-      const prepared = `${config}.${randomUUID()}`
-      const fd = openSync(prepared, 'wx', 0o600)
-      try {
-        try {
-          fchmodSync(fd, 0o600)
-          writeFileSync(fd, CONFIG)
-        } finally {
-          closeSync(fd)
-        }
-        // Publish the complete file without replacing a config created by another harness.
-        if (run('ln', [prepared, config], { env }).code !== 0 && !fileExists(config)) {
-          run('mv', ['-n', prepared, config], { env })
-        }
-      } finally {
-        rmSync(prepared, { force: true })
-      }
+    dir = mkdtempSync(prefix)
+    chmodSync(dir, 0o700)
+    const config = join(dir, 'config')
+    const fd = openSync(config, 'wx', 0o600)
+    try {
+      fchmodSync(fd, 0o600)
+      writeFileSync(fd, CONFIG)
+    } finally {
+      closeSync(fd)
     }
-    if (!fileExists(config)) throw new Error('not a regular file')
+    if (privateDirs.length === 0) {
+      process.once('exit', () => {
+        for (const dir of privateDirs) rmSync(dir, { recursive: true, force: true })
+      })
+    }
+    privateDirs.push(dir)
+    return config
   } catch (cause) {
-    throw new Error(`hermetic-git: cannot create ${config}`, { cause })
+    if (dir !== undefined) rmSync(dir, { recursive: true, force: true })
+    throw new Error(`hermetic-git: cannot create private config under ${runtime}`, { cause })
   }
 }
 
@@ -41,10 +46,7 @@ export function hermeticGitEnv(source = process.env): NodeJS.ProcessEnv {
   const env = { ...source }
   for (const key of Object.keys(env)) if (key.startsWith('GIT_')) delete env[key]
 
-  const runtime = env.XDG_RUNTIME_DIR || env.TMPDIR || '/tmp'
-  // The legacy Bash helper can append includes to its shared file. Do not read it here.
-  const config = join(runtime, 'kit-hermetic-git-306.config')
-  ensureConfig(config, env)
+  const config = createConfig(env.XDG_RUNTIME_DIR || env.TMPDIR || '/tmp')
 
   env.GIT_CONFIG_NOSYSTEM = '1'
   env.GIT_CONFIG_GLOBAL = config

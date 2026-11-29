@@ -14,15 +14,15 @@ import { createGateLaunch } from './lib/gate-launch'
 import { hermeticGitEnv } from './lib/hermetic-git'
 import { createSuite, run, tempDir } from './lib/self-test'
 
-const root = resolve(import.meta.dir, '../..')
-const scanner = join(root, 'scripts/kit/check-qualified-refs.ts')
+const kitRoot = resolve(import.meta.dir, '../..')
+const scanner = join(kitRoot, 'scripts/kit/check-qualified-refs.ts')
 assert.ok(existsSync(scanner), `missing ${scanner}`)
 const hook = 'scripts/kit/lefthook-commit-msg.sh'
 const commitlint = 'node_modules/.bin/commitlint'
 const lefthook = 'node_modules/.bin/lefthook'
 const gateConfig = 'config/kit/bunfig.gates.toml'
 const flags = ['--no-env-file', `--config=${gateConfig}`]
-const launch = createGateLaunch(root, scanner)
+const launch = createGateLaunch(kitRoot, scanner)
 const suite = createSuite('qualified refs')
 const env = hermeticGitEnv()
 
@@ -33,7 +33,7 @@ function git(cwd: string, ...args: string[]) {
 
 function requireExecutable(path: string, name: string) {
   try {
-    accessSync(join(root, path), constants.X_OK)
+    accessSync(join(kitRoot, path), constants.X_OK)
   } catch (cause) {
     throw new Error(`${name} is not installed (run bun install)`, { cause })
   }
@@ -168,9 +168,9 @@ function shadowFixture(cwd: string, path: string, content: string) {
   ]) {
     const dest = join(cwd, file)
     mkdirSync(dirname(dest), { recursive: true })
-    copyFileSync(join(root, file), dest)
+    copyFileSync(join(kitRoot, file), dest)
   }
-  symlinkSync(join(root, 'node_modules'), join(cwd, 'node_modules'), 'dir')
+  symlinkSync(join(kitRoot, 'node_modules'), join(cwd, 'node_modules'), 'dir')
   writeFileSync(join(cwd, path), `${content}\n`)
   writeFileSync(join(cwd, 'msg.txt'), `${bareMessage}\n`)
   writeFileSync(join(cwd, 'ok.txt'), `${cleanMessage}\n`)
@@ -218,7 +218,7 @@ try {
     writeFileSync(messagePath, `${message}\n`)
     suite.test(`commitlint: ${name}`, () => {
       const { code, stdout } = run('bash', [hook, messagePath], {
-        cwd: root,
+        cwd: kitRoot,
         env,
         mergeOutput: true,
       })

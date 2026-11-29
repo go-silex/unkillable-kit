@@ -270,6 +270,29 @@ try {
   put('packages/core/src/value.ts', 'changed')
   let head = commit('source')
   assert.equal(select('--base', base, '--head', head), SKIP, 'unrelated source skips')
+  const originalBranch = git('symbolic-ref', '--short', 'HEAD')
+  git('checkout', '-qb', 'selector-reference-fixtures')
+  put('scripts/kit/product-root-gate.test.ts', "const root = tempDir(); join(root, 'event.json')\n")
+  put(
+    'scripts/kit/test-debt.ts',
+    "function seed(root: string) { return join(root, 'packages/core/src') }\n",
+  )
+  const fixtureReferences = commit('fixture-only paths')
+  put('event.json', '{}')
+  const fixtureEvent = commit('fixture event path')
+  assert.equal(
+    select('--base', fixtureReferences, '--head', fixtureEvent),
+    SKIP,
+    'fixture event.json skips',
+  )
+  put('packages/core/src/value.ts', 'changed again')
+  const fixtureSource = commit('fixture source path')
+  assert.equal(
+    select('--base', fixtureEvent, '--head', fixtureSource),
+    SKIP,
+    'fixture source prefix skips',
+  )
+  git('checkout', '-q', originalBranch)
   assert.equal(select('--base', head, '--head', base), 0, 'head mismatch runs')
   put('apps/example-web/src/page.ts', 'app change')
   head = commit('app only')
@@ -448,18 +471,18 @@ try {
   put('LIVE-NOTES.md', 'notes, amended')
   head = commit('root-level file read live')
   assert.equal(select('--base', beforeChange, '--head', head), 0, 'live root-level file runs')
-  put('scripts/kit/test-live-ts-root.ts', "readFileSync(join(root, 'TYPED-NOTES.md'))\n")
+  put('scripts/kit/test-live-ts-root.ts', "readFileSync(join(kitRoot, 'TYPED-NOTES.md'))\n")
   put('TYPED-NOTES.md', 'notes')
   beforeChange = commit('typed root-level reference')
   put('TYPED-NOTES.md', 'notes, amended')
   head = commit('typed root-level file read live')
   assert.equal(select('--base', beforeChange, '--head', head), 0, 'typed live root-level file runs')
-  put('scripts/kit/test-live-path.ts', "readFileSync(join(source, 'docs/live/notes.md'))\n")
+  put('scripts/kit/test-live-path.ts', "readFileSync(join(kitRoot, 'docs/live/notes.md'))\n")
   beforeChange = commit('literal path with a directory')
   put('docs/live/notes.md', 'changed')
   head = commit('literal path change')
   assert.equal(select('--base', beforeChange, '--head', head), 0, 'literal path change runs')
-  put('scripts/kit/test-live-dir.ts', "readdirSync(join(root, 'apps/demo/migrations'))\n")
+  put('scripts/kit/test-live-dir.ts', "readdirSync(resolve(kitRoot, 'apps/demo/migrations'))\n")
   beforeChange = commit('directory reference')
   put('apps/demo/src/index.ts', 'changed')
   head = commit('sibling of the referenced directory')
@@ -532,6 +555,10 @@ try {
   git('checkout', '-q', '--detach')
   put('apps/widget-web/package.json', '{}')
   put('scripts/kit/test-product-doc.sh', 'cat "$ROOT/docs/product/fixture-read.md"\n')
+  put(
+    'scripts/kit/test-product-doc.ts',
+    "readFileSync(join(kitRoot, './docs', 'product/fixture-review.md'))\nreadFileSync(join(kitRoot, './docs/product/../product/fixture-single.md'))\n",
+  )
   const prBase = commit('product app')
   const proposal = (path: string, content = 'changed') => {
     git('checkout', '-q', '--detach', prBase)
@@ -552,6 +579,8 @@ try {
     ['config/product/inheritance.json', JSON.stringify({ upstreamCommit: base, note: 1 }), 0],
     ['config/product/inheritance.json', JSON.stringify({ upstreamCommit: head }), 0],
     ['docs/product/fixture-read.md', 'changed', 0],
+    ['docs/product/fixture-review.md', 'changed', 0],
+    ['docs/product/fixture-single.md', 'changed', 0],
     ['apps/notes/README.md', 'changed', 0],
     ['.dev/stack.yml', 'changed', 0],
     ['bun.lock', 'changed', 0],

@@ -13,9 +13,9 @@ import { join, resolve } from 'node:path'
 import { createGateLaunch } from './lib/gate-launch'
 import { createSuite, run, tempDir } from './lib/self-test'
 
-const root = resolve(import.meta.dir, '../..')
-const scanner = join(root, 'scripts/kit/check-doc-hygiene.ts')
-const gate = createGateLaunch(root, scanner)
+const kitRoot = resolve(import.meta.dir, '../..')
+const scanner = join(kitRoot, 'scripts/kit/check-doc-hygiene.ts')
+const gate = createGateLaunch(kitRoot, scanner)
 const suite = createSuite('doc hygiene self-test')
 const baseline = 'config/kit/doc-hygiene-baseline.json'
 const index = 'docs/kit/README.md'

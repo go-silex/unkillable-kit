@@ -17,9 +17,9 @@ import { join } from 'node:path'
 import { hermeticGitEnv } from './lib/hermetic-git'
 import { chomp, createSuite, run, tempDir } from './lib/self-test'
 
-const root = join(import.meta.dir, '../..')
+const kitRoot = join(import.meta.dir, '../..')
 const suite = createSuite('release-prepare self-test')
-const releaseScript = join(root, 'scripts/kit/release-prepare.ts')
+const releaseScript = join(kitRoot, 'scripts/kit/release-prepare.ts')
 const releaseDate = '2026-01-03'
 const fixtureReadToken = ['read', 'token'].join('-')
 const fixtureWriteToken = ['write', 'token'].join('-')
@@ -353,7 +353,7 @@ function makeFixture(tmp: string, name: string): Fixture {
         process.execPath,
         [
           '--no-env-file',
-          `--config=${join(root, 'config/kit/bunfig.gates.toml')}`,
+          `--config=${join(kitRoot, 'config/kit/bunfig.gates.toml')}`,
           ...options,
           f.script,
           ...args,
@@ -632,7 +632,7 @@ interface ReleaseWorkflow {
 }
 
 function readWorkflow(path: string) {
-  return Bun.YAML.parse(read(join(root, path))) as ReleaseWorkflow
+  return Bun.YAML.parse(read(join(kitRoot, path))) as ReleaseWorkflow
 }
 
 function eligibilityStep(workflow: ReleaseWorkflow) {
@@ -1214,7 +1214,7 @@ function productFixture(tmp: string, name: string, legacy = false): ProductFixtu
   const kitGit = (...args: string[]) => f.gitAt(kit, ...args)
   mkdirSync(kitFile('config/kit'), { recursive: true })
   copyFileSync(
-    join(root, 'config/kit/zero-edit-zones.json'),
+    join(kitRoot, 'config/kit/zero-edit-zones.json'),
     kitFile('config/kit/zero-edit-zones.json'),
   )
   if (legacy) insertLegacyKitExamples(kitFile('CHANGELOG.md'))

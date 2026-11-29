@@ -40,16 +40,19 @@ function scan(
   })
 }
 
-function seedClean(root: string) {
-  mkdirSync(join(root, 'packages/core/src'), { recursive: true })
-  mkdirSync(join(root, 'apps/example-api/src'), { recursive: true })
-  writeFileSync(join(root, 'packages/core/src/ok.ts'), 'export const ok = 1\n// no suppressions\n')
-  writeFileSync(join(root, 'apps/example-api/src/ok.ts'), 'export const api = 1\n')
-  return root
+function seedClean(fixtureRoot: string) {
+  mkdirSync(join(fixtureRoot, 'packages/core/src'), { recursive: true })
+  mkdirSync(join(fixtureRoot, 'apps/example-api/src'), { recursive: true })
+  writeFileSync(
+    join(fixtureRoot, 'packages/core/src/ok.ts'),
+    'export const ok = 1\n// no suppressions\n',
+  )
+  writeFileSync(join(fixtureRoot, 'apps/example-api/src/ok.ts'), 'export const api = 1\n')
+  return fixtureRoot
 }
 
-function coreFixture(root: string, file: string, content: string) {
-  writeFileSync(join(root, 'packages/core/src', file), `${content}\n`)
+function coreFixture(fixtureRoot: string, file: string, content: string) {
+  writeFileSync(join(fixtureRoot, 'packages/core/src', file), `${content}\n`)
 }
 
 function seedUntagged(root: string) {
