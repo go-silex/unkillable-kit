@@ -21,6 +21,13 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 - Kit gate self-tests now run on Bun with the existing `bun run test:*` commands
   (go-silex/unkillable-kit#306).
+- Product lifecycle tooling (extraction, onboarding, upgrades and schema sync) runs on Bun.
+  Existing `bun run` task names are unchanged (go-silex/unkillable-kit#306).
+- **Product action:** In Product workflows and copied validation scripts, replace
+  `bash scripts/kit/kit-schema-sync.sh` with
+  `bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install scripts/kit/kit-schema-sync.ts`,
+  keeping all arguments. Point any root-discovery probes at the new `.ts` file as well.
+  The old path forwards until Products migrate (go-silex/unkillable-kit#308).
 
 ## unkillable-kit/v0.16.0 — 2026-11-29
 

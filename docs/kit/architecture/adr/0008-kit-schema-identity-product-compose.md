@@ -48,7 +48,7 @@ Happy path: new `apps/<product>-api` that **imports `@kit/*`**. `cp -R apps/exam
 | Do                                                | Do not                                                 |
 | ------------------------------------------------- | ------------------------------------------------------ |
 | New product API app + import packages             | Clone `example-api` as the product                     |
-| Sync kit SQL via `scripts/kit/kit-schema-sync.sh` | Hand-copy `example-api/migrations` then domain at 0009 |
+| Sync kit SQL via `scripts/kit/kit-schema-sync.ts` | Hand-copy `example-api/migrations` then domain at 0009 |
 | Last-resort clone: `--adopt` immediately          | Keep dual-editing the copy forever                     |
 
 Last-resort **must** `--adopt` then never add **new** domain SQL in `0001`–`0999`. Frozen history stays; new domain starts at `1000_`.
@@ -85,7 +85,7 @@ Explicit `--modules` and `--adopt` record selected sets; when `sets` is absent i
 An explicit list omitting a recorded set fails if catalog ids in that set are missing from `modules`, naming those ids. Delete the set from `sets` to opt out. `--adopt` fails closed when an unclaimed file matches an unselected set.
 
 ```text
-scripts/kit/kit-schema-sync.sh --app apps/<product>-api [--modules core|all|<sets>]
+bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install scripts/kit/kit-schema-sync.ts --app apps/<product>-api [--modules core|all|<sets>]
 ```
 
 | Case        | Rule                                                                                                                               |

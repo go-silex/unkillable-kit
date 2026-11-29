@@ -1,0 +1,441 @@
+import { appendFileSync, existsSync, mkdirSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
+import {
+  copy,
+  dayIn,
+  type Fixture,
+  kitIdentity,
+  mirrorIdentity,
+  mutateZones,
+  productIdentity,
+  requireCase,
+  stack,
+  worktree,
+  write,
+  writeExceptions,
+  writeInheritance,
+  zonesFile,
+} from './dogfood-fixture'
+
+export async function inventoryCases(f: Fixture, work: string) {
+  const workflow = join(work, 'wf-inventory')
+  mkdirSync(workflow, { recursive: true })
+  f.git(workflow, 'init', '-q')
+  f.seedPolicy(workflow)
+  f.git(workflow, 'add', '--', zonesFile, 'scripts/kit/check-zero-edit-zones.sh')
+  const prefix = '.github/workflows/'
+  for (const [name, text] of [
+    ['product-thing.yml', 'product-thing'],
+    ['product-thing.yaml', 'product-thing-yaml'],
+  ])
+    write(workflow, prefix + name, `name: ${text}\n`)
+  f.git(workflow, 'add', '-N', '--', `${prefix}product-thing.yml`, `${prefix}product-thing.yaml`)
+  const pass = await f.zero(workflow, kitIdentity)
+  requireCase(
+    pass.code === 0,
+    'product- prefix workflow must pass inventory without being in protected_files',
+    pass.out,
+  )
+  requireCase(
+    pass.out.includes('mode=kit'),
+    'workflow prefix fixture must run in kit mode',
+    pass.out,
+  )
+  console.log('dogfood workflow inventory: product-thing.yml unlisted prefix → pass')
+  write(workflow, `${prefix}rogue.yml`, 'name: rogue\n')
+  write(workflow, `${prefix}rogue.yaml`, 'name: rogue-yaml\n')
+  f.git(workflow, 'add', '-N', '--', `${prefix}rogue.yml`, `${prefix}rogue.yaml`)
+  const fail = await f.zero(workflow, kitIdentity)
+  requireCase(
+    fail.code !== 0,
+    'expected workflow inventory gate to fail on unlisted rogue.yml',
+    fail.out,
+  )
+  requireCase(
+    fail.out.includes(
+      'check-zero-edit-zones: unclassified workflows under .github/workflows (name product-*.yml / product-*.yaml or add to protected_files):',
+    ),
+    'expected workflow inventory header',
+    fail.out,
+  )
+  requireCase(
+    fail.out.includes(`UNCLASSIFIED WORKFLOW ${prefix}rogue.yml`),
+    `expected UNCLASSIFIED WORKFLOW ${prefix}rogue.yml`,
+    fail.out,
+  )
+  requireCase(
+    fail.out.includes(`UNCLASSIFIED WORKFLOW ${prefix}rogue.yaml`),
+    `expected UNCLASSIFIED WORKFLOW ${prefix}rogue.yaml (.yaml is not exempt)`,
+    fail.out,
+  )
+  requireCase(
+    !fail.out.includes(`UNCLASSIFIED WORKFLOW ${prefix}product-thing.`),
+    'product- prefix must not be unclassified',
+    fail.out,
+  )
+  requireCase(
+    fail.out.includes('workflow inventory gate failed (ADR-0009 D3, D6)'),
+    'expected workflow inventory die message',
+    fail.out,
+  )
+  console.log('dogfood workflow inventory: rogue.yml + rogue.yaml unlisted → fail')
+
+  const docs = join(work, 'docs-inventory')
+  mkdirSync(docs)
+  f.git(docs, 'init', '-q')
+  f.seedPolicy(docs)
+  const tracked = 'docs/agents/issue-tracker.md'
+  const protectedOnly = 'docs/extra/listed.md'
+  mutateZones(docs, (policy) => policy.protected_files.push(protectedOnly))
+  f.git(docs, 'add', '--', zonesFile, 'scripts/kit/check-zero-edit-zones.sh')
+  write(docs, tracked, '# Issue tracker\n')
+  f.git(docs, 'add', '-N', '--', tracked)
+  const passed = await f.zero(docs, kitIdentity)
+  requireCase(
+    passed.code === 0 && passed.out.includes('mode=kit'),
+    `tool-mandated ${tracked} must pass the inventory gate (kit mode)`,
+    passed.out,
+  )
+  console.log(`dogfood docs inventory: tool-mandated ${tracked} → pass`)
+  const strays = [
+    'docs/other/x.md',
+    'docs/agents/other.md',
+    `${tracked}.orig`,
+    'docs/other/issue-tracker.md',
+    'docs/other/README.md',
+    protectedOnly,
+  ]
+  for (const path of strays) {
+    write(docs, path, '# stray\n')
+    f.git(docs, 'add', '-N', '--', path)
+  }
+  const failed = await f.zero(docs, kitIdentity)
+  requireCase(failed.code !== 0, 'stray docs paths must fail the inventory gate', failed.out)
+  const lines = failed.out.split('\n')
+  for (const path of strays) {
+    requireCase(
+      lines.some((line) => line.endsWith(`UNCLASSIFIED ${path}`)),
+      `expected UNCLASSIFIED ${path} (sibling, same basename, prefix-extended, or protected-only)`,
+      failed.out,
+    )
+  }
+  requireCase(
+    !lines.some((line) => line.endsWith(`UNCLASSIFIED ${tracked}`)),
+    `tool-mandated ${tracked} must not be reported unclassified`,
+    failed.out,
+  )
+  console.log(
+    'dogfood docs inventory: sibling / same-basename / prefix-extended / protected-only docs paths → fail',
+  )
+  mutateZones(docs, (policy) => {
+    policy.protected_files = policy.protected_files.filter((path) => path !== tracked)
+  })
+  const unprotected = await f.zero(docs, kitIdentity)
+  requireCase(
+    unprotected.code !== 0 &&
+      unprotected.out.includes(`tool_mandated_paths entry not in protected_files: ${tracked}`),
+    'an unprotected tool_mandated_paths entry must be a config error',
+    unprotected.out,
+  )
+  console.log('dogfood docs inventory: unprotected tool-mandated path → config error')
+  for (const narrowed of ['apps/example-api/src/', 'apps/', './apps/example-api/']) {
+    copy(docs, zonesFile)
+    mutateZones(docs, (policy) => {
+      policy.protected_prefixes = policy.protected_prefixes.map((entry) =>
+        entry === 'apps/example-api/' ? narrowed : entry,
+      )
+    })
+    const invalid = await f.zero(docs, kitIdentity)
+    requireCase(
+      invalid.code !== 0 &&
+        invalid.out.includes(
+          `protected_prefixes apps entry must be exactly apps/<name>/ (the kit-app list, Roxabi/roxabi-boilerplate-cf#318): ${narrowed}`,
+        ),
+      `protected_prefixes entry ${narrowed} must be a config error`,
+      invalid.out,
+    )
+  }
+  console.log(
+    'dogfood docs inventory: narrowed / bare / dot-prefixed apps protected_prefixes entry → config error',
+  )
+}
+
+export async function stackCases(f: Fixture, work: string) {
+  const tree = join(work, 'stack-ownership')
+  mkdirSync(tree)
+  f.git(tree, 'init', '-q', '-b', 'main')
+  f.seedPolicy(tree)
+  write(tree, '.dev/stack.yml', 'schema_version: "1.0"\nname: kit\n')
+  write(tree, 'package.json', '{ "name": "kit" }\n')
+  f.commit(tree, 'chore: kit tip')
+  writeInheritance(tree, f.git(tree, 'rev-parse', 'HEAD'))
+  f.commit(tree, 'chore: pin inheritance')
+  appendFileSync(join(tree, 'package.json'), '\n')
+  const neg = await f.zero(tree, productIdentity)
+  requireCase(
+    neg.code !== 0 && neg.out.includes('FORBIDDEN package.json'),
+    'package.json dual-edit must stay FORBIDDEN while stack.yml ownership moves',
+    neg.out,
+  )
+  f.git(tree, 'checkout', '-q', '--', 'package.json')
+  appendFileSync(join(tree, '.dev/stack.yml'), 'name: acme\n')
+  requireCase(
+    !existsSync(join(tree, 'config/product/zero-edit-exceptions.json')),
+    'stack ownership fixture must not plant an exception',
+  )
+  const pass = await f.zero(tree, productIdentity)
+  requireCase(
+    pass.code === 0 &&
+      !pass.out.includes('FORBIDDEN .dev/stack.yml') &&
+      pass.out.includes('mode=product'),
+    'a product edit of .dev/stack.yml must pass zero-edit with no exception',
+    pass.out,
+  )
+  console.log('dogfood stack ownership: product edit of .dev/stack.yml → pass (no exception)')
+
+  const contract = join(work, 'stack-contract')
+  mkdirSync(contract)
+  f.git(contract, 'init', '-q', '-b', 'main')
+  write(contract, '.dev/stack.yml', stack + worktree)
+  f.commit(contract, 'chore: kit tip')
+  writeInheritance(contract, f.git(contract, 'rev-parse', 'HEAD'))
+  f.commit(contract, 'chore: pin inheritance')
+  write(
+    contract,
+    '.dev/stack.yml',
+    (stack + worktree)
+      .replace('name: cf-chemin-a', 'name: acme')
+      .replace('component: unkillable-kit', 'component: acme'),
+  )
+  const filled = await f.bun('check-stack-contract.ts', { STACK_CONTRACT_ROOT: contract })
+  requireCase(
+    filled.code === 0 && filled.out.includes('check-stack-contract: OK (product)'),
+    'a filled product .dev/stack.yml must pass stack-contract',
+    filled.out,
+  )
+  appendFileSync(
+    join(contract, '.dev/stack.yml'),
+    'review:\n  roster:\n    agents:\n      R-tester: never\n',
+  )
+  const never = await f.bun('check-stack-contract.ts', { STACK_CONTRACT_ROOT: contract })
+  requireCase(
+    never.code !== 0 &&
+      never.out.includes('review.roster never override not in upstream: R-tester'),
+    'a new review.roster never override must fail stack-contract',
+    never.out,
+  )
+  console.log('dogfood stack contract: filled product → pass; new never → fail')
+}
+
+export async function baseLineage(f: Fixture, work: string) {
+  const kit = join(work, 'kit')
+  const mirror = join(work, 'mirror')
+  const product = join(work, 'product')
+  f.seedKit(kit)
+  f.git('.', 'clone', '-q', `file://${kit}`, mirror)
+  write(mirror, 'packages/feedback/package.json', '{ "name": "@kit/feedback" }\n')
+  write(mirror, 'docs/product/spark-feedback-org.md', '# feedback org\n')
+  f.commit(mirror, 'feat: mirror adds feedback')
+  const mirrorTip = f.git(mirror, 'rev-parse', 'HEAD')
+  f.git('.', 'clone', '-q', `file://${mirror}`, product)
+  writeInheritance(product, mirrorTip)
+  f.commit(product, 'chore: pin inheritance to mirror tip')
+  write(product, 'apps/acme-web/index.ts', 'export {}\n')
+  write(product, 'config/product/acme.json', '{}\n')
+  f.commit(product, 'feat: product app')
+  await f.assertZero(
+    'mirror chain: product pinned to the mirror tip → accepted',
+    product,
+    0,
+    `OK (product mode, base=${mirrorTip}`,
+  )
+  const checkedMirror = await f.zero(mirror, mirrorIdentity)
+  requireCase(
+    checkedMirror.code === 0 && checkedMirror.out.includes('mode=kit'),
+    'mirror chain: the mirror must stay kit mode',
+    checkedMirror.out,
+  )
+  write(mirror, 'package.json', '{ "name": "kit", "mirror": 2 }\n')
+  f.commit(mirror, 'chore: mirror advances')
+  const tip2 = f.git(mirror, 'rev-parse', 'HEAD')
+  f.git(product, 'fetch', '-q', 'origin')
+  f.git(product, 'merge', '-q', '--no-edit', tip2)
+  writeInheritance(product, tip2)
+  f.commit(product, 'chore: re-inherit mirror tip')
+  await f.assertZero(
+    'legit re-inherit: marker moved to a newer mirror tip → accepted',
+    product,
+    0,
+    `OK (product mode, base=${tip2}`,
+  )
+
+  for (const deletion of [true, false]) {
+    const tree = join(work, deletion ? 'launder-readd' : 'launder-product-base')
+    f.git('.', 'clone', '-q', `file://${product}`, tree)
+    if (deletion) f.git(tree, 'rm', '-q', 'config/product/inheritance.json')
+    write(tree, 'package.json', '{ "name": "kit", "tampered": true }\n')
+    f.commit(tree, deletion ? 'chore: tamper (drops marker)' : 'chore: tamper')
+    const changed = f.git(tree, 'rev-parse', 'HEAD')
+    writeInheritance(tree, changed)
+    f.commit(
+      tree,
+      deletion
+        ? 'chore: re-add marker at the tampering commit'
+        : 'chore: re-pin to a product commit',
+    )
+    requireCase(
+      !f.git(tree, 'diff', '--name-only', changed, 'HEAD', '--', 'package.json'),
+      `launder (${deletion ? 'a' : 'b'}) fixture must leave no protected diff against the pinned base`,
+    )
+    await f.assertZero(
+      deletion
+        ? 'launder (a): marker deleted then re-added at the editing commit → refused'
+        : 'launder (b): marker pinned to a product commit → refused',
+      tree,
+      1,
+      'descends from',
+    )
+  }
+  const shallow = join(work, 'shallow')
+  f.git('.', 'clone', '-q', '--depth', '3', `file://${product}`, shallow)
+  await f.assertZero('shallow clone: lineage unverifiable → refused', shallow, 1, 'shallow clone')
+}
+
+export async function nonAsciiCases(f: Fixture, work: string) {
+  const cases = [
+    ['clean', '', 'clean product mode with core.quotePath=true → accepted'],
+    ['product-owned', 'apps/acme-web/équipe.ts', 'product-owned non-ASCII path → accepted'],
+    [
+      'committed-addition',
+      'packages/équipe/committed-addition.ts',
+      'committed protected non-ASCII addition → FORBIDDEN',
+    ],
+    [
+      'committed-edit',
+      'packages/équipe/committed-edit.ts',
+      'committed protected non-ASCII edit → FORBIDDEN',
+    ],
+    [
+      'unstaged-edit',
+      'packages/équipe/unstaged-edit.ts',
+      'unstaged tracked protected non-ASCII edit → FORBIDDEN',
+    ],
+    [
+      'staged-addition',
+      'packages/équipe/staged-addition.ts',
+      'index-only staged protected non-ASCII addition → FORBIDDEN',
+    ],
+    [
+      'untracked-addition',
+      'packages/équipe/untracked-addition.ts',
+      'untracked protected non-ASCII addition → FORBIDDEN',
+    ],
+  ]
+  for (const [name, path, label] of cases)
+    await nonAsciiCase(f, join(work, name), name, path, label)
+}
+
+async function nonAsciiCase(f: Fixture, tree: string, name: string, path: string, label: string) {
+  f.seedKit(tree)
+  f.git(tree, 'config', 'core.quotePath', 'true')
+  if (name.endsWith('-edit')) {
+    write(tree, path, 'export const inherited = true\n')
+    f.commit(tree, 'chore: seed inherited non-ASCII path')
+  }
+  writeInheritance(tree, f.git(tree, 'rev-parse', 'HEAD'))
+  f.commit(tree, 'chore: pin inheritance')
+  if (path) {
+    write(
+      tree,
+      path,
+      name.endsWith('-edit') ? 'export const inherited = false\n' : 'export const added = true\n',
+    )
+    if (name.startsWith('committed-') || name === 'product-owned') f.commit(tree, `feat: ${label}`)
+    if (name === 'staged-addition') {
+      f.git(tree, 'add', '--', path)
+      rmSync(join(tree, path))
+    }
+  }
+  const allowed = name === 'clean' || name === 'product-owned'
+  await f.assertZero(
+    label,
+    tree,
+    allowed ? 0 : 1,
+    allowed ? 'OK (product mode' : `FORBIDDEN ${path}`,
+  )
+}
+
+export async function exceptionExpiry(f: Fixture, tree: string) {
+  const [d30, d60, d120] = [dayIn(30), dayIn(60), dayIn(120)]
+  f.seedKit(tree)
+  writeInheritance(tree, f.git(tree, 'rev-parse', 'HEAD'))
+  f.commit(tree, 'chore: pin inheritance')
+  write(tree, 'package.json', '{ "name": "acme" }\n')
+  writeExceptions(tree, ['package.json', '2099-12-31'])
+  f.commit(tree, 'chore: legacy exception', '2026-01-01T12:00:00+00:00')
+  await f.assertZero(
+    'legacy exception (granted before the cap) beyond 90 days → accepted',
+    tree,
+    0,
+    'OK  package.json',
+  )
+  write(tree, 'README.md', '# acme\n')
+  const edits = [
+    [
+      '2099-12-31',
+      d60,
+      'chore: new exception within the cap',
+      'new exception within 90 days → accepted',
+      'OK  README.md',
+    ],
+    [
+      '2099-12-31',
+      d120,
+      'chore: extend the new exception',
+      'new exception beyond 90 days → refused (legacy one not flagged)',
+      'OVER CAP README.md',
+    ],
+    [
+      '2099-12-31',
+      d60,
+      'chore: shorten the new exception',
+      'shortened exception → accepted',
+      'OK  README.md',
+    ],
+    [
+      '2098-12-31',
+      d60,
+      'chore: shorten the legacy exception',
+      'legacy exception shortened (still beyond 90 days) → accepted',
+      'OK  package.json',
+    ],
+    [
+      '2100-12-31',
+      d60,
+      'chore: extend the legacy exception',
+      'legacy exception extended after the effective date → refused',
+      'OVER CAP package.json',
+    ],
+    [
+      d30,
+      d60,
+      'chore: shorten within the cap',
+      'extension cut back within 90 days → accepted',
+      'OK  package.json',
+    ],
+    [d30, d120, '', 'uncommitted extension beyond 90 days → refused', 'OVER CAP README.md'],
+  ]
+  for (const [pkg, readme, message, label, needle] of edits) {
+    writeExceptions(tree, ['package.json', pkg], ['README.md', readme])
+    if (message) f.commit(tree, message)
+    await f.assertZero(label, tree, needle.startsWith('OK') ? 0 : 1, needle)
+    if (message === 'chore: extend the new exception') {
+      const flagged = await f.zero(tree, productIdentity)
+      requireCase(
+        !flagged.out.includes('OVER CAP package.json'),
+        'the grandfathered legacy exception must not be flagged',
+        flagged.out,
+      )
+    }
+  }
+}

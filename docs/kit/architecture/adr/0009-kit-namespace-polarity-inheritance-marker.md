@@ -80,7 +80,7 @@ Entries today: `docs/agents/issue-tracker.md` (omp-build `/feature`, `dev-review
 - `packages/`: kit.
 - Kit apps are exactly the `apps/<name>/` entries of `protected_prefixes` (amendment 2026-10-01, Roxabi/roxabi-boilerplate-cf#318). Zero-edit refuses any other `apps/` entry shape there.
   Every other `apps/` directory is a product app, `apps/example-acme-api` included; adding or retiring a kit app is one edit of the list.
-  `check-zero-edit-zones`, `check-migrations-contract`, `extract-dry-run`, `check-banned-strings` and `kit-schema-sync` read that list; shell gates read it through `scripts/kit/lib/kit-apps.sh`.
+  `check-zero-edit-zones`, `check-migrations-contract`, `extract-dry-run`, `check-banned-strings` and `kit-schema-sync` read that list; the lifecycle tools share `scripts/kit/lib/kit-apps.ts`.
   Not yet migrated: the product exemption registers (`check_file_length.sh`, `check_folder_size.sh`, `check-import-boundaries.ts`) still recognise a product-app path by name (Roxabi/roxabi-boilerplate-cf#327).
 - `apps/<product>-*`: product.
 - `tooling/`: kit-owned prefix; its taxonomy is left to a later decision.
@@ -172,7 +172,7 @@ Rejected: a flat `expires ≤ today + 90`, which cannot tell a new exception fro
 | No marker + unknown / product-shaped origin                 | **error** (never silent kit) |
 
 The allowlist is `kit_origin_allowlist`. Mirrors are operator-extended entries added when first published, not inferred from topology; a product inheriting a mirror needs that mirror's entry. CI prefers `github.repository`; local normalizes the `origin` URL.
-`ZERO_EDIT_MODE` is forbidden on the normal lefthook and CI path. A harness may set it only with an explicit test sentinel, such as a file under `tmp/` created by `dogfood-zero-edit.sh`.
+`ZERO_EDIT_MODE` is forbidden on the normal lefthook and CI path. A harness may set it only with an explicit test sentinel, such as a file under `tmp/` created by `dogfood-zero-edit.ts`.
 
 ### D6 — Inventory gate (classification, not intent)
 

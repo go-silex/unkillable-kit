@@ -38,7 +38,7 @@ const files = [
   '.node-version',
   '.license-policy.json',
   '.editorconfig',
-  // dogfood-zero-edit.sh edits it in a clone of the checkout; its text is not scanned below.
+  // dogfood-zero-edit.ts edits it in a clone of the checkout; its text is not scanned below.
   'README.md',
 ]
 export function isToolingInput(path: string): boolean {
