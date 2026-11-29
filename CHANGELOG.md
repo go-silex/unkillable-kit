@@ -47,6 +47,18 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   `tooling lane: skip`; 2 still refuses a push. Whatever the selector reports, the hook now
   refuses an update that does not push the checked-out commit, which its lanes check. Products
   inherit the hook and the workflow with the Kit upgrade (go-silex/unkillable-kit#272).
+- `Merge on Green` skips the evaluation job of a workflow completion when the completed run is
+  from this repository, was not dispatched, and its `pull_requests` list is empty, meaning GitHub
+  found no open pull request on its head branch. In the Kit that covers push runs on the default
+  branch, runs started by another completion (`Deploy gate`, `Deploy verify`,
+  `Release preparation`) and closed pull requests' runs (`Close linked issues`). The skipped run
+  bills nothing. Runs that list a pull request, dispatched runs, fork runs and payloads without a
+  list evaluate as before, and every evaluation still reads authorization and checks afresh.
+  Skipped completions no longer rescan open pull requests by chance: after a transient hold, a
+  pull request waits for its next wakeup or a dispatch. Replayed over November, 39 % of the Kit's
+  completions would have been skipped (go-silex/unkillable-kit#277).
+- The three `Merge on Green` jobs also run on `ubuntu-slim`; the evaluation job's 15-minute
+  timeout equals the slim job limit (go-silex/unkillable-kit#277).
 
 ## unkillable-kit/v0.13.0 — 2026-11-29
 

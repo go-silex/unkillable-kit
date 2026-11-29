@@ -136,23 +136,29 @@ Where repository rulesets are available, the operator can add the [CI App-only b
 
 A wakeup is an eligibility hint, never admission or evidence that a check passed. Every evaluation scans eligible open PRs, even when the payload names an old head, has no PR association or prioritizes another PR. The scan can merge another independently authorized, currently green PR.
 
-| Transition                                                   | Wakeup and fresh decision                                                                                                                                                                                                                                                                                                                                             |
-| ------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| A workflow finishes, including a rerun or corrected PR Title | `workflow_run: completed` uses `['**', '!Merge on Green']`, intended to include arbitrary names and exclude the reserved gate name. The exact configuration has bounded hosted evidence below; another producer with the reserved name is not a supported wakeup source. There is no success-only event filter; the gate still requires its checks and authorization. |
-| Admission, replacement or withdrawal arrives after checks    | A created protocol comment can wake evaluation. The payload prefix is only a filter; the comment, issuer and PR association are fetched again and the authenticated stream is read in full.                                                                                                                                                                           |
-| Base changes or `main`/`staging` advances                    | Base edits and pushes wake a fresh scan. Human synchronize/reopen withdraws only a grant at or before the original workflow run's creation; Dependabot retains its separate capture and withdrawal path. A base push does not re-admit a Dependabot receipt bound to an earlier base SHA.                                                                             |
-| Combined status changes or an external check finishes        | A status event wakes a fresh read. GitHub suppresses `check_run`/`check_suite` events for Actions-associated heads, so an external check finishing last without another wakeup requires authorized default-ref dispatch.                                                                                                                                              |
-| Delivery is missed or recovery is requested                  | Default-ref dispatch scans all eligible PRs and can merge them; it requires separate operational authorization. It retains the configured-App mint diagnostic even with an empty queue.                                                                                                                                                                               |
+| Transition                                                   | Wakeup and fresh decision                                                                                                                                                                                                                                                                 |
+| ------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A workflow finishes, including a rerun or corrected PR Title | `workflow_run: completed` uses `['**', '!Merge on Green']`: any workflow name but the reserved one (bounded hosted evidence below). A run GitHub associates with no PR is skipped (see below). No success-only filter; checks and authorization stay required.                            |
+| Admission, replacement or withdrawal arrives after checks    | A created protocol comment can wake evaluation. The payload prefix is only a filter; the comment, issuer and PR association are fetched again and the authenticated stream is read in full.                                                                                               |
+| Base changes or `main`/`staging` advances                    | Base edits and pushes wake a fresh scan. Human synchronize/reopen withdraws only a grant at or before the original workflow run's creation; Dependabot retains its separate capture and withdrawal path. A base push does not re-admit a Dependabot receipt bound to an earlier base SHA. |
+| Combined status changes or an external check finishes        | A status event wakes a fresh read. GitHub suppresses `check_run`/`check_suite` events for Actions-associated heads, so an external check finishing last without another wakeup requires authorized default-ref dispatch.                                                                  |
+| Delivery is missed or recovery is requested                  | Default-ref dispatch scans all eligible PRs and can merge them; it requires separate operational authorization. It retains the configured-App mint diagnostic even with an empty queue.                                                                                                   |
 
 Pre-runner filters skip ordinary or non-PR comments, unprivileged PR wakeups,
-irrelevant labels, title/body-only edits, off-default dispatch and Dependabot
-synchronize/reopen (handled by capture). Draft-to-ready relies on CI completion.
-Fresh reads can race new check registration; title validation is not atomic.
+irrelevant labels, title/body-only edits, off-default dispatch, Dependabot
+synchronize/reopen (handled by capture) and the completion of a same-repository,
+non-dispatch run whose payload `pull_requests` is an explicit empty list (no
+open PR on its head branch: a push or completion-triggered run on the default
+branch, a closed PR's run). Draft-to-ready relies on CI completion. Fresh reads
+can race new check registration; title validation is not atomic.
 
-Completion skips preflight. One runner checks out the receiver's default branch
-by its full branch ref, never the source run's head. Policy, evaluation and
-landing use that single revision. Other evaluation wakeups require successful,
-eligible preflight and reuse its checkout SHA.
+Completion skips preflight. A skipped completion no longer rescans after a
+transient hold; a PR whose head is also the tip of a PR-less branch or tag waits
+for another wakeup or dispatch if that ref's push run ends last. Otherwise one
+runner checks out the receiver's default branch by its full branch ref, never
+the source run's head. Policy, evaluation and landing use that single revision.
+Other evaluation wakeups require successful, eligible preflight and reuse its
+checkout SHA.
 
 GitHub's [workflow name matching docs][workflow-names] do not establish the
 ordered exclusion. [Event suppression and chain limits][workflow-events]

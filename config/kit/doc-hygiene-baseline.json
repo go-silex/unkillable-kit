@@ -47,7 +47,7 @@
   "docs/kit/ci-app-setup.md": {
     "overLimitLines": 14,
     "maxLineBytes": 817,
-    "fileBytes": 22653
+    "fileBytes": 22646
   },
   "docs/kit/debt-tracking.md": {
     "overLimitLines": 1,
@@ -87,7 +87,7 @@
   "docs/kit/product-consumer-contract.md": {
     "overLimitLines": 118,
     "maxLineBytes": 1657,
-    "fileBytes": 173172
+    "fileBytes": 173167
   },
   "docs/kit/security-dependabot.md": {
     "overLimitLines": 10,
@@ -110,9 +110,9 @@
     "fileBytes": 279800
   },
   "docs/kit/testing/ops-model.md": {
-    "overLimitLines": 25,
+    "overLimitLines": 18,
     "maxLineBytes": 1171,
-    "fileBytes": 34763
+    "fileBytes": 34654
   },
   "docs/kit/testing/ownership.md": {
     "overLimitLines": 27,

@@ -53,7 +53,7 @@ jobs:
        (github.event.action != 'labeled' || !github.event.label.name ||
         github.event.label.name == 'reviewed' || github.event.label.name == 'deps-automerge') &&
        (github.event.action != 'edited' || !!github.event.changes.base))
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     timeout-minutes: 5
     outputs:
       eligible: ${{ steps.validate.outputs.eligible }}
@@ -115,11 +115,18 @@ jobs:
       group: merge-on-green-repository
       cancel-in-progress: false
     # Completion is the only event that deliberately skips preflight and still evaluates.
+    # It is skipped only for a same-repository run whose `pull_requests` is an explicit empty
+    # list: GitHub found no open PR on its head branch (a push or completion-triggered run on
+    # the default branch, a closed PR's run). Dispatch runs, which may target any ref, fork runs
+    # and a missing list always evaluate.
     if: >-
       !cancelled() &&
       ((github.event_name == 'workflow_run' && needs.preflight.result == 'skipped' &&
         github.event.repository.default_branch != '' &&
-        github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) ||
+        github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+        (toJSON(github.event.workflow_run.pull_requests) != '[]' ||
+         github.event.workflow_run.event == 'workflow_dispatch' ||
+         github.event.workflow_run.head_repository.id != github.event.repository.id)) ||
        (needs.preflight.result == 'success' && needs.preflight.outputs.eligible == 'true' &&
         needs.preflight.outputs.trusted_sha != '' &&
         (github.event_name == 'status' || github.event_name == 'push' ||
@@ -137,8 +144,9 @@ jobs:
             needs.preflight.outputs.enabled == 'true' &&
             needs.revoke-reviewed-on-push.result == 'success'))) ||
          (github.event_name == 'issue_comment' && github.event.issue.pull_request))))
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     # Full retained-event scans and GitHub mergeability reads need recovery time; this is not a capacity claim.
+    # 15 minutes is also the ubuntu-slim job limit.
     timeout-minutes: 15
     env:
       CI_APP_ENABLED: >-
@@ -282,7 +290,7 @@ jobs:
       github.event_name == 'pull_request_target' &&
       github.event.pull_request.user.id != 49699333 &&
       (github.event.action == 'synchronize' || github.event.action == 'reopened')
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     timeout-minutes: 5
     env:
       HEAD_AUTH_REPOSITORY_ID: ${{ vars.HEAD_AUTH_REPOSITORY_ID }}
