@@ -399,12 +399,12 @@ mkdir -p "${MISSING_PKG}"
 echo '# only agents' >"${MISSING_PKG}/AGENTS.md"
 assert_exit "missing package.json → 1" 1 "${MISSING_PKG}"
 
-# Git passes a literal URL as the remote name when pushing to it directly. The selector ends
-# before a lane starts, since a lane writes in the checkout that the selector reads. Then, with
-# eight processors, the two lanes meet: each one stays open until the other has started, which
-# lanes run one after the other never do. With seven, or with a count that cannot be read, the
-# tooling lane starts once `validate:full` has ended. The count is that of the processors the
-# push may use: one under an affinity mask of one.
+# Git passes a literal URL as the remote name when pushing to it directly. The secret scan ends
+# before the selector starts, and the selector before a lane starts, since a lane writes in the
+# checkout that the selector reads. Then, with eight processors, the two lanes meet: each one
+# stays open until the other has started, which lanes run one after the other never do. With
+# seven, or with a count that cannot be read, the tooling lane starts once `validate:full` has
+# ended. The count is that of the processors the push may use: one under an affinity mask of one.
 (
   unset GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS
   export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
@@ -428,7 +428,12 @@ assert_exit "missing package.json → 1" 1 "${MISSING_PKG}"
   cp "${ROOT}/lefthook.yml" .
   cp "${ROOT}"/.lefthook/pre-push/{deny-upstream,validate}.sh .lefthook/pre-push/
   cp "${ROOT}/scripts/kit/deny-upstream-push.sh" scripts/kit/
-  printf '#!/usr/bin/env bash\nexit 0\n' >.lefthook/pre-push/trufflehog.sh
+  cat >.lefthook/pre-push/trufflehog.sh <<'SH'
+#!/usr/bin/env bash
+# Stands for the secret scan: leaves its mark FIXTURE_SCAN_HOLD seconds after its start.
+sleep "${FIXTURE_SCAN_HOLD:-0}"
+: >"${MEET}/scanned"
+SH
   chmod +x .lefthook/pre-push/*.sh
   cat >"${TMP}/bin/bun" <<'SH'
 #!/usr/bin/env bash
@@ -499,6 +504,10 @@ case "$*" in
       echo "fixture selector: unexpected arguments or refs: $* / ${local_ref:-} ${remote_ref:-}"
       exit 64
     fi
+    if [[ ! -e "${MEET}/scanned" ]]; then
+      echo 'fixture selector: started before the secret scan had ended'
+      exit 64
+    fi
     # A lane started beside the selector would be running by the end of this pause.
     sleep 0.3
     if [[ -e "${MEET}/full" || -e "${MEET}/tooling" ]]; then
@@ -536,8 +545,9 @@ SH
   }
 
   # Lefthook hands a script that reads stdin its stderr as it comes: unless the script merges
-  # them, a warning leaves the block of its lane.
-  push_case probe accepted
+  # them, a warning leaves the block of its lane. The secret scan takes its time here, so a
+  # selector started beside it would not find its mark.
+  push_case probe accepted FIXTURE_SCAN_HOLD=0.3
   expect_out 'each lane must come as one block with its stderr, validate:full first' \
     $'pre-push: processor count 8: both lanes at once\nfixture full lane starts\nfixture full lane warns\nfixture full lane ran\nfixture tooling lane starts\nfixture tooling lane warns\nfixture tooling lane ran\npre-push: validate:full exit 0, validate:tooling exit 0'
 
@@ -602,7 +612,7 @@ SH
     exit 1
   fi
   grep -Fq "remote=upstream url=$PUSH_URL" <<< "$out"
-  echo '  PASS: pre-push selects, then runs both lanes, at once from eight processors that it may use, and refuses on either failure; apostrophe URL and stdin forwarded; deny-upstream still blocks'
+  echo '  PASS: pre-push scans, selects, then runs both lanes, at once from eight processors that it may use, and refuses on either failure; apostrophe URL and stdin forwarded; deny-upstream still blocks'
 )
 PASS=$((PASS + 1))
 
