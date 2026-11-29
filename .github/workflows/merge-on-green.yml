@@ -115,14 +115,17 @@ jobs:
       group: merge-on-green-repository
       cancel-in-progress: false
     # Completion is the only event that deliberately skips preflight and still evaluates.
-    # GitHub lists the open same-repository PRs of the run's head branch; an explicit empty
-    # list (push, completion-triggered or closed-PR runs) is skipped. Fork runs always evaluate.
+    # It is skipped only for a same-repository run whose `pull_requests` is an explicit empty
+    # list: GitHub found no open PR on its head branch (a push or completion-triggered run on
+    # the default branch, a closed PR's run). Dispatch runs, which may target any ref, fork runs
+    # and a missing list always evaluate.
     if: >-
       !cancelled() &&
       ((github.event_name == 'workflow_run' && needs.preflight.result == 'skipped' &&
         github.event.repository.default_branch != '' &&
         github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
         (toJSON(github.event.workflow_run.pull_requests) != '[]' ||
+         github.event.workflow_run.event == 'workflow_dispatch' ||
          github.event.workflow_run.head_repository.id != github.event.repository.id)) ||
        (needs.preflight.result == 'success' && needs.preflight.outputs.eligible == 'true' &&
         needs.preflight.outputs.trusted_sha != '' &&

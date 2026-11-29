@@ -750,7 +750,7 @@ test('completion alone can enter the merge queue after skipped preflight, on the
   }
 })
 
-test('a completion wakes evaluation only when GitHub can associate its run with an open PR', async () => {
+test('a completion skips evaluation only for a same-repository, non-dispatch run with no open PR', async () => {
   const jobs = workflowJobs(WORKFLOW)
   const base = completionContext()
   const completion = (workflow_run: ExprContext) => ({
@@ -770,12 +770,32 @@ test('a completion wakes evaluation only when GitHub can associate its run with 
       true,
     ],
     [
-      'rerun or dispatch on a PR branch',
+      'dispatch on a PR branch',
       {
         event: 'workflow_dispatch',
         head_branch: 'feat',
         head_repository: same,
         pull_requests: [{ number: 7 }],
+      },
+      true,
+    ],
+    [
+      'dispatch on a tag at a PR head, which GitHub does not associate',
+      {
+        event: 'workflow_dispatch',
+        head_branch: 'v1.2.3',
+        head_repository: same,
+        pull_requests: [],
+      },
+      true,
+    ],
+    [
+      'push run listing only a PR of another repository',
+      {
+        event: 'push',
+        head_branch: 'main',
+        head_repository: same,
+        pull_requests: [{ number: 3, base: { repo: { id: 2 } } }],
       },
       true,
     ],
