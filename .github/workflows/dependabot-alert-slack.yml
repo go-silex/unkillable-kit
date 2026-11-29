@@ -258,8 +258,8 @@ jobs:
           # (changelogs below often say "security" and must not match).
           TITLE_LC=$(printf '%s' "$PR_TITLE" | tr '[:upper:]' '[:lower:]')
           HEAD_LC=$(printf '%s' "${PR_BODY:0:2048}" | tr '[:upper:]' '[:lower:]')
-          if ! printf '%s\n%s' "$TITLE_LC" "$HEAD_LC" | grep -qE \
-            'security vulnerability|security update|includes a security fix|dependabot security|\[security\]'; then
+          if ! grep -qE 'security vulnerability|security update|includes a security fix|dependabot security|\[security\]' \
+            <<<"$TITLE_LC"$'\n'"$HEAD_LC"; then
             echo "skip: Dependabot PR does not look like a security update"
             exit 0
           fi
