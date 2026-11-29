@@ -447,11 +447,11 @@ Do **not** hardcode product chassis names into kit defaults. Prefer full repo sl
 
 ## Git branches
 
-- **Kit HEAD:** `main` only. There is no Kit `staging`; Kit PRs target `main`.
-- **Product trunk:** feature PRs land on `main`, not `staging`. The optional
-  [staging pin](./environments.md#staging-pin-opt-in) takes `deploy/main` directly or via
-  an identical-tree merge to feed `deploy/staging`. Inherited CI already listens on both
-  branches; do not edit `ci.yml`.
+- **Kit HEAD:** Kit PRs target its only branch, `main`.
+- **Product trunk:** PRs land on `main`, not `staging`. The optional
+  [staging pin](./environments.md#staging-pin-opt-in) feeds `deploy/staging` from
+  `deploy/main` directly or via an identical-tree merge. CI listens on both branches;
+  do not edit `ci.yml`.
 
 Pull kit updates from `upstream/main` into `main`. For `.dev/stack.yml`, keep the fill scalars and any `worktree.copy` additions; take kit keys for the rest.
 
@@ -598,9 +598,10 @@ If product build breaks after pull → fix product code or contribute a kit fix 
 
 ## What may still “break” (acceptable)
 
-**Opt-in Staging pin** (go-silex/unkillable-kit#281): add `config/product/staging-pin.json`
-with `{"enabled": true}` on `main`, not on a staging-train. Red divergence or conflict
-means `staging` has its own changes: [sync manually](./environments.md#staging-pin-opt-in).
+**Opt-in Staging pin** (go-silex/unkillable-kit#281): add
+`config/product/staging-pin.json` (`{"enabled": true}`) on `main` and set the CI App bot's
+numeric `HEAD_AUTH_BOT_USER_ID`. Not for staging-trains. Red on divergence or conflict:
+[sync manually](./environments.md#staging-pin-opt-in).
 
 | Event                                                                                                                                            | Response                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | ------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

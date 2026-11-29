@@ -11,12 +11,13 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ### CI
 
-- The opt-in Staging pin advances existing `staging` from `deploy/main` pushes by the
-  configured CI App bot only. Human break-glass pushes do not propagate; the normal
-  `deploy/staging` checks still apply (go-silex/unkillable-kit#281).
-- **Product action:** To opt in, add `config/product/staging-pin.json` with `{"enabled": true}`
-  on `main`. If the pin fails because `staging` carries content of its own, sync it manually
-  without rewriting history.
+- The opt-in Staging pin checks the `deploy/main` push sender before checkout and skips
+  superseded sources. Human break-glass pushes do not propagate; normal `deploy/staging`
+  checks still apply. Re-run the latest Staging pin run or wait for the next promotion
+  (go-silex/unkillable-kit#281).
+- **Product action:** To opt in, set `HEAD_AUTH_BOT_USER_ID` to the CI App bot's user ID
+  and add `config/product/staging-pin.json` with `{"enabled": true}` on `main`. If `staging`
+  has content of its own, sync it manually without rewriting history.
 
 ## unkillable-kit/v0.13.0 — 2026-11-29
 

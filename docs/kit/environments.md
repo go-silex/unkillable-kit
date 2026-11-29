@@ -90,17 +90,13 @@ SPA `VITE_API_URL` is baked at **build** time. Separate staging SPA **requires**
 
 ## 4. Git × Wrangler × CD
 
-| Model                   | PRs land on                                       | Staging CD trigger | Production CD trigger |
-| ----------------------- | ------------------------------------------------- | ------------------ | --------------------- |
-| **staging-train**       | `staging`; `/promote` → `main`                    | `deploy/staging`   | `deploy/main`         |
-| **trunk + staging pin** | `main`; pin optional `staging` from `deploy/main` | `deploy/staging`   | `deploy/main`         |
+- **Staging-train:** PRs land on `staging`, then `/promote` to `main`.
+- **Trunk + staging pin:** PRs land on `main`; optional `staging` pins `deploy/main`.
 
-**CD never builds `main` or `staging` directly.**
-The inherited **Deploy gate** fast-forwards `deploy/<branch>` to the newest first-parent
-descendant with green CI, Secret scan and required Product workflows
-(`config/product/deploy-gate.json`), and no red Secret scan in the range.
-Inheriting the gate does not protect a Product until the
-[cutover](./deploy-cloudflare.md#cutover-once-per-repository).
+CD builds `deploy/staging` and `deploy/main`, never `staging` or `main` directly. After
+[cutover](./deploy-cloudflare.md#cutover-once-per-repository), the inherited Deploy gate
+fast-forwards to the newest first-parent descendant with green CI, Secret scan and
+required Product workflows (`config/product/deploy-gate.json`), and no red scan in range.
 
 Products default to **trunk + staging pin**. Kit HEAD has neither `staging` nor opt-in;
 the showcase uses `deploy/main` only until B4.
@@ -108,34 +104,42 @@ the showcase uses `deploy/main` only until B4.
 ### Staging pin (opt-in)
 
 Add Product-owned `config/product/staging-pin.json` with `{"enabled": true}` on `main`
-(go-silex/unkillable-kit#281). `staging-pin.yml` reads the exact `deploy/main` push SHA.
-It only writes when the sender is the configured CI App bot; human break-glass pushes
-do not propagate. Rerun a promotion run to recover, or wait for the next promotion.
-Absent config skips; invalid config or missing `staging` fails. Create `staging` from
-an admitted commit before opting in; the workflow never creates it. A **staging-train**
-must not opt in.
+(go-silex/unkillable-kit#281). Set `HEAD_AUTH_BOT_USER_ID` to the CI App bot's numeric user
+ID. `staging-pin.yml` runs only on `deploy/main` pushes and checks the sender ID before
+checkout; human break-glass pushes and deletions do not propagate. It skips a superseded
+source before minting a token.
+
+Absent config skips; invalid config or missing `staging` fails. Create `staging` from an
+admitted commit before opting in; the workflow never creates it. A **staging-train** must
+not opt in.
 
 1. `staging` contains `deploy/main`: no-op.
 2. `staging` is its ancestor: fast-forward.
 3. Diverged, with the same merged tree as `deploy/main`: push a merge with `staging` first.
-4. Conflict or a different tree: no push or PR. Admit intended changes on `main` and rerun
-   after promotion, or reconcile `staging` manually without rewriting history.
+4. Conflict or a different tree: no push or PR. Admit intended changes on `main` or
+   reconcile `staging` manually without rewriting history.
 
 The pin uses a plain push and refuses if the evaluated `staging` tip has changed or gone.
 Normal checks and the Deploy gate still control `deploy/staging`.
+
+For recovery, re-run the latest **Staging pin** run for the current promotion or wait for
+the next promotion. Re-running an old run can evict a newer pending run.
+
+GitHub loads this workflow's YAML from the pushed revision. These checks prevent
+accidental propagation; they do not protect against a malicious writer.
 
 ### Builds (product) — two projects, never one Worker’s “non-production”
 
 Cloudflare’s default deploy command is `npx wrangler deploy` (**no** `--env`). Default non-production command is `npx wrangler versions upload` (preview of **that** Worker, **same** D1/R2). Both are forbidden.
 
-| Project                       | Production branch | Deploy command                             | Non-production builds |
-| ----------------------------- | ----------------- | ------------------------------------------ | --------------------- |
-| `<api>-staging`               | `deploy/staging`  | `wrangler deploy --env staging`            | **Off**               |
-| `<api>`                       | `deploy/main`     | `wrangler deploy --env production`         | **Off**               |
-| SPA staging (Pages or Worker) | `deploy/staging`  | `VITE_API_URL` = staging `BETTER_AUTH_URL` | **Off**               |
-| SPA production                | `deploy/main`     | `VITE_API_URL` = prod `BETTER_AUTH_URL`    | **Off**               |
+Turn non-production builds **off** on every project:
 
-A product deploy script guards its branch the same way the kit's does: refuse anything but its `deploy/<branch>` before migrate or deploy.
+- `<api>-staging`: `deploy/staging`, `wrangler deploy --env staging`.
+- `<api>`: `deploy/main`, `wrangler deploy --env production`.
+- SPA (Pages or Worker): staging on `deploy/staging`, production on `deploy/main`;
+  each uses its own `BETTER_AUTH_URL` as `VITE_API_URL`.
+
+Product deploy scripts must refuse any other branch before migrating or deploying.
 
 `scripts/kit/cf-builds/*` cannot deploy staging. Do not copy them onto a `staging` branch.
 
