@@ -33,6 +33,7 @@ const config: KnipConfig = {
         'scripts/kit/root-gate-coverage-floors.ts',
         'scripts/kit/lib/merge-gate.cjs',
         'scripts/kit/lib/head-authorization.cjs',
+        'scripts/kit/lib/build-hoist-fixture.ts',
         'scripts/kit/lib/inject-lock-duplicate.ts',
         'scripts/kit/lib/materialize-memory-selftest.ts',
         'scripts/kit/lib/materialize-partial-clone-selftest.ts',
