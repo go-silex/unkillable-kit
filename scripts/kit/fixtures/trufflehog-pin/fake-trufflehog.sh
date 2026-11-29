@@ -1,0 +1,88 @@
+#!/usr/bin/env bash
+# Fixture only: exercise real argv parsing, status propagation and Git/filesystem scan dispatch offline.
+printf '%s\n' "$*" >>"${THOG_FAKE_LOG:?}"
+sub="" narrowed=0 ended=0 seen=" " since=""
+paths=()
+for a in "$@"; do
+  if [ "$ended" -eq 1 ]; then
+    paths+=("$a")
+    continue
+  fi
+  case "$a" in
+    --)
+      ended=1
+      continue
+      ;;
+    --no-update | --only-verified | --fail) name="${a#--}" ;;
+    --config=* | --exclude-paths=* | --since-commit=* | --include-detectors=*)
+      name="${a%%=*}"
+      name="${name#--}"
+      case "$a" in
+        --since-commit=*) since="${a#*=}" ;;
+      esac
+      ;;
+    -*)
+      echo "error: unknown long flag '${a}'" >&2
+      exit 1
+      ;;
+    git | filesystem)
+      if [ -z "$sub" ]; then sub="$a"; else paths+=("$a"); fi
+      continue
+      ;;
+    *)
+      paths+=("$a")
+      continue
+      ;;
+  esac
+  case "$seen" in
+    *" ${name} "*)
+      echo "error: flag '${name}' cannot be repeated" >&2
+      exit 1
+      ;;
+  esac
+  seen="${seen}${name} "
+  [ "$name" = include-detectors ] && narrowed=1
+done
+if [ -z "$sub" ]; then
+  echo "error: expected command but got none" >&2
+  exit 1
+fi
+case "$seen" in
+  *" no-update "*) ;;
+  *) printf '# self-updated to latest\n' >>"$0" ;;
+esac
+want=""
+case "$seen" in
+  *" only-verified "*) want=FAKE_THOG_VERIFIED ;;
+  *" config "*) want=FAKE_THOG_KIT_KEY ;;
+esac
+if [ "$narrowed" -eq 0 ] && [ -n "$want" ] && [[ "$seen" == *" fail "* ]]; then
+  if [ "$sub" = filesystem ]; then
+    for p in "${paths[@]}"; do
+      if [ -f "$p" ] && grep -q -e "$want" -- "$p"; then
+        exit 183
+      fi
+    done
+  elif [ "$sub" = git ]; then
+    repo=""
+    for p in "${paths[@]}"; do
+      case "$p" in
+        file://*) repo="${p#file://}" ;;
+      esac
+    done
+    if [ -n "$repo" ]; then
+      # Date-ordered full-history walk; --since-commit is a stop marker (Roxabi/roxabi-boilerplate-cf#284).
+      while IFS= read -r c; do
+        [ -n "$c" ] || continue
+        if [ -n "$since" ] && [ "$c" = "$since" ]; then
+          break
+        fi
+        patch="$(git -C "$repo" show --cc --format= "$c")" || exit 1
+        if printf '%s\n' "$patch" | grep -q -e "$want" --; then
+          exit 183
+        fi
+      done < <(git -C "$repo" log --format=%H --full-history --date-order)
+    fi
+  fi
+fi
+exit 0

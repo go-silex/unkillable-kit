@@ -4,6 +4,14 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+- **Product action:** Before go-silex/unkillable-kit#308, point Product CI and
+  `.dev/stack.yml` commands `worktree_setup` and `worktree_teardown` at the TypeScript
+  entrypoints (`scripts/kit/ci-install.ts`, `scripts/kit/worktree-setup.ts` and
+  `scripts/kit/worktree-teardown.ts`, respectively), using
+  `bun --no-env-file --config=config/kit/bunfig.gates.toml`. The old paths still
+  delegate. Keep the setup shim in `.dev/stack.yml` until the stack contract
+  allows switching the paired `worktree.setup` command to Bun.
+
 ## unkillable-kit/v0.16.0 — 2026-11-29
 
 ### Root

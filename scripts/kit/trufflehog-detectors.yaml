@@ -24,7 +24,7 @@
 #
 # => Any run using this config MUST NOT pass `--only-verified`.
 #    Runs that keep `--only-verified` (generic detectors) must NOT use this config.
-#    That is why scripts/kit/trufflehog-check.sh and the workflows invoke TruffleHog twice.
+#    That is why scripts/kit/trufflehog-check.ts and the workflows invoke TruffleHog twice.
 #
 # FORMAT (packages/auth/src/keys.ts — generateApiKey)
 #   `sk_` + 24 random bytes rendered as lowercase hex = exactly 48 hex chars (51 total).

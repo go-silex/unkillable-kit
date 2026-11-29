@@ -376,11 +376,16 @@ function reportCheck(findings: GateFinding[]): void {
 
 function runActionlint(root: string, files: readonly string[]): void {
   if (files.length === 0) refuse('actionlint was not given any workflow file')
-  const script = join(import.meta.dirname, 'actionlint-check.sh')
-  const r = spawnSync('bash', [script, ...files.map((rel) => join(root, rel))], {
-    cwd: root,
-    encoding: 'utf8',
-  })
+  const script = join(import.meta.dirname, 'actionlint-check.ts')
+  const config = join(import.meta.dirname, '../../config/kit/bunfig.gates.toml')
+  const r = spawnSync(
+    process.execPath,
+    ['--no-env-file', `--config=${config}`, script, ...files.map((rel) => join(root, rel))],
+    {
+      cwd: root,
+      encoding: 'utf8',
+    },
+  )
   if (r.error) refuse(`actionlint failed to start: ${r.error.message}`)
   const text = `${r.stderr ?? ''}${r.stdout ?? ''}`.trim()
   if ((r.status ?? 1) !== 0) {

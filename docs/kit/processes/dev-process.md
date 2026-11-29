@@ -54,7 +54,7 @@ Règles dures pour tout agent (humain qui drive l’IA) :
 | Fichiers     | `.dev.vars` / `.env` **gitignored** · seul `.env.example` / `.dev.vars.example` **placeholders**                                                     |
 | Inventaire   | Vaultwarden / Keychain — pas dans le repo, pas dans le transcript agent                                                                              |
 | CI           | secrets GitHub Actions / CF · jamais loggés                                                                                                          |
-| Scan         | **local** `scripts/kit/trufflehog-check.sh` (primary, before remote) + **CI** `secret-scan.yml` (diff base/head, secondary) + org GH secret scanning |
+| Scan         | **local** `scripts/kit/trufflehog-check.ts` (primary, before remote) + **CI** `secret-scan.yml` (diff base/head, secondary) + org GH secret scanning |
 | Agents cloud | ne pas uploader le repo avec `.dev.vars` non ignoré · vérifier ignore avant partage zip                                                              |
 | Prod keys    | mint UI only · rotation documentée · recheck org                                                                                                     |
 

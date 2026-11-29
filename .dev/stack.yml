@@ -82,7 +82,7 @@ commands:
   smoke_mcp: bun run smoke:mcp
   quality_gates_check: bun run quality-gates:check
   worktree_setup: scripts/kit/worktree-setup.sh
-  worktree_teardown: scripts/kit/worktree-teardown.sh
+  worktree_teardown: bun --no-env-file --config=config/kit/bunfig.gates.toml scripts/kit/worktree-teardown.ts
 quality_gates:
   file_length:
     enabled: true
@@ -127,7 +127,7 @@ standards:
 # worktree.setup == "bash <commands.worktree_setup>" (roxabi-plugins#615
 # tracks the upstream fallback that writes setup: "" when the block is
 # absent). copy lists real files; for each apps/*/.dev.vars.example without a
-# sibling .dev.vars, worktree-setup.sh copies the example. Otherwise, real
+# sibling .dev.vars, the worktree setup script copies the example. Otherwise, real
 # values win.
 worktree:
   copy:

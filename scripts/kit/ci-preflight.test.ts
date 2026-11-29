@@ -183,30 +183,23 @@ function joinVerdict(
 function preflight(cwd: string, env = process.env, output: string[] = []): boolean {
   const steps = jobs['coverage-plan'].steps
   assert.ok(steps)
-  let reachedSetup = false
-  for (const step of steps) {
-    if (step.uses?.startsWith('oven-sh/setup-bun@')) {
-      reachedSetup = true
-      break
-    }
-    if (step.run) {
-      const result = spawnSync('bash', ['-e', '-c', step.run], { cwd, env, encoding: 'utf8' })
-      output.push(result.stdout, result.stderr)
-      if (result.error) throw result.error
-      if (result.status !== 0) return false
-    }
-  }
-  assert.ok(reachedSetup, 'coverage plan must reach setup after preflight')
+  const step = steps.find((candidate) => candidate.id === 'preflight')
+  assert.ok(step?.run, 'coverage plan must execute inheritance and zero-edit preflight')
+  const result = spawnSync('bash', ['-e', '-c', step.run], { cwd, env, encoding: 'utf8' })
+  output.push(result.stdout, result.stderr)
+  if (result.error) throw result.error
+  if (result.status !== 0) return false
   return true
 }
 
 {
   const steps = jobs['coverage-plan'].steps ?? []
   const setup = steps.findIndex((step) => step.uses?.startsWith('oven-sh/setup-bun@'))
+  const guard = steps.findIndex((step) => step.id === 'preflight')
   const check = steps.findIndex((step) => step.run === 'bun run lock-provenance:check')
   const tooling = steps.findIndex((step) => step.id === 'tooling')
   const plan = steps.findIndex((step) => step.id === 'plan')
-  assert.ok(setup >= 0 && setup < check && check < tooling && check < plan)
+  assert.ok(setup >= 0 && setup < guard && guard < check && check < tooling && tooling < plan)
   assert.equal(steps[check]?.if, undefined, 'registry provenance must run before any install job')
 }
 
@@ -214,6 +207,11 @@ function failedPreflight() {
   const fixture = mkdtempSync(join(tmpdir(), 'ci-preflight-'))
   try {
     mkdirSync(join(fixture, 'config/product'), { recursive: true })
+    mkdirSync(join(fixture, 'config/kit'), { recursive: true })
+    writeFileSync(
+      join(fixture, 'config/kit/bunfig.gates.toml'),
+      readFileSync(join(root, 'config/kit/bunfig.gates.toml')),
+    )
     symlinkSync(join(root, 'scripts'), join(fixture, 'scripts'), 'dir')
     writeFileSync(join(fixture, 'config/product/inheritance.json'), '{invalid')
     assert.equal(preflight(fixture), false)
@@ -261,8 +259,9 @@ function protectedDriftPreflight() {
     mkdirSync(join(fixture, 'scripts/kit'), { recursive: true })
     mkdirSync(join(fixture, 'config/product'), { recursive: true })
     for (const path of [
+      'config/kit/bunfig.gates.toml',
       'config/kit/zero-edit-zones.json',
-      'scripts/kit/inheritance-preflight.sh',
+      'scripts/kit/inheritance-preflight.ts',
       'scripts/kit/check-zero-edit-zones.sh',
     ]) {
       writeFileSync(join(fixture, path), readFileSync(join(root, path)))
@@ -302,7 +301,7 @@ function protectedDriftPreflight() {
     assert.equal(
       preflight(fixture, env, output),
       false,
-      'protected drift must fail before Bun setup',
+      'protected drift must fail before coverage planning or install jobs',
     )
     assert.match(output.join(''), new RegExp(`inheritance upstreamCommit=${base}`))
     assert.match(output.join(''), /FORBIDDEN package\.json/)

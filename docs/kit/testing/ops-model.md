@@ -244,7 +244,7 @@ scanned — full-history job dropped (budget). Force-push on the current ref fal
 full scan of that run. `sk_<48hex>Z` is detected, `sk_<49hex>` is not. Rationale + regex:
 [`scripts/kit/trufflehog-detectors.yaml`](../../../scripts/kit/trufflehog-detectors.yaml).
 
-**Shared local and CI scan.** `scripts/kit/trufflehog-check.sh` runs a **repo-pinned** binary
+**Shared local and CI scan.** `scripts/kit/trufflehog-check.ts` runs a **repo-pinned** binary
 (`.cache/trufflehog/<ver>/`, never `PATH`) and passes `--no-update` on every scan, since without it
 TruffleHog replaces its own executable with the latest release (Roxabi/roxabi-boilerplate-cf#261).
 CI invokes the same script with `--commits-only` and explicit range inputs. It must not use the

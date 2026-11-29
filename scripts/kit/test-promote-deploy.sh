@@ -1781,7 +1781,8 @@ AL_STUBS="${TMP}/actionlint-fetch-bin"
 AL_ARCHIVE="${TMP}/actionlint-fetch-archive"
 AL_MOVES="${TMP}/actionlint-fetch-moves"
 mkdir -p "${AL_TREE}/scripts/kit" "${AL_TREE}/config/kit" "$AL_STUBS" "$AL_ARCHIVE"
-cp "${ROOT}/scripts/kit/actionlint-check.sh" "${AL_TREE}/scripts/kit/"
+cp "${ROOT}/scripts/kit/actionlint-check.ts" "${AL_TREE}/scripts/kit/"
+cp "${ROOT}/config/kit/bunfig.gates.toml" "${AL_TREE}/config/kit/"
 : >"${AL_TREE}/config/kit/actionlint.yaml"
 cat >"${AL_ARCHIVE}/actionlint" <<'EOF'
 #!/usr/bin/env bash
@@ -1834,7 +1835,7 @@ AL_REAL_MV="$(command -v mv)"
 RC=0
 OUT="$(PATH="${AL_STUBS}:${PATH}" AL_FIXTURE_ARCHIVE="${AL_ARCHIVE}/actionlint.tar.gz" \
   AL_MOVE_LOG="$AL_MOVES" AL_REAL_MV="$AL_REAL_MV" \
-  bash "${AL_TREE}/scripts/kit/actionlint-check.sh" workflow.yml 2>&1)" || RC=$?
+  bun --no-env-file --config="${AL_TREE}/config/kit/bunfig.gates.toml" "${AL_TREE}/scripts/kit/actionlint-check.ts" workflow.yml 2>&1)" || RC=$?
 AL_DIR="$(printf '%s\n' "${AL_TREE}/.cache/actionlint/0.0.0-fixture"/*)"
 if [[ "$RC" -eq 0 && "$OUT" == *"fixture actionlint ran: workflow.yml"* &&
   "$(cat "$AL_MOVES" 2>/dev/null)" == "${AL_DIR}"$'\n'"${AL_DIR}" &&
@@ -1872,7 +1873,7 @@ rm -rf "${AL_TREE}/.cache"
 mkdir -p "$AL_PAUSE"
 PATH="${AL_STUBS}:${PATH}" AL_FIXTURE_ARCHIVE="${AL_ARCHIVE}/actionlint.tar.gz" \
   AL_MOVE_LOG="$AL_MOVES" AL_REAL_MV="$AL_REAL_MV" AL_REAL_CP="$AL_REAL_CP" AL_PAUSE="$AL_PAUSE" \
-  bash "${AL_TREE}/scripts/kit/actionlint-check.sh" workflow.yml >"${AL_PAUSE}/out" 2>&1 &
+  bun --no-env-file --config="${AL_TREE}/config/kit/bunfig.gates.toml" "${AL_TREE}/scripts/kit/actionlint-check.ts" workflow.yml >"${AL_PAUSE}/out" 2>&1 &
 AL_PID=$!
 for _ in $(seq 1 300); do
   [[ -e "${AL_PAUSE}/paused" ]] && break

@@ -97,7 +97,7 @@ assert_gate_launch QUALIFIED_REFS_ROOT "$TMP/md-bare" "README.md:1: bare issue r
 lint() {
   local name="$1" expected="$2" message="$3" rc=0 output
   printf '%s\n' "$message" >"$TMP/lint-msg.txt"
-  output="$(cd "$ROOT" && bash scripts/kit/lefthook-commit-msg.sh "$TMP/lint-msg.txt" 2>&1)" || rc=$?
+  output="$(cd "$ROOT" && bun --no-env-file --config=config/kit/bunfig.gates.toml scripts/kit/lefthook-commit-msg.ts "$TMP/lint-msg.txt" 2>&1)" || rc=$?
   if [[ "$rc" -eq "$expected" ]]; then
     pass "commitlint: $name"
   else
@@ -137,9 +137,9 @@ shadow_fixture() {
   git init -q "$dir"
   cp "$ROOT/config/kit/bunfig.gates.toml" "$dir/config/kit/"
   cp "$ROOT/commitlint.config.ts" "$dir/"
-  cp "$ROOT/scripts/kit/lib/bare-issue-ref.ts" "$dir/scripts/kit/lib/"
+  cp "$ROOT"/scripts/kit/lib/{bare-issue-ref,hook-runtime}.ts "$dir/scripts/kit/lib/"
   cp "$ROOT/lefthook.yml" "$dir/"
-  cp "$ROOT/scripts/kit/lefthook-commit-msg.sh" "$dir/scripts/kit/"
+  cp "$ROOT/scripts/kit/lefthook-commit-msg.ts" "$dir/scripts/kit/"
   ln -s "$ROOT/node_modules" "$dir/node_modules"
   printf '%s\n' "$3" >"$dir/$2"
   printf '%s\n' "$BARE_MSG" >"$dir/msg.txt"
