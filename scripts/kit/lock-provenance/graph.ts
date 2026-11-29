@@ -159,10 +159,17 @@ function checkEdges(rows: Rows, key: string, info: Dict, overrides: ReadonlyMap<
     `${label} optionalPeers`,
     repair,
   )
+  const unresolved = new Set(
+    Object.hasOwn(info, 'unresolved') ? names(info.unresolved, `${label} unresolved`, repair) : [],
+  )
+  // Bun 1.4.5 bun.lock.rs:3028–3032, 3530–3535 clears even a visible
+  // resolution for listed optional dependencies, never for required edges.
+  const shouldResolve = (group: (typeof rowGroups)[number], name: string, spec: string) =>
+    !(spec.startsWith('workspace:') || (group === 'optionalDependencies' && unresolved.has(name)))
   const children: string[] = []
   for (const group of rowGroups) {
     for (const [dep, spec] of specs(info[group], `${label} ${group}`)) {
-      if (spec.startsWith('workspace:')) continue
+      if (!shouldResolve(group, dep, spec)) continue
       const where = `${label} ${group}.${dep}`
       const result = resolveRow(rows, prefixes, dep)
       // Bun's may_stay_unresolved (bun.lock.rs:3298–3300) includes any optional or peer edge.

@@ -1,8 +1,10 @@
 import { resolve } from 'node:path'
 import { parseJsoncStrict } from './lib/jsonc-strict'
+import { parseAll } from './lock-provenance/base'
 import { checkGraph } from './lock-provenance/graph'
 import { type Dict, names, parseJson, readText, record } from './lock-provenance/input'
 import { checkTreeSettings, lockPolicy } from './lock-provenance/policy'
+import { checkRegistry } from './lock-provenance/registry'
 
 /**
  * Offline root lock policy: check lock v1/v2 shape, package sources, install settings,
@@ -49,12 +51,21 @@ export function lockProvenanceRefusal(root: string): string | undefined {
 }
 
 if (import.meta.main) {
-  const root = resolve(process.env.LOCK_PROVENANCE_ROOT ?? resolve(import.meta.dirname, '../..'))
-  const refusal = lockProvenanceRefusal(root)
-  if (refusal) {
-    console.error(refusal)
+  try {
+    const all = parseAll(process.argv.slice(2))
+    const root = resolve(process.env.LOCK_PROVENANCE_ROOT ?? resolve(import.meta.dirname, '../..'))
+    const refusal = lockProvenanceRefusal(root)
+    if (refusal) {
+      console.error(refusal)
+      process.exitCode = 1
+    } else {
+      const { base, checked, requests } = await checkRegistry(root, all)
+      console.log(
+        `lock-provenance: passed (base: ${base}; ${checked} rows checked; ${requests} registry requests)`,
+      )
+    }
+  } catch (error) {
+    console.error(`lock-provenance: ${error instanceof Error ? error.message : String(error)}`)
     process.exitCode = 1
-  } else {
-    console.log('lock-provenance: offline check passed')
   }
 }

@@ -285,11 +285,10 @@ export function alternateIssuer(options) { return createBetterAuth(options) }
     'scripts/kit/deps-guard/json.ts',
     'scripts/kit/lib/jsonc-strict.ts',
     'scripts/kit/lib/wrangler-d1.ts',
-    'scripts/kit/lock-provenance/graph.ts',
-    'scripts/kit/lock-provenance/input.ts',
-    'scripts/kit/lock-provenance/policy.ts',
   ])
     copy(file)
+  const provenance = 'scripts/kit/lock-provenance'
+  cpSync(join(repo, provenance), join(root, provenance), { recursive: true })
   put(
     'scripts/kit/test-coverage.sh',
     'if [[ "$COVERAGE_LIST_ONLY" == 1 ]]; then echo apps/product-fixture; fi\n',

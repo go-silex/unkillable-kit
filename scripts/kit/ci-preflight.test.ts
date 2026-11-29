@@ -15,6 +15,7 @@ import { data, Evaluator, Lexer, Parser } from '@actions/expressions'
 
 const root = resolve(import.meta.dirname, '../..')
 type Step = {
+  id?: string
   name?: string
   uses?: string
   run?: string
@@ -197,6 +198,16 @@ function preflight(cwd: string, env = process.env, output: string[] = []): boole
   }
   assert.ok(reachedSetup, 'coverage plan must reach setup after preflight')
   return true
+}
+
+{
+  const steps = jobs['coverage-plan'].steps ?? []
+  const setup = steps.findIndex((step) => step.uses?.startsWith('oven-sh/setup-bun@'))
+  const check = steps.findIndex((step) => step.run === 'bun run lock-provenance:check')
+  const tooling = steps.findIndex((step) => step.id === 'tooling')
+  const plan = steps.findIndex((step) => step.id === 'plan')
+  assert.ok(setup >= 0 && setup < check && check < tooling && check < plan)
+  assert.equal(steps[check]?.if, undefined, 'registry provenance must run before any install job')
 }
 
 function failedPreflight() {

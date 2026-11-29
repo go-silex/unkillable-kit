@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { type SpawnSyncReturns, spawnSync } from 'node:child_process'
 import {
   copyFileSync,
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -120,9 +121,6 @@ function setup(root: string) {
   for (const path of [
     'scripts/kit/check-lock-provenance.ts',
     'scripts/kit/lib/jsonc-strict.ts',
-    'scripts/kit/lock-provenance/input.ts',
-    'scripts/kit/lock-provenance/policy.ts',
-    'scripts/kit/lock-provenance/graph.ts',
     'scripts/kit/select-tooling.ts',
     'scripts/kit/test-coverage.sh',
     'scripts/kit/print-coverage-summary.mjs',
@@ -133,6 +131,8 @@ function setup(root: string) {
   ]) {
     copy(path)
   }
+  const provenance = 'scripts/kit/lock-provenance'
+  cpSync(join(repo, provenance), join(root, provenance), { recursive: true })
   manifest()
   json('bun.lock', { lockfileVersion: 1, workspaces: { '': {} }, packages: {} })
   json('turbo.json', { tasks: { typecheck: { cache: false } } })

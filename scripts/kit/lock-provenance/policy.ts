@@ -7,8 +7,17 @@ const scopeShape = /^@[\w.-]+$/
 const sourceKey = (id: string, url: string, integrity: string) =>
   JSON.stringify([id, url, integrity])
 
-function registryUrl(value: string): string | undefined {
-  if (!/^https?:\/\//i.test(value) || value.includes('${') || /[\s\\]/.test(value)) return undefined
+export function registryUrl(value: string): string | undefined {
+  if (!/^https?:\/\//i.test(value)) return undefined
+  // Bun 1.4.5 npm.rs:256–334, 504–528, 566–584 scans the raw pathname
+  // for slash/colon auth markers and trailing misspelt colon options before
+  // stripping them. src/url/lib.rs:750–829 takes a raw slice without decoding.
+  // Inspect before WHATWG URL parsing can collapse dot segments.
+  const path = /^https?:\/\/[^/?#]*(\/[^?#]*)/i.exec(value)?.[1]
+  if (path && /[:/](?:_authToken|_auth|username|_password)=|\/:[A-Za-z_][\w-]*=/.test(path)) {
+    throw new Error('registry URL must not carry credentials or options in its path')
+  }
+  if (value.includes('${') || /[\s\\]/.test(value)) return undefined
   try {
     const url = new URL(value)
     if (url.username || url.password || url.search || url.hash) return undefined
@@ -69,27 +78,41 @@ function addPolicy(policy: Policy, config: Dict) {
   for (const name of list) policy.trusted.add(name)
 }
 
-export function lockPolicy(root: string): Policy {
-  const isProduct = lstatSync(join(root, 'config/product/inheritance.json'), {
-    throwIfNoEntry: false,
-  })
+function readPolicy(read: (file: string) => string | undefined, repairFile: string): Policy {
   const policy: Policy = {
     sources: new Set(),
     scopes: new Map(),
     trusted: new Set(),
-    repairFile: isProduct ? policyFiles[1] : policyFiles[0],
+    repairFile,
   }
   for (const file of policyFiles) {
     try {
-      if (file === policyFiles[1] && !lstatSync(join(root, file), { throwIfNoEntry: false }))
-        continue
-      addPolicy(policy, record(parseJson(readText(root, file)), 'policy'))
+      const contents = read(file)
+      if (contents === undefined) continue
+      addPolicy(policy, record(parseJson(contents), 'policy'))
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
       throw new Error(`${file} cannot be read: ${message}; fix the policy file`)
     }
   }
   return policy
+}
+
+export function lockPolicy(root: string): Policy {
+  const isProduct = lstatSync(join(root, 'config/product/inheritance.json'), {
+    throwIfNoEntry: false,
+  })
+  return readPolicy(
+    (file) =>
+      file === policyFiles[0] || lstatSync(join(root, file), { throwIfNoEntry: false })
+        ? readText(root, file)
+        : undefined,
+    isProduct ? policyFiles[1] : policyFiles[0],
+  )
+}
+
+export function historicalLockPolicy(read: (file: string) => string | undefined): Policy {
+  return readPolicy(read, policyFiles[0])
 }
 
 export function sourceListed(policy: Policy, id: string, url: string, integrity: string): boolean {
@@ -150,15 +173,27 @@ const nonprinting = /(?!\t)\p{C}|\p{Zl}|\p{Zp}/u
 const trimIni = (line: string) => line.replace(/^[ \t]+|[ \t]+$/g, '')
 
 function credentialTargetListed(policy: Policy, authority: string, path: string): boolean {
-  // Bun's scheme-less .npmrc keys lowercase the host but keep their path and explicit port
-  // (src/ini/lib.rs:1014–1040). Compare that key to the canonical registry, not a prefix.
+  // Bun 1.4.5 ini/lib.rs:1184–1241 walks registry ancestors without a scheme.
+  // PackageManagerOptions.rs:330–335, 1267–1271 fills HTTP scopes too, and
+  // npm.rs:358–368 permits HTTP authorization. Tarball fallback's same_origin
+  // compares scheme as well as host and effective port (PackageManagerOptions.rs:340–345).
   const target = `${authority.toLowerCase()}${path}`
+  let listed = false
   for (const urls of policy.scopes.values()) {
     for (const url of urls) {
-      if (url.slice(url.indexOf('//') + 2) === target) return true
+      const key = url.slice(url.indexOf('//') + 2)
+      if (url.startsWith('http:')) {
+        const { hostname, port, pathname } = new URL(url)
+        if (key.startsWith(target) || (!port && `${hostname}:80${pathname}`.startsWith(target))) {
+          throw new Error(
+            `.npmrc: registry credentials require HTTPS; it would also apply to ${url}`,
+          )
+        }
+      }
+      if (key === target) listed = true
     }
   }
-  return false
+  return listed
 }
 
 function checkRegistryCredential(key: string, value: string, policy: Policy): boolean {
@@ -218,6 +253,10 @@ function checkNpmrcSetting(source: string, lineNumber: number, policy: Policy) {
   }
 }
 
+export function checkNpmrc(text: string, policy: Policy) {
+  for (const [index, line] of text.split('\n').entries()) checkNpmrcSetting(line, index + 1, policy)
+}
+
 // Union of all install modes in PackageManager.rs:2694–2700 and dotenv/env_loader.rs:38–48, 690–733.
 const installEnvFile = /^\.env(?:\.(?:production|development|test))?(?:\.local)?$/
 
@@ -232,8 +271,7 @@ export function checkTreeSettings(root: string, policy: Policy) {
       throw new Error(`${file} cannot be read; make it a readable root settings file or remove it`)
     }
     if (name === '.npmrc') {
-      const lines = text.split('\n')
-      for (const [index, line] of lines.entries()) checkNpmrcSetting(line, index + 1, policy)
+      checkNpmrc(text, policy)
     } else {
       const key = envSetting.exec(text.replace(/^\uFEFF/, ''))?.[1]
       if (key) throw new Error(`${file}: ${key} is not allowed; remove this install setting`)
