@@ -23,6 +23,8 @@ const config: KnipConfig = {
       // package.json exports of @kit/* stay entries via each workspace manifest — do not override those.
       entry: [
         'commitlint.config.ts',
+        'scripts/kit/cf-builds/require-bun-version.ts',
+        'scripts/kit/cf-builds/require-deploy-sha.ts',
         'scripts/kit/configure-product-dependabot.cjs',
         'scripts/kit/configure-product-dependabot.ts',
         'scripts/kit/lib/product-dependabot.ts',

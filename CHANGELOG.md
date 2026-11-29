@@ -48,6 +48,9 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 - `create-product` consistently refuses exported `LEFTHOOK*` overrides, and the Dependabot
   workflow no longer skips matching security PR alerts if the text writer gets a broken pipe
   (go-silex/unkillable-kit#271).
+- **Product action:** Products may switch Cloudflare dashboard build commands and deploy scripts
+  to the `require-bun-version.ts` and `require-deploy-sha.ts` commands documented in the deploy
+  runbooks. The corresponding `.sh` paths remain compatibility shims until go-silex/unkillable-kit#308.
 
 ## unkillable-kit/v0.15.0 — 2026-11-29
 
