@@ -11,18 +11,23 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 - Before it plans or runs anything, in every mode, the Root gate checks `bun.lock` and the
   root install settings offline: package rows use the default registry; root `.npmrc` and the
   root `.env*` files Bun loads set no package source, proxy, TLS, cache, config-path or script
-  setting that Bun reads; `trustedDependencies` is an explicit array; and every dependency in
-  the lock resolves by name (and range, except peers) to a row reachable from the workspaces.
+  setting that Bun reads; `trustedDependencies` is an explicit array; every package row is
+  reachable from the workspaces; and each non-workspace dependency edge of a row resolves by
+  name (and range, except peers) to a locked row, where a missing optional or peer row is allowed.
   Version 1 and 2 locks are read; a version 3 lock (written for scoped overrides) is refused.
   `bun run lock-provenance:check` runs the same check; exceptions are listed in
   `config/kit/lock-policy.json` and, in a Product, `config/product/lock-policy.json`
   (go-silex/unkillable-kit#265).
-- **Product action:** None, unless the Product's root `.npmrc` or `.env*` files set a package
-  source, proxy, TLS, cache, config-path or script setting that Bun reads, its `bun.lock` uses a
-  non-default source or scoped overrides, or it trusts a dependency. Then list the scope registry
-  (its `.npmrc` credentials are then accepted), the exact source or the trusted package in
-  `config/product/lock-policy.json`; remove any other such setting; remove scoped overrides and
-  regenerate `bun.lock` (go-silex/unkillable-kit#265).
+- **Product action:** None for a Product whose locked packages all come from the default
+  registry, that trusts no dependency, and whose root `.npmrc` and `.env*` files set no package
+  source, proxy, TLS, cache, config-path or script setting that Bun reads. Otherwise add
+  `config/product/lock-policy.json` with all three keys `sources`, `scopes` and
+  `trustedDependencies`: each scope registry under `scopes` (its `.npmrc` credential is then
+  accepted), each other approved row (git, tarball, `file:`, `link:` or another URL) under
+  `sources` with the exact `id`, `url` and `integrity` of its lock row, and each trusted package
+  under `trustedDependencies`. The policy admits rows; it configures no install and enables no
+  script. Remove any other such setting, and remove scoped overrides, then regenerate `bun.lock`
+  (go-silex/unkillable-kit#265).
 - The strict JSONC reader that Root checks share keeps a `"__proto__"` key as an ordinary key.
 - `bun run lock-provenance:check`, the first task of `validate:full` and now also a step of the
   CI `coverage-plan` job, before any install, checks each `bun.lock` registry row that is new or
@@ -30,13 +35,16 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   `before` commit, or locally the merge base with `origin/HEAD`; without a base, every row.
   Integrity, dependency maps, `bin`, `os` and `cpu` must be what the registry published, and a
   version new to the lock must be older than `minimumReleaseAge` unless listed in
-  `minimumReleaseAgeExcludes`. A lock change needs network access; an unchanged lock needs
-  none. `--all` checks every row (go-silex/unkillable-kit#266).
-- **Product action:** None, unless a root `.npmrc` registry credential is literal, applies to an
-  `http:` registry (directly or from a parent path), or sits in a registry URL path in `.npmrc` or
-  `lock-policy.json`: keep one `.npmrc` line per HTTPS registry,
-  `//<registry>/:_authToken=${NAME}`. A new or changed `bun.lock` row that `packageExtensions`
-  extends is refused: remove that rule, or keep the row unchanged (go-silex/unkillable-kit#266).
+  `minimumReleaseAgeExcludes`. Only selected rows are queried: a lock change, a changed registry
+  setting, a missing base or `--all` needs registry access, locally and in CI; an unchanged lock
+  with a usable base needs none. `--all` checks every row (go-silex/unkillable-kit#266).
+- **Product action:** None for a Product on the default registry. A root `.npmrc` registry
+  credential must reference an environment variable, one line per listed HTTPS registry, such as
+  `//<registry>/:_authToken=${NAME}`; a literal credential, a credential that also applies to an
+  `http:` registry (directly or from a parent path) and one in a registry URL path in `.npmrc` or
+  `lock-policy.json` are refused. Export the variable wherever rows are checked: inherited CI
+  provides no registry credential, to this check or to its installs. A checked row that
+  `packageExtensions` extends is refused: remove that rule (go-silex/unkillable-kit#266).
 
 ### UI
 
@@ -45,14 +53,22 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ### CI
 
-- New opt-in `Staging pin` workflow: after each `deploy/main` promotion by the CI App, it
-  fast-forwards `staging`, or pushes a merge whose tree equals `deploy/main`, and fails red
-  when `staging` has content of its own. It checks the sender before checkout and skips
+- New opt-in `Staging pin` workflow: after each `deploy/main` promotion by the CI App, it does
+  nothing when `staging` already contains `deploy/main`, fast-forwards `staging`, or pushes a
+  merge whose tree equals `deploy/main`; it fails red without a push on a conflict, a different
+  merged tree or a missing `staging`. It checks the sender before checkout and skips
   superseded sources; normal `deploy/staging` checks still apply (go-silex/unkillable-kit#281).
-- **Product action:** To opt in, set `HEAD_AUTH_BOT_USER_ID` to the CI App bot's user ID
-  and add `config/product/staging-pin.json` with `{"enabled": true}` on `main`. If `staging`
-  has content of its own, sync it manually without rewriting history
-  (go-silex/unkillable-kit#281).
+- **Product action:** `bun run kit-upgrade` stops before the merge, whether or not the Product
+  opts in: the new `staging-pin.yml` adds a line that uses `actions/create-github-app-token`, at
+  the pin the other Kit workflows already use. Establish the effective `CI_APP_ID` mode, then run
+  the script's merge lines by hand, as `docs/kit/product-consumer-contract.md` describes for a
+  new token pin (go-silex/unkillable-kit#281).
+- **Product action:** To opt in, on a trunk + staging pin Product (never a staging-train) whose
+  CI App already runs the Deploy gate: create `staging` from an admitted commit if it is
+  missing, set the repository variable `HEAD_AUTH_BOT_USER_ID` to the CI App bot's numeric user
+  ID, and add `config/product/staging-pin.json` with `{"enabled": true}` on `main`. If the pin
+  fails on a conflict or a different tree, reconcile `staging` manually without rewriting
+  history (go-silex/unkillable-kit#281).
 - The short jobs of `PR Title`, `Close linked issues`, `Release preparation`, `Deploy gate`,
   `Dependabot Auto-merge`, `Dependabot alert → Slack` and `Secret scan`, and the first job of
   `Deploy verify`, run on the 1-vCPU `ubuntu-slim` runner instead of `ubuntu-latest`. Their steps
@@ -67,15 +83,15 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   refuses an update that does not push the checked-out commit, which its lanes check. Products
   inherit the hook and the workflow with the Kit upgrade (go-silex/unkillable-kit#272).
 - `Merge on Green` skips the evaluation job of a workflow completion when the completed run is
-  from this repository, was not dispatched, and its `pull_requests` list is empty, meaning GitHub
-  found no open pull request on its head branch. In the Kit that covers push runs on the default
+  from this repository, was not dispatched, and its payload `pull_requests` is an explicit empty
+  list: the webhook lists no pull request. In the Kit that covers push runs on the default
   branch, runs started by another completion (`Deploy gate`, `Deploy verify`,
-  `Release preparation`) and closed pull requests' runs (`Close linked issues`). The skipped run
-  bills nothing. Runs that list a pull request, dispatched runs, fork runs and payloads without a
-  list evaluate as before, and every evaluation still reads authorization and checks afresh.
-  Skipped completions no longer rescan open pull requests by chance: after a transient hold, a
-  pull request waits for its next wakeup or a dispatch. Replayed over November, 39 % of the Kit's
-  completions would have been skipped (go-silex/unkillable-kit#277).
+  `Release preparation`) and closed pull requests' runs (`Close linked issues`). The skipped
+  evaluation starts no runner. Runs that list a pull request, dispatched runs, fork runs and
+  payloads without a list evaluate as before, and every evaluation still reads authorization and
+  checks afresh. Skipped completions no longer rescan open pull requests by chance: after a
+  transient hold, a pull request waits for its next wakeup or a dispatch. Replayed over
+  November, 39 % of the Kit's completions would have been skipped (go-silex/unkillable-kit#277).
 - The three `Merge on Green` jobs also run on `ubuntu-slim`; the evaluation job's 15-minute
   timeout equals the slim job limit (go-silex/unkillable-kit#277).
 - On a Product pull request, Root coverage keeps the Kit-owned workspaces when the pull request
