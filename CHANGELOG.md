@@ -4,6 +4,13 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+### Example Web
+
+- On a protected 401, the app closes the protected screen and checks the session. An expired
+  session returns to sign-in; a valid session reloads the screen without retrying in a loop.
+  Changing principals also closes open dialogs from the previous session
+  (go-silex/unkillable-kit#262).
+
 ### CI
 
 - Jobs that hold a CI App token (deploy gate, release preparation, staging pin, Dependabot alerts)
