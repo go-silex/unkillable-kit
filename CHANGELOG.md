@@ -12,17 +12,21 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   `minimumReleaseAgeExcludes` key of `config/product/lock-policy.json`: exact `name@version`
   entries, with the grammar of the Kit list in `bunfig.toml`. The Kit refuses that key in either
   policy file, so its own exemptions always reach Products through `bunfig.toml`. The age check
-  now covers every new or changed row, a changed source or registry included, and, when the
-  settings get stricter against the base (the last exemption of a locked version dropped, a higher
-  `minimumReleaseAge`), the locked rows they reach. Every checked `main` tip thus keeps its lock
-  within its own policy, and a Product syncing `upstream/main` never waits for the Kit's rows
-  (go-silex/unkillable-kit#296).
-- **Product action:** None to keep current behaviour. For a young Product dependency, a security
-  fix included, list each exact version, young transitives included, under
-  `minimumReleaseAgeExcludes` in `config/product/lock-policy.json` and resolve with Bun's one-shot
+  now covers every new or changed registry row, a changed source or registry included; rows that a
+  `sources` entry admits are not age-checked. When the settings get stricter against the base (the
+  last exemption of a locked version dropped, a higher `minimumReleaseAge`), it also covers the
+  locked registry rows they reach. From a compliant base, every checked `main` tip thus keeps its
+  registry rows within its own policy, and a Product syncing `upstream/main` never waits for rows
+  the Kit already admitted (go-silex/unkillable-kit#296).
+- **Product action:** None to keep current behaviour: an existing `config/product/lock-policy.json`
+  needs no change. To exempt a young Product dependency, only for a security fix or an explicit
+  operator decision, list each exact version, young transitives included, under
+  `minimumReleaseAgeExcludes` in `config/product/lock-policy.json`; a new file also needs the keys
+  `sources`, `scopes` and `trustedDependencies`, empty when unused. The PR records the exact list,
+  why it cannot wait and when each version passes the three-day gate. Resolve with Bun's one-shot
   `--minimum-release-age-excludes` flag: since v0.14.0 the flag alone no longer passes the check.
-  Remove an entry once its version passes the three-day gate; dropping the last exemption of a
-  younger locked version is refused (go-silex/unkillable-kit#296).
+  Remove an entry once its version passes the gate; dropping the last exemption of a younger
+  locked version is refused (go-silex/unkillable-kit#296).
 
 ## unkillable-kit/v0.14.0 — 2026-11-29
 
