@@ -515,9 +515,10 @@ try {
     assert.equal(child.signal, null, child.stderr)
     return child.status
   }
+  // Fixture-only names: the selector also scans this file for literal paths.
   git('checkout', '-q', '--detach')
   put('apps/widget-web/package.json', '{}')
-  put('scripts/kit/test-product-doc.sh', 'cat "$ROOT/docs/product/AGENTS.md"\n')
+  put('scripts/kit/test-product-doc.sh', 'cat "$ROOT/docs/product/fixture-read.md"\n')
   const prBase = commit('product app')
   const proposal = (path: string, content = 'changed') => {
     git('checkout', '-q', '--detach', prBase)
@@ -526,18 +527,18 @@ try {
   }
   for (const [path, content, expected] of [
     ['apps/widget-web/src/page.ts', 'changed', SKIP],
-    ['apps/widget-web/scripts/build.sh', 'changed', SKIP],
-    ['scripts/product/check.sh', 'changed', SKIP],
+    ['apps/widget-web/scripts/fixture-build.sh', 'changed', SKIP],
+    ['scripts/product/fixture-check.sh', 'changed', SKIP],
     ['config/product/custom.json', '{}', SKIP],
-    ['docs/product/notes.md', 'changed', SKIP],
-    ['.github/workflows/product-ci.yml', 'changed', SKIP],
+    ['docs/product/fixture-notes.md', 'changed', SKIP],
+    ['.github/workflows/product-fixture.yml', 'changed', SKIP],
     ['apps/widget-web/package.json', '{"private":true}', 0],
     ['config/product/coverage-order.txt', 'changed', 0],
     ['config/product/coverage-partitions.txt', 'changed', 0],
     ['config/product/zero-edit-exceptions.json', '{"version":1,"exceptions":[]}', 0],
     ['config/product/inheritance.json', JSON.stringify({ upstreamCommit: base, note: 1 }), 0],
     ['config/product/inheritance.json', JSON.stringify({ upstreamCommit: head }), 0],
-    ['docs/product/AGENTS.md', 'changed', 0],
+    ['docs/product/fixture-read.md', 'changed', 0],
     ['apps/notes/README.md', 'changed', 0],
     ['.dev/stack.yml', 'changed', 0],
     ['bun.lock', 'changed', 0],
@@ -551,7 +552,7 @@ try {
   assert.equal(select('--base', prBase, '--head', productConfig), 0, 'product push config runs')
   git('update-ref', 'refs/remotes/origin/main', prBase)
   git('update-ref', 'refs/remotes/origin/staging', prBase)
-  const productScript = proposal('scripts/product/check.sh')
+  const productScript = proposal('scripts/product/fixture-check.sh')
   assert.equal(
     push(update(productScript, 'refs/heads/topic', prBase)),
     SKIP,

@@ -201,13 +201,14 @@ fixture((repo, env, change) => {
   assert.deepEqual(plan(repo, env, '--coverage-plan'), productGroups, 'same Kit commit')
   assert.deepEqual(plan(repo, env, '--coverage-parts-plan'), [productPart], 'same Kit commit')
   // A Kit upgrade, or a marker that does not name the Kit commit, selects the full bar.
-  for (const [description, paths, removals] of [
+  const upgrades: [string, [string, string][], string[]][] = [
     ['Kit upgrade', [[marker, pin('b'.repeat(40))]], []],
     ['unreadable marker', [[marker, '{\n']], []],
     ['marker without a commit', [[marker, pin('main')]], []],
     ['removed marker', [], [marker]],
-  ] as const) {
-    change([...paths, 'apps/fixture-web/src/main.ts'], [...removals])
+  ]
+  for (const [description, paths, removals] of upgrades) {
+    change([...paths, 'apps/fixture-web/src/main.ts'], removals)
     assert.deepEqual(plan(repo, env, '--coverage-plan'), fullGroups, description)
     assert.deepEqual(plan(repo, env, '--coverage-parts-plan'), fullParts, description)
   }
