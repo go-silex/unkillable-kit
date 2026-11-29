@@ -2,7 +2,7 @@ import { lstatSync } from 'node:fs'
 import { join } from 'node:path'
 import { readText } from './input'
 import { object } from './metadata'
-import type { Policy } from './policy'
+import { type Policy, registryUrl, scopeRegistryForUrl } from './policy'
 
 const defaultRegistry = 'https://registry.npmjs.org/'
 type Credential = { bearer?: string; basic?: string }
@@ -17,25 +17,38 @@ function authorizationFor(credential: Credential | undefined, env: NodeJS.Proces
   return { variable, authorization }
 }
 
-function readNpmrc(root: string) {
-  const scopeUrls = new Map<string, string>()
-  const credentials = new Map<string, Credential>()
-  // The offline check validates the plain npmrc syntax and exact policy targets first.
-  if (!lstatSync(join(root, '.npmrc'), { throwIfNoEntry: false })) {
-    return { scopeUrls, credentials }
+// Bun 1.4.5 ini/lib.rs:1545–1552 and PackageManagerOptions.rs:289–300:
+// exact scope from the root npmrc, falling back to the default registry.
+export function scopedRegistries(npmrc: string) {
+  const scopes = new Map<string, string>()
+  for (const line of npmrc.split('\n')) {
+    const match = /^[ \t]*(@[\w.-]+):registry[ \t]*=[ \t]*(.*)$/.exec(line.trimEnd())
+    if (!match) continue
+    const url = registryUrl(match[2]!)
+    if (!url) throw new Error('.npmrc: cannot determine a scoped registry from its URL')
+    scopes.set(match[1]!, url)
   }
-  for (const line of readText(root, '.npmrc').split('\n')) {
+  return scopes
+}
+
+export function effectiveRegistry(
+  policy: Policy,
+  scopes: Map<string, string>,
+  name: string,
+  url: string,
+) {
+  // bun.lock.rs:2452–2475: a nonempty URL overrides the configured registry's tarball URL.
+  if (url) return scopeRegistryForUrl(policy, name, url)
+  return scopes.get(name.slice(0, name.indexOf('/'))) ?? defaultRegistry
+}
+
+function npmCredentials(npmrc: string) {
+  const credentials = new Map<string, Credential>()
+  for (const line of npmrc.split('\n')) {
     const separator = line.indexOf('=')
     if (separator < 0) continue
     const key = line.slice(0, separator).trim()
     const value = line.slice(separator + 1).trim()
-    const scope = /^(@[\w.-]+):registry$/.exec(key)?.[1]
-    if (scope) {
-      const url = new URL(value)
-      const registry = `${url.origin}${url.pathname.replace(/\/+$/, '')}/`
-      scopeUrls.set(scope, registry)
-      continue
-    }
     const match = /^\/\/([^/]+)(\/.*\/|\/):(_authToken|_auth)$/i.exec(key)
     if (!match) continue
     const target = `${match[1]!.toLowerCase()}${match[2]}`
@@ -47,24 +60,21 @@ function readNpmrc(root: string) {
     credential[match[3]!.toLowerCase() === '_authtoken' ? 'bearer' : 'basic'] = variable
     credentials.set(target, credential)
   }
-  return { scopeUrls, credentials }
+  return credentials
 }
 
 export function npmSettings(root: string, policy: Policy, env: NodeJS.ProcessEnv) {
-  const { scopeUrls, credentials } = readNpmrc(root)
+  const npmrc = lstatSync(join(root, '.npmrc'), { throwIfNoEntry: false })
+    ? readText(root, '.npmrc')
+    : ''
+  const scopes = scopedRegistries(npmrc)
+  const credentials = npmCredentials(npmrc)
   return {
-    registry(name: string, key: string) {
-      const scope = name.slice(0, name.indexOf('/'))
-      const urls = policy.scopes.get(scope)
-      if (!urls) return { url: defaultRegistry }
-      const url = scopeUrls.get(scope) ?? (urls.size === 1 ? urls.values().next().value : undefined)
-      if (!(url && urls.has(url))) {
-        throw new Error(
-          `bun.lock packages[${JSON.stringify(key)}] registry is ambiguous; set ${scope}:registry in .npmrc`,
-        )
-      }
-      const credential = credentials.get(url.slice(url.indexOf('//') + 2))
-      return { url, ...authorizationFor(credential, env) }
+    scopes,
+    registry(name: string, tarball: string) {
+      const url = effectiveRegistry(policy, scopes, name, tarball)
+      if (!url) return
+      return { url, ...authorizationFor(credentials.get(url.slice(url.indexOf('//') + 2)), env) }
     },
   }
 }

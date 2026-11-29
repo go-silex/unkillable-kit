@@ -14,9 +14,36 @@ export function canonical(value: unknown): string {
     .join(',')}}`
 }
 
-// Bun 1.4.5 npm.rs:3043–3057 and integrity.rs:54–94, 245–265.
+const algorithms = { sha1: 20, sha256: 32, sha384: 48, sha512: 64 } as const
+type Algorithm = keyof typeof algorithms
+
+function strongestSri(value: string) {
+  let strongest: { algorithm: Algorithm; bytes: Buffer } | undefined
+  for (const entry of value.split(/[\t\n\v\f\r ]+/)) {
+    const match = /^(sha1|sha256|sha384|sha512)-(.+)$/.exec(entry)
+    if (!match || entry.length < 7) continue
+    const algorithm = match[1] as Algorithm
+    const length = algorithms[algorithm]
+    if (strongest && algorithms[strongest.algorithm] >= length) continue
+    const digest = match[2]!.split('?', 1)[0]!.replace(/[=]+$/, '')
+    if (!/^[A-Za-z0-9+/]*$/.test(digest) || digest.length % 4 === 1) continue
+    const bytes = Buffer.from(digest, 'base64')
+    if (bytes.length > length || bytes.toString('base64').replace(/[=]+$/, '') !== digest) continue
+    const padded = Buffer.alloc(length)
+    bytes.copy(padded)
+    strongest = { algorithm, bytes: padded }
+  }
+  if (!strongest) return
+  const { algorithm, bytes } = strongest
+  return `${algorithm}-${bytes.toString('base64').replace(/[=]+$/, '')}${algorithm === 'sha1' ? '=' : '=='}`
+}
+
+// Bun 1.4.5 npm.rs:3043–3057 and integrity.rs:88–161, 246–265 select and
+// serialize the strongest usable SRI, falling back to shasum only without one.
+// bun.lock.rs:1688–1710 and extract_tarball.rs:53–64: no supported digest means no check.
 export function registryIntegrity(dist: Dict | undefined): string | undefined {
-  if (typeof dist?.integrity === 'string' && dist.integrity) return dist.integrity
+  const sri = typeof dist?.integrity === 'string' ? strongestSri(dist.integrity) : undefined
+  if (sri) return sri
   if (typeof dist?.shasum !== 'string') return
   const hex = dist.shasum.slice(0, 40)
   if (hex.length % 2 === 0 && /^[\da-f]+$/i.test(hex))
@@ -170,4 +197,37 @@ export function peerPlaced(packages: Dict, key: string, peer: string): boolean {
     prefix = parentPath(prefix)
   }
   return Array.isArray(packages[peer])
+}
+
+export function dependencyName(key: string) {
+  return key.slice(parentPath(key).length).replace(/^\//, '')
+}
+
+export function parentBundles(manifest: Dict, name: string) {
+  // Bun 1.4.5 npm.rs:2401–2409, 2840–2858 and lockfile/Package.rs:738–744
+  // mark a package's declared edge, including when bundleDependencies is true.
+  const bundles = Object.hasOwn(manifest, 'bundleDependencies')
+    ? manifest.bundleDependencies
+    : manifest.bundledDependencies
+  if (!(bundles === true || (Array.isArray(bundles) && bundles.includes(name)))) return false
+  return (
+    [manifest.dependencies, manifest.optionalDependencies, manifest.peerDependencies].some(
+      (group) => typeof object(group)?.[name] === 'string',
+    ) || object(object(manifest.peerDependenciesMeta)?.[name])?.optional === true
+  )
+}
+
+export function unresolvedEdges(
+  manifest: Dict,
+  key: string,
+  packages: Dict,
+  placedNames: Set<string>,
+) {
+  const optional = dependencyMap(manifest.optionalDependencies)
+  // Bun 1.4.5 bun.lock.rs:302–320, 3525–3540: only optional dependencies
+  // (not optional peers, resolver_hooks.rs:210–216) emit this marker when
+  // unresolved and a same-name package exists elsewhere.
+  return [...optional.keys()]
+    .sort()
+    .filter((name) => placedNames.has(name) && !peerPlaced(packages, key, name))
 }

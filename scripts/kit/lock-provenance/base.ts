@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { parseJsoncStrict } from '../lib/jsonc-strict'
 import { type Dict, record } from './input'
+import { historicalLockPolicy, type Policy } from './policy'
 
 export type Git = (root: string, args: string[]) => string | undefined
 
@@ -31,7 +32,7 @@ function pushBefore(env: NodeJS.ProcessEnv): string | undefined {
   }
 }
 
-type Base = { label: string; packages?: Dict }
+export type Base = { label: string; packages?: Dict; npmrc?: string; policy?: Policy }
 const allRows = (why: string): Base => ({ label: `none (${why})` })
 
 function baseRevision(
@@ -74,7 +75,20 @@ export function resolveBase(
   if (text === undefined) return allRows(`no bun.lock at ${rev}`)
   try {
     const lock = record(parseJsoncStrict(text), 'base bun.lock')
-    return { label: rev, packages: record(lock.packages, 'base bun.lock packages') }
+    const blob = (path: string) => run('cat-file', 'blob', `${rev}:${path}`)
+    const npmrc = blob('.npmrc')
+    let policy: Policy | undefined
+    try {
+      policy = historicalLockPolicy(blob)
+    } catch {
+      // Without a readable policy, base registry bindings cannot establish equality.
+    }
+    return {
+      label: rev,
+      packages: record(lock.packages, 'base bun.lock packages'),
+      ...(npmrc === undefined ? {} : { npmrc }),
+      ...(policy === undefined ? {} : { policy }),
+    }
   } catch {
     return allRows(`cannot parse bun.lock at ${rev}`)
   }

@@ -35,7 +35,18 @@ export function testRegistryBases(scratch: string) {
   const empty = git('commit-tree', git('write-tree'), '-m', 'without lock')
   const packages = { tslib: ['tslib@2.8.1', '', {}, 'hash'] }
   writeFileSync(join(root, 'bun.lock'), JSON.stringify({ lockfileVersion: 2, packages }))
-  git('add', 'bun.lock')
+  const npmrc = '@sample:registry=https://base.example.invalid/npm/\n'
+  writeFileSync(join(root, '.npmrc'), npmrc)
+  mkdirSync(join(root, 'config/kit'), { recursive: true })
+  writeFileSync(
+    join(root, 'config/kit/lock-policy.json'),
+    JSON.stringify({
+      sources: [],
+      scopes: { '@sample': 'https://base.example.invalid/npm/' },
+      trustedDependencies: [],
+    }),
+  )
+  git('add', 'bun.lock', '.npmrc', 'config/kit/lock-policy.json')
   const tree = git('write-tree')
   const baseline = git('commit-tree', tree, '-p', empty, '-m', 'base with lock')
   const branch = git('commit-tree', tree, '-p', empty, '-m', 'other parent')
@@ -44,10 +55,18 @@ export function testRegistryBases(scratch: string) {
   git('add', 'bun.lock')
   const malformed = git('commit-tree', git('write-tree'), '-m', 'malformed lock')
   git('update-ref', 'HEAD', merge)
+  writeFileSync(join(root, '.npmrc'), '@sample:registry=https://head.example.invalid/npm/\n')
 
   const pr = { GITHUB_ACTIONS: 'true', GITHUB_EVENT_NAME: 'pull_request', GITHUB_SHA: merge }
   const base = (env: NodeJS.ProcessEnv = {}) => resolveBase(root, false, env, reader)
-  assert.deepEqual(base(pr), { label: baseline, packages })
+  const assertBase = ({ policy, ...result }: ReturnType<typeof resolveBase>) => {
+    assert.deepEqual(result, { label: baseline, packages, npmrc })
+    assert.deepEqual(
+      [...(policy?.scopes.get('@sample') ?? [])],
+      ['https://base.example.invalid/npm/'],
+    )
+  }
+  assertBase(base(pr))
   assert.match(base({ ...pr, GITHUB_SHA: baseline }).label, /none .*not the two-parent merge/)
   git('update-ref', 'HEAD', baseline)
   assert.match(base({ ...pr, GITHUB_SHA: baseline }).label, /none .*not the two-parent merge/)
@@ -67,7 +86,7 @@ export function testRegistryBases(scratch: string) {
     assert.match(base(push).label, reason)
   }
   writeFileSync(event, JSON.stringify({ before: baseline }))
-  assert.deepEqual(base(push), { label: baseline, packages })
+  assertBase(base(push))
   assert.match(
     base({ ...push, GITHUB_EVENT_NAME: 'workflow_dispatch' }).label,
     /none .*GitHub event/,
@@ -76,7 +95,7 @@ export function testRegistryBases(scratch: string) {
   const advanced = git('commit-tree', tree, '-p', baseline, '-m', 'remote advanced')
   git('update-ref', 'refs/remotes/origin/main', advanced)
   git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main')
-  assert.deepEqual(base(), { label: baseline, packages })
+  assertBase(base())
   assert.deepEqual(
     resolveBase(root, true, pr, () => assert.fail('git called for --all')),
     {

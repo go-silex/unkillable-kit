@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
-import { randomUUID } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Dict } from './input'
 import data from './packuments.fixture.json'
+import { checkTreeSettings, lockPolicy } from './policy'
 import { checkRegistry } from './registry'
+import { testRegistryBindings } from './test-bindings.fixture'
 import { testRegistryProjection } from './test-projection.fixture'
 
 type Name = keyof typeof data
@@ -15,6 +16,25 @@ const rollup = '@rollup/rollup-linux-x64-gnu'
 const babel = '@babel/parser'
 const versionDoc = data[rollup].versions['4.52.5']
 const scopeTarball = versionDoc.dist.tarball.replace(npm, scoped)
+
+function fixturePackument(
+  url: string,
+  scope: string | undefined,
+  packuments: Record<string, unknown> | undefined,
+) {
+  const name = decodeURIComponent(new URL(url).pathname.replace(/^\/(?:npm\/)?/, '')) as Name
+  if (packuments && Object.hasOwn(packuments, name)) return packuments[name]
+  if (!(scope && name === rollup) || url.startsWith(npm)) return data[name]
+  return {
+    ...data[rollup],
+    versions: {
+      '4.52.5': {
+        ...versionDoc,
+        dist: { ...versionDoc.dist, tarball: versionDoc.dist.tarball.replace(npm, scope) },
+      },
+    },
+  }
+}
 
 // Explicit lock values, independent of the projection under test.
 const good: Record<Name, Row> = {
@@ -56,18 +76,25 @@ const good: Record<Name, Row> = {
   ],
 }
 
-const encode = (rows: Record<string, Row>) => JSON.stringify({ lockfileVersion: 2, packages: rows })
+const encode = (rows: Record<string, Row>, packageExtensions?: Dict) =>
+  JSON.stringify({ lockfileVersion: 2, packages: rows, packageExtensions })
 export type RegistryCase = {
   base?: Record<string, Row>
+  baseNpmrc?: string
+  baseScope?: string
   rows?: Record<string, Row>
   toml?: string
   npmrc?: string
-  scope?: boolean
+  scope?: boolean | string
+  productScope?: string
+  checkSettings?: boolean
+  packageExtensions?: Dict
   sources?: { id: string; url: string; integrity: string }[]
   env?: NodeJS.ProcessEnv
   now?: string
   replies?: (Response | Error)[]
   packument?: unknown
+  packuments?: Record<string, unknown>
   expected?: RegExp | ((error: Error) => boolean)
 }
 
@@ -77,54 +104,63 @@ export async function testRegistryCases(scratch: string) {
   const write = (file: string, contents: string) => writeFileSync(join(root, file), contents)
   async function run({
     base,
+    baseNpmrc,
+    baseScope,
     rows = { tslib: good.tslib },
     toml = '',
     npmrc = '',
     scope,
+    productScope,
+    checkSettings,
+    packageExtensions,
     sources = [],
     env = {},
     now = '2025-10-24T00:00:00Z',
     replies,
     packument,
+    packuments,
     expected,
   }: RegistryCase = {}) {
-    write('bun.lock', encode(rows))
+    write('bun.lock', encode(rows, packageExtensions))
     write('bunfig.toml', toml)
     write('.npmrc', npmrc)
-    write(
-      'config/kit/lock-policy.json',
+    const scopeRegistry = scope === true ? scoped : scope || undefined
+    const policy = (registry: string | undefined, pins: RegistryCase['sources'] = []) =>
       JSON.stringify({
-        sources,
-        scopes: scope ? { '@rollup': scoped } : {},
+        sources: pins,
+        scopes: registry ? { '@rollup': registry } : {},
         trustedDependencies: [],
-      }),
-    )
+      })
+    write('config/kit/lock-policy.json', policy(scopeRegistry, sources))
+    mkdirSync(join(root, 'config/product'), { recursive: true })
+    write('config/product/lock-policy.json', policy(productScope))
+    const baseBlobs: Record<string, string | undefined> = {
+      'bun.lock': base && encode(base),
+      '.npmrc': baseNpmrc,
+      'config/kit/lock-policy.json': baseScope && policy(baseScope),
+    }
     const calls: { url: string; authorization: string | null }[] = []
-    const result = checkRegistry(root, !base, {
-      env,
-      now: () => Date.parse(now),
-      git: (_root, args) => (args[0] === 'cat-file' ? encode(base!) : 'a'.repeat(40)),
-      async fetch(url, init) {
-        const headers = new Headers(init.headers)
-        assert.equal(headers.get('Accept'), 'application/json')
-        assert.equal(init.redirect, 'error')
-        assert.ok(init.signal)
-        calls.push({ url, authorization: headers.get('Authorization') })
-        const reply = replies?.shift()
-        if (reply instanceof Error) throw reply
-        const name = decodeURIComponent(new URL(url).pathname.replace(/^\/(?:npm\/)?/, '')) as Name
-        const body =
-          scope && name === rollup
-            ? {
-                ...data[rollup],
-                versions: {
-                  '4.52.5': { ...versionDoc, dist: { ...versionDoc.dist, tarball: scopeTarball } },
-                },
-              }
-            : data[name]
-        return reply ?? Response.json(packument ?? body)
-      },
-    })
+    const result = (async () => {
+      if (checkSettings) checkTreeSettings(root, lockPolicy(root))
+      return checkRegistry(root, !base, {
+        env,
+        now: () => Date.parse(now),
+        git: (_root, args) =>
+          args[0] === 'cat-file' ? baseBlobs[args[2]?.split(':', 2)[1] ?? ''] : 'a'.repeat(40),
+        async fetch(url, init) {
+          const headers = new Headers(init.headers)
+          assert.equal(headers.get('Accept'), 'application/json')
+          assert.equal(init.redirect, 'error')
+          assert.ok(init.signal)
+          calls.push({ url, authorization: headers.get('Authorization') })
+          const reply = replies?.shift()
+          if (reply instanceof Error) throw reply
+          return (
+            reply ?? Response.json(packument ?? fixturePackument(url, scopeRegistry, packuments))
+          )
+        },
+      })
+    })()
     if (expected) await assert.rejects(result, expected)
     else assert.equal((await result).requests, calls.length)
     assert.equal(replies?.length ?? 0, 0, 'unconsumed reply')
@@ -186,6 +222,7 @@ export async function testRegistryCases(scratch: string) {
   })
   await run({ rows: { [rollup]: [scopeRow[0], '', { os: 'linux', cpu: 'x64' }, scopeRow[3]] } })
   await testRegistryProjection(run)
+  await testRegistryBindings(run, good, rollup, scoped)
   const tslib = data.tslib.versions['2.8.1']
   await run({
     rows: { tslib: [good.tslib[0], '', {}, 'sha1-YS7+TtI11Wfoq6Xypfq3AoCt6D8='] },
@@ -244,48 +281,4 @@ export async function testRegistryCases(scratch: string) {
     expected: /integrity.*regenerate/,
   })
   await run({ now: young, packument: { versions: data.tslib.versions } })
-
-  const credential = (kind: string, value: string) =>
-    `//scope.example.invalid/npm/:${kind}=${value}\n`
-  const variable = 'SCOPE_TOKEN'
-  const reference = `\${${variable}}`
-  const npmrc = `@rollup:registry=${scoped}\n${credential('_authToken', reference)}`
-  const scopedCase = { scope: true, npmrc, rows: { [rollup]: scopeRow } }
-  const sample = randomUUID()
-  const redacted = (expected: RegExp) => (error: Error) => {
-    assert.ok(!error.message.includes(sample), 'scope credential leaked in a refusal')
-    return expected.test(error.message)
-  }
-  const sent = await run({
-    ...scopedCase,
-    rows: { ...scopedCase.rows, tslib: good.tslib },
-    env: { SCOPE_TOKEN: sample },
-  })
-  const scopedCall = sent.find((call) => call.url.startsWith(scoped))
-  assert.ok(scopedCall?.authorization === `Bearer ${sample}`, 'scoped bearer was not sent')
-  assert.equal(scopedCall.url, `${scoped}@rollup%2frollup-linux-x64-gnu`)
-  const publicCalls = sent.filter((call) => call.url.startsWith(npm))
-  assert.equal(publicCalls.length, 1)
-  assert.equal(publicCalls[0]?.url, `${npm}tslib`)
-  assert.ok(publicCalls[0]?.authorization === null, 'credential on public call')
-  for (const kind of ['_authToken', '_auth']) {
-    const calls = await run({
-      ...scopedCase,
-      npmrc: credential(kind, sample),
-      expected: redacted(/must use an environment variable/),
-    })
-    assert.equal(calls.length, 0)
-  }
-  const denied = await run({
-    ...scopedCase,
-    replies: [new Response(null, { status: 401 })],
-    expected: /401.*environment variable SCOPE_TOKEN/,
-  })
-  assert.equal(denied[0]?.authorization, null)
-  await run({
-    ...scopedCase,
-    env: { SCOPE_TOKEN: sample },
-    replies: [new Error(sample), new Error(sample)],
-    expected: redacted(/could not be reached/),
-  })
 }

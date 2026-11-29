@@ -7,7 +7,7 @@ const scopeShape = /^@[\w.-]+$/
 const sourceKey = (id: string, url: string, integrity: string) =>
   JSON.stringify([id, url, integrity])
 
-function registryUrl(value: string): string | undefined {
+export function registryUrl(value: string): string | undefined {
   if (!/^https?:\/\//i.test(value) || value.includes('${') || /[\s\\]/.test(value)) return undefined
   try {
     const url = new URL(value)
@@ -69,21 +69,18 @@ function addPolicy(policy: Policy, config: Dict) {
   for (const name of list) policy.trusted.add(name)
 }
 
-export function lockPolicy(root: string): Policy {
-  const isProduct = lstatSync(join(root, 'config/product/inheritance.json'), {
-    throwIfNoEntry: false,
-  })
+function readPolicy(read: (file: string) => string | undefined, repairFile: string): Policy {
   const policy: Policy = {
     sources: new Set(),
     scopes: new Map(),
     trusted: new Set(),
-    repairFile: isProduct ? policyFiles[1] : policyFiles[0],
+    repairFile,
   }
   for (const file of policyFiles) {
     try {
-      if (file === policyFiles[1] && !lstatSync(join(root, file), { throwIfNoEntry: false }))
-        continue
-      addPolicy(policy, record(parseJson(readText(root, file)), 'policy'))
+      const contents = read(file)
+      if (contents === undefined) continue
+      addPolicy(policy, record(parseJson(contents), 'policy'))
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
       throw new Error(`${file} cannot be read: ${message}; fix the policy file`)
@@ -92,20 +89,44 @@ export function lockPolicy(root: string): Policy {
   return policy
 }
 
+export function lockPolicy(root: string): Policy {
+  const isProduct = lstatSync(join(root, 'config/product/inheritance.json'), {
+    throwIfNoEntry: false,
+  })
+  return readPolicy(
+    (file) =>
+      file === policyFiles[0] || lstatSync(join(root, file), { throwIfNoEntry: false })
+        ? readText(root, file)
+        : undefined,
+    isProduct ? policyFiles[1] : policyFiles[0],
+  )
+}
+
+export function historicalLockPolicy(read: (file: string) => string | undefined): Policy {
+  return readPolicy(read, policyFiles[0])
+}
+
 export function sourceListed(policy: Policy, id: string, url: string, integrity: string): boolean {
   return policy.sources.has(sourceKey(id, url, integrity))
 }
 
 export function scopeSourceListed(policy: Policy, name: string, url: string): boolean {
+  return scopeRegistryForUrl(policy, name, url) !== undefined
+}
+
+export function scopeRegistryForUrl(policy: Policy, name: string, url: string): string | undefined {
   const scope = name.slice(0, name.indexOf('/'))
   const registries = policy.scopes.get(scope)
-  if (!registries) return false
+  if (!registries) return
   const canonical = registryUrl(url)
-  if (!canonical) return false
+  if (!canonical) return
+  let best: string | undefined
   for (const base of registries) {
-    if (url.startsWith(base) && canonical.startsWith(base)) return true
+    if (url.startsWith(base) && canonical.startsWith(base) && base.length > (best?.length ?? 0)) {
+      best = base
+    }
   }
-  return false
+  return best
 }
 
 // Bun 1.4.5: PackageManager.rs:1326–1380 and 1911–1952 (lifecycle env and npmrc path);
@@ -153,12 +174,15 @@ function credentialTargetListed(policy: Policy, authority: string, path: string)
   // Bun's scheme-less .npmrc keys lowercase the host but keep their path and explicit port
   // (src/ini/lib.rs:1014–1040). Compare that key to the canonical registry, not a prefix.
   const target = `${authority.toLowerCase()}${path}`
+  let listed = false
   for (const urls of policy.scopes.values()) {
     for (const url of urls) {
-      if (url.slice(url.indexOf('//') + 2) === target) return true
+      if (url.slice(url.indexOf('//') + 2) !== target) continue
+      if (url.startsWith('http:')) throw new Error('.npmrc: registry credentials require HTTPS')
+      listed = true
     }
   }
-  return false
+  return listed
 }
 
 function checkRegistryCredential(key: string, value: string, policy: Policy): boolean {

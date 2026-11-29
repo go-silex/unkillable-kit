@@ -27,8 +27,10 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   version new to the lock must be older than `minimumReleaseAge` unless listed in
   `minimumReleaseAgeExcludes`. A lock change needs network access; an unchanged lock needs
   none. `--all` checks every row (go-silex/unkillable-kit#266). **Product action:** none,
-  unless the Product's root `.npmrc` holds a literal registry credential: reference an
-  environment variable instead (`//<registry>/:_authToken=${NAME}`).
+  unless the Product's root `.npmrc` holds a registry credential that is literal or for an
+  `http:` registry — reference an environment variable (`//<registry>/:_authToken=${NAME}`)
+  for an HTTPS registry — or a new or changed row is one that `packageExtensions` extends:
+  remove that rule, or keep the row unchanged.
 
 ### UI
 
