@@ -9,6 +9,7 @@ const lockKeys = [
   'workspaces',
   'trustedDependencies',
   'patchedDependencies',
+  'packageExtensions',
   'overrides',
   'packages',
   'catalog',
@@ -127,8 +128,9 @@ function checkResolved(
   override: string | undefined,
   where: string,
 ) {
-  const hasAlias = spec.startsWith('npm:')
-  const alias = hasAlias ? splitId(spec.slice(4)) : undefined
+  const selected = override ?? spec
+  const hasAlias = selected.startsWith('npm:')
+  const alias = hasAlias ? splitId(selected.slice(4)) : undefined
   if (hasAlias && !alias) throw new Error(`${where} has a malformed npm alias; ${repair}`)
   const expected = alias?.name ?? dep
   if (result.name !== expected) {
@@ -136,10 +138,11 @@ function checkResolved(
   }
   // Bun may retain a served peer outside its declared range (bun.lock.rs:3067–3086).
   if (group === 'peerDependencies') return
-  const declared = alias?.spec ?? spec
-  const effective = override ?? declared
+  // A protocol or dist-tag override is name-only (source policy still applies); an alias
+  // override, like an alias spec, is checked against its target range.
+  const effective = alias?.spec ?? selected
   if (
-    isRange(declared) &&
+    isRange(effective) &&
     !(version.test(result.spec) && Bun.semver.satisfies(result.spec, effective))
   ) {
     throw new Error(
@@ -213,6 +216,30 @@ function checkReachability(pending: string[], edges: ReadonlyMap<string, string[
   }
 }
 
+// bun.lock.rs:1928–1932 reads applied records, not rules. The manifest supplies rules;
+// install_with_manager.rs:256–269, 826–864 and 1633–1645 reject reconciliation in frozen mode.
+// Existing edges are already in `packages`; see package_extensions.rs:330–348 and 681–741.
+function checkPackageExtensions(value: unknown) {
+  for (const [id, entry] of Object.entries(record(value, 'bun.lock packageExtensions', repair))) {
+    const label = `bun.lock packageExtensions[${JSON.stringify(id)}]`
+    const parsed = splitId(id)
+    if (!(parsed && version.test(parsed.spec))) {
+      throw new Error(`${label} must name a registry package version; ${repair}`)
+    }
+    const fields = Object.entries(record(entry, label, repair))
+    if (fields.length === 0) throw new Error(`${label} must contain an edge list; ${repair}`)
+    for (const [key, list] of fields) {
+      if (!['dependencies', 'peerDependencies', 'optionalPeers'].includes(key)) {
+        throw new Error(`${label} has an unknown edge list; ${repair}`)
+      }
+      const entries = names(list, `${label} ${key}`, repair)
+      if (entries.length === 0 || new Set(entries).size !== entries.length) {
+        throw new Error(`${label} ${key} must contain distinct package names; ${repair}`)
+      }
+    }
+  }
+}
+
 export function checkGraph(lock: Dict, policy: Policy) {
   // v2 tightens Bun's integrity and Git-tag validation without changing these tuples or keys.
   // v3 adds scoped override objects, which this graph check cannot interpret (bun.lock.rs:87–109).
@@ -228,6 +255,7 @@ export function checkGraph(lock: Dict, policy: Policy) {
     if (!lockKeys.includes(key))
       throw new Error(`bun.lock unknown top-level key ${JSON.stringify(key)}; ${repair}`)
   }
+  if (Object.hasOwn(lock, 'packageExtensions')) checkPackageExtensions(lock.packageExtensions)
   const workspaces = record(lock.workspaces, 'bun.lock workspaces', repair)
   const rows = new Map<string, Row>()
   for (const [key, value] of Object.entries(record(lock.packages, 'bun.lock packages', repair))) {

@@ -169,6 +169,9 @@ function checkRegistryCredential(key: string, value: string, policy: Policy): bo
   const kind = match[3]!.toLowerCase()
   const fileSetting = kind === 'certfile' || kind === 'keyfile'
   if (!(fileSetting || registryCredentials.has(kind))) return false
+  if (registryCredentials.has(kind) && !path.endsWith('/')) {
+    throw new Error('.npmrc: add the trailing / to the registry credential target')
+  }
   if (!(plainCredentialTarget.test(authority) && plainCredentialPath.test(path))) {
     throw new Error(
       '.npmrc: registry credential target cannot be checked; use a plain registry URL',
@@ -182,15 +185,15 @@ function checkRegistryCredential(key: string, value: string, policy: Policy): bo
   }
   if (!credentialTargetListed(policy, authority, path)) {
     throw new Error(
-      `.npmrc: ${key} is not allowed; list the exact registry in scopes in ${policy.repairFile} or remove the credential`,
+      `.npmrc: ${key} is not allowed; use the exact registry from scopes in ${policy.repairFile}, omitting any default port, or remove the credential`,
     )
   }
   return true
 }
 
 function checkNpmrcSetting(source: string, lineNumber: number, policy: Policy) {
-  // Accept only a plain subset of Bun's ini syntax (lib.rs:199, 402–443, 626).
-  const line = trimIni(source)
+  // Bun splits on LF and drops one final CR (src/ini/lib.rs:199–216).
+  const line = trimIni(source.endsWith('\r') ? source.slice(0, -1) : source)
   const cannotCheck = `.npmrc:${lineNumber} cannot be checked; use a plain key=value setting or remove the line`
   if (nonprinting.test(line)) throw new Error(cannotCheck)
   if (!line || line.startsWith('#') || line.startsWith(';')) return
@@ -215,16 +218,20 @@ function checkNpmrcSetting(source: string, lineNumber: number, policy: Policy) {
   }
 }
 
+// Union of all install modes in PackageManager.rs:2694–2700 and dotenv/env_loader.rs:38–48, 690–733.
+const installEnvFile = /^\.env(?:\.(?:production|development|test))?(?:\.local)?$/
+
 export function checkTreeSettings(root: string, policy: Policy) {
   for (const file of readdirSync(root).sort()) {
-    if (file !== '.npmrc' && file !== '.env' && !file.startsWith('.env.')) continue
+    const name = file.toLowerCase()
+    if (name !== '.npmrc' && !installEnvFile.test(name)) continue
     let text: string
     try {
       text = readText(root, file)
     } catch {
       throw new Error(`${file} cannot be read; make it a readable root settings file or remove it`)
     }
-    if (file === '.npmrc') {
+    if (name === '.npmrc') {
       const lines = text.split('\n')
       for (const [index, line] of lines.entries()) checkNpmrcSetting(line, index + 1, policy)
     } else {

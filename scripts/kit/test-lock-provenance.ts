@@ -215,6 +215,35 @@ try {
     /unknown top-level key "__proto__"/,
   )
   verify(
+    'applied extension metadata',
+    lock((value) => {
+      value.packageExtensions = { [parentRow[0]]: { dependencies: [leaf] } }
+    }),
+  )
+  for (const metadata of [
+    [],
+    { [parent]: { dependencies: [leaf] } },
+    { [parentRow[0]]: { optionalDependencies: [leaf] } },
+    { [parentRow[0]]: { dependencies: '^1' } },
+    { [parentRow[0]]: { dependencies: [leaf, leaf] } },
+  ]) {
+    verify(
+      'invalid applied extension metadata',
+      lock((value) => {
+        value.packageExtensions = metadata
+      }),
+      /bun\.lock packageExtensions/,
+    )
+  }
+  verify(
+    'extension dependencies still need an audited range',
+    lock((value) => {
+      value.packageExtensions = { [parentRow[0]]: { dependencies: [leaf] } }
+      value.packages[parent]![2] = { dependencies: { [leaf]: '^2' } }
+    }),
+    /outside "\^2"/,
+  )
+  verify(
     'package row must be a tuple',
     lock((value) => {
       Reflect.set(value.packages, parent, parent)
@@ -367,7 +396,8 @@ try {
     '[example]',
     'color[]=true',
     'color',
-    'color=true\r',
+    'color=tr\rue',
+    'color=true\r\r',
     'color=true\u2028',
     'color=true\u2029',
     'color=true\u0000',
@@ -375,6 +405,15 @@ try {
   ]) {
     verify('unparseable .npmrc line', file('.npmrc', `${line}\n`), /\.npmrc:1 cannot be checked/)
   }
+  verify(
+    'CRLF npmrc',
+    file('.npmrc', `# comment\r\ncolor=true\r\n@fixture:registry=${registry}\r\n`),
+  )
+  verify(
+    'case-insensitive npmrc filename',
+    file('.NPMRC', 'registry=unused\n'),
+    /\.npmrc: registry is not allowed/,
+  )
   verify(
     'scope not in policy',
     file(kitFile, json(basePolicy)),
@@ -436,9 +475,27 @@ try {
     verify(
       'credential for unlisted registry',
       scopedCredential(target),
-      /\.npmrc: .* is not allowed; list the exact registry/,
+      /\.npmrc: .* is not allowed; use the exact registry/,
     )
   }
+  verify(
+    'credential target needs trailing slash',
+    scopedCredential('packages.example.invalid:8443'),
+    /add the trailing \/ to the registry credential target/,
+  )
+  const defaultPortCredential =
+    (target: string): Mutation =>
+    (files) => {
+      const privateRegistry = 'https://packages.example.invalid/'
+      files[productFile] = json({ ...basePolicy, scopes: { '@private': privateRegistry } })
+      files['.npmrc'] += `@private:registry=${privateRegistry}\n//${target}:_authToken=unused\n`
+    }
+  verify('credential omits the default port', defaultPortCredential('packages.example.invalid/'))
+  verify(
+    'credential default port repair',
+    defaultPortCredential('packages.example.invalid:443/'),
+    /omitting any default port/,
+  )
   for (const kind of ['certfile', 'keyfile']) {
     verify(
       'TLS credential file setting',
@@ -458,6 +515,19 @@ try {
     file('.env', 'APP_ENV="test"\n# BUN_CONFIG_REGISTRY=example.invalid\n'),
   )
   verify('unrelated app proxy setting', file('.env.local', 'APP_API_PROXY="unused"\n'))
+  verify('dotenv example is not loaded', file('.env.example', 'HTTP_PROXY=""\n'))
+  for (const name of [
+    '.ENV',
+    '.env.local',
+    '.env.production',
+    '.env.production.local',
+    '.env.development',
+    '.env.development.local',
+    '.env.test',
+    '.env.test.local',
+  ]) {
+    verify('install dotenv filename', file(name, 'HTTP_PROXY=""\n'), /HTTP_PROXY is not allowed/)
+  }
   verify(
     'unreadable env file',
     (_, cwd) => {
@@ -501,8 +571,8 @@ try {
   ]) {
     verify(
       `dotenv ${label}`,
-      file('.env.untracked', `  export ${key} = "" # comment\r\n`),
-      new RegExp(`\\.env\\.untracked: ${key} is not allowed`, 'i'),
+      file('.env.production.local', `  export ${key} = "" # comment\r\n`),
+      new RegExp(`\\.env\\.production\\.local: ${key} is not allowed`, 'i'),
     )
   }
   verify(
@@ -642,6 +712,36 @@ try {
     lock((value) => {
       value.overrides = { [leaf]: '~1.0.0' }
     }),
+  )
+  for (const target of ['next', 'catalog:example']) {
+    verify(
+      'non-range override leaves range checking to source selection',
+      lock((value) => {
+        value.overrides = { [leaf]: target }
+      }),
+    )
+  }
+  verify(
+    'alias override checks target range',
+    lock((value) => {
+      value.overrides = { [leaf]: `npm:${leaf}@^2` }
+    }),
+    /outside "\^2"/,
+  )
+  const overriddenAlias = '@fixture/replacement'
+  verify(
+    'alias override selects the replacement name',
+    lock((value) => {
+      value.overrides = { [leaf]: `npm:${overriddenAlias}@1.0.0` }
+      value.packages[leaf]![0] = `${overriddenAlias}@1.0.0`
+    }),
+  )
+  verify(
+    'alias override still requires the replacement name',
+    lock((value) => {
+      value.overrides = { [leaf]: `npm:${overriddenAlias}@1.0.0` }
+    }),
+    /expected @fixture\/replacement/,
   )
   verify(
     'alias resolves a distinct target',
