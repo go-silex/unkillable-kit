@@ -1,3 +1,4 @@
+import { changelogEn } from './changelog-catalog'
 import { flowsEn } from './flows-catalog'
 import { foundationsEn } from './foundations-catalog'
 import type { Messages } from './fr'
@@ -150,9 +151,7 @@ export const en: Messages = {
   taskCommentAdded: 'Comment added',
   navSettings: 'Settings',
   navChangelog: "What's new",
-  changelogTitle: "What's new",
-  changelogDesc: 'What changed in the kit (app-owned demo notes).',
-  changelogEmpty: 'No release notes yet.',
+  ...changelogEn,
   navDesignSystem: 'Design system',
   navPlatform: 'Platform',
   navSecondary: 'More',

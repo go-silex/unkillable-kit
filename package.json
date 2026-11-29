@@ -55,6 +55,7 @@
     "test:deps-guard": "bun --no-env-file --config=config/kit/bunfig.gates.toml scripts/kit/test-deps-guard.ts && bun --no-env-file --config=config/kit/bunfig.gates.toml scripts/kit/test-deps-label.ts",
     "actions-pin:check": "bun --no-env-file --config=config/kit/bunfig.gates.toml run scripts/kit/check-actions-pin.ts",
     "test:actions-pin": "bash scripts/kit/test-actions-pin.sh",
+    "changelog:media": "bun --no-env-file scripts/kit/changelog-media.ts",
     "env:check": "bun --no-env-file --config=config/kit/bunfig.gates.toml run scripts/kit/check-env-sync.ts",
     "i18n:check": "bun run --filter @kit/example-web test -- src/messages/messages.contract.test.ts && bun run --filter @kit/example-api test -- src/messages/messages.contract.test.ts",
     "license:check": "bun --no-env-file --config=config/kit/bunfig.gates.toml run scripts/kit/licenseChecker.ts && bun --no-env-file --config=config/kit/bunfig.gates.toml run scripts/kit/licenseChecker.ts --self-test",

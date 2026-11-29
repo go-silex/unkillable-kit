@@ -5,15 +5,22 @@ describe('buildSpaCsp', () => {
   it('same-origin only when API base is empty (dev proxy)', () => {
     const csp = buildSpaCsp(undefined)
     expect(spaConnectSrc(undefined)).toEqual(["'self'"])
-    expect(csp).toContain("connect-src 'self'")
-    expect(csp).not.toContain('api.boilerplate.roxabi.dev')
+    expect(csp.split('; ')).toEqual(
+      expect.arrayContaining(["connect-src 'self'", "img-src 'self' data:", "media-src 'self'"]),
+    )
     expect(csp).not.toContain('ws:')
     expect(csp).toContain("frame-ancestors 'none'")
   })
 
   it('adds VITE_API_URL origin for split-origin showcase', () => {
-    const csp = buildSpaCsp('https://api.boilerplate.roxabi.dev')
-    expect(csp).toContain('https://api.boilerplate.roxabi.dev')
+    const csp = buildSpaCsp('https://api.example.com/gateway')
+    expect(csp.split('; ')).toEqual(
+      expect.arrayContaining([
+        "connect-src 'self' https://api.example.com",
+        "img-src 'self' https://api.example.com data:",
+        "media-src 'self' https://api.example.com",
+      ]),
+    )
     expect(csp).not.toContain('ws:')
     expect(csp).not.toContain('wss:')
   })

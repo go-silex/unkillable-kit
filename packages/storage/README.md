@@ -25,6 +25,13 @@ directly to `Response` to stream the bytes without buffering them with `text()`;
 `text()` remains available when the caller actually needs text. The optional
 `httpMetadata.contentType` can populate the response's content type.
 
+For a partial download, pass `get(parts, { range: { offset, length } })`
+(with `length` optional) or `get(parts, { range: { suffix } })`. Offsets and
+lengths are in bytes. `head(parts)` returns the object's key and, when supplied
+by the binding, its full `size` and quoted `httpEtag`; it returns `null` if
+the object is absent. The app interprets HTTP range headers and sets the
+response status and headers.
+
 ```ts
 import { StorageClient, type KitR2Bucket } from '@kit/storage'
 

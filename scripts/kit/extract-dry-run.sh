@@ -10,8 +10,9 @@
 set -euo pipefail
 
 ROOT="${EXTRACT_ROOT:-$(cd "$(dirname "$0")/../.." && pwd)}"
-# The kit's empty Bun config for gate steps, resolved from this script's tree before the cd.
-GATE_BUNFIG="$(cd "$(dirname "$0")/../.." && pwd)/config/kit/bunfig.gates.toml"
+# Gate tooling belongs to this script's tree even when EXTRACT_ROOT selects a fixture.
+GATE_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+GATE_BUNFIG="$GATE_ROOT/config/kit/bunfig.gates.toml"
 # shellcheck source=lib/kit-apps.sh
 source "$(dirname "$0")/lib/kit-apps.sh"
 cd "$ROOT"
@@ -49,6 +50,62 @@ search_q() {
   fi
 }
 
+search_changelog_runtime_import() (
+  local src="$PWD/$1/src"
+  [[ -d "$src" ]] || return 1
+  cd "$GATE_ROOT" || exit 1
+  bun --no-env-file --config="$GATE_BUNFIG" - "$src" <<'JS'
+import { readdirSync, readFileSync } from 'node:fs'
+import { join, relative } from 'node:path'
+import { parseSync, Visitor } from 'oxc-parser'
+import { runtimeExtension, shippingSource } from './scripts/kit/root-gate-better-auth-source.ts'
+
+const [src] = process.argv.slice(2)
+const specifiers = new Set(['@kit/changelog', '@kit/changelog/server', '@kit/changelog/react'])
+let foundDynamicImport = false
+const visitor = new Visitor({
+  ImportExpression({ source }) {
+    foundDynamicImport ||= source.type === 'Literal' && specifiers.has(source.value)
+  },
+})
+
+function isRuntimeImport(node) {
+  if (!specifiers.has(node.source?.value)) return false
+  switch (node.type) {
+    case 'ImportDeclaration':
+      return node.importKind !== 'type' &&
+        (node.specifiers.length === 0 || node.specifiers.some((s) => s.importKind !== 'type'))
+    case 'ExportNamedDeclaration':
+      return node.exportKind !== 'type' &&
+        (node.specifiers.length === 0 || node.specifiers.some((s) => s.exportKind !== 'type'))
+    case 'ExportAllDeclaration':
+      return node.exportKind !== 'type'
+    default:
+      return false
+  }
+}
+
+function hasImport(dir) {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const path = join(dir, entry.name)
+    const sourcePath = relative(src, path)
+    if (entry.isDirectory()) {
+      if (shippingSource(`${sourcePath}/`) && hasImport(path)) return true
+    }
+    if (!entry.isFile() || !runtimeExtension.test(sourcePath) || !shippingSource(sourcePath)) continue
+    const { program, errors } = parseSync(path, readFileSync(path, 'utf8'))
+    if (errors.length) continue
+    if (program.body.some(isRuntimeImport)) return true
+    visitor.visit(program)
+    if (foundDynamicImport) return true
+  }
+  return false
+}
+
+process.exitCode = hasImport(src) ? 0 : 1
+JS
+)
+
 echo "== extract-dry-run: mode=${MODE} identity=${IDENTITY} classified=${CLASSIFIED} =="
 echo "== extract-dry-run: tree sanity =="
 
@@ -70,6 +127,7 @@ required=(
   packages/notifications/package.json
   packages/api-client/package.json
   packages/i18n/package.json
+  packages/changelog/package.json
   apps/example-api/package.json
   apps/example-web/package.json
   apps/mcp-example/package.json
@@ -216,6 +274,10 @@ search_q '@kit/storage' apps/example-api || {
   echo "example-api must import @kit/storage" >&2
   exit 1
 }
+search_changelog_runtime_import apps/example-api || {
+  echo "example-api must import @kit/changelog at runtime from shipped src/ code" >&2
+  exit 1
+}
 search_q '@kit/email' apps/example-api || {
   echo "example-api must import @kit/email" >&2
   exit 1
@@ -250,6 +312,10 @@ search_q '@kit/types' apps/example-web || {
 }
 search_q '@kit/i18n' apps/example-web || {
   echo "example-web must import @kit/i18n" >&2
+  exit 1
+}
+search_changelog_runtime_import apps/example-web || {
+  echo "example-web must import @kit/changelog at runtime from shipped src/ code" >&2
   exit 1
 }
 search_q '@kit/api-client' apps/example-web || {

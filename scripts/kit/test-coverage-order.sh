@@ -111,7 +111,7 @@ want="$(insert_after apps/example-api apps/acme-api apps/acme-mcp)"
 want="$(
   while IFS= read -r line; do
     printf '%s\n' "${line}"
-    [[ "${line}" == "packages/notifications" ]] && printf '%s\n' packages/extra
+    [[ "${line}" == "packages/changelog" ]] && printf '%s\n' packages/extra
     [[ "${line}" == "apps/mcp-example" ]] && printf '%s\n' apps/acme-web
   done <<<"${want}"
 )"
@@ -124,7 +124,7 @@ write_ext <<'EOF'
 medium packages/feedback
 EOF
 run "extra package added with the extension file alone, kit script byte-identical" 0 \
-  "$(insert_after packages/notifications packages/feedback)" -
+  "$(insert_after packages/changelog packages/feedback)" -
 cmp -s "${SCRIPT}" "${TREE}/scripts/kit/test-coverage.sh" \
   || { echo "  FAIL: fixture script drifted from the kit script" >&2; FAIL=$((FAIL + 1)); }
 

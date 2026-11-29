@@ -5,6 +5,7 @@
  * Locale policy = `catalogs` keys. One key → no switcher (`hasLocaleSwitcher`).
  */
 
+export { type ChangelogMessages, changelogMessages } from './changelog'
 export { type CommandPaletteMessages, commandPaletteMessages } from './command-palette'
 
 export type LocaleCatalogs<L extends string, M> = Record<L, M>

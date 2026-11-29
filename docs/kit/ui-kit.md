@@ -20,7 +20,7 @@ Custom font: import `@kit/ui/base.css` → App fonts → [App tokens](product-co
 
 Modal backdrops: set `--overlay` on `:root` and `.dark` (default 10% black). On `ui:add`, keep `bg-overlay` in `dialog.tsx`, `alert-dialog.tsx`, and `sheet.tsx`.
 
-Keep branding, shells, and release notes in the App. Share changelog code only when two Products need it.
+Keep branding and shells in the App; release notes use `@kit/changelog` behind App-owned routes.
 
 ## Conventions for example-web
 

@@ -12,6 +12,7 @@ import { requestIdMiddleware } from './middleware/request-id'
 import { adminAuditRoutes } from './routes/admin-audit'
 import { adminUsersRoutes } from './routes/admin-users'
 import { authRoutes } from './routes/auth'
+import { changelogRoutes } from './routes/changelog'
 import { demoRoutes } from './routes/demo'
 import { flowsRoutes } from './routes/flows'
 import { healthRoutes } from './routes/health'
@@ -56,6 +57,7 @@ export function createApp() {
   // routes → services → repos (secondary axis)
   app.route('/', healthRoutes)
   app.route('/', authRoutes)
+  app.route('/', changelogRoutes)
   app.route('/', notificationsUserRoutes)
   app.route('/', notificationsInboxRoutes)
   app.route('/', notificationsAdminRoutes)

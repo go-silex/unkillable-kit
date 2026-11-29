@@ -80,14 +80,14 @@ assert_output() {
 
 seed_extract_gate_stubs() {
   local dir="$1"
-  mkdir -p "${dir}/packages"/{core,types,auth,db,storage,ui,email,mcp,flows,tasks,comments,notifications,api-client,i18n}
+  mkdir -p "${dir}/packages"/{core,types,auth,db,storage,ui,email,mcp,flows,tasks,comments,notifications,api-client,i18n,changelog}
   mkdir -p "${dir}/apps"/{example-api,example-web,mcp-example}
   mkdir -p "${dir}/docs/kit/architecture/adr" "${dir}/scripts/kit"
   echo '{}' >"${dir}/package.json"
   echo '{}' >"${dir}/turbo.jsonc"
   echo '{}' >"${dir}/biome.json"
   local pkg app
-  for pkg in core types auth db storage ui email mcp flows tasks comments notifications api-client i18n; do
+  for pkg in core types auth db storage ui email mcp flows tasks comments notifications api-client i18n changelog; do
     printf '{"name":"@kit/%s"}\n' "$pkg" >"${dir}/packages/${pkg}/package.json"
   done
   for app in example-api example-web mcp-example; do
@@ -95,6 +95,9 @@ seed_extract_gate_stubs() {
   done
   printf "import '@kit/%s'\n" core auth db storage email flows tasks comments notifications >"${dir}/apps/example-api/imports.ts"
   printf "import '@kit/%s'\n" ui types i18n api-client auth >"${dir}/apps/example-web/imports.ts"
+  mkdir -p "${dir}/apps"/{example-api,example-web}/src
+  printf "import '@kit/changelog/server'\n" >"${dir}/apps/example-api/src/changelog.ts"
+  printf "import '@kit/changelog/react'\n" >"${dir}/apps/example-web/src/changelog.tsx"
   printf "import '@kit/mcp'\n" >"${dir}/apps/mcp-example/imports.ts"
   cp "${ROOT}/docs/kit/architecture/adr/0001-primary-axis-packages-compose-apps.md" \
     "${dir}/docs/kit/architecture/adr/"
@@ -346,6 +349,64 @@ mkdir -p "${FIX_HIDDEN}/apps/.share-api"
 assert_exit_match "kit rejects hidden app dir" 1 \
   'UNEXPECTED app \(not in kit allowlist\): apps/.share-api' \
   "run_extract_gate '${FIX_HIDDEN}'"
+
+# 12c) Both examples must import changelog at runtime from shipped src/ code.
+FIX_CHANGELOG="$TMP/changelog-imports"
+make_repo "${FIX_CHANGELOG}"
+set_origin "${FIX_CHANGELOG}" "https://github.com/go-silex/unkillable-kit.git"
+seed_extract_gate_stubs "${FIX_CHANGELOG}"
+mkdir -p "${FIX_CHANGELOG}/scripts/kit/lib"
+cp "${BAN}" "${FIX_CHANGELOG}/scripts/kit/"
+cp "${ROOT}/scripts/kit/lib/kit-apps.sh" "${FIX_CHANGELOG}/scripts/kit/lib/"
+assert_output "changelog source imports pass for both examples" 'no orphan workspace packages' \
+  "out=\$(run_extract_gate '${FIX_CHANGELOG}' 2>&1 || true); grep -E 'no orphan workspace packages' <<<\"\$out\""
+
+for app in example-api example-web; do
+  case "$app" in
+    example-api) import_file=changelog.ts ;;
+    example-web) import_file=changelog.tsx ;;
+  esac
+  app_dir="${FIX_CHANGELOG}/apps/${app}"
+  printf '%s\n' '{"dependencies":{"@kit/changelog":"workspace:*"}}' >"${app_dir}/package.json"
+  mv "${app_dir}/src/${import_file}" "${app_dir}/${import_file}"
+  printf "%s\n" "// import '@kit/changelog'" "export const label = '@kit/changelog'" \
+    >"${app_dir}/src/${import_file}"
+  assert_exit_match "${app} requires a changelog source import" 1 \
+    "${app} must import @kit/changelog" \
+    "run_extract_gate '${FIX_CHANGELOG}'"
+
+  mkdir -p "${app_dir}/src/"{test,tests,__tests__,__fixtures__,nested/test}
+  local_test_files=(
+    "${app_dir}/src/changelog.test.ts"
+    "${app_dir}/src/changelog.spec.ts"
+    "${app_dir}/src/test/changelog.ts"
+    "${app_dir}/src/__tests__/changelog.ts"
+    "${app_dir}/src/tests/changelog.ts"
+    "${app_dir}/src/__fixtures__/changelog.ts"
+    "${app_dir}/src/nested/test/changelog.ts"
+  )
+  for test_file in "${local_test_files[@]}"; do
+    cp "${app_dir}/${import_file}" "$test_file"
+  done
+  assert_exit_match "${app} rejects test-only changelog imports" 1 \
+    "${app} must import @kit/changelog at runtime" \
+    "run_extract_gate '${FIX_CHANGELOG}'"
+  rm "${local_test_files[@]}"
+
+  cat >"${app_dir}/src/${import_file}" <<'EOF'
+import type { A } from '@kit/changelog'
+import { type B, type C } from '@kit/changelog'
+export type { D } from '@kit/changelog'
+export { type E } from '@kit/changelog'
+export type * from '@kit/changelog'
+export type F = import('@kit/changelog').F
+EOF
+  assert_exit_match "${app} rejects type-only changelog imports and re-exports" 1 \
+    "${app} must import @kit/changelog at runtime" \
+    "run_extract_gate '${FIX_CHANGELOG}'"
+
+  mv "${app_dir}/${import_file}" "${app_dir}/src/${import_file}"
+done
 
 # 13) CP-BAN plants — each new frame compound fails in isolation (source + *.test.ts)
 for token in private_acl SLUG_EXISTS share-mcp; do

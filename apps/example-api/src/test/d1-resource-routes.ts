@@ -33,6 +33,11 @@ export async function measureResources(record: Set<string>) {
     }),
   )
   await measureDualResources(probe, 'session')
+  await probe('GET /api/changelog', 1)
+  await probe('GET /api/changelog/media/:key', 1, {
+    path: `/api/changelog/media/${'a'.repeat(64)}.png`,
+    status: 404, // The shipped demo has no stored illustrations.
+  })
   const keyProbe: Probe = (route, ceiling, options) =>
     probe(route, ceiling, {
       ...options,

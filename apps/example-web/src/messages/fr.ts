@@ -1,3 +1,4 @@
+import { type ChangelogCatalogMessages, changelogFr } from './changelog-catalog'
 import type { FlowsMessages } from './flows-catalog'
 import { flowsFr } from './flows-catalog'
 import { type FoundationsMessages, foundationsFr } from './foundations-catalog'
@@ -147,9 +148,6 @@ export type Messages = {
   taskCommentAdded: string
   navSettings: string
   navChangelog: string
-  changelogTitle: string
-  changelogDesc: string
-  changelogEmpty: string
   navDesignSystem: string
   navPlatform: string
   navSecondary: string
@@ -297,7 +295,8 @@ export type Messages = {
 } & FlowsMessages &
   FoundationsMessages &
   ImpersonationMessages &
-  KeysMessages
+  KeysMessages &
+  ChangelogCatalogMessages
 
 export const fr: Messages = {
   ...foundationsFr,
@@ -446,9 +445,7 @@ export const fr: Messages = {
   taskCommentAdded: 'Commentaire ajouté',
   navSettings: 'Paramètres',
   navChangelog: 'Nouveautés',
-  changelogTitle: 'Nouveautés',
-  changelogDesc: 'Ce qui a changé dans le kit (demo app-owned).',
-  changelogEmpty: 'Aucune note de version pour le moment.',
+  ...changelogFr,
   navDesignSystem: 'Design system',
   navPlatform: 'Plateforme',
   navSecondary: 'Plus',

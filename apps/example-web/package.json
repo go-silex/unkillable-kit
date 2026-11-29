@@ -16,6 +16,7 @@
   "dependencies": {
     "@kit/api-client": "workspace:*",
     "@kit/auth": "workspace:*",
+    "@kit/changelog": "workspace:*",
     "@kit/flows": "workspace:*",
     "@kit/i18n": "workspace:*",
     "@kit/types": "workspace:*",

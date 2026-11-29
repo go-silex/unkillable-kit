@@ -38,6 +38,7 @@ shared:
   email: packages/email
   api_client: packages/api-client
   i18n: packages/i18n
+  changelog: packages/changelog
   mcp: packages/mcp
   flows: packages/flows
   tasks: packages/tasks
