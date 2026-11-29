@@ -20,13 +20,18 @@ type Suite = { status: string; message?: string; assertionResults?: Assertion[] 
 type Report = {
   numTotalTests?: number
   numFailedTests?: number
-  success?: boolean
+  success?: unknown
   testResults?: Suite[]
 }
 type Kind = 'ok' | 'fail' | 'infra'
 const trim = (text: string) => text.replace(/^[^\S\uFEFF]+|[^\S\uFEFF]+$/g, '')
 const isCount = (value: unknown): value is number =>
   typeof value === 'number' && Number.isInteger(value) && value >= 0
+function pyTruthy(value: unknown): boolean {
+  if (Array.isArray(value)) return value.length > 0
+  if (value !== null && typeof value === 'object') return Object.keys(value).length > 0
+  return Boolean(value)
+}
 
 function parseReport(text: string): Report | undefined {
   for (const candidate of [text, ...text.split(/\r?\n/)].map(trim)) {
@@ -49,8 +54,12 @@ function classify(mode: string, code: number, raw: string): [Kind, string] {
   const assertions: string[] = []
   const infra: string[] = []
   for (const suite of report.testResults ?? []) {
-    if (suite.status === 'failed' && !suite.assertionResults?.length && suite.message?.trim()) {
-      infra.push(suite.message.trim())
+    if (suite.status === 'failed' && !pyTruthy(suite.assertionResults)) {
+      const message = suite.message ?? ''
+      if (pyTruthy(message)) {
+        const trimmed = message.trim()
+        if (trimmed) infra.push(trimmed)
+      }
     }
     for (const assertion of suite.assertionResults ?? []) {
       if (assertion.status !== 'failed') continue
@@ -68,7 +77,9 @@ function classify(mode: string, code: number, raw: string): [Kind, string] {
       const tail = raw.replace(/\r?\n$/, '').split(/\r?\n/).slice(-12).join('\n')
       return ['fail', `baseline exit ${code} (expected 0)\n${tail}`]
     }
-    if (failed !== 0 || !report.success) return ['fail', `baseline unhealthy: ${failed}/${total} failed`]
+    if (failed !== 0 || !pyTruthy(report.success)) {
+      return ['fail', `baseline unhealthy: ${failed}/${total} failed`]
+    }
     return ['ok', `baseline green (${total} tests)`]
   }
   if (mode === 'mutated') {
@@ -117,6 +128,9 @@ function runSelfTest() {
     ['baseline-negative-failed', 'baseline', 0, withCounts({ numFailedTests: -1 }), 'infra'],
     ['baseline-nonnumeric-failed', 'baseline', 0, withCounts({ numFailedTests: '0' }), 'infra'],
     ['baseline-bom', 'baseline', 0, `\ufeff${healthy}`, 'infra'],
+    ['baseline-empty-array-success', 'baseline', 0, withCounts({ success: [] }), 'fail'],
+    ['baseline-empty-object-success', 'baseline', 0, withCounts({ success: {} }), 'fail'],
+    ['baseline-nonempty-object-success', 'baseline', 0, withCounts({ success: { valid: true } }), 'ok'],
   ] as const
   let failed = 0
   for (const [name, mode, code, payload, expected] of cases) {

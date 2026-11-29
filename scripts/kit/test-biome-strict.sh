@@ -57,18 +57,30 @@ cp "$ROOT/.gitignore" "$TMP/.gitignore"
 if bun --no-env-file --config="$ROOT/config/kit/bunfig.gates.toml" run - "$CFG" <<'TS'
 const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 const { linter: { rules } } = JSON.parse(decoder.decode(await Bun.file(process.argv[2]).bytes()))
-const anyLevel = rules.suspicious?.noExplicitAny
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value)
+function pyTruthy(value: unknown): boolean {
+  if (Array.isArray(value)) return value.length > 0
+  if (isRecord(value)) return Object.keys(value).length > 0
+  return Boolean(value)
+}
+if (!isRecord(rules) || (Object.hasOwn(rules, 'suspicious') && !isRecord(rules.suspicious))) {
+  throw new Error('Biome rules and suspicious group must be objects')
+}
+const anyLevel = isRecord(rules.suspicious) ? rules.suspicious.noExplicitAny : undefined
 const { complexity, nursery } = rules
 const errors: string[] = []
 const show = (value: unknown) => JSON.stringify(value) ?? 'undefined'
 if (anyLevel !== 'error') errors.push(`noExplicitAny is ${show(anyLevel)}, want error`)
-if (complexity?.preset !== 'all') {
+if (!isRecord(complexity) || complexity.preset !== 'all') {
   errors.push(`complexity group is not preset all: ${show(complexity)}`)
 } else {
   const cog = complexity.noExcessiveCognitiveComplexity
-  const level = typeof cog === 'object' && cog !== null ? cog.level : cog
+  const level = isRecord(cog) ? cog.level : cog
   if (level !== 'error') errors.push(`noExcessiveCognitiveComplexity level is ${show(level)}, want error`)
-  const cap = cog?.options?.maxAllowedComplexity
+  const options = isRecord(cog) ? cog.options : undefined
+  if (pyTruthy(options) && !isRecord(options)) throw new Error('Complexity options must be an object')
+  const cap = isRecord(options) ? options.maxAllowedComplexity : undefined
   if (cap != null && cap !== 15) errors.push(`maxAllowedComplexity is ${show(cap)}, want default 15 (not raised)`)
   if (complexity.noVoid !== 'off') errors.push('noVoid must stay off: void is the floating-promise marker')
   if (complexity.useMaxParams !== 'off') errors.push('useMaxParams must stay off: isolation coordinates exceed a 4-cap')

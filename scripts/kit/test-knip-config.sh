@@ -47,10 +47,14 @@ plant() {
 const [source, target, override] = process.argv.slice(2)
 const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 const root = JSON.parse(decoder.decode(await Bun.file(source).bytes()))
+const knip = override || root.scripts.knip
+if (knip === undefined || root.devDependencies.knip === undefined) {
+  throw new Error('Fixture requires the root Knip script and dependency')
+}
 await Bun.write(target, JSON.stringify({
   name: 'cp-knip-fixture',
   private: true,
-  scripts: { knip: override || root.scripts.knip },
+  scripts: { knip },
   devDependencies: { knip: root.devDependencies.knip },
 }))
 TS

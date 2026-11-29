@@ -43,16 +43,83 @@ function prefix(text: string, count: number): string {
   return text
 }
 
+function jsonEncoding(view: DataView): [width: number, littleEndian: boolean, bom: boolean] {
+  const length = view.byteLength
+  const word = length >= 4 ? view.getUint32(0) : 0
+  // Read as big-endian here to compare the literal byte order of each BOM.
+  switch (word) {
+    case 0x0000feff:
+      return [4, false, true]
+    case 0xfffe0000:
+      return [4, true, true]
+  }
+  const utf8: [number, boolean, boolean] = [1, false, false]
+  if (length < 2) return utf8
+  const pair = view.getUint16(0)
+  switch (pair) {
+    case 0xfeff:
+      return [2, false, true]
+    case 0xfffe:
+      return [2, true, true]
+  }
+  if (length === 3) return utf8
+  // Without a BOM, Python infers the width and byte order from leading NULs.
+  if (pair < 0x100) return [length >= 4 && pair === 0 ? 4 : 2, false, false]
+  if ((pair & 0xff) === 0) return [length >= 4 && (word & 0xffffff) === 0 ? 4 : 2, true, false]
+  return utf8
+}
+
+function decodeUtf8(bytes: Uint8Array): string {
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+  } catch {
+    // Python's byte JSON decoder uses surrogatepass. Only accept the UTF-8
+    // encodings of surrogate code units here; all other invalid bytes still fail.
+    const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
+    const source = Buffer.from(bytes.buffer).toString('latin1')
+    let offset = source.startsWith('\xef\xbb\xbf') ? 3 : 0
+    let text = ''
+    for (const { index } of source.matchAll(/\xed[\xa0-\xbf][\x80-\xbf]/g)) {
+      text += decoder.decode(bytes.subarray(offset, index))
+      const code = 0xd000 | ((bytes[index + 1] & 0x3f) << 6) | (bytes[index + 2] & 0x3f)
+      text += String.fromCharCode(code)
+      offset = index + 3
+    }
+    return text + decoder.decode(bytes.subarray(offset))
+  }
+}
+
 async function readJson(response: Response): Promise<unknown> {
-  // These HTTP bodies were decoded as bytes, where a UTF-8 BOM is accepted.
-  const decoder = new TextDecoder('utf-8', { fatal: true })
-  return JSON.parse(decoder.decode(await response.arrayBuffer()))
+  const bytes = new Uint8Array(await response.arrayBuffer())
+  const view = new DataView(bytes.buffer)
+  const [width, littleEndian, bom] = jsonEncoding(view)
+  if (width === 1) return JSON.parse(decodeUtf8(bytes))
+  if (bytes.length % width !== 0) throw new Error(`Invalid UTF-${width * 8} JSON byte length`)
+  let text = ''
+  for (let i = bom ? width : 0; i < bytes.length; i += width) {
+    const code = width === 4 ? view.getUint32(i, littleEndian) : view.getUint16(i, littleEndian)
+    text += String.fromCodePoint(code)
+  }
+  return JSON.parse(text)
 }
 
 function pyTruthy(value: unknown): boolean {
   if (Array.isArray(value)) return value.length > 0
   if (value !== null && typeof value === 'object') return Object.keys(value).length > 0
   return Boolean(value)
+}
+
+function firstTruthy<T>(value: T, fallback?: T): T | undefined {
+  if (pyTruthy(value)) return value
+  return pyTruthy(fallback) ? fallback : undefined
+}
+
+function field<T extends object, K extends keyof T>(record: T | null | undefined, key: K) {
+  if (!record || (Array.isArray(record) && record.length === 0)) return
+  if (typeof record !== 'object' || Array.isArray(record)) {
+    throw new Error(`Expected object containing ${String(key)}`)
+  }
+  return Object.hasOwn(record, key) ? record[key] : undefined
 }
 
 async function getAlerts(repo: string, token: string): Promise<Alert[] | undefined> {
@@ -100,27 +167,22 @@ async function slackPost(channel: string, token: string, text: string) {
 
 function describe(alert: Alert, repo: string) {
   const dependency = alert.dependency
-  const pkg = dependency?.package
+  const pkg = field(dependency, 'package')
   const advisory = alert.security_advisory
   const vulnerability = alert.security_vulnerability
   const number = alert.number ?? 'None'
   return {
     number,
-    name: pkg?.name || '?',
-    ecosystem: pkg?.ecosystem || '?',
-    manifest: dependency?.manifest_path || '?',
+    name: firstTruthy(field(pkg, 'name')) ?? '?',
     severity: (
-      alert.severity ||
-      advisory?.severity ||
-      vulnerability?.severity ||
+      firstTruthy(alert.severity) ??
+      firstTruthy(field(advisory, 'severity')) ??
+      firstTruthy(field(vulnerability, 'severity')) ??
       'unknown'
     ).toLowerCase(),
-    ghsa: advisory?.ghsa_id || '?',
-    cve: advisory?.cve_id || '',
-    summary: prefix(advisory?.summary || '', 200),
-    patched: vulnerability?.first_patched_version?.identifier || '—',
-    vulnerable: vulnerability?.vulnerable_version_range || '—',
-    url: alert.html_url || `https://github.com/${repo}/security/dependabot/${number}`,
+    ghsa: firstTruthy(field(advisory, 'ghsa_id')) ?? '?',
+    patched: firstTruthy(field(field(vulnerability, 'first_patched_version'), 'identifier')) ?? '—',
+    url: firstTruthy(alert.html_url) ?? `https://github.com/${repo}/security/dependabot/${number}`,
   }
 }
 
@@ -148,7 +210,10 @@ async function postManual(alerts: Alert[], repo: string, channel: string, token:
 }
 
 function timestampMicros(created: string): number {
-  const millis = Date.parse(created)
+  if (!/[Tt ]\d.*(?:Z|[+-]\d{2}(?::?\d{2})?)$/.test(created)) {
+    throw new Error(`Alert timestamp must include a time zone: ${created}`)
+  }
+  const millis = Date.parse(created.replace(/([+-]\d{2})$/, '$1:00'))
   if (!Number.isFinite(millis)) throw new Error(`Invalid alert timestamp: ${created}`)
   // Date.parse discards fractional digits after milliseconds.
   const fraction = created.match(/:\d{2}\.(\d+)/)?.[1] ?? ''
@@ -166,22 +231,30 @@ async function postRecent(
     Math.round((performance.timeOrigin + performance.now()) * 1000) - lookback * 60_000_000
   let posted = 0
   for (const alert of alerts) {
-    const created = alert.created_at || alert.updated_at
-    if (!created) continue
+    const created = firstTruthy(alert.created_at, alert.updated_at)
+    if (created === undefined) continue
     if (timestampMicros(created) < cutoff) continue
     const info = describe(alert, repo)
-    const cveBit = info.cve ? ` · \`${info.cve}\`` : ''
+    const dependency = alert.dependency
+    const ecosystem = firstTruthy(field(field(dependency, 'package'), 'ecosystem')) ?? '?'
+    const manifest = firstTruthy(field(dependency, 'manifest_path')) ?? '?'
+    const advisory = alert.security_advisory
+    const cve = firstTruthy(field(advisory, 'cve_id'))
+    const cveBit = cve === undefined ? '' : ` · \`${cve}\``
+    const summary = prefix(firstTruthy(field(advisory, 'summary')) ?? '', 200)
+    const vulnerable =
+      firstTruthy(field(alert.security_vulnerability, 'vulnerable_version_range')) ?? '—'
     const icon = Object.hasOwn(emoji, info.severity) ? emoji[info.severity] : ':shield:'
     await slackPost(
       channel,
       token,
       `${icon} *Dependabot alert* \`${info.severity}\` — *open*\n` +
         `*Repo:* \`${repo}\` · *#${info.number}*\n` +
-        `*Package:* \`${info.name}\` (\`${info.ecosystem}\`)\n` +
-        `*Manifest:* \`${info.manifest}\`\n` +
+        `*Package:* \`${info.name}\` (\`${ecosystem}\`)\n` +
+        `*Manifest:* \`${manifest}\`\n` +
         `*Advisory:* \`${info.ghsa}\`${cveBit}\n` +
-        `*Range:* \`${info.vulnerable}\` → patched \`${info.patched}\`\n` +
-        `${info.summary}\n` +
+        `*Range:* \`${vulnerable}\` → patched \`${info.patched}\`\n` +
+        `${summary}\n` +
         `<${info.url}|Open alert>`,
     )
     posted++

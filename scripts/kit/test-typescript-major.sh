@@ -316,7 +316,7 @@ popd >/dev/null
 mkdir -p "${TMP}/failing-bin"
 cat >"${TMP}/failing-bin/bun" <<'EOF'
 #!/usr/bin/env bash
-if [[ "${!#}" == *"/${UNREAD_MANIFEST}" ]]; then exit 42; fi
+if [[ "${!#}" == *"/${UNREAD_MANIFEST}" ]]; then exit "${UNREAD_STATUS:-42}"; fi
 exec "${REAL_BUN}" "$@"
 EOF
 chmod +x "${TMP}/failing-bin/bun"
@@ -324,6 +324,15 @@ REAL_BUN="$real_bun" UNREAD_MANIFEST=golden/package.json PATH="${TMP}/failing-bi
   assert_case "20 root reader exits unexpectedly → 1" 1 "${G0}" "reading package.json failed (exit 42)"
 REAL_BUN="$real_bun" UNREAD_MANIFEST=packages/feedback/package.json PATH="${TMP}/failing-bin:${PATH}" \
   assert_case "21 workspace reader exits unexpectedly → 1" 1 "${STRAY}" "reading packages/feedback/package.json failed (exit 42)"
+REAL_BUN="$real_bun" UNREAD_MANIFEST=packages/feedback/package.json UNREAD_STATUS=1 PATH="${TMP}/failing-bin:${PATH}" \
+  assert_case "22 Bun startup failure is fatal in a workspace → 1" 1 "${STRAY}" "reading packages/feedback/package.json failed (exit 1)"
+
+BAD_UTF8="${TMP}/workspace-invalid-utf8"
+write_root "${BAD_UTF8}/package.json" "^7"
+mkdir -p "${BAD_UTF8}/packages/core"
+printf '{"description":"\xff","devDependencies":{"typescript":"^6"}}\n' >"${BAD_UTF8}/packages/core/package.json"
+write_lock_ts7 "${BAD_UTF8}"
+assert_case "23 invalid UTF-8 cannot hide a workspace ^6 pin → 1" 1 "${BAD_UTF8}" "could not parse typescript pin"
 
 echo "== CP-TS-MAJOR summary: ${PASS} pass, ${FAIL} fail =="
 if [[ "${FAIL}" -ne 0 ]]; then

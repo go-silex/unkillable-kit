@@ -24,20 +24,22 @@ fail=0
 stray_ok=0
 
 # Print every typescript range in dependencies / devDependencies / optionalDependencies.
-# rc 1 = none; rc 2 = present but not a string (unparseable).
+# Reader rc 3 = none; rc 4 = unparseable. Bun startup errors are not reader decisions.
 pin_values() (
   local file="$PWD/$1"
   # Bun also parses cwd's package.json at startup. The fixture is data, not a project.
-  cd /
+  cd / || exit 1
   "$BUN" --no-env-file --config="$KIT_ROOT/config/kit/bunfig.gates.toml" run - "$file" <<'TS'
 import { readFileSync } from 'node:fs'
 
 const [path] = process.argv.slice(2)
+const NO_PIN = 3
+const UNPARSEABLE = 4
 let bytes: Buffer
 try {
   bytes = readFileSync(path)
 } catch {
-  process.exit(2)
+  process.exit(UNPARSEABLE)
 }
 let text: string
 try {
@@ -45,7 +47,7 @@ try {
   text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
 } catch {
   console.error(`check-typescript-major: ${path} is not valid UTF-8`)
-  process.exit(1)
+  process.exit(UNPARSEABLE)
 }
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -56,21 +58,21 @@ try {
   data = JSON.parse(text.replace(/"(?:[^"\\]|\\.)*"|(?:-?Infinity|NaN)/gs,
     (token) => token.startsWith('"') ? token : 'null'))
 } catch {
-  process.exit(2)
+  process.exit(UNPARSEABLE)
 }
 if (!isRecord(data)) {
   console.error(`check-typescript-major: ${path} must contain a JSON object`)
-  process.exit(1)
+  process.exit(NO_PIN)
 }
 const pins: string[] = []
 for (const key of ['dependencies', 'devDependencies', 'optionalDependencies']) {
   const block = data[key]
   if (!isRecord(block) || !Object.hasOwn(block, 'typescript')) continue
   const pin = block.typescript
-  if (typeof pin !== 'string' || pin === '' || !pin.isWellFormed()) process.exit(2)
+  if (typeof pin !== 'string' || pin === '' || !pin.isWellFormed()) process.exit(UNPARSEABLE)
   pins.push(pin)
 }
-if (pins.length === 0) process.exit(1)
+if (pins.length === 0) process.exit(NO_PIN)
 console.log(pins.join('\n'))
 TS
 )
@@ -83,10 +85,10 @@ fi
 root_pins=""
 root_rc=0
 root_pins="$(pin_values package.json)" || root_rc=$?
-if [[ "$root_rc" -eq 1 ]]; then
+if [[ "$root_rc" -eq 3 ]]; then
   echo "check-typescript-major: package.json has no typescript pin (expected exclusive ^7.x)" >&2
   fail=1
-elif [[ "$root_rc" -eq 2 ]]; then
+elif [[ "$root_rc" -eq 4 ]]; then
   echo "check-typescript-major: package.json could not parse typescript pin" >&2
   fail=1
 elif [[ "$root_rc" -ne 0 ]]; then
@@ -108,10 +110,10 @@ for f in packages/*/package.json apps/*/package.json; do
   vals=""
   rc=0
   vals="$(pin_values "$f")" || rc=$?
-  if [[ "$rc" -eq 1 ]]; then
+  if [[ "$rc" -eq 3 ]]; then
     continue
   fi
-  if [[ "$rc" -eq 2 ]]; then
+  if [[ "$rc" -eq 4 ]]; then
     echo "check-typescript-major: $f could not parse typescript pin" >&2
     fail=1
     continue
