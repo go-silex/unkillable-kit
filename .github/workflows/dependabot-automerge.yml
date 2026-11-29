@@ -25,7 +25,7 @@ env:
 jobs:
   capture:
     if: github.event.pull_request.user.id == 49699333 && github.run_attempt == 1
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     timeout-minutes: 5
     outputs:
       snapshot: ${{ steps.capture.outputs.snapshot }}
@@ -101,7 +101,7 @@ jobs:
   evaluate:
     needs: capture
     if: needs.capture.outputs.enabled == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     timeout-minutes: 10
     continue-on-error: true
     outputs:
@@ -131,7 +131,7 @@ jobs:
   publish:
     needs: [capture, evaluate]
     if: ${{ !cancelled() && needs.capture.result == 'success' && needs.evaluate.result == 'success' && needs.capture.outputs.enabled == 'true' }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     timeout-minutes: 5
     steps:
       - name: Checkout trusted authorization adapter

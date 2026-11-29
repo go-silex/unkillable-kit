@@ -11,6 +11,12 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ### CI
 
+- The short jobs of `PR Title`, `Close linked issues`, `Release preparation`, `Deploy gate`,
+  `Dependabot Auto-merge`, `Dependabot alert → Slack` and `Secret scan`, and the first job of
+  `Deploy verify`, run on the 1-vCPU `ubuntu-slim` runner instead of `ubuntu-latest`. Their steps
+  and timeouts are unchanged, all at 15 minutes or less. In a private repository, GitHub bills a
+  slim runner minute at a third of a standard one. The `Deploy verify` job that waits for a deploy
+  stays on `ubuntu-latest`: a slim runner stops a job at 15 minutes (go-silex/unkillable-kit#280).
 - A tooling selector that cannot load, that throws before it decides, or that ends with any other
   unexpected status now runs the tooling lane, in the pre-push hook and in the CI step _Select
   tooling lane_, which also writes a warning. Before, Bun's status 1 for such a selector read as a
