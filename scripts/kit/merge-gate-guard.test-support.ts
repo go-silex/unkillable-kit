@@ -28,12 +28,21 @@ export function outputsFrom(path: string): Record<string, string> {
 
 const bunStub = String.raw`#!/usr/bin/env node
 const fs = require('node:fs');
-fs.appendFileSync(process.env.GUARD_JOURNAL, JSON.stringify({ event: 'guard-child', argv: process.argv.slice(2) }) + '\n');
-const { stdout, stderr, exit, signal } = JSON.parse(fs.readFileSync(process.env.CHILD_FILE, 'utf8'));
-if (stdout) fs.writeFileSync(1, stdout);
-if (stderr) fs.writeFileSync(2, stderr);
+fs.appendFileSync(process.env.GUARD_JOURNAL, JSON.stringify({ event: 'guard-child', argv: process.argv.slice(2), reader: process.env.GITHUB_TOKEN }) + '\n');
+const { stdout, stderr, exit, signal, linger } = JSON.parse(fs.readFileSync(process.env.CHILD_FILE, 'utf8'));
+try {
+  if (stdout) fs.writeFileSync(1, stdout);
+  if (stderr) fs.writeFileSync(2, stderr);
+} catch (error) {
+  // spawnSync closes the pipes on overflow. Do not add an accidental stub stack
+  // trace to the diagnostic bytes this fixture was asked to emit.
+  if (error.code !== 'EPIPE') throw error;
+}
 if (signal) process.kill(process.pid, signal);
 else if (exit !== undefined) process.exit(exit);
+// Keep overflow fixtures alive until spawnSync kills the child. Without this,
+// a successful natural exit can race the buffer error and leave status === 0.
+else if (linger) setTimeout(() => {}, 1000);
 `
 
 // Install only in the wrapper's Node process tree, not in the test runner.
@@ -117,16 +126,17 @@ require('node:module').syncBuiltinESMExports();
 `
 
 type GuardJournalEntry =
-  | { event: 'guard-child'; argv: string[] }
+  | { event: 'guard-child'; argv: string[]; reader?: string }
   | { event: 'guard-output-write'; bytesBase64: string }
 
-type Child = { stdout?: string; stderr?: string; exit?: number; signal?: string }
+type Child = { stdout?: string; stderr?: string; exit?: number; signal?: string; linger?: boolean }
 export function runGuard(
   script: string,
   cwd: string,
   repo: string,
   snapshot: string,
   child: Child,
+  credential?: string,
 ) {
   const dir = temporaryDirectory('kit-deps-guard-')
   try {
@@ -150,6 +160,7 @@ export function runGuard(
           : { NODE_OPTIONS: `--require ${JSON.stringify(preloadFile)}` }),
         GITHUB_OUTPUT: outputFile,
         REPO: repo,
+        GITHUB_TOKEN: credential,
         SNAPSHOT: snapshot,
         GUARD_JOURNAL: journalFile,
         CHILD_FILE: childFile,
@@ -169,6 +180,7 @@ export function runGuard(
     record('guard-output-file', { bytesBase64: outputBytes })
     const invocations = journal.filter((entry) => entry.event === 'guard-child')
     assert.equal(invocations.length, 1, 'the guard must invoke its Bun child exactly once')
+    assert.equal(invocations[0].reader, credential, 'guard child must inherit the read credential')
     const argv = invocations[0]?.argv
     const stderr = result.stderr.toString()
     // Keep large diagnostic streams comparable without bloating the trace.
