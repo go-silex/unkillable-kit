@@ -29,16 +29,17 @@ After Biome, pre-commit restages the indexed ACMR paths as literal names using t
 
 For that proof, the authenticated `gh` API must return exactly one open PR for the destination branch, with the advertised old head SHA and ref, both repositories matching the push origin, and base `main` or `staging`. Zero or multiple PRs, API failure, observed fork, unknown or stale targets, and initial branches run the lane. This local optimization covers the configured push repository and the positively identified same-repository PR only; it does not attest unobserved external PRs. CI selects independently from the actual event.
 
-In Product mode the selector validates context before skipping inherited tooling self-tests.
-A tooling zero-edit exception or changes to Product configuration, manifests or the shared,
-unprotected `bun.lock` select the lane; uncertainty also runs it. CI balances the canonical
+After validating context in Product mode, a push runs the inherited tooling self-tests for a
+tooling zero-edit exception or changes to Product configuration, manifests or the shared,
+unprotected `bun.lock`; a pull request, or a pre-push proven to one, follows the live inputs of
+ADR-0024 D5. Uncertainty runs them. CI balances the canonical
 tooling recipe over three VMs by measured task duration, two tasks at a time and fail-fast per
 shard; siblings continue on failure. The read-only plan refuses empty shards and assigns new tasks.
-With selection false, all three jobs validate it and skip checkout, install, execution and receipts.
-Invalid selection or a failed, cancelled or skipped producer blocks `ci`. When selected, `ci`
-joins exactly three separate artifact directories, requiring complete ordered task results bound
-to the tooling recipe, checkout, run, attempt and runner. This is separate from the Root join.
-Run `bun run validate:tooling` explicitly when needed; a local run takes four tasks at a time.
+With selection false, a pull request skips the three jobs; on push they validate it and skip
+checkout, install, execution and receipts. Invalid selection blocks `ci`. When selected, `ci`
+joins exactly three artifact directories, requiring complete ordered task results bound
+to the tooling recipe, checkout, run, attempt and runner, apart from the Root join.
+Run `bun run validate:tooling` explicitly when needed.
 These self-tests do not replace live tree checks, Product validation or secret scanning.
 
 ### CI runtime budget
@@ -50,8 +51,7 @@ The measured path includes every producer's queue, checkout, install, controls, 
 Record runner, cache state and exit status; distinguish cold task/transform caches from warm runs. A cached download is not a cached task result. Local measurements do not prove GitHub performance; real successful CI is required separately in Kit and Product.
 
 See the [shared Vitest worker policy](../testing.md) for CI defaults and Product adoption.
-Local `validate:full` runs its tasks sequentially, fail-fast. `COVERAGE_CHANGED_BASE` is local
-and cannot execute Root.
+`COVERAGE_CHANGED_BASE` is local and cannot execute Root.
 
 The Node Coverage plan uses full Git history to check inheritance and zero-edit
 before installation or matrix expansion. Every producer depends on the plan.
@@ -67,7 +67,7 @@ Core checks Product App discovery and enrollment scripts; the [consumer contract
 `--coverage-plan` and `--coverage-parts-plan` validate the full Coverage bar,
 then cover the selected bar exactly once. Only a trusted, non-empty Product-only
 PR diff omits Kit-owned workspaces. Product workspaces always run. Pushes, local
-runs and PR checkouts whose base has advanced past the event retain the full bar
+runs, Kit upgrades and PR checkouts whose base has advanced past the event retain the full bar
 ([ADR-0024](../architecture/adr/0024-root-single-quality-gate.md)).
 
 Each unpartitioned App gets one job. Packages are grouped round-robin, in
@@ -81,8 +81,8 @@ then its own merge and receipt. The local monolithic run is the reference
 Each workspace produces a receipt; failure keeps the group red without stopping later members. Before the next invocation clears `coverage/`, its available report tree, even after failure, moves to a workspace-qualified directory; receipts and reports stay separate.
 
 The `ci` join recomputes both coverage lists from trusted context. It accepts a
-skipped producer only on a PR with an empty corresponding list; otherwise the
-producer must succeed. Core, applicable tooling evidence and one complete
+skipped producer only on a PR with an empty corresponding list, or for Tooling
+a PR selecting false; otherwise the producer must succeed. Core, applicable tooling evidence and one complete
 receipt per selected workspace are required, bound to checkout, run, attempt,
 recipe and runner. Monolithic coverage receipts are refused. Only hosted
 measurements prove latency or billed usage.

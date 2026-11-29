@@ -18,7 +18,15 @@ type BaseMove = 'none' | 'advanced' | 'unrelated'
 // The Root gate refuses an unreadable lock before it plans, so a changed lock stays valid.
 const lock = (indent?: number) =>
   `${JSON.stringify({ lockfileVersion: 1, workspaces: { '': {} }, packages: {} }, null, indent)}\n`
-type Change = (paths: string[], removals?: string[], baseMove?: BaseMove) => void
+const marker = 'config/product/inheritance.json'
+const pin = (upstreamCommit: string, extra: object = {}) =>
+  `${JSON.stringify({ upstreamCommit, ...extra })}\n`
+// A path alone gets a placeholder change; a pair also gives its new content.
+type Change = (
+  paths: (string | [string, string])[],
+  removals?: string[],
+  baseMove?: BaseMove,
+) => void
 
 function fixture(exercise: (repo: string, env: NodeJS.ProcessEnv, change: Change) => void) {
   const repo = mkdtempSync(join(tmpdir(), 'root-coverage-context-'))
@@ -61,6 +69,7 @@ function fixture(exercise: (repo: string, env: NodeJS.ProcessEnv, change: Change
       '{"protected_prefixes":["apps/example-api/","apps/example-web/","packages/"]}\n',
     )
     write('bun.lock', lock())
+    write(marker, pin('a'.repeat(40)))
     for (const config of ['bunfig.gates.toml', 'lock-policy.json']) {
       write(
         `config/kit/${config}`,
@@ -102,9 +111,16 @@ fi
     git('commit', '-qm', 'base')
     const base = git('rev-parse', 'HEAD')
     const event = join(repo, '.git/event.json')
-    function change(paths: string[], removals: string[] = [], baseMove: BaseMove = 'none') {
+    function change(
+      paths: (string | [string, string])[],
+      removals: string[] = [],
+      baseMove: BaseMove = 'none',
+    ) {
       git('checkout', '-q', '--detach', base)
-      for (const path of paths) write(path, path === 'bun.lock' ? lock(2) : 'change\n')
+      for (const entry of paths) {
+        if (Array.isArray(entry)) write(...entry)
+        else write(entry, entry === 'bun.lock' ? lock(2) : 'change\n')
+      }
       for (const path of removals) rmSync(join(repo, path))
       git('add', '--all')
       git('commit', '-qm', 'head', '--allow-empty')
@@ -178,6 +194,22 @@ fixture((repo, env, change) => {
     change([path])
     assert.deepEqual(plan(repo, env, '--coverage-plan'), productGroups, path)
     assert.deepEqual(plan(repo, env, '--coverage-parts-plan'), [productPart], path)
+  }
+
+  // A marker change that keeps the Kit commit is a Product change like any other.
+  change([[marker, pin('a'.repeat(40), { note: 'kept' })]])
+  assert.deepEqual(plan(repo, env, '--coverage-plan'), productGroups, 'same Kit commit')
+  assert.deepEqual(plan(repo, env, '--coverage-parts-plan'), [productPart], 'same Kit commit')
+  // A Kit upgrade, or a marker that does not name the Kit commit, selects the full bar.
+  for (const [description, paths, removals] of [
+    ['Kit upgrade', [[marker, pin('b'.repeat(40))]], []],
+    ['unreadable marker', [[marker, '{\n']], []],
+    ['marker without a commit', [[marker, pin('main')]], []],
+    ['removed marker', [], [marker]],
+  ] as const) {
+    change([...paths, 'apps/fixture-web/src/main.ts'], [...removals])
+    assert.deepEqual(plan(repo, env, '--coverage-plan'), fullGroups, description)
+    assert.deepEqual(plan(repo, env, '--coverage-parts-plan'), fullParts, description)
   }
 
   for (const paths of [

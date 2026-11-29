@@ -355,30 +355,7 @@ function successfulPreflight() {
     ] as const) {
       coverageJoinArguments(event, { ...results, coverage, 'coverage-partitions': parts })
     }
-    assert.equal(enabled(jobs.tooling, event, results, 'false'), true)
-    const toolingStep = jobs.tooling.steps?.find((step) => step.name === 'Validate tooling')
-    assert.ok(toolingStep?.if, 'tooling execution must be conditional')
-    assert.equal(evaluate(toolingStep.if, context(event, results, 'true'), true), 'true')
-    assert.equal(evaluate(toolingStep.if, context(event, results, 'false'), true), 'false')
-    const toolingJoin = jobs.ci.steps?.find((step) => step.name === 'Join Tooling receipts')
-    assert.ok(toolingJoin?.if && toolingJoin.env?.PRODUCERS_RESULT)
-    assert.equal(evaluate(toolingJoin.if, context(event, results, 'true'), false), 'true')
-    assert.equal(evaluate(toolingJoin.if, context(event, results, 'false'), false), 'false')
-    for (const result of ['failure', 'skipped', 'cancelled'] as const) {
-      assert.equal(joinVerdict(event, { ...results, tooling: result }, 'true'), 'failure')
-      assert.equal(joinVerdict(event, { ...results, tooling: result }, 'false'), 'failure')
-      assert.equal(
-        evaluate(
-          toolingJoin.env.PRODUCERS_RESULT,
-          context(event, { ...results, tooling: result }, 'true'),
-          false,
-        ),
-        'failure',
-      )
-    }
-    assert.equal(joinVerdict(event, results, 'invalid'), 'failure')
-    assert.equal(joinVerdict(event, results, 'false'), 'success')
-    assert.equal(joinVerdict(event, results), 'failure')
+    toolingProducer(event, results)
     for (const id of ['coverage-plan', 'quality']) {
       for (const result of ['failure', 'skipped', 'cancelled'] as const) {
         assert.equal(
@@ -389,6 +366,44 @@ function successfulPreflight() {
       }
     }
   }
+}
+
+// ADR-0024 D5: a pull request skips unselected Tooling jobs; a push starts them.
+function toolingProducer(event: 'push' | 'pull_request', results: Record<string, Result>) {
+  assert.equal(enabled(jobs.tooling, event, results, 'false'), event === 'push')
+  for (const invalid of ['', 'invalid']) {
+    assert.equal(enabled(jobs.tooling, event, results, invalid), event === 'push', invalid)
+  }
+  const toolingStep = jobs.tooling.steps?.find((step) => step.name === 'Validate tooling')
+  assert.ok(toolingStep?.if, 'tooling execution must be conditional')
+  assert.equal(evaluate(toolingStep.if, context(event, results, 'true'), true), 'true')
+  assert.equal(evaluate(toolingStep.if, context(event, results, 'false'), true), 'false')
+  const toolingJoin = jobs.ci.steps?.find((step) => step.name === 'Join Tooling receipts')
+  assert.ok(toolingJoin?.if && toolingJoin.env?.PRODUCERS_RESULT)
+  assert.equal(evaluate(toolingJoin.if, context(event, results, 'true'), false), 'true')
+  assert.equal(evaluate(toolingJoin.if, context(event, results, 'false'), false), 'false')
+  for (const result of ['failure', 'skipped', 'cancelled'] as const) {
+    assert.equal(joinVerdict(event, { ...results, tooling: result }, 'true'), 'failure')
+    assert.equal(
+      joinVerdict(event, { ...results, tooling: result }, 'false'),
+      result === 'skipped' && event === 'pull_request' ? 'success' : 'failure',
+      `${event}: tooling ${result}, selection false`,
+    )
+    for (const invalid of ['', 'invalid']) {
+      assert.equal(joinVerdict(event, { ...results, tooling: result }, invalid), 'failure')
+    }
+    assert.equal(
+      evaluate(
+        toolingJoin.env.PRODUCERS_RESULT,
+        context(event, { ...results, tooling: result }, 'true'),
+        false,
+      ),
+      'failure',
+    )
+  }
+  assert.equal(joinVerdict(event, results, 'invalid'), 'failure')
+  assert.equal(joinVerdict(event, results, 'false'), 'success')
+  assert.equal(joinVerdict(event, results), 'failure')
 }
 
 function rawArtifactPattern() {

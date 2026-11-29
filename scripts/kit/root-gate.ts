@@ -3,7 +3,13 @@ import { createHash } from 'node:crypto'
 import { lstatSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 import { lockProvenanceRefusal } from './check-lock-provenance'
-import { committedPaths, hasAppManifestAt, pullRequestCheckout } from './root-gate-ci-context'
+import {
+  committedPaths,
+  hasAppManifestAt,
+  kitUpgraded,
+  productOwnedPath,
+  pullRequestCheckout,
+} from './root-gate-ci-context'
 import { kitAppPrefixes, productAppWorkspaces } from './root-gate-enrollment'
 import { mergeParts, runPart } from './root-gate-parts'
 import { bunfigRefusal, gateEnv, gateFlags, recipeTasks, rootGateLaunch } from './root-gate-recipe'
@@ -256,22 +262,14 @@ function productPathsOnly(paths: string[], apps: Set<string>, base: string): boo
   if (paths.length === 0) return false
   const kitApps = kitAppPrefixes(root)
   const priorApps = new Map<string, boolean>()
-  return paths.every((path) => {
-    const app = /^(apps\/[^/]+)\//.exec(path)
-    if (app) {
-      if (kitApps.has(app[0])) return false
-      const workspace = app[1]
-      if (apps.has(workspace)) return true
-      // A deleted App still owned its paths at the base. A random apps/ directory did not.
-      const owned = priorApps.get(workspace) ?? hasAppManifestAt(root, base, workspace)
-      priorApps.set(workspace, owned)
-      return owned
-    }
-    return (
-      /^(?:config|docs|scripts)\/product\//.test(path) ||
-      /^\.github\/workflows\/product-[^/]*$/.test(path)
-    )
-  })
+  // A deleted App still owned its paths at the base. A random apps/ directory did not.
+  const isProductApp = (workspace: string) => {
+    if (apps.has(workspace)) return true
+    const owned = priorApps.get(workspace) ?? hasAppManifestAt(root, base, workspace)
+    priorApps.set(workspace, owned)
+    return owned
+  }
+  return paths.every((path) => productOwnedPath(path, kitApps, isProductApp))
 }
 
 type CoverageSelection = {
@@ -291,7 +289,7 @@ function coverageSelection(productApps: string[]): CoverageSelection {
   }
 
   const pr = pullRequestCheckout(root)
-  if (pr && !pr.baseAdvanced) {
+  if (pr && !pr.baseAdvanced && !kitUpgraded(root, pr.base, pr.checkout)) {
     const paths = committedPaths(root, pr.base, pr.checkout)
     const enrolled = new Set(productApps)
     if (productPathsOnly(paths, enrolled, pr.base)) {

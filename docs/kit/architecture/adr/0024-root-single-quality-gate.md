@@ -19,6 +19,7 @@ summary: 'Root is the single quality gate; Product CI builds deployment artifact
 
 The operator accepted these decisions on 2026-11-23; go-silex/unkillable-kit#156 tracks the Kit change.
 The acceptance covers the decisions below only.
+On 2026-11-29 the operator amended D4 with the Kit upgrade rule and D5 with the Product pull-request Tooling selection; go-silex/unkillable-kit#278 tracks that change.
 It grants no merge, deployment or Product adoption admission; each keeps its own review, proof and authorization.
 
 ## Context
@@ -83,6 +84,11 @@ Root validates the full bar and every declaration before it selects.
 The selection uses the trusted pull-request base and head that `scripts/kit/select-tooling.ts` already binds.
 Only a non-empty diff proven to contain Product-owned paths exclusively narrows the bar: an empty diff selects the full bar, and an unprovable context fails the plan.
 
+A Kit upgrade selects the full bar.
+Root reads `upstreamCommit` in `config/product/inheritance.json` at the trusted base and at the checkout.
+A different commit, a marker on one side only, or a marker that does not hold one full commit SHA counts as an upgrade.
+A tree with no marker on either side is the Kit and never counts as one.
+
 Push plans, Kit `main` included, always hold the complete Coverage bar, so every promoted push SHA carries the full proof.
 The tests of a Kit-owned workspace read only Kit-owned paths; a check that must read Product paths belongs to Root core or tooling.
 
@@ -95,6 +101,14 @@ It accepts `skipped` only for a producer whose recomputed list is empty, and oth
 Core, applicable tooling evidence and exactly one complete current-run receipt per selected workspace remain required.
 No sentinel job stands in for a skipped producer.
 Push rules are unchanged.
+
+On a Product pull request, and on a local push proven to belong to one, the Tooling lane follows the live inputs of its self-tests.
+It runs for a Kit upgrade, a zero-edit exception covering a tooling input, any changed path outside the Product-owned paths of D4, and the Product files that self-tests read: App manifests, `coverage-order.txt`, `coverage-partitions.txt`, the inheritance marker, the exceptions file and any path a self-test names.
+Other Product configuration, scripts, documents and workflows do not run it.
+A base advanced past the event and uncertain context run it; push selection is unchanged.
+The Tooling job condition skips its jobs on a pull request whose selection is not `true` and stays provably true on push.
+The join accepts a skipped Tooling producer only on a pull request whose validated plan output is exactly `false`, and otherwise requires success.
+It trusts that output, as it already does for a selected lane, rather than running the selector again.
 
 For pull-request plans, this amends [ADR-0023](./0023-ci-coverage-partitions.md):
 
@@ -117,10 +131,10 @@ One Product pilots the release and proves the 300-second budget on hosted runs b
 - **Latency:** Product suites run in parallel Root coverage jobs and parts under the 300-second budget, instead of one sequential Product CI job.
   A suite that cannot meet the budget in four parts must get faster; this decision raises neither the partition cap nor the timeout.
 - **Minutes:** in private Products, enrollment moves test minutes from Product CI to Root, and parts add setup time and per-job rounding.
-  Pull-request selection removes Kit-owned coverage jobs from Product-only pull requests.
+  Pull-request selection removes Kit-owned coverage jobs from Product-only pull requests, and Tooling jobs from Product pull requests that change none of their live inputs.
   Push runs keep their full cost.
 - **Floors:** every Product App gets coverage floors, which the Product sets through `makeCoverage`.
-- **Narrower pull-request proof:** a pull request that touches only Product-owned paths does not re-prove Kit-owned workspaces; its own push does.
+- **Narrower pull-request proof:** a pull request that touches only Product-owned paths does not re-prove Kit-owned workspaces, nor the tooling self-tests when none of their live inputs changed; its own push does.
   Its base push may itself have failed, so a Kit-owned failure, including a time-dependent or flaky test, surfaces on push rather than on that pull request.
 - **One topology:** the templates and the generator no longer offer a Product-side test path.
 - **Upgrade:** the release requires a Product action, and an unenrolled Product App fails Root after the upgrade.

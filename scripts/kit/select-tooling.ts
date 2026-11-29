@@ -2,7 +2,14 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { committedPaths, pullRequestCheckout } from './root-gate-ci-context'
+import {
+  committedPaths,
+  hasAppManifestAt,
+  kitUpgraded,
+  productOwnedPath,
+  pullRequestCheckout,
+} from './root-gate-ci-context'
+import { kitAppPrefixes } from './root-gate-enrollment'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const prefixes = [
@@ -71,9 +78,13 @@ function testReferences(path: string): boolean {
   })
 }
 
-function productNeedsLane(): boolean {
+function exceptionsFile(): string {
   const zones = JSON.parse(readFileSync(join(root, 'config/kit/zero-edit-zones.json'), 'utf8'))
-  const path = join(root, zones.exceptions_file || 'config/product/zero-edit-exceptions.json')
+  return zones.exceptions_file || 'config/product/zero-edit-exceptions.json'
+}
+
+function productNeedsLane(): boolean {
+  const path = join(root, exceptionsFile())
   if (!existsSync(path)) return false
   const doc = JSON.parse(readFileSync(path, 'utf8'))
   if (doc.version !== 1 || !Array.isArray(doc.exceptions))
@@ -114,6 +125,37 @@ function productInputsNeedLane(paths: string[]): boolean {
   )
 }
 
+// The Product files that a tooling self-test reads in the live checkout (ADR-0024 D5).
+const productInputs = [
+  'config/product/inheritance.json',
+  'config/product/coverage-order.txt',
+  'config/product/coverage-partitions.txt',
+]
+
+// On a Product pull request the lane follows its live inputs: a Kit upgrade, any path that
+// ADR-0024 D4 does not list as Product-owned, and the Product files that a self-test reads.
+function productPullRequestNeedsLane(paths: string[], base: string, head: string): boolean {
+  if (kitUpgraded(root, base, head) || productNeedsLane()) return true
+  const kitApps = kitAppPrefixes(root)
+  const exceptions = exceptionsFile()
+  const apps = new Map<string, boolean>()
+  const isProductApp = (workspace: string) => {
+    const owned =
+      apps.get(workspace) ??
+      (hasAppManifestAt(root, head, workspace) || hasAppManifestAt(root, base, workspace))
+    apps.set(workspace, owned)
+    return owned
+  }
+  return paths.some(
+    (path) =>
+      !productOwnedPath(path, kitApps, isProductApp) ||
+      productInputs.includes(path) ||
+      path === exceptions ||
+      /^apps\/[^/]+\/package\.json$/.test(path) ||
+      testReferences(path),
+  )
+}
+
 function parseArgs(args: string[]) {
   let base = ''
   let head = ''
@@ -127,33 +169,17 @@ function parseArgs(args: string[]) {
   return { base, head, mainPush }
 }
 
-function pullRequestNeedsTooling(base: string, head: string): boolean {
+// GitHub checks a pull request on its merge checkout; an advanced base keeps the lane.
+function pullRequestOf(base: string, head: string) {
   const pr = pullRequestCheckout(root)
-  if (!pr) return false
-  if (base !== pr.base || head !== pr.checkout)
+  if (pr && (base !== pr.base || head !== pr.checkout))
     throw new Error('tooling revisions do not match pull-request checkout')
-  return pr.baseAdvanced
+  return pr
 }
 
-function select(args: string[]): boolean {
-  const parsed = parseArgs(args)
-  let { base, head } = parsed
-  const { mainPush } = parsed
-  if (pullRequestNeedsTooling(base, head)) return true
-  git(['rev-parse', '--git-dir'])
-  const identity = execFileSync(
-    process.execPath,
-    [join(root, 'scripts/kit/resolve-tree-identity.mjs')],
-    {
-      cwd: root,
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-      env: { ...process.env, ROOT: root, EXTRACT_MODE: '', EXTRACT_HARNESS_SENTINEL: '' },
-    },
-  ).trim()
-  const product = /^mode=product identity=/.test(identity)
-  if (!/^mode=(?:product|kit) identity=/.test(identity)) throw new Error('unknown tree identity')
-  if (mainPush && !product) return true
+// Explicit revisions are full commit SHAs; without them a branch checkout is compared with the
+// default remote branch.
+function mergeRange(base: string, head: string) {
   if (Boolean(base) !== Boolean(head)) throw new Error('base and head must be supplied together')
   if (base && !(/^[0-9a-f]{40}$/.test(base) && /^[0-9a-f]{40}$/.test(head)))
     throw new Error('explicit revisions must be full commit SHAs')
@@ -168,11 +194,35 @@ function select(args: string[]): boolean {
     throw new Error('head does not match checkout')
   const mergeBase = git(['merge-base', baseSha, headSha]).trim()
   if (!mergeBase) throw new Error('missing merge base')
+  return { mergeBase, headSha }
+}
+
+// A pre-push selection covers the branch of an open pull request (selectPush).
+function select(args: string[], prePush = false): boolean {
+  const { base, head, mainPush } = parseArgs(args)
+  const pr = pullRequestOf(base, head)
+  if (pr?.baseAdvanced) return true
+  git(['rev-parse', '--git-dir'])
+  const identity = execFileSync(
+    process.execPath,
+    [join(root, 'scripts/kit/resolve-tree-identity.mjs')],
+    {
+      cwd: root,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: { ...process.env, ROOT: root, EXTRACT_MODE: '', EXTRACT_HARNESS_SENTINEL: '' },
+    },
+  ).trim()
+  const product = /^mode=product identity=/.test(identity)
+  if (!/^mode=(?:product|kit) identity=/.test(identity)) throw new Error('unknown tree identity')
+  if (mainPush && !product) return true
+  const { mergeBase, headSha } = mergeRange(base, head)
   const paths = [
     ...committedPaths(root, mergeBase, headSha),
     ...git(['diff', '--no-renames', '--name-only', '-z', 'HEAD', '--']).split('\0'),
     ...git(['ls-files', '--others', '--exclude-standard', '-z']).split('\0'),
   ].filter(Boolean)
+  if (product && (pr || prePush)) return productPullRequestNeedsLane(paths, mergeBase, headSha)
   if (product) return productInputsNeedLane(paths)
   return paths.some((path) => isToolingInput(path) || testReferences(path))
 }
@@ -286,7 +336,7 @@ function selectPush(input: string, remoteName: string): boolean {
       git(['merge-base', '--is-ancestor', base, local])
       const args = ['--base', base, '--head', local]
       if (destination === 'refs/heads/main') args.push('--kit-main-push')
-      if (select(args)) run = true
+      if (select(args, true)) run = true
     }
   }
   return run

@@ -397,7 +397,7 @@ The independent-history cases in `scripts/kit/dogfood-zero-edit.sh` exercise syn
 bun run zero-edit
 ```
 
-Root runs its current-tree checks in both Kit and Product mode. After validating context, its gate-tooling self-tests may skip in a Product clone. A zero-edit exception covering a tooling input or changes to Product configuration, manifests or the shared, unprotected `bun.lock` select `validate:tooling`; uncertain context runs it conservatively. An exception does not authorize a protected edit by itself. Run `bun run validate:tooling` explicitly when needed; it replaces neither live workspace checks nor Product deployment builds. Local and CI selection and its limits are documented in the [ops model](./testing/ops-model.md#ops-model--local-first-ci-guardrail).
+Root runs its current-tree checks in Kit and Product mode. After validating context, its gate-tooling self-tests may skip in a Product clone: a push runs `validate:tooling` for a zero-edit exception covering a tooling input or changes to Product configuration, manifests or the shared, unprotected `bun.lock`; a pull request follows the live inputs of ADR-0024 D5; uncertainty runs it. An exception does not authorize a protected edit by itself. Run it explicitly when needed; it replaces neither live workspace checks nor Product deployment builds. The [ops model](./testing/ops-model.md#ops-model--local-first-ci-guardrail) documents local and CI selection.
 
 Do **not** dual-edit kit `ci.yml` for this — the pattern lives in the kit.  
 Do **not** rely on org secrets to fetch private `upstream` solely for zero-edit when the kit tip is already in product history after merge.  

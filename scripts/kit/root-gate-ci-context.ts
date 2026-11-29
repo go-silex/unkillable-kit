@@ -59,3 +59,46 @@ export function hasAppManifestAt(root: string, revision: string, workspace: stri
   const entry = git(root, 'ls-tree', '-rz', '--full-tree', revision, '--', manifest)
   return /^100(?:644|755) blob [0-9a-f]{40}\t/.test(entry)
 }
+
+// ADR-0024 D4 lists the Product-owned paths: Product Apps, the `product` trees under config/,
+// docs/ and scripts/, and Product workflows. Kit Apps are protected `apps/<name>/` prefixes.
+export function productOwnedPath(
+  path: string,
+  kitApps: Set<string>,
+  isProductApp: (workspace: string) => boolean,
+): boolean {
+  const app = /^(apps\/[^/]+)\//.exec(path)
+  if (app) return !kitApps.has(app[0]) && isProductApp(app[1])
+  return (
+    /^(?:config|docs|scripts)\/product\//.test(path) ||
+    /^\.github\/workflows\/product-[^/]*$/.test(path)
+  )
+}
+
+const marker = 'config/product/inheritance.json'
+
+// The Kit commit that a tree inherits: undefined without a marker, null for a marker that does
+// not name one full commit SHA.
+function kitPin(root: string, revision: string): string | null | undefined {
+  const entry = git(root, 'ls-tree', '-rz', '--full-tree', revision, '--', `:(literal)${marker}`)
+  if (!entry) return undefined
+  if (!/^100(?:644|755) blob [0-9a-f]{40}\t/.test(entry)) return null
+  try {
+    const pin: unknown = JSON.parse(
+      git(root, 'cat-file', 'blob', `${revision}:${marker}`),
+    ).upstreamCommit
+    return isSha(pin) ? pin : null
+  } catch {
+    return null
+  }
+}
+
+// ADR-0024 D4: a Kit upgrade changes the inherited Kit commit, and selects everything. A tree
+// with no marker on either side is not a Product; a marker on one side only, or one that does
+// not name a commit, is uncertain.
+export function kitUpgraded(root: string, base: string, head: string): boolean {
+  const before = kitPin(root, base)
+  const after = kitPin(root, head)
+  if (before === undefined && after === undefined) return false
+  return !before || before !== after
+}

@@ -59,6 +59,18 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   completions would have been skipped (go-silex/unkillable-kit#277).
 - The three `Merge on Green` jobs also run on `ubuntu-slim`; the evaluation job's 15-minute
   timeout equals the slim job limit (go-silex/unkillable-kit#277).
+- On a Product pull request, Root coverage keeps the Kit-owned workspaces when the pull request
+  upgrades the Kit: `upstreamCommit` in `config/product/inheritance.json` differs between the base
+  and the checkout, or the marker is missing on one side or holds no full commit SHA
+  (go-silex/unkillable-kit#278).
+- On a Product pull request, and on a pre-push proven to one, the tooling selector runs the lane
+  only for a Kit upgrade, a zero-edit exception covering a tooling input, a path that coverage
+  selection does not count as Product-owned, or a Product file that a self-test reads: App
+  manifests, `config/product/coverage-order.txt`, `config/product/coverage-partitions.txt`, the
+  inheritance marker and the exceptions file. Other Product configuration, scripts, documents
+  and `product-*` workflows no longer run it; push selection is unchanged. With selection
+  `false`, a pull request now skips the three `Tooling` jobs instead of starting them to skip
+  their steps, and `ci` accepts that skip only there (go-silex/unkillable-kit#278).
 
 ## unkillable-kit/v0.13.0 — 2026-11-29
 
