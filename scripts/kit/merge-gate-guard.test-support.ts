@@ -2,20 +2,28 @@ import assert from 'node:assert/strict'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
-import { record, temporaryDirectory } from './merge-gate-test-harness'
+import { literalGateCommand, record, temporaryDirectory } from './merge-gate-test-harness'
 
 export function outputsFrom(path: string): Record<string, string> {
   if (!existsSync(path)) return {}
-  return Object.fromEntries(
-    readFileSync(path, 'utf8')
-      .split('\n')
-      .filter(Boolean)
-      .map((line) => {
-        const split = line.indexOf('=')
-        assert.ok(split > 0, 'expected a single-line GitHub output')
-        return [line.slice(0, split), line.slice(split + 1)]
-      }),
-  )
+  const outputs: [string, string][] = []
+  const lines = readFileSync(path, 'utf8').split(/\r?\n/)
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]
+    if (!line) continue
+    const header = /^([^=]+)<<(ghadelimiter_[\w-]+)$/.exec(line)
+    if (header) {
+      const end = lines.indexOf(header[2], i + 1)
+      assert.notEqual(end, -1, 'expected a closing GitHub output delimiter')
+      outputs.push([header[1], lines.slice(i + 1, end).join('\n')])
+      i = end
+    } else {
+      const split = line.indexOf('=')
+      assert.ok(split > 0, 'expected a GitHub output declaration')
+      outputs.push([line.slice(0, split), line.slice(split + 1)])
+    }
+  }
+  return Object.fromEntries(outputs)
 }
 
 const bunStub = String.raw`#!/usr/bin/env node
@@ -130,11 +138,16 @@ export function runGuard(
     writeFileSync(executable, bunStub, { mode: 0o700 })
     writeFileSync(childFile, JSON.stringify(child))
     writeFileSync(preloadFile, outputAudit)
-    const result = Bun.spawnSync(['bash', '-e', '-c', script], {
+    const literal = literalGateCommand(script)
+    if (literal) assert.equal(literal.command, 'deps-evaluate')
+    const argvToRun = literal ? [process.execPath, ...literal.argv] : ['bash', '-e', '-c', script]
+    const result = Bun.spawnSync(argvToRun, {
       cwd,
       env: {
         PATH: `${dir.path}${delimiter}${process.env.PATH ?? ''}`,
-        NODE_OPTIONS: `--require ${JSON.stringify(preloadFile)}`,
+        ...(literal
+          ? { BUN_OPTIONS: `--preload=${preloadFile}` }
+          : { NODE_OPTIONS: `--require ${JSON.stringify(preloadFile)}` }),
         GITHUB_OUTPUT: outputFile,
         REPO: repo,
         SNAPSHOT: snapshot,
@@ -164,8 +177,12 @@ export function runGuard(
       exitCode: result.exitCode,
       signal: result.signalCode,
       stdout: result.stdout.toString(),
-      stderr:
-        stderr.length > 1024
+      // Keep the failure class, not the engine-specific source excerpt or stack.
+      stderr: /(?:^|\n)(?:SyntaxError|(?:Error: )?Invalid guard result)/.test(stderr)
+        ? stderr.includes('Invalid guard result')
+          ? 'Invalid guard result'
+          : 'SyntaxError'
+        : stderr.length > 1024
           ? {
               prefix: stderr.slice(0, 64),
               bytes: Buffer.byteLength(stderr),

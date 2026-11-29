@@ -31,7 +31,7 @@
  */
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
-import { INHERITANCE_MARKER, PRODUCT_CONFIG, parseDeclaration } from './product-declaration.cjs'
+import { INHERITANCE_MARKER, PRODUCT_CONFIG, parseDeclaration } from './product-declaration.ts'
 
 export const KIT_WORKFLOWS = [
   '.github/workflows/ci.yml',

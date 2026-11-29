@@ -1,0 +1,328 @@
+import type { Repo, Writer } from './head-authorization.ts'
+import type { Comment } from './head-authorization-core.ts'
+import type { GitHubPort, MergerPort } from './merge-gate.ts'
+
+type Options = { baseUrl?: string; orchestrationId?: string }
+type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
+type Query = Record<string, string | number | undefined>
+type Reply<T> = { data: T; status: number; url: string; headers: Record<string, string> }
+type Issue = Repo & { issue_number: number }
+type CommentId = Repo & { comment_id: number }
+
+export type Reader = GitHubPort & {
+  rest: {
+    issues: { getComment: (p: CommentId) => Promise<Reply<Comment & { issue_url: string }>> }
+  }
+}
+export type PublicationWriter = Writer & {
+  rest: {
+    issues: {
+      removeLabel: (p: Issue & { name: string }) => Promise<unknown>
+      addLabels: (p: Issue & { labels: string[] }) => Promise<unknown>
+      updateComment: (p: CommentId & { body: string }) => Promise<unknown>
+      deleteComment: (p: CommentId) => Promise<unknown>
+    }
+  }
+}
+
+const JSON_ACCEPT = 'application/vnd.github.v3+json'
+const REDIRECTS = new Set([301, 302, 303, 307, 308])
+
+class HttpError extends Error {
+  readonly name = 'HttpError'
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message)
+  }
+}
+
+// The pinned Octokit expands these route segments as RFC 6570 simple variables.
+function segment(value: string): string {
+  return encodeURIComponent(value).replace(
+    /[!'()*]/g,
+    (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`,
+  )
+}
+
+const repository = ({ owner, repo }: Repo) => `/repos/${segment(owner)}/${segment(repo)}`
+const issue = (p: Issue) => `${repository(p)}/issues/${p.issue_number}`
+const comment = (p: CommentId) => `${repository(p)}/issues/comments/${p.comment_id}`
+
+async function responseData(response: Response): Promise<unknown> {
+  const header = response.headers.get('content-type') ?? ''
+  const [mimetype] = header.split(';', 1)
+  const media = mimetype.trim().toLowerCase()
+  if (media === 'application/json' || media === 'application/scim+json') {
+    const text = await response.text().catch(() => '')
+    try {
+      return JSON.parse(text)
+    } catch {
+      return text
+    }
+  }
+  if (!header || media.startsWith('text/') || /;\s*charset\s*=\s*"?utf-8(?:"|\s|;|$)/i.test(header))
+    return response.text().catch(() => '')
+  return response.arrayBuffer().catch(() => new ArrayBuffer(0))
+}
+
+function errorMessage(data: unknown): string {
+  if (typeof data === 'string') return data
+  if (data instanceof ArrayBuffer) return 'Unknown error'
+  if (data && typeof data === 'object' && 'message' in data) {
+    const suffix = 'documentation_url' in data ? ` - ${data.documentation_url}` : ''
+    const details =
+      'errors' in data && Array.isArray(data.errors)
+        ? `: ${data.errors.map((value) => JSON.stringify(value)).join(', ')}`
+        : ''
+    return `${data.message}${details}${suffix}`
+  }
+  return `Unknown error: ${JSON.stringify(data)}`
+}
+
+function isHttpUrl(url: URL) {
+  return !(url.username || url.password) && (url.protocol === 'http:' || url.protocol === 'https:')
+}
+
+function proxyFor(base: URL, env: NodeJS.ProcessEnv): string | false {
+  // The pinned action always bypasses loopback and never falls back to ALL_PROXY.
+  if (/^(?:localhost$|127\.|\[::1\]|\[0:0:0:0:0:0:0:1\])/i.test(base.hostname)) return false
+  const raw =
+    base.protocol === 'https:'
+      ? env.https_proxy || env.HTTPS_PROXY
+      : env.http_proxy || env.HTTP_PROXY
+  if (!raw) return false
+  try {
+    const parsed = new URL(raw.includes('://') ? raw : `http://${raw}`)
+    return parsed.hostname ? parsed.href : false
+  } catch {
+    return false
+  }
+}
+
+async function readReply<T>(
+  response: Response,
+  redact: (value: string) => string,
+): Promise<Reply<T>> {
+  const status = response.status
+  const data = status === 204 || status === 205 ? '' : await responseData(response)
+  if (status === 304) throw new HttpError('Not modified', status)
+  if (status >= 400) throw new HttpError(redact(errorMessage(data)), status)
+  // Callers validate decision-sensitive proof fields as before. Only the transport knows the wire is untyped.
+  return {
+    data: data as T,
+    status,
+    url: response.url,
+    headers: Object.fromEntries(response.headers),
+  }
+}
+
+async function followRedirects(
+  url: URL,
+  method: HttpMethod,
+  headers: Headers,
+  payload: string | undefined,
+  proxy: string | false,
+): Promise<Response> {
+  for (let redirects = 0; ; redirects++) {
+    const response = await fetch(url, { method, headers, body: payload, redirect: 'manual', proxy })
+    const { status } = response
+    const location = response.headers.get('location')
+    if (!REDIRECTS.has(status) || location === null) return response
+    await response.body?.cancel()
+    if (redirects >= 20) throw new Error('redirect count exceeded')
+    const next = new URL(location, url)
+    if (!isHttpUrl(next)) throw new Error('invalid redirect URL')
+    if (next.origin !== url.origin) headers.delete('authorization')
+    if (status === 303 || (method === 'POST' && (status === 301 || status === 302))) {
+      method = 'GET'
+      payload = undefined
+      headers.delete('content-type')
+    }
+    url = next
+  }
+}
+
+const paginationMetadata = [
+  'total_count',
+  'total_commits',
+  'incomplete_results',
+  'repository_selection',
+]
+
+function paginatedRows(data: unknown): unknown[] {
+  if (!data) return []
+  if (
+    typeof data === 'object' &&
+    ('total_count' in data || 'total_commits' in data) &&
+    !('url' in data)
+  ) {
+    const namespace = Object.keys(data).find((key) => !paginationMetadata.includes(key))
+    data = namespace === undefined ? undefined : Reflect.get(data, namespace)
+  }
+  if (!Array.isArray(data)) throw new Error('invalid paginated GitHub response')
+  return data
+}
+
+function transport(token: string, options: Options = {}) {
+  token = token.trim()
+  if (!token) throw new Error('GitHub token required')
+  const base = (options.baseUrl || 'https://api.github.com').replace(/\/$/, '')
+  const api = new URL(base)
+  const origin = api.origin
+  const proxy = proxyFor(api, process.env)
+  const graphqlUrl = /\/api\/v3$/.test(base)
+    ? base.replace(/\/api\/v3$/, '/api/graphql')
+    : `${base}/graphql`
+  const orchestration = options.orchestrationId?.trim().replace(/[^a-zA-Z0-9._-]/g, '_')
+  const userAgent = `actions/github-script${orchestration ? ` actions_orchestration_id/${orchestration}` : ''}`
+  const credential = `${token.split('.').length === 3 ? 'bearer' : 'token'} ${token}`
+  const redact = (message: string) => message.replaceAll(token, '[REDACTED]')
+
+  async function request<T>(
+    target: string,
+    method: HttpMethod,
+    body?: object,
+    accept = JSON_ACCEPT,
+  ): Promise<Reply<T>> {
+    const url = new URL(target)
+    if (url.origin !== origin || !isHttpUrl(url)) throw new Error('Untrusted GitHub API URL')
+    const headers = new Headers({ accept, 'user-agent': userAgent, authorization: credential })
+    let payload: string | undefined
+    if (body !== undefined) {
+      headers.set('content-type', 'application/json; charset=utf-8')
+      payload = JSON.stringify(body)
+    }
+    let response: Response
+    try {
+      response = await followRedirects(url, method, headers, payload, proxy)
+    } catch (error) {
+      throw new HttpError(redact(error instanceof Error ? error.message : 'Unknown Error'), 500)
+    }
+    return readReply<T>(response, redact)
+  }
+
+  return {
+    get<T>(path: string, query?: Query, format?: string) {
+      const parts: string[] = []
+      if (query)
+        for (const [key, value] of Object.entries(query)) {
+          if (value !== undefined) parts.push(`${key}=${encodeURIComponent(value)}`)
+        }
+      return request<T>(
+        `${base}${path}${parts.length ? `?${parts.join('&')}` : ''}`,
+        'GET',
+        undefined,
+        format ? `application/vnd.github.v3.${format}` : JSON_ACCEPT,
+      )
+    },
+    mutate(path: string, method: Exclude<HttpMethod, 'GET'>, body?: object) {
+      return request<unknown>(`${base}${path}`, method, body)
+    },
+    async graphql<T>(query: string, variables: object): Promise<T> {
+      const { data } = await request<{ data: T; errors?: { message: string }[] }>(
+        graphqlUrl,
+        'POST',
+        { query, variables },
+      )
+      if (data.errors) {
+        const message = data.errors.map((error) => ` - ${error.message}`).join('\n')
+        const error = new Error(
+          redact(`Request failed due to following response errors:\n${message}`),
+        )
+        error.name = 'GraphqlResponseError'
+        throw error
+      }
+      return data.data
+    },
+    async paginate<P, R>(
+      endpoint: (params: P) => Promise<{ data: unknown; headers?: { link?: string } }>,
+      params: P,
+    ): Promise<R[]> {
+      const rows: R[] = []
+      let next: string | undefined
+      do {
+        try {
+          const response = next ? await request<unknown>(next, 'GET') : await endpoint(params)
+          // Endpoint types establish the row shape; each consumer still verifies its proof.
+          const page = paginatedRows(response.data) as R[]
+          rows.push(...page)
+          next = /<([^<>]+)>;\s*rel="next"/.exec(response.headers?.link || '')?.[1]
+        } catch (error) {
+          if (!(error instanceof HttpError) || error.status !== 409) throw error
+          break
+        }
+      } while (next)
+      return rows
+    },
+  }
+}
+
+export function createGateReader(token: string, options?: Options): Reader {
+  const { get, graphql, paginate } = transport(token, options)
+  return {
+    graphql,
+    paginate,
+    rest: {
+      actions: {
+        getWorkflowRun: (p) => get(`${repository(p)}/actions/runs/${p.run_id}`),
+        listWorkflowRunsForRepo: ({ owner, repo, ...query }) =>
+          get(`${repository({ owner, repo })}/actions/runs`, query),
+        listJobsForWorkflowRunAttempt: ({ owner, repo, run_id, attempt_number, ...query }) =>
+          get(
+            `${repository({ owner, repo })}/actions/runs/${run_id}/attempts/${attempt_number}/jobs`,
+            query,
+          ),
+      },
+      checks: {
+        listForRef: ({ owner, repo, ref, ...query }) =>
+          get(`${repository({ owner, repo })}/commits/${segment(ref)}/check-runs`, query),
+      },
+      issues: {
+        getComment: (p) => get(comment(p)),
+        listComments: ({ owner, repo, issue_number, ...query }) =>
+          get(`${issue({ owner, repo, issue_number })}/comments`, query),
+      },
+      pulls: {
+        get: (p) => get(`${repository(p)}/pulls/${p.pull_number}`),
+        list: ({ owner, repo, ...query }) => get(`${repository({ owner, repo })}/pulls`, query),
+      },
+      repos: {
+        get: (p) => get(repository(p)),
+        getCommit: (p) =>
+          get(`${repository(p)}/commits/${segment(p.ref)}`, undefined, p.mediaType.format),
+        getCombinedStatusForRef: (p) => get(`${repository(p)}/commits/${segment(p.ref)}/status`),
+        getContent: (p) =>
+          get(`${repository(p)}/contents/${segment(p.path)}`, { ref: p.ref }, p.mediaType.format),
+      },
+    },
+  }
+}
+
+export function createGateWriter(token: string, options?: Options): PublicationWriter {
+  const { mutate } = transport(token, options)
+  return {
+    rest: {
+      issues: {
+        createComment: (p) => mutate(`${issue(p)}/comments`, 'POST', { body: p.body }),
+        deleteComment: (p) => mutate(comment(p), 'DELETE'),
+        updateComment: (p) => mutate(comment(p), 'PATCH', { body: p.body }),
+        addLabels: (p) => mutate(`${issue(p)}/labels`, 'POST', { labels: p.labels }),
+        removeLabel: (p) => mutate(`${issue(p)}/labels/${segment(p.name)}`, 'DELETE'),
+      },
+    },
+  }
+}
+
+export function createGateMerger(token: string, options?: Options): MergerPort {
+  const { mutate } = transport(token, options)
+  return {
+    rest: {
+      pulls: {
+        merge: ({ owner, repo, pull_number, ...body }) =>
+          mutate(`${repository({ owner, repo })}/pulls/${pull_number}/merge`, 'PUT', body),
+      },
+    },
+  }
+}

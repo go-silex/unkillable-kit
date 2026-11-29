@@ -39,31 +39,26 @@ jobs:
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
           sparse-checkout: |
-            /scripts/kit/lib/head-authorization.cjs
-            /scripts/kit/lib/head-authorization-core.cjs
+            /package.json
+            /config/kit/bunfig.gates.toml
+            /scripts/kit/merge-gate-cli.ts
+            /scripts/kit/lib/merge-gate.ts
+            /scripts/kit/lib/merge-gate-github.ts
+            /scripts/kit/lib/merge-gate-guard.ts
+            /scripts/kit/lib/head-authorization.ts
+            /scripts/kit/lib/head-authorization-core.ts
+            /scripts/kit/lib/product-declaration.ts
+            /scripts/kit/lib/latest-run.ts
           sparse-checkout-cone-mode: false
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
       - name: Resolve kit-ci availability
         id: cfg
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          script: |
-            const absent = (value) => value == null || value === '';
-            const enabled = Boolean(process.env.CI_APP_ID);
-            const policyPresent = [
-              'HEAD_AUTH_REPOSITORY_ID',
-              'HEAD_AUTH_OPERATOR_IDS',
-              'HEAD_AUTH_APP_ID',
-              'HEAD_AUTH_BOT_USER_ID',
-            ].some((key) => !absent(process.env[key]));
-            if (enabled || policyPresent) {
-              const { policyFromEnv } = require('./scripts/kit/lib/head-authorization.cjs');
-              policyFromEnv(process.env);
-            } else {
-              core.notice('Dependabot capture skipped.', { title: 'kit-ci not configured' });
-            }
-            core.setOutput('enabled', enabled ? 'true' : 'false');
-            if (!enabled && policyPresent) core.notice('Dependabot capture skipped; CI App is disabled.', { title: 'CI App disabled' });
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install ./scripts/kit/merge-gate-cli.ts deps-config
       - name: Mint repository-scoped app token
         id: app
         if: steps.cfg.outputs.enabled == 'true'
@@ -77,26 +72,10 @@ jobs:
       - name: Withdraw and capture before evaluation
         id: capture
         if: steps.cfg.outputs.enabled == 'true'
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           WRITE_TOKEN: ${{ steps.app.outputs.token }}
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          script: |
-            const { policyFromEnv, withdrawAuthorization, captureAuthorization } = require('./scripts/kit/lib/head-authorization.cjs');
-            const policy = policyFromEnv(process.env);
-            const writer = getOctokit(process.env.WRITE_TOKEN);
-            const prNumber = context.payload.pull_request.number;
-            await withdrawAuthorization({ github, writer, repo: context.repo, prNumber, policy,
-              operationId: `deps-withdraw:${context.runId}`, reason: 'dependabot_evaluation' });
-            try {
-              await writer.rest.issues.removeLabel({ ...context.repo, issue_number: prNumber, name: 'deps-automerge' });
-            } catch (error) { if (error.status !== 404) throw error; }
-            const snapshot = await captureAuthorization({ github, repo: context.repo, prNumber, policy });
-            const pr = context.payload.pull_request;
-            if (snapshot.headSha !== pr.head.sha || snapshot.baseSha !== pr.base.sha || snapshot.baseRef !== pr.base.ref || snapshot.authorId !== 49699333)
-              throw new Error('Event snapshot no longer matches the current Dependabot PR');
-            core.setOutput('snapshot', JSON.stringify(snapshot));
+        run: bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install ./scripts/kit/merge-gate-cli.ts deps-capture
 
   evaluate:
     needs: capture
@@ -112,9 +91,6 @@ jobs:
         with:
           ref: ${{ needs.capture.outputs.trusted_sha }}
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version-file: .node-version
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
@@ -125,8 +101,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SNAPSHOT: ${{ needs.capture.outputs.snapshot }}
           REPO: ${{ github.repository }}
-        run: |
-          node -e 'const s=JSON.parse(process.env.SNAPSHOT); const {spawnSync}=require("node:child_process"); const args=["--no-env-file","--config=config/kit/bunfig.gates.toml","scripts/kit/check-deps-guard.ts","--pr-evaluate","--repo",process.env.REPO,"--repository-id",String(s.repositoryId),"--pull-request-id",String(s.pullRequestId),"--pr",String(s.pullRequest),"--head",s.headSha,"--base",s.baseSha,"--base-ref",s.baseRef]; const r=spawnSync("bun",args,{encoding:"utf8",maxBuffer:65536}); if(r.stderr) process.stderr.write(r.stderr); if(r.status!==0) process.exit(r.status || 1); const v=JSON.parse(r.stdout); if(!["ALLOW","WITHHOLD"].includes(v.verdict)||typeof v.report!=="string"||v.report.length>8000||["repositoryId","pullRequestId","pullRequest","headSha","baseSha","baseRef"].some(k=>v[k]!==s[k])) throw Error("Invalid guard result"); require("node:fs").appendFileSync(process.env.GITHUB_OUTPUT,"result="+JSON.stringify(v)+"\n");'
+        run: bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install ./scripts/kit/merge-gate-cli.ts deps-evaluate
 
   publish:
     needs: [capture, evaluate]
@@ -140,9 +115,21 @@ jobs:
           ref: ${{ needs.capture.outputs.trusted_sha }}
           persist-credentials: false
           sparse-checkout: |
-            /scripts/kit/lib/head-authorization.cjs
-            /scripts/kit/lib/head-authorization-core.cjs
+            /package.json
+            /config/kit/bunfig.gates.toml
+            /scripts/kit/merge-gate-cli.ts
+            /scripts/kit/lib/merge-gate.ts
+            /scripts/kit/lib/merge-gate-github.ts
+            /scripts/kit/lib/merge-gate-guard.ts
+            /scripts/kit/lib/head-authorization.ts
+            /scripts/kit/lib/head-authorization-core.ts
+            /scripts/kit/lib/product-declaration.ts
+            /scripts/kit/lib/latest-run.ts
           sparse-checkout-cone-mode: false
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
       - name: Mint repository-scoped app token
         id: app
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
@@ -154,57 +141,16 @@ jobs:
           permission-pull-requests: write
       - name: Publish verdict and update informational report
         id: publish
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           WRITE_TOKEN: ${{ steps.app.outputs.token }}
           SNAPSHOT: ${{ needs.capture.outputs.snapshot }}
           RESULT: ${{ needs.evaluate.outputs.result }}
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          script: |
-            const { policyFromEnv, issueAuthorization } = require('./scripts/kit/lib/head-authorization.cjs');
-            const snapshot = JSON.parse(process.env.SNAPSHOT);
-            const result = process.env.RESULT ? JSON.parse(process.env.RESULT) : {
-              ...snapshot, verdict: 'WITHHOLD',
-              report: '### Dependabot authorization withheld\n\nThe supply-chain guard did not complete. See this run for the checkout, runtime, registry or API failure; diagnose and start a new evaluation.',
-            };
-            const fields = ['repositoryId', 'pullRequestId', 'pullRequest', 'headSha', 'baseSha', 'baseRef'];
-            if (!['ALLOW', 'WITHHOLD'].includes(result.verdict) || typeof result.report !== 'string' || result.report.length > 8000 || fields.some(k => result[k] !== snapshot[k]))
-              throw new Error('Invalid or mismatched guard result');
-            const writer = getOctokit(process.env.WRITE_TOKEN);
-            const policy = policyFromEnv(process.env);
-            if (result.verdict === 'ALLOW') {
-              core.setOutput('attempted', 'true');
-              await issueAuthorization({ github, writer, repo: context.repo, snapshot, policy,
-                lane: 'dependabot', source: 'dependabot', evidence: `actions-run:${context.runId}`,
-                operationId: `deps-grant:${context.runId}` });
-              await writer.rest.issues.addLabels({ ...context.repo, issue_number: snapshot.pullRequest, labels: ['deps-automerge'] });
-            }
-            const marker = '<!-- kit-deps-guard -->';
-            const comments = await github.paginate(github.rest.issues.listComments, { ...context.repo, issue_number: snapshot.pullRequest, per_page: 100 });
-            const mine = comments.find(c => c.user?.id === Number(process.env.HEAD_AUTH_BOT_USER_ID) && c.body?.startsWith(marker));
-            if (result.verdict === 'ALLOW') {
-              if (mine) await writer.rest.issues.deleteComment({ ...context.repo, comment_id: mine.id });
-            } else {
-              const body = `${marker}\n${result.report}`;
-              if (mine) await writer.rest.issues.updateComment({ ...context.repo, comment_id: mine.id, body });
-              else await writer.rest.issues.createComment({ ...context.repo, issue_number: snapshot.pullRequest, body });
-              core.warning('deps-guard WITHHOLD — see the informational PR comment.');
-            }
-            core.setOutput('completed', 'true');
+        run: bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install ./scripts/kit/merge-gate-cli.ts deps-publish
       - name: Withdraw possibly accepted failed publication
         if: ${{ always() && steps.publish.outputs.attempted == 'true' && steps.publish.outputs.completed != 'true' }}
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           WRITE_TOKEN: ${{ steps.app.outputs.token }}
           SNAPSHOT: ${{ needs.capture.outputs.snapshot }}
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          script: |
-            const { policyFromEnv, withdrawAuthorization } = require('./scripts/kit/lib/head-authorization.cjs');
-            const snapshot = JSON.parse(process.env.SNAPSHOT);
-            await withdrawAuthorization({
-              github, writer: getOctokit(process.env.WRITE_TOKEN), repo: context.repo,
-              prNumber: snapshot.pullRequest, policy: policyFromEnv(process.env),
-              operationId: `deps-failed-publication:${context.runId}`, reason: 'failed_dependabot_publication',
-            });
+        run: bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install ./scripts/kit/merge-gate-cli.ts deps-withdraw-failed
