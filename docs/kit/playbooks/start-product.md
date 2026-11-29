@@ -22,7 +22,13 @@ bash scripts/kit/kit-schema-sync.sh --app apps/<product>-api --adopt
 
 ## Which parent to clone
 
-Clone the **immediate** parent. This file does not name which clone is HEAD vs mirror. Classify this tree with `node scripts/kit/resolve-tree-identity.mjs` (origin + `config/product/inheritance.json` / `kit_origin_allowlist`). Which URL to clone is operator topology. Remotes and deny-upstream: [`product-consumer-contract.md`](../product-consumer-contract.md).
+Clone the **immediate** parent. From its root, classify the checkout by origin and marker:
+
+```bash
+bun --no-env-file --config=config/kit/bunfig.gates.toml scripts/kit/resolve-tree-identity.ts
+```
+
+See [remotes and deny-upstream](../product-consumer-contract.md).
 
 For a mirrored kit, clone and pin the mirror rather than the original kit HEAD. The operator determines the parent URL.
 
@@ -56,7 +62,19 @@ A product has one parent and does not add a remote to its grandparent. Kit HEAD 
    An App-only `main` ruleset blocks that manual path; follow its [bounded disable and restore procedure](../ci-app-setup.md#manual-landing-with-an-app-only-ruleset).
    Run `issue-triage init` on the product repo, after `gh repo set-default <org>/<product>` (step 2): `gh` ranks a remote named `upstream` ahead of `origin`, and without the default, init writes to the parent repo while printing `writes: 0`. It keeps the inherited contract (`contract: keep-existing`, byte-identical, so `zero-edit` stays green) and creates the seven triage labels (`size:*`, `P0-critical`…`P3-low`) from [`docs/agents/issue-tracker.md`](../../agents/issue-tracker.md) § Labels. Run `--dry-run` first and require two things: `repo: <org>/<product>`, and `relabel issues: 0` — a non-zero count means init will rewrite existing issue labels (`size:m` → `size:F-lite`, `priority:*` → `P*-*`, and it removes `ready-for-agent`), so stop if that family belongs to the product. Colours apply only to labels init creates; the `--force` block in § Labels fixes existing ones. `issue-triage` refuses a label the repo does not carry, and `dev-review` reads the review tier only from `size:`. The contract file itself is inherited unchanged (kit surface: `tool_mandated_paths` + `protected_files`); product additions go to `docs/product/issue-tracker.md`. `/feature init` leaves it untouched too. Repo resolution is tracked upstream: [roxabi-plugins#614](https://github.com/Roxabi/roxabi-plugins/issues/614).
 6. Choose the Product's terms in the root `LICENSE` ([Zones](../product-consumer-contract.md#zones)), then add product apps only under `apps/<product>-*`.
-   The generator stages Product App manifests and configures Dependabot. For later Apps, stage each `package.json`, run `node scripts/kit/configure-product-dependabot.cjs` and `bun run zero-edit`, and commit the resulting `.github/dependabot.yml`. The [bounded Product scan](../product-consumer-contract.md#product-dependabot-configuration) is the only content-based customization at this protected path. Kit manifests and inherited workflow pins update upstream first; App-only scanning does not prove isolation of Bun workspace mutations or shared-lock support. Review the whole `bun.lock` and use the documented manual route if the robot cannot produce a conforming diff. Keep Dependabot alerts enabled; Bun has no native security-update PRs.
+   The generator stages Product App manifests and configures Dependabot. For later Apps, stage
+   each `package.json`, then regenerate and check:
+
+   ```bash
+   bun --no-env-file --config=config/kit/bunfig.gates.toml scripts/kit/configure-product-dependabot.ts
+   bun run zero-edit
+   ```
+
+   Commit `.github/dependabot.yml`. The [bounded scan](../product-consumer-contract.md#product-dependabot-configuration)
+   is the only content-based customization at that protected path. Update Kit manifests and
+   inherited workflow pins upstream first. An App-only scan does not prove isolation of Bun
+   workspace updates or shared-lock support. Review all of `bun.lock`; use the manual route if the
+   robot cannot produce a conforming diff. Keep Dependabot alerts on: Bun has no security-update PRs.
 7. The generator syncs `core,audit` to the Product API. Later, run `bash scripts/kit/kit-schema-sync.sh --app apps/<product>-api` to retain its recorded selection. Named opt-in: [Core vs opt-in](#core-vs-opt-in). Last-resort clones: `--adopt` immediately (fail-closed if copied bytes drifted, or if an applied file matches an unselected set). Do not hand-copy `apps/example-api/migrations`. Product domain SQL starts at `1000_`.
 8. Auth: `createBetterAuth` from `@kit/auth/factory` (per-request factory, magic-link + reset EmailPort, optional `onFirstSession`). Mount it per the [Better Auth mount contract](../product-consumer-contract.md#better-auth-mount); step 7 already synced its schema sets. Env helpers (`getBetterAuthSecret`, `assertBetterAuthConfigured`, `allowPublicSignup`) from `@kit/auth`. Tables: `@kit/auth/schema`. SPA forgot/reset/change-password forms from `@kit/auth/react` (app owns routes, chrome, catalogs). See `example-api/src/lib/better-auth.ts` only as a **thin Env adapter**, not the factory. Never import `@kit/auth/react` from a Worker.
 9. Keep `bun run validate:full` and `bash scripts/product/validate.sh` green. The generator wires product validation from the [templates](../templates/).

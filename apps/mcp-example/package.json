@@ -10,9 +10,9 @@
     "start": "bun run src/index.ts",
     "types": "wrangler types src/worker-configuration.d.ts --include-env=false",
     "typecheck": "wrangler types src/worker-configuration.d.ts --include-env=false --check && bun check --no-script --no-pretty -p tsconfig.json",
-    "test": "vitest run && bun run scripts/stdio-smoke.mjs",
+    "test": "vitest run && bun run scripts/stdio-smoke.ts",
     "test:coverage": "vitest run --coverage",
-    "smoke:stdio": "bun run scripts/stdio-smoke.mjs",
+    "smoke:stdio": "bun run scripts/stdio-smoke.ts",
     "build": "echo ok"
   },
   "dependencies": {

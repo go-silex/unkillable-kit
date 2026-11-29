@@ -8,7 +8,7 @@ import path from 'node:path'
 const root = path.resolve(import.meta.dir, '../..')
 const covRoot = path.join(root, 'coverage')
 
-function pct(metric) {
+function pct(metric: { pct?: unknown } | null | undefined) {
   if (!metric || typeof metric.pct !== 'number') return '  n/a'
   return `${metric.pct.toFixed(1).padStart(5)}%`
 }
@@ -19,7 +19,9 @@ try {
     const summaryPath = path.join(covRoot, name, 'coverage-summary.json')
     try {
       await stat(summaryPath)
-      const json = JSON.parse(await readFile(summaryPath, 'utf8'))
+      const json: { total: Record<string, { pct?: unknown } | undefined> } = JSON.parse(
+        await readFile(summaryPath, 'utf8'),
+      )
       const t = json.total
       entries.push({
         name,
