@@ -7,6 +7,7 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 ### UI
 
 - `PopoverContent` and `AlertDialogContent` accept an optional `container` for the portal. When omitted, placement is unchanged.
+- `DropdownMenuContent` accepts an optional portal `container`; the default is unchanged.
 
 ## unkillable-kit/v0.13.0 — 2026-11-29
 
