@@ -1,3 +1,4 @@
+import { dirname, resolve } from 'node:path'
 import { joinObjectKey } from '@kit/storage'
 import {
   CHANGELOG_MEDIA_MAX_BYTES,
@@ -7,28 +8,19 @@ import {
   extensionForFileName,
   mediaKeyFor,
 } from '../media'
+import type { CommandRequest, CommandResult } from './node-runner'
+import { catalogStatus, wranglerRunner } from './wrangler'
 
 const USAGE = `Usage: bun run changelog:media -- --bucket <name> (--remote | --local) --config <wrangler.toml> [--env <env>] [--persist-to <dir> (local only)] [--prefix changelog] [--json] [--dry-run] <file>…
 With snippets, fill in the default-locale alt text before adding them to the catalog.
 `
 const PREFIX_PATTERN = /^[a-z0-9][a-z0-9._-]*(\/[a-z0-9][a-z0-9._-]*)*$/
-const BUN_WRANGLER = ['x', '--no-install', 'wrangler']
-
-interface WranglerRun {
-  command: string
-  args: string[]
-  cwd: string
-  input?: Uint8Array
-  capture?: boolean
-}
 
 interface Dependencies {
-  execPath: string
-  path: { dirname(path: string): string; resolve(path: string): string }
-  stat(path: string): Promise<{ size: number; regular: boolean }>
+  execPath?: string
+  resolveWrangler(configDir: string): Promise<string>
   read(path: string): Promise<Uint8Array<ArrayBuffer>>
-  resolveWrangler(configDir: string): string
-  run(request: WranglerRun): Promise<{ status: number; output: string }>
+  run(request: CommandRequest): Promise<CommandResult>
   stdout(text: string): void
   stderr(text: string): void
 }
@@ -52,7 +44,7 @@ interface ValidatedMedia {
   bytes: number
 }
 
-function parseArgs(args: readonly string[], path: Dependencies['path']): Options | 'help' {
+function parseArgs(args: readonly string[]): Options | 'help' {
   const files: string[] = []
   const values = new Map<string, string>()
   const switches = new Set<string>()
@@ -85,14 +77,13 @@ function parseArgs(args: readonly string[], path: Dependencies['path']): Options
         files.push(arg)
     }
   }
-  return resolveOptions(values, switches, files, path)
+  return resolveOptions(values, switches, files)
 }
 
 function resolveOptions(
   values: ReadonlyMap<string, string>,
   switches: ReadonlySet<string>,
   files: string[],
-  path: Dependencies['path'],
 ): Options | 'help' {
   if (switches.has('--help')) return 'help'
   const bucket = values.get('--bucket')
@@ -116,9 +107,9 @@ function resolveOptions(
     bucket,
     mode: local ? '--local' : '--remote',
     prefix,
-    config: path.resolve(config),
+    config: resolve(config),
     env: values.get('--env'),
-    persistTo: persistTo && path.resolve(persistTo),
+    persistTo: persistTo && resolve(persistTo),
     json: switches.has('--json'),
     dryRun: switches.has('--dry-run'),
     files,
@@ -137,13 +128,7 @@ function checkSize(size: number): void {
   if (size > CHANGELOG_MEDIA_MAX_BYTES) throw new Error('file exceeds 50 MiB')
 }
 
-async function validateFile(
-  source: string,
-  deps: Dependencies,
-): Promise<{ media: ValidatedMedia; input: Uint8Array }> {
-  const stat = await deps.stat(source)
-  if (!stat.regular) throw new Error('not a regular file')
-  checkSize(stat.size)
+async function validateFile(source: string, deps: Dependencies): Promise<ValidatedMedia> {
   const bytes = await deps.read(source)
   checkSize(bytes.byteLength)
   const extension = detectMediaExtension(bytes)
@@ -152,13 +137,10 @@ async function validateFile(
     throw new Error(`file extension does not match detected ${extension} media`)
   }
   return {
-    media: {
-      source,
-      key: await mediaKeyFor(bytes, extension),
-      type: CHANGELOG_MEDIA_TYPES[extension],
-      bytes: bytes.byteLength,
-    },
-    input: bytes,
+    source,
+    key: await mediaKeyFor(bytes, extension),
+    type: CHANGELOG_MEDIA_TYPES[extension],
+    bytes: bytes.byteLength,
   }
 }
 
@@ -168,29 +150,44 @@ function wranglerFlags(options: Options): string[] {
   return flags
 }
 
-async function isCatalogOff(options: Options, cwd: string, deps: Dependencies): Promise<boolean> {
-  const { bucket } = options
+async function checkCatalog(options: Options, wrangler: Wrangler, stderr: Dependencies['stderr']) {
+  const bucket = singleLine(options.bucket)
   try {
-    const { status, output } = await deps.run({
-      command: deps.execPath,
-      args: [...BUN_WRANGLER, 'r2', 'bucket', 'catalog', 'get', bucket, ...wranglerFlags(options)],
-      cwd,
-      capture: true,
-    })
-    const disabled = `Basin Catalog is not enabled for bucket '${bucket}'`
-    return (
-      status === 0 &&
-      output.split(/\r?\n/).some((line) => line === disabled || line.startsWith(`${disabled}. `))
+    const { status, output } = await wrangler.run(
+      ['r2', 'bucket', 'catalog', 'get', options.bucket, ...wranglerFlags(options)],
+      { capture: true },
     )
+    const catalog = catalogStatus(options.bucket, status, output)
+    if (catalog === 'disabled') return true
+    if (catalog === 'enabled') {
+      stderr(`${bucket}: refusing to upload while Basin Catalog is enabled\n`)
+      return false
+    }
+    if (output) stderr(output.endsWith('\n') ? output : `${output}\n`)
+  } catch (error) {
+    stderr(`${singleLine(errorMessage(error))}\n`)
+  }
+  stderr(`${bucket}: Basin Catalog status check failed; refusing to upload\n`)
+  return false
+}
+
+interface Wrangler {
+  run(args: string[], io?: Pick<CommandRequest, 'input' | 'capture'>): Promise<CommandResult>
+}
+
+async function prepareWrangler(options: Options, deps: Dependencies) {
+  const cwd = dirname(options.config)
+  try {
+    const bin = await deps.resolveWrangler(cwd)
+    return { run: wranglerRunner(deps.execPath ?? 'node', bin, cwd, deps.run) }
   } catch {
-    return false
+    deps.stderr(`Wrangler is not installed for ${singleLine(options.config)}; run bun install\n`)
   }
 }
 
 function uploadArgs(options: Options, file: ValidatedMedia): string[] {
   const objectKey = joinObjectKey(options.prefix, file.key)
   const args = [
-    ...BUN_WRANGLER,
     'r2',
     'object',
     'put',
@@ -205,35 +202,22 @@ function uploadArgs(options: Options, file: ValidatedMedia): string[] {
   return args
 }
 
-async function uploadFiles(
-  options: Options,
-  uploads: ReadonlyMap<string, { media: ValidatedMedia; input: Uint8Array }>,
-  deps: Dependencies,
-): Promise<boolean> {
-  const cwd = deps.path.dirname(options.config)
-  try {
-    deps.resolveWrangler(cwd)
-  } catch {
-    deps.stderr(`Wrangler is not installed for ${singleLine(options.config)}; run bun install\n`)
-    return false
-  }
+async function uploadFiles(options: Options, files: ValidatedMedia[], deps: Dependencies) {
+  const wrangler = await prepareWrangler(options, deps)
+  if (!wrangler) return false
   // This preflight cannot prevent Basin Catalog from being enabled before the upload.
-  if (options.mode === '--remote' && !(await isCatalogOff(options, cwd, deps))) {
-    deps.stderr(
-      `${singleLine(options.bucket)}: refusing to upload while Basin Catalog is enabled or its status is unknown\n`,
-    )
+  if (options.mode === '--remote' && !(await checkCatalog(options, wrangler, deps.stderr)))
     return false
-  }
 
-  for (const { media, input } of uploads.values()) {
+  const uploaded = new Set<string>()
+  for (const media of files) {
+    if (uploaded.has(media.key)) continue
+    const input = await readForUpload(media, deps)
+    if (!input) return false
     try {
-      const { status } = await deps.run({
-        command: deps.execPath,
-        args: uploadArgs(options, media),
-        cwd,
-        input,
-      })
+      const { status } = await wrangler.run(uploadArgs(options, media), { input })
       if (status !== 0) throw new Error(`exit status ${status}`)
+      uploaded.add(media.key)
     } catch (error) {
       deps.stderr(
         `${singleLine(media.source)}: Wrangler upload failed (${singleLine(errorMessage(error))})\n`,
@@ -244,10 +228,21 @@ async function uploadFiles(
   return true
 }
 
+async function readForUpload(media: ValidatedMedia, deps: Dependencies) {
+  try {
+    const bytes = await deps.read(media.source)
+    checkSize(bytes.byteLength)
+    const extension = extensionForFileName(media.source)
+    if (extension && (await mediaKeyFor(bytes, extension)) === media.key) return bytes
+  } catch (error) {
+    deps.stderr(`${singleLine(media.source)}: ${singleLine(errorMessage(error))}\n`)
+  }
+  deps.stderr(`${singleLine(media.source)} changed after validation\n`)
+}
+
 async function validateFiles(options: Options, deps: Dependencies) {
   const files: ValidatedMedia[] = []
   const validatedSources = new Map<string, ValidatedMedia | null>()
-  const uploads = new Map<string, { media: ValidatedMedia; input: Uint8Array }>()
   for (const source of options.files) {
     const previous = validatedSources.get(source)
     if (previous !== undefined) {
@@ -256,15 +251,14 @@ async function validateFiles(options: Options, deps: Dependencies) {
     }
     try {
       const file = await validateFile(source, deps)
-      files.push(file.media)
-      validatedSources.set(source, file.media)
-      if (!(options.dryRun || uploads.has(file.media.key))) uploads.set(file.media.key, file)
+      files.push(file)
+      validatedSources.set(source, file)
     } catch (error) {
       validatedSources.set(source, null)
       deps.stderr(`${singleLine(source)}: ${singleLine(errorMessage(error))}\n`)
     }
   }
-  return { files, uploads }
+  return files
 }
 
 export async function runChangelogMedia(
@@ -273,7 +267,7 @@ export async function runChangelogMedia(
 ): Promise<number> {
   let options: Options | 'help'
   try {
-    options = parseArgs(args, deps.path)
+    options = parseArgs(args)
   } catch (error) {
     deps.stderr(`${singleLine(errorMessage(error))}\n${USAGE}`)
     return 2
@@ -283,10 +277,10 @@ export async function runChangelogMedia(
     return 0
   }
 
-  const { files, uploads } = await validateFiles(options, deps)
+  const files = await validateFiles(options, deps)
   if (files.length !== options.files.length) return 1
 
-  if (!(options.dryRun || (await uploadFiles(options, uploads, deps)))) return 1
+  if (!(options.dryRun || (await uploadFiles(options, files, deps)))) return 1
 
   if (options.json) deps.stdout(`${JSON.stringify(files)}\n`)
   else {

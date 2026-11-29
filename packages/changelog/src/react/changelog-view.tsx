@@ -51,6 +51,7 @@ function ReleaseMedia({
   unavailable: string
 }) {
   const [failed, setFailed] = useState(false)
+  const [nearViewport, setNearViewport] = useState(false)
   const videoRef = useRef<HTMLVideoElement>(null)
 
   useEffect(() => {
@@ -58,28 +59,39 @@ function ReleaseMedia({
     if (!video || failed) return
     if (!autoplay) {
       if (!video.paused) video.pause()
-      return
     }
     if (typeof IntersectionObserver === 'undefined') return
 
+    const document = video.ownerDocument
+    let visibleEnough = false
     let observing = true
+
+    const syncPlayback = () => {
+      if (!(observing && autoplay)) return
+      if (visibleEnough && document.visibilityState === 'visible') {
+        // Autoplay can still be denied by the browser.
+        if (video.paused) void video.play().catch(() => {})
+      } else if (!video.paused) {
+        video.pause()
+      }
+    }
+
     const observer = new IntersectionObserver(
       (entries) => {
         const entry = entries.at(-1)
         if (!(observing && entry)) return
-        if (entry.isIntersecting && entry.intersectionRatio >= 0.5) {
-          // Autoplay can still be denied by the browser.
-          void video.play().catch(() => {})
-        } else {
-          video.pause()
-        }
+        if (entry.isIntersecting) setNearViewport(true)
+        visibleEnough = entry.isIntersecting && entry.intersectionRatio >= 0.5
+        syncPlayback()
       },
-      { threshold: 0.5 },
+      { threshold: [0, 0.5] },
     )
     observer.observe(video)
+    document.addEventListener('visibilitychange', syncPlayback)
     return () => {
       observing = false
       observer.disconnect()
+      document.removeEventListener('visibilitychange', syncPlayback)
       if (!video.paused) video.pause()
     }
   }, [autoplay, failed])
@@ -114,7 +126,7 @@ function ReleaseMedia({
       muted
       loop
       playsInline
-      preload="metadata"
+      preload={nearViewport ? 'metadata' : 'none'}
       poster={media.posterUrl}
       width={media.width}
       height={media.height}

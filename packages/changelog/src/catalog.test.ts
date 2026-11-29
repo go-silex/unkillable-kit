@@ -130,13 +130,13 @@ describe('defineChangelog', () => {
     )
     expect(issues).toEqual(
       expect.arrayContaining([
-        expect.stringContaining('id "Bad Id" is not a lowercase slug'),
-        expect.stringContaining('version "" is not a version string'),
-        expect.stringContaining('date "2026-02-30" is not a YYYY-MM-DD calendar date'),
-        expect.stringContaining('title: missing text for default locale "fr"'),
-        expect.stringContaining('items[0].text: missing text for default locale "fr"'),
-        expect.stringContaining('duplicate id'),
-        expect.stringContaining('duplicate version "1.0.0"'),
+        'releases[0].id: id "Bad Id" is not a lowercase slug',
+        'releases[0].version: version "" is not a version string',
+        'releases[0].date: date "2026-02-30" is not a YYYY-MM-DD calendar date',
+        'releases[0].title: missing text for default locale "fr"',
+        'releases[1].items[0].text: missing text for default locale "fr"',
+        'releases[2].id: duplicate id',
+        'releases[2].version: duplicate version "1.0.0"',
       ]),
     )
   })
@@ -147,7 +147,7 @@ describe('defineChangelog', () => {
         release({
           items: {} as never,
           title: [] as never,
-          media: [{ key: GIF, alt: '' as never }],
+          media: [{ key: GIF, alt: '' as never }, [] as never],
         }),
         release({
           id: 'second',
@@ -156,6 +156,7 @@ describe('defineChangelog', () => {
           items: [
             { text: null as never },
             { text: false as never },
+            null as never,
             { text: { fr: 'Texte' }, category: 'unknown' as never },
           ],
         }),
@@ -165,9 +166,11 @@ describe('defineChangelog', () => {
       'releases[0].title: missing text',
       'releases[0].items: must be an array',
       'releases[0].media[0].alt: missing text',
+      'releases[0].media[1]: must be an object',
       'releases[1].items[0].text: missing text',
       'releases[1].items[1].text: missing text',
-      'releases[1].items[2]: unknown category "unknown"',
+      'releases[1].items[2]: must be an object',
+      'releases[1].items[3].category: unknown category "unknown"',
       'releases[1].media: must be an array',
     ])
   })
@@ -178,7 +181,7 @@ describe('defineChangelog', () => {
 
   it.each(['1900-02-29', '2026-02-29', '2026-13-01'])('rejects calendar date %s', (date) => {
     expect(issuesOf(input([release({ date })]))).toEqual([
-      expect.stringContaining(`date "${date}" is not a YYYY-MM-DD calendar date`),
+      `releases[0].date: date "${date}" is not a YYYY-MM-DD calendar date`,
     ])
   })
 
@@ -186,7 +189,9 @@ describe('defineChangelog', () => {
     const issues = issuesOf(
       input([release({ id: 'a', version: '1.0.0' }), release({ id: 'b', version: '1-0-0' })]),
     )
-    expect(issues).toEqual([expect.stringContaining('version anchor "v1-0-0" collides')])
+    expect(issues).toEqual([
+      'releases[1].version: version anchor "v1-0-0" collides with another release',
+    ])
   })
 
   it('rejects two items with the same text in one locale', () => {
@@ -219,25 +224,31 @@ describe('defineChangelog', () => {
     expect(issues).toEqual(['releases[0].items[1].text: duplicate "en" text'])
   })
 
-  it('rejects unknown locales, categories and a default locale outside the list', () => {
-    expect(
-      issuesOf({
-        locales: ['fr'],
-        defaultLocale: 'en',
-        releases: [],
-      }),
-    ).toEqual([expect.stringContaining('defaultLocale "en" is not in locales')])
+  it.each([
+    [
+      [],
+      'fr',
+      ['locales: at least one locale is required', 'defaultLocale "fr" is not in locales'],
+    ],
+    [['fr', 'fr'], 'fr', ['locales: duplicate locale']],
+    [['fr'], 'en', ['defaultLocale "en" is not in locales']],
+  ])('validates locale declarations %j with default %s', (locales, defaultLocale, issues) => {
+    expect(issuesOf({ locales, defaultLocale, releases: [] })).toEqual(issues)
+  })
+
+  it('rejects unknown locales, non-string translations and invalid categories', () => {
     const issues = issuesOf(
       input([
         release({
-          title: { fr: 'T', de: 'X' } as never,
+          title: { fr: 'T', en: 42, de: 'X' } as never,
           items: [{ text: { fr: 'x' }, category: 'misc' as never }],
         }),
       ]),
     )
     expect(issues).toEqual([
-      expect.stringContaining('title: unknown locale "de"'),
-      expect.stringContaining('items[0]: unknown category "misc"'),
+      'releases[0].title.en: not a string',
+      'releases[0].title: unknown locale "de"',
+      'releases[0].items[0].category: unknown category "misc"',
     ])
   })
 

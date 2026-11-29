@@ -2,6 +2,18 @@ import { changelogViewSchema } from '@kit/changelog'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { API_BASE, apiFetch } from './api'
 
+const mediaPathPrefix = '/api/changelog/media/'
+
+function resolveMediaUrl(path: string, base: URL): string {
+  if (!path.startsWith(mediaPathPrefix)) throw new Error('Invalid changelog media path')
+
+  const url = new URL(path, base)
+  if (url.origin !== base.origin || !url.pathname.startsWith(mediaPathPrefix)) {
+    throw new Error('Invalid changelog media path')
+  }
+  return url.href
+}
+
 export function useChangelog(locale: string) {
   return useQuery({
     queryKey: ['changelog', locale],
@@ -10,7 +22,7 @@ export function useChangelog(locale: string) {
       apiFetch(`/api/changelog?locale=${encodeURIComponent(locale)}`, {
         parse: (input) => {
           const view = changelogViewSchema.parse(input)
-          if (!API_BASE) return view
+          const base = new URL(API_BASE || window.location.origin)
 
           return {
             ...view,
@@ -18,10 +30,10 @@ export function useChangelog(locale: string) {
               ...release,
               media: release.media.map((media) => ({
                 ...media,
-                url: `${API_BASE}${media.url}`,
+                url: resolveMediaUrl(media.url, base),
                 ...(media.posterUrl === undefined
                   ? {}
-                  : { posterUrl: `${API_BASE}${media.posterUrl}` }),
+                  : { posterUrl: resolveMediaUrl(media.posterUrl, base) }),
               })),
             })),
           }

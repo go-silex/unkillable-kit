@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, expectTypeOf, it } from 'vitest'
 import { defineChangelog } from './catalog'
-import { changelogView, changelogViewSchema } from './view'
+import type { ChangelogMediaType } from './media'
+import { type ChangelogMediaView, changelogView, changelogViewSchema } from './view'
 
 const GIF = `${'a'.repeat(64)}.gif`
 const MP4 = `${'b'.repeat(64)}.mp4`
@@ -38,6 +39,10 @@ const catalog = defineChangelog({
 const mediaUrl = (key: string) => `/api/changelog/media/${key}`
 
 describe('changelogView', () => {
+  it('preserves the media MIME type union in the DTO', () => {
+    expectTypeOf<ChangelogMediaView['type']>().toEqualTypeOf<ChangelogMediaType>()
+  })
+
   it('localizes, marks the latest release and builds media URLs', () => {
     const view = changelogView(catalog, { locale: 'en', mediaUrl })
     expect(changelogViewSchema.parse(view)).toEqual(view)
@@ -79,6 +84,48 @@ describe('changelogView', () => {
     const view = changelogView(catalog, { locale, mediaUrl })
     expect(view.locale).toBe('fr')
     expect(view.releases[0]?.items[0]?.text).toBe('Nouveau')
+  })
+
+  it('uses the same materialized media key for validation, the allowlist and the DTO', () => {
+    let reads = 0
+    const snapshot = defineChangelog({
+      locales: ['en'],
+      defaultLocale: 'en',
+      releases: [
+        {
+          id: 'first',
+          version: '1.0.0',
+          date: '2026-01-01',
+          title: { en: 'First' },
+          items: [],
+          media: [
+            {
+              get key() {
+                return ++reads === 1 ? GIF : 'invalid.gif'
+              },
+              alt: { en: 'Preview' },
+            },
+          ],
+        },
+      ],
+    })
+    expect(snapshot.mediaKeys).toEqual([GIF])
+    expect(changelogView(snapshot, { mediaUrl }).releases[0]?.media[0]?.url).toBe(mediaUrl(GIF))
+    expect(reads).toBe(1)
+  })
+
+  it('rejects duplicate item text within a release but permits reuse across releases', () => {
+    const view = changelogView(catalog, { locale: 'en', mediaUrl })
+    const [newer, older] = view.releases
+    const items = [{ text: 'New' }]
+    expect(
+      changelogViewSchema.safeParse({ ...view, releases: [newer, { ...older, items }] }).success,
+    ).toBe(true)
+    const duplicate = { ...newer, items: [...items, { text: 'New', category: 'fixed' }] }
+    const result = changelogViewSchema.safeParse({ ...view, releases: [duplicate, older] })
+    expect(result.error?.issues).toEqual([
+      { code: 'custom', message: 'Duplicate item text', path: ['releases', 0, 'items', 1, 'text'] },
+    ])
   })
 
   it('returns an empty list for an empty catalog', () => {

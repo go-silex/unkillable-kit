@@ -93,8 +93,11 @@ seed_extract_gate_stubs() {
   for app in example-api example-web mcp-example; do
     echo '{}' >"${dir}/apps/${app}/package.json"
   done
-  printf "import '@kit/%s'\n" core auth db storage email flows tasks comments notifications changelog >"${dir}/apps/example-api/imports.ts"
-  printf "import '@kit/%s'\n" ui types i18n api-client auth changelog >"${dir}/apps/example-web/imports.ts"
+  printf "import '@kit/%s'\n" core auth db storage email flows tasks comments notifications >"${dir}/apps/example-api/imports.ts"
+  printf "import '@kit/%s'\n" ui types i18n api-client auth >"${dir}/apps/example-web/imports.ts"
+  mkdir -p "${dir}/apps"/{example-api,example-web}/src
+  printf "import '@kit/changelog/server'\n" >"${dir}/apps/example-api/src/changelog.ts"
+  printf "import '@kit/changelog/react'\n" >"${dir}/apps/example-web/src/changelog.tsx"
   printf "import '@kit/mcp'\n" >"${dir}/apps/mcp-example/imports.ts"
   cp "${ROOT}/docs/kit/architecture/adr/0001-primary-axis-packages-compose-apps.md" \
     "${dir}/docs/kit/architecture/adr/"
@@ -318,6 +321,33 @@ mkdir -p "${FIX_HIDDEN}/apps/.share-api"
 assert_exit_match "kit rejects hidden app dir" 1 \
   'UNEXPECTED app \(not in kit allowlist\): apps/.share-api' \
   "run_extract_gate '${FIX_HIDDEN}'"
+
+# 12c) Both examples must import changelog from src/, not just declare it.
+FIX_CHANGELOG="$TMP/changelog-imports"
+make_repo "${FIX_CHANGELOG}"
+set_origin "${FIX_CHANGELOG}" "https://github.com/go-silex/unkillable-kit.git"
+seed_extract_gate_stubs "${FIX_CHANGELOG}"
+mkdir -p "${FIX_CHANGELOG}/scripts/kit/lib"
+cp "${BAN}" "${FIX_CHANGELOG}/scripts/kit/"
+cp "${ROOT}/scripts/kit/lib/kit-apps.sh" "${FIX_CHANGELOG}/scripts/kit/lib/"
+assert_output "changelog source imports pass for both examples" 'no orphan workspace packages' \
+  "out=\$(run_extract_gate '${FIX_CHANGELOG}' 2>&1 || true); grep -E 'no orphan workspace packages' <<<\"\$out\""
+
+for app in example-api example-web; do
+  case "$app" in
+    example-api) import_file=changelog.ts ;;
+    example-web) import_file=changelog.tsx ;;
+  esac
+  app_dir="${FIX_CHANGELOG}/apps/${app}"
+  printf '%s\n' '{"dependencies":{"@kit/changelog":"workspace:*"}}' >"${app_dir}/package.json"
+  mv "${app_dir}/src/${import_file}" "${app_dir}/${import_file}"
+  printf "%s\n" "// import '@kit/changelog'" "export const label = '@kit/changelog'" \
+    >"${app_dir}/src/${import_file}"
+  assert_exit_match "${app} requires a changelog source import" 1 \
+    "${app} must import @kit/changelog" \
+    "run_extract_gate '${FIX_CHANGELOG}'"
+  mv "${app_dir}/${import_file}" "${app_dir}/src/${import_file}"
+done
 
 # 13) CP-BAN plants — each new frame compound fails in isolation (source + *.test.ts)
 for token in private_acl SLUG_EXISTS share-mcp; do

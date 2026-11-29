@@ -12,21 +12,7 @@ export function ChangelogPage() {
     <div>
       <PageHeader title={m.changelogTitle} description={m.changelogDesc} />
 
-      {changelog.isPending ? (
-        <div className="mx-auto max-w-2xl" role="status">
-          <span className="sr-only">{m.loading}</span>
-          <Skeleton className="h-40 w-full" />
-        </div>
-      ) : changelog.isError ? (
-        <div className="mx-auto flex max-w-2xl flex-col items-center gap-3 rounded-lg border border-dashed border-destructive/40 py-8 text-center">
-          <p className="text-sm font-medium text-destructive" role="alert">
-            {m.loadFailed}
-          </p>
-          <Button variant="secondary" size="sm" onClick={() => void changelog.refetch()}>
-            {m.retry}
-          </Button>
-        </div>
-      ) : (
+      {changelog.data ? (
         <ChangelogView
           view={changelog.data}
           messages={{
@@ -41,6 +27,20 @@ export function ChangelogPage() {
             mediaUnavailable: m.changelogMediaUnavailable,
           }}
         />
+      ) : changelog.isPending ? (
+        <div className="mx-auto max-w-2xl" role="status">
+          <span className="sr-only">{m.loading}</span>
+          <Skeleton className="h-40 w-full" />
+        </div>
+      ) : (
+        <div className="mx-auto flex max-w-2xl flex-col items-center gap-3 rounded-lg border border-dashed border-destructive/40 py-8 text-center">
+          <p className="text-sm font-medium text-destructive" role="alert">
+            {m.loadFailed}
+          </p>
+          <Button variant="secondary" size="sm" onClick={() => void changelog.refetch()}>
+            {m.retry}
+          </Button>
+        </div>
       )}
     </div>
   )

@@ -1,31 +1,31 @@
+import { resolve } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { runChangelogMedia } from './changelog-media'
 
 const gif = Uint8Array.of(71, 73, 70, 56, 57, 97)
 const gifKey = '610f5ae4d76e332636a17bd357fd6ce99029316a99d320280d4d77a746bf29e8.gif'
 const config = 'apps/example-api/wrangler.toml'
-const configDir = '/repo/apps/example-api'
-const configPath = `${configDir}/wrangler.toml`
+const configDir = resolve('apps/example-api')
+const configPath = resolve(config)
+const wranglerBin = resolve('node_modules/wrangler/bin/wrangler.js')
 const local = ['--bucket', 'kit-demo', '--local', '--config', config]
 const remote = ['--bucket', 'kit-demo', '--remote', '--config', config]
 const catalogDisabled = "Basin Catalog is not enabled for bucket 'kit-demo'"
 
 type Dependencies = Parameters<typeof runChangelogMedia>[1]
 const success = { status: 0, output: '' }
-const path = { resolve: (path: string) => `/repo/${path}`, dirname: () => configDir }
-const system = { execPath: 'bun', path }
-
-type Fixture = Uint8Array<ArrayBuffer> | { size: number; regular: boolean } | 'unreadable'
+type Fixture = Uint8Array<ArrayBuffer> | Error
 
 function fixture(files: Record<string, Fixture> = { 'demo.gif': gif }) {
   const output: string[] = []
   const errors: string[] = []
   const run = vi.fn<Dependencies['run']>().mockResolvedValue(success)
-  const resolveWrangler = vi.fn<Dependencies['resolveWrangler']>().mockReturnValue('wrangler')
+  const resolveWrangler = vi.fn<Dependencies['resolveWrangler']>().mockResolvedValue(wranglerBin)
   const read = vi.fn(async (path: string) => {
     const file = files[path]
-    if (!(file instanceof Uint8Array)) throw new Error('cannot read file')
-    return file
+    if (!file) throw new Error('file does not exist')
+    if (file instanceof Error) throw file
+    return file.slice()
   })
   return {
     output,
@@ -35,14 +35,7 @@ function fixture(files: Record<string, Fixture> = { 'demo.gif': gif }) {
     resolveWrangler,
     invoke: (args: string[]) =>
       runChangelogMedia(args, {
-        ...system,
-        stat: async (path) => {
-          const file = files[path]
-          if (!file) throw new Error('file does not exist')
-          if (file === 'unreadable') return { size: 6, regular: true }
-          if (file instanceof Uint8Array) return { size: file.byteLength, regular: true }
-          return file
-        },
+        execPath: '/bin/node',
         read,
         resolveWrangler,
         run,
@@ -99,13 +92,13 @@ describe('changelog:media', () => {
   })
 
   it('reports every bad file before it can upload even the first valid file', async () => {
-    const { invoke, output, errors, run, read } = fixture({
+    const { invoke, output, errors, run } = fixture({
       'demo.gif': gif,
-      'folder.gif': { size: 6, regular: false },
-      'huge.gif': { size: 50 * 1024 * 1024 + 1, regular: true },
+      'folder.gif': new Error('not a regular file'),
+      'huge.gif': new Error('file exceeds 50 MiB'),
       'bad-magic.gif': Uint8Array.of(0),
       'mislabeled.png': gif,
-      'unreadable.gif': 'unreadable',
+      'unreadable.gif': new Error('cannot read file'),
     })
     expect(
       await invoke([
@@ -127,31 +120,22 @@ describe('changelog:media', () => {
       expect.stringMatching(/mislabeled\.png.*does not match.*gif/),
       expect.stringMatching(/unreadable\.gif.*cannot read/),
     ])
-    expect(read).not.toHaveBeenCalledWith('huge.gif')
-    expect(read).not.toHaveBeenCalledWith('folder.gif')
     expect(run).not.toHaveBeenCalled()
     expect(output).toEqual([])
   })
 
-  it('rejects bytes above the cap even when stat reported an acceptable size', async () => {
-    const deps = {
-      ...system,
-      stat: async () => ({ size: 6, regular: true }),
-      read: async () => new Uint8Array(50 * 1024 * 1024 + 1),
-      resolveWrangler: vi.fn(),
-      run: vi.fn(),
-      stdout: vi.fn(),
-      stderr: vi.fn(),
-    }
-    expect(await runChangelogMedia([...local, 'growing.gif'], deps)).toBe(1)
-    expect(deps.stderr).toHaveBeenCalledWith(expect.stringMatching(/growing\.gif.*50 MiB/))
-    expect(deps.run).not.toHaveBeenCalled()
+  it('refuses a valid GIF whose bytes change between validation and upload', async () => {
+    const { invoke, read, output, errors, run } = fixture()
+    read.mockResolvedValueOnce(gif).mockResolvedValueOnce(Uint8Array.of(...gif, 1))
+    expect(await invoke([...local, '--json', 'demo.gif'])).toBe(1)
+    expect(errors).toEqual(['demo.gif changed after validation\n'])
+    expect(run).not.toHaveBeenCalled()
+    expect(output).toEqual([])
   })
 
-  it('prints only JSON and uploads the first read of each file in the configured local state', async () => {
+  it('prints only JSON and streams the revalidated bytes to the configured local state', async () => {
     const source = 'Kit demo.GIF'
     const { invoke, read, resolveWrangler, run, output, errors } = fixture({ [source]: gif })
-    read.mockResolvedValueOnce(gif).mockResolvedValue(Uint8Array.of(...gif, 1))
     expect(
       await invoke([
         ...local,
@@ -169,16 +153,14 @@ describe('changelog:media', () => {
       { source, key: gifKey, type: 'image/gif', bytes: 6 },
     ])
     expect(errors).toEqual([])
-    expect(read.mock.calls).toEqual([[source]])
+    expect(read.mock.calls).toEqual([[source], [source]])
     expect(resolveWrangler.mock.calls).toEqual([[configDir]])
     expect(run.mock.calls).toEqual([
       [
         {
-          command: 'bun',
+          command: '/bin/node',
           args: [
-            'x',
-            '--no-install',
-            'wrangler',
+            wranglerBin,
             'r2',
             'object',
             'put',
@@ -192,7 +174,7 @@ describe('changelog:media', () => {
             'preview',
             '--local',
             '--persist-to',
-            '/repo/local state',
+            resolve('local state'),
           ],
           cwd: configDir,
           input: gif,
@@ -204,7 +186,7 @@ describe('changelog:media', () => {
   it('uploads duplicate content once but prints a snippet for each input', async () => {
     const { invoke, read, run, output } = fixture({ 'demo.gif': gif, 'copy.gif': gif })
     expect(await invoke([...local, 'demo.gif', 'copy.gif', 'demo.gif'])).toBe(0)
-    expect(read).toHaveBeenCalledTimes(2)
+    expect(read.mock.calls).toEqual([['demo.gif'], ['copy.gif'], ['demo.gif']])
     expect(run).toHaveBeenCalledTimes(1)
     expect(output.join('')).toBe(
       `// demo.gif\n{ key: '${gifKey}', alt: {} },\n// copy.gif\n{ key: '${gifKey}', alt: {} },\n// demo.gif\n{ key: '${gifKey}', alt: {} },\n`,
@@ -220,11 +202,9 @@ describe('changelog:media', () => {
     expect(await invoke([...remote, '--env', 'production', '--json', 'demo.gif'])).toBe(0)
     expect(run).toHaveBeenCalledTimes(2)
     expect(run).toHaveBeenNthCalledWith(1, {
-      command: 'bun',
+      command: '/bin/node',
       args: [
-        'x',
-        '--no-install',
-        'wrangler',
+        wranglerBin,
         'r2',
         'bucket',
         'catalog',
@@ -239,6 +219,7 @@ describe('changelog:media', () => {
       capture: true,
     })
     const upload = run.mock.calls[1]?.[0]
+    expect(upload?.args[0]).toBe(wranglerBin)
     expect(upload?.args).toContain(`kit-demo/changelog/${gifKey}`)
     expect(upload?.args).toContain(configPath)
     expect(upload?.args.slice(-2)).toEqual(['production', '--remote'])
@@ -248,7 +229,11 @@ describe('changelog:media', () => {
   })
 
   it.each([
-    { status: 0, output: 'Status: active' },
+    {
+      status: 0,
+      output: 'Catalog URI:  https://example.test/name\nWarehouse:    name\nStatus:       active',
+      enabled: true,
+    },
     { status: 0, output: 'Unexpected response' },
     { status: 0, output: "Basin Catalog is not enabled for bucket 'another-bucket'" },
     { status: 1, output: catalogDisabled },
@@ -258,20 +243,13 @@ describe('changelog:media', () => {
     expect(await invoke([...remote, '--json', 'demo.gif'])).toBe(1)
     expect(run).toHaveBeenCalledTimes(1)
     expect(run).toHaveBeenCalledWith(expect.objectContaining({ capture: true }))
-    expect(errors.join('')).toBe(
-      'kit-demo: refusing to upload while Basin Catalog is enabled or its status is unknown\n',
-    )
-    expect(output).toEqual([])
-  })
-
-  it('does not invoke Wrangler when it is not installed for the config', async () => {
-    const { invoke, resolveWrangler, run, output, errors } = fixture()
-    resolveWrangler.mockImplementationOnce(() => {
-      throw new Error('Cannot find module wrangler/package.json')
-    })
-    expect(await invoke([...remote, '--json', 'demo.gif'])).toBe(1)
-    expect(run).not.toHaveBeenCalled()
-    expect(errors.join('')).toBe(`Wrangler is not installed for ${configPath}; run bun install\n`)
+    if ('enabled' in result) {
+      expect(errors.join('')).toBe('kit-demo: refusing to upload while Basin Catalog is enabled\n')
+    } else {
+      expect(errors.join('')).toBe(
+        `${result.output}\nkit-demo: Basin Catalog status check failed; refusing to upload\n`,
+      )
+    }
     expect(output).toEqual([])
   })
 
@@ -282,6 +260,14 @@ describe('changelog:media', () => {
     expect(output.join('')).toContain(gifKey)
     expect(run).not.toHaveBeenCalled()
     expect(await invoke([...local, '--dry-run', 'missing.gif'])).toBe(1)
+  })
+
+  it('explains that Node.js is required when Wrangler cannot start', async () => {
+    const { invoke, run, output, errors } = fixture()
+    run.mockRejectedValueOnce(Object.assign(new Error('spawn node ENOENT'), { code: 'ENOENT' }))
+    expect(await invoke([...local, '--json', 'demo.gif'])).toBe(1)
+    expect(errors.join('')).toContain('Node.js is required to run Wrangler; install Node.js')
+    expect(output).toEqual([])
   })
 
   it.each(['exit status', 'spawn error'])('stops on the first Wrangler %s', async (failure) => {

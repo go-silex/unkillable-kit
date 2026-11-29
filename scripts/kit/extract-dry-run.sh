@@ -10,8 +10,9 @@
 set -euo pipefail
 
 ROOT="${EXTRACT_ROOT:-$(cd "$(dirname "$0")/../.." && pwd)}"
-# The kit's empty Bun config for gate steps, resolved from this script's tree before the cd.
-GATE_BUNFIG="$(cd "$(dirname "$0")/../.." && pwd)/config/kit/bunfig.gates.toml"
+# Gate tooling belongs to this script's tree even when EXTRACT_ROOT selects a fixture.
+GATE_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+GATE_BUNFIG="$GATE_ROOT/config/kit/bunfig.gates.toml"
 # shellcheck source=lib/kit-apps.sh
 source "$(dirname "$0")/lib/kit-apps.sh"
 cd "$ROOT"
@@ -48,6 +49,43 @@ search_q() {
     grep -RIqE --exclude-dir=node_modules --exclude-dir=.git -e "$pat" "$@"
   fi
 }
+
+search_changelog_import() (
+  local src="$PWD/$1/src"
+  [[ -d "$src" ]] || return 1
+  cd "$GATE_ROOT" || exit 1
+  node --input-type=module - "$src" <<'NODE'
+import { readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { parseSync, Visitor } from 'oxc-parser'
+
+const specifiers = new Set(['@kit/changelog', '@kit/changelog/server', '@kit/changelog/react'])
+let found = false
+const visitor = new Visitor({
+  ImportDeclaration({ source }) {
+    found ||= specifiers.has(source.value)
+  },
+  ImportExpression({ source }) {
+    found ||= source.type === 'Literal' && specifiers.has(source.value)
+  },
+})
+
+function hasImport(dir) {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const path = join(dir, entry.name)
+    if (entry.isDirectory() && entry.name !== 'node_modules' && hasImport(path)) return true
+    if (!entry.isFile() || !/\.[cm]?[jt]sx?$/.test(entry.name)) continue
+    const { program, errors } = parseSync(path, readFileSync(path, 'utf8'))
+    if (errors.length) continue
+    visitor.visit(program)
+    if (found) return true
+  }
+  return false
+}
+
+process.exitCode = hasImport(process.argv[2]) ? 0 : 1
+NODE
+)
 
 echo "== extract-dry-run: mode=${MODE} identity=${IDENTITY} classified=${CLASSIFIED} =="
 echo "== extract-dry-run: tree sanity =="
@@ -217,7 +255,7 @@ search_q '@kit/storage' apps/example-api || {
   echo "example-api must import @kit/storage" >&2
   exit 1
 }
-search_q '@kit/changelog' apps/example-api || {
+search_changelog_import apps/example-api || {
   echo "example-api must import @kit/changelog" >&2
   exit 1
 }
@@ -257,7 +295,7 @@ search_q '@kit/i18n' apps/example-web || {
   echo "example-web must import @kit/i18n" >&2
   exit 1
 }
-search_q '@kit/changelog' apps/example-web || {
+search_changelog_import apps/example-web || {
   echo "example-web must import @kit/changelog" >&2
   exit 1
 }

@@ -15,7 +15,6 @@ import type { AppEnv } from '../types'
 
 export const changelogRoutes = new OpenAPIHono<AppEnv>()
 
-changelogRoutes.use('/api/changelog', requireSession)
 changelogRoutes.use('/api/changelog/*', requireSession)
 
 const listChangelog = createRoute({

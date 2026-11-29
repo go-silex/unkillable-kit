@@ -1,7 +1,8 @@
-import { screen, waitFor } from '@testing-library/react'
+import { act, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { expect, it, vi } from 'vitest'
 import { useLocale } from '../lib/locale'
+import { createTestQueryClient } from '../test/query-client'
 import { renderWithAppProviders } from '../test/render'
 import { ChangelogPage } from './changelog'
 
@@ -67,17 +68,11 @@ it('renders API-hosted media and keeps the previous release visible while switch
   expect(screen.getByText('Dernière version')).toBeVisible()
   expect(screen.getByRole('img', { name: 'Demo GIF' })).toHaveAttribute(
     'src',
-    'https://api.example.com/gateway/api/changelog/media/demo.gif',
+    'https://api.example.com/api/changelog/media/demo.gif',
   )
   const clip = screen.getByLabelText('Demo clip')
-  expect(clip).toHaveAttribute(
-    'src',
-    'https://api.example.com/gateway/api/changelog/media/demo.mp4',
-  )
-  expect(clip).toHaveAttribute(
-    'poster',
-    'https://api.example.com/gateway/api/changelog/media/poster.png',
-  )
+  expect(clip).toHaveAttribute('src', 'https://api.example.com/api/changelog/media/demo.mp4')
+  expect(clip).toHaveAttribute('poster', 'https://api.example.com/api/changelog/media/poster.png')
 
   await userEvent.setup().click(screen.getByRole('button', { name: 'English' }))
   await waitFor(() =>
@@ -108,4 +103,78 @@ it('offers retry for malformed release notes instead of treating them as an empt
 
   expect(await screen.findByText('Aucune note de version pour le moment.')).toBeVisible()
   expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+})
+
+it.each([
+  ['url', '//evil.example/x.gif'],
+  ['posterUrl', 'https://evil.example/x.gif'],
+] as const)('blocks invalid %s URLs with a configured API base: %s', async (field, unsafeUrl) => {
+  vi.stubGlobal('fetch', async () =>
+    Response.json({
+      locale: 'fr',
+      releases: [
+        {
+          id: 'kit-media',
+          anchor: 'v1-4-0',
+          version: '1.4.0',
+          date: '2026-09-24',
+          latest: true,
+          title: 'Notes illustrées',
+          items: [],
+          media: [
+            {
+              kind: 'video',
+              type: 'video/mp4',
+              url: '/api/changelog/media/demo.mp4',
+              posterUrl: '/api/changelog/media/poster.png',
+              alt: 'Demo clip',
+              [field]: unsafeUrl,
+            },
+          ],
+        },
+      ],
+    }),
+  )
+  renderWithAppProviders(<ChangelogPage />)
+
+  expect(await screen.findByRole('alert')).toHaveTextContent('Chargement impossible')
+  expect(screen.queryByLabelText('Demo clip')).not.toBeInTheDocument()
+})
+
+it('keeps the release mounted through a failed background refetch and recovery', async () => {
+  const client = createTestQueryClient()
+  const queryKey = ['changelog', 'fr']
+  const releases = [
+    {
+      id: 'kit-media',
+      anchor: 'v1-4-0',
+      version: '1.4.0',
+      date: '2026-09-24',
+      latest: true,
+      title: 'Notes illustrées',
+      items: [],
+      media: [],
+    },
+  ]
+  const fetch = vi
+    .fn()
+    .mockImplementationOnce(async () => Response.json({ locale: 'fr', releases }))
+    .mockImplementationOnce(async () => new Response(null, { status: 500 }))
+    .mockImplementationOnce(async () =>
+      Response.json({
+        locale: 'fr',
+        releases: releases.map((release) => ({ ...release, title: 'Notes actualisées' })),
+      }),
+    )
+  vi.stubGlobal('fetch', fetch)
+  renderWithAppProviders(<ChangelogPage />, { queryClient: client })
+  const original = await screen.findByRole('region', { name: 'Notes illustrées' })
+
+  await act(async () => client.invalidateQueries({ queryKey }))
+  expect(client.getQueryState(queryKey)?.status).toBe('error')
+  expect(screen.getByRole('region', { name: 'Notes illustrées' })).toBe(original)
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+
+  await act(async () => client.invalidateQueries({ queryKey }))
+  expect(await screen.findByRole('region', { name: 'Notes actualisées' })).toBe(original)
 })

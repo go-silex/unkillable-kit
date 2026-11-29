@@ -63,7 +63,7 @@ import { serveChangelogMedia } from '@kit/changelog/server'
 import { StorageClient } from '@kit/storage'
 import { changelog } from '../changelog/catalog'
 
-routes.use('/api/changelog', requireSession)
+// In Hono, `/api/changelog/*` also matches `/api/changelog`: one registration guards both routes.
 routes.use('/api/changelog/*', requireSession)
 
 routes.get('/api/changelog', (c) => {
@@ -86,7 +86,7 @@ routes.get('/api/changelog/media/:key', (c) =>
 )
 ```
 
-`serveChangelogMedia` serves only keys listed in the catalog: any other key is a 404 before any storage read, so a request never chooses a bucket key. `Content-Type` comes from the key's extension, never from the stored object. Responses carry `X-Content-Type-Options: nosniff`, `Content-Disposition: inline`, `Cache-Control: private, no-cache`, `ETag` and `Accept-Ranges: bytes`, and the handler answers `HEAD`, `If-None-Match` and single byte ranges on `GET` (video seeking needs them). `no-cache` lets the browser keep the bytes but makes it ask the API before each reuse, so a signed-out or revoked session stops seeing the media; an unchanged file costs a `304`.
+`serveChangelogMedia` serves only keys listed in the catalog: any other key is a 404 before any storage read, so a request never chooses a bucket key. `Content-Type` comes from the key's extension, never from the stored object. Responses carry `X-Content-Type-Options: nosniff`, `Content-Disposition: inline`, `Cache-Control: private, no-cache`, `ETag` and `Accept-Ranges: bytes`, and the handler answers `HEAD`, `If-None-Match` and single byte ranges on `GET` (video seeking needs them). `no-cache` lets the browser keep the bytes but makes it ask the API before each reuse, so a browser without a valid session cannot reuse them; an unchanged file costs a `304`. Media already on screen stay there until the page changes.
 
 Declare the routes with `createRoute` if your App publishes an OpenAPI document; the reference does.
 
@@ -121,9 +121,9 @@ The DTO's media URLs are API paths (`/api/changelog/media/<key>`). When the SPA 
 bun run changelog:media -- --bucket <bucket-name> --remote --config apps/<product>-api/wrangler.toml [--env production] clips/search.mp4 clips/search-poster.png
 ```
 
-The command never prompts. It checks every file before uploading any (a regular file of at most 50 MiB whose bytes match its extension), then streams the checked bytes to `wrangler r2 object put` at `<prefix>/<sha256>.<ext>`, and prints a `media` entry to paste per file (`{ key, alt: {} }`: fill the alt text, at least in the default locale; `defineChangelog` rejects it until then). `--json` prints one JSON array instead (`source`, `key`, `type`, `bytes`), `--dry-run` uploads nothing, and `--prefix` changes the prefix (`changelog` by default; lowercase letters, digits, `.`, `_`, `-` and `/`). Any usage error exits 2; any validation or upload failure exits 1.
+The command never prompts. It checks every file before uploading any (a regular file of at most 50 MiB whose bytes match its extension), then uploads them one at a time: it reads each file again, refuses it if its SHA-256 changed since the check, and streams exactly those bytes to `wrangler r2 object put` at `<prefix>/<sha256>.<ext>`. It prints a `media` entry to paste per file (`{ key, alt: {} }`: fill the alt text, at least in the default locale; `defineChangelog` rejects it until then). `--json` prints one JSON array instead (`source`, `key`, `type`, `bytes`), `--dry-run` uploads nothing, and `--prefix` changes the prefix (`changelog` by default; lowercase letters, digits, `.`, `_`, `-` and `/`). Any usage error exits 2; any validation or upload failure exits 1.
 
-`--config` is required: the command runs the Wrangler installed for that App's workspace (never a global one) from the config's directory. With `--local`, objects land in that App's local state, where its `wrangler dev` reads them; `--persist-to <dir>` follows a custom `wrangler dev --persist-to`. With `--remote`, the command first asks Wrangler for the bucket's Basin Catalog status and refuses to upload if it is enabled or unknown, because Wrangler would otherwise force the write without asking.
+`--config` is required: the command runs the Wrangler installed in the nearest `node_modules` of that App (never one from `PATH` or a global install) from the config's directory, under the `node` found on `PATH` as Wrangler's own launcher does, and exits 1 if Wrangler is not installed. With `--local`, objects land in that App's local state, where its `wrangler dev` reads them; `--persist-to <dir>` follows a custom `wrangler dev --persist-to`. With `--remote`, the command first asks Wrangler for the bucket's Basin Catalog status and refuses to upload if it is enabled or if the check fails (Wrangler's output is then shown on stderr), because Wrangler would otherwise force the write without asking.
 
 Keep the source files outside the repository. Upload first, then deploy the catalog that references them: a deployed key without its object answers 404, and an open page shows the alt text until it is reloaded.
 

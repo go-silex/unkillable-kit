@@ -1,6 +1,7 @@
 import { changelogViewSchema, defineChangelog } from '@kit/changelog'
 import { expect, it, vi } from 'vitest'
 import { createApp } from '../app'
+import { requireSession } from '../middleware/require-session'
 import { mintApiKey } from '../services/auth'
 import { bearerHeaders, sessionHeaders } from '../test/api-fixture'
 import { createRouteFixture } from '../test/d1-route-fixture'
@@ -10,6 +11,8 @@ const { mediaKey } = vi.hoisted(() => ({ mediaKey: `${'a'.repeat(64)}.gif` }))
 const mediaPath = `/api/changelog/media/${mediaKey}`
 const storageKey = `changelog/${mediaKey}`
 const gif = 'GIF89a'
+
+vi.mock(import('../middleware/require-session'), { spy: true })
 
 vi.mock(import('../changelog/catalog'), async (importOriginal) => {
   const { catalog } = await importOriginal()
@@ -46,8 +49,10 @@ it('rejects an API key even when it has the read scope', async () => {
 it('returns localized release notes with a private cache and same-API media URL', async () => {
   const { app, cookie, env } = await createRouteFixture()
   const headers = sessionHeaders(cookie)
+  vi.mocked(requireSession).mockClear()
   const response = await app.request('/api/changelog?locale=unknown', { headers }, env)
   expect(response.status).toBe(200)
+  expect(requireSession).toHaveBeenCalledTimes(1)
   expect(response.headers.get('Cache-Control')).toBe('private, no-cache')
   const view = changelogViewSchema.parse(await response.json())
   expect(view.locale).toBe('fr')
@@ -77,8 +82,10 @@ it('streams only catalog media from the changelog prefix, and serves HEAD withou
     },
   })
   const headers = sessionHeaders(cookie)
+  vi.mocked(requireSession).mockClear()
   const response = await app.request(mediaPath, { headers }, env)
   expect(response.status).toBe(200)
+  expect(requireSession).toHaveBeenCalledTimes(1)
   expect(response.headers.get('Content-Type')).toBe('image/gif')
   expect(await response.text()).toBe(gif)
 

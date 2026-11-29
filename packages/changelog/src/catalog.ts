@@ -1,4 +1,4 @@
-import { snapshotRelease } from './catalog-snapshot'
+import { finalizeCatalog, snapshotCatalog } from './catalog-snapshot'
 import { parseMediaKey } from './media'
 
 /** Text per locale; the catalog's default locale is required wherever text is. */
@@ -173,7 +173,7 @@ function checkItems(
     }
     check(
       item.category === undefined || CHANGELOG_CATEGORIES.includes(item.category),
-      `${path}: unknown category "${item.category}"`,
+      `${path}.category: unknown category "${item.category}"`,
     )
     if (!checkText(check, item.text, `${path}.text`, locales, defaultLocale)) continue
     for (const [locale, seen] of texts) {
@@ -194,15 +194,15 @@ function checkRelease(
 ): void {
   check(
     typeof release.id === 'string' && ID_PATTERN.test(release.id) && release.id.length <= 100,
-    `${where}: id "${release.id}" is not a lowercase slug`,
+    `${where}.id: id "${release.id}" is not a lowercase slug`,
   )
   check(
     typeof release.version === 'string' && VERSION_PATTERN.test(release.version),
-    `${where}: version "${release.version}" is not a version string`,
+    `${where}.version: version "${release.version}" is not a version string`,
   )
   check(
     typeof release.date === 'string' && isCalendarDate(release.date),
-    `${where}: date "${release.date}" is not a YYYY-MM-DD calendar date`,
+    `${where}.date: date "${release.date}" is not a YYYY-MM-DD calendar date`,
   )
   checkText(check, release.title, `${where}.title`, locales, defaultLocale)
   if (release.summary !== undefined) {
@@ -227,42 +227,52 @@ function checkRelease(
   }
 }
 
-function compareReleases(a: ChangelogRelease, b: ChangelogRelease): number {
-  if (a.date !== b.date) return a.date < b.date ? 1 : -1
-  if (a.id === b.id) return 0
-  return a.id < b.id ? -1 : 1
-}
-
 /**
  * Validate and freeze a changelog catalog. Every problem is collected, then one
  * {@link ChangelogCatalogError} lists them all, so a Product test shows the full
  * list instead of the first failure.
  */
 export function defineChangelog<L extends string>(input: ChangelogInput<L>): ChangelogCatalog<L> {
+  if (input === null || typeof input !== 'object' || Array.isArray(input)) {
+    throw new ChangelogCatalogError(['catalog: must be an object'])
+  }
+  const { locales, defaultLocale, releases } = snapshotCatalog(input)
+  if (!(Array.isArray(locales) && Array.isArray(releases))) {
+    const issues = []
+    if (!Array.isArray(locales)) issues.push('locales: must be an array')
+    if (!Array.isArray(releases)) issues.push('releases: must be an array')
+    throw new ChangelogCatalogError(issues)
+  }
   const issues: string[] = []
   const check: Check = (condition, issue) => {
     if (!condition) issues.push(issue)
   }
-  const locales: readonly string[] = input.locales
   check(locales.length > 0, 'locales: at least one locale is required')
   check(new Set(locales).size === locales.length, 'locales: duplicate locale')
-  check(
-    locales.includes(input.defaultLocale),
-    `defaultLocale "${input.defaultLocale}" is not in locales`,
-  )
+  for (const [i, locale] of locales.entries()) {
+    check(typeof locale === 'string', `locales[${i}]: not a string`)
+  }
+  check(locales.includes(defaultLocale), `defaultLocale "${defaultLocale}" is not in locales`)
 
   const ids = new Set<string>()
   const versions = new Set<string>()
   const anchors = new Set<string>()
-  for (const [i, release] of input.releases.entries()) {
+  for (const [i, release] of releases.entries()) {
     const where = `releases[${i}]`
-    checkRelease(check, release, where, locales, input.defaultLocale)
-    check(!ids.has(release.id), `${where}: duplicate id`)
-    check(!versions.has(release.version), `${where}: duplicate version "${release.version}"`)
+    if (release === null || typeof release !== 'object' || Array.isArray(release)) {
+      check(false, `${where}: must be an object`)
+      continue
+    }
+    checkRelease(check, release, where, locales, defaultLocale)
+    check(!ids.has(release.id), `${where}.id: duplicate id`)
+    check(
+      !versions.has(release.version),
+      `${where}.version: duplicate version "${release.version}"`,
+    )
     const anchor = releaseAnchor(String(release.version))
     check(
       versions.has(release.version) || !anchors.has(anchor),
-      `${where}: version anchor "${anchor}" collides with another release`,
+      `${where}.version: version anchor "${anchor}" collides with another release`,
     )
     ids.add(release.id)
     versions.add(release.version)
@@ -270,19 +280,5 @@ export function defineChangelog<L extends string>(input: ChangelogInput<L>): Cha
   }
   if (issues.length > 0) throw new ChangelogCatalogError(issues)
 
-  const releases = input.releases.map(snapshotRelease).sort(compareReleases)
-  const mediaKeys = new Set<string>()
-  for (const release of releases) {
-    for (const media of release.media ?? []) {
-      mediaKeys.add(media.key)
-      if (media.poster !== undefined) mediaKeys.add(media.poster)
-    }
-  }
-
-  return Object.freeze({
-    locales: Object.freeze([...input.locales]),
-    defaultLocale: input.defaultLocale,
-    releases: Object.freeze(releases),
-    mediaKeys: Object.freeze([...mediaKeys].sort()),
-  })
+  return finalizeCatalog<L>(locales, defaultLocale, releases)
 }

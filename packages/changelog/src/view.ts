@@ -8,7 +8,7 @@ import {
 } from './catalog'
 import { CHANGELOG_MEDIA_TYPES, parseMediaKey } from './media'
 
-const mediaTypes = Object.values(CHANGELOG_MEDIA_TYPES) as [string, ...string[]]
+const mediaTypes = Object.values(CHANGELOG_MEDIA_TYPES)
 
 /** Media of one release in the response DTO; URLs come from the Product's `mediaUrl`. */
 export const changelogMediaViewSchema = z.object({
@@ -21,17 +21,33 @@ export const changelogMediaViewSchema = z.object({
   posterUrl: z.string().optional(),
 })
 
-export const changelogReleaseViewSchema = z.object({
-  id: z.string(),
-  anchor: z.string(),
-  version: z.string(),
-  date: z.string(),
-  latest: z.boolean(),
-  title: z.string(),
-  summary: z.string().optional(),
-  items: z.array(z.object({ text: z.string(), category: z.enum(CHANGELOG_CATEGORIES).optional() })),
-  media: z.array(changelogMediaViewSchema),
-})
+export const changelogReleaseViewSchema = z
+  .object({
+    id: z.string(),
+    anchor: z.string(),
+    version: z.string(),
+    date: z.string(),
+    latest: z.boolean(),
+    title: z.string(),
+    summary: z.string().optional(),
+    items: z.array(
+      z.object({ text: z.string(), category: z.enum(CHANGELOG_CATEGORIES).optional() }),
+    ),
+    media: z.array(changelogMediaViewSchema),
+  })
+  .superRefine(({ items }, ctx) => {
+    const seen = new Set<string>()
+    for (const [index, { text }] of items.entries()) {
+      if (seen.has(text)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['items', index, 'text'],
+          message: 'Duplicate item text',
+        })
+      }
+      seen.add(text)
+    }
+  })
 
 /** Response DTO of a changelog list route, localized for one locale. */
 export const changelogViewSchema = z.object({
