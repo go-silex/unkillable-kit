@@ -1,10 +1,7 @@
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
 import { copyFileSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
-import { constants } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { command, ExitStatus, pathText } from './extract-process'
-import { hermeticGitEnv } from './hermetic-git'
 import { chomp } from './self-test'
 
 export const root = resolve(import.meta.dir, '../../..')
@@ -16,7 +13,6 @@ const zeroScript = 'scripts/kit/check-zero-edit-zones.sh'
 const banScript = 'scripts/kit/check-banned-strings.sh'
 const bunFlags = ['--no-env-file', `--config=${root}/config/kit/bunfig.gates.toml`, '--no-install']
 const author = ['-c', 'user.email=dogfood@example.com', '-c', 'user.name=dogfood']
-export const fixtureEnv = () => hermeticGitEnv()
 
 export function write(tree: string, file: string, content: string | Buffer) {
   const path = join(tree, file)
@@ -51,35 +47,31 @@ export class Fixture {
   ) {}
 
   gitResult(tree: string, args: string[], quiet = false, overrides: NodeJS.ProcessEnv = {}) {
-    const result = spawnSync('git', ['-C', tree, ...author, ...args], {
+    return command('git', ['-C', tree, ...author, ...args], {
       cwd: this.cwd,
       env: { ...this.env, ...overrides },
-      stdio: ['inherit', 'pipe', quiet ? 'ignore' : 'inherit'],
+      output: quiet ? 'capture-quiet' : 'capture',
     })
-    if (result.error) throw result.error
-    if (result.signal) throw new ExitStatus(128 + constants.signals[result.signal])
-    if (result.status === 130 || result.status === 143) throw new ExitStatus(result.status)
-    return { code: result.status ?? 1, bytes: result.stdout }
   }
 
-  gitBytes(tree: string, ...args: string[]) {
-    const { code, bytes } = this.gitResult(tree, args)
+  async gitBytes(tree: string, ...args: string[]) {
+    const { code, bytes } = await this.gitResult(tree, args)
     if (code !== 0) throw new ExitStatus(code)
     return bytes
   }
 
-  git(tree: string, ...args: string[]) {
-    return chomp(this.gitBytes(tree, ...args).toString())
+  async git(tree: string, ...args: string[]) {
+    return chomp((await this.gitBytes(tree, ...args)).toString())
   }
 
-  paths(tree: string, ...args: string[]) {
-    const bytes = this.gitBytes(tree, ...args)
+  async paths(tree: string, ...args: string[]) {
+    const bytes = await this.gitBytes(tree, ...args)
     return pathText(bytes).split('\0').slice(0, -1)
   }
 
-  commit(tree: string, message: string, authorDate?: string) {
-    this.git(tree, 'add', '-A')
-    const { code } = this.gitResult(
+  async commit(tree: string, message: string, authorDate?: string) {
+    await this.git(tree, 'add', '-A')
+    const { code } = await this.gitResult(
       tree,
       ['commit', '-q', '-m', message],
       false,
@@ -137,8 +129,8 @@ export class Fixture {
     console.log(`dogfood lineage/expiry: ${label}`)
   }
 
-  assertNoPush(tree: string) {
-    const { bytes } = this.gitResult(tree, ['remote', 'get-url', '--push', 'upstream'], true)
+  async assertNoPush(tree: string) {
+    const { bytes } = await this.gitResult(tree, ['remote', 'get-url', '--push', 'upstream'], true)
     const url = chomp(bytes.toString())
     requireCase(url === 'no_push', `upstream push URL must be 'no_push' (got: ${url || 'empty'})`)
   }
@@ -148,13 +140,13 @@ export class Fixture {
     copy(tree, zeroScript)
   }
 
-  seedKit(tree: string) {
+  async seedKit(tree: string) {
     mkdirSync(tree, { recursive: true })
-    this.git(tree, 'init', '-q', '-b', 'main')
+    await this.git(tree, 'init', '-q', '-b', 'main')
     this.seedPolicy(tree)
     write(tree, 'package.json', '{ "name": "kit" }\n')
     write(tree, 'README.md', '# kit\n')
-    this.commit(tree, 'chore: kit tip')
+    await this.commit(tree, 'chore: kit tip')
   }
 }
 

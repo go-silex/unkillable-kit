@@ -83,26 +83,26 @@ class Publication {
     )
   }
 
-  init(tree: string, identity: string, pkg: string, readme: string, catalog: string) {
+  async init(tree: string, identity: string, pkg: string, readme: string, catalog: string) {
     mkdirSync(tree, { recursive: true })
-    this.f.git(tree, 'init', '-q', '-b', 'main')
-    this.f.git(tree, 'config', 'core.autocrlf', 'false')
-    this.f.git(tree, 'remote', 'add', 'origin', origin(identity))
+    await this.f.git(tree, 'init', '-q', '-b', 'main')
+    await this.f.git(tree, 'config', 'core.autocrlf', 'false')
+    await this.f.git(tree, 'remote', 'add', 'origin', origin(identity))
     this.f.seedPolicy(tree)
     write(tree, 'package.json', `${pkg}\n`)
     write(tree, 'README.md', `${readme}\n`)
     for (const path of publicFiles.slice(1)) write(tree, path, `${catalog}\n`)
   }
 
-  resolveKit(tree: string, sha: string, exception: string) {
+  async resolveKit(tree: string, sha: string, exception: string) {
     const f = this.f
-    const zones = JSON.parse(f.git(tree, 'show', `${sha}:${zonesFile}`)) as {
+    const zones = JSON.parse(await f.git(tree, 'show', `${sha}:${zonesFile}`)) as {
       protected_prefixes: string[]
       protected_files: string[]
     }
     const exact = new Set(zones.protected_files)
-    const ours = new Set(f.paths(tree, 'ls-tree', '-r', '-z', '--name-only', 'HEAD'))
-    const theirs = new Set(f.paths(tree, 'ls-tree', '-r', '-z', '--name-only', sha))
+    const ours = new Set(await f.paths(tree, 'ls-tree', '-r', '-z', '--name-only', 'HEAD'))
+    const theirs = new Set(await f.paths(tree, 'ls-tree', '-r', '-z', '--name-only', sha))
     for (const path of new Set([...ours, ...theirs])) {
       if (
         path === exception ||
@@ -114,32 +114,34 @@ class Publication {
         )
       )
         continue
-      if (theirs.has(path)) f.git(tree, 'checkout', '-q', sha, '--', path)
-      else if (ours.has(path)) f.git(tree, 'rm', '-q', '-f', '--', path)
+      if (theirs.has(path)) await f.git(tree, 'checkout', '-q', sha, '--', path)
+      else if (ours.has(path)) await f.git(tree, 'rm', '-q', '-f', '--', path)
     }
-    f.git(tree, 'checkout', '-q', 'HEAD', '--', exception)
-    f.git(tree, 'add', '--', exception)
+    await f.git(tree, 'checkout', '-q', 'HEAD', '--', exception)
+    await f.git(tree, 'add', '--', exception)
     // Do this before --ours, including when the merge was clean.
-    if (f.gitResult(tree, ['cat-file', '-e', 'HEAD:LICENSE']).code === 0)
-      f.git(tree, 'checkout', '-q', 'HEAD', '--', 'LICENSE')
-    else f.git(tree, 'rm', '-q', '-f', '--ignore-unmatch', '--', 'LICENSE')
+    if ((await f.gitResult(tree, ['cat-file', '-e', 'HEAD:LICENSE'])).code === 0)
+      await f.git(tree, 'checkout', '-q', 'HEAD', '--', 'LICENSE')
+    else await f.git(tree, 'rm', '-q', '-f', '--ignore-unmatch', '--', 'LICENSE')
     check(
-      f.gitResult(tree, ['diff', '--quiet', 'HEAD', '--', 'LICENSE']).code === 0,
+      (await f.gitResult(tree, ['diff', '--quiet', 'HEAD', '--', 'LICENSE'])).code === 0,
       'root notice was not restored to pre-merge HEAD',
     )
-    for (const path of f.paths(tree, 'diff', '-z', '--name-only', '--diff-filter=U')) {
-      f.git(tree, 'checkout', '-q', '--ours', '--', path)
-      f.git(tree, 'add', '--', path)
+    for (const path of await f.paths(tree, 'diff', '-z', '--name-only', '--diff-filter=U')) {
+      await f.git(tree, 'checkout', '-q', '--ours', '--', path)
+      await f.git(tree, 'add', '--', path)
     }
-    check(!f.git(tree, 'diff', '--name-only', '--diff-filter=U'), `unresolved conflicts in ${tree}`)
+    check(
+      !(await f.git(tree, 'diff', '--name-only', '--diff-filter=U')),
+      `unresolved conflicts in ${tree}`,
+    )
   }
 
-  assertPublicKit(tree: string, publicTree: string, pin: string, label: string) {
+  async assertPublicKit(tree: string, publicTree: string, pin: string, label: string) {
     for (const path of publicFiles) {
+      const inherited = await this.f.gitBytes(publicTree, 'show', `${pin}:${path}`)
       check(
-        readFileSync(join(tree, path)).equals(
-          this.f.gitBytes(publicTree, 'show', `${pin}:${path}`),
-        ),
+        readFileSync(join(tree, path)).equals(inherited),
         `${label} ${path} is not public ${pin.slice(0, 12)}`,
       )
     }
@@ -158,16 +160,16 @@ class Publication {
     )
   }
 
-  finishMerge(tree: string, sha: string, message: string, parent: string) {
+  async finishMerge(tree: string, sha: string, message: string, parent: string) {
     writeInheritance(tree, sha)
-    this.f.git(tree, 'add', '--', marker)
-    this.f.git(tree, 'commit', '-q', '-m', message)
+    await this.f.git(tree, 'add', '--', marker)
+    await this.f.git(tree, 'commit', '-q', '-m', message)
     check(
-      this.f.git(tree, 'rev-parse', 'HEAD^1') === parent,
+      (await this.f.git(tree, 'rev-parse', 'HEAD^1')) === parent,
       `${message} first parent is not ${parent.slice(0, 12)}`,
     )
     check(
-      this.f.git(tree, 'rev-parse', 'HEAD^2') === sha,
+      (await this.f.git(tree, 'rev-parse', 'HEAD^2')) === sha,
       `${message} second parent is not ${sha.slice(0, 12)}`,
     )
   }
@@ -181,17 +183,16 @@ class Publication {
     p1: string,
   ) {
     const f = this.f
-    const old = f.git(tree, 'rev-parse', 'HEAD')
-    const intro = this.markerIntro(tree)
+    const old = await f.git(tree, 'rev-parse', 'HEAD')
+    const intro = await this.markerIntro(tree)
     check(/^[0-9a-f]{40}$/.test(intro), `${label} expected one marker introduction, got ${intro}`)
     await this.classify(tree, 'product', identity)
     await this.zero(tree, 0, `mode=product identity=${identity}`, 'OK  README.md')
-    if (f.gitResult(tree, ['remote', 'get-url', 'upstream'], true).code === 0)
-      f.git(tree, 'remote', 'set-url', 'upstream', origin(publicIdentity))
-    else f.git(tree, 'remote', 'add', 'upstream', origin(publicIdentity))
-    f.git(tree, 'remote', 'set-url', '--push', 'upstream', 'no_push')
-    const upstream = f
-      .git(tree, 'remote', 'get-url', 'upstream')
+    if ((await f.gitResult(tree, ['remote', 'get-url', 'upstream'], true)).code === 0)
+      await f.git(tree, 'remote', 'set-url', 'upstream', origin(publicIdentity))
+    else await f.git(tree, 'remote', 'add', 'upstream', origin(publicIdentity))
+    await f.git(tree, 'remote', 'set-url', '--push', 'upstream', 'no_push')
+    const upstream = (await f.git(tree, 'remote', 'get-url', 'upstream'))
       .replace(/\.git$/, '')
       .replace(/^https:\/\/github\.com\//, '')
     const zones = JSON.parse(readFileSync(join(tree, zonesFile), 'utf8'))
@@ -199,15 +200,21 @@ class Publication {
       upstream === publicIdentity && zones.kit_origin_allowlist?.includes(upstream),
       `${label} upstream identity not allowlisted`,
     )
-    f.git(tree, 'fetch', '-q', `file://${publicTree}`, '+refs/heads/*:refs/remotes/upstream/*')
+    await f.git(
+      tree,
+      'fetch',
+      '-q',
+      `file://${publicTree}`,
+      '+refs/heads/*:refs/remotes/upstream/*',
+    )
     check(
-      f.gitResult(tree, ['merge-base', '--is-ancestor', p0, 'HEAD'], true).code !== 0,
+      (await f.gitResult(tree, ['merge-base', '--is-ancestor', p0, 'HEAD'], true)).code !== 0,
       `${label} histories already related to public P0`,
     )
     await this.merge(tree, '--allow-unrelated-histories', '--no-ff', '--no-commit', p0)
-    this.resolveKit(tree, p0, 'README.md')
-    this.finishMerge(tree, p0, `chore: transition ${label} to independent public parent`, old)
-    check(f.git(tree, 'rev-parse', 'HEAD^1') === old, `${label} dropped old consumer tip`)
+    await this.resolveKit(tree, p0, 'README.md')
+    await this.finishMerge(tree, p0, `chore: transition ${label} to independent public parent`, old)
+    check((await f.git(tree, 'rev-parse', 'HEAD^1')) === old, `${label} dropped old consumer tip`)
     await this.classify(tree, 'product', identity)
     await this.zero(
       tree,
@@ -219,14 +226,14 @@ class Publication {
     )
     await this.stack(tree)
     assertPreserved(tree, `${label} P0`)
-    this.assertPublicKit(tree, publicTree, p0, `${label} P0`)
-    check(this.markerIntro(tree) === intro, `${label} marker introduction rewritten`)
+    await this.assertPublicKit(tree, publicTree, p0, `${label} P0`)
+    check((await this.markerIntro(tree)) === intro, `${label} marker introduction rewritten`)
     check(
-      !f.git(tree, 'diff', '--name-status', '--diff-filter=A', old, 'HEAD', '--', marker),
+      !(await f.git(tree, 'diff', '--name-status', '--diff-filter=A', old, 'HEAD', '--', marker)),
       `${label} merge re-added the marker`,
     )
     check(
-      !f.git(
+      !(await f.git(
         tree,
         'log',
         '--first-parent',
@@ -235,19 +242,22 @@ class Publication {
         '--format=%H',
         '--',
         marker,
-      ),
+      )),
       `${label} marker deleted`,
     )
     console.log(`dogfood publication continuity: ${label} unrelated transition → gates`)
     writeInheritance(tree, p1)
     await this.zero(tree, 1, 'is not an ancestor of HEAD')
-    f.git(tree, 'checkout', '-q', '--', marker)
-    check(!f.git(tree, 'status', '--porcelain'), `${label} negative pin left the tree dirty`)
+    await f.git(tree, 'checkout', '-q', '--', marker)
+    check(
+      !(await f.git(tree, 'status', '--porcelain')),
+      `${label} negative pin left the tree dirty`,
+    )
     console.log(`dogfood publication continuity: ${label} fetched-unmerged pin → refused`)
-    const transition = f.git(tree, 'rev-parse', 'HEAD')
+    const transition = await f.git(tree, 'rev-parse', 'HEAD')
     await this.merge(tree, '--no-ff', '--no-commit', p1)
-    this.resolveKit(tree, p1, 'README.md')
-    this.finishMerge(tree, p1, `chore: inherit ${label} public upgrade`, transition)
+    await this.resolveKit(tree, p1, 'README.md')
+    await this.finishMerge(tree, p1, `chore: inherit ${label} public upgrade`, transition)
     await this.classify(tree, 'product', identity)
     await this.zero(
       tree,
@@ -259,25 +269,34 @@ class Publication {
     )
     await this.stack(tree)
     assertPreserved(tree, `${label} P1`)
-    this.assertPublicKit(tree, publicTree, p1, `${label} P1`)
-    check(this.markerIntro(tree) === intro, `${label} upgrade rewrote marker introduction`)
+    await this.assertPublicKit(tree, publicTree, p1, `${label} P1`)
+    check((await this.markerIntro(tree)) === intro, `${label} upgrade rewrote marker introduction`)
     check(
-      !f.git(tree, 'diff', '--name-status', '--diff-filter=A', transition, 'HEAD', '--', marker),
+      !(await f.git(
+        tree,
+        'diff',
+        '--name-status',
+        '--diff-filter=A',
+        transition,
+        'HEAD',
+        '--',
+        marker,
+      )),
       `${label} upgrade re-added the marker`,
     )
     check(
-      f.gitResult(tree, ['merge-base', '--is-ancestor', old, 'HEAD']).code === 0,
+      (await f.gitResult(tree, ['merge-base', '--is-ancestor', old, 'HEAD'])).code === 0,
       `${label} old tip is not an ancestor after upgrade`,
     )
     check(
-      f.gitResult(tree, ['merge-base', '--is-ancestor', p0, 'HEAD']).code === 0,
+      (await f.gitResult(tree, ['merge-base', '--is-ancestor', p0, 'HEAD'])).code === 0,
       `${label} public P0 is not an ancestor after upgrade`,
     )
     check(
-      f.git(tree, 'remote', 'get-url', 'origin') === origin(identity),
+      (await f.git(tree, 'remote', 'get-url', 'origin')) === origin(identity),
       `${label} origin changed`,
     )
-    f.assertNoPush(tree)
+    await f.assertNoPush(tree)
     console.log(`dogfood publication continuity: ${label} ordinary upgrade → gates`)
   }
 }
@@ -331,7 +350,7 @@ function assertPreserved(tree: string, label: string) {
   check(!existsSync(join(tree, 'packages/retired/retired.txt')), `${label} retired kit path kept`)
 }
 
-function plantProduct(
+async function plantProduct(
   f: Fixture,
   tree: string,
   pin: string,
@@ -369,7 +388,7 @@ function plantProduct(
   )
   writeExceptions(tree, ['README.md', expiry])
   writeInheritance(tree, pin)
-  f.commit(tree, `chore: ${label} product payload`)
+  await f.commit(tree, `chore: ${label} product payload`)
 }
 
 export async function publicationContinuity(base: Fixture, work: string) {
@@ -387,7 +406,7 @@ export async function publicationContinuity(base: Fixture, work: string) {
   const publication = new Publication(f)
   const expiry = dayIn(60)
   const publicTree = join(work, 'public')
-  publication.init(
+  await publication.init(
     publicTree,
     publicIdentity,
     '{ "name": "kit" }',
@@ -400,14 +419,14 @@ export async function publicationContinuity(base: Fixture, work: string) {
     `${stack}backend:\n  path: apps/example-api\nfrontend:\n  path: apps/example-web\n${worktree}`,
   )
   write(publicTree, 'LICENSE', 'Public root notice\nrevision 0\n')
-  f.commit(publicTree, 'chore: independent public root')
-  const p0 = f.git(publicTree, 'rev-parse', 'HEAD')
-  f.git(publicTree, 'branch', 'publish-p0')
+  await f.commit(publicTree, 'chore: independent public root')
+  const p0 = await f.git(publicTree, 'rev-parse', 'HEAD')
+  await f.git(publicTree, 'branch', 'publish-p0')
   write(publicTree, 'package.json', '{ "name": "kit", "rev": 2 }\n')
   write(publicTree, 'LICENSE', 'Public root notice\nrevision 1\n')
-  f.commit(publicTree, 'chore: public protected-file upgrade')
-  const p1 = f.git(publicTree, 'rev-parse', 'HEAD')
-  const names = f.paths(publicTree, 'diff', '-z', '--name-only', p0, p1).sort().join(' ')
+  await f.commit(publicTree, 'chore: public protected-file upgrade')
+  const p1 = await f.git(publicTree, 'rev-parse', 'HEAD')
+  const names = (await f.paths(publicTree, 'diff', '-z', '--name-only', p0, p1)).sort().join(' ')
   check(
     names === 'LICENSE package.json',
     `P1 must change the root notice and package.json only, got ${names}`,
@@ -417,7 +436,7 @@ export async function publicationContinuity(base: Fixture, work: string) {
   await publication.zero(publicTree, 0, `mode=kit identity=${publicIdentity}`, 'OK (kit mode')
 
   const privateTree = join(work, 'private')
-  publication.init(
+  await publication.init(
     privateTree,
     kitIdentity,
     '{ "name": "private-kit" }',
@@ -427,22 +446,22 @@ export async function publicationContinuity(base: Fixture, work: string) {
   write(privateTree, '.dev/stack.yml', 'name: private-kit\n')
   write(privateTree, '.nvmrc', '1\n')
   write(privateTree, 'packages/retired/retired.txt', 'retired\n')
-  f.commit(privateTree, 'chore: legacy private root')
-  const privateTip = f.git(privateTree, 'rev-parse', 'HEAD')
+  await f.commit(privateTree, 'chore: legacy private root')
+  const privateTip = await f.git(privateTree, 'rev-parse', 'HEAD')
   await publication.classify(privateTree, 'kit', kitIdentity)
   check(!existsSync(join(privateTree, marker)), 'private root carries a product marker')
   const mirror = join(work, 'mirror')
-  f.git('.', 'clone', '-q', '-c', 'core.autocrlf=false', `file://${privateTree}`, mirror)
-  f.git(mirror, 'remote', 'set-url', 'origin', origin(mirrorIdentity))
+  await f.git('.', 'clone', '-q', '-c', 'core.autocrlf=false', `file://${privateTree}`, mirror)
+  await f.git(mirror, 'remote', 'set-url', 'origin', origin(mirrorIdentity))
   write(mirror, 'config/product/mirror-stamp.json', '{"chain":"mirror"}\n')
-  f.commit(mirror, 'chore: marker-free mirror stamp')
-  const mirrorTip = f.git(mirror, 'rev-parse', 'HEAD')
+  await f.commit(mirror, 'chore: marker-free mirror stamp')
+  const mirrorTip = await f.git(mirror, 'rev-parse', 'HEAD')
   check(!existsSync(join(mirror, marker)), 'mirror carries a product marker')
   await publication.classify(mirror, 'kit', mirrorIdentity)
   await publication.zero(mirror, 0, `mode=kit identity=${mirrorIdentity}`, 'OK (kit mode')
 
-  const notice0 = f.gitBytes(publicTree, 'show', `${p0}:LICENSE`)
-  const notice1 = f.gitBytes(publicTree, 'show', `${p1}:LICENSE`)
+  const notice0 = await f.gitBytes(publicTree, 'show', `${p0}:LICENSE`)
+  const notice1 = await f.gitBytes(publicTree, 'show', `${p1}:LICENSE`)
   check(!notice0.equals(notice1), 'public root notice did not change')
   const journeys = [
     { label: 'direct', id: productIdentity, source: privateTree, pin: privateTip },
@@ -463,9 +482,9 @@ export async function publicationContinuity(base: Fixture, work: string) {
   ]
   for (const journey of journeys) {
     const tree = join(work, journey.label)
-    f.git('.', 'clone', '-q', '-c', 'core.autocrlf=false', `file://${journey.source}`, tree)
-    f.git(tree, 'remote', 'set-url', 'origin', origin(journey.id))
-    plantProduct(
+    await f.git('.', 'clone', '-q', '-c', 'core.autocrlf=false', `file://${journey.source}`, tree)
+    await f.git(tree, 'remote', 'set-url', 'origin', origin(journey.id))
+    await plantProduct(
       f,
       tree,
       journey.pin,
@@ -490,30 +509,33 @@ export async function publicationContinuity(base: Fixture, work: string) {
     }
   }
   check(
-    f.gitResult(join(work, 'direct'), ['cat-file', '-e', `${mirrorTip}^{commit}`], true).code !== 0,
+    (await f.gitResult(join(work, 'direct'), ['cat-file', '-e', `${mirrorTip}^{commit}`], true))
+      .code !== 0,
     'direct consumer must not contain the mirror tip',
   )
   check(
-    f.gitResult(join(work, 'mediated'), ['merge-base', '--is-ancestor', mirrorTip, 'HEAD']).code ===
-      0,
+    (await f.gitResult(join(work, 'mediated'), ['merge-base', '--is-ancestor', mirrorTip, 'HEAD']))
+      .code === 0,
     'mediated consumer must descend from the mirror',
   )
   for (const { label, id } of journeys)
     await publication.transition(join(work, label), label, id, publicTree, p0, p1)
   check(
-    f.git(publicTree, 'rev-parse', 'HEAD') === p1,
+    (await f.git(publicTree, 'rev-parse', 'HEAD')) === p1,
     'public root moved during consumer transition',
   )
-  check(f.git(mirror, 'rev-parse', 'HEAD') === mirrorTip, 'mirror was used as a history bridge')
+  check(
+    (await f.git(mirror, 'rev-parse', 'HEAD')) === mirrorTip,
+    'mirror was used as a history bridge',
+  )
   check(!existsSync(join(publicTree, marker)), 'public root gained a product marker')
   check(!existsSync(join(mirror, marker)), 'mirror gained a product marker')
-  for (const sha of [
-    privateTip,
-    mirrorTip,
-    ...journeys.map(({ label }) => f.git(join(work, label), 'rev-parse', 'HEAD')),
-  ]) {
+  const consumerTips = [privateTip, mirrorTip]
+  for (const { label } of journeys)
+    consumerTips.push(await f.git(join(work, label), 'rev-parse', 'HEAD'))
+  for (const sha of consumerTips) {
     check(
-      f.gitResult(publicTree, ['cat-file', '-e', `${sha}^{commit}`], true).code !== 0,
+      (await f.gitResult(publicTree, ['cat-file', '-e', `${sha}^{commit}`], true)).code !== 0,
       `public root contains legacy commit ${sha.slice(0, 12)}`,
     )
   }

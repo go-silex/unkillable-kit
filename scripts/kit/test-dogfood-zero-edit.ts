@@ -1,0 +1,141 @@
+import assert from 'node:assert/strict'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { hermeticGitEnv } from './lib/hermetic-git'
+import { createSuite, run, tempDir } from './lib/self-test'
+
+const root = join(import.meta.dir, '../..')
+const entry = [
+  '--no-env-file',
+  `--config=${root}/config/kit/bunfig.gates.toml`,
+  '--no-install',
+  join(import.meta.dir, 'dogfood-zero-edit.ts'),
+]
+const suite = createSuite('dogfood CLI')
+const tmp = tempDir('kit-test-dogfood-')
+const fixtureEnv = hermeticGitEnv({ ...process.env, XDG_RUNTIME_DIR: tmp, TMPDIR: tmp })
+
+function git(tree: string, env: NodeJS.ProcessEnv, ...args: string[]) {
+  const result = run('git', ['-C', tree, ...args], { env })
+  assert.equal(result.code, 0, result.stderr)
+  return result.stdout.trimEnd()
+}
+
+try {
+  await suite.test('live no_push proof honors global and numbered Git URL rewrites', () => {
+    const tree = join(tmp, 'live')
+    const gates = join(tree, 'scripts/kit')
+    mkdirSync(gates, { recursive: true })
+    git(tree, fixtureEnv, 'init', '-q')
+    git(tree, fixtureEnv, 'remote', 'add', 'upstream', 'https://example.invalid/upstream')
+    git(tree, fixtureEnv, 'remote', 'set-url', '--push', 'upstream', 'no_push')
+    mkdirSync(join(tree, 'config/product'), { recursive: true })
+    writeFileSync(join(tree, 'config/product/inheritance.json'), '{}\n')
+    for (const name of ['check-zero-edit-zones.sh', 'check-banned-strings.sh']) {
+      writeFileSync(join(gates, name), `printf '%s\\n' ${name}\n`)
+    }
+
+    const runProduct = (env: NodeJS.ProcessEnv) =>
+      run(process.execPath, [...entry, '--generated-product', tree], { env, mergeOutput: true })
+    const safe = runProduct(fixtureEnv)
+    assert.equal(safe.code, 0, safe.stdout)
+    assert.match(safe.stdout, /dogfood product: OK/)
+
+    const replacement = 'https://example.invalid/rewritten'
+    const rewrite = `url.${replacement}.insteadOf`
+    const globalConfig = join(tmp, 'global.gitconfig')
+    writeFileSync(globalConfig, `[url "${replacement}"]\n\tinsteadOf = no_push\n`)
+    for (const [source, env] of [
+      ['global', { ...fixtureEnv, GIT_CONFIG_GLOBAL: globalConfig }],
+      [
+        'numbered',
+        {
+          ...fixtureEnv,
+          GIT_CONFIG_COUNT: '1',
+          GIT_CONFIG_KEY_0: rewrite,
+          GIT_CONFIG_VALUE_0: 'no_push',
+        },
+      ],
+    ] as const) {
+      assert.equal(git(tree, env, 'remote', 'get-url', '--push', 'upstream'), replacement)
+      const rejected = runProduct(env)
+      assert.equal(rejected.code, 1, `${source}: ${rejected.stdout}`)
+      assert.ok(
+        rejected.stdout.includes(`FAIL: upstream push URL must be 'no_push' (got: ${replacement})`),
+        `${source}: ${rejected.stdout}`,
+      )
+      assert.doesNotMatch(rejected.stdout, /check-zero-edit-zones\.sh|check-banned-strings\.sh/)
+    }
+  })
+
+  await suite.test(
+    'parent-only SIGTERM interrupts held self-sim Git and cleans fixtures',
+    async () => {
+      const work = join(tmp, 'signal')
+      const bin = join(work, 'bin')
+      mkdirSync(bin, { recursive: true })
+      const ready = join(work, 'git.pid')
+      const gitTerminated = join(work, 'git.terminated')
+      writeFileSync(
+        join(bin, 'git'),
+        `#!${process.execPath}
+import { writeFileSync } from 'node:fs'
+process.on('SIGTERM', () => {
+  writeFileSync(${JSON.stringify(gitTerminated)}, 'SIGTERM')
+  process.exit(143)
+})
+writeFileSync(${JSON.stringify(ready)}, String(process.pid))
+setInterval(() => {}, 1000)
+`,
+        { mode: 0o700 },
+      )
+      const env = {
+        ...fixtureEnv,
+        PATH: `${bin}:${fixtureEnv.PATH}`,
+        XDG_RUNTIME_DIR: work,
+        TMPDIR: work,
+      }
+      const child = Bun.spawn([process.execPath, ...entry, '--self-sim'], {
+        env,
+        stdout: 'ignore',
+        stderr: 'inherit',
+      })
+      const directories = () => readdirSync(work).filter((name) => name.startsWith('kit-'))
+      function killHeldGit() {
+        if (existsSync(gitTerminated) || !existsSync(ready)) return
+        try {
+          process.kill(Number(readFileSync(ready, 'utf8')), 'SIGKILL')
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error
+        }
+      }
+      try {
+        const deadline = Date.now() + 2_000
+        while (!existsSync(ready) && child.exitCode === null && Date.now() < deadline) {
+          await Bun.sleep(10)
+        }
+        assert.ok(existsSync(ready), `Git did not enter its hold (dogfood exit ${child.exitCode})`)
+        assert.ok(directories().some((name) => name.startsWith('kit-dogfood-')))
+        process.kill(child.pid, 'SIGTERM')
+        const { promise: timeout, reject } = Promise.withResolvers<never>()
+        const timer = setTimeout(() => reject(new Error('dogfood did not exit promptly')), 2_000)
+        try {
+          assert.equal(await Promise.race([child.exited, timeout]), 143)
+        } finally {
+          clearTimeout(timer)
+        }
+        assert.equal(readFileSync(gitTerminated, 'utf8'), 'SIGTERM')
+        assert.deepEqual(directories(), [])
+      } finally {
+        if (child.exitCode === null) {
+          child.kill('SIGKILL')
+          await child.exited
+        }
+        killHeldGit()
+      }
+    },
+  )
+} finally {
+  rmSync(tmp, { recursive: true, force: true })
+}
+await suite.finish()

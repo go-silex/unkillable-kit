@@ -20,16 +20,23 @@ import {
 export async function inventoryCases(f: Fixture, work: string) {
   const workflow = join(work, 'wf-inventory')
   mkdirSync(workflow, { recursive: true })
-  f.git(workflow, 'init', '-q')
+  await f.git(workflow, 'init', '-q')
   f.seedPolicy(workflow)
-  f.git(workflow, 'add', '--', zonesFile, 'scripts/kit/check-zero-edit-zones.sh')
+  await f.git(workflow, 'add', '--', zonesFile, 'scripts/kit/check-zero-edit-zones.sh')
   const prefix = '.github/workflows/'
   for (const [name, text] of [
     ['product-thing.yml', 'product-thing'],
     ['product-thing.yaml', 'product-thing-yaml'],
   ])
     write(workflow, prefix + name, `name: ${text}\n`)
-  f.git(workflow, 'add', '-N', '--', `${prefix}product-thing.yml`, `${prefix}product-thing.yaml`)
+  await f.git(
+    workflow,
+    'add',
+    '-N',
+    '--',
+    `${prefix}product-thing.yml`,
+    `${prefix}product-thing.yaml`,
+  )
   const pass = await f.zero(workflow, kitIdentity)
   requireCase(
     pass.code === 0,
@@ -44,7 +51,7 @@ export async function inventoryCases(f: Fixture, work: string) {
   console.log('dogfood workflow inventory: product-thing.yml unlisted prefix → pass')
   write(workflow, `${prefix}rogue.yml`, 'name: rogue\n')
   write(workflow, `${prefix}rogue.yaml`, 'name: rogue-yaml\n')
-  f.git(workflow, 'add', '-N', '--', `${prefix}rogue.yml`, `${prefix}rogue.yaml`)
+  await f.git(workflow, 'add', '-N', '--', `${prefix}rogue.yml`, `${prefix}rogue.yaml`)
   const fail = await f.zero(workflow, kitIdentity)
   requireCase(
     fail.code !== 0,
@@ -82,14 +89,14 @@ export async function inventoryCases(f: Fixture, work: string) {
 
   const docs = join(work, 'docs-inventory')
   mkdirSync(docs)
-  f.git(docs, 'init', '-q')
+  await f.git(docs, 'init', '-q')
   f.seedPolicy(docs)
   const tracked = 'docs/agents/issue-tracker.md'
   const protectedOnly = 'docs/extra/listed.md'
   mutateZones(docs, (policy) => policy.protected_files.push(protectedOnly))
-  f.git(docs, 'add', '--', zonesFile, 'scripts/kit/check-zero-edit-zones.sh')
+  await f.git(docs, 'add', '--', zonesFile, 'scripts/kit/check-zero-edit-zones.sh')
   write(docs, tracked, '# Issue tracker\n')
-  f.git(docs, 'add', '-N', '--', tracked)
+  await f.git(docs, 'add', '-N', '--', tracked)
   const passed = await f.zero(docs, kitIdentity)
   requireCase(
     passed.code === 0 && passed.out.includes('mode=kit'),
@@ -107,7 +114,7 @@ export async function inventoryCases(f: Fixture, work: string) {
   ]
   for (const path of strays) {
     write(docs, path, '# stray\n')
-    f.git(docs, 'add', '-N', '--', path)
+    await f.git(docs, 'add', '-N', '--', path)
   }
   const failed = await f.zero(docs, kitIdentity)
   requireCase(failed.code !== 0, 'stray docs paths must fail the inventory gate', failed.out)
@@ -163,13 +170,13 @@ export async function inventoryCases(f: Fixture, work: string) {
 export async function stackCases(f: Fixture, work: string) {
   const tree = join(work, 'stack-ownership')
   mkdirSync(tree)
-  f.git(tree, 'init', '-q', '-b', 'main')
+  await f.git(tree, 'init', '-q', '-b', 'main')
   f.seedPolicy(tree)
   write(tree, '.dev/stack.yml', 'schema_version: "1.0"\nname: kit\n')
   write(tree, 'package.json', '{ "name": "kit" }\n')
-  f.commit(tree, 'chore: kit tip')
-  writeInheritance(tree, f.git(tree, 'rev-parse', 'HEAD'))
-  f.commit(tree, 'chore: pin inheritance')
+  await f.commit(tree, 'chore: kit tip')
+  writeInheritance(tree, await f.git(tree, 'rev-parse', 'HEAD'))
+  await f.commit(tree, 'chore: pin inheritance')
   appendFileSync(join(tree, 'package.json'), '\n')
   const neg = await f.zero(tree, productIdentity)
   requireCase(
@@ -177,7 +184,7 @@ export async function stackCases(f: Fixture, work: string) {
     'package.json dual-edit must stay FORBIDDEN while stack.yml ownership moves',
     neg.out,
   )
-  f.git(tree, 'checkout', '-q', '--', 'package.json')
+  await f.git(tree, 'checkout', '-q', '--', 'package.json')
   appendFileSync(join(tree, '.dev/stack.yml'), 'name: acme\n')
   requireCase(
     !existsSync(join(tree, 'config/product/zero-edit-exceptions.json')),
@@ -195,11 +202,11 @@ export async function stackCases(f: Fixture, work: string) {
 
   const contract = join(work, 'stack-contract')
   mkdirSync(contract)
-  f.git(contract, 'init', '-q', '-b', 'main')
+  await f.git(contract, 'init', '-q', '-b', 'main')
   write(contract, '.dev/stack.yml', stack + worktree)
-  f.commit(contract, 'chore: kit tip')
-  writeInheritance(contract, f.git(contract, 'rev-parse', 'HEAD'))
-  f.commit(contract, 'chore: pin inheritance')
+  await f.commit(contract, 'chore: kit tip')
+  writeInheritance(contract, await f.git(contract, 'rev-parse', 'HEAD'))
+  await f.commit(contract, 'chore: pin inheritance')
   write(
     contract,
     '.dev/stack.yml',
@@ -231,18 +238,18 @@ export async function baseLineage(f: Fixture, work: string) {
   const kit = join(work, 'kit')
   const mirror = join(work, 'mirror')
   const product = join(work, 'product')
-  f.seedKit(kit)
-  f.git('.', 'clone', '-q', `file://${kit}`, mirror)
+  await f.seedKit(kit)
+  await f.git('.', 'clone', '-q', `file://${kit}`, mirror)
   write(mirror, 'packages/feedback/package.json', '{ "name": "@kit/feedback" }\n')
   write(mirror, 'docs/product/spark-feedback-org.md', '# feedback org\n')
-  f.commit(mirror, 'feat: mirror adds feedback')
-  const mirrorTip = f.git(mirror, 'rev-parse', 'HEAD')
-  f.git('.', 'clone', '-q', `file://${mirror}`, product)
+  await f.commit(mirror, 'feat: mirror adds feedback')
+  const mirrorTip = await f.git(mirror, 'rev-parse', 'HEAD')
+  await f.git('.', 'clone', '-q', `file://${mirror}`, product)
   writeInheritance(product, mirrorTip)
-  f.commit(product, 'chore: pin inheritance to mirror tip')
+  await f.commit(product, 'chore: pin inheritance to mirror tip')
   write(product, 'apps/acme-web/index.ts', 'export {}\n')
   write(product, 'config/product/acme.json', '{}\n')
-  f.commit(product, 'feat: product app')
+  await f.commit(product, 'feat: product app')
   await f.assertZero(
     'mirror chain: product pinned to the mirror tip → accepted',
     product,
@@ -256,12 +263,12 @@ export async function baseLineage(f: Fixture, work: string) {
     checkedMirror.out,
   )
   write(mirror, 'package.json', '{ "name": "kit", "mirror": 2 }\n')
-  f.commit(mirror, 'chore: mirror advances')
-  const tip2 = f.git(mirror, 'rev-parse', 'HEAD')
-  f.git(product, 'fetch', '-q', 'origin')
-  f.git(product, 'merge', '-q', '--no-edit', tip2)
+  await f.commit(mirror, 'chore: mirror advances')
+  const tip2 = await f.git(mirror, 'rev-parse', 'HEAD')
+  await f.git(product, 'fetch', '-q', 'origin')
+  await f.git(product, 'merge', '-q', '--no-edit', tip2)
   writeInheritance(product, tip2)
-  f.commit(product, 'chore: re-inherit mirror tip')
+  await f.commit(product, 'chore: re-inherit mirror tip')
   await f.assertZero(
     'legit re-inherit: marker moved to a newer mirror tip → accepted',
     product,
@@ -271,20 +278,20 @@ export async function baseLineage(f: Fixture, work: string) {
 
   for (const deletion of [true, false]) {
     const tree = join(work, deletion ? 'launder-readd' : 'launder-product-base')
-    f.git('.', 'clone', '-q', `file://${product}`, tree)
-    if (deletion) f.git(tree, 'rm', '-q', 'config/product/inheritance.json')
+    await f.git('.', 'clone', '-q', `file://${product}`, tree)
+    if (deletion) await f.git(tree, 'rm', '-q', 'config/product/inheritance.json')
     write(tree, 'package.json', '{ "name": "kit", "tampered": true }\n')
-    f.commit(tree, deletion ? 'chore: tamper (drops marker)' : 'chore: tamper')
-    const changed = f.git(tree, 'rev-parse', 'HEAD')
+    await f.commit(tree, deletion ? 'chore: tamper (drops marker)' : 'chore: tamper')
+    const changed = await f.git(tree, 'rev-parse', 'HEAD')
     writeInheritance(tree, changed)
-    f.commit(
+    await f.commit(
       tree,
       deletion
         ? 'chore: re-add marker at the tampering commit'
         : 'chore: re-pin to a product commit',
     )
     requireCase(
-      !f.git(tree, 'diff', '--name-only', changed, 'HEAD', '--', 'package.json'),
+      !(await f.git(tree, 'diff', '--name-only', changed, 'HEAD', '--', 'package.json')),
       `launder (${deletion ? 'a' : 'b'}) fixture must leave no protected diff against the pinned base`,
     )
     await f.assertZero(
@@ -297,7 +304,7 @@ export async function baseLineage(f: Fixture, work: string) {
     )
   }
   const shallow = join(work, 'shallow')
-  f.git('.', 'clone', '-q', '--depth', '3', `file://${product}`, shallow)
+  await f.git('.', 'clone', '-q', '--depth', '3', `file://${product}`, shallow)
   await f.assertZero('shallow clone: lineage unverifiable → refused', shallow, 1, 'shallow clone')
 }
 
@@ -336,23 +343,24 @@ export async function nonAsciiCases(f: Fixture, work: string) {
 }
 
 async function nonAsciiCase(f: Fixture, tree: string, name: string, path: string, label: string) {
-  f.seedKit(tree)
-  f.git(tree, 'config', 'core.quotePath', 'true')
+  await f.seedKit(tree)
+  await f.git(tree, 'config', 'core.quotePath', 'true')
   if (name.endsWith('-edit')) {
     write(tree, path, 'export const inherited = true\n')
-    f.commit(tree, 'chore: seed inherited non-ASCII path')
+    await f.commit(tree, 'chore: seed inherited non-ASCII path')
   }
-  writeInheritance(tree, f.git(tree, 'rev-parse', 'HEAD'))
-  f.commit(tree, 'chore: pin inheritance')
+  writeInheritance(tree, await f.git(tree, 'rev-parse', 'HEAD'))
+  await f.commit(tree, 'chore: pin inheritance')
   if (path) {
     write(
       tree,
       path,
       name.endsWith('-edit') ? 'export const inherited = false\n' : 'export const added = true\n',
     )
-    if (name.startsWith('committed-') || name === 'product-owned') f.commit(tree, `feat: ${label}`)
+    if (name.startsWith('committed-') || name === 'product-owned')
+      await f.commit(tree, `feat: ${label}`)
     if (name === 'staged-addition') {
-      f.git(tree, 'add', '--', path)
+      await f.git(tree, 'add', '--', path)
       rmSync(join(tree, path))
     }
   }
@@ -367,12 +375,12 @@ async function nonAsciiCase(f: Fixture, tree: string, name: string, path: string
 
 export async function exceptionExpiry(f: Fixture, tree: string) {
   const [d30, d60, d120] = [dayIn(30), dayIn(60), dayIn(120)]
-  f.seedKit(tree)
-  writeInheritance(tree, f.git(tree, 'rev-parse', 'HEAD'))
-  f.commit(tree, 'chore: pin inheritance')
+  await f.seedKit(tree)
+  writeInheritance(tree, await f.git(tree, 'rev-parse', 'HEAD'))
+  await f.commit(tree, 'chore: pin inheritance')
   write(tree, 'package.json', '{ "name": "acme" }\n')
   writeExceptions(tree, ['package.json', '2099-12-31'])
-  f.commit(tree, 'chore: legacy exception', '2026-01-01T12:00:00+00:00')
+  await f.commit(tree, 'chore: legacy exception', '2026-01-01T12:00:00+00:00')
   await f.assertZero(
     'legacy exception (granted before the cap) beyond 90 days → accepted',
     tree,
@@ -427,7 +435,7 @@ export async function exceptionExpiry(f: Fixture, tree: string) {
   ]
   for (const [pkg, readme, message, label, needle] of edits) {
     writeExceptions(tree, ['package.json', pkg], ['README.md', readme])
-    if (message) f.commit(tree, message)
+    if (message) await f.commit(tree, message)
     await f.assertZero(label, tree, needle.startsWith('OK') ? 0 : 1, needle)
     if (message === 'chore: extend the new exception') {
       const flagged = await f.zero(tree, productIdentity)

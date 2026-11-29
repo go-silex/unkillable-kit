@@ -1,4 +1,4 @@
-// Finite, write-free refusal tests. No generated Product runs the root gate here.
+// Finite preflight and launch-boundary tests. No generated Product runs the root gate here.
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import {
@@ -35,7 +35,7 @@ await lifecycleFixtures(
   root,
   'test-create-product-preflight',
   (tmp, suite, fixtureEnv) => {
-    const env = {
+    const env: NodeJS.ProcessEnv = {
       ...fixtureEnv,
       GIT_AUTHOR_NAME: 'Fixture',
       GIT_AUTHOR_EMAIL: 'fixture@example.invalid',
@@ -314,6 +314,45 @@ await lifecycleFixtures(
         assert.ok(!existsSync(join(tree, 'config/product/inheritance.json')))
       })
     }
+    suite.test('Dependabot generator receives isolated, no-install Bun flags', () => {
+      const tree = clone('dependabot-launch')
+      const bin = join(tmp, 'dependabot-bin')
+      const trace = join(tmp, 'dependabot-argv')
+      mkdirSync(bin)
+      writeFileSync(
+        join(bin, 'bun'),
+        `#!/usr/bin/env bash
+set -euo pipefail
+if [[ "$*" == 'install --frozen-lockfile' ]]; then
+  for hook in pre-commit commit-msg; do
+    path=$(git rev-parse --git-path "hooks/$hook")
+    printf '#!/usr/bin/env bash\\nexit 0\\n' > "$path"
+    chmod +x "$path"
+  done
+elif [[ "$*" == install || " $* " == *' scripts/kit/kit-schema-sync.ts '* ]]; then
+  exit 0
+elif [[ "\${@: -1}" == scripts/kit/configure-product-dependabot.ts ]]; then
+  printf '%s\\n' "$@" > "$DEPENDABOT_ARGV"
+  exit 73
+else
+  printf 'unexpected Bun invocation: %s\\n' "$*" >&2
+  exit 99
+fi
+`,
+        { mode: 0o755 },
+      )
+      const result = run(process.execPath, [...launcher, ...args], {
+        cwd: tree,
+        env: { ...env, PATH: `${bin}:${env.PATH}`, DEPENDABOT_ARGV: trace },
+      })
+      assert.equal(result.code, 73, result.stdout + result.stderr)
+      assert.deepEqual(chomp(readUtf8(trace)).split('\n'), [
+        '--no-env-file',
+        '--config=config/kit/bunfig.gates.toml',
+        '--no-install',
+        'scripts/kit/configure-product-dependabot.ts',
+      ])
+    })
     function accept(label: string, tree: string, slug: string) {
       suite.test(label, () => {
         const before = git(tree, 'rev-parse', 'HEAD')

@@ -223,7 +223,7 @@ async function initialize(args: string[]) {
   }
   delete env.LOCK_RANGES_ROOT
   const check = args.length === 1 && args[0] === '--check'
-  if (!check && args.length !== 0) stop('usage: kit-upgrade.sh [--check]', 2)
+  if (!check && args.length !== 0) stop('usage: bun run kit-upgrade [--check]', 2)
   const bun = env.KIT_UPGRADE_BUN || 'bun'
   if (
     env.KIT_UPGRADE_BUN &&

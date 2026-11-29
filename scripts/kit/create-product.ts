@@ -400,11 +400,7 @@ async function main(args: string[]) {
     materializeProductTemplates(name, web, mcp)
     await commands.checked('bun', ['install'])
     for (const app of appPaths) await gitInherit('add', '--', `${app}/package.json`)
-    await commands.checked('bun', [
-      '--no-env-file',
-      '--config=config/kit/bunfig.gates.toml',
-      'scripts/kit/configure-product-dependabot.ts',
-    ])
+    await commands.checked('bun', [...gateFlags, 'scripts/kit/configure-product-dependabot.ts'])
     await commands.checked('bun', ['run', 'zero-edit'])
     await gitInherit(
       'add',

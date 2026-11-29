@@ -104,6 +104,35 @@ function physicalPath(file: string): string {
   return decodePath(realpathSync(file, { encoding: 'buffer' }), file)
 }
 
+// Bun's string argv/env can replace invalid bytes with the same character a
+// caller might have supplied literally. On Linux, consult the original bytes.
+function validateArgv(args: string[]) {
+  if (!args.some((arg) => arg.includes('\uFFFD'))) return
+  if (process.platform !== 'linux') die('cannot validate UTF-8 command arguments')
+  const raw = readFileSync('/proc/self/cmdline').toString('latin1').split('\0')
+  const values = raw.slice(-args.length - 1, -1)
+  for (const [index, value] of values.entries()) {
+    const context = args[index - 1] === '--app' ? '--app' : 'command arguments'
+    const decoded = decodePath(Buffer.from(value, 'latin1'), context)
+    if (decoded !== args[index]) die(`cannot validate UTF-8 ${context}`)
+  }
+  if (values.length !== args.length) die('cannot validate UTF-8 command arguments')
+}
+
+function validEnvPath(name: string, value: string): boolean {
+  if (!value.includes('\uFFFD')) return true
+  if (process.platform !== 'linux') return false
+  const prefix = `${name}=`
+  const entry = readFileSync('/proc/self/environ')
+    .toString('latin1')
+    .split('\0')
+    .find((part) => part.startsWith(prefix))
+  return (
+    entry !== undefined &&
+    Buffer.from(entry.slice(prefix.length), 'latin1').equals(Buffer.from(value))
+  )
+}
+
 function sqlNames(dir: string): string[] {
   if (!isDirectory(dir)) return []
   const names: string[] = []
@@ -181,40 +210,80 @@ function manifestSets(sets: Set<string>): string[] {
   return sorted.stdout.trimEnd().split('\n')
 }
 
-function publish(file: string, mode: number, contents: (fd: number) => void, append: boolean) {
+function stage(
+  temps: string[],
+  file: string,
+  mode: number,
+  contents: (fd: number) => void,
+): string {
   const temp = `${file}.${randomUUID()}`
   const fd = openSync(temp, 'wx', mode)
+  temps.push(temp)
   try {
-    try {
-      contents(fd)
-    } finally {
-      closeSync(fd)
-    }
-    if (append) {
-      try {
-        linkSync(temp, file)
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
-          die(`refusing to overwrite existing migrations/${basename(file)}`)
-        }
-        throw error
-      }
-    } else {
-      renameSync(temp, file)
-    }
+    contents(fd)
   } finally {
-    rmSync(temp, { force: true })
+    closeSync(fd)
+  }
+  return temp
+}
+
+function append(temp: string, file: string) {
+  try {
+    linkSync(temp, file)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
+      die(`refusing to overwrite existing migrations/${basename(file)}`)
+    }
+    throw error
   }
 }
 
-function resolveApp(root: string, app: string) {
-  const requestedPath = app.startsWith('/') || isDirectory(app) ? app : `${root}/${app}`
-  if (!isDirectory(requestedPath)) die(`app directory not found: ${app}`)
-  // Bash tests the supplied spelling first, then uses logical cd followed by physical pwd.
+const interruption = new Error('interrupted')
+let interrupted = 0
+function throwIfInterrupted() {
+  if (interrupted) throw interruption
+}
+
+function rollbackAppends(appended: { file: string; temp: string }[]): string[] {
+  const errors = []
+  for (const { file, temp } of appended.reverse()) {
+    try {
+      const published = lstatSync(file, { bigint: true, throwIfNoEntry: false })
+      const owned = lstatSync(temp, { bigint: true })
+      // The staging link keeps our inode alive; a replacement is not ours to remove.
+      if (published?.dev === owned.dev && published.ino === owned.ino) rmSync(file, { force: true })
+    } catch (error) {
+      errors.push((error as Error).message)
+    }
+  }
+  return errors
+}
+
+function locateApp(root: string, app: string): string {
+  if (app.startsWith('/')) {
+    if (!isDirectory(app)) die(`app directory not found: ${app}`)
+    return physicalPath(resolve(app))
+  }
+  // Ask the filesystem for "." in bytes, not Bun for a decoded process.cwd().
+  const cwd = physicalPath('.')
+  if (!isDirectory(`${cwd}/${app}`)) {
+    if (!isDirectory(`${root}/${app}`)) die(`app directory not found: ${app}`)
+    return physicalPath(resolve(root, app))
+  }
+  // Bash tests the supplied spelling first, then uses logical cd and physical pwd.
   const pwd = process.env.PWD
-  const cwd = process.cwd()
-  const logicalCwd = pwd && isDirectory(pwd) && physicalPath(pwd) === cwd ? pwd : cwd
-  const appDir = physicalPath(resolve(logicalCwd, requestedPath))
+  const logicalCwd =
+    pwd?.startsWith('/') &&
+    validEnvPath('PWD', pwd) &&
+    isDirectory(pwd) &&
+    physicalPath(pwd) === cwd
+      ? pwd
+      : cwd
+  return physicalPath(resolve(logicalCwd, app))
+}
+
+function resolveApp(root: string, app: string) {
+  const appDir = locateApp(root, app)
   if (appDir.includes('\n')) die('app path contains a newline')
   let kitApps: string[]
   try {
@@ -252,11 +321,15 @@ function loadCatalog(root: string, catalogFile: string) {
 
 function resolveInputs(args: SyncArgs) {
   const root = physicalPath(join(import.meta.dir, '../..'))
-  const catalogFile = process.env.KIT_SCHEMA_CATALOG || `${root}/config/kit/kit-schema-modules.json`
-  // Bun's argv and env replace undecodable bytes. Do not bind a potentially different path.
-  if (args.app.includes('\uFFFD') || catalogFile.includes('\uFFFD'))
-    die('non-UTF-8 --app or catalog path')
-  if (!isFile(catalogFile)) die(`missing catalog ${catalogFile}`)
+  const override = process.env.KIT_SCHEMA_CATALOG
+  if (override && !validEnvPath('KIT_SCHEMA_CATALOG', override))
+    die('non-UTF-8 path in catalog override')
+  const catalogFile = !override
+    ? `${root}/config/kit/kit-schema-modules.json`
+    : override.startsWith('/')
+      ? override
+      : `${physicalPath('.')}/${override}`
+  if (!isFile(catalogFile)) die(`missing catalog ${override || catalogFile}`)
   const { appDir, migrations, manifestFile } = resolveApp(root, args.app)
   const { sourceRoot, source, modules, catalogIds, validSets } = loadCatalog(root, catalogFile)
   return { appDir, migrations, manifestFile, sourceRoot, source, modules, catalogIds, validSets }
@@ -505,34 +578,54 @@ async function syncSchema(args: SyncArgs): Promise<number> {
     return 0
   }
 
-  async function applyPlan() {
+  async function appendSql(temps: string[], appended: { file: string; temp: string }[]) {
+    if (plan.some((op) => op.src)) mkdirSync(migrations, { recursive: true })
     for (const op of plan) {
       await setImmediate()
+      throwIfInterrupted()
       describe(op)
       const { id, record, src } = op
-      if (src) {
-        mkdirSync(migrations, { recursive: true })
-        publish(
-          `${appDir}/${record.productFile}`,
-          0o666,
-          (fd) => {
-            writeFileSync(
-              fd,
-              `${header}${id}\n-- kit-sha256: ${record.kitSha256}\n-- kit-source: ${src.relative}\n-- Do not edit this file. Kit changes ship as a new module id.\n\n`,
-            )
-            writeFileSync(fd, readFileSync(src.path))
-          },
-          true,
+      if (!src) continue
+      const file = `${appDir}/${record.productFile}`
+      const temp = stage(temps, file, 0o666, (fd) => {
+        writeFileSync(
+          fd,
+          `${header}${id}\n-- kit-sha256: ${record.kitSha256}\n-- kit-source: ${src.relative}\n-- Do not edit this file. Kit changes ship as a new module id.\n\n`,
         )
-      }
-      records.set(id, record)
-    }
-    if (plan.length > 0 || setsDirty) {
-      await setImmediate()
-      writeManifest()
+        writeFileSync(fd, readFileSync(src.path))
+      })
+      append(temp, file)
+      appended.push({ file, temp })
     }
   }
-  function writeManifest() {
+
+  async function applyPlan() {
+    for (const { id, record } of plan) records.set(id, record)
+    const journal = manifestContents()
+    const temps: string[] = []
+    const appended: { file: string; temp: string }[] = []
+    try {
+      const manifestTemp = stage(temps, manifestFile, 0o600, (fd) => writeFileSync(fd, journal))
+      await appendSql(temps, appended)
+      await setImmediate()
+      throwIfInterrupted()
+      renameSync(manifestTemp, manifestFile)
+    } catch (error) {
+      const rollbackErrors = rollbackAppends(appended)
+      if (rollbackErrors.length)
+        die(`${(error as Error).message}; append rollback failed: ${rollbackErrors.join('; ')}`)
+      throw error
+    } finally {
+      for (const temp of temps) {
+        try {
+          rmSync(temp, { force: true })
+        } catch (error) {
+          console.error(`${label} could not remove staging file: ${(error as Error).message}`)
+        }
+      }
+    }
+  }
+  function manifestContents() {
     if (typeof manifest.app !== 'string' || !manifest.app) manifest.app = args.app
     const sorted = [
       ...modules.map((m) => m.id),
@@ -545,26 +638,27 @@ async function syncSchema(args: SyncArgs): Promise<number> {
     }
     manifest.modules = output
     manifest.sets = manifestSets(persisted)
-    publish(
-      manifestFile,
-      0o600,
-      (fd) => writeFileSync(fd, `${JSON.stringify(manifest, null, 2)}\n`),
-      false,
-    )
+    return `${JSON.stringify(manifest, null, 2)}\n`
   }
   await setImmediate()
+  throwIfInterrupted()
   if (args.check || args.dryRun) return reportPlan()
-  await applyPlan()
+  if (plan.length || setsDirty) await applyPlan()
   return 0
 }
 
-process.once('SIGINT', () => process.exit(130))
-process.once('SIGTERM', () => process.exit(143))
+process.once('SIGINT', () => {
+  interrupted ||= 130
+})
+process.once('SIGTERM', () => {
+  interrupted ||= 143
+})
 try {
-  const args = parseArgs(process.argv.slice(2))
+  const values = process.argv.slice(2)
+  validateArgv(values)
+  const args = parseArgs(values)
   if (args) process.exitCode = await syncSchema(args)
 } catch (error) {
-  const message = (error as Error).message
-  console.error(`${label} ${message}`)
-  process.exitCode = 1
+  if (error !== interruption) console.error(`${label} ${(error as Error).message}`)
+  process.exitCode = interrupted || 1
 }

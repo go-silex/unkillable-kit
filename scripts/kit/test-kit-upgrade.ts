@@ -224,6 +224,11 @@ process.exitCode = result.status ?? 1
       return { PATH: `${join(dir, 'bin')}:${env.PATH}` }
     }
 
+    suite.test('invalid argument reports the supported upgrade command', () => {
+      fixture('usage')
+      const output = refused(upgrade(['--unknown']), undefined, 2)
+      assert.equal(output, 'usage: bun run kit-upgrade [--check]\n')
+    })
     suite.test('kit mode refused', () => {
       fixture('kit')
       pg('remote', 'set-url', 'origin', 'kit')

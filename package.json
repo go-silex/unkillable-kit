@@ -82,7 +82,7 @@
     "test:dependabot-alert-slack": "bun --no-env-file --config=config/kit/bunfig.gates.toml run scripts/kit/dependabot-alert-slack.test.ts",
     "prepare": "git config --get core.hooksPath >/dev/null 2>&1 || lefthook install",
     "dogfood:zero-edit": "bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install scripts/kit/dogfood-zero-edit.ts --self-sim",
-    "test:dogfood-zero-edit": "bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install scripts/kit/dogfood-zero-edit.ts --self-sim && bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install scripts/kit/test-product-dependabot.ts && bash scripts/kit/test-inheritance-preflight.sh",
+    "test:dogfood-zero-edit": "bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install scripts/kit/dogfood-zero-edit.ts --self-sim && bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install scripts/kit/test-dogfood-zero-edit.ts && bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install scripts/kit/test-product-dependabot.ts && bash scripts/kit/test-inheritance-preflight.sh",
     "test:create-product-preflight": "bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install scripts/kit/test-create-product-preflight.ts && bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install scripts/kit/test-create-product-templates.ts",
     "smoke:create-product": "bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install scripts/kit/smoke-create-product.ts",
     "test:deny-upstream": "bash scripts/kit/test-deny-upstream.sh",

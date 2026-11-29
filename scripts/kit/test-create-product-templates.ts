@@ -37,7 +37,6 @@ if [[ "$1 $2" == '--no-env-file -e' ]]; then
 fi
 if [[ "\${4:-}" == scripts/kit/kit-schema-sync.ts ]]; then
   if [[ -v KIT_SCHEMA_CATALOG ]]; then exit 1; fi
-  shift 4
   printf '%s schema %s\n' "\${PWD##*/}" "$*" >> "$TRACE"
   exit
 fi
@@ -147,7 +146,7 @@ printf '%s %s\n' "\${PWD##*/}" "$*" >> "$TRACE"
         assert.equal(validated.code, 0, validated.stderr)
         const expected = [
           'product-root --no-env-file scripts/kit/release-prepare.ts --check-changelog --product',
-          'product-root schema --app apps/fixture-api --check',
+          'product-root schema --no-env-file --config=config/kit/bunfig.gates.toml --no-install scripts/kit/kit-schema-sync.ts --app apps/fixture-api --check',
           ...(web
             ? [
                 'fixture-web x --no-install vite build',

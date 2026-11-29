@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { parseSync, Visitor } from 'oxc-parser'
+import { type Program, parseSync, Visitor } from 'oxc-parser'
 import { command, ExitStatus, lifecycleMain, pathText } from './lib/extract-process'
 import { kitAppNames } from './lib/kit-apps'
 import { runtimeExtension, shippingSource } from './root-gate-better-auth-source'
@@ -84,28 +84,34 @@ async function search(pattern: string, ...targets: string[]) {
 }
 
 const changelogSpecifiers = ['@kit/changelog', '@kit/changelog/server', '@kit/changelog/react']
-function fileImportsChangelog(path: string) {
-  const { program, errors } = parseSync(path, readFileSync(path, 'utf8'))
-  if (errors.length) return false
-  let found = false
-  new Visitor({
-    ImportDeclaration(node) {
-      found ||=
-        changelogSpecifiers.includes(node.source.value) &&
+function isStaticChangelogImport(node: Program['body'][number]) {
+  if (!('source' in node && node.source && changelogSpecifiers.includes(node.source.value)))
+    return false
+  switch (node.type) {
+    case 'ImportDeclaration':
+      return (
         node.importKind !== 'type' &&
         (node.specifiers.length === 0 ||
           node.specifiers.some((s) => s.type !== 'ImportSpecifier' || s.importKind !== 'type'))
-    },
-    ExportNamedDeclaration(node) {
-      found ||=
-        !!node.source &&
-        changelogSpecifiers.includes(node.source.value) &&
+      )
+    case 'ExportNamedDeclaration':
+      return (
         node.exportKind !== 'type' &&
         (node.specifiers.length === 0 || node.specifiers.some((s) => s.exportKind !== 'type'))
-    },
-    ExportAllDeclaration(node) {
-      found ||= changelogSpecifiers.includes(node.source.value) && node.exportKind !== 'type'
-    },
+      )
+    case 'ExportAllDeclaration':
+      return node.exportKind !== 'type'
+    default:
+      return false
+  }
+}
+
+function fileImportsChangelog(path: string) {
+  const { program, errors } = parseSync(path, readFileSync(path, 'utf8'))
+  if (errors.length) return false
+  if (program.body.some(isStaticChangelogImport)) return true
+  let found = false
+  new Visitor({
     ImportExpression({ source }) {
       found ||=
         source.type === 'Literal' &&

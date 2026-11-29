@@ -1,17 +1,20 @@
 #!/usr/bin/env bun
 import { Database } from 'bun:sqlite'
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import {
   appendFileSync,
   copyFileSync,
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { createGateLaunch } from './lib/gate-launch'
 import { kitAppNames } from './lib/kit-apps'
 import {
   editManifest,
@@ -28,7 +31,7 @@ import { testSchemaUpgrades } from './lib/kit-schema-upgrade-cases'
 import { lifecycleFixtures } from './lib/lifecycle-self-test'
 
 const root = resolve(import.meta.dir, '../..')
-await lifecycleFixtures(import.meta.path, root, 'kit-schema-sync', (tmp, suite) => {
+await lifecycleFixtures(import.meta.path, root, 'kit-schema-sync', (tmp, suite, env) => {
   const fixtures = setupSchemaFixtures(root, tmp, import.meta.path)
   const { app, copy, git, inventory, invoke, kitSql, modules, sourceRoot } = fixtures
   const core = modules.filter((m) => m.set === 'core')
@@ -445,4 +448,174 @@ await lifecycleFixtures(import.meta.path, root, 'kit-schema-sync', (tmp, suite) 
     assert.equal(count(dir), 0)
     assert.ok(!existsSync(join(dir, manifestName)))
   })
+  const schemaScript = join(root, 'scripts/kit/kit-schema-sync.ts')
+  const schemaFlags = createGateLaunch(root, import.meta.path).flags
+  delete env.KIT_SCHEMA_CATALOG
+  delete env.BUN_OPTIONS
+  function rawInvocation(script: string, args: string[]) {
+    const result = spawnSync('bash', ['-c', script, 'schema-raw-fixture', ...args], {
+      cwd: tmp,
+      env,
+      encoding: 'utf8',
+    })
+    if (result.error) throw result.error
+    return { code: result.status, output: result.stdout + result.stderr }
+  }
+  suite.test('42 invalid physical cwd never aliases its literal replacement neighbor', () => {
+    const parent = app('case42')
+    const literal = join(parent, '\uFFFD')
+    const malformed = Buffer.concat([Buffer.from(`${parent}/`), Buffer.from([0xff])])
+    const rawApp = Buffer.concat([malformed, Buffer.from('/product')])
+    const rawMigrations = Buffer.concat([rawApp, Buffer.from('/migrations')])
+    mkdirSync(rawMigrations, { recursive: true })
+    const neighbor = join(literal, 'product')
+    mkdirSync(join(neighbor, 'migrations'), { recursive: true })
+    writeFileSync(join(neighbor, 'migrations/0040_domain.sql'), domain)
+    const before = treeDigest(neighbor)
+    for (const args of [['--check'], []]) {
+      const result = rawInvocation(
+        `parent=$1; shift; cd -- "$parent/"$'\\xff' || exit; unset PWD; exec "$@"`,
+        [
+          parent,
+          process.execPath,
+          ...schemaFlags,
+          schemaScript,
+          '--app',
+          'product',
+          '--modules',
+          'core',
+          ...args,
+        ],
+      )
+      assert.equal(result.code, 1, result.output)
+      assert.match(result.output, /non-UTF-8 path/)
+      assert.deepEqual(treeDigest(neighbor), before)
+      assert.deepEqual(readdirSync(rawApp), ['migrations'])
+      assert.deepEqual(readdirSync(rawMigrations), [])
+    }
+  })
+  suite.test('43 literal replacement character works in cwd, app argument and catalog path', () => {
+    const cwd = app('case43-\uFFFD')
+    const dir = app('case43-\uFFFD/product-\uFFFD')
+    const catalog = 'catalog-\uFFFD.json'
+    copyFileSync(join(root, 'config/kit/kit-schema-modules.json'), join(cwd, catalog))
+    const result = invoke('product-\uFFFD', ['--modules', 'core', '--check'], {
+      cwd,
+      catalog,
+      real: true,
+    })
+    assert.equal(result.code, 2, result.stdout)
+    assert.match(result.stdout, /write migrations\/0001_kit_init\.sql/)
+    const shim = fixtures.invokeShim(dir, ['--modules', 'core', '--check'])
+    assert.equal(shim.code, 2, shim.stdout)
+    assert.match(shim.stdout, /write migrations\/0001_kit_init\.sql/)
+    assert.ok(!existsSync(join(dir, manifestName)))
+  })
+  suite.test(
+    '44 invalid app and catalog argument bytes cannot alias literal replacement paths',
+    () => {
+      const dir = app('case44-\uFFFD')
+      const catalog = join(tmp, 'catalog44-\uFFFD.json')
+      copyFileSync(join(root, 'config/kit/kit-schema-modules.json'), catalog)
+      const appPrefix = join(tmp, 'case44-')
+      const command = [process.execPath, ...schemaFlags, schemaScript, '--modules', 'core']
+      const invalidApp = rawInvocation(
+        `prefix=$1; shift; unset KIT_SCHEMA_CATALOG; exec "$@" --app "$prefix"$'\\xff'`,
+        [appPrefix, ...command],
+      )
+      assert.equal(invalidApp.code, 1, invalidApp.output)
+      assert.match(invalidApp.output, /non-UTF-8.*--app/)
+      const invalidCatalog = rawInvocation(
+        `prefix=$1; dir=$2; shift 2; KIT_SCHEMA_CATALOG="$prefix"$'\\xff'.json exec "$@" --app "$dir"`,
+        [join(tmp, 'catalog44-'), dir, ...command],
+      )
+      assert.equal(invalidCatalog.code, 1, invalidCatalog.output)
+      assert.match(invalidCatalog.output, /non-UTF-8.*catalog/)
+      assert.equal(count(dir), 0)
+      assert.ok(!existsSync(join(dir, manifestName)))
+    },
+  )
+  suite.test(
+    '45 second append contention preserves competitor and manifest and permits rerun',
+    () => {
+      const preload = join(tmp, 'schema-contention.ts')
+      const first = '0001_kit_init.sql'
+      const second = '0002_kit_api_keys_prefix.sql'
+      const competitor = '-- competing SQL\n'
+      const replacement = '-- competitor replaced our first append\n'
+      // Hand off at the CLI's second write announcement, after the first append
+      // but before the second. No watcher or scheduler timing is involved.
+      writeFileSync(
+        preload,
+        `
+        import assert from 'node:assert/strict'
+        import { readFileSync, renameSync, writeFileSync } from 'node:fs'
+        const log = console.log.bind(console)
+        console.log = (...args) => {
+          if (args[0] === 'kit-schema-sync: write migrations/${second}') {
+            assert.match(readFileSync('migrations/${first}', 'utf8'), /^-- kit-schema: init\\n/)
+            if (process.env.SCHEMA_FIXTURE_REPLACE === 'yes') {
+              writeFileSync('replacement.sql', ${JSON.stringify(replacement)}, { flag: 'wx' })
+              renameSync('replacement.sql', 'migrations/${first}')
+            }
+            writeFileSync('migrations/${second}', ${JSON.stringify(competitor)}, { flag: 'wx' })
+          }
+          log(...args)
+        }
+      `,
+      )
+      function expectCollision(dir: string, replaced: boolean) {
+        const result = spawnSync(
+          process.execPath,
+          [...schemaFlags, `--preload=${preload}`, schemaScript, '--app', dir, '--modules', 'core'],
+          {
+            cwd: dir,
+            env: { ...env, SCHEMA_FIXTURE_REPLACE: replaced ? 'yes' : 'no' },
+            encoding: 'utf8',
+          },
+        )
+        if (result.error) throw result.error
+        const output = result.stdout + result.stderr
+        assert.equal(result.status, 1, output)
+        assert.match(
+          output,
+          /refusing to overwrite existing migrations\/0002_kit_api_keys_prefix\.sql/,
+        )
+      }
+      function expectNoPartialWrites(dir: string, replaced: boolean, existingManifest: boolean) {
+        assert.deepEqual(
+          readdirSync(join(dir, 'migrations')).sort(),
+          replaced ? [first, second] : [second],
+        )
+        assert.deepEqual(
+          readdirSync(dir).sort(),
+          existingManifest ? [manifestName, 'migrations'] : ['migrations'],
+        )
+        if (replaced) {
+          const replacedPath = join(dir, 'migrations', first)
+          assert.equal(readFileSync(replacedPath, 'utf8'), replacement)
+          rmSync(replacedPath)
+        }
+      }
+      function checkContention(scenario: string) {
+        const dir = app(`case45-${scenario}`)
+        const existingManifest = scenario !== 'fresh'
+        const replaced = scenario === 'replaced'
+        if (existingManifest) {
+          writeJson(join(dir, manifestName), { version: 1, modules: {}, sets: ['core'] })
+        }
+        const before = existingManifest ? bytes(dir) : undefined
+        expectCollision(dir, replaced)
+        const contested = join(dir, 'migrations', second)
+        assert.equal(readFileSync(contested, 'utf8'), competitor)
+        expectNoPartialWrites(dir, replaced, existingManifest)
+        if (before) assert.deepEqual(bytes(dir), before)
+        rmSync(contested)
+        seed(dir, '--modules', 'core')
+        assert.equal(count(dir), core.length)
+        assert.equal(getManifest(dir).modules.api_keys_prefix?.productFile, `migrations/${second}`)
+      }
+      for (const scenario of ['fresh', 'recorded', 'replaced']) checkContention(scenario)
+    },
+  )
 })

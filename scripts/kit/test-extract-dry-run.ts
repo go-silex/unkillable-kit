@@ -7,6 +7,7 @@ import {
   readFileSync,
   renameSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
@@ -379,6 +380,16 @@ export type F = import('@kit/changelog').F
       1,
       diagnostic,
     )
+    write(
+      dir,
+      `src/${file}`,
+      `declare module 'fixture-ambient' {
+  import { journal } from '@kit/changelog'
+  export { journal }
+}
+`,
+    )
+    expect(`${app} rejects ambient changelog imports`, () => runGate(changelog), 1, diagnostic)
     renameSync(moved, original)
   }
   write(changelog, 'scripts/kit/check-banned-strings.sh', 'kill -TERM $$\n')
@@ -433,6 +444,26 @@ function banlistCases(tmp: string, expect: Expect) {
 await lifecycleFixtures(import.meta.path, root, 'CP-EXTRACT self-test', (tmp, suite) => {
   const check = expect.bind(null, suite)
   console.log('== CP-EXTRACT self-test ==')
+  suite.test('lifecycle TypeScript commands require the configured Bun launcher', () => {
+    for (const name of [
+      'create-product',
+      'create-product-templates',
+      'dogfood-zero-edit',
+      'extract-dry-run',
+      'kit-schema-sync',
+      'kit-upgrade',
+      'smoke-create-product',
+      'test-create-product-preflight',
+      'test-create-product-templates',
+      'test-dogfood-zero-edit',
+      'test-extract-dry-run',
+      'test-kit-schema-sync',
+      'test-kit-upgrade',
+      'test-product-dependabot',
+    ]) {
+      assert.equal(statSync(join(root, `scripts/kit/${name}.ts`)).mode & 0o111, 0, name)
+    }
+  })
   const kit = identityCases(tmp, check)
   inventoryCases(tmp, kit, check)
   changelogCases(tmp, check)
