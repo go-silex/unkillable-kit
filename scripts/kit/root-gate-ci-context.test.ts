@@ -13,7 +13,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { kitUpgraded, linkedProductInput } from './root-gate-ci-context'
+import { hasSymlink, kitUpgraded } from './root-gate-ci-context'
 import { rootGateLaunch } from './root-gate-recipe'
 
 type BaseMove = 'none' | 'advanced' | 'unrelated'
@@ -23,12 +23,9 @@ const lock = (indent?: number) =>
 const marker = 'config/product/inheritance.json'
 const pin = (upstreamCommit: string, extra: object = {}) =>
   `${JSON.stringify({ upstreamCommit, ...extra })}\n`
-// A path alone gets a placeholder change; a pair also gives its new content.
-type Change = (
-  paths: (string | [string, string])[],
-  removals?: string[],
-  baseMove?: BaseMove,
-) => void
+// A path alone gets a placeholder change; a pair also gives its new content or link target.
+type Entry = string | [string, string | { link: string }]
+type Change = (paths: Entry[], removals?: string[], baseMove?: BaseMove) => void
 
 function fixture(exercise: (repo: string, env: NodeJS.ProcessEnv, change: Change) => void) {
   const repo = mkdtempSync(join(tmpdir(), 'root-coverage-context-'))
@@ -48,10 +45,11 @@ function fixture(exercise: (repo: string, env: NodeJS.ProcessEnv, change: Change
     assert.equal(result.status, 0, result.stderr)
     return result.stdout.trim()
   }
-  function write(path: string, text: string) {
+  function write(path: string, content: string | { link: string }) {
     const target = join(repo, path)
     mkdirSync(dirname(target), { recursive: true })
-    writeFileSync(target, text)
+    if (typeof content === 'string') writeFileSync(target, content)
+    else symlinkSync(content.link, target)
   }
   try {
     git('init', '-q')
@@ -113,11 +111,7 @@ fi
     git('commit', '-qm', 'base')
     const base = git('rev-parse', 'HEAD')
     const event = join(repo, '.git/event.json')
-    function change(
-      paths: (string | [string, string])[],
-      removals: string[] = [],
-      baseMove: BaseMove = 'none',
-    ) {
+    function change(paths: Entry[], removals: string[] = [], baseMove: BaseMove = 'none') {
       git('checkout', '-q', '--detach', base)
       for (const entry of paths) {
         if (Array.isArray(entry)) write(...entry)
@@ -214,6 +208,10 @@ fixture((repo, env, change) => {
     assert.deepEqual(plan(repo, env, '--coverage-plan'), fullGroups, description)
     assert.deepEqual(plan(repo, env, '--coverage-parts-plan'), fullParts, description)
   }
+  // Behind a symlink, Git paths no longer show what a check reads.
+  change([['docs/product/fixture-link.md', { link: 'README.md' }], 'apps/fixture-web/src/main.ts'])
+  assert.deepEqual(plan(repo, env, '--coverage-plan'), fullGroups, 'symlink')
+  assert.deepEqual(plan(repo, env, '--coverage-parts-plan'), fullParts, 'symlink')
 
   for (const paths of [
     [],
@@ -284,8 +282,7 @@ fixture((repo, env, change) => {
   assert.match(missing.stderr, /missing pull-request event payload/)
 })
 
-// The pin is read as preflight reads it, and a symlink on the path of a Product input is a
-// change that Git paths cannot show.
+// The pin is read as preflight reads it, and any symlink in a tree is detected.
 function kitPins() {
   for (const key of Object.keys(process.env)) if (key.startsWith('GIT_')) delete process.env[key]
   Object.assign(process.env, {
@@ -335,11 +332,10 @@ function kitPins() {
     )
     assert.equal(kitUpgraded(repo, kit, kit), false, 'no marker on either side')
     assert.equal(kitUpgraded(repo, plain, padded), false, 'padded uppercase pin')
-    assert.equal(kitUpgraded(repo, plain, linkedMarker), true, 'linked marker directory')
-    assert.equal(kitUpgraded(repo, linkedMarker, linkedMarker), true, 'linked on both sides')
-    assert.equal(linkedProductInput(repo, plain), false, 'regular Product inputs')
-    assert.equal(linkedProductInput(repo, linkedMarker), true, 'linked configuration tree')
-    assert.equal(linkedProductInput(repo, linkedManifest), true, 'linked App manifest')
+    assert.equal(kitUpgraded(repo, plain, linkedMarker), true, 'marker hidden by a link')
+    assert.equal(hasSymlink(repo, plain), false, 'tree without a link')
+    assert.equal(hasSymlink(repo, linkedMarker), true, 'linked directory')
+    assert.equal(hasSymlink(repo, linkedManifest), true, 'linked file')
   } finally {
     rmSync(repo, { recursive: true, force: true })
   }

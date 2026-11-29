@@ -81,20 +81,7 @@ const marker = 'config/product/inheritance.json'
 // not name one full commit SHA. Like preflight, it accepts a padded or uppercase SHA.
 function kitPin(root: string, revision: string): string | null | undefined {
   const entry = git(root, 'ls-tree', '-rz', '--full-tree', revision, '--', `:(literal)${marker}`)
-  if (!entry) {
-    // Preflight reads the marker through the filesystem: a linked directory hides it from Git.
-    const parents = git(
-      root,
-      'ls-tree',
-      '-z',
-      '--full-tree',
-      revision,
-      '--',
-      ':(literal)config',
-      ':(literal)config/product',
-    )
-    return parents.split('\0').some((parent) => parent.startsWith('120000 ')) ? null : undefined
-  }
+  if (!entry) return undefined
   if (!/^100(?:644|755) blob [0-9a-f]{40}\t/.test(entry)) return null
   try {
     const pin: unknown = JSON.parse(
@@ -107,27 +94,22 @@ function kitPin(root: string, revision: string): string | null | undefined {
   }
 }
 
-// Root reads App manifests and the Product configuration through the filesystem. Behind a
-// symlink at `apps`, an App directory or manifest, or on the Product configuration tree, a
-// change to the target does not show under the path that Root reads.
-const linkedInput = /^(?:apps(?:\/[^/]+(?:\/package\.json)?)?|config(?:\/product(?:\/.*)?)?)$/
-
-export function linkedProductInput(root: string, revision: string): boolean {
-  return git(
-    root,
-    'ls-tree',
-    '-rtz',
-    '--full-tree',
-    revision,
-    '--',
-    ':(literal)apps',
-    ':(literal)config',
+// Checks read files through the filesystem. Behind a symlink, a change to the target does not
+// show under the path that a check reads, so a tree holding one cannot narrow a selection.
+export function hasSymlink(root: string, revision: string): boolean {
+  const modes = spawnSync(
+    'git',
+    ['ls-tree', '-r', '--full-tree', '--format=%(objectmode)', revision],
+    { cwd: root, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 },
   )
-    .split('\0')
-    .some(
-      (entry) =>
-        entry.startsWith('120000 ') && linkedInput.test(entry.slice(entry.indexOf('\t') + 1)),
-    )
+  if (modes.error) throw modes.error
+  if (modes.status !== 0) throw new Error(`git ls-tree ${revision} failed: ${modes.stderr}`)
+  return modes.stdout.split('\n').includes('120000')
+}
+
+// ADR-0024 D4: a Kit upgrade, or a symlink in either tree, keeps every pull-request selection.
+export function keepsFullSelection(root: string, base: string, head: string): boolean {
+  return kitUpgraded(root, base, head) || hasSymlink(root, base) || hasSymlink(root, head)
 }
 
 // ADR-0024 D4: a Kit upgrade changes the inherited Kit commit, and selects everything. A tree

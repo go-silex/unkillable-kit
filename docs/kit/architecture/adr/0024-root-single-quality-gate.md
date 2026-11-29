@@ -19,7 +19,7 @@ summary: 'Root is the single quality gate; Product CI builds deployment artifact
 
 The operator accepted these decisions on 2026-11-23; go-silex/unkillable-kit#156 tracks the Kit change.
 The acceptance covers the decisions below only.
-On 2026-11-29 the operator amended D4 with the Kit upgrade rule and D5 with the Product pull-request Tooling selection; go-silex/unkillable-kit#278 tracks that change.
+On 2026-11-29 the operator amended D4 with the Kit upgrade rule and D5 with the Product pull-request Tooling selection; go-silex/unkillable-kit#278 tracks that change, and its review added the symlink rule of D4 as uncertainty.
 It grants no merge, deployment or Product adoption admission; each keeps its own review, proof and authorization.
 
 ## Context
@@ -83,17 +83,23 @@ Every Product workspace stays selected on every pull request.
 Root validates the full bar and every declaration before it selects.
 The selection uses the trusted pull-request base and head that `scripts/kit/select-tooling.ts` already binds.
 Only a non-empty diff proven to contain Product-owned paths exclusively narrows the bar: an empty diff selects the full bar, and an unprovable context fails the plan.
+A checkout whose base has advanced past the event selects the full bar.
 
 A Kit upgrade selects the full bar.
 Root reads `upstreamCommit` in `config/product/inheritance.json` at the trusted base and at the checkout.
 Like inheritance preflight, it accepts a padded or uppercase SHA.
 A different commit, a marker on one side only, or a marker that does not hold one full commit SHA counts as an upgrade.
-So does a symlink on the marker's path, which hides the marker from Git paths.
 A tree with no marker on either side is the Kit and never counts as one.
 Inheritance preflight already fails a Product checkout whose marker it cannot read, before either selector runs.
 
+A symlink in the base or checkout tree selects the full bar.
+Checks read files through the filesystem, so a change to a link target does not show under the path that a check reads.
+
 Push plans, Kit `main` included, always hold the complete Coverage bar, so every promoted push SHA carries the full proof.
 The tests of a Kit-owned workspace read only Kit-owned paths; a check that must read Product paths belongs to Root core or tooling.
+
+_Amended on 2026-11-29 (go-silex/unkillable-kit#278):_ the Kit upgrade and symlink rules are new.
+Before, every non-empty, proven Product-only diff narrowed the bar, whatever Kit commit either side inherited.
 
 ### D5 — Producers, join and ADR-0023
 
@@ -106,15 +112,19 @@ No sentinel job stands in for a skipped producer.
 Push rules are unchanged.
 
 On a Product pull request, and on a local push proven to belong to one, the Tooling lane follows the live inputs of its self-tests.
-It runs for a Kit upgrade, a zero-edit exception covering a tooling input, any changed path outside the Product-owned paths of D4, and the Product files that self-tests read: App manifests, `coverage-order.txt`, `coverage-partitions.txt`, the inheritance marker, the exceptions file and any path a self-test names.
+It runs for a Kit upgrade, a symlink in either tree as in D4, a zero-edit exception covering a tooling input, any changed path outside the Product-owned paths of D4, and the Product files that self-tests read: App manifests, `coverage-order.txt`, `coverage-partitions.txt`, the inheritance marker, the exceptions file and any path a self-test names.
 A literal path in a self-test runs it even when the self-test only writes a fixture there.
-A symlink at `apps`, at an App directory or manifest, or on the Product configuration tree runs it too, because a change to its target does not show under the path that Root reads.
 Other Product configuration, scripts, documents and workflows do not run it.
 A base advanced past the event and uncertain context run it; CI push selection is unchanged.
 The Tooling job condition skips its jobs on a pull request whose selection is not `true` and stays provably true on push.
 The join accepts a skipped Tooling producer only on a pull request whose validated plan output is exactly `false`, and otherwise requires success.
 Actions compares strings without case, so the join step checks that spelling itself.
 It trusts that output, as it already does for a selected lane, rather than running the selector again.
+
+_Amended on 2026-11-29 (go-silex/unkillable-kit#278):_ the Tooling paragraph above is new.
+Before, D5 covered only the coverage producers.
+On a pull request the Tooling lane followed the push rule, so a tooling exception or a change to Product configuration, manifests or `bun.lock` ran it.
+Its jobs always started and skipped their steps when the selection was `false`, and the join required their success.
 
 For pull-request plans, this amends [ADR-0023](./0023-ci-coverage-partitions.md):
 
@@ -137,12 +147,12 @@ One Product pilots the release and proves the 300-second budget on hosted runs b
 - **Latency:** Product suites run in parallel Root coverage jobs and parts under the 300-second budget, instead of one sequential Product CI job.
   A suite that cannot meet the budget in four parts must get faster; this decision raises neither the partition cap nor the timeout.
 - **Minutes:** in private Products, enrollment moves test minutes from Product CI to Root, and parts add setup time and per-job rounding.
-  Pull-request selection removes Kit-owned coverage jobs from Product-only pull requests, and Tooling jobs from Product pull requests that change none of their live inputs.
+  Pull-request selection removes Kit-owned coverage jobs from the pull requests that D4 narrows, and Tooling jobs from those that D5 does not select.
   Push runs keep their full cost.
 - **Floors:** every Product App gets coverage floors, which the Product sets through `makeCoverage`.
-- **Narrower pull-request proof:** a pull request that touches only Product-owned paths and does not upgrade the Kit does not re-prove Kit-owned workspaces; its own push does.
+- **Narrower pull-request proof:** a pull request that D4 narrows does not re-prove Kit-owned workspaces; its own push does.
   Its base push may itself have failed, so a Kit-owned failure, including a time-dependent or flaky test, surfaces on push rather than on that pull request.
-  A Product pull request that changes none of the live inputs of the tooling self-tests does not run them; its push runs them only under the Product push rule.
+  A Product pull request that D5 does not select skips the tooling self-tests; its push runs them only under the Product push rule.
 - **One topology:** the templates and the generator no longer offer a Product-side test path.
 - **Upgrade:** the release requires a Product action, and an unenrolled Product App fails Root after the upgrade.
 

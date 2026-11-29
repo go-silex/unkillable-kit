@@ -61,13 +61,13 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   timeout equals the slim job limit (go-silex/unkillable-kit#277).
 - On a Product pull request, Root coverage keeps the Kit-owned workspaces when the pull request
   upgrades the Kit: `upstreamCommit` in `config/product/inheritance.json` differs between the base
-  and the checkout, the marker is missing on one side or holds no full commit SHA, or a symlink
-  lies on its path. A padded or uppercase SHA reads as the same commit
-  (go-silex/unkillable-kit#278).
+  and the checkout, or the marker is missing on one side or holds no full commit SHA. A padded or
+  uppercase SHA reads as the same commit. A symlink in the base or checkout tree also keeps them,
+  since Git paths no longer show what a check reads (go-silex/unkillable-kit#278).
 - On a Product pull request, and on a pre-push proven to one, the tooling selector runs the lane
-  only for a Kit upgrade, a zero-edit exception covering a tooling input, a path that coverage
-  selection does not count as Product-owned, a symlink on the path of an App manifest or the
-  Product configuration, or a Product file that a self-test reads: App manifests,
+  only for a Kit upgrade, a symlink in either tree, a zero-edit exception covering a tooling
+  input, a path that coverage selection does not count as Product-owned, or a Product file that a
+  self-test reads: App manifests,
   `config/product/coverage-order.txt`, `config/product/coverage-partitions.txt`, the inheritance
   marker, the exceptions file and any path a self-test names, fixture paths included. Other
   Product configuration, scripts, documents and `product-*` workflows no longer run it; CI push

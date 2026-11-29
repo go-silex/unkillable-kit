@@ -5,8 +5,7 @@ import { fileURLToPath } from 'node:url'
 import {
   committedPaths,
   hasAppManifestAt,
-  kitUpgraded,
-  linkedProductInput,
+  keepsFullSelection,
   productOwnedPath,
   pullRequestCheckout,
 } from './root-gate-ci-context'
@@ -133,12 +132,11 @@ const productInputs = [
   'config/product/coverage-partitions.txt',
 ]
 
-// On a Product pull request the lane follows its live inputs: a Kit upgrade, any path that
-// ADR-0024 D4 does not list as Product-owned, and the Product files that a self-test reads.
-// A symlink on the path of such a file hides its changes, so the lane runs.
+// On a Product pull request the lane follows its live inputs: a Kit upgrade or a symlink, any
+// path that ADR-0024 D4 does not list as Product-owned, and the Product files that a self-test
+// reads.
 function productPullRequestNeedsLane(paths: string[], base: string, head: string): boolean {
-  if (kitUpgraded(root, base, head) || productNeedsLane()) return true
-  if (linkedProductInput(root, base) || linkedProductInput(root, head)) return true
+  if (keepsFullSelection(root, base, head) || productNeedsLane()) return true
   const kitApps = kitAppPrefixes(root)
   const exceptions = exceptionsFile()
   const apps = new Map<string, boolean>()

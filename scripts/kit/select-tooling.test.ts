@@ -560,6 +560,7 @@ try {
   for (const [input, link] of [
     ['apps/widget-web/package.json', '../../docs/product/fixture-manifest.json'],
     ['config/product/coverage-partitions.txt', '../../docs/product/fixture-partitions.txt'],
+    ['fixture-root-link.json', 'config/product/fixture-root.json'],
   ] as const) {
     const target = join(dirname(input), link)
     git('checkout', '-q', '--detach', prBase)

@@ -6,7 +6,7 @@ import { lockProvenanceRefusal } from './check-lock-provenance'
 import {
   committedPaths,
   hasAppManifestAt,
-  kitUpgraded,
+  keepsFullSelection,
   productOwnedPath,
   pullRequestCheckout,
 } from './root-gate-ci-context'
@@ -289,7 +289,7 @@ function coverageSelection(productApps: string[]): CoverageSelection {
   }
 
   const pr = pullRequestCheckout(root)
-  if (pr && !pr.baseAdvanced && !kitUpgraded(root, pr.base, pr.checkout)) {
+  if (pr && !pr.baseAdvanced && !keepsFullSelection(root, pr.base, pr.checkout)) {
     const paths = committedPaths(root, pr.base, pr.checkout)
     const enrolled = new Set(productApps)
     if (productPathsOnly(paths, enrolled, pr.base)) {
