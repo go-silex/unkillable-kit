@@ -117,7 +117,7 @@ Linked forms such as [ADR-0002](./architecture/adr/0002-session-hmac-interim-vs-
 
 ## Folder size (optional quality gate)
 
-Companion to file length (`scripts/kit/check_file_length.sh`):
+Companion to file length (`scripts/kit/check_file_length.ts`):
 
 ```bash
 bun run folder-size:check
@@ -146,5 +146,5 @@ Included in `quality-gates:check` next to file length.
 | [`testing.md`](./testing/critical-path.md) · **CP-DEBT** | control-point inventory                                                    |
 | Historical plan `010-quality-hygiene-debt.md`            | provenance retained; the historical target is no longer in this repository |
 | `scripts/kit/check-debt.ts`                              | untagged + expiry scanner                                                  |
-| `scripts/kit/check_folder_size.sh`                       | folder density                                                             |
+| `scripts/kit/check_folder_size.ts`                       | folder density                                                             |
 | kit-factory `docs/kit/debt-tracking.md`                  | upstream inspiration                                                       |

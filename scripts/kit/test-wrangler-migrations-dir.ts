@@ -1,0 +1,243 @@
+import assert from 'node:assert/strict'
+import { cpSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import {
+  run as bun,
+  CONFIG,
+  expectExit,
+  gate,
+  git,
+  ROOT,
+  suite,
+  write,
+} from './lib/quality-gate-fixture'
+
+const CHECKER = 'check-wrangler-migrations-dir.ts'
+const APP = 'apps/foo-api'
+const CFG = `${APP}/wrangler.toml`
+const BAD = '../../packages/auth/migrations'
+const FORBIDDEN = 'packages/*/migrations are not the apply path'
+const OK = 'check-wrangler-migrations-dir: OK'
+const binding = (dir?: string, name = 'foo-api', env = '') => `name = "${name}"
+[[d1_databases]]
+binding = "DB"
+${dir === undefined ? 'database_name = "foo"\n' : `migrations_dir = "${dir}"\n`}${env}`
+const envBinding = (dir: string) => `
+[[env.production.d1_databases]]
+binding = "DB"
+migrations_dir = "${dir}"
+`
+const config = (tree: string, text: string, path = CFG) => write(join(tree, path), text)
+
+suite('CP-KIT-SCHEMA wrangler migrations_dir', (tmp, test) => {
+  function tree(name: string, ...dirs: string[]) {
+    const root = join(tmp, name)
+    for (const dir of dirs) mkdirSync(join(root, dir), { recursive: true })
+    return root
+  }
+  function check(name: string, root: string, code: number, tag: string) {
+    test(name, () => {
+      const result = gate(root, CHECKER, { WRANGLER_MIG_ROOT: root })
+      expectExit(result, code, tag)
+      if (code === 0) assert.match(result.output, /[1-9][0-9]* wrangler files/)
+    })
+  }
+
+  const ok = tree('ok', 'packages/auth/migrations', `${APP}/migrations`)
+  config(ok, binding('migrations'))
+  check('app-local migrations_dir → 0', ok, 0, OK)
+
+  // Even ignored generated configs are potential Wrangler inputs.
+  const scratch = tree('scratch', 'packages/auth/migrations', `${APP}/migrations`, `${APP}/.tmp`)
+  git(scratch, 'init', '-q')
+  write(join(scratch, '.gitignore'), '.tmp/\n')
+  cpSync(join(ok, CFG), join(scratch, CFG))
+  config(scratch, binding(`../${BAD}`, 'generated'), `${APP}/.tmp/wrangler.toml`)
+  git(scratch, 'add', '.gitignore', CFG)
+  check('git-ignored config under .tmp/ → 1', scratch, 1, FORBIDDEN)
+
+  const badToml = tree('bad-toml', 'packages/auth/migrations', APP)
+  config(badToml, binding(BAD))
+  check('toml packages/auth/migrations → 1', badToml, 1, FORBIDDEN)
+
+  for (const ext of ['jsonc', 'json']) {
+    const root = tree(
+      ext === 'jsonc' ? 'bad-json' : 'bad-json-plain',
+      'packages/auth/migrations',
+      APP,
+    )
+    config(
+      root,
+      `{
+  "name": "foo-api",
+  "d1_databases": [
+    { "binding": "DB", "migrations_dir": "${BAD}" }
+  ]
+}\n`,
+      `${APP}/wrangler.${ext}`,
+    )
+    check(`${ext} packages/auth/migrations → 1`, root, 1, FORBIDDEN)
+  }
+
+  const badPkg = tree('bad-pkg', 'packages/auth/migrations')
+  config(
+    badPkg,
+    'name = "auth-sketch"\n[[d1_databases]]\nbinding = "DB"\n',
+    'packages/auth/wrangler.toml',
+  )
+  check('wrangler under packages/ → 1', badPkg, 1, 'wrangler config lives under packages/')
+
+  const badEnv = tree('bad-env', 'packages/flows/migrations', `${APP}/migrations`)
+  config(badEnv, binding('migrations', 'foo-api', envBinding('../../packages/flows/migrations')))
+  check('env.production sketch dir → 1', badEnv, 1, FORBIDDEN)
+
+  const prod = tree(
+    'prod',
+    'packages/auth',
+    'apps/example-api/migrations',
+    'apps/lgu-api/migrations',
+  )
+  for (const api of ['example-api', 'lgu-api']) {
+    config(
+      prod,
+      binding('migrations', api, envBinding('migrations').trimStart()),
+      `apps/${api}/wrangler.toml`,
+    )
+  }
+  for (const web of ['example-web', 'lgu-web'])
+    config(prod, 'name = "web"\n', `apps/${web}/wrangler.toml`)
+  check('product extra wrangler files → 0', prod, 0, 'OK (4 wrangler files')
+
+  const prodSketch = tree(
+    'prod-sketch',
+    'packages/auth/migrations',
+    'apps/example-api/migrations',
+    'apps/lgu-api',
+  )
+  config(prodSketch, binding('migrations', 'example-api'), 'apps/example-api/wrangler.toml')
+  config(prodSketch, binding(BAD, 'lgu-api'), 'apps/lgu-api/wrangler.toml')
+  for (const web of ['example-web', 'lgu-web'])
+    config(prodSketch, 'name = "web"\n', `apps/${web}/wrangler.toml`)
+  check('product tree sketch dir → 1', prodSketch, 1, FORBIDDEN)
+
+  const split = tree('split-json', 'packages/auth/migrations', APP)
+  config(
+    split,
+    `{
+  "name": "foo-api",
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "migrations_dir":
+        "${BAD}"
+    }
+  ]
+}\n`,
+    `${APP}/wrangler.jsonc`,
+  )
+  check('split-line jsonc packages/auth/migrations → 1', split, 1, FORBIDDEN)
+
+  const badParse = tree('bad-parse', 'packages/auth', APP)
+  config(badParse, 'name = "foo-api"\nthis is not [ valid toml {{{\n')
+  check('unparseable wrangler.toml → 1', badParse, 1, 'unparseable')
+
+  const omitLink = tree('omit-symlink', 'packages/auth/migrations', APP)
+  symlinkSync(BAD, join(omitLink, APP, 'migrations'))
+  config(omitLink, binding())
+  check('omitted migrations_dir symlink to packages/ → 1', omitLink, 1, FORBIDDEN)
+
+  const linkParent = tree('symlink-parent', 'packages/auth', APP)
+  symlinkSync('../../packages/auth', join(linkParent, APP, 'link'))
+  config(linkParent, binding('link/../missing/migrations'))
+  check('symlink then parent and missing target → 1', linkParent, 1, FORBIDDEN)
+
+  const missingParent = tree('missing-parent', 'packages', APP)
+  config(missingParent, binding('../../packages/missing/../auth/migrations'))
+  check('missing component then parent → 1', missingParent, 1, FORBIDDEN)
+
+  const safeMissing = tree('safe-missing', 'packages', APP)
+  config(safeMissing, binding('missing/../migrations'))
+  check('missing local path → 0', safeMissing, 0, OK)
+
+  const loop = tree('symlink-loop', 'packages', APP)
+  symlinkSync('loop', join(loop, APP, 'loop'))
+  config(loop, binding('loop/migrations'))
+  check('symlink loop fails closed → 1', loop, 1, 'cannot resolve migrations_dir')
+
+  const omitLocal = tree('omit-local', 'packages/auth', `${APP}/migrations`)
+  config(omitLocal, binding())
+  check('omitted migrations_dir local dir → 0', omitLocal, 0, OK)
+
+  const noPackages = tree('no-pkg', APP)
+  config(noPackages, binding('migrations'))
+  check('missing packages/ → 1', noPackages, 1, 'missing')
+  check(
+    'no wrangler config → 1',
+    tree('no-config', 'packages/auth/migrations', `${APP}/migrations`),
+    1,
+    'no wrangler config found',
+  )
+
+  test('an exported WRANGLER_MIG_ROOT cannot re-point wrangler-migrations:check', () => {
+    const bound = tree('bound', 'scripts/kit/lib')
+    for (const dir of ['packages', 'apps'])
+      cpSync(join(badToml, dir), join(bound, dir), { recursive: true })
+    for (const path of [`scripts/kit/${CHECKER}`, 'scripts/kit/lib/wrangler-d1.ts', CONFIG]) {
+      mkdirSync(dirname(join(bound, path)), { recursive: true })
+      cpSync(join(ROOT, path), join(bound, path))
+    }
+    const command = 'wrangler-migrations:check'
+    const { scripts } = JSON.parse(readFileSync(`${ROOT}/package.json`, 'utf8'))
+    write(join(bound, 'package.json'), JSON.stringify({ scripts: { [command]: scripts[command] } }))
+    expectExit(
+      bun(bound, ['--no-env-file', `--config=${CONFIG}`, 'run', command], {
+        WRANGLER_MIG_ROOT: ok,
+      }),
+      1,
+      FORBIDDEN,
+    )
+  })
+
+  const newline = tree('newline', 'packages/auth', APP)
+  config(newline, binding('migrations'), `${APP}/wrangler.line\nbreak.toml`)
+  check('newline in Wrangler config pathname → 2', newline, 2, 'newline in Wrangler config path')
+
+  const rawName = tree('malformed-name', 'packages/auth', APP)
+  const rawFile = Buffer.concat([
+    Buffer.from(`${rawName}/${APP}/wrangler.`),
+    Buffer.from([0xff]),
+    Buffer.from('.toml'),
+  ])
+  writeFileSync(rawFile, binding('migrations'))
+  check('malformed UTF-8 in Wrangler config pathname → 1', rawName, 1, 'non-UTF-8 data')
+
+  const rawLink = tree('malformed-link', 'packages/auth', APP)
+  symlinkSync(Buffer.from([0xff]), join(rawLink, APP, 'migrations'))
+  config(rawLink, binding('migrations'))
+  check('malformed UTF-8 in migrations symlink target → 1', rawLink, 1, 'non-UTF-8 data')
+
+  test('raw-byte Wrangler root does not scan a clean replacement-character sibling', () => {
+    const alias = tree('override-\uFFFD', 'packages/auth', APP)
+    config(alias, binding('migrations'))
+    assert.deepEqual(gate(alias, CHECKER, {}, ['WRANGLER_MIG_ROOT', `${tmp}/override-`, '']), {
+      status: 2,
+      output: 'check-wrangler-migrations-dir: WRANGLER_MIG_ROOT: ambiguous path encoding\n',
+    })
+  })
+
+  test('invalid config byte reports only its offset, without earlier config values', () => {
+    const root = tree('config-encoding', 'packages/auth', APP)
+    const canary = 'fixture-secret'
+    const prefix = Buffer.from(`${binding('migrations')}\n[vars]\nFIXTURE = "${canary}"\n# `)
+    const file = join(root, CFG)
+    writeFileSync(file, Buffer.concat([prefix, Buffer.from([0xff]), Buffer.from('\n')]))
+    const result = gate(root, CHECKER, { WRANGLER_MIG_ROOT: root })
+    assert.deepEqual(result, {
+      status: 1,
+      output:
+        `error: ${file}: unparseable wrangler config\n` +
+        `check-wrangler-migrations-dir: ${JSON.stringify(file)}: non-UTF-8 data at byte offset ${prefix.byteLength}\n` +
+        'check-wrangler-migrations-dir: FAIL\n',
+    })
+  })
+})
