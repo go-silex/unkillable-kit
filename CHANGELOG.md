@@ -32,6 +32,11 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   default branch and `staging` if present. After landing on all bases, check again for old gate
   runs and drain them before resuming activity that triggers either gate. Do not rerun old jobs.
   No configuration change is required.
+- **Product action:** Products may switch Cloudflare dashboard build commands and deploy scripts
+  to the `require-bun-version.ts` and `require-deploy-sha.ts` commands documented in the deploy
+  runbooks. The corresponding `.sh` paths remain compatibility shims until go-silex/unkillable-kit#308.
+- The ordered coverage and local one-shot design-system smoke runners now use Bun and TypeScript.
+  `bun run test:coverage` and `bun run test:e2e:ci` are unchanged (go-silex/unkillable-kit#306).
 
 ## unkillable-kit/v0.16.0 — 2026-11-29
 
@@ -48,9 +53,6 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 - `create-product` consistently refuses exported `LEFTHOOK*` overrides, and the Dependabot
   workflow no longer skips matching security PR alerts if the text writer gets a broken pipe
   (go-silex/unkillable-kit#271).
-- **Product action:** Products may switch Cloudflare dashboard build commands and deploy scripts
-  to the `require-bun-version.ts` and `require-deploy-sha.ts` commands documented in the deploy
-  runbooks. The corresponding `.sh` paths remain compatibility shims until go-silex/unkillable-kit#308.
 
 ## unkillable-kit/v0.15.0 — 2026-11-29
 

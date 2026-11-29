@@ -137,7 +137,7 @@ Console-mock compatibility covers spies created on the captured console method. 
 - **Kit composition proof** (`@kit/ui` + admin shell in `example-web`).
 - **Not** product e2e. Do not grow it into artefact/upload flows.
 - **Local (API + web already up):** `bun run test:e2e:design-system` — fast when stack is warm.
-- **Local one-shot (cold start):** `bun run test:e2e:ci` (`scripts/kit/e2e-ci.sh` — migrate, seed, start API+web, Chromium smoke, teardown).
+- **Local one-shot (cold start):** `bun run test:e2e:ci` (`scripts/kit/e2e-ci.ts` — migrate, seed, start API+web, Chromium smoke, teardown).
 - **Not** in GitHub Actions CI, `validate:full`, or Lefthook pre-push — Free minutes + flake risk; local-first gate stays machine-cheap.
 - **CP-E2E** — proves: BA cookie login path + design-system overlays open without Base UI contract console errors. **Does not prove:** dual-auth, IDOR, org RBAC, product flows, a11y matrix.
 
