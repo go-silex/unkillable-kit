@@ -473,6 +473,7 @@ config/product/zero-edit-exceptions.json     # last-resort dual-edit exceptions
 config/product/file_exemptions.txt         # product-owned file-length caps (optional)
 config/product/coverage-order.txt         # required with Product Apps; risk tiers: "<high|medium|lower> <workspace>"
 config/product/coverage-partitions.txt    # CI coverage parts: "apps/<product>-<name> <N>", N in 2-4 (optional; ADR-0023)
+config/product/lock-policy.json           # lock provenance exceptions; only adds to config/kit/lock-policy.json (optional)
 .github/workflows/product-*.yml
 scripts/product/                           # product helpers; not required by kit
 apps/<product>-web/src/theme/*.css         # design token overrides

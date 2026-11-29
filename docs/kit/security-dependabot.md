@@ -17,11 +17,11 @@
 
 Ownership follows the **manifest path**, not a dependency's name. A dependency used by both a Package and a Product App can have different reviewed ranges and resolutions.
 
-| Update                                                                     | Route                                                                                                                        |
-| -------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| Root `package.json`, `packages/*`, Example Apps or inherited workflow pins | Update and review in the Kit, then inherit into the Product                                                                  |
-| `apps/<product>-*/package.json`                                            | Update in the Product; keep every protected manifest unchanged                                                               |
-| Shared `bun.lock`                                                          | Review the **entire** diff, including all workspaces and transitives; never transplant the Kit lock over Product resolutions |
+| Update                                                                     | Route                                                                                                                                                                                                                                        |
+| -------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Root `package.json`, `packages/*`, Example Apps or inherited workflow pins | Update and review in the Kit, then inherit into the Product                                                                                                                                                                                  |
+| `apps/<product>-*/package.json`                                            | Update in the Product; keep every protected manifest unchanged                                                                                                                                                                               |
+| Shared `bun.lock`                                                          | Review the **entire** diff, including all workspaces and transitives; never transplant the Kit lock over Product resolutions. On every pull request the Root gate refuses non-default sources and graph mismatches (`lock-provenance:check`) |
 
 Products install the bounded [Product configuration](./product-consumer-contract.md#product-dependabot-configuration), generated at GitHub's fixed `.github/dependabot.yml` path. The Kit keeps its root Bun and GitHub Actions scan. The Product model scans only its explicit App directories; it has no inherited-workflow Actions scan. Product-only workflow pins require reviewed Product changes; inherited pins go through the Kit.
 
