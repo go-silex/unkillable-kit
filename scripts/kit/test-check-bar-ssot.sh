@@ -402,13 +402,16 @@ assert_exit "missing package.json → 1" 1 "${MISSING_PKG}"
 # Git passes a literal URL as the remote name when pushing to it directly. The selector ends
 # before a lane starts, since a lane writes in the checkout that the selector reads. Then, with
 # eight processors, the two lanes meet: each one stays open until the other has started, which
-# lanes run one after the other never do. With seven, the tooling lane starts once `validate:full`
-# has ended.
+# lanes run one after the other never do. With seven, or with a count that cannot be read, the
+# tooling lane starts once `validate:full` has ended. The count is that of the processors the
+# push may use: one under an affinity mask of one.
 (
   unset GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS
   export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
   # shellcheck source=lib/hermetic-git.sh
   XDG_RUNTIME_DIR="${TMP}" source "${ROOT}/scripts/kit/lib/hermetic-git.sh"
+  # Resolved before the stand-in is on PATH.
+  real_bun="$(command -v bun || true)"
   export PATH="${TMP}/bin:${ROOT}/node_modules/.bin:${PATH}"
   export PUSH_URL="${TMP}/remote's.git"
   export MEET="${TMP}/meet"
@@ -430,10 +433,15 @@ assert_exit "missing package.json → 1" 1 "${MISSING_PKG}"
   cat >"${TMP}/bin/bun" <<'SH'
 #!/usr/bin/env bash
 # Stands for the selector, for the processor count and for both lanes. FIXTURE_SELECT,
-# FIXTURE_FULL and FIXTURE_TOOLING are exit statuses, FIXTURE_PROCESSORS is the count (eight
-# unless set), FIXTURE_REF is the branch pushed to.
+# FIXTURE_FULL and FIXTURE_TOOLING are exit statuses. FIXTURE_PROCESSORS is what the count
+# command prints (eight unless set; `fail` makes it fail) and what the lanes expect of each other;
+# FIXTURE_REAL_BUN runs the real count command instead. FIXTURE_REF is the branch pushed to.
 set -eu
 processors="${FIXTURE_PROCESSORS:-8}"
+at_once=no
+if [[ "$processors" =~ ^[0-9]+$ && "$processors" -ge 8 ]]; then
+  at_once=yes
+fi
 lane() { # <own mark> <mark of the other lane> <exit status>
   # A lane prints its first line and leaves its mark at once. So the selector finds the mark of
   # a lane started beside it, and a tooling lane whose output is not held shows that line before
@@ -444,7 +452,7 @@ lane() { # <own mark> <mark of the other lane> <exit status>
     echo "fixture $1 lane: started before the selector had ended"
     exit 1
   fi
-  if [[ "${FIXTURE_SELECT:-0}" == 0 && "$processors" -ge 8 ]]; then
+  if [[ "${FIXTURE_SELECT:-0}" == 0 && "$at_once" == yes ]]; then
     for _ in $(seq 1 300); do
       [[ -e "${MEET}/$2" ]] && break
       sleep 0.1
@@ -472,7 +480,15 @@ lane() { # <own mark> <mark of the other lane> <exit status>
 case "$*" in
   'run validate:full') lane full tooling "${FIXTURE_FULL:-0}" ;;
   'run validate:tooling') lane tooling full "${FIXTURE_TOOLING:-0}" ;;
-  '-e '*) echo "$processors" ;;
+  '-e '*)
+    if [[ -n "${FIXTURE_REAL_BUN:-}" ]]; then
+      exec "$FIXTURE_REAL_BUN" "$@"
+    fi
+    if [[ "$processors" == fail ]]; then
+      exit 66
+    fi
+    echo "$processors"
+    ;;
   *)
     IFS=' ' read -r local_ref local_sha remote_ref remote_sha || true
     if [[ $# != 3 || $1 != scripts/kit/select-tooling.ts || $2 != --pre-push ||
@@ -497,7 +513,9 @@ SH
   chmod +x "${TMP}/bin/bun"
   lefthook install
 
-  push_case() { # <branch> <accepted|refused> [NAME=value…]: pushes to the branch, leaves `out`
+  # <branch> <accepted|refused> [NAME=value…] [command that runs the push…]: pushes to the
+  # branch, leaves `out`
+  push_case() {
     local ref="$1" expected="$2" got=accepted
     shift 2
     rm -rf "$MEET"
@@ -521,7 +539,7 @@ SH
   # them, a warning leaves the block of its lane.
   push_case probe accepted
   expect_out 'each lane must come as one block with its stderr, validate:full first' \
-    $'fixture full lane starts\nfixture full lane warns\nfixture full lane ran\nfixture tooling lane starts\nfixture tooling lane warns\nfixture tooling lane ran\npre-push: validate:full exit 0, validate:tooling exit 0'
+    $'pre-push: processor count 8: both lanes at once\nfixture full lane starts\nfixture full lane warns\nfixture full lane ran\nfixture tooling lane starts\nfixture tooling lane warns\nfixture tooling lane ran\npre-push: validate:full exit 0, validate:tooling exit 0'
 
   push_case full-fails refused FIXTURE_FULL=7
   expect_out 'a failed validate:full must leave the tooling lane to its end' \
@@ -533,7 +551,7 @@ SH
 
   push_case few accepted FIXTURE_PROCESSORS=7
   expect_out 'with seven processors each lane must still come as one block, validate:full first' \
-    $'fixture full lane starts\nfixture full lane warns\nfixture full lane ran\nfixture tooling lane starts\nfixture tooling lane warns\nfixture tooling lane ran\npre-push: validate:full exit 0, validate:tooling exit 0'
+    $'pre-push: processor count 7: one lane after the other\nfixture full lane starts\nfixture full lane warns\nfixture full lane ran\nfixture tooling lane starts\nfixture tooling lane warns\nfixture tooling lane ran\npre-push: validate:full exit 0, validate:tooling exit 0'
 
   push_case few-full-fails refused FIXTURE_PROCESSORS=7 FIXTURE_FULL=7
   expect_out 'with seven processors a failed validate:full must still be followed by the tooling lane' \
@@ -542,6 +560,26 @@ SH
   push_case few-tooling-fails refused FIXTURE_PROCESSORS=7 FIXTURE_TOOLING=7
   expect_out 'with seven processors a failed tooling lane must refuse the push' \
     $'fixture tooling lane ran\npre-push: validate:full exit 0, validate:tooling exit 7'
+
+  # A count that cannot be read keeps the lanes apart, as a small one does: the count command
+  # fails, or answers something else than a number.
+  for reply in fail many; do
+    push_case "uncounted-${reply}" accepted "FIXTURE_PROCESSORS=${reply}"
+    expect_out "a count command that answers ${reply} must leave one lane after the other" \
+      $'pre-push: processor count not read: one lane after the other\nfixture full lane starts\nfixture full lane warns\nfixture full lane ran\nfixture tooling lane starts\nfixture tooling lane warns\nfixture tooling lane ran\npre-push: validate:full exit 0, validate:tooling exit 0'
+  done
+
+  # The count is that of the processors the push may use, not of the machine: the real count
+  # command, under an affinity mask of one processor.
+  if [[ -n "$real_bun" ]] && command -v taskset >/dev/null 2>&1; then
+    cpu="$(taskset -cp $$ | sed -E 's/^.*: *([0-9]+).*$/\1/')"
+    push_case counted accepted FIXTURE_PROCESSORS=1 "FIXTURE_REAL_BUN=${real_bun}" \
+      taskset -c "$cpu"
+    expect_out 'the hook must count the processors that the push may use' \
+      $'pre-push: processor count 1: one lane after the other\n'
+  else
+    echo '  SKIP: no taskset here, so the count under an affinity mask is not exercised'
+  fi
 
   push_case skipped accepted FIXTURE_SELECT=1
   if [[ ! -e "${MEET}/full" || -e "${MEET}/tooling" ]]; then
@@ -564,7 +602,7 @@ SH
     exit 1
   fi
   grep -Fq "remote=upstream url=$PUSH_URL" <<< "$out"
-  echo '  PASS: pre-push selects, then runs both lanes, at once from eight processors, and refuses on either failure; apostrophe URL and stdin forwarded; deny-upstream still blocks'
+  echo '  PASS: pre-push selects, then runs both lanes, at once from eight processors that it may use, and refuses on either failure; apostrophe URL and stdin forwarded; deny-upstream still blocks'
 )
 PASS=$((PASS + 1))
 

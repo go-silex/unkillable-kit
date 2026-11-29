@@ -22,10 +22,16 @@ tooling() {
 full_status=0
 tooling_status=0
 if [ "$selection" -eq 0 ]; then
-  # Both lanes at once take the processors for it: on four, a test of `validate:full` ran out of
-  # time beside the tooling lane. Under eight, one lane after the other.
-  processors="$(bun -e 'console.log(require("node:os").availableParallelism())' </dev/null)"
-  if [ "$processors" -ge 8 ]; then
+  # Both lanes at once take the processors for it: pinned to four, a test of `validate:full` ran
+  # out of time beside the tooling lane. Under eight, or when the count cannot be read, one lane
+  # after the other.
+  processors="$(bun -e 'console.log(require("node:os").availableParallelism())' </dev/null)" ||
+    processors=
+  case "$processors" in
+    '' | *[!0-9]*) processors='not read' ;;
+  esac
+  if [ "$processors" != 'not read' ] && [ "$processors" -ge 8 ]; then
+    echo "pre-push: processor count ${processors}: both lanes at once"
     # The tooling lane writes to a file, printed once `validate:full` has ended: each lane comes
     # as one block, and both run to their end whatever the other returns.
     held="$(mktemp)"
@@ -36,6 +42,7 @@ if [ "$selection" -eq 0 ]; then
     wait "$tooling_pid" || tooling_status=$?
     cat "$held"
   else
+    echo "pre-push: processor count ${processors}: one lane after the other"
     full </dev/null || full_status=$?
     tooling </dev/null || tooling_status=$?
   fi
