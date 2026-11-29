@@ -1,7 +1,8 @@
-import { commandOutput, ROOT, readGit, refuse } from './runtime'
+import { commandOutput, ROOT, readGit, refuse, requireNoDotenvRuntime } from './runtime'
 
 // Only the CI-gated deploy/main may migrate, deploy or build the showcase (Roxabi/roxabi-boilerplate-cf#256).
 export function requireDeployBranch(root: string, verb: 'build' | 'deploy'): void {
+  requireNoDotenvRuntime()
   const raw =
     process.env.WORKERS_CI_BRANCH ||
     process.env.CF_PAGES_BRANCH ||

@@ -9,30 +9,31 @@ import { type CfEntry, type CfResult, cloudflareFixture } from './lib/cf-builds-
 const ROOT = resolve(import.meta.dirname, '../..')
 const TMP = mkdtempSync(join(tmpdir(), 'kit-cf-builds-'))
 let passed = 0
+let failed = 0
 function test(name: string, check: () => void): void {
   try {
     check()
     passed++
     console.log(`PASS: ${name}`)
   } catch (error) {
-    console.error(`FAIL: ${name}`)
-    throw error
+    failed++
+    console.error(`FAIL: ${name}`, error)
   }
 }
 
 function success(result: CfResult): string {
-  assert.equal(result.code, 0, result.out)
-  return result.out
+  assert.equal(result.code, 0, result.stderr)
+  return result.stdout + result.stderr
 }
 
-function refusal(result: CfResult, ...diagnostics: string[]): void {
-  assert.notEqual(result.code, 0, result.out)
-  for (const text of diagnostics) assert.ok(result.out.includes(text), result.out)
+function refusal(result: CfResult, diagnostics: readonly string[], stdout = ''): void {
+  assert.equal(result.code, 1, result.stderr)
+  for (const text of diagnostics) assert.ok(result.stderr.includes(text), result.stderr)
+  assert.equal(result.stdout, stdout)
 }
 
 function checkCloudflareBuilds(): void {
-  const { fixture, manifest, pin, packageJson, sha, git, run, calls, runShaShim } =
-    cloudflareFixture(ROOT, TMP)
+  const { fixture, manifest, pin, packageJson, sha, git, run, calls } = cloudflareFixture(ROOT, TMP)
   const install = 'install-monorepo.ts'
   const version = 'require-bun-version.sh'
   const deploy = 'api-deploy.ts'
@@ -55,6 +56,10 @@ function checkCloudflareBuilds(): void {
   const pagesPin = `Pages: set the build variable BUN_VERSION=${pin}`
   const invalidPin = 'packageManager names no bun@<version>'
   const deps = join(fixture, 'node_modules')
+  const branchLog = "cf-builds: branch 'deploy/main'\n"
+  const bunLog = `cf-builds: bun ${pin} (package.json#packageManager bun@${pin})\n`
+  const badBunLog = bunLog.replace(`bun ${pin}`, 'bun 1.2.15')
+  const deployLog = branchLog + bunLog
 
   test('install the locked monorepo from its root', () => {
     success(run(install))
@@ -62,7 +67,11 @@ function checkCloudflareBuilds(): void {
   })
   function bunRefused(entry: CfEntry, call: string, overrides?: NodeJS.ProcessEnv) {
     test(`${entry} refuses Bun 1.2.15`, () => {
-      refusal(run(entry, { ...badBun, ...overrides }), workersPin, pagesPin)
+      refusal(
+        run(entry, { ...badBun, ...overrides }),
+        [workersPin, pagesPin],
+        (overrides ? branchLog : '') + badBunLog,
+      )
       calls(call)
     })
   }
@@ -83,7 +92,7 @@ function checkCloudflareBuilds(): void {
 
   writeFileSync(manifest, '{\n  "name": "fixture"\n}\n')
   test('missing packageManager refuses before asking Bun', () => {
-    refusal(run(install), invalidPin)
+    refusal(run(install), [invalidPin])
     calls()
   })
   writeFileSync(manifest, packageJson(`${pin}+sha512.abc`))
@@ -92,11 +101,11 @@ function checkCloudflareBuilds(): void {
     calls(bunCwd)
   })
   test('Corepack pin refusal names an installable BUN_VERSION', () => {
-    refusal(run(version, badBun), `${pagesPin} on`)
+    refusal(run(version, badBun), [`${pagesPin} on`], badBunLog)
   })
   writeFileSync(manifest, packageJson('latest'))
   test('bun@latest is outside the pin grammar', () => {
-    refusal(run(version), invalidPin)
+    refusal(run(version), [invalidPin])
     calls()
   })
   writeFileSync(manifest, packageJson(pin))
@@ -130,15 +139,16 @@ function checkCloudflareBuilds(): void {
     assert.doesNotMatch(out, /recovery point|bookmark/)
   })
   test('pending migrations print a recovery point before apply', () => {
-    const out = success(run(deploy, { ...workers, ...pending }))
+    const result = run(deploy, { ...workers, ...pending })
+    success(result)
     calls(...installCalls, list, info, apply, ship)
-    recoveryPoint(out)
+    recoveryPoint(result.stdout)
   })
   test('a failed migration stops deploy after printing the recovery point', () => {
     const result = run(deploy, { ...workers, ...pending, CF_STUB_APPLY_RC: '1' })
-    refusal(result)
+    assert.equal(result.code, 1, result.stderr)
     calls(...installCalls, list, info, apply)
-    recoveryPoint(result.out)
+    recoveryPoint(result.stdout)
   })
   test('a stderr hint is not a pending migration', () => {
     const out = success(
@@ -161,20 +171,65 @@ function checkCloudflareBuilds(): void {
     )
     assert.ok(out.includes('pending:  0016_add_extra/migration.sql\n'), out)
   })
+  test('a late pending migration survives a large Wrangler listing', () => {
+    const result = run(deploy, {
+      ...workers,
+      CF_STUB_LARGE_LIST: '1',
+      CF_STUB_LIST: '│ 0017_fails_mid_file.sql │',
+    })
+    success(result)
+    calls(...installCalls, list, info, apply, ship)
+    recoveryPoint(result.stdout)
+  })
+  test('a successful Wrangler exit with a capture error refuses before apply', () => {
+    refusal(
+      run(deploy, { ...workers, CF_STUB_CAPTURE_ERROR: '1' }),
+      ['cannot list pending D1 migrations'],
+      deployLog,
+    )
+    calls(...installCalls, list)
+  })
   const listingRefusals = [
-    ['the pending list fails', { CF_STUB_LIST_RC: '1' }, false],
-    ['the pending list is unrecognised', { CF_STUB_LIST: 'Something else entirely' }, false],
-    ['time-travel info fails', { ...pending, CF_STUB_TT_RC: '1' }, true],
-    ['time-travel info has no bookmark', { ...pending, CF_STUB_TT: '{}' }, true],
+    ['the pending list fails', { CF_STUB_LIST_RC: '1' }, false, 'cannot list pending'],
+    [
+      'the pending list is unrecognised',
+      { CF_STUB_LIST: 'Something else entirely' },
+      false,
+      'not migrating blind',
+    ],
+    ['time-travel info fails', { ...pending, CF_STUB_TT_RC: '1' }, true, 'cannot read the D1'],
+    ['time-travel info has no bookmark', { ...pending, CF_STUB_TT: '{}' }, true, 'no bookmark'],
+    [
+      'a bookmark split across lines is refused',
+      { ...pending, CF_STUB_TT: '{"bookmark":\n"on-next-line"}' },
+      true,
+      'no bookmark',
+    ],
+    [
+      'a bookmark separated by NBSP is refused',
+      { ...pending, CF_STUB_TT: '{"bookmark":\u00a0"after-nbsp"}' },
+      true,
+      'no bookmark',
+    ],
+    [
+      'a Unicode pending row requires a recovery point',
+      {
+        CF_STUB_LIST: 'Migrations to be applied:\n│ \ufeff │\nNo migrations to apply',
+        CF_STUB_TT_RC: '1',
+      },
+      true,
+      'cannot read the D1',
+    ],
     [
       'the pending header has an empty table',
       { CF_STUB_LIST: 'Migrations to be applied:\n┌──────┐\n│ Name │\n├──────┤\n└──────┘' },
       false,
+      'not migrating blind',
     ],
   ] as const
-  for (const [label, overrides, readBookmark] of listingRefusals) {
+  for (const [label, overrides, readBookmark, diagnostic] of listingRefusals) {
     test(label, () => {
-      refusal(run(deploy, { ...workers, ...overrides }))
+      refusal(run(deploy, { ...workers, ...overrides }), [diagnostic], deployLog)
       calls(...installCalls, list, ...(readBookmark ? [info] : []))
     })
   }
@@ -218,10 +273,20 @@ function checkCloudflareBuilds(): void {
   ] as const) {
     for (const branch of ['main', 'deploy/staging', 'deploy/main-x', '', undefined]) {
       test(`${entry} refuses ${branch === undefined ? 'no branch variable' : `${variable}=${branch}`}`, () => {
-        refusal(run(entry, { [variable]: branch }))
+        refusal(
+          run(entry, { [variable]: branch }),
+          ['error: refusing'],
+          `cf-builds: branch '${branch || 'fixture'}'\n`,
+        )
         calls()
       })
     }
+    test(`${entry} refuses without HOME and BUN_INSTALL`, () => {
+      refusal(run(entry, { [variable]: 'deploy/main', HOME: undefined, BUN_INSTALL: undefined }), [
+        'HOME',
+      ])
+      calls()
+    })
   }
   test('refs/heads/deploy/main is deploy/main', () => {
     success(run(deploy, { WORKERS_CI_BRANCH: 'refs/heads/deploy/main' }))
@@ -233,7 +298,7 @@ function checkCloudflareBuilds(): void {
   })
   function shaRefused(label: string, diagnostic: string, overrides?: NodeJS.ProcessEnv): void {
     test(label, () => {
-      refusal(run(deploy, { ...workers, ...overrides }), diagnostic)
+      refusal(run(deploy, { ...workers, ...overrides }), [diagnostic], branchLog)
       calls()
     })
   }
@@ -269,13 +334,23 @@ function checkCloudflareBuilds(): void {
   rmSync(stray)
   writeFileSync(manifest, `${packageJson(pin)}\n`)
   shaRefused('a modified tracked file', dirty)
+  writeFileSync(
+    join(TMP, '.env'),
+    `WORKERS_CI=1\nWORKERS_CI_COMMIT_SHA=${sha}\nWORKERS_CI_BRANCH=deploy/main\n`,
+  )
+  for (const entry of ['require-deploy-sha.sh', 'require-deploy-sha.ts', deploy, web] as const) {
+    test(`${entry} refuses on a runtime that loads dotenv`, () => {
+      refusal(run(entry, { CF_STUB_OLD_RUNTIME: '1' }), ['Bun 1.3.3 or later'])
+      calls()
+    })
+  }
   writeFileSync(manifest, packageJson(pin))
   renameSync(join(fixture, '.git'), join(TMP, 'fixture.git'))
   shaRefused('no git checkout', 'is not a git checkout', { GIT_CEILING_DIRECTORIES: TMP })
   renameSync(join(TMP, 'fixture.git'), join(fixture, '.git'))
   test('the standalone SHA guard prints only the SHA on stdout', () => {
-    const result = runShaShim()
-    assert.equal(result.status, 0, result.error?.message ?? result.stderr)
+    const result = run('require-deploy-sha.sh')
+    assert.equal(result.code, 0, result.stderr)
     assert.equal(result.stdout, `${sha}\n`)
     assert.equal(result.stderr, `cf-builds: version tag ${sha}\n`)
     calls()
@@ -284,7 +359,12 @@ function checkCloudflareBuilds(): void {
 
 try {
   checkCloudflareBuilds()
-  console.log(`cf-builds: OK (${passed} passed)`)
+  if (failed) {
+    console.error(`cf-builds: FAILED (${passed} passed, ${failed} failed)`)
+    process.exitCode = 1
+  } else {
+    console.log(`cf-builds: OK (${passed} passed)`)
+  }
 } finally {
   rmSync(TMP, { recursive: true, force: true })
 }

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { closeSync, cpSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 export type CfEntry =
@@ -9,13 +9,13 @@ export type CfEntry =
   | 'web-build.ts'
   | 'require-bun-version.sh'
   | 'require-deploy-sha.sh'
-export type CfResult = { code: number | null; out: string }
+  | 'require-deploy-sha.ts'
+export type CfResult = { code: number; stdout: string; stderr: string }
 
 export function cloudflareFixture(ROOT: string, TMP: string) {
   const fixture = join(TMP, 'repo')
   const bin = join(TMP, 'bin')
   const log = join(TMP, 'calls.log')
-  const output = join(TMP, 'output.log')
   const scripts = join(fixture, 'scripts/kit/cf-builds')
   const config = 'config/kit/bunfig.gates.toml'
   const manifest = join(fixture, 'package.json')
@@ -89,6 +89,11 @@ case "$*" in
   *"d1 migrations list"*)
     [ -z "$CF_STUB_LIST_RC" ] || exit "$CF_STUB_LIST_RC"
     [ -z "$CF_STUB_LIST_ERR" ] || printf '%s\\n' "$CF_STUB_LIST_ERR" >&2
+    if [ -n "$CF_STUB_LARGE_LIST" ]; then
+      printf '%s\\n' 'Migrations to be applied:' '│ 0016_add_extra.sql │'
+      head -c 1200000 /dev/zero | tr '\\000' '='
+      printf '\\n'
+    fi
     printf '%s\\n' "\${CF_STUB_LIST:-✅ No migrations to apply!}"
     ;;
   *"d1 time-travel info"*)
@@ -108,41 +113,45 @@ esac
     { mode: 0o755 },
   )
 
+  const preload = join(TMP, 'runtime-fixture.ts')
+  writeFileSync(
+    preload,
+    `if (process.env.CF_STUB_OLD_RUNTIME) {
+  Object.defineProperty(process.versions, 'bun', { value: '1.2.15' })
+  process.loadEnvFile()
+}
+if (process.env.CF_STUB_CAPTURE_ERROR) {
+  const childProcess = require('node:child_process')
+  const spawnSync = childProcess.spawnSync
+  childProcess.spawnSync = (command, args, options) => {
+    const result = spawnSync(command, args, options)
+    return command === 'bunx' && args[3] === 'list'
+      ? { ...result, error: Object.assign(new Error('capture truncated'), { code: 'ENOBUFS' }) }
+      : result
+  }
+  require('node:module').syncBuiltinESMExports()
+}
+`,
+  )
+
   function run(entry: CfEntry, overrides: NodeJS.ProcessEnv = {}): CfResult {
     const path = join(scripts, entry)
     const [command, ...args] = entry.endsWith('.sh')
       ? ['bash', path]
       : [process.execPath, '--no-env-file', `--config=${join(fixture, config)}`, path]
     writeFileSync(log, '')
-    // One file descriptor for stdout and stderr preserves ordering just as 2>&1 did.
-    const fd = openSync(output, 'w')
-    try {
-      const result = spawnSync(command, args, {
-        cwd: TMP,
-        env: { ...env, ...overrides },
-        stdio: ['ignore', fd, fd],
-      })
-      const out = readFileSync(output, 'utf8')
-      assert.ifError(result.error)
-      assert.notEqual(result.status, null, out)
-      return { code: result.status, out }
-    } finally {
-      closeSync(fd)
-    }
+    const result = spawnSync(command, args, {
+      cwd: TMP,
+      env: { ...env, ...overrides, BUN_OPTIONS: `--preload=${preload}` },
+      encoding: 'utf8',
+    })
+    assert.ifError(result.error)
+    assert.ok(result.status !== null, result.stderr)
+    return { code: result.status, stdout: result.stdout, stderr: result.stderr }
   }
 
   function calls(...expected: string[]): void {
     assert.equal(readFileSync(log, 'utf8'), expected.map((call) => `${call}\n`).join(''))
-  }
-
-  function runShaShim() {
-    // Use separate streams here: a Product captures stdout as the Wrangler tag.
-    writeFileSync(log, '')
-    return spawnSync('bash', [join(scripts, 'require-deploy-sha.sh')], {
-      cwd: TMP,
-      env,
-      encoding: 'utf8',
-    })
   }
 
   return {
@@ -154,6 +163,5 @@ esac
     git,
     run,
     calls,
-    runShaShim,
   }
 }

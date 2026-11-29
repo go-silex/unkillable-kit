@@ -51,7 +51,8 @@ bunx wrangler deploy --env production --tag "$sha"
 ```
 
 The existing `bash scripts/kit/cf-builds/require-deploy-sha.sh` command remains a shim until
-go-silex/unkillable-kit#308. Neither form needs `node_modules`.
+go-silex/unkillable-kit#308. Neither form needs `node_modules`. Use the Kit's pinned Bun; both
+forms refuse Bun older than 1.3.3 because it can load `.env` despite `--no-env-file`.
 
 ## Configuration
 

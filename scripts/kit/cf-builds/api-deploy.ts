@@ -25,9 +25,11 @@ function readWrangler(args: string[], failure: string): string {
     cwd,
     env: { ...process.env, PWD: cwd },
     encoding: 'utf8',
+    // Shell command substitution had no capture limit. Never parse an incomplete inventory.
+    maxBuffer: Infinity,
     stdio: ['inherit', 'pipe', 'inherit'],
   })
-  if (result.status !== 0) refuse(failure)
+  if (result.error || result.signal || result.status !== 0) refuse(failure)
   return commandOutput(result.stdout)
 }
 
@@ -45,7 +47,8 @@ for (const line of listing.split('\n')) {
   if (plain.includes('Migrations to be applied:')) {
     rows = true
   } else if (rows && plain.includes('│')) {
-    const cell = plain.replaceAll('│', '').trim()
+    // Trim layout whitespace, not Unicode characters that can be part of a filename.
+    const cell = plain.replaceAll('│', '').replace(/^[ \t\r\f\v]+|[ \t\r\f\v]+$/g, '')
     if (cell && cell.toLowerCase() !== 'name') pending.push(cell)
   }
 }
@@ -54,8 +57,8 @@ if (pending.length) {
     ['d1', 'time-travel', 'info', db, '--env', 'production', '--json'],
     'error: cannot read the D1 Time Travel bookmark — not migrating without a recovery point.',
   )
-  // Keep the first matching line, including a refusal when that bookmark is empty.
-  const bookmark = /^.*"bookmark"\s*:\s*"([^"\n]*)"/m.exec(info)?.[1]
+  // Match the first physical line with a bookmark; do not bridge lines or trim Unicode whitespace.
+  const bookmark = /(?:^|\n)[^\n]*"bookmark"[ \t\r\f\v]*:[ \t\r\f\v]*"([^"\n]*)"/.exec(info)?.[1]
   if (!bookmark) {
     console.error(info)
     refuse('error: no bookmark in the Time Travel answer — not migrating without a recovery point.')

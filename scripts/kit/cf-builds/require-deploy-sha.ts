@@ -1,8 +1,9 @@
-import { commandOutput, ROOT, readGit, refuse } from './runtime'
+import { commandOutput, ROOT, readGit, refuse, requireNoDotenvRuntime } from './runtime'
 
 // Deploy verify compares the Worker version tag with deploy/<branch> (go-silex/unkillable-kit#215).
 // An unverifiable tag refuses before any migration or deploy.
 export function requireDeploySha(root: string): string {
+  requireNoDotenvRuntime()
   const ciSha = process.env.WORKERS_CI_COMMIT_SHA
   const workersCi = process.env.WORKERS_CI
   const checkout = readGit(root, 'rev-parse', '--verify', '--quiet', 'HEAD^{commit}')

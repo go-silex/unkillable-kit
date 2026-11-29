@@ -10,6 +10,19 @@ export function refuse(message: string): never {
   process.exit(1)
 }
 
+// Older Bun silently ignored --no-env-file, so dotenv could masquerade as build metadata.
+export function requireNoDotenvRuntime(): void {
+  const version = process.versions.bun
+  const match = /^(\d+)\.(\d+)\.(\d+)$/.exec(version ?? '')
+  if (match) {
+    const [, major, minor, patch] = match.map(Number)
+    if (major > 1 || (major === 1 && (minor > 3 || (minor === 3 && patch >= 3)))) return
+  }
+  refuse(
+    `error: refusing — use Bun 1.3.3 or later (found ${version ?? 'no Bun'}); older Bun does not honor --no-env-file.`,
+  )
+}
+
 export function commandOutput(stdout: string | null): string {
   return (stdout ?? '').replace(/\n+$/, '')
 }
@@ -39,6 +52,9 @@ export function run(command: string, args: string[], cwd: string, capture = fals
 
 // Showcase entrypoints used a preinstalled $BUN_INSTALL before other PATH entries.
 export function useShowcasePath(): void {
-  process.env.BUN_INSTALL ||= `${process.env.HOME}/.bun`
+  if (!process.env.BUN_INSTALL) {
+    if (process.env.HOME === undefined) refuse('error: HOME is unset and BUN_INSTALL is empty.')
+    process.env.BUN_INSTALL = `${process.env.HOME}/.bun`
+  }
   process.env.PATH = `${process.env.BUN_INSTALL}/bin:${process.env.PATH}`
 }
