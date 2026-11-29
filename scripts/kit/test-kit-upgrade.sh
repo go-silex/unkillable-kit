@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd -P)"
-# shellcheck source=lib/hermetic-git.sh
-source "${ROOT}/scripts/kit/lib/hermetic-git.sh"
+# Keep the fixture Git commands independent of the caller, including when run from a hook.
+unset "${!GIT_@}"
 unset GITHUB_REPOSITORY
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
+export GIT_CONFIG_NOSYSTEM=1 GIT_ALLOW_PROTOCOL=file
+# shellcheck source=lib/hermetic-git.sh
+XDG_RUNTIME_DIR="$tmp" source "${ROOT}/scripts/kit/lib/hermetic-git.sh"
 SUITE_HOME="$tmp/suite-home"
 SUITE_CACHE="$tmp/suite-cache"
 mkdir -p "$SUITE_HOME" "$SUITE_CACHE"
@@ -112,13 +115,33 @@ run_upgrade
 grep -q 'already up to date' "$dir/out"
 pass 'already up to date'
 fixture clean
+mkdir -p "$dir/product/scripts/kit/lib"
+cp "$ROOT/commitlint.config.cjs" "$dir/product/"
+cp "$ROOT/scripts/kit/lefthook-commit-msg.sh" "$dir/product/scripts/kit/"
+cp "$ROOT/scripts/kit/lib/bare-issue-ref.cjs" "$dir/product/scripts/kit/lib/"
+git -C "$dir/product" add commitlint.config.cjs scripts/kit
+git -C "$dir/product" commit -qm 'chore(test): add the Kit commitlint config'
+printf '/node_modules\n' >> "$dir/product/.git/info/exclude"
+ln -s "$ROOT/node_modules" "$dir/product/node_modules"
+# Use the same command as Lefthook's commit-msg gate, without unrelated hooks.
+cat > "$dir/product/.git/hooks/commit-msg" <<'HOOK'
+#!/usr/bin/env bash
+exec bash scripts/kit/lefthook-commit-msg.sh "$1"
+HOOK
+chmod +x "$dir/product/.git/hooks/commit-msg"
 advance
-run_upgrade
+if ! run_upgrade; then
+  printf '%s\n' 'FAIL: clean upgrade must commit through the Kit commit-msg hook' >&2
+  cat "$dir/out" >&2
+  exit 1
+fi
 [[ $(git -C "$dir/product" rev-list --parents -n 1 HEAD | wc -w) == 3 ]]
+tip=$(git -C "$dir/seed" rev-parse HEAD)
+[[ $(git -C "$dir/product" log -1 --format=%s) == "chore(kit): merge Kit ${tip:0:12}" ]]
 [[ $(git -C "$dir/product" show HEAD:config/product/inheritance.json | bun -e 'let s="";process.stdin.on("data",x=>s+=x).on("end",()=>console.log(JSON.parse(s).upstreamCommit))') == $(git -C "$dir/seed" rev-parse HEAD) ]]
 [[ -z $(git -C "$dir/product" status --porcelain) ]]
 [[ $(cat "$KIT_UPGRADE_TEST_LOG") == $'install --frozen-lockfile --minimum-release-age 0\nrun lock-ranges:check\nrun zero-edit' ]]
-pass 'clean upgrade rewrites marker and commits'
+pass 'clean upgrade rewrites marker and commits through the Kit commit-msg hook'
 fixture license
 before_license=$(git -C "$dir/product" show HEAD:LICENSE)
 echo changed-upstream-license > "$dir/seed/LICENSE"
