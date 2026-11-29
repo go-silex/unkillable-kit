@@ -2,7 +2,7 @@ import { lstatSync } from 'node:fs'
 import { join } from 'node:path'
 import { readText } from './input'
 import { object } from './metadata'
-import { type Policy, registryUrl, scopeRegistryForUrl } from './policy'
+import { registryUrl } from './policy'
 
 const defaultRegistry = 'https://registry.npmjs.org/'
 type Credential = { bearer?: string; basic?: string }
@@ -31,14 +31,10 @@ export function scopedRegistries(npmrc: string) {
   return scopes
 }
 
-export function effectiveRegistry(
-  policy: Policy,
-  scopes: Map<string, string>,
-  name: string,
-  url: string,
-) {
-  // bun.lock.rs:2452–2475: a nonempty URL overrides the configured registry's tarball URL.
-  if (url) return scopeRegistryForUrl(policy, name, url)
+// Bun 1.4.5 PackageManagerEnqueue.rs:919–930 selects the packument registry by
+// package name. The lock instead stores dist.tarball (npm.rs:3024–3030,
+// bun.lock.rs:820–849), which does not select a registry for metadata.
+export function effectiveRegistry(scopes: Map<string, string>, name: string) {
   return scopes.get(name.slice(0, name.indexOf('/'))) ?? defaultRegistry
 }
 
@@ -63,18 +59,37 @@ function npmCredentials(npmrc: string) {
   return credentials
 }
 
-export function npmSettings(root: string, policy: Policy, env: NodeJS.ProcessEnv) {
+function registryAuthorization(
+  url: string,
+  credentials: Map<string, Credential>,
+  env: NodeJS.ProcessEnv,
+) {
+  // Bun 1.4.5 npm.rs:619–627 and PackageManagerOptions.rs:330–335:
+  // prefer the nearest credential with a value, walking URL path components up to the host.
+  let target = url.slice(url.indexOf('//') + 2)
+  let nearest: ReturnType<typeof authorizationFor> | undefined
+  while (target.includes('/')) {
+    const credential = credentials.get(target)
+    if (credential) {
+      const auth = authorizationFor(credential, env)
+      if (auth.authorization) return auth
+      nearest ??= auth
+    }
+    target = target.slice(0, target.lastIndexOf('/', target.length - 2) + 1)
+  }
+  return nearest
+}
+
+export function npmSettings(root: string, env: NodeJS.ProcessEnv) {
   const npmrc = lstatSync(join(root, '.npmrc'), { throwIfNoEntry: false })
     ? readText(root, '.npmrc')
     : ''
   const scopes = scopedRegistries(npmrc)
   const credentials = npmCredentials(npmrc)
   return {
-    scopes,
-    registry(name: string, tarball: string) {
-      const url = effectiveRegistry(policy, scopes, name, tarball)
-      if (!url) return
-      return { url, ...authorizationFor(credentials.get(url.slice(url.indexOf('//') + 2)), env) }
+    registry(name: string) {
+      const url = effectiveRegistry(scopes, name)
+      return { url, ...registryAuthorization(url, credentials, env) }
     },
   }
 }

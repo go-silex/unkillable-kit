@@ -1,7 +1,7 @@
 import type { Base } from './base'
 import { type Dict, splitId, version } from './input'
 import { canonical, parentPath } from './metadata'
-import { type Policy, sourceListed } from './policy'
+import { checkNpmrc, type Policy, sourceListed } from './policy'
 import { effectiveRegistry, type npmSettings, scopedRegistries } from './registry-settings'
 
 export type Registry = { url: string; authorization?: string; variable?: string }
@@ -39,19 +39,18 @@ function knownRowsAtBase({ packages, npmrc, policy }: Base) {
   for (const row of Object.values(packages)) {
     if (Array.isArray(row) && typeof row[0] === 'string') ids.add(row[0])
   }
-  if (!policy) return { rows, paths, ids }
+  if (!policy || npmrc === undefined) return { rows, paths, ids }
   let scopes: Map<string, string>
   try {
-    scopes = scopedRegistries(npmrc ?? '')
+    checkNpmrc(npmrc, policy)
+    scopes = scopedRegistries(npmrc)
   } catch {
     // Unknown base registry bindings cannot establish equality.
     return { rows, paths, ids }
   }
   for (const row of registryTuples(packages, policy)) {
     if (typeof row.url !== 'string') continue
-    const registry = effectiveRegistry(policy, scopes, row.name, row.url)
-    if (!registry) continue
-    const value = identity(registry, row)
+    const value = identity(effectiveRegistry(scopes, row.name), row)
     rows.add(value)
     paths.set(row.key, value)
   }
@@ -68,16 +67,21 @@ export function registryRows(
   const currentByPath = new Map<string, string>()
   const rows = new Map<string, Row>()
   for (const row of registryTuples(packages, policy)) {
-    const registry = npm.registry(row.name, row.url)
-    if (!registry) continue // The offline check has already refused unknown explicit sources.
+    const registry = npm.registry(row.name)
     rows.set(row.key, { ...row, registry })
     currentByPath.set(row.key, identity(registry.url, row))
   }
   const changed = [...rows.values()].filter((row) => {
-    if (!known.rows.has(currentByPath.get(row.key)!)) return true
-    if (row.info.bundled !== true) return false
+    const value = currentByPath.get(row.key)!
+    if (row.info.bundled !== true) return !known.rows.has(value)
+    // Bun 1.4.5 bun.lock.rs:2325–2357, 3463–3484 binds this marker to the
+    // direct edge at this exact parent/child placement.
     const parent = parentPath(row.key)
-    return !currentByPath.has(parent) || currentByPath.get(parent) !== known.paths.get(parent)
+    return (
+      known.paths.get(row.key) !== value ||
+      !currentByPath.has(parent) ||
+      currentByPath.get(parent) !== known.paths.get(parent)
+    )
   })
   return { rows, changed, knownIds: known.ids }
 }

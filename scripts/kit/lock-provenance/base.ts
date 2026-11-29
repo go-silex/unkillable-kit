@@ -60,6 +60,15 @@ function baseRevision(
   return { reason: 'no base for this GitHub event' }
 }
 
+function baseNpmrc(run: (...args: string[]) => string | undefined, rev: string) {
+  const entry = run('ls-tree', rev, '--', '.npmrc')
+  if (entry === '') return ''
+  // Symlinks and unreadable entries cannot establish equality with the current settings.
+  if (entry && /^100(?:644|755) blob [\da-f]+\t\.npmrc\n$/.test(entry)) {
+    return run('cat-file', 'blob', `${rev}:.npmrc`)
+  }
+}
+
 export function resolveBase(
   root: string,
   all: boolean,
@@ -76,7 +85,7 @@ export function resolveBase(
   try {
     const lock = record(parseJsoncStrict(text), 'base bun.lock')
     const blob = (path: string) => run('cat-file', 'blob', `${rev}:${path}`)
-    const npmrc = blob('.npmrc')
+    const npmrc = baseNpmrc(run, rev)
     let policy: Policy | undefined
     try {
       policy = historicalLockPolicy(blob)

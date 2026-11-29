@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import data from './packuments.fixture.json'
+import { testOptionalDependencies } from './test-optional.fixture'
 import type { RegistryCase } from './test-registry.fixture'
 
 export async function testRegistryProjection(run: (scenario: RegistryCase) => Promise<unknown[]>) {
@@ -71,6 +72,13 @@ export async function testRegistryProjection(run: (scenario: RegistryCase) => Pr
     rows: { ...bundled, [`${parent}/tslib`]: [id, '', {}, integrity] },
     expected: /info\.bundled.*regenerate/,
   })
+  const destination = { 'ordinary-parent': ordinaryRows[parent]! }
+  await run({
+    base: { ...bundled, ...destination },
+    rows: { ...parents, ...destination, 'ordinary-parent/tslib': bundled[`${parent}/tslib`]! },
+    packuments: ordinaryBundleCase.packuments,
+    expected: /packages\["ordinary-parent\/tslib"\] info\.bundled.*regenerate/,
+  })
   const extended: NonNullable<RegistryCase['rows']> = {
     'tslib-alias': [id, '', { dependencies: { additional: '^1.0.0' } }, integrity],
   }
@@ -137,55 +145,7 @@ export async function testRegistryProjection(run: (scenario: RegistryCase) => Pr
     [],
   )
 
-  const chokidar = data.chokidar.versions['3.6.0']
-  const dependencies = { fsevents: '~2.3.2' }
-  const normalized = { optionalDependencies: dependencies }
-  const duplicate = {
-    ...data.chokidar,
-    versions: { '3.6.0': { ...chokidar, dependencies } },
-  }
-  await run({
-    rows: { chokidar: ['chokidar@3.6.0', '', normalized, chokidar.dist.integrity] },
-    packument: duplicate,
-  })
-  await run({
-    rows: {
-      chokidar: [
-        'chokidar@3.6.0',
-        '',
-        { ...normalized, unresolved: ['fsevents'] },
-        chokidar.dist.integrity,
-      ],
-    },
-    expected: /info\.unresolved.*regenerate/,
-  })
-  const elsewhere: NonNullable<RegistryCase['base']> = {
-    'other/fsevents': ['fsevents@2.3.3', '', {}, integrity],
-  }
-  await run({
-    base: elsewhere,
-    rows: {
-      ...elsewhere,
-      chokidar: [
-        'chokidar@3.6.0',
-        '',
-        { ...normalized, unresolved: ['fsevents'] },
-        chokidar.dist.integrity,
-      ],
-    },
-  })
-  await run({
-    base: elsewhere,
-    rows: { ...elsewhere, chokidar: ['chokidar@3.6.0', '', normalized, chokidar.dist.integrity] },
-    expected: /info\.unresolved.*regenerate/,
-  })
-  await run({
-    rows: {
-      chokidar: ['chokidar@3.6.0', '', { ...normalized, dependencies }, chokidar.dist.integrity],
-    },
-    packument: duplicate,
-    expected: /info\.dependencies.*regenerate/,
-  })
+  await testOptionalDependencies(run)
 
   const webpack = data.webpack.versions['5.102.1']
   const webpackInfo = {

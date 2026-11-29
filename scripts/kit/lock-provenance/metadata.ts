@@ -217,17 +217,23 @@ export function parentBundles(manifest: Dict, name: string) {
   )
 }
 
-export function unresolvedEdges(
-  manifest: Dict,
-  key: string,
-  packages: Dict,
-  placedNames: Set<string>,
-) {
-  const optional = dependencyMap(manifest.optionalDependencies)
-  // Bun 1.4.5 bun.lock.rs:302–320, 3525–3540: only optional dependencies
-  // (not optional peers, resolver_hooks.rs:210–216) emit this marker when
-  // unresolved and a same-name package exists elsewhere.
-  return [...optional.keys()]
-    .sort()
-    .filter((name) => placedNames.has(name) && !peerPlaced(packages, key, name))
+// Bun 1.4.5 bun.lock.rs:302–320, 3028–3032, 3530–3535: only optional
+// dependencies emit this when their resolution is invalid and a same-name row
+// is placed somewhere. The registry cannot tell whether resolution succeeded.
+export function validUnresolved(value: unknown, optional: unknown, placedNames: Set<string>) {
+  const dependencies = object(optional)
+  if (!(dependencies && Array.isArray(value) && value.length > 0)) return false
+  let previous = ''
+  for (const name of value) {
+    if (
+      typeof name !== 'string' ||
+      name <= previous ||
+      !Object.hasOwn(dependencies, name) ||
+      !placedNames.has(name)
+    ) {
+      return false
+    }
+    previous = name
+  }
+  return true
 }

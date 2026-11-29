@@ -111,22 +111,15 @@ export function sourceListed(policy: Policy, id: string, url: string, integrity:
 }
 
 export function scopeSourceListed(policy: Policy, name: string, url: string): boolean {
-  return scopeRegistryForUrl(policy, name, url) !== undefined
-}
-
-export function scopeRegistryForUrl(policy: Policy, name: string, url: string): string | undefined {
   const scope = name.slice(0, name.indexOf('/'))
   const registries = policy.scopes.get(scope)
-  if (!registries) return
+  if (!registries) return false
   const canonical = registryUrl(url)
-  if (!canonical) return
-  let best: string | undefined
+  if (!canonical) return false
   for (const base of registries) {
-    if (url.startsWith(base) && canonical.startsWith(base) && base.length > (best?.length ?? 0)) {
-      best = base
-    }
+    if (url.startsWith(base) && canonical.startsWith(base)) return true
   }
-  return best
+  return false
 }
 
 // Bun 1.4.5: PackageManager.rs:1326–1380 and 1911–1952 (lifecycle env and npmrc path);
@@ -242,6 +235,10 @@ function checkNpmrcSetting(source: string, lineNumber: number, policy: Policy) {
   }
 }
 
+export function checkNpmrc(text: string, policy: Policy) {
+  for (const [index, line] of text.split('\n').entries()) checkNpmrcSetting(line, index + 1, policy)
+}
+
 // Union of all install modes in PackageManager.rs:2694–2700 and dotenv/env_loader.rs:38–48, 690–733.
 const installEnvFile = /^\.env(?:\.(?:production|development|test))?(?:\.local)?$/
 
@@ -256,8 +253,7 @@ export function checkTreeSettings(root: string, policy: Policy) {
       throw new Error(`${file} cannot be read; make it a readable root settings file or remove it`)
     }
     if (name === '.npmrc') {
-      const lines = text.split('\n')
-      for (const [index, line] of lines.entries()) checkNpmrcSetting(line, index + 1, policy)
+      checkNpmrc(text, policy)
     } else {
       const key = envSetting.exec(text.replace(/^\uFEFF/, ''))?.[1]
       if (key) throw new Error(`${file}: ${key} is not allowed; remove this install setting`)

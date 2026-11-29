@@ -81,7 +81,9 @@ const encode = (rows: Record<string, Row>, packageExtensions?: Dict) =>
 export type RegistryCase = {
   base?: Record<string, Row>
   baseNpmrc?: string
+  baseNpmrcUnreadable?: boolean
   baseScope?: string
+  baseSources?: RegistryCase['sources']
   rows?: Record<string, Row>
   toml?: string
   npmrc?: string
@@ -96,6 +98,7 @@ export type RegistryCase = {
   packument?: unknown
   packuments?: Record<string, unknown>
   expected?: RegExp | ((error: Error) => boolean)
+  expectedRequest?: string
 }
 
 export async function testRegistryCases(scratch: string) {
@@ -105,7 +108,9 @@ export async function testRegistryCases(scratch: string) {
   async function run({
     base,
     baseNpmrc,
+    baseNpmrcUnreadable,
     baseScope,
+    baseSources,
     rows = { tslib: good.tslib },
     toml = '',
     npmrc = '',
@@ -120,6 +125,7 @@ export async function testRegistryCases(scratch: string) {
     packument,
     packuments,
     expected,
+    expectedRequest,
   }: RegistryCase = {}) {
     write('bun.lock', encode(rows, packageExtensions))
     write('bunfig.toml', toml)
@@ -137,22 +143,31 @@ export async function testRegistryCases(scratch: string) {
     const baseBlobs: Record<string, string | undefined> = {
       'bun.lock': base && encode(base),
       '.npmrc': baseNpmrc,
-      'config/kit/lock-policy.json': baseScope && policy(baseScope),
+      'config/kit/lock-policy.json': baseScope && policy(baseScope, baseSources),
     }
     const calls: { url: string; authorization: string | null }[] = []
+    const npmrcEntry =
+      baseNpmrc !== undefined || baseNpmrcUnreadable
+        ? `100644 blob ${'a'.repeat(40)}\t.npmrc\n`
+        : ''
     const result = (async () => {
       if (checkSettings) checkTreeSettings(root, lockPolicy(root))
       return checkRegistry(root, !base, {
         env,
         now: () => Date.parse(now),
-        git: (_root, args) =>
-          args[0] === 'cat-file' ? baseBlobs[args[2]?.split(':', 2)[1] ?? ''] : 'a'.repeat(40),
+        git: (_root, args) => {
+          if (args[0] === 'ls-tree') return npmrcEntry
+          return args[0] === 'cat-file'
+            ? baseBlobs[args[2]?.split(':', 2)[1] ?? '']
+            : 'a'.repeat(40)
+        },
         async fetch(url, init) {
           const headers = new Headers(init.headers)
           assert.equal(headers.get('Accept'), 'application/json')
           assert.equal(init.redirect, 'error')
           assert.ok(init.signal)
           calls.push({ url, authorization: headers.get('Authorization') })
+          if (expectedRequest && url !== expectedRequest) return new Response(null, { status: 404 })
           const reply = replies?.shift()
           if (reply instanceof Error) throw reply
           return (
@@ -217,6 +232,7 @@ export async function testRegistryCases(scratch: string) {
   const scopeRow: Row = [good[rollup][0], scopeTarball, good[rollup][2], good[rollup][3]]
   await run({
     scope: true,
+    npmrc: `@rollup:registry=${scoped}\n`,
     rows: { [rollup]: [scopeRow[0], `${scoped}other.tgz`, scopeRow[2], scopeRow[3]] },
     expected: /tarball URL.*regenerate/,
   })

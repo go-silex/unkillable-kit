@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { type Git, resolveBase } from './base'
+import { lockPolicy } from './policy'
+import { registryRows } from './selection'
 
 export function testRegistryBases(scratch: string) {
   const root = join(scratch, 'git-base')
@@ -27,7 +29,7 @@ export function testRegistryBases(scratch: string) {
   }
   const reader: Git = (requestedRoot, args) => {
     assert.equal(requestedRoot, root)
-    assert.ok(['cat-file', 'merge-base', 'rev-list', 'rev-parse'].includes(args[0]!))
+    assert.ok(['cat-file', 'ls-tree', 'merge-base', 'rev-list', 'rev-parse'].includes(args[0]!))
     const result = invoke(args)
     if (result.status === 0) return result.stdout
   }
@@ -96,6 +98,18 @@ export function testRegistryBases(scratch: string) {
   git('update-ref', 'refs/remotes/origin/main', advanced)
   git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main')
   assertBase(base())
+  git('read-tree', tree)
+  unlinkSync(join(root, '.npmrc'))
+  // The blob is itself valid no-op npmrc text; only checking its mode distinguishes it.
+  symlinkSync('# settings', join(root, '.npmrc'))
+  git('add', '.npmrc')
+  const linked = git('commit-tree', git('write-tree'), '-p', baseline, '-m', 'linked npmrc')
+  writeFileSync(event, JSON.stringify({ before: linked }))
+  const npm = { registry: () => ({ url: 'https://registry.npmjs.org/' }) }
+  assert.deepEqual(
+    registryRows(packages, base(push), lockPolicy(root), npm).changed.map((row) => row.key),
+    ['tslib'],
+  )
   assert.deepEqual(
     resolveBase(root, true, pr, () => assert.fail('git called for --all')),
     {

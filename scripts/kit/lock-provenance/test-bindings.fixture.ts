@@ -15,41 +15,76 @@ export async function testRegistryBindings(run: Run, good: Rows, rollup: string,
   const npmrc = `@rollup:registry=${scoped}\n`
   assert.equal((await run(base))[0]?.url, `${npm}${suffix}`)
   assert.equal((await run({ ...base, base: rows, npmrc }))[0]?.url, `${scoped}${suffix}`)
-  assert.equal((await run({ ...base, base: rows, baseNpmrc: npmrc }))[0]?.url, `${npm}${suffix}`)
-  assert.deepEqual(await run({ ...base, base: rows, baseNpmrc: npmrc, npmrc }), [])
-  // Explicit tarballs bind to the matching policy registry even when .npmrc is absent.
+  assert.equal(
+    (await run({ ...base, base: rows, baseNpmrc: npmrc, baseScope: scoped }))[0]?.url,
+    `${npm}${suffix}`,
+  )
+  const sameScope = { ...base, base: rows, baseScope: scoped, npmrc }
+  assert.deepEqual(await run({ ...sameScope, baseNpmrc: npmrc }), [])
+  assert.equal(
+    (await run({ ...base, base: rows, baseNpmrcUnreadable: true }))[0]?.url,
+    `${npm}${suffix}`,
+  )
+  assert.equal(
+    (await run({ ...base, base: rows, baseNpmrc: `"@rollup:registry"=${scoped}\n` }))[0]?.url,
+    `${npm}${suffix}`,
+  )
+  // An explicit tarball does not choose the metadata registry.
   const [id, , info, integrity] = row
   const manifest = data['@rollup/rollup-linux-x64-gnu'].versions['4.52.5']
   const scopeRow: Rows[string] = [id, manifest.dist.tarball.replace(npm, scoped), info, integrity]
-  assert.equal((await run({ ...base, rows: { [rollup]: scopeRow } }))[0]?.url, `${scoped}${suffix}`)
+  const scopedManifest = {
+    versions: {
+      [manifest.version]: { ...manifest, dist: { ...manifest.dist, tarball: scopeRow[1] } },
+    },
+  }
+  const defaultPackument = await run({
+    ...base,
+    rows: { [rollup]: scopeRow },
+    packument: scopedManifest,
+    expectedRequest: `${npm}${suffix}`,
+  })
+  assert.equal(defaultPackument[0]?.url, `${npm}${suffix}`)
   const explicitRows = { [rollup]: scopeRow }
   assert.deepEqual(
-    await run({ ...base, base: explicitRows, rows: explicitRows, baseScope: scoped }),
+    await run({ ...sameScope, base: explicitRows, rows: explicitRows, baseNpmrc: npmrc }),
     [],
   )
+  // Removing a source exemption does not retroactively verify the historical row.
+  const removedPin = await run({
+    ...sameScope,
+    base: explicitRows,
+    baseNpmrc: npmrc,
+    baseSources: [{ id, url: scopeRow[1], integrity }],
+    rows: explicitRows,
+    packument: scopedManifest,
+  })
+  assert.deepEqual(removedPin, [{ url: `${scoped}${suffix}`, authorization: null }])
   const oldScope = `${new URL(scoped).origin}/`
   const rebound = await run({
     ...base,
     base: explicitRows,
     rows: explicitRows,
     baseScope: oldScope,
+    baseNpmrc: `@rollup:registry=${oldScope}\n`,
+    npmrc,
   })
   assert.equal(rebound[0]?.url, `${scoped}${suffix}`)
   const overlapping = await run({
     rows: explicitRows,
     scope: oldScope,
     productScope: scoped,
-    packument: {
-      versions: {
-        [manifest.version]: { ...manifest, dist: { ...manifest.dist, tarball: scopeRow[1] } },
-      },
-    },
+    npmrc: `@rollup:registry=${oldScope}\n`,
+    checkSettings: true,
+    packument: scopedManifest,
+    expectedRequest: `${oldScope}${suffix}`,
   })
-  assert.deepEqual(overlapping, [{ url: `${scoped}${suffix}`, authorization: null }])
+  assert.deepEqual(overlapping, [{ url: `${oldScope}${suffix}`, authorization: null }])
   const pinned = { id, url: scopeRow[1], integrity: good.tslib![3] }
   assert.deepEqual(
     await run({
       ...base,
+      npmrc,
       rows: { [rollup]: [id, pinned.url, info, pinned.integrity] },
       sources: [pinned],
     }),
@@ -85,6 +120,25 @@ export async function testRegistryBindings(run: Run, good: Rows, rollup: string,
   assert.equal(publicCalls.length, 1)
   assert.equal(publicCalls[0]?.url, `${npm}tslib`)
   assert.ok(publicCalls[0]?.authorization === null, 'credential on public call')
+  const ancestorAuth = `//${new URL(oldScope).host}/:_authToken=${reference}\n`
+  const useAncestor = {
+    ...scopedCase,
+    scope: oldScope,
+    productScope: scoped,
+    npmrc: npmrc + ancestorAuth,
+    checkSettings: true,
+    packument: scopedManifest,
+    env: { SCOPE_TOKEN: sample },
+  }
+  const withNearest = useAncestor.npmrc + credential('_authToken', `\${EXACT_TOKEN}`)
+  const fallback = await run({ ...useAncestor, npmrc: withNearest })
+  assert.ok(fallback[0]?.authorization === `Bearer ${sample}`, 'listed ancestor token was not used')
+  const nearest = await run({
+    ...useAncestor,
+    npmrc: withNearest,
+    env: { ...useAncestor.env, EXACT_TOKEN: 'nearest' },
+  })
+  assert.ok(nearest[0]?.authorization === 'Bearer nearest', 'nearest token did not win')
   for (const kind of ['_authToken', '_auth']) {
     const calls = await run({
       ...scopedCase,

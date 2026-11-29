@@ -10,7 +10,7 @@ import {
   parentPath,
   peerPlaced,
   registryIntegrity,
-  unresolvedEdges,
+  validUnresolved,
 } from './metadata'
 import { lockPolicy } from './policy'
 import { npmSettings, releaseAge } from './registry-settings'
@@ -111,8 +111,16 @@ function checkMetadata(
   allowLegacyFields: boolean,
 ) {
   const expected = manifestInfo(manifest, (peer) => peerPlaced(packages, row.key, peer))
-  const unresolved = unresolvedEdges(manifest, row.key, packages, placedNames)
-  if (unresolved.length) expected.unresolved = unresolved
+  if (Object.hasOwn(row.info, 'unresolved')) {
+    if (!validUnresolved(row.info.unresolved, expected.optionalDependencies, placedNames)) {
+      refuse(
+        row,
+        'info.unresolved',
+        'must list declared, placed optional dependencies; regenerate bun.lock',
+      )
+    }
+    expected.unresolved = row.info.unresolved
+  }
   // Bun 1.4.5 bun.lock.rs:2602–2609 leaves old rows' defaults: no libc filter
   // (resolver_hooks.rs:882–894) and no blocked-script notice, not script permission
   // (PackageInstaller.rs:2484–2513). With a known base, only old IDs get this allowance.
@@ -201,7 +209,7 @@ export async function checkRegistry(root: string, all: boolean, options: Options
   const lock = record(parseJsoncStrict(readText(root, 'bun.lock')), 'bun.lock')
   const packages = record(lock.packages, 'bun.lock packages')
   const policy = lockPolicy(root)
-  const npm = npmSettings(root, policy, env)
+  const npm = npmSettings(root, env)
   const { rows, changed, knownIds } = registryRows(packages, base, policy, npm)
   const checked = changed.length
   let requests = 0
