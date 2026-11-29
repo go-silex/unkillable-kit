@@ -103,15 +103,13 @@ the showcase uses `deploy/main` only until B4.
 
 ### Staging pin (opt-in)
 
-Add Product-owned `config/product/staging-pin.json` with `{"enabled": true}` on `main`
-(go-silex/unkillable-kit#281). Set `HEAD_AUTH_BOT_USER_ID` to the CI App bot's numeric user
-ID. `staging-pin.yml` runs only on `deploy/main` pushes and checks the sender ID before
-checkout; human break-glass pushes and deletions do not propagate. It skips a superseded
-source before minting a token.
+On `main`, add Product-owned `config/product/staging-pin.json` with `{"enabled": true}`
+(go-silex/unkillable-kit#281) and set `HEAD_AUTH_BOT_USER_ID` to the CI App bot's numeric
+user ID. Only that bot's `deploy/main` pushes qualify before checkout; break-glass
+pushes and deletions do not propagate.
 
-Absent config skips; invalid config or missing `staging` fails. Create `staging` from an
-admitted commit before opting in; the workflow never creates it. A **staging-train** must
-not opt in.
+No declaration skips; invalid config or missing `staging` fails. Create `staging` from
+an admitted commit before opting in. Staging-trains must not opt in.
 
 1. `staging` contains `deploy/main`: no-op.
 2. `staging` is its ancestor: fast-forward.
@@ -119,18 +117,22 @@ not opt in.
 4. Conflict or a different tree: no push or PR. Admit intended changes on `main` or
    reconcile `staging` manually without rewriting history.
 
-The pin uses a plain push and refuses if the evaluated `staging` tip has changed or gone.
-Normal checks and the Deploy gate still control `deploy/staging`.
+The pin checks `deploy/main` before minting and in the pre-push hook. A superseded
+source writes nothing; an eligible promotion starts its own run. A plain push
+refuses a changed or deleted `staging` tip; normal checks still gate `deploy/staging`.
+Git cannot tie the two refs atomically: in the brief window between the hook check
+and the server update, the pin can still push an already-admitted commit.
 
-For recovery, re-run the latest **Staging pin** run for the current promotion or wait for
-the next promotion. Re-running an old run can evict a newer pending run.
+Re-run the latest **Staging pin** for the current promotion, if any, or wait for the next
+promotion. Re-running an old run can evict a newer pending run.
 
-GitHub loads this workflow's YAML from the pushed revision. These checks prevent
-accidental propagation; they do not protect against a malicious writer.
+GitHub loads the pushed YAML: these checks prevent accidental propagation, not a
+malicious writer.
 
 ### Builds (product) — two projects, never one Worker’s “non-production”
 
-Cloudflare’s default deploy command is `npx wrangler deploy` (**no** `--env`). Default non-production command is `npx wrangler versions upload` (preview of **that** Worker, **same** D1/R2). Both are forbidden.
+Do not use the defaults: `npx wrangler deploy` omits `--env`; the non-production default,
+`npx wrangler versions upload`, previews the same Worker with the same D1/R2.
 
 Turn non-production builds **off** on every project:
 
@@ -139,13 +141,15 @@ Turn non-production builds **off** on every project:
 - SPA (Pages or Worker): staging on `deploy/staging`, production on `deploy/main`;
   each uses its own `BETTER_AUTH_URL` as `VITE_API_URL`.
 
-Product deploy scripts must refuse any other branch before migrating or deploying.
+Product deploy scripts refuse other branches before migration or deploy.
+Never copy `scripts/kit/cf-builds/*` to `staging`; they cannot deploy staging.
 
-`scripts/kit/cf-builds/*` cannot deploy staging. Do not copy them onto a `staging` branch.
+Builds start on push. Lefthook and merge-on-green are process, not CD gates.
 
-Builds start on push. Lefthook and merge-on-green are process; the Deploy gate controls CD.
-
-Migrate then deploy = two CF APIs, so the running Worker meets the new schema first: a migration that removes schema only as the **contract** step of expand → deploy → contract, marked `-- kit:contract released=<full sha of the deployed release>` and enforced by `migrations-contract:check` ([`deploy-cloudflare.md`](./deploy-cloudflare.md) §5b).
+Migrate and deploy are separate Cloudflare API calls: the running Worker sees the new schema
+first. Remove schema only in the contract step of expand → deploy → contract, marked
+`-- kit:contract released=<full sha of the deployed release>` and enforced by
+`migrations-contract:check` ([deploy runbook](./deploy-cloudflare.md) §5b).
 
 ---
 

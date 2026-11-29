@@ -62,7 +62,7 @@ jobs:
           if [[ "$tip" == "$GITHUB_SHA" ]]; then
             echo "current=true" >>"${GITHUB_OUTPUT}"
           else
-            echo "::notice title=Staging pin skipped::Superseded by ${tip}; that promotion's run pins it."
+            echo "::notice title=Staging pin skipped::Superseded by ${tip}; nothing written. A gate promotion of that tip runs its own pin."
           fi
 
       - name: Mint the push token
@@ -81,6 +81,7 @@ jobs:
           TOKEN: ${{ steps.app.outputs.token }}
           SHA: ${{ steps.pin.outputs.push }}
           STAGING: ${{ steps.pin.outputs.staging }}
+          SOURCE: ${{ github.sha }}
         run: |
           set -euo pipefail
           auth="$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"

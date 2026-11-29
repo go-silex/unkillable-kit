@@ -88,6 +88,7 @@ read_decision() {
   local oid
   local -a decision
   oid="$(git -C "$runner" rev-parse HEAD)"
+  source_sha="$oid"
   mapfile -t decision <"$output"
   local pattern="^[a-f0-9]{${#oid}}$"
   [[ "${#decision[@]}" == 2 && "${decision[0]}" == push=* && "${decision[1]}" == staging=* ]]
@@ -98,7 +99,10 @@ read_decision() {
 }
 
 push_staging() {
-  (cd "$runner" && STAGING="$evaluated" SHA="$result" bash "$ROOT/scripts/kit/push-staging.sh")
+  # A command-line URL rewrite must reach the nested ls-remote just like the CI header.
+  git -C "$runner" remote set-url origin fixture://staging-origin
+  (cd "$runner" && STAGING="$evaluated" SHA="$result" SOURCE="$source_sha" \
+    bash "$ROOT/scripts/kit/push-staging.sh" -c "url.$origin.insteadOf=fixture://staging-origin")
 }
 
 push_decision() {
@@ -198,6 +202,21 @@ fi
 [[ "$message" == *'staging changed or was deleted'* ]]
 if staging 2>/dev/null; then exit 1; fi
 echo 'PASS: guarded push refuses to recreate staging after concurrent deletion'
+
+fixture concurrent-promotion
+promote '{"enabled":true}'
+set_staging "$base"
+checkout
+read_decision
+git -C "$work" rm -q "$CONFIG"
+promote
+if message="$(push_staging 2>&1)"; then
+  echo 'Guarded push unexpectedly published a superseded promotion' >&2
+  exit 1
+fi
+[[ "$message" == *'deploy/main changed after evaluation; nothing written'* ]]
+assert_equal "$(staging)" "$base"
+echo 'PASS: guarded push refuses a source superseded by a promotion that removes opt-in'
 
 fixture identical-tree
 git -C "$work" switch -q --detach "$base"
