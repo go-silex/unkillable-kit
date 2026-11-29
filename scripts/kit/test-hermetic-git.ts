@@ -1,3 +1,5 @@
+import './lib/hermetic-git'
+
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
@@ -29,26 +31,52 @@ function requireGit(args: string[], env = clean) {
   return chomp(result.stdout)
 }
 
-const createsRepo = /\b(?:git|requireGit)\b[^\n]*\b(?:init|clone)\b/
-const importsGitHelper = /\b(?:from|import)\s*['"]\.\/(?:lib\/)?hermetic-git(?:\.ts)?['"]/
+const createsShellRepo = /\bgit\b[^\n]*\b(?:init|clone)\b/
+const createsTsRepo =
+  /(?:\b(?:git|requireGit)\s*\(|['"]git['"]\s*,\s*\[?)[^;)]*?['"](?:init|clone)['"]/
+const ts = new Bun.Transpiler({ loader: 'ts' })
+// Check runtime dependencies in ESM evaluation order, not textual import lookalikes.
+const staticImports = (source: string) =>
+  ts.scanImports(source.replace(/^#![^\n]*/, '')).filter(({ kind }) => kind === 'import-statement')
 
-function inspectHarness(path: string, shell: boolean): { path: string; isolated: boolean }[] {
-  const source = readFileSync(path, 'utf8')
-  if (shell) {
-    return createsRepo.test(source)
-      ? [{ path, isolated: /lib\/hermetic-git\.sh/.test(source) }]
-      : []
+function unprotectedTsModules(
+  source: string,
+  loadFixture: (name: string) => string,
+): string[] | undefined {
+  const imports = staticImports(source)
+  const fixtures = imports.flatMap(({ path }) => {
+    const match = /^\.\/lib\/([\w-]+)(?:\.ts)?$/.exec(path)
+    if (!match || match[1] === 'hermetic-git') return []
+    const text = loadFixture(match[1])
+    return createsTsRepo.test(text) ? [{ path, text }] : []
+  })
+  if (!(createsTsRepo.test(source) || fixtures.length)) return undefined
+  const unprotected = []
+  if (!/^\.\/lib\/hermetic-git(?:\.ts)?$/.test(imports[0]?.path ?? '')) {
+    unprotected.push('suite')
   }
-  const libraries = [
-    ...source.matchAll(/\b(?:from|import)\s*['"]\.\/lib\/([\w-]+)(?:\.ts)?['"]/g),
-  ].map(([, lib]) => readFileSync(join(scripts, 'lib', `${lib}.ts`), 'utf8'))
-  const inputs = [source, ...libraries]
-  return inputs.some((input) => createsRepo.test(input))
-    ? [{ path, isolated: inputs.some((input) => importsGitHelper.test(input)) }]
-    : []
+  for (const { path, text } of fixtures) {
+    if (!/^\.\/hermetic-git(?:\.ts)?$/.test(staticImports(text)[0]?.path ?? '')) {
+      unprotected.push(path)
+    }
+  }
+  return unprotected
 }
 
-function harnesses(directory: string): { path: string; isolated: boolean }[] {
+function inspectHarness(path: string, shell: boolean): { path: string; unprotected: string[] }[] {
+  const source = readFileSync(path, 'utf8')
+  if (shell) {
+    return createsShellRepo.test(source)
+      ? [{ path, unprotected: /lib\/hermetic-git\.sh/.test(source) ? [] : ['suite'] }]
+      : []
+  }
+  const unprotected = unprotectedTsModules(source, (name) =>
+    readFileSync(join(scripts, 'lib', `${name}.ts`), 'utf8'),
+  )
+  return unprotected ? [{ path, unprotected }] : []
+}
+
+function harnesses(directory: string): { path: string; unprotected: string[] }[] {
   return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
     const path = join(directory, entry.name)
     if (entry.isDirectory()) return harnesses(path)
@@ -66,17 +94,51 @@ const discovered = harnesses(scripts).sort((a, b) => a.path.localeCompare(b.path
 suite.test(`discovered ${discovered.length} harness(es) that create git repos`, () => {
   assert.ok(discovered.length > 0, 'discovery found zero harnesses')
 })
-for (const { path, isolated } of discovered) {
+for (const { path, unprotected } of discovered) {
   const name = basename(path)
-  if (name === 'test-hermetic-git.ts') continue
   const shell = name.endsWith('.sh')
   suite.test(`${name} ${shell ? 'sources hermetic-git.sh' : 'uses hermetic-git.ts'}`, () => {
-    assert.ok(
-      isolated,
-      `${name} must use the hermetic Git helper directly or through a fixture library`,
+    assert.deepEqual(
+      unprotected,
+      [],
+      `${name}: ${shell ? 'source hermetic-git.sh' : 'import hermetic-git.ts first'} (${unprotected.join(', ')})`,
     )
   })
 }
+
+suite.test('audit rejects a fixture imported before the Git helper', () => {
+  const fixture = `import { spawnSync } from 'node:child_process'
+    spawnSync('git', ['rev-parse', 'HEAD'])
+    spawnSync('git', ['init'])`
+  const loadFixture = () => fixture
+  const helper = "import './lib/hermetic-git'"
+  const early = "import './lib/early-fixture'"
+  assert.deepEqual(unprotectedTsModules(`${early}\n${helper}`, loadFixture), [
+    'suite',
+    './lib/early-fixture',
+  ])
+  assert.deepEqual(unprotectedTsModules(`${helper}\n${early}`, loadFixture), [
+    './lib/early-fixture',
+  ])
+  assert.deepEqual(
+    unprotectedTsModules(`${helper}\n${early}`, () => `import './hermetic-git'\n${fixture}`),
+    [],
+  )
+})
+
+suite.test('audit discovers multiline Git initializers without the helper', () => {
+  const fixture = `spawnSync(
+    'git',
+    [
+      'init',
+      '-q',
+    ],
+  )`
+  assert.deepEqual(
+    unprotectedTsModules(fixture, () => ''),
+    ['suite'],
+  )
+})
 
 try {
   function linkedWorktree(name: string) {

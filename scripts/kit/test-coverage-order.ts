@@ -1,4 +1,6 @@
 // CP-COVERAGE-ORDER: characterize listing and execution in isolated Kit and Product fixtures.
+import './lib/hermetic-git'
+
 import assert from 'node:assert/strict'
 import { type SpawnSyncReturns, spawnSync } from 'node:child_process'
 import {

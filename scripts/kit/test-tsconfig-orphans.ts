@@ -1,3 +1,5 @@
+import './lib/hermetic-git'
+
 import assert from 'node:assert/strict'
 import { copyFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
