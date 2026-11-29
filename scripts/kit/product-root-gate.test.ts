@@ -14,7 +14,7 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { linkModules } from './lib/fixture-modules'
-import { recipeTasks, rootGateLaunch } from './root-gate-recipe'
+import { gateFlags, recipeTasks, rootGateLaunch } from './root-gate-recipe'
 
 const repo = join(import.meta.dirname, '../..')
 const app = 'apps/product-fixture'
@@ -123,7 +123,7 @@ function setup(root: string) {
     'scripts/kit/check-release-age-excludes.ts',
     'scripts/kit/lib/jsonc-strict.ts',
     'scripts/kit/select-tooling.ts',
-    'scripts/kit/test-coverage.sh',
+    'scripts/kit/test-coverage.ts',
     'scripts/kit/print-coverage-summary.ts',
     'config/kit/zero-edit-zones.json',
     'config/kit/bunfig.gates.toml',
@@ -139,7 +139,9 @@ function setup(root: string) {
   json('turbo.json', { tasks: { typecheck: { cache: false } } })
   put('.gitignore', 'node_modules/\n/.turbo/\n/coverage/\n/receipts/\n/event.json\n')
   const listed = checked(
-    command('bash', ['scripts/kit/test-coverage.sh'], { COVERAGE_LIST_KIT: '1' }),
+    command(process.execPath, [...gateFlags, 'run', 'scripts/kit/test-coverage.ts'], {
+      COVERAGE_LIST_KIT: '1',
+    }),
   )
   for (const path of listed.split('\n')) workspace(path, { 'test:coverage': coverage })
   workspace(kitApp, { typecheck, 'test:coverage': coverage })

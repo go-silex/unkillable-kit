@@ -51,13 +51,9 @@ seed_ok() {
     cp "${module}" "${tree}/scripts/kit/"
   done
   printf '%s\n' '{"lockfileVersion":1,"workspaces":{"":{}},"packages":{}}' >"${tree}/bun.lock"
-  cat >"${tree}/scripts/kit/test-coverage.sh" <<'EOF'
-#!/usr/bin/env bash
-if [[ "${COVERAGE_LIST_PARTS:-}" == 1 ]]; then
-  echo 'apps/example-api 2'
-elif [[ "${COVERAGE_LIST_ONLY:-}" == 1 ]]; then
-  echo 'apps/example-api'
-fi
+  cat >"${tree}/scripts/kit/test-coverage.ts" <<'EOF'
+if (process.env.COVERAGE_LIST_PARTS === '1') console.log('apps/example-api 2')
+else if (process.env.COVERAGE_LIST_ONLY === '1') console.log('apps/example-api')
 EOF
   cat >"${tree}/package.json" <<'EOF'
 {

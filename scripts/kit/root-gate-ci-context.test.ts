@@ -14,7 +14,7 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { hasSymlink, kitUpgraded } from './root-gate-ci-context'
-import { rootGateLaunch } from './root-gate-recipe'
+import { gateFlags, rootGateLaunch } from './root-gate-recipe'
 
 type BaseMove = 'none' | 'advanced' | 'unrelated'
 // The Root gate refuses an unreadable lock before it plans, so a changed lock stays valid.
@@ -60,7 +60,7 @@ function fixture(exercise: (repo: string, env: NodeJS.ProcessEnv, change: Change
         trustedDependencies: [],
         scripts: {
           'validate:full': `${rootGateLaunch} test:coverage`,
-          'test:coverage': 'bash scripts/kit/test-coverage.sh',
+          'test:coverage': `bun ${gateFlags.join(' ')} run scripts/kit/test-coverage.ts`,
         },
       }),
     )
@@ -86,14 +86,13 @@ function fixture(exercise: (repo: string, env: NodeJS.ProcessEnv, change: Change
       )
     }
     write(
-      'scripts/kit/test-coverage.sh',
-      `#!/bin/bash
-if [[ "\${COVERAGE_LIST_PARTS:-}" == 1 ]]; then
-  printf '%s\\n' 'apps/example-api 2' 'apps/fixture-api 3'
-else
-  printf '%s\\n' apps/example-api packages/core apps/example-web apps/fixture-api
-  if [[ -f apps/fixture-web/package.json ]]; then echo apps/fixture-web; fi
-fi
+      'scripts/kit/test-coverage.ts',
+      `import { existsSync } from 'node:fs'
+if (process.env.COVERAGE_LIST_PARTS === '1') console.log('apps/example-api 2\\napps/fixture-api 3')
+else {
+  console.log('apps/example-api\\npackages/core\\napps/example-web\\napps/fixture-api')
+  if (existsSync('apps/fixture-web/package.json')) console.log('apps/fixture-web')
+}
 `,
     )
     for (const name of readdirSync(import.meta.dirname)) {
