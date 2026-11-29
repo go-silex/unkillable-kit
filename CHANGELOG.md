@@ -4,6 +4,11 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+### Root
+
+- Root gate tasks ignore inherited scanner root and policy overrides; scanner self-tests
+  can still set them when invoking scanners directly (go-silex/unkillable-kit#273).
+
 ## unkillable-kit/v0.16.0 — 2026-11-29
 
 ### Root

@@ -14,6 +14,34 @@ export const gateFlags = ['--no-env-file', '--config=config/kit/bunfig.gates.tom
 /** The launch every lane recipe (`validate:full`, `validate:tooling`) starts with. */
 export const rootGateLaunch = `bun ${gateFlags.join(' ')} run scripts/kit/root-gate.ts`
 
+export const scannerEnvOverrides = [
+  // Fixture roots must not redirect a scanner away from the checkout.
+  'ACTIONS_PIN_ROOT',
+  'ADR_FRONTMATTER_ROOT',
+  'BAR_SSOT_ROOT',
+  'BUN_VERSION_ROOT',
+  'DEBT_ROOT',
+  'DOC_HYGIENE_ROOT',
+  'EXTRACT_ROOT',
+  'IMPORT_BOUNDARY_ROOT',
+  'LOCK_PROVENANCE_ROOT',
+  'LOCK_RANGES_ROOT',
+  'MIGRATIONS_CONTRACT_ROOT',
+  'QUALIFIED_REFS_ROOT',
+  'STACK_CONTRACT_ROOT',
+  'TSCONFIG_ORPHANS_ROOT',
+  'TS_MAJOR_ROOT',
+  'WRANGLER_MIG_ROOT',
+  'ZERO_EDIT_ROOT',
+  // Debt settings must not downgrade suppressions or disable or defer expiry checks.
+  'DEBT_UNTAGGED_MODE',
+  'DEBT_EXPIRY_MODE',
+  'DEBT_EXPIRY_MONTHS',
+  // Extraction and zero-edit must enforce the checkout's rules, not invoker policy.
+  'EXTRACT_ORPHAN_FAIL',
+  'ZERO_EDIT_ZONES_FILE',
+] as const
+
 /**
  * The environment of a task. Bun reads `BUN_OPTIONS` in every runtime, so `--no-env-file` there
  * keeps a cwd `.env` out of every Bun runtime that the task starts with its inherited environment,
@@ -22,11 +50,13 @@ export const rootGateLaunch = `bun ${gateFlags.join(' ')} run scripts/kit/root-g
  */
 export function gateEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   const invoker = env.ROOT_GATE_INVOKER_BUN_OPTIONS ?? env.BUN_OPTIONS ?? ''
-  return {
+  const taskEnv: NodeJS.ProcessEnv = {
     ...env,
     ROOT_GATE_INVOKER_BUN_OPTIONS: invoker,
     BUN_OPTIONS: [invoker, '--no-env-file'].filter(Boolean).join(' '),
   }
+  for (const name of scannerEnvOverrides) delete taskEnv[name]
+  return taskEnv
 }
 
 /**

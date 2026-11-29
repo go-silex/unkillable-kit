@@ -56,8 +56,8 @@ coverage, Wrangler state and its compose proof. So a tooling self-test works on 
 tracked files, and reads no part of the live tree that `validate:full` writes: when it walks,
 scans or archives a live folder, it leaves those parts out. What it creates goes to a temporary
 folder. The caches that tools keep under `node_modules` are the exception on both counts. The
-current-tree check behind a self-test runs in `validate:full`: its package script unsets the
-variable that points the scanner at a fixture, and the wrangler migrations scan fails when it
+current-tree check behind a self-test runs in `validate:full`: the runner drops inherited scanner
+root and policy overrides. The wrangler migrations scan fails when it
 found no config. A binary that both lanes may fetch into the repository cache reaches its path
 by a rename within the folder of that path.
 
