@@ -4,11 +4,31 @@ set -euo pipefail
 # One stream, so the lines of a lane keep their order whatever Lefthook does with stderr.
 exec 2>&1
 
+# The lanes check the checkout: refuse an update that pushes another object, whatever the
+# selector reports. Git writes `<local ref> <local object> <remote ref> <remote object>`, and
+# only the local ref, the source as typed, may hold spaces.
+updates="$(cat)"
+checkout="$(git rev-parse --verify 'HEAD^{commit}')"
+while IFS= read -r update; do
+  [ -n "$update" ] || continue
+  read -ra fields <<<"$update"
+  if [ "${#fields[@]}" -lt 4 ]; then
+    echo "pre-push: refusing push: unreadable update: ${update}"
+    exit 2
+  fi
+  object="${fields[${#fields[@]} - 3]}"
+  [ "$object" != 0000000000000000000000000000000000000000 ] || continue
+  pushed="$(git rev-parse --verify --quiet --end-of-options "${object}^{commit}")" || pushed=
+  if [ "$pushed" != "$checkout" ]; then
+    echo "pre-push: refusing push: ${object} is not the checked-out commit, which the lanes check"
+    exit 2
+  fi
+done <<<"$updates"
+
 # The selector reads the checkout before a lane starts: a lane writes there while it runs.
 # It skips the tooling lane only with status 3 and the line `tooling lane: skip`, and refuses
 # the push with 2. Any other outcome, such as Bun's 1 for a selector that cannot load or that
 # throws, is no decision: the lane runs.
-updates="$(cat)"
 selection=0
 decision="$(bun scripts/kit/select-tooling.ts --pre-push "$1" <<<"$updates")" || selection=$?
 [ -z "$decision" ] || printf '%s\n' "$decision"
@@ -16,19 +36,6 @@ if [ "$selection" -eq 2 ]; then
   exit 2
 fi
 if [ "$selection" -ne 0 ] && { [ "$selection" -ne 3 ] || [ "$decision" != 'tooling lane: skip' ]; }; then
-  # The lanes check the checkout, and without a decision nothing has checked that the push
-  # sends it: refuse an update of another object, as the selector does.
-  checkout="$(git rev-parse --verify 'HEAD^{commit}')"
-  while read -r _ object _ _; do
-    if [ -z "$object" ] || [ "$object" = 0000000000000000000000000000000000000000 ]; then
-      continue
-    fi
-    pushed="$(git rev-parse --verify --quiet --end-of-options "${object}^{commit}")" || pushed=
-    if [ "$pushed" != "$checkout" ]; then
-      echo "pre-push: tooling selector exit ${selection} without a decision, and ${object} is not the checked-out commit: refusing push"
-      exit 2
-    fi
-  done <<<"$updates"
   echo "pre-push: tooling selector exit ${selection} without a decision: the tooling lane runs"
   selection=0
 fi

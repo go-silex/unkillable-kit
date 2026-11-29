@@ -120,7 +120,7 @@ function push(
   return child.status
 }
 // Drive the selection lines of both callers as written, with a stand-in selector: only a
-// selector that decided may skip the lane, and the hook refuses a push the lanes cannot attest.
+// selector that decided may skip the lane, and the hook refuses a push the lanes cannot check.
 function callers() {
   const shell = { ...env }
   // Bash reads these at startup; the callers must start as on a clean runner.
@@ -159,25 +159,43 @@ function callers() {
   const output = join(callerRoot, 'github-output')
   const both = ['validate:full', 'validate:tooling']
   const loadFailure = "throw new Error('cannot load')\n"
-  for (const [name, selector, object, hook, ci] of [
-    ['selector that throws while it loads', loadFailure, checkout, both, 'true'],
-    ['selector whose import does not resolve', "import './not-there'\n", checkout, both, 'true'],
-    ['skip status without the decision', `process.exitCode = ${SKIP}\n`, checkout, both, 'true'],
-    ['no decision, on an annotated tag of the checkout', loadFailure, tag, both, null],
-    ['no decision, on a deletion', loadFailure, '0'.repeat(40), both, null],
-    ['no decision, on a push of another commit', loadFailure, older, null, null],
-    ['deliberate run', "console.log('tooling lane: run')\n", checkout, both, 'true'],
+  const run = "console.log('tooling lane: run')\n"
+  const update = (object: string, source = 'refs/heads/topic') =>
+    `${source} ${object} refs/heads/topic ${'0'.repeat(40)}\n`
+  for (const [name, selector, updates, hook, ci] of [
+    ['selector that throws while it loads', loadFailure, update(checkout), both, 'true'],
+    [
+      'selector whose import does not resolve',
+      "import './not-there'\n",
+      update(checkout),
+      both,
+      'true',
+    ],
+    [
+      'skip status without the decision',
+      `process.exitCode = ${SKIP}\n`,
+      update(checkout),
+      both,
+      'true',
+    ],
+    ['annotated tag of the checkout', loadFailure, update(tag), both, null],
+    ['deletion', loadFailure, update('0'.repeat(40)), both, null],
+    ['source with spaces', loadFailure, update(checkout, ':/fixture checkout'), both, null],
+    ['another commit, no decision', loadFailure, update(older), null, null],
+    ['another commit, decision to run', run, update(older), null, null],
+    ['another commit beside the checkout', run, update(checkout) + update(older), null, null],
+    ['deliberate run', run, update(checkout), both, 'true'],
     [
       'deliberate skip',
       `console.log('tooling lane: skip')\nprocess.exitCode = ${SKIP}\n`,
-      checkout,
+      update(checkout),
       ['validate:full'],
       'false',
     ],
     [
       'refused push',
       "console.error('tooling lane: refusing push (fixture)')\nprocess.exitCode = 2\n",
-      checkout,
+      update(checkout),
       null,
       null,
     ],
@@ -187,7 +205,7 @@ function callers() {
       cwd: callerRoot,
       env: shell,
       encoding: 'utf8',
-      input: `refs/heads/topic ${object} refs/heads/topic ${'0'.repeat(40)}\n`,
+      input: updates,
     })
     assert.equal(pushed.status, hook ? 0 : 2, `hook, ${name}:\n${pushed.stdout}`)
     assert.deepEqual(

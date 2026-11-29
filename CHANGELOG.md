@@ -21,9 +21,9 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   decision now runs the tooling lane, in the pre-push hook and in the CI step _Select tooling
   lane_, which also writes a warning. Before, Bun's status 1 for such a selector read as a decision
   to skip. Only the selector's decision skips the lane: status 3 with the line
-  `tooling lane: skip`; 2 still refuses a push. Without a decision, the hook refuses a push of
-  another commit than the checkout, which its lanes cannot check. Products inherit the hook and
-  the workflow with the Kit upgrade (go-silex/unkillable-kit#272).
+  `tooling lane: skip`; 2 still refuses a push. Whatever the selector reports, the hook now
+  refuses an update that does not push the checked-out commit, which its lanes check. Products
+  inherit the hook and the workflow with the Kit upgrade (go-silex/unkillable-kit#272).
 
 ## unkillable-kit/v0.13.0 — 2026-11-29
 
