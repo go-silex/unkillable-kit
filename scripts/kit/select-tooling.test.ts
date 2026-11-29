@@ -13,6 +13,7 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { hermeticGitEnv } from './lib/hermetic-git'
 
 const source = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const root = mkdtempSync(join(tmpdir(), 'tooling-selector-'))
@@ -21,15 +22,11 @@ const callerRoot = mkdtempSync(join(tmpdir(), 'tooling-selector-callers-'))
 // Only this status skips the tooling lane. Bun ends a selector that cannot load with 1.
 const SKIP = 3
 const env: NodeJS.ProcessEnv = {
-  ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GITHUB_'))),
+  ...hermeticGitEnv(
+    Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GITHUB_'))),
+  ),
   GITHUB_REPOSITORY: 'kit',
-  GIT_CONFIG_NOSYSTEM: '1',
-  GIT_CONFIG_GLOBAL: '/dev/null',
-  GIT_DIR: '',
-  GIT_WORK_TREE: '',
 }
-delete env.GIT_DIR
-delete env.GIT_WORK_TREE
 function git(...args: string[]): string {
   return execFileSync('git', args, {
     cwd: root,
@@ -447,12 +444,18 @@ try {
   put('LIVE-NOTES.md', 'notes, amended')
   head = commit('root-level file read live')
   assert.equal(select('--base', beforeChange, '--head', head), 0, 'live root-level file runs')
+  put('scripts/kit/test-live-ts-root.ts', "readFileSync(join(root, 'TYPED-NOTES.md'))\n")
+  put('TYPED-NOTES.md', 'notes')
+  beforeChange = commit('typed root-level reference')
+  put('TYPED-NOTES.md', 'notes, amended')
+  head = commit('typed root-level file read live')
+  assert.equal(select('--base', beforeChange, '--head', head), 0, 'typed live root-level file runs')
   put('scripts/kit/test-live-path.ts', "readFileSync(join(source, 'docs/live/notes.md'))\n")
   beforeChange = commit('literal path with a directory')
   put('docs/live/notes.md', 'changed')
   head = commit('literal path change')
   assert.equal(select('--base', beforeChange, '--head', head), 0, 'literal path change runs')
-  put('scripts/kit/test-live-dir.sh', `ls "\${ROOT}/apps/demo/migrations"\n`)
+  put('scripts/kit/test-live-dir.ts', "readdirSync(join(root, 'apps/demo/migrations'))\n")
   beforeChange = commit('directory reference')
   put('apps/demo/src/index.ts', 'changed')
   head = commit('sibling of the referenced directory')

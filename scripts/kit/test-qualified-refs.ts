@@ -1,0 +1,272 @@
+import assert from 'node:assert/strict'
+import {
+  accessSync,
+  constants,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+import { createGateLaunch } from './lib/gate-launch'
+import { hermeticGitEnv } from './lib/hermetic-git'
+import { createSuite, run, tempDir } from './lib/self-test'
+
+const root = resolve(import.meta.dir, '../..')
+const scanner = join(root, 'scripts/kit/check-qualified-refs.ts')
+assert.ok(existsSync(scanner), `missing ${scanner}`)
+const hook = 'scripts/kit/lefthook-commit-msg.sh'
+const commitlint = 'node_modules/.bin/commitlint'
+const lefthook = 'node_modules/.bin/lefthook'
+const gateConfig = 'config/kit/bunfig.gates.toml'
+const flags = ['--no-env-file', `--config=${gateConfig}`]
+const launch = createGateLaunch(root, scanner)
+const suite = createSuite('qualified refs')
+const env = hermeticGitEnv()
+
+function git(cwd: string, ...args: string[]) {
+  const { code, stdout, stderr } = run('git', args, { cwd, env })
+  assert.equal(code, 0, stdout + stderr)
+}
+
+function requireExecutable(path: string, name: string) {
+  try {
+    accessSync(join(root, path), constants.X_OK)
+  } catch (cause) {
+    throw new Error(`${name} is not installed (run bun install)`, { cause })
+  }
+}
+
+const ok = 'check-qualified-refs: OK'
+const mdBareMarker = 'README.md:1: bare issue reference #12' // qualified-refs:ignore — fixture data
+const cases = [
+  ['md-bare', 'README.md', 'Fixed in #12.', 1, mdBareMarker], // qualified-refs:ignore — fixture data
+  [
+    'md-link-label',
+    'README.md',
+    'See [#12](https://github.com/Roxabi/roxabi-boilerplate-cf/issues/12).',
+    1,
+    mdBareMarker,
+  ], // qualified-refs:ignore — fixture data
+  [
+    'ts-comment-bare',
+    'src/a.ts',
+    '// retry once (#318)', // qualified-refs:ignore — fixture data
+    1,
+    'src/a.ts:1: bare issue reference #318', // qualified-refs:ignore — fixture data
+  ], // qualified-refs:ignore — fixture data
+  ['sh-message-bare', 'run.sh', 'echo "see #7"', 1, 'run.sh:1: bare issue reference #7'], // qualified-refs:ignore — fixture data
+  [
+    'json-bare',
+    'config.json',
+    '{ "description": "kit apps (#318)" }', // qualified-refs:ignore — fixture data
+    1,
+    'config.json:1: bare issue reference #318', // qualified-refs:ignore — fixture data
+  ], // qualified-refs:ignore — fixture data
+  ['md-range', 'docs.md', 'Children #27–#36.', 1, 'docs.md:1: bare issue reference #27'], // qualified-refs:ignore — fixture data
+  [
+    'md-qualified',
+    'README.md',
+    'Fixed in Roxabi/roxabi-boilerplate-cf#12 and go-silex/silex-boilerplate#14, range Roxabi/roxabi-boilerplate-cf#27–36.',
+    0,
+    ok,
+  ],
+  [
+    'md-url',
+    'README.md',
+    'See https://github.com/Roxabi/roxabi-boilerplate-cf/issues/12#issuecomment-1 and [x](https://github.com/Roxabi/roxabi-boilerplate-cf/pull/12).',
+    0,
+    ok,
+  ],
+  [
+    'md-anchor',
+    'README.md',
+    `Jump to [section](#12-steps) or [other](docs.md#3-more), repo evilmartians/lefthook#1475, \`\${#1}\`, &#123;.`,
+    0,
+    ok,
+  ], // qualified-refs:ignore — fixture data
+  ['ts-color', 'src/a.tsx', 'const bg = "bg-[#333] #1a2b3c #112233 #fff #ff0000"', 0, ok], // qualified-refs:ignore — fixture data
+  ['sh-shebang', 'run.sh', `#!/usr/bin/env bash\n# $# args, \${#arr[@]} items`, 0, ok],
+  [
+    'debt-pin',
+    'src/a.ts',
+    '// biome-ignore lint/suspicious/noExplicitAny: boundary — DEBT:zod-boundary #68',
+    0,
+    ok,
+  ], // qualified-refs:ignore — fixture data
+  ['ignore-marker', 'README.md', 'color #333 qualified-refs:ignore fixture data', 0, ok],
+  ['migration-excluded', 'apps/api/migrations/0001_init.sql', '-- init (#12)', 0, ok], // qualified-refs:ignore — fixture data
+  [
+    'sql-outside-migrations',
+    'scripts/seed.sql',
+    '-- seed (#12)', // qualified-refs:ignore — fixture data
+    1,
+    'scripts/seed.sql:1: bare issue reference',
+  ], // qualified-refs:ignore — fixture data
+  ['unscanned-ext', 'notes.png.bak', 'binary-ish #12', 0, ok], // qualified-refs:ignore — fixture data
+] as const
+
+const bareMessage = 'feat(tasks): add tasks\n\nsee #12' // qualified-refs:ignore — fixture data
+const cleanMessage = 'feat(tasks): add tasks'
+const messages = [
+  ['scope with issue number rejected', 1, 'feat(#240): add tasks'], // qualified-refs:ignore — fixture data
+  ['bare ref in header rejected', 1, 'fix(tasks): retry once, closes #240'], // qualified-refs:ignore — fixture data
+  ['bare ref in body rejected', 1, bareMessage],
+  ['bare ref in trailer rejected', 1, 'feat(tasks): add tasks\n\nCloses #12'], // qualified-refs:ignore — fixture data
+  ['plain scope accepted', 0, cleanMessage],
+  [
+    'qualified trailer accepted',
+    0,
+    'feat(tasks): add tasks\n\nRefs: Roxabi/roxabi-boilerplate-cf#240',
+  ],
+  [
+    'qualified closing trailer accepted',
+    0,
+    'feat(tasks): add tasks\n\nCloses Roxabi/roxabi-boilerplate-cf#240',
+  ],
+  [
+    'url accepted',
+    0,
+    'feat(tasks): add tasks\n\nSee https://github.com/Roxabi/roxabi-boilerplate-cf/issues/240',
+  ],
+] as const
+
+const permissive =
+  '{"extends":["@commitlint/config-conventional"],"rules":{"type-enum":[2,"always",["feat","fix","wip"]]}}'
+const shadows = [
+  ['rc-json', '.commitlintrc.json', permissive, 'unpinned', false],
+  [
+    'package-yaml',
+    'package.yaml',
+    'commitlint:\n  extends: ["@commitlint/config-conventional"]\n  rules:\n    type-enum: [2, always, [feat, fix, wip]]',
+    'unpinned',
+    false,
+  ],
+  ['meta-config', '.config/config.json', `{"commitlint":${permissive}}`, 'unpinned', false],
+  ['meta-exec-cjs', '.config/config.cjs', 'process.exit(0)', 'pinned', false],
+  ['meta-exec-mjs', '.config/config.mjs', 'process.exit(0)', 'pinned', false],
+  [
+    'meta-options-json',
+    '.config/config.json',
+    '{"cosmiconfig":{"applyPackagePropertyPathToConfiguration":true,"packageProp":"rules"}}',
+    'pinned',
+    true,
+  ],
+] as const
+
+function shadowFixture(cwd: string, path: string, content: string) {
+  mkdirSync(dirname(join(cwd, path)), { recursive: true })
+  git(cwd, 'init', '-q')
+  for (const file of [
+    gateConfig,
+    'commitlint.config.ts',
+    'scripts/kit/lib/bare-issue-ref.ts',
+    'lefthook.yml',
+    hook,
+  ]) {
+    const dest = join(cwd, file)
+    mkdirSync(dirname(dest), { recursive: true })
+    copyFileSync(join(root, file), dest)
+  }
+  symlinkSync(join(root, 'node_modules'), join(cwd, 'node_modules'), 'dir')
+  writeFileSync(join(cwd, path), `${content}\n`)
+  writeFileSync(join(cwd, 'msg.txt'), `${bareMessage}\n`)
+  writeFileSync(join(cwd, 'ok.txt'), `${cleanMessage}\n`)
+}
+
+function hookRun(cwd: string, kind: 'hook' | 'pinned' | 'unpinned', message: string) {
+  const options = { cwd, env, mergeOutput: true }
+  if (kind === 'hook') return run(`./${lefthook}`, ['run', 'commit-msg', message], options)
+  if (kind === 'unpinned') return run('bunx', ['commitlint', '--edit', message], options)
+  return run(
+    'bun',
+    [...flags, commitlint, '--config', 'commitlint.config.ts', '--edit', message],
+    options,
+  )
+}
+
+function assertHookRef({ code, stdout }: { code: number; stdout: string }) {
+  assert.notEqual(code, 0, stdout)
+  assert.ok(stdout.includes('no-bare-issue-ref'), stdout)
+}
+
+console.log('== qualified refs self-test ==')
+const tmp = tempDir('qualified-refs.')
+try {
+  for (const [name, path, content, expected, marker] of cases) {
+    const cwd = join(tmp, name)
+    mkdirSync(dirname(join(cwd, path)), { recursive: true })
+    git(cwd, 'init', '-q')
+    writeFileSync(join(cwd, path), `${content}\n`)
+    suite.test(name, () => {
+      const { code, stdout } = run('bun', [...launch.flags, scanner], {
+        env: { ...env, QUALIFIED_REFS_ROOT: cwd },
+        mergeOutput: true,
+      })
+      assert.equal(code, expected, stdout)
+      assert.ok(stdout.includes(marker), stdout)
+    })
+  }
+  // A cwd .env or bunfig preload can re-point the root unless package.json's flags close it.
+  launch.assertLaunch(suite, tmp, 'QUALIFIED_REFS_ROOT', join(tmp, 'md-bare'), mdBareMarker)
+
+  requireExecutable(commitlint, 'commitlint')
+  const messagePath = join(tmp, 'lint-msg.txt')
+  for (const [name, expected, message] of messages) {
+    writeFileSync(messagePath, `${message}\n`)
+    suite.test(`commitlint: ${name}`, () => {
+      const { code, stdout } = run('bash', [hook, messagePath], {
+        cwd: root,
+        env,
+        mergeOutput: true,
+      })
+      assert.equal(code, expected, stdout)
+    })
+  }
+
+  // The old runner provides the positive control; Lefthook must still enforce Kit policy.
+  requireExecutable(lefthook, 'lefthook')
+  for (const [name, path, content, control, refuseClean] of shadows) {
+    const cwd = join(tmp, `shadow-${name}`)
+    shadowFixture(cwd, path, content)
+    const effect = refuseClean
+      ? 'makes the previous runner refuse a clean message'
+      : 'lets the previous runner accept a bare ref'
+    suite.test(`commit-msg control: planted ${path} ${effect}`, () => {
+      const { code, stdout } = hookRun(cwd, control, refuseClean ? 'ok.txt' : 'msg.txt')
+      if (refuseClean) assert.notEqual(code, 0, stdout)
+      else assert.equal(code, 0, stdout)
+    })
+    suite.test(`commit-msg hook: planted ${path} does not replace the kit policy`, () => {
+      assertHookRef(hookRun(cwd, 'hook', 'msg.txt'))
+    })
+    suite.test(`commit-msg hook: a clean message passes with planted ${path}`, () => {
+      const { code, stdout } = hookRun(cwd, 'hook', 'ok.txt')
+      assert.equal(code, 0, stdout)
+    })
+  }
+
+  // commitlint looks up core.commentChar in the process cwd, not in --cwd.
+  const cwd = join(tmp, 'shadow-comment-char')
+  shadowFixture(cwd, '.gitkeep', '')
+  git(cwd, 'config', 'core.commentChar', ';')
+  writeFileSync(join(cwd, 'hash.txt'), 'feat(tasks): add tasks\n\n#12\n') // qualified-refs:ignore — fixture data
+  suite.test(
+    'commit-msg control: in-place runner rejects a hash issue line when commentChar is not hash',
+    () => {
+      assertHookRef(hookRun(cwd, 'pinned', 'hash.txt'))
+    },
+  )
+  suite.test('commit-msg hook: checkout commentChar still rejects a hash issue line', () => {
+    assertHookRef(hookRun(cwd, 'hook', 'hash.txt'))
+  })
+  suite.test('commit-msg hook: a clean message passes with a checkout commentChar', () => {
+    const { code, stdout } = hookRun(cwd, 'hook', 'ok.txt')
+    assert.equal(code, 0, stdout)
+  })
+  suite.finish()
+} finally {
+  rmSync(tmp, { recursive: true, force: true })
+}

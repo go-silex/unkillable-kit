@@ -4,6 +4,9 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+- Kit gate self-tests now run on Bun with the existing `bun run test:*` commands
+  (go-silex/unkillable-kit#306).
+
 ## unkillable-kit/v0.16.0 — 2026-11-29
 
 ### Root

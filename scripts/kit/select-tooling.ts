@@ -53,12 +53,10 @@ function git(args: string[]): string {
   })
 }
 
-// A new self-test can introduce a source input outside the declared classes. Treat its
-// references to the checkout as inputs too: a `$ROOT/<path>` reference (a directory covers
-// its files) or a root-relative path with a directory part written anywhere in the test.
-// A bare root-level name counts only as `$ROOT/<name>`: self-tests also write names such as
-// CHANGELOG.md inside fixture repositories, and a live probe of a current-tree check is
-// covered by `validate:full`, not by this lane.
+// Self-tests can read live checkout inputs outside the declared classes. Match shell
+// `$ROOT/<path>` and TypeScript `join(root, '<path>')` references, including directories.
+// A bare root-level name counts only when anchored to a checkout variable: fixture
+// names such as CHANGELOG.md must not force a tooling run.
 function testReferences(path: string): boolean {
   const dir = join(root, 'scripts/kit')
   const tests = readdirSync(dir).filter(
@@ -68,10 +66,10 @@ function testReferences(path: string): boolean {
     const text = readFileSync(join(dir, name), 'utf8')
     if (path.includes('/') && text.includes(path)) return true
     const refs = text.matchAll(
-      /(?:\$\{(?:ROOT|REPO_ROOT)\}|\$(?:ROOT|REPO_ROOT))\/([A-Za-z0-9_.@/-]+)/g,
+      /(?:\$\{(?:ROOT|REPO_ROOT)\}|\$(?:ROOT|REPO_ROOT))\/([A-Za-z0-9_.@/-]+)|\b(?:join|resolve)\(\s*(?:ROOT|REPO_ROOT|root|repoRoot)\s*,\s*['"]([A-Za-z0-9_.@/-]+)['"]/g,
     )
     for (const match of refs) {
-      const ref = match[1].replace(/\/$/, '')
+      const ref = (match[1] ?? match[2]).replace(/\/$/, '')
       if (path === ref || path.startsWith(`${ref}/`)) return true
     }
     return false
