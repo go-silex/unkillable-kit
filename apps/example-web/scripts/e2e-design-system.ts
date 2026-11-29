@@ -9,7 +9,7 @@
  *   4. Chromium: Playwright-managed (default) or CHROME_PATH / system Chrome
  *
  * Usage:
- *   bun apps/example-web/scripts/e2e-design-system.mjs
+ *   bun apps/example-web/scripts/e2e-design-system.ts
  *   # or: bun run --filter @kit/example-web test:e2e:design-system
  *
  * Env:
@@ -19,17 +19,17 @@
  *   E2E_DEMO_EMAIL / E2E_DEMO_PASSWORD  (dev/test defaults only)
  */
 import { accessSync, constants as fsConstants } from 'node:fs'
-import { chromium } from 'playwright-core'
+import { chromium, type Locator } from 'playwright-core'
 
 const BASE = process.env.E2E_BASE_URL ?? 'http://127.0.0.1:5173'
 const API = process.env.E2E_API_URL ?? 'http://127.0.0.1:8787'
 const DEMO_EMAIL = process.env.E2E_DEMO_EMAIL ?? 'demo@kit.local'
 const DEMO_PASSWORD = process.env.E2E_DEMO_PASSWORD ?? 'demo-password-change-me'
 
-const pageErrors = []
-const consoleErrors = []
+const pageErrors: string[] = []
+const consoleErrors: string[] = []
 
-function fileExists(path) {
+function fileExists(path: string) {
   try {
     accessSync(path, fsConstants.X_OK)
     return true
@@ -69,7 +69,7 @@ function resolveBrowserExecutable() {
   )
 }
 
-async function pollHttpOk(url, { timeoutMs = 30_000, intervalMs = 500, label = url } = {}) {
+async function pollHttpOk(url: string, { timeoutMs = 30_000, intervalMs = 500, label = url } = {}) {
   const deadline = Date.now() + timeoutMs
   let lastErr = 'not started'
   while (Date.now() < deadline) {
@@ -89,7 +89,7 @@ async function pollHttpOk(url, { timeoutMs = 30_000, intervalMs = 500, label = u
   throw new Error(`Health poll timeout (${label}): ${lastErr}`)
 }
 
-function assertClean(phase) {
+function assertClean(phase: string) {
   const all = [...pageErrors, ...consoleErrors]
   const bad = all.filter((m) =>
     /Base UI|MenuGroupContext|must be used within|DialogRootContext|TypeError|ReferenceError/i.test(
@@ -171,7 +171,7 @@ try {
   await firstTab.press('ArrowRight')
   await secondTab.and(page.locator(':focus[aria-selected="true"]')).waitFor({ state: 'visible' })
   await tabsSection
-    .getByRole('tabpanel', { name: await secondTab.textContent(), exact: true })
+    .getByRole('tabpanel', { name: (await secondTab.textContent()) as string, exact: true })
     .waitFor({ state: 'visible' })
   assertClean('tabs keyboard navigation')
 
@@ -179,7 +179,7 @@ try {
    * Base UI overlays can leave Playwright's real click stuck on "performing click action".
    * dispatchEvent + wait for result is still event-driven (no sleep correctness).
    */
-  async function openOverlay(buttonName, resultLocator) {
+  async function openOverlay(buttonName: string, resultLocator: Locator) {
     const btn = page.getByRole('button', { name: buttonName })
     await btn.waitFor({ state: 'visible', timeout: 10_000 })
     await btn.dispatchEvent('click')

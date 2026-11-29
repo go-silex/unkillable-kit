@@ -19,7 +19,7 @@ function isProduct(): boolean {
       '--no-env-file',
       `--config=${join(ROOT, 'config/kit/bunfig.gates.toml')}`,
       'run',
-      join(ROOT, 'scripts/kit/resolve-tree-identity.mjs'),
+      join(ROOT, 'scripts/kit/resolve-tree-identity.ts'),
     ],
     {
       cwd: ROOT,

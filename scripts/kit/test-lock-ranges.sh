@@ -539,7 +539,7 @@ for mode in literal escaped nested; do
   DUP="$TMP/dup-$mode"
   rm -rf "$DUP"
   cp -a "$HOIST" "$DUP"
-  node "$ROOT/scripts/kit/lib/inject-lock-duplicate.mjs" "$DUP/bun.lock" "$mode"
+  bun --no-env-file --config="${ROOT}/config/kit/bunfig.gates.toml" "$ROOT/scripts/kit/lib/inject-lock-duplicate.ts" "$DUP/bun.lock" "$mode"
   git -C "$DUP" add bun.lock && git -C "$DUP" commit -qm "dup-$mode"
   # Verdict must not depend on TMPDIR: escaped case under node_modules/.cache/tmp
   if [[ "$mode" == escaped ]]; then

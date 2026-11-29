@@ -251,11 +251,12 @@ try {
   mkdirSync(join(root, 'scripts/kit'), { recursive: true })
   for (const name of [
     'select-tooling.ts',
-    'resolve-tree-identity.mjs',
+    'resolve-tree-identity.ts',
     'root-gate-ci-context.ts',
     'root-gate-enrollment.ts',
   ])
     cpSync(join(source, 'scripts/kit', name), join(root, 'scripts/kit', name))
+  put('config/kit/bunfig.gates.toml', '')
   put(
     'config/kit/zero-edit-zones.json',
     JSON.stringify({

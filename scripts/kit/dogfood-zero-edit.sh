@@ -881,7 +881,7 @@ pc_scrub() {
 
 pc_classify() {
   local tree="$1" want_mode="$2" want_id="$3" out
-  out="$(pc_scrub ROOT="$tree" node "$ROOT/scripts/kit/resolve-tree-identity.mjs")"
+  out="$(pc_scrub ROOT="$tree" bun --no-env-file --config="${ROOT}/config/kit/bunfig.gates.toml" "$ROOT/scripts/kit/resolve-tree-identity.ts")"
   if [[ "$out" != "mode=${want_mode} identity=${want_id}" ]]; then
     pc_fail "${tree} classify want mode=${want_mode} identity=${want_id}, got ${out}"
   fi

@@ -22,17 +22,19 @@ const config: KnipConfig = {
       // Shell, workflow and spawn entrypoints Knip's script parser cannot see.
       // package.json exports of @kit/* stay entries via each workspace manifest — do not override those.
       entry: [
+        'commitlint.config.ts',
         'scripts/kit/configure-product-dependabot.cjs',
-        'scripts/kit/lib/product-dependabot.cjs',
+        'scripts/kit/configure-product-dependabot.ts',
+        'scripts/kit/lib/product-dependabot.ts',
         'scripts/kit/extract-compose-proof.ts',
         'scripts/kit/extract-residency.ts',
-        'scripts/kit/print-coverage-summary.mjs',
-        'scripts/kit/resolve-tree-identity.mjs',
+        'scripts/kit/print-coverage-summary.ts',
+        'scripts/kit/resolve-tree-identity.ts',
         'scripts/kit/root-gate-coverage-floors.ts',
         'scripts/kit/lib/merge-gate.cjs',
         'scripts/kit/lib/head-authorization.cjs',
         'scripts/kit/lib/build-hoist-fixture.ts',
-        'scripts/kit/lib/inject-lock-duplicate.mjs',
+        'scripts/kit/lib/inject-lock-duplicate.ts',
         'scripts/kit/lib/materialize-memory-selftest.ts',
         'scripts/kit/lib/materialize-partial-clone-selftest.ts',
         'scripts/kit/lib/materialize-raw-paths-selftest.ts',
