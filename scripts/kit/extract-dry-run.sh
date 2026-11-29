@@ -54,10 +54,11 @@ search_changelog_runtime_import() (
   local src="$PWD/$1/src"
   [[ -d "$src" ]] || return 1
   cd "$GATE_ROOT" || exit 1
-  node --input-type=module - "$src" <<'NODE'
+  bun --no-env-file --config="$GATE_BUNFIG" - "$src" <<'JS'
 import { readdirSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, relative } from 'node:path'
 import { parseSync, Visitor } from 'oxc-parser'
+import { runtimeExtension, shippingSource } from './scripts/kit/root-gate-better-auth-source.ts'
 
 const [src] = process.argv.slice(2)
 const specifiers = new Set(['@kit/changelog', '@kit/changelog/server', '@kit/changelog/react'])
@@ -87,12 +88,11 @@ function isRuntimeImport(node) {
 function hasImport(dir) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const path = join(dir, entry.name)
+    const sourcePath = relative(src, path)
     if (entry.isDirectory()) {
-      if (entry.name === 'node_modules' || entry.name === '__tests__' || (dir === src && entry.name === 'test')) continue
-      if (hasImport(path)) return true
+      if (shippingSource(`${sourcePath}/`) && hasImport(path)) return true
     }
-    if (!entry.isFile() || !/\.[cm]?[jt]sx?$/.test(entry.name) ||
-      /\.(?:test|spec)\./.test(entry.name) || /\.d\.[cm]?ts$/.test(entry.name)) continue
+    if (!entry.isFile() || !runtimeExtension.test(sourcePath) || !shippingSource(sourcePath)) continue
     const { program, errors } = parseSync(path, readFileSync(path, 'utf8'))
     if (errors.length) continue
     if (program.body.some(isRuntimeImport)) return true
@@ -103,7 +103,7 @@ function hasImport(dir) {
 }
 
 process.exitCode = hasImport(src) ? 0 : 1
-NODE
+JS
 )
 
 echo "== extract-dry-run: mode=${MODE} identity=${IDENTITY} classified=${CLASSIFIED} =="

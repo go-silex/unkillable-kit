@@ -1,13 +1,13 @@
 import { ChangelogView } from '@kit/changelog/react'
 import { Button, Skeleton } from '@kit/ui'
 import { PageHeader } from '../components/app-shell'
-import { isChangelogAccessDenied, useChangelog } from '../lib/changelog'
+import { useChangelog } from '../lib/changelog'
 import { useLocale } from '../lib/locale'
 
 export function ChangelogPage() {
   const { m, locale } = useLocale()
   const changelog = useChangelog(locale)
-  const view = isChangelogAccessDenied(changelog.error) ? undefined : changelog.data
+  const view = changelog.data
 
   return (
     <div>

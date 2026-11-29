@@ -347,12 +347,15 @@ for app in example-api example-web; do
     "${app} must import @kit/changelog" \
     "run_extract_gate '${FIX_CHANGELOG}'"
 
-  mkdir -p "${app_dir}/src/"{test,__tests__}
+  mkdir -p "${app_dir}/src/"{test,tests,__tests__,__fixtures__,nested/test}
   local_test_files=(
     "${app_dir}/src/changelog.test.ts"
     "${app_dir}/src/changelog.spec.ts"
     "${app_dir}/src/test/changelog.ts"
     "${app_dir}/src/__tests__/changelog.ts"
+    "${app_dir}/src/tests/changelog.ts"
+    "${app_dir}/src/__fixtures__/changelog.ts"
+    "${app_dir}/src/nested/test/changelog.ts"
   )
   for test_file in "${local_test_files[@]}"; do
     cp "${app_dir}/${import_file}" "$test_file"

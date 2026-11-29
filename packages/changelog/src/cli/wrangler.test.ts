@@ -17,7 +17,7 @@ beforeEach(async () => {
   app = join(workspace, 'apps', 'api')
   config = join(app, 'wrangler.toml')
   await mkdir(app, { recursive: true })
-  await writeFile(join(workspace, 'bun.lock'), '')
+  await writeWorkspace(workspace, ['apps/api'])
   await writeFile(join(app, 'package.json'), JSON.stringify({ devDependencies: { wrangler: '*' } }))
   await writeFile(config, '')
 })
@@ -94,28 +94,60 @@ describe('workspace Wrangler', () => {
     await expectMissing()
   })
 
-  it.each(['bun.lock', 'bun.lockb', 'no lockfile'])(
-    'ignores installations above the workspace (%s)',
-    async (lockfile) => {
-      await rm(join(workspace, 'bun.lock'))
-      if (lockfile !== 'no lockfile') await writeFile(join(workspace, lockfile), '')
-      await install(join(tree, 'node_modules'), 'bin/cli.js')
+  it('ignores installations above the proven workspace', async () => {
+    await install(join(tree, 'node_modules'), 'bin/cli.js')
+    await expectMissing()
+  })
+
+  it('ignores an intermediate install, then prefers an App install over a hoisted one', async () => {
+    await install(join(dirname(app), 'node_modules'), 'bin/cli.js')
+    await expectMissing()
+    const hoisted = await install(join(workspace, 'node_modules'), 'bin/cli.js')
+    await expectBin(await realpath(hoisted))
+    const local = await install(join(app, 'node_modules'), 'bin/cli.js')
+    await expectBin(await realpath(local))
+  })
+
+  it.each([{ workspaces: ['apps/other'] }, { workspaces: ['apps/*', '!apps/api'] }, {}])(
+    'does not borrow Wrangler from an unrelated workspace (%j)',
+    async (manifest) => {
+      await writeFile(join(workspace, 'package.json'), JSON.stringify(manifest))
+      await mkdir(join(workspace, 'bun.lock'))
+      await install(join(workspace, 'node_modules'), 'bin/cli.js')
       await expectMissing()
+      const local = await install(join(app, 'node_modules'), 'bin/cli.js')
+      await expectBin(await realpath(local))
     },
   )
 
-  it('uses only the App install when there is no lockfile', async () => {
-    await rm(join(workspace, 'bun.lock'))
+  it('stops at the nearest workspace even when it does not list the App', async () => {
+    await writeWorkspace(dirname(app), ['other'])
     await install(join(workspace, 'node_modules'), 'bin/cli.js')
     await expectMissing()
-    const bin = await install(join(app, 'node_modules'), 'bin/cli.js')
+  })
+
+  it.each(['apps/*', 'apps/ap?', './apps/api/', 'apps/**'])(
+    'borrows only from a workspace whose glob matches (%s)',
+    async (pattern) => {
+      await writeWorkspace(workspace, [pattern])
+      const bin = await install(join(workspace, 'node_modules'), 'bin/cli.js')
+      await expectBin(await realpath(bin))
+    },
+  )
+
+  it('matches a globstar across segments in the packages array', async () => {
+    await writeWorkspace(tree, { packages: ['workspace/**'] })
+    await rm(join(workspace, 'package.json'))
+    const bin = await install(join(tree, 'node_modules'), 'bin/cli.js')
     await expectBin(await realpath(bin))
   })
 
-  it('stops at the nearest lockfile', async () => {
-    await writeFile(join(dirname(app), 'bun.lockb'), '')
-    await install(join(workspace, 'node_modules'), 'bin/cli.js')
-    await expectMissing()
+  it('resolves the same workspace when the config is reached via an App alias', async () => {
+    const alias = join(tree, 'alias')
+    await symlink(app, alias, 'junction')
+    config = join(alias, 'wrangler.toml')
+    const bin = await install(join(workspace, 'node_modules'), 'bin/cli.js')
+    await expectBin(await realpath(bin))
   })
 
   it('refuses Wrangler when only the workspace manifest declares it', async () => {
@@ -181,6 +213,10 @@ describe('workspace Wrangler', () => {
     },
   )
 })
+
+async function writeWorkspace(dir: string, workspaces: string[] | { packages: string[] }) {
+  await writeFile(join(dir, 'package.json'), JSON.stringify({ workspaces }))
+}
 
 async function linkIntoApp(packageRoot: string) {
   const modules = join(app, 'node_modules')
