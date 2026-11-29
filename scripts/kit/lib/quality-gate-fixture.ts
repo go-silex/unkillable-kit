@@ -48,8 +48,25 @@ export function repo(cwd: string, name: string): string {
   return cwd
 }
 
-export function run(cwd: string, args: string[], env: NodeJS.ProcessEnv = {}): Result {
-  const result = spawnSync(process.execPath, args, {
+export function run(
+  cwd: string,
+  args: string[],
+  env: NodeJS.ProcessEnv = {},
+  rawPath?: [key: string, prefix: string, suffix: string],
+): Result {
+  // JS cannot place invalid UTF-8 in envp; plant the original byte in a POSIX shell.
+  const launch = rawPath
+    ? [
+        'sh',
+        '-c',
+        'key=$1; value="$2$(printf "\\377")$3"; shift 3; exec env "$key=$value" "$@"',
+        'raw-path',
+        ...rawPath,
+        process.execPath,
+        ...args,
+      ]
+    : [process.execPath, ...args]
+  const result = spawnSync(launch[0], launch.slice(1), {
     cwd,
     env: { ...gitEnv(cwd), ...env },
     encoding: 'utf8',
@@ -58,11 +75,17 @@ export function run(cwd: string, args: string[], env: NodeJS.ProcessEnv = {}): R
   return { status: result.status, output: `${result.stdout}${result.stderr}` }
 }
 
-export function gate(cwd: string, script: string, env: NodeJS.ProcessEnv = {}): Result {
+export function gate(
+  cwd: string,
+  script: string,
+  env: NodeJS.ProcessEnv = {},
+  rawPath?: [key: string, prefix: string, suffix: string],
+): Result {
   return run(
     cwd,
     ['--no-env-file', `--config=${join(ROOT, CONFIG)}`, 'run', join(ROOT, 'scripts/kit', script)],
     env,
+    rawPath,
   )
 }
 

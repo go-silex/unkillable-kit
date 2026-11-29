@@ -1,4 +1,5 @@
-import { rmSync, symlinkSync } from 'node:fs'
+import assert from 'node:assert/strict'
+import { mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expectExit, gate, repo, suite, write } from './lib/quality-gate-fixture'
 
@@ -108,5 +109,20 @@ suite('CP-FOLDER-SIZE matrix', (tmp, test) => {
     plant(tree, UI, 1)
     product(tree, `${UI} # 9223372036854775808 files`)
     expectExit(gate(tree, 'check_folder_size.ts'), 1, /integer expression expected/)
+  })
+
+  test('raw-byte folder roots cannot alias a clean directory, even with qg.conf', () => {
+    const tree = make('env-folder-root')
+    const raw = Buffer.concat([Buffer.from(`${tree}/apps/raw-`), Buffer.from([0xff])])
+    mkdirSync(raw)
+    for (let i = 0; i < 41; i++)
+      writeFileSync(Buffer.concat([raw, Buffer.from(`/file-${i}.ts`)]), 'export {}\n')
+    mkdirSync(join(tree, 'apps/raw-\uFFFD'))
+    const checkRoot = () =>
+      gate(tree, 'check_folder_size.ts', {}, ['QG_FOLDER_ROOTS', 'apps/raw-', ''])
+    const expected = { status: 2, output: 'ERROR: QG_FOLDER_ROOTS: ambiguous path encoding\n' }
+    assert.deepEqual(checkRoot(), expected)
+    write(join(tree, 'config/kit/qg.conf'), '# keep the inherited settings\n')
+    assert.deepEqual(checkRoot(), expected)
   })
 })

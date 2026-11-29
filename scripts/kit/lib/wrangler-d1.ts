@@ -22,7 +22,17 @@ function utf8(bytes: Buffer, source: string): string {
   try {
     return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
   } catch {
-    throw new Error(`${source}: non-UTF-8 data (hex: ${bytes.subarray(0, 128).toString('hex')})`)
+    // Find the first rejected byte only when the whole-buffer decode failed.
+    const decoder = new TextDecoder('utf-8', { fatal: true })
+    let offset = 0
+    try {
+      for (; offset < bytes.length; offset++)
+        decoder.decode(bytes.subarray(offset, offset + 1), { stream: true })
+      decoder.decode()
+    } catch {
+      throw new Error(`${source}: non-UTF-8 data at byte offset ${offset}`)
+    }
+    throw new Error(`${source}: non-UTF-8 data`)
   }
 }
 

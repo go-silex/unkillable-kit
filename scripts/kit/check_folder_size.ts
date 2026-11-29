@@ -71,13 +71,10 @@ function folderViolation(
 
 function main(): number {
   enterGitRoot()
-  const settings = qualitySettings([
-    'QG_FOLDER_MAX',
-    'QG_FOLDER_ROOTS',
-    'QG_FOLDER_EXEMPTIONS',
-    'QG_FOLDER_PRODUCT_EXEMPTIONS',
-    'QG_FOLDER_SIZE_DISABLE',
-  ])
+  const settings = qualitySettings(
+    ['QG_FOLDER_ROOTS', 'QG_FOLDER_EXEMPTIONS', 'QG_FOLDER_PRODUCT_EXEMPTIONS'],
+    ['QG_FOLDER_MAX', 'QG_FOLDER_SIZE_DISABLE'],
+  )
   const max = settings.QG_FOLDER_MAX || '40'
   const kit = settings.QG_FOLDER_EXEMPTIONS || 'config/kit/folder_exemptions.txt'
   const product = settings.QG_FOLDER_PRODUCT_EXEMPTIONS || 'config/product/folder_exemptions.txt'

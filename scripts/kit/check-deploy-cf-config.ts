@@ -2,7 +2,7 @@
 // Validate the local Cloudflare profile without a network request or printing secrets.
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { fail, isFile } from './check_lib'
+import { decodeConfig, fail, isFile } from './check_lib'
 
 const ROOT = resolve(import.meta.dirname, '../..')
 const example = 'config/kit/deploy.cf.example.toml'
@@ -44,7 +44,7 @@ const values = new Map<string, string>()
 const data = readFileSync(profile)
 if (data.includes(0)) fail(`error: NUL in local deploy profile: ${local}`)
 const echoOption = /^-[neE]+$/
-for (const line of data.toString('utf8').split('\n')) {
+for (const line of decodeConfig(data, local).split('\n')) {
   const assignment = /^[ \t\v\f\r]*(\w+)[ \t\v\f\r]*=([^\n]*)$/.exec(line)
   if (!assignment) continue
   const [, key, raw] = assignment
@@ -59,7 +59,8 @@ for (const line of data.toString('utf8').split('\n')) {
 let invalid = false
 for (const key of keys) {
   const value = values.get(key)
-  if (value && !value.includes('REPLACE')) continue
+  if (value && !value.includes('REPLACE') && (key !== 'cf_account_id' || /[A-Za-z0-9]/.test(value)))
+    continue
   console.error(`error: set non-placeholder value for: ${key}`)
   invalid = true
 }

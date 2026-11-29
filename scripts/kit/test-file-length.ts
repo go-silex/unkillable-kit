@@ -293,6 +293,37 @@ suite('CP-FILE-LENGTH matrix', (tmp, test) => {
     expectExit(check(tree, 'tree'), 1, /integer expression expected/)
   })
 
+  test('raw-byte file roots cannot alias a clean directory, even with qg.conf', () => {
+    const tree = make('env-file-root')
+    const path = (suffix: string) =>
+      Buffer.concat([Buffer.from(`${tree}/apps/raw-`), Buffer.from([0xff]), Buffer.from(suffix)])
+    mkdirSync(path(''))
+    writeFileSync(path('/oversized.ts'), 'x\n'.repeat(301))
+    mkdirSync(join(tree, 'apps/raw-\uFFFD'))
+    write(join(tree, 'sentinel'), '')
+    const env = { QG_FILE_HARNESS_SENTINEL: 'sentinel' }
+    const checkRoot = () =>
+      gate(tree, 'check_file_length.ts', env, ['QG_FILE_ROOTS', 'apps/raw-', ''])
+    const expected = { status: 2, output: 'ERROR: QG_FILE_ROOTS: ambiguous path encoding\n' }
+    assert.deepEqual(checkRoot(), expected)
+    write(join(tree, 'config/kit/qg.conf'), '# keep the inherited settings\n')
+    assert.deepEqual(checkRoot(), expected)
+  })
+
+  test('raw-byte file sentinel cannot alias an existing sentinel file', () => {
+    const tree = make('env-file-sentinel')
+    plant(tree, GOD, 301)
+    write(join(tree, 'sentinel-\uFFFD'), '')
+    assert.deepEqual(
+      gate(tree, 'check_file_length.ts', { QG_FILE_MAX: '999' }, [
+        'QG_FILE_HARNESS_SENTINEL',
+        'sentinel-',
+        '',
+      ]),
+      { status: 2, output: 'ERROR: QG_FILE_HARNESS_SENTINEL: ambiguous path encoding\n' },
+    )
+  })
+
   const manual = join(tmp, 'standalone-gates')
   mkdirSync(join(manual, 'scripts/kit'), { recursive: true })
   for (const file of [
@@ -346,6 +377,18 @@ suite('CP-FILE-LENGTH matrix', (tmp, test) => {
     )
     write(profile, `${data}# NUL \0\n`)
     expectExit(manualGate('check-deploy-cf-config'), 1, /NUL in local deploy profile/)
+    const assignments = data.replace(/^[^\n]*\n/, '')
+    writeFileSync(
+      profile,
+      Buffer.concat([
+        Buffer.from('cf_account_id = '),
+        Buffer.from([0xff]),
+        Buffer.from(`\n${assignments}`),
+      ]),
+    )
+    expectExit(manualGate('check-deploy-cf-config'), 1, /deploy.cf.local.toml: non-UTF-8 data/)
+    write(profile, `cf_account_id = \u2028\n${assignments}`)
+    expectExit(manualGate('check-deploy-cf-config'), 1, /non-placeholder value for: cf_account_id/)
   })
 
   test('ADR strict mode fails and relative path respects symlink/..', () => {
@@ -359,6 +402,30 @@ suite('CP-FILE-LENGTH matrix', (tmp, test) => {
       manualGate('check-agents-adr-hygiene', [], { AGENTS_ADR_FILE, AGENTS_ADR_MODE: 'fail' }),
       1,
       /FAIL:.*1 line/,
+    )
+  })
+
+  test('raw-byte ADR override does not read a clean replacement-character sibling', () => {
+    const path = Buffer.concat([
+      Buffer.from(`${manual}/adr-`),
+      Buffer.from([0xff]),
+      Buffer.from('.md'),
+    ])
+    writeFileSync(path, 'Bare ADR-8\n')
+    write(join(manual, 'adr-\uFFFD.md'), '[ADR-8](docs/adr.md)\n')
+    assert.deepEqual(
+      bun(
+        manual,
+        [
+          '--no-env-file',
+          `--config=${join(ROOT, CONFIG)}`,
+          'run',
+          'scripts/kit/check-agents-adr-hygiene.ts',
+        ],
+        { AGENTS_ADR_MODE: 'fail' },
+        ['AGENTS_ADR_FILE', 'adr-', '.md'],
+      ),
+      { status: 2, output: 'ERROR: AGENTS_ADR_FILE: ambiguous path encoding\n' },
     )
   })
 
@@ -380,5 +447,14 @@ suite('CP-FILE-LENGTH matrix', (tmp, test) => {
     expectExit(manualGate('check-zod-major'), 1, /packages\/core\/package\.json zod pin is not/)
     write(pin, '{"dependencies": {"zod": "^4.0.0"}}\0\n')
     expectExit(manualGate('check-zod-major'), 1, /NUL in packages\/core\/package\.json/)
+    writeFileSync(
+      pin,
+      Buffer.concat([
+        Buffer.from('{"dependencies": {"zod": "^4.'),
+        Buffer.from([0xff]),
+        Buffer.from('"}}\n'),
+      ]),
+    )
+    expectExit(manualGate('check-zod-major'), 1, /packages\/core\/package.json: non-UTF-8 data/)
   })
 })

@@ -9,10 +9,16 @@ import {
   wranglerRealpath,
 } from './lib/wrangler-d1'
 
-const root = process.env.WRANGLER_MIG_ROOT || resolve(import.meta.dirname, '../..')
+const rootOverride = process.env.WRANGLER_MIG_ROOT
+const root = rootOverride || resolve(import.meta.dirname, '../..')
 const within = (base: string, path: string) => path === base || path.startsWith(`${base}/`)
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error))
 const report = (error: unknown) => console.error(`check-wrangler-migrations-dir: ${message(error)}`)
+
+if (rootOverride?.includes('\uFFFD')) {
+  report('WRANGLER_MIG_ROOT: ambiguous path encoding')
+  process.exit(2)
+}
 
 function checkDir(file: string, configDir: string, raw: string, packages: string): boolean {
   let resolved: string

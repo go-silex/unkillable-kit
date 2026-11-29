@@ -215,4 +215,29 @@ suite('CP-KIT-SCHEMA wrangler migrations_dir', (tmp, test) => {
   symlinkSync(Buffer.from([0xff]), join(rawLink, APP, 'migrations'))
   config(rawLink, binding('migrations'))
   check('malformed UTF-8 in migrations symlink target → 1', rawLink, 1, 'non-UTF-8 data')
+
+  test('raw-byte Wrangler root does not scan a clean replacement-character sibling', () => {
+    const alias = tree('override-\uFFFD', 'packages/auth', APP)
+    config(alias, binding('migrations'))
+    assert.deepEqual(gate(alias, CHECKER, {}, ['WRANGLER_MIG_ROOT', `${tmp}/override-`, '']), {
+      status: 2,
+      output: 'check-wrangler-migrations-dir: WRANGLER_MIG_ROOT: ambiguous path encoding\n',
+    })
+  })
+
+  test('invalid config byte reports only its offset, without earlier config values', () => {
+    const root = tree('config-encoding', 'packages/auth', APP)
+    const canary = 'fixture-secret'
+    const prefix = Buffer.from(`${binding('migrations')}\n[vars]\nFIXTURE = "${canary}"\n# `)
+    const file = join(root, CFG)
+    writeFileSync(file, Buffer.concat([prefix, Buffer.from([0xff]), Buffer.from('\n')]))
+    const result = gate(root, CHECKER, { WRANGLER_MIG_ROOT: root })
+    assert.deepEqual(result, {
+      status: 1,
+      output:
+        `error: ${file}: unparseable wrangler config\n` +
+        `check-wrangler-migrations-dir: ${JSON.stringify(file)}: non-UTF-8 data at byte offset ${prefix.byteLength}\n` +
+        'check-wrangler-migrations-dir: FAIL\n',
+    })
+  })
 })

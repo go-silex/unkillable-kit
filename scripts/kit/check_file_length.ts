@@ -116,12 +116,15 @@ function* scannedFiles(mode: string, roots: string[]): Generator<string> {
 
 function scanSettings() {
   const overridden = OVERRIDES.some((name) => process.env[name] !== undefined)
-  const settings = qualitySettings([
-    ...OVERRIDES,
-    'QG_FILE_HARNESS_SENTINEL',
-    'QG_FILE_MODE',
-    'QG_FILE_LENGTH_DISABLE',
-  ])
+  const settings = qualitySettings(
+    [
+      'QG_FILE_EXEMPTIONS',
+      'QG_FILE_ROOTS',
+      'QG_FILE_PRODUCT_EXEMPTIONS',
+      'QG_FILE_HARNESS_SENTINEL',
+    ],
+    ['QG_FILE_MAX', 'QG_FILE_MODE', 'QG_FILE_LENGTH_DISABLE'],
+  )
   if (overridden && !isFile(settings.QG_FILE_HARNESS_SENTINEL ?? '')) {
     fail('ERROR: QG_FILE_* override requires QG_FILE_HARNESS_SENTINEL (harness only)')
   }

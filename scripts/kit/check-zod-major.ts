@@ -2,7 +2,7 @@
 // Workspace pins stay on Zod 4. The shadcn CLI is the only allowed nested Zod 3.
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { fail, isFile } from './check_lib'
+import { decodeConfig, fail, isFile } from './check_lib'
 
 const ROOT = resolve(import.meta.dirname, '../..')
 const PIN_FILES = [
@@ -31,8 +31,7 @@ for (const file of PIN_FILES) {
     report(`NUL in ${file}`)
     continue
   }
-  const lines = data
-    .toString('utf8')
+  const lines = decodeConfig(data, file)
     .split('\n')
     .filter((line) => line.includes('"zod"'))
     .join('\n')

@@ -11,6 +11,19 @@ export function fail(message: string, code = 1): never {
   process.exit(code)
 }
 
+export function checkedPath(value: string, variable: string): string {
+  if (value.includes('\uFFFD')) fail(`ERROR: ${variable}: ambiguous path encoding`, 2)
+  return value
+}
+
+export function decodeConfig(bytes: Buffer, source: string): string {
+  try {
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
+  } catch {
+    fail(`${source}: non-UTF-8 data`)
+  }
+}
+
 export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
@@ -113,7 +126,8 @@ export function enterGitRoot(): void {
 // qg.conf is still sourced as Bash: existing Kit checkouts use shell defaults and
 // may set non-exported QG_* variables. Use a private file so config output stays
 // on stdout/stderr (Bun's spawnSync does not return the contents of extra pipe FDs).
-export function qualitySettings(names: string[]): NodeJS.ProcessEnv {
+export function qualitySettings(paths: string[], names: string[]): NodeJS.ProcessEnv {
+  for (const key of paths) checkedPath(process.env[key] ?? '', key)
   if (!isFile('config/kit/qg.conf')) return process.env
   const tmp = mkdtempSync(join(tmpdir(), 'kit-qg-settings-'))
   const output = join(tmp, 'values')
@@ -137,6 +151,7 @@ export function qualitySettings(names: string[]): NodeJS.ProcessEnv {
     `,
         'qg.conf',
         output,
+        ...paths,
         ...names,
       ],
       { encoding: 'utf8', stdio: 'inherit' },
@@ -149,7 +164,11 @@ export function qualitySettings(names: string[]): NodeJS.ProcessEnv {
   requireCommand('qg.conf', result)
   if (text === undefined) fail('qg.conf: no settings returned')
   const values = text.split('\0')
-  return Object.fromEntries(names.map((name, index) => [name, values[index]]))
+  const settings = Object.fromEntries(
+    [...paths, ...names].map((name, index) => [name, values[index]]),
+  )
+  for (const key of paths) checkedPath(settings[key] ?? '', key)
+  return settings
 }
 
 export function scanRoots(
