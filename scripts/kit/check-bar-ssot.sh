@@ -151,7 +151,9 @@ line_invokes_selector() {
     stripped="${stripped#"${stripped%%[![:space:]]*}"}"
   fi
   [[ "${stripped}" == \#* ]] && return 1
-  [[ "${stripped}" =~ ^(run:[[:space:]]*)?bun[[:space:]]+scripts/kit/select-tooling\.ts([[:space:]]|$) ]]
+  # A caller may capture the decision line: `decision="$(bun scripts/kit/select-tooling.ts …`.
+  local call='^(run:[[:space:]]*)?([A-Za-z_][A-Za-z0-9_]*="\$\()?bun[[:space:]]+scripts/kit/select-tooling\.ts([[:space:]]|$)'
+  [[ "${stripped}" =~ ${call} ]]
 }
 
 FAIL=0
