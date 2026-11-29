@@ -34,7 +34,7 @@
  * check, but its released= was judged in the kit.
  *
  * Scope: every D1 migrations_dir of every wrangler config under apps/ (scripts/kit/lib/wrangler-d1.ts,
- * the discovery and parser check-wrangler-migrations-dir.sh uses too).
+ * the discovery and parser check-wrangler-migrations-dir.ts uses too).
  * Env: MIGRATIONS_CONTRACT_ROOT — override the repository root (self-test harness).
  */
 import { spawnSync } from 'node:child_process'

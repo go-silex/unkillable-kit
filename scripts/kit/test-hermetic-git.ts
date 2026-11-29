@@ -53,9 +53,16 @@ for (const harness of discovered) {
   if (name === 'test-hermetic-git.ts') continue
   const shell = name.endsWith('.sh')
   suite.test(`${name} ${shell ? 'sources hermetic-git.sh' : 'uses hermetic-git.ts'}`, () => {
-    assert.match(
-      readFileSync(harness, 'utf8'),
-      shell ? /lib\/hermetic-git\.sh/ : /from ['"]\.\/lib\/hermetic-git(?:\.ts)?['"]/,
+    const source = readFileSync(harness, 'utf8')
+    if (shell) return assert.match(source, /lib\/hermetic-git\.sh/)
+    if (/from ['"]\.\/lib\/hermetic-git(?:\.ts)?['"]/.test(source)) return
+    // A shared fixture library may own the Git environment for its suites.
+    const libraries = [...source.matchAll(/from ['"]\.\/lib\/([\w-]+)(?:\.ts)?['"]/g)].map(
+      ([, lib]) => readFileSync(join(scripts, 'lib', `${lib}.ts`), 'utf8'),
+    )
+    assert.ok(
+      libraries.some((lib) => /from ['"]\.\/hermetic-git(?:\.ts)?['"]/.test(lib)),
+      `${name} must import lib/hermetic-git.ts directly or through a fixture library`,
     )
   })
 }
