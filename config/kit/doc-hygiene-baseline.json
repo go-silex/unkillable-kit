@@ -85,14 +85,14 @@
     "fileBytes": 19886
   },
   "docs/kit/product-consumer-contract.md": {
-    "overLimitLines": 119,
+    "overLimitLines": 120,
     "maxLineBytes": 1657,
-    "fileBytes": 175323
+    "fileBytes": 175885
   },
   "docs/kit/security-dependabot.md": {
     "overLimitLines": 10,
     "maxLineBytes": 732,
-    "fileBytes": 23782
+    "fileBytes": 24025
   },
   "docs/kit/standards/stack.md": {
     "overLimitLines": 50,
@@ -107,7 +107,7 @@
   "docs/kit/testing/critical-path.md": {
     "overLimitLines": 92,
     "maxLineBytes": 3787,
-    "fileBytes": 278386
+    "fileBytes": 279800
   },
   "docs/kit/testing/ops-model.md": {
     "overLimitLines": 25,

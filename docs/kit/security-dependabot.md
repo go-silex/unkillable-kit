@@ -17,11 +17,11 @@
 
 Ownership follows the **manifest path**, not a dependency's name. A dependency used by both a Package and a Product App can have different reviewed ranges and resolutions.
 
-| Update                                                                     | Route                                                                                                                                                                                                                                        |
-| -------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Root `package.json`, `packages/*`, Example Apps or inherited workflow pins | Update and review in the Kit, then inherit into the Product                                                                                                                                                                                  |
-| `apps/<product>-*/package.json`                                            | Update in the Product; keep every protected manifest unchanged                                                                                                                                                                               |
-| Shared `bun.lock`                                                          | Review the **entire** diff, including all workspaces and transitives; never transplant the Kit lock over Product resolutions. On every pull request the Root gate refuses non-default sources and graph mismatches (`lock-provenance:check`) |
+| Update                                                                     | Route                                                                                                                        |
+| -------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| Root `package.json`, `packages/*`, Example Apps or inherited workflow pins | Update and review in the Kit, then inherit into the Product                                                                  |
+| `apps/<product>-*/package.json`                                            | Update in the Product; keep every protected manifest unchanged                                                               |
+| Shared `bun.lock`                                                          | Review the **entire** diff, including all workspaces and transitives; never transplant the Kit lock over Product resolutions |
 
 Products install the bounded [Product configuration](./product-consumer-contract.md#product-dependabot-configuration), generated at GitHub's fixed `.github/dependabot.yml` path. The Kit keeps its root Bun and GitHub Actions scan. The Product model scans only its explicit App directories; it has no inherited-workflow Actions scan. Product-only workflow pins require reviewed Product changes; inherited pins go through the Kit.
 
@@ -123,9 +123,9 @@ Both are in the tree, so they bind every install path (CI, Workers Builds, workt
 
 Pinned Bun 1.4.5 does not re-check locked versions (1.4.0 did). Lock reproduction keeps
 `--minimum-release-age 0` as a guard, not for new resolutions. `bun audit fix` can install a young
-fix: review the resulting lock. Add native dependencies requiring install scripts to
-`trustedDependencies` in the kit `package.json`, with the reason in the same PR; products
-promote that change upstream.
+fix: review the resulting lock. Native dependencies needing install scripts go in the kit `package.json`
+`trustedDependencies` and `config/kit/lock-policy.json`, reason in the PR; products
+promote them.
 
 ### Young-version exemptions
 
@@ -164,7 +164,7 @@ PR mode requires a read token and the captured repository, PR, head and base ide
 | `PUBLISHER_CHANGE`                                  | `_npmUser.name` or trusted-publisher OIDC config changed, except for same-repository provenance (details below)                                      | maintainer/account takeover, hand-off, publish from an unrelated repository              |
 | `NEW_INSTALL_SCRIPT` / `NEW_PACKAGE_INSTALL_SCRIPT` | a `preinstall`/`install`/`postinstall` absent from (or different in) the previous version, or in a package new to the lock                           | worm-style install payloads (also blocked at install by `trustedDependencies: []`)       |
 | `TOO_YOUNG`                                         | published < cooldown ago (`bunfig.toml` value)                                                                                                       | an update prepared outside the version scheduler, including a manual Bun security fix    |
-| `NON_REGISTRY`                                      | git / github / tarball / file / non-default-registry resolution                                                                                      | dependency swapped for an unreviewed source                                              |
+| `NON_REGISTRY`                                      | git / github / tarball / file / non-default-registry resolution                                                                                      | dependency swapped for an unreviewed source (also refused by `lock-provenance:check`)    |
 | `INTEGRITY_CHANGED`                                 | same `name@version`, different integrity                                                                                                             | tarball replaced under a fixed version                                                   |
 | `ADVISORY`                                          | the registry bulk advisory endpoint matches a changed version                                                                                        | knowingly vulnerable bump                                                                |
 | `METADATA_UNAVAILABLE`                              | the registry has no record of the version, its publish time, or the previous version                                                                 | fail closed                                                                              |
