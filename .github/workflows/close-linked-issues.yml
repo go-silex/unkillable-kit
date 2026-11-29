@@ -15,7 +15,7 @@ permissions:
 jobs:
   close-linked-issues:
     name: Close linked issues
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     if: github.event.pull_request.merged == true
     timeout-minutes: 5
     steps:

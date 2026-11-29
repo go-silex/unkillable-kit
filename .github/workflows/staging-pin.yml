@@ -1,0 +1,91 @@
+name: Staging pin
+
+# go-silex/unkillable-kit#281 — opt-in from the promoted deploy/main tree only.
+# This moves staging, not deploy/staging: the usual push checks and Deploy gate still apply.
+on:
+  push:
+    branches: [deploy/main]
+
+permissions:
+  contents: read
+
+jobs:
+  pin:
+    # A skipped push must not take the concurrency slot of a promotion.
+    if: >-
+      github.event.deleted == false &&
+      vars.HEAD_AUTH_BOT_USER_ID != '' &&
+      format('{0}', github.event.sender.id) == vars.HEAD_AUTH_BOT_USER_ID
+    concurrency:
+      group: staging-pin
+      cancel-in-progress: false
+    name: pin-staging
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+
+      - name: Decide
+        id: pin
+        run: bun --no-env-file --config=config/kit/bunfig.gates.toml scripts/kit/pin-staging.ts
+
+      - name: Require the kit-ci App
+        if: steps.pin.outputs.push != ''
+        env:
+          APP_ID: ${{ vars.CI_APP_ID }}
+        run: |
+          if [ -z "$APP_ID" ]; then
+            echo "::error title=kit-ci App not configured::staging cannot move without repo-level CI_APP_ID / CI_APP_PRIVATE_KEY (docs/kit/ci-app-setup.md)."
+            exit 1
+          fi
+
+      - name: Is the source still current?
+        id: source
+        if: steps.pin.outputs.push != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tip="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/deploy/main" --jq .object.sha)"
+          if [[ ! "$tip" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error title=Staging pin::Cannot resolve the current deploy/main SHA."
+            exit 1
+          fi
+          if [[ "$tip" == "$GITHUB_SHA" ]]; then
+            echo "current=true" >>"${GITHUB_OUTPUT}"
+          else
+            echo "::notice title=Staging pin skipped::Superseded by ${tip}; nothing written. A gate promotion of that tip runs its own pin."
+          fi
+
+      - name: Mint the push token
+        id: app
+        if: steps.source.outputs.current == 'true'
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.CI_APP_ID }}
+          private-key: ${{ secrets.CI_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-workflows: write
+
+      - name: Fast-forward staging
+        if: steps.app.outcome == 'success'
+        env:
+          TOKEN: ${{ steps.app.outputs.token }}
+          SHA: ${{ steps.pin.outputs.push }}
+          STAGING: ${{ steps.pin.outputs.staging }}
+          SOURCE: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          auth="$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          echo "::add-mask::${auth}"
+          bash scripts/kit/push-staging.sh -c http.https://github.com/.extraheader= \
+            -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${auth}"
+          echo "::notice title=Staging pin::staging → ${SHA}"

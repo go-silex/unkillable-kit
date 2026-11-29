@@ -123,9 +123,9 @@ Both are in the tree, so they bind every install path (CI, Workers Builds, workt
 
 Pinned Bun 1.4.5 does not re-check locked versions (1.4.0 did). Lock reproduction keeps
 `--minimum-release-age 0` as a guard, not for new resolutions. `bun audit fix` can install a young
-fix: review the resulting lock. Add native dependencies requiring install scripts to
-`trustedDependencies` in the kit `package.json`, with the reason in the same PR; products
-promote that change upstream.
+fix: review the resulting lock. Native dependencies needing install scripts go in the kit `package.json`
+`trustedDependencies` and `config/kit/lock-policy.json`, reason in the PR; products
+promote them.
 
 ### Young-version exemptions
 
@@ -164,7 +164,7 @@ PR mode requires a read token and the captured repository, PR, head and base ide
 | `PUBLISHER_CHANGE`                                  | `_npmUser.name` or trusted-publisher OIDC config changed, except for same-repository provenance (details below)                                      | maintainer/account takeover, hand-off, publish from an unrelated repository              |
 | `NEW_INSTALL_SCRIPT` / `NEW_PACKAGE_INSTALL_SCRIPT` | a `preinstall`/`install`/`postinstall` absent from (or different in) the previous version, or in a package new to the lock                           | worm-style install payloads (also blocked at install by `trustedDependencies: []`)       |
 | `TOO_YOUNG`                                         | published < cooldown ago (`bunfig.toml` value)                                                                                                       | an update prepared outside the version scheduler, including a manual Bun security fix    |
-| `NON_REGISTRY`                                      | git / github / tarball / file / non-default-registry resolution                                                                                      | dependency swapped for an unreviewed source                                              |
+| `NON_REGISTRY`                                      | git / github / tarball / file / non-default-registry resolution; the Root gate refuses it on every PR unless `lock-policy.json` lists it             | dependency swapped for an unreviewed source                                              |
 | `INTEGRITY_CHANGED`                                 | same `name@version`, different integrity                                                                                                             | tarball replaced under a fixed version                                                   |
 | `ADVISORY`                                          | the registry bulk advisory endpoint matches a changed version                                                                                        | knowingly vulnerable bump                                                                |
 | `METADATA_UNAVAILABLE`                              | the registry has no record of the version, its publish time, or the previous version                                                                 | fail closed                                                                              |

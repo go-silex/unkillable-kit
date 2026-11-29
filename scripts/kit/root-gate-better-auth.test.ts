@@ -29,7 +29,14 @@ const locked = parseLock(readFileSync(join(repo, 'bun.lock'), 'utf8')).find(
   (pkg) => pkg.key === 'better-auth',
 )
 assert.ok(locked)
-const resolution = [`better-auth@${locked.version}`, '']
+// The Root gate checks lock provenance before any task: rows keep Bun's registry shape.
+const row = (id: string, info: Record<string, unknown> = {}) => [
+  id,
+  '',
+  info,
+  `sha512-${'A'.repeat(86)}==`,
+]
+const resolution = row(`better-auth@${locked.version}`)
 const otherVersion = '0.0.1'
 const scripts = { typecheck: 'true', 'test:coverage': 'true' }
 // Each group runs as its own tooling task, so CI can place the groups on separate shards.
@@ -265,14 +272,22 @@ export function alternateIssuer(options) { return createBetterAuth(options) }
   }
 
   for (const file of readdirSync(join(repo, 'scripts/kit'))) {
-    if (/^root-gate(?:-.*)?\.ts$/.test(file) && !file.endsWith('.test.ts'))
+    if (
+      /^(?:root-gate(?:-.*)?|check-lock-provenance)\.ts$/.test(file) &&
+      !file.endsWith('.test.ts')
+    )
       copy(`scripts/kit/${file}`)
   }
   for (const file of [
     'config/kit/bunfig.gates.toml',
+    'config/kit/lock-policy.json',
     'scripts/kit/deps-guard/lock.ts',
     'scripts/kit/deps-guard/json.ts',
+    'scripts/kit/lib/jsonc-strict.ts',
     'scripts/kit/lib/wrangler-d1.ts',
+    'scripts/kit/lock-provenance/graph.ts',
+    'scripts/kit/lock-provenance/input.ts',
+    'scripts/kit/lock-provenance/policy.ts',
   ])
     copy(file)
   put(
@@ -282,6 +297,7 @@ export function alternateIssuer(options) { return createBetterAuth(options) }
   json('config/kit/zero-edit-zones.json', { protected_prefixes: [] })
   json('package.json', {
     name: 'product-root-fixture',
+    trustedDependencies: [],
     workspaces: ['apps/*', 'packages/*'],
     scripts: {
       ...scripts,
@@ -324,7 +340,7 @@ export function fetch(req, env) { return issueAuth(env, env.BETTER_AUTH_URL).han
     'export default { fetch: () => new Response(null, { status: 503 }) }\n',
   )
   put(`${app}/src/separate.test.ts`, readFileSync(join(root, app, wrapper), 'utf8'))
-  json('bun.lock', { workspaces, packages })
+  json('bun.lock', { lockfileVersion: 1, workspaces, packages })
   git('init', '-q')
   git(
     '-c',
@@ -868,13 +884,14 @@ export default { fetch: (request, env) => alternateIssuer(env).handler(request) 
   })
   json(`${app}/package.json`, { ...productManifest, dependencies: installedDependencies })
   json('bun.lock', {
+    lockfileVersion: 1,
     workspaces: {
       ...workspaces,
       [app]: { name: 'product-fixture', dependencies: installedDependencies },
     },
     packages: {
       ...packages,
-      [installedWrapper]: [`${installedWrapper}@1.0.0`, '', { dependencies: wrapperDependencies }],
+      [installedWrapper]: row(`${installedWrapper}@1.0.0`, { dependencies: wrapperDependencies }),
     },
   })
   put(
@@ -896,14 +913,15 @@ export default { fetch: (request) => issuer().handler(request) }
     dependencies: { bridge: '*' },
   })
   json('bun.lock', {
+    lockfileVersion: 1,
     workspaces: {
       ...workspaces,
       'packages/nested-consumer': { name: 'nested-consumer', dependencies: { bridge: '*' } },
     },
     packages: {
       ...packages,
-      bridge: ['bridge@1.0.0', '', { dependencies: { 'better-auth': otherVersion } }],
-      'bridge/better-auth': [`better-auth@${otherVersion}`, ''],
+      bridge: row('bridge@1.0.0', { dependencies: { 'better-auth': otherVersion } }),
+      'bridge/better-auth': row(`better-auth@${otherVersion}`),
     },
   })
   await core(

@@ -299,8 +299,10 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       args.length === 2 && args[0] === '--pre-push'
         ? selectPush(readFileSync(0, 'utf8'), args[1])
         : select(args)
+    // Callers skip the lane only on this line, alone on stdout, with status 3: Bun ends a
+    // script that cannot load with 1.
     console.log(`tooling lane: ${run ? 'run' : 'skip'}`)
-    process.exitCode = run ? 0 : 1
+    process.exitCode = run ? 0 : 3
   } catch (error) {
     if (error instanceof NonHeadPush) {
       console.error(`tooling lane: refusing push (${error.message})`)

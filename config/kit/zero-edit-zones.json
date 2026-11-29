@@ -55,6 +55,7 @@
     ".github/workflows/dependabot-alert-slack.yml",
     ".github/workflows/close-linked-issues.yml",
     ".github/workflows/deploy-gate.yml",
+    ".github/workflows/staging-pin.yml",
     ".github/workflows/deploy-verify.yml"
   ],
   "tool_mandated_paths": ["docs/agents/issue-tracker.md"],

@@ -44,7 +44,7 @@ and records; once it has seen a failure it starts no further task and waits for 
 ones. `validate:full` still runs its tasks one at a time and stops at the first failure: they
 build and test in the checkout. Pre-push runs the upstream guard, the secret scan, then one lane
 script. That script asks the tooling selector first, because the selector reads the checkout and
-a lane writes there. It then runs `validate:full` and, when the selector asks for it, the
+a lane writes there. It then runs `validate:full` and, unless the selector decided to skip it, the
 tooling lane: at once when the push may use at least eight logical processors, one after the
 other below that or when the count cannot be read. Pinned to four processors on a loaded
 machine, a test of `validate:full` ran out of time beside the tooling lane; six and seven were

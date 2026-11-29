@@ -4,8 +4,49 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+### Root
+
+- Before it plans or runs anything, in every mode, the Root gate checks `bun.lock` and the
+  root install settings offline: package rows use the default registry; root `.npmrc` and the
+  root `.env*` files Bun loads set no package source, proxy, TLS, cache, config-path or script
+  setting that Bun reads; `trustedDependencies` is an explicit array; and every dependency in
+  the lock resolves by name (and range, except peers) to a row reachable from the workspaces.
+  Version 1 and 2 locks are read; a version 3 lock (written for scoped overrides) is refused.
+  `bun run lock-provenance:check` runs the same check; exceptions are listed in
+  `config/kit/lock-policy.json` and, in a Product, `config/product/lock-policy.json`
+  (go-silex/unkillable-kit#265). **Product action:** none, unless the Product's root `.npmrc`
+  or `.env*` sets such a setting, it uses a non-default source or scoped overrides, or it
+  trusts a dependency: list the scope registry (its `.npmrc` credentials are then accepted),
+  the exact source or the package in `config/product/lock-policy.json`, or remove the setting.
+- The strict JSONC reader that Root checks share keeps a `"__proto__"` key as an ordinary key.
+
+### UI
+
+- `PopoverContent` and `AlertDialogContent` accept an optional `container` for the portal. When omitted, placement is unchanged.
+- `DropdownMenuContent` accepts an optional portal `container`; the default is unchanged.
+
 ### CI
 
+- New opt-in `Staging pin` workflow: after each `deploy/main` promotion by the CI App, it
+  fast-forwards `staging`, or pushes a merge whose tree equals `deploy/main`, and fails red
+  when `staging` has content of its own. It checks the sender before checkout and skips
+  superseded sources; normal `deploy/staging` checks still apply (go-silex/unkillable-kit#281).
+- **Product action:** To opt in, set `HEAD_AUTH_BOT_USER_ID` to the CI App bot's user ID
+  and add `config/product/staging-pin.json` with `{"enabled": true}` on `main`. If `staging`
+  has content of its own, sync it manually without rewriting history.
+- The short jobs of `PR Title`, `Close linked issues`, `Release preparation`, `Deploy gate`,
+  `Dependabot Auto-merge`, `Dependabot alert → Slack` and `Secret scan`, and the first job of
+  `Deploy verify`, run on the 1-vCPU `ubuntu-slim` runner instead of `ubuntu-latest`. Their steps
+  and timeouts are unchanged, all at 15 minutes or less. In a private repository, GitHub bills a
+  slim runner minute at a third of a standard one. The `Deploy verify` job that waits for a deploy
+  stays on `ubuntu-latest`: a slim runner stops a job at 15 minutes (go-silex/unkillable-kit#280).
+- A tooling selector that cannot load, that throws before it decides, or that ends without its
+  decision now runs the tooling lane, in the pre-push hook and in the CI step _Select tooling
+  lane_, which also writes a warning. Before, Bun's status 1 for such a selector read as a decision
+  to skip. Only the selector's decision skips the lane: status 3 with the line
+  `tooling lane: skip`; 2 still refuses a push. Whatever the selector reports, the hook now
+  refuses an update that does not push the checked-out commit, which its lanes check. Products
+  inherit the hook and the workflow with the Kit upgrade (go-silex/unkillable-kit#272).
 - `Merge on Green` skips the evaluation job of a workflow completion when the completed run is
   from this repository, was not dispatched, and its `pull_requests` list is empty, meaning GitHub
   found no open pull request on its head branch. In the Kit that covers push runs on the default
@@ -16,13 +57,8 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   Skipped completions no longer rescan open pull requests by chance: after a transient hold, a
   pull request waits for its next wakeup or a dispatch. Replayed over November, 39 % of the Kit's
   completions would have been skipped (go-silex/unkillable-kit#277).
-- The three `Merge on Green` jobs run on the 1-vCPU `ubuntu-slim` runner, whose 15-minute job
-  limit equals the evaluation job's timeout.
-
-### UI
-
-- `PopoverContent` and `AlertDialogContent` accept an optional `container` for the portal. When omitted, placement is unchanged.
-- `DropdownMenuContent` accepts an optional portal `container`; the default is unchanged.
+- The three `Merge on Green` jobs also run on `ubuntu-slim`; the evaluation job's 15-minute
+  timeout equals the slim job limit (go-silex/unkillable-kit#277).
 
 ## unkillable-kit/v0.13.0 — 2026-11-29
 

@@ -48,6 +48,7 @@ export const toolingSeconds: ReadonlyMap<string, number> = new Map([
   ['test:deploy-verify', 3],
   ['test:import-boundary', 2],
   ['test:file-length', 2],
+  ['test:pin-staging', 2], // Local median of three runs, rounded as above; no hosted samples yet.
   ['test:ts-major', 1],
   ['test:merge-gate', 1],
   ['test:deny-upstream', 1],
@@ -61,6 +62,7 @@ export const toolingSeconds: ReadonlyMap<string, number> = new Map([
   ['test:debt', 1],
   ['test:bun-version', 1],
   ['test:release-age-excludes', 1],
+  ['test:lock-provenance', 1],
   ['test:actions-pin', 1],
   ['test:deps-guard', 1],
   ['test:biome-strict', 1],

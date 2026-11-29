@@ -46,7 +46,7 @@ jobs:
   promote:
     if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.event == 'push'
     name: promote-deploy
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     timeout-minutes: 5
     env:
       SOURCE_BRANCH: ${{ github.event.workflow_run.head_branch || inputs.branch }}
