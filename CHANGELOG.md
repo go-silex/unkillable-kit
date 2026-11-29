@@ -4,13 +4,29 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
-- **Product action:** Before go-silex/unkillable-kit#308, point Product CI and
-  `.dev/stack.yml` commands `worktree_setup` and `worktree_teardown` at the TypeScript
-  entrypoints (`scripts/kit/ci-install.ts`, `scripts/kit/worktree-setup.ts` and
-  `scripts/kit/worktree-teardown.ts`, respectively), using
-  `bun --no-env-file --config=config/kit/bunfig.gates.toml`. The old paths still
-  delegate. Keep the setup shim in `.dev/stack.yml` until the stack contract
-  allows switching the paired `worktree.setup` command to Bun.
+### Example Web
+
+- On a protected 401, the app closes the protected screen and checks the session. An expired
+  session returns to sign-in; a valid session reloads the screen without retrying in a loop.
+  Changing principals also closes open dialogs from the previous session
+  (go-silex/unkillable-kit#262).
+
+### Root
+
+- **Product action:** Run `bun --no-env-file --config=config/kit/bunfig.gates.toml scripts/kit/configure-product-dependabot.ts`
+  instead of `node scripts/kit/configure-product-dependabot.cjs`. The old path delegates to Bun until
+  go-silex/unkillable-kit#308; upgrade scripts already using it still work. Run
+  `bun --no-env-file --config=config/kit/bunfig.gates.toml scripts/kit/resolve-tree-identity.ts` to classify the checkout.
+  Run `zero-edit` with the Node version pinned in `.node-version`: its Product Dependabot check loads
+  a TypeScript module, which older Node releases cannot load (go-silex/unkillable-kit#305).
+- The Lefthook hooks, the TruffleHog check, actionlint, CI install, the inheritance preflight, the
+  staging push and the worktree helpers run on Bun and TypeScript (go-silex/unkillable-kit#306).
+- **Product action:** Before go-silex/unkillable-kit#308, point Product CI at
+  `scripts/kit/ci-install.ts` and `.dev/stack.yml` `commands.worktree_teardown` at
+  `scripts/kit/worktree-teardown.ts`, both launched with
+  `bun --no-env-file --config=config/kit/bunfig.gates.toml`. Keep `commands.worktree_setup` on
+  `scripts/kit/worktree-setup.sh` for now: the stack contract pairs it with `worktree.setup`. The
+  old paths delegate to Bun until then (go-silex/unkillable-kit#306).
 
 ## unkillable-kit/v0.16.0 — 2026-11-29
 
@@ -27,13 +43,6 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 - `create-product` consistently refuses exported `LEFTHOOK*` overrides, and the Dependabot
   workflow no longer skips matching security PR alerts if the text writer gets a broken pipe
   (go-silex/unkillable-kit#271).
-
-- **Product action:** Run `bun --no-env-file --config=config/kit/bunfig.gates.toml scripts/kit/configure-product-dependabot.ts`
-  instead of `node scripts/kit/configure-product-dependabot.cjs`. The old path delegates to Bun until
-  go-silex/unkillable-kit#308; upgrade scripts already using it still work. Run
-  `bun --no-env-file --config=config/kit/bunfig.gates.toml scripts/kit/resolve-tree-identity.ts` to classify the checkout.
-  Run `zero-edit` with the Node version pinned in `.node-version`: its Product Dependabot check loads
-  a TypeScript module, which older Node releases cannot load (go-silex/unkillable-kit#305).
 
 ## unkillable-kit/v0.15.0 — 2026-11-29
 
