@@ -17,7 +17,7 @@ beforeEach(async () => {
   app = join(workspace, 'apps', 'api')
   config = join(app, 'wrangler.toml')
   await mkdir(app, { recursive: true })
-  await writeWorkspace(workspace, ['apps/api'])
+  await writeLock(workspace, ['', 'apps/api'])
   await writeFile(join(app, 'package.json'), JSON.stringify({ devDependencies: { wrangler: '*' } }))
   await writeFile(config, '')
 })
@@ -45,7 +45,7 @@ function fixture() {
     invoke: () =>
       runChangelogMedia(['--bucket', 'demo', '--remote', '--config', config, 'demo.gif'], {
         read: async () => Uint8Array.of(71, 73, 70, 56, 57, 97),
-        resolveWrangler,
+        resolveWrangler: (configPath) => resolveWrangler(configPath, JSON.parse),
         run,
         stdout: vi.fn(),
         stderr,
@@ -73,7 +73,7 @@ describe('workspace Wrangler', () => {
            const dir = ${JSON.stringify(app)};
            console.log(createRequire(dir + '/noop.js').resolve('wrangler/package.json'));
            try {
-             await resolveWrangler(${JSON.stringify(config)});
+             await resolveWrangler(${JSON.stringify(config)}, JSON.parse);
              process.exitCode = 2;
            } catch (error) {
              if (!error.message.includes('Wrangler is not installed in')) throw error;
@@ -108,66 +108,66 @@ describe('workspace Wrangler', () => {
     await expectBin(await realpath(local))
   })
 
-  it.each(
-    [
-      ['apps/other'],
-      ['apps/*', '!apps/api'],
-      ['apps/*', '!apps/api/**'],
-      ['apps/*', '!././apps/api///'],
-      ['apps/*', '!!!apps/api'],
-      undefined,
-    ].map((patterns) => [patterns] as const),
-  )('does not borrow Wrangler from an unrelated workspace (%j)', async (workspaces) => {
-    await writeFile(join(workspace, 'package.json'), JSON.stringify({ workspaces }))
-    await mkdir(join(workspace, 'bun.lock'))
-    await install(join(workspace, 'node_modules'), 'bin/cli.js')
-    await expectMissing()
-    const local = await install(join(app, 'node_modules'), 'bin/cli.js')
-    await expectBin(await realpath(local))
-  })
-
-  it('stops at the nearest workspace even when it does not list the App', async () => {
-    await writeWorkspace(dirname(app), ['other'])
-    await install(join(workspace, 'node_modules'), 'bin/cli.js')
-    await expectMissing()
-  })
-
-  it.each(['apps/*', 'apps/ap?', './apps/api/', 'apps/**'])(
-    'borrows only from a workspace whose glob matches (%s)',
-    async (pattern) => {
-      await writeWorkspace(workspace, [pattern])
-      const bin = await install(join(workspace, 'node_modules'), 'bin/cli.js')
-      await expectBin(await realpath(bin))
+  it.each([[], ['apps/other']].map((members) => [members] as const))(
+    'does not borrow Wrangler when installed member paths are %j',
+    async (members) => {
+      await writeLock(workspace, ['', ...members])
+      await install(join(workspace, 'node_modules'), 'bin/cli.js')
+      await expectRefusal(/Bun did not install this App as a workspace member: apps\/api/)
+      const local = await install(join(app, 'node_modules'), 'bin/cli.js')
+      await expectBin(await realpath(local))
     },
   )
 
-  it.each([
-    [['apps/api', '!apps/**']],
-    [['apps/*', '!apps/other']],
-    [['!!apps/*']],
-    [['././apps\\api///', '!apps/**']],
-    [['apps/api', '!apps/{api,other}']],
-    [['apps/*', '!packages/{api,other}']],
-  ])('accepts Bun workspace inclusions %j', async (patterns) => {
-    await writeWorkspace(workspace, patterns)
+  it('stops at the nearest regular lock even when it does not list the App', async () => {
+    await writeLock(dirname(app), ['', 'other'])
+    await install(join(workspace, 'node_modules'), 'bin/cli.js')
+    await expectRefusal(/Bun did not install this App as a workspace member: api is not listed in/)
+  })
+
+  it('ignores a directory named bun.lock and continues to the nearest regular lock', async () => {
+    await mkdir(join(dirname(app), 'bun.lock'))
     const bin = await install(join(workspace, 'node_modules'), 'bin/cli.js')
     await expectBin(await realpath(bin))
   })
 
-  it.each([[['apps/{api,other}']], [['apps/*', '!apps/[ab]pi']]])(
-    'reports unverifiable workspace patterns %j without an install hint',
-    async (patterns) => {
-      await writeWorkspace(workspace, patterns)
+  it.each(['bun.lockb', 'missing'])(
+    'does not borrow Wrangler without a text lock (%s)',
+    async (name) => {
+      await rm(join(workspace, 'bun.lock'))
+      if (name === 'bun.lockb') await writeFile(join(workspace, name), 'binary')
+      await writeLock(app, [''])
+      await writeFile(join(workspace, 'package.json'), '{"workspaces":["apps/api"]}')
       await install(join(workspace, 'node_modules'), 'bin/cli.js')
-      await expectRefusal(/Workspace membership cannot be verified.*unsupported pattern/)
+      await expectRefusal(/no ancestor has a regular bun\.lock; run bun install/)
     },
   )
 
-  it('matches a globstar across segments in the packages array', async () => {
-    await writeWorkspace(tree, { packages: ['workspace/**'] })
-    await rm(join(workspace, 'package.json'))
-    const bin = await install(join(tree, 'node_modules'), 'bin/cli.js')
-    await expectBin(await realpath(bin))
+  it.each(['{', '{"workspaces":[]}', '{}'])(
+    'fails closed on malformed bun.lock (%s)',
+    async (text) => {
+      await writeFile(join(workspace, 'bun.lock'), text)
+      await install(join(workspace, 'node_modules'), 'bin/cli.js')
+      await expectRefusal(/Invalid workspace lockfile .*bun\.lock/)
+    },
+  )
+
+  it('reads Bun JSONC trailing commas and preserves punctuation in workspace keys', async () => {
+    const specialApp = join(dirname(app), 'api,}')
+    await mkdir(specialApp)
+    const specialConfig = join(specialApp, 'wrangler.toml')
+    await writeFile(specialConfig, '')
+    await writeFile(join(specialApp, 'package.json'), '{"devDependencies":{"wrangler":"*"}}')
+    await writeFile(
+      join(workspace, 'bun.lock'),
+      '{"workspaces":{"apps/api,}":{"name":"has,] punctuation",},},}',
+    )
+    const bin = await install(join(workspace, 'node_modules'), 'bin/cli.js')
+    const resolver = new URL('./wrangler.ts', import.meta.url).href
+    const script = `import { resolveWrangler } from ${JSON.stringify(resolver)};
+      console.log((await resolveWrangler(${JSON.stringify(specialConfig)}, Bun.JSONC.parse)).bin);`
+    const actual = execFileSync('bun', ['-e', script], { encoding: 'utf8' }).trim()
+    expect(actual).toBe(await realpath(bin))
   })
 
   it('resolves the same workspace when the config is reached via an App alias', async () => {
@@ -213,7 +213,7 @@ describe('workspace Wrangler', () => {
   it('refuses an installation symlink that resolves outside the workspace', async () => {
     const bin = await install(join(tree, 'global'), 'bin/cli.js')
     await linkIntoApp(dirname(dirname(bin)))
-    await expectRefusal(/node_modules[/\\]wrangler resolves outside the workspace/)
+    await expectRefusal(/resolves outside the workspace/)
   })
 
   it.skipIf(process.platform === 'win32')(
@@ -257,8 +257,9 @@ describe('workspace Wrangler', () => {
   )
 })
 
-async function writeWorkspace(dir: string, workspaces: string[] | { packages: string[] }) {
-  await writeFile(join(dir, 'package.json'), JSON.stringify({ workspaces }))
+async function writeLock(dir: string, members: string[]) {
+  const workspaces = Object.fromEntries(members.map((member) => [member, {}]))
+  await writeFile(join(dir, 'bun.lock'), JSON.stringify({ workspaces }))
 }
 
 async function linkIntoApp(packageRoot: string) {
@@ -268,9 +269,7 @@ async function linkIntoApp(packageRoot: string) {
 }
 
 async function expectMissing() {
-  await expectRefusal(
-    /Wrangler is not installed in .*node_modules or in a workspace root that lists the App; run bun install/,
-  )
+  await expectRefusal(/Wrangler is not installed in .*; run bun install/)
 }
 
 async function expectRefusal(reason: string | RegExp) {

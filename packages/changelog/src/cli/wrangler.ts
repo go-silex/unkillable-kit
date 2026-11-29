@@ -1,5 +1,5 @@
 import { lstat, readFile, realpath, stat } from 'node:fs/promises'
-import { dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { stripVTControlCharacters } from 'node:util'
 import * as z from 'zod'
 import type { CommandRequest, CommandResult } from './node-runner'
@@ -10,9 +10,9 @@ const manifestSchema = z.object({
   devDependencies: dependencyMap,
   optionalDependencies: dependencyMap,
   bin: z.unknown().optional(),
-  workspaces: z
-    .union([z.array(z.string()), z.object({ packages: z.array(z.string()) })])
-    .optional(),
+})
+const lockSchema = z.object({
+  workspaces: z.record(z.string(), z.record(z.string(), z.unknown())),
 })
 const binSchema = z.union([z.string(), z.object({ wrangler: z.string() })])
 
@@ -21,29 +21,43 @@ export interface ResolvedWrangler {
   config: string
 }
 
-export async function resolveWrangler(configPath: string): Promise<ResolvedWrangler> {
+export async function resolveWrangler(
+  configPath: string,
+  parseLock: (text: string) => unknown,
+): Promise<ResolvedWrangler> {
   const config = await realpath(configPath)
   const app = await findApp(dirname(config))
-  const workspace = await findWorkspace(app)
-  for (const dir of workspace ? [app, workspace] : [app]) {
-    const candidate = join(dir, 'node_modules', 'wrangler')
-    if (await exists(candidate)) {
-      const root = await realpath(candidate)
-      if (!isInside(workspace ?? app, root)) {
-        throw new Error(`${candidate} resolves outside the workspace`)
-      }
-      return { bin: await resolveBin(root), config }
+  const local = await installedWrangler(app)
+  if (local && isInside(app, local)) return { bin: await resolveBin(local), config }
+
+  // Bun's install record, not the manifest patterns, determines which App owns a hoisted binary.
+  const workspace = await findWorkspace(app, parseLock)
+  const root = local ?? (workspace && (await installedWrangler(workspace)))
+  if (root) {
+    if (!isInside(workspace ?? app, root)) {
+      throw new Error(`${root} resolves outside the workspace`)
     }
+    return { bin: await resolveBin(root), config }
+  }
+  if (!workspace) {
+    throw new Error(
+      `Wrangler is not installed in ${join(app, 'node_modules')} and no ancestor has a regular bun.lock; run bun install`,
+    )
   }
   throw new Error(
-    `Wrangler is not installed in ${join(app, 'node_modules')} or in a workspace root that lists the App; run bun install`,
+    `Wrangler is not installed in ${join(app, 'node_modules')} or ${join(workspace, 'node_modules')}; run bun install`,
   )
+}
+
+async function installedWrangler(dir: string): Promise<string | undefined> {
+  const candidate = join(dir, 'node_modules', 'wrangler')
+  if (await fileInfo(candidate)) return realpath(candidate)
 }
 
 async function findApp(configDir: string): Promise<string> {
   for (const dir of ancestors(configDir)) {
     const path = join(dir, 'package.json')
-    if (!(await exists(path))) continue
+    if (!(await fileInfo(path))) continue
     const { dependencies, devDependencies, optionalDependencies } = await readManifest(path)
     const declaresWrangler = [dependencies, devDependencies, optionalDependencies].some(
       (deps) => deps && Object.hasOwn(deps, 'wrangler'),
@@ -54,70 +68,32 @@ async function findApp(configDir: string): Promise<string> {
   throw new Error(`No App package.json found for ${configDir}`)
 }
 
-async function findWorkspace(app: string): Promise<string | undefined> {
-  if (dirname(app) === app) return
-  for (const dir of ancestors(dirname(app))) {
-    const path = join(dir, 'package.json')
-    if (!(await exists(path))) continue
-    const { workspaces } = await readManifest(path)
-    if (!workspaces) continue
-    const patterns = Array.isArray(workspaces) ? workspaces : workspaces.packages
+async function findWorkspace(app: string, parseLock: (text: string) => unknown) {
+  const parent = dirname(app)
+  if (parent === app) return
+  for (const dir of ancestors(parent)) {
+    const path = join(dir, 'bun.lock')
+    if (!(await fileInfo(path))?.isFile()) continue
+    const workspaces = await readLockWorkspaces(path, parseLock)
     const appPath = relative(dir, app).split(sep).join('/')
-    if (matchesWorkspace(appPath, patterns, path)) return dir
-    // An outer workspace cannot claim an App excluded by the nearest workspace.
-    return
-  }
-}
-
-function matchesWorkspace(appPath: string, patterns: string[], manifest: string): boolean {
-  let included = false
-  let excluded = false
-  let unknownInclude: string | undefined
-  let unknownExclude: string | undefined
-  for (const pattern of patterns) {
-    switch (classifyWorkspacePattern(appPath, pattern)) {
-      case 'exact':
-        return true
-      case 'include':
-        included = true
-        break
-      case 'exclude':
-        excluded = true
-        break
-      case 'unknown-include':
-        unknownInclude ??= pattern
-        break
-      case 'unknown-exclude':
-        unknownExclude ??= pattern
-    }
-  }
-  if (excluded || !(included || unknownInclude)) return false
-  const unsupported = unknownExclude ?? (included ? undefined : unknownInclude)
-  if (unsupported !== undefined)
+    if (Object.hasOwn(workspaces, appPath)) return dir
     throw new Error(
-      `Workspace membership cannot be verified for ${appPath} in ${manifest}: unsupported pattern ${JSON.stringify(unsupported)}`,
+      `Bun did not install this App as a workspace member: ${appPath} is not listed in ${path}`,
     )
-  return included
+  }
 }
 
-function classifyWorkspacePattern(appPath: string, pattern: string) {
-  const negations = pattern.match(/^!+/)?.[0].length ?? 0
-  const negative = negations % 2 === 1
-  const glob = pattern
-    .slice(negations)
-    .replaceAll('\\', '/')
-    .replace(/^(?:\.\/)+|\/+$/g, '')
-  if (/[{}[\]]|[@+?!*]\(/.test(glob)) {
-    const literalPrefix = glob.split(/[*?{}[\]]|[@+!]\(/, 1)[0] ?? ''
-    if (!appPath.startsWith(literalPrefix)) return
-    return negative ? 'unknown-exclude' : 'unknown-include'
+async function readLockWorkspaces(path: string, parseLock: (text: string) => unknown) {
+  let text: string
+  try {
+    text = await readFile(path, 'utf8')
+  } catch (error) {
+    throw new Error(`Cannot read workspace lockfile ${path}: ${String(error)}`, { cause: error })
   }
-  // An exact inclusion wins even if a negated glob matches.
-  if (!negative && glob === appPath && !/[*?]/.test(glob)) return 'exact'
-  if (posix.matchesGlob(appPath, glob)) return negative ? 'exclude' : 'include'
-  // Bun's negated `dir/**` also excludes `dir` itself.
-  if (negative && glob.endsWith('/**') && posix.matchesGlob(appPath, glob.slice(0, -3))) {
-    return 'exclude'
+  try {
+    return lockSchema.parse(parseLock(text)).workspaces
+  } catch (error) {
+    throw new Error(`Invalid workspace lockfile ${path}: ${String(error)}`, { cause: error })
   }
 }
 
@@ -131,13 +107,12 @@ function* ancestors(start: string) {
   }
 }
 
-async function exists(path: string): Promise<boolean> {
+async function fileInfo(path: string) {
   try {
-    await lstat(path)
-    return true
+    return await lstat(path)
   } catch (error) {
-    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return false
-    throw error
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return
+    throw new Error(`Cannot inspect ${path}: ${String(error)}`, { cause: error })
   }
 }
 

@@ -6,7 +6,7 @@ import { resolveWrangler } from '../../packages/changelog/src/cli/wrangler'
 
 process.exitCode = await runChangelogMedia(process.argv.slice(2), {
   read: readMedia,
-  resolveWrangler,
+  resolveWrangler: (configPath) => resolveWrangler(configPath, Bun.JSONC.parse),
   run: runCommand,
   stdout: (text) => process.stdout.write(text),
   stderr: (text) => process.stderr.write(text),

@@ -37,7 +37,9 @@ it('answers 401 without a session, before any bucket read and with no media resp
     [mediaPath, 'GET', {}],
     [mediaPath, 'GET', forged],
     [mediaPath, 'GET', { Range: 'bytes=0-1' }],
+    [mediaPath, 'GET', { 'If-None-Match': '"gif"' }],
     [mediaPath, 'HEAD', {}],
+    [mediaPath, 'HEAD', { 'If-None-Match': '"gif"' }],
   ] as const
   for (const [path, method, headers] of requests) {
     const label = `${method} ${path} ${Object.keys(headers).join(',')}`
@@ -46,6 +48,7 @@ it('answers 401 without a session, before any bucket read and with no media resp
     // No freshness information: a 401 is not heuristically cacheable (RFC 9111 § 4.2.2).
     const cacheControl = response.headers.get('Cache-Control')
     expect(cacheControl === null || /no-store/.test(cacheControl), label).toBe(true)
+    if (cacheControl === null) expect(response.headers.get('Expires'), label).toBeNull()
     for (const name of ['ETag', 'Last-Modified', 'Content-Range', 'Accept-Ranges']) {
       expect(response.headers.get(name), `${label} ${name}`).toBeNull()
     }
