@@ -140,7 +140,7 @@ if ! "$bun_cmd" run lock-ranges:check; then
   echo 'stop: merge remains open; resolve lock-ranges findings by owner and resume as documented in Pulling kit upgrades' >&2
   exit 1
 fi
-git commit --no-edit
+git commit -m "chore(kit): merge Kit ${tip:0:12}"
 if ! git diff --no-textconv --no-ext-diff --quiet "$tip" -- .github/dependabot.yml; then
   node scripts/kit/configure-product-dependabot.cjs
   git add .github/dependabot.yml

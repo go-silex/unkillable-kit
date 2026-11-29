@@ -559,17 +559,17 @@ The script runs only in a clean product clone, refuses an in-progress merge, and
 1. Fetch `upstream`, report a `packageManager` move, and stop before merging a new `actions/create-github-app-token` pin; exit if already current.
 2. Merge without committing (resolve conflicts only if Product violated zones), restore the pre-merge root `LICENSE` presence and bytes, and record the incoming tip in the inheritance marker.
 3. Stage `bun.lock` and the inheritance marker, frozen-install (`--minimum-release-age 0`), then `lock-ranges:check` with `LOCK_RANGES_ROOT` unset; failure leaves the merge open. Ordinary-install-stable locks pass even if `--lockfile-only` would re-serialize.
-4. Commit the merge, refresh the Product Dependabot scan in a separate commit if needed, and run `zero-edit`, which must stay green or have exceptions refreshed intentionally.
+4. Commit as `chore(kit): merge Kit <12-char tip>`, refresh the Product Dependabot scan separately if needed, and run `zero-edit`, green or with exceptions refreshed deliberately.
 
-For a new token pin, merge conflict, lock-ranges resume, or independent-lineage join, run the lines of `scripts/kit/kit-upgrade.sh` by hand from `git merge --no-ff --no-commit` onward as applicable, including its `LICENSE` lines.
+For a token pin, conflict, lock-ranges resume, or independent-lineage join, run the applicable lines of `scripts/kit/kit-upgrade.sh` by hand from `git merge --no-ff --no-commit`, `LICENSE` lines included.
 
 `bun run kit-upgrade -- --check` prints notices and the cached `upstream/main` pending range (commits, Kit merges, CHANGELOG pointer); no fetch or write.
-Pins older than this script first upgrade with this section's manual block at that pin.
+For pins predating the script, use the manual block at that pin. An older script stopped by commitlint needs `git commit -m 'chore(kit): merge Kit'`, then the scan refresh and `zero-edit`.
 
 A range that sets a new pin of `actions/create-github-app-token` stops before the merge. Establish the effective `CI_APP_ID` mode using [CI App setup](./ci-app-setup.md#trust-and-setup):
 verified absence permits the inactive, separately authorized manual-merge path; a nonempty value requires the installed App's Client ID, valid authorization configuration and a successful mint established through a separately authorized exercise.
 A missing key or unknown state stops. Then run the script's merge lines by hand. Neither path waives review, local gates or CI.
-After a merge conflict, resolve and stage all merge inputs, refresh the inheritance marker to the tip actually merged, then run the script's remaining lines by hand: the merge commit waits for `lock-ranges:check`. An open merge uses the staged tree; outside a merge the stability probe checks committed `HEAD`. Missing offline cache data fails the check.
+After a conflict, stage resolutions, set the inheritance marker to the merged tip, run the remaining lines by hand. In a merge `lock-ranges:check` reads the staged tree; else it scans the working lock and probes committed `HEAD`. No offline cache fails it.
 
 If `lock-ranges:check` fails, the merge is still open (no merge commit yet). Each finding names its workspace; resume by owner:
 
@@ -583,7 +583,7 @@ git add bun.lock apps/<product>-web/package.json
 # If that preservation cannot be demonstrated, obtain a reviewed Kit-side resolution before continuing.
 # Stage resolved manifests/patches/lock, then the script validation tail (no re-add before commit):
 unset LOCK_RANGES_ROOT && git add bun.lock config/product/inheritance.json &&
-  bun install --frozen-lockfile --minimum-release-age 0 && bun run lock-ranges:check && git commit --no-edit
+  bun install --frozen-lockfile --minimum-release-age 0 && bun run lock-ranges:check && git commit -m 'chore(kit): merge Kit'
 # Then the conditional Product scan refresh and final zero-edit from scripts/kit/kit-upgrade.sh.
 ```
 
