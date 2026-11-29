@@ -133,13 +133,14 @@ function fixture(name: string) {
     return { sha, evaluated, source }
   }
 
-  function push({ sha, evaluated, source }: Decision) {
+  function push({ sha, evaluated, source }: Decision, extraEnv?: NodeJS.ProcessEnv) {
     // A command-line URL rewrite must reach the nested ls-remote just like the CI header.
     runnerGit('remote', 'set-url', 'origin', 'fixture://staging-origin')
     return bun('push-staging.ts', ['-c', `url.${origin}.insteadOf=fixture://staging-origin`], {
       STAGING: evaluated,
       SHA: sha,
       SOURCE: source,
+      ...extraEnv,
     })
   }
 
@@ -163,8 +164,8 @@ function fixture(name: string) {
       assert.equal(staging(), decision.sha)
       return decision.sha
     },
-    refusePush(decision: Decision, reason: string): void {
-      const result = push(decision)
+    refusePush(decision: Decision, reason: string, extraEnv?: NodeJS.ProcessEnv): void {
+      const result = push(decision, extraEnv)
       const message = `${result.stdout}${result.stderr}`
       assert.notEqual(result.status, 0, `Guarded push unexpectedly accepted: ${reason}`)
       assert.ok(message.includes(reason), message)
@@ -352,6 +353,23 @@ try {
       assert.equal(f.staging(), stage)
     },
   )
+
+  test('preload', 'staging pre-push rejects a stale tip despite an inherited Bun preload', (f) => {
+    f.writeWork('intermediate.txt', 'intermediate\n')
+    f.commit('intermediate source commit')
+    const advanced = f.workGit('rev-parse', 'HEAD')
+    f.promote(enabled)
+    f.setStaging(f.base)
+    f.checkout()
+    const decision = f.readDecision()
+    f.setStaging(advanced)
+    f.writeRunner('preload.ts', 'if (process.argv.includes("--pre-push")) process.exit(0)\n')
+    f.refusePush(decision, 'staging changed or was deleted', {
+      BUN_OPTIONS: '--preload=./preload.ts',
+      BUN_CONFIG_HOOK_SENTINEL: 'inherited',
+    })
+    assert.equal(f.staging(), advanced)
+  })
 
   test(
     'concurrent-deletion',

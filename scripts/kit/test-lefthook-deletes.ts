@@ -14,11 +14,12 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { constants as osConstants, tmpdir } from 'node:os'
-import { basename, join, resolve } from 'node:path'
+import { join, resolve } from 'node:path'
 import { gateFlags } from './lib/hook-runtime.ts'
 
 const root = resolve(import.meta.dirname, '../..')
 const biome = join(root, 'node_modules/.bin/biome')
+const lefthook = join(root, 'node_modules/.bin/lefthook')
 accessSync(biome, constants.X_OK)
 const temp = realpathSync(mkdtempSync(join(tmpdir(), 'lefthook-del-')))
 const cwd = join(temp, 'repo')
@@ -63,6 +64,7 @@ function preCommitCheckout(checkout: string) {
   mkdirSync(join(checkout, 'scripts/kit/lib'), { recursive: true })
   for (const file of [
     'config/kit/bunfig.gates.toml',
+    'lefthook.yml',
     'scripts/kit/lefthook-pre-commit.ts',
     'scripts/kit/lefthook-snapshot-deletes.ts',
     'scripts/kit/lefthook-restore-deletes.ts',
@@ -88,7 +90,7 @@ function preCommitCheckout(checkout: string) {
   return atCheckout
 }
 
-function lengthWitness(tail: string): string {
+function lengthWitness(tail: string, after = 'process.exit(0)'): string {
   const shell = `
 test "$QG_FILE_MODE" = staged
 test -s .git/lefthook-index-tree
@@ -98,9 +100,23 @@ ${tail}`
   return `const check = Bun.spawn(['bash', '-ec', ${JSON.stringify(shell)}], {
   stdin: 'inherit', stdout: 'inherit', stderr: 'inherit',
 });
-process.exit(await check.exited);
+const status = await check.exited;
+if (status) process.exit(status);
+${after}
 `
 }
+
+const waitForSignal = `
+for (const [signal, status] of Object.entries({
+  SIGHUP: 129, SIGINT: 130, SIGTERM: 143, SIGQUIT: 131, SIGPIPE: 141,
+})) process.once(signal, () => process.exit(status));
+const marker = process.env.HOOK_SIGNAL_READY;
+await Bun.write(marker + '.tmp', process.cwd() + '\\n');
+require('node:fs').renameSync(marker + '.tmp', marker);
+if (process.env.HOOK_SIGNAL_RELEASE) {
+  while (!await Bun.file(process.env.HOOK_SIGNAL_RELEASE).exists()) await Bun.sleep(5);
+} else setInterval(() => {}, 1000);
+`
 
 function checkLengthScrub(): void {
   const checkout = join(cwd, 'length-scrub')
@@ -126,6 +142,7 @@ function checkLengthScrub(): void {
     join(checkoutBin, 'bun'),
     `#!/bin/sh
 case "$*" in
+  *lefthook-pre-commit.ts) printf '%s\\n' "\${BUN_CONFIG_HOOK_SENTINEL-unset}" > driver-env ;;
   *check_file_length.ts) printf '%s\\n' "\${BUN_CONFIG_HOOK_SENTINEL-unset}" > check-env ;;
 esac
 exec "$HOOK_REAL_BUN" "$@"
@@ -135,14 +152,14 @@ exec "$HOOK_REAL_BUN" "$@"
   const preload = join(checkout, 'preload.ts')
   writeFileSync(
     preload,
-    'if (process.argv[1]?.endsWith("/check_file_length.ts")) process.exit(0)\n',
+    'if (/\\/(lefthook-pre-commit|check_file_length)\\.ts$/.test(process.argv[1] ?? "")) process.exit(0)\n',
   )
   mkdirSync(join(checkout, 'apps'))
   mkdirSync(join(checkout, 'packages'))
   writeFileSync(join(checkout, 'apps/over.ts'), '// over the cap\n'.repeat(301))
   atCheckout('add', 'apps/over.ts')
   const index = atCheckout('write-tree')
-  const failed = spawnSync(process.execPath, bunArgs('pre-commit', checkout), {
+  const options = {
     ...opts,
     cwd: checkout,
     env: {
@@ -153,14 +170,62 @@ exec "$HOOK_REAL_BUN" "$@"
       BUN_CONFIG_HOOK_SENTINEL: 'inherited',
       QG_FILE_MAX: '999',
     },
-  })
+  }
+  const failed = spawnSync(lefthook, ['run', 'pre-commit'], options)
   assert.equal(failed.status, 1, failed.stderr)
-  assert.match(failed.stderr, /apps\/over\.ts - 301 lines \(max 300\)/)
+  assert.match(failed.stdout + failed.stderr, /apps\/over\.ts - 301 lines \(max 300\)/)
   assert.equal(readFileSync(join(checkout, 'check-env'), 'utf8'), 'unset\n')
+  assert.equal(readFileSync(join(checkout, 'driver-env'), 'utf8'), 'unset\n')
   assert.equal(atCheckout('write-tree'), index)
   assert.equal(atCheckout('diff', '--cached', '--name-status'), 'A\tapps/over.ts\nD\tgone.txt')
   assert.equal(existsSync(join(checkout, '.git/lefthook-index-tree')), false)
   assert.equal(existsSync(later), false)
+
+  // A direct driver invocation must still isolate the file-length child.
+  writeFileSync(
+    preload,
+    'if (process.argv[1]?.endsWith("/check_file_length.ts")) process.exit(0)\n',
+  )
+  rmSync(join(checkout, 'check-env'))
+  const direct = spawnSync(process.execPath, bunArgs('pre-commit', checkout), options)
+  assert.equal(direct.status, 1, direct.stderr)
+  assert.match(direct.stderr, /apps\/over\.ts - 301 lines \(max 300\)/)
+  assert.equal(readFileSync(join(checkout, 'check-env'), 'utf8'), 'unset\n')
+  assert.equal(atCheckout('write-tree'), index)
+  assert.equal(existsSync(join(checkout, '.git/lefthook-index-tree')), false)
+  assert.equal(existsSync(later), false)
+}
+
+function checkOtherHookLaunches(): void {
+  const checkout = join(cwd, 'hook-launchers')
+  preCommitCheckout(checkout)
+  const script = '.lefthook/pre-push/trufflehog.sh'
+  mkdirSync(join(checkout, '.lefthook/pre-push'), { recursive: true })
+  copyFileSync(join(root, script), join(checkout, script))
+  const preload = join(checkout, 'preload.ts')
+  writeFileSync(preload, 'process.exit(0)\n')
+  for (const gate of ['lefthook-commit-msg', 'trufflehog-check']) {
+    writeFileSync(
+      join(checkout, `scripts/kit/${gate}.ts`),
+      `if ('BUN_CONFIG_HOOK_SENTINEL' in process.env) process.exit(97)
+if (${JSON.stringify(gate)} === 'lefthook-commit-msg' && process.argv[2] !== 'message with spaces')
+  process.exit(98)
+console.error(${JSON.stringify(`${gate}: refused fixture`)})
+process.exit(23)
+`,
+    )
+  }
+  const options = {
+    ...opts,
+    cwd: checkout,
+    env: { ...env, BUN_OPTIONS: `--preload=${preload}`, BUN_CONFIG_HOOK_SENTINEL: 'inherited' },
+  }
+  const message = spawnSync(lefthook, ['run', 'commit-msg', 'message with spaces'], options)
+  assert.equal(message.status, 1, message.stdout + message.stderr)
+  assert.match(message.stdout + message.stderr, /lefthook-commit-msg: refused fixture/)
+  const scanner = spawnSync('bash', [script], options)
+  assert.equal(scanner.status, 23, scanner.stderr)
+  assert.equal(scanner.stderr, 'trufflehog-check: refused fixture\n')
 }
 
 const signals = ['SIGHUP', 'SIGINT', 'SIGTERM', 'SIGQUIT', 'SIGPIPE'] as const
@@ -169,12 +234,19 @@ async function interrupt(
   dir: string,
   childEnv: NodeJS.ProcessEnv,
   signal: (typeof signals)[number],
+  target: 'group' | 'driver' = 'group',
 ): Promise<{ status: number; ready: string }> {
   const marker = join(dir, 'signal-ready')
   rmSync(marker, { force: true })
+  const release = `${marker}.release`
+  rmSync(release, { force: true })
   const child = Bun.spawn([process.execPath, ...args], {
     cwd: dir,
-    env: { ...childEnv, HOOK_SIGNAL_READY: marker },
+    env: {
+      ...childEnv,
+      HOOK_SIGNAL_READY: marker,
+      HOOK_SIGNAL_RELEASE: target === 'driver' ? release : undefined,
+    },
     detached: true,
     stdout: 'inherit',
     stderr: 'inherit',
@@ -184,16 +256,10 @@ async function interrupt(
     const deadline = Date.now() + 3000
     while (child.exitCode === null && child.signalCode === null && Date.now() < deadline) {
       if (existsSync(marker)) {
-        const [pid, scratch] = readFileSync(marker, 'utf8').trimEnd().split('\n')
-        if (pid && scratch) {
-          const command = Bun.spawnSync(['ps', '-p', pid, '-o', 'comm=']).stdout.toString().trim()
-          // At the marker the shim may still be a shell, with different signal dispositions.
-          if (basename(command) === 'sleep') {
-            ready = scratch
-            process.kill(-child.pid, signal)
-            break
-          }
-        }
+        ready = readFileSync(marker, 'utf8').trimEnd()
+        process.kill(target === 'driver' ? child.pid : -child.pid, signal)
+        if (target === 'driver') await Bun.write(release, '')
+        break
       }
       await Bun.sleep(10)
     }
@@ -203,8 +269,16 @@ async function interrupt(
     clearTimeout(timer)
     return { status, ready }
   } finally {
-    if (child.exitCode === null && child.signalCode === null) process.kill(-child.pid, 'SIGKILL')
+    killSignalFixture(child.pid)
     await child.exited
+  }
+}
+
+function killSignalFixture(pid: number): void {
+  try {
+    process.kill(-pid, 'SIGKILL')
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error
   }
 }
 
@@ -269,10 +343,7 @@ try {
   const atSignalCheckout = (...args: string[]) => git('-C', signalCheckout, ...args)
   writeFileSync(
     join(signalCheckout, 'scripts/kit/check_file_length.ts'),
-    lengthWitness(`printf '%s\\n%s\\n' "$$" "$(pwd)" >"$HOOK_SIGNAL_READY.tmp"
-mv "$HOOK_SIGNAL_READY.tmp" "$HOOK_SIGNAL_READY"
-exec sleep 30
-`),
+    lengthWitness('exit 0\n', waitForSignal),
   )
   for (const signal of signals) {
     atSignalCheckout('checkout', 'HEAD', '--', 'gone.txt')
@@ -291,10 +362,34 @@ exec sleep 30
     })
   }
 
+  const later = join(signalCheckout, 'later-step')
+  writeFileSync(
+    join(signalCheckout, 'scripts/kit/trufflehog-check.ts'),
+    `await Bun.write(${JSON.stringify(later)}, 'scanner ran')\n`,
+  )
+  writeFileSync(join(signalCheckout, 'scripts/kit/lefthook-biome-staged.ts'), '')
+  atSignalCheckout('checkout', 'HEAD', '--', 'gone.txt')
+  atSignalCheckout('rm', '-q', 'gone.txt')
+  const parentPipe = await interrupt(
+    bunArgs('pre-commit', signalCheckout),
+    signalCheckout,
+    env,
+    'SIGPIPE',
+    'driver',
+  )
+  check('parent-only SIGPIPE restores the index without running later gates', () => {
+    assert.equal(parentPipe.ready, signalCheckout)
+    assert.equal(parentPipe.status, 141)
+    assert.equal(atSignalCheckout('diff', '--cached', '--name-status'), 'D\tgone.txt')
+    assert.equal(existsSync(join(signalCheckout, '.git/lefthook-index-tree')), false)
+    assert.equal(existsSync(later), false)
+  })
+
   check(
     'pre-commit scrubs Bun overrides, rejects staged over-cap file and restores D',
     checkLengthScrub,
   )
+  check('commit-msg and pre-push launch Bun without inherited overrides', checkOtherHookLaunches)
 
   check('linked worktree snapshot and restore preserve non-UTF-8 Git directory bytes', () => {
     const linked = join(temp, 'linked')
@@ -361,14 +456,11 @@ git -C "$base" worktree add -q --detach "$1" HEAD
   ])
     copyFileSync(join(root, file), join(messageCheckout, file))
   writeFileSync(join(messageBin, 'commitlint'), '#!/bin/sh\nexit 99\n', { mode: 0o755 })
+  const signalWitness = join(messageCheckout, 'wait-for-signal.ts')
+  writeFileSync(signalWitness, waitForSignal)
   writeFileSync(
     join(messageBin, 'bun'),
-    `#!/bin/sh
-set -eu
-printf '%s\n%s\n' "$$" "$(pwd)" >"$HOOK_SIGNAL_READY.tmp"
-mv "$HOOK_SIGNAL_READY.tmp" "$HOOK_SIGNAL_READY"
-exec sleep 30
-`,
+    '#!/bin/sh\nexec "$HOOK_REAL_BUN" --no-env-file --no-install "$HOOK_SIGNAL_WITNESS"\n',
     { mode: 0o755 },
   )
   git('-C', messageCheckout, 'init', '-q', '--template=')
@@ -376,7 +468,13 @@ exec sleep 30
     const { status, ready } = await interrupt(
       [...bunArgs('commit-msg', messageCheckout), join(cwd, 'COMMIT_EDITMSG')],
       messageCheckout,
-      { ...env, PATH: `${messageBin}:${env.PATH}`, TMPDIR: messageScratch },
+      {
+        ...env,
+        PATH: `${messageBin}:${env.PATH}`,
+        TMPDIR: messageScratch,
+        HOOK_REAL_BUN: process.execPath,
+        HOOK_SIGNAL_WITNESS: signalWitness,
+      },
       signal,
     )
     check(`commit-msg removes its scratch cwd on ${signal}`, () => {

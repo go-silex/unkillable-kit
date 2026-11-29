@@ -114,15 +114,19 @@ function portedLauncherInventory() {
 function hookLauncherInventory(): void {
   const recipe = 'bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install scripts/kit/'
   const hook = readFileSync(join(root, '.lefthook/pre-push/trufflehog.sh'), 'utf8').trimEnd()
-  assert.deepEqual(hook.split('\n'), ['#!/usr/bin/env bash', `exec ${recipe}trufflehog-check.ts`])
+  assert.deepEqual(hook.split('\n'), [
+    '#!/usr/bin/env bash',
+    `exec env -u BUN_OPTIONS $(for name in "\${!BUN_CONFIG_@}"; do printf -- '-u %s\\n' "$name"; done) ${recipe}trufflehog-check.ts`,
+  ])
   assert.deepEqual(gateFlags(root), [
     '--no-env-file',
     `--config=${join(root, 'config/kit/bunfig.gates.toml')}`,
     '--no-install',
   ])
   const lefthook = readFileSync(join(root, 'lefthook.yml'), 'utf8')
-  assert.ok(lefthook.includes(`run: ${recipe}lefthook-pre-commit.ts\n`))
-  assert.ok(lefthook.includes(`run: ${recipe}lefthook-commit-msg.ts {1}\n`))
+  const hookRecipe = `bash -c 'unset BUN_OPTIONS "\${!BUN_CONFIG_@}"; exec bun "$@"' -- ${recipe.slice(4)}`
+  assert.ok(lefthook.includes(`run: ${hookRecipe}lefthook-pre-commit.ts\n`))
+  assert.ok(lefthook.includes(`run: ${hookRecipe}lefthook-commit-msg.ts "{1}"\n`))
   const stack = readFileSync(join(root, '.dev/stack.yml'), 'utf8')
   assert.ok(stack.includes(`worktree_teardown: ${recipe}worktree-teardown.ts\n`))
   for (const script of ['ci-install', 'worktree-setup', 'worktree-teardown']) {

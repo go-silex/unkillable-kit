@@ -95,7 +95,7 @@ if (args[0] === '--pre-push') {
     const config = join(import.meta.dirname, '../../config/kit/bunfig.gates.toml')
     writeFileSync(
       join(hooks, 'pre-push'),
-      `#!/usr/bin/env bash\nexec ${quote(process.execPath)} --no-env-file --config=${quote(config)} --no-install ${quote(import.meta.path)} --pre-push\n`,
+      `#!/usr/bin/env bash\nunset BUN_OPTIONS "\${!BUN_CONFIG_@}"\nexec ${quote(process.execPath)} --no-env-file --config=${quote(config)} --no-install ${quote(import.meta.path)} --pre-push\n`,
       { mode: 0o755 },
     )
     try {

@@ -33,6 +33,8 @@ const config: KnipConfig = {
         'scripts/kit/extract-compose-proof.ts',
         'scripts/kit/extract-residency.ts',
         'scripts/kit/lefthook-biome-staged.ts',
+        'scripts/kit/lefthook-commit-msg.ts',
+        'scripts/kit/lefthook-pre-commit.ts',
         'scripts/kit/lefthook-restore-deletes.ts',
         'scripts/kit/lefthook-snapshot-deletes.ts',
         'scripts/kit/print-coverage-summary.ts',

@@ -38,11 +38,17 @@ async function checkGate(command: string, args: string[], env: NodeJS.ProcessEnv
   }
 }
 
-const signals = ['SIGHUP', 'SIGINT', 'SIGTERM', 'SIGQUIT'] as const
+let brokenPipe = false
+const signals = ['SIGHUP', 'SIGINT', 'SIGTERM', 'SIGQUIT', 'SIGPIPE'] as const
 const handlers = signals.map((signal) => {
   const handler = () => {
     // Bash ignores QUIT itself and takes the foreground command's status through EXIT.
     if (signal === 'SIGQUIT') return
+    // Bash finishes the foreground command before running the EXIT trap on a parent-only PIPE.
+    if (signal === 'SIGPIPE') {
+      brokenPipe = true
+      return
+    }
     gate('lefthook-restore-deletes')
     removeHandlers()
     process.kill(process.pid, signal)
@@ -57,12 +63,13 @@ function removeHandlers(): void {
 let check = 1
 let restore = 1
 try {
-  check =
-    (await checkGate('bun', [...gateFlags(root), 'scripts/kit/check_file_length.ts'], env)) ||
-    (await checkGate('bun', [...gateFlags(root), 'scripts/kit/trufflehog-check.ts'], hookEnv))
+  check = await checkGate('bun', [...gateFlags(root), 'scripts/kit/check_file_length.ts'], env)
+  if (check === 0 && !brokenPipe) {
+    check = await checkGate('bun', [...gateFlags(root), 'scripts/kit/trufflehog-check.ts'], hookEnv)
+  }
 } finally {
   removeHandlers()
   // The original EXIT trap runs under errexit: a failed restore takes precedence.
   restore = gate('lefthook-restore-deletes')
 }
-process.exitCode = restore || check || gate('lefthook-biome-staged')
+process.exitCode = restore || (brokenPipe ? 141 : check) || gate('lefthook-biome-staged')
