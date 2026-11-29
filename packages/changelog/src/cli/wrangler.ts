@@ -27,31 +27,27 @@ export async function resolveWrangler(
 ): Promise<ResolvedWrangler> {
   const config = await realpath(configPath)
   const app = await findApp(dirname(config))
-  const local = await installedWrangler(app)
-  if (local && isInside(app, local)) return { bin: await resolveBin(local), config }
-
-  // Bun's install record, not the manifest patterns, determines which App owns a hoisted binary.
-  const workspace = await findWorkspace(app, parseLock)
-  const root = local ?? (workspace && (await installedWrangler(workspace)))
-  if (root) {
-    if (!isInside(workspace ?? app, root)) {
-      throw new Error(`${root} resolves outside the workspace`)
-    }
-    return { bin: await resolveBin(root), config }
-  }
-  if (!workspace) {
+  const modules = join(app, 'node_modules')
+  const link = join(modules, 'wrangler')
+  const root = await tryRealpath(link)
+  if (!root) {
     throw new Error(
-      `Wrangler is not installed in ${join(app, 'node_modules')} and no ancestor has a regular bun.lock; run bun install`,
+      `Wrangler is not installed in ${modules}; run bun install (Bun's isolated linker links each App's dependencies there)`,
     )
   }
-  throw new Error(
-    `Wrangler is not installed in ${join(app, 'node_modules')} or ${join(workspace, 'node_modules')}; run bun install`,
-  )
+  if (!(isInside(app, root) || (await isWorkspaceInstall(app, root, parseLock)))) {
+    throw new Error(`${link} resolves to ${root}, outside ${app} and its workspace`)
+  }
+  return { bin: await resolveBin(root), config }
 }
 
-async function installedWrangler(dir: string): Promise<string | undefined> {
-  const candidate = join(dir, 'node_modules', 'wrangler')
-  if (await fileInfo(candidate)) return realpath(candidate)
+async function tryRealpath(path: string): Promise<string | undefined> {
+  try {
+    return await realpath(path)
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return
+    throw error
+  }
 }
 
 async function findApp(configDir: string): Promise<string> {
@@ -68,19 +64,31 @@ async function findApp(configDir: string): Promise<string> {
   throw new Error(`No App package.json found for ${configDir}`)
 }
 
-async function findWorkspace(app: string, parseLock: (text: string) => unknown) {
+async function isWorkspaceInstall(
+  app: string,
+  packageRoot: string,
+  parseLock: (text: string) => unknown,
+): Promise<boolean> {
   const parent = dirname(app)
-  if (parent === app) return
+  if (parent === app) return false
   for (const dir of ancestors(parent)) {
     const path = join(dir, 'bun.lock')
     if (!(await fileInfo(path))?.isFile()) continue
-    const workspaces = await readLockWorkspaces(path, parseLock)
-    const appPath = relative(dir, app).split(sep).join('/')
-    if (Object.hasOwn(workspaces, appPath)) return dir
-    throw new Error(
-      `Bun did not install this App as a workspace member: ${appPath} is not listed in ${path}`,
-    )
+    if (!isInside(join(dir, 'node_modules'), packageRoot)) return false
+    return isWorkspaceMember(dir, app, await readLockWorkspaces(path, parseLock))
   }
+  return false
+}
+
+async function isWorkspaceMember(dir: string, app: string, workspaces: Record<string, unknown>) {
+  const appPath = relative(dir, app).split(sep).join('/')
+  if (Object.hasOwn(workspaces, appPath)) return true
+  for (const key of Object.keys(workspaces)) {
+    if (!key) continue
+    const member = await realpath(join(dir, key)).catch(() => undefined)
+    if (member === app) return true
+  }
+  return false
 }
 
 async function readLockWorkspaces(path: string, parseLock: (text: string) => unknown) {

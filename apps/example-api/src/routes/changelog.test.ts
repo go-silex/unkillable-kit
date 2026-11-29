@@ -47,7 +47,8 @@ it('answers 401 without a session, before any bucket read and with no media resp
     expect(response.status, label).toBe(401)
     // No freshness information: a 401 is not heuristically cacheable (RFC 9111 § 4.2.2).
     const cacheControl = response.headers.get('Cache-Control')
-    expect(cacheControl === null || /no-store/.test(cacheControl), label).toBe(true)
+    const directives = cacheControl?.split(',').map((part) => part.trim().toLowerCase())
+    expect(cacheControl === null || directives?.includes('no-store'), label).toBe(true)
     if (cacheControl === null) expect(response.headers.get('Expires'), label).toBeNull()
     for (const name of ['ETag', 'Last-Modified', 'Content-Range', 'Accept-Ranges']) {
       expect(response.headers.get(name), `${label} ${name}`).toBeNull()
