@@ -1,4 +1,4 @@
-import { type RefObject, useEffect, useRef, useSyncExternalStore } from 'react'
+import { type RefObject, useLayoutEffect, useRef, useSyncExternalStore } from 'react'
 import type { ChangelogReleaseView } from '../view'
 
 const releaseEvents = ['wheel', 'touchstart', 'keydown', 'pointerdown'] as const
@@ -23,12 +23,20 @@ export function useChangelogAnchor(
 ) {
   // Keep the deadline across effect cleanup/replay without scrolling a second time.
   const deadlines = useRef(new Map<string, number>())
+  const previousReleases = useRef(releases)
   const hash = useSyncExternalStore(subscribeToAnchor, readAnchor, () => '')
-  const anchor = releases.some((release) => release.anchor === hash) ? hash : ''
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    // End the previous layout's follow before the browser delivers resize notifications.
+    if (previousReleases.current === releases) return
+    previousReleases.current = releases
+    for (const handled of deadlines.current.keys()) deadlines.current.set(handled, 0)
+  }, [releases])
+
+  useLayoutEffect(() => {
+    const anchor = hash
     const root = rootRef.current
-    if (!(root && anchor)) return
+    if (!(root && anchor && releases.some((release) => release.anchor === anchor))) return
 
     const target = () => {
       const section = root.ownerDocument.getElementById(anchor)
@@ -48,7 +56,10 @@ export function useChangelogAnchor(
     // Media above the target can shift its position after the first scroll.
     let following = true
     const observer = new ResizeObserver(() => {
-      if (following && readAnchor() === anchor) target()?.scrollIntoView?.()
+      const beforeDeadline = (deadlines.current.get(anchor) ?? 0) > Date.now()
+      if (following && beforeDeadline && readAnchor() === anchor) {
+        target()?.scrollIntoView?.()
+      }
     })
     const timer = window.setTimeout(stopFollowing, deadline - Date.now())
 
@@ -74,5 +85,5 @@ export function useChangelogAnchor(
       if (readAnchor() !== anchor) deadlines.current.set(anchor, 0)
       if (following) disconnect()
     }
-  }, [anchor, rootRef])
+  }, [hash, releases, rootRef])
 }

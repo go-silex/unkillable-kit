@@ -68,14 +68,14 @@ it('scrolls to a percent-encoded deep link when the matching release arrives', (
   expect(scroll.mock.contexts).toEqual([screen.getByRole('region', { name: 'Notes de version' })])
 })
 
-it('realigns a deep link across a locale change until the first user input', () => {
+it('realigns a deep link without restarting for unchanged releases until the first user input', () => {
   const { scroll, resize, disconnect } = stubLayout()
   const { container, rerender } = render(<ChangelogView view={view} />)
   const target = screen.getByRole('region', { name: 'Release notes' })
   const root = container.firstElementChild!
   const timersInUse = vi.getTimerCount()
 
-  rerender(<ChangelogView view={translated} />)
+  rerender(<ChangelogView view={{ ...view }} />)
   expect(scroll.mock.contexts).toEqual([target])
   resize(root)
   expect(scroll.mock.contexts).toEqual([target, target])
@@ -86,6 +86,22 @@ it('realigns a deep link across a locale change until the first user input', () 
   expect(scroll.mock.contexts).toEqual([target, target])
   expect(disconnect).toHaveBeenCalledOnce()
   expect(vi.getTimerCount()).toBe(timersInUse - 1)
+})
+
+it('stops following as soon as a new release array renders, before any user input', () => {
+  const { scroll, resize, disconnect } = stubLayout()
+  const { container, rerender } = render(<ChangelogView view={view} />)
+  const root = container.firstElementChild!
+  const target = screen.getByRole('region', { name: 'Release notes' })
+  expect(scroll.mock.contexts).toEqual([target])
+
+  vi.advanceTimersByTime(1_000)
+  rerender(<ChangelogView view={translated} />)
+  resize(root)
+
+  expect(screen.getByRole('region', { name: 'Notes de version' })).toBe(target)
+  expect(scroll.mock.contexts).toEqual([target])
+  expect(disconnect).toHaveBeenCalledOnce()
 })
 
 it('follows for only five seconds, even with Strict Mode effect replay', () => {
