@@ -17,6 +17,22 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   install a fresh Bun instead of restoring one from the Actions cache, as deploy verification
   already does. No Product action.
 
+### Root
+
+- **Product action:** Run `bun --no-env-file --config=config/kit/bunfig.gates.toml scripts/kit/configure-product-dependabot.ts`
+  instead of `node scripts/kit/configure-product-dependabot.cjs`. The old path delegates to Bun until
+  go-silex/unkillable-kit#308; upgrade scripts already using it still work. Run
+  `bun --no-env-file --config=config/kit/bunfig.gates.toml scripts/kit/resolve-tree-identity.ts` to classify the checkout.
+  Run `zero-edit` with the Node version pinned in `.node-version`: its Product Dependabot check loads
+  a TypeScript module, which older Node releases cannot load (go-silex/unkillable-kit#305).
+- Merge on Green and Dependabot Auto-merge now run on Bun, with the same v1 authorization
+  receipts and CI App configuration (go-silex/unkillable-kit#307).
+- **Product action:** In a quiet window, drain queued and running Merge on Green and Dependabot
+  Auto-merge jobs. Upgrade the workflows and Kit scripts together on every protected base: the
+  default branch and `staging` if present. After landing on all bases, check again for old gate
+  runs and drain them before resuming activity that triggers either gate. Do not rerun old jobs.
+  No configuration change is required.
+
 ## unkillable-kit/v0.16.0 — 2026-11-29
 
 ### Root
@@ -32,13 +48,6 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 - `create-product` consistently refuses exported `LEFTHOOK*` overrides, and the Dependabot
   workflow no longer skips matching security PR alerts if the text writer gets a broken pipe
   (go-silex/unkillable-kit#271).
-
-- **Product action:** Run `bun --no-env-file --config=config/kit/bunfig.gates.toml scripts/kit/configure-product-dependabot.ts`
-  instead of `node scripts/kit/configure-product-dependabot.cjs`. The old path delegates to Bun until
-  go-silex/unkillable-kit#308; upgrade scripts already using it still work. Run
-  `bun --no-env-file --config=config/kit/bunfig.gates.toml scripts/kit/resolve-tree-identity.ts` to classify the checkout.
-  Run `zero-edit` with the Node version pinned in `.node-version`: its Product Dependabot check loads
-  a TypeScript module, which older Node releases cannot load (go-silex/unkillable-kit#305).
 
 ## unkillable-kit/v0.15.0 — 2026-11-29
 

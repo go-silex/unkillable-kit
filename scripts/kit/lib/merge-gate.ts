@@ -1,69 +1,143 @@
-'use strict'
+import {
+  type AuthorizationPull,
+  type Reader,
+  type Repo,
+  readAuthorization,
+} from './head-authorization.ts'
+import type { Policy as AuthorizationPolicy } from './head-authorization-core.ts'
+import { selectLatestRun } from './latest-run.ts'
+import { INHERITANCE_MARKER, PRODUCT_CONFIG, parseDeclaration } from './product-declaration.ts'
 
-const {
-  INHERITANCE_MARKER,
-  PRODUCT_CONFIG,
-  parseDeclaration,
-} = require('./product-declaration.cjs')
-
-const { selectLatestRun } = require('./latest-run.cjs')
-const { readAuthorization } = require('./head-authorization.cjs')
-
-/** @typedef {{ owner: string, repo: string }} Repo */
-/** @typedef {{ repositoryId: number, operatorIds: number[], appId: number, botUserId: number }} AuthorizationPolicy */
-/** @typedef {{ id: number, body: string }} AuthorizationReceipt */
-/**
- * @typedef {object} Core
- * @property {(message: string) => void} info
- * @property {(message: string, properties?: { title?: string }) => void} notice
- * @property {(message: string) => void} warning
- * @property {(message: string) => void} error
- */
-/** @typedef {{ id?: number, name: string, status: string, conclusion: string | null, app?: { slug: string } | null, check_suite?: { id: number } | null }} CheckRun */
-/** @typedef {{ id?: number, name: string, status: string, conclusion: string | null }} Job */
-/** @typedef {{ id: number, workflow_id?: number, check_suite_id?: number, path: string, head_sha: string, status: string | null, conclusion: string | null, run_attempt?: number }} WorkflowRun */
-/** @typedef {{ number: number, state: string, draft?: boolean, merged?: boolean, base: { ref: string }, labels?: Array<{ name: string }> | null, user?: { login: string } | null }} PullSummary */
-/** @typedef {PullSummary & { mergeable: boolean | null, head: { sha: string } }} PullRequest */
-/** @typedef {{ inheritance: boolean, gate: string | null }} Side */
-/**
- * A list endpoint's raw page body: rows themselves, or one wrapped rows array beside total_count.
- * github.paginate unwraps wrapped bodies and resolves to rows; the gate never reads a raw list body.
- * @template R
- * @typedef {R[] | { total_count: number, workflow_runs: R[] } | { total_count: number, jobs: R[] } | { total_count: number, check_runs: R[] }} ListBody
- */
-/**
- * @typedef {object} GitHubPort
- * @property {<P, R>(endpoint: (params: P) => Promise<{ data: ListBody<R> }>, params: P) => Promise<R[]>} paginate
- * @property {{
- *   pulls: {
- *     list: (params: Repo & { state: string, per_page: number }) => Promise<{ data: PullSummary[] }>,
- *     get: (params: Repo & { pull_number: number }) => Promise<{ data: PullRequest }>,
- *   },
- *   checks: {
- *     listForRef: (params: Repo & { ref: string, per_page: number }) => Promise<{ data: { total_count: number, check_runs: CheckRun[] } }>,
- *   },
- *   repos: {
- *     getCommit: (params: Repo & { ref: string, mediaType: { format: string } }) => Promise<{ data: unknown }>,
- *     getContent: (params: Repo & { path: string, ref: string, mediaType: { format: string } }) => Promise<{ data: unknown }>,
- *     getCombinedStatusForRef: (params: Repo & { ref: string }) => Promise<{ data: { total_count: number, state: string } }>,
- *   },
- *   actions: {
- *     listWorkflowRunsForRepo: (params: Repo & { head_sha: string, per_page: number }) => Promise<{ data: { total_count: number, workflow_runs: WorkflowRun[] } }>,
- *     listJobsForWorkflowRunAttempt: (params: Repo & { run_id: number, attempt_number: number, per_page: number }) => Promise<{ data: { total_count: number, jobs: Job[] } }>,
- *     getWorkflowRun: (params: Repo & { run_id: number }) => Promise<{ data: WorkflowRun }>,
- *   },
- * }} rest
- */
-/** @typedef {{ rest: { pulls: { merge: (params: Repo & { pull_number: number, merge_method: string, sha: string }) => Promise<unknown> } } }} MergerPort */
-/**
- * @typedef {object} GateApi
- * @property {(ref: string) => Promise<string>} resolveCommit
- * @property {(ref: string, paths: string[]) => Promise<Array<string | null>>} readFiles
- * @property {(sha: string) => Promise<WorkflowRun[]>} listWorkflowRuns
- * @property {(runId: number, attempt: number) => Promise<Job[]>} listJobs
- * @property {(runId: number) => Promise<WorkflowRun>} getWorkflowRun
- */
-/** @typedef {{ inputs?: { pr?: string }, pull_request?: { number: number }, workflow_run?: { pull_requests?: Array<{ number: number }> } }} EventPayload */
+type AuthorizationReceipt = { id: number; body: string }
+type Core = {
+  info: (message: string) => void
+  notice: (message: string, properties?: { title?: string }) => void
+  warning: (message: string) => void
+  error: (message: string) => void
+}
+type CheckRun = {
+  id?: number
+  name: string
+  status: string
+  conclusion: string | null
+  app?: { slug: string } | null
+  check_suite?: { id: number } | null
+}
+type Job = { id?: number; name: string; status: string; conclusion: string | null }
+type WorkflowRun = {
+  id: number
+  workflow_id?: number
+  check_suite_id?: number
+  path: string
+  head_sha: string
+  status: string | null
+  conclusion: string | null
+  run_attempt?: number
+  event?: string
+  head_branch?: string
+  head_repository?: { id: number } | null
+  created_at?: string
+}
+type IndexedRun = WorkflowRun & { workflow_id: number; check_suite_id: number }
+type PullHead = {
+  sha: string
+  ref?: string
+  repo?: { id: number; owner?: { login: string } } | null
+}
+type PullSummary = {
+  number: number
+  state: string
+  draft?: boolean
+  merged?: boolean
+  base: { ref: string }
+  labels?: { name: string }[] | null
+  user?: { login: string } | null
+  head?: PullHead
+}
+type PullRequest = PullSummary & AuthorizationPull & { mergeable: boolean | null; head: PullHead }
+type Side = { inheritance: boolean; gate: string | null }
+type ListBody<R> =
+  | R[]
+  | { total_count: number; workflow_runs: R[] }
+  | { total_count: number; jobs: R[] }
+  | { total_count: number; check_runs: R[] }
+type Response<T> = { data: T; headers?: { link?: string } }
+type Pagination = { per_page: number; page?: number }
+type History = {
+  repository?: {
+    pullRequest?: {
+      number: number
+      baseRefName: string
+      headRefName: string
+      headRefOid: string
+      headRepository?: { databaseId: number } | null
+      timelineItems?: {
+        nodes: ({ __typename: string } | null)[]
+        pageInfo: { hasNextPage: boolean }
+      }
+    } | null
+  } | null
+}
+export type GitHubPort = {
+  paginate: <P, R>(
+    endpoint: (params: P) => Promise<Response<ListBody<R>>>,
+    params: P,
+  ) => Promise<R[]>
+  graphql: Reader['graphql'] &
+    ((query: string, variables: Repo & { number: number }) => Promise<History>)
+  rest: {
+    pulls: {
+      list: (
+        params: Repo & Pagination & { state: string; head?: string },
+      ) => Promise<Response<PullSummary[]>>
+      get: (params: Repo & { pull_number: number }) => Promise<Response<PullRequest>>
+    }
+    checks: {
+      listForRef: (
+        params: Repo & Pagination & { ref: string; filter?: string },
+      ) => Promise<Response<{ total_count: number; check_runs: CheckRun[] }>>
+    }
+    repos: Reader['rest']['repos'] & {
+      getContent: (
+        params: Repo & { path: string; ref: string; mediaType: { format: string } },
+      ) => Promise<Response<unknown>>
+      getCombinedStatusForRef: (
+        params: Repo & { ref: string },
+      ) => Promise<Response<{ total_count: number; state: string }>>
+    }
+    issues: Reader['rest']['issues']
+    actions: {
+      listWorkflowRunsForRepo: (
+        params: Repo & Pagination & { head_sha: string },
+      ) => Promise<Response<{ total_count: number; workflow_runs: WorkflowRun[] }>>
+      listJobsForWorkflowRunAttempt: (
+        params: Repo & Pagination & { run_id: number; attempt_number: number },
+      ) => Promise<Response<{ total_count: number; jobs: Job[] }>>
+      getWorkflowRun: (params: Repo & { run_id: number }) => Promise<Response<WorkflowRun>>
+    }
+  }
+}
+export type MergerPort = {
+  rest: {
+    pulls: {
+      merge: (
+        params: Repo & { pull_number: number; merge_method: string; sha: string },
+      ) => Promise<unknown>
+    }
+  }
+}
+type GateApi = {
+  resolveCommit: (ref: string) => Promise<string>
+  readFiles: (ref: string, paths: string[]) => Promise<Array<string | null>>
+  listWorkflowRuns: (sha: string) => Promise<WorkflowRun[]>
+  listJobs: (runId: number, attempt: number) => Promise<Job[]>
+  getWorkflowRun: (runId: number) => Promise<WorkflowRun>
+}
+type EventPayload = {
+  inputs?: { pr?: string }
+  pull_request?: { number: number }
+  workflow_run?: { pull_requests?: Array<{ number: number }> }
+}
 
 const SELF_JOB = 'merge-on-green'
 const MERGE_BASES = new Set(['main', 'staging'])
@@ -73,19 +147,15 @@ const MERGEABLE_READS = 6
 const MERGEABLE_WAIT_MS = 3000
 const SHA = /^[0-9a-f]{40}$/i
 
-/** @param {unknown} error */
-const errorText = (error) => (error instanceof Error ? error.message : String(error))
-/** @param {unknown} error */
-const httpStatus = (error) =>
+const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error))
+const httpStatus = (error: unknown) =>
   error !== null && typeof error === 'object' && 'status' in error ? error.status : undefined
-/** @param {Core} core @returns {Core} */
-const lineSafe = (core) => ({
+const lineSafe = (core: Core): Core => ({
   ...core,
   info: (message) => core.info(message.replace(/\r/g, '\\r').replace(/\n/g, '\\n')),
 })
 
-/** @param {PullSummary} pr */
-function ineligible(pr) {
+function ineligible(pr: PullSummary) {
   if (pr.state !== 'open') return `not open (${pr.state})`
   if (pr.draft) return 'draft'
   if (pr.merged) return 'already merged'
@@ -93,18 +163,22 @@ function ineligible(pr) {
   return null
 }
 
-/** @param {unknown} value @param {string} name */
-function validSha(value, name) {
+function validSha(value: unknown, name: string) {
   if (typeof value !== 'string' || !SHA.test(value)) {
     throw new Error(`${name} did not resolve to an immutable 40-hex SHA`)
   }
   return value.toLowerCase()
 }
-/** @param {unknown} value @returns {value is number} */
-const positive = (value) => typeof value === 'number' && Number.isSafeInteger(value) && value > 0
+const positive = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isSafeInteger(value) && value > 0
 
-/** @param {any} body @param {string} key @param {number | undefined} total */
-function pageTotal(body, key, total) {
+type CompletePage<K extends string, R> = { total_count: number } & Record<K, R[]>
+
+function pageTotal<K extends string, R>(
+  body: CompletePage<K, R>,
+  key: K,
+  total: number | undefined,
+) {
   if (
     !(body && Number.isSafeInteger(body.total_count)) ||
     body.total_count < 0 ||
@@ -117,10 +191,13 @@ function pageTotal(body, key, total) {
 }
 
 // A missing total, truncated page, or GitHub's result cap cannot prove freshness.
-/** @param {any} endpoint @param {any} params @param {string} key @returns {Promise<any[]>} */
-async function complete(endpoint, params, key) {
-  const rows = []
-  let total
+async function complete<P, K extends string, R>(
+  endpoint: (params: P & Pagination) => Promise<Response<CompletePage<K, R>>>,
+  params: P,
+  key: K,
+): Promise<R[]> {
+  const rows: R[] = []
+  let total: number | undefined
   for (let page = 1; ; page++) {
     const response = await endpoint({ ...params, per_page: 100, page })
     const body = response.data
@@ -136,8 +213,8 @@ async function complete(endpoint, params, key) {
 
 class CheckHold extends Error {}
 
-/** @param {any} run @param {any} context */
-function producerKey(run, context) {
+type PullContext = { branch: string; repoId: number; owner: string; sha: string }
+function producerKey(run: IndexedRun, context: PullContext | null) {
   if (
     context &&
     run.event === 'pull_request' &&
@@ -149,14 +226,14 @@ function producerKey(run, context) {
   return `run:${run.id}`
 }
 
-/** @param {any[]} runs @param {string} head @param {any} context */
-function indexActionRuns(runs, head, context) {
-  const bySuite = new Map()
-  const latest = new Map()
-  const paths = new Map()
-  const pathOwners = new Map()
-  const ids = new Map()
-  for (const run of runs) {
+function indexActionRuns(runs: WorkflowRun[], head: string, context: PullContext | null) {
+  const bySuite = new Map<number, IndexedRun>()
+  const latest = new Map<string, IndexedRun>()
+  const paths = new Map<number, string>()
+  const pathOwners = new Map<string, number>()
+  const ids = new Map<number, IndexedRun>()
+  for (const input of runs) {
+    const run = input as IndexedRun
     if (
       !(positive(run.id) && positive(run.workflow_id) && positive(run.check_suite_id)) ||
       run.head_sha !== head ||
@@ -176,7 +253,8 @@ function indexActionRuns(runs, head, context) {
     pathOwners.set(run.path, run.workflow_id)
     bySuite.set(run.check_suite_id, run)
     const key = producerKey(run, context)
-    if (!latest.has(key) || latest.get(key).id < run.id) latest.set(key, run)
+    const current = latest.get(key)
+    if (!current || current.id < run.id) latest.set(key, run)
   }
   return { bySuite, latest, paths, ids, context }
 }
@@ -184,9 +262,10 @@ function indexActionRuns(runs, head, context) {
 const SELF_WORKFLOW = '.github/workflows/merge-on-green.yml'
 const REQUIRED_CHECK = /^(ci|validate-full|lint-typecheck-test)$|TruffleHog|Secret scan/i
 
-/** @param {any[]} checks */
-function actionSuites(checks) {
-  const suites = new Set()
+type RunIndex = ReturnType<typeof indexActionRuns>
+
+function actionSuites(checks: CheckRun[]) {
+  const suites = new Set<number>()
   for (const check of checks) {
     if (check.app === null || check.app === undefined) continue // Unknown providers remain conservative.
     if (typeof check.app.slug !== 'string' || !check.app.slug)
@@ -198,10 +277,9 @@ function actionSuites(checks) {
   return suites
 }
 
-/** @param {Set<any>} suites @param {any} index */
-function actionProducers(suites, index) {
-  const workflows = new Set()
-  const producers = new Set()
+function actionProducers(suites: Set<number>, index: RunIndex) {
+  const workflows = new Set<number>()
+  const producers = new Set<string>()
   for (const suite of suites) {
     const run = index.bySuite.get(suite)
     if (run === undefined) throw new Error('unmatched Actions suite')
@@ -214,8 +292,7 @@ function actionProducers(suites, index) {
   return producers
 }
 
-/** @param {GitHubPort} github @param {Repo} repo @param {any} run */
-async function attemptJobs(github, repo, run) {
+async function attemptJobs(github: GitHubPort, repo: Repo, run: IndexedRun) {
   if (!positive(run.run_attempt)) throw new Error('Actions run has no valid attempt')
   return complete(
     github.rest.actions.listJobsForWorkflowRunAttempt,
@@ -228,15 +305,21 @@ async function attemptJobs(github, repo, run) {
   )
 }
 
-/** @param {GitHubPort} github @param {Repo} repo @param {Set<any>} producers @param {any} index */
-async function latestProducerJobs(github, repo, producers, index) {
-  const proven = new Map()
-  const jobs = []
+type ProvenJobs = Map<number, Set<number | undefined>>
+async function latestProducerJobs(
+  github: GitHubPort,
+  repo: Repo,
+  producers: Set<string>,
+  index: RunIndex,
+) {
+  const proven: ProvenJobs = new Map()
+  const jobs: Job[] = []
   for (const producer of producers) {
-    const run = index.latest.get(producer)
+    // Every producer was derived from the same indexed run list.
+    const run = index.latest.get(producer) as IndexedRun
     if (run.path === SELF_WORKFLOW) continue
     if (!positive(run.run_attempt)) throw new Error('Actions run has no valid attempt')
-    if (run.status !== 'completed' || !PASSING.has(run.conclusion))
+    if (run.status !== 'completed' || !PASSING.has(run.conclusion as string))
       throw new CheckHold(`Actions run ${run.status === 'completed' ? run.conclusion : run.status}`)
     const current = await attemptJobs(github, repo, run)
     if (!current.length) throw new CheckHold('Actions run has no jobs')
@@ -256,10 +339,15 @@ async function latestProducerJobs(github, repo, producers, index) {
   return { proven, jobs }
 }
 
-/** @param {GitHubPort} github @param {Repo} repo @param {Set<any>} suites @param {any} index @param {Map<any, any>} proven */
-async function proveOlderJobs(github, repo, suites, index, proven) {
+async function proveOlderJobs(
+  github: GitHubPort,
+  repo: Repo,
+  suites: Set<number>,
+  index: RunIndex,
+  proven: ProvenJobs,
+) {
   for (const suite of suites) {
-    const run = index.bySuite.get(suite)
+    const run = index.bySuite.get(suite) as IndexedRun
     if (index.paths.get(run.workflow_id) === SELF_WORKFLOW || proven.has(suite)) continue
     const jobs = await attemptJobs(github, repo, run)
     if (jobs.some((job) => !positive(job.id))) throw new Error('invalid old Actions job identity')
@@ -267,22 +355,22 @@ async function proveOlderJobs(github, repo, suites, index, proven) {
   }
 }
 
-/** @param {any[]} checks @param {any} index @param {Map<any, any>} proven @param {any[]} jobs */
-function pruneProvenChecks(checks, index, proven, jobs) {
+function pruneProvenChecks(checks: CheckRun[], index: RunIndex, proven: ProvenJobs, jobs: Job[]) {
+  // actionSuites and actionProducers already established these check-to-run links.
+  const suiteId = (check: CheckRun) => (check.check_suite as { id: number }).id
+  const runFor = (check: CheckRun) => index.bySuite.get(suiteId(check)) as IndexedRun
   const result = checks.filter(
-    (check) =>
-      check.app?.slug !== 'github-actions' ||
-      index.bySuite.get(check.check_suite.id).path === SELF_WORKFLOW,
+    (check) => check.app?.slug !== 'github-actions' || runFor(check).path === SELF_WORKFLOW,
   )
   result.push(...jobs)
   for (const check of checks) {
     if (check.app?.slug !== 'github-actions') continue
-    const run = index.bySuite.get(check.check_suite.id)
-    if (!proven.get(check.check_suite.id)?.has(check.id)) {
+    const run = runFor(check)
+    if (!proven.get(suiteId(check))?.has(check.id)) {
       if (run.path !== SELF_WORKFLOW) result.push(check)
       continue
     }
-    const latest = index.latest.get(producerKey(run, index.context))
+    const latest = index.latest.get(producerKey(run, index.context)) as IndexedRun
     if (
       REQUIRED_CHECK.test(check.name || '') &&
       !jobs.some((job) => job.name === check.name && proven.get(latest.check_suite_id)?.has(job.id))
@@ -292,8 +380,7 @@ function pruneProvenChecks(checks, index, proven, jobs) {
   return result
 }
 
-/** @param {any} run */
-const runIdentity = (run) =>
+const runIdentity = (run: IndexedRun | undefined) =>
   run &&
   JSON.stringify([
     run.id,
@@ -309,8 +396,7 @@ const runIdentity = (run) =>
     run.head_repository?.id,
   ])
 
-/** @param {any} before @param {any} after */
-function verifyRunIdentities(before, after) {
+function verifyRunIdentities(before: RunIndex, after: RunIndex) {
   for (const runId of new Set([...before.ids.keys(), ...after.ids.keys()])) {
     const previous = before.ids.get(runId)
     const current = after.ids.get(runId)
@@ -324,8 +410,7 @@ function verifyRunIdentities(before, after) {
   }
 }
 
-/** @param {any[]} runs @param {any} pr @param {string} sha */
-function possibleContext(runs, pr, sha) {
+function possibleContext(runs: WorkflowRun[], pr: PullRequest, sha: string): PullContext | null {
   const branch = pr.head?.ref
   const repoId = pr.head?.repo?.id
   const owner = pr.head?.repo?.owner?.login
@@ -337,7 +422,7 @@ function possibleContext(runs, pr, sha) {
     !owner
   )
     return null
-  const counts = new Map()
+  const counts = new Map<number | undefined, number>()
   for (const run of runs) {
     if (
       run.event !== 'pull_request' ||
@@ -352,8 +437,12 @@ function possibleContext(runs, pr, sha) {
   return { branch, repoId, owner, sha }
 }
 
-/** @param {any} github @param {Repo} repo @param {any} pr @param {any} context */
-async function proveUniqueHead(github, repo, pr, context) {
+async function proveUniqueHead(
+  github: GitHubPort,
+  repo: Repo,
+  pr: PullRequest,
+  context: PullContext,
+) {
   const response = await github.rest.pulls.list({
     ...repo,
     state: 'all',
@@ -373,8 +462,12 @@ async function proveUniqueHead(github, repo, pr, context) {
   )
 }
 
-/** @param {any} github @param {Repo} repo @param {any} assessed @param {any} context */
-async function unchangedBase(github, repo, assessed, context) {
+async function unchangedBase(
+  github: GitHubPort,
+  repo: Repo,
+  assessed: PullRequest,
+  context: PullContext,
+) {
   const query = `query MergeGateBaseHistory($owner: String!, $repo: String!, $number: Int!) {
     repository(owner: $owner, name: $repo) {
       pullRequest(number: $number) {
@@ -404,15 +497,19 @@ async function unchangedBase(github, repo, assessed, context) {
   if (
     timeline.nodes.length === 1 &&
     ['BaseRefChangedEvent', 'BaseRefDeletedEvent', 'AutomaticBaseChangeSucceededEvent'].includes(
-      timeline.nodes[0]?.__typename,
+      timeline.nodes[0]?.__typename as string,
     )
   )
     return false
   throw new Error('incomplete base history proof')
 }
 
-/** @param {GitHubPort} github @param {Repo} repo @param {string} head @param {PullRequest} pr @returns {Promise<CheckRun[]>} */
-async function currentChecks(github, repo, head, pr) {
+async function currentChecks(
+  github: GitHubPort,
+  repo: Repo,
+  head: string,
+  pr: PullRequest,
+): Promise<CheckRun[]> {
   const checks = await complete(
     github.rest.checks.listForRef,
     { ...repo, ref: head, filter: 'latest' },
@@ -443,9 +540,12 @@ async function currentChecks(github, repo, head, pr) {
   return result
 }
 
-/** @param {GitHubPort} github @param {Repo} repo @param {string} head @param {PullRequest} pr
- * @returns {Promise<{checks: CheckRun[], reason: null} | {checks: null, reason: string}>} */
-async function currentChecksResult(github, repo, head, pr) {
+async function currentChecksResult(
+  github: GitHubPort,
+  repo: Repo,
+  head: string,
+  pr: PullRequest,
+): Promise<{ checks: CheckRun[]; reason: null } | { checks: null; reason: string }> {
   try {
     return { checks: await currentChecks(github, repo, head, pr), reason: null }
   } catch (error) {
@@ -454,14 +554,8 @@ async function currentChecksResult(github, repo, head, pr) {
   }
 }
 
-/**
- * @param {GitHubPort} github
- * @param {Repo} repo
- * @returns {GateApi}
- */
-function fromGitHub(github, repo) {
-  /** @param {string} ref @returns {Promise<string>} */
-  const resolveCommit = async (ref) => {
+function fromGitHub(github: GitHubPort, repo: Repo): GateApi {
+  const resolveCommit = async (ref: string): Promise<string> => {
     const { data } = await github.rest.repos.getCommit({
       ...repo,
       ref,
@@ -475,8 +569,7 @@ function fromGitHub(github, repo) {
           : undefined
     return validSha(sha, ref)
   }
-  /** @param {string} ref @param {string} path @returns {Promise<string | null>} */
-  const readFile = async (ref, path) => {
+  const readFile = async (ref: string, path: string): Promise<string | null> => {
     try {
       const { data } = await github.rest.repos.getContent({
         ...repo,
@@ -491,50 +584,38 @@ function fromGitHub(github, repo) {
       throw error
     }
   }
-  /** @param {string} ref @param {string[]} paths @returns {Promise<Array<string | null>>} */
-  const readFiles = async (ref, paths) => Promise.all(paths.map((path) => readFile(ref, path)))
-  /** @param {string} sha @returns {Promise<WorkflowRun[]>} */
-  const listWorkflowRuns = (sha) =>
+  const readFiles = async (ref: string, paths: string[]): Promise<Array<string | null>> =>
+    Promise.all(paths.map((path) => readFile(ref, path)))
+  const listWorkflowRuns = (sha: string): Promise<WorkflowRun[]> =>
     github.paginate(github.rest.actions.listWorkflowRunsForRepo, {
       ...repo,
       head_sha: sha,
       per_page: 100,
     })
-  /** @param {number} runId @param {number} attempt @returns {Promise<Job[]>} */
-  const listJobs = (runId, attempt) =>
+  const listJobs = (runId: number, attempt: number): Promise<Job[]> =>
     github.paginate(github.rest.actions.listJobsForWorkflowRunAttempt, {
       ...repo,
       run_id: runId,
       attempt_number: attempt,
       per_page: 100,
     })
-  /** @param {number} runId @returns {Promise<WorkflowRun>} */
-  const getWorkflowRun = async (runId) =>
+  const getWorkflowRun = async (runId: number): Promise<WorkflowRun> =>
     (await github.rest.actions.getWorkflowRun({ ...repo, run_id: runId })).data
   return { resolveCommit, readFiles, listWorkflowRuns, listJobs, getWorkflowRun }
 }
 
-/** @param {GateApi} api @param {string} ref @returns {Promise<Side>} */
-async function readSide(api, ref) {
+async function readSide(api: GateApi, ref: string): Promise<Side> {
   const [inheritance, gate] = await api.readFiles(ref, [INHERITANCE_MARKER, PRODUCT_CONFIG])
   return { inheritance: inheritance !== null, gate }
 }
 
-/**
- * @param {Side} base
- * @param {Side} head
- * @returns {{ paths: string[], problems: string[] }}
- */
-function declaredWorkflows(base, head) {
+function declaredWorkflows(base: Side, head: Side): { paths: string[]; problems: string[] } {
   const productMode =
     base.inheritance || head.inheritance || base.gate !== null || head.gate !== null
   if (!productMode) return { paths: [], problems: [] }
-  /** @type {string[]} */
-  const paths = []
-  /** @type {string[]} */
-  const problems = []
-  /** @type {Array<['base' | 'head', Side]>} */
-  const sides = [
+  const paths: string[] = []
+  const problems: string[] = []
+  const sides: Array<['base' | 'head', Side]> = [
     ['base', base],
     ['head', head],
   ]
@@ -547,14 +628,12 @@ function declaredWorkflows(base, head) {
   return { paths, problems }
 }
 
-/**
- * @param {GateApi} api
- * @param {string} path
- * @param {string} head
- * @param {WorkflowRun[]} runs
- * @returns {Promise<string[]>}
- */
-async function workflowHolds(api, path, head, runs) {
+async function workflowHolds(
+  api: GateApi,
+  path: string,
+  head: string,
+  runs: WorkflowRun[],
+): Promise<string[]> {
   const name = path.replace(/^\.github\/workflows\//, '')
   const run = selectLatestRun(runs, path)
   if (!run) return [`${name}=missing`]
@@ -580,12 +659,10 @@ async function workflowHolds(api, path, head, runs) {
     )
 }
 
-/**
- * @param {GateApi} api
- * @param {{ base: string, head: string }} refs
- * @returns {Promise<string[]>}
- */
-async function productHold(api, { base, head }) {
+async function productHold(
+  api: GateApi,
+  { base, head }: { base: string; head: string },
+): Promise<string[]> {
   const [baseSha, headSha] = await Promise.all([
     api.resolveCommit(base),
     api.resolveCommit(validSha(head, 'head')),
@@ -595,19 +672,14 @@ async function productHold(api, { base, head }) {
   const declared = declaredWorkflows(baseSide, headSide)
   if (declared.problems.length || !declared.paths.length) return declared.problems
   const runs = await api.listWorkflowRuns(headSha)
-  /** @type {string[]} */
-  const holds = []
+  const holds: string[] = []
   for (const path of declared.paths) holds.push(...(await workflowHolds(api, path, headSha, runs)))
   return holds
 }
 
 const DISPATCH_PR = /^[1-9][0-9]*$/
 
-/**
- * @param {EventPayload} payload
- * @returns {{ numbers: number[], rejected: string | null }}
- */
-function eventPrs(payload) {
+function eventPrs(payload: EventPayload): { numbers: number[]; rejected: string | null } {
   const requested = payload.inputs?.pr
   if (requested) {
     const number = Number(requested)
@@ -622,8 +694,7 @@ function eventPrs(payload) {
   }
 }
 
-/** @param {GitHubPort} github @param {Repo} repo @param {number} number */
-async function currentPull(github, repo, number) {
+async function currentPull(github: GitHubPort, repo: Repo, number: number) {
   for (let read = 1; ; read++) {
     const { data: pr } = await github.rest.pulls.get({ ...repo, pull_number: number })
     if (pr.mergeable !== null || pr.state !== 'open' || read === MERGEABLE_READS) return pr
@@ -631,14 +702,13 @@ async function currentPull(github, repo, number) {
   }
 }
 
-/**
- * @param {GitHubPort} github
- * @param {Repo} repo
- * @param {GateApi} gate
- * @param {number} number
- * @param {string} [expectedSha]
- */
-async function assessHead(github, repo, gate, number, expectedSha) {
+async function assessHead(
+  github: GitHubPort,
+  repo: Repo,
+  gate: GateApi,
+  number: number,
+  expectedSha?: string,
+) {
   const tag = `PR #${number}`
   const pr = await currentPull(github, repo, number)
   const reason = ineligible(pr)
@@ -653,9 +723,15 @@ async function assessHead(github, repo, gate, number, expectedSha) {
   return { sha, pr, baseRef: pr.base.ref }
 }
 
-/** @param {GitHubPort} github @param {Repo} repo @param {GateApi} gate @param {number} number
- * @param {Core} core @param {string} sha @param {PullRequest} pr */
-async function assessQuality(github, repo, gate, number, core, sha, pr) {
+async function assessQuality(
+  github: GitHubPort,
+  repo: Repo,
+  gate: GateApi,
+  number: number,
+  core: Core,
+  sha: string,
+  pr: PullRequest,
+) {
   const tag = `PR #${number}`
   const checkResult = await currentChecksResult(github, repo, sha, pr)
   if (!checkResult.checks) return { sha: null, reason: checkResult.reason }
@@ -663,8 +739,7 @@ async function assessQuality(github, repo, gate, number, core, sha, pr) {
   // The event's own merge wakeup waits for this check rather than bypassing it.
   const others = checkResult.checks.filter((check) => check.name !== SELF_JOB)
   if (!others.length) return { sha: null, reason: 'no check runs on head (fail-closed)' }
-  /** @param {RegExp} pattern */
-  const has = (pattern) => others.some((check) => pattern.test(check.name || ''))
+  const has = (pattern: RegExp) => others.some((check) => pattern.test(check.name || ''))
   const secretPattern = /TruffleHog|Secret scan/i
   const ciPattern = /^(ci|validate-full|lint-typecheck-test)$/i
   const secret = has(secretPattern)
@@ -697,17 +772,27 @@ async function assessQuality(github, repo, gate, number, core, sha, pr) {
   return { sha, baseRef: pr.base.ref }
 }
 
-/** @param {GitHubPort} github @param {Repo} repo @param {GateApi} gate @param {number} number
- * @param {Core} core @param {string} [expectedSha]
- * @returns {Promise<{sha: string | null, baseRef?: string, stale?: boolean, reason?: string}>} */
-async function assess(github, repo, gate, number, core, expectedSha) {
+async function assess(
+  github: GitHubPort,
+  repo: Repo,
+  gate: GateApi,
+  number: number,
+  core: Core,
+  expectedSha?: string,
+): Promise<{ sha: string | null; baseRef?: string; stale?: boolean; reason?: string }> {
   const head = await assessHead(github, repo, gate, number, expectedSha)
   if (!head.sha) return head
   return assessQuality(github, repo, gate, number, core, head.sha, head.pr)
 }
 
-/** @param {GitHubPort & import('./head-authorization.cjs').Reader} github @param {Repo} repo @param {GateApi} gate @param {number} number @param {Core} core @param {AuthorizationPolicy} policy */
-async function evaluateCandidate(github, repo, gate, number, core, policy) {
+async function evaluateCandidate(
+  github: GitHubPort,
+  repo: Repo,
+  gate: GateApi,
+  number: number,
+  core: Core,
+  policy: AuthorizationPolicy,
+) {
   const result = await assessHead(github, repo, gate, number)
   if (!result.sha) {
     if (result.reason) core.info(`PR #${number}: ${result.reason} — skip.`)
@@ -731,13 +816,21 @@ async function evaluateCandidate(github, repo, gate, number, core, policy) {
   return { number, sha: result.sha, receipt: authority.receipt }
 }
 
-/**
- * @param {{ github: GitHubPort & import('./head-authorization.cjs').Reader, repo: Repo, payload: EventPayload, core: Core, policy: AuthorizationPolicy }} input
- */
-async function evaluate({ github, repo, payload, core: log, policy }) {
+async function evaluate({
+  github,
+  repo,
+  payload,
+  core: log,
+  policy,
+}: {
+  github: GitHubPort
+  repo: Repo
+  payload: EventPayload
+  core: Core
+  policy: AuthorizationPolicy
+}) {
   const core = lineSafe(log)
-  /** @type {string[]} */
-  const unreadable = []
+  const unreadable: string[] = []
   const priority = eventPrs(payload)
   if (priority.rejected !== null) {
     core.warning(
@@ -757,8 +850,7 @@ async function evaluate({ github, repo, payload, core: log, policy }) {
     core.error(`${OPEN_PR_LIST} unreadable — only the event's PRs are judged: ${errorText(error)}`)
   }
   const gate = fromGitHub(github, repo)
-  /** @type {Array<{ number: number, sha: string, receipt: { id: number, body: string } }>} */
-  const toMerge = []
+  const toMerge: Array<{ number: number; sha: string; receipt: { id: number; body: string } }> = []
   for (const number of candidates) {
     try {
       const candidate = await evaluateCandidate(github, repo, gate, number, core, policy)
@@ -772,20 +864,15 @@ async function evaluate({ github, repo, payload, core: log, policy }) {
   return { toMerge, unreadable }
 }
 
-/**
- * @param {GitHubPort & import('./head-authorization.cjs').Reader} github @param {MergerPort} merger @param {Repo} repo
- * @param {GateApi} gate @param {{ number: number, sha?: string, receipt?: AuthorizationReceipt }} candidate
- * @param {Core} core @param {AuthorizationPolicy} policy @param {string[]} stale
- */
 async function landCandidate(
-  github,
-  merger,
-  repo,
-  gate,
-  { number, sha, receipt },
-  core,
-  policy,
-  stale,
+  github: GitHubPort,
+  merger: MergerPort,
+  repo: Repo,
+  gate: GateApi,
+  { number, sha, receipt }: { number: number; sha?: string; receipt?: AuthorizationReceipt },
+  core: Core,
+  policy: AuthorizationPolicy,
+  stale: string[],
 ) {
   const tag = `PR #${number}`
   const expectedSha = validSha(sha, `${tag} queued head`)
@@ -820,16 +907,25 @@ async function landCandidate(
   )
 }
 
-/**
- * @param {{ github: GitHubPort & import('./head-authorization.cjs').Reader, merger: MergerPort, repo: Repo, queue: Array<{ number: number, sha?: string, receipt?: AuthorizationReceipt }>, core: Core, policy: AuthorizationPolicy }} input
- */
-async function land({ github, merger, repo, queue, core: log, policy }) {
+async function land({
+  github,
+  merger,
+  repo,
+  queue,
+  core: log,
+  policy,
+}: {
+  github: GitHubPort
+  merger: MergerPort
+  repo: Repo
+  queue: Array<{ number: number; sha?: string; receipt?: AuthorizationReceipt }>
+  core: Core
+  policy: AuthorizationPolicy
+}) {
   const core = lineSafe(log)
   const gate = fromGitHub(github, repo)
-  /** @type {string[]} */
-  const stale = []
-  /** @type {string[]} */
-  const unreadable = []
+  const stale: string[] = []
+  const unreadable: string[] = []
   for (const candidate of queue) {
     const { number, sha } = candidate
     const tag = `PR #${number}`
@@ -848,4 +944,4 @@ async function land({ github, merger, repo, queue, core: log, policy }) {
   return { stale, unreadable }
 }
 
-module.exports = { evaluate, land, productHold }
+export { evaluate, land, productHold }

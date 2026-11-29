@@ -57,8 +57,8 @@ import {
 } from './lib/deploy-gate-check'
 import { type RevisionDeclaration, readDeclarationAt } from './lib/deploy-gate-git'
 import { classifyDeployRefProbe } from './lib/deploy-ref-probe'
-import { selectLatestRun } from './lib/latest-run.cjs'
-import { PRODUCT_CONFIG } from './lib/product-declaration.cjs'
+import { selectLatestRun } from './lib/latest-run.ts'
+import { PRODUCT_CONFIG } from './lib/product-declaration.ts'
 
 const SECRET_SCAN = '.github/workflows/secret-scan.yml'
 /** First-parent commits examined per run; older ones wait for the deploy branch to catch up. */
