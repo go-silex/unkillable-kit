@@ -1846,19 +1846,17 @@ else
 fi
 
 # An install that is interrupted takes its staged copy away: no later run removes a name it did
-# not make. The copy stops halfway, the installer gets a SIGTERM, and the folder stays empty.
+# not make. The installer gets a SIGTERM before its copy has opened the staged name; the copy then
+# runs to its end, and the folder stays empty.
 cat >"${AL_STUBS}/cp" <<'EOF'
 #!/usr/bin/env bash
-# Writes part of the binary onto the staged name, then waits to be released. Any other copy is
-# the real one.
+# Waits to be released before it copies onto the staged name. Any other copy runs at once.
 if [[ "$(basename -- "${@: -1}")" == .actionlint.* ]]; then
-  head -c 16 "${@: -2:1}" >"${@: -1}"
   : >"${AL_PAUSE:?}/paused"
   for _ in $(seq 1 300); do
     [ -e "${AL_PAUSE}/release" ] && break
     sleep 0.1
   done
-  exit 1
 fi
 exec "${AL_REAL_CP:?}" "$@"
 EOF
@@ -1877,9 +1875,13 @@ for _ in $(seq 1 300); do
 done
 AL_STAGED="$(ls -A "$AL_DIR" 2>/dev/null || true)"
 kill -TERM "$AL_PID" 2>/dev/null || true
+# An installer that the signal ends at once has run its cleanup by the end of this pause.
+sleep 0.3
+: >"${AL_PAUSE}/release"
 RC=0
 wait "$AL_PID" 2>/dev/null || RC=$?
-: >"${AL_PAUSE}/release"
+# A copy that outlives its installer ends within this pause.
+sleep 0.3
 AL_LEFT="$(ls -A "$AL_DIR" 2>/dev/null || true)"
 if [[ "$AL_STAGED" == .actionlint.* && "$RC" -eq 143 && -z "$AL_LEFT" ]]; then
   ok "an interrupted actionlint install leaves no staged copy"
