@@ -684,6 +684,44 @@ function hermeticRunner() {
 }
 
 /**
+ * The same through `validate:full`. Its dispatch is another one: it starts one task at a time,
+ * where a local run of the tooling lane and a CI shard start several. core:last starts Bun
+ * without the gate flags.
+ */
+function hermeticFullLane() {
+  withFixture('bun run task.ts test:coverage', (fixture, env) => {
+    const manifestPath = join(fixture, 'package.json')
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
+    const tasks = recipeTasks(manifest.scripts['validate:full'])
+    for (const task of tasks) manifest.scripts[task] = `node task.mjs ${task}`
+    manifest.scripts['core:last'] = 'bun task.mjs core:last'
+    writeFileSync(manifestPath, JSON.stringify(manifest))
+    writeFileSync(
+      join(fixture, 'task.mjs'),
+      "import { appendFileSync } from 'node:fs'\nappendFileSync('effects.txt', process.argv[2] + '\\n')\nif (process.env.ROOT_FIXTURE_FAIL === process.argv[2]) process.exit(17)\n",
+    )
+    const effects = join(fixture, 'effects.txt')
+    const channels = [
+      { target: 'core:first', control: ['run', 'scripts/kit/root-gate.ts', ...tasks] },
+      { target: 'core:last', control: ['run', 'core:last'] },
+    ]
+    for (const { target, control } of channels) {
+      writeFileSync(join(fixture, '.env'), `ROOT_FIXTURE_FAIL=${target}\n`)
+      requireSuccess(command(fixture, env, process.execPath, ['run', 'validate:full']))
+      assert.equal(readFileSync(effects, 'utf8'), `${tasks.join('\n')}\n`, target)
+      rmSync(effects)
+      const open = command(fixture, env, process.execPath, control)
+      assert.ok(
+        open.status === 17 || new RegExp(`"task":"${target}".*"exitCode":17`).test(open.stdout),
+        `the control launch must hand the variable to ${target}\n${open.stdout}\n${open.stderr}`,
+      )
+      rmSync(effects)
+      rmSync(join(fixture, '.env'))
+    }
+  })
+}
+
+/**
  * The root bunfig.toml may set install policy only: whatever the launch, the runner refuses any
  * other section before any task runs. The controls show that such a section reaches a Node task
  * through the launch of a package script, and a Bun runtime that a task starts with the task
@@ -2205,6 +2243,7 @@ consumerCoverageShardJoin()
 fullAndPlan()
 toolingAndPlan()
 hermeticRunner()
+hermeticFullLane()
 installOnlyBunfig()
 kitWorkspaceBunfig()
 toolingShards()
