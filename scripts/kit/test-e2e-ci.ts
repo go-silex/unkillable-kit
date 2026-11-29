@@ -209,7 +209,8 @@ function scenario(
       {
         cwd: tree,
         encoding: 'utf8',
-        timeout: 3500,
+        // Even with sleep stubbed, 90 probe subprocesses can be slow beside validate:full.
+        timeout: probeMode === 'timeout' ? 60_000 : 3500,
         killSignal: 'SIGKILL',
         env: {
           ...process.env,

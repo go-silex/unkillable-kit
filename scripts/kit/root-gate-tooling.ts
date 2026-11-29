@@ -45,11 +45,11 @@ export const toolingSeconds: ReadonlyMap<string, number> = new Map([
   ['test:tooling-selector', 4],
   ['test:extract-dry-run', 3],
   ['test:deploy-verify', 3],
+  ['test:e2e-ci-runner', 3], // Local median of five runs: 2.90 s, rounded as above.
   ['test:import-boundary', 2],
   ['test:file-length', 2],
   ['test:pin-staging', 2], // Local median of three runs, rounded as above; no hosted samples yet.
   ['test:coverage-order', 2], // Local median of three runs: 1.52 s, rounded as above.
-  ['test:e2e-ci-runner', 2], // Local median of three runs: 2.21 s, rounded as above.
   ['test:ts-major', 1],
   ['test:dependabot-alert-slack', 1],
   ['test:merge-gate', 1],
