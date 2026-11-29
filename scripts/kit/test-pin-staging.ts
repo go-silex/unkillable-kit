@@ -9,7 +9,7 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { constants, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
 type Decision = { sha: string; evaluated: string; source: string }
@@ -93,7 +93,13 @@ function fixture(name: string) {
   function bun(script: string, args: string[], extraEnv: NodeJS.ProcessEnv) {
     return run(
       process.execPath,
-      ['--no-env-file', `--config=${gatesConfig}`, join(import.meta.dirname, script), ...args],
+      [
+        '--no-env-file',
+        `--config=${gatesConfig}`,
+        '--no-install',
+        join(import.meta.dirname, script),
+        ...args,
+      ],
       runner,
       extraEnv,
     )
@@ -182,16 +188,34 @@ function test(id: string, name: string, runCase: (f: ReturnType<typeof fixture>)
   }
 }
 
-async function rejectsInterruptAndCleansHooks(signal: 'SIGTERM' | 'SIGINT'): Promise<void> {
+const cleanupSignals = [
+  'SIGTERM',
+  'SIGINT',
+  'SIGHUP',
+  'SIGQUIT',
+  'SIGPIPE',
+  'SIGUSR1',
+  'SIGUSR2',
+  'SIGALRM',
+  'SIGVTALRM',
+] as const
+
+async function cancelsOrContinuesPush(
+  signal: (typeof cleanupSignals)[number],
+  target: 'group' | 'gate',
+  expected: number,
+): Promise<void> {
   const cwd = mkdtempSync(join(tmp, 'signal-'))
   const bin = join(cwd, 'bin')
   const scratch = join(cwd, 'tmp')
   const ready = join(cwd, 'push-started')
   mkdirSync(bin)
   mkdirSync(scratch)
-  writeFileSync(join(bin, 'git'), '#!/bin/sh\n: > "$FIXTURE_READY"\nexec sleep 10\n', {
-    mode: 0o755,
-  })
+  writeFileSync(
+    join(bin, 'git'),
+    `#!/bin/sh\n: > "$FIXTURE_READY"\nexec sleep ${target === 'group' ? 10 : 0.3}\n`,
+    { mode: 0o755 },
+  )
   const push = Bun.spawn(
     [
       process.execPath,
@@ -211,6 +235,7 @@ async function rejectsInterruptAndCleansHooks(signal: 'SIGTERM' | 'SIGINT'): Pro
         SHA: '2',
         SOURCE: '3',
       },
+      detached: true,
       stdout: 'ignore',
       stderr: 'ignore',
     },
@@ -222,12 +247,22 @@ async function rejectsInterruptAndCleansHooks(signal: 'SIGTERM' | 'SIGINT'): Pro
     }
     assert.ok(existsSync(ready), 'fixture never entered git push')
     assert.match(readdirSync(scratch).join('\n'), /^push-staging\./)
-    push.kill(signal)
-    assert.equal(await push.exited, signal === 'SIGTERM' ? 143 : 130)
+    process.kill(target === 'group' ? -push.pid : push.pid, signal)
+    const code = await push.exited
     assert.deepEqual(readdirSync(scratch), [], 'temporary pre-push hook survived interruption')
+    assert.equal(code, expected)
+    assert.equal(push.signalCode, null, 'the gate must exit after cleanup')
   } finally {
-    if (push.exitCode === null && push.signalCode === null) push.kill()
+    killFixtureGroup(push.pid)
     await push.exited
+  }
+}
+
+function killFixtureGroup(pid: number): void {
+  try {
+    process.kill(-pid, 'SIGKILL')
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error
   }
 }
 
@@ -417,10 +452,22 @@ try {
     f.noPush(1, 'conflicts: "shared.txt"', 'Manual sync')
     assert.equal(f.staging(), stage)
   })
-  for (const signal of ['SIGTERM', 'SIGINT'] as const) {
-    const name = `${signal} removes the temporary pre-push hook before exiting`
+  const signalCases = [
+    ...cleanupSignals.map(
+      (signal) =>
+        [
+          signal,
+          'group',
+          128 + constants.signals[signal],
+          `${signal} removes the temporary pre-push hook before exiting`,
+        ] as const,
+    ),
+    ['SIGPIPE', 'gate', 141, 'SIGPIPE sent only to the gate still removes the pre-push hook'],
+    ['SIGQUIT', 'gate', 0, 'SIGQUIT sent only to the gate leaves git push running'],
+  ] as const
+  for (const [signal, target, expected, name] of signalCases) {
     try {
-      await rejectsInterruptAndCleansHooks(signal)
+      await cancelsOrContinuesPush(signal, target, expected)
       console.log(`PASS: ${name}`)
       passed++
     } catch (error) {

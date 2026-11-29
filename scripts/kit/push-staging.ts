@@ -72,13 +72,25 @@ if (args[0] === '--pre-push') {
   const hooks = mkdtempSync(join(process.env.TMPDIR || '/tmp', 'push-staging.'))
   const cleanup = () => rmSync(hooks, { recursive: true, force: true })
   let child: ChildProcess | undefined
-  const interrupt = (signal: 'SIGINT' | 'SIGTERM') => {
+  const signals = [
+    'SIGHUP',
+    'SIGINT',
+    'SIGTERM',
+    'SIGPIPE',
+    'SIGUSR1',
+    'SIGUSR2',
+    'SIGALRM',
+    'SIGVTALRM',
+  ] as const
+  const interrupt = (signal: (typeof signals)[number]) => {
     child?.kill(signal)
     cleanup()
     process.exit(128 + constants.signals[signal])
   }
-  process.once('SIGINT', interrupt)
-  process.once('SIGTERM', interrupt)
+  for (const signal of signals) process.once(signal, interrupt)
+  // Non-interactive Bash ignores QUIT itself; a group QUIT still ends git.
+  const ignoreQuit = () => {}
+  process.on('SIGQUIT', ignoreQuit)
   try {
     const config = join(import.meta.dirname, '../../config/kit/bunfig.gates.toml')
     writeFileSync(
@@ -102,8 +114,8 @@ if (args[0] === '--pre-push') {
       process.exitCode = (error as NodeJS.ErrnoException).code === 'ENOENT' ? 127 : 126
     }
   } finally {
-    process.off('SIGINT', interrupt)
-    process.off('SIGTERM', interrupt)
+    for (const signal of signals) process.off(signal, interrupt)
+    process.off('SIGQUIT', ignoreQuit)
     cleanup()
   }
 }

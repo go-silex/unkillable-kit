@@ -38,11 +38,12 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 - The Lefthook hooks, the TruffleHog check, actionlint, CI install, the inheritance preflight, the
   staging push and the worktree helpers run on Bun and TypeScript (go-silex/unkillable-kit#306).
 - **Product action:** Before go-silex/unkillable-kit#308, point Product CI at
-  `scripts/kit/ci-install.ts` and `.dev/stack.yml` `commands.worktree_teardown` at
-  `scripts/kit/worktree-teardown.ts`, both launched with
-  `bun --no-env-file --config=config/kit/bunfig.gates.toml`. Keep `commands.worktree_setup` on
-  `scripts/kit/worktree-setup.sh` for now: the stack contract pairs it with `worktree.setup`. The
-  old paths delegate to Bun until then (go-silex/unkillable-kit#306).
+  `scripts/kit/ci-install.ts` and `.dev/stack.yml` `commands.worktree_setup` and
+  `commands.worktree_teardown` at `scripts/kit/worktree-setup.ts` and
+  `scripts/kit/worktree-teardown.ts`, launched with
+  `bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install`. Keep the setup shim until
+  the stack contract accepts the new command alongside `worktree.setup`. The old paths delegate to
+  Bun until removal (go-silex/unkillable-kit#306).
 
 ## unkillable-kit/v0.16.0 — 2026-11-29
 

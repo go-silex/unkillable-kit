@@ -97,7 +97,7 @@ assert_gate_launch QUALIFIED_REFS_ROOT "$TMP/md-bare" "README.md:1: bare issue r
 lint() {
   local name="$1" expected="$2" message="$3" rc=0 output
   printf '%s\n' "$message" >"$TMP/lint-msg.txt"
-  output="$(cd "$ROOT" && bun --no-env-file --config=config/kit/bunfig.gates.toml scripts/kit/lefthook-commit-msg.ts "$TMP/lint-msg.txt" 2>&1)" || rc=$?
+  output="$(cd "$ROOT" && bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install scripts/kit/lefthook-commit-msg.ts "$TMP/lint-msg.txt" 2>&1)" || rc=$?
   if [[ "$rc" -eq "$expected" ]]; then
     pass "commitlint: $name"
   else

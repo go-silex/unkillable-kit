@@ -13,6 +13,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { data, Evaluator, Lexer, Parser } from '@actions/expressions'
+import { gateFlags } from './lib/hook-runtime.ts'
 
 const root = resolve(import.meta.dirname, '../..')
 type Step = {
@@ -107,6 +108,32 @@ function portedLauncherInventory() {
       }
     }
     assert.deepEqual(found.sort(), expected, `${file} ported launcher inventory`)
+  }
+}
+
+function hookLauncherInventory(): void {
+  const recipe = 'bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install scripts/kit/'
+  const hook = readFileSync(join(root, '.lefthook/pre-push/trufflehog.sh'), 'utf8').trimEnd()
+  assert.deepEqual(hook.split('\n'), ['#!/usr/bin/env bash', `exec ${recipe}trufflehog-check.ts`])
+  assert.deepEqual(gateFlags(root), [
+    '--no-env-file',
+    `--config=${join(root, 'config/kit/bunfig.gates.toml')}`,
+    '--no-install',
+  ])
+  const lefthook = readFileSync(join(root, 'lefthook.yml'), 'utf8')
+  assert.ok(lefthook.includes(`run: ${recipe}lefthook-pre-commit.ts\n`))
+  assert.ok(lefthook.includes(`run: ${recipe}lefthook-commit-msg.ts {1}\n`))
+  const stack = readFileSync(join(root, '.dev/stack.yml'), 'utf8')
+  assert.ok(stack.includes(`worktree_teardown: ${recipe}worktree-teardown.ts\n`))
+  for (const script of ['ci-install', 'worktree-setup', 'worktree-teardown']) {
+    const shim = readFileSync(join(root, `scripts/kit/${script}.sh`), 'utf8')
+      .trimEnd()
+      .split('\n')
+    assert.equal(shim.length, 3, script)
+    assert.ok(
+      shim[2]?.includes(`--no-install "$root/scripts/kit/${script}.ts" "$@"`),
+      `${script} shim needs --no-install`,
+    )
   }
 }
 
@@ -670,6 +697,7 @@ function gitSentinelPreflight() {
 }
 
 portedLauncherInventory()
+hookLauncherInventory()
 coverageReceiptStaging()
 coverageParticipation()
 gitSentinelPreflight()

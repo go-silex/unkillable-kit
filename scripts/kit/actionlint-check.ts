@@ -78,12 +78,13 @@ async function installBinary(from: string, dir: string, bin: string): Promise<vo
   // is on another filesystem. On a signal, let the child finish before removing its copy.
   let staged = ''
   let interrupted = 0
-  const handlers = (['SIGHUP', 'SIGINT', 'SIGTERM'] as const).map(
+  const handlers = (['SIGHUP', 'SIGINT', 'SIGTERM', 'SIGQUIT', 'SIGPIPE'] as const).map(
     (signal) =>
       [
         signal,
         () => {
-          interrupted ||= 128 + constants.signals[signal]
+          // Non-interactive Bash ignores QUIT; a failed foreground copy still takes its error path.
+          if (signal !== 'SIGQUIT') interrupted ||= 128 + constants.signals[signal]
         },
       ] as const,
   )

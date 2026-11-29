@@ -161,7 +161,13 @@ async function ensureBinary(version: string, pin: (key: string) => string): Prom
   const binaryPin = pin(`sha256_bin_${target}`)
   const cache = join(root, '.cache/trufflehog', version, target)
   const binary = join(cache, 'trufflehog')
-  if ((statSync(binary, { throwIfNoEntry: false })?.size ?? 0) > 0) {
+  let cachedSize = 0
+  try {
+    cachedSize = statSync(binary).size
+  } catch {
+    // Bash test -s is false on any failed stat, not just a missing path.
+  }
+  if (cachedSize > 0) {
     if ((await sha256(binary)) === binaryPin) return binary
     console.error('trufflehog: cached binary hash mismatch — re-fetching')
   }
@@ -431,7 +437,9 @@ async function main(args: string[]): Promise<void> {
 }
 
 // Synchronous subprocess waits defer Bun's signal callbacks until the child exits.
-for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+// Non-interactive Bash ignores QUIT itself; the child still receives a group QUIT.
+process.on('SIGQUIT', () => {})
+for (const signal of ['SIGHUP', 'SIGINT', 'SIGTERM', 'SIGPIPE'] as const) {
   process.once(signal, () => {
     try {
       activeChild?.kill(signal)

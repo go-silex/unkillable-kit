@@ -6,6 +6,7 @@ import {
   chmodSync,
   closeSync,
   copyFileSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   openSync,
@@ -17,7 +18,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
-import { arch, machine, platform, tmpdir, type } from 'node:os'
+import { arch, constants, machine, platform, tmpdir, type } from 'node:os'
 import { delimiter, dirname, join, resolve } from 'node:path'
 
 const root = realpathSync(join(import.meta.dir, '../..'))
@@ -44,9 +45,9 @@ if (!targets.includes(target)) {
 
 const temp = mkdtempSync(join(tmpdir(), 'thog-pin.'))
 const nonet = join(temp, 'nonet')
-const gitEnv = { ...process.env }
-for (const key of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE'])
-  delete gitEnv[key]
+const gitEnv = Object.fromEntries(
+  Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')),
+)
 
 let passed = 0
 let failed = 0
@@ -118,7 +119,7 @@ function runHook(repo: string, name: string, options: HookOptions = {}): HookRes
   try {
     const result = spawnSync(
       process.execPath,
-      ['--no-env-file', `--config=${config}`, scanner, ...(options.args ?? [])],
+      ['--no-env-file', '--no-install', `--config=${config}`, scanner, ...(options.args ?? [])],
       {
         cwd: repo,
         env: {
@@ -165,7 +166,7 @@ name: Secret scan
 jobs:
   trufflehog:
     steps:
-      - run: bun --no-env-file --config=config/kit/bunfig.gates.toml ${scanner} --commits-only
+      - run: bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install ${scanner} --commits-only
 `,
   )
   writeFileSync(
@@ -227,14 +228,24 @@ function killInterruptedGroup(pid: number): void {
   }
 }
 
-async function interruptPatchScan(repo: string, signal: 'SIGTERM' | 'SIGINT'): Promise<void> {
+async function interruptPatchScan(
+  repo: string,
+  signal: 'SIGHUP' | 'SIGTERM' | 'SIGINT' | 'SIGQUIT' | 'SIGPIPE',
+): Promise<void> {
   const name = `interrupt-${signal}`
   const scratch = join(temp, name)
   const callsPath = join(temp, `${name}.log`)
   mkdirSync(scratch)
   writeFileSync(callsPath, '')
   const child = Bun.spawn(
-    [process.execPath, '--no-env-file', `--config=${config}`, scanner, '--commits-only'],
+    [
+      process.execPath,
+      '--no-env-file',
+      '--no-install',
+      `--config=${config}`,
+      scanner,
+      '--commits-only',
+    ],
     {
       cwd: repo,
       env: {
@@ -262,16 +273,22 @@ async function interruptPatchScan(repo: string, signal: 'SIGTERM' | 'SIGINT'): P
       readFileSync(join(scratch, patches, `${git(repo, ['rev-parse', 'HEAD'])}.patch`), 'utf8'),
       /^\+patch cleanup witness$/m,
     )
-    child.kill(signal)
+    process.kill(-child.pid, signal)
     const { promise: killTimeout, resolve } = Promise.withResolvers<null>()
     const timer = setTimeout(() => resolve(null), 3000)
     try {
       const exit = await Promise.race([child.exited, killTimeout])
-      const expected = signal === 'SIGTERM' ? 143 : 130
+      // Non-interactive Bash ignores QUIT itself, but a group QUIT interrupts
+      // the scanner subprocess. The failed pass is reported after the other pass.
+      const expected = signal === 'SIGQUIT' ? 183 : 128 + constants.signals[signal]
       check(`${signal} during a patch scan exits ${expected} and removes scratch files`, () => {
+        assert.notEqual(exit, null, 'the interrupted gate did not exit')
         assert.equal(exit, expected)
         assert.deepEqual(readdirSync(scratch), [])
-        assert.equal(child.signalCode, null, 'exit must happen after the signal handler')
+        assert.equal(
+          countCalls(readFileSync(callsPath, 'utf8'), 'filesystem'),
+          signal === 'SIGQUIT' ? 2 : 1,
+        )
       })
     } finally {
       clearTimeout(timer)
@@ -348,6 +365,123 @@ function checkUnstatableStagedPaths(pinned: string): void {
   }
 }
 
+type ArchiveScenario = 'missing' | 'ELOOP' | 'EACCES' | 'bad-archive' | 'bad-binary'
+
+function assertArchiveInstall(
+  scenario: ArchiveScenario,
+  cached: string,
+  pinned: string,
+  hook: HookResult,
+): void {
+  if (scenario === 'bad-archive' || scenario === 'bad-binary') {
+    assertRefusedBeforeScan(hook)
+    assert.equal(hook.rc, 1)
+    assert.match(
+      hook.out,
+      scenario === 'bad-archive'
+        ? /archive checksum mismatch/
+        : /extracted trufflehog hash mismatch/,
+    )
+    assert.equal(
+      lstatSync(cached, { throwIfNoEntry: false }),
+      undefined,
+      'unverified executable reached the cache',
+    )
+  } else {
+    assert.equal(hook.rc, 0)
+    assert.ok(lstatSync(cached).isFile(), 'the cache entry was not replaced by a regular file')
+    assert.equal(sha256Of(cached), pinned)
+    assert.equal(countCalls(hook.log, 'filesystem'), 2)
+  }
+}
+
+function breakCacheEntry(scenario: ArchiveScenario, cached: string, inaccessible: string): void {
+  rmSync(cached)
+  if (scenario === 'ELOOP') {
+    symlinkSync(cached, cached)
+  } else if (scenario === 'EACCES') {
+    mkdirSync(inaccessible)
+    copyFileSync(fake, join(inaccessible, 'trufflehog'))
+    symlinkSync(join(inaccessible, 'trufflehog'), cached)
+    chmodSync(inaccessible, 0)
+  }
+}
+
+function checkArchiveInstall(pinned: string): void {
+  const tools = join(temp, 'archive-tools')
+  const contents = join(temp, 'archive-contents')
+  const release = `trufflehog_${version}_${target}.tar.gz`
+  const archive = join(temp, release)
+  mkdirSync(tools)
+  mkdirSync(contents)
+  copyFileSync(fake, join(contents, 'trufflehog'))
+  chmodSync(join(contents, 'trufflehog'), 0o644)
+  const tar = spawnSync('tar', ['-czf', archive, '-C', contents, 'trufflehog'], {
+    encoding: 'utf8',
+  })
+  if (tar.error) throw tar.error
+  assert.equal(tar.status, 0, tar.stderr)
+  const archiveHash = sha256Of(archive)
+  executable(
+    join(tools, 'curl'),
+    `#!/bin/sh
+set -eu
+[ "$#" -eq 6 ] && [ "$4" = -o ]
+[ "$6" = "https://github.com/trufflesecurity/trufflehog/releases/download/v${version}/${release}" ]
+printf 'download\\n' >>"\${THOG_DOWNLOAD_LOG:?}"
+cp "\${THOG_TEST_ARCHIVE:?}" "$5"
+`,
+  )
+
+  for (const scenario of ['missing', 'ELOOP', 'EACCES', 'bad-archive', 'bad-binary'] as const) {
+    if (scenario === 'EACCES' && process.getuid?.() === 0) {
+      console.log('SKIP: cache EACCES fixture requires an unprivileged user')
+      continue
+    }
+    const name = `install-${scenario}`
+    const repo = prepareRepo(name, scenario === 'bad-binary' ? '0'.repeat(64) : pinned)
+    const cached = binary(repo)
+    const scratch = join(temp, `${name}-scratch`)
+    const downloads = join(temp, `${name}-downloads`)
+    const pin = join(repo, 'config/kit/trufflehog.version')
+    mkdirSync(scratch)
+    writeFileSync(downloads, '')
+    if (scenario !== 'bad-archive') {
+      writeFileSync(
+        pin,
+        readFileSync(pin, 'utf8').replace(
+          `sha256_${target}=${'0'.repeat(64)}`,
+          `sha256_${target}=${archiveHash}`,
+        ),
+      )
+    }
+    // Simulate the same cache miss without reaching the network.
+    const inaccessible = join(temp, 'inaccessible-cache-target')
+    breakCacheEntry(scenario, cached, inaccessible)
+    try {
+      if (scenario === 'ELOOP' || scenario === 'EACCES') {
+        assert.throws(() => statSync(cached), { code: scenario })
+      }
+      const hook = runHook(repo, name, {
+        args: ['--commits-only'],
+        path: tools,
+        env: { TMPDIR: scratch, THOG_TEST_ARCHIVE: archive, THOG_DOWNLOAD_LOG: downloads },
+      })
+      check(
+        `offline pinned archive install: ${scenario}`,
+        () => {
+          assert.equal(readFileSync(downloads, 'utf8'), 'download\n')
+          assert.deepEqual(readdirSync(scratch), [])
+          assertArchiveInstall(scenario, cached, pinned, hook)
+        },
+        hook,
+      )
+    } finally {
+      if (scenario === 'EACCES') chmodSync(inaccessible, 0o700)
+    }
+  }
+}
+
 async function main(): Promise<void> {
   configureFixtureGit()
   // An invalidated cache must reach a stub and fail immediately, never the network.
@@ -360,6 +494,7 @@ async function main(): Promise<void> {
   }
   const pinned = sha256Of(fake)
   console.log('== trufflehog pin self-test ==')
+  checkArchiveInstall(pinned)
 
   // Both scopes are filesystem scans: introduced patches and staged files.
   const cleanRepo = prepareRepo('clean', pinned)
@@ -880,7 +1015,9 @@ fi`,
   writeFileSync(join(interrupted, 'witness.txt'), 'patch cleanup witness\n')
   git(interrupted, ['add', '--', 'witness.txt'])
   git(interrupted, ['commit', '-qm', 'patch cleanup witness'])
-  for (const signal of ['SIGTERM', 'SIGINT'] as const) await interruptPatchScan(interrupted, signal)
+  for (const signal of ['SIGHUP', 'SIGTERM', 'SIGINT', 'SIGQUIT', 'SIGPIPE'] as const) {
+    await interruptPatchScan(interrupted, signal)
+  }
 
   console.log(`trufflehog pin self-test: ${passed} passed, ${failed} failed`)
   if (failed) process.exitCode = 1

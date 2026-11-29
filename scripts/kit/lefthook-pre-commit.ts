@@ -33,9 +33,11 @@ async function checkGate(command: string, args: string[], env: NodeJS.ProcessEnv
   }
 }
 
-const signals = ['SIGHUP', 'SIGINT', 'SIGTERM'] as const
+const signals = ['SIGHUP', 'SIGINT', 'SIGTERM', 'SIGQUIT'] as const
 const handlers = signals.map((signal) => {
   const handler = () => {
+    // Bash ignores QUIT itself and takes the foreground command's status through EXIT.
+    if (signal === 'SIGQUIT') return
     gate('lefthook-restore-deletes')
     removeHandlers()
     process.kill(process.pid, signal)

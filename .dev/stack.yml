@@ -82,7 +82,7 @@ commands:
   smoke_mcp: bun run smoke:mcp
   quality_gates_check: bun run quality-gates:check
   worktree_setup: scripts/kit/worktree-setup.sh
-  worktree_teardown: bun --no-env-file --config=config/kit/bunfig.gates.toml scripts/kit/worktree-teardown.ts
+  worktree_teardown: bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install scripts/kit/worktree-teardown.ts
 quality_gates:
   file_length:
     enabled: true

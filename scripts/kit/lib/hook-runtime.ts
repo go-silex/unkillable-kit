@@ -3,7 +3,7 @@ import { constants } from 'node:os'
 import { join } from 'node:path'
 
 export function gateFlags(root: string): string[] {
-  return ['--no-env-file', `--config=${join(root, 'config/kit/bunfig.gates.toml')}`]
+  return ['--no-env-file', `--config=${join(root, 'config/kit/bunfig.gates.toml')}`, '--no-install']
 }
 
 export function statusOf(

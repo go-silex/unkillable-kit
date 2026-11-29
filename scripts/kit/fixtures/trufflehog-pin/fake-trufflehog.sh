@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
 # Fixture only: exercise real argv parsing, status propagation and Git/filesystem scan dispatch offline.
-printf '%s\n' "$*" >>"${THOG_FAKE_LOG:?}"
-if [ "${THOG_FAKE_PAUSE:-}" = 1 ]; then
+if [ "${THOG_FAKE_PAUSE:-}" = 1 ] && [ ! -s "${THOG_FAKE_LOG:?}" ]; then
+  # Only the interrupted pass pauses; Bash may continue to the second pass on SIGQUIT.
+  trap 'exit 131' QUIT
+  printf '%s\n' "$*" >>"$THOG_FAKE_LOG"
   exec sleep 30
 fi
+printf '%s\n' "$*" >>"${THOG_FAKE_LOG:?}"
 sub="" narrowed=0 ended=0 seen=" " since=""
 paths=()
 for a in "$@"; do

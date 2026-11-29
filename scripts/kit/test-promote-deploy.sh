@@ -4,6 +4,8 @@
 # that exact SHA. `gh` is stubbed with per-SHA workflow-run fixtures and fails on any other query;
 # git runs against a local bare "origin". The harness plays the workflow's push step.
 set -euo pipefail
+for git_env in "${!GIT_@}"; do unset "$git_env"; done
+export GIT_CONFIG_NOSYSTEM=1
 # shellcheck source=lib/hermetic-git.sh
 source "$(cd "$(dirname "$0")" && pwd -P)/lib/hermetic-git.sh"
 
@@ -1831,11 +1833,11 @@ exec "${AL_REAL_MV:?}" "$@"
 EOF
 chmod +x "${AL_STUBS}/curl" "${AL_STUBS}/mv"
 # Resolved before the stub folder is on PATH: the stub would otherwise run itself.
-AL_REAL_MV="$(command -v mv)"
+AL_REAL_MV="$(type -P mv)"
 RC=0
 OUT="$(PATH="${AL_STUBS}:${PATH}" AL_FIXTURE_ARCHIVE="${AL_ARCHIVE}/actionlint.tar.gz" \
   AL_MOVE_LOG="$AL_MOVES" AL_REAL_MV="$AL_REAL_MV" \
-  bun --no-env-file --config="${AL_TREE}/config/kit/bunfig.gates.toml" "${AL_TREE}/scripts/kit/actionlint-check.ts" workflow.yml 2>&1)" || RC=$?
+  bun --no-install --no-env-file --config="${AL_TREE}/config/kit/bunfig.gates.toml" "${AL_TREE}/scripts/kit/actionlint-check.ts" workflow.yml 2>&1)" || RC=$?
 AL_DIR="$(printf '%s\n' "${AL_TREE}/.cache/actionlint/0.0.0-fixture"/*)"
 if [[ "$RC" -eq 0 && "$OUT" == *"fixture actionlint ran: workflow.yml"* &&
   "$(cat "$AL_MOVES" 2>/dev/null)" == "${AL_DIR}"$'\n'"${AL_DIR}" &&
@@ -1843,6 +1845,28 @@ if [[ "$RC" -eq 0 && "$OUT" == *"fixture actionlint ran: workflow.yml"* &&
   ok "the pinned actionlint reaches its cache path by a rename within that folder"
 else
   ko "pinned actionlint install (rc=$RC, moved from and to: $(tr '\n' ' ' 2>/dev/null <"$AL_MOVES"))"
+  echo "$OUT" >&2
+fi
+
+# Exercise the production --check launcher against a probe at the actionlint CLI boundary.
+AL_LAUNCH="${TMP}/actionlint-launch"
+mkdir -p "${AL_LAUNCH}/scripts/kit" "${AL_LAUNCH}/config/kit"
+cp "$SCRIPT" "${AL_LAUNCH}/scripts/kit/"
+cp "${ROOT}/config/kit/bunfig.gates.toml" "${AL_LAUNCH}/config/kit/"
+ln -s "${ROOT}/scripts/kit/lib" "${AL_LAUNCH}/scripts/kit/lib"
+cat >"${AL_LAUNCH}/scripts/kit/actionlint-check.ts" <<'EOF'
+if (!process.execArgv.includes('--no-install')) {
+  console.error('actionlint launch did not disable automatic package installation')
+  process.exit(79)
+}
+await Bun.write(process.env.AL_LAUNCH_MARKER!, 'actionlint executed\n')
+EOF
+SCRIPT="${AL_LAUNCH}/scripts/kit/promote-deploy.ts" \
+  check_tree "$KIT_OK" AL_LAUNCH_MARKER="${AL_LAUNCH}/ran"
+if [[ "$RC" -eq 0 && -f "${AL_LAUNCH}/ran" ]]; then
+  ok "promote-deploy launches actionlint with --no-install"
+else
+  ko "promote-deploy actionlint launcher (rc=$RC)"
   echo "$OUT" >&2
 fi
 
@@ -1857,6 +1881,11 @@ if [[ "$(basename -- "${@: -1}")" != .actionlint.* ]]; then
   exec "${AL_REAL_CP:?}" "$@"
 fi
 : >"${AL_PAUSE:?}/paused"
+if [[ -n "${AL_GROUP_SIGNAL:-}" ]]; then
+  printf '%s\n%s\n' "$$" "${@: -1}" >"${AL_PAUSE}/staged.tmp"
+  "${AL_REAL_MV:?}" "${AL_PAUSE}/staged.tmp" "${AL_PAUSE}/staged"
+  exec sleep 30
+fi
 for _ in $(seq 1 300); do
   [ -e "${AL_PAUSE}/release" ] && break
   sleep 0.1
@@ -1867,13 +1896,13 @@ rc=0
 exit "$rc"
 EOF
 chmod +x "${AL_STUBS}/cp"
-AL_REAL_CP="$(command -v cp)"
+AL_REAL_CP="$(type -P cp)"
 AL_PAUSE="${TMP}/actionlint-fetch-pause"
 rm -rf "${AL_TREE}/.cache"
 mkdir -p "$AL_PAUSE"
 PATH="${AL_STUBS}:${PATH}" AL_FIXTURE_ARCHIVE="${AL_ARCHIVE}/actionlint.tar.gz" \
   AL_MOVE_LOG="$AL_MOVES" AL_REAL_MV="$AL_REAL_MV" AL_REAL_CP="$AL_REAL_CP" AL_PAUSE="$AL_PAUSE" \
-  bun --no-env-file --config="${AL_TREE}/config/kit/bunfig.gates.toml" "${AL_TREE}/scripts/kit/actionlint-check.ts" workflow.yml >"${AL_PAUSE}/out" 2>&1 &
+  bun --no-install --no-env-file --config="${AL_TREE}/config/kit/bunfig.gates.toml" "${AL_TREE}/scripts/kit/actionlint-check.ts" workflow.yml >"${AL_PAUSE}/out" 2>&1 &
 AL_PID=$!
 for _ in $(seq 1 300); do
   [[ -e "${AL_PAUSE}/paused" ]] && break
@@ -1904,6 +1933,56 @@ else
   ko "interrupted actionlint install (rc=$RC, staged: ${AL_STAGED:-none}, copy ended: ${AL_COPIED}, left: ${AL_LEFT:-nothing})"
   cat "${AL_PAUSE}/out" >&2
 fi
+
+# A real foreground interruption reaches the installer AND the command holding its staged copy.
+# Bun makes a detached process group on both Linux and macOS; there is no dependency on setsid.
+for AL_GROUP_SIGNAL in HUP INT TERM QUIT PIPE; do
+  rm -rf "${AL_TREE}/.cache" "${AL_PAUSE}/staged"
+  if PATH="${AL_STUBS}:${PATH}" AL_FIXTURE_ARCHIVE="${AL_ARCHIVE}/actionlint.tar.gz" \
+    AL_MOVE_LOG="$AL_MOVES" AL_REAL_MV="$AL_REAL_MV" AL_REAL_CP="$AL_REAL_CP" \
+    AL_PAUSE="$AL_PAUSE" AL_GROUP_SIGNAL="$AL_GROUP_SIGNAL" \
+    bun --no-install --no-env-file -e '
+      import assert from "node:assert/strict";
+      import { existsSync, readFileSync, readdirSync } from "node:fs";
+      import { constants } from "node:os";
+      import { basename, dirname, join } from "node:path";
+      const [root, cache] = process.argv.slice(1);
+      const marker = join(process.env.AL_PAUSE, "staged");
+      const signal = `SIG${process.env.AL_GROUP_SIGNAL}`;
+      const run = Bun.spawn([process.execPath, "--no-install", "--no-env-file",
+        `--config=${root}/config/kit/bunfig.gates.toml`,
+        `${root}/scripts/kit/actionlint-check.ts`, "workflow.yml"],
+        { detached: true, stdout: "inherit", stderr: "inherit" });
+      const { promise: deadline, resolve } = Promise.withResolvers();
+      const timer = setTimeout(resolve, 3000, -1);
+      try {
+        while (!existsSync(marker) && run.exitCode === null && run.signalCode === null) {
+          assert.notEqual(await Promise.race([Bun.sleep(10), deadline]), -1, "copy did not start");
+        }
+        const [pid, staged] = readFileSync(marker, "utf8").trimEnd().split("\n");
+        // Wait for the real foreground command, not the shim shell writing the marker.
+        while (basename(Bun.spawnSync(["ps", "-p", pid, "-o", "comm="]).stdout.toString().trim()) !== "sleep") {
+          assert.notEqual(await Promise.race([Bun.sleep(10), deadline]), -1, "copy did not exec sleep");
+        }
+        assert.equal(dirname(staged), cache);
+        assert.ok(existsSync(staged), "staged copy must exist before interruption");
+        process.kill(-run.pid, signal);
+        // Bash ignores QUIT in the wrapper, so a failed copy takes its ordinary refusal path.
+        const expectedStatus = signal === "SIGQUIT" ? 1 : 128 + constants.signals[signal];
+        assert.equal(await Promise.race([run.exited, deadline]), expectedStatus);
+        assert.deepEqual(readdirSync(cache), []);
+      } finally {
+        clearTimeout(timer);
+        if (run.exitCode === null && run.signalCode === null) process.kill(-run.pid, "SIGKILL");
+        await run.exited;
+      }
+    ' "$AL_TREE" "$AL_DIR" >"${AL_PAUSE}/group-out" 2>&1; then
+    ok "an actionlint install interrupted by group SIG${AL_GROUP_SIGNAL} leaves no staged copy"
+  else
+    ko "actionlint install cleanup after group SIG${AL_GROUP_SIGNAL}"
+    cat "${AL_PAUSE}/group-out" >&2
+  fi
+done
 
 echo "promote-deploy self-test: ${PASS} passed, ${FAIL} failed"
 [[ "$FAIL" -eq 0 ]]

@@ -127,7 +127,7 @@ ln -s "$ROOT/node_modules" "$dir/product/node_modules"
 # Use the same command as Lefthook's commit-msg gate, without unrelated hooks.
 cat > "$dir/product/.git/hooks/commit-msg" <<'HOOK'
 #!/usr/bin/env bash
-exec bun --no-env-file --config=config/kit/bunfig.gates.toml scripts/kit/lefthook-commit-msg.ts "$1"
+exec bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install scripts/kit/lefthook-commit-msg.ts "$1"
 HOOK
 chmod +x "$dir/product/.git/hooks/commit-msg"
 advance

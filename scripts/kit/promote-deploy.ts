@@ -380,7 +380,13 @@ function runActionlint(root: string, files: readonly string[]): void {
   const config = join(import.meta.dirname, '../../config/kit/bunfig.gates.toml')
   const r = spawnSync(
     process.execPath,
-    ['--no-env-file', `--config=${config}`, script, ...files.map((rel) => join(root, rel))],
+    [
+      '--no-env-file',
+      `--config=${config}`,
+      '--no-install',
+      script,
+      ...files.map((rel) => join(root, rel)),
+    ],
     {
       cwd: root,
       encoding: 'utf8',

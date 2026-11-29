@@ -9,36 +9,30 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { constants as osConstants, tmpdir } from 'node:os'
+import { basename, join, resolve } from 'node:path'
 import { gateFlags } from './lib/hook-runtime.ts'
 
 const root = resolve(import.meta.dirname, '../..')
 const biome = join(root, 'node_modules/.bin/biome')
 accessSync(biome, constants.X_OK)
-const temp = mkdtempSync(join(tmpdir(), 'lefthook-del-'))
+const temp = realpathSync(mkdtempSync(join(tmpdir(), 'lefthook-del-')))
 const cwd = join(temp, 'repo')
 const bin = join(cwd, 'bin')
 const env: NodeJS.ProcessEnv = {
   ...process.env,
   PATH: `${bin}:${process.env.PATH}`,
   BIOME_TEST_BIN: biome,
-  GIT_CONFIG_NOSYSTEM: '1',
-  GIT_CONFIG_GLOBAL: join(cwd, 'git-config'),
 }
-for (const key of [
-  'GIT_DIR',
-  'GIT_WORK_TREE',
-  'GIT_COMMON_DIR',
-  'GIT_INDEX_FILE',
-  'GIT_TEMPLATE_DIR',
-  'GIT_CONFIG_COUNT',
-  'GIT_CONFIG_PARAMETERS',
-])
-  delete env[key]
+for (const key of Object.keys(env)) {
+  if (key.startsWith('GIT_')) delete env[key]
+}
+env.GIT_CONFIG_NOSYSTEM = '1'
+env.GIT_CONFIG_GLOBAL = join(cwd, 'git-config')
 const opts = { cwd, env, encoding: 'utf8' } as const
 const git = (...args: string[]) => execFileSync('git', args, opts).replace(/\n+$/, '')
 const stage = (...paths: string[]) => git('--literal-pathspecs', 'add', '-u', '--', ...paths)
@@ -61,6 +55,51 @@ function check(name: string, test: () => void): void {
   } catch (error) {
     console.error(`  FAIL: ${name}`, error)
     failures++
+  }
+}
+
+const signals = ['SIGHUP', 'SIGINT', 'SIGTERM', 'SIGQUIT', 'SIGPIPE'] as const
+async function interrupt(
+  args: string[],
+  dir: string,
+  childEnv: NodeJS.ProcessEnv,
+  signal: (typeof signals)[number],
+): Promise<{ status: number; ready: string }> {
+  const marker = join(dir, 'signal-ready')
+  rmSync(marker, { force: true })
+  const child = Bun.spawn([process.execPath, ...args], {
+    cwd: dir,
+    env: { ...childEnv, HOOK_SIGNAL_READY: marker },
+    detached: true,
+    stdout: 'inherit',
+    stderr: 'inherit',
+  })
+  let ready = ''
+  try {
+    const deadline = Date.now() + 3000
+    while (child.exitCode === null && child.signalCode === null && Date.now() < deadline) {
+      if (existsSync(marker)) {
+        const [pid, scratch] = readFileSync(marker, 'utf8').trimEnd().split('\n')
+        if (pid && scratch) {
+          const command = Bun.spawnSync(['ps', '-p', pid, '-o', 'comm=']).stdout.toString().trim()
+          // At the marker the shim may still be a shell, with different signal dispositions.
+          if (basename(command) === 'sleep') {
+            ready = scratch
+            process.kill(-child.pid, signal)
+            break
+          }
+        }
+      }
+      await Bun.sleep(10)
+    }
+    const { promise, resolve: timedOut } = Promise.withResolvers<number>()
+    const timer = setTimeout(timedOut, 3000, -1)
+    const status = await Promise.race([child.exited, promise])
+    clearTimeout(timer)
+    return { status, ready }
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) process.kill(-child.pid, 'SIGKILL')
+    await child.exited
   }
 }
 
@@ -153,6 +192,37 @@ try {
     assert.equal(existsSync(join(checkout, '.git/lefthook-index-tree')), false)
   })
 
+  const signalCheckout = join(cwd, 'pre-commit')
+  const atSignalCheckout = (...args: string[]) => git('-C', signalCheckout, ...args)
+  writeFileSync(
+    join(signalCheckout, 'scripts/kit/check_file_length.sh'),
+    `set -eu
+test "$QG_FILE_MODE" = staged
+test -s .git/lefthook-index-tree
+git checkout HEAD -- gone.txt
+test -z "$(git diff --cached --name-status)"
+printf '%s\n%s\n' "$$" "$(pwd)" >"$HOOK_SIGNAL_READY.tmp"
+mv "$HOOK_SIGNAL_READY.tmp" "$HOOK_SIGNAL_READY"
+exec sleep 30
+`,
+  )
+  for (const signal of signals) {
+    atSignalCheckout('checkout', 'HEAD', '--', 'gone.txt')
+    atSignalCheckout('rm', '-q', 'gone.txt')
+    const { status, ready } = await interrupt(
+      bunArgs('pre-commit', signalCheckout),
+      signalCheckout,
+      env,
+      signal,
+    )
+    check(`pre-commit restores the index and removes its snapshot on ${signal}`, () => {
+      assert.equal(ready, signalCheckout, 'gate must reach the changed index')
+      assert.equal(status, 128 + osConstants.signals[signal])
+      assert.equal(atSignalCheckout('diff', '--cached', '--name-status'), 'D\tgone.txt')
+      assert.equal(existsSync(join(signalCheckout, '.git/lefthook-index-tree')), false)
+    })
+  }
+
   check('linked worktree snapshot and restore preserve non-UTF-8 Git directory bytes', () => {
     const linked = join(temp, 'linked')
     execFileSync(
@@ -203,6 +273,45 @@ git -C "$base" worktree add -q --detach "$1" HEAD
     })
     assert.equal(linted.status, 0, linted.stdout + linted.stderr)
   })
+
+  const messageCheckout = join(temp, 'commit-msg')
+  const messageScratch = join(temp, 'commit-msg-scratch')
+  const messageBin = join(messageCheckout, 'node_modules/.bin')
+  mkdirSync(messageBin, { recursive: true })
+  mkdirSync(messageScratch)
+  mkdirSync(join(messageCheckout, 'config/kit'), { recursive: true })
+  mkdirSync(join(messageCheckout, 'scripts/kit/lib'), { recursive: true })
+  for (const file of [
+    'config/kit/bunfig.gates.toml',
+    'scripts/kit/lefthook-commit-msg.ts',
+    'scripts/kit/lib/hook-runtime.ts',
+  ])
+    copyFileSync(join(root, file), join(messageCheckout, file))
+  writeFileSync(join(messageBin, 'commitlint'), '#!/bin/sh\nexit 99\n', { mode: 0o755 })
+  writeFileSync(
+    join(messageBin, 'bun'),
+    `#!/bin/sh
+set -eu
+printf '%s\n%s\n' "$$" "$(pwd)" >"$HOOK_SIGNAL_READY.tmp"
+mv "$HOOK_SIGNAL_READY.tmp" "$HOOK_SIGNAL_READY"
+exec sleep 30
+`,
+    { mode: 0o755 },
+  )
+  git('-C', messageCheckout, 'init', '-q', '--template=')
+  for (const signal of signals) {
+    const { status, ready } = await interrupt(
+      [...bunArgs('commit-msg', messageCheckout), join(cwd, 'COMMIT_EDITMSG')],
+      messageCheckout,
+      { ...env, PATH: `${messageBin}:${env.PATH}`, TMPDIR: messageScratch },
+      signal,
+    )
+    check(`commit-msg removes its scratch cwd on ${signal}`, () => {
+      assert.ok(ready.startsWith(`${messageScratch}/kit-commit-msg.`), ready)
+      assert.equal(status, 128 + osConstants.signals[signal])
+      assert.equal(existsSync(ready), false)
+    })
+  }
 
   console.log('== indexed ignored paths and literal restaging ==')
   put('artifacts/added.txt', 'added staged')

@@ -1,5 +1,6 @@
 import { isUtf8 } from 'node:buffer'
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
+import { once } from 'node:events'
 import { lstatSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { constants, tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -8,6 +9,15 @@ class CommandFailure extends Error {
   constructor(readonly status: number) {
     super(`command exited with status ${status}`)
   }
+}
+
+function signalExitStatus(signal: NodeJS.Signals) {
+  return 128 + constants.signals[signal]
+}
+
+function spawnFailure(error: NodeJS.ErrnoException, report = true): never {
+  if (report) console.error(`worktree-setup: ${error.message}`)
+  throw new CommandFailure(error.code === 'ENOENT' ? 127 : 126)
 }
 
 function run(
@@ -23,11 +33,8 @@ function run(
     encoding: 'utf8',
   })
   if (mode === 'unchecked') return ''
-  if (result.error) {
-    if (mode === 'inherit') console.error(`worktree-setup: ${result.error.message}`)
-    throw new CommandFailure((result.error as NodeJS.ErrnoException).code === 'ENOENT' ? 127 : 126)
-  }
-  const status = result.status ?? (result.signal ? 128 + constants.signals[result.signal] : 1)
+  if (result.error) spawnFailure(result.error, mode === 'inherit')
+  const status = result.status ?? (result.signal ? signalExitStatus(result.signal) : 1)
   if (status !== 0) throw new CommandFailure(status)
   // Bash command substitution strips trailing newlines, not other whitespace.
   return (result.stdout ?? '').replace(/\n+$/, '')
@@ -40,11 +47,8 @@ function copyRawPaths(example: Buffer, destination: Buffer) {
     input: Buffer.concat([example, nul, destination, nul]),
     stdio: ['pipe', 'inherit', 'inherit'],
   })
-  if (result.error) {
-    console.error(`worktree-setup: ${result.error.message}`)
-    throw new CommandFailure((result.error as NodeJS.ErrnoException).code === 'ENOENT' ? 127 : 126)
-  }
-  const status = result.status ?? (result.signal ? 128 + constants.signals[result.signal] : 1)
+  if (result.error) spawnFailure(result.error)
+  const status = result.status ?? (result.signal ? signalExitStatus(result.signal) : 1)
   // GNU xargs maps a child exit of 1 to 123; cp returns 1 on an ordinary copy failure.
   if (status !== 0) throw new CommandFailure(status === 123 ? 1 : status)
 }
@@ -125,13 +129,27 @@ function seedLocalFiles() {
   }
 }
 
-function warmInstall() {
+async function warmInstall() {
   const temp = mkdtempSync(join(tmpdir(), 'worktree-setup-'))
   const snapshot = join(temp, 'bun.lock')
+  const cleanup = () => rmSync(temp, { recursive: true, force: true })
+  const signals = ['SIGHUP', 'SIGINT', 'SIGTERM', 'SIGPIPE'] as const
+  const ignoreQuit = () => {}
+  const onSignal = (signal: NodeJS.Signals) => {
+    cleanup()
+    process.exit(signalExitStatus(signal))
+  }
+  // Keep Bash's EXIT-trap cleanup when the installer and this process receive a group signal.
+  for (const signal of signals) process.on(signal, onSignal)
+  // Bash ignores parent-only QUIT, but the install subprocess can still exit on a group QUIT.
+  process.on('SIGQUIT', ignoreQuit)
   try {
     run('cp', ['bun.lock', snapshot])
     // Let Bun discover the worktree's bunfig.toml as usual; the gate config is only for this entrypoint.
-    run('bun', ['install', '--minimum-release-age', '0'])
+    const install = spawn('bun', ['install', '--minimum-release-age', '0'], { stdio: 'inherit' })
+    const [code, signal] = await once(install, 'exit').catch((error) => spawnFailure(error))
+    const status = code ?? (signal ? signalExitStatus(signal) : 1)
+    if (status !== 0) throw new CommandFailure(status)
     let unchanged = false
     try {
       unchanged = readFileSync('bun.lock').equals(readFileSync(snapshot))
@@ -145,13 +163,15 @@ function warmInstall() {
       throw new CommandFailure(1)
     }
   } finally {
-    rmSync(temp, { recursive: true, force: true })
+    for (const signal of signals) process.off(signal, onSignal)
+    process.off('SIGQUIT', ignoreQuit)
+    cleanup()
   }
 }
 
 try {
   seedLocalFiles()
-  warmInstall()
+  await warmInstall()
   // In linked worktrees Lefthook's relative path is wrong: Git uses the common directory.
   const GIT_DIR = run('git', ['rev-parse', '--git-dir'], 'capture')
   // Bash assignments keep these variables exported only if they already were.

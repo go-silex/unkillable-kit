@@ -18,7 +18,7 @@ pre-commit:
   commands:
     kit:
       # One process restores the index if file-length/trufflehog fail (Roxabi/roxabi-boilerplate-cf#148).
-      run: bun --no-env-file --config=config/kit/bunfig.gates.toml scripts/kit/lefthook-pre-commit.ts
+      run: bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install scripts/kit/lefthook-pre-commit.ts
 
 commit-msg:
   commands:
@@ -26,7 +26,7 @@ commit-msg:
       # Pin the kit config and isolate cosmiconfig's cwd meta search: --config alone still
       # imports product .config/config.* modules and applies their options to the pinned load
       # (Roxabi/roxabi-boilerplate-cf#429).
-      run: bun --no-env-file --config=config/kit/bunfig.gates.toml scripts/kit/lefthook-commit-msg.ts {1}
+      run: bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install scripts/kit/lefthook-commit-msg.ts {1}
 
 # Full suite before code leaves the machine (= bun run validate:full).
 # steps = package.json `validate:full` — do not copy them here.
