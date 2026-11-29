@@ -56,10 +56,10 @@ coverage, Wrangler state and its compose proof. So a tooling self-test works on 
 tracked files, and reads no part of the live tree that `validate:full` writes: when it walks,
 scans or archives a live folder, it leaves those parts out. What it creates goes to a temporary
 folder. The caches that tools keep under `node_modules` are the exception on both counts. The
-current-tree check behind a self-test runs in `validate:full`: the runner drops inherited `ROOT`,
-`*_ROOT` and scanner harness and policy overrides. The wrangler migrations scan fails when it
-found no config. A binary that both lanes may fetch into the repository cache reaches its path
-by a rename within the folder of that path.
+current-tree check behind a self-test runs in `validate:full`. Both lanes drop inherited `ROOT`,
+`*_ROOT`, `QG_*`, scanner policy overrides and Git object or ancestry overrides. The Wrangler
+migrations scan fails if no config is found. A binary either lane fetches into the repository
+cache is renamed into place within its destination folder.
 
 Workspace Vitest configs use the shared `ciMaxWorkers` setting: CI uses all available CPUs;
 outside CI, Vitest keeps its defaults. Coverage parts and their merge use the same App config.

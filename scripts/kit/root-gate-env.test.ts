@@ -8,12 +8,16 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs'
+import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
-import { join, relative } from 'node:path'
+import { dirname, join, relative } from 'node:path'
 import {
   gateEnv,
+  gateFlags,
+  isQualityGateEnvName,
   isRootEnvName,
   recipeTasks,
   rootGateLaunch,
@@ -22,9 +26,8 @@ import {
 
 const kitScripts = import.meta.dirname
 const kitRoot = join(kitScripts, '../..')
-const { scripts }: { scripts: Record<string, string> } = JSON.parse(
-  readFileSync(join(kitRoot, 'package.json'), 'utf8'),
-)
+const { scripts, packageManager }: { scripts: Record<string, string>; packageManager: string } =
+  JSON.parse(readFileSync(join(kitRoot, 'package.json'), 'utf8'))
 
 const scannerRoots = [
   'ACTIONS_PIN_ROOT',
@@ -48,6 +51,45 @@ const scannerRoots = [
   'FUTURE_SCANNER2_ROOT',
 ]
 
+// Independent of the production strip list: the regressions must fail on the previous runner.
+const qualityOverrides = [
+  'QG_FILE_LENGTH_DISABLE',
+  'QG_FILE_MODE',
+  'QG_FILE_MAX',
+  'QG_FILE_ROOTS',
+  'QG_FILE_EXEMPTIONS',
+  'QG_FILE_PRODUCT_EXEMPTIONS',
+  'QG_FILE_HARNESS_SENTINEL',
+  'QG_FOLDER_SIZE_DISABLE',
+  'QG_FOLDER_MAX',
+  'QG_FILE_METRIC',
+  'QG_EXEMPT_UNIT',
+  'QG_LICENSE_ROOT',
+  'QG_FOLDER_ROOTS',
+  'QG_FOLDER_EXEMPTIONS',
+  'QG_FOLDER_PRODUCT_EXEMPTIONS',
+  'QG_FUTURE_OVERRIDE',
+]
+const gitOverrides = [
+  'GIT_GRAFT_FILE',
+  'GIT_REPLACE_REF_BASE',
+  'GIT_OBJECT_DIRECTORY',
+  'GIT_ALTERNATE_OBJECT_DIRECTORIES',
+]
+
+function gateRecipes(taskScripts: Record<string, string>) {
+  return Object.fromEntries(
+    Object.entries(taskScripts).filter(([, command]) =>
+      /\bscripts\/kit\/root-gate\.ts(?=\s|$)/.test(command),
+    ),
+  )
+}
+
+function gateCommands(taskScripts: Record<string, string>) {
+  const tasks = Object.values(gateRecipes(taskScripts)).flatMap(recipeTasks)
+  return taskCommands(tasks, taskScripts)
+}
+
 function* taskCommands(tasks: string[], taskScripts: Record<string, string>) {
   const seen = new Set<string>()
   const pending = [...tasks]
@@ -65,9 +107,9 @@ function* taskCommands(tasks: string[], taskScripts: Record<string, string>) {
 }
 
 function* scannerSourcePaths() {
-  const fullCommands = [...taskCommands(recipeTasks(scripts['validate:full']), scripts)].join('\n')
+  const commands = [...gateCommands(scripts)].join('\n')
   const paths = new Set(
-    [...fullCommands.matchAll(/\bscripts\/kit\/([\w./-]+\.(?:sh|[cm]?[jt]sx?))\b/g)].map(
+    [...commands.matchAll(/\bscripts\/kit\/([\w./-]+\.(?:sh|[cm]?[jt]sx?))\b/g)].map(
       ([, path]) => path,
     ),
   )
@@ -80,6 +122,8 @@ function* scannerSourcePaths() {
     }
   }
   paths.add('resolve-tree-identity.ts')
+  // This file contains sample environment reads to exercise the inventory itself.
+  paths.delete('root-gate-env.test.ts')
   yield* paths
 }
 
@@ -109,74 +153,104 @@ function* shellEnvReads(source: string) {
   }
 }
 
+// A quoted heredoc in a test harness writes a fixture; its contents do not read
+// the harness environment. Keep scanner heredocs, which can execute inline JS.
+function withoutShellFixtures(path: string, source: string) {
+  return /^test-.*\.sh$/.test(path)
+    ? source.replace(/(<<-?(['"])(\w+)\2[^\n]*\n)[\s\S]*?^\t*\3(?=\r?$)/gm, '$1')
+    : source
+}
+
+// These are fixture setup writes, not inherited inputs. A function body can read
+// the variable before its caller's assignment appears in the file.
+function shellFixtureAssignments(path: string, source: string): Set<string> {
+  if (!/^test-.*\.sh$/.test(path)) return new Set()
+  const names = []
+  for (const match of source.matchAll(/(?:^|[^\S\n])([A-Z][A-Z0-9_]+)=(?![=])(?=([^\n]*))/gm)) {
+    const [, name, value] = match
+    if (!new RegExp(`\\$(?:\\{)?${name}\\b`).test(value)) names.push(name)
+  }
+  for (const [, name] of source.matchAll(/^\s*(?:mapfile\s+-\w+|unset)\s+([A-Z][A-Z0-9_]+)\b/gm)) {
+    names.push(name)
+  }
+  if (source.includes('lib/gate-launch.sh')) names.push('GATE')
+  return new Set(names)
+}
+
+function inheritedEnvReads(path: string) {
+  const source = withoutShellFixtures(path, readFileSync(join(kitScripts, path), 'utf8'))
+  const local = shellFixtureAssignments(path, source)
+  const runtime = ['HOME', 'PATH', 'TMPDIR'] // b: standard runtime locations
+  const reads = [...scriptEnvReads(source)]
+  if (path.endsWith('.sh')) {
+    runtime.push('BASH_REMATCH', 'BASH_SOURCE', 'PWD', 'RANDOM')
+    reads.push(...shellEnvReads(source))
+  }
+  return reads.filter((name) => !(runtime.includes(name) || local.has(name)))
+}
+
+type AllowedReason = `${'a' | 'b' | 'c' | 'd' | 'e'}: ${string}`
+
+// a: locally assigned, b: runtime, c: validated identity, d: tightens,
+// e: fixed or checked by the task/recipe before the read can affect the gate.
 function scannerPolicyIsReviewed() {
   const stripped = new Set<string>(scannerEnvOverrides)
-  const allowed: Record<string, string> = {
-    'check-zero-edit-zones.sh:CHECKER_DIR': 'Scanner assigns its own script directory.',
-    'check-zero-edit-zones.sh:ZONES_FILE': 'Resolved from the scanner zones option.',
-    'check-zero-edit-zones.sh:ZERO_EDIT_DEPENDABOT_PREFLIGHT': 'Set from the scanner argument.',
-    'check-zero-edit-zones.sh:ZERO_EDIT_BASE_REF': 'Any nonempty inherited value fails closed.',
-    'check-zero-edit-zones.sh:GITHUB_REPOSITORY': 'CI identity paired with the marker.',
-    'resolve-tree-identity.ts:GITHUB_REPOSITORY': 'CI identity paired with the marker.',
-    'extract-compose-proof.ts:KIT_MIG_DIR': 'Set for the proof child from the tree root.',
-    'check-migrations-contract.ts:GIT_GRAFT_FILE': 'Disables the shallow-history waiver.',
-    'check-lock-ranges.ts:ROOT_GATE_INVOKER_BUN_OPTIONS': 'Bun settings under audit.',
-    'check-lock-ranges.ts:BUN_OPTIONS': 'Direct invocations audit their effective Bun settings.',
-    'check-lock-ranges.ts:PATH': 'Locates Git and Bun, not scanner policy.',
-    'check_lib.sh:<computed>': 'Reads the documented quality gate opt-outs named by its callers.',
-    'check-agents-adr-hygiene.sh:AGENTS_ADR_MODE': 'Documented strict opt-in.',
-    'check-bar-ssot.sh:RUNNER_TEMP': 'Literal CI receipt path inspected in workflow commands.',
-    'check-bar-ssot.sh:PRODUCERS_RESULT': 'Literal argument inspected in workflow commands.',
-    'check-typescript-major.sh:BUN': 'The scanner assigns it from `type -P bun` before use.',
-    'check-deps-guard.ts:GITHUB_TOKEN': 'Authentication for the standalone dependency report.',
-    'extract-dry-run.sh:KIT_APP_ALLOW': 'The scanner populates this array from Kit zones.',
-    'check_lib.sh:EXEMPT_FILE': 'Set by the calling quality checker.',
-    'check_lib.sh:QG_EXEMPT_UNIT': 'Set by the calling quality checker.',
-    'test-zod-entry-init.sh:ZOD_ENTRY_BUNDLE': 'Explicitly set for the probe child.',
-    'test-zod-entry-init.sh:JSON': 'Inline probe JSON object, not a shell variable.',
-    'test-zod-entry-init.sh:TMPDIR': 'Places the probe in the caller’s temporary directory.',
-    'promote-deploy.ts:GITHUB_OUTPUT': 'Destination for workflow step outputs.',
-    'promote-deploy.ts:GITHUB_REPOSITORY': 'GitHub-supplied repository identity.',
-    'promote-deploy.ts:SOURCE_BRANCH': 'Set to main or staging by the gate launch.',
-    'release-prepare.ts:GITHUB_OUTPUT': 'Destination for workflow step outputs.',
-    'release-prepare.ts:GITHUB_REPOSITORY': 'Release workflow identity, not changelog validation.',
-    'release-prepare.ts:GH_TOKEN': 'Release authentication, not changelog validation.',
-    'release-prepare.ts:RELEASE_WRITE_TOKEN': 'Release authentication, not changelog validation.',
-    'release-prepare.ts:RELEASE_BOT_USER_ID': 'Release App identity, not changelog validation.',
-    'release-prepare.ts:KIT_RELEASE_TEST_POLL_MS': 'Release polling, not changelog validation.',
-    'check_file_length.sh:QG_FILE_LENGTH_DISABLE': 'Documented repository opt-out.',
-    'check_folder_size.sh:QG_FOLDER_SIZE_DISABLE': 'Documented repository opt-out.',
-    'check_file_length.sh:QG_FILE_MODE': 'The quality gate command sets tree mode.',
-    'check_file_length.sh:QG_FILE_MAX': 'The quality gate command unsets it.',
-    'check_file_length.sh:QG_FILE_ROOTS': 'The quality gate command unsets it.',
-    'check_file_length.sh:QG_FILE_EXEMPTIONS': 'The quality gate command unsets it.',
-    'check_file_length.sh:QG_FILE_PRODUCT_EXEMPTIONS': 'The quality gate command unsets it.',
-    'check_folder_size.sh:QG_FOLDER_MAX': 'The quality gate command unsets it.',
-    'check_folder_size.sh:QG_FOLDER_ROOTS': 'The quality gate command unsets it.',
-    'check_folder_size.sh:QG_FOLDER_EXEMPTIONS': 'The quality gate command unsets it.',
-    'check_folder_size.sh:QG_FOLDER_PRODUCT_EXEMPTIONS': 'The quality gate command unsets it.',
-    'test-coverage.sh:COVERAGE_BLOB': 'Validated by coverage admission; set for coverage parts.',
-    'test-coverage.sh:COVERAGE_CHANGED_BASE': 'Rejected when the full gate executes.',
-    'test-coverage.sh:COVERAGE_LIST_KIT': 'Validated by coverage admission.',
-    'test-coverage.sh:COVERAGE_LIST_ONLY': 'Validated by coverage admission.',
-    'test-coverage.sh:COVERAGE_LIST_PARTS': 'Validated by coverage admission; set for preflight.',
-    'test-coverage.sh:COVERAGE_ONLY': 'Validated by coverage admission; set for coverage shards.',
-    'test-coverage.sh:COVERAGE_PART': 'Validated by coverage admission; set for coverage parts.',
+  const allowed: Record<string, AllowedReason> = {
+    'check-zero-edit-zones.sh:CHECKER_DIR': 'a: assigns its own script directory.',
+    'check-zero-edit-zones.sh:ZONES_FILE': 'a: resolved from the scanner zones option.',
+    'check-zero-edit-zones.sh:ZERO_EDIT_DEPENDABOT_PREFLIGHT': 'a: set from the argument.',
+    'check-zero-edit-zones.sh:ZERO_EDIT_BASE_REF': 'd: any nonempty value fails closed.',
+    'check-zero-edit-zones.sh:GITHUB_REPOSITORY': 'c: CI identity paired with the marker.',
+    'resolve-tree-identity.ts:GITHUB_REPOSITORY': 'c: CI identity paired with the marker.',
+    'extract-compose-proof.ts:KIT_MIG_DIR': 'a: set for the proof child from the tree root.',
+    'check-lock-ranges.ts:ROOT_GATE_INVOKER_BUN_OPTIONS': 'e: recorded by gateEnv for audit.',
+    'check-lock-ranges.ts:BUN_OPTIONS': 'b: effective Bun settings are audited.',
+    'check_lib.sh:<computed>': 'e: names QG_ inputs stripped before either quality task.',
+    'check-agents-adr-hygiene.sh:AGENTS_ADR_MODE': 'd: only fail changes the warn default.',
+    'check-bar-ssot.sh:RUNNER_TEMP': 'a: a literal in the workflow command being matched.',
+    'check-bar-ssot.sh:PRODUCERS_RESULT': 'a: a literal in the workflow command being matched.',
+    'check-typescript-major.sh:BUN': 'a: assigned from `type -P bun` before use.',
+    'check-deps-guard.ts:GITHUB_TOKEN': 'e: reads it only in the standalone --repo/--pr mode.',
+    'extract-dry-run.sh:KIT_APP_ALLOW': 'a: populates this array from Kit zones.',
+    'check_lib.sh:EXEMPT_FILE': 'a: set by the calling quality checker.',
+    'test-zod-entry-init.sh:ZOD_ENTRY_BUNDLE': 'a: explicitly set for the probe child.',
+    'test-zod-entry-init.sh:JSON': 'a: inline probe JSON object, not an env variable.',
+    'promote-deploy.ts:GITHUB_OUTPUT': 'e: --check returns before writing workflow outputs.',
+    'promote-deploy.ts:GITHUB_REPOSITORY': 'c: validates owner/repo for promotion only.',
+    'promote-deploy.ts:SOURCE_BRANCH': 'e: recipe sets main or staging.',
+    'release-prepare.ts:GITHUB_OUTPUT': 'e: --check-changelog returns before workflow writes.',
+    'release-prepare.ts:GITHUB_REPOSITORY': 'c: validates owner/repo for release only.',
+    'release-prepare.ts:GH_TOKEN': 'e: --check-changelog returns before authentication.',
+    'release-prepare.ts:RELEASE_WRITE_TOKEN': 'e: --check-changelog returns before writes.',
+    'release-prepare.ts:RELEASE_BOT_USER_ID': 'e: --check-changelog returns before App reads.',
+    'release-prepare.ts:KIT_RELEASE_TEST_POLL_MS': 'e: --check-changelog returns before polling.',
+    'test-coverage.sh:COVERAGE_BLOB': 'e: admission rejects it; set for coverage parts.',
+    'test-coverage.sh:COVERAGE_CHANGED_BASE': 'e: rejected by full gate admission.',
+    'test-coverage.sh:COVERAGE_LIST_KIT': 'e: rejected by full gate admission.',
+    'test-coverage.sh:COVERAGE_LIST_ONLY': 'e: admission rejects it; set for inventory.',
+    'test-coverage.sh:COVERAGE_LIST_PARTS': 'e: admission rejects it; set for preflight.',
+    'test-coverage.sh:COVERAGE_ONLY': 'e: admission binds it to the shard.',
+    'test-coverage.sh:COVERAGE_PART': 'e: admission rejects it; set for coverage parts.',
+    'root-gate-ci-context.test.ts:<computed>': 'a: deletes existing keys before fixture setup.',
+    'root-gate.test.ts:ROOT_FIXTURE_AWAIT': 'a: supplied to the synthetic child by the test.',
+    'root-gate.test.ts:ROOT_FIXTURE_FAIL': 'a: supplied to the synthetic child by the test.',
+    'root-gate.test.ts:ROOT_FIXTURE_HOLD': 'a: supplied to the synthetic child by the test.',
+    'root-gate.test.ts:ROOT_FIXTURE_NOISE': 'a: supplied to the synthetic child by the test.',
+    'root-gate.test.ts:ROOT_FIXTURE_PROGRESS': 'a: supplied to the synthetic child by the test.',
+    'test-merge-gate.ts:TO_MERGE': 'a: read to restore after explicitly setting the fixture queue.',
+    'test-biome-strict.sh:BIOME_BINARY': 'd: any override is rejected before lint.',
+    'test-check-bar-ssot.sh:COVERAGE_RESULT': 'a: literal in the synthetic workflow text.',
+    'test-check-bar-ssot.sh:PARTS_RESULT': 'a: literal in the synthetic workflow text.',
+    'test-check-bar-ssot.sh:PRODUCERS_RESULT': 'a: literal in the synthetic workflow text.',
+    'test-check-bar-ssot.sh:RUNNER_TEMP': 'a: literal in the synthetic workflow text.',
+    'test-create-product-preflight.sh:GIT_CONFIG_GLOBAL': 'a: set by the hermetic Git helper.',
   }
-  // Bash supplies these; they are not scanner inputs.
-  const shellRuntime = ['BASH_REMATCH', 'BASH_SOURCE', 'PWD']
   const missing = new Set<string>()
   for (const path of scannerSourcePaths()) {
-    const source = readFileSync(join(kitScripts, path), 'utf8')
-    const reads = [
-      ...scriptEnvReads(source),
-      ...(path.endsWith('.sh') ? shellEnvReads(source) : []),
-    ]
-    for (const name of reads) {
+    for (const name of inheritedEnvReads(path)) {
       const entry = `${path}:${name}`
-      if (isRootEnvName(name) || stripped.has(name) || Object.hasOwn(allowed, entry)) continue
-      if (path.endsWith('.sh') && shellRuntime.includes(name)) continue
-      missing.add(entry)
+      if (isRootEnvName(name) || isQualityGateEnvName(name) || stripped.has(name)) continue
+      if (!Object.hasOwn(allowed, entry)) missing.add(entry)
     }
   }
   assert.deepEqual([...missing].sort(), [], 'Review new scanner environment reads')
@@ -184,11 +258,18 @@ function scannerPolicyIsReviewed() {
 
 function policyGuardRecognizesAliasesAndLookups() {
   const manifest = {
+    'validate:full': `${rootGateLaunch} first`,
+    'validate:tooling': `${rootGateLaunch} tooling`,
+    tooling: 'bun run tooling-leaf',
+    'tooling-leaf': 'bash scripts/kit/test-tooling-only.sh',
     first: "bun --no-env-file run 'second'",
     second: 'bun run leaf && bun run first',
     leaf: 'bash scripts/kit/test-leaf.sh',
   }
-  assert.deepEqual([...taskCommands(['first'], manifest)], Object.values(manifest))
+  assert.deepEqual(
+    [...gateCommands(manifest)],
+    [manifest.first, manifest.tooling, manifest.second, manifest['tooling-leaf'], manifest.leaf],
+  )
   assert.deepEqual(
     [...scriptEnvReads("process.env[name]; Bun.env['EXTRA_MODE']; process['env']?.[name]")],
     ['<computed>', 'EXTRA_MODE', '<computed>'],
@@ -199,27 +280,58 @@ function policyGuardRecognizesAliasesAndLookups() {
   )
 }
 
-const fastTasks: Record<string, string> = {
-  'debt:check': 'check-debt.ts',
-  'zero-edit': 'check-zero-edit-zones.sh',
-  'bun-version:check': 'check-bun-version.ts',
-  'actions-pin:check': 'check-actions-pin.ts',
-}
+const scannerFiles = [
+  'check-debt.ts',
+  'check-zero-edit-zones.sh',
+  'check-bun-version.ts',
+  'check-actions-pin.ts',
+  'check-typescript-major.sh',
+  'check-import-boundaries.ts',
+  'check-wrangler-migrations-dir.sh',
+  'lib/wrangler-d1.ts',
+  'check-doc-hygiene.ts',
+  'check-adr-frontmatter.ts',
+  'check-qualified-refs.ts',
+  'lib/bare-issue-ref.ts',
+  'check-bar-ssot.sh',
+  'check-stack-contract.ts',
+  'check-banned-strings.sh',
+  'extract-dry-run.sh',
+  'resolve-tree-identity.ts',
+  'lib/kit-apps.sh',
+  'check-migrations-contract.ts',
+  'lib/kit-schema-payload.ts',
+  'check-tsconfig-orphans.ts',
+  'check-lock-ranges.ts',
+  'lib/materialize-tree.ts',
+  'lib/stack-doc-status.ts',
+  'check_file_length.sh',
+  'check_folder_size.sh',
+  'check_lib.sh',
+  'product_exempt.sh',
+]
 
-function writeTaskRecipe(fixture: string, task: string) {
+function writeManifest(fixture: string, fixtureScripts: Record<string, string>) {
   writeFileSync(
     join(fixture, 'package.json'),
     JSON.stringify({
-      packageManager: 'bun@1.4.5',
+      packageManager,
       private: true,
       trustedDependencies: [],
-      scripts: {
-        'validate:full': `${rootGateLaunch} ${task} test:coverage`,
-        [task]: scripts[task],
-        'test:coverage': scripts['test:coverage'],
-      },
+      scripts: fixtureScripts,
     }),
   )
+}
+
+function writeTaskRecipe(fixture: string, task: string) {
+  const tooling = scripts['validate:tooling']
+  writeManifest(fixture, {
+    'validate:full': `${rootGateLaunch} ${task} test:coverage`,
+    'validate:tooling': tooling,
+    ...Object.fromEntries(recipeTasks(tooling).map((name) => [name, 'true'])),
+    [task]: scripts[task],
+    'test:coverage': scripts['test:coverage'],
+  })
 }
 
 function writeAdditionalProbes(fixture: string) {
@@ -237,7 +349,47 @@ function writeAdditionalProbes(fixture: string) {
   )
 }
 
-function writeScannerFixture(fixture: string) {
+function documentationScannerParity(fixture: string, env: NodeJS.ProcessEnv, empty: string) {
+  const docs = join(fixture, 'docs/kit')
+  const adr = join(docs, 'architecture/adr/0001-probe.md')
+  const index = join(docs, 'architecture/index.md')
+  mkdirSync(dirname(adr), { recursive: true })
+  writeFileSync(join(fixture, 'config/kit/doc-hygiene-baseline.json'), '{}\n')
+  writeFileSync(
+    join(fixture, '.dev/stack.yml'),
+    'schema_version: "1.0"\ndocs:\n  path: docs/kit\nstandards:\n  agent_entry: AGENTS.md\n',
+  )
+  writeFileSync(join(fixture, 'AGENTS.md'), '# Agents\n')
+  writeFileSync(join(fixture, 'README.md'), '# Fixture\n')
+  writeFileSync(
+    join(docs, 'README.md'),
+    '# Kit\n\n[Decisions](architecture/index.md)\n[Probe](architecture/adr/0001-probe.md)\n',
+  )
+  writeFileSync(
+    index,
+    '# Decisions\n\n<!-- ADR-INDEX:START -->\n[Probe](adr/0001-probe.md)\n<!-- ADR-INDEX:END -->\n',
+  )
+  writeFileSync(adr, '# Malformed ADR with no frontmatter\n')
+  scannerParity(fixture, env, 'doc:check', /0001-probe\.md: missing frontmatter/, [
+    { ADR_FRONTMATTER_ROOT: empty },
+  ])
+  writeFileSync(
+    adr,
+    '---\ntitle: Probe\nstatus: accepted\nnormative: true\naxial: true\nsummary: Probe\n---\n\n# Probe\n',
+  )
+  const generate = spawnSync(
+    process.execPath,
+    [...gateFlags, 'run', 'scripts/kit/check-adr-frontmatter.ts', '--write'],
+    { cwd: fixture, env, encoding: 'utf8' },
+  )
+  assert.equal(generate.status, 0, generate.stderr)
+  writeFileSync(join(fixture, 'packages/ref-probe.ts'), '// See issue \u002342.\n')
+  scannerParity(fixture, env, 'doc:check', /packages\/ref-probe\.ts:1:/, [
+    { QUALIFIED_REFS_ROOT: empty },
+  ])
+}
+
+function writeRunnerFixture(fixture: string) {
   const fixtureScripts = join(fixture, 'scripts/kit')
   mkdirSync(join(fixtureScripts, 'lib'), { recursive: true })
   mkdirSync(join(fixture, 'config/kit'), { recursive: true })
@@ -247,7 +399,6 @@ function writeScannerFixture(fixture: string) {
     }
   }
   for (const name of [
-    ...Object.values(fastTasks),
     'check-lock-provenance.ts',
     'check-release-age-excludes.ts',
     'lib/jsonc-strict.ts',
@@ -270,23 +421,39 @@ function writeScannerFixture(fixture: string) {
     JSON.stringify({ lockfileVersion: 1, workspaces: { '': {} }, packages: {} }),
   )
   mkdirSync(join(fixture, 'empty'))
-  mkdirSync(join(fixture, 'packages'))
-  writeFileSync(
-    join(fixture, 'packages/probe.ts'),
-    '// biome-ignore lint/suspicious/noExplicitAny: probe\nexport const gateProbe: any = 1\n',
-  )
-  writeAdditionalProbes(fixture)
-  // A Git hook exports GIT_DIR: an inherited environment would reinitialize the invoking repository.
-  const git = spawnSync('git', ['init', '-q'], {
+}
+
+function fixtureEnv(fixture: string) {
+  return { PATH: process.env.PATH, HOME: fixture }
+}
+
+// Git hooks export GIT_DIR: inheriting it could write into the invoking repository.
+function fixtureGit(fixture: string, ...args: string[]) {
+  const git = spawnSync('git', args, {
     cwd: fixture,
-    env: { PATH: process.env.PATH, HOME: fixture },
+    env: fixtureEnv(fixture),
     encoding: 'utf8',
   })
   assert.equal(git.status, 0, git.stderr)
 }
 
-function runTask(fixture: string, env: NodeJS.ProcessEnv) {
-  const result = spawnSync(process.execPath, ['run', 'validate:full'], {
+function writeScannerFixture(fixture: string) {
+  writeRunnerFixture(fixture)
+  for (const name of scannerFiles) {
+    copyFileSync(join(kitScripts, name), join(fixture, 'scripts/kit', name))
+  }
+  mkdirSync(join(fixture, 'packages'))
+  writeFileSync(
+    join(fixture, 'packages/probe.ts'),
+    '// biome-ignore lint/suspicious/noExplicitAny: probe\nexport const gateProbe: any = 1\n',
+  )
+  writeFileSync(join(fixture, 'packages/wrangler.toml'), 'name = "probe"\n')
+  writeAdditionalProbes(fixture)
+  fixtureGit(fixture, 'init', '-q')
+}
+
+function runTask(fixture: string, env: NodeJS.ProcessEnv, recipe = 'validate:full') {
+  const result = spawnSync(process.execPath, ['run', recipe], {
     cwd: fixture,
     env,
     encoding: 'utf8',
@@ -319,12 +486,53 @@ function scannerParity(
   }
 }
 
+function workspaceScannerParity(fixture: string, env: NodeJS.ProcessEnv, empty: string) {
+  writeFileSync(join(fixture, 'packages/ban-probe.ts'), '// shlink\n')
+  scannerParity(fixture, env, 'banlist', /BANLIST HIT: pattern \/shlink\//, [
+    { ZERO_EDIT_ROOT: empty },
+  ])
+  scannerParity(fixture, env, 'extract-dry-run', /MISSING: turbo\.jsonc/, [
+    { EXTRACT_ROOT: empty },
+    { EXTRACT_MODE: 'kit', EXTRACT_HARNESS_SENTINEL: empty },
+  ])
+  writeFileSync(
+    join(fixture, 'config/product/migrations-contract-grandfathered.txt'),
+    'invalid pin\n',
+  )
+  scannerParity(fixture, env, 'migrations-contract:check', /grandfathered\.txt:1: expected/, [
+    { MIGRATIONS_CONTRACT_ROOT: empty },
+  ])
+  mkdirSync(join(fixture, 'node_modules/.bin'))
+  symlinkSync(join(kitRoot, 'node_modules/.bin/tsc'), join(fixture, 'node_modules/.bin/tsc'))
+  writeFileSync(
+    join(fixture, 'tsconfig.json'),
+    JSON.stringify({ compilerOptions: { noLib: true }, files: ['apps/example-api/probe.ts'] }),
+  )
+  fixtureGit(fixture, 'add', 'bun.lock', 'packages/probe.ts')
+  fixtureGit(
+    fixture,
+    '-c',
+    'user.name=Fixture',
+    '-c',
+    'user.email=fixture@example.invalid',
+    'commit',
+    '-qm',
+    'Add scanner inputs',
+  )
+  scannerParity(fixture, env, 'tsconfig-orphans:check', /ORPHAN packages\/probe\.ts/, [
+    { TSCONFIG_ORPHANS_ROOT: empty },
+  ])
+  scannerParity(fixture, env, 'lock-ranges:check', /no range checked/, [
+    { LOCK_RANGES_ROOT: empty },
+  ])
+}
+
 function scannerOverridesDoNotReachTasks() {
   const fixture = mkdtempSync(join(tmpdir(), 'kit-root-gate-env-'))
   try {
     writeScannerFixture(fixture)
     const empty = join(fixture, 'empty')
-    const env: NodeJS.ProcessEnv = { PATH: process.env.PATH, HOME: fixture }
+    const env = fixtureEnv(fixture)
     scannerParity(fixture, env, 'zero-edit', /upstreamCommit must be a full 40-char SHA/, [
       { ZERO_EDIT_ROOT: empty },
       { ZERO_EDIT_MODE: 'kit', ZERO_EDIT_HARNESS_SENTINEL: empty },
@@ -339,22 +547,152 @@ function scannerOverridesDoNotReachTasks() {
     scannerParity(fixture, env, 'actions-pin:check', /unpinned ref `v4`/, [
       { ACTIONS_PIN_ROOT: empty },
     ])
+    scannerParity(fixture, env, 'ts-major', /package.json has no typescript pin/, [
+      { TS_MAJOR_ROOT: empty },
+    ])
+    scannerParity(
+      fixture,
+      env,
+      'wrangler-migrations:check',
+      /wrangler config lives under packages/,
+      [{ WRANGLER_MIG_ROOT: empty }],
+    )
+    scannerParity(fixture, env, 'doc:check', /check-doc-hygiene: FAIL/, [
+      { DOC_HYGIENE_ROOT: empty },
+    ])
+    scannerParity(fixture, env, 'quality-gates:check', /check_file_length: expected directory/, [
+      { QG_FILE_LENGTH_DISABLE: '1' },
+    ])
+    mkdirSync(join(fixture, 'apps/example-api'), { recursive: true })
+    writeFileSync(join(fixture, 'apps/example-api/probe.ts'), 'export const api = 1\n')
+    writeFileSync(
+      join(fixture, 'packages/import-probe.ts'),
+      "import { api } from '../apps/example-api/probe'\nexport { api }\n",
+    )
+    scannerParity(fixture, env, 'import-boundary', /import-boundary: 1 violation/, [
+      { IMPORT_BOUNDARY_ROOT: empty },
+    ])
+    writeFileSync(join(fixture, '.github/workflows/ci.yml'), 'jobs: {}\n')
+    scannerParity(fixture, env, 'check:bar-ssot', /ci.yml: must invoke both lanes/, [
+      { BAR_SSOT_ROOT: empty },
+    ])
+    mkdirSync(join(fixture, 'node_modules'))
+    const yaml = createRequire(join(kitRoot, 'packages/flows/package.json')).resolve(
+      'yaml/package.json',
+    )
+    symlinkSync(dirname(yaml), join(fixture, 'node_modules/yaml'), 'dir')
+    scannerParity(
+      fixture,
+      env,
+      'stack-contract:check',
+      /inheritance upstreamCommit must be a full SHA/,
+      [{ STACK_CONTRACT_ROOT: empty }],
+    )
+    documentationScannerParity(fixture, env, empty)
+    for (let i = 0; i < 41; i++) {
+      writeFileSync(join(fixture, 'apps/example-api', `file-${i}.ts`), '')
+    }
+    scannerParity(fixture, env, 'quality-gates:check', /files \(max 40\)/, [
+      { QG_FOLDER_SIZE_DISABLE: '1' },
+    ])
+    workspaceScannerParity(fixture, env, empty)
+  } finally {
+    rmSync(fixture, { recursive: true, force: true })
+  }
+}
+
+function overridesFor(empty: string): NodeJS.ProcessEnv {
+  return {
+    ...Object.fromEntries(
+      [...scannerRoots, ...scannerEnvOverrides, ...qualityOverrides, ...gitOverrides].map(
+        (name) => [name, empty],
+      ),
+    ),
+    DEBT_UNTAGGED_MODE: 'warn',
+    DEBT_EXPIRY_MODE: 'off',
+    EXTRACT_MODE: 'kit',
+    ZERO_EDIT_MODE: 'kit',
+    QG_FILE_LENGTH_DISABLE: '1',
+    QG_FOLDER_SIZE_DISABLE: '1',
+    QG_FILE_MODE: 'staged',
+  }
+}
+
+function captureTaskEnvs(fixture: string, recipe: string, env: NodeJS.ProcessEnv) {
+  const result = runTask(fixture, env, recipe)
+  assert.equal(result.status, 0, result.stderr || result.stdout)
+  const dir = join(fixture, 'task-envs')
+  const entries = readdirSync(dir)
+    .sort()
+    .map(
+      (task) =>
+        [task, JSON.parse(readFileSync(join(dir, task), 'utf8')) as NodeJS.ProcessEnv] as const,
+    )
+  for (const [task] of entries) rmSync(join(dir, task))
+  return Object.fromEntries(entries)
+}
+
+function everyGateTaskReceivesTheSameEnv() {
+  const fixture = mkdtempSync(join(tmpdir(), 'kit-root-gate-all-envs-'))
+  try {
+    writeRunnerFixture(fixture)
+    mkdirSync(join(fixture, 'task-envs'))
+    // One file per canonical task keeps parallel tooling invocations independent.
+    writeFileSync(
+      join(fixture, 'probe.ts'),
+      `
+      import { writeFileSync } from 'node:fs'
+      const task = process.argv[2]
+      writeFileSync('task-envs/' + task, JSON.stringify(process.env), { flag: 'wx' })
+    `,
+    )
+    const recipes = gateRecipes(scripts)
+    const tasks = Object.values(recipes).flatMap(recipeTasks)
+    writeManifest(fixture, {
+      ...recipes,
+      ...Object.fromEntries(tasks.map((task) => [task, `bun run probe.ts ${task}`])),
+    })
+    const env = { ...fixtureEnv(fixture), BUN_OPTIONS: '--no-env-file' }
+    const overrides = overridesFor(join(fixture, 'empty'))
+    for (const [name, recipe] of Object.entries(recipes)) {
+      const expected = recipeTasks(recipe)
+      const baseline = captureTaskEnvs(fixture, name, env)
+      assert.deepEqual(Object.keys(baseline), expected.sort(), `${name} task inventory`)
+      const actual = captureTaskEnvs(fixture, name, { ...env, ...overrides })
+      for (const [task, seen] of Object.entries(actual)) {
+        const leaked = Object.keys(overrides).filter((key) => Object.hasOwn(seen, key))
+        assert.deepEqual(leaked, [], `${name} / ${task} inherited stripped environment`)
+      }
+      // Same fixture, command and task names: no runner-varying env keys need to be excluded.
+      assert.deepEqual(actual, baseline, `${name} task environments`)
+    }
   } finally {
     rmSync(fixture, { recursive: true, force: true })
   }
 }
 
 function taskEnvScrubsRootAndPolicyOverrides() {
-  const names = [...scannerRoots, ...scannerEnvOverrides]
-  const env = Object.fromEntries(names.map((name) => [name, '/empty']))
-  const taskEnv = gateEnv({ ...env, BUN_OPTIONS: '--silent', PATH: '/tools' })
+  const hookEnv = {
+    GIT_DIR: '/checkout/.git',
+    GIT_WORK_TREE: '/checkout',
+    GIT_INDEX_FILE: '/checkout/index',
+    GIT_CONFIG_GLOBAL: '/dev/null',
+  }
+  const taskEnv = gateEnv({
+    ...overridesFor('/empty'),
+    ...hookEnv,
+    BUN_OPTIONS: '--silent',
+    PATH: '/tools',
+  })
   assert.deepEqual(taskEnv, {
+    ...hookEnv,
     PATH: '/tools',
     BUN_OPTIONS: '--silent --no-env-file',
     ROOT_GATE_INVOKER_BUN_OPTIONS: '--silent',
   })
 }
 
+everyGateTaskReceivesTheSameEnv()
 scannerOverridesDoNotReachTasks()
 taskEnvScrubsRootAndPolicyOverrides()
 scannerPolicyIsReviewed()

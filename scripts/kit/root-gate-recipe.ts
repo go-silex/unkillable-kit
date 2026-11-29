@@ -28,14 +28,22 @@ export const scannerEnvOverrides = [
   'ZERO_EDIT_HARNESS_SENTINEL',
   // The Root gate checks this checkout's AGENTS.md, not an alternate file.
   'AGENTS_ADR_FILE',
-  // The quality gate launch already fixes mode and clears the fixture settings.
-  'QG_FILE_HARNESS_SENTINEL',
   // A staged file list is internal scratch state, never an inherited cleanup target.
   'STAGED_NUL',
+  // Ignore alternate Git objects/ancestry. Keep GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE
+  // and GIT_CONFIG_* for hooks.
+  'GIT_GRAFT_FILE',
+  'GIT_REPLACE_REF_BASE',
+  'GIT_OBJECT_DIRECTORY',
+  'GIT_ALTERNATE_OBJECT_DIRECTORIES',
 ] as const
 
 export function isRootEnvName(name: string): boolean {
   return name === 'ROOT' || name.endsWith('_ROOT')
+}
+
+export function isQualityGateEnvName(name: string): boolean {
+  return name.startsWith('QG_')
 }
 
 /**
@@ -52,7 +60,8 @@ export function gateEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv
     BUN_OPTIONS: [invoker, '--no-env-file'].filter(Boolean).join(' '),
   }
   for (const name of Object.keys(taskEnv)) {
-    if (isRootEnvName(name)) delete taskEnv[name]
+    // Quality gate recipes and checkout config set their own modes, caps and exemptions.
+    if (isRootEnvName(name) || isQualityGateEnvName(name)) delete taskEnv[name]
   }
   for (const name of scannerEnvOverrides) delete taskEnv[name]
   return taskEnv
