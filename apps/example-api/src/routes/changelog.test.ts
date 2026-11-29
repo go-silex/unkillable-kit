@@ -1,11 +1,9 @@
 import { changelogViewSchema, defineChangelog } from '@kit/changelog'
 import { expect, it, vi } from 'vitest'
-import { createApp } from '../app'
 import { requireSession } from '../middleware/require-session'
 import { mintApiKey } from '../services/auth'
 import { bearerHeaders, sessionHeaders } from '../test/api-fixture'
 import { createRouteFixture } from '../test/d1-route-fixture'
-import { createMemoryEnv } from '../test/memory-env'
 
 const { mediaKey } = vi.hoisted(() => ({ mediaKey: `${'a'.repeat(64)}.gif` }))
 const mediaPath = `/api/changelog/media/${mediaKey}`
@@ -26,12 +24,38 @@ vi.mock(import('../changelog/catalog'), async (importOriginal) => {
   }
 })
 
-it('requires a session for the list and the media', async () => {
-  const app = createApp()
-  const env = createMemoryEnv()
-  for (const path of ['/api/changelog', mediaPath]) {
-    expect((await app.request(path, {}, env)).status, path).toBe(401)
+it('answers 401 without a session, before any bucket read and with no media response', async () => {
+  const { app, env } = await createRouteFixture()
+  await env.BUCKET.put(storageKey, gif)
+  const get = vi.spyOn(env.BUCKET, 'get')
+  const head = vi.fn(async () => null)
+  Object.assign(env.BUCKET, { head })
+  const forged = sessionHeaders('better-auth.session_token=forged')
+  const requests = [
+    ['/api/changelog', 'GET', {}],
+    ['/api/changelog', 'GET', forged],
+    [mediaPath, 'GET', {}],
+    [mediaPath, 'GET', forged],
+    [mediaPath, 'GET', { Range: 'bytes=0-1' }],
+    [mediaPath, 'HEAD', {}],
+  ] as const
+  for (const [path, method, headers] of requests) {
+    const label = `${method} ${path} ${Object.keys(headers).join(',')}`
+    const response = await app.request(path, { method, headers }, env)
+    expect(response.status, label).toBe(401)
+    // No freshness information: a 401 is not heuristically cacheable (RFC 9111 § 4.2.2).
+    const cacheControl = response.headers.get('Cache-Control')
+    expect(cacheControl === null || /no-store/.test(cacheControl), label).toBe(true)
+    for (const name of ['ETag', 'Last-Modified', 'Content-Range', 'Accept-Ranges']) {
+      expect(response.headers.get(name), `${label} ${name}`).toBeNull()
+    }
+    expect(response.headers.get('Content-Type') ?? '', label).not.toMatch(/^(image|video)\//)
+    const body = await response.text()
+    expect(body, label).not.toContain(gif)
+    if (method === 'GET') expect(JSON.parse(body), label).toMatchObject({ error: {} })
   }
+  expect(get).not.toHaveBeenCalled()
+  expect(head).not.toHaveBeenCalled()
 })
 
 it('rejects an API key even when it has the read scope', async () => {
