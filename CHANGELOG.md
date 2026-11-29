@@ -9,6 +9,14 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 - `PopoverContent` and `AlertDialogContent` accept an optional `container` for the portal. When omitted, placement is unchanged.
 - `DropdownMenuContent` accepts an optional portal `container`; the default is unchanged.
 
+### CI
+
+- The opt-in Staging pin workflow advances `staging` from `deploy/main` without rewriting
+  history or bypassing the checks for `deploy/staging` (go-silex/unkillable-kit#281).
+- **Product action:** To opt in, add `config/product/staging-pin.json` with `{"enabled": true}`
+  on `main`. If the pin fails because `staging` carries content of its own, sync it manually
+  without rewriting history.
+
 ## unkillable-kit/v0.13.0 — 2026-11-29
 
 ### Auth

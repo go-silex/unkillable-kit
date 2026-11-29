@@ -200,6 +200,7 @@ The completion filter is intended to cover arbitrary workflow names while exclud
 | `merge-on-green.yml`         | Evaluates the exact receipt and current checks; scoped App token performs the merge                      |
 | `dependabot-automerge.yml`   | Withdraws, captures and evaluates an immutable head/base, then publishes only an allowed machine receipt |
 | `deploy-gate.yml`            | Uses the CI App for a separately decided deploy-branch promotion                                         |
+| `staging-pin.yml`            | Uses the CI App to advance opted-in `staging` from `deploy/main`; never moves `deploy/staging`           |
 | `dependabot-alert-slack.yml` | Optional alerts; may require Dependabot alerts read                                                      |
 
 For a new Product, follow [the consumer contract](./product-consumer-contract.md) and [start-product playbook](./playbooks/start-product.md); configure the recommended target-only App, or an explicitly approved shared installation, with repository-level credentials rather than editing inherited Kit workflows. For rotation, generate a new key for that App, update every intended reader in the approved scope, verify the new mints under separately authorized conditions, then revoke the old key. A partial or unverified rotation is not complete.

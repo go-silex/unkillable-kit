@@ -89,42 +89,53 @@ SPA `VITE_API_URL` is baked at **build** time. Separate staging SPA **requires**
 
 ## 4. Git × Wrangler × CD
 
-```text
-feature PR
-    │
-    ▼
- CD trigger A  ──►  wrangler deploy --env staging      ──►  staging hosts
-    │
-    │  promote
-    ▼
- CD trigger B  ──►  wrangler deploy --env production   ──►  prod hosts
-```
+| Model                   | PRs land on                                       | Staging CD trigger | Production CD trigger |
+| ----------------------- | ------------------------------------------------- | ------------------ | --------------------- |
+| **staging-train**       | `staging`; `/promote` → `main`                    | `deploy/staging`   | `deploy/main`         |
+| **trunk + staging pin** | `main`; pin optional `staging` from `deploy/main` | `deploy/staging`   | `deploy/main`         |
 
-| Model                   | PRs land on                                           | Staging CD trigger   | Production CD trigger |
-| ----------------------- | ----------------------------------------------------- | -------------------- | --------------------- |
-| **staging-train**       | `staging`; `/promote` → `main`                        | git `deploy/staging` | git `deploy/main`     |
-| **trunk + staging pin** | `main`; optional `staging` fast-forwarded from `main` | git `deploy/staging` | git `deploy/main`     |
+**CD never builds `main` or `staging` directly** (Roxabi/roxabi-boilerplate-cf#256).
+The inherited **Deploy gate** fast-forwards `deploy/<branch>` to the newest first-parent
+descendant with green CI, Secret scan and required Product workflows
+(`config/product/deploy-gate.json`), and no red Secret scan in the range.
+Inheriting the gate does not protect a Product until the
+[cutover](./deploy-cloudflare.md#cutover-once-per-repository).
 
-**CD never builds `staging` or `main` directly** (Roxabi/roxabi-boilerplate-cf#256). The inherited **Deploy gate** (`.github/workflows/deploy-gate.yml` → `scripts/kit/promote-deploy.ts`) fast-forwards `deploy/<branch>` to the newest first-parent commit that descends from it, whose required push runs are all green and whose range has no red Secret scan. Required: kit CI + Secret scan, plus the product workflows declared in `config/product/deploy-gate.json` (mandatory for a product). It never promotes a newer untested push, never goes backwards and never forces. Once the **cutover** is done ([`deploy-cloudflare.md`](./deploy-cloudflare.md) § Cutover), a red commit on `staging` or `main` reaches neither D1 nor the Worker nor the SPA. Inheriting the workflow alone does not switch the dashboards. Break-glass: § Break-glass.
+Products default to **trunk + staging pin**. Kit HEAD has neither `staging` nor opt-in;
+the showcase uses `deploy/main` only until B4.
 
-**Who uses which model:** kit HEAD = trunk/`main` only (no kit `staging`). Product consumers default to **trunk + staging pin**: PRs land on `main`; `staging`, if present, is only a fast-forward pin from `main` feeding `deploy/staging`. Kit showcase CD stays `deploy/main` only until B4.
+### Staging pin (opt-in)
+
+Add Product-owned `config/product/staging-pin.json` with `{"enabled": true}` on `main`
+(go-silex/unkillable-kit#281). `staging-pin.yml` reads `deploy/main` on promotion or manual
+dispatch. Absent config skips; invalid config or missing `staging` fails. Create `staging`
+manually from an admitted commit before opting in. A **staging-train** must not opt in.
+
+1. `staging` contains `deploy/main`: no-op.
+2. `staging` is its ancestor: fast-forward.
+3. Diverged, with the same merged tree as `deploy/main`: push a merge with `staging` first.
+4. Conflict or a different tree: no push or PR. Admit intended changes on `main` and rerun
+   after promotion, or reconcile `staging` manually without rewriting history.
+
+This workflow's CI App token only pushes `staging`, never with force. Normal checks and the Deploy gate
+still control `deploy/staging`.
 
 ### Builds (product) — two projects, never one Worker’s “non-production”
 
 Cloudflare’s default deploy command is `npx wrangler deploy` (**no** `--env`). Default non-production command is `npx wrangler versions upload` (preview of **that** Worker, **same** D1/R2). Both are forbidden.
 
-| Worker project                | Production branch | Deploy command                                        | Non-production builds |
-| ----------------------------- | ----------------- | ----------------------------------------------------- | --------------------- |
-| `<api>-staging`               | `deploy/staging`  | `wrangler deploy --env staging`                       | **Off**               |
-| `<api>`                       | `deploy/main`     | `wrangler deploy --env production`                    | **Off**               |
-| SPA staging (Pages or Worker) | `deploy/staging`  | build with `VITE_API_URL` = staging `BETTER_AUTH_URL` | **Off**               |
-| SPA production                | `deploy/main`     | build with `VITE_API_URL` = prod `BETTER_AUTH_URL`    | **Off**               |
+| Project                       | Production branch | Deploy command                             | Non-production builds |
+| ----------------------------- | ----------------- | ------------------------------------------ | --------------------- |
+| `<api>-staging`               | `deploy/staging`  | `wrangler deploy --env staging`            | **Off**               |
+| `<api>`                       | `deploy/main`     | `wrangler deploy --env production`         | **Off**               |
+| SPA staging (Pages or Worker) | `deploy/staging`  | `VITE_API_URL` = staging `BETTER_AUTH_URL` | **Off**               |
+| SPA production                | `deploy/main`     | `VITE_API_URL` = prod `BETTER_AUTH_URL`    | **Off**               |
 
 A product deploy script guards its branch the same way the kit's does: refuse anything but its `deploy/<branch>` before migrate or deploy.
 
 `scripts/kit/cf-builds/*` cannot deploy staging. Do not copy them onto a `staging` branch.
 
-Builds trigger on **push** of their production branch; only the Deploy gate pushes `deploy/*`, and only green SHAs (lefthook + merge-on-green keep red code off `main`/`staging` as a process; the gate is the enforcement).
+Builds start on push. Lefthook and merge-on-green are process; the Deploy gate controls CD.
 
 Migrate then deploy = two CF APIs, so the running Worker meets the new schema first: a migration that removes schema only as the **contract** step of expand → deploy → contract, marked `-- kit:contract released=<full sha of the deployed release>` and enforced by `migrations-contract:check` ([`deploy-cloudflare.md`](./deploy-cloudflare.md) §5b).
 
