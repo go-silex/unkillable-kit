@@ -322,7 +322,8 @@ prod_mutant "dup-roster" "Map keys must be unique" replace \
 prod_mutant "nested-agent" "review.roster.agents.R-devops must be a scalar" replace \
   $'R-security-auditor: never\n' $'R-security-auditor: never\n      R-devops:\n        R-tester: never\n'
 prod_mutant "dup-landing" "Map keys must be unique" replace \
-  $'landing:\n  mode: merge-on-green\n' $'landing:\n  mode: native\n  required_checks: [ci]\nlanding:\n  mode: merge-on-green\n'
+  $'landing:\n  mode: merge-on-green\n' $'landing:\n  mode: native\n  required_checks: [ci]\n' \
+  $'notes: product-only\n' $'notes: product-only\nlanding:\n  mode: merge-on-green\n'
 
 # API-only: replace the whole frontend block. A no-op replace would still pass the filled product.
 API_ONLY="$TMP/api-only"

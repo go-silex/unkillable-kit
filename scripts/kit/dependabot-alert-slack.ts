@@ -43,6 +43,18 @@ function prefix(text: string, count: number): string {
   return text
 }
 
+async function readJson(response: Response): Promise<unknown> {
+  // These HTTP bodies were decoded as bytes, where a UTF-8 BOM is accepted.
+  const decoder = new TextDecoder('utf-8', { fatal: true })
+  return JSON.parse(decoder.decode(await response.arrayBuffer()))
+}
+
+function pyTruthy(value: unknown): boolean {
+  if (Array.isArray(value)) return value.length > 0
+  if (value !== null && typeof value === 'object') return Object.keys(value).length > 0
+  return Boolean(value)
+}
+
 async function getAlerts(repo: string, token: string): Promise<Alert[] | undefined> {
   const url = `https://api.github.com/repos/${repo}/dependabot/alerts?state=open&per_page=100`
   const response = await fetch(url, {
@@ -67,7 +79,7 @@ async function getAlerts(repo: string, token: string): Promise<Alert[] | undefin
     }
     throw new Error(`GitHub API ${response.status} for ${url}: ${body}`)
   }
-  const alerts: unknown = await response.json()
+  const alerts = await readJson(response)
   if (!Array.isArray(alerts)) throw new Error('unexpected alerts payload: expected an array')
   return alerts
 }
@@ -81,9 +93,9 @@ async function slackPost(channel: string, token: string, text: string) {
     },
     body: JSON.stringify({ channel, text, unfurl_links: false, unfurl_media: false }),
   })
-  if (!response.ok) throw new Error(`Slack API HTTP ${response.status}: ${await response.text()}`)
-  const data = (await response.json()) as { ok?: unknown } | null
-  if (!data?.ok) throw new Error(`slack error: ${JSON.stringify(data)}`)
+  if (!response.ok) throw new Error(`Slack API HTTP ${response.status}`)
+  const data = (await readJson(response)) as { ok?: unknown } | null
+  if (!pyTruthy(data?.ok)) throw new Error(`slack error: ${JSON.stringify(data)}`)
 }
 
 function describe(alert: Alert, repo: string) {
@@ -135,6 +147,14 @@ async function postManual(alerts: Alert[], repo: string, channel: string, token:
   console.log(`smoke posted ${alerts.length}`)
 }
 
+function timestampMicros(created: string): number {
+  const millis = Date.parse(created)
+  if (!Number.isFinite(millis)) throw new Error(`Invalid alert timestamp: ${created}`)
+  // Date.parse discards fractional digits after milliseconds.
+  const fraction = created.match(/:\d{2}\.(\d+)/)?.[1] ?? ''
+  return millis * 1000 + Number(fraction.padEnd(6, '0').slice(3, 6))
+}
+
 async function postRecent(
   alerts: Alert[],
   repo: string,
@@ -142,14 +162,13 @@ async function postRecent(
   token: string,
   lookback: number,
 ) {
-  const cutoff = Date.now() - lookback * 60_000
+  const cutoff =
+    Math.round((performance.timeOrigin + performance.now()) * 1000) - lookback * 60_000_000
   let posted = 0
   for (const alert of alerts) {
     const created = alert.created_at || alert.updated_at
     if (!created) continue
-    const timestamp = Date.parse(created)
-    if (!Number.isFinite(timestamp)) throw new Error(`Invalid alert timestamp: ${created}`)
-    if (timestamp < cutoff) continue
+    if (timestampMicros(created) < cutoff) continue
     const info = describe(alert, repo)
     const cveBit = info.cve ? ` · \`${info.cve}\`` : ''
     const icon = Object.hasOwn(emoji, info.severity) ? emoji[info.severity] : ':shield:'

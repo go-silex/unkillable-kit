@@ -45,7 +45,8 @@ plant() {
   ln -s "${ROOT}/node_modules" "${dir}/node_modules"
   bun --no-env-file --config="$ROOT/config/kit/bunfig.gates.toml" run - "${ROOT}/package.json" "${dir}/package.json" "$knip_script" <<'TS'
 const [source, target, override] = process.argv.slice(2)
-const root = await Bun.file(source).json()
+const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
+const root = JSON.parse(decoder.decode(await Bun.file(source).bytes()))
 await Bun.write(target, JSON.stringify({
   name: 'cp-knip-fixture',
   private: true,
@@ -82,7 +83,8 @@ reports_unused() {
   [[ "$KNIP_RC" -eq 1 ]] || return 1
   bun --no-env-file --config="$ROOT/config/kit/bunfig.gates.toml" -e '
 try {
-  const report = JSON.parse(await Bun.stdin.text())
+  const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true })
+  const report = JSON.parse(decoder.decode(await Bun.stdin.bytes()))
   const found = Array.isArray(report?.issues) && report.issues.some((issue) =>
     issue?.file === "src/unused.ts" && Array.isArray(issue.files) && issue.files.length > 0,
   )

@@ -55,7 +55,8 @@ cp "$ROOT/.gitignore" "$TMP/.gitignore"
 # Config contract. A raised threshold or a warn/info demotion fails here,
 # even if a later plant happens to sit under the new cap.
 if bun --no-env-file --config="$ROOT/config/kit/bunfig.gates.toml" run - "$CFG" <<'TS'
-const { linter: { rules } } = await Bun.file(process.argv[2]).json()
+const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
+const { linter: { rules } } = JSON.parse(decoder.decode(await Bun.file(process.argv[2]).bytes()))
 const anyLevel = rules.suspicious?.noExplicitAny
 const { complexity, nursery } = rules
 const errors: string[] = []

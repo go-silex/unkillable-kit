@@ -281,6 +281,50 @@ EOF
 write_lock_ts7 "${BAD}"
 assert_case "15 leftover unparseable pin → 1" 1 "${BAD}" "could not parse"
 
+SURROGATE="${TMP}/workspace-surrogate"
+write_root "${SURROGATE}/package.json" "^7"
+write_workspace_json "${SURROGATE}/packages/core/package.json" <<'EOF'
+{"devDependencies":{"typescript":"\ud800"}}
+EOF
+write_lock_ts7 "${SURROGATE}"
+assert_case "16 isolated surrogate in workspace pin → 1" 1 "${SURROGATE}" "could not parse typescript pin"
+
+BIG="${TMP}/large-integer"
+mkdir -p "${BIG}"
+printf '{"devDependencies":{"typescript":"^7"},"other":1%04300d}\n' 0 >"${BIG}/package.json"
+write_lock_ts7 "${BIG}"
+assert_case "17 large integer outside a valid pin → 0" 0 "${BIG}" "OK (root exclusive"
+
+# Provide Bash and its utilities but no Bun. Do not depend on the host's PATH layout.
+TOOLS="${TMP}/without-bun"
+mkdir -p "${TOOLS}"
+for tool in bash dirname grep tr; do
+  ln -s "$(type -P "$tool")" "${TOOLS}/${tool}"
+done
+PATH="${TOOLS}" assert_case "18 missing Bun cannot approve ^6 → 1" 1 "${B6}" "bun is required"
+
+# Bun can be found via a relative PATH entry before the gate changes directory.
+mkdir -p "${TMP}/relative-bin"
+real_bun="$(type -P bun)"
+[[ "$real_bun" == /* ]] || real_bun="$PWD/$real_bun"
+ln -s "$real_bun" "${TMP}/relative-bin/bun"
+pushd "${TMP}" >/dev/null
+PATH="relative-bin:${TOOLS}" assert_case "19 relative Bun PATH still rejects ^6 → 1" 1 "${B6}" "exclusive ^7"
+popd >/dev/null
+
+# An unexpected reader exit must fail for the root or a workspace.
+mkdir -p "${TMP}/failing-bin"
+cat >"${TMP}/failing-bin/bun" <<'EOF'
+#!/usr/bin/env bash
+if [[ "${!#}" == *"/${UNREAD_MANIFEST}" ]]; then exit 42; fi
+exec "${REAL_BUN}" "$@"
+EOF
+chmod +x "${TMP}/failing-bin/bun"
+REAL_BUN="$real_bun" UNREAD_MANIFEST=golden/package.json PATH="${TMP}/failing-bin:${PATH}" \
+  assert_case "20 root reader exits unexpectedly → 1" 1 "${G0}" "reading package.json failed (exit 42)"
+REAL_BUN="$real_bun" UNREAD_MANIFEST=packages/feedback/package.json PATH="${TMP}/failing-bin:${PATH}" \
+  assert_case "21 workspace reader exits unexpectedly → 1" 1 "${STRAY}" "reading packages/feedback/package.json failed (exit 42)"
+
 echo "== CP-TS-MAJOR summary: ${PASS} pass, ${FAIL} fail =="
 if [[ "${FAIL}" -ne 0 ]]; then
   exit 1

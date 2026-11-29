@@ -9,6 +9,11 @@ set -euo pipefail
 # Override for self-tests (never set in prod/CI to a path outside the monorepo).
 KIT_ROOT="$(cd "$(dirname "$0")/../.." && pwd -P)"
 ROOT="${TS_MAJOR_ROOT:-$KIT_ROOT}"
+if ! BUN="$(type -P bun)"; then
+  echo "check-typescript-major: bun is required on PATH" >&2
+  exit 1
+fi
+[[ "$BUN" == /* ]] || BUN="$PWD/$BUN"
 cd "$ROOT"
 
 # Exclusive ^7 pin: caret + major 7 only — reject || dual-ranges, spaces, npm: aliases, 5/6.
@@ -24,7 +29,7 @@ pin_values() (
   local file="$PWD/$1"
   # Bun also parses cwd's package.json at startup. The fixture is data, not a project.
   cd /
-  bun --no-env-file --config="$KIT_ROOT/config/kit/bunfig.gates.toml" run - "$file" <<'TS'
+  "$BUN" --no-env-file --config="$KIT_ROOT/config/kit/bunfig.gates.toml" run - "$file" <<'TS'
 import { readFileSync } from 'node:fs'
 
 const [path] = process.argv.slice(2)
@@ -61,8 +66,9 @@ const pins: string[] = []
 for (const key of ['dependencies', 'devDependencies', 'optionalDependencies']) {
   const block = data[key]
   if (!isRecord(block) || !Object.hasOwn(block, 'typescript')) continue
-  if (typeof block.typescript !== 'string' || block.typescript === '') process.exit(2)
-  pins.push(block.typescript)
+  const pin = block.typescript
+  if (typeof pin !== 'string' || pin === '' || !pin.isWellFormed()) process.exit(2)
+  pins.push(pin)
 }
 if (pins.length === 0) process.exit(1)
 console.log(pins.join('\n'))
@@ -83,6 +89,9 @@ if [[ "$root_rc" -eq 1 ]]; then
 elif [[ "$root_rc" -eq 2 ]]; then
   echo "check-typescript-major: package.json could not parse typescript pin" >&2
   fail=1
+elif [[ "$root_rc" -ne 0 ]]; then
+  echo "check-typescript-major: reading package.json failed (exit $root_rc)" >&2
+  exit 1
 else
   while IFS= read -r root_pin; do
     [[ -z "$root_pin" ]] && continue
@@ -106,6 +115,10 @@ for f in packages/*/package.json apps/*/package.json; do
     echo "check-typescript-major: $f could not parse typescript pin" >&2
     fail=1
     continue
+  fi
+  if [[ "$rc" -ne 0 ]]; then
+    echo "check-typescript-major: reading $f failed (exit $rc)" >&2
+    exit 1
   fi
   leftover_ok=1
   while IFS= read -r val; do

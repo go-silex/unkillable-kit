@@ -24,9 +24,12 @@ type Report = {
   testResults?: Suite[]
 }
 type Kind = 'ok' | 'fail' | 'infra'
+const trim = (text: string) => text.replace(/^[^\S\uFEFF]+|[^\S\uFEFF]+$/g, '')
+const isCount = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isInteger(value) && value >= 0
 
 function parseReport(text: string): Report | undefined {
-  for (const candidate of [text.trim(), ...text.split(/\r?\n/).map((line) => line.trim())]) {
+  for (const candidate of [text, ...text.split(/\r?\n/)].map(trim)) {
     if (!candidate.startsWith('{')) continue
     try {
       return JSON.parse(candidate)
@@ -39,8 +42,10 @@ function parseReport(text: string): Report | undefined {
 function classify(mode: string, code: number, raw: string): [Kind, string] {
   const report = parseReport(raw)
   if (!report) return ['infra', 'no parseable Vitest JSON report']
-  const total = report.numTotalTests || 0
-  const failed = report.numFailedTests || 0
+  const { numTotalTests: total, numFailedTests: failed } = report
+  if (!isCount(total) || !isCount(failed)) {
+    return ['infra', 'invalid Vitest test counts']
+  }
   const assertions: string[] = []
   const infra: string[] = []
   for (const suite of report.testResults ?? []) {
@@ -48,9 +53,11 @@ function classify(mode: string, code: number, raw: string): [Kind, string] {
       infra.push(suite.message.trim())
     }
     for (const assertion of suite.assertionResults ?? []) {
-      if (assertion.status === 'failed' && assertion.failureMessages?.length) {
-        assertions.push(assertion.failureMessages[0].split(/\r?\n/, 1)[0].trim())
-      }
+      if (assertion.status !== 'failed') continue
+      const message = assertion.failureMessages?.[0]
+      if (typeof message !== 'string') continue
+      const firstLine = message.split(/\r?\n/, 1)[0].trim()
+      if (firstLine) assertions.push(firstLine)
     }
   }
 
@@ -91,6 +98,11 @@ function runSelfTest() {
     numTotalTests: 0, numFailedTests: 0, success: false,
     testResults: [{ status: 'failed', message: 'Failed to resolve import "zod"', assertionResults: [] }],
   })
+  const withoutMessage = (failureMessages: string[]) => JSON.stringify({
+    ...JSON.parse(mutated),
+    testResults: [{ status: 'failed', assertionResults: [{ status: 'failed', failureMessages }] }],
+  })
+  const withCounts = (counts: Record<string, unknown>) => JSON.stringify({ ...JSON.parse(healthy), ...counts })
   const cases = [
     ['baseline-healthy', 'baseline', 0, healthy, 'ok'],
     ['mutated-assertions', 'mutated', 1, mutated, 'ok'],
@@ -98,6 +110,13 @@ function runSelfTest() {
     ['baseline-import', 'baseline', 1, importFail, 'infra'],
     ['mutated-import', 'mutated', 1, importFail, 'infra'],
     ['mutated-still-green', 'mutated', 0, healthy, 'fail'],
+    ['mutated-no-failure-messages', 'mutated', 1, withoutMessage([]), 'infra'],
+    ['mutated-empty-failure-message', 'mutated', 1, withoutMessage(['']), 'infra'],
+    ['baseline-nonnumeric-total', 'baseline', 0, withCounts({ numTotalTests: 'NaN' }), 'infra'],
+    ['baseline-fractional-total', 'baseline', 0, withCounts({ numTotalTests: 0.5 }), 'infra'],
+    ['baseline-negative-failed', 'baseline', 0, withCounts({ numFailedTests: -1 }), 'infra'],
+    ['baseline-nonnumeric-failed', 'baseline', 0, withCounts({ numFailedTests: '0' }), 'infra'],
+    ['baseline-bom', 'baseline', 0, `\ufeff${healthy}`, 'infra'],
   ] as const
   let failed = 0
   for (const [name, mode, code, payload, expected] of cases) {
@@ -120,7 +139,9 @@ const [mode, exitCode, rawPath] = process.argv.slice(2)
 if (mode === '--self-test') {
   runSelfTest()
 } else {
-  const [kind, detail] = classify(mode, Number(exitCode), await Bun.file(rawPath).text())
+  const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
+  const raw = decoder.decode(await Bun.file(rawPath).bytes())
+  const [kind, detail] = classify(mode, Number(exitCode), raw)
   console.log(kind)
   console.log(detail)
 }
