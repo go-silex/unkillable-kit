@@ -153,8 +153,8 @@ branch, a closed PR's run). Draft-to-ready relies on CI completion. Fresh reads
 can race new check registration; title validation is not atomic.
 
 Completion skips preflight. A skipped completion no longer rescans after a
-transient hold; a PR whose head is also the tip of a PR-less branch waits for
-another wakeup or dispatch if that branch's push run finishes last. Otherwise one
+transient hold; a PR whose head is also the tip of a PR-less branch or tag waits
+for another wakeup or dispatch if that ref's push run ends last. Otherwise one
 runner checks out the receiver's default branch by its full branch ref, never
 the source run's head. Policy, evaluation and landing use that single revision.
 Other evaluation wakeups require successful, eligible preflight and reuse its
