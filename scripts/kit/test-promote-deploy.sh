@@ -1850,15 +1850,20 @@ fi
 # runs to its end, and the folder stays empty.
 cat >"${AL_STUBS}/cp" <<'EOF'
 #!/usr/bin/env bash
-# Waits to be released before it copies onto the staged name. Any other copy runs at once.
-if [[ "$(basename -- "${@: -1}")" == .actionlint.* ]]; then
-  : >"${AL_PAUSE:?}/paused"
-  for _ in $(seq 1 300); do
-    [ -e "${AL_PAUSE}/release" ] && break
-    sleep 0.1
-  done
+# Waits to be released before it copies onto the staged name, and leaves a mark once that copy
+# has ended. Any other copy runs at once.
+if [[ "$(basename -- "${@: -1}")" != .actionlint.* ]]; then
+  exec "${AL_REAL_CP:?}" "$@"
 fi
-exec "${AL_REAL_CP:?}" "$@"
+: >"${AL_PAUSE:?}/paused"
+for _ in $(seq 1 300); do
+  [ -e "${AL_PAUSE}/release" ] && break
+  sleep 0.1
+done
+rc=0
+"${AL_REAL_CP:?}" "$@" || rc=$?
+: >"${AL_PAUSE}/copied"
+exit "$rc"
 EOF
 chmod +x "${AL_STUBS}/cp"
 AL_REAL_CP="$(command -v cp)"
@@ -1875,18 +1880,27 @@ for _ in $(seq 1 300); do
 done
 AL_STAGED="$(ls -A "$AL_DIR" 2>/dev/null || true)"
 kill -TERM "$AL_PID" 2>/dev/null || true
-# An installer that the signal ends at once has run its cleanup by the end of this pause.
-sleep 0.3
+# An installer that the signal ends at once removes the staged name: the copy is released after
+# that, or after a second.
+for _ in $(seq 1 10); do
+  [[ -z "$(ls -A "$AL_DIR" 2>/dev/null || true)" ]] && break
+  sleep 0.1
+done
 : >"${AL_PAUSE}/release"
 RC=0
 wait "$AL_PID" 2>/dev/null || RC=$?
-# A copy that outlives its installer ends within this pause.
-sleep 0.3
+# A copy that outlives its installer has ended once its mark is there.
+for _ in $(seq 1 300); do
+  [[ -e "${AL_PAUSE}/copied" ]] && break
+  sleep 0.1
+done
+AL_COPIED=no
+[[ ! -e "${AL_PAUSE}/copied" ]] || AL_COPIED=yes
 AL_LEFT="$(ls -A "$AL_DIR" 2>/dev/null || true)"
-if [[ "$AL_STAGED" == .actionlint.* && "$RC" -eq 143 && -z "$AL_LEFT" ]]; then
+if [[ "$AL_STAGED" == .actionlint.* && "$RC" -eq 143 && "$AL_COPIED" == yes && -z "$AL_LEFT" ]]; then
   ok "an interrupted actionlint install leaves no staged copy"
 else
-  ko "interrupted actionlint install (rc=$RC, staged: ${AL_STAGED:-none}, left: ${AL_LEFT:-nothing})"
+  ko "interrupted actionlint install (rc=$RC, staged: ${AL_STAGED:-none}, copy ended: ${AL_COPIED}, left: ${AL_LEFT:-nothing})"
   cat "${AL_PAUSE}/out" >&2
 fi
 
