@@ -98,7 +98,9 @@ fi
     )
     for (const name of readdirSync(import.meta.dirname)) {
       if (
-        /^(?:root-gate(?:-.+)?|select-tooling|check-lock-provenance)\.ts$/.test(name) &&
+        /^(?:root-gate(?:-.+)?|select-tooling|check-lock-provenance|check-release-age-excludes)\.ts$/.test(
+          name,
+        ) &&
         !name.endsWith('.test.ts')
       ) {
         copyFileSync(join(import.meta.dirname, name), join(repo, 'scripts/kit', name))

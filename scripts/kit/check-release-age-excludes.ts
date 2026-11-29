@@ -43,14 +43,23 @@ export function checkReleaseAgeExcludes(root: string): void {
     (typeof install !== 'object' || install === null || Array.isArray(install))
   )
     fail(`[install] is not a table. ${fix}`)
-  const entries = (install as Record<string, unknown> | undefined)?.minimumReleaseAgeExcludes
+  try {
+    const entries = (install as Record<string, unknown> | undefined)?.minimumReleaseAgeExcludes
+    const seen = validateReleaseAgeExcludes(entries)
+    console.log(`check-release-age-excludes: OK (${seen.size} exemption(s))`)
+  } catch (error) {
+    fail(error instanceof Error ? error.message : String(error))
+  }
+}
+
+export function validateReleaseAgeExcludes(entries: unknown): Set<string> {
   if (entries !== undefined && !Array.isArray(entries))
-    fail(`minimumReleaseAgeExcludes is ${JSON.stringify(entries)}, not a list. ${fix}`)
+    throw new Error(`minimumReleaseAgeExcludes is ${JSON.stringify(entries)}, not a list. ${fix}`)
 
   const seen = new Set<string>()
   for (const [index, entry] of (entries ?? []).entries()) {
     const label = `minimumReleaseAgeExcludes[${index}] ${JSON.stringify(entry)}`
-    if (typeof entry !== 'string') fail(`${label} is not a string. ${fix}`)
+    if (typeof entry !== 'string') throw new Error(`${label} is not a string. ${fix}`)
     const at = entry.lastIndexOf('@')
     const name = entry.slice(0, at)
     if (
@@ -61,11 +70,11 @@ export function checkReleaseAgeExcludes(root: string): void {
       name === 'favicon.ico' ||
       !validVersion(entry.slice(at + 1))
     )
-      fail(`${label} is not an exact package version. ${fix}`)
-    if (seen.has(entry)) fail(`${label} is duplicated. ${fix}`)
+      throw new Error(`${label} is not an exact package version. ${fix}`)
+    if (seen.has(entry)) throw new Error(`${label} is duplicated. ${fix}`)
     seen.add(entry)
   }
-  console.log(`check-release-age-excludes: OK (${seen.size} exemption(s))`)
+  return seen
 }
 
 if (import.meta.main) checkReleaseAgeExcludes(resolve(import.meta.dirname, '../..'))

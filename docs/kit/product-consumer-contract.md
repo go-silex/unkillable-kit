@@ -65,10 +65,11 @@ Machine gates here only care: product does not dual-edit kit paths; `upstream` i
 - **Product workflows:** add new `product-*.yml` or `product-*.yaml` files only.
   Product owns the optional `config/product/staging-pin.json` declaration.
 
-For young Product dependencies, keep Kit-owned `bunfig.toml` unchanged. Follow the
-[exemption policy](./security-dependabot.md#young-version-exemptions): resolve with the one-shot
-`--minimum-release-age-excludes` flag for the exact reviewed versions, including young transitives,
-or upstream the exemption. Never use `--minimum-release-age 0` for a new resolution.
+For young Product dependencies, security fixes included, follow the
+[exemption policy](./security-dependabot.md#young-version-exemptions): list each exact reviewed
+version, young transitives included, in `config/product/lock-policy.json`
+`minimumReleaseAgeExcludes`. Never use `--minimum-release-age 0` for a new resolution. Kit rows
+never wait.
 
 ### Product Dependabot configuration
 

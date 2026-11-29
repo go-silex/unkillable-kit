@@ -273,7 +273,7 @@ export function alternateIssuer(options) { return createBetterAuth(options) }
 
   for (const file of readdirSync(join(repo, 'scripts/kit'))) {
     if (
-      /^(?:root-gate(?:-.*)?|check-lock-provenance)\.ts$/.test(file) &&
+      /^(?:root-gate(?:-.*)?|check-lock-provenance|check-release-age-excludes)\.ts$/.test(file) &&
       !file.endsWith('.test.ts')
     )
       copy(`scripts/kit/${file}`)

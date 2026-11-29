@@ -625,6 +625,31 @@ try {
     file(productFile, json({ ...basePolicy, extra: true })),
     /lock-policy\.json cannot be read: unknown policy key/,
   )
+  for (const entry of ['pkg', 'pkg@^1.0.0', 'pkg@latest', 'pkg@1.0.0 || 2.0.0']) {
+    verify(
+      `malformed Product release-age exemption ${entry}`,
+      (files) => {
+        files['config/product/inheritance.json'] = '{}'
+        files[productFile] = json({ ...basePolicy, minimumReleaseAgeExcludes: [entry] })
+      },
+      /config\/product\/lock-policy\.json.*minimumReleaseAgeExcludes\[0\].*not an exact package version/,
+    )
+  }
+  verify(
+    'Kit policy must not set release-age exemptions',
+    file(kitFile, json({ ...basePolicy, minimumReleaseAgeExcludes: ['pkg@1.0.0'] })),
+    /config\/kit\/lock-policy\.json.*unknown policy key "minimumReleaseAgeExcludes"/,
+  )
+  const withProductAge = json({ ...basePolicy, minimumReleaseAgeExcludes: ['pkg@1.0.0'] })
+  verify(
+    'unenrolled Kit must not use Product release-age exemptions',
+    file(productFile, withProductAge),
+    /config\/product\/lock-policy\.json.*minimumReleaseAgeExcludes in bunfig\.toml/,
+  )
+  verify('enrolled Product may use an exact release-age exemption', (files) => {
+    files['config/product/inheritance.json'] = '{}'
+    files[productFile] = withProductAge
+  })
   verify(
     'wrong policy type',
     file(productFile, json({ ...basePolicy, scopes: [] })),

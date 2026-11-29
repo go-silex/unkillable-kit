@@ -70,6 +70,7 @@ function recipe(args: string[]) {
       [
         'root-gate.ts',
         'check-lock-provenance.ts',
+        'check-release-age-excludes.ts',
         'lib/jsonc-strict.ts',
         ...readdirSync(join(import.meta.dirname, 'lock-provenance'))
           .filter((name) => name.endsWith('.ts'))

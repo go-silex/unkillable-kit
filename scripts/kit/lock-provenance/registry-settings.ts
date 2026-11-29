@@ -1,7 +1,6 @@
 import { lstatSync } from 'node:fs'
 import { join } from 'node:path'
 import { readText } from './input'
-import { object } from './metadata'
 import { registryUrl } from './policy'
 
 const defaultRegistry = 'https://registry.npmjs.org/'
@@ -91,24 +90,5 @@ export function npmSettings(root: string, env: NodeJS.ProcessEnv) {
       const url = effectiveRegistry(scopes, name)
       return { url, ...registryAuthorization(url, credentials, env) }
     },
-  }
-}
-
-export function releaseAge(root: string) {
-  const disabled = { seconds: 0, excludes: new Set<string>() }
-  if (!lstatSync(join(root, 'bunfig.toml'), { throwIfNoEntry: false })) return disabled
-  try {
-    const config = object(Bun.TOML.parse(readText(root, 'bunfig.toml')))
-    const install = object(config?.install)
-    const seconds = install?.minimumReleaseAge
-    if (seconds === undefined || seconds === 0) return disabled
-    if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds < 0) throw new Error()
-    const raw = install?.minimumReleaseAgeExcludes
-    if (raw !== undefined && !Array.isArray(raw)) throw new Error()
-    return { seconds, excludes: new Set<string>(raw ?? []) }
-  } catch {
-    throw new Error(
-      'bunfig.toml release age cannot be read; fix [install].minimumReleaseAge and minimumReleaseAgeExcludes',
-    )
   }
 }
