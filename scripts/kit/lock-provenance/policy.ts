@@ -164,15 +164,24 @@ const nonprinting = /(?!\t)\p{C}|\p{Zl}|\p{Zp}/u
 const trimIni = (line: string) => line.replace(/^[ \t]+|[ \t]+$/g, '')
 
 function credentialTargetListed(policy: Policy, authority: string, path: string): boolean {
-  // Bun's scheme-less .npmrc keys lowercase the host but keep their path and explicit port
-  // (src/ini/lib.rs:1014–1040). Compare that key to the canonical registry, not a prefix.
+  // Bun 1.4.5 ini/lib.rs:1184–1241 walks registry ancestors without a scheme.
+  // PackageManagerOptions.rs:330–335, 1267–1271 fills HTTP scopes too, and
+  // npm.rs:358–368 permits HTTP authorization. Tarball fallback's same_origin
+  // compares scheme as well as host and effective port (PackageManagerOptions.rs:340–345).
   const target = `${authority.toLowerCase()}${path}`
   let listed = false
   for (const urls of policy.scopes.values()) {
     for (const url of urls) {
-      if (url.slice(url.indexOf('//') + 2) !== target) continue
-      if (url.startsWith('http:')) throw new Error('.npmrc: registry credentials require HTTPS')
-      listed = true
+      const key = url.slice(url.indexOf('//') + 2)
+      if (url.startsWith('http:')) {
+        const { hostname, port, pathname } = new URL(url)
+        if (key.startsWith(target) || (!port && `${hostname}:80${pathname}`.startsWith(target))) {
+          throw new Error(
+            `.npmrc: registry credentials require HTTPS; it would also apply to ${url}`,
+          )
+        }
+      }
+      if (key === target) listed = true
     }
   }
   return listed

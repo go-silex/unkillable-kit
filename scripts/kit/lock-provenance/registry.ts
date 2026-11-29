@@ -162,12 +162,15 @@ function checkBundle(row: Row, parentManifest: Dict | undefined) {
 
 type Task = { row: Row; verify: boolean; keepManifest: boolean }
 
-function registryTasks(changed: Row[], rows: Map<string, Row>) {
+function registryTasks(changed: Row[], bundles: Row[], rows: Map<string, Row>) {
   const tasks = new Map<string, Task>()
   for (const row of changed) tasks.set(row.key, { row, verify: true, keepManifest: false })
-  for (const row of changed) {
+  for (const row of bundles) {
     const parent = rows.get(parentPath(row.key))
-    if (!parent) continue
+    if (!parent) {
+      checkBundle(row, undefined)
+      continue
+    }
     const task = tasks.get(parent.key)
     if (task) task.keepManifest = true
     else tasks.set(parent.key, { row: parent, verify: false, keepManifest: true })
@@ -210,12 +213,12 @@ export async function checkRegistry(root: string, all: boolean, options: Options
   const packages = record(lock.packages, 'bun.lock packages')
   const policy = lockPolicy(root)
   const npm = npmSettings(root, env)
-  const { rows, changed, knownIds } = registryRows(packages, base, policy, npm)
+  const { rows, changed, bundles, knownIds } = registryRows(packages, base, policy, npm)
   const checked = changed.length
   let requests = 0
-  if (!checked) return { base: base.label, checked, requests }
+  const groups = registryTasks(changed, bundles, rows)
+  if (!groups.size) return { base: base.label, checked, requests }
   checkAppliedExtensions(changed, lock.packageExtensions)
-  const groups = registryTasks(changed, rows)
   const placedNames = new Set(Object.keys(packages).map(dependencyName))
   const parents = new Map<string, Dict>()
   const { seconds, excludes } = releaseAge(root)
@@ -256,7 +259,7 @@ export async function checkRegistry(root: string, all: boolean, options: Options
   await Promise.all(Array.from({ length: Math.min(8, groups.size) }, worker))
   if (!failure) {
     try {
-      for (const row of changed) checkBundle(row, parents.get(parentPath(row.key)))
+      for (const row of bundles) checkBundle(row, parents.get(parentPath(row.key)))
     } catch (error) {
       failure = error
     }

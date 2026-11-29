@@ -72,6 +72,33 @@ export async function testRegistryProjection(run: (scenario: RegistryCase) => Pr
     rows: { ...bundled, [`${parent}/tslib`]: [id, '', {}, integrity] },
     expected: /info\.bundled.*regenerate/,
   })
+  const child = `${parent}/tslib`
+  const regularChild: NonNullable<RegistryCase['rows']> = { [child]: [id, '', {}, integrity] }
+  const movedChild: NonNullable<RegistryCase['rows']> = { tslib: regularChild[child]! }
+  const ordinaryBase = { [parent]: ordinaryRows[parent]! }
+  const inverse = /packages\["@tailwindcss\/oxide-wasm32-wasi\/tslib"\] info\.bundled.*regenerate/
+  const parentRequest = 'https://registry.npmjs.org/@tailwindcss%2foxide-wasm32-wasi'
+  for (const base of [
+    { ...ordinaryBase, ...regularChild },
+    { ...parents, ...movedChild },
+  ]) {
+    const calls = await run({ base, rows: { ...parents, ...regularChild }, expected: inverse })
+    assert.deepEqual(calls, [{ url: parentRequest, authorization: null }])
+  }
+  const rehoist = await run({
+    ...ordinaryBundleCase,
+    base: { ...ordinaryBase, ...movedChild },
+    rows: { ...ordinaryBase, ...regularChild },
+    expected: undefined,
+  })
+  assert.deepEqual(rehoist, [{ url: parentRequest, authorization: null }])
+  const markedRoot = { tslib: bundled[child]! }
+  const unexpectedRootMarker = await run({
+    base: markedRoot,
+    rows: markedRoot,
+    expected: /packages\["tslib"\] info\.bundled.*regenerate/,
+  })
+  assert.deepEqual(unexpectedRootMarker, [])
   const destination = { 'ordinary-parent': ordinaryRows[parent]! }
   await run({
     base: { ...bundled, ...destination },

@@ -171,6 +171,34 @@ export async function testRegistryBindings(run: Run, good: Rows, rollup: string,
     await run({ ...insecureCredentials, expected: redacted(/credentials require HTTPS/) }),
     [],
   )
+  // Bun also tries an explicit :80 key for a default-port HTTP registry.
+  const host = new URL(oldScope).hostname
+  for (const productScope of [oldScope, `https://${host}:80/`]) {
+    const auth = `//${new URL(productScope).host}/:_authToken=${reference}\n`
+    assert.deepEqual(
+      await run({
+        ...httpCase,
+        productScope,
+        npmrc: httpCase.npmrc + auth,
+        expected: (error) =>
+          error.message.includes(
+            `registry credentials require HTTPS; it would also apply to ${http}`,
+          ),
+      }),
+      [],
+    )
+  }
+  const unrelated = 'https://unrelated.example.invalid/'
+  const unrelatedAuth = `//${new URL(unrelated).host}/:_authToken=${reference}\n`
+  assert.deepEqual(
+    await run({
+      ...httpCase,
+      productScope: unrelated,
+      npmrc: httpCase.npmrc + unrelatedAuth,
+      env: { SCOPE_TOKEN: sample },
+    }),
+    [{ url: `${http}${suffix}`, authorization: null }],
+  )
   // Verify the transport's independent guard even when the offline check is bypassed.
   const transport = await run({ ...insecureCredentials, checkSettings: false })
   assert.equal(transport[0]?.url, `${http}${suffix}`)

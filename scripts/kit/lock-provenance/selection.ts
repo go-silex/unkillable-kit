@@ -71,17 +71,22 @@ export function registryRows(
     rows.set(row.key, { ...row, registry })
     currentByPath.set(row.key, identity(registry.url, row))
   }
-  const changed = [...rows.values()].filter((row) => {
+  const changed: Row[] = []
+  const bundles: Row[] = []
+  for (const row of rows.values()) {
     const value = currentByPath.get(row.key)!
-    if (row.info.bundled !== true) return !known.rows.has(value)
-    // Bun 1.4.5 bun.lock.rs:2325–2357, 3463–3484 binds this marker to the
-    // direct edge at this exact parent/child placement.
+    if (!known.rows.has(value)) changed.push(row)
+    // Bun 1.4.5 bun.lock.rs:2325–2357, 3463–3484 ties the marker to the
+    // direct parent edge. A known tuple can be missing the marker at a new placement.
     const parent = parentPath(row.key)
-    return (
-      known.paths.get(row.key) !== value ||
-      !currentByPath.has(parent) ||
-      currentByPath.get(parent) !== known.paths.get(parent)
-    )
-  })
-  return { rows, changed, knownIds: known.ids }
+    if (
+      parent
+        ? known.paths.get(row.key) !== value ||
+          currentByPath.get(parent) !== known.paths.get(parent)
+        : Object.hasOwn(row.info, 'bundled')
+    ) {
+      bundles.push(row)
+    }
+  }
+  return { rows, changed, bundles, knownIds: known.ids }
 }

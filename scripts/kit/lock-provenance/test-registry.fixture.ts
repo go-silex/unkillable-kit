@@ -146,17 +146,18 @@ export async function testRegistryCases(scratch: string) {
       'config/kit/lock-policy.json': baseScope && policy(baseScope, baseSources),
     }
     const calls: { url: string; authorization: string | null }[] = []
-    const npmrcEntry =
-      baseNpmrc !== undefined || baseNpmrcUnreadable
-        ? `100644 blob ${'a'.repeat(40)}\t.npmrc\n`
-        : ''
+    const baseFile = (path: string) =>
+      (path === '.npmrc' && baseNpmrcUnreadable) || baseBlobs[path] !== undefined
     const result = (async () => {
       if (checkSettings) checkTreeSettings(root, lockPolicy(root))
       return checkRegistry(root, !base, {
         env,
         now: () => Date.parse(now),
         git: (_root, args) => {
-          if (args[0] === 'ls-tree') return npmrcEntry
+          if (args[0] === 'ls-tree') {
+            const path = args[3]!
+            return baseFile(path) ? `100644 blob ${'a'.repeat(40)}\t${path}\n` : ''
+          }
           return args[0] === 'cat-file'
             ? baseBlobs[args[2]?.split(':', 2)[1] ?? '']
             : 'a'.repeat(40)
@@ -181,7 +182,6 @@ export async function testRegistryCases(scratch: string) {
     assert.equal(replies?.length ?? 0, 0, 'unconsumed reply')
     return calls
   }
-
   assert.deepEqual(await run({ base: { tslib: good.tslib } }), [])
   const original = good[babel]
   const reordered: Row = [

@@ -60,13 +60,15 @@ function baseRevision(
   return { reason: 'no base for this GitHub event' }
 }
 
-function baseNpmrc(run: (...args: string[]) => string | undefined, rev: string) {
-  const entry = run('ls-tree', rev, '--', '.npmrc')
-  if (entry === '') return ''
-  // Symlinks and unreadable entries cannot establish equality with the current settings.
-  if (entry && /^100(?:644|755) blob [\da-f]+\t\.npmrc\n$/.test(entry)) {
-    return run('cat-file', 'blob', `${rev}:.npmrc`)
+function treeFile(run: (...args: string[]) => string | undefined, rev: string, file: string) {
+  const entry = run('ls-tree', rev, '--', file)
+  if (entry === '') return
+  // A blob's type alone does not exclude symlinks; inspect its mode as well.
+  if (/^100(?:644|755) blob [\da-f]+\t/.test(entry ?? '') && entry?.endsWith(`\t${file}\n`)) {
+    const text = run('cat-file', 'blob', `${rev}:${file}`)
+    if (text !== undefined) return text
   }
+  throw new Error(`${file} is not a readable regular file at the base`)
 }
 
 export function resolveBase(
@@ -84,11 +86,15 @@ export function resolveBase(
   if (text === undefined) return allRows(`no bun.lock at ${rev}`)
   try {
     const lock = record(parseJsoncStrict(text), 'base bun.lock')
-    const blob = (path: string) => run('cat-file', 'blob', `${rev}:${path}`)
-    const npmrc = baseNpmrc(run, rev)
+    let npmrc: string | undefined
+    try {
+      npmrc = treeFile(run, rev, '.npmrc') ?? ''
+    } catch {
+      // An unreadable file has unknown bindings; only an absent file has defaults.
+    }
     let policy: Policy | undefined
     try {
-      policy = historicalLockPolicy(blob)
+      policy = historicalLockPolicy((file) => treeFile(run, rev, file))
     } catch {
       // Without a readable policy, base registry bindings cannot establish equality.
     }

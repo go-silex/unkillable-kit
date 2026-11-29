@@ -110,6 +110,26 @@ export function testRegistryBases(scratch: string) {
     registryRows(packages, base(push), lockPolicy(root), npm).changed.map((row) => row.key),
     ['tslib'],
   )
+  git('read-tree', tree)
+  const product = 'config/product/lock-policy.json'
+  mkdirSync(join(root, 'config/product'))
+  writeFileSync(join(root, product), '{"sources":[],"scopes":{},"trustedDependencies":[]}')
+  git('add', product)
+  const productBase = git('commit-tree', git('write-tree'), '-p', baseline, '-m', 'product policy')
+  writeFileSync(event, JSON.stringify({ before: productBase }))
+  const unreadablePolicy: Git = (repo, args) =>
+    args[0] === 'cat-file' && args[2] === `${productBase}:${product}`
+      ? undefined
+      : reader(repo, args)
+  const checkBase = (resolved: ReturnType<typeof resolveBase>) =>
+    registryRows(packages, resolved, lockPolicy(root), npm)
+  assert.deepEqual(checkBase(base(push)).changed, [])
+  const unknown = checkBase(resolveBase(root, false, push, unreadablePolicy))
+  assert.deepEqual(
+    unknown.changed.map((row) => row.key),
+    ['tslib'],
+  )
+  assert.deepEqual([...unknown.knownIds], ['tslib@2.8.1'])
   assert.deepEqual(
     resolveBase(root, true, pr, () => assert.fail('git called for --all')),
     {
