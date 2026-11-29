@@ -78,19 +78,56 @@ export function productOwnedPath(
 const marker = 'config/product/inheritance.json'
 
 // The Kit commit that a tree inherits: undefined without a marker, null for a marker that does
-// not name one full commit SHA.
+// not name one full commit SHA. Like preflight, it accepts a padded or uppercase SHA.
 function kitPin(root: string, revision: string): string | null | undefined {
   const entry = git(root, 'ls-tree', '-rz', '--full-tree', revision, '--', `:(literal)${marker}`)
-  if (!entry) return undefined
+  if (!entry) {
+    // Preflight reads the marker through the filesystem: a linked directory hides it from Git.
+    const parents = git(
+      root,
+      'ls-tree',
+      '-z',
+      '--full-tree',
+      revision,
+      '--',
+      ':(literal)config',
+      ':(literal)config/product',
+    )
+    return parents.split('\0').some((parent) => parent.startsWith('120000 ')) ? null : undefined
+  }
   if (!/^100(?:644|755) blob [0-9a-f]{40}\t/.test(entry)) return null
   try {
     const pin: unknown = JSON.parse(
       git(root, 'cat-file', 'blob', `${revision}:${marker}`),
     ).upstreamCommit
-    return isSha(pin) ? pin : null
+    const sha = typeof pin === 'string' ? pin.trim().toLowerCase() : ''
+    return isSha(sha) ? sha : null
   } catch {
     return null
   }
+}
+
+// Root reads App manifests and the Product configuration through the filesystem. Behind a
+// symlink at `apps`, an App directory or manifest, or on the Product configuration tree, a
+// change to the target does not show under the path that Root reads.
+const linkedInput = /^(?:apps(?:\/[^/]+(?:\/package\.json)?)?|config(?:\/product(?:\/.*)?)?)$/
+
+export function linkedProductInput(root: string, revision: string): boolean {
+  return git(
+    root,
+    'ls-tree',
+    '-rtz',
+    '--full-tree',
+    revision,
+    '--',
+    ':(literal)apps',
+    ':(literal)config',
+  )
+    .split('\0')
+    .some(
+      (entry) =>
+        entry.startsWith('120000 ') && linkedInput.test(entry.slice(entry.indexOf('\t') + 1)),
+    )
 }
 
 // ADR-0024 D4: a Kit upgrade changes the inherited Kit commit, and selects everything. A tree

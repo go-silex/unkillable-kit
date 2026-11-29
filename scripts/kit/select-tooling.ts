@@ -6,6 +6,7 @@ import {
   committedPaths,
   hasAppManifestAt,
   kitUpgraded,
+  linkedProductInput,
   productOwnedPath,
   pullRequestCheckout,
 } from './root-gate-ci-context'
@@ -134,8 +135,10 @@ const productInputs = [
 
 // On a Product pull request the lane follows its live inputs: a Kit upgrade, any path that
 // ADR-0024 D4 does not list as Product-owned, and the Product files that a self-test reads.
+// A symlink on the path of such a file hides its changes, so the lane runs.
 function productPullRequestNeedsLane(paths: string[], base: string, head: string): boolean {
   if (kitUpgraded(root, base, head) || productNeedsLane()) return true
+  if (linkedProductInput(root, base) || linkedProductInput(root, head)) return true
   const kitApps = kitAppPrefixes(root)
   const exceptions = exceptionsFile()
   const apps = new Map<string, boolean>()

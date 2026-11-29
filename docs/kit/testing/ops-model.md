@@ -29,14 +29,14 @@ After Biome, pre-commit restages the indexed ACMR paths as literal names using t
 
 For that proof, the authenticated `gh` API must return exactly one open PR for the destination branch, with the advertised old head SHA and ref, both repositories matching the push origin, and base `main` or `staging`. Zero or multiple PRs, API failure, observed fork, unknown or stale targets, and initial branches run the lane. This local optimization covers the configured push repository and the positively identified same-repository PR only; it does not attest unobserved external PRs. CI selects independently from the actual event.
 
-After validating context in Product mode, a push runs the inherited tooling self-tests for a
+After validating context in Product mode, a push runs inherited tooling self-tests for a
 tooling zero-edit exception or changes to Product configuration, manifests or the shared,
 unprotected `bun.lock`; a pull request, or a pre-push proven to one, follows the live inputs of
 ADR-0024 D5. Uncertainty runs them. CI balances the canonical
 tooling recipe over three VMs by measured task duration, two tasks at a time and fail-fast per
 shard; siblings continue on failure. The read-only plan refuses empty shards and assigns new tasks.
 With selection false, a pull request skips the three jobs; on push they validate it and skip
-checkout, install, execution and receipts. Invalid selection blocks `ci`. When selected, `ci`
+every other step. Invalid selection blocks `ci`. When selected, `ci`
 joins exactly three artifact directories, requiring complete ordered task results bound
 to the tooling recipe, checkout, run, attempt and runner, apart from the Root join.
 Run `bun run validate:tooling` explicitly when needed.
@@ -80,9 +80,10 @@ then its own merge and receipt. The local monolithic run is the reference
 
 Each workspace produces a receipt; failure keeps the group red without stopping later members. Before the next invocation clears `coverage/`, its available report tree, even after failure, moves to a workspace-qualified directory; receipts and reports stay separate.
 
-The `ci` join recomputes both coverage lists from trusted context. It accepts a
-skipped producer only on a PR with an empty corresponding list, or for Tooling
-a PR selecting false; otherwise the producer must succeed. Core, applicable tooling evidence and one complete
+The `ci` join recomputes both coverage lists from trusted context and takes the
+Tooling selection from the plan. It accepts a skipped producer only on a PR with
+an empty list, or for Tooling an exact `false`; otherwise the producer must
+succeed. Core, applicable tooling evidence and one complete
 receipt per selected workspace are required, bound to checkout, run, attempt,
 recipe and runner. Monolithic coverage receipts are refused. Only hosted
 measurements prove latency or billed usage.

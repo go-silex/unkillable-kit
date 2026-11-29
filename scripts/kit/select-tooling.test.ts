@@ -7,6 +7,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -546,6 +547,30 @@ try {
   ] as const) {
     const prHead = proposal(path, content)
     assert.equal(pullRequest(prBase, prHead), expected, `product PR: ${path}`)
+  }
+  // A tooling exception that the base already holds keeps the lane for any change.
+  const excepted = proposal(
+    'config/product/zero-edit-exceptions.json',
+    JSON.stringify({ version: 1, exceptions: [{ path: 'scripts/kit/helper.sh' }] }),
+  )
+  git('checkout', '-q', '--detach', excepted)
+  put('docs/product/fixture-notes.md', 'changed')
+  assert.equal(pullRequest(excepted, commit('beside an exception')), 0, 'product PR exception')
+  // Behind a symlink, a change to the target changes what Root reads.
+  for (const [input, link] of [
+    ['apps/widget-web/package.json', '../../docs/product/fixture-manifest.json'],
+    ['config/product/coverage-partitions.txt', '../../docs/product/fixture-partitions.txt'],
+  ] as const) {
+    const target = join(dirname(input), link)
+    git('checkout', '-q', '--detach', prBase)
+    rmSync(join(root, input), { force: true })
+    put(target, '{}')
+    mkdirSync(dirname(join(root, input)), { recursive: true })
+    symlinkSync(link, join(root, input))
+    const linked = commit(`linked ${input}`)
+    git('checkout', '-q', '--detach', linked)
+    put(target, 'changed')
+    assert.equal(pullRequest(linked, commit(`${input} target`)), 0, `product PR link: ${input}`)
   }
   // A push outside a pull request keeps the broad Product rule.
   const productConfig = proposal('config/product/custom.json', '{}')

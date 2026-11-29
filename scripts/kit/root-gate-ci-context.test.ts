@@ -8,10 +8,12 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { kitUpgraded, linkedProductInput } from './root-gate-ci-context'
 import { rootGateLaunch } from './root-gate-recipe'
 
 type BaseMove = 'none' | 'advanced' | 'unrelated'
@@ -281,4 +283,66 @@ fixture((repo, env, change) => {
   assert.notEqual(missing.status, 0)
   assert.match(missing.stderr, /missing pull-request event payload/)
 })
+
+// The pin is read as preflight reads it, and a symlink on the path of a Product input is a
+// change that Git paths cannot show.
+function kitPins() {
+  for (const key of Object.keys(process.env)) if (key.startsWith('GIT_')) delete process.env[key]
+  Object.assign(process.env, {
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_CONFIG_GLOBAL: '/dev/null',
+    GIT_AUTHOR_NAME: 'Fixture',
+    GIT_AUTHOR_EMAIL: 'root-gate@example.invalid',
+    GIT_COMMITTER_NAME: 'Fixture',
+    GIT_COMMITTER_EMAIL: 'root-gate@example.invalid',
+  })
+  const repo = mkdtempSync(join(tmpdir(), 'root-kit-pin-'))
+  const git = (...args: string[]) => {
+    const result = spawnSync('git', args, { cwd: repo, encoding: 'utf8' })
+    assert.equal(result.status, 0, result.stderr)
+    return result.stdout.trim()
+  }
+  // Each tree holds exactly the given files and links.
+  const tree = (files: Record<string, string>, links: Record<string, string> = {}) => {
+    for (const name of readdirSync(repo)) {
+      if (name !== '.git') rmSync(join(repo, name), { recursive: true, force: true })
+    }
+    for (const [path, text] of Object.entries(files)) {
+      mkdirSync(dirname(join(repo, path)), { recursive: true })
+      writeFileSync(join(repo, path), text)
+    }
+    for (const [path, target] of Object.entries(links)) {
+      mkdirSync(dirname(join(repo, path)), { recursive: true })
+      symlinkSync(target, join(repo, path))
+    }
+    git('add', '--all')
+    git('commit', '-qm', 'tree', '--allow-empty')
+    return git('rev-parse', 'HEAD')
+  }
+  try {
+    git('init', '-q')
+    const sha = 'a'.repeat(40)
+    const kit = tree({ 'README.md': 'kit\n' })
+    const plain = tree({ [marker]: pin(sha), 'apps/web/package.json': '{}' })
+    const padded = tree({ [marker]: pin(` ${sha.toUpperCase()} `), 'apps/web/package.json': '{}' })
+    const linkedMarker = tree(
+      { 'real/inheritance.json': pin(sha) },
+      { 'config/product': '../real' },
+    )
+    const linkedManifest = tree(
+      { [marker]: pin(sha), 'apps/web/manifest.json': '{}' },
+      { 'apps/web/package.json': 'manifest.json' },
+    )
+    assert.equal(kitUpgraded(repo, kit, kit), false, 'no marker on either side')
+    assert.equal(kitUpgraded(repo, plain, padded), false, 'padded uppercase pin')
+    assert.equal(kitUpgraded(repo, plain, linkedMarker), true, 'linked marker directory')
+    assert.equal(kitUpgraded(repo, linkedMarker, linkedMarker), true, 'linked on both sides')
+    assert.equal(linkedProductInput(repo, plain), false, 'regular Product inputs')
+    assert.equal(linkedProductInput(repo, linkedMarker), true, 'linked configuration tree')
+    assert.equal(linkedProductInput(repo, linkedManifest), true, 'linked App manifest')
+  } finally {
+    rmSync(repo, { recursive: true, force: true })
+  }
+}
+kitPins()
 console.log('PR coverage selection fixtures passed')
