@@ -11,8 +11,9 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ### CI
 
-- The opt-in Staging pin workflow advances `staging` from `deploy/main` without rewriting
-  history or bypassing the checks for `deploy/staging` (go-silex/unkillable-kit#281).
+- The opt-in Staging pin advances existing `staging` from `deploy/main` pushes by the
+  configured CI App bot only. Human break-glass pushes do not propagate; the normal
+  `deploy/staging` checks still apply (go-silex/unkillable-kit#281).
 - **Product action:** To opt in, add `config/product/staging-pin.json` with `{"enabled": true}`
   on `main`. If the pin fails because `staging` carries content of its own, sync it manually
   without rewriting history.

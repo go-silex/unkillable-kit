@@ -13,14 +13,14 @@
 
 **Status**
 
-| Surface                            | Today                                                                                                                                              |
-| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Protocol (this page)               | Normative                                                                                                                                          |
-| Kit `apps/example-*/wrangler.toml` | Top-level = **local** · `[env.production]` = showcase · **no** `[env.staging]`                                                                     |
-| Kit git                            | **`main` only.** There is no kit `staging` branch. Do not create one on the kit to “match the docs”.                                               |
-| Kit CD (`scripts/kit/cf-builds/*`) | Refuses any branch ≠ `deploy/main` (CI-gated) · **always** `--env production`. Copying it onto a product `staging` branch writes **production** D1 |
-| Product `apps/<product>-*`         | Owns `[env.staging]` / `[env.production]` (new files, zero-edit)                                                                                   |
-| Product git                        | **Trunk.** PRs land on `main`. Optional staging CD is a fast-forward pin `staging` from `main`, not a second landing branch.                       |
+| Surface                            | Today                                                                                                                         |
+| ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| Protocol (this page)               | Normative                                                                                                                     |
+| Kit `apps/example-*/wrangler.toml` | Top-level = **local** · `[env.production]` = showcase · **no** `[env.staging]`                                                |
+| Kit git                            | **`main` only.** Do not create `staging` in the Kit.                                                                          |
+| Kit CD (`scripts/kit/cf-builds/*`) | Requires CI-gated `deploy/main` and always uses `--env production`; copying it to Product `staging` writes **production** D1. |
+| Product `apps/<product>-*`         | Owns `[env.staging]` / `[env.production]` (new files, zero-edit).                                                             |
+| Product git                        | **Trunk.** PRs land on `main`. Optional staging CD pins `staging` from `deploy/main`, not a second landing branch.            |
 
 Provisioning kit example staging is **B4**. Products do not wait — they add `[env.staging]` in **product** wrangler and **product** CD.
 
@@ -94,7 +94,7 @@ SPA `VITE_API_URL` is baked at **build** time. Separate staging SPA **requires**
 | **staging-train**       | `staging`; `/promote` → `main`                    | `deploy/staging`   | `deploy/main`         |
 | **trunk + staging pin** | `main`; pin optional `staging` from `deploy/main` | `deploy/staging`   | `deploy/main`         |
 
-**CD never builds `main` or `staging` directly** (Roxabi/roxabi-boilerplate-cf#256).
+**CD never builds `main` or `staging` directly.**
 The inherited **Deploy gate** fast-forwards `deploy/<branch>` to the newest first-parent
 descendant with green CI, Secret scan and required Product workflows
 (`config/product/deploy-gate.json`), and no red Secret scan in the range.
@@ -107,9 +107,12 @@ the showcase uses `deploy/main` only until B4.
 ### Staging pin (opt-in)
 
 Add Product-owned `config/product/staging-pin.json` with `{"enabled": true}` on `main`
-(go-silex/unkillable-kit#281). `staging-pin.yml` reads `deploy/main` on promotion or manual
-dispatch. Absent config skips; invalid config or missing `staging` fails. Create `staging`
-manually from an admitted commit before opting in. A **staging-train** must not opt in.
+(go-silex/unkillable-kit#281). `staging-pin.yml` reads the exact `deploy/main` push SHA.
+It only writes when the sender is the configured CI App bot; human break-glass pushes
+do not propagate. Rerun a promotion run to recover, or wait for the next promotion.
+Absent config skips; invalid config or missing `staging` fails. Create `staging` from
+an admitted commit before opting in; the workflow never creates it. A **staging-train**
+must not opt in.
 
 1. `staging` contains `deploy/main`: no-op.
 2. `staging` is its ancestor: fast-forward.
@@ -117,8 +120,8 @@ manually from an admitted commit before opting in. A **staging-train** must not 
 4. Conflict or a different tree: no push or PR. Admit intended changes on `main` and rerun
    after promotion, or reconcile `staging` manually without rewriting history.
 
-This workflow's CI App token only pushes `staging`, never with force. Normal checks and the Deploy gate
-still control `deploy/staging`.
+The pin uses a plain push and refuses if the evaluated `staging` tip has changed or gone.
+Normal checks and the Deploy gate still control `deploy/staging`.
 
 ### Builds (product) — two projects, never one Worker’s “non-production”
 

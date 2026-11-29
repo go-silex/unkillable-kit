@@ -85,14 +85,25 @@ no_push() {
 
 read_decision() {
   decide
-  result="$(<"$output")"
-  result="${result#push=}"
-  [[ "$result" =~ ^[a-f0-9]{40}$ ]]
+  local oid
+  local -a decision
+  oid="$(git -C "$runner" rev-parse HEAD)"
+  mapfile -t decision <"$output"
+  local pattern="^[a-f0-9]{${#oid}}$"
+  [[ "${#decision[@]}" == 2 && "${decision[0]}" == push=* && "${decision[1]}" == staging=* ]]
+  result="${decision[0]#push=}"
+  evaluated="${decision[1]#staging=}"
+  [[ "$result" =~ $pattern && "$evaluated" =~ $pattern ]]
+  assert_equal "$evaluated" "$(staging)"
+}
+
+push_staging() {
+  (cd "$runner" && STAGING="$evaluated" SHA="$result" bash "$ROOT/scripts/kit/push-staging.sh")
 }
 
 push_decision() {
   read_decision
-  git -C "$runner" push -q origin "$result:refs/heads/staging"
+  push_staging
   assert_equal "$(staging)" "$result"
 }
 
@@ -154,22 +165,39 @@ push_decision
 assert_equal "$result" "$deploy"
 echo 'PASS: staging fast-forwards directly to deploy/main'
 
-fixture concurrent-divergence
+fixture concurrent-advance
+printf 'intermediate\n' >"$work/intermediate.txt"
+commit 'intermediate source commit'
+advanced="$(git -C "$work" rev-parse HEAD)"
 promote '{"enabled":true}'
 set_staging "$base"
 checkout
 read_decision
 assert_equal "$result" "$deploy"
-git -C "$work" switch -q --detach "$base"
-git -C "$work" commit -qm 'concurrent staging change' --allow-empty
-set_staging HEAD
+# The new remote tip is an ancestor of the proposed push: plain Git would accept it.
+set_staging "$advanced"
 stage="$(staging)"
-if git -C "$runner" push -q origin "$result:refs/heads/staging" 2>/dev/null; then
-  echo 'Plain push unexpectedly rewrote staging' >&2
+if message="$(push_staging 2>&1)"; then
+  echo 'Guarded push unexpectedly accepted a stale decision' >&2
   exit 1
 fi
+[[ "$message" == *'staging changed or was deleted'* ]]
 assert_equal "$(staging)" "$stage"
-echo 'PASS: the plain push rejects a concurrently diverged staging tip'
+echo 'PASS: guarded push refuses a staging tip advanced after evaluation'
+
+fixture concurrent-deletion
+promote '{"enabled":true}'
+set_staging "$base"
+checkout
+read_decision
+git -C "$work" push -q origin --delete staging
+if message="$(push_staging 2>&1)"; then
+  echo 'Guarded push unexpectedly recreated staging' >&2
+  exit 1
+fi
+[[ "$message" == *'staging changed or was deleted'* ]]
+if staging 2>/dev/null; then exit 1; fi
+echo 'PASS: guarded push refuses to recreate staging after concurrent deletion'
 
 fixture identical-tree
 git -C "$work" switch -q --detach "$base"

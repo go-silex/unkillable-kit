@@ -76,7 +76,7 @@ function describeConflicts(output: string): string {
   return `Merge conflicts: ${Array.from(paths, (path) => JSON.stringify(path)).join(', ')}.`
 }
 
-function decide(): string | undefined {
+function decide(): { push: string; staging: string } | undefined {
   const deploy = requireGit(git(['rev-parse', 'HEAD']), 'resolve checked-out deploy/main').trim()
   if (!optedIn(deploy)) {
     console.log(`::notice title=Staging pin disabled::deploy/main has no ${configPath}.`)
@@ -96,7 +96,7 @@ function decide(): string | undefined {
     )
     return
   }
-  if (isAncestor(staging, deploy)) return deploy
+  if (isAncestor(staging, deploy)) return { push: deploy, staging }
 
   const merge = git(['merge-tree', '--write-tree', '--name-only', '-z', staging, deploy])
   if (merge.status === 1) throw new Error(`${describeConflicts(merge.text)} ${manualSync}`)
@@ -111,7 +111,7 @@ function decide(): string | undefined {
     )
   }
 
-  return requireGit(
+  const push = requireGit(
     git(
       [
         'commit-tree',
@@ -135,14 +135,15 @@ function decide(): string | undefined {
     ),
     'git commit-tree',
   ).trim()
+  return { push, staging }
 }
 
 try {
-  const sha = decide()
-  if (sha) {
+  const decision = decide()
+  if (decision) {
     const output = process.env.GITHUB_OUTPUT
     if (!output) throw new Error('GITHUB_OUTPUT is required to emit a push decision.')
-    appendFileSync(output, `push=${sha}\n`)
+    appendFileSync(output, `push=${decision.push}\nstaging=${decision.staging}\n`)
   }
 } catch (error) {
   const message = (error instanceof Error ? error.message : String(error))

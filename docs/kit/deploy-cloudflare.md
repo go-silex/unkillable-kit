@@ -35,18 +35,16 @@ dev → PR → GitHub CI (validate:full)       # prove quality
 | -------- | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------- |
 | **CI**   | GitHub Actions `ci.yml` · `secret-scan.yml`                        | lint, typecheck, tests, banlist, zero-edit, secret scan — **no deploy**                                                   |
 | **Gate** | GitHub Actions `deploy-gate.yml` → `scripts/kit/promote-deploy.ts` | moves `deploy/main`, fast-forward only, to a SHA whose required push workflows (including `ci` and Secret scan) are green |
-| **Pin**  | GitHub Actions `staging-pin.yml`                                   | opt-in: moves `staging` from `deploy/main`; the Deploy gate still owns `deploy/staging`                                   |
+| **Pin**  | GitHub Actions `staging-pin.yml`                                   | opt-in: pins `staging` from the Deploy gate’s `deploy/main` push                                                          |
 | **CD**   | **Cloudflare**                                                     | clone `deploy/main`, `bun install`, migrate D1, `wrangler deploy`, Vite build + Pages                                     |
 | **Live** | Cloudflare                                                         | Worker `boilerplate-api`, Pages `boilerplate`, D1/R2                                                                      |
 
 **No** GitHub deploy job, **no** `kit-deploy` artifact, **no** `CLOUDFLARE_API_TOKEN` on GH.
 
-For Products on **trunk + staging pin**, add `config/product/staging-pin.json` with
-`{"enabled": true}` on `main` to automate the pin from the next promoted `deploy/main`.
-The workflow leaves an already-contained source alone, fast-forwards `staging`, or
-pushes an identical-tree merge. Conflicts or `staging`-only content fail without a push;
-see [Staging pin](./environments.md#staging-pin-opt-in) for manual recovery
-(go-silex/unkillable-kit#281).
+For **trunk + staging pin**, add Product-owned `config/product/staging-pin.json` with
+`{"enabled": true}` on `main` (go-silex/unkillable-kit#281). The exact CI App push is the
+source: no-op, direct fast-forward, identical-tree merge, or red on conflict or a different
+tree. Human break-glass pushes do not propagate. See [Staging pin](./environments.md#staging-pin-opt-in).
 
 ### “Only when CI is green”
 
@@ -244,12 +242,12 @@ The current Kit Node major is 26. Before a Kit Node upgrade reaches a project's 
 
 **Pages only:** update `BUN_VERSION` per project just before the Bun bump reaches the branch that feeds its `deploy/<branch>` (`main` for production, `staging` for staging). The Deploy gate promotes the commit once CI is green. Until then, a rebuild of the old commit with the new value fails the Bun check.
 
-| Model ([environments.md](./environments.md) §4) | Order for Pages projects                                                                                              |
-| ----------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| Kit HEAD (`deploy/main` only)                   | Set the showcase Pages variable, then push `main`.                                                                    |
-| Trunk + staging pin (opted in)                  | Set both Pages variables before pushing `main`; the Staging pin can advance `staging` as soon as `deploy/main` moves. |
-| Trunk + staging pin (manual)                    | Set production Pages variables before pushing `main` and staging Pages variables before syncing `staging` manually.   |
-| Staging-train                                   | Set staging Pages variables, then land on `staging`; set production Pages variables, then `/promote` to `main`.       |
+| Model ([environments.md](./environments.md) §4) | Order for Pages projects                                                                                            |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| Kit HEAD (`deploy/main` only)                   | Set the showcase Pages variable, then push `main`.                                                                  |
+| Trunk + staging pin (opted in)                  | Set both Pages variables before pushing `main`; the next Deploy gate promotion can advance `staging`.               |
+| Trunk + staging pin (manual)                    | Set production Pages variables before pushing `main` and staging Pages variables before syncing `staging` manually. |
+| Staging-train                                   | Set staging Pages variables, then land on `staging`; set production Pages variables, then `/promote` to `main`.     |
 
 A kit Bun bump reaches products through the inherited root `package.json` ([product-consumer-contract.md](./product-consumer-contract.md) § Pulling kit upgrades).
 
