@@ -387,12 +387,12 @@ function fixtures() {
       mkdirSync(join(mutant, directory), { recursive: true })
     }
     // The scanner resolves yaml from the flows package: link that base and its install only.
-    for (const path of [
-      'packages/flows/package.json',
-      'packages/flows/node_modules',
-      'scripts/kit/lib',
+    for (const [source, dest] of [
+      [join(kitRoot, 'packages/flows/package.json'), 'packages/flows/package.json'],
+      [join(kitRoot, 'packages/flows/node_modules'), 'packages/flows/node_modules'],
+      [join(kitRoot, 'scripts/kit/lib'), 'scripts/kit/lib'],
     ]) {
-      symlinkSync(join(kitRoot, path), join(mutant, path))
+      symlinkSync(source, join(mutant, dest))
     }
     const mutantScanner = join(mutant, 'scripts/kit/check-stack-contract.ts')
     const source = readFileSync(scanner, 'utf8')

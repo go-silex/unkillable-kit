@@ -5,6 +5,7 @@ import {
   cpSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   symlinkSync,
@@ -271,6 +272,25 @@ try {
   let head = commit('source')
   assert.equal(select('--base', base, '--head', head), SKIP, 'unrelated source skips')
   const originalBranch = git('symbolic-ref', '--short', 'HEAD')
+  git('checkout', '-qb', 'real-selector-references')
+  const kitScripts = join(source, 'scripts/kit')
+  for (const entry of readdirSync(kitScripts, { withFileTypes: true })) {
+    if (entry.isFile() && /^test-.*\.(sh|ts|mjs|cjs)$|\.test\.(ts|mjs|cjs)$/.test(entry.name)) {
+      cpSync(join(kitScripts, entry.name), join(root, 'scripts/kit', entry.name))
+    }
+  }
+  let liveSuites = commit('copy live checkout self-tests')
+  for (const path of ['event.json', 'CHANGELOG.md', join('apps/example-web/src', 'main.tsx')]) {
+    put(path, 'unrelated')
+    const unrelated = commit(`only an unrelated change to ${path}`)
+    assert.equal(
+      select('--base', liveSuites, '--head', unrelated),
+      SKIP,
+      `real suites: ${path} skips`,
+    )
+    liveSuites = unrelated
+  }
+  git('checkout', '-q', originalBranch)
   git('checkout', '-qb', 'selector-reference-fixtures')
   put('scripts/kit/product-root-gate.test.ts', "const root = tempDir(); join(root, 'event.json')\n")
   put(

@@ -40,20 +40,26 @@ function createConfig(runtime: string): string {
   }
 }
 
-// A hook can export paths to a real repository. Pass only fixture-owned Git settings.
-// receive-pack/upload-pack can clear numbered config, so use a global file as well.
-export function hermeticGitEnv(source = process.env): NodeJS.ProcessEnv {
-  const env = { ...source }
+function isolateGit(env: NodeJS.ProcessEnv): void {
+  // A hook can export paths to a real repository. Keep only fixture-owned Git settings.
   for (const key of Object.keys(env)) if (key.startsWith('GIT_')) delete env[key]
 
-  const config = createConfig(env.XDG_RUNTIME_DIR || env.TMPDIR || '/tmp')
-
+  // receive-pack/upload-pack can clear numbered config, so use a global file as well.
+  env.GIT_CONFIG_GLOBAL = createConfig(env.XDG_RUNTIME_DIR || env.TMPDIR || '/tmp')
   env.GIT_CONFIG_NOSYSTEM = '1'
-  env.GIT_CONFIG_GLOBAL = config
   env.GIT_CONFIG_KEY_0 = 'maintenance.auto'
   env.GIT_CONFIG_VALUE_0 = 'false'
   env.GIT_CONFIG_KEY_1 = 'gc.auto'
   env.GIT_CONFIG_VALUE_1 = '0'
   env.GIT_CONFIG_COUNT = '2'
+}
+
+export function hermeticGitEnv(source = process.env): NodeJS.ProcessEnv {
+  const env = { ...source }
+  isolateGit(env)
   return env
 }
+
+// Like sourcing the Bash helper, importing this module protects implicit child
+// environments too. Callers can still build an explicit environment for a fixture.
+isolateGit(process.env)

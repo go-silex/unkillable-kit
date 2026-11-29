@@ -29,40 +29,51 @@ function requireGit(args: string[], env = clean) {
   return chomp(result.stdout)
 }
 
-function harnesses(directory: string): string[] {
+const createsRepo = /\b(?:git|requireGit)\b[^\n]*\b(?:init|clone)\b/
+const importsGitHelper = /\b(?:from|import)\s*['"]\.\/(?:lib\/)?hermetic-git(?:\.ts)?['"]/
+
+function inspectHarness(path: string, shell: boolean): { path: string; isolated: boolean }[] {
+  const source = readFileSync(path, 'utf8')
+  if (shell) {
+    return createsRepo.test(source)
+      ? [{ path, isolated: /lib\/hermetic-git\.sh/.test(source) }]
+      : []
+  }
+  const libraries = [
+    ...source.matchAll(/\b(?:from|import)\s*['"]\.\/lib\/([\w-]+)(?:\.ts)?['"]/g),
+  ].map(([, lib]) => readFileSync(join(scripts, 'lib', `${lib}.ts`), 'utf8'))
+  const inputs = [source, ...libraries]
+  return inputs.some((input) => createsRepo.test(input))
+    ? [{ path, isolated: inputs.some((input) => importsGitHelper.test(input)) }]
+    : []
+}
+
+function harnesses(directory: string): { path: string; isolated: boolean }[] {
   return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
     const path = join(directory, entry.name)
     if (entry.isDirectory()) return harnesses(path)
-    if (entry.name.endsWith('.ts') && directory !== scripts) return []
+    const shell = entry.name.endsWith('.sh')
+    if (!shell && directory !== scripts) return []
     if (!/^test-.*\.(?:sh|ts)$/.test(entry.name)) return []
-    return /\b(?:git|requireGit)\b[^\n]*\b(?:init|clone)\b/.test(readFileSync(path, 'utf8'))
-      ? [path]
-      : []
+    return inspectHarness(path, shell)
   })
 }
 
 suite.test('helper exists at scripts/kit/lib/hermetic-git.ts', () => {
   assert.ok(statSync(join(scripts, 'lib/hermetic-git.ts')).isFile())
 })
-const discovered = harnesses(scripts).sort()
+const discovered = harnesses(scripts).sort((a, b) => a.path.localeCompare(b.path))
 suite.test(`discovered ${discovered.length} harness(es) that create git repos`, () => {
   assert.ok(discovered.length > 0, 'discovery found zero harnesses')
 })
-for (const harness of discovered) {
-  const name = basename(harness)
+for (const { path, isolated } of discovered) {
+  const name = basename(path)
   if (name === 'test-hermetic-git.ts') continue
   const shell = name.endsWith('.sh')
   suite.test(`${name} ${shell ? 'sources hermetic-git.sh' : 'uses hermetic-git.ts'}`, () => {
-    const source = readFileSync(harness, 'utf8')
-    if (shell) return assert.match(source, /lib\/hermetic-git\.sh/)
-    if (/from ['"]\.\/lib\/hermetic-git(?:\.ts)?['"]/.test(source)) return
-    // A shared fixture library may own the Git environment for its suites.
-    const libraries = [...source.matchAll(/from ['"]\.\/lib\/([\w-]+)(?:\.ts)?['"]/g)].map(
-      ([, lib]) => readFileSync(join(scripts, 'lib', `${lib}.ts`), 'utf8'),
-    )
     assert.ok(
-      libraries.some((lib) => /from ['"]\.\/hermetic-git(?:\.ts)?['"]/.test(lib)),
-      `${name} must import lib/hermetic-git.ts directly or through a fixture library`,
+      isolated,
+      `${name} must use the hermetic Git helper directly or through a fixture library`,
     )
   })
 }
@@ -114,6 +125,50 @@ try {
     assert.deepEqual(sentinel(), before)
     assert.equal(requireGit(['-C', main, 'config', '--local', 'core.bare']), 'false')
     assert.equal(chomp(git(['-C', main, 'config', '--local', 'user.email']).stdout), '')
+    assert.ok(statSync(join(fixture, '.git')).isDirectory())
+  })
+
+  suite.test('fixture library import makes implicit Git environments hermetic', () => {
+    const { worktree, fixture, inherited, mainGit, object, sentinel } = linkedWorktree('implicit')
+    const before = sentinel()
+    const result = run(
+      process.execPath,
+      [
+        '--no-env-file',
+        `--config=${join(kitRoot, 'config/kit/bunfig.gates.toml')}`,
+        '-e',
+        `
+          import assert from 'node:assert/strict'
+          import { spawnSync } from 'node:child_process'
+          import { repo } from ${JSON.stringify(join(scripts, 'lib/quality-gate-fixture.ts'))}
+          const [fixture, object] = process.argv.slice(-2)
+          assert.equal(process.env.GIT_CONFIG_NOSYSTEM, '1')
+          for (const key of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY']) {
+            assert.equal(process.env[key], undefined, key)
+          }
+          repo(fixture, 'implicit-env')
+          const git = (...args) => spawnSync('git', args, { cwd: fixture, encoding: 'utf8' })
+          assert.equal(git('config', '--get', 'maintenance.auto').stdout.trim(), 'false')
+          assert.equal(git('cat-file', '-t', object).status, 128)
+        `,
+        '--',
+        fixture,
+        object,
+      ],
+      {
+        env: {
+          ...clean,
+          GIT_DIR: inherited,
+          GIT_WORK_TREE: worktree,
+          GIT_COMMON_DIR: mainGit,
+          GIT_INDEX_FILE: join(inherited, 'index'),
+          GIT_OBJECT_DIRECTORY: join(mainGit, 'objects'),
+        },
+        mergeOutput: true,
+      },
+    )
+    assert.deepEqual(sentinel(), before)
+    assert.equal(result.code, 0, result.stdout)
     assert.ok(statSync(join(fixture, '.git')).isDirectory())
   })
 
