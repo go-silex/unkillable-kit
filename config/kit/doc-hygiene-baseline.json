@@ -92,7 +92,7 @@
   "docs/kit/security-dependabot.md": {
     "overLimitLines": 10,
     "maxLineBytes": 732,
-    "fileBytes": 24027
+    "fileBytes": 24025
   },
   "docs/kit/standards/stack.md": {
     "overLimitLines": 50,

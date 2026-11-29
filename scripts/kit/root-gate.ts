@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { lstatSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
+import { lockProvenanceRefusal } from './check-lock-provenance'
 import { committedPaths, hasAppManifestAt, pullRequestCheckout } from './root-gate-ci-context'
 import { kitAppPrefixes, productAppWorkspaces } from './root-gate-enrollment'
 import { mergeParts, runPart } from './root-gate-parts'
@@ -62,6 +63,12 @@ function recipe(args: string[]) {
     runnerHash: hash(
       [
         'root-gate.ts',
+        'check-lock-provenance.ts',
+        'lib/jsonc-strict.ts',
+        ...readdirSync(join(import.meta.dirname, 'lock-provenance'))
+          .filter((name) => name.endsWith('.ts'))
+          .sort()
+          .map((name) => `lock-provenance/${name}`),
         ...readdirSync(import.meta.dirname)
           .filter((name) => /^root-gate-.*\.ts$/.test(name) && !name.endsWith('.test.ts'))
           .sort(),
@@ -412,6 +419,8 @@ function joinReceipts(
 try {
   const refusal = bunfigRefusal(root)
   if (refusal) fail(refusal)
+  const lockRefusal = lockProvenanceRefusal(root)
+  if (lockRefusal) fail(lockRefusal)
   const args = process.argv.slice(2)
   const current = recipe(args)
   const provided = args.slice(0, current.tasks.length)
