@@ -15,32 +15,28 @@ export const gateFlags = ['--no-env-file', '--config=config/kit/bunfig.gates.tom
 export const rootGateLaunch = `bun ${gateFlags.join(' ')} run scripts/kit/root-gate.ts`
 
 export const scannerEnvOverrides = [
-  // Fixture roots must not redirect a scanner away from the checkout.
-  'ACTIONS_PIN_ROOT',
-  'ADR_FRONTMATTER_ROOT',
-  'BAR_SSOT_ROOT',
-  'BUN_VERSION_ROOT',
-  'DEBT_ROOT',
-  'DOC_HYGIENE_ROOT',
-  'EXTRACT_ROOT',
-  'IMPORT_BOUNDARY_ROOT',
-  'LOCK_PROVENANCE_ROOT',
-  'LOCK_RANGES_ROOT',
-  'MIGRATIONS_CONTRACT_ROOT',
-  'QUALIFIED_REFS_ROOT',
-  'STACK_CONTRACT_ROOT',
-  'TSCONFIG_ORPHANS_ROOT',
-  'TS_MAJOR_ROOT',
-  'WRANGLER_MIG_ROOT',
-  'ZERO_EDIT_ROOT',
   // Debt settings must not downgrade suppressions or disable or defer expiry checks.
   'DEBT_UNTAGGED_MODE',
   'DEBT_EXPIRY_MODE',
   'DEBT_EXPIRY_MONTHS',
   // Extraction and zero-edit must enforce the checkout's rules, not invoker policy.
   'EXTRACT_ORPHAN_FAIL',
+  'EXTRACT_MODE',
+  'EXTRACT_HARNESS_SENTINEL',
   'ZERO_EDIT_ZONES_FILE',
+  'ZERO_EDIT_MODE',
+  'ZERO_EDIT_HARNESS_SENTINEL',
+  // The Root gate checks this checkout's AGENTS.md, not an alternate file.
+  'AGENTS_ADR_FILE',
+  // The quality gate launch already fixes mode and clears the fixture settings.
+  'QG_FILE_HARNESS_SENTINEL',
+  // A staged file list is internal scratch state, never an inherited cleanup target.
+  'STAGED_NUL',
 ] as const
+
+export function isRootEnvName(name: string): boolean {
+  return name === 'ROOT' || name.endsWith('_ROOT')
+}
 
 /**
  * The environment of a task. Bun reads `BUN_OPTIONS` in every runtime, so `--no-env-file` there
@@ -54,6 +50,9 @@ export function gateEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv
     ...env,
     ROOT_GATE_INVOKER_BUN_OPTIONS: invoker,
     BUN_OPTIONS: [invoker, '--no-env-file'].filter(Boolean).join(' '),
+  }
+  for (const name of Object.keys(taskEnv)) {
+    if (isRootEnvName(name)) delete taskEnv[name]
   }
   for (const name of scannerEnvOverrides) delete taskEnv[name]
   return taskEnv

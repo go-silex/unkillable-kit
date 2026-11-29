@@ -6,8 +6,10 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ### Root
 
-- Root gate tasks ignore inherited scanner root and policy overrides; scanner self-tests
-  can still set them when invoking scanners directly (go-silex/unkillable-kit#273).
+- Root gate tasks drop inherited `ROOT` and `*_ROOT` variables, debt mode and expiry overrides,
+  extraction and zero-edit harness modes and sentinels, the extraction orphan toggle, alternate
+  zero-edit zones and AGENTS files, and file-length harness and staged-file scratch variables.
+  Direct scanner calls still accept fixture settings (go-silex/unkillable-kit#273).
 
 ## unkillable-kit/v0.16.0 — 2026-11-29
 
