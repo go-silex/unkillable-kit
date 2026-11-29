@@ -35,6 +35,8 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 - **Product action:** Products may switch Cloudflare dashboard build commands and deploy scripts
   to the `require-bun-version.ts` and `require-deploy-sha.ts` commands documented in the deploy
   runbooks. The corresponding `.sh` paths remain compatibility shims until go-silex/unkillable-kit#308.
+- The ordered coverage and local one-shot design-system smoke runners now use Bun and TypeScript.
+  `bun run test:coverage` and `bun run test:e2e:ci` are unchanged (go-silex/unkillable-kit#306).
 - Kit gate self-tests now run on Bun with the existing `bun run test:*` commands
   (go-silex/unkillable-kit#306).
 
