@@ -276,7 +276,12 @@ function writeScannerFixture(fixture: string) {
     '// biome-ignore lint/suspicious/noExplicitAny: probe\nexport const gateProbe: any = 1\n',
   )
   writeAdditionalProbes(fixture)
-  const git = spawnSync('git', ['init', '-q'], { cwd: fixture, encoding: 'utf8' })
+  // A Git hook exports GIT_DIR: an inherited environment would reinitialize the invoking repository.
+  const git = spawnSync('git', ['init', '-q'], {
+    cwd: fixture,
+    env: { PATH: process.env.PATH, HOME: fixture },
+    encoding: 'utf8',
+  })
   assert.equal(git.status, 0, git.stderr)
 }
 
