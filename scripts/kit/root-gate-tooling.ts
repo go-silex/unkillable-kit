@@ -49,8 +49,8 @@ export const toolingSeconds: ReadonlyMap<string, number> = new Map([
   ['test:file-length', 2],
   ['test:pin-staging', 2], // Local median of three runs, rounded as above; no hosted samples yet.
   ['test:coverage-order', 2], // Local median of three runs: 1.52 s, rounded as above.
+  ['test:e2e-ci-runner', 2], // Local median of three runs: 2.21 s, rounded as above.
   ['test:ts-major', 1],
-  ['test:e2e-ci-runner', 1], // Local median of three runs: 0.51 s, rounded as above.
   ['test:dependabot-alert-slack', 1],
   ['test:merge-gate', 1],
   ['test:deny-upstream', 1],

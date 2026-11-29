@@ -1,4 +1,4 @@
-// CP-COVERAGE-ORDER: characterize list-only output in isolated Kit and Product fixtures.
+// CP-COVERAGE-ORDER: characterize listing and execution in isolated Kit and Product fixtures.
 import assert from 'node:assert/strict'
 import { type SpawnSyncReturns, spawnSync } from 'node:child_process'
 import {
@@ -22,7 +22,7 @@ const FLAGS = ['--no-env-file', '--config=config/kit/bunfig.gates.toml', 'run']
 const TMP = mkdtempSync(join(tmpdir(), 'kit-coverage-order-'))
 const env = { ...process.env }
 // A pre-push hook can export these; a fixture commit must never move its branch.
-for (const key of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE']) delete env[key]
+for (const key of Object.keys(env)) if (key.startsWith('GIT_')) delete env[key]
 let passed = 0
 let failed = 0
 let nextTree = 0
@@ -324,6 +324,7 @@ function run(): void {
       const consumer = makeTree('apps/acme-api')
       put(consumer, orderFile, 'medium apps/acme-api')
       copy(consumer, SELF)
+      copy(consumer, 'scripts/kit/print-coverage-summary.ts')
       const live = output(bun(consumer, RUNNER, { COVERAGE_LIST_ONLY: '1' }))
       const kitOnly = output(bun(consumer, RUNNER, { COVERAGE_LIST_KIT: '1' }))
       assert.ok(
@@ -363,6 +364,29 @@ function run(): void {
     }
     assert.equal(existsSync(probe), false)
     assert.equal(readFileSync(join(nodeLess, 'coverage/keep'), 'utf8'), 'preexisting\n')
+  })
+
+  test('coverage starts each workspace in the listed execution order', () => {
+    const tree = makeTree('apps/acme-api')
+    put(tree, orderFile, 'high apps/acme-api')
+    const tool = 'bin/bunx'
+    put(tree, tool, '#!/bin/sh\nprintf "%s\\n" "$PWD" >> "$TRACE"')
+    chmodSync(join(tree, tool), 0o700)
+    copy(tree, 'scripts/kit/print-coverage-summary.ts')
+    const trace = join(tree, 'trace')
+    const listed = output(bun(tree, RUNNER, { COVERAGE_LIST_ONLY: '1' })).split('\n')
+    output(
+      bun(tree, RUNNER, {
+        COVERAGE_PART: '1/2',
+        COVERAGE_BLOB: join(tree, 'result.json'),
+        PATH: `${join(tree, 'bin')}:${env.PATH ?? ''}`,
+        TRACE: trace,
+      }),
+    )
+    assert.equal(
+      readFileSync(trace, 'utf8'),
+      `${listed.map((workspace) => join(tree, workspace)).join('\n')}\n`,
+    )
   })
 
   const links = makeTree()

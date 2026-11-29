@@ -34,7 +34,7 @@ const smokeLog = 'e2e-ci: run design-system smoke'
 const program = `#!${process.execPath}
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
-const { FIXTURE, FAIL_AT, E2E_API_URL, E2E_BASE_URL } = process.env
+const { FIXTURE, FAIL_AT, PROBE_MODE, PROBE_STATUS, E2E_API_URL, E2E_BASE_URL } = process.env
 const executable = basename(process.argv[1])
 const args = process.argv.slice(2)
 const task = args[args[0] === 'run' ? 1 : 0]
@@ -52,6 +52,17 @@ if (server) {
     await Bun.sleep(5)
   }
   emit('probes')
+  if (PROBE_MODE === 'timeout') process.exit(22)
+  if (PROBE_MODE) {
+    const path = (name) => join(FIXTURE, name)
+    writeFileSync(path('curl.pid'), String(process.pid))
+    process.kill(process.ppid, PROBE_MODE)
+    await Bun.sleep(120)
+    if (!readFileSync(path('apps/example-api/.dev.vars'), 'utf8').startsWith('ENVIRONMENT=development')) process.exit(99)
+    for (const name of ['wrangler', 'vite']) process.kill(Number(readFileSync(path(name + '.pid'), 'utf8')), 0)
+    writeFileSync(path('curl-finished'), PROBE_STATUS)
+    process.exit(Number(PROBE_STATUS))
+  }
 } else {
   emit(task)
   if (task === 'db:migrate') writeFileSync(join(FIXTURE, 'vars-seen'), readFileSync('apps/example-api/.dev.vars'))
@@ -69,10 +80,13 @@ interface Call {
   E2E_BASE_URL: string
 }
 
-function assertCalls(tree: string, exit: number): void {
+function assertCalls(tree: string, exit: number, probeMode: string): void {
   const installed = exit !== 17
   const migrated = installed && exit !== 23
   const seeded = migrated && exit !== 29
+  const api = `${apiUrl}/health`
+  const probes =
+    probeMode === 'timeout' ? Array<string>(90).fill(api) : probeMode ? [api] : [api, `${baseUrl}/`]
   const expected = (cwd: string, args: string[]): Call => ({
     args,
     cwd: join(tree, cwd),
@@ -83,7 +97,10 @@ function assertCalls(tree: string, exit: number): void {
     ['playwright-core', [expected('apps/example-web', ['playwright-core', 'install', 'chromium'])]],
     ['db:migrate', installed ? [expected('', ['run', 'db:migrate'])] : []],
     ['db:seed', migrated ? [expected('', ['run', 'db:seed'])] : []],
-    ['test:e2e:design-system', seeded ? [expected('', ['run', 'test:e2e:design-system'])] : []],
+    [
+      'test:e2e:design-system',
+      seeded && !probeMode ? [expected('', ['run', 'test:e2e:design-system'])] : [],
+    ],
     [
       'wrangler',
       seeded
@@ -116,11 +133,7 @@ function assertCalls(tree: string, exit: number): void {
     ],
     [
       'probes',
-      seeded
-        ? [`${apiUrl}/health`, `${baseUrl}/`].map((url) =>
-            expected('', ['-fsS', '-m', '2', '-o', '/dev/null', url]),
-          )
-        : [],
+      seeded ? probes.map((url) => expected('', ['-fsS', '-m', '2', '-o', '/dev/null', url])) : [],
     ],
   ]
   for (const [name, wanted] of commands) {
@@ -165,7 +178,14 @@ PRESIGN_MODE=mock
   }
 }
 
-function scenario(failAt: string, hadVars: boolean, exit: number, expectedStdout: string[]): void {
+function scenario(
+  failAt: string,
+  hadVars: boolean,
+  exit: number,
+  expectedStdout: string[],
+  probeMode = '',
+  expectedProbeStatus = 0,
+): void {
   const tree = mkdtempSync(join(tmpdir(), 'kit-e2e-fixture-'))
   try {
     for (const dir of [
@@ -181,6 +201,8 @@ function scenario(failAt: string, hadVars: boolean, exit: number, expectedStdout
     if (hadVars) writeFileSync(join(tree, VARS), ORIGINAL)
     for (const tool of ['bun', 'bunx', 'curl'])
       writeFileSync(join(tree, 'bin', tool), program, { mode: 0o700 })
+    // Exercise all 90 probes without a wall-clock wait; the runner still launches sleep.
+    writeFileSync(join(tree, 'bin/sleep'), '#!/bin/sh\nexit 0\n', { mode: 0o700 })
     const result = spawnSync(
       process.execPath,
       ['--no-env-file', `--config=${CONFIG}`, 'run', ENTRY],
@@ -199,16 +221,19 @@ function scenario(failAt: string, hadVars: boolean, exit: number, expectedStdout
           E2E_WEB_PORT: '15173',
           E2E_API_URL: apiUrl,
           E2E_BASE_URL: baseUrl,
+          PROBE_MODE: probeMode,
+          PROBE_STATUS: String(expectedProbeStatus),
         },
       },
     )
     assert.equal(result.status, exit, `${result.error ?? ''}\n${result.stdout}\n${result.stderr}`)
     assert.equal(result.stdout, `${expectedStdout.join('\n')}\n`)
-    assert.equal(result.stderr, failAt ? `fixture failure: ${failAt}\n` : '')
-    assertCalls(tree, exit)
+    assertCalls(tree, exit, probeMode)
     assertEffects(tree, hadVars, exit)
+    assertProbe(tree, probeMode, expectedProbeStatus)
+    assert.equal(result.stderr, expectedStderr(failAt, probeMode))
   } finally {
-    for (const name of ['wrangler', 'vite']) {
+    for (const name of ['wrangler', 'vite', 'curl']) {
       const path = join(tree, `${name}.pid`)
       if (!existsSync(path)) continue
       try {
@@ -219,6 +244,20 @@ function scenario(failAt: string, hadVars: boolean, exit: number, expectedStdout
     }
     rmSync(tree, { recursive: true, force: true })
   }
+}
+
+function assertProbe(tree: string, mode: string, code: number): void {
+  if (!mode || mode === 'timeout') return
+  assert.equal(readFileSync(join(tree, 'curl-finished'), 'utf8'), String(code))
+  const pid = Number(readFileSync(join(tree, 'curl.pid'), 'utf8'))
+  assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' })
+}
+
+function expectedStderr(failAt: string, mode: string): string {
+  if (mode === 'timeout') {
+    return `e2e-ci: timeout waiting for API (${apiUrl}/health)\n--- api log (tail) ---\nwrangler fixture start\n--- web log (tail) ---\nvite fixture start\n`
+  }
+  return failAt ? `fixture failure: ${failAt}\n` : ''
 }
 
 const startup = [installLog, varsLog, migrateLog]
@@ -260,11 +299,47 @@ const cases = [
     31,
     smoke,
   ],
+  [
+    'SIGTERM waits for and reaps a failing readiness probe',
+    '',
+    true,
+    7,
+    [...startup, ...startLog],
+    'SIGTERM',
+    7,
+  ],
+  [
+    'SIGINT waits for and reaps a failing readiness probe',
+    '',
+    true,
+    19,
+    [...startup, ...startLog],
+    'SIGINT',
+    19,
+  ],
+  [
+    'successful probe after signal cannot start smoke',
+    '',
+    true,
+    0,
+    [...startup, ...startLog],
+    'SIGTERM',
+    0,
+  ],
+  [
+    'unready API exhausts exactly 90 probes and exits 1 with log tails',
+    '',
+    true,
+    1,
+    [...startup, ...startLog],
+    'timeout',
+    22,
+  ],
 ] as const
 let failures = 0
-for (const [name, failAt, hadVars, exit, stdout] of cases) {
+for (const [name, failAt, hadVars, exit, stdout, probeMode, probeStatus] of cases) {
   try {
-    scenario(failAt, hadVars, exit, [...stdout])
+    scenario(failAt, hadVars, exit, [...stdout], probeMode, probeStatus)
     console.log(`  PASS: ${name}`)
   } catch (error) {
     failures++

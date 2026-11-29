@@ -1,5 +1,5 @@
 // Local/CI orchestrator for design-system smoke. Not part of validate:full or pre-push.
-import { type ChildProcess, spawn, spawnSync } from 'node:child_process'
+import { type ChildProcess, spawn } from 'node:child_process'
 import {
   appendFileSync,
   closeSync,
@@ -35,7 +35,7 @@ function launch(
   args: string[],
   cwd: string,
   log?: string,
-  quiet = false,
+  output: 'normal' | 'quiet' | 'stderr' = 'normal',
 ): Running {
   const fd = log ? openSync(log, 'w') : undefined
   try {
@@ -44,9 +44,11 @@ function launch(
       env: { ...process.env, E2E_API_URL: API_URL, E2E_BASE_URL: BASE_URL, PWD: cwd },
       stdio:
         fd === undefined
-          ? quiet
-            ? ['inherit', 'inherit', 'ignore']
-            : 'inherit'
+          ? output === 'stderr'
+            ? ['ignore', process.stderr, 'inherit']
+            : output === 'quiet'
+              ? ['inherit', 'inherit', 'ignore']
+              : 'inherit'
           : ['ignore', fd, fd],
     })
     const { promise, resolve } = Promise.withResolvers<number>()
@@ -54,7 +56,7 @@ function launch(
       const missing = error.code === 'ENOENT'
       const message = `${command}: ${missing ? 'command not found' : error.message}`
       if (log) appendFileSync(log, `${message}\n`)
-      else if (!quiet) console.error(message)
+      else if (output === 'normal') console.error(message)
       resolve(missing ? 127 : 126)
     })
     child.once('exit', (code, signal) =>
@@ -72,47 +74,11 @@ class CommandExit extends Error {
   }
 }
 
-function logTail(log: string, label: string, lines: number): void {
-  if (!statSync(log, { throwIfNoEntry: false })?.isFile()) return
-  console.error(`--- ${label} log (tail) ---`)
-  spawnSync('tail', [`-${lines}`, log], { stdio: ['ignore', process.stderr, 'inherit'] })
-}
-
-async function pollOk(url: string, label: string): Promise<void> {
-  for (let attempt = 0; attempt < 90; attempt++) {
-    if (
-      (await launch('curl', ['-fsS', '-m', '2', '-o', '/dev/null', url], ROOT, undefined, true)
-        .done) === 0
-    ) {
-      console.log(`e2e-ci: ready ${label} (${url})`)
-      return
-    }
-    await Bun.sleep(1000)
-  }
-  console.error(`e2e-ci: timeout waiting for ${label} (${url})`)
-  logTail(API_LOG, 'api', 80)
-  logTail(WEB_LOG, 'web', 40)
-  throw new CommandExit(1)
-}
-
 async function main(): Promise<void> {
   process.chdir(ROOT)
   let backup: string | undefined
   let created = false
   const servers: Running[] = []
-  let cleanupPromise: Promise<void> | undefined
-  function cleanup(): Promise<void> {
-    cleanupPromise ??= (async () => {
-      for (const { child, done } of servers) {
-        child.kill()
-        await done
-      }
-      if (backup && statSync(backup, { throwIfNoEntry: false })?.isFile())
-        renameSync(backup, DEV_VARS)
-      else if (created && statSync(DEV_VARS, { throwIfNoEntry: false })?.isFile()) rmSync(DEV_VARS)
-    })()
-    return cleanupPromise
-  }
   function startServer(args: string[], cwd: string, log: string): void {
     try {
       servers.push(launch('bunx', args, cwd, log))
@@ -122,27 +88,48 @@ async function main(): Promise<void> {
     }
   }
 
-  // Bash trap exits with the status of the command active at the signal.
-  let foreground: Promise<number> = Promise.resolve(0)
+  // Like the Bash trap, let the active foreground command finish and use its
+  // status, even if successful. Never advance the workflow after the signal.
   let interrupted = false
-  async function run(command: string, args: string[], cwd = ROOT): Promise<void> {
-    foreground = launch(command, args, cwd).done
-    const code = await foreground
-    if (code !== 0 || interrupted) throw new CommandExit(code)
+  const interrupt = () => {
+    interrupted = true
   }
-  for (const signal of ['SIGINT', 'SIGTERM'] as const) {
-    process.on(signal, () => {
-      interrupted = true
-      void foreground
-        .then(async (code) => {
-          await cleanup()
-          process.exit(code)
-        })
-        .catch((error: unknown) => {
-          console.error(error)
-          process.exit(1)
-        })
-    })
+  process.on('SIGINT', interrupt)
+  process.on('SIGTERM', interrupt)
+  async function foreground(
+    command: string,
+    args: string[],
+    cwd = ROOT,
+    output: 'normal' | 'quiet' | 'stderr' = 'normal',
+  ): Promise<number> {
+    const code = await launch(command, args, cwd, undefined, output).done
+    if (interrupted) throw new CommandExit(code)
+    return code
+  }
+  async function run(command: string, args: string[], cwd = ROOT): Promise<void> {
+    const code = await foreground(command, args, cwd)
+    if (code !== 0) throw new CommandExit(code)
+  }
+  async function pollOk(url: string, label: string): Promise<void> {
+    for (let attempt = 0; attempt < 90; attempt++) {
+      if (
+        (await foreground('curl', ['-fsS', '-m', '2', '-o', '/dev/null', url], ROOT, 'quiet')) === 0
+      ) {
+        console.log(`e2e-ci: ready ${label} (${url})`)
+        return
+      }
+      await run('sleep', ['1'])
+    }
+    console.error(`e2e-ci: timeout waiting for ${label} (${url})`)
+    for (const [log, name, count] of [
+      [API_LOG, 'api', '-80'],
+      [WEB_LOG, 'web', '-40'],
+    ]) {
+      if (!statSync(log, { throwIfNoEntry: false })?.isFile()) continue
+      console.error(`--- ${name} log (tail) ---`)
+      await foreground('tail', [count, log], ROOT, 'stderr')
+    }
+    throw new CommandExit(1)
   }
   try {
     console.log('e2e-ci: install playwright chromium (if needed)')
@@ -183,7 +170,18 @@ PRESIGN_MODE=mock
     await run('bun', ['run', 'test:e2e:design-system'])
     console.log('e2e-ci: OK')
   } finally {
-    await cleanup()
+    try {
+      for (const { child, done } of servers) {
+        child.kill()
+        await done
+      }
+      if (backup && statSync(backup, { throwIfNoEntry: false })?.isFile())
+        renameSync(backup, DEV_VARS)
+      else if (created && statSync(DEV_VARS, { throwIfNoEntry: false })?.isFile()) rmSync(DEV_VARS)
+    } finally {
+      process.off('SIGINT', interrupt)
+      process.off('SIGTERM', interrupt)
+    }
   }
 }
 
