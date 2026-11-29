@@ -1,0 +1,85 @@
+#!/usr/bin/env bun
+// Fail closed if a Wrangler config or its D1 migration path uses packages/.
+import { realpathSync, statSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
+import { d1MigrationDirs, resolveMissing, wranglerConfigs } from './lib/wrangler-d1'
+
+const root = process.env.WRANGLER_MIG_ROOT || realpathSync(resolve(import.meta.dirname, '../..'))
+const within = (base: string, path: string) => path === base || path.startsWith(`${base}/`)
+const message = (error: unknown) => (error instanceof Error ? error.message : String(error))
+const report = (error: unknown) => console.error(`check-wrangler-migrations-dir: ${message(error)}`)
+
+function checkDir(file: string, configDir: string, raw: string, packages: string): boolean {
+  let resolved: string
+  try {
+    resolved = resolveMissing(configDir, raw)
+  } catch (error) {
+    report(error)
+    console.error(`error: ${file}: cannot resolve migrations_dir=${raw}`)
+    return false
+  }
+  if (!within(packages, resolved)) return true
+  console.error(`error: ${file}: migrations_dir=${raw} resolves to ${resolved}`)
+  console.error(
+    '  packages/*/migrations are not the apply path — journal is apps/<api>/migrations (ADR-0008)',
+  )
+  return false
+}
+
+function checkConfig(file: string, packages: string) {
+  const configDir = realpathSync(dirname(file))
+  if (within(packages, configDir)) {
+    console.error(`error: ${file}: wrangler config lives under packages/ (sketch SQL apply path)`)
+    return { checked: 0, valid: false }
+  }
+  let dirs: string[]
+  try {
+    dirs = d1MigrationDirs(file)
+  } catch (error) {
+    console.error(`error: ${file}: unparseable wrangler config`)
+    report(error)
+    return { checked: 0, valid: false }
+  }
+  // The previous parser CLI carried one directory per line. Keep its decisions for multiline values.
+  const rawDirs = dirs.flatMap((dir) => dir.split('\n')).filter(Boolean)
+  let valid = true
+  for (const raw of rawDirs) if (!checkDir(file, configDir, raw, packages)) valid = false
+  return { checked: rawDirs.length, valid }
+}
+
+function main(): number {
+  if (!statSync(root, { throwIfNoEntry: false })?.isDirectory()) {
+    report(`missing root ${root}`)
+    return 1
+  }
+  if (!statSync(`${root}/packages`, { throwIfNoEntry: false })?.isDirectory()) {
+    report(`missing ${root}/packages`)
+    return 1
+  }
+  const packages = realpathSync(`${root}/packages`)
+  const configs = wranglerConfigs(root)
+  if (!configs.length) {
+    report('no wrangler config found — the scan is blind')
+    return 1
+  }
+  let checked = 0
+  let status = 0
+  for (const file of configs) {
+    const result = checkConfig(file, packages)
+    checked += result.checked
+    if (!result.valid) status = 1
+  }
+  if (status) report('FAIL')
+  else
+    console.log(
+      `check-wrangler-migrations-dir: OK (${configs.length} wrangler files, ${checked} migrations_dir)`,
+    )
+  return status
+}
+
+try {
+  process.exitCode = main()
+} catch (error) {
+  report(error)
+  process.exitCode = 1
+}

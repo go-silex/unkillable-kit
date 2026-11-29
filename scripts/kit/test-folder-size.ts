@@ -1,0 +1,82 @@
+import { rmSync } from 'node:fs'
+import { join } from 'node:path'
+import { expectExit, gate, repo, suite, write } from './lib/quality-gate-fixture'
+
+const PRODUCT = 'config/product/folder_exemptions.txt'
+const KIT = 'config/kit/folder_exemptions.txt'
+const UI = 'apps/acme-web/src/ui'
+const product = (tree: string, ...lines: string[]) =>
+  write(join(tree, PRODUCT), `${lines.join('\n')}\n`)
+const kit = (tree: string, text = '') => write(join(tree, KIT), text)
+function plant(tree: string, directory: string, count: number) {
+  for (let i = 1; i <= count; i++)
+    write(join(tree, directory, `f${i}.ts`), `export const n${i} = ${i}\n`)
+}
+
+suite('CP-FOLDER-SIZE matrix', (tmp, test) => {
+  const make = (name: string) => repo(join(tmp, name), 'folder-size')
+  const run = (name: string, tree: string, code: number, tag?: RegExp, env?: NodeJS.ProcessEnv) => {
+    test(name, () => expectExit(gate(tree, 'check_folder_size.ts', env), code, tag))
+  }
+  const allow = make('allow')
+  kit(allow)
+  plant(allow, UI, 45)
+  product(allow, `${UI}  # 50 files — ticket test`)
+  run('allow 45 files under product cap 50 → 0', allow, 0)
+
+  const over = make('over')
+  kit(over)
+  plant(over, UI, 12)
+  product(over, `${UI}  # 10 files — ticket test`)
+  run('over declared product cap → 1', over, 1, /config\/product\/folder_exemptions.txt/)
+
+  for (const [name, path, tag, expected] of [
+    ['refuse packages/...', 'packages/ui/src/components/ui', 'pkg'],
+    ['refuse apps/example-web/...', 'apps/example-web/src/routes', 'exweb'],
+    ['refuse apps/mcp-example/...', 'apps/mcp-example/src', 'mcp'],
+    ['refuse unsuffixed apps/acme/...', 'apps/acme/src', 'unsuf'],
+    ['refuse scripts/kit/...', 'scripts/kit', 'skit'],
+    [
+      'refuse .. traversal',
+      'apps/acme-web/../../packages/ui/src/components/ui',
+      'dotdot',
+      /non-canonical/,
+    ],
+    ['refuse leading ./', `./${UI}`, 'dotslash', /non-canonical/],
+  ] as const) {
+    const tree = make(tag)
+    kit(tree)
+    product(tree, `${path}  # 99 files — should fail`)
+    run(name, tree, 1, expected ?? /not a product-app path/)
+  }
+
+  const noCap = make('nocap')
+  kit(noCap)
+  product(noCap, UI)
+  run('product line without cap → 1', noCap, 1, /missing cap/)
+
+  const wild = make('wild')
+  kit(wild)
+  product(wild, 'apps/acme-web/**  # 50 files — no')
+  run('product wildcard → 1', wild, 1, /wildcard/)
+
+  const vsKit = make('dupkit')
+  kit(vsKit, `${UI}  # 50 files — kit\n`)
+  product(vsKit, `${UI}  # 50 files — product`)
+  run('path in both registers → 1', vsKit, 1, /duplicate vs kit/)
+
+  const dup = make('dupin')
+  kit(dup)
+  product(dup, `${UI}  # 50 files — a`, `${UI}  # 60 files — b`)
+  run('duplicate $1 different comments → 1', dup, 1, /duplicate/)
+
+  const absent = make('absent')
+  kit(absent)
+  plant(absent, 'apps/acme-web/src', 3)
+  run('product file absent → 0', absent, 0)
+
+  const missing = make('missing-root')
+  rmSync(join(missing, 'packages'), { recursive: true })
+  run('missing packages/ → 1', missing, 1, /not found/)
+  run('missing packages/ + disable → 0', missing, 0, undefined, { QG_FOLDER_SIZE_DISABLE: '1' })
+})

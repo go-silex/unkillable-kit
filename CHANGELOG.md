@@ -4,6 +4,8 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+- The file-length, folder-size, Zod-major, AGENTS ADR and Wrangler migrations checks now run on Bun. Existing package commands, environment controls and Product exemption registers are unchanged (go-silex/unkillable-kit#306).
+
 ## unkillable-kit/v0.16.0 — 2026-11-29
 
 ### Root

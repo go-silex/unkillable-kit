@@ -13,7 +13,7 @@ bash "${here}/lefthook-snapshot-deletes.sh"
 trap 'bash "${here}/lefthook-restore-deletes.sh"' EXIT
 
 env -u QG_FILE_EXEMPTIONS -u QG_FILE_MAX -u QG_FILE_ROOTS -u QG_FILE_PRODUCT_EXEMPTIONS \
-  QG_FILE_MODE=staged bash "${here}/check_file_length.sh"
+  QG_FILE_MODE=staged bun --no-env-file --config="${root}/config/kit/bunfig.gates.toml" run "${here}/check_file_length.ts"
 bash "${here}/trufflehog-check.sh"
 
 trap - EXIT

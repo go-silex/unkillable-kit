@@ -5,7 +5,7 @@
  * binding without `migrations_dir` uses wrangler's default, `migrations` (relative to the config).
  * Unreadable, unparseable or non-string values throw: callers fail closed.
  *
- * Shared by check-wrangler-migrations-dir.sh (CP-KIT-SCHEMA) and check-migrations-contract.ts
+ * Shared by check-wrangler-migrations-dir.ts (CP-KIT-SCHEMA) and check-migrations-contract.ts
  * (CP-MIGRATION-CONTRACT) so both gates find the same configs and see the same directories.
  * CLI: `bun scripts/kit/lib/wrangler-d1.ts <file>` prints one directory per line;
  *      `bun scripts/kit/lib/wrangler-d1.ts --configs <root>` prints one config path per line.
@@ -83,7 +83,7 @@ function isSymlinkOrMissing(candidate: string): boolean {
 
 // Resolve each component before applying the next `..`: lexical normalization before
 // following a symlink can turn a forbidden path into an apparently safe one.
-function resolveMissing(base: string, input: string): string {
+export function resolveMissing(base: string, input: string): string {
   const parts = (isAbsolute(input) ? input : `${base}/${input}`).split('/')
   const resolved: string[] = []
   let links = 0
