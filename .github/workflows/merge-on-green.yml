@@ -34,9 +34,8 @@ permissions:
   issues: read
 
 jobs:
-  # pull_request runs this file while checkout is the consumer default ref, which may not
-  # contain the adapter. That event never authorizes; return before require. Privileged
-  # events classify with the existing strict policyFromEnv only.
+  # A pull_request workflow may come from the consumer's merge tree. That event
+  # never authorizes and preflight guards before loading the gate implementation.
   preflight:
     # Payload hints avoid provable no-ops; authorization is always read afresh.
     if: >-
@@ -74,40 +73,28 @@ jobs:
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
           sparse-checkout: |
-            /scripts/kit/lib/head-authorization.cjs
-            /scripts/kit/lib/head-authorization-core.cjs
+            /package.json
+            /config/kit/bunfig.gates.toml
+            /scripts/kit/merge-gate-cli.ts
+            /scripts/kit/lib/merge-gate.ts
+            /scripts/kit/lib/merge-gate-github.ts
+            /scripts/kit/lib/merge-gate-guard.ts
+            /scripts/kit/lib/head-authorization.ts
+            /scripts/kit/lib/head-authorization-core.ts
+            /scripts/kit/lib/product-declaration.ts
+            /scripts/kit/lib/latest-run.ts
           sparse-checkout-cone-mode: false
+      # Install a fresh Bun for each gate run, as Deploy Verify does.
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+          no-cache: true
       - name: Validate comment wakeup against GitHub
         id: validate
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          script: |
-            if (context.eventName === 'pull_request') return;
-            if (context.eventName === 'issue_comment' && !context.payload.issue.pull_request) return;
-            const absent = (value) => value == null || value === '';
-            const enabled = Boolean(process.env.CI_APP_ID);
-            const policyPresent = [
-              'HEAD_AUTH_REPOSITORY_ID',
-              'HEAD_AUTH_OPERATOR_IDS',
-              'HEAD_AUTH_APP_ID',
-              'HEAD_AUTH_BOT_USER_ID',
-            ].some((key) => !absent(process.env[key]));
-            let policy;
-            if (enabled || policyPresent) {
-              const { policyFromEnv } = require('./scripts/kit/lib/head-authorization.cjs');
-              policy = policyFromEnv(process.env);
-            }
-            core.setOutput('enabled', enabled ? 'true' : 'false');
-            core.setOutput('policy_ready', policy ? 'true' : 'false');
-            if (context.eventName !== 'issue_comment') { core.setOutput('eligible', 'true'); return; }
-            if (!policy) return;
-            const { classifyIssuer, PREFIX } = require('./scripts/kit/lib/head-authorization-core.cjs');
-            const { data: comment } = await github.rest.issues.getComment({ ...context.repo, comment_id: context.payload.comment.id });
-            const { data: pr } = await github.rest.pulls.get({ ...context.repo, pull_number: context.payload.issue.number });
-            if (comment.issue_url !== context.payload.issue.url || pr.number !== context.payload.issue.number ||
-                !comment.body?.startsWith(PREFIX) || !classifyIssuer(comment, policy)) return;
-            core.setOutput('eligible', 'true');
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install ./scripts/kit/merge-gate-cli.ts preflight
   merge-on-green:
     name: merge-on-green
     needs: [preflight, revoke-reviewed-on-push]
@@ -171,12 +158,30 @@ jobs:
           ref: ${{ github.event_name == 'workflow_run' && github.ref || needs.preflight.outputs.trusted_sha }}
           persist-credentials: false
           sparse-checkout: |
-            /scripts/kit/lib/merge-gate.cjs
-            /scripts/kit/lib/product-declaration.cjs
-            /scripts/kit/lib/latest-run.cjs
-            /scripts/kit/lib/head-authorization.cjs
-            /scripts/kit/lib/head-authorization-core.cjs
+            /package.json
+            /config/kit/bunfig.gates.toml
+            /scripts/kit/merge-gate-cli.ts
+            /scripts/kit/lib/merge-gate.ts
+            /scripts/kit/lib/merge-gate-github.ts
+            /scripts/kit/lib/merge-gate-guard.ts
+            /scripts/kit/lib/head-authorization.ts
+            /scripts/kit/lib/head-authorization-core.ts
+            /scripts/kit/lib/product-declaration.ts
+            /scripts/kit/lib/latest-run.ts
           sparse-checkout-cone-mode: false
+
+      # Install a fresh Bun for each gate run, as Deploy Verify does.
+      - name: Setup Bun
+        if: >-
+          needs.preflight.outputs.policy_ready == 'true' ||
+          (github.event_name == 'workflow_run' &&
+           (env.CI_APP_ENABLED == 'true' || env.HEAD_AUTH_REPOSITORY_ID != '' ||
+            env.HEAD_AUTH_OPERATOR_IDS != '' || env.HEAD_AUTH_APP_ID != '' ||
+            env.HEAD_AUTH_BOT_USER_ID != ''))
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+          no-cache: true
 
       - name: Evaluate green PRs
         id: evaluate
@@ -187,17 +192,9 @@ jobs:
            (env.CI_APP_ENABLED == 'true' || env.HEAD_AUTH_REPOSITORY_ID != '' ||
             env.HEAD_AUTH_OPERATOR_IDS != '' || env.HEAD_AUTH_APP_ID != '' ||
             env.HEAD_AUTH_BOT_USER_ID != ''))
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          script: |
-            const { evaluate } = require('./scripts/kit/lib/merge-gate.cjs');
-            const { policyFromEnv } = require('./scripts/kit/lib/head-authorization.cjs');
-            const { toMerge, unreadable } = await evaluate({
-              github, repo: context.repo, payload: context.payload, core, policy: policyFromEnv(process.env),
-            });
-            core.setOutput('to_merge', JSON.stringify(toMerge));
-            core.setOutput('unreadable', JSON.stringify(unreadable));
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install ./scripts/kit/merge-gate-cli.ts evaluate
 
       # Default-ref dispatch also mints without candidates for the configuration diagnostic.
       # The App client only merges; all fresh verdict reads retain the read-only token.
@@ -224,25 +221,11 @@ jobs:
           steps.app.outcome == 'success' &&
           steps.evaluate.outputs.to_merge != '' &&
           steps.evaluate.outputs.to_merge != '[]'
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TO_MERGE: ${{ steps.evaluate.outputs.to_merge }}
           MERGE_TOKEN: ${{ steps.app.outputs.token }}
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          script: |
-            const { land } = require('./scripts/kit/lib/merge-gate.cjs');
-            const { policyFromEnv } = require('./scripts/kit/lib/head-authorization.cjs');
-            const { stale, unreadable } = await land({
-              github, merger: getOctokit(process.env.MERGE_TOKEN), repo: context.repo, core, policy: policyFromEnv(process.env),
-              queue: JSON.parse(process.env.TO_MERGE || '[]'),
-            });
-            core.setOutput('unreadable', JSON.stringify(unreadable));
-            if (stale.length) {
-              core.setFailed(
-                `Merge refused: evaluated revision is no longer the head — ${stale.join(', ')}. Other candidates may have merged.`,
-              );
-            }
+        run: bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install ./scripts/kit/merge-gate-cli.ts land
 
       - name: Fail on unreadable merge gate
         if: >-
@@ -309,9 +292,24 @@ jobs:
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
           sparse-checkout: |
-            /scripts/kit/lib/head-authorization.cjs
-            /scripts/kit/lib/head-authorization-core.cjs
+            /package.json
+            /config/kit/bunfig.gates.toml
+            /scripts/kit/merge-gate-cli.ts
+            /scripts/kit/lib/merge-gate.ts
+            /scripts/kit/lib/merge-gate-github.ts
+            /scripts/kit/lib/merge-gate-guard.ts
+            /scripts/kit/lib/head-authorization.ts
+            /scripts/kit/lib/head-authorization-core.ts
+            /scripts/kit/lib/product-declaration.ts
+            /scripts/kit/lib/latest-run.ts
           sparse-checkout-cone-mode: false
+      # Install a fresh Bun for each gate run, as Deploy Verify does.
+      - name: Setup Bun
+        if: needs.preflight.outputs.enabled == 'true'
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+          no-cache: true
       - name: Mint repository-scoped app token
         id: app
         if: needs.preflight.outputs.enabled == 'true'
@@ -324,25 +322,7 @@ jobs:
           permission-pull-requests: write
       - name: Withdraw authorization and remove reviewed hint
         if: needs.preflight.outputs.enabled == 'true'
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           WRITE_TOKEN: ${{ steps.app.outputs.token }}
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          script: |
-            const { policyFromEnv, withdrawAuthorizationForPrEvent } = require('./scripts/kit/lib/head-authorization.cjs');
-            const writer = getOctokit(process.env.WRITE_TOKEN);
-            const prNumber = context.payload.pull_request.number;
-            // Use the original run's server timestamp, not runner pickup or rerun time.
-            const { data: run } = await github.rest.actions.getWorkflowRun({ ...context.repo, run_id: context.runId });
-            if (run.id !== context.runId || run.event !== 'pull_request_target') throw new Error('Wrong workflow run for withdrawal');
-            const withdrawal = await withdrawAuthorizationForPrEvent({
-              github, writer, repo: context.repo, prNumber, policy: policyFromEnv(process.env),
-              runId: context.runId, action: context.payload.action, runCreatedAt: run.created_at,
-            });
-            if (!withdrawal) return;
-            try {
-              await writer.rest.issues.removeLabel({ ...context.repo, issue_number: prNumber, name: 'reviewed' });
-            } catch (error) {
-              if (error.status !== 404) throw error;
-            }
+        run: bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install ./scripts/kit/merge-gate-cli.ts revoke-reviewed

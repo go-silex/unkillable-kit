@@ -2,7 +2,7 @@ name: Deploy verify
 
 # go-silex/unkillable-kit#215 — after the Deploy gate, check from outside that every promoted Worker
 # serves the promoted commit, and post a Slack alert when one does not by the deadline. Each Worker
-# deploy is tagged with its commit (`wrangler deploy --tag`, scripts/kit/cf-builds/require-deploy-sha.sh)
+# deploy is tagged with its commit (`wrangler deploy --tag`, scripts/kit/cf-builds/require-deploy-sha.ts)
 # and its public health response reports that tag as `versionTag`. The targets come from
 # config/product/deploy-verify.json at deploy/<branch>; no such file, nothing verified (opt-in).
 # Runbook: docs/kit/deploy-verify.md.
