@@ -60,18 +60,20 @@ jobs:
           if [ "$KIT_MAIN_PUSH" = true ]; then
             args+=(--kit-main-push)
           fi
-          # Status 3 is the selector's decision to skip. Any other status, such as Bun's 1 for a
-          # selector that cannot load or that throws, runs the lane.
+          # Only status 3 with the line `tooling lane: skip` is the selector's decision to skip.
+          # Any other outcome, such as Bun's 1 for a selector that cannot load or that throws,
+          # runs the lane.
           status=0
-          bun scripts/kit/select-tooling.ts "${args[@]}" || status=$?
-          case "$status" in
-            0) echo 'run=true' >> "$GITHUB_OUTPUT" ;;
-            3) echo 'run=false' >> "$GITHUB_OUTPUT" ;;
-            *)
+          decision="$(bun scripts/kit/select-tooling.ts "${args[@]}")" || status=$?
+          [ -z "$decision" ] || printf '%s\n' "$decision"
+          if [ "$status" -eq 3 ] && [ "$decision" = 'tooling lane: skip' ]; then
+            echo 'run=false' >> "$GITHUB_OUTPUT"
+          else
+            if [ "$status" -ne 0 ]; then
               echo "::warning title=Tooling selector::exit ${status} without a decision: the tooling lane runs"
-              echo 'run=true' >> "$GITHUB_OUTPUT"
-              ;;
-          esac
+            fi
+            echo 'run=true' >> "$GITHUB_OUTPUT"
+          fi
       - id: plan
         run: |
           set -euo pipefail

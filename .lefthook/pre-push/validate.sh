@@ -5,18 +5,33 @@ set -euo pipefail
 exec 2>&1
 
 # The selector reads the checkout before a lane starts: a lane writes there while it runs.
-# Status 3 is its decision to skip the tooling lane and 2 refuses the push. Any other status,
-# such as Bun's 1 for a selector that cannot load or that throws, runs the lane.
+# It skips the tooling lane only with status 3 and the line `tooling lane: skip`, and refuses
+# the push with 2. Any other outcome, such as Bun's 1 for a selector that cannot load or that
+# throws, is no decision: the lane runs.
+updates="$(cat)"
 selection=0
-bun scripts/kit/select-tooling.ts --pre-push "$1" || selection=$?
-case "$selection" in
-  0 | 3) ;;
-  2) exit 2 ;;
-  *)
-    echo "pre-push: tooling selector exit ${selection} without a decision: the tooling lane runs"
-    selection=0
-    ;;
-esac
+decision="$(bun scripts/kit/select-tooling.ts --pre-push "$1" <<<"$updates")" || selection=$?
+[ -z "$decision" ] || printf '%s\n' "$decision"
+if [ "$selection" -eq 2 ]; then
+  exit 2
+fi
+if [ "$selection" -ne 0 ] && { [ "$selection" -ne 3 ] || [ "$decision" != 'tooling lane: skip' ]; }; then
+  # The lanes check the checkout, and without a decision nothing has checked that the push
+  # sends it: refuse an update of another object, as the selector does.
+  checkout="$(git rev-parse --verify 'HEAD^{commit}')"
+  while read -r _ object _ _; do
+    if [ -z "$object" ] || [ "$object" = 0000000000000000000000000000000000000000 ]; then
+      continue
+    fi
+    pushed="$(git rev-parse --verify --quiet --end-of-options "${object}^{commit}")" || pushed=
+    if [ "$pushed" != "$checkout" ]; then
+      echo "pre-push: tooling selector exit ${selection} without a decision, and ${object} is not the checked-out commit: refusing push"
+      exit 2
+    fi
+  done <<<"$updates"
+  echo "pre-push: tooling selector exit ${selection} without a decision: the tooling lane runs"
+  selection=0
+fi
 
 full() {
   bun run validate:full

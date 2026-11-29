@@ -120,8 +120,20 @@ function push(
   return child.status
 }
 // Drive the selection lines of both callers as written, with a stand-in selector: only a
-// selector that decided may skip the lane, and the hook still refuses a non-HEAD push.
+// selector that decided may skip the lane, and the hook refuses a push the lanes cannot attest.
 function callers() {
+  const shell = { ...env }
+  // Bash reads these at startup; the callers must start as on a clean runner.
+  for (const name of ['BASH_ENV', 'ENV', 'SHELLOPTS', 'BASHOPTS']) delete shell[name]
+  const inCallers = (...args: string[]) =>
+    execFileSync('git', ['-C', callerRoot, ...args], { env: shell, encoding: 'utf8' }).trim()
+  const identity = ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid']
+  const commitAll = (message: string) => {
+    inCallers('add', '-A')
+    inCallers(...identity, 'commit', '-qm', message)
+    return inCallers('rev-parse', 'HEAD')
+  }
+  inCallers('init', '-q')
   writeFileSync(
     join(callerRoot, 'package.json'),
     JSON.stringify({
@@ -131,6 +143,11 @@ function callers() {
       },
     }),
   )
+  const older = commitAll('older')
+  writeFileSync(join(callerRoot, 'notes.txt'), 'checkout\n')
+  const checkout = commitAll('checkout')
+  inCallers(...identity, 'tag', '-am', 'release', 'release')
+  const tag = inCallers('rev-parse', 'refs/tags/release')
   mkdirSync(join(callerRoot, 'scripts/kit'), { recursive: true })
   const workflow = Bun.YAML.parse(
     readFileSync(join(source, '.github/workflows/ci.yml'), 'utf8'),
@@ -141,19 +158,26 @@ function callers() {
   assert.ok(step?.run, 'ci.yml selects the tooling lane in coverage-plan')
   const output = join(callerRoot, 'github-output')
   const both = ['validate:full', 'validate:tooling']
-  for (const [name, selector, hook, ci] of [
-    ['selector that throws while it loads', "throw new Error('cannot load')\n", both, 'true'],
-    ['selector whose import does not resolve', "import './not-there'\n", both, 'true'],
-    ['deliberate run', "console.log('tooling lane: run')\n", both, 'true'],
+  const loadFailure = "throw new Error('cannot load')\n"
+  for (const [name, selector, object, hook, ci] of [
+    ['selector that throws while it loads', loadFailure, checkout, both, 'true'],
+    ['selector whose import does not resolve', "import './not-there'\n", checkout, both, 'true'],
+    ['skip status without the decision', `process.exitCode = ${SKIP}\n`, checkout, both, 'true'],
+    ['no decision, on an annotated tag of the checkout', loadFailure, tag, both, null],
+    ['no decision, on a deletion', loadFailure, '0'.repeat(40), both, null],
+    ['no decision, on a push of another commit', loadFailure, older, null, null],
+    ['deliberate run', "console.log('tooling lane: run')\n", checkout, both, 'true'],
     [
       'deliberate skip',
       `console.log('tooling lane: skip')\nprocess.exitCode = ${SKIP}\n`,
+      checkout,
       ['validate:full'],
       'false',
     ],
     [
       'refused push',
       "console.error('tooling lane: refusing push (fixture)')\nprocess.exitCode = 2\n",
+      checkout,
       null,
       null,
     ],
@@ -161,9 +185,9 @@ function callers() {
     writeFileSync(join(callerRoot, 'scripts/kit/select-tooling.ts'), selector)
     const pushed = spawnSync('bash', [join(source, '.lefthook/pre-push/validate.sh'), 'origin'], {
       cwd: callerRoot,
-      env,
+      env: shell,
       encoding: 'utf8',
-      input: '',
+      input: `refs/heads/topic ${object} refs/heads/topic ${'0'.repeat(40)}\n`,
     })
     assert.equal(pushed.status, hook ? 0 : 2, `hook, ${name}:\n${pushed.stdout}`)
     assert.deepEqual(
@@ -179,7 +203,7 @@ function callers() {
       {
         cwd: callerRoot,
         env: {
-          ...env,
+          ...shell,
           BASE_SHA: 'a'.repeat(40),
           HEAD_SHA: 'b'.repeat(40),
           KIT_MAIN_PUSH: 'false',

@@ -515,6 +515,9 @@ case "$*" in
       exit 64
     fi
     : >"${MEET}/selected"
+    if [[ "${FIXTURE_SELECT:-0}" == 3 ]]; then
+      echo 'tooling lane: skip'
+    fi
     exit "${FIXTURE_SELECT:-0}"
     ;;
 esac

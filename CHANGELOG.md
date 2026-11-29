@@ -17,12 +17,13 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   and timeouts are unchanged, all at 15 minutes or less. In a private repository, GitHub bills a
   slim runner minute at a third of a standard one. The `Deploy verify` job that waits for a deploy
   stays on `ubuntu-latest`: a slim runner stops a job at 15 minutes (go-silex/unkillable-kit#280).
-- A tooling selector that cannot load, that throws before it decides, or that ends with any other
-  unexpected status now runs the tooling lane, in the pre-push hook and in the CI step _Select
-  tooling lane_, which also writes a warning. Before, Bun's status 1 for such a selector read as a
-  decision to skip. Only the selector's own skip status, now 3, skips the lane; 2 still refuses a
-  push. Products inherit the hook and the workflow with the Kit upgrade
-  (go-silex/unkillable-kit#272).
+- A tooling selector that cannot load, that throws before it decides, or that ends without its
+  decision now runs the tooling lane, in the pre-push hook and in the CI step _Select tooling
+  lane_, which also writes a warning. Before, Bun's status 1 for such a selector read as a decision
+  to skip. Only the selector's decision skips the lane: status 3 with the line
+  `tooling lane: skip`; 2 still refuses a push. Without a decision, the hook refuses a push of
+  another commit than the checkout, which its lanes cannot check. Products inherit the hook and
+  the workflow with the Kit upgrade (go-silex/unkillable-kit#272).
 
 ## unkillable-kit/v0.13.0 — 2026-11-29
 
