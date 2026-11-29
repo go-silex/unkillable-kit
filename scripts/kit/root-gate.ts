@@ -5,7 +5,7 @@ import { basename, join, resolve } from 'node:path'
 import { committedPaths, hasAppManifestAt, pullRequestCheckout } from './root-gate-ci-context'
 import { kitAppPrefixes, productAppWorkspaces } from './root-gate-enrollment'
 import { mergeParts, runPart } from './root-gate-parts'
-import { gateEnv, gateFlags, recipeTasks, rootGateLaunch } from './root-gate-recipe'
+import { bunfigRefusal, gateEnv, gateFlags, recipeTasks, rootGateLaunch } from './root-gate-recipe'
 import { type Outcome, type Result, runTogether, taskEnd } from './root-gate-tasks'
 import { joinTooling, localTogether, runToolingShard, toolingPlan } from './root-gate-tooling'
 
@@ -410,6 +410,8 @@ function joinReceipts(
 }
 
 try {
+  const refusal = bunfigRefusal(root)
+  if (refusal) fail(refusal)
   const args = process.argv.slice(2)
   const current = recipe(args)
   const provided = args.slice(0, current.tasks.length)

@@ -19,7 +19,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { linkModules } from './lib/fixture-modules'
-import { gateFlags, recipeTasks, rootGateLaunch } from './root-gate-recipe'
+import { gateEnv, recipeTasks, rootGateLaunch } from './root-gate-recipe'
 import { toolingSeconds, toolingShardTasks, wideTasks } from './root-gate-tooling'
 
 const kitScripts = import.meta.dirname
@@ -627,15 +627,15 @@ function toolingAndPlan() {
 }
 
 /**
- * A cwd .env or bunfig.toml must not reach the tasks through the runner or its task dispatch, and
- * a cwd .env must not reach a Bun runtime that a task starts without the gate flags.
+ * A cwd .env must not reach the tasks through the runner or its task dispatch, nor a Bun runtime
+ * that a task starts without the gate flags.
  */
 function hermeticRunner() {
   withFixture('bun run task.ts test:coverage', (fixture, env) => {
     const manifestPath = join(fixture, 'package.json')
     const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
     const tasks = recipeTasks(manifest.scripts['validate:tooling'])
-    // Node reads neither file, so only the runner or its dispatch can hand those tasks a variable.
+    // Node reads no .env, so only the runner or its dispatch can hand those tasks a variable.
     // tooling:last starts Bun without the gate flags.
     for (const task of tasks) manifest.scripts[task] = `node task.mjs ${task}`
     manifest.scripts['tooling:last'] = 'bun task.mjs tooling:last'
@@ -645,7 +645,6 @@ function hermeticRunner() {
       "import { appendFileSync } from 'node:fs'\nappendFileSync('effects.txt', process.argv[2] + '\\n')\nif (process.env.ROOT_FIXTURE_FAIL === process.argv[2]) process.exit(17)\n",
     )
     const effects = join(fixture, 'effects.txt')
-    const steal = "process.env.ROOT_FIXTURE_FAIL = 'tooling:first'\n"
     const runner = ['scripts/kit/root-gate.ts', ...tasks]
     // Each channel sets the variable that makes its target task exit 17. The control drops the
     // gate flags, or the gate environment, at the layer that reads the channel.
@@ -664,25 +663,6 @@ function hermeticRunner() {
         gated: ['run', 'validate:tooling'],
         control: ['run', 'tooling:last'],
       },
-      {
-        name: 'preload',
-        target: 'tooling:first',
-        files: { 'bunfig.toml': 'preload = ["./steal.ts"]\n', 'steal.ts': steal },
-        gated: ['run', 'validate:tooling'],
-        control: ['run', ...runner],
-      },
-      {
-        // `bun = true` runs `node` as Bun, which then runs the preload. This case covers the
-        // dispatch alone, so the runner is launched exactly as its recipe launches it.
-        name: '[run] bun',
-        target: 'tooling:first',
-        files: {
-          'bunfig.toml': 'preload = ["./steal.ts"]\n[run]\nbun = true\n',
-          'steal.ts': steal,
-        },
-        gated: [...gateFlags, 'run', ...runner],
-        control: ['run', 'tooling:first'],
-      },
     ]
     for (const { name, target, files, gated, control } of channels) {
       for (const [path, text] of Object.entries(files)) writeFileSync(join(fixture, path), text)
@@ -699,6 +679,191 @@ function hermeticRunner() {
       )
       rmSync(effects)
       for (const path of Object.keys(files)) rmSync(join(fixture, path))
+    }
+  })
+}
+
+/**
+ * The root bunfig.toml may set install policy only: whatever the launch, the runner refuses any
+ * other section before any task runs. The controls show that such a section reaches a Node task
+ * through the launch of a package script, and a Bun runtime that a task starts with the task
+ * environment.
+ */
+function installOnlyBunfig() {
+  withFixture('bun run task.ts test:coverage', (fixture, env) => {
+    const manifestPath = join(fixture, 'package.json')
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
+    const tasks = recipeTasks(manifest.scripts['validate:tooling'])
+    for (const task of tasks) manifest.scripts[task] = `node task.mjs ${task}`
+    manifest.scripts['tooling:last'] = 'bun task.mjs tooling:last'
+    writeFileSync(manifestPath, JSON.stringify(manifest))
+    writeFileSync(
+      join(fixture, 'task.mjs'),
+      "import { appendFileSync } from 'node:fs'\nappendFileSync('effects.txt', process.argv[2] + '\\n')\nif (process.env.ROOT_FIXTURE_FAIL === process.argv[2]) process.exit(17)\n",
+    )
+    // A preload that makes whatever task it runs in exit 17.
+    writeFileSync(join(fixture, 'steal.ts'), 'process.env.ROOT_FIXTURE_FAIL = process.argv[2]\n')
+    const effects = join(fixture, 'effects.txt')
+    const bunfig = join(fixture, 'bunfig.toml')
+    const runShim = 'preload = ["./steal.ts"]\n[run]\nbun = true\n'
+    const lane = ['run', 'validate:tooling']
+    const refused = [
+      ['preload = ["./steal.ts"]\n', 'found: preload'],
+      [runShim, 'found: preload, run'],
+      ['[test]\npreload = ["./steal.ts"]\n', 'found: test'],
+      ['[define]\n"process.env.ROOT_FIXTURE_FAIL" = "\'tooling:first\'"\n', 'found: define'],
+      ['[install]\nminimumReleaseAge = 1\nauto = "force"\n', 'found: install.auto'],
+      ['[install.security]\nscanner = "./steal.ts"\n', 'found: install.security'],
+      ['install = 1\n', 'found: install'],
+      ['install = 1979-05-27\n', 'found: install'],
+      ['[install\n', 'cannot be read as TOML'],
+    ]
+    for (const [text, reason] of refused) {
+      writeFileSync(bunfig, text)
+      for (const args of [lane, [...lane, '--', '--plan']]) {
+        const run = command(fixture, env, process.execPath, args)
+        assert.notEqual(run.status, 0, `${text} must be refused`)
+        assert.ok(`${run.stdout}${run.stderr}`.includes(reason), `${reason}\n${run.stderr}`)
+        assert.equal(existsSync(effects), false, `${text}: no task may run`)
+        assert.equal(run.stdout.includes('recipeHash'), false, `${text}: no plan may print`)
+      }
+    }
+
+    writeFileSync(bunfig, '[install]\nminimumReleaseAge = 1\nminimumReleaseAgeExcludes = []\n')
+    requireSuccess(command(fixture, env, process.execPath, lane))
+    assert.equal(readFileSync(effects, 'utf8'), `${tasks.join('\n')}\n`)
+    rmSync(effects)
+
+    writeFileSync(bunfig, runShim)
+    const node = command(fixture, env, process.execPath, ['run', 'tooling:first'])
+    assert.equal(
+      node.status,
+      17,
+      `a package script runs node as Bun with the preload\n${node.stderr}`,
+    )
+    writeFileSync(bunfig, 'preload = ["./steal.ts"]\n')
+    const nested = command(fixture, gateEnv(env), process.execPath, ['task.mjs', 'tooling:last'])
+    assert.equal(nested.status, 17, `a task's Bun runtime runs the preload\n${nested.stderr}`)
+
+    // The guard runs once, at start. The gates config of the task dispatch keeps a root
+    // bunfig.toml that a task writes later away from the Node tasks that follow it.
+    rmSync(bunfig)
+    rmSync(effects)
+    writeFileSync(
+      join(fixture, 'plant.mjs'),
+      `import { writeFileSync } from 'node:fs'\nwriteFileSync('bunfig.toml', ${JSON.stringify(runShim)})\n`,
+    )
+    manifest.scripts['tooling:first'] = 'node plant.mjs && node task.mjs tooling:first'
+    manifest.scripts['tooling:last'] = 'node task.mjs tooling:last'
+    writeFileSync(manifestPath, JSON.stringify(manifest))
+    requireSuccess(command(fixture, env, process.execPath, lane))
+    assert.equal(readFileSync(bunfig, 'utf8'), runShim, 'the first task writes bunfig.toml')
+    assert.equal(readFileSync(effects, 'utf8'), `${tasks.join('\n')}\n`)
+
+    // The same holds in a CI Tooling shard, whose tasks start two at a time. Every task but
+    // tooling:plant first waits for the file, so the shard's third task starts after it exists.
+    rmSync(bunfig)
+    rmSync(effects)
+    writeFileSync(
+      join(fixture, 'wait.mjs'),
+      "import { existsSync } from 'node:fs'\nconst end = Date.now() + 10000\nwhile (!existsSync('bunfig.toml')) {\n  if (Date.now() > end) process.exit(1)\n  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10)\n}\n",
+    )
+    const later = Array.from({ length: 6 }, (_, index) => `tooling:later${index}`)
+    manifest.scripts['validate:tooling'] = `${rootGateLaunch} tooling:plant ${later.join(' ')}`
+    manifest.scripts['tooling:plant'] = 'node plant.mjs && node task.mjs tooling:plant'
+    for (const task of later) manifest.scripts[task] = `node wait.mjs && node task.mjs ${task}`
+    writeFileSync(manifestPath, JSON.stringify(manifest))
+    const shards = toolingShardTasks(['tooling:plant', ...later])
+    const index = shards.findIndex((shard) => shard.includes('tooling:plant')) + 1
+    const shard = shards[index - 1]
+    assert.ok(shard.indexOf('tooling:plant') < 2 && shard.length > 2, `${shard}`)
+    const receipt = join(fixture, `tooling-${index}.json`)
+    const options = ['--ci-tooling-shard', `${index}/3`, '--receipt', receipt]
+    requireSuccess(command(fixture, env, process.execPath, [...lane, '--', ...options]))
+    assert.equal(readFileSync(bunfig, 'utf8'), runShim, 'tooling:plant writes bunfig.toml')
+    assert.deepEqual(readFileSync(effects, 'utf8').split('\n').sort(), ['', ...shard].sort())
+  })
+}
+
+/**
+ * A Kit-owned workspace carries no bunfig.toml: the runner refuses one before any task runs, and a
+ * workspaces entry that it cannot list. A Product app may carry one. The control shows that a
+ * workspace bunfig.toml reaches a task started in that workspace.
+ */
+function kitWorkspaceBunfig() {
+  withFixture('bun run task.ts test:coverage', (fixture, env) => {
+    const manifestPath = join(fixture, 'package.json')
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
+    const tasks = recipeTasks(manifest.scripts['validate:tooling'])
+    for (const task of tasks) manifest.scripts[task] = `node task.mjs ${task}`
+    manifest.workspaces = ['apps/*', 'packages/*']
+    writeFileSync(manifestPath, JSON.stringify(manifest))
+    writeFileSync(
+      join(fixture, 'task.mjs'),
+      "import { appendFileSync } from 'node:fs'\nappendFileSync('effects.txt', process.argv[2] + '\\n')\nif (process.env.ROOT_FIXTURE_FAIL === process.argv[2]) process.exit(17)\n",
+    )
+    const effects = join(fixture, 'effects.txt')
+    const lane = ['run', 'validate:tooling']
+    // A workspace whose bunfig.toml runs node as Bun with a preload that makes the task exit 17.
+    const workspace = (dir: string) => {
+      mkdirSync(join(fixture, dir), { recursive: true })
+      const scripts = { probe: 'node ../../task.mjs probe' }
+      writeFileSync(join(fixture, dir, 'package.json'), JSON.stringify({ scripts }))
+      writeFileSync(join(fixture, dir, 'steal.ts'), 'process.env.ROOT_FIXTURE_FAIL = "probe"\n')
+      writeFileSync(
+        join(fixture, dir, 'bunfig.toml'),
+        'preload = ["./steal.ts"]\n[run]\nbun = true\n',
+      )
+    }
+    for (const dir of ['packages/x', 'apps/example-api']) {
+      workspace(dir)
+      for (const args of [lane, [...lane, '--', '--plan']]) {
+        const run = command(fixture, env, process.execPath, args)
+        assert.notEqual(run.status, 0, `${dir} must be refused`)
+        assert.ok(`${run.stdout}${run.stderr}`.includes(`${dir}/bunfig.toml`), run.stderr)
+        assert.equal(existsSync(effects), false, `${dir}: no task may run`)
+        assert.equal(run.stdout.includes('recipeHash'), false, `${dir}: no plan may print`)
+      }
+      const probe = command(join(fixture, dir), env, process.execPath, ['run', 'probe'])
+      assert.equal(probe.status, 17, `${dir}: a task started there runs the preload`)
+      rmSync(join(fixture, dir), { recursive: true })
+    }
+
+    // A nested `workspaces` key, or a `workspaces` value, is not a second root key.
+    manifest.scripts.workspaces = 'node task.mjs workspaces'
+    manifest.description = 'workspaces'
+    writeFileSync(manifestPath, JSON.stringify(manifest))
+    workspace('apps/acme-web')
+    requireSuccess(command(fixture, env, process.execPath, lane))
+    assert.equal(readFileSync(effects, 'utf8'), `${tasks.join('\n')}\n`)
+    rmSync(effects)
+
+    // turbo keeps a symlinked workspace's name but starts its task in the target directory.
+    workspace('tooling/x')
+    symlinkSync(join(fixture, 'tooling/x'), join(fixture, 'apps/acme-alias'))
+    const alias = command(fixture, env, process.execPath, lane)
+    assert.notEqual(alias.status, 0, 'a symlinked app must not pass as a Product app')
+    assert.ok(alias.stderr.includes('apps/acme-alias/bunfig.toml'), alias.stderr)
+    assert.equal(existsSync(effects), false, 'no task may run')
+    rmSync(join(fixture, 'apps/acme-alias'))
+
+    // Bun reads the first of two workspaces keys, JSON.parse the last, whatever their spelling.
+    for (const key of ['"workspaces"', '"work\\u0073paces"']) {
+      const text = JSON.stringify(manifest).replace(/}$/, `,${key}:["x/*"]}`)
+      writeFileSync(manifestPath, text)
+      const twice = command(fixture, env, process.execPath, lane)
+      assert.notEqual(twice.status, 0, `${key}: two workspaces keys must be refused`)
+      assert.ok(twice.stderr.includes('more than one workspaces key'), twice.stderr)
+    }
+
+    for (const entry of ['packages/**', 'apps/.']) {
+      manifest.workspaces = ['apps/*', entry]
+      writeFileSync(manifestPath, JSON.stringify(manifest))
+      writeFileSync(join(fixture, 'apps/bunfig.toml'), 'preload = ["./x.ts"]\n')
+      const run = command(fixture, env, process.execPath, lane)
+      assert.notEqual(run.status, 0, `${entry}: an entry that cannot be listed must be refused`)
+      assert.ok(run.stderr.includes(`${JSON.stringify(entry)} cannot be listed`), run.stderr)
+      assert.equal(existsSync(effects), false, 'no task may run')
     }
   })
 }
@@ -2029,6 +2194,8 @@ consumerCoverageShardJoin()
 fullAndPlan()
 toolingAndPlan()
 hermeticRunner()
+installOnlyBunfig()
+kitWorkspaceBunfig()
 toolingShards()
 toolingShardOverlap()
 toolingLocal()

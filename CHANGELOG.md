@@ -47,6 +47,11 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   no Bun version file ([deploy runbook](docs/kit/deploy-cloudflare.md#4b-bun-and-node-versions),
   go-silex/unkillable-kit#213).
 
+### Product generation
+
+- Freshly generated Products no longer inherit unused Starter API budget helpers. The helpers
+  stay with the Starter-only D1 budget tests; the generated API still gets its HTTP test fixture.
+
 ### Local gates
 
 - Pre-push gates use Kit-owned Lefthook scripts so they still run when pushing
@@ -85,12 +90,26 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   launches it any other way. A gate task that needs a variable gets it from the environment, as
   in CI; `lock-ranges:check` still resolves the Bun cache like the invoker's `bun install`
   (go-silex/unkillable-kit#242).
+- The Root gate refuses to run when the root `bunfig.toml` sets anything but the `[install]`
+  release-age keys (`minimumReleaseAge`, `minimumReleaseAgeExcludes`), or does not parse, before
+  any task runs or any plan is printed. Bun applies other settings to gate launches that do not
+  use the gates config. **Product action:** none for an unchanged Kit-owned `bunfig.toml`; a
+  zero-edit exception that adds another setting there now fails the Root gate
+  (go-silex/unkillable-kit#252).
+- The Root gate also refuses a `bunfig.toml` in a Kit-owned workspace (`packages/*` and the Kit
+  apps), where turbo and `bun run --filter` start workspace tasks, and a root `workspaces` it
+  cannot list (an entry other than a plain path or `<path>/*`, or a second `workspaces` key). A
+  Product app (`apps/<product>-*`, not a symlink) may carry one. **Product action:** none
+  (go-silex/unkillable-kit#259).
 
 ### UI
 
 - `@kit/ui` accepts optional `closeLabel` on `DialogContent`, `DialogFooter`, and `SheetContent`,
   `mobileTitle` and `mobileDescription` on `Sidebar`, and `toggleLabel` on `SidebarTrigger` and
   `SidebarRail`. English defaults are unchanged (go-silex/unkillable-kit#202).
+- `@kit/ui` exports `toast` and the `ExternalToast` options type from the same Sonner instance
+  as its `Toaster`. No Product action is required; the exports are available at the next Kit
+  upgrade.
 
 ## unkillable-kit/v0.12.0 — 2026-11-27
 

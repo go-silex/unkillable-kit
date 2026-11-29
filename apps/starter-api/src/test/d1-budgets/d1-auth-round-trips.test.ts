@@ -4,12 +4,8 @@ import {
   sessionRoundTripTests,
 } from '../../../../../packages/auth/src/test/session-round-trips'
 import { createApp } from '../../app'
-import {
-  createRouteFixture,
-  createStarterHttpFixture,
-  routeFixtureCredentials,
-  starterTestOrigin,
-} from '../d1-route-fixture'
+import { createStarterHttpFixture, starterTestOrigin } from '../d1-route-fixture'
+import { createRouteFixture, routeFixtureCredentials } from './d1-route-budget-fixture'
 
 const ceilings: SessionRoundTripCeilings = {
   getSession: 3,
