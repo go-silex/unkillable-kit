@@ -36,7 +36,7 @@ jobs:
   notify-alerts:
     name: Poll open alerts
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     timeout-minutes: 5
     steps:
       # GITHUB_TOKEN often 403s on Dependabot Alerts API for private repos.
@@ -240,7 +240,7 @@ jobs:
       github.event_name == 'pull_request_target' &&
       github.event.action == 'opened' &&
       (github.actor == 'dependabot[bot]' || github.event.pull_request.user.login == 'dependabot[bot]')
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     timeout-minutes: 5
     steps:
       - name: Post Dependabot PR to Slack (security-ish)

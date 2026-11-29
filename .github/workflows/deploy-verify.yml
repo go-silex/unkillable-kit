@@ -56,7 +56,7 @@ permissions:
 jobs:
   evaluated:
     name: Did the Deploy gate evaluate a branch?
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     timeout-minutes: 5
     outputs:
       evaluated: ${{ steps.gate.outputs.evaluated }}
@@ -98,6 +98,7 @@ jobs:
     needs: evaluated
     if: needs.evaluated.outputs.evaluated == 'true'
     name: deploy/${{ matrix.branch }}
+    # Not ubuntu-slim: it stops a job at 15 minutes.
     runs-on: ubuntu-latest
     # Above the 60-minute ceiling of timeoutMinutes, plus setup.
     timeout-minutes: 75

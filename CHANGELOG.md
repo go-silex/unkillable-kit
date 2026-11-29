@@ -11,13 +11,26 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ### CI
 
-- The opt-in Staging pin checks the `deploy/main` push sender before checkout and skips
-  superseded sources. Human break-glass pushes do not propagate; normal `deploy/staging`
-  checks still apply. Re-run the latest Staging pin run or wait for the next promotion
-  (go-silex/unkillable-kit#281).
+- New opt-in `Staging pin` workflow: after each `deploy/main` promotion by the CI App, it
+  fast-forwards `staging`, or pushes a merge whose tree equals `deploy/main`, and fails red
+  when `staging` has content of its own. It checks the sender before checkout and skips
+  superseded sources; normal `deploy/staging` checks still apply (go-silex/unkillable-kit#281).
 - **Product action:** To opt in, set `HEAD_AUTH_BOT_USER_ID` to the CI App bot's user ID
   and add `config/product/staging-pin.json` with `{"enabled": true}` on `main`. If `staging`
   has content of its own, sync it manually without rewriting history.
+- The short jobs of `PR Title`, `Close linked issues`, `Release preparation`, `Deploy gate`,
+  `Dependabot Auto-merge`, `Dependabot alert → Slack` and `Secret scan`, and the first job of
+  `Deploy verify`, run on the 1-vCPU `ubuntu-slim` runner instead of `ubuntu-latest`. Their steps
+  and timeouts are unchanged, all at 15 minutes or less. In a private repository, GitHub bills a
+  slim runner minute at a third of a standard one. The `Deploy verify` job that waits for a deploy
+  stays on `ubuntu-latest`: a slim runner stops a job at 15 minutes (go-silex/unkillable-kit#280).
+- A tooling selector that cannot load, that throws before it decides, or that ends without its
+  decision now runs the tooling lane, in the pre-push hook and in the CI step _Select tooling
+  lane_, which also writes a warning. Before, Bun's status 1 for such a selector read as a decision
+  to skip. Only the selector's decision skips the lane: status 3 with the line
+  `tooling lane: skip`; 2 still refuses a push. Whatever the selector reports, the hook now
+  refuses an update that does not push the checked-out commit, which its lanes check. Products
+  inherit the hook and the workflow with the Kit upgrade (go-silex/unkillable-kit#272).
 
 ## unkillable-kit/v0.13.0 — 2026-11-29
 

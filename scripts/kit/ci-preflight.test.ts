@@ -28,6 +28,7 @@ type Job = {
   steps?: Step[]
   uses?: string
   strategy?: { matrix?: Record<string, string> }
+  outputs?: Record<string, string>
 }
 const workflow = Bun.YAML.parse(readFileSync(join(root, '.github/workflows/ci.yml'), 'utf8')) as {
   jobs: Record<string, Job>
@@ -58,7 +59,7 @@ function evaluate(expression: string, context: Record<string, Value>, successful
   const funcs = ['always', 'success', 'failure', 'cancelled']
   const parsed = new Parser(
     new Lexer(body).lex().tokens,
-    ['github', 'needs'],
+    ['github', 'needs', 'steps'],
     funcs.map((name) => ({ name, minArgs: 0, maxArgs: 0 })),
   ).parse()
   return new Evaluator(
@@ -328,6 +329,13 @@ function coverageJoinArguments(event: 'push' | 'pull_request', results: Record<s
 
 function successfulPreflight() {
   assert.equal(preflight(root), true)
+  // The Tooling jobs and the join read the plan job's output: it carries the selection step's
+  // decision, whichever it is.
+  const toolingOutput = jobs['coverage-plan'].outputs?.tooling
+  assert.ok(toolingOutput, 'coverage-plan must output the tooling selection')
+  for (const run of ['true', 'false']) {
+    assert.equal(evaluate(toolingOutput, { steps: { tooling: { outputs: { run } } } }, true), run)
+  }
   for (const event of ['push', 'pull_request'] as const) {
     const results: Record<string, Result> = { 'coverage-plan': 'success' }
     for (const id of ['quality', 'coverage']) {
