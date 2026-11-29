@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Dry-run extractability check for Chemin A kit.
 #
-# Tree identity: ADR-0009 D5 classifier (scripts/kit/resolve-tree-identity.mjs).
+# Tree identity: ADR-0009 D5 classifier (scripts/kit/resolve-tree-identity.ts).
 #   kit     — example/mcp apps only; residency + temp compose proof
 #   product — product apps under apps/ allowed (complement of kit examples)
 #
@@ -22,15 +22,15 @@ export EXTRACT_MODE="${EXTRACT_MODE:-}"
 export EXTRACT_HARNESS_SENTINEL="${EXTRACT_HARNESS_SENTINEL:-}"
 
 identity_line="$(
-  node --input-type=module <<'NODE'
-import { resolveTreeIdentity } from './scripts/kit/resolve-tree-identity.mjs'
+  bun --no-env-file --config="$GATE_BUNFIG" - <<'BUN'
+import { resolveTreeIdentity } from './scripts/kit/resolve-tree-identity.ts'
 const { mode, identity, classifiedMode } = resolveTreeIdentity({
   root: process.env.ROOT,
   modeEnv: process.env.EXTRACT_MODE || '',
   harnessSentinel: process.env.EXTRACT_HARNESS_SENTINEL || '',
 })
 console.log(`mode=${mode} identity=${identity || '(none)'} classified=${classifiedMode}`)
-NODE
+BUN
 )" || {
   echo "extract-dry-run: tree identity resolution failed" >&2
   exit 1

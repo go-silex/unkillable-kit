@@ -7,9 +7,9 @@ tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 repo="$tmp/repo"
 mkdir -p "$repo/scripts/kit/lib" "$repo/config/kit" "$repo/.github" "$repo/apps/example-api" "$repo/packages/core"
-cp "$ROOT/scripts/kit/check-zero-edit-zones.sh" "$ROOT/scripts/kit/configure-product-dependabot.cjs" "$repo/scripts/kit/"
-cp "$ROOT/scripts/kit/lib/product-dependabot.cjs" "$repo/scripts/kit/lib/"
-cp "$ROOT/config/kit/zero-edit-zones.json" "$repo/config/kit/"
+cp "$ROOT/scripts/kit/check-zero-edit-zones.sh" "$ROOT/scripts/kit/"configure-product-dependabot.{cjs,ts} "$repo/scripts/kit/"
+cp "$ROOT/scripts/kit/lib/product-dependabot.ts" "$repo/scripts/kit/lib/"
+cp "$ROOT/config/kit/"{zero-edit-zones.json,bunfig.gates.toml} "$repo/config/kit/"
 cp "$ROOT/.github/dependabot.yml" "$repo/.github/"
 printf '{"dependencies":{"shared":"1.0.0"}}\n' | tee "$repo/package.json" "$repo/apps/example-api/package.json" "$repo/packages/core/package.json" >/dev/null
 printf 'lock baseline\n' > "$repo/bun.lock"
@@ -19,7 +19,7 @@ commit() { git -C "$repo" -c user.name=Fixture -c user.email=fixture@example.inv
 commit baseline
 base="$(git -C "$repo" rev-parse HEAD)"
 check() { (cd "$repo" && GITHUB_REPOSITORY="${IDENTITY:-example/product}" bash scripts/kit/check-zero-edit-zones.sh >/dev/null 2>&1); }
-generate() { (cd "$repo" && GITHUB_REPOSITORY="${IDENTITY:-example/product}" node scripts/kit/configure-product-dependabot.cjs >/dev/null 2>&1); }
+generate() { (cd "$repo" && GITHUB_REPOSITORY="${IDENTITY:-example/product}" bun --no-env-file --config=config/kit/bunfig.gates.toml scripts/kit/configure-product-dependabot.ts >/dev/null 2>&1); }
 pass() { if ! "$@"; then echo "expected success: $*" >&2; exit 1; fi; }
 fail() { if "$@"; then echo "expected failure: $*" >&2; exit 1; fi; }
 IDENTITY=go-silex/unkillable-kit pass check
@@ -30,13 +30,17 @@ printf '{"upstreamCommit":"%s"}\n' "$base" > "$repo/config/product/inheritance.j
 printf '{"dependencies":{"shared":"1.0.0"}}\n' > "$repo/apps/product-api/package.json"
 git -C "$repo" add . && commit product
 pass check
-if (cd "$repo" && env -u GITHUB_REPOSITORY node scripts/kit/configure-product-dependabot.cjs >/dev/null 2>&1); then
+if (cd "$repo" && env -u GITHUB_REPOSITORY bun --no-env-file --config=config/kit/bunfig.gates.toml scripts/kit/configure-product-dependabot.ts >/dev/null 2>&1); then
   echo 'generator accepted an unknown identity' >&2; exit 1
 fi
 printf '{"upstreamCommit": "%s"}\n' "$base" > "$repo/config/product/inheritance.json"
 fail generate
 git -C "$repo" checkout -- config/product/inheritance.json
 pass generate
+cp "$repo/.github/dependabot.yml" "$tmp/new.yml"
+git -C "$repo" show "$base:.github/dependabot.yml" > "$repo/.github/dependabot.yml"
+(cd "$repo" && GITHUB_REPOSITORY=example/product node scripts/kit/configure-product-dependabot.cjs)
+cmp "$tmp/new.yml" "$repo/.github/dependabot.yml"
 pass check
 # A canonical staged repair cannot hide a noncanonical committed configuration.
 (
@@ -70,7 +74,7 @@ pass check
 )
 git -C "$repo" remote add origin "$tmp/local-origin"
 (cd "$repo" && env -u GITHUB_REPOSITORY bash scripts/kit/check-zero-edit-zones.sh >/dev/null)
-if (cd "$repo" && env -u GITHUB_REPOSITORY node scripts/kit/configure-product-dependabot.cjs >/dev/null 2>&1); then
+if (cd "$repo" && env -u GITHUB_REPOSITORY bun --no-env-file --config=config/kit/bunfig.gates.toml scripts/kit/configure-product-dependabot.ts >/dev/null 2>&1); then
   echo 'generator accepted a local origin as a GitHub identity' >&2; exit 1
 fi
 git -C "$repo" remote remove origin
@@ -78,9 +82,9 @@ git -C "$repo" remote remove origin
 guard="$tmp/guard"
 mkdir -p "$guard/scripts/kit/lib" "$guard/config/kit" "$guard/config/product" "$guard/.github"
 cp -R "$ROOT/scripts/kit/deps-guard" "$guard/scripts/kit/"
-cp "$ROOT/scripts/kit/test-deps-guard.ts" "$ROOT/scripts/kit/resolve-tree-identity.mjs" "$guard/scripts/kit/"
+cp "$ROOT/scripts/kit/test-deps-guard.ts" "$ROOT/scripts/kit/resolve-tree-identity.ts" "$guard/scripts/kit/"
 cp "$ROOT/scripts/kit/lib/product-declaration.ts" "$guard/scripts/kit/lib/"
-cp "$ROOT/config/kit/zero-edit-zones.json" "$guard/config/kit/"
+cp "$ROOT/config/kit/"{zero-edit-zones.json,bunfig.gates.toml} "$guard/config/kit/"
 cp "$repo/config/product/inheritance.json" "$guard/config/product/"
 cp "$repo/.github/dependabot.yml" "$guard/.github/"
 cp "$ROOT/bunfig.toml" "$ROOT/package.json" "$guard/"
@@ -136,11 +140,19 @@ git -C "$repo" rm --cached -q -- .github/dependabot.yaml
 rm "$repo/.github/dependabot.yaml"
 rm "$repo/config/product/zero-edit-exceptions.json"
 # Neither a renderer nor the policy used to authorize it may be excepted away.
-for policy in scripts/kit/lib/product-dependabot.cjs config/kit/zero-edit-zones.json; do
+for policy in scripts/kit/lib/product-dependabot.ts config/kit/zero-edit-zones.json; do
   exception "$policy"
-  printf '\n ' >> "$repo/$policy"
+  if [[ "$policy" == *.ts ]]; then
+    printf '\nthrow new Error("modified renderer ran before preflight")\n' >> "$repo/$policy"
+  else
+    printf '\n ' >> "$repo/$policy"
+  fi
   fail check
-  fail generate
+  if output="$(cd "$repo" && GITHUB_REPOSITORY=example/product bun --no-env-file --config=config/kit/bunfig.gates.toml scripts/kit/configure-product-dependabot.ts 2>&1)" ||
+    [[ "$output" != *"untrusted Product Dependabot policy $policy:"* || "$output" == *"modified renderer ran before preflight"* ]]; then
+    printf 'expected preflight to reject the modified policy before loading it: %s\n' "$output" >&2
+    exit 1
+  fi
   git -C "$repo" checkout -- "$policy"
   rm "$repo/config/product/zero-edit-exceptions.json"
 done
@@ -152,14 +164,14 @@ fail generate
 git -C "$repo" mv apps/product-rename/package.json packages/core/package.json
 rm "$repo/config/product/zero-edit-exceptions.json"
 # The documented example is exactly the renderer's output.
-node - "$ROOT" <<'NODE'
+bun --no-env-file --config="${ROOT}/config/kit/bunfig.gates.toml" - "$ROOT" <<'BUN'
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const root = process.argv[2]
-const { renderProductDependabot } = require(`${root}/scripts/kit/lib/product-dependabot.cjs`)
+const { renderProductDependabot } = require(`${root}/scripts/kit/lib/product-dependabot.ts`)
 assert.equal(fs.readFileSync(`${root}/docs/kit/templates/product-dependabot.example.yml`, 'utf8'),
   renderProductDependabot(['/apps/product-api', '/apps/product-web']))
-NODE
+BUN
 # Product bump and shared lock change do not alter protected manifests.
 printf '{"dependencies":{"shared":"1.1.0"}}\n' > "$repo/apps/product-api/package.json"
 printf 'lock shared update\n' > "$repo/bun.lock"
@@ -167,7 +179,7 @@ git clone -q --depth=1 "file://$repo" "$tmp/shallow"
 if (cd "$tmp/shallow" && GITHUB_REPOSITORY=example/product bash scripts/kit/check-zero-edit-zones.sh >/dev/null 2>&1); then
   echo 'checker accepted incomplete history' >&2; exit 1
 fi
-if (cd "$tmp/shallow" && GITHUB_REPOSITORY=example/product node scripts/kit/configure-product-dependabot.cjs >/dev/null 2>&1); then
+if (cd "$tmp/shallow" && GITHUB_REPOSITORY=example/product bun --no-env-file --config=config/kit/bunfig.gates.toml scripts/kit/configure-product-dependabot.ts >/dev/null 2>&1); then
   echo 'generator accepted incomplete history' >&2; exit 1
 fi
 pass check
@@ -195,16 +207,16 @@ fail check
 pass generate
 pass check
 # An exact protected manifest is Kit-owned even without a protected app prefix.
-node - "$repo" <<'NODE'
+bun --no-env-file --config="${ROOT}/config/kit/bunfig.gates.toml" - "$repo" <<'BUN'
 const assert = require('node:assert/strict')
 const root = process.argv[2]
-const { productManifestDirectories, renderProductDependabot } = require(`${root}/scripts/kit/lib/product-dependabot.cjs`)
+const { productManifestDirectories, renderProductDependabot } = require(`${root}/scripts/kit/lib/product-dependabot.ts`)
 const zones = require(`${root}/config/kit/zero-edit-zones.json`)
 zones.protected_files.push('apps/product-api/package.json')
 const directories = productManifestDirectories(root, zones)
 assert.deepEqual(directories, ['/apps/product-web'])
 assert(!renderProductDependabot(directories).includes('/apps/product-api'))
-NODE
+BUN
 mv "$repo/.github/dependabot.yml" "$tmp/target"
 ln -s "$tmp/target" "$repo/.github/dependabot.yml"
 fail check

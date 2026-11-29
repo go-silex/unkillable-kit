@@ -17,7 +17,7 @@ if [[ -n ${KIT_UPGRADE_BUN:-} && ( -z ${KIT_UPGRADE_HARNESS_SENTINEL:-} || ! -f 
   echo 'stop: KIT_UPGRADE_BUN requires a test harness sentinel' >&2
   exit 1
 fi
-if [[ $(node scripts/kit/resolve-tree-identity.mjs) != 'mode=product '* ]]; then
+if [[ $(bun --no-env-file --config=config/kit/bunfig.gates.toml scripts/kit/resolve-tree-identity.ts) != 'mode=product '* ]]; then
   echo 'stop: kit-upgrade requires a product clone' >&2
   exit 1
 fi
@@ -142,7 +142,7 @@ if ! "$bun_cmd" run lock-ranges:check; then
 fi
 git commit -m "chore(kit): merge Kit ${tip:0:12}"
 if ! git diff --no-textconv --no-ext-diff --quiet "$tip" -- .github/dependabot.yml; then
-  node scripts/kit/configure-product-dependabot.cjs
+  bun --no-env-file --config=config/kit/bunfig.gates.toml scripts/kit/configure-product-dependabot.ts
   git add .github/dependabot.yml
   if ! git diff --cached --quiet -- .github/dependabot.yml; then
     git commit -m 'chore(deps): refresh Product Dependabot scan'

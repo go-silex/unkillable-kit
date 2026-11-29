@@ -361,14 +361,13 @@ EOF
   git -C "$tree" add -A
   LEFTHOOK=0 git -C "$tree" -c user.email=dogfood@example.com -c user.name=dogfood \
     commit -q -m "chore: pin inheritance"
-  python3 - "$tree/.dev/stack.yml" <<'PY'
-import pathlib, sys
-p = pathlib.Path(sys.argv[1])
-text = p.read_text()
-text = text.replace("name: cf-chemin-a", "name: acme", 1)
-text = text.replace("component: unkillable-kit", "component: acme", 1)
-p.write_text(text)
-PY
+  bun --no-env-file --config="$ROOT/config/kit/bunfig.gates.toml" run - "$tree/.dev/stack.yml" <<'TS'
+const file = Bun.file(process.argv[2])
+const text = (await file.text())
+  .replace('name: cf-chemin-a', 'name: acme')
+  .replace('component: unkillable-kit', 'component: acme')
+await Bun.write(file, text)
+TS
   local out rc
   set +e
   out="$(STACK_CONTRACT_ROOT="$tree" bun "$scanner" 2>&1)"
@@ -882,7 +881,7 @@ pc_scrub() {
 
 pc_classify() {
   local tree="$1" want_mode="$2" want_id="$3" out
-  out="$(pc_scrub ROOT="$tree" node "$ROOT/scripts/kit/resolve-tree-identity.mjs")"
+  out="$(pc_scrub ROOT="$tree" bun --no-env-file --config="${ROOT}/config/kit/bunfig.gates.toml" "$ROOT/scripts/kit/resolve-tree-identity.ts")"
   if [[ "$out" != "mode=${want_mode} identity=${want_id}" ]]; then
     pc_fail "${tree} classify want mode=${want_mode} identity=${want_id}, got ${out}"
   fi
