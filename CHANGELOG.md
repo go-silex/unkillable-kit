@@ -61,8 +61,9 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   eight logical processors, and a local `validate:tooling` run takes four tasks at a time, in
   recipe order, each with its log block and its record. One lane script asks the tooling
   selector first, then starts both lanes; each runs to its end and one failure refuses the push,
-  and after a failed task the tooling lane starts no further one. With fewer processors the
-  lanes run one after the other, as before. On a 24-thread workstation, with other work loading
+  and after a failed task the tooling lane starts no further one. With fewer processors, or a
+  count that cannot be read, the lanes run one after the other, as before; the hook prints the
+  count it read. On a 24-thread workstation, with other work loading
   the machine, five pushes through the hook went from a median of 276 s to 90 s; pinned to 8
   logical CPUs a push went from 255 s to 125–131 s, and pinned to 4, where the lanes follow
   each other, from 317 s to 230–233 s. With the machine idle and the two lanes called directly,

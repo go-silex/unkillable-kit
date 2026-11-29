@@ -45,10 +45,11 @@ ones. `validate:full` still runs its tasks one at a time and stops at the first 
 build and test in the checkout. Pre-push runs the upstream guard, the secret scan, then one lane
 script. That script asks the tooling selector first, because the selector reads the checkout and
 a lane writes there. It then runs `validate:full` and, when the selector asks for it, the
-tooling lane: at once on a machine with at least eight logical processors, one after the other
-on a smaller one, where the tests of `validate:full` run short of time beside the tooling lane.
-Each lane runs to its end whatever the other returns and prints as one block, `validate:full`
-first; one failure refuses the push.
+tooling lane: at once when the push may use at least eight logical processors, one after the
+other below that or when the count cannot be read. Pinned to four processors on a loaded
+machine, a test of `validate:full` ran out of time beside the tooling lane; six and seven were
+not measured. The script prints the count it read. Each lane runs to its end whatever the other
+returns and prints as one block, `validate:full` first; one failure refuses the push.
 
 The two lanes then share one checkout while `validate:full` writes into it: build outputs,
 coverage, Wrangler state and its compose proof. So a tooling self-test works on fixtures and on
@@ -56,9 +57,9 @@ tracked files, and reads no part of the live tree that `validate:full` writes: w
 scans or archives a live folder, it leaves those parts out. What it creates goes to a temporary
 folder. The caches that tools keep under `node_modules` are the exception on both counts. The
 current-tree check behind a self-test runs in `validate:full`: its package script unsets the
-variable that points the scanner at a fixture, and the scanner fails when it found nothing to
-scan. A binary that both lanes may fetch into the repository cache reaches its path by a rename
-within the folder of that path.
+variable that points the scanner at a fixture, and the wrangler migrations scan fails when it
+found no config. A binary that both lanes may fetch into the repository cache reaches its path
+by a rename within the folder of that path.
 
 Workspace Vitest configs use the shared `ciMaxWorkers` setting: CI uses all available CPUs;
 outside CI, Vitest keeps its defaults. Coverage parts and their merge use the same App config.
