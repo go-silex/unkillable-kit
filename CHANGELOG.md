@@ -4,6 +4,8 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+## unkillable-kit/v0.14.0 — 2026-11-29
+
 ### Root
 
 - Before it plans or runs anything, in every mode, the Root gate checks `bun.lock` and the
