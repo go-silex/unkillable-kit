@@ -33,8 +33,11 @@ class HttpError extends Error {
   constructor(
     message: string,
     readonly status: number,
+    response?: Reply<unknown>,
   ) {
     super(message)
+    // Available to callers without including the raw response in error serialization.
+    if (response) Object.defineProperty(this, 'response', { value: response })
   }
 }
 
@@ -85,7 +88,21 @@ function isHttpUrl(url: URL) {
   return !(url.username || url.password) && (url.protocol === 'http:' || url.protocol === 'https:')
 }
 
-function proxyFor(base: URL, env: NodeJS.ProcessEnv): string | false {
+function matchesNoProxy(base: URL, noProxy: string): boolean {
+  const host = base.hostname.toUpperCase()
+  const port = base.port || (base.protocol === 'https:' ? '443' : '80')
+  const hostAndPort = `${host}:${port}`
+  for (const entry of noProxy.split(',')) {
+    const rule = entry.trim().toUpperCase()
+    if (!rule) continue
+    if (rule === '*' || rule === host || rule === hostAndPort) return true
+    const suffix = rule.startsWith('.') ? rule : `.${rule}`
+    if (host.endsWith(suffix) || hostAndPort.endsWith(suffix)) return true
+  }
+  return false
+}
+
+export function proxyFor(base: URL, env: NodeJS.ProcessEnv): string | false {
   // The pinned action always bypasses loopback and never falls back to ALL_PROXY.
   if (/^(?:localhost$|127\.|\[::1\]|\[0:0:0:0:0:0:0:1\])/i.test(base.hostname)) return false
   const raw =
@@ -93,6 +110,8 @@ function proxyFor(base: URL, env: NodeJS.ProcessEnv): string | false {
       ? env.https_proxy || env.HTTPS_PROXY
       : env.http_proxy || env.HTTP_PROXY
   if (!raw) return false
+  const noProxy = env.no_proxy || env.NO_PROXY
+  if (noProxy && matchesNoProxy(base, noProxy)) return false
   try {
     const parsed = new URL(raw.includes('://') ? raw : `http://${raw}`)
     return parsed.hostname ? parsed.href : false
@@ -107,15 +126,11 @@ async function readReply<T>(
 ): Promise<Reply<T>> {
   const status = response.status
   const data = status === 204 || status === 205 ? '' : await responseData(response)
-  if (status === 304) throw new HttpError('Not modified', status)
-  if (status >= 400) throw new HttpError(redact(errorMessage(data)), status)
+  const reply = { data, status, url: response.url, headers: Object.fromEntries(response.headers) }
+  if (status === 304) throw new HttpError('Not modified', status, reply)
+  if (status >= 400) throw new HttpError(redact(errorMessage(data)), status, reply)
   // Callers validate decision-sensitive proof fields as before. Only the transport knows the wire is untyped.
-  return {
-    data: data as T,
-    status,
-    url: response.url,
-    headers: Object.fromEntries(response.headers),
-  }
+  return reply as Reply<T>
 }
 
 async function followRedirects(
@@ -123,7 +138,7 @@ async function followRedirects(
   method: HttpMethod,
   headers: Headers,
   payload: string | undefined,
-  proxy: string | false,
+  proxy: false | { url: string; respectNoProxy: false },
 ): Promise<Response> {
   for (let redirects = 0; ; redirects++) {
     const response = await fetch(url, { method, headers, body: payload, redirect: 'manual', proxy })
@@ -171,7 +186,10 @@ function transport(token: string, options: Options = {}) {
   const base = (options.baseUrl || 'https://api.github.com').replace(/\/$/, '')
   const api = new URL(base)
   const origin = api.origin
-  const proxy = proxyFor(api, process.env)
+  const proxyUrl = proxyFor(api, process.env)
+  // Pin the bypass decision at the API origin, as the action's dispatcher does.
+  // Bun otherwise applies its own NO_PROXY matching even to an explicit proxy.
+  const proxy = proxyUrl ? { url: proxyUrl, respectNoProxy: false as const } : false
   const graphqlUrl = /\/api\/v3$/.test(base)
     ? base.replace(/\/api\/v3$/, '/api/graphql')
     : `${base}/graphql`
@@ -221,7 +239,7 @@ function transport(token: string, options: Options = {}) {
       return request<unknown>(`${base}${path}`, method, body)
     },
     async graphql<T>(query: string, variables: object): Promise<T> {
-      const { data } = await request<{ data: T; errors?: { message: string }[] }>(
+      const { data, headers } = await request<{ data: T; errors?: { message: string }[] }>(
         graphqlUrl,
         'POST',
         { query, variables },
@@ -232,6 +250,12 @@ function transport(token: string, options: Options = {}) {
           redact(`Request failed due to following response errors:\n${message}`),
         )
         error.name = 'GraphqlResponseError'
+        Object.defineProperties(error, {
+          response: { value: data },
+          headers: { value: headers },
+          data: { value: data.data },
+          errors: { value: data.errors },
+        })
         throw error
       }
       return data.data

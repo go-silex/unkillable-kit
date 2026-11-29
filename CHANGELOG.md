@@ -16,9 +16,11 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   (go-silex/unkillable-kit#258).
 - Merge on Green and Dependabot Auto-merge now run on Bun, with the same v1 authorization
   receipts and CI App configuration (go-silex/unkillable-kit#307).
-- **Product action:** Upgrade the workflows and Kit scripts together in a quiet window. Drain
-  queued and running Merge on Green and Dependabot Auto-merge jobs on all supported bases before
-  upgrading, and don't rerun old jobs after the switch. No configuration change is required.
+- **Product action:** In a quiet window, drain queued and running Merge on Green and Dependabot
+  Auto-merge jobs. Upgrade the workflows and Kit scripts together on every protected base: the
+  default branch and `staging` if present. After landing on all bases, check again for old gate
+  runs and drain them before resuming activity that triggers either gate. Do not rerun old jobs.
+  No configuration change is required.
 
 ## unkillable-kit/v0.15.0 — 2026-11-29
 

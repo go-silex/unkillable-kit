@@ -136,6 +136,7 @@ async function evaluateDepsGuard({ env, core, runGuard, writeStderr }: Dependenc
   const args = [
     '--no-env-file',
     '--config=config/kit/bunfig.gates.toml',
+    '--no-install',
     'scripts/kit/check-deps-guard.ts',
     '--pr-evaluate',
     '--repo',
@@ -450,6 +451,14 @@ function redact(env: Env, message: string): string {
   return message
 }
 
+export function writeGateOutput(file: string, name: string, value: string) {
+  if (!existsSync(file)) throw new Error(`Missing file at path: ${file}`)
+  const delimiter = `ghadelimiter_${randomUUID()}`
+  if (name.includes(delimiter) || value.includes(delimiter))
+    throw new Error('GitHub output contains its delimiter')
+  appendFileSync(file, `${name}<<${delimiter}\n${value}\n${delimiter}\n`)
+}
+
 function runnerCore(env: Env, command: GateCommand | undefined): Core {
   const annotate = (level: string, message: string, properties?: Annotation) => {
     const title = properties?.title
@@ -469,11 +478,7 @@ function runnerCore(env: Env, command: GateCommand | undefined): Core {
         process.stdout.write(`\n::set-output name=${name}::${escapeData(redact(env, value))}\n`)
         return
       }
-      if (!existsSync(file)) throw new Error(`Missing file at path: ${file}`)
-      const delimiter = `ghadelimiter_${randomUUID()}`
-      if (name.includes(delimiter) || value.includes(delimiter))
-        throw new Error('GitHub output contains its delimiter')
-      appendFileSync(file, `${name}<<${delimiter}\n${value}\n${delimiter}\n`)
+      writeGateOutput(file, name, value)
     },
     info: (message) => process.stdout.write(`${redact(env, message)}\n`),
     notice: (message, properties) => annotate('notice', message, properties),

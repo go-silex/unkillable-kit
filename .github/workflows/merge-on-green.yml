@@ -84,10 +84,12 @@ jobs:
             /scripts/kit/lib/product-declaration.ts
             /scripts/kit/lib/latest-run.ts
           sparse-checkout-cone-mode: false
+      # Install a fresh Bun for each gate run, as Deploy Verify does.
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: package.json
+          no-cache: true
       - name: Validate comment wakeup against GitHub
         id: validate
         env:
@@ -168,6 +170,7 @@ jobs:
             /scripts/kit/lib/latest-run.ts
           sparse-checkout-cone-mode: false
 
+      # Install a fresh Bun for each gate run, as Deploy Verify does.
       - name: Setup Bun
         if: >-
           needs.preflight.outputs.policy_ready == 'true' ||
@@ -178,6 +181,7 @@ jobs:
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: package.json
+          no-cache: true
 
       - name: Evaluate green PRs
         id: evaluate
@@ -299,11 +303,13 @@ jobs:
             /scripts/kit/lib/product-declaration.ts
             /scripts/kit/lib/latest-run.ts
           sparse-checkout-cone-mode: false
+      # Install a fresh Bun for each gate run, as Deploy Verify does.
       - name: Setup Bun
         if: needs.preflight.outputs.enabled == 'true'
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: package.json
+          no-cache: true
       - name: Mint repository-scoped app token
         id: app
         if: needs.preflight.outputs.enabled == 'true'

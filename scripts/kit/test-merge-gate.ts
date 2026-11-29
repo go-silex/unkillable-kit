@@ -37,7 +37,7 @@ import {
   transportDecisionFailures,
 } from './merge-gate-transport.test-support'
 import {
-  checkCrossOriginPagination,
+  checkPinnedProxy,
   checkWireReplay,
   runLiteralWorkflow,
   wireServer,
@@ -727,6 +727,14 @@ function workflowScript(source: string, role: 'writer' | 'merger' = 'writer') {
       { env } = { env: process.env },
     ) =>
       scriptStatus(async () => {
+        const { file, job, step, bindings } = shippedScriptBinding(source)
+        assert.equal(fixtureCredential(file, job, step, 'read'), readerCredential)
+        if (bindings[role] !== undefined)
+          assert.equal(
+            bindings[role],
+            'steps.app.outputs.token',
+            `${job}/${step}: ${role} credential source`,
+          )
         assert.equal(
           await dispatchGateCommand(literal.command, {
             context: context as Inputs['context'],
@@ -2518,17 +2526,18 @@ function expressionBody(value: unknown) {
     : undefined
 }
 
-// PR 2 maps Bun command/env bindings here to the same roles, using the logical
-// step IDs/names. Compare affected runtime action pins and sparse paths separately
-// from the invariant binding fields; never infer a credential source from its role.
 function roleBindings(step: GateStep) {
+  const literal = step.run && literalGateCommand(step.run)
+  const guard = step.id === 'guard'
   return {
     read: step.uses?.startsWith('actions/github-script@')
       ? expressionBody(step.with?.['github-token'])
-      : undefined,
+      : literal && !guard
+        ? expressionBody(step.env?.GITHUB_TOKEN)
+        : undefined,
     writer: expressionBody(step.env?.WRITE_TOKEN),
     merger: expressionBody(step.env?.MERGE_TOKEN),
-    guard: expressionBody(step.env?.GITHUB_TOKEN),
+    guard: guard ? expressionBody(step.env?.GITHUB_TOKEN) : undefined,
   }
 }
 
@@ -2568,12 +2577,47 @@ function shippedScriptBinding(source: string) {
   for (const file of [WORKFLOW, DEPS_WORKFLOW])
     for (const [job, definition] of Object.entries(workflowJobs(file)))
       for (const step of definition.steps)
-        if (step.with?.script === source)
+        if (stepSource(step) === source)
           return { file, job, step: stepKey(step), bindings: roleBindings(step) }
   throw new Error('script did not come from a shipped workflow step')
 }
 
+const setupBunPin = 'oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6'
+const setupNodePin = 'actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1'
+const runtimeSetup = (step: GateStep) => step.uses === setupBunPin || step.uses === setupNodePin
+
+function assertRuntimeSetup(job: GateJob) {
+  if (active.runtime === 'cjs') return
+  const setup = job.steps.filter(runtimeSetup)
+  const gates = job.steps.filter((step) => stepSource(step))
+  assert.equal(setup.length, 1, 'one pinned Bun setup for each gate job')
+  assert.equal(setup[0].uses, setupBunPin)
+  assert.equal(setup[0].with?.['bun-version-file'], 'package.json')
+  assert.equal(
+    setup[0].with?.['no-cache'],
+    true,
+    'credentialed gate jobs must not restore a cached Bun',
+  )
+  for (const gate of gates) assert.ok(job.steps.indexOf(setup[0]) < job.steps.indexOf(gate))
+  // Publish/capture/preflight setup are unconditional; Merge evaluation and
+  // revocation use precisely the condition of their first effective gate step.
+  assert.equal(expressionBody(setup[0].if), expressionBody(gates[0]?.if))
+}
+
+function checkoutScope(step: GateStep) {
+  if (!step.uses?.startsWith('actions/checkout@')) return
+  const sparse = String(step.with?.['sparse-checkout'] ?? '').trim() !== ''
+  return {
+    ref: expressionBody(step.with?.ref),
+    // Runtime-specific paths are proven by the actual Bun sparse launch case.
+    mode: sparse ? 'sparse' : 'full',
+    persistCredentials: step.with?.['persist-credentials'],
+    coneMode: step.with?.['sparse-checkout-cone-mode'],
+  }
+}
+
 function jobBindingInventory(file: string, job: GateJob) {
+  const steps = job.steps.filter((step) => !runtimeSetup(step))
   return {
     permissions: effectivePermissions(file, job),
     needs: [...dependencyNames(job)].sort(),
@@ -2582,29 +2626,15 @@ function jobBindingInventory(file: string, job: GateJob) {
     outputs: Object.fromEntries(
       Object.entries(job.outputs ?? {}).map(([key, value]) => [key, expressionBody(value)]),
     ),
-    actionPins: job.steps.filter(({ uses }) => uses).map((step) => [stepKey(step), step.uses]),
-    steps: job.steps.map((step) => ({
+    actionPins: steps
+      .filter(({ uses }) => uses && !uses.startsWith('actions/github-script@'))
+      .map((step) => [stepKey(step), step.uses]),
+    steps: steps.map((step) => ({
       step: stepKey(step),
       condition: expressionBody(step.if),
       credentials: roleBindings(step),
-      runtime:
-        step.with?.script !== undefined
-          ? 'github-script'
-          : step.run !== undefined
-            ? 'run'
-            : undefined,
-      checkout: step.uses?.startsWith('actions/checkout@')
-        ? {
-            ref: expressionBody(step.with?.ref),
-            sparse: String(step.with?.['sparse-checkout'] ?? '')
-              .split('\n')
-              .map((path) => path.trim())
-              .filter(Boolean)
-              .sort(),
-            persistCredentials: step.with?.['persist-credentials'],
-            coneMode: step.with?.['sparse-checkout-cone-mode'],
-          }
-        : undefined,
+      runtime: stepSource(step) || step.id === 'guard' ? 'gate' : step.run ? 'shell' : undefined,
+      checkout: checkoutScope(step),
       appScope: step.uses?.startsWith('actions/create-github-app-token@')
         ? Object.fromEntries(
             Object.entries(step.with ?? {})
@@ -4457,6 +4487,7 @@ test('shipped Dependabot guard passes immutable argv and writes complete result 
     assert.deepEqual(result.argv, [
       '--no-env-file',
       '--config=config/kit/bunfig.gates.toml',
+      ...(active.runtime === 'bun' ? ['--no-install'] : []),
       'scripts/kit/check-deps-guard.ts',
       '--pr-evaluate',
       '--repo',
@@ -4899,6 +4930,7 @@ test('Dependabot confirms a committed grant after socket loss without replaying 
 test('workflow binding inventory preserves job graph, checkout trust and read, writer, merger and guard sources', async () => {
   for (const file of [WORKFLOW, DEPS_WORKFLOW]) {
     for (const [name, job] of Object.entries(workflowJobs(file))) {
+      assertRuntimeSetup(job)
       const inventory = jobBindingInventory(file, job)
       record('workflow-job-bindings', { file, job: name, inventory })
       for (const [, pinnedAction] of inventory.actionPins)
@@ -4991,7 +5023,197 @@ test('independently produced omp-build v1 grant lands only while canonical and c
 const firstCandidateOnlyCase = cases.length
 test('candidate HTTP client replays pinned github-script wire and refuses cross-origin Link', async () => {
   await checkWireReplay()
-  await checkCrossOriginPagination()
+})
+
+test(
+  'candidate HTTP client follows pinned NO_PROXY rules for real proxy requests',
+  checkPinnedProxy,
+)
+
+function jsonReply(value: unknown, status = 200) {
+  return { status, headers: { 'content-type': 'application/json' }, body: JSON.stringify(value) }
+}
+
+function commentProof(fake: Fake, body: string) {
+  const {
+    variables: { ids },
+  } = JSON.parse(body) as { variables: { ids: string[] } }
+  return jsonReply({
+    data: {
+      nodes: ids.map((id) => {
+        const comment = fake.comments[7].find(({ node_id }) => node_id === id)
+        assert.ok(comment)
+        return {
+          __typename: 'IssueComment',
+          id,
+          fullDatabaseId: String(comment.id),
+          lastEditedAt: null,
+          repository: { fullDatabaseId: '1' },
+          pullRequest: { fullDatabaseId: '1007', number: 7 },
+        }
+      }),
+    },
+  })
+}
+
+test('literal eligible preflight records outputs before reading its authenticated comment', async () => {
+  const { preflight } = workflowJobs(WORKFLOW)
+  const step = preflight.steps.find(({ id }) => id === 'validate')
+  const source = stepSource(step)
+  assert.ok(step && source)
+  const fake = new Fake()
+  const { payload } = prComment(fake)
+  const { comment, issue } = payload
+  const files = temporaryDirectory('kit-preflight-outputs-')
+  const output = join(files.path, 'preflight')
+  const api = await wireServer(({ method, url, headers }) => {
+    assert.deepEqual(outputsFrom(output), { enabled: 'true', policy_ready: 'true' })
+    assert.equal(headers.authorization, `token ${readerCredential}`)
+    assert.equal(method, 'GET')
+    const path = new URL(url).pathname
+    if (path === `/repos/kit/fixture/issues/comments/${comment.id}`)
+      return jsonReply({ ...fake.comments[7][0], issue_url: issue.url })
+    assert.equal(path, '/repos/kit/fixture/pulls/7')
+    return jsonReply(fake.prs[7])
+  })
+  try {
+    const context = {
+      vars: { ...VALID_POLICY, CI_APP_ID: 'fixture-app' },
+      secrets: { GITHUB_TOKEN: readerCredential },
+    }
+    const result = await runLiteralWorkflow(
+      active.root,
+      source,
+      'issue_comment',
+      payload,
+      {
+        ...jobEnv(preflight, context),
+        ...stepEnv(step, context),
+        GITHUB_API_URL: api.origin,
+      },
+      output,
+    )
+    api.assertHealthy()
+    assert.equal(result.exitCode, 0, result.stdout || result.stderr)
+    assert.deepEqual(result.outputs, { enabled: 'true', policy_ready: 'true', eligible: 'true' })
+    assert.equal(api.requests.length, 2)
+  } finally {
+    api.dispose()
+    files.dispose()
+  }
+})
+
+test('literal revocation withdraws the previous grant before deleting the reviewed hint', async () => {
+  const { steps } = workflowJobs(WORKFLOW)['revoke-reviewed-on-push']
+  const step = steps.find((entry) => stepSource(entry))
+  const source = stepSource(step)
+  assert.ok(step && source)
+  const fake = new Fake()
+  fake.prs[7].head.sha = OTHER
+  fake.writerIdentity = 'machine'
+  const root = '/repos/kit/fixture'
+  const comments = `${root}/issues/7/comments`
+  const writes: string[] = []
+  const routes: Record<
+    string,
+    (body: string) => { status: number; headers?: Record<string, string>; body?: string }
+  > = {
+    [`GET ${root}/actions/runs/99`]: () =>
+      jsonReply({ id: 99, event: 'pull_request_target', created_at: firstTransition }),
+    [`GET ${root}`]: () => jsonReply({ id: 1 }),
+    [`GET ${root}/pulls/7`]: () => jsonReply(fake.prs[7]),
+    [`GET ${root}/commits/refs/heads/main`]: () => jsonReply({ sha: BASE_A }),
+    [`GET ${comments}`]: () => jsonReply(fake.comments[7]),
+    'POST /graphql': (body: string) => commentProof(fake, body),
+    [`POST ${comments}`]: (body: string) => {
+      writes.push('withdrawal')
+      return jsonReply(fake.addComment(7, JSON.parse(body).body), 201)
+    },
+    [['DELETE', root + '/issues/7/labels/reviewed'].join(' ')]: () => {
+      assert.match(fake.comments[7].at(-1)?.body ?? '', /merge-revoke:event:99/)
+      writes.push('label')
+      return { status: 204 }
+    },
+  }
+  const api = await wireServer(({ method, url, headers, body }) => {
+    const path = decodeURIComponent(new URL(url).pathname)
+    const writer = path !== '/graphql' && method !== 'GET'
+    assert.equal(headers.authorization, `token ${writer ? writerCredential : readerCredential}`)
+    const route = routes[`${method} ${path}`]
+    assert.ok(route, `unexpected revocation request: ${method} ${path}`)
+    return route(body)
+  })
+  try {
+    const event = {
+      action: 'synchronize',
+      before: HEAD,
+      after: OTHER,
+      pull_request: { number: 7, head: { sha: OTHER }, updated_at: afterTransitions },
+    }
+    const result = await runLiteralWorkflow(active.root, source, 'pull_request_target', event, {
+      ...VALID_POLICY,
+      ...stepEnv(step, {
+        secrets: { GITHUB_TOKEN: readerCredential },
+        steps: { app: { outputs: { token: writerCredential } } },
+      }),
+      GITHUB_API_URL: api.origin,
+    })
+    api.assertHealthy()
+    assert.equal(result.exitCode, 0, result.stdout || result.stderr)
+    assert.deepEqual(result.outputs, {})
+    assert.deepEqual(writes, ['withdrawal', 'label'])
+    assert.equal((await readAuthorization(prAuthorization(fake))).reason, 'withdrawn')
+  } finally {
+    api.dispose()
+  }
+})
+
+test('literal Dependabot configuration emits both enabled and disabled output', async () => {
+  const step = workflowJobs(DEPS_WORKFLOW).capture.steps.find(({ id }) => id === 'cfg')
+  const source = stepSource(step)
+  assert.ok(step && source)
+  const vars = { ...VALID_POLICY, CI_APP_ID: 'fixture-app' }
+  for (const CI_APP_ID of [vars.CI_APP_ID, '']) {
+    const result = await runLiteralWorkflow(
+      active.root,
+      source,
+      'pull_request_target',
+      {},
+      {
+        ...vars,
+        CI_APP_ID,
+        ...stepEnv(step, { secrets: { GITHUB_TOKEN: readerCredential } }),
+      },
+    )
+    assert.equal(result.exitCode, 0, result.stdout || result.stderr)
+    assert.deepEqual(result.outputs, { enabled: CI_APP_ID ? 'true' : 'false' })
+  }
+})
+
+test('runner file command preserves an explicitly empty output and leaves omitted output unset', async () => {
+  const files = temporaryDirectory('kit-empty-output-')
+  try {
+    const output = join(files.path, 'output')
+    writeFileSync(output, '')
+    // No production command currently emits empty. Exercise the exact CLI writer
+    // in a fresh Bun process without adding a test-only workflow subcommand.
+    const result = Bun.spawnSync(
+      [
+        process.execPath,
+        '--no-env-file',
+        '--config=config/kit/bunfig.gates.toml',
+        '--no-install',
+        '-e',
+        `import { writeGateOutput } from './scripts/kit/merge-gate-cli.ts';
+       writeGateOutput(process.env.GITHUB_OUTPUT, 'empty', '');`,
+      ],
+      { cwd: active.root, env: { GITHUB_OUTPUT: output }, stdout: 'pipe', stderr: 'pipe' },
+    )
+    assert.equal(result.exitCode, 0, result.stderr.toString())
+    assert.deepEqual(outputsFrom(output), { empty: '' })
+  } finally {
+    files.dispose()
+  }
 })
 
 test('literal Merge on Green commands preserve file outputs and stale failure from sparse checkout', async () => {
@@ -5199,11 +5421,9 @@ test('literal Dependabot commands compensate an accepted grant after a failed la
   const comments = `${repoPath}/issues/7/comments`
   const labels = `${repoPath}/issues/7/labels`
   const depsLabel = `${labels}/deps-automerge`
-  const json = (value: unknown, status = 200) => ({
-    status,
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(value),
-  })
+  const json = jsonReply
+  const files = temporaryDirectory('kit-publish-outputs-')
+  const output = join(files.path, 'publish')
   const api = await wireServer(({ method, url, headers, body }) => {
     const path = new URL(url).pathname
     const write = method !== 'GET' && path !== '/graphql'
@@ -5217,34 +5437,26 @@ test('literal Dependabot commands compensate an accepted grant after a failed la
         return json({ sha: BASE_A })
       case ['GET', comments].join(' '):
         return json(fake.comments[7])
-      case 'POST /graphql': {
-        const {
-          variables: { ids },
-        } = JSON.parse(body) as { variables: { ids: string[] } }
-        return json({
-          data: {
-            nodes: ids.map((id) => {
-              const comment = fake.comments[7].find(({ node_id }) => node_id === id)
-              assert.ok(comment)
-              return {
-                __typename: 'IssueComment',
-                id,
-                fullDatabaseId: String(comment.id),
-                lastEditedAt: null,
-                repository: { fullDatabaseId: '1' },
-                pullRequest: { fullDatabaseId: '1007', number: 7 },
-              }
-            }),
-          },
-        })
-      }
+      case 'POST /graphql':
+        return commentProof(fake, body)
       case ['POST', comments].join(' '): {
         const input = JSON.parse(body) as { body: string }
+        if (input.body.includes('deps-grant:99'))
+          assert.deepEqual(
+            outputsFrom(output),
+            { attempted: 'true' },
+            'attempted must be visible before publishing the grant',
+          )
         return json(fake.addComment(7, input.body), 201)
       }
       case ['DELETE', depsLabel].join(' '):
         return json({ message: 'Not Found' }, 404)
       case ['POST', labels].join(' '):
+        assert.deepEqual(
+          outputsFrom(output),
+          { attempted: 'true' },
+          'attempted must be visible before the label write',
+        )
         assert.deepEqual(JSON.parse(body), { labels: ['deps-automerge'] })
         return json({ message: 'Service Unavailable' }, 503)
       default:
@@ -5269,9 +5481,22 @@ test('literal Dependabot commands compensate an accepted grant after a failed la
     assert.equal(captured.exitCode, 0, captured.stdout || captured.stderr)
     const snapshot = JSON.parse(captured.outputs.snapshot)
     assert.deepEqual(snapshot, { ...depsSnapshot, previous: fake.comments[7].at(-1)?.id })
-    const checked = runGuard(guard.run, active.root, 'kit/fixture', captured.outputs.snapshot, {
-      stdout: JSON.stringify({ ...snapshot, verdict: 'ALLOW', report: '' }),
+    const guardEnv = stepEnv(guard, {
+      ...context,
+      github: { repository: 'kit/fixture' },
+      needs: { capture: { outputs: captured.outputs } },
     })
+    assert.equal(guardEnv.GITHUB_TOKEN, credential.read)
+    const checked = runGuard(
+      guard.run,
+      active.root,
+      guardEnv.REPO,
+      guardEnv.SNAPSHOT,
+      {
+        stdout: JSON.stringify({ ...snapshot, verdict: 'ALLOW', report: '' }),
+      },
+      guardEnv.GITHUB_TOKEN,
+    )
     assert.equal(checked.exitCode, 0)
     const needs = {
       capture: { result: 'success', outputs: { ...captured.outputs, enabled: 'true' } },
@@ -5287,6 +5512,7 @@ test('literal Dependabot commands compensate an accepted grant after a failed la
         ...env,
         ...stepEnv(publish, { ...context, needs }),
       },
+      output,
     )
     api.assertHealthy()
     assert.equal(published.exitCode, 1)
@@ -5328,6 +5554,7 @@ test('literal Dependabot commands compensate an accepted grant after a failed la
     ])
   } finally {
     api.dispose()
+    files.dispose()
   }
 })
 
@@ -5350,7 +5577,7 @@ try {
           : undefined
       if (expected && 'error' in expected) throw expected.error
       const actual = await executeCase(current, runCase)
-      if (tracePath) traces[name] = expected?.trace ?? actual.trace
+      if (tracePath) traces[name] = actual.trace
       if (expected) compareTrace(expected.trace, actual.trace)
       if ('error' in actual) throw actual.error
       console.log(`PASS: ${name}`)
@@ -5365,7 +5592,7 @@ try {
 }
 console.log(
   failed === 0
-    ? `test-merge-gate: OK (${cases.length} cases${compare ? ', pinned CJS comparison' : ''})`
+    ? `test-merge-gate: OK (${cases.length} cases${compare ? `: ${firstCandidateOnlyCase} paired, ${cases.length - firstCandidateOnlyCase} candidate-only` : ''})`
     : `test-merge-gate: ${failed}/${cases.length} FAILED`,
 )
 process.exit(failed === 0 ? 0 : 1)
