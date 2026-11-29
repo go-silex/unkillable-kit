@@ -37,7 +37,7 @@ root=$(git rev-parse --show-toplevel 2>/dev/null) || die 'run at the root of a g
 if git config --get core.hooksPath >/dev/null 2>&1; then
   die 'custom core.hooksPath prevents installing Kit hooks; use a clone without an inherited hooksPath'
 fi
-if env | grep -q '^LEFTHOOK[^=]*='; then
+if grep -q '^LEFTHOOK[^=]*=' <<<"$(env)"; then
   die 'unset LEFTHOOK environment overrides so normal Kit hooks can run'
 fi
 [[ "$(git remote)" == origin ]] || die 'expected exactly one remote named origin; already rewired or not a fresh clone'
