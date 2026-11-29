@@ -5,7 +5,7 @@ import { type Dict, names, parseJson, readText, record } from './lock-provenance
 import { checkTreeSettings, lockPolicy } from './lock-provenance/policy'
 
 /**
- * Offline root lock policy: check lock v1 shape, package sources, install settings,
+ * Offline root lock policy: check lock v1/v2 shape, package sources, install settings,
  * explicit lifecycle trust, dependency resolution and workspace reachability.
  * Kit policy is required; optional Product policy only adds exceptions. In
  * `sources`, pin the exact `id`, `url` and `integrity` strings; use `""` for an

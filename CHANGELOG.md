@@ -7,15 +7,17 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 ### Root
 
 - Before it plans or runs anything, in every mode, the Root gate checks `bun.lock` and the
-  root install settings offline: package rows use the default registry, root `.npmrc` and
-  `.env*` files set no registry or install cache, `trustedDependencies` is an explicit array,
-  and every dependency in the lock resolves by name and range to a row reachable from the
-  workspaces. `bun run lock-provenance:check` runs the same check; exceptions are listed in
+  root install settings offline: package rows use the default registry; root `.npmrc` and
+  `.env*` files set no package source, proxy, TLS, cache, config-path or script setting that
+  Bun reads; `trustedDependencies` is an explicit array; and every dependency in the lock
+  resolves by name (and range, except peers) to a row reachable from the workspaces. Version 1
+  and 2 locks are read; a version 3 lock (written for scoped overrides) is refused.
+  `bun run lock-provenance:check` runs the same check; exceptions are listed in
   `config/kit/lock-policy.json` and, in a Product, `config/product/lock-policy.json`
-  (go-silex/unkillable-kit#265). **Product action:** none, unless the Product sets a
-  registry or cache in its root `.npmrc` / `.env*`, uses a non-default source, or trusts a
-  dependency: list the scope registry, exact source or package in
-  `config/product/lock-policy.json`, or remove the setting.
+  (go-silex/unkillable-kit#265). **Product action:** none, unless the Product's root `.npmrc`
+  or `.env*` sets such a setting, it uses a non-default source or scoped overrides, or it
+  trusts a dependency: list the scope registry (its `.npmrc` credentials are then accepted),
+  the exact source or the package in `config/product/lock-policy.json`, or remove the setting.
 - The strict JSONC reader that Root checks share keeps a `"__proto__"` key as an ordinary key.
 
 ### UI

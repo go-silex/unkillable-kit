@@ -108,41 +108,106 @@ export function scopeSourceListed(policy: Policy, name: string, url: string): bo
   return false
 }
 
-// Bun 1.4.5 src/install/PackageManager/PackageManagerOptions.rs:934–955 (registry env).
-// PackageManagerDirectories.rs:437–460: only these two cache paths read the dotenv loader;
-// XDG_CACHE_HOME and HOME are read from the process, not from dotenv.
-// src/dotenv/env_loader.rs:954–1017 and 1284–1299: keys are literal, whitespace may span
-// lines, and both '=' and ':' followed by whitespace work after an optional UTF-8 BOM.
-// Scan assignments conservatively without interpreting or expanding their values.
+// Bun 1.4.5: PackageManager.rs:1326–1380 and 1911–1952 (lifecycle env and npmrc path);
+// PackageManagerOptions.rs:708–715 and 915–1034 (cache, registry and verification);
+// PackageManagerDirectories.rs:437–460 (cache); dotenv/env_loader.rs:327–402 (TLS and proxies).
+// bun-usockets/src/crypto/root_certs.cpp:55–188 reads CA variables from the process;
+// reserve those names too so checked-in files cannot configure a child install's trust.
+// Dotenv keys are literal, with optional export, ASCII whitespace and '=' or ': ' (954–1017,
+// 1284–1299). Scan conservatively rather than interpreting quoted values or substitutions.
 const envSetting =
-  /^[\t\v\f ]*(?:export[\t\v\f ]+)?(BUN_CONFIG_REGISTRY|NPM_CONFIG_REGISTRY|BUN_INSTALL_CACHE_DIR|BUN_INSTALL)[\t\v\f \r\n]*(?:=|:[\t\v\f \r\n])/im
+  /^[\t\v\f ]*(?:export[\t\v\f \r\n]+)?(BUN_CONFIG_[\w.-]*|NPM_CONFIG_[\w.-]*|BUN_INSTALL[\w.-]*|BUN_MANIFEST_CACHE|(?:HTTP|HTTPS|ALL|NO)_PROXY|NODE_TLS_REJECT_UNAUTHORIZED|NODE_EXTRA_CA_CERTS|NODE_USE_SYSTEM_CA|SSL_CERT_(?:FILE|DIR)|PATH|INIT_CWD)[\t\v\f \r\n]*(?:=|:[\t\v\f \r\n])/im
 
-function settingToken(text: string): string {
-  const value = text.trim()
-  const quoted = /^("(?:[^"\\]|\\.)*"|'[^']*')\s*(?:[#;].*)?$/.exec(value)?.[1]
-  if (quoted?.startsWith('"')) {
-    try {
-      return JSON.parse(quoted) as string
-    } catch {
-      return value
+// Bun 1.4.5 src/ini/lib.rs:1397–1479 and 1533–1600 consumes registry, cache, CA,
+// script, workspace-link and registry credential settings. Also reserve npm's
+// transport and config-path equivalents, even when this version ignores them.
+const npmrcSettings = new Set([
+  'registry',
+  'cache',
+  'ca',
+  'cafile',
+  'strict-ssl',
+  'userconfig',
+  'globalconfig',
+  'proxy',
+  'http-proxy',
+  'https-proxy',
+  'all-proxy',
+  'no-proxy',
+  'noproxy',
+  'ignore-scripts',
+  'dry-run',
+  'omit',
+  'include',
+  'link-workspace-packages',
+])
+const credentialSetting = /^\/\/([^/]+)(\/.*)?:(\w+)$/i
+const plainIniKey = /^[A-Za-z0-9@/:._-]+$/
+const plainCredentialTarget = /^(?:[A-Za-z0-9._-]+|\[[\da-fA-F:.]+\])(?::\d+)?$/
+const plainCredentialPath = /^\/[A-Za-z0-9@/:._~%+-]*$/
+const registryCredentials = new Set(['_auth', '_authtoken', '_password', 'username'])
+const nonprinting = /(?!\t)\p{C}|\p{Zl}|\p{Zp}/u
+const trimIni = (line: string) => line.replace(/^[ \t]+|[ \t]+$/g, '')
+
+function credentialTargetListed(policy: Policy, authority: string, path: string): boolean {
+  // Bun's scheme-less .npmrc keys lowercase the host but keep their path and explicit port
+  // (src/ini/lib.rs:1014–1040). Compare that key to the canonical registry, not a prefix.
+  const target = `${authority.toLowerCase()}${path}`
+  for (const urls of policy.scopes.values()) {
+    for (const url of urls) {
+      if (url.slice(url.indexOf('//') + 2) === target) return true
     }
   }
-  if (quoted) return quoted.slice(1, -1)
-  return value.replace(/\s*[#;].*$/, '').trimEnd()
+  return false
 }
 
-function checkNpmrcSetting(line: string, policy: Policy) {
-  const [, rawKey, rawValue] = /^\s*(?:export\s+)?([^=]+)=(.*)$/.exec(line.trimEnd()) ?? []
-  if (!(rawKey && rawValue !== undefined)) return
-  const key = settingToken(rawKey)
+function checkRegistryCredential(key: string, value: string, policy: Policy): boolean {
+  const match = credentialSetting.exec(key)
+  if (!match) return false
+  const authority = match[1]!
+  const path = match[2] ?? ''
+  const kind = match[3]!.toLowerCase()
+  const fileSetting = kind === 'certfile' || kind === 'keyfile'
+  if (!(fileSetting || registryCredentials.has(kind))) return false
+  if (!(plainCredentialTarget.test(authority) && plainCredentialPath.test(path))) {
+    throw new Error(
+      '.npmrc: registry credential target cannot be checked; use a plain registry URL',
+    )
+  }
+  if (fileSetting) {
+    throw new Error(`.npmrc: ${key} is not allowed; remove this install setting`)
+  }
+  if (/['";#\\]/.test(value)) {
+    throw new Error(`.npmrc: ${key} needs a plain registry credential value`)
+  }
+  if (!credentialTargetListed(policy, authority, path)) {
+    throw new Error(
+      `.npmrc: ${key} is not allowed; list the exact registry in scopes in ${policy.repairFile} or remove the credential`,
+    )
+  }
+  return true
+}
+
+function checkNpmrcSetting(source: string, lineNumber: number, policy: Policy) {
+  // Accept only a plain subset of Bun's ini syntax (lib.rs:199, 402–443, 626).
+  const line = trimIni(source)
+  const cannotCheck = `.npmrc:${lineNumber} cannot be checked; use a plain key=value setting or remove the line`
+  if (nonprinting.test(line)) throw new Error(cannotCheck)
+  if (!line || line.startsWith('#') || line.startsWith(';')) return
+  const match = /^([^=]+)=(.*)$/.exec(line)
+  if (!match) throw new Error(cannotCheck)
+  const key = trimIni(match[1]!)
+  const rawValue = trimIni(match[2]!)
+  if (rawValue.includes('\t')) throw new Error(cannotCheck)
+  if (checkRegistryCredential(key, rawValue, policy)) return
+  if (!plainIniKey.test(key)) throw new Error(cannotCheck)
   const lowerKey = key.toLowerCase()
-  // Bun 1.4.5 src/ini/lib.rs:1397–1410 (registry and cache) and 1533–1551 (scope registries).
-  if (lowerKey === 'registry' || lowerKey === 'cache') {
+  if (npmrcSettings.has(lowerKey)) {
     throw new Error(`.npmrc: ${key} is not allowed; remove this install setting`)
   }
   const scope = /^(@[\w.-]+):registry$/i.exec(key)?.[1]
   if (!scope) return
-  const url = registryUrl(settingToken(rawValue))
+  const url = /[;#]/.test(rawValue) ? undefined : registryUrl(rawValue)
   if (!(url && policy.scopes.get(scope)?.has(url))) {
     throw new Error(
       `.npmrc: ${key} is not listed; add its registry to scopes in ${policy.repairFile} or remove it`,
@@ -160,7 +225,8 @@ export function checkTreeSettings(root: string, policy: Policy) {
       throw new Error(`${file} cannot be read; make it a readable root settings file or remove it`)
     }
     if (file === '.npmrc') {
-      for (const line of text.split('\n')) checkNpmrcSetting(line, policy)
+      const lines = text.split('\n')
+      for (const [index, line] of lines.entries()) checkNpmrcSetting(line, index + 1, policy)
     } else {
       const key = envSetting.exec(text.replace(/^\uFEFF/, ''))?.[1]
       if (key) throw new Error(`${file}: ${key} is not allowed; remove this install setting`)

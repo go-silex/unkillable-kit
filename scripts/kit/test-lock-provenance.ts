@@ -74,13 +74,6 @@ async function acceptedBase(scratch: string) {
       }),
       '.npmrc': `@fixture:registry=${server.url.href}\n`,
       [kitFile]: json(policy),
-      // Bun preserves v1 when updating an existing lock. Start with an empty v1 lock.
-      'bun.lock': json({
-        lockfileVersion: 1,
-        configVersion: 1,
-        workspaces: { '': { name: 'fixture' } },
-        packages: {},
-      }),
     }
     for (const [file, text] of Object.entries(files)) put(root, file, text)
     for (const [cache, args] of [
@@ -109,6 +102,7 @@ async function acceptedBase(scratch: string) {
       }
       const lock = readFileSync(join(root, 'bun.lock'), 'utf8')
       if (cache === 'seed') {
+        assert.equal((parseJsoncStrict(lock) as Lock).lockfileVersion, 2, 'fresh lock is v2')
         files['bun.lock'] = lock
         rmSync(join(root, 'node_modules'), { recursive: true })
       } else {
@@ -180,7 +174,13 @@ try {
     count++
   }
 
-  verify('Bun-generated lock after clean frozen install; Product policy absent')
+  verify('fresh Bun v2 lock after clean frozen install; Product policy absent')
+  verify(
+    'v1 lock uses the same audited layout',
+    lock((value) => {
+      value.lockfileVersion = 1
+    }),
+  )
   verify('unreadable lock', file('bun.lock'), /bun\.lock cannot be read/)
   verify('invalid lock', file('bun.lock', '{'), /bun\.lock cannot be read/)
   verify(
@@ -191,9 +191,16 @@ try {
   verify(
     'unsupported lock version',
     lock((value) => {
-      value.lockfileVersion = 2
+      value.lockfileVersion = 4
     }),
-    /lockfileVersion must be 1/,
+    /lockfileVersion must be 1 or 2/,
+  )
+  verify(
+    'scoped override lock version is unaudited',
+    lock((value) => {
+      value.lockfileVersion = 3
+    }),
+    /lockfileVersion 3 scoped overrides are not audited/,
   )
   verify(
     'unknown lock key',
@@ -335,6 +342,39 @@ try {
     /\.npmrc: registry is not allowed/,
   )
   verify('cache setting', file('.npmrc', 'cache = "./cache"\n'), /\.npmrc: cache is not allowed/)
+  for (const [label, setting] of [
+    ['certificate setting', 'cafile'],
+    ['certificate setting', 'CA'],
+    ['TLS setting', 'strict-ssl'],
+    ['config location setting', 'userconfig'],
+    ['config location setting', 'globalconfig'],
+    ['proxy setting', 'proxy'],
+    ['proxy setting', 'http-proxy'],
+    ['proxy setting', 'https-proxy'],
+    ['proxy setting', 'all-proxy'],
+    ['proxy setting', 'no-proxy'],
+    ['proxy setting', 'noproxy'],
+    ['script setting', 'ignore-scripts'],
+    ['install mode setting', 'dry-run'],
+    ['install mode setting', 'omit'],
+    ['install mode setting', 'include'],
+    ['workspace source setting', 'link-workspace-packages'],
+  ]) {
+    verify(`npmrc ${label}`, file('.npmrc', `${setting}=unused\n`), /\.npmrc: .* is not allowed/)
+  }
+  for (const line of [
+    '"color"=true',
+    '[example]',
+    'color[]=true',
+    'color',
+    'color=true\r',
+    'color=true\u2028',
+    'color=true\u2029',
+    'color=true\u0000',
+    'color=true\tfalse',
+  ]) {
+    verify('unparseable .npmrc line', file('.npmrc', `${line}\n`), /\.npmrc:1 cannot be checked/)
+  }
   verify(
     'scope not in policy',
     file(kitFile, json(basePolicy)),
@@ -360,13 +400,64 @@ try {
     files[productFile] = json({ ...basePolicy, scopes: { '@fixture': productRegistry } })
   })
   verify(
-    'quoted scope and normalized registry',
-    file('.npmrc', `  "@fixture:registry" = "${registry.slice(0, -1)}" ; comment\n`),
+    'plain normalized registry and unrelated setting',
+    file(
+      '.npmrc',
+      `\t# comment\n; comment\ncolor\t= true\n  @fixture:registry = ${registry.slice(0, -1)}\n`,
+    ),
   )
+  verify(
+    'scoped registry needs a plain URL',
+    file('.npmrc', `@fixture:registry="${registry}"\n`),
+    /\.npmrc: @fixture:registry is not listed/,
+  )
+  function scopedCredential(
+    target: string,
+    kind = '_authToken',
+    value = `\${FIXTURE_TOKEN}`,
+  ): Mutation {
+    return (files) => {
+      const privateRegistry = 'https://packages.example.invalid:8443/Registry/'
+      files[productFile] = json({ ...basePolicy, scopes: { '@private': privateRegistry } })
+      files['.npmrc'] += `@private:registry=${privateRegistry}\n//${target}:${kind}=${value}\n`
+    }
+  }
+  const credentialTarget = 'PACKAGES.example.invalid:8443/Registry/'
+  for (const kind of ['_authToken', '_auth', '_password', 'username']) {
+    verify('credential for listed registry', scopedCredential(credentialTarget, kind))
+  }
+  for (const target of [
+    'other.example.invalid:8443/Registry/',
+    'packages.example.invalid/Registry/',
+    'packages.example.invalid:8443/',
+    'packages.example.invalid:8443/Registry/extra/',
+    'packages.example.invalid:8443/registry/',
+  ]) {
+    verify(
+      'credential for unlisted registry',
+      scopedCredential(target),
+      /\.npmrc: .* is not allowed; list the exact registry/,
+    )
+  }
+  for (const kind of ['certfile', 'keyfile']) {
+    verify(
+      'TLS credential file setting',
+      scopedCredential(credentialTarget, kind),
+      /\.npmrc: .* is not allowed; remove this install setting/,
+    )
+  }
+  for (const value of ['"unused"', "'unused'", 'unused; comment', 'unused# comment']) {
+    verify(
+      'registry credential value must be plain',
+      scopedCredential(credentialTarget, '_authToken', value),
+      /\.npmrc: .* needs a plain registry credential value/,
+    )
+  }
   verify(
     'unrelated setting and comment',
     file('.env', 'APP_ENV="test"\n# BUN_CONFIG_REGISTRY=example.invalid\n'),
   )
+  verify('unrelated app proxy setting', file('.env.local', 'APP_API_PROXY="unused"\n'))
   verify(
     'unreadable env file',
     (_, cwd) => {
@@ -381,16 +472,36 @@ try {
     },
     /\.env cannot be read/,
   )
-  for (const key of [
-    'BUN_CONFIG_REGISTRY',
-    'NPM_CONFIG_REGISTRY',
-    'npm_config_registry',
-    'BUN_INSTALL_CACHE_DIR',
-    'BUN_INSTALL',
+  for (const [label, key] of [
+    ['registry setting', 'BUN_CONFIG_REGISTRY'],
+    ['registry setting', 'NPM_CONFIG_REGISTRY'],
+    ['registry setting', 'npm_config_registry'],
+    ['verification setting', 'BUN_CONFIG_NO_VERIFY'],
+    ['cache setting', 'BUN_INSTALL_CACHE_DIR'],
+    ['cache setting', 'BUN_INSTALL'],
+    ['config location setting', 'NPM_CONFIG_USERCONFIG'],
+    ['script setting', 'npm_config_ignore_scripts'],
+    ['cache setting', 'BUN_INSTALL_GLOBAL_STORE'],
+    ['cache setting', 'BUN_MANIFEST_CACHE'],
+    ['lifecycle environment setting', 'PATH'],
+    ['lifecycle environment setting', 'INIT_CWD'],
+    ['proxy setting', 'http_proxy'],
+    ['proxy setting', 'HTTP_PROXY'],
+    ['proxy setting', 'https_proxy'],
+    ['proxy setting', 'HTTPS_PROXY'],
+    ['proxy setting', 'all_proxy'],
+    ['proxy setting', 'ALL_PROXY'],
+    ['proxy setting', 'no_proxy'],
+    ['proxy setting', 'NO_PROXY'],
+    ['TLS setting', 'NODE_TLS_REJECT_UNAUTHORIZED'],
+    ['certificate setting', 'NODE_EXTRA_CA_CERTS'],
+    ['certificate setting', 'NODE_USE_SYSTEM_CA'],
+    ['certificate setting', 'SSL_CERT_FILE'],
+    ['certificate setting', 'SSL_CERT_DIR'],
   ]) {
     verify(
-      `root env install setting ${key}`,
-      file('.env.untracked', `  export ${key} = "example.invalid" # comment\n`),
+      `dotenv ${label}`,
+      file('.env.untracked', `  export ${key} = "" # comment\r\n`),
       new RegExp(`\\.env\\.untracked: ${key} is not allowed`, 'i'),
     )
   }
@@ -473,13 +584,29 @@ try {
   )
 
   for (const group of ['dependencies', 'optionalDependencies', 'peerDependencies']) {
-    verify(
-      `missing ${group} row`,
-      editInfo({ ...parentInfo, [group]: { '@fixture/missing': '^1' } }),
-      new RegExp(`${group}\\.@fixture/missing has no locked package`),
-    )
+    const missingRow = editInfo({ ...parentInfo, [group]: { '@fixture/missing': '^1' } })
+    if (group === 'dependencies') {
+      verify(
+        'missing required dependency row',
+        missingRow,
+        /dependencies\.@fixture\/missing has no locked package/,
+      )
+    } else {
+      verify(`missing ${group} row`, missingRow)
+    }
     verify(`present ${group} row`, editInfo({ ...parentInfo, [group]: { [leaf]: '^1.0.0' } }))
   }
+  verify('resolved peer may be out of range', editInfo({ peerDependencies: { [leaf]: '^2.0.0' } }))
+  verify(
+    'resolved optional dependency must be in range',
+    editInfo({ optionalDependencies: { [leaf]: '^2.0.0' } }),
+    /optionalDependencies.*outside "\^2\.0\.0"/,
+  )
+  verify(
+    'resolved peer must match package name',
+    editInfo({ peerDependencies: { [leaf]: 'npm:@fixture/other@^1.0.0' } }),
+    /peerDependencies.*expected @fixture\/other/,
+  )
   verify(
     'absent optional peer',
     editInfo({

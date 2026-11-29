@@ -123,6 +123,7 @@ function checkResolved(
   result: Row,
   dep: string,
   spec: string,
+  group: (typeof rowGroups)[number],
   override: string | undefined,
   where: string,
 ) {
@@ -133,6 +134,8 @@ function checkResolved(
   if (result.name !== expected) {
     throw new Error(`${where} resolves to ${result.name}, expected ${expected}; ${repair}`)
   }
+  // Bun may retain a served peer outside its declared range (bun.lock.rs:3067–3086).
+  if (group === 'peerDependencies') return
   const declared = alias?.spec ?? spec
   const effective = override ?? declared
   if (
@@ -148,12 +151,10 @@ function checkResolved(
 function checkEdges(rows: Rows, key: string, info: Dict, overrides: ReadonlyMap<string, string>) {
   const prefixes = lookupPrefixes(key)
   const label = `bun.lock packages[${JSON.stringify(key)}]`
-  const optionalPeers = new Set(
-    names(
-      Object.hasOwn(info, 'optionalPeers') ? info.optionalPeers : [],
-      `${label} optionalPeers`,
-      repair,
-    ),
+  names(
+    Object.hasOwn(info, 'optionalPeers') ? info.optionalPeers : [],
+    `${label} optionalPeers`,
+    repair,
   )
   const children: string[] = []
   for (const group of rowGroups) {
@@ -161,9 +162,10 @@ function checkEdges(rows: Rows, key: string, info: Dict, overrides: ReadonlyMap<
       if (spec.startsWith('workspace:')) continue
       const where = `${label} ${group}.${dep}`
       const result = resolveRow(rows, prefixes, dep)
-      if (!result && group === 'peerDependencies' && optionalPeers.has(dep)) continue
+      // Bun's may_stay_unresolved (bun.lock.rs:3298–3300) includes any optional or peer edge.
+      if (!result && group !== 'dependencies') continue
       if (!result) throw new Error(`${where} has no locked package; ${repair}`)
-      checkResolved(result, dep, spec, overrides.get(dep), where)
+      checkResolved(result, dep, spec, group, overrides.get(dep), where)
       children.push(result.key)
     }
   }
@@ -212,7 +214,16 @@ function checkReachability(pending: string[], edges: ReadonlyMap<string, string[
 }
 
 export function checkGraph(lock: Dict, policy: Policy) {
-  if (lock.lockfileVersion !== 1) throw new Error(`bun.lock lockfileVersion must be 1; ${repair}`)
+  // v2 tightens Bun's integrity and Git-tag validation without changing these tuples or keys.
+  // v3 adds scoped override objects, which this graph check cannot interpret (bun.lock.rs:87–109).
+  if (lock.lockfileVersion === 3) {
+    throw new Error(
+      'bun.lock lockfileVersion 3 scoped overrides are not audited; remove scoped overrides and regenerate bun.lock',
+    )
+  }
+  if (lock.lockfileVersion !== 1 && lock.lockfileVersion !== 2) {
+    throw new Error(`bun.lock lockfileVersion must be 1 or 2; ${repair}`)
+  }
   for (const key of Object.keys(lock)) {
     if (!lockKeys.includes(key))
       throw new Error(`bun.lock unknown top-level key ${JSON.stringify(key)}; ${repair}`)
