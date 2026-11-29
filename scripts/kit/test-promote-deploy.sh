@@ -1895,7 +1895,21 @@ for _ in $(seq 1 300); do
 done
 exit 1
 EOF
-chmod +x "${AL_STUBS}/cp"
+# Interrupt the former external creator after it has created and printed the staging name
+# but before it exits. With in-process creation, the first observable boundary is cp above.
+AL_REAL_MKTEMP="$(type -P mktemp)"
+cat >"${AL_STUBS}/mktemp" <<'EOF'
+#!/usr/bin/env bash
+if [[ "${AL_INTERRUPT_SCOPE}" != create || "${@: -1}" != */.actionlint.XXXXXX ]]; then
+  exec "${AL_REAL_MKTEMP:?}" "$@"
+fi
+staged="$("${AL_REAL_MKTEMP:?}" "$@")" || exit $?
+printf '%s\n' "$staged"
+printf '%s\n%s\n' "$$" "$staged" >"${AL_PAUSE:?}/staged.tmp"
+"${AL_REAL_MV:?}" "${AL_PAUSE}/staged.tmp" "${AL_PAUSE}/staged"
+exec sleep 30
+EOF
+chmod +x "${AL_STUBS}/cp" "${AL_STUBS}/mktemp"
 AL_REAL_CP="$(type -P cp)"
 AL_PAUSE="${TMP}/actionlint-fetch-pause"
 mkdir -p "$AL_PAUSE"
@@ -1908,6 +1922,7 @@ al_interrupt() {
   rm -rf "${AL_TREE}/.cache" "${AL_PAUSE}/"{staged,staged.tmp,release,copied}
   PATH="${AL_STUBS}:${PATH}" AL_FIXTURE_ARCHIVE="${AL_ARCHIVE}/actionlint.tar.gz" \
     AL_MOVE_LOG="$AL_MOVES" AL_REAL_MV="$AL_REAL_MV" AL_REAL_CP="$AL_REAL_CP" \
+    AL_REAL_MKTEMP="$AL_REAL_MKTEMP" \
     AL_PAUSE="$AL_PAUSE" AL_INTERRUPT_SCOPE="$scope" \
     bun --no-install --no-env-file -e '
       import assert from "node:assert/strict";
@@ -1940,7 +1955,7 @@ al_interrupt() {
         assert.ok(basename(staged).startsWith(".actionlint."));
         assert.ok(existsSync(staged), "staged copy must exist before interruption");
         const target = scope === "parent" ? run.pid : scope === "child" ? Number(pid) : -run.pid;
-        if (scope === "group" && signal !== "SIGQUIT") {
+        if ((scope === "group" || scope === "create") && signal !== "SIGQUIT") {
           // Make both notifications ready before the installer runs again: the foreground
           // copy has died and the installer signal is pending. A live scheduler often
           // delivers the signal callback first and would hide a premature copy diagnostic.
@@ -2009,6 +2024,13 @@ if al_interrupt child INT "${AL_COMMAND[@]}" >"${AL_PAUSE}/child-out" 2>&1 &&
 else
   ko "actionlint copy-only SIGINT must not be reported as an installer signal"
   cat "${AL_PAUSE}/child-out" >&2
+fi
+
+if al_interrupt create TERM "${AL_COMMAND[@]}" >"${AL_PAUSE}/create-out" 2>&1; then
+  ok "group SIGTERM immediately after actionlint staging creation leaves no file"
+else
+  ko "actionlint staging creation cleanup after group SIGTERM"
+  cat "${AL_PAUSE}/create-out" >&2
 fi
 
 echo "promote-deploy self-test: ${PASS} passed, ${FAIL} failed"

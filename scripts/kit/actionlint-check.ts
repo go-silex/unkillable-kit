@@ -1,6 +1,15 @@
 import { spawn } from 'node:child_process'
-import { createHash } from 'node:crypto'
-import { createReadStream, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { createHash, randomUUID } from 'node:crypto'
+import {
+  closeSync,
+  createReadStream,
+  mkdirSync,
+  mkdtempSync,
+  openSync,
+  readFileSync,
+  rmSync,
+  statSync,
+} from 'node:fs'
 import { constants, machine, type } from 'node:os'
 import { join } from 'node:path'
 import { setImmediate } from 'node:timers/promises'
@@ -77,7 +86,8 @@ function run(command: string, args: string[], capture = false): Promise<string> 
 async function installBinary(from: string, dir: string, bin: string): Promise<void> {
   // Stage beside the cache entry so readers never see a copy in progress, even if TMPDIR
   // is on another filesystem. On a signal, let the child finish before removing its copy.
-  let staged = ''
+  const staged = join(dir, `.actionlint.${randomUUID()}`)
+  let ownsStage = false
   let interrupted = 0
   const handlers = (['SIGHUP', 'SIGINT', 'SIGTERM', 'SIGQUIT', 'SIGPIPE'] as const).map(
     (signal) =>
@@ -94,7 +104,10 @@ async function installBinary(from: string, dir: string, bin: string): Promise<vo
     if (interrupted) throw new CommandExit(interrupted)
   }
   try {
-    staged = await run('mktemp', [join(dir, '.actionlint.XXXXXX')], true)
+    // Record ownership without yielding; a killed creator cannot orphan an unreported path.
+    const fd = openSync(staged, 'wx', 0o600)
+    ownsStage = true
+    closeSync(fd)
     checkSignal()
     try {
       await run('cp', [from, staged])
@@ -111,7 +124,7 @@ async function installBinary(from: string, dir: string, bin: string): Promise<vo
       refuse(`ERROR: cannot install actionlint at ${bin}`)
     }
   } finally {
-    if (staged) rmSync(staged, { force: true })
+    if (ownsStage) rmSync(staged, { force: true })
     for (const [signal, handler] of handlers) process.off(signal, handler)
   }
 }

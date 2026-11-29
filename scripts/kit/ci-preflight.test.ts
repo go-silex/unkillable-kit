@@ -114,9 +114,11 @@ function portedLauncherInventory() {
 function hookLauncherInventory(): void {
   const recipe = 'bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install scripts/kit/'
   const hook = readFileSync(join(root, '.lefthook/pre-push/trufflehog.sh'), 'utf8').trimEnd()
+  // V16 reads the first word after `exec` on its own line, not later operands.
   assert.deepEqual(hook.split('\n'), [
     '#!/usr/bin/env bash',
-    `exec env -u BUN_OPTIONS $(for name in "\${!BUN_CONFIG_@}"; do printf -- '-u %s\\n' "$name"; done) ${recipe}trufflehog-check.ts`,
+    `unset BUN_OPTIONS "\${!BUN_CONFIG_@}"`,
+    `exec ${recipe}trufflehog-check.ts`,
   ])
   assert.deepEqual(gateFlags(root), [
     '--no-env-file',
