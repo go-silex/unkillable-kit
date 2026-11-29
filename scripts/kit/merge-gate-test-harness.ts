@@ -4,9 +4,10 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import type * as Authorization from './lib/head-authorization.cjs'
-import type * as Receipt from './lib/head-authorization-core.cjs'
-import type * as Gate from './lib/merge-gate.cjs'
+import type * as Authorization from './lib/head-authorization'
+import type * as Receipt from './lib/head-authorization-core'
+import type * as Gate from './lib/merge-gate'
+import type { GateCommand } from './merge-gate-cli'
 
 // Last CJS-gate commit used as the oracle for the Bun cutover (go-silex/unkillable-kit#307).
 const BASELINE_SHA = '97663e018c39f0ad2863b9b935c4e8565a1c5ee4'
@@ -24,12 +25,12 @@ const libraries = [
 ]
 const workflows = [mergeWorkflow, depsWorkflow]
 
-export function implementation(root: string) {
+export function implementation(root: string, runtime: 'bun' | 'cjs' = 'bun') {
   const require = createRequire(import.meta.url)
   const load = (id: string): unknown => {
     const path = id.replace(/^\.\//, '')
     assert.ok(libraries.includes(path), `unexpected gate module: ${path}`)
-    return require(join(root, path))
+    return require(join(root, runtime === 'bun' ? path.replace(/\.cjs$/, '.ts') : path))
   }
   const source = (path: string) => {
     assert.ok(workflows.includes(path), `unexpected workflow: ${path}`)
@@ -38,7 +39,16 @@ export function implementation(root: string) {
   const authorization = load(adapterPath) as typeof Authorization
   const receipt = load(corePath) as typeof Receipt
   const gate = load(gatePath) as typeof Gate
-  return { root, load, source, authorization, receipt, gate }
+  return { root, runtime, load, source, authorization, receipt, gate }
+}
+
+const gateCommand =
+  /^bun --no-env-file --config=config\/kit\/bunfig\.gates\.toml --no-install \.\/scripts\/kit\/merge-gate-cli\.ts (preflight|evaluate|land|revoke-reviewed|deps-config|deps-capture|deps-evaluate|deps-publish|deps-withdraw-failed)$/
+
+export function literalGateCommand(source: string) {
+  const line = source.trim()
+  const match = gateCommand.exec(line)
+  return match ? { command: match[1] as GateCommand, argv: line.split(' ').slice(1) } : undefined
 }
 
 export function temporaryDirectory(prefix: string) {

@@ -1,0 +1,30 @@
+{
+  "producer": "omp-build@roxabi-marketplace 0.21.21",
+  "entrypoint": "skills/feature/head-authorization-cli.js",
+  "entrypointSha256": "a302bfe33e9bc5253066a739834cd69a637a77249cb870bd568a2c7ef23171a0",
+  "capture": "issue-manual and withdraw executed against an isolated gh simulator; bodies are byte-for-byte comment POST payloads. inspect confirmed withdrawal.",
+  "comments": [
+    {
+      "id": 71,
+      "node_id": "external-node:71",
+      "body": "<!-- kit-head-authorization:v1 -->\n{\"version\":1,\"kind\":\"grant\",\"operationId\":\"e8514cab-0e34-41bf-880b-5a8435fed4b2\",\"repositoryId\":1,\"pullRequestId\":1007,\"pullRequest\":7,\"headSha\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"baseRef\":\"main\",\"baseSha\":\"1111111111111111111111111111111111111111\",\"lane\":\"reviewed\",\"source\":\"manual\",\"previous\":null,\"evidence\":\"opaque://independent-review/✓\"}",
+      "created_at": "2026-01-01T00:00:00Z",
+      "user": {
+        "id": 10,
+        "type": "User"
+      },
+      "performed_via_github_app": null
+    },
+    {
+      "id": 72,
+      "node_id": "external-node:72",
+      "body": "<!-- kit-head-authorization:v1 -->\n{\"version\":1,\"kind\":\"withdraw\",\"operationId\":\"fa2d1e98-5520-40cd-ac97-7657fbf19772\",\"repositoryId\":1,\"pullRequestId\":1007,\"pullRequest\":7,\"headSha\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"baseRef\":\"main\",\"baseSha\":\"1111111111111111111111111111111111111111\",\"lane\":\"all\",\"source\":\"revoke\",\"previous\":71,\"evidence\":\"operator stop\"}",
+      "created_at": "2026-01-01T00:00:01Z",
+      "user": {
+        "id": 10,
+        "type": "User"
+      },
+      "performed_via_github_app": null
+    }
+  ]
+}

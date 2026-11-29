@@ -84,7 +84,7 @@ Better Auth sessions are **host-only cookies** (`HttpOnly` · `Secure` on stagin
 
 Kit showcase `[env.production]` does **not** yet set `workers_dev = false` (dogfood leftover). Products must set the flags; do not copy that omission.
 
-SPA `VITE_API_URL` is baked at **build** time. Separate staging SPA **requires** `VITE_API_URL` = that env’s `BETTER_AUTH_URL`. Defaulting to the prod API (kit `web-build.sh` does this for showcase) on a staging host + `credentials: include` writes **production** if CORS is opened.
+SPA `VITE_API_URL` is baked at **build** time. Separate staging SPA **requires** `VITE_API_URL` = that env’s `BETTER_AUTH_URL`. Defaulting to the prod API (kit `web-build.ts` does this for showcase) on a staging host + `credentials: include` writes **production** if CORS is opened.
 
 ---
 
