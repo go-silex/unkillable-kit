@@ -1,28 +1,33 @@
-import { changelogViewSchema } from '@kit/changelog'
-import { keepPreviousData, useQuery } from '@tanstack/react-query'
-import { API_BASE, apiFetch } from './api'
+import { type ChangelogView, changelogViewSchema, parseMediaKey } from '@kit/changelog'
+import { useQuery } from '@tanstack/react-query'
+import { API_BASE, apiFetch, HttpError } from './api'
 
 const mediaPathPrefix = '/api/changelog/media/'
 
-function resolveMediaUrl(path: string, base: URL): string {
+function resolveMediaUrl(path: string): string {
   if (!path.startsWith(mediaPathPrefix)) throw new Error('Invalid changelog media path')
 
-  const url = new URL(path, base)
-  if (url.origin !== base.origin || !url.pathname.startsWith(mediaPathPrefix)) {
+  const key = path.slice(mediaPathPrefix.length)
+  const parsed = parseMediaKey(key)
+  if (!parsed || key !== `${parsed.hash}.${parsed.extension}`) {
     throw new Error('Invalid changelog media path')
   }
-  return url.href
+  return `${API_BASE}${path}`
+}
+
+export function isChangelogAccessDenied(error: unknown): boolean {
+  return error instanceof HttpError && (error.status === 401 || error.status === 403)
 }
 
 export function useChangelog(locale: string) {
-  return useQuery({
+  return useQuery<ChangelogView>({
     queryKey: ['changelog', locale],
-    placeholderData: keepPreviousData,
+    placeholderData: (previousData, previousQuery) =>
+      isChangelogAccessDenied(previousQuery?.state.error) ? undefined : previousData,
     queryFn: ({ signal }) =>
       apiFetch(`/api/changelog?locale=${encodeURIComponent(locale)}`, {
         parse: (input) => {
           const view = changelogViewSchema.parse(input)
-          const base = new URL(API_BASE || window.location.origin)
 
           return {
             ...view,
@@ -30,10 +35,10 @@ export function useChangelog(locale: string) {
               ...release,
               media: release.media.map((media) => ({
                 ...media,
-                url: resolveMediaUrl(media.url, base),
+                url: resolveMediaUrl(media.url),
                 ...(media.posterUrl === undefined
                   ? {}
-                  : { posterUrl: resolveMediaUrl(media.posterUrl, base) }),
+                  : { posterUrl: resolveMediaUrl(media.posterUrl) }),
               })),
             })),
           }

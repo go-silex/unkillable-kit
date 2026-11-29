@@ -341,7 +341,7 @@ EMAIL_TRANSPORT=log | smtp | cf | resend
 | **OpenTelemetry**                                              | traces/metrics standard   | **P2** si multi-services + export Better Stack/Grafana ; pas jour 1                                                                 | cible          |                      |
 | ShipFast DataFast                                              | analytics marketing Marc  | non — rester Plausible/PostHog                                                                                                      | fermé          |                      |
 
-**Deferred choices (DR-B8):** Paraglide remains parked while TypeScript catalogs and `@kit/i18n` are live; reconsider only when at least two products encounter key drift or locale-path needs, or a hub mandates it. L1 is `@kit/changelog`; an L2 patchlog (CRUD) waits for two products. Plausible remains opt-in as above. TanStack Start is not the default backend: the kit spine is Vite SPA + Hono Worker; marketing/SSR-only use is an exception. Do not unpark these choices without their criteria and a new ADR or goal.
+**Deferred choices (DR-B8):** Paraglide remains parked while TypeScript catalogs and `@kit/i18n` are live; reconsider only when at least two products encounter key drift or locale-path needs, or a hub mandates it. L1: `@kit/changelog`; L2 CRUD needs two products beyond static notes. Plausible remains opt-in as above. TanStack Start is not the default backend: the kit spine is Vite SPA + Hono Worker; marketing/SSR-only use is an exception. Do not unpark these choices without their criteria and a new ADR or goal.
 
 **Règle anti-doublon :**
 

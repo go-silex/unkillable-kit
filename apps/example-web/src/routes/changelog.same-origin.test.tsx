@@ -5,8 +5,8 @@ import { ChangelogPage } from './changelog'
 
 vi.hoisted(() => vi.stubEnv('VITE_API_URL', ''))
 
-const imagePath = '/api/changelog/media/demo.gif'
-const posterPath = '/api/changelog/media/poster.png'
+const imagePath = `/api/changelog/media/${'a'.repeat(64)}.gif`
+const posterPath = `/api/changelog/media/${'b'.repeat(64)}.png`
 
 function renderRelease(url: string, posterUrl: string) {
   const fetch = vi.fn(async () =>
@@ -26,7 +26,7 @@ function renderRelease(url: string, posterUrl: string) {
             {
               kind: 'video',
               type: 'video/mp4',
-              url: '/api/changelog/media/demo.mp4',
+              url: `/api/changelog/media/${'c'.repeat(64)}.mp4`,
               posterUrl,
               alt: 'Demo clip',
             },
@@ -44,11 +44,8 @@ it('resolves media and poster paths to the page origin without an API base', asy
   const fetch = renderRelease(imagePath, posterPath)
   const image = await screen.findByRole('img', { name: 'Demo GIF' })
   expect(fetch).toHaveBeenCalledWith('/api/changelog?locale=fr', expect.anything())
-  expect(image).toHaveAttribute('src', `${window.location.origin}${imagePath}`)
-  expect(screen.getByLabelText('Demo clip')).toHaveAttribute(
-    'poster',
-    `${window.location.origin}${posterPath}`,
-  )
+  expect(image).toHaveAttribute('src', imagePath)
+  expect(screen.getByLabelText('Demo clip')).toHaveAttribute('poster', posterPath)
 })
 
 it.each([

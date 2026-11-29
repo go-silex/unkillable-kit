@@ -35,7 +35,7 @@ function fixture(files: Record<string, Fixture> = { 'demo.gif': gif }) {
     resolveWrangler,
     invoke: (args: string[]) =>
       runChangelogMedia(args, {
-        execPath: '/bin/node',
+        nodeCommand: '/bin/node',
         read,
         resolveWrangler,
         run,
@@ -126,9 +126,21 @@ describe('changelog:media', () => {
 
   it('refuses a valid GIF whose bytes change between validation and upload', async () => {
     const { invoke, read, output, errors, run } = fixture()
-    read.mockResolvedValueOnce(gif).mockResolvedValueOnce(Uint8Array.of(...gif, 1))
+    const before = Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64')
+    const after = new Uint8Array(before)
+    after[13] = 1 // Change one palette byte without changing type or size.
+    read.mockResolvedValueOnce(before).mockResolvedValueOnce(after)
     expect(await invoke([...local, '--json', 'demo.gif'])).toBe(1)
     expect(errors).toEqual(['demo.gif changed after validation\n'])
+    expect(run).not.toHaveBeenCalled()
+    expect(output).toEqual([])
+  })
+
+  it('reports an upload re-read failure without claiming the digest changed', async () => {
+    const { invoke, read, output, errors, run } = fixture()
+    read.mockResolvedValueOnce(gif).mockRejectedValueOnce(new Error('permission denied'))
+    expect(await invoke([...local, '--json', 'demo.gif'])).toBe(1)
+    expect(errors).toEqual(['demo.gif: permission denied\n'])
     expect(run).not.toHaveBeenCalled()
     expect(output).toEqual([])
   })

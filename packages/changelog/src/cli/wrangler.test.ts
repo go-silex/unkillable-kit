@@ -1,20 +1,24 @@
 import { execFileSync } from 'node:child_process'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { delimiter, dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { runChangelogMedia } from './changelog-media'
 import { resolveWrangler } from './wrangler'
 
 let tree: string
+let workspace: string
 let app: string
 let config: string
 
 beforeEach(async () => {
   tree = await mkdtemp(join(tmpdir(), 'kit-wrangler-'))
-  app = join(tree, 'workspace', 'apps', 'api')
+  workspace = join(tree, 'workspace')
+  app = join(workspace, 'apps', 'api')
   config = join(app, 'wrangler.toml')
   await mkdir(app, { recursive: true })
+  await writeFile(join(workspace, 'bun.lock'), '')
+  await writeFile(join(app, 'package.json'), JSON.stringify({ devDependencies: { wrangler: '*' } }))
   await writeFile(config, '')
 })
 
@@ -68,7 +72,7 @@ describe('workspace Wrangler', () => {
            import { resolveWrangler } from ${JSON.stringify(resolver)};
            const dir = ${JSON.stringify(app)};
            console.log(createRequire(dir + '/noop.js').resolve('wrangler/package.json'));
-           await resolveWrangler(dir).then(() => process.exit(2), () => {});`,
+           if (await resolveWrangler(dir) !== undefined) process.exit(2);`,
         ],
         { encoding: 'utf8' },
       ).trim(),
@@ -81,22 +85,129 @@ describe('workspace Wrangler', () => {
     )
   })
 
+  it('rejects a PATH-only Wrangler without running it', async () => {
+    const global = join(tree, 'global')
+    await mkdir(global)
+    const command = process.platform === 'win32' ? 'wrangler.cmd' : 'wrangler'
+    await writeFile(join(global, command), '#!/bin/sh\nexit 0\n', { mode: 0o755 })
+    vi.stubEnv('PATH', [global, process.env.PATH].join(delimiter))
+    await expectMissing()
+  })
+
+  it.each(['bun.lock', 'bun.lockb', 'no lockfile'])(
+    'ignores installations above the workspace (%s)',
+    async (lockfile) => {
+      await rm(join(workspace, 'bun.lock'))
+      if (lockfile !== 'no lockfile') await writeFile(join(workspace, lockfile), '')
+      await install(join(tree, 'node_modules'), 'bin/cli.js')
+      await expectMissing()
+    },
+  )
+
+  it('uses only the App install when there is no lockfile', async () => {
+    await rm(join(workspace, 'bun.lock'))
+    await install(join(workspace, 'node_modules'), 'bin/cli.js')
+    await expectMissing()
+    const bin = await install(join(app, 'node_modules'), 'bin/cli.js')
+    await expectBin(await realpath(bin))
+  })
+
+  it('stops at the nearest lockfile', async () => {
+    await writeFile(join(dirname(app), 'bun.lockb'), '')
+    await install(join(workspace, 'node_modules'), 'bin/cli.js')
+    await expectMissing()
+  })
+
+  it('refuses Wrangler when only the workspace manifest declares it', async () => {
+    const manifest = join(app, 'package.json')
+    await writeFile(manifest, '{}')
+    await writeFile(join(workspace, 'package.json'), '{"devDependencies":{"wrangler":"*"}}')
+    await install(join(workspace, 'node_modules'), 'bin/cli.js')
+    await expectRefusal(`${manifest} does not declare wrangler`)
+  })
+
+  it('reports invalid manifest and bin diagnostics instead of asking for installation', async () => {
+    const bin = await install(join(app, 'node_modules'), 'bin/cli.js')
+    const manifest = join(dirname(dirname(bin)), 'package.json')
+    await writeFile(manifest, '[')
+    await expectRefusal(/Invalid manifest.*package\.json/)
+    await writeFile(manifest, '{"bin":{}}')
+    await expectRefusal(/Invalid Wrangler bin.*package\.json/)
+  })
+
+  it('refuses an installation symlink that resolves outside the workspace', async () => {
+    const bin = await install(join(tree, 'global'), 'bin/cli.js')
+    await linkIntoApp(dirname(dirname(bin)))
+    await expectRefusal(/node_modules[/\\]wrangler resolves outside the workspace/)
+  })
+
+  it.skipIf(process.platform === 'win32')(
+    'refuses a bin symlink escaping its package',
+    async () => {
+      const bin = await install(join(app, 'node_modules'), 'bin/cli.js')
+      const outside = join(workspace, 'untrusted.js')
+      await writeFile(outside, '')
+      await rm(bin)
+      await symlink(outside, bin)
+      await expectRefusal(/Wrangler bin bin\/cli\.js resolves outside/)
+    },
+  )
+
+  it('executes the canonical bin from a Bun store link for both calls', async () => {
+    const store = join(workspace, 'node_modules', '.bun', 'wrangler@4', 'node_modules')
+    const bin = await install(store, { wrangler: './bin/cli.js' })
+    await linkIntoApp(dirname(dirname(bin)))
+    await expectBin(await realpath(bin))
+  })
+
+  it.each(['dependencies', 'devDependencies', 'optionalDependencies'])(
+    'finds the App manifest above a nested config and accepts %s',
+    async (field) => {
+      await writeFile(join(app, 'package.json'), JSON.stringify({ [field]: { wrangler: '*' } }))
+      const nested = join(app, 'config')
+      await mkdir(nested)
+      config = join(nested, 'wrangler.toml')
+      await writeFile(config, '')
+      const bin = await install(join(workspace, 'node_modules'), 'bin/cli.js')
+      await expectBin(await realpath(bin))
+    },
+  )
+
   it.each(['bin/cli.js', { wrangler: './bin/cli.js' }])(
     'uses the resolved workspace bin for both the preflight and upload (%j)',
     async (manifestBin) => {
-      const bin = await install(join(tree, 'workspace', 'node_modules'), manifestBin)
-      const { invoke, run } = fixture()
-      run.mockResolvedValueOnce({
-        status: 0,
-        output: "Basin Catalog is not enabled for bucket 'demo'",
-      })
-      expect(await invoke()).toBe(0)
-      expect(
-        run.mock.calls.map(([request]) => [request.command, ...request.args.slice(0, 5)]),
-      ).toEqual([
-        ['node', bin, 'r2', 'bucket', 'catalog', 'get'],
-        ['node', bin, 'r2', 'object', 'put', expect.stringMatching(/^demo\/changelog\//)],
-      ])
+      const bin = await install(join(workspace, 'node_modules'), manifestBin)
+      await expectBin(await realpath(bin))
     },
   )
 })
+
+async function linkIntoApp(packageRoot: string) {
+  const modules = join(app, 'node_modules')
+  await mkdir(modules)
+  await symlink(packageRoot, join(modules, 'wrangler'), 'junction')
+}
+
+async function expectMissing() {
+  await expectRefusal(`Wrangler is not installed for ${config}; run bun install`)
+}
+
+async function expectRefusal(reason: string | RegExp) {
+  const { invoke, run, stderr } = fixture()
+  expect(await invoke()).toBe(1)
+  expect(run).not.toHaveBeenCalled()
+  expect(String(stderr.mock.calls[0]?.[0])).toMatch(reason)
+  expect(stderr).toHaveBeenCalledTimes(1)
+}
+
+async function expectBin(bin: string) {
+  const { invoke, run } = fixture()
+  run.mockResolvedValueOnce({ status: 0, output: "Basin Catalog is not enabled for bucket 'demo'" })
+  expect(await invoke()).toBe(0)
+  expect(run.mock.calls.map(([request]) => [request.command, ...request.args.slice(0, 5)])).toEqual(
+    [
+      ['node', bin, 'r2', 'bucket', 'catalog', 'get'],
+      ['node', bin, 'r2', 'object', 'put', expect.stringMatching(/^demo\/changelog\//)],
+    ],
+  )
+}

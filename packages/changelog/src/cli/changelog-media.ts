@@ -17,8 +17,8 @@ With snippets, fill in the default-locale alt text before adding them to the cat
 const PREFIX_PATTERN = /^[a-z0-9][a-z0-9._-]*(\/[a-z0-9][a-z0-9._-]*)*$/
 
 interface Dependencies {
-  execPath?: string
-  resolveWrangler(configDir: string): Promise<string>
+  nodeCommand?: string
+  resolveWrangler(configDir: string): Promise<string | undefined>
   read(path: string): Promise<Uint8Array<ArrayBuffer>>
   run(request: CommandRequest): Promise<CommandResult>
   stdout(text: string): void
@@ -177,12 +177,13 @@ interface Wrangler {
 
 async function prepareWrangler(options: Options, deps: Dependencies) {
   const cwd = dirname(options.config)
-  try {
-    const bin = await deps.resolveWrangler(cwd)
-    return { run: wranglerRunner(deps.execPath ?? 'node', bin, cwd, deps.run) }
-  } catch {
+  const bin = await deps.resolveWrangler(cwd).catch((error: unknown) => {
+    deps.stderr(`${singleLine(errorMessage(error))}\n`)
+    return null
+  })
+  if (bin === undefined)
     deps.stderr(`Wrangler is not installed for ${singleLine(options.config)}; run bun install\n`)
-  }
+  if (bin) return { run: wranglerRunner(deps.nodeCommand ?? 'node', bin, cwd, deps.run) }
 }
 
 function uploadArgs(options: Options, file: ValidatedMedia): string[] {
@@ -236,6 +237,7 @@ async function readForUpload(media: ValidatedMedia, deps: Dependencies) {
     if (extension && (await mediaKeyFor(bytes, extension)) === media.key) return bytes
   } catch (error) {
     deps.stderr(`${singleLine(media.source)}: ${singleLine(errorMessage(error))}\n`)
+    return
   }
   deps.stderr(`${singleLine(media.source)} changed after validation\n`)
 }

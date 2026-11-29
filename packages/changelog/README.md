@@ -16,7 +16,7 @@ The reference composition is `apps/example-api` (`src/changelog/catalog.ts`, `sr
 
 ### 1. Bind a bucket
 
-Any R2 binding of the API App works; the media sit under one prefix (`changelog` below). A dedicated bucket is a Product choice.
+Any R2 binding of the API App works; the media sit under one prefix (`changelog` below). A dedicated bucket is a Product choice. The guard only protects the media if the API is their only way out: keep the bucket private, with no public `r2.dev` URL or custom domain serving that prefix.
 
 ```toml
 [[r2_buckets]]

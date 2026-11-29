@@ -50,7 +50,7 @@ search_q() {
   fi
 }
 
-search_changelog_import() (
+search_changelog_runtime_import() (
   local src="$PWD/$1/src"
   [[ -d "$src" ]] || return 1
   cd "$GATE_ROOT" || exit 1
@@ -59,31 +59,50 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { parseSync, Visitor } from 'oxc-parser'
 
+const [src] = process.argv.slice(2)
 const specifiers = new Set(['@kit/changelog', '@kit/changelog/server', '@kit/changelog/react'])
-let found = false
+let foundDynamicImport = false
 const visitor = new Visitor({
-  ImportDeclaration({ source }) {
-    found ||= specifiers.has(source.value)
-  },
   ImportExpression({ source }) {
-    found ||= source.type === 'Literal' && specifiers.has(source.value)
+    foundDynamicImport ||= source.type === 'Literal' && specifiers.has(source.value)
   },
 })
+
+function isRuntimeImport(node) {
+  if (!specifiers.has(node.source?.value)) return false
+  switch (node.type) {
+    case 'ImportDeclaration':
+      return node.importKind !== 'type' &&
+        (node.specifiers.length === 0 || node.specifiers.some((s) => s.importKind !== 'type'))
+    case 'ExportNamedDeclaration':
+      return node.exportKind !== 'type' &&
+        (node.specifiers.length === 0 || node.specifiers.some((s) => s.exportKind !== 'type'))
+    case 'ExportAllDeclaration':
+      return node.exportKind !== 'type'
+    default:
+      return false
+  }
+}
 
 function hasImport(dir) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const path = join(dir, entry.name)
-    if (entry.isDirectory() && entry.name !== 'node_modules' && hasImport(path)) return true
-    if (!entry.isFile() || !/\.[cm]?[jt]sx?$/.test(entry.name)) continue
+    if (entry.isDirectory()) {
+      if (entry.name === 'node_modules' || entry.name === '__tests__' || (dir === src && entry.name === 'test')) continue
+      if (hasImport(path)) return true
+    }
+    if (!entry.isFile() || !/\.[cm]?[jt]sx?$/.test(entry.name) ||
+      /\.(?:test|spec)\./.test(entry.name) || /\.d\.[cm]?ts$/.test(entry.name)) continue
     const { program, errors } = parseSync(path, readFileSync(path, 'utf8'))
     if (errors.length) continue
+    if (program.body.some(isRuntimeImport)) return true
     visitor.visit(program)
-    if (found) return true
+    if (foundDynamicImport) return true
   }
   return false
 }
 
-process.exitCode = hasImport(process.argv[2]) ? 0 : 1
+process.exitCode = hasImport(src) ? 0 : 1
 NODE
 )
 
@@ -255,8 +274,8 @@ search_q '@kit/storage' apps/example-api || {
   echo "example-api must import @kit/storage" >&2
   exit 1
 }
-search_changelog_import apps/example-api || {
-  echo "example-api must import @kit/changelog" >&2
+search_changelog_runtime_import apps/example-api || {
+  echo "example-api must import @kit/changelog at runtime from shipped src/ code" >&2
   exit 1
 }
 search_q '@kit/email' apps/example-api || {
@@ -295,8 +314,8 @@ search_q '@kit/i18n' apps/example-web || {
   echo "example-web must import @kit/i18n" >&2
   exit 1
 }
-search_changelog_import apps/example-web || {
-  echo "example-web must import @kit/changelog" >&2
+search_changelog_runtime_import apps/example-web || {
+  echo "example-web must import @kit/changelog at runtime from shipped src/ code" >&2
   exit 1
 }
 search_q '@kit/api-client' apps/example-web || {

@@ -12,6 +12,20 @@ const apiBase = vi.hoisted(() => {
   return base
 })
 
+const mediaPrefix = '/api/changelog/media/'
+const imagePath = `${mediaPrefix}${'a'.repeat(64)}.gif`
+const videoPath = `${mediaPrefix}${'b'.repeat(64)}.mp4`
+const posterPath = `${mediaPrefix}${'c'.repeat(64)}.png`
+const release = {
+  id: 'kit-media',
+  anchor: 'v1-4-0',
+  version: '1.4.0',
+  date: '2026-09-24',
+  latest: true,
+  items: [],
+  media: [],
+}
+
 function LocaleButton() {
   const { setLocale } = useLocale()
   return (
@@ -22,20 +36,15 @@ function LocaleButton() {
 }
 
 it('renders API-hosted media and keeps the previous release visible while switching locales', async () => {
-  const release = {
-    id: 'kit-media',
-    anchor: 'v1-4-0',
-    version: '1.4.0',
-    date: '2026-09-24',
-    latest: true,
-    items: [],
+  const illustratedRelease = {
+    ...release,
     media: [
-      { kind: 'image', type: 'image/gif', url: '/api/changelog/media/demo.gif', alt: 'Demo GIF' },
+      { kind: 'image', type: 'image/gif', url: imagePath, alt: 'Demo GIF' },
       {
         kind: 'video',
         type: 'video/mp4',
-        url: '/api/changelog/media/demo.mp4',
-        posterUrl: '/api/changelog/media/poster.png',
+        url: videoPath,
+        posterUrl: posterPath,
         alt: 'Demo clip',
       },
     ],
@@ -48,7 +57,7 @@ it('renders API-hosted media and keeps the previous release visible while switch
     if (url === `${apiBase}/api/changelog?locale=fr`) {
       return Response.json({
         locale: 'fr',
-        releases: [{ ...release, title: 'Notes illustrées' }],
+        releases: [{ ...illustratedRelease, title: 'Notes illustrées' }],
       })
     }
     if (url === `${apiBase}/api/changelog?locale=en`) return english
@@ -65,14 +74,18 @@ it('renders API-hosted media and keeps the previous release visible while switch
   expect(screen.getByRole('status')).toHaveTextContent('Chargement…')
   const french = await screen.findByRole('region', { name: 'Notes illustrées' })
   expect(french).toBeVisible()
+  expect(fetch).toHaveBeenCalledWith(
+    'https://api.example.com/gateway/api/changelog?locale=fr',
+    expect.anything(),
+  )
   expect(screen.getByText('Dernière version')).toBeVisible()
   expect(screen.getByRole('img', { name: 'Demo GIF' })).toHaveAttribute(
     'src',
-    'https://api.example.com/api/changelog/media/demo.gif',
+    `https://api.example.com/gateway${imagePath}`,
   )
   const clip = screen.getByLabelText('Demo clip')
-  expect(clip).toHaveAttribute('src', 'https://api.example.com/api/changelog/media/demo.mp4')
-  expect(clip).toHaveAttribute('poster', 'https://api.example.com/api/changelog/media/poster.png')
+  expect(clip).toHaveAttribute('src', `https://api.example.com/gateway${videoPath}`)
+  expect(clip).toHaveAttribute('poster', `https://api.example.com/gateway${posterPath}`)
 
   await userEvent.setup().click(screen.getByRole('button', { name: 'English' }))
   await waitFor(() =>
@@ -82,7 +95,10 @@ it('renders API-hosted media and keeps the previous release visible while switch
   expect(screen.queryByRole('status')).not.toBeInTheDocument()
 
   finishEnglish(
-    Response.json({ locale: 'en', releases: [{ ...release, title: 'Illustrated notes' }] }),
+    Response.json({
+      locale: 'en',
+      releases: [{ ...illustratedRelease, title: 'Illustrated notes' }],
+    }),
   )
 
   expect(await screen.findByRole('region', { name: 'Illustrated notes' })).toBeVisible()
@@ -108,25 +124,27 @@ it('offers retry for malformed release notes instead of treating them as an empt
 it.each([
   ['url', '//evil.example/x.gif'],
   ['posterUrl', 'https://evil.example/x.gif'],
+  ['url', `${mediaPrefix}${'0'.repeat(63)}%2Fa.gif`],
+  ['posterUrl', `${mediaPrefix}${'0'.repeat(63)}\\a.png`],
+  ['url', `${videoPath}?x`],
+  ['posterUrl', `${posterPath}#fragment`],
+  ['url', mediaPrefix],
+  ['posterUrl', `${mediaPrefix}extra/${'c'.repeat(64)}.png`],
+  ['url', `${videoPath}\n`],
 ] as const)('blocks invalid %s URLs with a configured API base: %s', async (field, unsafeUrl) => {
   vi.stubGlobal('fetch', async () =>
     Response.json({
       locale: 'fr',
       releases: [
         {
-          id: 'kit-media',
-          anchor: 'v1-4-0',
-          version: '1.4.0',
-          date: '2026-09-24',
-          latest: true,
+          ...release,
           title: 'Notes illustrées',
-          items: [],
           media: [
             {
               kind: 'video',
               type: 'video/mp4',
-              url: '/api/changelog/media/demo.mp4',
-              posterUrl: '/api/changelog/media/poster.png',
+              url: videoPath,
+              posterUrl: posterPath,
               alt: 'Demo clip',
               [field]: unsafeUrl,
             },
@@ -144,18 +162,7 @@ it.each([
 it('keeps the release mounted through a failed background refetch and recovery', async () => {
   const client = createTestQueryClient()
   const queryKey = ['changelog', 'fr']
-  const releases = [
-    {
-      id: 'kit-media',
-      anchor: 'v1-4-0',
-      version: '1.4.0',
-      date: '2026-09-24',
-      latest: true,
-      title: 'Notes illustrées',
-      items: [],
-      media: [],
-    },
-  ]
+  const releases = [{ ...release, title: 'Notes illustrées' }]
   const fetch = vi
     .fn()
     .mockImplementationOnce(async () => Response.json({ locale: 'fr', releases }))
@@ -171,10 +178,41 @@ it('keeps the release mounted through a failed background refetch and recovery',
   const original = await screen.findByRole('region', { name: 'Notes illustrées' })
 
   await act(async () => client.invalidateQueries({ queryKey }))
-  expect(client.getQueryState(queryKey)?.status).toBe('error')
+  expect(await screen.findByRole('alert')).toHaveTextContent('Chargement impossible')
   expect(screen.getByRole('region', { name: 'Notes illustrées' })).toBe(original)
-  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
 
-  await act(async () => client.invalidateQueries({ queryKey }))
+  await userEvent.setup().click(screen.getByRole('button', { name: 'Réessayer' }))
   expect(await screen.findByRole('region', { name: 'Notes actualisées' })).toBe(original)
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
 })
+
+it.each([401, 403])(
+  'removes retained releases when a background request returns %i',
+  async (status) => {
+    const client = createTestQueryClient()
+    const fetch = vi
+      .fn()
+      .mockImplementationOnce(async () =>
+        Response.json({ locale: 'fr', releases: [{ ...release, title: 'Notes illustrées' }] }),
+      )
+      .mockImplementationOnce(async () => new Response(null, { status }))
+      .mockImplementationOnce(() => new Promise<Response>(() => {}))
+    vi.stubGlobal('fetch', fetch)
+    renderWithAppProviders(
+      <>
+        <LocaleButton />
+        <ChangelogPage />
+      </>,
+      { queryClient: client },
+    )
+    expect(await screen.findByRole('region', { name: 'Notes illustrées' })).toBeVisible()
+
+    await act(async () => client.invalidateQueries({ queryKey: ['changelog', 'fr'] }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Chargement impossible')
+    expect(screen.queryByRole('region', { name: 'Notes illustrées' })).not.toBeInTheDocument()
+
+    await userEvent.setup().click(screen.getByRole('button', { name: 'English' }))
+    expect(screen.getByRole('status')).toBeVisible()
+    expect(screen.queryByRole('region', { name: 'Notes illustrées' })).not.toBeInTheDocument()
+  },
+)

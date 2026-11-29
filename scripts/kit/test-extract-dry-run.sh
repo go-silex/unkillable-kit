@@ -322,7 +322,7 @@ assert_exit_match "kit rejects hidden app dir" 1 \
   'UNEXPECTED app \(not in kit allowlist\): apps/.share-api' \
   "run_extract_gate '${FIX_HIDDEN}'"
 
-# 12c) Both examples must import changelog from src/, not just declare it.
+# 12c) Both examples must import changelog at runtime from shipped src/ code.
 FIX_CHANGELOG="$TMP/changelog-imports"
 make_repo "${FIX_CHANGELOG}"
 set_origin "${FIX_CHANGELOG}" "https://github.com/go-silex/unkillable-kit.git"
@@ -346,6 +346,34 @@ for app in example-api example-web; do
   assert_exit_match "${app} requires a changelog source import" 1 \
     "${app} must import @kit/changelog" \
     "run_extract_gate '${FIX_CHANGELOG}'"
+
+  mkdir -p "${app_dir}/src/"{test,__tests__}
+  local_test_files=(
+    "${app_dir}/src/changelog.test.ts"
+    "${app_dir}/src/changelog.spec.ts"
+    "${app_dir}/src/test/changelog.ts"
+    "${app_dir}/src/__tests__/changelog.ts"
+  )
+  for test_file in "${local_test_files[@]}"; do
+    cp "${app_dir}/${import_file}" "$test_file"
+  done
+  assert_exit_match "${app} rejects test-only changelog imports" 1 \
+    "${app} must import @kit/changelog at runtime" \
+    "run_extract_gate '${FIX_CHANGELOG}'"
+  rm "${local_test_files[@]}"
+
+  cat >"${app_dir}/src/${import_file}" <<'EOF'
+import type { A } from '@kit/changelog'
+import { type B, type C } from '@kit/changelog'
+export type { D } from '@kit/changelog'
+export { type E } from '@kit/changelog'
+export type * from '@kit/changelog'
+export type F = import('@kit/changelog').F
+EOF
+  assert_exit_match "${app} rejects type-only changelog imports and re-exports" 1 \
+    "${app} must import @kit/changelog at runtime" \
+    "run_extract_gate '${FIX_CHANGELOG}'"
+
   mv "${app_dir}/${import_file}" "${app_dir}/src/${import_file}"
 done
 
