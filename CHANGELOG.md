@@ -16,10 +16,13 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   Version 1 and 2 locks are read; a version 3 lock (written for scoped overrides) is refused.
   `bun run lock-provenance:check` runs the same check; exceptions are listed in
   `config/kit/lock-policy.json` and, in a Product, `config/product/lock-policy.json`
-  (go-silex/unkillable-kit#265). **Product action:** none, unless the Product's root `.npmrc`
-  or `.env*` sets such a setting, it uses a non-default source or scoped overrides, or it
-  trusts a dependency: list the scope registry (its `.npmrc` credentials are then accepted),
-  the exact source or the package in `config/product/lock-policy.json`, or remove the setting.
+  (go-silex/unkillable-kit#265).
+- **Product action:** None, unless the Product's root `.npmrc` or `.env*` files set a package
+  source, proxy, TLS, cache, config-path or script setting that Bun reads, its `bun.lock` uses a
+  non-default source or scoped overrides, or it trusts a dependency. Then list the scope registry
+  (its `.npmrc` credentials are then accepted), the exact source or the trusted package in
+  `config/product/lock-policy.json`; remove any other such setting; remove scoped overrides and
+  regenerate `bun.lock` (go-silex/unkillable-kit#265).
 - The strict JSONC reader that Root checks share keeps a `"__proto__"` key as an ordinary key.
 - `bun run lock-provenance:check`, the first task of `validate:full` and now also a step of the
   CI `coverage-plan` job, before any install, checks each `bun.lock` registry row that is new or
@@ -28,11 +31,12 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   Integrity, dependency maps, `bin`, `os` and `cpu` must be what the registry published, and a
   version new to the lock must be older than `minimumReleaseAge` unless listed in
   `minimumReleaseAgeExcludes`. A lock change needs network access; an unchanged lock needs
-  none. `--all` checks every row (go-silex/unkillable-kit#266). **Product action:** none,
-  unless a registry credential is literal, applies to an `http:` registry (directly or from a
-  parent path), or sits in a registry URL path in `.npmrc` or `lock-policy.json`: keep one
-  `.npmrc` line per HTTPS registry, `//<registry>/:_authToken=${NAME}`. A new or changed row
-  that `packageExtensions` extends is refused: remove that rule, or keep the row unchanged.
+  none. `--all` checks every row (go-silex/unkillable-kit#266).
+- **Product action:** None, unless a root `.npmrc` registry credential is literal, applies to an
+  `http:` registry (directly or from a parent path), or sits in a registry URL path in `.npmrc` or
+  `lock-policy.json`: keep one `.npmrc` line per HTTPS registry,
+  `//<registry>/:_authToken=${NAME}`. A new or changed `bun.lock` row that `packageExtensions`
+  extends is refused: remove that rule, or keep the row unchanged (go-silex/unkillable-kit#266).
 
 ### UI
 
@@ -47,7 +51,8 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   superseded sources; normal `deploy/staging` checks still apply (go-silex/unkillable-kit#281).
 - **Product action:** To opt in, set `HEAD_AUTH_BOT_USER_ID` to the CI App bot's user ID
   and add `config/product/staging-pin.json` with `{"enabled": true}` on `main`. If `staging`
-  has content of its own, sync it manually without rewriting history.
+  has content of its own, sync it manually without rewriting history
+  (go-silex/unkillable-kit#281).
 - The short jobs of `PR Title`, `Close linked issues`, `Release preparation`, `Deploy gate`,
   `Dependabot Auto-merge`, `Dependabot alert → Slack` and `Secret scan`, and the first job of
   `Deploy verify`, run on the 1-vCPU `ubuntu-slim` runner instead of `ubuntu-latest`. Their steps
