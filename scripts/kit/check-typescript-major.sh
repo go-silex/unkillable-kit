@@ -7,7 +7,13 @@
 set -euo pipefail
 
 # Override for self-tests (never set in prod/CI to a path outside the monorepo).
-ROOT="${TS_MAJOR_ROOT:-$(cd "$(dirname "$0")/../.." && pwd)}"
+KIT_ROOT="$(cd "$(dirname "$0")/../.." && pwd -P)"
+ROOT="${TS_MAJOR_ROOT:-$KIT_ROOT}"
+if ! BUN="$(type -P bun)"; then
+  echo "check-typescript-major: bun is required on PATH" >&2
+  exit 1
+fi
+[[ "$BUN" == /* ]] || BUN="$PWD/$BUN"
 cd "$ROOT"
 
 # Exclusive ^7 pin: caret + major 7 only — reject || dual-ranges, spaces, npm: aliases, 5/6.
@@ -18,30 +24,58 @@ fail=0
 stray_ok=0
 
 # Print every typescript range in dependencies / devDependencies / optionalDependencies.
-# rc 1 = none; rc 2 = present but not a string (unparseable).
-pin_values() {
-  local file="$1"
-  python3 - "$file" <<'PY'
-import json, sys
-path = sys.argv[1]
-try:
-    data = json.load(open(path))
-except (OSError, json.JSONDecodeError):
-    sys.exit(2)
-found = []
-for key in ("dependencies", "devDependencies", "optionalDependencies"):
-    block = data.get(key)
-    if not isinstance(block, dict) or "typescript" not in block:
-        continue
-    val = block["typescript"]
-    if not isinstance(val, str) or val == "":
-        sys.exit(2)
-    found.append(val)
-if not found:
-    sys.exit(1)
-print("\n".join(found))
-PY
+# Reader rc 3 = none; rc 4 = unparseable. Bun startup errors are not reader decisions.
+pin_values() (
+  local file="$PWD/$1"
+  # Bun also parses cwd's package.json at startup. The fixture is data, not a project.
+  cd / || exit 1
+  "$BUN" --no-env-file --config="$KIT_ROOT/config/kit/bunfig.gates.toml" run - "$file" <<'TS'
+import { readFileSync } from 'node:fs'
+
+const [path] = process.argv.slice(2)
+const NO_PIN = 3
+const UNPARSEABLE = 4
+let bytes: Buffer
+try {
+  bytes = readFileSync(path)
+} catch {
+  process.exit(UNPARSEABLE)
 }
+let text: string
+try {
+  // Keep the BOM so JSON.parse rejects it; don't replace invalid bytes.
+  text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
+} catch {
+  console.error(`check-typescript-major: ${path} is not valid UTF-8`)
+  process.exit(UNPARSEABLE)
+}
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+let data: unknown
+try {
+  // The old loader accepts non-finite numbers. Their values don't matter:
+  // a pin must be a string. Leave tokens inside string literals alone.
+  data = JSON.parse(text.replace(/"(?:[^"\\]|\\.)*"|(?:-?Infinity|NaN)/gs,
+    (token) => token.startsWith('"') ? token : 'null'))
+} catch {
+  process.exit(UNPARSEABLE)
+}
+if (!isRecord(data)) {
+  console.error(`check-typescript-major: ${path} must contain a JSON object`)
+  process.exit(NO_PIN)
+}
+const pins: string[] = []
+for (const key of ['dependencies', 'devDependencies', 'optionalDependencies']) {
+  const block = data[key]
+  if (!isRecord(block) || !Object.hasOwn(block, 'typescript')) continue
+  const pin = block.typescript
+  if (typeof pin !== 'string' || pin === '' || !pin.isWellFormed()) process.exit(UNPARSEABLE)
+  pins.push(pin)
+}
+if (pins.length === 0) process.exit(NO_PIN)
+console.log(pins.join('\n'))
+TS
+)
 
 if [[ ! -f package.json ]]; then
   echo "check-typescript-major: missing package.json" >&2
@@ -51,12 +85,15 @@ fi
 root_pins=""
 root_rc=0
 root_pins="$(pin_values package.json)" || root_rc=$?
-if [[ "$root_rc" -eq 1 ]]; then
+if [[ "$root_rc" -eq 3 ]]; then
   echo "check-typescript-major: package.json has no typescript pin (expected exclusive ^7.x)" >&2
   fail=1
-elif [[ "$root_rc" -eq 2 ]]; then
+elif [[ "$root_rc" -eq 4 ]]; then
   echo "check-typescript-major: package.json could not parse typescript pin" >&2
   fail=1
+elif [[ "$root_rc" -ne 0 ]]; then
+  echo "check-typescript-major: reading package.json failed (exit $root_rc)" >&2
+  exit 1
 else
   while IFS= read -r root_pin; do
     [[ -z "$root_pin" ]] && continue
@@ -73,13 +110,17 @@ for f in packages/*/package.json apps/*/package.json; do
   vals=""
   rc=0
   vals="$(pin_values "$f")" || rc=$?
-  if [[ "$rc" -eq 1 ]]; then
+  if [[ "$rc" -eq 3 ]]; then
     continue
   fi
-  if [[ "$rc" -eq 2 ]]; then
+  if [[ "$rc" -eq 4 ]]; then
     echo "check-typescript-major: $f could not parse typescript pin" >&2
     fail=1
     continue
+  fi
+  if [[ "$rc" -ne 0 ]]; then
+    echo "check-typescript-major: reading $f failed (exit $rc)" >&2
+    exit 1
   fi
   leftover_ok=1
   while IFS= read -r val; do
