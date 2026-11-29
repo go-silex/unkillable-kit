@@ -149,7 +149,7 @@ TMP="$(mktemp -d -t cp-extract-XXXXXX)"
 trap 'rm -rf "$TMP"' EXIT
 
 # 1) planted kit table under apps/example-api → residency exit ≠ 0
-FIX1="$TMP/residency-fail"
+FIX1="$TMP/residency"
 mkdir -p "$FIX1/packages/auth/src" "$FIX1/apps/example-api/src"
 cat >"$FIX1/packages/auth/src/schema.ts" <<'EOF'
 import { sqliteTable, text } from 'drizzle-orm/sqlite-core'
@@ -169,8 +169,15 @@ seed_extract_gate_stubs "${FIX2}"
 mkdir -p "${FIX2}/apps/acme-api"
 assert_exit "allowlist rejects acme-api in kit mode" 1 "run_extract_gate '${FIX2}'"
 
-# 3) clean worktree residency passes
-assert_exit "residency clean on live tree" 0 "EXTRACT_ROOT='$ROOT' bun run '$RESIDENCY'"
+# 3) the same tree once its app owns no kit table → residency passes. The live tree is the
+# business of `extract-dry-run`, in `validate:full`: that lane writes its compose proof into an
+# app while this self-test runs beside it, and a scan from here would meet a file that goes away.
+rm "$FIX1/apps/example-api/src/bad-schema.ts"
+cat >"$FIX1/apps/example-api/src/own-schema.ts" <<'EOF'
+import { sqliteTable, text } from 'drizzle-orm/sqlite-core'
+export const note = sqliteTable('demo_note', { id: text('id').primaryKey() })
+EOF
+assert_exit "residency passes once apps own no kit table" 0 "EXTRACT_ROOT='$FIX1' bun run '$RESIDENCY'"
 
 # 4) live tree classifies according to its own polarity marker.
 # Kit HEAD/mirrors have no inheritance marker -> kit; product consumers inherit this
@@ -267,6 +274,27 @@ mkdir -p "${FIX_TOOLS}/tools"
 echo '#!/bin/sh' >"${FIX_TOOLS}/tools/checker.sh"
 assert_exit_match "tools/ resurrection fails" 1 'tools/ must stay empty' \
   "run_extract_gate '${FIX_TOOLS}'"
+
+# 11a) the launch line of `extract-dry-run` reads the tree it runs in. No case here runs the gate
+# on the checkout, so nothing else would notice an exported EXTRACT_ROOT that points it at another
+# tree. The real package.json line runs in a tree with a file under tools/, with the variable set
+# to a tree without one.
+BOUND="$TMP/bound"
+make_repo "${BOUND}"
+set_origin "${BOUND}" "https://github.com/Roxabi/roxabi-boilerplate-cf.git"
+seed_extract_gate_stubs "${BOUND}"
+mkdir -p "${BOUND}/tools" "${BOUND}/scripts/kit/lib"
+echo '#!/bin/sh' >"${BOUND}/tools/checker.sh"
+cp "${EXTRACT}" "${BOUND}/scripts/kit/"
+cp "${ROOT}/scripts/kit/lib/kit-apps.sh" "${BOUND}/scripts/kit/lib/"
+bun -e '
+  const fs = require("node:fs")
+  const launch = JSON.parse(fs.readFileSync(process.argv[1], "utf8")).scripts["extract-dry-run"]
+  fs.writeFileSync(process.argv[2], JSON.stringify({ scripts: { "extract-dry-run": launch } }))
+' "${ROOT}/package.json" "${BOUND}/package.json"
+assert_exit_match "an exported EXTRACT_ROOT cannot re-point extract-dry-run" 1 \
+  'tools/ must stay empty' \
+  "cd '${BOUND}' && env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GITHUB_REPOSITORY EXTRACT_ROOT='${KIT}' bun run extract-dry-run"
 
 # 11b) starter API with an opt-in schema set or no readable manifest → fail-closed (ADR-0022)
 FIX_STARTER="$TMP/starter-scope-fail"

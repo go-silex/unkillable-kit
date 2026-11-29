@@ -57,6 +57,26 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 - Pre-push gates use Kit-owned Lefthook scripts so they still run when pushing
   another ref from a checkout with no changes against the remote default branch.
   Products inherit the wrappers with the Kit upgrade.
+- Pre-push runs `validate:full` and the tooling lane at the same time on a machine with at least
+  eight logical processors, and a local `validate:tooling` run takes four tasks at a time, in
+  recipe order, each with its log block and its record. One lane script asks the tooling
+  selector first, then starts both lanes; each runs to its end and one failure refuses the push,
+  and after a failed task the tooling lane starts no further one. With fewer processors, or a
+  count that cannot be read, the lanes run one after the other, as before; the hook prints the
+  count it read. On a 24-thread workstation, with other work loading
+  the machine, five pushes through the hook went from a median of 276 s to 90 s; pinned to 8
+  logical CPUs a push went from 255 s to 125–131 s, and pinned to 4, where the lanes follow
+  each other, from 317 s to 230–233 s. With the machine idle and the two lanes called directly,
+  the wait went from 219–225 s to 76 s. No Product clone was measured. Products inherit the
+  hook with the Kit upgrade (go-silex/unkillable-kit#248).
+- Tooling self-tests no longer read what `validate:full` writes in the checkout while it runs
+  beside them. `test:wrangler-migrations` and `test:extract-dry-run` keep to their fixtures: the
+  live tree stays checked by `wrangler-migrations:check` and `extract-dry-run`, whose package
+  scripts now unset the variable that points the scanner at a fixture; the migrations-dir scan
+  fails when it finds no Wrangler config. `test:falsify` leaves the build log out of its copy of
+  `packages/auth`, and the pinned actionlint binary reaches its cache path by a rename within
+  that folder. [`testing.md`](docs/kit/testing.md) states the rule for a new self-test
+  (go-silex/unkillable-kit#248).
 
 ### Root
 

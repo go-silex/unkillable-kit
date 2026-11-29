@@ -3,7 +3,8 @@
 #
 # Journal is apps/<api>/migrations (ADR-0008). packages/*/migrations are not the apply path.
 # Parse TOML/JSONC with bun (not same-line grep). Unparseable files fail closed.
-# Missing packages/ fails (kit CI must see the migrations README tree).
+# Missing packages/ fails (kit CI must see the migrations README tree). So does a tree without
+# any wrangler config: every tree this gate reads has the example API, so the scan saw nothing.
 # ROOT override: WRANGLER_MIG_ROOT (fixture trees in the self-test).
 set -euo pipefail
 
@@ -36,6 +37,10 @@ while IFS= read -r file; do
     FILE_COUNT=$((FILE_COUNT + 1))
   fi
 done <<< "${CONFIGS}"
+if [[ "${FILE_COUNT}" -eq 0 ]]; then
+  echo "check-wrangler-migrations-dir: no wrangler config found — the scan is blind" >&2
+  exit 1
+fi
 
 # Print each migrations_dir string on its own line. Exit non-zero if unparseable.
 # One parser for every D1 gate: scripts/kit/lib/wrangler-d1.ts (also used by migrations-contract).

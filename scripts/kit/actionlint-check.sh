@@ -104,8 +104,24 @@ ensure_repo_actionlint() {
     exit 1
   fi
   mkdir -p "$dir"
-  mv -f "${tmp}/actionlint" "$AL_BIN"
-  chmod +x "$AL_BIN"
+  # The fetch folder may be on another filesystem, where a move copies: a run beside this one
+  # could then read or execute a partial binary, and both local lanes fetch it on a cold cache.
+  # Copy under a name nobody reads, in the folder of the binary, then rename: such a run meets
+  # the previous file or the whole new one. No later run removes a name it did not make, so an
+  # install that fails or is interrupted takes its copy away. Bash runs the trap of a signal once
+  # the running command has ended: the copy cannot write the name after it is removed.
+  AL_STAGED=""
+  trap '[ -z "$AL_STAGED" ] || rm -f "$AL_STAGED"' EXIT
+  trap 'exit 129' HUP
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  AL_STAGED="$(mktemp "${dir}/.actionlint.XXXXXX")"
+  if ! cp "${tmp}/actionlint" "$AL_STAGED" || ! chmod 755 "$AL_STAGED" ||
+    ! mv -f "$AL_STAGED" "$AL_BIN"; then
+    echo >&2 "ERROR: cannot install actionlint at ${AL_BIN}"
+    exit 1
+  fi
+  trap - EXIT HUP INT TERM
   rm -rf "$tmp"
 }
 

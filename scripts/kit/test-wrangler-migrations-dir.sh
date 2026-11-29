@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # CP-KIT-SCHEMA — self-test for scripts/kit/check-wrangler-migrations-dir.sh
 #
-# Exit 0 only if fixture matrix + live kit tree pass.
+# Exit 0 only if the fixture matrix passes. The live tree is the business of
+# `wrangler-migrations:check`, in `validate:full`: that lane builds and tests in the checkout
+# while this self-test runs beside it, and a walk from here would meet folders that come and go.
 set -euo pipefail
 # shellcheck source=lib/hermetic-git.sh
 source "$(cd "$(dirname "$0")" && pwd -P)/lib/hermetic-git.sh"
@@ -55,10 +57,6 @@ assert_exit() {
 echo "== CP-KIT-SCHEMA wrangler migrations_dir =="
 TMP="$(mktemp -d -t cp-wrangler-mig-XXXXXX)"
 trap 'rm -rf "$TMP"' EXIT
-
-# --- live tree must be clean. Do not pin wrangler-file / migrations_dir
-# counts: product clones add apps/<product>-* wrangler files (LGU: 4/4).
-assert_exit "live kit tree → 0" 0 "${ROOT}" "check-wrangler-migrations-dir: OK"
 
 # --- fixture: app migrations_dir is relative local ---
 OK_TREE="${TMP}/ok"
@@ -297,6 +295,38 @@ binding = "DB"
 migrations_dir = "migrations"
 EOF
 assert_exit "missing packages/ → 1" 1 "${NO_PKG}" "missing"
+
+# --- fixture: no wrangler config at all must fail: such a scan saw nothing ---
+NO_CONFIG="${TMP}/no-config"
+mkdir -p "${NO_CONFIG}/packages/auth/migrations" "${NO_CONFIG}/apps/foo-api/migrations"
+assert_exit "no wrangler config → 1" 1 "${NO_CONFIG}" "no wrangler config found"
+
+# --- the launch line of `wrangler-migrations:check` reads the tree it runs in ---
+# No case here runs the scan on the checkout, so nothing else would notice an exported
+# WRANGLER_MIG_ROOT that points the gate at another tree. The real package.json line runs in a
+# tree whose config points at packages/, with the variable set to a clean tree.
+BOUND="${TMP}/bound"
+mkdir -p "${BOUND}/scripts/kit/lib"
+cp -R "${BAD_TOML}/packages" "${BAD_TOML}/apps" "${BOUND}/"
+cp "${SCRIPT}" "${BOUND}/scripts/kit/"
+cp "${ROOT}/scripts/kit/lib/wrangler-d1.ts" "${BOUND}/scripts/kit/lib/"
+bun -e '
+  const fs = require("node:fs")
+  const launch = JSON.parse(fs.readFileSync(process.argv[1], "utf8")).scripts["wrangler-migrations:check"]
+  fs.writeFileSync(process.argv[2], JSON.stringify({ scripts: { "wrangler-migrations:check": launch } }))
+' "${ROOT}/package.json" "${BOUND}/package.json"
+set +e
+out="$(cd "${BOUND}" && WRANGLER_MIG_ROOT="${OK_TREE}" bun run wrangler-migrations:check 2>&1)"
+got=$?
+set -e
+if [[ "${got}" -eq 1 ]] && grep -Fq "packages/*/migrations are not the apply path" <<<"${out}"; then
+  echo "  PASS: an exported WRANGLER_MIG_ROOT cannot re-point wrangler-migrations:check"
+  PASS=$((PASS + 1))
+else
+  echo "  FAIL: an exported WRANGLER_MIG_ROOT re-pointed wrangler-migrations:check (exit ${got})" >&2
+  echo "    out: $(echo "${out}" | tr '\n' ' ')" >&2
+  FAIL=$((FAIL + 1))
+fi
 
 echo "== summary: ${PASS} passed, ${FAIL} failed =="
 if [[ "${FAIL}" -ne 0 ]]; then
