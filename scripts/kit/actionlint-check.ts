@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import { createReadStream, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { constants, machine, type } from 'node:os'
 import { join } from 'node:path'
+import { setImmediate } from 'node:timers/promises'
 
 // Use the repository pin and config, never an actionlint on PATH or a Product config.
 const root = join(import.meta.dirname, '../..')
@@ -103,6 +104,9 @@ async function installBinary(from: string, dir: string, bin: string): Promise<vo
       await run('mv', ['-f', staged, bin])
       checkSignal()
     } catch {
+      // A group signal can make the child close callback run before Bun dispatches the
+      // same signal to this process. Let the signal callback run before classifying failure.
+      await setImmediate()
       checkSignal()
       refuse(`ERROR: cannot install actionlint at ${bin}`)
     }

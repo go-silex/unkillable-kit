@@ -1881,7 +1881,7 @@ if [[ "$(basename -- "${@: -1}")" != .actionlint.* ]]; then
 fi
 printf '%s\n%s\n' "$$" "${@: -1}" >"${AL_PAUSE:?}/staged.tmp"
 "${AL_REAL_MV:?}" "${AL_PAUSE}/staged.tmp" "${AL_PAUSE}/staged"
-if [[ "${AL_INTERRUPT_SCOPE}" == group ]]; then
+if [[ "${AL_INTERRUPT_SCOPE}" != parent ]]; then
   exec sleep 30
 fi
 for _ in $(seq 1 300); do
@@ -1927,16 +1927,37 @@ al_interrupt() {
         }
         assert.ok(existsSync(marker), "installer exited before the copy was ready");
         const [pid, staged] = readFileSync(marker, "utf8").trimEnd().split("\n");
-        if (scope === "group") {
-          // Wait for the real foreground command, not the shim shell writing the marker.
+        if (scope !== "parent") {
+          // Wait for the foreground command, not the shim shell writing the marker.
           while (basename(Bun.spawnSync(["ps", "-p", pid, "-o", "comm="]).stdout.toString().trim()) !== "sleep") {
             assert.notEqual(await Promise.race([Bun.sleep(10), deadline]), -1, "copy did not exec sleep");
           }
+          const group = Bun.spawnSync(["ps", "-p", pid, "-o", "pgid="]);
+          assert.equal(Number(group.stdout.toString().trim()), run.pid,
+            "foreground copy must share the detached process group of the installer");
         }
         assert.equal(dirname(staged), cache);
         assert.ok(basename(staged).startsWith(".actionlint."));
         assert.ok(existsSync(staged), "staged copy must exist before interruption");
-        process.kill(scope === "parent" ? run.pid : -run.pid, signal);
+        const target = scope === "parent" ? run.pid : scope === "child" ? Number(pid) : -run.pid;
+        if (scope === "group" && signal !== "SIGQUIT") {
+          // Make both notifications ready before the installer runs again: the foreground
+          // copy has died and the installer signal is pending. A live scheduler often
+          // delivers the signal callback first and would hide a premature copy diagnostic.
+          const state = (pid) =>
+            Bun.spawnSync(["ps", "-p", String(pid), "-o", "stat="]).stdout.toString().trim()[0];
+          process.kill(run.pid, "SIGSTOP");
+          while (state(run.pid) !== "T") {
+            assert.notEqual(await Promise.race([Bun.sleep(10), deadline]), -1, "installer did not stop");
+          }
+          process.kill(target, signal);
+          while (state(pid) !== "Z") {
+            assert.notEqual(await Promise.race([Bun.sleep(10), deadline]), -1, "copy did not terminate");
+          }
+          process.kill(run.pid, "SIGCONT");
+        } else {
+          process.kill(target, signal);
+        }
         if (scope === "parent") {
           // Keep the copy blocked briefly so a premature exit cannot look like deferred cleanup.
           assert.equal(await Promise.race([run.exited, Bun.sleep(100), deadline]), undefined,
@@ -1944,8 +1965,8 @@ al_interrupt() {
           assert.ok(existsSync(staged), "installer removed the staged file while the copy was blocked");
           writeFileSync(join(pause, "release"), "");
         }
-        // Bash ignores QUIT in the wrapper, so a failed copy takes its ordinary refusal path.
-        const expectedStatus = signal === "SIGQUIT" ? 1 : 128 + constants.signals[signal];
+        // Bash ignores QUIT, and a signal sent only to the foreground copy is a copy failure.
+        const expectedStatus = scope === "child" || signal === "SIGQUIT" ? 1 : 128 + constants.signals[signal];
         assert.equal(await Promise.race([run.exited, deadline]), expectedStatus);
         if (scope === "parent") {
           assert.ok(existsSync(join(pause, "copied")), "copy did not complete successfully");
@@ -1981,6 +2002,14 @@ for AL_GROUP_SIGNAL in HUP INT TERM QUIT PIPE; do
     cat "${AL_PAUSE}/group-out" >&2
   fi
 done
+
+if al_interrupt child INT "${AL_COMMAND[@]}" >"${AL_PAUSE}/child-out" 2>&1 &&
+  grep -q "ERROR: cannot install actionlint at " "${AL_PAUSE}/child-out"; then
+  ok "an actionlint copy interrupted alone follows the ordinary failure path"
+else
+  ko "actionlint copy-only SIGINT must not be reported as an installer signal"
+  cat "${AL_PAUSE}/child-out" >&2
+fi
 
 echo "promote-deploy self-test: ${PASS} passed, ${FAIL} failed"
 [[ "$FAIL" -eq 0 ]]
