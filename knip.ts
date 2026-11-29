@@ -22,6 +22,8 @@ const config: KnipConfig = {
       // Shell, workflow and spawn entrypoints Knip's script parser cannot see.
       // package.json exports of @kit/* stay entries via each workspace manifest — do not override those.
       entry: [
+        'scripts/kit/cf-builds/require-bun-version.ts',
+        'scripts/kit/cf-builds/require-deploy-sha.ts',
         'scripts/kit/configure-product-dependabot.cjs',
         'scripts/kit/lib/product-dependabot.cjs',
         'scripts/kit/extract-compose-proof.ts',

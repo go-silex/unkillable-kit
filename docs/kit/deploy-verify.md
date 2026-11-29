@@ -12,7 +12,7 @@ source branch. The rest of the CD chain is in [deploy-cloudflare.md](./deploy-cl
 A verified Worker meets four conditions.
 
 1. **Version tag.** Its deploy runs `wrangler deploy --tag <sha>`, where `<sha>` is the full commit
-   SHA its Workers Build deploys, printed by `scripts/kit/cf-builds/require-deploy-sha.sh`.
+   SHA its Workers Build deploys, printed by `scripts/kit/cf-builds/require-deploy-sha.ts`.
 2. **Binding.** Each Wrangler environment it deploys declares the `version_metadata` binding
    `CF_VERSION_METADATA`: `[version_metadata]` for the top-level environment and
    `[env.<name>.version_metadata]` for each named one. A binding is not inherited: repeat it in
@@ -25,11 +25,11 @@ A verified Worker meets four conditions.
 
 The Example API is the reference: `apps/example-api/wrangler.toml` declares the binding,
 `apps/example-api/src/routes/health.ts` returns the field with `Cache-Control: no-store` and
-`scripts/kit/cf-builds/api-deploy.sh` tags the version.
+`scripts/kit/cf-builds/api-deploy.ts` tags the version.
 
 ### Version tag
 
-`require-deploy-sha.sh` prints the SHA to tag and logs `cf-builds: version tag <sha>` to stderr.
+`require-deploy-sha.ts` prints the SHA to tag and logs `cf-builds: version tag <sha>` to stderr.
 It refuses, before migrate or deploy, whenever the tag could name other code:
 
 - in Workers Builds (`WORKERS_CI` set), `WORKERS_CI_COMMIT_SHA` must be 40 lowercase hex
@@ -46,9 +46,12 @@ Call it as its own assignment under `set -e`. Inside the wrangler arguments, a r
 unnoticed:
 
 ```bash
-sha="$(bash scripts/kit/cf-builds/require-deploy-sha.sh)"
+sha="$(bun --no-env-file --config=config/kit/bunfig.gates.toml scripts/kit/cf-builds/require-deploy-sha.ts)"
 bunx wrangler deploy --env production --tag "$sha"
 ```
+
+The existing `bash scripts/kit/cf-builds/require-deploy-sha.sh` command remains a shim until
+go-silex/unkillable-kit#308. Neither form needs `node_modules`.
 
 ## Configuration
 
@@ -173,8 +176,8 @@ never exceeds 60 minutes.
 ## Adopt in a Product
 
 1. In each Product deploy script, after the branch guard and before migrate, take the tag with
-   `sha="$(bash scripts/kit/cf-builds/require-deploy-sha.sh)"` as its own assignment, then deploy
-   with `wrangler deploy --tag "$sha"`.
+   `require-deploy-sha.ts` as its own assignment as shown above, then deploy with
+   `wrangler deploy --tag "$sha"`.
 2. In each deployed Wrangler environment of each verified Worker, declare the binding
    `CF_VERSION_METADATA`: `[version_metadata]` at top level, `[env.<name>.version_metadata]` in
    each named environment.
@@ -228,8 +231,8 @@ never exceeds 60 minutes.
   pinned SHA), the earlier-alert lookup budget, the alert text and the CLI with stubbed `gh` and
   `curl` (no config, no target, invalid config, success, a bracketed URL, one alert, no second
   alert, markers of other origins, refusals, inert output).
-- `bun run test:cf-builds`: `api-deploy.sh` deploys with `--tag` and the tested commit, and
-  `require-deploy-sha.sh` refuses a missing, malformed or different CI SHA and a dirty laptop
+- `bun run test:cf-builds`: `api-deploy.ts` deploys with `--tag` and the tested commit, and
+  the SHA guard refuses a missing, malformed or different CI SHA and a dirty laptop
   worktree, also with the HEAD SHA given or untracked files hidden from `git status`.
 - The Example API tests: `/health` reports the tag uncached, and `null` without one.
 - `bun run actions-pin:check` (in `validate:full`) checks that every action is pinned by SHA.

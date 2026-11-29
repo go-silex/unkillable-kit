@@ -14,6 +14,9 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   `git commit -m 'chore(kit): merge Kit'`, then run the Dependabot scan refresh and `zero-edit`
   as `docs/kit/product-consumer-contract.md` § Pulling kit upgrades describes
   (go-silex/unkillable-kit#258).
+- **Product action:** Products may switch Cloudflare dashboard build commands and deploy scripts
+  to the `require-bun-version.ts` and `require-deploy-sha.ts` commands documented in the deploy
+  runbooks. The corresponding `.sh` paths remain compatibility shims until go-silex/unkillable-kit#308.
 
 ## unkillable-kit/v0.15.0 — 2026-11-29
 
