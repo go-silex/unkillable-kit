@@ -6,9 +6,7 @@ import { type Git, resolveBase } from './base'
 import { lockPolicy } from './policy'
 import { registryRows } from './selection'
 
-export function testRegistryBases(scratch: string) {
-  const root = join(scratch, 'git-base')
-  mkdirSync(root)
+export function fixtureGit(root: string) {
   const env: NodeJS.ProcessEnv = Object.fromEntries(
     Object.entries(process.env).filter(([key]) => !/^(GIT_|GITHUB_)/.test(key)),
   )
@@ -33,6 +31,13 @@ export function testRegistryBases(scratch: string) {
     const result = invoke(args)
     if (result.status === 0) return result.stdout
   }
+  return { git, reader }
+}
+
+export function testRegistryBases(scratch: string) {
+  const root = join(scratch, 'git-base')
+  mkdirSync(root)
+  const { git, reader } = fixtureGit(root)
   git('init', '-q')
   const empty = git('commit-tree', git('write-tree'), '-m', 'without lock')
   const packages = { tslib: ['tslib@2.8.1', '', {}, 'hash'] }
@@ -135,6 +140,20 @@ export function testRegistryBases(scratch: string) {
     ['tslib'],
   )
   assert.deepEqual([...unknown.knownIds], ['tslib@2.8.1'])
+  writeFileSync(
+    join(root, product),
+    '{"sources":[],"scopes":{},"trustedDependencies":[],"minimumReleaseAgeExcludes":["tslib@2.8.1"]}',
+  )
+  git('add', product)
+  const unenrolled = git('commit-tree', git('write-tree'), '-m', 'unenrolled Kit exemption')
+  writeFileSync(event, JSON.stringify({ before: unenrolled }))
+  assert.equal(base(push).age, undefined)
+  const enrollment = 'config/product/inheritance.json'
+  writeFileSync(join(root, enrollment), '{}')
+  git('add', enrollment)
+  const enrolled = git('commit-tree', git('write-tree'), '-m', 'enrolled Product exemption')
+  writeFileSync(event, JSON.stringify({ before: enrolled }))
+  assert.deepEqual(base(push).age, { seconds: 0, excludes: new Set(['tslib@2.8.1']) })
   assert.deepEqual(
     resolveBase(root, true, pr, () => assert.fail('git called for --all')),
     {

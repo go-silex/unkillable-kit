@@ -167,7 +167,7 @@ function registryTasks(
   changed: Row[],
   bundles: Row[],
   rows: Map<string, Row>,
-  needsAgeCheck: (id: string) => boolean,
+  needsAgeCheck: (id: string, verify: boolean) => boolean,
 ) {
   const tasks = new Map<string, Task>()
   function taskFor(row: Row) {
@@ -180,7 +180,7 @@ function registryTasks(
   }
   for (const row of changed) taskFor(row).verify = true
   for (const row of rows.values()) {
-    if (needsAgeCheck(row.id)) taskFor(row).checkAge = true
+    if (needsAgeCheck(row.id, tasks.get(row.key)?.verify === true)) taskFor(row).checkAge = true
   }
   for (const row of bundles) {
     const parent = rows.get(parentPath(row.key))
@@ -232,7 +232,7 @@ export async function checkRegistry(root: string, all: boolean, options: Options
   const checked = changed.length
   let requests = 0
   const headAge = releaseAge(root, policy.ageExcludes)
-  const groups = registryTasks(changed, bundles, rows, ageSelection(headAge, base.age, knownIds))
+  const groups = registryTasks(changed, bundles, rows, ageSelection(headAge, base.age))
   if (!groups.size) return { base: base.label, checked, requests }
   checkAppliedExtensions(changed, lock.packageExtensions)
   const placedNames = new Set(Object.keys(packages).map(dependencyName))

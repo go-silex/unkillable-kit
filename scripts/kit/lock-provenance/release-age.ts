@@ -31,11 +31,10 @@ export function releaseAge(root: string, productExcludes: ReadonlySet<string>) {
 export function ageSelection(
   head: ReturnType<typeof parseReleaseAge>,
   base: ReturnType<typeof parseReleaseAge> | undefined,
-  knownIds: ReadonlySet<string>,
 ) {
   const recheckAll = !base || head.seconds > base.seconds
-  return (id: string) =>
+  return (id: string, verify: boolean) =>
     head.seconds > 0 &&
     !head.excludes.has(id) &&
-    (recheckAll || !knownIds.has(id) || base?.excludes.has(id) === true)
+    (verify || recheckAll || base?.excludes.has(id) === true)
 }

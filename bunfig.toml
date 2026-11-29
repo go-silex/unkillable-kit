@@ -22,7 +22,7 @@ minimumReleaseAge = 259200
 # record the exact list, why it cannot wait and the date each version passes the gate
 # in the PR. Put the reason and `Refs:` beside each entry here.
 # Remove each entry once it passes the age gate or the package is updated again;
-# lock-provenance:check refuses removing it while the version is young and locked.
+# lock-provenance:check refuses dropping the last exemption of a young locked version.
 # Products must not edit this Kit-owned file: list the entry in
 # config/product/lock-policy.json and resolve with the one-shot
 # `--minimum-release-age-excludes` flag.

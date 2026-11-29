@@ -78,7 +78,12 @@ function addPolicy(policy: Policy, config: Dict, file: string) {
       ),
   )
   if (unknown !== undefined) throw new Error(`unknown policy key ${JSON.stringify(unknown)}`)
-  if (product) policy.ageExcludes = validateReleaseAgeExcludes(config.minimumReleaseAgeExcludes)
+  if (product && Object.hasOwn(config, 'minimumReleaseAgeExcludes')) {
+    if (policy.repairFile !== policyFiles[1]) {
+      throw new Error('Kit releases must set minimumReleaseAgeExcludes in bunfig.toml')
+    }
+    policy.ageExcludes = validateReleaseAgeExcludes(config.minimumReleaseAgeExcludes)
+  }
   addSources(policy.sources, config.sources)
   addScopes(policy.scopes, config.scopes)
   const list = names(config.trustedDependencies, 'trustedDependencies')
@@ -121,7 +126,8 @@ export function lockPolicy(root: string): Policy {
 }
 
 export function historicalLockPolicy(read: (file: string) => string | undefined): Policy {
-  return readPolicy(read, policyFiles[0])
+  const isProduct = read('config/product/inheritance.json') !== undefined
+  return readPolicy(read, isProduct ? policyFiles[1] : policyFiles[0])
 }
 
 export function sourceListed(policy: Policy, id: string, url: string, integrity: string): boolean {

@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import data from './packuments.fixture.json'
 import { checkRegistry } from './registry'
+import { fixtureGit } from './test-base.fixture'
 import type { RegistryCase } from './test-registry.fixture'
 
 type Rows = NonNullable<RegistryCase['rows']>
@@ -37,10 +37,7 @@ export async function testRegistryAge(
     packument: { ...data.tslib, time: { '2.8.1': 'not a date' } },
     expected: /release age.*no valid time/,
   })
-  assert.equal(
-    (await run({ toml, baseToml: toml, now: young, base: { tslib: corrupted } })).length,
-    1,
-  )
+  await run({ toml, baseToml: toml, now: young, base: { tslib: corrupted }, expected: ageRepair })
   await run({
     toml,
     baseToml: toml,
@@ -52,6 +49,33 @@ export async function testRegistryAge(
   await run({ now: young, packument: { versions: data.tslib.versions } })
 
   const settings = { base, toml, baseToml: toml }
+  const changedScope = 'https://new.example.invalid/npm/'
+  const previousScope = 'https://old.example.invalid/npm/'
+  const rollup = '@rollup/rollup-linux-x64-gnu'
+  const previousBinding = { [rollup]: good[rollup]! }
+  const changedRegistry = await run({
+    ...settings,
+    base: previousBinding,
+    rows: previousBinding,
+    baseScope: previousScope,
+    baseNpmrc: `@rollup:registry=${previousScope}\n`,
+    scope: changedScope,
+    npmrc: `@rollup:registry=${changedScope}\n`,
+    now: '2025-10-18T06:54:42Z',
+    expected: ageRepair,
+  })
+  assert.equal(changedRegistry[0]?.url, `${changedScope}@rollup%2frollup-linux-x64-gnu`)
+  const [id, , info, integrity] = base.tslib
+  const url = 'https://pin.example.invalid/tslib.tgz'
+  const unpinned = await run({
+    ...settings,
+    base: { tslib: [id, url, info, integrity] },
+    baseScope: previousScope,
+    baseSources: [{ id, url, integrity }],
+    now: young,
+    expected: ageRepair,
+  })
+  assert.equal(unpinned[0]?.url, tslibRequest)
   const timeOnly = { time: data.tslib.time }
   for (const removal of [{ baseToml: toml + exclusion }, { baseProductExcludes: [tslibId] }]) {
     const removed = { ...settings, ...removal, packument: timeOnly }
@@ -97,20 +121,8 @@ export async function testRegistryAge(
 
 export async function testKitSync(scratch: string, good: Rows) {
   const root = join(scratch, 'product-kit-sync')
-  const env = {
-    GIT_CONFIG_NOSYSTEM: '1',
-    GIT_CONFIG_GLOBAL: '/dev/null',
-    GIT_AUTHOR_NAME: 'Fixture',
-    GIT_AUTHOR_EMAIL: 'fixture@example.invalid',
-    GIT_COMMITTER_NAME: 'Fixture',
-    GIT_COMMITTER_EMAIL: 'fixture@example.invalid',
-  }
   mkdirSync(root)
-  const git = (...args: string[]) => {
-    const result = spawnSync('git', ['-C', root, ...args], { env, encoding: 'utf8' })
-    assert.equal(result.status, 0, result.stderr)
-    return result.stdout.trim()
-  }
+  const { git, reader } = fixtureGit(root)
   const put = (path: string, text: string) => writeFileSync(join(root, path), text)
   const lock = (packages: Rows) => put('bun.lock', JSON.stringify({ lockfileVersion: 2, packages }))
   const policy = JSON.stringify({ sources: [], scopes: {}, trustedDependencies: [] })
@@ -136,6 +148,7 @@ export async function testKitSync(scratch: string, good: Rows) {
   put('bunfig.toml', age)
   const olderKit = git('commit-tree', snapshot(), '-m', 'older Kit')
   put(productPolicy, policy)
+  put('config/product/inheritance.json', '{}')
   const productRows = { tslib: good.tslib! }
   lock({ ...olderKitRows, ...productRows })
   const product = git('commit-tree', snapshot(), '-p', olderKit, '-m', 'Product main')
@@ -152,6 +165,7 @@ export async function testKitSync(scratch: string, good: Rows) {
     git('update-ref', 'HEAD', merge)
     const result = checkRegistry(root, false, {
       env: { GITHUB_ACTIONS: 'true', GITHUB_EVENT_NAME: 'pull_request', GITHUB_SHA: merge },
+      git: reader,
       now: () => Date.parse('2025-10-24T00:00:00Z'),
       fetch,
     })

@@ -140,7 +140,7 @@ version passes the three-day gate. The Kit lists each entry, reason and `Refs:` 
 `bunfig.toml`; a Product never edits it and uses `config/product/lock-policy.json`, then resolves
 with Bun's one-shot `--minimum-release-age-excludes` flag. Both keys are
 `minimumReleaseAgeExcludes`, checked offline. `lock-provenance:check` accepts either list and
-refuses removing an entry while its version is young and locked. Kit rows never wait in a Product.
+refuses dropping the last exemption of a young locked version. Kit rows never wait in a Product.
 
 Never use `--minimum-release-age 0` for new resolutions: it disables the gate for the entire
 resolution, including transitives. The dependency guard's `TOO_YOUNG` finding still requires

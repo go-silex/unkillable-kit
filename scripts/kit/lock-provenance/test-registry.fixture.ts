@@ -155,6 +155,7 @@ export async function testRegistryCases(scratch: string) {
       })
     write('config/kit/lock-policy.json', policy(scopeRegistry, sources))
     mkdirSync(join(root, 'config/product'), { recursive: true })
+    write('config/product/inheritance.json', '{}')
     write('config/product/lock-policy.json', policy(productScope, [], productExcludes))
     const baseBlobs: Record<string, string | undefined> = {
       'bun.lock': base && encode(base),
@@ -163,6 +164,7 @@ export async function testRegistryCases(scratch: string) {
       'bunfig.toml': baseTomlUnreadable ? undefined : baseToml,
       'config/product/lock-policy.json':
         baseProductExcludes && policy(undefined, [], baseProductExcludes),
+      'config/product/inheritance.json': '{}',
     }
     const calls: { url: string; authorization: string | null }[] = []
     const baseFile = (path: string) =>
@@ -233,7 +235,6 @@ export async function testRegistryCases(scratch: string) {
     ).length,
     2,
   )
-
   const corrupted = structuredClone(good.tslib)
   corrupted[3] = 'different'
   await run({ rows: { tslib: corrupted }, expected: /packages\["tslib"\] integrity.*regenerate/ })
@@ -294,7 +295,6 @@ export async function testRegistryCases(scratch: string) {
     replies: [Response.redirect('https://scope.example.invalid')],
     expected: /answered 302.*tslib.*rerun with network access/,
   })
-
   await testRegistryAge(run, good, corrupted)
   await testKitSync(scratch, good)
 }
