@@ -41,11 +41,19 @@ const keys = [
 ]
 // The profile's validator intentionally accepts flat assignments, using the last one for each key.
 const values = new Map<string, string>()
-for (const line of readFileSync(profile, 'utf8').split('\n')) {
-  const assignment = /^[ \t\v\f\r]*(\w+)[ \t\v\f\r]*=(.*)$/.exec(line)
+const data = readFileSync(profile)
+if (data.includes(0)) fail(`error: NUL in local deploy profile: ${local}`)
+const echoOption = /^-[neE]+$/
+for (const line of data.toString('utf8').split('\n')) {
+  const assignment = /^[ \t\v\f\r]*(\w+)[ \t\v\f\r]*=([^\n]*)$/.exec(line)
   if (!assignment) continue
   const [, key, raw] = assignment
-  values.set(key, raw.split('#', 1)[0].trim().replace(/^"|"$/g, '').replace(/^'|'$/g, ''))
+  const value = raw
+    .split('#', 1)[0]
+    .replace(/^[ \t\v\f\r]+|[ \t\v\f\r]+$/g, '')
+    .replace(/^"|"$/g, '')
+    .replace(/^'|'$/g, '')
+  values.set(key, echoOption.test(raw) || echoOption.test(value) ? '' : value)
 }
 
 let invalid = false

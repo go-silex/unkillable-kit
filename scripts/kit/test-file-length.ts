@@ -1,7 +1,17 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, rmSync } from 'node:fs'
+import { cpSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { expectExit, gate, git, repo, suite, write } from './lib/quality-gate-fixture'
+import {
+  run as bun,
+  CONFIG,
+  expectExit,
+  gate,
+  git,
+  ROOT,
+  repo,
+  suite,
+  write,
+} from './lib/quality-gate-fixture'
 
 const PRODUCT = 'config/product/file_exemptions.txt'
 const KIT = 'config/kit/file_exemptions.txt'
@@ -168,5 +178,207 @@ suite('CP-FILE-LENGTH matrix', (tmp, test) => {
     plant(tree, 'apps/acme-web/src/second.ts', 1)
     expectExit(check(tree, 'tree'), 1, /3 lines \(max 2\)/)
     expectExit(gate(tree, 'check_folder_size.ts'), 1, /2 files \(max 1\)/)
+  })
+
+  test('exact file limits pass', () => {
+    const tree = make('exact-file-cap')
+    plant(tree, GOD, 320)
+    plant(tree, KIT_PATH, 300)
+    product(tree, `${GOD} # 320 lines`)
+    expectExit(check(tree, 'tree'), 0)
+  })
+
+  test('Git and find signals are not successful scans', () => {
+    const tree = make('signals')
+    const bin = join(tree, 'bin')
+    const stopper = '#!/bin/sh\nkill -"$GATE_SIGNAL" "$$"\n'
+    mkdirSync(bin)
+    writeFileSync(
+      join(bin, 'git'),
+      `#!/bin/sh\nif [ "$1" = "$GATE_COMMAND" ]; then kill -"$GATE_SIGNAL" "$$"; fi\nexec git.real "$@"\n`,
+      { mode: 0o755 },
+    )
+    symlinkSync(Bun.which('git')!, join(bin, 'git.real'))
+    writeFileSync(join(bin, 'find'), stopper, { mode: 0o755 })
+    const PATH = `${bin}:${process.env.PATH}`
+    expectExit(
+      check(tree, 'tree', { PATH, GATE_COMMAND: 'rev-parse', GATE_SIGNAL: 'TERM' }),
+      143,
+      /git rev-parse: SIGTERM/,
+    )
+    expectExit(
+      check(tree, 'staged', { PATH, GATE_COMMAND: 'show', GATE_SIGNAL: 'TERM' }),
+      143,
+      /git show .*SIGTERM/,
+    )
+    expectExit(
+      check(tree, 'staged', { PATH, GATE_COMMAND: 'diff', GATE_SIGNAL: 'KILL' }),
+      137,
+      /git diff: SIGKILL/,
+    )
+    expectExit(check(tree, 'tree', { PATH, GATE_SIGNAL: 'TERM' }), 143, /find: SIGTERM/)
+    write(join(tree, 'config/kit/qg.conf'), 'kill -TERM "$$"\n')
+    expectExit(check(tree, 'tree'), 143, /qg.conf: SIGTERM/)
+  })
+
+  test('malformed UTF-8 cannot alias a worktree or indexed exemption', () => {
+    const tree = make('malformed-register')
+    const actual = 'apps/acme-web/src/\uFFFD.ts'
+    const bad = Buffer.concat([
+      Buffer.from('apps/acme-web/src/'),
+      Buffer.from([0xff]),
+      Buffer.from('.ts # 400 lines\n'),
+    ])
+    plant(tree, actual, 301)
+    mkdirSync(join(tree, 'config/product'), { recursive: true })
+    writeFileSync(join(tree, PRODUCT), bad)
+    expectExit(check(tree, 'tree'), 1, /non-UTF-8 data .*ff/)
+    git(tree, 'add', '-A')
+    product(tree, `${actual} # 400 lines`)
+    expectExit(check(tree, 'staged'), 1, /index:.*non-UTF-8 data .*ff/)
+    product(tree, `${actual}\0 # 400 lines`)
+    expectExit(check(tree, 'tree'), 1, /NUL in exemption register/)
+  })
+
+  test('malformed Git root, staged or tree paths are refused', () => {
+    const tree = make('malformed-file-name')
+    const raw = Buffer.concat([
+      Buffer.from(`${tree}/apps/`),
+      Buffer.from([0xff]),
+      Buffer.from('.ts'),
+    ])
+    writeFileSync(raw, 'export {}\n')
+    expectExit(check(tree, 'tree'), 1, /scan path: non-UTF-8 data .*ff/)
+    git(tree, 'add', '-A')
+    expectExit(check(tree, 'staged'), 1, /scan path: non-UTF-8 data .*ff/)
+    const bin = join(tree, 'bin')
+    mkdirSync(bin)
+    writeFileSync(join(bin, 'git'), '#!/bin/sh\nprintf "/bad\\377\\n"\n', { mode: 0o755 })
+    expectExit(
+      check(tree, 'tree', { PATH: `${bin}:${process.env.PATH}` }),
+      1,
+      /git worktree path: non-UTF-8 data .*ff/,
+    )
+    make('root-newline')
+    expectExit(check(make('root-newline\n'), 'tree'), 1, /git rev-parse: invalid worktree path/)
+  })
+
+  test('Bash glob spelling is retained, and ** has only one level', () => {
+    const tree = make('glob-spelling')
+    plant(tree, GOD, 301)
+    git(tree, 'add', '-A')
+    const config = join(tree, 'config/kit/qg.conf')
+    write(config, "QG_FILE_ROOTS='apps/**'\n")
+    expectExit(check(tree, 'staged'), 1, /301 lines \(max 300\)/)
+    write(config, "QG_FILE_ROOTS='apps/./*'\n")
+    expectExit(check(tree, 'tree'), 1, /apps\/\.\/acme-web\/src\/god\.tsx/)
+    expectExit(check(tree, 'staged'), 0)
+    write(config, "QG_FILE_ROOTS='./apps/*'\n")
+    expectExit(check(tree, 'tree'), 1, /\.\/apps\/acme-web\/src\/god\.tsx/)
+    const raw = Buffer.concat([Buffer.from(`${tree}/apps/`), Buffer.from([0xff])])
+    mkdirSync(raw)
+    write(config, "QG_FILE_ROOTS='apps/*'\n")
+    expectExit(check(tree, 'tree'), 1, /scan-root glob output: non-UTF-8 data .*ff/)
+  })
+
+  test('Bash cap whitespace works and invalid caps fail closed', () => {
+    const tree = make('file-cap-setting')
+    const config = join(tree, 'config/kit/qg.conf')
+    plant(tree, GOD, 3)
+    write(config, "QG_FILE_MAX=$'\\n\\r\\v\\f +2\\t '\n")
+    expectExit(check(tree, 'tree'), 1, /3 lines \(max/)
+    write(config, "QG_FILE_MAX=$'2\\n'\n")
+    expectExit(check(tree, 'tree'), 1, /integer expression expected/)
+    write(config, 'QG_FILE_MAX=not-a-number\n')
+    expectExit(check(tree, 'tree'), 1, /integer expression expected/)
+  })
+
+  const manual = join(tmp, 'standalone-gates')
+  mkdirSync(join(manual, 'scripts/kit'), { recursive: true })
+  for (const file of [
+    'check_lib.ts',
+    'check-deploy-cf-config.ts',
+    'check-agents-adr-hygiene.ts',
+    'check-zod-major.ts',
+  ])
+    cpSync(join(ROOT, 'scripts/kit', file), join(manual, 'scripts/kit', file))
+  const manualGate = (script: string, args: string[] = [], env: NodeJS.ProcessEnv = {}) =>
+    bun(
+      manual,
+      [
+        '--no-env-file',
+        `--config=${join(ROOT, CONFIG)}`,
+        'run',
+        `scripts/kit/${script}.ts`,
+        ...args,
+      ],
+      env,
+    )
+
+  test('CRLF deploy profile is valid and --print omits the D1 ID', () => {
+    const data = [
+      'cf_account_id',
+      'cf_account_label',
+      'environment',
+      'zone_name',
+      'api_hostname',
+      'web_hostname',
+      'worker_name_api',
+      'd1_database_name',
+      'd1_database_id',
+      'r2_bucket_name',
+      'cors_origins',
+      'better_auth_url',
+    ]
+      .map((key) => `${key} = "${key === 'environment' ? 'staging' : `${key}-fixture`}"\r\n`)
+      .join('')
+    write(join(manual, 'config/kit/deploy.cf.example.toml'), '')
+    const profile = join(manual, 'config/kit/deploy.cf.local.toml')
+    write(profile, data)
+    const summary = manualGate('check-deploy-cf-config', ['--print'])
+    expectExit(summary, 0, /d1_database_name\s+= d1_database_name-fixture/)
+    assert.doesNotMatch(summary.output, /d1_database_id/)
+    write(profile, `${data}cf_account_label = "-neE"\r\n`)
+    expectExit(
+      manualGate('check-deploy-cf-config'),
+      1,
+      /non-placeholder value for: cf_account_label/,
+    )
+    write(profile, `${data}# NUL \0\n`)
+    expectExit(manualGate('check-deploy-cf-config'), 1, /NUL in local deploy profile/)
+  })
+
+  test('ADR strict mode fails and relative path respects symlink/..', () => {
+    write(join(manual, 'nested/inner/seed'), '')
+    symlinkSync('nested/inner', join(manual, 'jump'))
+    write(join(manual, 'nested/adr.md'), 'Bare ADR-8\n')
+    write(join(manual, 'adr.md'), '[ADR-8](docs/adr.md)\n')
+    const AGENTS_ADR_FILE = 'jump/../adr.md'
+    expectExit(manualGate('check-agents-adr-hygiene', [], { AGENTS_ADR_FILE }), 0, /WARN:.*1 line/)
+    expectExit(
+      manualGate('check-agents-adr-hygiene', [], { AGENTS_ADR_FILE, AGENTS_ADR_MODE: 'fail' }),
+      1,
+      /FAIL:.*1 line/,
+    )
+  })
+
+  test('Zod rejects ^5 and NUL in a workspace manifest', () => {
+    const paths = [
+      'packages/core',
+      'packages/flows',
+      'packages/mcp',
+      'apps/example-api',
+      'apps/example-web',
+      'apps/mcp-example',
+    ]
+    for (const dir of paths)
+      write(join(manual, dir, 'package.json'), '{"dependencies": {"zod": "^4.0.0"}}\n')
+    write(join(manual, 'bun.lock'), '{}')
+    expectExit(manualGate('check-zod-major'), 0)
+    const pin = join(manual, 'packages/core/package.json')
+    write(pin, '{"dependencies": {"zod": "^5.0.0"}}\n')
+    expectExit(manualGate('check-zod-major'), 1, /packages\/core\/package\.json zod pin is not/)
+    write(pin, '{"dependencies": {"zod": "^4.0.0"}}\0\n')
+    expectExit(manualGate('check-zod-major'), 1, /NUL in packages\/core\/package\.json/)
   })
 })

@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 // Count direct (non-hidden, non-declaration) TypeScript files per directory.
-import type { Dirent } from 'node:fs'
+import { lstatSync } from 'node:fs'
 import { basename } from 'node:path'
 import {
   childPath,
@@ -34,12 +34,11 @@ const SKIP = new Set([
 ])
 const SKIP_SUBTREE = /\/(?:node_modules|dist|coverage|\.wrangler|\.turbo)\//
 
-function countTypeScript(dir: string, entries: Dirent[]): number {
+function countTypeScript(dir: string, entries: string[]): number {
   let count = 0
-  for (const entry of entries) {
-    const name = entry.name
+  for (const name of entries) {
     if (name.startsWith('.') || name.endsWith('.d.ts') || !isTypeScript(name)) continue
-    if (entry.isFile() || (entry.isSymbolicLink() && isFile(childPath(dir, name)))) count++
+    if (isFile(childPath(dir, name))) count++
   }
   return count
 }
@@ -48,7 +47,10 @@ function* folders(dir: string): Generator<[string, number]> {
   if (SKIP_SUBTREE.test(dir)) return
   const entries = children(dir)
   if (!SKIP.has(basename(dir))) yield [dir, countTypeScript(dir, entries)]
-  for (const entry of entries) if (entry.isDirectory()) yield* folders(childPath(dir, entry.name))
+  for (const entry of entries) {
+    const path = childPath(dir, entry)
+    if (lstatSync(path).isDirectory()) yield* folders(path)
+  }
 }
 
 function folderViolation(
@@ -85,6 +87,7 @@ function main(): number {
     'QG_FOLDER_SIZE_DISABLE',
     'check_folder_size',
   )
+  exceeds(0, max, 'check_folder_size')
   const kitText = readRegister(kit)
   const productText = readRegister(product)
   if (!validateProduct(productText, kitText, product, 'files')) return 1

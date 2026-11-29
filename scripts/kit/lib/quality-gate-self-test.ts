@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { commandCode } from '../check_lib'
 
 function plant(cwd: string, file: boolean): NodeJS.ProcessEnv {
   const dir = join(cwd, file ? 'apps/acme-web/src' : 'apps/acme-web/src/ui')
@@ -34,14 +35,16 @@ export function selfTest(gate: 'file_length' | 'folder_size', script: string): n
     delete env[key]
   try {
     const init = spawnSync('git', ['-C', cwd, 'init', '-q'], { env, stdio: 'inherit' })
-    if (init.status !== 0) return init.status ?? 1
+    if (init.status !== 0) return commandCode(init)
     const config = resolve(import.meta.dirname, '../../../config/kit/bunfig.gates.toml')
     const run = (overrides: NodeJS.ProcessEnv) =>
-      spawnSync(process.execPath, ['--no-env-file', `--config=${config}`, 'run', script], {
-        cwd,
-        env: { ...env, ...overrides },
-        stdio: 'inherit',
-      }).status
+      commandCode(
+        spawnSync(process.execPath, ['--no-env-file', `--config=${config}`, 'run', script], {
+          cwd,
+          env: { ...env, ...overrides },
+          stdio: 'inherit',
+        }),
+      )
     const clean = Object.fromEntries(
       ['MAX', 'EXEMPTIONS', 'ROOTS', 'PRODUCT_EXEMPTIONS'].map((key) => [
         `${prefix}_${key}`,
@@ -52,7 +55,7 @@ export function selfTest(gate: 'file_length' | 'folder_size', script: string): n
       clean.QG_FILE_HARNESS_SENTINEL = undefined
       clean.QG_FILE_MODE = undefined
     }
-    const expect = (want: number, got: number | null, detail: string) =>
+    const expect = (want: number, got: number, detail: string) =>
       assert.equal(
         got,
         want,

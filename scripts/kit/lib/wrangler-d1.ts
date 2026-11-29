@@ -11,22 +11,36 @@
  *      `bun scripts/kit/lib/wrangler-d1.ts --configs <root>` prints one config path per line.
  *      Exit 1 + message on error.
  */
-import { lstatSync, readdirSync, readFileSync, readlinkSync } from 'node:fs'
+import { lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 
 /** Wrangler config basenames: wrangler.toml|json|jsonc and wrangler.<name>.toml|json|jsonc. */
 const WRANGLER_CONFIG = /^wrangler(\.[^/]+)?\.(toml|json|jsonc)$/
 const SKIPPED_DIRS = new Set(['node_modules', '.git', 'coverage', '.turbo'])
 
+function utf8(bytes: Buffer, source: string): string {
+  try {
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
+  } catch {
+    throw new Error(`${source}: non-UTF-8 data (hex: ${bytes.subarray(0, 128).toString('hex')})`)
+  }
+}
+
+export function wranglerRealpath(path: string): string {
+  return utf8(realpathSync(path, { encoding: 'buffer' }), JSON.stringify(path))
+}
+
 /** Every wrangler config under `root`, recursively, sorted; dependency and build dirs skipped. */
 export function wranglerConfigs(root: string): string[] {
   const out: string[] = []
   const walk = (dir: string) => {
-    for (const e of readdirSync(dir, { withFileTypes: true })) {
-      const p = join(dir, e.name)
+    for (const bytes of readdirSync(dir, { encoding: 'buffer' })) {
+      const name = utf8(bytes, JSON.stringify(dir))
+      const p = join(dir, name)
+      const e = lstatSync(p)
       if (e.isDirectory()) {
-        if (!SKIPPED_DIRS.has(e.name)) walk(p)
-      } else if (e.isFile() && WRANGLER_CONFIG.test(e.name)) out.push(p)
+        if (!SKIPPED_DIRS.has(name)) walk(p)
+      } else if (e.isFile() && WRANGLER_CONFIG.test(name)) out.push(p)
     }
   }
   walk(root)
@@ -37,7 +51,7 @@ const isRecord = (v: unknown): v is Record<string, unknown> =>
   v !== null && typeof v === 'object' && !Array.isArray(v)
 
 export function d1MigrationDirs(file: string): string[] {
-  const text = readFileSync(file, 'utf8')
+  const text = utf8(readFileSync(file), JSON.stringify(file))
   let data: unknown
   try {
     data = file.endsWith('.toml') ? Bun.TOML.parse(text) : Bun.JSONC.parse(text)
@@ -55,6 +69,8 @@ export function d1MigrationDirs(file: string): string[] {
       return
     }
     if (typeof v === 'string') {
+      if (v.includes('\0') || /[\uD800-\uDFFF]/u.test(v))
+        throw new Error(`invalid migrations_dir path in ${file}`)
       dirs.push(v.trim())
       return
     }
@@ -100,7 +116,7 @@ export function resolveMissing(base: string, input: string): string {
       continue
     }
     if (++links > 40) throw new Error(`too many symlinks resolving ${input}`)
-    const target = readlinkSync(candidate)
+    const target = utf8(readlinkSync(candidate, { encoding: 'buffer' }), JSON.stringify(candidate))
     if (isAbsolute(target)) resolved.length = 0
     parts.unshift(...target.split('/'))
   }

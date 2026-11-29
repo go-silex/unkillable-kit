@@ -26,7 +26,13 @@ for (const file of PIN_FILES) {
     report(`missing ${file}`)
     continue
   }
-  const lines = readFileSync(path, 'utf8')
+  const data = readFileSync(path)
+  if (data.includes(0)) {
+    report(`NUL in ${file}`)
+    continue
+  }
+  const lines = data
+    .toString('utf8')
     .split('\n')
     .filter((line) => line.includes('"zod"'))
     .join('\n')

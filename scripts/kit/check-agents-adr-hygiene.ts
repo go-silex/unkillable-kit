@@ -1,11 +1,11 @@
 #!/usr/bin/env bun
 // Soft AGENTS.md ADR hygiene: warn by default, fail with AGENTS_ADR_MODE=fail.
 import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { isAbsolute } from 'node:path'
 import { isFile } from './check_lib'
 
 const file = process.env.AGENTS_ADR_FILE || 'AGENTS.md'
-const path = resolve(import.meta.dirname, '../..', file)
+const path = isAbsolute(file) ? file : `${import.meta.dirname}/../../${file}`
 const strict = process.env.AGENTS_ADR_MODE === 'fail'
 
 if (!isFile(path)) {

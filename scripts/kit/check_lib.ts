@@ -1,13 +1,5 @@
 import { type SpawnSyncReturns, spawnSync } from 'node:child_process'
-import {
-  globSync,
-  lstatSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  statSync,
-} from 'node:fs'
+import { lstatSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { constants, tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -23,9 +15,35 @@ export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
-function commandCode(result: SpawnSyncReturns<string>): number {
+export function commandCode(
+  result: Pick<SpawnSyncReturns<Buffer>, 'error' | 'status' | 'signal'>,
+): number {
   if (result.error) return (result.error as NodeJS.ErrnoException).code === 'ENOENT' ? 127 : 126
   return result.status ?? (result.signal ? 128 + constants.signals[result.signal] : 1)
+}
+
+export function requireCommand(
+  command: string,
+  result: Pick<SpawnSyncReturns<Buffer>, 'error' | 'status' | 'signal'>,
+): void {
+  const code = commandCode(result)
+  if (code) {
+    const reason = result.signal ?? (result.error ? errorMessage(result.error) : `exit ${code}`)
+    fail(`${command}: ${reason}`, code)
+  }
+}
+
+export function utf8(bytes: Buffer, source: string): string {
+  try {
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
+  } catch {
+    throw new Error(`${source}: non-UTF-8 data (hex: ${bytes.subarray(0, 128).toString('hex')})`)
+  }
+}
+
+export function registerText(bytes: Buffer, path: string): string {
+  if (bytes.includes(0)) fail(`ERROR: ${path}: NUL in exemption register`)
+  return utf8(bytes, path)
 }
 
 export function isFile(path: string): boolean {
@@ -37,7 +55,7 @@ function isDirectory(path: string): boolean {
 }
 
 export function readRegister(path: string): string {
-  return isFile(path) ? readFileSync(path, 'utf8') : ''
+  return isFile(path) ? registerText(readFileSync(path), path) : ''
 }
 
 // POSIX awk's default FS splits on spaces and tabs, not arbitrary Unicode whitespace.
@@ -71,22 +89,24 @@ export function exemptions(text: string, unit: Unit): Register {
 }
 
 export function exceeds(count: number, cap: string, gate: string): boolean {
-  const parsed = /^[ \t\n]*[+-]?\d+[ \t\n]*$/.test(cap) ? BigInt(cap) : undefined
+  // Bash `test -gt` accepts C whitespace before the number, but only space/tab after it.
+  const parsed = /^[ \t\n\v\f\r]*[+-]?\d+[ \t]*(?![\s\S])/.test(cap) ? BigInt(cap) : undefined
   if (parsed === undefined || parsed > 2n ** 63n - 1n || parsed < -(2n ** 63n)) {
-    console.error(`${gate}: ${cap}: integer expression expected`)
-    return false
+    fail(`${gate}: ${JSON.stringify(cap)}: integer expression expected`)
   }
   return count > Number(parsed)
 }
 
 export function enterGitRoot(): void {
   const result = spawnSync('git', ['rev-parse', '--show-toplevel'], {
-    encoding: 'utf8',
+    maxBuffer: Infinity,
     stdio: ['ignore', 'pipe', 'inherit'],
   })
-  if (result.error) console.error(`git: ${errorMessage(result.error)}`)
-  const root = (result.stdout ?? '').replace(/\n+$/, '')
-  // Bash's `cd ""` is a no-op when git did not find a worktree.
+  if (result.signal || result.error) requireCommand('git rev-parse', result)
+  // Bash command substitution strips every final newline, which may alias a
+  // different directory. Git itself writes only one terminator.
+  const root = utf8(result.stdout, 'git worktree path').replace(/\n$/, '')
+  if (root.endsWith('\n') || root.includes('\0')) fail('git rev-parse: invalid worktree path')
   if (root) process.chdir(root)
 }
 
@@ -121,13 +141,13 @@ export function qualitySettings(names: string[]): NodeJS.ProcessEnv {
       ],
       { encoding: 'utf8', stdio: 'inherit' },
     )
-    if (isFile(output)) text = readFileSync(output, 'utf8')
+    if (commandCode(result) === 0 && isFile(output))
+      text = utf8(readFileSync(output), 'qg.conf settings')
   } finally {
     rmSync(tmp, { recursive: true, force: true })
   }
-  if (result.error) fail(`qg.conf: ${errorMessage(result.error)}`, commandCode(result))
-  const code = commandCode(result)
-  if (code || text === undefined) process.exit(code)
+  requireCommand('qg.conf', result)
+  if (text === undefined) fail('qg.conf: no settings returned')
   const values = text.split('\0')
   return Object.fromEntries(names.map((name, index) => [name, values[index]]))
 }
@@ -138,14 +158,7 @@ export function scanRoots(
   disableVar: string,
   gate: string,
 ): string[] {
-  const roots = (settings[rootVar] || 'apps packages')
-    .split(/[ \t\n]+/)
-    .filter(Boolean)
-    .flatMap((root) => {
-      if (!/[*?[]/.test(root)) return [root]
-      const matches = globSync(root).sort()
-      return matches.length ? matches : [root]
-    })
+  const roots = expandRoots(settings[rootVar] || 'apps packages')
   for (const root of roots) {
     if (/^(1|true|yes)$/i.test(settings[disableVar] ?? '')) process.exit(0)
     if (!isDirectory(root)) {
@@ -160,6 +173,27 @@ export function scanRoots(
   return roots
 }
 
+function expandRoots(patterns: string): string[] {
+  if (!/[*?[]/.test(patterns)) return patterns.split(/[ \t\n]+/).filter(Boolean)
+  // Match the former unquoted `$ROOTS` expansion, including unmatched patterns,
+  // literal `./` segments and ordinary (not recursive) `**`.
+  const result = spawnSync(
+    'bash',
+    [
+      '-c',
+      'shopt -u globstar nullglob failglob dotglob; for root in $1; do printf "%s\\0" "$root"; done',
+      'scan-roots',
+      patterns,
+    ],
+    {
+      stdio: ['ignore', 'pipe', 'inherit'],
+      maxBuffer: Infinity,
+    },
+  )
+  requireCommand('scan-root glob expansion', result)
+  return utf8(result.stdout, 'scan-root glob output').split('\0').filter(Boolean)
+}
+
 export function childPath(dir: string, name: string): string {
   return `${dir.endsWith('/') ? dir : `${dir}/`}${name}`
 }
@@ -170,7 +204,8 @@ export function treeRoot(root: string): boolean {
 }
 
 export function children(dir: string) {
-  return readdirSync(dir, { withFileTypes: true })
+  // Bun ignores `encoding: 'buffer'` when withFileTypes is also set.
+  return readdirSync(dir, { encoding: 'buffer' }).map((entry) => utf8(entry, JSON.stringify(dir)))
 }
 
 export function isTypeScript(path: string): boolean {

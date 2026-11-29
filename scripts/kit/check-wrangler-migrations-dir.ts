@@ -1,10 +1,15 @@
 #!/usr/bin/env bun
 // Fail closed if a Wrangler config or its D1 migration path uses packages/.
-import { realpathSync, statSync } from 'node:fs'
+import { statSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
-import { d1MigrationDirs, resolveMissing, wranglerConfigs } from './lib/wrangler-d1'
+import {
+  d1MigrationDirs,
+  resolveMissing,
+  wranglerConfigs,
+  wranglerRealpath,
+} from './lib/wrangler-d1'
 
-const root = process.env.WRANGLER_MIG_ROOT || realpathSync(resolve(import.meta.dirname, '../..'))
+const root = process.env.WRANGLER_MIG_ROOT || resolve(import.meta.dirname, '../..')
 const within = (base: string, path: string) => path === base || path.startsWith(`${base}/`)
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error))
 const report = (error: unknown) => console.error(`check-wrangler-migrations-dir: ${message(error)}`)
@@ -27,7 +32,7 @@ function checkDir(file: string, configDir: string, raw: string, packages: string
 }
 
 function checkConfig(file: string, packages: string) {
-  const configDir = realpathSync(dirname(file))
+  const configDir = wranglerRealpath(dirname(file))
   if (within(packages, configDir)) {
     console.error(`error: ${file}: wrangler config lives under packages/ (sketch SQL apply path)`)
     return { checked: 0, valid: false }
@@ -56,11 +61,17 @@ function main(): number {
     report(`missing ${root}/packages`)
     return 1
   }
-  const packages = realpathSync(`${root}/packages`)
+  const packages = wranglerRealpath(`${root}/packages`)
   const configs = wranglerConfigs(root)
   if (!configs.length) {
     report('no wrangler config found — the scan is blind')
     return 1
+  }
+  for (const file of configs) {
+    if (file.includes('\n')) {
+      report(`newline in Wrangler config path: ${JSON.stringify(file)}`)
+      return 2
+    }
   }
   let checked = 0
   let status = 0

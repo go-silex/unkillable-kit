@@ -1,4 +1,4 @@
-import { rmSync } from 'node:fs'
+import { rmSync, symlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { expectExit, gate, repo, suite, write } from './lib/quality-gate-fixture'
 
@@ -79,4 +79,34 @@ suite('CP-FOLDER-SIZE matrix', (tmp, test) => {
   rmSync(join(missing, 'packages'), { recursive: true })
   run('missing packages/ → 1', missing, 1, /not found/)
   run('missing packages/ + disable → 0', missing, 0, undefined, { QG_FOLDER_SIZE_DISABLE: '1' })
+
+  test('exact folder limits pass; default cap rejects 41', () => {
+    const tree = make('exact-folder-cap')
+    plant(tree, UI, 41)
+    expectExit(gate(tree, 'check_folder_size.ts'), 1, /41 files \(max 40\)/)
+    rmSync(join(tree, UI, 'f41.ts'))
+    expectExit(gate(tree, 'check_folder_size.ts'), 0, /all folders ≤ 40/)
+    plant(tree, UI, 41)
+    product(tree, `${UI} # 41 files`)
+    expectExit(gate(tree, 'check_folder_size.ts'), 0)
+  })
+
+  test('malformed .ts symlink name is refused instead of re-opening a lossy path', () => {
+    const tree = make('malformed-symlink')
+    const raw = Buffer.concat([
+      Buffer.from(`${tree}/apps/`),
+      Buffer.from([0xff]),
+      Buffer.from('.ts'),
+    ])
+    write(join(tree, 'target'), 'export {}\n')
+    symlinkSync('../target', raw)
+    expectExit(gate(tree, 'check_folder_size.ts'), 1, /non-UTF-8 data .*ff/)
+  })
+
+  test('overflowing declared folder cap is refused', () => {
+    const tree = make('overflowing-folder-cap')
+    plant(tree, UI, 1)
+    product(tree, `${UI} # 9223372036854775808 files`)
+    expectExit(gate(tree, 'check_folder_size.ts'), 1, /integer expression expected/)
+  })
 })

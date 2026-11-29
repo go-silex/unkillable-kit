@@ -1,6 +1,5 @@
 #!/usr/bin/env bun
 // Count raw lines. Product exemptions are validated in the worktree and, in staged mode, applied from the index.
-import { isUtf8 } from 'node:buffer'
 import { spawnSync } from 'node:child_process'
 import { readFileSync, statSync } from 'node:fs'
 import {
@@ -15,7 +14,10 @@ import {
   qualitySettings,
   type Register,
   readRegister,
+  registerText,
+  requireCommand,
   scanRoots,
+  utf8,
 } from './check_lib'
 import { selfTest } from './lib/quality-gate-self-test'
 import { validateProduct } from './product_exempt'
@@ -26,34 +28,31 @@ const OVERRIDES = [
   'QG_FILE_ROOTS',
   'QG_FILE_PRODUCT_EXEMPTIONS',
 ]
-type FilePath = string | Buffer
 const TEST = /\.(?:test|spec)\.tsx?$|\/(?:__tests__|e2e)\//
 
 function indexedProduct(path: string): string {
   const result = spawnSync('git', ['show', `:${path}`], {
-    encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'ignore'],
     maxBuffer: Infinity,
   })
-  return result.status === 0 ? result.stdout : ''
+  if (result.signal || result.error) requireCommand('git show (exemption register)', result)
+  return result.status === 0 ? registerText(result.stdout, `index:${path}`) : ''
 }
 
-function* nulPaths(output: Buffer): Generator<FilePath> {
+function* nulPaths(output: Buffer): Generator<string> {
   for (
     let start = 0, end = output.indexOf(0);
     end >= 0;
     start = end + 1, end = output.indexOf(0, start)
   ) {
-    const path = output.subarray(start, end)
-    yield isUtf8(path) ? path.toString('utf8') : path
+    yield utf8(output.subarray(start, end), 'scan path')
   }
 }
 
-function* treeFiles(root: string): Generator<FilePath> {
-  // Keep find's raw path bytes; Dirent names on Bun 1.4.5 are decoded even with encoding: 'buffer'.
-  const result = Bun.spawnSync(
+function* treeFiles(root: string): Generator<string> {
+  const result = spawnSync(
+    'find',
     [
-      'find',
       root,
       '-type',
       'f',
@@ -71,34 +70,32 @@ function* treeFiles(root: string): Generator<FilePath> {
       ]),
       '-print0',
     ],
-    { stderr: 'inherit' },
+    { stdio: ['ignore', 'pipe', 'inherit'], maxBuffer: Infinity },
   )
-  if (result.exitCode !== 0) process.exit(result.exitCode)
+  requireCommand('find', result)
   yield* nulPaths(result.stdout)
 }
 
-function* stagedFiles(roots: string[]): Generator<FilePath> {
-  // Git can return arbitrary filenames; only NUL is a separator. Fail on a failed diff.
-  const diff = Bun.spawnSync(
-    ['git', 'diff', '--cached', '--name-only', '--diff-filter=ACM', '-z'],
-    { stderr: 'inherit' },
-  )
-  if (diff.exitCode !== 0) process.exit(diff.exitCode)
+function* stagedFiles(roots: string[]): Generator<string> {
+  // Git can return arbitrary filenames; only NUL is a separator.
+  const diff = spawnSync('git', ['diff', '--cached', '--name-only', '--diff-filter=ACM', '-z'], {
+    stdio: ['ignore', 'pipe', 'inherit'],
+    maxBuffer: Infinity,
+  })
+  requireCommand('git diff', diff)
   for (const path of nulPaths(diff.stdout)) {
-    const display = path.toString()
-    if (isTypeScript(display) && roots.some((root) => display.startsWith(`${root}/`))) yield path
+    if (isTypeScript(path) && roots.some((root) => path.startsWith(`${root}/`))) yield path
   }
 }
 
 function fileViolation(
-  file: FilePath,
+  file: string,
   max: string,
   register: Register,
   registerPath: string,
 ): string | undefined {
-  if (TEST.test(file.toString()) || !statSync(file, { throwIfNoEntry: false })?.isFile()) return
-  // Non-UTF-8 filenames still count. Never apply a register entry by matching a lossy decode.
-  const exempt = typeof file === 'string' && register.has(file)
+  if (TEST.test(file) || !statSync(file, { throwIfNoEntry: false })?.isFile()) return
+  const exempt = register.has(file)
   const cap = exempt ? register.get(file) : max
   if (cap === undefined) return
   let count = 0
@@ -110,7 +107,7 @@ function fileViolation(
   return ` - ${count} lines (${limit})`
 }
 
-function* scannedFiles(mode: string, roots: string[]): Generator<FilePath> {
+function* scannedFiles(mode: string, roots: string[]): Generator<string> {
   if (mode === 'tree') {
     for (const root of roots) yield* treeFiles(root)
   } else if (mode === 'staged') yield* stagedFiles(roots)
@@ -140,6 +137,7 @@ function scanSettings() {
 function main(): number {
   enterGitRoot()
   const { max, kit, product, mode, roots } = scanSettings()
+  exceeds(0, max, 'check_file_length')
   const kitText = readRegister(kit)
   if (hasSpacedPath(kitText)) {
     fail(`ERROR: ${kit}: exemption path contains spaces — paths with spaces are not supported`)
@@ -154,11 +152,10 @@ function main(): number {
   const productEntries = exemptions(applied, 'lines')
   let status = 0
   for (const file of scannedFiles(mode, roots)) {
-    const registerPath = typeof file === 'string' && productEntries.has(file) ? product : kit
+    const registerPath = productEntries.has(file) ? product : kit
     const violation = fileViolation(file, max, register, registerPath)
     if (violation) {
-      if (typeof file === 'string') console.error(`${file}${violation}`)
-      else process.stderr.write(Buffer.concat([file, Buffer.from(`${violation}\n`)]))
+      console.error(`${file}${violation}`)
       status = 1
     }
   }
