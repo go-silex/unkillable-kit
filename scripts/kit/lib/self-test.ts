@@ -25,8 +25,9 @@ export function run(
 
 export interface SelfTestSuite {
   report(caseName: string, passed: boolean, details?: unknown): void
-  test(caseName: string, fn: () => void): void
-  finish(): void
+  test(caseName: string, fn: () => void | Promise<void>): void | Promise<void>
+  skip(caseName: string): void
+  finish(): void | Promise<void>
 }
 
 export function tempDir(prefix: string): string {
@@ -35,6 +36,15 @@ export function tempDir(prefix: string): string {
 export function createSuite(name: string): SelfTestSuite {
   let pass = 0
   let fail = 0
+  let skip = 0
+  const pending: Promise<void>[] = []
+  let unsettled = 0
+  const requireSummary = () => {
+    const reason = unsettled > 0 ? `${unsettled} unsettled case(s)` : 'finish() was not called'
+    console.error(`FAIL: ${name}: ${reason}; no summary`)
+    process.exitCode = 1
+  }
+  process.once('exit', requireSummary)
   function report(caseName: string, passed: boolean, details?: unknown) {
     if (passed) {
       pass++
@@ -47,17 +57,38 @@ export function createSuite(name: string): SelfTestSuite {
   }
   return {
     report,
-    test(caseName: string, fn: () => void) {
+    test(caseName, fn) {
       try {
-        fn()
+        const result = fn()
+        if (result instanceof Promise) {
+          unsettled++
+          const settled = result.then(
+            () => report(caseName, true),
+            (error: unknown) => report(caseName, false, error),
+          )
+          const complete = settled.then(() => {
+            unsettled--
+          })
+          pending.push(complete)
+          return complete
+        }
         report(caseName, true)
       } catch (error) {
         report(caseName, false, error)
       }
     },
+    skip(caseName) {
+      skip++
+      console.log(`SKIP: ${caseName}`)
+    },
     finish() {
-      console.log(`${name}: ${pass} passed, ${fail} failed`)
-      if (fail > 0) process.exitCode = 1
+      const summarize = () => {
+        process.removeListener('exit', requireSummary)
+        console.log(`${name}: ${pass} passed, ${fail} failed${skip ? `, ${skip} skipped` : ''}`)
+        if (fail > 0) process.exitCode = 1
+      }
+      if (pending.length > 0) return Promise.all(pending).then(summarize)
+      summarize()
     },
   }
 }

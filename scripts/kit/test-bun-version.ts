@@ -4,9 +4,9 @@ import { join, resolve } from 'node:path'
 import { createGateLaunch } from './lib/gate-launch'
 import { createSuite, run, tempDir } from './lib/self-test'
 
-const root = resolve(import.meta.dirname, '../..')
-const scanner = join(root, 'scripts/kit/check-bun-version.ts')
-const gate = createGateLaunch(root, scanner)
+const kitRoot = resolve(import.meta.dirname, '../..')
+const scanner = join(kitRoot, 'scripts/kit/check-bun-version.ts')
+const gate = createGateLaunch(kitRoot, scanner)
 const suite = createSuite('Bun version self-test')
 const tmp = tempDir('bun-version.')
 

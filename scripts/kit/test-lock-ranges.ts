@@ -15,9 +15,9 @@ import { join, resolve } from 'node:path'
 import { hermeticGitEnv } from './lib/hermetic-git.ts'
 import { chomp, createSuite, run, tempDir } from './lib/self-test.ts'
 
-const root = resolve(import.meta.dir, '../..')
+const kitRoot = resolve(import.meta.dir, '../..')
 const scanner = join(import.meta.dir, 'check-lock-ranges.ts')
-const config = join(root, 'config/kit/bunfig.gates.toml')
+const config = join(kitRoot, 'config/kit/bunfig.gates.toml')
 const bunFlags = ['--no-env-file', `--config=${config}`]
 const tmp = tempDir('lock-ranges.')
 const home = join(tmp, 'suite-home')
@@ -40,7 +40,7 @@ function mkdir(...paths: string[]) {
   for (const path of paths) mkdirSync(path, { recursive: true })
 }
 
-function command(cmd: string, args: string[], cwd = root, overrides: NodeJS.ProcessEnv = {}) {
+function command(cmd: string, args: string[], cwd = kitRoot, overrides: NodeJS.ProcessEnv = {}) {
   return run(cmd, args, { cwd, env: { ...env, ...overrides }, mergeOutput: true })
 }
 
@@ -54,6 +54,20 @@ function expect(result: Result, code: number, ...markers: string[]) {
       `Missing ${JSON.stringify(marker)} in:\n${result.stdout}`,
     )
   }
+}
+
+function reportMaterializeCase(label: string, result: Result, marker: string) {
+  const last = chomp(result.stdout).split('\n').at(-1) ?? ''
+  if (
+    label === 'raw paths' &&
+    result.code === 0 &&
+    last.startsWith('SKIP: raw-path test skipped (filesystem refused non-UTF-8 names: ')
+  ) {
+    suite.skip(last.slice('SKIP: '.length))
+    return
+  }
+  const pass = result.code === 0 && result.stdout.includes(marker)
+  suite.report(pass ? last.replace(/^PASS: /, '') : label, pass, result.stdout)
 }
 
 function git(tree: string, ...args: string[]) {
@@ -121,7 +135,7 @@ function writeLock(tree: string, lock: string) {
 
 function scanFixture(name: string, tree: string, code: number, ...markers: string[]) {
   suite.test(name, () => {
-    expect(command('bun', [scanner], root, { LOCK_RANGES_ROOT: tree }), code, ...markers)
+    expect(command('bun', [scanner], kitRoot, { LOCK_RANGES_ROOT: tree }), code, ...markers)
   })
 }
 
@@ -409,7 +423,7 @@ function selfTest() {
       mkdir(join(tree, 'decoy'), join(tree, 'config/kit'))
       copyFileSync(join(clean, 'bun.lock'), join(tree, 'decoy/bun.lock'))
       copyFileSync(config, join(tree, 'config/kit/bunfig.gates.toml'))
-      const launch = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).scripts[
+      const launch = JSON.parse(readFileSync(join(kitRoot, 'package.json'), 'utf8')).scripts[
         'lock-ranges:check'
       ]
       writeFileSync(
@@ -827,14 +841,12 @@ function selfTest() {
   for (const [label, result, marker] of [
     [
       'partial clone',
-      helper('materialize-partial-clone-selftest', [root, scanner]),
+      helper('materialize-partial-clone-selftest', [kitRoot, scanner]),
       'PASS: partial clone',
     ],
     ['raw paths', helper('materialize-raw-paths-selftest', [hoist]), 'PASS:'],
   ] as const) {
-    const last = chomp(result.stdout).split('\n').at(-1) ?? ''
-    const pass = result.code === 0 && result.stdout.includes(marker)
-    suite.report(pass ? last.replace(/^PASS: /, '') : label, pass, result.stdout)
+    reportMaterializeCase(label, result, marker)
   }
 
   suite.test('short write fails closed', () => {

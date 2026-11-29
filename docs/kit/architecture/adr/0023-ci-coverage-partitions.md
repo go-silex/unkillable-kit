@@ -36,7 +36,7 @@ Hosted runs vary with the VM and the queue, and the cause of slow legs is not id
 ### D1 — Partition declarations
 
 A partition declaration `apps/<name> <N>` asks CI to run that App's coverage as `N` parts, with `N` from 2 to 4.
-Kit declarations live in the `COVERAGE_PARTITIONS` array of `scripts/kit/test-coverage.sh`.
+Kit declarations live in the `COVERAGE_PARTITIONS` array of `scripts/kit/test-coverage.ts`.
 Product declarations live in the Product-owned `config/product/coverage-partitions.txt`: one declaration per line, `#` comments allowed.
 The coverage runner validates them whenever it resolves the discovered Coverage bar, including in local `validate:full`.
 A malformed line, a workspace outside `apps/*`, a count outside 2 to 4, a duplicate (also across Kit and Product) or a workspace outside the discovered Coverage bar fails.
@@ -148,7 +148,7 @@ A declaration is adopted only with both proofs:
   Any difference blocks adoption.
 - **Hosted run:** a complete green run in the repository that holds the declaration exercises the path, with the whole DAG at or under 300 seconds from actual run and job timestamps, and records the RAW artifact sizes.
 
-Fixture evidence in `scripts/kit/test-coverage-order.sh`, `scripts/kit/root-gate.test.ts` and `scripts/kit/ci-preflight.test.ts` is listed under **CP-COVERAGE-PARTITION** in the [critical path inventory](../../testing/critical-path.md); it replaces neither proof.
+Fixture evidence in `scripts/kit/test-coverage-order.ts`, `scripts/kit/root-gate.test.ts` and `scripts/kit/ci-preflight.test.ts` is listed under **CP-COVERAGE-PARTITION** in the [critical path inventory](../../testing/critical-path.md); it replaces neither proof.
 
 ## Consequences
 

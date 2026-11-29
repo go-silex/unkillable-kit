@@ -1,17 +1,23 @@
 import assert from 'node:assert/strict'
-import { existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { basename, join, resolve } from 'node:path'
+import { readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { basename, dirname, join, resolve } from 'node:path'
 import { hermeticGitEnv } from './lib/hermetic-git'
 import { chomp, createSuite, run, tempDir } from './lib/self-test'
 
-const root = resolve(import.meta.dirname, '../..')
-const scripts = join(root, 'scripts/kit')
+const kitRoot = resolve(import.meta.dirname, '../..')
+const scripts = join(kitRoot, 'scripts/kit')
+const bashHelper = join(scripts, 'lib/hermetic-git.sh')
 const suite = createSuite('hermetic-git')
+const tmp = tempDir('hermetic-git.')
+const emptyConfig = join(tmp, 'bootstrap.config')
+writeFileSync(emptyConfig, '', { flag: 'wx', mode: 0o600 })
 
 // The recurrence guard must remain safe even when the helper under test fails to scrub a hook's env.
-const clean: NodeJS.ProcessEnv = Object.fromEntries(
-  Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')),
-)
+const clean: NodeJS.ProcessEnv = {
+  ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_'))),
+  GIT_CONFIG_GLOBAL: emptyConfig,
+  GIT_CONFIG_NOSYSTEM: '1',
+}
 
 function git(args: string[], env = clean) {
   return run('git', args, { env, mergeOutput: true })
@@ -47,25 +53,32 @@ for (const harness of discovered) {
   if (name === 'test-hermetic-git.ts') continue
   const shell = name.endsWith('.sh')
   suite.test(`${name} ${shell ? 'sources hermetic-git.sh' : 'uses hermetic-git.ts'}`, () => {
-    assert.match(
-      readFileSync(harness, 'utf8'),
-      shell ? /lib\/hermetic-git\.sh/ : /from ['"]\.\/lib\/hermetic-git(?:\.ts)?['"]/,
+    const source = readFileSync(harness, 'utf8')
+    if (shell) return assert.match(source, /lib\/hermetic-git\.sh/)
+    if (/from ['"]\.\/lib\/hermetic-git(?:\.ts)?['"]/.test(source)) return
+    // A shared fixture library may own the Git environment for its suites.
+    const libraries = [...source.matchAll(/from ['"]\.\/lib\/([\w-]+)(?:\.ts)?['"]/g)].map(
+      ([, lib]) => readFileSync(join(scripts, 'lib', `${lib}.ts`), 'utf8'),
+    )
+    assert.ok(
+      libraries.some((lib) => /from ['"]\.\/hermetic-git(?:\.ts)?['"]/.test(lib)),
+      `${name} must import lib/hermetic-git.ts directly or through a fixture library`,
     )
   })
 }
 
-const tmp = tempDir('hermetic-git.')
 try {
-  suite.test('helper detaches a linked-worktree GIT_DIR: fixture created, caller untouched', () => {
-    const main = join(tmp, 'main')
-    const worktree = join(tmp, 'wt')
-    const fixture = join(tmp, 'fixture')
+  function linkedWorktree(name: string) {
+    const main = join(tmp, `${name}-main`)
+    const worktree = join(tmp, `${name}-wt`)
+    const fixture = join(tmp, `${name}-fixture`)
     requireGit(['init', '-q', main])
     const identity = ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid']
     requireGit(['-C', main, ...identity, 'commit', '--allow-empty', '-qm', 'sentinel'])
     requireGit(['-C', main, 'worktree', 'add', '-q', '-b', 'wt', worktree])
     const inherited = requireGit(['-C', worktree, 'rev-parse', '--absolute-git-dir'])
     const mainGit = requireGit(['-C', main, 'rev-parse', '--absolute-git-dir'])
+    const object = requireGit(['-C', main, 'rev-parse', 'HEAD'])
     function sentinel() {
       return {
         config: readFileSync(join(mainGit, 'config'), 'utf8'),
@@ -75,6 +88,12 @@ try {
         objects: requireGit(['-C', main, 'count-objects', '-v']),
       }
     }
+    return { main, worktree, fixture, identity, inherited, mainGit, object, sentinel }
+  }
+
+  suite.test('helper detaches a linked-worktree GIT_DIR: fixture created, caller untouched', () => {
+    const { main, worktree, fixture, identity, inherited, mainGit, object, sentinel } =
+      linkedWorktree('ts')
     const before = sentinel()
     const env = hermeticGitEnv({
       ...clean,
@@ -88,65 +107,138 @@ try {
       GIT_CONFIG_VALUE_0: 'true',
     })
     requireGit(['init', '-q', fixture], env)
+    assert.equal(git(['-C', fixture, 'rev-parse', '--verify', 'HEAD'], env).code, 128)
     requireGit(['-C', fixture, 'config', 'user.email', 'kit@example.com'], env)
     requireGit(['-C', fixture, ...identity, 'commit', '--allow-empty', '-qm', 'fixture'], env)
+    assert.equal(git(['-C', fixture, 'cat-file', '-t', object], env).code, 128)
     assert.deepEqual(sentinel(), before)
     assert.equal(requireGit(['-C', main, 'config', '--local', 'core.bare']), 'false')
     assert.equal(chomp(git(['-C', main, 'config', '--local', 'user.email']).stdout), '')
     assert.ok(statSync(join(fixture, '.git')).isDirectory())
   })
 
-  const shared = tempDir('hermetic-git-shared.')
-  const stubs = tempDir('hermetic-git-stubs.')
-  const configName = 'kit-hermetic-git-306.config'
-  const config = join(shared, configName)
+  suite.test('Bash helper detaches an exported linked-worktree GIT_DIR', () => {
+    const { worktree, fixture, identity, inherited, object, sentinel } = linkedWorktree('bash')
+    const before = sentinel()
+    const result = run(
+      'bash',
+      [
+        '-euc',
+        `
+          source "$1"; shift
+          fixture="$1"; object="$2"; shift 2
+          git init -q "$fixture"
+          git -C "$fixture" config user.email bash-fixture@example.invalid
+          git -C "$fixture" "$@" commit --allow-empty -qm 'Bash fixture'
+          if git -C "$fixture" cat-file -e "$object"; then exit 1; fi
+        `,
+        'hermetic-git-fixture',
+        bashHelper,
+        fixture,
+        object,
+        ...identity,
+      ],
+      {
+        cwd: worktree,
+        env: { ...clean, XDG_RUNTIME_DIR: tmp, GIT_DIR: inherited },
+        mergeOutput: true,
+      },
+    )
+    assert.deepEqual(sentinel(), before)
+    assert.equal(result.code, 0, result.stdout)
+    assert.ok(statSync(join(fixture, '.git')).isDirectory())
+  })
+
+  suite.test('Bash helper publishes a complete 0600 config without changing umask', () => {
+    const runtime = tempDir('hermetic-git-bash-config.')
+    try {
+      const result = run(
+        'bash',
+        [
+          '-euc',
+          'umask 0222; source "$1"; umask; printf "%s\\n" "$GIT_CONFIG_GLOBAL"',
+          'fixture',
+          bashHelper,
+        ],
+        {
+          env: { ...clean, GIT_CONFIG_GLOBAL: undefined, XDG_RUNTIME_DIR: runtime },
+          mergeOutput: true,
+        },
+      )
+      assert.equal(result.code, 0, result.stdout)
+      const [umask, config] = chomp(result.stdout).split('\n')
+      assert.equal(umask, '0222')
+      assert.equal(dirname(config), runtime)
+      assert.deepEqual(readdirSync(runtime), [basename(config)])
+      assert.equal(
+        readFileSync(config, 'utf8'),
+        '[maintenance]\n\tauto = false\n[gc]\n\tauto = 0\n',
+      )
+      assert.equal(statSync(config).mode & 0o777, 0o600)
+    } finally {
+      rmSync(runtime, { recursive: true, force: true })
+    }
+  })
+
+  const configRuntime = tempDir('hermetic-git-runtime.')
   const contents = '[maintenance]\n\tauto = false\n[gc]\n\tauto = 0\n'
-  const env: NodeJS.ProcessEnv = { ...clean, XDG_RUNTIME_DIR: shared }
-  delete env.GIT_CONFIG_GLOBAL
+  const env: NodeJS.ProcessEnv = { ...clean, XDG_RUNTIME_DIR: configRuntime }
   try {
     suite.test(
-      'first sourcing creates the shared config whole and private, caller umask untouched',
+      'private config is complete, exclusive and leaves the caller umask untouched',
       () => {
         const previousUmask = process.umask(0o222)
         try {
-          hermeticGitEnv(env)
+          const first = hermeticGitEnv(env).GIT_CONFIG_GLOBAL
+          const second = hermeticGitEnv(env).GIT_CONFIG_GLOBAL
+          assert.ok(first && second)
+          assert.notEqual(dirname(first), dirname(second))
           assert.equal(process.umask(), 0o222)
-          assert.deepEqual(readdirSync(shared), [configName])
-          assert.equal(readFileSync(config, 'utf8'), contents)
-          assert.equal(statSync(config).mode & 0o777, 0o600)
+          for (const config of [first, second]) {
+            assert.equal(dirname(dirname(config)), configRuntime)
+            assert.equal(readFileSync(config, 'utf8'), contents)
+            assert.equal(statSync(config).mode & 0o777, 0o600)
+            assert.equal(statSync(dirname(config)).mode & 0o777, 0o700)
+          }
         } finally {
           process.umask(previousUmask)
         }
       },
     )
-    suite.test('a later sourcing keeps the shared config it finds', () => {
-      writeFileSync(config, '[kept]\n')
-      hermeticGitEnv(env)
-      assert.equal(readFileSync(config, 'utf8'), '[kept]\n')
+    suite.test('Git ignores planted legacy and predictable config paths', () => {
+      const injected = '[init]\n\tdefaultBranch = injected\n[kit-test]\n\tpoison = read\n'
+      const target = join(configRuntime, 'config')
+      writeFileSync(target, injected)
+      for (const name of [
+        'kit-hermetic-git-306.config',
+        'kit-hermetic-git-282.config',
+        'kit-hermetic-git.config',
+      ]) {
+        symlinkSync(target, join(configRuntime, name))
+      }
+      const isolated = hermeticGitEnv({ ...env, GIT_CONFIG_GLOBAL: target })
+      const repo = join(tmp, 'unpoisoned')
+      const control = join(tmp, 'control')
+      requireGit(['init', '-q', control])
+      requireGit(['init', '-q', repo], isolated)
+      assert.equal(git(['-C', repo, 'config', '--get', 'kit-test.poison'], isolated).code, 1)
+      const branch = ['symbolic-ref', '--short', 'HEAD']
+      assert.equal(
+        requireGit(['-C', repo, ...branch], isolated),
+        requireGit(['-C', control, ...branch]),
+      )
+      assert.equal(readFileSync(target, 'utf8'), injected)
     })
-    suite.test('a folder that refuses hard links still gets the shared config whole', () => {
-      rmSync(config, { force: true })
-      const call = join(stubs, 'called-ln')
-      writeFileSync(join(stubs, 'ln'), '#!/bin/sh\n: > "$KIT_TEST_LN_CALL"\nexit 1\n', {
-        mode: 0o755,
-      })
-      hermeticGitEnv({ ...env, PATH: `${stubs}:${env.PATH}`, KIT_TEST_LN_CALL: call })
-      assert.ok(existsSync(call), 'hard-link failure was not exercised')
-      assert.deepEqual(readdirSync(shared), [configName])
-      assert.equal(readFileSync(config, 'utf8'), contents)
-    })
-    suite.test('sourcing fails when the shared config cannot be created', () => {
-      rmSync(config, { force: true })
-      const notADirectory = join(shared, 'not-a-folder')
+    suite.test('sourcing fails when a private config cannot be created', () => {
+      const notADirectory = join(configRuntime, 'not-a-folder')
       writeFileSync(notADirectory, '')
       assert.throws(
         () => hermeticGitEnv({ ...env, XDG_RUNTIME_DIR: notADirectory }),
-        /hermetic-git: cannot create/,
+        /hermetic-git: cannot create private config/,
       )
     })
   } finally {
-    rmSync(shared, { recursive: true, force: true })
-    rmSync(stubs, { recursive: true, force: true })
+    rmSync(configRuntime, { recursive: true, force: true })
   }
 
   suite.test('GIT_TRACE shows 0 detached maintenance runs under hermetic-git', () => {
@@ -169,6 +261,34 @@ try {
     }
     assert.ok(trace.length > 0, 'GIT_TRACE is empty')
     assert.doesNotMatch(trace, /run --auto --quiet --detach/)
+  })
+
+  suite.test('GIT_TRACE shows 0 detached maintenance runs under the Bash helper', () => {
+    const result = run(
+      'bash',
+      [
+        '-euc',
+        `
+          source "$1"
+          export GIT_TRACE=1
+          repo="$2"
+          git init -q "$repo"
+          git -C "$repo" config user.email kit@example.com
+          git -C "$repo" config user.name kit
+          git -C "$repo" commit --allow-empty -q -m init
+          git clone -q --bare "$repo" "$repo.bare"
+          git -C "$repo" push -q "$repo.bare" HEAD:main
+          git -C "$repo" fetch -q "$repo.bare"
+        `,
+        'fixture',
+        bashHelper,
+        join(tmp, 'bash-trace'),
+      ],
+      { env: { ...clean, XDG_RUNTIME_DIR: tmp }, mergeOutput: true },
+    )
+    assert.equal(result.code, 0, result.stdout)
+    assert.match(result.stdout, /trace: built-in: git push/)
+    assert.doesNotMatch(result.stdout, /run --auto --quiet --detach/)
   })
 } finally {
   rmSync(tmp, { recursive: true, force: true })

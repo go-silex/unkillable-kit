@@ -3,19 +3,27 @@ import { mkdirSync, rmSync } from 'node:fs'
 import { constants } from 'node:os'
 import { join } from 'node:path'
 import { hermeticGitEnv } from './hermetic-git'
-import { tempDir } from './self-test'
+import { createSuite, type SelfTestSuite, tempDir } from './self-test'
 
 // Test cases use synchronous fixture operations. A supervisor owns the temp tree
 // and can interrupt the entire fixture process group, including hooks and Git.
 export async function lifecycleFixtures(
   entry: string,
   root: string,
-  test: (tmp: string) => void | Promise<void>,
+  name: string,
+  test: (tmp: string, suite: SelfTestSuite, env: NodeJS.ProcessEnv) => void | Promise<void>,
 ) {
   if (process.argv[2] === '--fixture-worker') {
     const tmp = process.argv[3]
     if (!tmp || process.cwd() !== tmp) throw new Error('fixture worker requires its own cwd')
-    await test(tmp)
+    const env = hermeticGitEnv()
+    env.GIT_ALLOW_PROTOCOL = 'file'
+    const suite = createSuite(name)
+    try {
+      await test(tmp, suite, env)
+    } finally {
+      await suite.finish()
+    }
     return
   }
   const tmp = tempDir('kit-lifecycle-')

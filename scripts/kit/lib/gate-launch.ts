@@ -1,6 +1,16 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { basename, join, relative } from 'node:path'
+import {
+  cpSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
+import { basename, dirname, join, relative } from 'node:path'
 import { hermeticGitEnv } from './hermetic-git'
 import { chomp, run, type SelfTestSuite } from './self-test'
 
@@ -35,6 +45,118 @@ export function createGateLaunch(root: string, scanner: string) {
 
   return {
     flags,
+    assertYamlDependency(suite: SelfTestSuite, script: string, diagnostic: string) {
+      const env = hermeticGitEnv()
+      env.NODE_PATH = ''
+      delete env.BUN_OPTIONS
+      const tracked = run('git', ['-C', root, 'ls-files', '-z', '--deduplicate'], { env })
+      assert.equal(tracked.code, 0, tracked.stderr)
+      const paths = tracked.stdout.split('\0').filter(Boolean)
+
+      function withoutInstall(prefix: string, test: (fixture: string) => void) {
+        // Do not inherit TMPDIR: it can sit under a tree with installed dependencies.
+        const fixture = mkdtempSync(join(process.env.XDG_RUNTIME_DIR || '/tmp', prefix))
+        try {
+          for (const path of paths) {
+            const source = join(root, path)
+            // A tracked file may be a pending worktree deletion.
+            if (!lstatSync(source, { throwIfNoEntry: false })) continue
+            const target = join(fixture, path)
+            mkdirSync(dirname(target), { recursive: true })
+            cpSync(source, target, { verbatimSymlinks: true })
+          }
+          test(fixture)
+        } finally {
+          rmSync(fixture, { recursive: true, force: true })
+        }
+      }
+
+      const strace = Bun.which('strace')
+      suite.test(`${script}-requires-install`, () => {
+        assert.ok(flags.includes('--no-install'), `${script} launcher must pass --no-install`)
+        withoutInstall('gate-launch.', (fixture) => {
+          const cache = join(fixture, 'cache')
+          mkdirSync(cache)
+          const isolated = { ...env, BUN_INSTALL_CACHE_DIR: cache }
+          const resolution = run(
+            'bun',
+            [
+              '--no-env-file',
+              '--no-install',
+              '-e',
+              `
+const { createRequire } = require('node:module')
+const requireYaml = createRequire(process.cwd() + '/packages/flows/package.json')
+try {
+  process.stdout.write(requireYaml.resolve('yaml'))
+  process.exit(1)
+} catch (error) {
+  if (error && typeof error === 'object' && error.code === 'MODULE_NOT_FOUND') process.exit(0)
+  console.error(error)
+  process.exit(2)
+}`,
+            ],
+            { cwd: fixture, env: isolated, mergeOutput: true },
+          )
+          assert.equal(resolution.code, 0, resolution.stdout)
+          assert.equal(resolution.stdout, '')
+
+          const trace = join(fixture, 'network.trace')
+          const args = ['run', script]
+          const result = run(
+            strace ?? 'bun',
+            strace ? ['-f', '-e', 'trace=network', '-o', trace, 'bun', ...args] : args,
+            {
+              cwd: fixture,
+              env: {
+                ...isolated,
+                HTTP_PROXY: 'http://127.0.0.1:9',
+                HTTPS_PROXY: 'http://127.0.0.1:9',
+                ALL_PROXY: 'http://127.0.0.1:9',
+                NO_PROXY: '',
+              },
+              mergeOutput: true,
+            },
+          )
+          const { code, stdout } = result
+          assert.notEqual(code, 0, stdout)
+          assert.equal(stdout.split('\n').filter((line) => line === diagnostic).length, 1, stdout)
+          assert.ok(!existsSync(join(fixture, 'node_modules')), 'created node_modules')
+          assert.ok(
+            !readdirSync(cache, { recursive: true, withFileTypes: true }).some((entry) =>
+              entry.isFile(),
+            ),
+            'created cache files',
+          )
+          assert.doesNotMatch(stdout, /Cannot find package|^\s*at .*\(/m)
+          if (strace) assert.doesNotMatch(readFileSync(trace, 'utf8'), /AF_INET6?/)
+        })
+      })
+
+      suite.test(`${script}-yaml-initialization-error`, () => {
+        withoutInstall('gate-launch-init.', (fixture) => {
+          const module = join(fixture, 'node_modules/yaml')
+          const initError = "Cannot find package 'yaml' during installed package initialization"
+          mkdirSync(module, { recursive: true })
+          writeFileSync(
+            join(module, 'package.json'),
+            '{"name":"yaml","version":"0.0.0-test","main":"index.js"}\n',
+          )
+          writeFileSync(
+            join(module, 'index.js'),
+            `const error = new Error(${JSON.stringify(initError)})\nerror.code = 'E_YAML_INIT'\nthrow error\n`,
+          )
+          const { code, stdout } = run('bun', ['run', script], {
+            cwd: fixture,
+            env,
+            mergeOutput: true,
+          })
+          assert.notEqual(code, 0, stdout)
+          assert.ok(stdout.includes(initError), stdout)
+          assert.ok(!stdout.includes(diagnostic), stdout)
+        })
+      })
+    },
     assertLaunch(
       suite: SelfTestSuite,
       tmp: string,

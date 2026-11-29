@@ -2,7 +2,7 @@
 
 ## Risk tiers (floors + expectations)
 
-Floors are enforced by Vitest (`packages/config/vitest-coverage.mts` + per-package `vitest.config.ts`). Runner: `scripts/kit/test-coverage.sh`.
+Floors are enforced by Vitest (`packages/config/vitest-coverage.mts` + per-package `vitest.config.ts`). Runner: `scripts/kit/test-coverage.ts`.
 
 | Tier   | Scope                                                                                    | Floor (stmts/lines, approx.)                                                                                              | Policy                                                                                                                                                                           |
 | ------ | ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

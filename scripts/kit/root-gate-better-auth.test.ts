@@ -290,8 +290,8 @@ export function alternateIssuer(options) { return createBetterAuth(options) }
   const provenance = 'scripts/kit/lock-provenance'
   cpSync(join(repo, provenance), join(root, provenance), { recursive: true })
   put(
-    'scripts/kit/test-coverage.sh',
-    'if [[ "$COVERAGE_LIST_ONLY" == 1 ]]; then echo apps/product-fixture; fi\n',
+    'scripts/kit/test-coverage.ts',
+    `if (process.env.COVERAGE_LIST_ONLY === '1') console.log('apps/product-fixture')\n`,
   )
   json('config/kit/zero-edit-zones.json', { protected_prefixes: [] })
   json('package.json', {

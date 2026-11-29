@@ -4,9 +4,9 @@ import { join, resolve } from 'node:path'
 import { createGateLaunch } from './lib/gate-launch'
 import { createSuite, run, tempDir } from './lib/self-test'
 
-const root = resolve(import.meta.dirname, '../..')
-const scanner = join(root, 'scripts/kit/check-release-age-excludes.ts')
-const { flags } = createGateLaunch(root, scanner)
+const kitRoot = resolve(import.meta.dirname, '../..')
+const scanner = join(kitRoot, 'scripts/kit/check-release-age-excludes.ts')
+const { flags } = createGateLaunch(kitRoot, scanner)
 const suite = createSuite('Release-age exemptions')
 const tmp = tempDir('release-age-excludes.')
 const config = join(tmp, 'bunfig.toml')

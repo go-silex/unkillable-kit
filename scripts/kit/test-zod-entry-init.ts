@@ -16,8 +16,8 @@ import { createSuite, run } from './lib/self-test'
 
 // Wrangler/esbuild used to drop v4 and v4/classic initialization when both
 // package.json files said sideEffects: false. Test the emitted worker ESM.
-const root = resolve(import.meta.dir, '../..')
-const config = join(root, 'config/kit/bunfig.gates.toml')
+const kitRoot = resolve(import.meta.dir, '../..')
+const config = join(kitRoot, 'config/kit/bunfig.gates.toml')
 const success = 'test-zod-entry-init: OK'
 
 interface Schema {
@@ -50,15 +50,18 @@ async function checkBundle(bundle: string | undefined) {
 }
 
 function bundleAndCheck() {
-  const wrangler = join(root, 'apps/example-api/node_modules/.bin/wrangler')
-  const zod = join(root, 'apps/example-api/node_modules/zod')
+  const wrangler = join(kitRoot, 'apps/example-api/node_modules/.bin/wrangler')
+  const zod = join(kitRoot, 'apps/example-api/node_modules/zod')
   assert.ok(statSync(config).isFile(), `missing ${config}`)
   assert.ok(existsSync(wrangler), `locked wrangler missing at ${wrangler} (do not bunx)`)
   assert.ok(statSync(zod).isDirectory(), `zod is not installed at ${zod}`)
   // A temp dir under the repo could resolve an externalized zod from the worktree.
   const tmp = mkdtempSync('/tmp/zod-entry-init.')
   try {
-    assert.ok(tmp !== root && !tmp.startsWith(root + sep), `fixture ${tmp} is inside the repo`)
+    assert.ok(
+      tmp !== kitRoot && !tmp.startsWith(kitRoot + sep),
+      `fixture ${tmp} is inside the repo`,
+    )
     // Mirrors the worker's compatibility date but omits nodejs_compat: its
     // unenv inject would emit cloudflare: imports unrelated to this regression.
     const wranglerConfig = join(tmp, 'wrangler.toml')

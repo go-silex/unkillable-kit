@@ -55,9 +55,9 @@
     "fileBytes": 11435
   },
   "docs/kit/deploy-cloudflare.md": {
-    "overLimitLines": 56,
+    "overLimitLines": 55,
     "maxLineBytes": 3641,
-    "fileBytes": 103949
+    "fileBytes": 103822
   },
   "docs/kit/environments.md": {
     "overLimitLines": 1,
@@ -87,7 +87,7 @@
   "docs/kit/product-consumer-contract.md": {
     "overLimitLines": 118,
     "maxLineBytes": 1657,
-    "fileBytes": 173012
+    "fileBytes": 173011
   },
   "docs/kit/security-dependabot.md": {
     "overLimitLines": 10,
@@ -107,7 +107,7 @@
   "docs/kit/testing/critical-path.md": {
     "overLimitLines": 92,
     "maxLineBytes": 3787,
-    "fileBytes": 279787
+    "fileBytes": 279782
   },
   "docs/kit/testing/ops-model.md": {
     "overLimitLines": 18,

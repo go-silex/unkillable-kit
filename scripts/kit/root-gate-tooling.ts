@@ -38,8 +38,7 @@ export const toolingSeconds: ReadonlyMap<string, number> = new Map([
   ['test:doc-hygiene', 6],
   ['test:lock-ranges', 14],
   ['test:typecheck-gate', 3],
-  ['test:stack-contract', 6],
-  ['test:coverage-order', 5],
+  ['test:stack-contract', 2],
   ['test:trufflehog-pin', 5],
   ['test:migrations-contract', 7],
   ['test:falsify', 2],
@@ -47,15 +46,18 @@ export const toolingSeconds: ReadonlyMap<string, number> = new Map([
   ['test:tooling-selector', 4],
   ['test:extract-dry-run', 6],
   ['test:deploy-verify', 3],
+  ['test:e2e-ci-runner', 3], // Local median of five runs: 2.90 s, rounded as above.
   ['test:import-boundary', 1],
   ['test:file-length', 2],
   ['test:pin-staging', 2], // Local median of three runs, rounded as above; no hosted samples yet.
+  ['test:coverage-order', 2], // Local median of three runs: 1.52 s, rounded as above.
   ['test:ts-major', 1],
   ['test:dependabot-alert-slack', 1],
   ['test:merge-gate', 1],
   ['test:deny-upstream', 1],
   ['test:lefthook-deletes', 1],
   ['test:hermetic-git', 1],
+  ['test:self-test-runner', 1],
   ['test:folder-size', 1],
   ['test:ci-preflight', 1],
   ['test:root-gate-ci-context', 1],

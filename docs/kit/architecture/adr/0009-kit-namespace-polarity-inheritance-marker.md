@@ -81,7 +81,7 @@ Entries today: `docs/agents/issue-tracker.md` (omp-build `/feature`, `dev-review
 - Kit apps are exactly the `apps/<name>/` entries of `protected_prefixes` (amendment 2026-10-01, Roxabi/roxabi-boilerplate-cf#318). Zero-edit refuses any other `apps/` entry shape there.
   Every other `apps/` directory is a product app, `apps/example-acme-api` included; adding or retiring a kit app is one edit of the list.
   `check-zero-edit-zones`, `check-migrations-contract`, `extract-dry-run`, `check-banned-strings` and `kit-schema-sync` read that list; the lifecycle tools share `scripts/kit/lib/kit-apps.ts`.
-  Not yet migrated: the product exemption registers (`check_file_length.sh`, `check_folder_size.sh`, `check-import-boundaries.ts`) still recognise a product-app path by name (Roxabi/roxabi-boilerplate-cf#327).
+  Not yet migrated: the product exemption registers (`check_file_length.ts`, `check_folder_size.ts`, `check-import-boundaries.ts`) still recognise a product-app path by name (Roxabi/roxabi-boilerplate-cf#327).
 - `apps/<product>-*`: product.
 - `tooling/`: kit-owned prefix; its taxonomy is left to a later decision.
 - `tools/`: not a polarity root. It stays absent or empty; there is no `tools/kit`, no `tools/product` and no permanent wrapper. `extract-dry-run` fails closed on any entry.

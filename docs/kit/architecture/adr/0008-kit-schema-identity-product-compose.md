@@ -69,11 +69,11 @@ Manifest JSON keys (sync script): `modules.<id>.kitSha256`, `modules.<id>.produc
 
 ### D3 — Catalog identity and applied SQL
 
-| Tree                                 | Status in this ADR                                                                                                                  |
-| ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `config/kit/kit-schema-modules.json` | **Identity SSoT** — module `id` + `kitSha256`                                                                                       |
-| `apps/example-api/migrations/*`      | **Dogfood wrangler journal** — sync hashes these bytes today; not a product scaffold                                                |
-| `packages/*/migrations/*`            | **README only** — sketches removed; not the product apply path or hash source. Gate: `scripts/kit/check-wrangler-migrations-dir.sh` |
+| Tree                                 | Status in this ADR                                                                                                       |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------ |
+| `config/kit/kit-schema-modules.json` | **Identity SSoT** — module `id` + `kitSha256`                                                                            |
+| `apps/example-api/migrations/*`      | **Dogfood wrangler journal** — sync hashes these bytes today; not a product scaffold                                     |
+| `packages/*/migrations/*`            | **README only** — sketches removed; not the product apply path or hash source. Gate: `bun run wrangler-migrations:check` |
 
 `@kit/auth` does **not** export `./migrations/*`. The product apply path is `kit-schema-sync` (catalog) into `apps/<product>-api/migrations`.
 

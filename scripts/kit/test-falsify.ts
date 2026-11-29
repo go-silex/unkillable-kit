@@ -185,11 +185,11 @@ function runSelfTest() {
   if (process.exitCode !== 1) console.log('self-test: classifier OK')
 }
 
-const root = resolve(import.meta.dir, '../..')
-const auth = join(root, 'packages/auth')
-const relativeTarget = 'packages/auth/src/better-auth-env.ts'
+const kitRoot = resolve(import.meta.dir, '../..')
+const auth = join(kitRoot, 'packages/auth')
+const targetName = 'src/better-auth-env.ts'
 const oracleFile = 'src/better-auth-origins.test.ts'
-const target = join(root, relativeTarget)
+const target = join(auth, targetName)
 const testFile = join(auth, oracleFile)
 
 function falsify() {
@@ -217,14 +217,10 @@ function falsify() {
       verbatimSymlinks: true,
       filter: (source) => source === auth || !excluded.has(basename(source)),
     })
-    for (const path of [
-      'packages/auth/node_modules',
-      'node_modules',
-      'packages/config',
-      'packages/ui',
-    ]) {
-      symlinkSync(join(root, path), join(temp, path))
-    }
+    symlinkSync(join(auth, 'node_modules'), join(fixtureAuth, 'node_modules'))
+    symlinkSync(join(kitRoot, 'node_modules'), join(temp, 'node_modules'))
+    symlinkSync(join(kitRoot, 'packages/config'), join(temp, 'packages/config'))
+    symlinkSync(join(kitRoot, 'packages/ui'), join(temp, 'packages/ui'))
 
     const env = Object.fromEntries(
       Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')),
@@ -238,7 +234,7 @@ function falsify() {
         process.execPath,
         [
           '--no-env-file',
-          `--config=${join(root, 'config/kit/bunfig.gates.toml')}`,
+          `--config=${join(kitRoot, 'config/kit/bunfig.gates.toml')}`,
           '--bun',
           'run',
           'test',
@@ -268,7 +264,7 @@ function falsify() {
     suite.report(stage, true)
     stage = 'CP-FALSIFY mutated oracle'
 
-    const mutation = join(temp, relativeTarget)
+    const mutation = join(fixtureAuth, targetName)
     const source = readFileSync(mutation, 'utf8')
     const pattern = /function isGlobOrNullOrigin\([^)]*\):\s*boolean\s*\{.*?\n\}/s
     assert.match(source, pattern, `could not locate isGlobOrNullOrigin body in ${mutation}`)
@@ -297,7 +293,7 @@ function falsify() {
     const [restoredKind, restoredDetail] = classify('baseline', restored.code, restored.raw)
     assert.equal(restoredKind, 'ok', `post-restore baseline — ${restoredDetail}`)
     console.log(`  ${restoredDetail}`)
-    console.log(`broke ${relativeTarget} → test failed with ${mutatedDetail}`)
+    console.log(`broke packages/auth/${targetName} → test failed with ${mutatedDetail}`)
     suite.report(stage, true)
   } catch (error) {
     suite.report(stage, false, error)

@@ -24,6 +24,9 @@ const config: KnipConfig = {
       // package.json exports of @kit/* stay entries via each workspace manifest — do not override those.
       entry: [
         'commitlint.config.ts',
+        'scripts/kit/cf-builds/require-bun-version.ts',
+        'scripts/kit/cf-builds/require-deploy-sha.ts',
+        'scripts/kit/check-deploy-cf-config.ts',
         'scripts/kit/configure-product-dependabot.cjs',
         'scripts/kit/configure-product-dependabot.ts',
         'scripts/kit/create-product.ts',
@@ -35,9 +38,7 @@ const config: KnipConfig = {
         'scripts/kit/print-coverage-summary.ts',
         'scripts/kit/resolve-tree-identity.ts',
         'scripts/kit/root-gate-coverage-floors.ts',
-        'scripts/kit/lib/merge-gate.cjs',
         'scripts/kit/record-merge-gate-transport.ts',
-        'scripts/kit/lib/head-authorization.cjs',
         'scripts/kit/lib/build-hoist-fixture.ts',
         'scripts/kit/lib/inject-lock-duplicate.ts',
         'scripts/kit/lib/materialize-memory-selftest.ts',

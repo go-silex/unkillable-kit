@@ -14,14 +14,13 @@ import { join, resolve } from 'node:path'
 import { createGateLaunch } from './lib/gate-launch'
 import { hermeticGitEnv } from './lib/hermetic-git'
 import { lifecycleFixtures } from './lib/lifecycle-self-test'
-import { createSuite, run } from './lib/self-test'
+import { run, type SelfTestSuite } from './lib/self-test'
 
 const root = resolve(import.meta.dir, '../..')
 const extract = join(root, 'scripts/kit/extract-dry-run.ts')
 const ban = join(root, 'scripts/kit/check-banned-strings.sh')
 const zones = 'config/kit/zero-edit-zones.json'
 const gate = createGateLaunch(root, join(root, 'scripts/kit/test-extract-dry-run.ts'))
-const suite = createSuite('CP-EXTRACT self-test')
 const env = hermeticGitEnv()
 delete env.GITHUB_REPOSITORY
 
@@ -103,6 +102,7 @@ function runGate(dir: string, overrides: NodeJS.ProcessEnv = {}) {
 }
 
 function expect(
+  suite: SelfTestSuite,
   name: string,
   invoke: () => ReturnType<typeof run>,
   code?: number,
@@ -121,7 +121,11 @@ function mode(dir: string, overrides: NodeJS.ProcessEnv = {}) {
   return bun(join(root, 'scripts/kit/resolve-tree-identity.ts'), { ROOT: dir, ...overrides })
 }
 
-function identityCases(tmp: string) {
+type Expect = (
+  ...args: Parameters<typeof expect> extends [SelfTestSuite, ...infer Args] ? Args : never
+) => void
+
+function identityCases(tmp: string, expect: Expect) {
   const residency = join(tmp, 'residency')
   const schema = "import { sqliteTable, text } from 'drizzle-orm/sqlite-core'\n"
   write(
@@ -202,7 +206,7 @@ function identityCases(tmp: string) {
   return kit
 }
 
-function inventoryCases(tmp: string, kit: string) {
+function inventoryCases(tmp: string, kit: string, expect: Expect) {
   const productOrigin = 'acme/product-consumer'
 
   const tools = repo(join(tmp, 'tools-fail'))
@@ -317,7 +321,7 @@ function inventoryCases(tmp: string, kit: string) {
   )
 }
 
-function changelogCases(tmp: string) {
+function changelogCases(tmp: string, expect: Expect) {
   const changelog = repo(join(tmp, 'changelog-imports'), 'go-silex/unkillable-kit')
   copy(changelog, 'scripts/kit/check-banned-strings.sh')
   copy(changelog, 'scripts/kit/lib/kit-apps.sh')
@@ -387,7 +391,7 @@ export type F = import('@kit/changelog').F
   )
 }
 
-function banlistCases(tmp: string) {
+function banlistCases(tmp: string, expect: Expect) {
   const runBan = (dir: string) =>
     run('bash', [ban], { cwd: root, env: { ...env, ZERO_EDIT_ROOT: dir }, mergeOutput: true })
   for (const token of ['private_acl', 'SLUG_EXISTS', 'share-mcp']) {
@@ -426,12 +430,12 @@ function banlistCases(tmp: string) {
   )
 }
 
-await lifecycleFixtures(import.meta.path, root, async (tmp) => {
+await lifecycleFixtures(import.meta.path, root, 'CP-EXTRACT self-test', (tmp, suite) => {
+  const check = expect.bind(null, suite)
   console.log('== CP-EXTRACT self-test ==')
-  const kit = identityCases(tmp)
-  inventoryCases(tmp, kit)
-  changelogCases(tmp)
-  banlistCases(tmp)
+  const kit = identityCases(tmp, check)
+  inventoryCases(tmp, kit, check)
+  changelogCases(tmp, check)
+  banlistCases(tmp, check)
   console.log('')
-  await suite.finish()
 })

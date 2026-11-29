@@ -14,12 +14,12 @@ import { createSuite, tempDir } from './lib/self-test'
 
 // CP-KNIP: a product's shadow file must not replace the protected knip.ts.
 // This does not test package.json#knip merging; package.json is itself protected.
-const root = resolve(import.meta.dir, '../..')
-const knipBin = join(root, 'node_modules/.bin/knip')
+const kitRoot = resolve(import.meta.dir, '../..')
+const knipBin = join(kitRoot, 'node_modules/.bin/knip')
 accessSync(knipBin, constants.X_OK)
 const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 const packageJson: { scripts: { knip?: string }; devDependencies: { knip?: string } } = JSON.parse(
-  decoder.decode(readFileSync(join(root, 'package.json'))),
+  decoder.decode(readFileSync(join(kitRoot, 'package.json'))),
 )
 const tmp = tempDir('cp-knip-')
 const suite = createSuite('CP-KNIP config pin summary')
@@ -27,7 +27,7 @@ const suite = createSuite('CP-KNIP config pin summary')
 function plant(name: string, shadow = '', override = '') {
   const dir = join(tmp, name)
   mkdirSync(join(dir, 'src'), { recursive: true })
-  symlinkSync(join(root, 'node_modules'), join(dir, 'node_modules'))
+  symlinkSync(join(kitRoot, 'node_modules'), join(dir, 'node_modules'))
   const knip = override || packageJson.scripts.knip
   assert.ok(
     knip !== undefined && packageJson.devDependencies.knip !== undefined,
@@ -82,18 +82,8 @@ function reportsUnused({ code, stdout }: KnipResult) {
 }
 
 function runKnip(cwd: string, throughPackageScript: boolean): KnipResult {
-  const args = throughPackageScript ? ['--bun', 'run', '--silent', 'knip'] : ['run', knipBin]
-  const result = spawnSync(
-    process.execPath,
-    [
-      '--no-env-file',
-      `--config=${join(root, 'config/kit/bunfig.gates.toml')}`,
-      ...args,
-      '--reporter',
-      'json',
-    ],
-    { cwd },
-  )
+  const args = throughPackageScript ? ['run', 'knip'] : ['run', knipBin]
+  const result = spawnSync(process.execPath, [...args, '--reporter', 'json'], { cwd })
   if (result.error) throw result.error
   assert.ok(result.status !== null, `Knip exited on signal ${result.signal}`)
   return { code: result.status, stdout: result.stdout, stderr: result.stderr }

@@ -1,10 +1,6 @@
 /** Read-only Dependabot admission over one immutable repository/PR/base/head snapshot. */
 
-import {
-  INHERITANCE_MARKER,
-  PRODUCT_CONFIG,
-  parseDeclaration,
-} from '../lib/product-declaration.cjs'
+import { INHERITANCE_MARKER, PRODUCT_CONFIG, parseDeclaration } from '../lib/product-declaration.ts'
 import { evaluateWorkflowChange, type WorkflowChange } from './actions.ts'
 import type { GitHubApi } from './github.ts'
 import { at, str } from './json.ts'

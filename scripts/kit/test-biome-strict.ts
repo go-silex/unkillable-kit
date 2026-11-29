@@ -4,9 +4,9 @@ import { join, resolve } from 'node:path'
 import { createSuite, run, tempDir } from './lib/self-test'
 
 // CP-BIOME: the pre-commit invocation does not pass --error-on-warnings.
-const root = resolve(import.meta.dir, '../..')
-const config = join(root, 'biome.json')
-const biome = join(root, 'node_modules/@biomejs/biome/bin/biome')
+const kitRoot = resolve(import.meta.dir, '../..')
+const config = join(kitRoot, 'biome.json')
+const biome = join(kitRoot, 'node_modules/@biomejs/biome/bin/biome')
 assert.ok(statSync(config).isFile(), `missing ${config}`)
 assert.ok(!process.env.BIOME_BINARY, 'BIOME_BINARY override is not allowed')
 assert.ok(statSync(biome).isFile(), 'missing local Biome; run bun install')
@@ -99,7 +99,7 @@ try {
   // These plants exercise global rules, not project- or path-dependent rules.
   const fixtureConfig = join(tmp, 'biome.json')
   copyFileSync(config, fixtureConfig)
-  copyFileSync(join(root, '.gitignore'), join(tmp, '.gitignore'))
+  copyFileSync(join(kitRoot, '.gitignore'), join(tmp, '.gitignore'))
   suite.test('biome.json contract', assertConfig)
   writeFileSync(join(tmp, 'any.ts'), 'export const x: any = 1\n')
   writeFileSync(
@@ -138,7 +138,7 @@ export const x: any = 1
       process.execPath,
       [
         '--no-env-file',
-        `--config=${join(root, 'config/kit/bunfig.gates.toml')}`,
+        `--config=${join(kitRoot, 'config/kit/bunfig.gates.toml')}`,
         'run',
         biome,
         'check',

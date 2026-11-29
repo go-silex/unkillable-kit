@@ -25,22 +25,10 @@ import {
   writeJson,
 } from './lib/kit-schema-self-test'
 import { testSchemaUpgrades } from './lib/kit-schema-upgrade-cases'
-import { createSuite, tempDir } from './lib/self-test'
+import { lifecycleFixtures } from './lib/lifecycle-self-test'
 
 const root = resolve(import.meta.dir, '../..')
-const suite = createSuite('kit-schema-sync')
-const tmp = tempDir('kit-schema-sync-')
-for (const [signal, code] of [
-  ['SIGINT', 130],
-  ['SIGTERM', 143],
-] as const) {
-  process.once(signal, () => {
-    rmSync(tmp, { recursive: true, force: true })
-    process.exit(code)
-  })
-}
-
-try {
+await lifecycleFixtures(import.meta.path, root, 'kit-schema-sync', (tmp, suite) => {
   const fixtures = setupSchemaFixtures(root, tmp, import.meta.path)
   const { app, copy, git, inventory, invoke, kitSql, modules, sourceRoot } = fixtures
   const core = modules.filter((m) => m.set === 'core')
@@ -457,7 +445,4 @@ try {
     assert.equal(count(dir), 0)
     assert.ok(!existsSync(join(dir, manifestName)))
   })
-  await suite.finish()
-} finally {
-  rmSync(tmp, { recursive: true, force: true })
-}
+})
