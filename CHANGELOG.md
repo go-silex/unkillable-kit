@@ -35,6 +35,9 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 - **Product action:** Products may switch Cloudflare dashboard build commands and deploy scripts
   to the `require-bun-version.ts` and `require-deploy-sha.ts` commands documented in the deploy
   runbooks. The corresponding `.sh` paths remain compatibility shims until go-silex/unkillable-kit#308.
+- The ordered coverage and local one-shot design-system smoke runners now use Bun and TypeScript.
+  `bun run test:coverage` and `bun run test:e2e:ci` are unchanged (go-silex/unkillable-kit#306).
+- The file-length, folder-size, Zod-major, AGENTS ADR and Wrangler migrations checks now run on Bun. Existing package commands, environment controls and Product exemption registers are unchanged (go-silex/unkillable-kit#306).
 - The Lefthook hooks, the TruffleHog check, actionlint, CI install, the inheritance preflight, the
   staging push and the worktree helpers run on Bun and TypeScript (go-silex/unkillable-kit#306).
 - **Product action:** Before go-silex/unkillable-kit#308, point Product CI at

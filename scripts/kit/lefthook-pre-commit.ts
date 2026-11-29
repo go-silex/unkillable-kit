@@ -16,6 +16,11 @@ for (const name of [
   'QG_FILE_PRODUCT_EXEMPTIONS',
 ])
   delete env[name]
+// Inherited Bun options can preload code before the file-length gate runs.
+delete env.BUN_OPTIONS
+for (const name of Object.keys(env)) {
+  if (name.startsWith('BUN_CONFIG_')) delete env[name]
+}
 
 // The foreground check must not block signal delivery to the process holding the snapshot.
 async function checkGate(command: string, args: string[], env: NodeJS.ProcessEnv): Promise<number> {
@@ -53,7 +58,7 @@ let check = 1
 let restore = 1
 try {
   check =
-    (await checkGate('bash', ['scripts/kit/check_file_length.sh'], env)) ||
+    (await checkGate('bun', [...gateFlags(root), 'scripts/kit/check_file_length.ts'], env)) ||
     (await checkGate('bun', [...gateFlags(root), 'scripts/kit/trufflehog-check.ts'], hookEnv))
 } finally {
   removeHandlers()

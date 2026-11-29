@@ -58,6 +58,111 @@ function check(name: string, test: () => void): void {
   }
 }
 
+function preCommitCheckout(checkout: string) {
+  mkdirSync(join(checkout, 'config/kit'), { recursive: true })
+  mkdirSync(join(checkout, 'scripts/kit/lib'), { recursive: true })
+  for (const file of [
+    'config/kit/bunfig.gates.toml',
+    'scripts/kit/lefthook-pre-commit.ts',
+    'scripts/kit/lefthook-snapshot-deletes.ts',
+    'scripts/kit/lefthook-restore-deletes.ts',
+    'scripts/kit/lib/hook-runtime.ts',
+  ]) {
+    copyFileSync(join(root, file), join(checkout, file))
+  }
+  const atCheckout = (...args: string[]) => git('-C', checkout, ...args)
+  atCheckout('init', '-q', '--template=')
+  writeFileSync(join(checkout, 'gone.txt'), 'gone\n')
+  atCheckout('add', 'gone.txt')
+  atCheckout(
+    '-c',
+    'user.email=kit@example.com',
+    '-c',
+    'user.name=kit',
+    'commit',
+    '-q',
+    '-m',
+    'init',
+  )
+  atCheckout('rm', '-q', 'gone.txt')
+  return atCheckout
+}
+
+function lengthWitness(tail: string): string {
+  const shell = `
+test "$QG_FILE_MODE" = staged
+test -s .git/lefthook-index-tree
+git checkout HEAD -- gone.txt
+test -z "$(git diff --cached --name-status)"
+${tail}`
+  return `const check = Bun.spawn(['bash', '-ec', ${JSON.stringify(shell)}], {
+  stdin: 'inherit', stdout: 'inherit', stderr: 'inherit',
+});
+process.exit(await check.exited);
+`
+}
+
+function checkLengthScrub(): void {
+  const checkout = join(cwd, 'length-scrub')
+  const atCheckout = preCommitCheckout(checkout)
+  for (const script of [
+    'check_file_length.ts',
+    'check_lib.ts',
+    'product_exempt.ts',
+    'lib/quality-gate-self-test.ts',
+  ]) {
+    copyFileSync(join(root, 'scripts/kit', script), join(checkout, 'scripts/kit', script))
+  }
+  const later = join(checkout, 'later-step')
+  for (const step of ['trufflehog-check', 'lefthook-biome-staged']) {
+    writeFileSync(
+      join(checkout, `scripts/kit/${step}.ts`),
+      `await Bun.write(${JSON.stringify(later)}, ${JSON.stringify(step)})\n`,
+    )
+  }
+  const checkoutBin = join(checkout, 'bin')
+  mkdirSync(checkoutBin)
+  writeFileSync(
+    join(checkoutBin, 'bun'),
+    `#!/bin/sh
+case "$*" in
+  *check_file_length.ts) printf '%s\\n' "\${BUN_CONFIG_HOOK_SENTINEL-unset}" > check-env ;;
+esac
+exec "$HOOK_REAL_BUN" "$@"
+`,
+    { mode: 0o755 },
+  )
+  const preload = join(checkout, 'preload.ts')
+  writeFileSync(
+    preload,
+    'if (process.argv[1]?.endsWith("/check_file_length.ts")) process.exit(0)\n',
+  )
+  mkdirSync(join(checkout, 'apps'))
+  mkdirSync(join(checkout, 'packages'))
+  writeFileSync(join(checkout, 'apps/over.ts'), '// over the cap\n'.repeat(301))
+  atCheckout('add', 'apps/over.ts')
+  const index = atCheckout('write-tree')
+  const failed = spawnSync(process.execPath, bunArgs('pre-commit', checkout), {
+    ...opts,
+    cwd: checkout,
+    env: {
+      ...env,
+      PATH: `${checkoutBin}:${env.PATH}`,
+      HOOK_REAL_BUN: process.execPath,
+      BUN_OPTIONS: `--preload=${preload}`,
+      BUN_CONFIG_HOOK_SENTINEL: 'inherited',
+      QG_FILE_MAX: '999',
+    },
+  })
+  assert.equal(failed.status, 1, failed.stderr)
+  assert.match(failed.stderr, /apps\/over\.ts - 301 lines \(max 300\)/)
+  assert.equal(readFileSync(join(checkout, 'check-env'), 'utf8'), 'unset\n')
+  assert.equal(atCheckout('write-tree'), index)
+  assert.equal(atCheckout('diff', '--cached', '--name-status'), 'A\tapps/over.ts\nD\tgone.txt')
+  assert.equal(existsSync(join(checkout, '.git/lefthook-index-tree')), false)
+  assert.equal(existsSync(later), false)
+}
+
 const signals = ['SIGHUP', 'SIGINT', 'SIGTERM', 'SIGQUIT', 'SIGPIPE'] as const
 async function interrupt(
   args: string[],
@@ -149,40 +254,8 @@ try {
   console.log('== fail-path restores D ==')
   check('failed pre-commit gate restores D and removes the snapshot', () => {
     const checkout = join(cwd, 'pre-commit')
-    const files = [
-      'config/kit/bunfig.gates.toml',
-      'scripts/kit/lefthook-pre-commit.ts',
-      'scripts/kit/lefthook-snapshot-deletes.ts',
-      'scripts/kit/lefthook-restore-deletes.ts',
-      'scripts/kit/lib/hook-runtime.ts',
-    ]
-    mkdirSync(join(checkout, 'config/kit'), { recursive: true })
-    mkdirSync(join(checkout, 'scripts/kit/lib'), { recursive: true })
-    for (const file of files) copyFileSync(join(root, file), join(checkout, file))
-    writeFileSync(
-      join(checkout, 'scripts/kit/check_file_length.sh'),
-      'set -eu\n' +
-        'test "$QG_FILE_MODE" = staged\n' +
-        'test -s .git/lefthook-index-tree\n' +
-        'git checkout HEAD -- gone.txt\n' +
-        'test -z "$(git diff --cached --name-status)"\n' +
-        'exit 23\n',
-    )
-    const atCheckout = (...args: string[]) => git('-C', checkout, ...args)
-    atCheckout('init', '-q', '--template=')
-    writeFileSync(join(checkout, 'gone.txt'), 'gone\n')
-    atCheckout('add', 'gone.txt')
-    atCheckout(
-      '-c',
-      'user.email=kit@example.com',
-      '-c',
-      'user.name=kit',
-      'commit',
-      '-q',
-      '-m',
-      'init',
-    )
-    atCheckout('rm', '-q', 'gone.txt')
+    const atCheckout = preCommitCheckout(checkout)
+    writeFileSync(join(checkout, 'scripts/kit/check_file_length.ts'), lengthWitness('exit 23\n'))
     const failed = spawnSync(process.execPath, bunArgs('pre-commit', checkout), {
       ...opts,
       cwd: checkout,
@@ -195,16 +268,11 @@ try {
   const signalCheckout = join(cwd, 'pre-commit')
   const atSignalCheckout = (...args: string[]) => git('-C', signalCheckout, ...args)
   writeFileSync(
-    join(signalCheckout, 'scripts/kit/check_file_length.sh'),
-    `set -eu
-test "$QG_FILE_MODE" = staged
-test -s .git/lefthook-index-tree
-git checkout HEAD -- gone.txt
-test -z "$(git diff --cached --name-status)"
-printf '%s\n%s\n' "$$" "$(pwd)" >"$HOOK_SIGNAL_READY.tmp"
+    join(signalCheckout, 'scripts/kit/check_file_length.ts'),
+    lengthWitness(`printf '%s\\n%s\\n' "$$" "$(pwd)" >"$HOOK_SIGNAL_READY.tmp"
 mv "$HOOK_SIGNAL_READY.tmp" "$HOOK_SIGNAL_READY"
 exec sleep 30
-`,
+`),
   )
   for (const signal of signals) {
     atSignalCheckout('checkout', 'HEAD', '--', 'gone.txt')
@@ -222,6 +290,11 @@ exec sleep 30
       assert.equal(existsSync(join(signalCheckout, '.git/lefthook-index-tree')), false)
     })
   }
+
+  check(
+    'pre-commit scrubs Bun overrides, rejects staged over-cap file and restores D',
+    checkLengthScrub,
+  )
 
   check('linked worktree snapshot and restore preserve non-UTF-8 Git directory bytes', () => {
     const linked = join(temp, 'linked')
