@@ -20,7 +20,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { linkModules } from './lib/fixture-modules'
 import { gateEnv, recipeTasks, rootGateLaunch } from './root-gate-recipe'
-import { toolingSeconds, toolingShardTasks, wideTasks } from './root-gate-tooling'
+import { localTogether, toolingSeconds, toolingShardTasks, wideTasks } from './root-gate-tooling'
 
 const kitScripts = import.meta.dirname
 
@@ -731,7 +731,7 @@ function installOnlyBunfig() {
 
     writeFileSync(bunfig, '[install]\nminimumReleaseAge = 1\nminimumReleaseAgeExcludes = []\n')
     requireSuccess(command(fixture, env, process.execPath, lane))
-    assert.equal(readFileSync(effects, 'utf8'), `${tasks.join('\n')}\n`)
+    assert.deepEqual(readFileSync(effects, 'utf8').split('\n').sort(), ['', ...tasks].sort())
     rmSync(effects)
 
     writeFileSync(bunfig, runShim)
@@ -746,42 +746,53 @@ function installOnlyBunfig() {
     assert.equal(nested.status, 17, `a task's Bun runtime runs the preload\n${nested.stderr}`)
 
     // The guard runs once, at start. The gates config of the task dispatch keeps a root
-    // bunfig.toml that a task writes later away from the Node tasks that follow it.
+    // bunfig.toml that a task writes later away from the Node tasks that follow it. In
+    // `validate:full`, which starts one task at a time, those are the tasks after the first.
     rmSync(bunfig)
     rmSync(effects)
     writeFileSync(
       join(fixture, 'plant.mjs'),
       `import { writeFileSync } from 'node:fs'\nwriteFileSync('bunfig.toml', ${JSON.stringify(runShim)})\n`,
     )
-    manifest.scripts['tooling:first'] = 'node plant.mjs && node task.mjs tooling:first'
-    manifest.scripts['tooling:last'] = 'node task.mjs tooling:last'
+    const full = recipeTasks(manifest.scripts['validate:full'])
+    for (const task of full) manifest.scripts[task] = `node task.mjs ${task}`
+    manifest.scripts[full[0]] = `node plant.mjs && node task.mjs ${full[0]}`
     writeFileSync(manifestPath, JSON.stringify(manifest))
-    requireSuccess(command(fixture, env, process.execPath, lane))
+    requireSuccess(command(fixture, env, process.execPath, ['run', 'validate:full']))
     assert.equal(readFileSync(bunfig, 'utf8'), runShim, 'the first task writes bunfig.toml')
-    assert.equal(readFileSync(effects, 'utf8'), `${tasks.join('\n')}\n`)
+    assert.equal(readFileSync(effects, 'utf8'), `${full.join('\n')}\n`)
 
-    // The same holds in a CI Tooling shard, whose tasks start two at a time. Every task but
-    // tooling:plant first waits for the file, so the shard's third task starts after it exists.
-    rmSync(bunfig)
-    rmSync(effects)
+    // The same holds in the tooling lane, which starts four tasks at a time in a local run and
+    // two in a CI Tooling shard. Every task but tooling:plant first waits for the file, so the
+    // task that takes the first freed slot starts after the file exists.
     writeFileSync(
       join(fixture, 'wait.mjs'),
       "import { existsSync } from 'node:fs'\nconst end = Date.now() + 10000\nwhile (!existsSync('bunfig.toml')) {\n  if (Date.now() > end) process.exit(1)\n  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10)\n}\n",
     )
     const later = Array.from({ length: 6 }, (_, index) => `tooling:later${index}`)
-    manifest.scripts['validate:tooling'] = `${rootGateLaunch} tooling:plant ${later.join(' ')}`
+    const planted = ['tooling:plant', ...later]
+    manifest.scripts['validate:tooling'] = `${rootGateLaunch} ${planted.join(' ')}`
     manifest.scripts['tooling:plant'] = 'node plant.mjs && node task.mjs tooling:plant'
     for (const task of later) manifest.scripts[task] = `node wait.mjs && node task.mjs ${task}`
     writeFileSync(manifestPath, JSON.stringify(manifest))
-    const shards = toolingShardTasks(['tooling:plant', ...later])
+    const shards = toolingShardTasks(planted)
     const index = shards.findIndex((shard) => shard.includes('tooling:plant')) + 1
     const shard = shards[index - 1]
     assert.ok(shard.indexOf('tooling:plant') < 2 && shard.length > 2, `${shard}`)
+    assert.ok(planted.length > localTogether, 'a local run must have a slot to free')
     const receipt = join(fixture, `tooling-${index}.json`)
     const options = ['--ci-tooling-shard', `${index}/3`, '--receipt', receipt]
-    requireSuccess(command(fixture, env, process.execPath, [...lane, '--', ...options]))
-    assert.equal(readFileSync(bunfig, 'utf8'), runShim, 'tooling:plant writes bunfig.toml')
-    assert.deepEqual(readFileSync(effects, 'utf8').split('\n').sort(), ['', ...shard].sort())
+    const runs: [string[], string[]][] = [
+      [lane, planted],
+      [[...lane, '--', ...options], shard],
+    ]
+    for (const [args, ran] of runs) {
+      rmSync(bunfig)
+      rmSync(effects)
+      requireSuccess(command(fixture, env, process.execPath, args))
+      assert.equal(readFileSync(bunfig, 'utf8'), runShim, 'tooling:plant writes bunfig.toml')
+      assert.deepEqual(readFileSync(effects, 'utf8').split('\n').sort(), ['', ...ran].sort())
+    }
   })
 }
 
@@ -835,7 +846,7 @@ function kitWorkspaceBunfig() {
     writeFileSync(manifestPath, JSON.stringify(manifest))
     workspace('apps/acme-web')
     requireSuccess(command(fixture, env, process.execPath, lane))
-    assert.equal(readFileSync(effects, 'utf8'), `${tasks.join('\n')}\n`)
+    assert.deepEqual(readFileSync(effects, 'utf8').split('\n').sort(), ['', ...tasks].sort())
     rmSync(effects)
 
     // turbo keeps a symlinked workspace's name but starts its task in the target directory.
