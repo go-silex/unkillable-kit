@@ -422,6 +422,12 @@ function matrix() {
     'await main()',
   )
   mutateHook(
+    'deletion skip reads only the first record',
+    "stdin.slice(0, -1).split('\\n')",
+    "stdin.slice(0, -1).split('\\n', 1)",
+  )
+  mutateHook('deletion skip ignores submodules', 'return !hasSubmodules(git)', 'return true')
+  mutateHook(
     'lane invocation can span multiple lines',
     "runLane(bun, 'validate:full')",
     'runLane(\n  bun,\n  "validate:full",\n)',

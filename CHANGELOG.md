@@ -4,6 +4,14 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+### Local gates
+
+- A push whose every update deletes a remote ref, such as `git push origin --delete <branch>` or
+  a tag deletion, no longer runs `validate:full` or the tooling lane: it sends no object of the
+  repository. The upstream guard and the secret scan still run. A deletion beside any other
+  update, a push Git reports with no update, or a checkout with submodules keeps both lanes.
+  Products inherit the hook with the Kit upgrade (go-silex/unkillable-kit#338).
+
 ## unkillable-kit/v0.17.0 — 2026-11-30
 
 ### Example Web
