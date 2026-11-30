@@ -6,6 +6,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -334,26 +335,67 @@ function malformedDeclarations(vars: Record<string, string>) {
     [omission(['starer-web']), /"starer-web": unknown Kit App/],
     [omission(['gate-product-api']), /"gate-product-api": unknown Kit App/],
     [omission(['example-api']), /example-api: not omittable/],
+    [
+      '{"version":1,"\\u0061pps":["starter-web"],"apps":["starter-web"]}',
+      /omitted-kit-apps\.json: invalid JSON: .*duplicate decoded keys: "apps"/,
+    ],
+    ['{"version":1,"apps":["starter-web"],}', /omitted-kit-apps\.json: invalid JSON/],
   ] as const) {
     write(declaration, invalid)
     assertOmissionRefused(vars, rule)
   }
+  // D2: eligibility is the inherited omittable_apps; the checkout's own list grants nothing.
+  const zones = join(checkout, ZONES_FILE)
+  const inheritedZones = readFileSync(zones, 'utf8')
+  const granted = { ...JSON.parse(inheritedZones), omittable_apps: [...omittable, 'example-api'] }
+  write(zones, JSON.stringify(granted))
+  write(declaration, omission(['example-api']))
+  assertOmissionRefused(vars, /example-api: not omittable/)
+  write(zones, inheritedZones)
   rmSync(declaration)
   symlinkSync('inheritance.json', declaration)
   assertOmissionRefused(vars, /omitted-kit-apps\.json: must be a regular file, not a symbolic link/)
   rmSync(declaration)
+  mkdirSync(declaration)
+  assertOmissionRefused(vars, /omitted-kit-apps\.json: must be a regular file/)
+  rmSync(declaration, { recursive: true })
   write(declaration, omission(['starter-web']))
+  const product = join(checkout, 'config/product')
+  renameSync(product, `${product}-linked`)
+  symlinkSync('product-linked', product)
+  assertOmissionRefused(vars, /config\/product must be a directory, not a symbolic link/)
+  rmSync(product)
+  renameSync(`${product}-linked`, product)
 }
+
+const dependent = (dependencies: Record<string, string>, section = 'dependencies') =>
+  JSON.stringify({ name: 'gate-product-api', [section]: dependencies })
+const dependsOnStarter = (section: string, dep: string) =>
+  new RegExp(
+    `starter-web: omitted, but apps/gate-product-api/package\\.json ${section} ${dep} depends on its package @fixture/starter-web`,
+  )
 
 function omissionConflicts(vars: Record<string, string>) {
   for (const [file, value, rule] of [
     [
       `${productApp}/package.json`,
-      JSON.stringify({
-        name: 'gate-product-api',
-        devDependencies: { '@fixture/starter-web': '*' },
-      }),
-      /starter-web: omitted, but apps\/gate-product-api\/package\.json devDependencies depends on its package @fixture\/starter-web/,
+      dependent({ '@fixture/starter-web': '*' }, 'devDependencies'),
+      dependsOnStarter('devDependencies', '@fixture/starter-web'),
+    ],
+    [
+      `${productApp}/package.json`,
+      dependent({ 'starter-alias': 'workspace:../starter-web' }),
+      dependsOnStarter('dependencies', 'starter-alias'),
+    ],
+    [
+      `${productApp}/package.json`,
+      dependent({ 'starter-alias': 'workspace:@fixture/starter-web@*' }),
+      dependsOnStarter('dependencies', 'starter-alias'),
+    ],
+    [
+      `${productApp}/package.json`,
+      '{"name":"gate-product-api","dependencies":{"@fixture/starter-web":"*"},"dependencies":{}}',
+      /apps\/gate-product-api\/package\.json: invalid manifest/,
     ],
     [
       'config/product/coverage-order.txt',
@@ -395,6 +437,17 @@ function omissionConflicts(vars: Record<string, string>) {
     /starter-web: declared omitted but present: apps\/starter-web\/node_modules/,
   )
   rmSync(modules)
+  // Bun reads a linked workspace manifest, and so does the dependents check.
+  const shared = join(checkout, 'config/product/shared-manifest.json')
+  write(shared, dependent({ '@fixture/starter-web': '*' }))
+  mkdirSync(join(checkout, productApp), { recursive: true })
+  symlinkSync(
+    '../../config/product/shared-manifest.json',
+    join(checkout, productApp, 'package.json'),
+  )
+  assertOmissionRefused(vars, dependsOnStarter('dependencies', '@fixture/starter-web'))
+  rmSync(join(checkout, productApp, 'package.json'))
+  rmSync(shared)
   const carried = join(checkout, 'apps/starter-api/package.json')
   const before = readFileSync(carried, 'utf8')
   rmSync(carried)
@@ -531,8 +584,19 @@ function verifyOmissions() {
   )
   rmSync(declaration)
   rmSync(join(checkout, marker))
+  // An origin carrying credentials yields its repository, never the credentials.
+  const origin = 'github.com/go-silex/unkillable-kit.git'
+  git('remote', 'set-url', 'origin', `https://fixture-user:secret-placeholder@${origin}`)
+  const resolved = command(['bun', 'run', 'scripts/kit/resolve-tree-identity.ts'], checkout, {
+    GITHUB_REPOSITORY: '',
+  })
+  const said = `${resolved.stdout}${resolved.stderr}`
+  assert.match(said, /go-silex\/unkillable-kit/)
+  assert.doesNotMatch(said, /secret-placeholder|fixture-user/)
+  git('remote', 'set-url', 'origin', `https://${origin}`)
 
-  for (const omitted of [...omittable.map((app) => [app]), omittable]) {
+  const mixed = ['starter-api', 'mcp-example']
+  for (const omitted of [...omittable.map((app) => [app]), mixed, omittable]) {
     git('switch', '-q', '--detach', inherited)
     write(join(checkout, marker), JSON.stringify({ upstreamCommit: inherited }))
     write(declaration, omission(omitted))

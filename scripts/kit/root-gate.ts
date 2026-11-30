@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { lstatSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 import { lockProvenanceRefusal } from './check-lock-provenance'
-import { loadKitApps } from './lib/kit-apps'
+import { loadKitApps } from './lib/kit-apps.ts'
 import {
   committedPaths,
   hasAppManifestAt,
@@ -204,7 +204,7 @@ function coverageReceiptName(workspace: string): string {
 }
 
 function listedCoverage(): string[] {
-  const env: NodeJS.ProcessEnv = { ...process.env, COVERAGE_LIST_ONLY: '1' }
+  const env: NodeJS.ProcessEnv = gateEnv({ ...process.env, COVERAGE_LIST_ONLY: '1' })
   delete env.COVERAGE_LIST_PARTS
   delete env.COVERAGE_LIST_KIT
   delete env.COVERAGE_CHANGED_BASE
@@ -230,7 +230,7 @@ function listedCoverage(): string[] {
 }
 
 function listedPartitions(): Map<string, number> {
-  const env: NodeJS.ProcessEnv = { ...process.env, COVERAGE_LIST_PARTS: '1' }
+  const env: NodeJS.ProcessEnv = gateEnv({ ...process.env, COVERAGE_LIST_PARTS: '1' })
   delete env.COVERAGE_LIST_ONLY
   delete env.COVERAGE_LIST_KIT
   delete env.COVERAGE_CHANGED_BASE
@@ -427,7 +427,8 @@ function joinReceipts(
 }
 
 try {
-  const kitApps = loadKitApps(root)
+  // The Root validates its checkout under its tasks' environment policy (gateEnv).
+  const kitApps = loadKitApps(root, gateEnv())
   if (kitApps.omitted.length)
     console.error(`root-gate: omitted Kit Apps: ${kitApps.omitted.join(', ')}`)
   const refusal = bunfigRefusal(root)

@@ -3,7 +3,7 @@ import { isUtf8 } from 'node:buffer'
 import { execFileSync } from 'node:child_process'
 import { existsSync, lstatSync, readFileSync, statSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { basename, isAbsolute, join, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import type * as KitAppPolicy from './lib/kit-apps'
 import {
   assertChildPath,
@@ -701,22 +701,24 @@ if (alternateExists || gitPaths(['ls-files', '-z', '--', alternateDependabot]).l
 if (dependabotChanged || dependabotPreflight) {
   const renderer = join(checkerDir, 'lib/product-dependabot.ts')
   const loader = join(checkerDir, 'lib/kit-apps.ts')
-  const rendererRequire = createRequire(renderer)
-  const loaderRequire = createRequire(loader)
+  // Bun's own resolver, with the exact specifiers of the inherited sources: the module verified
+  // below is the module Bun loads, never a sibling another extension would select.
+  const imported = (specifier: string, from: string) => () =>
+    Bun.resolveSync(specifier, dirname(from))
   for (const [path, actual, resolveImport] of [
     [canonicalZonesFile, zonesPath],
     [canonicalZonesFile, join(root, canonicalZonesFile)],
     ['scripts/kit/lib/product-dependabot.ts', renderer],
-    ['scripts/kit/lib/kit-apps.ts', loader, () => rendererRequire.resolve('./kit-apps.ts')],
+    ['scripts/kit/lib/kit-apps.ts', loader, imported('./kit-apps.ts', renderer)],
     [
       'scripts/kit/resolve-tree-identity.ts',
       join(checkerDir, 'resolve-tree-identity.ts'),
-      () => loaderRequire.resolve('../resolve-tree-identity'),
+      imported('../resolve-tree-identity.ts', loader),
     ],
     [
       'scripts/kit/lib/jsonc-strict.ts',
       join(checkerDir, 'lib/jsonc-strict.ts'),
-      () => loaderRequire.resolve('./jsonc-strict'),
+      imported('./jsonc-strict.ts', loader),
     ],
   ] as const) {
     try {
@@ -756,11 +758,26 @@ const kitApps = checked(() => {
     const path = `${rev}:${canonicalZonesFile}`
     versions.push(readRoster(appPolicy, path, gitOutput(['show', path])))
   }
+  if (versions.some(({ apps }) => JSON.stringify(apps) !== JSON.stringify(inherited.apps)))
+    die(
+      'Product Kit Apps must match the inherited roster; an exception never removes one (ADR-0027 D4)',
+    )
   if (versions.some(({ omittable }) => JSON.stringify(omittable) !== expected))
     die('Product omittable_apps must match the inherited allowlist (ADR-0027 D2)')
   const apps = appPolicy.loadKitApps(root)
   if (apps.inheritedCommit && apps.inheritedCommit !== baseRef.toLowerCase())
     die(`${appPolicy.OMISSION_FILE}: omission must use the same inherited commit as zero-edit`)
+  // Only the committed declaration authorizes the committed deletions (ADR-0027 D3).
+  const declaration = `:(literal)${appPolicy.OMISSION_FILE}`
+  const uncommitted = [
+    ['diff', '--no-renames', '--name-only', '-z', 'HEAD'],
+    ['diff', '--no-renames', '--cached', '--name-only', '-z', 'HEAD'],
+    ['ls-files', '--others', '-z'],
+  ].some((args) => gitPaths([...args, '--', declaration]).length > 0)
+  if (apps.omitted.length && uncommitted)
+    die(
+      `${appPolicy.OMISSION_FILE}: commit it; HEAD, the index and the worktree must hold one declaration`,
+    )
   return apps
 })
 

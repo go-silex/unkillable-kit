@@ -1,8 +1,8 @@
 import { execFileSync } from 'node:child_process'
-import { lstatSync, readdirSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { resolveTreeIdentity } from '../resolve-tree-identity'
-import { parsePackageManifest } from './jsonc-strict'
+import { lstatSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { join, relative, resolve } from 'node:path'
+import { resolveTreeIdentity } from '../resolve-tree-identity.ts'
+import { parsePackageManifest } from './jsonc-strict.ts'
 
 /**
  * ADR-0027 D3: the only parser of the Kit App roster (`apps/<name>/` entries of
@@ -55,6 +55,8 @@ export type KitApps = KitRoster & {
   carried: string[]
   /** The inherited Kit commit, set when `omitted` is non-empty. */
   inheritedCommit?: string
+  /** The files the omission was validated from: zones, declaration, inheritance marker. */
+  inputs?: string[]
 }
 
 export const kitAppPrefix = (name: string) => `apps/${name}/`
@@ -222,9 +224,19 @@ function lstatOrUndefined(path: string) {
   }
 }
 
-function git(root: string, args: string[]): Buffer {
+/** Like Bun and Coverage, follows symbolic links; undefined when absent or dangling. */
+function statOrUndefined(path: string) {
   try {
-    return execFileSync('git', args, { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] })
+    return statSync(path)
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return
+    throw error
+  }
+}
+
+function git(root: string, args: string[], env: NodeJS.ProcessEnv): Buffer {
+  try {
+    return execFileSync('git', args, { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'] })
   } catch (error) {
     const stderr =
       error instanceof Error && 'stderr' in error ? String(error.stderr ?? '').trim() : ''
@@ -233,11 +245,14 @@ function git(root: string, args: string[]): Buffer {
 }
 
 function readDeclaration(root: string): string | undefined {
-  const path = join(root, OMISSION_FILE)
-  const stat = lstatOrUndefined(path)
+  const stat = lstatOrUndefined(join(root, OMISSION_FILE))
   if (!stat) return undefined
   if (!stat.isFile()) refuse(`${OMISSION_FILE}: must be a regular file, not a symbolic link`)
-  return decode(readFileSync(path), OMISSION_FILE)
+  // lstat follows the directories above the file: none of them may be a link either.
+  for (const dir of ['config', 'config/product'])
+    if (!lstatSync(join(root, dir)).isDirectory())
+      refuse(`${OMISSION_FILE}: ${dir} must be a directory, not a symbolic link`)
+  return decode(readFileSync(join(root, OMISSION_FILE)), OMISSION_FILE)
 }
 
 function walkLeftover(root: string, dir: string): string | undefined {
@@ -256,18 +271,18 @@ function walkLeftover(root: string, dir: string): string | undefined {
 }
 
 /** The first path that makes an omitted App present (ADR-0027 D3), or undefined. */
-export function omittedAppLeftover(root: string, name: string): string | undefined {
+export function omittedAppLeftover(
+  root: string,
+  name: string,
+  env: NodeJS.ProcessEnv = process.env,
+): string | undefined {
   const dir = `apps/${name}`
   // Tracked or staged entries always count; so do untracked files that no ignore rule covers.
-  const listed = git(root, [
-    'ls-files',
-    '-z',
-    '--cached',
-    '--others',
-    '--exclude-standard',
-    '--',
-    `:(literal)${dir}`,
-  ])
+  const listed = git(
+    root,
+    ['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', `:(literal)${dir}`],
+    env,
+  )
     .toString('utf8')
     .split('\0')
     .find(Boolean)
@@ -279,31 +294,43 @@ export function omittedAppLeftover(root: string, name: string): string | undefin
   return walkLeftover(root, dir)
 }
 
-function treeMode(root: string): string {
+function treeMode(root: string, env: NodeJS.ProcessEnv): string {
   try {
-    return resolveTreeIdentity({ root }).mode
+    return resolveTreeIdentity({ root, env }).mode
   } catch (error) {
     return refuse(`${OMISSION_FILE}: ${error instanceof Error ? error.message : error}`)
   }
 }
 
-function inheritedCommit(root: string, zones: Record<string, unknown>): string {
-  if (treeMode(root) !== 'product')
+/** The inherited Kit commit of a Product and the marker that names it. */
+function inheritance(root: string, zones: Record<string, unknown>, env: NodeJS.ProcessEnv) {
+  if (treeMode(root, env) !== 'product')
     refuse(`${OMISSION_FILE}: a Kit tree cannot declare omitted Kit Apps`)
   const marker = zonesPath(zones, 'inheritance_file', DEFAULT_INHERITANCE_FILE)
   const doc: unknown = JSON.parse(decode(readFileSync(join(root, marker)), marker))
-  const sha = String((isObject(doc) && doc.upstreamCommit) || '')
+  const commit = String((isObject(doc) && doc.upstreamCommit) || '')
     .trim()
     .toLowerCase()
-  if (!/^[0-9a-f]{40}$/.test(sha)) refuse(`${marker}: upstreamCommit must be a full commit SHA`)
-  return sha
+  if (!/^[0-9a-f]{40}$/.test(commit)) refuse(`${marker}: upstreamCommit must be a full commit SHA`)
+  return { commit, marker }
 }
 
-function inheritedPackageName(root: string, commit: string, name: string): string {
+/** The roster at the inherited commit: its `omittable_apps` is the only eligibility (D2). */
+function inheritedRoster(root: string, commit: string, env: NodeJS.ProcessEnv): KitRoster {
+  const source = `${ZONES_FILE} at the inherited commit ${commit}`
+  return parseKitRoster(decode(git(root, ['show', `${commit}:${ZONES_FILE}`], env), source), source)
+}
+
+function inheritedPackageName(
+  root: string,
+  commit: string,
+  name: string,
+  env: NodeJS.ProcessEnv,
+): string {
   const path = `apps/${name}/package.json`
   let manifest: unknown
   try {
-    manifest = JSON.parse(decode(git(root, ['show', `${commit}:${path}`]), path))
+    manifest = JSON.parse(decode(git(root, ['show', `${commit}:${path}`], env), path))
   } catch (error) {
     return refuse(
       `${name}: cannot read its manifest at the inherited commit ${commit}: ${error instanceof Error ? error.message : error}`,
@@ -314,64 +341,111 @@ function inheritedPackageName(root: string, commit: string, name: string): strin
   return manifest.name
 }
 
+/** Strict JSON, as Bun reads it: a duplicate key is refused rather than silently resolved. */
 function readManifest(root: string, path: string): Record<string, unknown> {
-  const value: unknown = JSON.parse(decode(readFileSync(join(root, path)), path))
+  let value: unknown
+  try {
+    value = parsePackageManifest(decode(readFileSync(join(root, path)), path))
+  } catch (error) {
+    if (error instanceof KitAppsError) throw error
+    refuse(`${path}: invalid manifest: ${error instanceof Error ? error.message : error}`)
+  }
   if (!isObject(value)) refuse(`${path} must be a JSON object`)
   return value
 }
 
-function workspaceBases(root: string): string[] {
+/** The workspace directories Bun discovers: literal entries and `<base>/*` globs, links followed. */
+function workspaceDirs(root: string): string[] {
   const workspaces = readManifest(root, 'package.json').workspaces
   const globs: unknown[] = Array.isArray(workspaces)
     ? workspaces
     : isObject(workspaces) && Array.isArray(workspaces.packages)
       ? workspaces.packages
       : []
-  return globs.map((glob) => {
-    const base = typeof glob === 'string' ? /^([^*]+)\/\*$/.exec(glob)?.[1] : undefined
-    return base ?? refuse(`package.json: unsupported workspace pattern ${JSON.stringify(glob)}`)
+  return globs.flatMap((glob) => {
+    const base = typeof glob === 'string' ? glob.replace(/\/\*$/, '') : undefined
+    if (base === undefined || !base || /[*?[\]{}!]/.test(base))
+      refuse(`package.json: unsupported workspace pattern ${JSON.stringify(glob)}`)
+    if (base === glob) return [base]
+    if (!statOrUndefined(join(root, base))?.isDirectory()) return []
+    return readdirSync(join(root, base))
+      .sort()
+      .map((name) => `${base}/${name}`)
   })
 }
 
 /** Manifests Bun reads besides the omitted Apps: the root and every discovered workspace. */
 function remainingManifests(root: string): string[] {
   const manifests = ['package.json']
-  for (const base of workspaceBases(root)) {
-    if (!lstatOrUndefined(join(root, base))?.isDirectory()) continue
-    const names = readdirSync(join(root, base), { withFileTypes: true })
-      .filter((entry) => entry.isDirectory())
-      .map((entry) => entry.name)
-      .sort()
-    for (const name of names) {
-      const path = `${base}/${name}/package.json`
-      if (lstatOrUndefined(join(root, path))?.isFile()) manifests.push(path)
-    }
+  for (const dir of workspaceDirs(root)) {
+    const path = `${dir}/package.json`
+    if (statOrUndefined(join(root, path))?.isFile()) manifests.push(path)
   }
   return manifests
 }
 
-function refuseDependents(root: string, packages: Map<string, string>) {
+/** `workspace:`, `file:`, `link:` and `npm:` specs name a package or a directory, not a range. */
+function specTarget(spec: unknown): { protocol: string; target: string } | undefined {
+  const match = typeof spec === 'string' ? /^(workspace|file|link|npm):(.+)$/.exec(spec) : null
+  return match ? { protocol: match[1], target: match[2] } : undefined
+}
+
+/** Whether one dependency entry of `manifest` reaches the package or the directory of an App. */
+function reachesApp(
+  root: string,
+  manifest: string,
+  dep: string,
+  spec: unknown,
+  [name, pkg]: [string, string],
+) {
+  if (dep === pkg) return true
+  const alias = specTarget(spec)
+  if (!alias) return false
+  const { protocol, target } = alias
+  if (target === pkg || target.startsWith(`${pkg}@`)) return true
+  const path =
+    protocol === 'file' ||
+    target.startsWith('.') ||
+    target.startsWith('/') ||
+    (protocol === 'workspace' && target.includes('/') && !target.startsWith('@'))
+  if (!path) return false
+  // Bun resolves a relative target from the workspace directory, even for a linked manifest.
+  const dir = join(root, manifest, '..')
+  return isUnderKitApp(relative(root, resolve(dir, target)).replaceAll('\\', '/'), name)
+}
+
+function refuseSection(root: string, path: string, section: string, deps: object, apps: AppPkgs) {
+  for (const app of apps)
+    for (const [dep, spec] of Object.entries(deps))
+      if (reachesApp(root, path, dep, spec, app))
+        refuse(`${app[0]}: omitted, but ${path} ${section} ${dep} depends on its package ${app[1]}`)
+}
+
+type AppPkgs = Map<string, string>
+
+function refuseDependents(root: string, packages: AppPkgs) {
   for (const path of remainingManifests(root)) {
     const manifest = readManifest(root, path)
     for (const section of dependencySections) {
       const deps = manifest[section]
-      if (!isObject(deps)) continue
-      for (const [app, pkg] of packages)
-        if (Object.hasOwn(deps, pkg))
-          refuse(`${app}: omitted, but ${path} ${section} depends on its package ${pkg}`)
+      if (isObject(deps)) refuseSection(root, path, section, deps, packages)
     }
   }
 }
 
+/** A Product declaration file; Coverage and zero-edit follow a link to it, and so does this. */
+function declarationText(root: string, file: string): string | undefined {
+  const stat = statOrUndefined(join(root, file))
+  if (!stat) return undefined
+  if (!stat.isFile()) refuse(`${file} must be a file`)
+  return decode(readFileSync(join(root, file)), file)
+}
+
 /** Product text declarations (`<tier> <workspace>`, `<workspace> <count>`): shell-style fields. */
 function refuseDeclaredLines(root: string, file: string, omitted: string[]) {
-  const stat = lstatOrUndefined(join(root, file))
-  if (!stat) return
-  if (!stat.isFile()) refuse(`${file} must be a regular file`)
-  const lines = decode(readFileSync(join(root, file)), file)
-    .replaceAll('\0', '')
-    .split('\n')
-  for (const [index, raw] of lines.entries()) {
+  const text = declarationText(root, file)
+  if (text === undefined) return
+  for (const [index, raw] of text.replaceAll('\0', '').split('\n').entries()) {
     const fields = raw
       .split('#', 1)[0]
       .split(/[ \t]+/)
@@ -384,12 +458,11 @@ function refuseDeclaredLines(root: string, file: string, omitted: string[]) {
 }
 
 function refuseExceptions(root: string, file: string, omitted: string[]) {
-  const stat = lstatOrUndefined(join(root, file))
-  if (!stat) return
-  if (!stat.isFile()) refuse(`${file} must be a regular file`)
+  const text = declarationText(root, file)
+  if (text === undefined) return
   let doc: unknown
   try {
-    doc = JSON.parse(decode(readFileSync(join(root, file)), file))
+    doc = JSON.parse(text)
   } catch (error) {
     refuse(`${file}: invalid JSON: ${error instanceof Error ? error.message : error}`)
   }
@@ -401,17 +474,7 @@ function refuseExceptions(root: string, file: string, omitted: string[]) {
   }
 }
 
-/**
- * The Kit Apps of a checkout, after validating the omission declaration against the tree
- * (ADR-0027 D3). Throws a KitAppsError naming the App and the rule.
- */
-export function loadKitApps(root: string): KitApps {
-  const zones = zonesAt(root)
-  const roster = rosterOf(zones, ZONES_FILE)
-  const text = readDeclaration(root)
-  const commit = text === undefined ? undefined : inheritedCommit(root, zones)
-  const omitted = text === undefined ? [] : parseOmissionDeclaration(text, roster)
-  const carried = roster.apps.filter((name) => !omitted.includes(name))
+function refuseMissingCarried(root: string, carried: string[]) {
   for (const name of carried) {
     const manifest = `apps/${name}/package.json`
     if (!lstatOrUndefined(join(root, manifest))?.isFile())
@@ -419,15 +482,36 @@ export function loadKitApps(root: string): KitApps {
         `${name}: undeclared omission: ${manifest} is missing; restore the App from the inherited commit, or declare it in ${OMISSION_FILE}`,
       )
   }
-  if (!commit) return { ...roster, omitted, carried }
+}
+
+/**
+ * The Kit Apps of a checkout, after validating the omission declaration against the tree
+ * (ADR-0027 D3). Throws a KitAppsError naming the App and the rule. Git runs with `env`: Root
+ * passes its tasks' environment, lock stability its no-lazy-fetch one.
+ */
+export function loadKitApps(root: string, env: NodeJS.ProcessEnv = process.env): KitApps {
+  const zones = zonesAt(root)
+  const roster = rosterOf(zones, ZONES_FILE)
+  const text = readDeclaration(root)
+  if (text === undefined) {
+    refuseMissingCarried(root, roster.apps)
+    return { ...roster, omitted: [], carried: roster.apps }
+  }
+  const { commit, marker } = inheritance(root, zones, env)
+  const omitted = parseOmissionDeclaration(text, inheritedRoster(root, commit, env))
+  const carried = roster.apps.filter((name) => !omitted.includes(name))
+  refuseMissingCarried(root, carried)
   for (const name of omitted) {
-    const leftover = omittedAppLeftover(root, name)
+    const leftover = omittedAppLeftover(root, name, env)
     if (leftover) refuse(`${name}: declared omitted but present: ${leftover}`)
   }
-  const packages = new Map(omitted.map((name) => [name, inheritedPackageName(root, commit, name)]))
+  const packages = new Map(
+    omitted.map((name) => [name, inheritedPackageName(root, commit, name, env)]),
+  )
   refuseDependents(root, packages)
   refuseDeclaredLines(root, COVERAGE_ORDER_FILE, omitted)
   refuseDeclaredLines(root, PARTITIONS_FILE, omitted)
   refuseExceptions(root, zonesPath(zones, 'exceptions_file', DEFAULT_EXCEPTIONS_FILE), omitted)
-  return { ...roster, omitted, carried, inheritedCommit: commit }
+  const inputs = [ZONES_FILE, OMISSION_FILE, marker]
+  return { ...roster, omitted, carried, inheritedCommit: commit, inputs }
 }

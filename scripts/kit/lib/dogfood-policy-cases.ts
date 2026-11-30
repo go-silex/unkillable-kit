@@ -272,6 +272,29 @@ export async function omissionCases(f: Fixture, tree: string) {
     1,
     'must match the inherited allowlist',
   )
+  await f.git(tree, 'restore', '--staged', '--', zonesFile)
+  // The zones exception above stays active: it never removes a carried App from the roster.
+  mutateZones(tree, (policy) => {
+    policy.protected_prefixes = policy.protected_prefixes.filter(
+      (prefix) => prefix !== 'apps/example-api/',
+    )
+  })
+  await f.assertZero(
+    'exception cannot remove a carried Kit App from the roster',
+    tree,
+    1,
+    'Product Kit Apps must match the inherited roster',
+  )
+  write(tree, zonesFile, originalZones)
+  rmSync(join(tree, 'override-zones.json'))
+  await f.git(tree, 'rm', '-q', '--cached', '--', OMISSION_FILE)
+  await f.git(tree, 'commit', '-q', '-m', 'chore: keep the declaration out of HEAD')
+  await f.assertZero(
+    'an uncommitted declaration cannot authorize a committed deletion',
+    tree,
+    1,
+    'HEAD, the index and the worktree must hold one declaration',
+  )
 }
 
 export async function stackCases(f: Fixture, work: string) {

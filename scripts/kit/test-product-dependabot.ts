@@ -592,6 +592,19 @@ await lifecycleFixtures(
         rmSync(join(repo, exceptions))
       })
     }
+    suite.test('an ignored sibling with another extension never replaces a policy module', () => {
+      const decoys = ['scripts/kit/resolve-tree-identity.jsx', 'scripts/kit/lib/jsonc-strict.jsx']
+      appendFileSync(join(repo, '.git/info/exclude'), `${decoys.map((d) => `/${d}`).join('\n')}\n`)
+      for (const decoy of decoys)
+        write(decoy, 'throw new Error("decoy policy module loaded")\nexport {}\n')
+      const preflight = check(product, '--product-dependabot-preflight')
+      const result = generate()
+      for (const decoy of decoys) rmSync(join(repo, decoy))
+      for (const run of [preflight, result]) {
+        pass(run)
+        assert.doesNotMatch(run.stdout + run.stderr, /decoy policy module loaded/)
+      }
+    })
     suite.test('renaming a protected manifest cannot hide ownership drift', () => {
       mkdirSync(join(repo, 'apps/product-rename'))
       git('mv', 'packages/core/package.json', 'apps/product-rename/package.json')

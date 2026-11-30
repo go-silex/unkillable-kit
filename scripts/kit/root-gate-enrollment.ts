@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { kitAppPrefix, readKitRoster } from './lib/kit-apps'
+import { kitAppPrefix, readKitRoster } from './lib/kit-apps.ts'
 
 export function kitAppPrefixes(root: string): Set<string> {
   return new Set(readKitRoster(root).apps.map(kitAppPrefix))

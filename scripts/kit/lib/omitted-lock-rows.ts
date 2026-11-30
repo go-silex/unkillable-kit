@@ -6,16 +6,18 @@ import { parseJsoncStrict } from './jsonc-strict.ts'
  * that pruning: the install removes the omitted workspaces the candidate still holds and keeps
  * every other workspace row and top-level key; every remaining workspace resolves every
  * dependency, transitively, to the same package rows as before (Bun may re-hoist a package the
- * omitted workspaces shared); the candidate holds no row that no workspace reaches and the
- * result none that no remaining workspace reaches; each pruned workspace row is the one the
- * inherited Kit lock holds. A lock already without these rows needs no tolerance.
+ * omitted workspaces shared, drop an optional or peer resolution to a row it prunes, and clear
+ * the `unresolved` marker of an optional dependency it no longer sees); the candidate holds no
+ * row that no workspace reaches and the result none that no remaining workspace reaches; each
+ * pruned workspace row, and each row the install discards from the omitted workspaces, is one
+ * the inherited Kit lock holds. A lock already without these rows needs no tolerance.
  */
 
 export type LockOmission = {
   /** `apps/<name>` workspace keys of the omitted Kit Apps. */
   paths: string[]
-  /** The `workspaces` rows of bun.lock at the inherited Kit commit. */
-  inheritedWorkspaces: () => Record<string, unknown>
+  /** The text of bun.lock at the inherited Kit commit. */
+  inheritedLock: () => string
 }
 
 type Lock = Record<string, unknown> & {
@@ -23,12 +25,16 @@ type Lock = Record<string, unknown> & {
   packages: Record<string, unknown>
 }
 
-const SECTIONS = ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies']
+// Bun may leave an optional or peer edge unresolved; a required edge always resolves.
+const OPTIONAL_SECTIONS = ['optionalDependencies', 'peerDependencies']
+const SECTIONS = [...OPTIONAL_SECTIONS, 'dependencies', 'devDependencies']
 const WORKSPACE_LINK = /^(?:@[^/@]+\/)?[^@/]+@workspace:(.*)$/
 const WORKSPACE = 'workspace:'
 const PACKAGE = 'package:'
 /** Edge label of a workspace's own link row, and of a link row's workspace. */
 const LINK = '\0link'
+const DIFFERS =
+  'differs from the inherited Kit lock; a Product never edits the rows of an omitted Kit App (bun install prunes them)'
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -50,14 +56,6 @@ function nameSegments(key: string): string[] {
   return names
 }
 
-function dependencyNames(holder: unknown): string[] {
-  if (!isRecord(holder)) return []
-  return SECTIONS.flatMap((section) => {
-    const deps = holder[section]
-    return isRecord(deps) ? Object.keys(deps) : []
-  })
-}
-
 /** Bun resolves a dependency from the innermost nesting scope outwards, then hoisted. */
 function resolveKey(lock: Lock, scope: string[], dep: string): string | undefined {
   for (let depth = scope.length; depth >= 0; depth--) {
@@ -67,15 +65,28 @@ function resolveKey(lock: Lock, scope: string[], dep: string): string | undefine
   return undefined
 }
 
-type Edges = Map<string, string | undefined>
+type Edge = { target?: string; optional: boolean }
+type Edges = Map<string, Edge>
 
 function dependencyEdges(lock: Lock, scope: string[], holder: unknown, edges: Edges): Edges {
-  for (const dep of dependencyNames(holder)) {
-    const key = resolveKey(lock, scope, dep)
-    edges.set(dep, key === undefined ? undefined : PACKAGE + key)
+  if (!isRecord(holder)) return edges
+  const unresolved = Array.isArray(holder.unresolved) ? holder.unresolved : []
+  // Required sections come last: a name a required section lists is a required edge.
+  for (const section of SECTIONS) {
+    const deps = holder[section]
+    if (!isRecord(deps)) continue
+    const optional = OPTIONAL_SECTIONS.includes(section)
+    for (const dep of Object.keys(deps)) {
+      // Bun clears even a visible resolution of an optional dependency it lists as unresolved.
+      const cleared = section === 'optionalDependencies' && unresolved.includes(dep)
+      const key = cleared ? undefined : resolveKey(lock, scope, dep)
+      edges.set(dep, { target: key === undefined ? undefined : PACKAGE + key, optional })
+    }
   }
   return edges
 }
+
+const link = (target?: string): Edges => new Map([[LINK, { target, optional: false }]])
 
 /** A node's resolved edges by label: each dependency name, plus the link between a workspace and its row. */
 function edgesOf(lock: Lock, node: string): Edges {
@@ -84,14 +95,14 @@ function edgesOf(lock: Lock, node: string): Edges {
     const row = lock.workspaces[path]
     const name = isRecord(row) && typeof row.name === 'string' && path !== '' ? row.name : undefined
     if (name === undefined) return dependencyEdges(lock, [], row, new Map())
-    const link = Object.hasOwn(lock.packages, name) ? PACKAGE + name : undefined
-    return dependencyEdges(lock, [name], row, new Map([[LINK, link]]))
+    const target = Object.hasOwn(lock.packages, name) ? PACKAGE + name : undefined
+    return dependencyEdges(lock, [name], row, link(target))
   }
   const key = node.slice(PACKAGE.length)
   const entry = lock.packages[key]
   if (!Array.isArray(entry)) return new Map()
-  const link = typeof entry[0] === 'string' ? WORKSPACE_LINK.exec(entry[0]) : null
-  if (link) return new Map([[LINK, WORKSPACE + link[1]]])
+  const workspace = typeof entry[0] === 'string' ? WORKSPACE_LINK.exec(entry[0]) : null
+  if (workspace) return link(WORKSPACE + workspace[1])
   return dependencyEdges(lock, nameSegments(key), entry.slice(1).find(isRecord), new Map())
 }
 
@@ -102,10 +113,20 @@ function reachable(lock: Lock, workspaces: string[]): Set<string> {
   for (let node = pending.pop(); node !== undefined; node = pending.pop()) {
     if (seen.has(node)) continue
     seen.add(node)
-    for (const target of edgesOf(lock, node).values()) if (target) pending.push(target)
+    for (const { target } of edgesOf(lock, node).values()) if (target) pending.push(target)
   }
   const keys = [...seen].filter((node) => node.startsWith(PACKAGE))
   return new Set(keys.map((node) => node.slice(PACKAGE.length)))
+}
+
+/** A row without the `unresolved` marker, which the install clears with the rows it prunes. */
+function comparable(entry: unknown): unknown {
+  if (!Array.isArray(entry)) return entry
+  return entry.map((item) => {
+    if (!(isRecord(item) && Object.hasOwn(item, 'unresolved'))) return item
+    const { unresolved: _cleared, ...rest } = item
+    return rest
+  })
 }
 
 function nodeMismatch(before: Lock, after: Lock, from: string, to: string): string | undefined {
@@ -113,13 +134,17 @@ function nodeMismatch(before: Lock, after: Lock, from: string, to: string): stri
     return from === to ? undefined : `${from.slice(WORKSPACE.length)} links elsewhere`
   const key = from.slice(PACKAGE.length)
   const entry = after.packages[to.slice(PACKAGE.length)]
-  return Bun.deepEquals(before.packages[key], entry, true)
+  return Bun.deepEquals(comparable(before.packages[key]), comparable(entry), true)
     ? undefined
     : `package ${key} no longer resolves to the same row`
 }
 
-function edgeMismatch(from: string, label: string, target?: string, other?: string) {
-  if ((target === undefined) === (other === undefined)) return
+function edgeMismatch(after: Lock, from: string, label: string, prior?: Edge, next?: Edge) {
+  const target = prior?.target
+  if ((target === undefined) === (next?.target === undefined)) return
+  // The install leaves an optional or peer edge unresolved once it prunes the row it reached.
+  if (target && prior?.optional && !Object.hasOwn(after.packages, target.slice(PACKAGE.length)))
+    return
   const what = label === LINK ? 'its link' : label
   return `${from.replace(/^[^:]+:/, '')}: ${what} ${target ? 'no longer resolves' : 'now resolves'}`
 }
@@ -134,11 +159,13 @@ function resolutionMismatch(before: Lock, after: Lock, workspaces: string[]) {
     seen.add(`${from}\0${to}`)
     const mismatch = nodeMismatch(before, after, from, to)
     if (mismatch) return mismatch
+    const prior = edgesOf(before, from)
     const next = edgesOf(after, to)
-    for (const [label, target] of edgesOf(before, from)) {
-      const other = next.get(label)
-      const edge = edgeMismatch(from, label, target, other)
+    for (const label of new Set([...prior.keys(), ...next.keys()])) {
+      const edge = edgeMismatch(after, from, label, prior.get(label), next.get(label))
       if (edge) return edge
+      const target = prior.get(label)?.target
+      const other = next.get(label)?.target
       if (target && other) pending.push([target, other])
     }
   }
@@ -170,14 +197,26 @@ function unreachableRow(lock: Lock, what: string): string | undefined {
   return row === undefined ? undefined : `package ${row} ${what}`
 }
 
-function inheritedMismatch(before: Lock, pruned: string[], omission: LockOmission) {
-  const inherited = omission.inheritedWorkspaces()
+const rowSet = (rows: Iterable<unknown>, read: (row: unknown) => unknown = (row) => row) =>
+  new Set([...rows].map((row) => JSON.stringify(read(row))))
+
+/**
+ * The pruned workspace rows, and every row the omitted workspaces reach that the install
+ * discards (its link row included), are rows of the inherited Kit lock, wherever it keys them.
+ */
+function inheritedMismatch(before: Lock, after: Lock, pruned: string[], omission: LockOmission) {
+  const inherited = parseLockRows(omission.inheritedLock())
   const edited = pruned.find(
-    (path) => !Bun.deepEquals(before.workspaces[path], inherited[path], true),
+    (path) => !Bun.deepEquals(before.workspaces[path], inherited.workspaces[path], true),
   )
-  return edited === undefined
-    ? undefined
-    : `workspace ${edited} differs from the inherited Kit lock; a Product never edits the rows of an omitted Kit App`
+  if (edited !== undefined) return `workspace ${edited} ${DIFFERS}`
+  const kept = rowSet(Object.values(after.packages), comparable)
+  const known = rowSet(Object.values(inherited.packages))
+  const row = [...reachable(before, pruned)].find((key) => {
+    const entry = before.packages[key]
+    return !(kept.has(JSON.stringify(comparable(entry))) || known.has(JSON.stringify(entry)))
+  })
+  return row === undefined ? undefined : `package ${row} ${DIFFERS}`
 }
 
 /**
@@ -201,6 +240,6 @@ export function omissionPruningMismatch(
     unreachableRow(before, 'is reachable from no workspace') ??
     unreachableRow(after, 'added') ??
     resolutionMismatch(before, after, kept) ??
-    inheritedMismatch(before, pruned, omission)
+    inheritedMismatch(before, after, pruned, omission)
   )
 }
