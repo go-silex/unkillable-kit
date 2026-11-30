@@ -4,6 +4,16 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+### Dependencies
+
+- Update Wrangler to 4.169.0 with regenerated Worker declarations for every Kit Worker
+  (go-silex/unkillable-kit#362). The workerd 1.20261127.1 declarations add the OIDC token and
+  RealtimeKit binding types and remove no declaration. Worker uploads now send `database_id` for
+  D1 bindings; Wrangler configuration is unchanged.
+- **Product action:** If a Product Worker App commits its Wrangler declarations and checks them
+  with `wrangler types --check`, run `bun run types` in that App after the upgrade and commit the
+  result. Apps scaffolded by the Kit generate their declarations before each `typecheck`.
+
 ## unkillable-kit/v0.20.0 — 2026-11-30
 
 ### Dependencies
@@ -21,13 +31,6 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   reauthorization to retire them revokes them explicitly, as the `@kit/mcp` README describes
   (`listUserGrants`, `revokeGrant`). A rollback to 1.3.x does not reliably make reauthorization
   retire the CIMD OAuth grants that 1.4.0 wrote: revoke them explicitly there too.
-- Update Wrangler to 4.169.0 with regenerated Worker declarations for every Kit Worker
-  (go-silex/unkillable-kit#362). The workerd 1.20261127.1 declarations add the OIDC token and
-  RealtimeKit binding types and remove no declaration. Worker uploads now send `database_id` for
-  D1 bindings; Wrangler configuration is unchanged.
-- **Product action:** If a Product Worker App commits its Wrangler declarations and checks them
-  with `wrangler types --check`, run `bun run types` in that App after the upgrade and commit the
-  result. Apps scaffolded by the Kit generate their declarations before each `typecheck`.
 
 ### Auth
 
