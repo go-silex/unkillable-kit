@@ -118,8 +118,8 @@ pass 'already up to date'
 fixture clean
 mkdir -p "$dir/product/scripts/kit/lib"
 cp "$ROOT/commitlint.config.ts" "$dir/product/"
-cp "$ROOT/scripts/kit/lefthook-commit-msg.sh" "$dir/product/scripts/kit/"
-cp "$ROOT/scripts/kit/lib/bare-issue-ref.ts" "$dir/product/scripts/kit/lib/"
+cp "$ROOT/scripts/kit/lefthook-commit-msg.ts" "$dir/product/scripts/kit/"
+cp "$ROOT"/scripts/kit/lib/{bare-issue-ref,hook-runtime}.ts "$dir/product/scripts/kit/lib/"
 git -C "$dir/product" add commitlint.config.ts scripts/kit
 git -C "$dir/product" commit -qm 'chore(test): add the Kit commitlint config'
 printf '/node_modules\n' >> "$dir/product/.git/info/exclude"
@@ -127,7 +127,7 @@ ln -s "$ROOT/node_modules" "$dir/product/node_modules"
 # Use the same command as Lefthook's commit-msg gate, without unrelated hooks.
 cat > "$dir/product/.git/hooks/commit-msg" <<'HOOK'
 #!/usr/bin/env bash
-exec bash scripts/kit/lefthook-commit-msg.sh "$1"
+exec bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install scripts/kit/lefthook-commit-msg.ts "$1"
 HOOK
 chmod +x "$dir/product/.git/hooks/commit-msg"
 advance

@@ -38,6 +38,15 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 - The ordered coverage and local one-shot design-system smoke runners now use Bun and TypeScript.
   `bun run test:coverage` and `bun run test:e2e:ci` are unchanged (go-silex/unkillable-kit#306).
 - The file-length, folder-size, Zod-major, AGENTS ADR and Wrangler migrations checks now run on Bun. Existing package commands, environment controls and Product exemption registers are unchanged (go-silex/unkillable-kit#306).
+- The Lefthook hooks, the TruffleHog check, actionlint, CI install, the inheritance preflight, the
+  staging push and the worktree helpers run on Bun and TypeScript (go-silex/unkillable-kit#306).
+- **Product action:** Before go-silex/unkillable-kit#308, point Product CI at
+  `scripts/kit/ci-install.ts` and `.dev/stack.yml` `commands.worktree_setup` and
+  `commands.worktree_teardown` at `scripts/kit/worktree-setup.ts` and
+  `scripts/kit/worktree-teardown.ts`, launched with
+  `bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install`. Keep the setup shim until
+  the stack contract accepts the new command alongside `worktree.setup`. The old paths delegate to
+  Bun until removal (go-silex/unkillable-kit#306).
 
 ## unkillable-kit/v0.16.0 — 2026-11-29
 

@@ -55,6 +55,7 @@ export const toolingSeconds: ReadonlyMap<string, number> = new Map([
   ['test:merge-gate', 1],
   ['test:deny-upstream', 1],
   ['test:lefthook-deletes', 1],
+  ['test:worktree-hooks', 1], // Local median of three runs, rounded as above; no hosted samples yet.
   ['test:hermetic-git', 1],
   ['test:folder-size', 1],
   ['test:ci-preflight', 1],

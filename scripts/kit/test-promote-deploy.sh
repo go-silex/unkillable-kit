@@ -4,6 +4,8 @@
 # that exact SHA. `gh` is stubbed with per-SHA workflow-run fixtures and fails on any other query;
 # git runs against a local bare "origin". The harness plays the workflow's push step.
 set -euo pipefail
+for git_env in "${!GIT_@}"; do unset "$git_env"; done
+export GIT_CONFIG_NOSYSTEM=1
 # shellcheck source=lib/hermetic-git.sh
 source "$(cd "$(dirname "$0")" && pwd -P)/lib/hermetic-git.sh"
 
@@ -1781,7 +1783,8 @@ AL_STUBS="${TMP}/actionlint-fetch-bin"
 AL_ARCHIVE="${TMP}/actionlint-fetch-archive"
 AL_MOVES="${TMP}/actionlint-fetch-moves"
 mkdir -p "${AL_TREE}/scripts/kit" "${AL_TREE}/config/kit" "$AL_STUBS" "$AL_ARCHIVE"
-cp "${ROOT}/scripts/kit/actionlint-check.sh" "${AL_TREE}/scripts/kit/"
+cp "${ROOT}/scripts/kit/actionlint-check.ts" "${AL_TREE}/scripts/kit/"
+cp "${ROOT}/config/kit/bunfig.gates.toml" "${AL_TREE}/config/kit/"
 : >"${AL_TREE}/config/kit/actionlint.yaml"
 cat >"${AL_ARCHIVE}/actionlint" <<'EOF'
 #!/usr/bin/env bash
@@ -1830,11 +1833,11 @@ exec "${AL_REAL_MV:?}" "$@"
 EOF
 chmod +x "${AL_STUBS}/curl" "${AL_STUBS}/mv"
 # Resolved before the stub folder is on PATH: the stub would otherwise run itself.
-AL_REAL_MV="$(command -v mv)"
+AL_REAL_MV="$(type -P mv)"
 RC=0
 OUT="$(PATH="${AL_STUBS}:${PATH}" AL_FIXTURE_ARCHIVE="${AL_ARCHIVE}/actionlint.tar.gz" \
   AL_MOVE_LOG="$AL_MOVES" AL_REAL_MV="$AL_REAL_MV" \
-  bash "${AL_TREE}/scripts/kit/actionlint-check.sh" workflow.yml 2>&1)" || RC=$?
+  bun --no-install --no-env-file --config="${AL_TREE}/config/kit/bunfig.gates.toml" "${AL_TREE}/scripts/kit/actionlint-check.ts" workflow.yml 2>&1)" || RC=$?
 AL_DIR="$(printf '%s\n' "${AL_TREE}/.cache/actionlint/0.0.0-fixture"/*)"
 if [[ "$RC" -eq 0 && "$OUT" == *"fixture actionlint ran: workflow.yml"* &&
   "$(cat "$AL_MOVES" 2>/dev/null)" == "${AL_DIR}"$'\n'"${AL_DIR}" &&
@@ -1845,9 +1848,30 @@ else
   echo "$OUT" >&2
 fi
 
-# An install that is interrupted takes its staged copy away: no later run removes a name it did
-# not make. The installer gets a SIGTERM before its copy has opened the staged name; the copy then
-# runs to its end, and the folder stays empty.
+# Exercise the production --check launcher against a probe at the actionlint CLI boundary.
+AL_LAUNCH="${TMP}/actionlint-launch"
+mkdir -p "${AL_LAUNCH}/scripts/kit" "${AL_LAUNCH}/config/kit"
+cp "$SCRIPT" "${AL_LAUNCH}/scripts/kit/"
+cp "${ROOT}/config/kit/bunfig.gates.toml" "${AL_LAUNCH}/config/kit/"
+ln -s "${ROOT}/scripts/kit/lib" "${AL_LAUNCH}/scripts/kit/lib"
+cat >"${AL_LAUNCH}/scripts/kit/actionlint-check.ts" <<'EOF'
+if (!process.execArgv.includes('--no-install')) {
+  console.error('actionlint launch did not disable automatic package installation')
+  process.exit(79)
+}
+await Bun.write(process.env.AL_LAUNCH_MARKER!, 'actionlint executed\n')
+EOF
+SCRIPT="${AL_LAUNCH}/scripts/kit/promote-deploy.ts" \
+  check_tree "$KIT_OK" AL_LAUNCH_MARKER="${AL_LAUNCH}/ran"
+if [[ "$RC" -eq 0 && -f "${AL_LAUNCH}/ran" ]]; then
+  ok "promote-deploy launches actionlint with --no-install"
+else
+  ko "promote-deploy actionlint launcher (rc=$RC)"
+  echo "$OUT" >&2
+fi
+
+# Parent-only TERM must let the foreground copy finish before removing the staged file.
+# Group interruption instead reaches both the installer and its foreground command.
 cat >"${AL_STUBS}/cp" <<'EOF'
 #!/usr/bin/env bash
 # Waits to be released before it copies onto the staged name, and leaves a mark once that copy
@@ -1855,53 +1879,158 @@ cat >"${AL_STUBS}/cp" <<'EOF'
 if [[ "$(basename -- "${@: -1}")" != .actionlint.* ]]; then
   exec "${AL_REAL_CP:?}" "$@"
 fi
-: >"${AL_PAUSE:?}/paused"
+printf '%s\n%s\n' "$$" "${@: -1}" >"${AL_PAUSE:?}/staged.tmp"
+"${AL_REAL_MV:?}" "${AL_PAUSE}/staged.tmp" "${AL_PAUSE}/staged"
+if [[ "${AL_INTERRUPT_SCOPE}" != parent ]]; then
+  exec sleep 30
+fi
 for _ in $(seq 1 300); do
-  [ -e "${AL_PAUSE}/release" ] && break
+  if [[ -e "${AL_PAUSE}/release" ]]; then
+    [[ -f "${@: -1}" ]] || exit 1
+    "${AL_REAL_CP:?}" "$@" || exit $?
+    : >"${AL_PAUSE}/copied"
+    exit 0
+  fi
   sleep 0.1
 done
-rc=0
-"${AL_REAL_CP:?}" "$@" || rc=$?
-: >"${AL_PAUSE}/copied"
-exit "$rc"
+exit 1
 EOF
-chmod +x "${AL_STUBS}/cp"
-AL_REAL_CP="$(command -v cp)"
+# Interrupt the former external creator after it has created and printed the staging name
+# but before it exits. With in-process creation, the first observable boundary is cp above.
+AL_REAL_MKTEMP="$(type -P mktemp)"
+cat >"${AL_STUBS}/mktemp" <<'EOF'
+#!/usr/bin/env bash
+if [[ "${AL_INTERRUPT_SCOPE}" != create || "${@: -1}" != */.actionlint.XXXXXX ]]; then
+  exec "${AL_REAL_MKTEMP:?}" "$@"
+fi
+staged="$("${AL_REAL_MKTEMP:?}" "$@")" || exit $?
+printf '%s\n' "$staged"
+printf '%s\n%s\n' "$$" "$staged" >"${AL_PAUSE:?}/staged.tmp"
+"${AL_REAL_MV:?}" "${AL_PAUSE}/staged.tmp" "${AL_PAUSE}/staged"
+exec sleep 30
+EOF
+chmod +x "${AL_STUBS}/cp" "${AL_STUBS}/mktemp"
+AL_REAL_CP="$(type -P cp)"
 AL_PAUSE="${TMP}/actionlint-fetch-pause"
-rm -rf "${AL_TREE}/.cache"
 mkdir -p "$AL_PAUSE"
-PATH="${AL_STUBS}:${PATH}" AL_FIXTURE_ARCHIVE="${AL_ARCHIVE}/actionlint.tar.gz" \
-  AL_MOVE_LOG="$AL_MOVES" AL_REAL_MV="$AL_REAL_MV" AL_REAL_CP="$AL_REAL_CP" AL_PAUSE="$AL_PAUSE" \
-  bash "${AL_TREE}/scripts/kit/actionlint-check.sh" workflow.yml >"${AL_PAUSE}/out" 2>&1 &
-AL_PID=$!
-for _ in $(seq 1 300); do
-  [[ -e "${AL_PAUSE}/paused" ]] && break
-  sleep 0.1
-done
-AL_STAGED="$(ls -A "$AL_DIR" 2>/dev/null || true)"
-kill -TERM "$AL_PID" 2>/dev/null || true
-# An installer that the signal ends at once removes the staged name: the copy is released after
-# that, or after a second.
-for _ in $(seq 1 10); do
-  [[ -z "$(ls -A "$AL_DIR" 2>/dev/null || true)" ]] && break
-  sleep 0.1
-done
-: >"${AL_PAUSE}/release"
-RC=0
-wait "$AL_PID" 2>/dev/null || RC=$?
-# A copy that outlives its installer has ended once its mark is there.
-for _ in $(seq 1 300); do
-  [[ -e "${AL_PAUSE}/copied" ]] && break
-  sleep 0.1
-done
-AL_COPIED=no
-[[ ! -e "${AL_PAUSE}/copied" ]] || AL_COPIED=yes
-AL_LEFT="$(ls -A "$AL_DIR" 2>/dev/null || true)"
-if [[ "$AL_STAGED" == .actionlint.* && "$RC" -eq 143 && "$AL_COPIED" == yes && -z "$AL_LEFT" ]]; then
-  ok "an interrupted actionlint install leaves no staged copy"
+
+# Bun makes a detached process group on both Linux and macOS; there is no dependency on setsid
+# or on the job-control mode of the Bash process running this test.
+al_interrupt() {
+  local scope="$1" signal="$2"
+  shift 2
+  rm -rf "${AL_TREE}/.cache" "${AL_PAUSE}/"{staged,staged.tmp,release,copied}
+  PATH="${AL_STUBS}:${PATH}" AL_FIXTURE_ARCHIVE="${AL_ARCHIVE}/actionlint.tar.gz" \
+    AL_MOVE_LOG="$AL_MOVES" AL_REAL_MV="$AL_REAL_MV" AL_REAL_CP="$AL_REAL_CP" \
+    AL_REAL_MKTEMP="$AL_REAL_MKTEMP" \
+    AL_PAUSE="$AL_PAUSE" AL_INTERRUPT_SCOPE="$scope" \
+    bun --no-install --no-env-file -e '
+      import assert from "node:assert/strict";
+      import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+      import { constants } from "node:os";
+      import { basename, dirname, join } from "node:path";
+      const [cache, scope, signalName, ...command] = process.argv.slice(1);
+      const pause = process.env.AL_PAUSE;
+      const marker = join(pause, "staged");
+      const signal = `SIG${signalName}`;
+      const run = Bun.spawn(command, { detached: true, stdout: "inherit", stderr: "inherit" });
+      const { promise: deadline, resolve } = Promise.withResolvers();
+      const timer = setTimeout(resolve, 3000, -1);
+      try {
+        while (!existsSync(marker) && run.exitCode === null && run.signalCode === null) {
+          assert.notEqual(await Promise.race([Bun.sleep(10), deadline]), -1, "copy did not start");
+        }
+        assert.ok(existsSync(marker), "installer exited before the copy was ready");
+        const [pid, staged] = readFileSync(marker, "utf8").trimEnd().split("\n");
+        if (scope !== "parent") {
+          // Wait for the foreground command, not the shim shell writing the marker.
+          while (basename(Bun.spawnSync(["ps", "-p", pid, "-o", "comm="]).stdout.toString().trim()) !== "sleep") {
+            assert.notEqual(await Promise.race([Bun.sleep(10), deadline]), -1, "copy did not exec sleep");
+          }
+          const group = Bun.spawnSync(["ps", "-p", pid, "-o", "pgid="]);
+          assert.equal(Number(group.stdout.toString().trim()), run.pid,
+            "foreground copy must share the detached process group of the installer");
+        }
+        assert.equal(dirname(staged), cache);
+        assert.ok(basename(staged).startsWith(".actionlint."));
+        assert.ok(existsSync(staged), "staged copy must exist before interruption");
+        const target = scope === "parent" ? run.pid : scope === "child" ? Number(pid) : -run.pid;
+        if ((scope === "group" || scope === "create") && signal !== "SIGQUIT") {
+          // Make both notifications ready before the installer runs again: the foreground
+          // copy has died and the installer signal is pending. A live scheduler often
+          // delivers the signal callback first and would hide a premature copy diagnostic.
+          const state = (pid) =>
+            Bun.spawnSync(["ps", "-p", String(pid), "-o", "stat="]).stdout.toString().trim()[0];
+          process.kill(run.pid, "SIGSTOP");
+          while (state(run.pid) !== "T") {
+            assert.notEqual(await Promise.race([Bun.sleep(10), deadline]), -1, "installer did not stop");
+          }
+          process.kill(target, signal);
+          while (state(pid) !== "Z") {
+            assert.notEqual(await Promise.race([Bun.sleep(10), deadline]), -1, "copy did not terminate");
+          }
+          process.kill(run.pid, "SIGCONT");
+        } else {
+          process.kill(target, signal);
+        }
+        if (scope === "parent") {
+          // Keep the copy blocked briefly so a premature exit cannot look like deferred cleanup.
+          assert.equal(await Promise.race([run.exited, Bun.sleep(100), deadline]), undefined,
+            "installer exited while the copy was still blocked");
+          assert.ok(existsSync(staged), "installer removed the staged file while the copy was blocked");
+          writeFileSync(join(pause, "release"), "");
+        }
+        // Bash ignores QUIT, and a signal sent only to the foreground copy is a copy failure.
+        const expectedStatus = scope === "child" || signal === "SIGQUIT" ? 1 : 128 + constants.signals[signal];
+        assert.equal(await Promise.race([run.exited, deadline]), expectedStatus);
+        if (scope === "parent") {
+          assert.ok(existsSync(join(pause, "copied")), "copy did not complete successfully");
+        }
+        assert.deepEqual(readdirSync(cache), []);
+      } catch (error) {
+        try {
+          process.kill(-run.pid, "SIGKILL");
+        } catch (killError) {
+          if (killError.code !== "ESRCH") throw killError;
+        }
+        throw error;
+      } finally {
+        clearTimeout(timer);
+        await run.exited;
+      }
+    ' "$AL_DIR" "$scope" "$signal" "$@"
+}
+AL_COMMAND=(bun --no-install --no-env-file --config="${AL_TREE}/config/kit/bunfig.gates.toml"
+  "${AL_TREE}/scripts/kit/actionlint-check.ts" workflow.yml)
+if al_interrupt parent TERM "${AL_COMMAND[@]}" >"${AL_PAUSE}/out" 2>&1; then
+  ok "parent-only TERM lets the actionlint copy finish and then removes it"
 else
-  ko "interrupted actionlint install (rc=$RC, staged: ${AL_STAGED:-none}, copy ended: ${AL_COPIED}, left: ${AL_LEFT:-nothing})"
+  ko "actionlint install cleanup after parent-only SIGTERM"
   cat "${AL_PAUSE}/out" >&2
+fi
+
+for AL_GROUP_SIGNAL in HUP INT TERM QUIT PIPE; do
+  if al_interrupt group "$AL_GROUP_SIGNAL" "${AL_COMMAND[@]}" >"${AL_PAUSE}/group-out" 2>&1; then
+    ok "an actionlint install interrupted by group SIG${AL_GROUP_SIGNAL} leaves no staged copy"
+  else
+    ko "actionlint install cleanup after group SIG${AL_GROUP_SIGNAL}"
+    cat "${AL_PAUSE}/group-out" >&2
+  fi
+done
+
+if al_interrupt child INT "${AL_COMMAND[@]}" >"${AL_PAUSE}/child-out" 2>&1 &&
+  grep -q "ERROR: cannot install actionlint at " "${AL_PAUSE}/child-out"; then
+  ok "an actionlint copy interrupted alone follows the ordinary failure path"
+else
+  ko "actionlint copy-only SIGINT must not be reported as an installer signal"
+  cat "${AL_PAUSE}/child-out" >&2
+fi
+
+if al_interrupt create TERM "${AL_COMMAND[@]}" >"${AL_PAUSE}/create-out" 2>&1; then
+  ok "group SIGTERM immediately after actionlint staging creation leaves no file"
+else
+  ko "actionlint staging creation cleanup after group SIGTERM"
+  cat "${AL_PAUSE}/create-out" >&2
 fi
 
 echo "promote-deploy self-test: ${PASS} passed, ${FAIL} failed"
