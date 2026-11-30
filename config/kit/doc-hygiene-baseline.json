@@ -40,9 +40,9 @@
     "fileBytes": 6237
   },
   "docs/kit/auth-abuse-response.md": {
-    "overLimitLines": 13,
-    "maxLineBytes": 844,
-    "fileBytes": 17661
+    "overLimitLines": 16,
+    "maxLineBytes": 881,
+    "fileBytes": 20659
   },
   "docs/kit/ci-app-setup.md": {
     "overLimitLines": 14,
@@ -85,9 +85,9 @@
     "fileBytes": 19886
   },
   "docs/kit/product-consumer-contract.md": {
-    "overLimitLines": 113,
+    "overLimitLines": 114,
     "maxLineBytes": 1657,
-    "fileBytes": 171853
+    "fileBytes": 171936
   },
   "docs/kit/security-dependabot.md": {
     "overLimitLines": 8,

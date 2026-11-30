@@ -1,4 +1,4 @@
-import { RATE_LIMIT_MAX_WINDOW_MS } from '@kit/auth/repos/rate-limit'
+import { RATE_LIMIT_PURGE_AGE_MS } from '@kit/auth/repos/rate-limit'
 import { rateLimitBuckets } from '@kit/auth/schema'
 import { createDb } from '@kit/db'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -28,7 +28,7 @@ it('the Cron purges the throttle rows of a sign-in never retried, not live ones'
   const once = await keys()
   expect(once.map((key) => key.split(':')[0]).sort()).toEqual(['ba-auth', 'ba-auth-email'])
 
-  vi.setSystemTime(Date.now() + RATE_LIMIT_MAX_WINDOW_MS)
+  vi.setSystemTime(Date.now() + RATE_LIMIT_PURGE_AGE_MS)
   await signIn('198.51.100.8', 'other@example.test')
   const live = (await keys()).filter((key) => !once.includes(key))
   expect(live).toHaveLength(2)

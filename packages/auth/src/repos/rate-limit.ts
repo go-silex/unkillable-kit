@@ -14,20 +14,23 @@ import type { KitRepoDb } from './db-type'
  * - Multi-isolate safety comes from D1, not process memory.
  * - Floor windows allow ~2× the limit across a boundary (not a sliding Map).
  * - Fail-closed: D1 errors → AppError.internal (500), never skip the limit.
- * - Windows are capped at `RATE_LIMIT_MAX_WINDOW_MS`, the expiry bound of
- *   `purgeExpiredRateLimits`: a row does not store its window length.
+ * - Windows are capped at `RATE_LIMIT_MAX_WINDOW_MS`, so `purgeExpiredRateLimits` knows when a
+ *   row has expired: a row does not store its window length.
  *
  * Escape hatch (not implemented): KV or Cloudflare Rate Limiting binding.
  */
 
-/** Longest window `assertRateLimit` accepts (24 h); every row older than this has expired. */
+/** Longest window `assertRateLimit` accepts (24 h). */
 export const RATE_LIMIT_MAX_WINDOW_MS = 24 * 60 * 60 * 1000
 
-/** Rows deleted per purge statement. */
-export const RATE_LIMIT_PURGE_BATCH_SIZE = 1000
+/**
+ * Window-start age from which the purge deletes a row (25 h): the longest window plus one hour,
+ * so a charge that read the clock before its window ended never lands after its row is gone.
+ */
+export const RATE_LIMIT_PURGE_AGE_MS = RATE_LIMIT_MAX_WINDOW_MS + 60 * 60 * 1000
 
-/** Purge statements per run, so one run deletes at most 10 000 rows. */
-export const RATE_LIMIT_PURGE_MAX_BATCHES = 10
+/** Rows one purge run deletes at most, in one statement. */
+export const RATE_LIMIT_PURGE_MAX_ROWS = 500
 
 /**
  * Fail closed when `limit` hits occur within the current window for `key`.
@@ -84,29 +87,25 @@ export async function assertRateLimit(
 /**
  * Delete expired rows of every key, including keys never charged again, for a scheduled handler.
  *
- * A row whose window started `RATE_LIMIT_MAX_WINDOW_MS` ago or more has expired whatever its
- * window, since `assertRateLimit` caps it; a live window is never deleted. One run issues at most
- * `RATE_LIMIT_PURGE_MAX_BATCHES` statements of `RATE_LIMIT_PURGE_BATCH_SIZE` rows each. When a
- * run stops at that bound (`capped`), expired rows may remain for the next run and it logs
- * `rate_limit_purge_capped`. D1 errors propagate.
+ * Deletes rows whose window started `RATE_LIMIT_PURGE_AGE_MS` ago or more, at most
+ * `RATE_LIMIT_PURGE_MAX_ROWS` per run in one statement; a live window is never deleted. A run that
+ * reaches that bound (`capped`) logs `rate_limit_purge_capped` and may leave expired rows to the
+ * next run. Each run sweeps the current table and keeps no progress. D1 errors propagate.
  */
 export async function purgeExpiredRateLimits(
   db: KitRepoDb,
 ): Promise<{ deleted: number; capped: boolean }> {
-  const cutoff = Date.now() - RATE_LIMIT_MAX_WINDOW_MS
-  let deleted = 0
-  for (let batch = 0; batch < RATE_LIMIT_PURGE_MAX_BATCHES; batch++) {
-    const expired = db
-      .select({ rowid: sql`rowid` })
-      .from(rateLimitBuckets)
-      .where(lte(rateLimitBuckets.windowStartMs, cutoff))
-      .limit(RATE_LIMIT_PURGE_BATCH_SIZE)
-    const result = await db.delete(rateLimitBuckets).where(sql`rowid IN ${expired}`).run()
-    deleted += result.meta.changes
-    if (result.meta.changes < RATE_LIMIT_PURGE_BATCH_SIZE) return { deleted, capped: false }
-  }
-  console.warn(JSON.stringify({ level: 'warn', msg: 'rate_limit_purge_capped', deleted }))
-  return { deleted, capped: true }
+  const expired = db
+    .select({ rowid: sql`rowid` })
+    .from(rateLimitBuckets)
+    .where(lte(rateLimitBuckets.windowStartMs, Date.now() - RATE_LIMIT_PURGE_AGE_MS))
+    .limit(RATE_LIMIT_PURGE_MAX_ROWS)
+  const result = await db.delete(rateLimitBuckets).where(sql`rowid IN ${expired}`).run()
+  const deleted = result.meta.changes
+  const capped = deleted === RATE_LIMIT_PURGE_MAX_ROWS
+  if (capped)
+    console.warn(JSON.stringify({ level: 'warn', msg: 'rate_limit_purge_capped', deleted }))
+  return { deleted, capped }
 }
 
 /** Strict dotted-decimal IPv4, without URL's shorthand, octal or hexadecimal forms. */

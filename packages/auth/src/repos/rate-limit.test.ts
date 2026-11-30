@@ -8,8 +8,8 @@ import {
   clientIp,
   purgeExpiredRateLimits,
   RATE_LIMIT_MAX_WINDOW_MS,
-  RATE_LIMIT_PURGE_BATCH_SIZE,
-  RATE_LIMIT_PURGE_MAX_BATCHES,
+  RATE_LIMIT_PURGE_AGE_MS,
+  RATE_LIMIT_PURGE_MAX_ROWS,
   resetRateLimits,
 } from './rate-limit'
 
@@ -91,7 +91,7 @@ describe('D1 rate limit (B-auth-harden go-silex/silex-boilerplate#61)', () => {
     })
   })
 
-  it('rejects a window above RATE_LIMIT_MAX_WINDOW_MS, the purge expiry bound', async () => {
+  it('rejects a window above RATE_LIMIT_MAX_WINDOW_MS, which the purge age relies on', async () => {
     pinRateLimitClock()
 
     const db = createMemoryD1()
@@ -104,24 +104,21 @@ describe('D1 rate limit (B-auth-harden go-silex/silex-boilerplate#61)', () => {
     ])
   })
 
-  it('purges a key never charged again once RATE_LIMIT_MAX_WINDOW_MS has passed, never a live window', async () => {
+  it('purges a key never charged again once RATE_LIMIT_PURGE_AGE_MS has passed, never a live window', async () => {
     pinRateLimitClock()
     const db = createMemoryD1()
-    // A third party's address typed once: its key is never charged again.
+    // A third party's address typed once: its key is never charged again. A 24 h window starts
+    // with it, and a row does not store its window length.
     await assertRateLimit(db, 'ba-auth-email:once', 20, 15 * 60_000)
-    const windowStart = (await db.select().from(rateLimitBuckets))[0].windowStartMs
-    const purgeAt = windowStart + RATE_LIMIT_MAX_WINDOW_MS
+    await assertRateLimit(db, 'k:old-day', 2, RATE_LIMIT_MAX_WINDOW_MS)
+    const [windowStart] = new Set(
+      (await db.select().from(rateLimitBuckets)).map((row) => row.windowStartMs),
+    )
+    const purgeAt = windowStart + RATE_LIMIT_PURGE_AGE_MS
     const keys = async () =>
       (await db.select().from(rateLimitBuckets)).map((row) => row.bucketKey).sort()
 
-    // 1 ms before, a 24 h window started with the e-mail row is still live, and a row does not
-    // store its window length: both stay.
     vi.setSystemTime(purgeAt - 1)
-    await assertRateLimit(db, 'k:old-day', 2, RATE_LIMIT_MAX_WINDOW_MS)
-    expect((await db.select().from(rateLimitBuckets)).map((row) => row.windowStartMs)).toEqual([
-      windowStart,
-      windowStart,
-    ])
     await expect(purgeExpiredRateLimits(db)).resolves.toEqual({ deleted: 0, capped: false })
     expect(await keys()).toEqual(['ba-auth-email:once', 'k:old-day'])
 
@@ -143,20 +140,44 @@ describe('D1 rate limit (B-auth-harden go-silex/silex-boilerplate#61)', () => {
     }
   })
 
+  it('keeps a full window for a charge that read the clock before the window ended', async () => {
+    pinRateLimitClock()
+    const db = createMemoryD1()
+    await assertRateLimit(db, 'k:day', 2, RATE_LIMIT_MAX_WINDOW_MS)
+    const windowEnd =
+      (await db.select().from(rateLimitBuckets))[0].windowStartMs + RATE_LIMIT_MAX_WINDOW_MS
+    vi.setSystemTime(windowEnd - 1)
+    await assertRateLimit(db, 'k:day', 2, RATE_LIMIT_MAX_WINDOW_MS)
+
+    // The Cron runs as the window ends while a charge that read the clock 1 ms earlier is in flight.
+    vi.setSystemTime(windowEnd + 30_000)
+    await expect(purgeExpiredRateLimits(db)).resolves.toEqual({ deleted: 0, capped: false })
+    vi.setSystemTime(windowEnd - 1)
+    await expect(assertRateLimit(db, 'k:day', 2, RATE_LIMIT_MAX_WINDOW_MS)).rejects.toMatchObject({
+      code: 'RATE_LIMITED',
+    })
+  })
+
   it('bounds one purge run and leaves the rest of the backlog to the next run', async () => {
     pinRateLimitClock()
     const db = createMemoryD1()
-    const perRun = RATE_LIMIT_PURGE_BATCH_SIZE * RATE_LIMIT_PURGE_MAX_BATCHES
-    const expiredStart = Date.now() - RATE_LIMIT_MAX_WINDOW_MS
+    const expiredStart = Date.now() - RATE_LIMIT_PURGE_AGE_MS
     await db.run(sql`
       INSERT INTO rate_limit_buckets (bucket_key, window_start_ms, count)
-      WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ${perRun + 50})
+      WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ${RATE_LIMIT_PURGE_MAX_ROWS + 50})
       SELECT 'k:' || i, ${expiredStart}, 1 FROM n`)
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
 
-    await expect(purgeExpiredRateLimits(db)).resolves.toEqual({ deleted: perRun, capped: true })
+    await expect(purgeExpiredRateLimits(db)).resolves.toEqual({
+      deleted: RATE_LIMIT_PURGE_MAX_ROWS,
+      capped: true,
+    })
     expect(warn).toHaveBeenCalledWith(
-      JSON.stringify({ level: 'warn', msg: 'rate_limit_purge_capped', deleted: perRun }),
+      JSON.stringify({
+        level: 'warn',
+        msg: 'rate_limit_purge_capped',
+        deleted: RATE_LIMIT_PURGE_MAX_ROWS,
+      }),
     )
     await expect(purgeExpiredRateLimits(db)).resolves.toEqual({ deleted: 50, capped: false })
     expect(await db.select().from(rateLimitBuckets)).toEqual([])

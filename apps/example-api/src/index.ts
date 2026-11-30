@@ -24,7 +24,7 @@ export default {
         cron: controller.cron,
         scheduledTime: controller.scheduledTime,
       })
-      // Retention of rate-limit rows (docs/kit/auth-abuse-response.md § Retention purge).
+      // Retention of rate-limit rows (docs/kit/auth-abuse-response.md § Residual risks, Retention).
       await purgeExpiredRateLimits(createDb(env.DB, schema))
     } else if (controller.cron === '*/5 * * * *') {
       await runNotificationMaintenance(env)
