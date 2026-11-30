@@ -4,7 +4,14 @@ import { join } from 'node:path'
 
 type Zones = { protected_files?: string[]; protected_prefixes?: string[] }
 
-function isKitManifest(path: string, zones: Zones) {
+function isProtected(path: string, zones: Zones) {
+  return (
+    zones.protected_files?.includes(path) === true ||
+    zones.protected_prefixes?.some((prefix) => path.startsWith(prefix)) === true
+  )
+}
+
+export function isKitManifest(path: string, zones: Zones) {
   if (path === 'package.json') return true
   // Match zero-edit's App ownership rule. A protected_files entry alone does not make a Kit App.
   if (path.startsWith('apps/'))
@@ -13,12 +20,7 @@ function isKitManifest(path: string, zones: Zones) {
         (prefix) => /^apps\/[^/]+\/$/.test(prefix) && path.startsWith(prefix),
       ) ?? false
     )
-  return (
-    zones.protected_files?.includes(path) === true ||
-    zones.protected_prefixes?.some(
-      (prefix) => path === prefix.replace(/\/$/, '') || path.startsWith(prefix),
-    ) === true
-  )
+  return isProtected(path, zones) || zones.protected_prefixes?.includes(`${path}/`) === true
 }
 
 function git(root: string, args: string[]) {
@@ -40,14 +42,8 @@ const dependencySections = [
   'optionalDependencies',
   'peerDependencies',
 ]
-// Published npm names may use uppercase even though new ones must be lowercase.
-const packageName = /^(?:@[a-z0-9-][a-z0-9._-]*\/)?[a-z0-9-][a-z0-9._-]*$/i
-
-function isPackageName(name: string) {
-  if (name.length > 214 || !packageName.test(name)) return false
-  const lower = name.toLowerCase()
-  return lower !== 'node_modules' && lower !== 'favicon.ico'
-}
+// Names come from inherited manifests; only enforce the bounds needed for rendering.
+const dependencyName = /^[^\s\p{Cc}]{1,214}$/u
 
 function manifestObject(value: unknown, label: string): Record<string, unknown> {
   if (value === null || typeof value !== 'object' || Array.isArray(value))
@@ -57,7 +53,7 @@ function manifestObject(value: unknown, label: string): Record<string, unknown> 
 
 function isRegistrySpec(spec: string) {
   // npm: aliases are registry dependencies, tracked here by their declared names.
-  return spec.startsWith('npm:') || !(/[:/\\]/.test(spec) || spec.endsWith('.tgz'))
+  return spec.startsWith('npm:') || !(/[:/\\]/.test(spec) || /\.(?:tgz|tar(?:\.gz)?)$/i.test(spec))
 }
 
 const manifestPathspec = ':(glob)**/package.json'
@@ -80,10 +76,7 @@ function requireInheritedManifests(
   }
 }
 
-type Manifest = Record<string, unknown>
-type CatalogSource = { catalog: unknown; catalogs: unknown }
-
-function readKitManifest(root: string, path: string, blob: string): Manifest {
+function readKitManifest(root: string, path: string, blob: string) {
   let value: unknown
   try {
     const bytes = execFileSync('git', ['cat-file', 'blob', blob], { cwd: root })
@@ -94,62 +87,33 @@ function readKitManifest(root: string, path: string, blob: string): Manifest {
   return manifestObject(value, path)
 }
 
-function catalogSource(root: Manifest): CatalogSource {
-  const workspaces = root.workspaces
-  const nested =
-    workspaces !== undefined && !Array.isArray(workspaces)
-      ? manifestObject(workspaces, 'package.json workspaces')
-      : {}
-  // Bun's workspaces fields take precedence over the corresponding root fields as whole maps.
-  return {
-    catalog: nested.catalog ?? root.catalog,
-    catalogs: nested.catalogs ?? root.catalogs,
-  }
-}
-
-function catalogSpec(source: CatalogSource, name: string, ref: string) {
-  const group = ref.slice('catalog:'.length)
-  const catalog = group
-    ? manifestObject(source.catalogs ?? {}, 'package.json catalogs')[group]
-    : source.catalog
-  const entries = manifestObject(catalog ?? {}, `package.json ${ref}`)
-  const spec = Object.hasOwn(entries, name) ? entries[name] : undefined
-  if (typeof spec !== 'string' || !spec.trim() || spec.trim().startsWith('catalog:'))
-    throw new Error(`cannot resolve Kit catalog reference ${name}@${ref}`)
-  return spec.trim()
-}
-
-function isRegistryDependency(
-  spec: unknown,
-  name: string,
-  location: string,
-  catalogs: CatalogSource,
-) {
+function isRegistryDependency(spec: unknown, name: string, location: string) {
   if (typeof spec !== 'string') throw new Error(`${location}: ${name} must have a string spec`)
   const trimmed = spec.trim()
-  const resolved = trimmed.startsWith('catalog:') ? catalogSpec(catalogs, name, trimmed) : trimmed
-  return isRegistrySpec(resolved)
+  if (trimmed.startsWith('catalog:'))
+    throw new Error(
+      `Kit manifest ${location}: ${name} uses a catalog reference; the Product Dependabot generator does not resolve catalogs`,
+    )
+  return isRegistrySpec(trimmed)
 }
 
-function collectRegistryNames(
-  manifest: Manifest,
-  path: string,
-  catalogs: CatalogSource,
-  names: Set<string>,
-) {
+function collectRegistryNames(manifest: Record<string, unknown>, path: string, names: Set<string>) {
   for (const section of dependencySections) {
     if (manifest[section] === undefined) continue
     const location = `${path} ${section}`
     for (const [name, spec] of Object.entries(manifestObject(manifest[section], location))) {
-      if (!isPackageName(name))
+      if (!dependencyName.test(name))
         throw new Error(`${location}: invalid package name ${JSON.stringify(name)}`)
-      if (isRegistryDependency(spec, name, location, catalogs)) names.add(name)
+      if (isRegistryDependency(spec, name, location)) names.add(name)
     }
   }
 }
 
-function kitManifestBlobs(root: string, isOwned: (path: string) => boolean) {
-  const blobs = new Map<string, string>()
+export function kitRegistryDependencyNames(root: string, zones: Zones, base: string) {
+  const isOwned = (path: string) => isKitManifest(path, zones)
+  requireInheritedManifests(root, base, isOwned)
+
+  const names = new Set<string>()
   const entries = git(root, ['ls-files', '--stage', '-z', '--', manifestPathspec])
   for (const entry of entries.split('\0')) {
     if (!entry) continue
@@ -159,24 +123,7 @@ function kitManifestBlobs(root: string, isOwned: (path: string) => boolean) {
     if (stage !== '0' || (mode !== '100644' && mode !== '100755'))
       throw new Error(`noncanonical Kit manifest: ${path}`)
     validateManifestPath(root, path, 'Kit')
-    blobs.set(path, blob)
-  }
-  return blobs
-}
-
-export function kitRegistryDependencyNames(root: string, zones: Zones, base: string) {
-  const isOwned = (path: string) => isKitManifest(path, zones)
-  requireInheritedManifests(root, base, isOwned)
-  const blobs = kitManifestBlobs(root, isOwned)
-  const rootPath = 'package.json'
-  const rootBlob = blobs.get(rootPath)
-  if (!rootBlob) throw new Error('missing tracked Kit manifest: package.json')
-  const rootManifest = readKitManifest(root, rootPath, rootBlob)
-  const catalogs = catalogSource(rootManifest)
-  const names = new Set<string>()
-  for (const [path, blob] of blobs) {
-    const manifest = path === rootPath ? rootManifest : readKitManifest(root, path, blob)
-    collectRegistryNames(manifest, path, catalogs, names)
+    collectRegistryNames(readKitManifest(root, path, blob), path, names)
   }
   return [...names].sort()
 }
@@ -209,7 +156,7 @@ export function productManifestDirectories(root: string, zones: Zones) {
     const match = /^(\d+) [0-9a-f]+ (\d)\t(apps\/([^/]+)\/package\.json)$/.exec(entry)
     if (!match) continue
     const [, mode, stage, path, name] = match
-    if (isKitManifest(path, zones)) continue
+    if (isProtected(path, zones)) continue
     validateProductManifest(root, mode, stage, path, name)
     directories.push(`/apps/${name}`)
   }
@@ -226,7 +173,7 @@ export function renderProductDependabot(directories: string[], kitNames: string[
     )
   )
     throw new Error('expected sorted unique Product app directories')
-  if (kitNames.some((name, i) => !isPackageName(name) || (i && kitNames[i - 1] >= name)))
+  if (kitNames.some((name, i) => !dependencyName.test(name) || (i && kitNames[i - 1] >= name)))
     throw new Error('expected sorted unique Kit dependency names')
   const ignore = kitNames.length
     ? `    ignore:

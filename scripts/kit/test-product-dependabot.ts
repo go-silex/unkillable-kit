@@ -13,6 +13,7 @@ import {
 import { dirname, join, resolve } from 'node:path'
 import { lifecycleFixtures } from './lib/lifecycle-self-test'
 import {
+  isKitManifest,
   kitRegistryDependencyNames,
   productManifestDirectories,
   renderProductDependabot,
@@ -145,6 +146,33 @@ await lifecycleFixtures(
       )
     }
 
+    suite.test('tracked Kit manifests do not use Bun catalog references', () => {
+      function kitGit(...args: string[]) {
+        const result = run('git', args, { cwd: root, env })
+        pass(result)
+        return result.stdout
+      }
+      const kitPolicy = JSON.parse(kitGit('show', `:${zones}`))
+      const manifests = kitGit('ls-files', '-z', '--', ':(glob)**/package.json')
+      for (const path of manifests.split('\0')) {
+        if (!(path && isKitManifest(path, kitPolicy))) continue
+        const manifest = JSON.parse(kitGit('show', `:${path}`))
+        for (const section of [
+          'dependencies',
+          'devDependencies',
+          'optionalDependencies',
+          'peerDependencies',
+        ]) {
+          for (const [name, spec] of Object.entries(manifest[section] ?? {})) {
+            assert.ok(
+              typeof spec !== 'string' || !spec.trim().startsWith('catalog:'),
+              `Kit manifest ${path} ${section}: ${name} uses a catalog reference; the Product Dependabot generator does not resolve catalogs`,
+            )
+          }
+        }
+      }
+    })
+
     copyTree(repo, [
       checker,
       shim,
@@ -156,31 +184,41 @@ await lifecycleFixtures(
       'scripts/kit/lib/physical-path.ts',
     ])
     const policy = JSON.parse(readFileSync(join(repo, zones), 'utf8'))
-    policy.protected_files.push('apps/product-api/package.json')
+    policy.protected_files.push('apps/exact-listed/package.json')
     write(zones, `${JSON.stringify(policy, null, 2)}\n`)
     write(
       'package.json',
       `${JSON.stringify({
         dependencies: { shared: '1.0.0' },
         devDependencies: { '@kit-dev/lint': '^2' },
-        catalog: { hono: '^4.13.21', 'unused-entry': '^1' },
-        catalogs: { tooling: { 'catalog-local': '^1' } },
-        workspaces: {
-          packages: ['apps/*', 'packages/*'],
-          catalogs: { tooling: { JSONStream: '^1', 'catalog-local': 'file:../local' } },
-        },
+        workspaces: ['apps/*', 'packages/*'],
       })}\n`,
     )
     write(
       'apps/example-api/package.json',
       `${JSON.stringify({
-        dependencies: { shared: '1.0.0', '@kit/local': 'workspace:*', hono: 'catalog:' },
-        devDependencies: { JSONStream: 'catalog:tooling', 'catalog-local': 'catalog:tooling' },
+        dependencies: {
+          shared: '1.0.0',
+          '@kit/local': 'workspace:*',
+          hono: '^4.13.21',
+          JSONStream: '^1',
+          '@_000407/singlish.js': '^1',
+        },
       })}\n`,
     )
     write(
       'packages/core/package.json',
-      '{"optionalDependencies":{"optional":"latest","local-file":"file:../local","local-link":"link:../local","git-only":"org/repo"},"peerDependencies":{"peer":"*"}}\n',
+      `${JSON.stringify({
+        optionalDependencies: {
+          optional: 'latest',
+          'local-file': 'file:../local',
+          'local-link': 'link:../local',
+          'git-only': 'org/repo',
+          'tarball-upper': 'vendor.TAR.GZ',
+          'tarball-short': 'x.tar',
+        },
+        peerDependencies: { peer: '*' },
+      })}\n`,
     )
     write('bun.lock', 'lock baseline\n')
     git('init', '-q')
@@ -200,6 +238,7 @@ await lifecycleFixtures(
       'apps/product-api/package.json',
       '{"dependencies":{"shared":"1.0.0","product-only":"^3"}}\n',
     )
+    write('apps/exact-listed/package.json', '{"dependencies":{"exact-listed-original":"^3"}}\n')
     git('add', '.')
     commit('product')
     suite.test(
@@ -226,7 +265,15 @@ await lifecycleFixtures(
     suite.test('ignores cover only Kit registry names, from all dependency sections', () => {
       const generated = readFileSync(join(repo, config), 'utf8')
       const ignore = generated.split('\n    ignore:\n')[1]
-      const names = ['@kit-dev/lint', 'JSONStream', 'hono', 'optional', 'peer', 'shared']
+      const names = [
+        '@_000407/singlish.js',
+        '@kit-dev/lint',
+        'JSONStream',
+        'hono',
+        'optional',
+        'peer',
+        'shared',
+      ]
       assert.equal(
         ignore,
         names
@@ -257,10 +304,11 @@ await lifecycleFixtures(
             dependencies: {
               shared: '1.0.0',
               '@kit/local': 'workspace:*',
-              hono: 'catalog:',
+              hono: '^4.13.21',
+              JSONStream: '^1',
+              '@_000407/singlish.js': '^1',
               'new-shared': '^1',
             },
-            devDependencies: { JSONStream: 'catalog:tooling' },
           })}\n`,
         )
         const stale = check()
@@ -278,16 +326,6 @@ await lifecycleFixtures(
       ['section', '{"dependencies":[]}', /dependencies must be an object/],
       ['name', '{"dependencies":{"bad name":"^1"}}', /invalid package name "bad name"/],
       ['spec', '{"peerDependencies":{"valid":1}}', /must have a string spec/],
-      [
-        'catalog-key',
-        '{"dependencies":{"missing":"catalog:"}}',
-        /cannot resolve Kit catalog reference missing@catalog:/,
-      ],
-      [
-        'catalog-group',
-        '{"dependencies":{"missing":"catalog:unknown"}}',
-        /cannot resolve Kit catalog reference missing@catalog:unknown/,
-      ],
     ] as const) {
       suite.test(`an inherited malformed manifest fails closed (${caseName})`, () => {
         branch(`malformed-kit-manifest-${caseName}`, () => {
@@ -302,6 +340,25 @@ await lifecycleFixtures(
         })
       })
     }
+    suite.test('Kit-owned dependency specs cannot reference Bun catalogs', () => {
+      for (const spec of ['catalog:', 'catalog:tooling']) {
+        branch(`kit-catalog-${spec === 'catalog:' ? 'default' : 'named'}`, () => {
+          pass(generate())
+          git('add', config)
+          commit('canonical configuration')
+          mergeKitManifest(
+            'packages/core/package.json',
+            `${JSON.stringify({ dependencies: { hono: spec } })}\n`,
+          )
+          const diagnostic =
+            'Kit manifest packages/core/package.json dependencies: hono uses a catalog reference; the Product Dependabot generator does not resolve catalogs'
+          for (const result of [generate(), check()]) {
+            fail(result)
+            assert.ok(result.stdout.includes(diagnostic), result.stdout)
+          }
+        })
+      }
+    })
     suite.test('staging a canonical repair cannot hide invalid committed configuration', () => {
       branch('committed-dependabot', () => {
         write(config, disabled)
@@ -492,15 +549,15 @@ await lifecycleFixtures(
       pass(generate())
       pass(check())
     })
-    suite.test('exact protected_files entry alone leaves App manifest Product-owned', () => {
-      const path = 'apps/product-api/package.json'
+    suite.test('exact protected_files entry stays unscanned but allows Product edits', () => {
+      const path = 'apps/exact-listed/package.json'
       write(path, '{"dependencies":{"exact-listed-product":"^3"}}\n')
       git('add', path)
       const dirs = productManifestDirectories(repo, policy)
       assert.deepEqual(dirs, ['/apps/product-api', '/apps/product-web'])
       pass(generate())
       const generated = readFileSync(join(repo, config), 'utf8')
-      assert.match(generated, /"\/apps\/product-api"/)
+      assert.doesNotMatch(generated, /"\/apps\/exact-listed"/)
       assert.doesNotMatch(generated, /dependency-name: "exact-listed-product"/)
       pass(check())
     })
