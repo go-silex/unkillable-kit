@@ -143,7 +143,11 @@ describe('workspace Wrangler', () => {
       '{"workspaces":{"apps/missing":{},"apps/api,}":{"name":"has,] punctuation",},},}',
     )
     const bin = await installStoreAndLink(target)
-    await writeFile(bin, "process.exitCode = process.argv[2] === 'r2' ? 0 : 1")
+    // Like `r2 object put --pipe`, read the upload to EOF: exiting first races the writer (EPIPE).
+    await writeFile(
+      bin,
+      "process.stdin.on('end', () => { process.exitCode = process.argv[2] === 'r2' ? 0 : 1 }).resume()",
+    )
     const gif = join(tree, 'test.gif')
     await writeFile(
       gif,
