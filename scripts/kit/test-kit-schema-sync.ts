@@ -677,7 +677,7 @@ await lifecycleFixtures(import.meta.path, root, 'kit-schema-sync', (tmp, suite, 
       )
       assert.equal(quarantine.length, Number(occupied))
       if (occupied) {
-        const retained = join(migrations, quarantine[0], '0001_kit_init.sql')
+        const retained = join(migrations, quarantine[0])
         assert.ok(output.includes(retained), output)
         assert.equal(readFileSync(retained, 'utf8'), '-- foreign first\n')
       }
@@ -687,9 +687,19 @@ await lifecycleFixtures(import.meta.path, root, 'kit-schema-sync', (tmp, suite, 
 
   suite.test('47 manifest publication preserves metadata changed after planning', () => {
     const dir = app('case47')
+    const init = modules.find((module) => module.id === 'init')
+    assert.ok(init)
+    const sql = join(dir, 'migrations/0001_kit_init.sql')
+    writeFileSync(sql, expectedSql(init.id, join(kitSql, init.file), `${sourceRoot}/${init.file}`))
     writeJson(join(dir, manifestName), {
       version: 1,
-      modules: {},
+      modules: {
+        init: {
+          kitSha256: init.kitSha256,
+          productFile: 'migrations/0001_kit_init.sql',
+          note: 'old module note',
+        },
+      },
       sets: ['core'],
       comment: 'before',
     })
@@ -704,6 +714,7 @@ await lifecycleFixtures(import.meta.path, root, 'kit-schema-sync', (tmp, suite, 
           const file = 'kit-schema-manifest.json'
           const manifest = JSON.parse(readFileSync(file, 'utf8'))
           manifest.comment = 'after planning'
+          manifest.modules.init.note = 'updated module note'
           writeFileSync(file, JSON.stringify(manifest))
         }
         log(...args)
@@ -719,6 +730,7 @@ await lifecycleFixtures(import.meta.path, root, 'kit-schema-sync', (tmp, suite, 
     assert.equal(result.status, 0, result.stdout + result.stderr)
     const current = JSON.parse(bytes(dir).toString())
     assert.equal(current.comment, 'after planning')
+    assert.equal(current.modules.init.note, 'updated module note')
     assert.equal(current.modules.init.productFile, 'migrations/0001_kit_init.sql')
   })
 })

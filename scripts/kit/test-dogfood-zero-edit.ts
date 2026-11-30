@@ -1,5 +1,13 @@
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { join } from 'node:path'
 import { hermeticGitEnv } from './lib/hermetic-git'
 import { createSuite, run, tempDir } from './lib/self-test'
@@ -66,6 +74,43 @@ try {
       )
       assert.doesNotMatch(rejected.stdout, /check-zero-edit-zones\.sh|check-banned-strings\.sh/)
     }
+  })
+
+  await suite.test('relative generated Product follows the logical cwd through a symlink', () => {
+    const physical = join(tmp, 'physical/working')
+    const logical = join(tmp, 'logical/working')
+    mkdirSync(physical, { recursive: true })
+    mkdirSync(join(tmp, 'logical'))
+    symlinkSync(physical, logical)
+    for (const [parent, push] of [
+      ['physical', 'no_push'],
+      ['logical', 'https://example.invalid/forbidden'],
+    ]) {
+      const product = join(tmp, parent, 'product')
+      mkdirSync(join(product, 'scripts/kit'), { recursive: true })
+      mkdirSync(join(product, 'config/product'), { recursive: true })
+      writeFileSync(join(product, 'config/product/inheritance.json'), '{}\n')
+      git(product, fixtureEnv, 'init', '-q')
+      git(product, fixtureEnv, 'remote', 'add', 'upstream', 'https://example.invalid/upstream')
+      git(product, fixtureEnv, 'remote', 'set-url', '--push', 'upstream', push)
+      for (const name of ['check-zero-edit-zones.sh', 'check-banned-strings.sh']) {
+        writeFileSync(join(product, 'scripts/kit', name), 'echo wrong-product-gate\n')
+      }
+    }
+    const inspect = (pwd: string) =>
+      run(process.execPath, [...entry, '--generated-product', '../product'], {
+        cwd: physical,
+        env: { ...fixtureEnv, PWD: pwd },
+        mergeOutput: true,
+      })
+    const logicalProduct = inspect(logical)
+    assert.equal(logicalProduct.code, 1, logicalProduct.stdout)
+    assert.match(logicalProduct.stdout, /logical\/product/)
+    assert.match(logicalProduct.stdout, /upstream push URL must be 'no_push'/)
+    assert.doesNotMatch(logicalProduct.stdout, /wrong-product-gate|dogfood product: OK/)
+    const stalePwd = inspect(join(tmp, 'logical'))
+    assert.equal(stalePwd.code, 0, stalePwd.stdout)
+    assert.match(stalePwd.stdout, /physical\/product/)
   })
 
   if (process.platform === 'linux') {

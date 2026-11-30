@@ -20,12 +20,11 @@ import {
 } from './lib/dogfood-policy-cases'
 import { publicationContinuity } from './lib/dogfood-publication-cases'
 import { command, ExitStatus, lifecycleMain, pathText } from './lib/extract-process'
-import { physicalPath } from './lib/physical-path'
+import { logicalCwd } from './lib/physical-path'
 import { tempDir } from './lib/self-test'
 
 function resolveProductPath(candidate: string): string {
-  // Resolve relative input from the verified cwd, never Bun's decoded cwd string.
-  return isAbsolute(candidate) ? resolve(candidate) : resolve(physicalPath('.'), candidate)
+  return isAbsolute(candidate) ? resolve(candidate) : resolve(logicalCwd(), candidate)
 }
 
 const inheritance = 'config/product/inheritance.json'

@@ -6,11 +6,9 @@ import fs, {
   linkSync,
   lstatSync,
   mkdirSync,
-  mkdtempSync,
   openSync,
   readdirSync,
   readFileSync,
-  rmdirSync,
   rmSync,
   statSync,
   unlinkSync,
@@ -22,7 +20,7 @@ import { setImmediate } from 'node:timers/promises'
 import { kitAppNames } from './lib/kit-apps'
 import { idPattern, readCatalog, readManifest, type SchemaRecord } from './lib/kit-schema-input'
 import { kitSchemaPayloadSha256 } from './lib/kit-schema-payload'
-import { decodePath, physicalPath } from './lib/physical-path'
+import { decodePath, logicalCwd, physicalPath, validEnvPath } from './lib/physical-path'
 
 const label = 'kit-schema-sync:'
 const header = '-- kit-schema: '
@@ -105,20 +103,6 @@ function validateArgv(args: string[]) {
     if (decoded !== args[index]) die(`cannot validate UTF-8 ${context}`)
   }
   if (values.length !== args.length) die('cannot validate UTF-8 command arguments')
-}
-
-function validEnvPath(name: string, value: string): boolean {
-  if (!value.includes('\uFFFD')) return true
-  if (process.platform !== 'linux') return false
-  const prefix = `${name}=`
-  const entry = readFileSync('/proc/self/environ')
-    .toString('latin1')
-    .split('\0')
-    .find((part) => part.startsWith(prefix))
-  return (
-    entry !== undefined &&
-    Buffer.from(entry.slice(prefix.length), 'latin1').equals(Buffer.from(value))
-  )
 }
 
 function sqlNames(dir: string): string[] {
@@ -234,27 +218,21 @@ function throwIfInterrupted() {
 
 function rollbackAppend(file: string, temp: string) {
   const owned = lstatSync(temp, { bigint: true })
-  const quarantine = mkdtempSync(join(dirname(file), '.kit-schema-rollback-'))
-  const held = join(quarantine, basename(file))
-  let pending = false
+  // A random sibling avoids allocating a quarantine directory before rollback.
+  const held = join(dirname(file), `.kit-schema-rollback-${randomUUID()}`)
+  // Capture the directory entry before inspecting its inode. Never unlink the live path.
   try {
-    // Capture the directory entry before inspecting its inode. Never unlink the live path.
-    try {
-      fs.renameSync(file, held)
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return
-      throw error
-    }
-    pending = true
+    fs.renameSync(file, held)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return
+    throw error
+  }
+  try {
     const captured = lstatSync(held, { bigint: true })
     if (captured.dev !== owned.dev || captured.ino !== owned.ino) fs.linkSync(held, file)
     unlinkSync(held)
-    pending = false
   } catch (error) {
-    if (pending) die(`retained ${held}: ${(error as Error).message}`)
-    throw error
-  } finally {
-    if (!pending) rmdirSync(quarantine)
+    die(`retained ${held}: ${(error as Error).message}`)
   }
 }
 
@@ -282,15 +260,7 @@ function locateApp(root: string, app: string): string {
     return physicalPath(resolve(root, app))
   }
   // Bash tests the supplied spelling first, then uses logical cd and physical pwd.
-  const pwd = process.env.PWD
-  const logicalCwd =
-    pwd?.startsWith('/') &&
-    validEnvPath('PWD', pwd) &&
-    isDirectory(pwd) &&
-    physicalPath(pwd) === cwd
-      ? pwd
-      : cwd
-  return physicalPath(resolve(logicalCwd, app))
+  return physicalPath(resolve(logicalCwd(cwd), app))
 }
 
 function resolveApp(root: string, app: string) {
@@ -647,7 +617,10 @@ async function syncSchema(args: SyncArgs): Promise<number> {
     const output: Record<string, SchemaRecord> = {}
     for (const id of sorted) {
       const record = records.get(id)
-      if (record) output[id] = Object.assign({}, manifest.modules[id], record)
+      if (record) {
+        const { kitSha256, productFile } = record
+        output[id] = { ...manifest.modules[id], kitSha256, productFile }
+      }
     }
     manifest.modules = output
     manifest.sets = manifestSets(persisted)
