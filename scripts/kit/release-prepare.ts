@@ -1328,9 +1328,13 @@ function checkReleasedSections(
         `no merged ${component}/vX.Y.Z tag publishes a release section; released sections not compared`,
       ]
   if (published.size && newer.length) notes.push(`newer sections not compared: ${newer.join(', ')}`)
-  if (skipped.length)
-    notes.push(`tags skipped (CHANGELOG fails the current grammar): ${skipped.join(', ')}`)
-  output(`release-prepare: ${notes.join('; ')}`)
+  output(`release-prepare: ${notes.join('; ')}${skippedNote(skipped)}`)
+}
+
+function skippedNote(skipped: string[]): string {
+  return skipped.length
+    ? `; tags skipped (CHANGELOG fails the current grammar): ${skipped.join(', ')}`
+    : ''
 }
 
 function checkChangelog(product: boolean): void {
@@ -1343,13 +1347,17 @@ function checkChangelog(product: boolean): void {
   const path = changelogPath(product)
   const component = releaseComponent(readFileSync('.dev/stack.yml', 'utf8'))
   if (product && !productChangelogPresent()) {
-    const tags = releaseTags('HEAD', component)
-    const released = [...publishedSections(tags, component, path).published][0]
+    const { published, skipped } = publishedSections(
+      releaseTags('HEAD', component),
+      component,
+      path,
+    )
+    const released = [...published][0]
     if (released)
       throw new Error(
         `${path} is absent, but tag ${released[1].tag} publishes section ${released[0]}; restore it`,
       )
-    output('release-prepare: Product CHANGELOG.md is absent; skipped')
+    output(`release-prepare: Product CHANGELOG.md is absent; skipped${skippedNote(skipped)}`)
     return
   }
   if (product) productAt(readFileSync(inheritancePath, 'utf8'), resolveSourceSha('HEAD'), component)
