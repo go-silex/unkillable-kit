@@ -229,7 +229,9 @@ function statOrUndefined(path: string) {
   try {
     return statSync(path)
   } catch (error) {
-    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return
+    // A path through a regular file does not exist either.
+    if (error instanceof Error && 'code' in error && /^(?:ENOENT|ENOTDIR)$/.test(`${error.code}`))
+      return
     throw error
   }
 }
@@ -368,9 +370,11 @@ function workspaceDirs(root: string): string[] {
       refuse(`package.json: unsupported workspace pattern ${JSON.stringify(glob)}`)
     if (base === glob) return [base]
     if (!statOrUndefined(join(root, base))?.isDirectory()) return []
+    // A glob matches directories only: a file such as `apps/README.md` is no workspace.
     return readdirSync(join(root, base))
       .sort()
       .map((name) => `${base}/${name}`)
+      .filter((dir) => statOrUndefined(join(root, dir))?.isDirectory())
   })
 }
 
@@ -384,10 +388,15 @@ function remainingManifests(root: string): string[] {
   return manifests
 }
 
-/** `workspace:`, `file:`, `link:` and `npm:` specs name a package or a directory, not a range. */
+/**
+ * `workspace:`, `file:`, `link:` and `npm:` specs name a package or a directory, not a range;
+ * Bun reads a bare relative or absolute path as a `file:` spec.
+ */
 function specTarget(spec: unknown): { protocol: string; target: string } | undefined {
-  const match = typeof spec === 'string' ? /^(workspace|file|link|npm):(.+)$/.exec(spec) : null
-  return match ? { protocol: match[1], target: match[2] } : undefined
+  if (typeof spec !== 'string') return undefined
+  const match = /^(workspace|file|link|npm):(.+)$/.exec(spec)
+  if (match) return { protocol: match[1], target: match[2] }
+  return /^(?:\.{1,2}\/|\/)/.test(spec) ? { protocol: 'file', target: spec } : undefined
 }
 
 /** Whether one dependency entry of `manifest` reaches the package or the directory of an App. */

@@ -31,9 +31,9 @@ function loadJson<T>(path: string, label: string): T | null {
   }
 }
 
-function git(root: string, args: string[], { allowFail = false } = {}) {
+function git(root: string, args: string[], { allowFail = false, env = process.env } = {}) {
   try {
-    return execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim()
+    return execFileSync('git', args, { cwd: root, encoding: 'utf8', env }).trim()
   } catch (e) {
     if (allowFail) return ''
     const error = e as { stderr?: Buffer | string; message?: string }
@@ -117,7 +117,7 @@ export function resolveTreeIdentity({
   const inheritancePath = join(root, inheritanceFile)
   const allowlist = new Set(zones.kit_origin_allowlist || [])
 
-  const originUrl = git(root, ['remote', 'get-url', 'origin'], { allowFail: true })
+  const originUrl = git(root, ['remote', 'get-url', 'origin'], { allowFail: true, env })
   const originId = normalizeOriginUrl(originUrl)
   // Read in place so the Root's scanner environment review still sees it.
   const ghRepo = ((env ? env.GITHUB_REPOSITORY : process.env.GITHUB_REPOSITORY) || '').trim()

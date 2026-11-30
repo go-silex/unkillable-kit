@@ -394,6 +394,11 @@ function omissionConflicts(vars: Record<string, string>) {
     ],
     [
       `${productApp}/package.json`,
+      dependent({ 'starter-alias': '../starter-web' }, 'devDependencies'),
+      dependsOnStarter('devDependencies', 'starter-alias'),
+    ],
+    [
+      `${productApp}/package.json`,
       '{"name":"gate-product-api","dependencies":{"@fixture/starter-web":"*"},"dependencies":{}}',
       /apps\/gate-product-api\/package\.json: invalid manifest/,
     ],
@@ -601,6 +606,8 @@ function verifyOmissions() {
     write(join(checkout, marker), JSON.stringify({ upstreamCommit: inherited }))
     write(declaration, omission(omitted))
     for (const app of omitted) rmSync(join(checkout, 'apps', app), { recursive: true })
+    // A regular file beside the Apps is no workspace: it never breaks a valid omission.
+    write(join(checkout, 'apps/README.md'), 'Product Apps\n')
     const vars = { GITHUB_SHA: commit(`Product omits ${omitted.join(', ')}`) }
     if (omitted.length === 1 && omitted[0] === 'starter-web') {
       malformedDeclarations(vars)

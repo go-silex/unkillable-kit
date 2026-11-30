@@ -119,7 +119,7 @@ function reachable(lock: Lock, workspaces: string[]): Set<string> {
   return new Set(keys.map((node) => node.slice(PACKAGE.length)))
 }
 
-/** A row without the `unresolved` marker, which the install clears with the rows it prunes. */
+/** A row without the `unresolved` marker; `markerMismatch` judges the marker on its own. */
 function comparable(entry: unknown): unknown {
   if (!Array.isArray(entry)) return entry
   return entry.map((item) => {
@@ -129,13 +129,60 @@ function comparable(entry: unknown): unknown {
   })
 }
 
+const rowInfo = (entry: unknown) =>
+  Array.isArray(entry) ? entry.slice(1).find(isRecord) : undefined
+
+function unresolvedNames(entry: unknown): string[] {
+  const names = rowInfo(entry)?.unresolved
+  return Array.isArray(names)
+    ? names.filter((name): name is string => typeof name === 'string')
+    : []
+}
+
+/** An optional dependency of the row whose only visible candidate the install pruned. */
+function prunedOptional(
+  before: Lock,
+  after: Lock,
+  [key, afterKey]: [string, string],
+  name: string,
+) {
+  const optional = rowInfo(before.packages[key])?.optionalDependencies
+  return (
+    isRecord(optional) &&
+    Object.hasOwn(optional, name) &&
+    resolveKey(before, nameSegments(key), name) !== undefined &&
+    resolveKey(after, nameSegments(afterKey), name) === undefined
+  )
+}
+
+/**
+ * Bun drops the `unresolved` marker of an optional dependency once it prunes the row of that name
+ * the holder saw; any other marker change is drift.
+ */
+function markerMismatch(before: Lock, after: Lock, key: string, afterKey: string) {
+  const prior = unresolvedNames(before.packages[key])
+  const next = unresolvedNames(after.packages[afterKey])
+  const added = next.find((name) => !prior.includes(name))
+  if (added !== undefined) return `package ${key} now lists ${added} as unresolved`
+  const dropped = prior.find(
+    (name) => !(next.includes(name) || prunedOptional(before, after, [key, afterKey], name)),
+  )
+  return dropped === undefined
+    ? undefined
+    : `package ${key} no longer lists ${dropped} as unresolved`
+}
+
 function nodeMismatch(before: Lock, after: Lock, from: string, to: string): string | undefined {
   if (from.startsWith(WORKSPACE) || to.startsWith(WORKSPACE))
     return from === to ? undefined : `${from.slice(WORKSPACE.length)} links elsewhere`
   const key = from.slice(PACKAGE.length)
-  const entry = after.packages[to.slice(PACKAGE.length)]
-  return Bun.deepEquals(comparable(before.packages[key]), comparable(entry), true)
-    ? undefined
+  const afterKey = to.slice(PACKAGE.length)
+  return Bun.deepEquals(
+    comparable(before.packages[key]),
+    comparable(after.packages[afterKey]),
+    true,
+  )
+    ? markerMismatch(before, after, key, afterKey)
     : `package ${key} no longer resolves to the same row`
 }
 

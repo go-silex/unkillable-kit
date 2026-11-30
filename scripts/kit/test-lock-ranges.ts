@@ -667,6 +667,18 @@ function selfTest() {
         omissionPruningMismatch(required, lost, { ...omission, inheritedLock: () => required }),
         `${kept}: @fixture/optional no longer resolves`,
       )
+      // Only the marker of the pruned optional candidate may go; any other marker change is drift.
+      const unrelated = { unresolved: [...('unresolved' in marker ? marker.unresolved : []), 'x'] }
+      const marked = optionalLock(kept, { ...info, ...unrelated }, true)
+      assert.equal(
+        omissionPruningMismatch(marked, after, { ...omission, inheritedLock: () => marked }),
+        `package ${kept} no longer lists x as unresolved`,
+      )
+      const relisted = optionalLock(kept, { ...info, unresolved: ['x'] }, false)
+      assert.equal(
+        omissionPruningMismatch(before, relisted, omission),
+        `package ${kept} now lists x as unresolved`,
+      )
     })
   }
 
