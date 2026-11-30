@@ -130,6 +130,11 @@ export function historicalLockPolicy(read: (file: string) => string | undefined)
   return readPolicy(read, isProduct ? policyFiles[1] : policyFiles[0])
 }
 
+/** A tree without the Product inheritance marker is the Kit. */
+export function isKitPolicy(policy: Policy): boolean {
+  return policy.repairFile === policyFiles[0]
+}
+
 export function sourceListed(policy: Policy, id: string, url: string, integrity: string): boolean {
   return policy.sources.has(sourceKey(id, url, integrity))
 }

@@ -93,6 +93,11 @@ export async function testRegistryBindings(run: Run, good: Rows, rollup: string,
   const legacy: Rows[string] = [id, '', { os: 'linux', cpu: 'x64' }, integrity]
   await run({ base: {}, rows: { [rollup]: legacy }, expected: /info\.libc.*regenerate/ })
   assert.equal((await run({ base: rows, rows: { [rollup]: legacy } })).length, 1)
+  // The Kit grants no legacy allowance: a Product takes its rows as new IDs.
+  for (const known of [rows, undefined]) {
+    await run({ kit: true, base: known, rows: { [rollup]: legacy }, expected: /info\.libc/ })
+  }
+  assert.equal((await run({ kit: true, base: { [rollup]: legacy }, rows })).length, 1)
 
   const credential = (kind: string, value: string) =>
     `//scope.example.invalid/npm/:${kind}=${value}\n`

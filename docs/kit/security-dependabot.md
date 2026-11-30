@@ -83,7 +83,7 @@ Run `wrangler types` under Node via each app's `bun run types`; never run `bunx 
 
 GitHub docs: `cooldown` applies **only** to version updates, not security updates.
 
-### Grouped Bun updates that omit empty `trustedDependencies`
+### Bun updates that drop lock metadata
 
 Grouped PRs go-silex/unkillable-kit#163 and go-silex/unkillable-kit#190 again omitted
 `"trustedDependencies": []` from `bun.lock` (go-silex/unkillable-kit#134).
@@ -91,24 +91,39 @@ Grouped PRs go-silex/unkillable-kit#163 and go-silex/unkillable-kit#190 again om
 
 The [Dependabot image](https://github.com/dependabot/dependabot-core/blob/main/bun/Dockerfile)
 pinned Bun 1.4.2 when checked. In isolated copies, `bun install --lockfile-only` with
-1.4.2 dropped the entry; the Kit's 1.4.5 kept and restored it. No repository setting selects
-the updater's Bun. Expect recurrence until the updater ships a Bun that writes the entry.
+1.4.2 dropped the entry; the Kit's 1.4.5 kept and restored it. Bun 1.4.2 also writes no `libc`
+or `hasInstallScript` on a fresh resolution and removes both from every row of a lock it
+rewrites; `bun install` with 1.4.5 keeps such rows as they are. No repository setting selects
+the updater's Bun. Expect recurrence until the updater ships a Bun that writes this metadata.
+
+In the Kit, `lock-provenance:check` requires `libc` and `hasInstallScript` wherever the
+registry publishes them, on every row it checks: a Product takes the Kit's rows as new and
+refuses a row without them (go-silex/unkillable-kit#330). A Product still accepts their absence
+on a row whose ID is in its base. While the updater keeps that Bun, every Kit Bun PR fails
+`lock-provenance:check` until a maintainer regenerates its lock from the base lock: the pinned
+Bun then resolves only the changed manifests and keeps every other row as the base wrote it.
 
 Before repair, confirm [explicit withdrawal](./ci-app-setup.md#reviewed-head-authorization)
-of any live grant. Set `PR_NUMBER` and run:
+of any live grant. The PR must contain the current `main`; otherwise the ancestry test below
+stops the repair, so rebase it first (`@dependabot rebase`). Set `PR_NUMBER` and run:
 
 ```bash
 gh pr checkout "${PR_NUMBER:?Set PR_NUMBER}" &&
+  git fetch origin main &&
+  git merge-base --is-ancestor origin/main HEAD &&
   actual=$(bun --version) && pin=$(jq -er .packageManager package.json) &&
   [ "bun@$actual" = "$pin" ] &&
+  git checkout origin/main -- bun.lock &&
   bun install &&
-  git commit --only -m "chore(deps): regenerate Bun lockfile" -- bun.lock &&
+  bun run lock-ranges:check &&
+  bun run lock-provenance:check &&
+  git commit --only -m "chore(deps): regenerate Bun lockfile from the base lock" -- bun.lock &&
   git push
 ```
 
-The maintainer commit triggers `FOREIGN_COMMIT`. Obtain current-head proof and independent
-review of the **full** lock diff. For example, go-silex/unkillable-kit#190 also lost
-the `hasInstallScript` flag for `wrangler/workerd`.
+The pinned Bun can resolve a newer version than the PR title names when the range admits one
+that has passed the release-age gate since Dependabot ran. The maintainer commit triggers
+`FOREIGN_COMMIT`. Obtain current-head proof and independent review of the **full** lock diff.
 Then obtain fresh admission through normal authorized landing; never add `reviewed` directly.
 
 ## Automatic authorization
