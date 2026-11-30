@@ -92,6 +92,8 @@ function fixture(): CheckoutIdentity {
     'config/kit/zero-edit-zones.json',
     'scripts/kit/check-lock-provenance.ts',
     'scripts/kit/check-release-age-excludes.ts',
+    'scripts/kit/lib/hermetic-git-preload.ts',
+    'scripts/kit/lib/hermetic-git.ts',
     'scripts/kit/lib/jsonc-strict.ts',
     'scripts/kit/test-coverage.ts',
     ...new Bun.Glob('{apps,packages}/*/package.json').scanSync({ cwd: source }),

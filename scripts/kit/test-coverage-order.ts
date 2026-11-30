@@ -1,4 +1,6 @@
 // CP-COVERAGE-ORDER: characterize listing and execution in isolated Kit and Product fixtures.
+import './lib/hermetic-git-preload'
+
 import assert from 'node:assert/strict'
 import { type SpawnSyncReturns, spawnSync } from 'node:child_process'
 import {
@@ -329,6 +331,7 @@ function run(): void {
       const consumer = makeTree('apps/acme-api')
       put(consumer, orderFile, 'medium apps/acme-api')
       copy(consumer, SELF)
+      copy(consumer, 'scripts/kit/lib/hermetic-git-preload.ts')
       copy(consumer, 'scripts/kit/lib/hermetic-git.ts')
       copy(consumer, 'scripts/kit/print-coverage-summary.ts')
       const live = output(bun(consumer, RUNNER, { COVERAGE_LIST_ONLY: '1' }))

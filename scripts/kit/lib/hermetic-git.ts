@@ -60,6 +60,6 @@ export function hermeticGitEnv(source = process.env): NodeJS.ProcessEnv {
   return env
 }
 
-// Like sourcing the Bash helper, importing this module protects implicit child
-// environments too. Callers can still build an explicit environment for a fixture.
-isolateGit(process.env)
+export function isolateGitProcess(): void {
+  isolateGit(process.env)
+}

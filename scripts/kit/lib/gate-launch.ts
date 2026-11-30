@@ -37,6 +37,12 @@ export function createGateLaunch(root: string, scanner: string) {
     .join('')
     .split(' ')
     .filter(Boolean)
+    // The checkout's preload isolates the suite itself. Fixture children run
+    // from other trees, with an explicitly prepared environment instead.
+    .filter(
+      (flag, index, all) =>
+        flag !== '--preload' && !flag.startsWith('--preload=') && all[index - 1] !== '--preload',
+    )
     .map((flag) =>
       flag.startsWith('--config=') && !flag.startsWith('--config=/')
         ? `--config=${join(root, flag.slice('--config='.length))}`
