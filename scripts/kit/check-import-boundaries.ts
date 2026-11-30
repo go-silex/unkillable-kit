@@ -14,17 +14,27 @@
  *      R6 follows exact and wildcard workspace package.json exports for test-support targets
  *   R7 Package code, tests and fixtures included, names no Kit App by literal path
  *      (`apps/<name>` of config/kit/zero-edit-zones.json); comments count, nothing exempts it
+ *   every rule reads each file under packages/ and apps/ that Git tracks, that HEAD holds or
+ *      that Git would track, whatever its directories are named; a listed directory link is
+ *      walked; a directory named like tool output or dependencies is never walked
  *   exemptions require reason; invalid config → exit 2
  *
  * Does NOT prove: runtime/DI purity, non-literal dynamic imports, App paths built at runtime
- * (R7), full tsconfig alias graph, product-owned graphs, R5 routes↛repos.
+ * (R7), full tsconfig alias graph, product-owned graphs, R5 routes↛repos, an untracked file that
+ * an ignore rule covers (nothing commits it), a directory link or submodule named like tool
+ * output or dependencies, or the directories so named inside one.
  *
  * Env: IMPORT_BOUNDARY_ROOT — override monorepo root (self-test harness).
- * Exit: 0 clean · 1 violations · 2 bad exemptions config
+ * Exit: 0 clean · 1 violations · 2 bad exemptions config, zones or file listing (no Git work
+ * tree, or a root below the top of one)
  */
-import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
-import { dirname, join, normalize, posix, relative, resolve, sep } from 'node:path'
-import { kitAppNames } from './lib/kit-apps'
+import { type SpawnSyncReturns, spawnSync } from 'node:child_process'
+import { existsSync, readdirSync, readFileSync, realpathSync, type Stats, statSync } from 'node:fs'
+import { basename, dirname, join, normalize, posix, relative, resolve, sep } from 'node:path'
+import { kitAppNames, LEFTOVER_DIRECTORIES } from './lib/kit-apps'
+
+/** Never walked: tool output, dependencies and Git metadata. */
+const NOT_SOURCE_DIRS = new Set(['.git', ...LEFTOVER_DIRECTORIES])
 
 // Harness override for self-test temp trees (scripts run outside Turbo task graph).
 const ROOT = resolve(process.env.IMPORT_BOUNDARY_ROOT ?? join(import.meta.dirname, '../..'))
@@ -32,17 +42,6 @@ const ROOT = resolve(process.env.IMPORT_BOUNDARY_ROOT ?? join(import.meta.dirnam
 const SOURCE_EXT = new Set(['.ts', '.tsx', '.js', '.mjs', '.cts', '.mts'])
 // R7 also reads the helpers a Package test can load (ADR-0027 D9).
 const CODE_EXT = new Set([...SOURCE_EXT, '.cjs', '.jsx'])
-const SKIP_DIRS = new Set([
-  'node_modules',
-  'dist',
-  '.wrangler',
-  'coverage',
-  '.git',
-  '.turbo',
-  'build',
-])
-// R7 skips only the directories `.gitignore` keeps untracked: `build/` is not one of them.
-const R7_SKIP_DIRS = new Set([...SKIP_DIRS].filter((dir) => dir !== 'build'))
 // A network URL names no checkout file; a `file:` URL is read as the path it holds. A bounded
 // scheme keeps the scan linear on long lines.
 const NETWORK_URL = /\b(?!file:)[a-z][a-z0-9+.-]{0,31}:\/\/[^\s'"`]*/gi
@@ -80,26 +79,59 @@ function isCodeFile(name: string): boolean {
   return dot >= 0 && CODE_EXT.has(name.slice(dot))
 }
 
-function walkSources(dir: string, out: string[], accept = isSourceFile, skip = SKIP_DIRS): void {
-  if (!existsSync(dir)) return
+function git(root: string, args: string[]): SpawnSyncReturns<string> {
+  return spawnSync('git', args, { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+}
+
+function gitFailure(root: string, args: string[], result: SpawnSyncReturns<string>): string {
+  const reason = result.error ? result.error.message : result.stderr.trim()
+  return `git ${args.join(' ')} failed in ${root}: ${reason}`
+}
+
+/**
+ * The files every rule reads: each one under `packages/` and `apps/` that Git tracks, that HEAD
+ * holds (a staged removal is not pushed) or that Git would track, whatever its directories are
+ * named. Generated output is what the ignore rules keep untracked; a tracked file is source even
+ * under an ignored name. Git runs with the gate's environment, as the other gate scanners do
+ * (`gateEnv` keeps the checkout's Git config).
+ */
+function checkoutFiles(root: string): { files: string[] } | { error: string } {
+  const prefixArgs = ['rev-parse', '--show-prefix']
+  const prefix = git(root, prefixArgs)
+  if (prefix.error || prefix.status !== 0) return { error: gitFailure(root, prefixArgs, prefix) }
+  // Below the top, the enclosing checkout's index and ignore rules would decide.
+  if (prefix.stdout.trim()) return { error: `${root} is not the top of its Git work tree` }
+  const born = git(root, ['rev-parse', '--verify', '--quiet', 'HEAD^{tree}']).status === 0
+  const listArgs = ['ls-files', '-z', '--cached', '--others', '--exclude-standard']
+  if (born) listArgs.push('--with-tree=HEAD')
+  listArgs.push('--', 'packages', 'apps')
+  const listed = git(root, listArgs)
+  if (listed.error || listed.status !== 0) return { error: gitFailure(root, listArgs, listed) }
+  const files = new Set<string>()
+  for (const path of listed.stdout.split('\0')) if (path) addListed(join(root, path), files)
+  return { files: [...files] }
+}
+
+/**
+ * A listed directory (a link to one, or a submodule) is walked as a whole, except the directories
+ * named like tool output or dependencies: Git lists a link to one even where `dist/` is ignored.
+ */
+function addListed(abs: string, files: Set<string>): void {
+  let st: Stats
+  try {
+    st = statSync(abs)
+  } catch {
+    return // deleted from the working tree, or a dangling link
+  }
+  if (st.isFile()) files.add(abs)
+  if (!st.isDirectory() || NOT_SOURCE_DIRS.has(basename(abs))) return
   let entries: string[]
   try {
-    entries = readdirSync(dir)
+    entries = readdirSync(abs)
   } catch {
     return
   }
-  for (const ent of entries) {
-    if (skip.has(ent)) continue
-    const abs = join(dir, ent)
-    let st: ReturnType<typeof statSync>
-    try {
-      st = statSync(abs)
-    } catch {
-      continue
-    }
-    if (st.isDirectory()) walkSources(abs, out, accept, skip)
-    else if (st.isFile() && accept(ent)) out.push(abs)
-  }
+  for (const ent of entries) addListed(join(abs, ent), files)
 }
 
 /**
@@ -108,7 +140,7 @@ function walkSources(dir: string, out: string[], accept = isSourceFile, skip = S
  * `apps/./x`, `apps/y/../x` and `../../apps/x` name `apps/x`; a network URL or a Package-local
  * `./fixtures/apps/x` does not. Lexical: a path built at runtime or escaped escapes it.
  */
-function kitAppPathViolations(root: string, kitApps: string[]): Violation[] {
+function kitAppPathViolations(root: string, kitApps: string[], listed: string[]): Violation[] {
   const names = kitApps.map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')
   const kitApp = new RegExp(`^(?:/|(?:\\.\\./)*)(apps/(?:${names}))(?:/|$)`)
   const checkout = `${realpathSync(root).split(sep).join('/')}/`
@@ -120,11 +152,10 @@ function kitAppPathViolations(root: string, kitApps: string[]): Violation[] {
       if (hit) return hit
     }
   }
-  const files: string[] = []
-  walkSources(join(root, 'packages'), files, isCodeFile, R7_SKIP_DIRS)
   const violations: Violation[] = []
-  for (const abs of files) {
+  for (const abs of listed) {
     const file = relPosix(root, abs)
+    if (!(file.startsWith('packages/') && isCodeFile(basename(abs)))) continue
     readFileSync(abs, 'utf8')
       .split('\n')
       .forEach((text, i) => {
@@ -613,45 +644,57 @@ function fileImportViolations(
   return violations
 }
 
-export function scanRoot(root: string = ROOT): {
+type ScanResult = {
   violations: Violation[]
   exemptionErrors: string[]
   zonesError: string | null
+  listError: string | null
   filesScanned: number
-} {
+}
+
+export function scanRoot(root: string = ROOT): ScanResult {
+  const none: ScanResult = {
+    violations: [],
+    exemptionErrors: [],
+    zonesError: null,
+    listError: null,
+    filesScanned: 0,
+  }
   let kitApps: string[]
   try {
     kitApps = kitAppNames(join(root, ZONES_REL))
   } catch (e) {
-    const zonesError = `${ZONES_REL}: ${e instanceof Error ? e.message : String(e)}`
-    return { violations: [], exemptionErrors: [], zonesError, filesScanned: 0 }
+    return { ...none, zonesError: `${ZONES_REL}: ${e instanceof Error ? e.message : String(e)}` }
   }
   const workspace = loadWorkspaceMap(root)
   const exemptions = loadExemptions(root)
-  if (!exemptions.ok) {
-    return { violations: [], exemptionErrors: exemptions.errors, zonesError: null, filesScanned: 0 }
-  }
+  if (!exemptions.ok) return { ...none, exemptionErrors: exemptions.errors }
+  const listed = checkoutFiles(root)
+  if ('error' in listed) return { ...none, listError: listed.error }
 
-  const files: string[] = []
-  walkSources(join(root, 'packages'), files)
-  walkSources(join(root, 'apps'), files)
-
-  const violations = kitAppPathViolations(root, kitApps)
+  const files = listed.files.filter((abs) => isSourceFile(basename(abs)))
+  const violations = kitAppPathViolations(root, kitApps, listed.files)
   for (const abs of files)
     violations.push(...fileImportViolations(abs, root, workspace, exemptions.paths))
 
-  return { violations, exemptionErrors: [], zonesError: null, filesScanned: files.length }
+  return { ...none, violations, filesScanned: files.length }
 }
 
 function main(): void {
   const started = performance.now()
   console.log(`import-boundary — root=${ROOT}`)
 
-  const { violations, exemptionErrors, zonesError, filesScanned } = scanRoot(ROOT)
+  const { violations, exemptionErrors, zonesError, listError, filesScanned } = scanRoot(ROOT)
 
   if (zonesError) {
     console.error(`CONFIG: ${zonesError}`)
     console.error('\nimport-boundary: R7 cannot name the Kit Apps (exit 2)')
+    process.exit(2)
+  }
+
+  if (listError) {
+    console.error(`CONFIG: ${listError}`)
+    console.error('\nimport-boundary: cannot list the checkout files (exit 2)')
     process.exit(2)
   }
 
