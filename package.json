@@ -16,7 +16,7 @@
     "typecheck:reference": "bun --no-env-file --config=config/kit/bunfig.gates.toml run scripts/kit/typecheck-reference.ts",
     "test:typecheck-gate": "bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install run --preload ./scripts/kit/lib/hermetic-git-preload.ts scripts/kit/test-typecheck-gate.ts",
     "test": "turbo test",
-    "test:coverage": "bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install run --preload ./scripts/kit/lib/hermetic-git-preload.ts scripts/kit/test-coverage.ts",
+    "test:coverage": "bun --no-env-file --config=config/kit/bunfig.gates.toml run scripts/kit/test-coverage.ts",
     "test:coverage-order": "bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install run --preload ./scripts/kit/lib/hermetic-git-preload.ts scripts/kit/test-coverage-order.ts",
     "test:e2e:design-system": "bun run --filter @kit/example-web test:e2e:design-system",
     "test:e2e:ci": "bun --no-env-file --config=config/kit/bunfig.gates.toml run scripts/kit/e2e-ci.ts",

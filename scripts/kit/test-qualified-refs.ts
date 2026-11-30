@@ -214,6 +214,49 @@ try {
   // A cwd .env or bunfig preload can re-point the root unless package.json's flags close it.
   launch.assertLaunch(suite, tmp, 'QUALIFIED_REFS_ROOT', join(tmp, 'md-bare'), mdBareMarker)
 
+  suite.test('gate launch excludes the suite preload and preserves the explicit Git index', () => {
+    const checkout = join(tmp, 'preload checkout')
+    const cwd = join(tmp, 'preload gate fixture')
+    const scannerPath = 'scripts/kit/check-qualified-refs.ts'
+    const fixtureScanner = join(checkout, scannerPath)
+    mkdirSync(join(checkout, 'scripts/kit/lib'), { recursive: true })
+    copyFileSync(scanner, fixtureScanner)
+    copyFileSync(
+      join(kitRoot, 'scripts/kit/lib/bare-issue-ref.ts'),
+      join(checkout, 'scripts/kit/lib/bare-issue-ref.ts'),
+    )
+    mkdirSync(cwd)
+    git(cwd, 'init', '-q')
+    const index = join(cwd, '.git', 'explicit-index')
+    writeFileSync(index, 'invalid')
+    const config = `--config=${join(kitRoot, 'config/kit/bunfig.gates.toml')}`
+    const preload = join(kitRoot, 'scripts/kit/lib/hermetic-git-preload.ts')
+    for (const option of [`--preload ${preload}`, `--preload=${preload}`]) {
+      writeFileSync(
+        join(checkout, 'package.json'),
+        JSON.stringify({
+          scripts: {
+            gate: `bun --no-env-file ${config} --no-install run ${option} ${scannerPath}`,
+          },
+        }),
+      )
+      const { flags: childFlags } = createGateLaunch(checkout, fixtureScanner)
+      const invoke = (childEnv: NodeJS.ProcessEnv) =>
+        run('bun', [...childFlags, fixtureScanner], {
+          cwd,
+          env: { ...childEnv, QUALIFIED_REFS_ROOT: cwd },
+        })
+      const corrupted = invoke({ ...env, GIT_INDEX_FILE: index })
+      assert.equal(corrupted.code, 2, corrupted.stdout + corrupted.stderr)
+      assert.equal(corrupted.stdout, '')
+      assert.match(corrupted.stderr, /check-qualified-refs: git ls-files failed .*index file/)
+      const clean = invoke(env)
+      assert.equal(clean.code, 0, clean.stderr)
+      assert.equal(clean.stdout, 'check-qualified-refs: OK (0 files, 0 bare references)\n')
+      assert.deepEqual(childFlags, ['--no-env-file', config, '--no-install', 'run'])
+    }
+  })
+
   requireExecutable(join(kitRoot, 'node_modules/.bin/commitlint'), 'commitlint')
   const messagePath = join(tmp, 'lint-msg.txt')
   for (const [name, expected, message] of messages) {
