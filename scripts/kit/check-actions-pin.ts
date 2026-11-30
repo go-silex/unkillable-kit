@@ -3,6 +3,14 @@
  * Enforce the supply-chain pin policy stated in .github/workflows/ci.yml:
  * every third-party `uses:` GitHub will run is a 40-hex commit SHA carrying
  * a trailing version comment, and one action never drifts to two SHAs.
+ * It also keeps every job that holds write authority on a fresh Bun:
+ * `oven-sh/setup-bun` must set `no-cache: true` in a job that mints a token
+ * with `actions/create-github-app-token`, or whose effective `permissions`
+ * (job level, else workflow level) are not read-only. A job without
+ * `permissions` at either level counts as a writer: the repository default
+ * applies. Steps of the local composite actions a job uses count as its own,
+ * and Product workflows get the same rule. Remote composite actions and
+ * remote reusable workflows are not read.
  * No network access.
  *
  * Scope decisions (see docs/kit/testing/critical-path.md CP-ACTIONS-PIN):
@@ -38,12 +46,19 @@ const WORKFLOWS = '.github/workflows'
 const SHA = /^[0-9a-f]{40}$/
 const VERSION_COMMENT = /^v\d+(?:\.\d+)*(?:[-+][0-9A-Za-z.-]+)?$/
 const ACTION = /^([A-Za-z0-9][\w.-]*\/[\w.-]+)(?:\/[^@\s]+)?@(\S+)$/
+const SETUP_BUN = 'oven-sh/setup-bun'
+const MINT_ACTION = 'actions/create-github-app-token'
+/** The spellings of true that `getBooleanInput`, which setup-bun uses for `no-cache`, accepts. */
+const TRUE_INPUT = /^(?:true|True|TRUE)$/
 
 type Issue = { file: string; line: number; message: string }
 type Pin = { file: string; line: number; action: string; sha: string }
-type Counts = { local: number; remote: number }
+type Counts = { local: number; remote: number; fresh: number }
+type Loaded = { file: string; lines: string[]; doc: unknown }
+type JobStep = { step: Record<string, unknown>; file: string; lines: string[] }
 
 const issues: Issue[] = []
+const loaded = new Map<string, Loaded | null>()
 
 function rel(path: string): string {
   return relative(ROOT, path).split(sep).join('/') || '.'
@@ -84,17 +99,23 @@ function walkYaml(dir: string, output: string[]): void {
   }
 }
 
-function loadYaml(path: string): { file: string; lines: string[]; doc: unknown } | null {
+/** Parsed once per file, so a parse failure is reported once whichever walk reaches it first. */
+function loadYaml(path: string): Loaded | null {
+  const key = realpathSync(path)
+  const cached = loaded.get(key)
+  if (cached !== undefined) return cached
   const file = rel(path)
   const source = readFileSync(path, 'utf8')
   const lines = source.split(/\r?\n/)
+  let result: Loaded | null = null
   try {
-    return { file, lines, doc: Bun.YAML.parse(source) }
+    result = { file, lines, doc: Bun.YAML.parse(source) }
   } catch (error) {
     const detail = error instanceof Error ? error.message : 'unknown error'
     report(file, 1, `YAML parse failed — cannot verify pins (${detail})`)
-    return null
   }
+  loaded.set(key, result)
+  return result
 }
 
 function resolveLocal(value: string): { kind: 'workflow' | 'action'; path: string } | null {
@@ -194,6 +215,7 @@ function scanWorkflow(path: string, pins: Pin[], counts: Counts, visited: Set<st
     }
     takeUses(job.uses, file, lines, pins, counts, visited)
     scanSteps(job.steps, `job '${id}'`, file, lines, pins, counts, visited)
+    checkFreshBun(id, job, doc, file, lines, counts)
   }
 }
 
@@ -206,6 +228,100 @@ function scanComposite(path: string, pins: Pin[], counts: Counts, visited: Set<s
     return
   }
   scanSteps(doc.runs.steps, 'runs', file, lines, pins, counts, visited)
+}
+
+/** `owner/repo` of a remote `uses`, lowercased as GitHub resolves it; both rules below compare it. */
+function actionName(uses: unknown): string | undefined {
+  return typeof uses === 'string' ? uses.trim().match(ACTION)?.[1]?.toLowerCase() : undefined
+}
+
+/** A job's steps, each followed by those of the local composite action it runs. Shape faults belong to the pin walk. */
+function jobSteps(
+  steps: unknown,
+  file: string,
+  lines: string[],
+  seen: Set<string>,
+  out: JobStep[],
+): void {
+  if (!Array.isArray(steps)) return
+  for (const step of steps) {
+    if (!isMapping(step)) continue
+    out.push({ step, file, lines })
+    const local = typeof step.uses === 'string' ? resolveLocal(step.uses.trim()) : null
+    if (local?.kind !== 'action') continue
+    const key = realpathSync(local.path)
+    if (seen.has(key)) continue
+    seen.add(key)
+    const action = loadYaml(local.path)
+    if (action && isMapping(action.doc) && isMapping(action.doc.runs)) {
+      jobSteps(action.doc.runs.steps, action.file, action.lines, seen, out)
+    }
+  }
+}
+
+/** Why the job holds write authority, or undefined when it holds none. An unreadable declaration counts as write. */
+function writeAuthority(
+  job: Record<string, unknown>,
+  workflow: Record<string, unknown>,
+  steps: JobStep[],
+): string | undefined {
+  if (steps.some(({ step }) => actionName(step.uses) === MINT_ACTION)) return 'mints a CI App token'
+  const permissions = 'permissions' in job ? job.permissions : workflow.permissions
+  if (permissions === undefined) return 'declares no `permissions` (the repository default applies)'
+  if (permissions === 'read-all') return undefined
+  const levels = isMapping(permissions) ? Object.values(permissions) : ['unreadable']
+  if (levels.every((level) => level === 'read' || level === 'none')) return undefined
+  return 'has `permissions` that are not read-only'
+}
+
+/** Index of the job's key under `jobs:`, or 0 when its spelling is not found. */
+function jobLine(lines: string[], id: string): number {
+  const jobs = lines.findIndex((text) => /^jobs\s*:/.test(text))
+  const name = id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const key = new RegExp(`^\\s+["']?${name}["']?\\s*:`)
+  const found = lines.findIndex((text, index) => index > jobs && key.test(text))
+  return Math.max(found, 0)
+}
+
+/** `no-cache` as setup-bun reads it; an expression or any other value is not a literal true. */
+function noCache(step: Record<string, unknown>): boolean {
+  const value = isMapping(step.with) ? step.with['no-cache'] : undefined
+  return value === true || (typeof value === 'string' && TRUE_INPUT.test(value.trim()))
+}
+
+/** A job that holds write authority must not run a Bun restored from the shared Actions cache. */
+function checkFreshBun(
+  id: string,
+  job: Record<string, unknown>,
+  workflow: Record<string, unknown>,
+  file: string,
+  lines: string[],
+  counts: Counts,
+): void {
+  const steps: JobStep[] = []
+  jobSteps(job.steps, file, lines, new Set(), steps)
+  const setups = steps.filter(({ step }) => actionName(step.uses) === SETUP_BUN)
+  if (setups.length === 0) return
+  const reason = writeAuthority(job, workflow, steps)
+  if (reason === undefined) return
+  const cursor = new Map([[file, jobLine(lines, id)]])
+  for (const { step, file: where, lines: source } of setups) {
+    const from = cursor.get(where) ?? 0
+    const uses = String(step.uses).trim()
+    const found = source.findIndex((text, index) => index >= from && text.includes(uses))
+    const line = found < 0 ? from : found
+    cursor.set(where, line + 1)
+    if (noCache(step)) {
+      counts.fresh += 1
+      continue
+    }
+    const via = where === file ? '' : ` (in ${file})`
+    report(
+      where,
+      line + 1,
+      `job '${id}'${via} ${reason}: \`${SETUP_BUN}\` needs \`no-cache: true\` so it installs a fresh Bun, not one from the Actions cache`,
+    )
+  }
 }
 
 /** One action, one SHA per tree: a half-applied bump is drift, not a pin. */
@@ -231,7 +347,7 @@ function main(): void {
   walkYaml(join(ROOT, WORKFLOWS), files)
   files.sort((a, b) => compareText(rel(a), rel(b)))
   const pins: Pin[] = []
-  const counts: Counts = { local: 0, remote: 0 }
+  const counts: Counts = { local: 0, remote: 0, fresh: 0 }
   const visited = new Set<string>()
   for (const path of files) {
     const key = realpathSync(path)
@@ -256,7 +372,7 @@ function main(): void {
     return
   }
   console.log(
-    `check-actions-pin: OK (${counts.remote} pinned ref(s), ${new Set(pins.map((pin) => pin.action)).size} action(s), ${counts.local} local ref(s), ${files.length} workflow file(s))`,
+    `check-actions-pin: OK (${counts.remote} pinned ref(s), ${new Set(pins.map((pin) => pin.action)).size} action(s), ${counts.local} local ref(s), ${files.length} workflow file(s), ${counts.fresh} uncached Bun setup(s) in writer jobs)`,
   )
 }
 

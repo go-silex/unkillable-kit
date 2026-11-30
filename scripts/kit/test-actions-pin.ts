@@ -10,8 +10,11 @@ const suite = createSuite('Actions pin self-test')
 const checkout = '3d3c42e5aac5ba805825da76410c181273ba90b1' // actions/checkout v7.0.1
 const checkoutOld = '9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0' // actions/checkout v7.0.0
 const setupBun = '0c5077e51419868618aeaa5fe8019c62421857d6' // oven-sh/setup-bun v2.2.0
+const mintAction = 'f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc' // actions/create-github-app-token v3.4.0
 const ok =
-  'check-actions-pin: OK (2 pinned ref(s), 2 action(s), 1 local ref(s), 1 workflow file(s))'
+  'check-actions-pin: OK (2 pinned ref(s), 2 action(s), 1 local ref(s), 1 workflow file(s), 0 uncached Bun setup(s) in writer jobs)'
+const bunStep = `      - uses: oven-sh/setup-bun@${setupBun} # v2.2.0\n`
+const mintStep = `      - uses: actions/create-github-app-token@${mintAction} # v3.4.0\n`
 
 function assertCase(name: string, expected: number, tree: string, marker: string) {
   let diagnostic: string | undefined
@@ -50,11 +53,17 @@ jobs:
 const tmp = tempDir('actions-pin.')
 const base = join(tmp, 'base')
 
-function workflowCase(dir: string, name: string, body: string, marker: string) {
+function workflowCase(
+  dir: string,
+  name: string,
+  body: string,
+  marker: string,
+  { file = 'pin-case.yml', expected = 1 } = {},
+) {
   const tree = join(tmp, dir)
   cpSync(base, tree, { recursive: true })
-  writeFileSync(join(tree, '.github/workflows/pin-case.yml'), `name: Pin case\n${body}`)
-  assertCase(name, 1, tree, marker)
+  writeFileSync(join(tree, '.github/workflows', file), `name: Pin case\n${body}`)
+  assertCase(name, expected, tree, marker)
 }
 
 function compositeCase(dir: string, name: string, body: string, marker: string) {
@@ -227,6 +236,132 @@ jobs:
     'composite runs that are not a mapping',
     'runs: composite\n',
     '.github/actions/kit-setup/action.yml:1: `runs` is not a mapping',
+  )
+
+  // A job that holds write authority installs a fresh Bun; the base `quality` job is read-only and keeps the cache.
+  const fresh = '`oven-sh/setup-bun` needs `no-cache: true`'
+  workflowCase(
+    'bun-mint',
+    'Product workflow job that mints an App token, with read-only permissions',
+    `permissions:
+  contents: read
+jobs:
+  prepare:
+    permissions:
+      contents: read
+    steps:
+${bunStep}${mintStep}`,
+    `.github/workflows/product-release.yml:9: job 'prepare' mints a CI App token: ${fresh}`,
+    { file: 'product-release.yml' },
+  )
+
+  workflowCase(
+    'bun-job-write',
+    'job-level write permission; the second setup lacks no-cache',
+    `permissions: read-all
+jobs:
+  publish:
+    permissions:
+      contents: write
+    steps:
+${bunStep}        with:
+          no-cache: true
+${bunStep}`,
+    `.github/workflows/pin-case.yml:11: job 'publish' has \`permissions\` that are not read-only: ${fresh}`,
+  )
+
+  workflowCase(
+    'bun-write-all',
+    'workflow-level write-all',
+    `permissions: write-all
+jobs:
+  verify:
+    steps:
+${bunStep}`,
+    `.github/workflows/pin-case.yml:6: job 'verify' has \`permissions\` that are not read-only: ${fresh}`,
+  )
+
+  workflowCase(
+    'bun-undeclared',
+    'no permissions declaration at either level',
+    `jobs:
+  verify:
+    steps:
+${bunStep}        with:
+          bun-version-file: package.json
+`,
+    `.github/workflows/pin-case.yml:5: job 'verify' declares no \`permissions\` (the repository default applies): ${fresh}`,
+  )
+
+  for (const [dir, value] of [
+    ['bun-false', 'false'],
+    ['bun-expression', `\${{ github.event_name != 'push' }}`],
+  ] as const) {
+    workflowCase(
+      dir,
+      `App token job with no-cache: ${value}`,
+      `permissions: {}
+jobs:
+  verify:
+    steps:
+${mintStep}${bunStep}        with:
+          no-cache: ${value}
+`,
+      `.github/workflows/pin-case.yml:7: job 'verify' mints a CI App token: ${fresh}`,
+    )
+  }
+
+  const composite = join(tmp, 'bun-composite')
+  writeBase(composite)
+  mkdirSync(join(composite, '.github/actions/kit-setup'), { recursive: true })
+  writeFileSync(
+    join(composite, '.github/actions/kit-setup/action.yml'),
+    `name: kit-setup
+runs:
+  using: composite
+  steps:
+  ${bunStep}`,
+  )
+  writeFileSync(
+    join(composite, '.github/workflows/pin-case.yml'),
+    `name: Pin case
+permissions:
+  contents: read
+jobs:
+  merge:
+    steps:
+${mintStep}      - uses: ./.github/actions/kit-setup
+`,
+  )
+  assertCase(
+    'local composite setup-bun in an App token job',
+    1,
+    composite,
+    `.github/actions/kit-setup/action.yml:5: job 'merge' (in .github/workflows/pin-case.yml) mints a CI App token: ${fresh}`,
+  )
+
+  workflowCase(
+    'bun-accepted',
+    'writers with no-cache true, and a read-only job under write-all',
+    `permissions: write-all
+jobs:
+  release:
+    steps:
+${mintStep}${bunStep}        with:
+          no-cache: true
+  deploy:
+    permissions:
+      contents: write
+    steps:
+${bunStep}        with:
+          no-cache: 'true'
+  quality:
+    permissions:
+      contents: read
+    steps:
+${bunStep}`,
+    'check-actions-pin: OK (6 pinned ref(s), 3 action(s), 1 local ref(s), 2 workflow file(s), 2 uncached Bun setup(s) in writer jobs)',
+    { expected: 0 },
   )
 
   suite.finish()
