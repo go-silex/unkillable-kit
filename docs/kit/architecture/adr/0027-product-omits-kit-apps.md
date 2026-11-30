@@ -43,7 +43,7 @@ An identical tree does not give identical test inputs either: the Product's `bun
 The Product carries those Kit Apps only because nothing else is allowed:
 
 - zero-edit refuses each deleted file under a Kit App prefix, and a time-boxed exception covers one file, never an App;
-- the Coverage inventory requires the five built-in tiers, and the CI plans and the join require `apps/example-api 2`;
+- the Coverage inventory requires tier entries for all five Kit Apps, and the CI plans and the join require `apps/example-api 2`;
 - Root tasks name Kit Apps: `extract-dry-run`, `zod-major`, `build:kit`, `smoke:mcp`, `openapi:check`, `env:check`, `typecheck:tooling`, `test:zod-entry-init`, `banlist`, `knip`, and Markdown links checked by `doc:check`;
 - tooling self-tests copy files of `starter-api`, `mcp-example` and `example-api`, or run modules installed under them;
 - `kit-upgrade` stops on the modify/delete conflict that an upstream change to a deleted file produces;
@@ -248,9 +248,10 @@ A fixture with a Wrangler configuration left under an omitted prefix proves that
 A Kit-only outer proof runs the all-omitted checkout once, after a frozen install, wherever the Kit runs its Tooling lane.
 It runs Core, the Coverage of every retained workspace, Packages included, and the Product Tooling lane, then a join over their real receipts.
 The outer proof is not part of the recipe it runs, so the Tooling lane never runs itself.
+Before the allowlist names any App, a complete hosted Kit run that includes the outer proof is recorded and meets the 300-second CI budget.
 A `kit-upgrade` self-test proves that an upstream change to an omitted App, one modified and one added file, is pruned without manual resolution.
 It also proves that an unopened merge, an ignored-file collision, a rename across an omitted prefix and a conflict elsewhere stop, that the ignored file stays unchanged, and that a retired App's entry leaves the declaration.
-A Kit change that makes a gate or a Package test depend on an omittable App therefore fails in the Kit before any Product inherits it.
+The outer proof catches dependencies that the all-omitted checkout exercises; a gate that branches on which Apps are carried also needs a targeted mixed-omission test.
 
 ## Amendments
 
@@ -269,7 +270,7 @@ Proposed text, applied on acceptance in the tranche that makes it true.
 - **[ADR-0009](./0009-kit-namespace-polarity-inheritance-marker.md).**
   Tranche 0, D1 gains: "Kit SQL source bytes are Package data in `packages/db/kit-schema/` (ADR-0027 D9), outside these three trees."
   Tranche 1, D2 gains, after the Kit apps bullet: "A Product may omit a Kit App that `omittable_apps` names by declaring it in `config/product/omitted-kit-apps.json` (ADR-0027).
-  Zero-edit then requires that App's prefix to hold no file instead of the inherited bytes; an undeclared deletion stays forbidden.
+  Zero-edit then accepts only the deletion of inherited paths under that prefix, and the loader enforces ADR-0027 D3 for leftovers on disk; an undeclared deletion stays forbidden.
   Omitting removes an App from one Product; retiring removes it from the Kit list for every Product."
   Tranche 1, D7 gains: "Omission: `omittable_apps` in the zones file; declaration `config/product/omitted-kit-apps.json`."
 - **[ADR-0022](./0022-minimal-starter-apps.md) decision 6, tranche 1.**
@@ -295,6 +296,7 @@ Proposed text, applied on acceptance in the tranche that makes it true.
   Root then holds no proof whose subject is those Apps; Packages stay covered. `kit-upgrade` prunes upstream changes to them.
   To carry one again, restore it from the inherited commit and drop its entry in one commit."
   _Pulling kit upgrades_, step 2, gains: "prune the omitted Kit Apps".
+  Kit-zone conflicts gain: "For a declared omitted Kit App, follow the omission recovery rule above instead of restoring the Kit version."
   Manual resolution: "After a conflict, stage resolutions, set the inheritance marker to the merged tip, run the remaining lines by hand." becomes:
   "After a conflict, resolve by hand any rename that crosses an omitted Kit App's prefix, without discarding a Product edit.
   Then remove only the tracked or conflicted entries under omitted prefixes, leaving ignored files in place, and drop the entries of retired Apps from `config/product/omitted-kit-apps.json`.
@@ -360,7 +362,7 @@ A Product adopts in its own pull request that declares and deletes in one commit
 - **Proof:** only proofs whose subject is an omitted App leave a Product. Packages, Product Apps, the install, the lock and the Kit SQL keep their proofs under the Product's own inputs.
 - **Kit maintenance:** every gate that reads a Kit App goes through the loader; the self-proof (D10) and the literal-path check (D9) hold that rule.
 - **Root commands:** showcase and development commands such as `cf:showcase:*`, `db:*`, `test:e2e:ci` and `i18n:check` fail loudly in a Product that omits their App; none is a gate.
-- **Upgrades:** an omitted App no longer causes modify/delete conflicts, and a Kit App that the Kit adds arrives carried.
+- **Upgrades:** `kit-upgrade` resolves modify/delete conflicts inside omitted prefixes without manual intervention, and a Kit App that the Kit adds arrives carried.
 - **Local checkouts:** ignored dependencies and build output may stay under an omitted App's directory; any other leftover there fails the loader until the developer deletes it.
 - **Restore:** carrying an App again is one commit that restores it from the inherited commit and drops its entry; it selects the full bar.
 - **Unchanged:** the Kit, and every Product without a declaration.
