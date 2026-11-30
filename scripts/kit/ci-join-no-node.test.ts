@@ -18,6 +18,7 @@ import { toolingShardTasks } from './root-gate-tooling'
 
 const source = resolve(import.meta.dirname, '../..')
 const productApp = 'apps/gate-product-api'
+const marker = 'config/product/inheritance.json'
 type Step = { id?: string; name?: string; run?: string; uses?: string }
 const { jobs } = Bun.YAML.parse(readFileSync(join(source, '.github/workflows/ci.yml'), 'utf8')) as {
   jobs: Record<'ci' | 'coverage-plan', { steps: Step[] }>
@@ -119,6 +120,21 @@ function fixture(): CheckoutIdentity {
     const target = join(checkout, path)
     mkdirSync(dirname(target), { recursive: true })
     copyFileSync(join(source, path), target)
+  }
+  // This fixture is a Kit tree. A Product clone's bun.lock also holds its own Apps and the sources,
+  // registries and release-age excludes that only its Product files admit: take the lock of the
+  // Kit commit the clone inherits, which matches the Kit inputs copied above.
+  if (existsSync(join(source, marker))) {
+    const { upstreamCommit } = JSON.parse(readFileSync(join(source, marker), 'utf8'))
+    const sha = String(upstreamCommit ?? '').trim()
+    // Like the inheritance preflight, never fetch: a partial clone missing this blob fails here.
+    // Git before 2.45 ignores GIT_NO_LAZY_FETCH; an empty protocol allowlist refuses any transport.
+    const lock = command(['git', 'cat-file', 'blob', `${sha}:bun.lock`], source, {
+      GIT_NO_LAZY_FETCH: '1',
+      GIT_ALLOW_PROTOCOL: '',
+    })
+    checked(lock, `inherited Kit bun.lock at ${sha}; fetch that Kit commit with its blobs`)
+    write(join(checkout, 'bun.lock'), lock.stdout)
   }
   for (const app of readKitRoster(checkout).apps) {
     write(
@@ -292,7 +308,6 @@ function verify(mode: 'Kit' | 'Product', git: CheckoutIdentity) {
 }
 
 const omittable = ['example-web', 'mcp-example', 'starter-api', 'starter-web']
-const marker = 'config/product/inheritance.json'
 const omission = (apps: string[]) => JSON.stringify({ version: 1, apps })
 const declaration = join(checkout, OMISSION_FILE)
 const joinArgs = (receipts: string) => [
