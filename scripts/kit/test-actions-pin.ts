@@ -1,6 +1,6 @@
 // Hermetic self-test for check-actions-pin.ts. Fixtures only; no network.
 import assert from 'node:assert/strict'
-import { cpSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { createSuite, run, tempDir } from './lib/self-test'
 
@@ -330,21 +330,98 @@ jobs:
     ".github/workflows/pin-case.yml:7: job 'verify' runs local action `./.github/actions/missing` that this tree does not hold",
   )
 
-  workflowCase(
-    'bun-divergent',
-    'local action after a checkout of another ref, in a read-only job',
-    `permissions:
+  for (const [dir, inputs, line] of [
+    ['bun-divergent-ref', '        with:\n          Ref: other\n', 10],
+    ['bun-divergent-path', '        with:\n          path: sub\n', 10],
+    [
+      'bun-divergent-server',
+      '        with:\n          github-server-url: https://example.test\n',
+      10,
+    ],
+    ['bun-divergent-expression', `        with: \${{ fromJSON(vars.CHECKOUT) }}\n`, 9],
+  ] as const) {
+    workflowCase(
+      dir,
+      `local action after a checkout that may load other content (${dir.slice(14)}), in a read-only job`,
+      `permissions:
+  contents: read
+jobs:
+  verify:
+    steps:
+      - uses: actions/checkout@${checkout} # v7.0.1
+${inputs}      - uses: ./.github/actions/kit-setup
+`,
+      `.github/workflows/pin-case.yml:${line}: job 'verify' runs local action \`./.github/actions/kit-setup\` in a job whose \`actions/checkout\` may check out other content than this tree`,
+    )
+  }
+
+  const symlinked = join(tmp, 'bun-symlink')
+  writeBase(symlinked)
+  mkdirSync(join(tmp, 'outside'))
+  writeFileSync(
+    join(tmp, 'outside/action.yml'),
+    'name: outside\nruns:\n  using: composite\n  steps:\n    - run: echo outside\n      shell: bash\n',
+  )
+  symlinkSync(join(tmp, 'outside'), join(symlinked, '.github/actions/outside'))
+  writeFileSync(
+    join(symlinked, '.github/workflows/pin-case.yml'),
+    `name: Pin case
+permissions:
+  contents: read
+jobs:
+  verify:
+    steps:
+      - uses: ./.github/actions/outside
+`,
+  )
+  assertCase(
+    'local action symlinked outside the tree',
+    1,
+    symlinked,
+    ".github/workflows/pin-case.yml:7: job 'verify' runs local action `./.github/actions/outside` that this tree does not hold",
+  )
+
+  const opaque = join(tmp, 'bun-defaults')
+  writeBase(opaque)
+  mkdirSync(join(opaque, '.github/actions/docker'))
+  writeFileSync(join(opaque, '.github/actions/docker/Dockerfile'), 'FROM scratch\n')
+  writeFileSync(
+    join(opaque, '.github/workflows/pin-case.yml'),
+    `name: Pin case
+permissions:
   contents: read
 jobs:
   verify:
     steps:
       - uses: actions/checkout@${checkout} # v7.0.1
         with:
-          Ref: other
+          path: .
+          repository: \${{ github.repository }}
+          ref: ''
+          fetch-depth: 0
       - uses: ./.github/actions/kit-setup
+      - uses: ./.github/actions/docker
 `,
-    ".github/workflows/pin-case.yml:10: job 'verify' runs local action `./.github/actions/kit-setup` in a job whose `actions/checkout` sets `repository`, `ref` or `path`",
   )
+  assertCase(
+    'local actions after a checkout with default inputs, and a Dockerfile-only local action',
+    0,
+    opaque,
+    'check-actions-pin: OK',
+  )
+
+  for (const path of ['//', '/.']) {
+    workflowCase(
+      `bun-path-${path === '//' ? 'empty' : 'dot'}`,
+      `non-canonical action path \`${path}\``,
+      `jobs:
+  verify:
+    steps:
+      - uses: oven-sh/setup-bun${path}@${setupBun} # v2.2.0
+`,
+      `.github/workflows/pin-case.yml:5: non-canonical action path \`${path}\``,
+    )
+  }
 
   for (const [dir, value] of [
     ['bun-false', 'false'],

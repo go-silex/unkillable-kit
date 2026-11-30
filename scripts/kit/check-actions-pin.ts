@@ -2,7 +2,9 @@
 /**
  * Enforce the supply-chain pin policy stated in .github/workflows/ci.yml:
  * every third-party `uses:` GitHub will run is a 40-hex commit SHA carrying
- * a trailing version comment, and one action never drifts to two SHAs.
+ * a trailing version comment, and one action never drifts to two SHAs. An
+ * action path with an empty, `.` or `..` segment fails: the runner would
+ * resolve another action than the one the rules below compare.
  * It also keeps every job that holds write authority on a fresh Bun:
  * `oven-sh/setup-bun` must set `no-cache: true` in a job that mints a token
  * with `actions/create-github-app-token`, or whose effective `permissions`
@@ -10,11 +12,12 @@
  * `permissions` at either level counts as a writer: the repository default
  * applies. Steps of the local composite actions a job uses count as its own,
  * and Product workflows get the same rule. A step-level local action is read
- * from this tree only: when the tree does not hold it, or when a checkout of
- * the job sets `repository`, `ref` or `path`, the job is refused because the
- * action it runs cannot be verified. Remote actions, local non-composite
- * actions, remote reusable workflows and `run` steps that rewrite the
- * workspace are not read.
+ * from this tree only, after its symlinks resolve: when the tree does not hold
+ * it, or when a checkout of the job may load other content (`repository`,
+ * `ref` or `path` other than their defaults, or an input the check does not
+ * know), the job is refused because the action it runs cannot be verified.
+ * Remote actions, local non-composite actions, remote reusable workflows and
+ * `run` steps that rewrite the workspace are not read.
  * No network access.
  *
  * Scope decisions (see docs/kit/testing/critical-path.md CP-ACTIONS-PIN):
@@ -49,7 +52,7 @@ const ROOT = realpathSync(
 const WORKFLOWS = '.github/workflows'
 const SHA = /^[0-9a-f]{40}$/
 const VERSION_COMMENT = /^v\d+(?:\.\d+)*(?:[-+][0-9A-Za-z.-]+)?$/
-const ACTION = /^([A-Za-z0-9][\w.-]*\/[\w.-]+)(?:\/[^@\s]+)?@(\S+)$/
+const ACTION = /^([A-Za-z0-9][\w.-]*\/[\w.-]+)(\/[^@\s]+)?@(\S+)$/
 const SETUP_BUN = 'oven-sh/setup-bun'
 const MINT_ACTION = 'actions/create-github-app-token'
 const CHECKOUT = 'actions/checkout'
@@ -125,16 +128,29 @@ function loadYaml(path: string): Loaded | null {
   return result
 }
 
-function resolveLocal(value: string): { kind: 'workflow' | 'action'; path: string } | null {
+/** Whether a path, once its symlinks resolve, stays inside the scanned tree. */
+function inside(path: string): boolean {
+  const real = realpathSync(path)
+  return real === ROOT || real.startsWith(`${ROOT}${sep}`)
+}
+
+/** The file a local `uses` runs, as the runner looks for it; `opaque` is a Dockerfile-only action. */
+function resolveLocal(
+  value: string,
+): { kind: 'workflow' | 'action' | 'opaque'; path: string } | null {
   if (!value.startsWith('./')) return null
   const target = resolve(ROOT, value.slice(2))
-  if (!(existsSync(target) && (target === ROOT || target.startsWith(`${ROOT}${sep}`)))) return null
+  if (!(existsSync(target) && inside(target))) return null
   const stat = statSync(target)
   if (stat.isFile() && /\.ya?ml$/i.test(target)) return { kind: 'workflow', path: target }
   if (!stat.isDirectory()) return null
-  for (const name of ['action.yml', 'action.yaml'] as const) {
-    const action = join(target, name)
-    if (existsSync(action) && statSync(action).isFile()) return { kind: 'action', path: action }
+  for (const [name, kind] of [
+    ['action.yml', 'action'],
+    ['action.yaml', 'action'],
+    ['Dockerfile', 'opaque'],
+  ] as const) {
+    const path = join(target, name)
+    if (existsSync(path) && statSync(path).isFile()) return inside(path) ? { kind, path } : null
   }
   return null
 }
@@ -163,9 +179,30 @@ function takeUses(
   }
   counts.remote += 1
   const action = value.match(ACTION)
-  if (!(action && SHA.test(action[2]))) {
-    const ref = action ? action[2] : value
+  if (!(action && SHA.test(action[3]))) {
+    const ref = action ? action[3] : value
     report(file, line, `unpinned ref \`${ref}\`: third-party uses must be a 40-hex commit SHA`)
+    return
+  }
+  takePin(action, value, file, line, lines, pins)
+}
+
+/** A SHA pin: one canonical action path, and a version comment on its value line. */
+function takePin(
+  action: RegExpMatchArray,
+  value: string,
+  file: string,
+  line: number,
+  lines: string[],
+  pins: Pin[],
+): void {
+  const segments = action[2]?.slice(1).split('/') ?? []
+  if (segments.some((segment) => segment === '' || segment === '.' || segment === '..')) {
+    report(
+      file,
+      line,
+      `non-canonical action path \`${action[2]}\`: the runner may resolve another action`,
+    )
     return
   }
   const sourceLine = lines[line - 1] ?? ''
@@ -173,12 +210,12 @@ function takeUses(
   if (!VERSION_COMMENT.test(comment.trim().split(/\s+/)[0] ?? '')) {
     report(file, line, 'SHA pin needs a trailing version comment (for example `# v7.0.1`)')
   }
-  pins.push({ file, line, action: action[1], sha: action[2] })
+  pins.push({ file, line, action: action[1], sha: action[3] })
 }
 
 function followLocal(value: string, pins: Pin[], counts: Counts, visited: Set<string>): void {
   const resolved = resolveLocal(value)
-  if (!resolved) return
+  if (!resolved || resolved.kind === 'opaque') return
   const key = realpathSync(resolved.path)
   if (visited.has(key)) return
   visited.add(key)
@@ -251,6 +288,42 @@ function inputs(step: Record<string, unknown>, name: string): unknown[] {
     .map(([, value]) => value)
 }
 
+/** `actions/checkout` inputs that cannot change which commit lands at the workspace root. */
+const CHECKOUT_KEEPS_TREE = new Set([
+  'token',
+  'ssh-key',
+  'ssh-known-hosts',
+  'ssh-strict',
+  'ssh-user',
+  'persist-credentials',
+  'clean',
+  'filter',
+  'sparse-checkout',
+  'sparse-checkout-cone-mode',
+  'fetch-depth',
+  'fetch-tags',
+  'show-progress',
+  'lfs',
+  'submodules',
+  'set-safe-directory',
+])
+
+/** Whether a checkout may put other content than this commit at the workspace root; an input it cannot read counts. */
+function checksOutElsewhere(step: Record<string, unknown>): boolean {
+  if (actionName(step.uses) !== CHECKOUT || step.with === undefined || step.with === null)
+    return false
+  if (!isMapping(step.with)) return true
+  return Object.entries(step.with).some(([key, value]) => {
+    const name = key.toLowerCase()
+    if (name === 'path') return !(value === null || value === '' || value === '.' || value === './')
+    if (name === 'ref') return !(value === null || value === '')
+    if (name === 'repository') {
+      return !(typeof value === 'string' && /^\$\{\{\s*github\.repository\s*\}\}$/.test(value))
+    }
+    return !CHECKOUT_KEEPS_TREE.has(name)
+  })
+}
+
 /** A job's steps, each followed by those of the local composite action it runs. Shape faults belong to the pin walk. */
 function jobSteps(steps: unknown, file: string, lines: string[], walk: Walk): void {
   if (!Array.isArray(steps)) return
@@ -258,19 +331,24 @@ function jobSteps(steps: unknown, file: string, lines: string[], walk: Walk): vo
     if (!isMapping(step)) continue
     walk.steps.push({ step, file, lines })
     const uses = typeof step.uses === 'string' ? step.uses.trim() : ''
-    if (!uses.startsWith('./')) continue
-    const local = resolveLocal(uses)
-    if (local?.kind !== 'action') {
-      walk.unresolved.add(step)
-      continue
-    }
-    const key = realpathSync(local.path)
-    if (walk.seen.has(key)) continue
-    walk.seen.add(key)
-    const action = loadYaml(local.path)
-    if (action && isMapping(action.doc) && isMapping(action.doc.runs)) {
-      jobSteps(action.doc.runs.steps, action.file, action.lines, walk)
-    }
+    if (uses.startsWith('./')) expandLocal(step, uses, walk)
+  }
+}
+
+/** Follow a step-level local action into its composite steps; one the tree does not hold is unresolved. */
+function expandLocal(step: Record<string, unknown>, uses: string, walk: Walk): void {
+  const local = resolveLocal(uses)
+  if (local?.kind === 'opaque') return
+  if (local?.kind !== 'action') {
+    walk.unresolved.add(step)
+    return
+  }
+  const key = realpathSync(local.path)
+  if (walk.seen.has(key)) return
+  walk.seen.add(key)
+  const action = loadYaml(local.path)
+  if (action && isMapping(action.doc) && isMapping(action.doc.runs)) {
+    jobSteps(action.doc.runs.steps, action.file, action.lines, walk)
   }
 }
 
@@ -325,7 +403,7 @@ function freshBunFault(entry: JobStep, walk: Walk, divergent: boolean, reason?: 
   }
   if (uses.startsWith('./')) {
     return divergent
-      ? `runs local action \`${uses}\` in a job whose \`${CHECKOUT}\` sets \`repository\`, \`ref\` or \`path\`, so the runner may not load this tree's copy: ${opaque}`
+      ? `runs local action \`${uses}\` in a job whose \`${CHECKOUT}\` may check out other content than this tree, so the runner may not load this tree's copy: ${opaque}`
       : undefined
   }
   const values = inputs(entry.step, 'no-cache')
@@ -351,11 +429,7 @@ function checkFreshBun(
   const walk: Walk = { steps: [], unresolved: new Set(), seen: new Set() }
   jobSteps(job.steps, file, lines, walk)
   const reason = writeAuthority(job, workflow, walk.steps)
-  const divergent = walk.steps.some(
-    ({ step }) =>
-      actionName(step.uses) === CHECKOUT &&
-      ['repository', 'ref', 'path'].some((name) => inputs(step, name).length > 0),
-  )
+  const divergent = walk.steps.some(({ step }) => checksOutElsewhere(step))
   const [start, end] = jobRange(lines, id)
   const cursor = new Map<string, number>()
   for (const entry of walk.steps) {
