@@ -1,4 +1,7 @@
+import { purgeExpiredRateLimits } from '@kit/auth/repos/rate-limit'
+import { createDb } from '@kit/db'
 import { createApp } from './app'
+import { schema } from './db/schema'
 import type { Env } from './env'
 import { consumeQueueMessage, handleScheduledTick } from './jobs/demo-handler'
 import { runNotificationMaintenance } from './notifications-delivery/maintenance'
@@ -21,6 +24,8 @@ export default {
         cron: controller.cron,
         scheduledTime: controller.scheduledTime,
       })
+      // Retention of rate-limit rows (docs/kit/auth-abuse-response.md § Retention purge).
+      await purgeExpiredRateLimits(createDb(env.DB, schema))
     } else if (controller.cron === '*/5 * * * *') {
       await runNotificationMaintenance(env)
     }
