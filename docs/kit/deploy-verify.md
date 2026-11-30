@@ -27,6 +27,23 @@ The Example API is the reference: `apps/example-api/wrangler.toml` declares the 
 `apps/example-api/src/routes/health.ts` returns the field with `Cache-Control: no-store` and
 `scripts/kit/cf-builds/api-deploy.ts` tags the version.
 
+### Branch guard
+
+A Product production deploy or build script, built from `deploy/main`, refuses any other branch
+before migrate, deploy or build. The guard reads `WORKERS_CI_BRANCH`, then `CF_PAGES_BRANCH`, then
+the checkout branch, and strips a `refs/heads/` prefix. `$ROOT` is the absolute repository root: a
+dashboard deploy command does not fix the working directory. `|| exit` stops a script that runs
+without `set -e`:
+
+```bash
+bun --no-env-file --config="$ROOT/config/kit/bunfig.gates.toml" "$ROOT/scripts/kit/cf-builds/require-deploy-branch.ts" deploy || exit
+```
+
+A build script passes `build` instead of `deploy`. The guard admits only `deploy/main`: a staging
+script keeps its own `deploy/staging` check. The sourced `require-deploy-branch.sh`
+(`require_deploy_branch "$ROOT" deploy`) remains a shim until go-silex/unkillable-kit#308. Neither
+form needs `node_modules`.
+
 ### Version tag
 
 `require-deploy-sha.ts` prints the SHA to tag and logs `cf-builds: version tag <sha>` to stderr.
@@ -176,9 +193,9 @@ never exceeds 60 minutes.
 
 ## Adopt in a Product
 
-1. In each Product deploy script, after the branch guard and before migrate, take the tag with
-   `require-deploy-sha.ts` as its own assignment as shown above, then deploy with
-   `wrangler deploy --tag "$sha"`.
+1. In each Product deploy script, after its branch guard ([Branch guard](#branch-guard) on
+   `deploy/main`) and before migrate, take the tag with `require-deploy-sha.ts` as its own
+   assignment as shown above, then deploy with `wrangler deploy --tag "$sha"`.
 2. In each deployed Wrangler environment of each verified Worker, declare the binding
    `CF_VERSION_METADATA`: `[version_metadata]` at top level, `[env.<name>.version_metadata]` in
    each named environment.

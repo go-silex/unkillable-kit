@@ -3,7 +3,15 @@ import './lib/hermetic-git-preload'
 
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { type CfEntry, type CfResult, cloudflareFixture } from './lib/cf-builds-fixture'
@@ -35,7 +43,8 @@ function refusal(result: CfResult, diagnostics: readonly string[], stdout = ''):
 }
 
 function checkCloudflareBuilds(): void {
-  const { fixture, manifest, pin, packageJson, sha, git, run, calls } = cloudflareFixture(ROOT, TMP)
+  const { fixture, manifest, pin, packageJson, sha, git, run, runProduct, calls } =
+    cloudflareFixture(ROOT, TMP)
   const install = 'install-monorepo.ts'
   const version = 'require-bun-version.sh'
   const deploy = 'api-deploy.ts'
@@ -290,6 +299,155 @@ function checkCloudflareBuilds(): void {
       calls()
     })
   }
+  // Products copied the v0.16.0 showcase scripts and their `source` of the Kit guards (go-silex/unkillable-kit#341).
+  const productDir = join(fixture, 'scripts/product')
+  const product = 'scripts/product/deploy.sh'
+  const productInstall = 'scripts/product/install.sh'
+  const tagged = { WORKERS_CI: '1', WORKERS_CI_COMMIT_SHA: sha }
+  const admitted = [
+    ['deploy', 'WORKERS_CI_BRANCH', 'deploy/main'],
+    ['build', 'CF_PAGES_BRANCH', 'refs/heads/deploy/main'],
+  ] as const
+  const refused = [
+    ['deploy', 'main'],
+    ['deploy', 'deploy/staging'],
+    ['build', ''],
+    ['deploy', undefined],
+  ] as const
+  mkdirSync(productDir)
+  function sourcedDeploy(errexit: string): void {
+    writeFileSync(
+      join(fixture, product),
+      `#!/usr/bin/env bash
+${errexit}
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+source "$ROOT/scripts/kit/cf-builds/require-deploy-branch.sh"
+require_deploy_branch "$ROOT" "$1"
+source "$ROOT/scripts/kit/cf-builds/require-deploy-sha.sh"
+DEPLOY_SHA="$(require_deploy_sha "$ROOT")"
+source "$ROOT/scripts/kit/cf-builds/require-bun-version.sh"
+require_bun_version "$ROOT"
+echo "product: $1 $DEPLOY_SHA"
+`,
+    )
+    for (const [verb, variable, branch] of admitted) {
+      test(`${errexit}: sourced guards let ${verb} run on ${variable}=${branch}`, () => {
+        const result = runProduct(product, [verb], { ...tagged, [variable]: branch })
+        assert.equal(result.code, 0, result.stderr)
+        assert.equal(
+          result.stdout,
+          `cf-builds: branch '${branch}'\n${bunLog}product: ${verb} ${sha}\n`,
+        )
+        assert.equal(result.stderr, `cf-builds: version tag ${sha}\n`)
+        calls(bunCwd)
+      })
+    }
+    for (const [verb, branch] of refused) {
+      const shown = branch || 'fixture'
+      test(`${errexit}: a sourced branch guard stops ${verb} on '${shown}'`, () => {
+        refusal(
+          runProduct(product, [verb], { WORKERS_CI_BRANCH: branch }),
+          [
+            `error: refusing ${verb} — branch is '${shown}', only deploy/main (CI-gated) is allowed.
+  Break-glass: docs/kit/deploy-cloudflare.md § Break-glass.\n`,
+          ],
+          `cf-builds: branch '${shown}'\n`,
+        )
+        calls()
+      })
+    }
+    test(`${errexit}: a sourced Bun guard stops the deploy script`, () => {
+      refusal(
+        runProduct(product, ['deploy'], { ...ci, ...badBun }),
+        [workersPin, pagesPin],
+        branchLog + badBunLog,
+      )
+      calls(bunCwd)
+    })
+  }
+  sourcedDeploy('set -uo pipefail')
+  sourcedDeploy('set -euo pipefail')
+  // As in v0.16.0, a refusal inside `$(…)` stops the script only under set -e.
+  test('a sourced SHA guard stops the deploy script under set -e', () => {
+    refusal(
+      runProduct(product, ['deploy'], { ...workers, WORKERS_CI: '1' }),
+      ['set no WORKERS_CI_COMMIT_SHA'],
+      branchLog,
+    )
+    calls()
+  })
+  // The v0.16.0 functions also read variables the Product script sets readonly, without exporting them.
+  const productLocal = 'scripts/product/local.sh'
+  writeFileSync(
+    join(fixture, productLocal),
+    `#!/usr/bin/env bash
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+readonly WORKERS_CI_BRANCH=deploy/main
+readonly WORKERS_CI=1
+readonly WORKERS_CI_COMMIT_SHA=$1
+source "$ROOT/scripts/kit/cf-builds/require-deploy-branch.sh"
+require_deploy_branch "$ROOT" deploy
+source "$ROOT/scripts/kit/cf-builds/require-deploy-sha.sh"
+DEPLOY_SHA="$(require_deploy_sha "$ROOT")"
+echo "product: deploy $DEPLOY_SHA"
+`,
+  )
+  test('sourced guards read readonly, unexported Product script variables', () => {
+    const result = runProduct(productLocal, [sha])
+    assert.equal(result.code, 0, result.stderr)
+    assert.equal(result.stdout, `${branchLog}product: deploy ${sha}\n`)
+    calls()
+  })
+  test('a readonly, unexported Workers Builds flag without a SHA still refuses', () => {
+    refusal(runProduct(productLocal, ['']), ['set no WORKERS_CI_COMMIT_SHA'], branchLog)
+    calls()
+  })
+  writeFileSync(
+    join(fixture, productInstall),
+    `#!/usr/bin/env bash
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+cd "$ROOT"
+source scripts/kit/cf-builds/require-bun-version.sh
+if ! command -v bun >/dev/null 2>&1; then
+  want="$(package_bun_version "$ROOT")"
+  echo "product: install bun-v$want"
+  export PATH="$BUN_INSTALL/bin:$PATH"
+fi
+require_bun_version "$ROOT"
+bun install --frozen-lockfile
+`,
+  )
+  const productBunInstall = `bun|${fixture}|install --frozen-lockfile`
+  const noBun = join(TMP, 'no-bun')
+  mkdirSync(noBun)
+  for (const tool of ['bash', 'dirname', 'sed']) {
+    const path = Bun.which(tool, { PATH: '/usr/bin:/bin' })
+    assert.ok(path, `${tool} not found`)
+    symlinkSync(path, join(noBun, tool))
+  }
+  test('a sourced Bun guard admits the pinned Bun before a Product install', () => {
+    success(runProduct(productInstall, []))
+    calls(bunRoot, productBunInstall)
+  })
+  test('a sourced Bun guard stops a Product install on another Bun', () => {
+    refusal(runProduct(productInstall, [], badBun), [workersPin, pagesPin], badBunLog)
+    calls(bunRoot)
+  })
+  test('a Product install without Bun reads the pin from the sourced guard', () => {
+    const result = runProduct(productInstall, [], { PATH: noBun })
+    assert.equal(result.code, 0, result.stderr)
+    assert.equal(result.stdout, `product: install bun-v${pin}\n${bunLog}`)
+    calls(bunRoot, productBunInstall)
+  })
+  writeFileSync(manifest, packageJson('latest'))
+  test('a Product install without Bun stops on a pin outside the grammar', () => {
+    refusal(runProduct(productInstall, [], { PATH: noBun }), [invalidPin])
+    calls()
+  })
+  writeFileSync(manifest, packageJson(pin))
+  rmSync(productDir, { recursive: true })
   test('refs/heads/deploy/main is deploy/main', () => {
     success(run(deploy, { WORKERS_CI_BRANCH: 'refs/heads/deploy/main' }))
     calls(...deployCalls)
