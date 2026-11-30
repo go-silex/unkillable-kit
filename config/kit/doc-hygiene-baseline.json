@@ -65,19 +65,19 @@
     "fileBytes": 15532
   },
   "docs/kit/kit-schema-sync.md": {
-    "overLimitLines": 5,
+    "overLimitLines": 4,
     "maxLineBytes": 725,
-    "fileBytes": 9343
+    "fileBytes": 9105
   },
   "docs/kit/playbooks/create-product-day0.md": {
     "overLimitLines": 5,
     "maxLineBytes": 664,
-    "fileBytes": 5068
+    "fileBytes": 5052
   },
   "docs/kit/playbooks/start-product.md": {
-    "overLimitLines": 19,
+    "overLimitLines": 11,
     "maxLineBytes": 1323,
-    "fileBytes": 24089
+    "fileBytes": 23833
   },
   "docs/kit/processes/dev-process.md": {
     "overLimitLines": 11,
@@ -87,7 +87,7 @@
   "docs/kit/product-consumer-contract.md": {
     "overLimitLines": 118,
     "maxLineBytes": 1657,
-    "fileBytes": 173122
+    "fileBytes": 173011
   },
   "docs/kit/security-dependabot.md": {
     "overLimitLines": 10,

@@ -25,7 +25,7 @@ const existingCommands: Readonly<Record<string, string>> = {
   'changelog:media': 'bun --no-env-file scripts/kit/changelog-media.ts',
   'release:prepare': 'bun --no-env-file scripts/kit/release-prepare.ts',
   // Inherited overrides must not alter the production gates' policy.
-  'extract-dry-run': 'env -u EXTRACT_ROOT bash scripts/kit/extract-dry-run.sh',
+  'extract-dry-run': `env -u EXTRACT_ROOT ${gate} --no-install scripts/kit/extract-dry-run.ts`,
   'quality-gates:check': `env -u QG_FILE_EXEMPTIONS -u QG_FILE_MAX -u QG_FILE_ROOTS -u QG_FILE_PRODUCT_EXEMPTIONS QG_FILE_MODE=tree ${gate} run scripts/kit/check_file_length.ts && env -u QG_FOLDER_EXEMPTIONS -u QG_FOLDER_MAX -u QG_FOLDER_ROOTS -u QG_FOLDER_PRODUCT_EXEMPTIONS ${gate} run scripts/kit/check_folder_size.ts`,
   'wrangler-migrations:check': `env -u WRANGLER_MIG_ROOT ${gate} run scripts/kit/check-wrangler-migrations-dir.ts`,
   // These live commands use redirection and conditional shell control flow.

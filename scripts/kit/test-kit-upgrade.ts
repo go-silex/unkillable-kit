@@ -1,0 +1,996 @@
+#!/usr/bin/env bun
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import {
+  appendFileSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
+import { dirname, join, relative, resolve } from 'node:path'
+import { createGateLaunch } from './lib/gate-launch'
+import { lifecycleFixtures } from './lib/lifecycle-self-test'
+import { chomp, run } from './lib/self-test'
+
+const root = resolve(import.meta.dirname, '../..')
+const upgradeScript = 'scripts/kit/kit-upgrade.ts'
+const flags = createGateLaunch(root, join(root, upgradeScript)).flags.map((flag) =>
+  flag.startsWith('--config=') ? `--config=${relative(root, flag.slice(9))}` : flag,
+)
+const lockScript = 'scripts/kit/check-lock-ranges.ts'
+const gateConfig = 'config/kit/bunfig.gates.toml'
+const gitExe = Bun.which('git')
+assert.ok(gitExe)
+
+type CommandResult = { code: number; stdout: string; stderr: string }
+
+await lifecycleFixtures(
+  import.meta.path,
+  root,
+  'kit upgrade fixtures',
+  async (tmp, suite, fixtureEnv) => {
+    const env: NodeJS.ProcessEnv = {
+      ...fixtureEnv,
+      GIT_AUTHOR_NAME: 'Test',
+      GIT_AUTHOR_EMAIL: 'test@example.invalid',
+      GIT_COMMITTER_NAME: 'Test',
+      GIT_COMMITTER_EMAIL: 'test@example.invalid',
+      KIT_UPGRADE_HARNESS_SENTINEL: join(tmp, 'harness-sentinel'),
+      KIT_UPGRADE_BUN: join(tmp, 'fixture-bun'),
+    }
+    writeFileSync(join(tmp, 'harness-sentinel'), '')
+    writeFileSync(
+      join(tmp, 'fixture-bun'),
+      `#!${process.execPath}
+import { appendFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+const args = process.argv.slice(2)
+appendFileSync(process.env.KIT_UPGRADE_TEST_LOG, args.join(' ') + '\\n')
+const install = args[0] === 'install' && args[1] === '--frozen-lockfile'
+const check = args[0] === 'run' && args[1] === 'lock-ranges:check'
+if ((install && process.env.FAIL_FROZEN === '1') || (check && process.env.FAIL_LOCK === '1')) process.exit(1)
+const zero = args[0] === 'run' && args[1] === 'zero-edit'
+if ((process.env.REAL_LOCK === '1' && (install || check)) || (process.env.REAL_ZERO_EDIT === '1' && zero)) {
+  const result = spawnSync(process.execPath, check ? [...${JSON.stringify(flags)}, 'run', '${lockScript}'] : args, { stdio: 'inherit' })
+  if (result.error) throw result.error
+  if (result.signal) process.kill(process.pid, result.signal)
+  if (check && result.status === 0 && process.env.DIRTY_AFTER_CHECK === '1') appendFileSync('bun.lock', '\\n')
+  process.exitCode = result.status ?? 1
+}
+`,
+      { mode: 0o755 },
+    )
+
+    let dir = ''
+    let seed = ''
+    let product = ''
+    let remote = ''
+    const inherit = 'config/product/inheritance.json'
+    const upstream = 'refs/remotes/upstream/main'
+    const status = () => pg('status', '--porcelain')
+    const head = () => pg('rev-parse', 'HEAD')
+    const fetch = () => pg('fetch', '-q', 'upstream')
+    const mergeHead = () => existsSync(join(product, '.git/MERGE_HEAD'))
+    const parents = () => pg('rev-list', '--parents', '-n', '1', 'HEAD').split(/\s+/).length
+
+    function write(base: string, path: string, bytes: string, mode?: number) {
+      const dest = join(base, path)
+      mkdirSync(dirname(dest), { recursive: true })
+      writeFileSync(dest, bytes, { mode })
+    }
+    function git(
+      cwd: string,
+      args: string[],
+      options: { env?: NodeJS.ProcessEnv; stdin?: string } = {},
+    ) {
+      return run('git', args, { cwd, env: { ...env, ...options.env }, stdin: options.stdin })
+    }
+    function passed(result: CommandResult) {
+      assert.equal(result.code, 0, result.stdout + result.stderr)
+      return chomp(result.stdout)
+    }
+    const sg = (...args: string[]) => passed(git(seed, args))
+    const pg = (...args: string[]) => passed(git(product, args))
+    function copyFixture(path: string, dest = seed) {
+      mkdirSync(dirname(join(dest, path)), { recursive: true })
+      copyFileSync(join(root, path), join(dest, path))
+    }
+    function initProduct() {
+      pg('remote', 'rename', 'origin', 'upstream')
+      pg('remote', 'add', 'origin', 'product')
+      write(product, inherit, `{"version":1,"upstreamCommit":"${head()}"}\n`)
+      pg('add', inherit)
+      pg('commit', '-qm', 'product')
+    }
+    function fixture(name: string, hoist = false) {
+      dir = join(tmp, name)
+      seed = join(dir, 'seed')
+      product = join(dir, 'product')
+      remote = join(dir, 'upstream.git')
+      mkdirSync(seed, { recursive: true })
+      mkdirSync(join(seed, '.github/workflows'), { recursive: true })
+      if (hoist) {
+        passed(
+          run(
+            'bun',
+            [
+              ...flags.map((flag) =>
+                flag.startsWith('--config=') ? `--config=${join(root, gateConfig)}` : flag,
+              ),
+              join(root, 'scripts/kit/lib/build-hoist-fixture.ts'),
+              seed,
+              join(tmp, 'cache'),
+              join(root, lockScript),
+            ],
+            { cwd: tmp, env },
+          ),
+        )
+        write(seed, '.gitignore', 'node_modules/\n.pkg/\n.hermetic-home/\n')
+        for (const path of [
+          'node_modules',
+          '.pkg',
+          '.hermetic-home',
+          'apps/a/node_modules',
+          'apps/b/node_modules',
+        ]) {
+          rmSync(join(seed, path), { recursive: true, force: true })
+        }
+        copyFixture(lockScript)
+        copyFixture('scripts/kit/lib/jsonc-strict.ts')
+        copyFixture('scripts/kit/lib/materialize-tree.ts')
+        write(seed, gateConfig, '')
+        const pkg = JSON.parse(readFileSync(join(seed, 'package.json'), 'utf8'))
+        pkg.scripts = {
+          ...pkg.scripts,
+          'lock-ranges:check': `bun ${flags.join(' ')} run ${lockScript}`,
+          'zero-edit': 'bun -e "process.exit(0)"',
+        }
+        write(seed, 'package.json', `${JSON.stringify(pkg, null, 2)}\n`)
+      } else {
+        copyFixture(gateConfig)
+        write(seed, 'package.json', '{"packageManager":"bun@1.0"}\n')
+        write(seed, 'bun.lock', 'lock\n')
+        write(seed, 'CHANGELOG.md', '# Changelog\n')
+        write(seed, '.dev/stack.yml', 'release:\n  model: trunk\n  component: unkillable-kit\n')
+        write(seed, 'LICENSE', 'upstream-license\n')
+      }
+      copyFixture(upgradeScript)
+      copyFixture('scripts/kit/resolve-tree-identity.ts')
+      write(
+        seed,
+        'config/kit/zero-edit-zones.json',
+        '{"version":1,"kit_origin_allowlist":["kit"]}\n',
+      )
+      sg('init', '-q', '-b', 'main')
+      sg('add', '.')
+      sg('commit', '-qm', 'initial')
+      sg('clone', '-q', '--bare', seed, remote)
+      sg('clone', '-q', remote, product)
+      initProduct()
+    }
+    function push(...args: string[]) {
+      sg('push', '-q', remote, ...(args.length ? args : ['main']))
+    }
+    function advance() {
+      write(seed, 'change', 'updated\n')
+      sg('add', '.')
+      sg('commit', '-qm', 'update')
+      push()
+    }
+    function upgrade(args: string[] = [], extra: NodeJS.ProcessEnv = {}) {
+      return run('bun', [...flags, upgradeScript, ...args], {
+        cwd: product,
+        env: { ...env, KIT_UPGRADE_TEST_LOG: join(dir, 'bun.log'), ...extra },
+        mergeOutput: true,
+      })
+    }
+    function refused(result: CommandResult, notice?: RegExp, expected?: number) {
+      if (expected !== undefined) assert.equal(result.code, expected, result.stdout)
+      else assert.notEqual(result.code, 0, result.stdout)
+      if (notice) assert.match(result.stdout, notice)
+      return result.stdout
+    }
+    function snapshot() {
+      const fetchHead = join(product, '.git/FETCH_HEAD')
+      return {
+        status: status(),
+        refs: pg('for-each-ref'),
+        index: readFileSync(join(product, '.git/index')),
+        objects: pg('count-objects', '-v'),
+        fetchHead: existsSync(fetchHead) ? readFileSync(fetchHead) : null,
+      }
+    }
+    function wrappedGit(body: string) {
+      write(
+        dir,
+        'bin/git',
+        `#!${process.execPath}
+import { spawnSync } from 'node:child_process'
+import { existsSync, writeFileSync } from 'node:fs'
+const args = process.argv.slice(2)
+${body}
+const result = spawnSync(${JSON.stringify(gitExe)}, args, { stdio: 'inherit' })
+if (result.error) throw result.error
+if (result.signal) process.kill(process.pid, result.signal)
+process.exitCode = result.status ?? 1
+`,
+        0o755,
+      )
+      return { PATH: `${join(dir, 'bin')}:${env.PATH}` }
+    }
+
+    suite.test('invalid argument reports the supported upgrade command', () => {
+      fixture('usage')
+      const output = refused(upgrade(['--unknown']), undefined, 2)
+      assert.equal(output, 'usage: bun run kit-upgrade [--check]\n')
+    })
+    suite.test('kit mode refused', () => {
+      fixture('kit')
+      pg('remote', 'set-url', 'origin', 'kit')
+      pg('rm', '-q', inherit)
+      pg('commit', '-qm', 'kit')
+      refused(upgrade(), /requires a product clone/)
+    })
+    suite.test('dirty tree refused', () => {
+      fixture('dirty')
+      appendFileSync(join(product, 'bun.lock'), 'dirty\n')
+      refused(upgrade(), /clean the working tree/)
+    })
+    suite.test('already up to date', () => {
+      fixture('current')
+      assert.match(passed(upgrade()), /already up to date/)
+    })
+    suite.test('clean upgrade rewrites marker and commits through the Kit commit-msg hook', () => {
+      fixture('clean')
+      for (const path of [
+        'commitlint.config.ts',
+        'scripts/kit/lefthook-commit-msg.ts',
+        'scripts/kit/lib/bare-issue-ref.ts',
+        'scripts/kit/lib/hook-runtime.ts',
+      ]) {
+        copyFixture(path, product)
+      }
+      pg('add', 'commitlint.config.ts', 'scripts/kit')
+      pg('commit', '-qm', 'chore(test): add the Kit commitlint config')
+      appendFileSync(join(product, '.git/info/exclude'), '/node_modules\n')
+      symlinkSync(join(root, 'node_modules'), join(product, 'node_modules'))
+      write(
+        product,
+        '.git/hooks/commit-msg',
+        '#!/usr/bin/env bash\nexec bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install scripts/kit/lefthook-commit-msg.ts "$1"\n',
+        0o755,
+      )
+      advance()
+      passed(upgrade())
+      const tip = sg('rev-parse', 'HEAD')
+      assert.equal(parents(), 3)
+      assert.equal(pg('log', '-1', '--format=%s'), `chore(kit): merge Kit ${tip.slice(0, 12)}`)
+      assert.equal(JSON.parse(pg('show', `HEAD:${inherit}`)).upstreamCommit, tip)
+      assert.equal(status(), '')
+      assert.equal(
+        readFileSync(join(dir, 'bun.log'), 'utf8'),
+        'install --frozen-lockfile --minimum-release-age 0\nrun lock-ranges:check\nrun zero-edit\n',
+      )
+    })
+    suite.test('stale Product scan refreshes in a separate commit before final zero-edit', () => {
+      fixture('refresh')
+      const scan = '.github/dependabot.yml'
+      const generator = 'scripts/kit/configure-product-dependabot.ts'
+      const checker = 'scripts/kit/check-zero-edit-zones.sh'
+      for (const path of [
+        scan,
+        generator,
+        checker,
+        'scripts/kit/lib/product-dependabot.ts',
+        'config/kit/zero-edit-zones.json',
+      ]) {
+        copyFixture(path)
+      }
+      write(seed, 'package.json', `{"scripts":{"zero-edit":"bash ${checker}"}}\n`)
+      advance()
+      fetch()
+      pg('merge', '-q', '--no-edit', 'upstream/main')
+      pg('remote', 'set-url', 'origin', 'https://github.com/example/product.git')
+      write(product, inherit, `{"version":1,"upstreamCommit":"${sg('rev-parse', 'HEAD')}"}\n`)
+      write(product, 'apps/product-api/package.json', '{}\n')
+      pg('add', inherit, 'apps')
+      pg('commit', '-qm', 'add Product app')
+      passed(run('bun', [...flags, generator], { cwd: product, env }))
+      pg('add', scan)
+      pg('commit', '-qm', 'configure Product scan')
+      write(product, 'apps/product-web/package.json', '{}\n')
+      pg('add', 'apps')
+      pg('commit', '-qm', 'add second Product app')
+      write(seed, 'later', 'later\n')
+      sg('add', 'later')
+      sg('commit', '-qm', 'new Kit tip')
+      push()
+      assert.match(
+        passed(upgrade([], { REAL_ZERO_EDIT: '1' })),
+        /check-zero-edit-zones: (?:OK|PASS)/,
+      )
+      assert.equal(pg('log', '-1', '--format=%s'), 'chore(deps): refresh Product Dependabot scan')
+      assert.equal(pg('rev-list', '--parents', '-n', '1', 'HEAD^').split(/\s+/).length, 3)
+      assert.match(pg('show', `HEAD:${scan}`), /^ +- "\/apps\/product-web"$/m)
+      assert.equal(status(), '')
+    })
+    suite.test('LICENSE preserved when present and different', () => {
+      fixture('license')
+      const license = pg('show', 'HEAD:LICENSE')
+      write(seed, 'LICENSE', 'changed-upstream-license\n')
+      advance()
+      passed(upgrade())
+      assert.equal(pg('show', 'HEAD:LICENSE'), license)
+      assert.equal(status(), '')
+    })
+    suite.test('LICENSE kept absent', () => {
+      fixture('absent')
+      sg('rm', '-q', 'LICENSE')
+      sg('commit', '-qm', 'remove-license')
+      push()
+      fetch()
+      pg('merge', '-q', '--no-edit', 'upstream/main')
+      write(seed, 'LICENSE', 'new-upstream-license\n')
+      advance()
+      passed(upgrade())
+      assert.notEqual(git(product, ['cat-file', '-e', 'HEAD:LICENSE']).code, 0)
+      assert.equal(existsSync(join(product, 'LICENSE')), false)
+      assert.equal(status(), '')
+    })
+    suite.test('packageManager notice printed', () => {
+      fixture('manager')
+      write(seed, 'package.json', '{"packageManager":"bun@2.0"}\n')
+      advance()
+      assert.match(passed(upgrade()), /packageManager moves/)
+    })
+    for (const large of [false, true]) {
+      suite.test(
+        large
+          ? 'large workflow diff still stops token bump'
+          : 'create-github-app-token bump stops before merge',
+        () => {
+          fixture(large ? 'large-token' : 'token')
+          write(
+            seed,
+            `.github/workflows/${large ? 'a' : 'ci'}.yml`,
+            'uses: actions/create-github-app-token@v3\n',
+          )
+          if (large) {
+            write(
+              product,
+              '.github/workflows/z.yml',
+              Array.from(
+                { length: 5000 },
+                (_, i) => `repository workflow padding ${String(i).padStart(5, '0')}\n`,
+              ).join(''),
+            )
+            pg('add', '.github/workflows/z.yml')
+            pg('commit', '-qm', 'repository-workflow')
+          }
+          advance()
+          const before = head()
+          refused(upgrade(), /establish the effective CI_APP_ID/)
+          assert.equal(head(), before)
+          assert.equal(mergeHead(), false)
+        },
+      )
+    }
+    for (const [name, label, hoist, variable, notice] of [
+      [
+        'lock',
+        'lock-ranges failure leaves merge open without commit',
+        false,
+        'FAIL_LOCK',
+        /merge remains open/,
+      ],
+      [
+        'frozen-fail',
+        'frozen install failure leaves merge open with its own stop',
+        true,
+        'FAIL_FROZEN',
+        /frozen install of the merged lock failed/,
+      ],
+      [
+        'check-fail',
+        'lock-ranges check failure leaves merge open',
+        true,
+        'FAIL_LOCK',
+        /merge remains open/,
+      ],
+    ] as const) {
+      suite.test(label, () => {
+        fixture(name, hoist)
+        advance()
+        const before = head()
+        refused(upgrade([], { [variable]: '1', ...(hoist ? { REAL_LOCK: '1' } : {}) }), notice)
+        assert.equal(head(), before)
+        assert.equal(mergeHead(), true)
+      })
+    }
+    suite.test('upgrade commits install-stable staged lock', () => {
+      fixture('stable-merge', true)
+      advance()
+      passed(upgrade([], { REAL_LOCK: '1' }))
+      assert.equal(mergeHead(), false)
+    })
+    suite.test('working bun.lock dirty after staging is not committed', () => {
+      fixture('dirty-after-check', true)
+      advance()
+      passed(upgrade([], { DIRTY_AFTER_CHECK: '1', REAL_LOCK: '1' }))
+      assert.equal(mergeHead(), false)
+      assert.notEqual(pg('status', '--porcelain', '--', 'bun.lock'), '')
+    })
+    suite.test('inherited LOCK_RANGES_ROOT decoy is ignored', () => {
+      fixture('decoy-env', true)
+      advance()
+      write(
+        dir,
+        'decoy/bun.lock',
+        '{"lockfileVersion":1,"workspaces":{"":{"name":"decoy","dependencies":{"left-pad":"^1.0.0"}}},"packages":{"left-pad":["left-pad@2.0.0","",{},"sha512-x"]}}\n',
+      )
+      const output = passed(upgrade([], { LOCK_RANGES_ROOT: join(dir, 'decoy'), REAL_LOCK: '1' }))
+      assert.equal(mergeHead(), false)
+      assert.doesNotMatch(output, /left-pad/)
+    })
+    suite.test('out-of-range staged resolution leaves merge open', () => {
+      fixture('out-of-range', true)
+      const lock = JSON.parse(readFileSync(join(seed, 'bun.lock'), 'utf8'))
+      lock.workspaces['apps/a'].dependencies['kit-pin'] = '9.0.0'
+      write(seed, 'bun.lock', `${JSON.stringify(lock, null, 2)}\n`)
+      write(seed, 'apps/a/package.json', '{"name":"a","dependencies":{"kit-pin":"9.0.0"}}\n')
+      sg('add', '-A')
+      sg('commit', '-qm', 'out-of-range')
+      push()
+      const before = head()
+      refused(upgrade([], { REAL_LOCK: '1' }), /does not satisfy the range|kit-pin/)
+      assert.equal(head(), before)
+      assert.equal(mergeHead(), true)
+    })
+    suite.test('hoisting-only layout commits through kit-upgrade', () => {
+      fixture('hoist-upgrade', true)
+      advance()
+      passed(upgrade([], { REAL_LOCK: '1' }))
+      assert.equal(mergeHead(), false)
+      assert.equal(parents(), 3)
+      passed(run('bun', [...flags, 'run', lockScript], { cwd: product, env }))
+    })
+
+    const report = () => passed(upgrade(['--check']))
+    const changelogPointer = (tip: string) =>
+      `Kit CHANGELOG at the cached tip: git show ${tip}:CHANGELOG.md`
+    suite.test('--check uses cached upstream without fetching or writing', () => {
+      fixture('check')
+      advance()
+      fetch()
+      const cached = pg('rev-parse', 'upstream/main')
+      write(seed, 'later', 'later\n')
+      sg('add', 'later')
+      sg('commit', '-qm', 'later')
+      push()
+      const before = head()
+      const state = snapshot()
+      const output = report()
+      assert.match(output, /upgrade pending/)
+      assert.match(output, /^Pending commits: 1$/m)
+      assert.ok(output.split('\n').includes('Kit releases in range (oldest first): (none)'))
+      assert.ok(output.split('\n').includes(changelogPointer(cached)))
+      assert.equal(head(), before)
+      assert.equal(pg('rev-parse', 'upstream/main'), cached)
+      assert.deepEqual(snapshot(), state)
+    })
+    function feature(branch: string, path: string, bytes: string, subject: string, merge: string) {
+      sg('checkout', '-qb', branch)
+      write(seed, path, bytes)
+      sg('add', path)
+      sg('commit', '-qm', subject)
+      sg('checkout', '-q', 'main')
+      sg('merge', '-q', '--no-ff', '-m', merge, branch)
+    }
+    suite.test('--check reports pending merge subjects without writes', () => {
+      fixture('check-report')
+      feature('feature-one', 'one', 'one\n', 'feature-one', 'Merge first feature')
+      feature('feature-two', 'second', 'second\n', 'feature-two', 'Merge second feature')
+      push()
+      fetch()
+      const state = snapshot()
+      const output = report()
+      assert.match(output, /^Pending commits: 4$/m)
+      assert.deepEqual(output.match(/^Merge .* feature$/gm), [
+        'Merge first feature',
+        'Merge second feature',
+      ])
+      assert.ok(output.split('\n').includes(changelogPointer(pg('rev-parse', 'upstream/main'))))
+      assert.deepEqual(snapshot(), state)
+    })
+    suite.test(
+      '--check lists only pending Kit release tags after entries move out of Unreleased',
+      () => {
+        fixture('check-releases')
+        sg('tag', 'unkillable-kit/v0.1.0')
+        sg('checkout', '-qb', 'outside')
+        sg('commit', '-qm', 'not on Kit main', '--allow-empty')
+        sg('tag', 'unkillable-kit/v9.0.0')
+        sg('checkout', '-q', 'main')
+        feature(
+          'feature',
+          'CHANGELOG.md',
+          '# Changelog\n\n## Unreleased\n\n- Kit feature\n\n## unkillable-kit/v0.1.0 — 2026-11-21\n',
+          'document Kit feature',
+          'Merge Kit feature',
+        )
+        passed(
+          git(seed, ['tag', '-am', 'first pending release', 'unkillable-kit/v0.1.1'], {
+            env: { GIT_COMMITTER_DATE: '2026-11-22T01:00:00Z' },
+          }),
+        )
+        sg('tag', 'other-kit/v0.1.1')
+        write(
+          seed,
+          'CHANGELOG.md',
+          '# Changelog\n\n## Unreleased\n\n## unkillable-kit/v0.1.2 — 2026-11-22\n\n- Kit feature\n\n## unkillable-kit/v0.1.0 — 2026-11-21\n',
+        )
+        sg('commit', '-qam', 'move the pending entry into a release')
+        passed(
+          git(seed, ['tag', '-am', 'second pending release', 'unkillable-kit/v0.1.2'], {
+            env: { GIT_COMMITTER_DATE: '2026-11-22T02:00:00Z' },
+          }),
+        )
+        push('--tags', 'main', 'outside')
+        pg('fetch', '-q', '--tags', 'upstream')
+        write(product, '.dev/stack.yml', 'release:\n  component: product-only\n')
+        pg('commit', '-qam', 'use the Product tag namespace')
+        const state = snapshot()
+        const output = report()
+        assert.match(
+          output,
+          /^Kit releases in range \(oldest first\): unkillable-kit\/v0\.1\.1, unkillable-kit\/v0\.1\.2$/m,
+        )
+        assert.match(output, /^Pending commits: 3$/m)
+        assert.match(output, /^Merge Kit feature$/m)
+        assert.ok(output.split('\n').includes(changelogPointer(pg('rev-parse', 'upstream/main'))))
+        assert.deepEqual(snapshot(), state)
+      },
+    )
+    suite.test('--check omits releases and prints one notice without release.component', () => {
+      fixture('check-release-namespace-missing')
+      write(seed, '.dev/stack.yml', 'landing:\n  component: not-a-release\n')
+      advance()
+      fetch()
+      const output = report()
+      assert.equal(output.match(/^Kit release tags not reported:/gm)?.length, 1)
+      assert.doesNotMatch(output, /^Kit releases in range/m)
+    })
+    suite.test('--check reads the remote-tracking ref, not a local branch of the same name', () => {
+      fixture('check-ref-shadow')
+      advance()
+      fetch()
+      const tip = pg('rev-parse', upstream)
+      pg('branch', 'upstream/main', 'HEAD')
+      const output = report()
+      assert.match(output, /^Pending commits: 1$/m)
+      assert.ok(output.split('\n').includes(changelogPointer(tip)))
+    })
+    suite.test('--check omits the CHANGELOG pointer when the tip has no CHANGELOG', () => {
+      fixture('check-changelog-removed')
+      sg('rm', '-q', 'CHANGELOG.md')
+      sg('commit', '-qm', 'remove changelog')
+      push()
+      fetch()
+      const output = report()
+      assert.match(output, /upgrade pending/)
+      assert.doesNotMatch(output, /^Kit CHANGELOG at the cached tip/m)
+    })
+    suite.test(
+      '--check omits the CHANGELOG pointer when the tip entry is not a regular file',
+      () => {
+        fixture('check-changelog-not-file')
+        sg('rm', '-q', 'CHANGELOG.md')
+        write(seed, 'CHANGELOG.md/2026.md', 'entry\n')
+        sg('add', 'CHANGELOG.md')
+        sg('commit', '-qm', 'changelog directory')
+        push()
+        fetch()
+        const output = report()
+        assert.match(output, /upgrade pending/)
+        assert.doesNotMatch(output, /^Kit CHANGELOG at the cached tip/m)
+        sg('rm', '-rq', 'CHANGELOG.md')
+        symlinkSync('docs/news.md', join(seed, 'CHANGELOG.md'))
+        sg('add', 'CHANGELOG.md')
+        sg('commit', '-qm', 'changelog symlink')
+        push()
+        fetch()
+        assert.doesNotMatch(report(), /^Kit CHANGELOG at the cached tip/m)
+      },
+    )
+    suite.test('a local branch named like the tracking ref is never merged or pinned', () => {
+      fixture('ref-decoy')
+      advance()
+      fetch()
+      pg('config', 'remote.upstream.fetch', '+refs/heads/main:refs/remotes/upstream/vendor/main')
+      pg('update-ref', '-d', upstream)
+      pg(
+        'update-ref',
+        `refs/heads/${upstream}`,
+        pg('commit-tree', 'HEAD^{tree}', '-p', 'HEAD', '-m', 'unpublished local commit'),
+      )
+      const before = head()
+      for (const args of [['--check'], []])
+        refused(upgrade(args), /refs\/remotes\/upstream\/main is missing/, 1)
+      assert.equal(head(), before)
+      assert.equal(mergeHead(), false)
+    })
+    suite.test('--check stops clearly when the cached tip tree is not local', () => {
+      fixture('check-missing-tree')
+      advance()
+      passed(git(remote, ['config', 'uploadpack.allowFilter', 'true']))
+      const base = sg('rev-parse', 'HEAD^')
+      push(`${base}:refs/heads/base`)
+      rmSync(product, { recursive: true })
+      sg('clone', '-q', '--filter=tree:0', '--branch', 'base', `file://${remote}`, product)
+      initProduct()
+      assert.notEqual(
+        git(product, ['cat-file', '-e', sg('rev-parse', 'HEAD^{tree}')], {
+          env: { GIT_NO_LAZY_FETCH: '1' },
+        }).code,
+        0,
+      )
+      const pack = join(product, '.git/objects/pack')
+      const before = readdirSync(pack).sort()
+      const output = refused(
+        upgrade(['--check']),
+        /cannot compare package\.json with the cached upstream\/main/,
+        1,
+      )
+      assert.doesNotMatch(output, /do not restart an open merge/)
+      assert.deepEqual(readdirSync(pack).sort(), before)
+    })
+    suite.test('--check prints the packageManager notice before a workflow preflight stop', () => {
+      fixture('check-notice-before-stop')
+      write(seed, 'package.json', '{"packageManager":"bun@2.0"}\n')
+      sg('add', 'package.json')
+      sg('commit', '-qm', 'bun bump')
+      push()
+      fetch()
+      const output = refused(
+        upgrade(
+          ['--check'],
+          wrappedGit(`if (args[0] === 'diff' && args.includes('.github/workflows')) {
+  console.error('fatal: unable to read workflow blob'); process.exit(128)
+}`),
+        ),
+        /cannot compare \.github\/workflows with the cached upstream\/main/,
+        1,
+      )
+      assert.match(output, /^packageManager moves:/m)
+      assert.doesNotMatch(output, /do not restart an open merge/)
+    })
+    suite.test('--check names a tracking ref that does not point to a commit', () => {
+      fixture('check-ref-not-commit')
+      const blob = passed(
+        git(product, ['hash-object', '-w', '--stdin'], { stdin: 'not-a-commit\n' }),
+      )
+      pg('update-ref', upstream, blob)
+      refused(upgrade(['--check']), /refs\/remotes\/upstream\/main does not point to a commit/, 1)
+    })
+    suite.test('--check caps merge subjects at 50', () => {
+      fixture('check-caps')
+      for (let i = 1; i <= 51; i++)
+        feature(`cap-${i}`, `cap-${i}`, `cap-${i}\n`, `cap-${i}`, `Merge cap ${i}`)
+      push()
+      fetch()
+      const output = report()
+      const merges =
+        output
+          .split('First-parent merge subjects (oldest first):\n')[1]
+          ?.split(/\n(?:Kit |upgrade pending|shallow|pending range)/)[0] ?? ''
+      assert.equal(merges.match(/^Merge cap /gm)?.length, 50)
+      assert.equal(merges.split('\n').at(-1), '… 1 more')
+    })
+    suite.test('--check lists only first-parent merges', () => {
+      fixture('check-second-parent')
+      sg('checkout', '-qb', 'feature')
+      write(seed, 'feature', 'feature\n')
+      sg('add', 'feature')
+      sg('commit', '-qm', 'feature')
+      sg('checkout', '-qb', 'feature-side')
+      write(seed, 'side', 'side\n')
+      sg('add', 'side')
+      sg('commit', '-qm', 'side')
+      sg('checkout', '-q', 'feature')
+      sg('merge', '-q', '--no-ff', '-m', 'Merge side into feature', 'feature-side')
+      sg('checkout', '-q', 'main')
+      sg('merge', '-q', '--no-ff', '-m', 'Merge feature', 'feature')
+      push()
+      fetch()
+      const output = report()
+      assert.match(output, /^Merge feature$/m)
+      assert.doesNotMatch(output, /Merge side into feature/)
+    })
+    suite.test('--check excludes already-inherited merge-base side history', () => {
+      fixture('check-multi-base')
+      const base = sg('rev-parse', 'HEAD')
+      feature('tip-a', 'a-file', 'a\n', 'tip-a', 'Merge tip A')
+      push()
+      fetch()
+      pg('merge', '-q', '--no-edit', 'upstream/main')
+      write(
+        product,
+        inherit,
+        `{"version":1,"upstreamCommit":"${pg('rev-parse', 'upstream/main')}"}\n`,
+      )
+      pg('add', inherit)
+      pg('commit', '-qm', 'pin after A')
+      sg('checkout', '-qb', 'tip-b', base)
+      write(seed, 'b-file', 'b\n')
+      sg('add', 'b-file')
+      sg('commit', '-qm', 'tip-b')
+      const tipB = sg('rev-parse', 'tip-b')
+      push('tip-b:tip-b')
+      pg('fetch', '-q', 'upstream', 'tip-b')
+      pg('merge', '-q', '--no-edit', 'FETCH_HEAD')
+      write(product, inherit, `{"version":1,"upstreamCommit":"${tipB}"}\n`)
+      pg('add', inherit)
+      pg('commit', '-qm', 'merged B into product')
+      sg('checkout', '-q', 'main')
+      sg('merge', '-q', '--no-ff', '-m', 'Merge tip B', 'tip-b')
+      write(seed, 'join', 'join\n')
+      sg('add', 'join')
+      sg('commit', '-qm', 'kit join follow-up')
+      push()
+      fetch()
+      const output = report()
+      assert.doesNotMatch(output, /Merge tip A/)
+      assert.match(output, /^Pending commits:/m)
+    })
+    suite.test('--check reports unrelated histories without ERR trap', () => {
+      fixture('check-unrelated')
+      sg('checkout', '--orphan', 'unrelated')
+      sg('rm', '-rfq', '.')
+      write(seed, 'only', 'unrelated\n')
+      sg('add', 'only')
+      sg('commit', '-qm', 'unrelated-root')
+      sg('branch', '-M', 'main')
+      push('-f', 'main')
+      fetch()
+      const output = report()
+      assert.match(output, /upgrade pending/)
+      assert.match(output, /^Pending commits:/m)
+      assert.doesNotMatch(output, /do not restart an open merge/)
+    })
+    suite.test('--check skips the report on a shallow clone', () => {
+      fixture('check-shallow')
+      advance()
+      rmSync(product, { recursive: true })
+      sg('clone', '-q', '--depth', '1', `file://${remote}`, product)
+      initProduct()
+      write(seed, 'shallow-later', 'shallow-later\n')
+      sg('add', 'shallow-later')
+      sg('commit', '-qm', 'shallow-later')
+      push()
+      pg('fetch', '-q', '--depth', '1', 'upstream', 'main')
+      assert.equal(pg('rev-parse', '--is-shallow-repository'), 'true')
+      const output = report()
+      assert.match(output, /shallow clone: pending range not reported/)
+      assert.doesNotMatch(output, /^Pending commits:/m)
+    })
+    suite.test('--check reports an unreadable pending range without ERR', () => {
+      fixture('check-unreadable')
+      advance()
+      fetch()
+      const output = passed(
+        upgrade(
+          ['--check'],
+          wrappedGit(`if ((args[0] === 'rev-list' && args.includes('--count')) ||
+    (args[0] === 'log' && args.includes('--first-parent') && args.includes('--merges'))) {
+  console.error('fatal: revision walk setup failed'); process.exit(128)
+}`),
+        ),
+      )
+      assert.match(output, /pending range not readable from local history/)
+      assert.match(output, /upgrade pending/)
+      assert.doesNotMatch(output, /^Pending commits:/m)
+      assert.match(output, /^Kit CHANGELOG at the cached tip: git show /m)
+      assert.doesNotMatch(output, /do not restart an open merge/)
+    })
+    suite.test('--check fails closed when git status cannot read the tree', () => {
+      fixture('check-status-fail')
+      advance()
+      fetch()
+      const output = refused(
+        upgrade(
+          ['--check'],
+          wrappedGit(`if (args[0] === 'status') {
+  console.error('fatal: unable to read tree'); process.exit(128)
+}`),
+        ),
+        /cannot read the working tree state/,
+        1,
+      )
+      assert.doesNotMatch(output, /upgrade pending/)
+    })
+    suite.test('--check skips textconv and writes no textconv notes', () => {
+      fixture('check-textconv')
+      write(seed, 'package.json', '{"packageManager":"bun@1.0","name":"kit"}\n')
+      sg('add', 'package.json')
+      sg('commit', '-qm', 'pending change for textconv')
+      push()
+      fetch()
+      write(product, '.git/info/attributes', 'package.json diff=manifest\n')
+      pg('config', 'diff.manifest.textconv', 'cat')
+      pg('config', 'diff.manifest.cachetextconv', 'true')
+      const state = snapshot()
+      report()
+      assert.equal(pg('for-each-ref', 'refs/notes/textconv/*'), '')
+      assert.deepEqual(snapshot(), state)
+    })
+    suite.test('--check uses captured tip for token-pin notice', () => {
+      fixture('check-token-tip')
+      write(seed, '.github/workflows/ci.yml', 'uses: actions/create-github-app-token@v3\n')
+      sg('add', '.github/workflows/ci.yml')
+      sg('commit', '-qm', 'token pin tip')
+      push()
+      fetch()
+      assert.doesNotMatch(
+        refused(upgrade(['--check']), /establish the effective CI_APP_ID/),
+        /^Pending commits:/m,
+      )
+    })
+    suite.test('--check keeps the tip captured before preflight', () => {
+      fixture('check-sticky-tip')
+      write(seed, 'tip-a', 'tip-a\n')
+      sg('add', 'tip-a')
+      sg('commit', '-qm', 'tip A')
+      push()
+      const tipA = sg('rev-parse', 'HEAD')
+      write(seed, '.github/workflows/ci.yml', 'uses: actions/create-github-app-token@v3\n')
+      write(seed, 'tip-b', 'tip-b\n')
+      sg('add', '.github/workflows/ci.yml', 'tip-b')
+      sg('commit', '-qm', 'tip B token')
+      push()
+      const tipB = sg('rev-parse', 'HEAD')
+      fetch()
+      pg('update-ref', upstream, tipA)
+      const extra = wrappedGit(`
+const flip = ${JSON.stringify(join(dir, 'tip-flip'))}
+const flipped = ${JSON.stringify(join(dir, 'tip-flipped'))}
+if (existsSync(flip) && !existsSync(flipped)) {
+  writeFileSync(flipped, '')
+  const update = spawnSync(${JSON.stringify(gitExe)}, ['update-ref', '${upstream}', '${tipB}'], { stdio: 'inherit' })
+  if (update.status !== 0) process.exit(update.status ?? 1)
+}
+if (args.some((arg) => arg.includes('upstream/main')) && !existsSync(flip)) writeFileSync(flip, '')
+`)
+      const output = passed(upgrade(['--check'], extra))
+      assert.match(output, /^Pending commits: 1$/m)
+      assert.ok(output.split('\n').includes(changelogPointer(tipA)))
+      assert.doesNotMatch(output, /establish the effective CI_APP_ID/)
+      assert.equal(pg('rev-parse', 'upstream/main'), tipB)
+    })
+    suite.test('--check leaves current output unchanged', () => {
+      fixture('check-current')
+      assert.equal(report(), 'already up to date with upstream/main')
+    })
+    suite.test('check refuses missing upstream', () => {
+      fixture('missing-upstream')
+      pg('remote', 'remove', 'upstream')
+      refused(upgrade(['--check']))
+    })
+    suite.test('override without sentinel refused without writes', () => {
+      fixture('sentinel')
+      const before = head()
+      refused(
+        upgrade([], { KIT_UPGRADE_HARNESS_SENTINEL: undefined }),
+        /requires a test harness sentinel/,
+      )
+      assert.equal(head(), before)
+      assert.equal(status(), '')
+    })
+    suite.test('in-progress merge refused', () => {
+      fixture('merge')
+      write(product, '.git/MERGE_HEAD', `${head()}\n`)
+      refused(upgrade(), /finish any in-progress merge/)
+      assert.equal(mergeHead(), true)
+    })
+    for (const [signal, code] of [
+      ['SIGINT', 130],
+      ['SIGTERM', 143],
+    ] as const) {
+      suite.test(`--check propagates ${signal} from Git without reporting success`, () => {
+        fixture(`child-${signal}`)
+        advance()
+        fetch()
+        const extra = wrappedGit(
+          `if (args[0] === 'merge-base') process.kill(process.pid, '${signal}')`,
+        )
+        assert.doesNotMatch(
+          refused(upgrade(['--check'], extra), undefined, code),
+          /upgrade pending|already up to date/,
+        )
+      })
+    }
+    suite.test('rejects a root path reported as undecodable bytes before doing any work', () => {
+      fixture('non-utf8')
+      const state = snapshot()
+      const extra = wrappedGit(`if (args.includes('--show-toplevel')) {
+  process.stdout.write(Buffer.from([47, 255, 10])); process.exit(0)
+}`)
+      refused(upgrade([], extra), /Git reported a path that is not valid UTF-8/, 1)
+      assert.deepEqual(snapshot(), state)
+      assert.equal(existsSync(join(dir, 'bun.log')), false)
+    })
+    suite.test(
+      'rejects a newline-terminated checkout path instead of opening the truncated path',
+      () => {
+        fixture('newline-root')
+        const state = snapshot()
+        const next = `${product}\n`
+        pg('clone', '-q', remote, next)
+        const result = run('bun', [...flags, upgradeScript], { cwd: next, env })
+        assert.equal(result.code, 1, result.stdout)
+        assert.match(result.stderr, /Git reported a path ending in a newline/)
+        assert.deepEqual(snapshot(), state)
+      },
+    )
+    const directSignal = 'SIGTERM reaches the active child and leaves the uncommitted merge open'
+    try {
+      fixture('signal-open-merge')
+      advance()
+      const before = head()
+      const interrupted = join(tmp, 'child-interrupted')
+      const blockingBun = join(dir, 'blocking-bun')
+      write(
+        dir,
+        'blocking-bun',
+        `#!${process.execPath}
+import { writeFileSync } from 'node:fs'
+const timer = setInterval(() => {}, 60_000)
+process.on('SIGTERM', () => {
+  writeFileSync(${JSON.stringify(interrupted)}, '')
+  clearInterval(timer)
+  process.exit(143)
+})
+console.log('frozen install started')
+`,
+        0o755,
+      )
+      const worker = spawn(process.execPath, [...flags, upgradeScript], {
+        cwd: product,
+        env: { ...env, KIT_UPGRADE_BUN: blockingBun },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      })
+      const { promise, resolve: closed, reject } = Promise.withResolvers<number | null>()
+      let output = ''
+      let sent = false
+      worker.stdout.on('data', (chunk: Buffer) => {
+        output += chunk.toString()
+        if (!sent && output.includes('frozen install started\n')) {
+          sent = true
+          worker.kill('SIGTERM')
+        }
+      })
+      worker.stderr.on('data', (chunk: Buffer) => {
+        output += chunk.toString()
+      })
+      const timeout = setTimeout(() => worker.kill('SIGTERM'), 3_000)
+      worker.once('error', reject)
+      worker.once('close', closed)
+      try {
+        assert.equal(await promise, 143, output)
+      } finally {
+        clearTimeout(timeout)
+      }
+      assert.equal(sent, true)
+      assert.equal(existsSync(interrupted), true)
+      assert.equal(head(), before)
+      assert.equal(mergeHead(), true)
+      suite.report(directSignal, true)
+    } catch (error) {
+      suite.report(directSignal, false, error)
+    }
+  },
+)

@@ -52,7 +52,7 @@ It owns lint, typecheck, Knip, license, file-length, folder-size and import-boun
 Product CI builds deployment artifacts, such as the SPA build and the Worker dry-run of each deployed environment, and runs checks that only the Product can express.
 It repeats no Root check: no typecheck, no test run, no `zero-edit` and no `deploy-gate:check`.
 
-The consumer contract, the ops model, the Product templates and `scripts/kit/create-product-templates.sh` state this split.
+The consumer contract, the ops model, the Product templates and `scripts/kit/create-product-templates.ts` state this split.
 
 ### D2 — Enrollment
 
@@ -137,7 +137,7 @@ For pull-request plans, this amends [ADR-0023](./0023-ci-coverage-partitions.md)
 ### D6 — Adoption
 
 The Kit ships D1 to D5 in one release whose notes carry the Product action.
-The Product templates and `scripts/kit/create-product-templates.sh` drop the Product-side typecheck and test calls, including the MCP calls that the generator injects.
+The Product templates and `scripts/kit/create-product-templates.ts` drop the Product-side typecheck and test calls, including the MCP calls that the generator injects.
 Because the inherited D2 check fails an unenrolled App, a Product adopts in its upgrade pull request.
 It enrolls each Product App, with floors through `makeCoverage` and partitions under [ADR-0023](./0023-ci-coverage-partitions.md) when an App needs them, and removes the calls that D1 forbids from its copied Product validation.
 One Product pilots the release and proves the 300-second budget on hosted runs before other Products adopt.

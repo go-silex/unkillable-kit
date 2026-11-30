@@ -144,7 +144,7 @@ Normative: [ADR-0008](./architecture/adr/0008-kit-schema-identity-product-compos
 | --------------------------------------------- | ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
 | `apps/example-api/migrations/*`               | **kit** (dogfood wrangler journal) | **Read only.** Never copy-then-domain-at-0009. Never edit.                                                                                     |
 | `config/kit/kit-schema-modules.json`          | **kit**                            | Read only. Catalog of module `id` + hash — identity SSoT.                                                                                      |
-| `apps/<product>-api/migrations/*`             | **product**                        | Local filenames (`0021_kit_rate_limit_audit.sql`, domain `1000_*`). Append via `scripts/kit/kit-schema-sync.sh` — never rewrite applied files. |
+| `apps/<product>-api/migrations/*`             | **product**                        | Local filenames (`0021_kit_rate_limit_audit.sql`, domain `1000_*`). Append via `scripts/kit/kit-schema-sync.ts` — never rewrite applied files. |
 | `apps/<product>-api/kit-schema-manifest.json` | **product**                        | **New product file (allowed).** Records `sets` (opt-in) plus `id` + `kitSha256` (hex of kit source bytes) + `productFile`.                     |
 
 Default sync (no `--modules`): a fresh Product records `core,audit`; an existing manifest selects `core` ∪ its recorded `sets`, without silently adding `audit`. First opt-in of another named set is explicit — [`start-product.md` § Core vs opt-in](./playbooks/start-product.md#core-vs-opt-in). An explicit list that omits a recorded set exits non-zero when that set has catalog ids not yet in `modules`. Opt out by deleting the set from `sets`. Existing clones: freeze domain history; `--adopt` (name every applied set, or the command exits 1); later runs omit `--modules`.
@@ -214,7 +214,7 @@ a staging-train or edit `staging-pin.yml`.
 
 The one contract for mounting Better Auth on a product Worker. ADR-0002's inject recipe, [start-product](./playbooks/start-product.md) step 8, [`deploy-cloudflare.md`](./deploy-cloudflare.md) and [`auth-abuse-response.md`](./auth-abuse-response.md) link here. `createBetterAuth` pins Better Auth's own limiter off, plugin rate-limit rules included, so a mount that skips this contract has no limiter at all.
 
-1. **Schema sets `core,audit`:** fresh default sync includes both. For an existing manifest without `audit`, run `bash scripts/kit/kit-schema-sync.sh --app apps/<product>-api --modules core,audit` plus every set already recorded. Apply the resulting migrations before mounting. `rate_limit_buckets` ships in `audit`; without it every non-exempt Better Auth request fails closed with a 500.
+1. **Schema sets `core,audit`:** fresh sync includes both. If `audit` is absent, [sync Kit schema](./kit-schema-sync.md#happy-path-greenfield) with `--modules core,audit` plus every recorded set. Apply the resulting migrations before mounting. Without `rate_limit_buckets` (shipped in `audit`), every non-exempt Better Auth request fails closed with a 500.
 2. **One route: the org deny, then the kit throttle, then the handler.** A catch-all on `/api/auth/*` tests `isBaOrganizationRoute(pathname)` from `@kit/auth` on the raw pathname first. It answers 404 there, before any budget is spent. The deny covers every path under `/api/auth/organization/`, so a route that a Better Auth upgrade adds is denied too. ADR-0003 D10: Better Auth's organization routes skip the kit's role ceiling, org-status check and audit, and the kit organization APIs replace them. Then `throttleBetterAuthRequest(db, { request, ip, sessionId })` from `@kit/auth/repos/ba-throttle`, then `auth.handler(c.req.raw)`. Reference: `apps/example-api/src/routes/auth.ts`.
 3. **Inputs:**
    - `request` is `c.req.raw`. The throttle routes on its raw pathname and reads the body from a clone.
@@ -374,7 +374,7 @@ Existing direct and mirror-mediated consumers transition explicitly to the new i
 
 1. Work in a full-history disposable clone first. An already-public Product must start from its anonymous public origin only, not from a private clone that may contain additional history. Record the old consumer tip and the Product files, lawful stack values, exception entries and patches, and applied SQL filenames, hashes and schema-manifest records that must survive. The public parent must have no Product inheritance marker.
 2. Preserve the Product's `origin`. Point `upstream` at the approved public parent, keep its push URL `no_push`, fetch the exact candidate, and check its identity against `config/kit/zero-edit-zones.json`. Do not use identity environment overrides.
-3. Join the independent histories once with a real non-squashed merge (`--allow-unrelated-histories --no-ff --no-commit`). Resolve Kit-owned paths against the new parent's ownership manifest, retaining only approved Product exceptions. Preserve Product-owned content, stack scalars and additions, and all applied migration bytes and manifest identities. Retire removed Kit files rather than silently retaining protected differences. Root `LICENSE` is Product-owned ([Zones](#zones)): before committing, restore its pre-merge presence and bytes, conflict or not, with the `LICENSE` lines of `scripts/kit/kit-upgrade.sh`; `HEAD` is still the pre-merge Product commit during `--no-commit`. Choosing new terms is the Product's own reviewed commit, not part of this merge.
+3. Join the independent histories once with a real non-squashed merge (`--allow-unrelated-histories --no-ff --no-commit`). Resolve Kit-owned paths against the new parent's ownership manifest, retaining only approved Product exceptions. Preserve Product-owned content, stack scalars and additions, and all applied migration bytes and manifest identities. Retire removed Kit files rather than silently retaining protected differences. Root `LICENSE` is Product-owned ([Zones](#zones)): before committing, restore its pre-merge presence and bytes, conflict or not, with the `LICENSE` lines of `scripts/kit/kit-upgrade.ts`; `HEAD` is still the pre-merge Product commit during `--no-commit`. Choosing new terms is the Product's own reviewed commit, not part of this merge.
 4. Update the **existing** inheritance marker to the public parent tip actually merged; retain its original introduction history. Commit the merge before running ancestry-dependent checks. Both the previous consumer tip and the declared public parent must be ancestors of the result; neither the marker commit nor an arbitrary equal tree is a valid parent pin.
 5. Run the applicable Kit and Product checks, then exercise a second, ordinary fetch/merge/marker update from a later public parent tip without `--allow-unrelated-histories`. Verify the same Product and migration preservation obligations again. A fetched but unmerged parent must still fail the ancestry check.
 
@@ -389,7 +389,7 @@ An already-public Product must not become an alternate publication path for a pr
 
 Legacy history already published through a Product remains outside the new Kit candidate's bounded audit. That audit neither clears nor withdraws previously public material; any remediation needs a separate owner decision.
 
-The independent-history cases in `scripts/kit/dogfood-zero-edit.sh` exercise synthetic direct and mediated consumers. They do not prove the final public candidate, a real Product migration, hosted CI settings or deployment. The candidate's fresh-clone reader journey and final public-tip checks remain separate publication evidence.
+The independent-history cases in `scripts/kit/dogfood-zero-edit.ts` exercise synthetic direct and mediated consumers. They do not prove the final public candidate, a real Product migration, hosted CI settings or deployment. The candidate's fresh-clone reader journey and final public-tip checks remain separate publication evidence.
 
 ### Local / CI zero-edit parity
 
@@ -467,7 +467,7 @@ Pull kit updates from `upstream/main` into `main`. For `.dev/stack.yml`, keep th
 5. Configure a target-only **kit-ci** App and repository-scoped credentials and authorization variables, or establish verified inactive App mode and use separately authorized manual merge — see [`ci-app-setup.md`](./ci-app-setup.md#trust-and-setup).
 6. Choose the Product's terms in the root `LICENSE` ([Zones](#zones)), then add product apps under `apps/<product>-*` only.
    Stage the Product App manifests, [regenerate the bounded Product scan](#product-dependabot-configuration), and commit the output with the Product setup.
-7. When `apps/<product>-api` exists: `bash scripts/kit/kit-schema-sync.sh --app apps/<product>-api`. A fresh default selects `core,audit`, required by the Better Auth throttle. Existing manifests retain their recorded selection; add `audit` explicitly if absent before mounting Better Auth. Last-resort clones: `--adopt` immediately. Product domain SQL starts at `1000_`.
+7. If `apps/<product>-api` exists, [sync Kit schema](./kit-schema-sync.md#happy-path-greenfield). Fresh sync selects `core,audit` for the Better Auth throttle. Existing manifests retain their sets; add `audit` if absent before mounting Better Auth. Last-resort clones: `--adopt` immediately. Product domain SQL starts at `1000_`.
 8. Enroll each Product App in Root and keep `bun run validate:full` green. Wire Product CI for deployment builds and Product-specific checks (see below).
 
 Product-owned paths (safe for upstream merge):
@@ -561,7 +561,7 @@ The script runs only in a clean product clone, refuses an in-progress merge, and
 3. Stage `bun.lock` and the inheritance marker, frozen-install (`--minimum-release-age 0`), then `lock-ranges:check` with `LOCK_RANGES_ROOT` unset; failure leaves the merge open. Ordinary-install-stable locks pass even if `--lockfile-only` would re-serialize.
 4. Commit as `chore(kit): merge Kit <12-char tip>`, refresh the Product Dependabot scan separately if needed, and run `zero-edit`, green or with exceptions refreshed deliberately.
 
-For a token pin, conflict, lock-ranges resume, or independent-lineage join, run the applicable lines of `scripts/kit/kit-upgrade.sh` by hand from `git merge --no-ff --no-commit`, `LICENSE` lines included.
+For a token pin, conflict, lock-ranges resume, or independent-lineage join, run the applicable lines of `scripts/kit/kit-upgrade.ts` by hand from `git merge --no-ff --no-commit`, `LICENSE` lines included.
 
 `bun run kit-upgrade -- --check` prints notices and the cached `upstream/main` pending range (commits, Kit merges, CHANGELOG pointer); no fetch or write.
 For pins predating the script, use the manual block at that pin. An older script stopped by commitlint needs `git commit -m 'chore(kit): merge Kit'`, then the scan refresh and `zero-edit`.
@@ -584,7 +584,7 @@ git add bun.lock apps/<product>-web/package.json
 # Stage resolved manifests/patches/lock, then the script validation tail (no re-add before commit):
 unset LOCK_RANGES_ROOT && git add bun.lock config/product/inheritance.json &&
   bun install --frozen-lockfile --minimum-release-age 0 && bun run lock-ranges:check && git commit -m 'chore(kit): merge Kit'
-# Then the conditional Product scan refresh and final zero-edit from scripts/kit/kit-upgrade.sh.
+# Then the conditional Product scan refresh and final zero-edit from scripts/kit/kit-upgrade.ts.
 ```
 
 If conflict in a **kit zone**, restore the Kit version and move the Product change to a Product path / design override, **except** the bounded `.github/dependabot.yml` customization: preserve the Product scan and regenerate it after the upgrade merge as above. A conflict on that customization does not justify restoring the legacy root scan.
@@ -691,7 +691,7 @@ Set `sensitiveOutput: true` on a `FlowToolDefinition` when the invoke result mus
 - [ ] Product apps don’t import from other product apps via kit packages
 - [ ] CI vars/secrets only — no forked workflow diffs
 - [ ] Deny-upstream hook active (kit lefthook; no edited hook file or tracked Lefthook local overlay; GitHub write ACLs are the backstop)
-- [ ] If `apps/<product>-api` exists: run `bash scripts/kit/kit-schema-sync.sh --app apps/<product>-api` after merge (no `--modules` flag — recorded sets are included) and commit new `NNNN_kit_*` + manifest. A product that mounts Better Auth without `audit` in its manifest `sets` runs it once with `--modules` naming `core`, `audit` and every recorded set
+- [ ] If `apps/<product>-api` exists, [sync Kit schema](./kit-schema-sync.md#happy-path-greenfield) after merge without `--modules` (retains recorded sets). Commit new `NNNN_kit_*` and the manifest. If mounting Better Auth without recorded `audit`, sync once with `--modules` naming `core`, `audit` and every recorded set.
 - [ ] `@kit/auth` 1.7: module `better_auth_1_7_additive` applied before Worker deploy
 - [ ] Better Auth throttle (Roxabi/roxabi-boilerplate-cf#394): mount per [§ Better Auth mount](#better-auth-mount). Catalog id `rate_limit_audit` is in the manifest, and its `productFile` is in the D1 journal before that Worker deploys
 - [ ] `bun run zero-edit` green (exceptions current or empty)

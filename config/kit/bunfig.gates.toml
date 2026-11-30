@@ -1,5 +1,5 @@
 # Bun config for the kit gates, deliberately empty.
-# Every gate launcher in package.json (and the bun steps of extract-dry-run.sh) passes
+# Every gate launcher in package.json (and the Bun steps of extract-dry-run.ts) passes
 # `--no-env-file --config=config/kit/bunfig.gates.toml`, and so do the Root gate runner in the
 # `validate:full` / `validate:tooling` recipes and its dispatch of each task, whose environment
 # every task inherits (go-silex/unkillable-kit#242). Bun then reads this file instead of the
