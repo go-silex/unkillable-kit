@@ -9,8 +9,10 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
@@ -111,7 +113,7 @@ function realKitTree(name: string) {
   cpSync(realCatalog, join(tree, CATALOG))
   cpSync(realRegister, join(tree, REGISTER))
   cpSync(realZones, join(tree, 'config/kit/zero-edit-zones.json'))
-  cpSync(realSource, join(tree, S), { recursive: true })
+  cpSync(realSource, join(tree, S), { recursive: true, verbatimSymlinks: true })
   return tree
 }
 
@@ -701,6 +703,38 @@ DROP TABLE "jobs";`,
   rmSync(join(tree, CATALOG))
   expect('a missing catalog fails closed', 1, tree, `config error: ${CATALOG}: missing`)
 
+  // The source is Package data holding its own bytes (ADR-0027 D9): no link, no App path.
+  const linked = `${S}/0001_init.sql\n  is not a regular file`
+  tree = newTree('kit-source-link')
+  rmSync(join(tree, S, '0001_init.sql'))
+  symlinkSync(join('../../..', M, '0001_init.sql'), join(tree, S, '0001_init.sql'))
+  expect('kit: a source file linked to its journal copy fails', 1, tree, linked)
+  plant(tree, 'config/product/inheritance.json', '{"version":1}')
+  rmSync(join(tree, 'apps'), { recursive: true })
+  expect('product without example-api: a dangling source link fails', 1, tree, linked)
+  tree = newTree('kit-journal-link')
+  rmSync(join(tree, M, '0001_init.sql'))
+  symlinkSync(join('../../..', S, '0001_init.sql'), join(tree, M, '0001_init.sql'))
+  expect(
+    'kit: a journal copy linked to the source fails',
+    1,
+    tree,
+    `${M}/0001_init.sql\n  is not a regular file`,
+  )
+  tree = newTree('kit-source-dir-link')
+  renameSync(join(tree, S), join(tree, 'elsewhere'))
+  symlinkSync(join('../..', 'elsewhere'), join(tree, S))
+  expect('a source reached through a symlink fails', 1, tree, 'reached through a symlink')
+  tree = newTree('kit-source-root-journal')
+  const atJournal = { ...JSON.parse(readFileSync(join(tree, CATALOG), 'utf8')), source_root: M }
+  plant(tree, CATALOG, JSON.stringify(atJournal))
+  expect(
+    'a source_root naming the App journal fails',
+    1,
+    tree,
+    'is not Package data under packages/',
+  )
+
   // Kit only: the journal holds a byte-identical copy of every catalogued module.
   tree = newTree('kit-journal-copy')
   appendFileSync(join(tree, M, '0001_init.sql'), '-- edited\n')
@@ -733,7 +767,7 @@ DROP TABLE "jobs";`,
     `OK (${modules} migration(s), 1 grandfathered`,
   )
   tree = realKitTree('real-kit')
-  cpSync(realSource, join(tree, M), { recursive: true })
+  cpSync(realSource, join(tree, M), { recursive: true, verbatimSymlinks: true })
   initRepo(tree)
   git(tree, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
   expect(

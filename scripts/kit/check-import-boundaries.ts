@@ -23,13 +23,15 @@
  * Exit: 0 clean · 1 violations · 2 bad exemptions config
  */
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
-import { dirname, join, normalize, relative, resolve, sep } from 'node:path'
+import { dirname, join, normalize, posix, relative, resolve, sep } from 'node:path'
 import { kitAppNames } from './lib/kit-apps'
 
 // Harness override for self-test temp trees (scripts run outside Turbo task graph).
 const ROOT = resolve(process.env.IMPORT_BOUNDARY_ROOT ?? join(import.meta.dirname, '../..'))
 
 const SOURCE_EXT = new Set(['.ts', '.tsx', '.js', '.mjs', '.cts', '.mts'])
+// R7 also reads the helpers a Package test can load (ADR-0027 D9).
+const CODE_EXT = new Set([...SOURCE_EXT, '.cjs', '.jsx'])
 const SKIP_DIRS = new Set([
   'node_modules',
   'dist',
@@ -70,7 +72,7 @@ function isSourceFile(name: string): boolean {
 /** R7 reads every Package code file: a test or fixture may not reach an omittable Kit App either. */
 function isCodeFile(name: string): boolean {
   const dot = name.lastIndexOf('.')
-  return dot >= 0 && SOURCE_EXT.has(name.slice(dot))
+  return dot >= 0 && CODE_EXT.has(name.slice(dot))
 }
 
 function walkSources(dir: string, out: string[], accept = isSourceFile): void {
@@ -95,10 +97,13 @@ function walkSources(dir: string, out: string[], accept = isSourceFile): void {
   }
 }
 
-/** R7: a literal `apps/<kit app>` path, whole segment, anywhere in the file (ADR-0027). */
+/**
+ * R7: a literal path naming `apps/<kit app>`, anywhere in the file (ADR-0027 D9). Each run of
+ * path characters is normalized first, so `apps//x`, `apps/./x` and `apps/y/../x` name `apps/x`.
+ */
 function kitAppPathViolations(root: string, kitApps: string[]): Violation[] {
   const names = kitApps.map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')
-  const pattern = new RegExp(`(?<![\\w.-])apps/(?:${names})(?![\\w.-])`)
+  const kitApp = new RegExp(`(?:^|/)(apps/(?:${names}))(?:/|$)`)
   const files: string[] = []
   walkSources(join(root, 'packages'), files, isCodeFile)
   const violations: Violation[] = []
@@ -107,8 +112,12 @@ function kitAppPathViolations(root: string, kitApps: string[]): Violation[] {
     readFileSync(abs, 'utf8')
       .split('\n')
       .forEach((text, i) => {
-        const hit = pattern.exec(text)?.[0]
-        if (hit) violations.push({ file, line: i + 1, specifier: hit, rule: 'R7' })
+        for (const [run] of text.matchAll(/[\w./-]*apps\/[\w./-]*/g)) {
+          const hit = kitApp.exec(posix.normalize(run))?.[1]
+          if (!hit) continue
+          violations.push({ file, line: i + 1, specifier: hit, rule: 'R7' })
+          return
+        }
       })
   }
   return violations

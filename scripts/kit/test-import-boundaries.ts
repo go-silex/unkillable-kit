@@ -49,7 +49,7 @@ function seedWorkspace(base: string) {
   put(
     base,
     'config/kit/zero-edit-zones.json',
-    '{ "protected_prefixes": ["packages/", "apps/example-api/", "apps/example-web/", "apps/mcp-example/"] }\n',
+    '{ "protected_prefixes": ["packages/", "apps/example-api/", "apps/example-web/", "apps/mcp-example/", "apps/starter-api/"] }\n',
   )
 }
 
@@ -463,6 +463,26 @@ import '@kit/core/tool/exact'
   seedWorkspace(r7comment)
   put(r7comment, 'packages/core/src/fixture.test-support.ts', '/** see apps/mcp-example */\n')
   assertCase('11c R7 App path in a comment → 1', 1, r7comment, 'R7 .* → apps/mcp-example$')
+  const r7spelled = join(tmp, 'r7spelled')
+  seedWorkspace(r7spelled)
+  put(
+    r7spelled,
+    'packages/core/src/manifest.test.ts',
+    [
+      "const doubled = 'apps//starter-api/package.json'",
+      "const dotted = 'apps/./starter-api/package.json'",
+      "const climbed = 'apps/fixture-api/../starter-api/package.json'",
+      '',
+    ].join('\n'),
+  )
+  put(r7spelled, 'packages/core/test/helper.cjs', "require('../../../apps/starter-api/x')\n")
+  for (const [name, marker] of [
+    ['doubled slash', 'R7 packages/core/src/manifest.test.ts:1 → apps/starter-api$'],
+    ['dot segment', 'R7 packages/core/src/manifest.test.ts:2 → apps/starter-api$'],
+    ['parent segment', 'R7 packages/core/src/manifest.test.ts:3 → apps/starter-api$'],
+    ['.cjs helper', 'R7 packages/core/test/helper.cjs:1 → apps/starter-api$'],
+  ])
+    assertCase(`11f R7 ${name} names the Kit App → 1`, 1, r7spelled, marker)
   const r7ok = join(tmp, 'r7ok')
   seedWorkspace(r7ok)
   put(

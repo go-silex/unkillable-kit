@@ -46,7 +46,7 @@
  */
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { readCatalog, type SchemaModule } from './lib/kit-schema-input'
@@ -150,10 +150,39 @@ function readKitCatalog(errors: string[]): Catalog | null {
   }
   try {
     const catalog = readCatalog(path)
-    return { ...catalog, sourceRoot: relative(ROOT, join(ROOT, catalog.sourceRoot)) }
+    const sourceRoot = relative(ROOT, join(ROOT, catalog.sourceRoot))
+    if (sourceRoot.startsWith('packages/')) return { ...catalog, sourceRoot }
+    errors.push(
+      `${CATALOG}: source_root ${sourceRoot} is not Package data under packages/ (ADR-0027 D9)`,
+    )
   } catch (e) {
     errors.push(`${CATALOG}: ${(e instanceof Error ? e.message : String(e)).split('\n')[0]}`)
-    return null
+  }
+  return null
+}
+
+/** Each catalogued module is a regular source file with its kitSha256; nothing else is there. */
+function sourceModuleProblems(catalog: Catalog, names: string[], note: Note): void {
+  const dir = catalog.sourceRoot
+  const catalogued = new Set(catalog.modules.map((m) => m.file))
+  for (const name of names) {
+    if (!catalogued.has(name))
+      note(`${dir}/${name}`, 'uncatalogued file in the Kit SQL source — catalog it or remove it')
+  }
+  for (const m of catalog.modules) {
+    const file = `${dir}/${m.file}`
+    if (!names.includes(m.file)) {
+      if (!lstatSync(join(ROOT, file), { throwIfNoEntry: false }))
+        note(file, `catalogued module ${m.id} is missing from the source`)
+    } else if (
+      createHash('sha256')
+        .update(readFileSync(join(ROOT, file)))
+        .digest('hex') !== m.kitSha256
+    )
+      note(
+        file,
+        `differs from the kitSha256 of module ${m.id} — a Kit change ships as a new module`,
+      )
   }
 }
 
@@ -165,27 +194,18 @@ function sourceChain(catalog: Catalog, errors: string[], note: Note): Chain | nu
     errors.push(`${dir}: the Kit SQL source named by the ${CATALOG} source_root is missing`)
     return null
   }
-  const names = readdirSync(abs)
+  if (realpathSync(abs) !== join(realpathSync(ROOT), dir)) {
+    errors.push(`${dir}: the Kit SQL source is reached through a symlink — it holds its own bytes`)
+    return null
+  }
+  const names: string[] = []
+  for (const name of readdirSync(abs)
     .filter((f) => f.endsWith('.sql'))
-    .sort()
-  const catalogued = new Set(catalog.modules.map((m) => m.file))
-  for (const name of names) {
-    if (!catalogued.has(name))
-      note(`${dir}/${name}`, 'uncatalogued file in the Kit SQL source — catalog it or remove it')
+    .sort()) {
+    if (lstatSync(join(abs, name)).isFile()) names.push(name)
+    else note(`${dir}/${name}`, 'is not a regular file — the Kit SQL source holds its own bytes')
   }
-  for (const m of catalog.modules) {
-    const file = `${dir}/${m.file}`
-    if (!names.includes(m.file)) note(file, `catalogued module ${m.id} is missing from the source`)
-    else if (
-      createHash('sha256')
-        .update(readFileSync(join(ROOT, file)))
-        .digest('hex') !== m.kitSha256
-    )
-      note(
-        file,
-        `differs from the kitSha256 of module ${m.id} — a Kit change ships as a new module`,
-      )
-  }
+  sourceModuleProblems(catalog, names, note)
   return { dir, files: names.map((name) => `${dir}/${name}`), source: true }
 }
 
@@ -195,10 +215,12 @@ function journalProblems(catalog: Catalog, note: Note): void {
     const source = join(ROOT, catalog.sourceRoot, m.file)
     if (!statSync(source, { throwIfNoEntry: false })?.isFile()) continue
     const journal = `${KIT_JOURNAL}/${m.file}`
-    const copy = join(ROOT, journal)
-    if (!statSync(copy, { throwIfNoEntry: false })?.isFile())
+    const copy = lstatSync(join(ROOT, journal), { throwIfNoEntry: false })
+    if (!copy)
       note(journal, `catalogued module ${m.id} is missing — copy ${catalog.sourceRoot}/${m.file}`)
-    else if (!readFileSync(copy).equals(readFileSync(source)))
+    else if (!copy.isFile())
+      note(journal, 'is not a regular file — the journal holds its own copy of the source')
+    else if (!readFileSync(join(ROOT, journal)).equals(readFileSync(source)))
       note(journal, `differs from the Kit SQL source ${catalog.sourceRoot}/${m.file} byte for byte`)
   }
 }

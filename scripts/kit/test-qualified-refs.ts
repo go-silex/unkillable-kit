@@ -234,6 +234,21 @@ try {
     if (extra) writeFileSync(join(cwd, source, extra), '-- new (#13)\n') // qualified-refs:ignore — fixture data
     expectScan(name, cwd, expected, marker)
   }
+  // A catalog entry outside NNNN_*.sql cannot widen the exemption: the catalog is refused.
+  const traversal = join(tmp, 'source-traversal')
+  mkdirSync(join(traversal, 'config/kit'), { recursive: true })
+  mkdirSync(join(traversal, 'src'), { recursive: true })
+  git(traversal, 'init', '-q')
+  writeFileSync(
+    join(traversal, 'config/kit/kit-schema-modules.json'),
+    JSON.stringify({
+      version: 1,
+      source_root: source,
+      modules: [{ ...init, file: '../../../src/other.ts' }],
+    }),
+  )
+  writeFileSync(join(traversal, 'src/other.ts'), '// see #12\n') // qualified-refs:ignore — fixture data
+  expectScan('source-traversal', traversal, 2, 'invalid catalog file')
   // A cwd .env or bunfig preload can re-point the root unless package.json's flags close it.
   launch.assertLaunch(suite, tmp, 'QUALIFIED_REFS_ROOT', join(tmp, 'md-bare'), mdBareMarker)
 
@@ -249,6 +264,10 @@ try {
     copyFileSync(
       join(kitRoot, 'scripts/kit/lib/bare-issue-ref.ts'),
       join(checkout, 'scripts/kit/lib/bare-issue-ref.ts'),
+    )
+    copyFileSync(
+      join(kitRoot, 'scripts/kit/lib/kit-schema-input.ts'),
+      join(checkout, 'scripts/kit/lib/kit-schema-input.ts'),
     )
     mkdirSync(cwd)
     git(cwd, 'init', '-q')

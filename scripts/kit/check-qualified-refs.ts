@@ -16,6 +16,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { extname, join, resolve } from 'node:path'
 import { findBareRefs } from './lib/bare-issue-ref.ts'
+import { readCatalog } from './lib/kit-schema-input.ts'
 
 const ROOT = realpathSync(
   resolve(process.env.QUALIFIED_REFS_ROOT ?? join(import.meta.dirname, '../..')),
@@ -43,22 +44,15 @@ const APPLIED_MIGRATION = /(?:^|\/)migrations\/[^/]+\.sql$/
 const IGNORE_MARKER = 'qualified-refs:ignore'
 const CATALOG = 'config/kit/kit-schema-modules.json'
 
-/** The catalogued Kit SQL source files; a tree without a catalog has none. */
+/** The catalogued Kit SQL source files (validated `NNNN_*.sql` names); none without a catalog. */
 function cataloguedSource(): Set<string> {
   const path = join(ROOT, CATALOG)
   if (!existsSync(path)) return new Set()
   try {
-    const { source_root: sourceRoot, modules } = JSON.parse(readFileSync(path, 'utf8'))
-    if (typeof sourceRoot !== 'string' || !Array.isArray(modules))
-      throw new Error('needs a string source_root and a modules array')
-    return new Set(
-      modules.map((m: { file?: unknown }) => {
-        if (typeof m?.file !== 'string') throw new Error('every module needs a string file')
-        return join(sourceRoot, m.file)
-      }),
-    )
+    const { sourceRoot, modules } = readCatalog(path)
+    return new Set(modules.map((m) => join(sourceRoot, m.file)))
   } catch (error) {
-    console.error(`check-qualified-refs: ${CATALOG}: ${(error as Error).message}`)
+    console.error(`check-qualified-refs: ${CATALOG}: ${(error as Error).message.split('\n')[0]}`)
     process.exit(2)
   }
 }
