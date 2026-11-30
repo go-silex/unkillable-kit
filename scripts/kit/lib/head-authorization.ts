@@ -108,16 +108,26 @@ function nextCommentPage(link: unknown, page: number, count: number) {
   return nextPage
 }
 /**
- * Comments one authorization read accepts. The longest PR history in the Kit holds about ten
+ * The read bound of one authorization read. The longest PR history in the Kit holds about ten
  * comments; 1,000 keeps a hundredfold margin while one read stays within 11 list requests and 10
- * proof batches. Past it the PR is unreadable, so it is held, alone.
+ * proof batches. Past it the PR is unreadable, so the gate holds it, alone.
  */
 const MAX_COMMENTS = 1000
+const MAX_COMMENT_PAGES = MAX_COMMENTS / 100 + 1
+/** A PR whose comment history passes the read bound, or has no room left for a grant. */
+class CommentHistoryLimit extends Error {
+  constructor(detail: string) {
+    super(`authorization unreadable: ${detail}`)
+    this.name = 'CommentHistoryLimit'
+  }
+}
+const PAST_BOUND = `PR comment history passes the read bound (${MAX_COMMENTS} comments, ${MAX_COMMENT_PAGES} requests)`
 async function listComments(github: Reader, repo: Repo, prNumber: number) {
   const comments = []
   let page = 1
   let last = 0
   while (true) {
+    if (page > MAX_COMMENT_PAGES) throw new CommentHistoryLimit(PAST_BOUND)
     const response = await github.rest.issues.listComments({
       ...repo,
       issue_number: prNumber,
@@ -131,8 +141,7 @@ async function listComments(github: Reader, repo: Repo, prNumber: number) {
       last = c.id
       comments.push(c)
     }
-    if (comments.length > MAX_COMMENTS)
-      throw new Error(`authorization unreadable: more than ${MAX_COMMENTS} PR comments`)
+    if (comments.length > MAX_COMMENTS) throw new CommentHistoryLimit(PAST_BOUND)
     const next = nextCommentPage(response.headers?.link, page, response.data.length)
     if (next === null) break
     page = next
@@ -210,10 +219,15 @@ async function observe({ github, repo, prNumber, policy }: Input) {
       }
     }
   }
-  return { scope, ...project({ comments, policy, scope, proofs }), comments: stream }
+  return {
+    scope,
+    ...project({ comments, policy, scope, proofs }),
+    comments: stream,
+    room: MAX_COMMENTS - comments.length,
+  }
 }
 async function readAuthorization(input: Input) {
-  const { comments, ...result } = await observe(input)
+  const { comments, room, ...result } = await observe(input)
   return result
 }
 async function captureAuthorization(input: Input): Promise<Snapshot> {
@@ -275,6 +289,9 @@ async function publish({
   const body = render(record)
   if (before.comments.some((c) => decode(c.body)?.operationId === record.operationId))
     throw new Error('authorization operation already exists')
+  // A grant past the bound could not be read back, nor withdrawn by the same bounded read.
+  if (record.kind === 'grant' && before.room < 1)
+    throw new CommentHistoryLimit(`no room for a grant within ${MAX_COMMENTS} PR comments`)
   let writeError: unknown
   try {
     await writer.rest.issues.createComment({ ...repo, issue_number: snapshot.pullRequest, body })
@@ -416,6 +433,7 @@ async function withdrawAuthorizationForPrEvent({
 }
 
 export {
+  CommentHistoryLimit,
   captureAuthorization,
   issueAuthorization,
   policyFromEnv,

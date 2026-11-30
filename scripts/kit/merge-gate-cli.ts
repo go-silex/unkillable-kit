@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { appendFileSync, existsSync, readFileSync } from 'node:fs'
+import type * as HeadAuthorization from './lib/head-authorization.ts'
 import type { Snapshot } from './lib/head-authorization.ts'
 import type { land, MergerPort } from './lib/merge-gate.ts'
 import type { PublicationWriter, Reader } from './lib/merge-gate-github.ts'
@@ -293,6 +294,42 @@ async function publishDepsVerdict(context: Context, deps: Dependencies) {
   core.setOutput('completed', 'true')
 }
 
+async function revokeReviewed(
+  context: Context,
+  deps: Dependencies,
+  authorization: typeof HeadAuthorization,
+) {
+  const { env, core } = deps
+  const { repo, runId } = context
+  const payload = context.payload as Payload
+  const github = required(deps.github, 'read client')
+  const writer = required(deps.writer, 'write client')
+  const prNumber = payload.pull_request!.number
+  // Use the original run's server timestamp, not runner pickup or rerun time.
+  const { data: run } = await github.rest.actions.getWorkflowRun({ ...repo, run_id: runId })
+  if (run.id !== runId || run.event !== 'pull_request_target')
+    throw new Error('Wrong workflow run for withdrawal')
+  let withdrawal: unknown
+  try {
+    withdrawal = await authorization.withdrawAuthorizationForPrEvent({
+      github,
+      writer,
+      repo,
+      prNumber,
+      policy: authorization.policyFromEnv(env),
+      runId,
+      action: payload.action!,
+      runCreatedAt: run.created_at,
+    })
+  } catch (error) {
+    if (!(error instanceof authorization.CommentHistoryLimit)) throw error
+    // The gate holds this PR while its history passes the read bound; the event's evaluation still runs.
+    core.warning(`PR #${prNumber}: ${error.message}; the merge gate holds it.`)
+    withdrawal = true
+  }
+  if (withdrawal) await removeLabel(writer, repo, prNumber, 'reviewed')
+}
+
 async function dispatchAuthorizedCommand(
   command: Exclude<GateCommand, 'preflight' | 'deps-config' | 'deps-evaluate' | 'deps-publish'>,
   context: Context,
@@ -336,26 +373,9 @@ async function dispatchAuthorizedCommand(
         )
       break
     }
-    case 'revoke-reviewed': {
-      const writer = required(deps.writer, 'write client')
-      const prNumber = payload.pull_request!.number
-      // Use the original run's server timestamp, not runner pickup or rerun time.
-      const { data: run } = await github.rest.actions.getWorkflowRun({ ...repo, run_id: runId })
-      if (run.id !== runId || run.event !== 'pull_request_target')
-        throw new Error('Wrong workflow run for withdrawal')
-      const withdrawal = await authorization.withdrawAuthorizationForPrEvent({
-        github,
-        writer,
-        repo,
-        prNumber,
-        policy: authorization.policyFromEnv(env),
-        runId,
-        action: payload.action!,
-        runCreatedAt: run.created_at,
-      })
-      if (withdrawal) await removeLabel(writer, repo, prNumber, 'reviewed')
+    case 'revoke-reviewed':
+      await revokeReviewed(context, deps, authorization)
       break
-    }
     case 'deps-capture': {
       const policy = authorization.policyFromEnv(env)
       const writer = required(deps.writer, 'write client')
@@ -447,14 +467,15 @@ const SHORT_ESCAPES: Record<string, string> = { '\r': '\\r', '\n': '\\n', '\t': 
 
 /**
  * The one form of every text the gate writes to the step log. Text read from the GitHub API (check
- * names, error messages) passes through here: control, format and line or paragraph separator
- * characters become escapes, so a message stays on its line, and `::` and `##[` are broken up, so
- * no line of it reads as a workflow command. Idempotent; backslashes are kept as written.
+ * names, error messages) passes through here: control, format, default-ignorable and line or
+ * paragraph separator characters become escapes, so a message stays on its line and no invisible
+ * character can join a marker, and `::` and `##[` are broken up, so no line of it reads as a
+ * workflow command. Idempotent; backslashes are kept as written.
  */
 export function logText(text: string): string {
   return text
     .replace(
-      /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu,
+      /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/gu,
       (char) => SHORT_ESCAPES[char] ?? `\\u{${char.codePointAt(0)?.toString(16)}}`,
     )
     .replace(/:(?=:)/g, ':\\')
@@ -468,9 +489,13 @@ function redact(env: Env, message: string): string {
   return message
 }
 
-/** Forward stderr text line by line in the one log form, so a guard's lines stay apart. */
+/**
+ * Forward stderr as one log text. Only its final line break stays: a child's own line breaks cannot
+ * be told from breaks inside API text it prints, so a diagnostic never splits into forged lines.
+ */
 function writeLogStderr(env: Env, text: string) {
-  process.stderr.write(redact(env, text).split('\n').map(logText).join('\n'))
+  const end = text.endsWith('\n') ? '\n' : ''
+  process.stderr.write(`${logText(redact(env, text.slice(0, text.length - end.length)))}${end}`)
 }
 
 export function writeGateOutput(file: string, name: string, value: string) {
@@ -497,11 +522,7 @@ export function runnerCore(env: Env, command: GateCommand | undefined): Core {
         appendFileSync(required(file, 'GITHUB_OUTPUT'), `${name}=${value}\n`)
         return
       }
-      if (!file) {
-        process.stdout.write(`\n::set-output name=${name}::${escapeData(redact(env, value))}\n`)
-        return
-      }
-      writeGateOutput(file, name, value)
+      writeGateOutput(required(file, 'GITHUB_OUTPUT'), name, value)
     },
     info: (message) => process.stdout.write(`${line(message)}\n`),
     notice: (message, properties) => annotate('notice', message, properties),

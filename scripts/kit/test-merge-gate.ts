@@ -5607,10 +5607,14 @@ test('literal Dependabot commands compensate an accepted grant after a failed la
 
 const HOSTILE_LOG_TEXT = 'lint\r\n::error::forged ##[group]x \u001b[2K\u0085\u2028\u202e:::'
 
-/** No step log line carries a control character, a `##[` marker or a `::` outside the gate's own annotation prefix. */
+/** No step log line carries a control or invisible character, a `##[` marker or a `::` outside the gate's own annotation prefix. */
 function assertInertLog(text: string) {
   for (const line of text.split('\n')) {
-    assert.doesNotMatch(line, /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u, JSON.stringify(line))
+    assert.doesNotMatch(
+      line,
+      /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u,
+      JSON.stringify(line),
+    )
     assert.ok(!line.includes('##['), line)
     const data = line.replace(/^::(?:notice|warning|error)(?: title=[^:]*)?::/, '')
     assert.ok(!data.includes('::'), line)
@@ -5630,6 +5634,8 @@ test('one log form escapes control characters and breaks runner command markers'
     ['\u0000\u001b[2K\u007f', '\\u{0}\\u{1b}[2K\\u{7f}'],
     ['\u0085\u2028\u2029\u202e\ufeff', '\\u{85}\\u{2028}\\u{2029}\\u{202e}\\u{feff}'],
     [':\r:#\n#[', ':\\r:#\\n#['],
+    [':\ufe0f:#\u034f#[', ':\\u{fe0f}:#\\u{34f}#['],
+    ['\u115f\u3164\u180b', '\\u{115f}\\u{3164}\\u{180b}'],
   ]) {
     assert.equal(logText(input), expected, JSON.stringify(input))
     assert.equal(logText(expected), expected, `idempotent for ${JSON.stringify(input)}`)
@@ -5663,9 +5669,11 @@ test('the runner writer keeps API text inert at every log level, titles included
   )
   assert.equal(lines[0], `${logText(HOSTILE_LOG_TEXT)} ***`)
   assertInertLog(written.join(''))
+  // Outputs go to the output file only; none is written to the log as a command.
+  assert.throws(() => runnerCore({}, 'evaluate').setOutput('to_merge', '[]'), /GITHUB_OUTPUT/)
 })
 
-test('the shipped Dependabot guard forwards child stderr line by line in the one log form', () =>
+test('the shipped Dependabot guard forwards child stderr as one inert log text', () =>
   depsCase(async ({ capture, guard }) => {
     const snapshot = await capture()
     const verdict = { ...snapshot, verdict: 'ALLOW', report: 'ok' }
@@ -5674,11 +5682,8 @@ test('the shipped Dependabot guard forwards child stderr line by line in the one
       stderr: `first\n${HOSTILE_LOG_TEXT}\n`,
     })
     assert.equal(result.exitCode, 0)
-    // Line breaks the guard writes stay; every other control character is escaped within its line.
-    assert.equal(
-      result.stderr,
-      `first\nlint\\r\n${logText(HOSTILE_LOG_TEXT.slice('lint\r\n'.length))}\n`,
-    )
+    // Only the final line break stays: a break inside API text the child prints cannot split it.
+    assert.equal(result.stderr, `${logText(`first\n${HOSTILE_LOG_TEXT}`)}\n`)
     assertInertLog(result.stderr)
   }))
 
@@ -5744,7 +5749,7 @@ test('authorization reads at most 1,000 PR comments, and past that holds only th
     assert.equal(
       log.lines.some((line) =>
         line.includes(
-          `PR #${pr}: held, merge gate unreadable: authorization unreadable: more than 1000 PR comments`,
+          `PR #${pr}: held, merge gate unreadable: authorization unreadable: PR comment history passes the read bound (1000 comments, 11 requests)`,
         ),
       ),
       held,
@@ -5754,6 +5759,110 @@ test('authorization reads at most 1,000 PR comments, and past that holds only th
     const landed = await landFake(fake, selected.toMerge)
     assert.deepEqual(fake.merges, [{ number: 8, sha: OTHER }], String(total))
     assert.equal(landed.unreadable.length, held ? 0 : 1, String(total))
+  }
+})
+
+test('authorization reads stop after 11 list requests, even on short pages', async () => {
+  const fake = new Fake()
+  while (fake.comments[7].length < 20) fake.addComment(7, 'review note')
+  const pages: number[] = []
+  const list = fake.github.rest.issues.listComments
+  fake.github.rest.issues.listComments = async (input: Parameters<typeof list>[0]) => {
+    pages.push(input.page ?? 1)
+    return list({ ...input, per_page: 1 })
+  }
+  await assert.rejects(
+    readAuthorization(prAuthorization(fake)),
+    /^CommentHistoryLimit: authorization unreadable: PR comment history passes the read bound/,
+  )
+  assert.deepEqual(
+    pages,
+    Array.from({ length: 11 }, (_, index) => index + 1),
+  )
+})
+
+test('a grant is written only while the PR history has room for it within the read bound', async () => {
+  for (const existing of [999, 1000]) {
+    const fake = new Fake()
+    fake.comments[7] = []
+    while (fake.comments[7].length < existing) fake.addComment(7, 'review note', 'operator')
+    fake.prs[7].user = { id: 49699333, login: 'dependabot[bot]' }
+    fake.writerIdentity = 'machine'
+    const input = { github: fake.github, repo, prNumber: 7, policy }
+    const snapshot = await captureAuthorization(input)
+    const grant = issueAuthorization({
+      ...input,
+      writer: fake.writer,
+      snapshot,
+      lane: 'dependabot',
+      source: 'dependabot',
+      operationId: `room-${existing}`,
+      evidence: 'guard',
+    })
+    if (existing < 1000) {
+      assert.ok(await grant)
+      assert.equal((await evaluateFake(fake)).toMerge.length, 1)
+    } else {
+      await assert.rejects(grant, /authorization unreadable: no room for a grant within 1000 PR/)
+    }
+    assert.equal(fake.comments[7].length, 1000, String(existing))
+  }
+})
+
+test('literal revocation past the read bound removes the hint, warns, and lets evaluation run', async () => {
+  const job = workflowJobs(WORKFLOW)['revoke-reviewed-on-push']
+  const step = job.steps.find((entry) => stepSource(entry))
+  const source = stepSource(step)
+  assert.ok(step && source)
+  const pr = 7
+  const fake = new Fake()
+  fake.prs[pr].head.sha = OTHER
+  while (fake.comments[pr].length <= 1000) fake.addComment(pr, 'review note', 'operator')
+  const root = '/repos/kit/fixture'
+  const writes: string[] = []
+  const routes: Record<string, () => { status: number; body?: string }> = {
+    [`GET ${root}/actions/runs/99`]: () =>
+      jsonReply({ id: 99, event: 'pull_request_target', created_at: firstTransition }),
+    [`GET ${root}`]: () => jsonReply({ id: 1 }),
+    [`GET ${root}/pulls/${pr}`]: () => jsonReply(fake.prs[pr]),
+    [`GET ${root}/commits/refs/heads/main`]: () => jsonReply({ sha: BASE_A }),
+    [`GET ${root}/issues/${pr}/comments`]: () => jsonReply(fake.comments[pr]),
+    [['DELETE', `${root}/issues/${pr}/labels/reviewed`].join(' ')]: () => {
+      writes.push('label')
+      return { status: 204 }
+    },
+  }
+  const api = await wireServer(({ method, url }) => {
+    const route = routes[[method, decodeURIComponent(new URL(url).pathname)].join(' ')]
+    assert.ok(route, `unexpected revocation request: ${method} ${url}`)
+    return route()
+  })
+  try {
+    const event = {
+      action: 'synchronize',
+      before: HEAD,
+      after: OTHER,
+      pull_request: { number: pr, head: { sha: OTHER }, updated_at: afterTransitions },
+    }
+    const result = await runLiteralWorkflow(active.root, source, 'pull_request_target', event, {
+      ...workflowEnv(WORKFLOW, job, step, {
+        vars: VALID_POLICY,
+        steps: { app: { outputs: { token: writerCredential } } },
+      }),
+      GITHUB_API_URL: api.origin,
+    })
+    api.assertHealthy()
+    // A green job keeps the event's evaluation, which holds this PR as unreadable.
+    assert.equal(result.exitCode, 0, result.stdout || result.stderr)
+    assert.deepEqual(writes, ['label'])
+    assert.ok(
+      result.stdout.includes(
+        `::warning::PR #${pr}: authorization unreadable: PR comment history passes the read bound (1000 comments, 11 requests); the merge gate holds it.`,
+      ),
+      result.stdout,
+    )
+  } finally {
+    api.dispose()
   }
 })
 
