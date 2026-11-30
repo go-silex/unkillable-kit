@@ -23,6 +23,16 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   modules. A run before the install still tests the old tree (go-silex/unkillable-kit#381).
   Products inherit the change with the Kit upgrade and need no action
   (go-silex/unkillable-kit#377).
+- Import-boundary rules R1 to R6 now check every file under `packages/` and `apps/` that Git
+  tracks, that `HEAD` holds or that Git would track, whatever its directories are named; a file in
+  a nested `build/`, `dist/` or `coverage/` directory was skipped (go-silex/unkillable-kit#389).
+  Output that an ignore rule keeps untracked is still left out, and R7 reads the same files. A new
+  file is checked before it is committed. The check runs at the top of a Git work tree and exits 2
+  anywhere else.
+- **Product action:** If a Product App keeps files that Git tracks or does not ignore under a
+  directory named `build`, `dist`, `coverage`, `.turbo`, `.wrangler` or `node_modules`, run
+  `bun run import-boundary` after the upgrade. Fix any import it reports; if those files are
+  generated output, ignore them in `.gitignore` and stop tracking them with `git rm --cached`.
 
 ### Kit schema
 
