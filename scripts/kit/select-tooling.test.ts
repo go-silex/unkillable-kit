@@ -312,21 +312,25 @@ function callers() {
   }
   keepsLanes('a deletion without a remote name', [])
   keepsLanes('a deletion with an empty remote name', [''])
-  // Git pushes submodule commits after this hook (`--recurse-submodules`).
-  inCallers('update-index', '--add', '--cacheinfo', `160000,${older},vendored`)
-  keepsLanes('a deletion beside a gitlink in the index', ['origin'])
-  inCallers('update-index', '--force-remove', 'vendored')
-  // Another repository in the worktree, even an ignored one, may be a submodule that a commit
-  // records, as after a branch switch.
-  writeFileSync(
-    resolve(callerRoot, inCallers('rev-parse', '--git-path', 'info/exclude')),
-    'ignored/\n',
-  )
-  for (const nested of ['vendored', 'ignored/vendored']) {
-    inCallers('init', '-q', nested)
-    keepsLanes(`a deletion beside another repository at ${nested}`, ['origin'])
-    rmSync(join(callerRoot, nested.split('/')[0]), { recursive: true })
+  // Scope: the lanes check this checkout only. A recursive push sends submodule commits through
+  // a nested push under the submodule repository's hooks; the lanes never validated them, so a
+  // deletion beside a submodule or another repository runs no lane either.
+  const skipsLanes = (name: string) => {
+    const pushed = runFixture('bash', ['.lefthook/pre-push/validate.sh', 'origin'], {
+      cwd: callerRoot,
+      env: shell,
+      stdin: deletion(),
+    })
+    assert.equal(pushed.code, 0, `${name}:\n${pushed.stdout}`)
+    assert.match(pushed.stdout, /every update deletes a remote ref: no lane runs/, name)
+    assert.doesNotMatch(pushed.stdout, /^ran validate:/m, `${name} runs no lane`)
   }
+  inCallers('update-index', '--add', '--cacheinfo', `160000,${older},vendored`)
+  skipsLanes('a deletion beside a gitlink in the index')
+  inCallers('update-index', '--force-remove', 'vendored')
+  inCallers('init', '-q', 'vendored')
+  skipsLanes('a deletion beside another repository in the worktree')
+  rmSync(join(callerRoot, 'vendored'), { recursive: true })
 
   const marker = join(callerRoot, 'fixture-git-started')
   const gitPath = execFileSync('which', ['git'], { encoding: 'utf8' }).trim()

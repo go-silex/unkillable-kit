@@ -38,6 +38,8 @@ function runLane(bun: string, lane: 'validate:full' | 'validate:tooling', fd: nu
 // Git ends each record with a newline; a deletion names the source `(delete)` with the null
 // object. Deletions alone send no object of this repository, and the lanes check the checkout.
 // Any other record, a blank one or none, a SHA-256 name or an invalid ref keeps the lanes.
+// Submodule commits that `--recurse-submodules` pushes are out of scope: the lanes never
+// validated them, and Git pushes them under the hooks of the submodule repository.
 function deletesOnly(git: string, stdin: string): boolean {
   if (!stdin.endsWith('\n')) return false
   for (const record of stdin.slice(0, -1).split('\n')) {
@@ -48,29 +50,7 @@ function deletesOnly(git: string, stdin: string): boolean {
     const valid = Bun.spawnSync([git, 'check-ref-format', ref], { stdin: 'ignore', stderr: output })
     if (valid.exitCode !== 0) return false
   }
-  return !hasSubmodules(git)
-}
-
-// Git runs this hook before `--recurse-submodules` pushes submodule commits, which a deletion
-// can bring along from any repository populated in the worktree, whatever the push names: a
-// gitlink in the index, or another repository among untracked and ignored paths, keeps the lanes.
-function hasSubmodules(git: string): boolean {
-  const index = Bun.spawnSync([git, 'ls-files', '--stage', '-z'], {
-    stdin: 'ignore',
-    stderr: output,
-  })
-  const others = Bun.spawnSync([git, 'ls-files', '--others', '-z'], {
-    stdin: 'ignore',
-    stderr: output,
-  })
-  if (index.exitCode !== 0 || others.exitCode !== 0) return true
-  const tracked = index.stdout.toString('latin1').split('\0')
-  if (tracked.some((entry) => entry.startsWith('160000 '))) return true
-  // Without exclude rules Git lists every other repository, ignored ones too, as `<path>/`.
-  return others.stdout
-    .toString('latin1')
-    .split('\0')
-    .some((entry) => entry.endsWith('/'))
+  return true
 }
 
 function checkCheckout(git: string, updates: string): number {

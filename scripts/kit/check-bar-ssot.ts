@@ -155,15 +155,7 @@ function deletesOnly(git, stdin) {
     const valid = Bun.spawnSync([git, 'check-ref-format', ref], { stdin: 'ignore', stderr: output })
     if (valid.exitCode !== 0) return false
   }
-  return !hasSubmodules(git)
-}
-function hasSubmodules(git) {
-  const index = Bun.spawnSync([git, 'ls-files', '--stage', '-z'], { stdin: 'ignore', stderr: output })
-  const others = Bun.spawnSync([git, 'ls-files', '--others', '-z'], { stdin: 'ignore', stderr: output })
-  if (index.exitCode !== 0 || others.exitCode !== 0) return true
-  const tracked = index.stdout.toString('latin1').split('\\0')
-  if (tracked.some((entry) => entry.startsWith('160000 '))) return true
-  return others.stdout.toString('latin1').split('\\0').some((entry) => entry.endsWith('/'))
+  return true
 }
 function selectTooling(bun, updates) {
   const selected = Bun.spawnSync(
@@ -267,7 +259,6 @@ function hookWiring(program: Program) {
     gateCli: initializer(program.body, 'gateCli'),
     launcher: declaration('runLane'),
     deletion: declaration('deletesOnly'),
-    submodules: declaration('hasSubmodules'),
     selectorParameters: selector?.type === 'FunctionDeclaration' ? selector.params : undefined,
     selector:
       selector?.type === 'FunctionDeclaration'
