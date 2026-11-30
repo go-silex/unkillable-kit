@@ -20,6 +20,21 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   (`listUserGrants`, `revokeGrant`). A rollback to 1.3.x does not reliably make reauthorization
   retire the CIMD OAuth grants that 1.4.0 wrote: revoke them explicitly there too.
 
+### Auth
+
+- Purge expired `rate_limit_buckets` rows for every key, including keys never charged again, such
+  as a third party's e-mail typed once (go-silex/unkillable-kit#238). `purgeExpiredRateLimits`
+  (`@kit/auth/repos/rate-limit`) deletes up to 500 rows per run whose window started 25 h ago or
+  more, off the request path; the Example and Starter APIs call it from an hourly Cron.
+  `assertRateLimit` now answers 500 for a window longer than 24 h (`RATE_LIMIT_MAX_WINDOW_MS`). No
+  D1 migration.
+- **Product action:** In each App that uses `assertRateLimit` or mounts Better Auth, add
+  `crons = ["0 * * * *"]` under `[triggers]` in its `wrangler.toml` (staging keeps `crons = []`
+  unless it lists the purge) and a `scheduled` export that runs
+  `await purgeExpiredRateLimits(createDb(env.DB, schema))`, per the D1 rate limit row of
+  `docs/kit/product-consumer-contract.md`. Move any `assertRateLimit` window over 24 h to 24 h or
+  less first.
+
 ## unkillable-kit/v0.19.0 — 2026-11-30
 
 ### Dependencies
