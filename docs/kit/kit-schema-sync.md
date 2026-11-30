@@ -6,10 +6,10 @@
 
 ## Source bytes
 
-Identity is catalog **module `id` + `kitSha256`**, not the example-api `NNNN_` filename. Sync hashes the files under catalog `source_root` (today the dogfood journal `apps/example-api/migrations/*` — wrangler apply path, not a clone template).
-`packages/*/migrations/` contain README only (no `.sql`). Do not copy them into a product and do not point wrangler at them. `@kit/auth` does not export `./migrations/*`. Machine gate: `bun run wrangler-migrations:check` fails if any wrangler `migrations_dir` resolves under `packages/`.
+Identity is the catalog's **module `id` + `kitSha256`**, not the example-api `NNNN_` filename. Sync hashes its `source_root` (today `apps/example-api/migrations/*`, Wrangler's apply path, not a clone template).
+`packages/*/migrations/` hold READMEs only; don't copy them or point Wrangler at them. `@kit/auth` does not export `./migrations/*`. `bun run wrangler-migrations:check` rejects any Wrangler `migrations_dir` under `packages/`.
 
-The `tasks` set includes the additive `kit_tasks_stage_org_guard` id for stage ownership, plus the `0019` contract. Neither proves remote application. Follow expand/deploy/contract ordering and inspect purge counts before authorized contract apply. FK rebuild scripts in `apps/example-api/migrations-pending/` are not journaled, catalogued or synced; their headers specify per-database counts, approvals and promotion steps.
+The `tasks` set adds `kit_tasks_stage_org_guard` for stage ownership and includes the `0019` contract. Neither proves remote application. Follow expand/deploy/contract ordering and inspect purge counts before authorized contract apply. FK rebuilds in `apps/example-api/migrations-pending/` aren't journaled, catalogued or synced; their headers specify per-database counts, approvals and promotion.
 
 The `notifications` set adds the `notifications` id from `0023_notifications.sql`, leaving pending `0021`/`0022` untouched. It is opt-in and does not add a governed Module or disable Inbox. Compose `notificationsDrizzleSchema` from `@kit/notifications/schema`; use `@kit/notifications/repos` for persistence. Include `audit` when composing administration writes, which commit into the existing `audit_events` table. The pure root needs no SQL; each consumer composes producer wiring and an external Delivery runtime separately from schema sync.
 
@@ -76,6 +76,8 @@ Occupied local `NNNN` (including frozen clone domain files): skip that number an
 Product edits of `apps/example-api/migrations` are forbidden by **zero-edit**, not by this script.
 
 Append-only: never rewrite an applied local file.
+
+Run one schema sync at a time per Product checkout. Don't edit its manifest or migrations during sync.
 
 ## Manifest
 

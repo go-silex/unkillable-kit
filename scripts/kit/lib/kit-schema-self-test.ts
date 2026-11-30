@@ -97,6 +97,7 @@ export function setupSchemaFixtures(root: string, tmp: string, entry: string): S
     'scripts/kit/lib/kit-apps.ts',
     'scripts/kit/lib/kit-schema-input.ts',
     'scripts/kit/lib/kit-schema-payload.ts',
+    'scripts/kit/lib/physical-path.ts',
     'config/kit/zero-edit-zones.json',
   ]) {
     const target = join(fixtureRoot, path)

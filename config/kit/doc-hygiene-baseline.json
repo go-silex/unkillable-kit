@@ -65,9 +65,9 @@
     "fileBytes": 15532
   },
   "docs/kit/kit-schema-sync.md": {
-    "overLimitLines": 5,
+    "overLimitLines": 4,
     "maxLineBytes": 725,
-    "fileBytes": 9125
+    "fileBytes": 9105
   },
   "docs/kit/playbooks/create-product-day0.md": {
     "overLimitLines": 5,

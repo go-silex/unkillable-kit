@@ -1,30 +1,31 @@
 #!/usr/bin/env bun
 import { spawnSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
-import {
+import fs, {
   closeSync,
   linkSync,
   lstatSync,
   mkdirSync,
+  mkdtempSync,
   openSync,
   readdirSync,
   readFileSync,
-  realpathSync,
-  renameSync,
+  rmdirSync,
   rmSync,
   statSync,
+  unlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { constants } from 'node:os'
-import { basename, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { setImmediate } from 'node:timers/promises'
 import { kitAppNames } from './lib/kit-apps'
 import { idPattern, readCatalog, readManifest, type SchemaRecord } from './lib/kit-schema-input'
 import { kitSchemaPayloadSha256 } from './lib/kit-schema-payload'
+import { decodePath, physicalPath } from './lib/physical-path'
 
 const label = 'kit-schema-sync:'
 const header = '-- kit-schema: '
-const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 const sqlSuffix = Buffer.from('.sql')
 
 interface SyncArgs {
@@ -89,19 +90,6 @@ function parseArgs(args: string[]): SyncArgs | undefined {
     die('--app is required')
   }
   return { app, modules, adopt, dryRun, check }
-}
-
-function decodePath(bytes: Buffer, context: string): string {
-  try {
-    return decoder.decode(bytes)
-  } catch {
-    return die(`non-UTF-8 path in ${context}`)
-  }
-}
-
-function physicalPath(file: string): string {
-  // realpath's byte result distinguishes a literal U+FFFD name from malformed UTF-8.
-  return decodePath(realpathSync(file, { encoding: 'buffer' }), file)
 }
 
 // Bun's string argv/env can replace invalid bytes with the same character a
@@ -244,14 +232,37 @@ function throwIfInterrupted() {
   if (interrupted) throw interruption
 }
 
+function rollbackAppend(file: string, temp: string) {
+  const owned = lstatSync(temp, { bigint: true })
+  const quarantine = mkdtempSync(join(dirname(file), '.kit-schema-rollback-'))
+  const held = join(quarantine, basename(file))
+  let pending = false
+  try {
+    // Capture the directory entry before inspecting its inode. Never unlink the live path.
+    try {
+      fs.renameSync(file, held)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return
+      throw error
+    }
+    pending = true
+    const captured = lstatSync(held, { bigint: true })
+    if (captured.dev !== owned.dev || captured.ino !== owned.ino) fs.linkSync(held, file)
+    unlinkSync(held)
+    pending = false
+  } catch (error) {
+    if (pending) die(`retained ${held}: ${(error as Error).message}`)
+    throw error
+  } finally {
+    if (!pending) rmdirSync(quarantine)
+  }
+}
+
 function rollbackAppends(appended: { file: string; temp: string }[]): string[] {
   const errors = []
   for (const { file, temp } of appended.reverse()) {
     try {
-      const published = lstatSync(file, { bigint: true, throwIfNoEntry: false })
-      const owned = lstatSync(temp, { bigint: true })
-      // The staging link keeps our inode alive; a replacement is not ours to remove.
-      if (published?.dev === owned.dev && published.ino === owned.ino) rmSync(file, { force: true })
+      rollbackAppend(file, temp)
     } catch (error) {
       errors.push((error as Error).message)
     }
@@ -355,7 +366,7 @@ function loadManifest(manifestFile: string, validSets: Set<string>) {
     if (!validSets.has(set)) die(`manifest sets names unknown set: ${set}`)
   }
   const records = new Map(Object.entries(manifest.modules))
-  return { exists, manifest, setsPresent, persisted, records }
+  return { exists, setsPresent, persisted, records }
 }
 
 function maxKitPrefix(sql: { name: string }[]) {
@@ -372,10 +383,7 @@ async function syncSchema(args: SyncArgs): Promise<number> {
     resolveInputs(args)
   const { all, wanted } = parseSelection(args.modules, validSets)
   const selected = (set: string) => all || wanted.has(set)
-  const { exists, manifest, setsPresent, persisted, records } = loadManifest(
-    manifestFile,
-    validSets,
-  )
+  const { exists, setsPresent, persisted, records } = loadManifest(manifestFile, validSets)
   const claimed = new Set([...records.values()].map((record) => record.productFile))
   const sql = sqlNames(migrations).map((name) => ({
     name,
@@ -601,15 +609,16 @@ async function syncSchema(args: SyncArgs): Promise<number> {
 
   async function applyPlan() {
     for (const { id, record } of plan) records.set(id, record)
-    const journal = manifestContents()
     const temps: string[] = []
     const appended: { file: string; temp: string }[] = []
     try {
-      const manifestTemp = stage(temps, manifestFile, 0o600, (fd) => writeFileSync(fd, journal))
       await appendSql(temps, appended)
       await setImmediate()
       throwIfInterrupted()
-      renameSync(manifestTemp, manifestFile)
+      const manifestTemp = stage(temps, manifestFile, 0o600, (fd) =>
+        writeFileSync(fd, manifestContents()),
+      )
+      fs.renameSync(manifestTemp, manifestFile)
     } catch (error) {
       const rollbackErrors = rollbackAppends(appended)
       if (rollbackErrors.length)
@@ -626,6 +635,10 @@ async function syncSchema(args: SyncArgs): Promise<number> {
     }
   }
   function manifestContents() {
+    // Preserve Product metadata as of publication, not as of the earlier plan.
+    const present = lstatSync(manifestFile, { throwIfNoEntry: false })
+    if (present && !isFile(manifestFile)) die(`manifest is not a file: ${manifestFile}`)
+    const manifest = present ? readManifest(manifestFile) : { version: 1, modules: {} }
     if (typeof manifest.app !== 'string' || !manifest.app) manifest.app = args.app
     const sorted = [
       ...modules.map((m) => m.id),

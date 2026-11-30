@@ -618,4 +618,107 @@ await lifecycleFixtures(import.meta.path, root, 'kit-schema-sync', (tmp, suite, 
       for (const scenario of ['fresh', 'recorded', 'replaced']) checkContention(scenario)
     },
   )
+  suite.test('46 rollback preserves a replacement at the removal boundary', () => {
+    const preload = join(tmp, 'schema-rollback-swap.ts')
+    writeFileSync(
+      preload,
+      `
+      import fs from 'node:fs'
+      import { resolve } from 'node:path'
+      const { linkSync, renameSync, writeFileSync } = fs
+      const first = resolve('migrations/0001_kit_init.sql')
+      const log = console.log.bind(console)
+      console.log = (...args) => {
+        if (args[0] === 'kit-schema-sync: write migrations/0002_kit_api_keys_prefix.sql') {
+          writeFileSync('migrations/0002_kit_api_keys_prefix.sql', '-- collision\\n')
+        }
+        log(...args)
+      }
+      fs.renameSync = (from, to) => {
+        if (from === first) {
+          writeFileSync('replacement.sql', '-- foreign first\\n')
+          renameSync('replacement.sql', first)
+        }
+        renameSync(from, to)
+      }
+      fs.linkSync = (from, to) => {
+        if (from.includes('.kit-schema-rollback-') && process.env.SCHEMA_FIXTURE_OCCUPIED) {
+          writeFileSync(to, '-- foreign second\\n', { flag: 'wx' })
+        }
+        linkSync(from, to)
+      }
+      `,
+    )
+    for (const occupied of [false, true]) {
+      const dir = app(`case46-${occupied}`)
+      const result = spawnSync(
+        process.execPath,
+        [...schemaFlags, `--preload=${preload}`, schemaScript, '--app', dir, '--modules', 'core'],
+        {
+          cwd: dir,
+          env: { ...env, SCHEMA_FIXTURE_OCCUPIED: occupied ? 'yes' : '' },
+          encoding: 'utf8',
+        },
+      )
+      assert.ifError(result.error)
+      const output = result.stdout + result.stderr
+      assert.equal(result.status, 1, output)
+      assert.match(
+        output,
+        /refusing to overwrite existing migrations\/0002_kit_api_keys_prefix\.sql/,
+      )
+      const migrations = join(dir, 'migrations')
+      assert.equal(
+        readFileSync(join(migrations, '0001_kit_init.sql'), 'utf8'),
+        occupied ? '-- foreign second\n' : '-- foreign first\n',
+      )
+      const quarantine = readdirSync(migrations).filter((name) =>
+        name.startsWith('.kit-schema-rollback-'),
+      )
+      assert.equal(quarantine.length, Number(occupied))
+      if (occupied) {
+        const retained = join(migrations, quarantine[0], '0001_kit_init.sql')
+        assert.ok(output.includes(retained), output)
+        assert.equal(readFileSync(retained, 'utf8'), '-- foreign first\n')
+      }
+      assert.ok(!existsSync(join(dir, manifestName)))
+    }
+  })
+
+  suite.test('47 manifest publication preserves metadata changed after planning', () => {
+    const dir = app('case47')
+    writeJson(join(dir, manifestName), {
+      version: 1,
+      modules: {},
+      sets: ['core'],
+      comment: 'before',
+    })
+    const preload = join(tmp, 'schema-manifest-change.ts')
+    writeFileSync(
+      preload,
+      `
+      import { readFileSync, writeFileSync } from 'node:fs'
+      const log = console.log.bind(console)
+      console.log = (...args) => {
+        if (args[0] === 'kit-schema-sync: write migrations/0002_kit_api_keys_prefix.sql') {
+          const file = 'kit-schema-manifest.json'
+          const manifest = JSON.parse(readFileSync(file, 'utf8'))
+          manifest.comment = 'after planning'
+          writeFileSync(file, JSON.stringify(manifest))
+        }
+        log(...args)
+      }
+      `,
+    )
+    const result = spawnSync(
+      process.execPath,
+      [...schemaFlags, `--preload=${preload}`, schemaScript, '--app', dir, '--modules', 'core'],
+      { cwd: dir, env, encoding: 'utf8' },
+    )
+    assert.ifError(result.error)
+    assert.equal(result.status, 0, result.stdout + result.stderr)
+    const current = JSON.parse(bytes(dir).toString())
+    assert.equal(current.comment, 'after planning')
+    assert.equal(current.modules.init.productFile, 'migrations/0001_kit_init.sql')
+  })
 })

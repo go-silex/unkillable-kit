@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 import { appendFileSync, mkdirSync, readFileSync, rmSync, statSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { isAbsolute, join, resolve } from 'node:path'
 import {
   Fixture,
   file,
@@ -20,7 +20,13 @@ import {
 } from './lib/dogfood-policy-cases'
 import { publicationContinuity } from './lib/dogfood-publication-cases'
 import { command, ExitStatus, lifecycleMain, pathText } from './lib/extract-process'
+import { physicalPath } from './lib/physical-path'
 import { tempDir } from './lib/self-test'
+
+function resolveProductPath(candidate: string): string {
+  // Resolve relative input from the verified cwd, never Bun's decoded cwd string.
+  return isAbsolute(candidate) ? resolve(candidate) : resolve(physicalPath('.'), candidate)
+}
 
 const inheritance = 'config/product/inheritance.json'
 
@@ -219,7 +225,7 @@ await lifecycleMain(
     ) {
       usage('/path/to/product-repo | --generated-product /path/to/product-repo | --self-sim')
     }
-    const product = resolve(candidate)
+    const product = resolveProductPath(candidate)
     const env = { ...process.env }
     for (const key of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR']) delete env[key]
     const f = new Fixture(env, product)

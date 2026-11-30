@@ -68,6 +68,39 @@ try {
     }
   })
 
+  if (process.platform === 'linux') {
+    await suite.test('relative Product does not resolve into a U+FFFD neighbour', () => {
+      const cwd = join(tmp, 'cwd')
+      const neighbour = join(cwd, 'bad-\uFFFD/product')
+      mkdirSync(join(neighbour, 'scripts/kit'), { recursive: true })
+      git(neighbour, fixtureEnv, 'init', '-q')
+      git(neighbour, fixtureEnv, 'remote', 'add', 'upstream', 'https://example.invalid/upstream')
+      git(neighbour, fixtureEnv, 'remote', 'set-url', '--push', 'upstream', 'no_push')
+      for (const gate of ['check-zero-edit-zones.sh', 'check-banned-strings.sh']) {
+        writeFileSync(join(neighbour, 'scripts/kit', gate), 'echo wrong-product-gate\n')
+      }
+      const result = run(
+        'bash',
+        [
+          '-ec',
+          `bad=$'bad-\\xff'
+mkdir -p "$bad/product"
+git -C "$bad/product" init -q
+cd "$bad"
+exec "$@"`,
+          'dogfood-raw-cwd',
+          process.execPath,
+          ...entry,
+          'product',
+        ],
+        { cwd, env: fixtureEnv, mergeOutput: true },
+      )
+      assert.equal(result.code, 1, result.stdout)
+      assert.match(result.stdout, /non-UTF-8 path/)
+      assert.doesNotMatch(result.stdout, /wrong-product-gate|dogfood product: OK/)
+    })
+  }
+
   await suite.test(
     'parent-only SIGTERM interrupts held self-sim Git and cleans fixtures',
     async () => {
