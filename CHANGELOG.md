@@ -47,11 +47,12 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ### Validation
 
-- A Worker that imports `@hono/zod-openapi` and Zod as ES modules bundles the English Zod locale
-  only. A Kit patch of `@hono/zod-openapi@1.6.3` hands `extendZodWithOpenApi` the Zod `ZodType`
+- Importing `@hono/zod-openapi` as an ES module no longer keeps every Zod locale in a Worker
+  bundle. A Kit patch of `@hono/zod-openapi@1.6.3` hands `extendZodWithOpenApi` the Zod `ZodType`
   alone instead of the Zod namespace object, and `example-api` imports Zod as
   `import * as z from 'zod'` instead of taking `z` from `@hono/zod-openapi`. The `example-api`
-  production upload drops from 3,244.35 KiB (601.08 KiB gzip) to 2,705.72 KiB (533.04 KiB gzip).
+  production upload now holds the English locale only and drops from 3,244.35 KiB (601.08 KiB
+  gzip) to 2,705.72 KiB (533.04 KiB gzip). Code that reads `z.locales` still bundles them all.
   The OpenAPI document, the exported `z`, Zod issues and message text are unchanged.
   `zod-locales:check` runs in `validate:full`: it builds each deploy profile of the Kit Worker
   Apps but `mcp-example` and fails when its Worker entry bundle holds a Zod locale other than
