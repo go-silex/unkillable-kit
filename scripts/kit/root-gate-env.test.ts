@@ -389,8 +389,10 @@ function writeRunnerFixture(fixture: string) {
   cpSync(join(kitScripts, 'lock-provenance'), join(fixtureScripts, 'lock-provenance'), {
     recursive: true,
   })
+  // A literal checkout path lets the tooling selector map this suite to `config/kit` only.
+  const kitConfig = join(kitRoot, 'config/kit')
   for (const name of ['bunfig.gates.toml', 'lock-policy.json', 'zero-edit-zones.json']) {
-    copyFileSync(join(kitRoot, 'config/kit', name), join(fixture, 'config/kit', name))
+    copyFileSync(join(kitConfig, name), join(fixture, 'config/kit', name))
   }
   // The recipe requires a coverage task. Only its partition-list preflight should run here.
   writeFileSync(
