@@ -14,6 +14,16 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   with `wrangler types --check`, run `bun run types` in that App after the upgrade and commit the
   result. Apps scaffolded by the Kit generate their declarations before each `typecheck`.
 
+### Local gates
+
+- After a `bun.lock` change, `bun install --frozen-lockfile` is enough for local Vitest runs to
+  match a clean install: Vitest no longer keeps modules transformed against the previous
+  dependency tree in `node_modules/.vitest-cache`. Every install now has the next Vitest start
+  clear that cache, without removing it under a run in progress; that first run has no cached
+  modules. A run before the install still tests the old tree (go-silex/unkillable-kit#381).
+  Products inherit the change with the Kit upgrade and need no action
+  (go-silex/unkillable-kit#377).
+
 ## unkillable-kit/v0.20.0 — 2026-11-30
 
 ### Dependencies
