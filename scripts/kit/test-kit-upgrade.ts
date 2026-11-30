@@ -272,7 +272,7 @@ process.exitCode = result.status ?? 1
       )
     }
 
-    function plantLockFixture(keepLowHoisted: boolean) {
+    function plantLockFixture(keepLowHoisted: boolean, customize?: () => void) {
       for (const path of [
         lockScript,
         provenanceScript,
@@ -295,6 +295,7 @@ process.exitCode = result.status ?? 1
       for (const file of readdirSync(join(root, 'scripts/kit/lock-provenance')))
         if (file.endsWith('.ts') && !file.startsWith('test-'))
           copyFixture(`scripts/kit/lock-provenance/${file}`)
+      customize?.()
       generateLock(seed)
       pinFixtureSources()
       if (keepLowHoisted) keepLowHoistedLock(seed)
@@ -341,7 +342,13 @@ process.exitCode = result.status ?? 1
       write(cwd, 'bun.lock', `${JSON.stringify(lock, null, 2)}\n`)
     }
 
-    function omittedFixture(name: string, apps = ['demo'], withLock = false, stableLayout = false) {
+    function omittedFixture(
+      name: string,
+      apps = ['demo'],
+      withLock = false,
+      stableLayout = false,
+      customize?: () => void,
+    ) {
       fixture(name, withLock, () => {
         writeZones([...apps, 'carried'], apps)
         write(seed, '.gitignore', 'dist/\nnode_modules/\n')
@@ -365,7 +372,7 @@ process.exitCode = result.status ?? 1
           'scripts/kit/lib/product-dependabot.ts',
         ])
           copyFixture(path)
-        if (withLock) plantLockFixture(stableLayout)
+        if (withLock) plantLockFixture(stableLayout, customize)
       })
     }
 
@@ -737,6 +744,88 @@ if (args[0] === 'show' && args[1] === ${JSON.stringify(`${base}:${zonesFile}`)})
       assert.equal(pg('diff', '--name-only', '--diff-filter=U'), 'bun.lock')
     })
 
+    suite.test(
+      'a key owned by a retained App at the base cannot authorize lock auto-resolution',
+      () => {
+        const retained = 'apps/b/package.json'
+        const withoutLater = '{"name":"b"}\n'
+        omittedFixture('lock-omissions-base-ownership', ['demo'], true, false, () => {
+          write(seed, retained, '{"name":"b","dependencies":{"kit-later":"npm:kit-pin@1.0.0"}}\n')
+        })
+        assert.match(pg('show', 'HEAD:bun.lock'), /"kit-later": \["kit-pin@1\.0\.0"/)
+        const omittedManifest = pg('show', `HEAD:${demo}/package.json`)
+        declareOmissions()
+        write(product, retained, withoutLater)
+        write(product, `${demo}/package.json`, `${omittedManifest}\n`)
+        generateLock(product)
+        rmSync(join(product, `${demo}/package.json`))
+        pg('commit', '-qam', 'remove the retained dependency but keep the omitted rows')
+        const ours = pg('show', 'HEAD:bun.lock')
+        assert.match(ours, /"apps\/demo":/)
+        assert.doesNotMatch(ours, /kit-later/)
+
+        write(seed, retained, withoutLater)
+        writeOmittedManifest('2.0.0', true, '1.0.1', 'kit-later')
+        generateLock(seed)
+        advance()
+        assert.match(sg('show', 'HEAD:bun.lock'), /"kit-later": \["kit-pin@1\.0\.1"/)
+        const before = head()
+        refused(
+          upgrade([], { REAL_LOCK: '1', REAL_ZERO_EDIT: '1' }),
+          /lock conflict.*not caused by the omission/,
+        )
+        assert.equal(head(), before)
+        assert.equal(pg('status', '--porcelain', '--', 'bun.lock'), 'UU bun.lock')
+      },
+    )
+
+    suite.test('an omitted-only tip bump cannot re-lock a retained Product dependency', () => {
+      omittedFixture('lock-omissions-shared-key', ['demo'], true, false, () => {
+        writeOmittedManifest('1.0.0', true, '1.0.0', 'kit-shared')
+      })
+      const tool = 'apps/product-tool'
+      const resolved = () =>
+        passed(
+          run('bun', ['-e', 'console.log(require("kit-shared/package.json").version)'], {
+            cwd: join(product, tool),
+            env,
+          }),
+        )
+      const manifest = `${tool}/package.json`
+      const exact = 'npm:kit-pin@1.0.0'
+      const range = 'npm:kit-pin@^1.0.0'
+      const toolManifest = `{"name":"product-tool","dependencies":{"kit-shared":"${exact}"}}\n`
+      declareOmissions()
+      write(product, manifest, toolManifest)
+      generateLock(product)
+      // Start with a valid low resolution for the range, without depending on registry ordering.
+      write(product, manifest, toolManifest.replace(exact, range))
+      const pinned = readFileSync(join(product, 'bun.lock'), 'utf8')
+      write(
+        product,
+        'bun.lock',
+        pinned.replace(`"kit-shared": "${exact}"`, `"kit-shared": "${range}"`),
+      )
+      passed(run('bun', ['install', '--offline', '--frozen-lockfile'], { cwd: product, env }))
+      pg('add', tool, 'bun.lock')
+      pg('commit', '-qm', 'prune demo and keep its former dependency in the Product')
+      const ours = pg('show', 'HEAD:bun.lock')
+      assert.doesNotMatch(ours, /"apps\/demo":/)
+      assert.match(ours, /"kit-shared": \["kit-pin@1\.0\.0"/)
+      assert.equal(resolved(), '1.0.0')
+
+      writeOmittedManifest('2.0.0', true, '1.0.1', 'kit-shared')
+      generateLock(seed)
+      advance()
+      assert.match(sg('show', 'HEAD:bun.lock'), /"kit-shared": \["kit-pin@1\.0\.1"/)
+      assert.match(
+        passed(upgrade([], { REAL_LOCK: '1', REAL_ZERO_EDIT: '1' })),
+        /resolved bun\.lock conflict/,
+      )
+      assert.equal(resolved(), '1.0.0')
+      assert.match(pg('show', 'HEAD:bun.lock'), /"kit-shared":\s*\[\s*"kit-pin@1\.0\.0"/)
+    })
+
     suite.test('automatic pruning preserves the original retained hoisting layout', () => {
       omittedFixture('lock-omitted-stable-hoisting', ['demo'], true, true)
       declareOmissions()
@@ -797,7 +886,7 @@ if (args[0] === 'show' && args[1] === ${JSON.stringify(`${base}:${zonesFile}`)})
         const before = head()
         refused(
           upgrade([], { REAL_LOCK: '1' }),
-          /offline bun\.lock rewrite did not only remove rows/,
+          /offline bun\.lock rewrite did not preserve retained rows, resolutions, or settings/,
         )
         assert.equal(head(), before)
         assert.equal(mergeHead(), true)

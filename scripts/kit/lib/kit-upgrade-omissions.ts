@@ -281,37 +281,44 @@ function mergeRows(
   base: Rows,
   ours: Rows,
   theirs: Rows,
-  canDrop?: (key: string) => boolean,
+  omittedChoice?: (key: string) => 'ours' | 'drop' | undefined,
 ) {
   const result: Rows = Object.create(null)
   const keys = new Set([...Object.keys(base), ...Object.keys(ours), ...Object.keys(theirs)])
   for (const key of keys) {
-    const b = rowAt(base, key)
+    const choice = omittedChoice?.(key)
+    if (choice === 'drop') continue
     const o = rowAt(ours, key)
-    const t = rowAt(theirs, key)
-    if (isDeepStrictEqual(o, b)) {
-      if (t !== undefined) result[key] = t
-    } else if (isDeepStrictEqual(t, b) || isDeepStrictEqual(o, t)) {
-      if (o !== undefined) result[key] = o
-    } else if (o !== undefined || !canDrop?.(key)) {
-      throw new KitAppsError(
-        `bun.lock conflict at ${unit}[${JSON.stringify(key)}]; resolve manually; merge remains open`,
-      )
-    }
+    const row =
+      choice === 'ours' ? o : reconcileRow(unit, key, rowAt(base, key), o, rowAt(theirs, key))
+    if (row !== undefined) result[key] = row
   }
   return result
 }
 
+function reconcileRow(unit: string, key: string, base: unknown, ours: unknown, theirs: unknown) {
+  if (isDeepStrictEqual(ours, base)) return theirs
+  if (isDeepStrictEqual(theirs, base) || isDeepStrictEqual(ours, theirs)) return ours
+  throw new KitAppsError(
+    `bun.lock conflict at ${unit}[${JSON.stringify(key)}]; resolve manually; merge remains open`,
+  )
+}
+
 type LockInputs = { base: Uint8Array; ours: Uint8Array; theirs: Uint8Array }
 
-function omittedOnlyPackages(tip: Lock, omitted: Set<string>): Set<string> {
-  const retained = Object.keys(tip.workspaces).filter((path) => !omitted.has(path))
-  const exclusive = reachable(tip, [...omitted])
-  for (const key of reachable(tip, retained)) exclusive.delete(key)
+const retainedPackages = (lock: Lock, omitted: Set<string>) =>
+  reachable(
+    lock,
+    Object.keys(lock.workspaces).filter((path) => !omitted.has(path)),
+  )
+
+function omittedOnlyPackages(lock: Lock, omitted: Set<string>): Set<string> {
+  const exclusive = reachable(lock, [...omitted])
+  for (const key of retainedPackages(lock, omitted)) exclusive.delete(key)
   return exclusive
 }
 
-function requireOmissionDeletion(base: Lock, ours: Lock, tip: Lock, omitted: Set<string>) {
+function requireOmissionDeletion(base: Lock, ours: Lock, omitted: Set<string>) {
   const deletedWorkspace = [...omitted].some(
     (key) => Object.hasOwn(base.workspaces, key) && !Object.hasOwn(ours.workspaces, key),
   )
@@ -321,8 +328,7 @@ function requireOmissionDeletion(base: Lock, ours: Lock, tip: Lock, omitted: Set
   )
   if (deletedPackage.length) {
     const inBase = omittedOnlyPackages(base, omitted)
-    const inTip = omittedOnlyPackages(tip, omitted)
-    if (deletedPackage.some((key) => inBase.has(key) || inTip.has(key))) return
+    if (deletedPackage.some((key) => inBase.has(key))) return
   }
   throw new KitAppsError(
     'bun.lock conflict not caused by the omission; resolve manually; merge remains open',
@@ -337,17 +343,19 @@ function mergeLock(inputs: LockInputs, plan: Omissions): Lock {
   const { workspaces: ourWorkspaces, packages: ourPackages, ...ours } = ourLock
   const { workspaces: theirWorkspaces, packages: theirPackages, ...theirs } = tip
   const omitted = new Set(plan.omitted.map((name) => `apps/${name}`))
-  requireOmissionDeletion(baseLock, ourLock, tip, omitted)
-  let exclusive: Set<string> | undefined
+  requireOmissionDeletion(baseLock, ourLock, omitted)
+  // The omitted-only part of the tip cannot re-lock a dependency the Product still uses.
+  const exclusive = omittedOnlyPackages(tip, omitted)
+  const retained = retainedPackages(ourLock, omitted)
+  const packages = mergeRows('packages', basePackages, ourPackages, theirPackages, (key) => {
+    if (exclusive.has(key)) return retained.has(key) ? 'ours' : 'drop'
+  })
   return {
     ...mergeRows('lock', base, ours, theirs),
     workspaces: mergeRows('workspaces', baseWorkspaces, ourWorkspaces, theirWorkspaces, (key) =>
-      omitted.has(key),
+      omitted.has(key) ? 'drop' : undefined,
     ),
-    packages: mergeRows('packages', basePackages, ourPackages, theirPackages, (key) => {
-      exclusive ??= omittedOnlyPackages(tip, omitted)
-      return exclusive.has(key)
-    }),
+    packages,
   }
 }
 
@@ -410,7 +418,7 @@ export async function resolveOmittedLockConflict(
     )
     if (mismatch !== undefined)
       throw new KitAppsError(
-        `offline bun.lock rewrite did not only remove rows (changed ${mismatch}); merge remains open`,
+        `offline bun.lock rewrite did not preserve retained rows, resolutions, or settings (${mismatch}); merge remains open`,
       )
     verified = true
   } finally {
