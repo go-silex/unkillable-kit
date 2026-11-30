@@ -1,4 +1,4 @@
-import { createRoute, OpenAPIHono, z } from '@hono/zod-openapi'
+import { createRoute, OpenAPIHono } from '@hono/zod-openapi'
 import {
   findImpersonationSession,
   listImpersonationPermissions,
@@ -8,6 +8,7 @@ import {
 } from '@kit/auth/repos/impersonation'
 import { AppError } from '@kit/core'
 import type { Context } from 'hono'
+import * as z from 'zod'
 import {
   authErrorResponses,
   errorResponse,

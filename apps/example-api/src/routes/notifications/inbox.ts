@@ -1,7 +1,8 @@
-import { createRoute, OpenAPIHono, type z } from '@hono/zod-openapi'
+import { createRoute, OpenAPIHono } from '@hono/zod-openapi'
 import { AppError } from '@kit/core'
 import { countUnread, hasInboxNotification, listInbox, markRead } from '@kit/notifications/repos'
 import type { MiddlewareHandler } from 'hono'
+import type * as z from 'zod'
 import {
   authErrorResponses,
   errorResponse,

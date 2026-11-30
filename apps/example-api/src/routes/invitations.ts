@@ -1,6 +1,7 @@
-import { createRoute, OpenAPIHono, z } from '@hono/zod-openapi'
+import { createRoute, OpenAPIHono } from '@hono/zod-openapi'
 import { clientIp } from '@kit/auth/repos/rate-limit'
 import { AppError } from '@kit/core'
+import * as z from 'zod'
 import { invitationIdSchema } from '../lib/invitation-id'
 import {
   authErrorResponses,

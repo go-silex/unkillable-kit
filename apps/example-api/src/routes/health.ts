@@ -1,4 +1,5 @@
-import { createRoute, OpenAPIHono, z } from '@hono/zod-openapi'
+import { createRoute, OpenAPIHono } from '@hono/zod-openapi'
+import * as z from 'zod'
 import { allowPublicSignup, environmentName, isDevLikeEnvironment } from '../lib/session-env'
 import { TENANCY_PASSWORD, TENANCY_PERSONAS } from '../seed/tenancy-data'
 import type { AppEnv } from '../types'
