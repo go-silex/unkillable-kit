@@ -47,14 +47,15 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ### Validation
 
-- Workers that bundle `@hono/zod-openapi` ship the English Zod locale only. A Kit patch of
-  `@hono/zod-openapi@1.6.3` hands `extendZodWithOpenApi` the Zod `ZodType` alone instead of the
-  Zod namespace object, and `example-api` imports Zod as `import * as z from 'zod'` instead of
-  taking `z` from `@hono/zod-openapi`. The `example-api` production upload drops from
-  3,244.35 KiB (601.08 KiB gzip) to 2,705.72 KiB (533.04 KiB gzip). The OpenAPI document, the
-  exported `z`, Zod issues and message text are unchanged. `zod-locales:check` runs in
-  `validate:full`: it builds every deploy profile of the Kit Worker Apps but `mcp-example` and
-  fails when one emits a Zod locale other than `en`. The patch goes away at the first
+- A Worker that imports `@hono/zod-openapi` and Zod as ES modules bundles the English Zod locale
+  only. A Kit patch of `@hono/zod-openapi@1.6.3` hands `extendZodWithOpenApi` the Zod `ZodType`
+  alone instead of the Zod namespace object, and `example-api` imports Zod as
+  `import * as z from 'zod'` instead of taking `z` from `@hono/zod-openapi`. The `example-api`
+  production upload drops from 3,244.35 KiB (601.08 KiB gzip) to 2,705.72 KiB (533.04 KiB gzip).
+  The OpenAPI document, the exported `z`, Zod issues and message text are unchanged.
+  `zod-locales:check` runs in `validate:full`: it builds each deploy profile of the Kit Worker
+  Apps but `mcp-example` and fails when its Worker entry bundle holds a Zod locale other than
+  `en`; modules uploaded beside that bundle are not read. The patch goes away at the first
   `@hono/zod-openapi` release that ships the change proposed in honojs/middleware#2286; a
   Product that resolves another version does not get it (go-silex/unkillable-kit#224).
 - **Product action:** The lint rule on Zod imports now covers every App, Product Apps included,
@@ -62,8 +63,8 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   `import z from 'zod'` and `z` imported from `@hono/zod-openapi` with
   `import * as z from 'zod'` (`import type * as z from 'zod'` where only types are used). A
   module that calls `.openapi()` on a schema and imports nothing else from `@hono/zod-openapi`
-  adds `import '@hono/zod-openapi'`. `bun run zod-locales:check apps/<app>` proves a Product
-  Worker App ships the `en` locale only.
+  adds `import '@hono/zod-openapi'`. `bun run zod-locales:check apps/<app>` checks that the
+  Worker entry bundle of a Product App holds the `en` locale only.
 
 ### UI
 
