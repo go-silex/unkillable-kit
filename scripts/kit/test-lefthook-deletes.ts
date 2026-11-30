@@ -240,7 +240,20 @@ async function interrupt(
   rmSync(marker, { force: true })
   const release = `${marker}.release`
   rmSync(release, { force: true })
-  const child = Bun.spawn([process.execPath, ...args], {
+  const preload: string[] = []
+  if (target === 'driver') {
+    // The release is written in the same signal emit as the driver's handlers: the gate cannot
+    // exit before the driver has taken the signal, whatever the load.
+    const probe = join(temp, 'signal-release.ts')
+    writeFileSync(
+      probe,
+      `import { writeFileSync } from 'node:fs'
+process.on(${JSON.stringify(signal)}, () => writeFileSync(${JSON.stringify(release)}, ''))
+`,
+    )
+    preload.push('--preload', probe)
+  }
+  const child = Bun.spawn([process.execPath, ...preload, ...args], {
     cwd: dir,
     env: {
       ...childEnv,
@@ -258,7 +271,6 @@ async function interrupt(
       if (existsSync(marker)) {
         ready = readFileSync(marker, 'utf8').trimEnd()
         process.kill(target === 'driver' ? child.pid : -child.pid, signal)
-        if (target === 'driver') await Bun.write(release, '')
         break
       }
       await Bun.sleep(10)

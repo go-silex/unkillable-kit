@@ -1,3 +1,5 @@
+import { once } from 'node:events'
+import { type AddressInfo, createServer } from 'node:net'
 import { assertToolsMatchAllowlist } from '@kit/mcp'
 import { afterEach, describe, expect, it } from 'vitest'
 import { catalogue, REGISTERED_TOOL_NAMES } from './index'
@@ -42,10 +44,18 @@ describe('mcp-example registration', () => {
     expect(String(whoText)).toContain('bad_config')
     expect(String(whoText)).not.toMatch(/sk_unit/)
 
-    process.env.API_BASE_URL = 'http://127.0.0.1:8787'
-    process.env.MCP_ALLOWED_HOSTS = '127.0.0.1,localhost'
-    const who2 = await handlers.get('whoami')?.({})
-    // still fails network/unreachable without mock fetch — domain channel only
-    expect(String(who2)).toMatch(/unreachable|bad_config|unauthorized|missing_key/)
+    // A loopback port held by this test drops every connection, whatever else runs on the machine.
+    const api = createServer((socket) => socket.destroy())
+    api.listen(0, '127.0.0.1')
+    await once(api, 'listening')
+    try {
+      process.env.API_BASE_URL = `http://127.0.0.1:${(api.address() as AddressInfo).port}`
+      process.env.MCP_ALLOWED_HOSTS = '127.0.0.1,localhost'
+      const who2 = await handlers.get('whoami')?.({})
+      // network failure stays on the domain channel (not throw)
+      expect(JSON.parse(String(who2))).toMatchObject({ status: 'unreachable', verified: false })
+    } finally {
+      api.close()
+    }
   })
 })
