@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto'
 import { appendFileSync, existsSync, readFileSync } from 'node:fs'
-import type * as HeadAuthorization from './lib/head-authorization.ts'
 import type { Snapshot } from './lib/head-authorization.ts'
 import type { land, MergerPort } from './lib/merge-gate.ts'
 import type { PublicationWriter, Reader } from './lib/merge-gate-github.ts'
@@ -294,42 +293,6 @@ async function publishDepsVerdict(context: Context, deps: Dependencies) {
   core.setOutput('completed', 'true')
 }
 
-async function revokeReviewed(
-  context: Context,
-  deps: Dependencies,
-  authorization: typeof HeadAuthorization,
-) {
-  const { env, core } = deps
-  const { repo, runId } = context
-  const payload = context.payload as Payload
-  const github = required(deps.github, 'read client')
-  const writer = required(deps.writer, 'write client')
-  const prNumber = payload.pull_request!.number
-  // Use the original run's server timestamp, not runner pickup or rerun time.
-  const { data: run } = await github.rest.actions.getWorkflowRun({ ...repo, run_id: runId })
-  if (run.id !== runId || run.event !== 'pull_request_target')
-    throw new Error('Wrong workflow run for withdrawal')
-  let withdrawal: unknown
-  try {
-    withdrawal = await authorization.withdrawAuthorizationForPrEvent({
-      github,
-      writer,
-      repo,
-      prNumber,
-      policy: authorization.policyFromEnv(env),
-      runId,
-      action: payload.action!,
-      runCreatedAt: run.created_at,
-    })
-  } catch (error) {
-    if (!(error instanceof authorization.CommentHistoryLimit)) throw error
-    // The gate holds this PR while its history passes the read bound; the event's evaluation still runs.
-    core.warning(`PR #${prNumber}: ${error.message}; the merge gate holds it.`)
-    withdrawal = true
-  }
-  if (withdrawal) await removeLabel(writer, repo, prNumber, 'reviewed')
-}
-
 async function dispatchAuthorizedCommand(
   command: Exclude<GateCommand, 'preflight' | 'deps-config' | 'deps-evaluate' | 'deps-publish'>,
   context: Context,
@@ -373,9 +336,26 @@ async function dispatchAuthorizedCommand(
         )
       break
     }
-    case 'revoke-reviewed':
-      await revokeReviewed(context, deps, authorization)
+    case 'revoke-reviewed': {
+      const writer = required(deps.writer, 'write client')
+      const prNumber = payload.pull_request!.number
+      // Use the original run's server timestamp, not runner pickup or rerun time.
+      const { data: run } = await github.rest.actions.getWorkflowRun({ ...repo, run_id: runId })
+      if (run.id !== runId || run.event !== 'pull_request_target')
+        throw new Error('Wrong workflow run for withdrawal')
+      const withdrawal = await authorization.withdrawAuthorizationForPrEvent({
+        github,
+        writer,
+        repo,
+        prNumber,
+        policy: authorization.policyFromEnv(env),
+        runId,
+        action: payload.action!,
+        runCreatedAt: run.created_at,
+      })
+      if (withdrawal) await removeLabel(writer, repo, prNumber, 'reviewed')
       break
+    }
     case 'deps-capture': {
       const policy = authorization.policyFromEnv(env)
       const writer = required(deps.writer, 'write client')

@@ -5762,7 +5762,7 @@ test('authorization reads at most 1,000 PR comments, and past that holds only th
   }
 })
 
-test('authorization reads stop after 11 list requests, even on short pages', async () => {
+test('the decision read stops after 11 list requests, even on short pages', async () => {
   const fake = new Fake()
   while (fake.comments[7].length < 20) fake.addComment(7, 'review note')
   const pages: number[] = []
@@ -5773,7 +5773,7 @@ test('authorization reads stop after 11 list requests, even on short pages', asy
   }
   await assert.rejects(
     readAuthorization(prAuthorization(fake)),
-    /^CommentHistoryLimit: authorization unreadable: PR comment history passes the read bound/,
+    /authorization unreadable: PR comment history passes the read bound/,
   )
   assert.deepEqual(
     pages,
@@ -5781,68 +5781,80 @@ test('authorization reads stop after 11 list requests, even on short pages', asy
   )
 })
 
-test('a grant is written only while the PR history has room for it within the read bound', async () => {
-  for (const existing of [999, 1000]) {
-    const fake = new Fake()
-    fake.comments[7] = []
-    while (fake.comments[7].length < existing) fake.addComment(7, 'review note', 'operator')
-    fake.prs[7].user = { id: 49699333, login: 'dependabot[bot]' }
-    fake.writerIdentity = 'machine'
-    const input = { github: fake.github, repo, prNumber: 7, policy }
-    const snapshot = await captureAuthorization(input)
-    const grant = issueAuthorization({
+test('publication and compensation read past the decision bound, so a withdrawal always lands', async () => {
+  const pr = 7
+  const fake = new Fake()
+  fake.comments[pr] = []
+  while (fake.comments[pr].length < 1000) fake.addComment(pr, 'review note', 'operator')
+  fake.prs[pr].user = { id: 49699333, login: 'dependabot[bot]' }
+  fake.writerIdentity = 'machine'
+  const input = { github: fake.github, repo, prNumber: pr, policy }
+  const grant = await issueAuthorization({
+    ...input,
+    writer: fake.writer,
+    snapshot: await captureAuthorization(input),
+    lane: 'dependabot',
+    source: 'dependabot',
+    operationId: 'past-bound',
+    evidence: 'guard',
+  })
+  // Confirmed as comment 1,001; the decision read holds the PR while its history passes the bound.
+  assert.ok(grant)
+  const held = await evaluateFake(fake)
+  assert.deepEqual(held.toMerge, [])
+  assert.deepEqual(held.unreadable, [`PR #${pr}`])
+  assert.ok(
+    await withdrawAuthorization({
       ...input,
       writer: fake.writer,
-      snapshot,
-      lane: 'dependabot',
-      source: 'dependabot',
-      operationId: `room-${existing}`,
-      evidence: 'guard',
-    })
-    if (existing < 1000) {
-      assert.ok(await grant)
-      assert.equal((await evaluateFake(fake)).toMerge.length, 1)
-    } else {
-      await assert.rejects(grant, /authorization unreadable: no room for a grant within 1000 PR/)
-    }
-    assert.equal(fake.comments[7].length, 1000, String(existing))
-  }
+      operationId: 'compensate',
+      reason: 'failed publication',
+    }),
+  )
+  // Back within the bound, the decision read finds the withdrawal, never the grant alone.
+  fake.comments[pr].splice(0, 2)
+  assert.equal((await readAuthorization(input)).reason, 'withdrawn')
 })
 
-test('literal revocation past the read bound removes the hint, warns, and lets evaluation run', async () => {
+test('literal push revocation reads past the decision bound and withdraws the grant', async () => {
   const job = workflowJobs(WORKFLOW)['revoke-reviewed-on-push']
   const step = job.steps.find((entry) => stepSource(entry))
   const source = stepSource(step)
   assert.ok(step && source)
   const pr = 7
   const fake = new Fake()
-  fake.prs[pr].head.sha = OTHER
+  // Same-head reopen: only the withdrawal stops the existing grant.
+  fake.writerIdentity = 'machine'
   while (fake.comments[pr].length <= 1000) fake.addComment(pr, 'review note', 'operator')
   const root = '/repos/kit/fixture'
+  const comments = `${root}/issues/${pr}/comments`
   const writes: string[] = []
-  const routes: Record<string, () => { status: number; body?: string }> = {
+  const routes: Record<string, (body: string) => { status: number; body?: string }> = {
     [`GET ${root}/actions/runs/99`]: () =>
       jsonReply({ id: 99, event: 'pull_request_target', created_at: firstTransition }),
     [`GET ${root}`]: () => jsonReply({ id: 1 }),
     [`GET ${root}/pulls/${pr}`]: () => jsonReply(fake.prs[pr]),
     [`GET ${root}/commits/refs/heads/main`]: () => jsonReply({ sha: BASE_A }),
-    [`GET ${root}/issues/${pr}/comments`]: () => jsonReply(fake.comments[pr]),
+    [`GET ${comments}`]: () => jsonReply(fake.comments[pr]),
+    'POST /graphql': (body: string) => commentProof(fake, body),
+    [`POST ${comments}`]: (body: string) => {
+      writes.push('withdrawal')
+      return jsonReply(fake.addComment(pr, JSON.parse(body).body), 201)
+    },
     [['DELETE', `${root}/issues/${pr}/labels/reviewed`].join(' ')]: () => {
       writes.push('label')
       return { status: 204 }
     },
   }
-  const api = await wireServer(({ method, url }) => {
+  const api = await wireServer(({ method, url, body }) => {
     const route = routes[[method, decodeURIComponent(new URL(url).pathname)].join(' ')]
     assert.ok(route, `unexpected revocation request: ${method} ${url}`)
-    return route()
+    return route(body)
   })
   try {
     const event = {
-      action: 'synchronize',
-      before: HEAD,
-      after: OTHER,
-      pull_request: { number: pr, head: { sha: OTHER }, updated_at: afterTransitions },
+      action: 'reopened',
+      pull_request: { number: pr, head: { sha: HEAD }, updated_at: afterTransitions },
     }
     const result = await runLiteralWorkflow(active.root, source, 'pull_request_target', event, {
       ...workflowEnv(WORKFLOW, job, step, {
@@ -5852,15 +5864,10 @@ test('literal revocation past the read bound removes the hint, warns, and lets e
       GITHUB_API_URL: api.origin,
     })
     api.assertHealthy()
-    // A green job keeps the event's evaluation, which holds this PR as unreadable.
     assert.equal(result.exitCode, 0, result.stdout || result.stderr)
-    assert.deepEqual(writes, ['label'])
-    assert.ok(
-      result.stdout.includes(
-        `::warning::PR #${pr}: authorization unreadable: PR comment history passes the read bound (1000 comments, 11 requests); the merge gate holds it.`,
-      ),
-      result.stdout,
-    )
+    assert.deepEqual(writes, ['withdrawal', 'label'])
+    fake.comments[pr] = fake.comments[pr].filter(({ body }) => body !== 'review note')
+    assert.equal((await readAuthorization(prAuthorization(fake))).reason, 'withdrawn')
   } finally {
     api.dispose()
   }
