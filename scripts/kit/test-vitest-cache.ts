@@ -132,7 +132,31 @@ try {
     assert.equal(after.code, 0, after.stdout)
   })
 
-  suite.test('an install that changes nothing keeps the module cache', () => {
+  suite.test(
+    'an install after a tree change without the install scripts leaves no module of it',
+    () => {
+      const fixture = workspace('scripts-skipped')
+      fixture.depend('dep-a')
+      fixture.install()
+      // An install without the root install scripts, as on a branch from before them.
+      fixture.depend('dep-b')
+      fixture.install('--ignore-scripts')
+      const other = fixture.test('dep-b')
+      assert.equal(other.code, 0, other.stdout)
+
+      // Back on the first lock; a test run happens before the install.
+      fixture.depend('dep-a')
+      fixture.install('--lockfile-only', '--ignore-scripts')
+      const window = fixture.test('dep-a')
+      assert.match(window.stdout, /expected 'dep-b' to be 'dep-a'/)
+
+      fixture.install('--frozen-lockfile')
+      const after = fixture.test('dep-a')
+      assert.equal(after.code, 0, after.stdout)
+    },
+  )
+
+  suite.test('an install removes no module that a run in progress may read', () => {
     const fixture = workspace('no-change')
     fixture.depend('dep-a')
     fixture.install()
