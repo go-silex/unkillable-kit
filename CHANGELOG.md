@@ -38,9 +38,9 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 - `bun.lock` gives 80 rows the `libc` or `hasInstallScript` value that the registry publishes;
   versions are unchanged. A Product upgrading across this Kit version now inherits rows that its
   own `lock-provenance:check` accepts as new (go-silex/unkillable-kit#330). In the Kit tree,
-  `lock-provenance:check` requires both fields on every row it checks, because a Dependabot Bun
-  update removes them from every row it writes. A Product still accepts their absence on a row
-  whose ID is in its base. No Product action.
+  `lock-provenance:check` requires each field wherever the registry publishes it, on every row it
+  checks, because a Dependabot Bun update removes both from every row it writes. A Product still
+  accepts their absence on a row whose ID is in its base. No Product action.
 
 ## unkillable-kit/v0.17.0 — 2026-11-30
 
