@@ -15,6 +15,7 @@ import { join, resolve } from 'node:path'
 import { data, Evaluator, Lexer, Parser } from '@actions/expressions'
 import { gateFlags } from './lib/hook-runtime.ts'
 import { readKitRoster } from './lib/kit-apps'
+import { stageOuterProofReceipts } from './lib/outer-proof-receipts.ts'
 
 const root = resolve(import.meta.dirname, '../..')
 type Step = {
@@ -166,7 +167,7 @@ function evaluate(expression: string, context: Record<string, Value>, successful
   const funcs = ['always', 'success', 'failure', 'cancelled']
   const parsed = new Parser(
     new Lexer(body).lex().tokens,
-    ['github', 'needs', 'steps'],
+    ['github', 'needs', 'steps', 'matrix'],
     funcs.map((name) => ({ name, minArgs: 0, maxArgs: 0 })),
   ).parse()
   return new Evaluator(
@@ -324,7 +325,7 @@ function failedPreflight() {
     assert.equal(preflight(fixture), false)
     for (const event of ['push', 'pull_request'] as const) {
       const results: Record<string, Result> = { 'coverage-plan': 'failure' }
-      for (const id of ['quality', 'coverage', 'coverage-partitions', 'tooling', 'outer-proof']) {
+      for (const id of ['quality', 'coverage', 'coverage-partitions', 'tooling']) {
         assert.equal(enabled(jobs[id], event, results), false, `${id} must not start`)
         results[id] = 'skipped'
       }
@@ -409,7 +410,7 @@ function protectedDriftPreflight() {
     assert.match(output.join(''), /FORBIDDEN package\.json/)
     for (const event of ['push', 'pull_request'] as const) {
       const results: Record<string, Result> = { 'coverage-plan': 'failure' }
-      for (const id of ['quality', 'coverage', 'coverage-partitions', 'tooling', 'outer-proof']) {
+      for (const id of ['quality', 'coverage', 'coverage-partitions', 'tooling']) {
         assert.equal(enabled(jobs[id], event, results), false, `${id} must not start`)
         results[id] = 'skipped'
       }
@@ -475,8 +476,6 @@ function successfulPreflight() {
     }
     assert.equal(enabled(jobs.tooling, event, results, 'true'), true)
     results.tooling = 'success'
-    assert.equal(enabled(jobs['outer-proof'], event, results, 'true'), true)
-    results['outer-proof'] = 'success'
     results['coverage-partitions'] = 'success'
     for (const [coverage, parts] of [
       ['success', 'success'],
@@ -510,8 +509,15 @@ function toolingProducer(event: 'push' | 'pull_request', results: Record<string,
   }
   const toolingStep = jobs.tooling.steps?.find((step) => step.name === 'Validate tooling')
   assert.ok(toolingStep?.if, 'tooling execution must be conditional')
-  assert.equal(evaluate(toolingStep.if, context(event, results, 'true'), true), 'true')
-  assert.equal(evaluate(toolingStep.if, context(event, results, 'false'), true), 'false')
+  const matrix = { shard: { id: 'tooling-1', index: '1', count: '3' } }
+  assert.equal(
+    evaluate(toolingStep.if, { ...context(event, results, 'true'), matrix }, true),
+    'true',
+  )
+  assert.equal(
+    evaluate(toolingStep.if, { ...context(event, results, 'false'), matrix }, true),
+    'false',
+  )
   const toolingJoin = jobs.ci.steps?.find((step) => step.name === 'Join Tooling receipts')
   assert.ok(toolingJoin?.if && toolingJoin.env?.PRODUCERS_RESULT)
   assert.equal(evaluate(toolingJoin.if, context(event, results, 'true'), false), 'true')
@@ -543,55 +549,161 @@ function toolingProducer(event: 'push' | 'pull_request', results: Record<string,
   assert.equal(joinVerdict(event, results), 'failure')
 }
 
+const toolingShards = [1, 2, 3].map((index) => ({ id: `tooling-${index}`, index, count: 3 }))
+const proofShards = ['core', 'coverage', 'parts', 'tooling-1', 'tooling-2', 'tooling-3']
+
+function plannedToolingMatrix(selection: string, role: string) {
+  const plan = jobs['coverage-plan'].steps?.find(({ id }) => id === 'plan')
+  const output = jobs['coverage-plan'].outputs?.['tooling-matrix']
+  const expression = jobs.tooling.strategy?.matrix?.shard
+  assert.ok(plan?.run && plan.env?.TOOLING_SELECTION && output && expression)
+  // Replay the workflow's actual matrix-building shell; only stub the upstream CLI inputs.
+  const temp = mkdtempSync(join(tmpdir(), 'ci-tooling-matrix-'))
+  try {
+    const path = join(temp, 'output')
+    const inputs = `
+      bun() {
+        case "$*" in
+          "run validate:full -- "*) printf '[]\\n' ;;
+          "run validate:tooling -- --plan") printf '%s\\n' "$TOOLING_PLAN" ;;
+          *scripts/kit/resolve-tree-identity.ts) printf 'mode=%s identity=fixture\\n' "$FIXTURE_ROLE" ;;
+          *) command bun "$@" ;;
+        esac
+      }
+    `
+    const result = spawnSync('bash', ['-euc', inputs + plan.run], {
+      cwd: root,
+      encoding: 'utf8',
+      env: {
+        ...invocationEnv(),
+        GITHUB_OUTPUT: path,
+        TOOLING_SELECTION: evaluate(
+          plan.env.TOOLING_SELECTION,
+          { steps: { tooling: { outputs: { run: selection } } } },
+          true,
+        ),
+        FIXTURE_ROLE: role,
+        TOOLING_PLAN: JSON.stringify({ toolingShards }),
+      },
+    })
+    assert.equal(result.status, 0, result.stderr)
+    const outputs = Object.fromEntries(
+      readFileSync(path, 'utf8')
+        .trimEnd()
+        .split('\n')
+        .map((line) => line.split('=')),
+    )
+    assert.equal(outputs['tooling-shards'], JSON.stringify(toolingShards))
+    const matrix = evaluate(output, { steps: { plan: { outputs } } }, true)
+    const source = expression.match(/^\$\{\{\s*fromJson\(([^)]+)\)\s*\}\}$/i)?.[1]
+    assert.ok(source)
+    const matrixInput = evaluate(
+      source,
+      { needs: { 'coverage-plan': { outputs: { 'tooling-matrix': matrix } } } },
+      true,
+    )
+    return JSON.parse(matrixInput) as unknown
+  } finally {
+    rmSync(temp, { recursive: true, force: true })
+  }
+}
+
 function outerProofProducer(event: 'push' | 'pull_request', results: Record<string, Result>) {
-  assert.equal(enabled(jobs['outer-proof'], event, results, 'false'), event === 'push')
-  const step = jobs.ci.steps?.find(({ name }) => name === 'Require the Kit outer proof verdict')
-  assert.ok(step?.if && step.run && step.env)
-  assert.equal(evaluate(step.if, context(event, results), false), 'true')
-  const joinStep = jobs.ci.steps?.find(({ name }) => name === 'Join outer proof receipts')
-  assert.ok(joinStep?.if)
+  assert.equal(Object.hasOwn(jobs, 'outer-proof'), false, 'no independent proof runner')
+  assert.ok(!dependencies(jobs.ci).includes('outer-proof'))
+  const download = jobs.ci.steps?.find(({ name }) => name === 'Download outer proof receipts')
+  const join = jobs.ci.steps?.find(({ name }) => name === 'Join outer proof receipts')
+  const tooling = jobs.ci.steps?.find(({ name }) => name === 'Download Tooling receipts')
+  assert.ok(download?.if && join?.if)
+  assert.match(download.with?.pattern ?? '', /^outer-proof-/)
+  assert.match(tooling?.with?.pattern ?? '', /^tooling-/)
+  assert.notEqual(download.with?.path, tooling?.with?.path)
   for (const [selection, role, result, runs] of [
     ['true', 'kit', 'success', 'true'],
     ['true', 'kit', 'failure', 'false'],
+    ['true', 'kit', 'skipped', 'false'],
+    ['true', 'kit', 'cancelled', 'false'],
     ['true', 'product', 'success', 'false'],
-    ['false', 'kit', 'skipped', 'false'],
+    ['false', 'product', 'success', 'false'],
+    ['false', 'kit', 'success', 'false'],
   ] as const) {
-    const github = context(event, { ...results, 'outer-proof': result }, selection, {
+    const github = context(event, { ...results, tooling: result }, selection, {
       outerProofRole: role,
     })
-    assert.equal(evaluate(joinStep.if, github, false), runs)
+    assert.equal(evaluate(download.if, github, false), runs)
+    assert.equal(evaluate(join.if, github, false), runs)
   }
-
-  for (const [selection, result, expected] of [
-    ['true', 'success', 0],
-    ['true', 'skipped', 1],
-    ['true', 'failure', 1],
-    ['true', 'cancelled', 1],
-    ['false', 'success', 0],
-    ['false', 'skipped', event === 'pull_request' ? 0 : 1],
-    ['False', 'success', 1],
-  ] as const) {
-    const github = context(event, { ...results, 'outer-proof': result }, selection)
-    const env = {
-      ...invocationEnv(),
-      GITHUB_EVENT_NAME: event,
-      ...Object.fromEntries(
-        Object.entries(step.env).map(([key, expression]) => [
-          key,
-          evaluate(expression, github, false),
-        ]),
-      ),
+  const proofStep = jobs.tooling.steps?.find(
+    ({ name }) => name === 'Run the all-omitted Product shard',
+  )
+  const toolingStep = jobs.tooling.steps?.find(({ name }) => name === 'Validate tooling')
+  assert.ok(proofStep?.if && toolingStep?.if)
+  const selectedKit = context(event, results, 'true', { outerProofRole: 'kit' })
+  for (const proof of ['', 'core']) {
+    const scope: Record<string, Value> = {
+      ...selectedKit,
+      matrix: { shard: proof ? { proof } : {} },
     }
-    const verdict: SpawnSyncReturns<string> = spawnSync('bash', ['-euc', step.run], {
-      env,
+    assert.equal(evaluate(proofStep.if, scope, true), String(!!proof))
+    assert.equal(evaluate(toolingStep.if, scope, true), String(!proof))
+  }
+}
+
+function proofSelectionGuard() {
+  const step = jobs.tooling.steps?.find(({ name }) => name === 'Validate selection')
+  assert.ok(step?.run)
+  for (const [selection, role, id, index, count, proof, expected] of [
+    ['true', 'kit', 'proof-core', '', '', 'core', 0],
+    ['true', 'kit', 'proof-unexpected', '', '', 'unexpected', 1],
+    ['true', 'kit', 'proof-core', '1', '3', 'core', 1],
+    ['true', 'kit', 'proof-parts', '', '', 'core', 1],
+    ['true', 'product', 'proof-core', '', '', 'core', 1],
+    ['false', 'kit', 'proof-core', '', '', 'core', 1],
+    ['false', 'kit', 'tooling-1', '1', '3', '', 0],
+  ] as const) {
+    const result: SpawnSyncReturns<string> = spawnSync('bash', ['-euc', step.run], {
       encoding: 'utf8',
+      env: {
+        ...invocationEnv(),
+        TOOLING_SELECTION: selection,
+        TREE_ROLE: role,
+        SHARD_ID: id,
+        SHARD_INDEX: index,
+        SHARD_COUNT: count,
+        PROOF_SHARD: proof,
+      },
     })
-    if (verdict.error) throw verdict.error
     assert.equal(
-      verdict.status,
+      result.status,
       expected,
-      `${event}: outer proof ${result}, selection ${selection}`,
+      `${selection}:${role}:${id}:${index}:${count}:${proof}: ${result.stderr}`,
     )
+  }
+}
+
+function outerProofParticipation() {
+  for (const [selection, role] of [
+    ['true', 'kit'],
+    ['false', 'kit'],
+    ['true', 'product'],
+    ['false', 'product'],
+  ]) {
+    const proof = selection === 'true' && role === 'kit'
+    assert.deepEqual(plannedToolingMatrix(selection, role), [
+      ...toolingShards,
+      ...(proof ? proofShards.map((proof) => ({ id: `proof-${proof}`, proof })) : []),
+    ])
+  }
+  proofSelectionGuard()
+  const downloads = mkdtempSync(join(tmpdir(), 'ci-proof-receipts-'))
+  try {
+    for (const shard of proofShards.slice(1)) mkdirSync(join(downloads, `outer-proof-1-2-${shard}`))
+    assert.throws(() => stageOuterProofReceipts(downloads, downloads, '1-2'), /missing .*core/)
+    mkdirSync(join(downloads, 'outer-proof-1-2-core'))
+    mkdirSync(join(downloads, 'outer-proof-1-2-extra'))
+    assert.throws(() => stageOuterProofReceipts(downloads, downloads, '1-2'), /unexpected .*extra/)
+  } finally {
+    rmSync(downloads, { recursive: true, force: true })
   }
 }
 
@@ -776,6 +888,7 @@ hookLauncherInventory()
 coverageReceiptStaging()
 coverageParticipation()
 gitSentinelPreflight()
+outerProofParticipation()
 appIsolation()
 rawArtifactPattern()
 console.log('CI preflight workflow fixtures passed')

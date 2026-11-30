@@ -156,14 +156,15 @@ suite('CP-KIT-SCHEMA wrangler migrations_dir', (tmp, test) => {
     assert.deepEqual(wranglerConfigs(root, new Set([join(root, STARTER)])), [join(root, kept)])
   })
 
-  test('Product omission preserves config validation and rejects a real leftover', () => {
-    const root = tree('mixed-omission', 'packages/auth', `${APP}/migrations`)
+  function omittedProduct(name: string) {
+    const root = tree(name, 'packages/auth', `${APP}/migrations`)
     const kitConfig = 'apps/example-api/wrangler.toml'
     config(root, binding('migrations'), kitConfig)
     config(root, binding(BAD), `${STARTER}/wrangler.toml`)
     write(join(root, '.gitignore'), 'dist/\n')
     write(join(root, 'package.json'), '{"workspaces":["apps/*"]}')
     git(root, 'init', '-q')
+    git(root, 'remote', 'add', 'origin', 'https://example.invalid/fixture/product')
     git(root, 'add', '-A')
     git(
       root,
@@ -189,6 +190,12 @@ suite('CP-KIT-SCHEMA wrangler migrations_dir', (tmp, test) => {
       '-qm',
       'Product',
     )
+    return root
+  }
+
+  test('Product omission preserves config validation and rejects a real leftover', () => {
+    const root = omittedProduct('mixed-omission')
+    const kitConfig = 'apps/example-api/wrangler.toml'
     config(root, 'unparseable = [', `${STARTER}/dist/wrangler.toml`)
     const runGate = () => gate(root, CHECKER, { WRANGLER_MIG_ROOT: root })
     const result = runGate()
@@ -206,6 +213,32 @@ suite('CP-KIT-SCHEMA wrangler migrations_dir', (tmp, test) => {
     config(root, binding('migrations'), kitConfig)
     config(root, 'name = "leftover"', `${STARTER}/wrangler.toml`)
     expectExit(runGate(), 1, `starter-api: declared omitted but present: ${STARTER}/wrangler.toml`)
+  })
+
+  const omittedJournal = 'refuses a migration journal under omitted Kit App starter-api'
+  for (const [file, dir] of [
+    ['configs/wrangler.toml', `../${STARTER}/migrations`],
+    ['config/product/wrangler.toml', `../../${STARTER}/dist/migrations`],
+    ['deploy/wrangler.toml', undefined],
+  ] as const) {
+    test(`Product refuses an omitted journal from ${file}`, () => {
+      const root = omittedProduct(dirname(file).replace('/', '-'))
+      config(root, binding(dir), file)
+      const leftover = `${STARTER}/dist/migrations/0001.sql`
+      write(join(root, leftover), 'CREATE TABLE ignored (id text);')
+      if (!dir) symlinkSync(`../${dirname(leftover)}`, join(root, 'deploy/migrations'))
+      const result = gate(root, CHECKER, { WRANGLER_MIG_ROOT: root })
+      expectExit(result, 1, omittedJournal)
+      assert.ok(result.output.includes(join(root, file)), result.output)
+    })
+  }
+
+  test('standalone --configs excludes ignored configs under omitted Kit Apps', () => {
+    const root = omittedProduct('discovery-cli')
+    config(root, 'name = "ignored"', `${STARTER}/dist/wrangler.toml`)
+    const result = bun(root, [join(ROOT, 'scripts/kit/lib/wrangler-d1.ts'), '--configs', '.'])
+    expectExit(result, 0)
+    assert.equal(result.output.trim(), 'apps/example-api/wrangler.toml')
   })
 
   const split = tree('split-json', 'packages/auth/migrations', APP)

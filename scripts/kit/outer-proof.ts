@@ -3,7 +3,12 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { createOmittedProduct } from './lib/outer-proof-checkout.ts'
-import { rootOutput, stageOuterProofReceipts, toolingOutput } from './lib/outer-proof-receipts.ts'
+import {
+  outerProofShards,
+  rootOutput,
+  stageOuterProofReceipts,
+  toolingOutput,
+} from './lib/outer-proof-receipts.ts'
 import { resolveTreeIdentity } from './resolve-tree-identity.ts'
 import { gateEnv, gateFlags } from './root-gate-recipe.ts'
 
@@ -217,7 +222,7 @@ function parseArgs(args: string[]): Mode {
     args.length === 3 &&
     first &&
     second &&
-    /^(core|coverage|parts|tooling-[1-3])$/.test(first)
+    outerProofShards.includes(first)
   ) {
     return { kind: 'shard', shard: first, output: resolve(second) }
   }
@@ -237,7 +242,11 @@ async function prove(temp: string, mode: Mode) {
     return true
   })
   if (mode.kind === 'join') {
-    stageOuterProofReceipts(mode.downloads, output)
+    stageOuterProofReceipts(
+      mode.downloads,
+      output,
+      `${env.GITHUB_RUN_ID}-${env.GITHUB_RUN_ATTEMPT}`,
+    )
     // The hosted aggregate invokes the joins only after the producer matrix succeeds.
     return joins(tree, output, { core: true, coverage: true, parts: true, tooling: true })
   }

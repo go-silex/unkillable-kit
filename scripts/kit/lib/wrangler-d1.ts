@@ -6,13 +6,14 @@
  * Unreadable, unparseable or non-string values throw: callers fail closed.
  *
  * Shared by check-wrangler-migrations-dir.ts (CP-KIT-SCHEMA) and check-migrations-contract.ts
- * (CP-MIGRATION-CONTRACT) so both gates find the same configs and see the same directories.
+ * (CP-MIGRATION-CONTRACT), including the omitted App prefixes both gates refuse to enter.
  * CLI: `bun scripts/kit/lib/wrangler-d1.ts <file>` prints one directory per line;
  *      `bun scripts/kit/lib/wrangler-d1.ts --configs <root>` prints one config path per line.
  *      Exit 1 + message on error.
  */
 import { lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync } from 'node:fs'
-import { isAbsolute, join } from 'node:path'
+import { basename, isAbsolute, join, resolve } from 'node:path'
+import { loadKitApps } from './kit-apps.ts'
 
 /** Wrangler config basenames: wrangler.toml|json|jsonc and wrangler.<name>.toml|json|jsonc. */
 const WRANGLER_CONFIG = /^wrangler(\.[^/]+)?\.(toml|json|jsonc)$/
@@ -55,6 +56,30 @@ export function wranglerConfigs(root: string, excluded?: ReadonlySet<string>): s
   }
   walk(root)
   return out.sort()
+}
+
+export type JournalPathGuard = (path: string) => void
+
+/** Discovery and path resolution must both stop at an omitted App's root. */
+export function wranglerOmissionPolicy(
+  root: string,
+  omitted: readonly string[] = loadKitApps(root).omitted,
+) {
+  const appsDir = join(root, 'apps')
+  const excluded = new Set(omitted.map((app) => join(appsDir, app)))
+  const configs = (scanRoot = root) => wranglerConfigs(scanRoot, excluded)
+  if (!omitted.length) return { configs, excluded, omitted, guard: undefined }
+
+  const physicalApps = wranglerRealpath(appsDir)
+  const blocked = new Set(omitted.map((app) => join(physicalApps, app)))
+  for (const app of omitted) blocked.add(resolve(appsDir, app))
+
+  const guard: JournalPathGuard = (path) => {
+    // A retained App's journal is still required; skipping its bad pointer would hide it.
+    if (blocked.has(path))
+      throw new Error(`refuses a migration journal under omitted Kit App ${basename(path)}`)
+  }
+  return { configs, excluded, omitted, guard }
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
@@ -112,7 +137,7 @@ function isSymlinkOrMissing(candidate: string): boolean {
 export function resolveMissing(
   base: string,
   input: string,
-  checkComponent?: (path: string) => void,
+  checkComponent?: JournalPathGuard,
 ): string {
   const parts = (isAbsolute(input) ? input : `${base}/${input}`).split('/')
   const resolved: string[] = []
@@ -143,7 +168,9 @@ if (import.meta.main) {
     if (process.argv[2] === '--resolve') {
       console.log(resolveMissing(process.argv[3] ?? '', process.argv[4] ?? ''))
     } else if (process.argv[2] === '--configs') {
-      for (const f of wranglerConfigs(process.argv[3] ?? '.')) console.log(f)
+      const root = process.argv[3] ?? '.'
+      const policy = wranglerOmissionPolicy(root)
+      for (const f of policy.configs()) console.log(f)
     } else {
       for (const d of d1MigrationDirs(process.argv[2] ?? '')) console.log(d)
     }

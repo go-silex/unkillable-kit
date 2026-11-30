@@ -450,11 +450,10 @@ suite('CP-FILE-LENGTH matrix', (tmp, test) => {
   )
   for (const dir of paths) write(join(manual, dir, 'package.json'), v4)
   write(join(manual, 'apps/example-api/package.json'), v4)
-  write(
-    join(manual, 'apps/example-web/package.json'),
-    '{"name":"@kit/example-web","dependencies":{"zod": "^4.0.0"}}',
-  )
-  write(join(manual, 'apps/mcp-example/package.json'), '{"name":"@kit/mcp-example"}')
+  const webManifest = join(manual, 'apps/example-web/package.json')
+  const webV4 = '{"name":"@kit/example-web","dependencies":{"zod": "^4.0.0"}}'
+  write(webManifest, webV4)
+  write(join(manual, 'apps/mcp-example/package.json'), v4)
   write(join(manual, 'bun.lock'), '{}\n')
   const pin = join(manual, 'packages/core/package.json')
   test('Zod refuses NUL and non-UTF-8 in a Package manifest', () => {
@@ -490,6 +489,19 @@ suite('CP-FILE-LENGTH matrix', (tmp, test) => {
     cwd: manual,
     encoding: 'utf8',
   }).trim()
+  test('Zod requires the example-web pin in Kit mode', () => {
+    expectExit(manualGate('check-zod-major'), 0)
+    write(webManifest, '{"name":"@kit/example-web"}')
+    try {
+      expectExit(
+        manualGate('check-zod-major'),
+        1,
+        'apps/example-web/package.json has no zod pin (expected ^4.x)',
+      )
+    } finally {
+      write(webManifest, webV4)
+    }
+  })
   declareOmission(manual, kitCommit, ['example-web'])
   git(manual, 'add', '-A')
   git(
@@ -503,7 +515,7 @@ suite('CP-FILE-LENGTH matrix', (tmp, test) => {
     'Product',
   )
 
-  test('Zod skips an omitted App and checks declared pins in carried Apps', () => {
+  test('Zod skips an omitted App and checks pins in carried Apps', () => {
     expectExit(
       manualGate('check-zod-major'),
       0,

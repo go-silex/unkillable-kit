@@ -54,9 +54,9 @@ import { KIT_SCHEMA_SOURCE, readCatalog, type SchemaModule } from './lib/kit-sch
 import { kitSchemaPayloadSha256 } from './lib/kit-schema-payload'
 import {
   d1MigrationDirs,
+  type JournalPathGuard,
   resolveMissing,
-  wranglerConfigs,
-  wranglerRealpath,
+  wranglerOmissionPolicy,
 } from './lib/wrangler-d1.ts'
 
 const ROOT = resolve(process.env.MIGRATIONS_CONTRACT_ROOT ?? join(import.meta.dirname, '../..'))
@@ -214,8 +214,6 @@ function journalProblems(catalog: Catalog, errors: string[], note: Note): void {
   }
 }
 
-type JournalPathGuard = (path: string) => void
-
 function migrationDir(
   base: string,
   path: string,
@@ -230,29 +228,18 @@ function migrationDir(
   return abs
 }
 
-function migrationDiscoveryPolicy(appsDir: string, omitted: string[]) {
-  const excluded = new Set(omitted.map((app) => join(appsDir, app)))
-  if (!omitted.length) return { excluded, guard: undefined }
-  const physicalApps = wranglerRealpath(appsDir)
-  if (physicalApps !== appsDir) for (const app of omitted) excluded.add(join(physicalApps, app))
-
-  const guard = (path: string) => {
-    // A retained App's own journal is still required; skipping its bad pointer would hide it.
-    if (excluded.has(path))
-      throw new Error(`refuses a migration journal under omitted Kit App ${basename(path)}`)
-  }
-  return { excluded, guard }
-}
-
 function addWranglerJournals(
   config: string,
   guard: JournalPathGuard | undefined,
-  dirs: Set<string>,
+  dirs: Set<string> | undefined,
   errors: string[],
 ): void {
   try {
     const base = dirname(config)
-    for (const dir of d1MigrationDirs(config)) dirs.add(migrationDir(base, dir, guard))
+    for (const dir of d1MigrationDirs(config)) {
+      const journal = migrationDir(base, dir, guard)
+      dirs?.add(journal)
+    }
   } catch (e) {
     errors.push(`${relative(ROOT, config)}: ${e instanceof Error ? e.message : String(e)}`)
   }
@@ -263,14 +250,19 @@ function collectMigrationDirs(omitted: string[], errors: string[]): string[] {
   const appsDir = join(ROOT, 'apps')
   if (!existsSync(appsDir)) return []
   const dirs = new Set<string>()
-  const { excluded, guard } = migrationDiscoveryPolicy(appsDir, omitted)
-  for (const config of wranglerConfigs(appsDir, excluded))
-    addWranglerJournals(config, guard, dirs, errors)
+  const policy = wranglerOmissionPolicy(ROOT, omitted)
+  // Keep the App journal inventory. With omissions, also validate pointers in
+  // retained configs elsewhere so those paths cannot reach an omitted App.
+  const configs = policy.configs(policy.guard ? ROOT : appsDir)
+  for (const config of configs) {
+    const appJournal = relative(ROOT, config).startsWith('apps/') ? dirs : undefined
+    addWranglerJournals(config, policy.guard, appJournal, errors)
+  }
   for (const app of readdirSync(appsDir)) {
     const dir = join(appsDir, app)
-    if (excluded.has(dir)) continue
+    if (policy.excluded.has(dir)) continue
     try {
-      dirs.add(migrationDir(dir, 'migrations', guard))
+      dirs.add(migrationDir(dir, 'migrations', policy.guard))
     } catch (e) {
       errors.push(`apps/${app}/migrations: ${e instanceof Error ? e.message : String(e)}`)
     }

@@ -15,7 +15,7 @@ function report(message: string) {
   failed = true
 }
 
-function checkPin(file: string, required: boolean) {
+function checkPin(file: string) {
   const path = resolve(ROOT, file)
   if (!isFile(path)) {
     report(`missing ${file}`)
@@ -31,7 +31,7 @@ function checkPin(file: string, required: boolean) {
     .filter((line) => line.includes('"zod"'))
     .join('\n')
   if (!lines) {
-    if (required) report(`${file} has no zod pin (expected ^4.x)`)
+    report(`${file} has no zod pin (expected ^4.x)`)
     return
   }
   if (/"zod":[ \t\v\f\r]*"\^?3/.test(lines)) report(`${file} still pins zod 3.x: ${lines}`)
@@ -39,9 +39,9 @@ function checkPin(file: string, required: boolean) {
 }
 
 const { carried, omitted } = loadKitApps(ROOT)
-for (const name of PACKAGE_PINS) checkPin(`packages/${name}/package.json`, true)
+for (const name of PACKAGE_PINS) checkPin(`packages/${name}/package.json`)
 for (const name of APP_PINS) {
-  if (carried.includes(name)) checkPin(`apps/${name}/package.json`, false)
+  if (carried.includes(name)) checkPin(`apps/${name}/package.json`)
   else if (omitted.includes(name))
     console.log(`check-zod-major: skipped Zod pin check for omitted Kit App ${name}`)
 }

@@ -745,11 +745,10 @@ if (dependabotChanged || dependabotPreflight) {
   }
 }
 
-/** The sorted `apps` of a committed declaration; undefined when it holds no list. */
-function committedApps(text: string): string | undefined {
+/** The committed declaration's Apps under the loader's own D2 rules; undefined when it breaks them. */
+function committedApps(text: string, roster: KitAppPolicy.KitRoster): string | undefined {
   try {
-    const apps: unknown = JSON.parse(text).apps
-    return Array.isArray(apps) ? JSON.stringify([...apps].sort()) : undefined
+    return JSON.stringify(appPolicy.parseOmissionDeclaration(text, roster))
   } catch {
     return undefined
   }
@@ -779,18 +778,19 @@ const kitApps = checked(() => {
     die(`${appPolicy.OMISSION_FILE}: omission must use the same inherited commit as zero-edit`)
   // Only the committed declaration authorizes the committed deletions (ADR-0027 D3). Blob ids,
   // not `git diff`: skip-worktree and assume-unchanged flags hide nothing here. The committed
-  // `apps` must also equal the parsed worktree list, so a local clean filter that maps an edited
-  // file back to the HEAD blob hides nothing either.
+  // bytes must also pass the loader's own D2 parser and name the parsed worktree Apps, so a local
+  // clean filter that maps an edited file back to the HEAD blob hides nothing either.
   const file = appPolicy.OMISSION_FILE
   const blobs = [
     git(['rev-parse', '--verify', '--quiet', `HEAD:${file}`], { allowFail: true }),
     git(['rev-parse', '--verify', '--quiet', `:${file}`], { allowFail: true }),
     existsSync(join(root, file)) ? git(['hash-object', '--', file]) : '',
   ]
-  const committed = blobs[0] ? committedApps(git(['cat-file', 'blob', blobs[0]])) : undefined
+  const committed = blobs[0]
+    ? committedApps(git(['cat-file', 'blob', blobs[0]]), inherited)
+    : undefined
   const uncommitted =
-    blobs.some((blob) => blob !== blobs[0]) ||
-    committed !== JSON.stringify([...apps.omitted].sort())
+    blobs.some((blob) => blob !== blobs[0]) || committed !== JSON.stringify(apps.omitted)
   if (apps.omitted.length && uncommitted)
     die(
       `${appPolicy.OMISSION_FILE}: commit it; HEAD, the index and the worktree must hold one declaration`,

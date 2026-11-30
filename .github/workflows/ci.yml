@@ -32,6 +32,7 @@ jobs:
       parts: ${{ steps.plan.outputs.parts }}
       tooling: ${{ steps.tooling.outputs.run }}
       tooling-shards: ${{ steps.plan.outputs.tooling-shards }}
+      tooling-matrix: ${{ steps.plan.outputs.tooling-matrix }}
       outer-proof-role: ${{ steps.plan.outputs.outer-proof-role }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -76,6 +77,8 @@ jobs:
             echo 'run=true' >> "$GITHUB_OUTPUT"
           fi
       - id: plan
+        env:
+          TOOLING_SELECTION: ${{ steps.tooling.outputs.run }}
         run: |
           set -euo pipefail
           plan="$(bun run validate:full -- --coverage-plan)"
@@ -87,10 +90,20 @@ jobs:
           printf 'tooling-shards=%s\n' "$tooling_shards" >> "$GITHUB_OUTPUT"
           identity="$(bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install scripts/kit/resolve-tree-identity.ts)"
           case "$identity" in
-            mode=kit\ identity=*) echo 'outer-proof-role=kit' >> "$GITHUB_OUTPUT" ;;
-            mode=product\ identity=*) echo 'outer-proof-role=product' >> "$GITHUB_OUTPUT" ;;
+            mode=kit\ identity=*) role=kit ;;
+            mode=product\ identity=*) role=product ;;
             *) echo 'Invalid tree identity' >&2; exit 1 ;;
           esac
+          printf 'outer-proof-role=%s\n' "$role" >> "$GITHUB_OUTPUT"
+          matrix="$tooling_shards"
+          if [ "$role:$TOOLING_SELECTION" = kit:true ]; then
+            matrix="$(printf '%s' "$tooling_shards" | bun --no-env-file --no-install --config=config/kit/bunfig.gates.toml -e '
+              import { outerProofShards } from "./scripts/kit/lib/outer-proof-receipts.ts";
+              const shards = await Bun.stdin.json();
+              console.log(JSON.stringify([...shards, ...outerProofShards.map(proof => ({ id: "proof-" + proof, proof }))]));
+            ')"
+          fi
+          printf 'tooling-matrix=%s\n' "$matrix" >> "$GITHUB_OUTPUT"
 
   quality:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
@@ -238,96 +251,88 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJson(needs.coverage-plan.outputs.tooling-shards) }}
+        shard: ${{ fromJson(needs.coverage-plan.outputs.tooling-matrix) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Validate selection
         env:
           TOOLING_SELECTION: ${{ needs.coverage-plan.outputs.tooling }}
+          TREE_ROLE: ${{ needs.coverage-plan.outputs.outer-proof-role }}
+          SHARD_ID: ${{ matrix.shard.id }}
+          SHARD_INDEX: ${{ matrix.shard.index }}
+          SHARD_COUNT: ${{ matrix.shard.count }}
+          PROOF_SHARD: ${{ matrix.shard.proof }}
         run: |
-          case "$TOOLING_SELECTION" in
-            true|false) ;;
-            *) echo "Invalid tooling selection" >&2; exit 1 ;;
+          case "$TOOLING_SELECTION:$TREE_ROLE" in
+            true:kit|false:kit|true:product|false:product) ;;
+            *) echo 'Invalid tooling selection or tree role' >&2; exit 1 ;;
+          esac
+          case "$SHARD_ID:$SHARD_INDEX:$SHARD_COUNT:$PROOF_SHARD" in
+            tooling-1:1:3:|tooling-2:2:3:|tooling-3:3:3:) ;;
+            "proof-$PROOF_SHARD:::$PROOF_SHARD")
+              case "$TOOLING_SELECTION:$TREE_ROLE:$PROOF_SHARD" in
+                true:kit:core|true:kit:coverage|true:kit:parts|true:kit:tooling-[1-3]) ;;
+                *) echo 'Invalid outer proof selection' >&2; exit 1 ;;
+              esac ;;
+            *) echo 'Invalid tooling matrix entry' >&2; exit 1 ;;
           esac
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: needs.coverage-plan.outputs.tooling == 'true'
+        if: needs.coverage-plan.outputs.tooling == 'true' && matrix.shard.proof == ''
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        if: needs.coverage-plan.outputs.tooling == 'true'
+        if: needs.coverage-plan.outputs.tooling == 'true' && matrix.shard.proof == ''
         with:
           node-version-file: .node-version
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        if: needs.coverage-plan.outputs.tooling == 'true'
+        if: needs.coverage-plan.outputs.tooling == 'true' && matrix.shard.proof == ''
         with:
           bun-version-file: package.json
       - name: Install
-        if: needs.coverage-plan.outputs.tooling == 'true'
+        if: needs.coverage-plan.outputs.tooling == 'true' && matrix.shard.proof == ''
         run: bun install --frozen-lockfile --minimum-release-age 0
       - name: Validate tooling
-        if: needs.coverage-plan.outputs.tooling == 'true'
+        if: needs.coverage-plan.outputs.tooling == 'true' && matrix.shard.proof == ''
+        env:
+          SHARD_INDEX: ${{ matrix.shard.index }}
+          SHARD_COUNT: ${{ matrix.shard.count }}
         run: |
           mkdir -p "$RUNNER_TEMP/tooling-receipts"
-          bun run validate:tooling -- --ci-tooling-shard '${{ matrix.shard.index }}/${{ matrix.shard.count }}' --receipt "$RUNNER_TEMP/tooling-receipts/tooling-${{ matrix.shard.index }}.json"
+          bun run validate:tooling -- --ci-tooling-shard "$SHARD_INDEX/$SHARD_COUNT" --receipt "$RUNNER_TEMP/tooling-receipts/tooling-$SHARD_INDEX.json"
       - name: Upload tooling receipt
-        if: always() && needs.coverage-plan.outputs.tooling == 'true'
+        if: always() && needs.coverage-plan.outputs.tooling == 'true' && matrix.shard.proof == ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: tooling-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.shard.index }}
           path: ${{ runner.temp }}/tooling-receipts/tooling-${{ matrix.shard.index }}.json
           if-no-files-found: error
           retention-days: 7
-
-  outer-proof:
-    name: Kit all-omitted proof (${{ matrix.shard }})
-    # Match Tooling's job selection, including its push-safe condition.
-    if: github.event_name != 'pull_request' || needs.coverage-plan.outputs.tooling == 'true'
-    needs: coverage-plan
-    strategy:
-      fail-fast: false
-      matrix:
-        # Product runs keep the push-safe job but do not allocate a proof runner per shard.
-        shard: ${{ fromJson(needs.coverage-plan.outputs.tooling == 'true' && needs.coverage-plan.outputs.outer-proof-role == 'kit' && '["core","coverage","parts","tooling-1","tooling-2","tooling-3"]' || '["not-applicable"]') }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - name: Validate proof selection
-        env:
-          TOOLING_SELECTION: ${{ needs.coverage-plan.outputs.tooling }}
-          TREE_ROLE: ${{ needs.coverage-plan.outputs.outer-proof-role }}
-          PROOF_SHARD: ${{ matrix.shard }}
-        run: |
-          case "$TOOLING_SELECTION:$TREE_ROLE:$PROOF_SHARD" in
-            true:product:not-applicable|false:kit:not-applicable|false:product:not-applicable) ;;
-            true:kit:core|true:kit:coverage|true:kit:parts|true:kit:tooling-[1-3]) ;;
-            *) echo 'Invalid outer proof selection' >&2; exit 1 ;;
-          esac
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: matrix.shard != 'not-applicable'
+        if: matrix.shard.proof != ''
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        if: matrix.shard != 'not-applicable'
+        if: matrix.shard.proof != ''
         with:
           bun-version-file: package.json
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        if: matrix.shard != 'not-applicable'
+        if: matrix.shard.proof != ''
         with:
           node-version-file: .node-version
       - name: Run the all-omitted Product shard
-        if: matrix.shard != 'not-applicable'
+        if: matrix.shard.proof != ''
         env:
-          PROOF_SHARD: ${{ matrix.shard }}
+          PROOF_SHARD: ${{ matrix.shard.proof }}
         run: bun run kit:outer-proof -- --shard "$PROOF_SHARD" "$RUNNER_TEMP/outer-proof-out"
       - name: Upload the proof receipts
-        if: matrix.shard != 'not-applicable'
+        if: matrix.shard.proof != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: outer-proof-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.shard }}
+          name: outer-proof-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.shard.proof }}
           path: ${{ runner.temp }}/outer-proof-out
           if-no-files-found: error
           retention-days: 7
@@ -335,7 +340,7 @@ jobs:
   ci:
     # Preserve the check display name consumed by merge-on-green and checkup.
     name: ci
-    needs: [coverage-plan, quality, coverage, coverage-partitions, tooling, outer-proof]
+    needs: [coverage-plan, quality, coverage, coverage-partitions, tooling]
     if: always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -409,26 +414,14 @@ jobs:
         env:
           PRODUCERS_RESULT: ${{ (needs.coverage-plan.result == 'success' && needs.tooling.result == 'success') && 'success' || 'failure' }}
         run: bun run validate:tooling -- --ci-tooling-join "$RUNNER_TEMP/tooling-receipts" --producers-result "$PRODUCERS_RESULT"
-      - name: Require the Kit outer proof verdict
-        if: always()
-        env:
-          TOOLING_SELECTION: ${{ needs.coverage-plan.outputs.tooling }}
-          OUTER_PROOF_RESULT: ${{ needs.outer-proof.result }}
-        run: |
-          case "$TOOLING_SELECTION:$OUTER_PROOF_RESULT" in
-            true:success|false:success) exit 0 ;;
-            false:skipped) if [ "$GITHUB_EVENT_NAME" = pull_request ]; then exit 0; fi ;;
-          esac
-          echo 'Required outer proof job did not succeed' >&2
-          exit 1
       - name: Download outer proof receipts
-        if: always() && needs.coverage-plan.outputs.tooling == 'true' && needs.coverage-plan.outputs.outer-proof-role == 'kit' && needs.outer-proof.result == 'success'
+        if: always() && needs.coverage-plan.outputs.tooling == 'true' && needs.coverage-plan.outputs.outer-proof-role == 'kit' && needs.tooling.result == 'success'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: outer-proof-${{ github.run_id }}-${{ github.run_attempt }}-*
           path: ${{ runner.temp }}/outer-proof-downloads
       - name: Join outer proof receipts
-        if: always() && needs.coverage-plan.outputs.tooling == 'true' && needs.coverage-plan.outputs.outer-proof-role == 'kit' && needs.outer-proof.result == 'success'
+        if: always() && needs.coverage-plan.outputs.tooling == 'true' && needs.coverage-plan.outputs.outer-proof-role == 'kit' && needs.tooling.result == 'success'
         run: bun run kit:outer-proof -- --join "$RUNNER_TEMP/outer-proof-downloads"
       - name: Join Root receipts
         if: always()

@@ -3,6 +3,14 @@ import { join } from 'node:path'
 
 export const rootOutput = 'root-receipts'
 export const toolingOutput = 'tooling-receipts'
+export const outerProofShards: readonly string[] = [
+  'core',
+  'coverage',
+  'parts',
+  'tooling-1',
+  'tooling-2',
+  'tooling-3',
+]
 
 function stageFiles(source: string, target: string) {
   for (const receipt of readdirSync(source, { withFileTypes: true })) {
@@ -38,11 +46,17 @@ function stageArtifact(path: string, staging: string) {
 }
 
 /** Keep downloads isolated so a duplicate receipt cannot replace another shard's evidence. */
-export function stageOuterProofReceipts(downloads: string, staging: string) {
-  for (const artifact of readdirSync(downloads, { withFileTypes: true })) {
-    if (!(artifact.isDirectory() && artifact.name.startsWith('outer-proof-'))) {
+export function stageOuterProofReceipts(downloads: string, staging: string, run: string) {
+  const expected = new Set(outerProofShards.map((shard) => `outer-proof-${run}-${shard}`))
+  const artifacts = readdirSync(downloads, { withFileTypes: true })
+  for (const artifact of artifacts) {
+    if (!(artifact.isDirectory() && expected.delete(artifact.name))) {
       throw new Error(`unexpected outer proof artifact: ${artifact.name}`)
     }
+  }
+  if (expected.size > 0)
+    throw new Error(`missing outer proof artifacts: ${[...expected].join(', ')}`)
+  for (const artifact of artifacts) {
     stageArtifact(join(downloads, artifact.name), staging)
   }
 }

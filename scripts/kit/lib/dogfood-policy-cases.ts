@@ -324,6 +324,25 @@ export async function omissionCases(f: Fixture, tree: string) {
     1,
     'HEAD, the index and the worktree must hold one declaration',
   )
+  // The committed bytes must pass the loader's strict parser: a filter that maps a valid worktree
+  // file to a committed duplicate-key declaration naming the same Apps hides nothing.
+  write(tree, '.git/info/attributes', '')
+  write(tree, OMISSION_FILE, '{"version":2,"version":1,"apps":["starter-web"]}\n')
+  await f.commit(tree, 'chore: commit a duplicate-key declaration')
+  await f.git(
+    tree,
+    'config',
+    'filter.pin.clean',
+    `sed 's/{"version":1,/{"version":2,"version":1,/'`,
+  )
+  write(tree, '.git/info/attributes', `${OMISSION_FILE} filter=pin\n`)
+  write(tree, OMISSION_FILE, '{"version":1,"apps":["starter-web"]}\n')
+  await f.assertZero(
+    'a clean filter cannot hide a committed declaration the loader refuses',
+    tree,
+    1,
+    'HEAD, the index and the worktree must hold one declaration',
+  )
 }
 
 export async function stackCases(f: Fixture, work: string) {

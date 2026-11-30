@@ -223,6 +223,20 @@ function mixedOmission() {
   plant(tree, kitDrop, 'DROP TABLE "notes";')
   expect('carried Kit journal still refuses unmarked removals', 1, tree, kitDrop)
   rmSync(join(tree, kitDrop))
+  for (const [file, dir] of [
+    ['configs/wrangler.toml', `../${STARTER}/migrations`],
+    ['config/product/wrangler.toml', `../../${STARTER}/dist/migrations`],
+  ]) {
+    plant(tree, `${STARTER}/dist/migrations/0001.sql`, 'not SQL')
+    plant(tree, file, `d1_databases = [{ migrations_dir = "${dir}" }]`)
+    expect(
+      `non-App config ${file} cannot name an omitted journal`,
+      1,
+      tree,
+      `${file}: refuses a migration journal under omitted Kit App starter-api`,
+    )
+    rmSync(join(tree, file))
+  }
   const product = 'apps/product-api'
   const configPath = `${product}/wrangler.toml`
   plant(tree, configPath, 'd1_databases = [')

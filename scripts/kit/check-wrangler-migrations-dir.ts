@@ -1,12 +1,12 @@
 #!/usr/bin/env bun
-// Fail closed if a Wrangler config or its D1 migration path uses packages/.
+// Fail closed if a Wrangler config or its D1 migration path uses packages/ or an omitted App.
 import { statSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
-import { loadKitApps } from './lib/kit-apps.ts'
+import { dirname, resolve } from 'node:path'
 import {
   d1MigrationDirs,
+  type JournalPathGuard,
   resolveMissing,
-  wranglerConfigs,
+  wranglerOmissionPolicy,
   wranglerRealpath,
 } from './lib/wrangler-d1.ts'
 
@@ -21,12 +21,18 @@ if (rootOverride?.includes('\uFFFD')) {
   process.exit(2)
 }
 
-function checkDir(file: string, configDir: string, raw: string, packages: string): boolean {
+function checkDir(
+  file: string,
+  configDir: string,
+  raw: string,
+  packages: string,
+  guard: JournalPathGuard | undefined,
+): boolean {
   let resolved: string
   try {
-    resolved = resolveMissing(configDir, raw)
+    resolved = resolveMissing(configDir, raw, guard)
   } catch (error) {
-    report(error)
+    report(guard ? `${file}: ${message(error)}` : error)
     console.error(`error: ${file}: cannot resolve migrations_dir=${raw}`)
     return false
   }
@@ -38,7 +44,7 @@ function checkDir(file: string, configDir: string, raw: string, packages: string
   return false
 }
 
-function checkConfig(file: string, packages: string) {
+function checkConfig(file: string, packages: string, guard: JournalPathGuard | undefined) {
   const configDir = wranglerRealpath(dirname(file))
   if (within(packages, configDir)) {
     console.error(`error: ${file}: wrangler config lives under packages/ (sketch SQL apply path)`)
@@ -54,8 +60,10 @@ function checkConfig(file: string, packages: string) {
   }
   // The previous parser CLI carried one directory per line. Keep its decisions for multiline values.
   const rawDirs = dirs.flatMap((dir) => dir.split('\n')).filter(Boolean)
+  // An omitted path can itself contain a newline; check that literal value as well.
+  if (guard) rawDirs.push(...dirs.filter((dir) => dir.includes('\n')))
   let valid = true
-  for (const raw of rawDirs) if (!checkDir(file, configDir, raw, packages)) valid = false
+  for (const raw of rawDirs) if (!checkDir(file, configDir, raw, packages, guard)) valid = false
   return { checked: rawDirs.length, valid }
 }
 
@@ -69,13 +77,10 @@ function main(): number {
     return 1
   }
   const packages = wranglerRealpath(`${root}/packages`)
-  const { omitted } = loadKitApps(root)
-  for (const app of omitted)
+  const policy = wranglerOmissionPolicy(root)
+  for (const app of policy.omitted)
     console.log(`wrangler-migrations:check: skipped config discovery for omitted Kit App ${app}`)
-  const excluded = omitted.length
-    ? new Set(omitted.map((app) => join(root, 'apps', app)))
-    : undefined
-  const configs = wranglerConfigs(root, excluded)
+  const configs = policy.configs()
   if (!configs.length) {
     report('no wrangler config found — the scan is blind')
     return 1
@@ -89,7 +94,7 @@ function main(): number {
   let checked = 0
   let status = 0
   for (const file of configs) {
-    const result = checkConfig(file, packages)
+    const result = checkConfig(file, packages, policy.guard)
     checked += result.checked
     if (!result.valid) status = 1
   }
