@@ -537,56 +537,184 @@ const runBan = (dir: string, overrides: NodeJS.ProcessEnv = {}, mergeOutput = tr
     mergeOutput,
   })
 
-function checkBanlistGlobalIgnores(
-  ignoredRepo: string,
+function checkBanlistTrackedFiles(
   tmp: string,
+  scanners: ReadonlyArray<readonly [tool: string, path: string | undefined]>,
   expect: Expect,
   suite: SelfTestSuite,
 ) {
-  git(ignoredRepo, 'init', '-q')
-  write(ignoredRepo, 'packages/ban-probe.ts', 'export const leak = "share-mcp"\n')
-  git(ignoredRepo, 'add', 'packages/ban-probe.ts')
-  write(ignoredRepo, '.gitignore', '/packages/checkout-ignored.ts\n')
-  write(ignoredRepo, 'packages/checkout-ignored.ts', 'export const leak = "share-mcp"\n')
-  const home = join(tmp, 'ban-rg-home')
-  const xdgHome = join(tmp, 'ban-rg-xdg-home')
-  const xdgConfig = join(tmp, 'ban-rg-xdg-config')
-  const exclude = 'ban-probe.ts\n'
-  write(home, 'excludes', exclude)
+  const parent = join(tmp, 'ban-ignore-parent')
+  const dir = join(parent, 'checkout')
+  copy(dir, zones)
+  mkdirSync(join(dir, 'apps'))
+  git(dir, 'init', '-q')
+
+  const leak = 'export const leak = "share-mcp"\n'
+  const rules = [
+    ['parent-ignore', parent, '.ignore'],
+    ['parent-rgignore', parent, '.rgignore'],
+    ['local-exclude', dir, '.git/info/exclude'],
+    ['nested-rgignore', dir, 'packages/core/.rgignore'],
+    ['nested-ignore', dir, 'packages/core/.ignore'],
+    ['nested-gitignore', dir, 'packages/core/.gitignore'],
+  ] as const
+  const ignoredBuild = 'packages/core/build/output.ts'
+  const trackedBuild = 'packages/core/build/fixture.ts'
+  const ordinary = 'packages/core/untracked-ordinary.ts'
+  const global = 'packages/core/global-exclude'
+  const tracked = [
+    trackedBuild,
+    `${global}-tracked.ts`,
+    ...rules.map(([source]) => `packages/core/${source}-tracked.ts`),
+  ]
+  const untracked = [
+    ordinary,
+    `${global}-untracked.ts`,
+    // Checkout .gitignore rules may still filter files that have not been added to Git.
+    ...rules
+      .filter(([, , file]) => !file.endsWith('/.gitignore'))
+      .map(([source]) => `packages/core/${source}-untracked.ts`),
+  ]
+  for (const file of tracked) write(dir, file, leak)
+  write(dir, '.gitignore', '/packages/core/build/\n')
+  git(dir, 'add', '.gitignore', ...tracked.filter((file) => file !== trackedBuild))
+  git(dir, 'add', '-f', trackedBuild)
+  for (const file of [...untracked, ignoredBuild]) write(dir, file, leak)
+  for (const [source, owner, file] of rules) write(owner, file, `${source}-*.ts\n`)
+
+  const home = join(tmp, 'ban-global-home')
+  const xdg = join(tmp, 'ban-global-xdg')
+  const exclusion = 'global-exclude-*.ts\n'
+  write(home, 'excludes', exclusion)
   git(
-    ignoredRepo,
+    dir,
     'config',
     '--file',
     join(home, '.gitconfig'),
     'core.excludesFile',
     join(home, 'excludes'),
   )
-  mkdirSync(xdgHome)
-  write(xdgConfig, 'git/ignore', exclude)
-  const hasRg = Boolean(Bun.which('rg'))
-  for (const [source, fixtureHome, configHome] of [
-    ['core.excludesFile', home, home],
-    ['XDG Git ignore', xdgHome, xdgConfig],
-  ]) {
-    const name = `banlist rejects a tracked Package file hidden by ${source} but keeps checkout ignores`
-    if (!hasRg) {
-      suite.skip(`${name} (requires rg)`)
+  write(xdg, 'git/ignore', exclusion)
+
+  const special = join(tmp, 'ban-checkout-paths')
+  copy(special, zones)
+  mkdirSync(join(special, 'apps'))
+  git(special, 'init', '-q')
+  const newline = 'packages/core/line\nbreak.ts'
+  write(special, newline, 'export const newlineProbe = "share-mcp"\n')
+  git(special, 'add', '--', newline)
+
+  write(tmp, 'ban-outside/source.ts', 'export const outsideProbe = "share-mcp"\n')
+  const links = [
+    ['tracked', 'packages/linked-dir', join(tmp, 'ban-outside')],
+    ['untracked', 'packages/linked-file.ts', join(tmp, 'ban-outside/source.ts')],
+  ].map(([kind, file, target]) => {
+    const checkout = join(tmp, `ban-checkout-${kind}-link`)
+    copy(checkout, zones)
+    mkdirSync(join(checkout, 'apps'))
+    mkdirSync(join(checkout, 'packages'))
+    git(checkout, 'init', '-q')
+    symlinkSync(target, join(checkout, file))
+    if (kind === 'tracked') git(checkout, 'add', '--', file)
+    return { checkout, file, kind }
+  })
+
+  const raw = join(tmp, 'ban-checkout-raw-path')
+  if (process.platform === 'linux') {
+    copy(raw, zones)
+    mkdirSync(join(raw, 'apps'))
+    mkdirSync(join(raw, 'packages'))
+    git(raw, 'init', '-q')
+    const result = run(
+      '/bin/bash',
+      [
+        '-c',
+        `file="packages/"$'\\377'".ts"
+printf 'share-mcp\\n' > "$file" && git add -- "$file"`,
+      ],
+      { cwd: raw, env },
+    )
+    assert.equal(result.code, 0, result.stderr)
+  }
+
+  for (const [tool, path] of scanners) {
+    if (!path) {
+      suite.skip(`banlist Git inventory fixtures (requires ${tool})`)
       continue
     }
-    expect(
-      name,
-      () =>
-        runBan(ignoredRepo, {
-          HOME: fixtureHome,
-          XDG_CONFIG_HOME: configHome,
-          GIT_CONFIG_GLOBAL: undefined,
-          RIPGREP_CONFIG_PATH: undefined,
-        }),
-      1,
-      /packages\/ban-probe\.ts:1:.*\nBANLIST HIT: pattern \/share-mcp\/ under packages/,
-      /checkout-ignored\.ts/,
-    )
+    for (const [source, fixtureHome, configHome] of [
+      ['core.excludesFile', home, home],
+      ['XDG Git ignore', dir, xdg],
+    ]) {
+      suite.test(
+        `banlist (${tool}) finds tracked and untracked leaks despite ${source} and local ignores`,
+        () => {
+          const result = runBan(
+            dir,
+            {
+              PATH: path,
+              HOME: fixtureHome,
+              XDG_CONFIG_HOME: configHome,
+              GIT_CONFIG_GLOBAL: undefined,
+              RIPGREP_CONFIG_PATH: undefined,
+            },
+            false,
+          )
+          assert.equal(result.code, 1, result.stdout + result.stderr)
+          assert.match(result.stderr, /BANLIST HIT: pattern \/share-mcp\/ under packages/)
+          const missing = [...tracked, ...untracked].filter(
+            (file) => !result.stdout.includes(`${file}:1:`),
+          )
+          assert.deepEqual(missing, [], result.stdout + result.stderr)
+          assert.ok(!result.stdout.includes(ignoredBuild), result.stdout)
+        },
+      )
+    }
+    suite.test(`banlist (${tool}) scans a tracked filename containing a newline`, () => {
+      const result = runBan(special, { PATH: path, RIPGREP_CONFIG_PATH: undefined }, false)
+      assert.equal(result.code, 1, result.stdout + result.stderr)
+      assert.match(result.stdout, /newlineProbe = "share-mcp"/)
+      assert.match(result.stderr, /BANLIST HIT: pattern \/share-mcp\/ under packages/)
+    })
+    for (const { checkout, file, kind } of links) {
+      suite.test(
+        `banlist (${tool}) refuses a ${kind} checkout symlink instead of following it`,
+        () => {
+          const result = runBan(checkout, { PATH: path, RIPGREP_CONFIG_PATH: undefined }, false)
+          assert.equal(result.code, 1, result.stdout + result.stderr)
+          assert.ok(
+            result.stderr.includes(`not a regular file in Git inventory: ${file}`),
+            result.stderr,
+          )
+          assert.doesNotMatch(
+            result.stdout + result.stderr,
+            /outsideProbe|check-banned-strings: OK/,
+          )
+        },
+      )
+    }
+    if (process.platform === 'linux')
+      expect(
+        `banlist (${tool}) refuses a non-UTF-8 tracked path instead of skipping it`,
+        () => runBan(raw, { PATH: path, RIPGREP_CONFIG_PATH: undefined }),
+        1,
+        /non-UTF-8 path in Git inventory/,
+        /check-banned-strings: OK/,
+      )
   }
+}
+
+function scannerFixturePath(tmp: string, tool: string) {
+  const executable = Bun.which(tool)
+  if (!executable) return
+  const git = Bun.which('git')
+  assert.ok(git)
+  const bin = join(tmp, `ban-${tool}-bin`)
+  mkdirSync(bin)
+  symlinkSync(executable, join(bin, tool))
+  symlinkSync(git, join(bin, 'git'))
+  symlinkSync('/bin/sh', join(bin, 'sh'))
+  return bin
 }
 
 function banlistCases(tmp: string, expect: Expect, suite: SelfTestSuite) {
@@ -603,7 +731,39 @@ function banlistCases(tmp: string, expect: Expect, suite: SelfTestSuite) {
   }
   checkBanlistCdpath(rgFixture('cdpath'), tmp, expect)
 
-  checkBanlistGlobalIgnores(rgFixture('global-ignore'), tmp, expect, suite)
+  const rgPath = scannerFixturePath(tmp, 'rg')
+  const grepPath = scannerFixturePath(tmp, 'grep')
+  checkBanlistTrackedFiles(
+    tmp,
+    [
+      ['rg', rgPath],
+      ['grep', grepPath],
+    ],
+    expect,
+    suite,
+  )
+
+  function checkConfiguredSearch(path: string | undefined) {
+    if (!path) {
+      suite.skip('banlist ignores suppressing and missing RIPGREP_CONFIG_PATH (requires rg)')
+      return
+    }
+    const config = rgFixture('ignored-config')
+    write(config, 'packages/config-probe.ts', 'export const leak = "share-mcp"\n')
+    write(config, 'rg.conf', '--glob\n!**\n')
+    for (const [source, file] of [
+      ['a config excluding every file', 'rg.conf'],
+      ['a missing config', 'absent.conf'],
+    ])
+      expect(
+        `banlist ignores ${source} in RIPGREP_CONFIG_PATH`,
+        () => runBan(config, { PATH: path, RIPGREP_CONFIG_PATH: file }),
+        1,
+        /packages\/config-probe\.ts:1:.*\nBANLIST HIT: pattern \/share-mcp\/ under packages/,
+        /rg failed|check-banned-strings: OK/,
+      )
+  }
+  checkConfiguredSearch(rgPath)
 
   for (const token of ['private_acl', 'SLUG_EXISTS', 'share-mcp']) {
     for (const test of [false, true]) {
@@ -715,7 +875,7 @@ function banlistCases(tmp: string, expect: Expect, suite: SelfTestSuite) {
     emptyPath,
     'rg',
     `case " $* " in
-  *" -i share-mcp packages ") exec /bin/grep -in share-mcp packages/core/leak.ts ;;
+  *" share-mcp "*) exec /bin/grep -in share-mcp packages/core/leak.ts ;;
   *) exit 1 ;;
 esac`,
   )
@@ -734,7 +894,7 @@ esac`,
     dotDot,
     'target/rg',
     `case " $* " in
-  *" -i share-mcp packages ") printf 'selected target rg\\n' ;;
+  *" share-mcp "*) printf 'selected target rg\\n' ;;
   *) exit 1 ;;
 esac`,
   )
@@ -755,16 +915,12 @@ esac`,
     assert.equal(unset.stdout, 'check-banned-strings: OK\n')
   })
 
-  if (process.platform === 'linux') {
+  function checkRawRoots() {
     const roots = join(tmp, 'ban-raw-root')
     const clean = join(roots, '\uFFFD')
     copy(clean, zones)
     mkdirSync(join(clean, 'packages'))
     mkdirSync(join(clean, 'apps'))
-    writeRg(clean, 'bin/rg', 'exit 1')
-    mkdirSync(join(clean, 'grepbin'))
-    symlinkSync('/bin/grep', join(clean, 'grepbin/grep'))
-    write(clean, 'rg.conf', '')
     const banPath = 'scripts/kit/check-banned-strings.ts'
     for (const file of [banPath, 'scripts/kit/lib/kit-apps.ts', 'scripts/kit/lib/physical-path.ts'])
       copy(clean, file)
@@ -775,7 +931,7 @@ esac`,
 /bin/cp "$2" "$raw/config/kit/zero-edit-zones.json" &&
 /bin/cp -R "$3" "$raw/scripts" &&
 /bin/ln -s "$raw" "$1/link" &&
-: > "$raw/rg.conf" &&
+printf '%s\\n' --glob '!**' > "$raw/rg.conf" &&
 printf 'share-mcp\\n' > "$raw/packages/leak.ts"`,
       'raw-root-fixture',
       roots,
@@ -790,13 +946,17 @@ printf 'share-mcp\\n' > "$raw/packages/leak.ts"`,
           '-c',
           `raw="$1/"$'\\377'
 entry="$3"
+rgPath="$4"
+grepPath="$5"
 ${setup}
-shift 3
+shift 5
 exec "$@" "$entry"`,
           'raw-root-test',
           roots,
           clean,
           ban,
+          rgPath ?? '',
+          grepPath ?? '',
           process.execPath,
           ...gate.flags,
         ],
@@ -849,37 +1009,39 @@ exec "$@" "$entry"`,
       0,
       /^check-banned-strings: OK\n$/,
     )
-    expect(
-      'banlist refuses a raw RIPGREP_CONFIG_PATH when rg is selected',
-      () =>
-        runRawRoot('export PATH="$2/bin" ZERO_EDIT_ROOT="$2" RIPGREP_CONFIG_PATH="$raw/rg.conf"'),
-      1,
-      /check-banned-strings: non-UTF-8 path in RIPGREP_CONFIG_PATH/,
-      /check-banned-strings: OK/,
-    )
-    expect(
-      'banlist refuses a UTF-8 alias to a raw-byte rg config file',
-      () =>
-        runRawRoot('export PATH="$2/bin" ZERO_EDIT_ROOT="$2" RIPGREP_CONFIG_PATH=../link/rg.conf'),
-      1,
-      /check-banned-strings: non-UTF-8 path in \.\.\/link\/rg\.conf/,
-      /check-banned-strings: OK/,
-    )
-    expect(
-      'banlist leaves a missing UTF-8 config to rg',
-      () => runRawRoot('export PATH="$2/bin" ZERO_EDIT_ROOT="$2" RIPGREP_CONFIG_PATH=absent'),
-      0,
-      /^check-banned-strings: OK\n$/,
-    )
-    expect(
-      'banlist ignores RIPGREP_CONFIG_PATH when it falls back to grep',
-      () =>
-        runRawRoot(
-          'export PATH="$2/grepbin" ZERO_EDIT_ROOT="$2" RIPGREP_CONFIG_PATH="$raw/rg.conf"',
-        ),
-      0,
-      /^check-banned-strings: OK\n$/,
-    )
+    write(clean, 'packages/config-probe.ts', 'export const leak = "share-mcp"\n')
+    const configHit =
+      /packages\/config-probe\.ts:1:.*\nBANLIST HIT: pattern \/share-mcp\/ under packages/
+    if (rgPath) {
+      for (const [source, config] of [
+        ['a raw path', '"$raw/rg.conf"'],
+        ['a UTF-8 alias to a raw path', '../link/rg.conf'],
+      ])
+        expect(
+          `banlist ignores ${source} in RIPGREP_CONFIG_PATH with rg`,
+          () =>
+            runRawRoot(`export PATH="$rgPath" ZERO_EDIT_ROOT="$2" RIPGREP_CONFIG_PATH=${config}`),
+          1,
+          configHit,
+          /rg failed|non-UTF-8|check-banned-strings: OK/,
+        )
+    } else suite.skip('banlist ignores raw RIPGREP_CONFIG_PATH with rg (requires rg)')
+    if (grepPath)
+      expect(
+        'banlist ignores raw RIPGREP_CONFIG_PATH when it falls back to grep',
+        () =>
+          runRawRoot(
+            'export PATH="$grepPath" ZERO_EDIT_ROOT="$2" RIPGREP_CONFIG_PATH="$raw/rg.conf"',
+          ),
+        1,
+        configHit,
+        /grep failed|non-UTF-8|check-banned-strings: OK/,
+      )
+    else suite.skip('banlist ignores raw RIPGREP_CONFIG_PATH with grep (requires grep)')
+  }
+
+  if (process.platform === 'linux') {
+    checkRawRoots()
 
     const raw = rgFixture('raw-path-\uFFFD')
     const replacement = join(raw, '�')
@@ -890,7 +1052,7 @@ exec "$@" "$entry"`,
       raw,
       '�/rg',
       `case " $* " in
-  *" -i share-mcp packages ") exec /bin/grep -in share-mcp packages/core/leak.ts ;;
+  *" share-mcp "*) exec /bin/grep -in share-mcp packages/core/leak.ts ;;
   *) exit 1 ;;
 esac`,
     )
@@ -1102,7 +1264,7 @@ printf 'shell fallback ran\\n'
     noisyMiss,
     'bin/rg',
     `case " $* " in
-  *" -i share-mcp packages ")
+  *" share-mcp "*)
     printf 'stdout context\\n'
     printf 'warning: incomplete search\\n  detail\\n\\n' >&2
     ;;

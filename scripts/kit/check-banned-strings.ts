@@ -1,10 +1,12 @@
 #!/usr/bin/env bun
-import { statSync } from 'node:fs'
+import { lstatSync, statSync } from 'node:fs'
+import { dirname } from 'node:path'
 import { kitAppNames } from './lib/kit-apps'
 import {
   assertChildPath,
   assertEntryPath,
   checkedEnvPath,
+  decodePath,
   defaultLogicalRoot,
   physicalPath,
   resolveLogicalPath,
@@ -26,11 +28,17 @@ const banned = [
 ]
 const zones = 'config/kit/zero-edit-zones.json'
 const excludedDirs = ['.git', 'node_modules', 'dist', '.wrangler']
-const rgArgs = [
+const rgFileArgs = ['-nHi', '--no-config', '--no-ignore']
+const rgWalkArgs = [
   '-n',
   '--hidden',
+  '--no-config',
+  '--no-ignore-parent',
+  '--no-ignore-dot',
+  '--no-ignore-exclude',
   '--no-ignore-global',
   ...excludedDirs.flatMap((dir) => ['--glob', `!**/${dir}/**`]),
+  '-i',
 ]
 const grepArgs = ['-RInE', ...excludedDirs.map((dir) => `--exclude-dir=${dir}`)]
 
@@ -92,39 +100,133 @@ async function main() {
   return scan(apps, cwd)
 }
 
-function checkRgConfig() {
-  const config = checkedEnvPath('RIPGREP_CONFIG_PATH', process.env.RIPGREP_CONFIG_PATH)
-  if (!config) return
-  try {
-    physicalPath(config)
-  } catch (error) {
-    // Let rg retain ownership of its diagnostics for a missing configuration.
-    const { code } = error as NodeJS.ErrnoException
-    if (code !== 'ENOENT' && code !== 'ENOTDIR') throw error
+function gitRoot(cwd: string): string | undefined {
+  for (let dir = cwd; ; dir = dirname(dir)) {
+    if (lstatSync(`${dir}/.git`, { throwIfNoEntry: false })) return dir
+    if (dirname(dir) === dir) return
+  }
+}
+
+function gitFiles(cwd: string): string[] | undefined {
+  const root = gitRoot(cwd)
+  if (root === undefined) return
+  const git = resolveTool('git', cwd)
+  if (!git) throw new Error('Git is required to enumerate the checkout')
+  assertChildPath()
+  const { stdout, stderr, exitCode } = Bun.spawnSync(
+    [
+      git,
+      `--work-tree=${root}`,
+      '-c',
+      'core.fsmonitor=false',
+      '-c',
+      'core.untrackedCache=false',
+      'ls-files',
+      '-z',
+      '--cached',
+      '--others',
+      '--exclude-per-directory=.gitignore',
+      '--',
+      'packages',
+      'apps',
+      ...excludedDirs.map((dir) => `:(exclude,glob)**/${dir}/**`),
+    ],
+    {
+      cwd,
+      env: { GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_OPTIONAL_LOCKS: '0' },
+    },
+  )
+  if (exitCode !== 0 || stderr.length > 0) {
+    throw new Error(`cannot enumerate the Git inventory: ${stderr.toString().trim()}`)
+  }
+  const dirs = new Map<string, boolean>()
+  const paths = new Set<string>()
+  let start = 0
+  while (start < stdout.length) {
+    const end = stdout.indexOf(0, start)
+    if (end === -1) throw new Error('unterminated path in Git inventory')
+    const path = decodePath(stdout.subarray(start, end), 'Git inventory')
+    if (inventoryFile(path, dirs)) paths.add(path)
+    start = end + 1
+  }
+  return [...paths]
+}
+
+function inventoryFile(path: string, dirs: Map<string, boolean>): boolean {
+  if (!/^(?:apps|packages)(?:\/|$)/.test(path) || /(?:^|\/)\.{1,2}(?:\/|$)/.test(path)) {
+    throw new Error(`unexpected path in Git inventory: ${path}`)
+  }
+  if (!inventoryDir(dirname(path), dirs)) return false
+  const info = lstatSync(path, { throwIfNoEntry: false })
+  if (!info) return false // A deleted working file has no contents to search.
+  if (!info.isFile()) throw new Error(`not a regular file in Git inventory: ${path}`)
+  return true
+}
+
+function inventoryDir(path: string, dirs: Map<string, boolean>): boolean {
+  if (path === '.') return true
+  const existing = dirs.get(path)
+  if (existing !== undefined) return existing
+  if (!inventoryDir(dirname(path), dirs)) return false
+  const info = lstatSync(path, { throwIfNoEntry: false })
+  if (info && !info.isDirectory()) throw new Error(`not a directory in Git inventory: ${path}`)
+  dirs.set(path, info !== undefined)
+  return info !== undefined
+}
+
+function scopedBatches(files: string[] | undefined, roots: string[]): string[][] {
+  if (files === undefined) return [roots]
+  // Preserve the R2 diagnostic on missing roots; a known empty scope needs no invocation.
+  const scoped = roots.filter((root) => !stat(root))
+  for (const file of files) {
+    if (roots.some((root) => file === root || file.startsWith(`${root}/`))) scoped.push(file)
+  }
+  const batches: string[][] = []
+  let count = 0
+  let batch: string[] = []
+  for (const file of scoped) {
+    const bytes = Buffer.byteLength(file) + 1
+    if (count + bytes > 32 * 1024 && batch.length > 0) {
+      batches.push(batch)
+      batch = []
+      count = 0
+    }
+    count += bytes
+    batch.push(file)
+  }
+  if (batch.length > 0) batches.push(batch)
+  return batches
+}
+
+function searchTool(cwd: string, explicit: boolean) {
+  const rg = resolveTool('rg', cwd)
+  if (rg) return { tool: 'rg', executable: rg, baseArgs: explicit ? rgFileArgs : rgWalkArgs }
+  // Preserve grep's case-sensitive fallback.
+  return {
+    tool: 'grep',
+    executable: resolveTool('grep', cwd),
+    baseArgs: explicit ? ['-InHE', '-e'] : [...grepArgs, '-e'],
   }
 }
 
 async function scan(apps: string[], cwd: string) {
-  let tool = 'rg'
-  let executable: string | undefined
+  let files: string[] | undefined
+  let runner: { tool: string; executable: string | undefined; baseArgs: string[] }
   try {
-    executable = resolveTool(tool, cwd)
-    if (!executable) {
-      tool = 'grep'
-      executable = resolveTool(tool, cwd)
-    } else checkRgConfig()
-    if (executable) assertChildPath()
+    files = gitFiles(cwd)
+    runner = searchTool(cwd, files !== undefined)
+    if (runner.executable) assertChildPath()
   } catch (error) {
     console.error('check-banned-strings:', (error as Error).message)
     return 1
   }
-  // Preserve grep's case-sensitive fallback.
-  const baseArgs = tool === 'rg' ? [...rgArgs, '-i'] : [...grepArgs, '-e']
+  const { tool, executable, baseArgs } = runner
   let failed = false
 
   async function search(pattern: string, paths: string[]) {
     if (!executable) throw new Error(`Executable not found in $PATH: ${tool}`)
-    const child = Bun.spawn([executable, ...baseArgs, pattern, ...paths], {
+    const operands = files === undefined ? paths : ['--', ...paths]
+    const child = Bun.spawn([executable, ...baseArgs, pattern, ...operands], {
       stdin: 'ignore',
       stdout: 'pipe',
       stderr: 'pipe',
@@ -139,6 +241,15 @@ async function scan(apps: string[], cwd: string) {
   }
 
   async function check(
+    pattern: string,
+    batches: string[][],
+    diagnostic: string,
+    filter?: (hits: Buffer) => Buffer,
+  ) {
+    for (const batch of batches) await checkBatch(pattern, batch, diagnostic, filter)
+  }
+
+  async function checkBatch(
     pattern: string,
     paths: string[],
     diagnostic: string,
@@ -165,15 +276,16 @@ async function scan(apps: string[], cwd: string) {
   for (const target of ['packages', ...apps.map((app) => `apps/${app}`)]) {
     const info = stat(target)
     if (!(info?.isDirectory() || info?.isFile())) continue
+    const batches = scopedBatches(files, [target])
     for (const pattern of banned) {
-      await check(pattern, [target], `BANLIST HIT: pattern /${pattern}/ under ${target}`)
+      await check(pattern, batches, `BANLIST HIT: pattern /${pattern}/ under ${target}`)
     }
   }
 
   // The R2 prefix check also applies to Product Apps and requires both roots to exist.
   await check(
     `joinObjectKey\\(['"]share`,
-    ['packages', 'apps'],
+    scopedBatches(files, ['packages', 'apps']),
     'BANLIST HIT: R2 share/ prefix in code',
   )
 
@@ -181,7 +293,7 @@ async function scan(apps: string[], cwd: string) {
   if (stat(looseScope)?.isDirectory()) {
     await check(
       '\\.loose\\(',
-      [looseScope],
+      scopedBatches(files, [looseScope]),
       `BANLIST HIT: .loose() under ${looseScope} (ADR-0014 D6). Declare the exact fields the handler returns.`,
     )
   }
@@ -190,7 +302,7 @@ async function scan(apps: string[], cwd: string) {
   if (stat(meScope)?.isDirectory()) {
     await check(
       '/api/me',
-      [meScope],
+      scopedBatches(files, [meScope]),
       `BANLIST HIT: /api/me under ${meScope} outside lib/auth.ts (M-14). Use fetchMe.`,
       filterMeHits,
     )
