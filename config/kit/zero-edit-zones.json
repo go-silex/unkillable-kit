@@ -14,7 +14,7 @@
     ".lefthook/",
     "tooling/"
   ],
-  "omittable_apps": [],
+  "omittable_apps": ["example-web", "starter-api", "starter-web", "mcp-example"],
   "protected_files": [
     "lefthook.yml",
     "package.json",

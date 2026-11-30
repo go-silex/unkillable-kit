@@ -13,6 +13,8 @@ supersedes_notes: >
   zero-edit enforces.
   2026-11-30: ADR-0027 tranche 0 — D1 places the Kit SQL source bytes in
   `packages/db/kit-schema/`, outside the three namespace trees.
+  2026-11-30: ADR-0027 tranche 1 — D2 permits declared Kit App omissions and
+  D7 records the policy and declaration paths.
 related:
   - docs/kit/architecture/adr/0001-primary-axis-packages-compose-apps.md
   - docs/kit/architecture/adr/0008-kit-schema-identity-product-compose.md
@@ -85,6 +87,9 @@ Entries today: `docs/agents/issue-tracker.md` (omp-build `/feature`, `dev-review
   Every other `apps/` directory is a product app, `apps/example-acme-api` included; adding or retiring a kit app is one edit of the list.
   `check-zero-edit-zones`, `check-migrations-contract`, `extract-dry-run`, `check-banned-strings` and `kit-schema-sync` read that list; the lifecycle tools share `scripts/kit/lib/kit-apps.ts`.
   Not yet migrated: the product exemption registers (`check_file_length.ts`, `check_folder_size.ts`, `check-import-boundaries.ts`) still recognise a product-app path by name (Roxabi/roxabi-boilerplate-cf#327).
+  A Product may omit a Kit App that `omittable_apps` names by declaring it in `config/product/omitted-kit-apps.json` (ADR-0027).
+  Zero-edit then accepts only the deletion of inherited paths under that prefix, and the loader enforces ADR-0027 D3 for leftovers on disk; an undeclared deletion stays forbidden.
+  Omitting removes an App from one Product; retiring removes it from the Kit list for every Product.
 - `apps/<product>-*`: product.
 - `tooling/`: kit-owned prefix; its taxonomy is left to a later decision.
 - `tools/`: not a polarity root. It stays absent or empty; there is no `tools/kit`, no `tools/product` and no permanent wrapper. `extract-dry-run` fails closed on any entry.
@@ -186,6 +191,7 @@ The gate proves structural classification, not that no kit content was misplaced
 
 Zones, policy and kit-origin allowlist: `config/kit/zero-edit-zones.json`. Exceptions: `config/product/zero-edit-exceptions.json`, template `config/kit/zero-edit-exceptions.example.json`.
 Marker: `config/product/inheritance.json`. Checker: `scripts/kit/check-zero-edit-zones.ts`. Contract: [`product-consumer-contract.md`](../../product-consumer-contract.md).
+Omission: `omittable_apps` in the zones file; declaration `config/product/omitted-kit-apps.json`.
 
 ### D8 — Mirror fidelity (explicit non-claim)
 

@@ -26,6 +26,14 @@ _Avoid_: library, lib, module, service
 A deployable that composes Packages — a Worker, a single-page app, or an MCP server. A Product's own deployables are Apps too.
 _Avoid_: GitHub App, npm package, service, project, site
 
+**Kit App**:
+An App the Kit owns, an Example App or a starter. A Product carries it unchanged or omits it.
+_Avoid_: template
+
+**Omitted Kit App**:
+A Kit App that a Product has declared it does not carry. The Product holds none of its files and none of its proofs; the Kit still proves it.
+_Avoid_: retired, removed, skipped
+
 **Example App**:
 A Kit-owned App whose only purpose is to exercise Packages against real interfaces. It is synthetic, never a starting copy for a Product, and never evidence that a Product has adopted the Kit.
 _Avoid_: Proof App, template, starter, clone source
