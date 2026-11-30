@@ -36,14 +36,16 @@
 # `libc` / `hasInstallScript` on every row it writes. The Kit's lock-provenance:check refuses rows
 # without them, so every Kit Bun PR fails until a maintainer regenerates its lock from the base
 # lock with the pinned Bun; `bun install` on the PR lock keeps the stripped rows. With the PR
-# rebased on main (`@dependabot rebase`):
-#   gh pr checkout "$PR_NUMBER" && git fetch origin main &&
+# rebased on main (`@dependabot rebase`), in a clean checkout:
+#   test -z "$(git status --porcelain)" && gh pr checkout "$PR_NUMBER" &&
+#   git fetch origin +main:refs/remotes/origin/main &&
 #   git merge-base --is-ancestor origin/main HEAD &&
 #   [ "bun@$(bun --version)" = "$(jq -er .packageManager package.json)" ] &&
 #   git checkout origin/main -- bun.lock && bun install &&
-#   bun run lock-ranges:check && bun run lock-provenance:check
-# then commit bun.lock alone and review the entire lock diff in that maintainer-owned PR
-# (docs/kit/security-dependabot.md § Bun updates that drop lock metadata). Bypass neither check.
+#   git commit --only -m "chore(deps): regenerate Bun lockfile" -- bun.lock && git push
+# Pre-push then runs lock-provenance:check and lock-ranges:check on that commit. Review the entire
+# lock diff in that maintainer-owned PR (docs/kit/security-dependabot.md § Bun updates that drop
+# lock metadata). Bypass neither check.
 version: 2
 updates:
   - package-ecosystem: bun

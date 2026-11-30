@@ -88,7 +88,7 @@ GitHub docs: `cooldown` applies **only** to version updates, not security update
 The [Dependabot image](https://github.com/dependabot/dependabot-core/blob/main/bun/Dockerfile)
 pinned Bun 1.4.2 when checked. Locally it dropped `"trustedDependencies": []`
 (go-silex/unkillable-kit#134) and `libc` / `hasInstallScript` from every row it wrote; the
-pinned 1.4.5 `bun install` restores only the first. Products take Kit rows as new, so the Kit's
+pinned 1.4.5 restores only the first. Products take Kit rows as new, so the Kit's
 `lock-provenance:check` refuses them (go-silex/unkillable-kit#330): each Kit Bun PR fails
 until a maintainer regenerates it from the base lock.
 
@@ -96,17 +96,17 @@ Confirm [explicit withdrawal](./ci-app-setup.md#reviewed-head-authorization) of 
 and rebase the PR on `main` (`@dependabot rebase`). Set `PR_NUMBER` and run:
 
 ```bash
-gh pr checkout "${PR_NUMBER:?Set PR_NUMBER}" && git fetch origin main &&
+test -z "$(git status --porcelain)" && gh pr checkout "${PR_NUMBER:?Set PR_NUMBER}" &&
+  git fetch origin +main:refs/remotes/origin/main &&
   git merge-base --is-ancestor origin/main HEAD &&
   [ "bun@$(bun --version)" = "$(jq -er .packageManager package.json)" ] &&
   git checkout origin/main -- bun.lock && bun install &&
-  bun run lock-ranges:check && bun run lock-provenance:check &&
   git commit --only -m "chore(deps): regenerate Bun lockfile" -- bun.lock && git push
 ```
 
-Bun may pick a newer version the range and release-age gate admit. The commit triggers
-`FOREIGN_COMMIT`: get current-head proof and independent review of the **full** lock diff,
-then fresh admission by normal authorized landing; never add `reviewed` directly.
+Pre-push checks the commit. Bun may pick a newer version the range and age gate admit.
+The commit triggers `FOREIGN_COMMIT`: get current-head proof and independent review of the
+**full** lock diff, then fresh admission by normal authorized landing; never add `reviewed`.
 
 ## Automatic authorization
 
