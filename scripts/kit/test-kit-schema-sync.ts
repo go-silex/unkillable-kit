@@ -461,6 +461,30 @@ await lifecycleFixtures(import.meta.path, root, 'kit-schema-sync', (tmp, suite, 
     if (result.error) throw result.error
     return { code: result.status, output: result.stdout + result.stderr }
   }
+  suite.test('relative app refuses ambiguous CDPATH before a Kit root fallback', () => {
+    const target = 'apps/example-api'
+    assert.ok(!existsSync(join(tmp, target)))
+    assert.ok(existsSync(join(root, target)))
+    for (const [operand, cdpath, diagnostic] of [
+      [target, tmp, `ambiguous under CDPATH: ${target}; use ./${target} or an absolute path`],
+      [`./${target}`, tmp, 'refuse kit app apps/example-api (applied SSoT)'],
+      [target, '', 'refuse kit app apps/example-api (applied SSoT)'],
+    ] as const) {
+      const result = rawInvocation('export CDPATH=$1; shift; exec "$@"', [
+        cdpath,
+        process.execPath,
+        ...schemaFlags,
+        schemaScript,
+        '--app',
+        operand,
+        '--modules',
+        'core',
+        '--check',
+      ])
+      assert.equal(result.code, 1, result.output)
+      assert.equal(result.output.trimEnd(), `kit-schema-sync: ${diagnostic}`)
+    }
+  })
   suite.test('42 invalid physical cwd never aliases its literal replacement neighbor', () => {
     const parent = app('case42')
     const literal = join(parent, '\uFFFD')

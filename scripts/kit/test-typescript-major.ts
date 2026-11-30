@@ -219,6 +219,79 @@ exec "$@"`,
 export TS_MAJOR_ROOT="$TS_MAJOR_ROOT/missing/.."
 exec "$@"`,
   })
+  const dashCwd = join(scratch, 'dash-cwd')
+  const oldpwd = join(scratch, 'dash-oldpwd')
+  const home = join(scratch, 'dash-home')
+  const dashOperands = ['-', '--', '-P']
+  for (const [dir, pin] of [
+    ...dashOperands.map((operand) => [join(dashCwd, operand), '^7.0.2'] as const),
+    [oldpwd, '^6.0.2'] as const,
+    [home, '^5.9.3'] as const,
+  ]) {
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'package.json'), manifest(pin))
+    writeFileSync(join(dir, 'bun.lock'), lock7)
+  }
+  const runDash = (operand: string) =>
+    run(process.execPath, cli, {
+      cwd: dashCwd,
+      env: {
+        ...env,
+        PWD: dashCwd,
+        HOME: home,
+        CDPATH: undefined,
+        OLDPWD: oldpwd,
+        TS_MAJOR_ROOT: operand,
+      },
+    })
+  for (const operand of dashOperands) {
+    suite.test(`refuse the bare ${operand} Bash cd operand`, () => {
+      const result = runDash(operand)
+      assert.equal(result.code, 1, result.stdout + result.stderr)
+      assert.ok(
+        result.stderr.includes(
+          `ambiguous operand ${operand}; use ./${operand} or an absolute path`,
+        ),
+        result.stderr,
+      )
+      assert.doesNotMatch(result.stdout + result.stderr, /OK \(root exclusive|must match exclusive/)
+    })
+    suite.test(`scan the clean local directory using ./${operand}`, () => {
+      const result = runDash(`./${operand}`)
+      assert.equal(result.code, 0, result.stdout + result.stderr)
+      assert.ok(result.stdout.includes(success), result.stdout)
+    })
+  }
+
+  suite.test('refuse bare CDPATH redirection but accept explicit TypeScript roots', () => {
+    const clean = join(dashCwd, 'target')
+    const dirty = join(oldpwd, 'target')
+    for (const [directory, pin] of [
+      [clean, '^7.0.2'],
+      [dirty, '^6.0.2'],
+    ] as const) {
+      mkdirSync(directory)
+      writeFileSync(join(directory, 'package.json'), manifest(pin))
+      writeFileSync(join(directory, 'bun.lock'), lock7)
+    }
+    const launch = (operand: string) =>
+      run(process.execPath, cli, {
+        cwd: dashCwd,
+        env: { ...env, PWD: dashCwd, CDPATH: oldpwd, TS_MAJOR_ROOT: operand },
+      })
+    const result = launch('target')
+    assert.equal(result.code, 1, result.stdout + result.stderr)
+    assert.match(
+      result.stderr,
+      /ambiguous under CDPATH: target; use \.\/target or an absolute path/,
+    )
+    for (const operand of ['./target', clean]) {
+      const explicit = launch(operand)
+      assert.equal(explicit.code, 0, explicit.stdout + explicit.stderr)
+      assert.ok(explicit.stdout.includes(success), explicit.stdout)
+    }
+  })
+
   check(
     'reject malformed root JSON instead of approving its lock',
     { 'package.json': '{"devDependencies":{"typescript":"^7"}' },

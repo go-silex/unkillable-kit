@@ -345,14 +345,12 @@ function directoryRoot(path: string): string | undefined {
 function resolveBarRoot(cwd: string): string {
   const override = checkedEnvPath('BAR_SSOT_ROOT')
   const requestedRoot = override || defaultLogicalRoot(import.meta.dir)
+  // Bash checked the literal path but ran the plans after a logical cd.
+  const planRoot = override ? resolveLogicalPath(override, cwd) : undefined
   const root = directoryRoot(requestedRoot)
   if (root === undefined) throw new Error(`missing root ${requestedRoot}`)
-  if (override) {
-    // Bash checked the literal path but ran the plans after a logical cd.
-    const planRoot = resolveLogicalPath(override, cwd)
-    if (planRoot !== root && directoryRoot(planRoot) !== root) {
-      throw new Error(`logical and physical roots differ for ${override}`)
-    }
+  if (planRoot !== undefined && planRoot !== root && directoryRoot(planRoot) !== root) {
+    throw new Error(`logical and physical roots differ for ${override}`)
   }
   return root
 }

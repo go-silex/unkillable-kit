@@ -162,7 +162,7 @@ export function assertEntryPath(): void {
 }
 
 // Preserve Bash's logical `cd` only when PWD names the actual, decodable cwd.
-export function logicalCwd(physicalCwd = physicalPath('.')): string {
+function logicalCwd(physicalCwd = physicalPath('.')): string {
   const pwd = checkedEnvPath('PWD')
   if (!pwd?.startsWith('/') || pwd === physicalCwd) return physicalCwd
   let logical: ReturnType<typeof statSync>
@@ -175,7 +175,18 @@ export function logicalCwd(physicalCwd = physicalPath('.')): string {
   return logical.dev === cwd.dev && logical.ino === cwd.ino ? pwd : physicalCwd
 }
 
+export function assertLogicalOperand(path: string): void {
+  // Bash treats "-" as OLDPWD and leading hyphens as cd options, not directory names.
+  if (path.startsWith('-')) {
+    throw new Error(`ambiguous operand ${path}; use ./${path} or an absolute path`)
+  }
+  if (process.env.CDPATH && !isAbsolute(path) && !/^\.{1,2}(?:\/|$)/.test(path)) {
+    throw new Error(`ambiguous under CDPATH: ${path}; use ./${path} or an absolute path`)
+  }
+}
+
 export function resolveLogicalPath(path: string, physicalCwd?: string): string {
+  assertLogicalOperand(path)
   const absolute = isAbsolute(path) ? path : `${logicalCwd(physicalCwd)}/${path}`
   if (!/(?:^|\/)\.\.(?:\/|$)/.test(absolute)) return resolve(absolute)
 

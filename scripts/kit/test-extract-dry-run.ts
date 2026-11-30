@@ -431,6 +431,46 @@ function checkBanlistEntryAlias(logicalTarget: string, expect: Expect) {
   )
 }
 
+function checkBanlistCdpath(cwd: string, tmp: string, expect: Expect) {
+  const search = join(tmp, 'ban-cdpath-search')
+  const clean = join(cwd, 'target')
+  const dirty = join(search, 'target')
+  for (const dir of [clean, dirty]) {
+    copy(dir, zones)
+    mkdirSync(join(dir, 'apps'))
+    mkdirSync(join(dir, 'packages'))
+  }
+  write(cwd, 'packages/cwd.ts', 'private_acl\n')
+  write(dirty, 'packages/leak.ts', 'share-mcp\n')
+  const runCdpath = (dir: string, cdpath: string | undefined) =>
+    run(process.execPath, [...gate.flags, ban], {
+      cwd,
+      env: { ...env, PWD: cwd, ZERO_EDIT_ROOT: dir, CDPATH: cdpath },
+      mergeOutput: true,
+    })
+  expect(
+    'banlist refuses a bare override that CDPATH could redirect to a different tree',
+    () => runCdpath('target', search),
+    1,
+    /ambiguous under CDPATH: target; use \.\/target or an absolute path/,
+    /BANLIST HIT:|check-banned-strings: OK/,
+  )
+  for (const [label, dir, cdpath] of [
+    ['explicit relative root with CDPATH', './target', search],
+    ['absolute root with CDPATH', clean, search],
+    ['bare root with CDPATH unset', 'target', undefined],
+    ['bare root with CDPATH empty', 'target', ''],
+  ] as const) {
+    expect(
+      `banlist scans the clean local tree for ${label}`,
+      () => runCdpath(dir, cdpath),
+      0,
+      /check-banned-strings: OK/,
+      /BANLIST HIT:/,
+    )
+  }
+}
+
 function banlistCases(tmp: string, expect: Expect, suite: SelfTestSuite) {
   const runBan = (dir: string, overrides: NodeJS.ProcessEnv = {}, mergeOutput = true) =>
     run(process.execPath, [...gate.flags, ban], {
@@ -449,6 +489,8 @@ function banlistCases(tmp: string, expect: Expect, suite: SelfTestSuite) {
     mkdirSync(join(dir, 'apps'))
     return dir
   }
+  checkBanlistCdpath(rgFixture('cdpath'), tmp, expect)
+
   for (const token of ['private_acl', 'SLUG_EXISTS', 'share-mcp']) {
     for (const test of [false, true]) {
       const dir = join(tmp, `ban-${token}${test ? '-test' : ''}`)

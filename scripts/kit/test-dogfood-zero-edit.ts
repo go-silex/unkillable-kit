@@ -30,19 +30,19 @@ function git(tree: string, env: NodeJS.ProcessEnv, ...args: string[]) {
 }
 
 try {
-  await suite.test('live no_push proof honors global and numbered Git URL rewrites', () => {
-    const tree = join(tmp, 'live')
-    const gates = join(tree, 'scripts/kit')
-    mkdirSync(gates, { recursive: true })
-    git(tree, fixtureEnv, 'init', '-q')
-    git(tree, fixtureEnv, 'remote', 'add', 'upstream', 'https://example.invalid/upstream')
-    git(tree, fixtureEnv, 'remote', 'set-url', '--push', 'upstream', 'no_push')
-    mkdirSync(join(tree, 'config/product'), { recursive: true })
-    writeFileSync(join(tree, 'config/product/inheritance.json'), '{}\n')
-    for (const name of ['check-zero-edit-zones.ts', 'check-banned-strings.ts']) {
-      writeFileSync(join(gates, name), `console.log(${JSON.stringify(name)})\n`)
-    }
+  const tree = join(tmp, 'live')
+  const gates = join(tree, 'scripts/kit')
+  mkdirSync(gates, { recursive: true })
+  git(tree, fixtureEnv, 'init', '-q')
+  git(tree, fixtureEnv, 'remote', 'add', 'upstream', 'https://example.invalid/upstream')
+  git(tree, fixtureEnv, 'remote', 'set-url', '--push', 'upstream', 'no_push')
+  mkdirSync(join(tree, 'config/product'), { recursive: true })
+  writeFileSync(join(tree, 'config/product/inheritance.json'), '{}\n')
+  for (const name of ['check-zero-edit-zones.ts', 'check-banned-strings.ts']) {
+    writeFileSync(join(gates, name), `console.log(${JSON.stringify(name)})\n`)
+  }
 
+  await suite.test('live no_push proof honors global and numbered Git URL rewrites', () => {
     const runProduct = (env: NodeJS.ProcessEnv) =>
       run(process.execPath, [...entry, '--generated-product', tree], { env, mergeOutput: true })
     const safe = runProduct(fixtureEnv)
@@ -73,6 +73,39 @@ try {
         `${source}: ${rejected.stdout}`,
       )
       assert.doesNotMatch(rejected.stdout, /check-zero-edit-zones\.ts|check-banned-strings\.ts/)
+    }
+  })
+
+  await suite.test('live Product refuses ambiguous cd operands before running gates', () => {
+    const search = join(tmp, 'search')
+    mkdirSync(join(search, 'live'), { recursive: true })
+    symlinkSync(tree, join(tmp, '-'))
+    const inspect = (args: string[], cdpath: string) =>
+      run(process.execPath, [...entry, ...args], {
+        cwd: tmp,
+        env: { ...fixtureEnv, CDPATH: cdpath, OLDPWD: tree },
+        mergeOutput: true,
+      })
+    for (const mode of [[], ['--generated-product']]) {
+      const ambiguous = inspect([...mode, 'live'], search)
+      assert.equal(ambiguous.code, 1, ambiguous.stdout)
+      assert.equal(
+        ambiguous.stdout.trimEnd(),
+        'ambiguous under CDPATH: live; use ./live or an absolute path',
+      )
+      const dash = inspect([...mode, '-'], '')
+      assert.equal(dash.code, 1, dash.stdout)
+      assert.equal(dash.stdout.trimEnd(), 'ambiguous operand -; use ./- or an absolute path')
+    }
+    for (const [operand, cdpath] of [
+      ['live', ''],
+      ['./live', search],
+      [tree, search],
+      ['./-', search],
+    ] as const) {
+      const explicit = inspect(['--generated-product', operand], cdpath)
+      assert.equal(explicit.code, 0, explicit.stdout)
+      assert.match(explicit.stdout, /dogfood product: OK/)
     }
   })
 

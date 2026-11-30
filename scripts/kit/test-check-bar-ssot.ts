@@ -126,9 +126,56 @@ function matrix() {
         '--no-install',
         join(root, 'scripts/kit/check-bar-ssot.ts'),
       ],
-      { cwd: tmp, env: { ...process.env, BAR_SSOT_ROOT: 'baseline' } },
+      { cwd: tmp, env: { ...process.env, PWD: tmp, CDPATH: '', BAR_SSOT_ROOT: 'baseline' } },
     )
     assert.equal(result.code, 0, result.stderr)
+  })
+  suite.test('bare root override with CDPATH is ambiguous', () => {
+    const caller = join(tmp, 'bar-caller')
+    const target = join(caller, 'target')
+    const cdpath = join(tmp, 'bar-cdpath')
+    cpSync(baseline, target, { recursive: true })
+    put(
+      join(cdpath, 'target'),
+      'package.json',
+      JSON.stringify({
+        scripts: { 'validate:full': `sh -c 'echo "redirected CDPATH plan failed" >&2; exit 1'` },
+      }),
+    )
+    const scan = (operand: string, searchPath: string) =>
+      run(
+        bun,
+        [
+          '--no-env-file',
+          `--config=${join(root, 'config/kit/bunfig.gates.toml')}`,
+          '--no-install',
+          join(root, 'scripts/kit/check-bar-ssot.ts'),
+        ],
+        {
+          cwd: caller,
+          env: {
+            ...process.env,
+            PATH: `${dirname(bun)}${delimiter}${process.env.PATH}`,
+            PWD: caller,
+            CDPATH: searchPath,
+            BAR_SSOT_ROOT: operand,
+          },
+        },
+      )
+    for (const [operand, searchPath] of [
+      ['target', ''],
+      ['./target', cdpath],
+      [target, cdpath],
+    ]) {
+      const result = scan(operand, searchPath)
+      assert.equal(result.code, 0, result.stdout + result.stderr)
+    }
+    const result = scan('target', cdpath)
+    assert.equal(result.code, 1, result.stdout + result.stderr)
+    assert.equal(
+      result.stderr,
+      'check-bar-ssot: ambiguous under CDPATH: target; use ./target or an absolute path\n',
+    )
   })
   const logicalAlias = join(tmp, 'logical-alias')
   const physicalParent = join(tmp, 'physical-parent')
