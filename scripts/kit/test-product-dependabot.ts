@@ -155,13 +155,28 @@ await lifecycleFixtures(
       config,
       'scripts/kit/lib/physical-path.ts',
     ])
+    const policy = JSON.parse(readFileSync(join(repo, zones), 'utf8'))
+    policy.protected_files.push('apps/product-api/package.json')
+    write(zones, `${JSON.stringify(policy, null, 2)}\n`)
     write(
       'package.json',
-      '{"dependencies":{"shared":"1.0.0"},"devDependencies":{"@kit-dev/lint":"^2"}}\n',
+      `${JSON.stringify({
+        dependencies: { shared: '1.0.0' },
+        devDependencies: { '@kit-dev/lint': '^2' },
+        catalog: { hono: '^4.13.21', 'unused-entry': '^1' },
+        catalogs: { tooling: { 'catalog-local': '^1' } },
+        workspaces: {
+          packages: ['apps/*', 'packages/*'],
+          catalogs: { tooling: { JSONStream: '^1', 'catalog-local': 'file:../local' } },
+        },
+      })}\n`,
     )
     write(
       'apps/example-api/package.json',
-      '{"dependencies":{"shared":"1.0.0","@kit/local":"workspace:*"}}\n',
+      `${JSON.stringify({
+        dependencies: { shared: '1.0.0', '@kit/local': 'workspace:*', hono: 'catalog:' },
+        devDependencies: { JSONStream: 'catalog:tooling', 'catalog-local': 'catalog:tooling' },
+      })}\n`,
     )
     write(
       'packages/core/package.json',
@@ -211,7 +226,7 @@ await lifecycleFixtures(
     suite.test('ignores cover only Kit registry names, from all dependency sections', () => {
       const generated = readFileSync(join(repo, config), 'utf8')
       const ignore = generated.split('\n    ignore:\n')[1]
-      const names = ['@kit-dev/lint', 'optional', 'peer', 'shared']
+      const names = ['@kit-dev/lint', 'JSONStream', 'hono', 'optional', 'peer', 'shared']
       assert.equal(
         ignore,
         names
@@ -227,7 +242,6 @@ await lifecycleFixtures(
       )
       const untracked = 'packages/untracked/package.json'
       write(untracked, '{"dependencies":{"untracked-only":"^4"}}\n')
-      const policy = JSON.parse(readFileSync(join(repo, zones), 'utf8'))
       assert.deepEqual(kitRegistryDependencyNames(repo, policy, base), names)
       rmSync(join(repo, untracked))
     })
@@ -239,7 +253,15 @@ await lifecycleFixtures(
         pass(check())
         mergeKitManifest(
           'apps/example-api/package.json',
-          '{"dependencies":{"shared":"1.0.0","@kit/local":"workspace:*","new-shared":"^1"}}\n',
+          `${JSON.stringify({
+            dependencies: {
+              shared: '1.0.0',
+              '@kit/local': 'workspace:*',
+              hono: 'catalog:',
+              'new-shared': '^1',
+            },
+            devDependencies: { JSONStream: 'catalog:tooling' },
+          })}\n`,
         )
         const stale = check()
         fail(stale)
@@ -256,6 +278,16 @@ await lifecycleFixtures(
       ['section', '{"dependencies":[]}', /dependencies must be an object/],
       ['name', '{"dependencies":{"bad name":"^1"}}', /invalid package name "bad name"/],
       ['spec', '{"peerDependencies":{"valid":1}}', /must have a string spec/],
+      [
+        'catalog-key',
+        '{"dependencies":{"missing":"catalog:"}}',
+        /cannot resolve Kit catalog reference missing@catalog:/,
+      ],
+      [
+        'catalog-group',
+        '{"dependencies":{"missing":"catalog:unknown"}}',
+        /cannot resolve Kit catalog reference missing@catalog:unknown/,
+      ],
     ] as const) {
       suite.test(`an inherited malformed manifest fails closed (${caseName})`, () => {
         branch(`malformed-kit-manifest-${caseName}`, () => {
@@ -460,12 +492,17 @@ await lifecycleFixtures(
       pass(generate())
       pass(check())
     })
-    suite.test('exact protected manifest belongs to Kit even without protected prefix', () => {
-      const policy = JSON.parse(readFileSync(join(repo, zones), 'utf8'))
-      policy.protected_files.push('apps/product-api/package.json')
+    suite.test('exact protected_files entry alone leaves App manifest Product-owned', () => {
+      const path = 'apps/product-api/package.json'
+      write(path, '{"dependencies":{"exact-listed-product":"^3"}}\n')
+      git('add', path)
       const dirs = productManifestDirectories(repo, policy)
-      assert.deepEqual(dirs, ['/apps/product-web'])
-      assert.doesNotMatch(renderProductDependabot(dirs, []), /\/apps\/product-api/)
+      assert.deepEqual(dirs, ['/apps/product-api', '/apps/product-web'])
+      pass(generate())
+      const generated = readFileSync(join(repo, config), 'utf8')
+      assert.match(generated, /"\/apps\/product-api"/)
+      assert.doesNotMatch(generated, /dependency-name: "exact-listed-product"/)
+      pass(check())
     })
     suite.test('symlink Dependabot config refused by checker and generator', () => {
       const target = join(tmp, 'target')
