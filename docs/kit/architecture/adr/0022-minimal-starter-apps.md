@@ -3,12 +3,14 @@ title: 'ADR-0022 — Minimal starter Apps'
 status: accepted
 normative: true
 date: 2026-11-14
-amended: 2026-11-21
+amended: 2026-11-30
 axial: false
 supersedes_notes: >
   2026-11-21: decision 6 drops the unenforced 60-file / 4,000-line cap; `extract-dry-run`
   now checks that the starter API keeps only the `core` and `audit` schema sets.
   Decision 4 names `create-product.ts`, which already copies the starters.
+  2026-11-30: ADR-0027 tranche 1 — decision 6 scopes starter proofs to trees
+  that carry the starters.
 related:
   - AGENTS.md
   - GLOSSARY.md
@@ -32,7 +34,7 @@ Independent Product deployments need a small, type-checked starting point organi
 3. `example-*` remains the composition proof for opt-in capabilities, not the minimal starting point.
 4. These Apps are the copy source of `scripts/kit/create-product.ts`. They do not depend on `example-*`; the script's rename map covers their package names, Worker names and titles.
 5. Shared authentication requirements, Organization context resolution and auth route mounting belong to their owning `@kit/*` package. Both API Apps consume that policy; the existing example HTTP behavior remains unchanged.
-6. Both starters participate in the root gate with their own coverage floors. `extract-dry-run` refuses a starter API manifest whose schema sets are not exactly `core` and `audit`. Adding an opt-in capability to a starter requires an amended decision; the starter must not become a second example.
+6. Both starters participate, with their own coverage floors, in the Kit's root gate and in that of every Product that carries them; a Product may omit either (ADR-0027). `extract-dry-run` refuses a starter API manifest whose schema sets are not exactly `core` and `audit`. Adding an opt-in capability to a starter requires an amended decision; the starter must not become a second example.
 
 ## Consequences
 

@@ -200,7 +200,7 @@ An entry naming an App that the tip retires is removed from the declaration in t
 It prunes only when `MERGE_HEAD` names that tip; if Git opened no merge, it stops as today.
 Pruning removes the tracked and conflicted entries under omitted prefixes from the index and the worktree, and leaves ignored content in place.
 A modify/delete or add conflict there resolves to the deletion, and a file the tip adds there is not kept.
-A rename that crosses an omitted prefix, into it or out of it, stops the upgrade, so pruning never discards a Product edit that a rename carried.
+With a declaration, `kit-upgrade` merges without rename detection, so a Product's own copy of an omitted App never receives that App's upstream edits; a Kit rename that crosses an omitted prefix, into it or out of it, stops the upgrade.
 If unmerged paths remain elsewhere, it stops for manual resolution as today, with the omitted prefixes already pruned.
 The other steps are unchanged and omission-aware: `LICENSE` restore, marker, frozen install, `lock-ranges:check`, commit, Dependabot refresh and the final `zero-edit`.
 `--check` reports pending upstream changes under omitted prefixes as pruned on merge.
@@ -331,6 +331,10 @@ The operator decided every point on acceptance, 2026-11-30, as recommended; a de
    A spike on the pinned Bun proves a frozen install with the rows present, whether `bun install` or `bun add` in a Product drops them, and the next upgrade merge after a Kit change to an omitted workspace's dependencies.
    The tranche is done when a Product with omissions upgrades across such a change without a manual lock resolution, and `lock-ranges:check` and `lock-provenance:check` accept the result.
    The tooling Wrangler of D7 changes the root manifest and the lock in the same tranche.
+
+   _Decided 2026-11-30 (go-silex/unkillable-kit#365):_ `kit-upgrade` resolves a `bun.lock` conflict automatically only when the Product's lock change since the merge base pruned omitted-App rows, as `bun install` does.
+   Independent changes on both sides merge row by row; a real conflict on a row that is not omitted-only stays manual.
+   Without Product-side pruning, the upgrade stops for manual resolution, as it does without a declaration.
 5. **ADR-0001's "Example apps must stay non-trivial enough to force real package APIs".**
    _Decided on acceptance, 2026-11-30:_ no amendment. The sentence binds the Kit, which keeps every App and every proof; omission changes what one Product carries, not what the Kit proves.
 6. **Empty partition plan on push, tranche 2.**

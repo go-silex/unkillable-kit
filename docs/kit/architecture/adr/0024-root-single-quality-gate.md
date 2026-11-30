@@ -20,6 +20,7 @@ summary: 'Root is the single quality gate; Product CI builds deployment artifact
 The operator accepted these decisions on 2026-11-23; go-silex/unkillable-kit#156 tracks the Kit change.
 The acceptance covers the decisions below only.
 On 2026-11-29 the operator amended D4 with the Kit upgrade rule and D5 with the Product pull-request Tooling selection; go-silex/unkillable-kit#278 tracks that change, and its review added the symlink rule of D4 as uncertainty.
+On 2026-11-30 the operator amended D4, D5 and Alternatives rejected for Kit App omissions under [ADR-0027](./0027-product-omits-kit-apps.md); go-silex/unkillable-kit#365 tracks that change.
 It grants no merge, deployment or Product adoption admission; each keeps its own review, proof and authorization.
 
 ## Context
@@ -77,6 +78,7 @@ A Kit change that stops Root from typechecking or testing a Product App therefor
 
 On a pull request, the coverage selection omits Kit-owned workspaces when every path changed between the trusted base and head is Product-owned.
 Product-owned paths are the Product Apps (D2), the `product` namespaced trees under `config/`, `docs/` and `scripts/`, and Product workflows under the `product-` prefix ([ADR-0009](./0009-kit-namespace-polarity-inheritance-marker.md)).
+`config/product/omitted-kit-apps.json` is the exception: changing it selects the full bar.
 This list does not redefine ownership.
 Any other path selects the full bar: the lockfile, root manifests, root configuration, every Kit zone and any unclassified path.
 Every Product workspace stays selected on every pull request.
@@ -95,11 +97,12 @@ In a Product, preflight already fails a checkout whose marker is missing or unre
 A symlink in the base or checkout tree selects the full bar.
 Checks read files through the filesystem, so a change to a link target does not show under the path that a check reads.
 
-Push plans, Kit `main` included, always hold the complete Coverage bar, so every promoted push SHA carries the full proof.
+Push plans, Kit `main` included, always hold the complete Coverage bar of the tree; a Kit App omitted under ADR-0027 is not part of it, so every promoted push SHA carries the full proof.
 The tests of a Kit-owned workspace read only Kit-owned paths; a check that must read Product paths belongs to Root core or tooling.
 
 _Amended on 2026-11-29 (go-silex/unkillable-kit#278):_ the Kit upgrade and symlink rules are new.
 Before, every non-empty, proven Product-only diff narrowed the bar, whatever Kit commit either side inherited.
+_Amended on 2026-11-30 (go-silex/unkillable-kit#365):_ changes to the omission declaration select the full bar, and an omitted Kit App is not part of the tree's bar.
 
 ### D5 — Producers, join and ADR-0023
 
@@ -112,7 +115,8 @@ No sentinel job stands in for a skipped producer.
 Push rules are unchanged.
 
 On a Product pull request, and on a local push proven to belong to one, the Tooling lane follows the live inputs of its self-tests.
-It runs for a Kit upgrade, a symlink in either tree as in D4, a zero-edit exception covering a tooling input, any changed path outside the Product-owned paths of D4, and the Product files that self-tests read: App manifests, `coverage-order.txt`, `coverage-partitions.txt`, the inheritance marker, the exceptions file and any path a self-test names.
+It runs for a Kit upgrade, a symlink in either tree as in D4, a zero-edit exception covering a tooling input, any changed path outside the Product-owned paths of D4, and the Product files that self-tests read:
+App manifests, `coverage-order.txt`, `coverage-partitions.txt`, the inheritance marker, the exceptions file, the omission declaration (`config/product/omitted-kit-apps.json`) and any path a self-test names.
 A literal path in a self-test runs it even when the self-test only writes a fixture there.
 Other Product configuration, scripts, documents and workflows do not run it.
 A base advanced past the event and uncertain context run it; CI push selection is unchanged.
@@ -125,6 +129,7 @@ _Amended on 2026-11-29 (go-silex/unkillable-kit#278):_ the Tooling paragraph abo
 Before, D5 covered only the coverage producers.
 On a pull request the Tooling lane followed the push rule, so a tooling exception or a change to Product configuration, manifests or `bun.lock` ran it.
 Its jobs always started and skipped their steps when the selection was `false`, and the join required their success.
+_Amended on 2026-11-30 (go-silex/unkillable-kit#365):_ the omission declaration joins the Product files that self-tests read.
 
 For pull-request plans, this amends [ADR-0023](./0023-ci-coverage-partitions.md):
 
@@ -164,5 +169,6 @@ One Product pilots the release and proves the 300-second budget on hosted runs b
 - An opt-in flag or a Product manifest for enrollment: an omission would again pass silently.
 - Coverage tiers as the source of App ownership: a risk-tier edit would change enrollment and pull-request selection.
 - Skipping Kit-owned coverage on push as well: the promoted SHA would lose the full proof.
+  Omitting a Kit App (ADR-0027) is not a skip: the promoted SHA holds no code of it.
 - Reusing a pull-request verdict for its push, or caching coverage results across runs: the run that judges a SHA must produce its proof.
 - Step-level skips inside Kit coverage jobs that are always scheduled: in private repositories each skipped job still bills a rounded minute.

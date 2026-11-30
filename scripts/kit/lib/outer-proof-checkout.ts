@@ -1,10 +1,8 @@
 import { execFileSync } from 'node:child_process'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { ZONES_FILE } from './kit-apps.ts'
+import { parseKitRoster, ZONES_FILE } from './kit-apps.ts'
 import { declareOmission } from './omission-fixture.ts'
-
-const apps = ['example-web', 'mcp-example', 'starter-api', 'starter-web']
 
 export function createOmittedProduct(source: string, tree: string, env: NodeJS.ProcessEnv) {
   const gitEnv = { ...env }
@@ -33,15 +31,10 @@ export function createOmittedProduct(source: string, tree: string, env: NodeJS.P
   git(source, 'clone', '--shared', '--no-checkout', source, tree)
   git(tree, 'switch', '--detach', head)
   git(tree, 'remote', 'set-url', 'origin', `https://github.com/${env.GITHUB_REPOSITORY}.git`)
-  const path = join(tree, ZONES_FILE)
-  const zones = readFileSync(path, 'utf8')
-  // Keep the rest of the checked-in policy byte-for-byte, including formatter layout.
-  const field = /^([ \t]*"omittable_apps": )\[[^\]]*\]/m
-  if (!field.test(zones)) throw new Error(`${ZONES_FILE}: cannot find the test allowlist field`)
-  const list = apps.map((app) => JSON.stringify(app)).join(', ')
-  writeFileSync(path, zones.replace(field, `$1[${list}]`))
-  const kit = commit('test: allow omission of the tranche 1 Kit Apps')
-  declareOmission(tree, kit, apps)
+  // The proof omits exactly the shipped allowlist, so no App joins it unproven (ADR-0027 D2).
+  const apps = parseKitRoster(readFileSync(join(tree, ZONES_FILE), 'utf8')).omittable
+  if (!apps.length) throw new Error(`${ZONES_FILE}: omittable_apps is empty; nothing to prove`)
+  declareOmission(tree, head, apps)
   // This Product carries the inherited CI only; its own workflow list is empty.
   writeFileSync(join(tree, 'config/product/deploy-gate.json'), '{ "workflows": [] }\n')
   const stackPath = join(tree, '.dev/stack.yml')
