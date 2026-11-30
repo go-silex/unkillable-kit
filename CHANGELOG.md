@@ -4,6 +4,8 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+## unkillable-kit/v0.18.0 — 2026-11-30
+
 ### Deploy
 
 - The Cloudflare guards work again when a Product script sources them, as the v0.16.0 showcase
