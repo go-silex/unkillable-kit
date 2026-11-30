@@ -1,7 +1,7 @@
 ---
 title: 'ADR-0027 — Products omit unused Kit Apps by declaration'
-status: proposed
-normative: false
+status: accepted
+normative: true
 date: 2026-11-30
 axial: false
 related:
@@ -23,9 +23,8 @@ summary: 'Products omit unused Kit Apps by declaration; Kit SQL leaves example-a
 
 # ADR-0027 — Products omit unused Kit Apps by declaration
 
-Proposed on 2026-11-30 for go-silex/unkillable-kit#336; it records the operator's direction of that day.
-Until the operator accepts it, this record is advisory and changes no rule: the text under [Amendments](#amendments) applies only on acceptance.
-Implementation starts after acceptance, and the tranche issues are created then.
+The operator accepted these decisions on 2026-11-30, with the recommendation of every [open point](#open-points); go-silex/unkillable-kit#336 tracks the Kit change.
+The acceptance covers the decisions below only. The text under [Amendments](#amendments) applies in the tranche that makes it true, and the tranches of the [Slicing plan](#slicing-plan) carry the implementation.
 It grants no merge, deployment or Product adoption admission; each keeps its own review, proof and authorization.
 
 ## Context
@@ -309,38 +308,38 @@ Proposed text, applied on acceptance in the tranche that makes it true.
 
 ## Open points
 
-Each point carries a recommendation; the operator decides it on acceptance or in the tranche named.
+The operator decided every point on acceptance, 2026-11-30, as recommended; a decision that names a tranche applies in that tranche.
 
 1. **Scaffolder, tranche 1.**
    `create-product` checks the `starter-api` and `starter-web` manifests and copies `mcp-example` sources for an MCP scaffold; its self-test copies `mcp-example` sources and links its installed modules.
-   _Recommendation:_ the self-tests read sources from the inherited commit, which the preflight self-test already checks out, and modules from declared providers, so they keep running in every Product.
+   _Decided on acceptance, 2026-11-30:_ the self-tests read sources from the inherited commit, which the preflight self-test already checks out, and modules from declared providers, so they keep running in every Product.
    `create-product` itself already refuses a checkout that holds the inheritance marker, so an omission never reaches it.
 2. **Better Auth self-test, tranche 1.**
    The four `test:root-gate-better-auth:*` groups copy `starter-api` migrations and link the `@kit`, Better Auth and Wrangler modules installed under `starter-api`.
-   _Recommendation:_ sync `core,audit` from the catalog's current `source_root` into a temporary App, link Better Auth from a Package that depends on it and use the tooling Wrangler.
+   _Decided on acceptance, 2026-11-30:_ sync `core,audit` from the catalog's current `source_root` into a temporary App, link Better Auth from a Package that depends on it and use the tooling Wrangler.
    Never skip it: [ADR-0025](./0025-request-authorization-snapshot.md) D4 proves the version that the Product's lock resolves.
    Reading the current `source_root` keeps tranche 1 independent of tranche 0.
 3. **Product Dependabot, tranche 1.**
    The check refuses any changed or deleted Kit manifest, and the renderer builds its ignore list from the Kit workspace manifests.
-   _Recommendation:_ accept the deletion of an omitted App's manifest only, while an edited or replaced manifest still fails.
+   _Decided on acceptance, 2026-11-30:_ accept the deletion of an omitted App's manifest only, while an edited or replaced manifest still fails.
    Read omitted Apps' registry names from the inherited commit, so the Kit-owned ignore list does not shrink with an omission.
    A spike at the start of tranche 1 decides whether the unchanged inherited root scan stays valid with lock rows for absent workspaces; if not, an omission requires the rendered scan.
 4. **`bun.lock` rows for absent workspaces, tranche 1.**
    The lock keeps one workspace row and one link per Kit App.
    Bun's [install documentation](https://bun.com/docs/pm/cli/install) states that a frozen install skips a locked workspace whose manifest is missing, and fails if a remaining workspace depends on it.
-   _Recommendation:_ a Product never edits those rows for an omission.
+   _Decided on acceptance, 2026-11-30:_ a Product never edits those rows for an omission.
    A spike on the pinned Bun proves a frozen install with the rows present, whether `bun install` or `bun add` in a Product drops them, and the next upgrade merge after a Kit change to an omitted workspace's dependencies.
    The tranche is done when a Product with omissions upgrades across such a change without a manual lock resolution, and `lock-ranges:check` and `lock-provenance:check` accept the result.
    The tooling Wrangler of D7 changes the root manifest and the lock in the same tranche.
 5. **ADR-0001's "Example apps must stay non-trivial enough to force real package APIs".**
-   _Recommendation:_ no amendment. The sentence binds the Kit, which keeps every App and every proof; omission changes what one Product carries, not what the Kit proves.
+   _Decided on acceptance, 2026-11-30:_ no amendment. The sentence binds the Kit, which keeps every App and every proof; omission changes what one Product carries, not what the Kit proves.
 6. **Empty partition plan on push, tranche 2.**
    Requiring a Product partition before omitting `example-api` keeps every push rule, but it adds jobs to a Product that needs no partition.
    Accepting an empty plan on push would require changing the deploy-gate loader and the push rules of [ADR-0024](./0024-root-single-quality-gate.md) D5.
-   _Recommendation:_ keep the requirement, and revisit only when a Product without partitions asks to omit `example-api`.
+   _Decided on acceptance, 2026-11-30:_ keep the requirement, and revisit only when a Product without partitions asks to omit `example-api`.
 7. **`demo_items`, tranche 0.**
    The catalog's opt-in `demo` set holds `0011_demo_items.sql`, the synthetic demo table of `example-api`.
-   _Recommendation:_ move its bytes with the other files. Products already receive it through the catalog, it is not Product domain, and no Package code uses it.
+   _Decided on acceptance, 2026-11-30:_ move its bytes with the other files. Products already receive it through the catalog, it is not Product domain, and no Package code uses it.
    The table's runtime owner stays the `example-api` demo: `packages/db` holds bytes, not ownership. Retiring the `demo` set is a separate decision.
 
 ## Slicing plan
