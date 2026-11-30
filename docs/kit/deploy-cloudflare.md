@@ -136,19 +136,6 @@ A deleted `deploy/<branch>` is not this case. The gate goes red (`Deploy branch 
 Use Product Apps, bindings, hosts and Builds. Never enable `KIT_SHOWCASE_DEPLOY=1`
 or use `cf:showcase:*`.
 
-A Product deploy or build script for `deploy/main` refuses any other branch with the Kit branch
-guard, before migrate, deploy or build. It reads `WORKERS_CI_BRANCH`, then `CF_PAGES_BRANCH`, then
-the checkout branch, and exits non-zero unless the branch is `deploy/main`. `$ROOT` is the absolute
-repository root: a dashboard deploy command does not fix the working directory.
-
-```bash
-bun --no-env-file --config="$ROOT/config/kit/bunfig.gates.toml" "$ROOT/scripts/kit/cf-builds/require-deploy-branch.ts" deploy
-```
-
-A build script passes `build` instead of `deploy`. The sourced `require-deploy-branch.sh`
-(`require_deploy_branch "$ROOT" deploy`) is a shim until go-silex/unkillable-kit#308. Neither form
-needs `node_modules`.
-
 #### Production Worker placement
 
 Set production `placement.region` near the D1 primary. For a real read, verify
