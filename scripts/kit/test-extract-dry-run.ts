@@ -12,7 +12,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { createGateLaunch } from './lib/gate-launch'
 import { hermeticGitEnv } from './lib/hermetic-git'
 import { lifecycleFixtures } from './lib/lifecycle-self-test'
@@ -508,6 +508,28 @@ function checkBanlistPhysicalMode(logical: string, target: string, expect: Expec
   }
 }
 
+function checkBanlistPhysicalDefault(checkout: string, expect: Expect) {
+  if (process.platform !== 'linux') return
+  const script = 'scripts/kit/check-banned-strings.ts'
+  for (const file of [script, 'scripts/kit/lib/kit-apps.ts', 'scripts/kit/lib/physical-path.ts']) {
+    copy(checkout, file)
+  }
+  const alias = join(checkout, 'alias/one/kit')
+  mkdirSync(dirname(alias), { recursive: true })
+  symlinkSync(join(checkout, 'scripts/kit'), alias)
+  expect(
+    'banlist discovers the default checkout through a symlinked entry directory in physical mode',
+    () =>
+      run(process.execPath, [...gate.flags, join(alias, 'check-banned-strings.ts')], {
+        cwd: checkout,
+        env: { ...env, ZERO_EDIT_ROOT: undefined, SHELLOPTS: 'braceexpand:physical' },
+        mergeOutput: true,
+      }),
+    0,
+    /check-banned-strings: OK/,
+  )
+}
+
 function banlistCases(tmp: string, expect: Expect, suite: SelfTestSuite) {
   const runBan = (dir: string, overrides: NodeJS.ProcessEnv = {}, mergeOutput = true) =>
     run(process.execPath, [...gate.flags, ban], {
@@ -622,6 +644,7 @@ function banlistCases(tmp: string, expect: Expect, suite: SelfTestSuite) {
   )
 
   checkBanlistPhysicalMode(logical, logicalTarget, expect)
+  checkBanlistPhysicalDefault(logicalTarget, expect)
   checkBanlistEntryAlias(physicalTarget, expect)
 
   const emptyPath = join(tmp, 'ban-empty-path')

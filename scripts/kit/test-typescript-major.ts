@@ -190,6 +190,20 @@ function checkPhysicalRoots() {
       assert.ok(output.includes(diagnostic), output)
     })
   }
+  if (process.platform === 'linux') {
+    suite.test('scan the default root through a symlinked entry directory in physical mode', () => {
+      const alias = join(cwd, 'alias/one/kit')
+      mkdirSync(dirname(alias), { recursive: true })
+      symlinkSync(join(clean, 'scripts/kit'), alias)
+      const entry = join(alias, 'check-typescript-major.ts')
+      const result = run(process.execPath, [...bunFlags, entry], {
+        cwd,
+        env: { ...env, PWD: cwd, PATH: path, SHELLOPTS: physical, TS_MAJOR_ROOT: undefined },
+      })
+      assert.equal(result.code, 0, result.stdout + result.stderr)
+      assert.ok(result.stdout.includes(success), result.stdout)
+    })
+  }
 }
 
 try {
