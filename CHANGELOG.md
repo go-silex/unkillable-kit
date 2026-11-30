@@ -24,6 +24,17 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   Products inherit the change with the Kit upgrade and need no action
   (go-silex/unkillable-kit#377).
 
+### Kit schema
+
+- The Kit SQL source moves from `apps/example-api/migrations/` to Package data at
+  `packages/db/kit-schema/` (go-silex/unkillable-kit#364). Each file keeps its name and bytes, and
+  each catalog id and `kitSha256` is unchanged. `@kit/db/kit-schema` exposes the directory, so no
+  Package test reads `apps/`. `migrations-contract:check` judges the source as its own chain in the
+  Kit and in a Product, and import-boundary rule R7 refuses a literal Kit App path in Package code.
+  Products need no action: the Kit journal `apps/example-api/migrations/` keeps the same files,
+  Product copies keep their `kit-source:` headers, and `scripts/kit/kit-schema-sync.ts --check` on
+  a Product synced before the move exits 0.
+
 ### UI
 
 - Add `FormOverlay` to `@kit/ui` for creation on the owning screen: use a Dialog for short forms,

@@ -4,8 +4,8 @@ import { runChangelogMedia } from './changelog-media'
 
 const gif = Uint8Array.of(71, 73, 70, 56, 57, 97)
 const gifKey = '610f5ae4d76e332636a17bd357fd6ce99029316a99d320280d4d77a746bf29e8.gif'
-const config = 'apps/example-api/wrangler.toml'
-const configDir = resolve('apps/example-api')
+const config = 'apps/fixture-api/wrangler.toml'
+const configDir = resolve('apps/fixture-api')
 const configPath = resolve(config)
 const wranglerBin = resolve('node_modules/wrangler/bin/wrangler.js')
 const local = ['--bucket', 'kit-demo', '--local', '--config', config]

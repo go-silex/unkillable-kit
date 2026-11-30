@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs'
+import { readKitSchemaSql } from '@kit/db/kit-schema'
 import { createSqliteD1, type SqliteD1 } from '@kit/db/testing'
 import Database from 'better-sqlite3'
 import { onTestFinished } from 'vitest'
@@ -25,12 +25,7 @@ export function createAuthFixture(...users: string[]): AuthFixture {
     '0009_organization_roles_grants.sql',
     '0025_account_state.sql',
   ]) {
-    sqlite.exec(
-      readFileSync(
-        new URL(`../../../../apps/example-api/migrations/${migration}`, import.meta.url),
-        'utf8',
-      ),
-    )
+    sqlite.exec(readKitSchemaSql(migration))
   }
   const insert = sqlite.prepare(
     'INSERT INTO user (id, name, email, created_at, updated_at) VALUES (?, ?, ?, 0, 0)',

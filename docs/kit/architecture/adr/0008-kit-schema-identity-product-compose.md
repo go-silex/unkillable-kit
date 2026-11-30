@@ -3,12 +3,15 @@ title: 'ADR-0008 — Kit schema identity is module id + hash, not example-api NN
 status: accepted
 normative: true
 date: 2026-08-19
-amended: 2026-11-21
+amended: 2026-11-30
 axial: false
 supersedes_notes: >
   2026-11-21: D4 restates the 2026-11-14 `core,audit` fresh default as the
   current rule and drops its set-to-file table; the catalog is the only list.
   No decision changed.
+  2026-11-30: ADR-0027 tranche 0 — D3, the anti-pattern and the non-goal name
+  `packages/db/kit-schema/*` as the Kit SQL source; the example-api journal keeps
+  byte-identical copies.
 related:
   - docs/kit/architecture/adr/0001-primary-axis-packages-compose-apps.md
   - docs/kit/product-consumer-contract.md
@@ -72,7 +75,8 @@ Manifest JSON keys (sync script): `modules.<id>.kitSha256`, `modules.<id>.produc
 | Tree                                 | Status in this ADR                                                                                                       |
 | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------ |
 | `config/kit/kit-schema-modules.json` | **Identity SSoT** — module `id` + `kitSha256`                                                                            |
-| `apps/example-api/migrations/*`      | **Dogfood wrangler journal** — sync hashes these bytes today; not a product scaffold                                     |
+| `apps/example-api/migrations/*`      | **Dogfood Wrangler journal**: catalogued files byte-identical to the source; not the hash source                         |
+| `packages/db/kit-schema/*`           | **Kit SQL source**: sync hashes these bytes; never a Wrangler `migrations_dir`                                           |
 | `packages/*/migrations/*`            | **README only** — sketches removed; not the product apply path or hash source. Gate: `bun run wrangler-migrations:check` |
 
 `@kit/auth` does **not** export `./migrations/*`. The product apply path is `kit-schema-sync` (catalog) into `apps/<product>-api/migrations`.
@@ -142,10 +146,10 @@ SQL identity is still D1–D5 (this ADR). D6 does **not** move applied SQL into 
 | Rename applied migration files to “make room”                                                                      | Same — journal = filename                                                                                                     |
 | `--modules all` / port `demo_items` · flows · tasks “to stay current” when the product does not mount those routes | Records those sets in `sets` (dead schema + merge noise). Leaving one later is a `sets` edit, not a narrower `--modules` list |
 | Dual-edit kit `better-auth.ts` (or kit migrations) in the product                                                  | Forever-conflicts; import `@kit/auth/factory`                                                                                 |
-| Treat `packages/*/migrations` as applied SSoT                                                                      | README only; catalogued hashes come from example-api                                                                          |
+| Treat `packages/*/migrations` as applied SSoT                                                                      | README only; catalogued hashes come from `packages/db/kit-schema`                                                             |
 
 ## Non-goals
 
 - Implementing product domain SQL in the kit
-- Moving applied SSoT into `packages/*/migrations` (later ADR)
+- Moving the applied journal: `example-api` keeps it, and ADR-0027 moved only the hash source
 - Editing any product tree from the kit

@@ -32,7 +32,7 @@ function checkDir(file: string, configDir: string, raw: string, packages: string
   if (!within(packages, resolved)) return true
   console.error(`error: ${file}: migrations_dir=${raw} resolves to ${resolved}`)
   console.error(
-    '  packages/*/migrations are not the apply path — journal is apps/<api>/migrations (ADR-0008)',
+    '  packages/ is never an apply path (Kit SQL source, sketches) — journal is apps/<api>/migrations (ADR-0008, ADR-0027)',
   )
   return false
 }
