@@ -217,6 +217,35 @@ export default { test: {
   delete env.GITHUB_EVENT_NAME
   delete env.GITHUB_EVENT_PATH
 
+  // ADR-0024 D2: a Product declaration names Product Apps only. Accepting a Kit workspace would
+  // let a Product-only pull request change that workspace's CI topology without running it.
+  function refusesKitDeclaration(cause: RegExp) {
+    for (const options of [['--coverage-plan'], ['--coverage-parts-plan'], []])
+      failed(gate(...options), cause)
+    failed(joinReceipts('skipped', 'skipped'), cause)
+  }
+  mergePullRequest('kit-app-partition', () =>
+    put('config/product/coverage-partitions.txt', 'apps/starter-web 2\n'),
+  )
+  refusesKitDeclaration(
+    /coverage-partitions\.txt declares Product Apps only, not apps\/starter-web/,
+  )
+  rmSync(join(fixtureRoot, 'config/product/coverage-partitions.txt'))
+  workspace('packages/extra', { 'test:coverage': coverage })
+  put('config/product/coverage-order.txt', 'medium packages/extra\n')
+  checked(bun('install', '--lockfile-only', '--offline'))
+  commit('A Product file tiers a Kit-owned package')
+  mergePullRequest('kit-package-tier', () =>
+    put('config/product/coverage-order.txt', 'high packages/extra\n'),
+  )
+  refusesKitDeclaration(/coverage-order\.txt:1: packages\/extra is not a Product App/)
+  rmSync(join(fixtureRoot, 'packages/extra'), { recursive: true })
+  rmSync(join(fixtureRoot, 'config/product/coverage-order.txt'))
+  checked(bun('install', '--lockfile-only', '--offline'))
+  commit('Remove the Kit declarations')
+  delete env.GITHUB_EVENT_NAME
+  delete env.GITHUB_EVENT_PATH
+
   // Enrollment is independent of script-driven task and coverage discovery.
   put('apps/notes/README.txt', 'A directory without a manifest is not an App.\n')
   put('config/product/coverage-order.txt', `lower ${app}\n`)
