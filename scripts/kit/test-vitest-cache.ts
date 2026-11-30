@@ -8,13 +8,14 @@ import { readPackageScripts } from './lib/self-test-launch-audit'
 // Vitest keeps transformed modules in `node_modules/.vitest-cache` and clears them only when the
 // hash of `bun.lock` changes. A run between a lock change and the install records the new hash
 // beside modules built against the old tree, so the install that follows must not leave them in
-// play; an install that changes nothing keeps them (go-silex/unkillable-kit#377).
+// play, whatever installed that tree; it must not remove them under a run in progress either
+// (go-silex/unkillable-kit#377).
 const kitRoot = resolve(import.meta.dirname, '../..')
 const rootScripts = readPackageScripts(readFileSync(join(kitRoot, 'package.json'), 'utf8'))
 // The files the root install lifecycle scripts launch, copied to the same paths in a fixture.
 const launched = {
   'config/kit/bunfig.gates.toml': join(kitRoot, 'config/kit/bunfig.gates.toml'),
-  'scripts/kit/reset-vitest-cache.ts': join(kitRoot, 'scripts/kit/reset-vitest-cache.ts'),
+  'scripts/kit/invalidate-vitest-cache.ts': join(kitRoot, 'scripts/kit/invalidate-vitest-cache.ts'),
 }
 const vitest = join(
   dirname(
@@ -140,9 +141,10 @@ try {
     const cached = readdirSync(fixture.cache).sort()
     assert.ok(cached.length > 0, 'precondition: the run filled the module cache')
 
-    // A Vitest run may still be reading these modules.
     fixture.install('--frozen-lockfile')
     assert.deepEqual(readdirSync(fixture.cache).sort(), cached)
+    const next = fixture.test('dep-a')
+    assert.equal(next.code, 0, next.stdout)
   })
 } finally {
   rmSync(tmp, { recursive: true, force: true })
