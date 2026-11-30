@@ -6,7 +6,8 @@ import { createHostedMcpWorker, type HostedMcpWorkerOptions } from './create-wor
 import type { HostedMcpEnv } from './env'
 
 const ORIGIN = 'http://127.0.0.1:8788'
-const REDIRECT = 'http://127.0.0.1:9999/cb'
+export const REDIRECT = 'http://127.0.0.1:9999/cb'
+export const VERIFIER = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~'
 export const USER = 'user_demo'
 
 type Options = HostedMcpWorkerOptions<HostedMcpEnv>
@@ -54,8 +55,9 @@ function admissionDb() {
   }
 }
 
+/** Workers KV as the provider uses it, key metadata included: its grant scans match on it. */
 class MemoryKv {
-  private readonly data = new Map<string, { value: string; exp?: number }>()
+  private readonly data = new Map<string, { value: string; exp?: number; metadata?: unknown }>()
 
   async get(key: string, opts?: { type?: string } | string) {
     const row = this.data.get(key)
@@ -65,14 +67,18 @@ class MemoryKv {
       : row.value
   }
 
-  async put(key: string, value: string, opts?: { expirationTtl?: number; expiration?: number }) {
+  async put(
+    key: string,
+    value: string,
+    opts?: { expirationTtl?: number; expiration?: number; metadata?: unknown },
+  ) {
     const exp =
       opts?.expiration !== undefined
         ? opts.expiration * 1000
         : opts?.expirationTtl !== undefined
           ? Date.now() + opts.expirationTtl * 1000
           : undefined
-    this.data.set(key, { value, exp })
+    this.data.set(key, { value, exp, metadata: opts?.metadata })
   }
 
   async delete(key: string) {
@@ -80,8 +86,33 @@ class MemoryKv {
   }
   async list(opts?: { prefix?: string }) {
     const keys = [...this.data.keys()].filter((key) => key.startsWith(opts?.prefix ?? '')).sort()
-    return { keys: keys.map((name) => ({ name })), list_complete: true as const }
+    return {
+      keys: keys.map((name) => ({ name, metadata: this.data.get(name)?.metadata })),
+      list_complete: true as const,
+    }
   }
+}
+
+/** A PKCE (S256, `VERIFIER`) authorization request from `clientId` to the shell, for `REDIRECT`. */
+export async function authorizeUrl(clientId: string): Promise<URL> {
+  const hash = new Uint8Array(
+    await crypto.subtle.digest('SHA-256', new TextEncoder().encode(VERIFIER)),
+  )
+  const challenge = btoa(String.fromCharCode(...hash))
+    .replaceAll('+', '-')
+    .replaceAll('/', '_')
+    .replaceAll('=', '')
+  const url = new URL(`${ORIGIN}/authorize`)
+  for (const [key, value] of Object.entries({
+    response_type: 'code',
+    client_id: clientId,
+    redirect_uri: REDIRECT,
+    code_challenge: challenge,
+    code_challenge_method: 'S256',
+    resource: `${ORIGIN}/mcp`,
+  }))
+    url.searchParams.set(key, value)
+  return url
 }
 
 export function fixture(
@@ -136,7 +167,7 @@ export function fixture(
     env,
   )
 
-  async function code(mismatchedIdentity = false) {
+  async function register() {
     const registration = await fetch(
       new Request(`${ORIGIN}/register`, {
         method: 'POST',
@@ -152,24 +183,12 @@ export function fixture(
     )
     expect(registration.status).toBe(201)
     const { client_id: clientId } = (await registration.json()) as { client_id: string }
-    const verifier = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~'
-    const hash = new Uint8Array(
-      await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)),
-    )
-    const challenge = btoa(String.fromCharCode(...hash))
-      .replaceAll('+', '-')
-      .replaceAll('/', '_')
-      .replaceAll('=', '')
-    const url = new URL(`${ORIGIN}/authorize`)
-    for (const [key, value] of Object.entries({
-      response_type: 'code',
-      client_id: clientId,
-      redirect_uri: REDIRECT,
-      code_challenge: challenge,
-      code_challenge_method: 'S256',
-      resource: `${ORIGIN}/mcp`,
-    }))
-      url.searchParams.set(key, value)
+    return clientId
+  }
+
+  async function code(mismatchedIdentity = false) {
+    const clientId = await register()
+    const url = await authorizeUrl(clientId)
     let location: string
     if (mismatchedIdentity) {
       const request = await helpers.parseAuthRequest(new Request(url))
@@ -188,7 +207,7 @@ export function fixture(
     }
     const authorizationCode = new URL(location).searchParams.get('code')
     expect(authorizationCode).toBeTruthy()
-    return { clientId, verifier, code: authorizationCode ?? '' }
+    return { clientId, verifier: VERIFIER, code: authorizationCode ?? '' }
   }
 
   function token(params: Record<string, string>) {
@@ -259,6 +278,8 @@ export function fixture(
     )
   }
   return {
+    fetch,
+    register,
     code,
     exchange,
     refresh,
@@ -266,6 +287,7 @@ export function fixture(
     call,
     fetchMcp,
     helpers,
+    kv: env.OAUTH_KV,
     auth,
     setAccountState: auth.setAccountState,
     options,
