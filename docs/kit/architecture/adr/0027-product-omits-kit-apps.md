@@ -71,7 +71,7 @@ The Kit lists the Kit Apps a Product may omit in `omittable_apps`, a new key of 
 Each entry names an `apps/<name>/` entry of `protected_prefixes`; any other entry fails the zones check.
 In Product mode, eligibility is the inherited `omittable_apps`: zero-edit refuses an exception that changes it, so a Product cannot grant itself eligibility.
 Tranche 1 lists `example-web`, `mcp-example`, `starter-api` and `starter-web`; tranche 2 adds `example-api` once the Kit SQL has left it (D9).
-An App joins the list only once the D10 fixtures pass with it omitted.
+An App joins the list only once the D10 fixtures and outer proof pass with it omitted.
 
 A Product declares its omissions in the Product-owned `config/product/omitted-kit-apps.json`:
 
@@ -95,9 +95,12 @@ No consumer branches on whether a directory exists.
 The loader uses Git and built-in modules only, so every Root entrypoint validates the checked-out SHA before its first task without an install: local, plans, Core, shards, parts, merges and the join.
 Standalone tools that read it, such as `zero-edit`, `kit-upgrade` and the Dependabot generator, validate it themselves.
 
-An omitted App is present when Git tracks or stages a path at `apps/<name>` or below, or when such a path exists on disk, ignored or not.
-The one exception is ignored content under the dependency and build-output directories the loader names, such as `node_modules`, `dist`, `.turbo`, `.wrangler` and `coverage`: it is neither counted nor removed.
-A manifest, source file or symbolic link left under the App root is present even when ignored, because workspace discovery reads the disk.
+An omitted App is present when Git tracks or stages a path at `apps/<name>` or below; tracked paths always count.
+On disk, any file or symbolic link at or below `apps/<name>` counts as well, ignored or not, with one exception.
+Ignored content under the dependency and build-output directories that the loader names, such as `node_modules`, `dist`, `.turbo`, `.wrangler` and `coverage`, is neither counted nor removed, and neither are ordinary directories that hold only such content.
+A symbolic link at the App root, or in place of one of those directories, counts.
+A manifest or source file left under the App root therefore counts even when ignored, because workspace discovery reads the disk.
+Discovery of Wrangler configurations and migration journals never enters an omitted prefix, so leftovers there supply neither.
 
 | Case                                                                                                                                             | Result                                                           |
 | ------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------- |
@@ -155,16 +158,18 @@ Each conditioned task prints the omitted App whose proof it skips.
 | `debt:check`          | Counts an omitted App's markers at the inherited commit, so omission moves no Kit ceiling                                                                                      | Same                                                                                                            |
 | `openapi:check`       | —                                                                                                                                                                              | Skipped when `example-api` is omitted                                                                           |
 | `env:check`           | —                                                                                                                                                                              | `example-api` schema and `.dev.vars.example` checks skipped; root `.env.example` keys and secret scan still run |
-| `typecheck:tooling`   | Unchanged: its globs skip absent files                                                                                                                                         | Tooling owns the Worker types it uses; `example-api` types and the scripts importing it leave the program       |
-| `test:zod-entry-init` | —                                                                                                                                                                              | Probe runs the tooling Wrangler (D7), not the one under `example-api`                                           |
+| `typecheck:tooling`   | Unchanged: its globs skip absent files                                                                                                                                         | Every Root script stays in the program without static `example-api` imports; tooling owns its Worker types      |
+| `test:zod-entry-init` | —                                                                                                                                                                              | Wrangler and Zod come from declared providers in the frozen install, never from `example-api`                   |
 
 The orphan scan asks whether some App mentions each Package: a property of the Kit's Package set against the Kit's Apps, which the Kit proves on every push.
 A Product composes a subset of Packages, so with omissions the scan has no Product meaning.
 `smoke:mcp` never proved a Product's own MCP App, and `@kit/mcp` keeps its coverage.
+In tranche 2, `check-env-sync.ts` and `gen-openapi.ts` lose their static imports of `example-api`: App-only code moves into that App's own checked project or loads only when the App is carried, and `tsconfig-orphans:check` stays unchanged.
 
 Every other `validate:full` task is unchanged: it has no presence requirement, discovers workspaces, or already handles Product mode.
 This includes `lint`, `typecheck`, `typecheck:reference`, `ts-major`, `import-boundary`, `tsconfig-orphans:check` and the lock checks ([open point 4](#open-points)); `migrations-contract:check` follows D9.
-`wrangler-migrations:check` keeps refusing a tree without any Wrangler configuration, so a Product without a Worker App of its own keeps at least one Worker Kit App.
+`wrangler-migrations:check` keeps validating every remaining Wrangler configuration, and the Kit still requires at least one.
+From tranche 2, a Product passes with none only when every Kit App that ships a Wrangler configuration at the inherited commit is omitted.
 `better-auth:check` keeps inventorying the Product's own Better Auth compositions ([ADR-0025](./0025-request-authorization-snapshot.md) D4), so omitting both API Apps cannot empty its proof for a Product that mounts Better Auth.
 
 ### D7 — Tooling self-tests
@@ -192,7 +197,8 @@ An entry that the tip still lists as a Kit App, but no longer as omittable, stop
 The Product then restores that App from the inherited commit and drops the entry in its own commit, and upgrades after that.
 An entry naming an App that the tip retires is removed from the declaration in the merge commit, together with the marker update, and reported; an emptied declaration is deleted.
 
-`kit-upgrade` then runs `git merge --no-ff --no-commit <tip>` and prunes only when `MERGE_HEAD` names that tip; if Git opened no merge, it stops as today.
+`kit-upgrade` then runs `git merge --no-ff --no-commit --no-overwrite-ignore <tip>`, so Git never overwrites an ignored file; a collision with one stops the upgrade before any pruning.
+It prunes only when `MERGE_HEAD` names that tip; if Git opened no merge, it stops as today.
 Pruning removes the tracked and conflicted entries under omitted prefixes from the index and the worktree, and leaves ignored content in place.
 A modify/delete or add conflict there resolves to the deletion, and a file the tip adds there is not kept.
 A rename that crosses an omitted prefix, into it or out of it, stops the upgrade, so pruning never discards a Product edit that a rename carried.
@@ -222,9 +228,10 @@ Its catalogued files stay byte-identical to the source, and a Kit-mode check ref
 Product copies keep their `kit-source:` header naming the old path: sync reads it as provenance, so no Product file is rewritten, and `--check` on a Product synced before the move exits 0.
 Wrangler is not retargeted ([ADR-0012](./0012-kernel-persistence-request-context.md) D1).
 
-`migrations-contract:check` judges the source as its own required chain in every tree, Kit and Product alike, because no Product omits it.
-It never exempts the source as a catalog copy of itself.
+`migrations-contract:check` judges the source as its own required chain in every tree, Kit and Product alike, because no Product omits it; it never exempts the source as a catalog copy of itself.
 A catalogued module keeps the grandfather pin and the `released=` evidence it has today: both stay bound to its bytes and are evaluated at the journal path that first applied it, so the move changes no verdict.
+Kit mode judges release evidence against the applying Kit journal and the Kit's deployment history.
+Product mode replays the source chain and verifies the inherited bytes and markers; as for a Kit App journal today, it does not judge a Kit release against the Product's deployment refs.
 A new Kit contract is judged on the journal that applies it, which is `example-api`'s in the Kit.
 Tranche 0 proves that the current catalog, including `0015` (grandfathered) and `0019` (released), passes unchanged in the Kit and in a Product fixture without `example-api`.
 
@@ -235,13 +242,15 @@ A path built at runtime escapes that check; it then fails loudly in a Product th
 ### D10 — Kit self-proof
 
 The Kit tooling self-tests run Root in Product mode against a test allowlist, as [ADR-0024](./0024-root-single-quality-gate.md) D3 does for a Product App.
-One fixture omits every omittable App: it installs with a frozen lockfile, runs Core and the Tooling lane, and passes the inventory, both plans and the join.
-One fixture per omittable App omits that App alone and passes the inventory, both plans and the join.
-Each conditioned task names the App it skips.
-Each failing case of D3 fails at the loader in the no-install join fixture, naming the App and the rule.
+One fixture per omittable App omits that App alone, and one omits them all; each passes the inventory, both plans and the join, which proves selection, not execution.
+Each conditioned task names the App it skips, and each failing case of D3 fails at the loader in the no-install join fixture, naming the App and the rule.
+A fixture with a Wrangler configuration left under an omitted prefix proves that discovery ignores it; from tranche 2, a web-only Product fixture that omits every Kit App proves the zero-configuration rule of D6.
+A Kit-only outer proof runs the all-omitted checkout once, after a frozen install, wherever the Kit runs its Tooling lane.
+It runs Core, the Coverage of every retained workspace, Packages included, and the Product Tooling lane, then a join over their real receipts.
+The outer proof is not part of the recipe it runs, so the Tooling lane never runs itself.
 A `kit-upgrade` self-test proves that an upstream change to an omitted App, one modified and one added file, is pruned without manual resolution.
-It also proves that an unopened merge, a rename across an omitted prefix and a conflict elsewhere stop, and that a retired App's entry leaves the declaration.
-A Kit change that makes a gate depend on an omittable App therefore fails in the Kit before any Product inherits it.
+It also proves that an unopened merge, an ignored-file collision, a rename across an omitted prefix and a conflict elsewhere stop, that the ignored file stays unchanged, and that a retired App's entry leaves the declaration.
+A Kit change that makes a gate or a Package test depend on an omittable App therefore fails in the Kit before any Product inherits it.
 
 ## Amendments
 
@@ -270,7 +279,9 @@ Proposed text, applied on acceptance in the tranche that makes it true.
   Tranche 1, D4: "always hold the complete Coverage bar" becomes "always hold the complete Coverage bar of the tree; a Kit App omitted under ADR-0027 is not part of it".
   Tranche 1, D5: the omission declaration joins the Product files that self-tests read.
   Tranche 1, Alternatives rejected, after "Skipping Kit-owned coverage on push as well": "Omitting a Kit App (ADR-0027) is not a skip: the promoted SHA holds no code of it."
-  Tranche 2, D5: "`apps/example-api 2` stays declared and is validated on every run." becomes "`apps/example-api 2` stays declared and is validated on every run of a tree that carries `example-api`; a Product that omits it validates its own partition declarations, and a push still requires a non-empty partition plan."
+  Tranche 2, D5: "`apps/example-api 2` stays declared and is validated on every run. On a pull request it executes only when Kit-owned workspaces are selected; every push and every local run still exercises it." becomes:
+  "Where `example-api` is carried, `apps/example-api 2` stays declared and is validated on every run; on a pull request it executes only when Kit-owned workspaces are selected, and every push and every local run still exercises it.
+  A Product that omits `example-api` validates its own partition declarations instead; a push still requires a non-empty partition plan and exact current-run receipts."
 - **[ADR-0023](./0023-ci-coverage-partitions.md), tranche 2.**
   D1: "The Kit permanently declares `apps/example-api 2` (D10). Every run validates that declaration;" becomes "Every tree that carries `example-api` declares `apps/example-api 2` (D10), and every run of it validates that declaration;".
   D6: "refuses declarations without the Kit `apps/example-api 2` one (D10)" gains "in a tree that carries `example-api`".
@@ -284,7 +295,10 @@ Proposed text, applied on acceptance in the tranche that makes it true.
   Root then holds no proof whose subject is those Apps; Packages stay covered. `kit-upgrade` prunes upstream changes to them.
   To carry one again, restore it from the inherited commit and drop its entry in one commit."
   _Pulling kit upgrades_, step 2, gains: "prune the omitted Kit Apps".
-  Manual resolution: "After a conflict, stage resolutions, set the inheritance marker to the merged tip, run the remaining lines by hand." becomes "After a conflict, remove the omitted Kit Apps' paths from the index and worktree, stage resolutions, set the inheritance marker to the merged tip, and run the remaining lines by hand."
+  Manual resolution: "After a conflict, stage resolutions, set the inheritance marker to the merged tip, run the remaining lines by hand." becomes:
+  "After a conflict, resolve by hand any rename that crosses an omitted Kit App's prefix, without discarding a Product edit.
+  Then remove only the tracked or conflicted entries under omitted prefixes, leaving ignored files in place, and drop the entries of retired Apps from `config/product/omitted-kit-apps.json`.
+  Stage resolutions, set the inheritance marker to the merged tip, and run the remaining lines by hand; the declaration change and the marker update land in the same merge commit."
 - **GLOSSARY, tranche 1**, under _Composition_:
   "**Kit App**: an App the Kit owns, an Example App or a starter. A Product carries it unchanged or omits it. _Avoid_: template."
   "**Omitted Kit App**: a Kit App that a Product has declared it does not carry. The Product holds none of its files and none of its proofs; the Kit still proves it. _Avoid_: retired, removed, skipped."
@@ -329,11 +343,11 @@ Each point carries a recommendation; the operator decides it on acceptance or in
 
 ## Slicing plan
 
-| Tranche | Scope                                                                                                                                                                                                                           | Size          | Depends on                |
-| ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------- | ------------------------- |
-| 0       | D9: SQL source in `packages/db/kit-schema/`, journal check, migration contract on the source, Package tests and tooling repointed, literal-path check; ADR-0008, ADR-0009 D1, ADR-0012 and schema sync amendments; open point 7 | `size:F-full` | Acceptance                |
-| 1       | D2 to D8 and D10 for `example-web`, `mcp-example`, `starter-api` and `starter-web`, single roster parser, tooling Wrangler; open points 1 to 4; ADR-0009, ADR-0022 and ADR-0024 amendments, consumer contract, glossary         | `size:F-full` | Acceptance; not tranche 0 |
-| 2       | `example-api` in `omittable_apps` and its D5 to D7 rows; ADR-0023 and ADR-0024 D5 amendments; open point 6                                                                                                                      | `size:F-full` | Tranches 0 and 1          |
+| Tranche | Scope                                                                                                                                                                                                                                | Size          | Depends on                |
+| ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------- | ------------------------- |
+| 0       | D9: SQL source in `packages/db/kit-schema/`, journal check, migration contract on the source, Package tests and tooling repointed, literal-path check; ADR-0008, ADR-0009 D1, ADR-0012 and schema sync amendments; open point 7      | `size:F-full` | Acceptance                |
+| 1       | D2 to D8 and D10 for `example-web`, `mcp-example`, `starter-api` and `starter-web`, single roster parser, tooling Wrangler, outer proof; open points 1 to 4; ADR-0009, ADR-0022 and ADR-0024 amendments, consumer contract, glossary | `size:F-full` | Acceptance; not tranche 0 |
+| 2       | `example-api` in `omittable_apps`, its D5 to D7 rows and the zero-configuration rule; ADR-0023 and ADR-0024 D5 amendments; open point 6                                                                                              | `size:F-full` | Tranches 0 and 1          |
 
 Tranche 1 may land in several pull requests while `omittable_apps` stays empty until the last one.
 The loader refuses every declaration while that list is empty, so no Product can omit an App before every consumer handles it.
