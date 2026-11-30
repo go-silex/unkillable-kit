@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs'
+import { readKitSchemaSql } from '@kit/db/kit-schema'
 import { createSqliteD1 } from '@kit/db/testing'
 import Database from 'better-sqlite3'
 import { createLocalJWKSet, type JSONWebKeySet, jwtVerify } from 'jose'
@@ -25,12 +25,7 @@ function setup(enabled: boolean, accountStateFailure?: () => boolean, jwtVersion
       ? ['0027_better_auth_oidc_provider.sql', '0028_better_auth_oidc_fresh_login.sql']
       : []),
   ]) {
-    sqlite.exec(
-      readFileSync(
-        new URL(`../../../../apps/example-api/migrations/${migration}`, import.meta.url),
-        'utf8',
-      ),
-    )
+    sqlite.exec(readKitSchemaSql(migration))
   }
   const options = {
     database: createSqliteD1(sqlite),

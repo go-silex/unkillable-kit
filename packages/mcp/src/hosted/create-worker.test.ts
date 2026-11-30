@@ -1,8 +1,8 @@
-import { readFileSync } from 'node:fs'
 import { getOAuthApi } from '@cloudflare/workers-oauth-provider'
 import { createBetterAuth } from '@kit/auth/factory'
 import { createOidcProvider, registerOidcClient } from '@kit/auth/oidc-provider'
 import { createSiteFetch } from '@kit/core'
+import { readKitSchemaSql } from '@kit/db/kit-schema'
 import { countD1RoundTrips } from '@kit/db/testing'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { McpIdentity, McpIdentityPort } from '../identity'
@@ -865,12 +865,7 @@ describe('hosted authorization-server contract', () => {
       '0014_better_auth_1_7_additive.sql',
       '0027_better_auth_oidc_provider.sql',
     ]) {
-      sqlite.exec(
-        readFileSync(
-          new URL(`../../../../apps/example-api/migrations/${migration}`, import.meta.url),
-          'utf8',
-        ),
-      )
+      sqlite.exec(readKitSchemaSql(migration))
     }
     const auth = createBetterAuth({
       database,

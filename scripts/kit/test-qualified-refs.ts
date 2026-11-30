@@ -198,11 +198,7 @@ function assertHookRef({ code, stdout }: { code: number; stdout: string }) {
 console.log('== qualified refs self-test ==')
 const tmp = tempDir('qualified-refs.')
 try {
-  for (const [name, path, content, expected, marker] of cases) {
-    const cwd = join(tmp, name)
-    mkdirSync(dirname(join(cwd, path)), { recursive: true })
-    git(cwd, 'init', '-q')
-    writeFileSync(join(cwd, path), `${content}\n`)
+  function expectScan(name: string, cwd: string, expected: number, marker: string) {
     suite.test(name, () => {
       const { code, stdout } = run('bun', [...launch.flags, scanner], {
         env: { ...env, QUALIFIED_REFS_ROOT: cwd },
@@ -211,6 +207,32 @@ try {
       assert.equal(code, expected, stdout)
       assert.ok(stdout.includes(marker), stdout)
     })
+  }
+  for (const [name, path, content, expected, marker] of cases) {
+    const cwd = join(tmp, name)
+    mkdirSync(dirname(join(cwd, path)), { recursive: true })
+    git(cwd, 'init', '-q')
+    writeFileSync(join(cwd, path), `${content}\n`)
+    expectScan(name, cwd, expected, marker)
+  }
+  // ADR-0027 D9: only catalogued Kit SQL source files share the journal's pinned-bytes exemption.
+  const source = 'packages/db/kit-schema'
+  const init = { id: 'init', file: '0001_init.sql', set: 'core', kitSha256: '0'.repeat(64) }
+  for (const [name, extra, expected, marker] of [
+    ['source-catalogued', '', 0, ok],
+    ['source-uncatalogued', '0002_new.sql', 1, `${source}/0002_new.sql:1: bare issue reference`],
+  ] as const) {
+    const cwd = join(tmp, name)
+    mkdirSync(join(cwd, source), { recursive: true })
+    mkdirSync(join(cwd, 'config/kit'), { recursive: true })
+    git(cwd, 'init', '-q')
+    writeFileSync(
+      join(cwd, 'config/kit/kit-schema-modules.json'),
+      JSON.stringify({ version: 1, source_root: source, modules: [init] }),
+    )
+    writeFileSync(join(cwd, source, init.file), '-- init (#12)\n') // qualified-refs:ignore — fixture data
+    if (extra) writeFileSync(join(cwd, source, extra), '-- new (#13)\n') // qualified-refs:ignore — fixture data
+    expectScan(name, cwd, expected, marker)
   }
   // A cwd .env or bunfig preload can re-point the root unless package.json's flags close it.
   launch.assertLaunch(suite, tmp, 'QUALIFIED_REFS_ROOT', join(tmp, 'md-bare'), mdBareMarker)
@@ -227,6 +249,10 @@ try {
     copyFileSync(
       join(kitRoot, 'scripts/kit/lib/bare-issue-ref.ts'),
       join(checkout, 'scripts/kit/lib/bare-issue-ref.ts'),
+    )
+    copyFileSync(
+      join(kitRoot, 'scripts/kit/lib/kit-schema-input.ts'),
+      join(checkout, 'scripts/kit/lib/kit-schema-input.ts'),
     )
     mkdirSync(cwd)
     git(cwd, 'init', '-q')

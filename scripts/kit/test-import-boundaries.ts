@@ -46,6 +46,11 @@ function seedWorkspace(base: string) {
   put(base, 'apps/example-web/src/index.ts', 'export const web = 1\n')
   put(base, 'apps/example-api/src/index.ts', 'export const api = 1\n')
   put(base, 'config/kit/import-boundary-exemptions.txt', '# test exemptions\n')
+  put(
+    base,
+    'config/kit/zero-edit-zones.json',
+    '{ "protected_prefixes": ["packages/", "apps/example-api/", "apps/example-web/", "apps/mcp-example/"] }\n',
+  )
 }
 
 console.log('== CP-IMPORT self-test ==')
@@ -438,6 +443,42 @@ import '@kit/core/tool/exact'
   const pabs = join(tmp, 'pabs')
   seedWorkspace(pabs)
   assertCase('10 product file absent → 0', 0, pabs)
+
+  // --- R7 Package code names no Kit App by literal path: tests and comments included ---
+  const r7 = join(tmp, 'r7')
+  seedWorkspace(r7)
+  put(
+    r7,
+    'packages/core/src/db.test.ts',
+    "const sql = readFileSync(new URL('../../../apps/example-api/migrations/0001_init.sql', import.meta.url))\n",
+  )
+  assertCase('11a R7 App path in a Package test → 1', 1, r7, 'R7 packages/core/src/db.test.ts:1')
+  put(
+    r7,
+    'config/kit/import-boundary-exemptions.txt',
+    'packages/core/src/db.test.ts  # R7 takes no exemption\n',
+  )
+  assertCase('11b R7 ignores exemptions → 1', 1, r7, 'R7')
+  const r7comment = join(tmp, 'r7comment')
+  seedWorkspace(r7comment)
+  put(r7comment, 'packages/core/src/fixture.test-support.ts', '/** see apps/mcp-example */\n')
+  assertCase('11c R7 App path in a comment → 1', 1, r7comment, 'R7 .* → apps/mcp-example$')
+  const r7ok = join(tmp, 'r7ok')
+  seedWorkspace(r7ok)
+  put(
+    r7ok,
+    'packages/core/src/paths.test.ts',
+    [
+      "const synthetic = 'apps/fixture-api/wrangler.toml'",
+      "const product = 'apps/acme-api/migrations'",
+      "const longer = 'apps/example-api-fixture/x'",
+      "const prefixed = 'myapps/example-api'",
+      '',
+    ].join('\n'),
+  )
+  assertCase('11d R7 synthetic, Product and longer names → 0', 0, r7ok)
+  rmSync(join(r7ok, 'config/kit/zero-edit-zones.json'))
+  assertCase('11e R7 without zones fails closed → 2', 2, r7ok, 'zero-edit-zones.json')
 } finally {
   rmSync(tmp, { recursive: true, force: true })
 }

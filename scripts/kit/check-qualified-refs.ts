@@ -6,8 +6,9 @@
  * detector (scripts/kit/lib/bare-issue-ref.ts) is the one commitlint.config.ts uses for commits.
  *
  * Scope: tracked + untracked-not-ignored files. Out of scope: applied D1 migrations (any .sql
- * under a migrations directory): their bytes are sha256-pinned by the kit-schema catalog, so a
- * comment edit would break every product that synced them.
+ * under a migrations directory) and the catalogued Kit SQL source files (ADR-0027 D9): their bytes
+ * are sha256-pinned by the kit-schema catalog, so a comment edit would break every product that
+ * synced them. An uncatalogued file under the source stays scanned.
  * A line carrying `qualified-refs:ignore` is data (a fixture), not a reference.
  */
 
@@ -15,6 +16,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { extname, join, resolve } from 'node:path'
 import { findBareRefs } from './lib/bare-issue-ref.ts'
+import { readCatalog } from './lib/kit-schema-input.ts'
 
 const ROOT = realpathSync(
   resolve(process.env.QUALIFIED_REFS_ROOT ?? join(import.meta.dirname, '../..')),
@@ -40,6 +42,19 @@ const SCANNED: Record<string, true> = {
 }
 const APPLIED_MIGRATION = /(?:^|\/)migrations\/[^/]+\.sql$/
 const IGNORE_MARKER = 'qualified-refs:ignore'
+const CATALOG = 'config/kit/kit-schema-modules.json'
+
+/** The catalogued Kit SQL source files; a tree without a catalog has none. */
+function cataloguedSource(): Set<string> {
+  if (!existsSync(join(ROOT, CATALOG))) return new Set()
+  try {
+    const { sourceRoot, modules } = readCatalog(join(ROOT, CATALOG))
+    return new Set(modules.map((m) => join(sourceRoot, m.file)))
+  } catch (error) {
+    console.error(`check-qualified-refs: ${CATALOG}: ${(error as Error).message.split('\n')[0]}`)
+    process.exit(2)
+  }
+}
 
 function listFiles(): string[] {
   const result = spawnSync(
@@ -55,10 +70,11 @@ function listFiles(): string[] {
     console.error(`check-qualified-refs: git ls-files failed in ${ROOT}: ${result.stderr.trim()}`)
     process.exit(2)
   }
+  const pinned = cataloguedSource()
   return result.stdout
     .split('\0')
     .filter((file) => file !== '' && SCANNED[extname(file)] === true)
-    .filter((file) => !APPLIED_MIGRATION.test(file))
+    .filter((file) => !(APPLIED_MIGRATION.test(file) || pinned.has(file)))
     .sort()
 }
 

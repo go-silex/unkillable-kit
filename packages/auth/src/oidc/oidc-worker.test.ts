@@ -1,7 +1,7 @@
 import { EventEmitter, once } from 'node:events'
-import { readFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { readKitSchemaSql } from '@kit/db/kit-schema'
 import { build } from 'esbuild'
 import { createLocalJWKSet, type JSONWebKeySet, jwtVerify } from 'jose'
 import { Miniflare, Response as MiniflareResponse } from 'miniflare'
@@ -84,10 +84,7 @@ async function withWorker(
         ? ['0027_better_auth_oidc_provider.sql', '0028_better_auth_oidc_fresh_login.sql']
         : []),
     ]) {
-      const sql = readFileSync(
-        new URL(`../../../../apps/example-api/migrations/${migration}`, import.meta.url),
-        'utf8',
-      )
+      const sql = readKitSchemaSql(migration)
       const statements = sql
         .replace(/^\s*--.*$/gm, '')
         .split(';')

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
-import { readFileSync } from 'node:fs'
 import { runWithAdapter, runWithTransaction } from '@better-auth/core/context'
+import { readKitSchemaSql } from '@kit/db/kit-schema'
 import { createSqliteD1 } from '@kit/db/testing'
 import type { DBAdapter } from 'better-auth'
 import Database from 'better-sqlite3'
@@ -38,12 +38,7 @@ function setup(
     '0025_account_state.sql',
     '0027_better_auth_oidc_provider.sql',
   ]) {
-    sqlite.exec(
-      readFileSync(
-        new URL(`../../../../apps/example-api/migrations/${migration}`, import.meta.url),
-        'utf8',
-      ),
-    )
+    sqlite.exec(readKitSchemaSql(migration))
   }
   const now = Date.now()
   sqlite

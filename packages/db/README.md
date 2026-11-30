@@ -1,11 +1,20 @@
 # @kit/db
 
-D1 database helpers and a SQLite test adapter; it does not own application schema composition.
+D1 database helpers, a SQLite test adapter and the Kit SQL source; it does not own application schema composition.
 
 ## Entry points
 
 - `@kit/db`: D1 client and database utilities.
 - `@kit/db/testing`: SQLite-backed D1 test adapter and D1 round-trip counter.
+- `@kit/db/kit-schema`: the Kit SQL source directory and its read helpers, for Package tests.
+
+## Kit SQL source
+
+`kit-schema/` holds every module of the [schema catalog](../../config/kit/kit-schema-modules.json), byte for byte under its catalog file name; the catalog's `source_root` names it ([ADR-0027](../../docs/kit/architecture/adr/0027-product-omits-kit-apps.md) D9).
+It is a source, never a Wrangler journal: Products compose it with [schema sync](../../docs/kit/kit-schema-sync.md), and `apps/example-api/migrations` applies byte-identical copies.
+This Package holds the bytes, not the runtime ownership of their tables. Never edit a catalogued file: a Kit change ships as a new module.
+
+Package tests read it through `kitSchemaFiles()` and `readKitSchemaSql(file)`, never through an App path.
 
 ## Composition
 
