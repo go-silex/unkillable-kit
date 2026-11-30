@@ -178,6 +178,22 @@ function verifyCoveragePlan(git: CheckoutIdentity) {
   ]) {
     assert.match(outputs, pattern)
   }
+  const vars = { ...git, GITHUB_REPOSITORY: 'go-silex/unkillable-kit' }
+  const baseline = (recipe: string, flag: string) =>
+    checked(command(['bun', 'run', recipe, '--', flag], checkout, vars), `Kit: ${flag}`)
+  const tooling = JSON.parse(baseline('validate:tooling', '--plan')) as { toolingShards: unknown }
+  assert.equal(
+    outputs,
+    [
+      'run=true',
+      `groups=${baseline('validate:full', '--coverage-plan')}`,
+      `parts=${baseline('validate:full', '--coverage-parts-plan')}`,
+      `tooling-shards=${JSON.stringify(tooling.toolingShards)}`,
+      'outer-proof-role=kit',
+      '',
+    ].join('\n'),
+    'outer proof selection must not change the existing Kit producer plans',
+  )
   console.log('Kit: coverage-plan shell steps passed without Node')
 }
 

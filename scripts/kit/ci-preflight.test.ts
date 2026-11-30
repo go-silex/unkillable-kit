@@ -194,7 +194,7 @@ function evaluate(expression: string, context: Record<string, Value>, successful
 }
 
 type Result = 'success' | 'failure' | 'skipped' | 'cancelled'
-type Plan = { groups?: string; parts?: string; draft?: boolean }
+type Plan = { groups?: string; parts?: string; draft?: boolean; outerProofRole?: string }
 function dependencies(job: Job): string[] {
   return job.needs === undefined ? [] : Array.isArray(job.needs) ? job.needs : [job.needs]
 }
@@ -215,6 +215,7 @@ function context(
             tooling: key === 'coverage-plan' ? tooling : '',
             groups: key === 'coverage-plan' ? (plan.groups ?? '') : '',
             parts: key === 'coverage-plan' ? (plan.parts ?? '') : '',
+            'outer-proof-role': key === 'coverage-plan' ? (plan.outerProofRole ?? '') : '',
           },
         },
       ]),
@@ -323,7 +324,7 @@ function failedPreflight() {
     assert.equal(preflight(fixture), false)
     for (const event of ['push', 'pull_request'] as const) {
       const results: Record<string, Result> = { 'coverage-plan': 'failure' }
-      for (const id of ['quality', 'coverage', 'coverage-partitions', 'tooling']) {
+      for (const id of ['quality', 'coverage', 'coverage-partitions', 'tooling', 'outer-proof']) {
         assert.equal(enabled(jobs[id], event, results), false, `${id} must not start`)
         results[id] = 'skipped'
       }
@@ -408,7 +409,7 @@ function protectedDriftPreflight() {
     assert.match(output.join(''), /FORBIDDEN package\.json/)
     for (const event of ['push', 'pull_request'] as const) {
       const results: Record<string, Result> = { 'coverage-plan': 'failure' }
-      for (const id of ['quality', 'coverage', 'coverage-partitions', 'tooling']) {
+      for (const id of ['quality', 'coverage', 'coverage-partitions', 'tooling', 'outer-proof']) {
         assert.equal(enabled(jobs[id], event, results), false, `${id} must not start`)
         results[id] = 'skipped'
       }
@@ -474,6 +475,8 @@ function successfulPreflight() {
     }
     assert.equal(enabled(jobs.tooling, event, results, 'true'), true)
     results.tooling = 'success'
+    assert.equal(enabled(jobs['outer-proof'], event, results, 'true'), true)
+    results['outer-proof'] = 'success'
     results['coverage-partitions'] = 'success'
     for (const [coverage, parts] of [
       ['success', 'success'],
@@ -486,6 +489,7 @@ function successfulPreflight() {
       coverageJoinArguments(event, { ...results, coverage, 'coverage-partitions': parts })
     }
     toolingProducer(event, results)
+    outerProofProducer(event, results)
     for (const id of ['coverage-plan', 'quality']) {
       for (const result of ['failure', 'skipped', 'cancelled'] as const) {
         assert.equal(
@@ -537,6 +541,58 @@ function toolingProducer(event: 'push' | 'pull_request', results: Record<string,
   }
   assert.equal(joinVerdict(event, results, 'false'), 'success')
   assert.equal(joinVerdict(event, results), 'failure')
+}
+
+function outerProofProducer(event: 'push' | 'pull_request', results: Record<string, Result>) {
+  assert.equal(enabled(jobs['outer-proof'], event, results, 'false'), event === 'push')
+  const step = jobs.ci.steps?.find(({ name }) => name === 'Require the Kit outer proof verdict')
+  assert.ok(step?.if && step.run && step.env)
+  assert.equal(evaluate(step.if, context(event, results), false), 'true')
+  const joinStep = jobs.ci.steps?.find(({ name }) => name === 'Join outer proof receipts')
+  assert.ok(joinStep?.if)
+  for (const [selection, role, result, runs] of [
+    ['true', 'kit', 'success', 'true'],
+    ['true', 'kit', 'failure', 'false'],
+    ['true', 'product', 'success', 'false'],
+    ['false', 'kit', 'skipped', 'false'],
+  ] as const) {
+    const github = context(event, { ...results, 'outer-proof': result }, selection, {
+      outerProofRole: role,
+    })
+    assert.equal(evaluate(joinStep.if, github, false), runs)
+  }
+
+  for (const [selection, result, expected] of [
+    ['true', 'success', 0],
+    ['true', 'skipped', 1],
+    ['true', 'failure', 1],
+    ['true', 'cancelled', 1],
+    ['false', 'success', 0],
+    ['false', 'skipped', event === 'pull_request' ? 0 : 1],
+    ['False', 'success', 1],
+  ] as const) {
+    const github = context(event, { ...results, 'outer-proof': result }, selection)
+    const env = {
+      ...invocationEnv(),
+      GITHUB_EVENT_NAME: event,
+      ...Object.fromEntries(
+        Object.entries(step.env).map(([key, expression]) => [
+          key,
+          evaluate(expression, github, false),
+        ]),
+      ),
+    }
+    const verdict: SpawnSyncReturns<string> = spawnSync('bash', ['-euc', step.run], {
+      env,
+      encoding: 'utf8',
+    })
+    if (verdict.error) throw verdict.error
+    assert.equal(
+      verdict.status,
+      expected,
+      `${event}: outer proof ${result}, selection ${selection}`,
+    )
+  }
 }
 
 function rawArtifactPattern() {
