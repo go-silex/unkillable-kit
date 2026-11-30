@@ -3,7 +3,7 @@ title: 'ADR-0023 — CI coverage partitions for heavy Apps'
 status: accepted
 normative: true
 date: 2026-11-14
-amended: 2026-11-23
+amended: 2026-11-30
 axial: false
 related:
   - docs/kit/architecture/adr/0001-primary-axis-packages-compose-apps.md
@@ -22,6 +22,7 @@ The operator accepted this capacity choice on 2026-11-14; go-silex/unkillable-ki
 The acceptance covers the decisions below only.
 On 2026-11-15 the operator amended D2, D4, D6, D7, D8 and D10: one reusable workflow call per declared App, and a partition plan that is never empty.
 On 2026-11-23 [ADR-0024](./0024-root-single-quality-gate.md) D5 amended D1, D2, D6, D7, D8, D10 and the rejected empty-plan skip for pull-request plans.
+On 2026-11-30 the operator amended D1 to record the refusal that go-silex/unkillable-kit#372 introduced: a Product declaration names a Product App only ([ADR-0024](./0024-root-single-quality-gate.md) D2 and D4).
 It grants no merge, deployment or Product adoption admission; each keeps its own review, proof and authorization.
 
 ## Context
@@ -39,7 +40,12 @@ A partition declaration `apps/<name> <N>` asks CI to run that App's coverage as 
 Kit declarations live in the `COVERAGE_PARTITIONS` array of `scripts/kit/test-coverage.ts`.
 Product declarations live in the Product-owned `config/product/coverage-partitions.txt`: one declaration per line, `#` comments allowed.
 The coverage runner validates them whenever it resolves the discovered Coverage bar, including in local `validate:full`.
-A malformed line, a workspace outside `apps/*`, a count outside 2 to 4, a duplicate (also across Kit and Product) or a workspace outside the discovered Coverage bar fails.
+A malformed line, a workspace outside `apps/*`, a count outside 2 to 4, a duplicate (also across Kit and Product), a workspace outside the discovered Coverage bar or a Product line that names a Kit App fails.
+
+A Product declaration names a Product App only, as [ADR-0024](./0024-root-single-quality-gate.md) D2 defines it: a pull request that changes only Product-owned paths omits Kit-owned workspaces from coverage ([ADR-0024](./0024-root-single-quality-gate.md) D4), so it must not change a Kit workspace's tier or partitions.
+The runner therefore refuses a line of `config/product/coverage-partitions.txt` that passes the checks above but names a Kit App, and a line of the Product tier file `config/product/coverage-order.txt` that has a known tier but names anything other than a Product App.
+When either Product file exists, the runner reads Kit App ownership before it validates them and fails if it cannot read it.
+The Kit tiers and partition declarations in `scripts/kit/test-coverage.ts` take no ownership check.
 
 The Kit permanently declares `apps/example-api 2` (D10). Every run validates that declaration; every local run and push exercises it. Pull requests exercise it only when Kit-owned workspaces are selected ([ADR-0024](./0024-root-single-quality-gate.md)).
 This declaration is the Kit self-proof, not a capacity claim about that App.
