@@ -1077,13 +1077,15 @@ function runKitCases(tmp: string, kitEligibility: () => string) {
     f.gitAt(untagged, 'fetch', '-q', '--tags', 'origin')
     assert.notEqual(f.invoke(['--check-changelog'], {}, untagged), 0, 'fetched tags were ignored')
     f.expect(moved)
+    const shallowNote =
+      'shallow clone; released sections not compared (fetch tags and full history to compare them)'
     const shallow = f.state('shallow-clone')
     f.git('clone', '-q', '--depth', '1', '--branch', 'feature', `file://${f.repo}`, shallow)
     f.ok(['--check-changelog'], {}, shallow)
-    f.expect(notCompared)
+    f.expect(shallowNote)
     f.gitAt(shallow, 'fetch', '-q', '--tags', 'origin')
     f.ok(['--check-changelog'], {}, shallow)
-    f.expect(notCompared)
+    f.expect(shallowNote)
     f.gitAt(shallow, 'fetch', '-q', '--unshallow', 'origin')
     assert.notEqual(f.invoke(['--check-changelog'], {}, shallow), 0, 'full history was ignored')
     f.expect(moved)
@@ -1157,6 +1159,26 @@ function runKitCases(tmp: string, kitEligibility: () => string) {
     write(path, read(path).replace('- Rewritten release', '- Minor release'))
     f.ok(['--check-changelog'])
     f.expect('released sections match their tags (3 compared)\n')
+  })
+  test('a tag whose CHANGELOG fails the current grammar is no reference', () => {
+    const f = fixture('legacy-tag')
+    const path = f.file('CHANGELOG.md')
+    const old = read(f.state('old'))
+    write(path, `${changelogHeader}\n## kit/v0.2.0 - 2026-01-02\n\n- Minor release\n\n${old}`)
+    f.commit('release kit/v0.2.0 with a legacy heading')
+    f.git('tag', '-am', 'kit/v0.2.0', 'kit/v0.2.0')
+    const canonical = `${changelogHeader}\n## kit/v0.2.1 — 2026-01-03\n\n- Patch release\n\n## kit/v0.2.0 — 2026-01-02\n\n- Minor release\n\n${old}`
+    write(path, canonical)
+    f.commit('release kit/v0.2.1')
+    f.git('tag', '-am', 'kit/v0.2.1', 'kit/v0.2.1')
+    f.ok(['--check-changelog'])
+    f.expect(
+      'released sections match their tags (3 compared); tags skipped (CHANGELOG fails the current grammar): kit/v0.2.0\n',
+    )
+    write(path, canonical.replace('- Minor release', '- Rewritten release'))
+    f.assertRefused('CHANGELOG.md line 11: section kit/v0.2.0 differs from tag kit/v0.2.1', [
+      '--check-changelog',
+    ])
   })
   test('empty Unreleased makes no proposal', () => {
     const f = fixture('empty')
