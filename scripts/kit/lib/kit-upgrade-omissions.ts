@@ -2,15 +2,8 @@ import { lstatSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, sep } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { parseJsoncStrict } from './jsonc-strict.ts'
-import {
-  isUnderKitApp,
-  KitAppsError,
-  loadKitApps,
-  OMISSION_FILE,
-  parseKitRoster,
-  ZONES_FILE,
-} from './kit-apps.ts'
-import { reachable } from './omitted-lock-rows.ts'
+import { KitAppsError, loadKitApps, OMISSION_FILE, parseKitRoster, ZONES_FILE } from './kit-apps.ts'
+import { reachable, resolutionMismatch } from './omitted-lock-rows.ts'
 
 type GitResult = { code: number; out: string }
 type GitCommand = (...args: string[]) => Promise<GitResult>
@@ -70,7 +63,12 @@ export async function planUpgradeOmissions(
  * Git can overwrite an ignored file even with --no-overwrite-ignore. Inspect the
  * default merge's output, including paths Git synthesizes for conflict/rename handling.
  */
-export async function checkIgnoredCollisions(root: string, tip: string, git: Git): Promise<void> {
+export async function checkIgnoredCollisions(
+  root: string,
+  tip: string,
+  disableRenames: boolean,
+  git: Git,
+): Promise<void> {
   const listing = await git.read(
     'ls-files',
     '--others',
@@ -89,7 +87,18 @@ export async function checkIgnoredCollisions(root: string, tip: string, git: Git
       parents.add(dir)
   }
   // The preview writes Git objects, but does not touch the index or worktree.
-  const preview = await git.read('merge-tree', '--write-tree', '--name-only', '-z', 'HEAD', tip)
+  const preview = await git.quiet(
+    // The config is the merge-tree equivalent of `git merge -X no-renames` on Git 2.38+.
+    ...(disableRenames ? ['-c', 'merge.renames=false'] : []),
+    'merge-tree',
+    '--write-tree',
+    '--name-only',
+    '-z',
+    'HEAD',
+    tip,
+  )
+  if (preview.code === 129)
+    throw new KitAppsError('Git 2.38 or later is required to preview the merge for ignored files')
   const tree = preview.out.split('\0', 1)[0].trim()
   if ((preview.code !== 0 && preview.code !== 1) || !/^[a-f0-9]+$/.test(tree))
     throw new KitAppsError('cannot preview the merge to check for ignored file collisions')
@@ -135,14 +144,16 @@ function collidesWithIgnored(
   return false
 }
 
-function refuseCrossingRenames(omitted: string[], output: string, side: string) {
+function refuseCrossingRenames(omitted: string[], output: string) {
+  const prefixes = omitted.map((name) => Buffer.from(`apps/${name}`).toString('latin1'))
+  const under = (path: string, prefix: string) => path === prefix || path.startsWith(`${prefix}/`)
   const fields = output.split('\0')
   for (let i = 0; i + 2 < fields.length; i += 3) {
     const from = fields[i + 1]
     const to = fields[i + 2]
-    if (omitted.some((app) => isUnderKitApp(from, app) !== isUnderKitApp(to, app))) {
+    if (prefixes.some((prefix) => under(from, prefix) !== under(to, prefix))) {
       throw new KitAppsError(
-        `rename crosses an omitted Kit App prefix (${side}): ${displayPath(from)} → ${displayPath(to)}; merge manually without discarding the renamed file`,
+        `rename crosses an omitted Kit App prefix (incoming Kit): ${displayPath(from)} → ${displayPath(to)}; merge manually without discarding the renamed file`,
       )
     }
   }
@@ -150,23 +161,23 @@ function refuseCrossingRenames(omitted: string[], output: string, side: string) 
 
 export async function checkOmissionRenames(plan: Omissions, tip: string, git: Git): Promise<void> {
   for (const base of plan.bases) {
-    for (const side of ['HEAD', tip]) {
-      const diff = await git.read(
-        'diff',
-        '--no-ext-diff',
-        '--no-textconv',
-        '--find-renames',
-        '-l0',
-        '--diff-filter=R',
-        '--name-status',
-        '-z',
-        base,
-        side,
-      )
-      if (diff.code !== 0)
-        throw new KitAppsError('cannot check renames across omitted Kit App prefixes')
-      refuseCrossingRenames(plan.omitted, diff.out, side === 'HEAD' ? 'Product' : 'incoming Kit')
-    }
+    // A scaffold copy and an intentional Product rename are indistinguishable in a Kit-based
+    // diff. The merge disables rename handling on both sides, so Kit edits cannot follow copies.
+    const diff = await git.read(
+      'diff',
+      '--no-ext-diff',
+      '--no-textconv',
+      '--find-renames',
+      '-l0',
+      '--diff-filter=R',
+      '--name-status',
+      '-z',
+      base,
+      tip,
+    )
+    if (diff.code !== 0)
+      throw new KitAppsError('cannot check renames across omitted Kit App prefixes')
+    refuseCrossingRenames(plan.omitted, diff.out)
   }
 }
 
@@ -300,20 +311,33 @@ function omittedOnlyPackages(tip: Lock, omitted: Set<string>): Set<string> {
   return exclusive
 }
 
+function requireOmissionDeletion(base: Lock, ours: Lock, tip: Lock, omitted: Set<string>) {
+  const deletedWorkspace = [...omitted].some(
+    (key) => Object.hasOwn(base.workspaces, key) && !Object.hasOwn(ours.workspaces, key),
+  )
+  if (deletedWorkspace) return
+  const deletedPackage = Object.keys(base.packages).filter(
+    (key) => !Object.hasOwn(ours.packages, key),
+  )
+  if (deletedPackage.length) {
+    const inBase = omittedOnlyPackages(base, omitted)
+    const inTip = omittedOnlyPackages(tip, omitted)
+    if (deletedPackage.some((key) => inBase.has(key) || inTip.has(key))) return
+  }
+  throw new KitAppsError(
+    'bun.lock conflict not caused by the omission; resolve manually; merge remains open',
+  )
+}
+
 function mergeLock(inputs: LockInputs, plan: Omissions): Lock {
-  const {
-    workspaces: baseWorkspaces,
-    packages: basePackages,
-    ...base
-  } = parseLock(inputs.base, 'merge-base')
-  const {
-    workspaces: ourWorkspaces,
-    packages: ourPackages,
-    ...ours
-  } = parseLock(inputs.ours, 'Product')
+  const baseLock = parseLock(inputs.base, 'merge-base')
+  const ourLock = parseLock(inputs.ours, 'Product')
   const tip = parseLock(inputs.theirs, 'tip')
+  const { workspaces: baseWorkspaces, packages: basePackages, ...base } = baseLock
+  const { workspaces: ourWorkspaces, packages: ourPackages, ...ours } = ourLock
   const { workspaces: theirWorkspaces, packages: theirPackages, ...theirs } = tip
   const omitted = new Set(plan.omitted.map((name) => `apps/${name}`))
+  requireOmissionDeletion(baseLock, ourLock, tip, omitted)
   let exclusive: Set<string> | undefined
   return {
     ...mergeRows('lock', base, ours, theirs),
@@ -327,18 +351,29 @@ function mergeLock(inputs: LockInputs, plan: Omissions): Lock {
   }
 }
 
-function rewriteMismatch(merged: Lock, result: Lock): string | undefined {
-  const { workspaces: mergedWorkspaces, packages: mergedPackages, ...mergedSettings } = merged
+function workspaceRewriteMismatch(merged: Lock, result: Lock, omitted: Set<string>) {
+  for (const [path, row] of Object.entries(result.workspaces))
+    if (omitted.has(path) || !isDeepStrictEqual(rowAt(merged.workspaces, path), row))
+      return `workspaces[${JSON.stringify(path)}]`
+  return Object.keys(merged.workspaces).find(
+    (path) => !(omitted.has(path) || Object.hasOwn(result.workspaces, path)),
+  )
+}
+
+function rewriteMismatch(merged: Lock, result: Lock, omitted: Set<string>): string | undefined {
+  const { workspaces: _mergedWorkspaces, packages: _mergedPackages, ...mergedSettings } = merged
   const { workspaces, packages, ...settings } = result
   if (!isDeepStrictEqual(mergedSettings, settings)) return 'top-level lock settings'
-  for (const [unit, mergedRows, rows] of [
-    ['workspaces', mergedWorkspaces, workspaces],
-    ['packages', mergedPackages, packages],
-  ] as const) {
-    for (const [key, row] of Object.entries(rows)) {
-      if (!isDeepStrictEqual(rowAt(mergedRows, key), row)) return `${unit}[${JSON.stringify(key)}]`
-    }
-  }
+  const workspace = workspaceRewriteMismatch(merged, result, omitted)
+  if (workspace !== undefined) return workspace
+  const retained = Object.keys(workspaces)
+  const drift = resolutionMismatch(merged, result, retained, { allowOptionalPruning: false })
+  if (drift !== undefined) return drift
+  const reached = reachable(result, retained)
+  // Every retained edge still reaches the same row, possibly rekeyed; that proves only
+  // omitted or orphaned resolutions were removed. Refuse any additional unreferenced row.
+  const orphan = Object.keys(packages).find((key) => !reached.has(key))
+  return orphan === undefined ? undefined : `unreachable package ${orphan}`
 }
 
 export async function resolveOmittedLockConflict(
@@ -352,18 +387,27 @@ export async function resolveOmittedLockConflict(
   const inputs = await lockConflictInputs(plan, tip, git)
   if (!(inputs && lstatSync(path, { throwIfNoEntry: false })?.isFile())) return
   const merged = mergeLock(inputs, plan)
+  // The row merge can bring in a new Kit dependency after dropping its omitted workspace.
+  // Ordinary Bun installs leave those orphan rows intact when the manifests already match.
+  const reached = reachable(merged, Object.keys(merged.workspaces))
+  for (const key of Object.keys(merged.packages)) if (!reached.has(key)) delete merged.packages[key]
   const conflict = readFileSync(path)
   let verified = false
   try {
-    // Bun uses the merged manifests (the Apps have already been pruned). This install writes
-    // only the lock, runs no scripts, and does not change the unmerged index stages.
+    // An ordinary offline install keeps valid retained hoisting where lockfile-only can
+    // normalize it. Scripts stay disabled and the unmerged index is untouched until verified.
     writeFileSync(path, `${JSON.stringify(merged, null, 2)}\n`)
     if ((await rewrite()).code !== 0) {
       throw new KitAppsError(
         'offline bun.lock pruning failed; warm the Bun cache or resolve the lock manually; merge remains open',
       )
     }
-    const mismatch = rewriteMismatch(merged, parseLock(readFileSync(path), 'offline rewritten'))
+    const omitted = new Set(plan.omitted.map((name) => `apps/${name}`))
+    const mismatch = rewriteMismatch(
+      merged,
+      parseLock(readFileSync(path), 'offline rewritten'),
+      omitted,
+    )
     if (mismatch !== undefined)
       throw new KitAppsError(
         `offline bun.lock rewrite did not only remove rows (changed ${mismatch}); merge remains open`,
@@ -374,5 +418,7 @@ export async function resolveOmittedLockConflict(
   }
   if ((await git.write('add', '--', lockFile)).code !== 0)
     throw new KitAppsError('could not stage the resolved bun.lock; merge remains open')
-  console.log('resolved bun.lock conflict by keeping omitted Kit App rows deleted')
+  console.log(
+    'resolved bun.lock conflict: kept omitted Kit App rows deleted and merged independent lock changes',
+  )
 }

@@ -3,6 +3,7 @@ import { type ChildProcess, spawn } from 'node:child_process'
 import { readFileSync, statSync, writeFileSync } from 'node:fs'
 import { constants } from 'node:os'
 import { join, resolve } from 'node:path'
+import { setImmediate } from 'node:timers/promises'
 import { KitAppsError } from './lib/kit-apps.ts'
 import {
   checkIgnoredCollisions,
@@ -16,6 +17,10 @@ import {
 
 const bunFlags = ['--no-env-file', '--config=config/kit/bunfig.gates.toml', '--no-install']
 const env: NodeJS.ProcessEnv = { ...process.env, GIT_OPTIONAL_LOCKS: '0' }
+delete env.GIT_LITERAL_PATHSPECS
+delete env.GIT_GLOB_PATHSPECS
+delete env.GIT_NOGLOB_PATHSPECS
+delete env.GIT_ICASE_PATHSPECS
 let cwd: string | undefined
 let child: ChildProcess | undefined
 let interrupted: 'SIGINT' | 'SIGTERM' | undefined
@@ -288,7 +293,16 @@ async function checkNotices(tip: string) {
 }
 
 async function openMerge(root: string, tip: string, bun: string, omissions: Omissions | undefined) {
-  const result = await git('merge', '--no-ff', '--no-commit', '--no-overwrite-ignore', tip)
+  const result = await git(
+    '-c',
+    'rerere.enabled=false',
+    'merge',
+    '--no-ff',
+    '--no-commit',
+    '--no-overwrite-ignore',
+    ...(omissions ? ['-X', 'no-renames'] : []),
+    tip,
+  )
   const path = await run(
     'git',
     ['rev-parse', '--git-path', 'MERGE_HEAD'],
@@ -319,12 +333,13 @@ async function openMerge(root: string, tip: string, bun: string, omissions: Omis
         ...omissions.omitted.map((name) => `:(literal)apps/${name}`),
       ),
     )
+    await updateRetiredOmissions(root, omissions, gitCommands)
   }
   let conflicts = await readGit('diff', '--name-only', '--diff-filter=U', '-z')
   required(conflicts)
   if (omissions && conflicts.out === 'bun.lock\0') {
     await resolveOmittedLockConflict(root, tip, omissions, gitCommands, () =>
-      run(bun, ['--no-env-file', 'install', '--lockfile-only', '--offline', '--ignore-scripts']),
+      run(bun, ['--no-env-file', 'install', '--offline', '--ignore-scripts']),
     )
     conflicts = await readGit('diff', '--name-only', '--diff-filter=U', '-z')
     required(conflicts)
@@ -349,7 +364,6 @@ async function commitMerge(
     required(await git('rm', '-q', '-f', '--ignore-unmatch', '--', 'LICENSE'))
   }
   required(await git('diff', '--no-textconv', '--no-ext-diff', '--quiet', 'HEAD', '--', 'LICENSE'))
-  if (omissions) await updateRetiredOmissions(root, omissions, gitCommands)
   checkSignal()
   try {
     writeFileSync(
@@ -425,7 +439,7 @@ async function main(args: string[]) {
     if (omissions) await reportOmissionChanges(omissions, tip, gitCommands)
     return 0
   }
-  await checkIgnoredCollisions(root, tip, gitCommands)
+  await checkIgnoredCollisions(root, tip, !!omissions, gitCommands)
   await commitMerge(root, tip, bun, omissions)
   await refreshDependabot(tip)
   if ((await run(bun, ['run', 'zero-edit'])).code !== 0) {
@@ -441,8 +455,13 @@ try {
   checkSignal()
 } catch (error) {
   if (error instanceof KitAppsError) {
-    console.error(`stop: ${error.message}`)
-    process.exitCode = 1
+    // The omission loader uses synchronous Git: allow a queued signal handler to run.
+    await setImmediate()
+    if (interrupted) process.exitCode = 128 + constants.signals[interrupted]
+    else {
+      console.error(`stop: ${error.message}`)
+      process.exitCode = 1
+    }
   } else if (error instanceof Stop) process.exitCode = error.code
   else throw error
 }

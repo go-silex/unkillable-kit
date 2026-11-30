@@ -62,7 +62,7 @@ const install = args[0] === 'install' && args[1] === '--frozen-lockfile'
 const check = args[0] === 'run' && args[1] === 'lock-ranges:check'
 if ((install && process.env.FAIL_FROZEN === '1') || (check && process.env.FAIL_LOCK === '1')) process.exit(1)
 const zero = args[0] === 'run' && args[1] === 'zero-edit'
-const rewrite = args.includes('--lockfile-only')
+const rewrite = args.includes('--offline')
 const provenance = args[0] === 'run' && args[1] === 'lock-provenance:check'
 if (provenance && process.env.FAIL_PROVENANCE === '1') process.exit(1)
 if ((process.env.REAL_LOCK === '1' && (install || check || rewrite || provenance)) || (process.env.REAL_ZERO_EDIT === '1' && zero)) {
@@ -255,10 +255,15 @@ process.exitCode = result.status ?? 1
       passed(run('bun', rewriteLock, { cwd, env }))
     }
 
-    function writeOmittedManifest(version = '1.0.0', withLock = false, aliasVersion = '1.0.0') {
+    function writeOmittedManifest(
+      version = '1.0.0',
+      withLock = false,
+      aliasVersion = '1.0.0',
+      alias = 'kit-alias',
+    ) {
       const dependencies = {
         '@kit/core': 'workspace:*',
-        ...(withLock ? { 'kit-pin': '1.0.0', 'kit-alias': `npm:kit-pin@${aliasVersion}` } : {}),
+        ...(withLock ? { 'kit-pin': '1.0.0', [alias]: `npm:kit-pin@${aliasVersion}` } : {}),
       }
       write(
         seed,
@@ -267,7 +272,7 @@ process.exitCode = result.status ?? 1
       )
     }
 
-    function plantLockFixture() {
+    function plantLockFixture(keepLowHoisted: boolean) {
       for (const path of [
         lockScript,
         provenanceScript,
@@ -277,7 +282,7 @@ process.exitCode = result.status ?? 1
         copyFixture(path)
       const manifest = JSON.parse(readFileSync(join(seed, 'package.json'), 'utf8'))
       // Reuse the warmed loopback registry and make kit-pin 1.0.0 exclusive to the omitted App.
-      write(seed, 'apps/b/package.json', '{"name":"b"}\n')
+      if (!keepLowHoisted) write(seed, 'apps/b/package.json', '{"name":"b"}\n')
       write(
         seed,
         'package.json',
@@ -291,6 +296,11 @@ process.exitCode = result.status ?? 1
         if (file.endsWith('.ts') && !file.startsWith('test-'))
           copyFixture(`scripts/kit/lock-provenance/${file}`)
       generateLock(seed)
+      pinFixtureSources()
+      if (keepLowHoisted) keepLowHoistedLock(seed)
+    }
+
+    function pinFixtureSources() {
       const lock = Bun.JSONC.parse(readFileSync(join(seed, 'bun.lock'), 'utf8'))
       assert.ok(lock && typeof lock === 'object' && 'packages' in lock && lock.packages)
       const rows = new Map<string, { id: string; url: string; integrity: string }>()
@@ -311,7 +321,27 @@ process.exitCode = result.status ?? 1
       )
     }
 
-    function omittedFixture(name: string, apps = ['demo'], withLock = false) {
+    function keepLowHoistedLock(cwd: string) {
+      const lock = Bun.JSONC.parse(readFileSync(join(cwd, 'bun.lock'), 'utf8'))
+      assert.ok(lock && typeof lock === 'object' && 'packages' in lock && lock.packages)
+      const rows = new Map(
+        Object.values(lock.packages)
+          .filter(Array.isArray)
+          .map((row) => [row[0], row]),
+      )
+      const kept = Object.entries(lock.packages).filter(
+        ([key]) => key !== 'kit-pin' && !key.endsWith('/kit-pin'),
+      )
+      lock.packages = {
+        ...Object.fromEntries(kept),
+        'kit-pin': rows.get('kit-pin@1.0.0'),
+        'a/kit-pin': rows.get('kit-pin@1.0.1'),
+        'c/kit-pin': rows.get('kit-pin@1.0.1'),
+      }
+      write(cwd, 'bun.lock', `${JSON.stringify(lock, null, 2)}\n`)
+    }
+
+    function omittedFixture(name: string, apps = ['demo'], withLock = false, stableLayout = false) {
       fixture(name, withLock, () => {
         writeZones([...apps, 'carried'], apps)
         write(seed, '.gitignore', 'dist/\nnode_modules/\n')
@@ -326,7 +356,8 @@ process.exitCode = result.status ?? 1
             'package.json',
             '{"name":"upgrade-fixture","workspaces":["apps/*","packages/*"]}\n',
           )
-        for (const app of apps) write(seed, `apps/${app}/package.json`, `{"name":"@kit/${app}"}\n`)
+        for (const [index, app] of apps.entries())
+          write(seed, `apps/${app}/package.json`, `{"name":"@kit/fixture-${index}"}\n`)
         writeOmittedManifest('1.0.0', withLock)
         for (const path of [
           zeroScript,
@@ -334,7 +365,7 @@ process.exitCode = result.status ?? 1
           'scripts/kit/lib/product-dependabot.ts',
         ])
           copyFixture(path)
-        if (withLock) plantLockFixture()
+        if (withLock) plantLockFixture(stableLayout)
       })
     }
 
@@ -377,7 +408,7 @@ process.exitCode = result.status ?? 1
       updateOmittedFiles()
       const before = head()
       refused(
-        upgrade([], wrappedGit("if (args[0] === 'merge') process.exit(0)")),
+        upgrade([], wrappedGit("if (args.includes('merge')) process.exit(0)")),
         /did not open a merge/,
       )
       assert.equal(head(), before)
@@ -402,19 +433,26 @@ process.exitCode = result.status ?? 1
       assert.equal(status(), '')
     })
 
-    for (const [label, from, to, side] of [
-      ['upstream rename into', 'apps/carried/move.txt', `${demo}/in.txt`, 'seed'],
-      ['upstream rename out of', `${demo}/move.txt`, 'apps/carried/out.txt', 'seed'],
-      ['Product rename out of', `${demo}/move.txt`, 'apps/carried/out.txt', 'product'],
-    ]) {
+    for (const [label, app, from, to, editSource] of [
+      ['upstream rename into', 'demo', 'apps/carried/move.txt', `${demo}/in.txt`, false],
+      ['upstream rename out of', 'demo', `${demo}/move.txt`, 'apps/carried/out.txt', false],
+      [
+        'upstream rename of Product-edited source into',
+        'demo',
+        'apps/carried/move.txt',
+        `${demo}/in.txt`,
+        true,
+      ],
+      ['upstream rename into accented', 'démo', 'apps/carried/move.txt', 'apps/démo/in.txt', true],
+    ] as const) {
       suite.test(`${label} an omitted prefix stops before merge`, () => {
-        omittedFixture(`rename-${side}-${to.replaceAll('/', '-')}`)
-        if (side === 'product') {
-          pg('mv', from, to)
-          pg('commit', '-qm', 'move source before omission')
+        omittedFixture(`rename-${app}-${editSource}-${to.replaceAll('/', '-')}`, [app])
+        declareOmissions([app])
+        if (editSource) {
+          write(product, from, 'Product edit\n')
+          pg('commit', '-qam', 'edit carried source')
         }
-        declareOmissions()
-        if (side === 'seed') sg('mv', from, to)
+        sg('mv', from, to)
         advance()
         const before = head()
         refused(upgrade(), /rename crosses an omitted Kit App prefix/)
@@ -423,6 +461,72 @@ process.exitCode = result.status ?? 1
         assert.equal(status(), '')
       })
     }
+
+    suite.test(
+      'scaffold copy stays Product-owned across upgrades after omitting its starter',
+      () => {
+        const starter = 'apps/starter-api'
+        const scaffold = 'apps/acme-api'
+        omittedFixture('scaffold-copy', ['starter-api'])
+        write(seed, `${starter}/src/index.ts`, 'export const original = 1\n')
+        advance()
+        fetch()
+        passed(upgrade())
+        write(product, `${scaffold}/src/index.ts`, 'export const original = 1\n')
+        pg('add', scaffold)
+        pg('commit', '-qm', 'scaffold Product from starter')
+        declareOmissions(['starter-api'])
+        write(seed, 'unrelated', 'an unrelated Kit change\n')
+        advance()
+        fetch()
+        assert.match(passed(upgrade(['--check'])), /upgrade pending/)
+        passed(upgrade())
+        write(seed, `${starter}/src/index.ts`, 'export const upstreamEdit = 2\n')
+        advance()
+        assert.match(
+          passed(upgrade([], { REAL_ZERO_EDIT: '1' })),
+          /check-zero-edit-zones: (?:OK|PASS)/,
+        )
+        assert.equal(pg('show', `HEAD:${scaffold}/src/index.ts`), 'export const original = 1')
+        assert.equal(pg('ls-tree', '-r', 'HEAD', '--', starter), '')
+      },
+    )
+
+    suite.test('literal pathspec environment cannot bypass pruning', () => {
+      omittedFixture('literal-env-prune')
+      declareOmissions()
+      updateOmittedFiles()
+      passed(upgrade([], { GIT_LITERAL_PATHSPECS: '1', REAL_ZERO_EDIT: '1' }))
+      assert.equal(pg('ls-tree', '-r', 'HEAD', '--', demo), '')
+    })
+
+    suite.test('an older Git only blocks when ignored paths require a merge preview', () => {
+      omittedFixture('old-preview')
+      declareOmissions()
+      updateOmittedFiles()
+      const extra = wrappedGit("if (args.includes('merge-tree')) process.exit(129)")
+      write(product, `${demo}/dist/keep`, 'local build output\n')
+      refused(upgrade([], extra), /Git 2\.38 or later.*ignored/)
+      assert.equal(mergeHead(), false)
+      rmSync(join(product, `${demo}/dist/keep`))
+      passed(upgrade([], extra))
+      assert.equal(parents(), 3)
+    })
+
+    suite.test('SIGINT during the inherited zones read exits as an interruption', () => {
+      omittedFixture('signal-inherited-zones')
+      declareOmissions()
+      updateOmittedFiles()
+      const base = JSON.parse(readFileSync(join(product, inherit), 'utf8')).upstreamCommit
+      const extra = wrappedGit(`
+if (args[0] === 'show' && args[1] === ${JSON.stringify(`${base}:${zonesFile}`)}) {
+  process.kill(process.ppid, 'SIGINT')
+  process.kill(process.pid, 'SIGINT')
+}`)
+      assert.doesNotMatch(refused(upgrade([], extra), undefined, 130), /git show failed/)
+      assert.equal(mergeHead(), false)
+      assert.equal(status(), '')
+    })
 
     suite.test('other conflicts stay manual after omitted paths are pruned', () => {
       omittedFixture('outside-conflict')
@@ -438,6 +542,41 @@ process.exitCode = result.status ?? 1
       assert.equal(pg('diff', '--name-only', '--diff-filter=U'), 'outside.txt')
       assert.equal(pg('ls-files', '--', demo), '')
       assert.equal(existsSync(join(product, demo)), false)
+    })
+
+    suite.test('a recorded rerere resolution must not stage an outside conflict', () => {
+      omittedFixture('outside-rerere')
+      declareOmissions()
+      write(product, 'outside.txt', 'Product edit\n')
+      pg('commit', '-qam', 'Product outside edit')
+      write(seed, 'outside.txt', 'Kit edit\n')
+      updateOmittedFiles()
+      fetch()
+      pg('config', 'rerere.enabled', 'true')
+      pg('config', 'rerere.autoUpdate', 'true')
+      refused(git(product, ['merge', '--no-commit', '--no-ff', upstream]))
+      write(product, 'outside.txt', 'Recorded resolution\n')
+      pg('rerere')
+      pg('merge', '--abort')
+      refused(upgrade(), /resolve the merge conflict/)
+      assert.equal(pg('diff', '--name-only', '--diff-filter=U'), 'outside.txt')
+      assert.equal(pg('ls-files', '--', demo), '')
+    })
+
+    suite.test('a retired entry is staged and reported before a manual conflict stop', () => {
+      omittedFixture('retire-with-conflict')
+      declareOmissions()
+      write(product, 'outside.txt', 'Product edit\n')
+      pg('commit', '-qam', 'Product outside edit')
+      sg('rm', '-qr', '--', demo)
+      writeZones(['carried'], [])
+      write(seed, 'outside.txt', 'Kit edit\n')
+      advance()
+      const result = upgrade()
+      refused(result, /resolve the merge conflict/)
+      assert.match(result.stdout, /retired Kit App.*demo/)
+      assert.equal(pg('diff', '--cached', '--diff-filter=D', '--name-only'), omissionFile)
+      assert.equal(pg('diff', '--name-only', '--diff-filter=U'), 'outside.txt')
     })
 
     for (const remaining of [false, true]) {
@@ -574,6 +713,49 @@ process.exitCode = result.status ?? 1
         assert.equal(status(), '')
       },
     )
+
+    suite.test('adjacent retained lock insertions stay manual with omitted rows kept', () => {
+      omittedFixture('lock-omissions-unrelated-conflict', ['demo'], true)
+      declareOmissions()
+      const omittedManifest = pg('show', `HEAD^:${demo}/package.json`)
+      write(product, `${demo}/package.json`, `${omittedManifest}\n`)
+      for (const [cwd, name, commit] of [
+        [product, 'b-product', pg],
+        [seed, 'b-kit', sg],
+      ] as const) {
+        write(cwd, `apps/${name}/package.json`, `{"name":"${name}"}\n`)
+        generateLock(cwd)
+        if (cwd === product) rmSync(join(product, `${demo}/package.json`))
+        commit('add', `apps/${name}`, 'bun.lock')
+        commit('commit', '-qm', `add ${name}`)
+        if (cwd === product) assert.match(pg('show', 'HEAD:bun.lock'), /@kit\/demo/)
+      }
+      push()
+      const before = head()
+      refused(upgrade([], { REAL_LOCK: '1' }), /lock conflict.*not caused by the omission/)
+      assert.equal(head(), before)
+      assert.equal(pg('diff', '--name-only', '--diff-filter=U'), 'bun.lock')
+    })
+
+    suite.test('automatic pruning preserves the original retained hoisting layout', () => {
+      omittedFixture('lock-omitted-stable-hoisting', ['demo'], true, true)
+      declareOmissions()
+      generateLock(product)
+      keepLowHoistedLock(product)
+      pg('commit', '-qam', 'prune absent workspace lock rows')
+      writeOmittedManifest('2.0.0', true, '1.0.1', 'kit-next')
+      generateLock(seed)
+      keepLowHoistedLock(seed)
+      advance()
+      const output = passed(upgrade([], { REAL_LOCK: '1', REAL_ZERO_EDIT: '1' }))
+      assert.match(output, /resolved bun\.lock conflict/)
+      const lock = pg('show', 'HEAD:bun.lock')
+      assert.match(lock, /"kit-pin":\s*\[\s*"kit-pin@1\.0\.0"/)
+      assert.match(lock, /"a\/kit-pin":\s*\[\s*"kit-pin@1\.0\.1"/)
+      assert.match(lock, /"c\/kit-pin":\s*\[\s*"kit-pin@1\.0\.1"/)
+      assert.doesNotMatch(lock, /"apps\/demo"|@kit\/demo|kit-alias|kit-next/)
+      assert.equal(parents(), 3)
+    })
 
     suite.test('different Product and Kit edits to the same retained lock row stay manual', () => {
       omittedLockFixture('lock-omitted-plus-retained-conflict', true)

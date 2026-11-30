@@ -186,18 +186,35 @@ function nodeMismatch(before: Lock, after: Lock, from: string, to: string): stri
     : `package ${key} no longer resolves to the same row`
 }
 
-function edgeMismatch(after: Lock, from: string, label: string, prior?: Edge, next?: Edge) {
+function edgeMismatch(
+  after: Lock,
+  from: string,
+  label: string,
+  allowOptionalPruning: boolean,
+  prior?: Edge,
+  next?: Edge,
+) {
   const target = prior?.target
   if ((target === undefined) === (next?.target === undefined)) return
   // The install leaves an optional or peer edge unresolved once it prunes the row it reached.
-  if (target && prior?.optional && !Object.hasOwn(after.packages, target.slice(PACKAGE.length)))
+  if (
+    allowOptionalPruning &&
+    target &&
+    prior?.optional &&
+    !Object.hasOwn(after.packages, target.slice(PACKAGE.length))
+  )
     return
   const what = label === LINK ? 'its link' : label
   return `${from.replace(/^[^:]+:/, '')}: ${what} ${target ? 'no longer resolves' : 'now resolves'}`
 }
 
 /** Whether `after` resolves every dependency of the given workspaces as `before` does. */
-function resolutionMismatch(before: Lock, after: Lock, workspaces: string[]) {
+export function resolutionMismatch(
+  before: Lock,
+  after: Lock,
+  workspaces: string[],
+  { allowOptionalPruning = true } = {},
+) {
   const seen = new Set<string>()
   const pending = workspaces.map((path) => [WORKSPACE + path, WORKSPACE + path])
   for (let pair = pending.pop(); pair !== undefined; pair = pending.pop()) {
@@ -209,7 +226,14 @@ function resolutionMismatch(before: Lock, after: Lock, workspaces: string[]) {
     const prior = edgesOf(before, from)
     const next = edgesOf(after, to)
     for (const label of new Set([...prior.keys(), ...next.keys()])) {
-      const edge = edgeMismatch(after, from, label, prior.get(label), next.get(label))
+      const edge = edgeMismatch(
+        after,
+        from,
+        label,
+        allowOptionalPruning,
+        prior.get(label),
+        next.get(label),
+      )
       if (edge) return edge
       const target = prior.get(label)?.target
       const other = next.get(label)?.target
