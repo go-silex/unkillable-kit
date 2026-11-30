@@ -221,6 +221,8 @@ try {
     const scannerPath = 'scripts/kit/check-qualified-refs.ts'
     const fixtureScanner = join(checkout, scannerPath)
     mkdirSync(join(checkout, 'scripts/kit/lib'), { recursive: true })
+    mkdirSync(join(checkout, 'config/kit'), { recursive: true })
+    copyFileSync(join(kitRoot, 'config/kit/bunfig.gates.toml'), join(checkout, gateConfig))
     copyFileSync(scanner, fixtureScanner)
     copyFileSync(
       join(kitRoot, 'scripts/kit/lib/bare-issue-ref.ts'),
@@ -230,8 +232,8 @@ try {
     git(cwd, 'init', '-q')
     const index = join(cwd, '.git', 'explicit-index')
     writeFileSync(index, 'invalid')
-    const config = `--config=${join(kitRoot, 'config/kit/bunfig.gates.toml')}`
-    const preload = join(kitRoot, 'scripts/kit/lib/hermetic-git-preload.ts')
+    const config = `--config=${gateConfig}`
+    const preload = './scripts/kit/lib/hermetic-git-preload.ts'
     for (const option of [`--preload ${preload}`, `--preload=${preload}`]) {
       writeFileSync(
         join(checkout, 'package.json'),
@@ -254,7 +256,12 @@ try {
       const clean = invoke(env)
       assert.equal(clean.code, 0, clean.stderr)
       assert.equal(clean.stdout, 'check-qualified-refs: OK (0 files, 0 bare references)\n')
-      assert.deepEqual(childFlags, ['--no-env-file', config, '--no-install', 'run'])
+      assert.deepEqual(childFlags, [
+        '--no-env-file',
+        `--config=${join(checkout, gateConfig)}`,
+        '--no-install',
+        'run',
+      ])
     }
   })
 

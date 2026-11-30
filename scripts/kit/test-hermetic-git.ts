@@ -13,7 +13,7 @@ import {
 import { basename, dirname, join, resolve } from 'node:path'
 import { hermeticGitEnv } from './lib/hermetic-git'
 import { chomp, createSuite, run, tempDir } from './lib/self-test'
-import { packageScriptIssue } from './lib/self-test-launch-audit'
+import { packageScriptIssue, readPackageScripts } from './lib/self-test-launch-audit'
 
 const kitRoot = resolve(import.meta.dirname, '../..')
 const scripts = join(kitRoot, 'scripts/kit')
@@ -68,11 +68,10 @@ for (const path of discovered) {
   })
 }
 
-const { scripts: packageScripts } = JSON.parse(
-  readFileSync(join(kitRoot, 'package.json'), 'utf8'),
-) as {
-  scripts: Record<string, string>
-}
+let packageScripts: Readonly<Record<string, string>> = {}
+suite.test('package.json has unambiguous scripts', () => {
+  packageScripts = readPackageScripts(readFileSync(join(kitRoot, 'package.json'), 'utf8'))
+})
 const names = Object.keys(packageScripts)
 suite.test(`discovered ${names.length} package scripts for launch audit`, () => {
   assert.ok(names.length > 0, 'no package scripts found')
@@ -108,11 +107,53 @@ suite.test('package audit rejects a TypeScript self-test command without the pre
 })
 
 const canonicalSelfTest = `${launch} run ${preload} scripts/kit/test-good.ts`
+suite.test('package audit accepts CRLF and standard JSON whitespace between tokens', () => {
+  const scripts = { 'test:fixture': canonicalSelfTest }
+  const text = JSON.stringify({ scripts }, null, '\t').replaceAll('\n', '\r\n')
+  assert.deepEqual(readPackageScripts(`${text}\r\n`), scripts)
+})
+
+suite.test('package audit rejects raw control characters inside manifest strings', () => {
+  const scripts = { 'test:fixture': canonicalSelfTest }
+  for (let code = 0; code <= 0x1f; code++) {
+    const character = String.fromCharCode(code)
+    const raw = `{"scripts":${JSON.stringify(scripts)},"description":"before${character}after"}`
+    assert.throws(
+      () => readPackageScripts(raw),
+      /unparseable package\.json: unescaped control character in string/,
+      `U+${code.toString(16).padStart(4, '0')}`,
+    )
+  }
+  assert.deepEqual(
+    readPackageScripts(JSON.stringify({ scripts, description: '\0\t\r\n' })),
+    scripts,
+  )
+})
+
+suite.test('package audit rejects the escaped duplicate scripts block by decoded name', () => {
+  assert.throws(
+    () =>
+      readPackageScripts(
+        String.raw`{"scr\u0069pts":{"test:unsafe":"${launch} run scripts/kit/test-good.ts"},"scripts":{"test:unsafe":"${canonicalSelfTest}"}}`,
+      ),
+    /ambiguous package\.json: duplicate decoded keys: "scripts"/,
+  )
+})
+
+suite.test('package audit rejects escaped duplicate keys inside nested objects', () => {
+  assert.throws(
+    () => readPackageScripts(String.raw`{"scripts":{},"extra":[{"test\u003ax":1,"test:x":2}]}`),
+    /ambiguous package\.json: duplicate decoded keys: "test:x"/,
+  )
+})
+
 for (const [name, command] of Object.entries({
   'dot segment': `${launch} run scripts/./kit/test-good.ts`,
   'PWD path': `${launch} run "$PWD/scripts/kit/test-good.ts"`,
   'changed directory': 'cd scripts/kit && bun ./test-good.ts',
   'extensionless path': `${launch} run scripts/kit/test-good`,
+  'unpreloaded .mts entrypoint': `${launch} run scripts/kit/test-good.mts`,
+  'unpreloaded .cts entrypoint': `${launch} run scripts/kit/test-good.cts`,
   'command substitution': `${canonicalSelfTest} $(bun scripts/kit/test-good.ts)`,
   'backtick substitution': `\`bun scripts/kit/test-good.ts\` && ${canonicalSelfTest}`,
   eval: `eval 'bun scripts/kit/test-good.ts' && ${canonicalSelfTest}`,

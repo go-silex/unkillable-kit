@@ -1,3 +1,5 @@
+import { parsePackageManifest } from './jsonc-strict'
+
 const gate = 'bun --no-env-file --config=config/kit/bunfig.gates.toml'
 const preloadPath = './scripts/kit/lib/hermetic-git-preload.ts'
 
@@ -34,7 +36,7 @@ const existingCommands: Readonly<Record<string, string>> = {
 const staticCommand =
   /^(?:bash scripts\/kit\/(?:[\w-]+\/)*[\w-]+\.sh(?: --[\w-]+)*|turbo (?:dev|build|typecheck|test|run build(?: --filter=@kit\/[\w-]+)+)|biome check (?:--error-on-warnings|--write) \.|knip --config knip\.ts)$/
 const packageAlias = /^bun run (\w[\w:-]*)$/
-const canonicalPath = /^(?:\w[\w.-]*\/)*\w[\w.-]*\.[\w-]+$/
+const canonicalPath = /^scripts\/kit\/(?:\w[\w.-]*\/)*\w[\w.-]*\.ts$/
 const staticArgument = /^[\w@.:/=+,-]+$/
 
 function gateLaunchIssue(command: string): string | undefined {
@@ -59,10 +61,24 @@ function gateLaunchIssue(command: string): string | undefined {
   if (liveReason)
     return preloaded ? `${path} must not preload hermetic Git: ${liveReason}` : undefined
   const name = path.slice(path.lastIndexOf('/') + 1)
-  const selfTest = path.startsWith('scripts/kit/') && /^(?:test-.+|.+\.test)\.ts$/.test(name)
+  const selfTest = /^(?:test-.+|.+\.test)\.ts$/.test(name)
   if (selfTest && !preloaded) return `${path} must launch with --preload ${preloadPath}`
   if (!selfTest && preloaded)
     return `${path} is not a Kit TypeScript self-test and must not preload hermetic Git`
+}
+
+export function readPackageScripts(text: string): Readonly<Record<string, string>> {
+  const manifest = parsePackageManifest(text) as { scripts?: unknown } | null
+  const scripts = manifest?.scripts
+  if (
+    scripts === null ||
+    typeof scripts !== 'object' ||
+    Array.isArray(scripts) ||
+    Object.values(scripts).some((command) => typeof command !== 'string')
+  ) {
+    throw new Error('package.json: scripts must be an object of command strings')
+  }
+  return scripts as Readonly<Record<string, string>>
 }
 
 export function packageScriptIssue(
