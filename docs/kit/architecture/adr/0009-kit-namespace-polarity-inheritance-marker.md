@@ -16,7 +16,7 @@ related:
   - docs/kit/architecture/adr/0008-kit-schema-identity-product-compose.md
   - docs/kit/product-consumer-contract.md
   - config/kit/zero-edit-zones.json
-  - scripts/kit/check-zero-edit-zones.sh
+  - scripts/kit/check-zero-edit-zones.ts
 summary: 'Kit/product ownership zones and inheritance marker'
 ---
 
@@ -24,7 +24,7 @@ summary: 'Kit/product ownership zones and inheritance marker'
 
 Extends [ADR-0001](./0001-primary-axis-packages-compose-apps.md): apps compose `@kit/*`; product consumers merge an immediate upstream without dual-editing kit surfaces.
 
-The lists live in `config/kit/zero-edit-zones.json`. Enforcement lives in `scripts/kit/check-zero-edit-zones.sh` (`bun run zero-edit`, part of `validate:full` and CI).
+The lists live in `config/kit/zero-edit-zones.json`. Enforcement lives in `scripts/kit/check-zero-edit-zones.ts` (`bun run zero-edit`, part of `validate:full` and CI).
 This record keeps why the zones look this way and what the gate does not prove.
 
 ## Context
@@ -182,7 +182,7 @@ The gate proves structural classification, not that no kit content was misplaced
 ### D7 — SSoT paths
 
 Zones, policy and kit-origin allowlist: `config/kit/zero-edit-zones.json`. Exceptions: `config/product/zero-edit-exceptions.json`, template `config/kit/zero-edit-exceptions.example.json`.
-Marker: `config/product/inheritance.json`. Checker: `scripts/kit/check-zero-edit-zones.sh`. Contract: [`product-consumer-contract.md`](../../product-consumer-contract.md).
+Marker: `config/product/inheritance.json`. Checker: `scripts/kit/check-zero-edit-zones.ts`. Contract: [`product-consumer-contract.md`](../../product-consumer-contract.md).
 
 ### D8 — Mirror fidelity (explicit non-claim)
 

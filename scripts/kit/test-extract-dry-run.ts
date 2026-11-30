@@ -1,17 +1,19 @@
 #!/usr/bin/env bun
 import assert from 'node:assert/strict'
 import {
+  chmodSync,
   copyFileSync,
   existsSync,
   mkdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { createGateLaunch } from './lib/gate-launch'
 import { hermeticGitEnv } from './lib/hermetic-git'
 import { lifecycleFixtures } from './lib/lifecycle-self-test'
@@ -19,7 +21,7 @@ import { run, type SelfTestSuite } from './lib/self-test'
 
 const root = resolve(import.meta.dir, '../..')
 const extract = join(root, 'scripts/kit/extract-dry-run.ts')
-const ban = join(root, 'scripts/kit/check-banned-strings.sh')
+const ban = join(root, 'scripts/kit/check-banned-strings.ts')
 const zones = 'config/kit/zero-edit-zones.json'
 const gate = createGateLaunch(root, join(root, 'scripts/kit/test-extract-dry-run.ts'))
 const env = hermeticGitEnv()
@@ -83,7 +85,9 @@ function repo(dir: string, origin = 'Roxabi/roxabi-boilerplate-cf', product = fa
   write(dir, 'apps/example-web/src/changelog.tsx', "import '@kit/changelog/react'\n")
   for (const file of [
     'docs/kit/architecture/adr/0001-primary-axis-packages-compose-apps.md',
-    'scripts/kit/check-zero-edit-zones.sh',
+    'scripts/kit/check-zero-edit-zones.ts',
+    'scripts/kit/lib/physical-path.ts',
+    'scripts/kit/lib/product-dependabot.ts',
     'scripts/kit/resolve-tree-identity.ts',
   ])
     copy(dir, file)
@@ -324,9 +328,9 @@ function inventoryCases(tmp: string, kit: string, expect: Expect) {
 
 function changelogCases(tmp: string, expect: Expect) {
   const changelog = repo(join(tmp, 'changelog-imports'), 'go-silex/unkillable-kit')
-  copy(changelog, 'scripts/kit/check-banned-strings.sh')
-  copy(changelog, 'scripts/kit/lib/kit-apps.sh')
+  copy(changelog, 'scripts/kit/check-banned-strings.ts')
   copy(changelog, 'scripts/kit/lib/kit-apps.ts')
+  copy(changelog, 'scripts/kit/lib/physical-path.ts')
   copy(changelog, 'config/kit/bunfig.gates.toml')
   expect(
     'changelog source imports pass for both examples',
@@ -392,7 +396,7 @@ export type F = import('@kit/changelog').F
     expect(`${app} rejects ambient changelog imports`, () => runGate(changelog), 1, diagnostic)
     renameSync(moved, original)
   }
-  write(changelog, 'scripts/kit/check-banned-strings.sh', 'kill -TERM $$\n')
+  write(changelog, 'scripts/kit/check-banned-strings.ts', "process.kill(process.pid, 'SIGTERM')\n")
   expect(
     'signalled gate child cannot continue to success',
     () => runGate(changelog),
@@ -402,9 +406,713 @@ export type F = import('@kit/changelog').F
   )
 }
 
-function banlistCases(tmp: string, expect: Expect) {
-  const runBan = (dir: string) =>
-    run('bash', [ban], { cwd: root, env: { ...env, ZERO_EDIT_ROOT: dir }, mergeOutput: true })
+function checkBanlistEntryAlias(dir: string, expect: Expect) {
+  if (process.platform !== 'linux') return
+  const alias = join(dir, 'scripts/kit/check-banned-strings.ts')
+  mkdirSync(resolve(alias, '..'), { recursive: true })
+  symlinkSync(ban, alias)
+  const runAlias = (override: string) =>
+    run(process.execPath, [...gate.flags, alias], {
+      cwd: root,
+      env: { ...env, ZERO_EDIT_ROOT: override },
+      mergeOutput: true,
+    })
+  expect(
+    'banlist refuses a default root hidden by a cross-root script symlink',
+    () => runAlias(''),
+    1,
+    /check-banned-strings: cannot enter root: default root differs from the script entry root/,
+    /BANLIST HIT|check-banned-strings: OK/,
+  )
+  expect(
+    'banlist permits an explicit root when launched through a cross-root script symlink',
+    () => runAlias(dir),
+    1,
+    /packages\/leak\.ts:1:share-mcp\nBANLIST HIT: pattern \/share-mcp\/ under packages/,
+  )
+}
+
+function checkBanlistCdpath(cwd: string, tmp: string, expect: Expect) {
+  const search = join(tmp, 'ban-cdpath-search')
+  const clean = join(cwd, 'target')
+  const dirty = join(search, 'target')
+  for (const dir of [clean, dirty]) {
+    copy(dir, zones)
+    mkdirSync(join(dir, 'apps'))
+    mkdirSync(join(dir, 'packages'))
+  }
+  write(cwd, 'packages/cwd.ts', 'private_acl\n')
+  write(dirty, 'packages/leak.ts', 'share-mcp\n')
+  const runCdpath = (dir: string, cdpath: string | undefined) =>
+    run(process.execPath, [...gate.flags, ban], {
+      cwd,
+      env: { ...env, PWD: cwd, ZERO_EDIT_ROOT: dir, CDPATH: cdpath },
+      mergeOutput: true,
+    })
+  expect(
+    'banlist refuses a bare override that CDPATH could redirect to a different tree',
+    () => runCdpath('target', search),
+    1,
+    /ambiguous under CDPATH: target; use \.\/target or an absolute path/,
+    /BANLIST HIT:|check-banned-strings: OK/,
+  )
+  for (const [label, dir, cdpath] of [
+    ['explicit relative root with CDPATH', './target', search],
+    ['absolute root with CDPATH', clean, search],
+    ['bare root with CDPATH unset', 'target', undefined],
+    ['bare root with CDPATH empty', 'target', ''],
+  ] as const) {
+    expect(
+      `banlist scans the clean local tree for ${label}`,
+      () => runCdpath(dir, cdpath),
+      0,
+      /check-banned-strings: OK/,
+      /BANLIST HIT:/,
+    )
+  }
+}
+
+function checkBanlistPhysicalMode(logical: string, target: string, expect: Expect) {
+  const physical = 'braceexpand:physical'
+  const absolute = `${logical}/link/../target`
+  const relative = 'link/../target'
+  const runWithOptions = (dir: string, shellopts: string | undefined) =>
+    run(process.execPath, [...gate.flags, ban], {
+      cwd: logical,
+      env: { ...env, PWD: logical, ZERO_EDIT_ROOT: dir, SHELLOPTS: shellopts },
+      mergeOutput: true,
+    })
+  for (const [label, dir] of [
+    ['absolute', absolute],
+    ['relative', relative],
+  ] as const) {
+    expect(
+      `banlist refuses an ambiguous ${label} root under SHELLOPTS=physical`,
+      () => runWithOptions(dir, physical),
+      1,
+      /check-banned-strings: cannot enter root: ambiguous under SHELLOPTS=physical; use an absolute path without \.\./,
+      /BANLIST HIT|check-banned-strings: OK/,
+    )
+  }
+  for (const [label, dir, shellopts] of [
+    ['absolute root without .. under SHELLOPTS=physical', target, physical],
+    ['relative root with SHELLOPTS unset', relative, undefined],
+    ['absolute root with only a substring match in SHELLOPTS', absolute, 'braceexpand:physicality'],
+  ] as const) {
+    expect(
+      `banlist scans the clean logical tree: ${label}`,
+      () => runWithOptions(dir, shellopts),
+      0,
+      /check-banned-strings: OK/,
+      /BANLIST HIT/,
+    )
+  }
+}
+
+function checkBanlistPhysicalDefault(checkout: string, expect: Expect) {
+  if (process.platform !== 'linux') return
+  const script = 'scripts/kit/check-banned-strings.ts'
+  for (const file of [script, 'scripts/kit/lib/kit-apps.ts', 'scripts/kit/lib/physical-path.ts']) {
+    copy(checkout, file)
+  }
+  const alias = join(checkout, 'alias/one/kit')
+  mkdirSync(dirname(alias), { recursive: true })
+  symlinkSync(join(checkout, 'scripts/kit'), alias)
+  expect(
+    'banlist discovers the default checkout through a symlinked entry directory in physical mode',
+    () =>
+      run(process.execPath, [...gate.flags, join(alias, 'check-banned-strings.ts')], {
+        cwd: checkout,
+        env: { ...env, ZERO_EDIT_ROOT: undefined, SHELLOPTS: 'braceexpand:physical' },
+        mergeOutput: true,
+      }),
+    0,
+    /check-banned-strings: OK/,
+  )
+}
+
+const runBan = (dir: string, overrides: NodeJS.ProcessEnv = {}, mergeOutput = true) =>
+  run(process.execPath, [...gate.flags, ban], {
+    cwd: root,
+    env: { ...env, ZERO_EDIT_ROOT: dir, ...overrides },
+    mergeOutput,
+  })
+
+function checkBanlistTrackedFiles(
+  tmp: string,
+  scanners: ReadonlyArray<readonly [tool: string, path: string | undefined]>,
+  expect: Expect,
+  suite: SelfTestSuite,
+) {
+  const parent = join(tmp, 'ban-ignore-parent')
+  const dir = join(parent, 'checkout')
+  copy(dir, zones)
+  mkdirSync(join(dir, 'apps'))
+  git(dir, 'init', '-q')
+
+  const leak = 'export const leak = "share-mcp"\n'
+  const rules = [
+    ['parent-ignore', parent, '.ignore'],
+    ['parent-rgignore', parent, '.rgignore'],
+    ['local-exclude', dir, '.git/info/exclude'],
+    ['nested-rgignore', dir, 'packages/core/.rgignore'],
+    ['nested-ignore', dir, 'packages/core/.ignore'],
+    ['nested-gitignore', dir, 'packages/core/.gitignore'],
+  ] as const
+  const ignoredBuild = 'packages/core/build/output.ts'
+  const trackedBuild = 'packages/core/build/fixture.ts'
+  const ordinary = 'packages/core/untracked-ordinary.ts'
+  const global = 'packages/core/global-exclude'
+  const tracked = [
+    trackedBuild,
+    `${global}-tracked.ts`,
+    ...rules.map(([source]) => `packages/core/${source}-tracked.ts`),
+  ]
+  const untracked = [
+    ordinary,
+    `${global}-untracked.ts`,
+    // Checkout .gitignore rules may still filter files that have not been added to Git.
+    ...rules
+      .filter(([, , file]) => !file.endsWith('/.gitignore'))
+      .map(([source]) => `packages/core/${source}-untracked.ts`),
+  ]
+  for (const file of tracked) write(dir, file, leak)
+  write(dir, '.gitignore', '/packages/core/build/\n')
+  git(dir, 'add', '.gitignore', ...tracked.filter((file) => file !== trackedBuild))
+  git(dir, 'add', '-f', trackedBuild)
+  for (const file of [...untracked, ignoredBuild]) write(dir, file, leak)
+  for (const [source, owner, file] of rules) write(owner, file, `${source}-*.ts\n`)
+
+  const home = join(tmp, 'ban-global-home')
+  const xdg = join(tmp, 'ban-global-xdg')
+  const exclusion = 'global-exclude-*.ts\n'
+  write(home, 'excludes', exclusion)
+  git(
+    dir,
+    'config',
+    '--file',
+    join(home, '.gitconfig'),
+    'core.excludesFile',
+    join(home, 'excludes'),
+  )
+  write(xdg, 'git/ignore', exclusion)
+
+  const special = join(tmp, 'ban-checkout-paths')
+  copy(special, zones)
+  mkdirSync(join(special, 'apps'))
+  git(special, 'init', '-q')
+  const newline = 'packages/core/line\nbreak.ts'
+  write(special, newline, 'export const newlineProbe = "share-mcp"\n')
+  git(special, 'add', '--', newline)
+
+  write(tmp, 'ban-outside/source.ts', 'export const outsideProbe = "share-mcp"\n')
+  const links = [
+    ['tracked', 'packages/linked-dir', join(tmp, 'ban-outside')],
+    ['untracked', 'packages/linked-file.ts', join(tmp, 'ban-outside/source.ts')],
+  ].map(([kind, file, target]) => {
+    const checkout = join(tmp, `ban-checkout-${kind}-link`)
+    copy(checkout, zones)
+    mkdirSync(join(checkout, 'apps'))
+    mkdirSync(join(checkout, 'packages'))
+    git(checkout, 'init', '-q')
+    symlinkSync(target, join(checkout, file))
+    if (kind === 'tracked') git(checkout, 'add', '--', file)
+    return { checkout, file, kind }
+  })
+
+  const raw = join(tmp, 'ban-checkout-raw-path')
+  if (process.platform === 'linux') {
+    copy(raw, zones)
+    mkdirSync(join(raw, 'apps'))
+    mkdirSync(join(raw, 'packages'))
+    git(raw, 'init', '-q')
+    const result = run(
+      '/bin/bash',
+      [
+        '-c',
+        `file="packages/"$'\\377'".ts"
+printf 'share-mcp\\n' > "$file" && git add -- "$file"`,
+      ],
+      { cwd: raw, env },
+    )
+    assert.equal(result.code, 0, result.stderr)
+  }
+
+  for (const [tool, path] of scanners) {
+    if (!path) {
+      suite.skip(`banlist Git inventory fixtures (requires ${tool})`)
+      continue
+    }
+    for (const [source, fixtureHome, configHome] of [
+      ['core.excludesFile', home, home],
+      ['XDG Git ignore', dir, xdg],
+    ]) {
+      suite.test(
+        `banlist (${tool}) finds tracked and untracked leaks despite ${source} and local ignores`,
+        () => {
+          const result = runBan(
+            dir,
+            {
+              PATH: path,
+              HOME: fixtureHome,
+              XDG_CONFIG_HOME: configHome,
+              GIT_CONFIG_GLOBAL: undefined,
+              RIPGREP_CONFIG_PATH: undefined,
+            },
+            false,
+          )
+          assert.equal(result.code, 1, result.stdout + result.stderr)
+          assert.match(result.stderr, /BANLIST HIT: pattern \/share-mcp\/ under packages/)
+          const missing = [...tracked, ...untracked].filter(
+            (file) => !result.stdout.includes(`${file}:1:`),
+          )
+          assert.deepEqual(missing, [], result.stdout + result.stderr)
+          assert.ok(!result.stdout.includes(ignoredBuild), result.stdout)
+        },
+      )
+    }
+    suite.test(`banlist (${tool}) scans a tracked filename containing a newline`, () => {
+      const result = runBan(special, { PATH: path, RIPGREP_CONFIG_PATH: undefined }, false)
+      assert.equal(result.code, 1, result.stdout + result.stderr)
+      assert.match(result.stdout, /newlineProbe = "share-mcp"/)
+      assert.match(result.stderr, /BANLIST HIT: pattern \/share-mcp\/ under packages/)
+    })
+    for (const { checkout, file, kind } of links) {
+      suite.test(
+        `banlist (${tool}) refuses a ${kind} checkout symlink instead of following it`,
+        () => {
+          const result = runBan(checkout, { PATH: path, RIPGREP_CONFIG_PATH: undefined }, false)
+          assert.equal(result.code, 1, result.stdout + result.stderr)
+          assert.ok(
+            result.stderr.includes(`not a regular file in Git inventory: ${file}`),
+            result.stderr,
+          )
+          assert.doesNotMatch(
+            result.stdout + result.stderr,
+            /outsideProbe|check-banned-strings: OK/,
+          )
+        },
+      )
+    }
+    if (process.platform === 'linux')
+      expect(
+        `banlist (${tool}) refuses a non-UTF-8 tracked path instead of skipping it`,
+        () => runBan(raw, { PATH: path, RIPGREP_CONFIG_PATH: undefined }),
+        1,
+        /non-UTF-8 path in Git inventory/,
+        /check-banned-strings: OK/,
+      )
+  }
+}
+
+function scannerFixturePath(tmp: string, tool: string) {
+  const executable = Bun.which(tool)
+  if (!executable) return
+  const git = Bun.which('git')
+  assert.ok(git)
+  const bin = join(tmp, `ban-${tool}-bin`)
+  mkdirSync(bin)
+  symlinkSync(executable, join(bin, tool))
+  symlinkSync(git, join(bin, 'git'))
+  symlinkSync('/bin/sh', join(bin, 'sh'))
+  return bin
+}
+
+function checkBanlistGitDiscovery(
+  tmp: string,
+  scanners: ReadonlyArray<readonly [tool: string, path: string | undefined]>,
+  expect: Expect,
+  suite: SelfTestSuite,
+) {
+  const leakFile = 'packages/leak.ts'
+  const leak = 'export const leak = "share-mcp"\n'
+  const hit = /packages\/leak\.ts:1:.*\nBANLIST HIT: pattern \/share-mcp\/ under packages/
+  const hitOrRefusal = new RegExp(`${hit.source}|cannot enumerate the Git inventory`)
+  const clean = /check-banned-strings: OK/
+
+  const emptyParent = join(tmp, 'ban-empty-inner-git')
+  const emptyInner = join(emptyParent, 'child')
+  copy(emptyInner, zones)
+  mkdirSync(join(emptyInner, 'apps'))
+  git(emptyParent, 'init', '-q')
+  write(emptyParent, '.gitignore', '/child/packages/leak.ts\n')
+  write(emptyInner, leakFile, leak)
+  git(emptyParent, 'add', '-f', '--', `child/${leakFile}`)
+  mkdirSync(join(emptyInner, '.git'))
+  expect(
+    'banlist reports a tracked leak or refuses when an empty inner .git shadows a checkout',
+    () => runBan(emptyInner, { RIPGREP_CONFIG_PATH: undefined }),
+    1,
+    hitOrRefusal,
+    clean,
+  )
+
+  const parent = join(tmp, 'ban-parent-core-worktree')
+  const child = join(parent, 'child')
+  copy(child, zones)
+  mkdirSync(join(child, 'apps'))
+  git(parent, 'init', '-q')
+  git(parent, 'config', 'core.worktree', child)
+  write(child, '.gitignore', `/${leakFile}\n`)
+  write(child, leakFile, leak)
+  git(child, 'add', '-f', '--', leakFile)
+  expect(
+    'banlist reports a force-added leak or refuses when parent core.worktree points at scan root',
+    () => runBan(child, { RIPGREP_CONFIG_PATH: undefined }),
+    1,
+    hitOrRefusal,
+    clean,
+  )
+
+  const redirected = join(tmp, 'ban-local-worktree')
+  const sibling = join(tmp, 'ban-redirected-sibling')
+  copy(redirected, zones)
+  mkdirSync(join(redirected, 'apps'))
+  git(redirected, 'init', '-q')
+  write(redirected, leakFile, leak)
+  write(sibling, 'packages/clean.ts', 'export const clean = true\n')
+  git(redirected, 'config', 'core.worktree', sibling)
+
+  const outer = join(tmp, 'ban-foreign-gitfile-outer')
+  const foreignChild = join(outer, 'child')
+  const foreignSibling = join(tmp, 'ban-foreign-gitfile-sibling')
+  copy(foreignChild, zones)
+  mkdirSync(join(foreignChild, 'apps'))
+  git(outer, 'init', '-q')
+  write(outer, '.gitignore', `/child/${leakFile}\n`)
+  write(foreignChild, leakFile, leak)
+  git(outer, 'add', '-f', '--', `child/${leakFile}`)
+  mkdirSync(foreignSibling)
+  git(foreignSibling, 'init', '-q')
+  git(foreignSibling, 'config', 'core.worktree', foreignSibling)
+  write(foreignChild, '.git', `gitdir: ${join(foreignSibling, '.git')}\n`)
+
+  const ordinary = join(tmp, 'ban-ordinary-checkout')
+  const subtreeName = 'subtree\n'
+  const subtree = join(ordinary, subtreeName)
+  copy(ordinary, zones)
+  copy(subtree, zones)
+  mkdirSync(join(ordinary, 'apps'))
+  mkdirSync(join(subtree, 'apps'))
+  git(ordinary, 'init', '-q')
+  write(subtree, '.gitignore', '/packages/*.ts\n')
+  write(ordinary, '.gitignore', '/packages/*.ts\n')
+  write(ordinary, 'packages/root-only.ts', leak)
+  write(subtree, leakFile, leak)
+  git(ordinary, 'add', '-f', '--', 'packages/root-only.ts', `${subtreeName}/${leakFile}`)
+
+  const prefixChild = join(ordinary, 'child')
+  copy(prefixChild, zones)
+  mkdirSync(join(prefixChild, 'apps'))
+  write(prefixChild, 'packages/clean.ts', 'export const clean = true\n')
+  git(ordinary, 'add', '--', 'child/packages/clean.ts')
+  const prefixBin = join(tmp, 'ban-prefix-bin')
+  const realGit = Bun.which('git')
+  assert.ok(realGit)
+  write(
+    prefixBin,
+    'git',
+    `#!/bin/sh
+case "$*" in
+  *" rev-parse --show-prefix") printf 'other/\\n' ;;
+  *) exec "\${0%/*}/real-git" "$@" ;;
+esac
+`,
+  )
+  chmodSync(join(prefixBin, 'git'), 0o755)
+  symlinkSync(realGit, join(prefixBin, 'real-git'))
+
+  const primary = repo(join(tmp, 'ban-primary-worktree'))
+  const linked = join(tmp, 'ban-linked-worktree')
+  git(primary, 'worktree', 'add', '-q', '--detach', linked)
+  assert.ok(statSync(join(linked, '.git')).isFile())
+  mkdirSync(join(linked, 'apps'))
+  write(linked, '.gitignore', '/packages/*.ts\n')
+  write(linked, leakFile, leak)
+  git(linked, 'add', '-f', '--', leakFile)
+  // A walk either skips both ignored files or reports both; Git must report the tracked one.
+  write(linked, 'packages/ignored.ts', leak)
+  for (const [tool, path] of scanners) {
+    if (!path) {
+      suite.skip(`banlist Git ownership fixtures (requires ${tool})`)
+      continue
+    }
+    const launch = (dir: string) => runBan(dir, { PATH: path, RIPGREP_CONFIG_PATH: undefined })
+    for (const [source, scanRoot, gitTopLevel] of [
+      ['local core.worktree', redirected, sibling],
+      ['child .git file', foreignChild, foreignSibling],
+    ]) {
+      suite.test(`banlist (${tool}) refuses Git worktree ownership mismatch via ${source}`, () => {
+        const result = launch(scanRoot)
+        assert.equal(result.code, 1, result.stdout)
+        assert.ok(
+          result.stdout.includes(
+            `Git worktree ${realpathSync(gitTopLevel)} does not own scan root ${realpathSync(scanRoot)}`,
+          ),
+          result.stdout,
+        )
+        assert.doesNotMatch(result.stdout, clean)
+      })
+    }
+    expect(
+      `banlist (${tool}) searches tracked files at an ordinary repository root`,
+      () => launch(ordinary),
+      1,
+      /packages\/root-only\.ts:1:.*\nBANLIST HIT: pattern \/share-mcp\/ under packages/,
+      /leak\.ts|check-banned-strings: OK/,
+    )
+    expect(
+      `banlist (${tool}) searches tracked files within an ordinary repository subtree`,
+      () => launch(subtree),
+      1,
+      hit,
+      /packages\/root-only\.ts|check-banned-strings: OK/,
+    )
+    suite.test(`banlist (${tool}) refuses an inconsistent Git prefix for a subtree`, () => {
+      const result = runBan(prefixChild, {
+        PATH: `${prefixBin}:${path}`,
+        RIPGREP_CONFIG_PATH: undefined,
+      })
+      assert.equal(result.code, 1, result.stdout)
+      assert.ok(
+        result.stdout.includes(
+          `Git worktree ${realpathSync(ordinary)} does not own scan root ${realpathSync(prefixChild)} (Git prefix: other/)`,
+        ),
+        result.stdout,
+      )
+      assert.doesNotMatch(result.stdout, clean)
+    })
+    expect(
+      `banlist (${tool}) searches tracked files in a linked worktree with a .git file`,
+      () => launch(linked),
+      1,
+      hit,
+      /packages\/ignored\.ts|check-banned-strings: OK/,
+    )
+  }
+
+  const broken = join(tmp, 'ban-git-exit')
+  copy(broken, zones)
+  mkdirSync(join(broken, 'apps'))
+  write(broken, 'packages/clean.ts', 'export const clean = true\n')
+  expect(
+    'banlist passes a clean non-Git walk',
+    () => runBan(broken, { RIPGREP_CONFIG_PATH: undefined }),
+    0,
+    clean,
+  )
+  git(broken, 'init', '-q')
+  write(broken, 'bin/git', '#!/bin/sh\nexit 42\n')
+  chmodSync(join(broken, 'bin/git'), 0o755)
+  expect(
+    'banlist refuses when Git exits 42 rather than falling back to a clean walk',
+    () =>
+      runBan(broken, {
+        PATH: `${join(broken, 'bin')}:${env.PATH}`,
+        RIPGREP_CONFIG_PATH: undefined,
+      }),
+    1,
+    /cannot enumerate the Git inventory/,
+    clean,
+  )
+}
+
+function checkBanlistEnclosingIndex(
+  tmp: string,
+  scanners: ReadonlyArray<readonly [tool: string, path: string | undefined]>,
+  expect: Expect,
+  suite: SelfTestSuite,
+) {
+  const leakFile = 'packages/leak.ts'
+  function prepareChild(child: string) {
+    copy(child, zones)
+    mkdirSync(join(child, 'apps'))
+    write(child, '.gitignore', `/${leakFile}\n`)
+    write(child, leakFile, 'export const leak = "share-mcp"\n')
+  }
+
+  const cases = [false, true].map((gitfile) => {
+    const parent = join(tmp, gitfile ? 'ban-enclosing-gitfile' : 'ban-enclosing-nested-init')
+    const child = join(parent, 'child')
+    prepareChild(child)
+    git(parent, 'init', '-q')
+    // Index the file in the parent before giving the child a separate, empty index.
+    git(parent, 'add', '-f', '--', `child/${leakFile}`)
+    if (gitfile) {
+      git(child, 'init', '-q', '--separate-git-dir', join(tmp, 'ban-enclosing-child-gitdir'))
+      assert.ok(statSync(join(child, '.git')).isFile())
+    } else {
+      git(child, 'init', '-q')
+    }
+    return { parent, child, layout: gitfile ? 'redirected gitfile' : 'nested git init' }
+  })
+
+  const outer = join(tmp, 'ban-enclosing-outer')
+  const middle = join(outer, 'Middle')
+  const deepest = join(middle, 'Child')
+  prepareChild(deepest)
+  git(outer, 'init', '-q')
+  git(outer, 'add', '-f', '--', `Middle/Child/${leakFile}`)
+  git(middle, 'init', '-q')
+  git(deepest, 'init', '-q')
+  cases.push({ parent: outer, child: deepest, layout: 'an empty intermediate index' })
+
+  const untrackedParent = join(tmp, 'ban-enclosing-untracked')
+  const untrackedChild = join(untrackedParent, 'child')
+  prepareChild(untrackedChild)
+  git(untrackedParent, 'init', '-q')
+  git(untrackedChild, 'init', '-q')
+
+  const origin = repo(join(tmp, 'ban-submodule-origin'))
+  const superproject = join(tmp, 'ban-superproject')
+  const submodule = join(superproject, 'child')
+  mkdirSync(superproject)
+  git(superproject, 'init', '-q')
+  git(
+    superproject,
+    '-c',
+    'protocol.file.allow=always',
+    'submodule',
+    'add',
+    '-q',
+    '--',
+    origin,
+    'child',
+  )
+  prepareChild(submodule)
+
+  const clean = /check-banned-strings: OK/
+  for (const [tool, path] of scanners) {
+    if (!path) {
+      suite.skip(`banlist enclosing Git index fixtures (requires ${tool})`)
+      continue
+    }
+    const launch = (dir: string) => runBan(dir, { PATH: path, RIPGREP_CONFIG_PATH: undefined })
+    for (const { parent, child, layout } of cases) {
+      suite.test(`banlist (${tool}) refuses enclosing indexed files behind ${layout}`, () => {
+        const result = launch(child)
+        assert.equal(result.code, 1, result.stdout)
+        assert.ok(
+          result.stdout.includes(
+            `scan root is also tracked by an enclosing repository at ${realpathSync(parent)}`,
+          ),
+          result.stdout,
+        )
+        assert.doesNotMatch(result.stdout, clean)
+      })
+    }
+    expect(
+      `banlist (${tool}) accepts a nested repository untracked by its enclosing repository`,
+      () => launch(untrackedChild),
+      0,
+      clean,
+    )
+    expect(
+      `banlist (${tool}) accepts a submodule tracked only as a gitlink by its superproject`,
+      () => launch(submodule),
+      0,
+      clean,
+    )
+  }
+}
+
+function checkBanlistMePaths(
+  tmp: string,
+  scanners: ReadonlyArray<readonly [tool: string, path: string | undefined]>,
+  suite: SelfTestSuite,
+) {
+  const scope = 'apps/example-web/src'
+  const leak = `${scope}/prefix.spec.ts:src.ts`
+  const route = 'fetch("/api/me")\n'
+  for (const tracked of [false, true]) {
+    const mode = tracked ? 'tracked files' : 'a directory walk'
+    const dir = join(tmp, tracked ? 'ban-tracked-me-paths' : 'ban-walk-me-paths')
+    copy(dir, zones)
+    mkdirSync(join(dir, 'packages'))
+    write(dir, leak, route)
+    for (const exempt of ['lib/auth.ts', 'route.spec.ts', 'route.test.tsx'])
+      write(dir, `${scope}/${exempt}`, route)
+    write(dir, `${scope}/comments.ts`, `  // ${route}  * ${route}`)
+    if (tracked) {
+      git(dir, 'init', '-q')
+      git(dir, 'add', '--', scope)
+    }
+    for (const [tool, path] of scanners) {
+      const name = `banlist (${tool}) checks actual /api/me filenames and exemptions in ${mode}`
+      if (!path) {
+        suite.skip(`${name} (requires ${tool})`)
+        continue
+      }
+      suite.test(name, () => {
+        const result = runBan(dir, { PATH: path, RIPGREP_CONFIG_PATH: undefined }, false)
+        assert.equal(result.code, 1, result.stdout + result.stderr)
+        assert.equal(result.stdout, `${leak}:1:${route}`, result.stderr)
+        assert.match(result.stderr, /BANLIST HIT: \/api\/me /)
+      })
+    }
+  }
+}
+
+function banlistCases(tmp: string, expect: Expect, suite: SelfTestSuite) {
+  function writeRg(dir: string, file: string, script: string) {
+    write(dir, file, `#!/bin/sh\n${script}\n`)
+    chmodSync(join(dir, file), 0o755)
+  }
+  function rgFixture(name: string) {
+    const dir = join(tmp, `ban-rg-${name}`)
+    copy(dir, zones)
+    mkdirSync(join(dir, 'packages'))
+    mkdirSync(join(dir, 'apps'))
+    return dir
+  }
+  checkBanlistCdpath(rgFixture('cdpath'), tmp, expect)
+
+  const rgPath = scannerFixturePath(tmp, 'rg')
+  const grepPath = scannerFixturePath(tmp, 'grep')
+  const scanners = [
+    ['rg', rgPath],
+    ['grep', grepPath],
+  ] as const
+  checkBanlistTrackedFiles(tmp, scanners, expect, suite)
+  checkBanlistGitDiscovery(tmp, scanners, expect, suite)
+  checkBanlistEnclosingIndex(tmp, scanners, expect, suite)
+  checkBanlistMePaths(tmp, scanners, suite)
+
+  function checkConfiguredSearch(path: string | undefined) {
+    if (!path) {
+      suite.skip('banlist ignores suppressing and missing RIPGREP_CONFIG_PATH (requires rg)')
+      return
+    }
+    const config = rgFixture('ignored-config')
+    write(config, 'packages/config-probe.ts', 'export const leak = "share-mcp"\n')
+    write(config, 'rg.conf', '--glob\n!**\n')
+    for (const [source, file] of [
+      ['a config excluding every file', 'rg.conf'],
+      ['a missing config', 'absent.conf'],
+    ])
+      expect(
+        `banlist ignores ${source} in RIPGREP_CONFIG_PATH`,
+        () => runBan(config, { PATH: path, RIPGREP_CONFIG_PATH: file }),
+        1,
+        /packages\/config-probe\.ts:1:.*\nBANLIST HIT: pattern \/share-mcp\/ under packages/,
+        /rg failed|check-banned-strings: OK/,
+      )
+
+    const tracked = rgFixture('tracked-max-count')
+    write(tracked, 'packages/config-probe.ts', 'export const leak = "share-mcp"\n')
+    write(tracked, 'rg.conf', '--max-count=0\n')
+    git(tracked, 'init', '-q')
+    git(tracked, 'add', '--', 'packages/config-probe.ts')
+    expect(
+      'banlist ignores a ripgrep config with --max-count=0 when searching tracked files',
+      () => runBan(tracked, { PATH: path, RIPGREP_CONFIG_PATH: join(tracked, 'rg.conf') }),
+      1,
+      /packages\/config-probe\.ts:1:.*\nBANLIST HIT: pattern \/share-mcp\/ under packages/,
+      /rg failed|check-banned-strings: OK/,
+    )
+  }
+  checkConfiguredSearch(rgPath)
+
   for (const token of ['private_acl', 'SLUG_EXISTS', 'share-mcp']) {
     for (const test of [false, true]) {
       const dir = join(tmp, `ban-${token}${test ? '-test' : ''}`)
@@ -439,6 +1147,543 @@ function banlistCases(tmp: string, expect: Expect) {
     1,
     /check-banned-strings: cannot read the kit apps/,
   )
+
+  const logical = rgFixture('root-logical')
+  const logicalTarget = join(logical, 'target')
+  copy(logicalTarget, zones)
+  mkdirSync(join(logicalTarget, 'packages'))
+  mkdirSync(join(logicalTarget, 'apps'))
+  const physicalTarget = rgFixture('root-physical-target')
+  write(physicalTarget, 'packages/leak.ts', 'share-mcp\n')
+  mkdirSync(join(physicalTarget, 'sub'))
+  mkdirSync(join(physicalTarget, 'entry'))
+  // A physical cd preserves the symlink traversal before .. and reaches the dirty tree.
+  symlinkSync(join(physicalTarget, 'sub'), join(logical, 'link'))
+  symlinkSync(physicalTarget, join(physicalTarget, 'target'))
+  symlinkSync(physicalTarget, join(physicalTarget, 'missing'))
+  symlinkSync('sub', join(physicalTarget, 'link'))
+  symlinkSync(join(physicalTarget, 'entry'), join(logical, 'cwd'))
+  const runLogicalRoot = (dir: string, cwd = root) =>
+    run(
+      '/bin/bash',
+      [
+        '-c',
+        'cd "$1" && shift && exec "$@"',
+        'logical-root-test',
+        cwd,
+        process.execPath,
+        ...gate.flags,
+        ban,
+      ],
+      { cwd: root, env: { ...env, ZERO_EDIT_ROOT: dir, SHELLOPTS: undefined }, mergeOutput: true },
+    )
+  expect(
+    'banlist scans the logical target of an absolute root containing symlink/..',
+    () => runLogicalRoot(`${logical}/link/../target`),
+    0,
+    /check-banned-strings: OK/,
+    /BANLIST HIT/,
+  )
+  expect(
+    'banlist uses logical PWD for a relative root containing symlink/..',
+    () => runLogicalRoot('../link/../target', join(logical, 'cwd')),
+    0,
+    /check-banned-strings: OK/,
+    /BANLIST HIT/,
+  )
+  expect(
+    'banlist refuses a nonexistent logical root even when the physical path exists',
+    () => runLogicalRoot(`${logical}/link/../missing`),
+    1,
+    /check-banned-strings: cannot enter root:.*missing/,
+    /BANLIST HIT|check-banned-strings: OK/,
+  )
+  expect(
+    'banlist refuses a nonexistent directory canceled by .. even when the final root exists',
+    () => runLogicalRoot(`${logical}/target/absent/../..`),
+    1,
+    /check-banned-strings: cannot enter root:.*absent/,
+    /BANLIST HIT|check-banned-strings: OK/,
+  )
+
+  checkBanlistPhysicalMode(logical, logicalTarget, expect)
+  checkBanlistPhysicalDefault(logicalTarget, expect)
+  checkBanlistEntryAlias(physicalTarget, expect)
+
+  const emptyPath = join(tmp, 'ban-empty-path')
+  const emptyPathBin = join(tmp, 'ban-empty-path-bin')
+  copy(emptyPath, zones)
+  mkdirSync(emptyPathBin)
+  symlinkSync('/bin/sh', join(emptyPathBin, 'sh'))
+  symlinkSync('/bin/grep', join(emptyPathBin, 'grep'))
+  symlinkSync(process.execPath, join(emptyPathBin, 'bun'))
+  write(emptyPath, 'packages/core/leak.ts', 'export const leak = "SHARE-MCP"\n')
+  mkdirSync(join(emptyPath, 'apps'))
+  writeRg(
+    emptyPath,
+    'rg',
+    `case " $* " in
+  *" share-mcp "*) exec /bin/grep -in share-mcp packages/core/leak.ts ;;
+  *) exit 1 ;;
+esac`,
+  )
+  expect(
+    'banlist finds scan-root rg from a leading empty PATH entry',
+    () => runBan(emptyPath, { PATH: `:${emptyPathBin}` }),
+    1,
+    /SHARE-MCP.*\nBANLIST HIT: pattern \/share-mcp\/ under packages/,
+  )
+
+  const dotDot = rgFixture('path-symlink-dotdot')
+  mkdirSync(join(dotDot, 'target/sub'), { recursive: true })
+  mkdirSync(join(dotDot, 'other'))
+  symlinkSync('../target/sub', join(dotDot, 'other/link'))
+  writeRg(
+    dotDot,
+    'target/rg',
+    `case " $* " in
+  *" share-mcp "*) printf 'selected target rg\\n' ;;
+  *) exit 1 ;;
+esac`,
+  )
+  writeRg(dotDot, 'other/rg', 'printf "wrong rg\\n" >&2; exit 2')
+  expect(
+    'banlist keeps symlink/.. semantics in a relative PATH entry',
+    () => runBan(dotDot, { PATH: `other/link/..:${env.PATH}` }),
+    1,
+    /selected target rg\nBANLIST HIT: pattern \/share-mcp\/ under packages/,
+  )
+  writeRg(dotDot, 'rg', 'printf "root rg selected\\n" >&2; exit 2')
+  suite.test('banlist searches the scan root when PATH is empty, but not when unset', () => {
+    const empty = runBan(dotDot, { PATH: '' }, false)
+    assert.equal(empty.code, 1)
+    assert.match(empty.stderr, /root rg selected/)
+    const unset = runBan(dotDot, { PATH: undefined }, false)
+    assert.equal(unset.code, 0, unset.stderr)
+    assert.equal(unset.stdout, 'check-banned-strings: OK\n')
+  })
+
+  function checkRawRoots() {
+    const roots = join(tmp, 'ban-raw-root')
+    const clean = join(roots, '\uFFFD')
+    copy(clean, zones)
+    mkdirSync(join(clean, 'packages'))
+    mkdirSync(join(clean, 'apps'))
+    const banPath = 'scripts/kit/check-banned-strings.ts'
+    for (const file of [banPath, 'scripts/kit/lib/kit-apps.ts', 'scripts/kit/lib/physical-path.ts'])
+      copy(clean, file)
+    const rawRoots = run('/bin/bash', [
+      '-c',
+      `raw="$1/"$'\\377'
+/bin/mkdir -p "$raw/packages" "$raw/apps" "$raw/config/kit" &&
+/bin/cp "$2" "$raw/config/kit/zero-edit-zones.json" &&
+/bin/cp -R "$3" "$raw/scripts" &&
+/bin/ln -s "$raw" "$1/link" &&
+printf '%s\\n' --glob '!**' > "$raw/rg.conf" &&
+printf 'share-mcp\\n' > "$raw/packages/leak.ts"`,
+      'raw-root-fixture',
+      roots,
+      join(clean, zones),
+      join(clean, 'scripts'),
+    ])
+    assert.equal(rawRoots.code, 0, rawRoots.stderr)
+    const runRawRoot = (setup: string) =>
+      run(
+        '/bin/bash',
+        [
+          '-c',
+          `raw="$1/"$'\\377'
+entry="$3"
+rgPath="$4"
+grepPath="$5"
+${setup}
+shift 5
+exec "$@" "$entry"`,
+          'raw-root-test',
+          roots,
+          clean,
+          ban,
+          rgPath ?? '',
+          grepPath ?? '',
+          process.execPath,
+          ...gate.flags,
+        ],
+        { cwd: root, env, mergeOutput: true },
+      )
+    expect(
+      'banlist refuses raw ZERO_EDIT_ROOT instead of scanning the clean literal U+FFFD sibling',
+      () => runRawRoot('export ZERO_EDIT_ROOT="$raw"'),
+      1,
+      /check-banned-strings: cannot enter root: non-UTF-8 path in ZERO_EDIT_ROOT/,
+      /BANLIST HIT|check-banned-strings: OK/,
+    )
+    expect(
+      'banlist refuses a UTF-8 root alias to a raw-byte directory',
+      () => runBan(join(roots, 'link')),
+      1,
+      /check-banned-strings: cannot enter root: non-UTF-8 path in/,
+      /BANLIST HIT|check-banned-strings: OK/,
+    )
+    expect(
+      'banlist refuses a raw-byte physical cwd even with a UTF-8 root override',
+      () => runRawRoot('cd "$raw" && export ZERO_EDIT_ROOT="$2"'),
+      1,
+      /check-banned-strings: cannot enter root: non-UTF-8 path in/,
+      /BANLIST HIT|check-banned-strings: OK/,
+    )
+    expect(
+      'banlist accepts a literal U+FFFD root and does not scan the raw-byte sibling',
+      () => runBan(clean),
+      0,
+      /^check-banned-strings: OK\n$/,
+    )
+    expect(
+      'banlist refuses raw script argv instead of running the literal U+FFFD sibling',
+      () => runRawRoot(`export ZERO_EDIT_ROOT="$2"; entry="$raw/${banPath}"`),
+      1,
+      /check-banned-strings: .*non-UTF-8 path in script path/,
+      /BANLIST HIT|check-banned-strings: OK/,
+    )
+    expect(
+      'banlist refuses a script launched through a relative symlink to a raw-byte entry',
+      () => runRawRoot(`cd "$1"; export ZERO_EDIT_ROOT="$2"; entry="./link/${banPath}"`),
+      1,
+      /check-banned-strings: .*non-UTF-8 path in \.\/link\//,
+      /BANLIST HIT|check-banned-strings: OK/,
+    )
+    expect(
+      'banlist accepts a script launched from a relative literal U+FFFD directory',
+      () => runRawRoot(`cd "$1"; export ZERO_EDIT_ROOT="$2"; entry="./\${2##*/}/${banPath}"`),
+      0,
+      /^check-banned-strings: OK\n$/,
+    )
+    write(clean, 'packages/config-probe.ts', 'export const leak = "share-mcp"\n')
+    const configHit =
+      /packages\/config-probe\.ts:1:.*\nBANLIST HIT: pattern \/share-mcp\/ under packages/
+    if (rgPath) {
+      for (const [source, config] of [
+        ['a raw path', '"$raw/rg.conf"'],
+        ['a UTF-8 alias to a raw path', '../link/rg.conf'],
+      ])
+        expect(
+          `banlist ignores ${source} in RIPGREP_CONFIG_PATH with rg`,
+          () =>
+            runRawRoot(`export PATH="$rgPath" ZERO_EDIT_ROOT="$2" RIPGREP_CONFIG_PATH=${config}`),
+          1,
+          configHit,
+          /rg failed|non-UTF-8|check-banned-strings: OK/,
+        )
+    } else suite.skip('banlist ignores raw RIPGREP_CONFIG_PATH with rg (requires rg)')
+    if (grepPath)
+      expect(
+        'banlist ignores raw RIPGREP_CONFIG_PATH when it falls back to grep',
+        () =>
+          runRawRoot(
+            'export PATH="$grepPath" ZERO_EDIT_ROOT="$2" RIPGREP_CONFIG_PATH="$raw/rg.conf"',
+          ),
+        1,
+        configHit,
+        /grep failed|non-UTF-8|check-banned-strings: OK/,
+      )
+    else suite.skip('banlist ignores raw RIPGREP_CONFIG_PATH with grep (requires grep)')
+  }
+
+  if (process.platform === 'linux') {
+    checkRawRoots()
+
+    const raw = rgFixture('raw-path-\uFFFD')
+    const replacement = join(raw, '�')
+    const withoutTarget = join(raw, 'empty')
+    const onlyGrep = join(raw, 'grep-only')
+    writeRg(raw, 'valid/rg', 'printf "rg shim reached\\n" >&2; exit 1')
+    writeRg(
+      raw,
+      '�/rg',
+      `case " $* " in
+  *" share-mcp "*) exec /bin/grep -in share-mcp packages/core/leak.ts ;;
+  *) exit 1 ;;
+esac`,
+    )
+    mkdirSync(withoutTarget)
+    mkdirSync(onlyGrep)
+    const fallback = join(raw, 'fallback')
+    mkdirSync(fallback)
+    symlinkSync('/bin/grep', join(fallback, 'grep'))
+    write(raw, 'packages/core/leak.ts', 'export const leak = "SHARE-MCP"\n')
+
+    const fixture = run('/bin/bash', [
+      '-c',
+      `raw="$1/"$'\\377'
+empty="$2/"$'\\377'
+grepOnly="$3/"$'\\377'
+/bin/mkdir "$raw" "$empty" "$grepOnly" &&
+/bin/cp "$4" "$raw/rg" &&
+/bin/mkdir "$1/alias" &&
+/bin/ln -s "$raw/rg" "$1/alias/rg" &&
+/bin/ln -s /bin/grep "$grepOnly/grep" &&
+/bin/ln -s loop "$empty/loop"`,
+      'raw-path-fixture',
+      raw,
+      withoutTarget,
+      onlyGrep,
+      join(replacement, 'rg'),
+    ])
+    assert.equal(fixture.code, 0, fixture.stderr)
+    const runRawPath = (entries: string, args = [ban]) =>
+      run(
+        '/bin/bash',
+        [
+          '-c',
+          `export PATH="\${1//RAW/$'\\377'}"
+shift
+exec "$@"`,
+          'raw-path-test',
+          entries,
+          process.execPath,
+          ...gate.flags,
+          ...args,
+        ],
+        { cwd: root, env: { ...env, ZERO_EDIT_ROOT: raw }, mergeOutput: true },
+      )
+    const valid = join(raw, 'valid')
+    const rawBin = join(raw, 'RAW')
+    const rawEmpty = join(withoutTarget, 'RAW')
+    expect(
+      'banlist refuses an executable rg in a raw-byte PATH instead of using a later rg',
+      () => runRawPath(`RAW:${valid}`),
+      1,
+      /cannot launch rg from a non-UTF-8 PATH element/,
+      /BANLIST HIT|check-banned-strings: OK/,
+    )
+    expect(
+      'banlist refuses a UTF-8 executable alias to a raw-byte scanner',
+      () => runBan(raw, { PATH: `alias:${valid}:${env.PATH}` }),
+      1,
+      /check-banned-strings: non-UTF-8 path in .*\/alias\/rg/,
+      /BANLIST HIT|check-banned-strings: OK/,
+    )
+    suite.test('scanner lookup can skip a raw miss and distinguish a literal U+FFFD entry', () => {
+      for (const [tool, entries, selected] of [
+        ['grep', `empty/RAW:${fallback}`, join(fallback, 'grep')],
+        ['rg', `${replacement}:${rawBin}:${valid}`, join(replacement, 'rg')],
+      ]) {
+        const result = runRawPath(entries, [
+          '-e',
+          `import { resolveTool } from './scripts/kit/lib/physical-path'
+           console.log(resolveTool('${tool}', process.env.ZERO_EDIT_ROOT))`,
+        ])
+        assert.equal(result.code, 0, result.stdout)
+        assert.equal(result.stdout, `${selected}\n`)
+      }
+    })
+    expect(
+      'banlist refuses inherited raw PATH after finding fallback grep',
+      () => runRawPath(`empty/RAW:${fallback}`),
+      1,
+      /check-banned-strings: non-UTF-8 path in PATH/,
+      /check-banned-strings: OK/,
+    )
+    expect(
+      'banlist refuses inherited raw PATH before launching an absolute rg shim',
+      () => runRawPath(`${rawEmpty}:${valid}`),
+      1,
+      /check-banned-strings: non-UTF-8 path in PATH/,
+      /rg shim reached|check-banned-strings: OK/,
+    )
+    expect(
+      'banlist enforces child PATH policy after selecting a literal U+FFFD entry',
+      () => runRawPath(`${replacement}:${rawBin}:${valid}`),
+      1,
+      /check-banned-strings: non-UTF-8 path in PATH/,
+      /BANLIST HIT|check-banned-strings: OK/,
+    )
+    expect(
+      'banlist launches the literal U+FFFD scanner under a clean PATH',
+      () => runRawPath(`${replacement}:${valid}`),
+      1,
+      /SHARE-MCP.*\nBANLIST HIT: pattern \/share-mcp\/ under packages/,
+    )
+    expect(
+      'banlist refuses an executable grep in a raw-byte PATH instead of using later grep',
+      () => runRawPath(`${join(onlyGrep, 'RAW')}:${fallback}`),
+      1,
+      /cannot launch grep from a non-UTF-8 PATH element/,
+      /check-banned-strings: OK/,
+    )
+    expect(
+      'banlist refuses an uninspectable raw PATH lookup before a usable scanner',
+      () => runRawPath(`${rawEmpty}/loop:${valid}`),
+      1,
+      /cannot inspect non-UTF-8 PATH.*rg/,
+      /check-banned-strings: OK/,
+    )
+  }
+
+  const missingTemp = join(tmp, 'ban-missing-tmpdir')
+  copy(missingTemp, zones)
+  mkdirSync(join(missingTemp, 'packages'))
+  mkdirSync(join(missingTemp, 'apps'))
+  expect(
+    'banlist does not require TMPDIR to exist',
+    () => runBan(missingTemp, { TMPDIR: join(missingTemp, 'absent') }),
+    0,
+    /^check-banned-strings: OK\n$/,
+  )
+
+  const scannedTemp = join(tmp, 'ban-scanned-tmpdir')
+  copy(scannedTemp, zones)
+  mkdirSync(join(scannedTemp, 'packages'))
+  mkdirSync(join(scannedTemp, 'apps'))
+  writeRg(
+    scannedTemp,
+    'bin/rg',
+    `for entry in packages/*; do
+  [ ! -e "$entry" ] || { printf 'unexpected scanned file: %s\\n' "$entry" >&2; exit 2; }
+done
+exit 1`,
+  )
+  expect(
+    'banlist leaves the search tree unchanged when TMPDIR is scanned',
+    () =>
+      runBan(scannedTemp, { PATH: `${join(scannedTemp, 'bin')}:${env.PATH}`, TMPDIR: 'packages' }),
+    0,
+    /^check-banned-strings: OK\n$/,
+  )
+
+  const noShebang = rgFixture('no-shebang')
+  write(
+    noShebang,
+    'bin/rg',
+    `[[ "$*" == *share-mcp* ]] || exit 1
+printf 'shell fallback ran\\n'
+`,
+  )
+  chmodSync(join(noShebang, 'bin/rg'), 0o755)
+  expect(
+    'banlist refuses an executable rg with no shebang without interpreting it',
+    () => runBan(noShebang, { PATH: `${join(noShebang, 'bin')}:${env.PATH}` }),
+    1,
+    /rg failed .*: .*ENOEXEC/,
+    /shell fallback ran/,
+  )
+
+  const missingInterpreter = rgFixture('missing-interpreter')
+  write(missingInterpreter, 'bin/rg', `#!${join(missingInterpreter, 'absent')}\n`)
+  chmodSync(join(missingInterpreter, 'bin/rg'), 0o755)
+  expect(
+    'banlist refuses an rg whose interpreter does not exist',
+    () => runBan(missingInterpreter, { PATH: `${join(missingInterpreter, 'bin')}:${env.PATH}` }),
+    1,
+    /rg failed .*: .*ENOENT/,
+  )
+
+  const lostPermission = rgFixture('lost-permission')
+  writeRg(lostPermission, 'bin/rg', '/bin/chmod -x "$0"\nexit 1')
+  expect(
+    'banlist refuses when the selected rg loses execute permission',
+    () => runBan(lostPermission, { PATH: `${join(lostPermission, 'bin')}:${env.PATH}` }),
+    1,
+    /rg failed .*: .*EACCES/,
+  )
+
+  const pathOrder = rgFixture('path-order')
+  write(pathOrder, 'bin/rg', '#!/bin/sh\nexit 1\n')
+  chmodSync(join(pathOrder, 'bin/rg'), 0o644)
+  symlinkSync('/bin/sh', join(pathOrder, 'bin/sh'))
+  symlinkSync('/bin/grep', join(pathOrder, 'bin/grep'))
+  symlinkSync(process.execPath, join(pathOrder, 'bin/bun'))
+  writeRg(pathOrder, 'later/rg', 'exit 1')
+  const onlyFirst = join(pathOrder, 'bin')
+  expect(
+    'banlist refuses a non-executable rg rather than falling back to grep',
+    () => runBan(pathOrder, { PATH: onlyFirst }),
+    1,
+    /rg failed .*: .*EACCES/,
+  )
+  expect(
+    'banlist prefers a later executable rg to an earlier non-executable file',
+    () => runBan(pathOrder, { PATH: `${onlyFirst}:${join(pathOrder, 'later')}` }),
+    0,
+    /^check-banned-strings: OK\n$/,
+  )
+
+  const noisyMiss = rgFixture('noisy-miss')
+  writeRg(
+    noisyMiss,
+    'bin/rg',
+    `case " $* " in
+  *" share-mcp "*)
+    printf 'stdout context\\n'
+    printf 'warning: incomplete search\\n  detail\\n\\n' >&2
+    ;;
+esac
+exit 1`,
+  )
+  suite.test('banlist refuses an rg no-match status with stderr and retains diagnostics', () => {
+    const result = runBan(noisyMiss, { PATH: `${join(noisyMiss, 'bin')}:${env.PATH}` }, false)
+    assert.equal(result.code, 1, result.stderr)
+    assert.equal(result.stdout, 'stdout context\n')
+    assert.match(
+      result.stderr,
+      /rg failed \(exit 1\) for \/share-mcp\/: warning: incomplete search\n {2}detail\n\ncheck-banned-strings: FAILED\n$/,
+    )
+  })
+
+  const allowed = rgFixture('allowed-hit-with-warning')
+  mkdirSync(join(allowed, 'apps/example-web/src'), { recursive: true })
+  writeRg(
+    allowed,
+    'bin/rg',
+    `case " $* " in
+  *" /api/me "*)
+    printf 'warning: incomplete /api/me search\\n' >&2
+    printf 'apps/example-web/src/lib/auth.ts\\0001:/api/me'
+    ;;
+  *) exit 1 ;;
+esac`,
+  )
+  suite.test('banlist refuses a warning beside an allowed unterminated /api/me hit', () => {
+    const result = runBan(allowed, { PATH: `${join(allowed, 'bin')}:${env.PATH}` }, false)
+    assert.equal(result.code, 1, result.stdout + result.stderr)
+    assert.equal(result.stdout, '')
+    assert.match(
+      result.stderr,
+      /rg failed \(exit 0\) for \/\/api\/me\/: warning: incomplete \/api\/me search\ncheck-banned-strings: FAILED\n$/,
+    )
+  })
+
+  const largeCapture = join(tmp, 'ban-large-capture')
+  copy(largeCapture, zones)
+  mkdirSync(join(largeCapture, 'packages'))
+  mkdirSync(join(largeCapture, 'apps/example-web/src'), { recursive: true })
+  const ignored = `apps/example-web/src/page.ts\\0001:// /api/me ${'x'.repeat(1024)}`
+  writeRg(
+    largeCapture,
+    'bin/rg',
+    `case " $* " in
+  *" /api/me "*)
+    printf 'apps/example-web/src/first.ts\\0001:first /api/me\\n'
+    n=0
+    while [ "$n" -lt 1024 ]; do
+      printf '${ignored}\\n'
+      n=$((n + 1))
+    done
+    printf 'second /api/me\\n' >&2
+    printf 'apps/example-web/src/third.ts\\0001:third /api/me\\n'
+    ;;
+  *) exit 1 ;;
+esac`,
+  )
+  suite.test('banlist filters only hits and retains both search streams beyond 1 MiB', () => {
+    const result = runBan(largeCapture, { PATH: `${join(largeCapture, 'bin')}:${env.PATH}` }, false)
+    assert.equal(result.code, 1, result.stderr)
+    assert.equal(
+      result.stdout,
+      'apps/example-web/src/first.ts:1:first /api/me\napps/example-web/src/third.ts:1:third /api/me\n',
+    )
+    assert.match(result.stderr, /rg failed \(exit 0\) for \/\/api\/me\/: second \/api\/me\n/)
+    assert.match(result.stderr, /BANLIST HIT: \/api\/me /)
+  })
 }
 
 await lifecycleFixtures(import.meta.path, root, 'CP-EXTRACT self-test', (tmp, suite) => {
@@ -467,6 +1712,6 @@ await lifecycleFixtures(import.meta.path, root, 'CP-EXTRACT self-test', (tmp, su
   const kit = identityCases(tmp, check)
   inventoryCases(tmp, kit, check)
   changelogCases(tmp, check)
-  banlistCases(tmp, check)
+  banlistCases(tmp, check, suite)
   console.log('')
 })

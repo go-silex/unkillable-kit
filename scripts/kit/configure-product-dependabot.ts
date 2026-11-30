@@ -47,8 +47,14 @@ try {
     ZERO_EDIT_ZONES_FILE: 'config/kit/zero-edit-zones.json',
   }
   execFileSync(
-    'bash',
-    [join(root, 'scripts/kit/check-zero-edit-zones.sh'), '--product-dependabot-preflight'],
+    'bun',
+    [
+      '--no-env-file',
+      '--config=config/kit/bunfig.gates.toml',
+      '--no-install',
+      join(root, 'scripts/kit/check-zero-edit-zones.ts'),
+      '--product-dependabot-preflight',
+    ],
     { cwd: root, env, stdio: 'inherit' },
   )
   // Load the renderer only after preflight verifies its inherited bytes.

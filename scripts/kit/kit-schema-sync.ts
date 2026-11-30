@@ -20,7 +20,14 @@ import { setImmediate } from 'node:timers/promises'
 import { kitAppNames } from './lib/kit-apps'
 import { idPattern, readCatalog, readManifest, type SchemaRecord } from './lib/kit-schema-input'
 import { kitSchemaPayloadSha256 } from './lib/kit-schema-payload'
-import { decodePath, logicalCwd, physicalPath, validEnvPath } from './lib/physical-path'
+import {
+  assertLogicalOperand,
+  checkedEnvPath,
+  decodePath,
+  physicalPath,
+  resolveLogicalPath,
+  validEnvPath,
+} from './lib/physical-path'
 
 const label = 'kit-schema-sync:'
 const header = '-- kit-schema: '
@@ -249,19 +256,18 @@ function rollbackAppends(appended: { file: string; temp: string }[]): string[] {
 }
 
 function locateApp(root: string, app: string): string {
+  assertLogicalOperand(app)
   if (app.startsWith('/')) {
     if (!isDirectory(app)) die(`app directory not found: ${app}`)
-    return physicalPath(resolve(app))
+    return physicalPath(resolveLogicalPath(app))
   }
-  // Ask the filesystem for "." in bytes, not Bun for a decoded process.cwd().
+  // Test the supplied spelling literally; only cd resolves it logically.
   const cwd = physicalPath('.')
-  const base = logicalCwd(cwd)
-  if (!isDirectory(`${cwd}/${app}`)) {
-    if (!isDirectory(`${root}/${app}`)) die(`app directory not found: ${app}`)
-    return physicalPath(resolve(root, app))
-  }
-  // Bash tests the supplied spelling first, then uses logical cd and physical pwd.
-  return physicalPath(resolve(base, app))
+  if (isDirectory(`${cwd}/${app}`)) return physicalPath(resolveLogicalPath(app, cwd))
+  // Relative operands still require a decodable PWD even when using the Kit root.
+  checkedEnvPath('PWD', process.env.PWD)
+  if (!isDirectory(`${root}/${app}`)) die(`app directory not found: ${app}`)
+  return physicalPath(resolve(root, app))
 }
 
 function resolveApp(root: string, app: string) {

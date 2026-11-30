@@ -26,6 +26,8 @@ export const scannerEnvOverrides = [
   'ZERO_EDIT_ZONES_FILE',
   'ZERO_EDIT_MODE',
   'ZERO_EDIT_HARNESS_SENTINEL',
+  // Search config can change which protected paths the banlist inspects.
+  'RIPGREP_CONFIG_PATH',
   // The Root gate checks this checkout's AGENTS.md, not an alternate file.
   'AGENTS_ADR_FILE',
   // A staged file list is internal scratch state, never an inherited cleanup target.

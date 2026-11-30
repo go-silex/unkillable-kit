@@ -1,8 +1,9 @@
-import { strict as assert } from 'node:assert'
+import assert from 'node:assert/strict'
 import { execFileSync, type SpawnSyncReturns, spawnSync } from 'node:child_process'
 import {
   chmodSync,
   cpSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -15,6 +16,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { hermeticGitEnv } from './lib/hermetic-git'
+import { run as runFixture } from './lib/self-test'
 
 const source = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const root = mkdtempSync(join(tmpdir(), 'tooling-selector-'))
@@ -137,8 +139,8 @@ function callers() {
     join(callerRoot, 'package.json'),
     JSON.stringify({
       scripts: {
-        'validate:full': 'echo ran validate:full',
-        'validate:tooling': 'echo ran validate:tooling',
+        'validate:full': `echo ran validate:full; exit \${FIXTURE_FULL_STATUS:-0}`,
+        'validate:tooling': `echo ran validate:tooling; exit \${FIXTURE_TOOLING_STATUS:-0}`,
       },
     }),
   )
@@ -148,6 +150,16 @@ function callers() {
   inCallers(...identity, 'tag', '-am', 'release', 'release')
   const tag = inCallers('rev-parse', 'refs/tags/release')
   mkdirSync(join(callerRoot, 'scripts/kit'), { recursive: true })
+  for (const path of [
+    '.lefthook/pre-push/validate.sh',
+    'config/kit/bunfig.gates.toml',
+    'scripts/kit/pre-push-validate.ts',
+    'scripts/kit/lib/physical-path.ts',
+  ]) {
+    const target = join(callerRoot, path)
+    mkdirSync(dirname(target), { recursive: true })
+    cpSync(join(source, path), target)
+  }
   const workflow = Bun.YAML.parse(
     readFileSync(join(source, '.github/workflows/ci.yml'), 'utf8'),
   ) as { jobs: Record<string, { steps?: { id?: string; run?: string }[] }> }
@@ -200,13 +212,12 @@ function callers() {
     ],
   ] as const) {
     writeFileSync(join(callerRoot, 'scripts/kit/select-tooling.ts'), selector)
-    const pushed = spawnSync('bash', [join(source, '.lefthook/pre-push/validate.sh'), 'origin'], {
+    const pushed = runFixture('bash', ['.lefthook/pre-push/validate.sh', 'origin'], {
       cwd: callerRoot,
       env: shell,
-      encoding: 'utf8',
-      input: updates,
+      stdin: updates,
     })
-    assert.equal(pushed.status, hook ? 0 : 2, `hook, ${name}:\n${pushed.stdout}`)
+    assert.equal(pushed.code, hook ? 0 : 2, `hook, ${name}:\n${pushed.stdout}`)
     assert.deepEqual(
       both.filter((lane) => new RegExp(`^ran ${lane}$`, 'm').test(pushed.stdout)),
       hook ?? [],
@@ -231,6 +242,78 @@ function callers() {
     )
     assert.equal(selected.status, 0, `CI step, ${name}:\n${selected.stdout}${selected.stderr}`)
     assert.equal(readFileSync(output, 'utf8'), `run=${ci}\n`, `CI step, ${name}`)
+  }
+  writeFileSync(join(callerRoot, 'scripts/kit/select-tooling.ts'), run)
+  const failedLanes = runFixture('bash', ['.lefthook/pre-push/validate.sh', 'origin'], {
+    cwd: callerRoot,
+    env: { ...shell, FIXTURE_FULL_STATUS: '7', FIXTURE_TOOLING_STATUS: '9' },
+    stdin: update(checkout),
+  })
+  assert.match(failedLanes.stdout, /pre-push: validate:full exit 7, validate:tooling exit 9/)
+  assert.equal(failedLanes.code, 7, 'full failure takes precedence over tooling failure')
+
+  const marker = join(callerRoot, 'fixture-git-started')
+  const gitPath = execFileSync('which', ['git'], { encoding: 'utf8' }).trim()
+  writeFileSync(
+    join(bin, 'git'),
+    `#!/bin/sh\n: > "$FIXTURE_GIT_MARKER"\nexec "${gitPath}" "$@"\n`,
+    {
+      mode: 0o755,
+    },
+  )
+  const hookEnv = {
+    ...shell,
+    FIXTURE_GIT_MARKER: marker,
+    FIXTURE_BIN: bin,
+    PATH: `${bin}:${shell.PATH}`,
+  }
+  const direct = [process.execPath, join(callerRoot, 'scripts/kit/pre-push-validate.ts')]
+  const hookBoundary = (
+    args: string[],
+    input: string | Buffer = update(checkout),
+    command = process.execPath,
+  ) => spawnSync(command, args, { cwd: callerRoot, env: hookEnv, input, encoding: 'utf8' })
+  const rejects = (pushed: SpawnSyncReturns<string>, diagnostic: RegExp) => {
+    assert.equal(pushed.status, 1, pushed.stdout + pushed.stderr)
+    assert.match(pushed.stdout, diagnostic)
+    assert.ok(!existsSync(marker), 'Git ran before the hook rejected the ingress')
+  }
+  const malformed = (prefix: string) =>
+    hookBoundary(['-ec', `${prefix}; exec "$@"`, 'fixture', ...direct], update(checkout), 'bash')
+  try {
+    rejects(
+      hookBoundary(
+        [...direct.slice(1), 'origin'],
+        Buffer.concat([Buffer.from([0xff]), Buffer.from(update(checkout))]),
+      ),
+      /non-UTF-8 path in pre-push updates/,
+    )
+    rejects(malformed(`set -- "$@" $'remote-\\xff'`), /non-UTF-8 path in remote name/)
+    rejects(malformed(`export GIT_INDEX_FILE=$'index-\\xff'`), /non-UTF-8 path in GIT_INDEX_FILE/)
+    rejects(malformed(`mkdir $'checkout-\\xff'; cd $'checkout-\\xff'`), /non-UTF-8 path in \./)
+    rejects(
+      malformed(
+        `bad=$'git-bin-\\xff'; mkdir "$bad"; cp "$FIXTURE_BIN/git" "$bad/git"; export PATH="$bad:$PATH"`,
+      ),
+      /cannot launch git from a non-UTF-8 PATH element/,
+    )
+    rejects(
+      malformed(
+        `raw=$'descendant-bin-\\xff'; alias='descendant-bin-�'; mkdir "$raw" "$alias"; cp "$FIXTURE_BIN/git" "$alias/git"; export PATH="$raw:$PATH"`,
+      ),
+      /non-UTF-8 path in PATH/,
+    )
+    rejects(
+      malformed(
+        `raw=$'scripts/kit/pre-push-\\xff.ts'; cp "$2" "$raw"; cp "$2" 'scripts/kit/pre-push-�.ts'; set -- "$1" "$raw"`,
+      ),
+      /non-UTF-8 path in script path/,
+    )
+    const valid = malformed(`set -- "$@" 'remote-�' $'ignored-url-\\xff'`)
+    assert.equal(valid.status, 0, valid.stdout + valid.stderr)
+    assert.ok(existsSync(marker), 'valid remote name and unused URL must reach Git')
+  } finally {
+    rmSync(join(bin, 'git'), { force: true })
   }
 }
 try {
@@ -437,6 +520,9 @@ try {
     '.github/workflows/dependabot-alert-slack.yml',
     'lefthook.yml',
     '.lefthook/pre-push/validate.sh',
+    'scripts/kit/pre-push-validate.ts',
+    'scripts/kit/check-bar-ssot.ts',
+    'scripts/kit/test-check-bar-ssot.ts',
     'package.json',
     'bun.lock',
     'tooling/a',

@@ -14,6 +14,7 @@ import {
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative } from 'node:path'
+import { type Node, parseSync, Visitor } from 'oxc-parser'
 import {
   gateEnv,
   gateFlags,
@@ -24,8 +25,8 @@ import {
   scannerEnvOverrides,
 } from './root-gate-recipe'
 
-const kitScripts = import.meta.dirname
-const kitRoot = join(kitScripts, '../..')
+const kitRoot = join(import.meta.dirname, '../..')
+const kitScripts = join(kitRoot, 'scripts/kit')
 const { scripts, packageManager }: { scripts: Record<string, string>; packageManager: string } =
   JSON.parse(readFileSync(join(kitRoot, 'package.json'), 'utf8'))
 
@@ -125,6 +126,7 @@ function* scannerSourcePaths() {
     }
   }
   paths.add('resolve-tree-identity.ts')
+  for (const file of portedScannerSources) paths.add(file)
   // Fixture sources are not current-tree scanners; test:coverage is a real task.
   for (const path of paths) {
     if (path !== 'test-coverage.ts' && /(?:^test-|\.test\.)/.test(path)) paths.delete(path)
@@ -153,6 +155,221 @@ function* scriptEnvReads(source: string) {
   }
 }
 
+const portedScannerSources: readonly string[] = [
+  'check-banned-strings.ts',
+  'check-bar-ssot.ts',
+  'check-typescript-major.ts',
+  'check-zero-edit-zones.ts',
+  'deny-upstream-push.ts',
+  'lib/physical-path.ts',
+  'pre-push-validate.ts',
+]
+
+function envLiteral(node: Node | undefined): string | undefined {
+  if (node?.type === 'Literal' && typeof node.value === 'string') return node.value
+  if (node?.type === 'TemplateLiteral' && node.expressions.length === 0) {
+    return node.quasis[0].value.cooked ?? undefined
+  }
+}
+
+function memberKey(node: Extract<Node, { type: 'MemberExpression' }>): string | undefined {
+  if (!node.computed && node.property.type === 'Identifier') return node.property.name
+  return envLiteral(node.property)
+}
+
+type Member = Extract<Node, { type: 'MemberExpression' }>
+
+function isProcess(node: Node): boolean {
+  return node.type === 'Identifier' && node.name === 'process'
+}
+
+function isGlobalProcess(node: Member): boolean {
+  return (
+    node.object.type === 'Identifier' &&
+    (node.object.name === 'globalThis' || node.object.name === 'global') &&
+    memberKey(node) === 'process'
+  )
+}
+
+function isRuntime(node: Node): boolean {
+  return (
+    isProcess(node) ||
+    (node.type === 'Identifier' && node.name === 'Bun') ||
+    (node.type === 'MetaProperty' && node.meta.name === 'import' && node.property.name === 'meta')
+  )
+}
+
+function isEnvNamespace(node: Node): node is Member {
+  return (
+    node.type === 'MemberExpression' &&
+    isRuntime(node.object) &&
+    !(node.computed && isProcess(node.object)) &&
+    memberKey(node) === 'env'
+  )
+}
+
+function astShape(node: Node): string {
+  return JSON.stringify(node, (key, value) =>
+    key === 'start' || key === 'end' || key === 'raw' ? undefined : value,
+  )
+}
+
+// Git consumes an open-ended family of keys, and zero-edit exports fixed local values
+// to its children and renderer. Only these exact top-level statements may use the namespace.
+const namespaceStatements = new Map(
+  [
+    [
+      'lib/physical-path.ts',
+      `export function assertGitEnv(): void {
+        for (const [name, value] of Object.entries(process.env)) {
+          if (name.startsWith('GIT_') && value !== undefined && !matchesOriginalEnvValue(name, value)) {
+            throw new Error(\`non-UTF-8 path in \${name}\`)
+          }
+        }
+      }`,
+    ],
+    [
+      'check-zero-edit-zones.ts',
+      `Object.assign(process.env, {
+        ROOT: root,
+        PWD: root,
+        ZONES_FILE: zonesFile,
+        CHECKER_DIR: checkerDir,
+        ZERO_EDIT_MODE: modeEnv,
+        ZERO_EDIT_HARNESS_SENTINEL: sentinel,
+        ZERO_EDIT_DEPENDABOT_PREFLIGHT: preflightArg,
+      })`,
+    ],
+  ].map(([path, source]) => [path, astShape(parseSync(path, source).program.body[0])]),
+)
+
+function markWrite(node: Node, targets: Set<Node>) {
+  switch (node.type) {
+    case 'MemberExpression':
+      targets.add(node)
+      break
+    case 'ChainExpression':
+    case 'TSAsExpression':
+    case 'TSNonNullExpression':
+    case 'TSSatisfiesExpression':
+    case 'TSTypeAssertion':
+      markWrite(node.expression, targets)
+      break
+    case 'ObjectPattern':
+    case 'ArrayPattern':
+      markPatternWrites(node, targets)
+      break
+    case 'AssignmentPattern':
+      markWrite(node.left, targets)
+      break
+    case 'RestElement':
+      markWrite(node.argument, targets)
+      break
+  }
+}
+
+function markPatternWrites(
+  node: Extract<Node, { type: 'ObjectPattern' | 'ArrayPattern' }>,
+  targets: Set<Node>,
+) {
+  if (node.type === 'ObjectPattern') {
+    for (const item of node.properties) {
+      markWrite(item.type === 'RestElement' ? item.argument : item.value, targets)
+    }
+  } else {
+    for (const item of node.elements) if (item) markWrite(item, targets)
+  }
+}
+
+function portEnvReads(source: string, path = 'scanner.ts'): string[] {
+  const { program, errors } = parseSync(path, source)
+  assert.deepEqual(errors, [], `Cannot audit unparseable scanner ${path}`)
+  const reads: string[] = []
+  const usedRuntimes = new Set<Node>()
+  const usedNamespaces = new Set<Node>()
+  const writeTargets = new Set<Node>()
+  function checkProcessModule(source: Node | null | undefined) {
+    const specifier = envLiteral(source ?? undefined)
+    if (specifier === 'node:process' || specifier === 'process') reads.push('<computed>')
+  }
+  const checkModuleSource = ({ source }: { source: Node | null }) => checkProcessModule(source)
+
+  const exception = namespaceStatements.get(path)
+  const statement = exception && program.body.find((node) => astShape(node) === exception)
+  if (statement) {
+    new Visitor({
+      MemberExpression(node) {
+        if (isEnvNamespace(node)) usedNamespaces.add(node)
+      },
+    }).visit({ ...program, body: [statement] })
+  }
+
+  new Visitor({
+    ImportDeclaration: checkModuleSource,
+    ImportExpression: checkModuleSource,
+    ExportNamedDeclaration: checkModuleSource,
+    ExportAllDeclaration: checkModuleSource,
+    TSImportType: checkModuleSource,
+    TSExternalModuleReference(node) {
+      checkProcessModule(node.expression)
+    },
+    AssignmentExpression(node) {
+      markWrite(node.left, writeTargets)
+    },
+    UpdateExpression(node) {
+      markWrite(node.argument, writeTargets)
+    },
+    UnaryExpression(node) {
+      if (node.operator === 'delete') markWrite(node.argument, writeTargets)
+    },
+    ForInStatement(node) {
+      markWrite(node.left, writeTargets)
+    },
+    ForOfStatement(node) {
+      markWrite(node.left, writeTargets)
+    },
+    Property(node) {
+      if (!(node.computed || node.shorthand)) usedRuntimes.add(node.key)
+    },
+    MemberExpression(node) {
+      if (!node.computed) usedRuntimes.add(node.property)
+      if (isRuntime(node.object)) {
+        usedRuntimes.add(node.object)
+        if (node.computed && (isProcess(node.object) || memberKey(node) === undefined)) {
+          reads.push('<computed>')
+        }
+      }
+      if (isEnvNamespace(node.object)) {
+        usedNamespaces.add(node.object)
+        reads.push(writeTargets.has(node) ? '<computed>' : (memberKey(node) ?? '<computed>'))
+      }
+    },
+    'MemberExpression:exit'(node) {
+      if (isGlobalProcess(node)) reads.push('<computed>')
+      if (isEnvNamespace(node) && !usedNamespaces.has(node)) reads.push('<computed>')
+    },
+    Identifier(node) {
+      if (isRuntime(node) && !usedRuntimes.has(node)) reads.push('<computed>')
+    },
+    MetaProperty(node) {
+      if (isRuntime(node) && !usedRuntimes.has(node)) reads.push('<computed>')
+    },
+    CallExpression(node) {
+      const helper = node.callee
+      if (helper.type === 'Identifier' && helper.name === 'require') {
+        checkProcessModule(node.arguments[0])
+      }
+      if (
+        helper.type === 'Identifier' &&
+        /^(?:checkedEnvPath|envPath|validEnvPath)$/.test(helper.name)
+      ) {
+        reads.push(envLiteral(node.arguments[0]) ?? '<computed>')
+      }
+    },
+  }).visit(program)
+  return reads
+}
+
 function* shellEnvReads(source: string) {
   const assigned = new Set<string>()
   for (const line of source.split('\n')) {
@@ -169,6 +386,7 @@ function* shellEnvReads(source: string) {
 function inheritedEnvReads(path: string) {
   const source = readFileSync(join(kitScripts, path), 'utf8')
   const runtime = ['HOME', 'PATH', 'TMPDIR'] // b: standard runtime locations
+  if (portedScannerSources.includes(path)) return portEnvReads(source, path)
   const reads = [...scriptEnvReads(source)]
   if (path.endsWith('.sh')) {
     runtime.push('BASH_REMATCH', 'BASH_SOURCE', 'PWD', 'RANDOM')
@@ -182,13 +400,22 @@ type AllowedReason = `${'a' | 'b' | 'c' | 'd' | 'e'}: ${string}`
 // a: locally assigned, b: runtime, c: validated identity, d: tightens,
 // e: fixed or checked by the task/recipe before the read can affect the gate.
 function scannerPolicyIsReviewed() {
-  const stripped = new Set<string>(scannerEnvOverrides)
   const allowed: Record<string, AllowedReason> = {
-    'check-zero-edit-zones.sh:CHECKER_DIR': 'a: assigns its own script directory.',
-    'check-zero-edit-zones.sh:ZONES_FILE': 'a: resolved from the scanner zones option.',
-    'check-zero-edit-zones.sh:ZERO_EDIT_DEPENDABOT_PREFLIGHT': 'a: set from the argument.',
-    'check-zero-edit-zones.sh:ZERO_EDIT_BASE_REF': 'd: any nonempty value fails closed.',
-    'check-zero-edit-zones.sh:GITHUB_REPOSITORY': 'c: CI identity paired with the marker.',
+    'check-banned-strings.ts:ZERO_EDIT_ROOT': 'e: Root gate strips checkout overrides.',
+    'check-bar-ssot.ts:BAR_SSOT_ROOT': 'e: Root gate strips checkout overrides.',
+    'check-typescript-major.ts:TS_MAJOR_ROOT': 'e: Root gate strips checkout overrides.',
+    'check-zero-edit-zones.ts:ZERO_EDIT_ROOT': 'e: Root gate strips checkout overrides.',
+    'check-zero-edit-zones.ts:ZERO_EDIT_ZONES_FILE': 'e: Root gate strips policy overrides.',
+    'check-zero-edit-zones.ts:ZERO_EDIT_MODE': 'e: Root gate strips harness overrides.',
+    'check-zero-edit-zones.ts:ZERO_EDIT_HARNESS_SENTINEL': 'e: Root gate strips harness overrides.',
+    'check-zero-edit-zones.ts:ZERO_EDIT_BASE_REF': 'd: any nonempty value fails closed.',
+    'check-zero-edit-zones.ts:GITHUB_REPOSITORY': 'c: CI identity paired with the marker.',
+    'deny-upstream-push.ts:DENY_UPSTREAM_URL_SUBSTRINGS': 'd: only adds denied URLs.',
+    'lib/physical-path.ts:PATH': 'b: ordered executable lookup and child runtime location.',
+    'lib/physical-path.ts:PWD': 'b: used only when it names the actual working directory.',
+    'lib/physical-path.ts:CDPATH': 'd: rejects ambiguous directory operands.',
+    'lib/physical-path.ts:SHELLOPTS': 'd: rejects ambiguous physical-mode overrides.',
+    'pre-push-validate.ts:TMPDIR': 'b: scratch location for parallel lane output.',
     'resolve-tree-identity.ts:GITHUB_REPOSITORY': 'c: CI identity paired with the marker.',
     'extract-compose-proof.ts:KIT_MIG_DIR': 'a: set for the proof child from the tree root.',
     'check-lock-ranges.ts:ROOT_GATE_INVOKER_BUN_OPTIONS': 'e: recorded by gateEnv for audit.',
@@ -196,12 +423,9 @@ function scannerPolicyIsReviewed() {
     'check_lib.ts:<computed>': 'e: reads quality settings whose QG_ keys the runner strips.',
     'check_file_length.ts:<computed>': 'd: rejects invoker exemptions without a harness sentinel.',
     'check-agents-adr-hygiene.ts:AGENTS_ADR_MODE': 'd: only fail changes the warn default.',
-    'check-bar-ssot.sh:RUNNER_TEMP': 'a: a literal in the workflow command being matched.',
-    'check-bar-ssot.sh:PRODUCERS_RESULT': 'a: a literal in the workflow command being matched.',
     'extract-dry-run.ts:OLDPWD': 'a: captures the caller directory before extraction.',
     'extract-dry-run.ts:PWD': 'b: shell working-directory bookkeeping.',
     'test-coverage.ts:PWD': 'a: set to the coverage runner root.',
-    'check-typescript-major.sh:BUN': 'a: assigned from `type -P bun` before use.',
     'check-deps-guard.ts:GITHUB_TOKEN': 'e: reads it only in the standalone --repo/--pr mode.',
     'promote-deploy.ts:GITHUB_OUTPUT': 'e: --check returns before writing workflow outputs.',
     'promote-deploy.ts:GITHUB_REPOSITORY': 'c: validates owner/repo for promotion only.',
@@ -220,14 +444,30 @@ function scannerPolicyIsReviewed() {
     'test-coverage.ts:COVERAGE_ONLY': 'e: admission binds it to the shard.',
     'test-coverage.ts:COVERAGE_PART': 'e: admission rejects it; set for coverage parts.',
   }
+  reviewScannerEnv(
+    allowed,
+    [...scannerSourcePaths()].flatMap((path) =>
+      inheritedEnvReads(path).map((name) => [path, name] as const),
+    ),
+  )
+}
+
+function reviewScannerEnv(
+  allowed: Record<string, AllowedReason>,
+  reads: Iterable<readonly [path: string, name: string]>,
+) {
+  const stripped = new Set<string>(scannerEnvOverrides)
   const missing = new Set<string>()
   const unused = new Set(Object.keys(allowed))
-  for (const path of scannerSourcePaths()) {
-    for (const name of inheritedEnvReads(path)) {
-      const entry = `${path}:${name}`
-      if (isRootEnvName(name) || isQualityGateEnvName(name) || stripped.has(name)) continue
-      if (!Object.hasOwn(allowed, entry)) missing.add(entry)
-      unused.delete(entry)
+  for (const [path, name] of reads) {
+    const entry = `${path}:${name}`
+    if (portedScannerSources.includes(path) && name === '<computed>') missing.add(entry)
+    else if (Object.hasOwn(allowed, entry)) unused.delete(entry)
+    else if (
+      portedScannerSources.includes(path) ||
+      !(isRootEnvName(name) || isQualityGateEnvName(name) || stripped.has(name))
+    ) {
+      missing.add(entry)
     }
   }
   assert.deepEqual([...missing].sort(), [], 'Review new scanner environment reads')
@@ -253,6 +493,80 @@ function policyGuardRecognizesAliasesAndLookups() {
     ['<computed>', 'EXTRA_MODE', '<computed>'],
   )
   assert.deepEqual(
+    portEnvReads(`
+      checkedEnvPath( /* comment */ "PWD")
+      validEnvPath('GITHUB_REPOSITORY', repo)
+      Bun.env['TMPDIR']
+      import.meta.env[\`MODE\`]
+      const metadata = { process: false, Bun: true }
+      metadata.process
+      globalThis['node:process']
+      import('node:path')
+    `),
+    ['PWD', 'GITHUB_REPOSITORY', 'TMPDIR', 'MODE'],
+  )
+  const scanner = 'check-banned-strings.ts'
+  for (const source of [
+    "import 'node:process'",
+    "import { env as vars } from 'process'; vars[key]",
+    'import("node:process")',
+    'import(`process`)',
+    "require('node:process')",
+    'require(`process`)',
+    "export { env } from 'process'",
+    "export * from 'node:process'",
+    "import runtime = require('process')",
+    "type Vars = import('node:process').ProcessEnv",
+    'globalThis.process.env[key]',
+    "globalThis?.['process']",
+    'global.process',
+    'global[`process`].env[key]',
+    'process.env[key]',
+    'checkedEnvPath(key)',
+    "process['env'].PATH",
+    'process[key]',
+    "process['argv']",
+    "send(process['env'])",
+    'send(process.env)',
+    "const { 'env': vars } = process; vars[key]",
+    'const { env } = process; env[key]',
+    'const { PATH } = process.env',
+    'const { ...vars } = process; vars.env[key]',
+    'const vars = process.env; vars[key]',
+    "const vars = Bun.env; vars['PATH']",
+    'const { PATH } = import.meta.env',
+    'const vars = import.meta.env; vars[key]',
+    'Bun["env"]?.[key]',
+    'import.meta.env[key]',
+    'process.env.PATH = value',
+    'delete process.env.PATH',
+    'delete process.env?.PATH',
+    '({ PATH: process.env.PATH } = values)',
+  ]) {
+    const reads = portEnvReads(source, scanner)
+    assert.deepEqual(reads, ['<computed>'], source)
+    assert.throws(
+      () =>
+        reviewScannerEnv(
+          { [`${scanner}:<computed>`]: 'e: intentionally present in regression fixture.' },
+          reads.map((name) => [scanner, name] as const),
+        ),
+      { message: /^Review new scanner environment reads/ },
+      source,
+    )
+  }
+  assert.deepEqual(
+    portEnvReads('Object.assign(process.env, { ROOT: root })', 'check-zero-edit-zones.ts'),
+    ['<computed>'],
+  )
+  assert.deepEqual(
+    portEnvReads(
+      'export function assertGitEnv() { return Object.entries(process.env) }',
+      'lib/physical-path.ts',
+    ),
+    ['<computed>'],
+  )
+  assert.deepEqual(
     [...shellEnvReads(`LOCAL_MODE=fixed\necho "$LOCAL_MODE" "\${INHERITED_MODE:-x}" "\${!name}"`)],
     ['INHERITED_MODE', '<computed>'],
   )
@@ -260,10 +574,10 @@ function policyGuardRecognizesAliasesAndLookups() {
 
 const scannerFiles = [
   'check-debt.ts',
-  'check-zero-edit-zones.sh',
+  'check-zero-edit-zones.ts',
   'check-bun-version.ts',
   'check-actions-pin.ts',
-  'check-typescript-major.sh',
+  'check-typescript-major.ts',
   'check-import-boundaries.ts',
   'check-wrangler-migrations-dir.ts',
   'lib/wrangler-d1.ts',
@@ -271,14 +585,14 @@ const scannerFiles = [
   'check-adr-frontmatter.ts',
   'check-qualified-refs.ts',
   'lib/bare-issue-ref.ts',
-  'check-bar-ssot.sh',
+  'check-bar-ssot.ts',
   'check-stack-contract.ts',
-  'check-banned-strings.sh',
+  'check-banned-strings.ts',
   'extract-dry-run.ts',
   'lib/extract-process.ts',
   'resolve-tree-identity.ts',
   'lib/kit-apps.ts',
-  'lib/kit-apps.sh',
+  'lib/physical-path.ts',
   'check-migrations-contract.ts',
   'lib/kit-schema-payload.ts',
   'check-tsconfig-orphans.ts',
@@ -469,10 +783,40 @@ function scannerParity(
   }
 }
 
+function zeroEditIdentityParity(fixture: string, env: NodeJS.ProcessEnv) {
+  fixtureGit(fixture, 'remote', 'add', 'origin', 'https://github.com/fixture/product.git')
+  const kitIdentity = { GITHUB_REPOSITORY: 'go-silex/unkillable-kit' }
+  const mismatch = /inheritance marker present on kit-allowlisted origin/
+  const product = /upstreamCommit must be a full 40-char SHA/
+  const direct = (overrides: NodeJS.ProcessEnv) =>
+    spawnSync(
+      process.execPath,
+      [...gateFlags, '--no-install', 'scripts/kit/check-zero-edit-zones.ts'],
+      { cwd: fixture, env: { ...env, ...overrides }, encoding: 'utf8' },
+    )
+  const directProduct = direct({})
+  assert.equal(directProduct.status, 1, directProduct.stderr)
+  assert.match(directProduct.stderr, product)
+  const directKit = direct(kitIdentity)
+  assert.equal(directKit.status, 1, directKit.stderr)
+  assert.match(directKit.stderr, mismatch)
+
+  writeTaskRecipe(fixture, 'zero-edit')
+  const local = runTask(fixture, { ...env, ...kitIdentity })
+  assert.equal(local.status, 1, local.stderr)
+  assert.match(local.stderr, product)
+  const ci = runTask(fixture, { ...env, ...kitIdentity, GITHUB_ACTIONS: 'true' })
+  assert.equal(ci.status, 1, ci.stderr)
+  assert.match(ci.stderr, mismatch)
+}
+
 function workspaceScannerParity(fixture: string, env: NodeJS.ProcessEnv, empty: string) {
   writeFileSync(join(fixture, 'packages/ban-probe.ts'), '// shlink\n')
+  const rgConfig = join(fixture, 'rg-probe.conf')
+  writeFileSync(rgConfig, '--glob=!*.ts\n')
   scannerParity(fixture, env, 'banlist', /BANLIST HIT: pattern \/shlink\//, [
     { ZERO_EDIT_ROOT: empty },
+    { RIPGREP_CONFIG_PATH: rgConfig },
   ])
   scannerParity(fixture, env, 'extract-dry-run', /MISSING: turbo\.jsonc/, [
     { EXTRACT_ROOT: empty },
@@ -520,6 +864,7 @@ function scannerOverridesDoNotReachTasks() {
       { ZERO_EDIT_ROOT: empty },
       { ZERO_EDIT_MODE: 'kit', ZERO_EDIT_HARNESS_SENTINEL: empty },
     ])
+    zeroEditIdentityParity(fixture, env)
     scannerParity(fixture, env, 'debt:check', /FAIL: 1 untagged suppression/, [
       { DEBT_ROOT: empty },
       { DEBT_UNTAGGED_MODE: 'warn' },
@@ -556,9 +901,6 @@ function scannerOverridesDoNotReachTasks() {
       { IMPORT_BOUNDARY_ROOT: empty },
     ])
     writeFileSync(join(fixture, '.github/workflows/ci.yml'), 'jobs: {}\n')
-    scannerParity(fixture, env, 'check:bar-ssot', /ci.yml: must invoke both lanes/, [
-      { BAR_SSOT_ROOT: empty },
-    ])
     mkdirSync(join(fixture, 'node_modules'))
     const yaml = createRequire(join(kitRoot, 'packages/flows/package.json')).resolve(
       'yaml/package.json',
@@ -566,6 +908,9 @@ function scannerOverridesDoNotReachTasks() {
     symlinkSync(dirname(yaml), join(fixture, 'node_modules/yaml'), 'dir')
     const oxc = createRequire(join(kitRoot, 'package.json')).resolve('oxc-parser/package.json')
     symlinkSync(dirname(oxc), join(fixture, 'node_modules/oxc-parser'), 'dir')
+    scannerParity(fixture, env, 'check:bar-ssot', /ci.yml: must invoke both lanes/, [
+      { BAR_SSOT_ROOT: empty },
+    ])
     scannerParity(
       fixture,
       env,
@@ -593,6 +938,8 @@ function overridesFor(empty: string): NodeJS.ProcessEnv {
         (name) => [name, empty],
       ),
     ),
+    // The scanner now passes --no-config, so its behavior cannot prove child env scrubbing.
+    RIPGREP_CONFIG_PATH: empty,
     DEBT_UNTAGGED_MODE: 'warn',
     DEBT_EXPIRY_MODE: 'off',
     EXTRACT_MODE: 'kit',

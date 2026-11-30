@@ -23,8 +23,6 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   instead of `node scripts/kit/configure-product-dependabot.cjs`. The old path delegates to Bun until
   go-silex/unkillable-kit#308; upgrade scripts already using it still work. Run
   `bun --no-env-file --config=config/kit/bunfig.gates.toml scripts/kit/resolve-tree-identity.ts` to classify the checkout.
-  Run `zero-edit` with the Node version pinned in `.node-version`: its Product Dependabot check loads
-  a TypeScript module, which older Node releases cannot load (go-silex/unkillable-kit#305).
 - Merge on Green and Dependabot Auto-merge now run on Bun, with the same v1 authorization
   receipts and CI App configuration (go-silex/unkillable-kit#307).
 - **Product action:** In a quiet window, drain queued and running Merge on Green and Dependabot
@@ -61,6 +59,8 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   GitHub Actions; debt and extraction policy overrides; alternate zero-edit zones and AGENTS
   files; and harness overrides and file-length scratch state. Direct scanner calls still accept
   fixture settings (go-silex/unkillable-kit#273).
+- **Product action:** `bun run zero-edit` now runs on Bun. Use the existing `bun run` commands
+  for the migrated scanners and keep the inherited pre-push hooks (go-silex/unkillable-kit#306).
 
 ## unkillable-kit/v0.16.0 — 2026-11-29
 

@@ -53,12 +53,12 @@ Record runner, cache state and exit status; distinguish cold task/transform cach
 See the [shared Vitest worker policy](../testing.md) for CI defaults and Product adoption.
 `COVERAGE_CHANGED_BASE` is local and cannot execute Root.
 
-The Node Coverage plan uses full Git history to check inheritance and zero-edit
-before installation or matrix expansion. Every producer depends on the plan.
-The final `ci` requires plan success and applicable receipts, even after plan
-failure. Product CI and Secret scan remain independent and blocking.
+Coverage plan runs on Bun and checks inheritance and zero-edit with full Git
+history before install or matrix expansion. All producers depend on the plan;
+coverage producers still use Node. Final `ci` requires plan success and relevant
+receipts. Product CI and Secret scan remain independent and blocking.
 
-`test:dogfood-zero-edit` exercises canonical Product Dependabot configuration and Node-only inheritance preflight. Ownership fixtures reject protected Product manifest edits and noncanonical/disabled configurations; dependency-admission fixtures evaluate immutable Product identity and protected manifest paths while retaining whole-lock supply-chain checks. These local fixtures do not prove hosted Bun updater diffs, App-only shared-lock regeneration or GitHub runner savings.
+`test:dogfood-zero-edit` exercises canonical Product Dependabot configuration and the Bun inheritance preflight. Ownership fixtures reject protected Product manifest edits and noncanonical/disabled configurations; dependency-admission fixtures evaluate immutable Product identity and protected manifest paths while retaining whole-lock supply-chain checks. These local fixtures do not prove hosted Bun updater diffs, App-only shared-lock regeneration or GitHub runner savings.
 
 Root alone owns lint, typecheck, Knip, license, file-length, folder-size and
 import-boundary checks and tests under coverage floors. CI runs Core on one VM.

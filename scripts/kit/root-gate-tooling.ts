@@ -21,18 +21,18 @@ export const localTogether = 4
 // Re-measure when a task changes cost: CI logs carry one `root-gate:task` record per task.
 // Bun ports from go-silex/unkillable-kit#306 use the median of three local passing runs.
 export const toolingSeconds: ReadonlyMap<string, number> = new Map([
-  ['test:root-gate', 59],
+  ['test:root-gate', 32], // Local median after integrating go-silex/unkillable-kit#319: 32.217 s.
   ['test:release-prepare', 54],
   ['test:create-product-preflight', 20],
   ['test:root-gate-better-auth:issuers', 36],
   ['test:root-gate-better-auth:resolution', 35],
   ['test:kit-schema-sync', 3],
   ['test:root-gate-better-auth:cookies', 27],
-  ['test:dogfood-zero-edit', 11],
+  ['test:dogfood-zero-edit', 8],
   ['test:tsconfig-orphans', 35],
   ['test:root-gate-better-auth:enrollment', 19],
-  ['test:kit-upgrade', 9],
-  ['test:bar-ssot', 16],
+  ['test:kit-upgrade', 7],
+  ['test:bar-ssot', 14],
   ['test:promote-deploy', 6],
   ['test:product-root-gate', 15],
   ['test:doc-hygiene', 6],
@@ -44,7 +44,7 @@ export const toolingSeconds: ReadonlyMap<string, number> = new Map([
   ['test:falsify', 2],
   ['test:knip-config', 5],
   ['test:tooling-selector', 5],
-  ['test:extract-dry-run', 6],
+  ['test:extract-dry-run', 3],
   ['test:deploy-verify', 3],
   ['test:e2e-ci-runner', 3], // Local median of five runs: 2.90 s, rounded as above.
   ['test:import-boundary', 1],

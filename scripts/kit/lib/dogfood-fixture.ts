@@ -9,8 +9,8 @@ export const productIdentity = 'example/acme-product'
 export const mirrorIdentity = 'go-silex/silex-boilerplate'
 export const kitIdentity = 'Roxabi/roxabi-boilerplate-cf'
 export const zonesFile = 'config/kit/zero-edit-zones.json'
-const zeroScript = 'scripts/kit/check-zero-edit-zones.sh'
-const banScript = 'scripts/kit/check-banned-strings.sh'
+const zeroScript = 'scripts/kit/check-zero-edit-zones.ts'
+const banScript = 'scripts/kit/check-banned-strings.ts'
 const bunFlags = ['--no-env-file', `--config=${root}/config/kit/bunfig.gates.toml`, '--no-install']
 const author = ['-c', 'user.email=dogfood@example.com', '-c', 'user.name=dogfood']
 
@@ -83,7 +83,7 @@ export class Fixture {
   async zero(tree: string, identity?: string, capture = true, fromKit = false) {
     const local = join(tree, zeroScript)
     const target = !fromKit && file(local) ? local : join(root, zeroScript)
-    const result = await command('bash', [target], {
+    const result = await command('bun', [...bunFlags, target], {
       cwd: this.cwd,
       env: {
         ...this.env,
@@ -103,7 +103,7 @@ export class Fixture {
     if (target !== local) console.log(`NOTE: using kit banlist script with ZERO_EDIT_ROOT=${tree}`)
     const zero = await this.zero(tree, identity, false)
     if (zero.code !== 0) throw new ExitStatus(zero.code)
-    const ban = await command('bash', [target], {
+    const ban = await command('bun', [...bunFlags, target], {
       cwd: this.cwd,
       env: { ...this.env, ZERO_EDIT_ROOT: tree },
     })
@@ -138,6 +138,8 @@ export class Fixture {
   seedPolicy(tree: string) {
     copy(tree, zonesFile)
     copy(tree, zeroScript)
+    copy(tree, 'scripts/kit/lib/physical-path.ts')
+    copy(tree, 'scripts/kit/lib/product-dependabot.ts')
   }
 
   async seedKit(tree: string) {

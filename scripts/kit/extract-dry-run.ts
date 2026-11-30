@@ -232,7 +232,7 @@ function checkTreeSanity() {
     ...apps.map((name) => `apps/${name}/package.json`),
     axial,
     zones,
-    'scripts/kit/check-zero-edit-zones.sh',
+    'scripts/kit/check-zero-edit-zones.ts',
   ])
     if (!existsSync(path)) fail(`MISSING: ${path}`)
 
@@ -325,7 +325,7 @@ function checkStarterScope() {
 
 async function checkComposition() {
   console.log('== extract-dry-run: banlist (packages + kit apps only) ==')
-  const ban = await command('bash', ['scripts/kit/check-banned-strings.sh'])
+  const ban = await command('bun', [...bunFlags, 'scripts/kit/check-banned-strings.ts'])
   if (ban.code !== 0) throw new ExitStatus(ban.code)
 
   console.log('== extract-dry-run: every package imported by an example ==')

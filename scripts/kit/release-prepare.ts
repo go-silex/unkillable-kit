@@ -483,7 +483,7 @@ function isAncestor(ancestor: string, descendant: string): boolean {
 }
 
 function isInheritedTip(pin: string): boolean {
-  // Match the inherited-tip check in check-zero-edit-zones.sh.
+  // Match the inherited-tip check in check-zero-edit-zones.ts.
   const added = git([
     'log',
     '--full-history',

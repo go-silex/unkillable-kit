@@ -15,13 +15,19 @@ import { toolingShardTasks } from './root-gate-tooling'
 
 const source = resolve(import.meta.dirname, '../..')
 const productApp = 'apps/gate-product-api'
+type Step = { id?: string; name?: string; run?: string; uses?: string }
 const { jobs } = Bun.YAML.parse(readFileSync(join(source, '.github/workflows/ci.yml'), 'utf8')) as {
-  jobs: { ci: { steps: { name?: string; run?: string; uses?: string }[] } }
+  jobs: Record<'ci' | 'coverage-plan', { steps: Step[] }>
 }
+const planSteps = jobs['coverage-plan'].steps
 const steps = jobs.ci.steps
 assert.ok(
   !steps.some(({ uses }) => uses?.startsWith('actions/setup-node@')),
   'the final ci job must not set up Node (artifact actions still use the runner runtime)',
+)
+assert.ok(
+  !planSteps.some(({ uses }) => uses?.startsWith('actions/setup-node@')),
+  'the coverage plan must not set up Node for the Bun preflight',
 )
 
 type Plan = {
@@ -90,9 +96,16 @@ function fixture(): CheckoutIdentity {
     'config/kit/bunfig.gates.toml',
     'config/kit/lock-policy.json',
     'config/kit/zero-edit-zones.json',
+    'scripts/kit/check-zero-edit-zones.ts',
     'scripts/kit/check-lock-provenance.ts',
     'scripts/kit/check-release-age-excludes.ts',
+    'scripts/kit/inheritance-preflight.ts',
     'scripts/kit/lib/jsonc-strict.ts',
+    'scripts/kit/lib/kit-apps.ts',
+    'scripts/kit/lib/physical-path.ts',
+    'scripts/kit/lib/product-dependabot.ts',
+    'scripts/kit/resolve-tree-identity.ts',
+    'scripts/kit/select-tooling.ts',
     'scripts/kit/test-coverage.ts',
     ...new Bun.Glob('{apps,packages}/*/package.json').scanSync({ cwd: source }),
     ...new Bun.Glob('scripts/kit/lock-provenance/*.ts').scanSync({ cwd: source }),
@@ -105,8 +118,15 @@ function fixture(): CheckoutIdentity {
     copyFileSync(join(source, path), target)
   }
   checked(
-    command(['bash', '-ec', '! command -v node && ! command -v nodejs'], checkout),
-    'Node must be absent from the isolated PATH',
+    command(
+      [
+        'bash',
+        '-ec',
+        'for name in node nodejs npx node-gyp; do ! command -v "$name" || exit 1; done',
+      ],
+      checkout,
+    ),
+    'Node, npx and node-gyp must be absent from the isolated PATH',
   )
   // The fixture borrows only the source checkout's Git identity; it never writes Git metadata.
   const gitDir = checked(
@@ -115,6 +135,41 @@ function fixture(): CheckoutIdentity {
   )
   const sha = checked(command(['git', 'rev-parse', 'HEAD'], source), 'checkout SHA')
   return { GIT_DIR: gitDir, GIT_WORK_TREE: checkout, GITHUB_SHA: sha }
+}
+
+function verifyCoveragePlan(git: CheckoutIdentity) {
+  const output = join(root, 'coverage-plan-output')
+  const run = planSteps.filter((step) => step.run)
+  assert.deepEqual(
+    run.map((step) => step.id ?? step.name),
+    ['preflight', 'Check lock registry provenance', 'tooling', 'plan'],
+  )
+  for (const step of run) {
+    assert.ok(step.run)
+    const result = checked(
+      command(['bash', '-e', '-o', 'pipefail', '-c', step.run], checkout, {
+        ...git,
+        GITHUB_OUTPUT: output,
+        GITHUB_REPOSITORY: 'go-silex/unkillable-kit',
+        BASE_SHA: git.GITHUB_SHA,
+        HEAD_SHA: git.GITHUB_SHA,
+        KIT_MAIN_PUSH: 'false',
+      }),
+      `coverage plan: ${step.id ?? step.name}`,
+    )
+    if (step.id === 'preflight') assert.match(result, /check-zero-edit-zones: OK/)
+    if (step.id === 'tooling') assert.equal(result, 'tooling lane: run')
+  }
+  const outputs = readFileSync(output, 'utf8')
+  for (const pattern of [
+    /^run=(?:true|false)$/m,
+    /^groups=\[/m,
+    /^parts=\[/m,
+    /^tooling-shards=\[/m,
+  ]) {
+    assert.match(outputs, pattern)
+  }
+  console.log('Kit: coverage-plan shell steps passed without Node')
 }
 
 function verify(mode: 'Kit' | 'Product', git: CheckoutIdentity) {
@@ -229,6 +284,7 @@ function verify(mode: 'Kit' | 'Product', git: CheckoutIdentity) {
 
 try {
   const git = fixture()
+  verifyCoveragePlan(git)
   verify('Kit', git)
   write(
     join(checkout, productApp, 'package.json'),
