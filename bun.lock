@@ -17,6 +17,7 @@
         "oxc-parser": "0.160.0",
         "turbo": "^2.11.13",
         "typescript": "^7.0.2",
+        "wrangler": "^4.169.0",
       },
     },
     "apps/example-api": {
