@@ -4,6 +4,8 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+## unkillable-kit/v0.17.0 — 2026-11-30
+
 ### Example Web
 
 - On a protected 401, the app closes the protected screen and checks the session. An expired
