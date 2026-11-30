@@ -5,7 +5,7 @@
 #
 # Rules:
 # - No secrets here (no API tokens, no BETTER_AUTH_SECRET, no RESEND keys).
-# - Account is REQUIRED — the kit never assumes Mickael vs Gosilex (or any default).
+# - Account is REQUIRED — the kit never assumes an account (no default).
 # - Hostnames / zone must match the CF account that owns the zone.
 # - See docs/kit/deploy-cloudflare.md (showcase CD = Cloudflare Builds, not GH deploy)
 
@@ -13,7 +13,7 @@
 # From dashboard URL or: wrangler whoami
 # Label is free text for humans / handoff (not used by CF API).
 cf_account_id = "REPLACE_WITH_ACCOUNT_ID"
-cf_account_label = "REPLACE_WITH_LABEL"   # e.g. "Mickael / Roxabi" or "Tool@gosilex"
+cf_account_label = "REPLACE_WITH_LABEL"   # e.g. "Acme / production"
 
 # Optional path to a credentials file if you do not use interactive OAuth.
 # Prefer: env CLOUDFLARE_API_TOKEN (never commit the token).

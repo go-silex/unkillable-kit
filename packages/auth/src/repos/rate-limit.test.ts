@@ -1,7 +1,17 @@
 import { AppError } from '@kit/core'
+import { sql } from 'drizzle-orm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { rateLimitBuckets } from '../tenancy-schema'
 import { createMemoryD1 } from './memory-d1'
-import { assertRateLimit, clientIp, resetRateLimits } from './rate-limit'
+import {
+  assertRateLimit,
+  clientIp,
+  purgeExpiredRateLimits,
+  RATE_LIMIT_MAX_WINDOW_MS,
+  RATE_LIMIT_PURGE_AGE_MS,
+  RATE_LIMIT_PURGE_MAX_ROWS,
+  resetRateLimits,
+} from './rate-limit'
 
 function pinRateLimitClock() {
   vi.useFakeTimers({ toFake: ['Date'] })
@@ -79,6 +89,100 @@ describe('D1 rate limit (B-auth-harden go-silex/silex-boilerplate#61)', () => {
     await expect(assertRateLimit(db, 'k:bad', 0, 60_000)).rejects.toMatchObject({
       code: 'INTERNAL_ERROR',
     })
+  })
+
+  it('rejects a window above RATE_LIMIT_MAX_WINDOW_MS, which the purge age relies on', async () => {
+    pinRateLimitClock()
+
+    const db = createMemoryD1()
+    await expect(
+      assertRateLimit(db, 'k:long', 1, RATE_LIMIT_MAX_WINDOW_MS + 1),
+    ).rejects.toMatchObject({ code: 'INTERNAL_ERROR', status: 500 })
+    await expect(assertRateLimit(db, 'k:day', 1, RATE_LIMIT_MAX_WINDOW_MS)).resolves.toBeUndefined()
+    expect((await db.select().from(rateLimitBuckets)).map((row) => row.bucketKey)).toEqual([
+      'k:day',
+    ])
+  })
+
+  it('purges a key never charged again once RATE_LIMIT_PURGE_AGE_MS has passed, never a live window', async () => {
+    pinRateLimitClock()
+    const db = createMemoryD1()
+    // A third party's address typed once: its key is never charged again. A 24 h window starts
+    // with it, and a row does not store its window length.
+    await assertRateLimit(db, 'ba-auth-email:once', 20, 15 * 60_000)
+    await assertRateLimit(db, 'k:old-day', 2, RATE_LIMIT_MAX_WINDOW_MS)
+    const [windowStart] = new Set(
+      (await db.select().from(rateLimitBuckets)).map((row) => row.windowStartMs),
+    )
+    const purgeAt = windowStart + RATE_LIMIT_PURGE_AGE_MS
+    const keys = async () =>
+      (await db.select().from(rateLimitBuckets)).map((row) => row.bucketKey).sort()
+
+    vi.setSystemTime(purgeAt - 1)
+    await expect(purgeExpiredRateLimits(db)).resolves.toEqual({ deleted: 0, capped: false })
+    expect(await keys()).toEqual(['ba-auth-email:once', 'k:old-day'])
+
+    vi.setSystemTime(purgeAt)
+    await assertRateLimit(db, 'k:minute', 2, 60_000)
+    await assertRateLimit(db, 'k:day', 2, RATE_LIMIT_MAX_WINDOW_MS)
+    await expect(purgeExpiredRateLimits(db)).resolves.toEqual({ deleted: 2, capped: false })
+    expect(await keys()).toEqual(['k:day', 'k:minute'])
+
+    // Counts survive the purge: each live key's second charge passes, its third is limited.
+    for (const [key, windowMs] of [
+      ['k:minute', 60_000],
+      ['k:day', RATE_LIMIT_MAX_WINDOW_MS],
+    ] as const) {
+      await expect(assertRateLimit(db, key, 2, windowMs)).resolves.toBeUndefined()
+      await expect(assertRateLimit(db, key, 2, windowMs)).rejects.toMatchObject({
+        code: 'RATE_LIMITED',
+      })
+    }
+  })
+
+  it('keeps a full window for a charge that read the clock before the window ended', async () => {
+    pinRateLimitClock()
+    const db = createMemoryD1()
+    await assertRateLimit(db, 'k:day', 2, RATE_LIMIT_MAX_WINDOW_MS)
+    const windowEnd =
+      (await db.select().from(rateLimitBuckets))[0].windowStartMs + RATE_LIMIT_MAX_WINDOW_MS
+    vi.setSystemTime(windowEnd - 1)
+    await assertRateLimit(db, 'k:day', 2, RATE_LIMIT_MAX_WINDOW_MS)
+
+    // The Cron runs as the window ends while a charge that read the clock 1 ms earlier is in flight.
+    vi.setSystemTime(windowEnd + 30_000)
+    await expect(purgeExpiredRateLimits(db)).resolves.toEqual({ deleted: 0, capped: false })
+    vi.setSystemTime(windowEnd - 1)
+    await expect(assertRateLimit(db, 'k:day', 2, RATE_LIMIT_MAX_WINDOW_MS)).rejects.toMatchObject({
+      code: 'RATE_LIMITED',
+    })
+  })
+
+  it('bounds one purge run and leaves the rest of the backlog to the next run', async () => {
+    pinRateLimitClock()
+    const db = createMemoryD1()
+    const expiredStart = Date.now() - RATE_LIMIT_PURGE_AGE_MS
+    await db.run(sql`
+      INSERT INTO rate_limit_buckets (bucket_key, window_start_ms, count)
+      WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ${RATE_LIMIT_PURGE_MAX_ROWS + 50})
+      SELECT 'k:' || i, ${expiredStart}, 1 FROM n`)
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+
+    await expect(purgeExpiredRateLimits(db)).resolves.toEqual({
+      deleted: RATE_LIMIT_PURGE_MAX_ROWS,
+      capped: true,
+    })
+    expect(warn).toHaveBeenCalledWith(
+      JSON.stringify({
+        level: 'warn',
+        msg: 'rate_limit_purge_capped',
+        deleted: RATE_LIMIT_PURGE_MAX_ROWS,
+      }),
+    )
+    await expect(purgeExpiredRateLimits(db)).resolves.toEqual({ deleted: 50, capped: false })
+    expect(await db.select().from(rateLimitBuckets)).toEqual([])
+    expect(warn).toHaveBeenCalledTimes(1)
+    warn.mockRestore()
   })
 
   it('clientIp groups IPv6 by /64 and preserves IPv4 identity', () => {

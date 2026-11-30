@@ -252,7 +252,7 @@ export async function baseLineage(f: Fixture, work: string) {
   await f.seedKit(kit)
   await f.git('.', 'clone', '-q', `file://${kit}`, mirror)
   write(mirror, 'packages/feedback/package.json', '{ "name": "@kit/feedback" }\n')
-  write(mirror, 'docs/product/spark-feedback-org.md', '# feedback org\n')
+  write(mirror, 'docs/product/acme-feedback-org.md', '# feedback org\n')
   await f.commit(mirror, 'feat: mirror adds feedback')
   const mirrorTip = await f.git(mirror, 'rev-parse', 'HEAD')
   await f.git('.', 'clone', '-q', `file://${mirror}`, product)
