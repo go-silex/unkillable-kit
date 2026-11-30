@@ -202,7 +202,7 @@ Completions of any workflow but the reserved gate wake evaluation except a same-
 - `deploy-gate.yml`: uses the CI App for a separately decided deploy-branch promotion.
 - `staging-pin.yml`: checks the push sender against required `HEAD_AUTH_BOT_USER_ID`
   before checkout.
-- `dependabot-alert-slack.yml`: optional alerts; may require Dependabot alerts read.
+- `dependabot-alert-slack.yml`: optional alerts; token reads Dependabot alerts only.
 
 For a new Product, follow [the consumer contract](./product-consumer-contract.md) and [start-product playbook](./playbooks/start-product.md); configure the recommended target-only App, or an explicitly approved shared installation, with repository-level credentials rather than editing inherited Kit workflows. For rotation, generate a new key for that App, update every intended reader in the approved scope, verify the new mints under separately authorized conditions, then revoke the old key. A partial or unverified rotation is not complete.
 

@@ -55,9 +55,10 @@ async function updateLogoutTokens(
   return count
 }
 
-function bindDeferredLogoutHooks(
-  pending: Array<() => Promise<void>>,
-  queued: Array<() => Promise<void>>,
+// Hook is Better Auth's after-commit queue entry: `run` plus flags such as `handled`.
+function bindDeferredLogoutHooks<Hook extends { run: () => Promise<void> }>(
+  pending: Hook[],
+  queued: Hook[],
   live: DBAdapter | undefined,
 ) {
   if (!pending.length) return true
@@ -70,8 +71,12 @@ function bindDeferredLogoutHooks(
     updateMany: (query) => updateLogoutTokens(live, query),
   }
   for (const hook of pending) {
-    queued.push(async () => {
-      await runWithAdapter(postCommit, hook)
+    // Rebind only `run`; keep `handled` so the queue still skips or runs the hook as queued.
+    queued.push({
+      ...hook,
+      run: async () => {
+        await runWithAdapter(postCommit, hook.run)
+      },
     })
   }
   return true

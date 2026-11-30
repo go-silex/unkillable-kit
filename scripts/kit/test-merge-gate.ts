@@ -6,7 +6,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { data, Evaluator, Lexer, Parser } from '@actions/expressions'
 import type { GitHubPort } from './lib/merge-gate'
 import frozenCases from './merge-gate-cases.fixture.json'
-import { dispatchGateCommand } from './merge-gate-cli'
+import { dispatchGateCommand, logText, runnerCore } from './merge-gate-cli'
 import { assertGuardJournalIsolation, outputsFrom, runGuard } from './merge-gate-guard.test-support'
 import externalReceipts from './merge-gate-omp-build.fixture.json'
 import {
@@ -5602,6 +5602,274 @@ test('literal Dependabot commands compensate an accepted grant after a failed la
   } finally {
     api.dispose()
     files.dispose()
+  }
+})
+
+const HOSTILE_LOG_TEXT = 'lint\r\n::error::forged ##[group]x \u001b[2K\u0085\u2028\u202e:::'
+
+/** No step log line carries a control or invisible character, a `##[` marker or a `::` outside the gate's own annotation prefix. */
+function assertInertLog(text: string) {
+  for (const line of text.split('\n')) {
+    assert.doesNotMatch(
+      line,
+      /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u,
+      JSON.stringify(line),
+    )
+    assert.ok(!line.includes('##['), line)
+    const data = line.replace(/^::(?:notice|warning|error)(?: title=[^:]*)?::/, '')
+    assert.ok(!data.includes('::'), line)
+  }
+}
+
+test('one log form escapes control characters and breaks runner command markers', async () => {
+  for (const [input, expected] of [
+    ['CI / lint (ubuntu-latest, 22)', 'CI / lint (ubuntu-latest, 22)'],
+    ['C:\\path\\u{41} → é', 'C:\\path\\u{41} → é'],
+    ['a::b', 'a:\\:b'],
+    [':::', ':\\:\\:'],
+    ['::error::x', ':\\:error:\\:x'],
+    ['##[error]x', '#\\#[error]x'],
+    ['###[x', '##\\#[x'],
+    ['a\r\nb\tc', 'a\\r\\nb\\tc'],
+    ['\u0000\u001b[2K\u007f', '\\u{0}\\u{1b}[2K\\u{7f}'],
+    ['\u0085\u2028\u2029\u202e\ufeff', '\\u{85}\\u{2028}\\u{2029}\\u{202e}\\u{feff}'],
+    [':\r:#\n#[', ':\\r:#\\n#['],
+    [':\ufe0f:#\u034f#[', ':\\u{fe0f}:#\\u{34f}#['],
+    ['\u115f\u3164\u180b', '\\u{115f}\\u{3164}\\u{180b}'],
+  ]) {
+    assert.equal(logText(input), expected, JSON.stringify(input))
+    assert.equal(logText(expected), expected, `idempotent for ${JSON.stringify(input)}`)
+  }
+})
+
+test('the runner writer keeps API text inert at every log level, titles included', async () => {
+  const written: string[] = []
+  const write = process.stdout.write
+  const exitCode = process.exitCode
+  process.stdout.write = ((chunk: string | Uint8Array) => {
+    written.push(String(chunk))
+    return true
+  }) as typeof process.stdout.write
+  try {
+    const runner = runnerCore({ GITHUB_TOKEN: readerCredential }, 'evaluate')
+    runner.info(`${HOSTILE_LOG_TEXT} ${readerCredential}`)
+    runner.notice(HOSTILE_LOG_TEXT, { title: HOSTILE_LOG_TEXT })
+    runner.warning(HOSTILE_LOG_TEXT)
+    runner.error(HOSTILE_LOG_TEXT, { title: HOSTILE_LOG_TEXT })
+    runner.setFailed(HOSTILE_LOG_TEXT)
+  } finally {
+    process.stdout.write = write
+    process.exitCode = exitCode
+  }
+  const lines = written.join('').split('\n')
+  assert.equal(lines.pop(), '')
+  assert.deepEqual(
+    lines.map((line) => /^::\w+(?: title=)?/.exec(line)?.[0] ?? 'info'),
+    ['info', '::notice title=', '::warning', '::error title=', '::error'],
+  )
+  assert.equal(lines[0], `${logText(HOSTILE_LOG_TEXT)} ***`)
+  assertInertLog(written.join(''))
+  // Outputs go to the output file only; none is written to the log as a command.
+  assert.throws(() => runnerCore({}, 'evaluate').setOutput('to_merge', '[]'), /GITHUB_OUTPUT/)
+})
+
+test('the shipped Dependabot guard forwards child stderr as one inert log text', () =>
+  depsCase(async ({ capture, guard }) => {
+    const snapshot = await capture()
+    const verdict = { ...snapshot, verdict: 'ALLOW', report: 'ok' }
+    const result = guard({
+      stdout: JSON.stringify(verdict),
+      stderr: `first\n${HOSTILE_LOG_TEXT}\n`,
+    })
+    assert.equal(result.exitCode, 0)
+    // Only the final line break stays: a break inside API text the child prints cannot split it.
+    assert.equal(result.stderr, `${logText(`first\n${HOSTILE_LOG_TEXT}`)}\n`)
+    assertInertLog(result.stderr)
+  }))
+
+test('literal evaluate writes an API error message as one inert log line', async () => {
+  const evaluateStep = shippedSteps().find(({ id }) => id === 'evaluate')
+  const source = stepSource(evaluateStep)
+  assert.ok(evaluateStep && source)
+  const api = await wireServer(() => jsonReply({ message: HOSTILE_LOG_TEXT }, 404))
+  try {
+    const evaluation = await runLiteralWorkflow(
+      active.root,
+      source,
+      'workflow_run',
+      {},
+      {
+        ...workflowEnv(WORKFLOW, workflowJobs(WORKFLOW)['merge-on-green'], evaluateStep, {
+          ...completionContext({ ...VALID_POLICY, CI_APP_ID: 'fixture-app' }),
+          secrets: { GITHUB_TOKEN: readerCredential },
+        }),
+        GITHUB_API_URL: api.origin,
+      },
+    )
+    api.assertHealthy()
+    assert.equal(evaluation.exitCode, 0, evaluation.stderr || evaluation.stdout)
+    assert.deepEqual(evaluation.outputs, { to_merge: '[]', unreadable: '["open PR list"]' })
+    const reported = evaluation.stdout.split('\n').filter((line) => line.includes('lint'))
+    assert.equal(reported.length, 1, evaluation.stdout)
+    assert.match(reported[0], /^::error::open PR list unreadable/)
+    assertInertLog(evaluation.stdout)
+    assertInertLog(evaluation.stderr)
+  } finally {
+    api.dispose()
+  }
+})
+
+test('authorization reads at most 1,000 PR comments, and past that holds only that PR', async () => {
+  const pr = 7
+  for (const total of [1000, 1001, 1250]) {
+    const fake = pair()
+    while (fake.comments[pr].length < total) fake.addComment(pr, 'review note')
+    const pages: number[] = []
+    const list = fake.github.rest.issues.listComments
+    fake.github.rest.issues.listComments = async (input: Parameters<typeof list>[0]) => {
+      if (input.issue_number === pr) pages.push(input.page ?? 1)
+      return list(input)
+    }
+    const log = core()
+    const selected = await evaluate({
+      github: fake.github,
+      repo,
+      payload: { inputs: { pr: String(pr) } },
+      core: log,
+      policy,
+    })
+    assert.equal(Math.max(...pages), 11, `${total}: at most 11 list requests per read`)
+    const held = total > 1000
+    assert.deepEqual(
+      selected.toMerge.map(({ number }) => number),
+      held ? [8] : [pr, 8],
+      String(total),
+    )
+    assert.deepEqual(selected.unreadable, held ? [`PR #${pr}`] : [], String(total))
+    assert.equal(
+      log.lines.some((line) =>
+        line.includes(
+          `PR #${pr}: held, merge gate unreadable: authorization unreadable: PR comment history passes the read bound (1000 comments, 11 requests)`,
+        ),
+      ),
+      held,
+      String(total),
+    )
+    if (!held) fake.addComment(pr, 'review note')
+    const landed = await landFake(fake, selected.toMerge)
+    assert.deepEqual(fake.merges, [{ number: 8, sha: OTHER }], String(total))
+    assert.equal(landed.unreadable.length, held ? 0 : 1, String(total))
+  }
+})
+
+test('the decision read stops after 11 list requests, even on short pages', async () => {
+  const fake = new Fake()
+  while (fake.comments[7].length < 20) fake.addComment(7, 'review note')
+  const pages: number[] = []
+  const list = fake.github.rest.issues.listComments
+  fake.github.rest.issues.listComments = async (input: Parameters<typeof list>[0]) => {
+    pages.push(input.page ?? 1)
+    return list({ ...input, per_page: 1 })
+  }
+  await assert.rejects(
+    readAuthorization(prAuthorization(fake)),
+    /authorization unreadable: PR comment history passes the read bound/,
+  )
+  assert.deepEqual(
+    pages,
+    Array.from({ length: 11 }, (_, index) => index + 1),
+  )
+})
+
+test('publication and compensation read past the decision bound, so a withdrawal always lands', async () => {
+  const pr = 7
+  const fake = new Fake()
+  fake.comments[pr] = []
+  while (fake.comments[pr].length < 1000) fake.addComment(pr, 'review note', 'operator')
+  fake.prs[pr].user = { id: 49699333, login: 'dependabot[bot]' }
+  fake.writerIdentity = 'machine'
+  const input = { github: fake.github, repo, prNumber: pr, policy }
+  const grant = await issueAuthorization({
+    ...input,
+    writer: fake.writer,
+    snapshot: await captureAuthorization(input),
+    lane: 'dependabot',
+    source: 'dependabot',
+    operationId: 'past-bound',
+    evidence: 'guard',
+  })
+  // Confirmed as comment 1,001; the decision read holds the PR while its history passes the bound.
+  assert.ok(grant)
+  const held = await evaluateFake(fake)
+  assert.deepEqual(held.toMerge, [])
+  assert.deepEqual(held.unreadable, [`PR #${pr}`])
+  assert.ok(
+    await withdrawAuthorization({
+      ...input,
+      writer: fake.writer,
+      operationId: 'compensate',
+      reason: 'failed publication',
+    }),
+  )
+  // Back within the bound, the decision read finds the withdrawal, never the grant alone.
+  fake.comments[pr].splice(0, 2)
+  assert.equal((await readAuthorization(input)).reason, 'withdrawn')
+})
+
+test('literal push revocation reads past the decision bound and withdraws the grant', async () => {
+  const job = workflowJobs(WORKFLOW)['revoke-reviewed-on-push']
+  const step = job.steps.find((entry) => stepSource(entry))
+  const source = stepSource(step)
+  assert.ok(step && source)
+  const pr = 7
+  const fake = new Fake()
+  // Same-head reopen: only the withdrawal stops the existing grant.
+  fake.writerIdentity = 'machine'
+  while (fake.comments[pr].length <= 1000) fake.addComment(pr, 'review note', 'operator')
+  const root = '/repos/kit/fixture'
+  const comments = `${root}/issues/${pr}/comments`
+  const writes: string[] = []
+  const routes: Record<string, (body: string) => { status: number; body?: string }> = {
+    [`GET ${root}/actions/runs/99`]: () =>
+      jsonReply({ id: 99, event: 'pull_request_target', created_at: firstTransition }),
+    [`GET ${root}`]: () => jsonReply({ id: 1 }),
+    [`GET ${root}/pulls/${pr}`]: () => jsonReply(fake.prs[pr]),
+    [`GET ${root}/commits/refs/heads/main`]: () => jsonReply({ sha: BASE_A }),
+    [`GET ${comments}`]: () => jsonReply(fake.comments[pr]),
+    'POST /graphql': (body: string) => commentProof(fake, body),
+    [`POST ${comments}`]: (body: string) => {
+      writes.push('withdrawal')
+      return jsonReply(fake.addComment(pr, JSON.parse(body).body), 201)
+    },
+    [['DELETE', `${root}/issues/${pr}/labels/reviewed`].join(' ')]: () => {
+      writes.push('label')
+      return { status: 204 }
+    },
+  }
+  const api = await wireServer(({ method, url, body }) => {
+    const route = routes[[method, decodeURIComponent(new URL(url).pathname)].join(' ')]
+    assert.ok(route, `unexpected revocation request: ${method} ${url}`)
+    return route(body)
+  })
+  try {
+    const event = {
+      action: 'reopened',
+      pull_request: { number: pr, head: { sha: HEAD }, updated_at: afterTransitions },
+    }
+    const result = await runLiteralWorkflow(active.root, source, 'pull_request_target', event, {
+      ...workflowEnv(WORKFLOW, job, step, {
+        vars: VALID_POLICY,
+        steps: { app: { outputs: { token: writerCredential } } },
+      }),
+      GITHUB_API_URL: api.origin,
+    })
+    api.assertHealthy()
+    assert.equal(result.exitCode, 0, result.stdout || result.stderr)
+    assert.deepEqual(writes, ['withdrawal', 'label'])
+    fake.comments[pr] = fake.comments[pr].filter(({ body }) => body !== 'review note')
+    assert.equal((await readAuthorization(prAuthorization(fake))).reason, 'withdrawn')
+  } finally {
+    api.dispose()
   }
 })
 

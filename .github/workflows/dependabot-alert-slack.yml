@@ -73,6 +73,9 @@ jobs:
           # client-id takes the numeric App ID too (same auth path as deprecated app-id) — docs/kit/ci-app-setup.md
           client-id: ${{ vars.CI_APP_ID }}
           private-key: ${{ secrets.CI_APP_PRIVATE_KEY }}
+          # The job only reads Dependabot alerts; without a permission-* input the token
+          # would carry every permission of the installation.
+          permission-vulnerability-alerts: read
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
