@@ -18,6 +18,7 @@ import {
 } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { hermeticGitEnv } from './lib/hermetic-git'
+import { declareOmission } from './lib/omission-fixture.ts'
 import { chomp, createSuite, run, tempDir } from './lib/self-test'
 
 // The old Worker serves the migrated schema until deploy finishes. A removal
@@ -28,7 +29,6 @@ const config = join(kitRoot, 'config/kit/bunfig.gates.toml')
 // Literal kitRoot paths: select-tooling bounds which live inputs this suite reads.
 const realCatalog = join(kitRoot, 'config/kit/kit-schema-modules.json')
 const realRegister = join(kitRoot, 'config/kit/migrations-contract-grandfathered.txt')
-const realZones = join(kitRoot, 'config/kit/zero-edit-zones.json')
 const realSource = join(kitRoot, 'packages/db/kit-schema')
 assert.ok(statSync(check).isFile(), `missing ${check}`)
 const env = hermeticGitEnv()
@@ -38,6 +38,8 @@ const M = 'apps/example-api/migrations'
 const S = 'packages/db/kit-schema'
 const CATALOG = 'config/kit/kit-schema-modules.json'
 const REGISTER = 'config/kit/migrations-contract-grandfathered.txt'
+const ZONES = 'config/kit/zero-edit-zones.json'
+const STARTER = 'apps/starter-api'
 const UNKNOWN_SHA = '0123456789abcdef0123456789abcdef01234567'
 
 function sha256(path: string) {
@@ -45,7 +47,21 @@ function sha256(path: string) {
 }
 
 function git(tree: string, ...args: string[]) {
-  const result = run('git', ['-C', tree, ...args], { env })
+  const result = run(
+    'git',
+    [
+      '-C',
+      tree,
+      '-c',
+      'user.email=kit@example.com',
+      '-c',
+      'user.name=Kit Fixture',
+      '-c',
+      'commit.gpgsign=false',
+      ...args,
+    ],
+    { env },
+  )
   assert.equal(result.code, 0, result.stderr)
   return chomp(result.stdout)
 }
@@ -81,14 +97,17 @@ function kitModule(tree: string, id: string, file: string, sql: string) {
 function initRepo(tree: string) {
   const init = run('git', ['init', '-q', '-b', 'main', tree], { env })
   assert.equal(init.code, 0, init.stderr)
-  git(tree, 'config', 'user.email', 'kit@example.com')
-  git(tree, 'config', 'user.name', 'kit')
-  git(tree, 'config', 'commit.gpgsign', 'false')
   commit(tree, '-m', 'base')
 }
 
+// D9's source-only fixtures simulate example-api omission without enabling it in live policy.
+function omitExampleApi(tree: string) {
+  declareOmission(tree, git(tree, 'rev-parse', 'HEAD'), ['example-api'])
+  commit(tree, '-m', 'Product without example-api')
+}
+
 // A released example-api base with notes(id PK, body, email UNIQUE) and v_notes, as Kit module init.
-function newTree(name: string) {
+function newTree(name: string, omittable = ['starter-api']) {
   const tree = join(tmp, name)
   plant(
     tree,
@@ -103,9 +122,24 @@ function newTree(name: string) {
 CREATE VIEW "v_notes" AS SELECT "id" FROM "notes";`,
   )
   writeFileSync(join(tree, REGISTER), '')
-  copyFileSync(realZones, join(tree, 'config/kit/zero-edit-zones.json'))
+  seedRoster(tree, omittable)
   initRepo(tree)
   return tree
+}
+
+function seedRoster(tree: string, omittable: string[]) {
+  const names = ['example-api', 'starter-api']
+  plant(tree, 'package.json', '{"workspaces":["apps/*"]}')
+  plant(
+    tree,
+    ZONES,
+    JSON.stringify({
+      version: 1,
+      protected_prefixes: names.map((name) => `apps/${name}/`),
+      omittable_apps: omittable,
+    }),
+  )
+  for (const name of names) plant(tree, `apps/${name}/package.json`, JSON.stringify({ name }))
 }
 
 /** The Kit's own catalog, source and register: what a Product inherits. */
@@ -113,7 +147,6 @@ function realKitTree(name: string) {
   const tree = join(tmp, name)
   cpSync(realCatalog, join(tree, CATALOG))
   cpSync(realRegister, join(tree, REGISTER))
-  cpSync(realZones, join(tree, 'config/kit/zero-edit-zones.json'))
   cpSync(realSource, join(tree, S), { recursive: true, verbatimSymlinks: true })
   return tree
 }
@@ -155,6 +188,144 @@ function pin(tree: string, register: string, path: string, append = false) {
   write(
     join(tree, `config/${register}/migrations-contract-grandfathered.txt`),
     `${path} ${sha256(join(tree, path))}\n`,
+  )
+}
+
+function journalEntries(tree: string) {
+  const app = 'apps/product-entry-api'
+  const sql = `${app}/migrations/0001.sql`
+  plant(tree, `${app}/wrangler.toml`, 'd1_databases = [{ binding = "DB" }]')
+  plant(tree, `${app}/retained.sql`, 'CREATE TABLE retained (id text);')
+  mkdirSync(join(tree, app, 'migrations'))
+  symlinkSync('../retained.sql', join(tree, sql))
+  expect('a migration entry linked to retained SQL is replayed', 0, tree, 'OK (3 migration(s)')
+
+  plant(tree, `${STARTER}/dist/migrations/0001.sql`, 'CREATE TABLE omitted (id text);')
+  rmSync(join(tree, sql))
+  symlinkSync('../../starter-api/dist/migrations/0001.sql', join(tree, sql))
+  expect(
+    'a retained journal cannot read SQL linked into an omitted App',
+    1,
+    tree,
+    `refuses a migration journal under omitted Kit App starter-api: ${join(tree, sql)}`,
+  )
+  const leftover = join(tree, STARTER, 'dist/migrations/0001.sql')
+  rmSync(leftover)
+  symlinkSync(join(tree, app, 'retained.sql'), leftover)
+  expect(
+    'a retained journal cannot reach retained SQL through an omitted App',
+    1,
+    tree,
+    `refuses a migration journal under omitted Kit App starter-api: ${join(tree, sql)}`,
+  )
+  rmSync(leftover)
+  rmSync(join(tree, app), { recursive: true })
+}
+
+function configLinks(tree: string) {
+  const app = 'apps/product-config-api'
+  const config = `${app}/wrangler.toml`
+  plant(tree, `${app}/retained.toml`, 'd1_databases = [{ migrations_dir = "db" }]')
+  plant(tree, `${app}/db/0001.sql`, 'CREATE TABLE retained (id text);')
+  symlinkSync('retained.toml', join(tree, config))
+  expect('a Wrangler config linked to a retained file is judged', 0, tree, 'OK (3 migration(s)')
+
+  const leftover = `${STARTER}/dist/wrangler.toml`
+  plant(tree, leftover, 'd1_databases = [{ migrations_dir = "db" }]')
+  rmSync(join(tree, config))
+  symlinkSync(join(tree, leftover), join(tree, config))
+  expect(
+    'a Wrangler config cannot link into an omitted App',
+    1,
+    tree,
+    `refuses a migration journal under omitted Kit App starter-api: ${join(tree, config)}`,
+  )
+  rmSync(join(tree, app), { recursive: true })
+}
+
+function mixedOmission() {
+  const tree = newTree('mixed-omission')
+  const journal = `${STARTER}/migrations`
+  const omittedSql = `${journal}/0001_broken.sql`
+  plant(tree, omittedSql, 'not SQL')
+  plant(tree, `${STARTER}/wrangler.toml`, 'd1_databases = [{ binding = "DB" }]')
+  plant(tree, '.gitignore', 'dist/')
+  commit(tree, '-m', 'Kit with starter journal')
+  declareOmission(tree, git(tree, 'rev-parse', 'HEAD'), ['starter-api'])
+  commit(tree, '-m', 'Product omits starter')
+
+  // Ignored output can stay after omission, but it cannot supply a config or journal.
+  const ignoredJournal = `${journal}/dist`
+  plant(tree, `${ignoredJournal}/wrangler.toml`, 'd1_databases = [{ migrations_dir = "." }]')
+  plant(tree, `${ignoredJournal}/0001_broken.sql`, 'not SQL')
+  expect(
+    'omitted journal is not judged; carried and source chains remain',
+    0,
+    tree,
+    'OK (2 migration(s)',
+  )
+  expect(
+    'journal discovery logs the omitted Kit App',
+    0,
+    tree,
+    'migrations-contract:check: skipped journal discovery for omitted Kit App starter-api',
+  )
+
+  const kitDrop = `${M}/0002_drop.sql`
+  plant(tree, kitDrop, 'DROP TABLE "notes";')
+  expect('carried Kit journal still refuses unmarked removals', 1, tree, kitDrop)
+  rmSync(join(tree, kitDrop))
+  journalEntries(tree)
+  configLinks(tree)
+  for (const [file, dir] of [
+    ['configs/wrangler.toml', `../${STARTER}/migrations`],
+    ['config/product/wrangler.toml', `../../${STARTER}/dist/migrations`],
+  ]) {
+    plant(tree, `${STARTER}/dist/migrations/0001.sql`, 'not SQL')
+    plant(tree, file, `d1_databases = [{ migrations_dir = "${dir}" }]`)
+    expect(
+      `non-App config ${file} cannot name an omitted journal`,
+      1,
+      tree,
+      `${file}: refuses a migration journal under omitted Kit App starter-api`,
+    )
+    rmSync(join(tree, file))
+  }
+  const product = 'apps/product-api'
+  const configPath = `${product}/wrangler.toml`
+  plant(tree, configPath, 'd1_databases = [')
+  expect('Product Wrangler config is still parsed with an omission', 1, tree, 'unparseable')
+  plant(tree, configPath, 'd1_databases = [{ migrations_dir = "../starter-api/missing" }]')
+  const targetError = 'refuses a migration journal under omitted Kit App starter-api'
+  expect('Product config cannot name an omitted journal', 1, tree, `${configPath}: ${targetError}`)
+  symlinkSync(`../starter-api/migrations/dist`, join(tree, product, 'alias'))
+  plant(tree, configPath, 'd1_databases = [{ migrations_dir = "alias" }]')
+  expect('Product config cannot alias an omitted journal', 1, tree, `${configPath}: ${targetError}`)
+  symlinkSync('../example-api/migrations', join(tree, product, 'detour'))
+  plant(tree, configPath, 'd1_databases = [{ migrations_dir = "detour/../alias" }]')
+  expect(
+    'normalizing the config path cannot enter an omitted journal',
+    1,
+    tree,
+    `${configPath}: ${targetError}`,
+  )
+  rmSync(join(tree, configPath))
+  renameSync(join(tree, product, 'alias'), join(tree, product, 'migrations'))
+  expect(
+    'legacy journal cannot alias an omitted journal',
+    1,
+    tree,
+    `${product}/migrations: ${targetError}`,
+  )
+  rmSync(join(tree, product, 'migrations'))
+
+  const register = 'config/product/migrations-contract-grandfathered.txt'
+  plant(tree, register, `${omittedSql} ${'a'.repeat(64)}`)
+  expect(
+    'omitted App still belongs to the Kit register',
+    1,
+    tree,
+    `${omittedSql} is a kit app path`,
   )
 }
 
@@ -594,12 +765,7 @@ DROP TABLE "jobs";`,
     'does not resolve',
   )
   rmSync(join(tree, 'config/kit/zero-edit-zones.json'))
-  expect(
-    'missing zero-edit zones fail closed',
-    1,
-    tree,
-    'config error: config/kit/zero-edit-zones.json',
-  )
+  expect('missing zero-edit zones fail closed', 1, tree, ZONES)
 
   tree = newTree('broken-wrangler')
   plant(tree, 'apps/example-api/wrangler.toml', 'd1_databases = [')
@@ -655,7 +821,7 @@ DROP TABLE "jobs";`,
 
   // ADR-0027 D9: the Kit SQL source is its own required chain, never a catalog copy of itself.
   const sourceDrop = `${S}/0002_drop.sql\n  view v_notes is gone`
-  tree = newTree('kit-source-judged')
+  tree = newTree('kit-source-judged', ['example-api'])
   kitModule(tree, 'x', '0002_drop.sql', 'DROP VIEW "v_notes";')
   expect('kit: a destructive unmarked source module fails', 1, tree, sourceDrop)
   pin(tree, 'kit', `${M}/0002_drop.sql`)
@@ -672,7 +838,7 @@ DROP TABLE "jobs";`,
     tree,
     `${M}/0002_drop.sql\n  view v_notes is gone`,
   )
-  rmSync(join(tree, 'apps'), { recursive: true })
+  omitExampleApi(tree)
   expect('product without example-api: the source is still judged', 1, tree, sourceDrop)
 
   // A contract the Kit journal applied before the move keeps its verdict at the journal path.
@@ -706,12 +872,11 @@ DROP TABLE "jobs";`,
 
   // The source is Package data holding its own bytes (ADR-0027 D9): no link, no App path.
   const linked = `${S}/0001_init.sql\n  is not a regular file`
-  tree = newTree('kit-source-link')
+  tree = newTree('kit-source-link', ['example-api'])
   rmSync(join(tree, S, '0001_init.sql'))
   symlinkSync(join('../../..', M, '0001_init.sql'), join(tree, S, '0001_init.sql'))
   expect('kit: a source file linked to its journal copy fails', 1, tree, linked)
-  plant(tree, 'config/product/inheritance.json', '{"version":1}')
-  rmSync(join(tree, 'apps'), { recursive: true })
+  omitExampleApi(tree)
   expect('product without example-api: a dangling source link fails', 1, tree, linked)
   const ownCopy = `${M}/0001_init.sql\n  is not its own regular file`
   tree = newTree('kit-journal-link')
@@ -770,8 +935,9 @@ DROP TABLE "jobs";`,
   // The Kit's real catalog, source and register: 0015 grandfathered, 0019 released.
   const modules = JSON.parse(readFileSync(realCatalog, 'utf8')).modules.length
   tree = realKitTree('real-product')
-  plant(tree, 'config/product/inheritance.json', '{"version":1}')
+  seedRoster(tree, ['example-api'])
   initRepo(tree)
+  omitExampleApi(tree)
   expect(
     'product without example-api: the real catalog passes unchanged',
     0,
@@ -779,6 +945,7 @@ DROP TABLE "jobs";`,
     `OK (${modules} migration(s), 1 grandfathered`,
   )
   tree = realKitTree('real-kit')
+  seedRoster(tree, [])
   cpSync(realSource, join(tree, M), { recursive: true, verbatimSymlinks: true })
   initRepo(tree)
   git(tree, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
@@ -957,6 +1124,7 @@ DROP TABLE "notes";`,
 
 try {
   fixtures()
+  mixedOmission()
   suite.finish()
 } finally {
   rmSync(tmp, { recursive: true, force: true })

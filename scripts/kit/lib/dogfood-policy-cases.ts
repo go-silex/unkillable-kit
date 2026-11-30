@@ -192,7 +192,10 @@ export async function omissionCases(f: Fixture, tree: string) {
   const inherited = `${omitted}/inherited.ts`
   const carried = 'apps/example-api/carried.ts'
   await f.seedKit(tree)
-  mutateZones(tree, (policy) => policy.omittable_apps.push('starter-web'))
+  // Set, not appended: the seeded zones may already list Apps (the live allowlist).
+  mutateZones(tree, (policy) => {
+    policy.omittable_apps = ['starter-web']
+  })
   write(tree, inherited, 'export const original = true\n')
   write(tree, carried, 'export const original = true\n')
   await f.commit(tree, 'chore: inherited omission eligibility and App sources')
@@ -232,7 +235,9 @@ export async function omissionCases(f: Fixture, tree: string) {
   await f.assertZero('carried deletion is still forbidden', tree, 1, `FORBIDDEN ${carried}`)
   await f.git(tree, 'restore', '--', carried)
   const originalZones = readFileSync(join(tree, zonesFile))
-  mutateZones(tree, (policy) => policy.omittable_apps.push('mcp-example'))
+  mutateZones(tree, (policy) => {
+    policy.omittable_apps = ['starter-web', 'mcp-example']
+  })
   writeExceptions(tree, [zonesFile, dayIn(30)])
   await f.assertZero(
     'exception cannot expand eligibility',
@@ -301,6 +306,68 @@ export async function omissionCases(f: Fixture, tree: string) {
   write(tree, OMISSION_FILE, '{ "version": 1, "apps": ["starter-web"] }\n')
   await f.assertZero(
     'an assume-unchanged declaration edit is still uncommitted',
+    tree,
+    1,
+    'HEAD, the index and the worktree must hold one declaration',
+  )
+  // A local clean filter maps any worktree content back to the HEAD blob id: HEAD holds no
+  // omission, while the worktree declares the committed deletion.
+  await f.git(tree, 'update-index', '--no-assume-unchanged', '--', OMISSION_FILE)
+  write(tree, OMISSION_FILE, '{"version":1,"apps":[]}\n')
+  await f.commit(tree, 'chore: empty the committed declaration')
+  await f.git(tree, 'config', 'filter.pin.clean', `git cat-file blob HEAD:${OMISSION_FILE}`)
+  write(tree, '.git/info/attributes', `${OMISSION_FILE} filter=pin\n`)
+  write(tree, OMISSION_FILE, '{"version":1,"apps":["starter-web"]}\n')
+  await f.assertZero(
+    'a clean filter cannot hide an uncommitted declaration',
+    tree,
+    1,
+    'HEAD, the index and the worktree must hold one declaration',
+  )
+  // The committed bytes must pass the loader's strict parser: a filter that maps a valid worktree
+  // file to a committed duplicate-key declaration naming the same Apps hides nothing.
+  write(tree, '.git/info/attributes', '')
+  write(tree, OMISSION_FILE, '{"version":2,"version":1,"apps":["starter-web"]}\n')
+  await f.commit(tree, 'chore: commit a duplicate-key declaration')
+  await f.git(
+    tree,
+    'config',
+    'filter.pin.clean',
+    `sed 's/{"version":1,/{"version":2,"version":1,/'`,
+  )
+  write(tree, '.git/info/attributes', `${OMISSION_FILE} filter=pin\n`)
+  write(tree, OMISSION_FILE, '{"version":1,"apps":["starter-web"]}\n')
+  await f.assertZero(
+    'a clean filter cannot hide a committed declaration the loader refuses',
+    tree,
+    1,
+    'HEAD, the index and the worktree must hold one declaration',
+  )
+  // HEAD's exact bytes go to the parser: a committed BOM is invalid JSON even when a filter maps
+  // the BOM-free worktree file back to the HEAD blob.
+  write(tree, '.git/info/attributes', '')
+  write(tree, OMISSION_FILE, '\uFEFF{"version":1,"apps":["starter-web"]}\n')
+  await f.commit(tree, 'chore: commit a declaration with a byte order mark')
+  await f.git(tree, 'config', 'filter.pin.clean', `git cat-file blob HEAD:${OMISSION_FILE}`)
+  write(tree, '.git/info/attributes', `${OMISSION_FILE} filter=pin\n`)
+  write(tree, OMISSION_FILE, '{"version":1,"apps":["starter-web"]}\n')
+  await f.assertZero(
+    'a clean filter cannot hide a byte order mark in the committed declaration',
+    tree,
+    1,
+    'HEAD, the index and the worktree must hold one declaration',
+  )
+  // A committed symbolic link whose target is the declaration text has the blob of the regular
+  // worktree file; only its mode tells them apart.
+  write(tree, '.git/info/attributes', '')
+  const declaration = '{"version":1,"apps":["starter-web"]}'
+  rmSync(join(tree, OMISSION_FILE))
+  symlinkSync(declaration, join(tree, OMISSION_FILE))
+  await f.commit(tree, 'chore: commit the declaration as a symbolic link')
+  rmSync(join(tree, OMISSION_FILE))
+  write(tree, OMISSION_FILE, declaration)
+  await f.assertZero(
+    'a committed symbolic link cannot stand in for the declaration',
     tree,
     1,
     'HEAD, the index and the worktree must hold one declaration',

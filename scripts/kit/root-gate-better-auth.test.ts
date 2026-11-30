@@ -249,12 +249,9 @@ END;
 export function alternateIssuer(options) { return createBetterAuth(options) }
 `,
     )
-    symlinkSync(
-      // The real installed Kit dependencies resolve outside this synthetic workspace.
-      join(repo, 'apps/starter-api/node_modules'),
-      join(root, 'packages/alternate-issuer/node_modules'),
-      'dir',
-    )
+    const scope = join(root, 'packages/alternate-issuer/node_modules/@kit')
+    mkdirSync(scope, { recursive: true })
+    symlinkSync(join(repo, 'packages/auth'), join(scope, 'auth'), 'dir')
     json('packages/alternate-issuer/package.json', {
       name: '@fixture/alternate-issuer',
       exports: { '.': './issuer.ts', './ordinary': './ordinary.ts' },
@@ -312,12 +309,29 @@ export function alternateIssuer(options) { return createBetterAuth(options) }
   symlinkSync(join(repo, 'node_modules'), join(root, 'node_modules'), 'dir')
   symlinkSync(join(repo, 'packages/db'), join(root, 'packages/db'), 'dir')
   mkdirSync(join(modules, '@fixture'), { recursive: true })
-  for (const name of ['@kit', 'better-auth', 'wrangler']) {
-    symlinkSync(join(repo, 'apps/starter-api/node_modules', name), join(modules, name), 'dir')
+  mkdirSync(join(modules, '@kit'))
+  for (const [name, provider] of [
+    ['@kit/auth', 'packages/auth'],
+    ['better-auth', 'packages/auth/node_modules/better-auth'],
+    ['wrangler', 'node_modules/wrangler'],
+  ]) {
+    symlinkSync(join(repo, provider), join(modules, name), 'dir')
   }
-  cpSync(join(repo, 'apps/starter-api/migrations'), join(root, app, 'migrations'), {
-    recursive: true,
-  })
+  const synced = spawnSync(
+    process.execPath,
+    [
+      ...gateFlags,
+      '--no-install',
+      'scripts/kit/kit-schema-sync.ts',
+      '--app',
+      join(root, app),
+      '--modules',
+      'core,audit',
+    ],
+    { cwd: repo, env: { ...env, KIT_SCHEMA_CATALOG: '' }, encoding: 'utf8' },
+  )
+  if (synced.error) throw synced.error
+  assert.equal(synced.status, 0, `${synced.stdout}${synced.stderr}`)
   put(`${app}/wrangler.toml`, workerConfig)
   put(
     `${app}/${wrapper}`,

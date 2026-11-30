@@ -1,8 +1,9 @@
 import './lib/hermetic-git-preload'
 
 import assert from 'node:assert/strict'
-import { cpSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { declareOmission, LOADER_FILES } from './lib/omission-fixture.ts'
 import {
   run as bun,
   CONFIG,
@@ -13,6 +14,7 @@ import {
   suite,
   write,
 } from './lib/quality-gate-fixture'
+import { wranglerConfigs } from './lib/wrangler-d1.ts'
 
 const CHECKER = 'check-wrangler-migrations-dir.ts'
 const APP = 'apps/foo-api'
@@ -20,6 +22,10 @@ const CFG = `${APP}/wrangler.toml`
 const BAD = '../../packages/auth/migrations'
 const FORBIDDEN = 'packages/ is never an apply path'
 const OK = 'check-wrangler-migrations-dir: OK'
+const ZONES = 'config/kit/zero-edit-zones.json'
+const STARTER = 'apps/starter-api'
+const SKIP_STARTER =
+  'wrangler-migrations:check: skipped config discovery for omitted Kit App starter-api'
 const binding = (dir?: string, name = 'foo-api', env = '') => `name = "${name}"
 [[d1_databases]]
 binding = "DB"
@@ -35,6 +41,16 @@ suite('CP-KIT-SCHEMA wrangler migrations_dir', (tmp, test) => {
   function tree(name: string, ...dirs: string[]) {
     const root = join(tmp, name)
     for (const dir of dirs) mkdirSync(join(root, dir), { recursive: true })
+    write(
+      join(root, ZONES),
+      JSON.stringify({
+        version: 1,
+        protected_prefixes: ['apps/example-api/', `${STARTER}/`],
+        omittable_apps: ['starter-api'],
+      }),
+    )
+    write(join(root, 'apps/example-api/package.json'), '{"name":"example-api"}')
+    write(join(root, STARTER, 'package.json'), '{"name":"starter-api"}')
     return root
   }
   function check(name: string, root: string, code: number, tag: string) {
@@ -130,6 +146,146 @@ suite('CP-KIT-SCHEMA wrangler migrations_dir', (tmp, test) => {
     config(prodSketch, 'name = "web"\n', `apps/${web}/wrangler.toml`)
   check('product tree sketch dir → 1', prodSketch, 1, FORBIDDEN)
 
+  test('Wrangler discovery prunes an omitted prefix before descending', () => {
+    const root = tree('discovery')
+    const kept = `${STARTER}-product/wrangler.toml`
+    config(root, 'name = "kept"', kept)
+    config(root, 'name = "omitted"', `${STARTER}/wrangler.toml`)
+    const badName = Buffer.concat([Buffer.from(`${root}/${STARTER}/`), Buffer.from([0xff])])
+    writeFileSync(badName, '')
+    assert.deepEqual(wranglerConfigs(root, new Set([join(root, STARTER)])), [join(root, kept)])
+  })
+
+  function omittedProduct(name: string) {
+    const root = tree(name, 'packages/auth', `${APP}/migrations`)
+    const kitConfig = 'apps/example-api/wrangler.toml'
+    config(root, binding('migrations'), kitConfig)
+    config(root, binding(BAD), `${STARTER}/wrangler.toml`)
+    write(join(root, '.gitignore'), 'dist/\n')
+    write(join(root, 'package.json'), '{"workspaces":["apps/*"]}')
+    git(root, 'init', '-q')
+    git(root, 'remote', 'add', 'origin', 'https://example.invalid/fixture/product')
+    git(root, 'add', '-A')
+    git(
+      root,
+      '-c',
+      'user.name=Kit Fixture',
+      '-c',
+      'user.email=kit@example.com',
+      'commit',
+      '-qm',
+      'Kit',
+    )
+    const head = Bun.spawnSync(['git', 'rev-parse', 'HEAD'], { cwd: root })
+    assert.equal(head.exitCode, 0, head.stderr.toString())
+    declareOmission(root, head.stdout.toString().trim(), ['starter-api'])
+    git(root, 'add', '-A')
+    git(
+      root,
+      '-c',
+      'user.name=Kit Fixture',
+      '-c',
+      'user.email=kit@example.com',
+      'commit',
+      '-qm',
+      'Product',
+    )
+    return root
+  }
+
+  test('Product omission preserves config validation and rejects a real leftover', () => {
+    const root = omittedProduct('mixed-omission')
+    const kitConfig = 'apps/example-api/wrangler.toml'
+    config(root, 'unparseable = [', `${STARTER}/dist/wrangler.toml`)
+    const runGate = () => gate(root, CHECKER, { WRANGLER_MIG_ROOT: root })
+    const result = runGate()
+    expectExit(result, 0, 'OK (1 wrangler files')
+    assert.ok(result.output.includes(`${SKIP_STARTER}\n`), result.output)
+
+    config(root, binding(BAD), kitConfig)
+    expectExit(runGate(), 1, FORBIDDEN)
+    config(root, binding('migrations'), kitConfig)
+    config(root, binding(BAD))
+    expectExit(runGate(), 1, join(root, CFG))
+    rmSync(join(root, kitConfig))
+    rmSync(join(root, CFG))
+    expectExit(runGate(), 1, 'no wrangler config found')
+    config(root, binding('migrations'), kitConfig)
+    config(root, 'name = "leftover"', `${STARTER}/wrangler.toml`)
+    expectExit(runGate(), 1, `starter-api: declared omitted but present: ${STARTER}/wrangler.toml`)
+  })
+
+  const omittedJournal = 'refuses a migration journal under omitted Kit App starter-api'
+  for (const [file, dir] of [
+    ['configs/wrangler.toml', `../${STARTER}/migrations`],
+    ['config/product/wrangler.toml', `../../${STARTER}/dist/migrations`],
+    ['deploy/wrangler.toml', undefined],
+  ] as const) {
+    test(`Product refuses an omitted journal from ${file}`, () => {
+      const root = omittedProduct(dirname(file).replace('/', '-'))
+      config(root, binding(dir), file)
+      const leftover = `${STARTER}/dist/migrations/0001.sql`
+      write(join(root, leftover), 'CREATE TABLE ignored (id text);')
+      if (!dir) symlinkSync(`../${dirname(leftover)}`, join(root, 'deploy/migrations'))
+      const result = gate(root, CHECKER, { WRANGLER_MIG_ROOT: root })
+      expectExit(result, 1, omittedJournal)
+      assert.ok(result.output.includes(join(root, file)), result.output)
+    })
+  }
+
+  test('Product SQL links may use retained files but not omitted App leftovers', () => {
+    const root = omittedProduct('journal-entry')
+    const journal = `${APP}/migrations/0001.sql`
+    config(root, binding('migrations'))
+    write(join(root, APP, 'retained.sql'), 'CREATE TABLE retained (id text);')
+    symlinkSync('../retained.sql', join(root, journal))
+    const check = () => gate(root, CHECKER, { WRANGLER_MIG_ROOT: root })
+    expectExit(check(), 0, OK)
+
+    const leftover = `${STARTER}/dist/migrations/0001.sql`
+    write(join(root, leftover), 'CREATE TABLE omitted (id text);')
+    rmSync(join(root, journal))
+    symlinkSync(`../../starter-api/dist/migrations/0001.sql`, join(root, journal))
+    expectExit(check(), 1, `${omittedJournal}: ${join(root, journal)}`)
+
+    rmSync(join(root, leftover))
+    symlinkSync(join(root, APP, 'retained.sql'), join(root, leftover))
+    expectExit(check(), 1, `${omittedJournal}: ${join(root, journal)}`)
+  })
+
+  test('Product validates a Wrangler config linked to a retained file', () => {
+    const root = omittedProduct('config-links')
+    const check = () => gate(root, CHECKER, { WRANGLER_MIG_ROOT: root })
+    const retained = `${APP}/retained.toml`
+    config(root, binding('migrations'), retained)
+    symlinkSync('retained.toml', join(root, CFG))
+    expectExit(check(), 0, 'OK (2 wrangler files, 2 migrations_dir)')
+    config(root, binding(BAD), retained)
+    expectExit(check(), 1, FORBIDDEN)
+  })
+
+  test('Product refuses a Wrangler config linked into an omitted App', () => {
+    const root = omittedProduct('omitted-config-link')
+    const leftover = `${STARTER}/dist/wrangler.toml`
+    config(root, binding('migrations'), leftover)
+    config(root, binding('migrations'))
+    rmSync(join(root, CFG))
+    symlinkSync(join(root, leftover), join(root, CFG))
+    expectExit(
+      gate(root, CHECKER, { WRANGLER_MIG_ROOT: root }),
+      1,
+      `${omittedJournal}: ${join(root, CFG)}`,
+    )
+  })
+
+  test('standalone --configs excludes ignored configs under omitted Kit Apps', () => {
+    const root = omittedProduct('discovery-cli')
+    config(root, 'name = "ignored"', `${STARTER}/dist/wrangler.toml`)
+    const result = bun(root, [join(ROOT, 'scripts/kit/lib/wrangler-d1.ts'), '--configs', '.'])
+    expectExit(result, 0)
+    assert.equal(result.output.trim(), 'apps/example-api/wrangler.toml')
+  })
+
   const split = tree('split-json', 'packages/auth/migrations', APP)
   config(
     split,
@@ -190,9 +346,14 @@ suite('CP-KIT-SCHEMA wrangler migrations_dir', (tmp, test) => {
 
   test('an exported WRANGLER_MIG_ROOT cannot re-point wrangler-migrations:check', () => {
     const bound = tree('bound', 'scripts/kit/lib')
-    for (const dir of ['packages', 'apps'])
+    for (const dir of ['packages', 'apps', 'config'])
       cpSync(join(badToml, dir), join(bound, dir), { recursive: true })
-    for (const path of [`scripts/kit/${CHECKER}`, 'scripts/kit/lib/wrangler-d1.ts', CONFIG]) {
+    for (const path of [
+      `scripts/kit/${CHECKER}`,
+      'scripts/kit/lib/wrangler-d1.ts',
+      CONFIG,
+      ...LOADER_FILES,
+    ]) {
       mkdirSync(dirname(join(bound, path)), { recursive: true })
       cpSync(join(ROOT, path), join(bound, path))
     }

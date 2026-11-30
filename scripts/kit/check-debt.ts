@@ -15,9 +15,10 @@
  *
  * Does NOT prove: line-level git blame age, biome.json overrides, tools/scripts ignores.
  */
-import { spawnSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative, resolve, sep } from 'node:path'
+import { type KitApps, loadKitApps } from './lib/kit-apps.ts'
 
 // Gate scripts run outside Turbo task graph (same pattern as check-import-boundaries).
 const ROOT = resolve(process.env.DEBT_ROOT ?? join(import.meta.dirname, '../..'))
@@ -65,7 +66,7 @@ function isSourceFile(name: string): boolean {
   return SOURCE_EXT.has(name.slice(dot))
 }
 
-function walkSources(dir: string, out: string[]): void {
+function walkSources(dir: string, out: string[], omitted: ReadonlySet<string>): void {
   if (!existsSync(dir)) return
   let entries: string[]
   try {
@@ -76,13 +77,14 @@ function walkSources(dir: string, out: string[]): void {
   for (const ent of entries) {
     if (SKIP_DIRS.has(ent)) continue
     const abs = join(dir, ent)
+    if (omitted.has(abs)) continue
     let st: ReturnType<typeof statSync>
     try {
       st = statSync(abs)
     } catch {
       continue
     }
-    if (st.isDirectory()) walkSources(abs, out)
+    if (st.isDirectory()) walkSources(abs, out, omitted)
     else if (st.isFile() && isSourceFile(ent)) out.push(abs)
   }
 }
@@ -170,25 +172,30 @@ function fileStat(abs: string): ReturnType<typeof statSync> | null {
   }
 }
 
-function walkCeiling(dir: string, out: string[]): void {
+function walkCeiling(dir: string, out: string[], omitted: ReadonlySet<string>): void {
   if (!existsSync(dir)) return
   for (const entry of readdirSync(dir)) {
     if (SKIP_DIRS.has(entry)) continue
     const abs = join(dir, entry)
+    if (omitted.has(abs)) continue
     const st = fileStat(abs)
     if (!st) continue
-    if (st.isDirectory()) walkCeiling(abs, out)
+    if (st.isDirectory()) walkCeiling(abs, out, omitted)
     else if (CEILING_EXT.has(entry.slice(entry.lastIndexOf('.')))) out.push(abs)
   }
 }
 
-function hitsInFile(abs: string, prefix: string): CeilingHit[] {
+function liveCeilingHits(abs: string): CeilingHit[] {
   let text: string
   try {
     text = readFileSync(abs, 'utf8')
   } catch {
     return []
   }
+  return hitsInFile(relPosix(abs), text)
+}
+
+function hitsInFile(file: string, text: string): CeilingHit[] {
   const hits: CeilingHit[] = []
   const lines = text.split(/\r?\n/)
   for (let i = 0; i < lines.length; i++) {
@@ -196,16 +203,63 @@ function hitsInFile(abs: string, prefix: string): CeilingHit[] {
     if (!raw.includes('biome-ignore')) continue
     const debt = DEBT_RE.exec(raw)
     const slug = debt?.[1] ?? ''
-    if (!slug.startsWith(prefix)) continue
-    hits.push({ file: relPosix(abs), line: i + 1, slug })
+    if (slug) hits.push({ file, line: i + 1, slug })
   }
   return hits
 }
 
-function collectFamily(prefix: string): CeilingHit[] {
+function inheritedCeilingHits(commit: string, app: string): CeilingHit[] {
+  // Select candidate blobs in one Git process, then scan their bytes using the live rules.
+  const grep = spawnSync(
+    'git',
+    [
+      '--literal-pathspecs',
+      'grep',
+      '--full-name',
+      '--no-color',
+      '-l',
+      '-z',
+      '-a',
+      '-F',
+      '-e',
+      'biome-ignore',
+      commit,
+      '--',
+      `apps/${app}`,
+    ],
+    { cwd: ROOT, encoding: 'utf8' },
+  )
+  if (grep.error) throw grep.error
+  if (grep.status !== 0 && grep.status !== 1) {
+    throw new Error(`cannot read inherited markers for ${app}: ${grep.stderr.trim()}`)
+  }
+  const hits: CeilingHit[] = []
+  for (const object of grep.stdout.split('\0')) {
+    const path = object.slice(commit.length + 1)
+    if (!CEILING_EXT.has(path.slice(path.lastIndexOf('.')))) continue
+    if (
+      path
+        .split('/')
+        .slice(0, -1)
+        .some((dir) => SKIP_DIRS.has(dir))
+    )
+      continue
+    const text = execFileSync('git', ['cat-file', 'blob', object], { cwd: ROOT, encoding: 'utf8' })
+    for (const hit of hitsInFile(path, text)) hits.push(hit)
+  }
+  console.log(`debt:check: counted markers for omitted Kit App ${app} at the inherited commit`)
+  return hits
+}
+
+function collectCeilingHits(apps: KitApps, omitted: ReadonlySet<string>): CeilingHit[] {
   const files: string[] = []
-  for (const root of CEILING_ROOTS) walkCeiling(join(ROOT, root), files)
-  const hits = files.flatMap((abs) => hitsInFile(abs, prefix))
+  for (const root of CEILING_ROOTS) walkCeiling(join(ROOT, root), files, omitted)
+  const hits = files.flatMap(liveCeilingHits)
+  if (apps.inheritedCommit) {
+    for (const app of apps.omitted) {
+      for (const hit of inheritedCeilingHits(apps.inheritedCommit, app)) hits.push(hit)
+    }
+  }
   hits.sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : a.line - b.line))
   return hits
 }
@@ -249,9 +303,9 @@ function reportUncovered(hits: CeilingHit[]): boolean {
 }
 
 /** Ratchet: count must equal the ceiling. Over names every site; under names the new max. */
-function enforceCeilings(): boolean {
+function enforceCeilings(hits: CeilingHit[]): boolean {
   const loaded = loadCeilings()
-  const required = collectFamily(REQUIRED_FAMILY)
+  const required = hits.filter(({ slug }) => slug.startsWith(REQUIRED_FAMILY))
   if (loaded === 'missing') return reportMissingCeiling(required)
   if (loaded === 'bad') {
     console.error(`\nFAIL: ${CEILING_FILE} is missing or not a families list`)
@@ -260,9 +314,9 @@ function enforceCeilings(): boolean {
   const covered = new Set<string>()
   let hard = false
   for (const family of loaded.families) {
-    const hits = collectFamily(family.prefix)
-    for (const hit of hits) covered.add(`${hit.file}:${hit.line}`)
-    if (reportMismatch(family, hits)) hard = true
+    const familyHits = hits.filter(({ slug }) => slug.startsWith(family.prefix))
+    for (const hit of familyHits) covered.add(`${hit.file}:${hit.line}`)
+    if (reportMismatch(family, familyHits)) hard = true
   }
   const uncovered = required.filter((hit) => !covered.has(`${hit.file}:${hit.line}`))
   if (reportUncovered(uncovered)) hard = true
@@ -271,10 +325,10 @@ function enforceCeilings(): boolean {
 
 type DebtLine = { abs: string; rel: string; line: number; text: string }
 
-function collectScanFiles(): string[] {
+function collectScanFiles(omitted: ReadonlySet<string>): string[] {
   const files: string[] = []
   for (const root of SCAN_ROOTS) {
-    walkSources(join(ROOT, root), files)
+    walkSources(join(ROOT, root), files, omitted)
   }
   return files
 }
@@ -404,9 +458,11 @@ function main(): void {
     process.exit(2)
   }
 
-  const { untagged, debtLines } = scanSuppressions(collectScanFiles())
+  const apps = loadKitApps(ROOT, process.env)
+  const omitted = new Set(apps.omitted.map((name) => join(ROOT, 'apps', name)))
+  const { untagged, debtLines } = scanSuppressions(collectScanFiles(omitted))
   const { stale, gitFailures } = findStale(debtLines, expiryMode)
-  let hardFail = enforceCeilings()
+  let hardFail = enforceCeilings(collectCeilingHits(apps, omitted))
   if (reportGitFailures(gitFailures)) hardFail = true
   if (reportUntagged(untagged, untaggedMode)) hardFail = true
   if (reportStale(stale, expiryMode)) hardFail = true

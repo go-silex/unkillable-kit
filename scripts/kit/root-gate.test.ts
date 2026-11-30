@@ -20,6 +20,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { linkModules } from './lib/fixture-modules'
 import { readKitRoster } from './lib/kit-apps'
+import { resolveTreeIdentity } from './resolve-tree-identity.ts'
 import { gateEnv, gateFlags, recipeTasks, rootGateLaunch } from './root-gate-recipe'
 import { localTogether, toolingSeconds, toolingShardTasks, wideTasks } from './root-gate-tooling'
 
@@ -378,7 +379,8 @@ function liveCoverageShardJoin() {
     if (key.startsWith('GITHUB_') || key.startsWith('COVERAGE_')) delete env[key]
   }
   env.GITHUB_ACTIONS = 'true'
-  env.GITHUB_REPOSITORY = 'Roxabi/roxabi-boilerplate-cf'
+  // The checkout's own identity, from its origin: the D10 outer proof runs this in a Product.
+  env.GITHUB_REPOSITORY = resolveTreeIdentity({ root: repo, env }).identity
   env.GITHUB_RUN_ID = '12345'
   env.GITHUB_RUN_ATTEMPT = '1'
   const sha = command(repo, env, 'git', ['rev-parse', 'HEAD'])

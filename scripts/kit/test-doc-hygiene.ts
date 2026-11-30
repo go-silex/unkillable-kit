@@ -11,6 +11,8 @@ import {
 } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { createGateLaunch } from './lib/gate-launch'
+import { hermeticGitEnv } from './lib/hermetic-git.ts'
+import { declareOmission } from './lib/omission-fixture.ts'
 import { createSuite, run, tempDir } from './lib/self-test'
 
 const kitRoot = resolve(import.meta.dir, '../..')
@@ -26,12 +28,13 @@ const worsened = 'documentation budget worsened'
 const brokenLink = 'README.md:5: broken internal link: missing.md'
 const init = '--init-baseline'
 const regenerate = '--regenerate-baseline'
+const gitEnv = hermeticGitEnv()
 const line = (bytes: number) => `${'0'.repeat(bytes)}\n`
 
 function assertCase(name: string, expected: number, tree: string, marker: string, flag?: string) {
   suite.test(name, () => {
     const { code, stdout } = run('bun', [...gate.flags, scanner, ...(flag ? [flag] : [])], {
-      env: { ...process.env, DOC_HYGIENE_ROOT: tree },
+      env: { ...gitEnv, DOC_HYGIENE_ROOT: tree },
       mergeOutput: true,
     })
     assert.equal(code, expected, stdout)
@@ -51,6 +54,16 @@ function writeBase(tree: string) {
   for (const dir of ['.dev', 'docs/kit', 'config/kit'])
     mkdirSync(join(tree, dir), { recursive: true })
   writeFileSync(join(tree, baseline), '{}\n')
+  writeFileSync(
+    join(tree, 'config/kit/zero-edit-zones.json'),
+    '{"version":1,"protected_prefixes":["apps/example-api/","apps/starter-web/"],"omittable_apps":["starter-web"]}\n',
+  )
+  writeFileSync(join(tree, 'package.json'), '{}\n')
+  for (const app of ['example-api', 'starter-web']) {
+    const dir = join(tree, 'apps', app)
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: app }))
+  }
   writeFileSync(
     join(tree, '.dev/stack.yml'),
     `schema_version: "1.0"
@@ -108,6 +121,62 @@ function fixture(dir: string) {
   return tree
 }
 
+function git(tree: string, ...args: string[]): string {
+  const { code, stdout, stderr } = run(
+    'git',
+    ['-c', 'user.name=Doc Fixture', '-c', 'user.email=docs@example.test', ...args],
+    { cwd: tree, env: gitEnv },
+  )
+  assert.equal(code, 0, stdout + stderr)
+  return stdout.trim()
+}
+
+function checkOmittedLinks(tree: string): void {
+  writeFileSync(join(tree, 'apps/starter-web/quick start.md'), '# Quick start\n')
+  const carriedGuide = 'apps/example-api/kit-guide.md'
+  writeFileSync(join(tree, carriedGuide), '# Kit guide\n')
+  git(tree, 'init', '-q')
+  git(tree, 'add', '-A')
+  git(tree, 'commit', '-qm', 'Kit fixture')
+  declareOmission(tree, git(tree, 'rev-parse', 'HEAD'), ['starter-web'])
+  unlinkSync(join(tree, carriedGuide))
+  git(tree, 'add', '-A')
+  git(tree, 'commit', '-qm', 'Product omits starter-web')
+
+  const readme = join(tree, 'README.md')
+  appendFileSync(readme, '[Guide](apps/starter-web/quick%20start.md#quick-start)\n')
+  appendFileSync(
+    readme,
+    '[Directory](apps/starter-web/) [Carried](apps/example-api/package.json)\n',
+  )
+  assertCase(
+    'Kit links to omitted files and directories use inherited tree',
+    0,
+    tree,
+    'omitted Kit App starter-web',
+  )
+
+  const inheritedLink = '[Typo](../../apps/starter-web/missing.md)\n'
+  appendFileSync(join(tree, index), inheritedLink)
+  assertCase(
+    'missing inherited link is broken',
+    1,
+    tree,
+    'broken internal link: ../../apps/starter-web/missing.md',
+  )
+  writeFileSync(
+    join(tree, index),
+    readFileSync(join(tree, index), 'utf8').replace(inheritedLink, ''),
+  )
+  appendFileSync(readme, `[Missing carried path](${carriedGuide})\n`)
+  assertCase(
+    'missing carried link is broken in a Product with omissions',
+    1,
+    tree,
+    `broken internal link: ${carriedGuide}`,
+  )
+}
+
 try {
   writeBase(base)
   const malformed = fixture('malformed-baseline')
@@ -122,6 +191,7 @@ try {
   const broken = fixture('broken-link')
   appendFileSync(join(broken, 'README.md'), '\n[Broken](missing.md)\n')
   assertCase('broken internal link', 1, broken, brokenLink)
+  checkOmittedLinks(fixture('mixed-omission'))
 
   const standard = fixture('missing-standard')
   appendFileSync(join(standard, '.dev/stack.yml'), '  absent: docs/kit/absent.md\n')

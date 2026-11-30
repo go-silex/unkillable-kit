@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import {
   accessSync,
   constants,
+  cpSync,
   mkdirSync,
   readFileSync,
   rmSync,
@@ -10,6 +11,8 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { copyLoader, declareOmission } from './lib/omission-fixture.ts'
+import { git, write } from './lib/quality-gate-fixture.ts'
 import { createSuite, tempDir } from './lib/self-test'
 
 // CP-KNIP: a product's shadow file must not replace the protected knip.ts.
@@ -93,6 +96,47 @@ function details({ code, stdout, stderr }: KnipResult) {
   return `rc=${code}\n${stdout}\n${stderr}`
 }
 
+function probeWorkspaceOverride(omitted: string) {
+  const tree = join(tmp, `omit-${omitted}`)
+  const apps = ['example-web', 'mcp-example']
+  write(join(tree, 'package.json'), '{"workspaces":["apps/*"]}\n')
+  write(
+    join(tree, 'config/kit/zero-edit-zones.json'),
+    JSON.stringify({
+      version: 1,
+      protected_prefixes: apps.map((app) => `apps/${app}/`),
+      omittable_apps: apps,
+    }),
+  )
+  for (const app of apps)
+    write(join(tree, 'apps', app, 'package.json'), JSON.stringify({ name: `@kit/${app}` }))
+  mkdirSync(join(tree, 'scripts/kit/lib'), { recursive: true })
+  cpSync(join(kitRoot, 'knip.ts'), join(tree, 'knip.ts'))
+  copyLoader(kitRoot, tree)
+  git(tree, 'init', '-q')
+  git(tree, 'add', '.')
+  const identity = ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid']
+  git(tree, ...identity, 'commit', '-qm', 'Kit')
+  const commit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: tree, encoding: 'utf8' }).trim()
+  declareOmission(tree, commit, [omitted])
+  git(tree, 'add', '-A')
+  git(tree, ...identity, 'commit', '-qm', 'Product')
+  const result = spawnSync(
+    process.execPath,
+    [
+      '--no-env-file',
+      '-e',
+      `import config from './knip.ts'; console.log(JSON.stringify(config.workspaces))`,
+    ],
+    { cwd: tree, encoding: 'utf8' },
+  )
+  if (result.error) throw result.error
+  assert.equal(result.status, 0, result.stderr)
+  const log = result.stdout.trimEnd().split('\n')
+  const workspaces: Record<string, unknown> = JSON.parse(log.pop() ?? '')
+  return { log, workspaces }
+}
+
 try {
   console.log('== CP-KNIP config pin ==')
   const base = runKnip(plant('base'), true)
@@ -135,6 +179,19 @@ try {
       },
     )
   }
+  suite.test('example-web override disappears only when example-web is omitted', () => {
+    const absent = probeWorkspaceOverride('example-web')
+    const present = probeWorkspaceOverride('mcp-example')
+    assert.deepEqual(absent.log, [
+      'knip: skipped workspace override for omitted Kit App example-web',
+    ])
+    assert.deepEqual(present.log, [])
+    const { 'apps/example-web': web, ...remaining } = present.workspaces
+    assert.deepEqual(web, { ignoreIssues: { 'src/lib/flows.ts': ['exports', 'types'] } })
+    assert.deepEqual(absent.workspaces, remaining)
+    assert.ok(Object.hasOwn(remaining, '.'))
+    assert.ok(Object.hasOwn(remaining, 'packages/ui'))
+  })
   suite.finish()
 } finally {
   rmSync(tmp, { recursive: true, force: true })

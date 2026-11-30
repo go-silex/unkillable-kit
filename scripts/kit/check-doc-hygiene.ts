@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 /** Documentation SSoT and local Markdown-link hygiene. No network access. */
+import { spawnSync } from 'node:child_process'
 import {
   existsSync,
   readdirSync,
@@ -9,6 +10,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { dirname, join, relative, resolve, sep } from 'node:path'
+import { isUnderKitApp, type KitApps, loadKitApps } from './lib/kit-apps.ts'
 
 const ROOT = realpathSync(
   resolve(process.env.DOC_HYGIENE_ROOT ?? join(import.meta.dirname, '../..')),
@@ -216,28 +218,56 @@ function ignoredLink(link: Link): boolean {
   return link.raw.startsWith('<') && !/[/.]/.test(target)
 }
 
-function resolveLink(source: string, link: Link, diagnose: boolean): string | null {
+type InheritedLinkCheck = (path: string) => boolean | undefined
+
+// Only called for the Kit-owned Markdown collected below, never for Product docs.
+function inheritedLinkCheck({ omitted, inheritedCommit }: KitApps): InheritedLinkCheck | undefined {
+  if (!inheritedCommit) return
+  const announced = new Set<string>()
+  return (path) => {
+    const app = omitted.find((name) => isUnderKitApp(path, name))
+    if (!app) return
+    const result = spawnSync('git', ['cat-file', '-t', `${inheritedCommit}:${path}`], {
+      cwd: ROOT,
+      encoding: 'utf8',
+    })
+    if (result.status !== 0 || !/^(?:blob|tree)\n$/.test(result.stdout)) return false
+    if (!announced.has(app)) {
+      console.log(`doc:check: resolved links for omitted Kit App ${app} at the inherited commit`)
+      announced.add(app)
+    }
+    return true
+  }
+}
+
+function resolveLink(
+  source: string,
+  link: Link,
+  inherited: InheritedLinkCheck | undefined,
+): string | null {
   if (ignoredLink(link)) return null
   const pathPart = link.target.split('#', 1)[0].split('?', 1)[0]
   let decoded: string
   try {
     decoded = decodeURIComponent(pathPart)
   } catch {
-    if (diagnose) report(rel(source), link.line, `invalid URL encoding in link: ${link.target}`)
+    report(rel(source), link.line, `invalid URL encoding in link: ${link.target}`)
     return null
   }
   const absolute = resolve(dirname(source), decoded)
   if (!isInside(absolute)) {
-    if (diagnose) report(rel(source), link.line, `link escapes repository: ${link.target}`)
+    report(rel(source), link.line, `link escapes repository: ${link.target}`)
     return null
   }
-  if (!existsSync(absolute)) {
-    if (diagnose) report(rel(source), link.line, `broken internal link: ${link.target}`)
+  const inheritedTarget = inherited?.(rel(absolute))
+  if (!(inheritedTarget ?? existsSync(absolute))) {
+    report(rel(source), link.line, `broken internal link: ${link.target}`)
     return absolute
   }
+  if (inheritedTarget) return absolute
   const actual = realpathSync(absolute)
   if (!isInside(actual)) {
-    if (diagnose) report(rel(source), link.line, `link resolves outside repository: ${link.target}`)
+    report(rel(source), link.line, `link resolves outside repository: ${link.target}`)
     return null
   }
   return actual
@@ -384,34 +414,26 @@ function checkBudget(markdown: string[], mode: string): void {
   }
 }
 
-function checkAllLinks(markdown: string[]): {
-  linksByFile: Map<string, Link[]>
-  checkedLinks: number
-} {
-  const linksByFile = new Map<string, Link[]>()
+function checkAllLinks(markdown: string[], inherited: InheritedLinkCheck | undefined) {
+  const indexPath = join(ROOT, INDEX)
+  const indexed = new Set<string>()
   let checkedLinks = 0
   for (const file of markdown) {
-    const links = markdownLinks(file)
-    linksByFile.set(file, links)
-    for (const link of links) {
+    for (const link of markdownLinks(file)) {
       if (!ignoredLink(link)) checkedLinks += 1
-      resolveLink(file, link, true)
+      const target = resolveLink(file, link, inherited)
+      if (file === indexPath && target !== null) indexed.add(target)
     }
   }
-  return { linksByFile, checkedLinks }
+  return { indexed, checkedLinks }
 }
 
-function checkIndexCoverage(markdown: string[], linksByFile: Map<string, Link[]>): void {
+function checkIndexCoverage(markdown: string[], indexed: Set<string>): void {
   const indexPath = join(ROOT, INDEX)
   if (!existsSync(indexPath)) {
     report(INDEX, 1, 'central documentation index is missing')
     return
   }
-  const indexed = new Set(
-    (linksByFile.get(indexPath) ?? markdownLinks(indexPath))
-      .map((link) => resolveLink(indexPath, link, false))
-      .filter((path): path is string => path !== null),
-  )
   for (const file of markdown) {
     if (
       rel(file).startsWith('docs/kit/') &&
@@ -445,10 +467,11 @@ function main(): void {
     process.exitCode = 1
     return
   }
+  const apps = loadKitApps(ROOT, process.env)
   const standards = parseStack()
   const markdown = collectMarkdownFiles()
-  const { linksByFile, checkedLinks } = checkAllLinks(markdown)
-  checkIndexCoverage(markdown, linksByFile)
+  const { indexed, checkedLinks } = checkAllLinks(markdown, inheritedLinkCheck(apps))
+  checkIndexCoverage(markdown, indexed)
   checkBudget(markdown, mode)
   finishDocHygiene(standards.length, markdown.length, checkedLinks)
 }

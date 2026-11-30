@@ -1,4 +1,11 @@
+import { dirname } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import type { KnipConfig } from 'knip'
+import { loadKitApps } from './scripts/kit/lib/kit-apps.ts'
+
+const { carried, omitted } = loadKitApps(dirname(fileURLToPath(import.meta.url)))
+if (omitted.includes('example-web'))
+  console.log('knip: skipped workspace override for omitted Kit App example-web')
 
 const config: KnipConfig = {
   // Workers runtime modules (`cloudflare:workers`, `cloudflare:workflows`) are not npm
@@ -60,12 +67,14 @@ const config: KnipConfig = {
       // Knip's Lefthook plugin reads only lefthook.yml `run` strings, not that script.
       ignoreDependencies: ['@commitlint/cli'],
     },
-    'apps/example-web': {
-      // Public client types/constants for the flows console; call sites land with Roxabi/roxabi-boilerplate-cf#288.
-      ignoreIssues: {
-        'src/lib/flows.ts': ['exports', 'types'],
+    ...(carried.includes('example-web') && {
+      'apps/example-web': {
+        // Public client types/constants for the flows console; call sites land with Roxabi/roxabi-boilerplate-cf#288.
+        ignoreIssues: {
+          'src/lib/flows.ts': ['exports', 'types'],
+        },
       },
-    },
+    }),
     'packages/ui': {
       // Typecheck sentinel for `@/*` without baseUrl. Not a runtime export.
       entry: ['src/paths-smoke.ts'],

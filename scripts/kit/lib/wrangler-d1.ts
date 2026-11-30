@@ -6,13 +6,22 @@
  * Unreadable, unparseable or non-string values throw: callers fail closed.
  *
  * Shared by check-wrangler-migrations-dir.ts (CP-KIT-SCHEMA) and check-migrations-contract.ts
- * (CP-MIGRATION-CONTRACT) so both gates find the same configs and see the same directories.
+ * (CP-MIGRATION-CONTRACT), including the omitted App prefixes both gates refuse to enter.
  * CLI: `bun scripts/kit/lib/wrangler-d1.ts <file>` prints one directory per line;
  *      `bun scripts/kit/lib/wrangler-d1.ts --configs <root>` prints one config path per line.
  *      Exit 1 + message on error.
  */
-import { lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync } from 'node:fs'
-import { isAbsolute, join } from 'node:path'
+import {
+  existsSync,
+  lstatSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  realpathSync,
+  statSync,
+} from 'node:fs'
+import { basename, isAbsolute, join, resolve } from 'node:path'
+import { loadKitApps } from './kit-apps.ts'
 
 /** Wrangler config basenames: wrangler.toml|json|jsonc and wrangler.<name>.toml|json|jsonc. */
 const WRANGLER_CONFIG = /^wrangler(\.[^/]+)?\.(toml|json|jsonc)$/
@@ -40,21 +49,82 @@ export function wranglerRealpath(path: string): string {
   return utf8(realpathSync(path, { encoding: 'buffer' }), JSON.stringify(path))
 }
 
-/** Every wrangler config under `root`, recursively, sorted; dependency and build dirs skipped. */
-export function wranglerConfigs(root: string): string[] {
+/** Sorted config paths; skip dependency/build dirs and exact excluded paths before descent. */
+export function wranglerConfigs(
+  root: string,
+  excluded?: ReadonlySet<string>,
+  guard?: JournalPathGuard,
+): string[] {
   const out: string[] = []
   const walk = (dir: string) => {
     for (const bytes of readdirSync(dir, { encoding: 'buffer' })) {
       const name = utf8(bytes, JSON.stringify(dir))
       const p = join(dir, name)
+      if (SKIPPED_DIRS.has(name) || excluded?.has(p)) continue
       const e = lstatSync(p)
-      if (e.isDirectory()) {
-        if (!SKIPPED_DIRS.has(name)) walk(p)
-      } else if (e.isFile() && WRANGLER_CONFIG.test(name)) out.push(p)
+      if (e.isDirectory()) walk(p)
+      else if ((e.isFile() || (guard && e.isSymbolicLink())) && WRANGLER_CONFIG.test(name))
+        out.push(p)
     }
   }
   walk(root)
-  return out.sort()
+  out.sort()
+  if (guard) {
+    const cwd = process.cwd()
+    for (const file of out) resolveMissing(cwd, file, guard)
+  }
+  return out
+}
+
+export type JournalPathGuard = (path: string, original: string) => void
+
+/** Discovery and path resolution must both stop at an omitted App's root. */
+export function wranglerOmissionPolicy(
+  root: string,
+  omitted: readonly string[] = loadKitApps(root).omitted,
+) {
+  const appsDir = join(root, 'apps')
+  const excluded = new Set(omitted.map((app) => join(appsDir, app)))
+  if (!omitted.length)
+    return {
+      configs: (scanRoot = root) => wranglerConfigs(scanRoot),
+      excluded,
+      omitted,
+      guard: undefined,
+    }
+
+  const physicalApps = wranglerRealpath(appsDir)
+  const blocked = new Set(omitted.map((app) => join(physicalApps, app)))
+  for (const app of omitted) blocked.add(resolve(appsDir, app))
+
+  function guard(path: string, original: string): void {
+    for (const prefix of blocked)
+      if (path === prefix || path.startsWith(`${prefix}/`))
+        throw new Error(
+          `refuses a migration journal under omitted Kit App ${basename(prefix)}: ${original}`,
+        )
+  }
+  return {
+    configs: (scanRoot = root) => wranglerConfigs(scanRoot, excluded, guard),
+    excluded,
+    omitted,
+    guard,
+  }
+}
+
+/** Wrangler D1 journals are flat: these are the SQL entries in apply order. */
+export function journalSqlNames(dir: string, guard?: JournalPathGuard): string[] {
+  if (!(existsSync(dir) && statSync(dir).isDirectory())) return []
+  const names = readdirSync(dir)
+    .filter((name) => name.endsWith('.sql'))
+    .sort()
+  if (guard) {
+    for (const name of names) {
+      const entry = join(dir, name)
+      statSync(resolveMissing(dir, entry, guard))
+    }
+  }
+  return names
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
@@ -109,7 +179,11 @@ function isSymlinkOrMissing(candidate: string): boolean {
 
 // Resolve each component before applying the next `..`: lexical normalization before
 // following a symlink can turn a forbidden path into an apparently safe one.
-export function resolveMissing(base: string, input: string): string {
+export function resolveMissing(
+  base: string,
+  input: string,
+  checkComponent?: JournalPathGuard,
+): string {
   const parts = (isAbsolute(input) ? input : `${base}/${input}`).split('/')
   const resolved: string[] = []
   let links = 0
@@ -121,6 +195,7 @@ export function resolveMissing(base: string, input: string): string {
       continue
     }
     const candidate = `/${[...resolved, part].join('/')}`
+    checkComponent?.(candidate, input)
     if (!isSymlinkOrMissing(candidate)) {
       resolved.push(part)
       continue
@@ -138,7 +213,9 @@ if (import.meta.main) {
     if (process.argv[2] === '--resolve') {
       console.log(resolveMissing(process.argv[3] ?? '', process.argv[4] ?? ''))
     } else if (process.argv[2] === '--configs') {
-      for (const f of wranglerConfigs(process.argv[3] ?? '.')) console.log(f)
+      const root = process.argv[3] ?? '.'
+      const policy = wranglerOmissionPolicy(root)
+      for (const f of policy.configs()) console.log(f)
     } else {
       for (const d of d1MigrationDirs(process.argv[2] ?? '')) console.log(d)
     }
