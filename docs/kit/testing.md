@@ -63,8 +63,8 @@ returns and prints as one block, `validate:full` first; one failure refuses the 
 record Git passes deletes a remote ref, the push sends no object of this repository and the lane
 script runs no lane; the upstream guard and the secret scan still run. Any other record, no
 record, an invalid ref name or a missing remote name keeps both lanes, and so does a gitlink in
-the index, in a commit that the remote's tracking refs lack, or a submodule Git directory:
-recursion may push submodule commits. A SHA-256 record keeps the checkout check, which refuses it.
+the index or another repository in the worktree, ignored or not: a recursive push may send its
+commits. A SHA-256 record keeps the checkout check, which refuses it.
 
 The two lanes then share one checkout while `validate:full` writes into it: build outputs,
 coverage, Wrangler state and its compose proof. So a tooling self-test works on fixtures and on
