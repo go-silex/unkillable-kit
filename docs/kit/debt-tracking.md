@@ -12,10 +12,10 @@ Biome / TypeScript strictness will tighten (plan 007 Phase C). Silent `biome-ign
 `@ts-expect-error` accumulate into invisible debt. This policy **surfaces** untagged and
 stale markers on stderr so debt is **visible and reviewable**.
 
-**Honest defaults:** untagged suppressions **fail** (exit 1). Expiry stays **warn**
-(exit 0) — a green `validate:full` does **not** prove stale debt is gone until
-`DEBT_EXPIRY_MODE=fail`. Expiry uses a **file last-commit proxy** (any meaningful
-touch resets the clock), not line-level blame.
+**Root gate defaults:** untagged suppressions **fail** (exit 1); expiry only **warns**.
+For strict expiry, run `DEBT_EXPIRY_MODE=fail bun run debt:check` directly. Expiry uses
+the file's last commit (a meaningful touch resets the clock), not line-level blame.
+The Root gate ignores inherited debt policy overrides. Direct checks still accept these options.
 
 **Checker reliability:** `warn` tolerates **stale debt**, not an inability to determine it. When expiry needs a Git lookup for an unpinned marker, unavailable Git, a failing Git command, or nonempty invalid Git output is a hard check failure (exit 1), never a clean result. `off`, hard-pinned markers, and scans with no eligible marker do not preflight Git; a successful Git query with empty output means the file has no history and is not stale.
 
@@ -76,7 +76,7 @@ DEBT_EXPIRY_MODE=fail bun run debt:check
 bun run test:debt               # CP-DEBT self-test (temp tree)
 ```
 
-Wired into `validate:full` (untagged fail, expiry warn — stale debt does not block until `DEBT_EXPIRY_MODE=fail`; a required Git lookup failure always blocks).
+`validate:full` uses the checkout's scanner defaults. A required Git lookup failure always blocks.
 
 ---
 

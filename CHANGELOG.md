@@ -54,6 +54,11 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   `bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install scripts/kit/kit-schema-sync.ts`,
   keeping all arguments. Point any root-discovery probes at the new `.ts` file as well.
   The old path forwards until Products migrate (go-silex/unkillable-kit#308).
+- Root gate tasks drop inherited `ROOT`, `*_ROOT`, and `QG_*`, including quality-check opt-outs.
+  They also drop Git checkout, object-store and ancestry overrides; repository identity outside
+  GitHub Actions; debt and extraction policy overrides; alternate zero-edit zones and AGENTS
+  files; and harness overrides and file-length scratch state. Direct scanner calls still accept
+  fixture settings (go-silex/unkillable-kit#273).
 - **Product action:** `bun run zero-edit` now runs on Bun. Use the existing `bun run` commands
   for the migrated scanners and keep the inherited pre-push hooks (go-silex/unkillable-kit#306).
 

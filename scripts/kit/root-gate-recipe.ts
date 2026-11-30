@@ -14,6 +14,40 @@ export const gateFlags = ['--no-env-file', '--config=config/kit/bunfig.gates.tom
 /** The launch every lane recipe (`validate:full`, `validate:tooling`) starts with. */
 export const rootGateLaunch = `bun ${gateFlags.join(' ')} run scripts/kit/root-gate.ts`
 
+export const scannerEnvOverrides = [
+  // Debt settings must not downgrade suppressions or disable or defer expiry checks.
+  'DEBT_UNTAGGED_MODE',
+  'DEBT_EXPIRY_MODE',
+  'DEBT_EXPIRY_MONTHS',
+  // Extraction and zero-edit must enforce the checkout's rules, not invoker policy.
+  'EXTRACT_ORPHAN_FAIL',
+  'EXTRACT_MODE',
+  'EXTRACT_HARNESS_SENTINEL',
+  'ZERO_EDIT_ZONES_FILE',
+  'ZERO_EDIT_MODE',
+  'ZERO_EDIT_HARNESS_SENTINEL',
+  // The Root gate checks this checkout's AGENTS.md, not an alternate file.
+  'AGENTS_ADR_FILE',
+  // A staged file list is internal scratch state, never an inherited cleanup target.
+  'STAGED_NUL',
+  // Check this checkout and its history; keep GIT_INDEX_FILE and GIT_CONFIG_*.
+  'GIT_DIR',
+  'GIT_WORK_TREE',
+  'GIT_COMMON_DIR',
+  'GIT_GRAFT_FILE',
+  'GIT_REPLACE_REF_BASE',
+  'GIT_OBJECT_DIRECTORY',
+  'GIT_ALTERNATE_OBJECT_DIRECTORIES',
+] as const
+
+export function isRootEnvName(name: string): boolean {
+  return name === 'ROOT' || name.endsWith('_ROOT')
+}
+
+export function isQualityGateEnvName(name: string): boolean {
+  return name.startsWith('QG_')
+}
+
 /**
  * The environment of a task. Bun reads `BUN_OPTIONS` in every runtime, so `--no-env-file` there
  * keeps a cwd `.env` out of every Bun runtime that the task starts with its inherited environment,
@@ -22,11 +56,19 @@ export const rootGateLaunch = `bun ${gateFlags.join(' ')} run scripts/kit/root-g
  */
 export function gateEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   const invoker = env.ROOT_GATE_INVOKER_BUN_OPTIONS ?? env.BUN_OPTIONS ?? ''
-  return {
+  const taskEnv: NodeJS.ProcessEnv = {
     ...env,
     ROOT_GATE_INVOKER_BUN_OPTIONS: invoker,
     BUN_OPTIONS: [invoker, '--no-env-file'].filter(Boolean).join(' '),
   }
+  for (const name of Object.keys(taskEnv)) {
+    // Quality gate recipes and checkout config set their own modes, caps and exemptions.
+    if (isRootEnvName(name) || isQualityGateEnvName(name)) delete taskEnv[name]
+  }
+  for (const name of scannerEnvOverrides) delete taskEnv[name]
+  // A stale deployment identity must not override local checkout discovery.
+  if (env.GITHUB_ACTIONS !== 'true') delete taskEnv.GITHUB_REPOSITORY
+  return taskEnv
 }
 
 /**
