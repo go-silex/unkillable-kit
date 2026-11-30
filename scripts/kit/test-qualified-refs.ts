@@ -249,6 +249,18 @@ try {
   )
   writeFileSync(join(traversal, 'src/other.ts'), '// see #12\n') // qualified-refs:ignore — fixture data
   expectScan('source-traversal', traversal, 2, 'invalid catalog file')
+  // Only the D9 source shares the exemption: a catalog naming another root has it scanned.
+  const elsewhere = 'apps/product-api/sql'
+  const outside = join(tmp, 'source-elsewhere')
+  mkdirSync(join(outside, elsewhere), { recursive: true })
+  mkdirSync(join(outside, 'config/kit'), { recursive: true })
+  git(outside, 'init', '-q')
+  writeFileSync(
+    join(outside, 'config/kit/kit-schema-modules.json'),
+    JSON.stringify({ version: 1, source_root: elsewhere, modules: [init] }),
+  )
+  writeFileSync(join(outside, elsewhere, init.file), '-- see #123\n') // qualified-refs:ignore — fixture data
+  expectScan('source-elsewhere', outside, 1, `${elsewhere}/${init.file}:1: bare issue reference`)
   // A cwd .env or bunfig preload can re-point the root unless package.json's flags close it.
   launch.assertLaunch(suite, tmp, 'QUALIFIED_REFS_ROOT', join(tmp, 'md-bare'), mdBareMarker)
 

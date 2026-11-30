@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs'
 
 export const idPattern = /^[A-Za-z0-9_]+$/
+/** The Kit SQL source: the directory `@kit/db/kit-schema` reads (ADR-0027 D9). */
+export const KIT_SCHEMA_SOURCE = 'packages/db/kit-schema'
 const shaPattern = /^[0-9a-f]{64}$/
 const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 

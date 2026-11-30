@@ -476,11 +476,17 @@ import '@kit/core/tool/exact'
     ].join('\n'),
   )
   put(r7spelled, 'packages/core/test/helper.cjs', "require('../../../apps/starter-api/x')\n")
+  put(
+    r7spelled,
+    'packages/core/src/build/reader.test.ts',
+    "const toml = new URL('../../../../apps/starter-api/wrangler.toml', import.meta.url)\n",
+  )
   for (const [name, marker] of [
     ['doubled slash', 'R7 packages/core/src/manifest.test.ts:1 → apps/starter-api$'],
     ['dot segment', 'R7 packages/core/src/manifest.test.ts:2 → apps/starter-api$'],
     ['parent segment', 'R7 packages/core/src/manifest.test.ts:3 → apps/starter-api$'],
     ['.cjs helper', 'R7 packages/core/test/helper.cjs:1 → apps/starter-api$'],
+    ['nested build directory', 'R7 packages/core/src/build/reader.test.ts:1 → apps/starter-api$'],
   ])
     assertCase(`11f R7 ${name} names the Kit App → 1`, 1, r7spelled, marker)
   const r7ok = join(tmp, 'r7ok')
@@ -493,10 +499,14 @@ import '@kit/core/tool/exact'
       "const product = 'apps/acme-api/migrations'",
       "const longer = 'apps/example-api-fixture/x'",
       "const prefixed = 'myapps/example-api'",
+      "const url = 'https://service.test/v1/apps/starter-api/jobs'",
+      "const local = new URL('./fixtures/apps/starter-api/seed.sql', import.meta.url)",
       '',
     ].join('\n'),
   )
-  assertCase('11d R7 synthetic, Product and longer names → 0', 0, r7ok)
+  put(r7ok, 'packages/core/dist/index.js', "// built from '../../apps/example-api/x'\n")
+  put(r7ok, 'packages/core/coverage/sorter.js', "// '../../apps/example-api/x'\n")
+  assertCase('11d R7 synthetic, Product, URL, local and build-output paths → 0', 0, r7ok)
   rmSync(join(r7ok, 'config/kit/zero-edit-zones.json'))
   assertCase('11e R7 without zones fails closed → 2', 2, r7ok, 'zero-edit-zones.json')
 } finally {

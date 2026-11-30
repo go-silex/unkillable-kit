@@ -7,6 +7,7 @@ import {
   copyFileSync,
   cpSync,
   existsSync,
+  linkSync,
   mkdirSync,
   readFileSync,
   renameSync,
@@ -712,28 +713,39 @@ DROP TABLE "jobs";`,
   plant(tree, 'config/product/inheritance.json', '{"version":1}')
   rmSync(join(tree, 'apps'), { recursive: true })
   expect('product without example-api: a dangling source link fails', 1, tree, linked)
+  const ownCopy = `${M}/0001_init.sql\n  is not its own regular file`
   tree = newTree('kit-journal-link')
   rmSync(join(tree, M, '0001_init.sql'))
   symlinkSync(join('../../..', S, '0001_init.sql'), join(tree, M, '0001_init.sql'))
+  expect('kit: a journal copy linked to the source fails', 1, tree, ownCopy)
+  rmSync(join(tree, M, '0001_init.sql'))
+  linkSync(join(tree, S, '0001_init.sql'), join(tree, M, '0001_init.sql'))
+  expect('kit: a journal copy hard-linked to the source fails', 1, tree, ownCopy)
+  tree = newTree('kit-journal-dir-link')
+  renameSync(join(tree, M), join(tree, 'journal-copy'))
+  symlinkSync(join('../..', 'journal-copy'), join(tree, M))
   expect(
-    'kit: a journal copy linked to the source fails',
+    'kit: a journal reached through a symlink fails',
     1,
     tree,
-    `${M}/0001_init.sql\n  is not a regular file`,
+    'Kit journal is reached through',
   )
   tree = newTree('kit-source-dir-link')
   renameSync(join(tree, S), join(tree, 'elsewhere'))
   symlinkSync(join('../..', 'elsewhere'), join(tree, S))
   expect('a source reached through a symlink fails', 1, tree, 'reached through a symlink')
-  tree = newTree('kit-source-root-journal')
-  const atJournal = { ...JSON.parse(readFileSync(join(tree, CATALOG), 'utf8')), source_root: M }
-  plant(tree, CATALOG, JSON.stringify(atJournal))
-  expect(
-    'a source_root naming the App journal fails',
-    1,
-    tree,
-    'is not Package data under packages/',
-  )
+  // The gate judges the directory @kit/db/kit-schema reads, never another copy.
+  const notSource = `is not ${S}, the directory @kit/db/kit-schema reads`
+  for (const [label, root] of [
+    ['the App journal', M],
+    ['another Package directory', 'packages/db/alternate'],
+  ]) {
+    tree = newTree(`kit-source-root-${label.split(' ').at(-1)}`)
+    cpSync(join(tree, S), join(tree, root), { recursive: true, force: false })
+    const moved = { ...JSON.parse(readFileSync(join(tree, CATALOG), 'utf8')), source_root: root }
+    plant(tree, CATALOG, JSON.stringify(moved))
+    expect(`a source_root naming ${label} fails`, 1, tree, notSource)
+  }
 
   // Kit only: the journal holds a byte-identical copy of every catalogued module.
   tree = newTree('kit-journal-copy')

@@ -41,6 +41,8 @@ const SKIP_DIRS = new Set([
   '.turbo',
   'build',
 ])
+/** Build outputs sit at a Package root; deeper, a directory with one of these names is source. */
+const ARTIFACT_DIRS = new Set(['dist', 'build', 'coverage'])
 
 /** Bare specifiers forbidden under apps/example-web (R4). */
 const WORKER_BAR_IMPORTS = new Set(['cloudflare:workers', 'cloudflare:email'])
@@ -75,7 +77,12 @@ function isCodeFile(name: string): boolean {
   return dot >= 0 && CODE_EXT.has(name.slice(dot))
 }
 
-function walkSources(dir: string, out: string[], accept = isSourceFile): void {
+function walkSources(
+  dir: string,
+  out: string[],
+  accept = isSourceFile,
+  skip = (ent: string, _parent: string) => SKIP_DIRS.has(ent),
+): void {
   if (!existsSync(dir)) return
   let entries: string[]
   try {
@@ -84,7 +91,7 @@ function walkSources(dir: string, out: string[], accept = isSourceFile): void {
     return
   }
   for (const ent of entries) {
-    if (SKIP_DIRS.has(ent)) continue
+    if (skip(ent, dir)) continue
     const abs = join(dir, ent)
     let st: ReturnType<typeof statSync>
     try {
@@ -92,28 +99,36 @@ function walkSources(dir: string, out: string[], accept = isSourceFile): void {
     } catch {
       continue
     }
-    if (st.isDirectory()) walkSources(abs, out, accept)
+    if (st.isDirectory()) walkSources(abs, out, accept, skip)
     else if (st.isFile() && accept(ent)) out.push(abs)
   }
 }
 
 /**
- * R7: a literal path naming `apps/<kit app>`, anywhere in the file (ADR-0027 D9). Each run of
- * path characters is normalized first, so `apps//x`, `apps/./x` and `apps/y/../x` name `apps/x`.
+ * R7: a literal path into `apps/<kit app>` (ADR-0027 D9): after normalization it starts at the Kit
+ * root, after `/` or `../` steps. So `apps//x`, `apps/./x`, `apps/y/../x` and `../../apps/x` name
+ * `apps/x`; a URL path such as `https://h/v1/apps/x` or a Package-local `./fixtures/apps/x` does not.
  */
 function kitAppPathViolations(root: string, kitApps: string[]): Violation[] {
   const names = kitApps.map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')
-  const kitApp = new RegExp(`(?:^|/)(apps/(?:${names}))(?:/|$)`)
+  const kitApp = new RegExp(`^(?:/|(?:\\.\\./)*)(apps/(?:${names}))(?:/|$)`)
+  const packages = join(root, 'packages')
   const files: string[] = []
-  walkSources(join(root, 'packages'), files, isCodeFile)
+  walkSources(
+    packages,
+    files,
+    isCodeFile,
+    (ent, parent) =>
+      SKIP_DIRS.has(ent) && (!ARTIFACT_DIRS.has(ent) || dirname(parent) === packages),
+  )
   const violations: Violation[] = []
   for (const abs of files) {
     const file = relPosix(root, abs)
     readFileSync(abs, 'utf8')
       .split('\n')
       .forEach((text, i) => {
-        for (const [run] of text.matchAll(/[\w./-]*apps\/[\w./-]*/g)) {
-          const hit = kitApp.exec(posix.normalize(run))?.[1]
+        for (const [run] of text.matchAll(/[\w./-]+/g)) {
+          const hit = run.includes('apps/') && kitApp.exec(posix.normalize(run))?.[1]
           if (!hit) continue
           violations.push({ file, line: i + 1, specifier: hit, rule: 'R7' })
           return

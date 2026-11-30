@@ -49,7 +49,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { readCatalog, type SchemaModule } from './lib/kit-schema-input'
+import { KIT_SCHEMA_SOURCE, readCatalog, type SchemaModule } from './lib/kit-schema-input'
 import { kitSchemaPayloadSha256 } from './lib/kit-schema-payload'
 import { d1MigrationDirs, wranglerConfigs } from './lib/wrangler-d1'
 
@@ -151,9 +151,9 @@ function readKitCatalog(errors: string[]): Catalog | null {
   try {
     const catalog = readCatalog(path)
     const sourceRoot = relative(ROOT, join(ROOT, catalog.sourceRoot))
-    if (sourceRoot.startsWith('packages/')) return { ...catalog, sourceRoot }
+    if (sourceRoot === KIT_SCHEMA_SOURCE) return { ...catalog, sourceRoot }
     errors.push(
-      `${CATALOG}: source_root ${sourceRoot} is not Package data under packages/ (ADR-0027 D9)`,
+      `${CATALOG}: source_root ${sourceRoot} is not ${KIT_SCHEMA_SOURCE}, the directory @kit/db/kit-schema reads (ADR-0027 D9)`,
     )
   } catch (e) {
     errors.push(`${CATALOG}: ${(e instanceof Error ? e.message : String(e)).split('\n')[0]}`)
@@ -209,17 +209,25 @@ function sourceChain(catalog: Catalog, errors: string[], note: Note): Chain | nu
   return { dir, files: names.map((name) => `${dir}/${name}`), source: true }
 }
 
-/** Kit only: the journal that applies the source holds a byte-identical copy of every module. */
-function journalProblems(catalog: Catalog, note: Note): void {
+/** Kit only: the journal that applies the source holds its own byte-identical copy of each module. */
+function journalProblems(catalog: Catalog, errors: string[], note: Note): void {
+  const dir = join(ROOT, KIT_JOURNAL)
+  if (existsSync(dir) && realpathSync(dir) !== join(realpathSync(ROOT), KIT_JOURNAL)) {
+    errors.push(
+      `${KIT_JOURNAL}: the Kit journal is reached through a symlink — it holds its own copies`,
+    )
+    return
+  }
   for (const m of catalog.modules) {
     const source = join(ROOT, catalog.sourceRoot, m.file)
-    if (!statSync(source, { throwIfNoEntry: false })?.isFile()) continue
+    const sourceFile = statSync(source, { throwIfNoEntry: false })
+    if (!sourceFile?.isFile()) continue
     const journal = `${KIT_JOURNAL}/${m.file}`
     const copy = lstatSync(join(ROOT, journal), { throwIfNoEntry: false })
     if (!copy)
       note(journal, `catalogued module ${m.id} is missing — copy ${catalog.sourceRoot}/${m.file}`)
-    else if (!copy.isFile())
-      note(journal, 'is not a regular file — the journal holds its own copy of the source')
+    else if (!copy.isFile() || (copy.ino === sourceFile.ino && copy.dev === sourceFile.dev))
+      note(journal, 'is not its own regular file — the journal holds its own copy of the source')
     else if (!readFileSync(join(ROOT, journal)).equals(readFileSync(source)))
       note(journal, `differs from the Kit SQL source ${catalog.sourceRoot}/${m.file} byte for byte`)
   }
@@ -610,7 +618,7 @@ function main(): void {
     isKitApp,
     note,
   }
-  if (catalog && !ctx.productMode) journalProblems(catalog, note)
+  if (catalog && !ctx.productMode) journalProblems(catalog, errors, note)
   const { files, grandfathered, kitCopies } = runChains(catalog, errors, ctx)
   if (reportFindings(errors, findings)) {
     console.error(
