@@ -47,7 +47,8 @@ await lifecycleFixtures(import.meta.path, root, 'kit-schema-sync', (tmp, suite, 
     assert.equal(result.code, 1, result.stdout)
     assert.match(result.stdout, text)
   }
-  const domain = '-- product domain\nCREATE TABLE IF NOT EXISTS lgu_domain (id TEXT PRIMARY KEY);\n'
+  const domain =
+    '-- product domain\nCREATE TABLE IF NOT EXISTS acme_domain (id TEXT PRIMARY KEY);\n'
 
   suite.test('0 catalog 1:1 + kitSha256 pins match live SQL', () => {
     assert.ok(modules.length)
@@ -224,12 +225,12 @@ await lifecycleFixtures(import.meta.path, root, 'kit-schema-sync', (tmp, suite, 
   })
   suite.test('4 writes 0010_kit_organization_roles.sql not 0009', () => {
     const dir = app('case4', 1, 8)
-    writeFileSync(join(dir, 'migrations/0009_lgu_domain.sql'), domain)
+    writeFileSync(join(dir, 'migrations/0009_acme_domain.sql'), domain)
     const original = copy(join(dir, 'migrations'), 'case4-seed')
     seed(dir, '--modules', 'core,rbac')
     assert.ok(existsSync(join(dir, 'migrations/0010_kit_organization_roles.sql')))
     assert.ok(!existsSync(join(dir, 'migrations/0009_kit_organization_roles.sql')))
-    assert.ok(existsSync(join(dir, 'migrations/0009_lgu_domain.sql')))
+    assert.ok(existsSync(join(dir, 'migrations/0009_acme_domain.sql')))
     inventory(dir, original, 'core,rbac')
   })
   suite.test('5 mutated sha exits 1, no write', () => {
@@ -305,11 +306,11 @@ await lifecycleFixtures(import.meta.path, root, 'kit-schema-sync', (tmp, suite, 
   )
   suite.test('12 1000_domain + audit writes 0009_kit_* not 1001', () => {
     const dir = app('case12', 1, 8)
-    writeFileSync(join(dir, 'migrations/1000_lgu_domain.sql'), domain)
+    writeFileSync(join(dir, 'migrations/1000_acme_domain.sql'), domain)
     seed(dir, '--modules', 'core,audit')
     assert.ok(existsSync(join(dir, 'migrations/0009_kit_rate_limit_audit.sql')))
     assert.ok(!existsSync(join(dir, 'migrations/1001_kit_rate_limit_audit.sql')))
-    assert.ok(existsSync(join(dir, 'migrations/1000_lgu_domain.sql')))
+    assert.ok(existsSync(join(dir, 'migrations/1000_acme_domain.sql')))
   })
   suite.test('11 adopt on mutated 0001 exits 1, no rewrite', () => {
     const dir = app('case11', 1, 8)

@@ -1,6 +1,6 @@
 /**
  * Optional post-mutation hooks — apps wire notif / audit / product side-effects.
- * Kit never calls side-effects itself (Spark ADR-005 lesson: one write path in app).
+ * Kit never calls side-effects itself: the app owns the one write path.
  */
 
 export type TaskMutationKind = 'create' | 'update' | 'delete' | 'link_create' | 'link_delete'
