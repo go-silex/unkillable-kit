@@ -249,8 +249,9 @@ process.exitCode = result.status ?? 1
       fixture('clean')
       for (const path of [
         'commitlint.config.ts',
-        'scripts/kit/lefthook-commit-msg.sh',
+        'scripts/kit/lefthook-commit-msg.ts',
         'scripts/kit/lib/bare-issue-ref.ts',
+        'scripts/kit/lib/hook-runtime.ts',
       ]) {
         copyFixture(path, product)
       }
@@ -261,7 +262,7 @@ process.exitCode = result.status ?? 1
       write(
         product,
         '.git/hooks/commit-msg',
-        '#!/usr/bin/env bash\nexec bash scripts/kit/lefthook-commit-msg.sh "$1"\n',
+        '#!/usr/bin/env bash\nexec bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install scripts/kit/lefthook-commit-msg.ts "$1"\n',
         0o755,
       )
       advance()

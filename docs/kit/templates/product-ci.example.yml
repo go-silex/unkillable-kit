@@ -52,7 +52,7 @@ jobs:
           bun-version-file: package.json
 
       - name: Install
-        run: bash scripts/kit/ci-install.sh
+        run: bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install scripts/kit/ci-install.ts
 
       - name: Product validate
         run: bash scripts/product/validate.sh

@@ -16,16 +16,18 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { constants as osConstants } from 'node:os'
-import { join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { hermeticGitEnv } from './lib/hermetic-git'
 import { chomp, createSuite, run, tempDir } from './lib/self-test'
 
 const kitRoot = resolve(import.meta.dirname, '../..')
 const SCRIPT = join(kitRoot, 'scripts/kit/promote-deploy.ts')
-const INSTALLER = join(kitRoot, 'scripts/kit/actionlint-check.sh')
+const INSTALLER = join(kitRoot, 'scripts/kit/actionlint-check.ts')
+const GATE_CONFIG = join(kitRoot, 'config/kit/bunfig.gates.toml')
 const BUN = process.execPath
 const suite = createSuite('promote-deploy self-test')
 const env = hermeticGitEnv()
@@ -224,7 +226,7 @@ function gate(source = 'main', split = false) {
   writeFileSync(output, '')
   const result = invoke(
     BUN,
-    ['--no-env-file', `--config=${join(kitRoot, 'config/kit/bunfig.gates.toml')}`, SCRIPT],
+    ['--no-install', '--no-env-file', `--config=${GATE_CONFIG}`, SCRIPT],
     work,
     {
       ...env,
@@ -768,7 +770,7 @@ process.stdout.write(existsSync(file) ? readFileSync(file) : '{"total_count":0,"
 }
 
 // --check reads the working tree and must not use GitHub, even when the fixture has a deploy ref.
-function checkTree(dir: string, overrides: NodeJS.ProcessEnv = {}) {
+function checkTree(dir: string, overrides: NodeJS.ProcessEnv = {}, script = SCRIPT) {
   const commandEnv: NodeJS.ProcessEnv = { ...env, PATH: `${checkBin}:${env.PATH}`, ...overrides }
   delete commandEnv.GITHUB_REPOSITORY
   delete commandEnv.GH_TOKEN
@@ -776,9 +778,10 @@ function checkTree(dir: string, overrides: NodeJS.ProcessEnv = {}) {
   const result = invoke(
     BUN,
     [
+      '--no-install',
       '--no-env-file',
-      `--config=${join(kitRoot, 'config/kit/bunfig.gates.toml')}`,
-      SCRIPT,
+      `--config=${join(dirname(script), '../../config/kit/bunfig.gates.toml')}`,
+      script,
       '--check',
     ],
     dir,
@@ -948,6 +951,24 @@ process.exit(1)
     'a kit workflow named CI is not subject to the Product CI name rule',
     rc === 0 && !out.includes("not 'Product CI'"),
   )
+
+  const launcher = join(tmp, 'actionlint-launch')
+  const launcherScripts = join(launcher, 'scripts/kit')
+  const marker = join(launcher, 'ran')
+  mkdir(launcherScripts, join(launcher, 'config/kit'))
+  copyFileSync(SCRIPT, join(launcherScripts, 'promote-deploy.ts'))
+  copyFileSync(GATE_CONFIG, join(launcher, 'config/kit/bunfig.gates.toml'))
+  symlinkSync(join(kitRoot, 'scripts/kit/lib'), join(launcherScripts, 'lib'))
+  lines(
+    join(launcherScripts, 'actionlint-check.ts'),
+    `if (!process.execArgv.includes('--no-install')) {
+  console.error('actionlint launch did not disable automatic package installation')
+  process.exit(79)
+}
+await Bun.write(process.env.AL_LAUNCH_MARKER!, 'actionlint executed\\n')`,
+  )
+  checkTree(KIT_OK, { AL_LAUNCH_MARKER: marker }, join(launcherScripts, 'promote-deploy.ts'))
+  expect('promote-deploy launches actionlint with --no-install', rc === 0 && existsSync(marker))
 
   const KIT_PATHS = join(tmp, 'check-kit-paths')
   mkdir(KIT_PATHS)
@@ -2030,13 +2051,6 @@ function executable(path: string) {
   }
 }
 
-async function poll(tries: number, done: () => boolean) {
-  for (let i = 0; i < tries; i++) {
-    if (done()) break
-    await Bun.sleep(100)
-  }
-}
-
 async function installerCases() {
   // A fixture archive and pin exercise the actual installer without a network request.
   const tree = join(tmp, 'actionlint-fetch')
@@ -2045,12 +2059,14 @@ async function installerCases() {
   const moves = join(tmp, 'actionlint-fetch-moves')
   const archive = join(archiveDir, 'actionlint.tar.gz')
   const config = join(tree, 'config/kit')
-  const script = join(tree, 'scripts/kit/actionlint-check.sh')
+  const script = join(tree, 'scripts/kit/actionlint-check.ts')
+  const bunfig = join(config, 'bunfig.gates.toml')
   const cache = join(tree, '.cache')
   const versionDir = join(cache, 'actionlint/0.0.0-fixture')
   const binary = join(archiveDir, 'actionlint')
   mkdir(join(tree, 'scripts/kit'), config, stubs, archiveDir)
   copyFileSync(INSTALLER, script)
+  copyFileSync(GATE_CONFIG, bunfig)
   writeFileSync(join(config, 'actionlint.yaml'), '')
   shim(
     binary,
@@ -2105,9 +2121,8 @@ process.exit(moved.exitCode)
     AL_MOVE_LOG: moves,
     AL_REAL_MV: which('mv'),
   }
-  const bash = which('bash')
-  const args = [script, 'workflow.yml']
-  const first = invoke(bash, args, kitRoot, cmdEnv)
+  const args = ['--no-install', '--no-env-file', `--config=${bunfig}`, script, 'workflow.yml']
+  const first = invoke(BUN, args, tree, cmdEnv)
   rc = first.code
   out = first.out
   // The shell glob selected the non-hidden platform directory and fails if several match.
@@ -2124,54 +2139,182 @@ process.exit(moved.exitCode)
       executable(join(dir, 'actionlint')),
   )
 
-  // Interrupt while cp is paused before opening the staged name, then let it complete.
-  shim(
+  // Exec sleep for group/child signals so the marked PID is the actual foreground command.
+  writeFileSync(
     join(stubs, 'cp'),
-    String.raw`
-import { existsSync, writeFileSync } from 'node:fs'
-import { join, basename } from 'node:path'
-const args = process.argv.slice(2)
-const staged = basename(args.at(-1)!).startsWith('.actionlint.')
-const pause = process.env.AL_PAUSE!
-if (staged) {
-  writeFileSync(join(pause, 'paused'), '')
-  for (let i = 0; i < 300 && !existsSync(join(pause, 'release')); i++) await Bun.sleep(100)
-}
-const copy = Bun.spawnSync([process.env.AL_REAL_CP!, ...args], { stdout: 'inherit', stderr: 'inherit' })
-if (staged) writeFileSync(join(pause, 'copied'), '')
-process.exit(copy.exitCode)
+    `#!/bin/sh
+for dest do :; done
+case "$dest" in
+  */.actionlint.*) ;;
+  *) exec "$AL_REAL_CP" "$@" ;;
+esac
+printf '%s\\n%s\\n' "$$" "$dest" >"$AL_PAUSE/staged.tmp"
+"$AL_REAL_MV" "$AL_PAUSE/staged.tmp" "$AL_PAUSE/staged" || exit $?
+if [ "$AL_INTERRUPT_SCOPE" != parent ]; then
+  ulimit -c 0
+  exec sleep 30
+fi
+for _ in $(seq 1 300); do
+  if [ -e "$AL_PAUSE/release" ]; then
+    [ -f "$dest" ] || exit 1
+    "$AL_REAL_CP" "$@" || exit $?
+    : >"$AL_PAUSE/copied"
+    exit 0
+  fi
+  sleep 0.1
+done
+exit 1
 `,
+    { mode: 0o755 },
   )
-  remove(cache)
+  // A regression to an external mktemp must also survive TERM before the creator exits.
+  writeFileSync(
+    join(stubs, 'mktemp'),
+    `#!/bin/sh
+for dest do :; done
+case "$AL_INTERRUPT_SCOPE:$dest" in
+  create:*/.actionlint.XXXXXX) ;;
+  *) exec "$AL_REAL_MKTEMP" "$@" ;;
+esac
+staged=$("$AL_REAL_MKTEMP" "$@") || exit $?
+printf '%s\\n' "$staged"
+printf '%s\\n%s\\n' "$$" "$staged" >"$AL_PAUSE/staged.tmp"
+"$AL_REAL_MV" "$AL_PAUSE/staged.tmp" "$AL_PAUSE/staged" || exit $?
+exec sleep 30
+`,
+    { mode: 0o755 },
+  )
   const pause = join(tmp, 'actionlint-fetch-pause')
-  mkdir(pause)
+  const marker = join(pause, 'staged')
+  const release = join(pause, 'release')
+  const copied = join(pause, 'copied')
   const installerLog = join(pause, 'out')
-  const fd = openSync(installerLog, 'w')
-  try {
-    const child = Bun.spawn([bash, ...args], {
-      cwd: kitRoot,
-      env: { ...cmdEnv, AL_REAL_CP: which('cp'), AL_PAUSE: pause },
-      stdout: fd,
-      stderr: fd,
-    })
-    await poll(300, () => existsSync(join(pause, 'paused')))
-    const staged = entries(dir)
-    child.kill('SIGTERM')
-    // If the installer already removed the name, release now; otherwise give it one second.
-    await poll(10, () => entries(dir) === '')
-    writeFileSync(join(pause, 'release'), '')
-    const exited = await child.exited
-    rc = child.signalCode === 'SIGTERM' ? 143 : exited
-    const copied = join(pause, 'copied')
-    await poll(300, () => existsSync(copied))
-    out = readFileSync(installerLog, 'utf8')
-    expect(
-      'an interrupted actionlint install leaves no staged copy',
-      staged.startsWith('.actionlint.') && rc === 143 && existsSync(copied) && entries(dir) === '',
-    )
-  } finally {
-    closeSync(fd)
+  const interruptEnv = {
+    ...cmdEnv,
+    AL_REAL_CP: which('cp'),
+    AL_REAL_MKTEMP: which('mktemp'),
+    AL_PAUSE: pause,
   }
+  mkdir(pause)
+
+  function ps(pid: number, field: 'comm' | 'pgid' | 'stat') {
+    return Bun.spawnSync(['ps', '-p', String(pid), '-o', `${field}=`])
+      .stdout.toString()
+      .trim()
+  }
+
+  // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: The signal ordering and cleanup share one installer lifetime.
+  async function interrupt(scope: 'parent' | 'group' | 'child' | 'create', signal: NodeJS.Signals) {
+    remove(cache, marker, join(pause, 'staged.tmp'), release, copied)
+    const fd = openSync(installerLog, 'w')
+    try {
+      const installer = Bun.spawn([BUN, ...args], {
+        cwd: tree,
+        env: { ...interruptEnv, AL_INTERRUPT_SCOPE: scope },
+        // Bun isolates the process group without depending on the caller's job control.
+        detached: true,
+        stdout: fd,
+        stderr: fd,
+      })
+      const { promise: deadline, resolve: expire } = Promise.withResolvers<number>()
+      const timer = setTimeout(expire, 3000, -1)
+      async function waitFor(done: () => boolean, message: string) {
+        while (!done()) assert.notEqual(await Promise.race([Bun.sleep(10), deadline]), -1, message)
+      }
+      try {
+        await waitFor(
+          () => existsSync(marker) || installer.exitCode !== null || installer.signalCode !== null,
+          'foreground command did not start',
+        )
+        assert.ok(existsSync(marker), 'installer exited before the staging marker was ready')
+        const [pid, staged] = chomp(readFileSync(marker, 'utf8')).split('\n')
+        const foreground = Number(pid)
+        assert.ok(
+          Number.isInteger(foreground) && foreground > 0 && staged,
+          'invalid staging marker',
+        )
+        if (scope !== 'parent') {
+          await waitFor(
+            () => basename(ps(foreground, 'comm')) === 'sleep',
+            'shim did not exec sleep',
+          )
+          assert.equal(
+            Number(ps(foreground, 'pgid')),
+            installer.pid,
+            'foreground command must share the detached installer process group',
+          )
+        }
+        assert.equal(dirname(staged), dir)
+        assert.ok(basename(staged).startsWith('.actionlint.'))
+        assert.ok(existsSync(staged), 'staged copy must exist before interruption')
+        const target =
+          scope === 'parent' ? installer.pid : scope === 'child' ? foreground : -installer.pid
+        if ((scope === 'group' || scope === 'create') && signal !== 'SIGQUIT') {
+          // Make the copy exit and the installer signal pending before the installer can run.
+          process.kill(installer.pid, 'SIGSTOP')
+          await waitFor(() => ps(installer.pid, 'stat').startsWith('T'), 'installer did not stop')
+          process.kill(target, signal)
+          await waitFor(
+            () => ps(foreground, 'stat').startsWith('Z'),
+            'foreground command did not exit',
+          )
+          process.kill(installer.pid, 'SIGCONT')
+        } else {
+          process.kill(target, signal)
+        }
+        if (scope === 'parent') {
+          assert.equal(
+            await Promise.race([installer.exited, Bun.sleep(100), deadline]),
+            undefined,
+            'installer exited while the copy was blocked',
+          )
+          assert.ok(
+            existsSync(staged),
+            'installer removed the staged file before the copy finished',
+          )
+          writeFileSync(release, '')
+        }
+        // The installer ignores QUIT; a signal to cp alone is an ordinary install error.
+        const status =
+          scope === 'child' || signal === 'SIGQUIT' ? 1 : 128 + osConstants.signals[signal]
+        assert.equal(await Promise.race([installer.exited, deadline]), status)
+        if (scope === 'parent') assert.ok(existsSync(copied), 'copy did not finish successfully')
+        assert.deepEqual(readdirSync(dir), [])
+        if (scope === 'child') {
+          assert.match(readFileSync(installerLog, 'utf8'), /ERROR: cannot install actionlint at /)
+        }
+      } catch (error) {
+        try {
+          process.kill(-installer.pid, 'SIGKILL')
+        } catch (killError) {
+          if ((killError as NodeJS.ErrnoException).code !== 'ESRCH') throw killError
+        }
+        throw new Error(readFileSync(installerLog, 'utf8'), { cause: error })
+      } finally {
+        clearTimeout(timer)
+        await installer.exited
+      }
+    } finally {
+      closeSync(fd)
+    }
+  }
+
+  await suite.test('parent-only TERM lets the actionlint copy finish and then removes it', () =>
+    interrupt('parent', 'SIGTERM'),
+  )
+  for (const signal of ['SIGHUP', 'SIGINT', 'SIGTERM', 'SIGQUIT', 'SIGPIPE'] as const) {
+    await suite.test(
+      `an actionlint install interrupted by group ${signal} leaves no staged copy`,
+      () => interrupt('group', signal),
+    )
+  }
+  await suite.test('an actionlint copy interrupted alone follows the ordinary failure path', () =>
+    interrupt('child', 'SIGINT'),
+  )
+  await suite.test(
+    'group SIGTERM immediately after actionlint staging creation leaves no file',
+    () => interrupt('create', 'SIGTERM'),
+  )
 }
 
 function which(command: string) {
@@ -2186,7 +2329,7 @@ try {
   checkCases()
   retentionCases()
   await installerCases()
-  suite.finish()
+  await suite.finish()
 } finally {
   remove(tmp)
 }

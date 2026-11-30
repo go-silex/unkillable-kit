@@ -33,7 +33,7 @@ export const toolingSeconds: ReadonlyMap<string, number> = new Map([
   ['test:root-gate-better-auth:enrollment', 19],
   ['test:kit-upgrade', 9],
   ['test:bar-ssot', 16],
-  ['test:promote-deploy', 17],
+  ['test:promote-deploy', 6],
   ['test:product-root-gate', 15],
   ['test:doc-hygiene', 6],
   ['test:lock-ranges', 14],
@@ -56,6 +56,7 @@ export const toolingSeconds: ReadonlyMap<string, number> = new Map([
   ['test:merge-gate', 1],
   ['test:deny-upstream', 1],
   ['test:lefthook-deletes', 1],
+  ['test:worktree-hooks', 1], // Local median of three runs, rounded as above; no hosted samples yet.
   ['test:hermetic-git', 1],
   ['test:self-test-runner', 1],
   ['test:folder-size', 1],

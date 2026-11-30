@@ -13,6 +13,7 @@ import {
 import { basename, dirname, join, resolve } from 'node:path'
 import { hermeticGitEnv } from './lib/hermetic-git'
 import { chomp, createSuite, run, tempDir } from './lib/self-test'
+import { packageScriptIssue } from './lib/self-test-launch-audit'
 
 const kitRoot = resolve(import.meta.dirname, '../..')
 const scripts = join(kitRoot, 'scripts/kit')
@@ -52,23 +53,6 @@ function bashHarnesses(directory: string): string[] {
 
 const preload = '--preload ./scripts/kit/lib/hermetic-git-preload.ts'
 const launch = 'bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install'
-const selfTestPath = String.raw`(?:\./)?scripts/kit/(?:[\w.-]+/)*(?:test-[\w.-]+|[\w.-]+\.test)\.ts`
-const selfTestArgument = new RegExp(String.raw`(?:^|[\s'"(])${selfTestPath}(?=$|[\s'")])`)
-const preloadedSelfTest = new RegExp(
-  String.raw`^${launch.replaceAll('.', '\\.')}\s+(?:run\s+)?${preload.replaceAll('.', '\\.')}\s+${selfTestPath}(?=\s|$)`,
-)
-
-function tsSelfTestScripts(packagePath: string): [string, boolean][] {
-  const { scripts } = JSON.parse(readFileSync(packagePath, 'utf8')) as {
-    scripts: Record<string, string>
-  }
-  return Object.entries(scripts).flatMap(([name, command]) => {
-    // Check each launch independently: a preceding safe launch can't cover a later unsafe one.
-    const launches = command.split(/[&|;\n]+/).map((part) => part.trim())
-    const tests = launches.filter((part) => selfTestArgument.test(part))
-    return tests.length ? [[name, tests.every((part) => preloadedSelfTest.test(part))]] : []
-  })
-}
 
 suite.test('helper exists at scripts/kit/lib/hermetic-git.ts', () => {
   assert.ok(statSync(join(scripts, 'lib/hermetic-git.ts')).isFile())
@@ -84,36 +68,60 @@ for (const path of discovered) {
   })
 }
 
-const tsScripts = tsSelfTestScripts(join(kitRoot, 'package.json'))
-suite.test(`discovered ${tsScripts.length} TypeScript self-test package scripts`, () => {
-  assert.ok(tsScripts.length > 0, 'no TypeScript self-test package scripts found')
+const { scripts: packageScripts } = JSON.parse(
+  readFileSync(join(kitRoot, 'package.json'), 'utf8'),
+) as {
+  scripts: Record<string, string>
+}
+const names = Object.keys(packageScripts)
+suite.test(`discovered ${names.length} package scripts for launch audit`, () => {
+  assert.ok(names.length > 0, 'no package scripts found')
 })
-for (const [name, protectedLaunch] of tsScripts) {
-  suite.test(`${name} preloads hermetic-git-preload.ts`, () => {
-    assert.ok(protectedLaunch, `${name}: launch every TypeScript self-test with ${preload}`)
+for (const name of names) {
+  suite.test(`${name} uses an allowed package launch`, () => {
+    const issue = packageScriptIssue(name, packageScripts)
+    assert.equal(issue, undefined, `${name}: ${issue}`)
   })
 }
 
 suite.test('package audit rejects a TypeScript self-test command without the preload', () => {
-  const packagePath = join(tmp, 'missing-preload.json')
-  writeFileSync(
-    packagePath,
-    JSON.stringify({
-      scripts: {
-        'test:bare': `${launch} ${preload} scripts/kit/nested/test-good.ts`,
-        'test:run': `${launch} run ${preload} ./scripts/kit/nested/good.test.ts`,
-        'test:missing': `${launch} run ${preload} scripts/kit/test-good.ts && bun scripts/kit/nested/bad.test.ts`,
-        'test:wrong-preload': `${launch} --preload ./scripts/kit/lib/hermetic-git.ts scripts/kit/test-good.ts`,
-      },
-    }),
+  const cases = {
+    'test:bare': `${launch} ${preload} scripts/kit/nested/test-good.ts`,
+    'test:run': `${launch} run ${preload} scripts/kit/nested/good.test.ts`,
+    'test:missing': `${launch} run ${preload} scripts/kit/test-good.ts && ${launch} run scripts/kit/nested/bad.test.ts`,
+    'test:wrong-preload': `${launch} --preload ./scripts/kit/lib/hermetic-git.ts scripts/kit/test-good.ts`,
+    'test:coverage': `${launch} run scripts/kit/test-coverage.ts`,
+    'test:coverage-preloaded': `${launch} run ${preload} scripts/kit/test-coverage.ts`,
+  }
+  for (const name of ['test:bare', 'test:run', 'test:coverage']) {
+    assert.equal(packageScriptIssue(name, cases), undefined, name)
+  }
+  assert.match(
+    packageScriptIssue('test:missing', cases) ?? '',
+    /bad\.test\.ts must launch with --preload/,
   )
-  assert.deepEqual(tsSelfTestScripts(packagePath), [
-    ['test:bare', true],
-    ['test:run', true],
-    ['test:missing', false],
-    ['test:wrong-preload', false],
-  ])
+  assert.match(packageScriptIssue('test:wrong-preload', cases) ?? '', /noncanonical Bun launch/)
+  assert.match(
+    packageScriptIssue('test:coverage-preloaded', cases) ?? '',
+    /must not preload hermetic Git/,
+  )
 })
+
+const canonicalSelfTest = `${launch} run ${preload} scripts/kit/test-good.ts`
+for (const [name, command] of Object.entries({
+  'dot segment': `${launch} run scripts/./kit/test-good.ts`,
+  'PWD path': `${launch} run "$PWD/scripts/kit/test-good.ts"`,
+  'changed directory': 'cd scripts/kit && bun ./test-good.ts',
+  'extensionless path': `${launch} run scripts/kit/test-good`,
+  'command substitution': `${canonicalSelfTest} $(bun scripts/kit/test-good.ts)`,
+  'backtick substitution': `\`bun scripts/kit/test-good.ts\` && ${canonicalSelfTest}`,
+  eval: `eval 'bun scripts/kit/test-good.ts' && ${canonicalSelfTest}`,
+})) {
+  suite.test(`package audit rejects ${name}`, () => {
+    const issue = packageScriptIssue('test:unsafe', { 'test:unsafe': command })
+    assert.ok(issue, `accepted unsafe launch: ${command}`)
+  })
+}
 
 try {
   function linkedWorktree(name: string) {

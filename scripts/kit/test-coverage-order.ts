@@ -326,6 +326,49 @@ function run(): void {
   )
 
   if (process.argv[2] !== '--consumer-fixture') {
+    test('live coverage alias keeps the caller Git directory and alternate object store', () => {
+      const fixture = makeTree()
+      const { scripts } = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as {
+        scripts: Record<string, string>
+      }
+      const manifestPath = join(fixture, 'package.json')
+      const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
+      manifest.scripts = { 'test:coverage': scripts['test:coverage'] }
+      writeFileSync(manifestPath, JSON.stringify(manifest))
+      copy(fixture, 'scripts/kit/lib/hermetic-git-preload.ts')
+      copy(fixture, 'scripts/kit/lib/hermetic-git.ts')
+
+      const store = join(fixture, 'object-source')
+      mkdirSync(store)
+      git(store, 'init', '-q')
+      put(store, 'apps/example-api/src/changed.ts', 'export const initial = true')
+      commit(store, 'base')
+      const liveBase = git(store, 'rev-parse', 'HEAD')
+      put(store, 'apps/example-api/src/changed.ts', 'export {}')
+      commit(store, 'changed app')
+
+      const gitDir = join(fixture, 'caller.git')
+      git(fixture, 'init', '-q', '--bare', gitDir)
+      writeFileSync(join(gitDir, 'HEAD'), `${git(store, 'rev-parse', 'HEAD')}\n`)
+      const overrides = {
+        ...changed(liveBase),
+        GIT_DIR: gitDir,
+        GIT_ALTERNATE_OBJECT_DIRECTORIES: join(store, '.git/objects'),
+      }
+      const list = (extra: NodeJS.ProcessEnv = {}) =>
+        spawnSync(process.execPath, ['--no-env-file', 'run', 'test:coverage'], {
+          cwd: fixture,
+          env: { ...env, ...overrides, ...extra },
+          encoding: 'utf8',
+        })
+      assert.equal(output(list()), 'apps/example-api')
+      for (const name of ['GIT_DIR', 'GIT_ALTERNATE_OBJECT_DIRECTORIES']) {
+        const result = list({ [name]: undefined })
+        assert.equal(result.status, 1)
+        assert.match(result.stderr, /cannot read changes from /)
+      }
+      assert.equal(existsSync(join(fixture, 'coverage')), false)
+    })
     console.log('== self-test isolation from an existing consumer extension ==')
     test('full suite green from a checkout with a consumer extension, kit list free of product entries', () => {
       const consumer = makeTree('apps/acme-api')

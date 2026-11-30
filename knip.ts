@@ -24,6 +24,7 @@ const config: KnipConfig = {
       // package.json exports of @kit/* stay entries via each workspace manifest — do not override those.
       entry: [
         'commitlint.config.ts',
+        'scripts/kit/actionlint-check.ts',
         'scripts/kit/cf-builds/require-bun-version.ts',
         'scripts/kit/cf-builds/require-deploy-sha.ts',
         'scripts/kit/check-deploy-cf-config.ts',
@@ -35,9 +36,16 @@ const config: KnipConfig = {
         'scripts/kit/lib/product-dependabot.ts',
         'scripts/kit/extract-compose-proof.ts',
         'scripts/kit/extract-residency.ts',
+        'scripts/kit/lefthook-biome-staged.ts',
+        'scripts/kit/lefthook-commit-msg.ts',
+        'scripts/kit/lefthook-pre-commit.ts',
+        'scripts/kit/lefthook-restore-deletes.ts',
+        'scripts/kit/lefthook-snapshot-deletes.ts',
         'scripts/kit/print-coverage-summary.ts',
         'scripts/kit/resolve-tree-identity.ts',
         'scripts/kit/root-gate-coverage-floors.ts',
+        'scripts/kit/worktree-setup.ts',
+        'scripts/kit/worktree-teardown.ts',
         'scripts/kit/record-merge-gate-transport.ts',
         'scripts/kit/lib/build-hoist-fixture.ts',
         'scripts/kit/lib/inject-lock-duplicate.ts',
@@ -46,7 +54,7 @@ const config: KnipConfig = {
         'scripts/kit/lib/materialize-raw-paths-selftest.ts',
         'scripts/kit/lib/patch-materialize-fullbuf-mutant.ts',
       ],
-      // @commitlint/cli is invoked by path from scripts/kit/lefthook-commit-msg.sh;
+      // @commitlint/cli is invoked by path from scripts/kit/lefthook-commit-msg.ts;
       // Knip's Lefthook plugin reads only lefthook.yml `run` strings, not that script.
       ignoreDependencies: ['@commitlint/cli'],
     },
