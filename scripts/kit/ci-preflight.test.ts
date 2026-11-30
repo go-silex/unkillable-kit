@@ -14,6 +14,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { data, Evaluator, Lexer, Parser } from '@actions/expressions'
 import { gateFlags } from './lib/hook-runtime.ts'
+import { readKitRoster } from './lib/kit-apps'
 
 const root = resolve(import.meta.dirname, '../..')
 type Step = {
@@ -353,13 +354,21 @@ function protectedDriftPreflight() {
       'config/kit/zero-edit-zones.json',
       'scripts/kit/inheritance-preflight.ts',
       'scripts/kit/check-zero-edit-zones.ts',
+      'scripts/kit/lib/kit-apps.ts',
+      'scripts/kit/lib/jsonc-strict.ts',
       'scripts/kit/lib/physical-path.ts',
       'scripts/kit/lib/product-dependabot.ts',
+      'scripts/kit/resolve-tree-identity.ts',
     ]) {
       writeFileSync(join(fixture, path), readFileSync(join(root, path)))
     }
+    for (const app of readKitRoster(fixture).apps) {
+      const workspace = join(fixture, 'apps', app)
+      mkdirSync(workspace, { recursive: true })
+      writeFileSync(join(workspace, 'package.json'), '{}\n')
+    }
     writeFileSync(join(fixture, 'package.json'), '{"name":"kit"}\n')
-    git('add', 'config/kit', 'scripts/kit', 'package.json')
+    git('add', 'apps', 'config/kit', 'scripts/kit', 'package.json')
     git('-c', 'maintenance.auto=false', '-c', 'gc.auto=0', 'commit', '-qm', 'kit tip')
     const base = git('rev-parse', 'HEAD')
     writeFileSync(

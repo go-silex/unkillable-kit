@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { type SpawnSyncReturns, spawnSync } from 'node:child_process'
 import {
   copyFileSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -11,6 +12,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
+import { OMISSION_FILE, readKitRoster, ZONES_FILE } from './lib/kit-apps'
 import { toolingShardTasks } from './root-gate-tooling'
 
 const source = resolve(import.meta.dirname, '../..')
@@ -107,7 +109,7 @@ function fixture(): CheckoutIdentity {
     'scripts/kit/resolve-tree-identity.ts',
     'scripts/kit/select-tooling.ts',
     'scripts/kit/test-coverage.ts',
-    ...new Bun.Glob('{apps,packages}/*/package.json').scanSync({ cwd: source }),
+    ...new Bun.Glob('packages/*/package.json').scanSync({ cwd: source }),
     ...new Bun.Glob('scripts/kit/lock-provenance/*.ts').scanSync({ cwd: source }),
     ...[...new Bun.Glob('scripts/kit/root-gate*.ts').scanSync({ cwd: source })].filter(
       (path) => !path.endsWith('.test.ts'),
@@ -116,6 +118,12 @@ function fixture(): CheckoutIdentity {
     const target = join(checkout, path)
     mkdirSync(dirname(target), { recursive: true })
     copyFileSync(join(source, path), target)
+  }
+  for (const app of readKitRoster(checkout).apps) {
+    write(
+      join(checkout, 'apps', app, 'package.json'),
+      JSON.stringify({ name: `@fixture/${app}`, scripts: { 'test:coverage': 'false' } }),
+    )
   }
   checked(
     command(
@@ -282,6 +290,273 @@ function verify(mode: 'Kit' | 'Product', git: CheckoutIdentity) {
   console.log(`${mode}: no-Node CI join passed with Tooling selected and unselected`)
 }
 
+const omittable = ['example-web', 'mcp-example', 'starter-api', 'starter-web']
+const marker = 'config/product/inheritance.json'
+const omission = (apps: string[]) => JSON.stringify({ version: 1, apps })
+const declaration = join(checkout, OMISSION_FILE)
+const joinArgs = (receipts: string) => [
+  '--ci-join',
+  receipts,
+  '--producers-result',
+  'success',
+  '--coverage-result',
+  'success',
+  '--parts-result',
+  'success',
+]
+const runRoot = (vars: Record<string, string>, ...args: string[]) =>
+  command(['bun', 'run', 'validate:full', '--', ...args], checkout, vars)
+
+function assertOmissionRefused(vars: Record<string, string>, rule: RegExp) {
+  const result = runRoot(vars, ...joinArgs(join(root, 'absent-receipts')))
+  assert.equal(result.status, 1, result.stdout + result.stderr)
+  const refusal = result.stderr.split('\n').find((line) => line.startsWith('root-gate: '))
+  assert.ok(refusal, result.stderr)
+  assert.match(refusal, rule)
+  assert.doesNotMatch(result.stdout, /root-gate: running |full Root passed/)
+}
+
+function malformedDeclarations(vars: Record<string, string>) {
+  for (const [invalid, rule] of [
+    ['{', /omitted-kit-apps\.json: invalid JSON/],
+    [
+      '{"version":1,"version":1,"apps":["starter-web"]}',
+      /omitted-kit-apps\.json: invalid JSON: .*duplicate decoded keys: "version"/,
+    ],
+    ['{"version":2,"apps":["starter-web"]}', /omitted-kit-apps\.json: version must be 1/],
+    [
+      '{"version":1,"apps":["starter-web"],"extra":true}',
+      /omitted-kit-apps\.json: unknown key "extra"/,
+    ],
+    [omission([]), /omitted-kit-apps\.json: apps must be a non-empty array/],
+    ['{"version":1,"apps":[42]}', /omitted-kit-apps\.json: apps\[0\] must be a string/],
+    [omission(['starter-web', 'starter-web']), /starter-web: listed twice/],
+    [omission(['starer-web']), /"starer-web": unknown Kit App/],
+    [omission(['gate-product-api']), /"gate-product-api": unknown Kit App/],
+    [omission(['example-api']), /example-api: not omittable/],
+  ] as const) {
+    write(declaration, invalid)
+    assertOmissionRefused(vars, rule)
+  }
+  rmSync(declaration)
+  symlinkSync('inheritance.json', declaration)
+  assertOmissionRefused(vars, /omitted-kit-apps\.json: must be a regular file, not a symbolic link/)
+  rmSync(declaration)
+  write(declaration, omission(['starter-web']))
+}
+
+function omissionConflicts(vars: Record<string, string>) {
+  for (const [file, value, rule] of [
+    [
+      `${productApp}/package.json`,
+      JSON.stringify({
+        name: 'gate-product-api',
+        devDependencies: { '@fixture/starter-web': '*' },
+      }),
+      /starter-web: omitted, but apps\/gate-product-api\/package\.json devDependencies depends on its package @fixture\/starter-web/,
+    ],
+    [
+      'config/product/coverage-order.txt',
+      'lower apps/starter-web\n',
+      /starter-web: omitted, but config\/product\/coverage-order\.txt:1 declares apps\/starter-web/,
+    ],
+    [
+      'config/product/coverage-partitions.txt',
+      'apps/starter-web 2\n',
+      /starter-web: omitted, but config\/product\/coverage-partitions\.txt:1 declares apps\/starter-web/,
+    ],
+    [
+      'config/product/zero-edit-exceptions.json',
+      '{"version":1,"exceptions":[{"path":"apps/starter-web/package.json"}]}',
+      /starter-web: omitted, but config\/product\/zero-edit-exceptions\.json holds an exception for apps\/starter-web\/package\.json/,
+    ],
+    [
+      'apps/starter-web/src/value.ts',
+      'export const value = true\n',
+      /starter-web: declared omitted but present: apps\/starter-web\/src\/value\.ts/,
+    ],
+    [
+      'apps/starter-web/.dev.vars',
+      'EXAMPLE=fixture\n',
+      /starter-web: declared omitted but present: apps\/starter-web\/\.dev\.vars/,
+    ],
+  ] as const) {
+    const path = join(checkout, file)
+    const before = existsSync(path) ? readFileSync(path, 'utf8') : undefined
+    write(path, value)
+    assertOmissionRefused(vars, rule)
+    if (before === undefined) rmSync(path)
+    else write(path, before)
+  }
+  const modules = join(checkout, 'apps/starter-web/node_modules')
+  symlinkSync('../example-api', modules)
+  assertOmissionRefused(
+    vars,
+    /starter-web: declared omitted but present: apps\/starter-web\/node_modules/,
+  )
+  rmSync(modules)
+  const carried = join(checkout, 'apps/starter-api/package.json')
+  const before = readFileSync(carried, 'utf8')
+  rmSync(carried)
+  assertOmissionRefused(
+    vars,
+    /starter-api: undeclared omission: apps\/starter-api\/package\.json is missing/,
+  )
+  write(carried, before)
+}
+
+function verifyOmissionBar(omitted: string[], vars: Record<string, string>, expected: string[]) {
+  const receipts = join(root, `omit-${omitted.join('-')}`)
+  const inventory = checked(
+    command(['bun', 'run', 'scripts/kit/test-coverage.ts'], checkout, {
+      ...vars,
+      COVERAGE_LIST_ONLY: '1',
+    }),
+    'standalone omitted App inventory',
+  )
+  assert.deepEqual(inventory.split('\n'), expected)
+  const plan = <T>(flag: string): T => {
+    const result = runRoot(vars, flag)
+    const stdout = checked(result, `${flag}: ${omitted.join(', ')}`)
+    const note = result.stderr.split('\n').filter((line) => line.startsWith('root-gate: omitted'))
+    assert.equal(note.length, 1, result.stderr)
+    for (const app of omitted) assert.ok(note[0].includes(app), note[0])
+    return JSON.parse(stdout) as T
+  }
+  const full = plan<Plan>('--plan')
+  const groups = plan<Group[]>('--coverage-plan')
+  const parts = plan<Parts[]>('--coverage-parts-plan')
+  const partitioned = 'apps/example-api'
+  assert.deepEqual(parts, [
+    { id: 'apps__example-api', workspace: partitioned, count: 2, indices: [1, 2] },
+  ])
+  assert.deepEqual(
+    groups.flatMap(({ workspaces }) => workspaces).sort(),
+    expected.filter((workspace) => workspace !== partitioned).sort(),
+  )
+  function receipt(shard?: string) {
+    const tasks = shard ? full.coverage : full.core
+    write(
+      join(receipts, shard ? `root-coverage-${shard.replace('/', '__')}.json` : 'root-core.json'),
+      JSON.stringify({
+        version: 1,
+        group: shard ? 'coverage' : 'core',
+        repository: env.GITHUB_REPOSITORY,
+        checkoutSha: vars.GITHUB_SHA,
+        runId: env.GITHUB_RUN_ID,
+        runAttempt: env.GITHUB_RUN_ATTEMPT,
+        recipeHash: full.recipeHash,
+        runnerHash: full.runnerHash,
+        tasks,
+        results: tasks.map((task) => ({ task, exitCode: 0 })),
+        complete: true,
+        ...(shard && { shard }),
+        ...(shard === partitioned && {
+          partition: { count: 2, blobs: ['a'.repeat(64), 'b'.repeat(64)] },
+        }),
+      }),
+    )
+  }
+  receipt()
+  for (const workspace of expected) receipt(workspace)
+  assert.match(
+    checked(runRoot(vars, ...joinArgs(receipts)), 'carried receipts only'),
+    /full Root passed by current-run join/,
+  )
+  if (omitted.length !== 1 || omitted[0] !== 'starter-web') return
+
+  receipt('apps/starter-web')
+  const extra = runRoot(vars, ...joinArgs(receipts))
+  assert.equal(extra.status, 1, extra.stdout + extra.stderr)
+  assert.match(
+    extra.stderr,
+    /coverage receipt does not match the selected workspace bar: apps\/starter-web/,
+  )
+  rmSync(join(receipts, 'root-coverage-apps__starter-web.json'))
+  rmSync(join(receipts, 'root-coverage-apps__starter-api.json'))
+  const missing = runRoot(vars, ...joinArgs(receipts))
+  assert.equal(missing.status, 1, missing.stdout + missing.stderr)
+  assert.match(
+    missing.stderr,
+    /coverage receipts missing from the selected workspace bar: apps\/starter-api/,
+  )
+}
+
+function verifyOmissions() {
+  const identity = {
+    GIT_AUTHOR_NAME: 'Omission fixture',
+    GIT_AUTHOR_EMAIL: 'omission@example.invalid',
+    GIT_COMMITTER_NAME: 'Omission fixture',
+    GIT_COMMITTER_EMAIL: 'omission@example.invalid',
+  }
+  const git = (...args: string[]) =>
+    checked(
+      command(
+        ['git', '-c', 'maintenance.auto=false', '-c', 'gc.auto=0', ...args],
+        checkout,
+        identity,
+      ),
+      'omission fixture Git',
+    )
+  const commit = (name: string) => {
+    git('add', '--all')
+    git('commit', '-qm', name)
+    return git('rev-parse', 'HEAD')
+  }
+  git('init', '-q', '-b', 'main')
+  git('remote', 'add', 'origin', 'https://github.com/go-silex/unkillable-kit.git')
+  const zones = join(checkout, ZONES_FILE)
+  write(
+    zones,
+    JSON.stringify({ ...JSON.parse(readFileSync(zones, 'utf8')), omittable_apps: omittable }),
+  )
+  write(join(checkout, '.gitignore'), 'node_modules\ndist/\n.dev.vars\n')
+  rmSync(join(checkout, productApp), { recursive: true })
+  rmSync(join(checkout, 'config/product/coverage-order.txt'))
+  const inherited = commit('Kit with a fixture-only allowlist')
+  const kitVars = { GITHUB_REPOSITORY: 'go-silex/unkillable-kit', GITHUB_SHA: inherited }
+  const kitOrder = checked(
+    command(['bun', 'run', 'scripts/kit/test-coverage.ts'], checkout, { COVERAGE_LIST_KIT: '1' }),
+    'full Kit inventory',
+  ).split('\n')
+  write(declaration, omission(['starter-web']))
+  assertOmissionRefused(
+    kitVars,
+    /omitted-kit-apps\.json: a Kit tree cannot declare omitted Kit Apps/,
+  )
+  write(join(checkout, marker), JSON.stringify({ upstreamCommit: inherited }))
+  assertOmissionRefused(
+    {},
+    /starter-web: declared omitted but present: apps\/starter-web\/package\.json/,
+  )
+  rmSync(declaration)
+  rmSync(join(checkout, marker))
+
+  for (const omitted of [...omittable.map((app) => [app]), omittable]) {
+    git('switch', '-q', '--detach', inherited)
+    write(join(checkout, marker), JSON.stringify({ upstreamCommit: inherited }))
+    write(declaration, omission(omitted))
+    for (const app of omitted) rmSync(join(checkout, 'apps', app), { recursive: true })
+    const vars = { GITHUB_SHA: commit(`Product omits ${omitted.join(', ')}`) }
+    if (omitted.length === 1 && omitted[0] === 'starter-web') {
+      malformedDeclarations(vars)
+      omissionConflicts(vars)
+      // These ignored, ordinary build directories do not make a deleted App present.
+      write(join(checkout, 'apps/starter-web/node_modules/dep/index.js'), 'export {}\n')
+      write(join(checkout, 'apps/starter-web/dist/bundle.js'), 'export {}\n')
+    }
+    const absent = new Set(omitted.map((name) => `apps/${name}`))
+    const expected = kitOrder.filter((path) => !absent.has(path))
+    verifyOmissionBar(omitted, vars, expected)
+    if (omitted.length === 1 && omitted[0] === 'starter-web')
+      rmSync(join(checkout, 'apps/starter-web'), { recursive: true })
+  }
+  assert.equal(existsSync(join(checkout, 'node_modules')), false)
+  console.log(
+    'Product: singleton and all omissions pass no-install planning and join; invalid omissions are refused',
+  )
+}
+
 try {
   const git = fixture()
   verifyCoveragePlan(git)
@@ -296,6 +571,7 @@ try {
   )
   write(join(checkout, 'config/product/coverage-order.txt'), `high ${productApp}\n`)
   verify('Product', git)
+  verifyOmissions()
 } finally {
   rmSync(root, { recursive: true, force: true })
 }

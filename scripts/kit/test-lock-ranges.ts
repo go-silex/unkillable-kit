@@ -95,7 +95,17 @@ function copyScanner(tree: string) {
   const kit = join(tree, 'scripts/kit')
   mkdir(join(kit, 'lib'))
   copyFileSync(scanner, join(kit, 'check-lock-ranges.ts'))
-  for (const lib of ['jsonc-strict.ts', 'materialize-tree.ts']) {
+  // The probe reads omitted Kit Apps through the loader (ADR-0027 open point 4).
+  copyFileSync(
+    join(import.meta.dir, 'resolve-tree-identity.ts'),
+    join(kit, 'resolve-tree-identity.ts'),
+  )
+  for (const lib of [
+    'jsonc-strict.ts',
+    'materialize-tree.ts',
+    'kit-apps.ts',
+    'omitted-lock-rows.ts',
+  ]) {
     copyFileSync(join(import.meta.dir, 'lib', lib), join(kit, 'lib', lib))
   }
 }
@@ -460,6 +470,12 @@ function selfTest() {
   ])
     rmSync(join(hoist, path), { recursive: true, force: true })
   copyScanner(hoist)
+  // apps/c is the fixture's one Kit App, omittable so a Product fixture can declare it omitted.
+  mkdir(join(hoist, 'config/kit'))
+  writeFileSync(
+    join(hoist, 'config/kit/zero-edit-zones.json'),
+    `${JSON.stringify({ version: 1, protected_prefixes: ['apps/c/'], omittable_apps: ['c'] })}\n`,
+  )
   git(hoist, 'init', '-q')
   commit(hoist, 'hoist-stable')
 
@@ -491,6 +507,65 @@ function selfTest() {
     const tree = copyTree(trust, 'probe-mutant')
     mutateScanner(tree, 'checkStability(root, tree)', '/* stability probe deleted */')
     expect(runCheck(tree), 0)
+  })
+
+  // ADR-0027 open point 4: a Product omitting apps/c keeps its inherited rows; Bun prunes them.
+  const kitBase = chomp(git(hoist, 'rev-parse', 'HEAD').toString())
+  function omitC(id: string) {
+    const tree = copyTree(hoist, id)
+    rmSync(join(tree, 'apps/c'), { recursive: true })
+    mkdir(join(tree, 'config/product'))
+    writeFileSync(
+      join(tree, 'config/product/omitted-kit-apps.json'),
+      '{"version":1,"apps":["c"]}\n',
+    )
+    writeFileSync(
+      join(tree, 'config/product/inheritance.json'),
+      `${JSON.stringify({ upstreamCommit: kitBase })}\n`,
+    )
+    commit(tree, `omit-c ${id}`)
+    return tree
+  }
+  const pruning = 'prunes only the inherited rows of omitted Kit Apps (apps/c)'
+  suite.test('declared omission: pruning of its inherited rows tolerated', () =>
+    expect(runCheck(omitC('omit-rows-kept')), 0, pruning, 'check-lock-ranges: OK'),
+  )
+  suite.test('declared omission: lock already pruned accepted as stable', () => {
+    const tree = omitC('omit-rows-pruned')
+    expect(command('bun', ['install', '--offline', '--ignore-scripts'], tree), 0)
+    assert.doesNotMatch(readFileSync(join(tree, 'bun.lock'), 'utf8'), /"apps\/c"/)
+    commit(tree, 'pruned', 'bun.lock')
+    const result = runCheck(tree)
+    expect(result, 0, 'check-lock-ranges: OK')
+    assert.ok(!result.stdout.includes(pruning), result.stdout)
+  })
+  suite.test('declared omission does not hide other drift', () => {
+    const tree = omitC('omit-plus-drift')
+    removeTrusted(tree)
+    commit(tree, 'drift', 'bun.lock')
+    expect(runCheck(tree), 1, rewrite, 'top-level trustedDependencies changed')
+  })
+  suite.test('declared omission does not hide an orphan row', () => {
+    const tree = omitC('omit-plus-orphan')
+    const lock = join(tree, 'bun.lock')
+    // The hoist fixture writes its lock as plain JSON.
+    const row = JSON.parse(readFileSync(lock, 'utf8')).packages['c/kit-pin']
+    assert.ok(Array.isArray(row), 'hoist fixture must nest kit-pin under c')
+    replaceIn(lock, '"packages": {\n', `"packages": {\n    "0-orphan": ${JSON.stringify(row)},\n`)
+    commit(tree, 'orphan', 'bun.lock')
+    expect(runCheck(tree), 1, rewrite, 'package 0-orphan is reachable from no workspace')
+  })
+  suite.test('declared omission: an edited omitted row fails', () => {
+    const tree = omitC('omit-edited-row')
+    replaceIn(join(tree, 'bun.lock'), /("apps\/c": \{[^}]*"kit-pin": ")1\.0\.1"/, '$1^1.0.1"')
+    commit(tree, 'edited', 'bun.lock')
+    expect(runCheck(tree), 1, rewrite, 'apps/c differs from the inherited Kit lock')
+  })
+  suite.test('undeclared Kit App removal refused by the loader', () => {
+    const tree = copyTree(hoist, 'undeclared-c')
+    rmSync(join(tree, 'apps/c'), { recursive: true })
+    commit(tree, 'undeclared')
+    expect(runCheck(tree), 1, 'c: undeclared omission')
   })
 
   for (const mode of ['literal', 'escaped', 'nested']) {

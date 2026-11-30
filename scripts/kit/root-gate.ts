@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import { lstatSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 import { lockProvenanceRefusal } from './check-lock-provenance'
+import { loadKitApps } from './lib/kit-apps'
 import {
   committedPaths,
   hasAppManifestAt,
@@ -72,6 +73,8 @@ function recipe(args: string[]) {
         'check-lock-provenance.ts',
         'check-release-age-excludes.ts',
         'lib/jsonc-strict.ts',
+        'lib/kit-apps.ts',
+        'resolve-tree-identity.ts',
         ...readdirSync(join(import.meta.dirname, 'lock-provenance'))
           .filter((name) => name.endsWith('.ts'))
           .sort()
@@ -424,6 +427,9 @@ function joinReceipts(
 }
 
 try {
+  const kitApps = loadKitApps(root)
+  if (kitApps.omitted.length)
+    console.error(`root-gate: omitted Kit Apps: ${kitApps.omitted.join(', ')}`)
   const refusal = bunfigRefusal(root)
   if (refusal) fail(refusal)
   const lockRefusal = lockProvenanceRefusal(root)

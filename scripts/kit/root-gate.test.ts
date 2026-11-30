@@ -19,6 +19,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { linkModules } from './lib/fixture-modules'
+import { readKitRoster } from './lib/kit-apps'
 import { gateEnv, gateFlags, recipeTasks, rootGateLaunch } from './root-gate-recipe'
 import { localTogether, toolingSeconds, toolingShardTasks, wideTasks } from './root-gate-tooling'
 
@@ -155,11 +156,13 @@ function withFixture(
       }
     }
     mkdirSync(join(fixtureScripts, 'lib'))
-    copyFileSync(
-      join(kitScripts, 'lib/jsonc-strict.ts'),
-      join(fixtureScripts, 'lib/jsonc-strict.ts'),
-    )
-    for (const name of ['check-lock-provenance.ts', 'check-release-age-excludes.ts'])
+    for (const name of [
+      'lib/jsonc-strict.ts',
+      'lib/kit-apps.ts',
+      'resolve-tree-identity.ts',
+      'check-lock-provenance.ts',
+      'check-release-age-excludes.ts',
+    ])
       copyFileSync(join(kitScripts, name), join(fixtureScripts, name))
     cpSync(join(kitScripts, 'lock-provenance'), join(fixtureScripts, 'lock-provenance'), {
       recursive: true,
@@ -171,6 +174,10 @@ function withFixture(
       'config/kit/lock-policy.json',
     ])
       copyFileSync(join(kitScripts, '../..', config), join(fixture, config))
+    for (const app of readKitRoster(fixture).apps) {
+      mkdirSync(join(fixture, 'apps', app), { recursive: true })
+      writeFileSync(join(fixture, 'apps', app, 'package.json'), '{}\n')
+    }
     writeFileSync(join(fixtureScripts, 'test-coverage.ts'), 'process.exit(0)\n')
     writeFileSync(
       join(fixture, 'package.json'),
@@ -896,6 +903,8 @@ function kitWorkspaceBunfig() {
         'preload = ["./steal.ts"]\n[run]\nbun = true\n',
       )
     }
+    const kitWorkspace = join(fixture, 'apps/example-api')
+    const carried = readFileSync(join(kitWorkspace, 'package.json'))
     for (const dir of ['packages/x', 'apps/example-api']) {
       workspace(dir)
       for (const args of [lane, [...lane, '--', '--plan']]) {
@@ -909,6 +918,8 @@ function kitWorkspaceBunfig() {
       assert.equal(probe.status, 17, `${dir}: a task started there runs the preload`)
       rmSync(join(fixture, dir), { recursive: true })
     }
+    mkdirSync(kitWorkspace)
+    writeFileSync(join(kitWorkspace, 'package.json'), carried)
 
     // A nested `workspaces` key, or a `workspaces` value, is not a second root key.
     manifest.scripts.workspaces = 'node task.mjs workspaces'

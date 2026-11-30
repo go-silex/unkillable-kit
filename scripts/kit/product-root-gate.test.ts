@@ -122,6 +122,8 @@ function setup(fixtureRoot: string) {
     'scripts/kit/check-lock-provenance.ts',
     'scripts/kit/check-release-age-excludes.ts',
     'scripts/kit/lib/jsonc-strict.ts',
+    'scripts/kit/lib/kit-apps.ts',
+    'scripts/kit/resolve-tree-identity.ts',
     'scripts/kit/select-tooling.ts',
     'scripts/kit/test-coverage.ts',
     'scripts/kit/print-coverage-summary.ts',

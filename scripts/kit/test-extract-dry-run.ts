@@ -86,6 +86,8 @@ function repo(dir: string, origin = 'Roxabi/roxabi-boilerplate-cf', product = fa
   for (const file of [
     'docs/kit/architecture/adr/0001-primary-axis-packages-compose-apps.md',
     'scripts/kit/check-zero-edit-zones.ts',
+    'scripts/kit/lib/jsonc-strict.ts',
+    'scripts/kit/lib/kit-apps.ts',
     'scripts/kit/lib/physical-path.ts',
     'scripts/kit/lib/product-dependabot.ts',
     'scripts/kit/resolve-tree-identity.ts',
@@ -512,7 +514,13 @@ function checkBanlistPhysicalMode(logical: string, target: string, expect: Expec
 function checkBanlistPhysicalDefault(checkout: string, expect: Expect) {
   if (process.platform !== 'linux') return
   const script = 'scripts/kit/check-banned-strings.ts'
-  for (const file of [script, 'scripts/kit/lib/kit-apps.ts', 'scripts/kit/lib/physical-path.ts']) {
+  for (const file of [
+    script,
+    'scripts/kit/lib/jsonc-strict.ts',
+    'scripts/kit/lib/kit-apps.ts',
+    'scripts/kit/lib/physical-path.ts',
+    'scripts/kit/resolve-tree-identity.ts',
+  ]) {
     copy(checkout, file)
   }
   const alias = join(checkout, 'alias/one/kit')
@@ -1270,7 +1278,13 @@ esac`,
     mkdirSync(join(clean, 'packages'))
     mkdirSync(join(clean, 'apps'))
     const banPath = 'scripts/kit/check-banned-strings.ts'
-    for (const file of [banPath, 'scripts/kit/lib/kit-apps.ts', 'scripts/kit/lib/physical-path.ts'])
+    for (const file of [
+      banPath,
+      'scripts/kit/lib/jsonc-strict.ts',
+      'scripts/kit/lib/kit-apps.ts',
+      'scripts/kit/lib/physical-path.ts',
+      'scripts/kit/resolve-tree-identity.ts',
+    ])
       copy(clean, file)
     const rawRoots = run('/bin/bash', [
       '-c',

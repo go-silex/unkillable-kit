@@ -114,6 +114,9 @@ function run(): void {
     const tree = join(TMP, `t${++nextTree}`)
     copy(tree, RUNNER)
     copy(tree, 'scripts/kit/root-gate-enrollment.ts')
+    copy(tree, 'scripts/kit/lib/kit-apps.ts')
+    copy(tree, 'scripts/kit/lib/jsonc-strict.ts')
+    copy(tree, 'scripts/kit/resolve-tree-identity.ts')
     copy(tree, 'config/kit/zero-edit-zones.json')
     copy(tree, 'config/kit/bunfig.gates.toml')
     put(
@@ -404,9 +407,11 @@ function run(): void {
     )
     const listOnly = bun(nodeLess, RUNNER, { ...isolated, COVERAGE_LIST_ONLY: '1' })
     const listParts = bun(nodeLess, RUNNER, { ...isolated, COVERAGE_LIST_PARTS: '1' })
-    // Kit listing has no dependency on even the root workspace manifest.
-    rmSync(join(nodeLess, 'package.json'))
-    const listKit = bun(nodeLess, RUNNER, { ...isolated, COVERAGE_LIST_KIT: '1' })
+    // The full Kit list needs neither a root manifest nor the loader's module closure.
+    const standalone = join(nodeLess, 'standalone')
+    copy(standalone, RUNNER)
+    copy(standalone, 'config/kit/bunfig.gates.toml')
+    const listKit = bun(standalone, RUNNER, { ...isolated, COVERAGE_LIST_KIT: '1' })
     for (const [result, expected] of [
       [listOnly, `${liveOrder.join('\n')}\n`],
       [listParts, 'apps/example-api 2\napps/acme-api 3\n'],

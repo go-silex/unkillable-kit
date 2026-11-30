@@ -38,8 +38,7 @@ const COVERAGE_PARTITIONS = ['apps/example-api 2']
 const kitOrder = [...COVERAGE_HIGH, ...COVERAGE_MEDIUM, ...COVERAGE_LOWER]
 
 function refuse(message: string): never {
-  console.error(message)
-  process.exit(1)
+  throw new Error(message)
 }
 
 function discoverWorkspaces(): string[] {
@@ -85,23 +84,7 @@ function fields(raw: string): string[] {
 
 type Ownership = (workspace: string) => boolean
 
-// ADR-0024 D2: Product files declare Product Apps only, so a Product-only change cannot reach a
-// Kit workspace's tier or partitions. Ownership is imported on demand, only when a Product file
-// exists: a tree without one still lists standalone, without the enrollment module.
-async function productOwnership(): Promise<Ownership> {
-  if (!(optionalStat(EXT_FILE) || optionalStat(PARTITIONS_FILE)))
-    return () => refuse('test-coverage: Product declarations appeared while resolving the bar')
-  try {
-    const { isProductApp, kitAppPrefixes } = await import('./root-gate-enrollment')
-    const kitApps = kitAppPrefixes(ROOT)
-    return (workspace) => isProductApp(workspace, kitApps)
-  } catch (error) {
-    const reason = error instanceof Error ? error.message : String(error)
-    return refuse(`test-coverage: cannot read Kit App ownership: ${reason}`)
-  }
-}
-
-function declaredOrder(isProductApp: Ownership) {
+function declaredOrder(isProductApp: Ownership, omitted: ReadonlySet<string>) {
   let failed = false
   const origins = new Map<string, string>()
   const productTiers = { high: [] as string[], medium: [] as string[], lower: [] as string[] }
@@ -117,7 +100,8 @@ function declaredOrder(isProductApp: Ownership) {
     origins.set(workspace, origin)
     return true
   }
-  for (const workspace of kitOrder) declare(workspace, SELF)
+  for (const workspace of kitOrder.filter((workspace) => !omitted.has(workspace)))
+    declare(workspace, SELF)
   const productLines = optionalStat(EXT_FILE)?.isFile()
     ? readFileSync(EXT_FILE, 'utf8').replaceAll('\0', '').split('\n')
     : []
@@ -141,18 +125,18 @@ function declaredOrder(isProductApp: Ownership) {
     } else if (declare(workspace, origin)) productTiers[tier].push(workspace)
   }
   const order = [
-    ...COVERAGE_HIGH,
+    ...COVERAGE_HIGH.filter((workspace) => !omitted.has(workspace)),
     ...productTiers.high,
-    ...COVERAGE_MEDIUM,
+    ...COVERAGE_MEDIUM.filter((workspace) => !omitted.has(workspace)),
     ...productTiers.medium,
-    ...COVERAGE_LOWER,
+    ...COVERAGE_LOWER.filter((workspace) => !omitted.has(workspace)),
     ...productTiers.lower,
   ]
   return { order, origins, failed }
 }
 
-function resolveOrder(isProductApp: Ownership): { order: string[]; origins: Map<string, string> } {
-  const { order, origins, failed: declarationFailed } = declaredOrder(isProductApp)
+function resolveOrder(isProductApp: Ownership, omitted: ReadonlySet<string>) {
+  const { order, origins, failed: declarationFailed } = declaredOrder(isProductApp, omitted)
   let failed = declarationFailed
   const discovered = discoverWorkspaces()
   if (!discovered.length)
@@ -181,7 +165,11 @@ function resolveOrder(isProductApp: Ownership): { order: string[]; origins: Map<
   return { order, origins }
 }
 
-function partitions(origins: Map<string, string>, isProductApp: Ownership): Map<string, string> {
+function resolvePartitions(
+  origins: Map<string, string>,
+  isProductApp: Ownership,
+  omitted: ReadonlySet<string>,
+): Map<string, string> {
   const counts = new Map<string, string>()
   function declare(raw: string, product: boolean): void {
     const parts = fields(raw)
@@ -204,7 +192,7 @@ function partitions(origins: Map<string, string>, isProductApp: Ownership): Map<
     }
     counts.set(workspace, count)
   }
-  for (const entry of COVERAGE_PARTITIONS) declare(entry, false)
+  for (const entry of COVERAGE_PARTITIONS) if (!omitted.has(fields(entry)[0])) declare(entry, false)
   const product = optionalStat(PARTITIONS_FILE)
   if (product) {
     if (!product.isFile()) refuse('test-coverage: invalid partitions file')
@@ -270,7 +258,7 @@ async function runAndLog(command: string[], cwd: string, log: string): Promise<b
 
 function coverageCommand(
   dir: string,
-  kitApps: Set<string>,
+  ownsProduct: Ownership,
   part?: string,
   blob?: string,
 ): string[] {
@@ -289,7 +277,7 @@ function coverageCommand(
       '--coverage.thresholds.statements=0',
     ]
   }
-  if (dir.startsWith('apps/') && !kitApps.has(`${dir}/`)) {
+  if (ownsProduct(dir)) {
     return ['node', join(ROOT, 'scripts/kit/root-gate-coverage-floors.ts'), dir]
   }
   return command
@@ -316,13 +304,8 @@ async function runWorkspace(dir: string, name: string, command: string[]): Promi
   }
 }
 
-async function runCoverage(order: string[]): Promise<void> {
+async function runCoverage(order: string[], ownsProduct: Ownership): Promise<void> {
   const { COVERAGE_PART: part, COVERAGE_BLOB: blob } = process.env
-  // Ownership is independent of tiers. Short parts defer floors to merge.
-  // Load enrollment only for execution: the inventory can run standalone.
-  const kitApps = part
-    ? new Set<string>()
-    : (await import('./root-gate-enrollment')).kitAppPrefixes(ROOT)
   console.log('→ Cleaning coverage/')
   rmSync('coverage', { recursive: true, force: true })
   mkdirSync('coverage', { recursive: true })
@@ -332,7 +315,7 @@ async function runCoverage(order: string[]): Promise<void> {
     console.log(
       `\n════════════════════════════════════════\n coverage: ${name} (${dir})\n════════════════════════════════════════`,
     )
-    if (await runWorkspace(dir, name, coverageCommand(dir, kitApps, part, blob)))
+    if (await runWorkspace(dir, name, coverageCommand(dir, ownsProduct, part, blob)))
       console.log(`✓ ${name}`)
     else {
       console.error(`✗ ${name} FAILED`)
@@ -377,19 +360,30 @@ async function main(): Promise<void> {
     console.log(kitOrder.join('\n'))
     return
   }
-  const isProductApp = await productOwnership()
-  const resolved = resolveOrder(isProductApp)
-  const counts = partitions(resolved.origins, isProductApp)
+  // The standalone Kit list also works when only this script was copied.
+  const { kitAppPrefix, loadKitApps } = await import('./lib/kit-apps')
+  const { isProductApp } = await import('./root-gate-enrollment')
+  const { apps, omitted } = loadKitApps(ROOT)
+  const full = new Set(apps.map(kitAppPrefix))
+  const absent = new Set(omitted.map((name) => `apps/${name}`))
+  const ownsProduct = (workspace: string) => isProductApp(workspace, full)
+  const resolved = resolveOrder(ownsProduct, absent)
+  const partitions = resolvePartitions(resolved.origins, ownsProduct, absent)
   let { order } = resolved
   if (env.COVERAGE_LIST_PARTS === '1') {
     for (const workspace of order) {
-      if (counts.has(workspace)) console.log(`${workspace} ${counts.get(workspace)}`)
+      if (partitions.has(workspace)) console.log(`${workspace} ${partitions.get(workspace)}`)
     }
     return
   }
   order = narrow(order, env.COVERAGE_ONLY, env.COVERAGE_CHANGED_BASE)
   if (env.COVERAGE_LIST_ONLY === '1') console.log(order.join('\n'))
-  else await runCoverage(order)
+  else await runCoverage(order, ownsProduct)
 }
 
-await main()
+try {
+  await main()
+} catch (error) {
+  console.error(error instanceof Error ? error.message : String(error))
+  process.exitCode = 1
+}

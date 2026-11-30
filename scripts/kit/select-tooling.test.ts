@@ -16,6 +16,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { hermeticGitEnv } from './lib/hermetic-git'
+import { OMISSION_FILE } from './lib/kit-apps'
 import { run as runFixture } from './lib/self-test'
 
 const source = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
@@ -415,8 +416,12 @@ try {
     'resolve-tree-identity.ts',
     'root-gate-ci-context.ts',
     'root-gate-enrollment.ts',
-  ])
+    'lib/kit-apps.ts',
+    'lib/jsonc-strict.ts',
+  ]) {
+    mkdirSync(dirname(join(root, 'scripts/kit', name)), { recursive: true })
     cpSync(join(source, 'scripts/kit', name), join(root, 'scripts/kit', name))
+  }
   put('config/kit/bunfig.gates.toml', '')
   put(
     'config/kit/zero-edit-zones.json',
@@ -424,6 +429,7 @@ try {
       version: 1,
       kit_origin_allowlist: ['kit'],
       protected_prefixes: ['packages/', 'apps/example-web/', 'scripts/kit/', 'config/kit/'],
+      omittable_apps: ['example-web'],
       exceptions_file: 'config/product/zero-edit-exceptions.json',
     }),
   )
@@ -773,6 +779,7 @@ try {
     ['apps/widget-web/package.json', '{"private":true}', 0],
     ['config/product/coverage-order.txt', 'changed', 0],
     ['config/product/coverage-partitions.txt', 'changed', 0],
+    [OMISSION_FILE, '{"version":1,"apps":["example-web"]}', 0],
     ['config/product/zero-edit-exceptions.json', '{"version":1,"exceptions":[]}', 0],
     ['config/product/inheritance.json', JSON.stringify({ upstreamCommit: base, note: 1 }), 0],
     ['config/product/inheritance.json', JSON.stringify({ upstreamCommit: head }), 0],

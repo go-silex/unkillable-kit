@@ -1,5 +1,6 @@
 import { execFileSync, spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
+import { OMISSION_FILE } from './lib/kit-apps'
 
 function git(root: string, ...args: string[]): string {
   return execFileSync('git', args, {
@@ -67,6 +68,8 @@ export function productOwnedPath(
   kitApps: Set<string>,
   isProductApp: (workspace: string) => boolean,
 ): boolean {
+  // An omission changes the Coverage topology, so even a declaration-only PR runs the full bar.
+  if (path === OMISSION_FILE) return false
   const app = /^(apps\/[^/]+)\//.exec(path)
   if (app) return !kitApps.has(app[0]) && isProductApp(app[1])
   return (

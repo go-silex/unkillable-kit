@@ -15,6 +15,9 @@ import { spawnSync } from 'node:child_process'
  * the working copy. Tracked symlinks must resolve inside the snapshot. Forced
  * `--lockfile-only` is not the oracle. Offline verification may need the local
  * Bun cache. A lock without root workspace `""`, or a blind scan, fails.
+ * A Product that omits Kit Apps (ADR-0027) keeps their inherited rows, which
+ * the install prunes: stability tolerates exactly that pruning
+ * (lib/omitted-lock-rows.ts), with the omitted Apps read by lib/kit-apps.ts.
  *
  * Scope: every `workspaces` entry in bun.lock, root `""` included. For each of
  * `dependencies`, `devDependencies` and `optionalDependencies`, the resolved
@@ -53,7 +56,13 @@ import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileS
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { assertLockShape, parseJsoncStrict } from './lib/jsonc-strict.ts'
+import { loadKitApps } from './lib/kit-apps.ts'
 import { gitNoLazyEnv, materializeTree } from './lib/materialize-tree.ts'
+import {
+  type LockOmission,
+  omissionPruningMismatch,
+  parseLockRows,
+} from './lib/omitted-lock-rows.ts'
 
 const SECTIONS = ['dependencies', 'devDependencies', 'optionalDependencies'] as const
 
@@ -417,12 +426,34 @@ function probeOfflineInstall(
   cacheDir: string,
   home: string,
   before: Buffer,
+  omission: LockOmission | undefined,
 ): void {
   if (runOfflineInstall(snapshot, cacheDir, home).status !== 0) {
     throw new Error('cannot verify lock stability offline; warm the Bun cache and retry')
   }
-  if (!before.equals(readFileSync(join(snapshot, 'bun.lock')))) {
-    throw new Error('candidate bun.lock changes on install; regenerate and stage or commit it')
+  const after = readFileSync(join(snapshot, 'bun.lock'))
+  if (before.equals(after)) return
+  const mismatch =
+    omission && omissionPruningMismatch(before.toString('utf8'), after.toString('utf8'), omission)
+  if (omission && mismatch === undefined) {
+    console.log(
+      `check-lock-ranges: the install prunes only the inherited rows of omitted Kit Apps (${omission.paths.join(', ')}); tolerated`,
+    )
+    return
+  }
+  throw new Error(
+    `candidate bun.lock changes on install; regenerate and stage or commit it${mismatch ? ` (${mismatch})` : ''}`,
+  )
+}
+
+/** The omitted Kit Apps whose inherited rows the install may prune; undefined without any. */
+function lockOmission(root: string): LockOmission | undefined {
+  const { omitted, inheritedCommit } = loadKitApps(root)
+  if (inheritedCommit === undefined) return undefined
+  return {
+    paths: omitted.map((name) => `apps/${name}`),
+    inheritedWorkspaces: () =>
+      parseLockRows(readCandidateLockBlob(root, inheritedCommit)).workspaces,
   }
 }
 
@@ -463,6 +494,7 @@ async function checkStability(root: string, tree: string): Promise<void> {
       throw new Error('cannot prepare stability workspace')
     }
     const cacheDir = resolveOperatorCache(root)
+    const omission = lockOmission(root)
     await materializeTree(root, tree, snapshot)
     const manifest = JSON.parse(readFileSync(join(snapshot, 'package.json'), 'utf8')) as {
       packageManager?: string
@@ -474,7 +506,7 @@ async function checkStability(root: string, tree: string): Promise<void> {
     const lockText = readFileSync(join(snapshot, 'bun.lock'), 'utf8')
     assertLockShape(lockText)
     const before = Buffer.from(lockText)
-    probeOfflineInstall(snapshot, cacheDir, home, before)
+    probeOfflineInstall(snapshot, cacheDir, home, before, omission)
     assertLockWritesEnabled(snapshot, cacheDir, home, before)
   } catch (error) {
     rmSync(dir, { recursive: true, force: true })

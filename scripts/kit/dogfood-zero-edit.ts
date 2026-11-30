@@ -16,6 +16,7 @@ import {
   exceptionExpiry,
   inventoryCases,
   nonAsciiCases,
+  omissionCases,
   stackCases,
 } from './lib/dogfood-policy-cases'
 import { publicationContinuity } from './lib/dogfood-publication-cases'
@@ -174,6 +175,7 @@ async function selfSim(f: Fixture, tmp: string) {
   await stackCases(f, tmp)
   await baseLineage(f, join(tmp, 'base-lineage'))
   await nonAsciiCases(f, join(tmp, 'nonascii-paths'))
+  await omissionCases(f, join(tmp, 'omissions'))
   await exceptionExpiry(f, join(tmp, 'exception-expiry'))
   await publicationContinuity(f, join(tmp, 'publication'))
   await chain(f, source, join(tmp, 'primary'), 'primary')
