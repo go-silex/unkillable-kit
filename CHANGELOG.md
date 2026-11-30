@@ -4,6 +4,35 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+### Kit App omission
+
+- A Product may now omit the Kit Apps `example-web`, `mcp-example`, `starter-api` and
+  `starter-web` (ADR-0027 tranche 1, go-silex/unkillable-kit#365). Zero-edit then accepts only the
+  deletion of their inherited paths. Root runs no proof whose subject is an omitted App, and
+  Packages stay covered. Wrangler and migration discovery never enter an omitted App, and
+  `kit-upgrade` prunes upstream changes to it. The Kit still proves every App, including an outer
+  proof that builds a Product omitting all four. The root manifest now declares `wrangler` as a
+  devDependency for the tooling self-tests.
+- **Product action:** None to keep every App; omission is opt-in. To omit Apps, first upgrade to a
+  Kit commit that lists them in `omittable_apps`, because eligibility is read from the inherited
+  zones file. Then, in a single commit of a dedicated pull request:
+  - add `config/product/omitted-kit-apps.json` as a regular file of strict JSON, for example
+    `{ "version": 1, "apps": ["example-web", "mcp-example"] }`. `version` is 1, `apps` lists
+    distinct Kit App names in any order, and no other key is allowed;
+  - delete each listed `apps/<name>/` with `git rm -r`, and remove any other file left on disk
+    under it. Ignored `node_modules`, `dist`, `.turbo`, `.wrangler` and `coverage` content may
+    stay;
+  - check that no remaining workspace depends on an omitted App's package, then run the full bar.
+
+  Leave the omitted workspaces' `bun.lock` rows alone. `kit-upgrade` and `lock-ranges:check`
+  accept both lock states: those rows still present, or pruned by `bun install`. With a
+  declaration, `kit-upgrade` merges without rename detection. It resolves a `bun.lock` conflict
+  itself only when the Product's lock pruned omitted-App rows; otherwise it stops for manual
+  resolution, as without a declaration. It needs Git 2.38 or later when ignored files are present.
+  To carry an App again, restore it from the inherited commit and drop its entry in one commit.
+  See _Omitting Kit Apps_ and _Pulling kit upgrades_ in the
+  [consumer contract](docs/kit/product-consumer-contract.md).
+
 ### Dependencies
 
 - Update Wrangler to 4.169.0 with regenerated Worker declarations for every Kit Worker
