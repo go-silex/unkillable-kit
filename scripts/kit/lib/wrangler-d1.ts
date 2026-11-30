@@ -40,17 +40,17 @@ export function wranglerRealpath(path: string): string {
   return utf8(realpathSync(path, { encoding: 'buffer' }), JSON.stringify(path))
 }
 
-/** Every wrangler config under `root`, recursively, sorted; dependency and build dirs skipped. */
-export function wranglerConfigs(root: string): string[] {
+/** Sorted config paths; skip dependency/build dirs and exact excluded paths before descent. */
+export function wranglerConfigs(root: string, excluded?: ReadonlySet<string>): string[] {
   const out: string[] = []
   const walk = (dir: string) => {
     for (const bytes of readdirSync(dir, { encoding: 'buffer' })) {
       const name = utf8(bytes, JSON.stringify(dir))
       const p = join(dir, name)
+      if (SKIPPED_DIRS.has(name) || excluded?.has(p)) continue
       const e = lstatSync(p)
-      if (e.isDirectory()) {
-        if (!SKIPPED_DIRS.has(name)) walk(p)
-      } else if (e.isFile() && WRANGLER_CONFIG.test(name)) out.push(p)
+      if (e.isDirectory()) walk(p)
+      else if (e.isFile() && WRANGLER_CONFIG.test(name)) out.push(p)
     }
   }
   walk(root)
@@ -109,7 +109,11 @@ function isSymlinkOrMissing(candidate: string): boolean {
 
 // Resolve each component before applying the next `..`: lexical normalization before
 // following a symlink can turn a forbidden path into an apparently safe one.
-export function resolveMissing(base: string, input: string): string {
+export function resolveMissing(
+  base: string,
+  input: string,
+  checkComponent?: (path: string) => void,
+): string {
   const parts = (isAbsolute(input) ? input : `${base}/${input}`).split('/')
   const resolved: string[] = []
   let links = 0
@@ -121,6 +125,7 @@ export function resolveMissing(base: string, input: string): string {
       continue
     }
     const candidate = `/${[...resolved, part].join('/')}`
+    checkComponent?.(candidate)
     if (!isSymlinkOrMissing(candidate)) {
       resolved.push(part)
       continue

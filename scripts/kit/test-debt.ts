@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { hermeticGitEnv } from './lib/hermetic-git'
+import { declareOmission } from './lib/omission-fixture.ts'
 import { createSuite, run, tempDir } from './lib/self-test'
 
 const scanner = resolve(import.meta.dir, 'check-debt.ts')
@@ -50,6 +51,12 @@ function seedClean(fixtureRoot: string) {
     'export const ok = 1\n// no suppressions\n',
   )
   writeFileSync(join(fixtureRoot, 'apps/example-api/src/ok.ts'), 'export const api = 1\n')
+  mkdirSync(join(fixtureRoot, 'config/kit'), { recursive: true })
+  writeFileSync(
+    join(fixtureRoot, 'config/kit/zero-edit-zones.json'),
+    '{"version":1,"protected_prefixes":["apps/example-api/"],"omittable_apps":[]}\n',
+  )
+  writeFileSync(join(fixtureRoot, 'apps/example-api/package.json'), '{"name":"example-api"}\n')
   return fixtureRoot
 }
 
@@ -74,15 +81,27 @@ function seedDebt(root: string, marker: string) {
 function git(root: string, args: string[], env = gitEnv) {
   const { code, stdout, stderr } = run('git', ['-C', root, ...args], { env })
   assert.equal(code, 0, stdout + stderr)
+  return stdout.trim()
 }
 
 function commitTree(root: string, message: string, date?: string) {
   git(root, ['init', '-q'])
-  git(root, ['config', 'user.email', 'cp-debt@test.local'])
-  git(root, ['config', 'user.name', 'CP-DEBT'])
   git(root, ['add', '-A'])
   const env = date ? { ...gitEnv, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date } : gitEnv
-  git(root, ['-c', 'commit.gpgsign=false', 'commit', '-q', '-m', message], env)
+  git(
+    root,
+    [
+      '-c',
+      'user.name=CP-DEBT',
+      '-c',
+      'user.email=cp-debt@test.local',
+      'commit',
+      '-q',
+      '-m',
+      message,
+    ],
+    env,
+  )
 }
 
 function seedOld(root: string, marker: string) {
@@ -112,6 +131,62 @@ function seedCeiling(root: string, max: number, ...slugs: string[]) {
     )
   }
   return root
+}
+
+function checkMixedOmission(root: string) {
+  seedCeiling(root, 2)
+  writeFileSync(
+    join(root, 'config/kit/zero-edit-zones.json'),
+    '{"version":1,"protected_prefixes":["apps/example-api/","apps/starter-web/"],"omittable_apps":["starter-web"]}\n',
+  )
+  writeFileSync(join(root, 'package.json'), '{}\n')
+  const omitted = join(root, 'apps/starter-web')
+  mkdirSync(omitted, { recursive: true })
+  writeFileSync(join(omitted, 'package.json'), '{"name":"starter-web"}\n')
+  const debt = '// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: spec — DEBT:'
+  writeFileSync(join(omitted, 'one.ts'), `\n${debt}cog-omitted\n// @ts-ignore untagged\n`)
+  writeFileSync(join(omitted, 'not-source.txt'), `${debt}cog-text\n`)
+  writeFileSync(join(root, 'apps/example-api/carried.ts'), `${debt}cog-carried\n`)
+  commitTree(root, 'Kit fixture', '2020-01-15T12:00:00 +0000')
+  scan('Kit ceiling includes both Apps', 0, root, 'warn', 'off', /ceiling cog- 2/)
+  declareOmission(root, git(root, ['rev-parse', 'HEAD']), ['starter-web'])
+  commitTree(root, 'Product omits starter-web')
+  scan(
+    'Product ceiling retains inherited marker without live suppression findings',
+    0,
+    root,
+    'fail',
+    'off',
+    /ceiling cog- 2/,
+  )
+
+  scan(
+    'omission preserves ceiling and live expiry applies only to carried App',
+    1,
+    root,
+    'fail',
+    'fail',
+    /omitted Kit App starter-web[\s\S]*ceiling cog- 2[\s\S]*FAIL: 1 stale DEBT marker[\s\S]*apps\/example-api\/carried.ts:1:/,
+    { forbidden: /untagged suppression|apps\/starter-web\/one.ts/ },
+  )
+  writeFileSync(join(root, 'apps/example-api/bad.ts'), '// @ts-ignore untagged\n')
+  scan(
+    'live untagged suppression still fails in a carried App',
+    1,
+    root,
+    'fail',
+    'off',
+    /FAIL: 1 untagged suppression[\s\S]*apps\/example-api\/bad.ts:1:/,
+  )
+  writeFileSync(join(root, 'apps/example-api/extra.js'), `${debt}cog-extra\n`)
+  scan(
+    'ceiling overflow locates historical marker at its inherited path and line',
+    1,
+    root,
+    'warn',
+    'off',
+    /ceiling 2, found 3:[\s\S]*apps\/starter-web\/one.ts:2: DEBT:cog-omitted/,
+  )
 }
 
 console.log('== CP-DEBT self-test ==')
@@ -304,6 +379,7 @@ try {
     'cog.ts',
     `// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: spec — DEBT:${slug}\nexport const cog = 1`,
   )
+  checkMixedOmission(fixture('mixed-omission'))
   scan('ceiling file missing', 1, missingCeiling, 'fail', 'off', /debt-ceilings.json/)
   suite.finish()
 } finally {

@@ -1,8 +1,10 @@
 import './lib/hermetic-git-preload'
 
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { cpSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { declareOmission, LOADER_FILES } from './lib/omission-fixture.ts'
 import {
   run as bun,
   CONFIG,
@@ -431,32 +433,116 @@ suite('CP-FILE-LENGTH matrix', (tmp, test) => {
     )
   })
 
-  test('Zod rejects ^5 and NUL in a workspace manifest', () => {
-    const paths = [
-      'packages/core',
-      'packages/flows',
-      'packages/mcp',
-      'apps/example-api',
-      'apps/example-web',
-      'apps/mcp-example',
-    ]
-    for (const dir of paths)
-      write(join(manual, dir, 'package.json'), '{"dependencies": {"zod": "^4.0.0"}}\n')
-    write(join(manual, 'bun.lock'), '{}')
-    expectExit(manualGate('check-zod-major'), 0)
-    const pin = join(manual, 'packages/core/package.json')
-    write(pin, '{"dependencies": {"zod": "^5.0.0"}}\n')
-    expectExit(manualGate('check-zod-major'), 1, /packages\/core\/package\.json zod pin is not/)
-    write(pin, '{"dependencies": {"zod": "^4.0.0"}}\0\n')
-    expectExit(manualGate('check-zod-major'), 1, /NUL in packages\/core\/package\.json/)
-    writeFileSync(
-      pin,
-      Buffer.concat([
-        Buffer.from('{"dependencies": {"zod": "^4.'),
-        Buffer.from([0xff]),
-        Buffer.from('"}}\n'),
-      ]),
+  const paths = ['packages/core', 'packages/flows', 'packages/mcp']
+  const apps = ['example-api', 'example-web', 'mcp-example']
+  const v4 = '{"dependencies": {"zod": "^4.0.0"}}\n'
+  const v5 = '{"dependencies": {"zod": "^5.0.0"}}\n'
+  mkdirSync(join(manual, 'scripts/kit/lib'), { recursive: true })
+  for (const file of LOADER_FILES) cpSync(join(ROOT, file), join(manual, file))
+  write(join(manual, 'package.json'), '{"workspaces":["apps/*","packages/*"]}\n')
+  write(
+    join(manual, 'config/kit/zero-edit-zones.json'),
+    JSON.stringify({
+      version: 1,
+      protected_prefixes: apps.map((app) => `apps/${app}/`),
+      omittable_apps: ['example-web'],
+    }),
+  )
+  for (const dir of paths) write(join(manual, dir, 'package.json'), v4)
+  write(join(manual, 'apps/example-api/package.json'), v4)
+  write(
+    join(manual, 'apps/example-web/package.json'),
+    '{"name":"@kit/example-web","dependencies":{"zod": "^4.0.0"}}',
+  )
+  write(join(manual, 'apps/mcp-example/package.json'), '{"name":"@kit/mcp-example"}')
+  write(join(manual, 'bun.lock'), '{}\n')
+  const pin = join(manual, 'packages/core/package.json')
+  test('Zod refuses NUL and non-UTF-8 in a Package manifest', () => {
+    try {
+      write(pin, `${v4}\0`)
+      expectExit(manualGate('check-zod-major'), 1, /NUL in packages\/core\/package\.json/)
+      writeFileSync(
+        pin,
+        Buffer.concat([
+          Buffer.from('{"dependencies": {"zod": "^4.'),
+          Buffer.from([0xff]),
+          Buffer.from('"}}\n'),
+        ]),
+      )
+      expectExit(manualGate('check-zod-major'), 1, /packages\/core\/package.json: non-UTF-8 data/)
+    } finally {
+      write(pin, v4)
+    }
+  })
+  git(manual, 'init', '-q')
+  git(manual, 'add', '.')
+  git(
+    manual,
+    '-c',
+    'user.name=Fixture',
+    '-c',
+    'user.email=fixture@example.com',
+    'commit',
+    '-qm',
+    'Kit',
+  )
+  const kitCommit = execFileSync('git', ['rev-parse', 'HEAD'], {
+    cwd: manual,
+    encoding: 'utf8',
+  }).trim()
+  declareOmission(manual, kitCommit, ['example-web'])
+  git(manual, 'add', '-A')
+  git(
+    manual,
+    '-c',
+    'user.name=Fixture',
+    '-c',
+    'user.email=fixture@example.com',
+    'commit',
+    '-qm',
+    'Product',
+  )
+
+  test('Zod skips an omitted App and checks declared pins in carried Apps', () => {
+    expectExit(
+      manualGate('check-zod-major'),
+      0,
+      'check-zod-major: skipped Zod pin check for omitted Kit App example-web',
     )
-    expectExit(manualGate('check-zod-major'), 1, /packages\/core\/package.json: non-UTF-8 data/)
+    const retained = join(manual, 'apps/example-api/package.json')
+    write(retained, v5)
+    try {
+      expectExit(
+        manualGate('check-zod-major'),
+        1,
+        /apps\/example-api\/package\.json zod pin is not/,
+      )
+    } finally {
+      write(retained, v4)
+    }
+  })
+  test('Zod still rejects Package and lock violations with an omitted App', () => {
+    write(pin, v5)
+    try {
+      expectExit(manualGate('check-zod-major'), 1, /packages\/core\/package\.json zod pin is not/)
+    } finally {
+      write(pin, v4)
+    }
+    const lockPath = join(manual, 'bun.lock')
+    try {
+      for (const [lock, message] of [
+        ['{"packages":{"other/zod": ["zod@3.0.0"]}}\n', 'non-allowlisted zod@3 in bun.lock'],
+        ['{"packages":{"zod": ["zod@5.0.0"]}}\n', 'zod 5.x in bun.lock'],
+        [
+          '{"workspaces":{"packages/core":{"dependencies":{"zod": "^5.0.0"}}}}\n',
+          'zod 5.x in bun.lock',
+        ],
+      ]) {
+        write(lockPath, lock)
+        expectExit(manualGate('check-zod-major'), 1, message)
+      }
+    } finally {
+      write(lockPath, '{}\n')
+    }
   })
 })

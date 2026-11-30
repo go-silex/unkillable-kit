@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 import { lstatSync, statSync } from 'node:fs'
 import { dirname, isAbsolute } from 'node:path'
-import { kitAppNames } from './lib/kit-apps'
+import { type KitApps, loadKitApps } from './lib/kit-apps.ts'
 import {
   assertChildPath,
   assertEntryPath,
@@ -99,16 +99,18 @@ async function main() {
     return 1
   }
 
-  let apps: string[]
+  let apps: KitApps
   try {
-    apps = kitAppNames(zones)
+    apps = loadKitApps(cwd)
   } catch (error) {
     console.error((error as Error).message)
     console.error(`check-banned-strings: cannot read the kit apps from ${zones}`)
     return 1
   }
 
-  return scan(apps, cwd)
+  for (const app of apps.omitted)
+    console.log(`check-banned-strings: skipped App scopes for omitted Kit App ${app}`)
+  return scan(apps.carried, cwd)
 }
 
 function gitMarkerDirectory(cwd: string): string | undefined {
@@ -288,7 +290,7 @@ function searchTool(cwd: string, explicit: boolean) {
   }
 }
 
-async function scan(apps: string[], cwd: string) {
+async function scan(carried: string[], cwd: string) {
   let files: string[] | undefined
   let runner: { tool: string; executable: string | undefined; baseArgs: string[] }
   try {
@@ -353,9 +355,10 @@ async function scan(apps: string[], cwd: string) {
     }
   }
 
-  for (const target of ['packages', ...apps.map((app) => `apps/${app}`)]) {
-    const info = stat(target)
-    if (!(info?.isDirectory() || info?.isFile())) continue
+  const targets = carried.map((app) => `apps/${app}`)
+  const packages = stat('packages')
+  if (packages?.isDirectory() || packages?.isFile()) targets.unshift('packages')
+  for (const target of targets) {
     const batches = scopedBatches(files, [target])
     for (const pattern of banned) {
       await check(pattern, batches, `BANLIST HIT: pattern /${pattern}/ under ${target}`)
@@ -370,7 +373,7 @@ async function scan(apps: string[], cwd: string) {
   )
 
   const looseScope = 'apps/example-api/src/routes'
-  if (stat(looseScope)?.isDirectory()) {
+  if (carried.includes('example-api')) {
     await check(
       '\\.loose\\(',
       scopedBatches(files, [looseScope]),
@@ -379,7 +382,7 @@ async function scan(apps: string[], cwd: string) {
   }
 
   const meScope = 'apps/example-web/src'
-  if (stat(meScope)?.isDirectory()) {
+  if (carried.includes('example-web')) {
     await check(
       '/api/me',
       scopedBatches(files, [meScope]),

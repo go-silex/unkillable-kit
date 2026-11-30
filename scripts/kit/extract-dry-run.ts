@@ -3,7 +3,7 @@ import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from 'node
 import { join, resolve } from 'node:path'
 import { type Program, parseSync, Visitor } from 'oxc-parser'
 import { command, ExitStatus, lifecycleMain, pathText } from './lib/extract-process'
-import { kitAppNames } from './lib/kit-apps'
+import { loadKitApps } from './lib/kit-apps.ts'
 import { runtimeExtension, shippingSource } from './root-gate-better-auth-source'
 
 const gateRoot = resolve(import.meta.dir, '../..')
@@ -31,7 +31,6 @@ const packages = [
   'i18n',
   'changelog',
 ]
-const apps = ['example-api', 'example-web', 'mcp-example']
 const composition = [
   [
     'example-api',
@@ -229,7 +228,6 @@ function checkTreeSanity() {
     'turbo.jsonc',
     'biome.json',
     ...packages.map((name) => `packages/${name}/package.json`),
-    ...apps.map((name) => `apps/${name}/package.json`),
     axial,
     zones,
     'scripts/kit/check-zero-edit-zones.ts',
@@ -253,17 +251,7 @@ function checkTreeSanity() {
     )
 }
 
-function configuredKitApps() {
-  try {
-    return new Set(kitAppNames(zones))
-  } catch (error) {
-    console.error(error)
-    fail(`extract-dry-run: cannot read the kit apps from ${zones}`)
-  }
-}
-
-async function checkApps(mode: string) {
-  const kitApps = configuredKitApps()
+async function checkApps(mode: string, kitApps: string[]) {
   if (mode !== 'kit' && mode !== 'product') fail(`extract-dry-run: unresolved tree mode '${mode}'`)
   console.log(
     mode === 'kit'
@@ -274,7 +262,7 @@ async function checkApps(mode: string) {
   for (const name of await sortedAppDirectories()) {
     // A directory name is a single record even when it contains a newline.
     const reserved = name === 'example-web-branded'
-    const kitApp = kitApps.has(name)
+    const kitApp = kitApps.includes(name)
     if (mode === 'kit' && (reserved || !kitApp))
       fail(`UNEXPECTED app (not in kit allowlist): apps/${name}`)
     if (reserved) fail(`UNEXPECTED app (reserved kit name, not yet extracted): apps/${name}`)
@@ -301,35 +289,28 @@ async function sortedAppDirectories() {
 
 function checkStarterScope() {
   console.log('== extract-dry-run: starter scope (ADR-0022) ==')
-  if (isDirectory('apps/starter-api')) {
-    let starterSets = '(unreadable manifest)'
-    try {
-      const { sets } = JSON.parse(readFileSync('apps/starter-api/kit-schema-manifest.json', 'utf8'))
-      if (
-        Array.isArray(sets) &&
-        sets.length === 2 &&
-        sets.includes('core') &&
-        sets.includes('audit')
-      )
-        starterSets = 'ok'
-      else starterSets = JSON.stringify(sets ?? null)
-    } catch {
-      // Match the original manifest failure diagnostic.
-    }
-    if (starterSets !== 'ok')
-      fail(
-        `extract-dry-run: apps/starter-api must sync only the core and audit schema sets (ADR-0022); found ${starterSets}`,
-      )
+  let starterSets = '(unreadable manifest)'
+  try {
+    const { sets } = JSON.parse(readFileSync('apps/starter-api/kit-schema-manifest.json', 'utf8'))
+    if (Array.isArray(sets) && sets.length === 2 && sets.includes('core') && sets.includes('audit'))
+      starterSets = 'ok'
+    else starterSets = JSON.stringify(sets ?? null)
+  } catch {
+    // Match the original manifest failure diagnostic.
   }
+  if (starterSets !== 'ok')
+    fail(
+      `extract-dry-run: apps/starter-api must sync only the core and audit schema sets (ADR-0022); found ${starterSets}`,
+    )
 }
 
-async function checkComposition() {
-  console.log('== extract-dry-run: banlist (packages + kit apps only) ==')
-  const ban = await command('bun', [...bunFlags, 'scripts/kit/check-banned-strings.ts'])
-  if (ban.code !== 0) throw new ExitStatus(ban.code)
-
+async function checkComposition(carried: string[]) {
   console.log('== extract-dry-run: every package imported by an example ==')
   for (const [app, required] of composition) {
+    if (!carried.includes(app)) {
+      console.log(`extract-dry-run: skipped import proof for omitted Kit App ${app}`)
+      continue
+    }
     for (const name of required) {
       if (name === 'changelog') {
         if (!hasChangelogRuntimeImport(`apps/${app}/src`))
@@ -340,7 +321,7 @@ async function checkComposition() {
   }
 }
 
-async function checkRepositoryContracts() {
+function checkPackageUse() {
   console.log('== extract-dry-run: no orphan workspace packages (optional hard-fail) ==')
   let orphans: string[]
   try {
@@ -352,6 +333,9 @@ async function checkRepositoryContracts() {
   for (const orphan of orphans) console.error(`ORPHAN package (no apps/ importer): ${orphan}`)
   if (orphans.length && (process.env.EXTRACT_ORPHAN_FAIL || '1') === '1')
     fail('extract-dry-run: orphan packages failed (set EXTRACT_ORPHAN_FAIL=0 to warn only)')
+}
+
+async function checkRepositoryContracts() {
   if (!(await search('config/tsconfig.base.json', 'apps', 'packages')))
     fail('tsconfig must extend packages/config/tsconfig.base.json')
   if ((await command('grep', ['-q', 'axial: true', axial])).code !== 0)
@@ -367,9 +351,19 @@ async function checkRepositoryContracts() {
 async function run() {
   const mode = await classifyTree()
   checkTreeSanity()
-  await checkApps(mode)
-  checkStarterScope()
-  await checkComposition()
+  const { apps, carried, omitted } = loadKitApps(process.cwd())
+  await checkApps(mode, apps)
+  if (carried.includes('starter-api')) checkStarterScope()
+  else console.log('extract-dry-run: skipped starter schema check for omitted Kit App starter-api')
+  console.log('== extract-dry-run: banlist (packages + kit apps only) ==')
+  const ban = await command('bun', [...bunFlags, 'scripts/kit/check-banned-strings.ts'])
+  if (ban.code !== 0) throw new ExitStatus(ban.code)
+  await checkComposition(carried)
+  if (omitted.length === 0) checkPackageUse()
+  else
+    console.log(
+      `extract-dry-run: skipped Package orphan scan with omitted Kit Apps ${omitted.join(', ')}`,
+    )
   await checkRepositoryContracts()
 
   console.log('== extract-dry-run: residency (kit tables + org policy) ==')

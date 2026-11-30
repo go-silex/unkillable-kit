@@ -1,0 +1,37 @@
+import { cpSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { OMISSION_FILE } from './kit-apps.ts'
+
+/** The Kit App loader and its imports: a fixture that runs a loader consumer copies these. */
+export const LOADER_FILES = [
+  'scripts/kit/lib/kit-apps.ts',
+  'scripts/kit/lib/jsonc-strict.ts',
+  'scripts/kit/resolve-tree-identity.ts',
+]
+
+/**
+ * Copies LOADER_FILES from the checkout `source` into `tree`. Every one sits under
+ * `scripts/kit/`, a Tooling input class, so the Tooling selector loses no checkout input.
+ */
+export function copyLoader(source: string, tree: string): void {
+  for (const file of LOADER_FILES) {
+    mkdirSync(dirname(join(tree, file)), { recursive: true })
+    cpSync(join(source, file), join(tree, file))
+  }
+}
+
+/**
+ * Turns a committed Kit fixture tree into a Product omitting `apps` (ADR-0027 D1): deletes
+ * their directories, writes the declaration and the inheritance marker naming `kitCommit`.
+ * The Kit commit's zones file must list each App as omittable; the caller commits.
+ */
+export function declareOmission(tree: string, kitCommit: string, apps: string[]): void {
+  for (const name of apps) rmSync(join(tree, 'apps', name), { recursive: true, force: true })
+  mkdirSync(join(tree, 'config/product'), { recursive: true })
+  const list = apps.map((app) => JSON.stringify(app)).join(', ')
+  writeFileSync(join(tree, OMISSION_FILE), `{ "version": 1, "apps": [${list}] }\n`)
+  writeFileSync(
+    join(tree, 'config/product/inheritance.json'),
+    `{ "upstreamCommit": ${JSON.stringify(kitCommit)} }\n`,
+  )
+}

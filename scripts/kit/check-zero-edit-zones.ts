@@ -745,6 +745,16 @@ if (dependabotChanged || dependabotPreflight) {
   }
 }
 
+/** The sorted `apps` of a committed declaration; undefined when it holds no list. */
+function committedApps(text: string): string | undefined {
+  try {
+    const apps: unknown = JSON.parse(text).apps
+    return Array.isArray(apps) ? JSON.stringify([...apps].sort()) : undefined
+  } catch {
+    return undefined
+  }
+}
+
 const appPolicy = kitAppPolicy()
 const roster = checked(() => readRoster(appPolicy, zonesPath))
 const kitApps = checked(() => {
@@ -768,14 +778,19 @@ const kitApps = checked(() => {
   if (apps.inheritedCommit && apps.inheritedCommit !== baseRef.toLowerCase())
     die(`${appPolicy.OMISSION_FILE}: omission must use the same inherited commit as zero-edit`)
   // Only the committed declaration authorizes the committed deletions (ADR-0027 D3). Blob ids,
-  // not `git diff`: skip-worktree and assume-unchanged flags hide nothing here.
+  // not `git diff`: skip-worktree and assume-unchanged flags hide nothing here. The committed
+  // `apps` must also equal the parsed worktree list, so a local clean filter that maps an edited
+  // file back to the HEAD blob hides nothing either.
   const file = appPolicy.OMISSION_FILE
   const blobs = [
     git(['rev-parse', '--verify', '--quiet', `HEAD:${file}`], { allowFail: true }),
     git(['rev-parse', '--verify', '--quiet', `:${file}`], { allowFail: true }),
     existsSync(join(root, file)) ? git(['hash-object', '--', file]) : '',
   ]
-  const uncommitted = !blobs[0] || blobs.some((blob) => blob !== blobs[0])
+  const committed = blobs[0] ? committedApps(git(['cat-file', 'blob', blobs[0]])) : undefined
+  const uncommitted =
+    blobs.some((blob) => blob !== blobs[0]) ||
+    committed !== JSON.stringify([...apps.omitted].sort())
   if (apps.omitted.length && uncommitted)
     die(
       `${appPolicy.OMISSION_FILE}: commit it; HEAD, the index and the worktree must hold one declaration`,

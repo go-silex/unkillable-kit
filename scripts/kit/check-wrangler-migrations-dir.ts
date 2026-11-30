@@ -1,13 +1,14 @@
 #!/usr/bin/env bun
 // Fail closed if a Wrangler config or its D1 migration path uses packages/.
 import { statSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
+import { loadKitApps } from './lib/kit-apps.ts'
 import {
   d1MigrationDirs,
   resolveMissing,
   wranglerConfigs,
   wranglerRealpath,
-} from './lib/wrangler-d1'
+} from './lib/wrangler-d1.ts'
 
 const rootOverride = process.env.WRANGLER_MIG_ROOT
 const root = rootOverride || resolve(import.meta.dirname, '../..')
@@ -68,7 +69,13 @@ function main(): number {
     return 1
   }
   const packages = wranglerRealpath(`${root}/packages`)
-  const configs = wranglerConfigs(root)
+  const { omitted } = loadKitApps(root)
+  for (const app of omitted)
+    console.log(`wrangler-migrations:check: skipped config discovery for omitted Kit App ${app}`)
+  const excluded = omitted.length
+    ? new Set(omitted.map((app) => join(root, 'apps', app)))
+    : undefined
+  const configs = wranglerConfigs(root, excluded)
   if (!configs.length) {
     report('no wrangler config found — the scan is blind')
     return 1

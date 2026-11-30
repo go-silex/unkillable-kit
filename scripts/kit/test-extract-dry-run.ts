@@ -17,6 +17,7 @@ import { dirname, join, resolve } from 'node:path'
 import { createGateLaunch } from './lib/gate-launch'
 import { hermeticGitEnv } from './lib/hermetic-git'
 import { lifecycleFixtures } from './lib/lifecycle-self-test'
+import { declareOmission, LOADER_FILES } from './lib/omission-fixture.ts'
 import { run, type SelfTestSuite } from './lib/self-test'
 
 const root = resolve(import.meta.dir, '../..')
@@ -40,16 +41,26 @@ function copy(dir: string, file: string) {
 }
 
 function git(dir: string, ...args: string[]) {
-  const result = run('git', args, { cwd: dir, env })
+  const result = run(
+    'git',
+    ['-c', 'user.email=extract-test@example.com', '-c', 'user.name=extract-test', ...args],
+    { cwd: dir, env },
+  )
   assert.equal(result.code, 0, result.stderr)
+  return result.stdout.trim()
+}
+
+function seedAppScopes(dir: string) {
+  copy(dir, zones)
+  for (const app of ['example-api', 'example-web', 'mcp-example', 'starter-api', 'starter-web'])
+    write(dir, `apps/${app}/package.json`, JSON.stringify({ name: `@fixture/${app}` }))
+  mkdirSync(join(dir, 'apps/example-api/src/routes'), { recursive: true })
+  mkdirSync(join(dir, 'apps/example-web/src'), { recursive: true })
 }
 
 function repo(dir: string, origin = 'Roxabi/roxabi-boilerplate-cf', product = false) {
-  mkdirSync(dir, { recursive: true })
-  copy(dir, zones)
+  seedAppScopes(dir)
   git(dir, 'init', '-q')
-  git(dir, 'config', 'user.email', 'extract-test@example.com')
-  git(dir, 'config', 'user.name', 'extract-test')
   write(dir, 'README', 'fixture\n')
   git(dir, 'add', 'README', 'config')
   git(dir, 'commit', '-q', '-m', 'init')
@@ -71,7 +82,6 @@ function repo(dir: string, origin = 'Roxabi/roxabi-boilerplate-cf', product = fa
     ['example-web', 'ui types i18n api-client auth'],
     ['mcp-example', 'mcp'],
   ]) {
-    write(dir, `apps/${app}/package.json`, '{}\n')
     write(
       dir,
       `apps/${app}/imports.ts`,
@@ -83,14 +93,13 @@ function repo(dir: string, origin = 'Roxabi/roxabi-boilerplate-cf', product = fa
   }
   write(dir, 'apps/example-api/src/changelog.ts', "import '@kit/changelog/server'\n")
   write(dir, 'apps/example-web/src/changelog.tsx', "import '@kit/changelog/react'\n")
+  write(dir, 'apps/starter-api/kit-schema-manifest.json', '{"sets":["core","audit"]}\n')
   for (const file of [
     'docs/kit/architecture/adr/0001-primary-axis-packages-compose-apps.md',
     'scripts/kit/check-zero-edit-zones.ts',
-    'scripts/kit/lib/jsonc-strict.ts',
-    'scripts/kit/lib/kit-apps.ts',
+    ...LOADER_FILES,
     'scripts/kit/lib/physical-path.ts',
     'scripts/kit/lib/product-dependabot.ts',
-    'scripts/kit/resolve-tree-identity.ts',
   ])
     copy(dir, file)
   return dir
@@ -225,7 +234,6 @@ function inventoryCases(tmp: string, kit: string, expect: Expect) {
     'config/kit/bunfig.gates.toml',
     'scripts/kit/extract-dry-run.ts',
     'scripts/kit/lib/extract-process.ts',
-    'scripts/kit/lib/kit-apps.ts',
     'scripts/kit/root-gate-better-auth-source.ts',
     'scripts/kit/root-gate-better-auth-namespace.ts',
   ])
@@ -250,7 +258,7 @@ function inventoryCases(tmp: string, kit: string, expect: Expect) {
   )
 
   const starter = repo(join(tmp, 'starter-scope-fail'))
-  mkdirSync(join(starter, 'apps/starter-api'))
+  rmSync(join(starter, 'apps/starter-api/kit-schema-manifest.json'))
   expect(
     'starter without manifest fails',
     () => runGate(starter),
@@ -331,8 +339,6 @@ function inventoryCases(tmp: string, kit: string, expect: Expect) {
 function changelogCases(tmp: string, expect: Expect) {
   const changelog = repo(join(tmp, 'changelog-imports'), 'go-silex/unkillable-kit')
   copy(changelog, 'scripts/kit/check-banned-strings.ts')
-  copy(changelog, 'scripts/kit/lib/kit-apps.ts')
-  copy(changelog, 'scripts/kit/lib/physical-path.ts')
   copy(changelog, 'config/kit/bunfig.gates.toml')
   expect(
     'changelog source imports pass for both examples',
@@ -439,8 +445,7 @@ function checkBanlistCdpath(cwd: string, tmp: string, expect: Expect) {
   const clean = join(cwd, 'target')
   const dirty = join(search, 'target')
   for (const dir of [clean, dirty]) {
-    copy(dir, zones)
-    mkdirSync(join(dir, 'apps'))
+    seedAppScopes(dir)
     mkdirSync(join(dir, 'packages'))
   }
   write(cwd, 'packages/cwd.ts', 'private_acl\n')
@@ -514,13 +519,7 @@ function checkBanlistPhysicalMode(logical: string, target: string, expect: Expec
 function checkBanlistPhysicalDefault(checkout: string, expect: Expect) {
   if (process.platform !== 'linux') return
   const script = 'scripts/kit/check-banned-strings.ts'
-  for (const file of [
-    script,
-    'scripts/kit/lib/jsonc-strict.ts',
-    'scripts/kit/lib/kit-apps.ts',
-    'scripts/kit/lib/physical-path.ts',
-    'scripts/kit/resolve-tree-identity.ts',
-  ]) {
+  for (const file of [script, ...LOADER_FILES, 'scripts/kit/lib/physical-path.ts']) {
     copy(checkout, file)
   }
   const alias = join(checkout, 'alias/one/kit')
@@ -554,8 +553,7 @@ function checkBanlistTrackedFiles(
 ) {
   const parent = join(tmp, 'ban-ignore-parent')
   const dir = join(parent, 'checkout')
-  copy(dir, zones)
-  mkdirSync(join(dir, 'apps'))
+  seedAppScopes(dir)
   git(dir, 'init', '-q')
 
   const leak = 'export const leak = "share-mcp"\n'
@@ -606,8 +604,7 @@ function checkBanlistTrackedFiles(
   write(xdg, 'git/ignore', exclusion)
 
   const special = join(tmp, 'ban-checkout-paths')
-  copy(special, zones)
-  mkdirSync(join(special, 'apps'))
+  seedAppScopes(special)
   git(special, 'init', '-q')
   const newline = 'packages/core/line\nbreak.ts'
   write(special, newline, 'export const newlineProbe = "share-mcp"\n')
@@ -619,8 +616,7 @@ function checkBanlistTrackedFiles(
     ['untracked', 'packages/linked-file.ts', join(tmp, 'ban-outside/source.ts')],
   ].map(([kind, file, target]) => {
     const checkout = join(tmp, `ban-checkout-${kind}-link`)
-    copy(checkout, zones)
-    mkdirSync(join(checkout, 'apps'))
+    seedAppScopes(checkout)
     mkdirSync(join(checkout, 'packages'))
     git(checkout, 'init', '-q')
     symlinkSync(target, join(checkout, file))
@@ -630,8 +626,7 @@ function checkBanlistTrackedFiles(
 
   const raw = join(tmp, 'ban-checkout-raw-path')
   if (process.platform === 'linux') {
-    copy(raw, zones)
-    mkdirSync(join(raw, 'apps'))
+    seedAppScopes(raw)
     mkdirSync(join(raw, 'packages'))
     git(raw, 'init', '-q')
     const result = run(
@@ -740,8 +735,7 @@ function checkBanlistGitDiscovery(
 
   const emptyParent = join(tmp, 'ban-empty-inner-git')
   const emptyInner = join(emptyParent, 'child')
-  copy(emptyInner, zones)
-  mkdirSync(join(emptyInner, 'apps'))
+  seedAppScopes(emptyInner)
   git(emptyParent, 'init', '-q')
   write(emptyParent, '.gitignore', '/child/packages/leak.ts\n')
   write(emptyInner, leakFile, leak)
@@ -757,8 +751,7 @@ function checkBanlistGitDiscovery(
 
   const parent = join(tmp, 'ban-parent-core-worktree')
   const child = join(parent, 'child')
-  copy(child, zones)
-  mkdirSync(join(child, 'apps'))
+  seedAppScopes(child)
   git(parent, 'init', '-q')
   git(parent, 'config', 'core.worktree', child)
   write(child, '.gitignore', `/${leakFile}\n`)
@@ -774,8 +767,7 @@ function checkBanlistGitDiscovery(
 
   const redirected = join(tmp, 'ban-local-worktree')
   const sibling = join(tmp, 'ban-redirected-sibling')
-  copy(redirected, zones)
-  mkdirSync(join(redirected, 'apps'))
+  seedAppScopes(redirected)
   git(redirected, 'init', '-q')
   write(redirected, leakFile, leak)
   write(sibling, 'packages/clean.ts', 'export const clean = true\n')
@@ -784,8 +776,7 @@ function checkBanlistGitDiscovery(
   const outer = join(tmp, 'ban-foreign-gitfile-outer')
   const foreignChild = join(outer, 'child')
   const foreignSibling = join(tmp, 'ban-foreign-gitfile-sibling')
-  copy(foreignChild, zones)
-  mkdirSync(join(foreignChild, 'apps'))
+  seedAppScopes(foreignChild)
   git(outer, 'init', '-q')
   write(outer, '.gitignore', `/child/${leakFile}\n`)
   write(foreignChild, leakFile, leak)
@@ -798,10 +789,8 @@ function checkBanlistGitDiscovery(
   const ordinary = join(tmp, 'ban-ordinary-checkout')
   const subtreeName = 'subtree\n'
   const subtree = join(ordinary, subtreeName)
-  copy(ordinary, zones)
-  copy(subtree, zones)
-  mkdirSync(join(ordinary, 'apps'))
-  mkdirSync(join(subtree, 'apps'))
+  seedAppScopes(ordinary)
+  seedAppScopes(subtree)
   git(ordinary, 'init', '-q')
   write(subtree, '.gitignore', '/packages/*.ts\n')
   write(ordinary, '.gitignore', '/packages/*.ts\n')
@@ -810,8 +799,7 @@ function checkBanlistGitDiscovery(
   git(ordinary, 'add', '-f', '--', 'packages/root-only.ts', `${subtreeName}/${leakFile}`)
 
   const prefixChild = join(ordinary, 'child')
-  copy(prefixChild, zones)
-  mkdirSync(join(prefixChild, 'apps'))
+  seedAppScopes(prefixChild)
   write(prefixChild, 'packages/clean.ts', 'export const clean = true\n')
   git(ordinary, 'add', '--', 'child/packages/clean.ts')
   const prefixBin = join(tmp, 'ban-prefix-bin')
@@ -834,7 +822,7 @@ esac
   const linked = join(tmp, 'ban-linked-worktree')
   git(primary, 'worktree', 'add', '-q', '--detach', linked)
   assert.ok(statSync(join(linked, '.git')).isFile())
-  mkdirSync(join(linked, 'apps'))
+  seedAppScopes(linked)
   write(linked, '.gitignore', '/packages/*.ts\n')
   write(linked, leakFile, leak)
   git(linked, 'add', '-f', '--', leakFile)
@@ -900,8 +888,7 @@ esac
   }
 
   const broken = join(tmp, 'ban-git-exit')
-  copy(broken, zones)
-  mkdirSync(join(broken, 'apps'))
+  seedAppScopes(broken)
   write(broken, 'packages/clean.ts', 'export const clean = true\n')
   expect(
     'banlist passes a clean non-Git walk',
@@ -933,8 +920,7 @@ function checkBanlistEnclosingIndex(
 ) {
   const leakFile = 'packages/leak.ts'
   function prepareChild(child: string) {
-    copy(child, zones)
-    mkdirSync(join(child, 'apps'))
+    seedAppScopes(child)
     write(child, '.gitignore', `/${leakFile}\n`)
     write(child, leakFile, 'export const leak = "share-mcp"\n')
   }
@@ -1035,7 +1021,7 @@ function checkBanlistMePaths(
   for (const tracked of [false, true]) {
     const mode = tracked ? 'tracked files' : 'a directory walk'
     const dir = join(tmp, tracked ? 'ban-tracked-me-paths' : 'ban-walk-me-paths')
-    copy(dir, zones)
+    seedAppScopes(dir)
     mkdirSync(join(dir, 'packages'))
     write(dir, leak, route)
     for (const exempt of ['lib/auth.ts', 'route.spec.ts', 'route.test.tsx'])
@@ -1068,9 +1054,8 @@ function banlistCases(tmp: string, expect: Expect, suite: SelfTestSuite) {
   }
   function rgFixture(name: string) {
     const dir = join(tmp, `ban-rg-${name}`)
-    copy(dir, zones)
+    seedAppScopes(dir)
     mkdirSync(join(dir, 'packages'))
-    mkdirSync(join(dir, 'apps'))
     return dir
   }
   checkBanlistCdpath(rgFixture('cdpath'), tmp, expect)
@@ -1124,8 +1109,7 @@ function banlistCases(tmp: string, expect: Expect, suite: SelfTestSuite) {
   for (const token of ['private_acl', 'SLUG_EXISTS', 'share-mcp']) {
     for (const test of [false, true]) {
       const dir = join(tmp, `ban-${token}${test ? '-test' : ''}`)
-      copy(dir, zones)
-      mkdirSync(join(dir, 'apps'))
+      seedAppScopes(dir)
       write(dir, `packages/core/leak${test ? '.test' : ''}.ts`, `export const leak = "${token}"\n`)
       expect(
         `banlist rejects ${token}${test ? ' in *.test.ts' : ''}`,
@@ -1136,10 +1120,12 @@ function banlistCases(tmp: string, expect: Expect, suite: SelfTestSuite) {
     }
   }
   const addedApp = join(tmp, 'ban-kit-app')
+  seedAppScopes(addedApp)
   const policy = JSON.parse(readFileSync(join(root, zones), 'utf8'))
   policy.protected_prefixes.push('apps/example-cron/')
   write(addedApp, zones, JSON.stringify(policy, null, 2))
   mkdirSync(join(addedApp, 'packages'))
+  write(addedApp, 'apps/example-cron/package.json', '{"name":"@kit/example-cron"}\n')
   write(addedApp, 'apps/example-cron/leak.ts', 'export const leak = "share-mcp"\n')
   expect(
     'banlist scans a kit app added to zero-edit-zones.json',
@@ -1158,9 +1144,8 @@ function banlistCases(tmp: string, expect: Expect, suite: SelfTestSuite) {
 
   const logical = rgFixture('root-logical')
   const logicalTarget = join(logical, 'target')
-  copy(logicalTarget, zones)
+  seedAppScopes(logicalTarget)
   mkdirSync(join(logicalTarget, 'packages'))
-  mkdirSync(join(logicalTarget, 'apps'))
   const physicalTarget = rgFixture('root-physical-target')
   write(physicalTarget, 'packages/leak.ts', 'share-mcp\n')
   mkdirSync(join(physicalTarget, 'sub'))
@@ -1220,13 +1205,12 @@ function banlistCases(tmp: string, expect: Expect, suite: SelfTestSuite) {
 
   const emptyPath = join(tmp, 'ban-empty-path')
   const emptyPathBin = join(tmp, 'ban-empty-path-bin')
-  copy(emptyPath, zones)
+  seedAppScopes(emptyPath)
   mkdirSync(emptyPathBin)
   symlinkSync('/bin/sh', join(emptyPathBin, 'sh'))
   symlinkSync('/bin/grep', join(emptyPathBin, 'grep'))
   symlinkSync(process.execPath, join(emptyPathBin, 'bun'))
   write(emptyPath, 'packages/core/leak.ts', 'export const leak = "SHARE-MCP"\n')
-  mkdirSync(join(emptyPath, 'apps'))
   writeRg(
     emptyPath,
     'rg',
@@ -1274,31 +1258,24 @@ esac`,
   function checkRawRoots() {
     const roots = join(tmp, 'ban-raw-root')
     const clean = join(roots, '\uFFFD')
-    copy(clean, zones)
+    seedAppScopes(clean)
     mkdirSync(join(clean, 'packages'))
-    mkdirSync(join(clean, 'apps'))
     const banPath = 'scripts/kit/check-banned-strings.ts'
-    for (const file of [
-      banPath,
-      'scripts/kit/lib/jsonc-strict.ts',
-      'scripts/kit/lib/kit-apps.ts',
-      'scripts/kit/lib/physical-path.ts',
-      'scripts/kit/resolve-tree-identity.ts',
-    ])
+    for (const file of [banPath, ...LOADER_FILES, 'scripts/kit/lib/physical-path.ts'])
       copy(clean, file)
     const rawRoots = run('/bin/bash', [
       '-c',
       `raw="$1/"$'\\377'
-/bin/mkdir -p "$raw/packages" "$raw/apps" "$raw/config/kit" &&
+/bin/mkdir -p "$raw/packages" "$raw/config/kit" &&
 /bin/cp "$2" "$raw/config/kit/zero-edit-zones.json" &&
-/bin/cp -R "$3" "$raw/scripts" &&
+/bin/cp -R "$3/scripts" "$3/apps" "$raw/" &&
 /bin/ln -s "$raw" "$1/link" &&
 printf '%s\\n' --glob '!**' > "$raw/rg.conf" &&
 printf 'share-mcp\\n' > "$raw/packages/leak.ts"`,
       'raw-root-fixture',
       roots,
       join(clean, zones),
-      join(clean, 'scripts'),
+      clean,
     ])
     assert.equal(rawRoots.code, 0, rawRoots.stderr)
     const runRawRoot = (setup: string) =>
@@ -1534,9 +1511,8 @@ exec "$@"`,
   }
 
   const missingTemp = join(tmp, 'ban-missing-tmpdir')
-  copy(missingTemp, zones)
+  seedAppScopes(missingTemp)
   mkdirSync(join(missingTemp, 'packages'))
-  mkdirSync(join(missingTemp, 'apps'))
   expect(
     'banlist does not require TMPDIR to exist',
     () => runBan(missingTemp, { TMPDIR: join(missingTemp, 'absent') }),
@@ -1545,9 +1521,8 @@ exec "$@"`,
   )
 
   const scannedTemp = join(tmp, 'ban-scanned-tmpdir')
-  copy(scannedTemp, zones)
+  seedAppScopes(scannedTemp)
   mkdirSync(join(scannedTemp, 'packages'))
-  mkdirSync(join(scannedTemp, 'apps'))
   writeRg(
     scannedTemp,
     'bin/rg',
@@ -1626,7 +1601,7 @@ printf 'shell fallback ran\\n'
     noisyMiss,
     'bin/rg',
     `case " $* " in
-  *" share-mcp "*)
+  *" share-mcp packages "*)
     printf 'stdout context\\n'
     printf 'warning: incomplete search\\n  detail\\n\\n' >&2
     ;;
@@ -1644,7 +1619,6 @@ exit 1`,
   })
 
   const allowed = rgFixture('allowed-hit-with-warning')
-  mkdirSync(join(allowed, 'apps/example-web/src'), { recursive: true })
   writeRg(
     allowed,
     'bin/rg',
@@ -1667,9 +1641,8 @@ esac`,
   })
 
   const largeCapture = join(tmp, 'ban-large-capture')
-  copy(largeCapture, zones)
+  seedAppScopes(largeCapture)
   mkdirSync(join(largeCapture, 'packages'))
-  mkdirSync(join(largeCapture, 'apps/example-web/src'), { recursive: true })
   const ignored = `apps/example-web/src/page.ts\\0001:// /api/me ${'x'.repeat(1024)}`
   writeRg(
     largeCapture,
@@ -1700,6 +1673,83 @@ esac`,
   })
 }
 
+function mixedOmissionCases(tmp: string, suite: SelfTestSuite) {
+  const dir = repo(join(tmp, 'mixed-omissions'), 'acme/product-consumer')
+  const omitted = ['example-web', 'starter-api']
+  const policy = JSON.parse(readFileSync(join(dir, zones), 'utf8'))
+  policy.omittable_apps = [...omitted, 'mcp-example', 'starter-web']
+  write(dir, zones, JSON.stringify(policy))
+  write(dir, 'packages/core/tsconfig.json', '{"extends":"../config/tsconfig.base.json"}')
+  write(dir, 'docs/kit/architecture/adr/0002-session-hmac-interim-vs-better-auth.md', '# Fixture\n')
+  for (const file of ['scripts/kit/check-banned-strings.ts', 'config/kit/bunfig.gates.toml'])
+    copy(dir, file)
+  write(dir, 'scripts/kit/extract-residency.ts', "console.log('fixture residency ran')\n")
+  write(dir, 'scripts/kit/extract-compose-proof.ts', "console.log('fixture compose proof ran')\n")
+  git(dir, 'add', '.')
+  git(dir, 'commit', '-qm', 'Kit fixture')
+  declareOmission(dir, git(dir, 'rev-parse', 'HEAD'), omitted)
+  git(dir, 'add', '-A')
+  git(dir, 'commit', '-qm', 'Product omits example-web and starter-api')
+
+  suite.test('dry-run skips omitted proofs and completes the remaining gates', () => {
+    const result = runGate(dir)
+    assert.equal(result.code, 0, result.stdout)
+    for (const line of [
+      'extract-dry-run: skipped starter schema check for omitted Kit App starter-api',
+      'extract-dry-run: skipped import proof for omitted Kit App example-web',
+      'extract-dry-run: skipped Package orphan scan with omitted Kit Apps example-web, starter-api',
+      'fixture residency ran',
+      'fixture compose proof ran',
+      'extract-dry-run: OK (mode=product)',
+    ])
+      assert.ok(result.stdout.split('\n').includes(line), result.stdout)
+  })
+
+  const check = expect.bind(null, suite)
+  const imports = join(dir, 'apps/mcp-example/imports.ts')
+  rmSync(imports)
+  check(
+    'dry-run still rejects a bad carried import proof in a Product with omissions',
+    () => runGate(dir),
+    1,
+    /mcp-example must import @kit\/mcp/,
+  )
+  write(dir, 'apps/mcp-example/imports.ts', "import '@kit/mcp'\n")
+  const manifest = join(dir, 'apps/starter-web/package.json')
+  const manifestText = readFileSync(manifest, 'utf8')
+  rmSync(manifest)
+  check(
+    'dry-run still requires a carried App manifest in a Product with omissions',
+    () => runGate(dir),
+    1,
+    /starter-web.*apps\/starter-web\/package\.json/,
+  )
+  writeFileSync(manifest, manifestText)
+
+  suite.test(
+    'banlist skips omitted App scopes, not carried App, Package or Product R2 rules',
+    () => {
+      const clean = runBan(dir)
+      assert.equal(clean.code, 0, clean.stdout)
+      for (const app of omitted)
+        assert.match(
+          clean.stdout,
+          new RegExp(`^check-banned-strings: skipped .* omitted Kit App ${app}$`, 'm'),
+        )
+      write(dir, 'apps/mcp-example/leak.ts', 'export const leak = "share-mcp"\n')
+      write(dir, 'apps/example-api/src/routes/probe.ts', 'schema.loose()\n')
+      write(dir, 'packages/core/leak.ts', 'export const leak = "private_acl"\n')
+      write(dir, 'apps/acme-api/leak.ts', 'joinObjectKey("share")\n')
+      const dirty = runBan(dir)
+      assert.equal(dirty.code, 1, dirty.stdout)
+      assert.match(dirty.stdout, /BANLIST HIT: pattern \/share-mcp\/ under apps\/mcp-example/)
+      assert.match(dirty.stdout, /BANLIST HIT: \.loose\(\) under apps\/example-api\/src\/routes/)
+      assert.match(dirty.stdout, /BANLIST HIT: pattern \/private_acl\/ under packages/)
+      assert.match(dirty.stdout, /BANLIST HIT: R2 share\/ prefix in code/)
+    },
+  )
+}
+
 await lifecycleFixtures(import.meta.path, root, 'CP-EXTRACT self-test', (tmp, suite) => {
   const check = expect.bind(null, suite)
   console.log('== CP-EXTRACT self-test ==')
@@ -1726,6 +1776,7 @@ await lifecycleFixtures(import.meta.path, root, 'CP-EXTRACT self-test', (tmp, su
   const kit = identityCases(tmp, check)
   inventoryCases(tmp, kit, check)
   changelogCases(tmp, check)
+  mixedOmissionCases(tmp, suite)
   banlistCases(tmp, check, suite)
   console.log('')
 })
