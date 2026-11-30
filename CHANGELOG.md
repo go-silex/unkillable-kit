@@ -12,6 +12,17 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   with `wrangler types --check`, run `bun run types` in that App after the upgrade and commit the
   result. Apps scaffolded by the Kit generate their declarations before each `typecheck`.
 
+### CI
+
+- The Dependabot alert notifier's App token requests only read access to Dependabot alerts.
+  `actions-pin:check` refuses an `oven-sh/setup-bun` step without `no-cache: true` in any job that
+  mints a CI App token or may write, steps of local composite actions and Product workflows
+  included (go-silex/unkillable-kit#347).
+- **Product action:** A Product that copied `product-release-prepare.example.yml` adds
+  `no-cache: true` to its `oven-sh/setup-bun` step and may align its
+  `actions/create-github-app-token` pin with the Kit; `actions-pin:check` refuses the copy
+  otherwise.
+
 ## unkillable-kit/v0.18.0 — 2026-11-30
 
 ### Deploy
