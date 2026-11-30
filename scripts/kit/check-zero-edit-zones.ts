@@ -3,7 +3,8 @@ import { isUtf8 } from 'node:buffer'
 import { execFileSync } from 'node:child_process'
 import { existsSync, lstatSync, readFileSync, statSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { basename, isAbsolute, join, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
+import type * as KitAppPolicy from './lib/kit-apps'
 import {
   assertChildPath,
   assertEntryPath,
@@ -15,6 +16,7 @@ import {
   resolveTool,
   validEnvPath,
 } from './lib/physical-path'
+import type * as DependabotRenderer from './lib/product-dependabot'
 
 /**
  * Fail if a Product diverges from its inherited Kit tip on protected paths without
@@ -65,9 +67,10 @@ try {
 const rootOverride = checkedEnvPath('ZERO_EDIT_ROOT', process.env.ZERO_EDIT_ROOT, die)
 const root = enterRoot(rootOverride)
 
+const canonicalZonesFile = 'config/kit/zero-edit-zones.json'
 const zonesFile =
   checkedEnvPath('ZERO_EDIT_ZONES_FILE', process.env.ZERO_EDIT_ZONES_FILE, die) ||
-  'config/kit/zero-edit-zones.json'
+  canonicalZonesFile
 let zonesIsFile = false
 try {
   zonesIsFile = statSync(zonesFile).isFile()
@@ -98,7 +101,22 @@ Object.assign(process.env, {
 
 const zonesPath = confirmZonesPath(zonesFile)
 const require = createRequire(join(root, 'package.json'))
-type DependabotRenderer = typeof import('./lib/product-dependabot')
+
+function kitAppPolicy(): typeof KitAppPolicy {
+  return require(join(checkerDir, 'lib/kit-apps.ts')) as typeof KitAppPolicy
+}
+
+function readRoster(policy: typeof KitAppPolicy, path: string, bytes: Buffer = readFileSync(path)) {
+  return policy.parseKitRoster(utf8(bytes, path), path)
+}
+
+function checked<T>(read: () => T): T {
+  try {
+    return read()
+  } catch (error) {
+    die(errorMessage(error))
+  }
+}
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
@@ -317,16 +335,6 @@ for (const p of zones.tool_mandated_paths || []) {
     die(`tool_mandated_paths entry not in protected_files: ${p}`)
   }
 }
-// The apps/<name>/ protected_prefixes are the kit-app list (Roxabi/roxabi-boilerplate-cf#318). Any other apps entry would stay
-// protected while isFreeProductAppPath, the migrations contract and extract-dry-run read that app
-// as a product app, so the shape is a config error.
-for (const p of zones.protected_prefixes) {
-  if (/^(\.\/)?apps(\/|$)/.test(p) && !/^apps\/[^/]+\/$/.test(p)) {
-    die(
-      `protected_prefixes apps entry must be exactly apps/<name>/ (the kit-app list, Roxabi/roxabi-boilerplate-cf#318): ${p}`,
-    )
-  }
-}
 
 // Exceptions are time-boxed from the day their expiry was granted, not from a date the product picks
 // (ADR-0009 D4 threat model). The cap is kit-owned config: absent/malformed is a config error, never "no cap".
@@ -388,6 +396,15 @@ if (modeEnv) {
 }
 
 console.log(`== check-zero-edit-zones: mode=${mode} identity=${identity || '(none)'} ==`)
+
+if (mode === 'kit') {
+  checked(() => {
+    const policy = kitAppPolicy()
+    readRoster(policy, zonesPath)
+    if (policy.loadKitApps(root).omitted.length)
+      die(`${policy.OMISSION_FILE}: a Kit tree cannot declare omitted Kit Apps`)
+  })
+}
 
 // Inventory gate (ADR-0009 D1/D6) — always
 const unclassified = inventoryUnclassified(zones)
@@ -453,7 +470,7 @@ function validateException(ex: ExceptionEntry, idx: number): ValidatedException 
   if (!/^\d{4}-\d{2}-\d{2}$/.test(ex.expires)) {
     die(`exception[${idx}] expires must be YYYY-MM-DD`)
   }
-  const exp = new Date(ex.expires + 'T00:00:00')
+  const exp = new Date(`${ex.expires}T00:00:00`)
   if (Number.isNaN(exp.getTime())) die(`exception[${idx}] invalid expires date`)
   return { ...ex, expired: exp < today }
 }
@@ -644,13 +661,13 @@ function exceptionsOverCap(cap: NonNullable<Zones['exception_expiry']>) {
 }
 const overCap = exceptionsOverCap(expiryCap)
 
-const pathspecs = [...zones.protected_prefixes, ...zones.protected_files]
+const protectedPaths = [...zones.protected_prefixes, ...zones.protected_files]
 
 const changed = new Set([
-  ...gitPaths(['diff', '--name-only', '-z', baseRef, 'HEAD', '--', ...pathspecs]),
-  ...gitPaths(['diff', '--name-only', '-z', 'HEAD', '--', ...pathspecs]),
-  ...gitPaths(['diff', '--cached', '--name-only', '-z', '--', ...pathspecs]),
-  ...gitPaths(['ls-files', '--others', '--exclude-standard', '-z', '--', ...pathspecs]),
+  ...gitPaths(['diff', '--name-only', '-z', baseRef, 'HEAD', '--', ...protectedPaths]),
+  ...gitPaths(['diff', '--name-only', '-z', 'HEAD', '--', ...protectedPaths]),
+  ...gitPaths(['diff', '--cached', '--name-only', '-z', '--', ...protectedPaths]),
+  ...gitPaths(['ls-files', '--others', '--exclude-standard', '-z', '--', ...protectedPaths]),
 ])
 
 const violations = []
@@ -682,12 +699,32 @@ if (alternateExists || gitPaths(['ls-files', '-z', '--', alternateDependabot]).l
   die(`${alternateDependabot} is forbidden in Product; use the canonical .github/dependabot.yml`)
 }
 if (dependabotChanged || dependabotPreflight) {
-  for (const [path, actual] of [
-    ['config/kit/zero-edit-zones.json', zonesPath],
-    ['scripts/kit/lib/product-dependabot.ts', join(checkerDir, 'lib/product-dependabot.ts')],
-  ]) {
+  const renderer = join(checkerDir, 'lib/product-dependabot.ts')
+  const loader = join(checkerDir, 'lib/kit-apps.ts')
+  // Bun's own resolver, with the exact specifiers of the inherited sources: the module verified
+  // below is the module Bun loads, never a sibling another extension would select.
+  const imported = (specifier: string, from: string) => () =>
+    Bun.resolveSync(specifier, dirname(from))
+  for (const [path, actual, resolveImport] of [
+    [canonicalZonesFile, zonesPath],
+    [canonicalZonesFile, join(root, canonicalZonesFile)],
+    ['scripts/kit/lib/product-dependabot.ts', renderer],
+    ['scripts/kit/lib/kit-apps.ts', loader, imported('./kit-apps.ts', renderer)],
+    [
+      'scripts/kit/resolve-tree-identity.ts',
+      join(checkerDir, 'resolve-tree-identity.ts'),
+      imported('../resolve-tree-identity.ts', loader),
+    ],
+    [
+      'scripts/kit/lib/jsonc-strict.ts',
+      join(checkerDir, 'lib/jsonc-strict.ts'),
+      imported('./jsonc-strict.ts', loader),
+    ],
+  ] as const) {
     try {
       if (!lstatSync(actual).isFile()) throw new Error('not a regular file')
+      if (resolveImport && physicalPath(actual) !== physicalPath(resolveImport()))
+        throw new Error('module import does not resolve to the inherited path')
       const inherited = execFileSync(gitTool, ['show', `${baseRef}:${path}`], {
         cwd: root,
         stdio: ['ignore', 'pipe', 'pipe'],
@@ -707,6 +744,67 @@ if (dependabotChanged || dependabotPreflight) {
     }
   }
 }
+
+const appPolicy = kitAppPolicy()
+const roster = checked(() => readRoster(appPolicy, zonesPath))
+const kitApps = checked(() => {
+  const canonicalPath = join(root, canonicalZonesFile)
+  const canonical = zonesPath === canonicalPath ? roster : readRoster(appPolicy, canonicalPath)
+  const basePath = `${baseRef}:${canonicalZonesFile}`
+  const inherited = readRoster(appPolicy, basePath, gitOutput(['show', basePath]))
+  const expected = JSON.stringify(inherited.omittable)
+  const versions = [roster, canonical]
+  for (const rev of ['HEAD', '']) {
+    const path = `${rev}:${canonicalZonesFile}`
+    versions.push(readRoster(appPolicy, path, gitOutput(['show', path])))
+  }
+  if (versions.some(({ apps }) => JSON.stringify(apps) !== JSON.stringify(inherited.apps)))
+    die(
+      'Product Kit Apps must match the inherited roster; an exception never removes one (ADR-0027 D4)',
+    )
+  if (versions.some(({ omittable }) => JSON.stringify(omittable) !== expected))
+    die('Product omittable_apps must match the inherited allowlist (ADR-0027 D2)')
+  const apps = appPolicy.loadKitApps(root)
+  if (apps.inheritedCommit && apps.inheritedCommit !== baseRef.toLowerCase())
+    die(`${appPolicy.OMISSION_FILE}: omission must use the same inherited commit as zero-edit`)
+  // Only the committed declaration authorizes the committed deletions (ADR-0027 D3). Blob ids,
+  // not `git diff`: skip-worktree and assume-unchanged flags hide nothing here.
+  const file = appPolicy.OMISSION_FILE
+  const blobs = [
+    git(['rev-parse', '--verify', '--quiet', `HEAD:${file}`], { allowFail: true }),
+    git(['rev-parse', '--verify', '--quiet', `:${file}`], { allowFail: true }),
+    existsSync(join(root, file)) ? git(['hash-object', '--', file]) : '',
+  ]
+  const uncommitted = !blobs[0] || blobs.some((blob) => blob !== blobs[0])
+  if (apps.omitted.length && uncommitted)
+    die(
+      `${appPolicy.OMISSION_FILE}: commit it; HEAD, the index and the worktree must hold one declaration`,
+    )
+  return apps
+})
+
+// The loader checked the index and worktree. A deleted path must be gone from HEAD too.
+for (const app of kitApps.omitted) {
+  const paths = gitPaths([
+    '--literal-pathspecs',
+    'ls-tree',
+    '-z',
+    '--name-only',
+    'HEAD',
+    '--',
+    `apps/${app}`,
+  ])
+  if (paths.length) die(`${app}: declared omitted but present in HEAD: ${displayPath(paths[0])}`)
+}
+
+if (dependabotPreflight) {
+  checked(() => {
+    const { validateInheritedKitManifests } = require(
+      join(checkerDir, 'lib/product-dependabot.ts'),
+    ) as typeof DependabotRenderer
+    validateInheritedKitManifests(root, zones, baseRef, kitApps)
+  })
+}
 if (dependabotChanged && !dependabotPreflight) {
   try {
     for (const p of ['.github', dependabotPath]) {
@@ -723,10 +821,10 @@ if (dependabotChanged && !dependabotPreflight) {
     assertChildPath()
     // Resolve the renderer only after verifying the inherited bytes above.
     const { kitRegistryDependencyNames, productManifestDirectories, renderProductDependabot } =
-      require(join(checkerDir, 'lib/product-dependabot.ts')) as DependabotRenderer
+      require(join(checkerDir, 'lib/product-dependabot.ts')) as typeof DependabotRenderer
     const expected = renderProductDependabot(
       productManifestDirectories(root, zones),
-      kitRegistryDependencyNames(root, zones, baseRef),
+      kitRegistryDependencyNames(root, zones, baseRef, kitApps),
     )
     if (readFileSync(join(root, dependabotPath), 'utf8') !== expected) {
       throw new Error('content differs from canonical Product configuration')
@@ -764,15 +862,22 @@ const protectedFiles = new Set(zones.protected_files.map(pathKey))
 const protectedPrefixes = zones.protected_prefixes.flatMap((path) => {
   const prefix = pathKey(path)
   if (prefix === undefined) return []
-  return [{ dir: prefix.replace(/\/$/, ''), prefix, kitApp: /^apps\/[^/]+\/$/.test(path) }]
+  return [{ dir: prefix.replace(/\/$/, ''), prefix }]
 })
-const kitApps = protectedPrefixes.filter(({ kitApp }) => kitApp)
+const ownedAppPaths = roster.apps.map(appPathKeys)
+const omittedAppPaths = kitApps.omitted.map(appPathKeys)
+
+function appPathKeys(app: string) {
+  const prefix = Buffer.from(appPolicy.kitAppPrefix(app)).toString('latin1')
+  return { dir: prefix.slice(0, -1), prefix }
+}
 const sorted = [...changed].map((key) => ({ key, text: displayPath(key) }))
 sorted.sort((a, b) => (a.text < b.text ? -1 : a.text > b.text ? 1 : 0))
 for (const { key, text } of sorted) {
   const path = key.replace(/^\.\//, '')
   if (!(protectedFiles.has(path) || protectedPrefixes.some((p) => matchesPrefix(path, p)))) continue
-  if (path.startsWith('apps/') && !kitApps.some((p) => matchesPrefix(path, p))) continue
+  if (path.startsWith('apps/') && !ownedAppPaths.some((p) => matchesPrefix(path, p))) continue
+  if (omittedAppPaths.some((p) => matchesPrefix(path, p))) continue
 
   const ex = pathKey(text) === key ? exceptionByPath.get(text) : undefined
   if (key === dependabotPath && !ex) continue
@@ -859,6 +964,9 @@ if (failed) {
   console.error('check-zero-edit-zones: FAILED')
   process.exit(1)
 }
+
+if (kitApps.omitted.length)
+  console.log(`check-zero-edit-zones: allowed omitted Kit Apps: ${kitApps.omitted.join(', ')}`)
 
 console.log(
   dependabotPreflight

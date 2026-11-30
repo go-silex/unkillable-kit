@@ -11,7 +11,14 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 type Mode = 'kit' | 'product'
-type Options = { root: string; zonesFile?: string; modeEnv?: string; harnessSentinel?: string }
+type Options = {
+  root: string
+  zonesFile?: string
+  modeEnv?: string
+  harnessSentinel?: string
+  /** Read for `GITHUB_REPOSITORY`; the Root passes its tasks' environment. */
+  env?: NodeJS.ProcessEnv
+}
 
 function loadJson<T>(path: string, label: string): T | null {
   if (!existsSync(path)) return null
@@ -24,9 +31,9 @@ function loadJson<T>(path: string, label: string): T | null {
   }
 }
 
-function git(root: string, args: string[], { allowFail = false } = {}) {
+function git(root: string, args: string[], { allowFail = false, env = process.env } = {}) {
   try {
-    return execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim()
+    return execFileSync('git', args, { cwd: root, encoding: 'utf8', env }).trim()
   } catch (e) {
     if (allowFail) return ''
     const error = e as { stderr?: Buffer | string; message?: string }
@@ -38,7 +45,8 @@ function git(root: string, args: string[], { allowFail = false } = {}) {
 function normalizeOriginUrl(url: string) {
   let u = (url || '').trim()
   if (!u) return ''
-  u = u.replace(/\.git$/, '')
+  // Credentials in a remote URL never reach an identity or a diagnostic.
+  u = u.replace(/\.git$/, '').replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/]*@/i, '$1')
   const ssh = u.match(/^git@github\.com:(.+)$/)
   if (ssh) return ssh[1]
   const https = u.match(/^https:\/\/github\.com\/(.+)$/)
@@ -93,6 +101,7 @@ export function resolveTreeIdentity({
   zonesFile = 'config/kit/zero-edit-zones.json',
   modeEnv = '',
   harnessSentinel = '',
+  env,
 }: Options): { mode: Mode; identity: string; classifiedMode: Mode } {
   const zonesPath = join(root, zonesFile)
   const zones = loadJson<{
@@ -108,9 +117,10 @@ export function resolveTreeIdentity({
   const inheritancePath = join(root, inheritanceFile)
   const allowlist = new Set(zones.kit_origin_allowlist || [])
 
-  const originUrl = git(root, ['remote', 'get-url', 'origin'], { allowFail: true })
+  const originUrl = git(root, ['remote', 'get-url', 'origin'], { allowFail: true, env })
   const originId = normalizeOriginUrl(originUrl)
-  const ghRepo = (process.env.GITHUB_REPOSITORY || '').trim()
+  // Read in place so the Root's scanner environment review still sees it.
+  const ghRepo = ((env ? env.GITHUB_REPOSITORY : process.env.GITHUB_REPOSITORY) || '').trim()
   const identity = ghRepo || originId
   const onAllowlist = identity !== '' && allowlist.has(identity)
 

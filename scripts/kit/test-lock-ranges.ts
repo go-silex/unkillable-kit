@@ -15,6 +15,7 @@ import {
 } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { hermeticGitEnv } from './lib/hermetic-git.ts'
+import { omissionPruningMismatch } from './lib/omitted-lock-rows.ts'
 import { chomp, createSuite, run, tempDir } from './lib/self-test.ts'
 
 const kitRoot = resolve(import.meta.dir, '../..')
@@ -95,7 +96,17 @@ function copyScanner(tree: string) {
   const kit = join(tree, 'scripts/kit')
   mkdir(join(kit, 'lib'))
   copyFileSync(scanner, join(kit, 'check-lock-ranges.ts'))
-  for (const lib of ['jsonc-strict.ts', 'materialize-tree.ts']) {
+  // The probe reads omitted Kit Apps through the loader (ADR-0027 open point 4).
+  copyFileSync(
+    join(import.meta.dir, 'resolve-tree-identity.ts'),
+    join(kit, 'resolve-tree-identity.ts'),
+  )
+  for (const lib of [
+    'jsonc-strict.ts',
+    'materialize-tree.ts',
+    'kit-apps.ts',
+    'omitted-lock-rows.ts',
+  ]) {
     copyFileSync(join(import.meta.dir, 'lib', lib), join(kit, 'lib', lib))
   }
 }
@@ -460,6 +471,12 @@ function selfTest() {
   ])
     rmSync(join(hoist, path), { recursive: true, force: true })
   copyScanner(hoist)
+  // apps/c is the fixture's one Kit App, omittable so a Product fixture can declare it omitted.
+  mkdir(join(hoist, 'config/kit'))
+  writeFileSync(
+    join(hoist, 'config/kit/zero-edit-zones.json'),
+    `${JSON.stringify({ version: 1, protected_prefixes: ['apps/c/'], omittable_apps: ['c'] })}\n`,
+  )
   git(hoist, 'init', '-q')
   commit(hoist, 'hoist-stable')
 
@@ -492,6 +509,178 @@ function selfTest() {
     mutateScanner(tree, 'checkStability(root, tree)', '/* stability probe deleted */')
     expect(runCheck(tree), 0)
   })
+
+  // ADR-0027 open point 4: a Product omitting apps/c keeps its inherited rows; Bun prunes them.
+  const kitBase = chomp(git(hoist, 'rev-parse', 'HEAD').toString())
+  function omitC(id: string) {
+    const tree = copyTree(hoist, id)
+    rmSync(join(tree, 'apps/c'), { recursive: true })
+    mkdir(join(tree, 'config/product'))
+    writeFileSync(
+      join(tree, 'config/product/omitted-kit-apps.json'),
+      '{"version":1,"apps":["c"]}\n',
+    )
+    writeFileSync(
+      join(tree, 'config/product/inheritance.json'),
+      `${JSON.stringify({ upstreamCommit: kitBase })}\n`,
+    )
+    commit(tree, `omit-c ${id}`)
+    return tree
+  }
+  const pruning = 'prunes only the inherited rows of omitted Kit Apps (apps/c)'
+  suite.test('declared omission: pruning of its inherited rows tolerated', () =>
+    expect(runCheck(omitC('omit-rows-kept')), 0, pruning, 'check-lock-ranges: OK'),
+  )
+  suite.test('declared omission: lock already pruned accepted as stable', () => {
+    const tree = omitC('omit-rows-pruned')
+    expect(command('bun', ['install', '--offline', '--ignore-scripts'], tree), 0)
+    assert.doesNotMatch(readFileSync(join(tree, 'bun.lock'), 'utf8'), /"apps\/c"/)
+    commit(tree, 'pruned', 'bun.lock')
+    const result = runCheck(tree)
+    expect(result, 0, 'check-lock-ranges: OK')
+    assert.ok(!result.stdout.includes(pruning), result.stdout)
+  })
+  suite.test('declared omission does not hide other drift', () => {
+    const tree = omitC('omit-plus-drift')
+    removeTrusted(tree)
+    commit(tree, 'drift', 'bun.lock')
+    expect(runCheck(tree), 1, rewrite, 'top-level trustedDependencies changed')
+  })
+  suite.test('declared omission does not hide an orphan row', () => {
+    const tree = omitC('omit-plus-orphan')
+    const lock = join(tree, 'bun.lock')
+    // The hoist fixture writes its lock as plain JSON.
+    const row = JSON.parse(readFileSync(lock, 'utf8')).packages['c/kit-pin']
+    assert.ok(Array.isArray(row), 'hoist fixture must nest kit-pin under c')
+    replaceIn(lock, '"packages": {\n', `"packages": {\n    "0-orphan": ${JSON.stringify(row)},\n`)
+    commit(tree, 'orphan', 'bun.lock')
+    expect(runCheck(tree), 1, rewrite, 'package 0-orphan is reachable from no workspace')
+  })
+  suite.test('declared omission: an edited omitted row fails', () => {
+    const tree = omitC('omit-edited-row')
+    replaceIn(join(tree, 'bun.lock'), /("apps\/c": \{[^}]*"kit-pin": ")1\.0\.1"/, '$1^1.0.1"')
+    commit(tree, 'edited', 'bun.lock')
+    expect(runCheck(tree), 1, rewrite, 'apps/c differs from the inherited Kit lock')
+  })
+  suite.test('undeclared Kit App removal refused by the loader', () => {
+    const tree = copyTree(hoist, 'undeclared-c')
+    rmSync(join(tree, 'apps/c'), { recursive: true })
+    commit(tree, 'undeclared')
+    expect(runCheck(tree), 1, 'c: undeclared omission')
+  })
+  function editLockRow(
+    tree: string,
+    find: (key: string, row: unknown[]) => boolean,
+    row: unknown[],
+  ) {
+    const path = join(tree, 'bun.lock')
+    // The hoist fixture writes its lock as plain JSON.
+    const lock = JSON.parse(readFileSync(path, 'utf8'))
+    const key = Object.keys(lock.packages).find((name) => find(name, lock.packages[name]))
+    assert.ok(key, 'hoist fixture must hold the row to edit')
+    lock.packages[key] = row
+    writeFileSync(path, `${JSON.stringify(lock, null, 2)}\n`)
+    commit(tree, 'edited row', 'bun.lock')
+    return key
+  }
+  suite.test('declared omission: an edited omitted link row fails', () => {
+    const tree = omitC('omit-edited-link')
+    const key = editLockRow(tree, (_key, row) => row[0] === `${_key}@workspace:apps/c`, [
+      'edited-name@workspace:apps/c',
+    ])
+    expect(runCheck(tree), 1, rewrite, `package ${key} differs from the inherited Kit lock`)
+  })
+  suite.test('declared omission: an edited row only the omitted App reaches fails', () => {
+    const tree = omitC('omit-edited-integrity')
+    const row = JSON.parse(readFileSync(join(tree, 'bun.lock'), 'utf8')).packages['c/kit-pin']
+    editLockRow(tree, (key) => key === 'c/kit-pin', [...row.slice(0, -1), 'sha512-edited'])
+    expect(runCheck(tree), 1, rewrite, 'package c/kit-pin differs from the inherited Kit lock')
+  })
+  suite.test('declaration absent from the probed candidate refused', () => {
+    const tree = omitC('omit-worktree-only')
+    git(tree, 'rm', '-q', '--cached', 'config/product/omitted-kit-apps.json')
+    git(tree, 'commit', '-qm', 'declaration only in the worktree')
+    expect(
+      runCheck(tree),
+      1,
+      'config/product/omitted-kit-apps.json differs between the checkout and the probed candidate',
+    )
+  })
+
+  // Bun-written pairs (Bun 1.4.5): a kept package's optional dependency or peer reached a row only
+  // the omitted workspace pinned; the install prunes it and clears the `unresolved` marker.
+  const fixtureRegistry = 'https://registry.example.invalid'
+  const row = (name: string, info: Record<string, unknown>) => [
+    `${name}@1.0.0`,
+    `${fixtureRegistry}/${name}/-/fixture.tgz`,
+    info,
+    `sha512-${name}`,
+  ]
+  const optionalLock = (kept: string, info: Record<string, unknown>, omitted: boolean) =>
+    JSON.stringify({
+      lockfileVersion: 2,
+      configVersion: 1,
+      workspaces: {
+        '': { name: 'fixture-root', dependencies: { [kept]: '1.0.0' } },
+        ...(omitted && {
+          'apps/omitted': {
+            name: '@fixture/omitted',
+            dependencies: { '@fixture/optional': '1.0.0' },
+          },
+        }),
+      },
+      packages: {
+        ...(omitted && {
+          '@fixture/omitted': ['@fixture/omitted@workspace:apps/omitted'],
+          '@fixture/optional': row('@fixture/optional', {}),
+        }),
+        [kept]: row(kept, info),
+      },
+    })
+  for (const [kind, kept, info, marker] of [
+    [
+      'optional dependency',
+      '@fixture/optional-unresolved',
+      { optionalDependencies: { '@fixture/optional': '^2.0.0' } },
+      { unresolved: ['@fixture/optional'] },
+    ],
+    [
+      'optional peer',
+      '@fixture/optional-peer-unresolved',
+      {
+        peerDependencies: { '@fixture/optional': '^2.0.0' },
+        optionalPeers: ['@fixture/optional'],
+      },
+      {},
+    ],
+  ] as const) {
+    suite.test(`declared omission: Bun's prune of an unresolved ${kind} tolerated`, () => {
+      const before = optionalLock(kept, { ...info, ...marker }, true)
+      const after = optionalLock(kept, info, false)
+      const omission = { paths: ['apps/omitted'], inheritedLock: () => before }
+      assert.equal(omissionPruningMismatch(before, after, omission), undefined)
+      // A required edge to the pruned row is drift, not pruning.
+      const pinned = { dependencies: { '@fixture/optional': '1.0.0' } }
+      const required = optionalLock(kept, pinned, true)
+      const lost = optionalLock(kept, pinned, false)
+      assert.equal(
+        omissionPruningMismatch(required, lost, { ...omission, inheritedLock: () => required }),
+        `${kept}: @fixture/optional no longer resolves`,
+      )
+      // Only the marker of the pruned optional candidate may go; any other marker change is drift.
+      const unrelated = { unresolved: [...('unresolved' in marker ? marker.unresolved : []), 'x'] }
+      const marked = optionalLock(kept, { ...info, ...unrelated }, true)
+      assert.equal(
+        omissionPruningMismatch(marked, after, { ...omission, inheritedLock: () => marked }),
+        `package ${kept} no longer lists x as unresolved`,
+      )
+      const relisted = optionalLock(kept, { ...info, unresolved: ['x'] }, false)
+      assert.equal(
+        omissionPruningMismatch(before, relisted, omission),
+        `package ${kept} now lists x as unresolved`,
+      )
+    })
+  }
 
   for (const mode of ['literal', 'escaped', 'nested']) {
     suite.test(`duplicate keys refused (${mode})`, () => {

@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { lstatSync } from 'node:fs'
 import { join, posix } from 'node:path'
+import { isUnderKitApp, type KitApps, loadKitApps, readKitRoster } from './kit-apps.ts'
 
 type Zones = { protected_files?: string[]; protected_prefixes?: string[] }
 
@@ -11,15 +12,10 @@ function isProtected(path: string, zones: Zones) {
   )
 }
 
-function isKitManifest(path: string, zones: Zones) {
+function isKitManifest(path: string, zones: Zones, apps: string[]) {
   if (path === 'package.json') return true
   // Match zero-edit's App ownership rule. A protected_files entry alone does not make a Kit App.
-  if (path.startsWith('apps/'))
-    return (
-      zones.protected_prefixes?.some(
-        (prefix) => /^apps\/[^/]+\/$/.test(prefix) && path.startsWith(prefix),
-      ) ?? false
-    )
+  if (path.startsWith('apps/')) return apps.some((app) => isUnderKitApp(path, app))
   return isProtected(path, zones) || zones.protected_prefixes?.includes(`${path}/`) === true
 }
 
@@ -56,19 +52,36 @@ const manifestPathspec = ':(glob)**/package.json'
 const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 
 // Even an active zero-edit exception must not let Product changes control the skip list.
-function requireInheritedManifests(
+export function validateInheritedKitManifests(
   root: string,
+  zones: Zones,
   base: string,
-  isKitManifest: (path: string) => boolean,
+  kitApps: KitApps,
 ) {
-  for (const args of [
-    ['diff', base, 'HEAD'],
-    ['diff', 'HEAD'],
-    ['diff', '--cached'],
-  ]) {
-    const paths = git(root, [...args, '--no-renames', '--name-only', '-z', '--', manifestPathspec])
-    if (paths.split('\0').some(isKitManifest))
+  const { apps, omitted, inheritedCommit } = kitApps
+  if (inheritedCommit && inheritedCommit !== base.toLowerCase())
+    throw new Error('omitted Kit App manifests must use the inherited commit')
+  for (const [args, allowOmissions] of [
+    [['diff', base, 'HEAD'], true],
+    [['diff', 'HEAD'], false],
+    [['diff', '--cached'], false],
+  ] as const) {
+    const fields = git(root, [
+      ...args,
+      '--no-renames',
+      '--name-status',
+      '-z',
+      '--',
+      manifestPathspec,
+    ]).split('\0')
+    for (let i = 0; i + 1 < fields.length; i += 2) {
+      const status = fields[i]
+      const path = fields[i + 1]
+      if (!isKitManifest(path, zones, apps)) continue
+      if (allowOmissions && status === 'D' && omitted.some((app) => isUnderKitApp(path, app)))
+        continue
       throw new Error('protected Kit manifests must match the inherited baseline')
+    }
   }
 }
 
@@ -116,10 +129,32 @@ function parseManifestEntry(entry: string): ManifestEntry {
   return { mode, blob, stage, path }
 }
 
-function readIndexedKitManifest(root: string, { path, stage, mode, blob }: ManifestEntry) {
+function inheritedOmittedManifests(root: string, base: string, omitted: string[]): ManifestEntry[] {
+  if (!omitted.length) return []
+  return git(root, [
+    '--literal-pathspecs',
+    'ls-tree',
+    '-r',
+    '-z',
+    base,
+    '--',
+    ...omitted.map((app) => `apps/${app}`),
+  ])
+    .split('\0')
+    .flatMap((entry) => {
+      const [, mode, blob, path] = /^(\d+) \S+ ([0-9a-f]+)\t(.+)$/s.exec(entry) ?? []
+      return path?.endsWith('/package.json') ? [{ mode, blob, stage: '0', path }] : []
+    })
+}
+
+function readCanonicalKitManifest(
+  root: string,
+  { path, stage, mode, blob }: ManifestEntry,
+  inherited: boolean,
+) {
   if (stage !== '0' || (mode !== '100644' && mode !== '100755'))
     throw new Error(`noncanonical Kit manifest: ${path}`)
-  validateManifestPath(root, path, 'Kit')
+  if (!inherited) validateManifestPath(root, path, 'Kit')
   return readKitManifest(root, path, blob)
 }
 
@@ -151,33 +186,65 @@ function matchesWorkspace(directory: string, patterns: string[]) {
   )
 }
 
-// Read the index; Product callers must verify inheritance via kitRegistryDependencyNames.
 export function indexedKitRegistryDependencyNames(root: string, zones: Zones) {
+  return registryDependencyNames(root, zones, readKitRoster(root).apps, [])
+}
+
+function registryDependencyNames(
+  root: string,
+  zones: Zones,
+  apps: string[],
+  inherited: ManifestEntry[],
+) {
   const entries = git(root, ['ls-files', '--stage', '-z', '--', manifestPathspec])
     .split('\0')
     .filter(Boolean)
     .map(parseManifestEntry)
   const rootEntry = entries.find((entry) => entry.path === 'package.json')
   if (!rootEntry) throw new Error('missing tracked Kit manifest: package.json')
-  const rootManifest = readIndexedKitManifest(root, rootEntry)
+  const rootManifest = readCanonicalKitManifest(root, rootEntry, false)
   const patterns = workspacePatterns(rootManifest)
   const names = new Set<string>()
   collectRegistryNames(rootManifest, rootEntry.path, names)
+  collectWorkspaceRegistryNames(
+    root,
+    entries,
+    patterns,
+    names,
+    false,
+    (path) => path !== rootEntry.path && isKitManifest(path, zones, apps),
+  )
+  collectWorkspaceRegistryNames(root, inherited, patterns, names, true, () => true)
+  return [...names].sort()
+}
+
+function collectWorkspaceRegistryNames(
+  root: string,
+  entries: ManifestEntry[],
+  patterns: string[],
+  names: Set<string>,
+  inherited: boolean,
+  owns: (path: string) => boolean,
+) {
   for (const entry of entries) {
     const { path } = entry
-    if (path === rootEntry.path || !isKitManifest(path, zones)) continue
-    if (!matchesWorkspace(posix.dirname(path), patterns)) continue
-    const manifest = readIndexedKitManifest(root, entry)
+    if (!(owns(path) && matchesWorkspace(posix.dirname(path), patterns))) continue
+    const manifest = readCanonicalKitManifest(root, entry, inherited)
     if (typeof manifest.name !== 'string' || !manifest.name)
       throw new Error(`Kit workspace manifest ${path} has no name`)
     collectRegistryNames(manifest, path, names)
   }
-  return [...names].sort()
 }
 
-export function kitRegistryDependencyNames(root: string, zones: Zones, base: string) {
-  requireInheritedManifests(root, base, (path) => isKitManifest(path, zones))
-  return indexedKitRegistryDependencyNames(root, zones)
+export function kitRegistryDependencyNames(
+  root: string,
+  zones: Zones,
+  base: string,
+  kitApps: KitApps = loadKitApps(root),
+) {
+  validateInheritedKitManifests(root, zones, base, kitApps)
+  const { apps, omitted } = kitApps
+  return registryDependencyNames(root, zones, apps, inheritedOmittedManifests(root, base, omitted))
 }
 
 function validateProductManifest(

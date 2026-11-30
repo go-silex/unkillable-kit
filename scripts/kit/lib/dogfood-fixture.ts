@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { copyFileSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { command, ExitStatus, pathText } from './extract-process'
+import { parseKitRoster } from './kit-apps'
 import { chomp } from './self-test'
 
 export const root = resolve(import.meta.dir, '../../..')
@@ -135,11 +136,21 @@ export class Fixture {
     requireCase(url === 'no_push', `upstream push URL must be 'no_push' (got: ${url || 'empty'})`)
   }
 
+  seedKitAppManifests(tree: string) {
+    const roster = parseKitRoster(readFileSync(join(tree, zonesFile), 'utf8'))
+    for (const app of roster.apps)
+      write(tree, `apps/${app}/package.json`, `${JSON.stringify({ name: `@kit/${app}` })}\n`)
+  }
+
   seedPolicy(tree: string) {
     copy(tree, zonesFile)
     copy(tree, zeroScript)
     copy(tree, 'scripts/kit/lib/physical-path.ts')
     copy(tree, 'scripts/kit/lib/product-dependabot.ts')
+    copy(tree, 'scripts/kit/lib/kit-apps.ts')
+    copy(tree, 'scripts/kit/resolve-tree-identity.ts')
+    copy(tree, 'scripts/kit/lib/jsonc-strict.ts')
+    this.seedKitAppManifests(tree)
   }
 
   async seedKit(tree: string) {
@@ -212,7 +223,11 @@ export const worktree = `worktree:
 
 export function mutateZones(
   tree: string,
-  update: (policy: { protected_prefixes: string[]; protected_files: string[] }) => void,
+  update: (policy: {
+    protected_prefixes: string[]
+    protected_files: string[]
+    omittable_apps: string[]
+  }) => void,
 ) {
   const data = JSON.parse(readFileSync(join(tree, zonesFile), 'utf8'))
   update(data)

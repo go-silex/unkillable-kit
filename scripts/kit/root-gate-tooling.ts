@@ -35,6 +35,7 @@ export const toolingSeconds: ReadonlyMap<string, number> = new Map([
   ['test:bar-ssot', 14],
   ['test:promote-deploy', 6],
   ['test:product-root-gate', 15],
+  ['test:ci-join-no-node', 11], // Local median of three runs: 11.46 s, rounded as above.
   ['test:doc-hygiene', 6],
   ['test:lock-ranges', 14],
   ['test:typecheck-gate', 3],

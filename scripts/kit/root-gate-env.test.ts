@@ -7,6 +7,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -15,6 +16,7 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative } from 'node:path'
 import { type Node, parseSync, Visitor } from 'oxc-parser'
+import { readKitRoster } from './lib/kit-apps'
 import {
   gateEnv,
   gateFlags,
@@ -598,6 +600,7 @@ const scannerFiles = [
   'lib/kit-schema-payload.ts',
   'check-tsconfig-orphans.ts',
   'check-lock-ranges.ts',
+  'lib/omitted-lock-rows.ts',
   'lib/materialize-tree.ts',
   'lib/stack-doc-status.ts',
   'check_file_length.ts',
@@ -698,6 +701,8 @@ function writeRunnerFixture(fixture: string) {
     'check-lock-provenance.ts',
     'check-release-age-excludes.ts',
     'lib/jsonc-strict.ts',
+    'lib/kit-apps.ts',
+    'resolve-tree-identity.ts',
   ]) {
     copyFileSync(join(kitScripts, name), join(fixtureScripts, name))
   }
@@ -708,6 +713,10 @@ function writeRunnerFixture(fixture: string) {
   const kitConfig = join(kitRoot, 'config/kit')
   for (const name of ['bunfig.gates.toml', 'lock-policy.json', 'zero-edit-zones.json']) {
     copyFileSync(join(kitConfig, name), join(fixture, 'config/kit', name))
+  }
+  for (const app of readKitRoster(fixture).apps) {
+    mkdirSync(join(fixture, 'apps', app), { recursive: true })
+    writeFileSync(join(fixture, 'apps', app, 'package.json'), '{}\n')
   }
   // The recipe requires a coverage task. Only its partition-list preflight should run here.
   writeFileSync(
@@ -889,9 +898,13 @@ function scannerOverridesDoNotReachTasks() {
     scannerParity(fixture, env, 'doc:check', /check-doc-hygiene: FAIL/, [
       { DOC_HYGIENE_ROOT: empty },
     ])
+    const packages = join(fixture, 'packages')
+    const hiddenPackages = join(fixture, 'hidden-packages')
+    renameSync(packages, hiddenPackages)
     scannerParity(fixture, env, 'quality-gates:check', /check_file_length: expected directory/, [
       { QG_FILE_LENGTH_DISABLE: '1' },
     ])
+    renameSync(hiddenPackages, packages)
     mkdirSync(join(fixture, 'apps/example-api'), { recursive: true })
     writeFileSync(join(fixture, 'apps/example-api/probe.ts'), 'export const api = 1\n')
     writeFileSync(

@@ -11,6 +11,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
+import { OMISSION_FILE, parseKitRoster } from './lib/kit-apps'
 import { lifecycleFixtures } from './lib/lifecycle-self-test'
 import {
   indexedKitRegistryDependencyNames,
@@ -31,6 +32,11 @@ const checker = 'scripts/kit/check-zero-edit-zones.ts'
 const generator = 'scripts/kit/configure-product-dependabot.ts'
 const shim = 'scripts/kit/configure-product-dependabot.cjs'
 const renderer = 'scripts/kit/lib/product-dependabot.ts'
+const appPolicy = [
+  'scripts/kit/lib/kit-apps.ts',
+  'scripts/kit/lib/jsonc-strict.ts',
+  'scripts/kit/resolve-tree-identity.ts',
+]
 const flags = ['--no-env-file', `--config=${gateConfig}`, '--no-install']
 const kit = 'go-silex/unkillable-kit'
 const product = 'example/product'
@@ -76,8 +82,8 @@ await lifecycleFixtures(
     function identity(githubRepository?: string) {
       return { ...env, GITHUB_REPOSITORY: githubRepository }
     }
-    function check(githubRepository: string | null = product) {
-      return run('bun', [...flags, checker], {
+    function check(githubRepository: string | null = product, ...args: string[]) {
+      return run('bun', [...flags, checker, ...args], {
         cwd: repo,
         env: identity(githubRepository ?? undefined),
         mergeOutput: true,
@@ -165,10 +171,16 @@ await lifecycleFixtures(
       gateConfig,
       config,
       'scripts/kit/lib/physical-path.ts',
+      ...appPolicy,
     ])
     const policy = JSON.parse(readFileSync(join(repo, zones), 'utf8'))
     policy.protected_files.push('apps/exact-listed/package.json')
+    policy.omittable_apps = ['starter-web']
     write(zones, `${JSON.stringify(policy, null, 2)}\n`)
+    for (const app of parseKitRoster(JSON.stringify(policy)).apps)
+      write(`apps/${app}/package.json`, `${JSON.stringify({ name: `@kit/${app}` })}\n`)
+    const omittedManifest = 'apps/starter-web/package.json'
+    write(omittedManifest, '{"name":"@kit/starter-web","dependencies":{"omitted-only":"1.0.0"}}\n')
     write(
       'package.json',
       `${JSON.stringify({
@@ -255,6 +267,65 @@ await lifecycleFixtures(
         pass(check())
       },
     )
+    suite.test('omitted manifests stay in inherited ignores', () => {
+      branch('omitted-kit-app', () => {
+        mergeKitManifest(
+          'package.json',
+          `${git('show', `${base}:package.json`).replace('"tooling/explicit"', '"tooling/*"')}\n`,
+        )
+        write(OMISSION_FILE, '{"version":1,"apps":["starter-web"]}\n')
+        git('rm', '-q', '--', omittedManifest)
+        git('add', OMISSION_FILE)
+        commit('declare starter-web omitted')
+        pass(check())
+        const preflight = () => check(product, '--product-dependabot-preflight')
+        pass(preflight())
+        pass(generate())
+        const generated = readFileSync(join(repo, config), 'utf8')
+        assert.match(generated, /dependency-name: "omitted-only"/)
+        assert.doesNotMatch(generated, /"\/apps\/starter-web"/)
+        pass(check())
+
+        write(
+          omittedManifest,
+          '{"name":"@kit/starter-web","dependencies":{"omitted-only":"2.0.0"}}\n',
+        )
+        git('add', omittedManifest)
+        for (const result of [preflight(), generate(), check()]) {
+          fail(result)
+          assert.match(result.stdout, /starter-web: declared omitted but present/)
+        }
+        git('rm', '-qf', '--', omittedManifest)
+        write(omittedManifest, '{"name":"@product/replacement"}\n')
+        for (const result of [preflight(), generate(), check()]) {
+          fail(result)
+          assert.match(result.stdout, /starter-web: declared omitted but present/)
+        }
+        rmSync(join(repo, omittedManifest))
+
+        git('rm', '-q', '--', 'apps/example-web/package.json')
+        for (const result of [preflight(), generate(), check()]) {
+          fail(result)
+          assert.match(result.stdout, /example-web: undeclared omission/)
+        }
+      })
+    })
+    suite.test('an excepted carried manifest deletion still refuses Dependabot', () => {
+      branch('deleted-carried-manifest', () => {
+        pass(generate())
+        const path = 'apps/example-api/nested/package.json'
+        git('rm', '-q', '--', path)
+        exception(path)
+        for (const result of [
+          check(product, '--product-dependabot-preflight'),
+          generate(),
+          check(),
+        ]) {
+          fail(result)
+          assert.match(result.stdout, /protected Kit manifests must match the inherited baseline/)
+        }
+      })
+    })
     suite.test('ignores cover registry names from Kit workspaces only', () => {
       const generated = readFileSync(join(repo, config), 'utf8')
       const ignore = generated.split('\n    ignore:\n')[1]
@@ -267,6 +338,7 @@ await lifecycleFixtures(
         'less',
         'literal-only',
         'more',
+        'omitted-only',
         'optional',
         'peer',
         'shared',
@@ -284,7 +356,7 @@ await lifecycleFixtures(
           )
           .join(''),
       )
-      const untracked = 'apps/example-web/package.json'
+      const untracked = 'apps/example-web/untracked/package.json'
       write(untracked, '{"dependencies":{"untracked-only":"4.0.0"}}\n')
       assert.deepEqual(kitRegistryDependencyNames(repo, policy, base), names)
       rmSync(join(repo, untracked))
@@ -498,16 +570,17 @@ await lifecycleFixtures(
       rmSync(join(repo, alternateConfig))
       rmSync(join(repo, exceptions))
     })
-    for (const path of [renderer, zones]) {
+    for (const path of [renderer, ...appPolicy, zones]) {
       suite.test(`excepted policy is still untrusted, before loading it: ${path}`, () => {
         exception(path)
         appendFileSync(
           join(repo, path),
-          path === renderer
-            ? '\nthrow new Error("modified renderer ran before preflight")\n'
-            : '\n ',
+          path === zones ? '\n ' : '\nthrow new Error("modified renderer ran before preflight")\n',
         )
-        fail(check())
+        const checked = check()
+        fail(checked)
+        assert.match(checked.stdout, /untrusted Product Dependabot policy/)
+        assert.doesNotMatch(checked.stdout, /modified renderer ran before preflight/)
         const result = generate()
         fail(result)
         assert.ok(
@@ -519,6 +592,19 @@ await lifecycleFixtures(
         rmSync(join(repo, exceptions))
       })
     }
+    suite.test('an ignored sibling with another extension never replaces a policy module', () => {
+      const decoys = ['scripts/kit/resolve-tree-identity.jsx', 'scripts/kit/lib/jsonc-strict.jsx']
+      appendFileSync(join(repo, '.git/info/exclude'), `${decoys.map((d) => `/${d}`).join('\n')}\n`)
+      for (const decoy of decoys)
+        write(decoy, 'throw new Error("decoy policy module loaded")\nexport {}\n')
+      const preflight = check(product, '--product-dependabot-preflight')
+      const result = generate()
+      for (const decoy of decoys) rmSync(join(repo, decoy))
+      for (const run of [preflight, result]) {
+        pass(run)
+        assert.doesNotMatch(run.stdout + run.stderr, /decoy policy module loaded/)
+      }
+    })
     suite.test('renaming a protected manifest cannot hide ownership drift', () => {
       mkdirSync(join(repo, 'apps/product-rename'))
       git('mv', 'packages/core/package.json', 'apps/product-rename/package.json')

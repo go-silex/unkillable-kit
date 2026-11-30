@@ -69,14 +69,15 @@ try {
   // Install the checker into the clone (not checked out yet).
   spawnSync('mkdir', ['-p', join(clone, 'scripts/kit/lib')])
   cpSync(scanner, join(clone, 'scripts/kit/check-lock-ranges.ts'))
-  cpSync(
-    join(rootDir, 'scripts/kit/lib/jsonc-strict.ts'),
-    join(clone, 'scripts/kit/lib/jsonc-strict.ts'),
-  )
-  cpSync(
-    join(rootDir, 'scripts/kit/lib/materialize-tree.ts'),
-    join(clone, 'scripts/kit/lib/materialize-tree.ts'),
-  )
+  // Static imports of the checker: its omission loader (ADR-0027) included.
+  for (const path of [
+    'lib/jsonc-strict.ts',
+    'lib/materialize-tree.ts',
+    'lib/kit-apps.ts',
+    'lib/omitted-lock-rows.ts',
+    'resolve-tree-identity.ts',
+  ])
+    cpSync(join(rootDir, 'scripts/kit', path), join(clone, 'scripts/kit', path))
   // Working tree needs a lock for the range scan (outside a merge it reads the
   // working copy). Copy bytes into the worktree without resolving the Git blob.
   cpSync(join(src, 'package.json'), join(clone, 'package.json'))

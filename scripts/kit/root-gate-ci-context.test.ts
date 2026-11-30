@@ -13,6 +13,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { OMISSION_FILE } from './lib/kit-apps'
 import { hasSymlink, kitUpgraded } from './root-gate-ci-context'
 import { gateFlags, rootGateLaunch } from './root-gate-recipe'
 
@@ -27,7 +28,10 @@ const pin = (upstreamCommit: string, extra: object = {}) =>
 type Entry = string | [string, string | { link: string }]
 type Change = (paths: Entry[], removals?: string[], baseMove?: BaseMove) => void
 
-function fixture(exercise: (repo: string, env: NodeJS.ProcessEnv, change: Change) => void) {
+function fixture(
+  exercise: (repo: string, env: NodeJS.ProcessEnv, change: Change) => void,
+  omitted: string[] = [],
+) {
   const repo = mkdtempSync(join(tmpdir(), 'root-coverage-context-'))
   const env: NodeJS.ProcessEnv = Object.fromEntries(
     Object.entries(process.env).filter(([key]) => !/^(GIT_|GITHUB_|COVERAGE_)/.test(key)),
@@ -66,17 +70,22 @@ function fixture(exercise: (repo: string, env: NodeJS.ProcessEnv, change: Change
     )
     write(
       'config/kit/zero-edit-zones.json',
-      '{"protected_prefixes":["apps/example-api/","apps/example-web/","packages/"]}\n',
+      JSON.stringify({
+        version: 1,
+        protected_prefixes: ['example-api', 'example-web', ...omitted]
+          .map((name) => `apps/${name}/`)
+          .concat('packages/'),
+        omittable_apps: omitted,
+      }),
     )
     write('bun.lock', lock())
-    write(marker, pin('a'.repeat(40)))
     for (const config of ['bunfig.gates.toml', 'lock-policy.json']) {
       write(
         `config/kit/${config}`,
         readFileSync(join(import.meta.dirname, '../../config/kit', config), 'utf8'),
       )
     }
-    for (const app of ['fixture-web', 'fixture-api']) {
+    for (const app of ['example-api', 'example-web', 'fixture-web', 'fixture-api', ...omitted]) {
       write(
         `apps/${app}/package.json`,
         JSON.stringify({
@@ -97,7 +106,7 @@ else {
     )
     for (const name of readdirSync(import.meta.dirname)) {
       if (
-        /^(?:root-gate(?:-.+)?|select-tooling|check-lock-provenance|check-release-age-excludes)\.ts$/.test(
+        /^(?:root-gate(?:-.+)?|select-tooling|resolve-tree-identity|check-lock-provenance|check-release-age-excludes)\.ts$/.test(
           name,
         ) &&
         !name.endsWith('.test.ts')
@@ -108,6 +117,13 @@ else {
     for (const path of ['lib', 'lock-provenance']) {
       cpSync(join(import.meta.dirname, path), join(repo, 'scripts/kit', path), { recursive: true })
     }
+    if (omitted.length) {
+      git('add', '--all')
+      git('commit', '-qm', 'inherited Kit')
+      write(marker, pin(git('rev-parse', 'HEAD')))
+      write(OMISSION_FILE, JSON.stringify({ version: 1, apps: omitted }))
+      for (const name of omitted) rmSync(join(repo, 'apps', name), { recursive: true })
+    } else write(marker, pin('a'.repeat(40)))
     git('add', '--all')
     git('commit', '-qm', 'base')
     const base = git('rev-parse', 'HEAD')
@@ -163,6 +179,23 @@ function plan(repo: string, env: NodeJS.ProcessEnv, mode: string) {
   assert.equal(result.status, 0, result.stderr)
   return JSON.parse(result.stdout)
 }
+
+fixture(
+  (repo, env, change) => {
+    // Both commits are valid: changing only the declaration order must still retain the full bar.
+    change([[OMISSION_FILE, JSON.stringify({ version: 1, apps: ['starter-api', 'mcp-example'] })]])
+    assert.deepEqual(plan(repo, env, '--coverage-plan'), [
+      { id: 'packages-1', workspaces: ['packages/core'] },
+      { id: 'apps__example-web', workspaces: ['apps/example-web'] },
+      { id: 'apps__fixture-web', workspaces: ['apps/fixture-web'] },
+    ])
+    assert.deepEqual(plan(repo, env, '--coverage-parts-plan'), [
+      { id: 'apps__example-api', workspace: 'apps/example-api', count: 2, indices: [1, 2] },
+      { id: 'apps__fixture-api', workspace: 'apps/fixture-api', count: 3, indices: [1, 2, 3] },
+    ])
+  },
+  ['mcp-example', 'starter-api'],
+)
 
 fixture((repo, env, change) => {
   const productGroups = [{ id: 'apps__fixture-web', workspaces: ['apps/fixture-web'] }]

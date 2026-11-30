@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, posix, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { OMISSION_FILE } from './lib/kit-apps.ts'
 import {
   committedPaths,
   hasAppManifestAt,
@@ -141,6 +142,7 @@ function productInputsNeedLane(paths: string[]): boolean {
 // The Product files that a tooling self-test reads in the live checkout (ADR-0024 D5).
 const productInputs = [
   'config/product/inheritance.json',
+  OMISSION_FILE,
   'config/product/coverage-order.txt',
   'config/product/coverage-partitions.txt',
 ]

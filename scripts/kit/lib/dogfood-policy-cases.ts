@@ -25,6 +25,7 @@ import {
   writeInheritance,
   zonesFile,
 } from './dogfood-fixture'
+import { OMISSION_FILE } from './kit-apps'
 import { renderProductDependabot } from './product-dependabot'
 import { run } from './self-test'
 
@@ -167,7 +168,7 @@ export async function inventoryCases(f: Fixture, work: string) {
     requireCase(
       invalid.code !== 0 &&
         invalid.out.includes(
-          `protected_prefixes apps entry must be exactly apps/<name>/ (the kit-app list, Roxabi/roxabi-boilerplate-cf#318): ${narrowed}`,
+          `protected_prefixes apps entry must be exactly apps/<name>/: ${narrowed}`,
         ),
       `protected_prefixes entry ${narrowed} must be a config error`,
       invalid.out,
@@ -175,6 +176,134 @@ export async function inventoryCases(f: Fixture, work: string) {
   }
   console.log(
     'dogfood docs inventory: narrowed / bare / dot-prefixed apps protected_prefixes entry → config error',
+  )
+  copy(docs, zonesFile)
+  mutateZones(docs, (policy) => policy.omittable_apps.push('acme-web'))
+  const badEligibility = await f.zero(docs, kitIdentity)
+  requireCase(
+    badEligibility.code === 1 && badEligibility.out.includes('omittable_apps: "acme-web"'),
+    'Kit zones check must reject eligibility for an App outside the roster',
+    badEligibility.out,
+  )
+}
+
+export async function omissionCases(f: Fixture, tree: string) {
+  const omitted = 'apps/starter-web'
+  const inherited = `${omitted}/inherited.ts`
+  const carried = 'apps/example-api/carried.ts'
+  await f.seedKit(tree)
+  mutateZones(tree, (policy) => policy.omittable_apps.push('starter-web'))
+  write(tree, inherited, 'export const original = true\n')
+  write(tree, carried, 'export const original = true\n')
+  await f.commit(tree, 'chore: inherited omission eligibility and App sources')
+  const base = await f.git(tree, 'rev-parse', 'HEAD')
+  write(tree, OMISSION_FILE, '{"version":1,"apps":["starter-web"]}\n')
+  const kit = await f.zero(tree, kitIdentity)
+  requireCase(
+    kit.code === 1 && kit.out.includes('a Kit tree cannot declare omitted Kit Apps'),
+    'Kit must refuse an omission declaration',
+    kit.out,
+  )
+  writeInheritance(tree, base)
+  await f.commit(tree, 'chore: introduce Product marker')
+  await f.git(tree, 'rm', '-r', '-q', '--', omitted)
+  await f.assertZero(
+    'staged removal still present in HEAD',
+    tree,
+    1,
+    'declared omitted but present',
+  )
+  await f.commit(tree, 'chore: omit starter-web')
+  await f.assertZero('declared removal accepted', tree, 0, 'allowed omitted Kit Apps: starter-web')
+
+  write(tree, `${omitted}/untracked.ts`, 'export {}\n')
+  await f.assertZero('omitted untracked file refused', tree, 1, 'declared omitted but present')
+  await f.git(tree, 'add', '--', `${omitted}/untracked.ts`)
+  rmSync(join(tree, `${omitted}/untracked.ts`))
+  await f.assertZero('omitted index addition refused', tree, 1, 'declared omitted but present')
+  await f.git(tree, 'restore', '--staged', '--', `${omitted}/untracked.ts`)
+  write(tree, inherited, 'export const original = false\n')
+  await f.commit(tree, 'chore: restore an edited file inside the omitted App')
+  await f.assertZero('omitted inherited edit refused', tree, 1, 'declared omitted but present')
+  await f.git(tree, 'rm', '-q', '--', inherited)
+  await f.commit(tree, 'chore: remove the restored file')
+
+  rmSync(join(tree, carried))
+  await f.assertZero('carried deletion is still forbidden', tree, 1, `FORBIDDEN ${carried}`)
+  await f.git(tree, 'restore', '--', carried)
+  const originalZones = readFileSync(join(tree, zonesFile))
+  mutateZones(tree, (policy) => policy.omittable_apps.push('mcp-example'))
+  writeExceptions(tree, [zonesFile, dayIn(30)])
+  await f.assertZero(
+    'exception cannot expand eligibility',
+    tree,
+    1,
+    'must match the inherited allowlist',
+  )
+  const override = join(tree, 'override-zones.json')
+  const env = {
+    GITHUB_REPOSITORY: productIdentity,
+    ZERO_EDIT_ROOT: tree,
+    ZERO_EDIT_ZONES_FILE: override,
+  }
+  write(tree, 'override-zones.json', originalZones)
+  const canonicalChanged = await f.bun('check-zero-edit-zones.ts', env)
+  requireCase(
+    canonicalChanged.code === 1 &&
+      canonicalChanged.out.includes('must match the inherited allowlist'),
+    'an unchanged override cannot hide widened canonical eligibility',
+    canonicalChanged.out,
+  )
+  write(tree, 'override-zones.json', readFileSync(join(tree, zonesFile)))
+  write(tree, zonesFile, originalZones)
+  const overrideChanged = await f.bun('check-zero-edit-zones.ts', env)
+  requireCase(
+    overrideChanged.code === 1 &&
+      overrideChanged.out.includes('must match the inherited allowlist'),
+    'an override cannot widen otherwise unchanged eligibility',
+    overrideChanged.out,
+  )
+  write(tree, zonesFile, readFileSync(override))
+  await f.git(tree, 'add', '--', zonesFile)
+  write(tree, zonesFile, originalZones)
+  await f.assertZero(
+    'restoring worktree zones cannot hide widened staged eligibility',
+    tree,
+    1,
+    'must match the inherited allowlist',
+  )
+  await f.git(tree, 'restore', '--staged', '--', zonesFile)
+  // The zones exception above stays active: it never removes a carried App from the roster.
+  mutateZones(tree, (policy) => {
+    policy.protected_prefixes = policy.protected_prefixes.filter(
+      (prefix) => prefix !== 'apps/example-api/',
+    )
+  })
+  await f.assertZero(
+    'exception cannot remove a carried Kit App from the roster',
+    tree,
+    1,
+    'Product Kit Apps must match the inherited roster',
+  )
+  write(tree, zonesFile, originalZones)
+  rmSync(join(tree, 'override-zones.json'))
+  await f.git(tree, 'rm', '-q', '--cached', '--', OMISSION_FILE)
+  await f.git(tree, 'commit', '-q', '-m', 'chore: keep the declaration out of HEAD')
+  await f.assertZero(
+    'an uncommitted declaration cannot authorize a committed deletion',
+    tree,
+    1,
+    'HEAD, the index and the worktree must hold one declaration',
+  )
+  await f.git(tree, 'add', '--', OMISSION_FILE)
+  await f.git(tree, 'commit', '-q', '-m', 'chore: commit the declaration again')
+  await f.git(tree, 'update-index', '--assume-unchanged', '--', OMISSION_FILE)
+  write(tree, OMISSION_FILE, '{ "version": 1, "apps": ["starter-web"] }\n')
+  await f.assertZero(
+    'an assume-unchanged declaration edit is still uncommitted',
+    tree,
+    1,
+    'HEAD, the index and the worktree must hold one declaration',
   )
 }
 
@@ -383,6 +512,7 @@ async function zeroEditRootPaths(
     await f.git(tree, 'init', '-q')
     await f.git(tree, 'remote', 'add', 'origin', `https://github.com/${kitIdentity}.git`)
     copy(tree, zonesFile)
+    f.seedKitAppManifests(tree)
   }
   mkdirSync(join(work, 'physical/nested'))
   symlinkSync(join(work, 'physical/nested'), join(anchor, 'link'))
@@ -508,6 +638,7 @@ async function zeroEditByteInputs(f: Fixture, work: string) {
   await f.git(tree, 'init', '-q')
   await f.git(tree, 'remote', 'add', 'origin', 'https://example.invalid/local')
   copy(tree, zonesFile)
+  f.seedKitAppManifests(tree)
   const config = readFileSync(join(tree, zonesFile))
   const override = join(tree, 'override-\uFFFD.json')
   const sentinel = join(tree, 'sentinel-\uFFFD')

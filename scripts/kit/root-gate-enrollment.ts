@@ -1,21 +1,9 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { kitAppPrefix, readKitRoster } from './lib/kit-apps.ts'
 
 export function kitAppPrefixes(root: string): Set<string> {
-  const path = 'config/kit/zero-edit-zones.json'
-  const zones = JSON.parse(readFileSync(join(root, path), 'utf8')) as {
-    protected_prefixes?: unknown
-  }
-  if (!Array.isArray(zones?.protected_prefixes))
-    throw new Error(`${path} must define protected_prefixes`)
-
-  const apps = new Set<string>()
-  for (const prefix of zones.protected_prefixes) {
-    if (typeof prefix !== 'string')
-      throw new Error(`${path} contains a non-string protected prefix`)
-    if (/^apps\/[^/]+\/$/.test(prefix)) apps.add(prefix)
-  }
-  return apps
+  return new Set(readKitRoster(root).apps.map(kitAppPrefix))
 }
 
 // ADR-0024 D2: a Product App is an apps/<name> workspace outside the protected Kit App prefixes.

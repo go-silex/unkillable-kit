@@ -52,6 +52,7 @@ function seed(tree: string) {
   for (const path of [
     'config/kit/bunfig.gates.toml',
     'config/kit/lock-policy.json',
+    'scripts/kit/resolve-tree-identity.ts',
     'scripts/kit/root-gate.ts',
     'scripts/kit/check-lock-provenance.ts',
     'scripts/kit/check-release-age-excludes.ts',
@@ -74,6 +75,12 @@ function seed(tree: string) {
     put(tree, path, pointer)
   put(tree, 'lefthook.yml', lefthook)
   put(tree, 'bun.lock', '{"lockfileVersion":1,"workspaces":{"":{}},"packages":{}}\n')
+  put(
+    tree,
+    'config/kit/zero-edit-zones.json',
+    '{"protected_prefixes":["apps/example-api/"],"omittable_apps":[]}\n',
+  )
+  put(tree, 'apps/example-api/package.json', '{}\n')
   put(
     tree,
     'scripts/kit/test-coverage.ts',

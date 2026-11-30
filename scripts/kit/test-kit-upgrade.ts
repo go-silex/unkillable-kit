@@ -14,6 +14,7 @@ import {
 } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import { createGateLaunch } from './lib/gate-launch'
+import { readKitRoster } from './lib/kit-apps'
 import { lifecycleFixtures } from './lib/lifecycle-self-test'
 import { chomp, run } from './lib/self-test'
 
@@ -141,8 +142,9 @@ if ((process.env.REAL_LOCK === '1' && (install || check)) || (process.env.REAL_Z
           rmSync(join(seed, path), { recursive: true, force: true })
         }
         copyFixture(lockScript)
-        copyFixture('scripts/kit/lib/jsonc-strict.ts')
-        copyFixture('scripts/kit/lib/materialize-tree.ts')
+        // lock-ranges:check reads omitted Kit Apps through the loader (ADR-0027 open point 4).
+        for (const lib of ['jsonc-strict', 'materialize-tree', 'kit-apps', 'omitted-lock-rows'])
+          copyFixture(`scripts/kit/lib/${lib}.ts`)
         write(seed, gateConfig, '')
         const pkg = JSON.parse(readFileSync(join(seed, 'package.json'), 'utf8'))
         pkg.scripts = {
@@ -161,10 +163,12 @@ if ((process.env.REAL_LOCK === '1' && (install || check)) || (process.env.REAL_Z
       }
       copyFixture(upgradeScript)
       copyFixture('scripts/kit/resolve-tree-identity.ts')
+      // The hoist fixture's apps/c is its one Kit App, for the lock-ranges loader.
+      const roster = hoist ? ',"protected_prefixes":["apps/c/"],"omittable_apps":[]' : ''
       write(
         seed,
         'config/kit/zero-edit-zones.json',
-        '{"version":1,"kit_origin_allowlist":["kit"]}\n',
+        `{"version":1,"kit_origin_allowlist":["kit"]${roster}}\n`,
       )
       sg('init', '-q', '-b', 'main')
       sg('add', '.')
@@ -286,12 +290,16 @@ process.exitCode = result.status ?? 1
         scan,
         generator,
         checker,
+        'scripts/kit/lib/jsonc-strict.ts',
+        'scripts/kit/lib/kit-apps.ts',
         'scripts/kit/lib/physical-path.ts',
         'scripts/kit/lib/product-dependabot.ts',
         'config/kit/zero-edit-zones.json',
       ]) {
         copyFixture(path)
       }
+      for (const app of readKitRoster(seed).apps)
+        write(seed, `apps/${app}/package.json`, `${JSON.stringify({ name: `@kit/${app}` })}\n`)
       write(seed, 'package.json', `{"scripts":{"zero-edit":"bun ${flags.join(' ')} ${checker}"}}\n`)
       advance()
       fetch()

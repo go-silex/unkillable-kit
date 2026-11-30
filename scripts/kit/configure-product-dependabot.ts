@@ -57,7 +57,7 @@ try {
     ],
     { cwd: root, env, stdio: 'inherit' },
   )
-  // Load the renderer only after preflight verifies its inherited bytes.
+  // Preflight verifies the inherited renderer and its Kit App policy before either loads.
   const { kitRegistryDependencyNames, productManifestDirectories, renderProductDependabot } =
     await import('./lib/product-dependabot.ts')
   const target = join(root, '.github/dependabot.yml')
@@ -69,13 +69,8 @@ try {
   const entry = git('ls-files', '--stage', '--', '.github/dependabot.yml')
   if (!/^100644 [0-9a-f]+ 0\t\.github\/dependabot\.yml$/.test(entry))
     throw new Error('Dependabot file must be tracked as a regular file')
-  writeFileSync(
-    target,
-    renderProductDependabot(
-      productManifestDirectories(root, zones),
-      kitRegistryDependencyNames(root, zones, marker.upstreamCommit.trim()),
-    ),
-  )
+  const kitNames = kitRegistryDependencyNames(root, zones, marker.upstreamCommit.trim())
+  writeFileSync(target, renderProductDependabot(productManifestDirectories(root, zones), kitNames))
   console.log('Generated .github/dependabot.yml; review the whole shared bun.lock on every update.')
 } catch (error) {
   console.error(

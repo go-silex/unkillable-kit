@@ -96,6 +96,8 @@ export function setupSchemaFixtures(root: string, tmp: string, entry: string): S
   for (const path of [
     scriptPath,
     'scripts/kit/lib/kit-apps.ts',
+    'scripts/kit/lib/jsonc-strict.ts',
+    'scripts/kit/resolve-tree-identity.ts',
     'scripts/kit/lib/kit-schema-input.ts',
     'scripts/kit/lib/kit-schema-payload.ts',
     'scripts/kit/lib/physical-path.ts',
