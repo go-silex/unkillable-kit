@@ -138,6 +138,7 @@ export class Fixture {
   seedPolicy(tree: string) {
     copy(tree, zonesFile)
     copy(tree, zeroScript)
+    copy(tree, 'scripts/kit/lib/physical-path.ts')
     copy(tree, 'scripts/kit/lib/product-dependabot.ts')
   }
 

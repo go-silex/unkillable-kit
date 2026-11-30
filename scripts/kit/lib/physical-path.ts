@@ -1,4 +1,13 @@
-import { readFileSync, realpathSync, statSync } from 'node:fs'
+import {
+  accessSync,
+  closeSync,
+  constants,
+  openSync,
+  readFileSync,
+  readlinkSync,
+  realpathSync,
+  statSync,
+} from 'node:fs'
 
 const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 
@@ -11,6 +20,16 @@ export function decodePath(bytes: Buffer, context: string): string {
 }
 
 export function physicalPath(file: string): string {
+  if (process.platform === 'linux' && /(?:^|\/)\.\.(?:\/|$)/.test(file)) {
+    // Bun's realpath normalizes .. before following symlinks. O_PATH opens
+    // the kernel-selected entry without requiring read access to it.
+    const fd = openSync(file, 0x200000)
+    try {
+      return decodePath(readlinkSync(`/proc/self/fd/${fd}`, { encoding: 'buffer' }), file)
+    } finally {
+      closeSync(fd)
+    }
+  }
   // The byte result distinguishes a literal U+FFFD name from malformed UTF-8.
   return decodePath(realpathSync(file, { encoding: 'buffer' }), file)
 }
@@ -26,7 +45,7 @@ function originalProcFields(path: string): string[] | undefined {
   }
 }
 
-export function originalEnvPath(name: string): Buffer | undefined {
+function originalEnvPath(name: string): Buffer | undefined {
   const prefix = `${name}=`
   const entry = originalProcFields('/proc/self/environ')?.find((part) => part.startsWith(prefix))
   return entry === undefined ? undefined : Buffer.from(entry.slice(prefix.length), 'latin1')
@@ -36,20 +55,109 @@ export function validEnvPath(name: string, value: string): boolean {
   return !value.includes('\uFFFD') || originalEnvPath(name)?.equals(Buffer.from(value)) === true
 }
 
-export function validArgv(index: number): boolean {
-  const value = process.argv[index]
-  if (!value?.includes('\uFFFD')) return true
+export function checkedEnvPath(name: string): string | undefined {
+  const value = process.env[name]
+  if (value !== undefined && !validEnvPath(name, value)) {
+    throw new Error(`non-UTF-8 path in ${name}`)
+  }
+  return value
+}
+
+export function assertGitEnv(): void {
+  for (const name of Object.keys(process.env)) {
+    if (name.startsWith('GIT_')) checkedEnvPath(name)
+  }
+}
+
+function pathEntries(): (string | Buffer)[] {
+  // Match the shell default only for an unset PATH; an empty entry means cwd.
+  const path = process.env.PATH ?? '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'
+  if (!path.includes('\uFFFD')) return path.split(':')
+  const original = originalEnvPath('PATH')
+  if (!original || original.toString('utf8') !== path)
+    throw new Error('cannot recover original PATH bytes')
+  return original
+    .toString('latin1')
+    .split(':')
+    .map((entry, index) => {
+      const bytes = Buffer.from(entry, 'latin1')
+      try {
+        return decodePath(bytes, `PATH entry ${index + 1}`)
+      } catch {
+        return bytes
+      }
+    })
+}
+
+function inspectCandidate(candidate: string | Buffer, name: string, index: number) {
+  let file = false
+  try {
+    file = statSync(candidate).isFile()
+    if (!file) return
+    accessSync(candidate, constants.X_OK)
+    return 'executable'
+  } catch (error) {
+    if (typeof candidate === 'string') return file ? 'denied' : undefined
+    const { code } = error as NodeJS.ErrnoException
+    if (file && code === 'EACCES') return 'denied'
+    if (!file && (code === 'ENOENT' || code === 'ENOTDIR')) return
+    throw new Error(`cannot inspect non-UTF-8 PATH entry ${index + 1} for ${name}: ${code}`)
+  }
+}
+
+function toolCandidate(entry: string | Buffer, name: string, prefix: string): string | Buffer {
+  if (typeof entry === 'string') {
+    if (!entry) return `${prefix}${name}`
+    return `${entry.startsWith('/') ? '' : prefix}${entry}/${name}`
+  }
+  const relativePrefix = entry[0] === 0x2f ? '' : Buffer.from(prefix).toString('latin1')
+  return Buffer.from(`${relativePrefix}${entry.toString('latin1')}/${name}`, 'latin1')
+}
+
+export function resolveTool(name: string, cwd = physicalPath('.')): string | undefined {
+  // Do not collapse ..: its parent is determined after the kernel follows symlinks.
+  if (!cwd.startsWith('/')) cwd = `${physicalPath('.')}/${cwd}`
+  const prefix = cwd.endsWith('/') ? cwd : `${cwd}/`
+  let denied: string | Buffer | undefined
+  for (const [index, entry] of pathEntries().entries()) {
+    const candidate = toolCandidate(entry, name, prefix)
+    const state = inspectCandidate(candidate, name, index)
+    // Prefer a later executable, but never turn an existing denied candidate into a fallback.
+    if (state === 'denied') denied ??= candidate
+    if (state !== 'executable') continue
+    if (typeof candidate !== 'string')
+      throw new Error(`cannot launch ${name} from a non-UTF-8 PATH element (${index + 1})`)
+    physicalPath(candidate)
+    return candidate
+  }
+  if (Buffer.isBuffer(denied))
+    throw new Error(`non-UTF-8 PATH contains a non-executable ${name}: EACCES`)
+  if (denied !== undefined) physicalPath(denied)
+  return denied
+}
+
+function originalArgv(index: number): string | undefined {
   // Bun strips its own flags; align the script arguments by their offset from
   // the end of argv, excluding the trailing NUL in /proc/self/cmdline.
-  const original = originalProcFields('/proc/self/cmdline')?.at(index - process.argv.length - 1)
-  return original === Buffer.from(value).toString('latin1')
+  return originalProcFields('/proc/self/cmdline')?.at(index - process.argv.length - 1)
+}
+
+export function validArgv(index: number): boolean {
+  const value = process.argv[index]
+  return !value?.includes('\uFFFD') || originalArgv(index) === Buffer.from(value).toString('latin1')
+}
+
+export function assertEntryPath(): void {
+  // Bun can load the U+FFFD sibling of a byte path, even through a UTF-8 symlink.
+  if (!process.argv[1]?.includes('\uFFFD')) return
+  const original = originalArgv(1)
+  if (!original) throw new Error('non-UTF-8 path in script path')
+  physicalPath(decodePath(Buffer.from(original, 'latin1'), 'script path'))
 }
 
 // Preserve Bash's logical `cd` only when PWD names the actual, decodable cwd.
 export function logicalCwd(physicalCwd = physicalPath('.')): string {
-  const pwd = process.env.PWD
-  // A lossy PWD can hide a logical parent different from the physical one.
-  if (pwd !== undefined && !validEnvPath('PWD', pwd)) throw new Error('non-UTF-8 path in PWD')
+  const pwd = checkedEnvPath('PWD')
   if (!pwd?.startsWith('/') || pwd === physicalCwd) return physicalCwd
   let logical: ReturnType<typeof statSync>
   try {

@@ -102,6 +102,7 @@ function fixture(): CheckoutIdentity {
     'scripts/kit/inheritance-preflight.ts',
     'scripts/kit/lib/jsonc-strict.ts',
     'scripts/kit/lib/kit-apps.ts',
+    'scripts/kit/lib/physical-path.ts',
     'scripts/kit/lib/product-dependabot.ts',
     'scripts/kit/resolve-tree-identity.ts',
     'scripts/kit/select-tooling.ts',

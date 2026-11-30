@@ -3,6 +3,7 @@ import { execFileSync, type SpawnSyncReturns, spawnSync } from 'node:child_proce
 import {
   chmodSync,
   cpSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -153,6 +154,7 @@ function callers() {
     '.lefthook/pre-push/validate.sh',
     'config/kit/bunfig.gates.toml',
     'scripts/kit/pre-push-validate.ts',
+    'scripts/kit/lib/physical-path.ts',
   ]) {
     const target = join(callerRoot, path)
     mkdirSync(dirname(target), { recursive: true })
@@ -249,6 +251,70 @@ function callers() {
   })
   assert.match(failedLanes.stdout, /pre-push: validate:full exit 7, validate:tooling exit 9/)
   assert.equal(failedLanes.code, 7, 'full failure takes precedence over tooling failure')
+
+  const marker = join(callerRoot, 'fixture-git-started')
+  const gitPath = execFileSync('which', ['git'], { encoding: 'utf8' }).trim()
+  writeFileSync(
+    join(bin, 'git'),
+    `#!/bin/sh\n: > "$FIXTURE_GIT_MARKER"\nexec "${gitPath}" "$@"\n`,
+    {
+      mode: 0o755,
+    },
+  )
+  const hookEnv = {
+    ...shell,
+    FIXTURE_GIT_MARKER: marker,
+    FIXTURE_BIN: bin,
+    PATH: `${bin}:${shell.PATH}`,
+  }
+  const direct = [process.execPath, join(callerRoot, 'scripts/kit/pre-push-validate.ts')]
+  const hookBoundary = (
+    args: string[],
+    input: string | Buffer = update(checkout),
+    command = process.execPath,
+  ) => spawnSync(command, args, { cwd: callerRoot, env: hookEnv, input, encoding: 'utf8' })
+  const rejects = (pushed: SpawnSyncReturns<string>, diagnostic: RegExp) => {
+    assert.equal(pushed.status, 1, pushed.stdout + pushed.stderr)
+    assert.match(pushed.stdout, diagnostic)
+    assert.ok(!existsSync(marker), 'Git ran before the hook rejected the ingress')
+  }
+  const malformed = (prefix: string) =>
+    hookBoundary(['-ec', `${prefix}; exec "$@"`, 'fixture', ...direct], update(checkout), 'bash')
+  try {
+    rejects(
+      hookBoundary(
+        [...direct.slice(1), 'origin'],
+        Buffer.concat([Buffer.from([0xff]), Buffer.from(update(checkout))]),
+      ),
+      /non-UTF-8 path in pre-push updates/,
+    )
+    rejects(malformed(`set -- "$@" $'remote-\\xff'`), /non-UTF-8 path in remote name/)
+    rejects(malformed(`export GIT_INDEX_FILE=$'index-\\xff'`), /non-UTF-8 path in GIT_INDEX_FILE/)
+    rejects(malformed(`mkdir $'checkout-\\xff'; cd $'checkout-\\xff'`), /non-UTF-8 path in \./)
+    rejects(
+      malformed(
+        `bad=$'git-bin-\\xff'; mkdir "$bad"; cp "$FIXTURE_BIN/git" "$bad/git"; export PATH="$bad:$PATH"`,
+      ),
+      /cannot launch git from a non-UTF-8 PATH element/,
+    )
+    rejects(
+      malformed(
+        `raw=$'descendant-bin-\\xff'; alias='descendant-bin-�'; mkdir "$raw" "$alias"; cp "$FIXTURE_BIN/git" "$alias/git"; export PATH="$raw:$PATH"`,
+      ),
+      /non-UTF-8 path in PATH/,
+    )
+    rejects(
+      malformed(
+        `raw=$'scripts/kit/pre-push-\\xff.ts'; cp "$2" "$raw"; cp "$2" 'scripts/kit/pre-push-�.ts'; set -- "$1" "$raw"`,
+      ),
+      /non-UTF-8 path in script path/,
+    )
+    const valid = malformed(`set -- "$@" 'remote-�' $'ignored-url-\\xff'`)
+    assert.equal(valid.status, 0, valid.stdout + valid.stderr)
+    assert.ok(existsSync(marker), 'valid remote name and unused URL must reach Git')
+  } finally {
+    rmSync(join(bin, 'git'), { force: true })
+  }
 }
 try {
   callers()

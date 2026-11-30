@@ -286,6 +286,7 @@ process.exitCode = result.status ?? 1
         scan,
         generator,
         checker,
+        'scripts/kit/lib/physical-path.ts',
         'scripts/kit/lib/product-dependabot.ts',
         'config/kit/zero-edit-zones.json',
       ]) {

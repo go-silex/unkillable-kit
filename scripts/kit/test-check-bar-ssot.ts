@@ -34,7 +34,7 @@ const lefthook = `pre-push:
 `
 const hookSource = readFileSync(join(root, laneScript), 'utf8')
 const spawnLane =
-  "Bun.spawn(['bun', 'run', lane], { stdin: 'ignore', stdout: fd, stderr: fd }).exited"
+  "Bun.spawn([bun, 'run', lane], { stdin: 'ignore', stdout: fd, stderr: fd }).exited"
 const hookDiagnostic = 'the pre-push lane script must invoke both lanes and the tooling selector'
 
 function put(tree: string, path: string, content: string, mode?: number) {
@@ -116,6 +116,76 @@ function matrix() {
   const baseline = join(tmp, 'baseline')
   seed(baseline)
   suite.test('pointer-only docs', () => check(baseline, 0))
+  suite.test('relative root override remains relative to the caller', () => {
+    const result = run(
+      bun,
+      [
+        '--no-env-file',
+        `--config=${join(root, 'config/kit/bunfig.gates.toml')}`,
+        '--no-install',
+        join(root, 'scripts/kit/check-bar-ssot.ts'),
+      ],
+      { cwd: tmp, env: { ...process.env, BAR_SSOT_ROOT: 'baseline' } },
+    )
+    assert.equal(result.code, 0, result.stderr)
+  })
+  suite.test('looks up plan Bun from the override root, not the caller', () => {
+    const mark = join(tmp, 'plan-ran')
+    put(
+      baseline,
+      'plan-bin/bun',
+      `#!/bin/sh\n: > "$PLAN_MARK"\nprintf '%s\\n' '{"tasks":["fixture-plan"]}'\n`,
+      0o755,
+    )
+    const result = run(bun, [...cli, 'scripts/kit/check-bar-ssot.ts'], {
+      cwd: root,
+      env: {
+        ...process.env,
+        BAR_SSOT_ROOT: baseline,
+        PATH: `plan-bin${delimiter}${process.env.PATH}`,
+        PLAN_MARK: mark,
+      },
+    })
+    assert.equal(result.code, 0, result.stdout + result.stderr)
+    assert.ok(existsSync(mark), 'expected the Bun at the override root')
+  })
+  suite.test('lossy root override refuses a literal replacement-character alias', () => {
+    const tree = join(tmp, 'root-\uFFFD')
+    cpSync(baseline, tree, { recursive: true })
+    check(tree, 0)
+    const result = run(
+      'bash',
+      [
+        '-c',
+        `export BAR_SSOT_ROOT="$1/root-"$'\\xff'; shift; exec "$@"`,
+        'fixture',
+        tmp,
+        bun,
+        ...cli,
+        'scripts/kit/check-bar-ssot.ts',
+      ],
+      { cwd: root },
+    )
+    assert.equal(result.code, 1, result.stdout + result.stderr)
+    assert.match(result.stderr, /non-UTF-8 path in BAR_SSOT_ROOT/)
+  })
+  suite.test('refuses selected Bun from a raw PATH entry before reading plans', () => {
+    const result = run(
+      'bash',
+      [
+        '-ec',
+        `bad="$1/plan-bin-"$'\\xff'; mkdir "$bad"; ln -s "$2" "$bad/bun"; export PATH="$bad:$PATH"; shift; exec "$@"`,
+        'fixture',
+        tmp,
+        bun,
+        ...cli,
+        'scripts/kit/check-bar-ssot.ts',
+      ],
+      { cwd: root, env: { ...process.env, BAR_SSOT_ROOT: baseline } },
+    )
+    assert.equal(result.code, 1, result.stdout + result.stderr)
+    assert.match(result.stderr, /cannot launch bun from a non-UTF-8 PATH element/)
+  })
   const fixture = (
     name: string,
     code: number,
@@ -173,6 +243,25 @@ function matrix() {
     'docs/kit/testing/section.md',
     'validate:full = lint · typecheck · banlist\n',
   )
+  fixture('literal replacement character in inventory document', 0, (tree) =>
+    put(tree, 'docs/kit/testing/\uFFFD.md', pointer),
+  )
+  fixture(
+    'lossy inventory document refuses its valid alias',
+    1,
+    (tree) => {
+      put(tree, 'docs/kit/testing/\uFFFD.md', pointer)
+      writeFileSync(
+        Buffer.concat([
+          Buffer.from(`${tree}/docs/kit/testing/`),
+          Buffer.from([0xff]),
+          Buffer.from('.md'),
+        ]),
+        'validate:full = lint · typecheck · banlist\n',
+      )
+    },
+    'non-UTF-8 path in docs/kit/testing',
+  )
   changeFile(
     'wrapped middot inventory in TS hook',
     1,
@@ -200,26 +289,29 @@ function matrix() {
   )
   mutateHook(
     'lefthook copies inner steps',
-    "runLane('validate:full')",
+    "runLane(bun, 'validate:full')",
     'Bun.spawn(["bun", "run", "lint"])',
   )
   mutateHook(
     'lefthook plan is not full execution',
-    "runLane('validate:full')",
-    "runLane('validate:full', '--', '--plan')",
+    "runLane(bun, 'validate:full')",
+    "runLane(bun, 'validate:full', '--', '--plan')",
   )
   mutateHook(
     'shared launcher runs plan instead of lanes',
-    "['bun', 'run', lane]",
-    "['bun', 'run', lane, '--', '--plan']",
+    "[bun, 'run', lane]",
+    "[bun, 'run', lane, '--', '--plan']",
   )
   mutateHook('shared launcher resolves without running lanes', spawnLane, 'Promise.resolve(0)')
-  mutateHook('shared launcher executes no-op argv', "['bun', 'run', lane]", `['bun', '-e', '']`)
+  mutateHook('shared launcher executes no-op argv', "[bun, 'run', lane]", "[bun, '-e', '']")
   mutateHook(
     'shared launcher suppresses the child exit status',
     spawnLane,
     `${spawnLane}.then(() => 0)`,
   )
+  mutateHook('launcher must use resolved Bun', "[bun, 'run', lane]", "['bun', 'run', lane]")
+  mutateHook('gate must resolve Bun from checkout', "resolveTool('bun', cwd)", "'bun'")
+  mutateHook('processor count must use resolved Bun', "[bun, '-e',", "['bun', '-e',")
   mutateHook(
     'lane verdict suppresses both failures',
     'return fullStatus || toolingStatus',
@@ -232,8 +324,8 @@ function matrix() {
   )
   mutateHook(
     'lane invocation can span multiple lines',
-    "runLane('validate:full')",
-    'runLane(\n  "validate:full",\n)',
+    "runLane(bun, 'validate:full')",
+    'runLane(\n  bun,\n  "validate:full",\n)',
     0,
   )
   changeFile('ci plan is not full execution', 1, ci, wiring(`${full} -- --plan`, select, tooling))
@@ -322,7 +414,11 @@ function matrix() {
     `${select} --pre-push "$1"\n${tooling}\n${full}\n`,
     'must exec the pinned Bun pre-push lane script',
   )
-  mutateHook('missing hook tooling lane', "toolingStatus = await runLane('validate:tooling')", '')
+  mutateHook(
+    'missing hook tooling lane',
+    "toolingStatus = await runLane(bun, 'validate:tooling')",
+    '',
+  )
   changeFile(
     'inline pre-push commands are not scripts',
     1,
@@ -338,9 +434,10 @@ function matrix() {
   changeFile('missing tooling ci invocation', 1, ci, wiring(full, select, `echo "${tooling}"`))
   mutateHook(
     'missing hook selector',
-    "['bun', ...gateCli, 'scripts/kit/select-tooling.ts', '--pre-push', remote]",
-    "['bun', '-e', '']",
+    "[bun, ...gateCli, 'scripts/kit/select-tooling.ts', '--pre-push', remote]",
+    "[bun, '-e', '']",
   )
+  mutateHook('selector must use resolved Bun', '[bun, ...gateCli,', "['bun', ...gateCli,")
   changeFile('missing ci selector', 1, ci, wiring(full, tooling))
   fixture('missing docs/kit/testing.md', 1, (tree) => rmSync(join(tree, 'docs/kit/testing.md')))
   fixture('missing package.json', 1, (tree) => rmSync(join(tree, 'package.json')))
@@ -535,6 +632,49 @@ sleep "\${FIXTURE_SCAN_HOLD:-0}"
   assert.ok(existsSync(join(meet, 'full')) && !existsSync(join(meet, 'tooling')), skipped)
   const unselected = push('unselected', false, { FIXTURE_SELECT: '2' })
   assert.ok(!(existsSync(join(meet, 'full')) || existsSync(join(meet, 'tooling'))), unselected)
+  const tempAlias = join(tmp, 'temp-\uFFFD')
+  mkdirSync(tempAlias)
+  const directWithTemp = (setup: string, processors: string) => {
+    rmSync(meet, { recursive: true, force: true })
+    mkdirSync(meet)
+    writeFileSync(join(meet, 'scanned'), '')
+    return run(
+      'bash',
+      [
+        '-c',
+        `unset TMPDIR TMP TEMP; ${setup}; shift; exec "$@"`,
+        'fixture',
+        tmp,
+        bun,
+        ...cli,
+        laneScript,
+        pushUrl,
+      ],
+      {
+        cwd: probe,
+        env: { ...env, FIXTURE_REF: 'temp-output', FIXTURE_PROCESSORS: processors },
+        stdin: `refs/heads/main ${head} refs/heads/temp-output ${'0'.repeat(40)}\n`,
+      },
+    )
+  }
+  for (const variable of ['TMPDIR', 'TMP', 'TEMP']) {
+    const rejected = directWithTemp(`export ${variable}="$1/temp-"$'\\xff'`, '8')
+    assert.equal(rejected.code, 1, rejected.stdout + rejected.stderr)
+    assertOutput(rejected.stdout, `non-UTF-8 path in ${variable}`)
+    assert.ok(!(existsSync(join(meet, 'full')) || existsSync(join(meet, 'tooling'))))
+  }
+  const linkedTemp = directWithTemp(
+    `raw="$1/linked-target-"$'\\xff'; mkdir "$raw"; ln -s "$raw" "$1/linked-temp"; export TMPDIR="$1/linked-temp"`,
+    '8',
+  )
+  assert.equal(linkedTemp.code, 1, linkedTemp.stdout + linkedTemp.stderr)
+  assertOutput(linkedTemp.stdout, `non-UTF-8 path in ${join(tmp, 'linked-temp')}`)
+  assert.ok(!(existsSync(join(meet, 'full')) || existsSync(join(meet, 'tooling'))))
+  const sequential = directWithTemp(`export TMPDIR="$1/temp-"$'\\xff'`, '7')
+  assert.equal(sequential.code, 0, sequential.stdout + sequential.stderr)
+  const parallel = directWithTemp(`export TMPDIR="$1/temp-�" TMP="$1/temp-"$'\\xff'`, '8')
+  assert.equal(parallel.code, 0, parallel.stdout + parallel.stderr)
+  assert.deepEqual(readdirSync(tempAlias), [], 'temporary lane output is cleaned up')
   put(
     probe,
     'config/product/inheritance.json',

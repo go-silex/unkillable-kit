@@ -120,7 +120,16 @@ await lifecycleFixtures(
       )
     }
 
-    copyTree(repo, [checker, shim, generator, renderer, zones, gateConfig, config])
+    copyTree(repo, [
+      checker,
+      shim,
+      generator,
+      renderer,
+      zones,
+      gateConfig,
+      config,
+      'scripts/kit/lib/physical-path.ts',
+    ])
     for (const path of [
       'package.json',
       'apps/example-api/package.json',

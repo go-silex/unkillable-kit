@@ -1,6 +1,14 @@
 #!/usr/bin/env bun
 import assert from 'node:assert/strict'
-import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  copyFileSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { hermeticGitEnv } from './lib/hermetic-git'
 import { createSuite, run, tempDir } from './lib/self-test'
@@ -18,10 +26,10 @@ const kitPolicy = 'config/kit/deny-upstream-remotes.json'
 const productPolicy = 'docs/product/deny-upstream.json'
 const env = hermeticGitEnv()
 
-function write(tree: string, path: string, text: string) {
+function write(tree: string, path: string, contents: string | Buffer) {
   const file = join(tree, path)
   mkdirSync(dirname(file), { recursive: true })
-  writeFileSync(file, text)
+  writeFileSync(file, contents)
 }
 
 function probe(
@@ -51,6 +59,33 @@ function probe(
             '  Product repo → only: git push origin …\n' +
             '  Multi-hop: DENY_UPSTREAM_URL_SUBSTRINGS or docs/product/deny-upstream.json\n',
     )
+  })
+}
+
+function blockedDiscovery(
+  label: string,
+  reason: string | RegExp,
+  args: ReadonlyArray<string>,
+  cwd: string,
+  options: { entry?: string; shell?: string; extraEnv?: NodeJS.ProcessEnv } = {},
+) {
+  suite.test(label, () => {
+    const cli = [...bunFlags, options.entry ?? script, ...args]
+    const config = { cwd, env: { ...env, ...options.extraEnv } }
+    const result = options.shell
+      ? run(
+          '/bin/sh',
+          ['-ec', options.shell, 'test-deny-upstream', process.execPath, ...cli],
+          config,
+        )
+      : run(process.execPath, cli, config)
+    assert.equal(result.code, 1, result.stderr)
+    assert.equal(result.stdout, '')
+    if (typeof reason === 'string') {
+      assert.equal(result.stderr, `deny-upstream-push: blocked push: ${reason}\n`)
+    } else {
+      assert.match(result.stderr, reason)
+    }
   })
 }
 
@@ -206,7 +241,75 @@ try {
   probe('missing CLI arguments are treated as empty', 0, [])
   const nested = join(product, 'config/product')
   probe('Git root, not working directory, supplies the Product marker', 1, upstream, nested)
+  const newlineRoot = join(tmp, 'newline-root\n')
+  mkdirSync(newlineRoot)
+  mkdirSync(newlineRoot.slice(0, -1))
+  const initNewline = run('git', ['init', '-q'], { cwd: newlineRoot, env })
+  assert.equal(initNewline.code, 0, initNewline.stderr)
+  write(newlineRoot, marker, '{}\n')
+  probe(
+    'strip only Git’s record terminator, not a trailing LF in the root path',
+    1,
+    upstream,
+    newlineRoot,
+  )
   if (process.platform === 'linux') {
+    const shared = join(product, 'scripts/kit/deny-upstream-push.ts')
+    mkdirSync(dirname(shared), { recursive: true })
+    symlinkSync(script, shared)
+    const gitPath = run('/bin/sh', ['-ec', 'command -v git'], { env }).stdout.trim()
+    assert.match(gitPath, /^\//)
+    const rawGitPath = `
+raw="git-$(printf '\\377')"
+mkdir "$raw"
+ln -s "$GIT_FIXTURE_BIN" "$raw/git"
+export PATH="$PWD/$raw"
+exec "$@"`
+    blockedDiscovery(
+      'Product reached through a shared Kit gate cannot allow when Git is only on raw-byte PATH',
+      /deny-upstream-push: blocked push: .*non-UTF-8 PATH/,
+      upstream,
+      product,
+      { entry: shared, shell: rawGitPath, extraEnv: { GIT_FIXTURE_BIN: gitPath } },
+    )
+    const unicodeGitDir = join(product, 'git-�')
+    mkdirSync(unicodeGitDir)
+    symlinkSync(gitPath, join(unicodeGitDir, 'git'))
+    probe(
+      'literal U+FFFD in relative PATH and GIT_* preserves discovery',
+      1,
+      upstream,
+      product,
+      undefined,
+      shared,
+      {
+        PATH: 'git-�',
+        GIT_CONFIG_COUNT: '3',
+        GIT_CONFIG_KEY_2: 'fixture.test',
+        GIT_CONFIG_VALUE_2: '�',
+      },
+    )
+    blockedDiscovery(
+      'reject malformed inherited GIT_* even when the cwd is a valid Kit',
+      'non-UTF-8 path in GIT_TRACE',
+      upstream,
+      kit,
+      { shell: `export GIT_TRACE="$(printf '\\377')"\nexec "$@"` },
+    )
+    blockedDiscovery(
+      'reject undecodable Git root bytes discovered from a decodable cwd',
+      'Git root is not valid UTF-8',
+      upstream,
+      product,
+      {
+        shell: `
+raw="worktree-$(printf '\\377')"
+mkdir "$raw"
+ln -s "$raw" worktree-link
+export GIT_DIR=.git GIT_WORK_TREE="$PWD/worktree-link"
+exec "$@"`,
+      },
+    )
     const malformedEnv = `export DENY_UPSTREAM_URL_SUBSTRINGS="$(printf '\\377')"`
     const policyBypass = [
       [
@@ -299,38 +402,57 @@ exec "$@" origin 'https://example.com/é.git'`,
       'unrelated\uFFFD',
     )
   }
-  suite.test('undecodable bytes in the actual Git root → deny', () => {
-    // Have the shell enter the byte-valued path without passing it through a JS string.
-    const result = run(
-      'sh',
-      [
-        '-ec',
-        `dir="$(printf 'product-\\377')"
-mkdir "$dir"
-cd "$dir"
-git init -q
-mkdir -p config/product
-printf '{}\\n' >config/product/inheritance.json
+  if (process.platform === 'linux') {
+    blockedDiscovery(
+      'undecodable bytes in the actual cwd → deny',
+      'non-UTF-8 path in .',
+      ['origin', 'https://example.com/innocent.git'],
+      product,
+      {
+        shell: `
+raw="nested-$(printf '\\377')"
+mkdir "$raw"
+cd "$raw"
 exec "$@"`,
-        'test-deny-upstream',
-        process.execPath,
-        ...bunFlags,
-        script,
-        'origin',
-        'https://example.com/innocent.git',
-      ],
-      { cwd: tmp, env },
+      },
     )
-    assert.equal(result.code, 1, result.stderr)
-    assert.equal(result.stdout, '')
-    assert.equal(result.stderr, 'deny-upstream-push: blocked push: Git root is not valid UTF-8\n')
-  })
+  }
+  for (const field of [kitPolicy, productPolicy]) {
+    write(product, field, Buffer.from('{"urlSubstrings":["caf\xc3"]}', 'latin1'))
+    blockedDiscovery(
+      `undecodable deny policy in ${field} cannot approve an unrelated push`,
+      `${field} is not valid UTF-8`,
+      ['origin', 'https://example.com/café.git'],
+      product,
+    )
+    rmSync(join(product, field))
+  }
 
   const standalone = join(tmp, 'standalone')
   const noGit = join(tmp, 'no-repository')
   const standaloneScript = join(standalone, 'scripts/kit/deny-upstream-push.ts')
   mkdirSync(dirname(standaloneScript), { recursive: true })
   mkdirSync(noGit)
+  const fakeBin = join(tmp, 'invalid-git')
+  mkdirSync(fakeBin)
+  write(fakeBin, 'git', '#!/bin/sh\nprintf "%s\\n" "$FAKE_GIT_ROOT"\nexit 42\n')
+  chmodSync(join(fakeBin, 'git'), 0o700)
+  blockedDiscovery(
+    'Git discovery failure cannot approve a printed markerless root',
+    'could not discover Git root',
+    upstream,
+    product,
+    { extraEnv: { PATH: fakeBin, FAKE_GIT_ROOT: kit } },
+  )
+  const noTools = join(tmp, 'empty-bin')
+  mkdirSync(noTools)
+  blockedDiscovery(
+    'missing Git cannot establish a markerless Kit',
+    'could not find git on PATH',
+    upstream,
+    kit,
+    { extraEnv: { PATH: noTools } },
+  )
   copyFileSync(script, standaloneScript)
   const standaloneLib = join(dirname(standaloneScript), 'lib')
   mkdirSync(standaloneLib, { recursive: true })
@@ -339,14 +461,44 @@ exec "$@"`,
     join(standaloneLib, 'physical-path.ts'),
   )
   write(standalone, marker, '{}\n')
-  probe(
-    'outside Git, use the checkout containing the script',
-    1,
+  blockedDiscovery(
+    'outside Git, block instead of falling back to the script checkout',
+    'could not discover Git root',
     upstream,
     noGit,
-    undefined,
-    standaloneScript,
+    { entry: standaloneScript },
   )
+  rmSync(join(standalone, marker))
+  blockedDiscovery(
+    'outside Git, a markerless script checkout is not proof of a Kit',
+    'could not discover Git root',
+    upstream,
+    noGit,
+    { entry: standaloneScript },
+  )
+  if (process.platform === 'linux') {
+    const entryDir = dirname(standaloneScript)
+    const rawEntry = Buffer.from('entry-\xff.ts', 'latin1')
+    copyFileSync(script, Buffer.concat([Buffer.from(`${entryDir}/`), rawEntry]))
+    copyFileSync(script, join(entryDir, 'entry-�.ts'))
+    const alias = join(entryDir, 'entry-link.ts')
+    symlinkSync(rawEntry, alias)
+    probe(
+      'literal U+FFFD in a script path still allows a valid markerless Kit',
+      0,
+      upstream,
+      kit,
+      undefined,
+      join(entryDir, 'entry-�.ts'),
+    )
+    blockedDiscovery(
+      'a decodable script alias cannot hide an undecodable physical entry',
+      `non-UTF-8 path in ${alias}`,
+      upstream,
+      kit,
+      { entry: alias },
+    )
+  }
 } finally {
   rmSync(tmp, { recursive: true, force: true })
 }

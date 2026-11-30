@@ -353,6 +353,7 @@ function protectedDriftPreflight() {
       'config/kit/zero-edit-zones.json',
       'scripts/kit/inheritance-preflight.ts',
       'scripts/kit/check-zero-edit-zones.ts',
+      'scripts/kit/lib/physical-path.ts',
       'scripts/kit/lib/product-dependabot.ts',
     ]) {
       writeFileSync(join(fixture, path), readFileSync(join(root, path)))

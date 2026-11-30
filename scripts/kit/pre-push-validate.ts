@@ -2,6 +2,15 @@ import { closeSync, createReadStream, mkdtempSync, openSync, rmSync } from 'node
 import { constants, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
+import {
+  assertEntryPath,
+  assertGitEnv,
+  checkedEnvPath,
+  decodePath,
+  physicalPath,
+  resolveTool,
+  validArgv,
+} from './lib/physical-path'
 
 const output = process.stdout.fd
 const gateCli = ['--no-env-file', '--config=config/kit/bunfig.gates.toml', '--no-install']
@@ -20,13 +29,13 @@ function exitStatus({
   return signalCode ? 128 + constants.signals[signalCode] : 1
 }
 
-function runLane(lane: 'validate:full' | 'validate:tooling', fd: number = output) {
+function runLane(bun: string, lane: 'validate:full' | 'validate:tooling', fd: number = output) {
   // Share a descriptor so a lane's stdout and stderr retain their order under Lefthook.
-  return Bun.spawn(['bun', 'run', lane], { stdin: 'ignore', stdout: fd, stderr: fd }).exited
+  return Bun.spawn([bun, 'run', lane], { stdin: 'ignore', stdout: fd, stderr: fd }).exited
 }
 
-function checkCheckout(updates: string): number {
-  const head = Bun.spawnSync(['git', 'rev-parse', '--verify', 'HEAD^{commit}'], { stderr: output })
+function checkCheckout(git: string, updates: string): number {
+  const head = Bun.spawnSync([git, 'rev-parse', '--verify', 'HEAD^{commit}'], { stderr: output })
   if (head.exitCode !== 0) return exitStatus(head)
   const checkout = chomp(head.stdout.toString())
 
@@ -41,7 +50,7 @@ function checkCheckout(updates: string): number {
     const object = fields.at(-3)
     if (object === '0'.repeat(40)) continue
     const pushed = Bun.spawnSync(
-      ['git', 'rev-parse', '--verify', '--quiet', '--end-of-options', `${object}^{commit}`],
+      [git, 'rev-parse', '--verify', '--quiet', '--end-of-options', `${object}^{commit}`],
       { stderr: output },
     )
     if (pushed.exitCode !== 0 || chomp(pushed.stdout.toString()) !== checkout) {
@@ -54,7 +63,7 @@ function checkCheckout(updates: string): number {
   return 0
 }
 
-function selectTooling(updates: string): number {
+function selectTooling(bun: string, updates: string): number {
   // Select before a lane starts writing to the checkout. Only the exact skip is a skip.
   const remote = process.argv[2]
   if (remote === undefined) {
@@ -63,7 +72,7 @@ function selectTooling(updates: string): number {
     return 0
   }
   const selected = Bun.spawnSync(
-    ['bun', ...gateCli, 'scripts/kit/select-tooling.ts', '--pre-push', remote],
+    [bun, ...gateCli, 'scripts/kit/select-tooling.ts', '--pre-push', remote],
     { stdin: Buffer.from(`${updates}\n`), stderr: output },
   )
   const decision = chomp(selected.stdout.toString())
@@ -79,9 +88,24 @@ function selectTooling(updates: string): number {
   return 0
 }
 
-async function runBothLanes(): Promise<number> {
+function checkedTempRoot(): string | undefined {
+  // os.tmpdir uses the first nonempty override. Unused overrides must not affect a push.
+  const temp = (process.platform === 'win32' ? ['TEMP', 'TMP'] : ['TMPDIR', 'TMP', 'TEMP']).find(
+    (name) => process.env[name],
+  )
+  try {
+    if (temp) checkedEnvPath(temp)
+    return physicalPath(tmpdir())
+  } catch (error) {
+    console.log(
+      `pre-push: refusing push: ${error instanceof Error ? error.message : String(error)}`,
+    )
+  }
+}
+
+async function runBothLanes(bun: string): Promise<number> {
   const count = Bun.spawnSync(
-    ['bun', '-e', 'console.log(require("node:os").availableParallelism())'],
+    [bun, '-e', 'console.log(require("node:os").availableParallelism())'],
     {
       stdin: 'ignore',
       stderr: output,
@@ -92,14 +116,16 @@ async function runBothLanes(): Promise<number> {
   let fullStatus: number
   let toolingStatus: number
   if (processors !== 'not read' && Number(processors) >= 8) {
+    const tempRoot = checkedTempRoot()
+    if (!tempRoot) return 1
     console.log(`pre-push: processor count ${processors}: both lanes at once`)
-    const dir = mkdtempSync(join(tmpdir(), 'pre-push-lanes-'))
+    const dir = mkdtempSync(join(tempRoot, 'pre-push-lanes-'))
     try {
       const held = join(dir, 'tooling')
       const fd = openSync(held, 'w', 0o600)
       try {
-        const tooling = runLane('validate:tooling', fd)
-        const full = runLane('validate:full')
+        const tooling = runLane(bun, 'validate:tooling', fd)
+        const full = runLane(bun, 'validate:full')
         fullStatus = await full
         toolingStatus = await tooling
       } finally {
@@ -111,22 +137,53 @@ async function runBothLanes(): Promise<number> {
     }
   } else {
     console.log(`pre-push: processor count ${processors}: one lane after the other`)
-    fullStatus = await runLane('validate:full')
-    toolingStatus = await runLane('validate:tooling')
+    fullStatus = await runLane(bun, 'validate:full')
+    toolingStatus = await runLane(bun, 'validate:tooling')
   }
   console.log(`pre-push: validate:full exit ${fullStatus}, validate:tooling exit ${toolingStatus}`)
   // Report the primary lane's failure when both fail.
   return fullStatus || toolingStatus
 }
 
+async function readInputs() {
+  try {
+    const cwd = physicalPath('.')
+    assertEntryPath()
+    assertGitEnv()
+    if (!validArgv(2)) throw new Error('non-UTF-8 path in remote name')
+    const updates = chomp(
+      decodePath(Buffer.from(await Bun.stdin.arrayBuffer()), 'pre-push updates'),
+    )
+    const git = resolveTool('git', cwd)
+    const bun = resolveTool('bun', cwd)
+    // Selector and lane descendants also look up tools; they do not share our resolver.
+    checkedEnvPath('PATH')
+    return { updates, git, bun }
+  } catch (error) {
+    console.log(
+      `pre-push: refusing push: ${error instanceof Error ? error.message : String(error)}`,
+    )
+  }
+}
+
 async function main(): Promise<number> {
-  const updates = chomp(await Bun.stdin.text())
-  const checkoutStatus = checkCheckout(updates)
+  const input = await readInputs()
+  if (!input) return 1
+  const { updates, git, bun } = input
+  if (!git) {
+    console.log('pre-push: git is required to check the checkout')
+    return 1
+  }
+  const checkoutStatus = checkCheckout(git, updates)
   if (checkoutStatus !== 0) return checkoutStatus
-  const selection = selectTooling(updates)
+  if (!bun) {
+    console.log('pre-push: bun is required to run the lanes')
+    return 1
+  }
+  const selection = selectTooling(bun, updates)
   if (selection === 2) return 2
-  if (selection === 3) return runLane('validate:full')
-  return runBothLanes()
+  if (selection === 3) return runLane(bun, 'validate:full')
+  return runBothLanes(bun)
 }
 
 process.exitCode = await main()

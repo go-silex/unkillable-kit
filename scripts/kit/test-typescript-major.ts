@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { chmodSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import { hermeticGitEnv } from './lib/hermetic-git'
 import { createSuite, run, tempDir } from './lib/self-test'
@@ -33,6 +33,8 @@ interface Invocation {
   command?: string
   path?: string
   relativeRoot?: boolean
+  shell?: string
+  absent?: string
   prepare?(tree: string): void
 }
 
@@ -51,7 +53,11 @@ function check(name: string, files: Files, code: number, tag: string, invocation
       writeFileSync(target, data)
     }
     invocation.prepare?.(tree)
-    const result = run(invocation.command ?? process.execPath, cli, {
+    const command = invocation.command ?? process.execPath
+    const [entry, args] = invocation.shell
+      ? ['/bin/sh', ['-ec', invocation.shell, 'test-typescript-major', command, ...cli]]
+      : [command, cli]
+    const result = run(entry, args, {
       cwd: scratch,
       env: {
         ...env,
@@ -62,6 +68,7 @@ function check(name: string, files: Files, code: number, tag: string, invocation
     const output = result.stdout + result.stderr
     assert.equal(result.code, code, output)
     assert.ok(output.includes(tag), `expected ${JSON.stringify(tag)} in:\n${output}`)
+    if (invocation.absent) assert.ok(!existsSync(join(tree, invocation.absent)), 'local tsc ran')
   })
 }
 
@@ -214,6 +221,70 @@ try {
       },
     },
   )
+  if (process.platform === 'linux') {
+    check(
+      'reject an undecodable TS_MAJOR_ROOT even with a valid U+FFFD twin',
+      {},
+      1,
+      'non-UTF-8 path in TS_MAJOR_ROOT',
+      {
+        shell: `
+ln -s "$TS_MAJOR_ROOT" "root-�"
+ln -s "$TS_MAJOR_ROOT" "root-$(printf '\\377')"
+export TS_MAJOR_ROOT="$PWD/root-$(printf '\\377')"
+exec "$@"`,
+      },
+    )
+    check(
+      'reject an undecodable physical cwd even with an absolute root override',
+      {},
+      1,
+      'non-UTF-8 path in .',
+      {
+        shell: `
+raw="cwd-$(printf '\\377')"
+mkdir "$raw"
+cd "$raw"
+exec "$@"`,
+      },
+    )
+    check('accept a literal U+FFFD in the physical cwd and TS_MAJOR_ROOT', {}, 0, success, {
+      shell: `
+mkdir "cwd-�"
+ln -s "$TS_MAJOR_ROOT" "root-�"
+export TS_MAJOR_ROOT="$PWD/root-�"
+cd "cwd-�"
+exec "$@"`,
+    })
+    check(
+      'reject a valid TS_MAJOR_ROOT symlink to an undecodable target',
+      {},
+      1,
+      'non-UTF-8 path in ',
+      {
+        shell: `
+raw="target-$(printf '\\377')"
+mv "$TS_MAJOR_ROOT" "$raw"
+ln -s "$raw" "$TS_MAJOR_ROOT"
+exec "$@"`,
+      },
+    )
+    check(
+      'reject undecodable script argv even if Bun loads its literal U+FFFD twin',
+      {},
+      1,
+      'non-UTF-8 path in script path',
+      {
+        shell: `
+entry="$5"
+raw="$TS_MAJOR_ROOT/entry-$(printf '\\377').ts"
+ln -s "$(dirname "$entry")/lib" "$TS_MAJOR_ROOT/lib"
+cp "$entry" "$raw"
+cp "$entry" "$TS_MAJOR_ROOT/entry-�.ts"
+exec "$1" "$2" "$3" "$4" "$raw"`,
+      },
+    )
+  }
 
   check(
     'reject a bad optional pin even if other root sections match',
@@ -288,6 +359,37 @@ try {
     success,
     executableTsc,
   )
+  if (process.platform === 'linux') {
+    check(
+      'reject an executable local tsc with an undecodable physical target before executing it',
+      { [tsc]: '#!/bin/sh\n: > executed-tsc\nprintf "Version 7.0.2\\n"\n' },
+      1,
+      'non-UTF-8 path in ./node_modules/.bin/tsc',
+      {
+        ...executableTsc,
+        absent: 'executed-tsc',
+        shell: `
+raw="tsc-$(printf '\\377')"
+mv "$TS_MAJOR_ROOT/${tsc}" "$TS_MAJOR_ROOT/$raw"
+ln -s "../../$raw" "$TS_MAJOR_ROOT/${tsc}"
+exec "$@"`,
+      },
+    )
+    check(
+      'execute an explicit local tsc with a literal U+FFFD target and no PATH tools at probe time',
+      { [tsc]: '#!/bin/sh\nprintf "Version 7.0.2\\n"\n' },
+      0,
+      success,
+      {
+        ...executableTsc,
+        shell: `
+mv "$TS_MAJOR_ROOT/${tsc}" "$TS_MAJOR_ROOT/tsc-�"
+ln -s "../../tsc-�" "$TS_MAJOR_ROOT/${tsc}"
+export PATH="${emptyBin}"
+exec "$@"`,
+      },
+    )
+  }
   check(
     'retain legacy NUL handling in local tsc stdout',
     { [tsc]: '#!/bin/sh\nprintf "Vers\\000ion 7.0.2\\n"\n' },

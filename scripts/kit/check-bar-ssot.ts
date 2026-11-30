@@ -2,6 +2,13 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { type Node, type Program, parseSync, Visitor } from 'oxc-parser'
+import {
+  assertEntryPath,
+  checkedEnvPath,
+  decodePath,
+  physicalPath,
+  resolveTool,
+} from './lib/physical-path'
 
 const wrapper = '.lefthook/pre-push/validate.sh'
 const hook = 'scripts/kit/pre-push-validate.ts'
@@ -44,10 +51,10 @@ function markerPatterns(stdout: string): RegExp[] {
     })
 }
 
-function readPlans(root: string) {
+function readPlans(root: string, bun: string) {
   const patterns = new Map<string, RegExp[]>()
   for (const lane of lanes) {
-    const plan = Bun.spawnSync(['bun', 'run', lane, '--', '--plan'], { cwd: root, stdin: 'ignore' })
+    const plan = Bun.spawnSync([bun, 'run', lane, '--', '--plan'], { cwd: root, stdin: 'ignore' })
     let markers: RegExp[] = []
     if (plan.exitCode === 0) {
       try {
@@ -69,9 +76,11 @@ function readPlans(root: string) {
 function filesToScan(root: string) {
   const sections = join(root, 'docs/kit/testing')
   if (!statSync(sections, { throwIfNoEntry: false })?.isDirectory()) return files
+  const suffix = Buffer.from('.md')
   return files.concat(
-    readdirSync(sections)
-      .filter((name) => !name.startsWith('.') && name.endsWith('.md'))
+    readdirSync(sections, { encoding: 'buffer' })
+      .filter((name) => name[0] !== 0x2e && name.subarray(-suffix.length).equals(suffix))
+      .map((name) => decodePath(name, 'docs/kit/testing'))
       .sort()
       .map((name) => `docs/kit/testing/${name}`),
   )
@@ -116,36 +125,78 @@ function checkInventory(rel: string, text: string, patterns: Map<string, RegExp[
   return !failed
 }
 
-// Compare only the hook's command and verdict wiring, not the scheduling, I/O or
-// diagnostic implementation. This parser belongs to the installed Bar, not the hook.
+// Compare the hook's input, command and verdict wiring, not its I/O or scheduler details.
+// This parser belongs to the installed Bar, not the hook.
 const hookContract = `
+import {
+  assertEntryPath,
+  assertGitEnv,
+  checkedEnvPath,
+  decodePath,
+  physicalPath,
+  resolveTool,
+  validArgv,
+} from './lib/physical-path'
 const gateCli = ['--no-env-file', '--config=config/kit/bunfig.gates.toml', '--no-install']
-function runLane(lane, fd = output) {
-  return Bun.spawn(['bun', 'run', lane], { stdin: 'ignore', stdout: fd, stderr: fd }).exited
+function runLane(bun, lane, fd = output) {
+  return Bun.spawn([bun, 'run', lane], { stdin: 'ignore', stdout: fd, stderr: fd }).exited
 }
-function selectTooling(updates) {
+function selectTooling(bun, updates) {
   const selected = Bun.spawnSync(
-    ['bun', ...gateCli, 'scripts/kit/select-tooling.ts', '--pre-push', remote],
+    [bun, ...gateCli, 'scripts/kit/select-tooling.ts', '--pre-push', remote],
     { stdin: Buffer.from(\`\${updates}\\n\`), stderr: output },
   )
 }
-async function runBothLanes() {
-  const tooling = runLane('validate:tooling', fd)
-  const full = runLane('validate:full')
+async function runBothLanes(bun) {
+  const count = Bun.spawnSync(
+    [bun, '-e', 'console.log(require("node:os").availableParallelism())'],
+    {
+      stdin: 'ignore',
+      stderr: output,
+    },
+  )
+  if (!tempRoot) return 1
+  const tooling = runLane(bun, 'validate:tooling', fd)
+  const full = runLane(bun, 'validate:full')
   fullStatus = await full
   toolingStatus = await tooling
-  fullStatus = await runLane('validate:full')
-  toolingStatus = await runLane('validate:tooling')
+  fullStatus = await runLane(bun, 'validate:full')
+  toolingStatus = await runLane(bun, 'validate:tooling')
   return fullStatus || toolingStatus
 }
+async function readInputs() {
+  try {
+    const cwd = physicalPath('.')
+    assertEntryPath()
+    assertGitEnv()
+    if (!validArgv(2)) throw new Error('non-UTF-8 path in remote name')
+    const updates = chomp(decodePath(Buffer.from(await Bun.stdin.arrayBuffer()), 'pre-push updates'))
+    const git = resolveTool('git', cwd)
+    const bun = resolveTool('bun', cwd)
+    checkedEnvPath('PATH')
+    return { updates, git, bun }
+  } catch (error) {
+    console.log(\`pre-push: refusing push: \${error instanceof Error ? error.message : String(error)}\`)
+  }
+}
 async function main() {
-  const updates = chomp(await Bun.stdin.text())
-  const checkoutStatus = checkCheckout(updates)
+  const input = await readInputs()
+  if (!input) return 1
+  const { updates, git, bun } = input
+  if (!git) {
+    console.log('pre-push: git is required to check the checkout')
+    return 1
+  }
+  const checkoutStatus = checkCheckout(git, updates)
   if (checkoutStatus !== 0) return checkoutStatus
-  const selection = selectTooling(updates)
+  if (!bun) {
+    console.log('pre-push: bun is required to run the lanes')
+    return 1
+  }
+  const selection = selectTooling(bun, updates)
   if (selection === 2) return 2
-  if (selection === 3) return runLane('validate:full')
-  return runBothLanes()
+  if (selection === 3) return runLane(bun, 'validate:full')
+  return runBothLanes(bun)
 }
 process.exitCode = await main()
 `
@@ -181,13 +232,23 @@ function hookWiring(program: Program) {
   }
   const selector = declaration('selectTooling')
   return {
+    guards: program.body.find(
+      (node) => node.type === 'ImportDeclaration' && node.source.value === './lib/physical-path',
+    ),
     gateCli: initializer(program.body, 'gateCli'),
     launcher: declaration('runLane'),
+    selectorParameters: selector?.type === 'FunctionDeclaration' ? selector.params : undefined,
     selector:
       selector?.type === 'FunctionDeclaration'
         ? initializer(selector.body?.body ?? [], 'selected')
         : undefined,
+    schedulerParameters: both?.type === 'FunctionDeclaration' ? both.params : undefined,
+    processorCount:
+      both?.type === 'FunctionDeclaration'
+        ? initializer(both.body?.body ?? [], 'count')
+        : undefined,
     schedule,
+    inputs: declaration('readInputs'),
     dispatch: declaration('main'),
     exit: program.body.at(-1),
   }
@@ -266,24 +327,31 @@ function checkCi(root: string): boolean {
 }
 
 function main(): number {
-  const root = process.env.BAR_SSOT_ROOT || resolve(import.meta.dir, '../..')
-  if (!statSync(root, { throwIfNoEntry: false })?.isDirectory()) {
-    console.error(`check-bar-ssot: missing root ${root}`)
+  physicalPath('.')
+  assertEntryPath()
+  const requestedRoot = checkedEnvPath('BAR_SSOT_ROOT') || resolve(import.meta.dir, '../..')
+  if (!statSync(requestedRoot, { throwIfNoEntry: false })?.isDirectory()) {
+    console.error(`check-bar-ssot: missing root ${requestedRoot}`)
     return 1
   }
+  const root = physicalPath(requestedRoot)
   if (!statSync(join(root, 'package.json'), { throwIfNoEntry: false })?.isFile()) {
     console.error('check-bar-ssot: missing package.json')
     return 1
   }
-  if (!Bun.which('bun')) {
+  const bun = resolveTool('bun', root)
+  if (!bun) {
     console.error('check-bar-ssot: bun is required to parse package.json')
     return 1
   }
-  const patterns = readPlans(root)
+  // Even a side-effect-free package plan can launch tools via the inherited PATH.
+  checkedEnvPath('PATH')
+  const inventory = filesToScan(root)
+  const patterns = readPlans(root, bun)
   if (!patterns) return 1
   let failed = false
   const sources = new Map<string, string>()
-  for (const rel of filesToScan(root)) {
+  for (const rel of inventory) {
     const path = join(root, rel)
     if (!statSync(path, { throwIfNoEntry: false })?.isFile()) {
       console.error(`check-bar-ssot: missing ${rel}`)
@@ -305,4 +373,9 @@ function main(): number {
   return 0
 }
 
-process.exitCode = main()
+try {
+  process.exitCode = main()
+} catch (error) {
+  console.error(`check-bar-ssot: ${error instanceof Error ? error.message : String(error)}`)
+  process.exitCode = 1
+}

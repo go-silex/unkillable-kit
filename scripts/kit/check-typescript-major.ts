@@ -1,6 +1,7 @@
 import { spawnSync } from 'node:child_process'
 import { accessSync, constants, lstatSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { assertEntryPath, checkedEnvPath, physicalPath } from './lib/physical-path'
 
 const gate = 'check-typescript-major'
 const pinPattern = /^\^7(?:\.[0-9]+){0,2}$/
@@ -144,6 +145,12 @@ function checkLocalTsc(): boolean {
   } catch {
     return true
   }
+  try {
+    physicalPath(tsc)
+  } catch (cause) {
+    error(String(cause))
+    return false
+  }
   const probe = spawnSync(tsc, ['--version'], {
     encoding: 'utf8',
     stdio: ['inherit', 'pipe', 'ignore'],
@@ -186,9 +193,17 @@ function checkWorkspacePins(): number | undefined {
 }
 
 function main(): number {
-  const root = process.env.TS_MAJOR_ROOT || resolve(import.meta.dirname, '../..')
+  let root: string
   try {
-    process.chdir(root)
+    physicalPath('.')
+    assertEntryPath()
+    root = checkedEnvPath('TS_MAJOR_ROOT') || resolve(import.meta.dirname, '../..')
+  } catch (cause) {
+    error(String(cause))
+    return 1
+  }
+  try {
+    process.chdir(physicalPath(root))
   } catch (cause) {
     error(`cannot enter ${root} (${String(cause)})`)
     return 1

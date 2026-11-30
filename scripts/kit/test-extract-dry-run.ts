@@ -85,6 +85,7 @@ function repo(dir: string, origin = 'Roxabi/roxabi-boilerplate-cf', product = fa
   for (const file of [
     'docs/kit/architecture/adr/0001-primary-axis-packages-compose-apps.md',
     'scripts/kit/check-zero-edit-zones.ts',
+    'scripts/kit/lib/physical-path.ts',
     'scripts/kit/lib/product-dependabot.ts',
     'scripts/kit/resolve-tree-identity.ts',
   ])
@@ -481,8 +482,162 @@ esac`,
     /SHARE-MCP.*\nBANLIST HIT: pattern \/share-mcp\/ under packages/,
   )
 
+  const dotDot = rgFixture('path-symlink-dotdot')
+  mkdirSync(join(dotDot, 'target/sub'), { recursive: true })
+  mkdirSync(join(dotDot, 'other'))
+  symlinkSync('../target/sub', join(dotDot, 'other/link'))
+  writeRg(
+    dotDot,
+    'target/rg',
+    `case " $* " in
+  *" -i share-mcp packages ") printf 'selected target rg\\n' ;;
+  *) exit 1 ;;
+esac`,
+  )
+  writeRg(dotDot, 'other/rg', 'printf "wrong rg\\n" >&2; exit 2')
+  expect(
+    'banlist keeps symlink/.. semantics in a relative PATH entry',
+    () => runBan(dotDot, { PATH: `other/link/..:${env.PATH}` }),
+    1,
+    /selected target rg\nBANLIST HIT: pattern \/share-mcp\/ under packages/,
+  )
+  writeRg(dotDot, 'rg', 'printf "root rg selected\\n" >&2; exit 2')
+  suite.test('banlist searches the scan root when PATH is empty, but not when unset', () => {
+    const empty = runBan(dotDot, { PATH: '' }, false)
+    assert.equal(empty.code, 1)
+    assert.match(empty.stderr, /root rg selected/)
+    const unset = runBan(dotDot, { PATH: undefined }, false)
+    assert.equal(unset.code, 0, unset.stderr)
+    assert.equal(unset.stdout, 'check-banned-strings: OK\n')
+  })
+
   if (process.platform === 'linux') {
-    const raw = rgFixture('raw-path')
+    const roots = join(tmp, 'ban-raw-root')
+    const clean = join(roots, '\uFFFD')
+    copy(clean, zones)
+    mkdirSync(join(clean, 'packages'))
+    mkdirSync(join(clean, 'apps'))
+    writeRg(clean, 'bin/rg', 'exit 1')
+    mkdirSync(join(clean, 'grepbin'))
+    symlinkSync('/bin/grep', join(clean, 'grepbin/grep'))
+    write(clean, 'rg.conf', '')
+    const banPath = 'scripts/kit/check-banned-strings.ts'
+    for (const file of [banPath, 'scripts/kit/lib/kit-apps.ts', 'scripts/kit/lib/physical-path.ts'])
+      copy(clean, file)
+    const rawRoots = run('/bin/bash', [
+      '-c',
+      `raw="$1/"$'\\377'
+/bin/mkdir -p "$raw/packages" "$raw/apps" "$raw/config/kit" &&
+/bin/cp "$2" "$raw/config/kit/zero-edit-zones.json" &&
+/bin/cp -R "$3" "$raw/scripts" &&
+/bin/ln -s "$raw" "$1/link" &&
+: > "$raw/rg.conf" &&
+printf 'share-mcp\\n' > "$raw/packages/leak.ts"`,
+      'raw-root-fixture',
+      roots,
+      join(clean, zones),
+      join(clean, 'scripts'),
+    ])
+    assert.equal(rawRoots.code, 0, rawRoots.stderr)
+    const runRawRoot = (setup: string) =>
+      run(
+        '/bin/bash',
+        [
+          '-c',
+          `raw="$1/"$'\\377'
+entry="$3"
+${setup}
+shift 3
+exec "$@" "$entry"`,
+          'raw-root-test',
+          roots,
+          clean,
+          ban,
+          process.execPath,
+          ...gate.flags,
+        ],
+        { cwd: root, env, mergeOutput: true },
+      )
+    expect(
+      'banlist refuses raw ZERO_EDIT_ROOT instead of scanning the clean literal U+FFFD sibling',
+      () => runRawRoot('export ZERO_EDIT_ROOT="$raw"'),
+      1,
+      /check-banned-strings: cannot enter root: non-UTF-8 path in ZERO_EDIT_ROOT/,
+      /BANLIST HIT|check-banned-strings: OK/,
+    )
+    expect(
+      'banlist refuses a UTF-8 root alias to a raw-byte directory',
+      () => runBan(join(roots, 'link')),
+      1,
+      /check-banned-strings: cannot enter root: non-UTF-8 path in/,
+      /BANLIST HIT|check-banned-strings: OK/,
+    )
+    expect(
+      'banlist refuses a raw-byte physical cwd even with a UTF-8 root override',
+      () => runRawRoot('cd "$raw" && export ZERO_EDIT_ROOT="$2"'),
+      1,
+      /check-banned-strings: cannot enter root: non-UTF-8 path in/,
+      /BANLIST HIT|check-banned-strings: OK/,
+    )
+    expect(
+      'banlist accepts a literal U+FFFD root and does not scan the raw-byte sibling',
+      () => runBan(clean),
+      0,
+      /^check-banned-strings: OK\n$/,
+    )
+    expect(
+      'banlist refuses raw script argv instead of running the literal U+FFFD sibling',
+      () => runRawRoot(`export ZERO_EDIT_ROOT="$2"; entry="$raw/${banPath}"`),
+      1,
+      /check-banned-strings: .*non-UTF-8 path in script path/,
+      /BANLIST HIT|check-banned-strings: OK/,
+    )
+    expect(
+      'banlist refuses a script launched through a relative symlink to a raw-byte entry',
+      () => runRawRoot(`cd "$1"; export ZERO_EDIT_ROOT="$2"; entry="./link/${banPath}"`),
+      1,
+      /check-banned-strings: .*non-UTF-8 path in \.\/link\//,
+      /BANLIST HIT|check-banned-strings: OK/,
+    )
+    expect(
+      'banlist accepts a script launched from a relative literal U+FFFD directory',
+      () => runRawRoot(`cd "$1"; export ZERO_EDIT_ROOT="$2"; entry="./\${2##*/}/${banPath}"`),
+      0,
+      /^check-banned-strings: OK\n$/,
+    )
+    expect(
+      'banlist refuses a raw RIPGREP_CONFIG_PATH when rg is selected',
+      () =>
+        runRawRoot('export PATH="$2/bin" ZERO_EDIT_ROOT="$2" RIPGREP_CONFIG_PATH="$raw/rg.conf"'),
+      1,
+      /check-banned-strings: non-UTF-8 path in RIPGREP_CONFIG_PATH/,
+      /check-banned-strings: OK/,
+    )
+    expect(
+      'banlist refuses a UTF-8 alias to a raw-byte rg config file',
+      () =>
+        runRawRoot('export PATH="$2/bin" ZERO_EDIT_ROOT="$2" RIPGREP_CONFIG_PATH=../link/rg.conf'),
+      1,
+      /check-banned-strings: non-UTF-8 path in \.\.\/link\/rg\.conf/,
+      /check-banned-strings: OK/,
+    )
+    expect(
+      'banlist leaves a missing UTF-8 config to rg',
+      () => runRawRoot('export PATH="$2/bin" ZERO_EDIT_ROOT="$2" RIPGREP_CONFIG_PATH=absent'),
+      0,
+      /^check-banned-strings: OK\n$/,
+    )
+    expect(
+      'banlist ignores RIPGREP_CONFIG_PATH when it falls back to grep',
+      () =>
+        runRawRoot(
+          'export PATH="$2/grepbin" ZERO_EDIT_ROOT="$2" RIPGREP_CONFIG_PATH="$raw/rg.conf"',
+        ),
+      0,
+      /^check-banned-strings: OK\n$/,
+    )
+
+    const raw = rgFixture('raw-path-\uFFFD')
     const replacement = join(raw, '�')
     const withoutTarget = join(raw, 'empty')
     const onlyGrep = join(raw, 'grep-only')
@@ -508,7 +663,9 @@ esac`,
 empty="$2/"$'\\377'
 grepOnly="$3/"$'\\377'
 /bin/mkdir "$raw" "$empty" "$grepOnly" &&
-/bin/ln -s "$4" "$raw/rg" &&
+/bin/cp "$4" "$raw/rg" &&
+/bin/mkdir "$1/alias" &&
+/bin/ln -s "$raw/rg" "$1/alias/rg" &&
 /bin/ln -s /bin/grep "$grepOnly/grep" &&
 /bin/ln -s loop "$empty/loop"`,
       'raw-path-fixture',
@@ -539,14 +696,21 @@ exec "$@"`,
     const rawEmpty = join(withoutTarget, 'RAW')
     expect(
       'banlist refuses an executable rg in a raw-byte PATH instead of using a later rg',
-      () => runRawPath(`${rawBin}:${valid}`),
+      () => runRawPath(`RAW:${valid}`),
       1,
       /cannot launch rg from a non-UTF-8 PATH element/,
       /BANLIST HIT|check-banned-strings: OK/,
     )
     expect(
+      'banlist refuses a UTF-8 executable alias to a raw-byte scanner',
+      () => runBan(raw, { PATH: `alias:${valid}:${env.PATH}` }),
+      1,
+      /check-banned-strings: non-UTF-8 path in .*\/alias\/rg/,
+      /BANLIST HIT|check-banned-strings: OK/,
+    )
+    expect(
       'banlist passes an inspected raw PATH directory with no rg or grep',
-      () => runRawPath(`${rawEmpty}:${fallback}`),
+      () => runRawPath(`empty/RAW:${fallback}`),
       0,
       /^check-banned-strings: OK\n$/,
     )

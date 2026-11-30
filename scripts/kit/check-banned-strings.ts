@@ -1,8 +1,8 @@
 #!/usr/bin/env bun
-import { accessSync, constants, statSync } from 'node:fs'
+import { statSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { kitAppNames } from './lib/kit-apps'
-import { decodePath, originalEnvPath } from './lib/physical-path'
+import { assertEntryPath, checkedEnvPath, physicalPath, resolveTool } from './lib/physical-path'
 
 // Product-domain tokens are prohibited across Packages and Kit Apps.
 const banned = [
@@ -26,62 +26,6 @@ function stat(path: string) {
   try {
     return statSync(path)
   } catch {}
-}
-
-function pathEntries(): (string | Buffer)[] {
-  // Bash initializes PATH when unset and searches the scan root for empty entries.
-  const path = process.env.PATH ?? '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'
-  if (!path.includes('\uFFFD')) return path.split(':')
-  const original = originalEnvPath('PATH')
-  if (!original || original.toString('utf8') !== path)
-    throw new Error('cannot recover original PATH bytes')
-  return original
-    .toString('latin1')
-    .split(':')
-    .map((entry, index) => {
-      const bytes = Buffer.from(entry, 'latin1')
-      try {
-        return decodePath(bytes, `PATH entry ${index + 1}`)
-      } catch {
-        return bytes
-      }
-    })
-}
-
-function inspectCandidate(candidate: string | Buffer, name: string, index: number) {
-  let file = false
-  try {
-    file = statSync(candidate).isFile()
-    if (!file) return
-    accessSync(candidate, constants.X_OK)
-    return 'executable'
-  } catch (error) {
-    if (typeof candidate === 'string') return file ? 'denied' : undefined
-    const { code } = error as NodeJS.ErrnoException
-    if (file && code === 'EACCES') return 'denied'
-    if (!file && (code === 'ENOENT' || code === 'ENOTDIR')) return
-    throw new Error(`cannot inspect non-UTF-8 PATH entry ${index + 1} for ${name}: ${code}`)
-  }
-}
-
-function findTool(name: string, entries: (string | Buffer)[]) {
-  let denied: string | Buffer | undefined
-  for (const [index, entry] of entries.entries()) {
-    const candidate =
-      typeof entry === 'string'
-        ? `${entry || '.'}/${name}`
-        : Buffer.from(`${entry.toString('latin1')}/${name}`, 'latin1')
-    const state = inspectCandidate(candidate, name, index)
-    // Prefer a later executable, but never turn an existing denied candidate into a fallback.
-    if (state === 'denied') denied ??= candidate
-    if (state !== 'executable') continue
-    if (typeof candidate !== 'string')
-      throw new Error(`cannot launch ${name} from a non-UTF-8 PATH element (${index + 1})`)
-    return candidate
-  }
-  if (Buffer.isBuffer(denied))
-    throw new Error(`non-UTF-8 PATH contains a non-executable ${name}: EACCES`)
-  return denied
 }
 
 function searchError(tool: string, code: number, pattern: string, output: Buffer | string) {
@@ -109,10 +53,13 @@ function filterMeHits(hits: Buffer) {
 }
 
 async function main() {
-  // Same override as the zero-edit scanner (including an empty value meaning default).
-  const root = process.env.ZERO_EDIT_ROOT || resolve(import.meta.dir, '../..')
+  let cwd: string
   try {
-    process.chdir(root)
+    assertEntryPath()
+    // Refuse a lossy starting directory or symlink destination before scanning.
+    physicalPath('.')
+    process.chdir(checkedEnvPath('ZERO_EDIT_ROOT') || resolve(import.meta.dir, '../..'))
+    cwd = physicalPath('.')
   } catch (error) {
     console.error('check-banned-strings: cannot enter root:', (error as Error).message)
     return 1
@@ -127,19 +74,30 @@ async function main() {
     return 1
   }
 
-  return scan(apps)
+  return scan(apps, cwd)
 }
 
-async function scan(apps: string[]) {
+function checkRgConfig() {
+  const config = checkedEnvPath('RIPGREP_CONFIG_PATH')
+  if (!config) return
+  try {
+    physicalPath(config)
+  } catch (error) {
+    // Let rg retain ownership of its diagnostics for a missing configuration.
+    const { code } = error as NodeJS.ErrnoException
+    if (code !== 'ENOENT' && code !== 'ENOTDIR') throw error
+  }
+}
+
+async function scan(apps: string[], cwd: string) {
   let tool = 'rg'
   let executable: string | undefined
   try {
-    const entries = pathEntries()
-    executable = findTool(tool, entries)
+    executable = resolveTool(tool, cwd)
     if (!executable) {
       tool = 'grep'
-      executable = findTool(tool, entries)
-    }
+      executable = resolveTool(tool, cwd)
+    } else checkRgConfig()
   } catch (error) {
     console.error('check-banned-strings:', (error as Error).message)
     return 1

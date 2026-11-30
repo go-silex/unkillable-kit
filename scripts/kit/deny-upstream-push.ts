@@ -1,10 +1,19 @@
 #!/usr/bin/env bun
 import { spawnSync } from 'node:child_process'
 import { readFileSync, statSync } from 'node:fs'
-import { join, resolve } from 'node:path'
-import { validArgv, validEnvPath } from './lib/physical-path'
+import { isAbsolute, join } from 'node:path'
+import {
+  assertEntryPath,
+  assertGitEnv,
+  decodePath,
+  physicalPath,
+  resolveTool,
+  validArgv,
+  validEnvPath,
+} from './lib/physical-path'
 
 const denyEnvName = 'DENY_UPSTREAM_URL_SUBSTRINGS'
+const policyUtf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 
 // Deny under either POSIX space interpretation, regardless of the inherited locale.
 const interpretations = [
@@ -48,13 +57,26 @@ function ownerRepo(url: string, padding: RegExp): string | undefined {
   }
 }
 
-function* jsonSubstrings(path: string): Iterable<string> {
+function* jsonSubstrings(root: string, file: string): Iterable<string> {
+  const path = join(root, file)
   if (!isFile(path)) return
+  let bytes: Buffer
+  try {
+    bytes = readFileSync(path)
+  } catch {
+    return
+  }
+  let text: string
+  try {
+    text = policyUtf8.decode(bytes)
+  } catch {
+    throw new Error(`${file} is not valid UTF-8`)
+  }
   let data: { urlSubstrings?: unknown } | null
   try {
-    data = JSON.parse(readFileSync(path, 'utf8'))
+    data = JSON.parse(text)
   } catch {
-    return // The old JSON reader's stderr was suppressed; malformed files are ignored.
+    return // Preserve the legacy treatment of well-encoded files with invalid JSON syntax.
   }
   if (!Array.isArray(data?.urlSubstrings)) return
   for (const entry of data.urlSubstrings) {
@@ -92,8 +114,8 @@ function hasDeniedUrl(root: string, remoteUrl: string, envValue: string): boolea
     })
   }
   const policies = [
-    jsonSubstrings(join(root, 'config/kit/deny-upstream-remotes.json')),
-    jsonSubstrings(join(root, 'docs/product/deny-upstream.json')),
+    jsonSubstrings(root, 'config/kit/deny-upstream-remotes.json'),
+    jsonSubstrings(root, 'docs/product/deny-upstream.json'),
   ]
   for (const policy of policies) {
     for (const entry of policy) if (matches(entry, false)) return true
@@ -105,21 +127,41 @@ function hasDeniedUrl(root: string, remoteUrl: string, envValue: string): boolea
 }
 
 function invalidUtf8(input: string): 1 {
-  console.error(`deny-upstream-push: blocked push: ${input} is not valid UTF-8`)
+  return blockedPush(`${input} is not valid UTF-8`)
+}
+
+function blockedPush(reason: string): 1 {
+  console.error(`deny-upstream-push: blocked push: ${reason}`)
   return 1
 }
 
-function main(): number {
-  const git = spawnSync('git', ['rev-parse', '--show-toplevel'], {
+function discoverGitRoot(): string {
+  const cwd = physicalPath('.')
+  assertEntryPath()
+  assertGitEnv()
+  const git = resolveTool('git', cwd)
+  if (git === undefined) throw new Error('could not find git on PATH')
+  const result = spawnSync(git, ['rev-parse', '--show-toplevel'], {
     stdio: ['ignore', 'pipe', 'ignore'],
   })
-  let gitRoot = ''
-  try {
-    if (git.stdout) gitRoot = new TextDecoder('utf-8', { fatal: true }).decode(git.stdout)
-  } catch {
-    return invalidUtf8('Git root')
+  if (result.error || result.status !== 0 || result.stdout?.at(-1) !== 0x0a) {
+    throw new Error('could not discover Git root')
   }
-  const root = gitRoot.replace(/\n+$/, '') || resolve(import.meta.dir, '../..')
+  // Strip Git's record terminator, not any newlines that belong to the path.
+  let gitRoot: string
+  try {
+    gitRoot = decodePath(result.stdout.subarray(0, -1), 'Git root')
+  } catch {
+    throw new Error('Git root is not valid UTF-8')
+  }
+  if (!isAbsolute(gitRoot) || gitRoot.includes('\0')) {
+    throw new Error('could not discover Git root')
+  }
+  return physicalPath(gitRoot)
+}
+
+function main(): number {
+  const root = discoverGitRoot()
   // Without the Product marker, Kit maintainers may push to any remote.
   if (!isFile(join(root, 'config/product/inheritance.json'))) return 0
   if (!validArgv(2)) return invalidUtf8('remote name')
@@ -140,4 +182,8 @@ function main(): number {
   return 1
 }
 
-process.exitCode = main()
+try {
+  process.exitCode = main()
+} catch (cause) {
+  process.exitCode = blockedPush(cause instanceof Error ? cause.message : String(cause))
+}

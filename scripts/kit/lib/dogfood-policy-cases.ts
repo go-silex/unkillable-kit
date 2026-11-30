@@ -9,6 +9,7 @@ import {
   mutateZones,
   productIdentity,
   requireCase,
+  root,
   stack,
   worktree,
   write,
@@ -16,6 +17,8 @@ import {
   writeInheritance,
   zonesFile,
 } from './dogfood-fixture'
+import { renderProductDependabot } from './product-dependabot'
+import { run } from './self-test'
 
 export async function inventoryCases(f: Fixture, work: string) {
   const workflow = join(work, 'wf-inventory')
@@ -325,6 +328,7 @@ export async function baseLineage(f: Fixture, work: string) {
 }
 
 export async function nonAsciiCases(f: Fixture, work: string) {
+  if (process.platform === 'linux') await zeroEditByteInputs(f, work)
   const cases = [
     ['clean', '', 'clean product mode with core.quotePath=true → accepted'],
     ['product-owned', 'apps/acme-web/équipe.ts', 'product-owned non-ASCII path → accepted'],
@@ -356,6 +360,219 @@ export async function nonAsciiCases(f: Fixture, work: string) {
   ]
   for (const [name, path, label] of cases)
     await nonAsciiCase(f, join(work, name), name, path, label)
+}
+
+async function zeroEditByteInputs(f: Fixture, work: string) {
+  const tree = join(work, 'root-\uFFFD')
+  mkdirSync(tree, { recursive: true })
+  await f.git(tree, 'init', '-q')
+  await f.git(tree, 'remote', 'add', 'origin', 'https://example.invalid/local')
+  copy(tree, zonesFile)
+  const config = readFileSync(join(tree, zonesFile))
+  const override = join(tree, 'override-\uFFFD.json')
+  const sentinel = join(tree, 'sentinel-\uFFFD')
+  const gitConfig = join(tree, 'git-\uFFFD.conf')
+  write(tree, 'override-\uFFFD.json', config)
+  write(tree, 'sentinel-\uFFFD', '')
+  write(
+    tree,
+    'git-\uFFFD.conf',
+    `[remote "origin"]\n\turl = https://github.com/${kitIdentity}.git\n`,
+  )
+  const setup = run(
+    'sh',
+    [
+      '-ec',
+      `bad=$(printf '\\377')
+mkdir -p "../root-$bad/config/kit"
+printf '%s' not-json > "override-$bad.json"
+printf '%s' not-json > "../root-$bad/${zonesFile}"`,
+    ],
+    { cwd: tree, env: f.env },
+  )
+  requireCase(setup.code === 0, 'create raw zero-edit input paths', setup.stderr)
+
+  const zero = (action: string, overrides: NodeJS.ProcessEnv = {}, args: string[] = []) =>
+    run(
+      'sh',
+      [
+        '-ec',
+        `bad=$(printf '\\377'); ${action}; exec "$@"`,
+        'zero-edit-byte-input',
+        process.execPath,
+        '--no-env-file',
+        `--config=${root}/config/kit/bunfig.gates.toml`,
+        '--no-install',
+        join(root, 'scripts/kit/check-zero-edit-zones.ts'),
+        ...args,
+      ],
+      {
+        cwd: tree,
+        env: {
+          ...f.env,
+          ZERO_EDIT_ROOT: tree,
+          ZERO_EDIT_ZONES_FILE: override,
+          ZERO_EDIT_HARNESS_SENTINEL: sentinel,
+          ZERO_EDIT_MODE: 'kit',
+          GIT_CONFIG_GLOBAL: gitConfig,
+          GITHUB_REPOSITORY: kitIdentity,
+          ...overrides,
+        },
+        mergeOutput: true,
+      },
+    )
+  const literal = zero(':')
+  requireCase(
+    literal.code === 0 && literal.stdout.includes('OK (kit mode'),
+    'literal U+FFFD working directory, root, zones, sentinel and Git config paths must pass',
+    literal.stdout,
+  )
+  const gitOverlay = zero(':', { ZERO_EDIT_MODE: '', GITHUB_REPOSITORY: '' })
+  requireCase(
+    gitOverlay.code === 0 && gitOverlay.stdout.includes(`mode=kit identity=${kitIdentity}`),
+    'Git must honor the selected GIT_CONFIG_GLOBAL when resolving the origin identity',
+    gitOverlay.stdout,
+  )
+  for (const [input, action] of [
+    [
+      'ZERO_EDIT_ROOT',
+      `export ZERO_EDIT_ROOT="\${PWD%/*}/root-$bad" ZERO_EDIT_ZONES_FILE=${zonesFile}`,
+    ],
+    ['ZERO_EDIT_ZONES_FILE', 'export ZERO_EDIT_ZONES_FILE="override-$bad.json"'],
+    ['ZERO_EDIT_HARNESS_SENTINEL', 'export ZERO_EDIT_HARNESS_SENTINEL="sentinel-$bad"'],
+    ['GIT_CONFIG_GLOBAL', 'export GIT_CONFIG_GLOBAL="$PWD/git-$bad.conf"'],
+    ['cwd', 'cd "../root-$bad"'],
+  ]) {
+    const invalid = zero(action)
+    requireCase(
+      invalid.code === 1 &&
+        invalid.stdout.includes('non-UTF-8') &&
+        invalid.stdout.includes(input) &&
+        !invalid.stdout.includes('mode=kit'),
+      `malformed bytes in zero-edit ${input} must not select its U+FFFD neighbor`,
+      invalid.stdout,
+    )
+    console.log(`dogfood zero-edit byte inputs: malformed ${input} → refused`)
+  }
+  const inactive = zero('export ZERO_EDIT_HARNESS_SENTINEL="sentinel-$bad"', { ZERO_EDIT_MODE: '' })
+  requireCase(
+    inactive.code === 0 && inactive.stdout.includes('OK (kit mode'),
+    'the sentinel is not a path input without the explicit mode override',
+    inactive.stdout,
+  )
+
+  const invalidZones = 'invalid-zones.json'
+  const policy = JSON.parse(config.toString())
+  policy.protected_files.push('packages/\uFFFD')
+  const encoded = Buffer.from(JSON.stringify(policy))
+  const replacement = Buffer.from('\uFFFD')
+  const offset = encoded.lastIndexOf(replacement)
+  write(
+    tree,
+    invalidZones,
+    Buffer.concat([
+      encoded.subarray(0, offset),
+      Buffer.from([0xff]),
+      encoded.subarray(offset + replacement.length),
+    ]),
+  )
+  const invalid = zero(':', { ZERO_EDIT_ZONES_FILE: invalidZones })
+  requireCase(
+    invalid.code === 1 &&
+      invalid.stdout.includes('non-UTF-8') &&
+      !invalid.stdout.includes('mode=kit'),
+    'a malformed protected path in zones JSON must not be replaced with U+FFFD',
+    invalid.stdout,
+  )
+  console.log('dogfood zero-edit byte inputs: malformed zones JSON → refused')
+
+  const rawOrigin = 'raw-origin.gitconfig'
+  write(
+    tree,
+    rawOrigin,
+    Buffer.concat([
+      Buffer.from('[remote "origin"]\n\turl = https://example.org/'),
+      Buffer.from([0xff]),
+      Buffer.from('\n'),
+    ]),
+  )
+  const gitEnv = { ZERO_EDIT_MODE: '', GIT_CONFIG_GLOBAL: join(tree, rawOrigin) }
+  const origin = zero(':', { ...gitEnv, GITHUB_REPOSITORY: '' })
+  requireCase(
+    origin.code === 1 && origin.stdout.includes('non-UTF-8 data in origin URL'),
+    'a malformed origin identity must not participate in policy classification',
+    origin.stdout,
+  )
+  const repoOverride = zero(':', gitEnv)
+  requireCase(
+    repoOverride.code === 0 && repoOverride.stdout.includes(`mode=kit identity=${kitIdentity}`),
+    'GITHUB_REPOSITORY must retain precedence over an unused origin identity',
+    repoOverride.stdout,
+  )
+  console.log('dogfood zero-edit byte inputs: origin identity validated only when selected')
+
+  const listed = 'config/shared/\uFFFD.json'
+  policy.protected_files.push(listed)
+  policy.tool_mandated_paths.push(listed)
+  write(tree, 'override-\uFFFD.json', JSON.stringify(policy))
+  write(tree, listed, '{}')
+  await f.git(tree, 'add', '--', 'config/shared')
+  const classified = zero(':')
+  requireCase(classified.code === 0, 'the literal tool-mandated path must pass', classified.stdout)
+  const rawIndex = run(
+    'sh',
+    [
+      '-ec',
+      `bad=$(printf '\\377')
+printf '%s' '{}' > "config/shared/$bad.json"
+git add -- config/shared`,
+    ],
+    { cwd: tree, env: f.env },
+  )
+  requireCase(rawIndex.code === 0, 'stage the raw-byte index filename', rawIndex.stderr)
+  const unclassified = zero(':')
+  requireCase(
+    unclassified.code === 1 &&
+      unclassified.stdout.includes(`UNCLASSIFIED ${listed}`) &&
+      unclassified.stdout.includes('inventory gate failed'),
+    'Git inventory must distinguish raw path bytes from the literal U+FFFD tool-mandated path',
+    unclassified.stdout,
+  )
+  console.log('dogfood zero-edit byte inputs: Git -z path keys keep their original bytes')
+
+  const product = join(work, 'renderer-path')
+  await f.seedKit(product)
+  writeInheritance(product, await f.git(product, 'rev-parse', 'HEAD'))
+  await f.commit(product, 'chore: pin inheritance')
+  write(product, 'apps/acme/package.json', '{"name":"acme"}')
+  write(product, '.github/dependabot.yml', renderProductDependabot(['/apps/acme']))
+  await f.git(product, 'add', '--', 'apps/acme/package.json', '.github/dependabot.yml')
+  const rendererEnv = {
+    ZERO_EDIT_ROOT: product,
+    ZERO_EDIT_ZONES_FILE: '',
+    ZERO_EDIT_MODE: '',
+    GITHUB_REPOSITORY: productIdentity,
+  }
+  const valid = zero(':', rendererEnv)
+  requireCase(
+    valid.code === 0 && valid.stdout.includes('OK (product mode'),
+    'valid renderer PATH must permit the canonical Product configuration',
+    valid.stdout,
+  )
+  const rawPath = 'export PATH="$PWD/missing-$bad:$PATH"'
+  const preflight = zero(rawPath, rendererEnv, ['--product-dependabot-preflight'])
+  requireCase(
+    preflight.code === 0 && preflight.stdout.includes('PREFLIGHT ONLY'),
+    'direct Git may skip missing raw PATH entries when the renderer is not used',
+    preflight.stdout,
+  )
+  const renderer = zero(rawPath, rendererEnv)
+  requireCase(
+    renderer.code === 1 && renderer.stdout.includes('non-UTF-8 path in PATH'),
+    'the inherited renderer must not receive a lossy PATH for its Git lookup',
+    renderer.stdout,
+  )
+  console.log('dogfood zero-edit byte inputs: raw PATH misses allowed only outside renderer lookup')
 }
 
 async function nonAsciiCase(f: Fixture, tree: string, name: string, path: string, label: string) {

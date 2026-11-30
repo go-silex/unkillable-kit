@@ -1,8 +1,17 @@
 #!/usr/bin/env bun
+import { isUtf8 } from 'node:buffer'
 import { execFileSync } from 'node:child_process'
 import { existsSync, lstatSync, readFileSync, statSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { basename, join, resolve } from 'node:path'
+import {
+  assertEntryPath,
+  assertGitEnv,
+  checkedEnvPath,
+  physicalPath,
+  resolveTool,
+  validEnvPath,
+} from './lib/physical-path'
 
 /**
  * Fail if a Product diverges from its inherited Kit tip on protected paths without
@@ -40,14 +49,25 @@ type ExceptionsDoc = { version: number; exceptions: ExceptionEntry[] }
 type ValidatedException = ExceptionEntry & { expired: boolean }
 
 const checkerDir = import.meta.dirname
-const root = process.env.ZERO_EDIT_ROOT || resolve(checkerDir, '../..')
+try {
+  physicalPath('.')
+} catch (error) {
+  die(`cannot resolve cwd: ${errorMessage(error)}`)
+}
+try {
+  assertEntryPath()
+} catch (error) {
+  die(errorMessage(error))
+}
+const root = envPath('ZERO_EDIT_ROOT') || resolve(checkerDir, '../..')
 try {
   process.chdir(root)
+  physicalPath('.')
 } catch (error) {
   die(`cannot enter ${root}: ${errorMessage(error)}`)
 }
 
-const zonesFile = process.env.ZERO_EDIT_ZONES_FILE || 'config/kit/zero-edit-zones.json'
+const zonesFile = envPath('ZERO_EDIT_ZONES_FILE') || 'config/kit/zero-edit-zones.json'
 let zonesIsFile = false
 try {
   zonesIsFile = statSync(zonesFile).isFile()
@@ -57,7 +77,8 @@ try {
 if (!zonesIsFile) die(`missing ${zonesFile}`)
 
 const modeEnv = process.env.ZERO_EDIT_MODE || ''
-const sentinel = process.env.ZERO_EDIT_HARNESS_SENTINEL || ''
+const sentinel =
+  (modeEnv ? envPath('ZERO_EDIT_HARNESS_SENTINEL') : process.env.ZERO_EDIT_HARNESS_SENTINEL) || ''
 const preflightArg = process.argv[2] || ''
 // Preserve the environment seen by Git children and the verified renderer.
 Object.assign(process.env, {
@@ -83,10 +104,40 @@ function die(msg: string): never {
   process.exit(1)
 }
 
+function envPath(name: string): string | undefined {
+  try {
+    return checkedEnvPath(name)
+  } catch (error) {
+    die(errorMessage(error))
+  }
+}
+
+function utf8(bytes: Buffer, label: string): string {
+  if (!isUtf8(bytes)) die(`non-UTF-8 data in ${label}`)
+  return bytes.toString('utf8')
+}
+
+function checkPolicyPath(value: unknown, label: string): void {
+  if (typeof value !== 'string') return
+  if (/[\uD800-\uDFFF]/u.test(value)) die(`non-UTF-8 path in ${label}`)
+  if (value.includes('\0')) die(`NUL in path in ${label}`)
+}
+
+function selectGit(): string {
+  try {
+    assertGitEnv()
+    const selected = resolveTool('git', physicalPath(root))
+    if (!selected) die('git not found')
+    return selected
+  } catch (error) {
+    die(errorMessage(error))
+  }
+}
+
 function loadJson<T>(path: string, label: string): T | null {
   if (!existsSync(path)) return null
   try {
-    return JSON.parse(readFileSync(path, 'utf8')) as T
+    return JSON.parse(utf8(readFileSync(path), `${label} JSON (${path})`)) as T
   } catch (error) {
     die(`invalid JSON (${label}): ${path}: ${errorMessage(error)}`)
   }
@@ -94,7 +145,7 @@ function loadJson<T>(path: string, label: string): T | null {
 
 function gitOutput(args: string[], allowFail = false): Buffer {
   try {
-    return execFileSync('git', args, { cwd: root })
+    return execFileSync(gitTool, args, { cwd: root })
   } catch (error) {
     if (allowFail) return Buffer.alloc(0)
     const stderr = error instanceof Error && 'stderr' in error ? error.stderr : undefined
@@ -134,7 +185,7 @@ function pathKey(path: unknown): string | undefined {
 
 function refExists(ref: string): boolean {
   try {
-    execFileSync('git', ['rev-parse', '--verify', `${ref}^{commit}`], {
+    execFileSync(gitTool, ['rev-parse', '--verify', `${ref}^{commit}`], {
       cwd: root,
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -147,7 +198,7 @@ function refExists(ref: string): boolean {
 
 function isAncestor(anc: string, head = 'HEAD'): boolean {
   try {
-    execFileSync('git', ['merge-base', '--is-ancestor', anc, head], {
+    execFileSync(gitTool, ['merge-base', '--is-ancestor', anc, head], {
       cwd: root,
       stdio: 'ignore',
     })
@@ -169,6 +220,7 @@ function normalizeOriginUrl(url: string): string {
 }
 
 function listTrackedUnder(prefix: string): string[] {
+  checkPolicyPath(prefix, 'zones inventory')
   return gitPaths(['ls-files', '-z', '--', prefix])
 }
 
@@ -216,6 +268,12 @@ if (!(Array.isArray(zones.protected_prefixes) && Array.isArray(zones.protected_f
 if (zones.protected_prefixes.some((prefix) => typeof prefix !== 'string')) {
   die('zones protected_prefixes entries must be strings')
 }
+for (const [field, paths] of [
+  ['protected_prefixes', zones.protected_prefixes],
+  ['protected_files', zones.protected_files],
+] as const) {
+  for (const path of paths) checkPolicyPath(path, `zones ${field}`)
+}
 // A tool-mandated path is kit-owned: it must also be dual-edit protected, or the inventory
 // would classify a file every product could rewrite (ADR-0009 D1 amendment).
 if (zones.tool_mandated_paths !== undefined && !Array.isArray(zones.tool_mandated_paths)) {
@@ -249,13 +307,19 @@ if (
 }
 
 const inheritanceFile = zones.inheritance_file || 'config/product/inheritance.json'
+checkPolicyPath(inheritanceFile, 'zones inheritance_file')
 const inheritancePath = join(root, inheritanceFile)
 const allowlist = new Set(zones.kit_origin_allowlist || [])
 
-const originUrl = git(['remote', 'get-url', 'origin'], { allowFail: true })
-const originId = normalizeOriginUrl(originUrl)
-const ghRepo = (process.env.GITHUB_REPOSITORY || '').trim()
-const identity = ghRepo || originId
+const gitTool = selectGit()
+const originBytes = gitOutput(['remote', 'get-url', 'origin'], true)
+const ghRepoEnv = process.env.GITHUB_REPOSITORY || ''
+if (!(modeEnv || validEnvPath('GITHUB_REPOSITORY', ghRepoEnv))) {
+  die('non-UTF-8 repository identity in GITHUB_REPOSITORY')
+}
+const ghRepo = ghRepoEnv.trim()
+const originUrl = modeEnv || ghRepo ? originBytes.toString('utf8') : utf8(originBytes, 'origin URL')
+const identity = ghRepo || normalizeOriginUrl(originUrl)
 const onAllowlist = identity !== '' && allowlist.has(identity)
 
 const inheritanceDoc = loadJson<{ upstreamCommit?: unknown }>(inheritancePath, 'inheritance')
@@ -318,6 +382,7 @@ if (unclassifiedWorkflows.length) {
 }
 
 const exceptionsRel = zones.exceptions_file || 'config/product/zero-edit-exceptions.json'
+checkPolicyPath(exceptionsRel, 'zones exceptions_file')
 const exceptionsPath = join(root, exceptionsRel)
 const exceptionsDoc = loadJson<ExceptionsDoc>(exceptionsPath, 'exceptions')
 
@@ -340,6 +405,7 @@ function validateException(ex: ExceptionEntry, idx: number): ValidatedException 
       die(`exception[${idx}] missing required field "${k}" in ${exceptionsPath}`)
     }
   }
+  checkPolicyPath(ex.path, `exception[${idx}].path`)
   if (!Array.isArray(ex.alternatives_considered) || ex.alternatives_considered.length === 0) {
     die(`exception[${idx}] alternatives_considered must be a non-empty array`)
   }
@@ -469,16 +535,16 @@ function dayNumber(iso: string): number {
   return Date.UTC(y, m - 1, d) / 86400000
 }
 function exceptionExpiriesAt(rev: string): Map<string, string> | null {
-  let text: string
+  let bytes: Buffer
   try {
-    text = execFileSync('git', ['show', `${rev}:${exceptionsRel}`], {
+    bytes = execFileSync(gitTool, ['show', `${rev}:${exceptionsRel}`], {
       cwd: root,
-      encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'ignore'],
     })
   } catch {
     return new Map() // file absent at this revision
   }
+  const text = utf8(bytes, `${exceptionsRel} at ${rev}`)
   let doc: { exceptions?: ExceptionEntry[] } | null
   try {
     doc = JSON.parse(text)
@@ -589,7 +655,7 @@ if (dependabotChanged || dependabotPreflight) {
   ]) {
     try {
       if (!lstatSync(actual).isFile()) throw new Error('not a regular file')
-      const inherited = execFileSync('git', ['show', `${baseRef}:${path}`], {
+      const inherited = execFileSync(gitTool, ['show', `${baseRef}:${path}`], {
         cwd: root,
         stdio: ['ignore', 'pipe', 'pipe'],
       })
@@ -620,6 +686,8 @@ if (dependabotChanged && !dependabotPreflight) {
     if (!/^100644 [0-9a-f]+ 0\t\.github\/dependabot\.yml$/.test(indexEntry)) {
       throw new Error('noncanonical index entry')
     }
+    // The inherited renderer still launches Git by name.
+    envPath('PATH')
     // Resolve the renderer only after verifying the inherited bytes above.
     const { productManifestDirectories, renderProductDependabot } = require(
       join(checkerDir, 'lib/product-dependabot.ts'),
@@ -633,7 +701,7 @@ if (dependabotChanged && !dependabotPreflight) {
       gitPaths(['diff', '--no-renames', '--name-only', '-z', baseRef, 'HEAD', '--', literalPath])
         .length
     ) {
-      const committed = execFileSync('git', ['show', `HEAD:${dependabotPath}`], {
+      const committed = execFileSync(gitTool, ['show', `HEAD:${dependabotPath}`], {
         cwd: root,
         encoding: 'utf8',
       })
@@ -644,7 +712,7 @@ if (dependabotChanged && !dependabotPreflight) {
     if (
       gitPaths(['diff', '--cached', '--no-renames', '--name-only', '-z', '--', literalPath]).length
     ) {
-      const staged = execFileSync('git', ['show', `:${dependabotPath}`], {
+      const staged = execFileSync(gitTool, ['show', `:${dependabotPath}`], {
         cwd: root,
         encoding: 'utf8',
       })
