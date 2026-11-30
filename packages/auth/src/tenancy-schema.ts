@@ -1,6 +1,6 @@
 /**
  * Kit tenancy / RBAC / security tables (ADR-0003, B-auth-harden).
- * SQL identity: catalog id + hash. Dogfood journal: `apps/example-api/migrations/*`.
+ * SQL identity: catalog id + hash. Kit SQL source: `packages/db/kit-schema/*`.
  */
 import { integer, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 

@@ -33,15 +33,23 @@
  * kitSha256) is judged at its kit source; in a product, a kit app's contract keeps its marker
  * check, but its released= was judged in the kit.
  *
- * Scope: every D1 migrations_dir of every wrangler config under apps/ (scripts/kit/lib/wrangler-d1.ts,
+ * Kit SQL source (ADR-0027 D9): the catalog's source_root is its own required chain in every
+ * tree, never a catalog copy of itself. Each catalogued module must carry its kitSha256 there, and
+ * an uncatalogued file is refused. Its pins and released= evidence are read at the Kit journal path
+ * that applied the same bytes (KIT_JOURNAL), so the register and the Kit's deploy history keep
+ * their verdicts; in a product, released= is not re-judged, as for a kit app. In the kit only, the
+ * journal must hold a byte-identical copy of every catalogued module.
+ *
+ * Scope: the Kit SQL source, and every D1 migrations_dir of every wrangler config under apps/ (scripts/kit/lib/wrangler-d1.ts,
  * the discovery and parser check-wrangler-migrations-dir.ts uses too).
  * Env: MIGRATIONS_CONTRACT_ROOT — override the repository root (self-test harness).
  */
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
-import { dirname, join, relative, resolve } from 'node:path'
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
+import { basename, dirname, join, relative, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { KIT_SCHEMA_SOURCE, readCatalog, type SchemaModule } from './lib/kit-schema-input'
 import { kitSchemaPayloadSha256 } from './lib/kit-schema-payload'
 import { d1MigrationDirs, wranglerConfigs } from './lib/wrangler-d1'
 
@@ -50,6 +58,8 @@ const KIT_REGISTER = 'config/kit/migrations-contract-grandfathered.txt'
 const PRODUCT_REGISTER = 'config/product/migrations-contract-grandfathered.txt'
 const CATALOG = 'config/kit/kit-schema-modules.json'
 const ZONES = 'config/kit/zero-edit-zones.json'
+/** The Kit journal that applies the source's byte-identical copies (ADR-0027 D9). */
+const KIT_JOURNAL = 'apps/example-api/migrations'
 /** SQLite's own objects; nothing else exists in the measuring database but what the chain creates. */
 const INTERNAL = /^sqlite_/
 
@@ -60,7 +70,10 @@ type TableShape = {
   columns: Map<string, string>
   uniques: Set<string>
 }
-type Chain = { dir: string; files: string[] }
+/** source: the Kit SQL source, judged at the journal path for pins and released= evidence. */
+type Chain = { dir: string; files: string[]; source: boolean }
+type Catalog = { sourceRoot: string; modules: SchemaModule[] }
+type Note = (file: string, problem: string) => void
 type Row = Record<string, unknown>
 type RegisterOwner = 'kit' | 'product'
 type IsKitApp = (path: string) => boolean
@@ -128,24 +141,96 @@ function readRegister(
   return pins
 }
 
-/** kitSha256 of every catalog module; a product copy with that payload is judged at the kit source. */
-function catalogShas(): Set<string> {
+/** The schema catalog is required in every tree: it names the Kit SQL source and each kitSha256. */
+function readKitCatalog(errors: string[]): Catalog | null {
   const path = join(ROOT, CATALOG)
-  if (!existsSync(path)) return new Set()
-  const catalog: unknown = JSON.parse(readFileSync(path, 'utf8'))
-  const shas = new Set<string>()
-  if (
-    catalog &&
-    typeof catalog === 'object' &&
-    'modules' in catalog &&
-    Array.isArray(catalog.modules)
-  ) {
-    for (const m of catalog.modules) {
-      if (m && typeof m === 'object' && 'kitSha256' in m && typeof m.kitSha256 === 'string')
-        shas.add(m.kitSha256)
-    }
+  if (!existsSync(path)) {
+    errors.push(`${CATALOG}: missing — the Kit SQL source cannot be judged`)
+    return null
   }
-  return shas
+  try {
+    const catalog = readCatalog(path)
+    const sourceRoot = relative(ROOT, join(ROOT, catalog.sourceRoot))
+    if (sourceRoot === KIT_SCHEMA_SOURCE) return { ...catalog, sourceRoot }
+    errors.push(
+      `${CATALOG}: source_root ${sourceRoot} is not ${KIT_SCHEMA_SOURCE}, the directory @kit/db/kit-schema reads (ADR-0027 D9)`,
+    )
+  } catch (e) {
+    errors.push(`${CATALOG}: ${(e instanceof Error ? e.message : String(e)).split('\n')[0]}`)
+  }
+  return null
+}
+
+/** Each catalogued module is a regular source file with its kitSha256; nothing else is there. */
+function sourceModuleProblems(catalog: Catalog, names: string[], note: Note): void {
+  const dir = catalog.sourceRoot
+  const catalogued = new Set(catalog.modules.map((m) => m.file))
+  for (const name of names) {
+    if (!catalogued.has(name))
+      note(`${dir}/${name}`, 'uncatalogued file in the Kit SQL source — catalog it or remove it')
+  }
+  for (const m of catalog.modules) {
+    const file = `${dir}/${m.file}`
+    if (!names.includes(m.file)) {
+      if (!lstatSync(join(ROOT, file), { throwIfNoEntry: false }))
+        note(file, `catalogued module ${m.id} is missing from the source`)
+    } else if (
+      createHash('sha256')
+        .update(readFileSync(join(ROOT, file)))
+        .digest('hex') !== m.kitSha256
+    )
+      note(
+        file,
+        `differs from the kitSha256 of module ${m.id} — a Kit change ships as a new module`,
+      )
+  }
+}
+
+/** The Kit SQL source chain: exactly the catalogued modules, each with its kitSha256. */
+function sourceChain(catalog: Catalog, errors: string[], note: Note): Chain | null {
+  const dir = catalog.sourceRoot
+  const abs = join(ROOT, dir)
+  if (!statSync(abs, { throwIfNoEntry: false })?.isDirectory()) {
+    errors.push(`${dir}: the Kit SQL source named by the ${CATALOG} source_root is missing`)
+    return null
+  }
+  if (realpathSync(abs) !== join(realpathSync(ROOT), dir)) {
+    errors.push(`${dir}: the Kit SQL source is reached through a symlink — it holds its own bytes`)
+    return null
+  }
+  const names: string[] = []
+  for (const name of readdirSync(abs)
+    .filter((f) => f.endsWith('.sql'))
+    .sort()) {
+    if (lstatSync(join(abs, name)).isFile()) names.push(name)
+    else note(`${dir}/${name}`, 'is not a regular file — the Kit SQL source holds its own bytes')
+  }
+  sourceModuleProblems(catalog, names, note)
+  return { dir, files: names.map((name) => `${dir}/${name}`), source: true }
+}
+
+/** Kit only: the journal that applies the source holds its own byte-identical copy of each module. */
+function journalProblems(catalog: Catalog, errors: string[], note: Note): void {
+  const dir = join(ROOT, KIT_JOURNAL)
+  if (existsSync(dir) && realpathSync(dir) !== join(realpathSync(ROOT), KIT_JOURNAL)) {
+    errors.push(
+      `${KIT_JOURNAL}: the Kit journal is reached through a symlink — it holds its own copies`,
+    )
+    return
+  }
+  for (const m of catalog.modules) {
+    const source = join(ROOT, catalog.sourceRoot, m.file)
+    const sourceFile = statSync(source, { throwIfNoEntry: false })
+    if (!sourceFile?.isFile()) continue
+    const journal = `${KIT_JOURNAL}/${m.file}`
+    const copy = lstatSync(join(ROOT, journal), { throwIfNoEntry: false })
+    if (!copy)
+      note(journal, `catalogued module ${m.id} is missing — copy ${catalog.sourceRoot}/${m.file}`)
+    else if (!copy.isFile() || (copy.ino === sourceFile.ino && copy.dev === sourceFile.dev))
+      note(journal, 'is not its own regular file — the journal holds its own copy of the source')
+    else if (!readFileSync(join(ROOT, journal)).equals(readFileSync(source)))
+      note(journal, `differs from the Kit SQL source ${catalog.sourceRoot}/${m.file} byte for byte`)
+  }
 }
 
 /** Absolute migration dirs discovered under apps/ (wrangler + legacy migrations/). */
@@ -166,17 +251,20 @@ function collectMigrationDirs(errors: string[]): string[] {
   return [...dirs].sort()
 }
 
-/** One chain per migrations_dir: each is its own database. */
-function chains(errors: string[]): Chain[] {
+/** One chain per migrations_dir, the Kit SQL source first: each is its own database. */
+function chains(catalog: Catalog | null, errors: string[], note: Note): Chain[] {
   const out: Chain[] = []
+  const source = catalog && sourceChain(catalog, errors, note)
+  if (source) out.push(source)
   for (const abs of collectMigrationDirs(errors)) {
     if (!(existsSync(abs) && statSync(abs).isDirectory())) continue
     const dir = relative(ROOT, abs)
+    if (dir === source?.dir) continue
     const files = readdirSync(abs)
       .filter((f) => f.endsWith('.sql'))
       .sort()
       .map((f) => `${dir}/${f}`)
-    if (files.length) out.push({ dir, files })
+    if (files.length) out.push({ dir, files, source: false })
   }
   return out
 }
@@ -384,7 +472,7 @@ type JudgeCtx = {
   kitModules: Set<string>
   productMode: boolean
   isKitApp: IsKitApp
-  note: (file: string, problem: string) => void
+  note: Note
 }
 
 type JudgeResult =
@@ -393,8 +481,14 @@ type JudgeResult =
   | { kind: 'kit-copy' }
   | { kind: 'judged' }
 
-function pinVerdict(file: string, abs: string, ctx: JudgeCtx): JudgeResult | null {
-  const pin = ctx.pins.get(file)
+/** `evidence` is the register path: the file itself, or for the Kit SQL source the journal copy. */
+function pinVerdict(
+  file: string,
+  evidence: string,
+  abs: string,
+  ctx: JudgeCtx,
+): JudgeResult | null {
+  const pin = ctx.pins.get(evidence)
   if (pin === undefined) return null
   if (pin === createHash('sha256').update(readFileSync(abs)).digest('hex')) {
     return { kind: 'grandfathered' }
@@ -405,7 +499,7 @@ function pinVerdict(file: string, abs: string, ctx: JudgeCtx): JudgeResult | nul
 
 function kitCopyVerdict(file: string, abs: string, sql: string, ctx: JudgeCtx): JudgeResult | null {
   // Only the starter's headed copies may reuse the catalog verdict inside a kit app.
-  // Kit source migrations and every other kit app remain independently judged.
+  // The Kit SQL source never reaches this verdict; journals and every other kit app remain judged.
   if (ctx.isKitApp(file)) {
     if (!/^apps\/starter-api\/migrations\/[^/]+\.sql$/.test(file)) return null
     if (!sql.startsWith('-- kit-schema: ')) return null
@@ -415,8 +509,10 @@ function kitCopyVerdict(file: string, abs: string, sql: string, ctx: JudgeCtx): 
   return null
 }
 
+/** `releasedAt`: the path whose deploy history judges released=, or null when the kit judged it. */
 function noteContractProblems(
   file: string,
+  releasedAt: string | null,
   sql: string,
   before: Map<string, TableShape>,
   db: DatabaseSync,
@@ -430,9 +526,7 @@ function noteContractProblems(
       '`-- kit:contract` needs released=<full sha of the release that stopped using the object>',
     )
   }
-  // In a product, a kit app's contract was judged against the kit's own deploys.
-  const problem =
-    ref && !(ctx.productMode && ctx.isKitApp(file)) ? releasedProblem(ref, file) : null
+  const problem = ref && releasedAt ? releasedProblem(ref, releasedAt) : null
   if (problem) ctx.note(file, problem)
   const destroyed = removed(before, shape(db))
   if (destroyed.length && !(ref && !problem)) {
@@ -441,7 +535,12 @@ function noteContractProblems(
   }
 }
 
-function judgeOneMigration(db: DatabaseSync, file: string, ctx: JudgeCtx): JudgeResult {
+function judgeOneMigration(
+  db: DatabaseSync,
+  file: string,
+  source: boolean,
+  ctx: JudgeCtx,
+): JudgeResult {
   const abs = join(ROOT, file)
   const sql = readFileSync(abs, 'utf8')
   const before = shape(db)
@@ -450,11 +549,15 @@ function judgeOneMigration(db: DatabaseSync, file: string, ctx: JudgeCtx): Judge
     ctx.note(file, `cannot be applied to SQLite, so it cannot be judged: ${failure}`)
     return { kind: 'break' }
   }
-  const pinned = pinVerdict(file, abs, ctx)
+  // The source's applied history is the journal copy of the same bytes (ADR-0027 D9).
+  const evidence = source ? `${KIT_JOURNAL}/${basename(file)}` : file
+  const pinned = pinVerdict(file, evidence, abs, ctx)
   if (pinned) return pinned
-  const kit = kitCopyVerdict(file, abs, sql, ctx)
+  const kit = source ? null : kitCopyVerdict(file, abs, sql, ctx)
   if (kit) return kit
-  noteContractProblems(file, sql, before, db, ctx)
+  // In a product, released= of a kit app or of the Kit SQL source was judged against the kit's deploys.
+  const releasedAt = ctx.productMode && (source || ctx.isKitApp(file)) ? null : evidence
+  noteContractProblems(file, releasedAt, sql, before, db, ctx)
   return { kind: 'judged' }
 }
 
@@ -469,18 +572,19 @@ function tallyResult(
 }
 
 function runChains(
+  catalog: Catalog | null,
   errors: string[],
   ctx: JudgeCtx,
 ): { files: number; grandfathered: number; kitCopies: number } {
   const counts = { grandfathered: 0, kitCopies: 0 }
   let files = 0
-  for (const chain of chains(errors)) {
+  for (const chain of chains(catalog, errors, ctx.note)) {
     // Double-quoted string literals stay allowed, as in stock SQLite.
     const db = new DatabaseSync(':memory:', { enableDoubleQuotedStringLiterals: true })
     db.exec('PRAGMA foreign_keys = ON')
     for (const file of chain.files) {
       files++
-      if (tallyResult(judgeOneMigration(db, file, ctx), counts) === 'break') break
+      if (tallyResult(judgeOneMigration(db, file, chain.source, ctx), counts) === 'break') break
     }
     db.close()
   }
@@ -505,16 +609,17 @@ function main(): void {
     ...readRegister(PRODUCT_REGISTER, 'product', isKitApp, errors),
   ])
   const findings = new Map<string, string[]>()
-  const note = (file: string, problem: string) =>
-    findings.set(file, [...(findings.get(file) ?? []), problem])
+  const note: Note = (file, problem) => findings.set(file, [...(findings.get(file) ?? []), problem])
+  const catalog = readKitCatalog(errors)
   const ctx: JudgeCtx = {
     pins,
-    kitModules: catalogShas(),
+    kitModules: new Set(catalog?.modules.map((m) => m.kitSha256)),
     productMode: existsSync(join(ROOT, 'config/product/inheritance.json')),
     isKitApp,
     note,
   }
-  const { files, grandfathered, kitCopies } = runChains(errors, ctx)
+  if (catalog && !ctx.productMode) journalProblems(catalog, errors, note)
+  const { files, grandfathered, kitCopies } = runChains(catalog, errors, ctx)
   if (reportFindings(errors, findings)) {
     console.error(
       'check-migrations-contract: FAIL — expand (additive migration + code tolerant of both schemas) → deploy → contract (destructive migration in a later release, marked). docs/kit/deploy-cloudflare.md §5b',

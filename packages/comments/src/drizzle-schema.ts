@@ -1,6 +1,6 @@
 /**
  * ADR-0007 multi-target comments Drizzle table.
- * Applied SQL SSoT: apps/example-api/migrations/* (dogfood tranche).
+ * Kit SQL source: packages/db/kit-schema/* (ADR-0027 D9).
  */
 import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 

@@ -12,21 +12,26 @@
  *      test code (*.test.*, *.spec.*, *.test-support.*) may import hosted authority;
  *      production code cannot import *.test-support.* (even with an exemption)
  *      R6 follows exact and wildcard workspace package.json exports for test-support targets
+ *   R7 Package code, tests and fixtures included, names no Kit App by literal path
+ *      (`apps/<name>` of config/kit/zero-edit-zones.json); comments count, nothing exempts it
  *   exemptions require reason; invalid config → exit 2
  *
- * Does NOT prove: runtime/DI purity, non-literal dynamic imports,
- * full tsconfig alias graph, product-owned graphs, R5 routes↛repos.
+ * Does NOT prove: runtime/DI purity, non-literal dynamic imports, App paths built at runtime
+ * (R7), full tsconfig alias graph, product-owned graphs, R5 routes↛repos.
  *
  * Env: IMPORT_BOUNDARY_ROOT — override monorepo root (self-test harness).
  * Exit: 0 clean · 1 violations · 2 bad exemptions config
  */
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
-import { dirname, join, normalize, relative, resolve, sep } from 'node:path'
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
+import { dirname, join, normalize, posix, relative, resolve, sep } from 'node:path'
+import { kitAppNames } from './lib/kit-apps'
 
 // Harness override for self-test temp trees (scripts run outside Turbo task graph).
 const ROOT = resolve(process.env.IMPORT_BOUNDARY_ROOT ?? join(import.meta.dirname, '../..'))
 
 const SOURCE_EXT = new Set(['.ts', '.tsx', '.js', '.mjs', '.cts', '.mts'])
+// R7 also reads the helpers a Package test can load (ADR-0027 D9).
+const CODE_EXT = new Set([...SOURCE_EXT, '.cjs', '.jsx'])
 const SKIP_DIRS = new Set([
   'node_modules',
   'dist',
@@ -36,12 +41,18 @@ const SKIP_DIRS = new Set([
   '.turbo',
   'build',
 ])
+// R7 skips only the directories `.gitignore` keeps untracked: `build/` is not one of them.
+const R7_SKIP_DIRS = new Set([...SKIP_DIRS].filter((dir) => dir !== 'build'))
+// A network URL names no checkout file; a `file:` URL is read as the path it holds. A bounded
+// scheme keeps the scan linear on long lines.
+const NETWORK_URL = /\b(?!file:)[a-z][a-z0-9+.-]{0,31}:\/\/[^\s'"`]*/gi
 
 /** Bare specifiers forbidden under apps/example-web (R4). */
 const WORKER_BAR_IMPORTS = new Set(['cloudflare:workers', 'cloudflare:email'])
 
 const KIT_EXEMPTIONS_REL = join('config', 'kit', 'import-boundary-exemptions.txt')
 const PRODUCT_EXEMPTIONS_REL = join('config', 'product', 'import-boundary-exemptions.txt')
+const ZONES_REL = join('config', 'kit', 'zero-edit-zones.json')
 
 type Zone = 'package' | 'example-web' | 'example-api' | 'other-app' | 'outside'
 
@@ -63,7 +74,13 @@ function isSourceFile(name: string): boolean {
   return SOURCE_EXT.has(name.slice(dot))
 }
 
-function walkSources(dir: string, out: string[]): void {
+/** R7 reads every Package code file: a test or fixture may not reach an omittable Kit App either. */
+function isCodeFile(name: string): boolean {
+  const dot = name.lastIndexOf('.')
+  return dot >= 0 && CODE_EXT.has(name.slice(dot))
+}
+
+function walkSources(dir: string, out: string[], accept = isSourceFile, skip = SKIP_DIRS): void {
   if (!existsSync(dir)) return
   let entries: string[]
   try {
@@ -72,7 +89,7 @@ function walkSources(dir: string, out: string[]): void {
     return
   }
   for (const ent of entries) {
-    if (SKIP_DIRS.has(ent)) continue
+    if (skip.has(ent)) continue
     const abs = join(dir, ent)
     let st: ReturnType<typeof statSync>
     try {
@@ -80,9 +97,42 @@ function walkSources(dir: string, out: string[]): void {
     } catch {
       continue
     }
-    if (st.isDirectory()) walkSources(abs, out)
-    else if (st.isFile() && isSourceFile(ent)) out.push(abs)
+    if (st.isDirectory()) walkSources(abs, out, accept, skip)
+    else if (st.isFile() && accept(ent)) out.push(abs)
   }
+}
+
+/**
+ * R7: a literal path into `apps/<kit app>` (ADR-0027 D9): after normalization it starts at the Kit
+ * root, directly, after `/` or `../` steps, or after the checkout's absolute path. So `apps//x`,
+ * `apps/./x`, `apps/y/../x` and `../../apps/x` name `apps/x`; a network URL or a Package-local
+ * `./fixtures/apps/x` does not. Lexical: a path built at runtime or escaped escapes it.
+ */
+function kitAppPathViolations(root: string, kitApps: string[]): Violation[] {
+  const names = kitApps.map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')
+  const kitApp = new RegExp(`^(?:/|(?:\\.\\./)*)(apps/(?:${names}))(?:/|$)`)
+  const checkout = `${realpathSync(root).split(sep).join('/')}/`
+  const kitAppIn = (text: string): string | undefined => {
+    for (const [run] of text.replace(NETWORK_URL, ' ').matchAll(/[\w./-]+/g)) {
+      if (!run.includes('apps/')) continue
+      const path = posix.normalize(run)
+      const hit = kitApp.exec(path.startsWith(checkout) ? path.slice(checkout.length) : path)?.[1]
+      if (hit) return hit
+    }
+  }
+  const files: string[] = []
+  walkSources(join(root, 'packages'), files, isCodeFile, R7_SKIP_DIRS)
+  const violations: Violation[] = []
+  for (const abs of files) {
+    const file = relPosix(root, abs)
+    readFileSync(abs, 'utf8')
+      .split('\n')
+      .forEach((text, i) => {
+        const hit = kitAppIn(text)
+        if (hit) violations.push({ file, line: i + 1, specifier: hit, rule: 'R7' })
+      })
+  }
+  return violations
 }
 
 function loadPackageManifest(pkgJsonPath: string): { name: string; exports: unknown } | null {
@@ -539,51 +589,71 @@ function classify(
   return null
 }
 
+function fileImportViolations(
+  abs: string,
+  root: string,
+  workspace: WorkspaceEntry[],
+  exempt: Set<string>,
+): Violation[] {
+  const importerZone = zoneOfPath(abs, root)
+  if (importerZone === 'outside') return []
+  let content: string
+  try {
+    content = readFileSync(abs, 'utf8')
+  } catch {
+    return []
+  }
+  const rel = relPosix(root, abs)
+  const violations: Violation[] = []
+  for (const hit of extractImports(content, rel)) {
+    const resolved = resolveSpecifier(hit.specifier, abs, workspace)
+    const v = classify(hit, importerZone, resolved, root, workspace)
+    if (v && (v.rule === 'R6' || !exempt.has(rel))) violations.push(v)
+  }
+  return violations
+}
+
 export function scanRoot(root: string = ROOT): {
   violations: Violation[]
   exemptionErrors: string[]
+  zonesError: string | null
   filesScanned: number
 } {
+  let kitApps: string[]
+  try {
+    kitApps = kitAppNames(join(root, ZONES_REL))
+  } catch (e) {
+    const zonesError = `${ZONES_REL}: ${e instanceof Error ? e.message : String(e)}`
+    return { violations: [], exemptionErrors: [], zonesError, filesScanned: 0 }
+  }
   const workspace = loadWorkspaceMap(root)
   const exemptions = loadExemptions(root)
   if (!exemptions.ok) {
-    return { violations: [], exemptionErrors: exemptions.errors, filesScanned: 0 }
+    return { violations: [], exemptionErrors: exemptions.errors, zonesError: null, filesScanned: 0 }
   }
 
   const files: string[] = []
   walkSources(join(root, 'packages'), files)
   walkSources(join(root, 'apps'), files)
 
-  const violations: Violation[] = []
+  const violations = kitAppPathViolations(root, kitApps)
+  for (const abs of files)
+    violations.push(...fileImportViolations(abs, root, workspace, exemptions.paths))
 
-  for (const abs of files) {
-    const rel = relPosix(root, abs)
-
-    const importerZone = zoneOfPath(abs, root)
-    if (importerZone === 'outside') continue
-
-    let content: string
-    try {
-      content = readFileSync(abs, 'utf8')
-    } catch {
-      continue
-    }
-
-    for (const hit of extractImports(content, rel)) {
-      const resolved = resolveSpecifier(hit.specifier, abs, workspace)
-      const v = classify(hit, importerZone, resolved, root, workspace)
-      if (v && (v.rule === 'R6' || !exemptions.paths.has(rel))) violations.push(v)
-    }
-  }
-
-  return { violations, exemptionErrors: [], filesScanned: files.length }
+  return { violations, exemptionErrors: [], zonesError: null, filesScanned: files.length }
 }
 
 function main(): void {
   const started = performance.now()
   console.log(`import-boundary — root=${ROOT}`)
 
-  const { violations, exemptionErrors, filesScanned } = scanRoot(ROOT)
+  const { violations, exemptionErrors, zonesError, filesScanned } = scanRoot(ROOT)
+
+  if (zonesError) {
+    console.error(`CONFIG: ${zonesError}`)
+    console.error('\nimport-boundary: R7 cannot name the Kit Apps (exit 2)')
+    process.exit(2)
+  }
 
   if (exemptionErrors.length > 0) {
     for (const e of exemptionErrors) console.error(`CONFIG: ${e}`)

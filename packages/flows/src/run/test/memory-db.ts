@@ -1,11 +1,9 @@
 /**
  * SQLite-backed D1-compatible binding for @kit/flows/run driver tests.
- * Migrations SSoT: apps/example-api/migrations.
+ * Kit SQL source: packages/db/kit-schema (ADR-0027 D9).
  */
 
-import { readdirSync, readFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { kitSchemaFiles, readKitSchemaSql } from '@kit/db/kit-schema'
 import { createSqliteD1 } from '@kit/db/testing'
 import Database from 'better-sqlite3'
 import { onTestFinished } from 'vitest'
@@ -21,16 +19,8 @@ function closeAfterTest(sqlite: Database.Database): () => void {
   return close
 }
 
-const __dirname = dirname(fileURLToPath(import.meta.url))
-
 function applyMigrations(sqlite: Database.Database) {
-  const migDir = join(__dirname, '../../../../../apps/example-api/migrations')
-  const files = readdirSync(migDir)
-    .filter((f) => f.endsWith('.sql'))
-    .sort()
-  for (const name of files) {
-    sqlite.exec(readFileSync(join(migDir, name), 'utf8'))
-  }
+  for (const name of kitSchemaFiles()) sqlite.exec(readKitSchemaSql(name))
 }
 
 type MemoryDb = D1Database & { close(): void }

@@ -2,7 +2,7 @@
  * Better Auth Drizzle SQLite/D1 tables (ADR-0008 D6).
  *
  * SQL identity is catalog `id` + `kitSha256` (`config/kit/kit-schema-modules.json`).
- * `apps/example-api/migrations/*` is the dogfood wrangler journal, not a clone template.
+ * Kit SQL source: `packages/db/kit-schema/*` (ADR-0027 D9), not a clone template.
  * This module is the Drizzle companion — products import `@kit/auth/schema`.
  */
 import { relations, sql } from 'drizzle-orm'

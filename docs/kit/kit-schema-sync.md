@@ -6,8 +6,8 @@
 
 ## Source bytes
 
-Identity is the catalog's **module `id` + `kitSha256`**, not the example-api `NNNN_` filename. Sync hashes its `source_root` (today `apps/example-api/migrations/*`, Wrangler's apply path, not a clone template).
-`packages/*/migrations/` hold READMEs only; don't copy them or point Wrangler at them. `@kit/auth` does not export `./migrations/*`. `bun run wrangler-migrations:check` rejects any Wrangler `migrations_dir` under `packages/`.
+Identity is the catalog's **module `id` + `kitSha256`**, not the example-api `NNNN_` filename. Sync hashes its `source_root`, `packages/db/kit-schema/*`, which no Wrangler configuration applies; the `example-api` journal holds byte-identical copies.
+`packages/*/migrations/` hold READMEs only, and `@kit/auth` does not export `./migrations/*`; `bun run wrangler-migrations:check` rejects any Wrangler `migrations_dir` under `packages/`.
 
 The `tasks` set adds `kit_tasks_stage_org_guard` for stage ownership and includes the `0019` contract. Neither proves remote application. Follow expand/deploy/contract ordering and inspect purge counts before authorized contract apply. FK rebuilds in `apps/example-api/migrations-pending/` aren't journaled, catalogued or synced; their headers specify per-database counts, approvals and promotion.
 
@@ -66,7 +66,7 @@ If you cloned the dogfood app: run `--adopt` **immediately**, then follow the ex
 | `--adopt` selected module not present (sha/header miss)                                                | **Fail** — lists unmatched ids; does not write a partial manifest                                                                                                    |
 | `--adopt`, missing manifest, or `sets` absent, and an unclaimed file matches an unselected catalog set | **Fail** — prints `run without --adopt: --modules <union>`. That command records present files and appends missing ids. `--adopt` cannot, because it does not append |
 | Manifest missing, or `modules` not an object, while a `-- kit-schema:` file exists                     | **Fail** — does not rebuild a core-only manifest                                                                                                                     |
-| Target resolves to `apps/example-*`                                                                    | **Fail** — example-api **is** the applied SSoT                                                                                                                       |
+| Target resolves to a Kit App (an `apps/<name>/` prefix of `config/kit/zero-edit-zones.json`)           | **Fail** — a Kit App journal is applied SSoT, never a sync target                                                                                                    |
 | Dest `NNNN_kit_<id>.sql` already exists                                                                | **Fail**                                                                                                                                                             |
 | Kit band `0001`–`0999` exhausted                                                                       | **Fail**                                                                                                                                                             |
 | Explicit `--modules` omits a set still listed in `sets` that has catalog ids absent from `modules`     | **Fail** — names those ids; does not write a partial selection                                                                                                       |

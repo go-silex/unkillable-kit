@@ -5,10 +5,15 @@ import { createHash } from 'node:crypto'
 import {
   appendFileSync,
   copyFileSync,
+  cpSync,
+  existsSync,
+  linkSync,
   mkdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
@@ -20,11 +25,19 @@ import { chomp, createSuite, run, tempDir } from './lib/self-test'
 const kitRoot = resolve(import.meta.dir, '../..')
 const check = join(kitRoot, 'scripts/kit/check-migrations-contract.ts')
 const config = join(kitRoot, 'config/kit/bunfig.gates.toml')
+// Literal kitRoot paths: select-tooling bounds which live inputs this suite reads.
+const realCatalog = join(kitRoot, 'config/kit/kit-schema-modules.json')
+const realRegister = join(kitRoot, 'config/kit/migrations-contract-grandfathered.txt')
+const realZones = join(kitRoot, 'config/kit/zero-edit-zones.json')
+const realSource = join(kitRoot, 'packages/db/kit-schema')
 assert.ok(statSync(check).isFile(), `missing ${check}`)
 const env = hermeticGitEnv()
 const tmp = tempDir('migrations-contract.')
 const suite = createSuite('migrations contract self-test')
 const M = 'apps/example-api/migrations'
+const S = 'packages/db/kit-schema'
+const CATALOG = 'config/kit/kit-schema-modules.json'
+const REGISTER = 'config/kit/migrations-contract-grandfathered.txt'
 const UNKNOWN_SHA = '0123456789abcdef0123456789abcdef01234567'
 
 function sha256(path: string) {
@@ -48,7 +61,33 @@ function plant(tree: string, path: string, body: string) {
   writeFileSync(file, `${body}\n`)
 }
 
-// A released example-api base with notes(id PK, body, email UNIQUE) and v_notes.
+/** A Kit module as the Kit ships one: source bytes, a byte-identical journal copy, a catalog entry. */
+function kitModule(tree: string, id: string, file: string, sql: string) {
+  plant(tree, `${S}/${file}`, sql)
+  plant(tree, `${M}/${file}`, sql)
+  const path = join(tree, CATALOG)
+  const modules: { id: string }[] = existsSync(path)
+    ? JSON.parse(readFileSync(path, 'utf8')).modules
+    : []
+  const kitSha256 = sha256(join(tree, S, file))
+  const entry = { id, file, set: 'core', kitSha256 }
+  plant(
+    tree,
+    CATALOG,
+    JSON.stringify({ version: 1, source_root: S, modules: [...modules, entry] }, null, 2),
+  )
+}
+
+function initRepo(tree: string) {
+  const init = run('git', ['init', '-q', '-b', 'main', tree], { env })
+  assert.equal(init.code, 0, init.stderr)
+  git(tree, 'config', 'user.email', 'kit@example.com')
+  git(tree, 'config', 'user.name', 'kit')
+  git(tree, 'config', 'commit.gpgsign', 'false')
+  commit(tree, '-m', 'base')
+}
+
+// A released example-api base with notes(id PK, body, email UNIQUE) and v_notes, as Kit module init.
 function newTree(name: string) {
   const tree = join(tmp, name)
   plant(
@@ -56,24 +95,26 @@ function newTree(name: string) {
     'apps/example-api/wrangler.toml',
     'name = "example-api"\n[[d1_databases]]\nbinding = "DB"',
   )
-  plant(
+  kitModule(
     tree,
-    `${M}/0001_init.sql`,
+    'init',
+    '0001_init.sql',
     `CREATE TABLE "notes" ("id" text PRIMARY KEY, "body" text, "email" text UNIQUE);
 CREATE VIEW "v_notes" AS SELECT "id" FROM "notes";`,
   )
-  mkdirSync(join(tree, 'config/kit'), { recursive: true })
-  writeFileSync(join(tree, 'config/kit/migrations-contract-grandfathered.txt'), '')
-  copyFileSync(
-    join(kitRoot, 'config/kit/zero-edit-zones.json'),
-    join(tree, 'config/kit/zero-edit-zones.json'),
-  )
-  const init = run('git', ['init', '-q', '-b', 'main', tree], { env })
-  assert.equal(init.code, 0, init.stderr)
-  git(tree, 'config', 'user.email', 'kit@example.com')
-  git(tree, 'config', 'user.name', 'kit')
-  git(tree, 'config', 'commit.gpgsign', 'false')
-  commit(tree, '-m', 'base')
+  writeFileSync(join(tree, REGISTER), '')
+  copyFileSync(realZones, join(tree, 'config/kit/zero-edit-zones.json'))
+  initRepo(tree)
+  return tree
+}
+
+/** The Kit's own catalog, source and register: what a Product inherits. */
+function realKitTree(name: string) {
+  const tree = join(tmp, name)
+  cpSync(realCatalog, join(tree, CATALOG))
+  cpSync(realRegister, join(tree, REGISTER))
+  cpSync(realZones, join(tree, 'config/kit/zero-edit-zones.json'))
+  cpSync(realSource, join(tree, S), { recursive: true, verbatimSymlinks: true })
   return tree
 }
 
@@ -98,17 +139,6 @@ function caseSql(name: string, want: number, sql: string, marker = '') {
   const tree = newTree(name)
   plant(tree, `${M}/0002_change.sql`, sql)
   expect(name, want, tree, marker)
-}
-
-function catalog(tree: string, id: string, file: string, source: string) {
-  plant(
-    tree,
-    'config/kit/kit-schema-modules.json',
-    JSON.stringify({
-      version: 1,
-      modules: [{ id, file, kitSha256: sha256(source) }],
-    }),
-  )
 }
 
 function headedCopy(id: string, sourcePath: string, source: string) {
@@ -576,20 +606,22 @@ DROP TABLE "jobs";`,
   expect('an unparseable wrangler config fails closed', 1, tree, 'unparseable')
 
   // A catalog copy (four header lines and the kit bytes) is judged at its source.
-  tree = newTree('kit-module-copy')
-  plant(
-    tree,
-    'apps/acme-api/migrations/0001_kit_init.sql',
-    'CREATE TABLE "api_keys" ("id" text, "org" text);',
-  )
-  const kitSource = join(tmp, 'kit-source.sql')
-  writeFileSync(kitSource, 'DROP TABLE "api_keys";\n')
   const id = 'api_keys_rebuild'
-  const moduleFile = '0015_x.sql'
-  const headed = headedCopy(id, `${M}/${moduleFile}`, kitSource)
+  const moduleFile = '0003_api_keys_rebuild.sql'
+  const apiKeys = 'CREATE TABLE "api_keys" ("id" text, "org" text);'
+  /** A destructive Kit module, grandfathered at its journal path like 0015. */
+  const rebuildModule = (tree: string) => {
+    kitModule(tree, 'api_keys', '0002_api_keys.sql', apiKeys)
+    kitModule(tree, id, moduleFile, 'DROP TABLE "api_keys";')
+    pin(tree, 'kit', `${M}/${moduleFile}`)
+    return join(tree, S, moduleFile)
+  }
+  tree = newTree('kit-module-copy')
+  let kitSource = rebuildModule(tree)
+  const headed = headedCopy(id, `${S}/${moduleFile}`, kitSource)
+  plant(tree, 'apps/acme-api/migrations/0001_kit_init.sql', apiKeys)
   const productCopy = join(tree, 'apps/acme-api/migrations/0002_kit_api_keys_rebuild.sql')
   writeFileSync(productCopy, headed)
-  catalog(tree, id, moduleFile, kitSource)
   expect('a headed kit-schema-sync copy of a catalog module passes', 0, tree)
   appendFileSync(productCopy, '-- product edit\n')
   expect(
@@ -601,17 +633,13 @@ DROP TABLE "jobs";`,
 
   // The starter is a kit app but its canonical copies are still judged at source.
   tree = newTree('starter-kit-module-copy')
+  kitSource = rebuildModule(tree)
   plant(
     tree,
     'apps/starter-api/wrangler.toml',
     'name = "starter-api"\n[[d1_databases]]\nbinding = "DB"',
   )
-  plant(
-    tree,
-    'apps/starter-api/migrations/0001_init.sql',
-    'CREATE TABLE "api_keys" ("id" text, "org" text);',
-  )
-  catalog(tree, id, moduleFile, kitSource)
+  plant(tree, 'apps/starter-api/migrations/0001_init.sql', apiKeys)
   const starterCopy = join(tree, 'apps/starter-api/migrations/0002_kit_api_keys_rebuild.sql')
   writeFileSync(starterCopy, headed)
   expect('starter: headed catalog copy passes', 0, tree)
@@ -625,25 +653,143 @@ DROP TABLE "jobs";`,
   )
   expect('starter: malformed header is judged', 1, tree, '0002_kit_api_keys_rebuild.sql')
 
-  tree = newTree('kit-source-in-catalog')
-  const drop = `${M}/0002_drop.sql`
-  plant(tree, drop, 'DROP VIEW "v_notes";')
-  const listedSource = join(tree, drop)
-  catalog(tree, 'x', '0002_drop.sql', listedSource)
-  expect(
-    'a kit source module is checked even though the catalog lists it',
-    1,
-    tree,
-    'view v_notes is gone',
+  // ADR-0027 D9: the Kit SQL source is its own required chain, never a catalog copy of itself.
+  const sourceDrop = `${S}/0002_drop.sql\n  view v_notes is gone`
+  tree = newTree('kit-source-judged')
+  kitModule(tree, 'x', '0002_drop.sql', 'DROP VIEW "v_notes";')
+  expect('kit: a destructive unmarked source module fails', 1, tree, sourceDrop)
+  pin(tree, 'kit', `${M}/0002_drop.sql`)
+  expect('a source module pinned at its journal path is grandfathered', 0, tree)
+  writeFileSync(join(tree, REGISTER), '')
+  plant(tree, 'config/product/inheritance.json', '{"version":1}')
+  writeFileSync(
+    join(tree, M, '0002_drop.sql'),
+    headedCopy('x', `${S}/0002_drop.sql`, join(tree, S, '0002_drop.sql')),
   )
-  writeFileSync(listedSource, headedCopy('x', drop, listedSource))
   expect(
     'a headed copy in another kit app remains independently checked',
     1,
     tree,
-    'view v_notes is gone',
+    `${M}/0002_drop.sql\n  view v_notes is gone`,
+  )
+  rmSync(join(tree, 'apps'), { recursive: true })
+  expect('product without example-api: the source is still judged', 1, tree, sourceDrop)
+
+  // A contract the Kit journal applied before the move keeps its verdict at the journal path.
+  tree = newTree('source-released-at-journal')
+  plant(tree, `${M}/0002_drop.sql`, markedDrop(UNKNOWN_SHA))
+  commit(tree, '-m', 'applied contract')
+  git(tree, 'update-ref', 'refs/remotes/origin/deploy/main', 'HEAD')
+  kitModule(tree, 'drop', '0002_drop.sql', markedDrop(UNKNOWN_SHA))
+  expect('kit: a source contract the journal already applied passes', 0, tree)
+
+  tree = newTree('kit-source-config')
+  plant(tree, `${S}/0002_extra.sql`, 'CREATE TABLE "extra" ("id" text);')
+  expect('an uncatalogued source file fails', 1, tree, 'uncatalogued file in the Kit SQL source')
+  rmSync(join(tree, S, '0002_extra.sql'))
+  appendFileSync(join(tree, S, '0001_init.sql'), '-- edited\n')
+  expect(
+    'a source file off its kitSha256 fails',
+    1,
+    tree,
+    'differs from the kitSha256 of module init',
+  )
+  rmSync(join(tree, S), { recursive: true })
+  expect(
+    'a missing source fails closed',
+    1,
+    tree,
+    'config error: packages/db/kit-schema: the Kit SQL source',
+  )
+  rmSync(join(tree, CATALOG))
+  expect('a missing catalog fails closed', 1, tree, `config error: ${CATALOG}: missing`)
+
+  // The source is Package data holding its own bytes (ADR-0027 D9): no link, no App path.
+  const linked = `${S}/0001_init.sql\n  is not a regular file`
+  tree = newTree('kit-source-link')
+  rmSync(join(tree, S, '0001_init.sql'))
+  symlinkSync(join('../../..', M, '0001_init.sql'), join(tree, S, '0001_init.sql'))
+  expect('kit: a source file linked to its journal copy fails', 1, tree, linked)
+  plant(tree, 'config/product/inheritance.json', '{"version":1}')
+  rmSync(join(tree, 'apps'), { recursive: true })
+  expect('product without example-api: a dangling source link fails', 1, tree, linked)
+  const ownCopy = `${M}/0001_init.sql\n  is not its own regular file`
+  tree = newTree('kit-journal-link')
+  rmSync(join(tree, M, '0001_init.sql'))
+  symlinkSync(join('../../..', S, '0001_init.sql'), join(tree, M, '0001_init.sql'))
+  expect('kit: a journal copy linked to the source fails', 1, tree, ownCopy)
+  rmSync(join(tree, M, '0001_init.sql'))
+  linkSync(join(tree, S, '0001_init.sql'), join(tree, M, '0001_init.sql'))
+  expect('kit: a journal copy hard-linked to the source fails', 1, tree, ownCopy)
+  tree = newTree('kit-journal-dir-link')
+  renameSync(join(tree, M), join(tree, 'journal-copy'))
+  symlinkSync(join('../..', 'journal-copy'), join(tree, M))
+  expect(
+    'kit: a journal reached through a symlink fails',
+    1,
+    tree,
+    'Kit journal is reached through',
+  )
+  tree = newTree('kit-source-dir-link')
+  renameSync(join(tree, S), join(tree, 'elsewhere'))
+  symlinkSync(join('../..', 'elsewhere'), join(tree, S))
+  expect('a source reached through a symlink fails', 1, tree, 'reached through a symlink')
+  // The gate judges the directory @kit/db/kit-schema reads, never another copy.
+  const notSource = `is not ${S}, the directory @kit/db/kit-schema reads`
+  for (const [label, root] of [
+    ['the App journal', M],
+    ['another Package directory', 'packages/db/alternate'],
+  ]) {
+    tree = newTree(`kit-source-root-${label.split(' ').at(-1)}`)
+    cpSync(join(tree, S), join(tree, root), { recursive: true, force: false })
+    const moved = { ...JSON.parse(readFileSync(join(tree, CATALOG), 'utf8')), source_root: root }
+    plant(tree, CATALOG, JSON.stringify(moved))
+    expect(`a source_root naming ${label} fails`, 1, tree, notSource)
+  }
+
+  // Kit only: the journal holds a byte-identical copy of every catalogued module.
+  tree = newTree('kit-journal-copy')
+  appendFileSync(join(tree, M, '0001_init.sql'), '-- edited\n')
+  expect(
+    'kit: a journal copy that differs from the source fails',
+    1,
+    tree,
+    'differs from the Kit SQL source',
+  )
+  plant(tree, 'config/product/inheritance.json', '{"version":1}')
+  expect('product: the journal is not compared with the source', 0, tree)
+  rmSync(join(tree, 'config/product'), { recursive: true })
+  rmSync(join(tree, M, '0001_init.sql'))
+  expect(
+    'kit: a catalogued module missing from the journal fails',
+    1,
+    tree,
+    'module init is missing',
   )
 
+  // The Kit's real catalog, source and register: 0015 grandfathered, 0019 released.
+  const modules = JSON.parse(readFileSync(realCatalog, 'utf8')).modules.length
+  tree = realKitTree('real-product')
+  plant(tree, 'config/product/inheritance.json', '{"version":1}')
+  initRepo(tree)
+  expect(
+    'product without example-api: the real catalog passes unchanged',
+    0,
+    tree,
+    `OK (${modules} migration(s), 1 grandfathered`,
+  )
+  tree = realKitTree('real-kit')
+  cpSync(realSource, join(tree, M), { recursive: true, verbatimSymlinks: true })
+  initRepo(tree)
+  git(tree, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
+  expect(
+    'kit: the real catalog, source and journal pass unchanged',
+    0,
+    tree,
+    `OK (${2 * modules} migration(s), 2 grandfathered`,
+  )
+
+  const drop = `${M}/0002_drop.sql`
   // Roxabi/roxabi-boilerplate-cf#591 — empty baseline is an initial snapshot only when the raw
   // worktree bytes match a reachable parentless commit. Not a deploy proof.
   tree = newTree('snapshot-root')

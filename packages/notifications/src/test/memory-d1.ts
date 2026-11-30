@@ -1,16 +1,9 @@
-import { readdirSync, readFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { kitSchemaFiles, readKitSchemaSql } from '@kit/db/kit-schema'
 import { createSqliteD1, type SqliteD1 } from '@kit/db/testing'
 import Database from 'better-sqlite3'
 import { type DrizzleD1Database, drizzle } from 'drizzle-orm/d1'
 import { onTestFinished } from 'vitest'
 import { notificationsDrizzleSchema } from '../drizzle-schema'
-
-const migrations = join(
-  dirname(fileURLToPath(import.meta.url)),
-  '../../../../apps/example-api/migrations',
-)
 
 interface MemoryD1 {
   db: DrizzleD1Database<typeof notificationsDrizzleSchema>
@@ -30,11 +23,7 @@ export function createMemoryD1(): MemoryD1 {
   }
   onTestFinished(close)
   sqlite.pragma('foreign_keys = ON')
-  for (const file of readdirSync(migrations)
-    .filter((name) => name.endsWith('.sql'))
-    .sort()) {
-    sqlite.exec(readFileSync(join(migrations, file), 'utf8'))
-  }
+  for (const file of kitSchemaFiles()) sqlite.exec(readKitSchemaSql(file))
   const boundParams: number[] = []
   const d1 = createSqliteD1(sqlite, {
     onBind: (count) => {

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "source_root": "apps/example-api/migrations",
+  "source_root": "packages/db/kit-schema",
   "modules": [
     {
       "id": "init",

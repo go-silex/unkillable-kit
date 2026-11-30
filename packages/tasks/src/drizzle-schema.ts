@@ -1,6 +1,6 @@
 /**
  * ADR-0007 task board Drizzle tables; tenancy shape in its D2.
- * Applied SQL SSoT: apps/example-api/migrations/* (dogfood tranche), 0013 + 0018.
+ * Kit SQL source: packages/db/kit-schema/* (ADR-0027 D9), 0013 + 0018.
  */
 import { integer, primaryKey, sqliteTable, text, unique } from 'drizzle-orm/sqlite-core'
 

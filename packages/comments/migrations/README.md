@@ -6,5 +6,6 @@ SQL identity is catalog **module `id` + `kitSha256`**
 (`config/kit/kit-schema-modules.json`). Products sync via
 `scripts/kit/kit-schema-sync.sh`.
 
-`apps/example-api/migrations/*` is the **dogfood wrangler journal**.
+The Kit SQL source is `packages/db/kit-schema/*` (ADR-0027 D9).
+`apps/example-api/migrations/*` is the **dogfood wrangler journal**, with byte-identical copies.
 Do **not** `wrangler d1 migrations apply` this directory.

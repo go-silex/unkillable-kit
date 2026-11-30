@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { chomp, createSuite, run, tempDir } from './lib/self-test'
 
@@ -46,6 +46,11 @@ function seedWorkspace(base: string) {
   put(base, 'apps/example-web/src/index.ts', 'export const web = 1\n')
   put(base, 'apps/example-api/src/index.ts', 'export const api = 1\n')
   put(base, 'config/kit/import-boundary-exemptions.txt', '# test exemptions\n')
+  put(
+    base,
+    'config/kit/zero-edit-zones.json',
+    '{ "protected_prefixes": ["packages/", "apps/example-api/", "apps/example-web/", "apps/mcp-example/", "apps/starter-api/"] }\n',
+  )
 }
 
 console.log('== CP-IMPORT self-test ==')
@@ -438,6 +443,82 @@ import '@kit/core/tool/exact'
   const pabs = join(tmp, 'pabs')
   seedWorkspace(pabs)
   assertCase('10 product file absent → 0', 0, pabs)
+
+  // --- R7 Package code names no Kit App by literal path: tests and comments included ---
+  const r7 = join(tmp, 'r7')
+  seedWorkspace(r7)
+  put(
+    r7,
+    'packages/core/src/db.test.ts',
+    "const sql = readFileSync(new URL('../../../apps/example-api/migrations/0001_init.sql', import.meta.url))\n",
+  )
+  assertCase('11a R7 App path in a Package test → 1', 1, r7, 'R7 packages/core/src/db.test.ts:1')
+  put(
+    r7,
+    'config/kit/import-boundary-exemptions.txt',
+    'packages/core/src/db.test.ts  # R7 takes no exemption\n',
+  )
+  assertCase('11b R7 ignores exemptions → 1', 1, r7, 'R7')
+  const r7comment = join(tmp, 'r7comment')
+  seedWorkspace(r7comment)
+  put(r7comment, 'packages/core/src/fixture.test-support.ts', '/** see apps/mcp-example */\n')
+  assertCase('11c R7 App path in a comment → 1', 1, r7comment, 'R7 .* → apps/mcp-example$')
+  const r7spelled = join(tmp, 'r7spelled')
+  seedWorkspace(r7spelled)
+  put(
+    r7spelled,
+    'packages/core/src/manifest.test.ts',
+    [
+      "const doubled = 'apps//starter-api/package.json'",
+      "const dotted = 'apps/./starter-api/package.json'",
+      "const climbed = 'apps/fixture-api/../starter-api/package.json'",
+      '',
+    ].join('\n'),
+  )
+  put(r7spelled, 'packages/core/test/helper.cjs', "require('../../../apps/starter-api/x')\n")
+  put(
+    r7spelled,
+    'packages/core/src/build/reader.test.ts',
+    "const toml = new URL('../../../../apps/starter-api/wrangler.toml', import.meta.url)\n",
+  )
+  put(r7spelled, 'packages/core/build/fixture.ts', "export const app = '../../apps/starter-api'\n")
+  put(
+    r7spelled,
+    'packages/core/src/checkout.test.ts',
+    `const toml = new URL('file://${realpathSync(r7spelled)}/apps/starter-api/wrangler.toml')\n`,
+  )
+  for (const [name, marker] of [
+    ['doubled slash', 'R7 packages/core/src/manifest.test.ts:1 → apps/starter-api$'],
+    ['dot segment', 'R7 packages/core/src/manifest.test.ts:2 → apps/starter-api$'],
+    ['parent segment', 'R7 packages/core/src/manifest.test.ts:3 → apps/starter-api$'],
+    ['.cjs helper', 'R7 packages/core/test/helper.cjs:1 → apps/starter-api$'],
+    ['nested build directory', 'R7 packages/core/src/build/reader.test.ts:1 → apps/starter-api$'],
+    ['Package build directory', 'R7 packages/core/build/fixture.ts:1 → apps/starter-api$'],
+    ['file URL into the checkout', 'R7 packages/core/src/checkout.test.ts:1 → apps/starter-api$'],
+  ])
+    assertCase(`11f R7 ${name} names the Kit App → 1`, 1, r7spelled, marker)
+  const r7ok = join(tmp, 'r7ok')
+  seedWorkspace(r7ok)
+  put(
+    r7ok,
+    'packages/core/src/paths.test.ts',
+    [
+      "const synthetic = 'apps/fixture-api/wrangler.toml'",
+      "const product = 'apps/acme-api/migrations'",
+      "const longer = 'apps/example-api-fixture/x'",
+      "const prefixed = 'myapps/example-api'",
+      "const url = 'https://service.test/v1/apps/starter-api/jobs'",
+      "const ipv6 = new URL('http://[::1]/apps/starter-api/jobs')",
+      "const host = 'https://apps/starter-api'",
+      "const local = new URL('./fixtures/apps/starter-api/seed.sql', import.meta.url)",
+      '',
+    ].join('\n'),
+  )
+  put(r7ok, 'packages/core/dist/index.js', "// built from '../../apps/example-api/x'\n")
+  put(r7ok, 'packages/core/coverage/sorter.js', "// '../../apps/example-api/x'\n")
+  assertCase('11d R7 synthetic, Product, network URL, local and ignored paths → 0', 0, r7ok)
+  rmSync(join(r7ok, 'config/kit/zero-edit-zones.json'))
+  assertCase('11e R7 without zones fails closed → 2', 2, r7ok, 'zero-edit-zones.json')
 } finally {
   rmSync(tmp, { recursive: true, force: true })
 }

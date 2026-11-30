@@ -18,7 +18,7 @@ const CHECKER = 'check-wrangler-migrations-dir.ts'
 const APP = 'apps/foo-api'
 const CFG = `${APP}/wrangler.toml`
 const BAD = '../../packages/auth/migrations'
-const FORBIDDEN = 'packages/*/migrations are not the apply path'
+const FORBIDDEN = 'packages/ is never an apply path'
 const OK = 'check-wrangler-migrations-dir: OK'
 const binding = (dir?: string, name = 'foo-api', env = '') => `name = "${name}"
 [[d1_databases]]
@@ -61,6 +61,14 @@ suite('CP-KIT-SCHEMA wrangler migrations_dir', (tmp, test) => {
   const badToml = tree('bad-toml', 'packages/auth/migrations', APP)
   config(badToml, binding(BAD))
   check('toml packages/auth/migrations → 1', badToml, 1, FORBIDDEN)
+
+  // ADR-0027 D9: the Kit SQL source is Package data, never a Wrangler journal.
+  const source = tree('kit-source', 'packages/db/kit-schema', `${APP}/migrations`)
+  config(source, binding('../../packages/db/kit-schema'))
+  check('toml packages/db/kit-schema → 1', source, 1, FORBIDDEN)
+  const sourceEnv = tree('kit-source-env', 'packages/db/kit-schema', `${APP}/migrations`)
+  config(sourceEnv, binding('migrations', 'foo-api', envBinding('../../packages/db/kit-schema')))
+  check('env packages/db/kit-schema → 1', sourceEnv, 1, FORBIDDEN)
 
   for (const ext of ['jsonc', 'json']) {
     const root = tree(

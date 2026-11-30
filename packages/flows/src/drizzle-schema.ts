@@ -1,6 +1,6 @@
 /**
  * ADR-0005 flow plans/runs Drizzle tables.
- * Applied SQL SSoT: apps/example-api/migrations/0012_flows_plans_runs.sql + 0016_flows_run_approvals.sql + 0017_flow_run_events.sql.
+ * Kit SQL source: packages/db/kit-schema/0012_flows_plans_runs.sql + 0016_flows_run_approvals.sql + 0017_flow_run_events.sql.
  */
 import { foreignKey, integer, sqliteTable, text, unique } from 'drizzle-orm/sqlite-core'
 

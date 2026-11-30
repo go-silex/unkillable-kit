@@ -14,6 +14,11 @@
       "types": "./src/test/sqlite-d1.ts",
       "import": "./src/test/sqlite-d1.ts",
       "default": "./src/test/sqlite-d1.ts"
+    },
+    "./kit-schema": {
+      "types": "./src/kit-schema.ts",
+      "import": "./src/kit-schema.ts",
+      "default": "./src/kit-schema.ts"
     }
   },
   "scripts": {
