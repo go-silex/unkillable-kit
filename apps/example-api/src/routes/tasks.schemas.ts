@@ -1,5 +1,6 @@
-import { createRoute, z } from '@hono/zod-openapi'
+import { createRoute } from '@hono/zod-openapi'
 import { TASKS_MODULE_ID } from '@kit/tasks'
+import * as z from 'zod'
 import {
   authErrorResponses,
   notFoundErrorResponse,

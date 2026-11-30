@@ -1,6 +1,6 @@
-import { z } from '@hono/zod-openapi'
 import { AppError, decodeListCursor } from '@kit/core'
 import type { MiddlewareHandler } from 'hono'
+import * as z from 'zod'
 import type { AppEnv } from '../../types'
 import { epochMsSchema, rowIdSchema } from './shared.schemas'
 

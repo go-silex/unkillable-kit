@@ -1,5 +1,6 @@
-import { createRoute, OpenAPIHono, z } from '@hono/zod-openapi'
+import { createRoute, OpenAPIHono } from '@hono/zod-openapi'
 import { AppError } from '@kit/core'
+import * as z from 'zod'
 import { authErrorResponses, sessionOrKeySecurity } from '../lib/openapi'
 import { requireAuth } from '../middleware/require-auth'
 import type { AppEnv } from '../types'

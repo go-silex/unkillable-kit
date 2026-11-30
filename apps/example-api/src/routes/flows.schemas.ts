@@ -1,7 +1,8 @@
-import { createRoute, z } from '@hono/zod-openapi'
+import { createRoute } from '@hono/zod-openapi'
 import { AppError } from '@kit/core'
 import { FLOWS_MODULE_ID, TASK_RECEIPT_OUTCOMES } from '@kit/flows'
 import type { Context, Next } from 'hono'
+import * as z from 'zod'
 import {
   createPlanBodySchema,
   createRunBodySchema,

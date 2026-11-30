@@ -1,4 +1,4 @@
-import { z } from '@hono/zod-openapi'
+import * as z from 'zod'
 
 /** `inv_` + UUID hex without dashes — matches `newInviteId()`. */
 const INVITATION_ID_RE = /^inv_[0-9a-f]{32}$/
