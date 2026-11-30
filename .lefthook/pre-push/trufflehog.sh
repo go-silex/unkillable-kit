@@ -1,4 +1,3 @@
 #!/usr/bin/env bash
-# Pre-push gate: lefthook script, runs on every push (see lefthook.yml).
-set -euo pipefail
-exec bash scripts/kit/trufflehog-check.sh
+unset BUN_OPTIONS "${!BUN_CONFIG_@}"
+exec bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install scripts/kit/trufflehog-check.ts

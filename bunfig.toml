@@ -13,7 +13,7 @@
 # (measured 2026-11-26 with an empty cache: plain install, `--frozen-lockfile` and `bun add` in
 # the same workspace). Bun 1.4.0 re-checked them and failed with "blocked by minimum-release-age".
 # Installs that reproduce a reviewed lock keep `--minimum-release-age 0` as a guard against such a
-# Bun: ci.yml, scripts/kit/cf-builds/install-monorepo.ts, worktree-setup.sh.
+# Bun: ci.yml, scripts/kit/cf-builds/install-monorepo.ts, worktree-setup.ts.
 minimumReleaseAge = 259200
 
 # Exempt exact `name@version` entries only (including scoped names and prereleases):

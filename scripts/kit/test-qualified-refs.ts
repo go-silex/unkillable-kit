@@ -19,7 +19,7 @@ import { createSuite, run, tempDir } from './lib/self-test'
 const kitRoot = resolve(import.meta.dir, '../..')
 const scanner = join(kitRoot, 'scripts/kit/check-qualified-refs.ts')
 assert.ok(existsSync(scanner), `missing ${scanner}`)
-const hook = 'scripts/kit/lefthook-commit-msg.sh'
+const hook = 'scripts/kit/lefthook-commit-msg.ts'
 const commitlint = 'node_modules/.bin/commitlint'
 const lefthook = 'node_modules/.bin/lefthook'
 const gateConfig = 'config/kit/bunfig.gates.toml'
@@ -166,7 +166,8 @@ function shadowFixture(cwd: string, path: string, content: string) {
     [join(kitRoot, 'commitlint.config.ts'), 'commitlint.config.ts'],
     [join(kitRoot, 'scripts/kit/lib/bare-issue-ref.ts'), 'scripts/kit/lib/bare-issue-ref.ts'],
     [join(kitRoot, 'lefthook.yml'), 'lefthook.yml'],
-    [join(kitRoot, 'scripts/kit/lefthook-commit-msg.sh'), hook],
+    [join(kitRoot, 'scripts/kit/lib/hook-runtime.ts'), 'scripts/kit/lib/hook-runtime.ts'],
+    [join(kitRoot, 'scripts/kit/lefthook-commit-msg.ts'), hook],
   ]) {
     const dest = join(cwd, file)
     mkdirSync(dirname(dest), { recursive: true })
@@ -262,7 +263,7 @@ try {
   for (const [name, expected, message] of messages) {
     writeFileSync(messagePath, `${message}\n`)
     suite.test(`commitlint: ${name}`, () => {
-      const { code, stdout } = run('bash', [hook, messagePath], {
+      const { code, stdout } = run('bun', [...flags, '--no-install', hook, messagePath], {
         cwd: kitRoot,
         env,
         mergeOutput: true,
