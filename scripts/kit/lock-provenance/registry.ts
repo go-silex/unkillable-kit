@@ -12,7 +12,7 @@ import {
   registryIntegrity,
   validUnresolved,
 } from './metadata'
-import { lockPolicy } from './policy'
+import { isKitPolicy, lockPolicy } from './policy'
 import { npmSettings } from './registry-settings'
 import { ageSelection, releaseAge } from './release-age'
 import { type Registry, type Row, registryRows } from './selection'
@@ -124,7 +124,8 @@ function checkMetadata(
   }
   // Bun 1.4.5 bun.lock.rs:2602–2609 leaves old rows' defaults: no libc filter
   // (resolver_hooks.rs:882–894) and no blocked-script notice, not script permission
-  // (PackageInstaller.rs:2484–2513). With a known base, only old IDs get this allowance.
+  // (PackageInstaller.rs:2484–2513). With a known base, only old IDs get this allowance;
+  // the Kit gets none (checkRegistry).
   for (const field of ['libc', 'hasInstallScript']) {
     if (allowLegacyFields && !Object.hasOwn(row.info, field)) delete expected[field]
   }
@@ -245,12 +246,17 @@ export async function checkRegistry(root: string, all: boolean, options: Options
   }
   const queue = groups.values()
   let failure: unknown
+  // A Product takes Kit rows as new IDs, and Bun 1.4.2 drops both fields from every row
+  // it rewrites: the Kit lock must carry them whatever its base.
+  const kit = isKitPolicy(policy)
   function verifyTask({ row, verify, keepManifest, checkAge }: Task, packument: Dict) {
     if (verify || keepManifest) {
       const manifest = checkVersion(row, packument)
       if (keepManifest) parents.set(row.key, manifest)
-      if (verify)
-        checkMetadata(row, manifest, packages, placedNames, !base.packages || knownIds.has(row.id))
+      if (verify) {
+        const legacy = !kit && (!base.packages || knownIds.has(row.id))
+        checkMetadata(row, manifest, packages, placedNames, legacy)
+      }
     }
     if (checkAge) checkReleaseAge(row, packument, cutoff)
   }
