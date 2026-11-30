@@ -133,11 +133,7 @@ if (process.env.CF_STUB_CAPTURE_ERROR) {
 `,
   )
 
-  function run(entry: CfEntry, overrides: NodeJS.ProcessEnv = {}): CfResult {
-    const path = join(scripts, entry)
-    const [command, ...args] = entry.endsWith('.sh')
-      ? ['bash', path]
-      : [process.execPath, '--no-env-file', `--config=${join(fixture, config)}`, path]
+  function spawn(command: string, args: string[], overrides: NodeJS.ProcessEnv): CfResult {
     writeFileSync(log, '')
     const result = spawnSync(command, args, {
       cwd: TMP,
@@ -147,6 +143,22 @@ if (process.env.CF_STUB_CAPTURE_ERROR) {
     assert.ifError(result.error)
     assert.ok(result.status !== null, result.stderr)
     return { code: result.status, stdout: result.stdout, stderr: result.stderr }
+  }
+
+  function run(entry: CfEntry, overrides: NodeJS.ProcessEnv = {}): CfResult {
+    const path = join(scripts, entry)
+    return entry.endsWith('.sh')
+      ? spawn('bash', [path], overrides)
+      : spawn(
+          process.execPath,
+          ['--no-env-file', `--config=${join(fixture, config)}`, path],
+          overrides,
+        )
+  }
+
+  // A Product-owned Bash script in the fixture checkout, run the way a deploy command runs it.
+  function runProduct(path: string, args: string[], overrides: NodeJS.ProcessEnv = {}): CfResult {
+    return spawn('bash', [join(fixture, path), ...args], overrides)
   }
 
   function calls(...expected: string[]): void {
@@ -161,6 +173,7 @@ if (process.env.CF_STUB_CAPTURE_ERROR) {
     sha: git('rev-parse', 'HEAD'),
     git,
     run,
+    runProduct,
     calls,
   }
 }
