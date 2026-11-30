@@ -33,6 +33,10 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   otherwise. If the copy pins `actions/create-github-app-token` differently from the other
   workflows of its tree, align it: the check already refuses diverging pins of one action, and
   the template now carries the Kit's pin.
+- The merge gate writes text read from the GitHub API to the step log in one escaped form that
+  never reads as a workflow command, and forwards guard stderr as one line. Its authorization read
+  holds a PR whose comment history passes 1,000 comments or 11 list requests as unreadable, without
+  holding other PRs (go-silex/unkillable-kit#353). No Product action.
 
 ## unkillable-kit/v0.18.0 — 2026-11-30
 
