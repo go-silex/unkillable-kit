@@ -14,9 +14,9 @@
  * and Product workflows get the same rule. A step-level local action is read
  * from this tree only, spelled canonically and after its symlinks resolve:
  * when the tree does not hold it, or when a checkout of the job may load other
- * files (`repository`, `ref` or `path` other than their defaults, or any input
- * outside those that keep the commit's files as the tree holds them), the job
- * is refused because the action it runs cannot be verified.
+ * files (`repository`, `ref`, `path` or `clean` other than their defaults, or
+ * any input outside those that keep the commit's files as the tree holds
+ * them), the job is refused because the action it runs cannot be verified.
  * Remote actions, local non-composite actions, remote reusable workflows and
  * `run` steps that rewrite the workspace are not read.
  * No network access.
@@ -137,13 +137,13 @@ function inside(path: string): boolean {
 
 /**
  * Whether a relative action path names one place as the runner walks it. The runner splits on `/`
- * and `\` and opens the path through the filesystem, where a segment after a symlink can land
- * elsewhere than its lexical form: one spelling, without empty, `.` or `..` segments, keeps the
- * identity rules below exact.
+ * and `\` and opens the path as written through the filesystem, where a segment after a symlink can
+ * land elsewhere than its lexical form: one spelling, without whitespace, backslash, empty, `.` or
+ * `..` segments, keeps the identity rules below exact.
  */
 function canonical(path: string): boolean {
   return (
-    !path.includes('\\') &&
+    !/[\s\\]/.test(path) &&
     path.split('/').every((part) => part !== '' && part !== '.' && part !== '..')
   )
 }
@@ -304,7 +304,7 @@ function inputs(step: Record<string, unknown>, name: string): unknown[] {
     .map(([, value]) => value)
 }
 
-/** `actions/checkout` inputs that leave this commit's files at the workspace root as the tree holds them. */
+/** `actions/checkout` inputs that leave this commit's files at the workspace root as the tree holds them, whatever their value. */
 const CHECKOUT_KEEPS_TREE = new Set([
   'token',
   'ssh-key',
@@ -312,13 +312,27 @@ const CHECKOUT_KEEPS_TREE = new Set([
   'ssh-strict',
   'ssh-user',
   'persist-credentials',
-  'clean',
   'filter',
   'fetch-depth',
   'fetch-tags',
   'show-progress',
   'submodules',
   'set-safe-directory',
+])
+
+/** `actions/checkout` inputs that keep the tree only at their default; `clean: false` can keep files a reused workspace holds. */
+const CHECKOUT_DEFAULTS = new Map<string, (value: unknown) => boolean>([
+  ['path', (value) => value === null || value === '' || value === '.' || value === './'],
+  ['ref', (value) => value === null || value === ''],
+  [
+    'repository',
+    (value) => typeof value === 'string' && /^\$\{\{\s*github\.repository\s*\}\}$/.test(value),
+  ],
+  [
+    'clean',
+    (value) =>
+      value === null || value === true || (typeof value === 'string' && /^(true)?$/i.test(value)),
+  ],
 ])
 
 /** Whether a checkout may put other content than this commit at the workspace root; an input it cannot read counts. */
@@ -328,12 +342,8 @@ function checksOutElsewhere(step: Record<string, unknown>): boolean {
   if (!isMapping(step.with)) return true
   return Object.entries(step.with).some(([key, value]) => {
     const name = key.toLowerCase()
-    if (name === 'path') return !(value === null || value === '' || value === '.' || value === './')
-    if (name === 'ref') return !(value === null || value === '')
-    if (name === 'repository') {
-      return !(typeof value === 'string' && /^\$\{\{\s*github\.repository\s*\}\}$/.test(value))
-    }
-    return !CHECKOUT_KEEPS_TREE.has(name)
+    const keeps = CHECKOUT_DEFAULTS.get(name)
+    return keeps ? !keeps(value) : !CHECKOUT_KEEPS_TREE.has(name)
   })
 }
 
@@ -343,8 +353,9 @@ function jobSteps(steps: unknown, file: string, lines: string[], walk: Walk): vo
   for (const step of steps) {
     if (!isMapping(step)) continue
     walk.steps.push({ step, file, lines })
-    const uses = typeof step.uses === 'string' ? step.uses.trim() : ''
-    if (uses.startsWith('./')) expandLocal(step, uses, walk)
+    // The runner opens a local path as written: resolve the raw value, not a trimmed one.
+    const uses = typeof step.uses === 'string' ? step.uses : ''
+    if (uses.trim().startsWith('./')) expandLocal(step, uses, walk)
   }
 }
 

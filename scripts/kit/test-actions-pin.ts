@@ -340,6 +340,7 @@ jobs:
     ],
     ['bun-divergent-expression', `        with: \${{ fromJSON(vars.CHECKOUT) }}\n`, 9],
     ['bun-divergent-sparse', '        with:\n          sparse-checkout: .github\n', 10],
+    ['bun-divergent-clean', '        with:\n          clean: false\n', 10],
   ] as const) {
     workflowCase(
       dir,
@@ -395,6 +396,19 @@ jobs:
     ".github/workflows/pin-case.yml:7: job 'verify' runs local action `./.github/actions/../actions/kit-setup` that this tree does not hold",
   )
 
+  workflowCase(
+    'bun-local-space',
+    'local action spelled with trailing whitespace',
+    `permissions:
+  contents: read
+jobs:
+  verify:
+    steps:
+      - uses: './.github/actions/kit-setup '
+`,
+    ".github/workflows/pin-case.yml:7: job 'verify' runs local action `./.github/actions/kit-setup` that this tree does not hold",
+  )
+
   const opaque = join(tmp, 'bun-defaults')
   writeBase(opaque)
   mkdirSync(join(opaque, '.github/actions/docker'))
@@ -412,6 +426,7 @@ jobs:
       - uses: actions/checkout@${checkout} # v7.0.1
         with:
           path: .
+          clean: true
           repository: \${{ github.repository }}
           ref: ''
           fetch-depth: 0
