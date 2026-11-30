@@ -83,24 +83,17 @@ function readKitManifest(root: string, path: string, blob: string) {
   return manifestObject(value, path)
 }
 
+const registrySpec = /^(?:\^|~|>=|<=|>|<|=)?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/
+const archiveSuffix = /\.(?:tgz|tar(?:\.gz)?)$/i
+
 function isRegistryDependency(spec: unknown, name: string, location: string) {
   if (typeof spec !== 'string') throw new Error(`${location}: ${name} must have a string spec`)
   const trimmed = spec.trim()
-  // npm: aliases are registry dependencies, tracked here by their declared names.
-  if (trimmed.startsWith('npm:')) return true
-  if (trimmed.startsWith('catalog:'))
-    throw new Error(
-      `Kit manifest ${location}: ${name} uses a catalog reference; the Product Dependabot generator does not resolve catalogs`,
-    )
-  if (/[:/\\]/.test(trimmed)) return false
-  if (
-    /^[~=<>*0-9^]|^v[0-9]/.test(trimmed) ||
-    /^[xX*](?:\.[xX*0-9]+)*$/.test(trimmed) ||
-    trimmed.includes('||') ||
-    trimmed.includes(' - ')
+  if (trimmed.startsWith('workspace:')) return false
+  if (!archiveSuffix.test(trimmed) && registrySpec.test(trimmed)) return true
+  throw new Error(
+    `unsupported dependency spec in Kit workspace manifest ${location}: ${name}@${trimmed}; extend scripts/kit/lib/product-dependabot.ts`,
   )
-    return true
-  return !/\.(?:tgz|tar(?:\.gz)?)$/i.test(trimmed)
 }
 
 function collectRegistryNames(manifest: Record<string, unknown>, path: string, names: Set<string>) {
@@ -130,20 +123,36 @@ function readIndexedKitManifest(root: string, { path, stage, mode, blob }: Manif
   return readKitManifest(root, path, blob)
 }
 
-function workspaceGlobs(rootManifest: Record<string, unknown>) {
+const workspacePattern =
+  /^(?:[A-Za-z0-9_-][A-Za-z0-9._-]*\/)*[A-Za-z0-9_-][A-Za-z0-9._-]*(?:\/\*)?$/
+
+function workspacePatterns(rootManifest: Record<string, unknown>): string[] {
   const workspaces = rootManifest.workspaces
-  const patterns =
-    workspaces === undefined || Array.isArray(workspaces)
-      ? workspaces
-      : manifestObject(workspaces, 'package.json workspaces').packages
-  if (patterns === undefined) return []
-  if (!Array.isArray(patterns) || patterns.some((value) => typeof value !== 'string' || !value))
-    throw new Error('package.json workspace patterns must be nonempty strings')
-  return patterns.map((pattern) => new Bun.Glob(pattern))
+  if (workspaces === undefined) return []
+  const patterns = Array.isArray(workspaces)
+    ? workspaces
+    : manifestObject(workspaces, 'package.json workspaces').packages
+  if (!Array.isArray(patterns)) throw new Error('package.json workspace patterns must be an array')
+  for (const pattern of patterns) {
+    if (typeof pattern !== 'string' || !workspacePattern.test(pattern))
+      throw new Error(
+        `unsupported workspace pattern in package.json: ${JSON.stringify(pattern)}; extend scripts/kit/lib/product-dependabot.ts`,
+      )
+  }
+  return patterns
 }
 
-// The inherited index supplies the workspace layout and dependency declarations.
-export function* kitWorkspaceManifests(root: string, zones: Zones) {
+function matchesWorkspace(directory: string, patterns: string[]) {
+  return patterns.some((pattern) =>
+    pattern.endsWith('/*')
+      ? posix.dirname(directory) === pattern.slice(0, -2) &&
+        !posix.basename(directory).startsWith('.')
+      : directory === pattern,
+  )
+}
+
+// Read the index; Product callers must verify inheritance via kitRegistryDependencyNames.
+export function indexedKitRegistryDependencyNames(root: string, zones: Zones) {
   const entries = git(root, ['ls-files', '--stage', '-z', '--', manifestPathspec])
     .split('\0')
     .filter(Boolean)
@@ -151,24 +160,21 @@ export function* kitWorkspaceManifests(root: string, zones: Zones) {
   const rootEntry = entries.find((entry) => entry.path === 'package.json')
   if (!rootEntry) throw new Error('missing tracked Kit manifest: package.json')
   const rootManifest = readIndexedKitManifest(root, rootEntry)
-  const globs = workspaceGlobs(rootManifest)
-  yield { path: rootEntry.path, manifest: rootManifest }
+  const patterns = workspacePatterns(rootManifest)
+  const names = new Set<string>()
+  collectRegistryNames(rootManifest, rootEntry.path, names)
   for (const entry of entries) {
     const { path } = entry
     if (path === rootEntry.path || !isKitManifest(path, zones)) continue
-    const directory = posix.dirname(path)
-    if (globs.some((glob) => glob.match(directory)))
-      yield { path, manifest: readIndexedKitManifest(root, entry) }
+    if (matchesWorkspace(posix.dirname(path), patterns))
+      collectRegistryNames(readIndexedKitManifest(root, entry), path, names)
   }
+  return [...names].sort()
 }
 
 export function kitRegistryDependencyNames(root: string, zones: Zones, base: string) {
   requireInheritedManifests(root, base, (path) => isKitManifest(path, zones))
-  const names = new Set<string>()
-  for (const { path, manifest } of kitWorkspaceManifests(root, zones)) {
-    collectRegistryNames(manifest, path, names)
-  }
-  return [...names].sort()
+  return indexedKitRegistryDependencyNames(root, zones)
 }
 
 function validateProductManifest(

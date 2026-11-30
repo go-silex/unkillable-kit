@@ -23,14 +23,12 @@ Ownership follows the **manifest path**, not a dependency's name. A dependency u
 | `apps/<product>-*/package.json`                                            | Update in the Product; keep every protected manifest unchanged                                                               |
 | Shared `bun.lock`                                                          | Review the **entire** diff, including all workspaces and transitives; never transplant the Kit lock over Product resolutions |
 
-The Kit scans root Bun and Actions. The [Product scan](./product-consumer-contract.md#product-dependabot-configuration)
-scans only App directories, not Actions. Review Product workflow pins in the Product.
+The Kit scans root Bun and Actions; the [Product scan](./product-consumer-contract.md#product-dependabot-configuration)
+scans Apps only. Review Product workflow pins locally.
 
-GitHub's `directories` set scan inputs, not a Bun mutation boundary. Hold any PR that cannot
-update the shared lock without changing other workspaces. Do not filter away lock changes.
+`directories` limits scanning, not Bun mutations. Hold PRs that change another owner's resolutions.
 
-If a Product needs a security fix for a Kit-shared name before release, promote the bump in
-the Kit first, then inherit it: a local bump can change a hoisted resolution for Kit workspaces.
+Need a Kit-shared security fix before release? Land the bump in the Kit first, then inherit it.
 
 Manual route for Product-only dependencies:
 
@@ -44,10 +42,13 @@ Do not disable alerts, remove the lock, relax supply-chain checks, or add a perm
 
 ### Ignored version updates
 
-Registry names from Kit workspaces (root and workspace manifests) use all semver `update-types`.
-`versions` would also affect security updates. Alerts stay on. Kit upgrades refresh the list;
-Product-only names keep weekly updates. The generator rejects `catalog:` in Kit workspaces.
-Record `@dependabot ignore …` PR comments. Change shared policy in the Kit renderer and inherit it.
+Kit registry names ignore three version `update-types`, not `versions` (which affects security
+updates). Kit upgrades refresh the list; Product-only names keep weekly PRs.
+The generator accepts only `workspace:` specs or `N.N.N` with an optional single prefix (`^`, `~`,
+`>=`, `<=`, `>`, `<`, `=`), prerelease and build metadata (no archive suffixes), and only literal
+relative workspace directories or `<dir>/*` (path segments match `[A-Za-z0-9_-][A-Za-z0-9._-]*`);
+other forms are refused.
+Record `@dependabot ignore …` comments; change shared policy in the Kit renderer.
 
 `trufflesecurity/trufflehog` (all version updates, `github-actions`): Pin SSoT is
 `config/kit/trufflehog.version`. CI runs the shared script, not the action;

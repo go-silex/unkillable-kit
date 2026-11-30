@@ -13,8 +13,8 @@ import {
 import { dirname, join, resolve } from 'node:path'
 import { lifecycleFixtures } from './lib/lifecycle-self-test'
 import {
+  indexedKitRegistryDependencyNames,
   kitRegistryDependencyNames,
-  kitWorkspaceManifests,
   productManifestDirectories,
   renderProductDependabot,
 } from './lib/product-dependabot'
@@ -147,26 +147,14 @@ await lifecycleFixtures(
       )
     }
 
-    suite.test('tracked Kit workspaces do not use Bun catalog references', () => {
-      const indexedPolicy = run('git', ['show', `:${zones}`], { cwd: root, env })
-      pass(indexedPolicy)
-      const kitPolicy = JSON.parse(indexedPolicy.stdout)
-      for (const { path, manifest } of kitWorkspaceManifests(root, kitPolicy)) {
-        for (const section of [
-          'dependencies',
-          'devDependencies',
-          'optionalDependencies',
-          'peerDependencies',
-        ]) {
-          for (const [name, spec] of Object.entries(manifest[section] ?? {})) {
-            assert.ok(
-              typeof spec !== 'string' || !spec.trim().startsWith('catalog:'),
-              `Kit manifest ${path} ${section}: ${name} uses a catalog reference; the Product Dependabot generator does not resolve catalogs`,
-            )
-          }
-        }
-      }
-    })
+    suite.test(
+      'tracked Kit workspaces use only supported workspace patterns and dependency specs',
+      () => {
+        const indexedPolicy = run('git', ['show', `:${zones}`], { cwd: root, env })
+        pass(indexedPolicy)
+        assert.ok(indexedKitRegistryDependencyNames(root, JSON.parse(indexedPolicy.stdout)).length)
+      },
+    )
 
     copyTree(repo, [
       checker,
@@ -185,8 +173,8 @@ await lifecycleFixtures(
       'package.json',
       `${JSON.stringify({
         dependencies: { shared: '1.0.0' },
-        devDependencies: { '@kit-dev/lint': '^2' },
-        workspaces: { packages: ['apps/*', 'packages/*'] },
+        devDependencies: { '@kit-dev/lint': '~2.0.0' },
+        workspaces: { packages: ['apps/*', 'packages/*', 'tooling/explicit'] },
       })}\n`,
     )
     write(
@@ -196,8 +184,8 @@ await lifecycleFixtures(
           shared: '1.0.0',
           '@kit/local': 'workspace:*',
           hono: '^4.13.21',
-          JSONStream: '^1',
-          '@_000407/singlish.js': '^1',
+          JSONStream: '=1.0.0',
+          '@_000407/singlish.js': '>=1.0.0',
         },
       })}\n`,
     )
@@ -205,22 +193,21 @@ await lifecycleFixtures(
       'packages/core/package.json',
       `${JSON.stringify({
         optionalDependencies: {
-          optional: 'latest',
-          'local-file': 'file:../local',
-          'local-link': 'link:../local',
-          'git-only': 'o/r',
-          'github-only': 'github:o/r',
-          'prerelease-tar': '^1.2.3-beta.tar',
-          'tarball-upper': 'vendor.TAR.GZ',
-          'tarball-short': 'x.tar',
+          optional: ' 1.2.3-beta.1+build.2 ',
+          less: '<2.0.0',
+          'at-most': '<=2.0.0',
+          more: '>1.0.0',
         },
-        peerDependencies: { peer: '*' },
+        peerDependencies: { peer: '^1.0.0' },
       })}\n`,
     )
     write(
       fixtureManifest,
       '{"dependencies":{"fixture-only":"^1","fixture-catalog":"catalog:fixtures"}}\n',
     )
+    write('packages/.hidden/package.json', '{"dependencies":{"hidden-only":"1.0.0"}}\n')
+    write('apps/example-api/nested/package.json', '{"dependencies":{"nested-only":"1.0.0"}}\n')
+    write('tooling/explicit/package.json', '{"dependencies":{"literal-only":"1.0.0"}}\n')
     write('bun.lock', 'lock baseline\n')
     git('init', '-q')
     git('add', '.')
@@ -270,10 +257,13 @@ await lifecycleFixtures(
         '@_000407/singlish.js',
         '@kit-dev/lint',
         'JSONStream',
+        'at-most',
         'hono',
+        'less',
+        'literal-only',
+        'more',
         'optional',
         'peer',
-        'prerelease-tar',
         'shared',
       ]
       assert.equal(
@@ -289,8 +279,8 @@ await lifecycleFixtures(
           )
           .join(''),
       )
-      const untracked = 'packages/untracked/package.json'
-      write(untracked, '{"dependencies":{"untracked-only":"^4"}}\n')
+      const untracked = 'apps/example-web/package.json'
+      write(untracked, '{"dependencies":{"untracked-only":"4.0.0"}}\n')
       assert.deepEqual(kitRegistryDependencyNames(repo, policy, base), names)
       rmSync(join(repo, untracked))
     })
@@ -317,9 +307,9 @@ await lifecycleFixtures(
               shared: '1.0.0',
               '@kit/local': 'workspace:*',
               hono: '^4.13.21',
-              JSONStream: '^1',
-              '@_000407/singlish.js': '^1',
-              'new-shared': '^1',
+              JSONStream: '=1.0.0',
+              '@_000407/singlish.js': '>=1.0.0',
+              'new-shared': '^1.0.0',
             },
           })}\n`,
         )
@@ -359,25 +349,45 @@ await lifecycleFixtures(
         /expected sorted unique Kit dependency names/,
       )
     })
-    suite.test('Kit-owned dependency specs cannot reference Bun catalogs', () => {
-      for (const spec of ['catalog:', 'catalog:tooling']) {
-        branch(`kit-catalog-${spec === 'catalog:' ? 'default' : 'named'}`, () => {
-          pass(generate())
-          git('add', config)
-          commit('canonical configuration')
-          mergeKitManifest(
-            'packages/core/package.json',
-            `${JSON.stringify({ dependencies: { hono: spec } })}\n`,
-          )
-          const diagnostic =
-            'Kit manifest packages/core/package.json dependencies: hono uses a catalog reference; the Product Dependabot generator does not resolve catalogs'
-          for (const result of [generate(), check()]) {
-            fail(result)
-            assert.ok(result.stdout.includes(diagnostic), result.stdout)
-          }
+    const refusedSpecs = [
+      'catalog:',
+      'npm:x@^1.0.0',
+      'github:o/r',
+      'o/r',
+      'file:./x',
+      'https://x/y.tgz',
+      'latest',
+      '1.x',
+      '>=1 <2',
+      '1.2.3-beta.tar',
+      'v2-tool.tgz',
+      '2026-release.TAR.GZ',
+    ]
+    for (const [i, spec] of refusedSpecs.entries()) {
+      suite.test(`unsupported dependency spec fails closed (${spec})`, () => {
+        branch(`unsupported-kit-spec-${i}`, () => {
+          const path = 'packages/core/package.json'
+          write(path, `${JSON.stringify({ dependencies: { hono: spec } })}\n`)
+          git('add', path)
+          const diagnostic = `unsupported dependency spec in Kit workspace manifest ${path} dependencies: hono@${spec}; extend scripts/kit/lib/product-dependabot.ts`
+          assert.throws(() => indexedKitRegistryDependencyNames(repo, policy), {
+            message: diagnostic,
+          })
         })
-      }
-    })
+      })
+    }
+    for (const [i, pattern] of ['./apps/*', '!packages/mcp', 'packages/**'].entries()) {
+      suite.test(`unsupported workspace pattern fails closed (${pattern})`, () => {
+        branch(`unsupported-kit-workspace-${i}`, () => {
+          const path = 'package.json'
+          write(path, `${JSON.stringify({ workspaces: [pattern] })}\n`)
+          git('add', path)
+          assert.throws(() => indexedKitRegistryDependencyNames(repo, policy), {
+            message: `unsupported workspace pattern in package.json: ${JSON.stringify(pattern)}; extend scripts/kit/lib/product-dependabot.ts`,
+          })
+        })
+      })
+    }
     suite.test('staging a canonical repair cannot hide invalid committed configuration', () => {
       branch('committed-dependabot', () => {
         write(config, disabled)
