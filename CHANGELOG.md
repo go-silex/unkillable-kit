@@ -4,6 +4,8 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+## unkillable-kit/v0.19.0 — 2026-11-30
+
 ### Dependencies
 
 - Update Wrangler to 4.168.0 with regenerated Worker declarations for every Kit Worker
