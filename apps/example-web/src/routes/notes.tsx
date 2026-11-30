@@ -12,7 +12,7 @@ import {
 import { useHotkey } from '@tanstack/react-hotkeys'
 import { useSearch } from '@tanstack/react-router'
 import { Plus } from 'lucide-react'
-import { useState } from 'react'
+import { type MouseEvent, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { PageHeader } from '../components/app-shell'
 import { NotesCreateDialog } from '../components/notes-create-dialog'
@@ -26,13 +26,37 @@ export function NotesPage() {
   const { m } = useLocale()
   const { noteId, reveal } = useSearch({ from: '/app/notes' })
   const [open, setOpen] = useState(false)
+  const openerRef = useRef<HTMLElement>(null)
+  const headerCreateRef = useRef<HTMLButtonElement>(null)
+  const returnFocusRef = useMemo(
+    () => ({
+      get current() {
+        const opener = openerRef.current
+        return opener?.isConnected ? opener : headerCreateRef.current
+      },
+    }),
+    [],
+  )
   const [pendingDelete, setPendingDelete] = useState<Note | null>(null)
   const notes = useNotes()
   const deleteNote = useDeleteNote()
 
-  useHotkey('Mod+Shift+N', () => setOpen(true), {
-    preventDefault: true,
-  })
+  useHotkey(
+    'Mod+Shift+N',
+    () => {
+      if (open) return
+      const focused = document.activeElement
+      openerRef.current =
+        focused instanceof HTMLElement && focused !== document.body ? focused : null
+      setOpen(true)
+    },
+    { preventDefault: true },
+  )
+
+  function openCreate(event: MouseEvent<HTMLButtonElement>) {
+    openerRef.current = event.currentTarget
+    setOpen(true)
+  }
 
   return (
     <div>
@@ -40,7 +64,7 @@ export function NotesPage() {
         title={m.notes}
         description={m.notesDesc}
         actions={
-          <Button onClick={() => setOpen(true)}>
+          <Button ref={headerCreateRef} onClick={openCreate}>
             <Plus />
             {m.createNote}
           </Button>
@@ -52,10 +76,10 @@ export function NotesPage() {
         notes={notes}
         selectedNoteId={noteId}
         onDelete={setPendingDelete}
-        onCreate={() => setOpen(true)}
+        onCreate={openCreate}
       />
 
-      <NotesCreateDialog open={open} onOpenChange={setOpen} />
+      <NotesCreateDialog open={open} onOpenChange={setOpen} returnFocusRef={returnFocusRef} />
 
       <AlertDialog
         open={!!pendingDelete}

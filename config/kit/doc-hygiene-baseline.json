@@ -128,10 +128,5 @@
     "overLimitLines": 2,
     "maxLineBytes": 539,
     "fileBytes": 4345
-  },
-  "docs/kit/ui-kit.md": {
-    "overLimitLines": 1,
-    "maxLineBytes": 421,
-    "fileBytes": 10475
   }
 }

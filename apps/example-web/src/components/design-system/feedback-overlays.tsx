@@ -3,12 +3,6 @@ import {
   AvatarFallback,
   Badge,
   Button,
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuGroup,
@@ -17,29 +11,24 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
   Field,
+  FieldError,
   FieldLabel,
+  FormOverlay,
   Input,
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetFooter,
-  SheetHeader,
-  SheetTitle,
   Skeleton,
+  Textarea,
   Tooltip,
   TooltipContent,
   TooltipTrigger,
 } from '@kit/ui'
 import { AlertTriangle, Check, Copy, Info, Settings, Trash2 } from 'lucide-react'
-import { useState } from 'react'
+import { useId, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { useLocale } from '../../lib/locale'
 import { DemoBox, Section } from './section'
 
 export function FeedbackOverlays() {
   const { m } = useLocale()
-  const [dialogOpen, setDialogOpen] = useState(false)
-  const [sheetOpen, setSheetOpen] = useState(false)
 
   return (
     <>
@@ -103,13 +92,11 @@ export function FeedbackOverlays() {
       </Section>
 
       {/* Overlays */}
-      <Section id="overlays" title={m.dsOverlays} description="Dialog, Sheet, Dropdown, Tooltip">
+      <Section id="overlays" title={m.dsOverlays} description="FormOverlay, Dropdown, Tooltip">
         <DemoBox>
           <div className="flex flex-wrap gap-2">
-            <Button onClick={() => setDialogOpen(true)}>Open Dialog</Button>
-            <Button variant="outline" onClick={() => setSheetOpen(true)}>
-              Open Sheet
-            </Button>
+            <CreateOverlayDemo variant="dialog" />
+            <CreateOverlayDemo variant="sheet" />
             <DropdownMenu>
               <DropdownMenuTrigger render={<Button variant="secondary">Dropdown</Button>} />
               <DropdownMenuContent align="start">
@@ -142,50 +129,104 @@ export function FeedbackOverlays() {
             </Tooltip>
           </div>
         </DemoBox>
-
-        <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-          <DialogContent className="sm:max-w-md">
-            <DialogHeader>
-              <DialogTitle>Dialog reference</DialogTitle>
-              <DialogDescription>Modal pattern — create / confirm / settings.</DialogDescription>
-            </DialogHeader>
-            <Field>
-              <FieldLabel htmlFor="dlg-title">Title</FieldLabel>
-              <Input id="dlg-title" placeholder="Example…" />
-            </Field>
-            <DialogFooter>
-              <Button variant="outline" onClick={() => setDialogOpen(false)}>
-                {m.cancel}
-              </Button>
-              <Button onClick={() => setDialogOpen(false)}>{m.save}</Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
-
-        <Sheet open={sheetOpen} onOpenChange={setSheetOpen}>
-          <SheetContent side="right">
-            <SheetHeader>
-              <SheetTitle>Sheet reference</SheetTitle>
-              <SheetDescription>Slide-over for details / filters.</SheetDescription>
-            </SheetHeader>
-            <div className="flex flex-1 flex-col gap-3 px-4">
-              <Field>
-                <FieldLabel htmlFor="sheet-q">Search</FieldLabel>
-                <Input id="sheet-q" placeholder="Filter…" />
-              </Field>
-              <p className="text-sm text-muted-foreground">
-                Use sheets for secondary workflows without leaving the page.
-              </p>
-            </div>
-            <SheetFooter>
-              <Button variant="outline" onClick={() => setSheetOpen(false)}>
-                {m.cancel}
-              </Button>
-              <Button onClick={() => setSheetOpen(false)}>Apply</Button>
-            </SheetFooter>
-          </SheetContent>
-        </Sheet>
       </Section>
+    </>
+  )
+}
+
+function CreateOverlayDemo({ variant }: { variant: 'dialog' | 'sheet' }) {
+  const { m } = useLocale()
+  const id = useId()
+  const [open, setOpen] = useState(false)
+  const returnFocusRef = useRef<HTMLButtonElement>(null)
+  const [title, setTitle] = useState('')
+  const [body, setBody] = useState('')
+  const [invalid, setInvalid] = useState(false)
+  const [error, setError] = useState<string>()
+  const isSheet = variant === 'sheet'
+
+  function close() {
+    setOpen(false)
+    setTitle('')
+    setBody('')
+    setInvalid(false)
+    setError(undefined)
+  }
+
+  return (
+    <>
+      <Button
+        ref={returnFocusRef}
+        variant={isSheet ? 'outline' : 'default'}
+        onClick={() => setOpen(true)}
+      >
+        {isSheet ? 'Open Sheet' : 'Open Dialog'}
+      </Button>
+      <FormOverlay
+        variant={variant}
+        open={open}
+        returnFocusRef={returnFocusRef}
+        onOpenChange={(next) => {
+          if (!next) close()
+        }}
+        title={isSheet ? 'Sheet reference' : 'Dialog reference'}
+        description={isSheet ? m.dsCreateSheetDescription : m.dsCreateDialogDescription}
+        dirty={title !== '' || body !== ''}
+        error={error}
+        onSubmit={async () => {
+          setError(undefined)
+          if (!title.trim()) {
+            setInvalid(true)
+            return
+          }
+          // The catalogue has no backend; latency makes the pending state visible.
+          await new Promise((resolve) => setTimeout(resolve, 600))
+          if (title.trim().toLowerCase() === 'demo') {
+            setError(m.dsCreateRefusal)
+            return
+          }
+          toast.success(m.itemCreated)
+          close()
+        }}
+        labels={{
+          submit: m.save,
+          pending: m.saving,
+          cancel: m.cancel,
+          close: m.formOverlayClose,
+          discardTitle: m.formOverlayDiscardTitle,
+          discardDescription: m.formOverlayDiscardDescription,
+          discardConfirm: m.formOverlayDiscardConfirm,
+          discardKeep: m.formOverlayDiscardKeep,
+        }}
+      >
+        <Field>
+          <FieldLabel htmlFor={id}>{m.title}</FieldLabel>
+          <Input
+            id={id}
+            value={title}
+            onChange={(event) => {
+              setTitle(event.target.value)
+              setInvalid(false)
+              setError(undefined)
+            }}
+            aria-invalid={invalid || undefined}
+            aria-describedby={invalid ? `${id}-error` : undefined}
+          />
+          {invalid && <FieldError id={`${id}-error`}>{m.errTitleRequired}</FieldError>}
+          <p className="text-sm text-muted-foreground">{m.dsCreateRefuse}</p>
+        </Field>
+        {isSheet && (
+          <Field>
+            <FieldLabel htmlFor={`${id}-body`}>{m.body}</FieldLabel>
+            <Textarea
+              id={`${id}-body`}
+              value={body}
+              onChange={(event) => setBody(event.target.value)}
+              rows={8}
+            />
+          </Field>
+        )}
+      </FormOverlay>
     </>
   )
 }
