@@ -59,7 +59,13 @@ tooling lane: at once when the push may use at least eight logical processors, o
 other below that or when the count cannot be read. Pinned to four processors on a loaded
 machine, a test of `validate:full` ran out of time beside the tooling lane; six and seven were
 not measured. The script prints the count it read. Each lane runs to its end whatever the other
-returns and prints as one block, `validate:full` first; one failure refuses the push.
+returns and prints as one block, `validate:full` first; one failure refuses the push. When every
+record Git passes deletes a remote ref, the push sends no object of this repository and the lane
+script runs no lane; the upstream guard and the secret scan still run. Any other record, no
+record, an invalid ref name or a missing remote name keeps both lanes. A SHA-256 record keeps the
+checkout check, which refuses it. The lanes check this repository's checkout only: the submodule
+commits that a recursive push sends are not validated by these lanes, before or after this skip;
+Git pushes them from the submodule repository, which runs its own hooks if it has any installed.
 
 The two lanes then share one checkout while `validate:full` writes into it: build outputs,
 coverage, Wrangler state and its compose proof. So a tooling self-test works on fixtures and on

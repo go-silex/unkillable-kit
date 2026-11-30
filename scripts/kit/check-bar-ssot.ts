@@ -145,6 +145,18 @@ const gateCli = ['--no-env-file', '--config=config/kit/bunfig.gates.toml', '--no
 function runLane(bun, lane, fd = output) {
   return Bun.spawn([bun, 'run', lane], { stdin: 'ignore', stdout: fd, stderr: fd }).exited
 }
+function deletesOnly(git, stdin) {
+  if (!stdin.endsWith('\\n')) return false
+  for (const record of stdin.slice(0, -1).split('\\n')) {
+    const [source, local, ref = '', remote = '', ...rest] = record.split(' ')
+    if (source !== '(delete)' || local !== '0'.repeat(40) || !/^[0-9a-f]{40}$/.test(remote))
+      return false
+    if (rest.length > 0 || !ref.startsWith('refs/')) return false
+    const valid = Bun.spawnSync([git, 'check-ref-format', ref], { stdin: 'ignore', stderr: output })
+    if (valid.exitCode !== 0) return false
+  }
+  return true
+}
 function selectTooling(bun, updates) {
   const selected = Bun.spawnSync(
     [bun, ...gateCli, 'scripts/kit/select-tooling.ts', '--pre-push', remote],
@@ -174,11 +186,12 @@ async function readInputs() {
     assertEntryPath()
     assertGitEnv()
     if (!validArgv(2)) throw new Error('non-UTF-8 path in remote name')
-    const updates = chomp(decodePath(Buffer.from(await Bun.stdin.arrayBuffer()), 'pre-push updates'))
+    const stdin = decodePath(Buffer.from(await Bun.stdin.arrayBuffer()), 'pre-push updates')
+    const updates = chomp(stdin)
     const git = resolveTool('git', cwd)
     const bun = resolveTool('bun', cwd)
     assertChildPath()
-    return { updates, git, bun }
+    return { stdin, updates, git, bun }
   } catch (error) {
     console.log(\`pre-push: refusing push: \${error instanceof Error ? error.message : String(error)}\`)
   }
@@ -186,10 +199,14 @@ async function readInputs() {
 async function main() {
   const input = await readInputs()
   if (!input) return 1
-  const { updates, git, bun } = input
+  const { stdin, updates, git, bun } = input
   if (!git) {
     console.log('pre-push: git is required to check the checkout')
     return 1
+  }
+  if (process.argv[2] && deletesOnly(git, stdin)) {
+    console.log('pre-push: every update deletes a remote ref: no lane runs')
+    return 0
   }
   const checkoutStatus = checkCheckout(git, updates)
   if (checkoutStatus !== 0) return checkoutStatus
@@ -241,6 +258,7 @@ function hookWiring(program: Program) {
     ),
     gateCli: initializer(program.body, 'gateCli'),
     launcher: declaration('runLane'),
+    deletion: declaration('deletesOnly'),
     selectorParameters: selector?.type === 'FunctionDeclaration' ? selector.params : undefined,
     selector:
       selector?.type === 'FunctionDeclaration'
