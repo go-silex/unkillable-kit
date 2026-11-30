@@ -55,8 +55,9 @@ function admissionDb() {
   }
 }
 
+/** Workers KV as the provider uses it, key metadata included: its grant scans match on it. */
 class MemoryKv {
-  private readonly data = new Map<string, { value: string; exp?: number }>()
+  private readonly data = new Map<string, { value: string; exp?: number; metadata?: unknown }>()
 
   async get(key: string, opts?: { type?: string } | string) {
     const row = this.data.get(key)
@@ -66,14 +67,18 @@ class MemoryKv {
       : row.value
   }
 
-  async put(key: string, value: string, opts?: { expirationTtl?: number; expiration?: number }) {
+  async put(
+    key: string,
+    value: string,
+    opts?: { expirationTtl?: number; expiration?: number; metadata?: unknown },
+  ) {
     const exp =
       opts?.expiration !== undefined
         ? opts.expiration * 1000
         : opts?.expirationTtl !== undefined
           ? Date.now() + opts.expirationTtl * 1000
           : undefined
-    this.data.set(key, { value, exp })
+    this.data.set(key, { value, exp, metadata: opts?.metadata })
   }
 
   async delete(key: string) {
@@ -81,7 +86,10 @@ class MemoryKv {
   }
   async list(opts?: { prefix?: string }) {
     const keys = [...this.data.keys()].filter((key) => key.startsWith(opts?.prefix ?? '')).sort()
-    return { keys: keys.map((name) => ({ name })), list_complete: true as const }
+    return {
+      keys: keys.map((name) => ({ name, metadata: this.data.get(name)?.metadata })),
+      list_complete: true as const,
+    }
   }
 }
 
@@ -279,6 +287,7 @@ export function fixture(
     call,
     fetchMcp,
     helpers,
+    kv: env.OAUTH_KV,
     auth,
     setAccountState: auth.setAccountState,
     options,
