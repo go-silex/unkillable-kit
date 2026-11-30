@@ -17,8 +17,8 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   imports `@kit/mcp/hosted` to `^1.4.0` and regenerate the Product lock with Bun 1.4.5. Earlier
   CIMD OAuth grants now persist until they are revoked or expire. A Product that relied on
   reauthorization to retire them revokes them explicitly, as the `@kit/mcp` README describes
-  (`listUserGrants`, `revokeGrant`). A rollback to 1.3.x does not make reauthorization retire
-  the CIMD OAuth grants that 1.4.0 wrote.
+  (`listUserGrants`, `revokeGrant`). A rollback to 1.3.x does not reliably make reauthorization
+  retire the CIMD OAuth grants that 1.4.0 wrote: revoke them explicitly there too.
 
 ## unkillable-kit/v0.19.0 — 2026-11-30
 
