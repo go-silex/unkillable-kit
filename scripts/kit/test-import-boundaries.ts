@@ -616,13 +616,20 @@ import '@kit/core/tool/exact'
   put(linked, 'shared/dist/out.js', forbidden)
   symlinkSync('../../../shared', join(linked, 'packages/core/src/linked'), 'dir')
   git(linked, 'add', '--', 'packages/core/src/linked')
+  // Git lists a link named dist even where dist/ is ignored: a pointer to output, not source.
+  symlinkSync('../../shared/dist', join(linked, 'apps/example-web/dist'), 'dir')
   assertCase(
     '12f directory link walked → 1',
     1,
     linked,
     '^R1 packages/core/src/linked/build/bad.ts:1',
   )
-  assertCase('12f output inside the link left out', 1, linked, 'import-boundary: 1 violation')
+  assertCase(
+    '12f output inside or behind a link left out',
+    1,
+    linked,
+    'import-boundary: 1 violation',
+  )
 
   // --- A linked worktree and a shallow clone check the same files as their origin ---
   const origin = join(tmp, 'origin')
@@ -657,12 +664,28 @@ import '@kit/core/tool/exact'
     assert.deepEqual(report(worktree), expected)
     assert.deepEqual(report(shallow), expected)
   })
+  // A staged removal is not pushed: the file HEAD holds is still checked.
+  git(origin, 'rm', '-q', '--cached', '--', 'apps/example-web/src/coverage/r4.ts')
+  assertCase(
+    '12h ignored file whose removal is only staged → 1',
+    1,
+    origin,
+    '^R4 apps/example-web/src/coverage/r4.ts:1 → ',
+  )
 
-  // --- No Git work tree fails closed ---
+  // --- No Git work tree, or a root below the top of one, fails closed ---
   const nogit = join(tmp, 'nogit')
   seedWorkspace(nogit)
   rmSync(join(nogit, '.git'), { recursive: true })
-  assertCase('12h no Git work tree → 2', 2, nogit, 'git ls-files')
+  assertCase('12i no Git work tree → 2', 2, nogit, 'git rev-parse --show-prefix failed')
+  const enclosing = join(tmp, 'enclosing')
+  seedWorkspace(enclosing)
+  put(enclosing, '.gitignore', '/inner/\n')
+  const inner = join(enclosing, 'inner')
+  seedWorkspace(inner)
+  rmSync(join(inner, '.git'), { recursive: true })
+  put(inner, 'packages/core/src/bad.ts', forbidden)
+  assertCase('12j root below the top of a work tree → 2', 2, inner, 'is not the top of its Git')
 } finally {
   rmSync(tmp, { recursive: true, force: true })
 }

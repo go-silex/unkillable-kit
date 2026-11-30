@@ -14,23 +14,27 @@
  *      R6 follows exact and wildcard workspace package.json exports for test-support targets
  *   R7 Package code, tests and fixtures included, names no Kit App by literal path
  *      (`apps/<name>` of config/kit/zero-edit-zones.json); comments count, nothing exempts it
- *   every rule reads each file under packages/ and apps/ that Git tracks or would track,
- *      whatever its directories are named; a listed directory link is walked, its tool output
- *      and dependency directories left out
+ *   every rule reads each file under packages/ and apps/ that Git tracks, that HEAD holds or
+ *      that Git would track, whatever its directories are named; a listed directory link is
+ *      walked; a directory named like tool output or dependencies is never walked
  *   exemptions require reason; invalid config → exit 2
  *
  * Does NOT prove: runtime/DI purity, non-literal dynamic imports, App paths built at runtime
  * (R7), full tsconfig alias graph, product-owned graphs, R5 routes↛repos, an untracked file that
- * an ignore rule covers (nothing commits it), the tool output and dependency directories inside
- * a listed directory link or submodule.
+ * an ignore rule covers (nothing commits it), a directory link or submodule named like tool
+ * output or dependencies, or the directories so named inside one.
  *
  * Env: IMPORT_BOUNDARY_ROOT — override monorepo root (self-test harness).
- * Exit: 0 clean · 1 violations · 2 bad exemptions config, zones or file listing
+ * Exit: 0 clean · 1 violations · 2 bad exemptions config, zones or file listing (no Git work
+ * tree, or a root below the top of one)
  */
-import { spawnSync } from 'node:child_process'
+import { type SpawnSyncReturns, spawnSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, realpathSync, type Stats, statSync } from 'node:fs'
 import { basename, dirname, join, normalize, posix, relative, resolve, sep } from 'node:path'
 import { kitAppNames, LEFTOVER_DIRECTORIES } from './lib/kit-apps'
+
+/** Never walked: tool output, dependencies and Git metadata. */
+const NOT_SOURCE_DIRS = new Set(['.git', ...LEFTOVER_DIRECTORIES])
 
 // Harness override for self-test temp trees (scripts run outside Turbo task graph).
 const ROOT = resolve(process.env.IMPORT_BOUNDARY_ROOT ?? join(import.meta.dirname, '../..'))
@@ -75,30 +79,42 @@ function isCodeFile(name: string): boolean {
   return dot >= 0 && CODE_EXT.has(name.slice(dot))
 }
 
+function git(root: string, args: string[]): SpawnSyncReturns<string> {
+  return spawnSync('git', args, { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+}
+
+function gitFailure(root: string, args: string[], result: SpawnSyncReturns<string>): string {
+  const reason = result.error ? result.error.message : result.stderr.trim()
+  return `git ${args.join(' ')} failed in ${root}: ${reason}`
+}
+
 /**
- * The files every rule reads: each one under `packages/` and `apps/` that Git tracks or would
- * track, whatever its directories are named. Generated output is what the ignore rules keep
- * untracked; a tracked file is source even under an ignored name. Git runs with the gate's
- * environment, as the other gate scanners do (`gateEnv` keeps the checkout's Git config).
+ * The files every rule reads: each one under `packages/` and `apps/` that Git tracks, that HEAD
+ * holds (a staged removal is not pushed) or that Git would track, whatever its directories are
+ * named. Generated output is what the ignore rules keep untracked; a tracked file is source even
+ * under an ignored name. Git runs with the gate's environment, as the other gate scanners do
+ * (`gateEnv` keeps the checkout's Git config).
  */
 function checkoutFiles(root: string): { files: string[] } | { error: string } {
-  const listed = spawnSync(
-    'git',
-    ['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', 'packages', 'apps'],
-    { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 },
-  )
-  if (listed.status !== 0) {
-    const reason = listed.error ? listed.error.message : listed.stderr.trim()
-    return { error: `git ls-files failed in ${root}: ${reason}` }
-  }
+  const prefixArgs = ['rev-parse', '--show-prefix']
+  const prefix = git(root, prefixArgs)
+  if (prefix.error || prefix.status !== 0) return { error: gitFailure(root, prefixArgs, prefix) }
+  // Below the top, the enclosing checkout's index and ignore rules would decide.
+  if (prefix.stdout.trim()) return { error: `${root} is not the top of its Git work tree` }
+  const born = git(root, ['rev-parse', '--verify', '--quiet', 'HEAD^{tree}']).status === 0
+  const listArgs = ['ls-files', '-z', '--cached', '--others', '--exclude-standard']
+  if (born) listArgs.push('--with-tree=HEAD')
+  listArgs.push('--', 'packages', 'apps')
+  const listed = git(root, listArgs)
+  if (listed.error || listed.status !== 0) return { error: gitFailure(root, listArgs, listed) }
   const files = new Set<string>()
   for (const path of listed.stdout.split('\0')) if (path) addListed(join(root, path), files)
   return { files: [...files] }
 }
 
 /**
- * A listed directory (a link to one, or a submodule) is walked as a whole, except the tool output
- * and dependency directories, which Git does not list either.
+ * A listed directory (a link to one, or a submodule) is walked as a whole, except the directories
+ * named like tool output or dependencies: Git lists a link to one even where `dist/` is ignored.
  */
 function addListed(abs: string, files: Set<string>): void {
   let st: Stats
@@ -108,15 +124,14 @@ function addListed(abs: string, files: Set<string>): void {
     return // deleted from the working tree, or a dangling link
   }
   if (st.isFile()) files.add(abs)
-  if (!st.isDirectory()) return
+  if (!st.isDirectory() || NOT_SOURCE_DIRS.has(basename(abs))) return
   let entries: string[]
   try {
     entries = readdirSync(abs)
   } catch {
     return
   }
-  for (const ent of entries)
-    if (ent !== '.git' && !LEFTOVER_DIRECTORIES.has(ent)) addListed(join(abs, ent), files)
+  for (const ent of entries) addListed(join(abs, ent), files)
 }
 
 /**
