@@ -62,7 +62,7 @@ SOFTWARE.
 
 ## Generated Worker runtime declarations
 
-The generated runtime declarations in `apps/example-api/src/worker-configuration.d.ts` and `apps/mcp-example/src/worker-configuration.d.ts` retain these upstream notices:
+The generated runtime declarations that Kit Worker Apps commit as `apps/*/src/worker-configuration.d.ts` retain these upstream notices:
 
 ```text
 Copyright (c) Cloudflare. All rights reserved.
