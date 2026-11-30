@@ -113,6 +113,8 @@ function run(): void {
   function makeTree(...extra: string[]): string {
     const tree = join(TMP, `t${++nextTree}`)
     copy(tree, RUNNER)
+    copy(tree, 'scripts/kit/root-gate-enrollment.ts')
+    copy(tree, 'config/kit/zero-edit-zones.json')
     copy(tree, 'config/kit/bunfig.gates.toml')
     put(
       tree,
@@ -137,37 +139,29 @@ function run(): void {
   check(makeTree(), 'bare kit: order is the kit tiers', 0, kitOrder)
 
   console.log('== product tiers ==')
-  let tree = makeTree('apps/acme-api', 'apps/acme-mcp', 'packages/extra', 'apps/acme-web')
+  let tree = makeTree('apps/acme-api', 'apps/acme-mcp', 'apps/acme-web')
   put(
     tree,
     orderFile,
-    '# product risk tiers\nhigh apps/acme-api   # trailing comment\nhigh apps/acme-mcp\n\nmedium packages/extra\nlower apps/acme-web',
+    '# product risk tiers\nhigh apps/acme-api   # trailing comment\nhigh apps/acme-mcp\n\nlower apps/acme-web',
   )
   const inserted = kit.flatMap((workspace) => {
     if (workspace === 'apps/example-api') return [workspace, 'apps/acme-api', 'apps/acme-mcp']
-    if (workspace === 'packages/changelog') return [workspace, 'packages/extra']
     if (workspace === 'apps/mcp-example') return [workspace, 'apps/acme-web']
     return [workspace]
   })
   check(tree, 'listed workspaces land at the end of their tier', 0, inserted.join('\n'))
 
-  console.log('== kit-mode clone (mirror-like: no config/product/inheritance.json) ==')
+  console.log('== Product files name Product Apps only (ADR-0024 D2) ==')
   tree = makeTree('packages/feedback')
   assert.equal(existsSync(join(tree, 'config/product/inheritance.json')), false)
   put(tree, orderFile, 'medium packages/feedback')
-  const expected = kit.flatMap((workspace) =>
-    workspace === 'packages/changelog' ? [workspace, 'packages/feedback'] : [workspace],
-  )
   check(
     tree,
-    'extra package added with the extension file alone, kit script byte-identical',
-    0,
-    expected.join('\n'),
-  )
-  assert.deepEqual(
-    readFileSync(join(tree, RUNNER)),
-    readFileSync(join(ROOT, RUNNER)),
-    'fixture script drifted from the kit script',
+    'a package takes no tier from the Product file, even in a kit-mode clone',
+    1,
+    undefined,
+    `${orderFile}:1: packages/feedback is not a Product App`,
   )
 
   console.log('== reconcile failures ==')
@@ -202,10 +196,10 @@ function run(): void {
   put(tree, orderFile, 'high apps/example-api')
   check(
     tree,
-    'extension entry duplicating a kit entry',
+    'a Product tier for a Kit App is refused',
     1,
     undefined,
-    'duplicate entry: apps/example-api',
+    `${orderFile}:1: apps/example-api is not a Product App`,
   )
   tree = makeTree('apps/acme-api')
   put(tree, orderFile, 'urgent apps/acme-api')
@@ -234,6 +228,14 @@ function run(): void {
     put(tree, partitionsFile, declaration)
     check(tree, `invalid partition: ${declaration}`, 1, undefined, 'test-coverage:')
   }
+  put(tree, partitionsFile, 'apps/example-web 2')
+  check(
+    tree,
+    'a Product partition of a Kit App is refused',
+    1,
+    undefined,
+    `${partitionsFile} declares Product Apps only, not apps/example-web`,
+  )
 
   console.log('== single workspace and changed-base ==')
   tree = makeTree('apps/acme-api', 'apps/acme-web')
