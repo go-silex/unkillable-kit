@@ -19,7 +19,7 @@ import {
 } from '@kit/ui'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ListTodo, Plus } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { PageHeader } from '../components/app-shell'
 import { apiErrorToMessage, apiFetch } from '../lib/api'
@@ -51,6 +51,7 @@ export function TasksPage() {
   const { activeOrgId } = useOrgContext()
   const qc = useQueryClient()
   const [open, setOpen] = useState(false)
+  const returnFocusRef = useRef<HTMLButtonElement>(null)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [commentBody, setCommentBody] = useState('')
 
@@ -147,7 +148,7 @@ export function TasksPage() {
         title={m.navTasks}
         description={m.tasksDesc}
         actions={
-          <Button type="button" onClick={() => setOpen(true)}>
+          <Button ref={returnFocusRef} type="button" onClick={() => setOpen(true)}>
             <Plus className="size-4" />
             {m.taskCreate}
           </Button>
@@ -251,6 +252,7 @@ export function TasksPage() {
 
       <TaskCreateDialog
         open={open}
+        returnFocusRef={returnFocusRef}
         onOpenChange={setOpen}
         m={m}
         pending={createTask.isPending}

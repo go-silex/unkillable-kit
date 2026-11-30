@@ -1,6 +1,7 @@
 import { type ChangelogCatalogMessages, changelogFr } from './changelog-catalog'
 import type { FlowsMessages } from './flows-catalog'
 import { flowsFr } from './flows-catalog'
+import { type FormOverlayMessages, formOverlayFr } from './form-overlay-catalog'
 import { type FoundationsMessages, foundationsFr } from './foundations-catalog'
 import { type ImpersonationMessages, impersonationFr } from './impersonation-catalog'
 import { type KeysMessages, keysFr } from './keys-catalog'
@@ -293,12 +294,14 @@ export type Messages = {
   membersEmpty: string
   inviteExpires: string
 } & FlowsMessages &
+  FormOverlayMessages &
   FoundationsMessages &
   ImpersonationMessages &
   KeysMessages &
   ChangelogCatalogMessages
 
 export const fr: Messages = {
+  ...formOverlayFr,
   ...foundationsFr,
   ...impersonationFr,
   ...keysFr,

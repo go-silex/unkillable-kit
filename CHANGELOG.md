@@ -4,6 +4,10 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+- Add `FormOverlay` to `@kit/ui` for creation on the owning screen: use a Dialog for short forms,
+  a Sheet for long forms, and a Popover only for tiny anchored actions. Notes and tasks demonstrate
+  the pattern, including `returnFocusRef` for triggers that do not receive focus on click.
+
 ## unkillable-kit/v0.19.0 — 2026-11-30
 
 ### Dependencies
