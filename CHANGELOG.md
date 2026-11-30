@@ -4,6 +4,22 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+### Dependencies
+
+- Update `@cloudflare/workers-oauth-provider` to 1.4.0 in `@kit/mcp` and the MCP Example App
+  (go-silex/unkillable-kit#350). A new authorization from a client resolved from a Client ID
+  Metadata Document (CIMD) no longer revokes the User's earlier OAuth grants from that client:
+  that `client_id` is shared by every installation of the client, so an earlier OAuth grant may
+  belong to another device or agent still in use. A registered client still replaces the User's
+  earlier OAuth grant for that client and resource. A reauthorization test in `@kit/mcp` pins
+  both.
+- **Product action:** Raise the `@cloudflare/workers-oauth-provider` range of each App that
+  imports `@kit/mcp/hosted` to `^1.4.0` and regenerate the Product lock with Bun 1.4.5. Earlier
+  CIMD OAuth grants now persist until they are revoked or expire. A Product that relied on
+  reauthorization to retire them revokes them explicitly, as the `@kit/mcp` README describes
+  (`listUserGrants`, `revokeGrant`). A rollback to 1.3.x does not reliably make reauthorization
+  retire the CIMD OAuth grants that 1.4.0 wrote: revoke them explicitly there too.
+
 ## unkillable-kit/v0.19.0 — 2026-11-30
 
 ### Dependencies
