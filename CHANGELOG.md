@@ -13,6 +13,10 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   `kit-upgrade` prunes upstream changes to it. The Kit still proves every App, including an outer
   proof that builds a Product omitting all four. The root manifest now declares `wrangler` as a
   devDependency for the tooling self-tests.
+- **Product action:** Run `kit-upgrade` with Git 2.38 or later whenever the checkout holds ignored
+  files, such as `node_modules`. Before merging, it now previews the merge so that Git never
+  overwrites an ignored file. An older Git stops it before the merge with "Git 2.38 or later is
+  required to preview the merge for ignored files", and the checkout is left unchanged.
 - **Product action:** None to keep every App; omission is opt-in. To omit Apps, first upgrade to a
   Kit commit that lists them in `omittable_apps`, because eligibility is read from the inherited
   zones file. Then, in a single commit of a dedicated pull request:
@@ -28,7 +32,7 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   accept both lock states: those rows still present, or pruned by `bun install`. With a
   declaration, `kit-upgrade` merges without rename detection. It resolves a `bun.lock` conflict
   itself only when the Product's lock pruned omitted-App rows; otherwise it stops for manual
-  resolution, as without a declaration. It needs Git 2.38 or later when ignored files are present.
+  resolution, as without a declaration.
   To carry an App again, restore it from the inherited commit and drop its entry in one commit.
   See _Omitting Kit Apps_ and _Pulling kit upgrades_ in the
   [consumer contract](docs/kit/product-consumer-contract.md).
