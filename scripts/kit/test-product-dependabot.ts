@@ -12,7 +12,11 @@ import {
 } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { lifecycleFixtures } from './lib/lifecycle-self-test'
-import { productManifestDirectories, renderProductDependabot } from './lib/product-dependabot'
+import {
+  kitRegistryDependencyNames,
+  productManifestDirectories,
+  renderProductDependabot,
+} from './lib/product-dependabot'
 import { chomp, run } from './lib/self-test'
 
 const root = resolve(import.meta.dirname, '../..')
@@ -100,6 +104,27 @@ await lifecycleFixtures(
         repo = main
       }
     }
+    function mergeKitManifest(path: string, content: string) {
+      git('checkout', '-q', '--detach', base)
+      write(path, content)
+      git('add', path)
+      commit('update inherited manifest')
+      const upgradedBase = git('rev-parse', 'HEAD')
+      git('checkout', '-q', '-')
+      git(
+        '-c',
+        'user.name=Fixture',
+        '-c',
+        'user.email=fixture@example.invalid',
+        'merge',
+        '--no-commit',
+        '--no-ff',
+        upgradedBase,
+      )
+      write(marker, `{"upstreamCommit":"${upgradedBase}"}\n`)
+      git('add', marker)
+      commit('merge Kit upgrade')
+    }
     function exception(path: string) {
       write(
         exceptions,
@@ -130,13 +155,18 @@ await lifecycleFixtures(
       config,
       'scripts/kit/lib/physical-path.ts',
     ])
-    for (const path of [
+    write(
       'package.json',
+      '{"dependencies":{"shared":"1.0.0"},"devDependencies":{"@kit-dev/lint":"^2"}}\n',
+    )
+    write(
       'apps/example-api/package.json',
+      '{"dependencies":{"shared":"1.0.0","@kit/local":"workspace:*"}}\n',
+    )
+    write(
       'packages/core/package.json',
-    ]) {
-      write(path, '{"dependencies":{"shared":"1.0.0"}}\n')
-    }
+      '{"optionalDependencies":{"optional":"latest","local-file":"file:../local","local-link":"link:../local","git-only":"org/repo"},"peerDependencies":{"peer":"*"}}\n',
+    )
     write('bun.lock', 'lock baseline\n')
     git('init', '-q')
     git('add', '.')
@@ -151,7 +181,10 @@ await lifecycleFixtures(
       },
     )
     write(marker, `{"upstreamCommit":"${base}"}\n`)
-    write('apps/product-api/package.json', '{"dependencies":{"shared":"1.0.0"}}\n')
+    write(
+      'apps/product-api/package.json',
+      '{"dependencies":{"shared":"1.0.0","product-only":"^3"}}\n',
+    )
     git('add', '.')
     commit('product')
     suite.test(
@@ -175,6 +208,68 @@ await lifecycleFixtures(
         pass(check())
       },
     )
+    suite.test('ignores cover only Kit registry names, from all dependency sections', () => {
+      const generated = readFileSync(join(repo, config), 'utf8')
+      const ignore = generated.split('\n    ignore:\n')[1]
+      const names = ['@kit-dev/lint', 'optional', 'peer', 'shared']
+      assert.equal(
+        ignore,
+        names
+          .map(
+            (name) => `      - dependency-name: "${name}"
+        update-types:
+          - version-update:semver-major
+          - version-update:semver-minor
+          - version-update:semver-patch
+`,
+          )
+          .join(''),
+      )
+      const untracked = 'packages/untracked/package.json'
+      write(untracked, '{"dependencies":{"untracked-only":"^4"}}\n')
+      const policy = JSON.parse(readFileSync(join(repo, zones), 'utf8'))
+      assert.deepEqual(kitRegistryDependencyNames(repo, policy, base), names)
+      rmSync(join(repo, untracked))
+    })
+    suite.test('Kit upgrade requires committing the regenerated scan', () => {
+      branch('kit-ignore-refresh', () => {
+        pass(generate())
+        git('add', config)
+        commit('canonical configuration')
+        pass(check())
+        mergeKitManifest(
+          'apps/example-api/package.json',
+          '{"dependencies":{"shared":"1.0.0","@kit/local":"workspace:*","new-shared":"^1"}}\n',
+        )
+        const stale = check()
+        fail(stale)
+        assert.match(stale.stdout, /content differs from canonical Product configuration/)
+        pass(generate())
+        assert.match(readFileSync(join(repo, config), 'utf8'), /dependency-name: "new-shared"/)
+        git('add', config)
+        commit('refresh inherited ignores')
+        pass(check())
+      })
+    })
+    for (const [caseName, data, diagnostic] of [
+      ['json', '{', /cannot read Kit manifest packages\/core\/package.json/],
+      ['section', '{"dependencies":[]}', /dependencies must be an object/],
+      ['name', '{"dependencies":{"bad name":"^1"}}', /invalid package name "bad name"/],
+      ['spec', '{"peerDependencies":{"valid":1}}', /must have a string spec/],
+    ] as const) {
+      suite.test(`an inherited malformed manifest fails closed (${caseName})`, () => {
+        branch(`malformed-kit-manifest-${caseName}`, () => {
+          pass(generate())
+          git('add', config)
+          commit('canonical configuration')
+          mergeKitManifest('packages/core/package.json', data)
+          for (const result of [generate(), check()]) {
+            fail(result)
+            assert.match(result.stdout, diagnostic)
+          }
+        })
+      })
+    }
     suite.test('staging a canonical repair cannot hide invalid committed configuration', () => {
       branch('committed-dependabot', () => {
         write(config, disabled)
@@ -306,7 +401,10 @@ await lifecycleFixtures(
     suite.test('documented example equals the renderer output', () => {
       assert.equal(
         readFileSync(join(root, 'docs/kit/templates/product-dependabot.example.yml'), 'utf8'),
-        renderProductDependabot(['/apps/product-api', '/apps/product-web']),
+        renderProductDependabot(
+          ['/apps/product-api', '/apps/product-web'],
+          ['@types/node', 'hono'],
+        ),
       )
     })
     write('apps/product-api/package.json', '{"dependencies":{"shared":"1.1.0"}}\n')
@@ -367,7 +465,7 @@ await lifecycleFixtures(
       policy.protected_files.push('apps/product-api/package.json')
       const dirs = productManifestDirectories(repo, policy)
       assert.deepEqual(dirs, ['/apps/product-web'])
-      assert.doesNotMatch(renderProductDependabot(dirs), /\/apps\/product-api/)
+      assert.doesNotMatch(renderProductDependabot(dirs, []), /\/apps\/product-api/)
     })
     suite.test('symlink Dependabot config refused by checker and generator', () => {
       const target = join(tmp, 'target')

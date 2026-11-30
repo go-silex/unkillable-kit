@@ -77,7 +77,7 @@
   "docs/kit/playbooks/start-product.md": {
     "overLimitLines": 11,
     "maxLineBytes": 1323,
-    "fileBytes": 23833
+    "fileBytes": 23741
   },
   "docs/kit/processes/dev-process.md": {
     "overLimitLines": 11,
@@ -85,14 +85,14 @@
     "fileBytes": 19886
   },
   "docs/kit/product-consumer-contract.md": {
-    "overLimitLines": 118,
+    "overLimitLines": 114,
     "maxLineBytes": 1657,
-    "fileBytes": 173011
+    "fileBytes": 171939
   },
   "docs/kit/security-dependabot.md": {
-    "overLimitLines": 10,
+    "overLimitLines": 8,
     "maxLineBytes": 732,
-    "fileBytes": 23976
+    "fileBytes": 23258
   },
   "docs/kit/standards/stack.md": {
     "overLimitLines": 50,
