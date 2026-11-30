@@ -62,29 +62,32 @@ Kit maintainers removed the temporary Markdown version hold after real-document 
 
 ### Excluded from the group: `wrangler` (own PR, operator-authorized merge)
 
-`wrangler` is not ignored: every update, including a manually prepared security fix, gets its own PR outside `bun-dependencies`, and the guard withholds it with `REGENERATE_TYPES`. Every Worker App that commits `src/worker-configuration.d.ts`, a Product's included, regenerates it with each bump; the Kit Apps' `typecheck` runs `wrangler types --check`.
+`wrangler` is not ignored: every update, including a manually prepared security fix, gets its own PR outside `bun-dependencies`, and the guard withholds it with `REGENERATE_TYPES`. Every Worker App that commits `src/worker-configuration.d.ts` regenerates it with each bump; the Kit Apps' `typecheck` runs `wrangler types --check`.
 
-Procedure for a wrangler PR: a maintainer replaces the Dependabot PR with a branch from `main`, which starts from the base lock; Dependabot's lock drops row metadata ([below](#bun-updates-that-drop-lock-metadata)).
+Kit procedure for a wrangler PR: a maintainer replaces the Dependabot PR with a branch from `main`; Dependabot's lock drops row metadata ([below](#bun-updates-that-drop-lock-metadata)). A Product inherits the Kit Apps' bump; its own Worker Apps follow the [Product-only route](#kit-and-product-ownership), with caps in `config/product/file_exemptions.txt`.
 
 ```bash
-git fetch origin && git switch --no-track -c chore/deps-wrangler origin/main
-git grep -l '"wrangler"' -- '*package.json'   # set the Dependabot range in each, then:
+test -z "$(git status --porcelain)" && git fetch origin &&
+  git switch --no-track -c chore/deps-wrangler origin/main &&
+  git grep -l '"wrangler"' -- '*package.json'   # set the range in each
 (
   set -e
+  [ "$(git branch --show-current)" = chore/deps-wrangler ]
+  git diff --quiet origin/main -- bun.lock   # the base lock
   [ "bun@$(bun --version)" = "$(jq -er .packageManager package.json)" ]
-  bun install   # the pinned Bun updates bun.lock from the base lock
-  for decl in $(git ls-files -- '*/src/worker-configuration.d.ts'); do
-    (cd "${decl%/src/worker-configuration.d.ts}" && bun run types)   # every Worker App
+  bun install
+  decls=$(git ls-files -- '*/src/worker-configuration.d.ts')
+  [ -n "$decls" ]
+  for decl in $decls; do
+    (cd "${decl%/src/worker-configuration.d.ts}" && bun run types)
   done
   bun run quality-gates:check   # over its cap? raise it in config/kit/file_exemptions.txt
 )
 ```
 
-Bun may pick a newer version the range and age gate admit. Review the full diff and push; pre-push runs `validate:full`, including `lock-provenance:check` and each App's `wrangler types --check`. Get current-head proof and independent-agent review, then use normal authorized landing (never add `reviewed`). Close the Dependabot PR as replaced once this one merges.
+Bun may pick a newer version the range and age gate admit. Review the full diff and push: pre-push runs `validate:full` (`lock-provenance:check`, `wrangler types --check`). Get current-head proof and independent review, then normal authorized landing (never add `reviewed`); close the replaced Dependabot PR.
 
-Run `wrangler types` under Node via each app's `bun run types`; never run `bunx --bun wrangler types`, which can corrupt the generated declarations.
-
-GitHub docs: `cooldown` applies **only** to version updates, not security updates.
+`bun run types` runs `wrangler types` under Node; never run `bunx --bun wrangler types`, which can corrupt the declarations.
 
 ### Bun updates that drop lock metadata
 
