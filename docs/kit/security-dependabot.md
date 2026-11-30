@@ -64,16 +64,21 @@ Kit maintainers removed the temporary Markdown version hold after real-document 
 
 `wrangler` is not ignored: every update, including a manually prepared security fix, gets its own PR outside `bun-dependencies`, and the guard withholds it with `REGENERATE_TYPES`. Every Worker App that commits `src/worker-configuration.d.ts` regenerates it with each bump; the Kit Apps' `typecheck` runs `wrangler types --check`.
 
-Kit procedure for a wrangler PR: a maintainer replaces the Dependabot PR with a branch from `main`; Dependabot's lock drops row metadata ([below](#bun-updates-that-drop-lock-metadata)). A Product inherits the Kit Apps' bump; its own Worker Apps follow the [Product-only route](#kit-and-product-ownership), with caps in `config/product/file_exemptions.txt`.
+Kit route: a maintainer replaces the Dependabot PR with a branch from `main`; Dependabot's lock drops row metadata ([below](#bun-updates-that-drop-lock-metadata)). A Product inherits the Kit Apps' bump; its own Worker Apps follow the [Product-only route](#kit-and-product-ownership), with caps in `config/product/file_exemptions.txt`.
 
 ```bash
 test -z "$(git status --porcelain)" && git fetch origin &&
   git switch --no-track -c chore/deps-wrangler origin/main &&
-  git grep -l '"wrangler"' -- '*package.json'   # set the range in each
+  git grep -l '"wrangler"' -- '*package.json'
+```
+
+If that succeeds, set the Dependabot range in each listed manifest, then run:
+
+```bash
 (
   set -e
   [ "$(git branch --show-current)" = chore/deps-wrangler ]
-  git diff --quiet origin/main -- bun.lock   # the base lock
+  git diff --quiet origin/main -- bun.lock
   [ "bun@$(bun --version)" = "$(jq -er .packageManager package.json)" ]
   bun install
   decls=$(git ls-files -- '*/src/worker-configuration.d.ts')
@@ -85,7 +90,7 @@ test -z "$(git status --porcelain)" && git fetch origin &&
 )
 ```
 
-Bun may pick a newer version the range and age gate admit. Review the full diff and push: pre-push runs `validate:full` (`lock-provenance:check`, `wrangler types --check`). Get current-head proof and independent review, then normal authorized landing (never add `reviewed`); close the replaced Dependabot PR.
+Bun may pick a newer version the range and age gate admit. Review the full diff and push; pre-push `validate:full` includes `lock-provenance:check`. Then current-head proof, independent review and normal authorized landing (never add `reviewed`); close the replaced Dependabot PR.
 
 `bun run types` runs `wrangler types` under Node; never run `bunx --bun wrangler types`, which can corrupt the declarations.
 
