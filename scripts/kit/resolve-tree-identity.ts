@@ -101,7 +101,7 @@ export function resolveTreeIdentity({
   zonesFile = 'config/kit/zero-edit-zones.json',
   modeEnv = '',
   harnessSentinel = '',
-  env = process.env,
+  env,
 }: Options): { mode: Mode; identity: string; classifiedMode: Mode } {
   const zonesPath = join(root, zonesFile)
   const zones = loadJson<{
@@ -119,7 +119,8 @@ export function resolveTreeIdentity({
 
   const originUrl = git(root, ['remote', 'get-url', 'origin'], { allowFail: true })
   const originId = normalizeOriginUrl(originUrl)
-  const ghRepo = (env.GITHUB_REPOSITORY || '').trim()
+  // Read in place so the Root's scanner environment review still sees it.
+  const ghRepo = ((env ? env.GITHUB_REPOSITORY : process.env.GITHUB_REPOSITORY) || '').trim()
   const identity = ghRepo || originId
   const onAllowlist = identity !== '' && allowlist.has(identity)
 

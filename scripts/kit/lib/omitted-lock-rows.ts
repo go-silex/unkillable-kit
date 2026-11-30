@@ -40,7 +40,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 
-export function parseLockRows(text: string): Lock {
+function parseLockRows(text: string): Lock {
   const value: unknown = parseJsoncStrict(text)
   if (!(isRecord(value) && isRecord(value.workspaces) && isRecord(value.packages)))
     throw new Error('bun.lock must hold workspaces and packages objects')
