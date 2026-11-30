@@ -57,6 +57,7 @@ export const toolingSeconds: ReadonlyMap<string, number> = new Map([
   ['test:deny-upstream', 1],
   ['test:lefthook-deletes', 1],
   ['test:worktree-hooks', 1], // Local median of three runs, rounded as above; no hosted samples yet.
+  ['test:vitest-cache', 3], // Local median of three runs: 3.38 s, rounded as above.
   ['test:hermetic-git', 1],
   ['test:self-test-runner', 1],
   ['test:folder-size', 1],
