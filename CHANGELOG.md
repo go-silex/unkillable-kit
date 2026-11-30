@@ -4,6 +4,8 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+## unkillable-kit/v0.20.0 — 2026-11-30
+
 ### Dependencies
 
 - Update `@cloudflare/workers-oauth-provider` to 1.4.0 in `@kit/mcp` and the MCP Example App
