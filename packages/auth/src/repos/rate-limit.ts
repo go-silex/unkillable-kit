@@ -24,8 +24,9 @@ import type { KitRepoDb } from './db-type'
 export const RATE_LIMIT_MAX_WINDOW_MS = 24 * 60 * 60 * 1000
 
 /**
- * Window-start age from which the purge deletes a row (25 h): the longest window plus one hour,
- * so a charge that read the clock before its window ended never lands after its row is gone.
+ * Window-start age from which the purge deletes a row (25 h): the longest window plus one hour, so
+ * the purge leaves a window alone for an hour after it ends, for a charge that read the clock
+ * before the end. The per-key cleanup in `assertRateLimit` does not wait.
  */
 export const RATE_LIMIT_PURGE_AGE_MS = RATE_LIMIT_MAX_WINDOW_MS + 60 * 60 * 1000
 

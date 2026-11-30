@@ -32,8 +32,10 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   `crons = ["0 * * * *"]` under `[triggers]` in its `wrangler.toml` (staging keeps `crons = []`
   unless it lists the purge) and a `scheduled` export that runs
   `await purgeExpiredRateLimits(createDb(env.DB, schema))`, per the D1 rate limit row of
-  `docs/kit/product-consumer-contract.md`. Move any `assertRateLimit` window over 24 h to 24 h or
-  less first.
+  `docs/kit/product-consumer-contract.md`. A run deletes up to 500 rows and may read the whole
+  table: before enabling it or raising its frequency, check that the account's D1 daily read and
+  write allowance leaves room for it beside request traffic and every Worker that shares the
+  account. Move any `assertRateLimit` window over 24 h to 24 h or less first.
 
 ## unkillable-kit/v0.19.0 — 2026-11-30
 
