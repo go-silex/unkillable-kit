@@ -724,11 +724,15 @@ function productBaseAt(
   return { tag, version, sha: commit }
 }
 
-function baseAt(sha: string, component: string): Base | undefined {
+/** The highest release tag of `component` merged into `rev`. */
+function newestReleaseTag(
+  rev: string,
+  component: string,
+): { tag: string; version: Version } | undefined {
   const prefix = `${component}/v`
   const tags = git([
     'for-each-ref',
-    `--merged=${sha}`,
+    `--merged=${rev}`,
     '--format=%(refname:lstrip=2)',
     `refs/tags/${prefix}*`,
   ]).split('\n')
@@ -737,6 +741,11 @@ function baseAt(sha: string, component: string): Base | undefined {
     const version = parseVersion(tag.slice(prefix.length))
     if (version && (!best || compareVersions(version, best.version) > 0)) best = { tag, version }
   }
+  return best
+}
+
+function baseAt(sha: string, component: string): Base | undefined {
+  const best = newestReleaseTag(sha, component)
   if (best) return { ...best, sha: git(['rev-parse', `refs/tags/${best.tag}^{commit}`]).trim() }
 }
 
@@ -1192,10 +1201,76 @@ function productChangelogPresent(): boolean {
   return true
 }
 
+/** Starts of the `## <component>/vX.Y.Z` headings of `text`, in file order. */
+function releaseHeadingStarts(text: string, component: string): { tag: string; start: number }[] {
+  const heading = `## ${component}/v`
+  const starts: { tag: string; start: number }[] = []
+  let offset = 0
+  for (const line of text.split(newline)) {
+    const label = line.startsWith(heading) ? line.slice(heading.length).split(' ', 1)[0]! : ''
+    if (parseVersion(label)) starts.push({ tag: `${component}/v${label}`, start: offset })
+    offset += line.length + 1
+  }
+  return starts
+}
+
+/**
+ * Refuse any change from the first release section of the newest release tag merged into HEAD
+ * to the end of the file: that tag carries every older section, and a merge of `main` can move
+ * pending entries into its section without a conflict. Reads local tags only and says when it
+ * compared nothing.
+ */
+function checkReleasedSections(
+  text: string,
+  headings: ReleaseHeading[],
+  component: string,
+  path: string,
+): void {
+  const newest = newestReleaseTag('HEAD', component)?.tag
+  if (!newest) {
+    output(
+      `release-prepare: no ${component}/vX.Y.Z tag is merged into HEAD; released sections not compared (fetch tags and full history to compare them)`,
+    )
+    return
+  }
+  const commit = `refs/tags/${newest}^{commit}`
+  const tagged = regularModeAt(commit, path) ? sourceFile(commit, path) : ''
+  const sections = releaseHeadingStarts(tagged, component)
+  const first = sections[0]
+  if (!first) {
+    output(
+      `release-prepare: tag ${newest} publishes no release section; released sections not compared`,
+    )
+    return
+  }
+  const from = headings.find(({ tag }) => tag === first.tag)
+  if (!from)
+    throw new Error(
+      `${path}: section ${first.tag}, published at tag ${newest}, is missing; restore it`,
+    )
+  const actual = text.slice(from.start)
+  const expected = tagged.slice(first.start)
+  if (actual !== expected) {
+    let index = 0
+    while (actual[index] === expected[index]) index++
+    const section = sections.filter(({ start }) => start <= first.start + index).at(-1)!.tag
+    throw new Error(
+      `${path} line ${text.slice(0, from.start + index).split(newline).length}: released section ${section} differs from tag ${newest}; restore its tagged text and move new entries under ## Unreleased`,
+    )
+  }
+  const newer = headings.filter(({ start }) => start < from.start).map(({ tag }) => tag)
+  output(
+    `release-prepare: released sections match tag ${newest}${newer.length ? `; newer sections not compared: ${newer.join(', ')}` : ''}`,
+  )
+}
+
 function checkChangelog(product: boolean): void {
   const hasMarker = existsSync(inheritancePath)
   if (product && !hasMarker) requireProductMarker()
-  if (!product && hasMarker) return
+  if (!product && hasMarker) {
+    output('release-prepare: Product tree; Kit CHANGELOG.md not checked')
+    return
+  }
   const path = changelogPath(product)
   if (product && !productChangelogPresent()) {
     output('release-prepare: Product CHANGELOG.md is absent; skipped')
@@ -1204,8 +1279,9 @@ function checkChangelog(product: boolean): void {
   const component = releaseComponent(readFileSync('.dev/stack.yml', 'utf8'))
   if (product) productAt(readFileSync(inheritancePath, 'utf8'), resolveSourceSha('HEAD'), component)
   const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(readFileSync(path))
-  releaseSection(text, component)
+  const { headings } = releaseSection(text, component)
   output('release-prepare: CHANGELOG grammar OK')
+  checkReleasedSections(text, headings, component, path)
 }
 
 function readSource(sha: string, product: boolean, gates: string[]): Source | undefined {
