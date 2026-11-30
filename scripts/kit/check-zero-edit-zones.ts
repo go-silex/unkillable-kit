@@ -1,84 +1,138 @@
-#!/usr/bin/env bash
-# Fail if a product consumer diverges from inherited kit tip on protected paths
-# without a valid, non-expired exception entry. ADR-0009.
-#
-# Modes:
-#   kit     — allowlisted kit/mirror origin, no product inheritance marker
-#   product — inheritance marker present
-#
-# Base (product): config/product/inheritance.json → upstreamCommit
-#   NEVER upstream/main. NEVER auto-fetch.
-#   The base must be an inherited kit/mirror tip: it may not descend from the commit that introduced the
-#   marker (a product commit), and the history must be complete (shallow clone fails closed).
-#   Exceptions granted/extended after zones exception_expiry.effective_from run at most max_days.
-#
-# See config/kit/zero-edit-zones.json · docs/kit/architecture/adr/0009-…
-set -euo pipefail
-
-# Script lives at scripts/kit/ → monorepo is ../..
-CHECKER_DIR="$(cd "$(dirname "$0")" && pwd)"
-ROOT="${ZERO_EDIT_ROOT:-$(cd "$CHECKER_DIR/../.." && pwd)}"
-cd "$ROOT"
-
-ZONES_FILE="${ZERO_EDIT_ZONES_FILE:-config/kit/zero-edit-zones.json}"
-if [[ ! -f "$ZONES_FILE" ]]; then
-  echo "check-zero-edit-zones: missing $ZONES_FILE" >&2
-  exit 1
-fi
-
-export ROOT ZONES_FILE CHECKER_DIR
-export ZERO_EDIT_MODE="${ZERO_EDIT_MODE:-}"
-export ZERO_EDIT_HARNESS_SENTINEL="${ZERO_EDIT_HARNESS_SENTINEL:-}"
-export ZERO_EDIT_DEPENDABOT_PREFLIGHT="${1:-}"
-
-exec node --input-type=module <<'NODE'
-import { readFileSync, existsSync } from 'node:fs'
-import { join, basename, resolve } from 'node:path'
+#!/usr/bin/env bun
 import { execFileSync } from 'node:child_process'
+import { existsSync, lstatSync, readFileSync, statSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { lstatSync } from 'node:fs'
-const require = createRequire(join(process.env.ROOT, 'package.json'))
+import { basename, join, resolve } from 'node:path'
 
-const root = process.env.ROOT
-// resolve: ZERO_EDIT_ZONES_FILE may be absolute (dry-running a consumer with this checkout's zones).
-const zonesPath = resolve(root, process.env.ZONES_FILE)
-
-function die(msg, code = 1) {
-  console.error(`check-zero-edit-zones: ${msg}`)
-  process.exit(code)
+/**
+ * Fail if a Product diverges from its inherited Kit tip on protected paths without
+ * a valid, non-expired exception (ADR-0009). The base is the inheritance marker's
+ * upstreamCommit, never upstream/main. The checker does not auto-fetch.
+ */
+type Zones = {
+  version: number
+  protected_prefixes: string[]
+  protected_files: string[]
+  tool_mandated_paths?: string[]
+  namespaced_trees?: string[]
+  kit_namespace?: string
+  product_namespace?: string
+  workflow_dir?: string
+  workflow_product_prefix?: string
+  exception_expiry?: { max_days: number; effective_from: string }
+  inheritance_file?: string
+  kit_origin_allowlist?: string[]
+  exceptions_file?: string
+  exceptions_example?: string
+  design_overrides?: { patterns?: { id: string }[] }
 }
 
-function loadJson(path, label) {
+type ExceptionEntry = {
+  path: string
+  reason: string
+  owner: string
+  expires: string
+  ticket: string
+  alternatives_considered: unknown[]
+  why_not_alternative: string
+}
+type ExceptionsDoc = { version: number; exceptions: ExceptionEntry[] }
+type ValidatedException = ExceptionEntry & { expired: boolean }
+
+const checkerDir = import.meta.dirname
+const root = process.env.ZERO_EDIT_ROOT || resolve(checkerDir, '../..')
+try {
+  process.chdir(root)
+} catch (error) {
+  die(`cannot enter ${root}: ${errorMessage(error)}`)
+}
+
+const zonesFile = process.env.ZERO_EDIT_ZONES_FILE || 'config/kit/zero-edit-zones.json'
+let zonesIsFile = false
+try {
+  zonesIsFile = statSync(zonesFile).isFile()
+} catch {
+  // Like Bash's -f, an unstatable path is not a file.
+}
+if (!zonesIsFile) die(`missing ${zonesFile}`)
+
+const modeEnv = process.env.ZERO_EDIT_MODE || ''
+const sentinel = process.env.ZERO_EDIT_HARNESS_SENTINEL || ''
+const preflightArg = process.argv[2] || ''
+// Preserve the environment seen by Git children and the verified renderer.
+Object.assign(process.env, {
+  ROOT: root,
+  ZONES_FILE: zonesFile,
+  CHECKER_DIR: checkerDir,
+  ZERO_EDIT_MODE: modeEnv,
+  ZERO_EDIT_HARNESS_SENTINEL: sentinel,
+  ZERO_EDIT_DEPENDABOT_PREFLIGHT: preflightArg,
+})
+
+// The override may be absolute when dry-running a consumer with this checkout's zones.
+const zonesPath = resolve(root, zonesFile)
+const require = createRequire(join(root, 'package.json'))
+type DependabotRenderer = typeof import('./lib/product-dependabot')
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
+function die(msg: string): never {
+  console.error(`check-zero-edit-zones: ${msg}`)
+  process.exit(1)
+}
+
+function loadJson<T>(path: string, label: string): T | null {
   if (!existsSync(path)) return null
   try {
-    return JSON.parse(readFileSync(path, 'utf8'))
-  } catch (e) {
-    die(`invalid JSON (${label}): ${path}: ${e.message}`)
+    return JSON.parse(readFileSync(path, 'utf8')) as T
+  } catch (error) {
+    die(`invalid JSON (${label}): ${path}: ${errorMessage(error)}`)
   }
 }
 
-function git(args, { allowFail = false, trim = true } = {}) {
+function gitOutput(args: string[], allowFail = false): Buffer {
   try {
-    const out = execFileSync('git', args, { cwd: root, encoding: 'utf8' })
-    return trim ? out.trim() : out
-  } catch (e) {
-    if (allowFail) return ''
-    const err = (e.stderr || e.message || '').toString()
-    die(`git ${args.join(' ')} failed:\n${err}`)
+    return execFileSync('git', args, { cwd: root })
+  } catch (error) {
+    if (allowFail) return Buffer.alloc(0)
+    const stderr = error instanceof Error && 'stderr' in error ? error.stderr : undefined
+    die(`git ${args.join(' ')} failed:\n${stderr?.toString() || errorMessage(error)}`)
   }
 }
 
-function gitLines(args) {
+function git(args: string[], { allowFail = false } = {}): string {
+  return gitOutput(args, allowFail).toString('utf8').trim()
+}
+
+function gitLines(args: string[]): string[] {
   const out = git(args)
   if (!out) return []
-  return out.split('\n').map((s) => s.trim()).filter(Boolean)
+  return out
+    .split('\n')
+    .map((s) => s.trim())
+    .filter(Boolean)
 }
 
-function gitPaths(args) {
-  return git(args, { trim: false }).split('\0').filter(Boolean)
+// A Latin-1 key is a reversible one-code-unit-per-byte encoding, not path text.
+// Decode only for display: different Git paths can render as the same UTF-8 string.
+function gitPaths(args: string[]): string[] {
+  return gitOutput(args).toString('latin1').split('\0').filter(Boolean)
 }
 
-function refExists(ref) {
+function displayPath(key: string): string {
+  return Buffer.byteLength(key) === key.length ? key : Buffer.from(key, 'latin1').toString('utf8')
+}
+
+function pathKey(path: unknown): string | undefined {
+  if (typeof path !== 'string') return undefined
+  if (Buffer.byteLength(path) === path.length) return path
+  const bytes = Buffer.from(path)
+  return bytes.toString('utf8') === path ? bytes.toString('latin1') : undefined
+}
+
+function refExists(ref: string): boolean {
   try {
     execFileSync('git', ['rev-parse', '--verify', `${ref}^{commit}`], {
       cwd: root,
@@ -91,7 +145,7 @@ function refExists(ref) {
   }
 }
 
-function isAncestor(anc, head = 'HEAD') {
+function isAncestor(anc: string, head = 'HEAD'): boolean {
   try {
     execFileSync('git', ['merge-base', '--is-ancestor', anc, head], {
       cwd: root,
@@ -103,7 +157,7 @@ function isAncestor(anc, head = 'HEAD') {
   }
 }
 
-function normalizeOriginUrl(url) {
+function normalizeOriginUrl(url: string): string {
   let u = (url || '').trim()
   if (!u) return ''
   u = u.replace(/\.git$/, '')
@@ -114,7 +168,7 @@ function normalizeOriginUrl(url) {
   return u
 }
 
-function listTrackedUnder(prefix) {
+function listTrackedUnder(prefix: string): string[] {
   return gitPaths(['ls-files', '-z', '--', prefix])
 }
 
@@ -124,44 +178,39 @@ function listTrackedUnder(prefix) {
  * classified only when listed exactly in tool_mandated_paths — never by protected_files alone,
  * never by directory or basename.
  */
-function inventoryUnclassified(zones) {
+function inventoryUnclassified(zones: Zones): string[] {
   const trees = zones.namespaced_trees || ['config', 'scripts', 'docs']
-  const kitNs = zones.kit_namespace || 'kit'
-  const prodNs = zones.product_namespace || 'product'
-  const listed = new Set(zones.tool_mandated_paths || [])
+  const kitNs = pathKey(zones.kit_namespace || 'kit')
+  const prodNs = pathKey(zones.product_namespace || 'product')
+  const listed = new Set((zones.tool_mandated_paths || []).map(pathKey))
   const bad = []
   for (const tree of trees) {
     const files = listTrackedUnder(`${tree}/`)
     for (const f of files) {
       if (listed.has(f)) continue
-      const parts = f.split('/')
-      if (parts.length < 2) {
-        bad.push(f)
-        continue
-      }
-      const ns = parts[1]
-      if (ns !== kitNs && ns !== prodNs) bad.push(f)
+      const ns = f.split('/')[1]
+      if (ns === undefined || (ns !== kitNs && ns !== prodNs)) bad.push(f)
     }
   }
   return bad
 }
 
 /** Tracked workflows must be product-prefixed or listed in protected_files (ADR-0009 D3, D6). */
-function inventoryUnclassifiedWorkflows(zones) {
+function inventoryUnclassifiedWorkflows(zones: Zones): string[] {
   const dir = zones.workflow_dir || '.github/workflows'
-  const prefix = zones.workflow_product_prefix || 'product-'
-  const listed = new Set(zones.protected_files || [])
+  const prefix = pathKey(String(zones.workflow_product_prefix || 'product-'))
+  const listed = new Set(zones.protected_files.map(pathKey))
   const bad = []
   for (const f of listTrackedUnder(dir)) {
-    if (basename(f).startsWith(prefix)) continue
+    if (prefix !== undefined && basename(f).startsWith(prefix)) continue
     if (!listed.has(f)) bad.push(f)
   }
   return bad
 }
 
-const zones = loadJson(zonesPath, 'zones')
-if (!zones || zones.version !== 1) die(`zones config must have version: 1 (${zonesPath})`)
-if (!Array.isArray(zones.protected_prefixes) || !Array.isArray(zones.protected_files)) {
+const zones = loadJson<Zones>(zonesPath, 'zones')
+if (zones?.version !== 1) die(`zones config must have version: 1 (${zonesPath})`)
+if (!(Array.isArray(zones.protected_prefixes) && Array.isArray(zones.protected_files))) {
   die('zones must define protected_prefixes and protected_files arrays')
 }
 // A tool-mandated path is kit-owned: it must also be dual-edit protected, or the inventory
@@ -170,14 +219,18 @@ if (zones.tool_mandated_paths !== undefined && !Array.isArray(zones.tool_mandate
   die('zones tool_mandated_paths must be an array')
 }
 for (const p of zones.tool_mandated_paths || []) {
-  if (!zones.protected_files.includes(p)) die(`tool_mandated_paths entry not in protected_files: ${p}`)
+  if (!zones.protected_files.includes(p)) {
+    die(`tool_mandated_paths entry not in protected_files: ${p}`)
+  }
 }
 // The apps/<name>/ protected_prefixes are the kit-app list (Roxabi/roxabi-boilerplate-cf#318). Any other apps entry would stay
 // protected while isFreeProductAppPath, the migrations contract and extract-dry-run read that app
 // as a product app, so the shape is a config error.
 for (const p of zones.protected_prefixes) {
   if (/^(\.\/)?apps(\/|$)/.test(p) && !/^apps\/[^/]+\/$/.test(p)) {
-    die(`protected_prefixes apps entry must be exactly apps/<name>/ (the kit-app list, Roxabi/roxabi-boilerplate-cf#318): ${p}`)
+    die(
+      `protected_prefixes apps entry must be exactly apps/<name>/ (the kit-app list, Roxabi/roxabi-boilerplate-cf#318): ${p}`,
+    )
   }
 }
 
@@ -185,8 +238,7 @@ for (const p of zones.protected_prefixes) {
 // (ADR-0009 D4 threat model). The cap is kit-owned config: absent/malformed is a config error, never "no cap".
 const expiryCap = zones.exception_expiry
 if (
-  !expiryCap ||
-  !Number.isInteger(expiryCap.max_days) ||
+  !(expiryCap && Number.isInteger(expiryCap.max_days)) ||
   expiryCap.max_days < 1 ||
   !/^\d{4}-\d{2}-\d{2}$/.test(expiryCap.effective_from || '')
 ) {
@@ -203,16 +255,13 @@ const ghRepo = (process.env.GITHUB_REPOSITORY || '').trim()
 const identity = ghRepo || originId
 const onAllowlist = identity !== '' && allowlist.has(identity)
 
-const inheritanceDoc = loadJson(inheritancePath, 'inheritance')
-const hasInheritance = Boolean(inheritanceDoc?.upstreamCommit)
+const inheritanceDoc = loadJson<{ upstreamCommit?: unknown }>(inheritancePath, 'inheritance')
+const upstreamCommit = inheritanceDoc?.upstreamCommit
+const hasInheritance = Boolean(upstreamCommit)
 
 // Mode resolution (ADR-0009 D5)
-let mode
-const modeEnv = process.env.ZERO_EDIT_MODE || ''
-const harnessOk =
-  modeEnv &&
-  process.env.ZERO_EDIT_HARNESS_SENTINEL &&
-  existsSync(process.env.ZERO_EDIT_HARNESS_SENTINEL)
+let mode: string
+const harnessOk = modeEnv && sentinel && existsSync(sentinel)
 
 if (modeEnv) {
   if (!harnessOk) {
@@ -243,8 +292,10 @@ console.log(`== check-zero-edit-zones: mode=${mode} identity=${identity || '(non
 // Inventory gate (ADR-0009 D1/D6) — always
 const unclassified = inventoryUnclassified(zones)
 if (unclassified.length) {
-  console.error('check-zero-edit-zones: unclassified paths under config|scripts|docs (need kit/ or product/):')
-  for (const f of unclassified.slice(0, 50)) console.error(`  UNCLASSIFIED ${f}`)
+  console.error(
+    'check-zero-edit-zones: unclassified paths under config|scripts|docs (need kit/ or product/):',
+  )
+  for (const f of unclassified.slice(0, 50)) console.error(`  UNCLASSIFIED ${displayPath(f)}`)
   if (unclassified.length > 50) console.error(`  … +${unclassified.length - 50} more`)
   die('inventory gate failed (ADR-0009 D1)')
 }
@@ -254,21 +305,24 @@ if (unclassifiedWorkflows.length) {
   console.error(
     'check-zero-edit-zones: unclassified workflows under .github/workflows (name product-*.yml / product-*.yaml or add to protected_files):',
   )
-  for (const f of unclassifiedWorkflows.slice(0, 50)) console.error(`  UNCLASSIFIED WORKFLOW ${f}`)
-  if (unclassifiedWorkflows.length > 50) console.error(`  … +${unclassifiedWorkflows.length - 50} more`)
+  for (const f of unclassifiedWorkflows.slice(0, 50)) {
+    console.error(`  UNCLASSIFIED WORKFLOW ${displayPath(f)}`)
+  }
+  if (unclassifiedWorkflows.length > 50) {
+    console.error(`  … +${unclassifiedWorkflows.length - 50} more`)
+  }
   die('workflow inventory gate failed (ADR-0009 D3, D6)')
 }
 
 const exceptionsRel = zones.exceptions_file || 'config/product/zero-edit-exceptions.json'
 const exceptionsPath = join(root, exceptionsRel)
-const exceptionsDoc = loadJson(exceptionsPath, 'exceptions')
+const exceptionsDoc = loadJson<ExceptionsDoc>(exceptionsPath, 'exceptions')
 
-/** @type {Map<string, object>} */
-const exceptionByPath = new Map()
+const exceptionByPath = new Map<string, ValidatedException>()
 const today = new Date()
 today.setHours(0, 0, 0, 0)
 
-function validateException(ex, idx) {
+function validateException(ex: ExceptionEntry, idx: number): ValidatedException {
   const req = [
     'path',
     'reason',
@@ -277,7 +331,7 @@ function validateException(ex, idx) {
     'ticket',
     'alternatives_considered',
     'why_not_alternative',
-  ]
+  ] as const
   for (const k of req) {
     if (ex[k] === undefined || ex[k] === null || ex[k] === '') {
       die(`exception[${idx}] missing required field "${k}" in ${exceptionsPath}`)
@@ -312,24 +366,8 @@ if (exceptionsDoc) {
   })
 }
 
-function isProtected(relPath) {
-  const p = relPath.replace(/^\.\//, '')
-  for (const pref of zones.protected_prefixes) {
-    if (p === pref.replace(/\/$/, '') || p.startsWith(pref)) return true
-  }
-  for (const f of zones.protected_files) {
-    if (p === f) return true
-  }
-  return false
-}
-
-// Kit apps = the apps/<name>/ protected_prefixes, the list check-migrations-contract reads too (Roxabi/roxabi-boilerplate-cf#318).
-const kitAppPrefixes = zones.protected_prefixes.filter((p) => /^apps\/[^/]+\/$/.test(p))
-
-function isFreeProductAppPath(relPath) {
-  const p = relPath.replace(/^\.\//, '')
-  if (!p.startsWith('apps/')) return false
-  return !kitAppPrefixes.some((pref) => p === pref.replace(/\/$/, '') || p.startsWith(pref))
+function matchesPrefix(key: string, { dir, prefix }: { dir: string; prefix: string }): boolean {
+  return key === dir || key.startsWith(prefix)
 }
 
 if (mode === 'kit') {
@@ -356,22 +394,20 @@ if (mode !== 'product') {
 }
 
 // Resolve base (ADR-0009 D4 / Roxabi/roxabi-boilerplate-cf#107) — inheritance.json only; never upstream/main
-let baseRef = ''
-let baseSource = inheritanceFile
+const baseSource = inheritanceFile
 
 if (!hasInheritance) {
   die(`product mode requires ${inheritanceFile} with upstreamCommit (full SHA)`)
 }
-{
-  const sha = String(inheritanceDoc.upstreamCommit || '').trim()
-  if (!/^[0-9a-f]{40}$/i.test(sha)) {
-    die(`${inheritanceFile}: upstreamCommit must be a full 40-char SHA`)
-  }
-  baseRef = sha
+const baseRef = String(upstreamCommit).trim()
+if (!/^[0-9a-f]{40}$/i.test(baseRef)) {
+  die(`${inheritanceFile}: upstreamCommit must be a full 40-char SHA`)
 }
 
 if ((process.env.ZERO_EDIT_BASE_REF || '').trim()) {
-  die('ZERO_EDIT_BASE_REF is removed (Roxabi/roxabi-boilerplate-cf#107) — use config/product/inheritance.json only')
+  die(
+    'ZERO_EDIT_BASE_REF is removed (Roxabi/roxabi-boilerplate-cf#107) — use config/product/inheritance.json only',
+  )
 }
 
 if (!refExists(baseRef)) {
@@ -399,8 +435,16 @@ if (git(['rev-parse', '--is-shallow-repository']) === 'true') {
   )
 }
 const productAncestor = git([
-  'log', '--full-history', '-m', '--no-renames', '--diff-filter=A', '-1', '--format=%H',
-  baseRef, '--', inheritanceFile,
+  'log',
+  '--full-history',
+  '-m',
+  '--no-renames',
+  '--diff-filter=A',
+  '-1',
+  '--format=%H',
+  baseRef,
+  '--',
+  inheritanceFile,
 ])
 if (productAncestor) {
   die(
@@ -413,16 +457,16 @@ if (productAncestor) {
 // Expiry cap: only an expiry granted or extended on/after effective_from is capped; earlier ones are
 // grandfathered until they expire. The grant day is the author date of the first-parent commit that
 // last extended the entry's expiry (a shortening keeps the old grant day), or today when uncommitted.
-function isoDay(d) {
-  const p = (n) => String(n).padStart(2, '0')
+function isoDay(d: Date): string {
+  const p = (n: number) => String(n).padStart(2, '0')
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
 }
-function dayNumber(iso) {
+function dayNumber(iso: string): number {
   const [y, m, d] = iso.split('-').map(Number)
   return Date.UTC(y, m - 1, d) / 86400000
 }
-function exceptionExpiriesAt(rev) {
-  let text
+function exceptionExpiriesAt(rev: string): Map<string, string> | null {
+  let text: string
   try {
     text = execFileSync('git', ['show', `${rev}:${exceptionsRel}`], {
       cwd: root,
@@ -432,50 +476,71 @@ function exceptionExpiriesAt(rev) {
   } catch {
     return new Map() // file absent at this revision
   }
-  let doc
+  let doc: { exceptions?: ExceptionEntry[] } | null
   try {
     doc = JSON.parse(text)
   } catch {
     return null // unparsable revision: keeps the previous state
   }
-  const out = new Map()
+  const out = new Map<string, string>()
   for (const ex of Array.isArray(doc?.exceptions) ? doc.exceptions : []) {
-    if (typeof ex?.path === 'string' && typeof ex?.expires === 'string') out.set(ex.path, ex.expires)
+    if (typeof ex?.path === 'string' && typeof ex?.expires === 'string')
+      out.set(ex.path, ex.expires)
   }
   return out
 }
-function exceptionsOverCap() {
-  if (exceptionByPath.size === 0) return []
-  const granted = new Map() // path -> { expires, day }
+type ExceptionGrant = { expires: string; day: string }
+
+function applyExceptionExpiries(
+  granted: Map<string, ExceptionGrant>,
+  at: Map<string, string>,
+  authored: string,
+) {
+  for (const known of granted.keys()) {
+    if (!at.has(known)) granted.delete(known)
+  }
+  for (const [p, expires] of at) {
+    const prev = granted.get(p)
+    if (!prev || expires > prev.expires) granted.set(p, { expires, day: authored.slice(0, 10) })
+    else if (expires < prev.expires) granted.set(p, { expires, day: prev.day })
+  }
+}
+
+function exceptionGrantDates() {
+  const granted = new Map<string, ExceptionGrant>()
   const revs = gitLines([
-    'log', '--first-parent', '--reverse', '--format=%H%x09%aI', '--', exceptionsRel,
+    'log',
+    '--first-parent',
+    '--reverse',
+    '--format=%H%x09%aI',
+    '--',
+    exceptionsRel,
   ])
   for (const line of revs) {
     const [rev, authored] = line.split('\t')
     const at = exceptionExpiriesAt(rev)
     if (at === null) continue
-    for (const known of [...granted.keys()]) if (!at.has(known)) granted.delete(known)
-    for (const [p, expires] of at) {
-      const prev = granted.get(p)
-      if (!prev || expires > prev.expires) granted.set(p, { expires, day: authored.slice(0, 10) })
-      else if (expires < prev.expires) granted.set(p, { expires, day: prev.day })
-    }
+    applyExceptionExpiries(granted, at, authored)
   }
+  return granted
+}
+
+function exceptionsOverCap(cap: NonNullable<Zones['exception_expiry']>) {
+  if (exceptionByPath.size === 0) return []
+  const granted = exceptionGrantDates()
   const todayIso = isoDay(today)
   const over = []
   for (const [p, ex] of exceptionByPath) {
     const prev = granted.get(p)
-    let day
-    if (prev && prev.expires === ex.expires) day = prev.day
-    else if (prev && ex.expires < prev.expires) day = prev.day
-    else day = todayIso
-    if (day < expiryCap.effective_from) continue
-    const limit = dayNumber(day) + expiryCap.max_days
+    const day =
+      prev && (prev.expires === ex.expires || ex.expires < prev.expires) ? prev.day : todayIso
+    if (day < cap.effective_from) continue
+    const limit = dayNumber(day) + cap.max_days
     if (dayNumber(ex.expires) > limit) over.push({ path: p, expires: ex.expires, day })
   }
   return over
 }
-const overCap = exceptionsOverCap()
+const overCap = exceptionsOverCap(expiryCap)
 
 const pathspecs = [...zones.protected_prefixes, ...zones.protected_files]
 
@@ -487,8 +552,8 @@ const changed = new Set([
 ])
 
 const violations = []
-const expiredHits = []
-const covered = []
+const expiredHits: ValidatedException[] = []
+const covered: ValidatedException[] = []
 
 const dependabotPath = '.github/dependabot.yml'
 // This fixed tool path is checked independently of the untrusted zones pathspecs:
@@ -500,11 +565,16 @@ const dependabotChanged = [
   ['ls-files', '--others', '--exclude-standard', '-z'],
 ].some((args) => gitPaths([...args, '--', `:(literal)${dependabotPath}`]).length > 0)
 if (dependabotChanged) changed.add(dependabotPath)
-const dependabotPreflight = process.env.ZERO_EDIT_DEPENDABOT_PREFLIGHT === '--product-dependabot-preflight'
+const dependabotPreflight = preflightArg === '--product-dependabot-preflight'
 const alternateDependabot = '.github/dependabot.yaml'
 let alternateExists = false
-try { lstatSync(join(root, alternateDependabot)); alternateExists = true } catch (error) {
-  if (error.code !== 'ENOENT') die(`cannot inspect ${alternateDependabot}: ${error.message}`)
+try {
+  lstatSync(join(root, alternateDependabot))
+  alternateExists = true
+} catch (error) {
+  if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) {
+    die(`cannot inspect ${alternateDependabot}: ${errorMessage(error)}`)
+  }
 }
 if (alternateExists || gitPaths(['ls-files', '-z', '--', alternateDependabot]).length) {
   die(`${alternateDependabot} is forbidden in Product; use the canonical .github/dependabot.yml`)
@@ -512,19 +582,26 @@ if (alternateExists || gitPaths(['ls-files', '-z', '--', alternateDependabot]).l
 if (dependabotChanged || dependabotPreflight) {
   for (const [path, actual] of [
     ['config/kit/zero-edit-zones.json', zonesPath],
-    ['scripts/kit/lib/product-dependabot.ts', join(process.env.CHECKER_DIR, 'lib/product-dependabot.ts')],
+    ['scripts/kit/lib/product-dependabot.ts', join(checkerDir, 'lib/product-dependabot.ts')],
   ]) {
     try {
       if (!lstatSync(actual).isFile()) throw new Error('not a regular file')
-      const inherited = execFileSync('git', ['show', `${baseRef}:${path}`], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] })
-      if (!readFileSync(actual).equals(inherited)) throw new Error('differs from inherited baseline')
+      const inherited = execFileSync('git', ['show', `${baseRef}:${path}`], {
+        cwd: root,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      })
+      if (!readFileSync(actual).equals(inherited))
+        throw new Error('differs from inherited baseline')
       if (
-        gitPaths(['diff', '--no-renames', '--name-only', '-z', baseRef, 'HEAD', '--', path]).length ||
+        gitPaths(['diff', '--no-renames', '--name-only', '-z', baseRef, 'HEAD', '--', path])
+          .length ||
         gitPaths(['diff', '--no-renames', '--name-only', '-z', 'HEAD', '--', path]).length ||
         gitPaths(['diff', '--no-renames', '--cached', '--name-only', '-z', '--', path]).length
-      ) throw new Error('index, history or working tree differs from inherited baseline')
+      ) {
+        throw new Error('index, history or working tree differs from inherited baseline')
+      }
     } catch (error) {
-      die(`untrusted Product Dependabot policy ${path}: ${error.message}`)
+      die(`untrusted Product Dependabot policy ${path}: ${errorMessage(error)}`)
     }
   }
 }
@@ -532,35 +609,69 @@ if (dependabotChanged && !dependabotPreflight) {
   try {
     for (const p of ['.github', dependabotPath]) {
       const stat = lstatSync(join(root, p))
-      if (stat.isSymbolicLink() || (p === dependabotPath ? !stat.isFile() : !stat.isDirectory())) throw new Error('noncanonical file')
+      if (stat.isSymbolicLink() || (p === dependabotPath ? !stat.isFile() : !stat.isDirectory())) {
+        throw new Error('noncanonical file')
+      }
     }
     const indexEntry = git(['ls-files', '--stage', '--', dependabotPath])
-    if (!/^100644 [0-9a-f]+ 0\t\.github\/dependabot\.yml$/.test(indexEntry)) throw new Error('noncanonical index entry')
-    // The pinned Node supports native TypeScript; load only after verifying inherited bytes.
-    const { productManifestDirectories, renderProductDependabot } = require(join(process.env.CHECKER_DIR, 'lib/product-dependabot.ts'))
-    const expected = renderProductDependabot(productManifestDirectories(root, zones))
-    if (readFileSync(join(root, dependabotPath), 'utf8') !== expected) throw new Error('content differs from canonical Product configuration')
-    if (gitPaths(['diff', '--no-renames', '--name-only', '-z', baseRef, 'HEAD', '--', `:(literal)${dependabotPath}`]).length) {
-      const committed = execFileSync('git', ['show', `HEAD:${dependabotPath}`], { cwd: root, encoding: 'utf8' })
-      if (committed !== expected) throw new Error('committed content differs from canonical Product configuration')
+    if (!/^100644 [0-9a-f]+ 0\t\.github\/dependabot\.yml$/.test(indexEntry)) {
+      throw new Error('noncanonical index entry')
     }
-    if (gitPaths(['diff', '--cached', '--no-renames', '--name-only', '-z', '--', `:(literal)${dependabotPath}`]).length) {
-      const staged = execFileSync('git', ['show', `:${dependabotPath}`], { cwd: root, encoding: 'utf8' })
-      if (staged !== expected) throw new Error('staged content differs from canonical Product configuration')
+    // Resolve the renderer only after verifying the inherited bytes above.
+    const { productManifestDirectories, renderProductDependabot } = require(
+      join(checkerDir, 'lib/product-dependabot.ts'),
+    ) as DependabotRenderer
+    const expected = renderProductDependabot(productManifestDirectories(root, zones))
+    if (readFileSync(join(root, dependabotPath), 'utf8') !== expected) {
+      throw new Error('content differs from canonical Product configuration')
+    }
+    const literalPath = `:(literal)${dependabotPath}`
+    if (
+      gitPaths(['diff', '--no-renames', '--name-only', '-z', baseRef, 'HEAD', '--', literalPath])
+        .length
+    ) {
+      const committed = execFileSync('git', ['show', `HEAD:${dependabotPath}`], {
+        cwd: root,
+        encoding: 'utf8',
+      })
+      if (committed !== expected) {
+        throw new Error('committed content differs from canonical Product configuration')
+      }
+    }
+    if (
+      gitPaths(['diff', '--cached', '--no-renames', '--name-only', '-z', '--', literalPath]).length
+    ) {
+      const staged = execFileSync('git', ['show', `:${dependabotPath}`], {
+        cwd: root,
+        encoding: 'utf8',
+      })
+      if (staged !== expected) {
+        throw new Error('staged content differs from canonical Product configuration')
+      }
     }
   } catch (error) {
-    die(`invalid Product Dependabot configuration: ${error.message}`)
+    die(`invalid Product Dependabot configuration: ${errorMessage(error)}`)
   }
 }
 
-for (const file of [...changed].sort()) {
-  if (!isProtected(file)) continue
-  if (isFreeProductAppPath(file)) continue
-  if (file === dependabotPath && !exceptionByPath.has(file)) continue
+const protectedFiles = new Set(zones.protected_files.map(pathKey))
+const protectedPrefixes = zones.protected_prefixes.flatMap((path) => {
+  const prefix = pathKey(path)
+  if (prefix === undefined) return []
+  return [{ dir: prefix.replace(/\/$/, ''), prefix, kitApp: /^apps\/[^/]+\/$/.test(path) }]
+})
+const kitApps = protectedPrefixes.filter(({ kitApp }) => kitApp)
+const sorted = [...changed].map((key) => ({ key, text: displayPath(key) }))
+sorted.sort((a, b) => (a.text < b.text ? -1 : a.text > b.text ? 1 : 0))
+for (const { key, text } of sorted) {
+  const path = key.replace(/^\.\//, '')
+  if (!(protectedFiles.has(path) || protectedPrefixes.some((p) => matchesPrefix(path, p)))) continue
+  if (path.startsWith('apps/') && !kitApps.some((p) => matchesPrefix(path, p))) continue
 
-  const ex = exceptionByPath.get(file)
+  const ex = pathKey(text) === key ? exceptionByPath.get(text) : undefined
+  if (key === dependabotPath && !ex) continue
   if (!ex) {
-    violations.push(file)
+    violations.push(text)
     continue
   }
   if (ex.expired) {
@@ -572,7 +683,8 @@ for (const file of [...changed].sort()) {
 
 const stale = []
 for (const [path, ex] of exceptionByPath) {
-  if (!changed.has(path) && !ex.expired) stale.push(ex)
+  const key = pathKey(path)
+  if ((key === undefined || !changed.has(key)) && !ex.expired) stale.push(ex)
 }
 
 if (covered.length) {
@@ -584,9 +696,7 @@ if (covered.length) {
 }
 
 if (stale.length) {
-  console.log(
-    'check-zero-edit-zones: stale exceptions (path no longer diverges — remove entry):',
-  )
+  console.log('check-zero-edit-zones: stale exceptions (path no longer diverges — remove entry):')
   for (const ex of stale) {
     console.log(`  STALE ${ex.path} (expires ${ex.expires})`)
   }
@@ -611,9 +721,13 @@ if (overCap.length) {
     `check-zero-edit-zones: exceptions granted or extended on/after ${expiryCap.effective_from} may run at most ${expiryCap.max_days} days:`,
   )
   for (const o of overCap) {
-    console.error(`  OVER CAP ${o.path} expires ${o.expires} (granted ${o.day}, max ${expiryCap.max_days} days)`)
+    console.error(
+      `  OVER CAP ${o.path} expires ${o.expires} (granted ${o.day}, max ${expiryCap.max_days} days)`,
+    )
   }
-  console.error('  Shorten the expiry, or renew in a new commit (a renewal is capped from its own date).')
+  console.error(
+    '  Shorten the expiry, or renew in a new commit (a renewal is capped from its own date).',
+  )
 }
 
 if (violations.length) {
@@ -632,9 +746,7 @@ if (violations.length) {
   )
   console.error('  3. Move logic to apps/<product>-* or config|docs|scripts/product/')
   console.error('  4. Contribute fix on kit parent, then merge upstream + refresh inheritance.json')
-  console.error(
-    `  5. Last resort: ${zones.exceptions_file} (from ${zones.exceptions_example})`,
-  )
+  console.error(`  5. Last resort: ${zones.exceptions_file} (from ${zones.exceptions_example})`)
 }
 
 if (failed) {
@@ -648,4 +760,3 @@ console.log(
     : `check-zero-edit-zones: OK (product mode, base=${baseRef}, source=${baseSource}, diverged_covered=${covered.length})`,
 )
 process.exit(0)
-NODE

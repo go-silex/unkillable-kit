@@ -22,7 +22,7 @@ export async function inventoryCases(f: Fixture, work: string) {
   mkdirSync(workflow, { recursive: true })
   await f.git(workflow, 'init', '-q')
   f.seedPolicy(workflow)
-  await f.git(workflow, 'add', '--', zonesFile, 'scripts/kit/check-zero-edit-zones.sh')
+  await f.git(workflow, 'add', '--', zonesFile, 'scripts/kit/check-zero-edit-zones.ts')
   const prefix = '.github/workflows/'
   for (const [name, text] of [
     ['product-thing.yml', 'product-thing'],
@@ -94,7 +94,7 @@ export async function inventoryCases(f: Fixture, work: string) {
   const tracked = 'docs/agents/issue-tracker.md'
   const protectedOnly = 'docs/extra/listed.md'
   mutateZones(docs, (policy) => policy.protected_files.push(protectedOnly))
-  await f.git(docs, 'add', '--', zonesFile, 'scripts/kit/check-zero-edit-zones.sh')
+  await f.git(docs, 'add', '--', zonesFile, 'scripts/kit/check-zero-edit-zones.ts')
   write(docs, tracked, '# Issue tracker\n')
   await f.git(docs, 'add', '-N', '--', tracked)
   const passed = await f.zero(docs, kitIdentity)

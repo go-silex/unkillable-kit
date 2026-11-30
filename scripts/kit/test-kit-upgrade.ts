@@ -281,7 +281,7 @@ process.exitCode = result.status ?? 1
       fixture('refresh')
       const scan = '.github/dependabot.yml'
       const generator = 'scripts/kit/configure-product-dependabot.ts'
-      const checker = 'scripts/kit/check-zero-edit-zones.sh'
+      const checker = 'scripts/kit/check-zero-edit-zones.ts'
       for (const path of [
         scan,
         generator,
@@ -291,7 +291,7 @@ process.exitCode = result.status ?? 1
       ]) {
         copyFixture(path)
       }
-      write(seed, 'package.json', `{"scripts":{"zero-edit":"bash ${checker}"}}\n`)
+      write(seed, 'package.json', `{"scripts":{"zero-edit":"bun ${flags.join(' ')} ${checker}"}}\n`)
       advance()
       fetch()
       pg('merge', '-q', '--no-edit', 'upstream/main')

@@ -19,7 +19,7 @@ import { run, type SelfTestSuite } from './lib/self-test'
 
 const root = resolve(import.meta.dir, '../..')
 const extract = join(root, 'scripts/kit/extract-dry-run.ts')
-const ban = join(root, 'scripts/kit/check-banned-strings.sh')
+const ban = join(root, 'scripts/kit/check-banned-strings.ts')
 const zones = 'config/kit/zero-edit-zones.json'
 const gate = createGateLaunch(root, join(root, 'scripts/kit/test-extract-dry-run.ts'))
 const env = hermeticGitEnv()
@@ -83,7 +83,8 @@ function repo(dir: string, origin = 'Roxabi/roxabi-boilerplate-cf', product = fa
   write(dir, 'apps/example-web/src/changelog.tsx', "import '@kit/changelog/react'\n")
   for (const file of [
     'docs/kit/architecture/adr/0001-primary-axis-packages-compose-apps.md',
-    'scripts/kit/check-zero-edit-zones.sh',
+    'scripts/kit/check-zero-edit-zones.ts',
+    'scripts/kit/lib/product-dependabot.ts',
     'scripts/kit/resolve-tree-identity.ts',
   ])
     copy(dir, file)
@@ -324,8 +325,7 @@ function inventoryCases(tmp: string, kit: string, expect: Expect) {
 
 function changelogCases(tmp: string, expect: Expect) {
   const changelog = repo(join(tmp, 'changelog-imports'), 'go-silex/unkillable-kit')
-  copy(changelog, 'scripts/kit/check-banned-strings.sh')
-  copy(changelog, 'scripts/kit/lib/kit-apps.sh')
+  copy(changelog, 'scripts/kit/check-banned-strings.ts')
   copy(changelog, 'scripts/kit/lib/kit-apps.ts')
   copy(changelog, 'config/kit/bunfig.gates.toml')
   expect(
@@ -392,7 +392,7 @@ export type F = import('@kit/changelog').F
     expect(`${app} rejects ambient changelog imports`, () => runGate(changelog), 1, diagnostic)
     renameSync(moved, original)
   }
-  write(changelog, 'scripts/kit/check-banned-strings.sh', 'kill -TERM $$\n')
+  write(changelog, 'scripts/kit/check-banned-strings.ts', "process.kill(process.pid, 'SIGTERM')\n")
   expect(
     'signalled gate child cannot continue to success',
     () => runGate(changelog),
@@ -404,7 +404,11 @@ export type F = import('@kit/changelog').F
 
 function banlistCases(tmp: string, expect: Expect) {
   const runBan = (dir: string) =>
-    run('bash', [ban], { cwd: root, env: { ...env, ZERO_EDIT_ROOT: dir }, mergeOutput: true })
+    run('bun', [...gate.flags, ban], {
+      cwd: root,
+      env: { ...env, ZERO_EDIT_ROOT: dir },
+      mergeOutput: true,
+    })
   for (const token of ['private_acl', 'SLUG_EXISTS', 'share-mcp']) {
     for (const test of [false, true]) {
       const dir = join(tmp, `ban-${token}${test ? '-test' : ''}`)

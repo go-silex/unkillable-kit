@@ -297,7 +297,7 @@ function readYaml(
 /**
  * The commit that introduced the marker anywhere in the base's ancestry, if any. The base must be an
  * inherited kit/mirror tip: a product commit — even one whose own tree lost the marker (the delete and
- * re-add launder) — descends from the commit that introduced it. Same rule as check-zero-edit-zones.sh
+ * re-add launder) — descends from the commit that introduced it. Same rule as check-zero-edit-zones.ts
  * (ADR-0009 D4 threat model); a shallow clone cannot answer it, so it counts as a hit.
  */
 function markerIntroducedInAncestry(sha: string): string {

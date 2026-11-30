@@ -56,6 +56,9 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   `bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install scripts/kit/kit-schema-sync.ts`,
   keeping all arguments. Point any root-discovery probes at the new `.ts` file as well.
   The old path forwards until Products migrate (go-silex/unkillable-kit#308).
+- **Product action:** `bun run zero-edit` now runs on Bun; the earlier `.node-version` advice
+  no longer applies to this check. Use the existing `bun run` commands for the migrated scanners
+  and keep the inherited pre-push hooks (go-silex/unkillable-kit#306).
 
 ## unkillable-kit/v0.16.0 — 2026-11-29
 

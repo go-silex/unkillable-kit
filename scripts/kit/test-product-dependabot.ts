@@ -22,7 +22,7 @@ const exceptions = 'config/product/zero-edit-exceptions.json'
 const config = '.github/dependabot.yml'
 const alternateConfig = '.github/dependabot.yaml'
 const gateConfig = 'config/kit/bunfig.gates.toml'
-const checker = 'scripts/kit/check-zero-edit-zones.sh'
+const checker = 'scripts/kit/check-zero-edit-zones.ts'
 const generator = 'scripts/kit/configure-product-dependabot.ts'
 const shim = 'scripts/kit/configure-product-dependabot.cjs'
 const renderer = 'scripts/kit/lib/product-dependabot.ts'
@@ -71,7 +71,7 @@ await lifecycleFixtures(
       return { ...env, GITHUB_REPOSITORY: githubRepository }
     }
     function check(githubRepository: string | null = product) {
-      return run('bash', [checker], {
+      return run('bun', [...flags, checker], {
         cwd: repo,
         env: identity(githubRepository ?? undefined),
         mergeOutput: true,

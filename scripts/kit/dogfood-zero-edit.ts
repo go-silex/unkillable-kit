@@ -135,8 +135,15 @@ async function chain(f: Fixture, source: string, work: string, label: string) {
     pnpm.out,
   )
   const deny = await command(
-    'bash',
-    [join(root, 'scripts/kit/deny-upstream-push.sh'), 'upstream', `file://${mirror}`],
+    'bun',
+    [
+      '--no-env-file',
+      `--config=${root}/config/kit/bunfig.gates.toml`,
+      '--no-install',
+      join(root, 'scripts/kit/deny-upstream-push.ts'),
+      'upstream',
+      `file://${mirror}`,
+    ],
     { cwd: product, env: f.env },
   )
   requireCase(

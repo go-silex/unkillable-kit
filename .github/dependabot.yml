@@ -1,6 +1,7 @@
 # Kit Dependabot — bun.lock + inherited GitHub Actions.
-# Products: node scripts/kit/configure-product-dependabot.cjs generates the
-# bounded Product App scan at this same fixed path. Do not copy this root scan.
+# Products: bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install
+# scripts/kit/configure-product-dependabot.ts generates the bounded Product App
+# scan at this same fixed path. Do not copy this root scan.
 # Cooldown 3d on patch/minor; github-actions supports default-days only.
 #
 # Bun supports VERSION updates, NOT native security-update PRs.

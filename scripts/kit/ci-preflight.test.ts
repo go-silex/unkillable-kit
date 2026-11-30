@@ -76,6 +76,7 @@ function portedLauncherInventory() {
       'ci.yml',
       workflow,
       [
+        'check-zero-edit-zones',
         'ci-install',
         'ci-install',
         'inheritance-preflight',
@@ -97,7 +98,7 @@ function portedLauncherInventory() {
       for (const step of job.steps ?? []) {
         const run = step.run?.replace(/\\\n/g, ' ') ?? ''
         for (const [, flags, script] of run.matchAll(
-          /(?:^|[\s(])bun[ \t]+([^;\n]*?)scripts\/kit\/(ci-install|inheritance-preflight|trufflehog-check|pin-staging|push-staging)\.ts\b/g,
+          /(?:^|[\s(])bun[ \t]+([^;\n]*?)scripts\/kit\/(check-zero-edit-zones|ci-install|inheritance-preflight|trufflehog-check|pin-staging|push-staging)\.ts\b/g,
         )) {
           found.push(script)
           assert.ok(
@@ -345,12 +346,14 @@ function protectedDriftPreflight() {
     git('init', '-q')
     mkdirSync(join(fixture, 'config/kit'), { recursive: true })
     mkdirSync(join(fixture, 'scripts/kit'), { recursive: true })
+    mkdirSync(join(fixture, 'scripts/kit/lib'))
     mkdirSync(join(fixture, 'config/product'), { recursive: true })
     for (const path of [
       'config/kit/bunfig.gates.toml',
       'config/kit/zero-edit-zones.json',
       'scripts/kit/inheritance-preflight.ts',
-      'scripts/kit/check-zero-edit-zones.sh',
+      'scripts/kit/check-zero-edit-zones.ts',
+      'scripts/kit/lib/product-dependabot.ts',
     ]) {
       writeFileSync(join(fixture, path), readFileSync(join(root, path)))
     }

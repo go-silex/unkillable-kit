@@ -39,8 +39,8 @@ try {
     git(tree, fixtureEnv, 'remote', 'set-url', '--push', 'upstream', 'no_push')
     mkdirSync(join(tree, 'config/product'), { recursive: true })
     writeFileSync(join(tree, 'config/product/inheritance.json'), '{}\n')
-    for (const name of ['check-zero-edit-zones.sh', 'check-banned-strings.sh']) {
-      writeFileSync(join(gates, name), `printf '%s\\n' ${name}\n`)
+    for (const name of ['check-zero-edit-zones.ts', 'check-banned-strings.ts']) {
+      writeFileSync(join(gates, name), `console.log(${JSON.stringify(name)})\n`)
     }
 
     const runProduct = (env: NodeJS.ProcessEnv) =>
@@ -72,7 +72,7 @@ try {
         rejected.stdout.includes(`FAIL: upstream push URL must be 'no_push' (got: ${replacement})`),
         `${source}: ${rejected.stdout}`,
       )
-      assert.doesNotMatch(rejected.stdout, /check-zero-edit-zones\.sh|check-banned-strings\.sh/)
+      assert.doesNotMatch(rejected.stdout, /check-zero-edit-zones\.ts|check-banned-strings\.ts/)
     }
   })
 
@@ -93,8 +93,8 @@ try {
       git(product, fixtureEnv, 'init', '-q')
       git(product, fixtureEnv, 'remote', 'add', 'upstream', 'https://example.invalid/upstream')
       git(product, fixtureEnv, 'remote', 'set-url', '--push', 'upstream', push)
-      for (const name of ['check-zero-edit-zones.sh', 'check-banned-strings.sh']) {
-        writeFileSync(join(product, 'scripts/kit', name), 'echo wrong-product-gate\n')
+      for (const name of ['check-zero-edit-zones.ts', 'check-banned-strings.ts']) {
+        writeFileSync(join(product, 'scripts/kit', name), "console.log('wrong-product-gate')\n")
       }
     }
     const inspect = (pwd: string) =>
@@ -124,8 +124,8 @@ try {
       git(product, fixtureEnv, 'init', '-q')
       git(product, fixtureEnv, 'remote', 'add', 'upstream', 'https://example.invalid/upstream')
       git(product, fixtureEnv, 'remote', 'set-url', '--push', 'upstream', 'no_push')
-      for (const name of ['check-zero-edit-zones.sh', 'check-banned-strings.sh']) {
-        writeFileSync(join(product, 'scripts/kit', name), 'touch gate-ran\n')
+      for (const name of ['check-zero-edit-zones.ts', 'check-banned-strings.ts']) {
+        writeFileSync(join(product, 'scripts/kit', name), "await Bun.write('gate-ran', '')\n")
       }
       const setup = `
 bad=$'\\xff'
@@ -173,8 +173,8 @@ exec "$@"`,
       git(neighbour, fixtureEnv, 'init', '-q')
       git(neighbour, fixtureEnv, 'remote', 'add', 'upstream', 'https://example.invalid/upstream')
       git(neighbour, fixtureEnv, 'remote', 'set-url', '--push', 'upstream', 'no_push')
-      for (const gate of ['check-zero-edit-zones.sh', 'check-banned-strings.sh']) {
-        writeFileSync(join(neighbour, 'scripts/kit', gate), 'echo wrong-product-gate\n')
+      for (const gate of ['check-zero-edit-zones.ts', 'check-banned-strings.ts']) {
+        writeFileSync(join(neighbour, 'scripts/kit', gate), "console.log('wrong-product-gate')\n")
       }
       const result = run(
         'bash',

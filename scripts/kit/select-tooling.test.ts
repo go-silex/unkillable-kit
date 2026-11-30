@@ -1,4 +1,4 @@
-import { strict as assert } from 'node:assert'
+import assert from 'node:assert/strict'
 import { execFileSync, type SpawnSyncReturns, spawnSync } from 'node:child_process'
 import {
   chmodSync,
@@ -15,6 +15,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { hermeticGitEnv } from './lib/hermetic-git'
+import { run as runFixture } from './lib/self-test'
 
 const source = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const root = mkdtempSync(join(tmpdir(), 'tooling-selector-'))
@@ -148,6 +149,15 @@ function callers() {
   inCallers(...identity, 'tag', '-am', 'release', 'release')
   const tag = inCallers('rev-parse', 'refs/tags/release')
   mkdirSync(join(callerRoot, 'scripts/kit'), { recursive: true })
+  for (const path of [
+    '.lefthook/pre-push/validate.sh',
+    'config/kit/bunfig.gates.toml',
+    'scripts/kit/pre-push-validate.ts',
+  ]) {
+    const target = join(callerRoot, path)
+    mkdirSync(dirname(target), { recursive: true })
+    cpSync(join(source, path), target)
+  }
   const workflow = Bun.YAML.parse(
     readFileSync(join(source, '.github/workflows/ci.yml'), 'utf8'),
   ) as { jobs: Record<string, { steps?: { id?: string; run?: string }[] }> }
@@ -200,13 +210,12 @@ function callers() {
     ],
   ] as const) {
     writeFileSync(join(callerRoot, 'scripts/kit/select-tooling.ts'), selector)
-    const pushed = spawnSync('bash', [join(source, '.lefthook/pre-push/validate.sh'), 'origin'], {
+    const pushed = runFixture('bash', ['.lefthook/pre-push/validate.sh', 'origin'], {
       cwd: callerRoot,
       env: shell,
-      encoding: 'utf8',
-      input: updates,
+      stdin: updates,
     })
-    assert.equal(pushed.status, hook ? 0 : 2, `hook, ${name}:\n${pushed.stdout}`)
+    assert.equal(pushed.code, hook ? 0 : 2, `hook, ${name}:\n${pushed.stdout}`)
     assert.deepEqual(
       both.filter((lane) => new RegExp(`^ran ${lane}$`, 'm').test(pushed.stdout)),
       hook ?? [],
@@ -437,6 +446,9 @@ try {
     '.github/workflows/dependabot-alert-slack.yml',
     'lefthook.yml',
     '.lefthook/pre-push/validate.sh',
+    'scripts/kit/pre-push-validate.ts',
+    'scripts/kit/check-bar-ssot.ts',
+    'scripts/kit/test-check-bar-ssot.ts',
     'package.json',
     'bun.lock',
     'tooling/a',

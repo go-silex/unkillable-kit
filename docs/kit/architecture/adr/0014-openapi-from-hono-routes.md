@@ -65,7 +65,7 @@ It keeps `fetch` + error envelope + cookie credentials, with no route constants 
 
 A response schema lists the fields the handler actually returns. `.loose()` is prohibited: it publishes `additionalProperties: true` instead of the contract, and its `[x: string]: JSONValue` index signature is incompatible with any optional field typed `| undefined`, so it fails the compiler for the wrong reason. Security requirement lists are shared typed constants (`sessionOrKeySecurity` / `sessionOnlySecurity`) — an inline `[{ session: [] }]` infers `never[]`, which does not satisfy `SecurityRequirementObject[]` and silently collapses route generic inference.
 
-The `.loose(` half is a banned-string check in `scripts/kit/check-banned-strings.sh` (`\.loose\(` scoped to `apps/example-api/src/routes/**`). It catches that literal call in the contract declarations; it does not catch `.passthrough(`, `.catchall(`, `looseObject(`, `.loose` with a space, or any other open-ended shape. The shared-security-constant half remains convention: the `never[]` inference is a compiler symptom where the handler reads `c.req.valid()`, not a gate.
+The `.loose(` half is a banned-string check in `scripts/kit/check-banned-strings.ts` (`\.loose\(` scoped to `apps/example-api/src/routes/**`). It catches that literal call in the contract declarations; it does not catch `.passthrough(`, `.catchall(`, `looseObject(`, `.loose` with a space, or any other open-ended shape. The shared-security-constant half remains convention: the `never[]` inference is a compiler symptom where the handler reads `c.req.valid()`, not a gate.
 
 ## Consequences
 

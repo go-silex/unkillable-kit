@@ -19,9 +19,3 @@ export function kitAppNames(zonesFile: string): string[] {
   }
   return names
 }
-
-if (import.meta.main) {
-  const path = process.argv[2] ?? ''
-  if (path.includes('\uFFFD')) throw new Error('non-UTF-8 zones path')
-  console.log(kitAppNames(path).join('\n'))
-}
