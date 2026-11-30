@@ -1,4 +1,4 @@
-# SSoT: verified local and CI fetch (scripts/kit/trufflehog-check.sh).
+# SSoT: verified local and CI fetch (scripts/kit/trufflehog-check.ts).
 # Bump version, archive and binary hashes, and historical action_sha together.
 # Archive checksums: https://github.com/trufflesecurity/trufflehog/releases/download/v<ver>/trufflehog_<ver>_checksums.txt
 # CI must not use the action: --assert-pin enforces the shared script's safe range walk.

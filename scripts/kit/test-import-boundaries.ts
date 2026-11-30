@@ -1,0 +1,444 @@
+import assert from 'node:assert/strict'
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { chomp, createSuite, run, tempDir } from './lib/self-test'
+
+const scanner = join(import.meta.dir, 'check-import-boundaries.ts')
+const config = join(import.meta.dir, '../../config/kit/bunfig.gates.toml')
+assert.ok(existsSync(scanner), `missing ${scanner}`)
+const env = { ...process.env }
+delete env.GIT_DIR
+delete env.GIT_WORK_TREE
+delete env.GIT_COMMON_DIR
+
+const suite = createSuite('CP-IMPORT self-test')
+
+function assertCase(name: string, expected: number, root: string, marker?: string) {
+  suite.test(name, () => {
+    const { code, stdout } = run('bun', ['--no-env-file', `--config=${config}`, 'run', scanner], {
+      env: { ...env, IMPORT_BOUNDARY_ROOT: root },
+      mergeOutput: true,
+    })
+    const output = chomp(stdout)
+    assert.equal(code, expected, output)
+    // Evaluate the BRE-compatible markers one LF-delimited line at a time, as grep did.
+    if (marker) {
+      const pattern = new RegExp(marker, 'su')
+      assert.ok(
+        output.split('\n').some((line) => pattern.test(line)),
+        `expected ${marker}\n${output}`,
+      )
+    }
+  })
+}
+
+function put(base: string, relativePath: string, contents: string) {
+  const path = join(base, relativePath)
+  mkdirSync(dirname(path), { recursive: true })
+  writeFileSync(path, contents)
+}
+
+function seedWorkspace(base: string) {
+  put(base, 'packages/core/package.json', '{ "name": "@kit/core", "private": true }\n')
+  put(base, 'apps/example-web/package.json', '{ "name": "@kit/example-web", "private": true }\n')
+  put(base, 'apps/example-api/package.json', '{ "name": "@kit/example-api", "private": true }\n')
+  put(base, 'packages/core/src/index.ts', 'export const ok = 1\n')
+  put(base, 'apps/example-web/src/index.ts', 'export const web = 1\n')
+  put(base, 'apps/example-api/src/index.ts', 'export const api = 1\n')
+  put(base, 'config/kit/import-boundary-exemptions.txt', '# test exemptions\n')
+}
+
+console.log('== CP-IMPORT self-test ==')
+const tmp = tempDir('cp-import-')
+try {
+  // --- clean tree → 0 ---
+  const clean = join(tmp, 'clean')
+  seedWorkspace(clean)
+  assertCase('0 clean tree → 0', 0, clean)
+
+  // --- R1 workspace packages → apps ---
+  const r1 = join(tmp, 'r1')
+  seedWorkspace(r1)
+  put(r1, 'packages/core/src/bad-r1.ts', "import { api } from '@kit/example-api'\n")
+  assertCase('1 R1 workspace packages→apps → 1', 1, r1, 'R1')
+
+  // --- R2 relative packages → apps ---
+  const r2 = join(tmp, 'r2')
+  seedWorkspace(r2)
+  // packages/core/src → ../../../ = monorepo root
+  put(
+    r2,
+    'packages/core/src/bad-r2.ts',
+    "import { api } from '../../../apps/example-api/src/index'\n",
+  )
+  assertCase('2 R2 relative packages→apps → 1', 1, r2, 'R2')
+
+  // --- R3 example-web → example-api (workspace) ---
+  const r3 = join(tmp, 'r3')
+  seedWorkspace(r3)
+  put(r3, 'apps/example-web/src/bad-r3.ts', "import { api } from '@kit/example-api'\n")
+  assertCase('3 R3 web→api → 1', 1, r3, 'R3')
+
+  // --- R3 relative web → api ---
+  const r3rel = join(tmp, 'r3rel')
+  seedWorkspace(r3rel)
+  put(
+    r3rel,
+    'apps/example-web/src/bad-r3-rel.ts',
+    "import { api } from '../../example-api/src/index'\n",
+  )
+  assertCase('3b R3 relative web→api → 1', 1, r3rel, 'R3')
+
+  // --- R4 cloudflare:workers from web ---
+  const r4 = join(tmp, 'r4')
+  seedWorkspace(r4)
+  put(r4, 'apps/example-web/src/bad-r4.ts', "import { env } from 'cloudflare:workers'\n")
+  assertCase('4 R4 cloudflare:workers → 1', 1, r4, 'R4')
+
+  // --- R5 example-api ↛ @kit/auth/react ---
+  const r5 = join(tmp, 'r5')
+  seedWorkspace(r5)
+  put(
+    r5,
+    'apps/example-api/src/bad-auth-react.ts',
+    "import { ForgotPasswordForm } from '@kit/auth/react'\n",
+  )
+  assertCase('5 R5 api→auth/react → 1', 1, r5, 'R5 apps/example-api')
+
+  // --- R5 product Worker API ↛ @kit/auth/react ---
+  const r5prod = join(tmp, 'r5prod')
+  seedWorkspace(r5prod)
+  put(r5prod, 'apps/lgu-api/package.json', '{ "name": "@gosilex/lgu-api", "private": true }\n')
+  put(
+    r5prod,
+    'apps/lgu-api/src/bad-auth-react.ts',
+    "import { ForgotPasswordForm } from '@kit/auth/react'\n",
+  )
+  assertCase('5b R5 product-api→auth/react → 1', 1, r5prod, 'R5 apps/lgu-api')
+
+  // --- SPA product web MAY import @kit/auth/react ---
+  const r5web = join(tmp, 'r5web')
+  seedWorkspace(r5web)
+  put(r5web, 'apps/lgu-web/package.json', '{ "name": "@gosilex/lgu-web", "private": true }\n')
+  put(
+    r5web,
+    'apps/lgu-web/src/ok-auth-react.ts',
+    "import { ForgotPasswordForm } from '@kit/auth/react'\n",
+  )
+  assertCase('5c product-web→auth/react allowed → 0', 0, r5web)
+
+  // --- R5 non-web other-app (mcp / unnamed Worker) stays banned ---
+  const r5mcp = join(tmp, 'r5mcp')
+  seedWorkspace(r5mcp)
+  put(r5mcp, 'apps/mcp-example/package.json', '{ "name": "@kit/mcp-example", "private": true }\n')
+  put(
+    r5mcp,
+    'apps/mcp-example/src/bad-auth-react.ts',
+    "import { ForgotPasswordForm } from '@kit/auth/react'\n",
+  )
+  assertCase('5d R5 mcp-example→auth/react → 1', 1, r5mcp, 'R5 apps/mcp-example')
+
+  // --- R5 example-web MAY import @kit/auth/react ---
+  const r5exweb = join(tmp, 'r5exweb')
+  seedWorkspace(r5exweb)
+  put(
+    r5exweb,
+    'apps/example-web/src/ok-auth-react.ts',
+    "import { ForgotPasswordForm } from '@kit/auth/react'\n",
+  )
+  assertCase('5e example-web→auth/react allowed → 0', 0, r5exweb)
+
+  // --- R6 only the hosted shell, auth internals, and tests may import hosted dispatch ---
+  const r6 = join(tmp, 'r6')
+  seedWorkspace(r6)
+  put(r6, 'packages/auth/package.json', '{ "name": "@kit/auth" }\n')
+  put(r6, 'packages/mcp/package.json', '{ "name": "@kit/mcp" }\n')
+  put(r6, 'apps/acme-api/package.json', '{ "name": "@acme/api", "private": true }\n')
+  const hostedImport = "import { createHostedDispatch } from '@kit/auth/hosted-dispatch'"
+  put(r6, 'packages/auth/src/ok.ts', `${hostedImport}\n`)
+  put(r6, 'packages/mcp/src/hosted/ok.ts', `${hostedImport}\n`)
+  put(r6, 'apps/example-api/src/ok.test.ts', `${hostedImport}\n`)
+  assertCase('R6 shell, auth internals and tests → 0', 0, r6)
+  put(r6, 'packages/core/src/hosted.test-support.ts', `${hostedImport}\n`)
+  put(r6, 'packages/core/src/consumer.test-support.ts', "import './hosted.test-support'\n")
+  put(
+    r6,
+    'packages/core/package.json',
+    String.raw`{
+  "name": "@kit/core",
+  "exports": {
+    ".": "./src/index.ts",
+    "./testing": {
+      "import": { "node": "./src/index.ts", "default": "./src/hosted.test-support.ts" },
+      "require": "./src/index.ts"
+    }
+  }
+}
+`,
+  )
+  put(r6, 'packages/core/src/alias-consumer.test-support.ts', "import '@kit/core/testing'\n")
+  put(r6, 'apps/example-api/src/workspace-root.ts', "import '@kit/core'\n")
+  assertCase('R6 shared test code outside MCP → 0', 0, r6)
+  put(r6, 'packages/core/src/bad-test-support.ts', "import './hosted.test-support'\n")
+  assertCase(
+    'R6 production relative import of test support → 1',
+    1,
+    r6,
+    'R6 packages/core/src/bad-test-support.ts',
+  )
+  put(
+    r6,
+    'apps/example-api/src/bad-test-support.ts',
+    "import '@kit/core/src/hosted.test-support.ts'\n",
+  )
+  assertCase(
+    'R6 production workspace import of test support → 1',
+    1,
+    r6,
+    'R6 apps/example-api/src/bad-test-support.ts',
+  )
+  put(r6, 'apps/example-api/src/bad-test-support-export.ts', "import '@kit/core/testing'\n")
+  assertCase(
+    'R6 production import of conditional test support export → 1',
+    1,
+    r6,
+    'R6 apps/example-api/src/bad-test-support-export.ts',
+  )
+  put(
+    r6,
+    'packages/core/package.json',
+    '{ "name": "@kit/core", "exports": "./src/hosted.test-support.ts" }\n',
+  )
+  assertCase(
+    'R6 production import of test support root export → 1',
+    1,
+    r6,
+    'R6 apps/example-api/src/workspace-root.ts',
+  )
+  put(r6, 'packages/mcp/src/bad.ts', `${hostedImport}\n`)
+  assertCase('R6 other MCP code → 1', 1, r6, 'R6 packages/mcp/src/bad.ts')
+  put(r6, 'apps/example-web/src/bad.ts', `${hostedImport}\n`)
+  assertCase('R6 SPA app → 1', 1, r6, 'R6 apps/example-web/src/bad.ts')
+  put(r6, 'apps/acme-api/src/bad.ts', `${hostedImport}\n`)
+  assertCase('R6 product app → 1', 1, r6, 'R6 apps/acme-api/src/bad.ts')
+  put(
+    r6,
+    'config/product/import-boundary-exemptions.txt',
+    'apps/acme-api/src/bad.ts  # cannot exempt hosted dispatch\n',
+  )
+  assertCase('R6 product exemption cannot bypass → 1', 1, r6, 'R6 apps/acme-api/src/bad.ts')
+  for (const target of [
+    'request/hosted-dispatch',
+    'request/hosted-routes',
+    'snapshot/hosted-principal',
+    'request/request-authorization',
+    'snapshot',
+  ]) {
+    put(r6, 'packages/core/src/bad-relative.ts', `import '../../auth/src/${target}'\n`)
+    assertCase(
+      `R6 package imports ${target} by relative path → 1`,
+      1,
+      r6,
+      'R6 packages/core/src/bad-relative.ts',
+    )
+    put(
+      r6,
+      'apps/acme-api/src/bad-relative.ts',
+      `import '../../../packages/auth/src/${target}.ts'\n`,
+    )
+    assertCase(
+      `R6 app imports ${target}.ts by relative path → 1`,
+      1,
+      r6,
+      'R6 apps/acme-api/src/bad-relative.ts',
+    )
+  }
+  put(
+    r6,
+    'packages/mcp/src/hosted/bad-relative.ts',
+    "import '../../../auth/src/request/hosted-dispatch'\n",
+  )
+  assertCase(
+    'R6 hosted shell must use the package subpath → 1',
+    1,
+    r6,
+    'R6 packages/mcp/src/hosted/bad-relative.ts',
+  )
+
+  // --- R6 resolves workspace export patterns, including shadowing and exclusions ---
+  const r6pattern = join(tmp, 'r6pattern')
+  seedWorkspace(r6pattern)
+  put(
+    r6pattern,
+    'packages/core/package.json',
+    String.raw`{
+  "name": "@kit/core",
+  "exports": {
+    "./*": "./src/*.ts",
+    "./by-suffix/*.entry": "./src/*.ts",
+    "./tool/*": {
+      "import": { "node": "./src/index.ts", "default": "./src/*.test-support.ts" },
+      "require": "./src/index.ts"
+    },
+    "./tool/*-safe": "./src/index.ts",
+    "./tool/internal/*": null,
+    "./tool/exact": "./src/index.ts"
+  }
+}
+`,
+  )
+  put(r6pattern, 'packages/core/src/hosted.test-support.ts', `${hostedImport}\n`)
+  put(
+    r6pattern,
+    'packages/core/src/wildcard-consumer.test-support.ts',
+    "import '@kit/core/tool/hosted'\n",
+  )
+  put(
+    r6pattern,
+    'apps/example-api/src/ok-wildcard.ts',
+    String.raw`import '@kit/core/index'
+import '@kit/core/tool/hosted-safe'
+import '@kit/core/tool/internal/hosted'
+import '@kit/core/tool/exact'
+`,
+  )
+  assertCase('R6 normal wildcard targets, exclusions and test-code imports → 0', 0, r6pattern)
+  put(r6pattern, 'apps/example-api/src/bad-wildcard.ts', "import '@kit/core/tool/hosted'\n")
+  assertCase(
+    'R6 production import of wildcard test support export → 1',
+    1,
+    r6pattern,
+    'R6 apps/example-api/src/bad-wildcard.ts',
+  )
+  put(
+    r6pattern,
+    'apps/example-api/src/bad-wildcard-capture.ts',
+    "import '@kit/core/by-suffix/hosted.test-support.entry'\n",
+  )
+  assertCase(
+    'R6 wildcard substitution can produce a test support name → 1',
+    1,
+    r6pattern,
+    'R6 apps/example-api/src/bad-wildcard-capture.ts',
+  )
+
+  // --- R1 via export … from (fromRe / re-export) ---
+  const r1export = join(tmp, 'r1export')
+  seedWorkspace(r1export)
+  put(r1export, 'packages/core/src/bad-export.ts', "export { api } from '@kit/example-api'\n")
+  assertCase('1b R1 export-from → 1', 1, r1export, 'R1')
+
+  // --- R4 side-effect import '…' ---
+  const r4side = join(tmp, 'r4side')
+  seedWorkspace(r4side)
+  put(r4side, 'apps/example-web/src/bad-r4-side.ts', "import 'cloudflare:workers'\n")
+  assertCase('4b R4 side-effect import → 1', 1, r4side, 'R4')
+
+  // --- R1 dynamic import() ---
+  const r1dyn = join(tmp, 'r1dyn')
+  seedWorkspace(r1dyn)
+  put(r1dyn, 'packages/core/src/bad-dyn.ts', "const m = await import('@kit/example-api')\n")
+  assertCase('1c R1 import() → 1', 1, r1dyn, 'R1')
+
+  // --- R1 workspace with Vite query suffix (?raw) ---
+  const r1query = join(tmp, 'r1query')
+  seedWorkspace(r1query)
+  put(r1query, 'packages/core/src/bad-query.ts', "import x from '@kit/example-api?raw'\n")
+  assertCase('1d R1 workspace?raw → 1', 1, r1query, 'R1')
+
+  // --- comment must NOT trip R1 (comment strip) ---
+  const comment = join(tmp, 'comment')
+  seedWorkspace(comment)
+  put(comment, 'packages/core/src/ok-comment.ts', "// import { api } from '@kit/example-api'\n")
+  assertCase('0b comment is not an edge → 0', 0, comment)
+
+  // --- exemption without reason (missing #) → exit 2 ---
+  const e2 = join(tmp, 'e2')
+  seedWorkspace(e2)
+  put(e2, 'packages/core/src/bad.ts', "import { api } from '@kit/example-api'\n")
+  put(e2, 'config/kit/import-boundary-exemptions.txt', 'packages/core/src/bad.ts\n')
+  assertCase('5 exemption without reason → 2', 2, e2, 'CONFIG')
+
+  // --- exemption empty reason after # → exit 2 ---
+  const e2b = join(tmp, 'e2b')
+  seedWorkspace(e2b)
+  put(e2b, 'packages/core/src/bad.ts', "import { api } from '@kit/example-api'\n")
+  put(e2b, 'config/kit/import-boundary-exemptions.txt', 'packages/core/src/bad.ts  #\n')
+  assertCase('5b exemption empty reason → 2', 2, e2b, 'CONFIG')
+
+  // --- valid exemption suppresses R1 (paired: same tree without exemption would fail case 1) ---
+  const ex = join(tmp, 'ex')
+  seedWorkspace(ex)
+  put(ex, 'packages/core/src/bad.ts', "import { api } from '@kit/example-api'\n")
+  // without exemption → 1
+  assertCase('6a before exemption → 1', 1, ex, 'R1')
+  put(
+    ex,
+    'config/kit/import-boundary-exemptions.txt',
+    'packages/core/src/bad.ts  # temporary plant — go-silex/silex-boilerplate#69\n',
+  )
+  assertCase('6b after exemption → 0', 0, ex)
+
+  // --- product register: kit path refused ---
+  const pkit = join(tmp, 'pkit')
+  seedWorkspace(pkit)
+  put(pkit, 'packages/core/src/bad.ts', "import { api } from '@kit/example-api'\n")
+  put(
+    pkit,
+    'config/product/import-boundary-exemptions.txt',
+    'packages/core/src/bad.ts  # product cannot exempt kit\n',
+  )
+  assertCase('7 product kit-path → 2', 2, pkit, 'not a product-app path')
+
+  // --- product register: wildcard refused ---
+  const pwild = join(tmp, 'pwild')
+  seedWorkspace(pwild)
+  put(pwild, 'config/product/import-boundary-exemptions.txt', 'apps/acme-web/**  # no\n')
+  assertCase('8 product wildcard → 2', 2, pwild, 'wildcard')
+
+  // --- product register: apply on product-api R5 ---
+  const papply = join(tmp, 'papply')
+  seedWorkspace(papply)
+  put(papply, 'apps/acme-api/package.json', '{ "name": "@acme/api", "private": true }\n')
+  put(papply, 'apps/acme-api/src/bad.ts', "import { x } from '@kit/auth/react'\n")
+  assertCase('9a product-api R5 before exemption → 1', 1, papply, 'R5')
+  put(
+    papply,
+    'config/product/import-boundary-exemptions.txt',
+    'apps/acme-api/src/bad.ts  # temporary dual-boot\n',
+  )
+  assertCase('9b product-api R5 after product exemption → 0', 0, papply)
+
+  // --- product register: duplicate of a kit entry refused ---
+  const pdupk = join(tmp, 'pdupk')
+  seedWorkspace(pdupk)
+  put(
+    pdupk,
+    'config/kit/import-boundary-exemptions.txt',
+    'apps/acme-api/src/bad.ts  # kit-owned plant\n',
+  )
+  put(
+    pdupk,
+    'config/product/import-boundary-exemptions.txt',
+    'apps/acme-api/src/bad.ts  # product copy\n',
+  )
+  assertCase('9c product duplicate of kit entry → 2', 2, pdupk, 'bad.ts — duplicate vs kit')
+
+  // --- product register: repeated entry refused ---
+  const pdup = join(tmp, 'pdup')
+  seedWorkspace(pdup)
+  put(
+    pdup,
+    'config/product/import-boundary-exemptions.txt',
+    'apps/acme-api/src/bad.ts  # first\napps/acme-api/src/bad.ts  # second\n',
+  )
+  assertCase('9d product repeated entry → 2', 2, pdup, 'bad.ts — duplicate$')
+
+  // --- product file absent is OK ---
+  const pabs = join(tmp, 'pabs')
+  seedWorkspace(pabs)
+  assertCase('10 product file absent → 0', 0, pabs)
+} finally {
+  rmSync(tmp, { recursive: true, force: true })
+}
+suite.finish()

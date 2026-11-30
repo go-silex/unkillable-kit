@@ -40,14 +40,16 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .node-version
-      - name: Check inheritance and zero-edit zones
-        run: |
-          set -euo pipefail
-          bash scripts/kit/inheritance-preflight.sh
-          bash scripts/kit/check-zero-edit-zones.sh
+      # check-zero-edit-zones.sh still uses Node (go-silex/unkillable-kit#273).
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: package.json
+      - name: Check inheritance and zero-edit zones
+        id: preflight
+        run: |
+          set -euo pipefail
+          bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install scripts/kit/inheritance-preflight.ts
+          bash scripts/kit/check-zero-edit-zones.sh
       - name: Check lock registry provenance
         run: bun run lock-provenance:check
       - id: tooling
@@ -107,11 +109,11 @@ jobs:
           bun-version-file: package.json
       # Frozen install reproduces the reviewed lock regardless of its release age.
       - name: Install
-        run: bash scripts/kit/ci-install.sh
+        run: bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install scripts/kit/ci-install.ts
       - name: Validate core
         run: |
           set -euo pipefail
-          bash scripts/kit/inheritance-preflight.sh
+          bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install scripts/kit/inheritance-preflight.ts
           mkdir -p "$RUNNER_TEMP/root-receipts"
           bun run validate:full -- --ci-group core --receipt "$RUNNER_TEMP/root-receipts/root-core.json"
       - name: Upload group receipt
@@ -145,7 +147,7 @@ jobs:
         with:
           bun-version-file: package.json
       - name: Install
-        run: bash scripts/kit/ci-install.sh
+        run: bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install scripts/kit/ci-install.ts
       - name: Validate coverage group
         env:
           COVERAGE_GROUP: ${{ toJson(matrix.group) }}
@@ -169,7 +171,7 @@ jobs:
               throw new Error("invalid coverage group");
             await Bun.write(process.argv[1], group.workspaces.join("\n") + "\n");
           ' "$RUNNER_TEMP/coverage-workspaces.txt"
-          bash scripts/kit/inheritance-preflight.sh
+          bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install scripts/kit/inheritance-preflight.ts
           mkdir -p "$RUNNER_TEMP/root-receipts"
           mkdir "$RUNNER_TEMP/coverage-reports"
           if [ -e coverage ] || [ -L coverage ]; then
@@ -287,9 +289,6 @@ jobs:
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version-file: .node-version
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: package.json

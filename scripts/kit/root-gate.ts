@@ -206,11 +206,15 @@ function listedCoverage(): string[] {
   delete env.COVERAGE_LIST_KIT
   delete env.COVERAGE_CHANGED_BASE
   delete env.COVERAGE_ONLY
-  const listed = spawnSync('bash', ['scripts/kit/test-coverage.sh'], {
-    cwd: root,
-    env,
-    encoding: 'utf8',
-  })
+  const listed = spawnSync(
+    process.execPath,
+    [...gateFlags, 'run', 'scripts/kit/test-coverage.ts'],
+    {
+      cwd: root,
+      env,
+      encoding: 'utf8',
+    },
+  )
   if (listed.status !== 0) {
     if (listed.stderr) process.stderr.write(listed.stderr)
     fail('cannot list coverage workspaces')
@@ -228,11 +232,15 @@ function listedPartitions(): Map<string, number> {
   delete env.COVERAGE_LIST_KIT
   delete env.COVERAGE_CHANGED_BASE
   delete env.COVERAGE_ONLY
-  const result = spawnSync('bash', ['scripts/kit/test-coverage.sh'], {
-    cwd: root,
-    env,
-    encoding: 'utf8',
-  })
+  const result = spawnSync(
+    process.execPath,
+    [...gateFlags, 'run', 'scripts/kit/test-coverage.ts'],
+    {
+      cwd: root,
+      env,
+      encoding: 'utf8',
+    },
+  )
   if (result.status !== 0) {
     if (result.stderr) process.stderr.write(result.stderr)
     fail('cannot list coverage partitions')

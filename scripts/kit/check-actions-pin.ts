@@ -21,7 +21,7 @@
  *   40-hex, so the generic rule covers them, and the drift rule covers a half-bump
  *   of the two `uses:` lines. Agreement with the SSoT
  *   `config/kit/trufflehog.version#action_sha` stays owned by
- *   `scripts/kit/trufflehog-check.sh --assert-pin`; duplicating it here would
+ *   `scripts/kit/trufflehog-check.ts --assert-pin`; duplicating it here would
  *   create a second owner for one fact.
  * - `docs/kit/templates/**` is out of scope on purpose: Dependabot's
  *   `github-actions` ecosystem only rewrites live workflows, so gating the

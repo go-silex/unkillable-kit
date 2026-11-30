@@ -1,4 +1,4 @@
-# SSoT: scripts/kit/actionlint-check.sh. Never PATH, never latest, never product config.
+# SSoT: scripts/kit/actionlint-check.ts. Never PATH, never latest, never product config.
 # Archive checksums:
 # https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_checksums.txt
 # sha256_bin_* is the extracted actionlint executable. Bump version + both checksums together.

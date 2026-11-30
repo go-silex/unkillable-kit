@@ -17,8 +17,8 @@
 pre-commit:
   commands:
     kit:
-      # One process so EXIT restores the index if file-length/trufflehog fail (Roxabi/roxabi-boilerplate-cf#148).
-      run: bash scripts/kit/lefthook-pre-commit.sh
+      # One process restores the index if file-length/trufflehog fail (Roxabi/roxabi-boilerplate-cf#148).
+      run: bash -c 'unset BUN_OPTIONS "${!BUN_CONFIG_@}"; exec bun "$@"' -- --no-env-file --config=config/kit/bunfig.gates.toml --no-install scripts/kit/lefthook-pre-commit.ts
 
 commit-msg:
   commands:
@@ -26,13 +26,13 @@ commit-msg:
       # Pin the kit config and isolate cosmiconfig's cwd meta search: --config alone still
       # imports product .config/config.* modules and applies their options to the pinned load
       # (Roxabi/roxabi-boilerplate-cf#429).
-      run: bash scripts/kit/lefthook-commit-msg.sh {1}
+      run: bash -c 'unset BUN_OPTIONS "${!BUN_CONFIG_@}"; exec bun "$@"' -- --no-env-file --config=config/kit/bunfig.gates.toml --no-install scripts/kit/lefthook-commit-msg.ts "{1}"
 
 # Full suite before code leaves the machine (= bun run validate:full).
 # steps = package.json `validate:full` — do not copy them here.
 # Intentional cost: local SoT; CI re-runs as guardrail (skip hooks / env drift).
 # (no separate turbo `test` for all pkgs — coverage suites are the unit gate)
-# secret-scan: primary = trufflehog-check.sh (pre-commit + pre-push); CI = secondary filet
+# secret-scan: primary = trufflehog-check.ts (pre-commit + pre-push); CI = secondary filet
 pre-push:
   parallel: false
   # Lefthook skips pre-push commands when HEAD has no diff against origin/<default>.

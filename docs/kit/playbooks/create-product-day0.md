@@ -1,9 +1,10 @@
 # Create a Product: day 0
 
-Use this in the fresh dedicated clone prepared by [Start a product](./start-product.md), after an operator creates the empty Product repository. The generator changes only that clone; repository creation, first push and deployment remain operator actions.
+Run in the [fresh dedicated clone](./start-product.md) after an operator creates the empty
+Product repository. The generator only changes that clone; first push and deployment are manual.
 
 ```bash
-bash scripts/kit/create-product.sh <name> \
+bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install scripts/kit/create-product.ts <name> \
   --origin <owner>/<repo> --accept-parent-origin --commit [--web] [--mcp] [--skip-gh-default]
 ```
 
@@ -30,4 +31,4 @@ After successful validation, the operator pushes `main`, configures the CI App, 
 
 ## Generator proof
 
-Kit maintainers can run `bash scripts/kit/smoke-create-product.sh` from a committed Kit checkout to exercise fresh-clone Product combinations and generated-output dogfood. Pass `--real-origin <owner>/<repo>` for the authenticated, read-only GitHub default-repository proof against an existing repository. The default fictitious origin skips that proof and does not configure a `gh` default. This outer smoke is separate from `validate:full` because each generated Product runs that gate.
+Kit maintainers can run `bun run smoke:create-product` from a committed Kit checkout to exercise fresh-clone Product combinations and generated-output dogfood. Pass `--real-origin <owner>/<repo>` for the authenticated, read-only GitHub default-repository proof against an existing repository. The default fictitious origin skips that proof and does not configure a `gh` default. This outer smoke is separate from `validate:full` because each generated Product runs that gate.

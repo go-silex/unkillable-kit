@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join, posix, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   committedPaths,
@@ -38,7 +38,7 @@ const files = [
   '.node-version',
   '.license-policy.json',
   '.editorconfig',
-  // dogfood-zero-edit.sh edits it in a clone of the checkout; its text is not scanned below.
+  // dogfood-zero-edit.ts edits it in a clone of the checkout; its text is not scanned below.
   'README.md',
 ]
 export function isToolingInput(path: string): boolean {
@@ -53,12 +53,26 @@ function git(args: string[]): string {
   })
 }
 
-// A new self-test can introduce a source input outside the declared classes. Treat its
-// references to the checkout as inputs too: a `$ROOT/<path>` reference (a directory covers
-// its files) or a root-relative path with a directory part written anywhere in the test.
-// A bare root-level name counts only as `$ROOT/<name>`: self-tests also write names such as
-// CHANGELOG.md inside fixture repositories, and a live probe of a current-tree check is
-// covered by `validate:full`, not by this lane.
+// Self-tests can read live checkout inputs outside the declared classes. A
+// root-relative TS call must use kitRoot; fixture path bases are not checkout inputs.
+// An unbounded checkout lookup cannot prove any changed path irrelevant.
+const checkoutCall = /\b(?:join|resolve)\s*\(\s*kitRoot\b/g
+const literalArguments = /^((?:\s*,\s*(?:'[^'\\\r\n]+'|"[^"\\\r\n]+"|`[^`\\$\r\n]+`"))+)\s*,?\s*\)/
+
+function checkoutReferences(text: string, matches: (ref: string) => boolean): boolean {
+  for (const call of text.matchAll(checkoutCall)) {
+    const args = literalArguments.exec(text.slice(call.index + call[0].length))
+    if (!args) return true
+    const parts = [...args[1].matchAll(/'([^']+)'|"([^"]+)"|`([^`]+)`/g)].map(
+      ([, single, double, template]) => single ?? double ?? template,
+    )
+    if (parts.some(posix.isAbsolute)) return true
+    const ref = posix.join(...parts).replace(/\/$/, '')
+    if (ref === '.' || matches(ref)) return true
+  }
+  return false
+}
+
 function testReferences(path: string): boolean {
   const dir = join(root, 'scripts/kit')
   const tests = readdirSync(dir).filter(
@@ -70,11 +84,9 @@ function testReferences(path: string): boolean {
     const refs = text.matchAll(
       /(?:\$\{(?:ROOT|REPO_ROOT)\}|\$(?:ROOT|REPO_ROOT))\/([A-Za-z0-9_.@/-]+)/g,
     )
-    for (const match of refs) {
-      const ref = match[1].replace(/\/$/, '')
-      if (path === ref || path.startsWith(`${ref}/`)) return true
-    }
-    return false
+    const matches = (ref: string) => path === ref || path.startsWith(`${ref}/`)
+    for (const [, ref] of refs) if (matches(ref.replace(/\/$/, ''))) return true
+    return checkoutReferences(text, matches)
   })
 }
 

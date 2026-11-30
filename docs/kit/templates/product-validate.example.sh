@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # product-validate.example.sh — COPY into the product repo (never run as-is from kit CI).
+# Shell stays the Product-owned orchestration entrypoint used by existing workflows.
 #
 # Preferred copy targets (zero-edit allowed):
 #   scripts/product/validate.sh
@@ -15,9 +16,9 @@ set -euo pipefail
 # If you copy to scripts/product/validate.sh → two levels up.
 # If you copy to apps/<product>-api/scripts/kit/product-validate.sh → four levels up.
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-if [[ -f "${SCRIPT_DIR}/../../scripts/kit/kit-schema-sync.sh" ]]; then
+if [[ -f "${SCRIPT_DIR}/../../scripts/kit/kit-schema-sync.ts" ]]; then
   ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
-elif [[ -f "${SCRIPT_DIR}/../../../../scripts/kit/kit-schema-sync.sh" ]]; then
+elif [[ -f "${SCRIPT_DIR}/../../../../scripts/kit/kit-schema-sync.ts" ]]; then
   ROOT="$(cd "${SCRIPT_DIR}/../../../.." && pwd)"
 else
   echo "product-validate: cannot find monorepo root from ${SCRIPT_DIR}" >&2
@@ -34,7 +35,7 @@ bun --no-env-file scripts/kit/release-prepare.ts --check-changelog --product
 # Kit schema: exit 2 when the same sync would write (run it without --check and commit), 1 on
 # refusal. Uses the inherited catalog, never a KIT_SCHEMA_CATALOG override. Files only: it does
 # not prove remote migrations were applied. Drop it only if the Product has no API.
-env -u KIT_SCHEMA_CATALOG bash scripts/kit/kit-schema-sync.sh --app apps/<product>-api --check
+env -u KIT_SCHEMA_CATALOG bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install scripts/kit/kit-schema-sync.ts --app apps/<product>-api --check
 
 # Bundle the SPA without the starter's `tsc -b` (Root already typechecks it).
 (cd "apps/<product>-web" && bun x --no-install vite build)

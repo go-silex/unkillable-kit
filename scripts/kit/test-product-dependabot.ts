@@ -1,0 +1,385 @@
+#!/usr/bin/env bun
+import assert from 'node:assert/strict'
+import {
+  appendFileSync,
+  cpSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+import { lifecycleFixtures } from './lib/lifecycle-self-test'
+import { productManifestDirectories, renderProductDependabot } from './lib/product-dependabot'
+import { chomp, run } from './lib/self-test'
+
+const root = resolve(import.meta.dirname, '../..')
+const zones = 'config/kit/zero-edit-zones.json'
+const marker = 'config/product/inheritance.json'
+const exceptions = 'config/product/zero-edit-exceptions.json'
+const config = '.github/dependabot.yml'
+const alternateConfig = '.github/dependabot.yaml'
+const gateConfig = 'config/kit/bunfig.gates.toml'
+const checker = 'scripts/kit/check-zero-edit-zones.sh'
+const generator = 'scripts/kit/configure-product-dependabot.ts'
+const shim = 'scripts/kit/configure-product-dependabot.cjs'
+const renderer = 'scripts/kit/lib/product-dependabot.ts'
+const flags = ['--no-env-file', `--config=${gateConfig}`, '--no-install']
+const kit = 'go-silex/unkillable-kit'
+const product = 'example/product'
+const disabled = 'version: 2\nupdates: []\n'
+
+await lifecycleFixtures(
+  import.meta.path,
+  root,
+  'product Dependabot fixtures',
+  (tmp, suite, env) => {
+    const main = join(tmp, 'repo')
+    let repo = main
+    const expiry = new Date()
+    expiry.setUTCDate(expiry.getUTCDate() + 30)
+
+    function write(path: string, data: string | Uint8Array) {
+      mkdirSync(dirname(join(repo, path)), { recursive: true })
+      writeFileSync(join(repo, path), data)
+    }
+    function copyTree(cwd: string, paths: string[]) {
+      for (const path of paths) {
+        mkdirSync(dirname(join(cwd, path)), { recursive: true })
+        cpSync(join(root, path), join(cwd, path), { recursive: true })
+      }
+    }
+    function git(...args: string[]) {
+      const result = run('git', args, { cwd: repo, env })
+      assert.equal(result.code, 0, result.stderr)
+      return chomp(result.stdout)
+    }
+    function commit(message: string) {
+      git(
+        '-c',
+        'user.name=Fixture',
+        '-c',
+        'user.email=fixture@example.invalid',
+        'commit',
+        '-qm',
+        message,
+      )
+    }
+    function identity(githubRepository?: string) {
+      return { ...env, GITHUB_REPOSITORY: githubRepository }
+    }
+    function check(githubRepository: string | null = product) {
+      return run('bash', [checker], {
+        cwd: repo,
+        env: identity(githubRepository ?? undefined),
+        mergeOutput: true,
+      })
+    }
+    function generate(githubRepository: string | null = product) {
+      return run('bun', [...flags, generator], {
+        cwd: repo,
+        env: identity(githubRepository ?? undefined),
+        mergeOutput: true,
+      })
+    }
+    function pass(result: { code: number; stdout: string; stderr: string }) {
+      assert.equal(result.code, 0, result.stdout + result.stderr)
+    }
+    function fail(result: { code: number; stdout: string }) {
+      assert.notEqual(result.code, 0, result.stdout)
+    }
+    function branch(name: string, test: () => void) {
+      const next = join(tmp, name)
+      git('clone', '-q', '--no-hardlinks', main, next)
+      repo = next
+      try {
+        test()
+      } finally {
+        repo = main
+      }
+    }
+    function exception(path: string) {
+      write(
+        exceptions,
+        `${JSON.stringify({
+          version: 1,
+          exceptions: [
+            {
+              path,
+              reason: 'fixture exception reason',
+              owner: 'fixture',
+              expires: expiry.toISOString().slice(0, 10),
+              ticket: 'TEST-1',
+              alternatives_considered: ['fixture'],
+              why_not_alternative: 'fixture justification',
+            },
+          ],
+        })}\n`,
+      )
+    }
+
+    copyTree(repo, [checker, shim, generator, renderer, zones, gateConfig, config])
+    for (const path of [
+      'package.json',
+      'apps/example-api/package.json',
+      'packages/core/package.json',
+    ]) {
+      write(path, '{"dependencies":{"shared":"1.0.0"}}\n')
+    }
+    write('bun.lock', 'lock baseline\n')
+    git('init', '-q')
+    git('add', '.')
+    commit('baseline')
+    const base = git('rev-parse', 'HEAD')
+    suite.test(
+      'Kit identity allowed; Product identity without marker refused by checker and generator',
+      () => {
+        pass(check(kit))
+        fail(check())
+        fail(generate())
+      },
+    )
+    write(marker, `{"upstreamCommit":"${base}"}\n`)
+    write('apps/product-api/package.json', '{"dependencies":{"shared":"1.0.0"}}\n')
+    git('add', '.')
+    commit('product')
+    suite.test(
+      'checker permits legacy inherited scan; unknown identity and unstaged marker edits cannot generate',
+      () => {
+        pass(check())
+        fail(generate(null))
+        write(marker, `{"upstreamCommit": "${base}"}\n`)
+        fail(generate())
+        git('checkout', '--', marker)
+      },
+    )
+    suite.test(
+      'legacy Node entry yields the exact canonical Bun generator bytes accepted by the checker',
+      () => {
+        pass(generate())
+        const generated = readFileSync(join(repo, config))
+        write(config, `${git('show', `${base}:${config}`)}\n`)
+        pass(run('node', [shim], { cwd: repo, env: identity(product) }))
+        assert.deepEqual(readFileSync(join(repo, config)), generated)
+        pass(check())
+      },
+    )
+    suite.test('staging a canonical repair cannot hide invalid committed configuration', () => {
+      branch('committed-dependabot', () => {
+        write(config, disabled)
+        git('add', config)
+        commit('invalid configuration')
+        pass(generate())
+        git('add', config)
+        fail(check())
+        commit('canonical configuration')
+        pass(check())
+      })
+    })
+    suite.test('changed inventory holds until its generated refresh is committed', () => {
+      branch('inventory-refresh', () => {
+        pass(generate())
+        git('add', config)
+        commit('canonical baseline')
+        pass(check())
+        write('apps/product-web/package.json', '{}\n')
+        git('add', 'apps/product-web/package.json')
+        pass(generate())
+        git('add', config)
+        fail(check())
+        commit('refresh inventory')
+        pass(check())
+      })
+    })
+    suite.test(
+      'local origin may satisfy checker but cannot supply GitHub identity to generator',
+      () => {
+        git('remote', 'add', 'origin', join(tmp, 'local-origin'))
+        pass(check(null))
+        fail(generate(null))
+        git('remote', 'remove', 'origin')
+      },
+    )
+    suite.test('real dependency guard self-test accepts generated Product config', () => {
+      const guard = join(tmp, 'guard')
+      copyTree(guard, [
+        'scripts/kit/deps-guard',
+        'scripts/kit/test-deps-guard.ts',
+        'scripts/kit/resolve-tree-identity.ts',
+        'scripts/kit/lib/product-declaration.ts',
+        zones,
+        gateConfig,
+        'bunfig.toml',
+        'package.json',
+      ])
+      for (const path of [marker, config]) {
+        mkdirSync(dirname(join(guard, path)), { recursive: true })
+        cpSync(join(repo, path), join(guard, path))
+      }
+      const result = run('git', ['init', '-q'], { cwd: guard, env })
+      pass(result)
+      const nested = run('bun', [...flags, 'scripts/kit/test-deps-guard.ts'], {
+        cwd: guard,
+        env: identity(product),
+      })
+      pass(nested)
+      process.stdout.write(nested.stdout)
+    })
+    for (const location of ['worktree', 'index', 'committed']) {
+      suite.test(`excepted zones policy cannot remove or exclude the trigger (${location})`, () => {
+        branch(`policy-bypass-${location}`, () => {
+          const policy = JSON.parse(readFileSync(join(repo, zones), 'utf8'))
+          policy.protected_files = policy.protected_files.filter((path: string) => path !== config)
+          policy.protected_files.push(`:(exclude)${config}`)
+          write(zones, `${JSON.stringify(policy, null, 2)}\n`)
+          exception(zones)
+          if (location === 'committed') {
+            write(config, 'version: 2\nupdates:\n  - package-ecosystem: bun\n    directory: /\n')
+            git('add', zones, exceptions, config)
+            commit('attempt policy bypass')
+          } else {
+            write(config, disabled)
+            if (location === 'index') {
+              git('add', config)
+              write(config, `${git('show', `${base}:${config}`)}\n`)
+            }
+          }
+          const result = check()
+          fail(result)
+          assert.ok(
+            result.stdout.includes(`untrusted Product Dependabot policy ${zones}`),
+            result.stdout,
+          )
+        })
+      })
+    }
+    suite.test('alternate Dependabot filename forbidden even with an active exception', () => {
+      write(alternateConfig, disabled)
+      git('add', alternateConfig)
+      exception(alternateConfig)
+      fail(check())
+      fail(generate())
+      git('rm', '--cached', '-q', '--', alternateConfig)
+      rmSync(join(repo, alternateConfig))
+      rmSync(join(repo, exceptions))
+    })
+    for (const path of [renderer, zones]) {
+      suite.test(`excepted policy is still untrusted, before loading it: ${path}`, () => {
+        exception(path)
+        appendFileSync(
+          join(repo, path),
+          path === renderer
+            ? '\nthrow new Error("modified renderer ran before preflight")\n'
+            : '\n ',
+        )
+        fail(check())
+        const result = generate()
+        fail(result)
+        assert.ok(
+          result.stdout.includes(`untrusted Product Dependabot policy ${path}:`),
+          result.stdout,
+        )
+        assert.doesNotMatch(result.stdout, /modified renderer ran before preflight/)
+        git('checkout', '--', path)
+        rmSync(join(repo, exceptions))
+      })
+    }
+    suite.test('renaming a protected manifest cannot hide ownership drift', () => {
+      mkdirSync(join(repo, 'apps/product-rename'))
+      git('mv', 'packages/core/package.json', 'apps/product-rename/package.json')
+      exception('packages/core/package.json')
+      fail(generate())
+      git('mv', 'apps/product-rename/package.json', 'packages/core/package.json')
+      rmSync(join(repo, exceptions))
+    })
+    suite.test('documented example equals the renderer output', () => {
+      assert.equal(
+        readFileSync(join(root, 'docs/kit/templates/product-dependabot.example.yml'), 'utf8'),
+        renderProductDependabot(['/apps/product-api', '/apps/product-web']),
+      )
+    })
+    write('apps/product-api/package.json', '{"dependencies":{"shared":"1.1.0"}}\n')
+    write('bun.lock', 'lock shared update\n')
+    suite.test('incomplete history refused by checker and generator', () => {
+      const shallow = join(tmp, 'shallow')
+      git('clone', '-q', '--depth=1', `file://${repo}`, shallow)
+      repo = shallow
+      try {
+        fail(check())
+        fail(generate())
+      } finally {
+        repo = main
+      }
+    })
+    suite.test(
+      'Product bump and shared lock change allowed; protected manifest changes refused',
+      () => {
+        pass(check())
+        write('packages/core/package.json', '{"dependencies":{"shared":"1.1.0"}}\n')
+        fail(check())
+        fail(generate())
+        git('checkout', '--', 'packages/core/package.json')
+      },
+    )
+    const valid = readFileSync(join(repo, config))
+    suite.test('canonical working scan cannot hide a disabled staged configuration', () => {
+      write(config, disabled)
+      git('add', config)
+      write(config, valid)
+      fail(check())
+      git('restore', '--staged', config)
+      pass(check())
+    })
+    suite.test(
+      'disabled and broadened working scans refused; generator repairs disabled scan',
+      () => {
+        write(config, disabled)
+        fail(check())
+        pass(generate())
+        appendFileSync(
+          join(repo, config),
+          '\n  - package-ecosystem: github-actions\n    directory: /\n',
+        )
+        fail(check())
+        write(config, valid)
+      },
+    )
+    suite.test('new staged Product app invalidates old scan until canonical regeneration', () => {
+      write('apps/product-web/package.json', '{}\n')
+      git('add', 'apps/product-web/package.json')
+      fail(check())
+      pass(generate())
+      pass(check())
+    })
+    suite.test('exact protected manifest belongs to Kit even without protected prefix', () => {
+      const policy = JSON.parse(readFileSync(join(repo, zones), 'utf8'))
+      policy.protected_files.push('apps/product-api/package.json')
+      const dirs = productManifestDirectories(repo, policy)
+      assert.deepEqual(dirs, ['/apps/product-web'])
+      assert.doesNotMatch(renderProductDependabot(dirs), /\/apps\/product-api/)
+    })
+    suite.test('symlink Dependabot config refused by checker and generator', () => {
+      const target = join(tmp, 'target')
+      renameSync(join(repo, config), target)
+      symlinkSync(target, join(repo, config))
+      fail(check())
+      fail(generate())
+      rmSync(join(repo, config))
+      cpSync(target, join(repo, config))
+    })
+    suite.test('bad and missing inheritance refs refused by checker and generator', () => {
+      write(marker, `{"upstreamCommit":"${'0'.repeat(40)}"}\n`)
+      fail(check())
+      fail(generate())
+      rmSync(join(repo, marker))
+      fail(check())
+      fail(generate())
+    })
+    suite.test('Kit may change its own manifests with its own identity and no marker', () => {
+      write('packages/core/package.json', '{}')
+      pass(check(kit))
+    })
+  },
+)

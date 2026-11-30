@@ -19,6 +19,43 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ### Root
 
+- **Product action:** Run `bun --no-env-file --config=config/kit/bunfig.gates.toml scripts/kit/configure-product-dependabot.ts`
+  instead of `node scripts/kit/configure-product-dependabot.cjs`. The old path delegates to Bun until
+  go-silex/unkillable-kit#308; upgrade scripts already using it still work. Run
+  `bun --no-env-file --config=config/kit/bunfig.gates.toml scripts/kit/resolve-tree-identity.ts` to classify the checkout.
+  Run `zero-edit` with the Node version pinned in `.node-version`: its Product Dependabot check loads
+  a TypeScript module, which older Node releases cannot load (go-silex/unkillable-kit#305).
+- Merge on Green and Dependabot Auto-merge now run on Bun, with the same v1 authorization
+  receipts and CI App configuration (go-silex/unkillable-kit#307).
+- **Product action:** In a quiet window, drain queued and running Merge on Green and Dependabot
+  Auto-merge jobs. Upgrade the workflows and Kit scripts together on every protected base: the
+  default branch and `staging` if present. After landing on all bases, check again for old gate
+  runs and drain them before resuming activity that triggers either gate. Do not rerun old jobs.
+  No configuration change is required.
+- **Product action:** Products may switch Cloudflare dashboard build commands and deploy scripts
+  to the `require-bun-version.ts` and `require-deploy-sha.ts` commands documented in the deploy
+  runbooks. The corresponding `.sh` paths remain compatibility shims until go-silex/unkillable-kit#308.
+- The ordered coverage and local one-shot design-system smoke runners now use Bun and TypeScript.
+  `bun run test:coverage` and `bun run test:e2e:ci` are unchanged (go-silex/unkillable-kit#306).
+- The file-length, folder-size, Zod-major, AGENTS ADR and Wrangler migrations checks now run on Bun. Existing package commands, environment controls and Product exemption registers are unchanged (go-silex/unkillable-kit#306).
+- The Lefthook hooks, the TruffleHog check, actionlint, CI install, the inheritance preflight, the
+  staging push and the worktree helpers run on Bun and TypeScript (go-silex/unkillable-kit#306).
+- **Product action:** Before go-silex/unkillable-kit#308, point Product CI at
+  `scripts/kit/ci-install.ts` and `.dev/stack.yml` `commands.worktree_setup` and
+  `commands.worktree_teardown` at `scripts/kit/worktree-setup.ts` and
+  `scripts/kit/worktree-teardown.ts`, launched with
+  `bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install`. Keep the setup shim until
+  the stack contract accepts the new command alongside `worktree.setup`. The old paths delegate to
+  Bun until removal (go-silex/unkillable-kit#306).
+- Kit gate self-tests now run on Bun with the existing `bun run test:*` commands
+  (go-silex/unkillable-kit#306).
+- Product lifecycle tooling (extraction, onboarding, upgrades and schema sync) runs on Bun.
+  Existing `bun run` task names are unchanged (go-silex/unkillable-kit#306).
+- **Product action:** In Product workflows and copied validation scripts, replace
+  `bash scripts/kit/kit-schema-sync.sh` with
+  `bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install scripts/kit/kit-schema-sync.ts`,
+  keeping all arguments. Point any root-discovery probes at the new `.ts` file as well.
+  The old path forwards until Products migrate (go-silex/unkillable-kit#308).
 - Root gate tasks drop inherited `ROOT`, `*_ROOT`, and `QG_*`, including quality-check opt-outs.
   They also drop Git object-store, graft, and replacement-ref overrides; debt mode and expiry
   overrides; extraction and zero-edit harness overrides and the orphan toggle; alternate zero-edit
@@ -40,13 +77,6 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 - `create-product` consistently refuses exported `LEFTHOOK*` overrides, and the Dependabot
   workflow no longer skips matching security PR alerts if the text writer gets a broken pipe
   (go-silex/unkillable-kit#271).
-
-- **Product action:** Run `bun --no-env-file --config=config/kit/bunfig.gates.toml scripts/kit/configure-product-dependabot.ts`
-  instead of `node scripts/kit/configure-product-dependabot.cjs`. The old path delegates to Bun until
-  go-silex/unkillable-kit#308; upgrade scripts already using it still work. Run
-  `bun --no-env-file --config=config/kit/bunfig.gates.toml scripts/kit/resolve-tree-identity.ts` to classify the checkout.
-  Run `zero-edit` with the Node version pinned in `.node-version`: its Product Dependabot check loads
-  a TypeScript module, which older Node releases cannot load (go-silex/unkillable-kit#305).
 
 ## unkillable-kit/v0.15.0 — 2026-11-29
 

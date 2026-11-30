@@ -1,0 +1,472 @@
+#!/usr/bin/env bun
+import assert from 'node:assert/strict'
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
+import { join, resolve } from 'node:path'
+import { createGateLaunch } from './lib/gate-launch'
+import { hermeticGitEnv } from './lib/hermetic-git'
+import { lifecycleFixtures } from './lib/lifecycle-self-test'
+import { run, type SelfTestSuite } from './lib/self-test'
+
+const root = resolve(import.meta.dir, '../..')
+const extract = join(root, 'scripts/kit/extract-dry-run.ts')
+const ban = join(root, 'scripts/kit/check-banned-strings.sh')
+const zones = 'config/kit/zero-edit-zones.json'
+const gate = createGateLaunch(root, join(root, 'scripts/kit/test-extract-dry-run.ts'))
+const env = hermeticGitEnv()
+delete env.GITHUB_REPOSITORY
+
+function write(dir: string, file: string, content: string) {
+  const path = join(dir, file)
+  mkdirSync(resolve(path, '..'), { recursive: true })
+  writeFileSync(path, content)
+}
+
+function copy(dir: string, file: string) {
+  const path = join(dir, file)
+  mkdirSync(resolve(path, '..'), { recursive: true })
+  copyFileSync(join(root, file), path)
+}
+
+function git(dir: string, ...args: string[]) {
+  const result = run('git', args, { cwd: dir, env })
+  assert.equal(result.code, 0, result.stderr)
+}
+
+function repo(dir: string, origin = 'Roxabi/roxabi-boilerplate-cf', product = false) {
+  mkdirSync(dir, { recursive: true })
+  copy(dir, zones)
+  git(dir, 'init', '-q')
+  git(dir, 'config', 'user.email', 'extract-test@example.com')
+  git(dir, 'config', 'user.name', 'extract-test')
+  write(dir, 'README', 'fixture\n')
+  git(dir, 'add', 'README', 'config')
+  git(dir, 'commit', '-q', '-m', 'init')
+  git(dir, 'remote', 'add', 'origin', `https://github.com/${origin}.git`)
+  if (product)
+    write(
+      dir,
+      'config/product/inheritance.json',
+      '{"version":1,"upstreamCommit":"deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"}\n',
+    )
+  for (const file of ['package.json', 'turbo.jsonc', 'biome.json']) write(dir, file, '{}\n')
+  for (const pkg of 'core types auth db storage ui email mcp flows tasks comments notifications api-client i18n changelog'.split(
+    ' ',
+  )) {
+    write(dir, `packages/${pkg}/package.json`, `{"name":"@kit/${pkg}"}\n`)
+  }
+  for (const [app, imports] of [
+    ['example-api', 'core auth db storage email flows tasks comments notifications'],
+    ['example-web', 'ui types i18n api-client auth'],
+    ['mcp-example', 'mcp'],
+  ]) {
+    write(dir, `apps/${app}/package.json`, '{}\n')
+    write(
+      dir,
+      `apps/${app}/imports.ts`,
+      imports
+        .split(' ')
+        .map((pkg) => `import '@kit/${pkg}'\n`)
+        .join(''),
+    )
+  }
+  write(dir, 'apps/example-api/src/changelog.ts', "import '@kit/changelog/server'\n")
+  write(dir, 'apps/example-web/src/changelog.tsx', "import '@kit/changelog/react'\n")
+  for (const file of [
+    'docs/kit/architecture/adr/0001-primary-axis-packages-compose-apps.md',
+    'scripts/kit/check-zero-edit-zones.sh',
+    'scripts/kit/resolve-tree-identity.ts',
+  ])
+    copy(dir, file)
+  return dir
+}
+
+function bun(script: string, overrides: NodeJS.ProcessEnv) {
+  return run('bun', [...gate.flags, script], {
+    cwd: root,
+    env: { ...env, ...overrides },
+    mergeOutput: true,
+  })
+}
+
+function runGate(dir: string, overrides: NodeJS.ProcessEnv = {}) {
+  return bun(extract, { EXTRACT_ROOT: dir, ...overrides })
+}
+
+function expect(
+  suite: SelfTestSuite,
+  name: string,
+  invoke: () => ReturnType<typeof run>,
+  code?: number,
+  pattern?: RegExp,
+  excluded?: RegExp,
+) {
+  suite.test(name, () => {
+    const result = invoke()
+    if (code !== undefined) assert.equal(result.code, code, result.stdout)
+    if (pattern) assert.match(result.stdout, pattern)
+    if (excluded) assert.doesNotMatch(result.stdout, excluded)
+  })
+}
+
+function mode(dir: string, overrides: NodeJS.ProcessEnv = {}) {
+  return bun(join(root, 'scripts/kit/resolve-tree-identity.ts'), { ROOT: dir, ...overrides })
+}
+
+type Expect = (
+  ...args: Parameters<typeof expect> extends [SelfTestSuite, ...infer Args] ? Args : never
+) => void
+
+function identityCases(tmp: string, expect: Expect) {
+  const residency = join(tmp, 'residency')
+  const schema = "import { sqliteTable, text } from 'drizzle-orm/sqlite-core'\n"
+  write(
+    residency,
+    'packages/auth/src/schema.ts',
+    `${schema}export const baOrganization = sqliteTable('organization', { id: text('id').primaryKey() })\n`,
+  )
+  write(
+    residency,
+    'apps/example-api/src/bad-schema.ts',
+    `${schema}export const bad = sqliteTable('organization', { id: text('id').primaryKey() })\n`,
+  )
+  const runResidency = () =>
+    bun(join(root, 'scripts/kit/extract-residency.ts'), { EXTRACT_ROOT: residency })
+  expect('residency rejects kit table in apps', runResidency, 1)
+
+  const nonAllowlisted = repo(join(tmp, 'allowlist-fail'))
+  mkdirSync(join(nonAllowlisted, 'apps/acme-api'))
+  expect('allowlist rejects acme-api in kit mode', () => runGate(nonAllowlisted), 1)
+  rmSync(join(residency, 'apps/example-api/src/bad-schema.ts'))
+  write(
+    residency,
+    'apps/example-api/src/own-schema.ts',
+    `${schema}export const note = sqliteTable('demo_note', { id: text('id').primaryKey() })\n`,
+  )
+  expect('residency passes once apps own no kit table', runResidency, 0)
+
+  const live = existsSync(join(root, 'config/product/inheritance.json')) ? 'product' : 'kit'
+  expect(`live tree classifies ${live}`, () => mode(root), 0, new RegExp(`^mode=${live}`))
+  const productOrigin = 'acme/product-consumer'
+  const product = repo(join(tmp, 'product-pass'), productOrigin, true)
+  mkdirSync(join(product, 'apps/acme-api'))
+  expect('product tree classifies product', () => mode(product), 0, /^mode=product /)
+  expect(
+    'product tree notes acme-api in product mode',
+    () => runGate(product),
+    undefined,
+    /NOTE: product app present \(expected on product tree\): apps\/acme-api/,
+  )
+  const kit = repo(join(tmp, 'kit-fail'))
+  mkdirSync(join(kit, 'apps/acme-api'))
+  expect('kit fixture classifies kit', () => mode(kit), 0, /^mode=kit /)
+  expect('kit fixture rejects acme-api', () => runGate(kit), 1)
+
+  const sentinel = join(tmp, 'harness-sentinel')
+  writeFileSync(sentinel, '')
+  const harness = (mode: string) => ({ EXTRACT_MODE: mode, EXTRACT_HARNESS_SENTINEL: sentinel })
+  expect(
+    'harness force-kit on product tree → kit mode',
+    () => mode(product, harness('kit')),
+    0,
+    /^mode=kit /,
+  )
+  expect(
+    'product + EXTRACT_MODE=kit + sentinel fails allowlist',
+    () => runGate(product, harness('kit')),
+    1,
+  )
+  expect(
+    'EXTRACT_MODE=mono without sentinel rejected',
+    () => mode(kit, { EXTRACT_MODE: 'mono' }),
+    1,
+  )
+  expect(
+    'kit + mono sentinel stays kit (no allowlist bypass)',
+    () => mode(kit, harness('mono')),
+    0,
+    /^mode=kit /,
+  )
+  expect('kit + mono sentinel still rejects acme-api', () => runGate(kit, harness('mono')), 1)
+  expect(
+    'kit + product sentinel stays kit mode',
+    () => mode(kit, harness('product')),
+    0,
+    /^mode=kit /,
+  )
+  expect('kit + product sentinel still rejects acme-api', () => runGate(kit, harness('product')), 1)
+  return kit
+}
+
+function inventoryCases(tmp: string, kit: string, expect: Expect) {
+  const productOrigin = 'acme/product-consumer'
+
+  const tools = repo(join(tmp, 'tools-fail'))
+  write(tools, 'tools/checker.sh', '#!/bin/sh\n')
+  expect('tools/ resurrection fails', () => runGate(tools), 1, /tools\/ must stay empty/)
+  const bound = repo(join(tmp, 'bound'))
+  write(bound, 'tools/checker.sh', '#!/bin/sh\n')
+  for (const file of [
+    'config/kit/bunfig.gates.toml',
+    'scripts/kit/extract-dry-run.ts',
+    'scripts/kit/lib/extract-process.ts',
+    'scripts/kit/lib/kit-apps.ts',
+    'scripts/kit/root-gate-better-auth-source.ts',
+    'scripts/kit/root-gate-better-auth-namespace.ts',
+  ])
+    copy(bound, file)
+  symlinkSync(join(root, 'node_modules'), join(bound, 'node_modules'), 'dir')
+  const { scripts } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
+  write(
+    bound,
+    'package.json',
+    JSON.stringify({ scripts: { 'extract-dry-run': scripts['extract-dry-run'] } }),
+  )
+  expect(
+    'an exported EXTRACT_ROOT cannot re-point extract-dry-run',
+    () =>
+      run('bun', [...gate.flags, 'run', 'extract-dry-run'], {
+        cwd: bound,
+        env: { ...env, EXTRACT_ROOT: kit },
+        mergeOutput: true,
+      }),
+    1,
+    /tools\/ must stay empty/,
+  )
+
+  const starter = repo(join(tmp, 'starter-scope-fail'))
+  mkdirSync(join(starter, 'apps/starter-api'))
+  expect(
+    'starter without manifest fails',
+    () => runGate(starter),
+    1,
+    /found \(unreadable manifest\)/,
+  )
+  const sets = (...sets: string[]) =>
+    write(
+      starter,
+      'apps/starter-api/kit-schema-manifest.json',
+      JSON.stringify({ version: 1, sets, modules: {} }),
+    )
+  sets('core', 'audit', 'flows')
+  expect(
+    'starter with an opt-in set fails',
+    () => runGate(starter),
+    1,
+    /found \["core","audit","flows"\]/,
+  )
+  sets('audit,core')
+  expect(
+    'starter with one joined set id fails',
+    () => runGate(starter),
+    1,
+    /found \["audit,core"\]/,
+  )
+  sets('core', 'audit')
+  expect(
+    'starter with core and audit passes the scope check',
+    () => runGate(starter),
+    undefined,
+    /[=]= extract-dry-run: banlist/,
+    /must sync only/,
+  )
+
+  const branded = repo(join(tmp, 'branded-fail'))
+  mkdirSync(join(branded, 'apps/example-web-branded'))
+  expect(
+    'kit rejects example-web-branded',
+    () => runGate(branded),
+    1,
+    /UNEXPECTED app \(not in kit allowlist\): apps\/example-web-branded/,
+  )
+  const brandedProduct = repo(join(tmp, 'branded-product-fail'), productOrigin, true)
+  mkdirSync(join(brandedProduct, 'apps/example-web-branded'))
+  expect(
+    'product rejects example-web-branded',
+    () => runGate(brandedProduct),
+    1,
+    /UNEXPECTED app \(reserved kit name, not yet extracted\): apps\/example-web-branded/,
+  )
+  const hidden = repo(join(tmp, 'hidden-app-fail'))
+  mkdirSync(join(hidden, 'apps/.share-api'))
+  expect(
+    'kit rejects hidden app dir',
+    () => runGate(hidden),
+    1,
+    /UNEXPECTED app \(not in kit allowlist\): apps\/.share-api/,
+  )
+  const encoded = repo(join(tmp, 'encoding'))
+  mkdirSync(Buffer.concat([Buffer.from(`${encoded}/apps/acme-`), Buffer.from([0xff])]))
+  expect(
+    'app directory with invalid UTF-8 is refused, not decoded lossily',
+    () => runGate(encoded),
+    1,
+    /non-UTF-8 path is not supported/,
+  )
+  const newlineApp = repo(join(tmp, 'newline-app'))
+  mkdirSync(join(newlineApp, 'apps/example-api\nmcp-example'))
+  expect(
+    'kit allowlist treats a newline-containing app as one path',
+    () => runGate(newlineApp),
+    1,
+    /UNEXPECTED app.*example-api\nmcp-example/,
+  )
+}
+
+function changelogCases(tmp: string, expect: Expect) {
+  const changelog = repo(join(tmp, 'changelog-imports'), 'go-silex/unkillable-kit')
+  copy(changelog, 'scripts/kit/check-banned-strings.sh')
+  copy(changelog, 'scripts/kit/lib/kit-apps.sh')
+  copy(changelog, 'scripts/kit/lib/kit-apps.ts')
+  copy(changelog, 'config/kit/bunfig.gates.toml')
+  expect(
+    'changelog source imports pass for both examples',
+    () => runGate(changelog),
+    undefined,
+    /no orphan workspace packages/,
+  )
+  for (const [app, file] of [
+    ['example-api', 'changelog.ts'],
+    ['example-web', 'changelog.tsx'],
+  ]) {
+    const dir = join(changelog, 'apps', app)
+    const original = join(dir, 'src', file)
+    const moved = join(dir, file)
+    write(dir, 'package.json', '{"dependencies":{"@kit/changelog":"workspace:*"}}\n')
+    renameSync(original, moved)
+    write(dir, `src/${file}`, "// import '@kit/changelog'\nexport const label = '@kit/changelog'\n")
+    expect(
+      `${app} requires a changelog source import`,
+      () => runGate(changelog),
+      1,
+      new RegExp(`${app} must import @kit/changelog`),
+    )
+    const testFiles = [
+      'changelog.test.ts',
+      'changelog.spec.ts',
+      'test/changelog.ts',
+      '__tests__/changelog.ts',
+      'tests/changelog.ts',
+      '__fixtures__/changelog.ts',
+      'nested/test/changelog.ts',
+    ]
+    for (const path of testFiles) write(dir, `src/${path}`, readFileSync(moved, 'utf8'))
+    const diagnostic = new RegExp(`${app} must import @kit/changelog at runtime`)
+    expect(`${app} rejects test-only changelog imports`, () => runGate(changelog), 1, diagnostic)
+    for (const path of testFiles) rmSync(join(dir, 'src', path))
+    write(
+      dir,
+      `src/${file}`,
+      `import type { A } from '@kit/changelog'
+import { type B, type C } from '@kit/changelog'
+export type { D } from '@kit/changelog'
+export { type E } from '@kit/changelog'
+export type * from '@kit/changelog'
+export type F = import('@kit/changelog').F
+`,
+    )
+    expect(
+      `${app} rejects type-only changelog imports and re-exports`,
+      () => runGate(changelog),
+      1,
+      diagnostic,
+    )
+    write(
+      dir,
+      `src/${file}`,
+      `declare module 'fixture-ambient' {
+  import { journal } from '@kit/changelog'
+  export { journal }
+}
+`,
+    )
+    expect(`${app} rejects ambient changelog imports`, () => runGate(changelog), 1, diagnostic)
+    renameSync(moved, original)
+  }
+  write(changelog, 'scripts/kit/check-banned-strings.sh', 'kill -TERM $$\n')
+  expect(
+    'signalled gate child cannot continue to success',
+    () => runGate(changelog),
+    143,
+    /extract-dry-run: banlist/,
+    /every package imported|extract-dry-run: OK/,
+  )
+}
+
+function banlistCases(tmp: string, expect: Expect) {
+  const runBan = (dir: string) =>
+    run('bash', [ban], { cwd: root, env: { ...env, ZERO_EDIT_ROOT: dir }, mergeOutput: true })
+  for (const token of ['private_acl', 'SLUG_EXISTS', 'share-mcp']) {
+    for (const test of [false, true]) {
+      const dir = join(tmp, `ban-${token}${test ? '-test' : ''}`)
+      copy(dir, zones)
+      mkdirSync(join(dir, 'apps'))
+      write(dir, `packages/core/leak${test ? '.test' : ''}.ts`, `export const leak = "${token}"\n`)
+      expect(
+        `banlist rejects ${token}${test ? ' in *.test.ts' : ''}`,
+        () => runBan(dir),
+        1,
+        new RegExp(`BANLIST HIT: pattern /${token}/`),
+      )
+    }
+  }
+  const addedApp = join(tmp, 'ban-kit-app')
+  const policy = JSON.parse(readFileSync(join(root, zones), 'utf8'))
+  policy.protected_prefixes.push('apps/example-cron/')
+  write(addedApp, zones, JSON.stringify(policy, null, 2))
+  mkdirSync(join(addedApp, 'packages'))
+  write(addedApp, 'apps/example-cron/leak.ts', 'export const leak = "share-mcp"\n')
+  expect(
+    'banlist scans a kit app added to zero-edit-zones.json',
+    () => runBan(addedApp),
+    1,
+    /BANLIST HIT: pattern \/share-mcp\/ under apps\/example-cron/,
+  )
+  const noZones = join(tmp, 'ban-no-zones')
+  mkdirSync(join(noZones, 'packages'), { recursive: true })
+  expect(
+    'banlist refuses without zero-edit-zones.json',
+    () => runBan(noZones),
+    1,
+    /check-banned-strings: cannot read the kit apps/,
+  )
+}
+
+await lifecycleFixtures(import.meta.path, root, 'CP-EXTRACT self-test', (tmp, suite) => {
+  const check = expect.bind(null, suite)
+  console.log('== CP-EXTRACT self-test ==')
+  suite.test('lifecycle TypeScript commands require the configured Bun launcher', () => {
+    for (const name of [
+      'create-product',
+      'create-product-templates',
+      'dogfood-zero-edit',
+      'extract-dry-run',
+      'kit-schema-sync',
+      'kit-upgrade',
+      'smoke-create-product',
+      'test-create-product-preflight',
+      'test-create-product-templates',
+      'test-dogfood-zero-edit',
+      'test-extract-dry-run',
+      'test-kit-schema-sync',
+      'test-kit-upgrade',
+      'test-product-dependabot',
+    ]) {
+      assert.equal(statSync(join(root, `scripts/kit/${name}.ts`)).mode & 0o111, 0, name)
+    }
+  })
+  const kit = identityCases(tmp, check)
+  inventoryCases(tmp, kit, check)
+  changelogCases(tmp, check)
+  banlistCases(tmp, check)
+  console.log('')
+})

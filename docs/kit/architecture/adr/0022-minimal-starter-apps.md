@@ -8,7 +8,7 @@ axial: false
 supersedes_notes: >
   2026-11-21: decision 6 drops the unenforced 60-file / 4,000-line cap; `extract-dry-run`
   now checks that the starter API keeps only the `core` and `audit` schema sets.
-  Decision 4 names `create-product.sh`, which already copies the starters.
+  Decision 4 names `create-product.ts`, which already copies the starters.
 related:
   - AGENTS.md
   - GLOSSARY.md
@@ -30,7 +30,7 @@ Independent Product deployments need a small, type-checked starting point organi
 1. The Kit owns `apps/starter-api`, a Hono Worker, and `apps/starter-web`, a Vite and TanStack Router App. They provide authentication, Organization tenancy and audit, without opt-in capabilities.
 2. API business modules live under `src/modules/<module>/` and own their routes, service, repository access and tests; cross-cutting wiring lives under `src/platform/`. Exactly one neutral sample module uses only the `core` and `audit` schema sets. It introduces no Product domain.
 3. `example-*` remains the composition proof for opt-in capabilities, not the minimal starting point.
-4. These Apps are the copy source of `scripts/kit/create-product.sh`. They do not depend on `example-*`; the script's rename map covers their package names, Worker names and titles.
+4. These Apps are the copy source of `scripts/kit/create-product.ts`. They do not depend on `example-*`; the script's rename map covers their package names, Worker names and titles.
 5. Shared authentication requirements, Organization context resolution and auth route mounting belong to their owning `@kit/*` package. Both API Apps consume that policy; the existing example HTTP behavior remains unchanged.
 6. Both starters participate in the root gate with their own coverage floors. `extract-dry-run` refuses a starter API manifest whose schema sets are not exactly `core` and `audit`. Adding an opt-in capability to a starter requires an amended decision; the starter must not become a second example.
 
