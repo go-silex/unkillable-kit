@@ -801,6 +801,27 @@ function checkBanlistGitDiscovery(
   write(subtree, leakFile, leak)
   git(ordinary, 'add', '-f', '--', 'packages/root-only.ts', `${subtreeName}/${leakFile}`)
 
+  const prefixChild = join(ordinary, 'child')
+  copy(prefixChild, zones)
+  mkdirSync(join(prefixChild, 'apps'))
+  write(prefixChild, 'packages/clean.ts', 'export const clean = true\n')
+  git(ordinary, 'add', '--', 'child/packages/clean.ts')
+  const prefixBin = join(tmp, 'ban-prefix-bin')
+  const realGit = Bun.which('git')
+  assert.ok(realGit)
+  write(
+    prefixBin,
+    'git',
+    `#!/bin/sh
+case "$*" in
+  *" rev-parse --show-prefix") printf 'other/\\n' ;;
+  *) exec "\${0%/*}/real-git" "$@" ;;
+esac
+`,
+  )
+  chmodSync(join(prefixBin, 'git'), 0o755)
+  symlinkSync(realGit, join(prefixBin, 'real-git'))
+
   const primary = repo(join(tmp, 'ban-primary-worktree'))
   const linked = join(tmp, 'ban-linked-worktree')
   git(primary, 'worktree', 'add', '-q', '--detach', linked)
@@ -847,6 +868,20 @@ function checkBanlistGitDiscovery(
       hit,
       /packages\/root-only\.ts|check-banned-strings: OK/,
     )
+    suite.test(`banlist (${tool}) refuses an inconsistent Git prefix for a subtree`, () => {
+      const result = runBan(prefixChild, {
+        PATH: `${prefixBin}:${path}`,
+        RIPGREP_CONFIG_PATH: undefined,
+      })
+      assert.equal(result.code, 1, result.stdout)
+      assert.ok(
+        result.stdout.includes(
+          `Git worktree ${realpathSync(ordinary)} does not own scan root ${realpathSync(prefixChild)} (Git prefix: other/)`,
+        ),
+        result.stdout,
+      )
+      assert.doesNotMatch(result.stdout, clean)
+    })
     expect(
       `banlist (${tool}) searches tracked files in a linked worktree with a .git file`,
       () => launch(linked),
@@ -880,6 +915,95 @@ function checkBanlistGitDiscovery(
     /cannot enumerate the Git inventory/,
     clean,
   )
+}
+
+function checkBanlistEnclosingIndex(
+  tmp: string,
+  scanners: ReadonlyArray<readonly [tool: string, path: string | undefined]>,
+  expect: Expect,
+  suite: SelfTestSuite,
+) {
+  const leakFile = 'packages/leak.ts'
+  function prepareChild(child: string) {
+    copy(child, zones)
+    mkdirSync(join(child, 'apps'))
+    write(child, '.gitignore', `/${leakFile}\n`)
+    write(child, leakFile, 'export const leak = "share-mcp"\n')
+  }
+
+  const cases = [false, true].map((gitfile) => {
+    const parent = join(tmp, gitfile ? 'ban-enclosing-gitfile' : 'ban-enclosing-nested-init')
+    const child = join(parent, 'child')
+    prepareChild(child)
+    git(parent, 'init', '-q')
+    // Index the file in the parent before giving the child a separate, empty index.
+    git(parent, 'add', '-f', '--', `child/${leakFile}`)
+    if (gitfile) {
+      git(child, 'init', '-q', '--separate-git-dir', join(tmp, 'ban-enclosing-child-gitdir'))
+      assert.ok(statSync(join(child, '.git')).isFile())
+    } else {
+      git(child, 'init', '-q')
+    }
+    return { parent, child, layout: gitfile ? 'redirected gitfile' : 'nested git init' }
+  })
+
+  const untrackedParent = join(tmp, 'ban-enclosing-untracked')
+  const untrackedChild = join(untrackedParent, 'child')
+  prepareChild(untrackedChild)
+  git(untrackedParent, 'init', '-q')
+  git(untrackedChild, 'init', '-q')
+
+  const origin = repo(join(tmp, 'ban-submodule-origin'))
+  const superproject = join(tmp, 'ban-superproject')
+  const submodule = join(superproject, 'child')
+  mkdirSync(superproject)
+  git(superproject, 'init', '-q')
+  git(
+    superproject,
+    '-c',
+    'protocol.file.allow=always',
+    'submodule',
+    'add',
+    '-q',
+    '--',
+    origin,
+    'child',
+  )
+  prepareChild(submodule)
+
+  const clean = /check-banned-strings: OK/
+  for (const [tool, path] of scanners) {
+    if (!path) {
+      suite.skip(`banlist enclosing Git index fixtures (requires ${tool})`)
+      continue
+    }
+    const launch = (dir: string) => runBan(dir, { PATH: path, RIPGREP_CONFIG_PATH: undefined })
+    for (const { parent, child, layout } of cases) {
+      suite.test(`banlist (${tool}) refuses enclosing indexed files behind ${layout}`, () => {
+        const result = launch(child)
+        assert.equal(result.code, 1, result.stdout)
+        assert.ok(
+          result.stdout.includes(
+            `scan root is also tracked by an enclosing repository at ${realpathSync(parent)}`,
+          ),
+          result.stdout,
+        )
+        assert.doesNotMatch(result.stdout, clean)
+      })
+    }
+    expect(
+      `banlist (${tool}) accepts a nested repository untracked by its enclosing repository`,
+      () => launch(untrackedChild),
+      0,
+      clean,
+    )
+    expect(
+      `banlist (${tool}) accepts a submodule tracked only as a gitlink by its superproject`,
+      () => launch(submodule),
+      0,
+      clean,
+    )
+  }
 }
 
 function checkBanlistMePaths(
@@ -941,6 +1065,7 @@ function banlistCases(tmp: string, expect: Expect, suite: SelfTestSuite) {
   ] as const
   checkBanlistTrackedFiles(tmp, scanners, expect, suite)
   checkBanlistGitDiscovery(tmp, scanners, expect, suite)
+  checkBanlistEnclosingIndex(tmp, scanners, expect, suite)
   checkBanlistMePaths(tmp, scanners, suite)
 
   function checkConfiguredSearch(path: string | undefined) {

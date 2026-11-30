@@ -111,10 +111,10 @@ async function main() {
   return scan(apps, cwd)
 }
 
-function hasGitMarker(cwd: string): boolean {
+function gitMarkerDirectory(cwd: string): string | undefined {
   for (let dir = cwd; ; dir = dirname(dir)) {
-    if (lstatSync(`${dir}/.git`, { throwIfNoEntry: false })) return true
-    if (dirname(dir) === dir) return false
+    if (lstatSync(`${dir}/.git`, { throwIfNoEntry: false })) return dir
+    if (dirname(dir) === dir) return
   }
 }
 
@@ -136,13 +136,13 @@ function gitOutput(git: string, cwd: string, args: string[]): Buffer {
 }
 
 function gitPath(git: string, cwd: string, option: '--show-toplevel' | '--show-prefix'): string {
-  const output = gitOutput(git, cwd, ['rev-parse', '--path-format=absolute', option])
+  const output = gitOutput(git, cwd, ['rev-parse', option])
   if (output.at(-1) !== 10) throw new Error(`unterminated Git path from ${option}`)
   // Each query has one record. Remove only Git's terminator, not LF bytes in the path.
   return decodePath(output.subarray(0, -1), `Git ${option}`)
 }
 
-function assertGitWorktree(git: string, cwd: string) {
+function assertGitWorktree(git: string, cwd: string): string {
   const top = gitPath(git, cwd, '--show-toplevel')
   if (!isAbsolute(top)) throw new Error(`Git worktree ${top} cannot own scan root ${cwd}`)
   const physicalTop = physicalPath(top)
@@ -153,15 +153,59 @@ function assertGitWorktree(git: string, cwd: string) {
   if (prefix !== expected) {
     throw new Error(`Git worktree ${top} does not own scan root ${cwd} (Git prefix: ${prefix})`)
   }
+  return physicalTop
+}
+
+function assertNoEnclosingIndex(git: string, cwd: string, worktree: string) {
+  let dir = worktree
+  while (dirname(dir) !== dir) {
+    const enclosing = gitMarkerDirectory(dirname(dir))
+    if (!enclosing) return
+    dir = enclosing
+    const top = physicalPath(gitPath(git, enclosing, '--show-toplevel'))
+    const base = top.endsWith('/') ? top : `${top}/`
+    if (top === worktree || !worktree.startsWith(base)) continue
+    const subtree = `${cwd.slice(base.length)}/`
+    // Git also returns the gitlink at an exact submodule root, even with a trailing slash.
+    const tracked = gitOutput(git, enclosing, [
+      'ls-files',
+      '-z',
+      '--cached',
+      '--full-name',
+      '--',
+      `:(top,literal)${subtree}`,
+    ])
+    if (hasTrackedDescendant(tracked, subtree)) {
+      throw new Error(`scan root is also tracked by an enclosing repository at ${top}`)
+    }
+    return
+  }
+}
+
+function hasTrackedDescendant(entries: Buffer, subtree: string): boolean {
+  const prefix = Buffer.from(subtree)
+  for (let start = 0; start < entries.length; ) {
+    const end = entries.indexOf(0, start)
+    if (end === -1) throw new Error('unterminated path in enclosing Git inventory')
+    if (
+      end - start > prefix.length &&
+      entries.subarray(start, start + prefix.length).equals(prefix)
+    ) {
+      return true
+    }
+    start = end + 1
+  }
+  return false
 }
 
 function gitFiles(cwd: string): string[] | undefined {
   // A marker selects Git mode, but only Git may resolve ownership and worktree layout.
-  if (!hasGitMarker(cwd)) return
+  if (!gitMarkerDirectory(cwd)) return
   const git = resolveTool('git', cwd)
   if (!git) throw new Error('Git is required to enumerate the checkout')
   assertChildPath()
-  assertGitWorktree(git, cwd)
+  const worktree = assertGitWorktree(git, cwd)
+  assertNoEnclosingIndex(git, cwd, worktree)
   const stdout = gitOutput(git, cwd, [
     'ls-files',
     '-z',
