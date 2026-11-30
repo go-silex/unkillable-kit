@@ -89,6 +89,16 @@ For an App copied from an older starter, import `ciMaxWorkers` from
 `../../packages/config/vitest-workers.mts` and set `test.maxWorkers` to it in the App's config.
 Keep any Product-specific worker limit if its suite needs it; the warning is advisory.
 
+Vitest keeps transformed modules in `node_modules/.vitest-cache` and clears them only when
+`bun.lock` changes. A run between a lock change and the install records the new lock beside
+modules built against the old tree, so an import resolved to the old version would outlive the
+install. The root `postinstall` therefore removes that folder on every `bun install`, including
+`--frozen-lockfile` and the worktree setup: after an install, a local run matches a clean one
+without a manual removal. A Product inherits it with the root `package.json`. A run before the
+install still tests the old tree, and the local gate does not detect a `node_modules` out of
+step with `bun.lock` (go-silex/unkillable-kit#381): install after any change to `bun.lock`. A
+Vitest config that moves the cache with `fsModuleCachePath` is outside this removal.
+
 ---
 
 | What it answers                                        | Section                                                          |
