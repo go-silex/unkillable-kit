@@ -37,6 +37,15 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   write allowance leaves room for it beside request traffic and every Worker that shares the
   account. Move any `assertRateLimit` window over 24 h to 24 h or less first.
 
+### CI
+
+- A Product coverage declaration names Product Apps only (ADR-0024 D2). `test:coverage` refuses a
+  line of `config/product/coverage-order.txt` that names any other workspace and a line of
+  `config/product/coverage-partitions.txt` that names a Kit App, in local runs, pushes, both
+  pull-request Coverage plans and the join (go-silex/unkillable-kit#294). Such a line let a
+  Product-only pull request change a Kit workspace's CI coverage topology without running it. A
+  package in a kit-mode clone no longer takes its tier from the Product file. No Product action.
+
 ## unkillable-kit/v0.19.0 — 2026-11-30
 
 ### Dependencies
