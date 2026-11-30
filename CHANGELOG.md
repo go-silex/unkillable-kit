@@ -4,6 +4,8 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+## unkillable-kit/v0.18.0 — 2026-11-30
+
 ### Deploy
 
 - The Cloudflare guards work again when a Product script sources them, as the v0.16.0 showcase
@@ -32,6 +34,15 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   sets them itself. A script that calls `package_bun_version` to install Bun keeps sourcing
   `require-bun-version.sh` until it has its own pin reader, which it needs before
   go-silex/unkillable-kit#308 removes these shims.
+
+### Local gates
+
+- A push whose every update deletes a remote ref, such as `git push origin --delete <branch>` or
+  a tag deletion, no longer runs `validate:full` or the tooling lane: it sends no object of the
+  repository. The upstream guard and the secret scan still run. A deletion beside any other
+  update, or a push Git reports with no update, keeps both lanes. Submodule commits that a
+  recursive push sends were never validated by these lanes, and still are not.
+  Products inherit the hook with the Kit upgrade (go-silex/unkillable-kit#338).
 
 ### Root
 
