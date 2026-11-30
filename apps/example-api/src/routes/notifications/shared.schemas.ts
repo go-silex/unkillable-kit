@@ -1,6 +1,8 @@
-import { z } from '@hono/zod-openapi'
+// Evaluates the `.openapi()` extension before this module's schemas call it.
+import '@hono/zod-openapi'
 import { deliveryRefSchema } from '@kit/notifications'
 import { listQuerySchema } from '@kit/types'
+import * as z from 'zod'
 
 export const rowIdSchema = deliveryRefSchema.shape.id
 export const identitySchema = deliveryRefSchema.shape.orgId

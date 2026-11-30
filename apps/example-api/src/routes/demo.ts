@@ -1,5 +1,6 @@
-import { createRoute, OpenAPIHono, z } from '@hono/zod-openapi'
+import { createRoute, OpenAPIHono } from '@hono/zod-openapi'
 import { assertRateLimit } from '@kit/auth/repos/rate-limit'
+import * as z from 'zod'
 import { authErrorResponses, rateLimitErrorResponse, sessionOrKeySecurity } from '../lib/openapi'
 import { requireAuth } from '../middleware/require-auth'
 import { sendDemoEmail } from '../services/email'
