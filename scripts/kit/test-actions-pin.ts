@@ -48,6 +48,17 @@ jobs:
       - run: bun run validate:full
 `,
   )
+  mkdirSync(join(tree, '.github/actions/kit-setup'), { recursive: true })
+  writeFileSync(
+    join(tree, '.github/actions/kit-setup/action.yml'),
+    `name: kit-setup
+runs:
+  using: composite
+  steps:
+    - run: echo setup
+      shell: bash
+`,
+  )
 }
 
 const tmp = tempDir('actions-pin.')
@@ -293,6 +304,48 @@ ${bunStep}        with:
     `.github/workflows/pin-case.yml:5: job 'verify' declares no \`permissions\` (the repository default applies): ${fresh}`,
   )
 
+  workflowCase(
+    'bun-unreadable',
+    'unreadable job-level permissions override workflow-level read-all',
+    `permissions: read-all
+jobs:
+  verify:
+    permissions: contents
+    steps:
+${bunStep}`,
+    `.github/workflows/pin-case.yml:7: job 'verify' has \`permissions\` that are not read-only: ${fresh}`,
+  )
+
+  // A local action the runner may load from elsewhere is opaque, whatever the job's permissions.
+  workflowCase(
+    'bun-unresolved',
+    'local action this tree does not hold, in a read-only job',
+    `permissions:
+  contents: read
+jobs:
+  verify:
+    steps:
+      - uses: ./.github/actions/missing
+`,
+    ".github/workflows/pin-case.yml:7: job 'verify' runs local action `./.github/actions/missing` that this tree does not hold",
+  )
+
+  workflowCase(
+    'bun-divergent',
+    'local action after a checkout of another ref, in a read-only job',
+    `permissions:
+  contents: read
+jobs:
+  verify:
+    steps:
+      - uses: actions/checkout@${checkout} # v7.0.1
+        with:
+          Ref: other
+      - uses: ./.github/actions/kit-setup
+`,
+    ".github/workflows/pin-case.yml:10: job 'verify' runs local action `./.github/actions/kit-setup` in a job whose `actions/checkout` sets `repository`, `ref` or `path`",
+  )
+
   for (const [dir, value] of [
     ['bun-false', 'false'],
     ['bun-expression', `\${{ github.event_name != 'push' }}`],
@@ -340,27 +393,68 @@ ${mintStep}      - uses: ./.github/actions/kit-setup
     `.github/actions/kit-setup/action.yml:5: job 'merge' (in .github/workflows/pin-case.yml) mints a CI App token: ${fresh}`,
   )
 
+  const nested = join(tmp, 'bun-nested-mint')
+  writeBase(nested)
+  mkdirSync(join(nested, '.github/actions/token'), { recursive: true })
+  writeFileSync(
+    join(nested, '.github/actions/kit-setup/action.yml'),
+    `name: kit-setup
+runs:
+  using: composite
+  steps:
+    - uses: ./.github/actions/token
+`,
+  )
+  writeFileSync(
+    join(nested, '.github/actions/token/action.yml'),
+    `name: token
+runs:
+  using: composite
+  steps:
+  ${mintStep}`,
+  )
+  writeFileSync(
+    join(nested, '.github/workflows/pin-case.yml'),
+    `name: Pin case
+permissions:
+  contents: read
+jobs:
+  merge:
+    steps:
+${bunStep}      - uses: ./.github/actions/kit-setup
+`,
+  )
+  assertCase(
+    'App token minted in a nested local composite of a read-only job',
+    1,
+    nested,
+    `.github/workflows/pin-case.yml:7: job 'merge' mints a CI App token: ${fresh}`,
+  )
+
   workflowCase(
     'bun-accepted',
-    'writers with no-cache true, and a read-only job under write-all',
+    'writers with no-cache true in any key case, a setup-bun sub-path action, and a read-only job under write-all',
     `permissions: write-all
 jobs:
   release:
     steps:
 ${mintStep}${bunStep}        with:
-          no-cache: true
+          No-Cache: true
   deploy:
     permissions:
       contents: write
     steps:
 ${bunStep}        with:
           no-cache: 'true'
+  compare:
+    steps:
+      - uses: oven-sh/setup-bun/.github/actions/compare-bun-version@${setupBun} # v2.2.0
   quality:
     permissions:
       contents: read
     steps:
 ${bunStep}`,
-    'check-actions-pin: OK (6 pinned ref(s), 3 action(s), 1 local ref(s), 2 workflow file(s), 2 uncached Bun setup(s) in writer jobs)',
+    'check-actions-pin: OK (7 pinned ref(s), 3 action(s), 1 local ref(s), 2 workflow file(s), 2 uncached Bun setup(s) in writer jobs)',
     { expected: 0 },
   )
 

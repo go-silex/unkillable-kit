@@ -9,8 +9,12 @@
  * (job level, else workflow level) are not read-only. A job without
  * `permissions` at either level counts as a writer: the repository default
  * applies. Steps of the local composite actions a job uses count as its own,
- * and Product workflows get the same rule. Remote composite actions and
- * remote reusable workflows are not read.
+ * and Product workflows get the same rule. A step-level local action is read
+ * from this tree only: when the tree does not hold it, or when a checkout of
+ * the job sets `repository`, `ref` or `path`, the job is refused because the
+ * action it runs cannot be verified. Remote actions, local non-composite
+ * actions, remote reusable workflows and `run` steps that rewrite the
+ * workspace are not read.
  * No network access.
  *
  * Scope decisions (see docs/kit/testing/critical-path.md CP-ACTIONS-PIN):
@@ -19,8 +23,8 @@
  *   self-referential and unmaintainable. The exemption is identity of the ref,
  *   not transitive. If the target file exists, composite `action.yml` /
  *   `action.yaml` (`runs.steps[].uses`) and local reusable workflows (the same
- *   job/`uses` walk) are parsed too. A missing local file is counted as local
- *   and does not fail.
+ *   job/`uses` walk) are parsed too. For pins, a missing local file is counted
+ *   as local and does not fail; the fresh-Bun rule above refuses it.
  * - A shape the walk cannot read — `jobs` or a job that is not a mapping,
  *   `steps` that are not a list, a step that is not a mapping, composite `runs`
  *   that are not a mapping — is a violation, never skipped: it could hold a
@@ -48,6 +52,7 @@ const VERSION_COMMENT = /^v\d+(?:\.\d+)*(?:[-+][0-9A-Za-z.-]+)?$/
 const ACTION = /^([A-Za-z0-9][\w.-]*\/[\w.-]+)(?:\/[^@\s]+)?@(\S+)$/
 const SETUP_BUN = 'oven-sh/setup-bun'
 const MINT_ACTION = 'actions/create-github-app-token'
+const CHECKOUT = 'actions/checkout'
 /** The spellings of true that `getBooleanInput`, which setup-bun uses for `no-cache`, accepts. */
 const TRUE_INPUT = /^(?:true|True|TRUE)$/
 
@@ -56,6 +61,8 @@ type Pin = { file: string; line: number; action: string; sha: string }
 type Counts = { local: number; remote: number; fresh: number }
 type Loaded = { file: string; lines: string[]; doc: unknown }
 type JobStep = { step: Record<string, unknown>; file: string; lines: string[] }
+type Walk = { steps: JobStep[]; unresolved: Set<unknown>; seen: Set<string> }
+type Located = { file: string; start: number; end: number }
 
 const issues: Issue[] = []
 const loaded = new Map<string, Loaded | null>()
@@ -230,31 +237,39 @@ function scanComposite(path: string, pins: Pin[], counts: Counts, visited: Set<s
   scanSteps(doc.runs.steps, 'runs', file, lines, pins, counts, visited)
 }
 
-/** `owner/repo` of a remote `uses`, lowercased as GitHub resolves it; both rules below compare it. */
+/** `owner/repo[/path]` of a remote `uses`, lowercased as GitHub resolves it; a sub-path is another action. */
 function actionName(uses: unknown): string | undefined {
-  return typeof uses === 'string' ? uses.trim().match(ACTION)?.[1]?.toLowerCase() : undefined
+  const value = typeof uses === 'string' ? uses.trim() : ''
+  return ACTION.test(value) ? value.slice(0, value.indexOf('@')).toLowerCase() : undefined
+}
+
+/** Every value of a step input; the runner matches `with` keys case-insensitively. */
+function inputs(step: Record<string, unknown>, name: string): unknown[] {
+  if (!isMapping(step.with)) return []
+  return Object.entries(step.with)
+    .filter(([key]) => key.toLowerCase() === name)
+    .map(([, value]) => value)
 }
 
 /** A job's steps, each followed by those of the local composite action it runs. Shape faults belong to the pin walk. */
-function jobSteps(
-  steps: unknown,
-  file: string,
-  lines: string[],
-  seen: Set<string>,
-  out: JobStep[],
-): void {
+function jobSteps(steps: unknown, file: string, lines: string[], walk: Walk): void {
   if (!Array.isArray(steps)) return
   for (const step of steps) {
     if (!isMapping(step)) continue
-    out.push({ step, file, lines })
-    const local = typeof step.uses === 'string' ? resolveLocal(step.uses.trim()) : null
-    if (local?.kind !== 'action') continue
+    walk.steps.push({ step, file, lines })
+    const uses = typeof step.uses === 'string' ? step.uses.trim() : ''
+    if (!uses.startsWith('./')) continue
+    const local = resolveLocal(uses)
+    if (local?.kind !== 'action') {
+      walk.unresolved.add(step)
+      continue
+    }
     const key = realpathSync(local.path)
-    if (seen.has(key)) continue
-    seen.add(key)
+    if (walk.seen.has(key)) continue
+    walk.seen.add(key)
     const action = loadYaml(local.path)
     if (action && isMapping(action.doc) && isMapping(action.doc.runs)) {
-      jobSteps(action.doc.runs.steps, action.file, action.lines, seen, out)
+      jobSteps(action.doc.runs.steps, action.file, action.lines, walk)
     }
   }
 }
@@ -274,19 +289,54 @@ function writeAuthority(
   return 'has `permissions` that are not read-only'
 }
 
-/** Index of the job's key under `jobs:`, or 0 when its spelling is not found. */
-function jobLine(lines: string[], id: string): number {
+/** Lines [start, end) of the job's block under `jobs:`; the whole file when its key is not found. */
+function jobRange(lines: string[], id: string): [number, number] {
   const jobs = lines.findIndex((text) => /^jobs\s*:/.test(text))
   const name = id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  const key = new RegExp(`^\\s+["']?${name}["']?\\s*:`)
-  const found = lines.findIndex((text, index) => index > jobs && key.test(text))
-  return Math.max(found, 0)
+  const key = new RegExp(`^(\\s+)["']?${name}["']?\\s*:`)
+  const start = lines.findIndex((text, index) => index > jobs && key.test(text))
+  if (start < 0) return [0, lines.length]
+  const indent = lines[start].search(/\S/)
+  const end = lines.findIndex(
+    (text, index) => index > start && /^\s*[^\s#]/.test(text) && text.search(/\S/) <= indent,
+  )
+  return [start, end < 0 ? lines.length : end]
 }
 
-/** `no-cache` as setup-bun reads it; an expression or any other value is not a literal true. */
-function noCache(step: Record<string, unknown>): boolean {
-  const value = isMapping(step.with) ? step.with['no-cache'] : undefined
-  return value === true || (typeof value === 'string' && TRUE_INPUT.test(value.trim()))
+/** 1-based line of the step's next `uses` spelling, searched forward in its file and within the job; else the job's first line. */
+function locate(entry: JobStep, uses: string, cursor: Map<string, number>, job: Located): number {
+  const own = entry.file === job.file
+  const first = own ? job.start : 0
+  const end = own ? job.end : entry.lines.length
+  for (let index = cursor.get(entry.file) ?? first; index < end; index += 1) {
+    if (!entry.lines[index].includes(uses)) continue
+    cursor.set(entry.file, index + 1)
+    return index + 1
+  }
+  return first + 1
+}
+
+/** The breach of the fresh-Bun rule by one step, or undefined. A local action that may not be this tree's copy is opaque. */
+function freshBunFault(entry: JobStep, walk: Walk, divergent: boolean, reason?: string) {
+  const uses = String(entry.step.uses).trim()
+  const opaque = 'its Bun setup and token use cannot be verified'
+  if (walk.unresolved.has(entry.step)) {
+    return `runs local action \`${uses}\` that this tree does not hold: ${opaque}`
+  }
+  if (uses.startsWith('./')) {
+    return divergent
+      ? `runs local action \`${uses}\` in a job whose \`${CHECKOUT}\` sets \`repository\`, \`ref\` or \`path\`, so the runner may not load this tree's copy: ${opaque}`
+      : undefined
+  }
+  const values = inputs(entry.step, 'no-cache')
+  const fresh =
+    values.length > 0 &&
+    values.every(
+      (value) => value === true || (typeof value === 'string' && TRUE_INPUT.test(value.trim())),
+    )
+  return fresh
+    ? undefined
+    : `${reason}: \`${SETUP_BUN}\` needs \`no-cache: true\` so it installs a fresh Bun, not one from the Actions cache`
 }
 
 /** A job that holds write authority must not run a Bun restored from the shared Actions cache. */
@@ -298,29 +348,28 @@ function checkFreshBun(
   lines: string[],
   counts: Counts,
 ): void {
-  const steps: JobStep[] = []
-  jobSteps(job.steps, file, lines, new Set(), steps)
-  const setups = steps.filter(({ step }) => actionName(step.uses) === SETUP_BUN)
-  if (setups.length === 0) return
-  const reason = writeAuthority(job, workflow, steps)
-  if (reason === undefined) return
-  const cursor = new Map([[file, jobLine(lines, id)]])
-  for (const { step, file: where, lines: source } of setups) {
-    const from = cursor.get(where) ?? 0
-    const uses = String(step.uses).trim()
-    const found = source.findIndex((text, index) => index >= from && text.includes(uses))
-    const line = found < 0 ? from : found
-    cursor.set(where, line + 1)
-    if (noCache(step)) {
-      counts.fresh += 1
+  const walk: Walk = { steps: [], unresolved: new Set(), seen: new Set() }
+  jobSteps(job.steps, file, lines, walk)
+  const reason = writeAuthority(job, workflow, walk.steps)
+  const divergent = walk.steps.some(
+    ({ step }) =>
+      actionName(step.uses) === CHECKOUT &&
+      ['repository', 'ref', 'path'].some((name) => inputs(step, name).length > 0),
+  )
+  const [start, end] = jobRange(lines, id)
+  const cursor = new Map<string, number>()
+  for (const entry of walk.steps) {
+    const uses = typeof entry.step.uses === 'string' ? entry.step.uses.trim() : ''
+    const setup = reason !== undefined && actionName(uses) === SETUP_BUN
+    if (!(setup || uses.startsWith('./'))) continue
+    const line = locate(entry, uses, cursor, { file, start, end })
+    const fault = freshBunFault(entry, walk, divergent, reason)
+    if (fault === undefined) {
+      if (setup) counts.fresh += 1
       continue
     }
-    const via = where === file ? '' : ` (in ${file})`
-    report(
-      where,
-      line + 1,
-      `job '${id}'${via} ${reason}: \`${SETUP_BUN}\` needs \`no-cache: true\` so it installs a fresh Bun, not one from the Actions cache`,
-    )
+    const via = entry.file === file ? '' : ` (in ${file})`
+    report(entry.file, line, `job '${id}'${via} ${fault}`)
   }
 }
 
