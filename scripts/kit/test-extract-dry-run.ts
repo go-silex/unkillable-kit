@@ -717,6 +717,128 @@ function scannerFixturePath(tmp: string, tool: string) {
   return bin
 }
 
+function checkBanlistGitDiscovery(tmp: string, expect: Expect) {
+  const leakFile = 'packages/leak.ts'
+  const leak = 'export const leak = "share-mcp"\n'
+  const hit = /packages\/leak\.ts:1:.*\nBANLIST HIT: pattern \/share-mcp\/ under packages/
+  const hitOrRefusal = new RegExp(`${hit.source}|cannot enumerate the Git inventory`)
+  const clean = /check-banned-strings: OK/
+
+  const emptyParent = join(tmp, 'ban-empty-inner-git')
+  const emptyInner = join(emptyParent, 'child')
+  copy(emptyInner, zones)
+  mkdirSync(join(emptyInner, 'apps'))
+  git(emptyParent, 'init', '-q')
+  write(emptyParent, '.gitignore', '/child/packages/leak.ts\n')
+  write(emptyInner, leakFile, leak)
+  git(emptyParent, 'add', '-f', '--', `child/${leakFile}`)
+  mkdirSync(join(emptyInner, '.git'))
+  expect(
+    'banlist reports a tracked leak or refuses when an empty inner .git shadows a checkout',
+    () => runBan(emptyInner, { RIPGREP_CONFIG_PATH: undefined }),
+    1,
+    hitOrRefusal,
+    clean,
+  )
+
+  const parent = join(tmp, 'ban-parent-core-worktree')
+  const child = join(parent, 'child')
+  copy(child, zones)
+  mkdirSync(join(child, 'apps'))
+  git(parent, 'init', '-q')
+  git(parent, 'config', 'core.worktree', child)
+  write(child, '.gitignore', `/${leakFile}\n`)
+  write(child, leakFile, leak)
+  git(child, 'add', '-f', '--', leakFile)
+  expect(
+    'banlist reports a force-added leak or refuses when parent core.worktree points at scan root',
+    () => runBan(child, { RIPGREP_CONFIG_PATH: undefined }),
+    1,
+    hitOrRefusal,
+    clean,
+  )
+
+  const primary = repo(join(tmp, 'ban-primary-worktree'))
+  const linked = join(tmp, 'ban-linked-worktree')
+  git(primary, 'worktree', 'add', '-q', '--detach', linked)
+  assert.ok(statSync(join(linked, '.git')).isFile())
+  mkdirSync(join(linked, 'apps'))
+  write(linked, '.gitignore', '/packages/*.ts\n')
+  write(linked, leakFile, leak)
+  git(linked, 'add', '-f', '--', leakFile)
+  // A walk either skips both ignored files or reports both; Git must report the tracked one.
+  write(linked, 'packages/ignored.ts', leak)
+  expect(
+    'banlist searches tracked files in a linked worktree with a .git file',
+    () => runBan(linked, { RIPGREP_CONFIG_PATH: undefined }),
+    1,
+    hit,
+    /packages\/ignored\.ts|check-banned-strings: OK/,
+  )
+
+  const broken = join(tmp, 'ban-git-exit')
+  copy(broken, zones)
+  mkdirSync(join(broken, 'apps'))
+  write(broken, 'packages/clean.ts', 'export const clean = true\n')
+  expect(
+    'banlist passes a clean non-Git walk',
+    () => runBan(broken, { RIPGREP_CONFIG_PATH: undefined }),
+    0,
+    clean,
+  )
+  git(broken, 'init', '-q')
+  write(broken, 'bin/git', '#!/bin/sh\nexit 42\n')
+  chmodSync(join(broken, 'bin/git'), 0o755)
+  expect(
+    'banlist refuses when Git exits 42 rather than falling back to a clean walk',
+    () =>
+      runBan(broken, {
+        PATH: `${join(broken, 'bin')}:${env.PATH}`,
+        RIPGREP_CONFIG_PATH: undefined,
+      }),
+    1,
+    /cannot enumerate the Git inventory/,
+    clean,
+  )
+}
+
+function checkBanlistMePaths(
+  tmp: string,
+  scanners: ReadonlyArray<readonly [tool: string, path: string | undefined]>,
+  suite: SelfTestSuite,
+) {
+  const scope = 'apps/example-web/src'
+  const leak = `${scope}/prefix.spec.ts:src.ts`
+  const route = 'fetch("/api/me")\n'
+  for (const tracked of [false, true]) {
+    const mode = tracked ? 'tracked files' : 'a directory walk'
+    const dir = join(tmp, tracked ? 'ban-tracked-me-paths' : 'ban-walk-me-paths')
+    copy(dir, zones)
+    mkdirSync(join(dir, 'packages'))
+    write(dir, leak, route)
+    for (const exempt of ['lib/auth.ts', 'route.spec.ts', 'route.test.tsx'])
+      write(dir, `${scope}/${exempt}`, route)
+    write(dir, `${scope}/comments.ts`, `  // ${route}  * ${route}`)
+    if (tracked) {
+      git(dir, 'init', '-q')
+      git(dir, 'add', '--', scope)
+    }
+    for (const [tool, path] of scanners) {
+      const name = `banlist (${tool}) checks actual /api/me filenames and exemptions in ${mode}`
+      if (!path) {
+        suite.skip(`${name} (requires ${tool})`)
+        continue
+      }
+      suite.test(name, () => {
+        const result = runBan(dir, { PATH: path, RIPGREP_CONFIG_PATH: undefined }, false)
+        assert.equal(result.code, 1, result.stdout + result.stderr)
+        assert.equal(result.stdout, `${leak}:1:${route}`, result.stderr)
+        assert.match(result.stderr, /BANLIST HIT: \/api\/me /)
+      })
+    }
+  }
+}
+
 function banlistCases(tmp: string, expect: Expect, suite: SelfTestSuite) {
   function writeRg(dir: string, file: string, script: string) {
     write(dir, file, `#!/bin/sh\n${script}\n`)
@@ -733,15 +855,13 @@ function banlistCases(tmp: string, expect: Expect, suite: SelfTestSuite) {
 
   const rgPath = scannerFixturePath(tmp, 'rg')
   const grepPath = scannerFixturePath(tmp, 'grep')
-  checkBanlistTrackedFiles(
-    tmp,
-    [
-      ['rg', rgPath],
-      ['grep', grepPath],
-    ],
-    expect,
-    suite,
-  )
+  const scanners = [
+    ['rg', rgPath],
+    ['grep', grepPath],
+  ] as const
+  checkBanlistTrackedFiles(tmp, scanners, expect, suite)
+  checkBanlistGitDiscovery(tmp, expect)
+  checkBanlistMePaths(tmp, scanners, suite)
 
   function checkConfiguredSearch(path: string | undefined) {
     if (!path) {
@@ -762,6 +882,19 @@ function banlistCases(tmp: string, expect: Expect, suite: SelfTestSuite) {
         /packages\/config-probe\.ts:1:.*\nBANLIST HIT: pattern \/share-mcp\/ under packages/,
         /rg failed|check-banned-strings: OK/,
       )
+
+    const tracked = rgFixture('tracked-max-count')
+    write(tracked, 'packages/config-probe.ts', 'export const leak = "share-mcp"\n')
+    write(tracked, 'rg.conf', '--max-count=0\n')
+    git(tracked, 'init', '-q')
+    git(tracked, 'add', '--', 'packages/config-probe.ts')
+    expect(
+      'banlist ignores a ripgrep config with --max-count=0 when searching tracked files',
+      () => runBan(tracked, { PATH: path, RIPGREP_CONFIG_PATH: join(tracked, 'rg.conf') }),
+      1,
+      /packages\/config-probe\.ts:1:.*\nBANLIST HIT: pattern \/share-mcp\/ under packages/,
+      /rg failed|check-banned-strings: OK/,
+    )
   }
   checkConfiguredSearch(rgPath)
 
@@ -1289,7 +1422,7 @@ exit 1`,
     `case " $* " in
   *" /api/me "*)
     printf 'warning: incomplete /api/me search\\n' >&2
-    printf 'apps/example-web/src/lib/auth.ts:1:/api/me'
+    printf 'apps/example-web/src/lib/auth.ts\\0001:/api/me'
     ;;
   *) exit 1 ;;
 esac`,
@@ -1308,20 +1441,20 @@ esac`,
   copy(largeCapture, zones)
   mkdirSync(join(largeCapture, 'packages'))
   mkdirSync(join(largeCapture, 'apps/example-web/src'), { recursive: true })
-  const ignored = `apps/example-web/src/page.ts:1:// /api/me ${'x'.repeat(1024)}`
+  const ignored = `apps/example-web/src/page.ts\\0001:// /api/me ${'x'.repeat(1024)}`
   writeRg(
     largeCapture,
     'bin/rg',
     `case " $* " in
   *" /api/me "*)
-    printf 'first /api/me\\n'
+    printf 'apps/example-web/src/first.ts\\0001:first /api/me\\n'
     n=0
     while [ "$n" -lt 1024 ]; do
-      printf '%s\\n' '${ignored}'
+      printf '${ignored}\\n'
       n=$((n + 1))
     done
     printf 'second /api/me\\n' >&2
-    printf 'third /api/me\\n\\n'
+    printf 'apps/example-web/src/third.ts\\0001:third /api/me\\n'
     ;;
   *) exit 1 ;;
 esac`,
@@ -1329,7 +1462,10 @@ esac`,
   suite.test('banlist filters only hits and retains both search streams beyond 1 MiB', () => {
     const result = runBan(largeCapture, { PATH: `${join(largeCapture, 'bin')}:${env.PATH}` }, false)
     assert.equal(result.code, 1, result.stderr)
-    assert.equal(result.stdout, 'first /api/me\nthird /api/me\n\n')
+    assert.equal(
+      result.stdout,
+      'apps/example-web/src/first.ts:1:first /api/me\napps/example-web/src/third.ts:1:third /api/me\n',
+    )
     assert.match(result.stderr, /rg failed \(exit 0\) for \/\/api\/me\/: second \/api\/me\n/)
     assert.match(result.stderr, /BANLIST HIT: \/api\/me /)
   })

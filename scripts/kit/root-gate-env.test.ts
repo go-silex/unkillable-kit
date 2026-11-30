@@ -183,6 +183,14 @@ function isProcess(node: Node): boolean {
   return node.type === 'Identifier' && node.name === 'process'
 }
 
+function isGlobalProcess(node: Member): boolean {
+  return (
+    node.object.type === 'Identifier' &&
+    (node.object.name === 'globalThis' || node.object.name === 'global') &&
+    memberKey(node) === 'process'
+  )
+}
+
 function isRuntime(node: Node): boolean {
   return (
     isProcess(node) ||
@@ -280,6 +288,12 @@ function portEnvReads(source: string, path = 'scanner.ts'): string[] {
   const usedRuntimes = new Set<Node>()
   const usedNamespaces = new Set<Node>()
   const writeTargets = new Set<Node>()
+  function checkProcessModule(source: Node | null | undefined) {
+    const specifier = envLiteral(source ?? undefined)
+    if (specifier === 'node:process' || specifier === 'process') reads.push('<computed>')
+  }
+  const checkModuleSource = ({ source }: { source: Node | null }) => checkProcessModule(source)
+
   const exception = namespaceStatements.get(path)
   const statement = exception && program.body.find((node) => astShape(node) === exception)
   if (statement) {
@@ -291,6 +305,14 @@ function portEnvReads(source: string, path = 'scanner.ts'): string[] {
   }
 
   new Visitor({
+    ImportDeclaration: checkModuleSource,
+    ImportExpression: checkModuleSource,
+    ExportNamedDeclaration: checkModuleSource,
+    ExportAllDeclaration: checkModuleSource,
+    TSImportType: checkModuleSource,
+    TSExternalModuleReference(node) {
+      checkProcessModule(node.expression)
+    },
     AssignmentExpression(node) {
       markWrite(node.left, writeTargets)
     },
@@ -323,6 +345,7 @@ function portEnvReads(source: string, path = 'scanner.ts'): string[] {
       }
     },
     'MemberExpression:exit'(node) {
+      if (isGlobalProcess(node)) reads.push('<computed>')
       if (isEnvNamespace(node) && !usedNamespaces.has(node)) reads.push('<computed>')
     },
     Identifier(node) {
@@ -333,6 +356,9 @@ function portEnvReads(source: string, path = 'scanner.ts'): string[] {
     },
     CallExpression(node) {
       const helper = node.callee
+      if (helper.type === 'Identifier' && helper.name === 'require') {
+        checkProcessModule(node.arguments[0])
+      }
       if (
         helper.type === 'Identifier' &&
         /^(?:checkedEnvPath|envPath|validEnvPath)$/.test(helper.name)
@@ -473,11 +499,28 @@ function policyGuardRecognizesAliasesAndLookups() {
       Bun.env['TMPDIR']
       import.meta.env[\`MODE\`]
       const metadata = { process: false, Bun: true }
+      metadata.process
+      globalThis['node:process']
+      import('node:path')
     `),
     ['PWD', 'GITHUB_REPOSITORY', 'TMPDIR', 'MODE'],
   )
   const scanner = 'check-banned-strings.ts'
   for (const source of [
+    "import 'node:process'",
+    "import { env as vars } from 'process'; vars[key]",
+    'import("node:process")',
+    'import(`process`)',
+    "require('node:process')",
+    'require(`process`)',
+    "export { env } from 'process'",
+    "export * from 'node:process'",
+    "import runtime = require('process')",
+    "type Vars = import('node:process').ProcessEnv",
+    'globalThis.process.env[key]',
+    "globalThis?.['process']",
+    'global.process',
+    'global[`process`].env[key]',
     'process.env[key]',
     'checkedEnvPath(key)',
     "process['env'].PATH",

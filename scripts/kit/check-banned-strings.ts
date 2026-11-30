@@ -56,20 +56,31 @@ function searchError(tool: string, code: number, pattern: string, output: Buffer
 }
 
 function filterMeHits(hits: Buffer) {
-  // Use a byte-preserving encoding: file names and matching lines need not be UTF-8.
-  const lines = hits
-    .toString('latin1')
-    .split(/(?<=\n)/)
-    .filter((line) => {
-      const colon = line.indexOf(':')
-      const path = colon === -1 ? line : line.slice(0, colon)
-      if (path === 'apps/example-web/src/lib/auth.ts' || /\.(test|spec)\.(ts|tsx)$/.test(path))
-        return false
-      // Match the path/line-prefix handling of the original grep and rg output filter.
-      const content = line.replace(/^[^:]+:[0-9]+:/, '').replace(/^[ \t]+/, '')
-      return !(content.startsWith('//') || content.startsWith('*'))
-    })
-  return Buffer.from(lines.join(''), 'latin1')
+  const kept: Buffer[] = []
+  const colon = Buffer.from(':')
+  let start = 0
+  while (start < hits.length) {
+    // The delimiter belongs to the search engine, not the path, which may contain ':' or LF.
+    const split = hits.indexOf(0, start)
+    if (split <= start) return hits
+    const newline = hits.indexOf(10, split + 1)
+    const end = newline === -1 ? hits.length : newline + 1
+    const text = hits.toString('latin1', split + 1, end)
+    if (!/^[0-9]+:/.test(text)) return hits
+    const path = hits.toString('latin1', start, split)
+    if (!allowedMeHit(path, text)) {
+      kept.push(hits.subarray(start, split), colon, hits.subarray(split + 1, end))
+    }
+    start = end
+  }
+  return Buffer.concat(kept)
+}
+
+function allowedMeHit(path: string, text: string): boolean {
+  if (path === 'apps/example-web/src/lib/auth.ts' || /\.(test|spec)\.(ts|tsx)$/.test(path))
+    return true
+  const content = text.replace(/^[0-9]+:[ \t]*/, '')
+  return content.startsWith('//') || content.startsWith('*')
 }
 
 async function main() {
@@ -100,23 +111,22 @@ async function main() {
   return scan(apps, cwd)
 }
 
-function gitRoot(cwd: string): string | undefined {
+function hasGitMarker(cwd: string): boolean {
   for (let dir = cwd; ; dir = dirname(dir)) {
-    if (lstatSync(`${dir}/.git`, { throwIfNoEntry: false })) return dir
-    if (dirname(dir) === dir) return
+    if (lstatSync(`${dir}/.git`, { throwIfNoEntry: false })) return true
+    if (dirname(dir) === dir) return false
   }
 }
 
 function gitFiles(cwd: string): string[] | undefined {
-  const root = gitRoot(cwd)
-  if (root === undefined) return
+  // A marker selects Git mode, but only Git may resolve ownership and worktree layout.
+  if (!hasGitMarker(cwd)) return
   const git = resolveTool('git', cwd)
   if (!git) throw new Error('Git is required to enumerate the checkout')
   assertChildPath()
   const { stdout, stderr, exitCode } = Bun.spawnSync(
     [
       git,
-      `--work-tree=${root}`,
       '-c',
       'core.fsmonitor=false',
       '-c',
@@ -137,7 +147,10 @@ function gitFiles(cwd: string): string[] | undefined {
     },
   )
   if (exitCode !== 0 || stderr.length > 0) {
-    throw new Error(`cannot enumerate the Git inventory: ${stderr.toString().trim()}`)
+    const detail = stderr.toString().trim()
+    throw new Error(
+      `cannot enumerate the Git inventory (exit ${exitCode})${detail && `: ${detail}`}`,
+    )
   }
   const dirs = new Map<string, boolean>()
   const paths = new Set<string>()
@@ -223,10 +236,11 @@ async function scan(apps: string[], cwd: string) {
   const { tool, executable, baseArgs } = runner
   let failed = false
 
-  async function search(pattern: string, paths: string[]) {
+  async function search(pattern: string, paths: string[], framed: boolean) {
     if (!executable) throw new Error(`Executable not found in $PATH: ${tool}`)
     const operands = files === undefined ? paths : ['--', ...paths]
-    const child = Bun.spawn([executable, ...baseArgs, pattern, ...operands], {
+    const framing = framed ? [tool === 'rg' ? '--null' : '-Z'] : []
+    const child = Bun.spawn([executable, ...framing, ...baseArgs, pattern, ...operands], {
       stdin: 'ignore',
       stdout: 'pipe',
       stderr: 'pipe',
@@ -255,7 +269,7 @@ async function scan(apps: string[], cwd: string) {
     diagnostic: string,
     filter?: (hits: Buffer) => Buffer,
   ) {
-    const result = await search(pattern, paths).catch((error: unknown) => {
+    const result = await search(pattern, paths, filter !== undefined).catch((error: unknown) => {
       searchError(tool, 2, pattern, (error as Error).message)
       failed = true
     })
