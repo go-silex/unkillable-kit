@@ -426,7 +426,16 @@ function matrix() {
     "stdin.slice(0, -1).split('\\n')",
     "stdin.slice(0, -1).split('\\n', 1)",
   )
-  mutateHook('deletion skip ignores submodules', 'return !hasSubmodules(git)', 'return true')
+  mutateHook(
+    'deletion skip ignores submodules',
+    'return !hasSubmodules(git, pushRemote)',
+    'return true',
+  )
+  mutateHook(
+    'deletion skip ignores unpushed submodule commits',
+    '/^:(?:160000 [0-7]{6}|[0-7]{6} 160000) /m',
+    '/(?!)/m',
+  )
   mutateHook(
     'lane invocation can span multiple lines',
     "runLane(bun, 'validate:full')",

@@ -62,8 +62,9 @@ not measured. The script prints the count it read. Each lane runs to its end wha
 returns and prints as one block, `validate:full` first; one failure refuses the push. When every
 record Git passes deletes a remote ref, the push sends no object of this repository and the lane
 script runs no lane; the upstream guard and the secret scan still run. Any other record, no
-record, a SHA-256 object name, an invalid ref name, a missing remote name, or a gitlink in the
-index or a submodule Git directory (recursion may push submodule commits) keeps both lanes.
+record, an invalid ref name or a missing remote name keeps both lanes, and so does a gitlink in
+the index, in a commit that the remote's tracking refs lack, or a submodule Git directory:
+recursion may push submodule commits. A SHA-256 record keeps the checkout check, which refuses it.
 
 The two lanes then share one checkout while `validate:full` writes into it: build outputs,
 coverage, Wrangler state and its compose proof. So a tooling self-test works on fixtures and on

@@ -320,6 +320,26 @@ function callers() {
   mkdirSync(modules)
   keepsLanes('a deletion beside a submodule Git directory', ['origin'])
   rmSync(modules, { recursive: true })
+  // Recursion also pushes a submodule that another branch records, as after a branch switch.
+  const gitlinkTree = execFileSync('git', ['-C', callerRoot, 'mktree'], {
+    env: shell,
+    input: `160000 commit ${older}\tvendored\n`,
+    encoding: 'utf8',
+  }).trim()
+  const recorded = inCallers(...identity, 'commit-tree', gitlinkTree, '-p', checkout, '-m', 'sub')
+  inCallers('update-ref', 'refs/heads/vendored', recorded)
+  keepsLanes('a deletion beside an unpushed commit that records a submodule', ['origin'])
+  // Git looks only at commits that the remote's tracking refs lack.
+  inCallers('update-ref', 'refs/remotes/origin/vendored', recorded)
+  const tracked = runFixture('bash', ['.lefthook/pre-push/validate.sh', 'origin'], {
+    cwd: callerRoot,
+    env: shell,
+    stdin: deletion(),
+  })
+  assert.equal(tracked.code, 0, tracked.stdout)
+  assert.doesNotMatch(tracked.stdout, /^ran validate:/m, 'a pushed submodule record skips lanes')
+  for (const ref of ['refs/heads/vendored', 'refs/remotes/origin/vendored'])
+    inCallers('update-ref', '-d', ref)
 
   const marker = join(callerRoot, 'fixture-git-started')
   const gitPath = execFileSync('which', ['git'], { encoding: 'utf8' }).trim()

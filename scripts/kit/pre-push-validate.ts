@@ -38,7 +38,7 @@ function runLane(bun: string, lane: 'validate:full' | 'validate:tooling', fd: nu
 // Git ends each record with a newline; a deletion names the source `(delete)` with the null
 // object. Deletions alone send no object of this repository, and the lanes check the checkout.
 // Any other record, a blank one or none, a SHA-256 name or an invalid ref keeps the lanes.
-function deletesOnly(git: string, stdin: string): boolean {
+function deletesOnly(git: string, stdin: string, pushRemote: string): boolean {
   if (!stdin.endsWith('\n')) return false
   for (const record of stdin.slice(0, -1).split('\n')) {
     const [source, local, ref = '', remote = '', ...rest] = record.split(' ')
@@ -48,12 +48,13 @@ function deletesOnly(git: string, stdin: string): boolean {
     const valid = Bun.spawnSync([git, 'check-ref-format', ref], { stdin: 'ignore', stderr: output })
     if (valid.exitCode !== 0) return false
   }
-  return !hasSubmodules(git)
+  return !hasSubmodules(git, pushRemote)
 }
 
 // Git runs this hook before it pushes submodule commits (`--recurse-submodules`), which a
-// deletion can bring along: a gitlink in the index or a submodule Git directory keeps the lanes.
-function hasSubmodules(git: string): boolean {
+// deletion can bring along: Git looks for them in the commits that the remote's tracking refs
+// lack. A gitlink there, in the index, or a submodule Git directory keeps the lanes.
+function hasSubmodules(git: string, pushRemote: string): boolean {
   const index = Bun.spawnSync([git, 'ls-files', '--stage', '-z'], {
     stdin: 'ignore',
     stderr: output,
@@ -62,9 +63,15 @@ function hasSubmodules(git: string): boolean {
     stdin: 'ignore',
     stderr: output,
   })
-  if (index.exitCode !== 0 || modules.exitCode !== 0) return true
+  const unpushed = Bun.spawnSync(
+    [git, 'log', '--all', '--not', `--remotes=${pushRemote}`, '--format=', '--raw', '-m', '--root'],
+    { stdin: 'ignore', stderr: output },
+  )
+  if (index.exitCode !== 0 || modules.exitCode !== 0 || unpushed.exitCode !== 0) return true
   const entries = index.stdout.toString('latin1').split('\0')
   if (entries.some((entry) => entry.startsWith('160000 '))) return true
+  if (/^:(?:160000 [0-7]{6}|[0-7]{6} 160000) /m.test(unpushed.stdout.toString('latin1')))
+    return true
   try {
     return existsSync(chomp(decodePath(modules.stdout, 'submodule directory')))
   } catch {
@@ -206,7 +213,7 @@ async function main(): Promise<number> {
     console.log('pre-push: git is required to check the checkout')
     return 1
   }
-  if (process.argv[2] && deletesOnly(git, stdin)) {
+  if (process.argv[2] && deletesOnly(git, stdin, process.argv[2])) {
     console.log('pre-push: every update deletes a remote ref: no lane runs')
     return 0
   }
