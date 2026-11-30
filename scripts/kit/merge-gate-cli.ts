@@ -56,7 +56,6 @@ type Dependencies = {
   context?: Context
   env: Env
   runGuard?: (args: readonly string[]) => Promise<GuardChildResult>
-  writeStderr?: (text: string) => void
 }
 
 const policyPresent = (env: Env) =>
@@ -131,7 +130,7 @@ async function removeLabel(
   }
 }
 
-async function evaluateDepsGuard({ env, core, runGuard, writeStderr }: Dependencies) {
+async function evaluateDepsGuard({ env, core, runGuard }: Dependencies) {
   const snapshot = parseJson(env.SNAPSHOT ?? '', 'SNAPSHOT') as Snapshot
   const args = [
     '--no-env-file',
@@ -157,7 +156,7 @@ async function evaluateDepsGuard({ env, core, runGuard, writeStderr }: Dependenc
   const child = runGuard
     ? await runGuard(args)
     : await (await import('./lib/merge-gate-guard.ts')).runGuardChild(args, env)
-  if (child.stderr) (writeStderr ?? ((text) => process.stderr.write(text)))(child.stderr)
+  if (child.stderr) writeLogStderr(env, child.stderr)
   if (child.status !== 0) return child.status || 1
   const result = parseJson(child.stdout, 'guard stdout')
   if (!validGuardResult(result, snapshot)) throw new Error('Invalid guard result')
@@ -444,11 +443,34 @@ function runnerContext(env: Env): Context {
 const escapeData = (text: string) =>
   text.replaceAll('%', '%25').replaceAll('\r', '%0D').replaceAll('\n', '%0A')
 
+const SHORT_ESCAPES: Record<string, string> = { '\r': '\\r', '\n': '\\n', '\t': '\\t' }
+
+/**
+ * The one form of every text the gate writes to the step log. Text read from the GitHub API (check
+ * names, error messages) passes through here: control, format and line or paragraph separator
+ * characters become escapes, so a message stays on its line, and `::` and `##[` are broken up, so
+ * no line of it reads as a workflow command. Idempotent; backslashes are kept as written.
+ */
+export function logText(text: string): string {
+  return text
+    .replace(
+      /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu,
+      (char) => SHORT_ESCAPES[char] ?? `\\u{${char.codePointAt(0)?.toString(16)}}`,
+    )
+    .replace(/:(?=:)/g, ':\\')
+    .replace(/#(?=#\[)/g, '#\\')
+}
+
 function redact(env: Env, message: string): string {
   for (const token of [env.GITHUB_TOKEN, env.WRITE_TOKEN, env.MERGE_TOKEN]) {
     if (token) message = message.replaceAll(token, '***')
   }
   return message
+}
+
+/** Forward stderr text line by line in the one log form, so a guard's lines stay apart. */
+function writeLogStderr(env: Env, text: string) {
+  process.stderr.write(redact(env, text).split('\n').map(logText).join('\n'))
 }
 
 export function writeGateOutput(file: string, name: string, value: string) {
@@ -459,13 +481,14 @@ export function writeGateOutput(file: string, name: string, value: string) {
   appendFileSync(file, `${name}<<${delimiter}\n${value}\n${delimiter}\n`)
 }
 
-function runnerCore(env: Env, command: GateCommand | undefined): Core {
+export function runnerCore(env: Env, command: GateCommand | undefined): Core {
+  const line = (message: string) => logText(redact(env, message))
   const annotate = (level: string, message: string, properties?: Annotation) => {
     const title = properties?.title
     const property = title
-      ? ` title=${escapeData(redact(env, title)).replaceAll(':', '%3A').replaceAll(',', '%2C')}`
+      ? ` title=${escapeData(line(title)).replaceAll(':', '%3A').replaceAll(',', '%2C')}`
       : ''
-    process.stdout.write(`::${level}${property}::${escapeData(redact(env, message))}\n`)
+    process.stdout.write(`::${level}${property}::${escapeData(line(message))}\n`)
   }
   return {
     setOutput(name, value) {
@@ -480,7 +503,7 @@ function runnerCore(env: Env, command: GateCommand | undefined): Core {
       }
       writeGateOutput(file, name, value)
     },
-    info: (message) => process.stdout.write(`${redact(env, message)}\n`),
+    info: (message) => process.stdout.write(`${line(message)}\n`),
     notice: (message, properties) => annotate('notice', message, properties),
     warning: (message, properties) => annotate('warning', message, properties),
     error: (message, properties) => annotate('error', message, properties),
@@ -492,11 +515,7 @@ function runnerCore(env: Env, command: GateCommand | undefined): Core {
 }
 
 async function main(command: GateCommand, env: Env, core: Core) {
-  const deps: Dependencies = {
-    env,
-    core,
-    writeStderr: (text) => process.stderr.write(redact(env, text)),
-  }
+  const deps: Dependencies = { env, core }
   if (command !== 'deps-evaluate') {
     const context = runnerContext(env)
     deps.context = context
@@ -531,7 +550,7 @@ if (import.meta.main) {
   } catch (error) {
     const detail = error instanceof Error ? `${error.name}: ${error.message}` : 'Unknown failure'
     if (command === 'deps-evaluate') {
-      process.stderr.write(`${redact(env, detail)}\n`)
+      writeLogStderr(env, `${detail}\n`)
       process.exitCode = 1
     } else {
       core.setFailed(`Unhandled error: ${detail}`)

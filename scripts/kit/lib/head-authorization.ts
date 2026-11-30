@@ -107,6 +107,12 @@ function nextCommentPage(link: unknown, page: number, count: number) {
     throw new Error('invalid pagination sequence')
   return nextPage
 }
+/**
+ * Comments one authorization read accepts. The longest PR history in the Kit holds about ten
+ * comments; 1,000 keeps a hundredfold margin while one read stays within 11 list requests and 10
+ * proof batches. Past it the PR is unreadable, so it is held, alone.
+ */
+const MAX_COMMENTS = 1000
 async function listComments(github: Reader, repo: Repo, prNumber: number) {
   const comments = []
   let page = 1
@@ -125,6 +131,8 @@ async function listComments(github: Reader, repo: Repo, prNumber: number) {
       last = c.id
       comments.push(c)
     }
+    if (comments.length > MAX_COMMENTS)
+      throw new Error(`authorization unreadable: more than ${MAX_COMMENTS} PR comments`)
     const next = nextCommentPage(response.headers?.link, page, response.data.length)
     if (next === null) break
     page = next
