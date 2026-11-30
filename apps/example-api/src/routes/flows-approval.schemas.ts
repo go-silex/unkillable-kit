@@ -1,5 +1,6 @@
-import { createRoute, z } from '@hono/zod-openapi'
+import { createRoute } from '@hono/zod-openapi'
 import { FLOWS_MODULE_ID } from '@kit/flows'
+import * as z from 'zod'
 import { approvalDecisionBodySchema } from '../lib/flows-body-schemas'
 import {
   authErrorResponses,

@@ -23,6 +23,16 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   modules. A run before the install still tests the old tree (go-silex/unkillable-kit#381).
   Products inherit the change with the Kit upgrade and need no action
   (go-silex/unkillable-kit#377).
+- Import-boundary rules R1 to R6 now check every file under `packages/` and `apps/` that Git
+  tracks, that `HEAD` holds or that Git would track, whatever its directories are named; a file in
+  a nested `build/`, `dist/` or `coverage/` directory was skipped (go-silex/unkillable-kit#389).
+  Output that an ignore rule keeps untracked is still left out, and R7 reads the same files. A new
+  file is checked before it is committed. The check runs at the top of a Git work tree and exits 2
+  anywhere else.
+- **Product action:** If a Product App keeps files that Git tracks or does not ignore under a
+  directory named `build`, `dist`, `coverage`, `.turbo`, `.wrangler` or `node_modules`, run
+  `bun run import-boundary` after the upgrade. Fix any import it reports; if those files are
+  generated output, ignore them in `.gitignore` and stop tracking them with `git rm --cached`.
 
 ### Kit schema
 
@@ -34,6 +44,28 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   Products need no action: the Kit journal `apps/example-api/migrations/` keeps the same files,
   Product copies keep their `kit-source:` headers, and `scripts/kit/kit-schema-sync.ts --check` on
   a Product synced before the move exits 0.
+
+### Validation
+
+- Importing `@hono/zod-openapi` as an ES module no longer keeps every Zod locale in a Worker
+  bundle. A Kit patch of `@hono/zod-openapi@1.6.3` hands `extendZodWithOpenApi` the Zod `ZodType`
+  alone instead of the Zod namespace object, and `example-api` imports Zod as
+  `import * as z from 'zod'` instead of taking `z` from `@hono/zod-openapi`. The `example-api`
+  production upload now holds the English locale only and drops from 3,244.35 KiB (601.08 KiB
+  gzip) to 2,705.72 KiB (533.04 KiB gzip). Code that reads `z.locales` still bundles them all.
+  The OpenAPI document, the exported `z`, Zod issues and message text are unchanged.
+  `zod-locales:check` runs in `validate:full`: it builds each deploy profile of the Kit Worker
+  Apps but `mcp-example` and fails when its Worker entry bundle holds a Zod locale other than
+  `en`; modules uploaded beside that bundle are not read. The patch goes away at the first
+  `@hono/zod-openapi` release that ships the change proposed in honojs/middleware#2286; a
+  Product that resolves another version does not get it (go-silex/unkillable-kit#224).
+- **Product action:** The lint rule on Zod imports now covers every App, Product Apps included,
+  and also refuses `z` imported from `@hono/zod-openapi`. Replace `import { z } from 'zod'`,
+  `import z from 'zod'` and `z` imported from `@hono/zod-openapi` with
+  `import * as z from 'zod'` (`import type * as z from 'zod'` where only types are used). A
+  module that calls `.openapi()` on a schema and imports nothing else from `@hono/zod-openapi`
+  adds `import '@hono/zod-openapi'`. `bun run zod-locales:check apps/<app>` checks that the
+  Worker entry bundle of a Product App holds the `en` locale only.
 
 ### UI
 

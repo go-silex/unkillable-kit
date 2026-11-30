@@ -28,6 +28,7 @@
     "extract-dry-run": "env -u EXTRACT_ROOT bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install scripts/kit/extract-dry-run.ts",
     "banlist": "bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install scripts/kit/check-banned-strings.ts",
     "zod-major": "bun --no-env-file --config=config/kit/bunfig.gates.toml run scripts/kit/check-zod-major.ts",
+    "zod-locales:check": "bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install run scripts/kit/check-zod-locales.ts",
     "ts-major": "bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install scripts/kit/check-typescript-major.ts",
     "test:ts-major": "bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install --preload ./scripts/kit/lib/hermetic-git-preload.ts scripts/kit/test-typescript-major.ts",
     "zero-edit": "bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install scripts/kit/check-zero-edit-zones.ts",
@@ -75,7 +76,7 @@
     "test:deploy-verify": "bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install --preload ./scripts/kit/lib/hermetic-git-preload.ts scripts/kit/test-deploy-verify.ts",
     "test:zod-entry-init": "bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install run --preload ./scripts/kit/lib/hermetic-git-preload.ts scripts/kit/test-zod-entry-init.ts",
     "smoke:mcp": "bun run --filter @kit/mcp-example smoke:stdio",
-    "validate:full": "bun --no-env-file --config=config/kit/bunfig.gates.toml run scripts/kit/root-gate.ts lock-provenance:check lint typecheck:reference typecheck typecheck:tooling banlist zod-major ts-major extract-dry-run zero-edit import-boundary tsconfig-orphans:check deploy-gate:check migrations-contract:check check:bar-ssot wrangler-migrations:check test:zod-entry-init debt:check agents-adr:check openapi:check doc:check bun-version:check release-age-excludes:check lock-ranges:check better-auth:check stack-contract:check actions-pin:check env:check test:coverage license:check quality-gates:check build:kit smoke:mcp knip",
+    "validate:full": "bun --no-env-file --config=config/kit/bunfig.gates.toml run scripts/kit/root-gate.ts lock-provenance:check lint typecheck:reference typecheck typecheck:tooling banlist zod-major ts-major extract-dry-run zero-edit import-boundary tsconfig-orphans:check deploy-gate:check migrations-contract:check check:bar-ssot wrangler-migrations:check test:zod-entry-init zod-locales:check debt:check agents-adr:check openapi:check doc:check bun-version:check release-age-excludes:check lock-ranges:check better-auth:check stack-contract:check actions-pin:check env:check test:coverage license:check quality-gates:check build:kit smoke:mcp knip",
     "validate:tooling": "bun --no-env-file --config=config/kit/bunfig.gates.toml run scripts/kit/root-gate.ts test:ts-major test:merge-gate test:extract-dry-run test:import-boundary test:tsconfig-orphans test:typecheck-gate test:coverage-order test:e2e-ci-runner test:deny-upstream test:lefthook-deletes test:trufflehog-pin test:promote-deploy test:pin-staging test:worktree-hooks test:vitest-cache test:hermetic-git test:self-test-runner test:migrations-contract test:file-length test:folder-size test:dogfood-zero-edit test:create-product-preflight test:kit-schema-sync test:kit-upgrade test:release-prepare test:bar-ssot test:root-gate test:ci-preflight test:root-gate-ci-context test:product-root-gate test:ci-join-no-node test:root-gate-better-auth:enrollment test:root-gate-better-auth:cookies test:root-gate-better-auth:issuers test:root-gate-better-auth:resolution test:falsify test:wrangler-migrations test:cf-builds test:deploy-verify test:debt test:doc-hygiene test:bun-version test:release-age-excludes test:lock-provenance test:lock-ranges test:stack-contract test:actions-pin test:deps-guard test:knip-config test:biome-strict test:tooling-selector test:dependabot-alert-slack",
     "test:tooling-selector": "bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install run --preload ./scripts/kit/lib/hermetic-git-preload.ts scripts/kit/select-tooling.test.ts",
     "test:self-test-runner": "bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install run --preload ./scripts/kit/lib/hermetic-git-preload.ts scripts/kit/test-self-test-runner.ts",
@@ -141,6 +142,7 @@
     "@better-auth/core": "1.7.28"
   },
   "patchedDependencies": {
-    "zod@4.6.7": "config/kit/patches/zod@4.6.7.patch"
+    "zod@4.6.7": "config/kit/patches/zod@4.6.7.patch",
+    "@hono/zod-openapi@1.6.3": "config/kit/patches/@hono+zod-openapi@1.6.3.patch"
   }
 }
