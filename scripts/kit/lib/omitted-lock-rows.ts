@@ -251,6 +251,9 @@ function resolutionNodeMismatch(
   to: string,
   options: ResolutionOptions,
 ) {
+  // Product roots start at the same path. A relocated workspace pair is reached only
+  // through an authorized package link; compare its dependency edges, not its paths.
+  if (options.product && from.startsWith(WORKSPACE) && to.startsWith(WORKSPACE)) return
   const mismatch = nodeMismatch(before, after, from, to)
   if (!(mismatch && to.startsWith(PACKAGE))) return mismatch
   const key = to.slice(PACKAGE.length)

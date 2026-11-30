@@ -1041,7 +1041,7 @@ if (args[0] === 'show' && args[1] === ${JSON.stringify(`${base}:${zonesFile}`)})
       assert.equal(productAliasVersion(freshInstall(), 'leaf-alias'), '1.0.0')
     })
 
-    function shapeCoreLock(cwd: string, nested: boolean) {
+    function shapeCoreLock(cwd: string, nested: boolean, workspace = 'packages/core') {
       editLock(cwd, (packages, workspaces) => {
         const rows = Object.values(packages)
         const low = rows.find((row) => Array.isArray(row) && row[0] === 'kit-pin@1.0.0')
@@ -1055,14 +1055,14 @@ if (args[0] === 'show' && args[1] === ${JSON.stringify(`${base}:${zonesFile}`)})
           assert.ok(low)
           packages[coreLeaf] = low
         }
-        const core = workspaces['packages/core']
+        const core = workspaces[workspace]
         assert.ok(core && typeof core === 'object')
-        workspaces['packages/core'] = { ...core, dependencies: { 'leaf-alias': leafRange } }
+        workspaces[workspace] = { ...core, dependencies: { 'leaf-alias': leafRange } }
       })
     }
 
-    suite.test('a workspace version bump cannot hide drift of a still-declared dependency', () => {
-      omittedFixture('lock-core-version-drift', ['demo'], true, false, {
+    function nestedCoreFixture(name: string) {
+      omittedFixture(name, ['demo'], true, false, {
         manifests() {
           writeCoreLeaf(seed, '1.0.0', 'required', leafExact)
           write(
@@ -1089,12 +1089,47 @@ if (args[0] === 'show' && args[1] === ${JSON.stringify(`${base}:${zonesFile}`)})
       passed(run('bun', frozenOffline, { cwd: product, env }))
       pg('add', productTool, 'bun.lock')
       pg('commit', '-qm', 'prune demo while retaining the nested Core resolution')
+    }
+
+    suite.test('a workspace version bump cannot hide drift of a still-declared dependency', () => {
+      nestedCoreFixture('lock-core-version-drift')
 
       writeOmittedManifest('2.0.0', true)
       writeCoreLeaf(seed, '1.0.1', 'required')
       generateLock(seed)
       shapeCoreLock(seed, false)
       advance()
+      const before = head()
+      refused(
+        upgrade([], { REAL_LOCK: '1', REAL_ZERO_EDIT: '1' }),
+        /package @kit\/core\/leaf-alias no longer resolves to the same row/,
+      )
+      assert.equal(head(), before)
+      assert.equal(pg('status', '--porcelain', '--', 'bun.lock'), 'UU bun.lock')
+    })
+
+    function relocateCore(nested: boolean) {
+      const target = 'packages/core-next'
+      nestedCoreFixture(nested ? 'lock-core-relocation' : 'lock-core-relocation-drift')
+      sg('mv', 'packages/core', target)
+      writeOmittedManifest('2.0.0', true)
+      generateLock(seed)
+      shapeCoreLock(seed, nested, target)
+      advance()
+    }
+
+    suite.test('an authorized workspace link relocation preserves the Product resolution', () => {
+      relocateCore(true)
+      assert.match(
+        passed(upgrade([], { REAL_LOCK: '1', REAL_ZERO_EDIT: '1' })),
+        /resolved bun\.lock conflict/,
+      )
+      assert.match(pg('show', 'HEAD:bun.lock'), /@kit\/core@workspace:packages\/core-next/)
+      assert.equal(productAliasVersion(freshInstall(), '@kit/core'), '1.0.0')
+    })
+
+    suite.test('an authorized workspace relocation does not authorize dependency drift', () => {
+      relocateCore(false)
       const before = head()
       refused(
         upgrade([], { REAL_LOCK: '1', REAL_ZERO_EDIT: '1' }),
