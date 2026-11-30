@@ -265,7 +265,7 @@ function locateApp(root: string, app: string): string {
   const cwd = physicalPath('.')
   if (isDirectory(`${cwd}/${app}`)) return physicalPath(resolveLogicalPath(app, cwd))
   // Relative operands still require a decodable PWD even when using the Kit root.
-  checkedEnvPath('PWD')
+  checkedEnvPath('PWD', process.env.PWD)
   if (!isDirectory(`${root}/${app}`)) die(`app directory not found: ${app}`)
   return physicalPath(resolve(root, app))
 }

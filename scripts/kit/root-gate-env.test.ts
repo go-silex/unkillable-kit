@@ -14,6 +14,7 @@ import {
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative } from 'node:path'
+import { type Node, parseSync, Visitor } from 'oxc-parser'
 import {
   gateEnv,
   gateFlags,
@@ -164,10 +165,42 @@ const portedScannerSources: readonly string[] = [
   'pre-push-validate.ts',
 ]
 
-function* portEnvReads(source: string) {
-  for (const [, name] of source.matchAll(/\b(?:checkedEnvPath|envPath|validEnvPath)\('(\w+)'/g)) {
-    yield name
+function envLiteral(node: Node | undefined): string | undefined {
+  if (node?.type === 'Literal' && typeof node.value === 'string') return node.value
+  if (node?.type === 'TemplateLiteral' && node.expressions.length === 0) {
+    return node.quasis[0].value.cooked ?? undefined
   }
+}
+
+function memberKey(node: Extract<Node, { type: 'MemberExpression' }>): string | undefined {
+  if (!node.computed && node.property.type === 'Identifier') return node.property.name
+  return envLiteral(node.property)
+}
+
+function portEnvReads(source: string): string[] {
+  const { program, errors } = parseSync('scanner.ts', source)
+  assert.deepEqual(errors, [], 'Cannot audit an unparseable scanner')
+  const reads: string[] = []
+  new Visitor({
+    MemberExpression(node) {
+      const env = node.object
+      if (env.type !== 'MemberExpression' || memberKey(env) !== 'env') return
+      const runtime = env.object
+      if (runtime.type === 'Identifier' && (runtime.name === 'process' || runtime.name === 'Bun')) {
+        reads.push(memberKey(node) ?? '<computed>')
+      }
+    },
+    CallExpression(node) {
+      const helper = node.callee
+      if (
+        helper.type === 'Identifier' &&
+        /^(?:checkedEnvPath|envPath|validEnvPath)$/.test(helper.name)
+      ) {
+        reads.push(envLiteral(node.arguments[0]) ?? '<computed>')
+      }
+    },
+  }).visit(program)
+  return reads
 }
 
 function* shellEnvReads(source: string) {
@@ -212,13 +245,12 @@ function scannerPolicyIsReviewed() {
     'check-zero-edit-zones.ts:ZERO_EDIT_HARNESS_SENTINEL': 'e: Root gate strips harness overrides.',
     'check-zero-edit-zones.ts:ZERO_EDIT_BASE_REF': 'd: any nonempty value fails closed.',
     'check-zero-edit-zones.ts:GITHUB_REPOSITORY': 'c: CI identity paired with the marker.',
-    'deny-upstream-push.ts:<computed>': 'd: DENY_UPSTREAM_URL_SUBSTRINGS only adds denied URLs.',
-    'lib/physical-path.ts:<computed>': 'b: validates path and Git runtime environment values.',
+    'deny-upstream-push.ts:DENY_UPSTREAM_URL_SUBSTRINGS': 'd: only adds denied URLs.',
     'lib/physical-path.ts:PATH': 'b: ordered executable lookup and child runtime location.',
     'lib/physical-path.ts:PWD': 'b: used only when it names the actual working directory.',
     'lib/physical-path.ts:CDPATH': 'd: rejects ambiguous directory operands.',
     'lib/physical-path.ts:SHELLOPTS': 'd: rejects ambiguous physical-mode overrides.',
-    'pre-push-validate.ts:<computed>': 'b: validates the active TMPDIR, TMP, or TEMP location.',
+    'pre-push-validate.ts:TMPDIR': 'b: scratch location for parallel lane output.',
     'resolve-tree-identity.ts:GITHUB_REPOSITORY': 'c: CI identity paired with the marker.',
     'extract-compose-proof.ts:KIT_MIG_DIR': 'a: set for the proof child from the tree root.',
     'check-lock-ranges.ts:ROOT_GATE_INVOKER_BUN_OPTIONS': 'e: recorded by gateEnv for audit.',
@@ -252,7 +284,8 @@ function scannerPolicyIsReviewed() {
   for (const path of scannerSourcePaths()) {
     for (const name of inheritedEnvReads(path)) {
       const entry = `${path}:${name}`
-      if (Object.hasOwn(allowed, entry)) unused.delete(entry)
+      if (portedScannerSources.includes(path) && name === '<computed>') missing.add(entry)
+      else if (Object.hasOwn(allowed, entry)) unused.delete(entry)
       else if (
         portedScannerSources.includes(path) ||
         !(isRootEnvName(name) || isQualityGateEnvName(name) || stripped.has(name))
@@ -284,8 +317,16 @@ function policyGuardRecognizesAliasesAndLookups() {
     ['<computed>', 'EXTRA_MODE', '<computed>'],
   )
   assert.deepEqual(
-    [...portEnvReads("checkedEnvPath('PWD'); envPath('ZERO_EDIT_ROOT'); checkedEnvPath(name)")],
-    ['PWD', 'ZERO_EDIT_ROOT'],
+    portEnvReads(`
+      const key = 'RIPGREP_CONFIG_PATH'
+      checkedEnvPath(key)
+      checkedEnvPath( /* comment */ "PWD")
+      validEnvPath('GITHUB_REPOSITORY', repo)
+      process.env[key]
+      Bun['env']?.[key]
+      Bun.env['TMPDIR']
+    `),
+    ['<computed>', 'PWD', 'GITHUB_REPOSITORY', '<computed>', '<computed>', 'TMPDIR'],
   )
   assert.deepEqual(
     [...shellEnvReads(`LOCAL_MODE=fixed\necho "$LOCAL_MODE" "\${INHERITED_MODE:-x}" "\${!name}"`)],

@@ -13,7 +13,6 @@ import {
   validEnvPath,
 } from './lib/physical-path'
 
-const denyEnvName = 'DENY_UPSTREAM_URL_SUBSTRINGS'
 const policyUtf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 
 // Deny under either POSIX space interpretation, regardless of the inherited locale.
@@ -170,8 +169,10 @@ function main(): number {
   if (!validArgv(3)) return invalidUtf8('remote URL')
   const [, , remoteName = '', remoteUrl = ''] = process.argv
   if (remoteName !== 'upstream') {
-    const envValue = process.env[denyEnvName] ?? ''
-    if (!validEnvPath(denyEnvName, envValue)) return invalidUtf8(denyEnvName)
+    const envValue = process.env.DENY_UPSTREAM_URL_SUBSTRINGS ?? ''
+    if (!validEnvPath('DENY_UPSTREAM_URL_SUBSTRINGS', envValue)) {
+      return invalidUtf8('DENY_UPSTREAM_URL_SUBSTRINGS')
+    }
     if (!hasDeniedUrl(root, remoteUrl, envValue)) return 0
   }
   console.error(

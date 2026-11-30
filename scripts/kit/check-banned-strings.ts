@@ -26,7 +26,12 @@ const banned = [
 ]
 const zones = 'config/kit/zero-edit-zones.json'
 const excludedDirs = ['.git', 'node_modules', 'dist', '.wrangler']
-const rgArgs = ['-n', '--hidden', ...excludedDirs.flatMap((dir) => ['--glob', `!**/${dir}/**`])]
+const rgArgs = [
+  '-n',
+  '--hidden',
+  '--no-ignore-global',
+  ...excludedDirs.flatMap((dir) => ['--glob', `!**/${dir}/**`]),
+]
 const grepArgs = ['-RInE', ...excludedDirs.map((dir) => `--exclude-dir=${dir}`)]
 
 function stat(path: string) {
@@ -65,7 +70,7 @@ async function main() {
     assertEntryPath()
     // Refuse a lossy starting directory or symlink destination before scanning.
     const start = physicalPath('.')
-    const override = checkedEnvPath('ZERO_EDIT_ROOT')
+    const override = checkedEnvPath('ZERO_EDIT_ROOT', process.env.ZERO_EDIT_ROOT)
     process.chdir(
       override ? resolveLogicalPath(override, start) : defaultLogicalRoot(import.meta.dir),
     )
@@ -88,7 +93,7 @@ async function main() {
 }
 
 function checkRgConfig() {
-  const config = checkedEnvPath('RIPGREP_CONFIG_PATH')
+  const config = checkedEnvPath('RIPGREP_CONFIG_PATH', process.env.RIPGREP_CONFIG_PATH)
   if (!config) return
   try {
     physicalPath(config)

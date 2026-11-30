@@ -53,25 +53,37 @@ function originalEnvPath(name: string): Buffer | undefined {
 }
 
 export function validEnvPath(name: string, value: string): boolean {
+  return matchesOriginalEnvValue(name, value)
+}
+
+function matchesOriginalEnvValue(name: string, value: string): boolean {
   return !value.includes('\uFFFD') || originalEnvPath(name)?.equals(Buffer.from(value)) === true
 }
 
-export function checkedEnvPath(name: string): string | undefined {
-  const value = process.env[name]
-  if (value !== undefined && !validEnvPath(name, value)) {
-    throw new Error(`non-UTF-8 path in ${name}`)
+export function checkedEnvPath(
+  name: string,
+  value: string | undefined,
+  onInvalid?: (message: string) => never,
+): string | undefined {
+  if (value !== undefined && !matchesOriginalEnvValue(name, value)) {
+    const message = `non-UTF-8 path in ${name}`
+    if (onInvalid) onInvalid(message)
+    throw new Error(message)
   }
   return value
 }
 
 export function assertChildPath(): void {
   // Even an absolute executable can resolve tools via its inherited PATH.
-  checkedEnvPath('PATH')
+  checkedEnvPath('PATH', process.env.PATH)
 }
 
 export function assertGitEnv(): void {
-  for (const name of Object.keys(process.env)) {
-    if (name.startsWith('GIT_')) checkedEnvPath(name)
+  // Git consumes the whole GIT_* family; validate it without selecting individual overrides.
+  for (const [name, value] of Object.entries(process.env)) {
+    if (name.startsWith('GIT_') && value !== undefined && !matchesOriginalEnvValue(name, value)) {
+      throw new Error(`non-UTF-8 path in ${name}`)
+    }
   }
 }
 
@@ -163,7 +175,7 @@ export function assertEntryPath(): void {
 
 // Preserve Bash's logical `cd` only when PWD names the actual, decodable cwd.
 function logicalCwd(physicalCwd = physicalPath('.')): string {
-  const pwd = checkedEnvPath('PWD')
+  const pwd = checkedEnvPath('PWD', process.env.PWD)
   if (!pwd?.startsWith('/') || pwd === physicalCwd) return physicalCwd
   let logical: ReturnType<typeof statSync>
   try {

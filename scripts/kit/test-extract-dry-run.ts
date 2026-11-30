@@ -530,13 +530,66 @@ function checkBanlistPhysicalDefault(checkout: string, expect: Expect) {
   )
 }
 
+const runBan = (dir: string, overrides: NodeJS.ProcessEnv = {}, mergeOutput = true) =>
+  run(process.execPath, [...gate.flags, ban], {
+    cwd: root,
+    env: { ...env, ZERO_EDIT_ROOT: dir, ...overrides },
+    mergeOutput,
+  })
+
+function checkBanlistGlobalIgnores(
+  ignoredRepo: string,
+  tmp: string,
+  expect: Expect,
+  suite: SelfTestSuite,
+) {
+  git(ignoredRepo, 'init', '-q')
+  write(ignoredRepo, 'packages/ban-probe.ts', 'export const leak = "share-mcp"\n')
+  git(ignoredRepo, 'add', 'packages/ban-probe.ts')
+  write(ignoredRepo, '.gitignore', '/packages/checkout-ignored.ts\n')
+  write(ignoredRepo, 'packages/checkout-ignored.ts', 'export const leak = "share-mcp"\n')
+  const home = join(tmp, 'ban-rg-home')
+  const xdgHome = join(tmp, 'ban-rg-xdg-home')
+  const xdgConfig = join(tmp, 'ban-rg-xdg-config')
+  const exclude = 'ban-probe.ts\n'
+  write(home, 'excludes', exclude)
+  git(
+    ignoredRepo,
+    'config',
+    '--file',
+    join(home, '.gitconfig'),
+    'core.excludesFile',
+    join(home, 'excludes'),
+  )
+  mkdirSync(xdgHome)
+  write(xdgConfig, 'git/ignore', exclude)
+  const hasRg = Boolean(Bun.which('rg'))
+  for (const [source, fixtureHome, configHome] of [
+    ['core.excludesFile', home, home],
+    ['XDG Git ignore', xdgHome, xdgConfig],
+  ]) {
+    const name = `banlist rejects a tracked Package file hidden by ${source} but keeps checkout ignores`
+    if (!hasRg) {
+      suite.skip(`${name} (requires rg)`)
+      continue
+    }
+    expect(
+      name,
+      () =>
+        runBan(ignoredRepo, {
+          HOME: fixtureHome,
+          XDG_CONFIG_HOME: configHome,
+          GIT_CONFIG_GLOBAL: undefined,
+          RIPGREP_CONFIG_PATH: undefined,
+        }),
+      1,
+      /packages\/ban-probe\.ts:1:.*\nBANLIST HIT: pattern \/share-mcp\/ under packages/,
+      /checkout-ignored\.ts/,
+    )
+  }
+}
+
 function banlistCases(tmp: string, expect: Expect, suite: SelfTestSuite) {
-  const runBan = (dir: string, overrides: NodeJS.ProcessEnv = {}, mergeOutput = true) =>
-    run(process.execPath, [...gate.flags, ban], {
-      cwd: root,
-      env: { ...env, ZERO_EDIT_ROOT: dir, ...overrides },
-      mergeOutput,
-    })
   function writeRg(dir: string, file: string, script: string) {
     write(dir, file, `#!/bin/sh\n${script}\n`)
     chmodSync(join(dir, file), 0o755)
@@ -549,6 +602,8 @@ function banlistCases(tmp: string, expect: Expect, suite: SelfTestSuite) {
     return dir
   }
   checkBanlistCdpath(rgFixture('cdpath'), tmp, expect)
+
+  checkBanlistGlobalIgnores(rgFixture('global-ignore'), tmp, expect, suite)
 
   for (const token of ['private_acl', 'SLUG_EXISTS', 'share-mcp']) {
     for (const test of [false, true]) {

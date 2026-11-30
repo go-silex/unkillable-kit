@@ -206,7 +206,9 @@ function main(): number {
   try {
     cwd = physicalPath('.')
     assertEntryPath()
-    root = checkedEnvPath('TS_MAJOR_ROOT') || defaultLogicalRoot(import.meta.dirname)
+    root =
+      checkedEnvPath('TS_MAJOR_ROOT', process.env.TS_MAJOR_ROOT) ||
+      defaultLogicalRoot(import.meta.dirname)
   } catch (cause) {
     error(String(cause))
     return 1

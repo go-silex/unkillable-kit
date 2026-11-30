@@ -343,7 +343,7 @@ function directoryRoot(path: string): string | undefined {
 }
 
 function resolveBarRoot(cwd: string): string {
-  const override = checkedEnvPath('BAR_SSOT_ROOT')
+  const override = checkedEnvPath('BAR_SSOT_ROOT', process.env.BAR_SSOT_ROOT)
   const requestedRoot = override || defaultLogicalRoot(import.meta.dir)
   // Bash checked the literal path but ran the plans after a logical cd.
   const planRoot = override ? resolveLogicalPath(override, cwd) : undefined

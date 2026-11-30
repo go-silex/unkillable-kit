@@ -1,5 +1,5 @@
 import { closeSync, createReadStream, mkdtempSync, openSync, rmSync } from 'node:fs'
-import { constants, tmpdir } from 'node:os'
+import { constants } from 'node:os'
 import { join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import {
@@ -90,13 +90,9 @@ function selectTooling(bun: string, updates: string): number {
 }
 
 function checkedTempRoot(): string | undefined {
-  // os.tmpdir uses the first nonempty override. Unused overrides must not affect a push.
-  const temp = (process.platform === 'win32' ? ['TEMP', 'TMP'] : ['TMPDIR', 'TMP', 'TEMP']).find(
-    (name) => process.env[name],
-  )
+  // Match the shell scratch policy: only TMPDIR overrides /tmp.
   try {
-    if (temp) checkedEnvPath(temp)
-    return physicalPath(tmpdir())
+    return physicalPath(checkedEnvPath('TMPDIR', process.env.TMPDIR) || '/tmp')
   } catch (error) {
     console.log(
       `pre-push: refusing push: ${error instanceof Error ? error.message : String(error)}`,

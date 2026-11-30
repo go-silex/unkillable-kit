@@ -756,12 +756,14 @@ sleep "\${FIXTURE_SCAN_HOLD:-0}"
       },
     )
   }
-  for (const variable of ['TMPDIR', 'TMP', 'TEMP']) {
-    const rejected = directWithTemp(`export ${variable}="$1/temp-"$'\\xff'`, '8')
-    assert.equal(rejected.code, 1, rejected.stdout + rejected.stderr)
-    assertOutput(rejected.stdout, `non-UTF-8 path in ${variable}`)
-    assert.ok(!(existsSync(join(meet, 'full')) || existsSync(join(meet, 'tooling'))))
-  }
+  const fallback = directWithTemp('export TMP="$1/missing-tmp" TEMP="$1/missing-temp"', '8')
+  assert.equal(fallback.code, 0, fallback.stdout + fallback.stderr)
+  assert.ok(existsSync(join(meet, 'full.ended')) && existsSync(join(meet, 'tooling.ended')))
+
+  const rejected = directWithTemp(`export TMPDIR="$1/temp-"$'\\xff'`, '8')
+  assert.equal(rejected.code, 1, rejected.stdout + rejected.stderr)
+  assertOutput(rejected.stdout, 'non-UTF-8 path in TMPDIR')
+  assert.ok(!(existsSync(join(meet, 'full')) || existsSync(join(meet, 'tooling'))))
   const linkedTemp = directWithTemp(
     `raw="$1/linked-target-"$'\\xff'; mkdir "$raw"; ln -s "$raw" "$1/linked-temp"; export TMPDIR="$1/linked-temp"`,
     '8',

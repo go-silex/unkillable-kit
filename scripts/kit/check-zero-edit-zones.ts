@@ -62,10 +62,12 @@ try {
 } catch (error) {
   die(errorMessage(error))
 }
-const rootOverride = envPath('ZERO_EDIT_ROOT')
+const rootOverride = checkedEnvPath('ZERO_EDIT_ROOT', process.env.ZERO_EDIT_ROOT, die)
 const root = enterRoot(rootOverride)
 
-const zonesFile = envPath('ZERO_EDIT_ZONES_FILE') || 'config/kit/zero-edit-zones.json'
+const zonesFile =
+  checkedEnvPath('ZERO_EDIT_ZONES_FILE', process.env.ZERO_EDIT_ZONES_FILE, die) ||
+  'config/kit/zero-edit-zones.json'
 let zonesIsFile = false
 try {
   zonesIsFile = statSync(zonesFile).isFile()
@@ -79,8 +81,9 @@ if (rootOverride && !isAbsolute(rootOverride)) {
 }
 
 const modeEnv = process.env.ZERO_EDIT_MODE || ''
+const sentinelValue = process.env.ZERO_EDIT_HARNESS_SENTINEL
 const sentinel =
-  (modeEnv ? envPath('ZERO_EDIT_HARNESS_SENTINEL') : process.env.ZERO_EDIT_HARNESS_SENTINEL) || ''
+  (modeEnv ? checkedEnvPath('ZERO_EDIT_HARNESS_SENTINEL', sentinelValue, die) : sentinelValue) || ''
 const preflightArg = process.argv[2] || ''
 // Preserve the environment seen by Git children and the verified renderer.
 Object.assign(process.env, {
@@ -104,14 +107,6 @@ function errorMessage(error: unknown): string {
 function die(msg: string): never {
   console.error(`check-zero-edit-zones: ${msg}`)
   process.exit(1)
-}
-
-function envPath(name: string): string | undefined {
-  try {
-    return checkedEnvPath(name)
-  } catch (error) {
-    die(errorMessage(error))
-  }
 }
 
 function enterRoot(override: string | undefined): string {
