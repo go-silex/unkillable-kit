@@ -396,7 +396,7 @@ test('METADATA_UNAVAILABLE: no publish time in the packument', async () => {
   assert.deepEqual(codes(v), ['METADATA_UNAVAILABLE'])
 })
 
-test('REGENERATE_TYPES: any wrangler change is withheld with the regenerate instruction', async () => {
+test('REGENERATE_TYPES: any wrangler change is withheld with the instruction for every Worker App', async () => {
   const p = clone(basePackuments)
   p.wrangler = {
     time: { '4.141.0': '2026-08-01T00:00:00Z', '4.147.0': '2026-09-01T00:00:00Z' },
@@ -409,7 +409,13 @@ test('REGENERATE_TYPES: any wrangler change is withheld with the regenerate inst
     packuments: p,
   })
   assert.deepEqual(codes(v), ['REGENERATE_TYPES'])
-  assert.match(v.reasons[0]?.detail as string, /runtime types must be regenerated/)
+  const detail = v.reasons[0]?.detail as string
+  assert.match(detail, /runtime types must be regenerated/)
+  assert.match(
+    detail,
+    /`bun run types` in every Worker App that commits `worker-configuration\.d\.ts`/,
+  )
+  assert.doesNotMatch(detail, /apps\//, 'the instruction names no hard-coded App list')
 })
 
 test('a nested instance moving onto a version the lock already holds adds nothing new to judge', async () => {
