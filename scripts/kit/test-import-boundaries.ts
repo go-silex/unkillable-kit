@@ -1,25 +1,30 @@
+import './lib/hermetic-git-preload'
+
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { hermeticGitEnv } from './lib/hermetic-git'
 import { chomp, createSuite, run, tempDir } from './lib/self-test'
 
 const scanner = join(import.meta.dir, 'check-import-boundaries.ts')
 const config = join(import.meta.dir, '../../config/kit/bunfig.gates.toml')
 assert.ok(existsSync(scanner), `missing ${scanner}`)
-const env = { ...process.env }
-delete env.GIT_DIR
-delete env.GIT_WORK_TREE
-delete env.GIT_COMMON_DIR
+const env = hermeticGitEnv()
+const identity = ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid']
 
 const suite = createSuite('CP-IMPORT self-test')
 
+function scan(root: string) {
+  const { code, stdout } = run('bun', ['--no-env-file', `--config=${config}`, 'run', scanner], {
+    env: { ...env, IMPORT_BOUNDARY_ROOT: root },
+    mergeOutput: true,
+  })
+  return { code, output: chomp(stdout) }
+}
+
 function assertCase(name: string, expected: number, root: string, marker?: string) {
   suite.test(name, () => {
-    const { code, stdout } = run('bun', ['--no-env-file', `--config=${config}`, 'run', scanner], {
-      env: { ...env, IMPORT_BOUNDARY_ROOT: root },
-      mergeOutput: true,
-    })
-    const output = chomp(stdout)
+    const { code, output } = scan(root)
     assert.equal(code, expected, output)
     // Evaluate the BRE-compatible markers one LF-delimited line at a time, as grep did.
     if (marker) {
@@ -30,6 +35,12 @@ function assertCase(name: string, expected: number, root: string, marker?: strin
       )
     }
   })
+}
+
+function git(tree: string, ...args: string[]) {
+  const { code, stdout, stderr } = run('git', args, { cwd: tree, env })
+  assert.equal(code, 0, stderr)
+  return chomp(stdout)
 }
 
 function put(base: string, relativePath: string, contents: string) {
@@ -51,6 +62,11 @@ function seedWorkspace(base: string) {
     'config/kit/zero-edit-zones.json',
     '{ "protected_prefixes": ["packages/", "apps/example-api/", "apps/example-web/", "apps/mcp-example/", "apps/starter-api/"] }\n',
   )
+  // The generated output the Kit's own .gitignore keeps untracked.
+  put(base, '.gitignore', 'node_modules/\ndist/\ncoverage/\n.turbo/\n.wrangler/\n')
+  // The gate lists files with Git; a user's ignore file must not change what a fixture holds.
+  git(base, '-c', 'init.defaultBranch=main', 'init', '-q')
+  git(base, 'config', 'core.excludesFile', '/dev/null')
 }
 
 console.log('== CP-IMPORT self-test ==')
@@ -519,6 +535,134 @@ import '@kit/core/tool/exact'
   assertCase('11d R7 synthetic, Product, network URL, local and ignored paths → 0', 0, r7ok)
   rmSync(join(r7ok, 'config/kit/zero-edit-zones.json'))
   assertCase('11e R7 without zones fails closed → 2', 2, r7ok, 'zero-edit-zones.json')
+
+  // --- Every rule reads what Git tracks or would track, whatever the directory is named ---
+  const forbidden = "import { api } from '@kit/example-api'\n"
+  const nested = join(tmp, 'nested')
+  seedWorkspace(nested)
+  const planted = [
+    ['R1', 'packages/core/src/build/r1.ts', forbidden],
+    ['R2', 'packages/core/src/build/r2.ts', "import '../../../../apps/example-api/src/index'\n"],
+    ['R3', 'apps/example-web/src/build/r3.ts', forbidden],
+    ['R4', 'apps/example-web/src/build/r4.ts', "import { env } from 'cloudflare:workers'\n"],
+    ['R5', 'apps/example-api/src/build/r5.ts', "import { LoginForm } from '@kit/auth/react'\n"],
+    ['R6', 'packages/core/src/build/r6.ts', `${hostedImport}\n`],
+  ]
+  for (const [, file, source] of planted) put(nested, file, source)
+  git(nested, 'add', '--', ...planted.map(([, file]) => file))
+  for (const [rule, file] of planted)
+    assertCase(
+      `12a ${rule} tracked file in a nested build directory → 1`,
+      1,
+      nested,
+      `^${rule} ${file}:1 → `,
+    )
+  put(nested, 'packages/core/src/build/untracked.ts', forbidden)
+  assertCase(
+    '12b untracked file that no ignore rule covers → 1',
+    1,
+    nested,
+    '^R1 packages/core/src/build/untracked.ts:1 → ',
+  )
+
+  const named = join(tmp, 'named')
+  seedWorkspace(named)
+  const outputNames = ['dist', 'coverage', '.turbo', '.wrangler', 'node_modules']
+  for (const name of outputNames) put(named, `packages/core/src/${name}/r1.ts`, forbidden)
+  put(named, 'apps/example-web/dist/r4.ts', "import 'cloudflare:workers'\n")
+  put(named, 'packages/core/src/dist/r7.ts', "export const app = '../../../../apps/starter-api'\n")
+  git(named, 'add', '--force', '--', 'packages', 'apps')
+  for (const name of outputNames)
+    assertCase(
+      `12c R1 tracked file in an ignored ${name} directory → 1`,
+      1,
+      named,
+      `^R1 packages/core/src/${name}/r1.ts:1 → `,
+    )
+  assertCase(
+    '12c R4 tracked file in an App dist → 1',
+    1,
+    named,
+    '^R4 apps/example-web/dist/r4.ts:1 → ',
+  )
+  assertCase(
+    '12c R7 tracked file in a nested dist → 1',
+    1,
+    named,
+    '^R7 packages/core/src/dist/r7.ts:1 → ',
+  )
+
+  // --- Output Git ignores is not source, at any depth ---
+  const output = join(tmp, 'output')
+  seedWorkspace(output)
+  put(output, 'apps/example-web/dist/assets/index.js', "import 'cloudflare:workers'\n")
+  put(output, 'apps/example-api/src/fixtures/.wrangler/tmp/bundle.js', "import '@kit/auth/react'\n")
+  put(output, 'packages/core/.turbo/cache.ts', forbidden)
+  put(output, 'packages/core/node_modules/dep/index.js', forbidden)
+  put(output, 'packages/core/src/coverage/report.js', forbidden)
+  assertCase('12d ignored generated output → 0', 0, output)
+  git(output, 'add', '--force', '--', 'apps/example-web/dist/assets/index.js')
+  assertCase(
+    '12e the same output once tracked → 1',
+    1,
+    output,
+    '^R4 apps/example-web/dist/assets/index.js:1 → ',
+  )
+
+  // --- A listed directory link is walked, its tool output and dependencies left out ---
+  const linked = join(tmp, 'linked')
+  seedWorkspace(linked)
+  put(linked, 'shared/build/bad.ts', forbidden)
+  put(linked, 'shared/dist/out.js', forbidden)
+  symlinkSync('../../../shared', join(linked, 'packages/core/src/linked'), 'dir')
+  git(linked, 'add', '--', 'packages/core/src/linked')
+  assertCase(
+    '12f directory link walked → 1',
+    1,
+    linked,
+    '^R1 packages/core/src/linked/build/bad.ts:1',
+  )
+  assertCase('12f output inside the link left out', 1, linked, 'import-boundary: 1 violation')
+
+  // --- A linked worktree and a shallow clone check the same files as their origin ---
+  const origin = join(tmp, 'origin')
+  seedWorkspace(origin)
+  git(origin, 'add', '--all')
+  git(origin, ...identity, 'commit', '-qm', 'seed')
+  put(origin, 'packages/core/src/build/r1.ts', forbidden)
+  put(origin, 'apps/example-web/src/coverage/r4.ts', "import 'cloudflare:workers'\n")
+  git(origin, 'add', '--force', '--all')
+  git(origin, ...identity, 'commit', '-qm', 'plant')
+  const worktree = join(tmp, 'origin-worktree')
+  git(origin, 'worktree', 'add', '-q', '--detach', worktree)
+  const shallow = join(tmp, 'origin-shallow')
+  git(tmp, 'clone', '-q', '--depth', '1', `file://${origin}`, shallow)
+  suite.test('12g linked worktree and shallow clone report what their origin reports → 1', () => {
+    assert.equal(git(shallow, 'rev-parse', '--is-shallow-repository'), 'true')
+    const report = (root: string) => {
+      const { code, output } = scan(root)
+      // The first line names the root.
+      return { code, findings: output.split('\n').slice(1) }
+    }
+    const expected = report(origin)
+    assert.equal(expected.code, 1, expected.findings.join('\n'))
+    for (const marker of [
+      'R1 packages/core/src/build/r1.ts:1 ',
+      'R4 apps/example-web/src/coverage/r4.ts:1 ',
+    ])
+      assert.ok(
+        expected.findings.some((line) => line.startsWith(marker)),
+        `${marker}\n${expected.findings.join('\n')}`,
+      )
+    assert.deepEqual(report(worktree), expected)
+    assert.deepEqual(report(shallow), expected)
+  })
+
+  // --- No Git work tree fails closed ---
+  const nogit = join(tmp, 'nogit')
+  seedWorkspace(nogit)
+  rmSync(join(nogit, '.git'), { recursive: true })
+  assertCase('12h no Git work tree → 2', 2, nogit, 'git ls-files')
 } finally {
   rmSync(tmp, { recursive: true, force: true })
 }
