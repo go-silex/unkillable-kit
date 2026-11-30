@@ -1,4 +1,4 @@
-import { z } from '@hono/zod-openapi'
+import * as z from 'zod'
 
 /** Extra keys (`allowedTools`, `grant`) fail closed — grant is minted server-side. */
 export const createPlanBodySchema = z.object({ yaml: z.string() }).strict()

@@ -1,0 +1,24 @@
+diff --git a/dist/index.mjs b/dist/index.mjs
+index bf8af0981d93f3029a5d83429c097e1484d0e30e..164f25ead1e989b3b14126732793cccac5d2ca86 100644
+--- a/dist/index.mjs
++++ b/dist/index.mjs
+@@ -4,6 +4,7 @@ import { Hono } from "hono";
+ import { HTTPException } from "hono/http-exception";
+ import { mergePath } from "hono/utils/url";
+ import { z } from "zod";
++import * as zodNamespace from "zod";
+ //#region src/zod-typeguard.ts
+ function isObject(x) {
+ 	return typeof x === "object" && x !== null;
+@@ -262,7 +263,10 @@ const createRoute = (routeConfig) => {
+ 	};
+ 	return Object.defineProperty(route, "getRoutingPath", { enumerable: false });
+ };
+-extendZodWithOpenApi(z);
++// Kit patch: `z` passed as a value makes bundlers keep every Zod export, locales included.
++// The extension reads only `ZodType`; the `z` export below is unchanged.
++// Upstream: honojs/middleware#2286. Remove this patch at the first release that ships the change.
++extendZodWithOpenApi({ ZodType: zodNamespace.ZodType });
+ function addBasePathToDocument(document, basePath) {
+ 	const updatedPaths = {};
+ 	Object.keys(document.paths).forEach((path) => {

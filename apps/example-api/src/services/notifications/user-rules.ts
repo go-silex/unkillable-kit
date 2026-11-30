@@ -1,8 +1,8 @@
-import { z } from '@hono/zod-openapi'
 import { AppError, decodeListCursor, takeListPage } from '@kit/core'
 import { resolveUserNotification, type UserRule } from '@kit/notifications'
 import type { InboxScope } from '@kit/notifications/repos'
 import type { ListQuery } from '@kit/types'
+import * as z from 'zod'
 import type { KitDb } from '../../lib/db-type'
 import { notificationsDogfoodRegistry } from '../../lib/notifications-dogfood'
 import {

@@ -1,4 +1,4 @@
-import { z } from '@hono/zod-openapi'
+import * as z from 'zod'
 import { notificationPageQuerySchema, orgParamsSchema, rowIdSchema } from './shared.schemas'
 
 export const inboxQuerySchema = notificationPageQuerySchema.extend({
