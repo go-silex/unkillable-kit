@@ -9,9 +9,11 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
+import { readCatalog } from './lib/kit-schema-input'
 
 const ROOT = resolve(process.env.EXTRACT_ROOT ?? join(import.meta.dirname, '../..'))
-const MIG_DIR = join(ROOT, 'apps/example-api/migrations')
+/** The Kit SQL source the catalog names (ADR-0027 D9), not an App journal. */
+const MIG_DIR = join(ROOT, readCatalog(join(ROOT, 'config/kit/kit-schema-modules.json')).sourceRoot)
 const API_PKG = join(ROOT, 'apps/example-api/package.json')
 const requireApi = createRequire(API_PKG)
 

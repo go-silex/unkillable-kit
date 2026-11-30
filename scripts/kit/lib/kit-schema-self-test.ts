@@ -84,12 +84,13 @@ export interface SchemaFixtures {
 
 export function setupSchemaFixtures(root: string, tmp: string, entry: string): SchemaFixtures {
   const flags = createGateLaunch(root, entry).flags
-  const kitSql = join(root, 'apps/example-api/migrations')
   const catalogPath = join(root, 'config/kit/kit-schema-modules.json')
   const { modules, source_root: sourceRoot } = JSON.parse(readFileSync(catalogPath, 'utf8')) as {
     modules: SchemaModule[]
     source_root: string
   }
+  // The SQL source is the catalog's source_root (ADR-0027 D9), never an App journal.
+  const kitSql = join(root, sourceRoot)
   const fixtureRoot = join(tmp, 'kit-root')
   const scriptPath = 'scripts/kit/kit-schema-sync.ts'
   for (const path of [

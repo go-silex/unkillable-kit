@@ -3,13 +3,16 @@ title: 'ADR-0012 — Kernel persistence + request-context stratum'
 status: accepted
 normative: true
 date: 2026-08-24
-amended: 2026-11-21
+amended: 2026-11-30
 axial: false
 supersedes_notes: >
   2026-11-21: the package migration sketches this ADR compared against are gone
   (`packages/*/migrations` hold a README only); D1, Option B and the anti-pattern
   now describe them as history. D6 defers the default selection to ADR-0008 D4.
   No decision changed.
+  2026-11-30: ADR-0027 tranche 0 — the scope, Option C and D1 name
+  `packages/db/kit-schema/*` as the Kit SQL source; the example-api journal keeps
+  byte-identical copies.
 related:
   - docs/kit/architecture/adr/0001-primary-axis-packages-compose-apps.md
   - docs/kit/architecture/adr/0003-multi-tenant-rbac-modules.md
@@ -30,7 +33,7 @@ summary: 'Applied SQL + `@kit/auth/hono` are the persist/request-context kernel'
 **Implemented:** [Roxabi/roxabi-boilerplate-cf#142](https://github.com/Roxabi/roxabi-boilerplate-cf/issues/142) schema/repos/hono, [Roxabi/roxabi-boilerplate-cf#143](https://github.com/Roxabi/roxabi-boilerplate-cf/issues/143) `@kit/flows/run`, [Roxabi/roxabi-boilerplate-cf#144](https://github.com/Roxabi/roxabi-boilerplate-cf/issues/144) compose proof.
 Parent [Roxabi/roxabi-boilerplate-cf#137](https://github.com/Roxabi/roxabi-boilerplate-cf/issues/137) closed. This ADR is the decision, not the move.
 
-This decision covers capability-owned persistence, request context and the FlowRun driver. The catalog identifies kit SQL by module ID and hash; the example API journal supplies its applied bytes. `packages/*/migrations` are never an apply source.
+This decision covers capability-owned persistence, request context and the FlowRun driver. The catalog identifies Kit SQL by module ID and hash; `@kit/db` holds the source bytes, and the Example API applies identical journal copies. `packages/*/migrations` are never an apply source.
 
 ## Problem
 
@@ -51,13 +54,13 @@ Keeping generic tables, org middleware and the FlowRun driver inside the dogfood
 ### Option C — Catalog applied kit-generic bytes and expand existing schema/hono surfaces (chosen)
 
 - **Pros:** applied FK/types win; polarity matches `@kit/auth/schema` + `./react`; `@kit/db` stays handle-only
-- **Cons:** the dogfood journal remains the source and Wrangler apply path until a separately decided retarget
+- **Cons:** the dogfood journal remains the Wrangler apply path; ADR-0027 moved the source
 
 ## Decision
 
 ### D1 — Applied bytes and catalog identity (S5)
 
-The catalog `config/kit/kit-schema-modules.json` is the source of module IDs, source paths and SHA-256 pins. Its current kit SQL source is the applied `apps/example-api/migrations/*` journal, which Wrangler also uses.
+The catalog `config/kit/kit-schema-modules.json` is the source of module IDs, source paths and SHA-256 pins. Its Kit SQL source is `packages/db/kit-schema/*` (ADR-0027 D9); the `example-api` journal that Wrangler applies keeps byte-identical copies.
 `kit-schema-sync` verifies those catalogued bytes and appends them to each product's own journal; local journal filenames are not kit identity. Do not rewrite applied files or reuse a published module ID for changed bytes.
 
 `packages/*/migrations` hold a README only; the sketches were removed. They are not the product apply path or a hash source. Never add or apply package SQL that loses composite `(plan_id, org_id)`. Retargeting Wrangler requires a separate accepted decision.

@@ -22,6 +22,7 @@ const prefixes = [
   'docs/kit/',
   'packages/auth/',
   'apps/example-api/migrations/',
+  'packages/db/kit-schema/',
 ]
 const files = [
   'lefthook.yml',

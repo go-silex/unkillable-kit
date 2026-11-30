@@ -33,7 +33,7 @@ import { lifecycleFixtures } from './lib/lifecycle-self-test'
 const root = resolve(import.meta.dir, '../..')
 await lifecycleFixtures(import.meta.path, root, 'kit-schema-sync', (tmp, suite, env) => {
   const fixtures = setupSchemaFixtures(root, tmp, import.meta.path)
-  const { app, copy, git, inventory, invoke, kitSql, modules, sourceRoot } = fixtures
+  const { app, copy, fixtureRoot, git, inventory, invoke, kitSql, modules, sourceRoot } = fixtures
   const core = modules.filter((m) => m.set === 'core')
   const seed = (dir: string, ...args: string[]) => {
     const result = invoke(dir, args)
@@ -207,7 +207,7 @@ await lifecycleFixtures(import.meta.path, root, 'kit-schema-sync', (tmp, suite, 
       expectedSql(
         'rate_limit_audit',
         join(kitSql, '0010_rate_limit_audit.sql'),
-        'apps/example-api/migrations/0010_rate_limit_audit.sql',
+        `${sourceRoot}/0010_rate_limit_audit.sql`,
       ),
     )
   })
@@ -268,39 +268,56 @@ await lifecycleFixtures(import.meta.path, root, 'kit-schema-sync', (tmp, suite, 
     }
     assert.deepEqual(
       readFileSync(join(dir, 'migrations/0001_kit_init.sql')),
-      expectedSql(
-        'init',
-        join(kitSql, '0001_init.sql'),
-        'apps/example-api/migrations/0001_init.sql',
-      ),
+      expectedSql('init', join(kitSql, '0001_init.sql'), `${sourceRoot}/0001_init.sql`),
     )
   })
 
   const a8 = app('case8')
   suite.test('8 empty --modules exits 1', () => refused(a8, /empty/, '--modules', ''))
   suite.test('9 unknown set exits 1', () => refused(a8, /unknown module set/, '--modules', 'nope'))
-  const kitCount = sqlNames(kitSql).length
-  suite.test('10 refuse --app apps/example-api', () => {
-    refused(
-      resolve(kitSql, '..'),
-      /refuse kit app apps\/example-api \(applied SSoT\)/,
-      '--modules',
-      'core',
-    )
-    assert.equal(sqlNames(kitSql).length, kitCount)
-    assert.ok(!existsSync(join(root, 'apps/example-api', manifestName)))
-  })
+  // Kit Apps are refused by their zones name, proven on fixture dirs under the fixture Kit root.
+  // The fixture example-api journal holds byte-identical copies of the source, as the Kit's does.
+  const fixtureJournal = join(fixtureRoot, 'apps/example-api/migrations')
+  mkdirSync(fixtureJournal, { recursive: true })
+  for (const file of sqlNames(kitSql)) copyFileSync(join(kitSql, file), join(fixtureJournal, file))
+  for (const name of ['example-web', 'mcp-example'])
+    mkdirSync(join(fixtureRoot, 'apps', name, 'migrations'), { recursive: true })
+  // The catalog as it stood before ADR-0027 moved the source out of the journal.
+  const preMoveCatalog = join(fixtureRoot, 'pre-move-catalog.json')
+  writeJson(preMoveCatalog, { version: 1, source_root: 'apps/example-api/migrations', modules })
+  const refusedKitApp = (target: string, name: string) => {
+    const dir = join(fixtureRoot, 'apps', name)
+    const before = treeDigest(dir)
+    const result = invoke(target, ['--modules', 'core'], { catalog: preMoveCatalog })
+    assert.equal(result.code, 1, result.stdout)
+    assert.match(result.stdout, new RegExp(`refuse kit app apps/${name} \\(applied SSoT\\)`))
+    assert.deepEqual(treeDigest(dir), before)
+    assert.ok(!existsSync(join(dir, manifestName)))
+  }
+  suite.test('10 refuse --app <Kit root>/apps/example-api', () =>
+    refusedKitApp(join(fixtureRoot, 'apps/example-api'), 'example-api'),
+  )
   for (const name of ['example-api', 'example-web', 'mcp-example']) {
     suite.test(`10b refuse --app apps/${name} (relative)`, () => {
-      refused(
-        `apps/${name}`,
-        new RegExp(`refuse kit app apps/${name} \\(applied SSoT\\)`),
-        '--modules',
-        'core',
-      )
-      if (name === 'example-api') assert.equal(sqlNames(kitSql).length, kitCount)
+      assert.ok(!existsSync(join(tmp, 'apps')))
+      refusedKitApp(`apps/${name}`, name)
     })
   }
+  suite.test('43 a Product synced before the source move passes --check unchanged', () => {
+    const dir = app('case43')
+    const synced = invoke(dir, ['--modules', 'all'], { catalog: preMoveCatalog })
+    assert.equal(synced.code, 0, synced.stdout)
+    assert.equal(
+      readFileSync(join(dir, 'migrations/0001_kit_init.sql'), 'utf8').split('\n')[2],
+      '-- kit-source: apps/example-api/migrations/0001_init.sql',
+    )
+    const before = treeDigest(dir)
+    for (const args of [['--check'], []]) {
+      const result = invoke(dir, ['--modules', 'all', ...args])
+      assert.equal(result.code, 0, result.stdout)
+      assert.deepEqual(treeDigest(dir), before)
+    }
+  })
   suite.test('11b --modules all,nope exits 1', () =>
     refused(a8, /unknown module set/, '--modules', 'all,nope'),
   )
@@ -465,17 +482,18 @@ await lifecycleFixtures(import.meta.path, root, 'kit-schema-sync', (tmp, suite, 
   suite.test('relative app refuses ambiguous CDPATH before a Kit root fallback', () => {
     const target = 'apps/example-api'
     assert.ok(!existsSync(join(tmp, target)))
-    assert.ok(existsSync(join(root, target)))
+    assert.ok(existsSync(join(fixtureRoot, target)))
     for (const [operand, cdpath, diagnostic] of [
       [target, tmp, `ambiguous under CDPATH: ${target}; use ./${target} or an absolute path`],
       [`./${target}`, tmp, 'refuse kit app apps/example-api (applied SSoT)'],
       [target, '', 'refuse kit app apps/example-api (applied SSoT)'],
     ] as const) {
-      const result = rawInvocation('export CDPATH=$1; shift; exec "$@"', [
+      const result = rawInvocation('export CDPATH=$1 KIT_SCHEMA_CATALOG=$2; shift 2; exec "$@"', [
         cdpath,
+        preMoveCatalog,
         process.execPath,
         ...schemaFlags,
-        schemaScript,
+        join(fixtureRoot, 'scripts/kit/kit-schema-sync.ts'),
         '--app',
         operand,
         '--modules',

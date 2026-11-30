@@ -1,5 +1,5 @@
-import { readFileSync } from 'node:fs'
 import type { KitD1Database } from '@kit/db'
+import { readKitSchemaSql } from '@kit/db/kit-schema'
 import { createSqliteD1 } from '@kit/db/testing'
 import Database from 'better-sqlite3'
 import { expect, type Mock, onTestFinished, vi } from 'vitest'
@@ -48,12 +48,7 @@ async function setup(firstParty: boolean, baseURL = ORIGIN): Promise<LoginFlowFi
     '0027_better_auth_oidc_provider.sql',
     '0028_better_auth_oidc_fresh_login.sql',
   ]) {
-    sqlite.exec(
-      readFileSync(
-        new URL(`../../../../apps/example-api/migrations/${migration}`, import.meta.url),
-        'utf8',
-      ),
-    )
+    sqlite.exec(readKitSchemaSql(migration))
   }
   const send = vi.fn<AuthEmailPort['send']>(async () => ({ ok: true, transport: 'log' }))
   const database = createSqliteD1(sqlite)

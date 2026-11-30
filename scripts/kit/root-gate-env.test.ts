@@ -596,6 +596,7 @@ const scannerFiles = [
   'lib/kit-apps.ts',
   'lib/physical-path.ts',
   'check-migrations-contract.ts',
+  'lib/kit-schema-input.ts',
   'lib/kit-schema-payload.ts',
   'check-tsconfig-orphans.ts',
   'check-lock-ranges.ts',
@@ -910,7 +911,7 @@ function scannerOverridesDoNotReachTasks() {
       join(fixture, 'packages/import-probe.ts'),
       "import { api } from '../apps/example-api/probe'\nexport { api }\n",
     )
-    scannerParity(fixture, env, 'import-boundary', /import-boundary: 1 violation/, [
+    scannerParity(fixture, env, 'import-boundary', /import-boundary: 2 violation/, [
       { IMPORT_BOUNDARY_ROOT: empty },
     ])
     writeFileSync(join(fixture, '.github/workflows/ci.yml'), 'jobs: {}\n')

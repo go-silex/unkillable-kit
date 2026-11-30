@@ -1,5 +1,5 @@
-import { readFileSync } from 'node:fs'
 import { oauthProvider } from '@better-auth/oauth-provider'
+import { readKitSchemaSql } from '@kit/db/kit-schema'
 import Database from 'better-sqlite3'
 import { getTableConfig } from 'drizzle-orm/sqlite-core'
 import { describe, expect, it } from 'vitest'
@@ -14,15 +14,7 @@ describe('OIDC provider session foreign keys', () => {
 
     const sqlite = new Database(':memory:')
     try {
-      sqlite.exec(
-        readFileSync(
-          new URL(
-            '../../../../apps/example-api/migrations/0027_better_auth_oidc_provider.sql',
-            import.meta.url,
-          ),
-          'utf8',
-        ),
-      )
+      sqlite.exec(readKitSchemaSql('0027_better_auth_oidc_provider.sql'))
       for (const [table, name, expected] of [
         [oidcProviderDrizzleSchema.oauthAccessToken, 'oauth_access_token', 'cascade'],
         [oidcProviderDrizzleSchema.oauthRefreshToken, 'oauth_refresh_token', 'set null'],

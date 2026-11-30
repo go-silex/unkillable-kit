@@ -3,7 +3,7 @@ title: 'ADR-0009 — Kit/Product ownership zones: namespaces, root files, workfl
 status: accepted
 normative: true
 date: 2026-08-21
-amended: 2026-11-21
+amended: 2026-11-30
 axial: false
 supersedes_notes: >
   2026-11-21: absorbs ADR-0011 (fold of `tools/` into `scripts/kit` + `config/kit`)
@@ -11,6 +11,8 @@ supersedes_notes: >
   No decision changed: ADR-0011 now lives in D1 and D2, ADR-0013 D1–D5 in D3.
   Path inventories were replaced by `config/kit/zero-edit-zones.json`, the list
   zero-edit enforces.
+  2026-11-30: ADR-0027 tranche 0 — D1 places the Kit SQL source bytes in
+  `packages/db/kit-schema/`, outside the three namespace trees.
 related:
   - docs/kit/architecture/adr/0001-primary-axis-packages-compose-apps.md
   - docs/kit/architecture/adr/0008-kit-schema-identity-product-compose.md
@@ -66,6 +68,7 @@ anything else under those three trees → inventory FAIL, except exact tool-mand
 
 There is no "rest of `config/` is product by default". A kit runbook under `docs/product/` is a process mistake caught by review; an unclassified path fails the machine gate.
 "`*/kit`" means those three roots only, not a monorepo-wide rename of every kit path.
+Kit SQL source bytes are Package data in `packages/db/kit-schema/` (ADR-0027 D9), outside these three trees.
 
 Placement rule: executables go to `scripts/{kit,product}/`, policy and data to `config/{kit,product}/`. Product helpers live in `scripts/product/` or `apps/<product>-*/scripts/`.
 Invoke sites (lefthook, `package.json`, `.dev/stack.yml`, CP harnesses) call `scripts/kit/…` and read `config/kit/…`. They do not honor a product-exported `QG_FILE_*` / `QG_FOLDER_*` as a live pin.

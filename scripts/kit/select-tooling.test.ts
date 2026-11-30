@@ -493,6 +493,13 @@ try {
     0,
     'changing only the Vitest config used by falsify selects tooling',
   )
+  put('packages/db/kit-schema/0001_init.sql', 'changed Kit SQL source')
+  const sourceHead = commit('Kit SQL source changed')
+  assert.equal(
+    select('--base', falsifyHead, '--head', sourceHead),
+    0,
+    'changing only the Kit SQL source selects tooling',
+  )
   git('checkout', '-q', originalBranch)
   assert.equal(select('--base', head, '--head', base), 0, 'head mismatch runs')
   put('apps/example-web/src/page.ts', 'app change')
