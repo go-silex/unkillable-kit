@@ -19,9 +19,10 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   mints a CI App token or may write, steps of local composite actions and Product workflows
   included (go-silex/unkillable-kit#347).
 - **Product action:** A Product that copied `product-release-prepare.example.yml` adds
-  `no-cache: true` to its `oven-sh/setup-bun` step and may align its
-  `actions/create-github-app-token` pin with the Kit; `actions-pin:check` refuses the copy
-  otherwise.
+  `no-cache: true` to its `oven-sh/setup-bun` step; `actions-pin:check` refuses the copy
+  otherwise. If the copy pins `actions/create-github-app-token` differently from the other
+  workflows of its tree, align it: the check already refuses diverging pins of one action, and
+  the template now carries the Kit's pin.
 
 ## unkillable-kit/v0.18.0 — 2026-11-30
 
