@@ -21,7 +21,7 @@ export const localTogether = 4
 // Re-measure when a task changes cost: CI logs carry one `root-gate:task` record per task.
 // Bun ports from go-silex/unkillable-kit#306 use the median of three local passing runs.
 export const toolingSeconds: ReadonlyMap<string, number> = new Map([
-  ['test:root-gate', 59],
+  ['test:root-gate', 32], // Local median after integrating go-silex/unkillable-kit#319: 32.217 s.
   ['test:release-prepare', 54],
   ['test:create-product-preflight', 20],
   ['test:root-gate-better-auth:issuers', 36],

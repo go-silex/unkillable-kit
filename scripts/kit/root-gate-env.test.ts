@@ -24,8 +24,8 @@ import {
   scannerEnvOverrides,
 } from './root-gate-recipe'
 
-const kitScripts = import.meta.dirname
-const kitRoot = join(kitScripts, '../..')
+const kitRoot = join(import.meta.dirname, '../..')
+const kitScripts = join(kitRoot, 'scripts/kit')
 const { scripts, packageManager }: { scripts: Record<string, string>; packageManager: string } =
   JSON.parse(readFileSync(join(kitRoot, 'package.json'), 'utf8'))
 
@@ -125,6 +125,7 @@ function* scannerSourcePaths() {
     }
   }
   paths.add('resolve-tree-identity.ts')
+  for (const file of portedScannerSources) paths.add(file)
   // Fixture sources are not current-tree scanners; test:coverage is a real task.
   for (const path of paths) {
     if (path !== 'test-coverage.ts' && /(?:^test-|\.test\.)/.test(path)) paths.delete(path)
@@ -153,6 +154,22 @@ function* scriptEnvReads(source: string) {
   }
 }
 
+const portedScannerSources: readonly string[] = [
+  'check-banned-strings.ts',
+  'check-bar-ssot.ts',
+  'check-typescript-major.ts',
+  'check-zero-edit-zones.ts',
+  'deny-upstream-push.ts',
+  'lib/physical-path.ts',
+  'pre-push-validate.ts',
+]
+
+function* portEnvReads(source: string) {
+  for (const [, name] of source.matchAll(/\b(?:checkedEnvPath|envPath|validEnvPath)\('(\w+)'/g)) {
+    yield name
+  }
+}
+
 function* shellEnvReads(source: string) {
   const assigned = new Set<string>()
   for (const line of source.split('\n')) {
@@ -170,6 +187,7 @@ function inheritedEnvReads(path: string) {
   const source = readFileSync(join(kitScripts, path), 'utf8')
   const runtime = ['HOME', 'PATH', 'TMPDIR'] // b: standard runtime locations
   const reads = [...scriptEnvReads(source)]
+  if (portedScannerSources.includes(path)) return [...reads, ...portEnvReads(source)]
   if (path.endsWith('.sh')) {
     runtime.push('BASH_REMATCH', 'BASH_SOURCE', 'PWD', 'RANDOM')
     reads.push(...shellEnvReads(source))
@@ -184,11 +202,23 @@ type AllowedReason = `${'a' | 'b' | 'c' | 'd' | 'e'}: ${string}`
 function scannerPolicyIsReviewed() {
   const stripped = new Set<string>(scannerEnvOverrides)
   const allowed: Record<string, AllowedReason> = {
-    'check-zero-edit-zones.sh:CHECKER_DIR': 'a: assigns its own script directory.',
-    'check-zero-edit-zones.sh:ZONES_FILE': 'a: resolved from the scanner zones option.',
-    'check-zero-edit-zones.sh:ZERO_EDIT_DEPENDABOT_PREFLIGHT': 'a: set from the argument.',
-    'check-zero-edit-zones.sh:ZERO_EDIT_BASE_REF': 'd: any nonempty value fails closed.',
-    'check-zero-edit-zones.sh:GITHUB_REPOSITORY': 'c: CI identity paired with the marker.',
+    'check-banned-strings.ts:ZERO_EDIT_ROOT': 'e: Root gate strips checkout overrides.',
+    'check-banned-strings.ts:RIPGREP_CONFIG_PATH': 'e: Root gate strips search configuration.',
+    'check-bar-ssot.ts:BAR_SSOT_ROOT': 'e: Root gate strips checkout overrides.',
+    'check-typescript-major.ts:TS_MAJOR_ROOT': 'e: Root gate strips checkout overrides.',
+    'check-zero-edit-zones.ts:ZERO_EDIT_ROOT': 'e: Root gate strips checkout overrides.',
+    'check-zero-edit-zones.ts:ZERO_EDIT_ZONES_FILE': 'e: Root gate strips policy overrides.',
+    'check-zero-edit-zones.ts:ZERO_EDIT_MODE': 'e: Root gate strips harness overrides.',
+    'check-zero-edit-zones.ts:ZERO_EDIT_HARNESS_SENTINEL': 'e: Root gate strips harness overrides.',
+    'check-zero-edit-zones.ts:ZERO_EDIT_BASE_REF': 'd: any nonempty value fails closed.',
+    'check-zero-edit-zones.ts:GITHUB_REPOSITORY': 'c: CI identity paired with the marker.',
+    'deny-upstream-push.ts:<computed>': 'd: DENY_UPSTREAM_URL_SUBSTRINGS only adds denied URLs.',
+    'lib/physical-path.ts:<computed>': 'b: validates path and Git runtime environment values.',
+    'lib/physical-path.ts:PATH': 'b: ordered executable lookup and child runtime location.',
+    'lib/physical-path.ts:PWD': 'b: used only when it names the actual working directory.',
+    'lib/physical-path.ts:CDPATH': 'd: rejects ambiguous directory operands.',
+    'lib/physical-path.ts:SHELLOPTS': 'd: rejects ambiguous physical-mode overrides.',
+    'pre-push-validate.ts:<computed>': 'b: validates the active TMPDIR, TMP, or TEMP location.',
     'resolve-tree-identity.ts:GITHUB_REPOSITORY': 'c: CI identity paired with the marker.',
     'extract-compose-proof.ts:KIT_MIG_DIR': 'a: set for the proof child from the tree root.',
     'check-lock-ranges.ts:ROOT_GATE_INVOKER_BUN_OPTIONS': 'e: recorded by gateEnv for audit.',
@@ -196,12 +226,9 @@ function scannerPolicyIsReviewed() {
     'check_lib.ts:<computed>': 'e: reads quality settings whose QG_ keys the runner strips.',
     'check_file_length.ts:<computed>': 'd: rejects invoker exemptions without a harness sentinel.',
     'check-agents-adr-hygiene.ts:AGENTS_ADR_MODE': 'd: only fail changes the warn default.',
-    'check-bar-ssot.sh:RUNNER_TEMP': 'a: a literal in the workflow command being matched.',
-    'check-bar-ssot.sh:PRODUCERS_RESULT': 'a: a literal in the workflow command being matched.',
     'extract-dry-run.ts:OLDPWD': 'a: captures the caller directory before extraction.',
     'extract-dry-run.ts:PWD': 'b: shell working-directory bookkeeping.',
     'test-coverage.ts:PWD': 'a: set to the coverage runner root.',
-    'check-typescript-major.sh:BUN': 'a: assigned from `type -P bun` before use.',
     'check-deps-guard.ts:GITHUB_TOKEN': 'e: reads it only in the standalone --repo/--pr mode.',
     'promote-deploy.ts:GITHUB_OUTPUT': 'e: --check returns before writing workflow outputs.',
     'promote-deploy.ts:GITHUB_REPOSITORY': 'c: validates owner/repo for promotion only.',
@@ -225,9 +252,13 @@ function scannerPolicyIsReviewed() {
   for (const path of scannerSourcePaths()) {
     for (const name of inheritedEnvReads(path)) {
       const entry = `${path}:${name}`
-      if (isRootEnvName(name) || isQualityGateEnvName(name) || stripped.has(name)) continue
-      if (!Object.hasOwn(allowed, entry)) missing.add(entry)
-      unused.delete(entry)
+      if (Object.hasOwn(allowed, entry)) unused.delete(entry)
+      else if (
+        portedScannerSources.includes(path) ||
+        !(isRootEnvName(name) || isQualityGateEnvName(name) || stripped.has(name))
+      ) {
+        missing.add(entry)
+      }
     }
   }
   assert.deepEqual([...missing].sort(), [], 'Review new scanner environment reads')
@@ -253,6 +284,10 @@ function policyGuardRecognizesAliasesAndLookups() {
     ['<computed>', 'EXTRA_MODE', '<computed>'],
   )
   assert.deepEqual(
+    [...portEnvReads("checkedEnvPath('PWD'); envPath('ZERO_EDIT_ROOT'); checkedEnvPath(name)")],
+    ['PWD', 'ZERO_EDIT_ROOT'],
+  )
+  assert.deepEqual(
     [...shellEnvReads(`LOCAL_MODE=fixed\necho "$LOCAL_MODE" "\${INHERITED_MODE:-x}" "\${!name}"`)],
     ['INHERITED_MODE', '<computed>'],
   )
@@ -260,10 +295,10 @@ function policyGuardRecognizesAliasesAndLookups() {
 
 const scannerFiles = [
   'check-debt.ts',
-  'check-zero-edit-zones.sh',
+  'check-zero-edit-zones.ts',
   'check-bun-version.ts',
   'check-actions-pin.ts',
-  'check-typescript-major.sh',
+  'check-typescript-major.ts',
   'check-import-boundaries.ts',
   'check-wrangler-migrations-dir.ts',
   'lib/wrangler-d1.ts',
@@ -271,14 +306,14 @@ const scannerFiles = [
   'check-adr-frontmatter.ts',
   'check-qualified-refs.ts',
   'lib/bare-issue-ref.ts',
-  'check-bar-ssot.sh',
+  'check-bar-ssot.ts',
   'check-stack-contract.ts',
-  'check-banned-strings.sh',
+  'check-banned-strings.ts',
   'extract-dry-run.ts',
   'lib/extract-process.ts',
   'resolve-tree-identity.ts',
   'lib/kit-apps.ts',
-  'lib/kit-apps.sh',
+  'lib/physical-path.ts',
   'check-migrations-contract.ts',
   'lib/kit-schema-payload.ts',
   'check-tsconfig-orphans.ts',
@@ -469,10 +504,40 @@ function scannerParity(
   }
 }
 
+function zeroEditIdentityParity(fixture: string, env: NodeJS.ProcessEnv) {
+  fixtureGit(fixture, 'remote', 'add', 'origin', 'https://github.com/fixture/product.git')
+  const kitIdentity = { GITHUB_REPOSITORY: 'go-silex/unkillable-kit' }
+  const mismatch = /inheritance marker present on kit-allowlisted origin/
+  const product = /upstreamCommit must be a full 40-char SHA/
+  const direct = (overrides: NodeJS.ProcessEnv) =>
+    spawnSync(
+      process.execPath,
+      [...gateFlags, '--no-install', 'scripts/kit/check-zero-edit-zones.ts'],
+      { cwd: fixture, env: { ...env, ...overrides }, encoding: 'utf8' },
+    )
+  const directProduct = direct({})
+  assert.equal(directProduct.status, 1, directProduct.stderr)
+  assert.match(directProduct.stderr, product)
+  const directKit = direct(kitIdentity)
+  assert.equal(directKit.status, 1, directKit.stderr)
+  assert.match(directKit.stderr, mismatch)
+
+  writeTaskRecipe(fixture, 'zero-edit')
+  const local = runTask(fixture, { ...env, ...kitIdentity })
+  assert.equal(local.status, 1, local.stderr)
+  assert.match(local.stderr, product)
+  const ci = runTask(fixture, { ...env, ...kitIdentity, GITHUB_ACTIONS: 'true' })
+  assert.equal(ci.status, 1, ci.stderr)
+  assert.match(ci.stderr, mismatch)
+}
+
 function workspaceScannerParity(fixture: string, env: NodeJS.ProcessEnv, empty: string) {
   writeFileSync(join(fixture, 'packages/ban-probe.ts'), '// shlink\n')
+  const rgConfig = join(fixture, 'rg-probe.conf')
+  writeFileSync(rgConfig, '--glob=!*.ts\n')
   scannerParity(fixture, env, 'banlist', /BANLIST HIT: pattern \/shlink\//, [
     { ZERO_EDIT_ROOT: empty },
+    { RIPGREP_CONFIG_PATH: rgConfig },
   ])
   scannerParity(fixture, env, 'extract-dry-run', /MISSING: turbo\.jsonc/, [
     { EXTRACT_ROOT: empty },
@@ -520,6 +585,7 @@ function scannerOverridesDoNotReachTasks() {
       { ZERO_EDIT_ROOT: empty },
       { ZERO_EDIT_MODE: 'kit', ZERO_EDIT_HARNESS_SENTINEL: empty },
     ])
+    zeroEditIdentityParity(fixture, env)
     scannerParity(fixture, env, 'debt:check', /FAIL: 1 untagged suppression/, [
       { DEBT_ROOT: empty },
       { DEBT_UNTAGGED_MODE: 'warn' },
@@ -556,9 +622,6 @@ function scannerOverridesDoNotReachTasks() {
       { IMPORT_BOUNDARY_ROOT: empty },
     ])
     writeFileSync(join(fixture, '.github/workflows/ci.yml'), 'jobs: {}\n')
-    scannerParity(fixture, env, 'check:bar-ssot', /ci.yml: must invoke both lanes/, [
-      { BAR_SSOT_ROOT: empty },
-    ])
     mkdirSync(join(fixture, 'node_modules'))
     const yaml = createRequire(join(kitRoot, 'packages/flows/package.json')).resolve(
       'yaml/package.json',
@@ -566,6 +629,9 @@ function scannerOverridesDoNotReachTasks() {
     symlinkSync(dirname(yaml), join(fixture, 'node_modules/yaml'), 'dir')
     const oxc = createRequire(join(kitRoot, 'package.json')).resolve('oxc-parser/package.json')
     symlinkSync(dirname(oxc), join(fixture, 'node_modules/oxc-parser'), 'dir')
+    scannerParity(fixture, env, 'check:bar-ssot', /ci.yml: must invoke both lanes/, [
+      { BAR_SSOT_ROOT: empty },
+    ])
     scannerParity(
       fixture,
       env,
