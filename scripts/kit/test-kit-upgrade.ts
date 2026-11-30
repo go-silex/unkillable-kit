@@ -779,52 +779,128 @@ if (args[0] === 'show' && args[1] === ${JSON.stringify(`${base}:${zonesFile}`)})
       },
     )
 
-    suite.test('an omitted-only tip bump cannot re-lock a retained Product dependency', () => {
-      omittedFixture('lock-omissions-shared-key', ['demo'], true, false, () => {
-        writeOmittedManifest('1.0.0', true, '1.0.0', 'kit-shared')
-      })
-      const tool = 'apps/product-tool'
-      const resolved = () =>
-        passed(
-          run('bun', ['-e', 'console.log(require("kit-shared/package.json").version)'], {
-            cwd: join(product, tool),
-            env,
-          }),
-        )
-      const manifest = `${tool}/package.json`
+    type SharedKeyChange = 'add' | 'update' | 'delete'
+    type SharedKeyUse = 'unused' | 'required' | 'optional alias'
+    const frozenOffline = ['--no-env-file', 'install', '--offline', '--frozen-lockfile']
+    const aliasRow = (key: string, version: string) =>
+      new RegExp(`"${key}":\\s*\\[\\s*"kit-pin@${version.replaceAll('.', '\\.')}"`)
+
+    function productAliasVersion(checkout: string, key: string) {
+      return passed(
+        run('bun', ['-e', `console.log(require("${key}/package.json").version)`], {
+          cwd: join(checkout, 'apps/product-tool'),
+          env,
+        }),
+      )
+    }
+
+    function installProductAlias(key: string, section: string) {
+      const workspace = 'apps/product-tool'
+      const manifest = `${workspace}/package.json`
       const exact = 'npm:kit-pin@1.0.0'
       const range = 'npm:kit-pin@^1.0.0'
-      const toolManifest = `{"name":"product-tool","dependencies":{"kit-shared":"${exact}"}}\n`
-      declareOmissions()
+      const toolManifest = `{"name":"product-tool","${section}":{"${key}":"${exact}"}}\n`
       write(product, manifest, toolManifest)
       generateLock(product)
       // Start with a valid low resolution for the range, without depending on registry ordering.
       write(product, manifest, toolManifest.replace(exact, range))
       const pinned = readFileSync(join(product, 'bun.lock'), 'utf8')
-      write(
-        product,
-        'bun.lock',
-        pinned.replace(`"kit-shared": "${exact}"`, `"kit-shared": "${range}"`),
-      )
-      passed(run('bun', ['install', '--offline', '--frozen-lockfile'], { cwd: product, env }))
-      pg('add', tool, 'bun.lock')
-      pg('commit', '-qm', 'prune demo and keep its former dependency in the Product')
-      const ours = pg('show', 'HEAD:bun.lock')
-      assert.doesNotMatch(ours, /"apps\/demo":/)
-      assert.match(ours, /"kit-shared": \["kit-pin@1\.0\.0"/)
-      assert.equal(resolved(), '1.0.0')
+      const start = pinned.indexOf(`"${workspace}": {`)
+      assert.ok(start >= 0)
+      const lockedTool = pinned.slice(start).replace(`"${key}": "${exact}"`, `"${key}": "${range}"`)
+      write(product, 'bun.lock', pinned.slice(0, start) + lockedTool)
+      passed(run('bun', frozenOffline, { cwd: product, env }))
+      pg('add', workspace)
+      assert.equal(productAliasVersion(product, key), '1.0.0')
+    }
 
-      writeOmittedManifest('2.0.0', true, '1.0.1', 'kit-shared')
+    function sharedKeyFixture(
+      change: SharedKeyChange,
+      use: SharedKeyUse,
+      carried?: 'base' | 'tip',
+    ) {
+      const key = use === 'optional alias' ? 'kit-alias' : 'kit-shared'
+      const next = 'kit-next'
+      const carriedManifest = 'apps/carried/package.json'
+      const carriedWith = (version: string) =>
+        `{"name":"@kit/carried","dependencies":{"${key}":"npm:kit-pin@${version}"}}\n`
+      omittedFixture(`lock-shared-${change}-${use}-${carried}`, ['demo'], true, false, () => {
+        writeOmittedManifest('1.0.0', true, '1.0.0', change === 'add' ? next : key)
+        if (carried === 'base') write(seed, carriedManifest, carriedWith('1.0.0'))
+      })
+      const base = pg('show', 'HEAD:bun.lock')
+      if (change === 'add') assert.doesNotMatch(base, new RegExp(`"${key}":`))
+      else assert.match(base, aliasRow(key, '1.0.0'))
+      declareOmissions()
+      if (use === 'unused') generateLock(product)
+      else installProductAlias(key, use === 'required' ? 'dependencies' : 'optionalDependencies')
+      pg('add', 'bun.lock')
+      pg('commit', '-qm', 'prune demo and lock Product dependencies')
+      assert.doesNotMatch(pg('show', 'HEAD:bun.lock'), /"apps\/demo":/)
+
+      writeOmittedManifest('2.0.0', true, '1.0.1', change === 'delete' ? next : key)
+      if (carried === 'base') write(seed, carriedManifest, '{"name":"@kit/carried"}\n')
+      if (carried === 'tip') write(seed, carriedManifest, carriedWith('1.0.1'))
       generateLock(seed)
       advance()
-      assert.match(sg('show', 'HEAD:bun.lock'), /"kit-shared": \["kit-pin@1\.0\.1"/)
+      const tip = sg('show', 'HEAD:bun.lock')
+      if (change === 'delete') {
+        assert.doesNotMatch(tip, new RegExp(`"${key}":`))
+        assert.match(tip, aliasRow(next, '1.0.1'))
+      } else assert.match(tip, aliasRow(key, '1.0.1'))
+      return { key, next }
+    }
+
+    function testPackageChangeAttribution() {
+      for (const change of ['add', 'update', 'delete'] as const) {
+        for (const use of ['unused', 'required', 'optional alias'] as const) {
+          suite.test(`omitted-only package ${change} with Product use: ${use}`, () => {
+            const { key, next } = sharedKeyFixture(change, use)
+            assert.match(
+              passed(upgrade([], { REAL_LOCK: '1', REAL_ZERO_EDIT: '1' })),
+              /resolved bun\.lock conflict/,
+            )
+            const lock = pg('show', 'HEAD:bun.lock')
+            assert.doesNotMatch(lock, new RegExp(`"${next}":`))
+            if (use === 'unused') {
+              assert.doesNotMatch(lock, new RegExp(`"${key}":`))
+            } else {
+              const fresh = join(dir, 'fresh')
+              passed(git(dir, ['clone', '-q', product, fresh]))
+              passed(run('bun', frozenOffline, { cwd: fresh, env }))
+              assert.equal(productAliasVersion(fresh, key), '1.0.0')
+              assert.match(lock, aliasRow(key, '1.0.0'))
+            }
+          })
+        }
+      }
+    }
+
+    testPackageChangeAttribution()
+
+    suite.test('a package update reached by a retained Kit App still applies', () => {
+      const { key } = sharedKeyFixture('update', 'required', 'tip')
       assert.match(
         passed(upgrade([], { REAL_LOCK: '1', REAL_ZERO_EDIT: '1' })),
         /resolved bun\.lock conflict/,
       )
-      assert.equal(resolved(), '1.0.0')
-      assert.match(pg('show', 'HEAD:bun.lock'), /"kit-shared":\s*\[\s*"kit-pin@1\.0\.0"/)
+      assert.match(pg('show', 'HEAD:bun.lock'), aliasRow(key, '1.0.1'))
+      assert.equal(productAliasVersion(product, key), '1.0.1')
     })
+
+    suite.test(
+      'the rewrite guard rejects a lost optional resolution in an unchanged Product workspace',
+      () => {
+        sharedKeyFixture('delete', 'optional alias', 'base')
+        const before = head()
+        refused(
+          upgrade([], { REAL_LOCK: '1', REAL_ZERO_EDIT: '1' }),
+          /apps\/product-tool: kit-alias no longer resolves/,
+        )
+        assert.equal(head(), before)
+        assert.equal(pg('status', '--porcelain', '--', 'bun.lock'), 'UU bun.lock')
+      },
+    )
 
     suite.test('automatic pruning preserves the original retained hoisting layout', () => {
       omittedFixture('lock-omitted-stable-hoisting', ['demo'], true, true)

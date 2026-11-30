@@ -208,37 +208,73 @@ function edgeMismatch(
   return `${from.replace(/^[^:]+:/, '')}: ${what} ${target ? 'no longer resolves' : 'now resolves'}`
 }
 
-/** Whether `after` resolves every dependency of the given workspaces as `before` does. */
+type ProductResolutionGuard = {
+  unchangedWorkspaces: Set<string>
+  acceptsIncoming: (key: string, row: unknown) => boolean
+}
+
+type ResolutionOptions = {
+  allowOptionalPruning?: boolean
+  /** Check only existing Product resolutions; permit changes only to authorized incoming rows. */
+  product?: ProductResolutionGuard
+}
+
+function resolutionNodeMismatch(
+  before: Lock,
+  after: Lock,
+  from: string,
+  to: string,
+  options: ResolutionOptions,
+) {
+  const mismatch = nodeMismatch(before, after, from, to)
+  if (!(mismatch && to.startsWith(PACKAGE))) return mismatch
+  const key = to.slice(PACKAGE.length)
+  return options.product?.acceptsIncoming(key, after.packages[key]) ? undefined : mismatch
+}
+
+function followEdges(
+  before: Lock,
+  after: Lock,
+  [from, to]: [string, string],
+  pending: [string, string][],
+  { allowOptionalPruning = true, product }: ResolutionOptions,
+) {
+  const prior = edgesOf(before, from)
+  const next = edgesOf(after, to)
+  const labels = product ? prior.keys() : new Set([...prior.keys(), ...next.keys()])
+  for (const label of labels) {
+    const priorEdge = prior.get(label)
+    if (product && !priorEdge?.target) continue
+    const nextEdge = next.get(label)
+    const error = edgeMismatch(after, from, label, allowOptionalPruning, priorEdge, nextEdge)
+    if (error) return error
+    if (priorEdge?.target && nextEdge?.target) pending.push([priorEdge.target, nextEdge.target])
+  }
+}
+
+/** Whether `after` preserves the selected workspace resolutions from `before`. */
 export function resolutionMismatch(
   before: Lock,
   after: Lock,
   workspaces: string[],
-  { allowOptionalPruning = true } = {},
+  options: ResolutionOptions = {},
 ) {
   const seen = new Set<string>()
-  const pending = workspaces.map((path) => [WORKSPACE + path, WORKSPACE + path])
+  const pending = workspaces.map<[string, string]>((path) => [WORKSPACE + path, WORKSPACE + path])
   for (let pair = pending.pop(); pair !== undefined; pair = pending.pop()) {
     const [from, to] = pair
     if (seen.has(`${from}\0${to}`)) continue
     seen.add(`${from}\0${to}`)
-    const mismatch = nodeMismatch(before, after, from, to)
+    const mismatch = resolutionNodeMismatch(before, after, from, to, options)
     if (mismatch) return mismatch
-    const prior = edgesOf(before, from)
-    const next = edgesOf(after, to)
-    for (const label of new Set([...prior.keys(), ...next.keys()])) {
-      const edge = edgeMismatch(
-        after,
-        from,
-        label,
-        allowOptionalPruning,
-        prior.get(label),
-        next.get(label),
-      )
-      if (edge) return edge
-      const target = prior.get(label)?.target
-      const other = next.get(label)?.target
-      if (target && other) pending.push([target, other])
-    }
+    if (
+      options.product &&
+      from.startsWith(WORKSPACE) &&
+      !options.product.unchangedWorkspaces.has(from.slice(WORKSPACE.length))
+    )
+      continue
+    const edge = followEdges(before, after, pair, pending, options)
+    if (edge) return edge
   }
 }
 

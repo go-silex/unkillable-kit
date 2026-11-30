@@ -335,21 +335,35 @@ function requireOmissionDeletion(base: Lock, ours: Lock, omitted: Set<string>) {
   )
 }
 
-function mergeLock(inputs: LockInputs, plan: Omissions): Lock {
-  const baseLock = parseLock(inputs.base, 'merge-base')
-  const ourLock = parseLock(inputs.ours, 'Product')
+function planLockMerge(inputs: LockInputs, plan: Omissions) {
+  const base = parseLock(inputs.base, 'merge-base')
+  const ours = parseLock(inputs.ours, 'Product')
   const tip = parseLock(inputs.theirs, 'tip')
-  const { workspaces: baseWorkspaces, packages: basePackages, ...base } = baseLock
-  const { workspaces: ourWorkspaces, packages: ourPackages, ...ours } = ourLock
-  const { workspaces: theirWorkspaces, packages: theirPackages, ...theirs } = tip
   const omitted = new Set(plan.omitted.map((name) => `apps/${name}`))
-  requireOmissionDeletion(baseLock, ourLock, omitted)
-  // The omitted-only part of the tip cannot re-lock a dependency the Product still uses.
-  const exclusive = omittedOnlyPackages(tip, omitted)
-  const retained = retainedPackages(ourLock, omitted)
-  const packages = mergeRows('packages', basePackages, ourPackages, theirPackages, (key) => {
-    if (exclusive.has(key)) return retained.has(key) ? 'ours' : 'drop'
-  })
+  requireOmissionDeletion(base, ours, omitted)
+  return {
+    base,
+    ours,
+    tip,
+    omitted,
+    baseRetained: retainedPackages(base, omitted),
+    tipRetained: retainedPackages(tip, omitted),
+  }
+}
+
+type LockMerge = ReturnType<typeof planLockMerge>
+
+function mergeLock(plan: LockMerge): Lock {
+  const { workspaces: baseWorkspaces, packages: basePackages, ...base } = plan.base
+  const { workspaces: ourWorkspaces, packages: ourPackages, ...ours } = plan.ours
+  const { workspaces: theirWorkspaces, packages: theirPackages, ...theirs } = plan.tip
+  const { omitted, baseRetained, tipRetained } = plan
+  // An add, update, or deletion belongs to the omitted side iff neither Kit lock
+  // reaches its key from a retained workspace. Ignore that Kit edit; the final
+  // reachability pass keeps the Product row only if the merged graph needs it.
+  const packages = mergeRows('packages', basePackages, ourPackages, theirPackages, (key) =>
+    baseRetained.has(key) || tipRetained.has(key) ? undefined : 'ours',
+  )
   return {
     ...mergeRows('lock', base, ours, theirs),
     workspaces: mergeRows('workspaces', baseWorkspaces, ourWorkspaces, theirWorkspaces, (key) =>
@@ -384,6 +398,29 @@ function rewriteMismatch(merged: Lock, result: Lock, omitted: Set<string>): stri
   return orphan === undefined ? undefined : `unreachable package ${orphan}`
 }
 
+function productResolutionMismatch(plan: LockMerge, result: Lock) {
+  const { base, ours, tip, tipRetained } = plan
+  const unchangedWorkspaces = new Set(
+    Object.keys(result.workspaces).filter((path) =>
+      isDeepStrictEqual(rowAt(ours.workspaces, path), result.workspaces[path]),
+    ),
+  )
+  return resolutionMismatch(ours, result, [...unchangedWorkspaces], {
+    allowOptionalPruning: false,
+    product: {
+      unchangedWorkspaces,
+      acceptsIncoming(key, row) {
+        const incoming = rowAt(tip.packages, key)
+        return (
+          tipRetained.has(key) &&
+          !isDeepStrictEqual(rowAt(base.packages, key), incoming) &&
+          isDeepStrictEqual(incoming, row)
+        )
+      },
+    },
+  })
+}
+
 export async function resolveOmittedLockConflict(
   root: string,
   tip: string,
@@ -394,9 +431,9 @@ export async function resolveOmittedLockConflict(
   const path = join(root, lockFile)
   const inputs = await lockConflictInputs(plan, tip, git)
   if (!(inputs && lstatSync(path, { throwIfNoEntry: false })?.isFile())) return
-  const merged = mergeLock(inputs, plan)
-  // The row merge can bring in a new Kit dependency after dropping its omitted workspace.
-  // Ordinary Bun installs leave those orphan rows intact when the manifests already match.
+  const lockPlan = planLockMerge(inputs, plan)
+  const merged = mergeLock(lockPlan)
+  // Ordinary Bun installs can keep orphaned rows when the manifests already match.
   const reached = reachable(merged, Object.keys(merged.workspaces))
   for (const key of Object.keys(merged.packages)) if (!reached.has(key)) delete merged.packages[key]
   const conflict = readFileSync(path)
@@ -410,12 +447,10 @@ export async function resolveOmittedLockConflict(
         'offline bun.lock pruning failed; warm the Bun cache or resolve the lock manually; merge remains open',
       )
     }
-    const omitted = new Set(plan.omitted.map((name) => `apps/${name}`))
-    const mismatch = rewriteMismatch(
-      merged,
-      parseLock(readFileSync(path), 'offline rewritten'),
-      omitted,
-    )
+    const result = parseLock(readFileSync(path), 'offline rewritten')
+    const mismatch =
+      rewriteMismatch(merged, result, lockPlan.omitted) ??
+      productResolutionMismatch(lockPlan, result)
     if (mismatch !== undefined)
       throw new KitAppsError(
         `offline bun.lock rewrite did not preserve retained rows, resolutions, or settings (${mismatch}); merge remains open`,
