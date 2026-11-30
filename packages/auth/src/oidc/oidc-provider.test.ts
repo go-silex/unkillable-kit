@@ -95,7 +95,7 @@ function request(auth: KitBetterAuth, path: string, init?: RequestInit) {
 it('rejects an unsupported Better Auth package even with supported core and provider', async () => {
   const supported = setup(true).auth
   expect((await request(supported, '/api/auth/get-session')).status).toBe(200)
-  const unsupported = setup(true, undefined, '1.7.28').auth
+  const unsupported = setup(true, undefined, '1.7.27').auth
   expect((await request(unsupported, '/api/auth/get-session')).status).toBe(500)
 })
 
