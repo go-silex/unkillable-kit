@@ -246,7 +246,36 @@ suite('CP-KIT-SCHEMA wrangler migrations_dir', (tmp, test) => {
     write(join(root, leftover), 'CREATE TABLE omitted (id text);')
     rmSync(join(root, journal))
     symlinkSync(`../../starter-api/dist/migrations/0001.sql`, join(root, journal))
-    expectExit(check(), 1, `${journal}: ${omittedJournal}`)
+    expectExit(check(), 1, `${omittedJournal}: ${join(root, journal)}`)
+
+    rmSync(join(root, leftover))
+    symlinkSync(join(root, APP, 'retained.sql'), join(root, leftover))
+    expectExit(check(), 1, `${omittedJournal}: ${join(root, journal)}`)
+  })
+
+  test('Product validates a Wrangler config linked to a retained file', () => {
+    const root = omittedProduct('config-links')
+    const check = () => gate(root, CHECKER, { WRANGLER_MIG_ROOT: root })
+    const retained = `${APP}/retained.toml`
+    config(root, binding('migrations'), retained)
+    symlinkSync('retained.toml', join(root, CFG))
+    expectExit(check(), 0, 'OK (2 wrangler files, 2 migrations_dir)')
+    config(root, binding(BAD), retained)
+    expectExit(check(), 1, FORBIDDEN)
+  })
+
+  test('Product refuses a Wrangler config linked into an omitted App', () => {
+    const root = omittedProduct('omitted-config-link')
+    const leftover = `${STARTER}/dist/wrangler.toml`
+    config(root, binding('migrations'), leftover)
+    config(root, binding('migrations'))
+    rmSync(join(root, CFG))
+    symlinkSync(join(root, leftover), join(root, CFG))
+    expectExit(
+      gate(root, CHECKER, { WRANGLER_MIG_ROOT: root }),
+      1,
+      `${omittedJournal}: ${join(root, CFG)}`,
+    )
   })
 
   test('standalone --configs excludes ignored configs under omitted Kit Apps', () => {

@@ -50,7 +50,11 @@ export function wranglerRealpath(path: string): string {
 }
 
 /** Sorted config paths; skip dependency/build dirs and exact excluded paths before descent. */
-export function wranglerConfigs(root: string, excluded?: ReadonlySet<string>): string[] {
+export function wranglerConfigs(
+  root: string,
+  excluded?: ReadonlySet<string>,
+  guard?: JournalPathGuard,
+): string[] {
   const out: string[] = []
   const walk = (dir: string) => {
     for (const bytes of readdirSync(dir, { encoding: 'buffer' })) {
@@ -59,14 +63,20 @@ export function wranglerConfigs(root: string, excluded?: ReadonlySet<string>): s
       if (SKIPPED_DIRS.has(name) || excluded?.has(p)) continue
       const e = lstatSync(p)
       if (e.isDirectory()) walk(p)
-      else if (e.isFile() && WRANGLER_CONFIG.test(name)) out.push(p)
+      else if ((e.isFile() || (guard && e.isSymbolicLink())) && WRANGLER_CONFIG.test(name))
+        out.push(p)
     }
   }
   walk(root)
-  return out.sort()
+  out.sort()
+  if (guard) {
+    const cwd = process.cwd()
+    for (const file of out) resolveMissing(cwd, file, guard)
+  }
+  return out
 }
 
-export type JournalPathGuard = (path: string) => void
+export type JournalPathGuard = (path: string, original: string) => void
 
 /** Discovery and path resolution must both stop at an omitted App's root. */
 export function wranglerOmissionPolicy(
@@ -75,20 +85,31 @@ export function wranglerOmissionPolicy(
 ) {
   const appsDir = join(root, 'apps')
   const excluded = new Set(omitted.map((app) => join(appsDir, app)))
-  const configs = (scanRoot = root) => wranglerConfigs(scanRoot, excluded)
-  if (!omitted.length) return { configs, excluded, omitted, guard: undefined }
+  if (!omitted.length)
+    return {
+      configs: (scanRoot = root) => wranglerConfigs(scanRoot),
+      excluded,
+      omitted,
+      guard: undefined,
+    }
 
   const physicalApps = wranglerRealpath(appsDir)
   const blocked = new Set(omitted.map((app) => join(physicalApps, app)))
   for (const app of omitted) blocked.add(resolve(appsDir, app))
 
-  const guard: JournalPathGuard = (path) => {
-    // A retained App's journal is still required; skipping its bad pointer would hide it.
+  function guard(path: string, original: string): void {
     for (const prefix of blocked)
       if (path === prefix || path.startsWith(`${prefix}/`))
-        throw new Error(`refuses a migration journal under omitted Kit App ${basename(prefix)}`)
+        throw new Error(
+          `refuses a migration journal under omitted Kit App ${basename(prefix)}: ${original}`,
+        )
   }
-  return { configs, excluded, omitted, guard }
+  return {
+    configs: (scanRoot = root) => wranglerConfigs(scanRoot, excluded, guard),
+    excluded,
+    omitted,
+    guard,
+  }
 }
 
 /** Wrangler D1 journals are flat: these are the SQL entries in apply order. */
@@ -100,11 +121,7 @@ export function journalSqlNames(dir: string, guard?: JournalPathGuard): string[]
   if (guard) {
     for (const name of names) {
       const entry = join(dir, name)
-      try {
-        guard(wranglerRealpath(entry))
-      } catch (error) {
-        throw new Error(`${entry}: ${error instanceof Error ? error.message : String(error)}`)
-      }
+      statSync(resolveMissing(dir, entry, guard))
     }
   }
   return names
@@ -178,7 +195,7 @@ export function resolveMissing(
       continue
     }
     const candidate = `/${[...resolved, part].join('/')}`
-    checkComponent?.(candidate)
+    checkComponent?.(candidate, input)
     if (!isSymlinkOrMissing(candidate)) {
       resolved.push(part)
       continue

@@ -207,7 +207,38 @@ function journalEntries(tree: string) {
     'a retained journal cannot read SQL linked into an omitted App',
     1,
     tree,
-    `${sql}: refuses a migration journal under omitted Kit App starter-api`,
+    `refuses a migration journal under omitted Kit App starter-api: ${join(tree, sql)}`,
+  )
+  const leftover = join(tree, STARTER, 'dist/migrations/0001.sql')
+  rmSync(leftover)
+  symlinkSync(join(tree, app, 'retained.sql'), leftover)
+  expect(
+    'a retained journal cannot reach retained SQL through an omitted App',
+    1,
+    tree,
+    `refuses a migration journal under omitted Kit App starter-api: ${join(tree, sql)}`,
+  )
+  rmSync(leftover)
+  rmSync(join(tree, app), { recursive: true })
+}
+
+function configLinks(tree: string) {
+  const app = 'apps/product-config-api'
+  const config = `${app}/wrangler.toml`
+  plant(tree, `${app}/retained.toml`, 'd1_databases = [{ migrations_dir = "db" }]')
+  plant(tree, `${app}/db/0001.sql`, 'CREATE TABLE retained (id text);')
+  symlinkSync('retained.toml', join(tree, config))
+  expect('a Wrangler config linked to a retained file is judged', 0, tree, 'OK (3 migration(s)')
+
+  const leftover = `${STARTER}/dist/wrangler.toml`
+  plant(tree, leftover, 'd1_databases = [{ migrations_dir = "db" }]')
+  rmSync(join(tree, config))
+  symlinkSync(join(tree, leftover), join(tree, config))
+  expect(
+    'a Wrangler config cannot link into an omitted App',
+    1,
+    tree,
+    `refuses a migration journal under omitted Kit App starter-api: ${join(tree, config)}`,
   )
   rmSync(join(tree, app), { recursive: true })
 }
@@ -245,6 +276,7 @@ function mixedOmission() {
   expect('carried Kit journal still refuses unmarked removals', 1, tree, kitDrop)
   rmSync(join(tree, kitDrop))
   journalEntries(tree)
+  configLinks(tree)
   for (const [file, dir] of [
     ['configs/wrangler.toml', `../${STARTER}/migrations`],
     ['config/product/wrangler.toml', `../../${STARTER}/dist/migrations`],
