@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process'
 import { readFileSync, statSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 import {
+  assertChildPath,
   assertEntryPath,
   assertGitEnv,
   decodePath,
@@ -141,6 +142,7 @@ function discoverGitRoot(): string {
   assertGitEnv()
   const git = resolveTool('git', cwd)
   if (git === undefined) throw new Error('could not find git on PATH')
+  assertChildPath()
   const result = spawnSync(git, ['rev-parse', '--show-toplevel'], {
     stdio: ['ignore', 'pipe', 'ignore'],
   })

@@ -1,12 +1,15 @@
 // Reject copies of the canonical lane recipes and check the hook and CI entrypoints.
 import { readdirSync, readFileSync, statSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { join } from 'node:path'
 import { type Node, type Program, parseSync, Visitor } from 'oxc-parser'
 import {
+  assertChildPath,
   assertEntryPath,
   checkedEnvPath,
   decodePath,
+  defaultLogicalRoot,
   physicalPath,
+  resolveLogicalPath,
   resolveTool,
 } from './lib/physical-path'
 
@@ -129,6 +132,7 @@ function checkInventory(rel: string, text: string, patterns: Map<string, RegExp[
 // This parser belongs to the installed Bar, not the hook.
 const hookContract = `
 import {
+  assertChildPath,
   assertEntryPath,
   assertGitEnv,
   checkedEnvPath,
@@ -173,7 +177,7 @@ async function readInputs() {
     const updates = chomp(decodePath(Buffer.from(await Bun.stdin.arrayBuffer()), 'pre-push updates'))
     const git = resolveTool('git', cwd)
     const bun = resolveTool('bun', cwd)
-    checkedEnvPath('PATH')
+    assertChildPath()
     return { updates, git, bun }
   } catch (error) {
     console.log(\`pre-push: refusing push: \${error instanceof Error ? error.message : String(error)}\`)
@@ -326,15 +330,37 @@ function checkCi(root: string): boolean {
   return false
 }
 
-function main(): number {
-  physicalPath('.')
-  assertEntryPath()
-  const requestedRoot = checkedEnvPath('BAR_SSOT_ROOT') || resolve(import.meta.dir, '../..')
-  if (!statSync(requestedRoot, { throwIfNoEntry: false })?.isDirectory()) {
-    console.error(`check-bar-ssot: missing root ${requestedRoot}`)
-    return 1
+function directoryRoot(path: string): string | undefined {
+  let root: string
+  try {
+    root = physicalPath(path)
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code
+    if (code === 'ENOENT' || code === 'ENOTDIR') return
+    throw error
   }
-  const root = physicalPath(requestedRoot)
+  if (statSync(root, { throwIfNoEntry: false })?.isDirectory()) return root
+}
+
+function resolveBarRoot(cwd: string): string {
+  const override = checkedEnvPath('BAR_SSOT_ROOT')
+  const requestedRoot = override || defaultLogicalRoot(import.meta.dir)
+  const root = directoryRoot(requestedRoot)
+  if (root === undefined) throw new Error(`missing root ${requestedRoot}`)
+  if (override) {
+    // Bash checked the literal path but ran the plans after a logical cd.
+    const planRoot = resolveLogicalPath(override, cwd)
+    if (planRoot !== root && directoryRoot(planRoot) !== root) {
+      throw new Error(`logical and physical roots differ for ${override}`)
+    }
+  }
+  return root
+}
+
+function main(): number {
+  const cwd = physicalPath('.')
+  assertEntryPath()
+  const root = resolveBarRoot(cwd)
   if (!statSync(join(root, 'package.json'), { throwIfNoEntry: false })?.isFile()) {
     console.error('check-bar-ssot: missing package.json')
     return 1
@@ -344,8 +370,7 @@ function main(): number {
     console.error('check-bar-ssot: bun is required to parse package.json')
     return 1
   }
-  // Even a side-effect-free package plan can launch tools via the inherited PATH.
-  checkedEnvPath('PATH')
+  assertChildPath()
   const inventory = filesToScan(root)
   const patterns = readPlans(root, bun)
   if (!patterns) return 1

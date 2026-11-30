@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {
   chmodSync,
   copyFileSync,
+  existsSync,
   mkdirSync,
   readFileSync,
   rmSync,
@@ -272,6 +273,32 @@ exec "$@"`
       product,
       { entry: shared, shell: rawGitPath, extraEnv: { GIT_FIXTURE_BIN: gitPath } },
     )
+    suite.test('raw PATH misses cannot be inherited by a selected Git shim', () => {
+      const shimDir = join(tmp, 'git-shim')
+      const spawned = join(tmp, 'git-spawned')
+      write(shimDir, 'git', '#!/bin/sh\n: > "$GIT_SPAWN_MARK"\nexec "$REAL_GIT" "$@"\n')
+      chmodSync(join(shimDir, 'git'), 0o755)
+      const result = run(
+        '/bin/sh',
+        [
+          '-ec',
+          `export PATH="$PWD/no-git-$(printf '\\377'):$PATH"; exec "$@"`,
+          'fixture',
+          process.execPath,
+          ...bunFlags,
+          shared,
+          ...bounce,
+        ],
+        {
+          cwd: product,
+          env: { ...env, PATH: shimDir, GIT_SPAWN_MARK: spawned, REAL_GIT: gitPath },
+        },
+      )
+      assert.equal(result.code, 1, result.stdout + result.stderr)
+      assert.equal(result.stdout, '')
+      assert.equal(result.stderr, 'deny-upstream-push: blocked push: non-UTF-8 path in PATH\n')
+      assert.ok(!existsSync(spawned), 'Git ran before the hook rejected inherited PATH')
+    })
     const unicodeGitDir = join(product, 'git-�')
     mkdirSync(unicodeGitDir)
     symlinkSync(gitPath, join(unicodeGitDir, 'git'))

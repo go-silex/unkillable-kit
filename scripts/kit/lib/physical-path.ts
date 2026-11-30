@@ -8,6 +8,7 @@ import {
   realpathSync,
   statSync,
 } from 'node:fs'
+import { dirname, isAbsolute, resolve } from 'node:path'
 
 const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 
@@ -61,6 +62,11 @@ export function checkedEnvPath(name: string): string | undefined {
     throw new Error(`non-UTF-8 path in ${name}`)
   }
   return value
+}
+
+export function assertChildPath(): void {
+  // Even an absolute executable can resolve tools via its inherited PATH.
+  checkedEnvPath('PATH')
 }
 
 export function assertGitEnv(): void {
@@ -167,4 +173,40 @@ export function logicalCwd(physicalCwd = physicalPath('.')): string {
   }
   const cwd = statSync('.', { bigint: true })
   return logical.dev === cwd.dev && logical.ino === cwd.ino ? pwd : physicalCwd
+}
+
+export function resolveLogicalPath(path: string, physicalCwd?: string): string {
+  const absolute = isAbsolute(path) ? path : `${logicalCwd(physicalCwd)}/${path}`
+  if (!/(?:^|\/)\.\.(?:\/|$)/.test(absolute)) return resolve(absolute)
+
+  // Bash's logical cd requires a directory before each `..` it removes.
+  let prefix = ''
+  for (const part of absolute.split('/')) {
+    if (!part || part === '.') continue
+    if (part !== '..') {
+      prefix += `/${part}`
+      continue
+    }
+    if (!prefix) continue
+    if (!statSync(prefix).isDirectory()) throw new Error(`not a directory: ${prefix}`)
+    prefix = prefix.slice(0, prefix.lastIndexOf('/'))
+  }
+  return prefix || '/'
+}
+
+export function defaultLogicalRoot(moduleDir: string): string {
+  const moduleRoot = resolve(moduleDir, '../..')
+  if (process.platform !== 'linux') return moduleRoot
+
+  // Bun can canonicalize the entry before exposing it through argv or import.meta.
+  const original = originalArgv(1)
+  if (!original) throw new Error('cannot recover original script path')
+  const entry = decodePath(Buffer.from(original, 'latin1'), 'script path')
+  const logicalRoot = resolveLogicalPath(`${dirname(entry)}/../..`)
+  if (logicalRoot !== moduleRoot && physicalPath(logicalRoot) !== physicalPath(moduleRoot)) {
+    throw new Error(
+      `default root differs from the script entry root: ${logicalRoot} (expected ${moduleRoot})`,
+    )
+  }
+  return moduleRoot
 }

@@ -405,6 +405,32 @@ export type F = import('@kit/changelog').F
   )
 }
 
+function checkBanlistEntryAlias(logicalTarget: string, expect: Expect) {
+  if (process.platform !== 'linux') return
+  const alias = join(logicalTarget, 'scripts/kit/check-banned-strings.ts')
+  mkdirSync(resolve(alias, '..'), { recursive: true })
+  symlinkSync(ban, alias)
+  const runAlias = (override: string) =>
+    run(process.execPath, [...gate.flags, alias], {
+      cwd: root,
+      env: { ...env, ZERO_EDIT_ROOT: override },
+      mergeOutput: true,
+    })
+  expect(
+    'banlist refuses a default root hidden by a cross-root script symlink',
+    () => runAlias(''),
+    1,
+    /check-banned-strings: cannot enter root: default root differs from the script entry root/,
+    /BANLIST HIT|check-banned-strings: OK/,
+  )
+  expect(
+    'banlist permits an explicit root when launched through a cross-root script symlink',
+    () => runAlias(logicalTarget),
+    1,
+    /packages\/leak\.ts:1:share-mcp\nBANLIST HIT: pattern \/share-mcp\/ under packages/,
+  )
+}
+
 function banlistCases(tmp: string, expect: Expect, suite: SelfTestSuite) {
   const runBan = (dir: string, overrides: NodeJS.ProcessEnv = {}, mergeOutput = true) =>
     run(process.execPath, [...gate.flags, ban], {
@@ -457,6 +483,64 @@ function banlistCases(tmp: string, expect: Expect, suite: SelfTestSuite) {
     1,
     /check-banned-strings: cannot read the kit apps/,
   )
+
+  const logical = rgFixture('root-logical')
+  const logicalTarget = join(logical, 'target')
+  copy(logicalTarget, zones)
+  write(logicalTarget, 'packages/leak.ts', 'share-mcp\n')
+  mkdirSync(join(logicalTarget, 'apps'))
+  const physicalTarget = rgFixture('root-physical-target')
+  mkdirSync(join(physicalTarget, 'sub'))
+  mkdirSync(join(physicalTarget, 'entry'))
+  symlinkSync(join(physicalTarget, 'sub'), join(logical, 'link'))
+  symlinkSync(physicalTarget, join(physicalTarget, 'target'))
+  symlinkSync(physicalTarget, join(physicalTarget, 'missing'))
+  symlinkSync('sub', join(physicalTarget, 'link'))
+  symlinkSync(join(physicalTarget, 'entry'), join(logical, 'cwd'))
+  const runLogicalRoot = (dir: string, cwd = root) =>
+    run(
+      '/bin/bash',
+      [
+        '-c',
+        'cd "$1" && shift && exec "$@"',
+        'logical-root-test',
+        cwd,
+        process.execPath,
+        ...gate.flags,
+        ban,
+      ],
+      { cwd: root, env: { ...env, ZERO_EDIT_ROOT: dir }, mergeOutput: true },
+    )
+  expect(
+    'banlist scans the logical target of an absolute root containing symlink/..',
+    () => runLogicalRoot(`${logical}/link/../target`),
+    1,
+    /packages\/leak\.ts:1:share-mcp\nBANLIST HIT: pattern \/share-mcp\/ under packages/,
+    /check-banned-strings: OK/,
+  )
+  expect(
+    'banlist uses logical PWD for a relative root containing symlink/..',
+    () => runLogicalRoot('../link/../target', join(logical, 'cwd')),
+    1,
+    /packages\/leak\.ts:1:share-mcp\nBANLIST HIT: pattern \/share-mcp\/ under packages/,
+    /check-banned-strings: OK/,
+  )
+  expect(
+    'banlist refuses a nonexistent logical root even when the physical path exists',
+    () => runLogicalRoot(`${logical}/link/../missing`),
+    1,
+    /check-banned-strings: cannot enter root:.*missing/,
+    /BANLIST HIT|check-banned-strings: OK/,
+  )
+  expect(
+    'banlist refuses a nonexistent directory canceled by .. even when the final root exists',
+    () => runLogicalRoot(`${logical}/target/absent/../..`),
+    1,
+    /check-banned-strings: cannot enter root:.*absent/,
+    /BANLIST HIT|check-banned-strings: OK/,
+  )
+
+  checkBanlistEntryAlias(logicalTarget, expect)
 
   const emptyPath = join(tmp, 'ban-empty-path')
   const emptyPathBin = join(tmp, 'ban-empty-path-bin')
@@ -641,7 +725,7 @@ exec "$@" "$entry"`,
     const replacement = join(raw, '�')
     const withoutTarget = join(raw, 'empty')
     const onlyGrep = join(raw, 'grep-only')
-    writeRg(raw, 'valid/rg', 'exit 1')
+    writeRg(raw, 'valid/rg', 'printf "rg shim reached\\n" >&2; exit 1')
     writeRg(
       raw,
       '�/rg',
@@ -675,7 +759,7 @@ grepOnly="$3/"$'\\377'
       join(replacement, 'rg'),
     ])
     assert.equal(fixture.code, 0, fixture.stderr)
-    const runRawPath = (entries: string) =>
+    const runRawPath = (entries: string, args = [ban]) =>
       run(
         '/bin/bash',
         [
@@ -687,7 +771,7 @@ exec "$@"`,
           entries,
           process.execPath,
           ...gate.flags,
-          ban,
+          ...args,
         ],
         { cwd: root, env: { ...env, ZERO_EDIT_ROOT: raw }, mergeOutput: true },
       )
@@ -708,15 +792,44 @@ exec "$@"`,
       /check-banned-strings: non-UTF-8 path in .*\/alias\/rg/,
       /BANLIST HIT|check-banned-strings: OK/,
     )
+    suite.test('scanner lookup can skip a raw miss and distinguish a literal U+FFFD entry', () => {
+      for (const [tool, entries, selected] of [
+        ['grep', `empty/RAW:${fallback}`, join(fallback, 'grep')],
+        ['rg', `${replacement}:${rawBin}:${valid}`, join(replacement, 'rg')],
+      ]) {
+        const result = runRawPath(entries, [
+          '-e',
+          `import { resolveTool } from './scripts/kit/lib/physical-path'
+           console.log(resolveTool('${tool}', process.env.ZERO_EDIT_ROOT))`,
+        ])
+        assert.equal(result.code, 0, result.stdout)
+        assert.equal(result.stdout, `${selected}\n`)
+      }
+    })
     expect(
-      'banlist passes an inspected raw PATH directory with no rg or grep',
+      'banlist refuses inherited raw PATH after finding fallback grep',
       () => runRawPath(`empty/RAW:${fallback}`),
-      0,
-      /^check-banned-strings: OK\n$/,
+      1,
+      /check-banned-strings: non-UTF-8 path in PATH/,
+      /check-banned-strings: OK/,
     )
     expect(
-      'banlist resolves a literal replacement character before a raw-byte PATH neighbor',
+      'banlist refuses inherited raw PATH before launching an absolute rg shim',
+      () => runRawPath(`${rawEmpty}:${valid}`),
+      1,
+      /check-banned-strings: non-UTF-8 path in PATH/,
+      /rg shim reached|check-banned-strings: OK/,
+    )
+    expect(
+      'banlist enforces child PATH policy after selecting a literal U+FFFD entry',
       () => runRawPath(`${replacement}:${rawBin}:${valid}`),
+      1,
+      /check-banned-strings: non-UTF-8 path in PATH/,
+      /BANLIST HIT|check-banned-strings: OK/,
+    )
+    expect(
+      'banlist launches the literal U+FFFD scanner under a clean PATH',
+      () => runRawPath(`${replacement}:${valid}`),
       1,
       /SHARE-MCP.*\nBANLIST HIT: pattern \/share-mcp\/ under packages/,
     )

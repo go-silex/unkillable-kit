@@ -1,8 +1,15 @@
 #!/usr/bin/env bun
 import { statSync } from 'node:fs'
-import { resolve } from 'node:path'
 import { kitAppNames } from './lib/kit-apps'
-import { assertEntryPath, checkedEnvPath, physicalPath, resolveTool } from './lib/physical-path'
+import {
+  assertChildPath,
+  assertEntryPath,
+  checkedEnvPath,
+  defaultLogicalRoot,
+  physicalPath,
+  resolveLogicalPath,
+  resolveTool,
+} from './lib/physical-path'
 
 // Product-domain tokens are prohibited across Packages and Kit Apps.
 const banned = [
@@ -57,8 +64,11 @@ async function main() {
   try {
     assertEntryPath()
     // Refuse a lossy starting directory or symlink destination before scanning.
-    physicalPath('.')
-    process.chdir(checkedEnvPath('ZERO_EDIT_ROOT') || resolve(import.meta.dir, '../..'))
+    const start = physicalPath('.')
+    const override = checkedEnvPath('ZERO_EDIT_ROOT')
+    process.chdir(
+      override ? resolveLogicalPath(override, start) : defaultLogicalRoot(import.meta.dir),
+    )
     cwd = physicalPath('.')
   } catch (error) {
     console.error('check-banned-strings: cannot enter root:', (error as Error).message)
@@ -98,6 +108,7 @@ async function scan(apps: string[], cwd: string) {
       tool = 'grep'
       executable = resolveTool(tool, cwd)
     } else checkRgConfig()
+    if (executable) assertChildPath()
   } catch (error) {
     console.error('check-banned-strings:', (error as Error).message)
     return 1

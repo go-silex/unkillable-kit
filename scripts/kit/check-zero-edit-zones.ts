@@ -3,12 +3,15 @@ import { isUtf8 } from 'node:buffer'
 import { execFileSync } from 'node:child_process'
 import { existsSync, lstatSync, readFileSync, statSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { basename, join, resolve } from 'node:path'
+import { basename, isAbsolute, join, resolve } from 'node:path'
 import {
+  assertChildPath,
   assertEntryPath,
   assertGitEnv,
   checkedEnvPath,
+  defaultLogicalRoot,
   physicalPath,
+  resolveLogicalPath,
   resolveTool,
   validEnvPath,
 } from './lib/physical-path'
@@ -59,13 +62,8 @@ try {
 } catch (error) {
   die(errorMessage(error))
 }
-const root = envPath('ZERO_EDIT_ROOT') || resolve(checkerDir, '../..')
-try {
-  process.chdir(root)
-  physicalPath('.')
-} catch (error) {
-  die(`cannot enter ${root}: ${errorMessage(error)}`)
-}
+const rootOverride = envPath('ZERO_EDIT_ROOT')
+const root = enterRoot(rootOverride)
 
 const zonesFile = envPath('ZERO_EDIT_ZONES_FILE') || 'config/kit/zero-edit-zones.json'
 let zonesIsFile = false
@@ -75,6 +73,10 @@ try {
   // Like Bash's -f, an unstatable path is not a file.
 }
 if (!zonesIsFile) die(`missing ${zonesFile}`)
+// The Bash checker entered relative roots but could not use them with createRequire.
+if (rootOverride && !isAbsolute(rootOverride)) {
+  die(`cannot use relative ZERO_EDIT_ROOT: ${rootOverride}`)
+}
 
 const modeEnv = process.env.ZERO_EDIT_MODE || ''
 const sentinel =
@@ -83,6 +85,7 @@ const preflightArg = process.argv[2] || ''
 // Preserve the environment seen by Git children and the verified renderer.
 Object.assign(process.env, {
   ROOT: root,
+  PWD: root,
   ZONES_FILE: zonesFile,
   CHECKER_DIR: checkerDir,
   ZERO_EDIT_MODE: modeEnv,
@@ -90,8 +93,7 @@ Object.assign(process.env, {
   ZERO_EDIT_DEPENDABOT_PREFLIGHT: preflightArg,
 })
 
-// The override may be absolute when dry-running a consumer with this checkout's zones.
-const zonesPath = resolve(root, zonesFile)
+const zonesPath = confirmZonesPath(zonesFile)
 const require = createRequire(join(root, 'package.json'))
 type DependabotRenderer = typeof import('./lib/product-dependabot')
 
@@ -112,6 +114,41 @@ function envPath(name: string): string | undefined {
   }
 }
 
+function enterRoot(override: string | undefined): string {
+  try {
+    const target = override ? resolveLogicalPath(override) : defaultLogicalRoot(checkerDir)
+    process.chdir(target)
+    const physical = physicalPath('.')
+    // Bash's cd was logical, but its Node child passed the original absolute root to Git.
+    if (
+      override &&
+      isAbsolute(override) &&
+      override !== target &&
+      physicalPath(override) !== physical
+    ) {
+      throw new Error('ambiguous ZERO_EDIT_ROOT: logical cd and Git select different directories')
+    }
+    return target
+  } catch (error) {
+    die(`cannot enter ${override || 'default root'}: ${errorMessage(error)}`)
+  }
+}
+
+function confirmZonesPath(file: string): string {
+  const path = resolve(root, file)
+  const literal = isAbsolute(file) ? file : `${root.replace(/\/$/, '')}/${file}`
+  if (literal === path) return path
+  // Bash checked -f literally, then its Node child read the lexically resolved path.
+  try {
+    if (physicalPath(file) !== physicalPath(path)) {
+      throw new Error('literal and lexical paths select different files')
+    }
+  } catch (error) {
+    die(`ambiguous ZERO_EDIT_ZONES_FILE ${file}: ${errorMessage(error)}`)
+  }
+  return path
+}
+
 function utf8(bytes: Buffer, label: string): string {
   if (!isUtf8(bytes)) die(`non-UTF-8 data in ${label}`)
   return bytes.toString('utf8')
@@ -126,8 +163,9 @@ function checkPolicyPath(value: unknown, label: string): void {
 function selectGit(): string {
   try {
     assertGitEnv()
-    const selected = resolveTool('git', physicalPath(root))
+    const selected = resolveTool('git')
     if (!selected) die('git not found')
+    assertChildPath()
     return selected
   } catch (error) {
     die(errorMessage(error))
@@ -544,10 +582,10 @@ function exceptionExpiriesAt(rev: string): Map<string, string> | null {
   } catch {
     return new Map() // file absent at this revision
   }
-  const text = utf8(bytes, `${exceptionsRel} at ${rev}`)
+  if (!isUtf8(bytes)) return null // undecodable revision: keeps the previous state
   let doc: { exceptions?: ExceptionEntry[] } | null
   try {
-    doc = JSON.parse(text)
+    doc = JSON.parse(bytes.toString('utf8'))
   } catch {
     return null // unparsable revision: keeps the previous state
   }
@@ -687,7 +725,7 @@ if (dependabotChanged && !dependabotPreflight) {
       throw new Error('noncanonical index entry')
     }
     // The inherited renderer still launches Git by name.
-    envPath('PATH')
+    assertChildPath()
     // Resolve the renderer only after verifying the inherited bytes above.
     const { productManifestDirectories, renderProductDependabot } = require(
       join(checkerDir, 'lib/product-dependabot.ts'),

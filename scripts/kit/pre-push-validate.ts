@@ -3,6 +3,7 @@ import { constants, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import {
+  assertChildPath,
   assertEntryPath,
   assertGitEnv,
   checkedEnvPath,
@@ -156,8 +157,7 @@ async function readInputs() {
     )
     const git = resolveTool('git', cwd)
     const bun = resolveTool('bun', cwd)
-    // Selector and lane descendants also look up tools; they do not share our resolver.
-    checkedEnvPath('PATH')
+    assertChildPath()
     return { updates, git, bun }
   } catch (error) {
     console.log(

@@ -6,6 +6,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { delimiter, dirname, join, resolve } from 'node:path'
@@ -129,6 +130,57 @@ function matrix() {
     )
     assert.equal(result.code, 0, result.stderr)
   })
+  const logicalAlias = join(tmp, 'logical-alias')
+  const physicalParent = join(tmp, 'physical-parent')
+  const physicalChild = join(physicalParent, 'child')
+  mkdirSync(physicalChild, { recursive: true })
+  cpSync(baseline, join(physicalParent, 'baseline'), { recursive: true })
+  symlinkSync(physicalChild, logicalAlias)
+  const splitRoot = /logical and physical roots differ/
+  suite.test('absolute symlink/.. override cannot mix inventory and plans across roots', () => {
+    const result = run(bun, [...cli, 'scripts/kit/check-bar-ssot.ts'], {
+      cwd: root,
+      env: { ...process.env, BAR_SSOT_ROOT: `${logicalAlias}/../baseline` },
+    })
+    assert.equal(result.code, 1, result.stdout + result.stderr)
+    assert.match(result.stderr, splitRoot)
+  })
+  suite.test('relative .. override from symlink PWD cannot mix inventory and plans', () => {
+    const result = run(
+      'bash',
+      [
+        '-ec',
+        'cd "$1"; shift; exec "$@"',
+        'fixture',
+        logicalAlias,
+        bun,
+        '--no-env-file',
+        `--config=${join(root, 'config/kit/bunfig.gates.toml')}`,
+        '--no-install',
+        join(root, 'scripts/kit/check-bar-ssot.ts'),
+      ],
+      { cwd: root, env: { ...process.env, BAR_SSOT_ROOT: '../baseline' } },
+    )
+    assert.equal(result.code, 1, result.stdout + result.stderr)
+    assert.match(result.stderr, splitRoot)
+  })
+  if (process.platform === 'linux') {
+    suite.test('default root cannot silently follow the script into another checkout', () => {
+      const entry = 'scripts/kit/check-bar-ssot.ts'
+      const alias = join(tmp, 'aliased-bar', entry)
+      mkdirSync(dirname(alias), { recursive: true })
+      symlinkSync(join(root, entry), alias)
+      const result = run(bun, [...cli, alias], {
+        cwd: root,
+        env: { ...process.env, BAR_SSOT_ROOT: '' },
+      })
+      assert.equal(result.code, 1, result.stdout + result.stderr)
+      assert.match(
+        result.stderr,
+        /^check-bar-ssot: default root differs from the script entry root/,
+      )
+    })
+  }
   suite.test('looks up plan Bun from the override root, not the caller', () => {
     const mark = join(tmp, 'plan-ran')
     put(

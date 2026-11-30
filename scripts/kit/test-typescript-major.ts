@@ -74,6 +74,31 @@ function check(name: string, files: Files, code: number, tag: string, invocation
 
 const executableTsc = { prepare: (tree: string) => chmodSync(join(tree, tsc), 0o700) }
 
+const compilerPath = (entry: 'raw' | 'twin') => `
+raw="$TS_MAJOR_ROOT/bin-$(printf '\\377')"
+twin="$TS_MAJOR_ROOT/bin-�"
+mkdir "$raw" "$twin"
+for kind in raw twin; do
+  case "$kind" in
+    raw) bin="$raw"; version=6 ;;
+    twin) bin="$twin"; version=7 ;;
+  esac
+  printf '#!/bin/sh\\nprintf "%s\\\\n" > executed-tsc\\nprintf "Version %s.0.2\\\\n"\\n' "$kind" "$version" > "$bin/tsc-interpreter"
+  chmod +x "$bin/tsc-interpreter"
+done
+export PATH="$${entry}:\${PATH-}"
+exec "$@"`
+
+const aliasRootSetup = `
+canonical="$TS_MAJOR_ROOT/scripts/kit/check-typescript-major.ts"
+alias="$TS_MAJOR_ROOT/alias/scripts/kit/check-typescript-major.ts"
+mkdir -p "\${canonical%/*}" "\${alias%/*}"
+cp "$5" "$canonical"
+ln -s "\${5%/*}/lib" "\${canonical%/*}/lib"
+ln -s "$canonical" "$alias"
+cp "$TS_MAJOR_ROOT/bun.lock" "$TS_MAJOR_ROOT/alias/bun.lock"
+printf '%s\\n' '{"devDependencies":{"typescript":"^6"}}' > "$TS_MAJOR_ROOT/alias/package.json"`
+
 try {
   mkdirSync(emptyBin)
   mkdirSync(relativeBin)
@@ -164,6 +189,9 @@ try {
     exclusive,
     { path: emptyBin },
   )
+  check('approve valid pins with no PATH tools and no local tsc', {}, 0, success, {
+    path: emptyBin,
+  })
   check(
     'Bun on relative PATH still rejects ^6 with a relative root override',
     { 'package.json': manifest('^6.0.2') },
@@ -171,6 +199,26 @@ try {
     exclusive,
     { command: 'bun', path: 'relative-bin', relativeRoot: true },
   )
+  check('resolve a relative root from the logical cwd', {}, 0, success, {
+    shell: `
+mkdir -p relative-parent/child
+ln -s relative-parent/child relative-hop
+export TS_MAJOR_ROOT="../\${TS_MAJOR_ROOT##*/}"
+cd relative-hop
+exec "$@"`,
+  })
+  check('collapse dot-dot in an absolute root before following symlinks', {}, 0, success, {
+    shell: `
+mkdir -p absolute-parent/child
+ln -s absolute-parent/child absolute-hop
+export TS_MAJOR_ROOT="$PWD/absolute-hop/../\${TS_MAJOR_ROOT##*/}"
+exec "$@"`,
+  })
+  check('reject a missing lexical component even when followed by dot-dot', {}, 1, 'cannot enter', {
+    shell: `
+export TS_MAJOR_ROOT="$TS_MAJOR_ROOT/missing/.."
+exec "$@"`,
+  })
   check(
     'reject malformed root JSON instead of approving its lock',
     { 'package.json': '{"devDependencies":{"typescript":"^7"}' },
@@ -222,6 +270,26 @@ try {
     },
   )
   if (process.platform === 'linux') {
+    check('use the canonical default root when TS_MAJOR_ROOT is unset', {}, 0, success, {
+      shell: `${aliasRootSetup}
+unset TS_MAJOR_ROOT
+exec "$1" "$2" "$3" "$4" "$canonical"`,
+    })
+    check(
+      'reject a default root mismatch instead of checking the symlink target tree',
+      {},
+      1,
+      'default root differs from the script entry root',
+      {
+        shell: `${aliasRootSetup}
+unset TS_MAJOR_ROOT
+exec "$1" "$2" "$3" "$4" "$alias"`,
+      },
+    )
+    check('honor an explicit root with a decodable script alias', {}, 0, success, {
+      shell: `${aliasRootSetup}
+exec "$1" "$2" "$3" "$4" "$alias"`,
+    })
     check(
       'reject an undecodable TS_MAJOR_ROOT even with a valid U+FFFD twin',
       {},
@@ -360,6 +428,24 @@ exec "$1" "$2" "$3" "$4" "$raw"`,
     executableTsc,
   )
   if (process.platform === 'linux') {
+    check(
+      'reject a raw PATH before an env shebang can run its literal U+FFFD twin',
+      { [tsc]: '#!/usr/bin/env tsc-interpreter\n' },
+      1,
+      'non-UTF-8 path in PATH',
+      { ...executableTsc, absent: 'executed-tsc', shell: compilerPath('raw') },
+    )
+    check('ignore a raw PATH when no local tsc is installed', {}, 0, success, {
+      absent: 'executed-tsc',
+      shell: compilerPath('raw'),
+    })
+    check(
+      'accept a literal U+FFFD PATH entry for an env shebang',
+      { [tsc]: '#!/usr/bin/env tsc-interpreter\n' },
+      0,
+      success,
+      { ...executableTsc, shell: compilerPath('twin') },
+    )
     check(
       'reject an executable local tsc with an undecodable physical target before executing it',
       { [tsc]: '#!/bin/sh\n: > executed-tsc\nprintf "Version 7.0.2\\n"\n' },
