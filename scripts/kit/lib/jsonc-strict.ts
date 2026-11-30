@@ -15,10 +15,10 @@ const ESCAPES: Record<string, string> = {
   t: '\t',
 }
 
-type Cursor = { text: string; i: number }
+type Cursor = { text: string; i: number; source: string }
 
 function fail(c: Cursor, message: string): never {
-  throw new Error(`unparseable bun.lock: ${message} at ${c.i}`)
+  throw new Error(`unparseable ${c.source}: ${message} at ${c.i}`)
 }
 
 function skipWs(c: Cursor): void {
@@ -134,7 +134,8 @@ function readObject(c: Cursor): Record<string, unknown> {
     skipWs(c)
     if (c.text[c.i] !== '"') fail(c, 'expected object key')
     const key = readString(c)
-    if (seen.has(key)) throw new Error('ambiguous bun.lock: duplicate decoded keys')
+    if (seen.has(key))
+      throw new Error(`ambiguous ${c.source}: duplicate decoded keys: ${JSON.stringify(key)}`)
     seen.add(key)
     skipWs(c)
     if (c.text[c.i++] !== ':') fail(c, 'expected colon')
@@ -169,8 +170,8 @@ function readArray(c: Cursor): unknown[] {
   return arr
 }
 
-export function parseJsoncStrict(text: string): unknown {
-  const c: Cursor = { text, i: 0 }
+export function parseJsoncStrict(text: string, source = 'bun.lock'): unknown {
+  const c: Cursor = { text, i: 0, source }
   const value = readValue(c)
   skipWs(c)
   if (c.i < text.length) fail(c, 'trailing input')

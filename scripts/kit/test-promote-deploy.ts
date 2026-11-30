@@ -2054,6 +2054,7 @@ function executable(path: string) {
 async function installerCases() {
   // A fixture archive and pin exercise the actual installer without a network request.
   const tree = join(tmp, 'actionlint-fetch')
+  const caller = join(tmp, 'actionlint-caller')
   const stubs = join(tmp, 'actionlint-fetch-bin')
   const archiveDir = join(tmp, 'actionlint-fetch-archive')
   const moves = join(tmp, 'actionlint-fetch-moves')
@@ -2064,7 +2065,7 @@ async function installerCases() {
   const cache = join(tree, '.cache')
   const versionDir = join(cache, 'actionlint/0.0.0-fixture')
   const binary = join(archiveDir, 'actionlint')
-  mkdir(join(tree, 'scripts/kit'), config, stubs, archiveDir)
+  mkdir(join(tree, 'scripts/kit'), config, stubs, archiveDir, caller)
   copyFileSync(INSTALLER, script)
   copyFileSync(GATE_CONFIG, bunfig)
   writeFileSync(join(config, 'actionlint.yaml'), '')
@@ -2122,7 +2123,7 @@ process.exit(moved.exitCode)
     AL_REAL_MV: which('mv'),
   }
   const args = ['--no-install', '--no-env-file', `--config=${bunfig}`, script, 'workflow.yml']
-  const first = invoke(BUN, args, tree, cmdEnv)
+  const first = invoke(BUN, args, caller, cmdEnv)
   rc = first.code
   out = first.out
   // The shell glob selected the non-hidden platform directory and fails if several match.
@@ -2209,7 +2210,7 @@ exec sleep 30
     const fd = openSync(installerLog, 'w')
     try {
       const installer = Bun.spawn([BUN, ...args], {
-        cwd: tree,
+        cwd: caller,
         env: { ...interruptEnv, AL_INTERRUPT_SCOPE: scope },
         // Bun isolates the process group without depending on the caller's job control.
         detached: true,
