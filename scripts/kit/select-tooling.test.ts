@@ -173,6 +173,9 @@ function callers() {
   const run = "console.log('tooling lane: run')\n"
   const update = (object: string, source = 'refs/heads/topic') =>
     `${source} ${object} refs/heads/topic ${'0'.repeat(40)}\n`
+  // Git names the source of a deletion `(delete)` and sends the null object for it.
+  const deletion = (ref = 'refs/heads/topic', remote = older, local = '0'.repeat(40)) =>
+    `(delete) ${local} ${ref} ${remote}\n`
   for (const [name, selector, updates, hook, ci] of [
     ['selector that throws while it loads', loadFailure, update(checkout), both, 'true'],
     [
@@ -190,7 +193,50 @@ function callers() {
       'true',
     ],
     ['annotated tag of the checkout', loadFailure, update(tag), both, null],
-    ['deletion', loadFailure, update('0'.repeat(40)), both, null],
+    ['deletion', loadFailure, deletion(), [], null],
+    [
+      'deletions of a branch and a tag',
+      loadFailure,
+      deletion() + deletion('refs/tags/release', tag),
+      [],
+      null,
+    ],
+    [
+      'deletion beside an update of the checkout',
+      loadFailure,
+      deletion() + update(checkout),
+      both,
+      null,
+    ],
+    ['deletion beside another commit', loadFailure, deletion() + update(older), null, null],
+    ['no update', loadFailure, '', both, null],
+    [
+      'deletion with a SHA-256 null object',
+      loadFailure,
+      deletion(undefined, older, '0'.repeat(64)),
+      null,
+      null,
+    ],
+    [
+      'deletion of a ref the remote lacks',
+      loadFailure,
+      deletion(undefined, '0'.repeat(40)),
+      [],
+      null,
+    ],
+    [
+      'deletion of a ref with a non-breaking space',
+      loadFailure,
+      deletion('refs/heads/a\u00a0b'),
+      [],
+      null,
+    ],
+    ['deletion of an invalid ref', loadFailure, deletion('refs/heads/a//b'), both, null],
+    ['deletion followed by a blank record', loadFailure, `${deletion()}\n`, both, null],
+    ['deletion without its newline', loadFailure, deletion().slice(0, -1), both, null],
+    ['null object from a named source', loadFailure, update('0'.repeat(40)), both, null],
+    ['deletion with tab separators', loadFailure, deletion().replaceAll(' ', '\t'), both, null],
+    ['deletion with a carriage return', loadFailure, deletion().replace('\n', '\r\n'), both, null],
     ['source with spaces', loadFailure, update(checkout, ':/fixture checkout'), both, null],
     ['another commit, no decision', loadFailure, update(older), null, null],
     ['another commit, decision to run', run, update(older), null, null],
@@ -251,6 +297,40 @@ function callers() {
   })
   assert.match(failedLanes.stdout, /pre-push: validate:full exit 7, validate:tooling exit 9/)
   assert.equal(failedLanes.code, 7, 'full failure takes precedence over tooling failure')
+  const keepsLanes = (name: string, remote: string[]) => {
+    const pushed = runFixture('bash', ['.lefthook/pre-push/validate.sh', ...remote], {
+      cwd: callerRoot,
+      env: shell,
+      stdin: deletion(),
+    })
+    assert.equal(pushed.code, 0, `${name}:\n${pushed.stdout}`)
+    assert.deepEqual(
+      both.filter((lane) => new RegExp(`^ran ${lane}$`, 'm').test(pushed.stdout)),
+      both,
+      `${name} keeps both lanes:\n${pushed.stdout}`,
+    )
+  }
+  keepsLanes('a deletion without a remote name', [])
+  keepsLanes('a deletion with an empty remote name', [''])
+  // Scope: the lanes check this checkout only. A recursive push sends submodule commits through
+  // a nested push under the submodule repository's hooks; the lanes never validated them, so a
+  // deletion beside a submodule or another repository runs no lane either.
+  const skipsLanes = (name: string) => {
+    const pushed = runFixture('bash', ['.lefthook/pre-push/validate.sh', 'origin'], {
+      cwd: callerRoot,
+      env: shell,
+      stdin: deletion(),
+    })
+    assert.equal(pushed.code, 0, `${name}:\n${pushed.stdout}`)
+    assert.match(pushed.stdout, /every update deletes a remote ref: no lane runs/, name)
+    assert.doesNotMatch(pushed.stdout, /^ran validate:/m, `${name} runs no lane`)
+  }
+  inCallers('update-index', '--add', '--cacheinfo', `160000,${older},vendored`)
+  skipsLanes('a deletion beside a gitlink in the index')
+  inCallers('update-index', '--force-remove', 'vendored')
+  inCallers('init', '-q', 'vendored')
+  skipsLanes('a deletion beside another repository in the worktree')
+  rmSync(join(callerRoot, 'vendored'), { recursive: true })
 
   const marker = join(callerRoot, 'fixture-git-started')
   const gitPath = execFileSync('which', ['git'], { encoding: 'utf8' }).trim()

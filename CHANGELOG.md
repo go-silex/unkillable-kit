@@ -33,6 +33,15 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   `require-bun-version.sh` until it has its own pin reader, which it needs before
   go-silex/unkillable-kit#308 removes these shims.
 
+### Local gates
+
+- A push whose every update deletes a remote ref, such as `git push origin --delete <branch>` or
+  a tag deletion, no longer runs `validate:full` or the tooling lane: it sends no object of the
+  repository. The upstream guard and the secret scan still run. A deletion beside any other
+  update, or a push Git reports with no update, keeps both lanes. Submodule commits that a
+  recursive push sends were never validated by these lanes, and still are not.
+  Products inherit the hook with the Kit upgrade (go-silex/unkillable-kit#338).
+
 ### Root
 
 - `bun.lock` gives 80 rows the `libc` or `hasInstallScript` value that the registry publishes;
