@@ -40,8 +40,8 @@
  * their verdicts; in a product, released= is not re-judged, as for a kit app. In the kit only, the
  * journal must hold a byte-identical copy of every catalogued module.
  *
- * Scope: the Kit SQL source, and every D1 migrations_dir of every wrangler config under apps/ (scripts/kit/lib/wrangler-d1.ts,
- * the discovery and parser check-wrangler-migrations-dir.ts uses too).
+ * Scope: the Kit SQL source, each carried or Product App's migrations/ directory, and the D1
+ * migrations_dir of every Wrangler config under apps/ that is not under an omitted Kit App.
  * Env: MIGRATIONS_CONTRACT_ROOT — override the repository root (self-test harness).
  */
 import { spawnSync } from 'node:child_process'
@@ -49,15 +49,21 @@ import { createHash } from 'node:crypto'
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { isUnderKitApp, loadKitApps } from './lib/kit-apps.ts'
 import { KIT_SCHEMA_SOURCE, readCatalog, type SchemaModule } from './lib/kit-schema-input'
 import { kitSchemaPayloadSha256 } from './lib/kit-schema-payload'
-import { d1MigrationDirs, wranglerConfigs } from './lib/wrangler-d1'
+import {
+  d1MigrationDirs,
+  type JournalPathGuard,
+  journalSqlNames,
+  resolveMissing,
+  wranglerOmissionPolicy,
+} from './lib/wrangler-d1.ts'
 
 const ROOT = resolve(process.env.MIGRATIONS_CONTRACT_ROOT ?? join(import.meta.dirname, '../..'))
 const KIT_REGISTER = 'config/kit/migrations-contract-grandfathered.txt'
 const PRODUCT_REGISTER = 'config/product/migrations-contract-grandfathered.txt'
 const CATALOG = 'config/kit/kit-schema-modules.json'
-const ZONES = 'config/kit/zero-edit-zones.json'
 /** The Kit journal that applies the source's byte-identical copies (ADR-0027 D9). */
 const KIT_JOURNAL = 'apps/example-api/migrations'
 /** SQLite's own objects; nothing else exists in the measuring database but what the chain creates. */
@@ -77,30 +83,6 @@ type Note = (file: string, problem: string) => void
 type Row = Record<string, unknown>
 type RegisterOwner = 'kit' | 'product'
 type IsKitApp = (path: string) => boolean
-
-/** Kit apps = the `apps/<name>/` protected_prefixes, the list zero-edit protects (Roxabi/roxabi-boilerplate-cf#318). */
-function kitAppPrefixes(errors: string[]): string[] {
-  let zones: unknown
-  try {
-    zones = JSON.parse(readFileSync(join(ROOT, ZONES), 'utf8'))
-  } catch (e) {
-    errors.push(`${ZONES}: ${e instanceof Error ? e.message : String(e)}`)
-    return []
-  }
-  const prefixes =
-    zones && typeof zones === 'object' && 'protected_prefixes' in zones
-      ? zones.protected_prefixes
-      : undefined
-  const apps = Array.isArray(prefixes)
-    ? prefixes.filter((p): p is string => typeof p === 'string' && /^apps\/[^/]+\/$/.test(p))
-    : []
-  if (apps.length === 0) {
-    errors.push(
-      `${ZONES}: protected_prefixes names no apps/<name>/ — kit apps cannot be told apart`,
-    )
-  }
-  return apps
-}
 
 /** A register holds its owner's app paths only: a pin in the other one escapes that owner's check (Roxabi/roxabi-boilerplate-cf#318). */
 function ownerProblem(path: string, owner: RegisterOwner, isKitApp: IsKitApp): string | null {
@@ -233,37 +215,73 @@ function journalProblems(catalog: Catalog, errors: string[], note: Note): void {
   }
 }
 
-/** Absolute migration dirs discovered under apps/ (wrangler + legacy migrations/). */
-function collectMigrationDirs(errors: string[]): string[] {
-  const appsDir = join(ROOT, 'apps')
-  if (!existsSync(appsDir)) return []
-  const dirs = new Set<string>()
-  for (const config of wranglerConfigs(appsDir)) {
-    try {
-      for (const d of d1MigrationDirs(config)) dirs.add(resolve(dirname(config), d))
-    } catch (e) {
-      errors.push(`${relative(ROOT, config)}: ${e instanceof Error ? e.message : String(e)}`)
+function migrationDir(
+  base: string,
+  path: string,
+  checkComponent: JournalPathGuard | undefined,
+): string {
+  const abs = resolve(base, path)
+  if (!checkComponent) return abs
+  const physical = resolveMissing(base, path, checkComponent)
+  // Keep the gate's journal paths (used for ownership and pins), but check both
+  // paths if following a symlink can change where `..` points.
+  if (physical !== abs && path.split('/').includes('..')) resolveMissing(ROOT, abs, checkComponent)
+  return abs
+}
+
+function addWranglerJournals(
+  config: string,
+  guard: JournalPathGuard | undefined,
+  dirs: Set<string> | undefined,
+  errors: string[],
+): void {
+  try {
+    const base = dirname(config)
+    for (const dir of d1MigrationDirs(config)) {
+      const journal = migrationDir(base, dir, guard)
+      if (dirs) dirs.add(journal)
+      else if (guard) journalSqlNames(journal, guard)
     }
+  } catch (e) {
+    errors.push(`${relative(ROOT, config)}: ${e instanceof Error ? e.message : String(e)}`)
+  }
+}
+
+/** Absolute migration dirs discovered under apps/ (Wrangler + legacy migrations/). */
+function collectMigrationDirs(omitted: string[], errors: string[]) {
+  const appsDir = join(ROOT, 'apps')
+  if (!existsSync(appsDir)) return { dirs: [], guard: undefined }
+  const dirs = new Set<string>()
+  const policy = wranglerOmissionPolicy(ROOT, omitted)
+  // Keep the App journal inventory. With omissions, also validate pointers in
+  // retained configs elsewhere so those paths cannot reach an omitted App.
+  const configs = policy.configs(policy.guard ? ROOT : appsDir)
+  for (const config of configs) {
+    const appJournal = relative(ROOT, config).startsWith('apps/') ? dirs : undefined
+    addWranglerJournals(config, policy.guard, appJournal, errors)
   }
   for (const app of readdirSync(appsDir)) {
-    if (existsSync(join(appsDir, app, 'migrations'))) dirs.add(join(appsDir, app, 'migrations'))
+    const dir = join(appsDir, app)
+    if (policy.excluded.has(dir)) continue
+    try {
+      dirs.add(migrationDir(dir, 'migrations', policy.guard))
+    } catch (e) {
+      errors.push(`apps/${app}/migrations: ${e instanceof Error ? e.message : String(e)}`)
+    }
   }
-  return [...dirs].sort()
+  return { dirs: [...dirs].sort(), guard: policy.guard }
 }
 
 /** One chain per migrations_dir, the Kit SQL source first: each is its own database. */
-function chains(catalog: Catalog | null, errors: string[], note: Note): Chain[] {
+function chains(catalog: Catalog | null, omitted: string[], errors: string[], note: Note): Chain[] {
   const out: Chain[] = []
   const source = catalog && sourceChain(catalog, errors, note)
   if (source) out.push(source)
-  for (const abs of collectMigrationDirs(errors)) {
-    if (!(existsSync(abs) && statSync(abs).isDirectory())) continue
+  const { dirs, guard } = collectMigrationDirs(omitted, errors)
+  for (const abs of dirs) {
     const dir = relative(ROOT, abs)
     if (dir === source?.dir) continue
-    const files = readdirSync(abs)
-      .filter((f) => f.endsWith('.sql'))
-      .sort()
-      .map((f) => `${dir}/${f}`)
+    const files = journalSqlNames(abs, guard).map((f) => `${dir}/${f}`)
     if (files.length) out.push({ dir, files, source: false })
   }
   return out
@@ -573,12 +591,13 @@ function tallyResult(
 
 function runChains(
   catalog: Catalog | null,
+  omitted: string[],
   errors: string[],
   ctx: JudgeCtx,
 ): { files: number; grandfathered: number; kitCopies: number } {
   const counts = { grandfathered: 0, kitCopies: 0 }
   let files = 0
-  for (const chain of chains(catalog, errors, ctx.note)) {
+  for (const chain of chains(catalog, omitted, errors, ctx.note)) {
     // Double-quoted string literals stay allowed, as in stock SQLite.
     const db = new DatabaseSync(':memory:', { enableDoubleQuotedStringLiterals: true })
     db.exec('PRAGMA foreign_keys = ON')
@@ -602,8 +621,10 @@ function reportFindings(errors: string[], findings: Map<string, string[]>): bool
 
 function main(): void {
   const errors: string[] = []
-  const kitApps = kitAppPrefixes(errors)
-  const isKitApp: IsKitApp = (path) => kitApps.some((prefix) => path.startsWith(prefix))
+  const { apps, omitted } = loadKitApps(ROOT)
+  for (const app of omitted)
+    console.log(`migrations-contract:check: skipped journal discovery for omitted Kit App ${app}`)
+  const isKitApp: IsKitApp = (path) => apps.some((app) => isUnderKitApp(path, app))
   const pins = new Map([
     ...readRegister(KIT_REGISTER, 'kit', isKitApp, errors),
     ...readRegister(PRODUCT_REGISTER, 'product', isKitApp, errors),
@@ -619,7 +640,7 @@ function main(): void {
     note,
   }
   if (catalog && !ctx.productMode) journalProblems(catalog, errors, note)
-  const { files, grandfathered, kitCopies } = runChains(catalog, errors, ctx)
+  const { files, grandfathered, kitCopies } = runChains(catalog, omitted, errors, ctx)
   if (reportFindings(errors, findings)) {
     console.error(
       'check-migrations-contract: FAIL — expand (additive migration + code tolerant of both schemas) → deploy → contract (destructive migration in a later release, marked). docs/kit/deploy-cloudflare.md §5b',
@@ -631,4 +652,11 @@ function main(): void {
   )
 }
 
-main()
+try {
+  main()
+} catch (error) {
+  console.error(
+    `check-migrations-contract: config error: ${error instanceof Error ? error.message : String(error)}`,
+  )
+  process.exitCode = 1
+}

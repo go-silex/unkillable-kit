@@ -18,7 +18,6 @@ const existingCommands: Readonly<Record<string, string>> = {
   'db:seed': 'bun run --filter @kit/example-api db:seed',
   'db:seed:reset': 'bun run --filter @kit/example-api db:seed:reset',
   'db:reset': 'bun run --filter @kit/example-api db:reset',
-  'smoke:mcp': 'bun run --filter @kit/mcp-example smoke:stdio',
   'i18n:check':
     'bun run --filter @kit/example-web test -- src/messages/messages.contract.test.ts && bun run --filter @kit/example-api test -- src/messages/messages.contract.test.ts',
   // These live maintainer commands intentionally use the default Bun configuration.
@@ -34,7 +33,7 @@ const existingCommands: Readonly<Record<string, string>> = {
 }
 
 const staticCommand =
-  /^(?:bash scripts\/kit\/(?:[\w-]+\/)*[\w-]+\.sh(?: --[\w-]+)*|turbo (?:dev|build|typecheck|test|run build(?: --filter=@kit\/[\w-]+)+)|biome check (?:--error-on-warnings|--write) \.|knip --config knip\.ts)$/
+  /^(?:bash scripts\/kit\/(?:[\w-]+\/)*[\w-]+\.sh(?: --[\w-]+)*|turbo (?:dev|build|typecheck|test)|biome check (?:--error-on-warnings|--write) \.|knip --config knip\.ts)$/
 const packageAlias = /^bun run (\w[\w:-]*)$/
 const canonicalPath = /^scripts\/kit\/(?:\w[\w.-]*\/)*\w[\w.-]*\.ts$/
 const staticArgument = /^[\w@.:/=+,-]+$/

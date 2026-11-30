@@ -3,15 +3,7 @@ import './lib/hermetic-git-preload'
 
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  renameSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs'
+import { mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { type CfEntry, type CfResult, cloudflareFixture } from './lib/cf-builds-fixture'
@@ -260,10 +252,7 @@ function checkCloudflareBuilds(): void {
   }
 
   // The fixture must track what the installed Wrangler actually prints (Roxabi/roxabi-boilerplate-cf#258).
-  const workspaceCli = `${ROOT}/apps/example-api/node_modules/wrangler/wrangler-dist/cli.js`
-  const wranglerCli = existsSync(workspaceCli)
-    ? workspaceCli
-    : `${ROOT}/node_modules/wrangler/wrangler-dist/cli.js`
+  const wranglerCli = join(ROOT, 'node_modules/wrangler/wrangler-dist/cli.js')
   for (const literal of ['Migrations to be applied:', 'No migrations to apply']) {
     test(`installed Wrangler prints '${literal}'`, () => {
       assert.equal(

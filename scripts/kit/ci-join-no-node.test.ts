@@ -107,6 +107,7 @@ function fixture(): CheckoutIdentity {
     'scripts/kit/lib/jsonc-strict.ts',
     'scripts/kit/lib/kit-apps.ts',
     'scripts/kit/lib/physical-path.ts',
+    'scripts/kit/lib/outer-proof-receipts.ts',
     'scripts/kit/lib/product-dependabot.ts',
     'scripts/kit/resolve-tree-identity.ts',
     'scripts/kit/select-tooling.ts',
@@ -179,6 +180,7 @@ function verifyCoveragePlan(git: CheckoutIdentity) {
         BASE_SHA: git.GITHUB_SHA,
         HEAD_SHA: git.GITHUB_SHA,
         KIT_MAIN_PUSH: 'false',
+        TOOLING_SELECTION: 'true',
       }),
       `coverage plan: ${step.id ?? step.name}`,
     )
@@ -194,6 +196,29 @@ function verifyCoveragePlan(git: CheckoutIdentity) {
   ]) {
     assert.match(outputs, pattern)
   }
+  const vars = { ...git, GITHUB_REPOSITORY: 'go-silex/unkillable-kit' }
+  const baseline = (recipe: string, flag: string) =>
+    checked(command(['bun', 'run', recipe, '--', flag], checkout, vars), `Kit: ${flag}`)
+  const tooling = JSON.parse(baseline('validate:tooling', '--plan')) as { toolingShards: unknown }
+  assert.equal(
+    outputs,
+    [
+      'run=true',
+      `groups=${baseline('validate:full', '--coverage-plan')}`,
+      `parts=${baseline('validate:full', '--coverage-parts-plan')}`,
+      `tooling-shards=${JSON.stringify(tooling.toolingShards)}`,
+      'outer-proof-role=kit',
+      `tooling-matrix=${JSON.stringify([
+        ...(tooling.toolingShards as unknown[]),
+        ...['core', 'coverage', 'parts', 'tooling-1', 'tooling-2', 'tooling-3'].map((proof) => ({
+          id: `proof-${proof}`,
+          proof,
+        })),
+      ])}`,
+      '',
+    ].join('\n'),
+    'outer proof selection must not change the existing Kit producer plans',
+  )
   console.log('Kit: coverage-plan shell steps passed without Node')
 }
 

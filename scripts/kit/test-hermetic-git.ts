@@ -2,6 +2,7 @@ import './lib/hermetic-git-preload'
 
 import assert from 'node:assert/strict'
 import {
+  cpSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -12,6 +13,7 @@ import {
 } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { hermeticGitEnv } from './lib/hermetic-git'
+import { copyLoader, declareOmission } from './lib/omission-fixture.ts'
 import { chomp, createSuite, run, tempDir } from './lib/self-test'
 import { packageScriptIssue, readPackageScripts } from './lib/self-test-launch-audit'
 
@@ -161,7 +163,119 @@ for (const [name, command] of Object.entries({
   })
 }
 
+function dispatchFixture(name: string, omitted: string[]) {
+  const tree = join(tmp, name)
+  const apps = ['example-api', 'example-web', 'mcp-example', 'starter-api', 'starter-web']
+  mkdirSync(join(tree, 'scripts/kit/lib'), { recursive: true })
+  mkdirSync(join(tree, 'config/kit'), { recursive: true })
+  copyLoader(kitRoot, tree)
+  cpSync(join(kitRoot, 'config/kit/bunfig.gates.toml'), join(tree, 'config/kit/bunfig.gates.toml'))
+  cpSync(join(kitRoot, 'scripts/kit/check_lib.ts'), join(tree, 'scripts/kit/check_lib.ts'))
+  cpSync(
+    join(kitRoot, 'scripts/kit/run-kit-app-task.ts'),
+    join(tree, 'scripts/kit/run-kit-app-task.ts'),
+  )
+  writeFileSync(
+    join(tree, 'config/kit/zero-edit-zones.json'),
+    JSON.stringify({
+      version: 1,
+      protected_prefixes: apps.map((app) => `apps/${app}/`),
+      omittable_apps: apps,
+    }),
+  )
+  writeFileSync(
+    join(tree, 'package.json'),
+    JSON.stringify({
+      workspaces: ['apps/*'],
+      scripts: {
+        'build:kit': packageScripts['build:kit'],
+        'smoke:mcp': packageScripts['smoke:mcp'],
+      },
+    }),
+  )
+  for (const app of apps) {
+    const dir = join(tree, 'apps', app)
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(
+      join(dir, 'package.json'),
+      JSON.stringify({
+        name: `@kit/${app}`,
+        scripts: { 'smoke:stdio': `printf 'smoke-probe:${app}\\n'` },
+      }),
+    )
+  }
+  const inTree = ['-C', tree]
+  const commit = [
+    ...inTree,
+    '-c',
+    'user.name=Fixture',
+    '-c',
+    'user.email=fixture@example.invalid',
+    'commit',
+    '-qm',
+  ]
+  requireGit([...inTree, 'init', '-q'])
+  requireGit([...inTree, 'add', '.'])
+  requireGit([...commit, 'Kit'])
+  declareOmission(tree, requireGit([...inTree, 'rev-parse', 'HEAD']), omitted)
+  requireGit([...inTree, 'add', '-A'])
+  requireGit([...commit, 'Product'])
+
+  const bin = join(tree, 'node_modules/.bin')
+  mkdirSync(bin, { recursive: true })
+  writeFileSync(join(bin, 'turbo'), '#!/bin/sh\nprintf "turbo-probe:%s\\n" "$@"\n', { mode: 0o700 })
+  return tree
+}
+
+function runDispatch(tree: string, task: string) {
+  return run(process.execPath, ['--no-env-file', 'run', task], { cwd: tree, env: clean })
+}
+
 try {
+  const mixed = dispatchFixture('dispatch-mixed', ['example-web', 'starter-api', 'mcp-example'])
+  // The all-builds-omitted branch is not reachable with tranche 1's live allowlist.
+  const smokeOnly = dispatchFixture('dispatch-smoke-only', [
+    'example-api',
+    'example-web',
+    'starter-api',
+    'starter-web',
+  ])
+  suite.test('build:kit passes only carried build targets to Turbo', () => {
+    const result = runDispatch(mixed, 'build:kit')
+    assert.equal(result.code, 0, result.stderr)
+    assert.deepEqual(result.stdout.trim().split('\n'), [
+      'build:kit: skipped build for omitted Kit App example-web',
+      'build:kit: skipped build for omitted Kit App starter-api',
+      'turbo-probe:run',
+      'turbo-probe:build',
+      'turbo-probe:--filter=@kit/example-api',
+      'turbo-probe:--filter=@kit/starter-web',
+    ])
+  })
+  suite.test('build:kit never calls Turbo without a carried build target', () => {
+    const result = runDispatch(smokeOnly, 'build:kit')
+    assert.equal(result.code, 0, result.stderr)
+    assert.deepEqual(result.stdout.trim().split('\n'), [
+      'build:kit: skipped build for omitted Kit App example-api',
+      'build:kit: skipped build for omitted Kit App example-web',
+      'build:kit: skipped build for omitted Kit App starter-api',
+      'build:kit: skipped build for omitted Kit App starter-web',
+      'build:kit: no carried Kit App build targets',
+    ])
+  })
+  suite.test('smoke:mcp skips only a declared MCP omission', () => {
+    const skipped = runDispatch(mixed, 'smoke:mcp')
+    assert.equal(skipped.code, 0, skipped.stderr)
+    assert.equal(
+      skipped.stdout.trim(),
+      'smoke:mcp: skipped stdio smoke for omitted Kit App mcp-example',
+    )
+    const launched = runDispatch(smokeOnly, 'smoke:mcp')
+    assert.equal(launched.code, 0, launched.stderr)
+    assert.match(launched.stdout, /smoke-probe:mcp-example/)
+    assert.doesNotMatch(launched.stdout, /skipped|smoke-probe:(?!mcp-example)/)
+  })
+
   function linkedWorktree(name: string) {
     const main = join(tmp, `${name}-main`)
     const worktree = join(tmp, `${name}-wt`)

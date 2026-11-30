@@ -63,6 +63,23 @@ printf '%s %s\n' "\${PWD##*/}" "$*" >> "$TRACE"
       ...createGateLaunch(root, import.meta.path).flags,
       join(root, 'scripts/kit/create-product-templates.ts'),
     ]
+    function git(...args: string[]) {
+      const { code, stdout, stderr } = run('git', args, { cwd: root, env: fixtureEnv })
+      assert.equal(code, 0, stderr)
+      return stdout
+    }
+    // Use the same Kit snapshot as the create-product preflight checkout.
+    const marker = join(root, 'config/product/inheritance.json')
+    const source = existsSync(marker)
+      ? JSON.parse(readUtf8(marker)).upstreamCommit
+      : git('rev-parse', 'HEAD').trim()
+    const sources = [
+      'apps/mcp-example/src/catalogue.ts',
+      'apps/mcp-example/src/index.ts',
+      'apps/mcp-example/src/index.test.ts',
+      'apps/mcp-example/scripts/stdio-smoke.ts',
+      'apps/mcp-example/tsconfig.json',
+    ].map((path) => ({ path, contents: git('show', `${source}:${path}`) }))
     function copy(relative: string) {
       const target = join(fixture, relative)
       mkdirSync(dirname(target), { recursive: true })
@@ -72,12 +89,12 @@ printf '%s %s\n' "\${PWD##*/}" "$*" >> "$TRACE"
       rmSync(fixture, { recursive: true, force: true })
       mkdirSync(join(fixture, 'apps/fixture-api'), { recursive: true })
       mkdirSync(join(fixture, 'scripts/kit'), { recursive: true })
+      for (const { path, contents } of sources) {
+        const target = join(fixture, path)
+        mkdirSync(dirname(target), { recursive: true })
+        writeFileSync(target, contents)
+      }
       for (const path of [
-        'apps/mcp-example/src/catalogue.ts',
-        'apps/mcp-example/src/index.ts',
-        'apps/mcp-example/src/index.test.ts',
-        'apps/mcp-example/scripts/stdio-smoke.ts',
-        'apps/mcp-example/tsconfig.json',
         'docs/kit/templates/product-ci.example.yml',
         'docs/kit/templates/product-validate.example.sh',
       ])
@@ -179,14 +196,6 @@ printf '%s %s\n' "\${PWD##*/}" "$*" >> "$TRACE"
       })
     }
 
-    // Link packages, not the directory itself: live Vitest/Vite caches must stay separate.
-    function linkModules(source: string, destination: string) {
-      mkdirSync(destination)
-      for (const name of readdirSync(source)) {
-        if (!name.startsWith('.') || name === '.bin')
-          symlinkSync(join(source, name), join(destination, name))
-      }
-    }
     const app = join(fixture, 'apps/fixture-mcp')
     const coverage = () =>
       run('bunx', ['--no-install', 'vitest', 'run', '--coverage'], {
@@ -197,8 +206,19 @@ printf '%s %s\n' "\${PWD##*/}" "$*" >> "$TRACE"
     suite.test('Root coverage includes the real generated MCP stdio CLI', () => {
       for (const path of ['vitest-coverage.mts', 'vitest-workers.mts', 'tsconfig.base.json'])
         copy(`packages/config/${path}`)
-      linkModules(join(root, 'node_modules'), join(fixture, 'node_modules'))
-      linkModules(join(root, 'apps/mcp-example/node_modules'), join(app, 'node_modules'))
+      // Link declared providers individually so Vitest writes its caches only in the fixture.
+      for (const [name, provider] of [
+        ['@kit/mcp', 'packages/mcp'],
+        ['@vitest/coverage-v8', 'node_modules/@vitest/coverage-v8'],
+        ['fastmcp', 'packages/mcp/node_modules/fastmcp'],
+        ['vitest', 'packages/mcp/node_modules/vitest'],
+        ['zod', 'packages/mcp/node_modules/zod'],
+        ['.bin/vitest', 'packages/mcp/node_modules/.bin/vitest'],
+      ]) {
+        const target = join(app, 'node_modules', name)
+        mkdirSync(dirname(target), { recursive: true })
+        symlinkSync(join(root, provider), target)
+      }
       const result = coverage()
       assert.equal(result.code, 0, result.stdout)
     })
