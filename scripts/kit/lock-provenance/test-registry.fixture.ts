@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Dict } from './input'
 import data from './packuments.fixture.json'
@@ -105,6 +105,18 @@ export type RegistryCase = {
   expected?: RegExp | ((error: Error) => boolean)
   expectedRequest?: string
   expectedChecked?: number
+  /** Omit the Product inheritance marker and policy: the tree is the Kit. */
+  kit?: boolean
+}
+
+/** Write the Product marker and policy unless the case is the Kit; return the base marker. */
+function productTree(root: string, kit: boolean | undefined, policy: string) {
+  rmSync(join(root, 'config/product'), { force: true, recursive: true })
+  if (kit) return
+  mkdirSync(join(root, 'config/product'), { recursive: true })
+  writeFileSync(join(root, 'config/product/inheritance.json'), '{}')
+  writeFileSync(join(root, 'config/product/lock-policy.json'), policy)
+  return '{}'
 }
 
 export async function testRegistryCases(scratch: string) {
@@ -137,6 +149,7 @@ export async function testRegistryCases(scratch: string) {
     expected,
     expectedRequest,
     expectedChecked,
+    kit,
   }: RegistryCase = {}) {
     write('bun.lock', encode(rows, packageExtensions))
     write('bunfig.toml', toml)
@@ -154,9 +167,7 @@ export async function testRegistryCases(scratch: string) {
         minimumReleaseAgeExcludes,
       })
     write('config/kit/lock-policy.json', policy(scopeRegistry, sources))
-    mkdirSync(join(root, 'config/product'), { recursive: true })
-    write('config/product/inheritance.json', '{}')
-    write('config/product/lock-policy.json', policy(productScope, [], productExcludes))
+    const marker = productTree(root, kit, policy(productScope, [], productExcludes))
     const baseBlobs: Record<string, string | undefined> = {
       'bun.lock': base && encode(base),
       '.npmrc': baseNpmrc,
@@ -164,7 +175,7 @@ export async function testRegistryCases(scratch: string) {
       'bunfig.toml': baseTomlUnreadable ? undefined : baseToml,
       'config/product/lock-policy.json':
         baseProductExcludes && policy(undefined, [], baseProductExcludes),
-      'config/product/inheritance.json': '{}',
+      'config/product/inheritance.json': marker,
     }
     const calls: { url: string; authorization: string | null }[] = []
     const baseFile = (path: string) =>

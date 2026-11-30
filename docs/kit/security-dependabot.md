@@ -83,33 +83,30 @@ Run `wrangler types` under Node via each app's `bun run types`; never run `bunx 
 
 GitHub docs: `cooldown` applies **only** to version updates, not security updates.
 
-### Grouped Bun updates that omit empty `trustedDependencies`
-
-Grouped PRs go-silex/unkillable-kit#163 and go-silex/unkillable-kit#190 again omitted
-`"trustedDependencies": []` from `bun.lock` (go-silex/unkillable-kit#134).
-`lock-ranges:check` correctly failed: an ordinary install rewrote the lock.
+### Bun updates that drop lock metadata
 
 The [Dependabot image](https://github.com/dependabot/dependabot-core/blob/main/bun/Dockerfile)
-pinned Bun 1.4.2 when checked. In isolated copies, `bun install --lockfile-only` with
-1.4.2 dropped the entry; the Kit's 1.4.5 kept and restored it. No repository setting selects
-the updater's Bun. Expect recurrence until the updater ships a Bun that writes the entry.
+pinned Bun 1.4.2 when checked. Locally it dropped `"trustedDependencies": []`
+(go-silex/unkillable-kit#134) and `libc` / `hasInstallScript` from every row it wrote; the
+pinned 1.4.5 restores only the first. Products take Kit rows as new, so the Kit's
+`lock-provenance:check` refuses them (go-silex/unkillable-kit#330): each Kit Bun PR fails
+until a maintainer regenerates it from the base lock.
 
-Before repair, confirm [explicit withdrawal](./ci-app-setup.md#reviewed-head-authorization)
-of any live grant. Set `PR_NUMBER` and run:
+Confirm [explicit withdrawal](./ci-app-setup.md#reviewed-head-authorization) of any live grant
+and rebase the PR on `main` (`@dependabot rebase`). Set `PR_NUMBER` and run:
 
 ```bash
-gh pr checkout "${PR_NUMBER:?Set PR_NUMBER}" &&
-  actual=$(bun --version) && pin=$(jq -er .packageManager package.json) &&
-  [ "bun@$actual" = "$pin" ] &&
-  bun install &&
-  git commit --only -m "chore(deps): regenerate Bun lockfile" -- bun.lock &&
-  git push
+test -z "$(git status --porcelain)" && gh pr checkout "${PR_NUMBER:?Set PR_NUMBER}" &&
+  git fetch origin +main:refs/remotes/origin/main &&
+  git merge-base --is-ancestor origin/main HEAD &&
+  [ "bun@$(bun --version)" = "$(jq -er .packageManager package.json)" ] &&
+  git checkout origin/main -- bun.lock && bun install &&
+  git commit --only -m "chore(deps): regenerate Bun lockfile" -- bun.lock && git push
 ```
 
-The maintainer commit triggers `FOREIGN_COMMIT`. Obtain current-head proof and independent
-review of the **full** lock diff. For example, go-silex/unkillable-kit#190 also lost
-the `hasInstallScript` flag for `wrangler/workerd`.
-Then obtain fresh admission through normal authorized landing; never add `reviewed` directly.
+Pre-push checks the commit. Bun may pick a newer version the range and age gate admit.
+The commit triggers `FOREIGN_COMMIT`: get current-head proof and independent review of the
+**full** lock diff, then fresh admission by normal authorized landing; never add `reviewed`.
 
 ## Automatic authorization
 
