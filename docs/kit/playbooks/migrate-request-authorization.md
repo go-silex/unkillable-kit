@@ -8,7 +8,7 @@ forced sign-in. Check schema readiness separately (see [Module facts](#enable-mo
 
 ## Replace the removed exports
 
-Upgrade the App's `better-auth` dependency: the `@kit/auth` peer range is `^1.7.27`. See the
+Upgrade the App's `better-auth` dependency: the `@kit/auth` peer range is `^1.7.28`. See the
 [auth entry points](../../../packages/auth/README.md#entry-points).
 
 From `@kit/auth`:

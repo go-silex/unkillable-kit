@@ -200,8 +200,8 @@ export function createOidcProvider(options: OidcProviderOptions): OidcProviderCo
         {
           id: 'kit-oidc-version',
           init: (ctx) => {
-            const pinned = '1.7.27'
-            // Better Auth 1.7.27 depends on better-call exactly 1.4.6.
+            const pinned = '1.7.28'
+            // Better Auth 1.7.28 depends on better-call exactly 1.4.6.
             // better-call exposes no runtime version; dependency overrides must preserve that pin.
             if (
               ctx.version !== pinned ||
@@ -211,7 +211,7 @@ export function createOidcProvider(options: OidcProviderOptions): OidcProviderCo
                 pinned
             ) {
               throw new Error(
-                'The Kit OIDC provider requires Better Auth, core and oauth-provider 1.7.27',
+                'The Kit OIDC provider requires Better Auth, core and oauth-provider 1.7.28',
               )
             }
           },
