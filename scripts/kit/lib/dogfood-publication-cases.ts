@@ -27,7 +27,7 @@ const publicFiles = [
   'config/kit/kit-schema-modules.json',
 ]
 const sqlInit = 'apps/acme-api/migrations/0001_kit_init.sql'
-const sqlDomain = 'apps/acme-api/migrations/0009_lgu_domain.sql'
+const sqlDomain = 'apps/acme-api/migrations/0009_acme_domain.sql'
 const manifest = 'apps/acme-api/kit-schema-manifest.json'
 
 function check(condition: unknown, label: string): asserts condition {
@@ -308,7 +308,7 @@ const snapshots = [
   ['apps/acme-web/index.ts', 'app.ts', 'product app'],
   ['config/product/acme.json', 'acme.json', 'product file'],
   [sqlInit, '0001_kit_init.sql', 'applied kit SQL bytes'],
-  [sqlDomain, '0009_lgu_domain.sql', 'domain SQL bytes'],
+  [sqlDomain, '0009_acme_domain.sql', 'domain SQL bytes'],
   [manifest, 'manifest.json', 'schema manifest'],
 ]
 
@@ -377,7 +377,7 @@ async function plantProduct(
   write(tree, 'apps/acme-web/index.ts', 'export const product = "acme"\n')
   write(tree, 'config/product/acme.json', '{"product":"acme"}\n')
   write(tree, sqlInit, '-- applied kit init\nCREATE TABLE kit_init (id TEXT PRIMARY KEY);\n')
-  write(tree, sqlDomain, '-- product domain\nCREATE TABLE lgu_domain (id TEXT PRIMARY KEY);\n')
+  write(tree, sqlDomain, '-- product domain\nCREATE TABLE acme_domain (id TEXT PRIMARY KEY);\n')
   const sha = createHash('sha256')
     .update(readFileSync(join(tree, sqlInit)))
     .digest('hex')
