@@ -1,4 +1,4 @@
-import { parseJsoncStrict } from './jsonc-strict'
+import { parsePackageManifest } from './jsonc-strict'
 
 const gate = 'bun --no-env-file --config=config/kit/bunfig.gates.toml'
 const preloadPath = './scripts/kit/lib/hermetic-git-preload.ts'
@@ -68,7 +68,7 @@ function gateLaunchIssue(command: string): string | undefined {
 }
 
 export function readPackageScripts(text: string): Readonly<Record<string, string>> {
-  const manifest = parseJsoncStrict(text, 'package.json') as { scripts?: unknown } | null
+  const manifest = parsePackageManifest(text) as { scripts?: unknown } | null
   const scripts = manifest?.scripts
   if (
     scripts === null ||

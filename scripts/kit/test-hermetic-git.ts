@@ -107,6 +107,29 @@ suite.test('package audit rejects a TypeScript self-test command without the pre
 })
 
 const canonicalSelfTest = `${launch} run ${preload} scripts/kit/test-good.ts`
+suite.test('package audit accepts CRLF and standard JSON whitespace between tokens', () => {
+  const scripts = { 'test:fixture': canonicalSelfTest }
+  const text = JSON.stringify({ scripts }, null, '\t').replaceAll('\n', '\r\n')
+  assert.deepEqual(readPackageScripts(`${text}\r\n`), scripts)
+})
+
+suite.test('package audit rejects raw control characters inside manifest strings', () => {
+  const scripts = { 'test:fixture': canonicalSelfTest }
+  for (let code = 0; code <= 0x1f; code++) {
+    const character = String.fromCharCode(code)
+    const raw = `{"scripts":${JSON.stringify(scripts)},"description":"before${character}after"}`
+    assert.throws(
+      () => readPackageScripts(raw),
+      /unparseable package\.json: unescaped control character in string/,
+      `U+${code.toString(16).padStart(4, '0')}`,
+    )
+  }
+  assert.deepEqual(
+    readPackageScripts(JSON.stringify({ scripts, description: '\0\t\r\n' })),
+    scripts,
+  )
+})
+
 suite.test('package audit rejects the escaped duplicate scripts block by decoded name', () => {
   assert.throws(
     () =>
