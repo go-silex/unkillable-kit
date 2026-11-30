@@ -269,6 +269,12 @@ export async function testRegistryProjection(run: (scenario: RegistryCase) => Pr
     packument: scriptPackument,
   })
   await run({
+    kit: true,
+    base: { tslib: [id, '', { hasInstallScript: true }, integrity] },
+    packument: scriptPackument,
+    expected: /info\.hasInstallScript.*regenerate/,
+  })
+  await run({
     rows: { tslib: [id, '', { hasInstallScript: true }, integrity] },
     packument: scriptPackument,
   })
