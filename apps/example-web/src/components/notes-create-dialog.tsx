@@ -1,18 +1,6 @@
-import {
-  Button,
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-  Field,
-  FieldError,
-  FieldLabel,
-  Input,
-  Textarea,
-} from '@kit/ui'
-import { useForm } from '@tanstack/react-form'
+import { Field, FieldError, FieldLabel, FormOverlay, Input, Textarea } from '@kit/ui'
+import { useForm, useStore } from '@tanstack/react-form'
+import { type RefObject, useState } from 'react'
 import { toast } from 'sonner'
 import { apiErrorFieldErrors, apiErrorToMessage, fieldErrorsFirstMessages } from '../lib/api'
 import { useLocale } from '../lib/locale'
@@ -22,12 +10,15 @@ import { createNoteSchema } from '../lib/schemas'
 export function NotesCreateDialog({
   open,
   onOpenChange,
+  returnFocusRef,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
+  returnFocusRef: RefObject<HTMLElement | null>
 }) {
   const { m } = useLocale()
   const createNote = useCreateNote()
+  const [submitError, setSubmitError] = useState<string>()
 
   const form = useForm({
     defaultValues: { title: '', body: '' },
@@ -53,6 +44,7 @@ export function NotesCreateDialog({
         form.reset()
         onOpenChange(false)
       } catch (e) {
+        const message = apiErrorToMessage(e, m)
         // Wire fieldErrors (kit ValidationDetails) → form field state; toast if no mapped fields.
         const fe = apiErrorFieldErrors(e)
         if (fe) {
@@ -62,7 +54,7 @@ export function NotesCreateDialog({
           if (titleMsg || bodyMsg) {
             form.setErrorMap({
               onSubmit: {
-                form: apiErrorToMessage(e, m),
+                form: message,
                 fields: {
                   title: titleMsg,
                   body: bodyMsg,
@@ -72,86 +64,90 @@ export function NotesCreateDialog({
             return
           }
         }
-        toast.error(m.error, { description: apiErrorToMessage(e, m) })
+        setSubmitError(message)
+        toast.error(m.error, { description: message })
       }
     },
   })
 
+  const dirty = useStore(form.store, (state) => !state.isDefaultValue)
+
   return (
-    <Dialog
+    <FormOverlay
       open={open}
-      onOpenChange={(v) => {
-        onOpenChange(v)
-        if (!v) form.reset()
+      returnFocusRef={returnFocusRef}
+      onOpenChange={(next) => {
+        if (!next) {
+          form.reset()
+          setSubmitError(undefined)
+        }
+        onOpenChange(next)
       }}
+      title={m.createNote}
+      description={m.notesDesc}
+      dirty={dirty}
+      pending={createNote.isPending}
+      error={submitError}
+      onSubmit={() => {
+        setSubmitError(undefined)
+        return form.handleSubmit()
+      }}
+      labels={{
+        submit: m.save,
+        pending: m.saving,
+        cancel: m.cancel,
+        close: m.formOverlayClose,
+        discardTitle: m.formOverlayDiscardTitle,
+        discardDescription: m.formOverlayDiscardDescription,
+        discardConfirm: m.formOverlayDiscardConfirm,
+        discardKeep: m.formOverlayDiscardKeep,
+      }}
+      className="sm:max-w-md"
     >
-      <DialogContent className="sm:max-w-md">
-        <DialogHeader>
-          <DialogTitle>{m.createNote}</DialogTitle>
-          <DialogDescription>{m.notesDesc}</DialogDescription>
-        </DialogHeader>
-        <form
-          id="create-note"
-          className="flex flex-col gap-4"
-          onSubmit={(e) => {
-            e.preventDefault()
-            void form.handleSubmit()
-          }}
-        >
-          <form.Field name="title">
-            {(field) => {
-              const err = field.state.meta.errors[0]
-              const errId = `${field.name}-error`
-              const invalid = Boolean(err)
-              return (
-                <Field>
-                  <FieldLabel htmlFor={field.name}>{m.title}</FieldLabel>
-                  <Input
-                    id={field.name}
-                    value={field.state.value}
-                    onChange={(e) => field.handleChange(e.target.value)}
-                    onBlur={field.handleBlur}
-                    aria-invalid={invalid || undefined}
-                    aria-describedby={invalid ? errId : undefined}
-                  />
-                  {invalid ? <FieldError id={errId}>{String(err)}</FieldError> : null}
-                </Field>
-              )
-            }}
-          </form.Field>
-          <form.Field name="body">
-            {(field) => {
-              const err = field.state.meta.errors[0]
-              const errId = `${field.name}-error`
-              const invalid = Boolean(err)
-              return (
-                <Field>
-                  <FieldLabel htmlFor={field.name}>{m.body}</FieldLabel>
-                  <Textarea
-                    id={field.name}
-                    value={field.state.value}
-                    onChange={(e) => field.handleChange(e.target.value)}
-                    onBlur={field.handleBlur}
-                    rows={4}
-                    placeholder={m.noteBodyHint}
-                    aria-invalid={invalid || undefined}
-                    aria-describedby={invalid ? errId : undefined}
-                  />
-                  {invalid ? <FieldError id={errId}>{String(err)}</FieldError> : null}
-                </Field>
-              )
-            }}
-          </form.Field>
-        </form>
-        <DialogFooter>
-          <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
-            {m.cancel}
-          </Button>
-          <Button type="submit" form="create-note" disabled={createNote.isPending}>
-            {m.save}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+      <form.Field name="title">
+        {(field) => {
+          const err = field.state.meta.errors[0]
+          const errId = `${field.name}-error`
+          const invalid = Boolean(err)
+          return (
+            <Field>
+              <FieldLabel htmlFor={field.name}>{m.title}</FieldLabel>
+              <Input
+                id={field.name}
+                value={field.state.value}
+                onChange={(e) => field.handleChange(e.target.value)}
+                onBlur={field.handleBlur}
+                aria-invalid={invalid || undefined}
+                aria-describedby={invalid ? errId : undefined}
+              />
+              {invalid ? <FieldError id={errId}>{String(err)}</FieldError> : null}
+            </Field>
+          )
+        }}
+      </form.Field>
+      <form.Field name="body">
+        {(field) => {
+          const err = field.state.meta.errors[0]
+          const errId = `${field.name}-error`
+          const invalid = Boolean(err)
+          return (
+            <Field>
+              <FieldLabel htmlFor={field.name}>{m.body}</FieldLabel>
+              <Textarea
+                id={field.name}
+                value={field.state.value}
+                onChange={(e) => field.handleChange(e.target.value)}
+                onBlur={field.handleBlur}
+                rows={4}
+                placeholder={m.noteBodyHint}
+                aria-invalid={invalid || undefined}
+                aria-describedby={invalid ? errId : undefined}
+              />
+              {invalid ? <FieldError id={errId}>{String(err)}</FieldError> : null}
+            </Field>
+          )
+        }}
+      </form.Field>
+    </FormOverlay>
   )
 }

@@ -35,6 +35,12 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   Product copies keep their `kit-source:` headers, and `scripts/kit/kit-schema-sync.ts --check` on
   a Product synced before the move exits 0.
 
+### UI
+
+- Add `FormOverlay` to `@kit/ui` for creation on the owning screen: use a Dialog for short forms,
+  a Sheet for long forms, and a Popover only for tiny anchored actions. Notes and tasks demonstrate
+  the pattern, including `returnFocusRef` for triggers that do not receive focus on click.
+
 ## unkillable-kit/v0.20.0 — 2026-11-30
 
 ### Dependencies
