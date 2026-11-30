@@ -49,6 +49,7 @@ The table is generated from each ADR's `summary` and status; regenerate it with 
 | [ADR-0024](./adr/0024-root-single-quality-gate.md)                     | Root is the single quality gate; Product CI builds deployment artifacts                 |
 | [ADR-0025](./adr/0025-request-authorization-snapshot.md)               | Kit-verified session cookie and API keys; Root proves the Better Auth version           |
 | [ADR-0026](./adr/0026-request-authorization-kit-core.md)               | Closed Kit authorization core loaded at the route guard; Product policy after admission |
+| [ADR-0027](./adr/0027-product-omits-kit-apps.md)                       | Products omit unused Kit Apps by declaration; Kit SQL leaves example-api (proposed)     |
 <!-- ADR-INDEX:END -->
 
 ## Reading an ADR
