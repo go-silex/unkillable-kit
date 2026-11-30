@@ -12,7 +12,7 @@ import {
 import { basename, dirname, join, resolve } from 'node:path'
 import { gzipSync } from 'node:zlib'
 
-const [rootArg, cacheArg, scannerArg] = process.argv.slice(2)
+const [rootArg, cacheArg, scannerArg, graphFixture] = process.argv.slice(2)
 const root = resolve(rootArg)
 const cache = resolve(cacheArg)
 const lockPath = join(root, 'bun.lock')
@@ -42,7 +42,15 @@ function packageTarball(body: string): Buffer {
   return gzip
 }
 
-const packages = { 'kit-pin': ['1.0.0', '1.0.1'], 'kit-meta': ['1.0.0'] }
+const packages: Record<string, string[]> = {
+  'kit-pin': ['1.0.0', '1.0.1'],
+  'kit-meta': ['1.0.0'],
+  ...(graphFixture === '--with-graph-packages'
+    ? { 'kit-parent': ['1.0.0', '1.0.1'], 'kit-leaf': ['1.0.0'] }
+    : {}),
+}
+const transitiveDependencies = (name: string, version: string) =>
+  name === 'kit-parent' && version === '1.0.0' ? { dependencies: { 'kit-pin': '1.0.0' } } : {}
 const blobs = new Map<string, Buffer>()
 const integrity = new Map<string, string>()
 const published = '2025-01-01T00:00:00.000Z'
@@ -50,7 +58,11 @@ const tarballPath = (name: string, version: string) => `${name}/-/${name}-${vers
 for (const [name, versions] of Object.entries(packages)) {
   for (const version of versions) {
     const path = tarballPath(name, version)
-    const blob = packageTarball(`{"name": "${name}", "version": "${version}"}`)
+    const blob = packageTarball(
+      name === 'kit-parent'
+        ? JSON.stringify({ name, version, ...transitiveDependencies(name, version) })
+        : `{"name": "${name}", "version": "${version}"}`,
+    )
     blobs.set(path, blob)
     integrity.set(path, `sha512-${createHash('sha512').update(blob).digest('base64')}`)
   }
@@ -62,17 +74,16 @@ const registry = Bun.serve({
   port: 0,
   fetch(request, server): Response {
     const url = new URL(request.url)
-    const path = url.pathname.replace(/^\/+|\/+$/g, '')
+    const name = url.pathname.replace(/^\/+|\/+$/g, '')
     registryHits++
-    const blob = blobs.get(path)
+    const blob = blobs.get(name)
     if (blob) {
       return new Response(blob as Buffer<ArrayBuffer>, {
         headers: { 'Content-Type': 'application/octet-stream' },
       })
     }
-    if (!Object.hasOwn(packages, path)) return new Response(null, { status: 404 })
-    const name = path as keyof typeof packages
-    const versions = packages[name]
+    const versions = Object.hasOwn(packages, name) ? packages[name] : undefined
+    if (!versions) return new Response(null, { status: 404 })
     return Response.json({
       name,
       'dist-tags': { latest: versions.at(-1) },
@@ -84,6 +95,7 @@ const registry = Bun.serve({
             {
               name,
               version,
+              ...transitiveDependencies(name, version),
               dist: { tarball: new URL(path, server.url), integrity: integrity.get(path) },
             },
           ]
@@ -190,11 +202,34 @@ function rewriteHoisting() {
   return readFileSync(lockPath)
 }
 
+async function warmGraphPackages() {
+  const warm = `${root}-graph-warmup`
+  mkdirSync(warm, { recursive: true })
+  copyFileSync(join(root, 'bunfig.toml'), join(warm, 'bunfig.toml'))
+  writeJSON(join(warm, 'package.json'), {
+    name: 'graph-warmup',
+    dependencies: {
+      'kit-parent': '1.0.0',
+      'kit-parent-next': 'npm:kit-parent@1.0.1',
+      'kit-leaf': '1.0.0',
+    },
+  })
+  await install(warm, 'graph fixture manifest cache warmup failed', '--lockfile-only')
+  await install(
+    warm,
+    'graph fixture archive cache warmup failed',
+    '--frozen-lockfile',
+    '--minimum-release-age',
+    '0',
+  )
+}
+
 try {
   plantFixture()
   await install(root, 'initial lockfile-only failed', '--lockfile-only')
   const before = rewriteHoisting()
   await install(root, 'frozen warmup failed', '--frozen-lockfile', '--minimum-release-age', '0')
+  if (graphFixture === '--with-graph-packages') await warmGraphPackages()
   await registry.stop(true)
   if (!readFileSync(lockPath).equals(before)) throw new Error('frozen rewrote lock')
 

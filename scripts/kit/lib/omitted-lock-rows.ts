@@ -65,25 +65,42 @@ function resolveKey(lock: Lock, scope: string[], dep: string): string | undefine
   return undefined
 }
 
-type Edge = { target?: string; optional: boolean }
+type Edge = { target?: string; optional: boolean; peer?: 'required' | 'optional' }
 type Edges = Map<string, Edge>
 
 function dependencyEdges(lock: Lock, scope: string[], holder: unknown, edges: Edges): Edges {
   if (!isRecord(holder)) return edges
   const unresolved = Array.isArray(holder.unresolved) ? holder.unresolved : []
-  // Required sections come last: a name a required section lists is a required edge.
+  const optionalPeers = Array.isArray(holder.optionalPeers) ? holder.optionalPeers : []
   for (const section of SECTIONS) {
     const deps = holder[section]
     if (!isRecord(deps)) continue
-    const optional = OPTIONAL_SECTIONS.includes(section)
-    for (const dep of Object.keys(deps)) {
-      // Bun clears even a visible resolution of an optional dependency it lists as unresolved.
-      const cleared = section === 'optionalDependencies' && unresolved.includes(dep)
-      const key = cleared ? undefined : resolveKey(lock, scope, dep)
-      edges.set(dep, { target: key === undefined ? undefined : PACKAGE + key, optional })
-    }
+    for (const dep of Object.keys(deps))
+      edges.set(dep, dependencyEdge(lock, scope, section, dep, unresolved, optionalPeers))
   }
   return edges
+}
+
+function dependencyEdge(
+  lock: Lock,
+  scope: string[],
+  section: string,
+  dep: string,
+  unresolved: unknown[],
+  optionalPeers: unknown[],
+): Edge {
+  const cleared = section === 'optionalDependencies' && unresolved.includes(dep)
+  const key = cleared ? undefined : resolveKey(lock, scope, dep)
+  return {
+    target: key === undefined ? undefined : PACKAGE + key,
+    optional: OPTIONAL_SECTIONS.includes(section),
+    peer:
+      section === 'peerDependencies'
+        ? optionalPeers.includes(dep)
+          ? 'optional'
+          : 'required'
+        : undefined,
+  }
 }
 
 const link = (target?: string): Edges => new Map([[LINK, { target, optional: false }]])
@@ -106,17 +123,26 @@ function edgesOf(lock: Lock, node: string): Edges {
   return dependencyEdges(lock, nameSegments(key), entry.slice(1).find(isRecord), new Map())
 }
 
-/** Every packages key the given workspaces reach, transitively. */
-function reachable(lock: Lock, workspaces: string[]): Set<string> {
+/** `installed` ignores optional peer requests; `served` counts only non-peer providers. */
+export function reachable(
+  lock: Lock,
+  workspaces: string[],
+  mode: 'all' | 'installed' | 'served' = 'all',
+) {
   const seen = new Set<string>()
+  const packages = new Set<string>()
   const pending = workspaces.map((path) => WORKSPACE + path)
   for (let node = pending.pop(); node !== undefined; node = pending.pop()) {
     if (seen.has(node)) continue
     seen.add(node)
-    for (const { target } of edgesOf(lock, node).values()) if (target) pending.push(target)
+    for (const { target, peer } of edgesOf(lock, node).values()) {
+      if (!target || (peer === 'optional' && mode !== 'all')) continue
+      pending.push(target)
+      if ((!peer || mode !== 'served') && target.startsWith(PACKAGE))
+        packages.add(target.slice(PACKAGE.length))
+    }
   }
-  const keys = [...seen].filter((node) => node.startsWith(PACKAGE))
-  return new Set(keys.map((node) => node.slice(PACKAGE.length)))
+  return packages
 }
 
 /** A row without the `unresolved` marker; `markerMismatch` judges the marker on its own. */
@@ -186,35 +212,98 @@ function nodeMismatch(before: Lock, after: Lock, from: string, to: string): stri
     : `package ${key} no longer resolves to the same row`
 }
 
-function edgeMismatch(after: Lock, from: string, label: string, prior?: Edge, next?: Edge) {
+function edgeMismatch(
+  after: Lock,
+  from: string,
+  label: string,
+  allowOptionalPruning: boolean,
+  prior?: Edge,
+  next?: Edge,
+) {
   const target = prior?.target
   if ((target === undefined) === (next?.target === undefined)) return
   // The install leaves an optional or peer edge unresolved once it prunes the row it reached.
-  if (target && prior?.optional && !Object.hasOwn(after.packages, target.slice(PACKAGE.length)))
+  if (
+    allowOptionalPruning &&
+    target &&
+    prior?.optional &&
+    !Object.hasOwn(after.packages, target.slice(PACKAGE.length))
+  )
     return
   const what = label === LINK ? 'its link' : label
   return `${from.replace(/^[^:]+:/, '')}: ${what} ${target ? 'no longer resolves' : 'now resolves'}`
 }
 
-/** Whether `after` resolves every dependency of the given workspaces as `before` does. */
-function resolutionMismatch(before: Lock, after: Lock, workspaces: string[]) {
+type ProductResolutionGuard = {
+  acceptsIncoming: (key: string, row: unknown) => boolean
+}
+
+type ResolutionOptions = {
+  allowOptionalPruning?: boolean
+  /** Check only existing Product resolutions; permit changes only to authorized incoming rows. */
+  product?: ProductResolutionGuard
+}
+
+function resolutionNodeMismatch(
+  before: Lock,
+  after: Lock,
+  from: string,
+  to: string,
+  options: ResolutionOptions,
+) {
+  // Product roots start at the same path. A relocated workspace pair is reached only
+  // through an authorized package link; compare its dependency edges, not its paths.
+  if (options.product && from.startsWith(WORKSPACE) && to.startsWith(WORKSPACE)) return
+  const mismatch = nodeMismatch(before, after, from, to)
+  if (!(mismatch && to.startsWith(PACKAGE))) return mismatch
+  const key = to.slice(PACKAGE.length)
+  return options.product?.acceptsIncoming(key, after.packages[key]) ? undefined : mismatch
+}
+
+function compareExistingEdge(prior: Edge | undefined, next: Edge | undefined, served: Set<string>) {
+  if (!(prior?.target && next)) return false
+  if (next.peer !== 'optional') return true
+  return next.target !== undefined && served.has(next.target.slice(PACKAGE.length))
+}
+function followEdges(
+  before: Lock,
+  after: Lock,
+  [from, to]: [string, string],
+  pending: [string, string][],
+  { allowOptionalPruning = true, product }: ResolutionOptions,
+  served: Set<string> | undefined,
+) {
+  const prior = edgesOf(before, from)
+  const next = edgesOf(after, to)
+  const labels = product ? prior.keys() : new Set([...prior.keys(), ...next.keys()])
+  for (const label of labels) {
+    const priorEdge = prior.get(label)
+    const nextEdge = next.get(label)
+    if (served && !compareExistingEdge(priorEdge, nextEdge, served)) continue
+    const error = edgeMismatch(after, from, label, allowOptionalPruning, priorEdge, nextEdge)
+    if (error) return error
+    if (priorEdge?.target && nextEdge?.target) pending.push([priorEdge.target, nextEdge.target])
+  }
+}
+
+/** Whether `after` preserves the selected workspace resolutions from `before`. */
+export function resolutionMismatch(
+  before: Lock,
+  after: Lock,
+  workspaces: string[],
+  options: ResolutionOptions = {},
+) {
   const seen = new Set<string>()
-  const pending = workspaces.map((path) => [WORKSPACE + path, WORKSPACE + path])
+  const served = options.product && reachable(after, Object.keys(after.workspaces), 'served')
+  const pending = workspaces.map<[string, string]>((path) => [WORKSPACE + path, WORKSPACE + path])
   for (let pair = pending.pop(); pair !== undefined; pair = pending.pop()) {
     const [from, to] = pair
     if (seen.has(`${from}\0${to}`)) continue
     seen.add(`${from}\0${to}`)
-    const mismatch = nodeMismatch(before, after, from, to)
+    const mismatch = resolutionNodeMismatch(before, after, from, to, options)
     if (mismatch) return mismatch
-    const prior = edgesOf(before, from)
-    const next = edgesOf(after, to)
-    for (const label of new Set([...prior.keys(), ...next.keys()])) {
-      const edge = edgeMismatch(after, from, label, prior.get(label), next.get(label))
-      if (edge) return edge
-      const target = prior.get(label)?.target
-      const other = next.get(label)?.target
-      if (target && other) pending.push([target, other])
-    }
+    const edge = followEdges(before, after, pair, pending, options, served)
+    if (edge) return edge
   }
 }
 

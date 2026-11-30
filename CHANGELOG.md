@@ -33,6 +33,11 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   directory named `build`, `dist`, `coverage`, `.turbo`, `.wrangler` or `node_modules`, run
   `bun run import-boundary` after the upgrade. Fix any import it reports; if those files are
   generated output, ignore them in `.gitignore` and stop tracking them with `git rm --cached`.
+- `bun run test:ci-join-no-node` no longer fails in a Product clone whose `bun.lock` holds a
+  source listed only in `config/product/lock-policy.json` (go-silex/unkillable-kit#395). Its Kit
+  fixture copied the Product lock and judged it with the Kit lock policy alone. In a Product clone
+  the fixture now uses the `bun.lock` of the Kit commit named in `config/product/inheritance.json`;
+  the Product lock is still judged by `lock-provenance:check`. Products need no action.
 
 ### Kit schema
 
@@ -66,6 +71,20 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   module that calls `.openapi()` on a schema and imports nothing else from `@hono/zod-openapi`
   adds `import '@hono/zod-openapi'`. `bun run zod-locales:check apps/<app>` checks that the
   Worker entry bundle of a Product App holds the `en` locale only.
+
+### Release notes
+
+- `doc:check` now refuses a change to a released CHANGELOG section
+  (go-silex/unkillable-kit#383). After a release, merging `main` into an older branch can move
+  that branch's `## Unreleased` entries into the new release section without a conflict.
+  `release-prepare.ts --check-changelog` compares each release section with its text at its own
+  tag, or at the oldest merged tag that carries it, and names the line and section that differ.
+  It reads local tags only: a clone without tags or a shallow clone prints that nothing was
+  compared, and a tag whose CHANGELOG fails the current grammar is skipped and listed.
+- **Product action:** `--check-changelog --product` applies the same rule to the Product
+  CHANGELOG with the Product's own tags, and refuses the removal of a Product CHANGELOG that a
+  merged tag publishes. If it reports a section that differs from its tag, restore the tagged
+  text and move newer entries under `## Unreleased`.
 
 ### UI
 
