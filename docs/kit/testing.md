@@ -89,6 +89,21 @@ For an App copied from an older starter, import `ciMaxWorkers` from
 `../../packages/config/vitest-workers.mts` and set `test.maxWorkers` to it in the App's config.
 Keep any Product-specific worker limit if its suite needs it; the warning is advisory.
 
+Vitest keeps transformed modules in `node_modules/.vitest-cache` and clears them only when
+`bun.lock` changes. A run between a lock change and the install records the new lock beside
+modules built against the old tree, so an import resolved to the old version would outlive the
+install. Every `bun install`, including `--frozen-lockfile` and the worktree setup, therefore runs
+the root `postinstall` (`scripts/kit/invalidate-vitest-cache.ts`). It removes nothing: it gives the
+cache metadata a lockfile hash that no lockfile has, so the next Vitest start clears the cache.
+After an install, a local run matches a clean one without a manual removal, at the cost of one run
+without cached modules, and a run already in progress keeps the modules it reads. A Product
+inherits the script and the `postinstall` with the Kit upgrade. A run before the install still
+tests the old tree, and the local gate does not detect a `node_modules` out of step with
+`bun.lock` (go-silex/unkillable-kit#381): install after any change to `bun.lock`. An install with
+`--ignore-scripts` leaves the cache as it is. A Vitest start that clears the cache can fail
+another run in progress in the same checkout, as after any lock change. A Vitest config that
+moves the cache with `fsModuleCachePath` is outside this script.
+
 ---
 
 | What it answers                                        | Section                                                          |
