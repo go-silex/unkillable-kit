@@ -67,6 +67,20 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   adds `import '@hono/zod-openapi'`. `bun run zod-locales:check apps/<app>` checks that the
   Worker entry bundle of a Product App holds the `en` locale only.
 
+### Release notes
+
+- `doc:check` now refuses a change to a released CHANGELOG section
+  (go-silex/unkillable-kit#383). After a release, merging `main` into an older branch can move
+  that branch's `## Unreleased` entries into the new release section without a conflict.
+  `release-prepare.ts --check-changelog` compares each release section with its text at its own
+  tag, or at the oldest merged tag that carries it, and names the line and section that differ.
+  It reads local tags only: a clone without tags or a shallow clone prints that nothing was
+  compared, and a tag whose CHANGELOG fails the current grammar is skipped and listed.
+- **Product action:** `--check-changelog --product` applies the same rule to the Product
+  CHANGELOG with the Product's own tags, and refuses the removal of a Product CHANGELOG that a
+  merged tag publishes. If it reports a section that differs from its tag, restore the tagged
+  text and move newer entries under `## Unreleased`.
+
 ### UI
 
 - Add `FormOverlay` to `@kit/ui` for creation on the owning screen: use a Dialog for short forms,
