@@ -339,6 +339,7 @@ jobs:
       10,
     ],
     ['bun-divergent-expression', `        with: \${{ fromJSON(vars.CHECKOUT) }}\n`, 9],
+    ['bun-divergent-sparse', '        with:\n          sparse-checkout: .github\n', 10],
   ] as const) {
     workflowCase(
       dir,
@@ -381,10 +382,25 @@ jobs:
     ".github/workflows/pin-case.yml:7: job 'verify' runs local action `./.github/actions/outside` that this tree does not hold",
   )
 
+  workflowCase(
+    'bun-local-spelling',
+    'local action spelled with a parent segment',
+    `permissions:
+  contents: read
+jobs:
+  verify:
+    steps:
+      - uses: ./.github/actions/../actions/kit-setup
+`,
+    ".github/workflows/pin-case.yml:7: job 'verify' runs local action `./.github/actions/../actions/kit-setup` that this tree does not hold",
+  )
+
   const opaque = join(tmp, 'bun-defaults')
   writeBase(opaque)
   mkdirSync(join(opaque, '.github/actions/docker'))
   writeFileSync(join(opaque, '.github/actions/docker/Dockerfile'), 'FROM scratch\n')
+  mkdirSync(join(opaque, '.github/actions/docker-lower'))
+  writeFileSync(join(opaque, '.github/actions/docker-lower/dockerfile'), 'FROM scratch\n')
   writeFileSync(
     join(opaque, '.github/workflows/pin-case.yml'),
     `name: Pin case
@@ -401,18 +417,24 @@ jobs:
           fetch-depth: 0
       - uses: ./.github/actions/kit-setup
       - uses: ./.github/actions/docker
+      - uses: ./.github/actions/docker-lower
 `,
   )
   assertCase(
-    'local actions after a checkout with default inputs, and a Dockerfile-only local action',
+    'local actions after a checkout with default inputs, and Dockerfile-only local actions',
     0,
     opaque,
     'check-actions-pin: OK',
   )
 
-  for (const path of ['//', '/.']) {
+  for (const [name, path] of [
+    ['empty', '//'],
+    ['dot', '/.'],
+    ['backslash', '/\\'],
+    ['backslash-sub', '/.github\\actions'],
+  ] as const) {
     workflowCase(
-      `bun-path-${path === '//' ? 'empty' : 'dot'}`,
+      `bun-path-${name}`,
       `non-canonical action path \`${path}\``,
       `jobs:
   verify:

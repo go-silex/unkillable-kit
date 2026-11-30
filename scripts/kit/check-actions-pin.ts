@@ -3,8 +3,8 @@
  * Enforce the supply-chain pin policy stated in .github/workflows/ci.yml:
  * every third-party `uses:` GitHub will run is a 40-hex commit SHA carrying
  * a trailing version comment, and one action never drifts to two SHAs. An
- * action path with an empty, `.` or `..` segment fails: the runner would
- * resolve another action than the one the rules below compare.
+ * action path with an empty, `.` or `..` segment or a backslash fails: the
+ * runner would resolve another action than the one the rules below compare.
  * It also keeps every job that holds write authority on a fresh Bun:
  * `oven-sh/setup-bun` must set `no-cache: true` in a job that mints a token
  * with `actions/create-github-app-token`, or whose effective `permissions`
@@ -12,10 +12,11 @@
  * `permissions` at either level counts as a writer: the repository default
  * applies. Steps of the local composite actions a job uses count as its own,
  * and Product workflows get the same rule. A step-level local action is read
- * from this tree only, after its symlinks resolve: when the tree does not hold
- * it, or when a checkout of the job may load other content (`repository`,
- * `ref` or `path` other than their defaults, or an input the check does not
- * know), the job is refused because the action it runs cannot be verified.
+ * from this tree only, spelled canonically and after its symlinks resolve:
+ * when the tree does not hold it, or when a checkout of the job may load other
+ * files (`repository`, `ref` or `path` other than their defaults, or any input
+ * outside those that keep the commit's files as the tree holds them), the job
+ * is refused because the action it runs cannot be verified.
  * Remote actions, local non-composite actions, remote reusable workflows and
  * `run` steps that rewrite the workspace are not read.
  * No network access.
@@ -134,12 +135,27 @@ function inside(path: string): boolean {
   return real === ROOT || real.startsWith(`${ROOT}${sep}`)
 }
 
+/**
+ * Whether a relative action path names one place as the runner walks it. The runner splits on `/`
+ * and `\` and opens the path through the filesystem, where a segment after a symlink can land
+ * elsewhere than its lexical form: one spelling, without empty, `.` or `..` segments, keeps the
+ * identity rules below exact.
+ */
+function canonical(path: string): boolean {
+  return (
+    !path.includes('\\') &&
+    path.split('/').every((part) => part !== '' && part !== '.' && part !== '..')
+  )
+}
+
 /** The file a local `uses` runs, as the runner looks for it; `opaque` is a Dockerfile-only action. */
 function resolveLocal(
   value: string,
 ): { kind: 'workflow' | 'action' | 'opaque'; path: string } | null {
   if (!value.startsWith('./')) return null
-  const target = resolve(ROOT, value.slice(2))
+  const rest = value.slice(2)
+  if (rest !== '' && !canonical(rest)) return null
+  const target = resolve(ROOT, rest)
   if (!(existsSync(target) && inside(target))) return null
   const stat = statSync(target)
   if (stat.isFile() && /\.ya?ml$/i.test(target)) return { kind: 'workflow', path: target }
@@ -148,6 +164,7 @@ function resolveLocal(
     ['action.yml', 'action'],
     ['action.yaml', 'action'],
     ['Dockerfile', 'opaque'],
+    ['dockerfile', 'opaque'],
   ] as const) {
     const path = join(target, name)
     if (existsSync(path) && statSync(path).isFile()) return inside(path) ? { kind, path } : null
@@ -196,8 +213,7 @@ function takePin(
   lines: string[],
   pins: Pin[],
 ): void {
-  const segments = action[2]?.slice(1).split('/') ?? []
-  if (segments.some((segment) => segment === '' || segment === '.' || segment === '..')) {
+  if (action[2] !== undefined && !canonical(action[2].slice(1))) {
     report(
       file,
       line,
@@ -288,7 +304,7 @@ function inputs(step: Record<string, unknown>, name: string): unknown[] {
     .map(([, value]) => value)
 }
 
-/** `actions/checkout` inputs that cannot change which commit lands at the workspace root. */
+/** `actions/checkout` inputs that leave this commit's files at the workspace root as the tree holds them. */
 const CHECKOUT_KEEPS_TREE = new Set([
   'token',
   'ssh-key',
@@ -298,12 +314,9 @@ const CHECKOUT_KEEPS_TREE = new Set([
   'persist-credentials',
   'clean',
   'filter',
-  'sparse-checkout',
-  'sparse-checkout-cone-mode',
   'fetch-depth',
   'fetch-tags',
   'show-progress',
-  'lfs',
   'submodules',
   'set-safe-directory',
 ])
