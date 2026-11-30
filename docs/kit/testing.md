@@ -92,12 +92,17 @@ Keep any Product-specific worker limit if its suite needs it; the warning is adv
 Vitest keeps transformed modules in `node_modules/.vitest-cache` and clears them only when
 `bun.lock` changes. A run between a lock change and the install records the new lock beside
 modules built against the old tree, so an import resolved to the old version would outlive the
-install. The root `postinstall` therefore removes that folder on every `bun install`, including
-`--frozen-lockfile` and the worktree setup: after an install, a local run matches a clean one
-without a manual removal. A Product inherits it with the root `package.json`. A run before the
-install still tests the old tree, and the local gate does not detect a `node_modules` out of
-step with `bun.lock` (go-silex/unkillable-kit#381): install after any change to `bun.lock`. A
-Vitest config that moves the cache with `fsModuleCachePath` is outside this removal.
+install. After every `bun install`, including `--frozen-lockfile` and the worktree setup, the root
+`postinstall` (`scripts/kit/reset-vitest-cache.ts`) compares `bun.lock` and the Bun version with
+those of the previous install, recorded in `node_modules/.vitest-cache-install`, and removes the
+cache when they differ: after an install, a local run matches a clean one without a manual
+removal. An install that changes nothing keeps the cache. A Product inherits the script with the
+root `package.json`. A run before the install still tests the old tree, and the local gate does
+not detect a `node_modules` out of step with `bun.lock` (go-silex/unkillable-kit#381): install
+after any change to `bun.lock`. Do not install while a Vitest run is in progress in the same
+checkout: when the install changes the tree, that run can fail or store modules of the old tree
+after the removal; remove `node_modules/.vitest-cache` if it did. A Vitest config that moves the
+cache with `fsModuleCachePath` is outside this removal.
 
 ---
 

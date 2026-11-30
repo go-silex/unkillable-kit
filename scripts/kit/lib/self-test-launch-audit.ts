@@ -30,9 +30,6 @@ const existingCommands: Readonly<Record<string, string>> = {
   'wrangler-migrations:check': `env -u WRANGLER_MIG_ROOT ${gate} run scripts/kit/check-wrangler-migrations-dir.ts`,
   // These live commands use redirection and conditional shell control flow.
   prepare: 'git config --get core.hooksPath >/dev/null 2>&1 || lefthook install',
-  // Vitest clears its module cache only when bun.lock changes, not when the install does
-  // (go-silex/unkillable-kit#377).
-  postinstall: 'rm -rf node_modules/.vitest-cache',
   'deploy-gate:check': `SOURCE_BRANCH=main ${gate} scripts/kit/promote-deploy.ts --check && if git rev-parse -q --verify refs/remotes/origin/deploy/staging >/dev/null; then SOURCE_BRANCH=staging ${gate} scripts/kit/promote-deploy.ts --check; fi`,
 }
 
