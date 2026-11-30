@@ -126,10 +126,10 @@
     "@commitlint/cli": "^21.2.4",
     "@commitlint/config-conventional": "^21.2.4",
     "@types/bun": "^1.4.5",
-    "@types/node": "^26.6.6",
-    "@vitest/coverage-v8": "5.1.1",
+    "@types/node": "^26.6.11",
+    "@vitest/coverage-v8": "5.1.2",
     "knip": "^6.48.0",
-    "lefthook": "^2.2.2",
+    "lefthook": "^2.2.4",
     "oxc-parser": "0.160.0",
     "turbo": "^2.11.13",
     "typescript": "^7.0.2"
