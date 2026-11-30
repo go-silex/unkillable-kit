@@ -1,8 +1,18 @@
 #!/usr/bin/env bun
 import { type ChildProcess, spawn } from 'node:child_process'
-import { statSync, writeFileSync } from 'node:fs'
+import { readFileSync, statSync, writeFileSync } from 'node:fs'
 import { constants } from 'node:os'
 import { join, resolve } from 'node:path'
+import { KitAppsError } from './lib/kit-apps.ts'
+import {
+  checkIgnoredCollisions,
+  checkOmissionRenames,
+  type Omissions,
+  planUpgradeOmissions,
+  reportOmissionChanges,
+  resolveOmittedLockConflict,
+  updateRetiredOmissions,
+} from './lib/kit-upgrade-omissions.ts'
 
 const bunFlags = ['--no-env-file', '--config=config/kit/bunfig.gates.toml', '--no-install']
 const env: NodeJS.ProcessEnv = { ...process.env, GIT_OPTIONAL_LOCKS: '0' }
@@ -36,7 +46,7 @@ async function run(
   args: string[],
   stdout: 'pipe' | 'inherit' | 'ignore' = 'inherit',
   stderr: 'inherit' | 'ignore' = 'inherit',
-  pathOutput = false,
+  output: 'lines' | 'path' | 'verbatim' = 'lines',
 ) {
   checkSignal()
   const chunks: Buffer[] = []
@@ -62,16 +72,21 @@ async function run(
     return { code: error.code === 'ENOENT' ? 127 : 126, out: '' }
   }
   // Latin-1 is a reversible byte view for ASCII Git tokens and verbatim merge subjects.
-  const out = Buffer.concat(chunks).toString('latin1')
-  return {
-    code: result.code ?? 1,
-    out: pathOutput && out.endsWith('\n') ? out.slice(0, -1) : out.replace(/\n+$/, ''),
-  }
+  let out = Buffer.concat(chunks).toString('latin1')
+  if (output === 'path' && out.endsWith('\n')) out = out.slice(0, -1)
+  if (output === 'lines') out = out.replace(/\n+$/, '')
+  return { code: result.code ?? 1, out }
 }
 
 const git = (...args: string[]) => run('git', args)
 const readGit = (...args: string[]) => run('git', args, 'pipe')
 const quietGit = (...args: string[]) => run('git', args, 'pipe', 'ignore')
+const gitCommands = {
+  read: readGit,
+  quiet: quietGit,
+  write: git,
+  blob: (id: string) => run('git', ['cat-file', 'blob', id], 'pipe', 'inherit', 'verbatim'),
+}
 
 function gitPath(bytes: string) {
   // Bash command substitution discarded every trailing LF, so it could visit
@@ -215,13 +230,14 @@ function required(result: { code: number }) {
 }
 
 async function initialize(args: string[]) {
-  const root = await run('git', ['rev-parse', '--show-toplevel'], 'pipe', 'inherit', true)
+  const root = await run('git', ['rev-parse', '--show-toplevel'], 'pipe', 'inherit', 'path')
   if (root.out) {
     cwd = gitPath(root.out)
     env.OLDPWD = env.PWD ?? process.cwd()
     env.PWD = cwd
   }
   delete env.LOCK_RANGES_ROOT
+  delete env.LOCK_PROVENANCE_ROOT
   const check = args.length === 1 && args[0] === '--check'
   if (!check && args.length !== 0) stop('usage: bun run kit-upgrade [--check]', 2)
   const bun = env.KIT_UPGRADE_BUN || 'bun'
@@ -247,7 +263,7 @@ async function ensureClean(root: string) {
   if (status.code !== 0) stop('stop: cannot read the working tree state (git status failed)')
   const mergeHead = status.out
     ? ''
-    : (await run('git', ['rev-parse', '--git-path', 'MERGE_HEAD'], 'pipe', 'inherit', true)).out
+    : (await run('git', ['rev-parse', '--git-path', 'MERGE_HEAD'], 'pipe', 'inherit', 'path')).out
   if (
     status.out ||
     (mergeHead && statSync(resolve(root, gitPath(mergeHead)), { throwIfNoEntry: false })?.isFile())
@@ -271,18 +287,69 @@ async function checkNotices(tip: string) {
   }
 }
 
-async function commitMerge(root: string, tip: string, bun: string) {
-  if ((await git('merge', '--no-ff', '--no-commit', tip)).code !== 0) {
+async function openMerge(root: string, tip: string, bun: string, omissions: Omissions | undefined) {
+  const result = await git('merge', '--no-ff', '--no-commit', '--no-overwrite-ignore', tip)
+  const path = await run(
+    'git',
+    ['rev-parse', '--git-path', 'MERGE_HEAD'],
+    'pipe',
+    'inherit',
+    'path',
+  )
+  required(path)
+  const mergeHead = resolve(root, gitPath(path.out))
+  if (
+    !statSync(mergeHead, { throwIfNoEntry: false })?.isFile() ||
+    readFileSync(mergeHead, 'utf8') !== `${tip}\n`
+  ) {
+    stop(
+      'stop: Git did not open a merge for the incoming Kit tip; nothing was pruned',
+      result.code || 1,
+    )
+  }
+  if (omissions) {
+    required(
+      await git(
+        'rm',
+        '-q',
+        '-r',
+        '-f',
+        '--ignore-unmatch',
+        '--',
+        ...omissions.omitted.map((name) => `:(literal)apps/${name}`),
+      ),
+    )
+  }
+  let conflicts = await readGit('diff', '--name-only', '--diff-filter=U', '-z')
+  required(conflicts)
+  if (omissions && conflicts.out === 'bun.lock\0') {
+    await resolveOmittedLockConflict(root, tip, omissions, gitCommands, () =>
+      run(bun, ['--no-env-file', 'install', '--lockfile-only', '--offline', '--ignore-scripts']),
+    )
+    conflicts = await readGit('diff', '--name-only', '--diff-filter=U', '-z')
+    required(conflicts)
+  }
+  if (conflicts.out || (result.code !== 0 && !omissions)) {
     stop(
       'stop: resolve the merge conflict, refresh the inheritance marker to the merged tip, then continue manually as documented in Pulling kit upgrades',
     )
   }
+}
+
+async function commitMerge(
+  root: string,
+  tip: string,
+  bun: string,
+  omissions: Omissions | undefined,
+) {
+  await openMerge(root, tip, bun, omissions)
   if ((await quietGit('cat-file', '-e', 'HEAD:LICENSE')).code === 0) {
     required(await git('restore', '--source=HEAD', '--staged', '--worktree', '--', 'LICENSE'))
   } else {
     required(await git('rm', '-q', '-f', '--ignore-unmatch', '--', 'LICENSE'))
   }
   required(await git('diff', '--no-textconv', '--no-ext-diff', '--quiet', 'HEAD', '--', 'LICENSE'))
+  if (omissions) await updateRetiredOmissions(root, omissions, gitCommands)
   checkSignal()
   try {
     writeFileSync(
@@ -302,6 +369,11 @@ async function commitMerge(root: string, tip: string, bun: string) {
   if ((await run(bun, ['run', 'lock-ranges:check'])).code !== 0) {
     stop(
       'stop: merge remains open; resolve lock-ranges findings by owner and resume as documented in Pulling kit upgrades',
+    )
+  }
+  if (omissions && (await run(bun, ['run', 'lock-provenance:check'])).code !== 0) {
+    stop(
+      'stop: merge remains open; resolve lock-provenance findings and resume as documented in Pulling kit upgrades',
     )
   }
   required(await git('commit', '-m', `chore(kit): merge Kit ${tip.slice(0, 12)}`))
@@ -346,11 +418,15 @@ async function main(args: string[]) {
     console.log('already up to date with upstream/main')
     return 0
   }
+  const omissions = await planUpgradeOmissions(root, tip, env, gitCommands)
+  if (omissions) await checkOmissionRenames(omissions, tip, gitCommands)
   if (check) {
     await reportPending(tip)
+    if (omissions) await reportOmissionChanges(omissions, tip, gitCommands)
     return 0
   }
-  await commitMerge(root, tip, bun)
+  await checkIgnoredCollisions(root, tip, gitCommands)
+  await commitMerge(root, tip, bun, omissions)
   await refreshDependabot(tip)
   if ((await run(bun, ['run', 'zero-edit'])).code !== 0) {
     stop(
@@ -364,6 +440,9 @@ try {
   process.exitCode = await main(process.argv.slice(2))
   checkSignal()
 } catch (error) {
-  if (!(error instanceof Stop)) throw error
-  process.exitCode = error.code
+  if (error instanceof KitAppsError) {
+    console.error(`stop: ${error.message}`)
+    process.exitCode = 1
+  } else if (error instanceof Stop) process.exitCode = error.code
+  else throw error
 }

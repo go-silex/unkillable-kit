@@ -24,6 +24,12 @@ const flags = createGateLaunch(root, join(root, upgradeScript)).flags.map((flag)
   flag.startsWith('--config=') ? `--config=${relative(root, flag.slice(9))}` : flag,
 )
 const lockScript = 'scripts/kit/check-lock-ranges.ts'
+const provenanceScript = 'scripts/kit/check-lock-provenance.ts'
+const zeroScript = 'scripts/kit/check-zero-edit-zones.ts'
+const zonesFile = 'config/kit/zero-edit-zones.json'
+const omissionFile = 'config/product/omitted-kit-apps.json'
+const demo = 'apps/demo'
+const rewriteLock = ['--no-env-file', 'install', '--lockfile-only', '--offline', '--ignore-scripts']
 const gateConfig = 'config/kit/bunfig.gates.toml'
 const gitExe = Bun.which('git')
 assert.ok(gitExe)
@@ -56,8 +62,12 @@ const install = args[0] === 'install' && args[1] === '--frozen-lockfile'
 const check = args[0] === 'run' && args[1] === 'lock-ranges:check'
 if ((install && process.env.FAIL_FROZEN === '1') || (check && process.env.FAIL_LOCK === '1')) process.exit(1)
 const zero = args[0] === 'run' && args[1] === 'zero-edit'
-if ((process.env.REAL_LOCK === '1' && (install || check)) || (process.env.REAL_ZERO_EDIT === '1' && zero)) {
-  const result = spawnSync(process.execPath, check ? [...${JSON.stringify(flags)}, 'run', '${lockScript}'] : args, { stdio: 'inherit' })
+const rewrite = args.includes('--lockfile-only')
+const provenance = args[0] === 'run' && args[1] === 'lock-provenance:check'
+if (provenance && process.env.FAIL_PROVENANCE === '1') process.exit(1)
+if ((process.env.REAL_LOCK === '1' && (install || check || rewrite || provenance)) || (process.env.REAL_ZERO_EDIT === '1' && zero)) {
+  const script = check ? '${lockScript}' : provenance ? '${provenanceScript}' : zero ? '${zeroScript}' : undefined
+  const result = spawnSync(process.execPath, script ? [...${JSON.stringify(flags)}, 'run', script] : args, { stdio: 'inherit' })
   if (result.error) throw result.error
   if (result.signal) process.kill(process.pid, result.signal)
   if (check && result.status === 0 && process.env.DIRTY_AFTER_CHECK === '1') appendFileSync('bun.lock', '\\n')
@@ -108,7 +118,7 @@ if ((process.env.REAL_LOCK === '1' && (install || check)) || (process.env.REAL_Z
       pg('add', inherit)
       pg('commit', '-qm', 'product')
     }
-    function fixture(name: string, hoist = false) {
+    function fixture(name: string, hoist = false, plant?: () => void) {
       dir = join(tmp, name)
       seed = join(dir, 'seed')
       product = join(dir, 'product')
@@ -162,6 +172,8 @@ if ((process.env.REAL_LOCK === '1' && (install || check)) || (process.env.REAL_Z
         write(seed, 'LICENSE', 'upstream-license\n')
       }
       copyFixture(upgradeScript)
+      for (const lib of ['kit-upgrade-omissions', 'kit-apps', 'jsonc-strict', 'omitted-lock-rows'])
+        copyFixture(`scripts/kit/lib/${lib}.ts`)
       copyFixture('scripts/kit/resolve-tree-identity.ts')
       // The hoist fixture's apps/c is its one Kit App, for the lock-ranges loader.
       const roster = hoist ? ',"protected_prefixes":["apps/c/"],"omittable_apps":[]' : ''
@@ -170,6 +182,7 @@ if ((process.env.REAL_LOCK === '1' && (install || check)) || (process.env.REAL_Z
         'config/kit/zero-edit-zones.json',
         `{"version":1,"kit_origin_allowlist":["kit"]${roster}}\n`,
       )
+      plant?.()
       sg('init', '-q', '-b', 'main')
       sg('add', '.')
       sg('commit', '-qm', 'initial')
@@ -227,6 +240,407 @@ process.exitCode = result.status ?? 1
       )
       return { PATH: `${join(dir, 'bin')}:${env.PATH}` }
     }
+
+    function writeZones(apps: string[], omittable = apps) {
+      const zones = JSON.parse(readFileSync(join(root, zonesFile), 'utf8'))
+      zones.protected_prefixes = [
+        ...zones.protected_prefixes.filter((path: string) => !path.startsWith('apps/')),
+        ...apps.map((app) => `apps/${app}/`),
+      ]
+      zones.omittable_apps = omittable
+      write(seed, zonesFile, `${JSON.stringify(zones)}\n`)
+    }
+
+    function generateLock(cwd: string) {
+      passed(run('bun', rewriteLock, { cwd, env }))
+    }
+
+    function writeOmittedManifest(version = '1.0.0', withLock = false, aliasVersion = '1.0.0') {
+      const dependencies = {
+        '@kit/core': 'workspace:*',
+        ...(withLock ? { 'kit-pin': '1.0.0', 'kit-alias': `npm:kit-pin@${aliasVersion}` } : {}),
+      }
+      write(
+        seed,
+        `${demo}/package.json`,
+        `${JSON.stringify({ name: '@kit/demo', version, dependencies })}\n`,
+      )
+    }
+
+    function plantLockFixture() {
+      for (const path of [
+        lockScript,
+        provenanceScript,
+        'scripts/kit/check-release-age-excludes.ts',
+        'scripts/kit/lib/materialize-tree.ts',
+      ])
+        copyFixture(path)
+      const manifest = JSON.parse(readFileSync(join(seed, 'package.json'), 'utf8'))
+      // Reuse the warmed loopback registry and make kit-pin 1.0.0 exclusive to the omitted App.
+      write(seed, 'apps/b/package.json', '{"name":"b"}\n')
+      write(
+        seed,
+        'package.json',
+        `${JSON.stringify({
+          ...manifest,
+          workspaces: ['apps/*', 'packages/*'],
+          dependencies: { ...manifest.dependencies, '@kit/core': 'workspace:*' },
+        })}\n`,
+      )
+      for (const file of readdirSync(join(root, 'scripts/kit/lock-provenance')))
+        if (file.endsWith('.ts') && !file.startsWith('test-'))
+          copyFixture(`scripts/kit/lock-provenance/${file}`)
+      generateLock(seed)
+      const lock = Bun.JSONC.parse(readFileSync(join(seed, 'bun.lock'), 'utf8'))
+      assert.ok(lock && typeof lock === 'object' && 'packages' in lock && lock.packages)
+      const rows = new Map<string, { id: string; url: string; integrity: string }>()
+      for (const row of Object.values(lock.packages)) {
+        if (Array.isArray(row) && typeof row[0] === 'string' && row[0].startsWith('kit-')) {
+          const [id, url, , integrity] = row
+          rows.set(id, { id, url, integrity })
+        }
+      }
+      write(
+        seed,
+        'config/kit/lock-policy.json',
+        `${JSON.stringify({
+          trustedDependencies: [],
+          scopes: {},
+          sources: [...rows.values()],
+        })}\n`,
+      )
+    }
+
+    function omittedFixture(name: string, apps = ['demo'], withLock = false) {
+      fixture(name, withLock, () => {
+        writeZones([...apps, 'carried'], apps)
+        write(seed, '.gitignore', 'dist/\nnode_modules/\n')
+        write(seed, 'apps/carried/move.txt', 'carried source\n')
+        write(seed, `${demo}/move.txt`, 'omitted source\n')
+        write(seed, 'outside.txt', 'common ancestor\n')
+        write(seed, 'apps/carried/package.json', '{"name":"@kit/carried"}\n')
+        write(seed, 'packages/core/package.json', '{"name":"@kit/core","version":"1.0.0"}\n')
+        if (!withLock)
+          write(
+            seed,
+            'package.json',
+            '{"name":"upgrade-fixture","workspaces":["apps/*","packages/*"]}\n',
+          )
+        for (const app of apps) write(seed, `apps/${app}/package.json`, `{"name":"@kit/${app}"}\n`)
+        writeOmittedManifest('1.0.0', withLock)
+        for (const path of [
+          zeroScript,
+          'scripts/kit/lib/physical-path.ts',
+          'scripts/kit/lib/product-dependabot.ts',
+        ])
+          copyFixture(path)
+        if (withLock) plantLockFixture()
+      })
+    }
+
+    function declareOmissions(apps = ['demo']) {
+      pg('rm', '-qr', '--', ...apps.map((name) => `apps/${name}`))
+      write(product, omissionFile, `${JSON.stringify({ version: 1, apps })}\n`)
+      pg('add', omissionFile)
+      pg('commit', '-qm', 'omit Kit Apps')
+    }
+
+    function updateOmittedFiles() {
+      write(seed, `${demo}/move.txt`, 'updated omitted source\n')
+      write(seed, `${demo}/added.txt`, 'upstream addition\n')
+      advance()
+    }
+
+    suite.test('omitted app changes are pruned and new Kit Apps are carried', () => {
+      omittedFixture('omitted-prune')
+      declareOmissions()
+      write(product, `${demo}/dist/keep`, 'local build output\n')
+      writeZones(['demo', 'carried', 'new-app'], ['demo'])
+      write(seed, 'apps/new-app/package.json', '{"name":"@kit/new-app"}\n')
+      write(seed, `${demo}/dist/other`, 'not the ignored local file\n')
+      sg('add', '-f', `${demo}/dist/other`)
+      updateOmittedFiles()
+      const output = passed(upgrade([], { REAL_ZERO_EDIT: '1' }))
+      assert.match(output, /check-zero-edit-zones: (?:OK|PASS)/)
+      assert.equal(parents(), 3)
+      assert.equal(pg('ls-tree', '-r', 'HEAD', '--', demo), '')
+      assert.equal(existsSync(join(product, demo, 'move.txt')), false)
+      assert.equal(existsSync(join(product, demo, 'added.txt')), false)
+      assert.equal(existsSync(join(product, demo, 'dist/other')), false)
+      assert.equal(readFileSync(join(product, demo, 'dist/keep'), 'utf8'), 'local build output\n')
+      assert.ok(pg('show', 'HEAD:apps/new-app/package.json'))
+    })
+
+    suite.test('no MERGE_HEAD means no pruning or install even when merge reports success', () => {
+      omittedFixture('unopened-omission')
+      declareOmissions()
+      updateOmittedFiles()
+      const before = head()
+      refused(
+        upgrade([], wrappedGit("if (args[0] === 'merge') process.exit(0)")),
+        /did not open a merge/,
+      )
+      assert.equal(head(), before)
+      assert.equal(mergeHead(), false)
+      assert.equal(status(), '')
+      assert.equal(existsSync(join(dir, 'bun.log')), false)
+    })
+
+    suite.test('ignored file collision stops with identical bytes and no merge', () => {
+      omittedFixture('ignored-collision')
+      declareOmissions()
+      const path = `${demo}/dist/ignored`
+      const before = head()
+      write(product, path, 'local ignored bytes\n')
+      write(seed, path, 'upstream bytes\n')
+      sg('add', '-f', path)
+      advance()
+      refused(upgrade(), /ignored|would be overwritten/i)
+      assert.equal(readFileSync(join(product, path), 'utf8'), 'local ignored bytes\n')
+      assert.equal(head(), before)
+      assert.equal(mergeHead(), false)
+      assert.equal(status(), '')
+    })
+
+    for (const [label, from, to, side] of [
+      ['upstream rename into', 'apps/carried/move.txt', `${demo}/in.txt`, 'seed'],
+      ['upstream rename out of', `${demo}/move.txt`, 'apps/carried/out.txt', 'seed'],
+      ['Product rename out of', `${demo}/move.txt`, 'apps/carried/out.txt', 'product'],
+    ]) {
+      suite.test(`${label} an omitted prefix stops before merge`, () => {
+        omittedFixture(`rename-${side}-${to.replaceAll('/', '-')}`)
+        if (side === 'product') {
+          pg('mv', from, to)
+          pg('commit', '-qm', 'move source before omission')
+        }
+        declareOmissions()
+        if (side === 'seed') sg('mv', from, to)
+        advance()
+        const before = head()
+        refused(upgrade(), /rename crosses an omitted Kit App prefix/)
+        assert.equal(head(), before)
+        assert.equal(mergeHead(), false)
+        assert.equal(status(), '')
+      })
+    }
+
+    suite.test('other conflicts stay manual after omitted paths are pruned', () => {
+      omittedFixture('outside-conflict')
+      declareOmissions()
+      write(product, 'outside.txt', 'Product edit\n')
+      pg('commit', '-qam', 'Product outside edit')
+      write(seed, 'outside.txt', 'Kit edit\n')
+      updateOmittedFiles()
+      const before = head()
+      refused(upgrade(), /resolve the merge conflict/)
+      assert.equal(mergeHead(), true)
+      assert.equal(head(), before)
+      assert.equal(pg('diff', '--name-only', '--diff-filter=U'), 'outside.txt')
+      assert.equal(pg('ls-files', '--', demo), '')
+      assert.equal(existsSync(join(product, demo)), false)
+    })
+
+    for (const remaining of [false, true]) {
+      suite.test(
+        `retirement ${remaining ? 'keeps remaining omissions' : 'deletes the empty declaration'}`,
+        () => {
+          const apps = remaining ? ['demo', 'second'] : ['demo']
+          const retained = apps.slice(1)
+          omittedFixture(`retire-${remaining}`, apps)
+          declareOmissions(apps)
+          sg('rm', '-qr', '--', demo)
+          writeZones([...retained, 'carried'], retained)
+          advance()
+          assert.match(passed(upgrade([], { REAL_ZERO_EDIT: '1' })), /retired Kit App.*demo/)
+          assert.equal(parents(), 3)
+          assert.equal(
+            JSON.parse(pg('show', `HEAD:${inherit}`)).upstreamCommit,
+            sg('rev-parse', 'HEAD'),
+          )
+          if (remaining) {
+            assert.deepEqual(JSON.parse(pg('show', `HEAD:${omissionFile}`)), {
+              version: 1,
+              apps: retained,
+            })
+          } else {
+            assert.equal(pg('ls-tree', '-r', 'HEAD', '--', omissionFile), '')
+            assert.equal(existsSync(join(product, omissionFile)), false)
+          }
+        },
+      )
+    }
+
+    suite.test('a Kit App no longer omittable must be restored in a Product commit first', () => {
+      omittedFixture('no-longer-omittable')
+      declareOmissions()
+      writeZones(['demo', 'carried'], [])
+      advance()
+      const before = head()
+      refused(upgrade(), /demo.*no longer omittable.*restore.*inherited commit.*own commit/s)
+      assert.equal(mergeHead(), false)
+      assert.equal(head(), before)
+      assert.equal(status(), '')
+    })
+
+    suite.test('--check reports upstream omitted paths as pruned on merge without writing', () => {
+      omittedFixture('check-omission')
+      declareOmissions()
+      updateOmittedFiles()
+      fetch()
+      const before = snapshot()
+      const output = passed(upgrade(['--check']))
+      assert.match(output, /pruned on merge: .*apps\/demo\/added\.txt/)
+      assert.match(output, /pruned on merge: .*apps\/demo\/move\.txt/)
+      assert.doesNotMatch(output, /pruned on merge: .*change/)
+      assert.deepEqual(snapshot(), before)
+    })
+
+    function omittedLockFixture(name: string, pruned: boolean) {
+      omittedFixture(name, ['demo'], true)
+      declareOmissions()
+      if (pruned) {
+        generateLock(product)
+        pg('commit', '-qam', 'prune absent workspace lock rows')
+        assert.doesNotMatch(pg('show', 'HEAD:bun.lock'), /@kit\/demo|kit-pin@1\.0\.0/)
+      }
+      writeOmittedManifest('2.0.0', true)
+      generateLock(seed)
+      advance()
+      assert.match(sg('show', 'HEAD:bun.lock'), /"version": "2\.0\.0"/)
+      assert.match(sg('show', 'HEAD:bun.lock'), /kit-pin@1\.0\.0/)
+    }
+
+    for (const pruned of [false, true]) {
+      suite.test(
+        `lock rows ${pruned ? 'already pruned (text conflict)' : 'kept'} upgrade through real lock checks`,
+        () => {
+          omittedLockFixture(`lock-omitted-${pruned}`, pruned)
+          const output = passed(upgrade([], { REAL_LOCK: '1', REAL_ZERO_EDIT: '1' }))
+          assert.match(output, /lock-provenance: passed/)
+          assert.match(output, /check-zero-edit-zones: (?:OK|PASS)/)
+          assert.equal(parents(), 3)
+          const lock = pg('show', 'HEAD:bun.lock')
+          if (pruned) {
+            assert.match(output, /resolved bun\.lock conflict/)
+            assert.doesNotMatch(lock, /"apps\/demo"|@kit\/demo|kit-pin@1\.0\.0/)
+          } else {
+            assert.match(lock, /"version": "2\.0\.0"/)
+            assert.match(lock, /kit-pin@1\.0\.0/)
+          }
+          assert.equal(status(), '')
+        },
+      )
+    }
+
+    suite.test(
+      'an omitted lock conflict preserves Product dependencies and the Kit retained bump',
+      () => {
+        omittedLockFixture('lock-omitted-independent-rows', true)
+        const tool = 'apps/product-tool/package.json'
+        const utility = 'apps/product-utility/package.json'
+        write(
+          product,
+          tool,
+          '{"name":"product-tool","dependencies":{"@product/utility":"workspace:*","kit-pin":"1.0.1"}}\n',
+        )
+        write(product, utility, '{"name":"@product/utility","version":"1.0.0"}\n')
+        generateLock(product)
+        pg('add', tool, utility, 'bun.lock')
+        pg('commit', '-qm', 'add Product App and its dependency')
+        const ours = pg('show', 'HEAD:bun.lock')
+        assert.match(ours, /@product\/utility@workspace:apps\/product-utility/)
+        assert.doesNotMatch(ours, /@kit\/demo|kit-pin@1\.0\.0|kit-alias/)
+        assert.match(sg('show', 'HEAD:bun.lock'), /"kit-alias": \["kit-pin@1\.0\.0"/)
+        writeOmittedManifest('2.0.0', true, '1.0.1')
+        write(seed, 'apps/carried/package.json', '{"name":"@kit/carried","version":"3.0.0"}\n')
+        generateLock(seed)
+        assert.match(
+          readFileSync(join(seed, 'bun.lock'), 'utf8'),
+          /"kit-alias": \["kit-pin@1\.0\.1"/,
+        )
+        sg('commit', '-qam', 'bump retained Kit App and omitted package alias')
+        push()
+
+        const output = passed(upgrade([], { REAL_LOCK: '1', REAL_ZERO_EDIT: '1' }))
+        assert.match(output, /resolved bun\.lock conflict/)
+        assert.match(output, /lock-provenance: passed/)
+        assert.match(output, /check-zero-edit-zones: (?:OK|PASS)/)
+        const lock = pg('show', 'HEAD:bun.lock')
+        assert.match(lock, /"apps\/product-tool": \{[^}]*"@product\/utility": "workspace:\*"/)
+        assert.match(lock, /@product\/utility@workspace:apps\/product-utility/)
+        assert.match(lock, /"apps\/carried": \{[^}]*"version": "3\.0\.0"/)
+        assert.doesNotMatch(lock, /"apps\/demo"|@kit\/demo|kit-pin@1\.0\.0|kit-alias/)
+        assert.equal(parents(), 3)
+        assert.equal(status(), '')
+      },
+    )
+
+    suite.test('different Product and Kit edits to the same retained lock row stay manual', () => {
+      omittedLockFixture('lock-omitted-plus-retained-conflict', true)
+      for (const [file, lock, name] of [
+        [product, pg('show', 'HEAD:bun.lock'), 'product-fixture'],
+        [seed, sg('show', 'HEAD:bun.lock'), 'kit-fixture'],
+      ]) {
+        const changed = lock.replace('"hoist-root"', JSON.stringify(name))
+        assert.notEqual(changed, lock)
+        write(file, 'bun.lock', `${changed}\n`)
+      }
+      pg('commit', '-qam', 'edit retained lock row in Product')
+      sg('commit', '-qam', 'edit the same retained lock row in Kit')
+      push()
+      const before = head()
+      refused(
+        upgrade([], { REAL_LOCK: '1' }),
+        /bun\.lock conflict at workspaces\[""\]; resolve manually/,
+      )
+      assert.equal(head(), before)
+      assert.equal(mergeHead(), true)
+      assert.equal(pg('diff', '--name-only', '--diff-filter=U'), 'bun.lock')
+      assert.match(readFileSync(join(product, 'bun.lock'), 'utf8'), /<<<<<<< HEAD/)
+      assert.equal(pg('ls-files', '--', demo), '')
+    })
+
+    suite.test(
+      'an offline rewrite that adds retained rows leaves the original lock conflict',
+      () => {
+        omittedLockFixture('lock-omitted-rewrite-mismatch', true)
+        const workspace = 'apps/product-tool/package.json'
+        write(
+          product,
+          workspace,
+          '{"name":"product-tool","dependencies":{"@kit/core":"workspace:*"}}\n',
+        )
+        pg('add', workspace)
+        pg('commit', '-qm', 'add Product workspace without updating the lock')
+        const before = head()
+        refused(
+          upgrade([], { REAL_LOCK: '1' }),
+          /offline bun\.lock rewrite did not only remove rows/,
+        )
+        assert.equal(head(), before)
+        assert.equal(mergeHead(), true)
+        assert.equal(pg('diff', '--name-only', '--diff-filter=U'), 'bun.lock')
+        const conflict = readFileSync(join(product, 'bun.lock'), 'utf8')
+        assert.match(conflict, /<<<<<<< HEAD/)
+        assert.doesNotMatch(conflict, /product-tool/)
+      },
+    )
+
+    suite.test(
+      'lock-provenance failure after automatic lock resolution leaves the merge open',
+      () => {
+        omittedLockFixture('lock-omitted-provenance-fail', true)
+        const before = head()
+        refused(
+          upgrade([], { REAL_LOCK: '1', FAIL_PROVENANCE: '1' }),
+          /merge remains open.*lock-provenance/,
+        )
+        assert.equal(head(), before)
+        assert.equal(mergeHead(), true)
+        assert.equal(pg('diff', '--name-only', '--diff-filter=U'), '')
+        assert.doesNotMatch(pg('show', ':bun.lock'), /@kit\/demo/)
+      },
+    )
 
     suite.test('invalid argument reports the supported upgrade command', () => {
       fixture('usage')

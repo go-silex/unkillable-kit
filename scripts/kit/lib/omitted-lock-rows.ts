@@ -107,7 +107,7 @@ function edgesOf(lock: Lock, node: string): Edges {
 }
 
 /** Every packages key the given workspaces reach, transitively. */
-function reachable(lock: Lock, workspaces: string[]): Set<string> {
+export function reachable(lock: Lock, workspaces: string[]): Set<string> {
   const seen = new Set<string>()
   const pending = workspaces.map((path) => WORKSPACE + path)
   for (let node = pending.pop(); node !== undefined; node = pending.pop()) {
