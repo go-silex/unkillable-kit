@@ -97,16 +97,16 @@ suite('CP-KIT-SCHEMA wrangler migrations_dir', (tmp, test) => {
     'prod',
     'packages/auth',
     'apps/example-api/migrations',
-    'apps/acme-api/migrations',
+    'apps/product-api/migrations',
   )
-  for (const api of ['example-api', 'acme-api']) {
+  for (const api of ['example-api', 'product-api']) {
     config(
       prod,
       binding('migrations', api, envBinding('migrations').trimStart()),
       `apps/${api}/wrangler.toml`,
     )
   }
-  for (const web of ['example-web', 'acme-web'])
+  for (const web of ['example-web', 'product-web'])
     config(prod, 'name = "web"\n', `apps/${web}/wrangler.toml`)
   check('product extra wrangler files → 0', prod, 0, 'OK (4 wrangler files')
 
@@ -114,11 +114,11 @@ suite('CP-KIT-SCHEMA wrangler migrations_dir', (tmp, test) => {
     'prod-sketch',
     'packages/auth/migrations',
     'apps/example-api/migrations',
-    'apps/acme-api',
+    'apps/product-api',
   )
   config(prodSketch, binding('migrations', 'example-api'), 'apps/example-api/wrangler.toml')
-  config(prodSketch, binding(BAD, 'acme-api'), 'apps/acme-api/wrangler.toml')
-  for (const web of ['example-web', 'acme-web'])
+  config(prodSketch, binding(BAD, 'product-api'), 'apps/product-api/wrangler.toml')
+  for (const web of ['example-web', 'product-web'])
     config(prodSketch, 'name = "web"\n', `apps/${web}/wrangler.toml`)
   check('product tree sketch dir → 1', prodSketch, 1, FORBIDDEN)
 
