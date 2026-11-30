@@ -250,10 +250,6 @@ try {
       join(kitRoot, 'scripts/kit/lib/bare-issue-ref.ts'),
       join(checkout, 'scripts/kit/lib/bare-issue-ref.ts'),
     )
-    copyFileSync(
-      join(kitRoot, 'scripts/kit/lib/kit-schema-input.ts'),
-      join(checkout, 'scripts/kit/lib/kit-schema-input.ts'),
-    )
     mkdirSync(cwd)
     git(cwd, 'init', '-q')
     const index = join(cwd, '.git', 'explicit-index')
