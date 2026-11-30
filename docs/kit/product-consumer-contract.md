@@ -114,6 +114,7 @@ never restore files or drop lock changes to pass.
 List the Kit Apps you do not use in `config/product/omitted-kit-apps.json` and delete their directories in the same commit.
 Root then holds no proof whose subject is those Apps; Packages stay covered. `kit-upgrade` prunes upstream changes to them.
 To carry one again, restore it from the inherited commit and drop its entry in one commit.
+If that was its last entry, delete the declaration instead; if `bun install` had pruned its lock rows, rerun it.
 
 ## Product local database commands
 
@@ -582,11 +583,11 @@ The script runs only in a clean product clone, refuses an in-progress merge, and
 3. Stage `bun.lock` and the inheritance marker, frozen-install (`--minimum-release-age 0`), then `lock-ranges:check` with `LOCK_RANGES_ROOT` unset and, with a declaration, `lock-provenance:check`; failure leaves the merge open. Ordinary-install-stable locks pass even if `--lockfile-only` would re-serialize.
 4. Commit as `chore(kit): merge Kit <12-char tip>`, refresh the Product Dependabot scan separately if needed, and run `zero-edit`, green or with exceptions refreshed deliberately.
 
-With a declaration, the merge skips rename detection, and a Kit rename across an omitted prefix stops it.
+With a declaration, the merge skips rename detection; a rename across an omitted prefix in the base-to-tip diff stops it.
 A collision with an ignored file stops before the merge; with ignored files present, that preview needs Git 2.38 or later.
-A `bun.lock` conflict resolves row by row only when no other conflict is left and the Product's lock pruned omitted-App rows, as `bun install` does; otherwise it stays manual.
+A `bun.lock` conflict resolves row by row only when no other conflict is left and the Product's lock pruned omitted-App rows; otherwise it stays manual.
 
-For a token pin, conflict, lock-ranges resume, or independent-lineage join, run the applicable lines of `scripts/kit/kit-upgrade.ts` by hand, including the ignored-file preview and `LICENSE` lines.
+For a token pin, conflict, lock-ranges resume, or independent-lineage join, run the applicable lines of `scripts/kit/kit-upgrade.ts` by hand, including the ignored-file preview (add `--allow-unrelated-histories` for the join) and `LICENSE` lines.
 
 `bun run kit-upgrade -- --check` prints notices and the cached `upstream/main` pending range (commits, Kit merges, CHANGELOG pointer); no fetch or write.
 For pins predating the script, use the manual block at that pin. An older script stopped by commitlint needs `git commit -m 'chore(kit): merge Kit'`, then the scan refresh and `zero-edit`.
@@ -597,6 +598,7 @@ A missing key or unknown state stops. Then run the script's merge lines by hand.
 
 After a conflict, resolve by hand any rename that crosses an omitted Kit App's prefix, without discarding a Product edit.
 Then remove only the tracked or conflicted entries under omitted prefixes, leaving ignored files in place, and drop the entries of retired Apps from `config/product/omitted-kit-apps.json`.
+Delete an emptied declaration.
 Stage resolutions, set the inheritance marker to the merged tip, and run the remaining lines by hand; the declaration change and the marker update land in the same merge commit.
 In a merge `lock-ranges:check` reads the staged tree; else it scans the working lock and probes committed `HEAD`. No offline cache fails it.
 
@@ -611,7 +613,7 @@ git add bun.lock apps/<product>-web/package.json
 # resolve without losing/re-resolving Product entries or changing protected manifest ranges.
 # If that preservation cannot be demonstrated, obtain a reviewed Kit-side resolution before continuing.
 # Stage resolved manifests/patches/lock, then the script validation tail (no re-add before commit):
-unset LOCK_RANGES_ROOT && git add bun.lock config/product/inheritance.json &&
+unset LOCK_RANGES_ROOT LOCK_PROVENANCE_ROOT && git add bun.lock config/product/inheritance.json &&
   bun install --frozen-lockfile --minimum-release-age 0 && bun run lock-ranges:check &&
   (if git cat-file -e HEAD:config/product/omitted-kit-apps.json; then bun run lock-provenance:check; fi) &&
   git commit -m 'chore(kit): merge Kit'

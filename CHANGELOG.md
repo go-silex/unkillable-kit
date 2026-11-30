@@ -23,16 +23,18 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   `config/product/omitted-kit-apps.json` as a regular file of strict JSON, for example
   `{ "version": 1, "apps": ["example-web", "mcp-example"] }`: `version` is 1, `apps` lists
   distinct Kit App names in any order, and no other key is allowed. Delete each listed
-  `apps/<name>/` with `git rm -r` and remove any other file left on disk under it; ignored
-  `node_modules`, `dist`, `.turbo`, `.wrangler` and `coverage` content may stay. Check that no
-  remaining workspace depends on an omitted App's package, then run the full bar. Leave the
-  omitted workspaces' `bun.lock` rows alone: `kit-upgrade` and `lock-ranges:check` accept both
-  lock states, those rows still present or pruned by `bun install`. With a declaration,
-  `kit-upgrade` merges without rename detection. It resolves a `bun.lock` conflict itself only
-  when the Product's lock pruned omitted-App rows; otherwise it stops for manual resolution, as
-  without a declaration. To carry an App again, restore it from the inherited commit and drop its
-  entry in one commit. See _Omitting Kit Apps_ and _Pulling kit upgrades_ in the consumer contract
-  (`docs/kit/product-consumer-contract.md`).
+  `apps/<name>/` with `git rm -r`, and move out or remove any other file left on disk under it;
+  ignored `node_modules`, `dist`, `.turbo`, `.wrangler` and `coverage` content may stay. Check
+  that no remaining workspace depends on an omitted App's package, and that no Product coverage
+  tier, partition or zero-edit exception names a path under an omitted App, then run the full bar.
+  Leave the omitted workspaces' `bun.lock` rows alone: `kit-upgrade` and `lock-ranges:check`
+  accept both lock states, those rows still present or pruned by `bun install`. With a
+  declaration, `kit-upgrade` merges without rename detection. It resolves a `bun.lock` conflict
+  itself only when the Product's lock pruned omitted-App rows; otherwise it stops for manual
+  resolution, as without a declaration. To carry an App again, restore it from the inherited
+  commit and drop its entry in one commit, deleting the declaration when that was its last entry
+  and rerunning `bun install` if it had pruned the App's lock rows. See _Omitting Kit Apps_ and
+  _Pulling kit upgrades_ in the consumer contract (`docs/kit/product-consumer-contract.md`).
 
 ### Dependencies
 

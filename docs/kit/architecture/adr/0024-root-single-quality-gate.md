@@ -129,6 +129,7 @@ _Amended on 2026-11-29 (go-silex/unkillable-kit#278):_ the Tooling paragraph abo
 Before, D5 covered only the coverage producers.
 On a pull request the Tooling lane followed the push rule, so a tooling exception or a change to Product configuration, manifests or `bun.lock` ran it.
 Its jobs always started and skipped their steps when the selection was `false`, and the join required their success.
+_Amended on 2026-11-30 (go-silex/unkillable-kit#365):_ the omission declaration joins the Product files that self-tests read.
 
 For pull-request plans, this amends [ADR-0023](./0023-ci-coverage-partitions.md):
 
