@@ -9,10 +9,12 @@
  * with `toApiErrorBody`, reusable error responses, and security schemes.
  */
 
-import { z } from '@hono/zod-openapi'
+// Evaluates the `.openapi()` extension before this module's schemas call it.
+import '@hono/zod-openapi'
 import { SESSION_COOKIE } from '@kit/auth'
 import { AppError, zodFieldErrors } from '@kit/core'
 import { ErrorCode, type ErrorCodeName } from '@kit/types'
+import * as z from 'zod'
 
 /** Mirrors `ApiErrorBody` — the single error envelope every route returns. */
 const apiErrorBodySchema = z

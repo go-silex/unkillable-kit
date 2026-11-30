@@ -13,6 +13,11 @@ supersedes_notes: >
   2026-11-30: ADR-0027 tranche 0 — the scope, Option C and D1 name
   `packages/db/kit-schema/*` as the Kit SQL source; the example-api journal keeps
   byte-identical copies.
+  2026-11-30: go-silex/unkillable-kit#388 — D1 says sync hashes the source files
+  and Wrangler applies their journal copies; D2 that `example-api` owns the demo
+  tables' declarations and runtime use; Option C, D3 and the anti-pattern that
+  `@kit/db` declares no tables and holds the Kit SQL source only as data.
+  No decision changed.
 related:
   - docs/kit/architecture/adr/0001-primary-axis-packages-compose-apps.md
   - docs/kit/architecture/adr/0003-multi-tenant-rbac-modules.md
@@ -53,7 +58,7 @@ Keeping generic tables, org middleware and the FlowRun driver inside the dogfood
 
 ### Option C — Catalog applied kit-generic bytes and expand existing schema/hono surfaces (chosen)
 
-- **Pros:** applied FK/types win; polarity matches `@kit/auth/schema` + `./react`; `@kit/db` stays handle-only
+- **Pros:** applied FK/types win; polarity matches `@kit/auth/schema` + `./react`; `@kit/db` declares no tables and holds the Kit SQL source only as data (D3)
 - **Cons:** the dogfood journal remains the Wrangler apply path; ADR-0027 moved the source
 
 ## Decision
@@ -72,7 +77,7 @@ Evidence that forbade Option B:
 | Plan/run FK | Composite `(plan_id, org_id)`       | Single-column `plan_id`                                  |
 | Timestamps  | Integer ms                          | Text                                                     |
 
-`kit-schema-sync` hashes **promoted applied bytes**, never sketches.
+To verify the catalog's SHA-256 pins, `kit-schema-sync` hashes the **catalogued source files** in `packages/db/kit-schema/`, not the `example-api` journal copies or former sketches. Wrangler applies byte-identical copies from `apps/example-api/migrations/`.
 
 ### D2 — Schema export per capability
 
@@ -85,7 +90,7 @@ Evidence that forbade Option B:
 
 **Never** declare tables in `@kit/db`.
 
-Product compose: `{ ...kitSchema, ...productTables }`. `demo_*` stays in `apps/example-api`.
+Product compose: `{ ...kitSchema, ...productTables }`. `demo_*` stays in `apps/example-api`, which owns their table declarations and runtime use; `packages/db/kit-schema/` holds only their migration SQL, as data (ADR-0027 open point 7).
 
 ### D3 — Repos live behind the schema they own
 
@@ -93,6 +98,8 @@ Product compose: `{ ...kitSchema, ...productTables }`. `demo_*` stays in `apps/e
 
 `@kit/db` also owns D1 driver-error classification, but no tables. `isUniqueConstraintError` is the one procedure: `(extended: SQLITE_CONSTRAINT_UNIQUE|PRIMARYKEY)` on a `D1_ERROR:` message when that suffix is present, otherwise the engine prefix `UNIQUE constraint failed:` at the start of a cause message.
 A PRIMARY KEY duplicate is a unique conflict. Bound params and `.code` are not an identity. Exported test helpers `toWorkerdD1Error` and `callSqlite` are the only rethrow shape for in-memory D1 doubles.
+
+`@kit/db` also holds the Kit SQL source and exposes it to Package tests through `@kit/db/kit-schema` (ADR-0027 D9): SQL bytes as data, never table declarations or the runtime ownership of a table.
 
 ### D4 — Request context is `@kit/auth/hono`
 
@@ -136,7 +143,7 @@ INV-03 (`demo_*` org-scope) and INV-04 (`api_keys.organization_id NOT NULL`) are
 | Anti                                                               | Why                                                                    |
 | ------------------------------------------------------------------ | ---------------------------------------------------------------------- |
 | Add or promote package migration SQL that lost `(plan_id, org_id)` | **S5** — weaker tenancy than applied                                   |
-| Put kit-generic tables in `@kit/db`                                | Handle-only; D2                                                        |
+| Declare kit-generic tables in `@kit/db`                            | Declares no tables; its SQL source is data only; D2, D3                |
 | New `@kit/orgs` / `@kit/tenancy` without file-length force + ADR   | D11 — expand `@kit/auth/schema`                                        |
 | Worker org middleware imported from SPA / `@kit/auth/react` graph  | D4 polarity                                                            |
 | Bind infer or leave incubating while claiming D6 met               | Roxabi/roxabi-boilerplate-cf#141 out; ADR-0005 D6                      |

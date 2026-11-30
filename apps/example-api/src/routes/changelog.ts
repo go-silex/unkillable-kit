@@ -1,7 +1,8 @@
-import { createRoute, OpenAPIHono, z } from '@hono/zod-openapi'
+import { createRoute, OpenAPIHono } from '@hono/zod-openapi'
 import { CHANGELOG_MEDIA_TYPES, changelogView, changelogViewSchema } from '@kit/changelog'
 import { serveChangelogMedia } from '@kit/changelog/server'
 import { StorageClient } from '@kit/storage'
+import * as z from 'zod'
 import { catalog } from '../changelog/catalog'
 import {
   authErrorResponses,
