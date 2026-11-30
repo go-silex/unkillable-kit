@@ -1,6 +1,7 @@
 // Reject copies of the canonical lane recipes and check the hook and CI entrypoints.
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { type Node, type Program, parseSync, Visitor } from 'oxc-parser'
 
 const wrapper = '.lefthook/pre-push/validate.sh'
 const hook = 'scripts/kit/pre-push-validate.ts'
@@ -30,11 +31,6 @@ const toolingJoin =
   'bun run validate:tooling -- --ci-tooling-join "$RUNNER_TEMP/tooling-receipts" --producers-result "$PRODUCERS_RESULT"'
 const selectorCall =
   /^(run:\s*)?([A-Za-z_][A-Za-z0-9_]*="\$\()?bun\s+scripts\/kit\/select-tooling\.ts(\s|$)/
-const hookSelector =
-  /^\s*const selected = Bun\.spawnSync\(\s*\['bun', \.\.\.gateCli, 'scripts\/kit\/select-tooling\.ts', '--pre-push', remote\],/m
-const hookFull = /^\s*(return |const full = |fullStatus = await )runLane\('validate:full'\)\s*$/m
-const hookTooling =
-  /^\s*(const tooling = |toolingStatus = await )runLane\('validate:tooling'(, fd)?\)\s*$/m
 
 function markerPatterns(stdout: string): RegExp[] {
   const plan: { tasks?: unknown } = JSON.parse(stdout)
@@ -120,6 +116,96 @@ function checkInventory(rel: string, text: string, patterns: Map<string, RegExp[
   return !failed
 }
 
+// Compare only the hook's command and verdict wiring, not the scheduling, I/O or
+// diagnostic implementation. This parser belongs to the installed Bar, not the hook.
+const hookContract = `
+const gateCli = ['--no-env-file', '--config=config/kit/bunfig.gates.toml', '--no-install']
+function runLane(lane, fd = output) {
+  return Bun.spawn(['bun', 'run', lane], { stdin: 'ignore', stdout: fd, stderr: fd }).exited
+}
+function selectTooling(updates) {
+  const selected = Bun.spawnSync(
+    ['bun', ...gateCli, 'scripts/kit/select-tooling.ts', '--pre-push', remote],
+    { stdin: Buffer.from(\`\${updates}\\n\`), stderr: output },
+  )
+}
+async function runBothLanes() {
+  const tooling = runLane('validate:tooling', fd)
+  const full = runLane('validate:full')
+  fullStatus = await full
+  toolingStatus = await tooling
+  fullStatus = await runLane('validate:full')
+  toolingStatus = await runLane('validate:tooling')
+  return fullStatus || toolingStatus
+}
+async function main() {
+  const updates = chomp(await Bun.stdin.text())
+  const checkoutStatus = checkCheckout(updates)
+  if (checkoutStatus !== 0) return checkoutStatus
+  const selection = selectTooling(updates)
+  if (selection === 2) return 2
+  if (selection === 3) return runLane('validate:full')
+  return runBothLanes()
+}
+process.exitCode = await main()
+`
+
+function hookWiring(program: Program) {
+  const declaration = (name: string) =>
+    program.body.find((node) => node.type === 'FunctionDeclaration' && node.id?.name === name)
+  const initializer = (body: Program['body'], name: string) =>
+    body
+      .flatMap((node) => (node.type === 'VariableDeclaration' ? node.declarations : []))
+      .find((node) => node.id.type === 'Identifier' && node.id.name === name)?.init
+  const schedule: Node[] = []
+  const both = declaration('runBothLanes')
+  if (both) {
+    new Visitor({
+      VariableDeclarator(node) {
+        if (node.id.type === 'Identifier' && ['full', 'tooling'].includes(node.id.name)) {
+          schedule.push(node)
+        }
+      },
+      AssignmentExpression(node) {
+        if (
+          node.left.type === 'Identifier' &&
+          ['fullStatus', 'toolingStatus'].includes(node.left.name)
+        ) {
+          schedule.push(node)
+        }
+      },
+      ReturnStatement(node) {
+        schedule.push(node)
+      },
+    }).visit({ ...program, body: [both] })
+  }
+  const selector = declaration('selectTooling')
+  return {
+    gateCli: initializer(program.body, 'gateCli'),
+    launcher: declaration('runLane'),
+    selector:
+      selector?.type === 'FunctionDeclaration'
+        ? initializer(selector.body?.body ?? [], 'selected')
+        : undefined,
+    schedule,
+    dispatch: declaration('main'),
+    exit: program.body.at(-1),
+  }
+}
+
+function hasHookWiring(body: string): boolean {
+  const parsed = parseSync(hook, body)
+  if (parsed.errors.length) {
+    console.error(`error: ${hook}: ${parsed.errors[0]?.message}`)
+    return false
+  }
+  const shape = (program: Program) =>
+    JSON.stringify(hookWiring(program), (key, value) =>
+      ['start', 'end', 'raw', 'typeAnnotation', 'returnType'].includes(key) ? undefined : value,
+    )
+  return shape(parsed.program) === shape(parseSync(hook, hookContract).program)
+}
+
 function checkHook(sources: Map<string, string>): boolean {
   const config = sources.get('lefthook.yml')
   if (config === undefined) return true // The file scan already reports this failure.
@@ -148,10 +234,9 @@ function checkHook(sources: Map<string, string>): boolean {
     )
     ok = false
   }
-  const body = sources.get(hook) ?? ''
-  if (!(hookFull.test(body) && hookTooling.test(body) && hookSelector.test(body))) {
+  if (!hasHookWiring(sources.get(hook) ?? '')) {
     console.error(
-      'error: lefthook.yml: the pre-push lane script must invoke both lanes and the tooling selector',
+      `error: ${hook}: the pre-push lane script must invoke both lanes and the tooling selector and propagate the lane verdict`,
     )
     ok = false
   }

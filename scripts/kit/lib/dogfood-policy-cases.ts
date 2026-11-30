@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, mkdirSync, rmSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   copy,
@@ -256,6 +256,22 @@ export async function baseLineage(f: Fixture, work: string) {
     0,
     `OK (product mode, base=${mirrorTip}`,
   )
+  const malformedZones = JSON.parse(readFileSync(join(product, zonesFile), 'utf8'))
+  malformedZones.protected_prefixes.push(42)
+  const malformedFile = 'malformed-zones.json'
+  write(work, malformedFile, JSON.stringify(malformedZones))
+  const malformed = await f.bun('check-zero-edit-zones.ts', {
+    ZERO_EDIT_ROOT: product,
+    ZERO_EDIT_ZONES_FILE: join(work, malformedFile),
+    GITHUB_REPOSITORY: productIdentity,
+  })
+  requireCase(
+    malformed.code === 1 &&
+      malformed.out.includes('zones protected_prefixes entries must be strings'),
+    'numeric protected prefix must not be ignored in Product mode',
+    malformed.out,
+  )
+  console.log('dogfood lineage/expiry: Product zones: numeric protected prefix → config error')
   const checkedMirror = await f.zero(mirror, mirrorIdentity)
   requireCase(
     checkedMirror.code === 0 && checkedMirror.out.includes('mode=kit'),

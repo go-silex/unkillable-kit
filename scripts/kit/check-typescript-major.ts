@@ -76,17 +76,26 @@ function checkPins(pins: string[], path: string, leftover: boolean): boolean {
   return valid
 }
 
-function* workspaceManifests(): Generator<string> {
+function workspaceManifest(parent: string, name: Buffer): string | Buffer {
+  try {
+    return `${parent}/${utf8.decode(name)}/package.json`
+  } catch {
+    // Check existence using the original bytes, never a replacement-character path.
+    return Buffer.concat([Buffer.from(`${parent}/`), name, Buffer.from('/package.json')])
+  }
+}
+
+function* workspaceManifests(): Generator<string | Buffer> {
   for (const parent of ['packages', 'apps']) {
-    let names: string[]
+    let names: Buffer[]
     try {
-      names = readdirSync(parent)
+      names = readdirSync(parent, { encoding: 'buffer' })
     } catch {
       continue
     }
-    for (const name of names.sort()) {
-      if (name.startsWith('.')) continue
-      const path = `${parent}/${name}/package.json`
+    for (const name of names.sort(Buffer.compare)) {
+      if (name[0] === 0x2e) continue
+      const path = workspaceManifest(parent, name)
       // lstat includes a dangling manifest symlink, so reading it fails the gate.
       try {
         if (!lstatSync(path, { throwIfNoEntry: false })) continue
@@ -159,8 +168,10 @@ function checkRootPins(): boolean {
 function checkWorkspacePins(): number | undefined {
   let valid = true
   let leftoverCount = 0
-  for (const path of workspaceManifests()) {
-    const pins = readPins(path)
+  for (const manifest of workspaceManifests()) {
+    const decodable = typeof manifest === 'string'
+    const path = decodable ? manifest : manifest.toString('utf8')
+    const pins = decodable ? readPins(path) : undefined
     if (pins === null) continue
     if (pins === undefined) {
       error(`${path} could not parse typescript pin`)

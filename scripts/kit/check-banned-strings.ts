@@ -1,16 +1,6 @@
 #!/usr/bin/env bun
-import { type SpawnSyncReturns, spawnSync } from 'node:child_process'
-import {
-  closeSync,
-  ftruncateSync,
-  mkdtempSync,
-  openSync,
-  readFileSync,
-  rmSync,
-  statSync,
-} from 'node:fs'
-import { constants, tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { statSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { kitAppNames } from './lib/kit-apps'
 
 // Product-domain tokens are prohibited across Packages and Kit Apps.
@@ -66,7 +56,7 @@ function filterMeHits(hits: Buffer) {
   return Buffer.from(lines.join('\n'), 'latin1')
 }
 
-function main() {
+async function main() {
   // Same override as the zero-edit scanner (including an empty value meaning default).
   const root = process.env.ZERO_EDIT_ROOT || resolve(import.meta.dir, '../..')
   try {
@@ -85,51 +75,57 @@ function main() {
     return 1
   }
 
-  const scratch = mkdtempSync(join(tmpdir(), 'check-banned-strings-'))
-  let fd: number | undefined
-  try {
-    const capture = join(scratch, 'search')
-    fd = openSync(capture, 'a')
-    return scan(apps, capture, fd)
-  } finally {
-    if (fd !== undefined) closeSync(fd)
-    rmSync(scratch, { recursive: true, force: true })
-  }
+  return scan(apps)
 }
 
-function searchExitCode(result: SpawnSyncReturns<Buffer>) {
-  if (result.error) {
-    return (result.error as NodeJS.ErrnoException).code === 'ENOENT' ? 127 : 126
-  }
-  return result.status ?? (result.signal ? 128 + constants.signals[result.signal] : 2)
-}
-
-function scan(apps: string[], capture: string, fd: number) {
-  const rg = Bun.which('rg', { cwd: process.cwd() })
+async function scan(apps: string[]) {
+  // Bun.which skips empty PATH entries; the shell searches the current scan root there.
+  const path = process.env.PATH?.split(':')
+    .map((entry) => entry || '.')
+    .join(':')
+  const rg = Bun.which('rg', { cwd: process.cwd(), PATH: path })
+  const executable = rg ?? 'grep'
   const tool = rg ? 'rg' : 'grep'
   // Preserve grep's case-sensitive fallback.
   const baseArgs = rg ? [...rgArgs, '-i'] : [...grepArgs, '-e']
   let failed = false
 
-  function check(
+  async function check(
     pattern: string,
     paths: string[],
     diagnostic: string,
     filter?: (hits: Buffer) => Buffer,
   ) {
-    const args = [...baseArgs, pattern, ...paths]
-    ftruncateSync(fd, 0)
-    // Merge both streams before capture.
-    const result = spawnSync(tool, args, { stdio: ['ignore', fd, fd] })
-    const exitCode = searchExitCode(result)
-    if (result.error) {
-      searchError(tool, exitCode, pattern, result.error.message)
+    let output: Buffer
+    let exitCode: number
+    try {
+      // Merge child writes into one pipe before capture; separate pipes cannot preserve ordering.
+      const child = Bun.spawn(
+        [
+          '/bin/sh',
+          '-c',
+          'exec "$@" 2>&1',
+          'check-banned-strings',
+          executable,
+          ...baseArgs,
+          pattern,
+          ...paths,
+        ],
+        { stdin: 'ignore', stdout: 'pipe' },
+      )
+      const [bytes, code] = await Promise.all([
+        Bun.readableStreamToArrayBuffer(child.stdout),
+        child.exited,
+      ])
+      output = chomp(Buffer.from(bytes))
+      exitCode = code
+    } catch (error) {
+      searchError(tool, 2, pattern, (error as Error).message)
       failed = true
       return
     }
     if (exitCode === 1) return
 
-    const output = chomp(readFileSync(capture))
     if (exitCode !== 0) {
       searchError(tool, exitCode, pattern, output)
       failed = true
@@ -148,16 +144,20 @@ function scan(apps: string[], capture: string, fd: number) {
     const info = stat(target)
     if (!(info?.isDirectory() || info?.isFile())) continue
     for (const pattern of banned) {
-      check(pattern, [target], `BANLIST HIT: pattern /${pattern}/ under ${target}`)
+      await check(pattern, [target], `BANLIST HIT: pattern /${pattern}/ under ${target}`)
     }
   }
 
   // The R2 prefix check also applies to Product Apps and requires both roots to exist.
-  check(`joinObjectKey\\(['"]share`, ['packages', 'apps'], 'BANLIST HIT: R2 share/ prefix in code')
+  await check(
+    `joinObjectKey\\(['"]share`,
+    ['packages', 'apps'],
+    'BANLIST HIT: R2 share/ prefix in code',
+  )
 
   const looseScope = 'apps/example-api/src/routes'
   if (stat(looseScope)?.isDirectory()) {
-    check(
+    await check(
       '\\.loose\\(',
       [looseScope],
       `BANLIST HIT: .loose() under ${looseScope} (ADR-0014 D6). Declare the exact fields the handler returns.`,
@@ -166,7 +166,7 @@ function scan(apps: string[], capture: string, fd: number) {
 
   const meScope = 'apps/example-web/src'
   if (stat(meScope)?.isDirectory()) {
-    check(
+    await check(
       '/api/me',
       [meScope],
       `BANLIST HIT: /api/me under ${meScope} outside lib/auth.ts (M-14). Use fetchMe.`,
@@ -182,4 +182,4 @@ function scan(apps: string[], capture: string, fd: number) {
   return 0
 }
 
-if (import.meta.main) process.exitCode = main()
+if (import.meta.main) process.exitCode = await main()

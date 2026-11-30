@@ -213,6 +213,9 @@ if (zones?.version !== 1) die(`zones config must have version: 1 (${zonesPath})`
 if (!(Array.isArray(zones.protected_prefixes) && Array.isArray(zones.protected_files))) {
   die('zones must define protected_prefixes and protected_files arrays')
 }
+if (zones.protected_prefixes.some((prefix) => typeof prefix !== 'string')) {
+  die('zones protected_prefixes entries must be strings')
+}
 // A tool-mandated path is kit-owned: it must also be dual-edit protected, or the inventory
 // would classify a file every product could rewrite (ADR-0009 D1 amendment).
 if (zones.tool_mandated_paths !== undefined && !Array.isArray(zones.tool_mandated_paths)) {

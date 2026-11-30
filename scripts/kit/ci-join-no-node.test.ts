@@ -103,6 +103,7 @@ function fixture(): CheckoutIdentity {
     'scripts/kit/lib/jsonc-strict.ts',
     'scripts/kit/lib/kit-apps.ts',
     'scripts/kit/lib/product-dependabot.ts',
+    'scripts/kit/resolve-tree-identity.ts',
     'scripts/kit/select-tooling.ts',
     'scripts/kit/test-coverage.ts',
     ...new Bun.Glob('{apps,packages}/*/package.json').scanSync({ cwd: source }),
@@ -156,6 +157,7 @@ function verifyCoveragePlan(git: CheckoutIdentity) {
       `coverage plan: ${step.id ?? step.name}`,
     )
     if (step.id === 'preflight') assert.match(result, /check-zero-edit-zones: OK/)
+    if (step.id === 'tooling') assert.equal(result, 'tooling lane: run')
   }
   const outputs = readFileSync(output, 'utf8')
   for (const pattern of [

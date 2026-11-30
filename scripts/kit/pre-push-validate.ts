@@ -115,6 +115,7 @@ async function runBothLanes(): Promise<number> {
     toolingStatus = await runLane('validate:tooling')
   }
   console.log(`pre-push: validate:full exit ${fullStatus}, validate:tooling exit ${toolingStatus}`)
+  // Report the primary lane's failure when both fail.
   return fullStatus || toolingStatus
 }
 

@@ -17,7 +17,6 @@ const marker = 'config/product/inheritance.json'
 const kitPolicy = 'config/kit/deny-upstream-remotes.json'
 const productPolicy = 'docs/product/deny-upstream.json'
 const env = hermeticGitEnv()
-delete env.DENY_UPSTREAM_URL_SUBSTRINGS
 
 function write(tree: string, path: string, text: string) {
   const file = join(tree, path)
@@ -32,11 +31,12 @@ function probe(
   cwd = product,
   substrings?: string,
   entry = script,
+  extraEnv?: NodeJS.ProcessEnv,
 ) {
   suite.test(label, () => {
     const result = run(process.execPath, [...bunFlags, entry, ...args], {
       cwd,
-      env: substrings === undefined ? env : { ...env, DENY_UPSTREAM_URL_SUBSTRINGS: substrings },
+      env: { ...env, DENY_UPSTREAM_URL_SUBSTRINGS: substrings, ...extraEnv },
     })
     assert.equal(result.code, expected, result.stderr)
     assert.equal(result.stdout, '')
@@ -104,6 +104,14 @@ try {
     ['scheme-less owner/repo input', 'Roxabi/roxabi-boilerplate-cf'],
   ] as const
   for (const [label, remote] of identityRows) probe(`${label} → deny`, 1, ['roxabi', remote])
+  probe('trailing LF on the owner component is stripped', 1, [
+    'origin',
+    'https://github.com/Roxabi\n\n/roxabi-boilerplate-cf.git',
+  ])
+  probe('trailing LF on the repo component is stripped', 1, [
+    'origin',
+    'https://github.com/Roxabi/roxabi-boilerplate-cf\n\n/more',
+  ])
   probe('13 shipped remotes + sibling origin → allow', 0, [
     'origin',
     'git@github.com:Roxabi/roxabi-boilerplate-cf-circle.git',
@@ -158,6 +166,34 @@ try {
     product,
     'first\\\nsecond',
   )
+  probe(
+    'Unicode whitespace in an env entry can match even under LC_ALL=C',
+    1,
+    ['origin', 'https://github.com/acme/parent.git'],
+    product,
+    '\u2003Acme/Parent\u2003',
+    script,
+    { LC_ALL: 'C' },
+  )
+  write(product, productPolicy, JSON.stringify({ urlSubstrings: ['Acme/Parent\u2003Repo'] }))
+  probe(
+    'C owner/repo interpretation can match even under LC_ALL=C.UTF-8',
+    1,
+    ['origin', 'https://github.com/acme/parent\u2003repo.git'],
+    product,
+    undefined,
+    script,
+    { LC_ALL: 'C.UTF-8' },
+  )
+  probe(
+    'Unicode raw substring interpretation can match even under LC_ALL=C',
+    1,
+    ['origin', 'https://github.com/elsewhere/child/Acme/Parent\u2003Repo'],
+    product,
+    undefined,
+    script,
+    { LC_ALL: 'C' },
+  )
   write(product, productPolicy, JSON.stringify({ urlSubstrings: ['prefix\nline-needle\nsuffix'] }))
   probe('multiline JSON strings provide separate entries', 1, [
     'origin',
@@ -170,6 +206,32 @@ try {
   probe('missing CLI arguments are treated as empty', 0, [])
   const nested = join(product, 'config/product')
   probe('Git root, not working directory, supplies the Product marker', 1, upstream, nested)
+  suite.test('undecodable bytes in the actual Git root → deny', () => {
+    // Have the shell enter the byte-valued path without passing it through a JS string.
+    const result = run(
+      'sh',
+      [
+        '-ec',
+        `dir="$(printf 'product-\\377')"
+mkdir "$dir"
+cd "$dir"
+git init -q
+mkdir -p config/product
+printf '{}\\n' >config/product/inheritance.json
+exec "$@"`,
+        'test-deny-upstream',
+        process.execPath,
+        ...bunFlags,
+        script,
+        'origin',
+        'https://example.com/innocent.git',
+      ],
+      { cwd: tmp, env },
+    )
+    assert.equal(result.code, 1, result.stderr)
+    assert.equal(result.stdout, '')
+    assert.equal(result.stderr, 'deny-upstream-push: blocked push: Git root is not valid UTF-8\n')
+  })
 
   const standalone = join(tmp, 'standalone')
   const noGit = join(tmp, 'no-repository')

@@ -138,8 +138,8 @@ function callers() {
     join(callerRoot, 'package.json'),
     JSON.stringify({
       scripts: {
-        'validate:full': 'echo ran validate:full',
-        'validate:tooling': 'echo ran validate:tooling',
+        'validate:full': `echo ran validate:full; exit \${FIXTURE_FULL_STATUS:-0}`,
+        'validate:tooling': `echo ran validate:tooling; exit \${FIXTURE_TOOLING_STATUS:-0}`,
       },
     }),
   )
@@ -241,6 +241,14 @@ function callers() {
     assert.equal(selected.status, 0, `CI step, ${name}:\n${selected.stdout}${selected.stderr}`)
     assert.equal(readFileSync(output, 'utf8'), `run=${ci}\n`, `CI step, ${name}`)
   }
+  writeFileSync(join(callerRoot, 'scripts/kit/select-tooling.ts'), run)
+  const failedLanes = runFixture('bash', ['.lefthook/pre-push/validate.sh', 'origin'], {
+    cwd: callerRoot,
+    env: { ...shell, FIXTURE_FULL_STATUS: '7', FIXTURE_TOOLING_STATUS: '9' },
+    stdin: update(checkout),
+  })
+  assert.match(failedLanes.stdout, /pre-push: validate:full exit 7, validate:tooling exit 9/)
+  assert.equal(failedLanes.code, 7, 'full failure takes precedence over tooling failure')
 }
 try {
   callers()

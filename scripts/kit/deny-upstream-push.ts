@@ -3,14 +3,14 @@ import { spawnSync } from 'node:child_process'
 import { readFileSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
-// Preserve Bash's POSIX space class (not JS trim, which includes nonbreaking spaces).
-const locale = process.env.LC_ALL || process.env.LC_CTYPE || process.env.LANG
-const space =
-  !locale || locale === 'C' || locale === 'POSIX'
-    ? '\\t-\\r '
-    : '\\t-\\r \\u1680\\u2000-\\u2006\\u2008-\\u200a\\u2028\\u2029\\u205f\\u3000'
-const padding = new RegExp(`^[${space}]+|[${space}]+$`, 'g')
-const ownerRepoToken = new RegExp(`^[^${space}/]+/[^${space}/]+$`)
+// Deny under either POSIX space interpretation, regardless of the inherited locale.
+const interpretations = [
+  '\\t-\\r ',
+  '\\t-\\r \\u1680\\u2000-\\u2006\\u2008-\\u200a\\u2028\\u2029\\u205f\\u3000',
+].map((space) => ({
+  padding: new RegExp(`^[${space}]+|[${space}]+$`, 'g'),
+  ownerRepoToken: new RegExp(`^[^${space}/]+/[^${space}/]+$`),
+}))
 
 function isFile(path: string): boolean {
   try {
@@ -25,7 +25,7 @@ function after(value: string, delimiter: string): string {
   return index === -1 ? value : value.slice(index + delimiter.length)
 }
 
-function ownerRepo(url: string): string | undefined {
+function ownerRepo(url: string, padding: RegExp): string | undefined {
   let path = url.replace(padding, '').split(/[?#]/, 1)[0] ?? ''
   if (path.endsWith('/')) path = path.slice(0, -1)
   if (path.endsWith('.git')) path = path.slice(0, -4)
@@ -37,7 +37,12 @@ function ownerRepo(url: string): string | undefined {
     path = after(path, ':')
   }
   const [owner, repo] = (path.startsWith('/') ? path.slice(1) : path).split('/', 2)
-  if (owner && repo) return `${owner}/${repo}`.replace(/[A-Z]/g, (letter) => letter.toLowerCase())
+  if (owner && repo) {
+    // Bash lowercased each component in its own command substitution.
+    return `${owner.replace(/\n+$/, '')}/${repo.replace(/\n+$/, '')}`.replace(/[A-Z]/g, (letter) =>
+      letter.toLowerCase(),
+    )
+  }
 }
 
 function* jsonSubstrings(path: string): Iterable<string> {
@@ -59,40 +64,55 @@ function* jsonSubstrings(path: string): Iterable<string> {
   }
 }
 
-function* envSubstrings(value: string): Iterable<string> {
+function* envFields(value: string): Iterable<string> {
   // IFS=',' read -ra split only the first line and left backslashes literal.
   const [line = ''] = value.split('\n', 1)
   for (const field of line.split(',')) {
     if (/^-[neE]+$/.test(field)) continue // Legacy echo flags.
-    const token = field.replace(padding, '')
-    if (token) yield token
+    yield field
   }
 }
 
 function hasDeniedUrl(root: string, remoteUrl: string): boolean {
-  const remoteId = ownerRepo(remoteUrl)
-  const entries = [
+  const matchers = interpretations.map(({ padding, ownerRepoToken }) => ({
+    padding,
+    ownerRepoToken,
+    remoteId: ownerRepo(remoteUrl, padding),
+  }))
+  function matches(entry: string, trim: boolean): boolean {
+    return matchers.some(({ padding, ownerRepoToken, remoteId }) => {
+      const token = trim ? entry.replace(padding, '') : entry
+      if (!token) return false
+      return ownerRepoToken.test(token)
+        ? remoteId !== undefined && remoteId === ownerRepo(token, padding)
+        : remoteUrl.includes(token)
+    })
+  }
+  const policies = [
     jsonSubstrings(join(root, 'config/kit/deny-upstream-remotes.json')),
     jsonSubstrings(join(root, 'docs/product/deny-upstream.json')),
-    envSubstrings(process.env.DENY_UPSTREAM_URL_SUBSTRINGS ?? ''),
   ]
-  for (const source of entries) {
-    for (const entry of source) {
-      const matches = ownerRepoToken.test(entry)
-        ? remoteId !== undefined && remoteId === ownerRepo(entry)
-        : remoteUrl.includes(entry)
-      if (matches) return true
-    }
+  for (const policy of policies) {
+    for (const entry of policy) if (matches(entry, false)) return true
+  }
+  for (const field of envFields(process.env.DENY_UPSTREAM_URL_SUBSTRINGS ?? '')) {
+    if (matches(field, true)) return true
   }
   return false
 }
 
 function main(remoteName = '', remoteUrl = ''): number {
   const git = spawnSync('git', ['rev-parse', '--show-toplevel'], {
-    encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'ignore'],
   })
-  const root = git.stdout?.replace(/\n+$/, '') || resolve(import.meta.dir, '../..')
+  let gitRoot = ''
+  try {
+    if (git.stdout) gitRoot = new TextDecoder('utf-8', { fatal: true }).decode(git.stdout)
+  } catch {
+    console.error('deny-upstream-push: blocked push: Git root is not valid UTF-8')
+    return 1
+  }
+  const root = gitRoot.replace(/\n+$/, '') || resolve(import.meta.dir, '../..')
   // Without the Product marker, Kit maintainers may push to any remote.
   if (!isFile(join(root, 'config/product/inheritance.json'))) return 0
   if (remoteName !== 'upstream' && !hasDeniedUrl(root, remoteUrl)) return 0

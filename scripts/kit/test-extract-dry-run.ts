@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 import assert from 'node:assert/strict'
 import {
+  chmodSync,
   copyFileSync,
   existsSync,
   mkdirSync,
@@ -403,12 +404,12 @@ export type F = import('@kit/changelog').F
 }
 
 function banlistCases(tmp: string, expect: Expect) {
-  const runBan = (dir: string) =>
-    run('bun', [...gate.flags, ban], {
-      cwd: root,
-      env: { ...env, ZERO_EDIT_ROOT: dir },
-      mergeOutput: true,
-    })
+  const runBan = (dir: string, overrides: NodeJS.ProcessEnv = {}) =>
+    bun(ban, { ZERO_EDIT_ROOT: dir, ...overrides })
+  function writeRg(dir: string, file: string, script: string) {
+    write(dir, file, `#!/bin/sh\n${script}\n`)
+    chmodSync(join(dir, file), 0o755)
+  }
   for (const token of ['private_acl', 'SLUG_EXISTS', 'share-mcp']) {
     for (const test of [false, true]) {
       const dir = join(tmp, `ban-${token}${test ? '-test' : ''}`)
@@ -442,6 +443,90 @@ function banlistCases(tmp: string, expect: Expect) {
     () => runBan(noZones),
     1,
     /check-banned-strings: cannot read the kit apps/,
+  )
+
+  const emptyPath = join(tmp, 'ban-empty-path')
+  const emptyPathBin = join(tmp, 'ban-empty-path-bin')
+  copy(emptyPath, zones)
+  mkdirSync(emptyPathBin)
+  symlinkSync('/bin/sh', join(emptyPathBin, 'sh'))
+  symlinkSync('/bin/grep', join(emptyPathBin, 'grep'))
+  symlinkSync(process.execPath, join(emptyPathBin, 'bun'))
+  write(emptyPath, 'packages/core/leak.ts', 'export const leak = "SHARE-MCP"\n')
+  mkdirSync(join(emptyPath, 'apps'))
+  writeRg(
+    emptyPath,
+    'rg',
+    `case " $* " in
+  *" -i share-mcp packages ") exec /bin/grep -in share-mcp packages/core/leak.ts ;;
+  *) exit 1 ;;
+esac`,
+  )
+  expect(
+    'banlist finds scan-root rg from a leading empty PATH entry',
+    () => runBan(emptyPath, { PATH: `:${emptyPathBin}` }),
+    1,
+    /SHARE-MCP.*\nBANLIST HIT: pattern \/share-mcp\/ under packages/,
+  )
+
+  const missingTemp = join(tmp, 'ban-missing-tmpdir')
+  copy(missingTemp, zones)
+  mkdirSync(join(missingTemp, 'packages'))
+  mkdirSync(join(missingTemp, 'apps'))
+  expect(
+    'banlist does not require TMPDIR to exist',
+    () => runBan(missingTemp, { TMPDIR: join(missingTemp, 'absent') }),
+    0,
+    /^check-banned-strings: OK\n$/,
+  )
+
+  const scannedTemp = join(tmp, 'ban-scanned-tmpdir')
+  copy(scannedTemp, zones)
+  mkdirSync(join(scannedTemp, 'packages'))
+  mkdirSync(join(scannedTemp, 'apps'))
+  writeRg(
+    scannedTemp,
+    'bin/rg',
+    `for entry in packages/*; do
+  [ ! -e "$entry" ] || { printf 'unexpected scanned file: %s\\n' "$entry" >&2; exit 2; }
+done
+exit 1`,
+  )
+  expect(
+    'banlist leaves the search tree unchanged when TMPDIR is scanned',
+    () =>
+      runBan(scannedTemp, { PATH: `${join(scannedTemp, 'bin')}:${env.PATH}`, TMPDIR: 'packages' }),
+    0,
+    /^check-banned-strings: OK\n$/,
+  )
+
+  const largeCapture = join(tmp, 'ban-large-capture')
+  copy(largeCapture, zones)
+  mkdirSync(join(largeCapture, 'packages'))
+  mkdirSync(join(largeCapture, 'apps/example-web/src'), { recursive: true })
+  const ignored = `apps/example-web/src/page.ts:1:// /api/me ${'x'.repeat(1024)}`
+  writeRg(
+    largeCapture,
+    'bin/rg',
+    `case " $* " in
+  *" /api/me "*)
+    printf 'first /api/me\\n'
+    n=0
+    while [ "$n" -lt 1024 ]; do
+      printf '%s\\n' '${ignored}'
+      n=$((n + 1))
+    done
+    printf 'second /api/me\\n' >&2
+    printf 'third /api/me\\n\\n'
+    ;;
+  *) exit 1 ;;
+esac`,
+  )
+  expect(
+    'banlist keeps merged search order beyond 1 MiB',
+    () => runBan(largeCapture, { PATH: `${join(largeCapture, 'bin')}:${env.PATH}` }),
+    1,
+    /^first \/api\/me\nsecond \/api\/me\nthird \/api\/me\nBANLIST HIT: \/api\/me /,
   )
 }
 

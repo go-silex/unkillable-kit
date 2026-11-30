@@ -32,14 +32,10 @@ const lefthook = `pre-push:
       skip: false
       use_stdin: true
 `
-const hookStub = `
-const selected = Bun.spawnSync(
-  ['bun', ...gateCli, 'scripts/kit/select-tooling.ts', '--pre-push', remote],
-  { stdin: updates },
-)
-fullStatus = await runLane('validate:full')
-toolingStatus = await runLane('validate:tooling')
-`
+const hookSource = readFileSync(join(root, laneScript), 'utf8')
+const spawnLane =
+  "Bun.spawn(['bun', 'run', lane], { stdin: 'ignore', stdout: fd, stderr: fd }).exited"
+const hookDiagnostic = 'the pre-push lane script must invoke both lanes and the tooling selector'
 
 function put(tree: string, path: string, content: string, mode?: number) {
   const target = join(tree, path)
@@ -61,6 +57,7 @@ function seed(tree: string) {
     'scripts/kit/lib',
     'scripts/kit/lock-provenance',
     laneWrapper,
+    laneScript,
     ...readdirSync(join(root, 'scripts/kit'))
       .filter((name) => /^root-gate-.*\.ts$/.test(name) && !name.endsWith('.test.ts'))
       .map((name) => `scripts/kit/${name}`),
@@ -75,7 +72,6 @@ function seed(tree: string) {
   ])
     put(tree, path, pointer)
   put(tree, 'lefthook.yml', lefthook)
-  put(tree, laneScript, hookStub)
   put(tree, 'bun.lock', '{"lockfileVersion":1,"workspaces":{"":{}},"packages":{}}\n')
   put(
     tree,
@@ -144,6 +140,16 @@ function matrix() {
     content: string,
     diagnostic?: string,
   ) => fixture(name, code, (tree) => put(tree, file, content), diagnostic)
+  const mutateHook = (name: string, before: string, after: string, code = 1) =>
+    fixture(
+      name,
+      code,
+      (tree) => {
+        assert.ok(hookSource.includes(before), `missing mutation target: ${before}`)
+        put(tree, laneScript, hookSource.replaceAll(before, after))
+      },
+      code === 1 ? hookDiagnostic : undefined,
+    )
   const changeRecipe = (tree: string, lane: string, extra: string) => {
     const pkg = JSON.parse(readFileSync(join(tree, 'package.json'), 'utf8'))
     pkg.scripts[lane] += ` ${extra}`
@@ -171,7 +177,7 @@ function matrix() {
     'wrapped middot inventory in TS hook',
     1,
     laneScript,
-    `// validate:full = uniquely-zz-gate · lint ·\n//                 typecheck · banlist\n${hookStub}`,
+    `// validate:full = uniquely-zz-gate · lint ·\n//                 typecheck · banlist\n${hookSource}`,
     'wrapped validate:full step list belongs in package.json',
   )
   changeFile(
@@ -192,20 +198,43 @@ function matrix() {
     'AGENTS.md',
     '# kit\nCI = validate:full (= uniquely-zz-gate · lint · typecheck)\n',
   )
-  const hookDiagnostic = 'the pre-push lane script must invoke both lanes and the tooling selector'
-  changeFile(
+  mutateHook(
     'lefthook copies inner steps',
-    1,
-    laneScript,
-    hookStub.replace("runLane('validate:full')", 'Bun.spawn(["bun", "run", "lint"])'),
-    hookDiagnostic,
+    "runLane('validate:full')",
+    'Bun.spawn(["bun", "run", "lint"])',
   )
-  changeFile(
+  mutateHook(
     'lefthook plan is not full execution',
-    1,
-    laneScript,
-    hookStub.replace("runLane('validate:full')", "runLane('validate:full', '--', '--plan')"),
-    hookDiagnostic,
+    "runLane('validate:full')",
+    "runLane('validate:full', '--', '--plan')",
+  )
+  mutateHook(
+    'shared launcher runs plan instead of lanes',
+    "['bun', 'run', lane]",
+    "['bun', 'run', lane, '--', '--plan']",
+  )
+  mutateHook('shared launcher resolves without running lanes', spawnLane, 'Promise.resolve(0)')
+  mutateHook('shared launcher executes no-op argv', "['bun', 'run', lane]", `['bun', '-e', '']`)
+  mutateHook(
+    'shared launcher suppresses the child exit status',
+    spawnLane,
+    `${spawnLane}.then(() => 0)`,
+  )
+  mutateHook(
+    'lane verdict suppresses both failures',
+    'return fullStatus || toolingStatus',
+    'return 0',
+  )
+  mutateHook(
+    'hook does not publish the lane verdict',
+    'process.exitCode = await main()',
+    'await main()',
+  )
+  mutateHook(
+    'lane invocation can span multiple lines',
+    "runLane('validate:full')",
+    'runLane(\n  "validate:full",\n)',
+    0,
   )
   changeFile('ci plan is not full execution', 1, ci, wiring(`${full} -- --plan`, select, tooling))
   changeFile(
@@ -293,13 +322,7 @@ function matrix() {
     `${select} --pre-push "$1"\n${tooling}\n${full}\n`,
     'must exec the pinned Bun pre-push lane script',
   )
-  changeFile(
-    'missing hook tooling lane',
-    1,
-    laneScript,
-    hookStub.replace("toolingStatus = await runLane('validate:tooling')", ''),
-    hookDiagnostic,
-  )
+  mutateHook('missing hook tooling lane', "toolingStatus = await runLane('validate:tooling')", '')
   changeFile(
     'inline pre-push commands are not scripts',
     1,
@@ -313,12 +336,10 @@ function matrix() {
     lefthook.replace('bash', 'echo'),
   )
   changeFile('missing tooling ci invocation', 1, ci, wiring(full, select, `echo "${tooling}"`))
-  changeFile(
+  mutateHook(
     'missing hook selector',
-    1,
-    laneScript,
-    hookStub.replace(/const selected = Bun\.spawnSync\([\s\S]*?\n\)\n/, ''),
-    hookDiagnostic,
+    "['bun', ...gateCli, 'scripts/kit/select-tooling.ts', '--pre-push', remote]",
+    "['bun', '-e', '']",
   )
   changeFile('missing ci selector', 1, ci, wiring(full, tooling))
   fixture('missing docs/kit/testing.md', 1, (tree) => rmSync(join(tree, 'docs/kit/testing.md')))
@@ -345,6 +366,7 @@ const marked = (name) => existsSync(join(env.MEET, name))
 if (argv[0] === 'run') {
   const name = argv[1].slice('validate:'.length)
   assert.ok(name === 'full' || name === 'tooling', argv.join(' '))
+  assert.deepEqual(argv, ['run', 'validate:' + name])
   const other = name === 'full' ? 'tooling' : 'full'
   console.log('fixture ' + name + ' lane starts')
   mark(name)

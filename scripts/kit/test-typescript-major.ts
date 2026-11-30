@@ -199,6 +199,21 @@ try {
     1,
     `${core} could not parse typescript pin`,
   )
+  check(
+    'an undecodable App directory cannot hide a workspace ^6 pin',
+    {},
+    1,
+    'apps/raw-\ufffd/package.json could not parse typescript pin',
+    {
+      prepare(tree) {
+        const apps = join(tree, 'apps')
+        mkdirSync(apps)
+        const app = Buffer.concat([Buffer.from(`${apps}/raw-`), Buffer.from([0xff])])
+        mkdirSync(app)
+        writeFileSync(Buffer.concat([app, Buffer.from('/package.json')]), manifest('^6'))
+      },
+    },
+  )
 
   check(
     'reject a bad optional pin even if other root sections match',
