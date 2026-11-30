@@ -6,6 +6,7 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   statSync,
@@ -717,7 +718,12 @@ function scannerFixturePath(tmp: string, tool: string) {
   return bin
 }
 
-function checkBanlistGitDiscovery(tmp: string, expect: Expect) {
+function checkBanlistGitDiscovery(
+  tmp: string,
+  scanners: ReadonlyArray<readonly [tool: string, path: string | undefined]>,
+  expect: Expect,
+  suite: SelfTestSuite,
+) {
   const leakFile = 'packages/leak.ts'
   const leak = 'export const leak = "share-mcp"\n'
   const hit = /packages\/leak\.ts:1:.*\nBANLIST HIT: pattern \/share-mcp\/ under packages/
@@ -758,6 +764,43 @@ function checkBanlistGitDiscovery(tmp: string, expect: Expect) {
     clean,
   )
 
+  const redirected = join(tmp, 'ban-local-worktree')
+  const sibling = join(tmp, 'ban-redirected-sibling')
+  copy(redirected, zones)
+  mkdirSync(join(redirected, 'apps'))
+  git(redirected, 'init', '-q')
+  write(redirected, leakFile, leak)
+  write(sibling, 'packages/clean.ts', 'export const clean = true\n')
+  git(redirected, 'config', 'core.worktree', sibling)
+
+  const outer = join(tmp, 'ban-foreign-gitfile-outer')
+  const foreignChild = join(outer, 'child')
+  const foreignSibling = join(tmp, 'ban-foreign-gitfile-sibling')
+  copy(foreignChild, zones)
+  mkdirSync(join(foreignChild, 'apps'))
+  git(outer, 'init', '-q')
+  write(outer, '.gitignore', `/child/${leakFile}\n`)
+  write(foreignChild, leakFile, leak)
+  git(outer, 'add', '-f', '--', `child/${leakFile}`)
+  mkdirSync(foreignSibling)
+  git(foreignSibling, 'init', '-q')
+  git(foreignSibling, 'config', 'core.worktree', foreignSibling)
+  write(foreignChild, '.git', `gitdir: ${join(foreignSibling, '.git')}\n`)
+
+  const ordinary = join(tmp, 'ban-ordinary-checkout')
+  const subtreeName = 'subtree\n'
+  const subtree = join(ordinary, subtreeName)
+  copy(ordinary, zones)
+  copy(subtree, zones)
+  mkdirSync(join(ordinary, 'apps'))
+  mkdirSync(join(subtree, 'apps'))
+  git(ordinary, 'init', '-q')
+  write(subtree, '.gitignore', '/packages/*.ts\n')
+  write(ordinary, '.gitignore', '/packages/*.ts\n')
+  write(ordinary, 'packages/root-only.ts', leak)
+  write(subtree, leakFile, leak)
+  git(ordinary, 'add', '-f', '--', 'packages/root-only.ts', `${subtreeName}/${leakFile}`)
+
   const primary = repo(join(tmp, 'ban-primary-worktree'))
   const linked = join(tmp, 'ban-linked-worktree')
   git(primary, 'worktree', 'add', '-q', '--detach', linked)
@@ -768,13 +811,50 @@ function checkBanlistGitDiscovery(tmp: string, expect: Expect) {
   git(linked, 'add', '-f', '--', leakFile)
   // A walk either skips both ignored files or reports both; Git must report the tracked one.
   write(linked, 'packages/ignored.ts', leak)
-  expect(
-    'banlist searches tracked files in a linked worktree with a .git file',
-    () => runBan(linked, { RIPGREP_CONFIG_PATH: undefined }),
-    1,
-    hit,
-    /packages\/ignored\.ts|check-banned-strings: OK/,
-  )
+  for (const [tool, path] of scanners) {
+    if (!path) {
+      suite.skip(`banlist Git ownership fixtures (requires ${tool})`)
+      continue
+    }
+    const launch = (dir: string) => runBan(dir, { PATH: path, RIPGREP_CONFIG_PATH: undefined })
+    for (const [source, scanRoot, gitTopLevel] of [
+      ['local core.worktree', redirected, sibling],
+      ['child .git file', foreignChild, foreignSibling],
+    ]) {
+      suite.test(`banlist (${tool}) refuses Git worktree ownership mismatch via ${source}`, () => {
+        const result = launch(scanRoot)
+        assert.equal(result.code, 1, result.stdout)
+        assert.ok(
+          result.stdout.includes(
+            `Git worktree ${realpathSync(gitTopLevel)} does not own scan root ${realpathSync(scanRoot)}`,
+          ),
+          result.stdout,
+        )
+        assert.doesNotMatch(result.stdout, clean)
+      })
+    }
+    expect(
+      `banlist (${tool}) searches tracked files at an ordinary repository root`,
+      () => launch(ordinary),
+      1,
+      /packages\/root-only\.ts:1:.*\nBANLIST HIT: pattern \/share-mcp\/ under packages/,
+      /leak\.ts|check-banned-strings: OK/,
+    )
+    expect(
+      `banlist (${tool}) searches tracked files within an ordinary repository subtree`,
+      () => launch(subtree),
+      1,
+      hit,
+      /packages\/root-only\.ts|check-banned-strings: OK/,
+    )
+    expect(
+      `banlist (${tool}) searches tracked files in a linked worktree with a .git file`,
+      () => launch(linked),
+      1,
+      hit,
+      /packages\/ignored\.ts|check-banned-strings: OK/,
+    )
+  }
 
   const broken = join(tmp, 'ban-git-exit')
   copy(broken, zones)
@@ -860,7 +940,7 @@ function banlistCases(tmp: string, expect: Expect, suite: SelfTestSuite) {
     ['grep', grepPath],
   ] as const
   checkBanlistTrackedFiles(tmp, scanners, expect, suite)
-  checkBanlistGitDiscovery(tmp, expect)
+  checkBanlistGitDiscovery(tmp, scanners, expect, suite)
   checkBanlistMePaths(tmp, scanners, suite)
 
   function checkConfiguredSearch(path: string | undefined) {

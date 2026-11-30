@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 import { lstatSync, statSync } from 'node:fs'
-import { dirname } from 'node:path'
+import { dirname, isAbsolute } from 'node:path'
 import { kitAppNames } from './lib/kit-apps'
 import {
   assertChildPath,
@@ -118,29 +118,9 @@ function hasGitMarker(cwd: string): boolean {
   }
 }
 
-function gitFiles(cwd: string): string[] | undefined {
-  // A marker selects Git mode, but only Git may resolve ownership and worktree layout.
-  if (!hasGitMarker(cwd)) return
-  const git = resolveTool('git', cwd)
-  if (!git) throw new Error('Git is required to enumerate the checkout')
-  assertChildPath()
+function gitOutput(git: string, cwd: string, args: string[]): Buffer {
   const { stdout, stderr, exitCode } = Bun.spawnSync(
-    [
-      git,
-      '-c',
-      'core.fsmonitor=false',
-      '-c',
-      'core.untrackedCache=false',
-      'ls-files',
-      '-z',
-      '--cached',
-      '--others',
-      '--exclude-per-directory=.gitignore',
-      '--',
-      'packages',
-      'apps',
-      ...excludedDirs.map((dir) => `:(exclude,glob)**/${dir}/**`),
-    ],
+    [git, '-c', 'core.fsmonitor=false', '-c', 'core.untrackedCache=false', ...args],
     {
       cwd,
       env: { GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_OPTIONAL_LOCKS: '0' },
@@ -152,6 +132,47 @@ function gitFiles(cwd: string): string[] | undefined {
       `cannot enumerate the Git inventory (exit ${exitCode})${detail && `: ${detail}`}`,
     )
   }
+  return stdout
+}
+
+function gitPath(git: string, cwd: string, option: '--show-toplevel' | '--show-prefix'): string {
+  const output = gitOutput(git, cwd, ['rev-parse', '--path-format=absolute', option])
+  if (output.at(-1) !== 10) throw new Error(`unterminated Git path from ${option}`)
+  // Each query has one record. Remove only Git's terminator, not LF bytes in the path.
+  return decodePath(output.subarray(0, -1), `Git ${option}`)
+}
+
+function assertGitWorktree(git: string, cwd: string) {
+  const top = gitPath(git, cwd, '--show-toplevel')
+  if (!isAbsolute(top)) throw new Error(`Git worktree ${top} cannot own scan root ${cwd}`)
+  const physicalTop = physicalPath(top)
+  const prefix = gitPath(git, cwd, '--show-prefix')
+  const base = physicalTop.endsWith('/') ? physicalTop : `${physicalTop}/`
+  const expected =
+    cwd === physicalTop ? '' : cwd.startsWith(base) ? `${cwd.slice(base.length)}/` : undefined
+  if (prefix !== expected) {
+    throw new Error(`Git worktree ${top} does not own scan root ${cwd} (Git prefix: ${prefix})`)
+  }
+}
+
+function gitFiles(cwd: string): string[] | undefined {
+  // A marker selects Git mode, but only Git may resolve ownership and worktree layout.
+  if (!hasGitMarker(cwd)) return
+  const git = resolveTool('git', cwd)
+  if (!git) throw new Error('Git is required to enumerate the checkout')
+  assertChildPath()
+  assertGitWorktree(git, cwd)
+  const stdout = gitOutput(git, cwd, [
+    'ls-files',
+    '-z',
+    '--cached',
+    '--others',
+    '--exclude-per-directory=.gitignore',
+    '--',
+    'packages',
+    'apps',
+    ...excludedDirs.map((dir) => `:(exclude,glob)**/${dir}/**`),
+  ])
   const dirs = new Map<string, boolean>()
   const paths = new Set<string>()
   let start = 0
