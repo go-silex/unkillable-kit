@@ -73,18 +73,20 @@ likewise become loose when the staged formatter runs; review those diffs.
 
 Kit route: a maintainer replaces the Dependabot PR with a branch from `main`; Dependabot's lock drops row metadata ([below](#bun-updates-that-drop-lock-metadata)). A Product inherits the Kit Apps' bump; its own Worker Apps follow the [Product-only route](#kit-and-product-ownership), with caps in `config/product/file_exemptions.txt`.
 
+Set `BRANCH` to the new branch name, for example `chore/deps-wrangler`, and run:
+
 ```bash
 test -z "$(git status --porcelain)" && git fetch origin &&
-  git switch --no-track -c chore/deps-wrangler origin/main &&
+  git switch --no-track -c "${BRANCH:?Set BRANCH}" origin/main &&
   git grep -l '"wrangler"' -- '*package.json'
 ```
 
-If that succeeds, set the Dependabot range in each listed manifest, then run:
+If that succeeds, set the Dependabot range in each listed manifest, then run in the same shell:
 
 ```bash
 (
   set -e
-  [ "$(git branch --show-current)" = chore/deps-wrangler ]
+  [ "$(git branch --show-current)" = "${BRANCH:?Set BRANCH}" ]
   git diff --quiet origin/main -- bun.lock
   [ "bun@$(bun --version)" = "$(jq -er .packageManager package.json)" ]
   bun install
@@ -93,8 +95,23 @@ If that succeeds, set the Dependabot range in each listed manifest, then run:
   for decl in $decls; do
     (cd "${decl%/src/worker-configuration.d.ts}" && bun run types)
   done
-  bun run quality-gates:check   # over its cap? raise it in config/kit/file_exemptions.txt
+  wc -l $decls
 )
+```
+
+Every listed declaration has a row in `config/kit/file_exemptions.txt`. Set its cap to the printed
+line count and its Wrangler version to the one `bun.lock` now resolves, then run
+`bun run quality-gates:check`.
+
+Under `## Unreleased`, in `### Dependencies` of `CHANGELOG.md`, add an entry starting
+`- Update Wrangler to <version> with regenerated Worker declarations for every Kit Worker`, with the
+issue reference and what the new declarations add or remove, and any upload or configuration
+change. Follow it with this Product action, unchanged:
+
+```text
+- **Product action:** If a Product Worker App commits its Wrangler declarations and checks them
+  with `wrangler types --check`, run `bun run types` in that App after the upgrade and commit the
+  result. Apps scaffolded by the Kit generate their declarations before each `typecheck`.
 ```
 
 Bun may pick a newer version the range and age gate admit. Review the full diff and push; pre-push `validate:full` includes `lock-provenance:check`. Then current-head proof, independent review and normal authorized landing (never add `reviewed`); close the replaced Dependabot PR.
