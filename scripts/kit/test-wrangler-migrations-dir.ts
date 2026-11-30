@@ -233,6 +233,22 @@ suite('CP-KIT-SCHEMA wrangler migrations_dir', (tmp, test) => {
     })
   }
 
+  test('Product SQL links may use retained files but not omitted App leftovers', () => {
+    const root = omittedProduct('journal-entry')
+    const journal = `${APP}/migrations/0001.sql`
+    config(root, binding('migrations'))
+    write(join(root, APP, 'retained.sql'), 'CREATE TABLE retained (id text);')
+    symlinkSync('../retained.sql', join(root, journal))
+    const check = () => gate(root, CHECKER, { WRANGLER_MIG_ROOT: root })
+    expectExit(check(), 0, OK)
+
+    const leftover = `${STARTER}/dist/migrations/0001.sql`
+    write(join(root, leftover), 'CREATE TABLE omitted (id text);')
+    rmSync(join(root, journal))
+    symlinkSync(`../../starter-api/dist/migrations/0001.sql`, join(root, journal))
+    expectExit(check(), 1, `${journal}: ${omittedJournal}`)
+  })
+
   test('standalone --configs excludes ignored configs under omitted Kit Apps', () => {
     const root = omittedProduct('discovery-cli')
     config(root, 'name = "ignored"', `${STARTER}/dist/wrangler.toml`)

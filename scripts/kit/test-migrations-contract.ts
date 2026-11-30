@@ -191,6 +191,27 @@ function pin(tree: string, register: string, path: string, append = false) {
   )
 }
 
+function journalEntries(tree: string) {
+  const app = 'apps/product-entry-api'
+  const sql = `${app}/migrations/0001.sql`
+  plant(tree, `${app}/wrangler.toml`, 'd1_databases = [{ binding = "DB" }]')
+  plant(tree, `${app}/retained.sql`, 'CREATE TABLE retained (id text);')
+  mkdirSync(join(tree, app, 'migrations'))
+  symlinkSync('../retained.sql', join(tree, sql))
+  expect('a migration entry linked to retained SQL is replayed', 0, tree, 'OK (3 migration(s)')
+
+  plant(tree, `${STARTER}/dist/migrations/0001.sql`, 'CREATE TABLE omitted (id text);')
+  rmSync(join(tree, sql))
+  symlinkSync('../../starter-api/dist/migrations/0001.sql', join(tree, sql))
+  expect(
+    'a retained journal cannot read SQL linked into an omitted App',
+    1,
+    tree,
+    `${sql}: refuses a migration journal under omitted Kit App starter-api`,
+  )
+  rmSync(join(tree, app), { recursive: true })
+}
+
 function mixedOmission() {
   const tree = newTree('mixed-omission')
   const journal = `${STARTER}/migrations`
@@ -223,6 +244,7 @@ function mixedOmission() {
   plant(tree, kitDrop, 'DROP TABLE "notes";')
   expect('carried Kit journal still refuses unmarked removals', 1, tree, kitDrop)
   rmSync(join(tree, kitDrop))
+  journalEntries(tree)
   for (const [file, dir] of [
     ['configs/wrangler.toml', `../${STARTER}/migrations`],
     ['config/product/wrangler.toml', `../../${STARTER}/dist/migrations`],

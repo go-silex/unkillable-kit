@@ -11,7 +11,15 @@
  *      `bun scripts/kit/lib/wrangler-d1.ts --configs <root>` prints one config path per line.
  *      Exit 1 + message on error.
  */
-import { lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync } from 'node:fs'
+import {
+  existsSync,
+  lstatSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  realpathSync,
+  statSync,
+} from 'node:fs'
 import { basename, isAbsolute, join, resolve } from 'node:path'
 import { loadKitApps } from './kit-apps.ts'
 
@@ -76,10 +84,30 @@ export function wranglerOmissionPolicy(
 
   const guard: JournalPathGuard = (path) => {
     // A retained App's journal is still required; skipping its bad pointer would hide it.
-    if (blocked.has(path))
-      throw new Error(`refuses a migration journal under omitted Kit App ${basename(path)}`)
+    for (const prefix of blocked)
+      if (path === prefix || path.startsWith(`${prefix}/`))
+        throw new Error(`refuses a migration journal under omitted Kit App ${basename(prefix)}`)
   }
   return { configs, excluded, omitted, guard }
+}
+
+/** Wrangler D1 journals are flat: these are the SQL entries in apply order. */
+export function journalSqlNames(dir: string, guard?: JournalPathGuard): string[] {
+  if (!(existsSync(dir) && statSync(dir).isDirectory())) return []
+  const names = readdirSync(dir)
+    .filter((name) => name.endsWith('.sql'))
+    .sort()
+  if (guard) {
+    for (const name of names) {
+      const entry = join(dir, name)
+      try {
+        guard(wranglerRealpath(entry))
+      } catch (error) {
+        throw new Error(`${entry}: ${error instanceof Error ? error.message : String(error)}`)
+      }
+    }
+  }
+  return names
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>

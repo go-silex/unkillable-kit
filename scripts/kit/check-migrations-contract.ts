@@ -55,6 +55,7 @@ import { kitSchemaPayloadSha256 } from './lib/kit-schema-payload'
 import {
   d1MigrationDirs,
   type JournalPathGuard,
+  journalSqlNames,
   resolveMissing,
   wranglerOmissionPolicy,
 } from './lib/wrangler-d1.ts'
@@ -238,7 +239,8 @@ function addWranglerJournals(
     const base = dirname(config)
     for (const dir of d1MigrationDirs(config)) {
       const journal = migrationDir(base, dir, guard)
-      dirs?.add(journal)
+      if (dirs) dirs.add(journal)
+      else if (guard) journalSqlNames(journal, guard)
     }
   } catch (e) {
     errors.push(`${relative(ROOT, config)}: ${e instanceof Error ? e.message : String(e)}`)
@@ -246,9 +248,9 @@ function addWranglerJournals(
 }
 
 /** Absolute migration dirs discovered under apps/ (Wrangler + legacy migrations/). */
-function collectMigrationDirs(omitted: string[], errors: string[]): string[] {
+function collectMigrationDirs(omitted: string[], errors: string[]) {
   const appsDir = join(ROOT, 'apps')
-  if (!existsSync(appsDir)) return []
+  if (!existsSync(appsDir)) return { dirs: [], guard: undefined }
   const dirs = new Set<string>()
   const policy = wranglerOmissionPolicy(ROOT, omitted)
   // Keep the App journal inventory. With omissions, also validate pointers in
@@ -267,7 +269,7 @@ function collectMigrationDirs(omitted: string[], errors: string[]): string[] {
       errors.push(`apps/${app}/migrations: ${e instanceof Error ? e.message : String(e)}`)
     }
   }
-  return [...dirs].sort()
+  return { dirs: [...dirs].sort(), guard: policy.guard }
 }
 
 /** One chain per migrations_dir, the Kit SQL source first: each is its own database. */
@@ -275,14 +277,11 @@ function chains(catalog: Catalog | null, omitted: string[], errors: string[], no
   const out: Chain[] = []
   const source = catalog && sourceChain(catalog, errors, note)
   if (source) out.push(source)
-  for (const abs of collectMigrationDirs(omitted, errors)) {
-    if (!(existsSync(abs) && statSync(abs).isDirectory())) continue
+  const { dirs, guard } = collectMigrationDirs(omitted, errors)
+  for (const abs of dirs) {
     const dir = relative(ROOT, abs)
     if (dir === source?.dir) continue
-    const files = readdirSync(abs)
-      .filter((f) => f.endsWith('.sql'))
-      .sort()
-      .map((f) => `${dir}/${f}`)
+    const files = journalSqlNames(abs, guard).map((f) => `${dir}/${f}`)
     if (files.length) out.push({ dir, files, source: false })
   }
   return out

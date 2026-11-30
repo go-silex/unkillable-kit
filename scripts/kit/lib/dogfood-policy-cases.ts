@@ -343,6 +343,35 @@ export async function omissionCases(f: Fixture, tree: string) {
     1,
     'HEAD, the index and the worktree must hold one declaration',
   )
+  // HEAD's exact bytes go to the parser: a committed BOM is invalid JSON even when a filter maps
+  // the BOM-free worktree file back to the HEAD blob.
+  write(tree, '.git/info/attributes', '')
+  write(tree, OMISSION_FILE, '\uFEFF{"version":1,"apps":["starter-web"]}\n')
+  await f.commit(tree, 'chore: commit a declaration with a byte order mark')
+  await f.git(tree, 'config', 'filter.pin.clean', `git cat-file blob HEAD:${OMISSION_FILE}`)
+  write(tree, '.git/info/attributes', `${OMISSION_FILE} filter=pin\n`)
+  write(tree, OMISSION_FILE, '{"version":1,"apps":["starter-web"]}\n')
+  await f.assertZero(
+    'a clean filter cannot hide a byte order mark in the committed declaration',
+    tree,
+    1,
+    'HEAD, the index and the worktree must hold one declaration',
+  )
+  // A committed symbolic link whose target is the declaration text has the blob of the regular
+  // worktree file; only its mode tells them apart.
+  write(tree, '.git/info/attributes', '')
+  const declaration = '{"version":1,"apps":["starter-web"]}'
+  rmSync(join(tree, OMISSION_FILE))
+  symlinkSync(declaration, join(tree, OMISSION_FILE))
+  await f.commit(tree, 'chore: commit the declaration as a symbolic link')
+  rmSync(join(tree, OMISSION_FILE))
+  write(tree, OMISSION_FILE, declaration)
+  await f.assertZero(
+    'a committed symbolic link cannot stand in for the declaration',
+    tree,
+    1,
+    'HEAD, the index and the worktree must hold one declaration',
+  )
 }
 
 export async function stackCases(f: Fixture, work: string) {

@@ -5,6 +5,7 @@ import { dirname, resolve } from 'node:path'
 import {
   d1MigrationDirs,
   type JournalPathGuard,
+  journalSqlNames,
   resolveMissing,
   wranglerOmissionPolicy,
   wranglerRealpath,
@@ -31,6 +32,7 @@ function checkDir(
   let resolved: string
   try {
     resolved = resolveMissing(configDir, raw, guard)
+    if (guard && !within(packages, resolved)) journalSqlNames(resolved, guard)
   } catch (error) {
     report(guard ? `${file}: ${message(error)}` : error)
     console.error(`error: ${file}: cannot resolve migrations_dir=${raw}`)
