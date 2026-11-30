@@ -4,6 +4,27 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+### Deploy
+
+- The Cloudflare guards work again when a Product script sources them, as the v0.16.0 showcase
+  scripts did. `scripts/kit/cf-builds/require-deploy-branch.sh` is restored as a sourced shim for
+  `require_deploy_branch`; `require-deploy-sha.sh` and `require-bun-version.sh` again define
+  `require_deploy_sha`, `require_bun_version` and `package_bun_version` when sourced, instead of
+  replacing the calling shell, and still run as before (go-silex/unkillable-kit#341). The sourced
+  branch and SHA guards now run Bun: without `bun` on `PATH` they exit 127 before migrate, deploy
+  or build. A script that installs Bun under `$BUN_INSTALL` puts `$BUN_INSTALL/bin` on `PATH`
+  before it calls a sourced guard.
+- **Product action:** In a Product deploy or build script that sources `require-deploy-branch.sh`,
+  replace the `source` line and `require_deploy_branch "$ROOT" deploy` with the `bun` command in
+  `docs/kit/deploy-verify.md` § Branch guard (`build` in a build script), after the script's
+  existing branch-variable cleanup, for example `unset CF_PAGES_BRANCH`, then
+  `unset WORKERS_CI_BRANCH` when `WORKERS_CI` is empty. Keep `$ROOT` absolute: a dashboard deploy
+  command does not guarantee the working directory. Replace a sourced `require_deploy_sha` with
+  the `require-deploy-sha.ts` assignment in `docs/kit/deploy-verify.md` § Version tag, and a
+  sourced `require_bun_version` with the `require-bun-version.ts` command in
+  `docs/kit/deploy-cloudflare.md`. A script that calls `package_bun_version` to install Bun needs
+  its own pin reader before go-silex/unkillable-kit#308 removes these shims.
+
 ## unkillable-kit/v0.17.0 — 2026-11-30
 
 ### Example Web
