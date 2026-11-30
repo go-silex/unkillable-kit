@@ -97,7 +97,7 @@
   "docs/kit/standards/stack.md": {
     "overLimitLines": 50,
     "maxLineBytes": 867,
-    "fileBytes": 63160
+    "fileBytes": 63154
   },
   "docs/kit/testing/coverage.md": {
     "overLimitLines": 7,
@@ -127,7 +127,7 @@
   "docs/kit/third-party-notices.md": {
     "overLimitLines": 2,
     "maxLineBytes": 539,
-    "fileBytes": 4380
+    "fileBytes": 4345
   },
   "docs/kit/ui-kit.md": {
     "overLimitLines": 1,
