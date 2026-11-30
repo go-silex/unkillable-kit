@@ -295,6 +295,16 @@ export async function omissionCases(f: Fixture, tree: string) {
     1,
     'HEAD, the index and the worktree must hold one declaration',
   )
+  await f.git(tree, 'add', '--', OMISSION_FILE)
+  await f.git(tree, 'commit', '-q', '-m', 'chore: commit the declaration again')
+  await f.git(tree, 'update-index', '--assume-unchanged', '--', OMISSION_FILE)
+  write(tree, OMISSION_FILE, '{ "version": 1, "apps": ["starter-web"] }\n')
+  await f.assertZero(
+    'an assume-unchanged declaration edit is still uncommitted',
+    tree,
+    1,
+    'HEAD, the index and the worktree must hold one declaration',
+  )
 }
 
 export async function stackCases(f: Fixture, work: string) {

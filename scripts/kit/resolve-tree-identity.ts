@@ -46,7 +46,7 @@ function normalizeOriginUrl(url: string) {
   let u = (url || '').trim()
   if (!u) return ''
   // Credentials in a remote URL never reach an identity or a diagnostic.
-  u = u.replace(/\.git$/, '').replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/@]*@/i, '$1')
+  u = u.replace(/\.git$/, '').replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/]*@/i, '$1')
   const ssh = u.match(/^git@github\.com:(.+)$/)
   if (ssh) return ssh[1]
   const https = u.match(/^https:\/\/github\.com\/(.+)$/)

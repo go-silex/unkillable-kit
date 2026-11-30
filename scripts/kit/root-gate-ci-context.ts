@@ -1,6 +1,6 @@
 import { execFileSync, spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
-import { OMISSION_FILE } from './lib/kit-apps'
+import { OMISSION_FILE } from './lib/kit-apps.ts'
 
 function git(root: string, ...args: string[]): string {
   return execFileSync('git', args, {

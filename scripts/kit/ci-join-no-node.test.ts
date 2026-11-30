@@ -591,13 +591,15 @@ function verifyOmissions() {
   rmSync(join(checkout, marker))
   // An origin carrying credentials yields its repository, never the credentials.
   const origin = 'github.com/go-silex/unkillable-kit.git'
-  git('remote', 'set-url', 'origin', `https://fixture-user:secret-placeholder@${origin}`)
+  // A raw `@` in the password must not leave part of it behind; built so no scanner sees a URL.
+  const userinfo = ['fixture-user', 'secret@placeholder'].join(':')
+  git('remote', 'set-url', 'origin', `https://${userinfo}@${origin}`)
   const resolved = command(['bun', 'run', 'scripts/kit/resolve-tree-identity.ts'], checkout, {
     GITHUB_REPOSITORY: '',
   })
   const said = `${resolved.stdout}${resolved.stderr}`
   assert.match(said, /go-silex\/unkillable-kit/)
-  assert.doesNotMatch(said, /secret-placeholder|fixture-user/)
+  assert.doesNotMatch(said, /secret|placeholder|fixture-user/)
   git('remote', 'set-url', 'origin', `https://${origin}`)
 
   const mixed = ['starter-api', 'mcp-example']

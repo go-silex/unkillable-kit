@@ -767,13 +767,15 @@ const kitApps = checked(() => {
   const apps = appPolicy.loadKitApps(root)
   if (apps.inheritedCommit && apps.inheritedCommit !== baseRef.toLowerCase())
     die(`${appPolicy.OMISSION_FILE}: omission must use the same inherited commit as zero-edit`)
-  // Only the committed declaration authorizes the committed deletions (ADR-0027 D3).
-  const declaration = `:(literal)${appPolicy.OMISSION_FILE}`
-  const uncommitted = [
-    ['diff', '--no-renames', '--name-only', '-z', 'HEAD'],
-    ['diff', '--no-renames', '--cached', '--name-only', '-z', 'HEAD'],
-    ['ls-files', '--others', '-z'],
-  ].some((args) => gitPaths([...args, '--', declaration]).length > 0)
+  // Only the committed declaration authorizes the committed deletions (ADR-0027 D3). Blob ids,
+  // not `git diff`: skip-worktree and assume-unchanged flags hide nothing here.
+  const file = appPolicy.OMISSION_FILE
+  const blobs = [
+    git(['rev-parse', '--verify', '--quiet', `HEAD:${file}`], { allowFail: true }),
+    git(['rev-parse', '--verify', '--quiet', `:${file}`], { allowFail: true }),
+    existsSync(join(root, file)) ? git(['hash-object', '--', file]) : '',
+  ]
+  const uncommitted = !blobs[0] || blobs.some((blob) => blob !== blobs[0])
   if (apps.omitted.length && uncommitted)
     die(
       `${appPolicy.OMISSION_FILE}: commit it; HEAD, the index and the worktree must hold one declaration`,

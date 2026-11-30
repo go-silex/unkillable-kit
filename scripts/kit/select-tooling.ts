@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, posix, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { OMISSION_FILE } from './lib/kit-apps'
+import { OMISSION_FILE } from './lib/kit-apps.ts'
 import {
   committedPaths,
   hasAppManifestAt,

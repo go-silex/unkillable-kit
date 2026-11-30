@@ -209,7 +209,7 @@ export function parseOmissionDeclaration(text: string, roster: KitRoster): strin
       refuse(`${OMISSION_FILE}: ${JSON.stringify(entry)}: unknown Kit App`)
     if (!roster.omittable.includes(entry))
       refuse(
-        `${OMISSION_FILE}: ${entry}: not omittable (absent from omittable_apps in ${ZONES_FILE})`,
+        `${OMISSION_FILE}: ${entry}: not omittable (absent from omittable_apps in the inherited ${ZONES_FILE})`,
       )
   }
   return roster.apps.filter((name) => declared.has(name))
