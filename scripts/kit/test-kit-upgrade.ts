@@ -118,7 +118,7 @@ if ((process.env.REAL_LOCK === '1' && (install || check || rewrite || provenance
       pg('add', inherit)
       pg('commit', '-qm', 'product')
     }
-    function fixture(name: string, hoist = false, plant?: () => void) {
+    function fixture(name: string, hoist = false, plant?: () => void, graphPackages = false) {
       dir = join(tmp, name)
       seed = join(dir, 'seed')
       product = join(dir, 'product')
@@ -137,6 +137,7 @@ if ((process.env.REAL_LOCK === '1' && (install || check || rewrite || provenance
               seed,
               join(tmp, 'cache'),
               join(root, lockScript),
+              ...(graphPackages ? ['--with-graph-packages'] : []),
             ],
             { cwd: tmp, env },
           ),
@@ -272,7 +273,13 @@ process.exitCode = result.status ?? 1
       )
     }
 
-    function plantLockFixture(keepLowHoisted: boolean, customize?: () => void) {
+    type LockFixtureOptions = {
+      manifests?: () => void
+      lock?: () => void
+      graphPackages?: boolean
+    }
+
+    function plantLockFixture(keepLowHoisted: boolean, options: LockFixtureOptions) {
       for (const path of [
         lockScript,
         provenanceScript,
@@ -295,9 +302,10 @@ process.exitCode = result.status ?? 1
       for (const file of readdirSync(join(root, 'scripts/kit/lock-provenance')))
         if (file.endsWith('.ts') && !file.startsWith('test-'))
           copyFixture(`scripts/kit/lock-provenance/${file}`)
-      customize?.()
+      options.manifests?.()
       generateLock(seed)
       pinFixtureSources()
+      options.lock?.()
       if (keepLowHoisted) keepLowHoistedLock(seed)
     }
 
@@ -347,33 +355,38 @@ process.exitCode = result.status ?? 1
       apps = ['demo'],
       withLock = false,
       stableLayout = false,
-      customize?: () => void,
+      options: LockFixtureOptions = {},
     ) {
-      fixture(name, withLock, () => {
-        writeZones([...apps, 'carried'], apps)
-        write(seed, '.gitignore', 'dist/\nnode_modules/\n')
-        write(seed, 'apps/carried/move.txt', 'carried source\n')
-        write(seed, `${demo}/move.txt`, 'omitted source\n')
-        write(seed, 'outside.txt', 'common ancestor\n')
-        write(seed, 'apps/carried/package.json', '{"name":"@kit/carried"}\n')
-        write(seed, 'packages/core/package.json', '{"name":"@kit/core","version":"1.0.0"}\n')
-        if (!withLock)
-          write(
-            seed,
-            'package.json',
-            '{"name":"upgrade-fixture","workspaces":["apps/*","packages/*"]}\n',
-          )
-        for (const [index, app] of apps.entries())
-          write(seed, `apps/${app}/package.json`, `{"name":"@kit/fixture-${index}"}\n`)
-        writeOmittedManifest('1.0.0', withLock)
-        for (const path of [
-          zeroScript,
-          'scripts/kit/lib/physical-path.ts',
-          'scripts/kit/lib/product-dependabot.ts',
-        ])
-          copyFixture(path)
-        if (withLock) plantLockFixture(stableLayout, customize)
-      })
+      fixture(
+        name,
+        withLock,
+        () => {
+          writeZones([...apps, 'carried'], apps)
+          write(seed, '.gitignore', 'dist/\nnode_modules/\n')
+          write(seed, 'apps/carried/move.txt', 'carried source\n')
+          write(seed, `${demo}/move.txt`, 'omitted source\n')
+          write(seed, 'outside.txt', 'common ancestor\n')
+          write(seed, 'apps/carried/package.json', '{"name":"@kit/carried"}\n')
+          write(seed, 'packages/core/package.json', '{"name":"@kit/core","version":"1.0.0"}\n')
+          if (!withLock)
+            write(
+              seed,
+              'package.json',
+              '{"name":"upgrade-fixture","workspaces":["apps/*","packages/*"]}\n',
+            )
+          for (const [index, app] of apps.entries())
+            write(seed, `apps/${app}/package.json`, `{"name":"@kit/fixture-${index}"}\n`)
+          writeOmittedManifest('1.0.0', withLock)
+          for (const path of [
+            zeroScript,
+            'scripts/kit/lib/physical-path.ts',
+            'scripts/kit/lib/product-dependabot.ts',
+          ])
+            copyFixture(path)
+          if (withLock) plantLockFixture(stableLayout, options)
+        },
+        options.graphPackages,
+      )
     }
 
     function declareOmissions(apps = ['demo']) {
@@ -749,8 +762,10 @@ if (args[0] === 'show' && args[1] === ${JSON.stringify(`${base}:${zonesFile}`)})
       () => {
         const retained = 'apps/b/package.json'
         const withoutLater = '{"name":"b"}\n'
-        omittedFixture('lock-omissions-base-ownership', ['demo'], true, false, () => {
-          write(seed, retained, '{"name":"b","dependencies":{"kit-later":"npm:kit-pin@1.0.0"}}\n')
+        omittedFixture('lock-omissions-base-ownership', ['demo'], true, false, {
+          manifests() {
+            write(seed, retained, '{"name":"b","dependencies":{"kit-later":"npm:kit-pin@1.0.0"}}\n')
+          },
         })
         assert.match(pg('show', 'HEAD:bun.lock'), /"kit-later": \["kit-pin@1\.0\.0"/)
         const omittedManifest = pg('show', `HEAD:${demo}/package.json`)
@@ -824,9 +839,11 @@ if (args[0] === 'show' && args[1] === ${JSON.stringify(`${base}:${zonesFile}`)})
       const carriedManifest = 'apps/carried/package.json'
       const carriedWith = (version: string) =>
         `{"name":"@kit/carried","dependencies":{"${key}":"npm:kit-pin@${version}"}}\n`
-      omittedFixture(`lock-shared-${change}-${use}-${carried}`, ['demo'], true, false, () => {
-        writeOmittedManifest('1.0.0', true, '1.0.0', change === 'add' ? next : key)
-        if (carried === 'base') write(seed, carriedManifest, carriedWith('1.0.0'))
+      omittedFixture(`lock-shared-${change}-${use}-${carried}`, ['demo'], true, false, {
+        manifests() {
+          writeOmittedManifest('1.0.0', true, '1.0.0', change === 'add' ? next : key)
+          if (carried === 'base') write(seed, carriedManifest, carriedWith('1.0.0'))
+        },
       })
       const base = pg('show', 'HEAD:bun.lock')
       if (change === 'add') assert.doesNotMatch(base, new RegExp(`"${key}":`))
@@ -901,6 +918,233 @@ if (args[0] === 'show' && args[1] === ${JSON.stringify(`${base}:${zonesFile}`)})
         assert.equal(pg('status', '--porcelain', '--', 'bun.lock'), 'UU bun.lock')
       },
     )
+
+    const coreManifest = 'packages/core/package.json'
+    const productTool = 'apps/product-tool/package.json'
+    const leafRange = 'npm:kit-pin@^1.0.0'
+    const leafExact = 'npm:kit-pin@1.0.0'
+    const coreLeaf = '@kit/core/leaf-alias'
+    const loadLock = (cwd: string) => Bun.JSONC.parse(readFileSync(join(cwd, 'bun.lock'), 'utf8'))
+
+    function editLock(
+      cwd: string,
+      change: (rows: Record<string, unknown>, workspaces: Record<string, unknown>) => void,
+    ) {
+      const lock: unknown = loadLock(cwd)
+      assert.ok(lock && typeof lock === 'object' && 'packages' in lock && 'workspaces' in lock)
+      assert.ok(lock.packages && typeof lock.packages === 'object')
+      assert.ok(lock.workspaces && typeof lock.workspaces === 'object')
+      const packages = { ...lock.packages }
+      const workspaces = { ...lock.workspaces }
+      change(packages, workspaces)
+      write(cwd, 'bun.lock', `${JSON.stringify({ ...lock, packages, workspaces }, null, 2)}\n`)
+    }
+
+    function writeCoreLeaf(
+      cwd: string,
+      version: string,
+      mode: 'peer' | 'required',
+      spec = leafRange,
+    ) {
+      const dependency = { 'leaf-alias': spec }
+      const deps =
+        mode === 'peer'
+          ? {
+              peerDependencies: dependency,
+              peerDependenciesMeta: { 'leaf-alias': { optional: true } },
+            }
+          : { dependencies: dependency }
+      write(cwd, coreManifest, `${JSON.stringify({ name: '@kit/core', version, ...deps })}\n`)
+    }
+
+    function writePeerTool(direct: boolean) {
+      const dependencies = {
+        '@kit/core': 'workspace:*',
+        ...(direct ? { 'leaf-alias': 'npm:kit-leaf@1.0.0' } : {}),
+      }
+      write(product, productTool, `${JSON.stringify({ name: 'product-tool', dependencies })}\n`)
+    }
+
+    function freshInstall() {
+      const fresh = join(dir, 'fresh')
+      passed(git(dir, ['clone', '-q', product, fresh]))
+      passed(run('bun', frozenOffline, { cwd: fresh, env }))
+      return fresh
+    }
+
+    function optionalPeerFixture(name: string, direct: boolean, version: string) {
+      omittedFixture(name, ['demo'], true, false, {
+        graphPackages: true,
+        manifests() {
+          write(
+            seed,
+            `${demo}/package.json`,
+            '{"name":"@kit/demo","version":"1.0.0","dependencies":{"leaf-alias":"npm:kit-leaf@1.0.0"}}\n',
+          )
+          writeCoreLeaf(seed, '1.0.0', 'peer', 'npm:kit-leaf@^1.0.0')
+        },
+      })
+      const inherited: unknown = loadLock(seed)
+      assert.ok(inherited && typeof inherited === 'object' && 'packages' in inherited)
+      const rows = inherited.packages
+      assert.ok(rows && typeof rows === 'object' && 'leaf-alias' in rows)
+      const leaf = rows['leaf-alias']
+      declareOmissions()
+      writePeerTool(direct)
+      generateLock(product)
+      editLock(product, (packages) => {
+        packages['leaf-alias'] = leaf
+      })
+      passed(run('bun', frozenOffline, { cwd: product, env }))
+      pg('add', productTool, 'bun.lock')
+      pg('commit', '-qm', 'prune demo and keep its formerly served optional peer')
+      assert.match(pg('show', 'HEAD:bun.lock'), /"leaf-alias":\s*\[\s*"kit-leaf@1\.0\.0"/)
+
+      write(seed, `${demo}/package.json`, '{"name":"@kit/demo","version":"2.0.0"}\n')
+      writeCoreLeaf(seed, version, 'peer', 'npm:kit-leaf@^1.0.0')
+      rmSync(join(seed, 'bun.lock'))
+      generateLock(seed)
+      advance()
+      assert.doesNotMatch(sg('show', 'HEAD:bun.lock'), /"leaf-alias":\s*\[/)
+    }
+
+    function assertCanonicalUnservedPeer(version: string) {
+      optionalPeerFixture(`lock-peer-unserved-${version}`, false, version)
+      assert.match(
+        passed(upgrade([], { REAL_LOCK: '1', REAL_ZERO_EDIT: '1' })),
+        /resolved bun\.lock conflict/,
+      )
+      const fresh = freshInstall()
+      const committed = loadLock(fresh)
+      rmSync(join(fresh, 'bun.lock'))
+      rmSync(join(fresh, 'node_modules'), { recursive: true, force: true })
+      generateLock(fresh)
+      assert.deepEqual(committed, loadLock(fresh))
+      assert.doesNotMatch(pg('show', 'HEAD:bun.lock'), /"leaf-alias":\s*\[/)
+    }
+
+    suite.test(
+      'an optional peer without a provider is dropped, with or without a workspace version bump',
+      () => {
+        assertCanonicalUnservedPeer('1.0.1')
+        assertCanonicalUnservedPeer('1.0.0')
+      },
+    )
+
+    suite.test('a Product dependency serves the optional peer and keeps its locked version', () => {
+      optionalPeerFixture('lock-peer-product-served', true, '1.0.1')
+      assert.match(
+        passed(upgrade([], { REAL_LOCK: '1', REAL_ZERO_EDIT: '1' })),
+        /resolved bun\.lock conflict/,
+      )
+      assert.match(pg('show', 'HEAD:bun.lock'), /"leaf-alias":\s*\[\s*"kit-leaf@1\.0\.0"/)
+      assert.equal(productAliasVersion(freshInstall(), 'leaf-alias'), '1.0.0')
+    })
+
+    function shapeCoreLock(cwd: string, nested: boolean) {
+      editLock(cwd, (packages, workspaces) => {
+        const rows = Object.values(packages)
+        const low = rows.find((row) => Array.isArray(row) && row[0] === 'kit-pin@1.0.0')
+        const high = rows.find((row) => Array.isArray(row) && row[0] === 'kit-pin@1.0.1')
+        assert.ok(high)
+        for (const key of Object.keys(packages)) {
+          if (key === 'leaf-alias' || key.endsWith('/leaf-alias')) delete packages[key]
+        }
+        packages['leaf-alias'] = high
+        if (nested) {
+          assert.ok(low)
+          packages[coreLeaf] = low
+        }
+        const core = workspaces['packages/core']
+        assert.ok(core && typeof core === 'object')
+        workspaces['packages/core'] = { ...core, dependencies: { 'leaf-alias': leafRange } }
+      })
+    }
+
+    suite.test('a workspace version bump cannot hide drift of a still-declared dependency', () => {
+      omittedFixture('lock-core-version-drift', ['demo'], true, false, {
+        manifests() {
+          writeCoreLeaf(seed, '1.0.0', 'required', leafExact)
+          write(
+            seed,
+            'apps/carried/package.json',
+            '{"name":"@kit/carried","dependencies":{"leaf-alias":"npm:kit-pin@1.0.1"}}\n',
+          )
+        },
+        lock() {
+          writeCoreLeaf(seed, '1.0.0', 'required')
+          shapeCoreLock(seed, true)
+        },
+      })
+      declareOmissions()
+      writePeerTool(false)
+      // Start from the inherited nested resolution while regenerating the omitted workspace rows.
+      passed(
+        run('bun', ['--no-env-file', 'install', '--offline', '--ignore-scripts'], {
+          cwd: product,
+          env,
+        }),
+      )
+      shapeCoreLock(product, true)
+      passed(run('bun', frozenOffline, { cwd: product, env }))
+      pg('add', productTool, 'bun.lock')
+      pg('commit', '-qm', 'prune demo while retaining the nested Core resolution')
+
+      writeOmittedManifest('2.0.0', true)
+      writeCoreLeaf(seed, '1.0.1', 'required')
+      generateLock(seed)
+      shapeCoreLock(seed, false)
+      advance()
+      const before = head()
+      refused(
+        upgrade([], { REAL_LOCK: '1', REAL_ZERO_EDIT: '1' }),
+        /package @kit\/core\/leaf-alias no longer resolves to the same row/,
+      )
+      assert.equal(head(), before)
+      assert.equal(pg('status', '--porcelain', '--', 'bun.lock'), 'UU bun.lock')
+    })
+
+    suite.test('a retained release can remove a dependency it no longer declares', () => {
+      const carried = 'apps/carried/package.json'
+      omittedFixture('lock-retained-declares-less', ['demo'], true, false, {
+        graphPackages: true,
+        manifests() {
+          write(seed, carried, '{"name":"@kit/carried","dependencies":{"kit-parent":"1.0.0"}}\n')
+          write(
+            seed,
+            `${demo}/package.json`,
+            '{"name":"@kit/demo","version":"1.0.0","dependencies":{"kit-parent-next":"npm:kit-parent@1.0.1"}}\n',
+          )
+        },
+      })
+      declareOmissions()
+      write(product, productTool, '{"name":"product-tool","dependencies":{"kit-parent":"1.0.0"}}\n')
+      generateLock(product)
+      write(
+        product,
+        productTool,
+        '{"name":"product-tool","dependencies":{"kit-parent":"^1.0.0"}}\n',
+      )
+      editLock(product, (_packages, workspaces) => {
+        const tool = workspaces['apps/product-tool']
+        assert.ok(tool && typeof tool === 'object')
+        workspaces['apps/product-tool'] = { ...tool, dependencies: { 'kit-parent': '^1.0.0' } }
+      })
+      passed(run('bun', frozenOffline, { cwd: product, env }))
+      assert.equal(productAliasVersion(product, 'kit-parent'), '1.0.0')
+      pg('add', productTool, 'bun.lock')
+      pg('commit', '-qm', 'prune demo and keep the original parent resolution')
+
+      write(seed, carried, '{"name":"@kit/carried","dependencies":{"kit-parent":"1.0.1"}}\n')
+      write(seed, `${demo}/package.json`, '{"name":"@kit/demo","version":"2.0.0"}\n')
+      generateLock(seed)
+      advance()
+      assert.match(
+        passed(upgrade([], { REAL_LOCK: '1', REAL_ZERO_EDIT: '1' })),
+        /resolved bun\.lock conflict/,
+      )
+      assert.equal(productAliasVersion(freshInstall(), 'kit-parent'), '1.0.1')
+    })
 
     suite.test('automatic pruning preserves the original retained hoisting layout', () => {
       omittedFixture('lock-omitted-stable-hoisting', ['demo'], true, true)

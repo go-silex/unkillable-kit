@@ -310,10 +310,11 @@ const retainedPackages = (lock: Lock, omitted: Set<string>) =>
   reachable(
     lock,
     Object.keys(lock.workspaces).filter((path) => !omitted.has(path)),
+    'installed',
   )
 
 function omittedOnlyPackages(lock: Lock, omitted: Set<string>): Set<string> {
-  const exclusive = reachable(lock, [...omitted])
+  const exclusive = reachable(lock, [...omitted], 'installed')
   for (const key of retainedPackages(lock, omitted)) exclusive.delete(key)
   return exclusive
 }
@@ -335,6 +336,17 @@ function requireOmissionDeletion(base: Lock, ours: Lock, omitted: Set<string>) {
   )
 }
 
+/**
+ * Admit only Product-side omission pruning proven at the merge base. For each Kit add, update,
+ * or delete, keep normal three-way reconciliation if a retained Kit workspace installs that
+ * key at either revision; otherwise prefer the Product row and prune it if no merged workspace
+ * installs it. An optional peer does not provide a row on its own.
+ *
+ * Verify Bun's rewrite against both the reconciled graph and the Product lock. Follow edges
+ * declared in both versions, including through workspaces with changed metadata. Previously
+ * resolved edges must stay resolved unless the result does not serve the optional peer. A
+ * different resolution is allowed only for a changed tip row installed by the retained Kit.
+ */
 function planLockMerge(inputs: LockInputs, plan: Omissions) {
   const base = parseLock(inputs.base, 'merge-base')
   const ours = parseLock(inputs.ours, 'Product')
@@ -358,9 +370,7 @@ function mergeLock(plan: LockMerge): Lock {
   const { workspaces: ourWorkspaces, packages: ourPackages, ...ours } = plan.ours
   const { workspaces: theirWorkspaces, packages: theirPackages, ...theirs } = plan.tip
   const { omitted, baseRetained, tipRetained } = plan
-  // An add, update, or deletion belongs to the omitted side iff neither Kit lock
-  // reaches its key from a retained workspace. Ignore that Kit edit; the final
-  // reachability pass keeps the Product row only if the merged graph needs it.
+
   const packages = mergeRows('packages', basePackages, ourPackages, theirPackages, (key) =>
     baseRetained.has(key) || tipRetained.has(key) ? undefined : 'ours',
   )
@@ -391,7 +401,7 @@ function rewriteMismatch(merged: Lock, result: Lock, omitted: Set<string>): stri
   const retained = Object.keys(workspaces)
   const drift = resolutionMismatch(merged, result, retained, { allowOptionalPruning: false })
   if (drift !== undefined) return drift
-  const reached = reachable(result, retained)
+  const reached = reachable(result, retained, 'installed')
   // Every retained edge still reaches the same row, possibly rekeyed; that proves only
   // omitted or orphaned resolutions were removed. Refuse any additional unreferenced row.
   const orphan = Object.keys(packages).find((key) => !reached.has(key))
@@ -400,15 +410,12 @@ function rewriteMismatch(merged: Lock, result: Lock, omitted: Set<string>): stri
 
 function productResolutionMismatch(plan: LockMerge, result: Lock) {
   const { base, ours, tip, tipRetained } = plan
-  const unchangedWorkspaces = new Set(
-    Object.keys(result.workspaces).filter((path) =>
-      isDeepStrictEqual(rowAt(ours.workspaces, path), result.workspaces[path]),
-    ),
+  const workspaces = Object.keys(result.workspaces).filter((path) =>
+    Object.hasOwn(ours.workspaces, path),
   )
-  return resolutionMismatch(ours, result, [...unchangedWorkspaces], {
+  return resolutionMismatch(ours, result, workspaces, {
     allowOptionalPruning: false,
     product: {
-      unchangedWorkspaces,
       acceptsIncoming(key, row) {
         const incoming = rowAt(tip.packages, key)
         return (
@@ -434,7 +441,7 @@ export async function resolveOmittedLockConflict(
   const lockPlan = planLockMerge(inputs, plan)
   const merged = mergeLock(lockPlan)
   // Ordinary Bun installs can keep orphaned rows when the manifests already match.
-  const reached = reachable(merged, Object.keys(merged.workspaces))
+  const reached = reachable(merged, Object.keys(merged.workspaces), 'installed')
   for (const key of Object.keys(merged.packages)) if (!reached.has(key)) delete merged.packages[key]
   const conflict = readFileSync(path)
   let verified = false
