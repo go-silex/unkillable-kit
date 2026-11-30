@@ -328,6 +328,7 @@ function changelogCases(tmp: string, expect: Expect) {
   const changelog = repo(join(tmp, 'changelog-imports'), 'go-silex/unkillable-kit')
   copy(changelog, 'scripts/kit/check-banned-strings.ts')
   copy(changelog, 'scripts/kit/lib/kit-apps.ts')
+  copy(changelog, 'scripts/kit/lib/physical-path.ts')
   copy(changelog, 'config/kit/bunfig.gates.toml')
   expect(
     'changelog source imports pass for both examples',
@@ -403,9 +404,13 @@ export type F = import('@kit/changelog').F
   )
 }
 
-function banlistCases(tmp: string, expect: Expect) {
-  const runBan = (dir: string, overrides: NodeJS.ProcessEnv = {}) =>
-    bun(ban, { ZERO_EDIT_ROOT: dir, ...overrides })
+function banlistCases(tmp: string, expect: Expect, suite: SelfTestSuite) {
+  const runBan = (dir: string, overrides: NodeJS.ProcessEnv = {}, mergeOutput = true) =>
+    run(process.execPath, [...gate.flags, ban], {
+      cwd: root,
+      env: { ...env, ZERO_EDIT_ROOT: dir, ...overrides },
+      mergeOutput,
+    })
   function writeRg(dir: string, file: string, script: string) {
     write(dir, file, `#!/bin/sh\n${script}\n`)
     chmodSync(join(dir, file), 0o755)
@@ -475,6 +480,97 @@ esac`,
     1,
     /SHARE-MCP.*\nBANLIST HIT: pattern \/share-mcp\/ under packages/,
   )
+
+  if (process.platform === 'linux') {
+    const raw = rgFixture('raw-path')
+    const replacement = join(raw, '�')
+    const withoutTarget = join(raw, 'empty')
+    const onlyGrep = join(raw, 'grep-only')
+    writeRg(raw, 'valid/rg', 'exit 1')
+    writeRg(
+      raw,
+      '�/rg',
+      `case " $* " in
+  *" -i share-mcp packages ") exec /bin/grep -in share-mcp packages/core/leak.ts ;;
+  *) exit 1 ;;
+esac`,
+    )
+    mkdirSync(withoutTarget)
+    mkdirSync(onlyGrep)
+    const fallback = join(raw, 'fallback')
+    mkdirSync(fallback)
+    symlinkSync('/bin/grep', join(fallback, 'grep'))
+    write(raw, 'packages/core/leak.ts', 'export const leak = "SHARE-MCP"\n')
+
+    const fixture = run('/bin/bash', [
+      '-c',
+      `raw="$1/"$'\\377'
+empty="$2/"$'\\377'
+grepOnly="$3/"$'\\377'
+/bin/mkdir "$raw" "$empty" "$grepOnly" &&
+/bin/ln -s "$4" "$raw/rg" &&
+/bin/ln -s /bin/grep "$grepOnly/grep" &&
+/bin/ln -s loop "$empty/loop"`,
+      'raw-path-fixture',
+      raw,
+      withoutTarget,
+      onlyGrep,
+      join(replacement, 'rg'),
+    ])
+    assert.equal(fixture.code, 0, fixture.stderr)
+    const runRawPath = (entries: string) =>
+      run(
+        '/bin/bash',
+        [
+          '-c',
+          `export PATH="\${1//RAW/$'\\377'}"
+shift
+exec "$@"`,
+          'raw-path-test',
+          entries,
+          process.execPath,
+          ...gate.flags,
+          ban,
+        ],
+        { cwd: root, env: { ...env, ZERO_EDIT_ROOT: raw }, mergeOutput: true },
+      )
+    const valid = join(raw, 'valid')
+    const rawBin = join(raw, 'RAW')
+    const rawEmpty = join(withoutTarget, 'RAW')
+    expect(
+      'banlist refuses an executable rg in a raw-byte PATH instead of using a later rg',
+      () => runRawPath(`${rawBin}:${valid}`),
+      1,
+      /cannot launch rg from a non-UTF-8 PATH element/,
+      /BANLIST HIT|check-banned-strings: OK/,
+    )
+    expect(
+      'banlist passes an inspected raw PATH directory with no rg or grep',
+      () => runRawPath(`${rawEmpty}:${fallback}`),
+      0,
+      /^check-banned-strings: OK\n$/,
+    )
+    expect(
+      'banlist resolves a literal replacement character before a raw-byte PATH neighbor',
+      () => runRawPath(`${replacement}:${rawBin}:${valid}`),
+      1,
+      /SHARE-MCP.*\nBANLIST HIT: pattern \/share-mcp\/ under packages/,
+    )
+    expect(
+      'banlist refuses an executable grep in a raw-byte PATH instead of using later grep',
+      () => runRawPath(`${join(onlyGrep, 'RAW')}:${fallback}`),
+      1,
+      /cannot launch grep from a non-UTF-8 PATH element/,
+      /check-banned-strings: OK/,
+    )
+    expect(
+      'banlist refuses an uninspectable raw PATH lookup before a usable scanner',
+      () => runRawPath(`${rawEmpty}/loop:${valid}`),
+      1,
+      /cannot inspect non-UTF-8 PATH.*rg/,
+      /check-banned-strings: OK/,
+    )
+  }
 
   const missingTemp = join(tmp, 'ban-missing-tmpdir')
   copy(missingTemp, zones)
@@ -576,12 +672,38 @@ printf 'shell fallback ran\\n'
 esac
 exit 1`,
   )
-  expect(
-    'banlist refuses an rg no-match status with stderr and retains diagnostics',
-    () => runBan(noisyMiss, { PATH: `${join(noisyMiss, 'bin')}:${env.PATH}` }),
-    1,
-    /rg failed \(exit 1\) for \/share-mcp\/: stdout context\nwarning: incomplete search\n {2}detail\n\ncheck-banned-strings: FAILED\n$/,
+  suite.test('banlist refuses an rg no-match status with stderr and retains diagnostics', () => {
+    const result = runBan(noisyMiss, { PATH: `${join(noisyMiss, 'bin')}:${env.PATH}` }, false)
+    assert.equal(result.code, 1, result.stderr)
+    assert.equal(result.stdout, 'stdout context\n')
+    assert.match(
+      result.stderr,
+      /rg failed \(exit 1\) for \/share-mcp\/: warning: incomplete search\n {2}detail\n\ncheck-banned-strings: FAILED\n$/,
+    )
+  })
+
+  const allowed = rgFixture('allowed-hit-with-warning')
+  mkdirSync(join(allowed, 'apps/example-web/src'), { recursive: true })
+  writeRg(
+    allowed,
+    'bin/rg',
+    `case " $* " in
+  *" /api/me "*)
+    printf 'warning: incomplete /api/me search\\n' >&2
+    printf 'apps/example-web/src/lib/auth.ts:1:/api/me'
+    ;;
+  *) exit 1 ;;
+esac`,
   )
+  suite.test('banlist refuses a warning beside an allowed unterminated /api/me hit', () => {
+    const result = runBan(allowed, { PATH: `${join(allowed, 'bin')}:${env.PATH}` }, false)
+    assert.equal(result.code, 1, result.stdout + result.stderr)
+    assert.equal(result.stdout, '')
+    assert.match(
+      result.stderr,
+      /rg failed \(exit 0\) for \/\/api\/me\/: warning: incomplete \/api\/me search\ncheck-banned-strings: FAILED\n$/,
+    )
+  })
 
   const largeCapture = join(tmp, 'ban-large-capture')
   copy(largeCapture, zones)
@@ -605,12 +727,13 @@ exit 1`,
   *) exit 1 ;;
 esac`,
   )
-  expect(
-    'banlist retains both search streams beyond 1 MiB',
-    () => runBan(largeCapture, { PATH: `${join(largeCapture, 'bin')}:${env.PATH}` }),
-    1,
-    /^first \/api\/me\nthird \/api\/me\n\nsecond \/api\/me\nBANLIST HIT: \/api\/me /,
-  )
+  suite.test('banlist filters only hits and retains both search streams beyond 1 MiB', () => {
+    const result = runBan(largeCapture, { PATH: `${join(largeCapture, 'bin')}:${env.PATH}` }, false)
+    assert.equal(result.code, 1, result.stderr)
+    assert.equal(result.stdout, 'first /api/me\nthird /api/me\n\n')
+    assert.match(result.stderr, /rg failed \(exit 0\) for \/\/api\/me\/: second \/api\/me\n/)
+    assert.match(result.stderr, /BANLIST HIT: \/api\/me /)
+  })
 }
 
 await lifecycleFixtures(import.meta.path, root, 'CP-EXTRACT self-test', (tmp, suite) => {
@@ -639,6 +762,6 @@ await lifecycleFixtures(import.meta.path, root, 'CP-EXTRACT self-test', (tmp, su
   const kit = identityCases(tmp, check)
   inventoryCases(tmp, kit, check)
   changelogCases(tmp, check)
-  banlistCases(tmp, check)
+  banlistCases(tmp, check, suite)
   console.log('')
 })

@@ -207,6 +207,48 @@ try {
   const nested = join(product, 'config/product')
   probe('Git root, not working directory, supplies the Product marker', 1, upstream, nested)
   if (process.platform === 'linux') {
+    const malformedEnv = `export DENY_UPSTREAM_URL_SUBSTRINGS="$(printf '\\377')"`
+    const policyBypass = [
+      [
+        'Kit ignores an undecodable deny policy for an unrelated remote',
+        `${malformedEnv}
+exec "$@" origin 'https://example.com/innocent.git'`,
+        kit,
+        0,
+        '',
+      ],
+      [
+        'Kit ignores undecodable remote arguments',
+        `exec "$@" "origin$(printf '\\377')" "https://example.com/$(printf '\\377').git"`,
+        kit,
+        0,
+        '',
+      ],
+      [
+        'Product upstream name guard does not read an undecodable deny policy',
+        `${malformedEnv}
+exec "$@" upstream 'https://example.com/innocent-parent.git'`,
+        product,
+        1,
+        'deny-upstream-push: blocked push to denied parent/kit remote\n' +
+          '  remote=upstream url=https://example.com/innocent-parent.git\n' +
+          '  Shared kit changes → land on a kit clone (push origin / contribute flow).\n' +
+          '  Product repo → only: git push origin …\n' +
+          '  Multi-hop: DENY_UPSTREAM_URL_SUBSTRINGS or docs/product/deny-upstream.json\n',
+      ],
+    ] as const
+    for (const [label, shell, cwd, code, stderr] of policyBypass) {
+      suite.test(label, () => {
+        const result = run(
+          'sh',
+          ['-ec', shell, 'test-deny-upstream', process.execPath, ...bunFlags, script],
+          { cwd, env },
+        )
+        assert.equal(result.code, code, result.stderr)
+        assert.equal(result.stdout, '')
+        assert.equal(result.stderr, stderr)
+      })
+    }
     write(product, productPolicy, JSON.stringify({ urlSubstrings: ['\uFFFD'] }))
     const invalidInputs = [
       [

@@ -26,11 +26,14 @@ function originalProcFields(path: string): string[] | undefined {
   }
 }
 
-export function validEnvPath(name: string, value: string): boolean {
-  if (!value.includes('\uFFFD')) return true
+export function originalEnvPath(name: string): Buffer | undefined {
   const prefix = `${name}=`
   const entry = originalProcFields('/proc/self/environ')?.find((part) => part.startsWith(prefix))
-  return entry?.slice(prefix.length) === Buffer.from(value).toString('latin1')
+  return entry === undefined ? undefined : Buffer.from(entry.slice(prefix.length), 'latin1')
+}
+
+export function validEnvPath(name: string, value: string): boolean {
+  return !value.includes('\uFFFD') || originalEnvPath(name)?.equals(Buffer.from(value)) === true
 }
 
 export function validArgv(index: number): boolean {

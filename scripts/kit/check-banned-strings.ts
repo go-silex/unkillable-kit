@@ -1,7 +1,8 @@
 #!/usr/bin/env bun
-import { statSync } from 'node:fs'
+import { accessSync, constants, statSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { kitAppNames } from './lib/kit-apps'
+import { decodePath, originalEnvPath } from './lib/physical-path'
 
 // Product-domain tokens are prohibited across Packages and Kit Apps.
 const banned = [
@@ -27,10 +28,60 @@ function stat(path: string) {
   } catch {}
 }
 
-function chomp(bytes: Buffer) {
-  let end = bytes.length
-  while (end > 0 && bytes[end - 1] === 10) end--
-  return bytes.subarray(0, end)
+function pathEntries(): (string | Buffer)[] {
+  // Bash initializes PATH when unset and searches the scan root for empty entries.
+  const path = process.env.PATH ?? '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'
+  if (!path.includes('\uFFFD')) return path.split(':')
+  const original = originalEnvPath('PATH')
+  if (!original || original.toString('utf8') !== path)
+    throw new Error('cannot recover original PATH bytes')
+  return original
+    .toString('latin1')
+    .split(':')
+    .map((entry, index) => {
+      const bytes = Buffer.from(entry, 'latin1')
+      try {
+        return decodePath(bytes, `PATH entry ${index + 1}`)
+      } catch {
+        return bytes
+      }
+    })
+}
+
+function inspectCandidate(candidate: string | Buffer, name: string, index: number) {
+  let file = false
+  try {
+    file = statSync(candidate).isFile()
+    if (!file) return
+    accessSync(candidate, constants.X_OK)
+    return 'executable'
+  } catch (error) {
+    if (typeof candidate === 'string') return file ? 'denied' : undefined
+    const { code } = error as NodeJS.ErrnoException
+    if (file && code === 'EACCES') return 'denied'
+    if (!file && (code === 'ENOENT' || code === 'ENOTDIR')) return
+    throw new Error(`cannot inspect non-UTF-8 PATH entry ${index + 1} for ${name}: ${code}`)
+  }
+}
+
+function findTool(name: string, entries: (string | Buffer)[]) {
+  let denied: string | Buffer | undefined
+  for (const [index, entry] of entries.entries()) {
+    const candidate =
+      typeof entry === 'string'
+        ? `${entry || '.'}/${name}`
+        : Buffer.from(`${entry.toString('latin1')}/${name}`, 'latin1')
+    const state = inspectCandidate(candidate, name, index)
+    // Prefer a later executable, but never turn an existing denied candidate into a fallback.
+    if (state === 'denied') denied ??= candidate
+    if (state !== 'executable') continue
+    if (typeof candidate !== 'string')
+      throw new Error(`cannot launch ${name} from a non-UTF-8 PATH element (${index + 1})`)
+    return candidate
+  }
+  if (Buffer.isBuffer(denied))
+    throw new Error(`non-UTF-8 PATH contains a non-executable ${name}: EACCES`)
+  return denied
 }
 
 function searchError(tool: string, code: number, pattern: string, output: Buffer | string) {
@@ -44,7 +95,7 @@ function filterMeHits(hits: Buffer) {
   // Use a byte-preserving encoding: file names and matching lines need not be UTF-8.
   const lines = hits
     .toString('latin1')
-    .split('\n')
+    .split(/(?<=\n)/)
     .filter((line) => {
       const colon = line.indexOf(':')
       const path = colon === -1 ? line : line.slice(0, colon)
@@ -54,7 +105,7 @@ function filterMeHits(hits: Buffer) {
       const content = line.replace(/^[^:]+:[0-9]+:/, '').replace(/^[ \t]+/, '')
       return !(content.startsWith('//') || content.startsWith('*'))
     })
-  return Buffer.from(lines.join('\n'), 'latin1')
+  return Buffer.from(lines.join(''), 'latin1')
 }
 
 async function main() {
@@ -80,26 +131,21 @@ async function main() {
 }
 
 async function scan(apps: string[]) {
-  // Bash searches the scan root for empty PATH entries and initializes PATH when unset.
-  const defaultPath = '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'
-  const entries = (process.env.PATH ?? defaultPath).split(':').map((entry) => entry || '.')
-  const cwd = process.cwd()
-  const path = entries.join(':')
-  function findTool(name: string) {
-    const executable = Bun.which(name, { cwd, PATH: path })
-    if (executable) return executable
-    // Like Bash, prefer any executable but retain a non-executable candidate
-    // if there is none, so a permissions error cannot turn into a fallback.
-    for (const entry of entries) {
-      const candidate = `${entry.startsWith('/') ? entry : `${cwd}/${entry}`}/${name}`
-      if (stat(candidate)?.isFile()) return candidate
+  let tool = 'rg'
+  let executable: string | undefined
+  try {
+    const entries = pathEntries()
+    executable = findTool(tool, entries)
+    if (!executable) {
+      tool = 'grep'
+      executable = findTool(tool, entries)
     }
+  } catch (error) {
+    console.error('check-banned-strings:', (error as Error).message)
+    return 1
   }
-  const rg = findTool('rg')
-  const executable = rg ?? findTool('grep')
-  const tool = rg ? 'rg' : 'grep'
   // Preserve grep's case-sensitive fallback.
-  const baseArgs = rg ? [...rgArgs, '-i'] : [...grepArgs, '-e']
+  const baseArgs = tool === 'rg' ? [...rgArgs, '-i'] : [...grepArgs, '-e']
   let failed = false
 
   async function search(pattern: string, paths: string[]) {
@@ -115,14 +161,7 @@ async function scan(apps: string[]) {
       child.exited,
     ])
     if (exitCode === 1 && stderr.byteLength === 0) return
-
-    // Capture the two pipes independently to detect stderr on a no-match status.
-    // Each stream's bytes stay in order; cross-stream writes are grouped stdout first.
-    const output =
-      stdout.byteLength && stderr.byteLength
-        ? Buffer.concat([Buffer.from(stdout), Buffer.from(stderr)])
-        : Buffer.from(stdout.byteLength ? stdout : stderr)
-    return { exitCode, output }
+    return { exitCode, stdout: Buffer.from(stdout), stderr: Buffer.from(stderr) }
   }
 
   async function check(
@@ -136,21 +175,17 @@ async function scan(apps: string[]) {
       failed = true
     })
     if (!result) return
-    const { exitCode, output } = result
-
-    if (exitCode !== 0) {
-      searchError(tool, exitCode, pattern, exitCode === 1 ? output : chomp(output))
+    const { exitCode, stdout, stderr } = result
+    const hits = exitCode === 0 && filter ? filter(stdout) : stdout
+    if (hits.length > 0) process.stdout.write(hits)
+    if (exitCode !== 0 || stderr.length > 0) {
+      searchError(tool, exitCode, pattern, stderr)
       failed = true
-      return
     }
-
-    const lines = chomp(output)
-    const hits = lines.length > 0 && filter ? chomp(filter(lines)) : lines
-    if (hits.length === 0) return
-    process.stdout.write(hits)
-    process.stdout.write('\n')
-    console.error(diagnostic)
-    failed = true
+    if (exitCode === 0 && hits.length > 0) {
+      console.error(diagnostic)
+      failed = true
+    }
   }
 
   for (const target of ['packages', ...apps.map((app) => `apps/${app}`)]) {

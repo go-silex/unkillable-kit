@@ -110,11 +110,6 @@ function invalidUtf8(input: string): 1 {
 }
 
 function main(): number {
-  if (!validArgv(2)) return invalidUtf8('remote name')
-  if (!validArgv(3)) return invalidUtf8('remote URL')
-  const [, , remoteName = '', remoteUrl = ''] = process.argv
-  const envValue = process.env[denyEnvName] ?? ''
-  if (!validEnvPath(denyEnvName, envValue)) return invalidUtf8(denyEnvName)
   const git = spawnSync('git', ['rev-parse', '--show-toplevel'], {
     stdio: ['ignore', 'pipe', 'ignore'],
   })
@@ -127,7 +122,14 @@ function main(): number {
   const root = gitRoot.replace(/\n+$/, '') || resolve(import.meta.dir, '../..')
   // Without the Product marker, Kit maintainers may push to any remote.
   if (!isFile(join(root, 'config/product/inheritance.json'))) return 0
-  if (remoteName !== 'upstream' && !hasDeniedUrl(root, remoteUrl, envValue)) return 0
+  if (!validArgv(2)) return invalidUtf8('remote name')
+  if (!validArgv(3)) return invalidUtf8('remote URL')
+  const [, , remoteName = '', remoteUrl = ''] = process.argv
+  if (remoteName !== 'upstream') {
+    const envValue = process.env[denyEnvName] ?? ''
+    if (!validEnvPath(denyEnvName, envValue)) return invalidUtf8(denyEnvName)
+    if (!hasDeniedUrl(root, remoteUrl, envValue)) return 0
+  }
   console.error(
     'deny-upstream-push: blocked push to denied parent/kit remote\n' +
       `  remote=${remoteName || '?'} url=${remoteUrl || '?'}\n` +
