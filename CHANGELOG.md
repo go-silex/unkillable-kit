@@ -16,8 +16,8 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 - Jobs that hold a CI App token (deploy gate, release preparation, staging pin, Dependabot alerts)
   install a fresh Bun instead of restoring one from the Actions cache, as deploy verification
   already does. No Product action.
-- The Product Dependabot scan ignores version updates for dependencies declared in protected Kit
-  manifests. Product-only dependencies keep weekly updates; alerts are unaffected
+- The Product Dependabot scan ignores version updates for dependencies declared in Kit workspaces
+  (root and workspace manifests). Product-only dependencies keep weekly updates; alerts are unaffected
   (go-silex/unkillable-kit#337).
 - **Product action:** The Kit upgrade scan refresh regenerates `.github/dependabot.yml`; after a
   manual merge, run the generator as documented in the Product consumer contract. Close open

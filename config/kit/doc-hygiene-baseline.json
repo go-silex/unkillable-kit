@@ -87,12 +87,12 @@
   "docs/kit/product-consumer-contract.md": {
     "overLimitLines": 114,
     "maxLineBytes": 1657,
-    "fileBytes": 171939
+    "fileBytes": 171936
   },
   "docs/kit/security-dependabot.md": {
     "overLimitLines": 8,
     "maxLineBytes": 732,
-    "fileBytes": 23226
+    "fileBytes": 23219
   },
   "docs/kit/standards/stack.md": {
     "overLimitLines": 50,

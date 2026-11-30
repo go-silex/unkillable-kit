@@ -86,9 +86,9 @@ git add .github/dependabot.yml
 Commit both through normal hooks before `bun run zero-edit` and final gates. For an existing
 scan the gate checks `HEAD` too, so it holds until inventory and refresh are committed.
 
-The generator uses tracked Product App paths for directories and protected Kit manifests for
-registry names ignored for version updates only. Product-only names keep weekly updates; alerts
-are unaffected. The [example](./templates/product-dependabot.example.yml) is illustrative.
+The generator scans tracked Product App directories and ignores version updates for registry
+names from Kit workspaces (root and workspace manifests). Product-only names keep weekly updates;
+alerts are unaffected. See the [example](./templates/product-dependabot.example.yml).
 Generation requires Product identity, complete history, a committed inherited baseline, no
 protected manifest drift, and at least one App.
 

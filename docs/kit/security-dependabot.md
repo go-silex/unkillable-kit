@@ -44,11 +44,10 @@ Do not disable alerts, remove the lock, relax supply-chain checks, or add a perm
 
 ### Ignored version updates
 
-Kit registry names use all three semver `update-types`; omitting `versions` keeps security
-updates eligible. Alerts are unaffected. Kit upgrades refresh the list; Product-only names
-keep weekly updates. The generator rejects `catalog:` references in Kit manifests.
-Record individual `@dependabot ignore …` PR comments. Change shared policy in the Kit
-renderer, then inherit and regenerate.
+Registry names from Kit workspaces (root and workspace manifests) use all semver `update-types`.
+`versions` would also affect security updates. Alerts stay on. Kit upgrades refresh the list;
+Product-only names keep weekly updates. The generator rejects `catalog:` in Kit workspaces.
+Record `@dependabot ignore …` PR comments. Change shared policy in the Kit renderer and inherit it.
 
 `trufflesecurity/trufflehog` (all version updates, `github-actions`): Pin SSoT is
 `config/kit/trufflehog.version`. CI runs the shared script, not the action;

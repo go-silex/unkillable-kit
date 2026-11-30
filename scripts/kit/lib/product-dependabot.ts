@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { lstatSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, posix } from 'node:path'
 
 type Zones = { protected_files?: string[]; protected_prefixes?: string[] }
 
@@ -11,7 +11,7 @@ function isProtected(path: string, zones: Zones) {
   )
 }
 
-export function isKitManifest(path: string, zones: Zones) {
+function isKitManifest(path: string, zones: Zones) {
   if (path === 'package.json') return true
   // Match zero-edit's App ownership rule. A protected_files entry alone does not make a Kit App.
   if (path.startsWith('apps/'))
@@ -43,17 +43,13 @@ const dependencySections = [
   'peerDependencies',
 ]
 // Names come from inherited manifests; only enforce the bounds needed for rendering.
-const dependencyName = /^[^\s\p{Cc}]{1,214}$/u
+// Dependabot interprets asterisks as wildcards even inside quoted YAML strings.
+const dependencyName = /^[^*\s\p{Cc}]{1,214}$/u
 
 function manifestObject(value: unknown, label: string): Record<string, unknown> {
   if (value === null || typeof value !== 'object' || Array.isArray(value))
     throw new Error(`${label} must be an object`)
   return value as Record<string, unknown>
-}
-
-function isRegistrySpec(spec: string) {
-  // npm: aliases are registry dependencies, tracked here by their declared names.
-  return spec.startsWith('npm:') || !(/[:/\\]/.test(spec) || /\.(?:tgz|tar(?:\.gz)?)$/i.test(spec))
 }
 
 const manifestPathspec = ':(glob)**/package.json'
@@ -90,11 +86,21 @@ function readKitManifest(root: string, path: string, blob: string) {
 function isRegistryDependency(spec: unknown, name: string, location: string) {
   if (typeof spec !== 'string') throw new Error(`${location}: ${name} must have a string spec`)
   const trimmed = spec.trim()
+  // npm: aliases are registry dependencies, tracked here by their declared names.
+  if (trimmed.startsWith('npm:')) return true
   if (trimmed.startsWith('catalog:'))
     throw new Error(
       `Kit manifest ${location}: ${name} uses a catalog reference; the Product Dependabot generator does not resolve catalogs`,
     )
-  return isRegistrySpec(trimmed)
+  if (/[:/\\]/.test(trimmed)) return false
+  if (
+    /^[~=<>*0-9^]|^v[0-9]/.test(trimmed) ||
+    /^[xX*](?:\.[xX*0-9]+)*$/.test(trimmed) ||
+    trimmed.includes('||') ||
+    trimmed.includes(' - ')
+  )
+    return true
+  return !/\.(?:tgz|tar(?:\.gz)?)$/i.test(trimmed)
 }
 
 function collectRegistryNames(manifest: Record<string, unknown>, path: string, names: Set<string>) {
@@ -109,21 +115,58 @@ function collectRegistryNames(manifest: Record<string, unknown>, path: string, n
   }
 }
 
-export function kitRegistryDependencyNames(root: string, zones: Zones, base: string) {
-  const isOwned = (path: string) => isKitManifest(path, zones)
-  requireInheritedManifests(root, base, isOwned)
+type ManifestEntry = { mode: string; blob: string; stage: string; path: string }
 
-  const names = new Set<string>()
+function parseManifestEntry(entry: string): ManifestEntry {
+  const [, mode, blob, stage, path] = /^(\d+) ([0-9a-f]+) (\d)\t(.+)$/s.exec(entry) ?? []
+  if (!path) throw new Error('malformed package.json index entry')
+  return { mode, blob, stage, path }
+}
+
+function readIndexedKitManifest(root: string, { path, stage, mode, blob }: ManifestEntry) {
+  if (stage !== '0' || (mode !== '100644' && mode !== '100755'))
+    throw new Error(`noncanonical Kit manifest: ${path}`)
+  validateManifestPath(root, path, 'Kit')
+  return readKitManifest(root, path, blob)
+}
+
+function workspaceGlobs(rootManifest: Record<string, unknown>) {
+  const workspaces = rootManifest.workspaces
+  const patterns =
+    workspaces === undefined || Array.isArray(workspaces)
+      ? workspaces
+      : manifestObject(workspaces, 'package.json workspaces').packages
+  if (patterns === undefined) return []
+  if (!Array.isArray(patterns) || patterns.some((value) => typeof value !== 'string' || !value))
+    throw new Error('package.json workspace patterns must be nonempty strings')
+  return patterns.map((pattern) => new Bun.Glob(pattern))
+}
+
+// The inherited index supplies the workspace layout and dependency declarations.
+export function* kitWorkspaceManifests(root: string, zones: Zones) {
   const entries = git(root, ['ls-files', '--stage', '-z', '--', manifestPathspec])
-  for (const entry of entries.split('\0')) {
-    if (!entry) continue
-    const [, mode, blob, stage, path] = /^(\d+) ([0-9a-f]+) (\d)\t(.+)$/s.exec(entry) ?? []
-    if (!path) throw new Error('malformed package.json index entry')
-    if (!isOwned(path)) continue
-    if (stage !== '0' || (mode !== '100644' && mode !== '100755'))
-      throw new Error(`noncanonical Kit manifest: ${path}`)
-    validateManifestPath(root, path, 'Kit')
-    collectRegistryNames(readKitManifest(root, path, blob), path, names)
+    .split('\0')
+    .filter(Boolean)
+    .map(parseManifestEntry)
+  const rootEntry = entries.find((entry) => entry.path === 'package.json')
+  if (!rootEntry) throw new Error('missing tracked Kit manifest: package.json')
+  const rootManifest = readIndexedKitManifest(root, rootEntry)
+  const globs = workspaceGlobs(rootManifest)
+  yield { path: rootEntry.path, manifest: rootManifest }
+  for (const entry of entries) {
+    const { path } = entry
+    if (path === rootEntry.path || !isKitManifest(path, zones)) continue
+    const directory = posix.dirname(path)
+    if (globs.some((glob) => glob.match(directory)))
+      yield { path, manifest: readIndexedKitManifest(root, entry) }
+  }
+}
+
+export function kitRegistryDependencyNames(root: string, zones: Zones, base: string) {
+  requireInheritedManifests(root, base, (path) => isKitManifest(path, zones))
+  const names = new Set<string>()
+  for (const { path, manifest } of kitWorkspaceManifests(root, zones)) {
+    collectRegistryNames(manifest, path, names)
   }
   return [...names].sort()
 }

@@ -13,8 +13,8 @@ import {
 import { dirname, join, resolve } from 'node:path'
 import { lifecycleFixtures } from './lib/lifecycle-self-test'
 import {
-  isKitManifest,
   kitRegistryDependencyNames,
+  kitWorkspaceManifests,
   productManifestDirectories,
   renderProductDependabot,
 } from './lib/product-dependabot'
@@ -35,6 +35,7 @@ const flags = ['--no-env-file', `--config=${gateConfig}`, '--no-install']
 const kit = 'go-silex/unkillable-kit'
 const product = 'example/product'
 const disabled = 'version: 2\nupdates: []\n'
+const fixtureManifest = 'packages/core/test/fixtures/dependencies/package.json'
 
 await lifecycleFixtures(
   import.meta.path,
@@ -146,17 +147,11 @@ await lifecycleFixtures(
       )
     }
 
-    suite.test('tracked Kit manifests do not use Bun catalog references', () => {
-      function kitGit(...args: string[]) {
-        const result = run('git', args, { cwd: root, env })
-        pass(result)
-        return result.stdout
-      }
-      const kitPolicy = JSON.parse(kitGit('show', `:${zones}`))
-      const manifests = kitGit('ls-files', '-z', '--', ':(glob)**/package.json')
-      for (const path of manifests.split('\0')) {
-        if (!(path && isKitManifest(path, kitPolicy))) continue
-        const manifest = JSON.parse(kitGit('show', `:${path}`))
+    suite.test('tracked Kit workspaces do not use Bun catalog references', () => {
+      const indexedPolicy = run('git', ['show', `:${zones}`], { cwd: root, env })
+      pass(indexedPolicy)
+      const kitPolicy = JSON.parse(indexedPolicy.stdout)
+      for (const { path, manifest } of kitWorkspaceManifests(root, kitPolicy)) {
         for (const section of [
           'dependencies',
           'devDependencies',
@@ -191,7 +186,7 @@ await lifecycleFixtures(
       `${JSON.stringify({
         dependencies: { shared: '1.0.0' },
         devDependencies: { '@kit-dev/lint': '^2' },
-        workspaces: ['apps/*', 'packages/*'],
+        workspaces: { packages: ['apps/*', 'packages/*'] },
       })}\n`,
     )
     write(
@@ -213,12 +208,18 @@ await lifecycleFixtures(
           optional: 'latest',
           'local-file': 'file:../local',
           'local-link': 'link:../local',
-          'git-only': 'org/repo',
+          'git-only': 'o/r',
+          'github-only': 'github:o/r',
+          'prerelease-tar': '^1.2.3-beta.tar',
           'tarball-upper': 'vendor.TAR.GZ',
           'tarball-short': 'x.tar',
         },
         peerDependencies: { peer: '*' },
       })}\n`,
+    )
+    write(
+      fixtureManifest,
+      '{"dependencies":{"fixture-only":"^1","fixture-catalog":"catalog:fixtures"}}\n',
     )
     write('bun.lock', 'lock baseline\n')
     git('init', '-q')
@@ -262,7 +263,7 @@ await lifecycleFixtures(
         pass(check())
       },
     )
-    suite.test('ignores cover only Kit registry names, from all dependency sections', () => {
+    suite.test('ignores cover registry names from Kit workspaces only', () => {
       const generated = readFileSync(join(repo, config), 'utf8')
       const ignore = generated.split('\n    ignore:\n')[1]
       const names = [
@@ -272,6 +273,7 @@ await lifecycleFixtures(
         'hono',
         'optional',
         'peer',
+        'prerelease-tar',
         'shared',
       ]
       assert.equal(
@@ -291,6 +293,16 @@ await lifecycleFixtures(
       write(untracked, '{"dependencies":{"untracked-only":"^4"}}\n')
       assert.deepEqual(kitRegistryDependencyNames(repo, policy, base), names)
       rmSync(join(repo, untracked))
+    })
+    suite.test('Kit fixture manifests are still protected from Product changes', () => {
+      branch('protected-fixture-manifest', () => {
+        pass(generate())
+        write(fixtureManifest, '{}\n')
+        assert.throws(
+          () => kitRegistryDependencyNames(repo, policy, base),
+          /protected Kit manifests must match the inherited baseline/,
+        )
+      })
     })
     suite.test('Kit upgrade requires committing the regenerated scan', () => {
       branch('kit-ignore-refresh', () => {
@@ -325,6 +337,7 @@ await lifecycleFixtures(
       ['json', '{', /cannot read Kit manifest packages\/core\/package.json/],
       ['section', '{"dependencies":[]}', /dependencies must be an object/],
       ['name', '{"dependencies":{"bad name":"^1"}}', /invalid package name "bad name"/],
+      ['wildcard', '{"dependencies":{"*":"^1"}}', /invalid package name "\*"/],
       ['spec', '{"peerDependencies":{"valid":1}}', /must have a string spec/],
     ] as const) {
       suite.test(`an inherited malformed manifest fails closed (${caseName})`, () => {
@@ -340,6 +353,12 @@ await lifecycleFixtures(
         })
       })
     }
+    suite.test('renderer rejects wildcard names even without manifest validation', () => {
+      assert.throws(
+        () => renderProductDependabot(['/apps/product-api'], ['*']),
+        /expected sorted unique Kit dependency names/,
+      )
+    })
     suite.test('Kit-owned dependency specs cannot reference Bun catalogs', () => {
       for (const spec of ['catalog:', 'catalog:tooling']) {
         branch(`kit-catalog-${spec === 'catalog:' ? 'default' : 'named'}`, () => {
