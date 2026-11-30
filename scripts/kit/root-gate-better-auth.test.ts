@@ -280,7 +280,9 @@ export function alternateIssuer(options) { return createBetterAuth(options) }
     'scripts/kit/deps-guard/lock.ts',
     'scripts/kit/deps-guard/json.ts',
     'scripts/kit/lib/jsonc-strict.ts',
+    'scripts/kit/lib/kit-apps.ts',
     'scripts/kit/lib/wrangler-d1.ts',
+    'scripts/kit/resolve-tree-identity.ts',
   ])
     copy(file)
   const provenance = 'scripts/kit/lock-provenance'
@@ -289,7 +291,12 @@ export function alternateIssuer(options) { return createBetterAuth(options) }
     'scripts/kit/test-coverage.ts',
     `if (process.env.COVERAGE_LIST_ONLY === '1') console.log('apps/product-fixture')\n`,
   )
-  json('config/kit/zero-edit-zones.json', { protected_prefixes: [] })
+  // Root validates the Kit App roster before its first task (ADR-0027 D3): one carried Kit App.
+  json('config/kit/zero-edit-zones.json', {
+    protected_prefixes: ['apps/kit-fixture/'],
+    omittable_apps: [],
+  })
+  json('apps/kit-fixture/package.json', { name: '@kit/fixture-app', private: true })
   json('package.json', {
     name: 'product-root-fixture',
     trustedDependencies: [],
