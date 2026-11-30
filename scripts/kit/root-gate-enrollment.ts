@@ -18,6 +18,11 @@ export function kitAppPrefixes(root: string): Set<string> {
   return apps
 }
 
+// ADR-0024 D2: a Product App is an apps/<name> workspace outside the protected Kit App prefixes.
+export function isProductApp(workspace: string, kitApps: Set<string>): boolean {
+  return /^apps\/[^/]+$/.test(workspace) && !kitApps.has(`${workspace}/`)
+}
+
 function requireAppScripts(manifest: string, workspace: string) {
   const pkg = JSON.parse(readFileSync(manifest, 'utf8')) as {
     scripts?: Record<string, unknown>
@@ -44,7 +49,7 @@ export function productAppWorkspaces(root: string): string[] {
   for (const entry of readdirSync(appsDir, { withFileTypes: true })) {
     if (!entry.isDirectory()) continue
     const workspace = `apps/${entry.name}`
-    if (kitApps.has(`${workspace}/`)) continue
+    if (!isProductApp(workspace, kitApps)) continue
     const manifest = join(root, workspace, 'package.json')
     if (!existsSync(manifest)) continue
     if (!discoversApps)

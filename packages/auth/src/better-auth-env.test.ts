@@ -94,7 +94,7 @@ describe('better-auth env helpers', () => {
 
   it('session cookie name falls back to kit default', () => {
     expect(sessionCookieNameFromEnv({})).toBe('kit_session')
-    expect(sessionCookieNameFromEnv({ SESSION_COOKIE_NAME: 'lgu_session' })).toBe('lgu_session')
+    expect(sessionCookieNameFromEnv({ SESSION_COOKIE_NAME: 'acme_session' })).toBe('acme_session')
   })
 
   it('dev fallbacks for unset secrets', () => {

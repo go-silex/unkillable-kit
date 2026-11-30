@@ -8,6 +8,59 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   a Sheet for long forms, and a Popover only for tiny anchored actions. Notes and tasks demonstrate
   the pattern, including `returnFocusRef` for triggers that do not receive focus on click.
 
+## unkillable-kit/v0.20.0 — 2026-11-30
+
+### Dependencies
+
+- Update `@cloudflare/workers-oauth-provider` to 1.4.0 in `@kit/mcp` and the MCP Example App
+  (go-silex/unkillable-kit#350). A new authorization from a client resolved from a Client ID
+  Metadata Document (CIMD) no longer revokes the User's earlier OAuth grants from that client:
+  that `client_id` is shared by every installation of the client, so an earlier OAuth grant may
+  belong to another device or agent still in use. A registered client still replaces the User's
+  earlier OAuth grant for that client and resource. A reauthorization test in `@kit/mcp` pins
+  both.
+- **Product action:** Raise the `@cloudflare/workers-oauth-provider` range of each App that
+  imports `@kit/mcp/hosted` to `^1.4.0` and regenerate the Product lock with Bun 1.4.5. Earlier
+  CIMD OAuth grants now persist until they are revoked or expire. A Product that relied on
+  reauthorization to retire them revokes them explicitly, as the `@kit/mcp` README describes
+  (`listUserGrants`, `revokeGrant`). A rollback to 1.3.x does not reliably make reauthorization
+  retire the CIMD OAuth grants that 1.4.0 wrote: revoke them explicitly there too.
+
+### Auth
+
+- Purge expired `rate_limit_buckets` rows for every key, including keys never charged again, such
+  as a third party's e-mail typed once (go-silex/unkillable-kit#238). `purgeExpiredRateLimits`
+  (`@kit/auth/repos/rate-limit`) deletes up to 500 rows per run whose window started 25 h ago or
+  more, off the request path; the Example and Starter APIs call it from an hourly Cron.
+  `assertRateLimit` now answers 500 for a window longer than 24 h (`RATE_LIMIT_MAX_WINDOW_MS`). No
+  D1 migration.
+- **Product action:** In each App that uses `assertRateLimit` or mounts Better Auth, add the
+  hourly schedule `"0 * * * *"` to the cron list in effect in each deployed environment:
+  `[triggers]` in its `wrangler.toml` and every `[env.<name>.triggers]` that replaces it, as the
+  Example API's `[env.production.triggers]` does. Keep the schedules already listed; staging keeps
+  `crons = []` unless it lists the purge. In the App's `scheduled` export, run
+  `await purgeExpiredRateLimits(createDb(env.DB, schema))` when `controller.cron` is
+  `'0 * * * *'`; an existing `scheduled` handler routes that schedule to the purge beside its
+  current work. See the D1 rate limit row of `docs/kit/product-consumer-contract.md`. A run deletes
+  up to 500 rows and may read the whole table: before enabling it or raising its frequency, check
+  that the account's D1 daily read and write allowance leaves room for it beside request traffic
+  and every Worker that shares the account. Move any `assertRateLimit` window over 24 h to 24 h or
+  less first.
+
+### CI
+
+- A Product coverage declaration names Product Apps only (ADR-0024 D2). `test:coverage` refuses a
+  line of `config/product/coverage-order.txt` that names any other workspace and a line of
+  `config/product/coverage-partitions.txt` that names a Kit App, in local runs, pushes, both
+  pull-request Coverage plans and the join (go-silex/unkillable-kit#294). Such a line let a
+  Product-only pull request change a Kit workspace's CI coverage topology without running it. A
+  package in a kit-mode clone no longer takes its tier from the Product file.
+- **Product action:** Only where a coverage declaration names a workspace this release refuses.
+  Before upgrading, remove each line of `config/product/coverage-partitions.txt` that names a Kit
+  App and each line of `config/product/coverage-order.txt` that names anything but a Product App.
+  A kit-mode clone that tiered a package in `coverage-order.txt` moves that tier to a `COVERAGE_*`
+  array in `scripts/kit/test-coverage.ts`. A Product without such lines has nothing to do.
+
 ## unkillable-kit/v0.19.0 — 2026-11-30
 
 ### Dependencies

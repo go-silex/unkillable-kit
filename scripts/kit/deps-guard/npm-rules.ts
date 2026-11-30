@@ -190,7 +190,7 @@ async function judgeChange(
 }
 
 const WRANGLER_DETAIL =
-  'wrangler: runtime types must be regenerated (`bun run types` in apps/example-api and apps/mcp-example); an operator-approved remediation PR then follows current-head proof, fresh independent review, CI and normal landing. This auto-merge guard remains WITHHOLD, and only a PASS restores automatic label eligibility'
+  'wrangler: runtime types must be regenerated: a maintainer replacement PR from the base branch runs `bun run types` in every Worker App that commits `worker-configuration.d.ts` (docs/kit/security-dependabot.md), then follows current-head proof, fresh independent review, CI and normal landing. This auto-merge guard remains WITHHOLD, and only a PASS restores automatic label eligibility'
 
 /** An advisory counts only when the bump makes things worse: it matches the new version and did not
  *  already match the version it replaces (a partial fix that stays inside an old range is no regression). */

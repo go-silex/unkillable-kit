@@ -83,7 +83,25 @@ function fields(raw: string): string[] {
     .filter(Boolean)
 }
 
-function declaredOrder() {
+type Ownership = (workspace: string) => boolean
+
+// ADR-0024 D2: Product files declare Product Apps only, so a Product-only change cannot reach a
+// Kit workspace's tier or partitions. Ownership is imported on demand, only when a Product file
+// exists: a tree without one still lists standalone, without the enrollment module.
+async function productOwnership(): Promise<Ownership> {
+  if (!(optionalStat(EXT_FILE) || optionalStat(PARTITIONS_FILE)))
+    return () => refuse('test-coverage: Product declarations appeared while resolving the bar')
+  try {
+    const { isProductApp, kitAppPrefixes } = await import('./root-gate-enrollment')
+    const kitApps = kitAppPrefixes(ROOT)
+    return (workspace) => isProductApp(workspace, kitApps)
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error)
+    return refuse(`test-coverage: cannot read Kit App ownership: ${reason}`)
+  }
+}
+
+function declaredOrder(isProductApp: Ownership) {
   let failed = false
   const origins = new Map<string, string>()
   const productTiers = { high: [] as string[], medium: [] as string[], lower: [] as string[] }
@@ -116,6 +134,10 @@ function declaredOrder() {
     if (tier !== 'high' && tier !== 'medium' && tier !== 'lower') {
       console.error(`✗ unknown tier "${tier}" at ${origin} (allowed: high, medium, lower)`)
       failed = true
+    } else if (!isProductApp(workspace)) {
+      console.error(`✗ ${origin}: ${workspace} is not a Product App`)
+      console.error(`  → only Product Apps take a tier here; Kit tiers live in ${SELF}`)
+      failed = true
     } else if (declare(workspace, origin)) productTiers[tier].push(workspace)
   }
   const order = [
@@ -129,8 +151,8 @@ function declaredOrder() {
   return { order, origins, failed }
 }
 
-function resolveOrder(): { order: string[]; origins: Map<string, string> } {
-  const { order, origins, failed: declarationFailed } = declaredOrder()
+function resolveOrder(isProductApp: Ownership): { order: string[]; origins: Map<string, string> } {
+  const { order, origins, failed: declarationFailed } = declaredOrder(isProductApp)
   let failed = declarationFailed
   const discovered = discoverWorkspaces()
   if (!discovered.length)
@@ -139,7 +161,7 @@ function resolveOrder(): { order: string[]; origins: Map<string, string> } {
     if (origins.has(workspace)) continue
     console.error(`✗ unknown workspace: ${workspace} declares test:coverage but has no risk tier`)
     console.error(
-      `  → add "<high|medium|lower> ${workspace}" to ${EXT_FILE} (kit workspaces: the COVERAGE_* tiers in ${SELF})`,
+      `  → a Product App: add "<high|medium|lower> ${workspace}" to ${EXT_FILE}; a Kit workspace: a COVERAGE_* tier in ${SELF}`,
     )
     failed = true
   }
@@ -159,9 +181,9 @@ function resolveOrder(): { order: string[]; origins: Map<string, string> } {
   return { order, origins }
 }
 
-function partitions(origins: Map<string, string>): Map<string, string> {
+function partitions(origins: Map<string, string>, isProductApp: Ownership): Map<string, string> {
   const counts = new Map<string, string>()
-  function declare(raw: string): void {
+  function declare(raw: string, product: boolean): void {
     const parts = fields(raw)
     if (!parts.length) return
     if (parts.length !== 2) refuse('test-coverage: malformed partition declaration')
@@ -175,14 +197,19 @@ function partitions(origins: Map<string, string>): Map<string, string> {
     ) {
       refuse(`test-coverage: invalid, duplicate, or stale partition: ${workspace} ${count}`)
     }
+    if (product && !isProductApp(workspace)) {
+      refuse(
+        `test-coverage: ${PARTITIONS_FILE} declares Product Apps only, not ${workspace}; Kit partitions live in ${SELF}`,
+      )
+    }
     counts.set(workspace, count)
   }
-  for (const entry of COVERAGE_PARTITIONS) declare(entry)
+  for (const entry of COVERAGE_PARTITIONS) declare(entry, false)
   const product = optionalStat(PARTITIONS_FILE)
   if (product) {
     if (!product.isFile()) refuse('test-coverage: invalid partitions file')
     for (const raw of readFileSync(PARTITIONS_FILE, 'utf8').replaceAll('\0', '').split('\n'))
-      declare(raw)
+      declare(raw, true)
   }
   return counts
 }
@@ -350,8 +377,9 @@ async function main(): Promise<void> {
     console.log(kitOrder.join('\n'))
     return
   }
-  const resolved = resolveOrder()
-  const counts = partitions(resolved.origins)
+  const isProductApp = await productOwnership()
+  const resolved = resolveOrder(isProductApp)
+  const counts = partitions(resolved.origins, isProductApp)
   let { order } = resolved
   if (env.COVERAGE_LIST_PARTS === '1') {
     for (const workspace of order) {

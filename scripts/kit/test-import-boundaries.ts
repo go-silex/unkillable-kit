@@ -108,21 +108,21 @@ try {
   // --- R5 product Worker API ↛ @kit/auth/react ---
   const r5prod = join(tmp, 'r5prod')
   seedWorkspace(r5prod)
-  put(r5prod, 'apps/lgu-api/package.json', '{ "name": "@gosilex/lgu-api", "private": true }\n')
+  put(r5prod, 'apps/product-api/package.json', '{ "name": "@acme/product-api", "private": true }\n')
   put(
     r5prod,
-    'apps/lgu-api/src/bad-auth-react.ts',
+    'apps/product-api/src/bad-auth-react.ts',
     "import { ForgotPasswordForm } from '@kit/auth/react'\n",
   )
-  assertCase('5b R5 product-api→auth/react → 1', 1, r5prod, 'R5 apps/lgu-api')
+  assertCase('5b R5 product-api→auth/react → 1', 1, r5prod, 'R5 apps/product-api')
 
   // --- SPA product web MAY import @kit/auth/react ---
   const r5web = join(tmp, 'r5web')
   seedWorkspace(r5web)
-  put(r5web, 'apps/lgu-web/package.json', '{ "name": "@gosilex/lgu-web", "private": true }\n')
+  put(r5web, 'apps/product-web/package.json', '{ "name": "@acme/product-web", "private": true }\n')
   put(
     r5web,
-    'apps/lgu-web/src/ok-auth-react.ts',
+    'apps/product-web/src/ok-auth-react.ts',
     "import { ForgotPasswordForm } from '@kit/auth/react'\n",
   )
   assertCase('5c product-web→auth/react allowed → 0', 0, r5web)

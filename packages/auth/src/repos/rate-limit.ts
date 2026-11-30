@@ -1,5 +1,5 @@
 import { AppError } from '@kit/core'
-import { sql } from 'drizzle-orm'
+import { lte, sql } from 'drizzle-orm'
 import { rateLimitBuckets } from '../tenancy-schema'
 import type { KitRepoDb } from './db-type'
 
@@ -14,13 +14,29 @@ import type { KitRepoDb } from './db-type'
  * - Multi-isolate safety comes from D1, not process memory.
  * - Floor windows allow ~2× the limit across a boundary (not a sliding Map).
  * - Fail-closed: D1 errors → AppError.internal (500), never skip the limit.
+ * - Windows are capped at `RATE_LIMIT_MAX_WINDOW_MS`, so `purgeExpiredRateLimits` knows when a
+ *   row has expired: a row does not store its window length.
  *
  * Escape hatch (not implemented): KV or Cloudflare Rate Limiting binding.
  */
 
+/** Longest window `assertRateLimit` accepts (24 h). */
+export const RATE_LIMIT_MAX_WINDOW_MS = 24 * 60 * 60 * 1000
+
+/**
+ * Window-start age from which the purge deletes a row (25 h): the longest window plus one hour, so
+ * the purge leaves a window alone for an hour after it ends, for a charge that read the clock
+ * before the end. The per-key cleanup in `assertRateLimit` does not wait.
+ */
+export const RATE_LIMIT_PURGE_AGE_MS = RATE_LIMIT_MAX_WINDOW_MS + 60 * 60 * 1000
+
+/** Rows one purge run deletes at most, in one statement. */
+export const RATE_LIMIT_PURGE_MAX_ROWS = 500
+
 /**
  * Fail closed when `limit` hits occur within the current window for `key`.
  * Throws `AppError.rateLimited` (429) with `retryAfterSeconds` for remaining window.
+ * A `windowMs` above `RATE_LIMIT_MAX_WINDOW_MS` is a configuration error (500).
  */
 export async function assertRateLimit(
   db: KitRepoDb,
@@ -28,7 +44,7 @@ export async function assertRateLimit(
   limit: number,
   windowMs: number,
 ): Promise<void> {
-  if (limit < 1 || windowMs < 1) {
+  if (limit < 1 || windowMs < 1 || windowMs > RATE_LIMIT_MAX_WINDOW_MS) {
     throw AppError.internal('Invalid rate limit configuration')
   }
   const now = Date.now()
@@ -67,6 +83,30 @@ export async function assertRateLimit(
     if (err instanceof AppError) throw err
     throw AppError.internal('Rate limit store unavailable')
   }
+}
+
+/**
+ * Delete expired rows of every key, including keys never charged again, for a scheduled handler.
+ *
+ * Deletes rows whose window started `RATE_LIMIT_PURGE_AGE_MS` ago or more, at most
+ * `RATE_LIMIT_PURGE_MAX_ROWS` per run in one statement; a live window is never deleted. A run that
+ * reaches that bound (`capped`) logs `rate_limit_purge_capped` and may leave expired rows to the
+ * next run. Each run sweeps the current table and keeps no progress. D1 errors propagate.
+ */
+export async function purgeExpiredRateLimits(
+  db: KitRepoDb,
+): Promise<{ deleted: number; capped: boolean }> {
+  const expired = db
+    .select({ rowid: sql`rowid` })
+    .from(rateLimitBuckets)
+    .where(lte(rateLimitBuckets.windowStartMs, Date.now() - RATE_LIMIT_PURGE_AGE_MS))
+    .limit(RATE_LIMIT_PURGE_MAX_ROWS)
+  const result = await db.delete(rateLimitBuckets).where(sql`rowid IN ${expired}`).run()
+  const deleted = result.meta.changes
+  const capped = deleted === RATE_LIMIT_PURGE_MAX_ROWS
+  if (capped)
+    console.warn(JSON.stringify({ level: 'warn', msg: 'rate_limit_purge_capped', deleted }))
+  return { deleted, capped }
 }
 
 /** Strict dotted-decimal IPv4, without URL's shorthand, octal or hexadecimal forms. */
