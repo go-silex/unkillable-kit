@@ -94,7 +94,7 @@
     "test:release-prepare": "bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install run --preload ./scripts/kit/lib/hermetic-git-preload.ts scripts/kit/test-release-prepare.ts",
     "check:bar-ssot": "bash scripts/kit/check-bar-ssot.sh",
     "test:bar-ssot": "bash scripts/kit/test-check-bar-ssot.sh",
-    "test:root-gate": "bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install run --preload ./scripts/kit/lib/hermetic-git-preload.ts scripts/kit/root-gate.test.ts",
+    "test:root-gate": "bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install run --preload ./scripts/kit/lib/hermetic-git-preload.ts scripts/kit/root-gate-env.test.ts && bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install run --preload ./scripts/kit/lib/hermetic-git-preload.ts scripts/kit/root-gate.test.ts",
     "test:ci-preflight": "bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install run --preload ./scripts/kit/lib/hermetic-git-preload.ts scripts/kit/ci-preflight.test.ts",
     "test:ci-join-no-node": "bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install run --preload ./scripts/kit/lib/hermetic-git-preload.ts scripts/kit/ci-join-no-node.test.ts",
     "test:root-gate-ci-context": "bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install run --preload ./scripts/kit/lib/hermetic-git-preload.ts scripts/kit/root-gate-ci-context.test.ts",
