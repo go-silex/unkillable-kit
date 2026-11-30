@@ -22,7 +22,7 @@
  * Env: IMPORT_BOUNDARY_ROOT — override monorepo root (self-test harness).
  * Exit: 0 clean · 1 violations · 2 bad exemptions config
  */
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { dirname, join, normalize, posix, relative, resolve, sep } from 'node:path'
 import { kitAppNames } from './lib/kit-apps'
 
@@ -41,8 +41,11 @@ const SKIP_DIRS = new Set([
   '.turbo',
   'build',
 ])
-/** Build outputs sit at a Package root; deeper, a directory with one of these names is source. */
-const ARTIFACT_DIRS = new Set(['dist', 'build', 'coverage'])
+// R7 skips only the directories `.gitignore` keeps untracked: `build/` is not one of them.
+const R7_SKIP_DIRS = new Set([...SKIP_DIRS].filter((dir) => dir !== 'build'))
+// A network URL names no checkout file; a `file:` URL is read as the path it holds. A bounded
+// scheme keeps the scan linear on long lines.
+const NETWORK_URL = /\b(?!file:)[a-z][a-z0-9+.-]{0,31}:\/\/[^\s'"`]*/gi
 
 /** Bare specifiers forbidden under apps/example-web (R4). */
 const WORKER_BAR_IMPORTS = new Set(['cloudflare:workers', 'cloudflare:email'])
@@ -77,12 +80,7 @@ function isCodeFile(name: string): boolean {
   return dot >= 0 && CODE_EXT.has(name.slice(dot))
 }
 
-function walkSources(
-  dir: string,
-  out: string[],
-  accept = isSourceFile,
-  skip = (ent: string, _parent: string) => SKIP_DIRS.has(ent),
-): void {
+function walkSources(dir: string, out: string[], accept = isSourceFile, skip = SKIP_DIRS): void {
   if (!existsSync(dir)) return
   let entries: string[]
   try {
@@ -91,7 +89,7 @@ function walkSources(
     return
   }
   for (const ent of entries) {
-    if (skip(ent, dir)) continue
+    if (skip.has(ent)) continue
     const abs = join(dir, ent)
     let st: ReturnType<typeof statSync>
     try {
@@ -106,33 +104,32 @@ function walkSources(
 
 /**
  * R7: a literal path into `apps/<kit app>` (ADR-0027 D9): after normalization it starts at the Kit
- * root, after `/` or `../` steps. So `apps//x`, `apps/./x`, `apps/y/../x` and `../../apps/x` name
- * `apps/x`; a URL path such as `https://h/v1/apps/x` or a Package-local `./fixtures/apps/x` does not.
+ * root, directly, after `/` or `../` steps, or after the checkout's absolute path. So `apps//x`,
+ * `apps/./x`, `apps/y/../x` and `../../apps/x` name `apps/x`; a network URL or a Package-local
+ * `./fixtures/apps/x` does not. Lexical: a path built at runtime or escaped escapes it.
  */
 function kitAppPathViolations(root: string, kitApps: string[]): Violation[] {
   const names = kitApps.map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')
   const kitApp = new RegExp(`^(?:/|(?:\\.\\./)*)(apps/(?:${names}))(?:/|$)`)
-  const packages = join(root, 'packages')
+  const checkout = `${realpathSync(root).split(sep).join('/')}/`
+  const kitAppIn = (text: string): string | undefined => {
+    for (const [run] of text.replace(NETWORK_URL, ' ').matchAll(/[\w./-]+/g)) {
+      if (!run.includes('apps/')) continue
+      const path = posix.normalize(run)
+      const hit = kitApp.exec(path.startsWith(checkout) ? path.slice(checkout.length) : path)?.[1]
+      if (hit) return hit
+    }
+  }
   const files: string[] = []
-  walkSources(
-    packages,
-    files,
-    isCodeFile,
-    (ent, parent) =>
-      SKIP_DIRS.has(ent) && (!ARTIFACT_DIRS.has(ent) || dirname(parent) === packages),
-  )
+  walkSources(join(root, 'packages'), files, isCodeFile, R7_SKIP_DIRS)
   const violations: Violation[] = []
   for (const abs of files) {
     const file = relPosix(root, abs)
     readFileSync(abs, 'utf8')
       .split('\n')
       .forEach((text, i) => {
-        for (const [run] of text.matchAll(/[\w./-]+/g)) {
-          const hit = run.includes('apps/') && kitApp.exec(posix.normalize(run))?.[1]
-          if (!hit) continue
-          violations.push({ file, line: i + 1, specifier: hit, rule: 'R7' })
-          return
-        }
+        const hit = kitAppIn(text)
+        if (hit) violations.push({ file, line: i + 1, specifier: hit, rule: 'R7' })
       })
   }
   return violations

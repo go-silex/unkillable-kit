@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { chomp, createSuite, run, tempDir } from './lib/self-test'
 
@@ -481,12 +481,20 @@ import '@kit/core/tool/exact'
     'packages/core/src/build/reader.test.ts',
     "const toml = new URL('../../../../apps/starter-api/wrangler.toml', import.meta.url)\n",
   )
+  put(r7spelled, 'packages/core/build/fixture.ts', "export const app = '../../apps/starter-api'\n")
+  put(
+    r7spelled,
+    'packages/core/src/checkout.test.ts',
+    `const toml = new URL('file://${realpathSync(r7spelled)}/apps/starter-api/wrangler.toml')\n`,
+  )
   for (const [name, marker] of [
     ['doubled slash', 'R7 packages/core/src/manifest.test.ts:1 → apps/starter-api$'],
     ['dot segment', 'R7 packages/core/src/manifest.test.ts:2 → apps/starter-api$'],
     ['parent segment', 'R7 packages/core/src/manifest.test.ts:3 → apps/starter-api$'],
     ['.cjs helper', 'R7 packages/core/test/helper.cjs:1 → apps/starter-api$'],
     ['nested build directory', 'R7 packages/core/src/build/reader.test.ts:1 → apps/starter-api$'],
+    ['Package build directory', 'R7 packages/core/build/fixture.ts:1 → apps/starter-api$'],
+    ['file URL into the checkout', 'R7 packages/core/src/checkout.test.ts:1 → apps/starter-api$'],
   ])
     assertCase(`11f R7 ${name} names the Kit App → 1`, 1, r7spelled, marker)
   const r7ok = join(tmp, 'r7ok')
@@ -500,13 +508,15 @@ import '@kit/core/tool/exact'
       "const longer = 'apps/example-api-fixture/x'",
       "const prefixed = 'myapps/example-api'",
       "const url = 'https://service.test/v1/apps/starter-api/jobs'",
+      "const ipv6 = new URL('http://[::1]/apps/starter-api/jobs')",
+      "const host = 'https://apps/starter-api'",
       "const local = new URL('./fixtures/apps/starter-api/seed.sql', import.meta.url)",
       '',
     ].join('\n'),
   )
   put(r7ok, 'packages/core/dist/index.js', "// built from '../../apps/example-api/x'\n")
   put(r7ok, 'packages/core/coverage/sorter.js', "// '../../apps/example-api/x'\n")
-  assertCase('11d R7 synthetic, Product, URL, local and build-output paths → 0', 0, r7ok)
+  assertCase('11d R7 synthetic, Product, network URL, local and ignored paths → 0', 0, r7ok)
   rmSync(join(r7ok, 'config/kit/zero-edit-zones.json'))
   assertCase('11e R7 without zones fails closed → 2', 2, r7ok, 'zero-edit-zones.json')
 } finally {
