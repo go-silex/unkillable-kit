@@ -10,7 +10,11 @@ Shared **shadcn Base UI** primitives for Chemin A apps. Product branding does **
 
 ## Theme
 
-From `@kit/ui`, import `ThemeProvider`, `useTheme`, and `Theme`. Wrap the App with `<ThemeProvider storageKey="kit.theme">` using an App-owned key. `useTheme()` returns `theme` (`light`, `dark`, `system`), `setTheme`, and the resolved theme. The provider toggles root `.dark` and tracks system changes in `system` mode. Invalid or inaccessible storage uses `system`, which resolves to `light` without a system preference.
+From `@kit/ui`, import `ThemeProvider`, `useTheme`, and `Theme`. Wrap the App with
+`<ThemeProvider storageKey="kit.theme">` using an App-owned key. `useTheme()` returns `theme`
+(`light`, `dark`, `system`), `setTheme`, and the resolved theme. The provider toggles root
+`.dark` and tracks system changes in `system` mode. Invalid or inaccessible storage uses
+`system`, which resolves to `light` without a system preference.
 
 The Example App’s `public/theme-boot.js` uses `kit.theme` before React mounts; match the provider’s key and theme rules.
 
@@ -28,6 +32,9 @@ Keep branding and shells in the App; release notes use `@kit/changelog` behind A
 - Empty lists: `Empty` with `EmptyHeader`, `EmptyMedia` and `EmptyTitle`.
 - Selects: Base UI `Select` with `items`, not native `<select>`.
 - Forms: TanStack Form, Zod (`lib/schemas.ts`) and Kit `Field`.
+- Create from the owning screen in an overlay, never a standalone create screen. Use a Dialog for
+  short forms, a Sheet for long forms, and a Popover only for tiny anchored actions. Exceptions:
+  public sign-up, emailed invitation acceptance, and immediate actions.
 - i18n: App catalogs (`src/messages/*`); `LocaleSwitcher` uses `createI18n` locales and hides for one locale.
 - Local D1 seed: `bun run db:seed` after `db:migrate`; reapplies SQL only if `d1_migrations` is missing.
 
@@ -37,6 +44,17 @@ See `packages/ui/src/index.ts` and the catalogue for exports.
 `Tabs` + `TabsList` + `TabsTrigger` + `TabsContent` switch local panels.
 Set `activateOnFocus={false}` on `TabsList` for manual activation.
 Pass App i18n labels: `PasswordInput` `showPasswordLabel`/`hidePasswordLabel`; `DialogContent`, `DialogFooter`, `SheetContent` `closeLabel`; `Sidebar` `mobileTitle`/`mobileDescription`; `SidebarTrigger`, `SidebarRail` `toggleLabel`.
+
+`FormOverlay` is a controlled Dialog (default) or Sheet. It focuses the first field on open and
+confirms before discarding a dirty draft. While saving it keeps focus inside the overlay and locks
+editing without omitting fields from `FormData`. On refusal it focuses the first invalid field, or
+returns focus to the previous control. Pass the opener's `returnFocusRef` to restore focus on close
+even if clicking it did not focus it. The App owns the draft and handles submit results, including
+field errors and the form-level `error`. Use `confirmDiscard` to supply an App confirmation host
+instead of the built-in AlertDialog.
+
+Supply App i18n `labels`: `submit`, optional `pending`, `cancel`, `close`, `discardTitle`,
+`discardDescription`, `discardConfirm`, and `discardKeep`.
 
 ### Tasks-related primitives (shadcn, 2026-08)
 

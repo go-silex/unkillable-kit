@@ -89,11 +89,6 @@
     "maxLineBytes": 1657,
     "fileBytes": 171936
   },
-  "docs/kit/security-dependabot.md": {
-    "overLimitLines": 8,
-    "maxLineBytes": 732,
-    "fileBytes": 23198
-  },
   "docs/kit/standards/stack.md": {
     "overLimitLines": 50,
     "maxLineBytes": 867,
@@ -128,10 +123,5 @@
     "overLimitLines": 2,
     "maxLineBytes": 539,
     "fileBytes": 4345
-  },
-  "docs/kit/ui-kit.md": {
-    "overLimitLines": 1,
-    "maxLineBytes": 421,
-    "fileBytes": 10475
   }
 }

@@ -12,6 +12,10 @@ supersedes_notes: >
   2026-11-30: ADR-0027 tranche 0 — D3, the anti-pattern and the non-goal name
   `packages/db/kit-schema/*` as the Kit SQL source; the example-api journal keeps
   byte-identical copies.
+  2026-11-30: go-silex/unkillable-kit#388 — the problem, D4 and the consequences
+  say which copy holds the SQL bytes: the catalog names files under
+  `source_root`, a new Kit module is written in the source, then copied into the
+  journal, and Products edit neither. No decision changed.
 related:
   - docs/kit/architecture/adr/0001-primary-axis-packages-compose-apps.md
   - docs/kit/product-consumer-contract.md
@@ -28,7 +32,7 @@ Operator how-to: [`docs/kit/kit-schema-sync.md`](../../kit-schema-sync.md).
 
 ## Problem
 
-`apps/example-api` is three things at once:
+When this ADR was decided, `apps/example-api` was three things at once:
 
 | Role                | What it is                                  | What products inferred                   |
 | ------------------- | ------------------------------------------- | ---------------------------------------- |
@@ -41,6 +45,8 @@ That inference is false. **D1’s journal is the filename.** Wrangler records `0
 For example, a product might copy migrations 0001–0008, use 0009 onward for its domain, and later need a kit migration numbered 0009. Copying that kit file into the same journal would collide with the existing local migration number.
 
 Code clone has the same shape: `example-api/src/lib/better-auth.ts` (`createBetterAuth`, `first_login` hook, email-port) is **app glue**, not a package. Products that copied it port the file on every kit merge.
+
+Since ADR-0027 tranche 0, the Kit SQL source is `packages/db/kit-schema/`; the `example-api` journal holds byte-identical copies, not the source (D3).
 
 ## Decision
 
@@ -101,7 +107,7 @@ bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install scripts/kit
 | Never       | Rewrite an applied file · reuse a local `NNNN` · edit `d1_migrations`                                                              |
 | Hash change | If a **published** module `id` changes bytes → **fail**. Add a **new** `id` (new source file). Do not mutate the old id            |
 
-The catalog `config/kit/kit-schema-modules.json` maps each set to its ids and applied files; this ADR keeps no copy.
+The catalog `config/kit/kit-schema-modules.json` maps each set to its ids and their files under `source_root` (`packages/db/kit-schema/`), which the `example-api` journal copies byte for byte under the same names; this ADR keeps no copy.
 
 ### D5 — Product SQL numbering
 
@@ -133,8 +139,8 @@ SQL identity is still D1–D5 (this ADR). D6 does **not** move applied SQL into 
 ## Consequences
 
 - Second product compose (ADR-0001 test) does not fork D1 numbers.
-- Kit can add 0009+ in example-api; products already on 0009-domain still append via sync.
-- Manifest is an allowed product file (zero-edit free). Products **must not** edit `apps/example-api/migrations`.
+- The Kit can add 0009+ modules: it writes their bytes in the source `packages/db/kit-schema/` and copies them unchanged into the `example-api` journal. Products already on 0009-domain still append via sync.
+- Manifest is an allowed product file (zero-edit free). Products **must not** edit the Kit SQL source in `packages/db/kit-schema/` or its journal copies in `apps/example-api/migrations/`.
 - A set that was never recorded in manifest `sets` is not a “stay current” obligation. A set that is recorded is: new catalog ids of that set are part of default sync. To leave a set, delete it from `sets` (applied module rows stay; new ids of that set are not applied).
 
 ## Anti-patterns

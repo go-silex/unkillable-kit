@@ -31,7 +31,7 @@ import {
   useTable,
 } from '@tanstack/react-table'
 import { Plus, Trash2 } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { type MouseEventHandler, useMemo, useState } from 'react'
 import { apiErrorToMessage } from '../lib/api'
 import { useLocale } from '../lib/locale'
 import type { Note, NotesQuery } from '../lib/notes'
@@ -58,7 +58,7 @@ export function NotesTable({
   selectedNoteId?: string
   notes: NotesQuery
   onDelete: (note: Note) => void
-  onCreate: () => void
+  onCreate: MouseEventHandler<HTMLButtonElement>
 }) {
   const { m } = useLocale()
   const [globalFilter, setGlobalFilter] = useState('')

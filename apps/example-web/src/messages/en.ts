@@ -1,10 +1,12 @@
 import { changelogEn } from './changelog-catalog'
 import { flowsEn } from './flows-catalog'
+import { formOverlayEn } from './form-overlay-catalog'
 import { foundationsEn } from './foundations-catalog'
 import type { Messages } from './fr'
 import { impersonationEn } from './impersonation-catalog'
 import { keysEn } from './keys-catalog'
 export const en: Messages = {
+  ...formOverlayEn,
   ...foundationsEn,
   ...impersonationEn,
   ...keysEn,
