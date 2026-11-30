@@ -33,6 +33,11 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   directory named `build`, `dist`, `coverage`, `.turbo`, `.wrangler` or `node_modules`, run
   `bun run import-boundary` after the upgrade. Fix any import it reports; if those files are
   generated output, ignore them in `.gitignore` and stop tracking them with `git rm --cached`.
+- `bun run test:ci-join-no-node` no longer fails in a Product clone whose `bun.lock` holds a
+  source listed only in `config/product/lock-policy.json` (go-silex/unkillable-kit#395). Its
+  fixture judged that lock as a Kit tree. The fixture now carries the Product lock policy for the
+  Root gate's offline check, without the release-age excludes a Kit tree refuses there, and runs
+  the registry check on the clone itself, as CI does. Products need no action.
 
 ### Kit schema
 

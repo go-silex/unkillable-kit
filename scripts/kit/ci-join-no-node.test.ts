@@ -120,6 +120,21 @@ function fixture(): CheckoutIdentity {
     mkdirSync(dirname(target), { recursive: true })
     copyFileSync(join(source, path), target)
   }
+  // A Product clone's bun.lock may hold sources that only its Product lock policy lists. The
+  // fixture stays a Kit tree, whose release-age excludes live in bunfig.toml alone; the Root
+  // gate's offline lock check reads none, so the copy leaves them out.
+  const productPolicy = 'config/product/lock-policy.json'
+  if (existsSync(join(source, productPolicy))) {
+    const policy = JSON.parse(readFileSync(join(source, productPolicy), 'utf8'))
+    write(
+      join(checkout, productPolicy),
+      JSON.stringify(
+        Object.fromEntries(
+          Object.entries(policy).filter(([key]) => key !== 'minimumReleaseAgeExcludes'),
+        ),
+      ),
+    )
+  }
   for (const app of readKitRoster(checkout).apps) {
     write(
       join(checkout, 'apps', app, 'package.json'),
@@ -163,6 +178,9 @@ function verifyCoveragePlan(git: CheckoutIdentity) {
         BASE_SHA: git.GITHUB_SHA,
         HEAD_SHA: git.GITHUB_SHA,
         KIT_MAIN_PUSH: 'false',
+        // The registry check reads release-age excludes, which a Product keeps in its lock
+        // policy: judge the source's lock in the source tree, under its own marker, as CI does.
+        ...(step.name === 'Check lock registry provenance' && { LOCK_PROVENANCE_ROOT: source }),
       }),
       `coverage plan: ${step.id ?? step.name}`,
     )
