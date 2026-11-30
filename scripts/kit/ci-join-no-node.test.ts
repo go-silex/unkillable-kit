@@ -18,6 +18,7 @@ import { toolingShardTasks } from './root-gate-tooling'
 
 const source = resolve(import.meta.dirname, '../..')
 const productApp = 'apps/gate-product-api'
+const marker = 'config/product/inheritance.json'
 type Step = { id?: string; name?: string; run?: string; uses?: string }
 const { jobs } = Bun.YAML.parse(readFileSync(join(source, '.github/workflows/ci.yml'), 'utf8')) as {
   jobs: Record<'ci' | 'coverage-plan', { steps: Step[] }>
@@ -120,20 +121,14 @@ function fixture(): CheckoutIdentity {
     mkdirSync(dirname(target), { recursive: true })
     copyFileSync(join(source, path), target)
   }
-  // A Product clone's bun.lock may hold sources that only its Product lock policy lists. The
-  // fixture stays a Kit tree, whose release-age excludes live in bunfig.toml alone; the Root
-  // gate's offline lock check reads none, so the copy leaves them out.
-  const productPolicy = 'config/product/lock-policy.json'
-  if (existsSync(join(source, productPolicy))) {
-    const policy = JSON.parse(readFileSync(join(source, productPolicy), 'utf8'))
-    write(
-      join(checkout, productPolicy),
-      JSON.stringify(
-        Object.fromEntries(
-          Object.entries(policy).filter(([key]) => key !== 'minimumReleaseAgeExcludes'),
-        ),
-      ),
-    )
+  // This fixture is a Kit tree. A Product clone's bun.lock also holds its own Apps and the sources,
+  // registries and release-age excludes that only its Product files admit: take the lock of the
+  // Kit commit the clone inherits, which matches the Kit inputs copied above.
+  if (existsSync(join(source, marker))) {
+    const { upstreamCommit } = JSON.parse(readFileSync(join(source, marker), 'utf8'))
+    const lock = command(['git', 'cat-file', 'blob', `${upstreamCommit}:bun.lock`], source)
+    checked(lock, 'inherited Kit bun.lock')
+    write(join(checkout, 'bun.lock'), lock.stdout)
   }
   for (const app of readKitRoster(checkout).apps) {
     write(
@@ -178,9 +173,6 @@ function verifyCoveragePlan(git: CheckoutIdentity) {
         BASE_SHA: git.GITHUB_SHA,
         HEAD_SHA: git.GITHUB_SHA,
         KIT_MAIN_PUSH: 'false',
-        // The registry check reads release-age excludes, which a Product keeps in its lock
-        // policy: judge the source's lock in the source tree, under its own marker, as CI does.
-        ...(step.name === 'Check lock registry provenance' && { LOCK_PROVENANCE_ROOT: source }),
       }),
       `coverage plan: ${step.id ?? step.name}`,
     )
@@ -310,7 +302,6 @@ function verify(mode: 'Kit' | 'Product', git: CheckoutIdentity) {
 }
 
 const omittable = ['example-web', 'mcp-example', 'starter-api', 'starter-web']
-const marker = 'config/product/inheritance.json'
 const omission = (apps: string[]) => JSON.stringify({ version: 1, apps })
 const declaration = join(checkout, OMISSION_FILE)
 const joinArgs = (receipts: string) => [
