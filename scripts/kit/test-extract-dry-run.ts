@@ -405,9 +405,9 @@ export type F = import('@kit/changelog').F
   )
 }
 
-function checkBanlistEntryAlias(logicalTarget: string, expect: Expect) {
+function checkBanlistEntryAlias(dir: string, expect: Expect) {
   if (process.platform !== 'linux') return
-  const alias = join(logicalTarget, 'scripts/kit/check-banned-strings.ts')
+  const alias = join(dir, 'scripts/kit/check-banned-strings.ts')
   mkdirSync(resolve(alias, '..'), { recursive: true })
   symlinkSync(ban, alias)
   const runAlias = (override: string) =>
@@ -425,7 +425,7 @@ function checkBanlistEntryAlias(logicalTarget: string, expect: Expect) {
   )
   expect(
     'banlist permits an explicit root when launched through a cross-root script symlink',
-    () => runAlias(logicalTarget),
+    () => runAlias(dir),
     1,
     /packages\/leak\.ts:1:share-mcp\nBANLIST HIT: pattern \/share-mcp\/ under packages/,
   )
@@ -467,6 +467,43 @@ function checkBanlistCdpath(cwd: string, tmp: string, expect: Expect) {
       0,
       /check-banned-strings: OK/,
       /BANLIST HIT:/,
+    )
+  }
+}
+
+function checkBanlistPhysicalMode(logical: string, target: string, expect: Expect) {
+  const physical = 'braceexpand:physical'
+  const absolute = `${logical}/link/../target`
+  const relative = 'link/../target'
+  const runWithOptions = (dir: string, shellopts: string | undefined) =>
+    run(process.execPath, [...gate.flags, ban], {
+      cwd: logical,
+      env: { ...env, PWD: logical, ZERO_EDIT_ROOT: dir, SHELLOPTS: shellopts },
+      mergeOutput: true,
+    })
+  for (const [label, dir] of [
+    ['absolute', absolute],
+    ['relative', relative],
+  ] as const) {
+    expect(
+      `banlist refuses an ambiguous ${label} root under SHELLOPTS=physical`,
+      () => runWithOptions(dir, physical),
+      1,
+      /check-banned-strings: cannot enter root: ambiguous under SHELLOPTS=physical; use an absolute path without \.\./,
+      /BANLIST HIT|check-banned-strings: OK/,
+    )
+  }
+  for (const [label, dir, shellopts] of [
+    ['absolute root without .. under SHELLOPTS=physical', target, physical],
+    ['relative root with SHELLOPTS unset', relative, undefined],
+    ['absolute root with only a substring match in SHELLOPTS', absolute, 'braceexpand:physicality'],
+  ] as const) {
+    expect(
+      `banlist scans the clean logical tree: ${label}`,
+      () => runWithOptions(dir, shellopts),
+      0,
+      /check-banned-strings: OK/,
+      /BANLIST HIT/,
     )
   }
 }
@@ -529,11 +566,13 @@ function banlistCases(tmp: string, expect: Expect, suite: SelfTestSuite) {
   const logical = rgFixture('root-logical')
   const logicalTarget = join(logical, 'target')
   copy(logicalTarget, zones)
-  write(logicalTarget, 'packages/leak.ts', 'share-mcp\n')
+  mkdirSync(join(logicalTarget, 'packages'))
   mkdirSync(join(logicalTarget, 'apps'))
   const physicalTarget = rgFixture('root-physical-target')
+  write(physicalTarget, 'packages/leak.ts', 'share-mcp\n')
   mkdirSync(join(physicalTarget, 'sub'))
   mkdirSync(join(physicalTarget, 'entry'))
+  // A physical cd preserves the symlink traversal before .. and reaches the dirty tree.
   symlinkSync(join(physicalTarget, 'sub'), join(logical, 'link'))
   symlinkSync(physicalTarget, join(physicalTarget, 'target'))
   symlinkSync(physicalTarget, join(physicalTarget, 'missing'))
@@ -551,21 +590,21 @@ function banlistCases(tmp: string, expect: Expect, suite: SelfTestSuite) {
         ...gate.flags,
         ban,
       ],
-      { cwd: root, env: { ...env, ZERO_EDIT_ROOT: dir }, mergeOutput: true },
+      { cwd: root, env: { ...env, ZERO_EDIT_ROOT: dir, SHELLOPTS: undefined }, mergeOutput: true },
     )
   expect(
     'banlist scans the logical target of an absolute root containing symlink/..',
     () => runLogicalRoot(`${logical}/link/../target`),
-    1,
-    /packages\/leak\.ts:1:share-mcp\nBANLIST HIT: pattern \/share-mcp\/ under packages/,
+    0,
     /check-banned-strings: OK/,
+    /BANLIST HIT/,
   )
   expect(
     'banlist uses logical PWD for a relative root containing symlink/..',
     () => runLogicalRoot('../link/../target', join(logical, 'cwd')),
-    1,
-    /packages\/leak\.ts:1:share-mcp\nBANLIST HIT: pattern \/share-mcp\/ under packages/,
+    0,
     /check-banned-strings: OK/,
+    /BANLIST HIT/,
   )
   expect(
     'banlist refuses a nonexistent logical root even when the physical path exists',
@@ -582,7 +621,8 @@ function banlistCases(tmp: string, expect: Expect, suite: SelfTestSuite) {
     /BANLIST HIT|check-banned-strings: OK/,
   )
 
-  checkBanlistEntryAlias(logicalTarget, expect)
+  checkBanlistPhysicalMode(logical, logicalTarget, expect)
+  checkBanlistEntryAlias(physicalTarget, expect)
 
   const emptyPath = join(tmp, 'ban-empty-path')
   const emptyPathBin = join(tmp, 'ban-empty-path-bin')

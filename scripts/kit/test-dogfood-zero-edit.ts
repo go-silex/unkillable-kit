@@ -130,10 +130,10 @@ try {
         writeFileSync(join(product, 'scripts/kit', name), "console.log('wrong-product-gate')\n")
       }
     }
-    const inspect = (pwd: string) =>
-      run(process.execPath, [...entry, '--generated-product', '../product'], {
+    const inspect = (pwd: string, operand = '../product', shellopts = '') =>
+      run(process.execPath, [...entry, '--generated-product', operand], {
         cwd: physical,
-        env: { ...fixtureEnv, PWD: pwd },
+        env: { ...fixtureEnv, PWD: pwd, SHELLOPTS: shellopts },
         mergeOutput: true,
       })
     const logicalProduct = inspect(logical)
@@ -144,6 +144,18 @@ try {
     const stalePwd = inspect(join(tmp, 'logical'))
     assert.equal(stalePwd.code, 0, stalePwd.stdout)
     assert.match(stalePwd.stdout, /physical\/product/)
+
+    symlinkSync(tree, join(physical, 'target'))
+    const physicalMode = 'braceexpand:physical'
+    const relative = inspect(logical, './target', physicalMode)
+    assert.equal(relative.code, 1, relative.stdout)
+    assert.equal(
+      relative.stdout.trimEnd(),
+      'ambiguous under SHELLOPTS=physical; use an absolute path without ..',
+    )
+    const absolute = inspect(logical, tree, physicalMode)
+    assert.equal(absolute.code, 0, absolute.stdout)
+    assert.match(absolute.stdout, /dogfood product: OK/)
   })
 
   if (process.platform === 'linux') {

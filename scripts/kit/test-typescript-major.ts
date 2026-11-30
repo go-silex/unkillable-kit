@@ -1,16 +1,25 @@
 import assert from 'node:assert/strict'
-import { chmodSync, existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import { hermeticGitEnv } from './lib/hermetic-git'
 import { createSuite, run, tempDir } from './lib/self-test'
 
 const kit = resolve(import.meta.dirname, '../..')
-const cli = [
+const checker = join(import.meta.dirname, 'check-typescript-major.ts')
+const bunFlags = [
   '--no-env-file',
   `--config=${join(kit, 'config/kit/bunfig.gates.toml')}`,
   '--no-install',
-  join(import.meta.dirname, 'check-typescript-major.ts'),
 ]
+const cli = [...bunFlags, checker]
 const suite = createSuite('CP-TS-MAJOR')
 const manifest = (pin: string) => JSON.stringify({ devDependencies: { typescript: pin } })
 const noPin = JSON.stringify({ devDependencies: { vitest: '^4.1.10' } })
@@ -98,6 +107,90 @@ ln -s "\${5%/*}/lib" "\${canonical%/*}/lib"
 ln -s "$canonical" "$alias"
 cp "$TS_MAJOR_ROOT/bun.lock" "$TS_MAJOR_ROOT/alias/bun.lock"
 printf '%s\\n' '{"devDependencies":{"typescript":"^6"}}' > "$TS_MAJOR_ROOT/alias/package.json"`
+
+function checkPhysicalRoots() {
+  const cwd = join(scratch, 'physical-mode')
+  const clean = join(cwd, 'target')
+  const dirty = join(cwd, 'physical/target')
+  const hop = join(cwd, 'hop')
+  mkdirSync(join(cwd, 'physical/child'), { recursive: true })
+  symlinkSync('physical/child', hop)
+  for (const [root, pin] of [
+    [clean, '^7.0.2'],
+    [dirty, '^6.0.2'],
+  ] as const) {
+    mkdirSync(root)
+    writeFileSync(join(root, 'package.json'), manifest(pin))
+    writeFileSync(join(root, 'bun.lock'), lock7)
+  }
+  // Unlike TS_MAJOR_ROOT, the tsc interpreter's PATH is resolved physically.
+  mkdirSync(join(clean, dirname(tsc)), { recursive: true })
+  writeFileSync(join(clean, tsc), '#!/usr/bin/env tsc-physical-path\n', { mode: 0o700 })
+  for (const [bin, major] of [
+    ['bin', 6],
+    ['physical/bin', 7],
+  ] as const) {
+    mkdirSync(join(cwd, bin))
+    writeFileSync(
+      join(cwd, bin, 'tsc-physical-path'),
+      `#!/bin/sh\nprintf 'Version ${major}.0.2\\n'\n`,
+      { mode: 0o700 },
+    )
+  }
+  const physical = 'braceexpand:physical:pipefail'
+  const relativeOperand = 'hop/../target'
+  const absoluteOperand = `${cwd}/${relativeOperand}`
+  const refusal = 'ambiguous under SHELLOPTS=physical; use an absolute path without ..'
+  const substring = 'braceexpand:notphysical:physicalish'
+  const path = '../hop/../bin'
+  for (const [name, operand, shellopts, diagnostic] of [
+    ['refuse relative symlink/../target in physical mode', relativeOperand, physical, refusal],
+    ['refuse absolute symlink/../target in physical mode', absoluteOperand, physical, refusal],
+    ['scan an absolute root and use physical PATH lookup', clean, physical, success],
+    ['scan the logical relative root with SHELLOPTS unset', relativeOperand, undefined, success],
+    ['scan the logical absolute root with SHELLOPTS unset', absoluteOperand, undefined, success],
+    ['ignore shell options containing physical', absoluteOperand, substring, success],
+  ] as const) {
+    suite.test(name, () => {
+      const result = run(process.execPath, cli, {
+        cwd,
+        env: {
+          ...env,
+          PWD: cwd,
+          PATH: path,
+          SHELLOPTS: shellopts,
+          TS_MAJOR_ROOT: operand,
+        },
+      })
+      const output = result.stdout + result.stderr
+      assert.equal(result.code, diagnostic === refusal ? 1 : 0, output)
+      assert.ok(output.includes(diagnostic), output)
+      if (diagnostic === refusal) {
+        assert.doesNotMatch(output, /OK \(root exclusive|must match exclusive/)
+      }
+    })
+  }
+  for (const [root, code, diagnostic] of [
+    [clean, 0, success],
+    [dirty, 1, exclusive],
+  ] as const) {
+    const label = code === 0 ? 'clean' : 'dirty'
+    suite.test(`scan the canonical default ${label} root in physical mode`, () => {
+      const scripts = join(root, 'scripts/kit')
+      mkdirSync(scripts, { recursive: true })
+      const canonical = join(scripts, 'check-typescript-major.ts')
+      copyFileSync(checker, canonical)
+      symlinkSync(join(import.meta.dirname, 'lib'), join(scripts, 'lib'))
+      const result = run(process.execPath, [...bunFlags, canonical], {
+        cwd,
+        env: { ...env, PWD: cwd, PATH: path, SHELLOPTS: physical },
+      })
+      const output = result.stdout + result.stderr
+      assert.equal(result.code, code, output)
+      assert.ok(output.includes(diagnostic), output)
+    })
+  }
+}
 
 try {
   mkdirSync(emptyBin)
@@ -214,6 +307,7 @@ ln -s absolute-parent/child absolute-hop
 export TS_MAJOR_ROOT="$PWD/absolute-hop/../\${TS_MAJOR_ROOT##*/}"
 exec "$@"`,
   })
+  checkPhysicalRoots()
   check('reject a missing lexical component even when followed by dot-dot', {}, 1, 'cannot enter', {
     shell: `
 export TS_MAJOR_ROOT="$TS_MAJOR_ROOT/missing/.."

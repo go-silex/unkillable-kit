@@ -175,7 +175,9 @@ function logicalCwd(physicalCwd = physicalPath('.')): string {
   return logical.dev === cwd.dev && logical.ino === cwd.ino ? pwd : physicalCwd
 }
 
-export function assertLogicalOperand(path: string): void {
+const parentComponent = /(?:^|\/)\.\.(?:\/|$)/
+
+function assertUnambiguousCdOperand(path: string): void {
   // Bash treats "-" as OLDPWD and leading hyphens as cd options, not directory names.
   if (path.startsWith('-')) {
     throw new Error(`ambiguous operand ${path}; use ./${path} or an absolute path`)
@@ -185,10 +187,26 @@ export function assertLogicalOperand(path: string): void {
   }
 }
 
+function usesPhysicalCd(): boolean {
+  return process.env.SHELLOPTS?.split(':').includes('physical') ?? false
+}
+
+export function assertLogicalOperand(path: string, physicalCwd?: string): void {
+  assertUnambiguousCdOperand(path)
+  if (!usesPhysicalCd()) return
+  if (parentComponent.test(path) || (!isAbsolute(path) && hasLogicalCwd(physicalCwd))) {
+    throw new Error('ambiguous under SHELLOPTS=physical; use an absolute path without ..')
+  }
+}
+
+function hasLogicalCwd(physicalCwd = physicalPath('.')): boolean {
+  return logicalCwd(physicalCwd) !== physicalCwd
+}
+
 export function resolveLogicalPath(path: string, physicalCwd?: string): string {
-  assertLogicalOperand(path)
+  assertLogicalOperand(path, physicalCwd)
   const absolute = isAbsolute(path) ? path : `${logicalCwd(physicalCwd)}/${path}`
-  if (!/(?:^|\/)\.\.(?:\/|$)/.test(absolute)) return resolve(absolute)
+  if (!parentComponent.test(absolute)) return resolve(absolute)
 
   // Bash's logical cd requires a directory before each `..` it removes.
   let prefix = ''
@@ -213,10 +231,19 @@ export function defaultLogicalRoot(moduleDir: string): string {
   const original = originalArgv(1)
   if (!original) throw new Error('cannot recover original script path')
   const entry = decodePath(Buffer.from(original, 'latin1'), 'script path')
-  const logicalRoot = resolveLogicalPath(`${dirname(entry)}/../..`)
-  if (logicalRoot !== moduleRoot && physicalPath(logicalRoot) !== physicalPath(moduleRoot)) {
+  const entryDir = dirname(entry)
+  const rootOperand = `${entryDir}/../..`
+  let entryRoot: string
+  if (usesPhysicalCd()) {
+    // The internally constructed operand is not an ambiguous caller override.
+    assertUnambiguousCdOperand(rootOperand)
+    entryRoot = resolve(physicalPath(entryDir), '../..')
+  } else {
+    entryRoot = resolveLogicalPath(rootOperand)
+  }
+  if (entryRoot !== moduleRoot && physicalPath(entryRoot) !== physicalPath(moduleRoot)) {
     throw new Error(
-      `default root differs from the script entry root: ${logicalRoot} (expected ${moduleRoot})`,
+      `default root differs from the script entry root: ${entryRoot} (expected ${moduleRoot})`,
     )
   }
   return moduleRoot
