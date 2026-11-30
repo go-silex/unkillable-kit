@@ -1054,17 +1054,19 @@ function runKitCases(tmp: string, kitEligibility: () => string) {
     f.git('fetch', '-q', 'origin', 'release/kit')
     f.git('switch', '-q', '--detach', 'FETCH_HEAD')
     f.ok(['--check-changelog'])
-    f.expect('released sections match tag kit/v0.1.0; newer sections not compared: kit/v0.1.1\n')
+    f.expect(
+      'released sections match their tags (1 compared); newer sections not compared: kit/v0.1.1\n',
+    )
     f.git('switch', '-q', 'main')
     f.git('merge', '-q', '--no-ff', '-m', 'merge the release proposal', 'FETCH_HEAD')
     f.git('tag', '-am', 'kit/v0.1.1', 'kit/v0.1.1')
     f.ok(['--check-changelog'])
-    f.expect('released sections match tag kit/v0.1.1\n')
+    f.expect('released sections match their tags (2 compared)\n')
     f.git('switch', '-q', 'feature')
     // Git applies the branch entry inside the new release section without a conflict.
     f.git('merge', '-q', '--no-edit', 'main')
     const moved =
-      'CHANGELOG.md line 10: released section kit/v0.1.1 differs from tag kit/v0.1.1; restore its tagged text and move new entries under ## Unreleased'
+      'CHANGELOG.md line 10: section kit/v0.1.1 differs from tag kit/v0.1.1; restore its tagged text and move new entries under ## Unreleased'
     f.assertRefused(moved, ['--check-changelog'])
     const notCompared =
       'no kit/vX.Y.Z tag is merged into HEAD; released sections not compared (fetch tags and full history to compare them)'
@@ -1092,9 +1094,9 @@ function runKitCases(tmp: string, kitEligibility: () => string) {
         .replace('## Unreleased\n', '## Unreleased\n\n- Branch change\n'),
     )
     f.ok(['--check-changelog'])
-    f.expect('released sections match tag kit/v0.1.1\n')
+    f.expect('released sections match their tags (2 compared)\n')
   })
-  test('a released section cannot change, move, disappear or gain an untagged neighbour; tags outside HEAD are ignored', () => {
+  test('a released section matches its own tag and cannot change, disappear or gain an untagged neighbour; tags outside HEAD are ignored', () => {
     const f = fixture('released-history')
     const path = f.file('CHANGELOG.md')
     const old = read(f.state('old'))
@@ -1103,14 +1105,14 @@ function runKitCases(tmp: string, kitEligibility: () => string) {
     f.commit('release kit/v0.2.0')
     f.git('tag', '-am', 'kit/v0.2.0', 'kit/v0.2.0')
     f.ok(['--check-changelog'])
-    f.expect('released sections match tag kit/v0.2.0\n')
+    f.expect('released sections match their tags (2 compared)\n')
     const refused = (text: string, message: string) => {
       write(path, text)
       f.assertRefused(message, ['--check-changelog'])
     }
     refused(
       released.replace('— 2026-01-02', '— 2026-01-03'),
-      'CHANGELOG.md line 5: released section kit/v0.2.0 differs from tag kit/v0.2.0',
+      'CHANGELOG.md line 5: section kit/v0.2.0 differs from tag kit/v0.2.0',
     )
     refused(
       released.replace('## kit/v0.2.0', '## kit/v0.2.1'),
@@ -1118,14 +1120,18 @@ function runKitCases(tmp: string, kitEligibility: () => string) {
     )
     refused(
       released.replace(old, ''),
-      'CHANGELOG.md line 9: released section kit/v0.1.0 differs from tag kit/v0.2.0',
+      'CHANGELOG.md: section kit/v0.1.0, published at tag kit/v0.1.0, is missing; restore it',
+    )
+    refused(
+      released.replace('- Minor release\n', '- Minor release\n- Moved before the next heading\n'),
+      'CHANGELOG.md line 8: section kit/v0.2.0 differs from tag kit/v0.2.0',
     )
     refused(
       released.replace(
         '## kit/v0.1.0',
         '## kit/v0.1.5 — 2026-01-02\n\n- Inserted below a released section\n\n## kit/v0.1.0',
       ),
-      'CHANGELOG.md line 9: released section kit/v0.1.0 differs from tag kit/v0.2.0',
+      'CHANGELOG.md line 9: section kit/v0.1.5 sits below released section kit/v0.2.0',
     )
     write(path, released)
     f.git('switch', '-qc', 'parallel-release')
@@ -1137,7 +1143,20 @@ function runKitCases(tmp: string, kitEligibility: () => string) {
     f.git('tag', '-am', 'kit/v0.3.0', 'kit/v0.3.0')
     f.git('switch', '-q', 'main')
     f.ok(['--check-changelog'])
-    f.expect('released sections match tag kit/v0.2.0\n')
+    f.expect('released sections match their tags (2 compared)\n')
+    // A newer tag that carries a rewritten section does not replace that section's own tag.
+    write(
+      path,
+      `${changelogHeader}\n## kit/v0.2.1 — 2026-01-03\n\n- Patch release\n\n${released.slice(changelogHeader.length + 1).replace('- Minor release', '- Rewritten release')}`,
+    )
+    f.commit('release kit/v0.2.1 with a rewritten section')
+    f.git('tag', '-am', 'kit/v0.2.1', 'kit/v0.2.1')
+    f.assertRefused('CHANGELOG.md line 11: section kit/v0.2.0 differs from tag kit/v0.2.0', [
+      '--check-changelog',
+    ])
+    write(path, read(path).replace('- Rewritten release', '- Minor release'))
+    f.ok(['--check-changelog'])
+    f.expect('released sections match their tags (3 compared)\n')
   })
   test('empty Unreleased makes no proposal', () => {
     const f = fixture('empty')
@@ -1751,15 +1770,24 @@ function runProductCases(tmp: string, kitEligibility: () => string) {
     f.commit('release acme/v0.1.0')
     f.git('tag', '-am', 'acme/v0.1.0', 'acme/v0.1.0')
     f.ok(['--check-changelog', '--product'])
-    f.expect('released sections match tag acme/v0.1.0\n')
+    f.expect('released sections match their tags (1 compared)\n')
     write(f.notes, `${released}- Moved by a merge\n`)
-    const moved = `${productChangelog} line 8: released section acme/v0.1.0 differs from tag acme/v0.1.0; restore its tagged text and move new entries under ## Unreleased`
+    const moved = `${productChangelog} line 8: section acme/v0.1.0 differs from tag acme/v0.1.0; restore its tagged text and move new entries under ## Unreleased`
     f.assertRefused(moved, ['--check-changelog', '--product'])
     // Kit tags neither stand in for nor hide Product tags.
     for (const tag of f.git('tag', '-l', 'kit/*').split('\n')) f.git('tag', '-d', tag)
     f.assertRefused(moved, ['--check-changelog', '--product'])
+    // A higher Product tag that publishes no section, such as one cut before the Product
+    // CHANGELOG, does not hide the sections that an older tag publishes.
+    f.git('tag', '-am', 'acme/v1.0.0', 'acme/v1.0.0', 'HEAD~1')
+    f.assertRefused(moved, ['--check-changelog', '--product'])
     write(f.notes, released)
     f.git('tag', '-d', 'acme/v0.1.0')
+    f.ok(['--check-changelog', '--product'])
+    f.expect(
+      'no merged acme/vX.Y.Z tag publishes a release section; released sections not compared',
+    )
+    f.git('tag', '-d', 'acme/v1.0.0')
     f.ok(['--check-changelog', '--product'])
     f.expect(notCompared)
     // A Product section released without its tag stays below a tagged one.
@@ -1773,7 +1801,12 @@ function runProductCases(tmp: string, kitEligibility: () => string) {
     f.commit('release acme/v0.2.0')
     f.git('tag', '-am', 'acme/v0.2.0', 'acme/v0.2.0')
     f.ok(['--check-changelog', '--product'])
-    f.expect('released sections match tag acme/v0.2.0\n')
+    f.expect('released sections match their tags (2 compared)\n')
+    renameSync(f.notes, f.state('removed-product-changelog'))
+    f.assertRefused(
+      `${productChangelog} is absent, but tag acme/v0.2.0 publishes section acme/v0.2.0; restore it`,
+      ['--check-changelog', '--product'],
+    )
   })
   test('first Product release edits only Product notes and is byte-identical across midnight with no repeat writes', () => {
     f.firstBase()
@@ -2443,31 +2476,63 @@ function runMutations(tmp: string) {
   kitMutation(
     'accept-released-drift',
     ['- Pending change'],
-    'if (actual !== expected) {',
-    'if (false) {',
+    'if (actual.text === expected.text) return',
+    'return',
     drift,
     (f) => {
       append(f.file('CHANGELOG.md'), '\n\n- Moved by a merge')
       f.refuse(['--check-changelog'], drift)
     },
   )
-  const newest = 'doc gate accepted a change to the newest released section'
+  const released = (f: Fixture) => {
+    const path = f.file('CHANGELOG.md')
+    write(
+      path,
+      `${changelogHeader}\n## kit/v0.2.0 — 2026-01-02\n\n- Minor release\n\n${read(f.state('old'))}`,
+    )
+    f.commit('release kit/v0.2.0')
+    f.git('tag', '-am', 'kit/v0.2.0', 'kit/v0.2.0')
+    return path
+  }
+  const rewritten = 'doc gate accepted a section rewritten after its own tag'
   kitMutation(
-    'compare-oldest-tag',
+    'prefer-newest-copy',
     ['- Pending change'],
-    'compareVersions(version, best.version) > 0',
-    'compareVersions(version, best.version) < 0',
-    newest,
+    'if (name === tag || !published.has(name))',
+    'if (true)',
+    rewritten,
     (f) => {
-      const path = f.file('CHANGELOG.md')
+      const path = released(f)
       write(
         path,
-        `${changelogHeader}\n## kit/v0.2.0 — 2026-01-02\n\n- Minor release\n\n${read(f.state('old'))}`,
+        read(path).replace(
+          '## kit/v0.2.0',
+          '## kit/v0.2.1 — 2026-01-03\n\n- Patch release\n\n## kit/v0.2.0',
+        ),
       )
-      f.commit('release kit/v0.2.0')
-      f.git('tag', '-am', 'kit/v0.2.0', 'kit/v0.2.0')
-      write(path, read(path).replace('- Minor release\n', '- Minor release\n- Moved by a merge\n'))
-      f.refuse(['--check-changelog'], newest)
+      write(path, read(path).replace('- Minor release', '- Rewritten release'))
+      f.commit('release kit/v0.2.1 with a rewritten section')
+      f.git('tag', '-am', 'kit/v0.2.1', 'kit/v0.2.1')
+      f.refuse(['--check-changelog'], rewritten)
+    },
+  )
+  const below = 'doc gate accepted an untagged section below a released one'
+  kitMutation(
+    'accept-section-below-released',
+    ['- Pending change'],
+    'else if (above)',
+    'else if (false)',
+    below,
+    (f) => {
+      const path = released(f)
+      write(
+        path,
+        read(path).replace(
+          '## kit/v0.1.0',
+          '## kit/v0.1.5 — 2026-01-02\n\n- Inserted\n\n## kit/v0.1.0',
+        ),
+      )
+      f.refuse(['--check-changelog'], below)
     },
   )
   {
