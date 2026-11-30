@@ -71,10 +71,9 @@ A product has one parent and does not add a remote to its grandparent. Kit HEAD 
    ```
 
    Commit `.github/dependabot.yml`. The [bounded scan](../product-consumer-contract.md#product-dependabot-configuration)
-   is the only content-based customization at that protected path. Update Kit manifests and
-   inherited workflow pins upstream first. An App-only scan does not prove isolation of Bun
-   workspace updates or shared-lock support. Review all of `bun.lock`; use the manual route if the
-   robot cannot produce a conforming diff. Keep Dependabot alerts on: Bun has no security-update PRs.
+   skips version updates for Kit names. Update those and inherited workflow pins through the Kit.
+   App-only scanning does not isolate Bun mutations. Review all of `bun.lock`; use the manual route
+   if the robot cannot produce a conforming Product-only diff. Keep Dependabot alerts enabled.
 7. The generator syncs `core,audit` to the Product API. Later, [sync Kit schema](../kit-schema-sync.md#happy-path-greenfield) to keep the recorded selection. For named sets see [Core vs opt-in](#core-vs-opt-in). Last-resort clones: `--adopt` immediately (refuses drifted bytes and applied files matching unselected sets). Do not copy `apps/example-api/migrations`. Product domain SQL starts at `1000_`.
 8. Auth: `createBetterAuth` from `@kit/auth/factory` (per-request factory, magic-link + reset EmailPort, optional `onFirstSession`). Mount it per the [Better Auth mount contract](../product-consumer-contract.md#better-auth-mount); step 7 already synced its schema sets. Env helpers (`getBetterAuthSecret`, `assertBetterAuthConfigured`, `allowPublicSignup`) from `@kit/auth`. Tables: `@kit/auth/schema`. SPA forgot/reset/change-password forms from `@kit/auth/react` (app owns routes, chrome, catalogs). See `example-api/src/lib/better-auth.ts` only as a **thin Env adapter**, not the factory. Never import `@kit/auth/react` from a Worker.
 9. Keep `bun run validate:full` and `bash scripts/product/validate.sh` green. The generator wires product validation from the [templates](../templates/).

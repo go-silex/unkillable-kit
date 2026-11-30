@@ -686,7 +686,7 @@ git add -- config/shared`,
   writeInheritance(product, await f.git(product, 'rev-parse', 'HEAD'))
   await f.commit(product, 'chore: pin inheritance')
   write(product, 'apps/acme/package.json', '{"name":"acme"}')
-  write(product, '.github/dependabot.yml', renderProductDependabot(['/apps/acme']))
+  write(product, '.github/dependabot.yml', renderProductDependabot(['/apps/acme'], []))
   await f.git(product, 'add', '--', 'apps/acme/package.json', '.github/dependabot.yml')
   const rendererEnv = {
     ZERO_EDIT_ROOT: product,

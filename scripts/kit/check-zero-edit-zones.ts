@@ -722,10 +722,12 @@ if (dependabotChanged && !dependabotPreflight) {
     // The inherited renderer still launches Git by name.
     assertChildPath()
     // Resolve the renderer only after verifying the inherited bytes above.
-    const { productManifestDirectories, renderProductDependabot } = require(
-      join(checkerDir, 'lib/product-dependabot.ts'),
-    ) as DependabotRenderer
-    const expected = renderProductDependabot(productManifestDirectories(root, zones))
+    const { kitRegistryDependencyNames, productManifestDirectories, renderProductDependabot } =
+      require(join(checkerDir, 'lib/product-dependabot.ts')) as DependabotRenderer
+    const expected = renderProductDependabot(
+      productManifestDirectories(root, zones),
+      kitRegistryDependencyNames(root, zones, baseRef),
+    )
     if (readFileSync(join(root, dependabotPath), 'utf8') !== expected) {
       throw new Error('content differs from canonical Product configuration')
     }

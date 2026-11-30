@@ -12,7 +12,12 @@ import {
 } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { lifecycleFixtures } from './lib/lifecycle-self-test'
-import { productManifestDirectories, renderProductDependabot } from './lib/product-dependabot'
+import {
+  indexedKitRegistryDependencyNames,
+  kitRegistryDependencyNames,
+  productManifestDirectories,
+  renderProductDependabot,
+} from './lib/product-dependabot'
 import { chomp, run } from './lib/self-test'
 
 const root = resolve(import.meta.dirname, '../..')
@@ -30,6 +35,7 @@ const flags = ['--no-env-file', `--config=${gateConfig}`, '--no-install']
 const kit = 'go-silex/unkillable-kit'
 const product = 'example/product'
 const disabled = 'version: 2\nupdates: []\n'
+const fixtureManifest = 'packages/core/test/fixtures/dependencies/package.json'
 
 await lifecycleFixtures(
   import.meta.path,
@@ -100,6 +106,27 @@ await lifecycleFixtures(
         repo = main
       }
     }
+    function mergeKitManifest(path: string, content: string) {
+      git('checkout', '-q', '--detach', base)
+      write(path, content)
+      git('add', path)
+      commit('update inherited manifest')
+      const upgradedBase = git('rev-parse', 'HEAD')
+      git('checkout', '-q', '-')
+      git(
+        '-c',
+        'user.name=Fixture',
+        '-c',
+        'user.email=fixture@example.invalid',
+        'merge',
+        '--no-commit',
+        '--no-ff',
+        upgradedBase,
+      )
+      write(marker, `{"upstreamCommit":"${upgradedBase}"}\n`)
+      git('add', marker)
+      commit('merge Kit upgrade')
+    }
     function exception(path: string) {
       write(
         exceptions,
@@ -120,6 +147,15 @@ await lifecycleFixtures(
       )
     }
 
+    suite.test(
+      'tracked Kit workspaces use only supported workspace patterns and dependency specs',
+      () => {
+        const indexedPolicy = run('git', ['show', `:${zones}`], { cwd: root, env })
+        pass(indexedPolicy)
+        assert.ok(indexedKitRegistryDependencyNames(root, JSON.parse(indexedPolicy.stdout)).length)
+      },
+    )
+
     copyTree(repo, [
       checker,
       shim,
@@ -130,13 +166,53 @@ await lifecycleFixtures(
       config,
       'scripts/kit/lib/physical-path.ts',
     ])
-    for (const path of [
+    const policy = JSON.parse(readFileSync(join(repo, zones), 'utf8'))
+    policy.protected_files.push('apps/exact-listed/package.json')
+    write(zones, `${JSON.stringify(policy, null, 2)}\n`)
+    write(
       'package.json',
+      `${JSON.stringify({
+        dependencies: { shared: '1.0.0' },
+        devDependencies: { '@kit-dev/lint': '~2.0.0' },
+        workspaces: { packages: ['apps/*', 'packages/*', 'tooling/explicit'] },
+      })}\n`,
+    )
+    write(
       'apps/example-api/package.json',
+      `${JSON.stringify({
+        name: '@kit/example-api',
+        dependencies: {
+          shared: '1.0.0',
+          '@kit/local': 'workspace:*',
+          hono: '^4.13.21',
+          JSONStream: '=1.0.0',
+          '@_000407/singlish.js': '>=1.0.0',
+        },
+      })}\n`,
+    )
+    write(
       'packages/core/package.json',
-    ]) {
-      write(path, '{"dependencies":{"shared":"1.0.0"}}\n')
-    }
+      `${JSON.stringify({
+        name: '@kit/core',
+        optionalDependencies: {
+          optional: ' 1.2.3-beta.1+build.2 ',
+          less: '<2.0.0',
+          'at-most': '<=2.0.0',
+          more: '>1.0.0',
+        },
+        peerDependencies: { peer: '^1.0.0' },
+      })}\n`,
+    )
+    write(
+      fixtureManifest,
+      '{"dependencies":{"fixture-only":"^1","fixture-catalog":"catalog:fixtures"}}\n',
+    )
+    write('packages/.hidden/package.json', '{"dependencies":{"hidden-only":"1.0.0"}}\n')
+    write('apps/example-api/nested/package.json', '{"dependencies":{"nested-only":"1.0.0"}}\n')
+    write(
+      'tooling/explicit/package.json',
+      '{"name":"@kit/explicit","dependencies":{"literal-only":"1.0.0"}}\n',
+    )
     write('bun.lock', 'lock baseline\n')
     git('init', '-q')
     git('add', '.')
@@ -151,7 +227,11 @@ await lifecycleFixtures(
       },
     )
     write(marker, `{"upstreamCommit":"${base}"}\n`)
-    write('apps/product-api/package.json', '{"dependencies":{"shared":"1.0.0"}}\n')
+    write(
+      'apps/product-api/package.json',
+      '{"dependencies":{"shared":"1.0.0","product-only":"^3"}}\n',
+    )
+    write('apps/exact-listed/package.json', '{"dependencies":{"exact-listed-original":"^3"}}\n')
     git('add', '.')
     commit('product')
     suite.test(
@@ -175,6 +255,150 @@ await lifecycleFixtures(
         pass(check())
       },
     )
+    suite.test('ignores cover registry names from Kit workspaces only', () => {
+      const generated = readFileSync(join(repo, config), 'utf8')
+      const ignore = generated.split('\n    ignore:\n')[1]
+      const names = [
+        '@_000407/singlish.js',
+        '@kit-dev/lint',
+        'JSONStream',
+        'at-most',
+        'hono',
+        'less',
+        'literal-only',
+        'more',
+        'optional',
+        'peer',
+        'shared',
+      ]
+      assert.equal(
+        ignore,
+        names
+          .map(
+            (name) => `      - dependency-name: "${name}"
+        update-types:
+          - version-update:semver-major
+          - version-update:semver-minor
+          - version-update:semver-patch
+`,
+          )
+          .join(''),
+      )
+      const untracked = 'apps/example-web/package.json'
+      write(untracked, '{"dependencies":{"untracked-only":"4.0.0"}}\n')
+      assert.deepEqual(kitRegistryDependencyNames(repo, policy, base), names)
+      rmSync(join(repo, untracked))
+    })
+    suite.test('Kit fixture manifests are still protected from Product changes', () => {
+      branch('protected-fixture-manifest', () => {
+        pass(generate())
+        write(fixtureManifest, '{}\n')
+        assert.throws(
+          () => kitRegistryDependencyNames(repo, policy, base),
+          /protected Kit manifests must match the inherited baseline/,
+        )
+      })
+    })
+    suite.test('Kit upgrade requires committing the regenerated scan', () => {
+      branch('kit-ignore-refresh', () => {
+        pass(generate())
+        git('add', config)
+        commit('canonical configuration')
+        pass(check())
+        mergeKitManifest(
+          'apps/example-api/package.json',
+          `${JSON.stringify({
+            name: '@kit/example-api',
+            dependencies: {
+              shared: '1.0.0',
+              '@kit/local': 'workspace:*',
+              hono: '^4.13.21',
+              JSONStream: '=1.0.0',
+              '@_000407/singlish.js': '>=1.0.0',
+              'new-shared': '^1.0.0',
+            },
+          })}\n`,
+        )
+        const stale = check()
+        fail(stale)
+        assert.match(stale.stdout, /content differs from canonical Product configuration/)
+        pass(generate())
+        assert.match(readFileSync(join(repo, config), 'utf8'), /dependency-name: "new-shared"/)
+        git('add', config)
+        commit('refresh inherited ignores')
+        pass(check())
+      })
+    })
+    for (const [caseName, data, diagnostic] of [
+      ['json', '{', /cannot read Kit manifest packages\/core\/package.json/],
+      ['workspace-name', '{}', /Kit workspace manifest packages\/core\/package.json has no name/],
+      ['section', '{"name":"core","dependencies":[]}', /dependencies must be an object/],
+      [
+        'name',
+        '{"name":"core","dependencies":{"bad name":"^1"}}',
+        /invalid package name "bad name"/,
+      ],
+      ['wildcard', '{"name":"core","dependencies":{"*":"^1"}}', /invalid package name "\*"/],
+      ['spec', '{"name":"core","peerDependencies":{"valid":1}}', /must have a string spec/],
+    ] as const) {
+      suite.test(`an inherited malformed manifest fails closed (${caseName})`, () => {
+        branch(`malformed-kit-manifest-${caseName}`, () => {
+          pass(generate())
+          git('add', config)
+          commit('canonical configuration')
+          mergeKitManifest('packages/core/package.json', data)
+          for (const result of [generate(), check()]) {
+            fail(result)
+            assert.match(result.stdout, diagnostic)
+          }
+        })
+      })
+    }
+    suite.test('renderer rejects wildcard names even without manifest validation', () => {
+      assert.throws(
+        () => renderProductDependabot(['/apps/product-api'], ['*']),
+        /expected sorted unique Kit dependency names/,
+      )
+    })
+    const refusedSpecs = [
+      'catalog:',
+      'npm:x@^1.0.0',
+      'github:o/r',
+      'o/r',
+      'file:./x',
+      'https://x/y.tgz',
+      'latest',
+      '1.x',
+      '>=1 <2',
+      '1.2.3-beta.tar',
+      'v2-tool.tgz',
+      '2026-release.TAR.GZ',
+    ]
+    for (const [i, spec] of refusedSpecs.entries()) {
+      suite.test(`unsupported dependency spec fails closed (${spec})`, () => {
+        branch(`unsupported-kit-spec-${i}`, () => {
+          const path = 'packages/core/package.json'
+          write(path, `${JSON.stringify({ name: '@kit/core', dependencies: { hono: spec } })}\n`)
+          git('add', path)
+          const diagnostic = `unsupported dependency spec in Kit workspace manifest ${path} dependencies: hono@${spec}; extend scripts/kit/lib/product-dependabot.ts`
+          assert.throws(() => indexedKitRegistryDependencyNames(repo, policy), {
+            message: diagnostic,
+          })
+        })
+      })
+    }
+    for (const [i, pattern] of ['./apps/*', '!packages/mcp', 'packages/**'].entries()) {
+      suite.test(`unsupported workspace pattern fails closed (${pattern})`, () => {
+        branch(`unsupported-kit-workspace-${i}`, () => {
+          const path = 'package.json'
+          write(path, `${JSON.stringify({ workspaces: [pattern] })}\n`)
+          git('add', path)
+          assert.throws(() => indexedKitRegistryDependencyNames(repo, policy), {
+            message: `unsupported workspace pattern in package.json: ${JSON.stringify(pattern)}; extend scripts/kit/lib/product-dependabot.ts`,
+          })
+        })
+      })
+    }
     suite.test('staging a canonical repair cannot hide invalid committed configuration', () => {
       branch('committed-dependabot', () => {
         write(config, disabled)
@@ -306,7 +530,10 @@ await lifecycleFixtures(
     suite.test('documented example equals the renderer output', () => {
       assert.equal(
         readFileSync(join(root, 'docs/kit/templates/product-dependabot.example.yml'), 'utf8'),
-        renderProductDependabot(['/apps/product-api', '/apps/product-web']),
+        renderProductDependabot(
+          ['/apps/product-api', '/apps/product-web'],
+          ['@types/node', 'hono'],
+        ),
       )
     })
     write('apps/product-api/package.json', '{"dependencies":{"shared":"1.1.0"}}\n')
@@ -362,12 +589,17 @@ await lifecycleFixtures(
       pass(generate())
       pass(check())
     })
-    suite.test('exact protected manifest belongs to Kit even without protected prefix', () => {
-      const policy = JSON.parse(readFileSync(join(repo, zones), 'utf8'))
-      policy.protected_files.push('apps/product-api/package.json')
+    suite.test('exact protected_files entry stays unscanned but allows Product edits', () => {
+      const path = 'apps/exact-listed/package.json'
+      write(path, '{"dependencies":{"exact-listed-product":"^3"}}\n')
+      git('add', path)
       const dirs = productManifestDirectories(repo, policy)
-      assert.deepEqual(dirs, ['/apps/product-web'])
-      assert.doesNotMatch(renderProductDependabot(dirs), /\/apps\/product-api/)
+      assert.deepEqual(dirs, ['/apps/product-api', '/apps/product-web'])
+      pass(generate())
+      const generated = readFileSync(join(repo, config), 'utf8')
+      assert.doesNotMatch(generated, /"\/apps\/exact-listed"/)
+      assert.doesNotMatch(generated, /dependency-name: "exact-listed-product"/)
+      pass(check())
     })
     suite.test('symlink Dependabot config refused by checker and generator', () => {
       const target = join(tmp, 'target')

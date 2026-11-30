@@ -23,23 +23,32 @@ Ownership follows the **manifest path**, not a dependency's name. A dependency u
 | `apps/<product>-*/package.json`                                            | Update in the Product; keep every protected manifest unchanged                                                               |
 | Shared `bun.lock`                                                          | Review the **entire** diff, including all workspaces and transitives; never transplant the Kit lock over Product resolutions |
 
-Products install the bounded [Product configuration](./product-consumer-contract.md#product-dependabot-configuration), generated at GitHub's fixed `.github/dependabot.yml` path. The Kit keeps its root Bun and GitHub Actions scan. The Product model scans only its explicit App directories; it has no inherited-workflow Actions scan. Product-only workflow pins require reviewed Product changes; inherited pins go through the Kit.
+The Kit scans root Bun and Actions; the [Product scan](./product-consumer-contract.md#product-dependabot-configuration)
+scans Apps only. Review Product workflow pins locally.
 
-[GitHub's `directories` and `exclude-paths`](https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference#directories-or-directory--) choose **scan inputs**, not a Bun workspace mutation boundary. This repository does not prove that the hosted Bun updater can regenerate the shared root lock from an App-only scan, or that it leaves other manifests alone. A robot PR that cannot do so is held, never made green by filtering/restoring files or dropping lock changes.
+`directories` limits scanning, not Bun mutations. Hold PRs that change another owner's resolutions.
 
-Safe manual route when the scan cannot produce a conforming PR:
+Need a Kit-shared security fix before release? Land the bump in the Kit first, then inherit it.
 
-1. Update only the owning Product App's range, with the repository-pinned Bun; resolve the existing shared lock without replacing it wholesale. If the fix requires a protected range change, stop and promote that change through the Kit first.
-2. Review every manifest and the complete `bun.lock` diff. Run `bun run zero-edit`, `bun run lock-ranges:check`, and `bun install --frozen-lockfile --minimum-release-age 0`. A successful frozen install is not a supply-chain verdict.
-3. Run the existing dependency guard on the old/new whole lock, then the applicable Kit and Product gates and independent review. A manual change does not qualify for Dependabot's bot-signature admission; obtain ordinary current-head authorization.
+Manual route for Product-only dependencies:
+
+1. Update only the owning App using the pinned Bun. Never replace the shared lock wholesale.
+2. Review all manifests and `bun.lock`; run `bun run zero-edit`, `bun run lock-ranges:check`,
+   and `bun install --frozen-lockfile --minimum-release-age 0`.
+3. Run the whole-lock dependency guard and applicable gates. Obtain independent review and
+   ordinary current-head authorization, not bot-signature admission.
 
 Do not disable alerts, remove the lock, relax supply-chain checks, or add a permanent zero-edit exception to rescue a cross-owner bump.
 
 ### Ignored version updates
 
-Need a migration / decision, not a Dependabot bump. An `ignore` with `update-types` applies only to version updates; a `versions` range also affects security updates.
-
-The canonical Product file is not a free-form ignore list. Hold a particular update with Dependabot's `@dependabot ignore …` PR comment commands and record the decision; a shared scheduling/grouping-policy change belongs in the Kit renderer, followed by inheritance and regeneration.
+Kit registry names ignore three version `update-types`, not `versions` (which affects security
+updates). Kit upgrades refresh the list; Product-only names keep weekly PRs.
+The generator accepts only `workspace:` specs or `N.N.N` with an optional single prefix (`^`, `~`,
+`>=`, `<=`, `>`, `<`, `=`), prerelease and build metadata (no archive suffixes), and only literal
+relative workspace directories or `<dir>/*` (path segments match `[A-Za-z0-9_-][A-Za-z0-9._-]*`);
+other forms are refused.
+Record `@dependabot ignore …` comments; change shared policy in the Kit renderer.
 
 `trufflesecurity/trufflehog` (all version updates, `github-actions`): Pin SSoT is
 `config/kit/trufflehog.version`. CI runs the shared script, not the action;

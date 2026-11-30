@@ -58,26 +58,8 @@ try {
     { cwd: root, env, stdio: 'inherit' },
   )
   // Load the renderer only after preflight verifies its inherited bytes.
-  const { productManifestDirectories, renderProductDependabot } = await import(
-    './lib/product-dependabot.ts'
-  )
-  const base = marker.upstreamCommit.trim()
-  const protectedManifest = (p: string) =>
-    p === 'package.json' ||
-    ((zones.protected_files.includes(p) || zones.protected_prefixes.some((x) => p.startsWith(x))) &&
-      p.endsWith('/package.json'))
-  const paths = new Set<string>()
-  for (const args of [
-    ['diff', '--no-renames', '--name-only', '-z', base, 'HEAD'],
-    ['diff', '--no-renames', '--name-only', '-z', 'HEAD'],
-    ['diff', '--no-renames', '--cached', '--name-only', '-z'],
-    ['ls-files', '--others', '--exclude-standard', '-z'],
-  ]) {
-    for (const p of execFileSync('git', args, { cwd: root, encoding: 'utf8' }).split('\0'))
-      if (p) paths.add(p)
-  }
-  if ([...paths].some(protectedManifest))
-    throw new Error('protected Kit manifests must match the inherited baseline')
+  const { kitRegistryDependencyNames, productManifestDirectories, renderProductDependabot } =
+    await import('./lib/product-dependabot.ts')
   const target = join(root, '.github/dependabot.yml')
   for (const p of [join(root, '.github'), target]) {
     const stat = lstatSync(p)
@@ -87,7 +69,13 @@ try {
   const entry = git('ls-files', '--stage', '--', '.github/dependabot.yml')
   if (!/^100644 [0-9a-f]+ 0\t\.github\/dependabot\.yml$/.test(entry))
     throw new Error('Dependabot file must be tracked as a regular file')
-  writeFileSync(target, renderProductDependabot(productManifestDirectories(root, zones)))
+  writeFileSync(
+    target,
+    renderProductDependabot(
+      productManifestDirectories(root, zones),
+      kitRegistryDependencyNames(root, zones, marker.upstreamCommit.trim()),
+    ),
+  )
   console.log('Generated .github/dependabot.yml; review the whole shared bun.lock on every update.')
 } catch (error) {
   console.error(
