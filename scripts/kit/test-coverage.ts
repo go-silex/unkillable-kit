@@ -161,7 +161,7 @@ function resolveOrder(isProductApp: Ownership): { order: string[]; origins: Map<
     if (origins.has(workspace)) continue
     console.error(`✗ unknown workspace: ${workspace} declares test:coverage but has no risk tier`)
     console.error(
-      `  → add "<high|medium|lower> ${workspace}" to ${EXT_FILE} (kit workspaces: the COVERAGE_* tiers in ${SELF})`,
+      `  → a Product App: add "<high|medium|lower> ${workspace}" to ${EXT_FILE}; a Kit workspace: a COVERAGE_* tier in ${SELF}`,
     )
     failed = true
   }
