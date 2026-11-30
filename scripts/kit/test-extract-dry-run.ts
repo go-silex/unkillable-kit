@@ -947,6 +947,16 @@ function checkBanlistEnclosingIndex(
     return { parent, child, layout: gitfile ? 'redirected gitfile' : 'nested git init' }
   })
 
+  const outer = join(tmp, 'ban-enclosing-outer')
+  const middle = join(outer, 'Middle')
+  const deepest = join(middle, 'Child')
+  prepareChild(deepest)
+  git(outer, 'init', '-q')
+  git(outer, 'add', '-f', '--', `Middle/Child/${leakFile}`)
+  git(middle, 'init', '-q')
+  git(deepest, 'init', '-q')
+  cases.push({ parent: outer, child: deepest, layout: 'an empty intermediate index' })
+
   const untrackedParent = join(tmp, 'ban-enclosing-untracked')
   const untrackedChild = join(untrackedParent, 'child')
   prepareChild(untrackedChild)

@@ -164,6 +164,8 @@ function assertNoEnclosingIndex(git: string, cwd: string, worktree: string) {
     dir = enclosing
     const top = physicalPath(gitPath(git, enclosing, '--show-toplevel'))
     const base = top.endsWith('/') ? top : `${top}/`
+    // Discovery can skip invalid inner markers; never move inward for a redirected worktree.
+    if (enclosing.startsWith(base)) dir = top
     if (top === worktree || !worktree.startsWith(base)) continue
     const subtree = `${cwd.slice(base.length)}/`
     // Git also returns the gitlink at an exact submodule root, even with a trailing slash.
@@ -178,7 +180,6 @@ function assertNoEnclosingIndex(git: string, cwd: string, worktree: string) {
     if (hasTrackedDescendant(tracked, subtree)) {
       throw new Error(`scan root is also tracked by an enclosing repository at ${top}`)
     }
-    return
   }
 }
 
