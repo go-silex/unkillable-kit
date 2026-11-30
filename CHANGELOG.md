@@ -4,6 +4,28 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+### Dependencies
+
+- Update Wrangler to 4.169.0 with regenerated Worker declarations for every Kit Worker
+  (go-silex/unkillable-kit#362). The workerd 1.20261127.1 declarations add the OIDC token and
+  RealtimeKit binding types and remove no declaration. Worker uploads now send `database_id` for
+  D1 bindings; Wrangler configuration is unchanged.
+- **Product action:** If a Product Worker App commits its Wrangler declarations and checks them
+  with `wrangler types --check`, run `bun run types` in that App after the upgrade and commit the
+  result. Apps scaffolded by the Kit generate their declarations before each `typecheck`.
+
+### Local gates
+
+- After a `bun.lock` change, `bun install --frozen-lockfile` is enough for local Vitest runs to
+  match a clean install: Vitest no longer keeps modules transformed against the previous
+  dependency tree in `node_modules/.vitest-cache`. Every install now has the next Vitest start
+  clear that cache, without removing it under a run in progress; that first run has no cached
+  modules. A run before the install still tests the old tree (go-silex/unkillable-kit#381).
+  Products inherit the change with the Kit upgrade and need no action
+  (go-silex/unkillable-kit#377).
+
+### UI
+
 - Add `FormOverlay` to `@kit/ui` for creation on the owning screen: use a Dialog for short forms,
   a Sheet for long forms, and a Popover only for tiny anchored actions. Notes and tasks demonstrate
   the pattern, including `returnFocusRef` for triggers that do not receive focus on click.
