@@ -160,6 +160,11 @@ try {
     const fixture = workspace('no-change')
     fixture.depend('dep-a')
     fixture.install()
+    // With no cache to mark, the install leaves nothing of its own in node_modules.
+    assert.deepEqual(
+      readdirSync(dirname(fixture.cache)).filter((name) => name.startsWith('.vitest-cache')),
+      [],
+    )
     const first = fixture.test('dep-a')
     assert.equal(first.code, 0, first.stdout)
     const cached = readdirSync(fixture.cache).sort()
