@@ -9,7 +9,10 @@
 | Cadence     | Weekly (Mon), cooldown: patch/minor 3d, major 7d         | Review available alerts/advisories; fix through the manifest owner's reviewed update |
 | Output      | Version-update PR                                        | Alert when GitHub can identify the dependency; no promise of a Bun security PR       |
 
-[GitHub's current ecosystem table](https://docs.github.com/en/code-security/reference/supply-chain-security/supported-ecosystems-and-repositories#bun) lists Bun version updates, but **not security updates** (checked 2026-11-12). Keep alerts enabled; enabling the security-update setting cannot add unsupported Bun coverage. `cooldown` only controls version updates, not the supported ecosystems' security updates.
+[GitHub's current ecosystem table](https://docs.github.com/en/code-security/reference/supply-chain-security/supported-ecosystems-and-repositories#bun)
+lists Bun version updates, but **not security updates** (checked 2026-11-12). Keep alerts enabled;
+enabling the security-update setting cannot add unsupported Bun coverage. `cooldown` only controls
+version updates, not the supported ecosystems' security updates.
 
 `package-ecosystem: npm` does not own `bun.lock`. Those PRs fail CI at `bun install --frozen-lockfile` before the suite runs.
 
@@ -58,7 +61,11 @@ hashes for every supported target, historical `action_sha` metadata and workflow
 annotation together. A security PR for the action cannot land on its own; close it and update
 the SSoT instead. The alert remains in the Security tab.
 
-Kit maintainers removed the temporary Markdown version hold after real-document formatting and idempotence checks with Biome 2.6.7, with one accepted layout change: fenced code following text in two ordered lists makes those lists loose. Text, links, code and item order remain unchanged, but rendered paragraph spacing changes. Future tight lists containing adjacent fenced blocks can likewise become loose when the staged formatter runs; review those diffs.
+Kit maintainers removed the temporary Markdown version hold after real-document formatting and
+idempotence checks with Biome 2.6.7, with one accepted layout change: fenced code following text in
+two ordered lists makes those lists loose. Text, links, code and item order remain unchanged, but
+rendered paragraph spacing changes. Future tight lists containing adjacent fenced blocks can
+likewise become loose when the staged formatter runs; review those diffs.
 
 ### Excluded from the group: `wrangler` (own PR, operator-authorized merge)
 
@@ -123,7 +130,13 @@ The commit triggers `FOREIGN_COMMIT`: get current-head proof and independent rev
 
 - The existing native or manual review admission issues a head-bound reviewed receipt; `reviewed` and `deps-automerge` labels are only hints, not authorization.
 - Machine admission requires configured numeric IDs and verified Dependabot patch/minor commits. No majors or `wrangler` bumps. A human reviews session cookie signing and `getSession` for `better-auth` and `@better-auth/*`, including mixed updates.
-- Automatic admission reads the ownership policy from the same trusted checkout as the guard code and the Product identity at captured merge-base, base and head. A protected manifest or inherited workflow change in a Product is withheld, even if zero-edit has an active exception. Product-owned workflow pin changes retain the action integrity checks; unclassified workflow names are withheld. Unreadable policy, ambiguous identity or identity transitions withhold rather than granting authorization. After an upstream merge changes the marker, open Dependabot PRs need a rebase and fresh evaluation.
+- Automatic admission reads the ownership policy from the same trusted checkout as the guard code
+  and the Product identity at captured merge-base, base and head. A protected manifest or inherited
+  workflow change in a Product is withheld, even if zero-edit has an active exception. Product-owned
+  workflow pin changes retain the action integrity checks; unclassified workflow names are withheld.
+  Unreadable policy, ambiguous identity or identity transitions withhold rather than granting
+  authorization. After an upstream merge changes the marker, open Dependabot PRs need a rebase and
+  fresh evaluation.
 - The workflow withdraws before capturing a new snapshot and running the guard. A failed or unconfirmed withdrawal holds; a new admission after withdrawal must be explicit, not a silently rebased earlier attempt. A head or machine baseline change requires a fresh evaluation.
 - Selection uses the newest authenticated record over the whole PR stream, not a label or a filtered matching head. See [CI App setup](./ci-app-setup.md#reviewed-head-authorization) for issuer, predecessor, edit-proof and failure rules.
 
@@ -165,14 +178,25 @@ appropriate review and authorization; an exemption is not automatic admission.
 
 ## Auto-merge guard
 
-[`scripts/kit/check-deps-guard.ts`](../../scripts/kit/check-deps-guard.ts) (rules in `scripts/kit/deps-guard/`) judges an immutable captured PR snapshot. Human mode exits `0` PASS, `2` WITHHOLD or `1` error. Machine `--pr-evaluate` emits a bounded JSON verdict with the captured identity and exits `0` for either ALLOW or WITHHOLD, `1` on error. Self-test: `bun run test:deps-guard` (recorded fixtures, no network, part of `validate:full`). Manual examples:
+[`scripts/kit/check-deps-guard.ts`](../../scripts/kit/check-deps-guard.ts) (rules in
+`scripts/kit/deps-guard/`) judges an immutable captured PR snapshot. Human mode exits `0` PASS, `2`
+WITHHOLD or `1` error. Machine `--pr-evaluate` emits a bounded JSON verdict with the captured
+identity and exits `0` for either ALLOW or WITHHOLD, `1` on error. Self-test:
+`bun run test:deps-guard` (recorded fixtures, no network, part of `validate:full`). Manual examples:
 
 ```bash
 bun run deps-guard -- --repo OWNER/REPO --pr <N> --repository-id <ID> --pull-request-id <ID> --head <SHA> --base <SHA> --base-ref <REF>
 bun run deps-guard -- --base-lock old/bun.lock --head-lock new/bun.lock
 ```
 
-PR mode requires a read token and the captured repository, PR, head and base identity; lock-only mode checks npm rules and cannot authorize a PR. The read-only guard runs trusted captured default-branch code and reads immutable comparison and content data, with verified commit metadata; it does not execute PR-head code. Comparison pagination failures and the 300-file comparison cap hold. The clean publication job accepts only an ALLOW result bound to that captured snapshot and rechecks scope and predecessor. WITHHOLD, cancellation, malformed result or error cannot issue a grant; the separate `<!-- kit-deps-guard -->` report comment is not admission. Remediation still needs the appropriate existing admission, review and CI.
+PR mode requires a read token and the captured repository, PR, head and base identity; lock-only
+mode checks npm rules and cannot authorize a PR. The read-only guard runs trusted captured
+default-branch code and reads immutable comparison and content data, with verified commit metadata;
+it does not execute PR-head code. Comparison pagination failures and the 300-file comparison cap
+hold. The clean publication job accepts only an ALLOW result bound to that captured snapshot and
+rechecks scope and predecessor. WITHHOLD, cancellation, malformed result or error cannot issue a
+grant; the separate `<!-- kit-deps-guard -->` report comment is not admission. Remediation still
+needs the appropriate existing admission, review and CI.
 
 | Code                                                | Fires when                                                                                                                                           | Catches                                                                                  |
 | --------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
@@ -203,13 +227,30 @@ Every changed or added package of `bun.lock` is judged, direct and transitive (d
 
 ### Residual — what no layer here catches
 
-Malicious code in an ordinary file, published by the usual maintainer, with provenance, under the same publisher, with no install script, and still undetected after the 3-day cooldown. Only content scanning sees that. **Optional, human setup, not done by this repo:** install the [Socket.dev GitHub app](https://github.com/apps/socket-security) (or an equivalent) on the repository; it comments on dependency diffs with behavioural findings, independent of this guard. Also unmitigated: a compromised GitHub account of an action's maintainer pushing to the default branch (the SHA is then "on the default branch"); the 3-day cooldown is the only net there.
+Malicious code in an ordinary file, published by the usual maintainer, with provenance, under the
+same publisher, with no install script, and still undetected after the 3-day cooldown. Only content
+scanning sees that. **Optional, human setup, not done by this repo:** install the
+[Socket.dev GitHub app](https://github.com/apps/socket-security) (or an equivalent) on the
+repository; it comments on dependency diffs with behavioural findings, independent of this guard.
+Also unmitigated: a compromised GitHub account of an action's maintainer pushing to the default
+branch (the SHA is then "on the default branch"); the 3-day cooldown is the only net there.
 
 ## Alerts and notification setup
 
-Keep Dependabot alerts enabled; keep security updates enabled where the ecosystem supports them. The optional [Slack workflow](../../.github/workflows/dependabot-alert-slack.yml) has **no active schedule** and no Actions-native `dependabot_alert` trigger. Its `pull_request_target` path reads security-PR metadata without checking out PR code; because Bun has no native security PRs, that path is **not Bun advisory monitoring**. The manual `workflow_dispatch` path (default branch only) fetches one page (up to 100 open alerts) and can post a snapshot. It is a catch-up aid, not a continuous alert feed.
+Keep Dependabot alerts enabled; keep security updates enabled where the ecosystem supports them. The
+optional [Slack workflow](../../.github/workflows/dependabot-alert-slack.yml) has **no active
+schedule** and no Actions-native `dependabot_alert` trigger. Its `pull_request_target` path reads
+security-PR metadata without checking out PR code; because Bun has no native security PRs, that path
+is **not Bun advisory monitoring**. The manual `workflow_dispatch` path (default branch only)
+fetches one page (up to 100 open alerts) and can post a snapshot. It is a catch-up aid, not a
+continuous alert feed.
 
-Review the repository Security tab / paginated alerts API and the relevant advisories; the guard's registry bulk-advisory check covers changed lock versions, not continuous scanning of unchanged dependencies. For a Bun advisory, identify the affected manifest owners, prepare the manual route above, and escalate protected ranges or transitives requiring a Kit change to Kit maintainers before inheritance. An urgent young fix requires an explicit reviewed age override; it is not automatically admitted.
+Review the repository Security tab / paginated alerts API and the relevant advisories; the guard's
+registry bulk-advisory check covers changed lock versions, not continuous scanning of unchanged
+dependencies. For a Bun advisory, identify the affected manifest owners, prepare the manual route
+above, and escalate protected ranges or transitives requiring a Kit change to Kit maintainers before
+inheritance. An urgent young fix requires an explicit reviewed age override; it is not automatically
+admitted.
 
 The workflow's PR notifications warn on missing configuration or Slack errors; its manual snapshot can fail, or warn and return without a snapshot on an integration-permission 403. Neither proves that alerts were delivered. No live alert settings, notification delivery or hosted remediation have been verified by these local changes.
 
