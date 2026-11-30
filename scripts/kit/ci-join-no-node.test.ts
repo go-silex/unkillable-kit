@@ -126,8 +126,12 @@ function fixture(): CheckoutIdentity {
   // Kit commit the clone inherits, which matches the Kit inputs copied above.
   if (existsSync(join(source, marker))) {
     const { upstreamCommit } = JSON.parse(readFileSync(join(source, marker), 'utf8'))
-    const lock = command(['git', 'cat-file', 'blob', `${upstreamCommit}:bun.lock`], source)
-    checked(lock, 'inherited Kit bun.lock')
+    const sha = String(upstreamCommit ?? '').trim()
+    // Like the inheritance preflight, never fetch: a partial clone missing this blob fails here.
+    const lock = command(['git', 'cat-file', 'blob', `${sha}:bun.lock`], source, {
+      GIT_NO_LAZY_FETCH: '1',
+    })
+    checked(lock, `inherited Kit bun.lock at ${sha}; fetch that Kit commit with its blobs`)
     write(join(checkout, 'bun.lock'), lock.stdout)
   }
   for (const app of readKitRoster(checkout).apps) {
