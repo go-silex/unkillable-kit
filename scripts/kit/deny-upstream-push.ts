@@ -2,6 +2,9 @@
 import { spawnSync } from 'node:child_process'
 import { readFileSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { validArgv, validEnvPath } from './lib/physical-path'
+
+const denyEnvName = 'DENY_UPSTREAM_URL_SUBSTRINGS'
 
 // Deny under either POSIX space interpretation, regardless of the inherited locale.
 const interpretations = [
@@ -73,7 +76,7 @@ function* envFields(value: string): Iterable<string> {
   }
 }
 
-function hasDeniedUrl(root: string, remoteUrl: string): boolean {
+function hasDeniedUrl(root: string, remoteUrl: string, envValue: string): boolean {
   const matchers = interpretations.map(({ padding, ownerRepoToken }) => ({
     padding,
     ownerRepoToken,
@@ -95,13 +98,23 @@ function hasDeniedUrl(root: string, remoteUrl: string): boolean {
   for (const policy of policies) {
     for (const entry of policy) if (matches(entry, false)) return true
   }
-  for (const field of envFields(process.env.DENY_UPSTREAM_URL_SUBSTRINGS ?? '')) {
+  for (const field of envFields(envValue)) {
     if (matches(field, true)) return true
   }
   return false
 }
 
-function main(remoteName = '', remoteUrl = ''): number {
+function invalidUtf8(input: string): 1 {
+  console.error(`deny-upstream-push: blocked push: ${input} is not valid UTF-8`)
+  return 1
+}
+
+function main(): number {
+  if (!validArgv(2)) return invalidUtf8('remote name')
+  if (!validArgv(3)) return invalidUtf8('remote URL')
+  const [, , remoteName = '', remoteUrl = ''] = process.argv
+  const envValue = process.env[denyEnvName] ?? ''
+  if (!validEnvPath(denyEnvName, envValue)) return invalidUtf8(denyEnvName)
   const git = spawnSync('git', ['rev-parse', '--show-toplevel'], {
     stdio: ['ignore', 'pipe', 'ignore'],
   })
@@ -109,13 +122,12 @@ function main(remoteName = '', remoteUrl = ''): number {
   try {
     if (git.stdout) gitRoot = new TextDecoder('utf-8', { fatal: true }).decode(git.stdout)
   } catch {
-    console.error('deny-upstream-push: blocked push: Git root is not valid UTF-8')
-    return 1
+    return invalidUtf8('Git root')
   }
   const root = gitRoot.replace(/\n+$/, '') || resolve(import.meta.dir, '../..')
   // Without the Product marker, Kit maintainers may push to any remote.
   if (!isFile(join(root, 'config/product/inheritance.json'))) return 0
-  if (remoteName !== 'upstream' && !hasDeniedUrl(root, remoteUrl)) return 0
+  if (remoteName !== 'upstream' && !hasDeniedUrl(root, remoteUrl, envValue)) return 0
   console.error(
     'deny-upstream-push: blocked push to denied parent/kit remote\n' +
       `  remote=${remoteName || '?'} url=${remoteUrl || '?'}\n` +
@@ -126,4 +138,4 @@ function main(remoteName = '', remoteUrl = ''): number {
   return 1
 }
 
-process.exitCode = main(process.argv[2], process.argv[3])
+process.exitCode = main()

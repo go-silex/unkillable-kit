@@ -36,7 +36,8 @@ function chomp(bytes: Buffer) {
 function searchError(tool: string, code: number, pattern: string, output: Buffer | string) {
   process.stderr.write(`check-banned-strings: ${tool} failed (exit ${code}) for /${pattern}/: `)
   process.stderr.write(output)
-  process.stderr.write('\n')
+  if (!(typeof output === 'string' ? output.endsWith('\n') : output.at(-1) === 10))
+    process.stderr.write('\n')
 }
 
 function filterMeHits(hits: Buffer) {
@@ -79,16 +80,50 @@ async function main() {
 }
 
 async function scan(apps: string[]) {
-  // Bun.which skips empty PATH entries; the shell searches the current scan root there.
-  const path = process.env.PATH?.split(':')
-    .map((entry) => entry || '.')
-    .join(':')
-  const rg = Bun.which('rg', { cwd: process.cwd(), PATH: path })
-  const executable = rg ?? 'grep'
+  // Bash searches the scan root for empty PATH entries and initializes PATH when unset.
+  const defaultPath = '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'
+  const entries = (process.env.PATH ?? defaultPath).split(':').map((entry) => entry || '.')
+  const cwd = process.cwd()
+  const path = entries.join(':')
+  function findTool(name: string) {
+    const executable = Bun.which(name, { cwd, PATH: path })
+    if (executable) return executable
+    // Like Bash, prefer any executable but retain a non-executable candidate
+    // if there is none, so a permissions error cannot turn into a fallback.
+    for (const entry of entries) {
+      const candidate = `${entry.startsWith('/') ? entry : `${cwd}/${entry}`}/${name}`
+      if (stat(candidate)?.isFile()) return candidate
+    }
+  }
+  const rg = findTool('rg')
+  const executable = rg ?? findTool('grep')
   const tool = rg ? 'rg' : 'grep'
   // Preserve grep's case-sensitive fallback.
   const baseArgs = rg ? [...rgArgs, '-i'] : [...grepArgs, '-e']
   let failed = false
+
+  async function search(pattern: string, paths: string[]) {
+    if (!executable) throw new Error(`Executable not found in $PATH: ${tool}`)
+    const child = Bun.spawn([executable, ...baseArgs, pattern, ...paths], {
+      stdin: 'ignore',
+      stdout: 'pipe',
+      stderr: 'pipe',
+    })
+    const [stdout, stderr, exitCode] = await Promise.all([
+      Bun.readableStreamToArrayBuffer(child.stdout),
+      Bun.readableStreamToArrayBuffer(child.stderr),
+      child.exited,
+    ])
+    if (exitCode === 1 && stderr.byteLength === 0) return
+
+    // Capture the two pipes independently to detect stderr on a no-match status.
+    // Each stream's bytes stay in order; cross-stream writes are grouped stdout first.
+    const output =
+      stdout.byteLength && stderr.byteLength
+        ? Buffer.concat([Buffer.from(stdout), Buffer.from(stderr)])
+        : Buffer.from(stdout.byteLength ? stdout : stderr)
+    return { exitCode, output }
+  }
 
   async function check(
     pattern: string,
@@ -96,43 +131,21 @@ async function scan(apps: string[]) {
     diagnostic: string,
     filter?: (hits: Buffer) => Buffer,
   ) {
-    let output: Buffer
-    let exitCode: number
-    try {
-      // Merge child writes into one pipe before capture; separate pipes cannot preserve ordering.
-      const child = Bun.spawn(
-        [
-          '/bin/sh',
-          '-c',
-          'exec "$@" 2>&1',
-          'check-banned-strings',
-          executable,
-          ...baseArgs,
-          pattern,
-          ...paths,
-        ],
-        { stdin: 'ignore', stdout: 'pipe' },
-      )
-      const [bytes, code] = await Promise.all([
-        Bun.readableStreamToArrayBuffer(child.stdout),
-        child.exited,
-      ])
-      output = chomp(Buffer.from(bytes))
-      exitCode = code
-    } catch (error) {
+    const result = await search(pattern, paths).catch((error: unknown) => {
       searchError(tool, 2, pattern, (error as Error).message)
       failed = true
-      return
-    }
-    if (exitCode === 1) return
+    })
+    if (!result) return
+    const { exitCode, output } = result
 
     if (exitCode !== 0) {
-      searchError(tool, exitCode, pattern, output)
+      searchError(tool, exitCode, pattern, exitCode === 1 ? output : chomp(output))
       failed = true
       return
     }
 
-    const hits = output.length > 0 && filter ? chomp(filter(output)) : output
+    const lines = chomp(output)
+    const hits = lines.length > 0 && filter ? chomp(filter(lines)) : lines
     if (hits.length === 0) return
     process.stdout.write(hits)
     process.stdout.write('\n')

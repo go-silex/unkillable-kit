@@ -410,6 +410,13 @@ function banlistCases(tmp: string, expect: Expect) {
     write(dir, file, `#!/bin/sh\n${script}\n`)
     chmodSync(join(dir, file), 0o755)
   }
+  function rgFixture(name: string) {
+    const dir = join(tmp, `ban-rg-${name}`)
+    copy(dir, zones)
+    mkdirSync(join(dir, 'packages'))
+    mkdirSync(join(dir, 'apps'))
+    return dir
+  }
   for (const token of ['private_acl', 'SLUG_EXISTS', 'share-mcp']) {
     for (const test of [false, true]) {
       const dir = join(tmp, `ban-${token}${test ? '-test' : ''}`)
@@ -500,6 +507,82 @@ exit 1`,
     /^check-banned-strings: OK\n$/,
   )
 
+  const noShebang = rgFixture('no-shebang')
+  write(
+    noShebang,
+    'bin/rg',
+    `[[ "$*" == *share-mcp* ]] || exit 1
+printf 'shell fallback ran\\n'
+`,
+  )
+  chmodSync(join(noShebang, 'bin/rg'), 0o755)
+  expect(
+    'banlist refuses an executable rg with no shebang without interpreting it',
+    () => runBan(noShebang, { PATH: `${join(noShebang, 'bin')}:${env.PATH}` }),
+    1,
+    /rg failed .*: .*ENOEXEC/,
+    /shell fallback ran/,
+  )
+
+  const missingInterpreter = rgFixture('missing-interpreter')
+  write(missingInterpreter, 'bin/rg', `#!${join(missingInterpreter, 'absent')}\n`)
+  chmodSync(join(missingInterpreter, 'bin/rg'), 0o755)
+  expect(
+    'banlist refuses an rg whose interpreter does not exist',
+    () => runBan(missingInterpreter, { PATH: `${join(missingInterpreter, 'bin')}:${env.PATH}` }),
+    1,
+    /rg failed .*: .*ENOENT/,
+  )
+
+  const lostPermission = rgFixture('lost-permission')
+  writeRg(lostPermission, 'bin/rg', '/bin/chmod -x "$0"\nexit 1')
+  expect(
+    'banlist refuses when the selected rg loses execute permission',
+    () => runBan(lostPermission, { PATH: `${join(lostPermission, 'bin')}:${env.PATH}` }),
+    1,
+    /rg failed .*: .*EACCES/,
+  )
+
+  const pathOrder = rgFixture('path-order')
+  write(pathOrder, 'bin/rg', '#!/bin/sh\nexit 1\n')
+  chmodSync(join(pathOrder, 'bin/rg'), 0o644)
+  symlinkSync('/bin/sh', join(pathOrder, 'bin/sh'))
+  symlinkSync('/bin/grep', join(pathOrder, 'bin/grep'))
+  symlinkSync(process.execPath, join(pathOrder, 'bin/bun'))
+  writeRg(pathOrder, 'later/rg', 'exit 1')
+  const onlyFirst = join(pathOrder, 'bin')
+  expect(
+    'banlist refuses a non-executable rg rather than falling back to grep',
+    () => runBan(pathOrder, { PATH: onlyFirst }),
+    1,
+    /rg failed .*: .*EACCES/,
+  )
+  expect(
+    'banlist prefers a later executable rg to an earlier non-executable file',
+    () => runBan(pathOrder, { PATH: `${onlyFirst}:${join(pathOrder, 'later')}` }),
+    0,
+    /^check-banned-strings: OK\n$/,
+  )
+
+  const noisyMiss = rgFixture('noisy-miss')
+  writeRg(
+    noisyMiss,
+    'bin/rg',
+    `case " $* " in
+  *" -i share-mcp packages ")
+    printf 'stdout context\\n'
+    printf 'warning: incomplete search\\n  detail\\n\\n' >&2
+    ;;
+esac
+exit 1`,
+  )
+  expect(
+    'banlist refuses an rg no-match status with stderr and retains diagnostics',
+    () => runBan(noisyMiss, { PATH: `${join(noisyMiss, 'bin')}:${env.PATH}` }),
+    1,
+    /rg failed \(exit 1\) for \/share-mcp\/: stdout context\nwarning: incomplete search\n {2}detail\n\ncheck-banned-strings: FAILED\n$/,
+  )
+
   const largeCapture = join(tmp, 'ban-large-capture')
   copy(largeCapture, zones)
   mkdirSync(join(largeCapture, 'packages'))
@@ -523,10 +606,10 @@ exit 1`,
 esac`,
   )
   expect(
-    'banlist keeps merged search order beyond 1 MiB',
+    'banlist retains both search streams beyond 1 MiB',
     () => runBan(largeCapture, { PATH: `${join(largeCapture, 'bin')}:${env.PATH}` }),
     1,
-    /^first \/api\/me\nsecond \/api\/me\nthird \/api\/me\nBANLIST HIT: \/api\/me /,
+    /^first \/api\/me\nthird \/api\/me\n\nsecond \/api\/me\nBANLIST HIT: \/api\/me /,
   )
 }
 

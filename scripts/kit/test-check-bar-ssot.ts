@@ -445,6 +445,7 @@ function pushProbe() {
     '.lefthook/pre-push/deny-upstream.sh',
     laneScript,
     'scripts/kit/deny-upstream-push.ts',
+    'scripts/kit/lib/physical-path.ts',
     'config/kit/bunfig.gates.toml',
   ]) {
     const target = join(probe, path)

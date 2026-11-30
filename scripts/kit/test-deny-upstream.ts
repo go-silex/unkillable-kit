@@ -206,6 +206,57 @@ try {
   probe('missing CLI arguments are treated as empty', 0, [])
   const nested = join(product, 'config/product')
   probe('Git root, not working directory, supplies the Product marker', 1, upstream, nested)
+  if (process.platform === 'linux') {
+    write(product, productPolicy, JSON.stringify({ urlSubstrings: ['\uFFFD'] }))
+    const invalidInputs = [
+      [
+        'undecodable env prefix for a valid URL character → deny',
+        `export DENY_UPSTREAM_URL_SUBSTRINGS="$(printf '\\303')"
+exec "$@" origin 'https://example.com/é.git'`,
+        'DENY_UPSTREAM_URL_SUBSTRINGS',
+      ],
+      [
+        'undecodable URL does not alias a literal U+FFFD JSON rule',
+        `exec "$@" origin "https://example.com/$(printf '\\377').git"`,
+        'remote URL',
+      ],
+      [
+        'undecodable remote name → deny',
+        `exec "$@" "origin$(printf '\\377')" 'https://example.com/innocent.git' ignored`,
+        'remote name',
+      ],
+    ] as const
+    for (const [label, shell, input] of invalidInputs) {
+      suite.test(label, () => {
+        const result = run(
+          'sh',
+          ['-ec', shell, 'test-deny-upstream', process.execPath, ...bunFlags, script],
+          { cwd: product, env },
+        )
+        assert.equal(
+          result.stderr,
+          `deny-upstream-push: blocked push: ${input} is not valid UTF-8\n`,
+        )
+        assert.equal(result.code, 1)
+        assert.equal(result.stdout, '')
+      })
+    }
+    probe(
+      'literal U+FFFD in the name, URL and env retains normal JSON matching',
+      1,
+      ['origin\uFFFD', 'https://example.com/\uFFFD.git'],
+      product,
+      'unrelated\uFFFD',
+    )
+    write(product, productPolicy, JSON.stringify({ urlSubstrings: [] }))
+    probe(
+      'literal U+FFFD in the name, URL and env can be allowed',
+      0,
+      ['origin\uFFFD', 'https://example.com/\uFFFD.git'],
+      product,
+      'unrelated\uFFFD',
+    )
+  }
   suite.test('undecodable bytes in the actual Git root → deny', () => {
     // Have the shell enter the byte-valued path without passing it through a JS string.
     const result = run(
@@ -239,6 +290,12 @@ exec "$@"`,
   mkdirSync(dirname(standaloneScript), { recursive: true })
   mkdirSync(noGit)
   copyFileSync(script, standaloneScript)
+  const standaloneLib = join(dirname(standaloneScript), 'lib')
+  mkdirSync(standaloneLib, { recursive: true })
+  copyFileSync(
+    join(import.meta.dir, 'lib/physical-path.ts'),
+    join(standaloneLib, 'physical-path.ts'),
+  )
   write(standalone, marker, '{}\n')
   probe(
     'outside Git, use the checkout containing the script',

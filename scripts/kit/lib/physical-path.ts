@@ -15,18 +15,31 @@ export function physicalPath(file: string): string {
   return decodePath(realpathSync(file, { encoding: 'buffer' }), file)
 }
 
+// Bun exposes argv and env as strings. Check the original bytes when a
+// replacement character could be either literal or the result of lossy decoding.
+function originalProcFields(path: string): string[] | undefined {
+  if (process.platform !== 'linux') return undefined
+  try {
+    return readFileSync(path).toString('latin1').split('\0')
+  } catch {
+    return undefined
+  }
+}
+
 export function validEnvPath(name: string, value: string): boolean {
   if (!value.includes('\uFFFD')) return true
-  if (process.platform !== 'linux') return false
   const prefix = `${name}=`
-  const entry = readFileSync('/proc/self/environ')
-    .toString('latin1')
-    .split('\0')
-    .find((part) => part.startsWith(prefix))
-  return (
-    entry !== undefined &&
-    Buffer.from(entry.slice(prefix.length), 'latin1').equals(Buffer.from(value))
-  )
+  const entry = originalProcFields('/proc/self/environ')?.find((part) => part.startsWith(prefix))
+  return entry?.slice(prefix.length) === Buffer.from(value).toString('latin1')
+}
+
+export function validArgv(index: number): boolean {
+  const value = process.argv[index]
+  if (!value?.includes('\uFFFD')) return true
+  // Bun strips its own flags; align the script arguments by their offset from
+  // the end of argv, excluding the trailing NUL in /proc/self/cmdline.
+  const original = originalProcFields('/proc/self/cmdline')?.at(index - process.argv.length - 1)
+  return original === Buffer.from(value).toString('latin1')
 }
 
 // Preserve Bash's logical `cd` only when PWD names the actual, decodable cwd.
