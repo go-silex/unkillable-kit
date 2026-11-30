@@ -110,12 +110,12 @@ First-party web Apps on different origins use it for single sign-on. It is an
 authorization server separate from the hosted MCP shell, which does not become a
 general identity provider; an OIDC identity grants no MCP authority.
 
-The pinned Better Auth 1.7.27 uses `redirect: 'manual'` for back-channel
+The pinned Better Auth 1.7.28 uses `redirect: 'manual'` for back-channel
 logout delivery on Workers. Delivery remains best effort; see the limitations
 below.
 
 When OIDC is enabled, the provider requires `better-auth`, `@better-auth/core`, and
-`@better-auth/oauth-provider` at exactly `1.7.27`; an instance checks this when it initialises its
+`@better-auth/oauth-provider` at exactly `1.7.28`; an instance checks this when it initialises its
 context, after its first use. Do not override Better Auth's exact `better-call` dependency.
 Sync and apply the opt-in `oidc_provider` schema set (including
 `better_auth_oidc_fresh_login`) before deploying, in addition to the sets
@@ -186,7 +186,7 @@ associated access-token rows. This does not revoke self-contained tokens already
 accepted by a relying party without provider revalidation.
 
 Revoking an already-invalidated token may return HTTP 400 from Better Auth
-1.7.27; the relying party should treat that token as revoked.
+1.7.28; the relying party should treat that token as revoked.
 
 `endOidcUserSessions(auth, userId)` atomically deletes the user's sessions and
 then invokes Better Auth's back-channel logout hooks for at most the 25 most

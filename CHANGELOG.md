@@ -4,6 +4,36 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+### Dependencies
+
+- Update Wrangler to 4.168.0 with regenerated Worker declarations for every Kit Worker
+  (go-silex/unkillable-kit#355).
+- **Product action:** If a Product Worker App commits its Wrangler declarations and checks them
+  with `wrangler types --check`, run `bun run types` in that App after the upgrade and commit the
+  result. Apps scaffolded by the Kit generate their declarations before each `typecheck`.
+- Update Better Auth to 1.7.28 (go-silex/unkillable-kit#356). Session cookie signing and
+  `getSession` are unchanged. `POST /api/auth/revoke-session` now answers `{ status: false }` when
+  the owned session survives the deletion, and makes one more D1 read.
+- **Product action:** When OIDC is enabled, the provider now requires `better-auth`,
+  `@better-auth/core` and `@better-auth/oauth-provider` at exactly `1.7.28`; otherwise the first
+  auth request fails. Raise each App's `better-auth` range to `^1.7.28` and regenerate the Product
+  lock with Bun 1.4.5; keep the inherited `@better-auth/core` override and Better Auth's exact
+  `better-call` dependency. A Product that calls `/api/auth/revoke-session` directly reads the
+  response `status` rather than relying on HTTP 200, and allows one more D1 read in any budget
+  for it.
+
+### CI
+
+- The Dependabot alert notifier's App token requests only read access to Dependabot alerts.
+  `actions-pin:check` refuses an `oven-sh/setup-bun` step without `no-cache: true` in any job that
+  mints a CI App token or may write, steps of local composite actions and Product workflows
+  included (go-silex/unkillable-kit#347).
+- **Product action:** A Product that copied `product-release-prepare.example.yml` adds
+  `no-cache: true` to its `oven-sh/setup-bun` step; `actions-pin:check` refuses the copy
+  otherwise. If the copy pins `actions/create-github-app-token` differently from the other
+  workflows of its tree, align it: the check already refuses diverging pins of one action, and
+  the template now carries the Kit's pin.
+
 ## unkillable-kit/v0.18.0 — 2026-11-30
 
 ### Deploy

@@ -18,7 +18,7 @@ const ceilings: SessionRoundTripCeilings = {
   changePasswordRevoke: 17,
   verifyPassword: 11,
   signOut: 8,
-  revokeSession: 8,
+  revokeSession: 9,
   revokeSessions: 7,
   revokeOtherSessions: 8,
   unlinkAccount: 13,
