@@ -128,8 +128,10 @@ function fixture(): CheckoutIdentity {
     const { upstreamCommit } = JSON.parse(readFileSync(join(source, marker), 'utf8'))
     const sha = String(upstreamCommit ?? '').trim()
     // Like the inheritance preflight, never fetch: a partial clone missing this blob fails here.
+    // Git before 2.45 ignores GIT_NO_LAZY_FETCH; an empty protocol allowlist refuses any transport.
     const lock = command(['git', 'cat-file', 'blob', `${sha}:bun.lock`], source, {
       GIT_NO_LAZY_FETCH: '1',
+      GIT_ALLOW_PROTOCOL: '',
     })
     checked(lock, `inherited Kit bun.lock at ${sha}; fetch that Kit commit with its blobs`)
     write(join(checkout, 'bun.lock'), lock.stdout)
