@@ -180,6 +180,7 @@ await lifecycleFixtures(
     write(
       'apps/example-api/package.json',
       `${JSON.stringify({
+        name: '@kit/example-api',
         dependencies: {
           shared: '1.0.0',
           '@kit/local': 'workspace:*',
@@ -192,6 +193,7 @@ await lifecycleFixtures(
     write(
       'packages/core/package.json',
       `${JSON.stringify({
+        name: '@kit/core',
         optionalDependencies: {
           optional: ' 1.2.3-beta.1+build.2 ',
           less: '<2.0.0',
@@ -207,7 +209,10 @@ await lifecycleFixtures(
     )
     write('packages/.hidden/package.json', '{"dependencies":{"hidden-only":"1.0.0"}}\n')
     write('apps/example-api/nested/package.json', '{"dependencies":{"nested-only":"1.0.0"}}\n')
-    write('tooling/explicit/package.json', '{"dependencies":{"literal-only":"1.0.0"}}\n')
+    write(
+      'tooling/explicit/package.json',
+      '{"name":"@kit/explicit","dependencies":{"literal-only":"1.0.0"}}\n',
+    )
     write('bun.lock', 'lock baseline\n')
     git('init', '-q')
     git('add', '.')
@@ -303,6 +308,7 @@ await lifecycleFixtures(
         mergeKitManifest(
           'apps/example-api/package.json',
           `${JSON.stringify({
+            name: '@kit/example-api',
             dependencies: {
               shared: '1.0.0',
               '@kit/local': 'workspace:*',
@@ -325,10 +331,15 @@ await lifecycleFixtures(
     })
     for (const [caseName, data, diagnostic] of [
       ['json', '{', /cannot read Kit manifest packages\/core\/package.json/],
-      ['section', '{"dependencies":[]}', /dependencies must be an object/],
-      ['name', '{"dependencies":{"bad name":"^1"}}', /invalid package name "bad name"/],
-      ['wildcard', '{"dependencies":{"*":"^1"}}', /invalid package name "\*"/],
-      ['spec', '{"peerDependencies":{"valid":1}}', /must have a string spec/],
+      ['workspace-name', '{}', /Kit workspace manifest packages\/core\/package.json has no name/],
+      ['section', '{"name":"core","dependencies":[]}', /dependencies must be an object/],
+      [
+        'name',
+        '{"name":"core","dependencies":{"bad name":"^1"}}',
+        /invalid package name "bad name"/,
+      ],
+      ['wildcard', '{"name":"core","dependencies":{"*":"^1"}}', /invalid package name "\*"/],
+      ['spec', '{"name":"core","peerDependencies":{"valid":1}}', /must have a string spec/],
     ] as const) {
       suite.test(`an inherited malformed manifest fails closed (${caseName})`, () => {
         branch(`malformed-kit-manifest-${caseName}`, () => {
@@ -367,7 +378,7 @@ await lifecycleFixtures(
       suite.test(`unsupported dependency spec fails closed (${spec})`, () => {
         branch(`unsupported-kit-spec-${i}`, () => {
           const path = 'packages/core/package.json'
-          write(path, `${JSON.stringify({ dependencies: { hono: spec } })}\n`)
+          write(path, `${JSON.stringify({ name: '@kit/core', dependencies: { hono: spec } })}\n`)
           git('add', path)
           const diagnostic = `unsupported dependency spec in Kit workspace manifest ${path} dependencies: hono@${spec}; extend scripts/kit/lib/product-dependabot.ts`
           assert.throws(() => indexedKitRegistryDependencyNames(repo, policy), {

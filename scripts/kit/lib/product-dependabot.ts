@@ -166,8 +166,11 @@ export function indexedKitRegistryDependencyNames(root: string, zones: Zones) {
   for (const entry of entries) {
     const { path } = entry
     if (path === rootEntry.path || !isKitManifest(path, zones)) continue
-    if (matchesWorkspace(posix.dirname(path), patterns))
-      collectRegistryNames(readIndexedKitManifest(root, entry), path, names)
+    if (!matchesWorkspace(posix.dirname(path), patterns)) continue
+    const manifest = readIndexedKitManifest(root, entry)
+    if (typeof manifest.name !== 'string' || !manifest.name)
+      throw new Error(`Kit workspace manifest ${path} has no name`)
+    collectRegistryNames(manifest, path, names)
   }
   return [...names].sort()
 }
