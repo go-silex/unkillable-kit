@@ -114,6 +114,58 @@ try {
   })
 
   if (process.platform === 'linux') {
+    await suite.test('relative dogfood refuses malformed logical and stale PWD', () => {
+      const cwd = join(tmp, 'raw-pwd')
+      const product = join(cwd, 'physical/product')
+      mkdirSync(join(cwd, 'physical/working'), { recursive: true })
+      mkdirSync(join(product, 'scripts/kit'), { recursive: true })
+      mkdirSync(join(product, 'config/product'), { recursive: true })
+      writeFileSync(join(product, 'config/product/inheritance.json'), '{}\n')
+      git(product, fixtureEnv, 'init', '-q')
+      git(product, fixtureEnv, 'remote', 'add', 'upstream', 'https://example.invalid/upstream')
+      git(product, fixtureEnv, 'remote', 'set-url', '--push', 'upstream', 'no_push')
+      for (const name of ['check-zero-edit-zones.sh', 'check-banned-strings.sh']) {
+        writeFileSync(join(product, 'scripts/kit', name), 'touch gate-ran\n')
+      }
+      const setup = `
+bad=$'\\xff'
+mkdir -p "$bad"
+ln -s "$PWD/physical/working" "$bad/working"
+cp -R physical/product "$bad/product"
+git -C "$bad/product" remote set-url --push upstream https://example.invalid/forbidden
+`
+      assert.equal(run('bash', ['-ec', setup], { cwd, env: fixtureEnv }).code, 0)
+      const inspect = (stale: string, target: string) =>
+        run(
+          'bash',
+          [
+            '-ec',
+            `base=$PWD; stale=$1; shift
+cd -L -- "$base/"$'\\xff'/working
+if [[ "$stale" == yes ]]; then export PWD="$base/"$'\\xff'/missing; fi
+exec "$@"`,
+            'dogfood-raw-pwd',
+            stale,
+            process.execPath,
+            ...entry,
+            '--generated-product',
+            target,
+          ],
+          { cwd, env: fixtureEnv, mergeOutput: true },
+        )
+      for (const stale of ['no', 'yes']) {
+        const result = inspect(stale, '../product')
+        assert.equal(result.code, 1, result.stdout)
+        assert.match(result.stdout, /PWD.*UTF-8|UTF-8.*PWD/)
+        assert.ok(!existsSync(join(product, 'gate-ran')))
+        const logical = Buffer.concat([Buffer.from(`${cwd}/`), Buffer.from([0xff])])
+        assert.ok(!existsSync(Buffer.concat([logical, Buffer.from('/product/gate-ran')])))
+      }
+      const absolute = inspect('no', product)
+      assert.equal(absolute.code, 0, absolute.stdout)
+      assert.ok(existsSync(join(product, 'gate-ran')))
+    })
+
     await suite.test('relative Product does not resolve into a U+FFFD neighbour', () => {
       const cwd = join(tmp, 'cwd')
       const neighbour = join(cwd, 'bad-\uFFFD/product')

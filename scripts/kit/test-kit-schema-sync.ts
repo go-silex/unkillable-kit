@@ -494,6 +494,48 @@ await lifecycleFixtures(import.meta.path, root, 'kit-schema-sync', (tmp, suite, 
       assert.deepEqual(readdirSync(rawMigrations), [])
     }
   })
+  if (process.platform === 'linux') {
+    suite.test('42b relative schema sync refuses malformed logical and stale PWD', () => {
+      const parent = app('case42b')
+      const physical = join(parent, 'physical')
+      mkdirSync(join(physical, 'working'), { recursive: true })
+      const physicalApp = app('case42b/physical/product')
+      const malformed = Buffer.concat([Buffer.from(`${parent}/`), Buffer.from([0xff])])
+      const rawApp = Buffer.concat([malformed, Buffer.from('/product')])
+      mkdirSync(rawApp, { recursive: true })
+      symlinkSync(join(physical, 'working'), Buffer.concat([malformed, Buffer.from('/working')]))
+      const before = treeDigest(physicalApp)
+      const sync = (stale: string, target: string) =>
+        rawInvocation(
+          `parent=$1; stale=$2; shift 2
+cd -L -- "$parent/"$'\\xff'/working || exit
+if [[ "$stale" == yes ]]; then export PWD="$parent/"$'\\xff'/missing; fi
+exec "$@"`,
+          [
+            parent,
+            stale,
+            process.execPath,
+            ...schemaFlags,
+            schemaScript,
+            '--app',
+            target,
+            '--modules',
+            'core',
+          ],
+        )
+      for (const stale of ['no', 'yes']) {
+        const result = sync(stale, '../product')
+        assert.equal(result.code, 1, result.output)
+        assert.match(result.output, /PWD.*UTF-8|UTF-8.*PWD/)
+        assert.deepEqual(treeDigest(physicalApp), before)
+        assert.deepEqual(readdirSync(rawApp), [])
+      }
+      const absolute = sync('no', physicalApp)
+      assert.equal(absolute.code, 0, absolute.output)
+      assert.ok(existsSync(join(physicalApp, manifestName)))
+      assert.deepEqual(readdirSync(rawApp), [])
+    })
+  }
   suite.test('43 literal replacement character works in cwd, app argument and catalog path', () => {
     const cwd = app('case43-\uFFFD')
     const dir = app('case43-\uFFFD/product-\uFFFD')

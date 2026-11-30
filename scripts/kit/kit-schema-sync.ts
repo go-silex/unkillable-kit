@@ -255,12 +255,13 @@ function locateApp(root: string, app: string): string {
   }
   // Ask the filesystem for "." in bytes, not Bun for a decoded process.cwd().
   const cwd = physicalPath('.')
+  const base = logicalCwd(cwd)
   if (!isDirectory(`${cwd}/${app}`)) {
     if (!isDirectory(`${root}/${app}`)) die(`app directory not found: ${app}`)
     return physicalPath(resolve(root, app))
   }
   // Bash tests the supplied spelling first, then uses logical cd and physical pwd.
-  return physicalPath(resolve(logicalCwd(cwd), app))
+  return physicalPath(resolve(base, app))
 }
 
 function resolveApp(root: string, app: string) {

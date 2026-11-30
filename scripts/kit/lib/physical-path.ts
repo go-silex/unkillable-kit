@@ -32,7 +32,9 @@ export function validEnvPath(name: string, value: string): boolean {
 // Preserve Bash's logical `cd` only when PWD names the actual, decodable cwd.
 export function logicalCwd(physicalCwd = physicalPath('.')): string {
   const pwd = process.env.PWD
-  if (!pwd?.startsWith('/') || pwd === physicalCwd || !validEnvPath('PWD', pwd)) return physicalCwd
+  // A lossy PWD can hide a logical parent different from the physical one.
+  if (pwd !== undefined && !validEnvPath('PWD', pwd)) throw new Error('non-UTF-8 path in PWD')
+  if (!pwd?.startsWith('/') || pwd === physicalCwd) return physicalCwd
   let logical: ReturnType<typeof statSync>
   try {
     logical = statSync(pwd, { bigint: true })
