@@ -42,9 +42,10 @@ Product declarations live in the Product-owned `config/product/coverage-partitio
 The coverage runner validates them whenever it resolves the discovered Coverage bar, including in local `validate:full`.
 A malformed line, a workspace outside `apps/*`, a count outside 2 to 4, a duplicate (also across Kit and Product), a workspace outside the discovered Coverage bar or a Product line that names a Kit App fails.
 
-A Product declaration names a Product App only, as [ADR-0024](./0024-root-single-quality-gate.md) D2 defines it: a pull request that changes only Product-owned paths omits Kit-owned workspaces from coverage ([ADR-0024](./0024-root-single-quality-gate.md) D4), so it must not change a Kit workspace's tier or partitions.
-The runner therefore refuses a line of `config/product/coverage-partitions.txt` that passes the checks above but names a Kit App, and a line of the Product tier file `config/product/coverage-order.txt` that has a known tier but names anything other than a Product App.
-When either Product file exists, the runner reads Kit App ownership before it validates them and fails if it cannot read it.
+A Product declaration names a Product App only, as [ADR-0024](./0024-root-single-quality-gate.md) D2 defines it: a pull request that [ADR-0024](./0024-root-single-quality-gate.md) D4 narrows omits Kit-owned workspaces from coverage, so a Product file must not change a Kit workspace's tier or partitions.
+A line of `config/product/coverage-partitions.txt` that meets every other condition above is refused when it names a Kit App.
+The Product tier file `config/product/coverage-order.txt` follows the same rule: a line with two fields and a known tier is refused when it names anything other than a Product App, before the duplicate and membership checks.
+When either Product file exists, coverage-bar resolution reads Kit App ownership before it parses any declaration and stops if that read fails; if neither exists at that point, a Product declaration that appears later is refused.
 The Kit tiers and partition declarations in `scripts/kit/test-coverage.ts` take no ownership check.
 
 The Kit permanently declares `apps/example-api 2` (D10). Every run validates that declaration; every local run and push exercises it. Pull requests exercise it only when Kit-owned workspaces are selected ([ADR-0024](./0024-root-single-quality-gate.md)).
