@@ -39,7 +39,7 @@ function failed(result: SpawnSyncReturns<string>, cause: RegExp) {
   assert.match(`${result.stdout}\n${result.stderr}`, cause)
 }
 
-function setup(root: string) {
+function setup(fixtureRoot: string) {
   const env = Object.fromEntries(
     Object.entries(process.env).filter(([key]) => !/^(GIT_|GITHUB_|COVERAGE_|TURBO_)/.test(key)),
   )
@@ -59,7 +59,7 @@ function setup(root: string) {
 
   function command(executable: string, args: string[], extraEnv?: NodeJS.ProcessEnv) {
     const result = spawnSync(executable, args, {
-      cwd: root,
+      cwd: fixtureRoot,
       env: { ...env, ...extraEnv },
       encoding: 'utf8',
     })
@@ -71,7 +71,7 @@ function setup(root: string) {
   const git = (...args: string[]) => checked(command('git', args))
 
   function put(path: string, text: string) {
-    const target = join(root, path)
+    const target = join(fixtureRoot, path)
     mkdirSync(dirname(target), { recursive: true })
     writeFileSync(target, text)
   }
@@ -79,7 +79,7 @@ function setup(root: string) {
     put(path, `${JSON.stringify(value, null, 2)}\n`)
   }
   function copy(path: string) {
-    const target = join(root, path)
+    const target = join(fixtureRoot, path)
     mkdirSync(dirname(target), { recursive: true })
     copyFileSync(join(repo, path), target)
   }
@@ -133,7 +133,7 @@ function setup(root: string) {
     copy(path)
   }
   const provenance = 'scripts/kit/lock-provenance'
-  cpSync(join(repo, provenance), join(root, provenance), { recursive: true })
+  cpSync(join(repo, provenance), join(fixtureRoot, provenance), { recursive: true })
   manifest()
   json('bun.lock', { lockfileVersion: 1, workspaces: { '': {} }, packages: {} })
   json('turbo.json', { tasks: { typecheck: { cache: false } } })
@@ -146,24 +146,24 @@ function setup(root: string) {
   for (const path of listed.split('\n')) workspace(path, { 'test:coverage': coverage })
   workspace(kitApp, { typecheck, 'test:coverage': coverage })
   source(kitApp, 'export const value: number = 1\n')
-  linkModules(join(repo, 'node_modules'), join(root, 'node_modules'))
-  mkdirSync(join(root, 'receipts'))
+  linkModules(join(repo, 'node_modules'), join(fixtureRoot, 'node_modules'))
+  mkdirSync(join(fixtureRoot, 'receipts'))
   git('init', '-q', '-b', 'main')
 
-  return { root, manifest, workspace, source, put, json, commit, bun, gate, git, env }
+  return { root: fixtureRoot, manifest, workspace, source, put, json, commit, bun, gate, git, env }
 }
 
-const root = mkdtempSync(join(tmpdir(), 'product-root-gate-'))
+const fixtureRoot = mkdtempSync(join(tmpdir(), 'product-root-gate-'))
 try {
-  const { manifest, workspace, source, put, json, commit, bun, gate, git, env } = setup(root)
-  const coreReceipt = join(root, 'receipts/root-core.json')
-  const coverageReceipt = join(root, 'receipts/root-coverage-apps__product-fixture.json')
+  const { manifest, workspace, source, put, json, commit, bun, gate, git, env } = setup(fixtureRoot)
+  const coreReceipt = join(fixtureRoot, 'receipts/root-core.json')
+  const coverageReceipt = join(fixtureRoot, 'receipts/root-coverage-apps__product-fixture.json')
   const core = () => gate('--ci-group', 'core', '--receipt', coreReceipt)
   const shard = () => gate('--ci-coverage-shard', app, '--receipt', coverageReceipt)
   const joinReceipts = (coverageResult = 'success', partsResult = 'skipped') =>
     gate(
       '--ci-join',
-      join(root, 'receipts'),
+      join(fixtureRoot, 'receipts'),
       '--producers-result',
       'success',
       '--coverage-result',
@@ -181,7 +181,7 @@ try {
     git('merge', '-q', '--no-ff', '-m', `Synthetic PR merge: ${branch}`, head)
     env.GITHUB_SHA = git('rev-parse', 'HEAD')
     env.GITHUB_EVENT_NAME = 'pull_request'
-    env.GITHUB_EVENT_PATH = join(root, 'event.json')
+    env.GITHUB_EVENT_PATH = join(fixtureRoot, 'event.json')
     json('event.json', { pull_request: { base: { sha: base }, head: { sha: head } } })
   }
 
@@ -252,7 +252,7 @@ export default { test: {
 export default { test: { maxWorkers: 1, coverage: makeCoverage('product-fixture', { lines: 100 }) } }
 `,
   )
-  linkModules(join(repo, kitApp, 'node_modules'), join(root, app, 'node_modules'))
+  linkModules(join(repo, kitApp, 'node_modules'), join(fixtureRoot, app, 'node_modules'))
   put(
     `${app}/src/value.test.ts`,
     `import { expect, test } from 'vitest'
@@ -282,7 +282,7 @@ test('fixture value', () => expect(value).toBe(2))
     /coverage: product-fixture \(apps\/product-fixture\)[\s\S]*✓ product-fixture/,
   )
   const summary = JSON.parse(
-    readFileSync(join(root, 'coverage/product-fixture/coverage-summary.json'), 'utf8'),
+    readFileSync(join(fixtureRoot, 'coverage/product-fixture/coverage-summary.json'), 'utf8'),
   )
   assert.equal(summary.total.lines.pct, 100)
   assert.match(checked(joinReceipts()), /full Root passed by current-run join/)
@@ -295,7 +295,7 @@ test('fixture value', () => expect(value).toBe(2))
   commit('Product misses the configured floor')
   failed(shard(), /Coverage for lines .* does not meet global threshold \(100%\)/)
   rmSync(coverageReceipt)
-  rmSync(join(root, app, 'src/uncovered.ts'))
+  rmSync(join(fixtureRoot, app, 'src/uncovered.ts'))
 
   // listTags reports success without running this deliberately failing test.
   put(
@@ -348,7 +348,7 @@ test('second fixture value', () => expect(value).toBe(2))
   const summaryFile = 'coverage/product-fixture/coverage-summary.json'
   function partitionedCoverage(message: string, priorSummary?: string) {
     commit(message)
-    const raw = join(root, 'raw')
+    const raw = join(fixtureRoot, 'raw')
     mkdirSync(raw)
     try {
       for (const index of [1, 2]) {
@@ -382,7 +382,7 @@ test('second fixture value', () => expect(value).toBe(2))
   rmSync(coverageReceipt)
 
   // Seed the native summary from the previous successful merge, not a fresh report.
-  const priorSummary = readFileSync(join(root, summaryFile), 'utf8')
+  const priorSummary = readFileSync(join(fixtureRoot, summaryFile), 'utf8')
   configureCoverage(', { lines: 100 }', "clean: false, reporter: ['text']")
   failed(
     partitionedCoverage('Partition Product without a fresh json summary', priorSummary),
@@ -393,13 +393,13 @@ test('second fixture value', () => expect(value).toBe(2))
   // Blob replay may prove a declared partition merge, never an ordinary current-head run.
   put('config/product/coverage-partitions.txt', '')
   configureCoverage(', { lines: 100 }')
-  const replay = join(root, 'receipts/prior-blob')
+  const replay = join(fixtureRoot, 'receipts/prior-blob')
   mkdirSync(replay)
   checked(
     spawnSync(
       'bunx',
       ['vitest', 'run', '--coverage', '--reporter=blob', `--outputFile.blob=${replay}/passed.json`],
-      { cwd: join(root, app), env, encoding: 'utf8' },
+      { cwd: join(fixtureRoot, app), env, encoding: 'utf8' },
     ),
   )
   source(app, 'export const value: number = 1\n')
@@ -418,5 +418,5 @@ export default { test: {
   assert.equal(JSON.parse(readFileSync(coverageReceipt, 'utf8')).complete, false)
   console.log('product-root-gate: Kit and Product App coverage and enrollment fixtures passed')
 } finally {
-  rmSync(root, { recursive: true, force: true })
+  rmSync(fixtureRoot, { recursive: true, force: true })
 }

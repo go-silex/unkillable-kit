@@ -20,6 +20,7 @@ const config: KnipConfig = {
   workspaces: {
     '.': {
       // Shell, workflow and spawn entrypoints Knip's script parser cannot see.
+      // The Bun gate self-tests are discovered from their package.json scripts.
       // package.json exports of @kit/* stay entries via each workspace manifest — do not override those.
       entry: [
         'commitlint.config.ts',

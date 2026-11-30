@@ -1,4 +1,6 @@
 // CP-COVERAGE-ORDER: characterize listing and execution in isolated Kit and Product fixtures.
+import './lib/hermetic-git-preload'
+
 import assert from 'node:assert/strict'
 import { type SpawnSyncReturns, spawnSync } from 'node:child_process'
 import {
@@ -14,15 +16,21 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
+import { hermeticGitEnv } from './lib/hermetic-git'
 
 const ROOT = resolve(import.meta.dirname, '../..')
 const RUNNER = 'scripts/kit/test-coverage.ts'
 const SELF = 'scripts/kit/test-coverage-order.ts'
 const FLAGS = ['--no-env-file', '--config=config/kit/bunfig.gates.toml', 'run']
 const TMP = mkdtempSync(join(tmpdir(), 'kit-coverage-order-'))
-const env = { ...process.env }
-// A pre-push hook can export these; a fixture commit must never move its branch.
-for (const key of Object.keys(env)) if (key.startsWith('GIT_')) delete env[key]
+// A pre-push hook can export Git paths; a fixture commit must never move its branch.
+const env = hermeticGitEnv()
+const IDENTITY = {
+  GIT_AUTHOR_NAME: 'Coverage',
+  GIT_AUTHOR_EMAIL: 'coverage@example.invalid',
+  GIT_COMMITTER_NAME: 'Coverage',
+  GIT_COMMITTER_EMAIL: 'coverage@example.invalid',
+}
 let passed = 0
 let failed = 0
 let nextTree = 0
@@ -66,7 +74,7 @@ function output(result: SpawnSyncReturns<string>): string {
 function git(tree: string, ...args: string[]): string {
   const result = spawnSync('git', ['-C', tree, ...args], {
     encoding: 'utf8',
-    env: { ...env, GIT_CONFIG_GLOBAL: join(TMP, 'gitconfig'), GIT_CONFIG_NOSYSTEM: '1' },
+    env: { ...env, ...IDENTITY },
   })
   assert.equal(result.status, 0, result.stderr)
   return result.stdout.trim()
@@ -228,7 +236,6 @@ function run(): void {
   }
 
   console.log('== single workspace and changed-base ==')
-  put(TMP, 'gitconfig', '[user]\n  name = Coverage\n  email = coverage@example.invalid')
   tree = makeTree('apps/acme-api', 'apps/acme-web')
   put(tree, orderFile, 'high apps/acme-api\nlower apps/acme-web')
   const full = output(bun(tree, RUNNER, { COVERAGE_LIST_ONLY: '1' }))
@@ -319,11 +326,56 @@ function run(): void {
   )
 
   if (process.argv[2] !== '--consumer-fixture') {
+    test('live coverage alias keeps the caller Git directory and alternate object store', () => {
+      const fixture = makeTree()
+      const { scripts } = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as {
+        scripts: Record<string, string>
+      }
+      const manifestPath = join(fixture, 'package.json')
+      const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
+      manifest.scripts = { 'test:coverage': scripts['test:coverage'] }
+      writeFileSync(manifestPath, JSON.stringify(manifest))
+      copy(fixture, 'scripts/kit/lib/hermetic-git-preload.ts')
+      copy(fixture, 'scripts/kit/lib/hermetic-git.ts')
+
+      const store = join(fixture, 'object-source')
+      mkdirSync(store)
+      git(store, 'init', '-q')
+      put(store, 'apps/example-api/src/changed.ts', 'export const initial = true')
+      commit(store, 'base')
+      const liveBase = git(store, 'rev-parse', 'HEAD')
+      put(store, 'apps/example-api/src/changed.ts', 'export {}')
+      commit(store, 'changed app')
+
+      const gitDir = join(fixture, 'caller.git')
+      git(fixture, 'init', '-q', '--bare', gitDir)
+      writeFileSync(join(gitDir, 'HEAD'), `${git(store, 'rev-parse', 'HEAD')}\n`)
+      const overrides = {
+        ...changed(liveBase),
+        GIT_DIR: gitDir,
+        GIT_ALTERNATE_OBJECT_DIRECTORIES: join(store, '.git/objects'),
+      }
+      const list = (extra: NodeJS.ProcessEnv = {}) =>
+        spawnSync(process.execPath, ['--no-env-file', 'run', 'test:coverage'], {
+          cwd: fixture,
+          env: { ...env, ...overrides, ...extra },
+          encoding: 'utf8',
+        })
+      assert.equal(output(list()), 'apps/example-api')
+      for (const name of ['GIT_DIR', 'GIT_ALTERNATE_OBJECT_DIRECTORIES']) {
+        const result = list({ [name]: undefined })
+        assert.equal(result.status, 1)
+        assert.match(result.stderr, /cannot read changes from /)
+      }
+      assert.equal(existsSync(join(fixture, 'coverage')), false)
+    })
     console.log('== self-test isolation from an existing consumer extension ==')
     test('full suite green from a checkout with a consumer extension, kit list free of product entries', () => {
       const consumer = makeTree('apps/acme-api')
       put(consumer, orderFile, 'medium apps/acme-api')
       copy(consumer, SELF)
+      copy(consumer, 'scripts/kit/lib/hermetic-git-preload.ts')
+      copy(consumer, 'scripts/kit/lib/hermetic-git.ts')
       copy(consumer, 'scripts/kit/print-coverage-summary.ts')
       const live = output(bun(consumer, RUNNER, { COVERAGE_LIST_ONLY: '1' }))
       const kitOnly = output(bun(consumer, RUNNER, { COVERAGE_LIST_KIT: '1' }))

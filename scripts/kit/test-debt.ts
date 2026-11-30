@@ -1,0 +1,311 @@
+import './lib/hermetic-git-preload'
+
+import assert from 'node:assert/strict'
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import { hermeticGitEnv } from './lib/hermetic-git'
+import { createSuite, run, tempDir } from './lib/self-test'
+
+const scanner = resolve(import.meta.dir, 'check-debt.ts')
+assert.ok(existsSync(scanner), `missing ${scanner}`)
+const bun = process.execPath
+const gitEnv = hermeticGitEnv()
+const suite = createSuite('CP-DEBT')
+
+type UntaggedMode = 'fail' | 'warn'
+type ExpiryMode = 'off' | 'fail' | 'warn'
+
+function scan(
+  name: string,
+  expected: number,
+  root: string,
+  untagged: UntaggedMode | undefined,
+  expiry: ExpiryMode,
+  marker: RegExp,
+  options: { forbidden?: RegExp; path?: string } = {},
+) {
+  suite.test(name, () => {
+    const env: NodeJS.ProcessEnv = { ...gitEnv, DEBT_ROOT: root, DEBT_EXPIRY_MODE: expiry }
+    if (untagged === undefined) delete env.DEBT_UNTAGGED_MODE
+    else {
+      env.DEBT_UNTAGGED_MODE = untagged
+      env.DEBT_EXPIRY_MONTHS = '6'
+    }
+    const args = ['run', scanner]
+    // Change PATH after the output-merging shell launches; Git may be deliberately absent.
+    const { code, stdout } = options.path
+      ? run('env', [`PATH=${options.path}`, bun, ...args], { env, mergeOutput: true })
+      : run(bun, args, { env, mergeOutput: true })
+    assert.equal(code, expected, stdout)
+    assert.match(stdout, marker)
+    if (options.forbidden) assert.doesNotMatch(stdout, options.forbidden)
+  })
+}
+
+function seedClean(fixtureRoot: string) {
+  mkdirSync(join(fixtureRoot, 'packages/core/src'), { recursive: true })
+  mkdirSync(join(fixtureRoot, 'apps/example-api/src'), { recursive: true })
+  writeFileSync(
+    join(fixtureRoot, 'packages/core/src/ok.ts'),
+    'export const ok = 1\n// no suppressions\n',
+  )
+  writeFileSync(join(fixtureRoot, 'apps/example-api/src/ok.ts'), 'export const api = 1\n')
+  return fixtureRoot
+}
+
+function coreFixture(fixtureRoot: string, file: string, content: string) {
+  writeFileSync(join(fixtureRoot, 'packages/core/src', file), `${content}\n`)
+}
+
+function seedUntagged(root: string) {
+  coreFixture(
+    seedClean(root),
+    'bad.ts',
+    '// biome-ignore lint/suspicious/noExplicitAny: missing debt tag\nexport const x: any = 1',
+  )
+  return root
+}
+
+function seedDebt(root: string, marker: string) {
+  coreFixture(seedClean(root), 'debt.ts', `${marker}\nexport const x: any = 1`)
+  return root
+}
+
+function git(root: string, args: string[], env = gitEnv) {
+  const { code, stdout, stderr } = run('git', ['-C', root, ...args], { env })
+  assert.equal(code, 0, stdout + stderr)
+}
+
+function commitTree(root: string, message: string, date?: string) {
+  git(root, ['init', '-q'])
+  git(root, ['config', 'user.email', 'cp-debt@test.local'])
+  git(root, ['config', 'user.name', 'CP-DEBT'])
+  git(root, ['add', '-A'])
+  const env = date ? { ...gitEnv, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date } : gitEnv
+  git(root, ['-c', 'commit.gpgsign=false', 'commit', '-q', '-m', message], env)
+}
+
+function seedOld(root: string, marker: string) {
+  commitTree(seedDebt(root, marker), 'old debt', '2020-01-15T12:00:00 +0000')
+  return root
+}
+
+function fakeGit(dir: string, script: string) {
+  mkdirSync(dir)
+  writeFileSync(join(dir, 'git'), `#!/bin/sh\n${script}\n`, { mode: 0o755 })
+  return dir
+}
+
+function seedCeiling(root: string, max: number, ...slugs: string[]) {
+  seedClean(root)
+  mkdirSync(join(root, 'config/kit'), { recursive: true })
+  writeFileSync(
+    join(root, 'config/kit/debt-ceilings.json'),
+    `{ "version": 1, "families": [ { "prefix": "cog-", "max": ${max} } ] }\n`,
+  )
+  for (const [index, slug] of slugs.entries()) {
+    const i = index + 1
+    coreFixture(
+      root,
+      `cog-${i}.ts`,
+      `// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: spec — DEBT:${slug}\nexport const cog${i} = ${i}`,
+    )
+  }
+  return root
+}
+
+console.log('== CP-DEBT self-test ==')
+const tmp = tempDir('cp-debt-')
+const fixture = (name: string) => join(tmp, name)
+try {
+  const gitFailure = fakeGit(
+    fixture('git-128'),
+    "printf '%s\\n' 'fatal: injected Git failure' >&2\nexit 128",
+  )
+  const gitEmptyFailure = fakeGit(fixture('git-128-empty'), 'exit 128')
+  const gitMalformed = fakeGit(fixture('git-malformed'), "printf '%s\\n' not-a-date\nexit 0")
+  const gitMissing = fixture('git-missing')
+  mkdirSync(gitMissing)
+
+  scan('clean tree', 0, seedClean(fixture('clean')), 'fail', 'off', /clean/)
+  scan('untagged fail', 1, seedUntagged(fixture('untagged')), 'fail', 'off', /untagged/)
+  scan(
+    'untagged default',
+    1,
+    seedUntagged(fixture('untagged-default')),
+    undefined,
+    'off',
+    /untagged/,
+  )
+  scan('untagged warn', 0, seedUntagged(fixture('untagged-warn')), 'warn', 'off', /untagged/)
+
+  const tagged = seedClean(fixture('tagged'))
+  coreFixture(
+    tagged,
+    'tagged.ts',
+    '// biome-ignore lint/suspicious/noExplicitAny: intentional — DEBT:demo-any #1\nexport const x: any = 1', // qualified-refs:ignore — fixture data
+  )
+  scan('tagged DEBT', 0, tagged, 'fail', 'off', /clean/)
+
+  const expectTagged = seedClean(fixture('tse'))
+  coreFixture(
+    expectTagged,
+    'ts.ts',
+    '// @ts-expect-error legacy — DEBT:legacy-binding\nexport const y = 1 as never',
+  )
+  scan('ts-expect-error tagged', 0, expectTagged, 'fail', 'off', /clean/)
+
+  const expectUntagged = seedClean(fixture('tse-bad'))
+  coreFixture(
+    expectUntagged,
+    'bad-ts.ts',
+    '// @ts-expect-error no tag\nexport const z = 1 as never',
+  )
+  scan('ts-expect-error untagged', 1, expectUntagged, 'fail', 'off', /untagged/)
+
+  const ignoreUntagged = seedClean(fixture('tsi-bad'))
+  coreFixture(ignoreUntagged, 'bad-tsi.ts', '// @ts-ignore no tag\nexport const w = 1 as never')
+  scan('ts-ignore untagged', 1, ignoreUntagged, 'fail', 'off', /untagged/)
+
+  const stale = '// biome-ignore lint/suspicious/noExplicitAny: old — DEBT:stale-demo'
+  scan('stale expiry fail', 1, seedOld(fixture('stale-fail'), stale), 'fail', 'fail', /stale/)
+  scan('stale expiry warn', 0, seedOld(fixture('stale-warn'), stale), 'fail', 'warn', /stale/)
+  const pinned = seedOld(fixture('stale-pin'), `${stale} #42`) // qualified-refs:ignore — fixture data
+  scan('stale with pin exempt', 0, pinned, 'fail', 'fail', /clean/, { path: gitFailure })
+  const falsePin = seedOld(
+    fixture('false-pin'),
+    '// biome-ignore lint/suspicious/noExplicitAny: color #333 — DEBT:stale-demo', // qualified-refs:ignore — fixture data
+  )
+  scan('mid-reason hash does not pin', 1, falsePin, 'fail', 'fail', /stale/)
+
+  const untracked = seedClean(fixture('untracked'))
+  commitTree(untracked, 'initial tree')
+  seedDebt(untracked, '// biome-ignore lint/suspicious/noExplicitAny: untracked — DEBT:no-git-demo')
+  scan('untracked file not stale', 0, untracked, 'fail', 'fail', /clean/)
+
+  const noGit = seedDebt(
+    fixture('no-git'),
+    '// biome-ignore lint/suspicious/noExplicitAny: no repository — DEBT:no-git-demo',
+  )
+  const notClean = /check-debt: clean/
+  scan(
+    'non-repository Git failure',
+    1,
+    noGit,
+    'fail',
+    'fail',
+    /Git failure.*packages\/core\/src\/debt.ts/,
+    {
+      forbidden: notClean,
+    },
+  )
+  scan('expiry off skips Git', 0, noGit, 'fail', 'off', /clean/)
+
+  const missing = seedOld(
+    fixture('missing-git'),
+    '// biome-ignore lint/suspicious/noExplicitAny: old — DEBT:missing-git',
+  )
+  scan(
+    'missing Git executable',
+    1,
+    missing,
+    'fail',
+    'warn',
+    /Git failure for packages\/core\/src\/debt.ts: .*git/,
+    {
+      forbidden: notClean,
+      path: gitMissing,
+    },
+  )
+  const failing = seedOld(
+    fixture('git-128'),
+    '// biome-ignore lint/suspicious/noExplicitAny: old — DEBT:git-128',
+  )
+  scan(
+    'Git status failure stderr',
+    1,
+    failing,
+    'fail',
+    'fail',
+    /Git failure.*packages\/core\/src\/debt.ts.*fatal: injected Git failure/,
+    {
+      forbidden: notClean,
+      path: gitFailure,
+    },
+  )
+  scan(
+    'Git status failure fallback',
+    1,
+    failing,
+    'fail',
+    'fail',
+    /Git failure.*packages\/core\/src\/debt.ts.*status 128/,
+    {
+      forbidden: notClean,
+      path: gitEmptyFailure,
+    },
+  )
+  const malformed = seedOld(
+    fixture('git-malformed'),
+    '// biome-ignore lint/suspicious/noExplicitAny: old — DEBT:git-malformed',
+  )
+  scan(
+    'malformed Git date',
+    1,
+    malformed,
+    'fail',
+    'fail',
+    /Git failure.*packages\/core\/src\/debt.ts.*invalid date/,
+    {
+      forbidden: notClean,
+      path: gitMalformed,
+    },
+  )
+  scan(
+    'no eligible debt skips Git',
+    0,
+    seedClean(fixture('no-eligible-debt')),
+    'fail',
+    'fail',
+    /clean/,
+    {
+      path: gitFailure,
+    },
+  )
+
+  scan(
+    'ceiling equal',
+    0,
+    seedCeiling(fixture('ceil-equal'), 1, 'cog-gate'),
+    'fail',
+    'off',
+    /ceiling cog- 1/,
+  )
+  scan(
+    'ceiling +1',
+    1,
+    seedCeiling(fixture('ceil-over'), 1, 'cog-gate', 'cog-ui'),
+    'fail',
+    'off',
+    /cog-ui/,
+  )
+  scan(
+    'ceiling -1',
+    1,
+    seedCeiling(fixture('ceil-under'), 2, 'cog-gate'),
+    'fail',
+    'off',
+    /lower the ceiling to 1/,
+  )
+  const missingCeiling = seedClean(fixture('ceil-missing'))
+  const slug = 'cog-gate'
+  coreFixture(
+    missingCeiling,
+    'cog.ts',
+    `// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: spec — DEBT:${slug}\nexport const cog = 1`,
+  )
+  scan('ceiling file missing', 1, missingCeiling, 'fail', 'off', /debt-ceilings.json/)
+  suite.finish()
+} finally {
+  rmSync(tmp, { recursive: true, force: true })
+}

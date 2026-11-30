@@ -50,7 +50,7 @@ try {
     writeFileSync(under(repo, utf), 'utf8\n')
   } catch (error) {
     const msg = error instanceof Error ? error.message : String(error)
-    console.log(`PASS: raw-path test skipped (filesystem refused non-UTF-8 names: ${msg})`)
+    console.log(`SKIP: raw-path test skipped (filesystem refused non-UTF-8 names: ${msg})`)
     process.exit(0)
   }
   git(['add', '-A'])

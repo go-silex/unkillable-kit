@@ -1,7 +1,7 @@
 /**
- * Strict JSONC without comments: objects, arrays, strings, numbers, literals,
- * trailing commas. Per-object uniqueness of decoded keys (JSON string
- * unescaping). Parse errors throw. Also refuses CR/BOM/comments.
+ * JSON/JSONC reader without comments. Object keys must be unique after decoding.
+ * Package manifests use JSON whitespace and forbid raw string controls.
+ * The lock parser retains its original whitespace and string rules.
  */
 
 const ESCAPES: Record<string, string> = {
@@ -15,17 +15,17 @@ const ESCAPES: Record<string, string> = {
   t: '\t',
 }
 
-type Cursor = { text: string; i: number }
+type Cursor = { text: string; i: number; source: string; manifest: boolean }
 
 function fail(c: Cursor, message: string): never {
-  throw new Error(`unparseable bun.lock: ${message} at ${c.i}`)
+  throw new Error(`unparseable ${c.source}: ${message} at ${c.i}`)
 }
 
 function skipWs(c: Cursor): void {
   const { text } = c
   while (c.i < text.length) {
     const ch = text[c.i]!
-    if (ch === ' ' || ch === '\t' || ch === '\n') {
+    if (ch === ' ' || ch === '\t' || ch === '\n' || (c.manifest && ch === '\r')) {
       c.i += 1
       continue
     }
@@ -53,6 +53,7 @@ function readString(c: Cursor): string {
   while (c.i < text.length) {
     const ch = text[c.i++]!
     if (ch === '"') return out
+    if (c.manifest && ch.charCodeAt(0) <= 0x1f) fail(c, 'unescaped control character in string')
     if (ch === '\n') fail(c, 'newline in string')
     out += ch === '\\' ? readEscape(c) : ch
   }
@@ -134,7 +135,8 @@ function readObject(c: Cursor): Record<string, unknown> {
     skipWs(c)
     if (c.text[c.i] !== '"') fail(c, 'expected object key')
     const key = readString(c)
-    if (seen.has(key)) throw new Error('ambiguous bun.lock: duplicate decoded keys')
+    if (seen.has(key))
+      throw new Error(`ambiguous ${c.source}: duplicate decoded keys: ${JSON.stringify(key)}`)
     seen.add(key)
     skipWs(c)
     if (c.text[c.i++] !== ':') fail(c, 'expected colon')
@@ -169,12 +171,19 @@ function readArray(c: Cursor): unknown[] {
   return arr
 }
 
-export function parseJsoncStrict(text: string): unknown {
-  const c: Cursor = { text, i: 0 }
+function parse(c: Cursor): unknown {
   const value = readValue(c)
   skipWs(c)
-  if (c.i < text.length) fail(c, 'trailing input')
+  if (c.i < c.text.length) fail(c, 'trailing input')
   return value
+}
+
+export function parseJsoncStrict(text: string): unknown {
+  return parse({ text, i: 0, source: 'bun.lock', manifest: false })
+}
+
+export function parsePackageManifest(text: string): unknown {
+  return parse({ text, i: 0, source: 'package.json', manifest: true })
 }
 
 const CANONICAL_LOCK_MSG =

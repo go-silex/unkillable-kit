@@ -3,24 +3,21 @@ import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
+import { hermeticGitEnv } from './hermetic-git'
 
 export const ROOT = resolve(import.meta.dirname, '../../..')
 export const CONFIG = 'config/kit/bunfig.gates.toml'
 
 type Result = { status: number | null; output: string }
 
+// Do not let the caller's hooks, Git config, or alternate index reach a fixture.
+const BASE_GIT_ENV = hermeticGitEnv({ PATH: process.env.PATH })
+
 function gitEnv(home: string): NodeJS.ProcessEnv {
-  // Do not let the caller's hooks, Git config, or alternate index reach a fixture.
   return {
-    PATH: process.env.PATH,
+    ...BASE_GIT_ENV,
     HOME: home,
-    GIT_CONFIG_NOSYSTEM: '1',
-    GIT_CONFIG_GLOBAL: '/dev/null',
     GIT_CONFIG_COUNT: '3',
-    GIT_CONFIG_KEY_0: 'maintenance.auto',
-    GIT_CONFIG_VALUE_0: 'false',
-    GIT_CONFIG_KEY_1: 'gc.auto',
-    GIT_CONFIG_VALUE_1: '0',
     GIT_CONFIG_KEY_2: 'core.hooksPath',
     GIT_CONFIG_VALUE_2: '/dev/null',
   }

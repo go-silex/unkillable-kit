@@ -46,19 +46,15 @@ const scenarios = {
   issuers: issuerScenarios,
   resolution: resolutionScenarios,
 }
+const launch = `bun ${gateFlags.join(' ')} --no-install run --preload ./scripts/kit/lib/hermetic-git-preload.ts scripts/kit/root-gate-better-auth.test.ts`
 const group = process.argv[2] ?? ''
 if (process.argv.length !== 3 || !Object.hasOwn(scenarios, group))
-  throw new Error(
-    `usage: bun ${gateFlags.join(' ')} run scripts/kit/root-gate-better-auth.test.ts <${Object.keys(scenarios).join('|')}>`,
-  )
+  throw new Error(`usage: ${launch} <${Object.keys(scenarios).join('|')}>`)
 const toolingTasks = recipeTasks(kitManifest.scripts['validate:tooling'])
 for (const name of Object.keys(scenarios)) {
   const task = `test:root-gate-better-auth:${name}`
   assert.ok(toolingTasks.includes(task), `validate:tooling must run ${task}`)
-  assert.equal(
-    kitManifest.scripts[task],
-    `bun ${gateFlags.join(' ')} run scripts/kit/root-gate-better-auth.test.ts ${name}`,
-  )
+  assert.equal(kitManifest.scripts[task], `${launch} ${name}`)
 }
 const database = 'binding = "DB"\ndatabase_name = "product-fixture"\ndatabase_id = "fixture-db"\n'
 const workerConfig = `name = "product-fixture"

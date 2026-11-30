@@ -93,7 +93,7 @@ function fixture(): CheckoutIdentity {
     'scripts/kit/check-lock-provenance.ts',
     'scripts/kit/check-release-age-excludes.ts',
     'scripts/kit/lib/jsonc-strict.ts',
-    'scripts/kit/test-coverage.sh',
+    'scripts/kit/test-coverage.ts',
     ...new Bun.Glob('{apps,packages}/*/package.json').scanSync({ cwd: source }),
     ...new Bun.Glob('scripts/kit/lock-provenance/*.ts').scanSync({ cwd: source }),
     ...[...new Bun.Glob('scripts/kit/root-gate*.ts').scanSync({ cwd: source })].filter(

@@ -5,6 +5,7 @@ import {
   cpSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   symlinkSync,
@@ -13,6 +14,7 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { hermeticGitEnv } from './lib/hermetic-git'
 
 const source = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const root = mkdtempSync(join(tmpdir(), 'tooling-selector-'))
@@ -21,15 +23,11 @@ const callerRoot = mkdtempSync(join(tmpdir(), 'tooling-selector-callers-'))
 // Only this status skips the tooling lane. Bun ends a selector that cannot load with 1.
 const SKIP = 3
 const env: NodeJS.ProcessEnv = {
-  ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GITHUB_'))),
+  ...hermeticGitEnv(
+    Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GITHUB_'))),
+  ),
   GITHUB_REPOSITORY: 'kit',
-  GIT_CONFIG_NOSYSTEM: '1',
-  GIT_CONFIG_GLOBAL: '/dev/null',
-  GIT_DIR: '',
-  GIT_WORK_TREE: '',
 }
-delete env.GIT_DIR
-delete env.GIT_WORK_TREE
 function git(...args: string[]): string {
   return execFileSync('git', args, {
     cwd: root,
@@ -273,6 +271,60 @@ try {
   put('packages/core/src/value.ts', 'changed')
   let head = commit('source')
   assert.equal(select('--base', base, '--head', head), SKIP, 'unrelated source skips')
+  const originalBranch = git('symbolic-ref', '--short', 'HEAD')
+  git('checkout', '-qb', 'real-selector-references')
+  const kitScripts = join(source, 'scripts/kit')
+  for (const entry of readdirSync(kitScripts, { withFileTypes: true })) {
+    if (entry.isFile() && /^test-.*\.(sh|ts|mjs|cjs)$|\.test\.(ts|mjs|cjs)$/.test(entry.name)) {
+      cpSync(join(kitScripts, entry.name), join(root, 'scripts/kit', entry.name))
+    }
+  }
+  let liveSuites = commit('copy live checkout self-tests')
+  for (const path of ['event.json', 'CHANGELOG.md', join('apps/example-web/src', 'main.tsx')]) {
+    put(path, 'unrelated')
+    const unrelated = commit(`only an unrelated change to ${path}`)
+    assert.equal(
+      select('--base', liveSuites, '--head', unrelated),
+      SKIP,
+      `real suites: ${path} skips`,
+    )
+    liveSuites = unrelated
+  }
+  git('checkout', '-q', originalBranch)
+  git('checkout', '-qb', 'selector-reference-fixtures')
+  put('scripts/kit/product-root-gate.test.ts', "const root = tempDir(); join(root, 'event.json')\n")
+  put(
+    'scripts/kit/test-debt.ts',
+    "function seed(root: string) { return join(root, 'packages/core/src') }\n",
+  )
+  const fixtureReferences = commit('fixture-only paths')
+  put('event.json', '{}')
+  const fixtureEvent = commit('fixture event path')
+  assert.equal(
+    select('--base', fixtureReferences, '--head', fixtureEvent),
+    SKIP,
+    'fixture event.json skips',
+  )
+  put('packages/core/src/value.ts', 'changed again')
+  const fixtureSource = commit('fixture source path')
+  assert.equal(
+    select('--base', fixtureEvent, '--head', fixtureSource),
+    SKIP,
+    'fixture source prefix skips',
+  )
+  put(
+    'scripts/kit/test-falsify.ts',
+    readFileSync(join(source, 'scripts/kit/test-falsify.ts'), 'utf8'),
+  )
+  const falsifyBase = commit('falsify live inputs')
+  put(join('packages/config', 'vitest-workers.mts'), 'changed Vitest configuration')
+  const falsifyHead = commit('falsify dependency changed')
+  assert.equal(
+    select('--base', falsifyBase, '--head', falsifyHead),
+    0,
+    'changing only the Vitest config used by falsify selects tooling',
+  )
+  git('checkout', '-q', originalBranch)
   assert.equal(select('--base', head, '--head', base), 0, 'head mismatch runs')
   put('apps/example-web/src/page.ts', 'app change')
   head = commit('app only')
@@ -451,12 +503,18 @@ try {
   put('LIVE-NOTES.md', 'notes, amended')
   head = commit('root-level file read live')
   assert.equal(select('--base', beforeChange, '--head', head), 0, 'live root-level file runs')
-  put('scripts/kit/test-live-path.ts', "readFileSync(join(source, 'docs/live/notes.md'))\n")
+  put('scripts/kit/test-live-ts-root.ts', "readFileSync(join(kitRoot, 'TYPED-NOTES.md'))\n")
+  put('TYPED-NOTES.md', 'notes')
+  beforeChange = commit('typed root-level reference')
+  put('TYPED-NOTES.md', 'notes, amended')
+  head = commit('typed root-level file read live')
+  assert.equal(select('--base', beforeChange, '--head', head), 0, 'typed live root-level file runs')
+  put('scripts/kit/test-live-path.ts', "readFileSync(join(kitRoot, 'docs/live/notes.md'))\n")
   beforeChange = commit('literal path with a directory')
   put('docs/live/notes.md', 'changed')
   head = commit('literal path change')
   assert.equal(select('--base', beforeChange, '--head', head), 0, 'literal path change runs')
-  put('scripts/kit/test-live-dir.sh', `ls "\${ROOT}/apps/demo/migrations"\n`)
+  put('scripts/kit/test-live-dir.ts', "readdirSync(resolve(kitRoot, 'apps/demo/migrations'))\n")
   beforeChange = commit('directory reference')
   put('apps/demo/src/index.ts', 'changed')
   head = commit('sibling of the referenced directory')
@@ -529,6 +587,10 @@ try {
   git('checkout', '-q', '--detach')
   put('apps/widget-web/package.json', '{}')
   put('scripts/kit/test-product-doc.sh', 'cat "$ROOT/docs/product/fixture-read.md"\n')
+  put(
+    'scripts/kit/test-product-doc.ts',
+    "readFileSync(join(kitRoot, './docs', 'product/fixture-review.md'))\nreadFileSync(join(kitRoot, './docs/product/../product/fixture-single.md'))\nreadFileSync(join(kitRoot, './docs', 'product/fixture review notes.md'))\n",
+  )
   const prBase = commit('product app')
   const proposal = (path: string, content = 'changed') => {
     git('checkout', '-q', '--detach', prBase)
@@ -549,6 +611,9 @@ try {
     ['config/product/inheritance.json', JSON.stringify({ upstreamCommit: base, note: 1 }), 0],
     ['config/product/inheritance.json', JSON.stringify({ upstreamCommit: head }), 0],
     ['docs/product/fixture-read.md', 'changed', 0],
+    ['docs/product/fixture-review.md', 'changed', 0],
+    ['docs/product/fixture-single.md', 'changed', 0],
+    ['docs/product/fixture review notes.md', 'changed', 0],
     ['apps/notes/README.md', 'changed', 0],
     ['.dev/stack.yml', 'changed', 0],
     ['bun.lock', 'changed', 0],
@@ -557,6 +622,17 @@ try {
     const prHead = proposal(path, content)
     assert.equal(pullRequest(prBase, prHead), expected, `product PR: ${path}`)
   }
+  git('checkout', '-q', '--detach', prBase)
+  // Split the identifier here so this test's source is not itself a dynamic checkout reference.
+  const checkoutVar = 'kitRoot'
+  put('scripts/kit/test-dynamic-input.ts', `readFileSync(join(${checkoutVar}, inputPath))\n`)
+  const dynamicBase = commit('computed checkout input')
+  put('docs/product/fixture-notes.md', 'changed beside a computed checkout input')
+  assert.equal(
+    pullRequest(dynamicBase, commit('computed input candidate')),
+    0,
+    'computed input runs',
+  )
   // A tooling exception that the base already holds keeps the lane for any change.
   const excepted = proposal(
     'config/product/zero-edit-exceptions.json',
