@@ -15,12 +15,13 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   the script like a refusal (the SHA assignment only under `set -e`, as before). A script that
   installs Bun under `$BUN_INSTALL` puts `$BUN_INSTALL/bin` on `PATH` before it calls a sourced
   guard.
-- **Product action:** In a Product script that sources a Kit guard, remove the `source` lines and
-  replace each call with its Bun command, with absolute `$ROOT` paths because a dashboard deploy
-  command does not guarantee the working directory. Replace `require_deploy_branch "$ROOT" deploy`
-  with the command in `docs/kit/deploy-verify.md` § Branch guard (`build` in a build script), after
-  the script's existing branch-variable cleanup, for example `unset CF_PAGES_BRANCH`, then
-  `unset WORKERS_CI_BRANCH` when `WORKERS_CI` is empty. Replace
+- **Product action:** In a Product script that sources a Kit guard, replace each guard call with
+  its Bun command, with absolute `$ROOT` paths because a dashboard deploy command does not
+  guarantee the working directory, then remove the `source` lines the script no longer needs.
+  Replace `require_deploy_branch "$ROOT" deploy` with the command in `docs/kit/deploy-verify.md`
+  § Branch guard (`build` in a build script), after the script's existing branch-variable
+  cleanup, for example `unset CF_PAGES_BRANCH`, then `unset WORKERS_CI_BRANCH` when `WORKERS_CI`
+  is empty. Replace
   `DEPLOY_SHA="$(require_deploy_sha "$ROOT")"` with
   `DEPLOY_SHA="$(bun --no-env-file --config="$ROOT/config/kit/bunfig.gates.toml" "$ROOT/scripts/kit/cf-builds/require-deploy-sha.ts")"`
   and `require_bun_version "$ROOT"` with
@@ -28,8 +29,9 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   The sourced functions stopped the script on refusal; without `set -e`, end each command, the SHA
   assignment included, with `|| exit`. The commands read only exported variables: export
   `WORKERS_CI_BRANCH`, `CF_PAGES_BRANCH`, `WORKERS_CI` and `WORKERS_CI_COMMIT_SHA` when the script
-  sets them itself. A script that calls `package_bun_version` to install Bun needs its own pin
-  reader before go-silex/unkillable-kit#308 removes these shims.
+  sets them itself. A script that calls `package_bun_version` to install Bun keeps sourcing
+  `require-bun-version.sh` until it has its own pin reader, which it needs before
+  go-silex/unkillable-kit#308 removes these shims.
 
 ## unkillable-kit/v0.17.0 — 2026-11-30
 
