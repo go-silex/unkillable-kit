@@ -17,6 +17,13 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   go-silex/unkillable-kit#419. The Package adds `jose` as a direct dependency and no Slack SDK.
   Products need no action; to adopt it, add `slack` to the `--modules` list of the schema sync.
 
+### CI
+
+- `better-auth:check` gives its Wrangler builds and issuer probes one temporary Node compile
+  cache per run, removed when the check ends. In a paired hosted Kit run, the check was about
+  one and a half seconds faster per invocation (go-silex/unkillable-kit#208). It accepts and
+  refuses the same cases. Products need no action.
+
 ## unkillable-kit/v0.22.0 — 2026-12-01
 
 ### CI
