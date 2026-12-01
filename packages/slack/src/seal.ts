@@ -28,11 +28,9 @@ function keptLink(token: string): string | null {
   return `<${href}|${sealSlackText(token.slice(bar + 1, -1))}>`
 }
 
-/** A date fallback is caller text. Seal openers there; leave a well-formed date intact. */
+/** `<!date` is not an opener. Seal any mention token nested in the span. */
 function keepDate(token: string): string {
-  const bar = token.indexOf('|')
-  if (bar < 0) return token
-  return `${token.slice(0, bar + 1)}${sealMentions(token.slice(bar + 1, -1))}>`
+  return sealMentions(token)
 }
 
 function keepSpan(token: string): string {
@@ -71,8 +69,15 @@ function unfold(value: string): string {
 }
 
 function leaks(raw: string, needle: string, decoded: string, field: string): boolean {
+  const at = needle.lastIndexOf('@')
+  const quoted = at < 1 ? needle : `"${needle.slice(0, at)}"@${needle.slice(at + 1)}`
   const folded = unfold(field)
-  return field.toLowerCase().includes(raw) || folded.includes(needle) || folded.includes(decoded)
+  return (
+    field.toLowerCase().includes(raw) ||
+    folded.includes(needle) ||
+    folded.includes(decoded) ||
+    folded.includes(quoted)
+  )
 }
 
 function walk(raw: string, needle: string, decoded: string, value: unknown): boolean {

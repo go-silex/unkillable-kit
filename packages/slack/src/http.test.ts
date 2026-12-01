@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { classifyProviderError, parseRetryAfter } from './failures'
 import { callSlack } from './http'
 import { payloadLeaksEmail, sealSlackText } from './seal'
-import { GENERATED } from './test/harness'
+import { ACTOR, createHarness, GENERATED, install, T0 } from './test/harness'
 
 const bot = { kind: 'bot', token: GENERATED.botCredential } as const
 const call = (response: Response) =>
@@ -172,6 +172,8 @@ describe('provider diagnostics', () => {
 describe('slack text seal', () => {
   it('seals a mention opener inside a date fallback and keeps a plain date', () => {
     expect(sealSlackText('<!date^1^{d}|<!channel>>')).not.toContain('<!channel')
+    expect(sealSlackText('<!date^1^{d}^<!channel|ops>')).not.toContain('<!channel')
+    expect(sealSlackText('<!date^1^{d}^<@U012>|x>')).not.toContain('<@U')
     expect(sealSlackText('<!date^1700000000^{date_short}|Nov 14>')).toContain('Nov 14>')
   })
 
@@ -180,7 +182,7 @@ describe('slack text seal', () => {
     expect(sealSlackText(bare)).toBe(bare)
   })
 
-  it('finds a quoted email and one hidden by an invalid percent byte', () => {
+  it('finds a quoted local part and a percent-encoded address', () => {
     expect(payloadLeaksEmail('"ada"@example.test', { text: 'Contact "ada"@example.test' })).toBe(
       true,
     )
@@ -189,5 +191,68 @@ describe('slack text seal', () => {
         text: 'https://app.example.test/?q=%FF%6Dember%40example.test',
       }),
     ).toBe(true)
+    expect(payloadLeaksEmail('ada@example.test', { text: 'Contact "ada"@example.test' })).toBe(true)
+    expect(
+      payloadLeaksEmail('ada@example.test', { text: 'Contact %22ada%22%40example.test' }),
+    ).toBe(true)
+  })
+})
+
+describe('email mention binding', () => {
+  it('does not mention an email match after an OIDC link commits', async () => {
+    const h = await createHarness()
+    const ref = await install(h)
+    const user = { id: ACTOR.userId, email: 'member@example.test', emailVerified: true }
+    const found = {
+      body: {
+        ok: true,
+        user: {
+          id: 'U1',
+          team_id: 'T1',
+          deleted: false,
+          is_bot: false,
+          is_app_user: false,
+          profile: { email: user.email },
+        },
+      },
+    }
+    const delivered = { body: { ok: true, channel: 'C123', ts: '1.2' } }
+    h.fake.on('users.lookupByEmail', found)
+    h.fake.on('users.info', found)
+    h.fake.on('chat.postMessage', delivered)
+    await h.slack.postMessage({
+      ...ref,
+      address: { kind: 'channel', slackChannelId: 'C123', mention: { user, name: 'Ada' } },
+      message: { text: 'Hello' },
+    })
+    h.fake.on('users.info', () => {
+      h.sqlite
+        .prepare(
+          'INSERT OR IGNORE INTO slack_user_links (installation_id, org_id, user_id, team_id, issuer, subject, slack_user_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        )
+        .run(
+          ref.installationId,
+          ACTOR.orgId,
+          ACTOR.userId,
+          'T1',
+          'https://slack.com',
+          'U2',
+          'U2',
+          T0,
+          T0,
+        )
+      return found
+    })
+    h.fake.on('chat.postMessage', delivered)
+    expect(
+      await h.slack.postMessage({
+        ...ref,
+        address: { kind: 'channel', slackChannelId: 'C123', mention: { user, name: 'Ada' } },
+        message: { text: 'Hello' },
+      }),
+    ).toMatchObject({ status: 'ok' })
+    const posted = JSON.stringify(h.fake.of('chat.postMessage').at(-1)?.json)
+    expect(posted).not.toContain('<@U1>')
+    expect(posted).toContain('Ada')
   })
 })

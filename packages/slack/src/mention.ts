@@ -127,10 +127,9 @@ async function mentionLabel(
     if (identity.value.source === 'email') await dropEmailHint(ctx, access, mention.user.id)
     return fallback(mention)
   }
-  if (
-    identity.value.source === 'oidc' &&
-    (await linkedSlackUser(ctx, access, mention.user.id)) !== identity.value.slackUserId
-  )
+  const bound = await linkedSlackUser(ctx, access, mention.user.id)
+  const same = bound === identity.value.slackUserId
+  if (identity.value.source === 'oidc' ? !same : bound !== undefined && !same)
     return fallback(mention)
   return mentioned(mention, identity.value.slackUserId)
 }
