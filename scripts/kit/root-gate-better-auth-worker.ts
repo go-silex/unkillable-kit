@@ -157,7 +157,11 @@ function staticRuntimeSource(node: Statement) {
   }
 }
 
-export async function workerUsesServerFactory(app: string, workspaceRoots: readonly string[]) {
+export async function workerUsesServerFactory(
+  app: string,
+  workspaceRoots: readonly string[],
+  compileCache: string,
+) {
   const targets = workerEntrypoints(app, false)
   if (!targets.length) return false
   const node = Bun.which('node')
@@ -166,7 +170,14 @@ export async function workerUsesServerFactory(app: string, workspaceRoots: reado
   for (const target of targets) {
     const scratch = mkdtempSync(resolve(tmpdir(), 'root-better-auth-inputs-'))
     try {
-      const { build, upload, inputs, outputs } = bundleWorker(node, wrangler, app, target, scratch)
+      const { build, upload, inputs, outputs } = bundleWorker(
+        node,
+        wrangler,
+        app,
+        target,
+        scratch,
+        compileCache,
+      )
       const stagedIssuer = await inspectStagedModules(upload, build, app, target, outputs)
       if (stagedIssuer || (inputs && inspectWranglerInputs(app, workspaceRoots, inputs, outputs))) {
         return true
