@@ -163,6 +163,12 @@
       "file": "0029_credential_generation.sql",
       "set": "core",
       "kitSha256": "ec2882a1615deb00d502c8692c11ff3b810f644f773f576ff7fbd62b01119419"
+    },
+    {
+      "id": "slack",
+      "file": "0030_slack.sql",
+      "set": "slack",
+      "kitSha256": "37f40865348ac49993d10c77f5627d6bc890333e345dd0f6cd44c59349440f2a"
     }
   ]
 }
