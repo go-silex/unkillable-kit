@@ -5924,7 +5924,10 @@ test('a green staging-base PR without a grant is held and never merges', async (
     const fake = stagingPull()
     const held = await evaluateStaging(fake, payload)
     assert.deepEqual([held.toMerge, held.unreadable], [[], []], event)
-    assert.ok(held.lines.includes('PR #7: authorization held (no authorization) — skip.'), event)
+    assert.ok(
+      held.lines.includes(`${prTag(7)}: authorization held (no authorization) — skip.`),
+      event,
+    )
     assert.ok(!fake.calls.includes(`checks:${HEAD}`), event)
     // A queue entry carrying no receipt cannot land the green head either.
     const queued = [{ number: 7, sha: HEAD }]
@@ -5949,7 +5952,9 @@ test('a green staging-base PR with an exact-head grant merges pinned to that hea
       event,
     )
     assert.ok(
-      selected.lines.includes(`PR #7: authorization + checks green on ${HEAD} → queue merge.`),
+      selected.lines.includes(
+        `${prTag(7)}: authorization + checks green on ${HEAD} → queue merge.`,
+      ),
       event,
     )
     assert.deepEqual(await landFake(fake, selected.toMerge), { stale: [], unreadable: [] }, event)
@@ -5969,7 +5974,7 @@ test('a staging-base PR whose grant names another head is held at evaluation and
     const held = await evaluateStaging(fake, payload)
     assert.deepEqual([held.toMerge, held.unreadable], [[], []], event)
     assert.ok(
-      held.lines.includes('PR #7: authorization held (authorization scope mismatch) — skip.'),
+      held.lines.includes(`${prTag(7)}: authorization held (authorization scope mismatch) — skip.`),
       event,
     )
     assert.ok(!fake.calls.includes(`checks:${OTHER}`), event)
