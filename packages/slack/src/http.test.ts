@@ -185,10 +185,12 @@ describe('slack text seal', () => {
     const bare = 'HTTPS://app.example.test/bare/@here'
     expect(sealSlackText(bare)).toBe(bare)
   })
-
   it('finds a quoted local part and a percent-encoded address', () => {
     const quoted = '"ada"@example.test'
     expect(payloadLeaksEmail(quoted, { text: 'Contact ada@example.test' })).toBe(true)
+    const encoded = '"ada%22"@example.test'
+    expect(payloadLeaksEmail(encoded, { text: 'Contact ada%22@example.test' })).toBe(true)
+    expect(payloadLeaksEmail(encoded, { text: 'Contact ada"@example.test' })).toBe(true)
     expect(
       payloadLeaksEmail('member@example.test', {
         text: 'https://app.example.test/?q=%FF%6Dember%40example.test',
@@ -208,7 +210,6 @@ describe('slack text seal', () => {
       true,
     )
   })
-
   it('forces verbatim on caller mrkdwn', () => {
     const sealed = sealCallerMessage({
       text: 'Hi',
@@ -217,7 +218,6 @@ describe('slack text seal', () => {
     expect(sealed?.blocks?.[0]).toMatchObject({ text: { verbatim: true, text: 'Review @ops' } })
   })
 })
-
 describe('email mention binding', () => {
   it('does not mention an email match after an OIDC link commits', async () => {
     const h = await createHarness()

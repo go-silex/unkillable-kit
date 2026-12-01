@@ -84,22 +84,12 @@ function unquote(value: string): string {
 function leaks(raw: string, needle: string, decoded: string, field: string): boolean {
   const at = needle.lastIndexOf('@')
   const quoted = at < 1 ? needle : `"${needle.slice(0, at)}"@${needle.slice(at + 1)}`
-  const subject = unquote(unfold(needle))
+  const bare = unquote(needle)
+  const forms = [raw, needle, decoded, quoted, bare, unfold(bare), unquote(unfold(needle))]
   const lower = field.toLowerCase()
   const folded = unfold(field)
-  return (
-    lower.includes(raw) ||
-    lower.includes(quoted) ||
-    lower.includes(subject) ||
-    unquote(lower).includes(needle) ||
-    unquote(lower).includes(subject) ||
-    folded.includes(needle) ||
-    folded.includes(decoded) ||
-    folded.includes(quoted) ||
-    folded.includes(subject) ||
-    unquote(folded).includes(needle) ||
-    unquote(folded).includes(subject)
-  )
+  const views = [lower, folded, unquote(lower), unquote(folded)]
+  return forms.some((item) => item !== '' && views.some((view) => view.includes(item)))
 }
 
 function walk(raw: string, needle: string, decoded: string, value: unknown): boolean {
