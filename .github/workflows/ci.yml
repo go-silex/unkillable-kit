@@ -104,8 +104,9 @@ jobs:
             ')"
           fi
           if [ "$role" = kit ]; then
-            bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install scripts/kit/ci-job-budget.ts \
-              "$GITHUB_EVENT_NAME" "$plan" "$parts" "$TOOLING_SELECTION" "$matrix"
+            printf '{"groups":%s,"parts":%s,"matrix":%s}' "$plan" "$parts" "$matrix" |
+              bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install scripts/kit/ci-job-budget.ts \
+                "$GITHUB_EVENT_NAME" "$TOOLING_SELECTION"
           fi
           printf 'tooling-matrix=%s\n' "$matrix" >> "$GITHUB_OUTPUT"
 

@@ -657,6 +657,10 @@ function kitJobBudget() {
   })
   assert.equal(appWorkflow.jobs.merge.strategy?.matrix, undefined)
   assert.deepEqual(dependencies(appWorkflow.jobs.merge), ['part'])
+  // A second matrix axis would multiply the Tooling jobs the counter takes from `tooling-matrix`.
+  assert.deepEqual(jobs.tooling.strategy?.matrix, {
+    shard: `\${{ fromJson(needs.coverage-plan.outputs.tooling-matrix) }}`,
+  })
 
   // The full Kit plan has three groups and one two-part App; the plan step adds the outer proof.
   const groups = (count: number) =>

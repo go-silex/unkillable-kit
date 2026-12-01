@@ -22,14 +22,10 @@ export function countCiJobs(
 }
 
 if (import.meta.main) {
-  const [event, groups, parts, selection, matrix] = process.argv.slice(2)
-  const { jobs, total } = countCiJobs(
-    event,
-    JSON.parse(groups),
-    JSON.parse(parts),
-    selection === 'true',
-    JSON.parse(matrix),
-  )
+  // The plans arrive on stdin: a large plan must reach the count, not exceed the argument limit.
+  const [event, selection] = process.argv.slice(2)
+  const { groups, parts, matrix } = await Bun.stdin.json()
+  const { jobs, total } = countCiJobs(event, groups, parts, selection === 'true', matrix)
   if (total <= limit) {
     console.log(`CI job budget: ${total} jobs`)
   } else {
