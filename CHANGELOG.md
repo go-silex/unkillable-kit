@@ -11,10 +11,17 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 - Root `CI` coverage packs the unpartitioned Kit-owned workspaces into jobs of about 90 seconds
   of measured work, `coverage-1` to `coverage-N`, instead of one job per Kit App plus `packages-N`
   groups of four (go-silex/unkillable-kit#279). Each workspace keeps its own Vitest run, floors
-  and receipt; each Product App keeps its own job, and partitioned Apps are unchanged. The full
-  Kit bar goes from 8 coverage jobs to 3, and a Kit run with the outer proof from 23 jobs to 18.
-  Coverage job names change accordingly; a Product that requires only the `ci` check needs no
-  action.
+  and receipt; each unpartitioned Product App keeps its own job, and partitioned Apps are
+  unchanged. The full Kit bar goes from 8 coverage jobs to 3, and a Kit run with the outer proof
+  from 23 jobs to 18. Product runs shrink the same way: on the Product consumer whose runs set the
+  weights, a complete run is expected to go from 27 jobs to 22. The exact count depends on the
+  Product's Apps, partitions and omitted Kit Apps.
+- **Product action:** If a ruleset or branch protection rule of your Product requires a check named
+  `Root coverage packages-N` or `Root coverage apps__<kit-app>`, replace it with `ci` before
+  merging the upgrade, or remove it if `ci` is already required: those checks no longer report,
+  so the upgrade pull request would wait on them. Do not require a `Root coverage coverage-N`
+  check instead; their number follows the selected workspaces. A Product that requires only the
+  `ci` check needs no action.
 - In the Kit tree, the Root `CI` plan now fails when the selected run would schedule more than
   20 jobs, the GitHub Free concurrency limit, and names the jobs of each kind
   (go-silex/unkillable-kit#401). The limit is shared by the whole organization, so queueing behind
