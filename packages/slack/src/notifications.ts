@@ -12,11 +12,11 @@ import type {
 const BUDGET_SECONDS = 86_400
 const SECTION_MAX = 3_000
 const FIELD_MAX = 2_000
-const HEADER_MAX = 150
-const FALLBACK_MAX = 4_000
-const BLOCK_MAX = 50
-const LIST_MAX = 10
-const BLOCK_ID_MAX = 255
+const HEADER_MAX = 150,
+  FALLBACK_MAX = 4_000
+const BLOCK_MAX = 50,
+  LIST_MAX = 10,
+  BLOCK_ID_MAX = 255
 
 export type SlackNotificationContent = Readonly<{
   message: SlackMessage
@@ -33,7 +33,6 @@ export type SlackNotificationDelivery = Readonly<{
 
 const permanent = (code: string): ChannelResult => ({ status: 'permanent', code })
 
-/** Escapes `&`, `<` and `>` so caller text cannot become a Slack token. */
 export function escapeSlackText(text: string): string {
   return text
     .replaceAll('&', '&amp;')
@@ -43,70 +42,78 @@ export function escapeSlackText(text: string): string {
 }
 
 const BROADCAST = /@(here|channel|everyone)\b/gi
-const MENTION = /<!(?:channel|here|everyone|subteam\^[^>\n]*)>|<@[UW][^>\n]*>/gi
+const OPENER = /<!(?:channel|here|everyone|subteam\^)|<@[UW]/g
+const SPAN = /<!date\^[^>\n]*>|<https?:\/\/[^>\n]*>|https?:\/\/[^\s<>]+/g
 
 function sealMentions(text: string): string {
   return text
-    .replace(MENTION, (token) => token.replace('<', '&lt;'))
+    .replace(OPENER, (token) => `&lt;${token.slice(1)}`)
     .replace(BROADCAST, (_match, word: string) => `＠${word}`)
+}
+
+function httpUrl(value: string): boolean {
+  try {
+    const url = new URL(value)
+    return url.protocol === 'https:' || url.protocol === 'http:'
+  } catch {
+    return false
+  }
 }
 
 function keptLink(token: string): string | null {
   const bar = token.indexOf('|')
   const href = token.slice(1, bar < 0 ? -1 : bar)
-  if (href.includes('<') || href.includes('>')) return null
-  try {
-    const url = new URL(href)
-    if (url.protocol !== 'https:' && url.protocol !== 'http:') return null
-  } catch {
-    return null
-  }
-  return bar < 0 ? token : `<${href}|${sealMentions(token.slice(bar + 1, -1))}>`
+  if (href.includes('<') || href.includes('>') || !httpUrl(href)) return null
+  if (bar < 0) return token
+  return `<${href}|${sealSlackText(token.slice(bar + 1, -1))}>`
 }
 
-/** Seals mention tokens. A validated href stays unchanged; a date token is not a mention. */
+function keepSpan(token: string): string {
+  if (token.startsWith('<!date')) return token
+  if (token.startsWith('http')) return httpUrl(token) ? token : sealMentions(token)
+  return keptLink(token) ?? sealMentions(token)
+}
+
 export function sealSlackText(text: string): string {
   const parts: string[] = []
-  const re = /<https?:\/\/[^>\n]*>/g
   let last = 0
-  for (const match of text.matchAll(re)) {
+  for (const match of text.matchAll(SPAN)) {
     const start = match.index ?? 0
     parts.push(sealMentions(text.slice(last, start)))
-    parts.push(keptLink(match[0]) ?? sealMentions(match[0]))
+    parts.push(keepSpan(match[0]))
     last = start + match[0].length
   }
   parts.push(sealMentions(text.slice(last)))
   return parts.join('')
 }
 
-function readable(value: string): string {
-  return value
-    .replace(/%[0-9a-f]{2}/gi, (seq) => {
-      try {
-        return decodeURIComponent(seq)
-      } catch {
-        return seq
-      }
-    })
-    .replaceAll('&amp;', '&')
-    .replaceAll('&lt;', '<')
-    .replaceAll('&gt;', '>')
+function unfold(value: string): string {
+  const decoded = value.replace(/(?:%[0-9a-f]{2})+/gi, (run) => {
+    try {
+      return decodeURIComponent(run)
+    } catch {
+      return run
+    }
+  })
+  const entity: Record<string, string> = { '&amp;': '&', '&lt;': '<', '&gt;': '>' }
+  return decoded.replace(/&amp;|&lt;|&gt;/g, (hit) => entity[hit] ?? hit).toLowerCase()
 }
 
-/** True when a reader of the outgoing payload can recover this email. */
 export function payloadLeaksEmail(email: string | null, value: unknown): boolean {
-  const needle = normalizeEmail(email ?? '')
-  return needle !== '' && readable(JSON.stringify(value).toLowerCase()).includes(needle)
+  const raw = (email ?? '').trim().toLowerCase()
+  if (raw === '') return false
+  const json = JSON.stringify(value)
+  const folded = unfold(json)
+  return (
+    json.toLowerCase().includes(raw) ||
+    folded.includes(normalizeEmail(raw)) ||
+    folded.includes(unfold(raw))
+  )
 }
 
 function allowedLink(href: string, origins: readonly string[]): boolean {
-  let url: URL
-  try {
-    url = new URL(href)
-  } catch {
-    return false
-  }
-  if (url.protocol !== 'https:' || url.username || url.password) return false
+  const url = httpUrl(href) ? new URL(href) : null
+  if (url?.protocol !== 'https:' || url.username || url.password) return false
   if (!origins.includes(url.origin)) return false
   for (const key of url.searchParams.keys()) {
     if (/token|code|capability|secret/i.test(key)) return false

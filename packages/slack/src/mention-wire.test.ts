@@ -61,11 +61,7 @@ describe('mention wire seals', () => {
 
   it('refuses a payload that would post the known email', async () => {
     const h = await setup()
-    h.sqlite
-      .prepare(
-        "INSERT INTO slack_user_links (installation_id, org_id, user_id, team_id, issuer, subject, slack_user_id, created_at, updated_at) VALUES (?, ?, ?, 'T1', 'https://slack.com', 'UOIDC', 'UOIDC', ?, ?)",
-      )
-      .run(h.ref.installationId, ACTOR.orgId, ACTOR.userId, T0, T0)
+    linkOidc(h)
     h.fake.on('users.info', info('UOIDC', { profile: { email } }))
     h.fake.on('chat.postMessage', delivered)
     const leaked = {
@@ -122,12 +118,12 @@ describe('mention wire seals', () => {
         address: {
           kind: 'channel',
           slackChannelId: 'C123',
-          mention: { user: { ...user, emailVerified: false }, name: 'Ada' },
+          mention: { user: { ...user, emailVerified: false }, name: 'Ada "AJ" Doe' },
         },
         message: { text: 'Hello', blocks },
       }),
     ).toMatchObject({ status: 'ok' })
-    expect(h.fake.of('chat.postMessage')[0]?.json).toMatchObject({ text: 'Ada Hello' })
+    expect(h.fake.of('chat.postMessage')[0]?.json).toMatchObject({ text: 'Ada "AJ" Doe Hello' })
     expect(JSON.stringify(h.fake.of('chat.postMessage')[0]?.json)).not.toContain('<@')
     expect(h.audit.at(-1)?.action).toBe('slack.mention_unavailable')
   })
@@ -160,6 +156,16 @@ describe('mention wire seals', () => {
     expect(
       await send({ ...absent, email: 'sales&ops@example.test' }, 'sales&amp;ops@example.test'),
     ).toMatchObject({ status: 'permanent', code: 'payload_invalid' })
+    for (const [address, text] of [
+      ['member%61@example.test', 'Contact member%61@example.test'],
+      ['memberA@example.test', 'See member%41@example.test'],
+      ['café@example.test', 'See caf%C3%A9@example.test'],
+    ] as const) {
+      expect(await send({ ...absent, email: address }, text)).toMatchObject({
+        status: 'permanent',
+        code: 'payload_invalid',
+      })
+    }
     expect(h.fake.of('chat.postMessage')).toHaveLength(0)
     expect(await send({ ...user, email: '   ', emailVerified: false }, 'Hello')).toMatchObject({
       status: 'ok',
@@ -170,25 +176,31 @@ describe('mention wire seals', () => {
   it('posts the name when a cached hint then sees a null profile email', async () => {
     const h = await setup()
     h.fake.on('users.lookupByEmail', info('U1', { profile: { email } }))
-    h.fake.on('users.lookupByEmail', { body: { ok: false, error: 'users_not_found' } })
-    h.fake.on('users.lookupByEmail', { body: { ok: false, error: 'users_not_found' } })
+    h.fake.on('users.lookupByEmail', { status: 429, headers: { 'Retry-After': '7' } })
     h.fake.on('users.info', info('U1', { profile: { email } }))
     h.fake.on('users.info', info('U1', { profile: { email: null } }))
     h.fake.on('chat.postMessage', delivered)
     h.fake.on('chat.postMessage', delivered)
-    h.fake.on('chat.postMessage', delivered)
     expect(await h.slack.postMessage(input(h, 'Ada'))).toMatchObject({ status: 'ok' })
     expect(await h.slack.postMessage(input(h, 'Ada'))).toMatchObject({ status: 'ok' })
-    expect(await h.slack.postMessage(input(h, 'Ada'))).toMatchObject({ status: 'ok' })
-    expect(h.fake.of('users.info')).toHaveLength(2)
-    expect(h.fake.of('users.lookupByEmail')).toHaveLength(3)
+    expect(h.fake.of('users.lookupByEmail')).toHaveLength(1)
+    expect(h.fake.of('chat.postMessage').at(-1)?.json).toMatchObject({ text: 'Ada Hello' })
+    expect(await h.slack.postMessage(input(h, 'Ada'))).toMatchObject({ status: 'retryable' })
+    expect(h.fake.of('users.lookupByEmail')).toHaveLength(2)
   })
 
   it('keeps an @here path in a channel link and a direct-message link', async () => {
     const href = 'https://app.example.test/docs/@here'
+    const bare = 'https://app.example.test/bare/@here'
+    const header = `${'x'.repeat(143)}<!here>`
     const message = {
-      text: `Hello\n<${href}|Open> <!date^1700000000^{date_short}|Nov 14>`,
+      text: `Hello\n<${href}|Open> <!date^1700000000^{date_short}|Nov 14> ${bare}`,
       blocks: [
+        { type: 'header' as const, text: { type: 'plain_text' as const, text: header } },
+        {
+          type: 'context' as const,
+          elements: [{ type: 'plain_text' as const, text: 'Review @here' }],
+        },
         { type: 'section' as const, text: { type: 'mrkdwn' as const, text: `<${href}|Open>` } },
       ],
     }
@@ -209,9 +221,10 @@ describe('mention wire seals', () => {
       message,
     })
     for (const call of h.fake.of('chat.postMessage')) {
-      expect(JSON.stringify(call.json)).toContain(href)
-      expect(JSON.stringify(call.json)).not.toContain('＠here')
-      expect(JSON.stringify(call.json)).toContain('<!date^1700000000^{date_short}|Nov 14>')
+      const body = JSON.stringify(call.json)
+      for (const part of [href, bare, header, 'Review @here']) expect(body).toContain(part)
+      expect(body).toContain('<!date^1700000000^{date_short}|Nov 14>')
+      expect(body).not.toContain('＠here')
     }
   })
   it('seals a nested broadcast and does not post a truncated identity', async () => {
@@ -221,15 +234,16 @@ describe('mention wire seals', () => {
     await h.slack.postMessage({
       ...h.ref,
       address: { kind: 'channel', slackChannelId: 'C123' },
-      message: { text: '<https://app.example.test/<!channel>' },
+      message: { text: '<!channel|ops> <https://app.example.test|<!subteam^S123>' },
     })
-    expect(JSON.stringify(h.fake.of('chat.postMessage')[0]?.json)).not.toContain('<!channel>')
+    const posted = JSON.stringify(h.fake.of('chat.postMessage')[0]?.json)
+    expect(posted).not.toMatch(/<!channel|<!subteam/)
+    expect(h.fake.of('chat.postMessage')).toHaveLength(1)
     expect(await h.slack.postMessage(input(h, 'Ada'))).toMatchObject({
       status: 'retryable',
       code: 'invalid_response',
     })
   })
-
   it('omits an encoded email name instead of aborting', async () => {
     const h = await setup()
     h.fake.on('chat.postMessage', delivered)
@@ -253,10 +267,7 @@ describe('mention wire seals', () => {
     linkOidc(h)
     h.fake.on('users.info', info('UOIDC', { profile: { email } }))
     h.fake.on('chat.postMessage', delivered)
-    const blocks = full({
-      type: 'section',
-      text: { type: 'plain_text', text: 'See <@UOIDC>' },
-    })
+    const blocks = full({ type: 'section', text: { type: 'plain_text', text: 'See <@UOIDC>' } })
     expect(
       await h.slack.postMessage({
         ...h.ref,
@@ -265,7 +276,7 @@ describe('mention wire seals', () => {
       }),
     ).toMatchObject({ status: 'ok' })
     expect(h.audit.at(-1)?.action).toBe('slack.mention_unavailable')
-    expect(JSON.stringify(h.fake.of('chat.postMessage')[0]?.json)).not.toContain('<@UOIDC>')
+    expect(h.fake.of('chat.postMessage')[0]?.json).toMatchObject({ text: 'Ada Hello' })
   })
 
   it('refuses instead of dropping the name when no surface can hold it', async () => {
@@ -279,7 +290,7 @@ describe('mention wire seals', () => {
         address: {
           kind: 'channel',
           slackChannelId: 'C123',
-          mention: { user: { ...user, emailVerified: false }, name: 'Ada' },
+          mention: { user: { ...user, emailVerified: false }, name: 'divider' },
         },
         message: { text, blocks },
       }),

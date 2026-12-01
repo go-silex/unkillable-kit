@@ -198,15 +198,16 @@ function placeLabel(
 function applyMention(
   message: SlackMessage,
   label: string,
-): { message: SlackMessage; visible: boolean } {
-  if (label === '') return { message, visible: false }
+): { message: SlackMessage; visible: boolean; inserted: boolean } {
+  if (label === '') return { message, visible: false, inserted: false }
   const prefixed = prefixText(message.text, label)
   const placed = placeLabel(message.blocks, label, callerBody(message.text))
+  const inserted = placed.placed || prefixed.fitted
+  if (!inserted) return { message, visible: false, inserted: false }
   const text = prefixed.fitted ? prefixed.text : message.text
-  if (!(placed.placed || prefixed.fitted)) return { message, visible: false }
   const next = placed.blocks === undefined ? { text } : { text, blocks: placed.blocks }
   const visible = placed.placed || (!message.blocks?.length && prefixed.fitted)
-  return { message: next, visible }
+  return { message: next, visible, inserted }
 }
 
 function mentionAudit(ref: SlackInstallationRef, label: MentionLabel): SlackAuditEvent {
@@ -224,6 +225,7 @@ function mentionAudit(ref: SlackInstallationRef, label: MentionLabel): SlackAudi
 }
 
 function sealPiece(piece: SlackText): SlackText {
+  if (piece.type !== 'mrkdwn') return piece
   return { ...piece, text: sealSlackText(piece.text) }
 }
 
@@ -245,10 +247,7 @@ function sealSection(block: SlackSection): SlackBlock | null {
 function sealBlock(block: SlackBlock): SlackBlock | null {
   if (unsafeId(block.block_id)) return null
   if (block.type === 'divider') return block
-  if (block.type === 'header') {
-    const text = sealSlackText(block.text.text)
-    return text.length > 150 ? null : { ...block, text: { ...block.text, text } }
-  }
+  if (block.type === 'header') return block
   if (block.type === 'context') {
     const elements = block.elements.map(sealPiece)
     return elements.some((item) => item.text.length > SECTION_MAX) ? null : { ...block, elements }
@@ -282,15 +281,13 @@ export async function prepareChannelMention(
   const claimed = label.value.mentioned && tokenRendered.visible
   const name = displayName(mention)
   const rendered = claimed ? tokenRendered : applyMention(message, name)
-  const text = claimed ? label.value.text : name
-  const shown = text === '' || JSON.stringify(rendered.message).includes(text)
-  if (!claimed && text !== '' && !shown) return permanent('payload_invalid')
+  if (!claimed && name !== '' && !rendered.inserted) return permanent('payload_invalid')
   const audit = mentionAudit(access.ref, {
     ...label.value,
     mentioned: claimed,
-    text: shown ? text : '',
+    text: claimed ? label.value.text : rendered.inserted ? name : '',
   })
-  const value = { message: shown ? rendered.message : message, audit }
+  const value = { message: rendered.inserted ? rendered.message : message, audit }
   if (!payloadLeaksEmail(mention.user.email, value)) return { status: 'ok', value }
   const bareAudit = { ...label.value, mentioned: false, text: '' }
   const bare = { message, audit: mentionAudit(access.ref, bareAudit) }

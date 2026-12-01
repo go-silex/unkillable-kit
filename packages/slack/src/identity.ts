@@ -88,14 +88,16 @@ async function confirmHint(
   subject: Subject,
   slackUserId: string,
   nullEmail: 'retry' | 'absent',
-): Promise<SlackOutcome<boolean>> {
+): Promise<SlackOutcome<boolean> | 'null-email'> {
   const response = await botCall(ctx, access, 'users.info', { form: { user: slackUserId } })
   if (response.kind === 'error' && GONE.has(response.error)) return { status: 'ok', value: false }
   const result = settle(response)
   if (result.status !== 'ok') return result
   const body = slackUser.safeParse(result.value)
-  if (!body.success || (body.data.user.profile.email === null && nullEmail === 'retry'))
-    return invalidResponse
+  if (!body.success) return invalidResponse
+  if (body.data.user.profile.email === null) {
+    return nullEmail === 'absent' ? 'null-email' : invalidResponse
+  }
   const same =
     body.data.user.id === slackUserId &&
     judge(body.data.user, access.row.teamId, subject.email) === 'valid'
@@ -103,16 +105,16 @@ async function confirmHint(
 }
 
 /**
- * A fresh hint (same generation and fingerprint, under 300 000 ms) is still revalidated before
- * use. An invalid or stale hint is dropped; `null` sends the caller to one fresh lookup.
- * An outage or 429 is returned as is: never a validation by default.
+ * A fresh hint is revalidated before use. An invalid or stale hint is dropped; `null` sends the
+ * caller to one fresh lookup. In mention mode a fresh null profile email is terminal for this
+ * attempt: the hint is dropped and lookup waits for the next send.
  */
 async function revalidateHint(
   ctx: SlackContext,
   access: BotAccess,
   subject: Subject,
   nullEmail: 'retry' | 'absent',
-): Promise<SlackOutcome<string> | null> {
+): Promise<SlackOutcome<string> | 'absent' | null> {
   const [hint] = await ctx.db
     .select()
     .from(slackEmailMatches)
@@ -127,6 +129,10 @@ async function revalidateHint(
     age < EMAIL_HINT_TTL_MS
   if (fresh) {
     const confirmed = await confirmHint(ctx, access, subject, hint.slackUserId, nullEmail)
+    if (confirmed === 'null-email') {
+      await dropEmailHint(ctx, access, subject.userId)
+      return 'absent'
+    }
     if (confirmed.status !== 'ok') return confirmed
     if (confirmed.value) return { status: 'ok', value: hint.slackUserId }
   }
@@ -205,6 +211,8 @@ export async function resolveIdentity(
     ),
   }
   const hinted = await revalidateHint(ctx, access, subject, nullEmail)
+  if (hinted === 'absent')
+    return { status: 'ok', value: { kind: 'unmapped', reason: 'email_absent' } }
   if (hinted?.status === 'ok')
     return { status: 'ok', value: { kind: 'linked', slackUserId: hinted.value, source: 'email' } }
   if (hinted) return hinted
