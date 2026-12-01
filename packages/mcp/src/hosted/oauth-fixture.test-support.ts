@@ -1,4 +1,4 @@
-import { getOAuthApi } from '@cloudflare/workers-oauth-provider'
+import { getOAuthApi, OAuthProvider } from '@cloudflare/workers-oauth-provider'
 import { countD1RoundTrips } from '@kit/db/testing'
 import { expect } from 'vitest'
 import { createAuthFixture } from './auth-fixture.test-support'
@@ -35,6 +35,7 @@ function admissionDb() {
   })
   return {
     sqlite,
+    db,
     budget,
     setBeforeBatch(fn: () => void) {
       beforeBatch = fn
@@ -155,17 +156,17 @@ export function fixture(
   const hosted = createHostedMcpWorker(options)
   const fetch = (request: Request) => hosted.fetch(request, env, ctx)
   const unused = { fetch: async () => new Response(null, { status: 404 }) }
-  const helpers = getOAuthApi(
-    {
-      apiRoute: '/mcp',
-      apiHandler: unused,
-      defaultHandler: unused,
-      authorizeEndpoint: '/authorize',
-      tokenEndpoint: '/token',
-      resourceMetadata: { resource: `${ORIGIN}/mcp` },
-    },
-    env,
-  )
+  const providerOptions = {
+    apiRoute: '/mcp',
+    apiHandler: unused,
+    defaultHandler: unused,
+    authorizeEndpoint: '/authorize',
+    tokenEndpoint: '/token',
+    resourceMetadata: { resource: `${ORIGIN}/mcp` },
+  }
+  const helpers = getOAuthApi(providerOptions, env)
+  // The provider-only issuer models credentials already issued by a previous Kit version.
+  const previousProvider = new OAuthProvider<HostedMcpEnv>(providerOptions)
 
   async function register() {
     const registration = await fetch(
@@ -186,18 +187,18 @@ export function fixture(
     return clientId
   }
 
-  async function code(mismatchedIdentity = false) {
+  async function code(props?: object) {
     const clientId = await register()
     const url = await authorizeUrl(clientId)
     let location: string
-    if (mismatchedIdentity) {
+    if (props) {
       const request = await helpers.parseAuthRequest(new Request(url))
       const result = await helpers.completeAuthorization({
         request,
         userId: USER,
         scope: ['mcp'],
         metadata: {},
-        props: { userId: 'different_user' },
+        props,
       })
       location = result.redirectTo
     } else {
@@ -210,24 +211,26 @@ export function fixture(
     return { clientId, verifier: VERIFIER, code: authorizationCode ?? '' }
   }
 
-  function token(params: Record<string, string>) {
-    return fetch(
-      new Request(`${ORIGIN}/token`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/x-www-form-urlencoded' },
-        body: new URLSearchParams(params),
-      }),
-    )
-  }
-  function exchange(c: AuthorizationCode, verifier = c.verifier) {
-    return token({
-      grant_type: 'authorization_code',
-      code: c.code,
-      client_id: c.clientId,
-      redirect_uri: REDIRECT,
-      code_verifier: verifier,
-      resource: `${ORIGIN}/mcp`,
+  function token(params: Record<string, string>, previous = false) {
+    const request = new Request(`${ORIGIN}/token`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams(params),
     })
+    return previous ? previousProvider.fetch(request, env, ctx) : fetch(request)
+  }
+  function exchange(c: AuthorizationCode, verifier = c.verifier, previous = false) {
+    return token(
+      {
+        grant_type: 'authorization_code',
+        code: c.code,
+        client_id: c.clientId,
+        redirect_uri: REDIRECT,
+        code_verifier: verifier,
+        resource: `${ORIGIN}/mcp`,
+      },
+      previous,
+    )
   }
   function refresh(clientId: string, refreshToken: string) {
     return token({

@@ -3,7 +3,7 @@ import { createHostedDispatch, type HostedDispatchOptions } from '@kit/auth/host
 import { authorizeHostedPrincipal } from '@kit/auth/snapshot'
 import { EdgeFastMCP } from 'fastmcp/edge'
 import type { McpIdentity } from '../identity'
-import { accountAdmissionResponse } from './account-admission'
+import { accountAdmission } from './account-admission'
 import { handleAuthorize } from './authorize'
 import type { HostedMcpWorkerOptions } from './create-worker'
 import { type ConsentPolicy, type HostedMcpEnv, identityPortFor, stripOauthHelper } from './env'
@@ -15,7 +15,7 @@ import {
   REGISTER_PATH,
   TOKEN_PATH,
 } from './host-policy'
-import { normalizeIdentity } from './identity-props'
+import { readGrantIdentity } from './identity-props'
 import type { ResolvedConsentPresentation } from './presentation'
 import { type GrantPrincipal, runGrantAdmission, tokenAdmission } from './token-admission'
 
@@ -161,12 +161,16 @@ export function createHostedShell<Env extends HostedMcpEnv, AppEnv extends { Bin
 
   const apiHandler = {
     async fetch(request: Request, env: Env, ctx: ExecutionContext) {
-      const identity = normalizeIdentity(ctx.props)
-      if (!identity) return new Response('Unauthorized', { status: 401 })
+      const grantIdentity = readGrantIdentity(ctx.props)
+      if (!grantIdentity) return admissionResponse('denied', request)
+      const { credentialGeneration, ...identity } = grantIdentity
       const verified = await requestPrincipal(identity, env, ctx)
       if (verified.status !== 'allowed') return admissionResponse(verified.status, request)
       const { principal } = verified
-      const admission = await authorizeHostedPrincipal({ db: env.DB, principal })
+      const admission = await authorizeHostedPrincipal({
+        db: env.DB,
+        principal: { ...principal, credentialGeneration },
+      })
       if (admission.status !== 'allowed') return admissionResponse(admission.status, request)
       const callerEnv = stripOauthHelper(env)
       if (grantAdmission) {
@@ -190,7 +194,7 @@ export function createHostedShell<Env extends HostedMcpEnv, AppEnv extends { Bin
         const callerEnv = stripOauthHelper(env)
         return handleAuthorize(request, env, {
           identityPort: identityPortFor(identityPort, callerEnv),
-          accountAdmission: (userId) => accountAdmissionResponse(userId, callerEnv),
+          accountAdmission: (userId, generation) => accountAdmission(callerEnv, userId, generation),
           apiBaseUrl: apiBaseUrl.call(opts, callerEnv, request),
           consent,
           ...(consentPresentation ? { consentPresentation } : {}),

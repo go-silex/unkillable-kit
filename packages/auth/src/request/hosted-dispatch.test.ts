@@ -7,7 +7,12 @@ import { setup, type TestEnv } from './core.fixture'
 import { createHostedDispatch } from './hosted-dispatch'
 
 const OUTER = 'https://api.example.test/mcp'
-const GRANT = { userId: 'actor', grantId: 'grant-private', clientId: 'client-private' }
+const GRANT = {
+  userId: 'actor',
+  grantId: 'grant-private',
+  clientId: 'client-private',
+  credentialGeneration: 0,
+}
 
 async function grant(f: ReturnType<typeof setup>) {
   const result = await authorizeHostedPrincipal({ db: f.db, principal: GRANT })

@@ -20,6 +20,7 @@ CREATE TABLE impersonation_sessions (id TEXT PRIMARY KEY, session_id TEXT UNIQUE
   subject_user_id TEXT, organization_id TEXT, mode TEXT, created_at INTEGER);
 CREATE TABLE impersonation_role_permissions (role TEXT PRIMARY KEY, read INTEGER, write INTEGER);
 INSERT INTO user VALUES ('actor', 'Private Actor', 'actor@example.test', 0), ('target', 'Private Target', 'target@example.test', 0);
+ALTER TABLE user ADD COLUMN credential_generation INTEGER NOT NULL DEFAULT 0;
 INSERT INTO organization VALUES ('chosen', 'client', 'active'), ('other', 'internal', 'active');
 INSERT INTO member VALUES ('ma', 'chosen', 'actor', 'member'), ('mt', 'chosen', 'target', 'reader'),
   ('mo', 'other', 'actor', 'member');

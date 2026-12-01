@@ -23,7 +23,7 @@ import {
   unavailable,
 } from './core-rows'
 import { type Candidate, coreQueries, delegationQuery } from './core-sql'
-import type { HostedPrincipalInput } from './hosted-principal'
+import { type HostedPrincipalInput, isCredentialGeneration } from './hosted-principal'
 
 export type CoreSnapshot = Readonly<{
   identity: Identity | null
@@ -140,10 +140,14 @@ function identify(
     case 'api_key':
       return identifyKey(row, subject, bearer, now)
     case 'mcp': {
-      const { grantId, clientId } = hosted ?? {}
+      const credentialGeneration = row.credential_generation
+      if (!isCredentialGeneration(credentialGeneration)) throw unavailable()
+      const { grantId, clientId, credentialGeneration: expected } = hosted ?? {}
+      if (expected !== undefined && expected !== credentialGeneration) return null
       return Object.freeze({
         method: 'mcp' as const,
         subject,
+        credentialGeneration,
         ...(grantId !== undefined ? { grantId, clientId } : {}),
       })
     }
