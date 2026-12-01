@@ -130,6 +130,10 @@ _Avoid_: required, forced, critical, locked
 The connection between one Organization and one Slack workspace, made by an Organization admin through OAuth, which holds the bot token and the Organization destinations on that workspace.
 _Avoid_: Slack integration, workspace (for the connection)
 
+**Slack mention**:
+The naming of one User inside a post to an Organization destination. It is not a direct message to that User, and it does not call everyone reading the destination.
+_Avoid_: ping, mass mention, @channel
+
 ## Execution
 
 **Durable execution**:

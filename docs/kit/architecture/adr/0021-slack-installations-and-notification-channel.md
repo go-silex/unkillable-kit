@@ -32,6 +32,22 @@ Contrat accepté le 2026-10-22, dont `jose` direct, la conservation du token chi
 
 Amendment 2026-11-14: absent-code specifications linked below are non-normative design notes; the decisions remain binding.
 
+## Amendement accepté — mention d’un User (go-silex/unkillable-kit#421)
+
+Statut `accepted` le 2026-12-01. Il ne change ni les DM ni les Organization destinations du contrat accepté. L’implémentation reste go-silex/unkillable-kit#424, bloquée par go-silex/unkillable-kit#419.
+
+Une Organization destination peut nommer un User par une mention Slack réelle. C’est une capacité du Kit. L’entrée du Channel porte la référence User stable de l’App, relue dans la tentative. Un identifiant Slack issu d’un checkpoint antérieur n’est pas une adresse.
+
+Dans la même tentative, le Kit résout dans cet ordre : liaison OIDC explicite, sinon email vérifié sur le workspace de l’installation.
+Décision acceptée, plus stricte que le DM accepté : une mention appelle `users.info` dans cette tentative pour les deux branches, liaison OIDC comprise. Le DM accepté n’appelle `users.info` que pour un hint email ; l’accepter ici n’étend pas ce DM. Un identifiant stocké, même lié, n’est pas revalidé sans cet appel.
+Une panne transitoire, dont un 429, suit la règle DM déjà décidée : `retryable`, aucun POST, aucune mention.
+Seule l’absence ou le rejet définitif d’identité donne le nom du User en texte échappé, sans mention. Le champ email n’entre ni dans le post, ni dans le fallback, ni dans un bloc, ni dans un libellé, ni dans le journal, ni dans l’audit. Un nom absent n’est pas remplacé par l’email.
+La mention est typée. Seul un identifiant revalidé dans cette tentative devient `<@U…>`. Le texte non fiable reste échappé.
+`<!channel>`, `<!here>`, `<!everyone>`, une mention de groupe et leurs formes à libellé (`<!channel|…>`, `<!subteam^…|…>`) restent impossibles : le rendu n’émet pas ces jetons, et l’échappement empêche un texte appelant de les produire. Pas de ping de masse.
+Une mention révèle aux lecteurs du canal, invités et membres Slack Connect compris, que ce User a une identité Slack dans ce workspace. L’audit enregistre la mention et la génération, jamais l’email.
+Preuves : l’OIDC prime sur l’email et les deux branches appellent `users.info` ; un compte désactivé ou un identifiant qui n’est plus le sien n’est pas mentionné ; un 429 ou une panne n’émet pas de mention et reste `retryable`.
+Un email non vérifié ne résout pas. Le post, le fallback, les blocs, le libellé, le journal et l’audit n’ont pas d’email. Une entrée qui porte un identifiant Slack est refusée. `<!channel>`, `<!here>`, `<!everyone>`, `<!subteam^` et leurs formes à libellé ne sont jamais émis.
+
 ## Contexte et décision
 
 | Choix          | Décision                                                                                                                                                                  |
