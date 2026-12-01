@@ -17,6 +17,7 @@ import { findBaUserById } from '../repos/users'
 import { createAppNotificationPersistencePorts } from '../services/notifications/app'
 import { notificationSourcePath } from '../services/notifications/inbox'
 import { createNotificationEmailChannel } from './email-channel'
+import { sendSlackAttempt } from './slack-attempt'
 import { type DeliveryAttemptResult, deliveryOutcomeSchema } from './types'
 
 const missing: DeliveryAttemptResult = { status: 'skipped', code: 'delivery_missing' }
@@ -122,6 +123,7 @@ export async function sendNotificationAttempt(
   if (row.workflowId !== expectedWorkflowId) throw new Error('Delivery identity mismatch')
   const existing = terminal(row)
   if (existing) return existing
+  if (row.channel === 'slack') return sendSlackAttempt(db, env, ref, row)
   if (ref.kind !== 'user' || row.channel !== 'email' || !row.userId)
     throw new Error('Delivery channel not enabled')
   const definition = definitionFor(row)

@@ -24,10 +24,12 @@ import { mcpIdentityRoutes } from './routes/mcp-identity'
 import { meRoutes } from './routes/me'
 import { modulesRoutes } from './routes/modules'
 import { notesRoutes } from './routes/notes'
+import { notificationDestinationRoutes } from './routes/notification-destinations'
 import { notificationsAdminRoutes } from './routes/notifications/admin'
 import { notificationsInboxRoutes } from './routes/notifications/inbox'
 import { notificationsUserRoutes } from './routes/notifications/user'
 import { orgsRoutes } from './routes/orgs'
+import { slackRoutes } from './routes/slack'
 import { tasksRoutes } from './routes/tasks'
 import { uploadsRoutes } from './routes/uploads'
 import type { AppEnv } from './types'
@@ -59,8 +61,10 @@ export function createApp() {
   app.route('/', authRoutes)
   app.route('/', changelogRoutes)
   app.route('/', notificationsUserRoutes)
+  app.route('/', slackRoutes)
   app.route('/', notificationsInboxRoutes)
   app.route('/', notificationsAdminRoutes)
+  app.route('/', notificationDestinationRoutes)
   app.route('/', adminUsersRoutes)
   app.route('/', adminAuditRoutes)
   app.route('/', impersonationRoutes)

@@ -46,7 +46,8 @@ export class NotificationDeliveryWorkflow extends WorkflowEntrypoint<Env, Delive
           outcome: deliveryOutcomeSchema.parse({ status: row.status, code: row.errorCode }),
         } as const
       }
-      if (ref.kind !== 'user' || row.channel !== 'email') return { kind: 'unsupported' } as const
+      if (row.channel !== 'slack' && (ref.kind !== 'user' || row.channel !== 'email'))
+        return { kind: 'unsupported' } as const
       const observed = await recordDeliveryAdmissionObservation(db, {
         ref,
         workflowId,

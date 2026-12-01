@@ -269,27 +269,26 @@ describe('notification delivery admission', () => {
     expect(f.create).not.toHaveBeenCalled()
   })
 
-  it.each([
-    ['user', 'slack'],
-    ['organization', 'email'],
-    ['organization', 'slack'],
-  ] as const)('keeps unsupported %s/%s pending until admission expires', async (kind, channel) => {
-    const f = fixture()
-    const ref = await f.seed('unsupported', { kind, channel })
-    await f.runtime.ensureDeliveryAdmission(ref)
-    expect(await loadDelivery(f.db, ref)).toMatchObject({
-      status: 'pending',
-      admissionStatus: 'unknown',
-    })
-    f.setTime(deadline)
-    await f.runtime.ensureDeliveryAdmission(ref)
-    expect(await loadDelivery(f.db, ref)).toMatchObject({
-      status: 'pending',
-      admissionStatus: 'expired',
-    })
-    expect(f.get).not.toHaveBeenCalled()
-    expect(f.create).not.toHaveBeenCalled()
-  })
+  it.each([['organization', 'email']] as const)(
+    'keeps unsupported %s/%s pending until admission expires',
+    async (kind, channel) => {
+      const f = fixture()
+      const ref = await f.seed('unsupported', { kind, channel })
+      await f.runtime.ensureDeliveryAdmission(ref)
+      expect(await loadDelivery(f.db, ref)).toMatchObject({
+        status: 'pending',
+        admissionStatus: 'unknown',
+      })
+      f.setTime(deadline)
+      await f.runtime.ensureDeliveryAdmission(ref)
+      expect(await loadDelivery(f.db, ref)).toMatchObject({
+        status: 'pending',
+        admissionStatus: 'expired',
+      })
+      expect(f.get).not.toHaveBeenCalled()
+      expect(f.create).not.toHaveBeenCalled()
+    },
+  )
 
   it('reconciles only the requested organization and one bounded page of old intentions', async () => {
     const f = fixture()

@@ -15,6 +15,11 @@
       "types": "./src/drizzle-schema.ts",
       "import": "./src/drizzle-schema.ts",
       "default": "./src/drizzle-schema.ts"
+    },
+    "./notifications": {
+      "types": "./src/notifications.ts",
+      "import": "./src/notifications.ts",
+      "default": "./src/notifications.ts"
     }
   },
   "scripts": {
@@ -30,7 +35,16 @@
     "jose": "^6.2.18",
     "zod": "^4.6.7"
   },
+  "peerDependencies": {
+    "@kit/notifications": "workspace:*"
+  },
+  "peerDependenciesMeta": {
+    "@kit/notifications": {
+      "optional": true
+    }
+  },
   "devDependencies": {
+    "@kit/notifications": "workspace:*",
     "@types/better-sqlite3": "^9.6.0",
     "better-sqlite3": "^13.2.0",
     "vitest": "^5.1.2"

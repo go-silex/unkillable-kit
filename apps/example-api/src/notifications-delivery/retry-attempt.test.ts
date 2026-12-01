@@ -128,4 +128,25 @@ describe('retryable delivery attempt', () => {
       env.close()
     }
   })
+
+  it('schedules a Slack 429 no earlier than its hint on the first workflow attempt', async () => {
+    const { env, db, ref } = await fixture()
+    try {
+      const hint = 120
+      const error = await rejectedError(
+        handleRetryable(db, ref, {
+          status: 'retryable',
+          code: 'rate_limited',
+          retryAfterSeconds: hint,
+        }),
+      )
+      const ctx = { attempt: 1 } as Parameters<typeof notificationDeliveryRetryDelay>[0]['ctx']
+      const delay = notificationDeliveryRetryDelay({ ctx, error })
+      expect(delay).toBe(hint * 1_000)
+      expect(delay).toBeGreaterThan(60_000)
+      expect(await loadDelivery(db, ref)).toMatchObject({ status: 'pending' })
+    } finally {
+      env.close()
+    }
+  })
 })
