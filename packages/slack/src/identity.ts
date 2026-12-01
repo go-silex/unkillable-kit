@@ -5,7 +5,6 @@ import { type BotAccess, botCall, invalidResponse, settle } from './bot'
 import { EMAIL_HINT_TTL_MS, SLACK_ID } from './config'
 import { slackEmailMatches, slackInstallations, slackUserLinks } from './drizzle-schema'
 import { sha256Hex } from './encoding'
-import { permanent } from './failures'
 import type { SlackContext } from './store'
 import type { SlackOutcome, SlackUser, SlackUserMatch } from './types'
 
@@ -81,36 +80,6 @@ async function storeHint(ctx: SlackContext, a: BotAccess, s: Subject, slackUserI
 /** Revalidation answers that mean "no current identity behind this ID", not an outage. */
 const GONE = new Set(['user_not_found', 'user_not_visible'])
 
-function activeHuman(user: SlackUserBody, teamId: string): boolean {
-  return !(user.deleted || user.is_bot || user.is_app_user || user.team_id !== teamId)
-}
-
-/**
- * `users.info` before a DM. Email matches must still own that email; an OIDC link only
- * has to be the same active human in this workspace.
- */
-export async function confirmDirectMessage(
-  ctx: SlackContext,
-  access: BotAccess,
-  slackUserId: string,
-  email: string | undefined,
-): Promise<SlackOutcome<true>> {
-  const response = await botCall(ctx, access, 'users.info', { form: { user: slackUserId } })
-  if (response.kind === 'error' && GONE.has(response.error))
-    return permanent('identity_unavailable')
-  const result = settle(response)
-  if (result.status !== 'ok') return result
-  const body = slackUser.safeParse(result.value)
-  if (!body.success) return invalidResponse
-  const user = body.data.user
-  if (user.id !== slackUserId || !activeHuman(user, access.row.teamId))
-    return permanent('identity_unavailable')
-  if (email !== undefined) {
-    const current = user.profile.email
-    if (!(current && normalizeEmail(current) === email)) return permanent('identity_unavailable')
-  }
-  return { status: 'ok', value: true }
-}
 async function confirmHint(
   ctx: SlackContext,
   access: BotAccess,
@@ -192,8 +161,8 @@ async function lookup(
 }
 
 /**
- * The current identity of an App User: explicit OIDC link first (never an email fallback),
- * else a verified email, revalidated with Slack before every use.
+ * The current identity of an App User: an explicit OIDC link first, with no
+ * `users.info` and no email fallback. A verified email is revalidated before use.
  */
 export async function resolveIdentity(
   ctx: SlackContext,

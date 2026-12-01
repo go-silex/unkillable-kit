@@ -115,25 +115,29 @@ describe('postMessage', () => {
     },
   )
 
-  it('opens the OIDC-linked User’s DM and posts to the resulting channel', async () => {
+  it('opens the OIDC-linked User’s DM when the emails differ, without users.info or an email lookup', async () => {
     const h = await setup()
     h.sqlite
       .prepare(
         "INSERT INTO slack_user_links (installation_id, org_id, user_id, team_id, issuer, subject, slack_user_id, created_at, updated_at) VALUES (?, ?, ?, 'T1', 'https://slack.com', 'UOIDC', 'UOIDC', ?, ?)",
       )
       .run(h.ref.installationId, ACTOR.orgId, ACTOR.userId, T0, T0)
-    h.fake.on('users.info', slackUser('UOIDC', userAddress.user.email))
+    const linked = {
+      ...userAddress,
+      user: { ...userAddress.user, email: 'other@example.test' },
+    }
     h.fake.on('conversations.open', { body: { ok: true, channel: { id: 'D987' } } })
     h.fake.on('chat.postMessage', delivered('D987'))
     expect(
-      await h.slack.postMessage({ ...h.input, address: userAddress, message: { text: 'Hello' } }),
+      await h.slack.postMessage({ ...h.input, address: linked, message: { text: 'Hello' } }),
     ).toEqual({ status: 'ok', value: { channelId: 'D987', ts: '1712345678.012345' } })
     expect(h.fake.calls.map((call) => call.method)).toEqual([
       'oauth.v2.access',
-      'users.info',
       'conversations.open',
       'chat.postMessage',
     ])
+    expect(h.fake.of('users.info')).toHaveLength(0)
+    expect(h.fake.of('users.lookupByEmail')).toHaveLength(0)
     expect(h.fake.of('conversations.open')[0]?.form).toEqual({ users: 'UOIDC' })
     expect(h.fake.of('chat.postMessage')[0]?.json).toEqual({
       channel: 'D987',
@@ -143,21 +147,20 @@ describe('postMessage', () => {
       unfurl_media: false,
     })
 
-    h.fake.on('users.info', slackUser('UOIDC', userAddress.user.email))
     h.fake.on('conversations.open', { body: { ok: false, error: 'user_not_found' } })
-    expect(await h.slack.postMessage({ ...h.input, address: userAddress })).toEqual({
+    expect(await h.slack.postMessage({ ...h.input, address: linked })).toEqual({
       status: 'permanent',
       code: 'destination_invalid',
       providerCode: 'user_not_found',
     })
     expect(h.fake.calls.map((call) => call.method)).toEqual([
       'oauth.v2.access',
-      'users.info',
       'conversations.open',
       'chat.postMessage',
-      'users.info',
       'conversations.open',
     ])
+    expect(h.fake.of('users.info')).toHaveLength(0)
+    expect(h.fake.of('users.lookupByEmail')).toHaveLength(0)
   })
 
   it('makes no further Slack call once a disconnect commits during the attempt', async () => {
@@ -167,7 +170,6 @@ describe('postMessage', () => {
         "INSERT INTO slack_user_links (installation_id, org_id, user_id, team_id, issuer, subject, slack_user_id, created_at, updated_at) VALUES (?, ?, ?, 'T1', 'https://slack.com', 'UOIDC', 'UOIDC', ?, ?)",
       )
       .run(h.ref.installationId, ACTOR.orgId, ACTOR.userId, T0, T0)
-    h.fake.on('users.info', slackUser('UOIDC', userAddress.user.email))
     h.fake.on('conversations.open', () => {
       h.sqlite
         .prepare(
@@ -206,7 +208,6 @@ describe('postMessage', () => {
     })
     h.clock.now = T0 + 500
     h.fake.on('users.info', slackUser('US1', 'new-owner@example.test'))
-    h.fake.on('users.info', slackUser('US2', user.email))
     h.fake.on('users.lookupByEmail', slackUser('US2', user.email))
     h.fake.on('conversations.open', (call) => ({
       body: { ok: true, channel: { id: call.form?.users === 'US1' ? 'D111' : 'D222' } },
@@ -228,7 +229,6 @@ describe('postMessage', () => {
       'users.lookupByEmail',
       'users.info',
       'users.lookupByEmail',
-      'users.info',
       'conversations.open',
       'chat.postMessage',
     ])
@@ -240,7 +240,6 @@ describe('postMessage', () => {
   it('drops the email hint on DM identity refusal without a second POST or lookup', async () => {
     const h = await setup()
     h.fake.on('users.lookupByEmail', slackUser('US1', userAddress.user.email))
-    h.fake.on('users.info', slackUser('US1', userAddress.user.email))
     h.fake.on('conversations.open', { body: { ok: true, channel: { id: 'D111' } } })
     h.fake.on('chat.postMessage', { body: { ok: false, error: 'user_not_found' } })
     expect(await h.slack.postMessage({ ...h.input, address: userAddress })).toEqual({
@@ -251,7 +250,6 @@ describe('postMessage', () => {
     expect(h.fake.calls.map((call) => call.method)).toEqual([
       'oauth.v2.access',
       'users.lookupByEmail',
-      'users.info',
       'conversations.open',
       'chat.postMessage',
     ])
