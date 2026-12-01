@@ -10,6 +10,7 @@ import {
   sealHostedPrincipal,
 } from './snapshot/hosted-principal'
 
+export { isCredentialGeneration } from './snapshot/hosted-principal'
 export type { HostedPrincipal, HostedPrincipalInput }
 export type HostedAdmission =
   | Readonly<{ status: 'allowed'; principal: HostedPrincipal }>
@@ -29,7 +30,7 @@ export async function resolveRequestSession(input: {
   return identity?.method === 'session' ? identity : null
 }
 
-/** The OAuth shell supplies provider-verified IDs; Kit checks live User state and seals the tuple. */
+/** Read the live User generation, or verify and seal a provider-verified grant tuple. */
 export async function authorizeHostedPrincipal(input: {
   db: KitD1Database
   principal: HostedPrincipalInput
@@ -39,7 +40,13 @@ export async function authorizeHostedPrincipal(input: {
     if (!hosted) return { status: 'denied' }
     const { identity } = await loadCore({ db: () => input.db, hosted })
     if (identity?.method !== 'mcp') return { status: 'denied' }
-    return Object.freeze({ status: 'allowed', principal: sealHostedPrincipal(hosted) })
+    return Object.freeze({
+      status: 'allowed',
+      principal: sealHostedPrincipal({
+        ...hosted,
+        credentialGeneration: identity.credentialGeneration,
+      }),
+    })
   } catch {
     return { status: 'unavailable' }
   }

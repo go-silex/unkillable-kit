@@ -3,7 +3,7 @@ import { createSqliteD1, type SqliteD1 } from '@kit/db/testing'
 import Database from 'better-sqlite3'
 import { onTestFinished } from 'vitest'
 
-type AuthFixture = {
+export type AuthFixture = {
   db: SqliteD1
   sqlite: {
     exec(sql: string): void
@@ -24,6 +24,7 @@ export function createAuthFixture(...users: string[]): AuthFixture {
     '0007_rbac_modules.sql',
     '0009_organization_roles_grants.sql',
     '0025_account_state.sql',
+    '0029_credential_generation.sql',
   ]) {
     sqlite.exec(readKitSchemaSql(migration))
   }

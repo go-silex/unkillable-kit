@@ -33,7 +33,7 @@ WHERE ${same('k.key_prefix', CREDENTIAL)} AND pinned.status COLLATE BINARY = 'ac
   AND k.revoked_at IS NULL`
 
 const HOSTED = `
-SELECT u.id AS subject, u.disabled
+SELECT u.id AS subject, u.disabled, u.credential_generation
 FROM main."user" AS u WHERE ${same('u.id', CREDENTIAL)}`
 
 function credential(candidate: Candidate) {
