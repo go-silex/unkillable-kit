@@ -168,7 +168,12 @@ type Fixture = {
   change?: (db: Database, label: string) => void
 }
 
-function proveMountedIssuer(app: BetterAuthApp, snapshotPath: string, passwordHash: string) {
+function proveMountedIssuer(
+  app: BetterAuthApp,
+  snapshotPath: string,
+  passwordHash: string,
+  compileCache: string,
+) {
   const wrangler = Bun.resolveSync('wrangler', app.dir)
   const node = Bun.which('node')
   assert.ok(node, 'Node is required to run Wrangler’s local HTTP harness')
@@ -199,6 +204,7 @@ function proveMountedIssuer(app: BetterAuthApp, snapshotPath: string, passwordHa
           env: {
             PATH: process.env.PATH,
             HOME: scratch,
+            NODE_COMPILE_CACHE: compileCache,
             CI: 'true',
             WRANGLER_SEND_METRICS: 'false',
             CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV: 'false',
@@ -217,7 +223,7 @@ function proveMountedIssuer(app: BetterAuthApp, snapshotPath: string, passwordHa
   }
 }
 
-export async function runBetterAuthDifferential(app: BetterAuthApp) {
+export async function runBetterAuthDifferential(app: BetterAuthApp, compileCache: string) {
   // Root discovers the App and its exact shipping modules at runtime.
   const composition: { createBetterAuth: Factory } = await import(
     pathToFileURL(app.composition).href
@@ -232,7 +238,7 @@ export async function runBetterAuthDifferential(app: BetterAuthApp) {
     pathToFileURL(cryptoPath).href
   )
   const passwordHash = await hashPassword(password)
-  proveMountedIssuer(app, snapshotPath, passwordHash)
+  proveMountedIssuer(app, snapshotPath, passwordHash, compileCache)
   const migrations = join(app.dir, 'migrations')
   const migrationSql = readdirSync(migrations)
     .filter((name) => name.endsWith('.sql'))

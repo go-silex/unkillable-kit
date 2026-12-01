@@ -331,6 +331,7 @@ async function run(probe: MountedProbe) {
     probe.dir,
     target,
     probe.scratch,
+    process.env.NODE_COMPILE_CACHE,
     installBuildHook(probe, challenge),
   )
   assert.ok(inputs && outputs, 'The enrolled issuer requires a Wrangler release input graph')
