@@ -69,8 +69,8 @@ then cover the selected bar exactly once. Only a PR that ADR-0024 D4 narrows omi
 Kit-owned workspaces; Product workspaces always run, and pushes and local runs
 retain the full bar ([ADR-0024](../architecture/adr/0024-root-single-quality-gate.md)).
 
-Each unpartitioned App gets one job. Packages are grouped round-robin, in
-relative order, up to four per VM. Each runs sequentially through native Vitest
+Each unpartitioned Product App has one job; Kit-owned workspaces share ~90 s
+jobs packed by measured weight. Each runs sequentially through native Vitest
 coverage with its own isolation, floors and worker settings. A Product verdict
 requires a positive floor on a metric actually measured by the run. Each
 selected partitioned App gets a reusable workflow call: native Vitest parts,
