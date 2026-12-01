@@ -4,6 +4,16 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+### CI
+
+- Root `CI` coverage packs the unpartitioned Kit-owned workspaces into jobs of about 90 seconds
+  of measured work, `coverage-1` to `coverage-N`, instead of one job per Kit App plus `packages-N`
+  groups of four (go-silex/unkillable-kit#279). Each workspace keeps its own Vitest run, floors
+  and receipt; each Product App keeps its own job, and partitioned Apps are unchanged. The full
+  Kit bar goes from 8 coverage jobs to 3, and a Kit run with the outer proof from 23 jobs to 18.
+  Coverage job names change accordingly; a Product that requires only the `ci` check needs no
+  action.
+
 ### Local gates
 
 - The tooling lane selector now writes on stderr which rule ran or skipped the lane, for example
