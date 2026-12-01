@@ -154,4 +154,92 @@ describe('slack notification channel', () => {
     expect(seen.message?.text).not.toContain('<!channel>')
     expect(seen.message?.blocks.at(-1)?.text?.text).toBe(`<${href}|Open>`)
   })
+
+  it('accepts the bounded block subset', async () => {
+    const seen: { message?: { blocks: Array<{ type: string }> } } = {}
+    const result = await channel(slack({ status: 'ok', value: receipt }, seen)).send({
+      ...delivery,
+      message: {
+        ...delivery.message,
+        message: {
+          text: 'Hello',
+          blocks: [
+            { type: 'divider', block_id: 'd1' },
+            {
+              type: 'header',
+              block_id: 'h1',
+              text: { type: 'plain_text', text: 'Title', emoji: true },
+            },
+            {
+              type: 'section',
+              block_id: 's1',
+              text: { type: 'mrkdwn', text: 'Body', verbatim: true },
+            },
+            { type: 'section', fields: [{ type: 'plain_text', text: 'Field' }] },
+            {
+              type: 'section',
+              text: { type: 'plain_text', text: 'Both' },
+              fields: [{ type: 'mrkdwn', text: 'F' }],
+            },
+            { type: 'context', elements: [{ type: 'plain_text', text: 'Note' }] },
+          ],
+        },
+      },
+    })
+    expect(result).toEqual({ status: 'sent' })
+    expect(seen.message?.blocks.map((block) => block.type)).toEqual([
+      'divider',
+      'header',
+      'section',
+      'section',
+      'section',
+      'context',
+      'section',
+    ])
+  })
+
+  it('refuses a malformed link or block without calling Slack', async () => {
+    let called = false
+    const port = {
+      postMessage: async () => {
+        called = true
+        return { status: 'ok', value: receipt }
+      },
+    } as Pick<Slack, 'postMessage'>
+    const refused = { status: 'permanent', code: 'payload_invalid' }
+    const send = (message: SlackNotificationDelivery['message']) =>
+      channel(port).send({ ...delivery, message })
+    const blocks = (value: unknown) =>
+      send({ message: { text: 'Hello', blocks: value as never }, link: delivery.message.link })
+    expect(await send({ ...delivery.message, link: { href: 'not a url', label: 'Open' } })).toEqual(
+      refused,
+    )
+    expect(
+      await send({ ...delivery.message, link: { href: `${origin}/x?token=1`, label: 'Open' } }),
+    ).toEqual(refused)
+    expect(
+      await send({
+        ...delivery.message,
+        link: { href: 'http://app.example.test/x', label: 'Open' },
+      }),
+    ).toEqual(refused)
+    for (const value of [
+      [{ type: 'divider', block_id: 'token' }],
+      [{ type: 'divider', block_id: '' }],
+      [{ type: 'divider', block_id: 'a'.repeat(256) }],
+      [
+        { type: 'divider', block_id: 'same' },
+        { type: 'divider', block_id: 'same' },
+      ],
+      [{ type: 'header', text: { type: 'plain_text', text: 'H', emoji: 'yes' } }],
+      [{ type: 'section', text: { type: 'mrkdwn', text: 'H', verbatim: 'yes' } }],
+      [{ type: 'section' }],
+      [{ type: 'divider', extra: true }],
+      [{ type: 'context', elements: [] }],
+      [{ type: 'header', text: { type: 'mrkdwn', text: 'H' } }],
+    ]) {
+      expect(await blocks(value)).toEqual(refused)
+    }
+    expect(called).toBe(false)
+  })
 })
