@@ -97,6 +97,7 @@ async function discoverComposition(
   root: string,
   path: string,
   workspaceRoots: readonly string[],
+  compileCache: string,
 ): Promise<BetterAuthComposition | undefined> {
   const workspace = dirname(path)
   const dir = join(root, workspace)
@@ -133,7 +134,7 @@ async function discoverComposition(
   if (
     !factories.length &&
     manifest.kitBetterAuth === undefined &&
-    !(await workerUsesServerFactory(dir, workspaceRoots))
+    !(await workerUsesServerFactory(dir, workspaceRoots, compileCache))
   ) {
     return
   }
@@ -185,7 +186,11 @@ function resolveInstallation(app: BetterAuthComposition, lockedVersion: string |
   return { factoryPath, kitRoot: kit.root, betterAuthRoot: reference.root }
 }
 
-export async function discoverBetterAuthApps(root: string, lockedVersion: string | undefined) {
+export async function discoverBetterAuthApps(
+  root: string,
+  lockedVersion: string | undefined,
+  compileCache: string,
+) {
   const pkg: { workspaces?: string[] } = JSON.parse(
     readFileSync(join(root, 'package.json'), 'utf8'),
   )
@@ -201,7 +206,7 @@ export async function discoverBetterAuthApps(root: string, lockedVersion: string
   const apps = [...manifests].filter((path) => path.startsWith('apps/')).sort()
   const discovered: BetterAuthApp[] = []
   for (const path of apps) {
-    const app = await discoverComposition(root, path, workspaceRoots)
+    const app = await discoverComposition(root, path, workspaceRoots, compileCache)
     if (app) {
       discovered.push({
         ...app,

@@ -27,6 +27,7 @@ export function bundleWorker(
   dir: string,
   target: WorkerTarget,
   scratch: string,
+  compileCache: string | undefined,
   hook?: string,
 ) {
   const build = join(scratch, 'build')
@@ -66,6 +67,7 @@ export function bundleWorker(
       env: {
         PATH: process.env.PATH,
         HOME: scratch,
+        NODE_COMPILE_CACHE: compileCache,
         CI: 'true',
         WRANGLER_SEND_METRICS: 'false',
         CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV: 'false',
