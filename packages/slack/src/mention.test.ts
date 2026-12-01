@@ -289,6 +289,6 @@ describe('channel mention', () => {
     expect(body).not.toContain('<!')
     expect(body).not.toContain('<@')
     expect(body).toContain('＠here')
-    expect(body).not.toContain('"verbatim":true')
+    expect(body).toContain('"verbatim":true')
   })
 })

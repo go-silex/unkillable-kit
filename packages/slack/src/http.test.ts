@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { classifyProviderError, parseRetryAfter } from './failures'
 import { callSlack } from './http'
+import { sealCallerMessage } from './mention'
 import { payloadLeaksEmail, sealSlackText } from './seal'
 import { ACTOR, createHarness, GENERATED, install, T0 } from './test/harness'
 
@@ -174,7 +175,9 @@ describe('slack text seal', () => {
     expect(sealSlackText('<!date^1^{d}|<!channel>>')).not.toContain('<!channel')
     expect(sealSlackText('<!date^1^{d}^<!channel|ops>')).not.toContain('<!channel')
     expect(sealSlackText('<!date^1^{d}^<@U012>|x>')).not.toContain('<@U')
-    expect(sealSlackText('<!date^1700000000^{date_short}|Nov 14>')).toContain('Nov 14>')
+    const linked = '<!date^1700000000^{date_short}^HTTPS://app.example.test/docs/@here|Nov 14>'
+    expect(sealSlackText(linked)).toContain('docs/@here')
+    expect(sealSlackText(linked)).not.toContain('＠here')
   })
 
   it('keeps an uppercase bare URL path', () => {
@@ -195,6 +198,23 @@ describe('slack text seal', () => {
     expect(
       payloadLeaksEmail('ada@example.test', { text: 'Contact %22ada%22%40example.test' }),
     ).toBe(true)
+    expect(
+      payloadLeaksEmail('ada%2B@example.test', { text: 'Contact "ada%2B"@example.test' }),
+    ).toBe(true)
+    expect(payloadLeaksEmail('ada@example.test', { text: 'Contact "a\\da"@example.test' })).toBe(
+      true,
+    )
+    expect(payloadLeaksEmail('café@example.test', { q: '%FF%22caf%C3%A9%22%40example.test' })).toBe(
+      true,
+    )
+  })
+
+  it('forces verbatim on caller mrkdwn', () => {
+    const sealed = sealCallerMessage({
+      text: 'Hi',
+      blocks: [{ type: 'section', text: { type: 'mrkdwn', text: 'Review @ops' } }],
+    })
+    expect(sealed?.blocks?.[0]).toMatchObject({ text: { verbatim: true, text: 'Review @ops' } })
   })
 })
 
@@ -220,39 +240,61 @@ describe('email mention binding', () => {
     h.fake.on('users.lookupByEmail', found)
     h.fake.on('users.info', found)
     h.fake.on('chat.postMessage', delivered)
-    await h.slack.postMessage({
-      ...ref,
-      address: { kind: 'channel', slackChannelId: 'C123', mention: { user, name: 'Ada' } },
-      message: { text: 'Hello' },
-    })
-    h.fake.on('users.info', () => {
-      h.sqlite
-        .prepare(
-          'INSERT OR IGNORE INTO slack_user_links (installation_id, org_id, user_id, team_id, issuer, subject, slack_user_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-        )
-        .run(
-          ref.installationId,
-          ACTOR.orgId,
-          ACTOR.userId,
-          'T1',
-          'https://slack.com',
-          'U2',
-          'U2',
-          T0,
-          T0,
-        )
-      return found
-    })
-    h.fake.on('chat.postMessage', delivered)
-    expect(
+    const bind = (id: string) => {
+      h.sqlite.prepare('DELETE FROM slack_user_links').run()
+      h.fake.on('users.info', () => {
+        h.sqlite
+          .prepare(
+            'INSERT OR IGNORE INTO slack_user_links (installation_id, org_id, user_id, team_id, issuer, subject, slack_user_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+          )
+          .run(
+            ref.installationId,
+            ACTOR.orgId,
+            ACTOR.userId,
+            'T1',
+            'https://slack.com',
+            id,
+            id,
+            T0,
+            T0,
+          )
+        return found
+      })
+    }
+    const send = async () => {
       await h.slack.postMessage({
         ...ref,
         address: { kind: 'channel', slackChannelId: 'C123', mention: { user, name: 'Ada' } },
         message: { text: 'Hello' },
-      }),
-    ).toMatchObject({ status: 'ok' })
-    const posted = JSON.stringify(h.fake.of('chat.postMessage').at(-1)?.json)
-    expect(posted).not.toContain('<@U1>')
-    expect(posted).toContain('Ada')
+      })
+      return JSON.stringify(h.fake.of('chat.postMessage').at(-1)?.json)
+    }
+    for (const id of ['U2', 'U1']) {
+      bind(id)
+      const posted = await send()
+      expect(posted).not.toContain('<@U1>')
+      expect(posted).toContain('Ada')
+    }
+  })
+
+  it('treats an omitted DM profile email as no match', async () => {
+    const h = await createHarness()
+    const ref = await install(h)
+    const slackUser = {
+      id: 'U1',
+      team_id: 'T1',
+      deleted: false,
+      is_bot: false,
+      is_app_user: false,
+      profile: {},
+    }
+    h.fake.on('users.lookupByEmail', { body: { ok: true, user: slackUser } })
+    const member = { id: ACTOR.userId, email: 'member@example.test', emailVerified: true as const }
+    const sent = await h.slack.postMessage({
+      ...ref,
+      address: { kind: 'user', user: member },
+      message: { text: 'Hello' },
+    })
+    expect(sent).toEqual({ status: 'permanent', code: 'identity_unavailable' })
   })
 })

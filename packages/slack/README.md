@@ -30,13 +30,15 @@ Server-only Slack capability for one deployment: an Organization connects one Sl
 - Disconnection first marks the installation `disconnecting`, which disables sends: every bot call rechecks that its generation is still active, so an attempt already under way makes no further call. It then calls `auth.revoke`. Only `revoked: true` or a proven unusable credential deletes the installation and every pending flow of the Organization; an outage or inconclusive answer keeps it `disconnecting` until an admin retries. Nothing retries on its own.
 - A channel post may name an App User. Resolution in that attempt is the OIDC link, otherwise a
   verified email, then `users.info` before any mention. The link is read again after that
-  call; a link that appeared or changed during it is not mentioned. Only a revalidated
-  active human of this workspace becomes `<@U…>`. An email-sourced identity must still own
-  that normalized email. Absence or rejection posts the escaped display name, unless the name
-  contains the email, in which case the name is omitted. A confirmed mention that cannot be
-  shown refuses the send. The email is never posted. Caller text cannot produce a broadcast
-  or user-mention token, and a link target is percent-encoded. An input carrying a Slack user
-  id is refused. A 429 or outage posts nothing. A direct message does not take this path.
+  call. An email resolution is dropped if any link is present afterwards, even to the same
+  Slack id, and a changed OIDC binding is not mentioned. Only a revalidated active human of
+  this workspace becomes `<@U…>`. An email-sourced identity must still own that normalized
+  email. Absence or rejection posts the escaped display name, unless the name contains the
+  email, in which case the name is omitted. A confirmed mention that cannot be shown refuses
+  the send. The email is never posted. Caller mrkdwn is sent verbatim, so a user-group handle
+  is not parsed, and it cannot produce a broadcast or user-mention token. A valid date link
+  is preserved. A link target is percent-encoded. An input carrying a Slack user id is refused.
+  A 429 or outage posts nothing. A direct message does not take this path.
 
 ## Known limits
 
@@ -45,6 +47,7 @@ Server-only Slack capability for one deployment: an Organization connects one Sl
   answer and the post is not recalled.
 - The audit records the payload submitted to Slack. Slack's returned message is not re-parsed.
 - A DM attempt whose email lookup is under way when the User's OIDC link commits may still address the email-matched Slack User; the next attempt uses the link.
+- The top-level `text` field has no verbatim flag; a user-group handle there can still be parsed.
 - The App user reference is send input. The caller re-reads it in the attempt, as for a DM. The Package has no user table and does not re-read one.
 - If every key that sealed a `disconnecting` envelope is lost, the Package cannot revoke it (`secret_unavailable`). An operator revokes the App in Slack, then deletes the row.
 - The `openid`-only workspace claim is proven against the fake provider of the tests, not yet against a real Slack token (go-silex/unkillable-kit#419).

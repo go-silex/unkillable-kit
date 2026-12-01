@@ -159,11 +159,7 @@ async function lookup(
   const result = settle(response)
   if (result.status !== 'ok') return result
   const body = slackUser.safeParse(result.value)
-  if (
-    !body.success ||
-    (nullEmail === 'retry' &&
-      (body.data.user.profile == null || body.data.user.profile.email == null))
-  )
+  if (!body.success || (nullEmail === 'retry' && body.data.user.profile?.email === null))
     return invalidResponse
   const verdict = judge(body.data.user, access.row.teamId, subject.email)
   if (verdict !== 'valid')

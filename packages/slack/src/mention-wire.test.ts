@@ -87,7 +87,7 @@ describe('mention wire seals', () => {
     ).toMatchObject({ status: 'permanent', code: 'payload_invalid' })
     expect(h.fake.of('chat.postMessage')).toHaveLength(0)
   })
-  it('neutralizes a broadcast in a fallback name without forcing verbatim', async () => {
+  it('neutralizes a broadcast in a fallback name and forces verbatim', async () => {
     const h = await setup()
     h.fake.on('chat.postMessage', delivered)
     const blocks = full({
@@ -105,7 +105,8 @@ describe('mention wire seals', () => {
     const body = JSON.stringify(h.fake.of('chat.postMessage')[0]?.json)
     expect(body).toContain('＠here')
     expect(body).not.toContain('@here')
-    expect(body).toContain('"verbatim":false')
+    expect(body).toContain('"verbatim":true')
+    expect(body).not.toContain('"verbatim":false')
   })
 
   it('shows the fallback name when every block is already used', async () => {

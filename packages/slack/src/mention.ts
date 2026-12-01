@@ -128,8 +128,7 @@ async function mentionLabel(
     return fallback(mention)
   }
   const bound = await linkedSlackUser(ctx, access, mention.user.id)
-  const same = bound === identity.value.slackUserId
-  if (identity.value.source === 'oidc' ? !same : bound !== undefined && !same)
+  if (identity.value.source === 'oidc' ? bound !== identity.value.slackUserId : bound !== undefined)
     return fallback(mention)
   return mentioned(mention, identity.value.slackUserId)
 }
@@ -228,7 +227,7 @@ function mentionAudit(ref: SlackInstallationRef, label: MentionLabel): SlackAudi
 
 function sealPiece(piece: SlackText): SlackText {
   if (piece.type !== 'mrkdwn') return piece
-  return { ...piece, text: sealSlackText(piece.text) }
+  return { ...piece, text: sealSlackText(piece.text), verbatim: true }
 }
 
 function unsafeId(id: string | undefined): boolean {

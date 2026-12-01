@@ -28,9 +28,17 @@ function keptLink(token: string): string | null {
   return `<${href}|${sealSlackText(token.slice(bar + 1, -1))}>`
 }
 
-/** `<!date` is not an opener. Seal any mention token nested in the span. */
+/** Preserve a valid date link. Seal mention tokens in the rest of the span. */
 function keepDate(token: string): string {
-  return sealMentions(token)
+  const body = token.slice(0, -1)
+  const bar = body.indexOf('|')
+  const head = bar < 0 ? body : body.slice(0, bar)
+  const fallback = bar < 0 ? '' : `|${sealMentions(body.slice(bar + 1))}`
+  const parts = head.split('^')
+  const link = parts.length > 3 ? parts.slice(3).join('^') : ''
+  if (link !== '' && httpUrl(link))
+    return `${sealMentions(parts.slice(0, 3).join('^'))}^${link}${fallback}>`
+  return `${sealMentions(head)}${fallback}>`
 }
 
 function keepSpan(token: string): string {
@@ -53,13 +61,11 @@ export function sealSlackText(text: string): string {
 }
 
 function decodeRun(run: string): string {
-  try {
-    return decodeURIComponent(run)
-  } catch {
-    return run.replace(/%([0-9a-f]{2})/gi, (_match, hex: string) =>
-      String.fromCharCode(Number.parseInt(hex, 16)),
-    )
+  const bytes = new Uint8Array(run.length / 3)
+  for (let i = 0; i < bytes.length; i++) {
+    bytes[i] = Number.parseInt(run.slice(i * 3 + 1, i * 3 + 3), 16)
   }
+  return new TextDecoder().decode(bytes)
 }
 
 function unfold(value: string): string {
@@ -68,15 +74,25 @@ function unfold(value: string): string {
   return decoded.replace(/&amp;|&lt;|&gt;/g, (hit) => entity[hit] ?? hit).toLowerCase()
 }
 
+function unquote(value: string): string {
+  return value.replace(/"((?:\\.|[^"\\])*)"@/g, (_match, local: string) => {
+    return `${local.replace(/\\(.)/g, '$1')}@`
+  })
+}
+
 function leaks(raw: string, needle: string, decoded: string, field: string): boolean {
   const at = needle.lastIndexOf('@')
   const quoted = at < 1 ? needle : `"${needle.slice(0, at)}"@${needle.slice(at + 1)}`
+  const lower = field.toLowerCase()
   const folded = unfold(field)
   return (
-    field.toLowerCase().includes(raw) ||
+    lower.includes(raw) ||
+    lower.includes(quoted) ||
+    unquote(lower).includes(needle) ||
     folded.includes(needle) ||
     folded.includes(decoded) ||
-    folded.includes(quoted)
+    folded.includes(quoted) ||
+    unquote(folded).includes(needle)
   )
 }
 
