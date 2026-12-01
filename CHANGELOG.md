@@ -27,6 +27,13 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   the decision, the `tooling lane: run|skip` line on stdout and the exit status are unchanged
   (go-silex/unkillable-kit#218). Products need no action.
 
+### Example App
+
+- **Product action:** Apply the same rate limits to any copied Example API flows. The Example API now
+  limits invitations to 20 per hour per authenticated inviter across Organizations, in addition to
+  the existing 20 per hour per Organization, and limits Organization creation to 10 per day per
+  authenticated User (go-silex/unkillable-kit#411).
+
 ## unkillable-kit/v0.21.0 — 2026-12-01
 
 ### Kit App omission
