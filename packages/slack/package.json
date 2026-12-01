@@ -1,0 +1,38 @@
+{
+  "name": "@kit/slack",
+  "version": "0.0.1",
+  "private": true,
+  "license": "MIT",
+  "description": "Server-only Slack installation, OIDC User linking, encrypted bot credentials and Web API calls, with a separate D1 schema export.",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "import": "./src/index.ts",
+      "default": "./src/index.ts"
+    },
+    "./schema": {
+      "types": "./src/drizzle-schema.ts",
+      "import": "./src/drizzle-schema.ts",
+      "default": "./src/drizzle-schema.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "bun check --no-script --no-pretty -p tsconfig.json",
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
+    "build": "echo ok"
+  },
+  "dependencies": {
+    "@kit/auth": "workspace:*",
+    "@kit/db": "workspace:*",
+    "drizzle-orm": "^0.45.4",
+    "jose": "^6.2.18",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^9.6.0",
+    "better-sqlite3": "^13.2.0",
+    "vitest": "^5.1.2"
+  }
+}

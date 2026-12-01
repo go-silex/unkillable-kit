@@ -29,6 +29,7 @@
     "@kit/flows": "workspace:*",
     "@kit/i18n": "workspace:*",
     "@kit/notifications": "workspace:*",
+    "@kit/slack": "workspace:*",
     "@kit/storage": "workspace:*",
     "@kit/tasks": "workspace:*",
     "@kit/types": "workspace:*",

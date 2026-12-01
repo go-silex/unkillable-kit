@@ -2,6 +2,7 @@ import { kitAuthSchema } from '@kit/auth/schema'
 import { commentsDrizzleSchema } from '@kit/comments/schema'
 import { flowsDrizzleSchema } from '@kit/flows/schema'
 import { notificationsDrizzleSchema } from '@kit/notifications/schema'
+import { slackDrizzleSchema } from '@kit/slack/schema'
 import { tasksDrizzleSchema } from '@kit/tasks/schema'
 import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 
@@ -47,4 +48,5 @@ export const schema = {
   ...tasksDrizzleSchema,
   ...commentsDrizzleSchema,
   ...notificationsDrizzleSchema,
+  ...slackDrizzleSchema,
 }

@@ -1,0 +1,41 @@
+# @kit/slack
+
+Server-only Slack capability for one deployment: an Organization connects one Slack workspace, Users link their Slack identity, and the App lists channels and posts messages. It owns no route, page or Notification Channel. See [ADR-0021](../../docs/kit/architecture/adr/0021-slack-installations-and-notification-channel.md) and its [design note](../../docs/kit/architecture/design-notes/0021-slack.md).
+
+## Entry points
+
+- `@kit/slack`: `createSlack(options)` and the public types. Never import it from browser code.
+- `@kit/slack/schema`: `slackDrizzleSchema` and the four `slack_*` tables of the opt-in `slack` Kit schema set (`0030_slack.sql`).
+
+## Composition
+
+- Kit dependencies: `@kit/auth` (email normalization, constant-time comparison), `@kit/db`.
+- External dependency: `jose`, for OIDC signature, JWKS and claim validation. There is no Slack SDK; Web API calls go through the injected `fetch` to `https://slack.com/api/*` only, with a 10 s timeout and redirects refused.
+- Known consumers: none yet. The Notification Channel `@kit/slack/notifications` and the Example App wiring come with go-silex/unkillable-kit#419.
+- Caller rules:
+  - Every call takes the Organization, User and session from the App's authenticated server context, never from the request body. `beginAuthorization` and `completeAuthorization` must run under the same Better Auth session; the App checks the admin capability before an installation or a disconnection.
+  - `options.keyring` holds dedicated, non-extractable AES-256-GCM keys with `encrypt` and `decrypt` usages and distinct IDs. To rotate, make the old key `previous` and add a new `current`; envelopes sealed with `previous` keep decrypting. Reinstalling re-encrypts with `current`. A credential is never re-encrypted in the background.
+  - `options.audit` receives each transition once, after its local commit. A throwing sink is logged as `slack.audit_failed` with the action only, and the Slack effect is never repeated.
+  - Results are `SlackOutcome` values. Unexpected database errors are thrown; an error from a write that binds the credential envelope is replaced by a generic error.
+
+## Guarantees
+
+- The bot credential never reaches D1, audit events, outcomes or logs in plaintext. D1 holds only the envelope, bound by its AAD to the deployment, Organization, installation, workspace, generation and key ID.
+- `state` and `nonce` are stored as SHA-256 hashes, are single-use, expire after 600 s and are bound to the session, User, Organization and purpose.
+- Enterprise Grid, a workspace already connected to another Organization, an App other than `expectedAppId`, an expiring credential and missing scopes are refused. A refused credential is never revoked, since it may belong to the legitimate connection.
+- A reinstallation keeps the installation ID and increments its generation. Every write is fenced on the generation, so an older callback or Slack answer never replaces or revokes a newer one.
+- An OIDC link requires a valid RS256 signature from Slack's JWKS, the issuer, a single audience, `azp`, time bounds, the nonce, the subject and a workspace claim equal to the installation's. The flow asks for `openid` only.
+- Email matching needs `emailVerified: true`. A match is a 300 s hint, revalidated with `users.info` before each use; an outage never counts as a validation.
+- `invalid_auth` suspends the installation as `disconnecting` with `auth_indeterminate` and keeps the envelope for an admin revocation. `token_revoked`, `account_inactive` and `token_expired` mark it `revoked` and drop the envelope.
+- Disconnection first marks the installation `disconnecting`, which disables sends, then calls `auth.revoke`. Only `revoked: true` or a proven unusable credential deletes the installation; an outage or inconclusive answer keeps it `disconnecting` until an admin retries. Nothing retries on its own.
+
+## Known limits
+
+- If every key that sealed a `disconnecting` envelope is lost, the Package cannot revoke it (`secret_unavailable`). An operator revokes the App in Slack, then deletes the row.
+- The `openid`-only workspace claim is proven against the fake provider of the tests, not yet against a real Slack token (go-silex/unkillable-kit#419).
+
+## Development
+
+- Where to add: `src/authorize.ts`, `src/install.ts`, `src/oidc.ts`, `src/link.ts` for the flows; `src/bot.ts`, `src/identity.ts`, `src/post.ts`, `src/channels.ts`, `src/disconnect.ts` for bot calls; `src/vault.ts` for the envelope.
+- Test: `bun run --filter @kit/slack test`
+- Typecheck: `bun run --filter @kit/slack typecheck`
