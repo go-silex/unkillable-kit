@@ -41,6 +41,11 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   migrated schema. Hosted MCP clients must authorize once after the upgrade. A password reset, a
   signed-in password change or an account disable now retires every earlier hosted MCP grant, and
   re-enabling the account does not restore it (go-silex/unkillable-kit#412).
+- **Product action:** If your Product copied the Example API MCP identity ticket routes, record
+  the User's current credential generation when minting a ticket and refuse redemption when it has
+  changed. The Example API now does both: a password reset, a signed-in password change or an
+  account disable retires earlier unspent tickets, and a mint whose generation read is unavailable
+  answers the generic `503` without issuing a ticket (go-silex/unkillable-kit#416).
 
 ## unkillable-kit/v0.21.0 — 2026-12-01
 

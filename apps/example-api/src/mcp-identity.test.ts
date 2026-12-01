@@ -1,8 +1,9 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createApp } from './app'
 import { DEMO_EMAIL, DEMO_PASSWORD } from './seed/demo-data'
 import { isAllowedMcpResumeUrl, resetIdentityTickets } from './services/mcp-identity-ticket'
-import { loginCookie, seedDemoEnv } from './test/api-fixture'
+import { loginCookie, seedDemoEnv, sessionHeaders } from './test/api-fixture'
+import { captureMail, resetTokenFromLink } from './test/mail-capture'
 import { createMemoryEnv } from './test/memory-env'
 
 const ORIGIN = 'http://localhost:5173'
@@ -82,6 +83,89 @@ describe('MCP identity ticket', () => {
       env,
     )
     expect(again.status).toBe(401)
+  })
+
+  it.each(['password reset', 'signed-in password change'] as const)(
+    'retires earlier tickets after a %s but accepts a new ticket',
+    async (change) => {
+      const app = createApp()
+      const env = createMemoryEnv()
+      const cookie = await loginAs(app, env)
+      const newPassword = `${DEMO_PASSWORD}-updated`
+      const post = (path: string, body: object, cookie = '') =>
+        app.request(
+          path,
+          { method: 'POST', headers: sessionHeaders(cookie), body: JSON.stringify(body) },
+          env,
+        )
+      const mint = async (session: string) => {
+        const response = await app.request(
+          `/api/mcp-identity/ticket?resume=${encodeURIComponent(RESUME)}`,
+          { headers: { cookie: session } },
+          env,
+        )
+        expect(response.status).toBe(302)
+        const ticket = new URL(response.headers.get('location')!).searchParams.get(
+          'mcp_identity_ticket',
+        )
+        expect(ticket).toMatch(/^mct_/)
+        return ticket
+      }
+      const redeem = (ticket: string | null) => post('/api/mcp-identity/ticket/redeem', { ticket })
+      const earlier = await mint(cookie)
+
+      if (change === 'password reset') {
+        const mail = captureMail()
+        const request = await post('/api/auth/request-password-reset', {
+          email: DEMO_EMAIL,
+          redirectTo: `${ORIGIN}/reset-password`,
+        })
+        expect(request.status).toBe(200)
+        const token = resetTokenFromLink(mail.link(DEMO_EMAIL, 'Reset link'))
+        expect((await post('/api/auth/reset-password', { newPassword, token })).status).toBe(200)
+      } else {
+        const changed = await post(
+          '/api/auth/change-password',
+          { currentPassword: DEMO_PASSWORD, newPassword, revokeOtherSessions: false },
+          cookie,
+        )
+        expect(changed.status).toBe(200)
+      }
+
+      const denied = await redeem(earlier)
+      expect(denied.status).toBe(401)
+      expect(await denied.json()).toMatchObject({
+        error: { code: 'UNAUTHORIZED', message: 'Invalid or expired identity ticket' },
+      })
+      const freshCookie = await loginCookie(app, env, DEMO_EMAIL, newPassword, ORIGIN)
+      const redeemed = await redeem(await mint(freshCookie))
+      expect(redeemed.status).toBe(200)
+      expect(await redeemed.json()).toMatchObject({ email: DEMO_EMAIL })
+    },
+  )
+
+  it('returns a generic 503 without issuing a ticket if the generation lookup fails', async () => {
+    const app = createApp()
+    const env = createMemoryEnv()
+    const cookie = await loginAs(app, env)
+    const read = env.DB.batch.bind(env.DB)
+    const batch = vi
+      .spyOn(env.DB, 'batch')
+      .mockImplementationOnce(read)
+      .mockRejectedValueOnce(new Error('private D1 failure'))
+
+    const response = await app.request(
+      `/api/mcp-identity/ticket?resume=${encodeURIComponent(RESUME)}`,
+      { headers: { cookie } },
+      env,
+    )
+    expect(batch).toHaveBeenCalledTimes(2)
+    expect(response.status).toBe(503)
+    expect(response.headers.get('location')).toBeNull()
+    expect(await response.json()).toEqual({
+      error: { code: 'INTERNAL_ERROR', message: 'Internal error' },
+      requestId: expect.any(String),
+    })
   })
 
   it('Bearer sk_ is not a session and cannot mint a ticket', async () => {

@@ -181,32 +181,60 @@ describe('disabled accounts over HTTP', () => {
     }
   })
 
-  it('rejects redemption of an identity ticket minted before disabling its user', async () => {
-    const { app, env, db, owner } = await setup()
-    const resume = 'http://127.0.0.1:8788/authorize?client_id=c1&state=s1'
-    const start = await app.request(
-      `/api/mcp-identity/ticket?resume=${encodeURIComponent(resume)}`,
-      { headers: { cookie: owner } },
-      env,
-    )
-    expect(start.status).toBe(302)
-    const ticket = new URL(start.headers.get('location')!).searchParams.get('mcp_identity_ticket')
-    expect(ticket).toMatch(/^mct_/)
-    expect(await disableAccount(db, target)).toBe(true)
-    const redeem = () =>
-      app.request(
-        '/api/mcp-identity/ticket/redeem',
-        {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ ticket }),
-        },
-        env,
-      )
-    expect((await redeem()).status).toBe(401)
-    expect(await enableAccount(db, target)).toBe(true)
-    expect((await redeem()).status).toBe(401)
-  })
+  it.each(['disabled', 're-enabled', 'unavailable'] as const)(
+    'refuses and spends earlier identity tickets when account state is %s',
+    async (state) => {
+      const { app, env, db, owner } = await setup()
+      const resume = 'http://127.0.0.1:8788/authorize?client_id=c1&state=s1'
+      const mint = async (cookie: string) => {
+        const start = await app.request(
+          `/api/mcp-identity/ticket?resume=${encodeURIComponent(resume)}`,
+          { headers: { cookie } },
+          env,
+        )
+        expect(start.status).toBe(302)
+        const ticket = new URL(start.headers.get('location')!).searchParams.get(
+          'mcp_identity_ticket',
+        )
+        expect(ticket).toMatch(/^mct_/)
+        return ticket
+      }
+      const redeem = (ticket: string | null) =>
+        app.request(
+          '/api/mcp-identity/ticket/redeem',
+          {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ ticket }),
+          },
+          env,
+        )
+      const earlier = await mint(owner)
+      if (state === 'unavailable') {
+        await breakAccountStateRead(env.DB)
+      } else {
+        expect(await disableAccount(db, target)).toBe(true)
+        if (state === 're-enabled') expect(await enableAccount(db, target)).toBe(true)
+      }
+
+      const denied = await redeem(earlier)
+      expect(denied.status).toBe(401)
+      expect(await denied.json()).toMatchObject({
+        error: { code: 'UNAUTHORIZED', message: 'Invalid or expired identity ticket' },
+      })
+      if (state === 'disabled') expect(await enableAccount(db, target)).toBe(true)
+      if (state === 'unavailable') {
+        await env.DB.prepare(
+          'ALTER TABLE user ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0',
+        ).run()
+      }
+      expect((await redeem(earlier)).status).toBe(401)
+      const fresh = await loginCookie(app, env, 'team-owner@kit.local', TENANCY_PASSWORD)
+      const redeemed = await redeem(await mint(fresh))
+      expect(redeemed.status).toBe(200)
+      expect(await redeemed.json()).toMatchObject({ userId: target.targetUserId })
+    },
+  )
 
   it('refuses to complete an already delivered magic link without issuing a session', async () => {
     const { app, env, db } = await createSeededDemoApi({

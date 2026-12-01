@@ -6,11 +6,13 @@ import { hashApiKey } from '@kit/auth'
 
 const TICKET_TTL_MS = 120_000
 
-type TicketRecord = {
+type TicketIdentity = {
   userId: string
   email?: string
-  expiresAt: number
+  credentialGeneration: number
 }
+
+type TicketRecord = TicketIdentity & { expiresAt: number }
 
 const tickets = new Map<string, TicketRecord>()
 
@@ -20,27 +22,20 @@ function randomTicketPlaintext() {
   return `mct_${body}`
 }
 
-export async function mintIdentityTicket(identity: { userId: string; email?: string }) {
+export async function mintIdentityTicket(identity: TicketIdentity) {
   const plaintext = randomTicketPlaintext()
   const hash = await hashApiKey(plaintext)
-  tickets.set(hash, {
-    userId: identity.userId,
-    ...(identity.email ? { email: identity.email } : {}),
-    expiresAt: Date.now() + TICKET_TTL_MS,
-  })
+  tickets.set(hash, { ...identity, expiresAt: Date.now() + TICKET_TTL_MS })
   return plaintext
 }
 
-export async function redeemIdentityTicket(plaintext: string) {
+export async function redeemIdentityTicket(plaintext: string): Promise<TicketIdentity | null> {
   const hash = await hashApiKey(plaintext)
   const row = tickets.get(hash)
   tickets.delete(hash)
   if (!row) return null
   if (row.expiresAt <= Date.now()) return null
-  return {
-    userId: row.userId,
-    ...(row.email ? { email: row.email } : {}),
-  }
+  return row
 }
 
 /** Test isolation only. */
