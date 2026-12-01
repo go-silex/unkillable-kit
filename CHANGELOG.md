@@ -26,6 +26,12 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   checked: `tooling lane: run (new branch: "refs/heads/topic")`. Local pre-push shows that line;
   the decision, the `tooling lane: run|skip` line on stdout and the exit status are unchanged
   (go-silex/unkillable-kit#218). Products need no action.
+- Outside CI, on machines with at least 16 logical CPUs, local `test:coverage` runs two
+  workspaces at a time in the existing tier order (go-silex/unkillable-kit#218). Each workspace
+  is still one monolithic Vitest run with its floors; CI, coverage parts and smaller machines
+  stay sequential. A two-slot run clears a Vitest cache marked by `bun install` once before it
+  starts, and prints each workspace's output as one block. Set `CI=1` to keep local coverage
+  sequential. Products need no action.
 
 ### Example App
 
