@@ -4,6 +4,19 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+### Slack
+
+- New server-only Package `@kit/slack` (go-silex/unkillable-kit#418, ADR-0021). An Organization
+  connects one Slack workspace, Users link their Slack identity through OIDC or a verified email,
+  and server code lists channels and posts Block Kit messages. The bot credential is stored only
+  as an AES-256-GCM envelope, and a previous key keeps decrypting after rotation. Disconnecting
+  revokes the credential in Slack; while that revocation is uncertain the installation stays
+  suspended and an admin retries it. The tables come with the opt-in `slack` Kit schema set
+  (`0030_slack.sql`), also copied additively into the Example API journal, whose Drizzle schema
+  composes them. No App wires the Package yet; routes and the Notification Channel follow in
+  go-silex/unkillable-kit#419. The Package adds `jose` as a direct dependency and no Slack SDK.
+  Products need no action; to adopt it, add `slack` to the `--modules` list of the schema sync.
+
 ## unkillable-kit/v0.22.0 — 2026-12-01
 
 ### CI
@@ -55,19 +68,6 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   changed. The Example API now does both: a password reset, a signed-in password change or an
   account disable retires earlier unspent tickets, and a mint whose generation read is unavailable
   answers the generic `503` without issuing a ticket (go-silex/unkillable-kit#416).
-
-### Slack
-
-- New server-only Package `@kit/slack` (go-silex/unkillable-kit#418, ADR-0021). An Organization
-  connects one Slack workspace, Users link their Slack identity through OIDC or a verified email,
-  and server code lists channels and posts Block Kit messages. The bot credential is stored only
-  as an AES-256-GCM envelope, and a previous key keeps decrypting after rotation. Disconnecting
-  revokes the credential in Slack; while that revocation is uncertain the installation stays
-  suspended and an admin retries it. The tables come with the opt-in `slack` Kit schema set
-  (`0030_slack.sql`), also copied additively into the Example API journal. No App composes the
-  Package yet; the Notification Channel follows in go-silex/unkillable-kit#419. The Package adds
-  `jose` as a direct dependency and no Slack SDK. Products need no action; to adopt it, add
-  `slack` to the `--modules` list of the schema sync.
 
 ## unkillable-kit/v0.21.0 — 2026-12-01
 
