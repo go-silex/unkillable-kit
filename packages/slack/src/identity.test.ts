@@ -242,3 +242,58 @@ describe('email hint revalidation', () => {
     },
   )
 })
+
+const delivered = { body: { ok: true, channel: 'C123', ts: '1712345678.012345' } }
+
+function mention(h: Awaited<ReturnType<typeof setup>>) {
+  return {
+    ...h.ref,
+    address: { kind: 'channel' as const, slackChannelId: 'C123', mention: { user, name: 'Ada' } },
+    message: { text: 'Hello' },
+  }
+}
+
+describe('mention hint absence', () => {
+  it.each([
+    ['deleted and omits profile', { deleted: true, profile: undefined }],
+    ['omits the profile email', { profile: {} }],
+  ])('posts the name when a fresh hint %s', async (_label, overrides) => {
+    const h = await withHint()
+    h.fake.on('users.info', userFound(overrides))
+    h.fake.on('users.lookupByEmail', { status: 429, headers: { 'Retry-After': '7' } })
+    h.fake.on('chat.postMessage', delivered)
+    expect(await h.slack.postMessage(mention(h))).toMatchObject({ status: 'ok' })
+    expect(h.fake.of('users.lookupByEmail')).toHaveLength(1)
+    expect(h.fake.of('chat.postMessage').at(-1)?.json).toMatchObject({ text: 'Ada Hello' })
+  })
+
+  it('does not mention a link replaced during users.info', async () => {
+    const h = await setup()
+    h.sqlite
+      .prepare(
+        'INSERT INTO slack_user_links (installation_id, org_id, user_id, team_id, issuer, subject, slack_user_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      )
+      .run(
+        h.ref.installationId,
+        ACTOR.orgId,
+        ACTOR.userId,
+        'T1',
+        'https://slack.com',
+        'UOIDC',
+        'UOIDC',
+        T0,
+        T0,
+      )
+    h.fake.on('users.info', () => {
+      h.sqlite
+        .prepare('UPDATE slack_user_links SET subject = ?, slack_user_id = ? WHERE user_id = ?')
+        .run('UNEW', 'UNEW', ACTOR.userId)
+      return userFound({ id: 'UOIDC' })
+    })
+    h.fake.on('chat.postMessage', delivered)
+    expect(await h.slack.postMessage(mention(h))).toMatchObject({ status: 'ok' })
+    const posted = JSON.stringify(h.fake.of('chat.postMessage')[0]?.json)
+    expect(posted).not.toContain('<@U')
+    expect(posted).toContain('Ada')
+  })
+})

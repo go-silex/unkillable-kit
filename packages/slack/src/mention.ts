@@ -3,7 +3,7 @@ import * as z from 'zod'
 import { type BotAccess, botCall, invalidResponse, settle } from './bot'
 import { SLACK_ID } from './config'
 import { permanent } from './failures'
-import { dropEmailHint, resolveIdentity } from './identity'
+import { dropEmailHint, linkedSlackUser, resolveIdentity } from './identity'
 import { payloadLeaksEmail, sealSlackText } from './notifications'
 import type { SlackContext } from './store'
 import type {
@@ -40,7 +40,6 @@ const activeHuman = z.object({
   }),
 })
 
-/** Same `&`, `<` and `>` replacements as `escapeSlackText`. */
 function escapeName(name: string): string {
   return sealSlackText(
     name.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;'),
@@ -113,7 +112,6 @@ async function confirmMention(
   return { status: 'ok', value: same }
 }
 
-/** OIDC, else a verified email, then `users.info` in this attempt. The label never contains the email. */
 async function mentionLabel(
   ctx: SlackContext,
   access: BotAccess,
@@ -129,6 +127,11 @@ async function mentionLabel(
     if (identity.value.source === 'email') await dropEmailHint(ctx, access, mention.user.id)
     return fallback(mention)
   }
+  if (
+    identity.value.source === 'oidc' &&
+    (await linkedSlackUser(ctx, access, mention.user.id)) !== identity.value.slackUserId
+  )
+    return fallback(mention)
   return mentioned(mention, identity.value.slackUserId)
 }
 
@@ -278,7 +281,8 @@ export async function prepareChannelMention(
   const label = await mentionLabel(ctx, access, mention)
   if (label.status !== 'ok') return label
   const tokenRendered = applyMention(message, label.value.text)
-  const claimed = label.value.mentioned && tokenRendered.visible
+  if (label.value.mentioned && !tokenRendered.visible) return permanent('payload_invalid')
+  const claimed = label.value.mentioned
   const name = displayName(mention)
   const rendered = claimed ? tokenRendered : applyMention(message, name)
   if (!claimed && name !== '' && !rendered.inserted) return permanent('payload_invalid')

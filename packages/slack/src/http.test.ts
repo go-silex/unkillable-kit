@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { classifyProviderError, parseRetryAfter } from './failures'
 import { callSlack } from './http'
+import { payloadLeaksEmail, sealSlackText } from './seal'
 import { GENERATED } from './test/harness'
 
 const bot = { kind: 'bot', token: GENERATED.botCredential } as const
@@ -165,5 +166,28 @@ describe('provider diagnostics', () => {
       ...base,
       retryAfterSeconds: 86401,
     })
+  })
+})
+
+describe('slack text seal', () => {
+  it('seals a mention opener inside a date fallback and keeps a plain date', () => {
+    expect(sealSlackText('<!date^1^{d}|<!channel>>')).not.toContain('<!channel')
+    expect(sealSlackText('<!date^1700000000^{date_short}|Nov 14>')).toContain('Nov 14>')
+  })
+
+  it('keeps an uppercase bare URL path', () => {
+    const bare = 'HTTPS://app.example.test/bare/@here'
+    expect(sealSlackText(bare)).toBe(bare)
+  })
+
+  it('finds a quoted email and one hidden by an invalid percent byte', () => {
+    expect(payloadLeaksEmail('"ada"@example.test', { text: 'Contact "ada"@example.test' })).toBe(
+      true,
+    )
+    expect(
+      payloadLeaksEmail('member@example.test', {
+        text: 'https://app.example.test/?q=%FF%6Dember%40example.test',
+      }),
+    ).toBe(true)
   })
 })

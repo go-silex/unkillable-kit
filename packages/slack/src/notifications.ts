@@ -1,5 +1,5 @@
-import { normalizeEmail } from '@kit/auth'
 import type { Channel, ChannelResult } from '@kit/notifications'
+import { sealSlackText } from './seal'
 import type {
   Slack,
   SlackAddress,
@@ -8,6 +8,8 @@ import type {
   SlackOutcome,
   SlackText,
 } from './types'
+
+export { payloadLeaksEmail, sealSlackText } from './seal'
 
 const BUDGET_SECONDS = 86_400
 const SECTION_MAX = 3_000
@@ -41,82 +43,17 @@ export function escapeSlackText(text: string): string {
     .replace(/@(here|channel|everyone)\b/gi, (_match, word: string) => `＠${word}`)
 }
 
-const BROADCAST = /@(here|channel|everyone)\b/gi
-const OPENER = /<!(?:channel|here|everyone|subteam\^)|<@[UW]/g
-const SPAN = /<!date\^[^>\n]*>|<https?:\/\/[^>\n]*>|https?:\/\/[^\s<>]+/g
-
-function sealMentions(text: string): string {
-  return text
-    .replace(OPENER, (token) => `&lt;${token.slice(1)}`)
-    .replace(BROADCAST, (_match, word: string) => `＠${word}`)
-}
-
-function httpUrl(value: string): boolean {
+function allowedLink(href: string, origins: readonly string[]): boolean {
+  let url: URL
   try {
-    const url = new URL(value)
-    return url.protocol === 'https:' || url.protocol === 'http:'
+    url = new URL(href)
   } catch {
     return false
   }
-}
-
-function keptLink(token: string): string | null {
-  const bar = token.indexOf('|')
-  const href = token.slice(1, bar < 0 ? -1 : bar)
-  if (href.includes('<') || href.includes('>') || !httpUrl(href)) return null
-  if (bar < 0) return token
-  return `<${href}|${sealSlackText(token.slice(bar + 1, -1))}>`
-}
-
-function keepSpan(token: string): string {
-  if (token.startsWith('<!date')) return token
-  if (token.startsWith('http')) return httpUrl(token) ? token : sealMentions(token)
-  return keptLink(token) ?? sealMentions(token)
-}
-
-export function sealSlackText(text: string): string {
-  const parts: string[] = []
-  let last = 0
-  for (const match of text.matchAll(SPAN)) {
-    const start = match.index ?? 0
-    parts.push(sealMentions(text.slice(last, start)))
-    parts.push(keepSpan(match[0]))
-    last = start + match[0].length
-  }
-  parts.push(sealMentions(text.slice(last)))
-  return parts.join('')
-}
-
-function unfold(value: string): string {
-  const decoded = value.replace(/(?:%[0-9a-f]{2})+/gi, (run) => {
-    try {
-      return decodeURIComponent(run)
-    } catch {
-      return run
-    }
-  })
-  const entity: Record<string, string> = { '&amp;': '&', '&lt;': '<', '&gt;': '>' }
-  return decoded.replace(/&amp;|&lt;|&gt;/g, (hit) => entity[hit] ?? hit).toLowerCase()
-}
-
-export function payloadLeaksEmail(email: string | null, value: unknown): boolean {
-  const raw = (email ?? '').trim().toLowerCase()
-  if (raw === '') return false
-  const json = JSON.stringify(value)
-  const folded = unfold(json)
-  return (
-    json.toLowerCase().includes(raw) ||
-    folded.includes(normalizeEmail(raw)) ||
-    folded.includes(unfold(raw))
-  )
-}
-
-function allowedLink(href: string, origins: readonly string[]): boolean {
-  const url = httpUrl(href) ? new URL(href) : null
-  if (url?.protocol !== 'https:' || url.username || url.password) return false
+  if (url.protocol !== 'https:' || url.username || url.password) return false
   if (!origins.includes(url.origin)) return false
   for (const key of url.searchParams.keys()) {
-    if (/token|code|capability|secret/i.test(key)) return false
+    if (/^(token|code|capability|secret)$/i.test(key)) return false
   }
   return true
 }
@@ -157,11 +94,12 @@ function boundedText(value: unknown, max: number, plainOnly: boolean): SlackText
   const keys = plainOnly ? ['type', 'text', 'emoji'] : ['type', 'text', 'verbatim', 'emoji']
   if (!allowedKeys(value, keys)) return null
   const record = value as Record<string, unknown>
-  if (typeof record.text !== 'string') return null
-  const text = escapeSlackText(record.text)
-  if (text.length < 1 || text.length > max) return null
-  if (record.type === 'plain_text') return plain(record, text)
-  return !plainOnly && record.type === 'mrkdwn' ? mrkdwn(record, text) : null
+  if (typeof record.text !== 'string' || record.text.length < 1 || record.text.length > max)
+    return null
+  if (record.type === 'plain_text') return plain(record, record.text)
+  if (plainOnly || record.type !== 'mrkdwn') return null
+  const text = sealSlackText(record.text)
+  return text.length > max ? null : mrkdwn(record, text)
 }
 
 function textList(value: unknown, max: number, plainOnly: boolean): readonly SlackText[] | null {
@@ -240,7 +178,7 @@ function withLink(message: SlackMessage, href: string, label: string): SlackMess
   const token = `<${linkHref(href)}|${escapeSlackText(label)}>`
   if (token.length > SECTION_MAX) return null
   const separator = message.text.length === 0 ? '' : '\n'
-  const escaped = escapeSlackText(message.text)
+  const escaped = sealSlackText(message.text)
   const overhead = separator.length + token.length
   if (escaped.length + overhead <= FALLBACK_MAX) {
     return {

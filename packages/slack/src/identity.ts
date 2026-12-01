@@ -23,7 +23,7 @@ const slackUser = z.object({
     deleted: z.boolean(),
     is_bot: z.boolean(),
     is_app_user: z.boolean(),
-    profile: z.object({ email: z.string().nullable().optional() }),
+    profile: z.object({ email: z.string().nullable().optional() }).optional(),
   }),
 })
 type SlackUserBody = z.infer<typeof slackUser>['user']
@@ -34,7 +34,7 @@ type Subject = Readonly<{ userId: string; email: string; fingerprint: string }>
 function judge(user: SlackUserBody, teamId: string, email: string) {
   if (user.deleted) return 'inactive'
   if (user.team_id !== teamId || user.is_bot || user.is_app_user) return 'mismatch'
-  const current = user.profile.email
+  const current = user.profile?.email
   if (current == null || current.trim() === '') return 'mismatch'
   return normalizeEmail(current) === email ? 'valid' : 'mismatch'
 }
@@ -95,9 +95,13 @@ async function confirmHint(
   if (result.status !== 'ok') return result
   const body = slackUser.safeParse(result.value)
   if (!body.success) return invalidResponse
-  if (body.data.user.profile.email === null) {
-    return nullEmail === 'absent' ? 'null-email' : invalidResponse
-  }
+  const profileEmail = body.data.user.profile?.email
+  if (
+    nullEmail === 'absent' &&
+    (body.data.user.deleted || profileEmail == null || profileEmail.trim() === '')
+  )
+    return 'null-email'
+  if (body.data.user.profile === undefined || profileEmail === null) return invalidResponse
   const same =
     body.data.user.id === slackUserId &&
     judge(body.data.user, access.row.teamId, subject.email) === 'valid'
@@ -155,7 +159,11 @@ async function lookup(
   const result = settle(response)
   if (result.status !== 'ok') return result
   const body = slackUser.safeParse(result.value)
-  if (!body.success || (body.data.user.profile.email === null && nullEmail === 'retry'))
+  if (
+    !body.success ||
+    (nullEmail === 'retry' &&
+      (body.data.user.profile == null || body.data.user.profile.email == null))
+  )
     return invalidResponse
   const verdict = judge(body.data.user, access.row.teamId, subject.email)
   if (verdict !== 'valid')
@@ -171,6 +179,16 @@ async function lookup(
     status: 'ok',
     value: { kind: 'linked', slackUserId: body.data.user.id, source: 'email' },
   }
+}
+
+/** The Slack user currently bound to this App User, read after `users.info` returns. */
+export async function linkedSlackUser(ctx: SlackContext, access: BotAccess, userId: string) {
+  const [row] = await ctx.db
+    .select({ slackUserId: slackUserLinks.slackUserId })
+    .from(slackUserLinks)
+    .where(owned(slackUserLinks, access, userId))
+    .limit(1)
+  return row?.slackUserId
 }
 
 /**

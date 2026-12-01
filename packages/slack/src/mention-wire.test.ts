@@ -191,7 +191,7 @@ describe('mention wire seals', () => {
 
   it('keeps an @here path in a channel link and a direct-message link', async () => {
     const href = 'https://app.example.test/docs/@here'
-    const bare = 'https://app.example.test/bare/@here'
+    const bare = 'HTTPS://app.example.test/bare/@here'
     const header = `${'x'.repeat(143)}<!here>`
     const message = {
       text: `Hello\n<${href}|Open> <!date^1700000000^{date_short}|Nov 14> ${bare}`,
@@ -234,7 +234,7 @@ describe('mention wire seals', () => {
     await h.slack.postMessage({
       ...h.ref,
       address: { kind: 'channel', slackChannelId: 'C123' },
-      message: { text: '<!channel|ops> <https://app.example.test|<!subteam^S123>' },
+      message: { text: '<!date^1^{d}|<!channel>> <https://app.example.test|<!subteam^S123>' },
     })
     const posted = JSON.stringify(h.fake.of('chat.postMessage')[0]?.json)
     expect(posted).not.toMatch(/<!channel|<!subteam/)
@@ -262,7 +262,7 @@ describe('mention wire seals', () => {
     expect(h.audit.at(-1)?.action).toBe('slack.mention_unavailable')
   })
 
-  it('does not claim a mention that only appears in plain text', async () => {
+  it('refuses a confirmed mention that cannot be shown', async () => {
     const h = await setup()
     linkOidc(h)
     h.fake.on('users.info', info('UOIDC', { profile: { email } }))
@@ -274,9 +274,8 @@ describe('mention wire seals', () => {
         address: { kind: 'channel', slackChannelId: 'C123', mention: { user, name: 'Ada' } },
         message: { text: 'Hello', blocks },
       }),
-    ).toMatchObject({ status: 'ok' })
-    expect(h.audit.at(-1)?.action).toBe('slack.mention_unavailable')
-    expect(h.fake.of('chat.postMessage')[0]?.json).toMatchObject({ text: 'Ada Hello' })
+    ).toMatchObject({ status: 'permanent', code: 'payload_invalid' })
+    expect(h.fake.of('chat.postMessage')).toHaveLength(0)
   })
 
   it('refuses instead of dropping the name when no surface can hold it', async () => {

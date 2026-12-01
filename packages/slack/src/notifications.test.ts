@@ -150,7 +150,7 @@ describe('slack notification channel', () => {
     expect(result).toEqual({ status: 'sent' })
     expect(seen.message?.text).toContain('…')
     expect(seen.message?.text.endsWith(`<${href}|Open>`)).toBe(true)
-    expect(seen.message?.text).toContain('&lt;!channel&gt;')
+    expect(seen.message?.text).toContain('&lt;!channel>')
     expect(seen.message?.text).not.toContain('<!channel>')
     expect(seen.message?.blocks.at(-1)?.text?.text).toBe(`<${href}|Open>`)
   })
@@ -257,5 +257,44 @@ describe('slack notification channel', () => {
       expect(await blocks(value)).toEqual(refused)
     }
     expect(called).toBe(false)
+  })
+  it('forwards plain text and a harmless query on both adapter sends', async () => {
+    const messages: unknown[] = []
+    const port = {
+      postMessage: async (input: { message: unknown }) => {
+        messages.push(input.message)
+        return { status: 'ok' as const, value: receipt }
+      },
+    } as Pick<Slack, 'postMessage'>
+    const header = `${'H'.repeat(143)}<!here>`
+    const bare = 'HTTPS://app.example.test/bare/@here'
+    const message = {
+      message: {
+        text: bare,
+        blocks: [
+          { type: 'header' as const, text: { type: 'plain_text' as const, text: header } },
+          {
+            type: 'context' as const,
+            elements: [{ type: 'plain_text' as const, text: 'Review @here' }],
+          },
+        ],
+      },
+      link: { href: `${origin}/items?secretariat=agenda`, label: 'Open' },
+    }
+    const user = {
+      kind: 'user' as const,
+      user: { id: 'user-a', email: null, emailVerified: false },
+    }
+    for (const target of [delivery.target, user])
+      expect(await channel(port).send({ ...delivery, target, message })).toEqual({
+        status: 'sent',
+      })
+    expect(messages).toHaveLength(2)
+    for (const posted of messages) {
+      const body = JSON.stringify(posted)
+      expect(body).toContain(header)
+      expect(body).toContain(bare)
+      expect(body).not.toContain('＠')
+    }
   })
 })

@@ -29,19 +29,21 @@ Server-only Slack capability for one deployment: an Organization connects one Sl
 - `invalid_auth` suspends the installation as `disconnecting` with `auth_indeterminate` and keeps the envelope for an admin revocation. `token_revoked`, `account_inactive` and `token_expired` mark it `revoked` and drop the envelope.
 - Disconnection first marks the installation `disconnecting`, which disables sends: every bot call rechecks that its generation is still active, so an attempt already under way makes no further call. It then calls `auth.revoke`. Only `revoked: true` or a proven unusable credential deletes the installation and every pending flow of the Organization; an outage or inconclusive answer keeps it `disconnecting` until an admin retries. Nothing retries on its own.
 - A channel post may name an App User. Resolution in that attempt is the OIDC link, otherwise a
-  verified email, then `users.info` before any mention. Only a revalidated active human of this
+  verified email, then `users.info` before any mention. The OIDC binding is read again after
+  that call; a link replaced during it is not mentioned. Only a revalidated active human of this
   workspace becomes `<@U…>`. An email-sourced identity must still own that normalized email.
   Absence or rejection posts the escaped display name, unless the name contains the email, in
-  which case the name is omitted. A mention that cannot be shown is not claimed. The email is
-  never posted. Caller text cannot produce a broadcast or user-mention token, and a link target
-  is percent-encoded. An input carrying a Slack user id is refused. A 429 or outage posts
-  nothing. A direct message does not take this path.
+  which case the name is omitted. A confirmed mention that cannot be shown refuses the send.
+  The email is never posted. Caller text cannot produce a broadcast or user-mention token, and a
+  link target is percent-encoded. An input carrying a Slack user id is refused. A 429 or outage
+  posts nothing. A direct message does not take this path.
 
 ## Known limits
 
 - The active-generation recheck is one read before each bot call: a disconnect that commits between that read and the request does not stop the request.
 - A mention is revalidated immediately before `chat.postMessage`. A deactivation between that
   answer and the post is not recalled.
+- The audit records the payload submitted to Slack. Slack's returned message is not re-parsed.
 - A DM attempt whose email lookup is under way when the User's OIDC link commits may still address the email-matched Slack User; the next attempt uses the link.
 - The App user reference is send input. The caller re-reads it in the attempt, as for a DM. The Package has no user table and does not re-read one.
 - If every key that sealed a `disconnecting` envelope is lost, the Package cannot revoke it (`secret_unavailable`). An operator revokes the App in Slack, then deletes the row.
