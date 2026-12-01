@@ -37,6 +37,7 @@ export async function setAccountEnabled(
   const permitted = sql`exists (select 1 from member where organization_id = ${organizationId} and user_id = ${actorUserId})
     and exists (select 1 from member where organization_id = ${organizationId} and user_id = ${targetUserId})
     and exists (select 1 from user as actor where actor.id = ${actorUserId} and actor.disabled = 0)`
+  // The credential-generation trigger retires earlier hosted grants in the disable statement.
   const update = db
     .update(baUser)
     .set({ disabled: !enabled })

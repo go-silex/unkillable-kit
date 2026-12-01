@@ -17,6 +17,9 @@ export function captureMail() {
   })
   onTestFinished(() => spy.mockRestore())
   return {
+    get count() {
+      return messages.length
+    },
     message(to: string) {
       const message = [...messages].reverse().find((item) => item.to === to)
       expect(message, `mail delivered to ${to}`).toBeDefined()

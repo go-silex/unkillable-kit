@@ -157,6 +157,12 @@
       "file": "0028_better_auth_oidc_fresh_login.sql",
       "set": "oidc_provider",
       "kitSha256": "f1264c7f7172dd7f0829b409621e32300594ff856938266c5b3c6e900f510e38"
+    },
+    {
+      "id": "credential_generation",
+      "file": "0029_credential_generation.sql",
+      "set": "core",
+      "kitSha256": "ec2882a1615deb00d502c8692c11ff3b810f644f773f576ff7fbd62b01119419"
     }
   ]
 }

@@ -13,6 +13,11 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   Kit bar goes from 8 coverage jobs to 3, and a Kit run with the outer proof from 23 jobs to 18.
   Coverage job names change accordingly; a Product that requires only the `ci` check needs no
   action.
+- In the Kit tree, the Root `CI` plan now fails when the selected run would schedule more than
+  20 jobs, the GitHub Free concurrency limit, and names the jobs of each kind
+  (go-silex/unkillable-kit#401). The limit is shared by the whole organization, so queueing behind
+  other runs still counts toward the 300-second budget. Products are not checked and need no
+  action.
 
 ### Local gates
 
@@ -21,6 +26,21 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   checked: `tooling lane: run (new branch: "refs/heads/topic")`. Local pre-push shows that line;
   the decision, the `tooling lane: run|skip` line on stdout and the exit status are unchanged
   (go-silex/unkillable-kit#218). Products need no action.
+
+### Example App
+
+- **Product action:** Apply the same rate limits to any copied Example API flows. The Example API now
+  limits invitations to 20 per hour per authenticated inviter across Organizations, in addition to
+  the existing 20 per hour per Organization, and limits Organization creation to 10 per day per
+  authenticated User (go-silex/unkillable-kit#411).
+
+### Auth
+
+- **Product action:** Sync and apply the `credential_generation` Kit schema migration before
+  deploying this release; the migration is additive, so the previous release keeps working on the
+  migrated schema. Hosted MCP clients must authorize once after the upgrade. A password reset, a
+  signed-in password change or an account disable now retires every earlier hosted MCP grant, and
+  re-enabling the account does not restore it (go-silex/unkillable-kit#412).
 
 ## unkillable-kit/v0.21.0 — 2026-12-01
 

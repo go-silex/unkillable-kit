@@ -1,4 +1,4 @@
-import { baUser } from '@kit/auth/schema'
+import { baInvitation, baUser, rateLimitBuckets } from '@kit/auth/schema'
 import { createDb } from '@kit/db'
 import { eq } from 'drizzle-orm'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
@@ -138,6 +138,83 @@ describe('org invitations (B3 S2)', () => {
     expect(body.invitation.role).toBe('member')
     expect(body.invitation.status).toBe('pending')
     expect(body.invitation.id.startsWith('inv_')).toBe(true)
+  })
+
+  it('shares an inviter budget across organizations and both recipient types', async () => {
+    const { app, env, db } = await seedEnv()
+    onTestFinished(() => env.close())
+    const windowStartMs = Date.UTC(2026, 0, 1)
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(windowStartMs + 60_000)
+    const cookie = await loginCookie(app, env, 'team-owner@kit.local', TENANCY_PASSWORD, ORIGIN)
+    const headers = sessionHeaders(cookie, undefined, ORIGIN)
+    const otherOrg = await app.request(
+      '/api/orgs',
+      { method: 'POST', headers, body: JSON.stringify({ name: 'Other Team' }) },
+      env,
+    )
+    expect(otherOrg.status).toBe(201)
+    const { org } = (await otherOrg.json()) as { org: { id: string } }
+
+    await db.insert(rateLimitBuckets).values({
+      bucketKey: 'invite-create-user:user_team_owner',
+      windowStartMs,
+      count: 18,
+    })
+    const mail = captureMail()
+    const invite = (orgId: string, email: string) =>
+      app.request(
+        `/api/orgs/${orgId}/invitations`,
+        { method: 'POST', headers, body: JSON.stringify({ email, role: 'member' }) },
+        env,
+      )
+    expect((await invite('org_team', 'solo@kit.local')).status).toBe(201)
+    expect((await invite('org_team', 'allowed-new@kit.local')).status).toBe(201)
+    const mailCount = mail.count
+
+    for (const email of ['solo@kit.local', 'blocked-new@kit.local']) {
+      const blocked = await invite(org.id, email)
+      expect.soft(blocked.status, email).toBe(429)
+      expect.soft(await blocked.json(), email).toMatchObject({
+        error: { code: 'RATE_LIMITED' },
+      })
+      expect.soft(blocked.headers.get('retry-after'), email).toBe('3540')
+    }
+
+    expect(
+      await db.select().from(baInvitation).where(eq(baInvitation.organizationId, org.id)),
+    ).toEqual([])
+    expect(await db.select().from(baUser).where(eq(baUser.email, 'blocked-new@kit.local'))).toEqual(
+      [],
+    )
+    expect(mail.count).toBe(mailCount)
+  })
+
+  it('still rejects an invitation when only the Organization budget is exhausted', async () => {
+    const { app, env, db } = await seedEnv()
+    onTestFinished(() => env.close())
+    const windowStartMs = Date.UTC(2026, 0, 1)
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(windowStartMs + 60_000)
+    const cookie = await loginCookie(app, env, 'team-owner@kit.local', TENANCY_PASSWORD, ORIGIN)
+    await db.insert(rateLimitBuckets).values({
+      bucketKey: 'invite-create:org_team',
+      windowStartMs,
+      count: 20,
+    })
+
+    const blocked = await app.request(
+      '/api/orgs/org_team/invitations',
+      {
+        method: 'POST',
+        headers: sessionHeaders(cookie, undefined, ORIGIN),
+        body: JSON.stringify({ email: 'solo@kit.local', role: 'member' }),
+      },
+      env,
+    )
+    expect(blocked.status).toBe(429)
+    expect(await blocked.json()).toMatchObject({ error: { code: 'RATE_LIMITED' } })
+    expect(blocked.headers.get('retry-after')).toBe('3540')
   })
 
   it('invitee accepts with matching email → membership', async () => {

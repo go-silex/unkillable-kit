@@ -1,7 +1,9 @@
 import type { BetterAuthEnvSlice } from '@kit/auth'
 import { assertRateLimit } from '@kit/auth/repos/rate-limit'
+import { baOrganization, rateLimitBuckets } from '@kit/auth/schema'
 import { AppError } from '@kit/core'
 import { createDb } from '@kit/db'
+import { eq } from 'drizzle-orm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createApp } from './app'
 import { schema } from './db/schema'
@@ -935,6 +937,38 @@ describe('createApp dual auth + D1 + R2 (happy path)', () => {
     const raEmail = Number(blocked.headers.get('retry-after'))
     expect(raEmail).toBeGreaterThanOrEqual(1)
     expect(raEmail).toBeLessThanOrEqual(3600)
+  })
+
+  it('refuses the 11th Organization creation in a day without writing the Organization', async () => {
+    const windowStartMs = Date.UTC(2026, 0, 1)
+    pinThrottleClock(windowStartMs + 12 * 60 * 60 * 1000)
+    const app = createApp()
+    const env = createMemoryEnv()
+    const cookie = await loginAs(app, env, 'solo@kit.local', DEMO_PASSWORD)
+    const headers = sessionHeaders(cookie, undefined, ORIGIN)
+    const db = createDb(env.DB as unknown as D1Database, schema)
+    await db.insert(rateLimitBuckets).values({
+      bucketKey: 'org-create:user_solo',
+      windowStartMs,
+      count: 9,
+    })
+
+    const slug = 'over-daily-budget'
+    const allowed = await app.request(
+      '/api/orgs',
+      { method: 'POST', headers, body: JSON.stringify({ name: 'Within Daily Budget' }) },
+      env,
+    )
+    expect(allowed.status).toBe(201)
+    const blocked = await app.request(
+      '/api/orgs',
+      { method: 'POST', headers, body: JSON.stringify({ name: 'Over Daily Budget', slug }) },
+      env,
+    )
+    expect.soft(blocked.status).toBe(429)
+    expect.soft(await blocked.json()).toMatchObject({ error: { code: 'RATE_LIMITED' } })
+    expect.soft(blocked.headers.get('retry-after')).toBe('43200')
+    expect(await db.select().from(baOrganization).where(eq(baOrganization.slug, slug))).toEqual([])
   })
 
   it('login does not auto-seed demo users in production', async () => {

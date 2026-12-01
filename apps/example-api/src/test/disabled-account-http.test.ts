@@ -31,6 +31,11 @@ async function setup() {
   return { ...ctx, owner, solo }
 }
 
+async function breakAccountStateRead(db: Awaited<ReturnType<typeof setup>>['env']['DB']) {
+  await db.prepare('DROP TRIGGER kit_credential_generation_account_disable').run()
+  await db.prepare('ALTER TABLE user DROP COLUMN disabled').run()
+}
+
 describe('disabled accounts over HTTP', () => {
   afterEach(() => resetIdentityTickets())
 
@@ -122,7 +127,7 @@ describe('disabled accounts over HTTP', () => {
     const request = (path: string, init: RequestInit = {}) =>
       app.request(path, { ...init, headers: sessionHeaders(owner) }, env)
     expect((await request('/api/auth/get-session')).status).toBe(200)
-    await env.DB.prepare('ALTER TABLE user DROP COLUMN disabled').run()
+    await breakAccountStateRead(env.DB)
 
     for (const [path, init] of [
       ['/api/auth/get-session', {}],
@@ -168,7 +173,7 @@ describe('disabled accounts over HTTP', () => {
     expect(mint.status).toBe(200)
     const { key } = (await mint.json()) as { key: string }
     expect((await app.request('/api/me', { headers: bearerHeaders(key) }, env)).status).toBe(200)
-    await env.DB.prepare('ALTER TABLE user DROP COLUMN disabled').run()
+    await breakAccountStateRead(env.DB)
     for (const headers of [bearerHeaders(key), sessionHeaders(owner)]) {
       const response = await app.request('/api/me', { headers }, env)
       expect(response.status).toBe(503)

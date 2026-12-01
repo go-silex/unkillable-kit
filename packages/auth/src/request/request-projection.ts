@@ -14,7 +14,7 @@ type AdmittedIdentity =
       organizationId: string
       scopes: readonly ApiKeyScope[]
     }>
-  | HostedIdentity
+  | Omit<HostedIdentity, 'credentialGeneration'>
 
 export type AdmittedView = Readonly<{
   identity?: AdmittedIdentity
@@ -72,6 +72,13 @@ function projectVariables<E extends Env>(
   }
 }
 
+function projectHostedIdentity(
+  identity: HostedIdentity,
+): Omit<HostedIdentity, 'credentialGeneration'> {
+  const { credentialGeneration: _, ...admitted } = identity
+  return Object.freeze(admitted)
+}
+
 export function project<E extends Env>(
   c: Context<E>,
   stage: Stage,
@@ -88,7 +95,9 @@ export function project<E extends Env>(
           subject: delegation?.row.subjectUserId ?? identified.subject,
           sessionId: identified.sessionId,
         })
-      : identified
+      : identified.method === 'mcp'
+        ? projectHostedIdentity(identified)
+        : identified
   const delegationView = delegation
     ? Object.freeze({
         id: delegation.row.id,

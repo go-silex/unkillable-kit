@@ -6366,6 +6366,16 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "Rate limited — `Retry-After` is set in seconds",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
           }
         }
       }

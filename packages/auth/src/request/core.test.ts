@@ -205,7 +205,7 @@ describe('request authorization core', () => {
     expect((await request('/org/caf%C3%A9')).status).toBe(200)
     expect((await request('/org/cafe%CC%81')).status).toBe(404)
     sqlite.exec(
-      "INSERT INTO user VALUES ('42', 'Number lookalike', 'lookalike@example.test', 0); UPDATE session SET user_id = '42'",
+      "INSERT INTO user (id, name, email, disabled) VALUES ('42', 'Number lookalike', 'lookalike@example.test', 0); UPDATE session SET user_id = '42'",
     )
     expect((await request('/org/42')).status).toBe(404)
     sqlite.exec("UPDATE session SET user_id='ACTOR'")

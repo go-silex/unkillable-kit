@@ -267,8 +267,8 @@ describe('hosted OAuth grant admission', () => {
 
   it('rejects a provider grant whose token identity disagrees with the verified user', async () => {
     const f = fixture(async () => true)
-    const c = await f.code(true)
-    const exchange = await f.exchange(c)
+    const c = await f.code({ userId: 'different_user', credentialGeneration: 0 })
+    const exchange = await f.exchange(c, c.verifier, true)
     expect(exchange.status).toBe(200)
     const body = (await exchange.json()) as { access_token: string }
     const before = f.auth.budget.count
