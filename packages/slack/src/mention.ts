@@ -4,7 +4,7 @@ import { type BotAccess, botCall, invalidResponse, settle } from './bot'
 import { SLACK_ID } from './config'
 import { permanent } from './failures'
 import { dropEmailHint, resolveIdentity } from './identity'
-import { sealSlackText } from './notifications'
+import { payloadLeaksEmail, sealSlackText } from './notifications'
 import type { SlackContext } from './store'
 import type {
   SlackAuditEvent,
@@ -119,16 +119,16 @@ async function mentionLabel(
   access: BotAccess,
   mention: SlackMention,
 ): Promise<SlackOutcome<MentionLabel>> {
-  const identity = await resolveIdentity(ctx, access, mention.user)
-  if (identity.status !== 'ok') {
-    if (identity.code === 'invalid_response') await dropEmailHint(ctx, access, mention.user.id)
-    return rejected(identity) || identity.code === 'invalid_response' ? fallback(mention) : identity
-  }
+  const identity = await resolveIdentity(ctx, access, mention.user, 'absent')
+  if (identity.status !== 'ok') return rejected(identity) ? fallback(mention) : identity
   if (identity.value.kind !== 'linked') return fallback(mention)
   const email = identity.value.source === 'email' ? normalizeEmail(mention.user.email ?? '') : null
   const confirmed = await confirmMention(ctx, access, identity.value.slackUserId, email)
   if (confirmed.status !== 'ok') return confirmed
-  if (!confirmed.value) return fallback(mention)
+  if (!confirmed.value) {
+    if (identity.value.source === 'email') await dropEmailHint(ctx, access, mention.user.id)
+    return fallback(mention)
+  }
   return mentioned(mention, identity.value.slackUserId)
 }
 
@@ -176,7 +176,7 @@ function prefixExisting(blocks: readonly SlackBlock[], label: string): readonly 
     const block = blocks[i]
     if (block?.type !== 'section' || block.text?.type !== 'mrkdwn') continue
     const next = `${label} ${block.text.text}`
-    if (next.length > SECTION_MAX) return blocks
+    if (next.length > SECTION_MAX) continue
     const text = { type: 'mrkdwn' as const, text: next, verbatim: block.text.verbatim }
     return blocks.map((item, at) => (at === i ? { ...block, text } : item))
   }
@@ -192,7 +192,7 @@ function placeLabel(
   const text = shown(label, body)
   if (blocks.length < BLOCK_MAX) return { blocks: [labelBlock(text), ...blocks], placed: true }
   const prefixed = prefixExisting(blocks, label)
-  return { blocks: prefixed, placed: JSON.stringify(prefixed).includes(label) }
+  return { blocks: prefixed, placed: prefixed !== blocks }
 }
 
 function applyMention(
@@ -221,12 +221,6 @@ function mentionAudit(ref: SlackInstallationRef, label: MentionLabel): SlackAudi
       ? { generation: ref.generation }
       : { generation: ref.generation, reason: 'identity_unavailable' },
   }
-}
-
-function leaksEmail(email: string | null, value: unknown): boolean {
-  const needle = normalizeEmail(email ?? '')
-  const raw = JSON.stringify(value).toLowerCase()
-  return needle !== '' && (raw.includes(needle) || raw.replaceAll('%40', '@').includes(needle))
 }
 
 function sealPiece(piece: SlackText): SlackText {
@@ -262,7 +256,6 @@ function sealBlock(block: SlackBlock): SlackBlock | null {
   return sealSection(block)
 }
 
-/** Escapes caller broadcast and user tokens. The typed mention is added afterwards. */
 export function sealCallerMessage(message: SlackMessage): SlackMessage | null {
   const text = sealSlackText(message.text)
   if (text.length > TEXT_MAX) return null

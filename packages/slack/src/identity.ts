@@ -23,7 +23,7 @@ const slackUser = z.object({
     deleted: z.boolean(),
     is_bot: z.boolean(),
     is_app_user: z.boolean(),
-    profile: z.object({ email: z.string().optional() }),
+    profile: z.object({ email: z.string().nullable().optional() }),
   }),
 })
 type SlackUserBody = z.infer<typeof slackUser>['user']
@@ -35,7 +35,8 @@ function judge(user: SlackUserBody, teamId: string, email: string) {
   if (user.deleted) return 'inactive'
   if (user.team_id !== teamId || user.is_bot || user.is_app_user) return 'mismatch'
   const current = user.profile.email
-  return current !== undefined && normalizeEmail(current) === email ? 'valid' : 'mismatch'
+  if (current == null || current.trim() === '') return 'mismatch'
+  return normalizeEmail(current) === email ? 'valid' : 'mismatch'
 }
 
 function owned(
@@ -86,13 +87,15 @@ async function confirmHint(
   access: BotAccess,
   subject: Subject,
   slackUserId: string,
+  nullEmail: 'retry' | 'absent',
 ): Promise<SlackOutcome<boolean>> {
   const response = await botCall(ctx, access, 'users.info', { form: { user: slackUserId } })
   if (response.kind === 'error' && GONE.has(response.error)) return { status: 'ok', value: false }
   const result = settle(response)
   if (result.status !== 'ok') return result
   const body = slackUser.safeParse(result.value)
-  if (!body.success) return invalidResponse
+  if (!body.success || (body.data.user.profile.email === null && nullEmail === 'retry'))
+    return invalidResponse
   const same =
     body.data.user.id === slackUserId &&
     judge(body.data.user, access.row.teamId, subject.email) === 'valid'
@@ -108,6 +111,7 @@ async function revalidateHint(
   ctx: SlackContext,
   access: BotAccess,
   subject: Subject,
+  nullEmail: 'retry' | 'absent',
 ): Promise<SlackOutcome<string> | null> {
   const [hint] = await ctx.db
     .select()
@@ -122,7 +126,7 @@ async function revalidateHint(
     age >= 0 &&
     age < EMAIL_HINT_TTL_MS
   if (fresh) {
-    const confirmed = await confirmHint(ctx, access, subject, hint.slackUserId)
+    const confirmed = await confirmHint(ctx, access, subject, hint.slackUserId, nullEmail)
     if (confirmed.status !== 'ok') return confirmed
     if (confirmed.value) return { status: 'ok', value: hint.slackUserId }
   }
@@ -135,6 +139,7 @@ async function lookup(
   ctx: SlackContext,
   access: BotAccess,
   subject: Subject,
+  nullEmail: 'retry' | 'absent',
 ): Promise<SlackOutcome<SlackUserMatch>> {
   const response = await botCall(ctx, access, 'users.lookupByEmail', {
     form: { email: subject.email },
@@ -144,7 +149,8 @@ async function lookup(
   const result = settle(response)
   if (result.status !== 'ok') return result
   const body = slackUser.safeParse(result.value)
-  if (!body.success) return invalidResponse
+  if (!body.success || (body.data.user.profile.email === null && nullEmail === 'retry'))
+    return invalidResponse
   const verdict = judge(body.data.user, access.row.teamId, subject.email)
   if (verdict !== 'valid')
     return {
@@ -169,6 +175,7 @@ export async function resolveIdentity(
   ctx: SlackContext,
   access: BotAccess,
   user: SlackUser,
+  nullEmail: 'retry' | 'absent' = 'retry',
 ): Promise<SlackOutcome<SlackUserMatch>> {
   const [link] = await ctx.db
     .select({ slackUserId: slackUserLinks.slackUserId })
@@ -197,9 +204,9 @@ export async function resolveIdentity(
       JSON.stringify([access.ref.orgId, access.ref.installationId, user.id, email]),
     ),
   }
-  const hinted = await revalidateHint(ctx, access, subject)
+  const hinted = await revalidateHint(ctx, access, subject, nullEmail)
   if (hinted?.status === 'ok')
     return { status: 'ok', value: { kind: 'linked', slackUserId: hinted.value, source: 'email' } }
   if (hinted) return hinted
-  return lookup(ctx, access, subject)
+  return lookup(ctx, access, subject, nullEmail)
 }

@@ -1,3 +1,4 @@
+import { normalizeEmail } from '@kit/auth'
 import type { Channel, ChannelResult } from '@kit/notifications'
 import type {
   Slack,
@@ -42,28 +43,28 @@ export function escapeSlackText(text: string): string {
 }
 
 const BROADCAST = /@(here|channel|everyone)\b/gi
+const MENTION = /<!(?:channel|here|everyone|subteam\^[^>\n]*)>|<@[UW][^>\n]*>/gi
 
 function sealMentions(text: string): string {
   return text
-    .split(/(https?:\/\/[^\s<>]+)/)
-    .map((part, index) =>
-      index % 2 === 1
-        ? part
-        : part
-            .replaceAll('<!', '&lt;!')
-            .replaceAll('<@', '&lt;@')
-            .replace(BROADCAST, (_match, word: string) => `＠${word}`),
-    )
-    .join('')
+    .replace(MENTION, (token) => token.replace('<', '&lt;'))
+    .replace(BROADCAST, (_match, word: string) => `＠${word}`)
 }
 
-function sealLink(token: string): string {
+function keptLink(token: string): string | null {
   const bar = token.indexOf('|')
-  if (bar < 0) return token
-  return `<${token.slice(1, bar)}|${sealMentions(token.slice(bar + 1, -1))}>`
+  const href = token.slice(1, bar < 0 ? -1 : bar)
+  if (href.includes('<') || href.includes('>')) return null
+  try {
+    const url = new URL(href)
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return null
+  } catch {
+    return null
+  }
+  return bar < 0 ? token : `<${href}|${sealMentions(token.slice(bar + 1, -1))}>`
 }
 
-/** Seals mention tokens outside a link target. A validated href stays unchanged. */
+/** Seals mention tokens. A validated href stays unchanged; a date token is not a mention. */
 export function sealSlackText(text: string): string {
   const parts: string[] = []
   const re = /<https?:\/\/[^>\n]*>/g
@@ -71,11 +72,31 @@ export function sealSlackText(text: string): string {
   for (const match of text.matchAll(re)) {
     const start = match.index ?? 0
     parts.push(sealMentions(text.slice(last, start)))
-    parts.push(sealLink(match[0]))
+    parts.push(keptLink(match[0]) ?? sealMentions(match[0]))
     last = start + match[0].length
   }
   parts.push(sealMentions(text.slice(last)))
   return parts.join('')
+}
+
+function readable(value: string): string {
+  return value
+    .replace(/%[0-9a-f]{2}/gi, (seq) => {
+      try {
+        return decodeURIComponent(seq)
+      } catch {
+        return seq
+      }
+    })
+    .replaceAll('&amp;', '&')
+    .replaceAll('&lt;', '<')
+    .replaceAll('&gt;', '>')
+}
+
+/** True when a reader of the outgoing payload can recover this email. */
+export function payloadLeaksEmail(email: string | null, value: unknown): boolean {
+  const needle = normalizeEmail(email ?? '')
+  return needle !== '' && readable(JSON.stringify(value).toLowerCase()).includes(needle)
 }
 
 function allowedLink(href: string, origins: readonly string[]): boolean {
