@@ -15,8 +15,6 @@ The `notifications` set adds the `notifications` id from `0023_notifications.sql
 
 The additive `impersonation` id from `0024_impersonation.sql` belongs to `core`. It creates default-off Platform Role permissions and delegations tied to existing Better Auth session records; it grants no authority merely by being installed. Compose the tables through `kitAuthSchema` from `@kit/auth/schema`. Apps using the repositories retain `audit`, including for required start/configuration events and pre-dispatch request attempts.
 
-The `credential_generation` id from `0029_credential_generation.sql` belongs to `core`. Apply it before deploying the Worker that checks hosted MCP grants. Existing hosted MCP clients must authorize once after upgrading.
-
 The opt-in `oidc_provider` set adds OAuth/JWT tables; the migration stores bytes without encrypting them. See [encryption](../../packages/auth/README.md#oidc-private-jwk-encryption).
 
 ## Happy path (greenfield)
