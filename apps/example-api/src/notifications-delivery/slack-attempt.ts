@@ -141,7 +141,7 @@ async function post(
   ref: DeliveryRef,
   row: DeliveryRow,
   installation: { id: string; generation: number },
-  user: { id: string; email: string } | null,
+  user: { id: string; email: string; emailVerified: boolean } | null,
   slackChannelId: string | null,
 ): Promise<DeliveryAttemptResult> {
   let origin: string
@@ -158,7 +158,7 @@ async function post(
   const target = user
     ? {
         kind: 'user' as const,
-        user: { id: user.id, email: user.email, emailVerified: true as const },
+        user: { id: user.id, email: user.email, emailVerified: user.emailVerified },
       }
     : { kind: 'channel' as const, slackChannelId: slackChannelId ?? '' }
   const slack = await slackFor(env, ref.orgId, (event) => writeSlackAudit(env, event))
@@ -198,7 +198,6 @@ export async function sendSlackAttempt(
   const slackChannelId = typeof decision === 'string' ? channelId(decision, installation.id) : null
   if (ref.kind === 'organization' && !slackChannelId) return skipped('destination_invalid')
   const user = row.userId ? await findBaUserById(db, row.userId) : null
-  if (ref.kind === 'user' && !(user?.email && user.emailVerified))
-    return skipped('identity_unavailable')
+  if (ref.kind === 'user' && !user) return skipped('identity_unavailable')
   return post(env, ref, row, installation, user, slackChannelId)
 }
