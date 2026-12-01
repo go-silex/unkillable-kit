@@ -18,6 +18,10 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   (go-silex/unkillable-kit#401). The limit is shared by the whole organization, so queueing behind
   other runs still counts toward the 300-second budget. Products are not checked and need no
   action.
+- `better-auth:check` gives its Wrangler builds and issuer probes one temporary Node compile
+  cache per run, removed when the check ends. In a paired hosted Kit run, the check was about
+  one and a half seconds faster per invocation (go-silex/unkillable-kit#208). It accepts and
+  refuses the same cases. Products need no action.
 
 ### Local gates
 
