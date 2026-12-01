@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { base64url, fromBase64url } from './encoding'
 import { ACTOR, createHarness, GENERATED, install } from './test/harness'
 
 const conversation = (id: string, name: string, overrides: Record<string, unknown> = {}) => ({
@@ -21,6 +22,35 @@ async function setup() {
 const providerPage = (next_cursor: string) => ({
   body: { ok: true, channels: [], response_metadata: { next_cursor } },
 })
+
+const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'
+
+function looseBytes(text: string): number[] {
+  const padded = text.replaceAll('-', '+').replaceAll('_', '/')
+  const binary = atob(padded + '='.repeat((4 - (padded.length % 4)) % 4))
+  return [...binary].map((char) => char.charCodeAt(0))
+}
+
+function paddingOnlyTwin(cursor: string): string {
+  const unused = cursor.length % 4 === 2 ? 4 : cursor.length % 4 === 3 ? 2 : 0
+  const last = ALPHABET.indexOf(cursor.at(-1) ?? '')
+  if (unused === 0 || last < 0) throw new Error('Expected unused base64url bits')
+  const dataMask = (0b111111 << unused) & 0b111111
+  const index = ALPHABET.split('').findIndex(
+    (_char, candidate) => candidate !== last && (candidate & dataMask) === (last & dataMask),
+  )
+  const twin = cursor.slice(0, -1) + ALPHABET[index]
+  if (index < 0 || twin === cursor) throw new Error('Expected a padding-only twin')
+  return twin
+}
+
+function forgedTag(cursor: string): string {
+  const bytes = fromBase64url(cursor)
+  if (!bytes || bytes.byteLength <= 16) throw new Error('Expected a sealed cursor')
+  const forged = new Uint8Array(bytes)
+  forged[forged.byteLength - 1] ^= 0x01
+  return base64url(forged)
+}
 
 describe('listChannels', () => {
   it('lists only public or joined private channels and reports all kinds of sharing', async () => {
@@ -105,6 +135,29 @@ describe('listChannels', () => {
     const reinstalled = await install(h)
     expect(await h.slack.listChannels({ ...other, cursor })).toEqual(installationUnavailable)
     expect(await h.slack.listChannels({ ...reinstalled, cursor })).toEqual(installationUnavailable)
+    expect(h.fake.of('conversations.list')).toHaveLength(1)
+  })
+
+  it('refuses a forged cursor before calling Slack', async () => {
+    const h = await setup()
+    h.fake.on('conversations.list', providerPage('opaque-next-page'))
+    const first = await h.slack.listChannels(h.ref)
+    if (first.status !== 'ok' || first.value.nextCursor === null)
+      throw new Error('Expected a cursor')
+    const cursor = first.value.nextCursor
+    const twin = paddingOnlyTwin(cursor)
+    expect(looseBytes(twin)).toEqual(looseBytes(cursor))
+    expect(fromBase64url(twin)).toBeNull()
+    expect(await h.slack.listChannels({ ...h.ref, cursor: twin })).toEqual({
+      status: 'permanent',
+      code: 'payload_invalid',
+    })
+    expect(h.fake.of('conversations.list')).toHaveLength(1)
+    const forged = forgedTag(cursor)
+    expect(fromBase64url(forged)?.byteLength).toBe(fromBase64url(cursor)?.byteLength)
+    expect(await h.slack.listChannels({ ...h.ref, cursor: forged })).toEqual(
+      installationUnavailable,
+    )
     expect(h.fake.of('conversations.list')).toHaveLength(1)
   })
 

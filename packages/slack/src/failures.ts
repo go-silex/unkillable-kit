@@ -113,12 +113,15 @@ export function classifyProviderError(error: string, retryAfterSeconds?: number)
 }
 
 /**
- * Strict digits as a safe integer; `0` becomes 1 s; absent or invalid is omitted.
- * The value is a minimum and is never clamped.
+ * Strict decimal digits as a safe integer. Leading zeroes are insignificant.
+ * `0` becomes 1 s; absent or invalid is omitted. The value is never clamped.
  */
 export function parseRetryAfter(header: string | null): number | undefined {
-  if (header === null || !/^[0-9]{1,16}$/.test(header)) return undefined
-  const seconds = Number(header)
+  if (header === null || !/^[0-9]+$/.test(header)) return undefined
+  const stripped = header.replace(/^0+/, '')
+  if (stripped.length === 0) return 1
+  if (stripped.length > 16) return undefined
+  const seconds = Number(stripped)
   if (!Number.isSafeInteger(seconds)) return undefined
-  return seconds === 0 ? 1 : seconds
+  return seconds
 }

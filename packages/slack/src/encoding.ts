@@ -1,9 +1,12 @@
 const encoder = new TextEncoder()
-const decoder = new TextDecoder('utf-8', { fatal: true })
+const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: false })
 const BASE64URL = /^[A-Za-z0-9_-]*$/
 
 export function utf8(text: string): Uint8Array<ArrayBuffer> {
-  return encoder.encode(text)
+  const encoded = encoder.encode(text)
+  const bytes = new Uint8Array(encoded.byteLength)
+  bytes.set(encoded)
+  return bytes
 }
 
 /** Strict UTF-8 decoding; throws on malformed bytes. */

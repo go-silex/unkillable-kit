@@ -107,7 +107,7 @@ async function measureTasks(probe: Probe, anchorId: string) {
   expect(await stages.json()).toMatchObject({
     stages: expect.arrayContaining([expect.objectContaining({ boardKey, isDefault: true })]),
   })
-  const created = await probe('POST /api/tasks', 29, {
+  const created = await probe('POST /api/tasks', 30, {
     body: { title: 'Task budget', boardKey, visibility: 'shared', assigneeIds: [assignee] },
     status: 201,
   })

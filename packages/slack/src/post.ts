@@ -27,7 +27,7 @@ const receipt = z.object({
 
 type Target = Readonly<{ channel: string; emailUserId?: string }>
 
-/** Resolves and revalidates the current identity in this attempt, then opens its DM. */
+/** Resolves the current identity in this attempt, then opens its DM. */
 async function userTarget(
   ctx: SlackContext,
   access: BotAccess,

@@ -5,13 +5,14 @@ import { type BotAccess, botCall, invalidResponse, settle } from './bot'
 import { EMAIL_HINT_TTL_MS, SLACK_ID } from './config'
 import { slackEmailMatches, slackInstallations, slackUserLinks } from './drizzle-schema'
 import { sha256Hex } from './encoding'
+import { permanent } from './failures'
 import type { SlackContext } from './store'
 import type { SlackOutcome, SlackUser, SlackUserMatch } from './types'
 
 /** The App User as received: server-side IDs only; the email is a claim of the App. */
 export const userInput = z.strictObject({
   id: z.string().min(1).max(256),
-  email: z.string().max(320).nullable(),
+  email: z.string().nullable(),
   emailVerified: z.boolean(),
 })
 
@@ -80,7 +81,6 @@ async function storeHint(ctx: SlackContext, a: BotAccess, s: Subject, slackUserI
 /** Revalidation answers that mean "no current identity behind this ID", not an outage. */
 const GONE = new Set(['user_not_found', 'user_not_visible'])
 
-/** `users.info` on the hinted ID: the same active human, same workspace, same current email. */
 async function confirmHint(
   ctx: SlackContext,
   access: BotAccess,
@@ -162,8 +162,8 @@ async function lookup(
 }
 
 /**
- * The current identity of an App User: explicit OIDC link first (never an email fallback),
- * else a verified email, revalidated with Slack before every use.
+ * The current identity of an App User: an explicit OIDC link first, with no
+ * `users.info` and no email fallback. A verified email is revalidated before use.
  */
 export async function resolveIdentity(
   ctx: SlackContext,
@@ -180,6 +180,7 @@ export async function resolveIdentity(
       status: 'ok',
       value: { kind: 'linked', slackUserId: link.slackUserId, source: 'oidc' },
     }
+  if ((user.email?.length ?? 0) > 320) return permanent('destination_invalid')
   const raw = user.email?.trim() ?? ''
   if (raw === '' || user.emailVerified !== true) {
     // A missing or unverified App email invalidates any hint; no negative cache is kept.

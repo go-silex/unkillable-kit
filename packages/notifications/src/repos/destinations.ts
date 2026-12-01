@@ -119,6 +119,12 @@ export async function createDestination(
   return mapDestination(rows[0]!)
 }
 
+function selectorMatches(row: DestinationRow, selector: DestinationRow['selector']): boolean {
+  return (
+    row.selector.kind === selector.kind && selectorValue(row.selector) === selectorValue(selector)
+  )
+}
+
 export async function updateDestinationSelector(
   db: Db,
   input: {
@@ -127,9 +133,11 @@ export async function updateDestinationSelector(
     selector: DestinationRow['selector']
     now: number
     audit: AuditRow
+    guard?: SQL
   },
 ): Promise<DestinationRow | null> {
-  const value = parseRepositoryInput(updateSchema, input)
+  const { guard, ...rest } = input
+  const value = parseRepositoryInput(updateSchema, rest)
   const audit = checkedAudit(value.audit, value.orgId, value.id, 'slack.destination_updated')
   const selector = selectorValue(value.selector)
   const owner = and(eq(destinations.orgId, value.orgId), eq(destinations.id, value.id))
@@ -143,12 +151,15 @@ export async function updateDestinationSelector(
           ne(destinations.selectorKind, value.selector.kind),
           ne(destinations.selectorValue, selector),
         ),
+        guard,
       ),
     )
   const insert = auditStatement(db, audit, and(owner, sql`changes() > 0`))
   const read = db.select().from(destinations).where(owner)
   const [, , rows] = await db.batch([mutation, insert, read])
-  return rows[0] ? mapDestination(rows[0]) : null
+  const row = rows[0] ? mapDestination(rows[0]) : null
+  if (!row || (guard && !selectorMatches(row, value.selector))) return null
+  return row
 }
 
 export async function listDestinations(db: Db, inputOrgId: string, inputQuery: ListQuery) {

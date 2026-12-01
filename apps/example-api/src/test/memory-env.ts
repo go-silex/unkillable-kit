@@ -130,6 +130,13 @@ export type EnvLike = {
   SESSION_COOKIE_NAME?: string
   BETTER_AUTH_SECRET?: string
   BETTER_AUTH_URL?: string
+  SLACK_PUBLIC_ORIGIN?: string
+  SLACK_CLIENT_ID?: string
+  SLACK_CLIENT_SECRET?: string
+  SLACK_APP_ID?: string
+  SLACK_DEPLOYMENT_ID?: string
+  SLACK_KEY_ID?: string
+  SLACK_KEY?: string
   ALLOW_PUBLIC_SIGNUP?: string
   FLOW_ALLOWED_MODELS?: string
   NOTIFICATIONS_RETENTION_DAYS?: string

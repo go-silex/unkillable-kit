@@ -16,6 +16,7 @@ export const receipt = () => ({
   lastAdmissionCheckAt: integer('last_admission_check_at'),
   attemptCount: integer('attempt_count').notNull().default(0),
   lastAttemptAt: integer('last_attempt_at'),
+  retryNotBefore: integer('retry_not_before'),
   errorCode: text('error_code'),
   finishedAt: integer('finished_at'),
 })

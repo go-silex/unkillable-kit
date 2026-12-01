@@ -52,12 +52,13 @@ function requireRedirect(value: unknown, field: string): void {
 function requireKey(entry: SlackKeyring['current'] | undefined, field: string): void {
   if (!(entry && typeof entry.id === 'string' && KEY_ID.test(entry.id))) invalid(`${field}.id`)
   const key = entry.key as CryptoKey | undefined
-  const algorithm = key?.algorithm as AesKeyAlgorithm | undefined
+  const algorithm = key?.algorithm
+  const length = algorithm && 'length' in algorithm ? algorithm.length : undefined
   const usable =
     key?.type === 'secret' &&
     key.extractable === false &&
     algorithm?.name === 'AES-GCM' &&
-    algorithm.length === 256 &&
+    length === 256 &&
     key.usages.includes('encrypt') &&
     key.usages.includes('decrypt')
   if (!usable) invalid(`${field}.key`)

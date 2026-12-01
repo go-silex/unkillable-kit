@@ -1,5 +1,9 @@
 import { upsertOrgModule, upsertPlatformModule } from '@kit/auth/repos/platform-modules'
 import { finishDelivery, loadDelivery } from '@kit/notifications/repos'
+import {
+  kitNotificationDestinations,
+  kitNotificationOrganizationDeliveries,
+} from '@kit/notifications/schema'
 import { describe, expect, it, vi } from 'vitest'
 import type { Env } from '../env'
 import * as emailPort from '../lib/email-port'
@@ -7,6 +11,7 @@ import { createAppNotificationService } from '../services/notifications/app'
 import { createRecordingNotificationRuntime } from '../test/notification-runtime'
 import { createNotificationFixture } from '../test/notifications/fixture'
 import { sendNotificationAttempt } from './attempt'
+import { sendSlackAttempt } from './slack-attempt'
 
 describe('live notification attempt', () => {
   it('honors terminal receipts and freshly revoked module access before resolving a port', async () => {
@@ -68,9 +73,91 @@ describe('live notification attempt', () => {
         status: 'sent',
         code: null,
       })
+      const slack = refs.find(({ row }) => row?.channel === 'slack')
+      if (!slack?.row) throw new Error('Missing slack delivery')
+      expect(await sendNotificationAttempt(f.db, env, slack.ref, slack.row.workflowId)).toEqual({
+        status: 'skipped',
+        code: 'notification_access_denied',
+      })
       expect(spy).not.toHaveBeenCalled()
     } finally {
       spy.mockRestore()
+      f.env.close()
+    }
+  })
+
+  it('skips a Slack destination already flagged by destination_invalid', async () => {
+    const f = await createNotificationFixture()
+    const env: Env = {
+      ...f.env,
+      get DB(): never {
+        throw new Error('Unexpected Worker DB access')
+      },
+      get BUCKET(): never {
+        throw new Error('Unexpected Worker bucket access')
+      },
+    }
+    try {
+      await upsertPlatformModule(f.db, {
+        moduleId: 'flows',
+        available: true,
+        configJson: null,
+        updatedAt: 1,
+      })
+      await upsertOrgModule(f.db, {
+        organizationId: 'org_team',
+        moduleId: 'flows',
+        enabled: true,
+        updatedAt: 1,
+      })
+      await f.db.insert(kitNotificationDestinations).values({
+        id: 'dest-flag',
+        orgId: 'org_team',
+        channel: 'slack',
+        externalId: '["slack","inst","C012345"]',
+        selectorKind: 'type',
+        selectorValue: 'flows.approval_requested',
+        createdAt: 1,
+        updatedAt: 1,
+      })
+      await f.db.insert(kitNotificationOrganizationDeliveries).values({
+        id: 'o_flag',
+        orgId: 'org_team',
+        destinationId: 'dest-flag',
+        channel: 'slack',
+        typeKey: 'flows.approval_requested',
+        sourceKind: 'flow_approval',
+        sourceId: 'prior',
+        paramsJson: '{}',
+        moduleId: 'flows',
+        status: 'failed',
+        createdAt: 1,
+        workflowId: `nd-v1-${'a'.repeat(64)}`,
+        admissionStatus: 'admitted',
+        admissionDeadlineAt: 86_400_001,
+        errorCode: 'destination_invalid',
+        resolvedAt: 1,
+        finishedAt: 1,
+      })
+      const created = await createAppNotificationService(
+        f.db,
+        createRecordingNotificationRuntime().runtime,
+      ).notify({
+        orgId: 'org_team',
+        type: 'flows.approval_requested',
+        source: { kind: 'flow_approval', id: 'next' },
+        userIds: [],
+        params: {},
+      })
+      const ref = created.createdDeliveries[0]
+      if (!ref) throw new Error('Missing delivery')
+      const row = await loadDelivery(f.db, ref)
+      if (!row) throw new Error('Missing row')
+      expect(await sendSlackAttempt(f.db, env, ref, row)).toEqual({
+        status: 'skipped',
+        code: 'destination_invalid',
+      })
+    } finally {
       f.env.close()
     }
   })

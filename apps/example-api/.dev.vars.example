@@ -4,6 +4,16 @@ ENVIRONMENT=development
 # Better Auth (live session stack — ADR-0002 BA-only; min 32 chars; no kit placeholders in prod)
 BETTER_AUTH_SECRET=dev-better-auth-secret-change-me-32c!!
 BETTER_AUTH_URL=http://localhost:8787
+# Slack (ADR-0021). Placeholders only. Redirect URIs are built from this HTTPS origin.
+# SLACK_PUBLIC_ORIGIN=https://localhost:8443
+# SLACK_CLIENT_ID=replace-me
+# SLACK_CLIENT_SECRET=replace-me
+# SLACK_APP_ID=replace-me
+# SLACK_DEPLOYMENT_ID=example-api
+# SLACK_KEY_ID=current
+# SLACK_KEY=replace-me
+# SLACK_KEY_PREVIOUS_ID=previous
+# SLACK_KEY_PREVIOUS=replace-me
 # SESSION_COOKIE_NAME=kit_session
 # Public email sign-up (SPA /sign-up + BA). Unset / false = invite + admin only.
 # Product forks: leave off unless you want open registration.

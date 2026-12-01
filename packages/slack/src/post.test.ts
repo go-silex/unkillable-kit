@@ -115,23 +115,29 @@ describe('postMessage', () => {
     },
   )
 
-  it('opens the OIDC-linked User’s DM and posts to the resulting channel', async () => {
+  it('opens the OIDC-linked User’s DM when the emails differ, without users.info or an email lookup', async () => {
     const h = await setup()
     h.sqlite
       .prepare(
         "INSERT INTO slack_user_links (installation_id, org_id, user_id, team_id, issuer, subject, slack_user_id, created_at, updated_at) VALUES (?, ?, ?, 'T1', 'https://slack.com', 'UOIDC', 'UOIDC', ?, ?)",
       )
       .run(h.ref.installationId, ACTOR.orgId, ACTOR.userId, T0, T0)
+    const linked = {
+      ...userAddress,
+      user: { ...userAddress.user, email: 'other@example.test' },
+    }
     h.fake.on('conversations.open', { body: { ok: true, channel: { id: 'D987' } } })
     h.fake.on('chat.postMessage', delivered('D987'))
     expect(
-      await h.slack.postMessage({ ...h.input, address: userAddress, message: { text: 'Hello' } }),
+      await h.slack.postMessage({ ...h.input, address: linked, message: { text: 'Hello' } }),
     ).toEqual({ status: 'ok', value: { channelId: 'D987', ts: '1712345678.012345' } })
     expect(h.fake.calls.map((call) => call.method)).toEqual([
       'oauth.v2.access',
       'conversations.open',
       'chat.postMessage',
     ])
+    expect(h.fake.of('users.info')).toHaveLength(0)
+    expect(h.fake.of('users.lookupByEmail')).toHaveLength(0)
     expect(h.fake.of('conversations.open')[0]?.form).toEqual({ users: 'UOIDC' })
     expect(h.fake.of('chat.postMessage')[0]?.json).toEqual({
       channel: 'D987',
@@ -142,7 +148,7 @@ describe('postMessage', () => {
     })
 
     h.fake.on('conversations.open', { body: { ok: false, error: 'user_not_found' } })
-    expect(await h.slack.postMessage({ ...h.input, address: userAddress })).toEqual({
+    expect(await h.slack.postMessage({ ...h.input, address: linked })).toEqual({
       status: 'permanent',
       code: 'destination_invalid',
       providerCode: 'user_not_found',
@@ -153,6 +159,46 @@ describe('postMessage', () => {
       'chat.postMessage',
       'conversations.open',
     ])
+    expect(h.fake.of('users.info')).toHaveLength(0)
+    expect(h.fake.of('users.lookupByEmail')).toHaveLength(0)
+  })
+
+  it('opens the linked DM when the App email exceeds the lookup cap', async () => {
+    const h = await setup()
+    h.sqlite
+      .prepare(
+        "INSERT INTO slack_user_links (installation_id, org_id, user_id, team_id, issuer, subject, slack_user_id, created_at, updated_at) VALUES (?, ?, ?, 'T1', 'https://slack.com', 'UOIDC', 'UOIDC', ?, ?)",
+      )
+      .run(h.ref.installationId, ACTOR.orgId, ACTOR.userId, T0, T0)
+    h.fake.on('conversations.open', { body: { ok: true, channel: { id: 'D987' } } })
+    h.fake.on('chat.postMessage', delivered('D987'))
+    const address = {
+      kind: 'user' as const,
+      user: { id: ACTOR.userId, email: 'x'.repeat(321), emailVerified: false },
+    }
+    expect(await h.slack.postMessage({ ...h.input, address, message: { text: 'Hello' } })).toEqual({
+      status: 'ok',
+      value: { channelId: 'D987', ts: '1712345678.012345' },
+    })
+    expect(h.fake.of('users.info')).toHaveLength(0)
+    expect(h.fake.of('users.lookupByEmail')).toHaveLength(0)
+    expect(h.fake.of('conversations.open')[0]?.form).toEqual({ users: 'UOIDC' })
+  })
+
+  it('refuses an unlinked email over the lookup cap without a provider call', async () => {
+    const h = await setup()
+    const address = {
+      kind: 'user' as const,
+      user: { id: ACTOR.userId, email: 'x'.repeat(321), emailVerified: true },
+    }
+    expect(await h.slack.postMessage({ ...h.input, address, message: { text: 'Hello' } })).toEqual({
+      status: 'permanent',
+      code: 'destination_invalid',
+    })
+    expect(h.fake.of('users.lookupByEmail')).toHaveLength(0)
+    expect(h.fake.of('users.info')).toHaveLength(0)
+    expect(h.fake.of('conversations.open')).toHaveLength(0)
+    expect(h.fake.of('chat.postMessage')).toHaveLength(0)
   })
 
   it('makes no further Slack call once a disconnect commits during the attempt', async () => {

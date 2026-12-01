@@ -78,6 +78,24 @@ const workerStringEnvSchema = z.object({
   NOTIFICATIONS_RETENTION_DAYS: z.string().optional(),
   /** Positive integer days; defaults to 30 at maintenance time. */
   NOTIFICATION_DELIVERIES_RETENTION_DAYS: z.string().optional(),
+  /** HTTPS origin used to build the two Slack redirect URIs. Not a secret. */
+  SLACK_PUBLIC_ORIGIN: z.string().optional(),
+  /** Slack app client id. Not a token. */
+  SLACK_CLIENT_ID: z.string().optional(),
+  /** Slack app client secret. */
+  SLACK_CLIENT_SECRET: z.string().optional(),
+  /** Expected Slack app id. Not a token. */
+  SLACK_APP_ID: z.string().optional(),
+  /** Stable deployment id mixed into Slack ciphertext. Not a secret. */
+  SLACK_DEPLOYMENT_ID: z.string().optional(),
+  /** Current AES-256-GCM key id. Not a secret. */
+  SLACK_KEY_ID: z.string().optional(),
+  /** Current AES-256-GCM key, standard base64, 32 bytes. */
+  SLACK_KEY: z.string().optional(),
+  /** Previous key id, kept only for decrypt. */
+  SLACK_KEY_PREVIOUS_ID: z.string().optional(),
+  /** Previous AES-256-GCM key, standard base64, 32 bytes. */
+  SLACK_KEY_PREVIOUS: z.string().optional(),
 })
 
 export type WorkerStringEnv = z.infer<typeof workerStringEnvSchema>

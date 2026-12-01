@@ -67,6 +67,32 @@ describe('resolveUser', () => {
     },
   )
 
+  it('does not look up a verified email longer than 320 characters', async () => {
+    const h = await setup()
+    expect(
+      await h.slack.resolveUser({ ...h.ref, user: { ...user, email: 'x'.repeat(321) } }),
+    ).toEqual({ status: 'permanent', code: 'destination_invalid' })
+    expect(h.fake.of('users.lookupByEmail')).toHaveLength(0)
+    expect(h.fake.of('users.info')).toHaveLength(0)
+  })
+
+  it('prefers the OIDC link when the App email exceeds the lookup cap', async () => {
+    const h = await setup()
+    h.sqlite
+      .prepare(
+        "INSERT INTO slack_user_links (installation_id, org_id, user_id, team_id, issuer, subject, slack_user_id, created_at, updated_at) VALUES (?, ?, ?, 'T1', 'https://slack.com', 'UOIDC', 'UOIDC', ?, ?)",
+      )
+      .run(h.ref.installationId, ACTOR.orgId, ACTOR.userId, T0, T0)
+    expect(
+      await h.slack.resolveUser({
+        ...h.ref,
+        user: { ...user, email: 'x'.repeat(321), emailVerified: false },
+      }),
+    ).toEqual(linked('UOIDC', 'oidc'))
+    expect(h.fake.of('users.lookupByEmail')).toHaveLength(0)
+    expect(h.fake.of('users.info')).toHaveLength(0)
+  })
+
   it('looks up normalized verified email and stores only a scoped fingerprint', async () => {
     const h = await setup()
     const raw = '  MEMBER@Example.Test  '

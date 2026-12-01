@@ -88,6 +88,7 @@ export type DeliveryRow = Readonly<{
   lastAdmissionCheckAt: number | null
   attemptCount: number
   lastAttemptAt: number | null
+  retryNotBefore: number | null
   errorCode: string | null
   createdAt: number
   finishedAt: number | null
