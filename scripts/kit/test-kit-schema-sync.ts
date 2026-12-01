@@ -184,12 +184,23 @@ await lifecycleFixtures(import.meta.path, root, 'kit-schema-sync', (tmp, suite, 
     seed(a2n, '--modules', 'core,notifications')
     const file = getManifest(a2n).modules.notifications?.productFile
     assert.ok(file && existsSync(join(a2n, file)))
-    assert.equal(count(a2n), before + 1)
+    assert.equal(count(a2n), before + 2)
     inventory(a2n, a2nSeed, 'core,notifications')
     const name = '0023_notifications.sql'
+    const deadline = '0031_notification_retry_deadline.sql'
+    const deadlineFile = getManifest(a2n).modules.notification_retry_deadline?.productFile
+    assert.ok(deadlineFile && existsSync(join(a2n, deadlineFile)))
     assert.deepEqual(
       readFileSync(join(a2n, file)),
       expectedSql('notifications', join(kitSql, name), `${sourceRoot}/${name}`),
+    )
+    assert.deepEqual(
+      readFileSync(join(a2n, deadlineFile)),
+      expectedSql(
+        'notification_retry_deadline',
+        join(kitSql, deadline),
+        `${sourceRoot}/${deadline}`,
+      ),
     )
   })
 
