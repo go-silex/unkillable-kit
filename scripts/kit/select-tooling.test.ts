@@ -57,7 +57,16 @@ function commit(message: string): string {
   )
   return git('rev-parse', 'HEAD')
 }
+function assertDecision(child: SpawnSyncReturns<string>, decision: 'run' | 'skip', reason: string) {
+  const line = `tooling lane: ${decision}`
+  assert.equal(child.status, decision === 'run' ? 0 : SKIP, child.stderr)
+  assert.equal(child.stdout, `${line}\n`)
+  assert.equal(child.stderr, `${line} (${reason})\n`)
+}
 function select(...args: string[]): number | null {
+  return selectResult(...args).status
+}
+function selectResult(...args: string[]): SpawnSyncReturns<string> {
   const child = spawnSync(
     process.execPath,
     [join(root, 'scripts/kit/select-tooling.ts'), ...args],
@@ -68,12 +77,15 @@ function select(...args: string[]): number | null {
     },
   )
   assert.equal(child.signal, null, child.stderr)
-  return child.status
+  return child
 }
-function push(
+function push(input: string, options?: Parameters<typeof pushResult>[1]): number | null {
+  return pushResult(input, options).status
+}
+function pushResult(
   input: string,
   options: { fork?: boolean; unknown?: boolean; remoteError?: boolean; ghError?: boolean } = {},
-): number | null {
+): SpawnSyncReturns<string> {
   const lines = input.trim().split('\n').filter(Boolean)
   const heads = new Map<string, string>()
   for (const name of ['main', 'staging']) {
@@ -119,7 +131,7 @@ function push(
     },
   )
   assert.equal(child.signal, null, child.stderr)
-  return child.status
+  return child
 }
 // Drive the selection lines of both callers as written, with a stand-in selector: only a
 // selector that decided may skip the lane, and the hook refuses a push the lanes cannot check.
@@ -439,7 +451,11 @@ try {
   const base = commit('base')
   put('packages/core/src/value.ts', 'changed')
   let head = commit('source')
-  assert.equal(select('--base', base, '--head', head), SKIP, 'unrelated source skips')
+  assertDecision(
+    selectResult('--base', base, '--head', head),
+    'skip',
+    'no matching changed paths; checked 1 path(s)',
+  )
   const originalBranch = git('symbolic-ref', '--short', 'HEAD')
   git('checkout', '-qb', 'real-selector-references')
   const kitScripts = join(source, 'scripts/kit')
@@ -495,11 +511,20 @@ try {
   )
   put('packages/db/kit-schema/0001_init.sql', 'changed Kit SQL source')
   const sourceHead = commit('Kit SQL source changed')
-  assert.equal(
-    select('--base', falsifyHead, '--head', sourceHead),
-    0,
-    'changing only the Kit SQL source selects tooling',
+  assertDecision(
+    selectResult('--base', falsifyHead, '--head', sourceHead),
+    'run',
+    'tooling input: "packages/db/kit-schema/0001_init.sql"',
   )
+  const markerName = '##[fixture]::notes.md'
+  const markerPath = join('docs', 'kit', markerName)
+  put(markerPath, 'log quoting fixture')
+  assertDecision(
+    selectResult('--base', sourceHead, '--head', sourceHead),
+    'run',
+    `tooling input: "${join('docs', 'kit', '\\u0023\\u0023[fixture]::notes.md')}"`,
+  )
+  rmSync(join(root, markerPath))
   git('checkout', '-q', originalBranch)
   assert.equal(select('--base', head, '--head', base), 0, 'head mismatch runs')
   put('apps/example-web/src/page.ts', 'app change')
@@ -508,7 +533,11 @@ try {
   git('update-ref', 'refs/remotes/origin/main', base)
   const update = (local: string, destination: string, remote: string) =>
     `refs/heads/topic ${local} ${destination} ${remote}\n`
-  assert.equal(push(update(head, 'refs/heads/topic', base)), SKIP, 'main-only app push skips')
+  assertDecision(
+    pushResult(update(head, 'refs/heads/topic', base)),
+    'skip',
+    'no matching changed paths; checked 4 path(s) across 1 update(s) and 2 base comparison(s)',
+  )
   git('update-ref', 'refs/remotes/origin/staging', base)
   git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main')
   assert.equal(push(update(head, 'refs/heads/topic', base)), SKIP, 'local app-only push skips')
@@ -524,7 +553,22 @@ try {
     'remote error runs',
   )
   assert.equal(push(update(head, 'refs/heads/topic', base), { ghError: true }), 0, 'gh error runs')
-  assert.equal(push(update(head, 'refs/heads/topic', '0'.repeat(40))), 0, 'new feature runs')
+  const newBranch = update(head, 'refs/heads/topic', '0'.repeat(40))
+  assertDecision(pushResult(newBranch), 'run', 'new branch: "refs/heads/topic"')
+  assertDecision(
+    pushResult(newBranch + update(head, join('refs', 'heads', 'another-new'), '0'.repeat(40))),
+    'run',
+    'new branch: "refs/heads/topic"',
+  )
+  const laterFailure = pushResult(newBranch + update(head, 'refs/heads/main', base), {
+    unknown: true,
+  })
+  assert.equal(laterFailure.status, 0)
+  assert.equal(laterFailure.stdout, '')
+  assert.equal(
+    laterFailure.stderr,
+    'tooling lane: run (selection failed: PR target is ambiguous)\n',
+  )
   assert.equal(push(update(head, 'refs/heads/main', base)), 0, 'local main push runs')
   assert.equal(push(update(base, 'refs/heads/main', head)), 2, 'non-HEAD push is refused')
   for (const [name, target, expected] of [
@@ -622,10 +666,22 @@ try {
     'biome.json',
   ]) {
     const previous = head
-    put(path, 'changed')
+    put(path, path === 'package.json' ? '{}' : 'changed')
     head = commit(path)
     assert.equal(select('--base', previous, '--head', head), 0, path)
   }
+  // The predecessor selects tooling before the independently checked staging base fails.
+  git('update-ref', 'refs/remotes/origin/staging', unrelated)
+  const laterBaseFailure = pushResult(update(head, 'refs/heads/topic', base))
+  assert.equal(laterBaseFailure.status, 0)
+  assert.equal(laterBaseFailure.stdout, '', laterBaseFailure.stderr)
+  assert.ok(
+    laterBaseFailure.stderr.startsWith(
+      `tooling lane: run (selection failed: Command failed: git merge-base --is-ancestor ${unrelated} ${head}`,
+    ),
+    laterBaseFailure.stderr,
+  )
+  git('update-ref', 'refs/remotes/origin/staging', base)
   git('update-ref', 'refs/remotes/origin/main', head)
   assert.equal(
     push(update(head, 'refs/heads/staging', base)),
@@ -725,7 +781,7 @@ try {
   // On a Product pull request the lane follows its live inputs (ADR-0024 D5); pushes stay broad.
   const productBranch = git('symbolic-ref', '--short', 'HEAD')
   const event = join(bin, 'event.json')
-  const pullRequest = (prBase: string, prHead: string) => {
+  const pullRequest = (prBase: string, prHead: string): SpawnSyncReturns<string> => {
     const checkout = git(
       '-c',
       'user.name=Fixture',
@@ -760,7 +816,7 @@ try {
       },
     )
     assert.equal(child.signal, null, child.stderr)
-    return child.status
+    return child
   }
   // Fixture-only names: the selector also scans this file for literal paths.
   git('checkout', '-q', '--detach')
@@ -800,7 +856,10 @@ try {
     ['packages/core/src/value.ts', 'changed', 0],
   ] as const) {
     const prHead = proposal(path, content)
-    assert.equal(pullRequest(prBase, prHead), expected, `product PR: ${path}`)
+    const result = pullRequest(prBase, prHead)
+    if (expected === SKIP)
+      assertDecision(result, 'skip', 'no matching changed paths; checked 1 path(s)')
+    else assert.equal(result.status, expected, `product PR: ${path}`)
   }
   git('checkout', '-q', '--detach', prBase)
   // Split the identifier here so this test's source is not itself a dynamic checkout reference.
@@ -809,7 +868,7 @@ try {
   const dynamicBase = commit('computed checkout input')
   put('docs/product/fixture-notes.md', 'changed beside a computed checkout input')
   assert.equal(
-    pullRequest(dynamicBase, commit('computed input candidate')),
+    pullRequest(dynamicBase, commit('computed input candidate')).status,
     0,
     'computed input runs',
   )
@@ -820,7 +879,11 @@ try {
   )
   git('checkout', '-q', '--detach', excepted)
   put('docs/product/fixture-notes.md', 'changed')
-  assert.equal(pullRequest(excepted, commit('beside an exception')), 0, 'product PR exception')
+  assert.equal(
+    pullRequest(excepted, commit('beside an exception')).status,
+    0,
+    'product PR exception',
+  )
   // Behind a symlink, a change to the target changes what Root reads.
   for (const [input, link] of [
     ['apps/widget-web/package.json', '../../docs/product/fixture-manifest.json'],
@@ -836,11 +899,19 @@ try {
     const linked = commit(`linked ${input}`)
     git('checkout', '-q', '--detach', linked)
     put(target, 'changed')
-    assert.equal(pullRequest(linked, commit(`${input} target`)), 0, `product PR link: ${input}`)
+    assert.equal(
+      pullRequest(linked, commit(`${input} target`)).status,
+      0,
+      `product PR link: ${input}`,
+    )
   }
   // A push outside a pull request keeps the broad Product rule.
   const productConfig = proposal('config/product/custom.json', '{}')
-  assert.equal(select('--base', prBase, '--head', productConfig), 0, 'product push config runs')
+  assertDecision(
+    selectResult('--base', prBase, '--head', productConfig),
+    'run',
+    'outside apps/*/src/ and docs/product/: "config/product/custom.json"',
+  )
   git('update-ref', 'refs/remotes/origin/main', prBase)
   git('update-ref', 'refs/remotes/origin/staging', prBase)
   const productScript = proposal('scripts/product/fixture-check.sh')
@@ -876,6 +947,17 @@ try {
     JSON.stringify({ version: 1, exceptions: [{ path: 'scripts/kit/helper.sh' }] }),
   )
   assert.equal(select(...productArgs), 0, 'tooling exception runs')
+  put(
+    'config/product/zero-edit-exceptions.json',
+    JSON.stringify({ version: 1, exceptions: [{ path: 'scripts/kit/helper.sh' }, { path: '' }] }),
+  )
+  const laterExceptionFailure = selectResult(...productArgs)
+  assert.equal(laterExceptionFailure.status, 0)
+  assert.equal(laterExceptionFailure.stdout, '', laterExceptionFailure.stderr)
+  assert.equal(
+    laterExceptionFailure.stderr,
+    'tooling lane: run (selection failed: invalid product exception path)\n',
+  )
   put(
     'config/product/zero-edit-exceptions.json',
     JSON.stringify({ version: 1, exceptions: [{ path: 'scripts' }] }),

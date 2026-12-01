@@ -4,6 +4,14 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+### Local gates
+
+- The tooling lane selector now writes on stderr which rule ran or skipped the lane, for example
+  a new branch, a Kit push to `main`, the first changed path that matched or the number of paths
+  checked: `tooling lane: run (new branch: "refs/heads/topic")`. Local pre-push shows that line;
+  the decision, the `tooling lane: run|skip` line on stdout and the exit status are unchanged
+  (go-silex/unkillable-kit#218). Products need no action.
+
 ## unkillable-kit/v0.21.0 — 2026-12-01
 
 ### Kit App omission

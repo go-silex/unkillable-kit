@@ -286,7 +286,11 @@ fixture((repo, env, change) => {
     { cwd: repo, env, encoding: 'utf8' },
   )
   assert.equal(tooling.status, 0, tooling.stderr)
-  assert.equal(tooling.stderr, '', 'base advancement selects tooling without fallback')
+  assert.equal(
+    tooling.stderr,
+    `tooling lane: run (pull-request base advanced past event base ${delivered.pull_request.base.sha})\n`,
+    'base advancement selects tooling without fallback',
+  )
 
   change(['apps/fixture-web/src/main.ts'], [], 'unrelated')
   const unrelated = list(repo, env, '--coverage-plan')
