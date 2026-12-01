@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createApp } from './app'
 import { DEMO_EMAIL, DEMO_PASSWORD } from './seed/demo-data'
 import { isAllowedMcpResumeUrl, resetIdentityTickets } from './services/mcp-identity-ticket'
@@ -143,6 +143,30 @@ describe('MCP identity ticket', () => {
       expect(await redeemed.json()).toMatchObject({ email: DEMO_EMAIL })
     },
   )
+
+  it('returns a generic 503 without issuing a ticket if the generation lookup fails', async () => {
+    const app = createApp()
+    const env = createMemoryEnv()
+    const cookie = await loginAs(app, env)
+    const read = env.DB.batch.bind(env.DB)
+    const batch = vi
+      .spyOn(env.DB, 'batch')
+      .mockImplementationOnce(read)
+      .mockRejectedValueOnce(new Error('private D1 failure'))
+
+    const response = await app.request(
+      `/api/mcp-identity/ticket?resume=${encodeURIComponent(RESUME)}`,
+      { headers: { cookie } },
+      env,
+    )
+    expect(batch).toHaveBeenCalledTimes(2)
+    expect(response.status).toBe(503)
+    expect(response.headers.get('location')).toBeNull()
+    expect(await response.json()).toEqual({
+      error: { code: 'INTERNAL_ERROR', message: 'Internal error' },
+      requestId: expect.any(String),
+    })
+  })
 
   it('Bearer sk_ is not a session and cannot mint a ticket', async () => {
     const app = createApp()

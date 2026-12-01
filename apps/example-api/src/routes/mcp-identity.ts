@@ -4,7 +4,12 @@ import { authorizeHostedPrincipal } from '@kit/auth/snapshot'
 import { AppError } from '@kit/core'
 import { createMiddleware } from 'hono/factory'
 import * as z from 'zod'
-import { authErrorResponses, invalidRequest, validationErrorResponse } from '../lib/openapi'
+import {
+  authErrorResponses,
+  errorResponse,
+  invalidRequest,
+  validationErrorResponse,
+} from '../lib/openapi'
 import { corsAllowlist } from '../lib/session-env'
 import { authorization } from '../middleware/authorization'
 import {
@@ -48,6 +53,7 @@ const startTicket = createRoute({
   request: { query: ticketQuery },
   responses: {
     302: { description: 'Redirect to MCP authorize with ticket, or to /login' },
+    503: errorResponse('Authorization unavailable'),
     ...validationErrorResponse,
     ...authErrorResponses,
   },
@@ -73,7 +79,10 @@ mcpIdentityRoutes.openapi(startTicket, async (c) => {
     db: c.env.DB,
     principal: { userId: session.subject },
   })
-  if (account.status !== 'allowed') throw AppError.unauthorized()
+  if (account.status === 'unavailable') {
+    throw new AppError('INTERNAL_ERROR', 'Authorization unavailable', 503)
+  }
+  if (account.status === 'denied') throw AppError.unauthorized()
 
   const ticket = await mintIdentityTicket({
     userId: session.subject,
