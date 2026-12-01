@@ -1,10 +1,15 @@
 import { createRoute, OpenAPIHono } from '@hono/zod-openapi'
 import { parseBearer } from '@kit/auth'
-import { isAccountActive } from '@kit/auth/repos/account-state'
+import { authorizeHostedPrincipal } from '@kit/auth/snapshot'
 import { AppError } from '@kit/core'
 import { createMiddleware } from 'hono/factory'
 import * as z from 'zod'
-import { authErrorResponses, invalidRequest, validationErrorResponse } from '../lib/openapi'
+import {
+  authErrorResponses,
+  errorResponse,
+  invalidRequest,
+  validationErrorResponse,
+} from '../lib/openapi'
 import { corsAllowlist } from '../lib/session-env'
 import { authorization } from '../middleware/authorization'
 import {
@@ -48,6 +53,7 @@ const startTicket = createRoute({
   request: { query: ticketQuery },
   responses: {
     302: { description: 'Redirect to MCP authorize with ticket, or to /login' },
+    503: errorResponse('Authorization unavailable'),
     ...validationErrorResponse,
     ...authErrorResponses,
   },
@@ -69,8 +75,18 @@ mcpIdentityRoutes.openapi(startTicket, async (c) => {
     return c.redirect(login.toString(), 302)
   }
 
+  const account = await authorizeHostedPrincipal({
+    db: c.env.DB,
+    principal: { userId: session.subject },
+  })
+  if (account.status === 'unavailable') {
+    throw new AppError('INTERNAL_ERROR', 'Authorization unavailable', 503)
+  }
+  if (account.status === 'denied') throw AppError.unauthorized()
+
   const ticket = await mintIdentityTicket({
     userId: session.subject,
+    credentialGeneration: account.principal.credentialGeneration,
     ...(session.email ? { email: session.email } : {}),
   })
   resume.searchParams.set('mcp_identity_ticket', ticket)
@@ -103,10 +119,12 @@ mcpIdentityRoutes.openapi(
     if (!identity) {
       throw AppError.unauthorized('Invalid or expired identity ticket')
     }
-    try {
-      if (!(await isAccountActive(c.get('db')!, identity.userId))) throw AppError.unauthorized()
-    } catch {
-      throw AppError.unauthorized()
+    const account = await authorizeHostedPrincipal({
+      db: c.env.DB,
+      principal: { userId: identity.userId, credentialGeneration: identity.credentialGeneration },
+    })
+    if (account.status !== 'allowed') {
+      throw AppError.unauthorized('Invalid or expired identity ticket')
     }
     return c.json({
       userId: identity.userId,

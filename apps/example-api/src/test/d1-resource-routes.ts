@@ -53,7 +53,7 @@ export async function measureResources(record: Set<string>) {
 
   onTestFinished(resetIdentityTickets)
   const resume = 'http://127.0.0.1:8788/authorize?client_id=c1&state=s1'
-  const minted = await probe('GET /api/mcp-identity/ticket', 1, {
+  const minted = await probe('GET /api/mcp-identity/ticket', 2, {
     path: `/api/mcp-identity/ticket?resume=${encodeURIComponent(resume)}`,
     status: 302,
   })

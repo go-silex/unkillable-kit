@@ -5918,6 +5918,16 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "Authorization unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
           }
         }
       }
