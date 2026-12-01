@@ -163,6 +163,44 @@ describe('postMessage', () => {
     expect(h.fake.of('users.lookupByEmail')).toHaveLength(0)
   })
 
+  it('opens the linked DM when the App email exceeds the lookup cap', async () => {
+    const h = await setup()
+    h.sqlite
+      .prepare(
+        "INSERT INTO slack_user_links (installation_id, org_id, user_id, team_id, issuer, subject, slack_user_id, created_at, updated_at) VALUES (?, ?, ?, 'T1', 'https://slack.com', 'UOIDC', 'UOIDC', ?, ?)",
+      )
+      .run(h.ref.installationId, ACTOR.orgId, ACTOR.userId, T0, T0)
+    h.fake.on('conversations.open', { body: { ok: true, channel: { id: 'D987' } } })
+    h.fake.on('chat.postMessage', delivered('D987'))
+    const address = {
+      kind: 'user' as const,
+      user: { id: ACTOR.userId, email: 'x'.repeat(321), emailVerified: false },
+    }
+    expect(await h.slack.postMessage({ ...h.input, address, message: { text: 'Hello' } })).toEqual({
+      status: 'ok',
+      value: { channelId: 'D987', ts: '1712345678.012345' },
+    })
+    expect(h.fake.of('users.info')).toHaveLength(0)
+    expect(h.fake.of('users.lookupByEmail')).toHaveLength(0)
+    expect(h.fake.of('conversations.open')[0]?.form).toEqual({ users: 'UOIDC' })
+  })
+
+  it('refuses an unlinked email over the lookup cap without a provider call', async () => {
+    const h = await setup()
+    const address = {
+      kind: 'user' as const,
+      user: { id: ACTOR.userId, email: 'x'.repeat(321), emailVerified: true },
+    }
+    expect(await h.slack.postMessage({ ...h.input, address, message: { text: 'Hello' } })).toEqual({
+      status: 'permanent',
+      code: 'destination_invalid',
+    })
+    expect(h.fake.of('users.lookupByEmail')).toHaveLength(0)
+    expect(h.fake.of('users.info')).toHaveLength(0)
+    expect(h.fake.of('conversations.open')).toHaveLength(0)
+    expect(h.fake.of('chat.postMessage')).toHaveLength(0)
+  })
+
   it('makes no further Slack call once a disconnect commits during the attempt', async () => {
     const h = await setup()
     h.sqlite
