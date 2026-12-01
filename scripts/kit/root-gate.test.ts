@@ -1550,34 +1550,26 @@ function coveragePlan() {
     const invoke = () =>
       command(fixture, env, process.execPath, ['run', 'validate:full', '--', '--coverage-plan'])
     const plan = (inventory: string[]) => {
-      writeFileSync(listing, `apps/example-api\n${inventory.join('\n')}\n`)
+      writeFileSync(listing, ['apps/example-api', ...inventory, ''].join('\n'))
       const result = invoke()
       requireSuccess(result)
       return JSON.parse(result.stdout) as { id: string; workspaces: string[] }[]
     }
-    const packages = [
-      'packages/shared',
+    const inventory = [
+      'apps/shared',
+      'packages/ui',
       'packages/zeta',
-      'packages/alpha',
-      'packages/beta',
-      'packages/gamma',
-      'packages/delta',
-      'packages/epsilon',
-      'packages/eta',
-      'packages/theta',
+      'packages/flows',
+      'packages/auth',
+      'packages/tasks',
     ]
-    const apps = ['apps/shared', 'apps/unknown-product', 'apps/another']
-    const inventory = [apps[0], ...packages.slice(0, 5), apps[1], ...packages.slice(5), apps[2]]
+    // At 120 s total, LPT balances these into 60 s bins, breaking the 10 s tie in bar order.
     const expected = [
-      { id: 'packages-1', workspaces: [packages[0], packages[3], packages[6]] },
-      { id: 'packages-2', workspaces: [packages[1], packages[4], packages[7]] },
-      { id: 'packages-3', workspaces: [packages[2], packages[5], packages[8]] },
-      { id: 'apps__shared', workspaces: [apps[0]] },
-      { id: 'apps__unknown-product', workspaces: [apps[1]] },
-      { id: 'apps__another', workspaces: [apps[2]] },
+      { id: 'coverage-1', workspaces: ['apps/shared', 'packages/auth', 'packages/tasks'] },
+      { id: 'coverage-2', workspaces: ['packages/ui', 'packages/zeta', 'packages/flows'] },
     ]
     const actual = plan(inventory)
-    assert.deepEqual(actual, expected, 'groups preserve package order and isolate every app')
+    assert.deepEqual(actual, expected, 'Kit Apps and Packages share bins in bar order')
     assert.deepEqual(plan(inventory), actual, 'identical inventory produces an identical plan')
     const planned = actual.flatMap((group) => group.workspaces)
     assert.deepEqual(
@@ -1588,24 +1580,20 @@ function coveragePlan() {
     assert.equal(new Set(planned).size, inventory.length)
     assert.equal(existsSync(join(fixture, 'effects.txt')), false, 'planning must not execute tasks')
 
-    for (const [count, sizes] of [
-      [0, []],
-      [1, [1]],
-      [4, [4]],
-      [5, [3, 2]],
-      [8, [4, 4]],
-      [9, [3, 3, 3]],
-    ] as [number, number[]][]) {
-      const groups = plan([...packages.slice(0, count), apps[0]])
-      assert.deepEqual(
-        groups
-          .filter((group) => group.id.startsWith('packages-'))
-          .map((group) => group.workspaces.length),
-        sizes,
-        `package group cap at ${count} packages`,
-      )
-      assert.deepEqual(groups.at(-1), { id: 'apps__shared', workspaces: [apps[0]] })
-    }
+    assert.deepEqual(plan([]), [], 'a partitioned App alone produces no ordinary group')
+    const ninetySeconds = [
+      'packages/auth',
+      'apps/starter-api',
+      'packages/changelog',
+      'packages/notifications',
+      'packages/zeta',
+    ]
+    // The four measured workspaces total 80 s, so only a 10 s fallback crosses 90 s at +1.
+    assert.deepEqual(plan(ninetySeconds), [{ id: 'coverage-1', workspaces: ninetySeconds }])
+    assert.deepEqual(plan([...ninetySeconds, 'packages/types']), [
+      { id: 'coverage-1', workspaces: ['packages/auth'] },
+      { id: 'coverage-2', workspaces: [...ninetySeconds.slice(1), 'packages/types'] },
+    ])
 
     for (const [flag, value] of [
       ['COVERAGE_ONLY', 'apps/shared'],
@@ -1995,6 +1983,17 @@ function partitionVitest() {
       assert.deepEqual([...grouped, ...declared.keys()].sort(), bar.sort())
       assert.equal(new Set(grouped).size, grouped.length)
       assertInvalidDeclarations(partitionFile)
+      const retired = productApps[0]
+      const remaining = productApps.slice(1).map((ws, i) => `${ws} ${i + 3}`)
+      writeFileSync(partitionFile, remaining.join('\n'))
+      const retiredGroups = invoke('--coverage-plan')
+      requireSuccess(retiredGroups)
+      const groups = JSON.parse(retiredGroups.stdout) as { id: string; workspaces: string[] }[]
+      assert.deepEqual(
+        groups.filter(({ workspaces }) => workspaces.includes(retired)),
+        [{ id: retired.replace('/', '__'), workspaces: [retired] }],
+        'retiring a Product partition returns the App to its own job',
+      )
       rmSync(productConfig, { recursive: true })
       for (const ws of productApps) rmSync(join(fixture, ws), { recursive: true })
     }

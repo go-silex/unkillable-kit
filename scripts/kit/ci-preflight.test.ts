@@ -748,7 +748,7 @@ function coverageReceiptStaging() {
 
   const ordinary = 'root-coverage-packages__example.json'
   const partitioned = 'root-coverage-apps__example-api.json'
-  const group = 'root-coverage-123-1-packages-1'
+  const group = 'root-coverage-123-1-coverage-1'
   const merge = 'root-coverage-123-1-merge-apps__example-api'
   for (const [inputs, expected] of [
     [[], []],
