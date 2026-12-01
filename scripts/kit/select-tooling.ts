@@ -59,7 +59,7 @@ function git(args: string[]): string {
 // root-relative TS call must use kitRoot; fixture path bases are not checkout inputs.
 // An unbounded checkout lookup cannot prove any changed path irrelevant.
 const checkoutCall = /\b(?:join|resolve)\s*\(\s*kitRoot\b/g
-const literalArguments = /^((?:\s*,\s*(?:'[^'\\\r\n]+'|"[^"\\\r\n]+"|`[^`\\$\r\n]+`"))+)\s*,?\s*\)/
+const literalArguments = /^((?:\s*,\s*(?:'[^'\\\r\n]+'|"[^"\\\r\n]+"|`[^`\\$\r\n]+`))+)\s*,?\s*\)/
 
 function checkoutReferences(text: string, matches: (ref: string) => boolean): boolean {
   for (const call of text.matchAll(checkoutCall)) {

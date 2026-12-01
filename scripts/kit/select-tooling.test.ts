@@ -758,6 +758,22 @@ try {
   put('apps/demo/migrations/0001_init.sql', 'changed')
   head = commit('file under the referenced directory')
   assert.equal(select('--base', beforeChange, '--head', head), 0, 'file under directory runs')
+  // Split the identifier so that this file's own source is not a checkout reference: the
+  // real-suite scan above reads it too.
+  const checkoutVar = 'kitRoot'
+  // A template literal without interpolation names its path, like a quoted string.
+  put(
+    'scripts/kit/test-live-template.ts',
+    `readdirSync(join(${checkoutVar}, \`docs/live/templates\`))\n`,
+  )
+  beforeChange = commit('template literal reference')
+  put('docs/live/templates/notes.md', 'changed')
+  head = commit('file under the template literal directory')
+  assert.equal(select('--base', beforeChange, '--head', head), 0, 'template literal path runs')
+  beforeChange = head
+  put('docs/live/unrelated.md', 'changed')
+  head = commit('beside the template literal directory')
+  assert.equal(select('--base', beforeChange, '--head', head), SKIP, 'template sibling skips')
   env.GITHUB_REPOSITORY = 'product'
   put('config/product/inheritance.json', JSON.stringify({ upstreamCommit: base }))
   const productBase = head
@@ -862,8 +878,6 @@ try {
     else assert.equal(result.status, expected, `product PR: ${path}`)
   }
   git('checkout', '-q', '--detach', prBase)
-  // Split the identifier here so this test's source is not itself a dynamic checkout reference.
-  const checkoutVar = 'kitRoot'
   put('scripts/kit/test-dynamic-input.ts', `readFileSync(join(${checkoutVar}, inputPath))\n`)
   const dynamicBase = commit('computed checkout input')
   put('docs/product/fixture-notes.md', 'changed beside a computed checkout input')
@@ -872,6 +886,22 @@ try {
     0,
     'computed input runs',
   )
+  // On a Product pull request too, a template literal bounds the read to its path; an
+  // interpolated one bounds nothing.
+  for (const [input, path, expected] of [
+    ['`docs/product/fixture-templates`', 'docs/product/fixture-templates/notes.md', 0],
+    ['`docs/product/fixture-templates`', 'docs/product/fixture-notes.md', SKIP],
+    [`\`docs/\${x}\``, 'docs/product/fixture-notes.md', 0],
+  ] as const) {
+    git('checkout', '-q', '--detach', prBase)
+    put('scripts/kit/test-template-input.ts', `readdirSync(join(${checkoutVar}, ${input}))\n`)
+    const inputBase = commit(`checkout input ${input}`)
+    put(path, 'changed beside a template input')
+    const result = pullRequest(inputBase, commit(`${path} beside ${input}`))
+    if (expected === SKIP)
+      assertDecision(result, 'skip', 'no matching changed paths; checked 1 path(s)')
+    else assert.equal(result.status, expected, `template input ${input}: ${path}`)
+  }
   // A tooling exception that the base already holds keeps the lane for any change.
   const excepted = proposal(
     'config/product/zero-edit-exceptions.json',
