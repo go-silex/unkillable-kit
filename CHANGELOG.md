@@ -4,6 +4,8 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+## unkillable-kit/v0.22.0 — 2026-12-01
+
 ### CI
 
 - Root `CI` coverage packs the unpartitioned Kit-owned workspaces into jobs of about 90 seconds
