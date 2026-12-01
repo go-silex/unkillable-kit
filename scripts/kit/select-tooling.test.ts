@@ -886,12 +886,13 @@ try {
     0,
     'computed input runs',
   )
-  // On a Product pull request too, a template literal bounds the read to its path; an
-  // interpolated one bounds nothing.
+  // On a Product pull request too, a template literal bounds the read to its path; one with an
+  // interpolation or an escape bounds nothing.
   for (const [input, path, expected] of [
     ['`docs/product/fixture-templates`', 'docs/product/fixture-templates/notes.md', 0],
     ['`docs/product/fixture-templates`', 'docs/product/fixture-notes.md', SKIP],
     [`\`docs/\${x}\``, 'docs/product/fixture-notes.md', 0],
+    ['`docs/product/fixture-\\u0074emplates`', 'docs/product/fixture-templates/notes.md', 0],
   ] as const) {
     git('checkout', '-q', '--detach', prBase)
     put('scripts/kit/test-template-input.ts', `readdirSync(join(${checkoutVar}, ${input}))\n`)
