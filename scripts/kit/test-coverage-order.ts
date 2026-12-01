@@ -16,8 +16,9 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
+import { coverageCacheClearReason } from './invalidate-vitest-cache'
 import { hermeticGitEnv } from './lib/hermetic-git'
-import { dispatchCoverage } from './test-coverage'
+import { coverageSlots, dispatchCoverage } from './test-coverage'
 
 const ROOT = resolve(import.meta.dirname, '../..')
 const RUNNER = 'scripts/kit/test-coverage.ts'
@@ -121,6 +122,7 @@ async function run(): Promise<void> {
   function makeTree(...extra: string[]): string {
     const tree = join(TMP, `t${++nextTree}`)
     copy(tree, RUNNER)
+    copy(tree, 'scripts/kit/invalidate-vitest-cache.ts')
     copy(tree, 'scripts/kit/root-gate-enrollment.ts')
     copy(tree, 'scripts/kit/lib/kit-apps.ts')
     copy(tree, 'scripts/kit/lib/jsonc-strict.ts')
@@ -466,14 +468,15 @@ async function run(): Promise<void> {
   })
 
   const local = { ci: false, part: false, cpus: 16 }
-  for (const [mode, policy, expectedSlots] of [
-    ['CI', { ...local, ci: true }, 1],
-    ['15 CPUs', { ...local, cpus: 15 }, 1],
-    ['coverage part', { ...local, part: true }, 1],
-    ['16 CPUs outside CI', local, 2],
-    ['24 CPUs outside CI', { ...local, cpus: 24 }, 2],
+  for (const [mode, policy, expectedSlots, why] of [
+    ['CI', { ...local, ci: true }, 1, 'CI'],
+    ['15 CPUs', { ...local, cpus: 15 }, 1, '15 CPUs, fewer than 16'],
+    ['coverage part', { ...local, part: true }, 1, 'coverage part'],
+    ['16 CPUs outside CI', local, 2, '16 CPUs, outside CI'],
+    ['24 CPUs outside CI', { ...local, cpus: 24 }, 2, '24 CPUs, outside CI'],
   ] as const) {
     await test(`${mode}: starts in tier order with at most ${expectedSlots} in flight`, async () => {
+      assert.deepEqual(coverageSlots(policy), { slots: expectedSlots, why })
       const order = kit.slice(0, 4)
       const release = Promise.withResolvers<void>()
       const starts: string[] = []
@@ -495,17 +498,104 @@ async function run(): Promise<void> {
     })
   }
 
-  await test('failed and throwing workspaces leave the rest runnable but fail coverage', async () => {
-    const order = kit.slice(0, 4)
-    const starts: string[] = []
-    const ok = await dispatchCoverage(order, local, async (dir) => {
-      starts.push(dir)
-      if (dir === order[0]) return false
-      if (dir === order[1]) throw new Error('simulated workspace error')
-      return true
+  for (const [failure, fail] of [
+    ['returns false', () => false],
+    [
+      'throws',
+      () => {
+        throw new Error('simulated workspace error')
+      },
+    ],
+  ] as const) {
+    await test(`a workspace that ${failure} fails coverage without skipping later workspaces`, async () => {
+      const order = kit.slice(0, 4)
+      const starts: string[] = []
+      const ok = await dispatchCoverage(order, local, async (dir) => {
+        starts.push(dir)
+        return dir === order[0] ? fail() : true
+      })
+      assert.equal(ok, false)
+      assert.deepEqual(starts, order)
     })
-    assert.equal(ok, false)
-    assert.deepEqual(starts, order)
+  }
+
+  function markedCache() {
+    const root = makeTree()
+    const cache = join(root, 'node_modules/.vitest-cache')
+    const metadata = join(cache, '_metadata.json')
+    put(cache, 'old-module.js', 'export {}')
+    output(bun(root, 'scripts/kit/invalidate-vitest-cache.ts', {}))
+    return { root, cache, metadata }
+  }
+
+  test('cache preparation distinguishes a marked, old, current, and absent cache', () => {
+    const marker = readFileSync(markedCache().metadata, 'utf8')
+    const valid = '{"lockfileHash":"12345678"}'
+    assert.equal(coverageCacheClearReason(marker, 2, 1), 'marked by bun install')
+    assert.equal(coverageCacheClearReason(valid, 1, 2), 'bun.lock is newer than the cache metadata')
+    assert.equal(coverageCacheClearReason(valid, 2, 2), undefined)
+    assert.equal(coverageCacheClearReason(valid, 2, undefined), undefined)
+    assert.equal(coverageCacheClearReason(undefined, 1, 2), undefined)
+  })
+
+  await test('parallel coverage clears an install marker before either Vitest start sees it', async () => {
+    async function simulate(prepare: boolean) {
+      const { root, cache, metadata } = markedCache()
+      const modules: string[] = []
+      const currentHash = '12345678'
+      let starts = 0
+      let clears = 0
+      const ok = await dispatchCoverage(
+        kit.slice(0, 2),
+        local,
+        async (_dir, name) => {
+          const before = existsSync(metadata)
+            ? (JSON.parse(readFileSync(metadata, 'utf8')).lockfileHash as string)
+            : undefined
+          // Both starters read the initial hash before either can clear or rewrite it.
+          starts++
+          await Promise.resolve()
+          assert.equal(starts, 2)
+          if (before !== undefined && before !== currentHash) {
+            clears++
+            rmSync(cache, { recursive: true, force: true })
+          }
+          if (before !== currentHash)
+            put(cache, '_metadata.json', JSON.stringify({ lockfileHash: currentHash }))
+          put(cache, `${name}.js`, 'export {}')
+          modules.push(join(cache, `${name}.js`))
+          return true
+        },
+        prepare ? root : undefined,
+      )
+      assert.equal(ok, true)
+      assert.equal(starts, 2)
+      assert.equal(existsSync(join(cache, 'old-module.js')), false)
+      return { clears, missing: modules.filter((module) => !existsSync(module)).length }
+    }
+
+    assert.deepEqual(await simulate(true), { clears: 0, missing: 0 })
+    const control = await simulate(false)
+    assert.ok(control.clears >= 1, 'control: a concurrent start clears the cache')
+    assert.equal(control.missing, 1, 'control: a starter deletes another starter’s module')
+  })
+
+  await test('sequential coverage leaves cache invalidation and streaming to Vitest', async () => {
+    const { root, metadata } = markedCache()
+    const marker = readFileSync(metadata, 'utf8')
+    assert.equal(
+      await dispatchCoverage(
+        kit.slice(0, 2),
+        { ...local, ci: true },
+        async (_dir, _name, buffer) => {
+          assert.equal(buffer, undefined)
+          assert.equal(readFileSync(metadata, 'utf8'), marker)
+          return true
+        },
+        root,
+      ),
+      true,
+    )
   })
 
   await test('same-named App and Package never write their shared report directory together', async () => {

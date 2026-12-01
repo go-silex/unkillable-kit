@@ -1,8 +1,10 @@
 import { type ChildProcess, spawn, spawnSync } from 'node:child_process'
 import {
+  closeSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readdirSync,
   readFileSync,
   rmSync,
@@ -261,6 +263,27 @@ async function runAndLog(command: string[], cwd: string, log: string): Promise<b
   return ok && teeOk
 }
 
+type BufferedOutput = (text: string) => void
+
+function runBuffered(
+  command: string[],
+  cwd: string,
+  log: string,
+  buffer: BufferedOutput,
+): Promise<boolean> {
+  const fd = openSync(log, 'a')
+  try {
+    const child = spawn(command[0], command.slice(1), {
+      cwd,
+      env: { ...process.env, PWD: cwd },
+      stdio: ['inherit', fd, fd],
+    })
+    return exited(child, (error) => buffer(`${command[0]}: ${error.message}`))
+  } finally {
+    closeSync(fd)
+  }
+}
+
 function coverageCommand(
   dir: string,
   ownsProduct: Ownership,
@@ -288,19 +311,29 @@ function coverageCommand(
   return command
 }
 
-async function runWorkspace(dir: string, name: string, command: string[]): Promise<boolean> {
+async function runWorkspace(
+  dir: string,
+  name: string,
+  command: string[],
+  buffer?: BufferedOutput,
+): Promise<boolean> {
   const cwd = join(ROOT, dir)
   const temp = mkdtempSync(join(process.env.TMPDIR || '/tmp', 'kit-coverage-'))
   const log = join(temp, 'run.log')
   try {
     writeFileSync(log, '', { mode: 0o600 })
-    const ok = await runAndLog(command, cwd, log)
-    if (
-      spawnSync('grep', ['-Fq', 'Excluding it from coverage.', log], {
-        stdio: ['ignore', 'ignore', 'inherit'],
-      }).status === 0
-    ) {
-      console.error(`✗ ${name} silently excluded a file from coverage`)
+    const ok = buffer
+      ? await runBuffered(command, cwd, log, buffer)
+      : await runAndLog(command, cwd, log)
+    if (buffer) buffer(readFileSync(log, 'utf8'))
+    const excluded = spawnSync('grep', ['-Fq', 'Excluding it from coverage.', log], {
+      stdio: ['ignore', 'ignore', buffer ? 'pipe' : 'inherit'],
+      encoding: 'utf8',
+    })
+    if (buffer && excluded.stderr) buffer(excluded.stderr)
+    if (excluded.status === 0) {
+      const reportError = buffer ?? console.error
+      reportError(`✗ ${name} silently excluded a file from coverage`)
       return false
     }
     return ok
@@ -309,11 +342,7 @@ async function runWorkspace(dir: string, name: string, command: string[]): Promi
   }
 }
 
-export async function dispatchCoverage(
-  order: readonly string[],
-  { ci, part, cpus }: { ci: boolean; part: boolean; cpus: number },
-  run: (dir: string, name: string) => Promise<boolean>,
-): Promise<boolean> {
+export function coverageSlots({ ci, part, cpus }: { ci: boolean; part: boolean; cpus: number }) {
   const slots = part || ci || cpus < PARALLEL_COVERAGE_MIN_CPUS ? 1 : PARALLEL_COVERAGE_SLOTS
   const why = part
     ? 'coverage part'
@@ -322,28 +351,57 @@ export async function dispatchCoverage(
       : slots === 1
         ? `${cpus} CPUs, fewer than ${PARALLEL_COVERAGE_MIN_CPUS}`
         : `${cpus} CPUs, outside CI`
+  return { slots, why }
+}
+
+export async function dispatchCoverage(
+  order: readonly string[],
+  policy: Parameters<typeof coverageSlots>[0],
+  run: (dir: string, name: string, buffer?: BufferedOutput) => Promise<boolean>,
+  cacheRoot?: string,
+): Promise<boolean> {
+  const { slots, why } = coverageSlots(policy)
   console.log(
     `coverage: ${slots === 1 ? 'one workspace' : `${slots} workspaces`} at a time (${why})`,
   )
+  const parallel = slots > 1
+  if (parallel && order.length > 1 && cacheRoot !== undefined) {
+    // The dependency-free Kit inventory must still run when only this file is copied.
+    const { prepareParallelCoverageCache } = await import('./invalidate-vitest-cache')
+    prepareParallelCoverageCache(cacheRoot)
+  }
 
   // Canonical reports use basenames. A same-named App and Package must not write together.
-  const active = slots > 1 ? new Map<string, Promise<void>>() : undefined
+  const active = parallel ? new Map<string, Promise<void>>() : undefined
   let next = 0
   let failed = false
-  async function runOne(dir: string, name: string) {
-    console.log(
-      `\n════════════════════════════════════════\n coverage: ${name} (${dir})\n════════════════════════════════════════`,
-    )
+  async function runSafely(dir: string, name: string, buffer?: BufferedOutput) {
     try {
-      if (await run(dir, name)) {
-        console.log(`✓ ${name}`)
-        return
-      }
+      return await run(dir, name, buffer)
     } catch (error) {
-      console.error(error instanceof Error ? error.message : String(error))
+      const reportError = buffer ?? console.error
+      reportError(error instanceof Error ? error.message : String(error))
+      return false
     }
-    console.error(`✗ ${name} FAILED`)
-    failed = true
+  }
+  async function runOne(dir: string, name: string) {
+    const banner = `\n════════════════════════════════════════\n coverage: ${name} (${dir})\n════════════════════════════════════════`
+    const block = parallel ? [banner] : undefined
+    const buffer: BufferedOutput | undefined = block
+      ? (text) => {
+          if (text) block.push(text.endsWith('\n') ? text.slice(0, -1) : text)
+        }
+      : undefined
+    if (block) console.log(`coverage: ${name} started`)
+    else console.log(banner)
+    const ok = await runSafely(dir, name, buffer)
+    const outcome = ok ? `✓ ${name}` : `✗ ${name} FAILED`
+    if (block) {
+      block.push(outcome)
+      console.log(block.join('\n'))
+    } else if (ok) console.log(outcome)
+    else console.error(outcome)
+    if (!ok) failed = true
   }
   async function worker() {
     while (next < order.length) {
@@ -373,7 +431,9 @@ async function runCoverage(order: string[], ownsProduct: Ownership): Promise<voi
   const ok = await dispatchCoverage(
     order,
     { ci: Boolean(CI), part: Boolean(part), cpus: availableParallelism() },
-    (dir, name) => runWorkspace(dir, name, coverageCommand(dir, ownsProduct, part, blob)),
+    (dir, name, buffer) =>
+      runWorkspace(dir, name, coverageCommand(dir, ownsProduct, part, blob), buffer),
+    ROOT,
   )
   console.log('')
   spawnSync(

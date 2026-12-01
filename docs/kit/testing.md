@@ -84,6 +84,8 @@ outside CI, Vitest keeps its defaults. Coverage parts and their merge use the sa
 Outside CI with at least 16 logical CPUs, `test:coverage` runs two workspaces at a time,
 heaviest tier first, each still one monolithic Vitest run under its floors; CI and smaller
 machines stay sequential to limit contention with Vitest workers and the pre-push tooling lane.
+Vitest's report lock fails runs that share a reports directory: use distinct directories or
+set `CI=1` for local coverage; on cgroup v1 the CPU count can miss a parent quota.
 Root lint checks the dedicated Vitest config or the Vite fallback without loading it. It
 reports a missing config in a Vitest workspace, a missing shared setting or `fileParallelism: false`
 (which forces one worker). Kit findings fail lint; Product findings warn without failing it.
@@ -98,6 +100,8 @@ modules built against the old tree, so an import resolved to the old version wou
 install. Every `bun install`, including `--frozen-lockfile` and the worktree setup, therefore runs
 the root `postinstall` (`scripts/kit/invalidate-vitest-cache.ts`). It removes nothing: it gives the
 cache metadata a lockfile hash that no lockfile has, so the next Vitest start clears the cache.
+A two-slot coverage run clears the cache once before Vitest starts if metadata is marked by
+an install or `bun.lock` is newer than the metadata.
 After an install, a local run matches a clean one without a manual removal, at the cost of one run
 without cached modules, and a run already in progress keeps the modules it reads. A Product
 inherits the script and the `postinstall` with the Kit upgrade. A run before the install still

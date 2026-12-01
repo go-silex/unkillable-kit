@@ -121,6 +121,7 @@ function setup(fixtureRoot: string) {
   for (const path of [
     'scripts/kit/check-lock-provenance.ts',
     'scripts/kit/check-release-age-excludes.ts',
+    'scripts/kit/invalidate-vitest-cache.ts',
     'scripts/kit/lib/jsonc-strict.ts',
     'scripts/kit/lib/kit-apps.ts',
     'scripts/kit/resolve-tree-identity.ts',

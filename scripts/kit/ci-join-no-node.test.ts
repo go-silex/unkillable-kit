@@ -104,6 +104,7 @@ function fixture(): CheckoutIdentity {
     'scripts/kit/check-lock-provenance.ts',
     'scripts/kit/check-release-age-excludes.ts',
     'scripts/kit/inheritance-preflight.ts',
+    'scripts/kit/invalidate-vitest-cache.ts',
     'scripts/kit/lib/jsonc-strict.ts',
     'scripts/kit/lib/kit-apps.ts',
     'scripts/kit/lib/physical-path.ts',

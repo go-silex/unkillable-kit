@@ -1884,6 +1884,10 @@ function partitionVitest() {
       join(kitScripts, 'test-coverage.ts'),
       join(fixture, 'scripts/kit/test-coverage.ts'),
     )
+    copyFileSync(
+      join(kitScripts, 'invalidate-vitest-cache.ts'),
+      join(fixture, 'scripts/kit/invalidate-vitest-cache.ts'),
+    )
     const pkgPath = join(fixture, 'package.json')
     const manifest = JSON.parse(readFileSync(pkgPath, 'utf8'))
     manifest.workspaces = ['apps/*', 'packages/*']
