@@ -427,6 +427,7 @@ function scannerPolicyIsReviewed() {
     'check-agents-adr-hygiene.ts:AGENTS_ADR_MODE': 'd: only fail changes the warn default.',
     'extract-dry-run.ts:OLDPWD': 'a: captures the caller directory before extraction.',
     'extract-dry-run.ts:PWD': 'b: shell working-directory bookkeeping.',
+    'test-coverage.ts:CI': 'd: nonempty forces sequential coverage.',
     'test-coverage.ts:PWD': 'a: set to the coverage runner root.',
     'check-deps-guard.ts:GITHUB_TOKEN': 'e: reads it only in the standalone --repo/--pr mode.',
     'promote-deploy.ts:GITHUB_OUTPUT': 'e: --check returns before writing workflow outputs.',

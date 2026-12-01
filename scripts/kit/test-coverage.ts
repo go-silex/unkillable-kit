@@ -10,12 +10,17 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs'
+import { availableParallelism } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 
 const ROOT = resolve(import.meta.dirname, '../..')
 const SELF = 'scripts/kit/test-coverage.ts'
 const EXT_FILE = 'config/product/coverage-order.txt'
 const PARTITIONS_FILE = 'config/product/coverage-partitions.txt'
+
+// Keep smaller machines sequential: each local Vitest uses all but one CPU, beside the pre-push tooling lane.
+const PARALLEL_COVERAGE_MIN_CPUS = 16
+const PARALLEL_COVERAGE_SLOTS = 2
 
 // Tier declarations only fix run order; manifest discovery fixes membership.
 const COVERAGE_HIGH = ['packages/auth', 'packages/core', 'apps/starter-api', 'apps/example-api']
@@ -304,24 +309,72 @@ async function runWorkspace(dir: string, name: string, command: string[]): Promi
   }
 }
 
-async function runCoverage(order: string[], ownsProduct: Ownership): Promise<void> {
-  const { COVERAGE_PART: part, COVERAGE_BLOB: blob } = process.env
-  console.log('→ Cleaning coverage/')
-  rmSync('coverage', { recursive: true, force: true })
-  mkdirSync('coverage', { recursive: true })
+export async function dispatchCoverage(
+  order: readonly string[],
+  { ci, part, cpus }: { ci: boolean; part: boolean; cpus: number },
+  run: (dir: string, name: string) => Promise<boolean>,
+): Promise<boolean> {
+  const slots = part || ci || cpus < PARALLEL_COVERAGE_MIN_CPUS ? 1 : PARALLEL_COVERAGE_SLOTS
+  const why = part
+    ? 'coverage part'
+    : ci
+      ? 'CI'
+      : slots === 1
+        ? `${cpus} CPUs, fewer than ${PARALLEL_COVERAGE_MIN_CPUS}`
+        : `${cpus} CPUs, outside CI`
+  console.log(
+    `coverage: ${slots === 1 ? 'one workspace' : `${slots} workspaces`} at a time (${why})`,
+  )
+
+  // Canonical reports use basenames. A same-named App and Package must not write together.
+  const active = slots > 1 ? new Map<string, Promise<void>>() : undefined
+  let next = 0
   let failed = false
-  for (const dir of order) {
-    const name = basename(dir)
+  async function runOne(dir: string, name: string) {
     console.log(
       `\n════════════════════════════════════════\n coverage: ${name} (${dir})\n════════════════════════════════════════`,
     )
-    if (await runWorkspace(dir, name, coverageCommand(dir, ownsProduct, part, blob)))
-      console.log(`✓ ${name}`)
-    else {
-      console.error(`✗ ${name} FAILED`)
-      failed = true
+    try {
+      if (await run(dir, name)) {
+        console.log(`✓ ${name}`)
+        return
+      }
+    } catch (error) {
+      console.error(error instanceof Error ? error.message : String(error))
+    }
+    console.error(`✗ ${name} FAILED`)
+    failed = true
+  }
+  async function worker() {
+    while (next < order.length) {
+      const dir = order[next]
+      const name = basename(dir)
+      const previous = active?.get(name)
+      if (previous) {
+        await previous
+        continue
+      }
+      next++
+      const task = runOne(dir, name)
+      active?.set(name, task)
+      await task
+      active?.delete(name)
     }
   }
+  await Promise.all(Array.from({ length: Math.min(slots, order.length) }, worker))
+  return !failed
+}
+
+async function runCoverage(order: string[], ownsProduct: Ownership): Promise<void> {
+  const { CI, COVERAGE_PART: part, COVERAGE_BLOB: blob } = process.env
+  console.log('→ Cleaning coverage/')
+  rmSync('coverage', { recursive: true, force: true })
+  mkdirSync('coverage', { recursive: true })
+  const ok = await dispatchCoverage(
+    order,
+    { ci: Boolean(CI), part: Boolean(part), cpus: availableParallelism() },
+    (dir, name) => runWorkspace(dir, name, coverageCommand(dir, ownsProduct, part, blob)),
+  )
   console.log('')
   spawnSync(
     process.execPath,
@@ -333,7 +386,7 @@ async function runCoverage(order: string[], ownsProduct: Ownership): Promise<voi
     { stdio: 'inherit' },
   )
   console.log('')
-  if (failed) refuse('test-coverage: FAILED (see thresholds / failing suites above)')
+  if (!ok) refuse('test-coverage: FAILED (see thresholds / failing suites above)')
   console.log(
     'test-coverage: OK\nHTML reports: coverage/<package>/index.html\nOpen e.g.:  coverage/example-api/index.html',
   )
@@ -381,9 +434,11 @@ async function main(): Promise<void> {
   else await runCoverage(order, ownsProduct)
 }
 
-try {
-  await main()
-} catch (error) {
-  console.error(error instanceof Error ? error.message : String(error))
-  process.exitCode = 1
+if (import.meta.main) {
+  try {
+    await main()
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error))
+    process.exitCode = 1
+  }
 }

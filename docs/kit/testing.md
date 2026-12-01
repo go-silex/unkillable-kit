@@ -81,6 +81,9 @@ in `hermetic-git`) are outside the inventory.
 
 Workspace Vitest configs use the shared `ciMaxWorkers` setting: CI uses all available CPUs;
 outside CI, Vitest keeps its defaults. Coverage parts and their merge use the same App config.
+Outside CI with at least 16 logical CPUs, `test:coverage` runs two workspaces at a time,
+heaviest tier first, each still one monolithic Vitest run under its floors; CI and smaller
+machines stay sequential to limit contention with Vitest workers and the pre-push tooling lane.
 Root lint checks the dedicated Vitest config or the Vite fallback without loading it. It
 reports a missing config in a Vitest workspace, a missing shared setting or `fileParallelism: false`
 (which forces one worker). Kit findings fail lint; Product findings warn without failing it.

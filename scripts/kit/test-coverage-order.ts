@@ -17,6 +17,7 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { hermeticGitEnv } from './lib/hermetic-git'
+import { dispatchCoverage } from './test-coverage'
 
 const ROOT = resolve(import.meta.dirname, '../..')
 const RUNNER = 'scripts/kit/test-coverage.ts'
@@ -35,14 +36,21 @@ let passed = 0
 let failed = 0
 let nextTree = 0
 
-function test(name: string, run: () => void, suffix = ''): void {
-  try {
-    run()
+function test(name: string, run: () => void | Promise<void>, suffix = '') {
+  function pass() {
     console.log(`  PASS: ${name}${suffix}`)
     passed++
-  } catch (error) {
+  }
+  function fail(error: unknown) {
     console.error(`  FAIL: ${name}`, error)
     failed++
+  }
+  try {
+    const pending = run()
+    if (pending) return pending.then(pass, fail)
+    pass()
+  } catch (error) {
+    fail(error)
   }
 }
 
@@ -106,7 +114,7 @@ function check(
   )
 }
 
-function run(): void {
+async function run(): Promise<void> {
   const kitOrder = output(bun(ROOT, RUNNER, { COVERAGE_LIST_KIT: '1' }))
   assert.ok(kitOrder, 'kit seam printed nothing')
   const kit = kitOrder.split('\n')
@@ -425,27 +433,95 @@ function run(): void {
     assert.equal(readFileSync(join(nodeLess, 'coverage/keep'), 'utf8'), 'preexisting\n')
   })
 
-  test('coverage starts each workspace in the listed execution order', () => {
+  test('coverage parts keep start order and fail only the workspace that logged an exclusion', () => {
     const tree = makeTree('apps/acme-api')
     put(tree, orderFile, 'high apps/acme-api')
     const tool = 'bin/bunx'
-    put(tree, tool, '#!/bin/sh\nprintf "%s\\n" "$PWD" >> "$TRACE"')
+    put(
+      tree,
+      tool,
+      '#!/bin/sh\nprintf "%s\\n" "$PWD" >> "$TRACE"\ncase "$PWD" in */packages/auth) echo "Excluding it from coverage." ;; esac',
+    )
     chmodSync(join(tree, tool), 0o700)
     copy(tree, 'scripts/kit/print-coverage-summary.ts')
     const trace = join(tree, 'trace')
     const listed = output(bun(tree, RUNNER, { COVERAGE_LIST_ONLY: '1' })).split('\n')
-    output(
-      bun(tree, RUNNER, {
-        COVERAGE_PART: '1/2',
-        COVERAGE_BLOB: join(tree, 'result.json'),
-        PATH: `${join(tree, 'bin')}:${env.PATH ?? ''}`,
-        TRACE: trace,
-      }),
-    )
+    const result = bun(tree, RUNNER, {
+      COVERAGE_PART: '1/2',
+      COVERAGE_BLOB: join(tree, 'result.json'),
+      PATH: `${join(tree, 'bin')}:${env.PATH ?? ''}`,
+      TRACE: trace,
+    })
+    assert.equal(result.status, 1, `${result.stdout}\n${result.stderr}`)
+    assert.match(result.stdout, /coverage: one workspace at a time \(coverage part\)/)
+    assert.deepEqual(result.stderr.match(/^✗ .*$/gm), [
+      '✗ auth silently excluded a file from coverage',
+      '✗ auth FAILED',
+    ])
+    assert.match(result.stderr, /test-coverage: FAILED/)
     assert.equal(
       readFileSync(trace, 'utf8'),
       `${listed.map((workspace) => join(tree, workspace)).join('\n')}\n`,
     )
+  })
+
+  const local = { ci: false, part: false, cpus: 16 }
+  for (const [mode, policy, expectedSlots] of [
+    ['CI', { ...local, ci: true }, 1],
+    ['15 CPUs', { ...local, cpus: 15 }, 1],
+    ['coverage part', { ...local, part: true }, 1],
+    ['16 CPUs outside CI', local, 2],
+    ['24 CPUs outside CI', { ...local, cpus: 24 }, 2],
+  ] as const) {
+    await test(`${mode}: starts in tier order with at most ${expectedSlots} in flight`, async () => {
+      const order = kit.slice(0, 4)
+      const release = Promise.withResolvers<void>()
+      const starts: string[] = []
+      let active = 0
+      let peak = 0
+      const pending = dispatchCoverage(order, policy, async (dir) => {
+        starts.push(dir)
+        peak = Math.max(peak, ++active)
+        await release.promise
+        active--
+        return true
+      })
+      const initial = starts.slice()
+      release.resolve()
+      assert.equal(await pending, true)
+      assert.deepEqual(initial, order.slice(0, expectedSlots))
+      assert.deepEqual(starts, order)
+      assert.equal(peak, expectedSlots)
+    })
+  }
+
+  await test('failed and throwing workspaces leave the rest runnable but fail coverage', async () => {
+    const order = kit.slice(0, 4)
+    const starts: string[] = []
+    const ok = await dispatchCoverage(order, local, async (dir) => {
+      starts.push(dir)
+      if (dir === order[0]) return false
+      if (dir === order[1]) throw new Error('simulated workspace error')
+      return true
+    })
+    assert.equal(ok, false)
+    assert.deepEqual(starts, order)
+  })
+
+  await test('same-named App and Package never write their shared report directory together', async () => {
+    const order = ['packages/auth', 'apps/auth', 'packages/core']
+    const release = Promise.withResolvers<void>()
+    const starts: string[] = []
+    const pending = dispatchCoverage(order, local, async (dir) => {
+      starts.push(dir)
+      await release.promise
+      return true
+    })
+    const initial = starts.slice()
+    release.resolve()
+    assert.equal(await pending, true)
+    assert.deepEqual(initial, ['packages/auth'])
+    assert.deepEqual(starts, order)
   })
 
   const links = makeTree()
@@ -456,7 +532,7 @@ function run(): void {
 }
 
 try {
-  run()
+  await run()
   console.log(`\ncoverage-order self-test: ${passed} passed, ${failed} failed`)
   if (failed) process.exitCode = 1
 } finally {
