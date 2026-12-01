@@ -90,12 +90,13 @@ describe('installation flow', () => {
     ['another session', { ...ACTOR, sessionId: 'session-b' }],
     ['another User', { ...ACTOR, userId: 'user-b' }],
     ['another Organization', { ...ACTOR, orgId: 'org-b' }],
-  ])('refuses a state bound to %s and burns it', async (_label, other) => {
+  ])('refuses a state bound to %s and leaves it to its owner', async (_label, other) => {
     const h = await createHarness()
     const state = await begin(h)
     expect(await complete(h, state, other)).toEqual({ status: 'permanent', code: 'flow_invalid' })
-    expect(await complete(h, state)).toEqual({ status: 'permanent', code: 'flow_invalid' })
     expect(h.fake.calls).toHaveLength(0)
+    h.fake.on('oauth.v2.access', oauthAccess())
+    expect((await complete(h, state)).status).toBe('ok')
   })
 
   it('refuses a state presented for another purpose', async () => {
@@ -204,5 +205,31 @@ describe('installation flow', () => {
     })
     expect(h.fake.of('auth.revoke')).toHaveLength(0)
     expect(h.audit.map((e) => e.action)).toEqual(['slack.connected'])
+  })
+
+  it('refuses an earlier first-install flow once another committed, even after its disconnection', async () => {
+    const h = await createHarness()
+    const earlier = await begin(h)
+    const view = await install(h)
+    h.fake.on('auth.revoke', { body: { ok: true, revoked: true } })
+    const input = { ...view, actorUserId: ACTOR.userId }
+    expect((await h.slack.disconnect(input)).status).toBe('ok')
+    h.fake.on('oauth.v2.access', oauthAccess())
+    expect(await complete(h, earlier)).toEqual({ status: 'permanent', code: 'flow_invalid' })
+    expect(await h.slack.installation(ACTOR.orgId)).toBeNull()
+    expect(h.fake.of('oauth.v2.access')).toHaveLength(1)
+  })
+
+  it('persists no provider text that echoes the credential', async () => {
+    const h = await createHarness()
+    const scope = `${oauthAccess().body.scope},${GENERATED.botCredential},extra:scope`
+    await install(h, ACTOR, { scope })
+    const dump = dumpSlackTables(h.sqlite)
+    expect(dump).not.toContain(GENERATED.botCredential)
+    expect(dump).not.toContain('extra:scope')
+    const state = await begin(h)
+    h.fake.on('oauth.v2.access', oauthAccess({ team: { id: 'T1', name: GENERATED.botCredential } }))
+    expect(await complete(h, state)).toEqual({ status: 'permanent', code: 'invalid_response' })
+    expect(dumpSlackTables(h.sqlite)).not.toContain(GENERATED.botCredential)
   })
 })

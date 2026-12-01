@@ -1,4 +1,4 @@
-import { and, eq, lte } from 'drizzle-orm'
+import { and, eq, isNull, lte } from 'drizzle-orm'
 import * as z from 'zod'
 import { settle } from './bot'
 import { BOT_SCOPES, SLACK_ID } from './config'
@@ -9,7 +9,7 @@ import {
   slackInstallations,
   slackOAuthTransactions,
 } from './drizzle-schema'
-import { classifyProviderError, permanent } from './failures'
+import { classifyProviderError, EXCHANGE_CONFIG, EXCHANGE_FLOW, permanent } from './failures'
 import { callSlack } from './http'
 import { type SlackContext, sealedWrite } from './store'
 import type { SlackFailure, SlackOutcome, SlackSessionActor } from './types'
@@ -28,15 +28,6 @@ const access = z.object({
 })
 type Granted = z.infer<typeof access>
 
-const FLOW_CODES = new Set(['invalid_code', 'code_already_used', 'code_expired'])
-const CONFIG_CODES = new Set([
-  'bad_client_secret',
-  'bad_redirect_uri',
-  'invalid_client_id',
-  'invalid_grant_type',
-  'oauth_authorization_url_mismatch',
-])
-
 /** After state consumption a failure needs a new user flow: never a replay of the code. */
 export function final(failure: SlackFailure): SlackFailure {
   return permanent(failure.code, failure.providerCode)
@@ -44,8 +35,8 @@ export function final(failure: SlackFailure): SlackFailure {
 
 /** Exchange answers specific to the authorization code; everything else is classified as usual. */
 export function exchangeFailure(error: string): SlackFailure {
-  if (FLOW_CODES.has(error)) return permanent('flow_invalid', error)
-  if (CONFIG_CODES.has(error)) return permanent('configuration_invalid', error)
+  if (EXCHANGE_FLOW.has(error)) return permanent('flow_invalid', error)
+  if (EXCHANGE_CONFIG.has(error)) return permanent('configuration_invalid', error)
   return final(classifyProviderError(error))
 }
 
@@ -68,6 +59,9 @@ async function exchange(ctx: SlackContext, code: string): Promise<SlackOutcome<G
   const granted = access.safeParse(body)
   if (!granted.success) return permanent('invalid_response')
   if (granted.data.app_id !== expectedAppId) return permanent('configuration_invalid')
+  // Persisted metadata never carries the credential, even if a malformed answer echoes it.
+  if (granted.data.team.name.includes(granted.data.access_token))
+    return permanent('invalid_response')
   const scopes = new Set(granted.data.scope.split(','))
   if (!BOT_SCOPES.every((scope) => scopes.has(scope))) return permanent('missing_scope')
   return { status: 'ok', value: granted.data }
@@ -86,7 +80,8 @@ function fields(granted: Granted, now: number) {
     teamName: granted.team.name,
     appId: granted.app_id,
     botUserId: granted.bot_user_id,
-    grantedScopesJson: JSON.stringify(granted.scope.split(',').sort()),
+    // Only the requested scopes are recorded: unrecognized provider text is never persisted.
+    grantedScopesJson: JSON.stringify([...BOT_SCOPES].sort()),
     status: 'active' as const,
     statusReason: null,
     updatedAt: now,
@@ -107,22 +102,27 @@ async function firstInstall(
     generation: 1,
   })
   const now = ctx.options.now()
-  const rows = await sealedWrite(() =>
-    ctx.db
-      .insert(t)
-      .values({
-        id,
-        orgId,
-        teamId,
-        generation: 1,
-        tokenCiphertextJson: sealed,
-        createdAt: now,
-        ...fields(granted, now),
-      })
-      .returning(),
+  const tx = slackOAuthTransactions
+  const written = await sealedWrite(() =>
+    ctx.db.batch([
+      ctx.db
+        .insert(t)
+        .values({
+          id,
+          orgId,
+          teamId,
+          generation: 1,
+          tokenCiphertextJson: sealed,
+          createdAt: now,
+          ...fields(granted, now),
+        })
+        .returning(),
+      // Other first-install flows of this Organization can no longer commit after this one.
+      ctx.db.delete(tx).where(and(eq(tx.orgId, orgId), isNull(tx.installationId))),
+    ]),
   )
-  if (rows === 'unique') return conflict(ctx, orgId, teamId)
-  return { status: 'ok', value: rows[0]! }
+  if (written === 'unique') return conflict(ctx, orgId, teamId)
+  return { status: 'ok', value: written[0][0]! }
 }
 
 /** Same ID, `generation+1`, new envelope; fenced on the generation seen when the flow began. */

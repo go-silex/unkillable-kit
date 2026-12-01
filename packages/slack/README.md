@@ -20,17 +20,19 @@ Server-only Slack capability for one deployment: an Organization connects one Sl
 
 ## Guarantees
 
-- The bot credential never reaches D1, audit events, outcomes or logs in plaintext. D1 holds only the envelope, bound by its AAD to the deployment, Organization, installation, workspace, generation and key ID.
-- `state` and `nonce` are stored as SHA-256 hashes, are single-use, expire after 600 s and are bound to the session, User, Organization and purpose.
+- The bot credential never reaches D1, audit events, outcomes or logs in plaintext. D1 holds only the envelope, bound by its AAD to the deployment, Organization, installation, workspace, generation and key ID. Only the requested scopes are recorded, and `providerCode` carries only Slack codes documented for the methods called (else `unknown_error`).
+- `state` and `nonce` are stored as SHA-256 hashes, expire after 600 s and are consumed once, only by the session, User, Organization and purpose that opened them; a foreign presentation is refused without consuming the state.
 - Enterprise Grid, a workspace already connected to another Organization, an App other than `expectedAppId`, an expiring credential and missing scopes are refused. A refused credential is never revoked, since it may belong to the legitimate connection.
-- A reinstallation keeps the installation ID and increments its generation. Every write is fenced on the generation, so an older callback or Slack answer never replaces or revokes a newer one.
+- A reinstallation keeps the installation ID and increments its generation. Every write is fenced on the generation, so an older callback or Slack answer never replaces or revokes a newer one. A first installation cancels the Organization's other pending first-installation flows.
 - An OIDC link requires a valid RS256 signature from Slack's JWKS, the issuer, a single audience, `azp`, time bounds, the nonce, the subject and a workspace claim equal to the installation's. The flow asks for `openid` only.
 - Email matching needs `emailVerified: true`. A match is a 300 s hint, revalidated with `users.info` before each use; an outage never counts as a validation.
 - `invalid_auth` suspends the installation as `disconnecting` with `auth_indeterminate` and keeps the envelope for an admin revocation. `token_revoked`, `account_inactive` and `token_expired` mark it `revoked` and drop the envelope.
-- Disconnection first marks the installation `disconnecting`, which disables sends, then calls `auth.revoke`. Only `revoked: true` or a proven unusable credential deletes the installation; an outage or inconclusive answer keeps it `disconnecting` until an admin retries. Nothing retries on its own.
+- Disconnection first marks the installation `disconnecting`, which disables sends: every bot call rechecks that its generation is still active, so an attempt already under way makes no further call. It then calls `auth.revoke`. Only `revoked: true` or a proven unusable credential deletes the installation and every pending flow of the Organization; an outage or inconclusive answer keeps it `disconnecting` until an admin retries. Nothing retries on its own.
 
 ## Known limits
 
+- The active-generation recheck precedes each bot call; a request already sent to Slack when a disconnect commits is not recalled.
+- A DM attempt whose email lookup is under way when the User's OIDC link commits may still address the email-matched Slack User; the next attempt uses the link.
 - If every key that sealed a `disconnecting` envelope is lost, the Package cannot revoke it (`secret_unavailable`). An operator revokes the App in Slack, then deletes the row.
 - The `openid`-only workspace claim is proven against the fake provider of the tests, not yet against a real Slack token (go-silex/unkillable-kit#419).
 

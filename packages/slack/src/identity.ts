@@ -49,8 +49,16 @@ function owned(
   )
 }
 
+/** Drops this generation's hint only: an older attempt never removes a newer generation's hint. */
 export async function dropEmailHint(ctx: SlackContext, access: BotAccess, userId: string) {
-  await ctx.db.delete(slackEmailMatches).where(owned(slackEmailMatches, access, userId))
+  await ctx.db
+    .delete(slackEmailMatches)
+    .where(
+      and(
+        owned(slackEmailMatches, access, userId),
+        eq(slackEmailMatches.generation, access.ref.generation),
+      ),
+    )
 }
 
 /** Positive hint only, fenced on the active installation at this generation. */

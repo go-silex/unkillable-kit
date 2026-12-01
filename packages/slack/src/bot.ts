@@ -80,6 +80,10 @@ export async function botCall(
   method: SlackMethod,
   body: SlackBody,
 ): Promise<SlackResponse> {
+  // A suspension or disconnect committed since `openBot` stops every later call of the attempt.
+  const current = await installationAt(ctx.db, access.ref)
+  if (current?.status !== 'active')
+    return { kind: 'failure', failure: permanent('installation_unavailable') }
   const response = await callSlack(
     ctx.options.fetch,
     method,

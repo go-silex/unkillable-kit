@@ -131,8 +131,8 @@ describe('provider diagnostics', () => {
     ['invalid_blocks', 'permanent', 'payload_invalid'],
     ['invalid_arguments', 'permanent', 'payload_invalid'],
     ['no_text', 'permanent', 'payload_invalid'],
-    ['unfamiliar_012', 'permanent', 'provider_error'],
-    ['x'.repeat(64), 'permanent', 'provider_error'],
+    ['invalid_cursor', 'permanent', 'provider_error'],
+    ['team_access_not_granted', 'permanent', 'provider_error'],
   ])('classifies %s as %s/%s', (providerCode, status, code) => {
     expect(classifyProviderError(providerCode)).toEqual({ status, code, providerCode })
   })
@@ -144,7 +144,10 @@ describe('provider diagnostics', () => {
     'with whitespace',
     'a'.repeat(65),
     GENERATED.botCredential,
-  ])('scrubs malformed provider code %#', (raw) => {
+    // Well-formed but undocumented: a hex secret echoed as an error code must not leave.
+    crypto.randomUUID().replaceAll('-', ''),
+    'unfamiliar_error',
+  ])('scrubs malformed or undocumented provider code %#', (raw) => {
     expect(classifyProviderError(raw)).toEqual({
       status: 'permanent',
       code: 'provider_error',

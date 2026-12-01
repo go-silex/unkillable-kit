@@ -116,8 +116,8 @@ export async function moveInstallation(
 }
 
 /**
- * Terminates a non-active connection of this generation: its links, email hints and pending
- * transactions go with it in one batch, and the workspace becomes free again.
+ * Terminates a non-active connection of this generation: its links, email hints and every
+ * pending transaction of the Organization go with it in one batch, and the workspace becomes free.
  */
 export async function purgeInstallation(
   ctx: SlackContext,
@@ -141,9 +141,7 @@ export async function purgeInstallation(
   )
   const tx = slackOAuthTransactions
   const [, , , removed] = await db.batch([
-    db
-      .delete(tx)
-      .where(and(eq(tx.installationId, ref.installationId), eq(tx.orgId, ref.orgId), fence)),
+    db.delete(tx).where(and(eq(tx.orgId, ref.orgId), fence)),
     db.delete(slackEmailMatches).where(and(owned(slackEmailMatches), fence)),
     db.delete(slackUserLinks).where(and(owned(slackUserLinks), fence)),
     db

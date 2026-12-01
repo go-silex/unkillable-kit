@@ -137,7 +137,7 @@ describe('disconnect', () => {
     [
       'unknown refusal',
       { body: { ok: false, error: 'unfamiliar_error' } },
-      { status: 'permanent', code: 'provider_error', providerCode: 'unfamiliar_error' },
+      { status: 'permanent', code: 'provider_error', providerCode: 'unknown_error' },
     ],
   ] as const)(
     'retains the disabled credential on %s and revokes only on explicit retry',

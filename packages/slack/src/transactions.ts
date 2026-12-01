@@ -1,4 +1,3 @@
-import { timingSafeEqualHex } from '@kit/auth'
 import { and, eq, lte } from 'drizzle-orm'
 import { STATE_TTL_MS } from './config'
 import { type SlackOAuthTransactionRow, slackOAuthTransactions } from './drizzle-schema'
@@ -54,8 +53,9 @@ export async function openTransaction(
 }
 
 /**
- * Atomic single use: the row is deleted whoever presents it, then judged. A replayed, expired,
- * foreign-session, foreign-User, foreign-Organization or wrong-purpose state yields `null`.
+ * Atomic single use by its owner: only the session, User, Organization and purpose that opened
+ * the state can delete it, so a foreign presentation neither consumes nor burns it. A replayed,
+ * foreign or expired state yields `null`.
  */
 export async function consumeTransaction(
   ctx: SlackContext,
@@ -66,19 +66,15 @@ export async function consumeTransaction(
   if (!STATE.test(state)) return null
   const [row] = await ctx.db
     .delete(tx)
-    .where(eq(tx.stateHash, await sha256Hex(ctx.options.crypto, state)))
+    .where(
+      and(
+        eq(tx.stateHash, await sha256Hex(ctx.options.crypto, state)),
+        eq(tx.purpose, purpose),
+        eq(tx.orgId, actor.orgId),
+        eq(tx.userId, actor.userId),
+        eq(tx.sessionBindingHash, await sessionBinding(ctx, actor.sessionId)),
+      ),
+    )
     .returning()
-  if (!row) return null
-  const now = ctx.options.now()
-  const sameSession = await timingSafeEqualHex(
-    row.sessionBindingHash,
-    await sessionBinding(ctx, actor.sessionId),
-  )
-  const valid =
-    sameSession &&
-    row.purpose === purpose &&
-    row.orgId === actor.orgId &&
-    row.userId === actor.userId &&
-    now < row.expiresAt
-  return valid ? row : null
+  return row !== undefined && ctx.options.now() < row.expiresAt ? row : null
 }

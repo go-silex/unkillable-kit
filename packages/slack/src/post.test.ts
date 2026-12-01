@@ -155,6 +155,28 @@ describe('postMessage', () => {
     ])
   })
 
+  it('makes no further Slack call once a disconnect commits during the attempt', async () => {
+    const h = await setup()
+    h.sqlite
+      .prepare(
+        "INSERT INTO slack_user_links (installation_id, org_id, user_id, team_id, issuer, subject, slack_user_id, created_at, updated_at) VALUES (?, ?, ?, 'T1', 'https://slack.com', 'UOIDC', 'UOIDC', ?, ?)",
+      )
+      .run(h.ref.installationId, ACTOR.orgId, ACTOR.userId, T0, T0)
+    h.fake.on('conversations.open', () => {
+      h.sqlite
+        .prepare(
+          "UPDATE slack_installations SET status = 'disconnecting', status_reason = 'revocation_requested'",
+        )
+        .run()
+      return { body: { ok: true, channel: { id: 'D987' } } }
+    })
+    expect(await h.slack.postMessage({ ...h.input, address: userAddress })).toEqual({
+      status: 'permanent',
+      code: 'installation_unavailable',
+    })
+    expect(h.fake.of('chat.postMessage')).toHaveLength(0)
+  })
+
   it('refuses to open a DM if the current User is unmapped', async () => {
     const h = await setup()
     h.fake.on('users.lookupByEmail', { body: { ok: false, error: 'users_not_found' } })

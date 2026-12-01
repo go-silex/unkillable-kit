@@ -175,19 +175,23 @@ describe('Slack User authorization', () => {
   })
 
   it.each([
-    ['expired', ACTOR, T0 + 600_000],
-    ['from another session', { ...ACTOR, sessionId: 'session-b' }, T0],
-    ['from another User', { ...ACTOR, userId: 'user-b' }, T0],
-    ['from another Organization', { ...ACTOR, orgId: 'org-b' }, T0],
-  ])('refuses state %s before the token exchange', async (_label, actor, now) => {
+    ['expired', ACTOR, T0 + 600_000, 0],
+    ['from another session', { ...ACTOR, sessionId: 'session-b' }, T0, 1],
+    ['from another User', { ...ACTOR, userId: 'user-b' }, T0, 1],
+    ['from another Organization', { ...ACTOR, orgId: 'org-b' }, T0, 1],
+  ])('refuses state %s before the token exchange', async (_label, actor, now, kept) => {
     const h = await createHarness()
     await install(h)
     const { state } = await begin(h)
     h.clock.now = now
     expect(await complete(h, state, actor)).toEqual(flowInvalid)
-    expect(await complete(h, state)).toEqual(flowInvalid)
     expect(h.fake.of(tokenMethod)).toEqual([])
     expectNoLink(h)
+    // Only its owner consumes a state; a foreign presentation leaves it pending.
+    const pending = h.sqlite
+      .prepare("SELECT COUNT(*) AS n FROM slack_oauth_transactions WHERE purpose = 'user_link'")
+      .get() as { n: number }
+    expect(pending.n).toBe(kept)
   })
 
   it.each([

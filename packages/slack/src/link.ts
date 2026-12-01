@@ -1,4 +1,4 @@
-import { and, eq, sql } from 'drizzle-orm'
+import { and, eq, exists, sql } from 'drizzle-orm'
 import { OIDC_ISSUER } from './config'
 import {
   type SlackInstallationRow,
@@ -35,6 +35,17 @@ export async function completeUserLink(
   const now = ctx.options.now()
   const i = slackInstallations
   const { subject, teamId } = identity.value
+  // The explicit link takes precedence: this User's email hint goes first, so a failure after
+  // the link commits cannot leave an unaudited link behind.
+  await ctx.db
+    .delete(slackEmailMatches)
+    .where(
+      and(
+        eq(slackEmailMatches.installationId, ref.installationId),
+        eq(slackEmailMatches.orgId, ref.orgId),
+        eq(slackEmailMatches.userId, actor.userId),
+      ),
+    )
   const written = await ctx.db.all(sql`INSERT INTO slack_user_links
     (installation_id, org_id, user_id, team_id, issuer, subject, slack_user_id, created_at, updated_at)
     SELECT ${ref.installationId}, ${ref.orgId}, ${actor.userId}, ${teamId}, ${OIDC_ISSUER},
@@ -47,16 +58,6 @@ export async function completeUserLink(
       slack_user_id = excluded.slack_user_id, updated_at = excluded.updated_at
     RETURNING user_id`)
   if (written.length !== 1) return permanent('installation_unavailable')
-  // The explicit link takes precedence; the email hint of this User is no longer used.
-  await ctx.db
-    .delete(slackEmailMatches)
-    .where(
-      and(
-        eq(slackEmailMatches.installationId, ref.installationId),
-        eq(slackEmailMatches.orgId, ref.orgId),
-        eq(slackEmailMatches.userId, actor.userId),
-      ),
-    )
   await ctx.emit({
     action: 'slack.user_linked',
     orgId: ref.orgId,
@@ -82,6 +83,20 @@ export async function unlinkUser(
     return permanent('identity_unavailable')
   if (!(await installationAt(ctx.db, ref))) return permanent('installation_unavailable')
   const { db } = ctx
+  // Both deletes hold only while this generation is current: a stale unlink never touches the
+  // links or hints of a newer generation.
+  const current = exists(
+    db
+      .select({ one: sql`1` })
+      .from(slackInstallations)
+      .where(
+        and(
+          eq(slackInstallations.id, ref.installationId),
+          eq(slackInstallations.orgId, ref.orgId),
+          eq(slackInstallations.generation, ref.generation),
+        ),
+      ),
+  )
   const [removed] = await db.batch([
     db
       .delete(slackUserLinks)
@@ -90,6 +105,7 @@ export async function unlinkUser(
           eq(slackUserLinks.installationId, ref.installationId),
           eq(slackUserLinks.orgId, ref.orgId),
           eq(slackUserLinks.userId, input.userId),
+          current,
         ),
       )
       .returning({ userId: slackUserLinks.userId }),
@@ -100,9 +116,12 @@ export async function unlinkUser(
           eq(slackEmailMatches.installationId, ref.installationId),
           eq(slackEmailMatches.orgId, ref.orgId),
           eq(slackEmailMatches.userId, input.userId),
+          current,
         ),
       ),
   ])
+  if (removed.length === 0 && !(await installationAt(db, ref)))
+    return permanent('installation_unavailable')
   // An email hint is not an explicit consent: only a removed link is audited.
   if (removed.length === 1)
     await ctx.emit({
