@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { ACTOR, createHarness, install, T0 } from './test/harness'
+import type { SlackBlock } from './types'
 
 const email = 'member@example.test'
 const user = { id: ACTOR.userId, email, emailVerified: true }
@@ -33,6 +34,17 @@ function input(h: Awaited<ReturnType<typeof setup>>, name: string) {
     address: { kind: 'channel' as const, slackChannelId: 'C123', mention: { user, name } },
     message: { text: 'Hello' },
   }
+}
+function full(last: SlackBlock): SlackBlock[] {
+  return [...Array.from({ length: 49 }, (): SlackBlock => ({ type: 'divider' })), last]
+}
+
+function linkOidc(h: Awaited<ReturnType<typeof setup>>) {
+  h.sqlite
+    .prepare(
+      "INSERT INTO slack_user_links (installation_id, org_id, user_id, team_id, issuer, subject, slack_user_id, created_at, updated_at) VALUES (?, ?, ?, 'T1', 'https://slack.com', 'UOIDC', 'UOIDC', ?, ?)",
+    )
+    .run(h.ref.installationId, ACTOR.orgId, ACTOR.userId, T0, T0)
 }
 
 describe('mention wire seals', () => {
@@ -78,5 +90,118 @@ describe('mention wire seals', () => {
       }),
     ).toMatchObject({ status: 'permanent', code: 'payload_invalid' })
     expect(h.fake.of('chat.postMessage')).toHaveLength(0)
+  })
+  it('neutralizes a broadcast in a fallback name without forcing verbatim', async () => {
+    const h = await setup()
+    h.fake.on('chat.postMessage', delivered)
+    const blocks = full({
+      type: 'section',
+      text: { type: 'mrkdwn', text: 'Hi', verbatim: false },
+    })
+    const unverified = { user: { ...user, emailVerified: false }, name: 'Ops @here' }
+    expect(
+      await h.slack.postMessage({
+        ...h.ref,
+        address: { kind: 'channel', slackChannelId: 'C123', mention: unverified },
+        message: { text: 'Hello', blocks },
+      }),
+    ).toMatchObject({ status: 'ok' })
+    const body = JSON.stringify(h.fake.of('chat.postMessage')[0]?.json)
+    expect(body).toContain('＠here')
+    expect(body).not.toContain('@here')
+    expect(body).toContain('"verbatim":false')
+  })
+
+  it('shows the fallback name when every block is already used', async () => {
+    const h = await setup()
+    h.fake.on('chat.postMessage', delivered)
+    const blocks = full({ type: 'section', text: { type: 'plain_text', text: 'Hi' } })
+    expect(
+      await h.slack.postMessage({
+        ...h.ref,
+        address: {
+          kind: 'channel',
+          slackChannelId: 'C123',
+          mention: { user: { ...user, emailVerified: false }, name: 'Ada' },
+        },
+        message: { text: 'Hello', blocks },
+      }),
+    ).toMatchObject({ status: 'ok' })
+    expect(h.fake.of('chat.postMessage')[0]?.json).toMatchObject({ text: 'Ada Hello' })
+    expect(JSON.stringify(h.fake.of('chat.postMessage')[0]?.json)).not.toContain('<@')
+    expect(h.audit.at(-1)?.action).toBe('slack.mention_unavailable')
+  })
+
+  it('refuses a trimmed or percent-encoded email and accepts a blank one', async () => {
+    const h = await setup()
+    h.fake.on('chat.postMessage', delivered)
+    const send = (mentionUser: typeof user, text: string) =>
+      h.slack.postMessage({
+        ...h.ref,
+        address: {
+          kind: 'channel',
+          slackChannelId: 'C123',
+          mention: { user: mentionUser, name: 'Ada' },
+        },
+        message: { text },
+      })
+    const absent = { ...user, emailVerified: false }
+    expect(await send({ ...absent, email: ` ${email} ` }, `Contact: ${email}.`)).toMatchObject({
+      status: 'permanent',
+      code: 'payload_invalid',
+    })
+    expect(await send(absent, 'See member%40example.test')).toMatchObject({
+      status: 'permanent',
+      code: 'payload_invalid',
+    })
+    expect(h.fake.of('chat.postMessage')).toHaveLength(0)
+    expect(await send({ ...user, email: '   ', emailVerified: false }, 'Hello')).toMatchObject({
+      status: 'ok',
+    })
+    expect(h.fake.of('chat.postMessage')[0]?.json).toMatchObject({ text: 'Ada Hello' })
+  })
+
+  it('posts the name when a cached hint then sees a null profile email', async () => {
+    const h = await setup()
+    h.fake.on('users.lookupByEmail', info('U1', { profile: { email } }))
+    h.fake.on('users.info', info('U1', { profile: { email } }))
+    h.fake.on('users.info', info('U1', { profile: { email: null } }))
+    h.fake.on('chat.postMessage', delivered)
+    h.fake.on('chat.postMessage', delivered)
+    expect(await h.slack.postMessage(input(h, 'Ada'))).toMatchObject({ status: 'ok' })
+    expect(await h.slack.postMessage(input(h, 'Ada'))).toMatchObject({ status: 'ok' })
+    const second = h.fake.of('chat.postMessage').at(-1)?.json
+    expect(second).toMatchObject({ text: 'Ada Hello' })
+    expect(JSON.stringify(second)).not.toContain('<@')
+  })
+
+  it('keeps an @here path in a channel link and a direct-message link', async () => {
+    const href = 'https://app.example.test/docs/@here'
+    const message = {
+      text: `Hello\n<${href}|Open>`,
+      blocks: [
+        { type: 'section' as const, text: { type: 'mrkdwn' as const, text: `<${href}|Open>` } },
+      ],
+    }
+    const h = await setup()
+    linkOidc(h)
+    h.fake.on('chat.postMessage', delivered)
+    h.fake.on('chat.postMessage', delivered)
+    h.fake.on('conversations.open', { body: { ok: true, channel: { id: 'D987' } } })
+    h.fake.on('users.info', info('UOIDC', { profile: { email } }))
+    await h.slack.postMessage({
+      ...h.ref,
+      address: { kind: 'channel', slackChannelId: 'C123' },
+      message,
+    })
+    await h.slack.postMessage({
+      ...h.ref,
+      address: { kind: 'user', user },
+      message,
+    })
+    for (const call of h.fake.of('chat.postMessage')) {
+      expect(JSON.stringify(call.json)).toContain(href)
+      expect(JSON.stringify(call.json)).not.toContain('＠here')
+    }
   })
 })

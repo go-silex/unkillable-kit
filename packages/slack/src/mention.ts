@@ -3,7 +3,8 @@ import * as z from 'zod'
 import { type BotAccess, botCall, invalidResponse, settle } from './bot'
 import { SLACK_ID } from './config'
 import { permanent } from './failures'
-import { resolveIdentity } from './identity'
+import { dropEmailHint, resolveIdentity } from './identity'
+import { sealSlackText } from './notifications'
 import type { SlackContext } from './store'
 import type {
   SlackAuditEvent,
@@ -41,7 +42,9 @@ const activeHuman = z.object({
 
 /** Same `&`, `<` and `>` replacements as `escapeSlackText`. */
 function escapeName(name: string): string {
-  return name.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+  return sealSlackText(
+    name.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;'),
+  )
 }
 
 const EMAIL_SHAPE = /[^\s@]+@[^\s@]+\.[^\s@]+/
@@ -117,7 +120,10 @@ async function mentionLabel(
   mention: SlackMention,
 ): Promise<SlackOutcome<MentionLabel>> {
   const identity = await resolveIdentity(ctx, access, mention.user)
-  if (identity.status !== 'ok') return rejected(identity) ? fallback(mention) : identity
+  if (identity.status !== 'ok') {
+    if (identity.code === 'invalid_response') await dropEmailHint(ctx, access, mention.user.id)
+    return rejected(identity) || identity.code === 'invalid_response' ? fallback(mention) : identity
+  }
   if (identity.value.kind !== 'linked') return fallback(mention)
   const email = identity.value.source === 'email' ? normalizeEmail(mention.user.email ?? '') : null
   const confirmed = await confirmMention(ctx, access, identity.value.slackUserId, email)
@@ -197,9 +203,9 @@ function applyMention(
   const prefixed = prefixText(message.text, label)
   const placed = placeLabel(message.blocks, label, callerBody(message.text))
   const text = prefixed.fitted ? prefixed.text : message.text
-  const visible = placed.placed || (!message.blocks?.length && prefixed.fitted)
-  if (!visible) return { message, visible: false }
+  if (!(placed.placed || prefixed.fitted)) return { message, visible: false }
   const next = placed.blocks === undefined ? { text } : { text, blocks: placed.blocks }
+  const visible = placed.placed || (!message.blocks?.length && prefixed.fitted)
   return { message: next, visible }
 }
 
@@ -218,21 +224,13 @@ function mentionAudit(ref: SlackInstallationRef, label: MentionLabel): SlackAudi
 }
 
 function leaksEmail(email: string | null, value: unknown): boolean {
-  if (!email) return false
-  return JSON.stringify(value).toLowerCase().includes(email.toLowerCase())
-}
-
-const BROADCAST = /@(here|channel|everyone)\b/gi
-
-function sealText(text: string): string {
-  return text
-    .replaceAll('<!', '&lt;!')
-    .replaceAll('<@', '&lt;@')
-    .replace(BROADCAST, (_match, word: string) => `＠${word}`)
+  const needle = normalizeEmail(email ?? '')
+  const raw = JSON.stringify(value).toLowerCase()
+  return needle !== '' && (raw.includes(needle) || raw.replaceAll('%40', '@').includes(needle))
 }
 
 function sealPiece(piece: SlackText): SlackText {
-  return { ...piece, text: sealText(piece.text) }
+  return { ...piece, text: sealSlackText(piece.text) }
 }
 
 function unsafeId(id: string | undefined): boolean {
@@ -254,7 +252,7 @@ function sealBlock(block: SlackBlock): SlackBlock | null {
   if (unsafeId(block.block_id)) return null
   if (block.type === 'divider') return block
   if (block.type === 'header') {
-    const text = sealText(block.text.text)
+    const text = sealSlackText(block.text.text)
     return text.length > 150 ? null : { ...block, text: { ...block.text, text } }
   }
   if (block.type === 'context') {
@@ -266,7 +264,7 @@ function sealBlock(block: SlackBlock): SlackBlock | null {
 
 /** Escapes caller broadcast and user tokens. The typed mention is added afterwards. */
 export function sealCallerMessage(message: SlackMessage): SlackMessage | null {
-  const text = sealText(message.text)
+  const text = sealSlackText(message.text)
   if (text.length > TEXT_MAX) return null
   if (!message.blocks) return { text }
   const blocks: SlackBlock[] = []

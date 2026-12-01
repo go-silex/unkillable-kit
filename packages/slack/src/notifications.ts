@@ -41,6 +41,43 @@ export function escapeSlackText(text: string): string {
     .replace(/@(here|channel|everyone)\b/gi, (_match, word: string) => `＠${word}`)
 }
 
+const BROADCAST = /@(here|channel|everyone)\b/gi
+
+function sealMentions(text: string): string {
+  return text
+    .split(/(https?:\/\/[^\s<>]+)/)
+    .map((part, index) =>
+      index % 2 === 1
+        ? part
+        : part
+            .replaceAll('<!', '&lt;!')
+            .replaceAll('<@', '&lt;@')
+            .replace(BROADCAST, (_match, word: string) => `＠${word}`),
+    )
+    .join('')
+}
+
+function sealLink(token: string): string {
+  const bar = token.indexOf('|')
+  if (bar < 0) return token
+  return `<${token.slice(1, bar)}|${sealMentions(token.slice(bar + 1, -1))}>`
+}
+
+/** Seals mention tokens outside a link target. A validated href stays unchanged. */
+export function sealSlackText(text: string): string {
+  const parts: string[] = []
+  const re = /<https?:\/\/[^>\n]*>/g
+  let last = 0
+  for (const match of text.matchAll(re)) {
+    const start = match.index ?? 0
+    parts.push(sealMentions(text.slice(last, start)))
+    parts.push(sealLink(match[0]))
+    last = start + match[0].length
+  }
+  parts.push(sealMentions(text.slice(last)))
+  return parts.join('')
+}
+
 function allowedLink(href: string, origins: readonly string[]): boolean {
   let url: URL
   try {
