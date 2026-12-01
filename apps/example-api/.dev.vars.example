@@ -12,6 +12,8 @@ BETTER_AUTH_URL=http://localhost:8787
 # SLACK_DEPLOYMENT_ID=example-api
 # SLACK_KEY_ID=current
 # SLACK_KEY=replace-me
+# SLACK_KEY_PREVIOUS_ID=previous
+# SLACK_KEY_PREVIOUS=replace-me
 # SESSION_COOKIE_NAME=kit_session
 # Public email sign-up (SPA /sign-up + BA). Unset / false = invite + admin only.
 # Product forks: leave off unless you want open registration.
