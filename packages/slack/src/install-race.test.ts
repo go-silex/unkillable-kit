@@ -6,6 +6,7 @@ import {
   type Harness,
   install,
   oauthAccess,
+  T0,
 } from './test/harness'
 
 const unavailable = { status: 'permanent', code: 'installation_unavailable' } as const
@@ -91,5 +92,35 @@ describe('installation callbacks racing a newer installation', () => {
     expect(await complete(h, older)).toEqual(flowInvalid)
     expect(rows(h)).toEqual({ installations: [], transactions: [] })
     expect(h.fake.of('oauth.v2.access')).toHaveLength(1)
+  })
+
+  it('does not cancel a newer flow when a refused callback returns', async () => {
+    const h = await createHarness()
+    const older = await begin(h)
+    let newer = ''
+    pauseFirstExchange(h, async () => {
+      await disconnect(h, await install(h))
+      newer = await begin(h)
+    })
+    expect(await complete(h, older)).toEqual(unavailable)
+    h.fake.on('oauth.v2.access', oauthAccess())
+    expect((await complete(h, newer)).status).toBe('ok')
+    expect(rows(h).installations).toHaveLength(1)
+  })
+
+  it('refuses a state whose claim crossed the deadline', async () => {
+    const h = await createHarness()
+    const state = await begin(h)
+    const clock = h.options as { now: () => number }
+    let reads = 0
+    clock.now = () => {
+      reads += 1
+      // Unexpired for the claim, past the 600 s deadline once the claim returns.
+      return reads < 2 ? T0 : T0 + 600_000
+    }
+    h.fake.on('oauth.v2.access', oauthAccess())
+    expect(await complete(h, state)).toEqual(flowInvalid)
+    expect(h.fake.of('oauth.v2.access')).toHaveLength(0)
+    expect(rows(h).transactions).toHaveLength(0)
   })
 })

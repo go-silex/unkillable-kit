@@ -1,4 +1,14 @@
-import { and, eq, getTableColumns, isNotNull, isNull, lte, type SQL, sql } from 'drizzle-orm'
+import {
+  and,
+  eq,
+  exists,
+  getTableColumns,
+  isNotNull,
+  isNull,
+  lte,
+  type SQL,
+  sql,
+} from 'drizzle-orm'
 import * as z from 'zod'
 import { settle } from './bot'
 import { BOT_SCOPES, SLACK_ID } from './config'
@@ -145,8 +155,20 @@ async function firstInstall(
   const written = await sealedWrite(() =>
     ctx.db.batch([
       insertIfClaimed(ctx.db, values, row.stateHash),
-      // Every other first-install flow of this Organization, pending or in flight, ends here.
-      ctx.db.delete(tx).where(and(eq(tx.orgId, orgId), isNull(tx.installationId))),
+      // Only once this batch inserted the installation: a canceled callback must not delete a
+      // newer flow that began after this one was already refused.
+      ctx.db.delete(tx).where(
+        and(
+          eq(tx.orgId, orgId),
+          isNull(tx.installationId),
+          exists(
+            ctx.db
+              .select({ one: sql`1` })
+              .from(t)
+              .where(and(eq(t.id, id), eq(t.orgId, orgId), eq(t.generation, 1))),
+          ),
+        ),
+      ),
     ]),
   )
   if (written === 'unique') return conflict(ctx, orgId, teamId)

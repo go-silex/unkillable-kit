@@ -82,7 +82,8 @@ export async function consumeTransaction(
     )
     .returning()
   if (row === undefined) return null
-  if (now < row.expiresAt) return row
+  // The claim may have crossed the deadline: judge expiry after it, not before the awaits.
+  if (ctx.options.now() < row.expiresAt) return row
   await releaseTransaction(ctx, row)
   return null
 }
