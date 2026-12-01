@@ -108,8 +108,13 @@ export type SlackMessage = Readonly<{
   text: string
   blocks?: readonly SlackBlock[]
 }>
+/** App User reference for one channel mention. A Slack user id is not an address. */
+export type SlackMention = Readonly<{
+  user: SlackUser
+  name: string | null
+}>
 export type SlackAddress =
-  | Readonly<{ kind: 'channel'; slackChannelId: string }>
+  | Readonly<{ kind: 'channel'; slackChannelId: string; mention?: SlackMention }>
   | Readonly<{ kind: 'user'; user: SlackUser }>
 export type SlackReceipt = Readonly<{ channelId: string; ts: string }>
 export type SlackAuditAction =
@@ -120,6 +125,8 @@ export type SlackAuditAction =
   | 'slack.auth_disabled'
   | 'slack.user_linked'
   | 'slack.user_unlinked'
+  | 'slack.user_mentioned'
+  | 'slack.mention_unavailable'
 export type SlackAuditEvent = Readonly<{
   action: SlackAuditAction
   orgId: string

@@ -16,6 +16,13 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   composes them. No App wires the Package yet; routes and the Notification Channel follow in
   go-silex/unkillable-kit#419. The Package adds `jose` as a direct dependency and no Slack SDK.
   Products need no action; to adopt it, add `slack` to the `--modules` list of the schema sync.
+- An Organization channel post can mention an App User (go-silex/unkillable-kit#424, the
+  accepted ADR-0021 amendment). The Channel input carries the App User reference and a display
+  name, reread in the attempt. The Package resolves the OIDC link first, otherwise a verified
+  email, then calls `users.info`. Only a revalidated active human of this workspace becomes
+  `<@U…>`. Absence or a definitive identity rejection posts the escaped name, never the email.
+  A Slack user id on the input is refused. A 429 or an outage posts nothing. Direct messages
+  are unchanged. Products need no action; pass the optional mention to use it.
 
 - **Product action:** The `notifications` schema set adds `notification_retry_deadline`
   (`0031_notification_retry_deadline.sql`). A Product that already records that set must include
