@@ -6,7 +6,6 @@ import {
   listDestinations,
   updateDestinationSelector,
 } from '@kit/notifications/repos'
-import type { Context } from 'hono'
 import * as z from 'zod'
 import {
   authErrorResponses,
@@ -18,6 +17,7 @@ import {
 } from '../lib/openapi'
 import { raise, slackFor, writeSlackAudit } from '../lib/slack-app'
 import {
+  activeInstallation,
   assertSelectorOffered,
   destinationAddress,
   flaggedDestinationIds,
@@ -178,6 +178,7 @@ async function admitSlack(c: Context<AppEnv>, orgId: string, externalId: string)
   if (!installation || installation.installationId !== address.installationId)
     throw AppError.notFound()
   raise(await slack.checkChannel({ ...installation, slackChannelId: address.slackChannelId }))
+  return installation
 }
 
 export const notificationDestinationRoutes = new OpenAPIHono<AppEnv>()
@@ -250,7 +251,8 @@ notificationDestinationRoutes.openapi(
     if (!stored) throw AppError.notFound()
     const selector = c.req.valid('json').selector
     await assertSelectorOffered(db, orgId, stored.channel, selector)
-    if (stored.channel === 'slack') await admitSlack(c, orgId, stored.externalId)
+    const admitted =
+      stored.channel === 'slack' ? await admitSlack(c, orgId, stored.externalId) : null
     const now = Date.now()
     const destination = await updateDestinationSelector(db, {
       orgId,
@@ -258,6 +260,11 @@ notificationDestinationRoutes.openapi(
       selector,
       now,
       audit: { ...audit(c, orgId, destinationId, now), action: 'slack.destination_updated' },
+      ...(admitted
+        ? {
+            guard: activeInstallation(orgId, admitted.installationId, admitted.generation),
+          }
+        : {}),
     })
     if (!destination) throw AppError.notFound()
     const flagged = await flaggedDestinationIds(db, orgId, [destinationId])

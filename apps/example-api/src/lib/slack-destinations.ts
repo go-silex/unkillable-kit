@@ -5,7 +5,7 @@ import {
   kitNotificationOrganizationDeliveries as deliveries,
   kitNotificationDestinations,
 } from '@kit/notifications/schema'
-import { and, eq, inArray } from 'drizzle-orm'
+import { and, eq, inArray, sql } from 'drizzle-orm'
 import { createAppNotificationPersistencePorts } from '../services/notifications/app'
 import { isModuleEffective } from '../services/platform-modules'
 import type { KitDb } from './db-type'
@@ -91,4 +91,14 @@ export async function assertSelectorOffered(
     if (selector.kind === 'type') break
   }
   throw AppError.validation('Notification type is not offered')
+}
+
+export function activeInstallation(orgId: string, installationId: string, generation: number) {
+  return sql`exists (
+    select 1 from slack_installations
+    where org_id = ${orgId}
+      and id = ${installationId}
+      and generation = ${generation}
+      and status = 'active'
+  )`
 }

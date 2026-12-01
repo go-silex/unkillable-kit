@@ -280,6 +280,38 @@ describe('slack HTTP proofs', () => {
       )
       expect(refused.status).toBe(400)
       expect((await db.select().from(kitNotificationDestinations))[0]?.selectorKind).toBe('type')
+      const scripted = globalThis.fetch
+      globalThis.fetch = async (input, init) => {
+        const response = await scripted(input, init)
+        if (String(input).includes('conversations.info')) {
+          await env.DB.prepare(
+            `UPDATE slack_installations
+             SET status = 'disconnecting', status_reason = 'revocation_requested'
+             WHERE org_id = ?`,
+          )
+            .bind('org_acme')
+            .run()
+        }
+        return response
+      }
+      queues.set('conversations.info', [channelBody('C0PUBLIC')])
+      const raced = await app.request(
+        `/api/orgs/org_acme/notification-destinations/${destination.id}`,
+        {
+          method: 'PUT',
+          headers,
+          body: JSON.stringify({ selector: { kind: 'all' } }),
+        },
+        env,
+      )
+      expect(raced.status).toBe(404)
+      expect((await db.select().from(kitNotificationDestinations))[0]?.selectorKind).toBe('type')
+      globalThis.fetch = scripted
+      await env.DB.prepare(
+        "UPDATE slack_installations SET status = 'active', status_reason = NULL WHERE org_id = ?",
+      )
+        .bind('org_acme')
+        .run()
       queues.set('conversations.info', [channelBody('C0PUBLIC')])
       const updated = await app.request(
         `/api/orgs/org_acme/notification-destinations/${destination.id}`,
@@ -291,7 +323,7 @@ describe('slack HTTP proofs', () => {
         env,
       )
       expect(updated.status).toBe(200)
-      expect(calls.filter((call) => call.method === 'conversations.info')).toHaveLength(3)
+      expect(calls.filter((call) => call.method === 'conversations.info')).toHaveLength(4)
       expect((await db.select().from(kitNotificationDestinations))[0]?.selectorKind).toBe('all')
     } finally {
       restore()

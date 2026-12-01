@@ -166,4 +166,28 @@ describe('retryable delivery attempt', () => {
       env.close()
     }
   })
+
+  it('throws a late hint before the send step can time out', async () => {
+    const { env, db, ref } = await fixture()
+    try {
+      const started = Date.now()
+      const error = await rejectedError(
+        handleRetryable(
+          db,
+          ref,
+          { status: 'retryable', code: 'rate_limited', retryAfterSeconds: 120 },
+          started - 59_500,
+        ),
+      )
+      expect(Date.now() - started).toBeLessThan(500)
+      expect(JSON.parse(error.message)).toEqual({
+        code: 'rate_limited',
+        retryAfterSeconds: 120,
+      })
+      const ctx = { attempt: 1 } as Parameters<typeof notificationDeliveryRetryDelay>[0]['ctx']
+      expect(notificationDeliveryRetryDelay({ ctx, error })).toBe(120_000)
+    } finally {
+      env.close()
+    }
+  })
 })

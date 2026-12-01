@@ -12,7 +12,7 @@ import type { Env } from '../env'
 import { deliveryWorkflowId } from '../services/notifications/delivery-identity'
 import { sendNotificationAttempt } from './attempt'
 import { createDeliveryRetryableError, notificationDeliveryRetryDelay } from './retry'
-import { handleRetryable } from './retry-attempt'
+import { handleRetryable, SEND_STEP_TIMEOUT } from './retry-attempt'
 import { type DeliveryAttemptResult, type DeliveryOutcome, deliveryOutcomeSchema } from './types'
 
 const ordinaryStep = {
@@ -68,9 +68,10 @@ export class NotificationDeliveryWorkflow extends WorkflowEntrypoint<Env, Delive
         'delivery:send',
         {
           retries: { limit: 5, delay: notificationDeliveryRetryDelay, backoff: 'constant' },
-          timeout: '1 minute',
+          timeout: SEND_STEP_TIMEOUT,
         },
         async () => {
+          const started = Date.now()
           let result: DeliveryAttemptResult
           try {
             result = await sendNotificationAttempt(db, this.env, ref, workflowId)
@@ -83,7 +84,7 @@ export class NotificationDeliveryWorkflow extends WorkflowEntrypoint<Env, Delive
               throw createDeliveryRetryableError({ code: 'delivery_attempt_interrupted' })
             return terminal.data
           }
-          return handleRetryable(db, ref, result)
+          return handleRetryable(db, ref, result, started)
         },
       )
     } catch {
