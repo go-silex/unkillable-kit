@@ -17,6 +17,7 @@ export type SessionIdentity = Readonly<SessionAuthIdentity & { email: string }>
 export type HostedIdentity = Readonly<{
   method: 'mcp'
   subject: string
+  credentialGeneration: number
   grantId?: string
   clientId?: string
 }>

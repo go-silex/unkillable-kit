@@ -1,6 +1,7 @@
 import { OAuthError, type TokenExchangeCallbackOptions } from '@cloudflare/workers-oauth-provider'
 import { authorizeHostedPrincipal } from '@kit/auth/snapshot'
 import { type HostedMcpEnv, stripOauthHelper } from './env'
+import { readGrantIdentity } from './identity-props'
 
 export type GrantPrincipal = { userId: string; grantId: string; clientId: string }
 type GrantType = 'authorization_code' | 'refresh_token'
@@ -43,11 +44,19 @@ export function tokenAdmission<Env extends HostedMcpEnv>(
     userId,
     grantId,
     clientId,
+    props,
     env,
   }: TokenExchangeCallbackOptions<Env>) => {
     if (grantType !== 'authorization_code' && grantType !== 'refresh_token') throw unavailable()
     const principal = { userId, grantId, clientId }
-    const account = await authorizeHostedPrincipal({ db: env.DB, principal })
+    const identity = readGrantIdentity(props)
+    const account =
+      identity?.userId === userId
+        ? await authorizeHostedPrincipal({
+            db: env.DB,
+            principal: { ...principal, credentialGeneration: identity.credentialGeneration },
+          })
+        : { status: 'denied' }
     const status =
       account.status === 'allowed' && admission
         ? await runGrantAdmission(

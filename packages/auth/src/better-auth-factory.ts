@@ -190,6 +190,7 @@ export function createBetterAuth(input: CreateBetterAuthOpts): KitBetterAuth {
       emailAndPassword: {
         enabled: true,
         disableSignUp: !publicSignup,
+        // Hosted MCP grants use the D1 generation trigger on the password write instead.
         revokeSessionsOnPasswordReset: true,
         resetPasswordTokenExpiresIn,
         ...(emailPort && emailConfig

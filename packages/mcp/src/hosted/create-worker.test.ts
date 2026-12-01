@@ -1102,7 +1102,7 @@ describe('hosted authorization-server contract', () => {
 })
 
 describe('hosted consent', () => {
-  it('checks live account state in one D1 call when submitting existing consent', async () => {
+  it('refuses stale consent after re-enablement with one live D1 check', async () => {
     const kv = new MemoryKv()
     const hosted = worker({ identityPort: port(DEMO) })
     const clientId = await registerClient(hosted, kv)
@@ -1137,7 +1137,9 @@ describe('hosted consent', () => {
     }
 
     setDisabled.run(0, DEMO.userId)
-    const granted = await postConsent(hosted, kv, url.href, page)
+    expect((await postConsent(hosted, kv, url.href, page)).status).toBe(401)
+    const fresh = await consentPage(hosted, kv, url)
+    const granted = await postConsent(hosted, kv, url.href, fresh)
     expect(granted.status).toBe(302)
     expect(new URL(granted.headers.get('location') ?? '').searchParams.get('code')).toBeTruthy()
   })
@@ -1148,7 +1150,7 @@ describe('hosted consent', () => {
     const id = '00000000000000000000000000000000'
     const key = 'mcp_consent:84e0c0eafaa95a34c293f278ac52e45ce537bab5e752a00e6959a13ae103b65a'
     const record: Parameters<typeof putConsent>[2] = {
-      identity: DEMO,
+      identity: { ...DEMO, credentialGeneration: 0 },
       request: { clientId: 'client', redirectUri: REDIRECT } as Parameters<
         typeof putConsent
       >[2]['request'],

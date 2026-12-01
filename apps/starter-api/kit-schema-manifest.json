@@ -57,6 +57,10 @@
     "api_keys_scopes": {
       "kitSha256": "5f027ff014888d093632763f4aa61c2597cff85849b6ee753ac51a4baddfea94",
       "productFile": "migrations/0014_kit_api_keys_scopes.sql"
+    },
+    "credential_generation": {
+      "kitSha256": "ec2882a1615deb00d502c8692c11ff3b810f644f773f576ff7fbd62b01119419",
+      "productFile": "migrations/0015_kit_credential_generation.sql"
     }
   },
   "sets": ["audit", "core"]

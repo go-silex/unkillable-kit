@@ -30,6 +30,7 @@ class MemoryKv {
             {
               subject: userId,
               disabled: 0,
+              credential_generation: 0,
               platform_role: null,
               ...organization,
               membership_role: userId === DEMO.userId ? 'member' : null,

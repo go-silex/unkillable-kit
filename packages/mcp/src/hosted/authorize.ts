@@ -5,11 +5,11 @@ import {
   CimdFetchError,
   type OAuthHelpers,
 } from '@cloudflare/workers-oauth-provider'
-import type { McpIdentity, McpIdentityPort } from '../identity'
+import type { McpIdentityPort } from '../identity'
 import { clearConsentCookie, consentResponse, putConsent, readConsent, sameToken } from './consent'
 import type { ConsentPolicy, HostedMcpEnv } from './env'
 import { grantedScope, isUrlClientId, shouldAutoApproveConsent } from './host-policy'
-import { grantMetadata, normalizeIdentity } from './identity-props'
+import { type GrantIdentity, grantMetadata, normalizeIdentity } from './identity-props'
 import type { ResolvedConsentPresentation } from './presentation'
 import { isProductRegistered } from './product-registered'
 
@@ -17,7 +17,7 @@ export type AuthorizeEnv = HostedMcpEnv & { OAUTH_PROVIDER: OAuthHelpers }
 
 export type AuthorizeDeps = {
   identityPort: McpIdentityPort
-  accountAdmission: (userId: string) => Promise<Response | null>
+  accountAdmission: (userId: string, credentialGeneration?: number) => Promise<number | Response>
   apiBaseUrl: string
   consent: ConsentPolicy
   consentPresentation?: ResolvedConsentPresentation
@@ -56,7 +56,7 @@ async function completeAs(
   env: AuthorizeEnv,
   request: AuthRequest,
   scope: string[],
-  identity: McpIdentity,
+  identity: GrantIdentity,
   headers?: Record<string, string>,
 ): Promise<Response> {
   let redirectTo: string
@@ -88,8 +88,11 @@ async function handleConsentPost(
   if (!(form && sameToken(String(form.get('csrf') ?? ''), consent.csrf))) {
     return new Response('Invalid consent CSRF', { status: 400 })
   }
-  const denied = await deps.accountAdmission(consent.identity.userId)
-  if (denied) return denied
+  const admission = await deps.accountAdmission(
+    consent.identity.userId,
+    consent.identity.credentialGeneration,
+  )
+  if (admission instanceof Response) return admission
   // Best effort: KV has no atomic take, so a replay inside its visibility window
   // can complete again — for this same request, which only its PKCE holder redeems.
   await env.OAUTH_KV.delete(consent.key)
@@ -105,7 +108,7 @@ async function renderConsentPage(
   env: AuthorizeEnv,
   oauthRequest: AuthRequest,
   scope: string[],
-  identity: McpIdentity,
+  identity: GrantIdentity,
   presentation?: ResolvedConsentPresentation,
 ): Promise<Response> {
   const client = await env.OAUTH_PROVIDER.lookupClient(oauthRequest.clientId)
@@ -184,18 +187,26 @@ export async function handleAuthorize(
   if (!identity) {
     return new Response('Identity port returned an unusable user id', { status: 500 })
   }
-  const denied = await deps.accountAdmission(identity.userId)
-  if (denied) return denied
+  const credentialGeneration = await deps.accountAdmission(identity.userId)
+  if (credentialGeneration instanceof Response) return credentialGeneration
   if (parsed instanceof AuthorizationError) return authorizationErrorResponse(parsed)
   const oauthRequest = parsed
   const scope = grantedScope(oauthRequest.scope)
   if (!scope) {
     return redirectError(oauthRequest, 'invalid_scope', 'Only the mcp scope is granted')
   }
+  const grantIdentity = { ...identity, credentialGeneration }
   if (
     await completesWithoutPage(deps.consent, env, request, oauthRequest.clientId, identity.email)
   ) {
-    return completeAs(env, oauthRequest, scope, identity)
+    return completeAs(env, oauthRequest, scope, grantIdentity)
   }
-  return renderConsentPage(request, env, oauthRequest, scope, identity, deps.consentPresentation)
+  return renderConsentPage(
+    request,
+    env,
+    oauthRequest,
+    scope,
+    grantIdentity,
+    deps.consentPresentation,
+  )
 }

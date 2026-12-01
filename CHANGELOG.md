@@ -34,6 +34,14 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   the existing 20 per hour per Organization, and limits Organization creation to 10 per day per
   authenticated User (go-silex/unkillable-kit#411).
 
+### Auth
+
+- **Product action:** Sync and apply the `credential_generation` Kit schema migration before
+  deploying this release; the migration is additive, so the previous release keeps working on the
+  migrated schema. Hosted MCP clients must authorize once after the upgrade. A password reset, a
+  signed-in password change or an account disable now retires every earlier hosted MCP grant, and
+  re-enabling the account does not restore it (go-silex/unkillable-kit#412).
+
 ## unkillable-kit/v0.21.0 — 2026-12-01
 
 ### Kit App omission
