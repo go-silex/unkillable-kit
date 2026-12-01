@@ -75,6 +75,11 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   fixture copied the Product lock and judged it with the Kit lock policy alone. In a Product clone
   the fixture now uses the `bun.lock` of the Kit commit named in `config/product/inheritance.json`;
   the Product lock is still judged by `lock-provenance:check`. Products need no action.
+- The tooling lane selector now writes on stderr which rule ran or skipped the lane, for example
+  a new branch, a Kit push to `main`, the first changed path that matched or the number of paths
+  checked: `tooling lane: run (new branch: "refs/heads/topic")`. Local pre-push shows that line;
+  the decision, the `tooling lane: run|skip` line on stdout and the exit status are unchanged
+  (go-silex/unkillable-kit#218). Products need no action.
 
 ### Kit schema
 

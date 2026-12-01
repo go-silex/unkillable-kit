@@ -97,13 +97,13 @@ function exceptionsFile(): string {
   return zones.exceptions_file || 'config/product/zero-edit-exceptions.json'
 }
 
-function productNeedsLane(): boolean {
+function productExceptionReason(): string | undefined {
   const path = join(root, exceptionsFile())
-  if (!existsSync(path)) return false
+  if (!existsSync(path)) return
   const doc = JSON.parse(readFileSync(path, 'utf8'))
   if (doc.version !== 1 || !Array.isArray(doc.exceptions))
     throw new Error('invalid product exceptions')
-  let selected = false
+  let firstMatch: string | undefined
   for (const entry of doc.exceptions as unknown[]) {
     if (!entry || typeof entry !== 'object' || !('path' in entry) || typeof entry.path !== 'string')
       throw new Error('invalid product exception path')
@@ -120,23 +120,38 @@ function productNeedsLane(): boolean {
       files.some((p) => p.startsWith(`${value}/`)) ||
       testReferences(value)
     )
-      selected = true
+      firstMatch ??= value
   }
-  return selected
+  if (firstMatch !== undefined)
+    return `zero-edit exception covers tooling: ${JSON.stringify(firstMatch)}`
 }
 
-function productInputsNeedLane(paths: string[]): boolean {
+function productPushReason(paths: string[]): string | undefined {
   const zones = JSON.parse(readFileSync(join(root, 'config/kit/zero-edit-zones.json'), 'utf8'))
   if (!Array.isArray(zones.protected_prefixes)) throw new Error('invalid protected prefixes')
-  return (
-    productNeedsLane() ||
-    paths.some((path) => {
-      if (path === 'config/product/inheritance.json' || path === zones.exceptions_file) return false
-      if (zones.protected_prefixes.some((prefix: string) => path.startsWith(prefix))) return true
-      if (isToolingInput(path) || testReferences(path)) return true
-      return !(/^apps\/[^/]+\/src\//.test(path) || path.startsWith('docs/product/'))
-    })
-  )
+  const exception = productExceptionReason()
+  if (exception !== undefined) return exception
+  for (const path of paths) {
+    if (path === 'config/product/inheritance.json' || path === zones.exceptions_file) continue
+    if (zones.protected_prefixes.some((prefix: string) => path.startsWith(prefix)))
+      return `protected Kit prefix: ${JSON.stringify(path)}`
+    const tooling = toolingPathReason(path)
+    if (tooling !== undefined) return tooling
+    if (!(/^apps\/[^/]+\/src\//.test(path) || path.startsWith('docs/product/')))
+      return `outside apps/*/src/ and docs/product/: ${JSON.stringify(path)}`
+  }
+}
+
+function toolingPathReason(path: string): string | undefined {
+  if (isToolingInput(path)) return `tooling input: ${JSON.stringify(path)}`
+  if (testReferences(path)) return `tooling self-test reference: ${JSON.stringify(path)}`
+}
+
+function kitReason(paths: string[]): string | undefined {
+  for (const path of paths) {
+    const reason = toolingPathReason(path)
+    if (reason !== undefined) return reason
+  }
 }
 
 // The Product files that a tooling self-test reads in the live checkout (ADR-0024 D5).
@@ -150,8 +165,10 @@ const productInputs = [
 // On a Product pull request the lane follows its live inputs: a Kit upgrade or a symlink, any
 // path that ADR-0024 D4 does not list as Product-owned, and the Product files that a self-test
 // reads.
-function productPullRequestNeedsLane(paths: string[], base: string, head: string): boolean {
-  if (keepsFullSelection(root, base, head) || productNeedsLane()) return true
+function productPullRequestReason(paths: string[], base: string, head: string): string | undefined {
+  if (keepsFullSelection(root, base, head)) return `Kit upgrade or symlink (${base}..${head})`
+  const exception = productExceptionReason()
+  if (exception !== undefined) return exception
   const kitApps = kitAppPrefixes(root)
   const exceptions = exceptionsFile()
   const apps = new Map<string, boolean>()
@@ -162,14 +179,15 @@ function productPullRequestNeedsLane(paths: string[], base: string, head: string
     apps.set(workspace, owned)
     return owned
   }
-  return paths.some(
-    (path) =>
-      !productOwnedPath(path, kitApps, isProductApp) ||
-      productInputs.includes(path) ||
-      path === exceptions ||
-      /^apps\/[^/]+\/package\.json$/.test(path) ||
-      testReferences(path),
-  )
+  for (const path of paths) {
+    if (!productOwnedPath(path, kitApps, isProductApp))
+      return `not Product-owned: ${JSON.stringify(path)}`
+    if (productInputs.includes(path)) return `Product self-test input: ${JSON.stringify(path)}`
+    if (path === exceptions) return `zero-edit exceptions file: ${JSON.stringify(path)}`
+    if (/^apps\/[^/]+\/package\.json$/.test(path))
+      return `Product App manifest: ${JSON.stringify(path)}`
+    if (testReferences(path)) return `tooling self-test reference: ${JSON.stringify(path)}`
+  }
 }
 
 function parseArgs(args: string[]) {
@@ -213,11 +231,17 @@ function mergeRange(base: string, head: string) {
   return { mergeBase, headSha }
 }
 
+type RunSelection = { run: true; reason: string }
+type Selection =
+  | RunSelection
+  | { run: false; pathsChecked: number; push?: { updates: number; bases: number } }
+
 // A pre-push selection covers the branch of an open pull request (selectPush).
-function select(args: string[], prePush = false): boolean {
+function select(args: string[], prePush = false): Selection {
   const { base, head, mainPush } = parseArgs(args)
   const pr = pullRequestOf(base, head)
-  if (pr?.baseAdvanced) return true
+  if (pr?.baseAdvanced)
+    return { run: true, reason: `pull-request base advanced past event base ${pr.base}` }
   git(['rev-parse', '--git-dir'])
   const identity = execFileSync(
     process.execPath,
@@ -235,16 +259,19 @@ function select(args: string[], prePush = false): boolean {
   ).trim()
   const product = /^mode=product identity=/.test(identity)
   if (!/^mode=(?:product|kit) identity=/.test(identity)) throw new Error('unknown tree identity')
-  if (mainPush && !product) return true
+  if (mainPush && !product) return { run: true, reason: 'Kit push to refs/heads/main' }
   const { mergeBase, headSha } = mergeRange(base, head)
   const paths = [
     ...committedPaths(root, mergeBase, headSha),
     ...git(['diff', '--no-renames', '--name-only', '-z', 'HEAD', '--']).split('\0'),
     ...git(['ls-files', '--others', '--exclude-standard', '-z']).split('\0'),
   ].filter(Boolean)
-  if (product && (pr || prePush)) return productPullRequestNeedsLane(paths, mergeBase, headSha)
-  if (product) return productInputsNeedLane(paths)
-  return paths.some((path) => isToolingInput(path) || testReferences(path))
+  const reason = !product
+    ? kitReason(paths)
+    : pr || prePush
+      ? productPullRequestReason(paths, mergeBase, headSha)
+      : productPushReason(paths)
+  return reason !== undefined ? { run: true, reason } : { run: false, pathsChecked: paths.length }
 }
 
 class NonHeadPush extends Error {}
@@ -338,40 +365,70 @@ function provePullRequest(
     throw new Error('PR target is unproven')
 }
 
-function selectPush(input: string, remoteName: string): boolean {
+function pushRefReason(destination: string, deleted: boolean): string {
+  const action = deleted
+    ? 'deleted ref'
+    : destination.startsWith('refs/heads/')
+      ? 'new branch'
+      : 'new ref'
+  return `${action}: ${JSON.stringify(destination)}`
+}
+
+function selectPushBase(base: string, local: string, destination: string): Selection {
+  git(['merge-base', '--is-ancestor', base, local])
+  const args = ['--base', base, '--head', local]
+  if (destination === 'refs/heads/main') args.push('--kit-main-push')
+  return select(args, true)
+}
+
+function selectPush(input: string, remoteName: string): Selection {
   const updates = parsePushUpdates(input)
   const heads = advertisedHeads(remoteName)
   const bases = [heads.get('refs/heads/main'), heads.get('refs/heads/staging')].filter(
     (base): base is string => Boolean(base),
   )
-  let run = false
+  let firstRun: RunSelection | undefined
+  let pathsChecked = 0
+  let basesChecked = 0
   for (const [, local, destination, remote] of updates) {
-    if (/^0{40}$/.test(local) || /^0{40}$/.test(remote)) {
-      run = true
+    const deleted = /^0{40}$/.test(local)
+    if (deleted || /^0{40}$/.test(remote)) {
+      firstRun ??= { run: true, reason: pushRefReason(destination, deleted) }
       continue
     }
     if (heads.get(destination) !== remote) throw new Error('push destination changed')
     provePullRequest(remoteName, destination, remote, heads)
     for (const base of [remote, ...bases]) {
-      git(['merge-base', '--is-ancestor', base, local])
-      const args = ['--base', base, '--head', local]
-      if (destination === 'refs/heads/main') args.push('--kit-main-push')
-      if (select(args, true)) run = true
+      // Keep checking later comparisons and updates even after selection: they can still fail.
+      const selection = selectPushBase(base, local, destination)
+      if (selection.run) firstRun ??= selection
+      else if (!firstRun) {
+        pathsChecked += selection.pathsChecked
+        basesChecked++
+      }
     }
   }
-  return run
+  return (
+    firstRun ?? { run: false, pathsChecked, push: { updates: updates.length, bases: basesChecked } }
+  )
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
     const args = process.argv.slice(2)
-    const run =
+    const selection =
       args.length === 2 && args[0] === '--pre-push'
         ? selectPush(readFileSync(0, 'utf8'), args[1])
         : select(args)
+    const { run } = selection
+    const decision = `tooling lane: ${run ? 'run' : 'skip'}`
+    const reason = selection.run
+      ? selection.reason
+      : `no matching changed paths; checked ${selection.pathsChecked} path(s)${selection.push ? ` across ${selection.push.updates} update(s) and ${selection.push.bases} base comparison(s)` : ''}`
+    console.error(`${decision} (${reason})`)
     // Callers skip the lane only on this line, alone on stdout, with status 3: Bun ends a
     // script that cannot load with 1.
-    console.log(`tooling lane: ${run ? 'run' : 'skip'}`)
+    console.log(decision)
     process.exitCode = run ? 0 : 3
   } catch (error) {
     if (error instanceof NonHeadPush) {
