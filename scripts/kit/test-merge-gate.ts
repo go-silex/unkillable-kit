@@ -5873,6 +5873,116 @@ test('literal push revocation reads past the decision bound and withdraws the gr
   }
 })
 
+// A Product in staging-train opens PRs against `staging`; the Kit never has that branch
+// (docs/kit/environments.md), so these hermetic cases are its staging-base proof. The staging
+// tip BASE_B differs from main's BASE_A, so a read of the wrong base shows up in the calls.
+const STAGING_EVENTS: Array<[string, EventPayload]> = [
+  ['dispatched', { inputs: { pr: '7' } }],
+  ['scanned', {}],
+]
+
+function stagingPull() {
+  const fake = new Fake()
+  fake.branches.staging = BASE_B
+  fake.trees[BASE_B] = tree(undefined, false)
+  fake.prs[7].base.ref = 'staging'
+  fake.comments[7] = []
+  return fake
+}
+
+async function grantStagingHead(fake: Fake, operationId: string) {
+  const input = prAuthorization(fake)
+  const receipt = await issueAuthorization({
+    ...input,
+    writer: fake.writer,
+    snapshot: await captureAuthorization(input),
+    lane: 'reviewed',
+    source: 'manual',
+    operationId,
+    evidence: 'staging review',
+  })
+  assert.ok(receipt.body.startsWith(PREFIX))
+  assert.deepEqual(
+    [receipt.record?.headSha, receipt.record?.baseRef, receipt.record?.baseSha],
+    [HEAD, 'staging', BASE_B],
+  )
+  return receipt
+}
+
+async function evaluateStaging(fake: Fake, payload: EventPayload) {
+  const log = core()
+  const before = fake.calls.length
+  const result = await evaluate({ github: fake.github, repo, payload, core: log, policy })
+  const calls = fake.calls.slice(before)
+  assert.ok(calls.includes(`commit:refs/heads/staging:${BASE_B}`), 'staging base unread')
+  assert.ok(!calls.some((call) => call.startsWith('commit:refs/heads/main')), 'main read')
+  return { ...result, lines: log.lines }
+}
+
+test('a green staging-base PR without a grant is held and never merges', async () => {
+  for (const [event, payload] of STAGING_EVENTS) {
+    const fake = stagingPull()
+    const held = await evaluateStaging(fake, payload)
+    assert.deepEqual([held.toMerge, held.unreadable], [[], []], event)
+    assert.ok(held.lines.includes('PR #7: authorization held (no authorization) — skip.'), event)
+    assert.ok(!fake.calls.includes(`checks:${HEAD}`), event)
+    // A queue entry carrying no receipt cannot land the green head either.
+    const queued = [{ number: 7, sha: HEAD }]
+    assert.deepEqual(await landFake(fake, queued), { stale: [], unreadable: [] }, event)
+    assert.deepEqual(fake.merges, [], event)
+  }
+})
+
+test('a green staging-base PR with an exact-head grant merges pinned to that head', async () => {
+  for (const [event, payload] of STAGING_EVENTS) {
+    const fake = stagingPull()
+    const receipt = await grantStagingHead(fake, `staging-${event}`)
+    const selected = await evaluateStaging(fake, payload)
+    assert.deepEqual(selected.unreadable, [], event)
+    assert.deepEqual(
+      selected.toMerge.map(({ number, sha, receipt: { id, body } }) => ({
+        number,
+        sha,
+        receipt: { id, body },
+      })),
+      [{ number: 7, sha: HEAD, receipt: { id: receipt.id, body: receipt.body } }],
+      event,
+    )
+    assert.ok(
+      selected.lines.includes(`PR #7: authorization + checks green on ${HEAD} → queue merge.`),
+      event,
+    )
+    assert.deepEqual(await landFake(fake, selected.toMerge), { stale: [], unreadable: [] }, event)
+    assert.deepEqual(fake.merges, [{ number: 7, sha: HEAD }], event)
+  }
+})
+
+test('a staging-base PR whose grant names another head is held at evaluation and landing', async () => {
+  for (const [event, payload] of STAGING_EVENTS) {
+    const fake = stagingPull()
+    const receipt = await grantStagingHead(fake, `staging-moved-${event}`)
+    // A push moves the PR to a green OTHER head; the grant still names HEAD.
+    fake.prs[7].head.sha = OTHER
+    fake.trees[OTHER] = tree(undefined, false)
+    fake.checks[OTHER] = fake.greenChecks()
+    fake.statuses[OTHER] = { total_count: 0, state: 'success' }
+    const held = await evaluateStaging(fake, payload)
+    assert.deepEqual([held.toMerge, held.unreadable], [[], []], event)
+    assert.ok(
+      held.lines.includes('PR #7: authorization held (authorization scope mismatch) — skip.'),
+      event,
+    )
+    assert.ok(!fake.calls.includes(`checks:${OTHER}`), event)
+    // A queue entry forged with the HEAD receipt cannot land OTHER either.
+    const forged = [{ number: 7, sha: OTHER, receipt: { id: receipt.id, body: receipt.body } }]
+    assert.deepEqual(await landFake(fake, forged), { stale: [], unreadable: [] }, event)
+    assert.deepEqual(fake.merges, [], event)
+    // Back on HEAD, the same grant admits the PR: only the head held it.
+    fake.prs[7].head.sha = HEAD
+    assert.equal((await evaluateStaging(fake, payload)).toMerge.length, 1, event)
+  }
+})
+
 assert.equal(new Set(cases.map(([id]) => id)).size, cases.length, 'duplicate merge-gate case ID')
 
 const compare = process.argv.includes('--compare')
