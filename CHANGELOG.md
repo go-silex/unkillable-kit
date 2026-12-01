@@ -44,7 +44,10 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   D1 bindings; Wrangler configuration is unchanged.
 - **Product action:** If a Product Worker App commits its Wrangler declarations and checks them
   with `wrangler types --check`, run `bun run types` in that App after the upgrade and commit the
-  result. Apps scaffolded by the Kit generate their declarations before each `typecheck`.
+  result. If the regenerated file exceeds the line cap of its entry in
+  `config/product/file_exemptions.txt`, raise that cap in the same commit: the staged file-length
+  check refuses the commit otherwise. Apps scaffolded by the Kit generate their declarations before
+  each `typecheck`.
 
 ### Local gates
 
@@ -58,13 +61,15 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 - Import-boundary rules R1 to R6 now check every file under `packages/` and `apps/` that Git
   tracks, that `HEAD` holds or that Git would track, whatever its directories are named; a file in
   a nested `build/`, `dist/` or `coverage/` directory was skipped (go-silex/unkillable-kit#389).
-  Output that an ignore rule keeps untracked is still left out, and R7 reads the same files. A new
-  file is checked before it is committed. The check runs at the top of a Git work tree and exits 2
+  Output that an ignore rule keeps untracked is still left out. R1 to R6 read the non-test source
+  files of that list; R7 reads all of its Package code, tests and fixtures included. A new file is
+  checked before it is committed. The check runs at the top of a Git work tree and exits 2
   anywhere else.
 - **Product action:** If a Product App keeps files that Git tracks or does not ignore under a
   directory named `build`, `dist`, `coverage`, `.turbo`, `.wrangler` or `node_modules`, run
   `bun run import-boundary` after the upgrade. Fix any import it reports; if those files are
-  generated output, ignore them in `.gitignore` and stop tracking them with `git rm --cached`.
+  generated output, ignore them in `.gitignore`, stop tracking them with `git rm --cached` and
+  commit both before running the check again: it still reads every file that `HEAD` holds.
 - `bun run test:ci-join-no-node` no longer fails in a Product clone whose `bun.lock` holds a
   source listed only in `config/product/lock-policy.json` (go-silex/unkillable-kit#395). Its Kit
   fixture copied the Product lock and judged it with the Kit lock policy alone. In a Product clone
@@ -100,9 +105,11 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   and also refuses `z` imported from `@hono/zod-openapi`. Replace `import { z } from 'zod'`,
   `import z from 'zod'` and `z` imported from `@hono/zod-openapi` with
   `import * as z from 'zod'` (`import type * as z from 'zod'` where only types are used). A
-  module that calls `.openapi()` on a schema and imports nothing else from `@hono/zod-openapi`
-  adds `import '@hono/zod-openapi'`. `bun run zod-locales:check apps/<app>` checks that the
-  Worker entry bundle of a Product App holds the `en` locale only.
+  module that calls `.openapi()` on a schema and has no other runtime import of
+  `@hono/zod-openapi` adds `import '@hono/zod-openapi'`; an import that brings only types does not
+  load it, so `.openapi()` can be undefined when that module loads first.
+  `bun run zod-locales:check apps/<app>` checks that the Worker entry bundle of a Product App holds
+  the `en` locale only.
 
 ### Release notes
 
