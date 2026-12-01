@@ -290,6 +290,21 @@ describe('notification delivery admission', () => {
     },
   )
 
+  it.each([['user'], ['organization']] as const)(
+    'admits a pending %s Slack delivery',
+    async (kind) => {
+      const f = fixture()
+      const ref = await f.seed('slack', { kind, channel: 'slack' })
+      await f.runtime.ensureDeliveryAdmission(ref)
+      expect(f.create).toHaveBeenCalledWith({ id: await deliveryWorkflowId(ref), params: ref })
+      expect(await loadDelivery(f.db, ref)).toMatchObject({
+        status: 'pending',
+        admissionStatus: 'admitted',
+        channel: 'slack',
+      })
+    },
+  )
+
   it('reconciles only the requested organization and one bounded page of old intentions', async () => {
     const f = fixture()
     const first = await f.seed('first')

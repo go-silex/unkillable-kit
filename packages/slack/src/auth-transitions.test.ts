@@ -105,7 +105,10 @@ async function seedIdentity(h: Harness, ref: SlackInstallationRef, method: strin
     h.fake.on('users.lookupByEmail', lookupAnswer)
     expect(await h.slack.resolveUser({ ...ref, user })).toEqual(resolution)
   }
-  if (method === 'conversations.open') h.fake.on('users.lookupByEmail', lookupAnswer)
+  if (method === 'conversations.open') {
+    h.fake.on('users.lookupByEmail', lookupAnswer)
+    h.fake.on('users.info', lookupAnswer)
+  }
 }
 
 describe.each(botPaths)('$method authentication failures', ({ method, run }) => {

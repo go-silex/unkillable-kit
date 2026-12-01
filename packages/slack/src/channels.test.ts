@@ -108,6 +108,20 @@ describe('listChannels', () => {
     expect(h.fake.of('conversations.list')).toHaveLength(1)
   })
 
+  it('refuses a forged cursor before calling Slack', async () => {
+    const h = await setup()
+    h.fake.on('conversations.list', providerPage('opaque-next-page'))
+    const first = await h.slack.listChannels(h.ref)
+    if (first.status !== 'ok' || first.value.nextCursor === null)
+      throw new Error('Expected a cursor')
+    const cursor = first.value.nextCursor
+    const forged = `${cursor.slice(0, -1)}${cursor.endsWith('A') ? 'B' : 'A'}`
+    expect(await h.slack.listChannels({ ...h.ref, cursor: forged })).toEqual(
+      installationUnavailable,
+    )
+    expect(h.fake.of('conversations.list')).toHaveLength(1)
+  })
+
   it.each([
     { limit: 0 },
     { limit: 201 },

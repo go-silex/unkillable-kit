@@ -19,7 +19,7 @@ import {
 import { raise, slackFor, writeSlackAudit } from '../lib/slack-app'
 import {
   assertSelectorOffered,
-  destinationChannel,
+  destinationAddress,
   flaggedDestinationIds,
 } from '../lib/slack-destinations'
 import { authorization } from '../middleware/authorization'
@@ -246,10 +246,11 @@ notificationDestinationRoutes.openapi(
   async (c) => {
     const { orgId, destinationId } = c.req.valid('param')
     const db = c.get('db')!
-    const channel = await destinationChannel(db, orgId, destinationId)
-    if (!channel) throw AppError.notFound()
+    const stored = await destinationAddress(db, orgId, destinationId)
+    if (!stored) throw AppError.notFound()
     const selector = c.req.valid('json').selector
-    await assertSelectorOffered(db, orgId, channel, selector)
+    await assertSelectorOffered(db, orgId, stored.channel, selector)
+    if (stored.channel === 'slack') await admitSlack(c, orgId, stored.externalId)
     const now = Date.now()
     const destination = await updateDestinationSelector(db, {
       orgId,

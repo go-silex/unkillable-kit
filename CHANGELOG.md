@@ -17,6 +17,11 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   go-silex/unkillable-kit#419. The Package adds `jose` as a direct dependency and no Slack SDK.
   Products need no action; to adopt it, add `slack` to the `--modules` list of the schema sync.
 
+- **Product action:** The `notifications` schema set adds `notification_retry_deadline`
+  (`0031_notification_retry_deadline.sql`). A Product that already records that set must include
+  the new module on its next schema sync. The column keeps a provider retry hint so a resumed
+  delivery send cannot start before it.
+
 ## unkillable-kit/v0.23.0 — 2026-12-01
 
 ### CI

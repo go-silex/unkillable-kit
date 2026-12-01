@@ -231,6 +231,74 @@ describe('slack HTTP proofs', () => {
     }
   })
 
+  it('rechecks the stored channel before committing a destination update', async () => {
+    const { app, env, db } = await started()
+    const calls: Call[] = []
+    const queues = new Map<string, unknown[]>()
+    const restore = scriptedFetch(queues, calls)
+    try {
+      await upsertPlatformModule(db, {
+        moduleId: 'flows',
+        available: true,
+        configJson: null,
+        updatedAt: 1,
+      })
+      await upsertOrgModule(db, {
+        organizationId: 'org_acme',
+        moduleId: 'flows',
+        enabled: true,
+        updatedAt: 1,
+      })
+      const cookie = await loginCookie(app, env, 'staff@kit.local', TENANCY_PASSWORD, ORIGIN)
+      const installation = await install(app, env, cookie, queues)
+      const headers = { cookie, origin: ORIGIN, 'content-type': 'application/json' }
+      queues.set('conversations.info', [channelBody('C0PUBLIC')])
+      const created = await app.request(
+        '/api/orgs/org_acme/notification-destinations',
+        {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            channel: 'slack',
+            externalId: JSON.stringify(['slack', installation.installationId, 'C0PUBLIC']),
+            selector: { kind: 'type', value: 'flows.approval_requested' },
+          }),
+        },
+        env,
+      )
+      expect(created.status).toBe(201)
+      const { destination } = (await created.json()) as { destination: { id: string } }
+      queues.set('conversations.info', [channelBody('C0PUBLIC', { is_archived: true })])
+      const refused = await app.request(
+        `/api/orgs/org_acme/notification-destinations/${destination.id}`,
+        {
+          method: 'PUT',
+          headers,
+          body: JSON.stringify({ selector: { kind: 'all' } }),
+        },
+        env,
+      )
+      expect(refused.status).toBe(400)
+      expect((await db.select().from(kitNotificationDestinations))[0]?.selectorKind).toBe('type')
+      queues.set('conversations.info', [channelBody('C0PUBLIC')])
+      const updated = await app.request(
+        `/api/orgs/org_acme/notification-destinations/${destination.id}`,
+        {
+          method: 'PUT',
+          headers,
+          body: JSON.stringify({ selector: { kind: 'all' } }),
+        },
+        env,
+      )
+      expect(updated.status).toBe(200)
+      expect(calls.filter((call) => call.method === 'conversations.info')).toHaveLength(3)
+      expect((await db.select().from(kitNotificationDestinations))[0]?.selectorKind).toBe('all')
+    } finally {
+      restore()
+      env.close()
+    }
+  })
+
   it('refuses another organization destination id without a provider call or a write', async () => {
     const { app, env, db } = await started()
     const calls: Call[] = []

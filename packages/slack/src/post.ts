@@ -1,10 +1,11 @@
+import { normalizeEmail } from '@kit/auth'
 import * as z from 'zod'
 import { parseMessage } from './blocks'
 import { type BotAccess, botCall, invalidResponse, openBot, settle } from './bot'
 import { CHANNEL_ID } from './config'
 import { permanent } from './failures'
 import type { SlackResponse } from './http'
-import { dropEmailHint, resolveIdentity, userInput } from './identity'
+import { confirmDirectMessage, dropEmailHint, resolveIdentity, userInput } from './identity'
 import type { SlackContext } from './store'
 import type {
   SlackAddress,
@@ -27,7 +28,7 @@ const receipt = z.object({
 
 type Target = Readonly<{ channel: string; emailUserId?: string }>
 
-/** Resolves and revalidates the current identity in this attempt, then opens its DM. */
+/** Resolves the current identity, revalidates it with users.info, then opens its DM. */
 async function userTarget(
   ctx: SlackContext,
   access: BotAccess,
@@ -36,6 +37,15 @@ async function userTarget(
   const identity = await resolveIdentity(ctx, access, user)
   if (identity.status !== 'ok') return identity
   if (identity.value.kind !== 'linked') return permanent('identity_unavailable')
+  const email =
+    identity.value.source === 'email' ? normalizeEmail(user.email?.trim() ?? '') : undefined
+  if (email === '') return permanent('identity_unavailable')
+  const confirmed = await confirmDirectMessage(ctx, access, identity.value.slackUserId, email)
+  if (confirmed.status !== 'ok') {
+    if (identity.value.source === 'email' && confirmed.status === 'permanent')
+      await dropEmailHint(ctx, access, user.id)
+    return confirmed
+  }
   const emailUserId = identity.value.source === 'email' ? user.id : undefined
   const response = await botCall(ctx, access, 'conversations.open', {
     form: { users: identity.value.slackUserId },

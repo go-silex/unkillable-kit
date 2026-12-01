@@ -32,19 +32,22 @@ export async function flaggedDestinationIds(
   return new Set(rows.map((row) => row.id))
 }
 
-export async function destinationChannel(
+export async function destinationAddress(
   db: KitDb,
   orgId: string,
   id: string,
-): Promise<string | null> {
+): Promise<{ channel: string; externalId: string } | null> {
   const [row] = await db
-    .select({ channel: kitNotificationDestinations.channel })
+    .select({
+      channel: kitNotificationDestinations.channel,
+      externalId: kitNotificationDestinations.externalId,
+    })
     .from(kitNotificationDestinations)
     .where(
       and(eq(kitNotificationDestinations.orgId, orgId), eq(kitNotificationDestinations.id, id)),
     )
     .limit(1)
-  return row?.channel ?? null
+  return row ?? null
 }
 
 async function moduleReady(

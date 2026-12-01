@@ -111,6 +111,19 @@ async function currentReceipt(
   throw new Error('Attempt compare-and-set failed')
 }
 
+function heldRetry(
+  row: { retryNotBefore: number | null },
+  now: number,
+): DeliveryAttemptResult | null {
+  if (row.retryNotBefore === null || now >= row.retryNotBefore) return null
+  const remaining = Math.max(1, Math.ceil((row.retryNotBefore - now) / 1_000))
+  return {
+    status: 'retryable',
+    code: 'rate_limited',
+    retryAfterSeconds: Math.min(86_400, remaining),
+  }
+}
+
 export async function sendNotificationAttempt(
   db: KitDb,
   env: Env,
@@ -123,7 +136,20 @@ export async function sendNotificationAttempt(
   if (row.workflowId !== expectedWorkflowId) throw new Error('Delivery identity mismatch')
   const existing = terminal(row)
   if (existing) return existing
+  const held = heldRetry(row, now())
+  if (held) return held
   if (row.channel === 'slack') return sendSlackAttempt(db, env, ref, row)
+  return sendEmailAttempt(db, env, ref, row, expectedWorkflowId, now)
+}
+
+async function sendEmailAttempt(
+  db: KitDb,
+  env: Env,
+  ref: DeliveryRef,
+  row: DeliveryRow,
+  expectedWorkflowId: string,
+  now: () => number,
+): Promise<DeliveryAttemptResult> {
   if (ref.kind !== 'user' || row.channel !== 'email' || !row.userId)
     throw new Error('Delivery channel not enabled')
   const definition = definitionFor(row)

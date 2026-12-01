@@ -79,7 +79,7 @@ export function createNotificationDeliveryRuntime(
       return null
     }
     if (row.admissionStatus === 'expired') return null
-    if (ref.kind !== 'user' || row.channel !== 'email') {
+    if (row.channel !== 'slack' && (ref.kind !== 'user' || row.channel !== 'email')) {
       await mark(ref, workflowId, now() >= row.admissionDeadlineAt ? 'expired' : 'unknown')
       incident(ref, 'delivery_channel_not_enabled')
       return null

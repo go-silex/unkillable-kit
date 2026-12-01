@@ -7,6 +7,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { schema } from '../db/schema'
 import { deliveryWorkflowId } from '../services/notifications/delivery-identity'
 import { createMemoryEnv } from '../test/memory-env'
+import { sendNotificationAttempt } from './attempt'
 import { notificationDeliveryRetryDelay } from './retry'
 import { handleRetryable } from './retry-attempt'
 
@@ -106,7 +107,7 @@ describe('retryable delivery attempt', () => {
     }
   })
 
-  it('accepts the budget boundary and records the diagnostic', async () => {
+  it('accepts the budget boundary and stores the hint deadline', async () => {
     const { env, db, ref } = await fixture()
     try {
       const error = await rejectedError(
@@ -119,11 +120,27 @@ describe('retryable delivery attempt', () => {
       expect(JSON.parse(error.message)).toEqual({ code: 'rate_limited', retryAfterSeconds: 86_400 })
       const ctx = { attempt: 1 } as Parameters<typeof notificationDeliveryRetryDelay>[0]['ctx']
       expect(notificationDeliveryRetryDelay({ ctx, error })).toBe(86_400_000)
-      expect(await loadDelivery(db, ref)).toMatchObject({
-        status: 'pending',
-        errorCode: 'rate_limited',
-        lastAttemptAt: expect.any(Number),
-      })
+      const row = await loadDelivery(db, ref)
+      expect(row).toMatchObject({ status: 'pending', errorCode: null })
+      expect(row?.retryNotBefore).toBeGreaterThan(Date.now())
+    } finally {
+      env.close()
+    }
+  })
+
+  it('does not send while a stored hint is still open', async () => {
+    const { env, db, ref } = await fixture()
+    try {
+      const now = 1_000_000
+      await db
+        .update(kitNotificationDeliveries)
+        .set({ retryNotBefore: now + 120_000 })
+        .where(eq(kitNotificationDeliveries.id, ref.id))
+      const row = await loadDelivery(db, ref)
+      if (!row) throw new Error('Missing delivery')
+      expect(
+        await sendNotificationAttempt(db, env as never, ref, row.workflowId, () => now),
+      ).toEqual({ status: 'retryable', code: 'rate_limited', retryAfterSeconds: 120 })
     } finally {
       env.close()
     }

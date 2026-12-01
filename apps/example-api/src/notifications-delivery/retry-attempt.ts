@@ -1,8 +1,15 @@
 import type { DeliveryRef } from '@kit/notifications'
-import { recordRetryableFailure } from '@kit/notifications/repos'
+import { recordRetryDeadline } from '@kit/notifications/repos'
 import type { KitDb } from '../lib/db-type'
 import { createDeliveryRetryableError } from './retry'
 import { type DeliveryAttemptResult, type DeliveryOutcome, deliveryCodeSchema } from './types'
+
+const DEADLINE_WRITE_BOUND_MS = 5_000
+
+function deadlineAt(now: number, hint: number | undefined): number {
+  const seconds = Math.min(86_400, Math.max(1, Math.ceil(hint ?? 60)))
+  return now + seconds * 1_000
+}
 
 export async function handleRetryable(
   db: KitDb,
@@ -20,10 +27,13 @@ export async function handleRetryable(
     code: diagnosticCode,
     ...(validHint === undefined ? {} : { retryAfterSeconds: validHint }),
   })
-  try {
-    await recordRetryableFailure(db, ref, diagnosticCode, Date.now())
-  } catch {
-    console.error('notification_delivery_retry_diagnostic_interrupted', { orgId: ref.orgId })
-  }
+  await Promise.race([
+    recordRetryDeadline(db, ref, deadlineAt(Date.now(), validHint)).catch(() => {
+      console.error('notification_delivery_retry_deadline_interrupted', { orgId: ref.orgId })
+    }),
+    new Promise<void>((resolve) => {
+      setTimeout(resolve, DEADLINE_WRITE_BOUND_MS)
+    }),
+  ])
   throw error
 }

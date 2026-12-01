@@ -21,6 +21,7 @@ export {
   loadDelivery,
   recordAttempt,
   recordRetryableFailure,
+  recordRetryDeadline,
 } from './repos/deliveries'
 export {
   createDestination,
