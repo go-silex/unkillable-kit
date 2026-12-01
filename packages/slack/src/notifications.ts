@@ -78,9 +78,7 @@ function plain(record: Record<string, unknown>, text: string): SlackText | null 
 
 function mrkdwn(record: Record<string, unknown>, text: string): SlackText | null {
   if (record.verbatim !== undefined && typeof record.verbatim !== 'boolean') return null
-  return record.verbatim === undefined
-    ? { type: 'mrkdwn', text }
-    : { type: 'mrkdwn', text, verbatim: record.verbatim }
+  return { type: 'mrkdwn', text, verbatim: true }
 }
 
 function boundedText(value: unknown, max: number, plainOnly: boolean): SlackText | null {
@@ -154,6 +152,10 @@ function cutFallback(text: string, room: number): string {
 }
 
 /** Keeps the deeplink whole. A link that cannot fit is refused, never cut. */
+function linkHref(href: string): string {
+  return new URL(href).href.replaceAll('|', '%7C')
+}
+
 function withLink(message: SlackMessage, href: string, label: string): SlackMessage | null {
   const incoming = message.blocks ?? []
   if (incoming.length >= BLOCK_MAX) return null
@@ -164,7 +166,7 @@ function withLink(message: SlackMessage, href: string, label: string): SlackMess
     if (!parsed) return null
     blocks.push(parsed)
   }
-  const token = `<${href}|${escapeSlackText(label)}>`
+  const token = `<${linkHref(href)}|${escapeSlackText(label)}>`
   if (token.length > SECTION_MAX) return null
   const separator = message.text.length === 0 ? '' : '\n'
   const escaped = escapeSlackText(message.text)

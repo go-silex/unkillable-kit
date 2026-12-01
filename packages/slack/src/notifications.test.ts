@@ -155,6 +155,19 @@ describe('slack notification channel', () => {
     expect(seen.message?.blocks.at(-1)?.text?.text).toBe(`<${href}|Open>`)
   })
 
+  it('encodes a link target that would break the mrkdwn token', async () => {
+    const seen: { message?: { blocks: Array<{ text?: { text: string } }> } } = {}
+    const hostile = 'https://app.example.test/a>b|c'
+    const result = await channel(slack({ status: 'ok', value: receipt }, seen)).send({
+      ...delivery,
+      message: { message: { text: 'Hello' }, link: { href: hostile, label: 'Open' } },
+    })
+    expect(result).toEqual({ status: 'sent' })
+    expect(seen.message?.blocks.at(-1)?.text?.text).toBe(
+      '<https://app.example.test/a%3Eb%7Cc|Open>',
+    )
+  })
+
   it('accepts the bounded block subset', async () => {
     const seen: { message?: { blocks: Array<{ type: string }> } } = {}
     const result = await channel(slack({ status: 'ok', value: receipt }, seen)).send({

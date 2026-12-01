@@ -1,3 +1,4 @@
+import { normalizeEmail } from '@kit/auth'
 import * as z from 'zod'
 import { type BotAccess, botCall, invalidResponse, settle } from './bot'
 import { SLACK_ID } from './config'
@@ -11,6 +12,7 @@ import type {
   SlackMention,
   SlackMessage,
   SlackOutcome,
+  SlackText,
 } from './types'
 
 const USER_ID = /^U[A-Z0-9]{1,63}$/
@@ -32,6 +34,7 @@ const activeHuman = z.object({
     deleted: z.boolean(),
     is_bot: z.boolean(),
     is_app_user: z.boolean(),
+    profile: z.object({ email: z.string().optional() }).optional(),
   }),
 })
 
@@ -40,15 +43,17 @@ function escapeName(name: string): string {
   return name.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
 }
 
-function fallback(mention: SlackMention): SlackOutcome<MentionLabel> {
+function displayName(mention: SlackMention): string {
   const name = mention.name?.trim() ?? ''
+  const email = mention.user.email?.trim() ?? ''
+  if (name === '' || (email !== '' && name.toLowerCase().includes(email.toLowerCase()))) return ''
+  return escapeName(name)
+}
+
+function fallback(mention: SlackMention): SlackOutcome<MentionLabel> {
   return {
     status: 'ok',
-    value: {
-      subjectUserId: mention.user.id,
-      mentioned: false,
-      text: name === '' ? '' : escapeName(name),
-    },
+    value: { subjectUserId: mention.user.id, mentioned: false, text: displayName(mention) },
   }
 }
 
@@ -67,10 +72,20 @@ function mentioned(mention: SlackMention, slackUserId: string): SlackOutcome<Men
   }
 }
 
+function stillOwnsEmail(
+  profile: Readonly<{ email?: string }> | undefined,
+  email: string | null,
+): boolean {
+  if (email === null) return true
+  const current = profile?.email
+  return current !== undefined && normalizeEmail(current) === email
+}
+
 async function confirmMention(
   ctx: SlackContext,
   access: BotAccess,
   slackUserId: string,
+  email: string | null,
 ): Promise<SlackOutcome<boolean>> {
   if (!SLACK_ID.test(slackUserId)) return { status: 'ok', value: false }
   const response = await botCall(ctx, access, 'users.info', { form: { user: slackUserId } })
@@ -85,7 +100,8 @@ async function confirmMention(
     user.team_id === access.row.teamId &&
     !user.deleted &&
     !user.is_bot &&
-    !user.is_app_user
+    !user.is_app_user &&
+    stillOwnsEmail(user.profile, email)
   return { status: 'ok', value: same }
 }
 
@@ -98,7 +114,8 @@ async function mentionLabel(
   const identity = await resolveIdentity(ctx, access, mention.user)
   if (identity.status !== 'ok') return rejected(identity) ? fallback(mention) : identity
   if (identity.value.kind !== 'linked') return fallback(mention)
-  const confirmed = await confirmMention(ctx, access, identity.value.slackUserId)
+  const email = identity.value.source === 'email' ? normalizeEmail(mention.user.email ?? '') : null
+  const confirmed = await confirmMention(ctx, access, identity.value.slackUserId, email)
   if (confirmed.status !== 'ok') return confirmed
   if (!confirmed.value) return fallback(mention)
   return mentioned(mention, identity.value.slackUserId)
@@ -149,10 +166,9 @@ function placeLabel(
   blocks: readonly SlackBlock[] | undefined,
   label: string,
 ): readonly SlackBlock[] | undefined {
-  if (label.length > SECTION_MAX) return blocks
-  const current = blocks ?? []
-  if (current.length < BLOCK_MAX) return [labelBlock(label), ...current]
-  return prefixExisting(current, label)
+  if (!blocks || blocks.length === 0 || label.length > SECTION_MAX) return blocks
+  if (blocks.length < BLOCK_MAX) return [labelBlock(label), ...blocks]
+  return prefixExisting(blocks, label)
 }
 
 /** Puts a safe label ahead of the already escaped body. An empty label leaves the message alone. */
@@ -173,6 +189,38 @@ function mentionAudit(ref: SlackInstallationRef, label: MentionLabel): SlackAudi
     meta: label.mentioned
       ? { generation: ref.generation }
       : { generation: ref.generation, reason: 'identity_unavailable' },
+  }
+}
+
+function sealText(text: string): string {
+  return text.replaceAll('<!', '&lt;!').replaceAll('<@', '&lt;@')
+}
+
+function sealPiece(piece: SlackText): SlackText {
+  const text = sealText(piece.text)
+  return piece.type === 'mrkdwn' ? { ...piece, text, verbatim: true } : { ...piece, text }
+}
+
+function sealBlock(block: SlackBlock): SlackBlock {
+  if (block.type === 'divider') return block
+  if (block.type === 'header') {
+    return { ...block, text: { ...block.text, text: sealText(block.text.text) } }
+  }
+  if (block.type === 'context') return { ...block, elements: block.elements.map(sealPiece) }
+  const fields = block.fields?.map(sealPiece)
+  if (block.text !== undefined && fields !== undefined) {
+    return { ...block, text: sealPiece(block.text), fields }
+  }
+  if (block.text !== undefined) return { ...block, text: sealPiece(block.text) }
+  if (fields !== undefined) return { ...block, fields }
+  return block
+}
+
+/** Escapes caller broadcast and user tokens. The typed mention is added afterwards. */
+export function sealCallerMessage(message: SlackMessage): SlackMessage {
+  return {
+    text: sealText(message.text),
+    ...(message.blocks === undefined ? {} : { blocks: message.blocks.map(sealBlock) }),
   }
 }
 

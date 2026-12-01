@@ -59,7 +59,7 @@ describe('channel mention', () => {
   it('mentions the OIDC link after users.info even when the email differs', async () => {
     const h = await setup()
     link(h)
-    h.fake.on('users.info', info('UOIDC'))
+    h.fake.on('users.info', info('UOIDC', { profile: { email: 'moved@example.test' } }))
     h.fake.on('chat.postMessage', delivered)
     const mention = { user: { ...user, email: 'other@example.test' }, name: 'Ada' }
     expect(await h.slack.postMessage(input(h, mention))).toEqual({
@@ -72,9 +72,12 @@ describe('channel mention', () => {
       'chat.postMessage',
     ])
     expect(h.fake.of('users.info')[0]?.form).toEqual({ user: 'UOIDC' })
-    expect(posted(h)).toMatchObject({
+    expect(posted(h)).toEqual({
+      channel: 'C123',
       text: '<@UOIDC> Hello',
-      blocks: [{ type: 'section', text: { type: 'mrkdwn', text: '<@UOIDC>', verbatim: true } }],
+      parse: 'none',
+      unfurl_links: false,
+      unfurl_media: false,
     })
     expect(h.audit.at(-1)).toEqual({
       action: 'slack.user_mentioned',
@@ -91,7 +94,7 @@ describe('channel mention', () => {
   it('mentions the verified email only after lookup and users.info', async () => {
     const h = await setup()
     h.fake.on('users.lookupByEmail', lookup('U1'))
-    h.fake.on('users.info', info('U1'))
+    h.fake.on('users.info', info('U1', { profile: { email } }))
     h.fake.on('chat.postMessage', delivered)
     expect(await h.slack.postMessage(input(h, { user, name: 'Ada' }))).toMatchObject({
       status: 'ok',
@@ -244,5 +247,47 @@ describe('channel mention', () => {
     })
     expect(h.fake.of('users.lookupByEmail')).toHaveLength(0)
     expect(JSON.stringify(posted(h))).not.toContain(email)
+  })
+
+  it('posts the name when the profile email no longer matches', async () => {
+    const h = await setup()
+    h.fake.on('users.lookupByEmail', lookup('U1'))
+    h.fake.on('users.info', info('U1', { profile: { email: 'other@example.test' } }))
+    h.fake.on('chat.postMessage', delivered)
+    expect(await h.slack.postMessage(input(h, { user, name: 'Ada' }))).toMatchObject({
+      status: 'ok',
+    })
+    expect(posted(h)).toMatchObject({ text: 'Ada Hello' })
+    expect(JSON.stringify(posted(h))).not.toContain('<@')
+    expect(JSON.stringify({ post: posted(h), audit: h.audit })).not.toContain(email)
+  })
+
+  it('omits a display name that contains the email', async () => {
+    const h = await setup()
+    h.fake.on('chat.postMessage', delivered)
+    const named = { user: { ...user, emailVerified: false }, name: `Ada ${email}` }
+    expect(await h.slack.postMessage(input(h, named))).toMatchObject({ status: 'ok' })
+    expect(posted(h)).toMatchObject({ text: 'Hello' })
+    expect(JSON.stringify({ post: posted(h), audit: h.audit })).not.toContain(email)
+  })
+
+  it('does not forward a caller broadcast or user mention', async () => {
+    const h = await setup()
+    h.fake.on('chat.postMessage', delivered)
+    const blocks = [
+      { type: 'section' as const, text: { type: 'mrkdwn' as const, text: '@here <!everyone>' } },
+    ]
+    const message = { text: 'Hello <!channel> <@U123>', blocks }
+    expect(
+      await h.slack.postMessage({
+        ...h.ref,
+        address: { kind: 'channel', slackChannelId: 'C123' },
+        message,
+      }),
+    ).toMatchObject({ status: 'ok' })
+    const body = JSON.stringify(posted(h))
+    expect(body).not.toContain('<!')
+    expect(body).not.toContain('<@')
+    expect(body).toContain('"verbatim":true')
   })
 })

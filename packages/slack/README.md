@@ -30,9 +30,12 @@ Server-only Slack capability for one deployment: an Organization connects one Sl
 - Disconnection first marks the installation `disconnecting`, which disables sends: every bot call rechecks that its generation is still active, so an attempt already under way makes no further call. It then calls `auth.revoke`. Only `revoked: true` or a proven unusable credential deletes the installation and every pending flow of the Organization; an outage or inconclusive answer keeps it `disconnecting` until an admin retries. Nothing retries on its own.
 - A channel post may name an App User. Resolution in that attempt is the OIDC link, otherwise a
   verified email, then `users.info` before any mention. Only a revalidated active human of this
-  workspace becomes `<@U…>`. Absence or a definitive identity rejection posts the escaped display
-  name, never the email. An input carrying a Slack user id is refused. A 429 or outage posts
-  nothing. A direct message does not take this path.
+  workspace becomes `<@U…>`. An email-sourced identity must still own that normalized email.
+  Absence or rejection posts the escaped display name, unless the name contains the email, in
+  which case the name is omitted. The email is never posted. Caller text cannot produce a
+  broadcast or user-mention token, and a link target is percent-encoded. An input carrying a
+  Slack user id is refused. A 429 or outage posts nothing. A direct message does not take this
+  path.
 
 ## Known limits
 

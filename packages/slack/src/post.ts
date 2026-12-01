@@ -5,7 +5,7 @@ import { CHANNEL_ID } from './config'
 import { permanent } from './failures'
 import type { SlackResponse } from './http'
 import { dropEmailHint, resolveIdentity, userInput } from './identity'
-import { prepareChannelMention } from './mention'
+import { prepareChannelMention, sealCallerMessage } from './mention'
 import type { SlackContext } from './store'
 import type {
   SlackAddress,
@@ -77,13 +77,20 @@ function carriesSlackId(value: unknown): boolean {
   )
 }
 
+function channelCarriesSlackId(value: unknown): boolean {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  if (!('kind' in value) || value.kind !== 'channel') return false
+  return carriesSlackId(value)
+}
+
 export async function postMessage(
   ctx: SlackContext,
   input: SlackInstallationRef & Readonly<{ address: SlackAddress; message: SlackMessage }>,
 ): Promise<SlackOutcome<SlackReceipt>> {
-  const message = parseMessage(input.message)
-  if (!message) return permanent('payload_invalid')
-  if (carriesSlackId(input.address)) return permanent('payload_invalid')
+  const parsed = parseMessage(input.message)
+  if (!parsed) return permanent('payload_invalid')
+  if (channelCarriesSlackId(input.address)) return permanent('payload_invalid')
+  const message = sealCallerMessage(parsed)
   const target = address.safeParse(input.address)
   if (!target.success) return permanent('destination_invalid')
   const access = await openBot(ctx, {

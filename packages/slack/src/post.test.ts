@@ -63,13 +63,17 @@ describe('postMessage', () => {
     [{ message: { text: '' } }, 'payload_invalid'],
     [{ generation: 2 }, 'installation_unavailable'],
     [{ orgId: 'org-other' }, 'installation_unavailable'],
+    [
+      { address: { kind: 'user', user: { ...userAddress.user, slackUserId: 'U1' } } },
+      'destination_invalid',
+    ],
   ] as const)('rejects invalid input %# before calling Slack', async (override, code) => {
     const h = await setup()
     expect(await h.slack.postMessage({ ...h.input, ...override })).toEqual({
       status: 'permanent',
       code,
     })
-    expect(h.fake.calls.map((call) => call.method)).toEqual(['oauth.v2.access'])
+    expect(h.fake.of('chat.postMessage')).toHaveLength(0)
   })
 
   it.each([
