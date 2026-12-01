@@ -231,6 +231,9 @@ describe('slack notification channel', () => {
       await send({ ...delivery.message, link: { href: `${origin}/x?token=1`, label: 'Open' } }),
     ).toEqual(refused)
     expect(
+      await send({ ...delivery.message, link: { href: `${origin}/x?secret=1`, label: 'Open' } }),
+    ).toEqual(refused)
+    expect(
       await send({
         ...delivery.message,
         link: { href: 'http://app.example.test/x', label: 'Open' },

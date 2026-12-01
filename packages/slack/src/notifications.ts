@@ -34,7 +34,11 @@ const permanent = (code: string): ChannelResult => ({ status: 'permanent', code 
 
 /** Escapes `&`, `<` and `>` so caller text cannot become a Slack token. */
 export function escapeSlackText(text: string): string {
-  return text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+  return text
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replace(/@(here|channel|everyone)\b/gi, (_match, word: string) => `＠${word}`)
 }
 
 function allowedLink(href: string, origins: readonly string[]): boolean {
@@ -47,7 +51,7 @@ function allowedLink(href: string, origins: readonly string[]): boolean {
   if (url.protocol !== 'https:' || url.username || url.password) return false
   if (!origins.includes(url.origin)) return false
   for (const key of url.searchParams.keys()) {
-    if (/token|code|capability/i.test(key)) return false
+    if (/token|code|capability|secret/i.test(key)) return false
   }
   return true
 }
@@ -78,7 +82,9 @@ function plain(record: Record<string, unknown>, text: string): SlackText | null 
 
 function mrkdwn(record: Record<string, unknown>, text: string): SlackText | null {
   if (record.verbatim !== undefined && typeof record.verbatim !== 'boolean') return null
-  return { type: 'mrkdwn', text, verbatim: true }
+  return record.verbatim === undefined
+    ? { type: 'mrkdwn', text }
+    : { type: 'mrkdwn', text, verbatim: record.verbatim }
 }
 
 function boundedText(value: unknown, max: number, plainOnly: boolean): SlackText | null {

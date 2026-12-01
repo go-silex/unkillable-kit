@@ -91,6 +91,7 @@ export async function postMessage(
   if (!parsed) return permanent('payload_invalid')
   if (channelCarriesSlackId(input.address)) return permanent('payload_invalid')
   const message = sealCallerMessage(parsed)
+  if (!message) return permanent('payload_invalid')
   const target = address.safeParse(input.address)
   if (!target.success) return permanent('destination_invalid')
   const access = await openBot(ctx, {

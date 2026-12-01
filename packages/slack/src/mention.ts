@@ -2,16 +2,17 @@ import { normalizeEmail } from '@kit/auth'
 import * as z from 'zod'
 import { type BotAccess, botCall, invalidResponse, settle } from './bot'
 import { SLACK_ID } from './config'
+import { permanent } from './failures'
 import { resolveIdentity } from './identity'
 import type { SlackContext } from './store'
 import type {
   SlackAuditEvent,
   SlackBlock,
-  SlackFailure,
   SlackInstallationRef,
   SlackMention,
   SlackMessage,
   SlackOutcome,
+  SlackSection,
   SlackText,
 } from './types'
 
@@ -34,7 +35,7 @@ const activeHuman = z.object({
     deleted: z.boolean(),
     is_bot: z.boolean(),
     is_app_user: z.boolean(),
-    profile: z.object({ email: z.string().optional() }).optional(),
+    profile: z.object({ email: z.string().nullable().optional() }).optional(),
   }),
 })
 
@@ -43,10 +44,13 @@ function escapeName(name: string): string {
   return name.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
 }
 
+const EMAIL_SHAPE = /[^\s@]+@[^\s@]+\.[^\s@]+/
+
 function displayName(mention: SlackMention): string {
   const name = mention.name?.trim() ?? ''
   const email = mention.user.email?.trim() ?? ''
-  if (name === '' || (email !== '' && name.toLowerCase().includes(email.toLowerCase()))) return ''
+  const repeatsEmail = email !== '' && name.toLowerCase().includes(email.toLowerCase())
+  if (name === '' || repeatsEmail || EMAIL_SHAPE.test(name)) return ''
   return escapeName(name)
 }
 
@@ -57,7 +61,7 @@ function fallback(mention: SlackMention): SlackOutcome<MentionLabel> {
   }
 }
 
-function rejected(failure: SlackFailure): boolean {
+function rejected(failure: { status: string; code?: string }): boolean {
   return (
     failure.status === 'permanent' &&
     (failure.code === 'destination_invalid' || failure.code === 'identity_unavailable')
@@ -73,12 +77,13 @@ function mentioned(mention: SlackMention, slackUserId: string): SlackOutcome<Men
 }
 
 function stillOwnsEmail(
-  profile: Readonly<{ email?: string }> | undefined,
+  profile: Readonly<{ email?: string | null }> | undefined,
   email: string | null,
 ): boolean {
   if (email === null) return true
   const current = profile?.email
-  return current !== undefined && normalizeEmail(current) === email
+  if (current == null || current === '') return false
+  return normalizeEmail(current) === email
 }
 
 async function confirmMention(
@@ -133,95 +138,144 @@ function tail(text: string, max: number): string {
   return first >= 0xdc00 && first <= 0xdfff ? sliced.slice(1) : sliced
 }
 
-function prefixText(body: string, label: string): string {
+function prefixText(body: string, label: string): { text: string; fitted: boolean } {
   const lead = `${label} `
-  if (lead.length >= TEXT_MAX) return head(label, TEXT_MAX)
+  if (lead.length >= TEXT_MAX) return { text: head(label, TEXT_MAX), fitted: false }
   const room = TEXT_MAX - lead.length
-  return body.length <= room ? `${lead}${body}` : `${lead}${tail(body, room)}`
+  if (body.length <= room) return { text: `${lead}${body}`, fitted: true }
+  const token = body.match(/<https:\/\/[^>\n]*>$/)?.[0] ?? ''
+  if (token.length > room) return { text: body, fitted: false }
+  const rest = body.slice(0, body.length - token.length)
+  return { text: `${lead}${tail(rest, room - token.length)}${token}`, fitted: true }
 }
 
-function labelBlock(label: string): SlackBlock {
-  return { type: 'section', text: { type: 'mrkdwn', text: label, verbatim: true } }
+function callerBody(text: string): string {
+  const cut = text.lastIndexOf('\n<https://')
+  return cut >= 0 ? text.slice(0, cut) : text.startsWith('<https://') ? '' : text
 }
 
-function lastMrkdwn(blocks: readonly SlackBlock[]): number {
-  for (let i = blocks.length - 1; i >= 0; i--) {
-    const block = blocks[i]
-    if (block?.type === 'section' && block.text?.type === 'mrkdwn') return i
-  }
-  return -1
+function shown(label: string, body: string): string {
+  if (body === '') return label
+  const next = `${label} ${body}`
+  if (next.length <= SECTION_MAX) return next
+  const room = SECTION_MAX - label.length - 1
+  return room < 1 ? label : `${label} ${head(body, room)}`
+}
+function labelBlock(text: string): SlackBlock {
+  return { type: 'section', text: { type: 'mrkdwn', text, verbatim: true } }
 }
 
 function prefixExisting(blocks: readonly SlackBlock[], label: string): readonly SlackBlock[] {
-  const index = lastMrkdwn(blocks)
-  const block = blocks[index]
-  if (index < 0 || block?.type !== 'section' || block.text?.type !== 'mrkdwn') return blocks
-  const next = `${label} ${block.text.text}`
-  if (next.length > SECTION_MAX) return blocks
-  const text = { type: 'mrkdwn' as const, text: next, verbatim: block.text.verbatim }
-  return blocks.map((item, i) => (i === index ? { ...block, text } : item))
+  for (let i = blocks.length - 1; i >= 0; i--) {
+    const block = blocks[i]
+    if (block?.type !== 'section' || block.text?.type !== 'mrkdwn') continue
+    const next = `${label} ${block.text.text}`
+    if (next.length > SECTION_MAX) return blocks
+    const text = { type: 'mrkdwn' as const, text: next, verbatim: block.text.verbatim }
+    return blocks.map((item, at) => (at === i ? { ...block, text } : item))
+  }
+  return blocks
 }
 
 function placeLabel(
   blocks: readonly SlackBlock[] | undefined,
   label: string,
-): readonly SlackBlock[] | undefined {
-  if (!blocks || blocks.length === 0 || label.length > SECTION_MAX) return blocks
-  if (blocks.length < BLOCK_MAX) return [labelBlock(label), ...blocks]
-  return prefixExisting(blocks, label)
+  body: string,
+): { blocks: readonly SlackBlock[] | undefined; placed: boolean } {
+  if (!blocks || blocks.length === 0) return { blocks: undefined, placed: false }
+  const text = shown(label, body)
+  if (blocks.length < BLOCK_MAX) return { blocks: [labelBlock(text), ...blocks], placed: true }
+  const prefixed = prefixExisting(blocks, label)
+  return { blocks: prefixed, placed: JSON.stringify(prefixed).includes(label) }
 }
 
-/** Puts a safe label ahead of the already escaped body. An empty label leaves the message alone. */
-function applyMention(message: SlackMessage, label: string): SlackMessage {
-  if (label === '') return message
-  const text = prefixText(message.text, label)
-  const blocks = placeLabel(message.blocks, label)
-  return blocks === undefined ? { text } : { text, blocks }
+function applyMention(
+  message: SlackMessage,
+  label: string,
+): { message: SlackMessage; visible: boolean } {
+  if (label === '') return { message, visible: false }
+  const prefixed = prefixText(message.text, label)
+  const placed = placeLabel(message.blocks, label, callerBody(message.text))
+  const text = prefixed.fitted ? prefixed.text : message.text
+  const visible = placed.placed || (!message.blocks?.length && prefixed.fitted)
+  if (!visible) return { message, visible: false }
+  const next = placed.blocks === undefined ? { text } : { text, blocks: placed.blocks }
+  return { message: next, visible }
 }
 
 function mentionAudit(ref: SlackInstallationRef, label: MentionLabel): SlackAuditEvent {
+  const subjectUserId = label.subjectUserId.includes('@') ? undefined : label.subjectUserId
   return {
     action: label.mentioned ? 'slack.user_mentioned' : 'slack.mention_unavailable',
     orgId: ref.orgId,
     installationId: ref.installationId,
     actorUserId: null,
-    subjectUserId: label.subjectUserId,
+    ...(subjectUserId === undefined ? {} : { subjectUserId }),
     meta: label.mentioned
       ? { generation: ref.generation }
       : { generation: ref.generation, reason: 'identity_unavailable' },
   }
 }
 
+function leaksEmail(email: string | null, value: unknown): boolean {
+  if (!email) return false
+  return JSON.stringify(value).toLowerCase().includes(email.toLowerCase())
+}
+
+const BROADCAST = /@(here|channel|everyone)\b/gi
+
 function sealText(text: string): string {
-  return text.replaceAll('<!', '&lt;!').replaceAll('<@', '&lt;@')
+  return text
+    .replaceAll('<!', '&lt;!')
+    .replaceAll('<@', '&lt;@')
+    .replace(BROADCAST, (_match, word: string) => `＠${word}`)
 }
 
 function sealPiece(piece: SlackText): SlackText {
-  const text = sealText(piece.text)
-  return piece.type === 'mrkdwn' ? { ...piece, text, verbatim: true } : { ...piece, text }
+  return { ...piece, text: sealText(piece.text) }
 }
 
-function sealBlock(block: SlackBlock): SlackBlock {
-  if (block.type === 'divider') return block
-  if (block.type === 'header') {
-    return { ...block, text: { ...block.text, text: sealText(block.text.text) } }
-  }
-  if (block.type === 'context') return { ...block, elements: block.elements.map(sealPiece) }
+function unsafeId(id: string | undefined): boolean {
+  return id !== undefined && (id.includes('<!') || id.includes('<@'))
+}
+
+function sealSection(block: SlackSection): SlackBlock | null {
+  const text = block.text === undefined ? undefined : sealPiece(block.text)
   const fields = block.fields?.map(sealPiece)
-  if (block.text !== undefined && fields !== undefined) {
-    return { ...block, text: sealPiece(block.text), fields }
-  }
-  if (block.text !== undefined) return { ...block, text: sealPiece(block.text) }
+  const fieldsTooLong = fields?.some((item) => item.text.length > 2_000) === true
+  if ((text && text.text.length > SECTION_MAX) || fieldsTooLong) return null
+  if (text !== undefined && fields !== undefined) return { ...block, text, fields }
+  if (text !== undefined) return { ...block, text }
   if (fields !== undefined) return { ...block, fields }
   return block
 }
 
-/** Escapes caller broadcast and user tokens. The typed mention is added afterwards. */
-export function sealCallerMessage(message: SlackMessage): SlackMessage {
-  return {
-    text: sealText(message.text),
-    ...(message.blocks === undefined ? {} : { blocks: message.blocks.map(sealBlock) }),
+function sealBlock(block: SlackBlock): SlackBlock | null {
+  if (unsafeId(block.block_id)) return null
+  if (block.type === 'divider') return block
+  if (block.type === 'header') {
+    const text = sealText(block.text.text)
+    return text.length > 150 ? null : { ...block, text: { ...block.text, text } }
   }
+  if (block.type === 'context') {
+    const elements = block.elements.map(sealPiece)
+    return elements.some((item) => item.text.length > SECTION_MAX) ? null : { ...block, elements }
+  }
+  return sealSection(block)
+}
+
+/** Escapes caller broadcast and user tokens. The typed mention is added afterwards. */
+export function sealCallerMessage(message: SlackMessage): SlackMessage | null {
+  const text = sealText(message.text)
+  if (text.length > TEXT_MAX) return null
+  if (!message.blocks) return { text }
+  const blocks: SlackBlock[] = []
+  for (const block of message.blocks) {
+    const sealed = sealBlock(block)
+    if (!sealed) return null
+    blocks.push(sealed)
+  }
+  return { text, blocks }
 }
 
 export async function prepareChannelMention(
@@ -233,11 +287,14 @@ export async function prepareChannelMention(
   if (!mention) return { status: 'ok', value: { message, audit: null } }
   const label = await mentionLabel(ctx, access, mention)
   if (label.status !== 'ok') return label
-  return {
-    status: 'ok',
-    value: {
-      message: applyMention(message, label.value.text),
-      audit: mentionAudit(access.ref, label.value),
-    },
+  const tokenRendered = applyMention(message, label.value.text)
+  const claimed = label.value.mentioned && tokenRendered.visible
+  const text = claimed ? label.value.text : displayName(mention)
+  const rendered = claimed ? tokenRendered : applyMention(message, text)
+  const value = {
+    message: rendered.message,
+    audit: mentionAudit(access.ref, { ...label.value, mentioned: claimed, text }),
   }
+  if (leaksEmail(mention.user.email, value)) return permanent('payload_invalid')
+  return { status: 'ok', value }
 }

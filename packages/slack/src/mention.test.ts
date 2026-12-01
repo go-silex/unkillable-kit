@@ -288,6 +288,7 @@ describe('channel mention', () => {
     const body = JSON.stringify(posted(h))
     expect(body).not.toContain('<!')
     expect(body).not.toContain('<@')
-    expect(body).toContain('"verbatim":true')
+    expect(body).toContain('＠here')
+    expect(body).not.toContain('"verbatim":true')
   })
 })
