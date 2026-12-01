@@ -2,12 +2,15 @@ import type { OrgKind } from '@kit/auth'
 import * as orgsRepo from '@kit/auth/repos/orgs'
 import * as platformModulesRepo from '@kit/auth/repos/platform-modules'
 import * as platformRolesRepo from '@kit/auth/repos/platform-roles'
+import { assertRateLimit, RATE_LIMIT_MAX_WINDOW_MS } from '@kit/auth/repos/rate-limit'
 import { AppError } from '@kit/core'
 import type { DrizzleD1Database } from 'drizzle-orm/d1'
 import type { schema } from '../db/schema'
 import * as orgRolesService from './org-roles'
 
 type Db = DrizzleD1Database<typeof schema>
+
+const CREATE_PER_USER_LIMIT = 10
 
 function newId(prefix: string): string {
   return `${prefix}_${crypto.randomUUID().replace(/-/g, '')}`
@@ -80,6 +83,12 @@ export async function createOrganization(
   }
   const existing = await orgsRepo.findOrgBySlug(db, slug)
   if (existing) throw AppError.conflict('Organization slug already exists')
+  await assertRateLimit(
+    db,
+    `org-create:${input.ownerUserId}`,
+    CREATE_PER_USER_LIMIT,
+    RATE_LIMIT_MAX_WINDOW_MS,
+  )
 
   const now = new Date()
   const orgId = newId('org')
