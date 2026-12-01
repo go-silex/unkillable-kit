@@ -24,7 +24,7 @@ export const GENERATED = {
   botCredential: `bot-${crypto.randomUUID()}`,
   clientCredential: `client-${crypto.randomUUID()}`,
 }
-export const ALL_SCOPES =
+const ALL_SCOPES =
   'chat:write,chat:write.public,channels:read,groups:read,im:write,users:read,users:read.email'
 
 export const ACTOR: SlackSessionActor = { orgId: 'org-a', userId: 'user-a', sessionId: 'session-a' }

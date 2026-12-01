@@ -3,7 +3,7 @@ import { base64url, fromBase64url, fromUtf8, utf8 } from './encoding'
 import type { SlackKeyring } from './types'
 
 /** Expected coordinates, rebuilt from the caller's reference and the row, never from the blob. */
-export type TokenCoordinates = Readonly<{
+type TokenCoordinates = Readonly<{
   orgId: string
   installationId: string
   teamId: string

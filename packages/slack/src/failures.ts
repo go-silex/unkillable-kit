@@ -31,7 +31,7 @@ const PAYLOAD = new Set([
 ])
 
 /** Provider codes outside `[a-z0-9_]{1,64}` never leave the Package. */
-export function providerCode(raw: string): string {
+function providerCode(raw: string): string {
   return PROVIDER_CODE.test(raw) ? raw : 'unknown_error'
 }
 
