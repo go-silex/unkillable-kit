@@ -65,9 +65,8 @@ async function exchange(ctx: SlackContext, code: string): Promise<SlackOutcome<G
   const granted = access.safeParse(body)
   if (!granted.success) return permanent('invalid_response')
   if (granted.data.app_id !== expectedAppId) return permanent('configuration_invalid')
-  if (granted.data.team.name.includes(granted.data.access_token))
-    if (echoesSecret(granted.data, [granted.data.access_token, clientSecret, code]))
-      return permanent('invalid_response')
+  if (echoesSecret(granted.data, [granted.data.access_token, clientSecret, code]))
+    return permanent('invalid_response')
   const scopes = new Set(granted.data.scope.split(','))
   if (!BOT_SCOPES.every((scope) => scopes.has(scope))) return permanent('missing_scope')
   return { status: 'ok', value: granted.data }
@@ -171,7 +170,6 @@ async function reinstall(
     generation: from + 1,
   })
   const { db } = ctx
-  const tx = slackOAuthTransactions
   const owner = (table: typeof slackEmailMatches | typeof tx) =>
     and(eq(table.installationId, installationId), eq(table.orgId, row.orgId))
   const result = await sealedWrite(() =>
@@ -215,7 +213,7 @@ export async function completeInstallation(
   if (granted.status !== 'ok') return granted
   const committed =
     row.installationId === null
-      ? await firstInstall(ctx, actor.orgId, granted.value)
+      ? await firstInstall(ctx, row, granted.value)
       : await reinstall(ctx, row, granted.value)
   if (committed.status === 'ok')
     await ctx.emit({
