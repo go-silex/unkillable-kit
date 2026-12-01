@@ -100,9 +100,10 @@ function initRepo(tree: string) {
   commit(tree, '-m', 'base')
 }
 
-// D9's source-only fixtures simulate example-api omission without enabling it in live policy.
+// D9's source-only fixtures: a Product without example-api declares a partition of its own (D5).
 function omitExampleApi(tree: string) {
   declareOmission(tree, git(tree, 'rev-parse', 'HEAD'), ['example-api'])
+  plant(tree, 'config/product/coverage-partitions.txt', 'apps/product-api 2\n')
   commit(tree, '-m', 'Product without example-api')
 }
 

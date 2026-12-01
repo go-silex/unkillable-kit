@@ -27,6 +27,30 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   the decision, the `tooling lane: run|skip` line on stdout and the exit status are unchanged
   (go-silex/unkillable-kit#218). Products need no action.
 
+### Kit App omission
+
+- A Product may now also omit the Kit App `example-api` (ADR-0027 tranche 2,
+  go-silex/unkillable-kit#366). Where it is carried, `apps/example-api 2` stays the Kit partition
+  self-proof; a Product that omits it holds no Kit partition and validates its own declarations
+  instead (ADR-0023 D1, D6, D8 and D10 and ADR-0024 D5 amended). Root then skips `openapi:check`
+  and the `example-api` checks of `env:check`, while the root `.env.example` keys and secret scan
+  still run. The `extract-dry-run` composition proof runs in a temporary App built from the same
+  Packages and Kit SQL, and `wrangler-migrations:check` accepts a tree without any Wrangler
+  configuration only when every Kit App that ships one is omitted. Root tooling no longer takes
+  modules or Worker types from `example-api`. `lock-ranges:check` also accepts the
+  `patchedDependencies` entry that `bun install` drops with the omitted rows, today that of
+  `@hono/zod-openapi`. The outer proof now builds a Product that omits all five Kit Apps and
+  carries one partitioned Product App.
+- **Product action:** None to keep `example-api`. To omit it, first upgrade to a Kit commit whose
+  `omittable_apps` lists it, then, in a single commit of a dedicated pull request, add it to
+  `config/product/omitted-kit-apps.json`, delete `apps/example-api/` and declare at least one
+  partition of your own in `config/product/coverage-partitions.txt`, as
+  `apps/<product>-<name> <N>` with N in 2-4 on a Product App that writes the coverage summary.
+  Without that partition the loader refuses the declaration, because a push needs a non-empty
+  partition plan. Packages and the Kit SQL in `packages/db/kit-schema` stay; root commands such
+  as `openapi`, `db:migrate` and `db:seed` then fail loudly. See _Omitting Kit Apps_ in the
+  consumer contract (`docs/kit/product-consumer-contract.md`).
+
 ### Example App
 
 - **Product action:** Apply the same rate limits to any copied Example API flows. The Example API now

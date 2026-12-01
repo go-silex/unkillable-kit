@@ -2,8 +2,10 @@
 // Fail closed if a Wrangler config or its D1 migration path uses packages/ or an omitted App.
 import { statSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
+import { type KitApps, loadKitApps } from './lib/kit-apps.ts'
 import {
   d1MigrationDirs,
+  inheritedWranglerApps,
   type JournalPathGuard,
   journalSqlNames,
   resolveMissing,
@@ -69,6 +71,25 @@ function checkConfig(file: string, packages: string, guard: JournalPathGuard | u
   return { checked: rawDirs.length, valid }
 }
 
+function checkNoConfigs({ apps, omitted, inheritedCommit }: KitApps): number {
+  if (!inheritedCommit) {
+    report('no wrangler config found — the scan is blind')
+    return 1
+  }
+  const shipping = inheritedWranglerApps(root, inheritedCommit, apps)
+  const nonOmitted = shipping.filter((app) => !omitted.includes(app))
+  if (nonOmitted.length) {
+    report(
+      `no wrangler config found — non-omitted Kit Apps shipping one at the inherited commit: ${nonOmitted.join(', ')}`,
+    )
+    return 1
+  }
+  console.log(
+    `wrangler-migrations:check: no Wrangler config; every Kit App shipping one is omitted (${shipping.join(', ') || 'none at the inherited commit'})`,
+  )
+  return 0
+}
+
 function main(): number {
   if (!statSync(root, { throwIfNoEntry: false })?.isDirectory()) {
     report(`missing root ${root}`)
@@ -79,14 +100,12 @@ function main(): number {
     return 1
   }
   const packages = wranglerRealpath(`${root}/packages`)
-  const policy = wranglerOmissionPolicy(root)
+  const kitApps = loadKitApps(root)
+  const policy = wranglerOmissionPolicy(root, kitApps.omitted)
   for (const app of policy.omitted)
     console.log(`wrangler-migrations:check: skipped config discovery for omitted Kit App ${app}`)
   const configs = policy.configs()
-  if (!configs.length) {
-    report('no wrangler config found — the scan is blind')
-    return 1
-  }
+  if (!configs.length) return checkNoConfigs(kitApps)
   for (const file of configs) {
     if (file.includes('\n')) {
       report(`newline in Wrangler config path: ${JSON.stringify(file)}`)

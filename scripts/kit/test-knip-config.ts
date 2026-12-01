@@ -96,10 +96,11 @@ function details({ code, stdout, stderr }: KnipResult) {
   return `rc=${code}\n${stdout}\n${stderr}`
 }
 
-function probeWorkspaceOverride(omitted: string) {
-  const tree = join(tmp, `omit-${omitted}`)
-  const apps = ['example-web', 'mcp-example']
-  write(join(tree, 'package.json'), '{"workspaces":["apps/*"]}\n')
+function probeWorkspaceOverride(...omitted: string[]) {
+  const tree = join(tmp, `omit-${omitted.join('-')}`)
+  const apps = ['example-api', 'example-web', 'mcp-example', 'starter-api']
+  write(join(tree, 'package.json'), '{"workspaces":["apps/*","packages/*"]}\n')
+  write(join(tree, 'packages/auth/package.json'), '{"name":"@kit/auth"}\n')
   write(
     join(tree, 'config/kit/zero-edit-zones.json'),
     JSON.stringify({
@@ -118,7 +119,10 @@ function probeWorkspaceOverride(omitted: string) {
   const identity = ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid']
   git(tree, ...identity, 'commit', '-qm', 'Kit')
   const commit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: tree, encoding: 'utf8' }).trim()
-  declareOmission(tree, commit, [omitted])
+  declareOmission(tree, commit, omitted)
+  if (omitted.includes('example-api')) {
+    write(join(tree, 'config/product/coverage-partitions.txt'), 'apps/product-api 2\n')
+  }
   git(tree, 'add', '-A')
   git(tree, ...identity, 'commit', '-qm', 'Product')
   const result = spawnSync(
@@ -191,6 +195,23 @@ try {
     assert.deepEqual(absent.workspaces, remaining)
     assert.ok(Object.hasOwn(remaining, '.'))
     assert.ok(Object.hasOwn(remaining, 'packages/ui'))
+  })
+  suite.test('example-api tooling entries follow the carried app', () => {
+    const absent = probeWorkspaceOverride('example-api')
+    const present = probeWorkspaceOverride('starter-api')
+    assert.deepEqual(absent.log, [
+      'knip: skipped workspace override for omitted Kit App example-api',
+    ])
+    assert.deepEqual(present.log, [])
+    const { 'apps/example-api': api, ...remaining } = present.workspaces
+    assert.deepEqual(api, { entry: ['src/app.ts', 'src/env.schema.ts', 'src/lib/openapi.ts'] })
+    assert.deepEqual(absent.workspaces, remaining)
+  })
+  suite.test('the auth test support file needs an override only without either Kit API', () => {
+    const { workspaces } = probeWorkspaceOverride('example-api', 'starter-api')
+    assert.deepEqual(workspaces['packages/auth'], {
+      entry: ['src/test/session-round-trips.ts'],
+    })
   })
   suite.finish()
 } finally {

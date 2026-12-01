@@ -23,6 +23,7 @@ const BAD = '../../packages/auth/migrations'
 const FORBIDDEN = 'packages/ is never an apply path'
 const OK = 'check-wrangler-migrations-dir: OK'
 const ZONES = 'config/kit/zero-edit-zones.json'
+const KIT_APPS = ['example-api', 'example-web', 'mcp-example', 'starter-api', 'starter-web']
 const STARTER = 'apps/starter-api'
 const SKIP_STARTER =
   'wrangler-migrations:check: skipped config discovery for omitted Kit App starter-api'
@@ -156,11 +157,26 @@ suite('CP-KIT-SCHEMA wrangler migrations_dir', (tmp, test) => {
     assert.deepEqual(wranglerConfigs(root, new Set([join(root, STARTER)])), [join(root, kept)])
   })
 
-  function omittedProduct(name: string) {
+  function omittedProduct(name: string, omitted = ['starter-api']) {
     const root = tree(name, 'packages/auth', `${APP}/migrations`)
     const kitConfig = 'apps/example-api/wrangler.toml'
     config(root, binding('migrations'), kitConfig)
     config(root, binding(BAD), `${STARTER}/wrangler.toml`)
+    if (omitted.includes('example-api')) {
+      write(
+        join(root, ZONES),
+        JSON.stringify({
+          version: 1,
+          protected_prefixes: KIT_APPS.map((app) => `apps/${app}/`),
+          omittable_apps: KIT_APPS,
+        }),
+      )
+      for (const app of KIT_APPS)
+        write(join(root, 'apps', app, 'package.json'), JSON.stringify({ name: app }))
+      config(root, 'name = "mcp-example"\n', 'apps/mcp-example/worker/wrangler.preview.toml')
+      write(join(root, 'apps/product-web/package.json'), '{"name":"product-web"}')
+      write(join(root, 'config/product/coverage-partitions.txt'), 'apps/product-web 2\n')
+    }
     write(join(root, '.gitignore'), 'dist/\n')
     write(join(root, 'package.json'), '{"workspaces":["apps/*"]}')
     git(root, 'init', '-q')
@@ -178,7 +194,7 @@ suite('CP-KIT-SCHEMA wrangler migrations_dir', (tmp, test) => {
     )
     const head = Bun.spawnSync(['git', 'rev-parse', 'HEAD'], { cwd: root })
     assert.equal(head.exitCode, 0, head.stderr.toString())
-    declareOmission(root, head.stdout.toString().trim(), ['starter-api'])
+    declareOmission(root, head.stdout.toString().trim(), omitted)
     git(root, 'add', '-A')
     git(
       root,
@@ -192,6 +208,22 @@ suite('CP-KIT-SCHEMA wrangler migrations_dir', (tmp, test) => {
     )
     return root
   }
+
+  test('web-only Product with every Kit App omitted accepts zero Wrangler configs', () => {
+    const root = omittedProduct('web-only', KIT_APPS)
+    const result = gate(root, CHECKER, { WRANGLER_MIG_ROOT: root })
+    expectExit(
+      result,
+      0,
+      'wrangler-migrations:check: no Wrangler config; every Kit App shipping one is omitted (example-api, mcp-example, starter-api)\n',
+    )
+  })
+
+  test('Product with zero Wrangler configs refuses an unreadable inherited commit', () => {
+    const root = omittedProduct('missing-inherited-commit', KIT_APPS)
+    write(join(root, 'config/product/inheritance.json'), `{"upstreamCommit": "${'1'.repeat(40)}"}`)
+    expectExit(gate(root, CHECKER, { WRANGLER_MIG_ROOT: root }), 1, /git show failed/)
+  })
 
   test('Product omission preserves config validation and rejects a real leftover', () => {
     const root = omittedProduct('mixed-omission')
@@ -209,7 +241,11 @@ suite('CP-KIT-SCHEMA wrangler migrations_dir', (tmp, test) => {
     expectExit(runGate(), 1, join(root, CFG))
     rmSync(join(root, kitConfig))
     rmSync(join(root, CFG))
-    expectExit(runGate(), 1, 'no wrangler config found')
+    expectExit(
+      runGate(),
+      1,
+      'no wrangler config found — non-omitted Kit Apps shipping one at the inherited commit: example-api\n',
+    )
     config(root, binding('migrations'), kitConfig)
     config(root, 'name = "leftover"', `${STARTER}/wrangler.toml`)
     expectExit(runGate(), 1, `starter-api: declared omitted but present: ${STARTER}/wrangler.toml`)
@@ -338,10 +374,10 @@ suite('CP-KIT-SCHEMA wrangler migrations_dir', (tmp, test) => {
   config(noPackages, binding('migrations'))
   check('missing packages/ → 1', noPackages, 1, 'missing')
   check(
-    'no wrangler config → 1',
+    'Kit tree with no Wrangler config → 1',
     tree('no-config', 'packages/auth/migrations', `${APP}/migrations`),
     1,
-    'no wrangler config found',
+    'no wrangler config found — the scan is blind',
   )
 
   test('an exported WRANGLER_MIG_ROOT cannot re-point wrangler-migrations:check', () => {

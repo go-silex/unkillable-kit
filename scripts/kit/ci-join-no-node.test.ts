@@ -333,7 +333,7 @@ function verify(mode: 'Kit' | 'Product', git: CheckoutIdentity) {
   console.log(`${mode}: no-Node CI join passed with Tooling selected and unselected`)
 }
 
-const omittable = ['example-web', 'mcp-example', 'starter-api', 'starter-web']
+const omittable = ['example-api', 'example-web', 'mcp-example', 'starter-api', 'starter-web']
 const omission = (apps: string[]) => JSON.stringify({ version: 1, apps })
 const declaration = join(checkout, OMISSION_FILE)
 const joinArgs = (receipts: string) => [
@@ -358,6 +358,18 @@ function assertOmissionRefused(vars: Record<string, string>, rule: RegExp) {
   assert.doesNotMatch(result.stdout, /root-gate: running |full Root passed/)
 }
 
+function declareProductApp(tier: 'high' | 'lower') {
+  write(
+    join(checkout, productApp, 'package.json'),
+    JSON.stringify({
+      name: 'gate-product-api',
+      private: true,
+      scripts: { typecheck: 'false', 'test:coverage': 'false' },
+    }),
+  )
+  write(join(checkout, 'config/product/coverage-order.txt'), `${tier} ${productApp}\n`)
+}
+
 function malformedDeclarations(vars: Record<string, string>) {
   for (const [invalid, rule] of [
     ['{', /omitted-kit-apps\.json: invalid JSON/],
@@ -375,7 +387,6 @@ function malformedDeclarations(vars: Record<string, string>) {
     [omission(['starter-web', 'starter-web']), /starter-web: listed twice/],
     [omission(['starer-web']), /"starer-web": unknown Kit App/],
     [omission(['gate-product-api']), /"gate-product-api": unknown Kit App/],
-    [omission(['example-api']), /example-api: not omittable/],
     [
       '{"version":1,"\\u0061pps":["starter-web"],"apps":["starter-web"]}',
       /omitted-kit-apps\.json: invalid JSON: .*duplicate decoded keys: "apps"/,
@@ -385,14 +396,6 @@ function malformedDeclarations(vars: Record<string, string>) {
     write(declaration, invalid)
     assertOmissionRefused(vars, rule)
   }
-  // D2: eligibility is the inherited omittable_apps; the checkout's own list grants nothing.
-  const zones = join(checkout, ZONES_FILE)
-  const inheritedZones = readFileSync(zones, 'utf8')
-  const granted = { ...JSON.parse(inheritedZones), omittable_apps: [...omittable, 'example-api'] }
-  write(zones, JSON.stringify(granted))
-  write(declaration, omission(['example-api']))
-  assertOmissionRefused(vars, /example-api: not omittable/)
-  write(zones, inheritedZones)
   rmSync(declaration)
   symlinkSync('inheritance.json', declaration)
   assertOmissionRefused(vars, /omitted-kit-apps\.json: must be a regular file, not a symbolic link/)
@@ -525,9 +528,9 @@ function verifyOmissionBar(omitted: string[], vars: Record<string, string>, expe
   const full = plan<Plan>('--plan')
   const groups = plan<Group[]>('--coverage-plan')
   const parts = plan<Parts[]>('--coverage-parts-plan')
-  const partitioned = 'apps/example-api'
+  const partitioned = omitted.includes('example-api') ? productApp : 'apps/example-api'
   assert.deepEqual(parts, [
-    { id: 'apps__example-api', workspace: partitioned, count: 2, indices: [1, 2] },
+    { id: partitioned.replace('/', '__'), workspace: partitioned, count: 2, indices: [1, 2] },
   ])
   assert.deepEqual(
     groups.flatMap(({ workspaces }) => workspaces).sort(),
@@ -581,6 +584,18 @@ function verifyOmissionBar(omitted: string[], vars: Record<string, string>, expe
   )
 }
 
+function declareReplacementPartition(singleton: boolean, commit: (name: string) => string) {
+  declareProductApp('lower')
+  if (singleton) {
+    const vars = { GITHUB_SHA: commit('Product omits example-api without a partition') }
+    assertOmissionRefused(
+      vars,
+      /example-api: omitted, but config\/product\/coverage-partitions\.txt declares no partition of its own; a push requires a non-empty partition plan \(ADR-0027 D5\)/,
+    )
+  }
+  write(join(checkout, 'config/product/coverage-partitions.txt'), `${productApp} 2\n`)
+}
+
 function verifyOmissions() {
   const identity = {
     GIT_AUTHOR_NAME: 'Omission fixture',
@@ -605,14 +620,16 @@ function verifyOmissions() {
   git('init', '-q', '-b', 'main')
   git('remote', 'add', 'origin', 'https://github.com/go-silex/unkillable-kit.git')
   const zones = join(checkout, ZONES_FILE)
-  write(
-    zones,
-    JSON.stringify({ ...JSON.parse(readFileSync(zones, 'utf8')), omittable_apps: omittable }),
-  )
+  const kitZones = JSON.parse(readFileSync(zones, 'utf8'))
+  const setAllowlist = (apps: string[]) =>
+    write(zones, JSON.stringify({ ...kitZones, omittable_apps: apps }))
+  setAllowlist(omittable.filter((app) => app !== 'example-api'))
   write(join(checkout, '.gitignore'), 'node_modules\ndist/\n.dev.vars\n')
   rmSync(join(checkout, productApp), { recursive: true })
   rmSync(join(checkout, 'config/product/coverage-order.txt'))
-  const inherited = commit('Kit with a fixture-only allowlist')
+  const legacy = commit('Kit before example-api became omittable')
+  setAllowlist(omittable)
+  const inherited = commit('Kit with all fixture Apps omittable')
   const kitVars = { GITHUB_REPOSITORY: 'go-silex/unkillable-kit', GITHUB_SHA: inherited }
   const kitOrder = checked(
     command(['bun', 'run', 'scripts/kit/test-coverage.ts'], checkout, { COVERAGE_LIST_KIT: '1' }),
@@ -643,7 +660,17 @@ function verifyOmissions() {
   assert.doesNotMatch(said, /secret|placeholder|fixture-user/)
   git('remote', 'set-url', 'origin', `https://${origin}`)
 
-  const mixed = ['starter-api', 'mcp-example']
+  // ADR-0027 D2: eligibility comes from the inherited commit, even if the checkout grants it.
+  git('switch', '-q', '--detach', legacy)
+  write(join(checkout, marker), JSON.stringify({ upstreamCommit: legacy }))
+  write(declaration, omission(['example-api']))
+  const legacyVars = { GITHUB_SHA: commit('Product requests an ineligible omission') }
+  assertOmissionRefused(legacyVars, /example-api: not omittable/)
+  setAllowlist(omittable)
+  const grantedVars = { GITHUB_SHA: commit('Product grants itself omission eligibility') }
+  assertOmissionRefused(grantedVars, /example-api: not omittable/)
+
+  const mixed = ['example-api', 'starter-api', 'mcp-example']
   for (const omitted of [...omittable.map((app) => [app]), mixed, omittable]) {
     git('switch', '-q', '--detach', inherited)
     write(join(checkout, marker), JSON.stringify({ upstreamCommit: inherited }))
@@ -651,6 +678,7 @@ function verifyOmissions() {
     for (const app of omitted) rmSync(join(checkout, 'apps', app), { recursive: true })
     // A regular file beside the Apps is no workspace: it never breaks a valid omission.
     write(join(checkout, 'apps/README.md'), 'Product Apps\n')
+    if (omitted.includes('example-api')) declareReplacementPartition(omitted.length === 1, commit)
     const vars = { GITHUB_SHA: commit(`Product omits ${omitted.join(', ')}`) }
     if (omitted.length === 1 && omitted[0] === 'starter-web') {
       malformedDeclarations(vars)
@@ -661,6 +689,7 @@ function verifyOmissions() {
     }
     const absent = new Set(omitted.map((name) => `apps/${name}`))
     const expected = kitOrder.filter((path) => !absent.has(path))
+    if (absent.has('apps/example-api')) expected.push(productApp)
     verifyOmissionBar(omitted, vars, expected)
     if (omitted.length === 1 && omitted[0] === 'starter-web')
       rmSync(join(checkout, 'apps/starter-web'), { recursive: true })
@@ -675,15 +704,7 @@ try {
   const git = fixture()
   verifyCoveragePlan(git)
   verify('Kit', git)
-  write(
-    join(checkout, productApp, 'package.json'),
-    JSON.stringify({
-      name: 'gate-product-api',
-      private: true,
-      scripts: { typecheck: 'false', 'test:coverage': 'false' },
-    }),
-  )
-  write(join(checkout, 'config/product/coverage-order.txt'), `high ${productApp}\n`)
+  declareProductApp('high')
   verify('Product', git)
   verifyOmissions()
 } finally {

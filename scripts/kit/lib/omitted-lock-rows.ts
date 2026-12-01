@@ -4,13 +4,16 @@ import { parseJsoncStrict } from './jsonc-strict.ts'
  * ADR-0027 open point 4: a Product keeps the inherited bun.lock rows of the Kit Apps it omits,
  * and any non-frozen Bun install prunes them. The lock-ranges stability probe tolerates exactly
  * that pruning: the install removes the omitted workspaces the candidate still holds and keeps
- * every other workspace row and top-level key; every remaining workspace resolves every
+ * every other workspace row and top-level key, except the `patchedDependencies` entry of a
+ * package version only the omitted workspaces reached, which Bun drops with that version's row;
+ * every remaining workspace resolves every
  * dependency, transitively, to the same package rows as before (Bun may re-hoist a package the
  * omitted workspaces shared, drop an optional or peer resolution to a row it prunes, and clear
  * the `unresolved` marker of an optional dependency it no longer sees); the candidate holds no
  * row that no workspace reaches and the result none that no remaining workspace reaches; each
- * pruned workspace row, and each row the install discards from the omitted workspaces, is one
- * the inherited Kit lock holds. A lock already without these rows needs no tolerance.
+ * pruned workspace row, each patch entry and each row the install discards from the omitted
+ * workspaces is one the inherited Kit lock holds. A lock already without these rows needs no
+ * tolerance.
  */
 
 export type LockOmission = {
@@ -307,11 +310,67 @@ export function resolutionMismatch(
   }
 }
 
-function topLevelMismatch(before: Lock, after: Lock): string | undefined {
+const PATCHES = 'patchedDependencies'
+
+/** The `name@version` identity, the first item of each row, that `patchedDependencies` keys use. */
+function rowIdents(lock: Lock, keys: Iterable<string>) {
+  const idents = new Set<unknown>()
+  for (const key of keys) {
+    const entry = lock.packages[key]
+    if (Array.isArray(entry)) idents.add(entry[0])
+  }
+  return idents
+}
+
+/**
+ * Bun keeps a `patchedDependencies` entry only while some workspace installs the version it
+ * names. The install may drop an entry only when every row of that version belongs to the
+ * omitted workspaces: they reach it, no remaining workspace reaches it before or after the
+ * install, and the inherited Kit lock holds the same value. Every other entry stays as it was.
+ */
+function patchMismatch(
+  before: Lock,
+  after: Lock,
+  pruned: string[],
+  omission: LockOmission,
+): string | undefined {
+  const changed = `top-level ${PATCHES} changed`
+  const prior = before[PATCHES] ?? {}
+  const next = after[PATCHES] ?? {}
+  if (!(isRecord(prior) && isRecord(next))) return changed
+  const unchanged = Object.entries(next).every(
+    ([spec, value]) => Object.hasOwn(prior, spec) && Bun.deepEquals(prior[spec], value, true),
+  )
+  if (!unchanged) return changed
+  const dropped = Object.keys(prior).filter((spec) => !Object.hasOwn(next, spec))
+  if (dropped.length === 0) return undefined
+  const kept = Object.keys(before.workspaces).filter((path) => !pruned.includes(path))
+  const fromOmitted = rowIdents(before, reachable(before, pruned))
+  const fromKept = rowIdents(before, reachable(before, kept))
+  const installed = rowIdents(after, Object.keys(after.packages))
+  const inherited = parseLockRows(omission.inheritedLock())[PATCHES]
+  for (const spec of dropped) {
+    if (!fromOmitted.has(spec) || fromKept.has(spec) || installed.has(spec))
+      return `${changed}: ${spec} dropped, but not only omitted Kit Apps install it`
+    if (!(isRecord(inherited) && Bun.deepEquals(inherited[spec], prior[spec], true)))
+      return `${PATCHES} ${spec} ${DIFFERS}`
+  }
+  return undefined
+}
+
+function topLevelMismatch(
+  before: Lock,
+  after: Lock,
+  pruned: string[],
+  omission: LockOmission,
+): string | undefined {
   const keys = new Set([...Object.keys(before), ...Object.keys(after)])
   for (const key of keys) {
     if (key === 'workspaces' || key === 'packages') continue
-    if (!Bun.deepEquals(before[key], after[key], true)) return `top-level ${key} changed`
+    if (key === PATCHES) {
+      const mismatch = patchMismatch(before, after, pruned, omission)
+      if (mismatch) return mismatch
+    } else if (!Bun.deepEquals(before[key], after[key], true)) return `top-level ${key} changed`
   }
   return undefined
 }
@@ -371,7 +430,7 @@ export function omissionPruningMismatch(
   if (pruned.length === 0) return 'no omitted Kit App row to prune'
   const kept = Object.keys(before.workspaces).filter((path) => !pruned.includes(path))
   return (
-    topLevelMismatch(before, after) ??
+    topLevelMismatch(before, after, pruned, omission) ??
     workspaceMismatch(before, after, pruned) ??
     unreachableRow(before, 'is reachable from no workspace') ??
     unreachableRow(after, 'added') ??

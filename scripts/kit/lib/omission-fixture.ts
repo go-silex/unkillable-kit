@@ -29,7 +29,8 @@ export function declareOmission(tree: string, kitCommit: string, apps: string[])
   for (const name of apps) rmSync(join(tree, 'apps', name), { recursive: true, force: true })
   mkdirSync(join(tree, 'config/product'), { recursive: true })
   const list = apps.map((app) => JSON.stringify(app)).join(', ')
-  writeFileSync(join(tree, OMISSION_FILE), `{ "version": 1, "apps": [${list}] }\n`)
+  // Biome's layout: lint in the outer proof reads the file as committed.
+  writeFileSync(join(tree, OMISSION_FILE), `{\n  "version": 1,\n  "apps": [${list}]\n}\n`)
   writeFileSync(
     join(tree, 'config/product/inheritance.json'),
     `{ "upstreamCommit": ${JSON.stringify(kitCommit)} }\n`,

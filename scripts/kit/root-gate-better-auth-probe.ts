@@ -59,11 +59,22 @@ type Wrangler = {
   }): Promise<LocalWorker>
   unstable_splitSqlQuery(sql: string): string[]
 }
+// ADR-0027 D6: type only the local D1 binding seam used by this probe.
+type ProbeD1Statement = {
+  bind(...values: (string | number)[]): ProbeD1Statement
+  all<Row>(): Promise<{ results: Row[] }>
+}
+type ProbeD1Database = {
+  prepare(sql: string): ProbeD1Statement
+  batch(statements: ProbeD1Statement[]): Promise<unknown>
+}
 type LocalWorker = {
   ready: Promise<void>
   config: { name: string }
   raw: {
-    runtimes: [{ mf?: { getD1Database(binding: string, worker: string): Promise<D1Database> } }]
+    runtimes: [
+      { mf?: { getD1Database(binding: string, worker: string): Promise<ProbeD1Database> } },
+    ]
   }
   fetch(url: string, init: RequestInit): Promise<Response>
   dispose(): Promise<void>
@@ -209,7 +220,7 @@ function verifyFactoryResolution(probe: MountedProbe, inputs: BundleInputs) {
 }
 
 async function migrateDatabase(
-  db: D1Database,
+  db: ProbeD1Database,
   directory: string,
   splitSql: Wrangler['unstable_splitSqlQuery'],
 ) {

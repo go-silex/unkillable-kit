@@ -175,6 +175,9 @@ function dispatchFixture(name: string, omitted: string[]) {
     join(kitRoot, 'scripts/kit/run-kit-app-task.ts'),
     join(tree, 'scripts/kit/run-kit-app-task.ts'),
   )
+  for (const script of ['gen-openapi.ts', 'check-env-sync.ts']) {
+    cpSync(join(scripts, script), join(tree, 'scripts/kit', script))
+  }
   writeFileSync(
     join(tree, 'config/kit/zero-edit-zones.json'),
     JSON.stringify({
@@ -190,6 +193,9 @@ function dispatchFixture(name: string, omitted: string[]) {
       scripts: {
         'build:kit': packageScripts['build:kit'],
         'smoke:mcp': packageScripts['smoke:mcp'],
+        'openapi:check': packageScripts['openapi:check'],
+        openapi: packageScripts.openapi,
+        'env:check': packageScripts['env:check'],
       },
     }),
   )
@@ -204,6 +210,27 @@ function dispatchFixture(name: string, omitted: string[]) {
       }),
     )
   }
+  const api = join(tree, 'apps/example-api')
+  mkdirSync(join(api, 'src/lib'), { recursive: true })
+  writeFileSync(
+    join(api, 'src/app.ts'),
+    `export const createApp = () => ({ getOpenAPI31Document: (info) => ({ ...info, paths: {} }) })\n`,
+  )
+  writeFileSync(
+    join(api, 'src/lib/openapi.ts'),
+    `export const openApiInfo = { openapi: '3.1.0', info: { title: 'Fixture', version: '1' } }\n`,
+  )
+  writeFileSync(
+    join(api, 'src/env.schema.ts'),
+    `export const WORKER_BINDINGS = ['DB']\nexport const WORKER_STRING_ENV_KEYS = ['DEMO_KEY']\n`,
+  )
+  writeFileSync(join(api, '.dev.vars.example'), 'DEMO_KEY=placeholder\n')
+  writeFileSync(join(tree, '.env.example'), 'VITE_API_URL=https://example.invalid\n')
+  mkdirSync(join(tree, 'docs/kit/openapi'), { recursive: true })
+  writeFileSync(
+    join(tree, 'docs/kit/openapi/example-api.json'),
+    '{\n  "openapi": "3.1.0",\n  "info": {\n    "title": "Fixture",\n    "version": "1"\n  },\n  "paths": {}\n}\n',
+  )
   const inTree = ['-C', tree]
   const commit = [
     ...inTree,
@@ -217,9 +244,14 @@ function dispatchFixture(name: string, omitted: string[]) {
   requireGit([...inTree, 'init', '-q'])
   requireGit([...inTree, 'add', '.'])
   requireGit([...commit, 'Kit'])
-  declareOmission(tree, requireGit([...inTree, 'rev-parse', 'HEAD']), omitted)
-  requireGit([...inTree, 'add', '-A'])
-  requireGit([...commit, 'Product'])
+  if (omitted.length > 0) {
+    declareOmission(tree, requireGit([...inTree, 'rev-parse', 'HEAD']), omitted)
+    if (omitted.includes('example-api')) {
+      writeFileSync(join(tree, 'config/product/coverage-partitions.txt'), 'apps/product-api 2\n')
+    }
+    requireGit([...inTree, 'add', '-A'])
+    requireGit([...commit, 'Product'])
+  }
 
   const bin = join(tree, 'node_modules/.bin')
   mkdirSync(bin, { recursive: true })
@@ -233,7 +265,7 @@ function runDispatch(tree: string, task: string) {
 
 try {
   const mixed = dispatchFixture('dispatch-mixed', ['example-web', 'starter-api', 'mcp-example'])
-  // The all-builds-omitted branch is not reachable with tranche 1's live allowlist.
+  const kit = dispatchFixture('dispatch-kit', [])
   const smokeOnly = dispatchFixture('dispatch-smoke-only', [
     'example-api',
     'example-web',
@@ -274,6 +306,51 @@ try {
     assert.equal(launched.code, 0, launched.stderr)
     assert.match(launched.stdout, /smoke-probe:mcp-example/)
     assert.doesNotMatch(launched.stdout, /skipped|smoke-probe:(?!mcp-example)/)
+  })
+  suite.test('openapi:check validates the Kit snapshot and reports its omission in Product', () => {
+    const carried = runDispatch(kit, 'openapi:check')
+    assert.equal(carried.code, 0, carried.stderr)
+    assert.equal(carried.stdout.trim(), 'gen-openapi: OK (snapshot matches the app)')
+    writeFileSync(join(kit, 'docs/kit/openapi/example-api.json'), '{}\n')
+    const stale = runDispatch(kit, 'openapi:check')
+    assert.equal(stale.code, 1)
+    assert.match(stale.stderr, /OpenAPI snapshot is stale/)
+
+    const skipped = runDispatch(smokeOnly, 'openapi:check')
+    assert.equal(skipped.code, 0, skipped.stderr)
+    assert.equal(
+      skipped.stdout.trim(),
+      'openapi:check: skipped snapshot check for omitted Kit App example-api',
+    )
+    const write = runDispatch(smokeOnly, 'openapi')
+    assert.equal(write.code, 1)
+    assert.match(write.stderr, /cannot write snapshot for omitted Kit App example-api/)
+  })
+  suite.test('env:check skips only the omitted Worker contract and retains root checks', () => {
+    const carried = runDispatch(kit, 'env:check')
+    assert.equal(carried.code, 0, carried.stderr)
+    assert.match(carried.stdout, /Worker string keys \(SSoT\): DEMO_KEY/)
+    assert.doesNotMatch(carried.stdout, /skipped/)
+    writeFileSync(join(kit, 'apps/example-api/.dev.vars.example'), 'DB=placeholder\n')
+    const drift = runDispatch(kit, 'env:check')
+    assert.equal(drift.code, 1)
+    assert.match(drift.stderr, /DEMO_KEY is in env.schema but missing/)
+    assert.match(drift.stderr, /DB is a binding/)
+
+    const omitted = runDispatch(smokeOnly, 'env:check')
+    assert.equal(omitted.code, 0, omitted.stderr)
+    assert.deepEqual(
+      omitted.stdout.split('\n').filter((line) => line.includes('skipped')),
+      [
+        'env:check: skipped Worker schema and .dev.vars.example checks for omitted Kit App example-api',
+      ],
+    )
+    // Synthetic token shape; never a usable credential.
+    writeFileSync(join(smokeOnly, '.env.example'), `DEMO_KEY=ghp_${'0'.repeat(36)}\n`)
+    const rootDrift = runDispatch(smokeOnly, 'env:check')
+    assert.equal(rootDrift.code, 1)
+    assert.match(rootDrift.stderr, /VITE_API_URL missing from root \.env\.example/)
+    assert.match(rootDrift.stderr, /possible real secret pattern: GitHub PAT in .*\.env\.example/)
   })
 
   function linkedWorktree(name: string) {

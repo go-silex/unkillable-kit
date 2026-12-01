@@ -14,6 +14,7 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { linkModules } from './lib/fixture-modules'
+import { OMISSION_FILE, ZONES_FILE } from './lib/kit-apps'
 import { gateFlags, recipeTasks, rootGateLaunch } from './root-gate-recipe'
 
 const repo = join(import.meta.dirname, '../..')
@@ -201,7 +202,12 @@ export default { test: {
 
   // Bare Kit core succeeds with only protected App manifests.
   checked(bun('install', '--lockfile-only', '--offline'))
-  commit('Bare Kit')
+  const zones = JSON.parse(readFileSync(join(fixtureRoot, ZONES_FILE), 'utf8'))
+  json(ZONES_FILE, {
+    ...zones,
+    omittable_apps: [...new Set(['example-api', ...zones.omittable_apps])],
+  })
+  const inherited = commit('Bare Kit')
   assert.match(checked(core()), /apps-example-api:typecheck/)
   rmSync(coreReceipt)
 
@@ -283,7 +289,8 @@ export default { test: {
 export default { test: { maxWorkers: 1, coverage: makeCoverage('product-fixture', { lines: 100 }) } }
 `,
   )
-  linkModules(join(repo, kitApp, 'node_modules'), join(fixtureRoot, app, 'node_modules'))
+  // ADR-0027 D7: Vitest comes from core; its coverage provider comes from the root install.
+  linkModules(join(repo, 'packages/core/node_modules'), join(fixtureRoot, app, 'node_modules'))
   put(
     `${app}/src/value.test.ts`,
     `import { expect, test } from 'vitest'
@@ -447,6 +454,22 @@ export default { test: {
   commit('Product tries to replay successful tests instead of running current tests')
   failed(shard(), /AssertionError: expected 1 to be 2/)
   assert.equal(JSON.parse(readFileSync(coverageReceipt, 'utf8')).complete, false)
+
+  // ADR-0027 D5: without example-api, the Product must supply its own push partition.
+  json('config/product/inheritance.json', { upstreamCommit: inherited })
+  json(OMISSION_FILE, { version: 1, apps: ['example-api'] })
+  rmSync(join(fixtureRoot, kitApp), { recursive: true })
+  put('config/product/coverage-partitions.txt', '# No Product partition\n')
+  commit('Omit example-api without a Product partition')
+  failed(
+    gate('--coverage-parts-plan'),
+    /example-api: omitted, but config\/product\/coverage-partitions\.txt declares no partition of its own; a push requires a non-empty partition plan \(ADR-0027 D5\)/,
+  )
+  put('config/product/coverage-partitions.txt', `${app} 2\n`)
+  commit('Partition the Product App instead of example-api')
+  assert.deepEqual(JSON.parse(checked(gate('--coverage-parts-plan'))), [
+    { id: 'apps__product-fixture', workspace: app, count: 2, indices: [1, 2] },
+  ])
   console.log('product-root-gate: Kit and Product App coverage and enrollment fixtures passed')
 } finally {
   rmSync(fixtureRoot, { recursive: true, force: true })

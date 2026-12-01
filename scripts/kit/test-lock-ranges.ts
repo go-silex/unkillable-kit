@@ -682,6 +682,70 @@ function selfTest() {
     })
   }
 
+  // Bun 1.4.5 drops the patch entry of a version that only the pruned workspace installed. The
+  // patched package belongs to the omitted App, to a carried App, or to both (shared).
+  type Owner = 'omitted' | 'present' | 'shared'
+  const patchedLock = (
+    omitted: boolean,
+    patched: string[],
+    { owner = 'omitted' as Owner, path = 'fixture.patch' } = {},
+  ) => {
+    const uses = { dependencies: { '@fixture/patched': '1.0.0' } }
+    return JSON.stringify({
+      lockfileVersion: 2,
+      configVersion: 1,
+      workspaces: {
+        '': { name: 'fixture-root', dependencies: { '@fixture/kept': '1.0.0' } },
+        'apps/present': { name: '@fixture/present', ...(owner !== 'omitted' && uses) },
+        ...(omitted && {
+          'apps/omitted': { name: '@fixture/omitted', ...(owner !== 'present' && uses) },
+        }),
+      },
+      patchedDependencies: Object.fromEntries(patched.map((name) => [`${name}@1.0.0`, path])),
+      packages: {
+        '@fixture/present': ['@fixture/present@workspace:apps/present'],
+        ...(omitted && { '@fixture/omitted': ['@fixture/omitted@workspace:apps/omitted'] }),
+        ...((omitted || owner !== 'omitted') && {
+          '@fixture/patched': row('@fixture/patched', {}),
+        }),
+        '@fixture/kept': row('@fixture/kept', {}),
+      },
+    })
+  }
+  const both = ['@fixture/kept', '@fixture/patched']
+  const prune = (before: string, after: string, inherited = before) =>
+    omissionPruningMismatch(before, after, {
+      paths: ['apps/omitted'],
+      inheritedLock: () => inherited,
+    })
+  const dropped = (spec: string) =>
+    `top-level patchedDependencies changed: ${spec}@1.0.0 dropped, but not only omitted Kit Apps install it`
+  suite.test('declared omission: the patch entry of an omitted-only version tolerated', () => {
+    const before = patchedLock(true, both)
+    assert.equal(prune(before, patchedLock(false, ['@fixture/kept'])), undefined)
+    // Every other entry stays: dropped, edited, or unlike the inherited Kit lock, it is drift.
+    assert.equal(prune(before, patchedLock(false, [])), dropped('@fixture/kept'))
+    assert.equal(
+      prune(before, patchedLock(false, ['@fixture/kept'], { path: 'edited.patch' })),
+      'top-level patchedDependencies changed',
+    )
+    assert.equal(
+      prune(
+        before,
+        patchedLock(false, ['@fixture/kept']),
+        patchedLock(true, both, { path: 'inherited.patch' }),
+      ),
+      'patchedDependencies @fixture/patched@1.0.0 differs from the inherited Kit lock; a Product never edits the rows of an omitted Kit App (bun install prunes them)',
+    )
+  })
+  for (const owner of ['present', 'shared'] as const)
+    suite.test(`declared omission: a missing patch entry of a ${owner} App's version fails`, () => {
+      const before = patchedLock(true, both, { owner })
+      const after = patchedLock(false, ['@fixture/kept'], { owner })
+      assert.equal(prune(before, after), dropped('@fixture/patched'))
+      assert.equal(prune(before, patchedLock(false, both, { owner })), undefined)
+    })
+
   for (const mode of ['literal', 'escaped', 'nested']) {
     suite.test(`duplicate keys refused (${mode})`, () => {
       const tree = copyTree(hoist, `dup-${mode}`)

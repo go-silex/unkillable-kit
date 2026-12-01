@@ -10,19 +10,59 @@
  */
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { createApp } from '../../apps/example-api/src/app'
-import { openApiInfo } from '../../apps/example-api/src/lib/openapi'
+import { pathToFileURL } from 'node:url'
+import { KIT_PARTITIONED_APP, loadKitApps } from './lib/kit-apps.ts'
 
-const OUT = join(import.meta.dir, '../../docs/kit/openapi/example-api.json')
+const ROOT = join(import.meta.dirname, '../..')
+const OUT = join(ROOT, 'docs/kit/openapi/example-api.json')
+const check = process.argv.includes('--check')
 
-function render(): string {
-  const doc = createApp().getOpenAPI31Document(openApiInfo)
-  return `${JSON.stringify(doc, null, 2)}\n`
+// ADR-0027 D6: load the App only when this tree carries it.
+if (!loadKitApps(ROOT).carried.includes(KIT_PARTITIONED_APP)) {
+  if (check) {
+    console.log('openapi:check: skipped snapshot check for omitted Kit App example-api')
+    process.exit(0)
+  }
+  console.error('openapi: cannot write snapshot for omitted Kit App example-api')
+  process.exit(1)
 }
 
-const next = render()
+const appModule: unknown = await import(
+  pathToFileURL(join(ROOT, 'apps/example-api/src/app.ts')).href
+)
+const apiModule: unknown = await import(
+  pathToFileURL(join(ROOT, 'apps/example-api/src/lib/openapi.ts')).href
+)
+if (
+  !appModule ||
+  typeof appModule !== 'object' ||
+  !('createApp' in appModule) ||
+  typeof appModule.createApp !== 'function'
+) {
+  throw new Error('gen-openapi: example-api did not export createApp')
+}
+if (
+  !apiModule ||
+  typeof apiModule !== 'object' ||
+  !('openApiInfo' in apiModule) ||
+  !apiModule.openApiInfo ||
+  typeof apiModule.openApiInfo !== 'object'
+) {
+  throw new Error('gen-openapi: example-api did not export openApiInfo')
+}
+const app: unknown = appModule.createApp()
+if (
+  !app ||
+  typeof app !== 'object' ||
+  !('getOpenAPI31Document' in app) ||
+  typeof app.getOpenAPI31Document !== 'function'
+) {
+  throw new Error('gen-openapi: example-api did not create an OpenAPI app')
+}
+const doc: unknown = app.getOpenAPI31Document(apiModule.openApiInfo)
+const next = `${JSON.stringify(doc, null, 2)}\n`
 
-if (process.argv.includes('--check')) {
+if (check) {
   let current: string
   try {
     current = readFileSync(OUT, 'utf8')
