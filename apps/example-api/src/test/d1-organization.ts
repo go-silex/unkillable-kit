@@ -22,7 +22,8 @@ export async function measureOrganizations(record: Set<string>) {
 
   await probe('GET /api/orgs', 3, { headers: owner })
   await probe('GET /api/orgs', 3, apiKey)
-  await probe('POST /api/orgs', 59, {
+  // Each added per-user budget costs two D1 trips: expired-window cleanup and counter increment.
+  await probe('POST /api/orgs', 61, {
     headers: owner,
     body: { name: 'Budget Organization', slug: 'budget-organization' },
     status: 201,
@@ -39,7 +40,7 @@ export async function measureOrganizations(record: Set<string>) {
   await probe('GET /api/orgs/:orgId/members', 2, { ...apiKey, path: `${team}/members` })
 
   // Provision a new recipient on the measured create path; acceptance uses an existing login.
-  const createInvite = await probe('POST /api/orgs/:orgId/invitations', 16, {
+  const createInvite = await probe('POST /api/orgs/:orgId/invitations', 18, {
     path: `${team}/invitations`,
     headers: owner,
     body: { email: 'budget-invitee@kit.local', role: 'member' },
