@@ -13,6 +13,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { data, Evaluator, Lexer, Parser } from '@actions/expressions'
+import { countCiJobs } from './ci-job-budget.ts'
 import { gateFlags } from './lib/hook-runtime.ts'
 import { readKitRoster } from './lib/kit-apps'
 import { stageOuterProofReceipts } from './lib/outer-proof-receipts.ts'
@@ -32,6 +33,7 @@ type Job = {
   needs?: string | string[]
   steps?: Step[]
   uses?: string
+  with?: Record<string, string>
   strategy?: { matrix?: Record<string, string> }
   outputs?: Record<string, string>
 }
@@ -552,19 +554,30 @@ function toolingProducer(event: 'push' | 'pull_request', results: Record<string,
 const toolingShards = [1, 2, 3].map((index) => ({ id: `tooling-${index}`, index, count: 3 }))
 const proofShards = ['core', 'coverage', 'parts', 'tooling-1', 'tooling-2', 'tooling-3']
 
-function plannedToolingMatrix(selection: string, role: string) {
+function runPlanStep(
+  selection: string,
+  role: string,
+  {
+    event = 'push',
+    groups = [],
+    parts = [],
+  }: {
+    event?: 'push' | 'pull_request'
+    groups?: { id: string; workspaces: string[] }[]
+    parts?: { id: string; workspace: string; count: number; indices: number[] }[]
+  } = {},
+) {
   const plan = jobs['coverage-plan'].steps?.find(({ id }) => id === 'plan')
-  const output = jobs['coverage-plan'].outputs?.['tooling-matrix']
-  const expression = jobs.tooling.strategy?.matrix?.shard
-  assert.ok(plan?.run && plan.env?.TOOLING_SELECTION && output && expression)
-  // Replay the workflow's actual matrix-building shell; only stub the upstream CLI inputs.
+  assert.ok(plan?.run && plan.env?.TOOLING_SELECTION)
+  // Replay the workflow's actual plan shell; only stub the upstream CLI inputs.
   const temp = mkdtempSync(join(tmpdir(), 'ci-tooling-matrix-'))
   try {
     const path = join(temp, 'output')
     const inputs = `
       bun() {
         case "$*" in
-          "run validate:full -- "*) printf '[]\\n' ;;
+          "run validate:full -- --coverage-plan") printf '%s\\n' "$COVERAGE_GROUPS" ;;
+          "run validate:full -- --coverage-parts-plan") printf '%s\\n' "$COVERAGE_PARTS" ;;
           "run validate:tooling -- --plan") printf '%s\\n' "$TOOLING_PLAN" ;;
           *scripts/kit/resolve-tree-identity.ts) printf 'mode=%s identity=fixture\\n' "$FIXTURE_ROLE" ;;
           *) command bun "$@" ;;
@@ -576,6 +589,7 @@ function plannedToolingMatrix(selection: string, role: string) {
       encoding: 'utf8',
       env: {
         ...invocationEnv(),
+        GITHUB_EVENT_NAME: event,
         GITHUB_OUTPUT: path,
         TOOLING_SELECTION: evaluate(
           plan.env.TOOLING_SELECTION,
@@ -583,29 +597,114 @@ function plannedToolingMatrix(selection: string, role: string) {
           true,
         ),
         FIXTURE_ROLE: role,
+        COVERAGE_GROUPS: JSON.stringify(groups),
+        COVERAGE_PARTS: JSON.stringify(parts),
         TOOLING_PLAN: JSON.stringify({ toolingShards }),
       },
     })
-    assert.equal(result.status, 0, result.stderr)
-    const outputs = Object.fromEntries(
-      readFileSync(path, 'utf8')
-        .trimEnd()
-        .split('\n')
-        .map((line) => line.split('=')),
-    )
-    assert.equal(outputs['tooling-shards'], JSON.stringify(toolingShards))
-    const matrix = evaluate(output, { steps: { plan: { outputs } } }, true)
-    const source = expression.match(/^\$\{\{\s*fromJson\(([^)]+)\)\s*\}\}$/i)?.[1]
-    assert.ok(source)
-    const matrixInput = evaluate(
-      source,
-      { needs: { 'coverage-plan': { outputs: { 'tooling-matrix': matrix } } } },
-      true,
-    )
-    return JSON.parse(matrixInput) as unknown
+    const outputs =
+      result.status === 0
+        ? Object.fromEntries(
+            readFileSync(path, 'utf8')
+              .trimEnd()
+              .split('\n')
+              .map((line) => line.split('=')),
+          )
+        : {}
+    return { result, outputs }
   } finally {
     rmSync(temp, { recursive: true, force: true })
   }
+}
+
+function plannedToolingMatrix(selection: string, role: string) {
+  const { result, outputs } = runPlanStep(selection, role)
+  const output = jobs['coverage-plan'].outputs?.['tooling-matrix']
+  const expression = jobs.tooling.strategy?.matrix?.shard
+  assert.ok(output && expression)
+  assert.equal(result.status, 0, result.stderr)
+  assert.equal(outputs['tooling-shards'], JSON.stringify(toolingShards))
+  const matrix = evaluate(output, { steps: { plan: { outputs } } }, true)
+  const source = expression.match(/^\$\{\{\s*fromJson\(([^)]+)\)\s*\}\}$/i)?.[1]
+  assert.ok(source)
+  const matrixInput = evaluate(
+    source,
+    { needs: { 'coverage-plan': { outputs: { 'tooling-matrix': matrix } } } },
+    true,
+  )
+  return JSON.parse(matrixInput) as unknown
+}
+
+function kitJobBudget() {
+  const jobIds = ['ci', 'coverage', 'coverage-partitions', 'coverage-plan', 'quality', 'tooling']
+  assert.deepEqual(Object.keys(jobs).sort(), jobIds)
+  assert.deepEqual(Object.keys(countCiJobs('push', [], [], true, []).jobs).sort(), jobIds)
+  for (const id of ['ci', 'coverage-plan', 'quality']) {
+    assert.equal(jobs[id].strategy?.matrix, undefined, `${id} must be a single job`)
+  }
+  assert.deepEqual(jobs.coverage.strategy?.matrix, {
+    group: `\${{ fromJson(needs.coverage-plan.outputs.groups) }}`,
+  })
+  const partitions = jobs['coverage-partitions']
+  assert.deepEqual(partitions.strategy?.matrix, {
+    partition: `\${{ fromJson(needs.coverage-plan.outputs.parts) }}`,
+  })
+  assert.equal(partitions.uses, './.github/workflows/coverage-app.yml')
+  assert.equal(partitions.with?.indices, `\${{ toJson(matrix.partition.indices) }}`)
+  assert.deepEqual(Object.keys(appWorkflow.jobs).sort(), ['merge', 'part'])
+  assert.deepEqual(appWorkflow.jobs.part.strategy?.matrix, {
+    index: `\${{ fromJson(inputs.indices) }}`,
+  })
+  assert.equal(appWorkflow.jobs.merge.strategy?.matrix, undefined)
+  assert.deepEqual(dependencies(appWorkflow.jobs.merge), ['part'])
+  // A second matrix axis would multiply the Tooling jobs the counter takes from `tooling-matrix`.
+  assert.deepEqual(jobs.tooling.strategy?.matrix, {
+    shard: `\${{ fromJson(needs.coverage-plan.outputs.tooling-matrix) }}`,
+  })
+
+  // The full Kit plan has three groups and one two-part App; the plan step adds the outer proof.
+  const groups = (count: number) =>
+    Array.from({ length: count }, (_, index) => ({
+      id: `coverage-${index + 1}`,
+      workspaces: [`packages/fixture-${index + 1}`],
+    }))
+  const parts = [
+    { id: 'apps__example-api', workspace: 'apps/example-api', count: 2, indices: [1, 2] },
+  ]
+  const full = runPlanStep('true', 'kit', { groups: groups(3), parts }).result
+  assert.equal(full.status, 0, full.stderr)
+  assert.equal(full.stdout.trim(), 'CI job budget: 18 jobs')
+
+  const atLimit = runPlanStep('true', 'kit', { groups: groups(5), parts }).result
+  assert.equal(atLimit.status, 0, atLimit.stderr)
+  assert.equal(atLimit.stdout.trim(), 'CI job budget: 20 jobs')
+
+  const overLimit = runPlanStep('true', 'kit', { groups: groups(6), parts }).result
+  assert.equal(overLimit.status, 1, overLimit.stderr)
+  assert.match(overLimit.stderr, /21 jobs.*limit of 20/)
+  for (const kind of [
+    'coverage-plan=1',
+    'quality=1',
+    'coverage=6',
+    'coverage-partitions=3',
+    'tooling=9',
+    'ci=1',
+  ]) {
+    assert.ok(overLimit.stderr.includes(kind), overLimit.stderr)
+  }
+  assert.match(overLimit.stderr, /go-silex\/unkillable-kit#401/)
+
+  // A Product with 21 jobs is not held to the Kit limit.
+  const product = runPlanStep('true', 'product', { groups: groups(12), parts }).result
+  assert.equal(product.status, 0, product.stderr)
+  assert.equal(product.stdout, '')
+
+  const pr = runPlanStep('false', 'kit', { event: 'pull_request' }).result
+  assert.equal(pr.status, 0, pr.stderr)
+  assert.equal(pr.stdout.trim(), 'CI job budget: 3 jobs')
+  const push = runPlanStep('false', 'kit', { groups: groups(3), parts }).result
+  assert.equal(push.status, 0, push.stderr)
+  assert.equal(push.stdout.trim(), 'CI job budget: 12 jobs')
 }
 
 function outerProofProducer(event: 'push' | 'pull_request', results: Record<string, Result>) {
@@ -888,6 +987,7 @@ hookLauncherInventory()
 coverageReceiptStaging()
 coverageParticipation()
 gitSentinelPreflight()
+kitJobBudget()
 outerProofParticipation()
 appIsolation()
 rawArtifactPattern()

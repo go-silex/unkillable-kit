@@ -100,6 +100,7 @@ function fixture(): CheckoutIdentity {
     'config/kit/bunfig.gates.toml',
     'config/kit/lock-policy.json',
     'config/kit/zero-edit-zones.json',
+    'scripts/kit/ci-job-budget.ts',
     'scripts/kit/check-zero-edit-zones.ts',
     'scripts/kit/check-lock-provenance.ts',
     'scripts/kit/check-release-age-excludes.ts',
