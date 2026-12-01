@@ -691,35 +691,43 @@ if (args[0] === 'show' && args[1] === ${JSON.stringify(`${base}:${zonesFile}`)})
       )
     }
 
+    const patchIdent = 'kit-pin@1.0.0'
+    const basePatch = 'patches/kit-pin@1.0.0.patch'
+    const tipPatch = 'patches/kit-pin-1.0.0.patch'
+
+    function setPatchPath(path: string) {
+      const manifest = JSON.parse(readFileSync(join(seed, 'package.json'), 'utf8'))
+      manifest.patchedDependencies = { [patchIdent]: path }
+      write(seed, 'package.json', `${JSON.stringify(manifest)}\n`)
+    }
+
+    function plantOmittedPatch() {
+      write(
+        seed,
+        basePatch,
+        "diff --git a/index.js b/index.js\nnew file mode 100644\n--- /dev/null\n+++ b/index.js\n@@ -0,0 +1 @@\n+module.exports = 'patched'\n",
+      )
+      setPatchPath(basePatch)
+    }
+
+    function addProductPatchConsumer() {
+      const manifest = 'apps/product-tool/package.json'
+      write(product, manifest, '{"name":"product-tool","dependencies":{"kit-pin":"1.0.0"}}\n')
+      pg('add', manifest)
+    }
+
+    function patchLockFixture(name: string, apps = ['demo']) {
+      omittedFixture(name, apps, true, false, { manifests: plantOmittedPatch })
+    }
+
     function checkOmittedPatchMove(productConsumesPatch: boolean) {
-      const ident = 'kit-pin@1.0.0'
-      const basePatch = 'patches/kit-pin@1.0.0.patch'
-      const tipPatch = 'patches/kit-pin-1.0.0.patch'
-      const setPatchPath = (path: string) => {
-        const manifest = JSON.parse(readFileSync(join(seed, 'package.json'), 'utf8'))
-        manifest.patchedDependencies = { [ident]: path }
-        write(seed, 'package.json', `${JSON.stringify(manifest)}\n`)
-      }
-      omittedFixture(`lock-omitted-patch-${productConsumesPatch}`, ['demo'], true, false, {
-        manifests: () => {
-          write(
-            seed,
-            basePatch,
-            "diff --git a/index.js b/index.js\nnew file mode 100644\n--- /dev/null\n+++ b/index.js\n@@ -0,0 +1 @@\n+module.exports = 'patched'\n",
-          )
-          setPatchPath(basePatch)
-        },
-      })
+      patchLockFixture(`lock-omitted-patch-${productConsumesPatch}`)
       assert.match(
         sg('show', 'HEAD:bun.lock'),
         /"kit-pin@1\.0\.0": "patches\/kit-pin@1\.0\.0\.patch"/,
       )
       declareOmissions()
-      if (productConsumesPatch) {
-        const manifest = 'apps/product-tool/package.json'
-        write(product, manifest, '{"name":"product-tool","dependencies":{"kit-pin":"1.0.0"}}\n')
-        pg('add', manifest)
-      }
+      if (productConsumesPatch) addProductPatchConsumer()
       generateLock(product)
       pg('commit', '-qam', 'prune absent workspace lock rows')
       const ours = pg('show', 'HEAD:bun.lock')
@@ -749,7 +757,7 @@ if (args[0] === 'show' && args[1] === ${JSON.stringify(`${base}:${zonesFile}`)})
       assert.ok(expected && typeof expected === 'object')
       assert.deepEqual(Bun.JSONC.parse(pg('show', 'HEAD:bun.lock')), {
         ...expected,
-        ...(productConsumesPatch ? { patchedDependencies: { [ident]: tipPatch } } : {}),
+        ...(productConsumesPatch ? { patchedDependencies: { [patchIdent]: tipPatch } } : {}),
       })
       assert.equal(parents(), 3)
       assert.equal(status(), '')
@@ -761,6 +769,76 @@ if (args[0] === 'show' && args[1] === ${JSON.stringify(`${base}:${zonesFile}`)})
     suite.test('an omitted patch move keeps the Product App patch at its tip path', () =>
       checkOmittedPatchMove(true),
     )
+
+    suite.test('a Kit lock dropping a patch projection keeps it for a Product App', () => {
+      patchLockFixture('patch-projected-for-product')
+      declareOmissions()
+      addProductPatchConsumer()
+      generateLock(product)
+      pg('commit', '-qam', 'prune omitted App and install the patched version from Product')
+      const ours = pg('show', 'HEAD:bun.lock')
+      assert.match(ours, /"kit-pin@1\.0\.0": "patches\/kit-pin@1\.0\.0\.patch"/)
+
+      sg('mv', basePatch, tipPatch)
+      setPatchPath(tipPatch)
+      writeOmittedManifest('2.0.0')
+      generateLock(seed)
+      advance()
+      assert.doesNotMatch(sg('show', 'HEAD:bun.lock'), /kit-pin@1\.0\.0|patchedDependencies/)
+      assert.deepEqual(JSON.parse(sg('show', 'HEAD:package.json')).patchedDependencies, {
+        [patchIdent]: tipPatch,
+      })
+
+      const output = passed(upgrade([], { REAL_LOCK: '1', REAL_ZERO_EDIT: '1' }))
+      assert.match(output, /resolved bun\.lock conflict/)
+      assert.match(output, /lock-provenance: passed/)
+      const expected = Bun.JSONC.parse(ours)
+      assert.ok(expected && typeof expected === 'object')
+      assert.deepEqual(Bun.JSONC.parse(pg('show', 'HEAD:bun.lock')), {
+        ...expected,
+        patchedDependencies: { [patchIdent]: tipPatch },
+      })
+      assert.equal(parents(), 3)
+      assert.equal(status(), '')
+    })
+
+    suite.test('an inherited lock patch disappears when its last omitted App is pruned', () => {
+      const other = 'demo-other'
+      patchLockFixture('patch-projected-away-from-product', ['demo', other])
+      declareOmissions([other])
+      generateLock(product)
+      pg('commit', '-qam', 'prune the other omitted App')
+      pg('rm', '-qr', '--', demo)
+      write(product, omissionFile, `{"version":1,"apps":["demo","${other}"]}\n`)
+      pg('commit', '-qam', 'omit demo without pruning its lock rows yet')
+      const ours = pg('show', 'HEAD:bun.lock')
+      assert.doesNotMatch(ours, /apps\/demo-other/)
+      assert.match(ours, /"apps\/demo"|@kit\/demo/)
+      assert.match(ours, /"kit-pin": \["kit-pin@1\.0\.0"/)
+      assert.match(ours, /"kit-pin@1\.0\.0": "patches\/kit-pin@1\.0\.0\.patch"/)
+
+      sg('mv', basePatch, tipPatch)
+      setPatchPath(tipPatch)
+      writeOmittedManifest('2.0.0', true)
+      write(seed, `apps/${other}/package.json`, '{"name":"@kit/fixture-1","version":"2.0.0"}\n')
+      generateLock(seed)
+      advance()
+      assert.match(
+        sg('show', 'HEAD:bun.lock'),
+        /"kit-pin@1\.0\.0": "patches\/kit-pin-1\.0\.0\.patch"/,
+      )
+
+      const output = passed(upgrade([], { REAL_LOCK: '1', REAL_ZERO_EDIT: '1' }))
+      assert.match(output, /resolved bun\.lock conflict/)
+      assert.match(output, /lock-provenance: passed/)
+      const lock = pg('show', 'HEAD:bun.lock')
+      assert.doesNotMatch(lock, /"apps\/demo"|@kit\/demo|kit-pin@1\.0\.0|patchedDependencies/)
+      assert.deepEqual(JSON.parse(pg('show', 'HEAD:package.json')).patchedDependencies, {
+        [patchIdent]: tipPatch,
+      })
+      assert.equal(parents(), 3)
+      assert.equal(status(), '')
+    })
 
     suite.test(
       'an omitted lock conflict preserves Product dependencies and the Kit retained bump',
