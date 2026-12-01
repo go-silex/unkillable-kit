@@ -11,6 +11,7 @@
  *      `bun scripts/kit/lib/wrangler-d1.ts --configs <root>` prints one config path per line.
  *      Exit 1 + message on error.
  */
+import { spawnSync } from 'node:child_process'
 import {
   existsSync,
   lstatSync,
@@ -74,6 +75,36 @@ export function wranglerConfigs(
     for (const file of out) resolveMissing(cwd, file, guard)
   }
   return out
+}
+
+/** ADR-0027 D6: use the inherited tree, not the Product checkout, to justify a zero-config scan. */
+export function inheritedWranglerApps(
+  root: string,
+  commit: string,
+  apps: readonly string[],
+): string[] {
+  // Default `<mode> <type> <object>\t<path>` records: `--format` needs Git 2.36.
+  const listing = spawnSync('git', ['ls-tree', '-rz', '--full-tree', commit, '--', 'apps'], {
+    cwd: root,
+  })
+  if (listing.status !== 0) {
+    const detail = listing.error?.message || listing.stderr?.toString().trim()
+    throw new Error(
+      `cannot list Wrangler configs at inherited commit ${commit}${detail ? `: ${detail}` : ''}`,
+    )
+  }
+  const kitApps = new Set(apps)
+  const shipping = new Set<string>()
+  for (const entry of utf8(listing.stdout, `git ls-tree ${commit}`).split('\0')) {
+    const tab = entry.indexOf('\t')
+    if (tab < 0 || entry.slice(0, tab).split(' ')[1] !== 'blob') continue
+    const [top, app, ...path] = entry.slice(tab + 1).split('/')
+    if (top !== 'apps' || !(app && kitApps.has(app)) || shipping.has(app)) continue
+    const file = path.pop()
+    if (file && WRANGLER_CONFIG.test(file) && !path.some((dir) => SKIPPED_DIRS.has(dir)))
+      shipping.add(app)
+  }
+  return apps.filter((app) => shipping.has(app))
 }
 
 export type JournalPathGuard = (path: string, original: string) => void

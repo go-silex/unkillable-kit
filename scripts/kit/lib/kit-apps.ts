@@ -14,6 +14,18 @@ export const ZONES_FILE = 'config/kit/zero-edit-zones.json'
 export const OMISSION_FILE = 'config/product/omitted-kit-apps.json'
 const COVERAGE_ORDER_FILE = 'config/product/coverage-order.txt'
 const PARTITIONS_FILE = 'config/product/coverage-partitions.txt'
+/** The Kit App that holds the Kit coverage partition `apps/example-api 2` (ADR-0023 D10). */
+export const KIT_PARTITIONED_APP = 'example-api'
+
+/** A coverage partition line `apps/<name> <2-4>` (ADR-0023 D10); Coverage and the loader share it. */
+export function partitionShape(workspace: string, count: string): boolean {
+  return (
+    /^apps\/[A-Za-z0-9._-]+$/.test(workspace) &&
+    !/\/\.{1,2}$/.test(workspace) &&
+    /^[234]$/.test(count)
+  )
+}
+
 const DEFAULT_EXCEPTIONS_FILE = 'config/product/zero-edit-exceptions.json'
 const DEFAULT_INHERITANCE_FILE = 'config/product/inheritance.json'
 
@@ -432,8 +444,8 @@ function refuseSection(root: string, path: string, section: string, deps: object
 
 type AppPkgs = Map<string, string>
 
-function refuseDependents(root: string, packages: AppPkgs) {
-  for (const path of remainingManifests(root)) {
+function refuseDependents(root: string, packages: AppPkgs, manifests: readonly string[]) {
+  for (const path of manifests) {
     const manifest = readManifest(root, path)
     for (const section of dependencySections) {
       const deps = manifest[section]
@@ -451,19 +463,70 @@ function declarationText(root: string, file: string): string | undefined {
 }
 
 /** Product text declarations (`<tier> <workspace>`, `<workspace> <count>`): shell-style fields. */
+function declaredLines(text: string): [number, string[]][] {
+  return text
+    .replaceAll('\0', '')
+    .split('\n')
+    .map((raw, index): [number, string[]] => [
+      index,
+      raw
+        .split('#', 1)[0]
+        .split(/[ \t]+/)
+        .filter(Boolean),
+    ])
+    .filter(([, fields]) => fields.length > 0)
+}
+
 function refuseDeclaredLines(root: string, file: string, omitted: string[]) {
   const text = declarationText(root, file)
   if (text === undefined) return
-  for (const [index, raw] of text.replaceAll('\0', '').split('\n').entries()) {
-    const fields = raw
-      .split('#', 1)[0]
-      .split(/[ \t]+/)
-      .filter(Boolean)
+  for (const [index, fields] of declaredLines(text)) {
     for (const field of fields) {
       const name = omitted.find((app) => isUnderKitApp(field.replace(/\/+$/, ''), app))
       if (name) refuse(`${name}: omitted, but ${file}:${index + 1} declares ${field}`)
     }
   }
+}
+
+/**
+ * `example-api` carries the Kit partition (ADR-0023 D10). A push still requires a non-empty
+ * partition plan (ADR-0023 D8), so a Product that omits it declares partitions of its own
+ * (ADR-0027 D5, open point 6): every line partitions a discovered App workspace outside the
+ * Kit roster. Coverage then validates enrollment and duplicates.
+ */
+function refuseNoOwnPartition(
+  root: string,
+  omitted: string[],
+  apps: string[],
+  manifests: readonly string[],
+) {
+  if (!omitted.includes(KIT_PARTITIONED_APP)) return
+  const text = declarationText(root, PARTITIONS_FILE)
+  const lines = text === undefined ? [] : declaredLines(text)
+  for (const [index, fields] of lines) {
+    const [workspace = '', count = ''] = fields
+    const own =
+      fields.length === 2 &&
+      partitionShape(workspace, count) &&
+      !apps.some((name) => isUnderKitApp(workspace, name))
+    if (!own)
+      refuse(
+        `${KIT_PARTITIONED_APP}: omitted, but ${PARTITIONS_FILE}:${index + 1} is not a partition of a Product App (\`apps/<name> <2-4>\`, outside the Kit Apps) (ADR-0027 D5)`,
+      )
+    if (
+      !(
+        manifests.includes(`${workspace}/package.json`) &&
+        lstatOrUndefined(join(root, workspace))?.isDirectory()
+      )
+    )
+      refuse(
+        `${KIT_PARTITIONED_APP}: omitted, but ${PARTITIONS_FILE}:${index + 1} does not name a discovered Product App workspace: ${workspace} (ADR-0027 D5)`,
+      )
+  }
+  if (lines.length === 0)
+    refuse(
+      `${KIT_PARTITIONED_APP}: omitted, but ${PARTITIONS_FILE} declares no partition of its own; a push requires a non-empty partition plan (ADR-0027 D5)`,
+    )
 }
 
 function refuseExceptions(root: string, file: string, omitted: string[]) {
@@ -517,9 +580,11 @@ export function loadKitApps(root: string, env: NodeJS.ProcessEnv = process.env):
   const packages = new Map(
     omitted.map((name) => [name, inheritedPackageName(root, commit, name, env)]),
   )
-  refuseDependents(root, packages)
+  const manifests = remainingManifests(root)
+  refuseDependents(root, packages, manifests)
   refuseDeclaredLines(root, COVERAGE_ORDER_FILE, omitted)
   refuseDeclaredLines(root, PARTITIONS_FILE, omitted)
+  refuseNoOwnPartition(root, omitted, roster.apps, manifests)
   refuseExceptions(root, zonesPath(zones, 'exceptions_file', DEFAULT_EXCEPTIONS_FILE), omitted)
   const inputs = [ZONES_FILE, OMISSION_FILE, marker]
   return { ...roster, omitted, carried, inheritedCommit: commit, inputs }

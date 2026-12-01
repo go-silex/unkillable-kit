@@ -18,7 +18,8 @@
  */
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { WORKER_BINDINGS, WORKER_STRING_ENV_KEYS } from '../../apps/example-api/src/env.schema'
+import { pathToFileURL } from 'node:url'
+import { KIT_PARTITIONED_APP, loadKitApps } from './lib/kit-apps.ts'
 
 const ROOT = join(import.meta.dirname, '../..')
 const DEV_VARS_EXAMPLE = join(ROOT, 'apps/example-api/.dev.vars.example')
@@ -27,8 +28,9 @@ const ROOT_ENV_EXAMPLE = join(ROOT, '.env.example')
 /** Root tooling / Vite placeholders (not Worker secrets). */
 const ROOT_DOCUMENTED_KEYS = ['VITE_API_URL'] as const
 
-/** Keys allowed only as Cloudflare bindings (never required in .dev.vars). */
-const BINDING_SET = new Set<string>(WORKER_BINDINGS)
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((item: unknown) => typeof item === 'string')
+}
 
 /**
  * Heuristic: fail if example files look like they contain real secrets.
@@ -63,33 +65,37 @@ async function fileLooksLikeRealSecrets(path: string): Promise<string[]> {
   }
   return hits
 }
-function collectDevKeyErrors(devKeys: Set<string>): string[] {
+function collectDevKeyErrors(
+  devKeys: Set<string>,
+  workerStringKeys: readonly string[],
+  bindings: Set<string>,
+): string[] {
   const errors: string[] = []
-  for (const key of WORKER_STRING_ENV_KEYS) {
+  for (const key of workerStringKeys) {
     if (!devKeys.has(key)) {
       errors.push(`${key} is in env.schema but missing from apps/example-api/.dev.vars.example`)
     }
   }
   for (const key of devKeys) {
-    if (BINDING_SET.has(key)) {
+    if (bindings.has(key)) {
       errors.push(`${key} is a binding — must not appear in .dev.vars.example`)
       continue
     }
-    if (!WORKER_STRING_ENV_KEYS.includes(key as (typeof WORKER_STRING_ENV_KEYS)[number])) {
+    if (!workerStringKeys.includes(key)) {
       errors.push(`${key} is in .dev.vars.example but not in env.schema (WORKER_STRING_ENV_KEYS)`)
     }
   }
   return errors
 }
 
-function collectRootKeyFindings(rootKeys: Set<string>): { errors: string[]; warns: string[] } {
+function collectRootKeyFindings(rootKeys: Set<string>, workerStringKeys: readonly string[]) {
   const errors: string[] = []
   const warns: string[] = []
   for (const key of ROOT_DOCUMENTED_KEYS) {
     if (!rootKeys.has(key)) errors.push(`${key} missing from root .env.example`)
   }
   for (const key of rootKeys) {
-    if (WORKER_STRING_ENV_KEYS.includes(key as (typeof WORKER_STRING_ENV_KEYS)[number])) {
+    if (workerStringKeys.includes(key)) {
       warns.push(
         `${key} is a Worker secret/var — prefer apps/example-api/.dev.vars.example over root .env.example`,
       )
@@ -98,9 +104,9 @@ function collectRootKeyFindings(rootKeys: Set<string>): { errors: string[]; warn
   return { errors, warns }
 }
 
-async function collectSecretErrors(): Promise<string[]> {
+async function collectSecretErrors(paths: string[]): Promise<string[]> {
   const errors: string[] = []
-  for (const path of [DEV_VARS_EXAMPLE, ROOT_ENV_EXAMPLE]) {
+  for (const path of paths) {
     for (const hit of await fileLooksLikeRealSecrets(path)) {
       errors.push(`possible real secret pattern: ${hit}`)
     }
@@ -109,19 +115,48 @@ async function collectSecretErrors(): Promise<string[]> {
 }
 
 async function main() {
-  console.log('env:check — schema ↔ .dev.vars.example ↔ root .env.example\n')
-  console.log(`Worker string keys (SSoT): ${WORKER_STRING_ENV_KEYS.join(', ')}`)
-  console.log(`Bindings (not in .dev.vars): ${[...BINDING_SET].join(', ')}\n`)
-
-  const devKeys = await parseEnvFileKeys(DEV_VARS_EXAMPLE)
+  const carried = loadKitApps(ROOT).carried.includes(KIT_PARTITIONED_APP)
+  const errors: string[] = []
+  let workerStringKeys: readonly string[] = []
+  if (carried) {
+    // ADR-0027 D6: only the carried Worker supplies the App environment contract.
+    const schema: unknown = await import(
+      pathToFileURL(join(ROOT, 'apps/example-api/src/env.schema.ts')).href
+    )
+    if (
+      !schema ||
+      typeof schema !== 'object' ||
+      !('WORKER_STRING_ENV_KEYS' in schema) ||
+      !isStringArray(schema.WORKER_STRING_ENV_KEYS) ||
+      !('WORKER_BINDINGS' in schema) ||
+      !isStringArray(schema.WORKER_BINDINGS)
+    ) {
+      throw new Error('env:check: example-api did not export Worker string keys and bindings')
+    }
+    workerStringKeys = schema.WORKER_STRING_ENV_KEYS
+    const bindings = new Set(schema.WORKER_BINDINGS)
+    console.log('env:check — schema ↔ .dev.vars.example ↔ root .env.example\n')
+    console.log(`Worker string keys (SSoT): ${workerStringKeys.join(', ')}`)
+    console.log(`Bindings (not in .dev.vars): ${[...bindings].join(', ')}\n`)
+    for (const error of collectDevKeyErrors(
+      await parseEnvFileKeys(DEV_VARS_EXAMPLE),
+      workerStringKeys,
+      bindings,
+    ))
+      errors.push(error)
+  } else {
+    console.log(
+      'env:check: skipped Worker schema and .dev.vars.example checks for omitted Kit App example-api',
+    )
+  }
   const rootKeys = await parseEnvFileKeys(ROOT_ENV_EXAMPLE)
-  const rootFindings = collectRootKeyFindings(rootKeys)
-  const errors = [
-    ...collectDevKeyErrors(devKeys),
-    ...rootFindings.errors,
-    ...(await collectSecretErrors()),
-  ]
-  const warns = rootFindings.warns
+  const { errors: rootErrors, warns } = collectRootKeyFindings(rootKeys, workerStringKeys)
+  errors.push(...rootErrors)
+  errors.push(
+    ...(await collectSecretErrors(
+      carried ? [DEV_VARS_EXAMPLE, ROOT_ENV_EXAMPLE] : [ROOT_ENV_EXAMPLE],
+    )),
+  )
 
   for (const w of warns) console.warn(`WARN:  ${w}`)
   for (const e of errors) console.error(`ERROR: ${e}`)
@@ -129,11 +164,17 @@ async function main() {
   console.log()
   if (errors.length > 0) {
     console.error(
-      'env:check failed. Fix schema / .dev.vars.example drift (see docs/kit/testing/critical-path.md CP-ENV).',
+      carried
+        ? 'env:check failed. Fix schema / .dev.vars.example drift (see docs/kit/testing/critical-path.md CP-ENV).'
+        : 'env:check failed. Fix root .env.example.',
     )
     process.exit(1)
   }
-  console.log('env:check OK — example files match schema inventory (DX only).')
+  console.log(
+    carried
+      ? 'env:check OK — example files match schema inventory (DX only).'
+      : 'env:check OK — root .env.example checks passed (DX only).',
+  )
   process.exit(0)
 }
 

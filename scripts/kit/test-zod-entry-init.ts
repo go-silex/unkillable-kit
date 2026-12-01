@@ -50,8 +50,9 @@ async function checkBundle(bundle: string | undefined) {
 }
 
 function bundleAndCheck() {
-  const wrangler = join(kitRoot, 'apps/example-api/node_modules/.bin/wrangler')
-  const zod = join(kitRoot, 'apps/example-api/node_modules/zod')
+  // ADR-0027 D7: use the frozen install of each declared provider.
+  const wrangler = join(kitRoot, 'node_modules/.bin/wrangler')
+  const zod = join(kitRoot, 'packages/core/node_modules/zod')
   assert.ok(statSync(config).isFile(), `missing ${config}`)
   assert.ok(existsSync(wrangler), `locked wrangler missing at ${wrangler} (do not bunx)`)
   assert.ok(statSync(zod).isDirectory(), `zod is not installed at ${zod}`)

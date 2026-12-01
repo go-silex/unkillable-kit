@@ -3,7 +3,7 @@ title: 'ADR-0023 — CI coverage partitions for heavy Apps'
 status: accepted
 normative: true
 date: 2026-11-14
-amended: 2026-11-30
+amended: 2026-12-01
 axial: false
 related:
   - docs/kit/architecture/adr/0001-primary-axis-packages-compose-apps.md
@@ -23,6 +23,7 @@ The acceptance covers the decisions below only.
 On 2026-11-15 the operator amended D2, D4, D6, D7, D8 and D10: one reusable workflow call per declared App, and a partition plan that is never empty.
 On 2026-11-23 [ADR-0024](./0024-root-single-quality-gate.md) D5 amended D1, D2, D6, D7, D8, D10 and the rejected empty-plan skip for pull-request plans.
 On 2026-11-30 the operator amended D1 to record the refusal that go-silex/unkillable-kit#372 introduced: a Product declaration names a Product App only ([ADR-0024](./0024-root-single-quality-gate.md) D2 and D4).
+On 2026-12-01 the operator amended D1, D6, D8 and D10 under [ADR-0027](./0027-product-omits-kit-apps.md), so that a Product omitting `example-api` declares a partition of its own; go-silex/unkillable-kit#366 tracks that change.
 It grants no merge, deployment or Product adoption admission; each keeps its own review, proof and authorization.
 
 ## Context
@@ -48,7 +49,7 @@ The Product tier file `config/product/coverage-order.txt` follows the same rule:
 When either Product file exists, coverage-bar resolution reads Kit App ownership before it parses any declaration and stops if that read fails; if neither exists at that point, a Product declaration that appears later is refused.
 The Kit tiers and partition declarations in `scripts/kit/test-coverage.ts` take no ownership check.
 
-The Kit permanently declares `apps/example-api 2` (D10). Every run validates that declaration; every local run and push exercises it. Pull requests exercise it only when Kit-owned workspaces are selected ([ADR-0024](./0024-root-single-quality-gate.md)).
+Every tree that carries `example-api` declares `apps/example-api 2` (D10), and every run of it validates that declaration; every local run and push exercises it. Pull requests exercise it only when Kit-owned workspaces are selected ([ADR-0024](./0024-root-single-quality-gate.md)).
 This declaration is the Kit self-proof, not a capacity claim about that App.
 
 ### D2 — Two execution topologies, one bar
@@ -105,7 +106,7 @@ Glob-pattern thresholds and object-form `perFile` thresholds are not deferred, s
 
 ### D6 — Join
 
-`--ci-join` in `scripts/kit/root-gate.ts` recomputes the declarations and both selected lists from trusted context and refuses declarations without the Kit `apps/example-api 2` one (D10).
+`--ci-join` in `scripts/kit/root-gate.ts` recomputes the declarations and both selected lists from trusted context and refuses declarations without the Kit `apps/example-api 2` one (D10) in a tree that carries `example-api`.
 It requires the producer results in D8, Core, applicable tooling evidence and exactly one complete current-run coverage receipt per selected workspace.
 A selected partitioned App's receipt must carry its declared count and that many blob digests; an unpartitioned workspace's receipt must carry no `partition`.
 A mode or count mismatch fails closed.
@@ -124,7 +125,7 @@ The callee is a Kit workflow listed in `protected_files`, as [ADR-0009](./0009-k
 ### D8 — Producer result
 
 On a non-draft pull request, each coverage producer is skipped before matrix expansion only when its own selected list is empty. The join accepts `skipped` only for an empty recomputed list on a pull request, and otherwise requires the producer to succeed.
-The partition plan is never empty on push: the Kit declaration remains mandatory. Producer job conditions must be provably true on push to the [deploy-gate loader](../../deploy-cloudflare.md), for example through a `github.event_name != 'pull_request'` disjunct.
+The partition plan is never empty on push: the Kit declaration remains mandatory where `example-api` is carried, and a Product that omits it declares at least one partition of its own. Producer job conditions must be provably true on push to the [deploy-gate loader](../../deploy-cloudflare.md), for example through a `github.event_name != 'pull_request'` disjunct.
 Missing or unsuccessful required evidence never passes, and no sentinel or no-op job stands in for a skipped producer.
 
 ### D9 — Runner identity
@@ -139,7 +140,8 @@ A Product declares only in its `config/product/` namespace ([ADR-0009](./0009-ki
 The App stays the coverage unit ([ADR-0001](./0001-primary-axis-packages-compose-apps.md)); Packages cannot be declared.
 
 Deleting a Product declaration returns that App to one dedicated coverage job with no other change; remove it when the App no longer needs the capacity.
-The Kit declaration `apps/example-api 2` is required even on pull requests that do not select Kit-owned workspaces: the parts plan and the join refuse declarations without it, so removing it requires amending this decision.
+Every tree that carries `example-api` requires the Kit declaration `apps/example-api 2`, even on pull requests that do not select Kit-owned workspaces: the parts plan and the join refuse declarations without it.
+A Product that omits `example-api` under ADR-0027 declares at least one partition of its own instead; removing the declaration any other way requires amending this decision.
 
 ## Adoption proof
 

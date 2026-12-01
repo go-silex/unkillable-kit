@@ -64,7 +64,3 @@ trufflehog-exclude.txt
 
 # Repo-pinned actionlint binary (scripts/kit/actionlint-check.ts)
 /.cache/actionlint/
-
-# extract-dry-run compose proof scratch
-.tmp/
-apps/example-api/.extract-compose-proof-run.ts

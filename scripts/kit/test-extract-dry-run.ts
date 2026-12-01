@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {
   chmodSync,
   copyFileSync,
+  cpSync,
   existsSync,
   mkdirSync,
   readFileSync,
@@ -16,6 +17,7 @@ import {
 import { dirname, join, resolve } from 'node:path'
 import { createGateLaunch } from './lib/gate-launch'
 import { hermeticGitEnv } from './lib/hermetic-git'
+import { readCatalog } from './lib/kit-schema-input'
 import { lifecycleFixtures } from './lib/lifecycle-self-test'
 import { declareOmission, LOADER_FILES } from './lib/omission-fixture.ts'
 import { run, type SelfTestSuite } from './lib/self-test'
@@ -1673,6 +1675,39 @@ esac`,
   })
 }
 
+function composeProofCases(tmp: string, suite: SelfTestSuite) {
+  // ADR-0027 D6/D7: the real compose proof needs only Packages and catalog SQL.
+  const dir = join(tmp, 'compose-proof')
+  mkdirSync(join(dir, 'packages'), { recursive: true })
+  for (const pkg of ['auth', 'core', 'db', 'types'])
+    symlinkSync(join(root, 'packages', pkg), join(dir, 'packages', pkg), 'dir')
+  mkdirSync(join(dir, 'node_modules/@types'), { recursive: true })
+  for (const dep of ['@types/node', 'typescript'])
+    symlinkSync(join(root, 'node_modules', dep), join(dir, 'node_modules', dep), 'dir')
+  const catalog = 'config/kit/kit-schema-modules.json'
+  const { sourceRoot } = readCatalog(join(root, catalog))
+  const fixtureSql = 'kit-schema'
+  write(
+    dir,
+    catalog,
+    JSON.stringify({
+      ...JSON.parse(readFileSync(join(root, catalog), 'utf8')),
+      source_root: fixtureSql,
+    }),
+  )
+  cpSync(join(root, sourceRoot), join(dir, fixtureSql), { recursive: true })
+  const proof = () => bun(join(root, 'scripts/kit/extract-compose-proof.ts'), { EXTRACT_ROOT: dir })
+  expect(suite, 'compose proof runs without any Kit Apps', proof, 0, /^extract-compose-proof: OK/m)
+  write(dir, `${fixtureSql}/9999_drop_session.sql`, 'DROP TABLE session;\n')
+  expect(
+    suite,
+    'compose proof still rejects a broken catalog composition without any Kit Apps',
+    proof,
+    1,
+    /extract-compose-proof: runtime proof failed[\s\S]*error: expected Better Auth signup 200, got 500/,
+  )
+}
+
 function mixedOmissionCases(tmp: string, suite: SelfTestSuite) {
   const dir = repo(join(tmp, 'mixed-omissions'), 'acme/product-consumer')
   const omitted = ['example-web', 'starter-api']
@@ -1777,6 +1812,7 @@ await lifecycleFixtures(import.meta.path, root, 'CP-EXTRACT self-test', (tmp, su
   inventoryCases(tmp, kit, check)
   changelogCases(tmp, check)
   mixedOmissionCases(tmp, suite)
+  composeProofCases(tmp, suite)
   banlistCases(tmp, check, suite)
   console.log('')
 })

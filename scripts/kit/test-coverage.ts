@@ -170,6 +170,7 @@ function resolvePartitions(
   origins: Map<string, string>,
   isProductApp: Ownership,
   omitted: ReadonlySet<string>,
+  partitionShape: (workspace: string, count: string) => boolean,
 ): Map<string, string> {
   const counts = new Map<string, string>()
   function declare(raw: string, product: boolean): void {
@@ -177,13 +178,7 @@ function resolvePartitions(
     if (!parts.length) return
     if (parts.length !== 2) refuse('test-coverage: malformed partition declaration')
     const [workspace, count] = parts
-    if (
-      !/^apps\/[A-Za-z0-9._-]+$/.test(workspace) ||
-      /\/\.{1,2}$/.test(workspace) ||
-      !/^[234]$/.test(count) ||
-      counts.has(workspace) ||
-      !origins.has(workspace)
-    ) {
+    if (!partitionShape(workspace, count) || counts.has(workspace) || !origins.has(workspace)) {
       refuse(`test-coverage: invalid, duplicate, or stale partition: ${workspace} ${count}`)
     }
     if (product && !isProductApp(workspace)) {
@@ -362,14 +357,14 @@ async function main(): Promise<void> {
     return
   }
   // The standalone Kit list also works when only this script was copied.
-  const { kitAppPrefix, loadKitApps } = await import('./lib/kit-apps')
+  const { kitAppPrefix, loadKitApps, partitionShape } = await import('./lib/kit-apps')
   const { isProductApp } = await import('./root-gate-enrollment')
   const { apps, omitted } = loadKitApps(ROOT)
   const full = new Set(apps.map(kitAppPrefix))
   const absent = new Set(omitted.map((name) => `apps/${name}`))
   const ownsProduct = (workspace: string) => isProductApp(workspace, full)
   const resolved = resolveOrder(ownsProduct, absent)
-  const partitions = resolvePartitions(resolved.origins, ownsProduct, absent)
+  const partitions = resolvePartitions(resolved.origins, ownsProduct, absent, partitionShape)
   let { order } = resolved
   if (env.COVERAGE_LIST_PARTS === '1') {
     for (const workspace of order) {
