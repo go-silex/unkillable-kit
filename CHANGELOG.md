@@ -4,6 +4,8 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+## unkillable-kit/v0.23.0 — 2026-12-01
+
 ### CI
 
 - `better-auth:check` gives its Wrangler builds and issuer probes one temporary Node compile
