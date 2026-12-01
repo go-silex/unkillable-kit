@@ -14,7 +14,8 @@ import { provisionUserShell } from './user-shell'
 type Db = DrizzleD1Database<typeof schema>
 
 const INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000
-const CREATE_LIMIT = 20
+const CREATE_PER_ORG_LIMIT = 20
+const CREATE_PER_INVITER_LIMIT = 20
 const CREATE_WINDOW_MS = 60 * 60 * 1000
 const ACCEPT_LIMIT = 30
 const ACCEPT_WINDOW_MS = 60 * 60 * 1000
@@ -62,7 +63,13 @@ export async function createInvitation(
     requestId?: string
   },
 ) {
-  await assertRateLimit(db, `invite-create:${input.orgId}`, CREATE_LIMIT, CREATE_WINDOW_MS)
+  await assertRateLimit(
+    db,
+    `invite-create-user:${input.inviterUserId}`,
+    CREATE_PER_INVITER_LIMIT,
+    CREATE_WINDOW_MS,
+  )
+  await assertRateLimit(db, `invite-create:${input.orgId}`, CREATE_PER_ORG_LIMIT, CREATE_WINDOW_MS)
   const { org, email } = await assertInvitationCreateable(db, input)
   const role = input.role
   const existingUser = await usersRepo.findBaUserByEmail(db, email)

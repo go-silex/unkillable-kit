@@ -103,6 +103,11 @@ jobs:
               console.log(JSON.stringify([...shards, ...outerProofShards.map(proof => ({ id: "proof-" + proof, proof }))]));
             ')"
           fi
+          if [ "$role" = kit ]; then
+            printf '{"groups":%s,"parts":%s,"matrix":%s}' "$plan" "$parts" "$matrix" |
+              bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install scripts/kit/ci-job-budget.ts \
+                "$GITHUB_EVENT_NAME" "$TOOLING_SELECTION"
+          fi
           printf 'tooling-matrix=%s\n' "$matrix" >> "$GITHUB_OUTPUT"
 
   quality:
@@ -176,14 +181,13 @@ jobs:
               && !/\/\.{1,2}$/.test(name);
             if (!group || typeof group !== "object" || Array.isArray(group)
               || typeof group.id !== "string" || !Array.isArray(group.workspaces)
-              || group.workspaces.length < 1 || group.workspaces.length > 4
+              || group.workspaces.length < 1 || group.workspaces.length > 64
               || !group.workspaces.every(valid)
               || new Set(group.workspaces).size !== group.workspaces.length
-              || !(group.workspaces.every(name => name.startsWith("packages/"))
-                && /^packages-[1-9][0-9]*$/.test(group.id)
-                || group.workspaces.length === 1
-                && group.workspaces[0].startsWith("apps/")
-                && group.id === group.workspaces[0].replace("/", "__")))
+              || !(/^coverage-[1-9][0-9]*$/.test(group.id)
+                || (group.workspaces.length === 1
+                  && group.workspaces[0].startsWith("apps/")
+                  && group.id === group.workspaces[0].replace("/", "__"))))
               throw new Error("invalid coverage group");
             await Bun.write(process.argv[1], group.workspaces.join("\n") + "\n");
           ' "$RUNNER_TEMP/coverage-workspaces.txt"

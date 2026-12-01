@@ -185,8 +185,7 @@ fixture(
     // Both commits are valid: changing only the declaration order must still retain the full bar.
     change([[OMISSION_FILE, JSON.stringify({ version: 1, apps: ['starter-api', 'mcp-example'] })]])
     assert.deepEqual(plan(repo, env, '--coverage-plan'), [
-      { id: 'packages-1', workspaces: ['packages/core'] },
-      { id: 'apps__example-web', workspaces: ['apps/example-web'] },
+      { id: 'coverage-1', workspaces: ['packages/core', 'apps/example-web'] },
       { id: 'apps__fixture-web', workspaces: ['apps/fixture-web'] },
     ])
     assert.deepEqual(plan(repo, env, '--coverage-parts-plan'), [
@@ -206,8 +205,7 @@ fixture((repo, env, change) => {
     indices: [1, 2, 3],
   }
   const fullGroups = [
-    { id: 'packages-1', workspaces: ['packages/core'] },
-    { id: 'apps__example-web', workspaces: ['apps/example-web'] },
+    { id: 'coverage-1', workspaces: ['packages/core', 'apps/example-web'] },
     ...productGroups,
   ]
   const fullParts = [
@@ -286,7 +284,11 @@ fixture((repo, env, change) => {
     { cwd: repo, env, encoding: 'utf8' },
   )
   assert.equal(tooling.status, 0, tooling.stderr)
-  assert.equal(tooling.stderr, '', 'base advancement selects tooling without fallback')
+  assert.equal(
+    tooling.stderr,
+    `tooling lane: run (pull-request base advanced past event base ${delivered.pull_request.base.sha})\n`,
+    'base advancement selects tooling without fallback',
+  )
 
   change(['apps/fixture-web/src/main.ts'], [], 'unrelated')
   const unrelated = list(repo, env, '--coverage-plan')

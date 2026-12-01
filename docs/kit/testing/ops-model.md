@@ -27,7 +27,7 @@ After Biome, pre-commit restages the indexed ACMR paths as literal names using t
 
 `validate:full` retains current-tree checks; `validate:tooling` runs the gate tooling self-tests. Local pre-push queries the actual push remote once, comparing the advertised predecessor and supported PR bases. The push target must match `origin`; `main` is required, and absent `staging` is allowed only after a successful listing. Existing bases must be local ancestors. A local app-only skip also requires network access, authentication and an existing verifiable PR: read-only GitHub context must prove its exact base and head refs. Missing, ambiguous or unauthenticated PR context, missing or new predecessors, unknown remotes, unavailable objects, non-ancestor synthetic merges and other uncertainty select the lane conservatively. A Kit push to `main` always selects it; a non-HEAD source is refused because the current tree cannot attest the pushed commit. CI compares the push event's before SHA or the PR base with the head. The selector owns the input classes and discovers test references: `$ROOT/<path>` and literal paths with a directory part, not dynamically constructed or indirect paths; authors adding tooling dependencies must update the input classes.
 
-For that proof, the authenticated `gh` API must return exactly one open PR for the destination branch, with the advertised old head SHA and ref, both repositories matching the push origin, and base `main` or `staging`. Zero or multiple PRs, API failure, observed fork, unknown or stale targets, and initial branches run the lane. This local optimization covers the configured push repository and the positively identified same-repository PR only; it does not attest unobserved external PRs. CI selects independently from the actual event.
+For that proof, the authenticated `gh` API must return exactly one open PR for the destination branch, with the advertised old head SHA and ref, both repositories matching the push origin, and base `main` or `staging`. Zero or multiple PRs, API failure, observed fork, unknown or stale targets, and initial branches run the lane. This skip covers only that same-repository PR, not unobserved external PRs; CI selects independently from the actual event. The selector writes the rule behind its decision on stderr.
 
 After validating context in Product mode, a push runs inherited tooling self-tests for a
 tooling zero-edit exception or changes to Product configuration, manifests or the shared,
@@ -44,11 +44,13 @@ These self-tests do not replace live tree checks, Product validation or secret s
 
 ### CI runtime budget
 
-Quality jobs and final `ci` each request a five-minute timeout. Root `package.json` owns the gate; meeting the budget must not remove controls, lower coverage floors or weaken test isolation.
+Quality jobs and `ci` request five-minute timeouts, which neither prove the budget nor change Product workflow timeouts. Root `package.json` owns the gate; meeting the budget must not remove controls, lower coverage floors or weaken test isolation.
 
-The measured path includes every producer's queue, checkout, install, controls, reports, artifacts and receipts, plus join and cleanup. Cancellation, `always()` and cleanup can outlive timeouts; actual job and workflow timestamps and a complete success verdict must prove ≤300 seconds for the DAG. Per-job timeouts do not prove it or change Product workflow timeouts.
+The Kit plan refuses runs over 20 jobs, GitHub Free's organization-wide concurrency limit; queueing behind other runs still counts.
 
-Record runner, cache state and exit status; distinguish cold task/transform caches from warm runs. A cached download is not a cached task result. Local measurements do not prove GitHub performance; real successful CI is required separately in Kit and Product.
+The measurement covers queueing, checkout, install, controls, reports, artifacts, receipts, join and cleanup. Cancellation, `always()` and cleanup can outlive timeouts; only hosted job and workflow timestamps with a complete success verdict prove ≤300 seconds.
+
+Record runner, cache state and exit status. Tell cold task/transform caches from warm runs; a download hit is not a task hit. Kit and Product each need hosted proof.
 
 See the [shared Vitest worker policy](../testing.md) for CI defaults and Product adoption.
 `COVERAGE_CHANGED_BASE` is local and cannot execute Root.
@@ -69,8 +71,8 @@ then cover the selected bar exactly once. Only a PR that ADR-0024 D4 narrows omi
 Kit-owned workspaces; Product workspaces always run, and pushes and local runs
 retain the full bar ([ADR-0024](../architecture/adr/0024-root-single-quality-gate.md)).
 
-Each unpartitioned App gets one job. Packages are grouped round-robin, in
-relative order, up to four per VM. Each runs sequentially through native Vitest
+Each unpartitioned Product App has one job; Kit-owned workspaces share ~90 s
+jobs packed by measured weight. Each runs sequentially through native Vitest
 coverage with its own isolation, floors and worker settings. A Product verdict
 requires a positive floor on a metric actually measured by the run. Each
 selected partitioned App gets a reusable workflow call: native Vitest parts,

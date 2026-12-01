@@ -124,6 +124,7 @@ export const createOrg = createRoute({
     ...validationErrorResponse,
     ...authErrorResponses,
     ...conflictResponse,
+    ...rateLimitErrorResponse,
   },
 })
 

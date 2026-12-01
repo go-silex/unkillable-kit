@@ -11,6 +11,7 @@ import {
   productOwnedPath,
   pullRequestCheckout,
 } from './root-gate-ci-context'
+import { packCoverage } from './root-gate-coverage'
 import { kitAppPrefixes, productAppWorkspaces } from './root-gate-enrollment'
 import { mergeParts, runPart } from './root-gate-parts'
 import { bunfigRefusal, gateEnv, gateFlags, recipeTasks, rootGateLaunch } from './root-gate-recipe'
@@ -331,19 +332,8 @@ function partsPlan(productApps: string[]) {
 
 function coveragePlan(productApps: string[]) {
   const { workspaces: bar, partitions } = coverageSelection(productApps)
-  const workspaces = bar.filter((workspace) => !partitions.has(workspace))
-  const packages = workspaces.filter((workspace) => workspace.startsWith('packages/'))
-  const count = Math.ceil(packages.length / 4)
-  const groups = Array.from({ length: count }, (_, index) => ({
-    id: `packages-${index + 1}`,
-    workspaces: [] as string[],
-  }))
-  for (let index = 0; index < packages.length; index++)
-    groups[index % count].workspaces.push(packages[index])
-  for (const workspace of workspaces)
-    if (workspace.startsWith('apps/'))
-      groups.push({ id: workspace.replace('/', '__'), workspaces: [workspace] })
-  return groups
+  const unpartitioned = bar.filter((workspace) => !partitions.has(workspace))
+  return packCoverage(unpartitioned, productApps)
 }
 
 function shardWorkspace(dir: string, file: string): string {

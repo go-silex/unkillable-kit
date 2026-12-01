@@ -4,6 +4,36 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+### CI
+
+- Root `CI` coverage packs the unpartitioned Kit-owned workspaces into jobs of about 90 seconds
+  of measured work, `coverage-1` to `coverage-N`, instead of one job per Kit App plus `packages-N`
+  groups of four (go-silex/unkillable-kit#279). Each workspace keeps its own Vitest run, floors
+  and receipt; each Product App keeps its own job, and partitioned Apps are unchanged. The full
+  Kit bar goes from 8 coverage jobs to 3, and a Kit run with the outer proof from 23 jobs to 18.
+  Coverage job names change accordingly; a Product that requires only the `ci` check needs no
+  action.
+- In the Kit tree, the Root `CI` plan now fails when the selected run would schedule more than
+  20 jobs, the GitHub Free concurrency limit, and names the jobs of each kind
+  (go-silex/unkillable-kit#401). The limit is shared by the whole organization, so queueing behind
+  other runs still counts toward the 300-second budget. Products are not checked and need no
+  action.
+
+### Local gates
+
+- The tooling lane selector now writes on stderr which rule ran or skipped the lane, for example
+  a new branch, a Kit push to `main`, the first changed path that matched or the number of paths
+  checked: `tooling lane: run (new branch: "refs/heads/topic")`. Local pre-push shows that line;
+  the decision, the `tooling lane: run|skip` line on stdout and the exit status are unchanged
+  (go-silex/unkillable-kit#218). Products need no action.
+
+### Example App
+
+- **Product action:** Apply the same rate limits to any copied Example API flows. The Example API now
+  limits invitations to 20 per hour per authenticated inviter across Organizations, in addition to
+  the existing 20 per hour per Organization, and limits Organization creation to 10 per day per
+  authenticated User (go-silex/unkillable-kit#411).
+
 ## unkillable-kit/v0.21.0 — 2026-12-01
 
 ### Kit App omission
