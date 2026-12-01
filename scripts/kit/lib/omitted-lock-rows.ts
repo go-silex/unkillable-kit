@@ -310,10 +310,10 @@ export function resolutionMismatch(
   }
 }
 
-const PATCHES = 'patchedDependencies'
+export const PATCHES = 'patchedDependencies'
 
 /** The `name@version` identity, the first item of each row, that `patchedDependencies` keys use. */
-function rowIdents(lock: Lock, keys: Iterable<string>) {
+export function rowIdents(lock: Lock, keys: Iterable<string>) {
   const idents = new Set<unknown>()
   for (const key of keys) {
     const entry = lock.packages[key]

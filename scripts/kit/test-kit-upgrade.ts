@@ -691,6 +691,47 @@ if (args[0] === 'show' && args[1] === ${JSON.stringify(`${base}:${zonesFile}`)})
       )
     }
 
+    suite.test('an omitted-only patch update merges with the pruned rows', () => {
+      const patchText = (value: string) =>
+        `diff --git a/index.js b/index.js\nnew file mode 100644\n--- /dev/null\n+++ b/index.js\n@@ -0,0 +1 @@\n+module.exports = '${value}'\n`
+      const patchWith = (path: string, value: string) => {
+        write(seed, path, patchText(value))
+        const manifest = JSON.parse(readFileSync(join(seed, 'package.json'), 'utf8'))
+        manifest.patchedDependencies = { 'kit-pin@1.0.0': path }
+        write(seed, 'package.json', `${JSON.stringify(manifest)}\n`)
+      }
+      omittedFixture('lock-omitted-patch', ['demo'], true, false, {
+        manifests: () => patchWith('patches/kit-pin@1.0.0.patch', 'base'),
+      })
+      assert.match(sg('show', 'HEAD:bun.lock'), /"patchedDependencies": \{\s*"kit-pin@1\.0\.0"/)
+      declareOmissions()
+      generateLock(product)
+      pg('commit', '-qam', 'prune absent workspace lock rows')
+      assert.doesNotMatch(pg('show', 'HEAD:bun.lock'), /kit-pin@1\.0\.0/)
+      // Only the omitted App installs kit-pin@1.0.0; the Kit moves its patch and bumps the App.
+      sg('rm', '-q', 'patches/kit-pin@1.0.0.patch')
+      patchWith('patches/kit-pin-1.0.0.patch', 'tip')
+      writeOmittedManifest('2.0.0', true)
+      generateLock(seed)
+      assert.match(
+        sg('show', 'HEAD:bun.lock'),
+        /"kit-pin@1\.0\.0": "patches\/kit-pin@1\.0\.0\.patch"/,
+      )
+      advance()
+      assert.match(
+        sg('show', 'HEAD:bun.lock'),
+        /"kit-pin@1\.0\.0": "patches\/kit-pin-1\.0\.0\.patch"/,
+      )
+
+      const output = passed(upgrade([], { REAL_LOCK: '1', REAL_ZERO_EDIT: '1' }))
+      assert.match(output, /resolved bun\.lock conflict/)
+      assert.match(output, /lock-provenance: passed/)
+      const lock = pg('show', 'HEAD:bun.lock')
+      assert.doesNotMatch(lock, /"apps\/demo"|@kit\/demo|kit-pin@1\.0\.0/)
+      assert.equal(parents(), 3)
+      assert.equal(status(), '')
+    })
+
     suite.test(
       'an omitted lock conflict preserves Product dependencies and the Kit retained bump',
       () => {

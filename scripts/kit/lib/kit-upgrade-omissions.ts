@@ -3,7 +3,7 @@ import { dirname, join, sep } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { parseJsoncStrict } from './jsonc-strict.ts'
 import { KitAppsError, loadKitApps, OMISSION_FILE, parseKitRoster, ZONES_FILE } from './kit-apps.ts'
-import { reachable, resolutionMismatch } from './omitted-lock-rows.ts'
+import { PATCHES, reachable, resolutionMismatch, rowIdents } from './omitted-lock-rows.ts'
 
 type GitResult = { code: number; out: string }
 type GitCommand = (...args: string[]) => Promise<GitResult>
@@ -365,17 +365,44 @@ function planLockMerge(inputs: LockInputs, plan: Omissions) {
 
 type LockMerge = ReturnType<typeof planLockMerge>
 
+function patchRows(lock: Lock, label: string): Rows {
+  const value = rowAt(lock, PATCHES)
+  if (value === undefined) return Object.create(null)
+  if (!isRows(value))
+    throw new KitAppsError(`cannot read ${label} bun.lock: ${PATCHES} is not an object`)
+  return value
+}
+
 function mergeLock(plan: LockMerge): Lock {
-  const { workspaces: baseWorkspaces, packages: basePackages, ...base } = plan.base
-  const { workspaces: ourWorkspaces, packages: ourPackages, ...ours } = plan.ours
-  const { workspaces: theirWorkspaces, packages: theirPackages, ...theirs } = plan.tip
+  const { workspaces: baseWorkspaces, packages: basePackages, [PATCHES]: _b, ...base } = plan.base
+  const { workspaces: ourWorkspaces, packages: ourPackages, [PATCHES]: _o, ...ours } = plan.ours
+  const {
+    workspaces: theirWorkspaces,
+    packages: theirPackages,
+    [PATCHES]: _t,
+    ...theirs
+  } = plan.tip
   const { omitted, baseRetained, tipRetained } = plan
 
   const packages = mergeRows('packages', basePackages, ourPackages, theirPackages, (key) =>
     baseRetained.has(key) || tipRetained.has(key) ? undefined : 'ours',
   )
+  // A patch entry follows its `name@version` row: only one a retained Kit workspace installs at
+  // either revision merges three-way; Bun drops the others with the omitted rows (open point 4).
+  const retainedPatches = new Set([
+    ...rowIdents(plan.base, baseRetained),
+    ...rowIdents(plan.tip, tipRetained),
+  ])
+  const patches = mergeRows(
+    PATCHES,
+    patchRows(plan.base, 'merge-base'),
+    patchRows(plan.ours, 'Product'),
+    patchRows(plan.tip, 'tip'),
+    (spec) => (retainedPatches.has(spec) ? undefined : 'ours'),
+  )
   return {
     ...mergeRows('lock', base, ours, theirs),
+    ...(Object.keys(patches).length > 0 ? { [PATCHES]: patches } : {}),
     workspaces: mergeRows('workspaces', baseWorkspaces, ourWorkspaces, theirWorkspaces, (key) =>
       omitted.has(key) ? 'drop' : undefined,
     ),

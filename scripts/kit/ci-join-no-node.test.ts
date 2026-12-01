@@ -586,14 +586,30 @@ function verifyOmissionBar(omitted: string[], vars: Record<string, string>, expe
 
 function declareReplacementPartition(singleton: boolean, commit: (name: string) => string) {
   declareProductApp('lower')
+  const partitions = join(checkout, 'config/product/coverage-partitions.txt')
   if (singleton) {
     const vars = { GITHUB_SHA: commit('Product omits example-api without a partition') }
     assertOmissionRefused(
       vars,
       /example-api: omitted, but config\/product\/coverage-partitions\.txt declares no partition of its own; a push requires a non-empty partition plan \(ADR-0027 D5\)/,
     )
+    // A carried Kit App, a malformed count, or a stray field is no partition of the Product's own.
+    for (const lines of [
+      ['apps/example-web 2'],
+      [`${productApp} 5`],
+      [`${productApp} 2 extra`],
+      [`${productApp} 2`, 'apps/example-web 2'],
+    ]) {
+      write(partitions, `${lines.join('\n')}\n`)
+      assertOmissionRefused(
+        { GITHUB_SHA: commit(`Product partitions ${lines.join(', ')}`) },
+        new RegExp(
+          `example-api: omitted, but config/product/coverage-partitions\\.txt:${lines.length} is not a partition of a Product App`,
+        ),
+      )
+    }
   }
-  write(join(checkout, 'config/product/coverage-partitions.txt'), `${productApp} 2\n`)
+  write(partitions, `${productApp} 2\n`)
 }
 
 function verifyOmissions() {

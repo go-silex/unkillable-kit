@@ -83,11 +83,10 @@ export function inheritedWranglerApps(
   commit: string,
   apps: readonly string[],
 ): string[] {
-  const listing = spawnSync(
-    'git',
-    ['ls-tree', '-rz', '--full-tree', '--format=%(objecttype) %(path)', commit, '--', 'apps'],
-    { cwd: root },
-  )
+  // Default `<mode> <type> <object>\t<path>` records: `--format` needs Git 2.36.
+  const listing = spawnSync('git', ['ls-tree', '-rz', '--full-tree', commit, '--', 'apps'], {
+    cwd: root,
+  })
   if (listing.status !== 0) {
     const detail = listing.error?.message || listing.stderr?.toString().trim()
     throw new Error(
@@ -96,11 +95,11 @@ export function inheritedWranglerApps(
   }
   const kitApps = new Set(apps)
   const shipping = new Set<string>()
-  const prefix = 'blob apps/'
   for (const entry of utf8(listing.stdout, `git ls-tree ${commit}`).split('\0')) {
-    if (!entry.startsWith(prefix)) continue
-    const [app, ...path] = entry.slice(prefix.length).split('/')
-    if (!(app && kitApps.has(app)) || shipping.has(app)) continue
+    const tab = entry.indexOf('\t')
+    if (tab < 0 || entry.slice(0, tab).split(' ')[1] !== 'blob') continue
+    const [top, app, ...path] = entry.slice(tab + 1).split('/')
+    if (top !== 'apps' || !(app && kitApps.has(app)) || shipping.has(app)) continue
     const file = path.pop()
     if (file && WRANGLER_CONFIG.test(file) && !path.some((dir) => SKIPPED_DIRS.has(dir)))
       shipping.add(app)
