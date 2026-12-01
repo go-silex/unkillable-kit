@@ -4,6 +4,8 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+## unkillable-kit/v0.21.0 — 2026-12-01
+
 ### Kit App omission
 
 - A Product may now omit the Kit Apps `example-web`, `mcp-example`, `starter-api` and
