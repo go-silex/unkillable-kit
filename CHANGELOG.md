@@ -13,6 +13,11 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   Kit bar goes from 8 coverage jobs to 3, and a Kit run with the outer proof from 23 jobs to 18.
   Coverage job names change accordingly; a Product that requires only the `ci` check needs no
   action.
+- In the Kit tree, the Root `CI` plan now fails when the selected run would schedule more than
+  20 jobs, the GitHub Free concurrency limit, and names the jobs of each kind
+  (go-silex/unkillable-kit#401). The limit is shared by the whole organization, so queueing behind
+  other runs still counts toward the 300-second budget. Products are not checked and need no
+  action.
 
 ### Local gates
 

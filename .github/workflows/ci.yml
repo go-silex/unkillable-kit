@@ -103,6 +103,10 @@ jobs:
               console.log(JSON.stringify([...shards, ...outerProofShards.map(proof => ({ id: "proof-" + proof, proof }))]));
             ')"
           fi
+          if [ "$role" = kit ]; then
+            bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install scripts/kit/ci-job-budget.ts \
+              "$GITHUB_EVENT_NAME" "$plan" "$parts" "$TOOLING_SELECTION" "$matrix"
+          fi
           printf 'tooling-matrix=%s\n' "$matrix" >> "$GITHUB_OUTPUT"
 
   quality:

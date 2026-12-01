@@ -46,9 +46,11 @@ These self-tests do not replace live tree checks, Product validation or secret s
 
 Quality jobs and final `ci` each request a five-minute timeout. Root `package.json` owns the gate; meeting the budget must not remove controls, lower coverage floors or weaken test isolation.
 
-The measured path includes every producer's queue, checkout, install, controls, reports, artifacts and receipts, plus join and cleanup. Cancellation, `always()` and cleanup can outlive timeouts; actual job and workflow timestamps and a complete success verdict must prove ≤300 seconds for the DAG. Per-job timeouts do not prove it or change Product workflow timeouts.
+The Kit plan refuses a run of more than 20 jobs, GitHub Free's concurrency limit; that limit is organization-wide, so queueing behind other runs still counts.
 
-Record runner, cache state and exit status; distinguish cold task/transform caches from warm runs. A cached download is not a cached task result. Local measurements do not prove GitHub performance; real successful CI is required separately in Kit and Product.
+The measurement includes all queueing, checkout, install, controls, reports, artifacts, receipts, join and cleanup. Cancellation, `always()` and cleanup can outlast job timeouts; only hosted timestamps and a complete success verdict prove ≤300 seconds.
+
+Record runner, cache state and exit status. Distinguish cold task/transform caches from warm runs; a download hit is not a task hit. Local runs prove no hosted performance; Kit and Product each need hosted success.
 
 See the [shared Vitest worker policy](../testing.md) for CI defaults and Product adoption.
 `COVERAGE_CHANGED_BASE` is local and cannot execute Root.
