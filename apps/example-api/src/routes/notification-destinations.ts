@@ -6,6 +6,7 @@ import {
   listDestinations,
   updateDestinationSelector,
 } from '@kit/notifications/repos'
+import type { Context } from 'hono'
 import * as z from 'zod'
 import {
   authErrorResponses,
