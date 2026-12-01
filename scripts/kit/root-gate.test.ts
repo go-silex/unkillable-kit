@@ -460,13 +460,16 @@ function coverageShardJoin(repo: string, env: NodeJS.ProcessEnv) {
         '--',
         ...joinArgs(dir, 'success', coverage, parts),
       ])
-    const partitionPath = join(dir, 'root-coverage-apps__example-api.json')
+    const partitioned = workspaces.find((ws) => partitions.has(ws))
+    assert.ok(partitioned, 'the bar must include a partitioned workspace')
+    const partitionPath = join(dir, `root-coverage-${partitioned.replace('/', '__')}.json`)
     const partitionReceipt = readFileSync(partitionPath, 'utf8')
     const altered = JSON.parse(partitionReceipt)
     delete altered.partition
     writeFileSync(partitionPath, JSON.stringify(altered))
     assert.notEqual(joinGate().status, 0, 'single receipt must not authorize a partitioned App')
-    altered.partition = { count: 3, blobs: ['a'.repeat(64), 'b'.repeat(64), 'c'.repeat(64)] }
+    const wrongCount = partitions.get(partitioned) === 2 ? 3 : 2
+    altered.partition = { count: wrongCount, blobs: Array<string>(wrongCount).fill('a'.repeat(64)) }
     writeFileSync(partitionPath, JSON.stringify(altered))
     assert.notEqual(joinGate().status, 0, 'wrong partition count must fail')
     writeFileSync(partitionPath, partitionReceipt)
@@ -1901,7 +1904,8 @@ function partitionVitest() {
     linkModules(join(kitScripts, '../../node_modules'), join(fixture, 'node_modules'))
     const app = join(fixture, 'apps/example-api')
     mkdirSync(join(app, 'src'))
-    linkModules(join(kitScripts, '../../apps/example-api/node_modules'), join(app, 'node_modules'))
+    // ADR-0027 D7: Vitest comes from core; its coverage provider comes from the root install.
+    linkModules(join(kitScripts, '../../packages/core/node_modules'), join(app, 'node_modules'))
     writeFileSync(
       join(app, 'vitest.config.ts'),
       `import { defineConfig } from 'vitest/config'\nexport default defineConfig({ test: { coverage: { provider: 'v8', include: ['src/*.ts'], exclude: ['src/*.test.ts'], reportsDirectory: '../../coverage/example-api', reporter: ['json-summary'], reportOnFailure: true, thresholds: { lines: 90, functions: 90, branches: 90, statements: 90 } } } })\n`,

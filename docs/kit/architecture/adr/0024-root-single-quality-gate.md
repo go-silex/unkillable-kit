@@ -21,6 +21,7 @@ The operator accepted these decisions on 2026-11-23; go-silex/unkillable-kit#156
 The acceptance covers the decisions below only.
 On 2026-11-29 the operator amended D4 with the Kit upgrade rule and D5 with the Product pull-request Tooling selection; go-silex/unkillable-kit#278 tracks that change, and its review added the symlink rule of D4 as uncertainty.
 On 2026-11-30 the operator amended D4, D5 and Alternatives rejected for Kit App omissions under [ADR-0027](./0027-product-omits-kit-apps.md); go-silex/unkillable-kit#365 tracks that change.
+On 2026-12-01 the operator amended D5 under [ADR-0027](./0027-product-omits-kit-apps.md) for a Product that omits `example-api`; go-silex/unkillable-kit#366 tracks that change.
 It grants no merge, deployment or Product adoption admission; each keeps its own review, proof and authorization.
 
 ## Context
@@ -130,11 +131,12 @@ Before, D5 covered only the coverage producers.
 On a pull request the Tooling lane followed the push rule, so a tooling exception or a change to Product configuration, manifests or `bun.lock` ran it.
 Its jobs always started and skipped their steps when the selection was `false`, and the join required their success.
 _Amended on 2026-11-30 (go-silex/unkillable-kit#365):_ the omission declaration joins the Product files that self-tests read.
+_Amended on 2026-12-01 (go-silex/unkillable-kit#366):_ the D1 and D10 bullet below scopes `apps/example-api 2` to trees that carry `example-api`.
 
 For pull-request plans, this amends [ADR-0023](./0023-ci-coverage-partitions.md):
 
-- **D1 and D10:** `apps/example-api 2` stays declared and is validated on every run.
-  On a pull request it executes only when Kit-owned workspaces are selected; every push and every local run still exercises it.
+- **D1 and D10:** Where `example-api` is carried, `apps/example-api 2` stays declared and is validated on every run; on a pull request it executes only when Kit-owned workspaces are selected, and every push and every local run still exercises it.
+  A Product that omits `example-api` validates its own partition declarations instead; a push still requires a non-empty partition plan and exact current-run receipts.
 - **D2 and D7:** the two CI plans together cover the selected bar exactly once, and the reusable workflow is called once per selected partitioned App.
 - **D6 and D8:** the join and the producer result follow this decision; the partition plan is never empty on push.
 - **Alternatives:** the rejected empty-plan skip is admitted for pull requests only, under the conditions above.

@@ -1,9 +1,9 @@
 import { lstatSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, sep } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
-import { parseJsoncStrict } from './jsonc-strict.ts'
+import { parseJsoncStrict, parsePackageManifest } from './jsonc-strict.ts'
 import { KitAppsError, loadKitApps, OMISSION_FILE, parseKitRoster, ZONES_FILE } from './kit-apps.ts'
-import { reachable, resolutionMismatch } from './omitted-lock-rows.ts'
+import { PATCHES, reachable, resolutionMismatch, rowIdents } from './omitted-lock-rows.ts'
 
 type GitResult = { code: number; out: string }
 type GitCommand = (...args: string[]) => Promise<GitResult>
@@ -252,7 +252,7 @@ async function lockConflictInputs(plan: Omissions, tip: string, git: Git) {
 
 type Rows = Record<string, unknown>
 type Lock = Rows & { workspaces: Rows; packages: Rows }
-const lockDecoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
+const strictUtf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 
 function isRows(value: unknown): value is Rows {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -264,7 +264,7 @@ function isLock(value: unknown): value is Lock {
 
 function parseLock(source: Uint8Array, label: string): Lock {
   try {
-    const lock = parseJsoncStrict(lockDecoder.decode(source))
+    const lock = parseJsoncStrict(strictUtf8.decode(source))
     if (!isLock(lock)) throw new Error('expected workspaces and packages objects')
     return lock
   } catch (error) {
@@ -365,10 +365,43 @@ function planLockMerge(inputs: LockInputs, plan: Omissions) {
 
 type LockMerge = ReturnType<typeof planLockMerge>
 
+/**
+ * An absent lock patch means the version was not installed, not that the manifest
+ * declaration was deleted. Git merges those declarations; Bun projects them onto the
+ * installed graph by exact package identity, not by hoisted row key.
+ */
+async function projectLockPatches(git: Git, lock: Lock, installedKeys: Set<string>) {
+  const blob = await git.blob(':package.json')
+  if (blob.code !== 0)
+    throw new KitAppsError('cannot read merged package.json from the index; merge remains open')
+  try {
+    const manifest = parsePackageManifest(strictUtf8.decode(Buffer.from(blob.out, 'latin1')))
+    if (!isRows(manifest)) throw new Error('expected an object')
+    const declarations = rowAt(manifest, PATCHES)
+    if (declarations === undefined) return
+    if (!isRows(declarations)) throw new Error(`${PATCHES} is not an object`)
+    const installed = rowIdents(lock, installedKeys)
+    const patches: [string, string][] = []
+    for (const [spec, path] of Object.entries(declarations)) {
+      if (typeof path !== 'string')
+        throw new Error(`${PATCHES}[${JSON.stringify(spec)}] is not a string`)
+      if (installed.has(spec)) patches.push([spec, path])
+    }
+    if (patches.length) return Object.fromEntries(patches)
+  } catch (error) {
+    throw new KitAppsError(`cannot read merged package.json: ${String(error)}; merge remains open`)
+  }
+}
+
 function mergeLock(plan: LockMerge): Lock {
-  const { workspaces: baseWorkspaces, packages: basePackages, ...base } = plan.base
-  const { workspaces: ourWorkspaces, packages: ourPackages, ...ours } = plan.ours
-  const { workspaces: theirWorkspaces, packages: theirPackages, ...theirs } = plan.tip
+  const { workspaces: baseWorkspaces, packages: basePackages, [PATCHES]: _b, ...base } = plan.base
+  const { workspaces: ourWorkspaces, packages: ourPackages, [PATCHES]: _o, ...ours } = plan.ours
+  const {
+    workspaces: theirWorkspaces,
+    packages: theirPackages,
+    [PATCHES]: _t,
+    ...theirs
+  } = plan.tip
   const { omitted, baseRetained, tipRetained } = plan
 
   const packages = mergeRows('packages', basePackages, ourPackages, theirPackages, (key) =>
@@ -443,6 +476,8 @@ export async function resolveOmittedLockConflict(
   // Ordinary Bun installs can keep orphaned rows when the manifests already match.
   const reached = reachable(merged, Object.keys(merged.workspaces), 'installed')
   for (const key of Object.keys(merged.packages)) if (!reached.has(key)) delete merged.packages[key]
+  const patches = await projectLockPatches(git, merged, reached)
+  if (patches) merged[PATCHES] = patches
   const conflict = readFileSync(path)
   let verified = false
   try {

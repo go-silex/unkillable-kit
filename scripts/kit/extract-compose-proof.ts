@@ -5,54 +5,35 @@
  * Env: EXTRACT_ROOT — monorepo root.
  * Exit: 0 pass · 1 fail
  */
-import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
-import { createRequire } from 'node:module'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
+import { command, ExitStatus, lifecycleMain } from './lib/extract-process'
 import { readCatalog } from './lib/kit-schema-input'
 
 const ROOT = resolve(process.env.EXTRACT_ROOT ?? join(import.meta.dirname, '../..'))
-/** The Kit SQL source the catalog names (ADR-0027 D9), not an App journal. */
-const MIG_DIR = join(ROOT, readCatalog(join(ROOT, 'config/kit/kit-schema-modules.json')).sourceRoot)
-const API_PKG = join(ROOT, 'apps/example-api/package.json')
-const requireApi = createRequire(API_PKG)
+const bunFlags = [
+  '--no-env-file',
+  `--config=${join(import.meta.dirname, '../../config/kit/bunfig.gates.toml')}`,
+  '--no-install',
+]
 
-function findBunStoreModules(prefix: string): string {
-  const bunDir = join(ROOT, 'node_modules/.bun')
-  if (!existsSync(bunDir)) throw new Error('node_modules/.bun missing — run bun install')
-  for (const ent of readdirSync(bunDir)) {
-    if (ent.startsWith(prefix)) return join(bunDir, ent, 'node_modules')
-  }
-  throw new Error(`bun package not found: ${prefix}`)
-}
-
-function resolveDep(spec: string): string {
-  return dirname(requireApi.resolve(`${spec}/package.json`))
-}
-
-function pkgSrc(pkg: string, sub: string): string {
-  return join(ROOT, 'packages', pkg, 'src', sub)
-}
-
-function kitPaths(): Record<string, string[]> {
-  const nm = resolveDep('hono')
-  const drizzle = resolveDep('drizzle-orm')
-  return {
-    '@kit/auth': [pkgSrc('auth', 'index.ts')],
-    '@kit/auth/factory': [pkgSrc('auth', 'better-auth-factory.ts')],
-    '@kit/auth/hono': [pkgSrc('auth', 'hono.ts')],
-    '@kit/auth/repos/keys': [pkgSrc('auth', 'repos/keys.ts')],
-    '@kit/auth/repos/orgs': [pkgSrc('auth', 'repos/orgs.ts')],
-    '@kit/auth/schema': [pkgSrc('auth', 'better-auth-schema.ts')],
-    '@kit/db': [pkgSrc('db', 'index.ts')],
-    '@kit/core': [pkgSrc('core', 'index.ts')],
-    '@kit/types': [pkgSrc('types', 'index.ts')],
-    hono: [join(nm, 'dist/types/index.d.ts')],
-    'drizzle-orm': [join(drizzle, 'index.d.ts')],
-    'drizzle-orm/*': [join(drizzle, '*')],
-    'drizzle-orm/d1': [join(drizzle, 'd1/index.d.ts')],
-    'drizzle-orm/sqlite-core': [join(drizzle, 'sqlite-core/index.d.ts')],
-    zod: [join(resolveDep('zod'), 'index.d.cts')],
+function linkAppModules(app: string) {
+  // ADR-0027 D6/D7: compose against the Packages and their declared providers.
+  for (const [name, provider] of Object.entries({
+    '@kit/auth': 'packages/auth',
+    '@kit/core': 'packages/core',
+    '@kit/db': 'packages/db',
+    '@kit/types': 'packages/types',
+    '@types/node': 'node_modules/@types/node',
+    'better-auth': 'packages/auth/node_modules/better-auth',
+    'drizzle-orm': 'packages/db/node_modules/drizzle-orm',
+    hono: 'packages/auth/node_modules/hono',
+    zod: 'packages/core/node_modules/zod',
+  })) {
+    const target = join(app, 'node_modules', name)
+    mkdirSync(dirname(target), { recursive: true })
+    symlinkSync(realpathSync(join(ROOT, provider)), target, 'dir')
   }
 }
 
@@ -253,17 +234,21 @@ export async function runComposeProof(): Promise<void> {
 await runComposeProof()
 `
 
-async function main(): Promise<void> {
-  mkdirSync(join(ROOT, '.tmp'), { recursive: true })
-  const tmp = mkdtempSync(join(ROOT, '.tmp', 'kit-compose-proof-'))
-  try {
-    writeFileSync(join(tmp, 'proof-app.ts'), PROOF_APP)
-    writeFileSync(join(tmp, 'bun-sqlite.d.ts'), SQLITE_SHIM)
-    const nodeTypes = join(findBunStoreModules('@types+node@'), '@types')
-    writeFileSync(
-      join(tmp, 'tsconfig.tsc.json'),
-      JSON.stringify(
-        {
+let tmp: string | undefined
+await lifecycleMain(
+  async () => {
+    try {
+      // ADR-0027 D9: the catalog names the Kit SQL source, not an App journal.
+      const { sourceRoot } = readCatalog(join(ROOT, 'config/kit/kit-schema-modules.json'))
+      const app = mkdtempSync(join(tmpdir(), 'kit-compose-proof-'))
+      tmp = app
+      linkAppModules(app)
+      writeFileSync(join(app, 'package.json'), '{"type":"module"}')
+      writeFileSync(join(app, 'proof-app.ts'), PROOF_APP)
+      writeFileSync(join(app, 'bun-sqlite.d.ts'), SQLITE_SHIM)
+      writeFileSync(
+        join(app, 'tsconfig.json'),
+        JSON.stringify({
           compilerOptions: {
             target: 'ES2022',
             module: 'ESNext',
@@ -272,49 +257,33 @@ async function main(): Promise<void> {
             skipLibCheck: true,
             noEmit: true,
             lib: ['ES2022', 'DOM'],
-            typeRoots: [nodeTypes],
             types: ['node'],
-            paths: kitPaths(),
           },
           include: ['proof-app.ts', 'bun-sqlite.d.ts'],
-        },
-        null,
-        2,
-      ),
-    )
+        }),
+      )
 
-    const tsc = spawnSync('bun', ['x', 'tsc', '--noEmit', '-p', join(tmp, 'tsconfig.tsc.json')], {
-      cwd: ROOT,
-      encoding: 'utf8',
-    })
-    if (tsc.status !== 0) {
-      console.error('extract-compose-proof: typecheck failed')
-      console.error(tsc.stdout)
-      console.error(tsc.stderr)
-      process.exit(1)
+      const tsc = await command(
+        process.execPath,
+        [...bunFlags, join(ROOT, 'node_modules/typescript/bin/tsc'), '-p', 'tsconfig.json'],
+        { cwd: app, output: 'merge' },
+      )
+      if (tsc.code !== 0) throw new Error(`typecheck failed\n${tsc.bytes.toString().trimEnd()}`)
+
+      const run = await command(process.execPath, [...bunFlags, 'proof-app.ts'], {
+        cwd: app,
+        env: { ...process.env, KIT_MIG_DIR: join(ROOT, sourceRoot) },
+        output: 'merge',
+      })
+      if (run.code !== 0) throw new Error(`runtime proof failed\n${run.bytes.toString().trimEnd()}`)
+
+      console.log('extract-compose-proof: OK (typecheck + session/key credentials and org scope)')
+    } catch (error) {
+      if (error instanceof ExitStatus) throw error
+      throw new Error(`extract-compose-proof: ${error instanceof Error ? error.message : error}`)
     }
-    const runFile = join(ROOT, 'apps/example-api/.extract-compose-proof-run.ts')
-    writeFileSync(runFile, PROOF_APP)
-    const run = spawnSync('bun', [runFile], {
-      cwd: join(ROOT, 'apps/example-api'),
-      encoding: 'utf8',
-      env: { ...process.env, KIT_MIG_DIR: MIG_DIR },
-    })
-    rmSync(runFile, { force: true })
-    if (run.status !== 0) {
-      console.error('extract-compose-proof: runtime proof failed')
-      console.error(run.stdout)
-      console.error(run.stderr)
-      process.exit(1)
-    }
-
-    console.log('extract-compose-proof: OK (typecheck + session/key credentials and org scope)')
-  } finally {
-    rmSync(tmp, { recursive: true, force: true })
-  }
-}
-
-await main().catch((err) => {
-  console.error('extract-compose-proof:', err instanceof Error ? err.message : err)
-  process.exit(1)
-})
+  },
+  () => {
+    if (tmp) rmSync(tmp, { recursive: true, force: true })
+  },
+)

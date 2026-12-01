@@ -4,8 +4,10 @@ import type { KnipConfig } from 'knip'
 import { loadKitApps } from './scripts/kit/lib/kit-apps.ts'
 
 const { carried, omitted } = loadKitApps(dirname(fileURLToPath(import.meta.url)))
-if (omitted.includes('example-web'))
-  console.log('knip: skipped workspace override for omitted Kit App example-web')
+for (const app of ['example-web', 'example-api']) {
+  if (omitted.includes(app))
+    console.log(`knip: skipped workspace override for omitted Kit App ${app}`)
+}
 
 const config: KnipConfig = {
   // Workers runtime modules (`cloudflare:workers`, `cloudflare:workflows`) are not npm
@@ -75,6 +77,19 @@ const config: KnipConfig = {
         },
       },
     }),
+    ...(carried.includes('example-api') && {
+      'apps/example-api': {
+        // ADR-0027 D6: root tooling loads these through computed paths.
+        entry: ['src/app.ts', 'src/env.schema.ts', 'src/lib/openapi.ts'],
+      },
+    }),
+    ...(omitted.includes('example-api') &&
+      omitted.includes('starter-api') && {
+        'packages/auth': {
+          // Both consumers of this test helper are Kit APIs.
+          entry: ['src/test/session-round-trips.ts'],
+        },
+      }),
     'packages/ui': {
       // Typecheck sentinel for `@/*` without baseUrl. Not a runtime export.
       entry: ['src/paths-smoke.ts'],

@@ -13,8 +13,7 @@
   // tsserver only ever walks up looking for `tsconfig.json` — a separate
   // `tsconfig.tooling.json` was invisible to editors.
   //
-  // Worker globals (D1Database, R2Bucket, …): the scripts import example-api source, so the root
-  // project includes that app's generated runtime types (`bun run types` in apps/example-api).
+  // Tooling owns its Worker binding types; no carried App supplies them (ADR-0027 D6).
   //
   // Checked in CI by `bun run typecheck:tooling`. JavaScript files remain outside this program
   // unless a root file imports them.
@@ -28,7 +27,6 @@
     "types": ["bun"]
   },
   "include": [
-    "apps/example-api/src/worker-configuration.d.ts",
     "scripts/kit/**/*.ts",
     "apps/*/vitest.config.ts",
     "packages/*/vitest.config.ts",

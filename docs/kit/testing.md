@@ -68,13 +68,14 @@ commits that a recursive push sends are not validated by these lanes, before or 
 Git pushes them from the submodule repository, which runs its own hooks if it has any installed.
 
 The two lanes then share one checkout while `validate:full` writes into it: build outputs,
-coverage, Wrangler state and its compose proof. So a tooling self-test works on fixtures and on
+coverage and Wrangler state. So a tooling self-test works on fixtures and on
 tracked files, and reads no part of the live tree that `validate:full` writes: when it walks,
 scans or archives a live folder, it leaves those parts out. What it creates goes to a temporary
 folder. The caches that tools keep under `node_modules` are the exception on both counts. The
 current-tree check behind a self-test runs in `validate:full`. Both lanes drop inherited `ROOT`,
 `*_ROOT`, `QG_*`, scanner policy and Git checkout, object-store or ancestry overrides; they
-keep `GITHUB_REPOSITORY` only in GitHub Actions. Wrangler migration scans require a config.
+keep `GITHUB_REPOSITORY` only in GitHub Actions. Wrangler migration scans require a config,
+except in a Product that omits every Kit App shipping one (ADR-0027 D6).
 Fetched cache files are renamed into place. **Does not prove:** hostile env (`PATH`,
 `GIT_CONFIG_*`, `LD_PRELOAD`) or transitive imports and shell sources (e.g. `GIT_CONFIG_COUNT`
 in `hermetic-git`) are outside the inventory.

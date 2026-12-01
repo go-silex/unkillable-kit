@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { lstatSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 import { lockProvenanceRefusal } from './check-lock-provenance'
-import { loadKitApps } from './lib/kit-apps.ts'
+import { KIT_PARTITIONED_APP, loadKitApps } from './lib/kit-apps.ts'
 import {
   committedPaths,
   hasAppManifestAt,
@@ -291,12 +291,24 @@ type CoverageSelection = {
   pr: boolean
 }
 
-function coverageSelection(productApps: string[]): CoverageSelection {
+/**
+ * Where `example-api` is carried, the Kit self-proof `apps/example-api 2` (ADR-0023 D10). A
+ * Product that omits it holds no Kit partition, and a push still needs a non-empty partition
+ * plan, so it declares at least one of its own (ADR-0027 D5, open point 6).
+ */
+function requirePartitionPlan(partitions: Map<string, number>, carried: string[]) {
+  if (carried.includes(KIT_PARTITIONED_APP)) {
+    if (partitions.get(`apps/${KIT_PARTITIONED_APP}`) !== 2)
+      fail('ADR-0023 D10 requires apps/example-api partitioned into 2 parts')
+  } else if (partitions.size === 0)
+    fail('ADR-0027 D5: a Product that omits example-api declares at least one partition of its own')
+}
+
+function coverageSelection(productApps: string[], carried: string[]): CoverageSelection {
   const bar = listedCoverage()
   enforceCoverageEnrollment(productApps, bar)
   const partitions = coveragePartitions()
-  if (partitions.get('apps/example-api') !== 2)
-    fail('ADR-0023 D10 requires apps/example-api partitioned into 2 parts')
+  requirePartitionPlan(partitions, carried)
   for (const workspace of partitions.keys()) {
     if (!bar.includes(workspace)) fail(`partition outside coverage bar: ${workspace}`)
   }
@@ -316,8 +328,8 @@ function coverageSelection(productApps: string[]): CoverageSelection {
   return { workspaces: bar, partitions, pr: !!pr }
 }
 
-function partsPlan(productApps: string[]) {
-  const { workspaces, partitions } = coverageSelection(productApps)
+function partsPlan(productApps: string[], carried: string[]) {
+  const { workspaces, partitions } = coverageSelection(productApps, carried)
   return workspaces.flatMap((workspace) => {
     const count = partitions.get(workspace)
     if (count === undefined) return []
@@ -330,8 +342,8 @@ function partsPlan(productApps: string[]) {
   })
 }
 
-function coveragePlan(productApps: string[]) {
-  const { workspaces: bar, partitions } = coverageSelection(productApps)
+function coveragePlan(productApps: string[], carried: string[]) {
+  const { workspaces: bar, partitions } = coverageSelection(productApps, carried)
   const unpartitioned = bar.filter((workspace) => !partitions.has(workspace))
   return packCoverage(unpartitioned, productApps)
 }
@@ -397,9 +409,10 @@ function joinReceipts(
   tasks: string[],
   expected: Identity,
   productApps: string[],
+  carried: string[],
 ) {
   if (status !== 'success') fail('producer matrix did not succeed')
-  const selected = coverageSelection(productApps)
+  const selected = coverageSelection(productApps, carried)
   const { workspaces, partitions, pr } = selected
   for (const [label, result, partitioned] of [
     ['coverage', coverageResult, false],
@@ -458,9 +471,9 @@ try {
       }),
     )
   } else if (options.length === 1 && options[0] === '--coverage-plan') {
-    console.log(JSON.stringify(coveragePlan(productApps)))
+    console.log(JSON.stringify(coveragePlan(productApps, kitApps.carried)))
   } else if (options.length === 1 && options[0] === '--coverage-parts-plan') {
-    console.log(JSON.stringify(partsPlan(productApps)))
+    console.log(JSON.stringify(partsPlan(productApps, kitApps.carried)))
   } else if (options.length === 0) {
     // A tooling self-test works on fixtures in a temporary folder, so several run at a time. The
     // tasks of `validate:full` build and test in the checkout: one at a time.
@@ -608,6 +621,7 @@ try {
       current.tasks,
       identity(current.recipeHash, current.runnerHash),
       productApps,
+      kitApps.carried,
     )
     console.log('root-gate: full Root passed by current-run join')
   } else fail('invalid or ambiguous options')
