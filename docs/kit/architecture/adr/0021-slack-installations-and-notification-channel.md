@@ -32,6 +32,21 @@ Contrat accepté le 2026-10-22, dont `jose` direct, la conservation du token chi
 
 Amendment 2026-11-14: absent-code specifications linked below are non-normative design notes; the decisions remain binding.
 
+## Amendement proposé — mention d’un User (go-silex/unkillable-kit#421)
+
+Statut `proposed` au 2026-12-01. Ce bloc n’est pas normatif tant que l’opérateur ne l’accepte pas. Il ne change ni les DM ni les Organization destinations du contrat accepté. L’implémentation est go-silex/unkillable-kit#424, bloquée par cette acceptation et par go-silex/unkillable-kit#419. Aucun code avant l’acceptation.
+
+Une Organization destination peut nommer un User par une mention Slack réelle. C’est une capacité du Kit. L’entrée du Channel porte la référence User stable de l’App, relue dans la tentative. Un identifiant Slack issu d’un checkpoint antérieur n’est pas une adresse.
+
+Dans la même tentative, le Kit résout puis revalide, dans cet ordre : liaison OIDC explicite, sinon email vérifié sur le workspace de l’installation. La revalidation `users.info` est celle d’une DM.
+Si rien ne résout, ou si la revalidation échoue, le post porte le nom du User en texte échappé, sans mention, et le journal ne contient pas l’email. Le User lie son compte depuis le profil ; la tentative suivante mentionne le compte lié.
+
+La mention est typée. Seul un identifiant résolu dans cette tentative devient `<@U…>`. Le texte non fiable reste échappé. `<!channel>`, `<!here>`, `<!everyone>` et une mention de groupe restent impossibles : le rendu n’émet pas ces jetons, et l’échappement empêche un texte appelant de les produire. Pas de ping de masse.
+
+Une mention révèle aux lecteurs du canal, invités et membres Slack Connect compris, que ce User a une identité Slack dans ce workspace. L’audit enregistre la mention et la génération, jamais l’email.
+
+Preuves attendues une fois accepté : l’OIDC prime sur l’email ; un email non vérifié ne résout pas ; une revalidation en échec n’émet pas de mention ; sans identité, le nom est échappé et le journal n’a pas d’email ; une entrée qui porte un identifiant Slack est refusée ; `<!channel>`, `<!here>`, `<!everyone>` et une mention de groupe ne sont jamais émis.
+
 ## Contexte et décision
 
 | Choix          | Décision                                                                                                                                                                  |
