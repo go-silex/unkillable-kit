@@ -36,8 +36,9 @@ Server-only Slack capability for one deployment: an Organization connects one Sl
   email. Absence or rejection posts the escaped display name, unless the name contains the
   email, in which case the name is omitted. A confirmed mention that cannot be shown refuses
   the send. The email is never posted. Caller mrkdwn is sent verbatim, so a user-group handle
-  is not parsed, and it cannot produce a broadcast or user-mention token. A valid date link
-  is preserved. A link target is percent-encoded. An input carrying a Slack user id is refused.
+  is not parsed, and it cannot produce a broadcast or user-mention token. A date link is
+  preserved only when it has no raw angle bracket. A quoted subject matches its unquoted
+  spelling. A link target is percent-encoded. An input carrying a Slack user id is refused.
   A 429 or outage posts nothing. A direct message does not take this path.
 
 ## Known limits

@@ -178,17 +178,17 @@ describe('slack text seal', () => {
     const linked = '<!date^1700000000^{date_short}^HTTPS://app.example.test/docs/@here|Nov 14>'
     expect(sealSlackText(linked)).toContain('docs/@here')
     expect(sealSlackText(linked)).not.toContain('＠here')
+    const hostile = '<!date^1700000000^{date_short}^https://app.example.test/<!subteam^S123|ops>'
+    expect(sealSlackText(hostile)).not.toContain('<!subteam')
   })
-
   it('keeps an uppercase bare URL path', () => {
     const bare = 'HTTPS://app.example.test/bare/@here'
     expect(sealSlackText(bare)).toBe(bare)
   })
 
   it('finds a quoted local part and a percent-encoded address', () => {
-    expect(payloadLeaksEmail('"ada"@example.test', { text: 'Contact "ada"@example.test' })).toBe(
-      true,
-    )
+    const quoted = '"ada"@example.test'
+    expect(payloadLeaksEmail(quoted, { text: 'Contact ada@example.test' })).toBe(true)
     expect(
       payloadLeaksEmail('member@example.test', {
         text: 'https://app.example.test/?q=%FF%6Dember%40example.test',

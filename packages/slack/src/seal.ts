@@ -36,7 +36,8 @@ function keepDate(token: string): string {
   const fallback = bar < 0 ? '' : `|${sealMentions(body.slice(bar + 1))}`
   const parts = head.split('^')
   const link = parts.length > 3 ? parts.slice(3).join('^') : ''
-  if (link !== '' && httpUrl(link))
+  const clean = link !== '' && !link.includes('<') && !link.includes('>')
+  if (clean && httpUrl(link))
     return `${sealMentions(parts.slice(0, 3).join('^'))}^${link}${fallback}>`
   return `${sealMentions(head)}${fallback}>`
 }
@@ -83,16 +84,21 @@ function unquote(value: string): string {
 function leaks(raw: string, needle: string, decoded: string, field: string): boolean {
   const at = needle.lastIndexOf('@')
   const quoted = at < 1 ? needle : `"${needle.slice(0, at)}"@${needle.slice(at + 1)}`
+  const subject = unquote(unfold(needle))
   const lower = field.toLowerCase()
   const folded = unfold(field)
   return (
     lower.includes(raw) ||
     lower.includes(quoted) ||
+    lower.includes(subject) ||
     unquote(lower).includes(needle) ||
+    unquote(lower).includes(subject) ||
     folded.includes(needle) ||
     folded.includes(decoded) ||
     folded.includes(quoted) ||
-    unquote(folded).includes(needle)
+    folded.includes(subject) ||
+    unquote(folded).includes(needle) ||
+    unquote(folded).includes(subject)
   )
 }
 
