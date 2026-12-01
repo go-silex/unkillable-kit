@@ -280,12 +280,20 @@ export async function prepareChannelMention(
   if (label.status !== 'ok') return label
   const tokenRendered = applyMention(message, label.value.text)
   const claimed = label.value.mentioned && tokenRendered.visible
-  const text = claimed ? label.value.text : displayName(mention)
-  const rendered = claimed ? tokenRendered : applyMention(message, text)
-  const value = {
-    message: rendered.message,
-    audit: mentionAudit(access.ref, { ...label.value, mentioned: claimed, text }),
-  }
-  if (leaksEmail(mention.user.email, value)) return permanent('payload_invalid')
-  return { status: 'ok', value }
+  const name = displayName(mention)
+  const rendered = claimed ? tokenRendered : applyMention(message, name)
+  const text = claimed ? label.value.text : name
+  const shown = text === '' || JSON.stringify(rendered.message).includes(text)
+  if (!claimed && text !== '' && !shown) return permanent('payload_invalid')
+  const audit = mentionAudit(access.ref, {
+    ...label.value,
+    mentioned: claimed,
+    text: shown ? text : '',
+  })
+  const value = { message: shown ? rendered.message : message, audit }
+  if (!payloadLeaksEmail(mention.user.email, value)) return { status: 'ok', value }
+  const bareAudit = { ...label.value, mentioned: false, text: '' }
+  const bare = { message, audit: mentionAudit(access.ref, bareAudit) }
+  if (payloadLeaksEmail(mention.user.email, bare)) return permanent('payload_invalid')
+  return { status: 'ok', value: bare }
 }
