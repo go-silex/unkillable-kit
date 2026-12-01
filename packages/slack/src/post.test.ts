@@ -73,7 +73,7 @@ describe('postMessage', () => {
       status: 'permanent',
       code,
     })
-    expect(h.fake.of('chat.postMessage')).toHaveLength(0)
+    expect(h.fake.calls.map((call) => call.method)).toEqual(['oauth.v2.access'])
   })
 
   it.each([
