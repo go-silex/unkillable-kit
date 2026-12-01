@@ -324,9 +324,9 @@ export function rowIdents(lock: Lock, keys: Iterable<string>) {
 
 /**
  * Bun keeps a `patchedDependencies` entry only while some workspace installs the version it
- * names. The install may drop an entry only when every row of that version belongs to the
- * omitted workspaces: they reach it, no remaining workspace reaches it before or after the
- * install, and the inherited Kit lock holds the same value. Every other entry stays as it was.
+ * names. The install may drop an entry only if an omitted workspace installed the version,
+ * no kept workspace installed it, no row of that version remains after the install, and the
+ * inherited Kit lock holds the same value. Optional peer requests alone do not install a version.
  */
 function patchMismatch(
   before: Lock,
@@ -345,8 +345,8 @@ function patchMismatch(
   const dropped = Object.keys(prior).filter((spec) => !Object.hasOwn(next, spec))
   if (dropped.length === 0) return undefined
   const kept = Object.keys(before.workspaces).filter((path) => !pruned.includes(path))
-  const fromOmitted = rowIdents(before, reachable(before, pruned))
-  const fromKept = rowIdents(before, reachable(before, kept))
+  const fromOmitted = rowIdents(before, reachable(before, pruned, 'installed'))
+  const fromKept = rowIdents(before, reachable(before, kept, 'installed'))
   const installed = rowIdents(after, Object.keys(after.packages))
   const inherited = parseLockRows(omission.inheritedLock())[PATCHES]
   for (const spec of dropped) {

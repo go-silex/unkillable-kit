@@ -688,7 +688,7 @@ function selfTest() {
   const patchedLock = (
     omitted: boolean,
     patched: string[],
-    { owner = 'omitted' as Owner, path = 'fixture.patch' } = {},
+    { owner = 'omitted' as Owner, path = 'fixture.patch', keptInfo = {} } = {},
   ) => {
     const uses = { dependencies: { '@fixture/patched': '1.0.0' } }
     return JSON.stringify({
@@ -708,7 +708,7 @@ function selfTest() {
         ...((omitted || owner !== 'omitted') && {
           '@fixture/patched': row('@fixture/patched', {}),
         }),
-        '@fixture/kept': row('@fixture/kept', {}),
+        '@fixture/kept': row('@fixture/kept', keptInfo),
       },
     })
   }
@@ -745,6 +745,26 @@ function selfTest() {
       assert.equal(prune(before, after), dropped('@fixture/patched'))
       assert.equal(prune(before, patchedLock(false, both, { owner })), undefined)
     })
+
+  const keptInfo = {
+    peerDependencies: { '@fixture/patched': '1.0.0' },
+    optionalPeers: ['@fixture/patched'],
+  }
+  suite.test('declared omission: an optional peer request does not retain a patch', () => {
+    const before = patchedLock(true, both, { keptInfo })
+    const after = patchedLock(false, ['@fixture/kept'], { keptInfo })
+    assert.equal(prune(before, after), undefined)
+  })
+  suite.test(
+    'declared omission: a version installed independently of an optional peer retains its patch',
+    () => {
+      const before = patchedLock(true, both, { owner: 'shared', keptInfo })
+      const after = patchedLock(false, ['@fixture/kept'], { owner: 'shared', keptInfo })
+      assert.equal(prune(before, after), dropped('@fixture/patched'))
+      const lostProvider = patchedLock(false, ['@fixture/kept'], { keptInfo })
+      assert.equal(prune(before, lostProvider), dropped('@fixture/patched'))
+    },
+  )
 
   for (const mode of ['literal', 'escaped', 'nested']) {
     suite.test(`duplicate keys refused (${mode})`, () => {

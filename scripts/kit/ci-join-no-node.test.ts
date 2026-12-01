@@ -608,6 +608,11 @@ function declareReplacementPartition(singleton: boolean, commit: (name: string) 
         ),
       )
     }
+    write(partitions, 'apps/nonexistent 2\n')
+    assertOmissionRefused(
+      { GITHUB_SHA: commit('Product declares a partition for a nonexistent workspace') },
+      /example-api: omitted, but config\/product\/coverage-partitions\.txt:1 does not name a discovered Product App workspace: apps\/nonexistent/,
+    )
   }
   write(partitions, `${productApp} 2\n`)
 }

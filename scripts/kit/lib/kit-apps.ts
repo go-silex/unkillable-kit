@@ -444,8 +444,8 @@ function refuseSection(root: string, path: string, section: string, deps: object
 
 type AppPkgs = Map<string, string>
 
-function refuseDependents(root: string, packages: AppPkgs) {
-  for (const path of remainingManifests(root)) {
+function refuseDependents(root: string, packages: AppPkgs, manifests: readonly string[]) {
+  for (const path of manifests) {
     const manifest = readManifest(root, path)
     for (const section of dependencySections) {
       const deps = manifest[section]
@@ -491,10 +491,15 @@ function refuseDeclaredLines(root: string, file: string, omitted: string[]) {
 /**
  * `example-api` carries the Kit partition (ADR-0023 D10). A push still requires a non-empty
  * partition plan (ADR-0023 D8), so a Product that omits it declares partitions of its own
- * (ADR-0027 D5, open point 6): every line partitions an App outside the Kit roster. Coverage
- * then validates enrollment and duplicates.
+ * (ADR-0027 D5, open point 6): every line partitions a discovered App workspace outside the
+ * Kit roster. Coverage then validates enrollment and duplicates.
  */
-function refuseNoOwnPartition(root: string, omitted: string[], apps: string[]) {
+function refuseNoOwnPartition(
+  root: string,
+  omitted: string[],
+  apps: string[],
+  manifests: readonly string[],
+) {
   if (!omitted.includes(KIT_PARTITIONED_APP)) return
   const text = declarationText(root, PARTITIONS_FILE)
   const lines = text === undefined ? [] : declaredLines(text)
@@ -507,6 +512,15 @@ function refuseNoOwnPartition(root: string, omitted: string[], apps: string[]) {
     if (!own)
       refuse(
         `${KIT_PARTITIONED_APP}: omitted, but ${PARTITIONS_FILE}:${index + 1} is not a partition of a Product App (\`apps/<name> <2-4>\`, outside the Kit Apps) (ADR-0027 D5)`,
+      )
+    if (
+      !(
+        manifests.includes(`${workspace}/package.json`) &&
+        lstatOrUndefined(join(root, workspace))?.isDirectory()
+      )
+    )
+      refuse(
+        `${KIT_PARTITIONED_APP}: omitted, but ${PARTITIONS_FILE}:${index + 1} does not name a discovered Product App workspace: ${workspace} (ADR-0027 D5)`,
       )
   }
   if (lines.length === 0)
@@ -566,10 +580,11 @@ export function loadKitApps(root: string, env: NodeJS.ProcessEnv = process.env):
   const packages = new Map(
     omitted.map((name) => [name, inheritedPackageName(root, commit, name, env)]),
   )
-  refuseDependents(root, packages)
+  const manifests = remainingManifests(root)
+  refuseDependents(root, packages, manifests)
   refuseDeclaredLines(root, COVERAGE_ORDER_FILE, omitted)
   refuseDeclaredLines(root, PARTITIONS_FILE, omitted)
-  refuseNoOwnPartition(root, omitted, roster.apps)
+  refuseNoOwnPartition(root, omitted, roster.apps, manifests)
   refuseExceptions(root, zonesPath(zones, 'exceptions_file', DEFAULT_EXCEPTIONS_FILE), omitted)
   const inputs = [ZONES_FILE, OMISSION_FILE, marker]
   return { ...roster, omitted, carried, inheritedCommit: commit, inputs }

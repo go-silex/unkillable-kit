@@ -121,6 +121,7 @@ function probeWorkspaceOverride(...omitted: string[]) {
   const commit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: tree, encoding: 'utf8' }).trim()
   declareOmission(tree, commit, omitted)
   if (omitted.includes('example-api')) {
+    write(join(tree, 'apps/product-api/package.json'), '{"name":"product-api"}\n')
     write(join(tree, 'config/product/coverage-partitions.txt'), 'apps/product-api 2\n')
   }
   git(tree, 'add', '-A')

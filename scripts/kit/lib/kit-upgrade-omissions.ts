@@ -387,22 +387,32 @@ function mergeLock(plan: LockMerge): Lock {
   const packages = mergeRows('packages', basePackages, ourPackages, theirPackages, (key) =>
     baseRetained.has(key) || tipRetained.has(key) ? undefined : 'ours',
   )
-  // A patch entry follows its `name@version` row: only one a retained Kit workspace installs at
-  // either revision merges three-way; Bun drops the others with the omitted rows (open point 4).
+  // Only an installed dependency exclusive to omitted Apps justifies taking the Product's
+  // pruning over normal patch reconciliation. Match identities, not Bun's hoisted row keys.
   const retainedPatches = new Set([
     ...rowIdents(plan.base, baseRetained),
     ...rowIdents(plan.tip, tipRetained),
+    ...rowIdents(plan.ours, retainedPackages(plan.ours, omitted)),
+  ])
+  const omittedPatches = new Set([
+    ...rowIdents(plan.base, reachable(plan.base, [...omitted], 'installed')),
+    ...rowIdents(plan.tip, reachable(plan.tip, [...omitted], 'installed')),
   ])
   const patches = mergeRows(
     PATCHES,
     patchRows(plan.base, 'merge-base'),
     patchRows(plan.ours, 'Product'),
     patchRows(plan.tip, 'tip'),
-    (spec) => (retainedPatches.has(spec) ? undefined : 'ours'),
+    (spec) => (omittedPatches.has(spec) && !retainedPatches.has(spec) ? 'ours' : undefined),
   )
+  // The strict rewrite comparison expects the same map prototype as the lock parser.
+  const patchSettings =
+    Object.keys(patches).length > 0
+      ? { [PATCHES]: Object.setPrototypeOf(patches, Object.prototype) }
+      : {}
   return {
     ...mergeRows('lock', base, ours, theirs),
-    ...(Object.keys(patches).length > 0 ? { [PATCHES]: patches } : {}),
+    ...patchSettings,
     workspaces: mergeRows('workspaces', baseWorkspaces, ourWorkspaces, theirWorkspaces, (key) =>
       omitted.has(key) ? 'drop' : undefined,
     ),

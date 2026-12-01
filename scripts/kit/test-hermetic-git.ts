@@ -247,6 +247,9 @@ function dispatchFixture(name: string, omitted: string[]) {
   if (omitted.length > 0) {
     declareOmission(tree, requireGit([...inTree, 'rev-parse', 'HEAD']), omitted)
     if (omitted.includes('example-api')) {
+      const product = join(tree, 'apps/product-api')
+      mkdirSync(product, { recursive: true })
+      writeFileSync(join(product, 'package.json'), '{"name":"product-api"}\n')
       writeFileSync(join(tree, 'config/product/coverage-partitions.txt'), 'apps/product-api 2\n')
     }
     requireGit([...inTree, 'add', '-A'])
