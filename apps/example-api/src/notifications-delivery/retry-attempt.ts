@@ -4,7 +4,7 @@ import type { KitDb } from '../lib/db-type'
 import { createDeliveryRetryableError } from './retry'
 import { type DeliveryAttemptResult, type DeliveryOutcome, deliveryCodeSchema } from './types'
 
-export const SEND_STEP_BUDGET_MS = 60_000
+const SEND_STEP_BUDGET_MS = 60_000
 export const SEND_STEP_TIMEOUT = '1 minute'
 const DEADLINE_WRITE_BOUND_MS = 5_000
 const THROW_MARGIN_MS = 1_000
