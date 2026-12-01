@@ -1,4 +1,4 @@
-import { and, eq, lte } from 'drizzle-orm'
+import { and, eq, isNull, lte } from 'drizzle-orm'
 import { STATE_TTL_MS } from './config'
 import { type SlackOAuthTransactionRow, slackOAuthTransactions } from './drizzle-schema'
 import { randomToken, sha256Hex } from './encoding'
@@ -54,8 +54,10 @@ export async function openTransaction(
 
 /**
  * Atomic single use by its owner: only the session, User, Organization and purpose that opened
- * the state can delete it, so a foreign presentation neither consumes nor burns it. A replayed,
- * foreign or expired state yields `null`.
+ * the state can claim it, so a foreign presentation neither consumes nor burns it. A replayed,
+ * foreign or expired state yields `null`. The claimed row stays until the flow ends: an
+ * installation commit requires it, so a newer first install or a purge that deletes it cancels a
+ * callback still exchanging its code.
  */
 export async function consumeTransaction(
   ctx: SlackContext,
@@ -64,8 +66,10 @@ export async function consumeTransaction(
   state: string,
 ): Promise<SlackOAuthTransactionRow | null> {
   if (!STATE.test(state)) return null
+  const now = ctx.options.now()
   const [row] = await ctx.db
-    .delete(tx)
+    .update(tx)
+    .set({ consumedAt: now })
     .where(
       and(
         eq(tx.stateHash, await sha256Hex(ctx.options.crypto, state)),
@@ -73,8 +77,20 @@ export async function consumeTransaction(
         eq(tx.orgId, actor.orgId),
         eq(tx.userId, actor.userId),
         eq(tx.sessionBindingHash, await sessionBinding(ctx, actor.sessionId)),
+        isNull(tx.consumedAt),
       ),
     )
     .returning()
-  return row !== undefined && ctx.options.now() < row.expiresAt ? row : null
+  if (row === undefined) return null
+  if (now < row.expiresAt) return row
+  await releaseTransaction(ctx, row)
+  return null
+}
+
+/** Ends a claimed flow; a no-op once its commit or a cancellation already deleted the row. */
+export async function releaseTransaction(
+  ctx: SlackContext,
+  row: SlackOAuthTransactionRow,
+): Promise<void> {
+  await ctx.db.delete(tx).where(eq(tx.stateHash, row.stateHash))
 }

@@ -53,7 +53,8 @@ export type Answer =
   | Readonly<{ status?: number; body?: unknown; headers?: Record<string, string> }>
   | 'network'
 
-type Handler = (call: Call) => Answer
+/** A handler may hold its answer back (a pending promise) to pause the call mid-flight. */
+type Handler = (call: Call) => Answer | Promise<Answer>
 
 /** Scripted Web API: each method answers from a queue (shift) or a fixed handler. */
 export class FakeSlack {
@@ -94,7 +95,7 @@ export class FakeSlack {
     }
     this.calls.push(call)
     const handler = this.handlers.get(method)
-    const answer = handler ? handler(call) : this.queues.get(method)?.shift()
+    const answer = handler ? await handler(call) : this.queues.get(method)?.shift()
     if (!answer) throw new Error(`no scripted answer for ${method}`)
     return respond(answer)
   }

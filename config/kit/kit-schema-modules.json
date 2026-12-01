@@ -168,7 +168,7 @@
       "id": "slack",
       "file": "0030_slack.sql",
       "set": "slack",
-      "kitSha256": "c60bd70eca4d00c5fa7a59af934617fbabe7f42bef43f1525826c4e1c0cf1f91"
+      "kitSha256": "37f40865348ac49993d10c77f5627d6bc890333e345dd0f6cd44c59349440f2a"
     }
   ]
 }

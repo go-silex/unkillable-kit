@@ -44,6 +44,7 @@ export async function completeUserLink(
         eq(slackEmailMatches.installationId, ref.installationId),
         eq(slackEmailMatches.orgId, ref.orgId),
         eq(slackEmailMatches.userId, actor.userId),
+        eq(slackEmailMatches.generation, ref.generation),
       ),
     )
   const written = await ctx.db.all(sql`INSERT INTO slack_user_links

@@ -1,10 +1,11 @@
 import * as z from 'zod'
 import { BOT_SCOPES, OAUTH_AUTHORIZE_URL, OIDC_AUTHORIZE_URL } from './config'
+import type { SlackOAuthTransactionRow } from './drizzle-schema'
 import { permanent } from './failures'
 import { completeInstallation } from './install'
 import { completeUserLink } from './link'
 import { installationByOrg, type SlackContext, toView } from './store'
-import { consumeTransaction, openTransaction } from './transactions'
+import { consumeTransaction, openTransaction, releaseTransaction } from './transactions'
 import type {
   SlackAuthorizationPurpose,
   SlackCallback,
@@ -63,6 +64,10 @@ export async function beginAuthorization(
   return { status: 'ok', value: { authorizationUrl: url.toString(), expiresAt: flow.expiresAt } }
 }
 
+type Completed = SlackOutcome<
+  Readonly<{ installation: SlackInstallationView; linkedSlackUserId?: string }>
+>
+
 /** State consumed once, bindings judged, then the purpose's exchange and commit. */
 export async function completeAuthorization(
   ctx: SlackContext,
@@ -71,23 +76,34 @@ export async function completeAuthorization(
     purpose: SlackAuthorizationPurpose
     callback: SlackCallback
   }>,
-): Promise<
-  SlackOutcome<Readonly<{ installation: SlackInstallationView; linkedSlackUserId?: string }>>
-> {
+): Promise<Completed> {
   const actor = actorSchema.safeParse(input.actor)
   const purpose = purposeSchema.safeParse(input.purpose)
   const callback = callbackSchema.safeParse(input.callback)
   if (!(actor.success && purpose.success && callback.success)) return permanent('flow_invalid')
   const row = await consumeTransaction(ctx, actor.data, purpose.data, callback.data.state)
   if (!row) return permanent('flow_invalid')
-  if ('error' in callback.data) return permanent('flow_invalid', callback.data.error)
+  try {
+    if ('error' in callback.data) return permanent('flow_invalid', callback.data.error)
+    return await finish(ctx, actor.data, row, callback.data.code)
+  } finally {
+    await releaseTransaction(ctx, row)
+  }
+}
+
+async function finish(
+  ctx: SlackContext,
+  actor: SlackSessionActor,
+  row: SlackOAuthTransactionRow,
+  code: string,
+): Promise<Completed> {
   if (row.purpose === 'installation') {
-    const done = await completeInstallation(ctx, actor.data, row, callback.data.code)
+    const done = await completeInstallation(ctx, actor, row, code)
     return done.status === 'ok'
       ? { status: 'ok', value: { installation: toView(done.value) } }
       : done
   }
-  const linked = await completeUserLink(ctx, actor.data, row, callback.data.code)
+  const linked = await completeUserLink(ctx, actor, row, code)
   return linked.status === 'ok'
     ? {
         status: 'ok',

@@ -1,4 +1,4 @@
-import { and, eq, isNull, lte } from 'drizzle-orm'
+import { and, eq, getTableColumns, isNotNull, isNull, lte, type SQL, sql } from 'drizzle-orm'
 import * as z from 'zod'
 import { settle } from './bot'
 import { BOT_SCOPES, SLACK_ID } from './config'
@@ -11,7 +11,7 @@ import {
 } from './drizzle-schema'
 import { classifyProviderError, EXCHANGE_CONFIG, EXCHANGE_FLOW, permanent } from './failures'
 import { callSlack } from './http'
-import { type SlackContext, sealedWrite } from './store'
+import { type SlackContext, type SlackDb, sealedWrite } from './store'
 import type { SlackFailure, SlackOutcome, SlackSessionActor } from './types'
 
 const t = slackInstallations
@@ -40,6 +40,12 @@ export function exchangeFailure(error: string): SlackFailure {
   return final(classifyProviderError(error))
 }
 
+/** Persisted provider strings never carry a secret of the exchange, even if a reply echoes one. */
+function echoesSecret(granted: Granted, secrets: readonly string[]): boolean {
+  const persisted = [granted.team.name, granted.team.id, granted.app_id, granted.bot_user_id]
+  return persisted.some((value) => secrets.some((secret) => value.includes(secret)))
+}
+
 async function exchange(ctx: SlackContext, code: string): Promise<SlackOutcome<Granted>> {
   const { clientId, clientSecret, installationRedirectUri, expectedAppId } = ctx.options.oauth
   const response = await callSlack(
@@ -59,9 +65,9 @@ async function exchange(ctx: SlackContext, code: string): Promise<SlackOutcome<G
   const granted = access.safeParse(body)
   if (!granted.success) return permanent('invalid_response')
   if (granted.data.app_id !== expectedAppId) return permanent('configuration_invalid')
-  // Persisted metadata never carries the credential, even if a malformed answer echoes it.
   if (granted.data.team.name.includes(granted.data.access_token))
-    return permanent('invalid_response')
+    if (echoesSecret(granted.data, [granted.data.access_token, clientSecret, code]))
+      return permanent('invalid_response')
   const scopes = new Set(granted.data.scope.split(','))
   if (!BOT_SCOPES.every((scope) => scopes.has(scope))) return permanent('missing_scope')
   return { status: 'ok', value: granted.data }
@@ -88,11 +94,37 @@ function fields(granted: Granted, now: number) {
   }
 }
 
+const tx = slackOAuthTransactions
+
+/**
+ * `INSERT … SELECT … FROM` the flow's own claimed row: a newer first install or a purge that
+ * deleted it cancels the flow, so the row and its fence are one statement.
+ */
+function insertIfClaimed(db: SlackDb, values: typeof t.$inferInsert, stateHash: string) {
+  // Every column, in table order, bound as a constant of the select.
+  const selection = Object.fromEntries(
+    Object.entries(getTableColumns(t)).map(([key, column]) => [
+      key,
+      sql`${values[key as keyof typeof values] ?? null}`.as(column.name),
+    ]),
+  ) as Record<keyof typeof values, SQL.Aliased>
+  return db
+    .insert(t)
+    .select((qb) =>
+      qb
+        .select(selection)
+        .from(tx)
+        .where(and(eq(tx.stateHash, stateHash), isNotNull(tx.consumedAt))),
+    )
+    .returning()
+}
+
 async function firstInstall(
   ctx: SlackContext,
-  orgId: string,
+  row: SlackOAuthTransactionRow,
   granted: Granted,
 ): Promise<SlackOutcome<SlackInstallationRow>> {
+  const { orgId } = row
   const id = ctx.options.crypto.randomUUID()
   const teamId = granted.team.id
   const sealed = await ctx.vault.seal(granted.access_token, {
@@ -102,27 +134,25 @@ async function firstInstall(
     generation: 1,
   })
   const now = ctx.options.now()
-  const tx = slackOAuthTransactions
+  const values = {
+    id,
+    orgId,
+    teamId,
+    generation: 1,
+    tokenCiphertextJson: sealed,
+    createdAt: now,
+    ...fields(granted, now),
+  }
   const written = await sealedWrite(() =>
     ctx.db.batch([
-      ctx.db
-        .insert(t)
-        .values({
-          id,
-          orgId,
-          teamId,
-          generation: 1,
-          tokenCiphertextJson: sealed,
-          createdAt: now,
-          ...fields(granted, now),
-        })
-        .returning(),
-      // Other first-install flows of this Organization can no longer commit after this one.
+      insertIfClaimed(ctx.db, values, row.stateHash),
+      // Every other first-install flow of this Organization, pending or in flight, ends here.
       ctx.db.delete(tx).where(and(eq(tx.orgId, orgId), isNull(tx.installationId))),
     ]),
   )
   if (written === 'unique') return conflict(ctx, orgId, teamId)
-  return { status: 'ok', value: written[0][0]! }
+  const installed = written[0][0]
+  return installed ? { status: 'ok', value: installed } : permanent('installation_unavailable')
 }
 
 /** Same ID, `generation+1`, new envelope; fenced on the generation seen when the flow began. */

@@ -93,6 +93,8 @@ export const slackOAuthTransactions = sqliteTable(
     installationId: text('installation_id'),
     generation: integer('generation'),
     expectedTeamId: text('expected_team_id'),
+    /** Set by the single consumption; the row then fences its own commit until deleted. */
+    consumedAt: integer('consumed_at'),
   },
   (t) => [
     index('slack_oauth_transactions_org_expires').on(t.orgId, t.expiresAt),

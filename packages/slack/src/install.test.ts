@@ -207,17 +207,14 @@ describe('installation flow', () => {
     expect(h.audit.map((e) => e.action)).toEqual(['slack.connected'])
   })
 
-  it('refuses an earlier first-install flow once another committed, even after its disconnection', async () => {
+  it('cancels an earlier pending first-install flow once another commits', async () => {
     const h = await createHarness()
     const earlier = await begin(h)
     const view = await install(h)
-    h.fake.on('auth.revoke', { body: { ok: true, revoked: true } })
-    const input = { ...view, actorUserId: ACTOR.userId }
-    expect((await h.slack.disconnect(input)).status).toBe('ok')
     h.fake.on('oauth.v2.access', oauthAccess())
     expect(await complete(h, earlier)).toEqual({ status: 'permanent', code: 'flow_invalid' })
-    expect(await h.slack.installation(ACTOR.orgId)).toBeNull()
     expect(h.fake.of('oauth.v2.access')).toHaveLength(1)
+    expect((await h.slack.installation(ACTOR.orgId))?.installationId).toBe(view.installationId)
   })
 
   it('persists no provider text that echoes the credential', async () => {
@@ -227,9 +224,22 @@ describe('installation flow', () => {
     const dump = dumpSlackTables(h.sqlite)
     expect(dump).not.toContain(GENERATED.botCredential)
     expect(dump).not.toContain('extra:scope')
+  })
+
+  it.each([
+    ['bot credential', GENERATED.botCredential],
+    ['client credential', GENERATED.clientCredential],
+    ['authorization code', 'install-code'],
+  ])('refuses provider metadata that echoes the %s', async (_, secret) => {
+    const h = await createHarness()
     const state = await begin(h)
-    h.fake.on('oauth.v2.access', oauthAccess({ team: { id: 'T1', name: GENERATED.botCredential } }))
+    h.fake.on('oauth.v2.access', oauthAccess({ team: { id: 'T1', name: `Team ${secret}` } }))
     expect(await complete(h, state)).toEqual({ status: 'permanent', code: 'invalid_response' })
-    expect(dumpSlackTables(h.sqlite)).not.toContain(GENERATED.botCredential)
+    const dump = dumpSlackTables(h.sqlite)
+    for (const value of [GENERATED.botCredential, GENERATED.clientCredential, 'install-code'])
+      expect(dump).not.toContain(value)
+    expect(h.sqlite.prepare('SELECT count(*) AS n FROM slack_installations').get()).toEqual({
+      n: 0,
+    })
   })
 })

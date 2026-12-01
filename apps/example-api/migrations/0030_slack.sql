@@ -56,6 +56,7 @@ CREATE TABLE slack_oauth_transactions (
   installation_id TEXT,
   generation INTEGER CHECK (generation IS NULL OR (typeof(generation) = 'integer' AND generation BETWEEN 1 AND 9007199254740991)),
   expected_team_id TEXT CHECK (expected_team_id IS NULL OR (typeof(expected_team_id) = 'text' AND length(expected_team_id) BETWEEN 1 AND 64 AND expected_team_id NOT GLOB '*[^A-Z0-9]*')),
+  consumed_at INTEGER CHECK (consumed_at IS NULL OR (typeof(consumed_at) = 'integer' AND consumed_at BETWEEN 0 AND 9007199254740991)),
   CHECK ((installation_id IS NULL) = (generation IS NULL) AND (installation_id IS NULL) = (expected_team_id IS NULL)),
   CHECK (purpose <> 'user_link' OR (nonce_hash IS NOT NULL AND installation_id IS NOT NULL)),
   CHECK (purpose <> 'installation' OR nonce_hash IS NULL),
