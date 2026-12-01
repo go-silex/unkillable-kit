@@ -92,6 +92,11 @@ function testReferences(path: string): boolean {
   })
 }
 
+function quoteReasonValue(value: string): string {
+  // The legacy Actions runner command parser looks for ##[ anywhere on a log line.
+  return JSON.stringify(value).replaceAll('#', '\\u0023')
+}
+
 function exceptionsFile(): string {
   const zones = JSON.parse(readFileSync(join(root, 'config/kit/zero-edit-zones.json'), 'utf8'))
   return zones.exceptions_file || 'config/product/zero-edit-exceptions.json'
@@ -123,7 +128,7 @@ function productExceptionReason(): string | undefined {
       firstMatch ??= value
   }
   if (firstMatch !== undefined)
-    return `zero-edit exception covers tooling: ${JSON.stringify(firstMatch)}`
+    return `zero-edit exception covers tooling: ${quoteReasonValue(firstMatch)}`
 }
 
 function productPushReason(paths: string[]): string | undefined {
@@ -134,17 +139,17 @@ function productPushReason(paths: string[]): string | undefined {
   for (const path of paths) {
     if (path === 'config/product/inheritance.json' || path === zones.exceptions_file) continue
     if (zones.protected_prefixes.some((prefix: string) => path.startsWith(prefix)))
-      return `protected Kit prefix: ${JSON.stringify(path)}`
+      return `protected Kit prefix: ${quoteReasonValue(path)}`
     const tooling = toolingPathReason(path)
     if (tooling !== undefined) return tooling
     if (!(/^apps\/[^/]+\/src\//.test(path) || path.startsWith('docs/product/')))
-      return `outside apps/*/src/ and docs/product/: ${JSON.stringify(path)}`
+      return `outside apps/*/src/ and docs/product/: ${quoteReasonValue(path)}`
   }
 }
 
 function toolingPathReason(path: string): string | undefined {
-  if (isToolingInput(path)) return `tooling input: ${JSON.stringify(path)}`
-  if (testReferences(path)) return `tooling self-test reference: ${JSON.stringify(path)}`
+  if (isToolingInput(path)) return `tooling input: ${quoteReasonValue(path)}`
+  if (testReferences(path)) return `tooling self-test reference: ${quoteReasonValue(path)}`
 }
 
 function kitReason(paths: string[]): string | undefined {
@@ -181,12 +186,12 @@ function productPullRequestReason(paths: string[], base: string, head: string): 
   }
   for (const path of paths) {
     if (!productOwnedPath(path, kitApps, isProductApp))
-      return `not Product-owned: ${JSON.stringify(path)}`
-    if (productInputs.includes(path)) return `Product self-test input: ${JSON.stringify(path)}`
-    if (path === exceptions) return `zero-edit exceptions file: ${JSON.stringify(path)}`
+      return `not Product-owned: ${quoteReasonValue(path)}`
+    if (productInputs.includes(path)) return `Product self-test input: ${quoteReasonValue(path)}`
+    if (path === exceptions) return `zero-edit exceptions file: ${quoteReasonValue(path)}`
     if (/^apps\/[^/]+\/package\.json$/.test(path))
-      return `Product App manifest: ${JSON.stringify(path)}`
-    if (testReferences(path)) return `tooling self-test reference: ${JSON.stringify(path)}`
+      return `Product App manifest: ${quoteReasonValue(path)}`
+    if (testReferences(path)) return `tooling self-test reference: ${quoteReasonValue(path)}`
   }
 }
 
@@ -259,7 +264,8 @@ function select(args: string[], prePush = false): Selection {
   ).trim()
   const product = /^mode=product identity=/.test(identity)
   if (!/^mode=(?:product|kit) identity=/.test(identity)) throw new Error('unknown tree identity')
-  if (mainPush && !product) return { run: true, reason: 'Kit push to refs/heads/main' }
+  if (mainPush && !product)
+    return { run: true, reason: `Kit push to ${quoteReasonValue('refs/heads/main')}` }
   const { mergeBase, headSha } = mergeRange(base, head)
   const paths = [
     ...committedPaths(root, mergeBase, headSha),
@@ -371,7 +377,7 @@ function pushRefReason(destination: string, deleted: boolean): string {
     : destination.startsWith('refs/heads/')
       ? 'new branch'
       : 'new ref'
-  return `${action}: ${JSON.stringify(destination)}`
+  return `${action}: ${quoteReasonValue(destination)}`
 }
 
 function selectPushBase(base: string, local: string, destination: string): Selection {

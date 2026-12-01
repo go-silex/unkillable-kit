@@ -516,6 +516,15 @@ try {
     'run',
     'tooling input: "packages/db/kit-schema/0001_init.sql"',
   )
+  const markerName = '##[fixture]::notes.md'
+  const markerPath = join('docs', 'kit', markerName)
+  put(markerPath, 'log quoting fixture')
+  assertDecision(
+    selectResult('--base', sourceHead, '--head', sourceHead),
+    'run',
+    `tooling input: "${join('docs', 'kit', '\\u0023\\u0023[fixture]::notes.md')}"`,
+  )
+  rmSync(join(root, markerPath))
   git('checkout', '-q', originalBranch)
   assert.equal(select('--base', head, '--head', base), 0, 'head mismatch runs')
   put('apps/example-web/src/page.ts', 'app change')
@@ -547,7 +556,7 @@ try {
   const newBranch = update(head, 'refs/heads/topic', '0'.repeat(40))
   assertDecision(pushResult(newBranch), 'run', 'new branch: "refs/heads/topic"')
   assertDecision(
-    pushResult(newBranch + update(head, 'refs/heads/another-new', '0'.repeat(40))),
+    pushResult(newBranch + update(head, join('refs', 'heads', 'another-new'), '0'.repeat(40))),
     'run',
     'new branch: "refs/heads/topic"',
   )
@@ -661,6 +670,18 @@ try {
     head = commit(path)
     assert.equal(select('--base', previous, '--head', head), 0, path)
   }
+  // The predecessor selects tooling before the independently checked staging base fails.
+  git('update-ref', 'refs/remotes/origin/staging', unrelated)
+  const laterBaseFailure = pushResult(update(head, 'refs/heads/topic', base))
+  assert.equal(laterBaseFailure.status, 0)
+  assert.equal(laterBaseFailure.stdout, '', laterBaseFailure.stderr)
+  assert.ok(
+    laterBaseFailure.stderr.startsWith(
+      `tooling lane: run (selection failed: Command failed: git merge-base --is-ancestor ${unrelated} ${head}`,
+    ),
+    laterBaseFailure.stderr,
+  )
+  git('update-ref', 'refs/remotes/origin/staging', base)
   git('update-ref', 'refs/remotes/origin/main', head)
   assert.equal(
     push(update(head, 'refs/heads/staging', base)),
@@ -926,6 +947,17 @@ try {
     JSON.stringify({ version: 1, exceptions: [{ path: 'scripts/kit/helper.sh' }] }),
   )
   assert.equal(select(...productArgs), 0, 'tooling exception runs')
+  put(
+    'config/product/zero-edit-exceptions.json',
+    JSON.stringify({ version: 1, exceptions: [{ path: 'scripts/kit/helper.sh' }, { path: '' }] }),
+  )
+  const laterExceptionFailure = selectResult(...productArgs)
+  assert.equal(laterExceptionFailure.status, 0)
+  assert.equal(laterExceptionFailure.stdout, '', laterExceptionFailure.stderr)
+  assert.equal(
+    laterExceptionFailure.stderr,
+    'tooling lane: run (selection failed: invalid product exception path)\n',
+  )
   put(
     'config/product/zero-edit-exceptions.json',
     JSON.stringify({ version: 1, exceptions: [{ path: 'scripts' }] }),
