@@ -20,8 +20,8 @@
 - Kit CD (`scripts/kit/cf-builds/*`) requires CI-gated `deploy/main` and always uses
   `--env production`; copying it to Product `staging` writes **production** D1.
 - Product `apps/<product>-*` owns `[env.staging]` and `[env.production]` (new files,
-  zero-edit). Product PRs land on `main`; optional staging CD pins `staging` from
-  `deploy/main`, not a second landing branch.
+  zero-edit). For PR targets and CD, see [§4](#4-git--wrangler--cd) and the
+  Product's deployment contract.
 
 Provisioning kit example staging is **B4**. Products do not wait — they add `[env.staging]` in **product** wrangler and **product** CD.
 

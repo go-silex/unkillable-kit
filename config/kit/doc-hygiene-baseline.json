@@ -62,7 +62,7 @@
   "docs/kit/environments.md": {
     "overLimitLines": 1,
     "maxLineBytes": 421,
-    "fileBytes": 15532
+    "fileBytes": 15514
   },
   "docs/kit/kit-schema-sync.md": {
     "overLimitLines": 3,
@@ -82,7 +82,7 @@
   "docs/kit/processes/dev-process.md": {
     "overLimitLines": 11,
     "maxLineBytes": 711,
-    "fileBytes": 19886
+    "fileBytes": 19736
   },
   "docs/kit/product-consumer-contract.md": {
     "overLimitLines": 114,

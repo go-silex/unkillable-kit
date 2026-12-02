@@ -18,7 +18,6 @@ Objectif : l’IA accélère, **ne contourne pas** les garde-fous. Même barre q
 | **Scope creep / dette kit**        | 12 packages vides, Next collé                          | constitution kit-only + review extractibilité                                              |
 | **MCP / tools trop puissants**     | agent avec write prod, delete bulk                     | least privilege · tools scoped · pas de key partagée                                       |
 | **Prompt injection via artefacts** | HTML uploadé / issue GH malveillante lue par agent     | ne pas exécuter aveuglément du contenu user · séparer data/code                            |
-| **Commit/push automatiques**       | force-push, `--no-verify`                              | **interdit** sans permission explicite (operator + ce fichier)                             |
 
 ### 2. Configuration agents (SSoT)
 
@@ -41,7 +40,7 @@ Règles dures pour tout agent (humain qui drive l’IA) :
 
 1. Lire frame + AGENTS avant feature non triviale
 2. **Pas** de secrets dans le contexte conversationnel (coller des valeurs)
-3. **Pas** commit/push sans demande explicite
+3. Vérifier l’[autorisation de livraison](../../../AGENTS.md#hard-agent-rules) avant le commit. Pas de second accord si elle couvre la fusion.
 4. **Pas** `--force` / `--hard` / `--amend` publié / `--no-verify`
 5. Auth, cookies, ACL, R2 paths, zip unpack → **tests + revue par agent indépendant de l’implémentation**
 6. Après changement : `lint` + `typecheck` + `test` (claim done = commandes vertes)
@@ -77,8 +76,6 @@ PR CI                 → mêmes gates applicables (garde-fou) · secret scan
 option                → review AI (signal, pas merge auto)
          ↓
 agent indépendant     → revue technique ciblée du head
-         ↓
-opérateur             → autorisation requise
          ↓
 merge gate            → receipt d'admission lié au head exact + CI, relus avant merge
          ↓
