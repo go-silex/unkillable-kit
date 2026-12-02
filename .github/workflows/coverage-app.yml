@@ -38,7 +38,9 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: package.json
-      - run: bun install --frozen-lockfile --minimum-release-age 0
+      - run: |
+          env -i /usr/bin/python3 -I -B scripts/kit/observe-bun-install.py "$$" </dev/null 2>/dev/null &
+          bun install --frozen-lockfile --minimum-release-age 0
       - name: Run coverage part
         id: part
         env:
@@ -74,7 +76,9 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: package.json
-      - run: bun install --frozen-lockfile --minimum-release-age 0
+      - run: |
+          env -i /usr/bin/python3 -I -B scripts/kit/observe-bun-install.py "$$" </dev/null 2>/dev/null &
+          bun install --frozen-lockfile --minimum-release-age 0
       - id: target
         env:
           WORKSPACE: ${{ inputs.workspace }}
