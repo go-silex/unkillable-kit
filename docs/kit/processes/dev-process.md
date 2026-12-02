@@ -40,7 +40,7 @@ Règles dures pour tout agent (humain qui drive l’IA) :
 
 1. Lire frame + AGENTS avant feature non triviale
 2. **Pas** de secrets dans le contexte conversationnel (coller des valeurs)
-3. Vérifier l’[autorisation de livraison](../../../AGENTS.md#hard-agent-rules) avant le commit. Pas de second accord si elle couvre la fusion.
+3. Vérifier l’[autorisation](../../../AGENTS.md#hard-agent-rules) avant commit et admission. Un accord couvrant la fusion suffit.
 4. **Pas** `--force` / `--hard` / `--amend` publié / `--no-verify`
 5. Auth, cookies, ACL, R2 paths, zip unpack → **tests + revue par agent indépendant de l’implémentation**
 6. Après changement : `lint` + `typecheck` + `test` (claim done = commandes vertes)
