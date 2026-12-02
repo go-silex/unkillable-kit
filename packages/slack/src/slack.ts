@@ -8,6 +8,7 @@ import { slackDrizzleSchema } from './drizzle-schema'
 import { permanent } from './failures'
 import { resolveIdentity, userInput } from './identity'
 import { unlinkUser } from './link'
+import { mentionOnChannel } from './mention'
 import { createSlackJwks } from './oidc'
 import { postMessage } from './post'
 import { installationByOrg, type SlackContext, toView } from './store'
@@ -54,5 +55,6 @@ export function createSlack(options: SlackOptions): Slack {
     listChannels: (input) => listChannels(ctx, input),
     checkChannel: (input) => checkChannel(ctx, input),
     postMessage: (input) => postMessage(ctx, input),
+    mentionOnChannel: (input) => mentionOnChannel(ctx, input),
   }
 }

@@ -15,7 +15,7 @@ import { notificationsDogfoodRegistry as registry } from '../lib/notifications-d
 import { slackFor, slackOrigin, writeSlackAudit } from '../lib/slack-app'
 import { flaggedDestinationIds } from '../lib/slack-destinations'
 import { notificationMessages } from '../messages'
-import { findBaUserById } from '../repos/users'
+import { findBaUserById, findOrgMemberUser } from '../repos/users'
 import { createAppNotificationPersistencePorts } from '../services/notifications/app'
 import { notificationSourcePath } from '../services/notifications/inbox'
 import type { DeliveryAttemptResult } from './types'
@@ -137,6 +137,7 @@ function gate(db: KitDb, ref: DeliveryRef, row: DeliveryRow) {
 }
 
 async function post(
+  db: KitDb,
   env: Env,
   ref: DeliveryRef,
   row: DeliveryRow,
@@ -162,7 +163,11 @@ async function post(
       }
     : { kind: 'channel' as const, slackChannelId: slackChannelId ?? '' }
   const slack = await slackFor(env, ref.orgId, (event) => writeSlackAudit(env, event))
-  const result = await createSlackNotificationChannel({ slack, allowedAppOrigins: [origin] }).send({
+  const result = await createSlackNotificationChannel({
+    slack,
+    allowedAppOrigins: [origin],
+    readAppUser: (input) => findOrgMemberUser(db, input.orgId, input.userId),
+  }).send({
     orgId: ref.orgId,
     deliveryId: ref.id,
     installationId: installation.id,
@@ -199,5 +204,5 @@ export async function sendSlackAttempt(
   if (ref.kind === 'organization' && !slackChannelId) return skipped('destination_invalid')
   const user = row.userId ? await findBaUserById(db, row.userId) : null
   if (ref.kind === 'user' && !user) return skipped('identity_unavailable')
-  return post(env, ref, row, installation, user, slackChannelId)
+  return post(db, env, ref, row, installation, user, slackChannelId)
 }

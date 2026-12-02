@@ -1,12 +1,16 @@
 import type { Channel, ChannelResult } from '@kit/notifications'
+import { parseOrganizationMention, type SlackOrganizationMention } from './mention'
 import type {
   Slack,
   SlackAddress,
+  SlackAppUser,
   SlackBlock,
   SlackMessage,
   SlackOutcome,
   SlackText,
 } from './types'
+
+export type { SlackOrganizationMention }
 
 const BUDGET_SECONDS = 86_400
 const SECTION_MAX = 3_000
@@ -196,18 +200,43 @@ function fromOutcome(outcome: SlackOutcome<unknown>): ChannelResult {
     : { status: 'retryable', code: outcome.code, retryAfterSeconds: hint }
 }
 
+type ChannelOptions = Readonly<{
+  slack: Pick<Slack, 'postMessage'> & Partial<Pick<Slack, 'mentionOnChannel'>>
+  allowedAppOrigins: readonly string[]
+  readAppUser?: (input: Readonly<{ orgId: string; userId: string }>) => Promise<SlackAppUser | null>
+}>
+
+async function deliverMention(options: ChannelOptions, input: unknown): Promise<ChannelResult> {
+  const parsed = parseOrganizationMention(input)
+  const mention = options.slack.mentionOnChannel
+  if (!(parsed && mention && options.readAppUser)) return permanent('payload_invalid')
+  const user = await options.readAppUser({ orgId: parsed.orgId, userId: parsed.userId })
+  if (!user || user.id !== parsed.userId) return permanent('identity_unavailable')
+  return fromOutcome(
+    await mention({
+      orgId: parsed.orgId,
+      installationId: parsed.installationId,
+      generation: parsed.generation,
+      channelId: parsed.channelId,
+      user,
+      text: parsed.text,
+      link: parsed.link,
+      allowedAppOrigins: options.allowedAppOrigins,
+    }),
+  )
+}
+
 /**
  * Maps one Slack post to the shared Channel result. It does not retry, sleep or clamp a hint
  * inside the budget. A hint past 86 400 s is the ADR-0020 budget code, with no send.
+ * An Organization mention is a separate input; a post without one keeps the legacy wire.
  */
 export function createSlackNotificationChannel(
-  options: Readonly<{
-    slack: Pick<Slack, 'postMessage'>
-    allowedAppOrigins: readonly string[]
-  }>,
-): Channel<SlackNotificationDelivery> {
+  options: ChannelOptions,
+): Channel<SlackNotificationDelivery | SlackOrganizationMention> {
   return {
     async send(input) {
+      if ('kind' in input || 'userId' in input) return deliverMention(options, input)
       const { href, label } = input.message.link
       if (!allowedLink(href, options.allowedAppOrigins)) return permanent('payload_invalid')
       const message = withLink(input.message.message, href, label)

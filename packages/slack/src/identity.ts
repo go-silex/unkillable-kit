@@ -203,3 +203,92 @@ export async function resolveIdentity(
   if (hinted) return hinted
   return lookup(ctx, access, subject)
 }
+
+function activeHuman(user: SlackUserBody, teamId: string, slackUserId: string) {
+  return (
+    user.id === slackUserId &&
+    user.team_id === teamId &&
+    !user.deleted &&
+    !user.is_bot &&
+    !user.is_app_user
+  )
+}
+
+async function confirmActive(
+  ctx: SlackContext,
+  access: BotAccess,
+  slackUserId: string,
+): Promise<SlackOutcome<boolean>> {
+  const response = await botCall(ctx, access, 'users.info', { form: { user: slackUserId } })
+  if (response.kind === 'error' && GONE.has(response.error)) return { status: 'ok', value: false }
+  const result = settle(response)
+  if (result.status !== 'ok') return result
+  const body = slackUser.safeParse(result.value)
+  if (!body.success) return invalidResponse
+  return { status: 'ok', value: activeHuman(body.data.user, access.row.teamId, slackUserId) }
+}
+
+export type MentionIdentity = Readonly<{ kind: 'token'; slackUserId: string } | { kind: 'absent' }>
+
+async function emailMention(
+  ctx: SlackContext,
+  access: BotAccess,
+  user: SlackUser,
+): Promise<SlackOutcome<MentionIdentity>> {
+  if ((user.email?.length ?? 0) > 320) return permanent('destination_invalid')
+  const raw = user.email?.trim() ?? ''
+  if (raw === '' || user.emailVerified !== true) {
+    await dropEmailHint(ctx, access, user.id)
+    return { status: 'ok', value: { kind: 'absent' } }
+  }
+  const email = normalizeEmail(raw)
+  const subject: Subject = {
+    userId: user.id,
+    email,
+    fingerprint: await sha256Hex(
+      ctx.options.crypto,
+      JSON.stringify([access.ref.orgId, access.ref.installationId, user.id, email]),
+    ),
+  }
+  const hinted = await revalidateHint(ctx, access, subject)
+  if (hinted?.status === 'ok')
+    return { status: 'ok', value: { kind: 'token', slackUserId: hinted.value } }
+  if (hinted) return hinted
+  return confirmedLookup(ctx, access, subject)
+}
+
+async function confirmedLookup(
+  ctx: SlackContext,
+  access: BotAccess,
+  subject: Subject,
+): Promise<SlackOutcome<MentionIdentity>> {
+  const found = await lookup(ctx, access, subject)
+  if (found.status !== 'ok') return found
+  if (found.value.kind !== 'linked') return { status: 'ok', value: { kind: 'absent' } }
+  const confirmed = await confirmHint(ctx, access, subject, found.value.slackUserId)
+  if (confirmed.status !== 'ok') return confirmed
+  if (!confirmed.value) {
+    await dropEmailHint(ctx, access, subject.userId)
+    return { status: 'ok', value: { kind: 'absent' } }
+  }
+  return { status: 'ok', value: { kind: 'token', slackUserId: found.value.slackUserId } }
+}
+
+/** OIDC wins. A rejection does not fall through to email. Both branches call `users.info`. */
+export async function resolveMentionIdentity(
+  ctx: SlackContext,
+  access: BotAccess,
+  user: SlackUser,
+): Promise<SlackOutcome<MentionIdentity>> {
+  const [link] = await ctx.db
+    .select({ slackUserId: slackUserLinks.slackUserId })
+    .from(slackUserLinks)
+    .where(owned(slackUserLinks, access, user.id))
+    .limit(1)
+  if (!link) return emailMention(ctx, access, user)
+  const confirmed = await confirmActive(ctx, access, link.slackUserId)
+  if (confirmed.status !== 'ok') return confirmed
+  return confirmed.value
+    ? { status: 'ok', value: { kind: 'token', slackUserId: link.slackUserId } }
+    : { status: 'ok', value: { kind: 'absent' } }
+}
