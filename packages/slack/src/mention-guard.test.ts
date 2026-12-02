@@ -29,7 +29,7 @@ async function ready() {
   return { ...h, ref }
 }
 
-function link(h: Awaited<ReturnType<typeof ready>>, slackUserId = 'UOIDC') {
+function link(h: Awaited<ReturnType<typeof ready>>, slackUserId = 'UOIDC', userId = ACTOR.userId) {
   h.sqlite
     .prepare(
       'INSERT INTO slack_user_links (installation_id, org_id, user_id, team_id, issuer, subject, slack_user_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
@@ -37,7 +37,7 @@ function link(h: Awaited<ReturnType<typeof ready>>, slackUserId = 'UOIDC') {
     .run(
       h.ref.installationId,
       ACTOR.orgId,
-      ACTOR.userId,
+      userId,
       'T1',
       'https://slack.com',
       slackUserId,
@@ -244,5 +244,45 @@ describe('mention guards', () => {
     expect(posted.channel).toBe('C123')
     expect(JSON.stringify(posted)).not.toContain(email)
     expect(JSON.stringify(posted)).not.toContain('G024BE91L')
+  })
+  it('mentions the member checked before a later id swap', async () => {
+    const h = await ready()
+    link(h)
+    link(h, 'UOTHER', 'user-b')
+    const body = { id: member.id, email, emailVerified: true, name: 'Ada' }
+    const payload = {
+      orgId: h.ref.orgId,
+      installationId: h.ref.installationId,
+      generation: h.ref.generation,
+      channelId: 'C123',
+      userId: member.id,
+      readAppUser: async () => body,
+      text: 'A task is waiting',
+      link: { href: `${origin}/items/1`, label: 'Open' },
+      allowedAppOrigins: [origin],
+    }
+    h.fake.on('conversations.info', () => {
+      body.id = 'user-b'
+      return {
+        body: {
+          ok: true,
+          channel: {
+            id: 'C123',
+            is_private: false,
+            is_archived: false,
+            is_channel: true,
+            is_group: false,
+            is_im: false,
+            is_mpim: false,
+          },
+        },
+      }
+    })
+    h.fake.on('users.info', (call) => slackUser(String(call.form?.user)))
+    h.fake.on('chat.postMessage', delivered)
+    expect((await h.slack.mentionOnChannel(payload)).status).toBe('ok')
+    const posted = JSON.stringify(h.fake.of('chat.postMessage')[0]?.json)
+    expect(posted).toContain('<@UOIDC>')
+    expect(posted).not.toContain('<@UOTHER>')
   })
 })

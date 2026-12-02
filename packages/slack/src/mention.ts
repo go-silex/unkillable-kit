@@ -211,14 +211,21 @@ async function readMentionUser(
   href: string,
 ): Promise<SlackOutcome<SlackAppUser>> {
   const user = await input.readAppUser({ orgId: input.orgId, userId: input.userId })
-  if (!user || user.id !== input.userId || !isAppUserId(user.id))
+  if (!user) return permanent('identity_unavailable')
+  const member = {
+    id: user.id,
+    email: user.email,
+    emailVerified: user.emailVerified,
+    name: user.name,
+  }
+  if (member.id !== input.userId || !isAppUserId(member.id))
     return permanent('identity_unavailable')
   if (
-    user.email &&
-    (leaks(user.email, input.text, input.link.label) || linkCarriesEmail(user.email, href))
+    member.email &&
+    (leaks(member.email, input.text, input.link.label) || linkCarriesEmail(member.email, href))
   )
     return permanent('payload_invalid')
-  return { status: 'ok', value: user }
+  return { status: 'ok', value: member }
 }
 
 function linkCarriesEmail(email: string, href: string): boolean {
