@@ -7,6 +7,7 @@ const origin = 'https://app.example.test'
 const email = 'member@example.test'
 const member: SlackAppUser = { id: ACTOR.userId, email, emailVerified: true, name: 'Ada' }
 const delivered = { body: { ok: true, channel: 'C123', ts: '1712345678.012345' } }
+const typeFlags = { is_channel: true, is_group: false, is_im: false, is_mpim: false }
 
 function slackUser(id: string, profileEmail?: string, patch: Record<string, unknown> = {}) {
   return {
@@ -42,7 +43,7 @@ function mention(
   h.fake.on('conversations.info', {
     body: {
       ok: true,
-      channel: { id: channelId, name: 'general', is_private: false, is_archived: false, ...flags },
+      channel: { id: channelId, is_private: false, is_archived: false, ...typeFlags, ...flags },
     },
   })
   return h.slack.mentionOnChannel({

@@ -51,14 +51,17 @@ function mention(
   h: Awaited<ReturnType<typeof ready>>,
   channelId = 'C123',
   flags: Record<string, boolean> = {},
+  loose = false,
 ) {
   const before = h.fake.calls.length
-  h.fake.on('conversations.info', {
-    body: {
-      ok: true,
-      channel: { id: channelId, name: 'general', is_private: false, is_archived: false, ...flags },
-    },
-  })
+  const channel = {
+    id: channelId,
+    is_private: false,
+    is_archived: false,
+    ...(loose ? {} : { is_channel: true, is_group: false, is_im: false, is_mpim: false }),
+    ...flags,
+  }
+  h.fake.on('conversations.info', { body: { ok: true, channel } })
   return h.slack.mentionOnChannel({
     orgId: h.ref.orgId,
     installationId: h.ref.installationId,
@@ -120,5 +123,67 @@ describe('mention guards', () => {
     const posted = h.fake.of('chat.postMessage').at(-1)?.json
     expect(JSON.stringify(posted)).not.toContain('<@')
     expect(JSON.stringify(posted)).toContain('Ada')
+  })
+
+  it('refuses a destination whose type flags are missing', async () => {
+    const h = await ready()
+    link(h)
+    expect(await mention(h, 'G024BE91L', {}, true)).toMatchObject({
+      status: 'retryable',
+      code: 'invalid_response',
+    })
+    expect(h.fake.of('users.info')).toHaveLength(0)
+    expect(h.fake.of('chat.postMessage')).toHaveLength(0)
+  })
+
+  it('does not post when users.info returns a channel id for a user candidate', async () => {
+    const h = await ready()
+    link(h)
+    h.fake.on('users.info', slackUser('C123'))
+    h.fake.on('chat.postMessage', delivered)
+    expect(await mention(h)).toMatchObject({ status: 'retryable', code: 'invalid_response' })
+    expect(h.fake.of('chat.postMessage')).toHaveLength(0)
+  })
+
+  it('refuses an email hidden by nested percent-encoding', async () => {
+    const h = await ready()
+    const result = await h.slack.mentionOnChannel({
+      orgId: h.ref.orgId,
+      installationId: h.ref.installationId,
+      generation: h.ref.generation,
+      channelId: 'C123',
+      userId: member.id,
+      readAppUser: async () => member,
+      text: 'A task is waiting',
+      link: { href: `${origin}/u/member%40example%25252Etest`, label: 'Open' },
+      allowedAppOrigins: [origin],
+    })
+    expect(result).toEqual({ status: 'permanent', code: 'payload_invalid' })
+    expect(h.fake.of('chat.postMessage')).toHaveLength(0)
+  })
+
+  it('refuses extra fields on the public mention method', async () => {
+    const h = await ready()
+    let reads = 0
+    const result = await h.slack.mentionOnChannel({
+      orgId: h.ref.orgId,
+      installationId: h.ref.installationId,
+      generation: h.ref.generation,
+      channelId: 'C123',
+      userId: member.id,
+      readAppUser: async () => {
+        reads += 1
+        return member
+      },
+      text: 'A task is waiting',
+      link: { href: `${origin}/items/1`, label: 'Open' },
+      allowedAppOrigins: [origin],
+      blocks: [{ type: 'section' }],
+    } as never)
+    expect(result).toEqual({ status: 'permanent', code: 'payload_invalid' })
+    expect(reads).toBe(0)
+    expect(h.fake.of('chat.postMessage')).toHaveLength(0)
+    expect(h.fake.of('users.info')).toHaveLength(0)
+    expect(h.fake.of('conversations.info')).toHaveLength(0)
   })
 })

@@ -86,6 +86,7 @@ async function confirmHint(
   access: BotAccess,
   subject: Subject,
   slackUserId: string,
+  strict = false,
 ): Promise<SlackOutcome<boolean>> {
   const response = await botCall(ctx, access, 'users.info', { form: { user: slackUserId } })
   if (response.kind === 'error' && GONE.has(response.error)) return { status: 'ok', value: false }
@@ -93,6 +94,7 @@ async function confirmHint(
   if (result.status !== 'ok') return result
   const body = slackUser.safeParse(result.value)
   if (!body.success) return invalidResponse
+  if (strict && !/^[UW][A-Z0-9]{2,63}$/.test(body.data.user.id)) return invalidResponse
   const same =
     body.data.user.id === slackUserId &&
     judge(body.data.user, access.row.teamId, subject.email) === 'valid'
@@ -105,6 +107,7 @@ async function revalidateHint(
   access: BotAccess,
   subject: Subject,
   stopOnReject = false,
+  strict = false,
 ): Promise<SlackOutcome<string> | 'absent' | null> {
   const [hint] = await ctx.db
     .select()
@@ -119,7 +122,7 @@ async function revalidateHint(
     age >= 0 &&
     age < EMAIL_HINT_TTL_MS
   if (fresh) {
-    const confirmed = await confirmHint(ctx, access, subject, hint.slackUserId)
+    const confirmed = await confirmHint(ctx, access, subject, hint.slackUserId, strict)
     if (confirmed.status !== 'ok') return confirmed
     if (confirmed.value) return { status: 'ok', value: hint.slackUserId }
     if (stopOnReject) {
@@ -224,7 +227,7 @@ async function confirmActive(
   const result = settle(response)
   if (result.status !== 'ok') return result
   const body = slackUser.safeParse(result.value)
-  if (!body.success) return invalidResponse
+  if (!(body.success && /^[UW][A-Z0-9]{2,63}$/.test(body.data.user.id))) return invalidResponse
   return { status: 'ok', value: activeHuman(body.data.user, access.row.teamId, slackUserId) }
 }
 
@@ -250,7 +253,7 @@ async function emailMention(
       JSON.stringify([access.ref.orgId, access.ref.installationId, user.id, email]),
     ),
   }
-  const hinted = await revalidateHint(ctx, access, subject, true)
+  const hinted = await revalidateHint(ctx, access, subject, true, true)
   if (hinted === 'absent') return { status: 'ok', value: { kind: 'absent' } }
   if (hinted?.status === 'ok')
     return { status: 'ok', value: { kind: 'token', slackUserId: hinted.value } }
@@ -266,7 +269,7 @@ async function confirmedLookup(
   const found = await lookup(ctx, access, subject)
   if (found.status !== 'ok') return found
   if (found.value.kind !== 'linked') return { status: 'ok', value: { kind: 'absent' } }
-  const confirmed = await confirmHint(ctx, access, subject, found.value.slackUserId)
+  const confirmed = await confirmHint(ctx, access, subject, found.value.slackUserId, true)
   if (confirmed.status !== 'ok') return confirmed
   if (!confirmed.value) {
     await dropEmailHint(ctx, access, subject.userId)

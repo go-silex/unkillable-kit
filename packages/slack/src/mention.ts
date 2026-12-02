@@ -1,7 +1,7 @@
 import { normalizeEmail } from '@kit/auth'
 import * as z from 'zod'
 import { botCall, invalidResponse, openBot, settle } from './bot'
-import { checkChannel } from './channels'
+import { proveMentionChannel } from './channels'
 import { CHANNEL_ID, SLACK_ID } from './config'
 import { permanent } from './failures'
 import { resolveMentionIdentity } from './identity'
@@ -79,15 +79,16 @@ function decoded(value: string): string | null {
 
 function expansions(value: string): string[] {
   const out = [value.toLowerCase()]
-  const once = decoded(value)
-  if (!once) return out
-  out.push(once.toLowerCase())
-  const twice = decoded(once)
-  if (twice) out.push(twice.toLowerCase())
+  let current = value
+  let next = decoded(current)
+  while (next && next !== current && out.length <= value.length) {
+    out.push(next.toLowerCase())
+    current = next
+    next = decoded(current)
+  }
   return out
 }
 
-/** Literal email, `@` percent-encoding, and one or two successful decodes. */
 function leaks(email: string, ...parts: string[]): boolean {
   const needle = normalizeEmail(email)
   if (!needle.includes('@')) return false
@@ -225,26 +226,30 @@ function linkCarriesEmail(email: string, href: string): boolean {
   return leaks(email, href, url.pathname, url.hash, ...url.searchParams.values())
 }
 
-/**
- * Organization mention. The caller supplies an App user id and a reader, never a Slack id.
- * The reader runs before any Slack call. OIDC wins; a rejection does not fall through to email.
- */
+const MENTION_KEYS = new Set('allowedAppOrigins channelId generation installationId'.split(' '))
+for (const key of 'link orgId readAppUser text userId'.split(' ')) MENTION_KEYS.add(key)
+
+function exactMention(input: object): boolean {
+  const keys = Object.keys(input)
+  if (keys.length !== MENTION_KEYS.size || keys.some((key) => !MENTION_KEYS.has(key))) return false
+  const link = (input as { link?: unknown }).link
+  if (link === null || typeof link !== 'object') return false
+  const linkKeys = Object.keys(link)
+  return linkKeys.length === 2 && linkKeys.includes('href') && linkKeys.includes('label')
+}
 export async function mentionOnChannel(
   ctx: SlackContext,
   input: SlackMentionInput,
 ): Promise<SlackOutcome<SlackReceipt>> {
+  if (input === null || typeof input !== 'object' || !exactMention(input))
+    return permanent('payload_invalid')
   if (!(isAppUserId(input.userId) && CHANNEL_ID.test(input.channelId)))
     return permanent('payload_invalid')
   const href = serializedHref(input.link.href, input.allowedAppOrigins)
   if (!href) return permanent('payload_invalid')
   const user = await readMentionUser(input, href)
   if (user.status !== 'ok') return user
-  const destination = await checkChannel(ctx, {
-    orgId: input.orgId,
-    installationId: input.installationId,
-    generation: input.generation,
-    slackChannelId: input.channelId,
-  })
+  const destination = await proveMentionChannel(ctx, input)
   if (destination.status !== 'ok') return destination
   const access = await openBot(ctx, input)
   if (access.status !== 'ok') return access

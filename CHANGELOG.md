@@ -19,8 +19,9 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 - An Organization channel send can mention an App User (go-silex/unkillable-kit#424, ADR-0021
   amendment). The input carries the App user id only. The Package rereads the member before any
-  Slack call, refuses an IM or group DM, and calls `users.info` once. Only a `U` or `W` id becomes
-  a token. Absence posts the escaped name. A 429 posts nothing. Direct messages stay unchanged.
+  Slack call, refuses an IM, a group DM, or a destination that is not explicitly a channel, and
+  calls `users.info` once. Only a `U` or `W` id becomes a token. A nested email encoding, an extra
+  field, or a 429 posts nothing. Direct messages stay unchanged.
 
 - **Product action:** The `notifications` schema set adds `notification_retry_deadline`
   (`0031_notification_retry_deadline.sql`). A Product that already records that set must include
