@@ -80,11 +80,11 @@ function decoded(value: string): string | null {
 function expansions(value: string): string[] {
   const out = [value.toLowerCase()]
   let current = value
-  let next = decoded(current)
-  while (next && next !== current && out.length <= value.length) {
+  for (let i = 0; i < value.length; i += 1) {
+    const next = current.replace(/%(?:[0-9a-fA-F]{2})+/g, (run) => decoded(run) ?? run)
+    if (next === current) break
     out.push(next.toLowerCase())
     current = next
-    next = decoded(current)
   }
   return out
 }
@@ -237,30 +237,46 @@ function exactMention(input: object): boolean {
   const linkKeys = Object.keys(link)
   return linkKeys.length === 2 && linkKeys.includes('href') && linkKeys.includes('label')
 }
+
+function frozen(input: SlackMentionInput): SlackMentionInput {
+  return {
+    orgId: input.orgId,
+    installationId: input.installationId,
+    generation: input.generation,
+    channelId: input.channelId,
+    userId: input.userId,
+    text: input.text,
+    link: { href: input.link.href, label: input.link.label },
+    allowedAppOrigins: [...input.allowedAppOrigins],
+    readAppUser: input.readAppUser,
+  }
+}
+
 export async function mentionOnChannel(
   ctx: SlackContext,
   input: SlackMentionInput,
 ): Promise<SlackOutcome<SlackReceipt>> {
   if (input === null || typeof input !== 'object' || !exactMention(input))
     return permanent('payload_invalid')
-  if (!(isAppUserId(input.userId) && CHANNEL_ID.test(input.channelId)))
+  const request = frozen(input)
+  if (!(isAppUserId(request.userId) && CHANNEL_ID.test(request.channelId)))
     return permanent('payload_invalid')
-  const href = serializedHref(input.link.href, input.allowedAppOrigins)
+  const href = serializedHref(request.link.href, request.allowedAppOrigins)
   if (!href) return permanent('payload_invalid')
-  const user = await readMentionUser(input, href)
+  const user = await readMentionUser(request, href)
   if (user.status !== 'ok') return user
-  const destination = await proveMentionChannel(ctx, input)
+  const destination = await proveMentionChannel(ctx, request)
   if (destination.status !== 'ok') return destination
-  const access = await openBot(ctx, input)
+  const access = await openBot(ctx, request)
   if (access.status !== 'ok') return access
   const identity = await resolveMentionIdentity(ctx, access.value, user.value)
   if (identity.status !== 'ok') return identity
   const slackUserId = identity.value.kind === 'token' ? identity.value.slackUserId : null
   if (slackUserId !== null && !USER_ID.test(slackUserId)) return invalidResponse
-  const message = render(user.value, input, href, slackUserId)
+  const message = render(user.value, request, href, slackUserId)
   if (!message) return permanent('payload_invalid')
-  const sent = await postMention(ctx, access, input, message)
+  const sent = await postMention(ctx, access, request, message)
   if (sent.status !== 'ok') return sent
-  await ctx.emit(audit(input, slackUserId !== null))
+  await ctx.emit(audit(request, slackUserId !== null))
   return sent
 }

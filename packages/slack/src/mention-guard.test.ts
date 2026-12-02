@@ -186,4 +186,63 @@ describe('mention guards', () => {
     expect(h.fake.of('users.info')).toHaveLength(0)
     expect(h.fake.of('conversations.info')).toHaveLength(0)
   })
+
+  it('refuses an email hidden beside a literal percent', async () => {
+    const h = await ready()
+    const href = `${origin}/a/%25/member%40example%25252Etest`
+    const result = await h.slack.mentionOnChannel({
+      orgId: h.ref.orgId,
+      installationId: h.ref.installationId,
+      generation: h.ref.generation,
+      channelId: 'C123',
+      userId: member.id,
+      readAppUser: async () => member,
+      text: 'A task is waiting',
+      link: { href, label: 'Open' },
+      allowedAppOrigins: [origin],
+    })
+    expect(result).toEqual({ status: 'permanent', code: 'payload_invalid' })
+    expect(h.fake.of('chat.postMessage')).toHaveLength(0)
+  })
+
+  it('posts to the channel proved before a later mutation', async () => {
+    const h = await ready()
+    link(h)
+    const payload = {
+      orgId: h.ref.orgId,
+      installationId: h.ref.installationId,
+      generation: h.ref.generation,
+      channelId: 'C123',
+      userId: member.id,
+      readAppUser: async () => member,
+      text: 'A task is waiting',
+      link: { href: `${origin}/items/1`, label: 'Open' },
+      allowedAppOrigins: [origin],
+    }
+    h.fake.on('conversations.info', {
+      body: {
+        ok: true,
+        channel: {
+          id: 'C123',
+          is_private: false,
+          is_archived: false,
+          is_channel: true,
+          is_group: false,
+          is_im: false,
+          is_mpim: false,
+        },
+      },
+    })
+    h.fake.on('users.info', () => {
+      payload.channelId = 'G024BE91L'
+      payload.text = `reach ${email}`
+      return slackUser('UOIDC')
+    })
+    h.fake.on('chat.postMessage', delivered)
+    expect((await h.slack.mentionOnChannel(payload)).status).toBe('ok')
+    const posted = h.fake.of('chat.postMessage')[0]?.json as { channel?: string; text?: string }
+    expect(posted.channel).toBe('C123')
+    expect(JSON.stringify(posted)).not.toContain(email)
+    expect(JSON.stringify(posted)).not.toContain('G024BE91L')
+  })
 })
