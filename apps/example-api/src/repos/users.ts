@@ -141,3 +141,26 @@ export async function deleteBaUserCascade(db: Db, userId: string) {
   await db.delete(baAccount).where(eq(baAccount.userId, userId))
   await db.delete(baUser).where(eq(baUser.id, userId))
 }
+
+/** Member of this Organization only. A user of another Organization is not returned. */
+export async function findOrgMemberUser(db: Db, orgId: string, userId: string) {
+  const rows = await db
+    .select({
+      id: baUser.id,
+      email: baUser.email,
+      emailVerified: baUser.emailVerified,
+      name: baUser.name,
+    })
+    .from(baMember)
+    .innerJoin(baUser, eq(baMember.userId, baUser.id))
+    .where(
+      and(
+        eq(baMember.organizationId, orgId),
+        eq(baMember.userId, userId),
+        eq(baUser.disabled, false),
+      ),
+    )
+    .limit(1)
+  const row = rows[0]
+  return row?.id === userId ? row : null
+}

@@ -112,6 +112,18 @@ export type SlackAddress =
   | Readonly<{ kind: 'channel'; slackChannelId: string }>
   | Readonly<{ kind: 'user'; user: SlackUser }>
 export type SlackReceipt = Readonly<{ channelId: string; ts: string }>
+export type SlackAppUser = SlackUser & Readonly<{ name: string | null }>
+export type SlackMentionInput = SlackInstallationRef &
+  Readonly<{
+    channelId: string
+    userId: string
+    readAppUser: (
+      input: Readonly<{ orgId: string; userId: string }>,
+    ) => Promise<SlackAppUser | null>
+    text: string
+    link: Readonly<{ href: string; label: string }>
+    allowedAppOrigins: readonly string[]
+  }>
 export type SlackAuditAction =
   | 'slack.connected'
   | 'slack.disconnect_requested'
@@ -120,6 +132,8 @@ export type SlackAuditAction =
   | 'slack.auth_disabled'
   | 'slack.user_linked'
   | 'slack.user_unlinked'
+  | 'slack.user_mentioned'
+  | 'slack.mention_unavailable'
 export type SlackAuditEvent = Readonly<{
   action: SlackAuditAction
   orgId: string
@@ -211,4 +225,5 @@ export type Slack = Readonly<{
         message: SlackMessage
       }>,
   ): Promise<SlackOutcome<SlackReceipt>>
+  mentionOnChannel(input: SlackMentionInput): Promise<SlackOutcome<SlackReceipt>>
 }>

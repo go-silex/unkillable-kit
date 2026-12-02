@@ -195,3 +195,40 @@ export async function checkChannel(
   if (!usable(body.data.channel)) return permanent('destination_invalid')
   return { status: 'ok', value: toView(body.data.channel) }
 }
+
+const typedChannel = z.object({
+  id: z.string().regex(CHANNEL_ID),
+  is_archived: z.boolean(),
+  is_private: z.boolean(),
+  is_channel: z.boolean(),
+  is_group: z.boolean(),
+  is_im: z.boolean(),
+  is_mpim: z.boolean(),
+  is_member: z.boolean().optional(),
+})
+
+function mentionable(channel: z.infer<typeof typedChannel>, id: string) {
+  if (channel.id !== id) return 'invalid'
+  if (channel.is_im || channel.is_mpim || channel.is_archived) return 'refused'
+  if (!(channel.is_channel || channel.is_group)) return 'refused'
+  if (channel.is_private && channel.is_member !== true) return 'refused'
+  return 'ok'
+}
+
+/** Mention path only: a missing type flag is not proof the destination is a channel. */
+export async function proveMentionChannel(
+  ctx: SlackContext,
+  input: SlackInstallationRef & Readonly<{ channelId: string }>,
+): Promise<SlackOutcome<true>> {
+  const access = await openBot(ctx, input)
+  if (access.status !== 'ok') return access
+  const result = settle(
+    await botCall(ctx, access.value, 'conversations.info', { form: { channel: input.channelId } }),
+  )
+  if (result.status !== 'ok') return result
+  const body = z.object({ channel: typedChannel }).safeParse(result.value)
+  if (!body.success) return invalidResponse
+  const verdict = mentionable(body.data.channel, input.channelId)
+  if (verdict === 'ok') return { status: 'ok', value: true }
+  return verdict === 'invalid' ? invalidResponse : permanent('destination_invalid')
+}
