@@ -39,7 +39,7 @@ jobs:
         with:
           bun-version-file: package.json
       - run: |
-          env -i /usr/bin/python3 -I -B scripts/kit/observe-bun-install.py "$$" </dev/null 2>/dev/null &
+          env -i /usr/bin/python3 -I -B scripts/kit/observe-bun-install.py "$$" </dev/null >/dev/null 2>&1 &
           bun install --frozen-lockfile --minimum-release-age 0
       - name: Run coverage part
         id: part
@@ -77,7 +77,7 @@ jobs:
         with:
           bun-version-file: package.json
       - run: |
-          env -i /usr/bin/python3 -I -B scripts/kit/observe-bun-install.py "$$" </dev/null 2>/dev/null &
+          env -i /usr/bin/python3 -I -B scripts/kit/observe-bun-install.py "$$" </dev/null >/dev/null 2>&1 &
           bun install --frozen-lockfile --minimum-release-age 0
       - id: target
         env:

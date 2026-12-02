@@ -131,7 +131,7 @@ jobs:
       # Frozen install reproduces the reviewed lock regardless of its release age.
       - name: Install
         run: |
-          env -i /usr/bin/python3 -I -B scripts/kit/observe-bun-install.py "$$" </dev/null 2>/dev/null &
+          env -i /usr/bin/python3 -I -B scripts/kit/observe-bun-install.py "$$" </dev/null >/dev/null 2>&1 &
           bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install scripts/kit/ci-install.ts
       - name: Validate core
         run: |
@@ -171,7 +171,7 @@ jobs:
           bun-version-file: package.json
       - name: Install
         run: |
-          env -i /usr/bin/python3 -I -B scripts/kit/observe-bun-install.py "$$" </dev/null 2>/dev/null &
+          env -i /usr/bin/python3 -I -B scripts/kit/observe-bun-install.py "$$" </dev/null >/dev/null 2>&1 &
           bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install scripts/kit/ci-install.ts
       - name: Validate coverage group
         env:
@@ -301,7 +301,7 @@ jobs:
       - name: Install
         if: needs.coverage-plan.outputs.tooling == 'true' && matrix.shard.proof == ''
         run: |
-          env -i /usr/bin/python3 -I -B scripts/kit/observe-bun-install.py "$$" </dev/null 2>/dev/null &
+          env -i /usr/bin/python3 -I -B scripts/kit/observe-bun-install.py "$$" </dev/null >/dev/null 2>&1 &
           bun install --frozen-lockfile --minimum-release-age 0
       - name: Validate tooling
         if: needs.coverage-plan.outputs.tooling == 'true' && matrix.shard.proof == ''

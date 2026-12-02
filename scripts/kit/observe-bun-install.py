@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import select
+import stat
 import subprocess
 import sys
 import time
@@ -19,8 +20,23 @@ PROC = Path('/proc')
 OBSERVER = os.getpid()
 
 
-def emit(event, **fields):
-    print('[bun-install-probe] ' + json.dumps({'event': event, **fields}, separators=(',', ':')), flush=True)
+def emit(shell_fds, event, **fields):
+    line = ('[bun-install-probe] ' + json.dumps(
+        {'event': event, **fields}, separators=(',', ':')
+    ) + '\n').encode('ascii')
+    if len(line) > select.PIPE_BUF:
+        return False
+    # Never hold the step pipe while sampling. A full or gone pipe drops this line.
+    try:
+        fd = os.open('1', os.O_WRONLY | os.O_NONBLOCK, dir_fd=shell_fds)
+        try:
+            if stat.S_ISFIFO(os.fstat(fd).st_mode):
+                os.write(fd, line)
+        finally:
+            os.close(fd)
+    except OSError:
+        pass
+    return True
 
 
 def read(path):
@@ -97,15 +113,23 @@ def tcp_summary(pids):
     return {'total': len(sockets), 'sockets': sockets[:32]}
 
 
-def sample(shell, started):
+def sample(shell, shell_fds, started):
     processes = bun_tree(shell)
     pids = set(processes)
     locks = read(PROC / 'locks')
     waiters = sorted(pids.intersection(int(pid) for pid in re.findall(
         r'^\d+:\s+->\s+\S+\s+\S+\s+\S+\s+(\d+)\s', locks, re.M
     )))
-    emit('sample', seconds=round(time.monotonic() - started, 3), processes=list(processes.values()),
-         lock_waiters=waiters, tcp=tcp_summary(pids) if pids else None)
+    seconds = round(time.monotonic() - started, 3)
+    tcp = tcp_summary(pids) if pids else None
+    rows = list(processes.values())
+    if not emit(shell_fds, 'sample', seconds=seconds, processes=rows, lock_waiters=waiters, tcp=tcp):
+        if tcp is not None:
+            tcp['sockets'] = tcp['sockets'][:4]
+        if not emit(shell_fds, 'sample', seconds=seconds, processes=rows[:4],
+                    lock_waiters=waiters, tcp=tcp, truncated=True):
+            emit(shell_fds, 'sample-too-large', seconds=seconds, process_count=len(rows),
+                 tcp_count=tcp['total'] if tcp is not None else None)
 
 
 def main():
@@ -114,16 +138,21 @@ def main():
         return
     fd = os.pidfd_open(shell)
     try:
-        poll = select.poll()
-        poll.register(fd, select.POLLIN)
-        started = time.monotonic()
-        emit('start')
-        for offset in SAMPLES:
-            delay = max(0, math.ceil((started + offset - time.monotonic()) * 1000))
-            if poll.poll(delay):
-                return
-            sample(shell, started)
-        # Do not keep the step's output pipe open after the foreground exits.
+        shell_fds = os.open(PROC / str(shell) / 'fd', os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            poll = select.poll()
+            poll.register(fd, select.POLLIN)
+            started = time.monotonic()
+            emit(shell_fds, 'start')
+            for offset in SAMPLES:
+                delay = max(0, math.ceil((started + offset - time.monotonic()) * 1000))
+                if poll.poll(delay):
+                    return
+                sample(shell, shell_fds, started)
+        except Exception:
+            emit(shell_fds, 'observer-unavailable')
+        finally:
+            os.close(shell_fds)
     finally:
         os.close(fd)
 
@@ -132,5 +161,5 @@ if __name__ == '__main__':
     try:
         main()
     except Exception:
-        # Diagnostic failure cannot change the foreground command's result.
-        emit('observer-unavailable')
+        # Setup is best-effort; do not write to the step's inherited descriptors.
+        pass
