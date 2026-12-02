@@ -99,16 +99,13 @@ async function confirmHint(
   return { status: 'ok', value: same }
 }
 
-/**
- * A fresh hint (same generation and fingerprint, under 300 000 ms) is still revalidated before
- * use. An invalid or stale hint is dropped; `null` sends the caller to one fresh lookup.
- * An outage or 429 is returned as is: never a validation by default.
- */
+/** A fresh hint is revalidated. `stopOnReject` returns absence instead of a second lookup. */
 async function revalidateHint(
   ctx: SlackContext,
   access: BotAccess,
   subject: Subject,
-): Promise<SlackOutcome<string> | null> {
+  stopOnReject = false,
+): Promise<SlackOutcome<string> | 'absent' | null> {
   const [hint] = await ctx.db
     .select()
     .from(slackEmailMatches)
@@ -125,6 +122,10 @@ async function revalidateHint(
     const confirmed = await confirmHint(ctx, access, subject, hint.slackUserId)
     if (confirmed.status !== 'ok') return confirmed
     if (confirmed.value) return { status: 'ok', value: hint.slackUserId }
+    if (stopOnReject) {
+      await dropEmailHint(ctx, access, subject.userId)
+      return 'absent'
+    }
   }
   await dropEmailHint(ctx, access, subject.userId)
   return null
@@ -198,10 +199,9 @@ export async function resolveIdentity(
     ),
   }
   const hinted = await revalidateHint(ctx, access, subject)
-  if (hinted?.status === 'ok')
-    return { status: 'ok', value: { kind: 'linked', slackUserId: hinted.value, source: 'email' } }
-  if (hinted) return hinted
-  return lookup(ctx, access, subject)
+  if (hinted === 'absent' || hinted === null) return lookup(ctx, access, subject)
+  if (hinted.status !== 'ok') return hinted
+  return { status: 'ok', value: { kind: 'linked', slackUserId: hinted.value, source: 'email' } }
 }
 
 function activeHuman(user: SlackUserBody, teamId: string, slackUserId: string) {
@@ -250,7 +250,8 @@ async function emailMention(
       JSON.stringify([access.ref.orgId, access.ref.installationId, user.id, email]),
     ),
   }
-  const hinted = await revalidateHint(ctx, access, subject)
+  const hinted = await revalidateHint(ctx, access, subject, true)
+  if (hinted === 'absent') return { status: 'ok', value: { kind: 'absent' } }
   if (hinted?.status === 'ok')
     return { status: 'ok', value: { kind: 'token', slackUserId: hinted.value } }
   if (hinted) return hinted

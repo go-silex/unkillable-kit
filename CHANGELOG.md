@@ -18,9 +18,9 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   Products need no action; to adopt it, add `slack` to the `--modules` list of the schema sync.
 
 - An Organization channel send can mention an App User (go-silex/unkillable-kit#424, ADR-0021
-  amendment). The input carries the App user id only. The Package rereads the member, resolves an
-  OIDC link or a verified email, and calls `users.info` in that attempt. Absence posts the escaped
-  name. A 429 posts nothing. Direct messages and posts without a mention are unchanged.
+  amendment). The input carries the App user id only. The Package rereads the member before any
+  Slack call, refuses an IM or group DM, and calls `users.info` once. Only a `U` or `W` id becomes
+  a token. Absence posts the escaped name. A 429 posts nothing. Direct messages stay unchanged.
 
 - **Product action:** The `notifications` schema set adds `notification_retry_deadline`
   (`0031_notification_retry_deadline.sql`). A Product that already records that set must include

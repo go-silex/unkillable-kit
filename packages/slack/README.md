@@ -28,7 +28,7 @@ Server-only Slack capability for one deployment: an Organization connects one Sl
 - Email matching needs `emailVerified: true`. A match is a 300 s hint, revalidated with `users.info` before each use; an outage never counts as a validation.
 - `invalid_auth` suspends the installation as `disconnecting` with `auth_indeterminate` and keeps the envelope for an admin revocation. `token_revoked`, `account_inactive` and `token_expired` mark it `revoked` and drop the envelope.
 - Disconnection first marks the installation `disconnecting`, which disables sends: every bot call rechecks that its generation is still active, so an attempt already under way makes no further call. It then calls `auth.revoke`. Only `revoked: true` or a proven unusable credential deletes the installation and every pending flow of the Organization; an outage or inconclusive answer keeps it `disconnecting` until an admin retries. Nothing retries on its own.
-- An Organization mention is a separate channel input, not a `postMessage` field. It carries the App user id only. The Package rereads that member in the Organization, then resolves an OIDC link or, if there is none, a verified email. A rejected OIDC link does not fall through to email. Both branches call `users.info` once for the candidate; a 429, a malformed body or a network failure posts nothing. The Package builds the blocks, the `<@U…>` token and the deeplink. Caller text is escaped. A text, label or link that would contain the email is refused. Direct messages and posts without a mention are unchanged.
+- An Organization mention is a separate channel input, not a `postMessage` field. It carries the App user id only. `mentionOnChannel` rereads that member before any Slack call, refuses an IM or group DM, then resolves an OIDC link or a verified email. A rejected OIDC link does not fall through to email. A fresh hint that `users.info` rejects is not looked up again in that attempt. A 429, a malformed body or a network failure posts nothing. Only a revalidated `U` or `W` id becomes `<@U…>`. Caller text is escaped. A text, label or link that would contain the email, or a link whose percent-encoding does not decode, is refused. Direct messages and posts without a mention are unchanged.
 
 ## Known limits
 
@@ -36,7 +36,7 @@ Server-only Slack capability for one deployment: an Organization connects one Sl
 - A DM attempt whose email lookup is under way when the User's OIDC link commits may still address the email-matched Slack User; the next attempt uses the link.
 - If every key that sealed a `disconnecting` envelope is lost, the Package cannot revoke it (`secret_unavailable`). An operator revokes the App in Slack, then deletes the row.
 - The `openid`-only workspace claim is proven against the fake provider of the tests, not yet against a real Slack token (go-silex/unkillable-kit#419).
-- `users.info` and `chat.postMessage` are two calls. A deactivation between that answer and the post is not recalled.
+- `conversations.info`, `users.info` and `chat.postMessage` are separate calls. A deactivation between the identity answer and the post is not recalled.
 - A member who is not in the Organization is not mentioned and the send is `identity_unavailable`; the Package has no name to fall back to.
 
 ## Development

@@ -116,7 +116,10 @@ export type SlackAppUser = SlackUser & Readonly<{ name: string | null }>
 export type SlackMentionInput = SlackInstallationRef &
   Readonly<{
     channelId: string
-    user: SlackAppUser
+    userId: string
+    readAppUser: (
+      input: Readonly<{ orgId: string; userId: string }>,
+    ) => Promise<SlackAppUser | null>
     text: string
     link: Readonly<{ href: string; label: string }>
     allowedAppOrigins: readonly string[]

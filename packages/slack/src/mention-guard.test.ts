@@ -1,0 +1,124 @@
+import { describe, expect, it } from 'vitest'
+import { ACTOR, createHarness, install, T0 } from './test/harness'
+import type { SlackAppUser } from './types'
+
+const origin = 'https://app.example.test'
+const email = 'member@example.test'
+const member: SlackAppUser = { id: ACTOR.userId, email, emailVerified: true, name: 'Ada' }
+const delivered = { body: { ok: true, channel: 'C123', ts: '1712345678.012345' } }
+
+function slackUser(id: string, profileEmail = email) {
+  return {
+    body: {
+      ok: true,
+      user: {
+        id,
+        team_id: 'T1',
+        deleted: false,
+        is_bot: false,
+        is_app_user: false,
+        profile: { email: profileEmail },
+      },
+    },
+  }
+}
+
+async function ready() {
+  const h = await createHarness()
+  const ref = await install(h)
+  return { ...h, ref }
+}
+
+function link(h: Awaited<ReturnType<typeof ready>>, slackUserId = 'UOIDC') {
+  h.sqlite
+    .prepare(
+      'INSERT INTO slack_user_links (installation_id, org_id, user_id, team_id, issuer, subject, slack_user_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    )
+    .run(
+      h.ref.installationId,
+      ACTOR.orgId,
+      ACTOR.userId,
+      'T1',
+      'https://slack.com',
+      slackUserId,
+      slackUserId,
+      T0,
+      T0,
+    )
+}
+
+function mention(
+  h: Awaited<ReturnType<typeof ready>>,
+  channelId = 'C123',
+  flags: Record<string, boolean> = {},
+) {
+  const before = h.fake.calls.length
+  h.fake.on('conversations.info', {
+    body: {
+      ok: true,
+      channel: { id: channelId, name: 'general', is_private: false, is_archived: false, ...flags },
+    },
+  })
+  return h.slack.mentionOnChannel({
+    orgId: h.ref.orgId,
+    installationId: h.ref.installationId,
+    generation: h.ref.generation,
+    channelId,
+    userId: member.id,
+    readAppUser: async () => {
+      if (h.fake.calls.length !== before) throw new Error('reader after a provider call')
+      return member
+    },
+    text: 'A task is waiting',
+    link: { href: `${origin}/items/1`, label: 'Open' },
+    allowedAppOrigins: [origin],
+  })
+}
+
+describe('mention guards', () => {
+  it('refuses a group DM before any identity call', async () => {
+    const h = await ready()
+    link(h)
+    h.fake.on('chat.postMessage', delivered)
+    expect(await mention(h, 'G024BE91L', { is_mpim: true })).toEqual({
+      status: 'permanent',
+      code: 'destination_invalid',
+    })
+    expect(h.fake.of('users.info')).toHaveLength(0)
+    expect(h.fake.of('chat.postMessage')).toHaveLength(0)
+  })
+
+  it('posts to a G-prefixed channel that is not a group DM', async () => {
+    const h = await ready()
+    link(h)
+    h.fake.on('users.info', slackUser('UOIDC'))
+    h.fake.on('chat.postMessage', delivered)
+    expect((await mention(h, 'G024BE91L')).status).toBe('ok')
+    expect(JSON.stringify(h.fake.of('chat.postMessage')[0]?.json)).toContain('<@UOIDC>')
+  })
+
+  it('does not emit a channel id as a mention token', async () => {
+    const h = await ready()
+    link(h, 'C123')
+    h.fake.on('users.info', slackUser('C123'))
+    h.fake.on('chat.postMessage', delivered)
+    expect(await mention(h)).toMatchObject({ status: 'retryable', code: 'invalid_response' })
+    expect(h.fake.of('chat.postMessage')).toHaveLength(0)
+  })
+
+  it('does not look up again after a fresh hint is rejected', async () => {
+    const h = await ready()
+    h.fake.on('users.lookupByEmail', slackUser('UMAIL'))
+    h.fake.on('users.info', slackUser('UMAIL'))
+    h.fake.on('chat.postMessage', delivered)
+    expect((await mention(h)).status).toBe('ok')
+    h.fake.on('users.info', { body: { ok: false, error: 'user_not_found' } })
+    h.fake.on('chat.postMessage', delivered)
+    expect((await mention(h)).status).toBe('ok')
+    expect(h.fake.of('users.lookupByEmail')).toHaveLength(1)
+    expect(h.fake.of('users.info')).toHaveLength(2)
+    const posted = h.fake.of('chat.postMessage').at(-1)?.json
+    expect(JSON.stringify(posted)).not.toContain('<@')
+    expect(JSON.stringify(posted)).toContain('Ada')
+  })
+})

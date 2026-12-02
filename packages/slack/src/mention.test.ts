@@ -35,13 +35,26 @@ function mention(
   h: Awaited<ReturnType<typeof ready>>,
   user: SlackAppUser = member,
   patch: Partial<{ text: string; href: string; label: string }> = {},
+  channelId = 'C123',
+  flags: Record<string, boolean> = {},
 ) {
+  const before = h.fake.calls.length
+  h.fake.on('conversations.info', {
+    body: {
+      ok: true,
+      channel: { id: channelId, name: 'general', is_private: false, is_archived: false, ...flags },
+    },
+  })
   return h.slack.mentionOnChannel({
     orgId: h.ref.orgId,
     installationId: h.ref.installationId,
     generation: h.ref.generation,
-    channelId: 'C123',
-    user,
+    channelId,
+    userId: user.id,
+    readAppUser: async () => {
+      if (h.fake.calls.length !== before) throw new Error('reader after a provider call')
+      return user
+    },
     text: patch.text ?? 'A task is waiting',
     link: { href: patch.href ?? `${origin}/items/1`, label: patch.label ?? 'Open' },
     allowedAppOrigins: [origin],
@@ -136,9 +149,11 @@ describe('mentionOnChannel', () => {
   it('posts the escaped name without an identity call when the email is unverified', async () => {
     const h = await ready()
     h.fake.on('chat.postMessage', delivered)
-    expect((await mention(h, { ...member, emailVerified: false })).status).toBe('ok')
+    expect((await mention(h, { ...member, emailVerified: false, name: 'Ada @ desk' })).status).toBe(
+      'ok',
+    )
     expect(h.fake.of('users.info')).toHaveLength(0)
-    expect(wire(h).blocks[0]?.text.text).toBe('A task is waiting Ada')
+    expect(wire(h).blocks[0]?.text.text).toBe('A task is waiting Ada @ desk')
   })
 
   it('escapes broadcasts and delimiters, and omits a name that contains the email', async () => {
@@ -172,6 +187,7 @@ describe('mentionOnChannel', () => {
     ['href', { href: `${origin}/u/${email}` }],
     ['percent href', { href: `${origin}/u/${encodeURIComponent(email)}` }],
     ['encoded dot', { href: `${origin}/u/member%40example%2etest` }],
+    ['malformed percent', { href: `${origin}/items/1?member=member%40example%2Etest&x=%` }],
   ])('refuses a %s that would carry the email and does not call Slack', async (_label, patch) => {
     const h = await ready()
     expect(await mention(h, member, patch)).toEqual({
@@ -210,67 +226,62 @@ describe('organization mention channel', () => {
     link: { href: `${origin}/items/1`, label: 'Open' },
   }
 
-  function port() {
+  async function send(
+    input: unknown,
+    reader?: (query: Readonly<{ orgId: string; userId: string }>) => Promise<SlackAppUser | null>,
+  ) {
     const calls = { post: 0, mention: 0 }
-    const slack = {
-      postMessage: async () => {
-        calls.post += 1
-        return { status: 'ok' as const, value: receipt }
-      },
-      mentionOnChannel: async () => {
-        calls.mention += 1
-        return { status: 'ok' as const, value: receipt }
-      },
-    } as Pick<Slack, 'postMessage' | 'mentionOnChannel'>
-    return { calls, slack }
+    const order: string[] = []
+    const result = await createSlackNotificationChannel({
+      slack: {
+        postMessage: async () => {
+          calls.post += 1
+          order.push('post')
+          return { status: 'ok' as const, value: receipt }
+        },
+        mentionOnChannel: async () => {
+          calls.mention += 1
+          order.push('mention')
+          return { status: 'ok' as const, value: receipt }
+        },
+      } as Pick<Slack, 'postMessage' | 'mentionOnChannel'>,
+      allowedAppOrigins: [origin],
+      ...(reader
+        ? {
+            readAppUser: async (query) => {
+              order.push('reader')
+              return reader(query)
+            },
+          }
+        : {}),
+    }).send(input as SlackOrganizationMention)
+    return { result, calls, order }
   }
 
   it('keeps a legacy send on postMessage and does not read a member', async () => {
-    const { calls, slack } = port()
-    let reads = 0
-    const result = await createSlackNotificationChannel({
-      slack,
-      allowedAppOrigins: [origin],
-      readAppUser: async () => {
-        reads += 1
-        return member
+    const sent = await send(
+      {
+        orgId: 'org-a',
+        deliveryId: 'del-1',
+        installationId: 'inst-1',
+        generation: 1,
+        target: { kind: 'channel', slackChannelId: 'C123' },
+        message: { message: { text: 'Hello' }, link: { href: `${origin}/items/1`, label: 'Open' } },
       },
-    }).send({
-      orgId: 'org-a',
-      deliveryId: 'del-1',
-      installationId: 'inst-1',
-      generation: 1,
-      target: { kind: 'channel', slackChannelId: 'C123' },
-      message: { message: { text: 'Hello' }, link: { href: `${origin}/items/1`, label: 'Open' } },
-    })
-    expect(result).toEqual({ status: 'sent' })
-    expect(calls).toEqual({ post: 1, mention: 0 })
-    expect(reads).toBe(0)
+      async () => member,
+    )
+    expect(sent.result).toEqual({ status: 'sent' })
+    expect(sent.calls).toEqual({ post: 1, mention: 0 })
+    expect(sent.order).toEqual(['post'])
   })
 
   it('reads the member before any provider call', async () => {
-    const order: string[] = []
-    const slack = {
-      postMessage: async () => {
-        order.push('post')
-        return { status: 'ok' as const, value: receipt }
-      },
-      mentionOnChannel: async () => {
-        order.push('mention')
-        return { status: 'ok' as const, value: receipt }
-      },
-    } as Pick<Slack, 'postMessage' | 'mentionOnChannel'>
-    const result = await createSlackNotificationChannel({
-      slack,
-      allowedAppOrigins: [origin],
-      readAppUser: async (input) => {
-        order.push('reader')
-        expect(input).toEqual({ orgId: 'org-a', userId: 'user-a' })
-        return member
-      },
-    }).send(mentionInput)
-    expect(result).toEqual({ status: 'sent' })
-    expect(order).toEqual(['reader', 'mention'])
+    const sent = await send(mentionInput, async (input) => {
+      expect(input).toEqual({ orgId: 'org-a', userId: 'user-a' })
+      return member
+    })
+    expect(sent.result).toEqual({ status: 'sent' })
+    expect(sent.order).toEqual(['reader', 'mention'])
   })
 
   it.each([
@@ -281,13 +292,8 @@ describe('organization mention channel', () => {
     ['reader mismatch', mentionInput, async () => ({ ...member, id: 'other-user' })],
     ['reader absent', mentionInput, async () => null],
   ])('refuses %s without posting', async (_label, input, reader) => {
-    const { calls, slack } = port()
-    const result = await createSlackNotificationChannel({
-      slack,
-      allowedAppOrigins: [origin],
-      ...(reader ? { readAppUser: reader } : {}),
-    }).send(input)
-    expect(result.status).toBe('permanent')
-    expect(calls).toEqual({ post: 0, mention: 0 })
+    const sent = await send(input, reader)
+    expect(sent.result.status).toBe('permanent')
+    expect(sent.calls).toEqual({ post: 0, mention: 0 })
   })
 })

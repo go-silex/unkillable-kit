@@ -1,11 +1,13 @@
 import { normalizeEmail } from '@kit/auth'
 import * as z from 'zod'
 import { botCall, invalidResponse, openBot, settle } from './bot'
+import { checkChannel } from './channels'
 import { CHANNEL_ID, SLACK_ID } from './config'
 import { permanent } from './failures'
 import { resolveMentionIdentity } from './identity'
 import type { SlackContext } from './store'
 import type {
+  SlackAppUser,
   SlackAuditEvent,
   SlackMentionInput,
   SlackMessage,
@@ -16,6 +18,7 @@ import type {
 const SECTION_MAX = 3_000
 const FALLBACK_MAX = 4_000
 const DM_ID = /^D[A-Z0-9]{2,63}$/
+const USER_ID = /^[UW][A-Z0-9]{2,63}$/
 const receipt = z.object({
   channel: z.string().regex(/^[CGD][A-Z0-9]{2,63}$/),
   ts: z.string().regex(/^[0-9]{1,16}\.[0-9]{1,16}$/),
@@ -106,7 +109,9 @@ function serializedHref(href: string, origins: readonly string[]): string | null
     if (/token|code|capability|secret/i.test(key)) return null
   }
   const serialized = url.toString()
+  const parts = [serialized, url.pathname, url.search, url.hash, ...url.searchParams.values()]
   if (/[<>|\s]/.test(serialized) || serialized.includes('\\')) return null
+  if (parts.some((part) => part.includes('%') && decoded(part) === null)) return null
   return serialized
 }
 
@@ -114,10 +119,12 @@ function safeLabel(label: string): string {
   return escaped(label.replaceAll('|', ' ').replaceAll('\n', ' ').replaceAll('\r', ' '))
 }
 
+const BROADCAST = /(?:^|\s)@(?:channel|here|everyone)(?![A-Za-z0-9_])/i
+
 function visibleName(name: string | null, email: string | null): string | null {
   if (!name || name.trim() === '') return null
   const trimmed = name.trim().replaceAll('|', ' ').replaceAll('\n', ' ').replaceAll('\r', ' ')
-  if (trimmed.includes('@') || (email !== null && leaks(email, trimmed))) return null
+  if (BROADCAST.test(trimmed) || (email !== null && leaks(email, trimmed))) return null
   return escaped(trimmed)
 }
 
@@ -133,13 +140,14 @@ function withinSection(escaped: string, tail: string | null): string | null {
 }
 
 function render(
+  user: SlackAppUser,
   input: SlackMentionInput,
   href: string,
   slackUserId: string | null,
 ): SlackMessage | null {
-  const email = input.user.email
-  const name = visibleName(input.user.name, email)
-  const token = slackUserId && SLACK_ID.test(slackUserId) ? `<@${slackUserId}>` : null
+  const email = user.email
+  const name = visibleName(user.name, email)
+  const token = slackUserId && USER_ID.test(slackUserId) ? `<@${slackUserId}>` : null
   const body = withinSection(escaped(input.text), token ?? name)
   const label = safeLabel(input.link.label)
   const link = `<${href}|${label}>`
@@ -169,7 +177,7 @@ function audit(input: SlackMentionInput, mentioned: boolean): SlackAuditEvent {
     orgId: input.orgId,
     installationId: input.installationId,
     actorUserId: null,
-    subjectUserId: input.user.id,
+    subjectUserId: input.userId,
     meta: { generation: input.generation },
   }
 }
@@ -197,26 +205,54 @@ async function postMention(
   return { status: 'ok', value: { channelId: body.data.channel, ts: body.data.ts } }
 }
 
+async function readMentionUser(
+  input: SlackMentionInput,
+  href: string,
+): Promise<SlackOutcome<SlackAppUser>> {
+  const user = await input.readAppUser({ orgId: input.orgId, userId: input.userId })
+  if (!user || user.id !== input.userId || !isAppUserId(user.id))
+    return permanent('identity_unavailable')
+  if (
+    user.email &&
+    (leaks(user.email, input.text, input.link.label) || linkCarriesEmail(user.email, href))
+  )
+    return permanent('payload_invalid')
+  return { status: 'ok', value: user }
+}
+
+function linkCarriesEmail(email: string, href: string): boolean {
+  const url = new URL(href)
+  return leaks(email, href, url.pathname, url.hash, ...url.searchParams.values())
+}
+
 /**
- * Organization mention. The caller supplies an App user, never a Slack id or blocks.
- * OIDC wins; a rejection does not fall through to email. A 429 posts nothing.
+ * Organization mention. The caller supplies an App user id and a reader, never a Slack id.
+ * The reader runs before any Slack call. OIDC wins; a rejection does not fall through to email.
  */
 export async function mentionOnChannel(
   ctx: SlackContext,
   input: SlackMentionInput,
 ): Promise<SlackOutcome<SlackReceipt>> {
-  if (!isAppUserId(input.user.id)) return permanent('payload_invalid')
-  if (!CHANNEL_ID.test(input.channelId)) return permanent('payload_invalid')
+  if (!(isAppUserId(input.userId) && CHANNEL_ID.test(input.channelId)))
+    return permanent('payload_invalid')
   const href = serializedHref(input.link.href, input.allowedAppOrigins)
   if (!href) return permanent('payload_invalid')
-  const email = input.user.email
-  if (email && leaks(email, input.text, input.link.label, href)) return permanent('payload_invalid')
+  const user = await readMentionUser(input, href)
+  if (user.status !== 'ok') return user
+  const destination = await checkChannel(ctx, {
+    orgId: input.orgId,
+    installationId: input.installationId,
+    generation: input.generation,
+    slackChannelId: input.channelId,
+  })
+  if (destination.status !== 'ok') return destination
   const access = await openBot(ctx, input)
   if (access.status !== 'ok') return access
-  const identity = await resolveMentionIdentity(ctx, access.value, input.user)
+  const identity = await resolveMentionIdentity(ctx, access.value, user.value)
   if (identity.status !== 'ok') return identity
   const slackUserId = identity.value.kind === 'token' ? identity.value.slackUserId : null
-  const message = render(input, href, slackUserId)
+  if (slackUserId !== null && !USER_ID.test(slackUserId)) return invalidResponse
+  const message = render(user.value, input, href, slackUserId)
   if (!message) return permanent('payload_invalid')
   const sent = await postMention(ctx, access, input, message)
   if (sent.status !== 'ok') return sent
