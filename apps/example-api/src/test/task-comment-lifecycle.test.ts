@@ -108,6 +108,38 @@ async function withPausedCommentWrite<T>(
   return pending
 }
 
+it('returns and logs a safe internal error when comment storage rejects a write', async () => {
+  const f = await fixture()
+  const id = await f.createTask()
+  const comment = 'Example task comment'
+  await f.env.DB.exec(
+    "CREATE TRIGGER reject_comment_write BEFORE INSERT ON kit_comments BEGIN SELECT RAISE(ABORT, 'Example task comment'); END",
+  )
+
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+  try {
+    const response = await f.postComment(id, comment)
+    expect(response.status).toBe(500)
+    const requestId = response.headers.get('x-request-id')
+    expect(requestId).toMatch(/^req_/)
+    expect(await response.json()).toEqual({
+      error: { code: 'INTERNAL_ERROR', message: 'Internal error' },
+      requestId,
+    })
+    expect(log).toHaveBeenCalledTimes(1)
+    const line = log.mock.calls[0]?.[0]
+    expect(JSON.parse(line)).toMatchObject({
+      code: 'INTERNAL_ERROR',
+      msg: 'Task comment insert failed',
+      requestId,
+    })
+    expect(line).not.toContain(comment)
+    expect(await f.commentRows(id)).toEqual([])
+  } finally {
+    log.mockRestore()
+  }
+})
+
 it.each([
   {
     table: 'kit_tasks',

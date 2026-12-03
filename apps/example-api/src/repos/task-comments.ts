@@ -1,7 +1,8 @@
 import { kitComments } from '@kit/comments/schema'
+import { AppError } from '@kit/core'
 import type { Audience } from '@kit/tasks'
 import { kitTasks } from '@kit/tasks/schema'
-import { and, eq, sql } from 'drizzle-orm'
+import { and, DrizzleQueryError, eq, sql } from 'drizzle-orm'
 import type { KitDb } from '../lib/db-type'
 
 type TaskComment = Omit<typeof kitComments.$inferSelect, 'targetType'>
@@ -34,6 +35,11 @@ export async function insertTaskComment(db: KitDb, row: TaskComment, audience: A
     )
     .returning()
     .get()
+    .catch((err: unknown) => {
+      if (!(err instanceof DrizzleQueryError)) throw err
+      // Drizzle's message and stack include bound values, including the comment body.
+      throw AppError.internal('Task comment insert failed')
+    })
 }
 
 export async function deleteTaskWithComments(db: KitDb, orgId: string, taskId: string) {
