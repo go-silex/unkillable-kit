@@ -17,14 +17,17 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   to the Organization, the write now refuses self-links, duplicates, a second parent, and
   cycles within a link kind (go-silex/unkillable-kit#440).
 - **Product action:** To adopt Slack, sync the `slack` schema set and apply the migration
-  from `0030_slack.sql` to D1 before deployment. Compose the Package using
-  the [Example API's Slack setup](https://github.com/go-silex/unkillable-kit/blob/8d4ce40ac5eef9dbcfdeb3dec2b4db75cb0ff9e1/apps/example-api/src/lib/slack-app.ts)
-  and, for Notifications, its [Slack Delivery wiring](https://github.com/go-silex/unkillable-kit/blob/8d4ce40ac5eef9dbcfdeb3dec2b4db75cb0ff9e1/apps/example-api/src/notifications-delivery/slack-attempt.ts).
-  Set the required `SLACK_*` variables from the [environment example](https://github.com/go-silex/unkillable-kit/blob/8d4ce40ac5eef9dbcfdeb3dec2b4db75cb0ff9e1/apps/example-api/.dev.vars.example#L7-L16)
-  (see the [environment schema](https://github.com/go-silex/unkillable-kit/blob/8d4ce40ac5eef9dbcfdeb3dec2b4db75cb0ff9e1/apps/example-api/src/env.schema.ts#L81-L98));
+  from `0030_slack.sql` to D1 before deployment. For App composition, see the Example API
+  changes in [go-silex/unkillable-kit#425](https://github.com/go-silex/unkillable-kit/pull/425/files)
+  for the schema and journal and [go-silex/unkillable-kit#431](https://github.com/go-silex/unkillable-kit/pull/431/files)
+  for the runtime wiring. For mentions, the Delivery wiring is updated in
+  PR [go-silex/unkillable-kit#435](https://github.com/go-silex/unkillable-kit/pull/435/files).
+  Start with the Example API's [Slack setup](https://github.com/go-silex/unkillable-kit/blob/8d4ce40ac5eef9dbcfdeb3dec2b4db75cb0ff9e1/apps/example-api/src/lib/slack-app.ts).
+  Set the required `SLACK_*` variables from the [environment example](https://github.com/go-silex/unkillable-kit/blob/8d4ce40ac5eef9dbcfdeb3dec2b4db75cb0ff9e1/apps/example-api/.dev.vars.example)
+  (see the [environment schema](https://github.com/go-silex/unkillable-kit/blob/8d4ce40ac5eef9dbcfdeb3dec2b4db75cb0ff9e1/apps/example-api/src/env.schema.ts));
   the previous key is optional. Register the callbacks built by the Slack setup, and use
-  the [bot scopes](https://github.com/go-silex/unkillable-kit/blob/8d4ce40ac5eef9dbcfdeb3dec2b4db75cb0ff9e1/packages/slack/src/config.ts#L10-L19)
-  and [User-link scope](https://github.com/go-silex/unkillable-kit/blob/8d4ce40ac5eef9dbcfdeb3dec2b4db75cb0ff9e1/packages/slack/src/authorize.ts#L49-L61)
+  the [bot scopes](https://github.com/go-silex/unkillable-kit/blob/8d4ce40ac5eef9dbcfdeb3dec2b4db75cb0ff9e1/packages/slack/src/config.ts)
+  and [User-link scope](https://github.com/go-silex/unkillable-kit/blob/8d4ce40ac5eef9dbcfdeb3dec2b4db75cb0ff9e1/packages/slack/src/authorize.ts)
   declared by the Package. Products not adopting Slack need no Slack configuration.
 - **Breaking:** `DeliveryRow` from `@kit/notifications/repos` now requires
   `retryNotBefore: number | null`. If your code constructs a row, supply `null` when it has no
