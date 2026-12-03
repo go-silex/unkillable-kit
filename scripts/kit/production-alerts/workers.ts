@@ -9,12 +9,17 @@ SELECT scriptName, COUNT(*) AS count
 FROM logs.workersLogs
 WHERE scriptName IN (${WORKER_PARAMETERS.map((key) => `$${key}`).join(', ')})`
 
+const HTTP_5XX_MIN_STATUS = 500
+const HTTP_5XX_MAX_STATUS = 599
+
 // Query Builder documents the status key and Workers Logs documents the
 // invocation marker. Check their mapping to SQL attributes/logType on opt-in.
+// Live qualification found that bound numeric comparisons return no rows.
+// Inline only Kit constants; keep Worker names and the invocation marker bound.
 const HTTP_5XX = `${BY_WORKER}
   AND logType = $invocationType
-  AND attributes['$workers.event.response.status'] >= $minStatus
-  AND attributes['$workers.event.response.status'] <= $maxStatus
+  AND attributes['$workers.event.response.status'] >= ${HTTP_5XX_MIN_STATUS}
+  AND attributes['$workers.event.response.status'] <= ${HTTP_5XX_MAX_STATUS}
 GROUP BY scriptName`
 
 const D1_ERRORS = `${BY_WORKER}
@@ -22,7 +27,7 @@ const D1_ERRORS = `${BY_WORKER}
     OR message LIKE $storageStartupReset OR message LIKE $storageReset OR message LIKE $storageTimeoutReset)
 GROUP BY scriptName`
 
-type Params = Readonly<Record<string, string | number>>
+type Params = Readonly<Record<string, string>>
 
 async function readCounts(
   cloudflare: Cloudflare,
@@ -70,8 +75,6 @@ export function readWorker5xx(
 ): Promise<number[]> {
   return readCounts(cloudflare, window, targets, HTTP_5XX, {
     invocationType: 'cf-worker-event',
-    minStatus: 500,
-    maxStatus: 599,
   })
 }
 
