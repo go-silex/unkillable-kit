@@ -37,7 +37,9 @@ be true, assert `condition IS NOT TRUE`. For a post-write cardinality assertion,
 
 Use the same D1 binding to prepare every statement and call `executeD1Batch(db, statements)`.
 The executor sends one ordered batch; the results include one native envelope per statement,
-including each assertion. Keep dependent segments contiguous, for example
+including each assertion. A typed binding retains its result metadata, such as `meta.changes`;
+a binding with an opaque return type exposes only `success` and `results`. Keep dependent
+segments contiguous, for example
 [`planAdmitNotifications`](../notifications/README.md#composing-admission-with-app-writes).
 Slice a segment by its statement count and its offset in the returned array, counting any
 assertions before the segment but not including them in the slice.

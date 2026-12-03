@@ -93,6 +93,7 @@ it('composes guarded App writes with native Notification admission and deduplica
     const suffix = appWrite(`${attempt}-after`)
     const results = await executeD1Batch(d1, [...prefix, ...plan.statements, ...suffix])
     // Every preceding statement occupies a result slot, including the assertion.
+    expect(results[prefix.length]!.meta.changes).toBe(attempt === 1 ? 1 : 0)
     return interpretAdmitResults(
       plan,
       results.slice(prefix.length, prefix.length + plan.statements.length),

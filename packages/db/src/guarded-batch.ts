@@ -3,6 +3,7 @@ import { SQLiteSyncDialect } from 'drizzle-orm/sqlite-core'
 import type { KitD1Database, KitD1Statement } from './index'
 
 type D1BatchResult = { success: true; results: Record<string, unknown>[] }
+type D1BatchBinding = Pick<KitD1Database, 'batch'>
 const dialect = new SQLiteSyncDialect()
 
 /** Prepare a read-only assertion that aborts the batch when the trusted SQL predicate is true. */
@@ -27,9 +28,17 @@ export function prepareD1BatchAssertion<S extends { bind(...values: unknown[]): 
   return values.length === 0 ? statement : statement.bind(...values)
 }
 
-/** Execute one native batch. Every statement, including an assertion, keeps its result slot. */
+/** Execute one native batch, preserving each statement's result slot and concrete metadata. */
+export function executeD1Batch<R>(
+  db: { batch(statements: KitD1Statement[]): Promise<R[]> },
+  statements: KitD1Statement[],
+): Promise<(R & D1BatchResult)[]>
+export function executeD1Batch(
+  db: D1BatchBinding,
+  statements: KitD1Statement[],
+): Promise<D1BatchResult[]>
 export async function executeD1Batch(
-  db: KitD1Database,
+  db: D1BatchBinding,
   statements: KitD1Statement[],
 ): Promise<D1BatchResult[]> {
   if (!db.batch) throw new Error('D1 batch is required')
