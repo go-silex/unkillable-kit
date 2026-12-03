@@ -29,10 +29,6 @@ type RunRow = typeof import('../db/schema').flowRuns.$inferSelect
 
 const log = createLogger({ service: 'example-api', component: 'flows' })
 
-function errorMessage(err: unknown): string {
-  return err instanceof Error ? err.message : String(err)
-}
-
 function toPublicPlan(row: PlanRow) {
   return {
     id: row.id,
@@ -213,22 +209,15 @@ async function failWorkflowCreate(
   db: Db,
   runId: string,
   orgId: string,
-  err: unknown,
+  requestId: string,
 ): Promise<never> {
-  log.error('flow_run_create_failed', {
-    runId,
-    orgId,
-    error: errorMessage(err),
-  })
+  const diagnostics = { requestId, runId, orgId, code: 'WORKFLOW_CREATE_FAILED' }
+  log.error('flow_run_create_failed', diagnostics)
   let marked = false
   try {
     marked = await flowsRepo.markQueuedRunCreateFailed(db, { id: runId, orgId })
-  } catch (markErr) {
-    log.error('flow_run_mark_create_failed', {
-      runId,
-      orgId,
-      error: errorMessage(markErr),
-    })
+  } catch {
+    log.error('flow_run_mark_create_failed', diagnostics)
     throw AppError.internal()
   }
   if (!marked) {
@@ -246,6 +235,7 @@ export async function createRun(
   env: Pick<Env, 'FLOW_RUN' | 'FLOW_ALLOWED_MODELS'>,
   input: {
     orgId: string
+    requestId: string
     planId: string
     subject: string
     orgRole: string | null | undefined
@@ -292,8 +282,8 @@ export async function createRun(
   }
   try {
     await env.FLOW_RUN.create({ id: runId, params: { runId, orgId: input.orgId } })
-  } catch (err) {
-    await failWorkflowCreate(db, runId, input.orgId, err)
+  } catch {
+    await failWorkflowCreate(db, runId, input.orgId, input.requestId)
   }
   return { id: runId, status: 'queued' as const }
 }

@@ -44,13 +44,11 @@ export function onError(err: Error, c: Context<{ Bindings: Env; Variables: AppVa
   const requestId = c.get('requestId') || 'req_unknown'
   const mapped = mapStorageError(err) ?? mapHttpException(err) ?? err
   const { body, status } = toApiErrorBody(mapped, requestId)
-  const code = mapped instanceof AppError ? mapped.code : 'INTERNAL_ERROR'
-  const log = rootLog.child({ requestId })
-  if (status >= 500) {
-    log.error(err.message, { code, stack: err.stack })
-  } else {
-    log.warn(err.message, { code, status })
-  }
+  rootLog[status >= 500 ? 'error' : 'warn']('http_request_failed', {
+    requestId,
+    code: body.error.code,
+    status,
+  })
   // Ensure security headers on thrown-error responses (middleware finally may not bind).
   applySecurityHeaders(c)
   if (status === 429) {

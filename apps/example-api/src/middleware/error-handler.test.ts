@@ -1,10 +1,14 @@
 import { AppError } from '@kit/core'
 import { StorageError } from '@kit/storage'
+import { DrizzleQueryError } from 'drizzle-orm/errors'
+import { Hono } from 'hono'
 import { HTTPException } from 'hono/http-exception'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { DEMO_EMAIL, DEMO_PASSWORD } from '../seed/demo-data'
 import { createSeededDemoApi, loginCookie } from '../test/api-fixture'
-import { mapHttpException, mapStorageError } from './error-handler'
+import type { AppEnv } from '../types'
+import { mapHttpException, mapStorageError, onError } from './error-handler'
+import { requestIdMiddleware } from './request-id'
 
 const ORIGIN = 'http://localhost:5173'
 
@@ -108,5 +112,96 @@ describe('onError — malformed JSON body', () => {
     expect(res.status).toBe(400)
     const body = (await res.json()) as { error: { code: string } }
     expect(body.error.code).toBe('VALIDATION_ERROR')
+  })
+})
+
+describe('onError diagnostic contract', () => {
+  const fixture = 'diagnostic-fixture-bbc41a72'
+
+  it.each([
+    {
+      kind: 'unexpected error',
+      makeError: (cause: Error) => new Error(fixture, { cause }),
+      status: 500,
+      code: 'INTERNAL_ERROR',
+      message: 'Internal error',
+    },
+    {
+      kind: 'storage IO error',
+      makeError: (cause: Error) => Object.assign(new StorageError('IO', fixture), { cause }),
+      status: 500,
+      code: 'INTERNAL_ERROR',
+      message: 'Internal error',
+    },
+    {
+      kind: 'query error',
+      makeError: (cause: Error) => new DrizzleQueryError('select ?', [fixture], cause),
+      status: 500,
+      code: 'INTERNAL_ERROR',
+      message: 'Internal error',
+    },
+    {
+      kind: 'storage validation error',
+      makeError: (cause: Error) =>
+        Object.assign(new StorageError('OUTSIDE_PREFIX', fixture), { cause }),
+      status: 400,
+      code: 'VALIDATION_ERROR',
+      message: 'Invalid storage path',
+    },
+    {
+      kind: 'authored validation error',
+      makeError: (cause: Error) => Object.assign(AppError.validation('Invalid input'), { cause }),
+      status: 400,
+      code: 'VALIDATION_ERROR',
+      message: 'Invalid input',
+    },
+  ])('logs only allowlisted diagnostic fields for $kind', async (scenario) => {
+    const app = new Hono<AppEnv>()
+    const requestId = 'req_diagnostics_contract'
+    app.use('*', requestIdMiddleware)
+    app.onError(onError)
+    app.get('/', () => {
+      const cause = new Error(fixture, { cause: new Error(fixture) })
+      const error = scenario.makeError(cause)
+      error.stack = fixture
+      throw error
+    })
+
+    const spies = (['error', 'warn', 'log', 'info', 'debug'] as const).map((method) =>
+      vi.spyOn(console, method).mockImplementation(() => {}),
+    )
+    try {
+      const res = await app.request(
+        '/',
+        { headers: { 'x-request-id': requestId } },
+        { ENVIRONMENT: 'test' },
+      )
+      expect(res.status).toBe(scenario.status)
+      expect(res.headers.get('x-request-id')).toBe(requestId)
+      const body = await res.text()
+      expect(body.includes(fixture)).toBe(false)
+      expect(JSON.parse(body)).toEqual({
+        error: { code: scenario.code, message: scenario.message },
+        requestId,
+      })
+
+      const level = scenario.status >= 500 ? 'error' : 'warn'
+      const calls = spies.flatMap((spy) => spy.mock.calls)
+      expect(calls.map((args) => args.length)).toEqual([1])
+      const [line] = calls[0] ?? []
+      if (typeof line !== 'string') throw new Error('Expected a structured diagnostic line')
+      expect(line.includes(fixture)).toBe(false)
+      expect(JSON.parse(line)).toEqual({
+        time: expect.any(String),
+        level,
+        msg: 'http_request_failed',
+        service: 'example-api',
+        requestId,
+        code: scenario.code,
+        status: scenario.status,
+      })
+    } finally {
+      for (const spy of spies) spy.mockRestore()
+    }
   })
 })
