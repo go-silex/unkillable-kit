@@ -177,7 +177,7 @@ Autres étoiles (contexte, pas spine) : mcp-use (~10k), mcp-agent (~8k), openai-
 
 ```text
 Erreur → Hono onError
-    → log 4xx/5xx : seuls le libellé fixe, requestId, code et status sont autorisés, sans texte d'exception
+    → log 4xx/5xx : enveloppe JSON du logger + liste autorisée (événement fixe, requestId, code et status)
     → JSON public: { error: { code, message }, requestId }
 ```
 
