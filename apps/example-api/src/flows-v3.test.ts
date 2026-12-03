@@ -186,26 +186,52 @@ describe('V3 create-run + rollup', () => {
     expect(body.run.errorCode ?? null).toBeNull()
   })
 
-  it('POST run when FLOW_RUN.create throws is 502 INTERNAL_ERROR and GET is failed never queued', async () => {
+  it.each([
+    { status: 502, markFails: false, runStatus: 'failed', errorCode: 'WORKFLOW_CREATE_FAILED' },
+    { status: 500, markFails: true, runStatus: 'queued', errorCode: null },
+  ])('logs allowlisted fields when Workflow create fails ($status)', async (scenario) => {
+    const { status, markFails, runStatus, errorCode } = scenario
     const { app, env, headers, planId } = await staffWithPlan()
+    const fixture = 'workflow-diagnostic-fixture-5a8c19'
     const create = vi.fn(async (_opts?: CreateArg): Promise<WorkflowInstance> => {
-      throw new Error('workflow down')
+      throw new Error(fixture)
     })
     env.FLOW_RUN.create = create
-    const res = await postRun(app, env, headers, planId, '{}')
-    await expectError(res, 502, 'INTERNAL_ERROR')
+    if (markFails) {
+      vi.spyOn(flowsRepo, 'markQueuedRunCreateFailed').mockRejectedValue(new Error(fixture))
+    }
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const requestId = 'req_flow_diagnostic'
+    const res = await postRun(app, env, { ...headers, 'x-request-id': requestId }, planId, '{}')
+    expect(res.headers.get('x-request-id')).toBe(requestId)
+    await expectError(res, status, 'INTERNAL_ERROR')
     expect(create).toHaveBeenCalledTimes(1)
     const arg = create.mock.calls[0]?.[0] as CreateArg
     expect(arg.id).toBeTruthy()
     assertExactCreateArg(arg, arg.id)
+    expect(log.mock.calls.flat().some((value) => String(value).includes(fixture))).toBe(false)
+    const fields = {
+      time: expect.any(String),
+      level: 'error',
+      service: 'example-api',
+      component: 'flows',
+      requestId,
+      code: 'WORKFLOW_CREATE_FAILED',
+      runId: arg.id,
+      orgId: ORG_ACME,
+    }
+    const diagnostics = log.mock.calls.map(([line]) => JSON.parse(line))
+    expect(diagnostics).toContainEqual({ ...fields, msg: 'flow_run_create_failed' })
+    if (markFails) {
+      expect(diagnostics).toContainEqual({ ...fields, msg: 'flow_run_mark_create_failed' })
+    }
 
     const got = await app.request(`/api/flows/runs/${arg.id}`, { headers }, env)
     expect(got.status).toBe(200)
     const body = (await got.json()) as { run: { id: string; status: string; errorCode?: string } }
     expect(body.run.id).toBe(arg.id)
-    expect(body.run.status).toBe('failed')
-    expect(body.run.status).not.toBe('queued')
-    expect(body.run.errorCode).toBe('WORKFLOW_CREATE_FAILED')
+    expect(body.run.status).toBe(runStatus)
+    expect(body.run.errorCode ?? null).toBe(errorCode)
   })
 
   it('GET failed run with skip/fail receipts matches D1 rollup and omits CF complete', async () => {

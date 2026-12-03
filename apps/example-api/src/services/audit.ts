@@ -163,7 +163,7 @@ export async function appendAudit(db: KitDb, input: AppendAuditInput): Promise<b
       metaJson: cleanMeta ? JSON.stringify(cleanMeta) : null,
     })
     return true
-  } catch (err) {
+  } catch {
     const rid = input.requestId ?? 'unknown'
     console.error(
       JSON.stringify({
@@ -171,7 +171,6 @@ export async function appendAudit(db: KitDb, input: AppendAuditInput): Promise<b
         msg: 'audit_append_failed',
         action: input.action,
         requestId: rid,
-        error: err instanceof Error ? err.message : String(err),
       }),
     )
     return false

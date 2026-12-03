@@ -81,6 +81,7 @@ flowsRoutes.openapi(setPlanEnabled, async (c) => {
 flowsRoutes.openapi(createRun, async (c) => {
   const run = await flowsService.createRun(c.get('db')!, c.env, {
     orgId: c.get('orgId')!,
+    requestId: c.get('requestId'),
     planId: c.req.valid('param').planId,
     subject: c.get('subject')!,
     orgRole: c.get('orgRole'),

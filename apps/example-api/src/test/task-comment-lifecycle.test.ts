@@ -130,7 +130,7 @@ it('returns and logs a safe internal error when comment storage rejects a write'
     const line = log.mock.calls[0]?.[0]
     expect(JSON.parse(line)).toMatchObject({
       code: 'INTERNAL_ERROR',
-      msg: 'Task comment insert failed',
+      status: 500,
       requestId,
     })
     expect(line).not.toContain(comment)

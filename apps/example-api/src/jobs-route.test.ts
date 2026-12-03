@@ -44,4 +44,39 @@ describe('jobs ping route', () => {
     expect(body.enqueued).toBe(true)
     expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'demo.ping' }))
   })
+
+  it('logs only allowlisted diagnostics when the queue rejects an enqueue', async () => {
+    const app = createApp()
+    const fixture = 'queue-diagnostic-fixture-1781ee'
+    const send = vi.fn().mockRejectedValue(new Error(fixture))
+    const env = Object.assign(createMemoryEnv(), { DEMO_QUEUE: { send } })
+    const cookie = await login(app, env)
+    const requestId = 'req_queue_diagnostic'
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const res = await app.request(
+        '/api/jobs/ping',
+        { method: 'POST', headers: { cookie, Origin: ORIGIN, 'x-request-id': requestId } },
+        env,
+      )
+      expect(res.status).toBe(500)
+      expect(await res.json()).toEqual({
+        error: { code: 'INTERNAL_ERROR', message: 'Internal error' },
+        requestId,
+      })
+      expect(log.mock.calls.some((args) => args.some((arg) => String(arg).includes(fixture)))).toBe(
+        false,
+      )
+      expect(log.mock.calls.map(([line]) => JSON.parse(line))).toContainEqual({
+        time: expect.any(String),
+        level: 'error',
+        msg: 'demo_queue_send_failed',
+        service: 'example-api',
+        requestId,
+        code: 'INTERNAL_ERROR',
+      })
+    } finally {
+      log.mockRestore()
+    }
+  })
 })

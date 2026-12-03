@@ -1,9 +1,11 @@
 import { createRoute, OpenAPIHono } from '@hono/zod-openapi'
-import { AppError } from '@kit/core'
+import { AppError, createLogger } from '@kit/core'
 import * as z from 'zod'
 import { authErrorResponses, sessionOrKeySecurity } from '../lib/openapi'
 import { requireAuth } from '../middleware/require-auth'
 import type { AppEnv } from '../types'
+
+const log = createLogger({ service: 'example-api' })
 
 const pingNoQueueSchema = z
   .object({
@@ -66,14 +68,8 @@ jobsRoutes.openapi(pingJob, async (c) => {
       at: Date.now(),
       subject: c.get('subject'),
     })
-  } catch (err) {
-    console.error(
-      JSON.stringify({
-        level: 'error',
-        msg: 'demo_queue_send_failed',
-        error: err instanceof Error ? err.message : String(err),
-      }),
-    )
+  } catch {
+    log.error('demo_queue_send_failed', { requestId: c.get('requestId'), code: 'INTERNAL_ERROR' })
     throw AppError.internal('Failed to enqueue demo.ping')
   }
   return c.json({ ok: true as const, enqueued: true, requestId: c.get('requestId') }, 202)
