@@ -11,6 +11,7 @@ import { canViewTask } from '@kit/tasks'
 import * as tasksRepo from '@kit/tasks/repos'
 import type { DrizzleD1Database } from 'drizzle-orm/d1'
 import type { schema } from '../db/schema'
+import { insertTaskComment } from '../repos/task-comments'
 
 type Db = DrizzleD1Database<typeof schema>
 
@@ -57,24 +58,24 @@ export async function createCommentForOrg(
   if (!canSetCommentVisibility(audience, visibility)) {
     throw AppError.forbidden('Cannot set this visibility')
   }
-  if (input.targetType === 'task') {
-    await requireViewableTask(db, orgId, input.targetId, audience)
-  }
   const now = Date.now()
-  const id = crypto.randomUUID()
-  await commentsRepo.insertComment(db, {
-    id,
+  const row = {
+    id: crypto.randomUUID(),
     orgId,
-    targetType: input.targetType,
     targetId: input.targetId,
     authorId: actorId,
     body: input.body,
     visibility,
     createdAt: now,
     updatedAt: now,
-  })
-  const row = await commentsRepo.getComment(db, orgId, id)
-  return row
+  }
+  if (input.targetType === 'task') {
+    const comment = await insertTaskComment(db, row, audience)
+    if (!comment) throw AppError.notFound('Task not found')
+    return comment
+  }
+  await commentsRepo.insertComment(db, { ...row, targetType: input.targetType })
+  return commentsRepo.getComment(db, orgId, row.id)
 }
 
 export async function deleteCommentForOrg(

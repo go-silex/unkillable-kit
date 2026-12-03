@@ -133,7 +133,7 @@ async function measureTasks(probe: Probe, anchorId: string) {
   })
 
   const commentPath = `${taskPath}/comments`
-  const added = await probe('POST /api/tasks/:id/comments', 4, {
+  const added = await probe('POST /api/tasks/:id/comments', 2, {
     path: commentPath,
     body: { body: 'Task budget comment', visibility: 'shared' },
     status: 201,
@@ -149,7 +149,7 @@ async function measureTasks(probe: Probe, anchorId: string) {
     body: { done: true },
   })
   expect(await updated.json()).toMatchObject({ task: { id: task.id, done: true } })
-  await probe('DELETE /api/tasks/:id', 10, { path: taskPath })
+  await probe('DELETE /api/tasks/:id', 4, { path: taskPath })
 }
 
 export async function measureFlowsAndTasks(record: Set<string>) {
