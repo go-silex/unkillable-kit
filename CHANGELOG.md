@@ -12,9 +12,10 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ### Fixed
 
-- During an active secret scan, SIGHUP, SIGINT, SIGTERM and SIGPIPE sent to the gate stop the
-  scanner process group without starting another pass. A pass interrupted by SIGQUIT fails
-  even if TruffleHog exits zero. Any remaining pass still runs, then the gate exits 183.
+- When the gate handles SIGHUP, SIGINT, SIGTERM or SIGPIPE, it stops the active scanner process
+  group and exits. If a pass finishes on its own before the handler runs, another pass can still
+  start. A pass interrupted by SIGQUIT fails even if TruffleHog exits zero. Any remaining pass
+  still runs, then the gate exits 183.
   The gate gives TruffleHog a dedicated `TMPDIR` and removes it on exit, including when it
   handles a fatal signal. SIGKILL sent to the gate bypasses cleanup and can leave that directory
   and the isolated scanner subprocess behind (go-silex/unkillable-kit#450).
