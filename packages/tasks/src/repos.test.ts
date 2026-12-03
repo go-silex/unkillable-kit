@@ -48,8 +48,8 @@ function task(orgId: string, id: string, stageId: string) {
   }
 }
 
-function link(orgId: string, id: string, fromTaskId: string, toTaskId: string) {
-  return { id, orgId, fromTaskId, toTaskId, kind: 'blocks', createdAt: 1 }
+function link(orgId: string, id: string, fromTaskId: string, toTaskId: string, kind = 'blocks') {
+  return { id, orgId, fromTaskId, toTaskId, kind, createdAt: 1 }
 }
 
 /** org-a: t1, t2 (stage s-a) · org-b: t3 (stage s-b). */
@@ -261,7 +261,7 @@ describe('tasks repos — delete', () => {
     await replaceAssignees(db, 'org-a', 't1', ['u1'], 1)
     await replaceAssignees(db, 'org-a', 't2', ['u1'], 1)
     await insertLink(db, link('org-a', 'l1', 't1', 't2'))
-    await insertLink(db, link('org-a', 'l2', 't2', 't1'))
+    await insertLink(db, link('org-a', 'l2', 't2', 't1', 'duplicates'))
 
     await deleteTask(db, 'org-a', 't1')
 
@@ -276,6 +276,70 @@ describe('tasks repos — delete', () => {
 })
 
 describe('tasks repos — links', () => {
+  it.each(['parent', 'blocks', 'duplicates'])(
+    'keeps the persisted %s graph acyclic across concurrent inserts',
+    async (kind) => {
+      const { db } = await seedTwoOrgs()
+      await insertTask(db, task('org-a', 't4', 's-a'))
+      const path = link('org-a', 'path', 't2', 't4', kind)
+      await insertLink(db, path)
+      const candidates = [
+        link('org-a', 'first', 't1', 't2', kind),
+        link('org-a', 'second', 't4', 't1', kind),
+      ]
+
+      const results = await Promise.allSettled(candidates.map((row) => insertLink(db, row)))
+      expect(results.map((result) => result.status).sort()).toEqual(['fulfilled', 'rejected'])
+      expect(results.find((result) => result.status === 'rejected')?.reason).toMatchObject({
+        issues: [{ code: 'CYCLE' }],
+      })
+      const winner = results.find((result) => result.status === 'fulfilled')?.value
+      expect(candidates).toContainEqual(winner)
+      const stored = await listLinks(db, 'org-a')
+      expect(stored).toHaveLength(2)
+      expect(stored).toEqual(expect.arrayContaining([path, winner]))
+    },
+  )
+
+  it('stores only one parent across concurrent inserts for the same child', async () => {
+    const { db } = await seedTwoOrgs()
+    await insertTask(db, task('org-a', 't4', 's-a'))
+    const candidates = [
+      link('org-a', 'first', 't1', 't2', 'parent'),
+      link('org-a', 'second', 't4', 't2', 'parent'),
+    ]
+
+    const results = await Promise.allSettled(candidates.map((row) => insertLink(db, row)))
+    expect(results.map((result) => result.status).sort()).toEqual(['fulfilled', 'rejected'])
+    expect(results.find((result) => result.status === 'rejected')?.reason).toMatchObject({
+      issues: [{ code: 'MULTIPLE_PARENTS' }],
+    })
+    const winner = results.find((result) => result.status === 'fulfilled')?.value
+    expect(candidates).toContainEqual(winner)
+    expect(await listLinks(db, 'org-a')).toEqual([winner])
+  })
+
+  it('keeps duplicates and reflexive links out without mixing kinds or Organizations', async () => {
+    const { db } = await seedTwoOrgs()
+    await insertTask(db, task('org-b', 't4', 's-b'))
+    const parent = link('org-a', 'parent', 't1', 't2', 'parent')
+    const back = link('org-a', 'back', 't2', 't1')
+    const otherOrg = link('org-b', 'other', 't3', 't4', 'parent')
+    await expect(insertLink(db, parent)).resolves.toEqual(parent)
+    await expect(insertLink(db, { ...parent, id: 'retry' })).rejects.toMatchObject({
+      issues: [{ code: 'DUPLICATE_EDGE' }, { code: 'MULTIPLE_PARENTS' }],
+    })
+    const reflexive = link('org-a', 'self', 't1', 't1', 'parent')
+    await expect(insertLink(db, reflexive)).rejects.toMatchObject({
+      issues: [{ code: 'REFLEXIVE' }],
+    })
+    await Promise.all([insertLink(db, back), insertLink(db, otherOrg)])
+    const stored = await listLinks(db, 'org-a')
+    expect(stored).toHaveLength(2)
+    expect(stored).toEqual(expect.arrayContaining([parent, back]))
+    expect(await listLinks(db, 'org-b')).toEqual([otherOrg])
+  })
+
   it('deleteLink from another org keeps the link', async () => {
     const { db } = await seedTwoOrgs()
     await insertLink(db, link('org-a', 'l1', 't1', 't2'))

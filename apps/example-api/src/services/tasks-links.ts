@@ -1,7 +1,7 @@
 import { AppError, parseOrThrow } from '@kit/core'
 import type { Audience } from '@kit/tasks'
-import { canViewTask, checkNewLink, createTaskLinkInputSchema } from '@kit/tasks'
-import * as tasksRepo from '@kit/tasks/repos'
+import { canViewTask, createTaskLinkInputSchema } from '@kit/tasks'
+import { insertLink, listLinks, listTasks, TaskLinkWriteError } from '@kit/tasks/repos'
 import type { DrizzleD1Database } from 'drizzle-orm/d1'
 import type { schema } from '../db/schema'
 import { recordTaskLinkMutation } from './task-audit'
@@ -21,52 +21,27 @@ export async function createLinkForOrg(
     { ...(raw as object), orgId },
     'Invalid task link',
   )
-  const from = await tasksRepo.getTask(db, orgId, input.fromTaskId)
-  const to = await tasksRepo.getTask(db, orgId, input.toTaskId)
-  if (!(from && to)) throw AppError.notFound('Task not found')
-  const existing = await tasksRepo.listLinks(db, orgId)
-  const issues = checkNewLink(
-    existing.map((e) => ({
-      orgId: e.orgId,
-      fromTaskId: e.fromTaskId,
-      toTaskId: e.toTaskId,
-      kind: e.kind as 'parent' | 'blocks' | 'duplicates',
-    })),
-    {
-      orgId,
-      fromTaskId: input.fromTaskId,
-      toTaskId: input.toTaskId,
-      kind: input.kind,
-    },
-  )
-  if (issues.length > 0) {
-    throw AppError.validation(issues[0]!.message, { issues })
-  }
   const id = crypto.randomUUID()
-  const now = Date.now()
-  await tasksRepo.insertLink(db, {
-    id,
-    orgId,
-    fromTaskId: input.fromTaskId,
-    toTaskId: input.toTaskId,
-    kind: input.kind,
-    createdAt: now,
-  })
+  const { fromTaskId, toTaskId, kind } = input
+  try {
+    await insertLink(db, { id, orgId, fromTaskId, toTaskId, kind, createdAt: Date.now() })
+  } catch (error) {
+    if (!(error instanceof TaskLinkWriteError)) throw error
+    if (error.issues === null) throw AppError.notFound('Task not found')
+    throw AppError.validation(error.message, { issues: error.issues })
+  }
   await recordTaskLinkMutation(db, {
     kind: 'link_create',
     orgId,
     taskId: id,
     actorId,
-    meta: { linkKind: input.kind },
+    meta: { linkKind: kind },
   })
-  return { id, orgId, fromTaskId: input.fromTaskId, toTaskId: input.toTaskId, kind: input.kind }
+  return { id, orgId, fromTaskId, toTaskId, kind }
 }
 
 export async function listLinksForOrg(db: Db, orgId: string, audience: Audience) {
-  const [links, tasks] = await Promise.all([
-    tasksRepo.listLinks(db, orgId),
-    tasksRepo.listTasks(db, orgId),
-  ])
+  const [links, tasks] = await Promise.all([listLinks(db, orgId), listTasks(db, orgId)])
   const byId = new Map(
     tasks.map((task) => [task.id, { visibility: task.visibility as 'internal' | 'shared' }]),
   )

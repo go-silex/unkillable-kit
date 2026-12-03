@@ -125,7 +125,7 @@ async function measureTasks(probe: Probe, anchorId: string) {
   expect(await detail.json()).toMatchObject({ task })
 
   const linkBody = { fromTaskId: task.id, toTaskId: anchorId, kind: 'blocks' }
-  const linked = await probe('POST /api/tasks/links', 7, { status: 201, body: linkBody })
+  const linked = await probe('POST /api/tasks/links', 3, { status: 201, body: linkBody })
   expect(await linked.json()).toMatchObject({ link: linkBody })
   const links = await probe('GET /api/tasks/links', 3)
   expect(await links.json()).toMatchObject({

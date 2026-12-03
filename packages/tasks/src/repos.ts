@@ -2,6 +2,7 @@ import { D1_IN_ARRAY_CHUNK, mapInChunks } from '@kit/db'
 import { and, asc, eq, inArray, sql } from 'drizzle-orm'
 import type { DrizzleD1Database } from 'drizzle-orm/d1'
 import { kitTaskAssignees, kitTaskLinks, kitTaskStages, kitTasks } from './drizzle-schema'
+import { type LinkIssue, linkIssue } from './links'
 
 type Db = DrizzleD1Database<Record<string, unknown>>
 
@@ -179,19 +180,74 @@ export async function listLinks(db: Db, orgId: string) {
   return db.select().from(kitTaskLinks).where(eq(kitTaskLinks.orgId, orgId)).all()
 }
 
-/** Inserts a link between two tasks of `row.orgId`; throws when either task belongs elsewhere. */
-export async function insertLink(db: Db, row: typeof kitTaskLinks.$inferInsert) {
-  const ends = [...new Set([row.fromTaskId, row.toTaskId])]
-  const owned = await db
-    .select({ id: kitTasks.id })
-    .from(kitTasks)
-    .where(and(eq(kitTasks.orgId, row.orgId), inArray(kitTasks.id, ends)))
-    .all()
-  if (owned.length !== ends.length) {
-    throw new Error('insertLink: both tasks must belong to the link org')
+type TaskLinkRow = typeof kitTaskLinks.$inferInsert
+
+export class TaskLinkWriteError extends Error {
+  /** Null means an endpoint is missing from the owning Organization. */
+  constructor(readonly issues: LinkIssue[] | null) {
+    super(
+      issues === null ? 'insertLink: both tasks must belong to the link org' : issues[0]?.message,
+    )
+    this.name = 'TaskLinkWriteError'
   }
-  await db.insert(kitTaskLinks).values(row).run()
-  return row
+}
+
+/** Inserts a link only when both endpoints are owned and the resulting link respects ADR-0007 D2. */
+export async function insertLink(db: Db, row: TaskLinkRow) {
+  const { id, orgId, fromTaskId, toTaskId, kind, createdAt } = row
+  const reflexive = fromTaskId === toTaskId
+  const owned = sql<number>`(
+    select count(*) = ${reflexive ? 1 : 2} from ${kitTasks}
+    where ${kitTasks.orgId} = ${orgId} and ${kitTasks.id} in (${fromTaskId}, ${toTaskId})
+  )`
+  const sameGraph = sql`${kitTaskLinks.orgId} = ${orgId} and ${kitTaskLinks.kind} = ${kind}`
+  const duplicate = sql<number>`exists (
+    select 1 from ${kitTaskLinks}
+    where ${sameGraph} and ${kitTaskLinks.fromTaskId} = ${fromTaskId} and ${kitTaskLinks.toTaskId} = ${toTaskId}
+  )`
+  const parent =
+    kind === 'parent'
+      ? sql<number>`exists (
+          select 1 from ${kitTaskLinks} where ${sameGraph} and ${kitTaskLinks.toTaskId} = ${toTaskId}
+        )`
+      : sql<number>`0`
+  // UNION visits each reachable task once, even if an old graph already contains a cycle.
+  const cycle = sql<number>`exists (
+    with recursive reachable(task_id) as (
+      select ${toTaskId}
+      union
+      select ${kitTaskLinks.toTaskId} from ${kitTaskLinks}
+      join reachable on ${kitTaskLinks.fromTaskId} = reachable.task_id
+      where ${sameGraph}
+    )
+    select 1 from reachable where task_id = ${fromTaskId}
+  )`
+  // Only the INSERT decides whether to persist. On rejection the batch reads the
+  // reasons in the same transaction, so a concurrent delete cannot change the diagnosis.
+  const [, [rejection]] = await db.batch([
+    db.insert(kitTaskLinks).select(sql`
+      select ${id}, ${orgId}, ${fromTaskId}, ${toTaskId}, ${kind}, ${createdAt}
+      where ${owned} and ${reflexive ? 0 : 1} and not ${duplicate} and not ${parent} and not ${cycle}
+    `),
+    // Explicit aliases keep Drizzle's batch row mapping positional (e.g. `0` is an integer key).
+    db
+      .select({
+        owned: owned.as('owned'),
+        duplicate: duplicate.as('duplicate'),
+        parent: parent.as('parent'),
+        cycle: cycle.as('cycle'),
+      })
+      .from(sql`(select 1)`)
+      .where(sql`changes() = 0`),
+  ])
+  if (!rejection) return row
+  if (!rejection.owned) throw new TaskLinkWriteError(null)
+  if (reflexive) throw new TaskLinkWriteError([linkIssue('REFLEXIVE', kind)])
+  const issues: LinkIssue[] = []
+  if (rejection.duplicate) issues.push(linkIssue('DUPLICATE_EDGE', kind))
+  if (rejection.parent) issues.push(linkIssue('MULTIPLE_PARENTS', kind))
+  if (rejection.cycle) issues.push(linkIssue('CYCLE', kind))
+  throw new TaskLinkWriteError(issues)
 }
 
 export async function deleteLink(db: Db, orgId: string, id: string) {
