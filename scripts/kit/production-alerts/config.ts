@@ -1,7 +1,7 @@
 import { type DatabaseTarget, MAX_TARGETS, record, type WorkerTarget } from './types'
 
 export const CONFIG_PATH = 'config/product/production-alerts.json'
-export const DEFAULT_THRESHOLDS = {
+const DEFAULT_THRESHOLDS = {
   http5xx: 5,
   d1RowsRead: 100_000,
   d1DurationMs: 250,
