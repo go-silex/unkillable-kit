@@ -117,9 +117,11 @@ database IDs, tokens, SQL statements, request URLs, log messages or raw API resp
    [Deploy verify](./deploy-verify.md#slack-alert): `SLACK_FLINT_BOT_TOKEN` (`chat:write` and
    permission to post in the channel) and `SLACK_CHANNEL_BUGS_ALERT` (channel ID, no default).
 4. Qualify each dataset with the checklist below, then set the repository variable
-   `PRODUCTION_ALERTS_ENABLED` to `true`. Unset it to disable. The condition is on the job:
-   disabled repos and the Kit do not start a monitor runner. Once enabled, missing or invalid
-   configuration, credentials or channel settings fail the run rather than disabling a signal.
+   `PRODUCTION_ALERTS_ENABLED` to `true`. To disable alerts, set the repository variable to
+   `false`. Deleting it can leave alerts enabled if the repository inherits an organization
+   variable set to `true`. When the effective value is not `true`, GitHub skips the monitor job
+   before allocating a runner. Once enabled, missing or invalid configuration, credentials or
+   channel settings fail the run rather than disabling a signal.
 5. Dispatch **Production alerts** on the default branch for a dry run. It reads the same
    sources and reports the number of matching signals but does not post to Slack. Observe the
    first scheduled run and its failure status or alert as appropriate.
