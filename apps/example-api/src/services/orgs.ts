@@ -1,12 +1,12 @@
 import type { OrgKind } from '@kit/auth'
 import * as orgsRepo from '@kit/auth/repos/orgs'
-import * as platformModulesRepo from '@kit/auth/repos/platform-modules'
 import * as platformRolesRepo from '@kit/auth/repos/platform-roles'
 import { assertRateLimit, RATE_LIMIT_MAX_WINDOW_MS } from '@kit/auth/repos/rate-limit'
 import { AppError } from '@kit/core'
+import { isUniqueConstraintError } from '@kit/db'
 import type { DrizzleD1Database } from 'drizzle-orm/d1'
 import type { schema } from '../db/schema'
-import * as orgRolesService from './org-roles'
+import { systemRoleDefaults } from './org-roles'
 
 type Db = DrizzleD1Database<typeof schema>
 
@@ -81,8 +81,8 @@ export async function createOrganization(
   if (!slug) {
     throw AppError.fieldErrors('slug is required', { slug: ['slug is required'] })
   }
-  const existing = await orgsRepo.findOrgBySlug(db, slug)
-  if (existing) throw AppError.conflict('Organization slug already exists')
+  const duplicateSlugMessage = 'Organization slug already exists'
+  if (await orgsRepo.findOrgBySlug(db, slug)) throw AppError.conflict(duplicateSlugMessage)
   await assertRateLimit(
     db,
     `org-create:${input.ownerUserId}`,
@@ -93,38 +93,20 @@ export async function createOrganization(
   const now = new Date()
   const orgId = newId('org')
   const kind = input.kind ?? 'client'
-  await orgsRepo.insertOrganization(db, {
-    id: orgId,
-    name,
-    slug,
-    kind,
-    status: 'active',
-    createdAt: now,
-  })
-  await orgsRepo.insertMember(db, {
-    id: newId('mem'),
-    organizationId: orgId,
-    userId: input.ownerUserId,
-    role: 'owner',
-    createdAt: now,
-  })
-
-  // Seed organization_modules for available platform modules (disabled by default)
-  const platform = await platformModulesRepo.listPlatformModules(db)
-  const ts = Date.now()
-  for (const mod of platform) {
-    if (!mod.available) continue
-    await platformModulesRepo.upsertOrgModule(db, {
-      organizationId: orgId,
-      moduleId: mod.moduleId,
-      enabled: false,
-      locked: false,
-      updatedAt: ts,
-    })
+  try {
+    await orgsRepo.provisionOrganization(
+      db,
+      { id: orgId, name, slug, kind, status: 'active', createdAt: now },
+      { memberId: newId('mem'), userId: input.ownerUserId },
+      systemRoleDefaults,
+    )
+  } catch (error) {
+    // The unique constraint is decisive when another create wins after the slug precheck.
+    if (isUniqueConstraintError(error) && (await orgsRepo.findOrgBySlug(db, slug))) {
+      throw AppError.conflict(duplicateSlugMessage)
+    }
+    throw error
   }
-
-  // Phase B — system roles + grant seed
-  await orgRolesService.ensureSystemRoles(db, orgId)
 
   return { id: orgId, name, slug, kind, status: 'active' as const, role: 'owner' as const }
 }

@@ -1,8 +1,22 @@
 import { baMember, baOrganization } from '@kit/auth/schema'
 import { D1_IN_ARRAY_CHUNK, mapInChunks } from '@kit/db'
-import { and, eq, inArray } from 'drizzle-orm'
-import { isPlatformRole, type OrgContextRecord, type OrgKind, type OrgStatus } from '../org-roles'
-import { userPlatformRoles } from '../tenancy-schema'
+import { and, eq, inArray, sql } from 'drizzle-orm'
+import type { ModuleAccess } from '../module-grants'
+import {
+  isPlatformRole,
+  ORG_ROLE_KEYS,
+  type OrgContextRecord,
+  type OrgKind,
+  type OrgRoleKey,
+  type OrgStatus,
+} from '../org-roles'
+import {
+  organizationModules,
+  organizationRoleModuleGrants,
+  organizationRoles,
+  platformModules,
+  userPlatformRoles,
+} from '../tenancy-schema'
 import type { KitRepoDb } from './db-type'
 
 type Db = KitRepoDb
@@ -95,18 +109,17 @@ export async function listAllOrgs(db: Db) {
   return db.select().from(baOrganization)
 }
 
-export async function insertOrganization(
-  db: Db,
-  row: {
-    id: string
-    name: string
-    slug: string
-    kind: OrgKind
-    status: OrgStatus
-    createdAt: Date
-  },
-) {
-  await db.insert(baOrganization).values({
+type OrganizationRow = {
+  id: string
+  name: string
+  slug: string
+  kind: OrgKind
+  status: OrgStatus
+  createdAt: Date
+}
+
+function organizationInsert(db: Db, row: OrganizationRow) {
+  return db.insert(baOrganization).values({
     id: row.id,
     name: row.name,
     slug: row.slug,
@@ -115,6 +128,74 @@ export async function insertOrganization(
     createdAt: row.createdAt,
     updatedAt: row.createdAt,
   })
+}
+
+export async function insertOrganization(db: Db, row: OrganizationRow) {
+  await organizationInsert(db, row)
+}
+
+/** Provision a new Organization in one D1 transaction. The caller supplies its Module grant policy. */
+export async function provisionOrganization(
+  db: Db,
+  org: OrganizationRow,
+  owner: { memberId: string; userId: string },
+  defaults: {
+    names: Readonly<Record<OrgRoleKey, string>>
+    moduleIds: readonly string[]
+    access(key: OrgRoleKey, moduleId: string): ModuleAccess
+  },
+): Promise<void> {
+  const createdAt = org.createdAt.getTime()
+  const roles = ORG_ROLE_KEYS.map((key) => ({
+    id: `role_${crypto.randomUUID().replace(/-/g, '')}`,
+    organizationId: org.id,
+    key,
+    name: defaults.names[key],
+    isSystem: true,
+    createdAt,
+  }))
+  const grants = roles.flatMap(({ id, key }) =>
+    defaults.moduleIds.map((moduleId) => ({
+      roleId: id,
+      moduleId,
+      access: defaults.access(key, moduleId),
+    })),
+  )
+  const grantInserts = []
+  // Each row binds three parameters. Keep each statement below D1's 100-parameter limit.
+  const grantsPerInsert = 30
+  for (let i = 0; i < grants.length; i += grantsPerInsert) {
+    grantInserts.push(
+      db.insert(organizationRoleModuleGrants).values(grants.slice(i, i + grantsPerInsert)),
+    )
+  }
+
+  await db.batch([
+    organizationInsert(db, org),
+    db.insert(baMember).values({
+      id: owner.memberId,
+      organizationId: org.id,
+      userId: owner.userId,
+      role: 'owner',
+      createdAt: org.createdAt,
+    }),
+    // Read availability inside the same transaction, not from a preflight snapshot.
+    db.insert(organizationModules).select(
+      db
+        .select({
+          organizationId: sql<string>`${org.id}`.as('organization_id'),
+          moduleId: platformModules.moduleId,
+          enabled: sql<boolean>`0`.as('enabled'),
+          locked: sql<boolean>`0`.as('locked'),
+          configJson: sql<null>`null`.as('config_json'),
+          updatedAt: sql<number>`${createdAt}`.as('updated_at'),
+        })
+        .from(platformModules)
+        .where(eq(platformModules.available, true)),
+    ),
+    db.insert(organizationRoles).values(roles),
+    ...grantInserts,
+  ])
 }
 
 export async function insertMember(
