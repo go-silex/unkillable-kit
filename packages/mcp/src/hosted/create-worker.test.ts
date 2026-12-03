@@ -5,7 +5,7 @@ import { createSiteFetch } from '@kit/core'
 import { readKitSchemaSql } from '@kit/db/kit-schema'
 import { countD1RoundTrips } from '@kit/db/testing'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { McpIdentity, McpIdentityPort } from '../identity'
+import type { AttestedMcpIdentity, McpIdentityPort } from '../identity'
 import { createAuthFixture } from './auth-fixture.test-support'
 import { putConsent, readConsent } from './consent'
 import {
@@ -70,8 +70,16 @@ type Hosted = HostedMcpWorker<HostedMcpEnv>
 const LOCAL = 'http://127.0.0.1:8788'
 const PUBLIC = 'https://mcp.example.test'
 const REDIRECT = 'http://127.0.0.1:9999/cb'
-const DEMO: McpIdentity = { userId: 'user_demo', email: 'demo@kit.local' }
-const OTHER: McpIdentity = { userId: 'user_b', email: 'b@kit.local' }
+const DEMO: AttestedMcpIdentity = {
+  userId: 'user_demo',
+  email: 'demo@kit.local',
+  credentialGeneration: 0,
+}
+const OTHER: AttestedMcpIdentity = {
+  userId: 'user_b',
+  email: 'b@kit.local',
+  credentialGeneration: 0,
+}
 const DEMO_LOOPBACK = { mode: 'demo-loopback', email: 'demo@kit.local' } as const
 const SHELL_PATHS = [
   '/mcp',
@@ -114,8 +122,12 @@ function envFor(kv: MemoryKv, origin: string): HostedMcpEnv {
   return env(kv, origin === PUBLIC ? { MCP_PUBLIC_URL: PUBLIC } : undefined)
 }
 
-function port(identity: McpIdentity | Response): McpIdentityPort {
+function port(identity: AttestedMcpIdentity | Response): McpIdentityPort {
   return { resolve: async () => identity }
+}
+
+function livePort(kv: MemoryKv, identity: AttestedMcpIdentity): McpIdentityPort {
+  return { resolve: async () => kv.auth.attest(identity) }
 }
 
 function worker(overrides: Pick<Opts, 'identityPort'> & Partial<Opts>): Hosted {
@@ -860,7 +872,7 @@ describe('hosted authorization-server contract', () => {
 
   it('rejects a real OIDC access token at MCP while accepting an MCP token', async () => {
     vi.stubGlobal('Cloudflare', { compatibilityFlags: { global_fetch_strictly_public: true } })
-    const { db: database, sqlite } = createAuthFixture()
+    const { db: database, sqlite, attest } = createAuthFixture()
     for (const migration of [
       '0014_better_auth_1_7_additive.sql',
       '0027_better_auth_oidc_provider.sql',
@@ -908,7 +920,7 @@ describe('hosted authorization-server contract', () => {
     })
     expect(client.client_secret).toBeTruthy()
     const hosted = worker({
-      identityPort: port({ userId: user.id, email: user.email }),
+      identityPort: { resolve: async () => attest({ userId: user.id, email: user.email }) },
       consent: { mode: 'demo-loopback', email: user.email },
       fallthrough: (request) => auth.handler(request),
       register(server) {
@@ -1104,7 +1116,7 @@ describe('hosted authorization-server contract', () => {
 describe('hosted consent', () => {
   it('refuses stale consent after re-enablement with one live D1 check', async () => {
     const kv = new MemoryKv()
-    const hosted = worker({ identityPort: port(DEMO) })
+    const hosted = worker({ identityPort: livePort(kv, DEMO) })
     const clientId = await registerClient(hosted, kv)
     const url = await authorizeUrl(clientId)
     const page = await consentPage(hosted, kv, url)
@@ -1144,13 +1156,66 @@ describe('hosted consent', () => {
     expect(new URL(granted.headers.get('location') ?? '').searchParams.get('code')).toBeTruthy()
   })
 
+  it.each([
+    ['the consent page', 'always'],
+    ['direct completion', DEMO_LOOPBACK],
+  ] as const)(
+    'admission rejects %s when the attested generation is no longer current',
+    async (_, consent) => {
+      const kv = new MemoryKv()
+      // The port attests generation 0 with the session; the User's current generation is 1.
+      const hosted = worker({ identityPort: port(DEMO), consent })
+      const clientId = await registerClient(hosted, kv)
+      kv.auth.sqlite
+        .prepare('UPDATE user SET credential_generation = 1 WHERE id = ?')
+        .run(DEMO.userId)
+      const res = await hosted.fetch(new Request(await authorizeUrl(clientId)), env(kv), ctx())
+      expect(res.status).toBe(401)
+      expect(res.headers.get('location')).toBeNull()
+      expect(res.headers.get('set-cookie')).toBeNull()
+      expect(kv.consentKeys()).toEqual([])
+      expect(kv.grantKeys()).toEqual([])
+
+      const current = worker({ identityPort: livePort(kv, DEMO), consent })
+      const admitted = await current.fetch(
+        new Request(await authorizeUrl(clientId)),
+        env(kv),
+        ctx(),
+      )
+      expect(admitted.status).toBe(consent === 'always' ? 200 : 302)
+    },
+  )
+
+  it('refuses an identity port result without an attested generation before any consent or code', async () => {
+    for (const consent of ['always', DEMO_LOOPBACK] as const) {
+      const kv = new MemoryKv()
+      const { credentialGeneration: _, ...unattested } = DEMO
+      const hosted = worker({
+        identityPort: { resolve: async () => unattested as AttestedMcpIdentity },
+        consent,
+      })
+      const clientId = await registerClient(hosted, kv)
+      const budget = countD1RoundTrips(kv.auth.db)
+      const res = await hosted.fetch(
+        new Request(await authorizeUrl(clientId)),
+        env(kv, { DB: budget.db as unknown as D1Database }),
+        ctx(),
+      )
+      expect(res.status).toBe(500)
+      expect(res.headers.get('location')).toBeNull()
+      expect(budget.count).toBe(0)
+      expect(kv.consentKeys()).toEqual([])
+      expect(kv.grantKeys()).toEqual([])
+    }
+  })
+
   it('stores and reads consent using the SHA-256 digest of the cookie id', async () => {
     const kv = new MemoryKv()
     const namespace = kv as unknown as KVNamespace
     const id = '00000000000000000000000000000000'
     const key = 'mcp_consent:84e0c0eafaa95a34c293f278ac52e45ce537bab5e752a00e6959a13ae103b65a'
     const record: Parameters<typeof putConsent>[2] = {
-      identity: { ...DEMO, credentialGeneration: 0 },
+      identity: DEMO,
       request: { clientId: 'client', redirectUri: REDIRECT } as Parameters<
         typeof putConsent
       >[2]['request'],
@@ -1738,7 +1803,10 @@ describe('hosted consent', () => {
 
   it('refuses an identity whose user id would collide in grant keys', async () => {
     const kv = new MemoryKv()
-    const hosted = worker({ identityPort: port({ userId: 'user:b' }), consent: 'skip' })
+    const hosted = worker({
+      identityPort: port({ userId: 'user:b', credentialGeneration: 0 }),
+      consent: 'skip',
+    })
     const clientId = await registerClient(hosted, kv)
     const res = await hosted.fetch(new Request(await authorizeUrl(clientId)), env(kv), ctx())
     expect(res.status).toBe(500)

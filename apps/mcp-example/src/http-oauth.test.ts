@@ -1,4 +1,4 @@
-import type { McpIdentity, McpIdentityPort } from '@kit/mcp'
+import type { AttestedMcpIdentity, McpIdentityPort } from '@kit/mcp'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createMcpWorker } from './create-mcp-worker'
 import { createTicketIdentityPort } from './identity-port'
@@ -78,7 +78,11 @@ const DEMO_ORG = 'demo_organization'
 
 const LOCAL = 'http://127.0.0.1:8788'
 const REDIRECT = 'http://127.0.0.1:9999/cb'
-const DEMO: McpIdentity = { userId: 'user_demo', email: 'demo@kit.local' }
+const DEMO: AttestedMcpIdentity = {
+  userId: 'user_demo',
+  email: 'demo@kit.local',
+  credentialGeneration: 0,
+}
 
 function ctx(): ExecutionContext {
   const stub = {
@@ -88,7 +92,7 @@ function ctx(): ExecutionContext {
   return stub as unknown as ExecutionContext
 }
 
-function stubIdentity(identity: McpIdentity | Response): McpIdentityPort {
+function stubIdentity(identity: AttestedMcpIdentity | Response): McpIdentityPort {
   return { resolve: async () => identity }
 }
 
@@ -176,7 +180,7 @@ function mcpToolText(body: Record<string, unknown> | null) {
 async function mintAccessToken(
   worker: ReturnType<typeof createMcpWorker>,
   kv: MemoryKv,
-  identity: McpIdentity = DEMO,
+  identity: AttestedMcpIdentity = DEMO,
   origin = LOCAL,
 ) {
   const { verifier, challenge } = await pkce()
@@ -738,7 +742,11 @@ describe('CP-MCP-HTTP-OAUTH', () => {
   it('demo-b on localhost is not auto-approved', async () => {
     const kv = new MemoryKv()
     const worker = createMcpWorker({
-      identityPort: stubIdentity({ userId: 'user_b', email: 'demo-b@kit.local' }),
+      identityPort: stubIdentity({
+        userId: 'user_b',
+        email: 'demo-b@kit.local',
+        credentialGeneration: 0,
+      }),
     })
     const registered = await registerClient(worker, kv)
     const { challenge } = await pkce()
@@ -757,8 +765,8 @@ describe('CP-MCP-HTTP-OAUTH', () => {
 
   it('one-time ticket + consent POST issues a code for demo-b', async () => {
     const kv = new MemoryKv()
-    const remaining = new Map<string, McpIdentity>([
-      ['mct_once', { userId: 'user_b', email: 'demo-b@kit.local' }],
+    const remaining = new Map<string, AttestedMcpIdentity>([
+      ['mct_once', { userId: 'user_b', email: 'demo-b@kit.local', credentialGeneration: 0 }],
     ])
     const worker = createMcpWorker({
       identityPort: createTicketIdentityPort({

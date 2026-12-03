@@ -1,6 +1,6 @@
 import { createRoute, OpenAPIHono } from '@hono/zod-openapi'
 import { parseBearer } from '@kit/auth'
-import { authorizeHostedPrincipal } from '@kit/auth/snapshot'
+import { attestRequestSession, authorizeHostedPrincipal } from '@kit/auth/snapshot'
 import { AppError } from '@kit/core'
 import { createMiddleware } from 'hono/factory'
 import * as z from 'zod'
@@ -32,6 +32,7 @@ const redeemBody = z.object({
 const redeemResponse = z.object({
   userId: z.string(),
   email: z.string().optional(),
+  credentialGeneration: z.number().int().min(0),
   requestId: z.string(),
 })
 
@@ -75,19 +76,19 @@ mcpIdentityRoutes.openapi(startTicket, async (c) => {
     return c.redirect(login.toString(), 302)
   }
 
-  const account = await authorizeHostedPrincipal({
-    db: c.env.DB,
-    principal: { userId: session.subject },
-  })
-  if (account.status === 'unavailable') {
-    throw new AppError('INTERNAL_ERROR', 'Authorization unavailable', 503)
+  // The ticket carries the generation read by the statement that finds this same session live,
+  // never one read afterwards: MCP authorize binds the grant to it.
+  const auth = c.get('betterAuth')
+  if (!auth) throw new AppError('INTERNAL_ERROR', 'Authorization unavailable', 503)
+  const attested = await attestRequestSession({ db: c.env.DB, headers: c.req.raw.headers, auth })
+  if (attested?.sessionId !== session.sessionId || attested.subject !== session.subject) {
+    throw AppError.unauthorized()
   }
-  if (account.status === 'denied') throw AppError.unauthorized()
 
   const ticket = await mintIdentityTicket({
-    userId: session.subject,
-    credentialGeneration: account.principal.credentialGeneration,
-    ...(session.email ? { email: session.email } : {}),
+    userId: attested.subject,
+    credentialGeneration: attested.credentialGeneration,
+    ...(attested.email ? { email: attested.email } : {}),
   })
   resume.searchParams.set('mcp_identity_ticket', ticket)
   return c.redirect(resume.toString(), 302)
@@ -129,6 +130,7 @@ mcpIdentityRoutes.openapi(
     return c.json({
       userId: identity.userId,
       ...(identity.email ? { email: identity.email } : {}),
+      credentialGeneration: identity.credentialGeneration,
       requestId: c.get('requestId'),
     })
   },

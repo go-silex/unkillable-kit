@@ -4,7 +4,7 @@ import { createDb } from '@kit/db'
 import { readKitSchemaSql } from '@kit/db/kit-schema'
 import { expect, it } from 'vitest'
 import type { AuthFixture } from './auth-fixture.test-support'
-import { fixture, USER } from './oauth-fixture.test-support'
+import { authorizeUrl, fixture, USER } from './oauth-fixture.test-support'
 
 const ORIGIN = 'http://127.0.0.1:8787'
 const EMAIL = `${USER}@example.test`
@@ -158,4 +158,28 @@ it('preserves independently authorized credentials when refreshing a grant', asy
   expect((await f.call(access_token)).status).toBe(200)
   expect((await f.call(second.access_token)).status).toBe(200)
   expect((await f.exchange(pending)).status).toBe(200)
+})
+
+it('admission rejects consent when the attested generation is no longer current', async () => {
+  const f = fixture()
+  const clientId = await f.register()
+  // The port has attested the generation with the session; it changes before admission reads it.
+  f.auth.setBeforeBatch(() => {
+    f.auth.setBeforeBatch(() => {})
+    f.auth.sqlite
+      .prepare('UPDATE user SET credential_generation = credential_generation + 1 WHERE id = ?')
+      .run(USER)
+  })
+  const before = f.auth.budget.count
+  const refused = await f.fetch(new Request(await authorizeUrl(clientId)))
+  expect(refused.status).toBe(401)
+  expect(refused.headers.get('location')).toBeNull()
+  expect(f.auth.budget.count - before).toBe(1)
+  expect((await f.kv.list({ prefix: 'grant:' })).keys).toEqual([])
+
+  // A new resolution attests the current generation, and its grant works end to end.
+  const fresh = await f.issue()
+  expect((await f.call(fresh.access_token)).status).toBe(200)
+  const refreshed = await f.refresh(fresh.clientId, fresh.refresh_token)
+  expect(refreshed.status).toBe(200)
 })

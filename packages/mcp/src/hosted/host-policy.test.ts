@@ -58,15 +58,32 @@ describe('hosted host policy', () => {
     expect(grantedScope([MCP_SCOPE, 'admin'])).toBeNull()
   })
 
-  it('identity keeps only userId and email, and refuses ids that collide in grant keys', () => {
+  it('identity keeps userId, email and the attested generation, and refuses ids that collide in grant keys', () => {
+    const g = { credentialGeneration: 3 }
     expect(normalizeIdentity(null)).toBeNull()
-    expect(normalizeIdentity({ email: 'a@b.c' })).toBeNull()
-    expect(normalizeIdentity({ userId: '  ' })).toBeNull()
-    expect(normalizeIdentity({ userId: 'a:b' })).toBeNull()
+    expect(normalizeIdentity({ email: 'a@b.c', ...g })).toBeNull()
+    expect(normalizeIdentity({ userId: '  ', ...g })).toBeNull()
+    expect(normalizeIdentity({ userId: 'a:b', ...g })).toBeNull()
     expect(
-      normalizeIdentity({ userId: ' user ', email: ' a@b.c ', organization: 'org', grants: ['w'] }),
-    ).toEqual({ userId: 'user', email: 'a@b.c' })
-    expect(normalizeIdentity({ userId: 'user', email: '  ' })).toEqual({ userId: 'user' })
+      normalizeIdentity({
+        userId: ' user ',
+        email: ' a@b.c ',
+        organization: 'org',
+        grants: ['w'],
+        ...g,
+      }),
+    ).toEqual({ userId: 'user', email: 'a@b.c', credentialGeneration: 3 })
+    expect(normalizeIdentity({ userId: 'user', email: '  ', ...g })).toEqual({
+      userId: 'user',
+      credentialGeneration: 3,
+    })
+    expect(normalizeIdentity({ userId: 'user', credentialGeneration: 0 })).toEqual({
+      userId: 'user',
+      credentialGeneration: 0,
+    })
+    for (const credentialGeneration of [undefined, null, -1, 1.5, '3', Number.MAX_SAFE_INTEGER + 1])
+      expect(normalizeIdentity({ userId: 'user', credentialGeneration })).toBeNull()
+    expect(normalizeIdentity({ userId: 'user', email: 'a@b.c' })).toBeNull()
   })
 
   it('treats a URL client_id as self-declared and a provider id as registered', () => {

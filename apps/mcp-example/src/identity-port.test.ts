@@ -1,5 +1,9 @@
-import { describe, expect, it } from 'vitest'
-import { createTicketIdentityPort } from './identity-port'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createBetterAuthTicketIdentityPort, createTicketIdentityPort } from './identity-port'
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
 
 describe('ticket identity port', () => {
   it('missing session/ticket redirects to API ticket start, does not mint a token', async () => {
@@ -26,7 +30,7 @@ describe('ticket identity port', () => {
     const port = createTicketIdentityPort({
       redeem: async (ticket) => {
         expect(ticket).toBe('mct_test')
-        return { userId: 'user_demo', email: 'demo@kit.local' }
+        return { userId: 'user_demo', email: 'demo@kit.local', credentialGeneration: 2 }
       },
     })
     const request = new Request(
@@ -36,7 +40,7 @@ describe('ticket identity port', () => {
       request,
       apiBaseUrl: 'http://127.0.0.1:8787',
     })
-    expect(out).toEqual({ userId: 'user_demo', email: 'demo@kit.local' })
+    expect(out).toEqual({ userId: 'user_demo', email: 'demo@kit.local', credentialGeneration: 2 })
     expect(JSON.stringify(out)).not.toMatch(/access_token/)
   })
 
@@ -58,5 +62,26 @@ describe('ticket identity port', () => {
     })
     expect(out).toBeInstanceOf(Response)
     expect((out as Response).status).toBe(500)
+  })
+
+  it('forwards the generation the API attested with the session, and refuses a redeem without one', async () => {
+    const resolve = () =>
+      createBetterAuthTicketIdentityPort().resolve({
+        request: new Request('http://127.0.0.1:8788/authorize?mcp_identity_ticket=mct_test'),
+        apiBaseUrl: 'http://127.0.0.1:8787',
+      })
+    const redeemed = { userId: 'user_demo', email: 'demo@kit.local', requestId: 'req' }
+    vi.stubGlobal('fetch', async () => Response.json({ ...redeemed, credentialGeneration: 4 }))
+    expect(await resolve()).toEqual({
+      userId: 'user_demo',
+      email: 'demo@kit.local',
+      credentialGeneration: 4,
+    })
+    for (const credentialGeneration of [undefined, -1, 1.5, '4']) {
+      vi.stubGlobal('fetch', async () => Response.json({ ...redeemed, credentialGeneration }))
+      const out = await resolve()
+      expect(out).toBeInstanceOf(Response)
+      expect((out as Response).status).toBe(401)
+    }
   })
 })

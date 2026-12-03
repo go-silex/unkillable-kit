@@ -9,6 +9,8 @@ export type AuthFixture = {
     exec(sql: string): void
     prepare(sql: string): { run(...values: unknown[]): void }
   }
+  /** Like a session resolution: `identity` with its User's current credential generation. */
+  attest<T extends { userId: string }>(identity: T): T & { credentialGeneration: number }
 }
 
 export function createAuthFixture(...users: string[]): AuthFixture {
@@ -32,5 +34,13 @@ export function createAuthFixture(...users: string[]): AuthFixture {
     'INSERT INTO user (id, name, email, created_at, updated_at) VALUES (?, ?, ?, 0, 0)',
   )
   for (const user of users) insert.run(user, user, `${user}@example.test`)
-  return { db: createSqliteD1(sqlite), sqlite }
+  const read = sqlite.prepare('SELECT credential_generation FROM user WHERE id = ?')
+  return {
+    db: createSqliteD1(sqlite),
+    sqlite,
+    attest(identity) {
+      const row = read.get(identity.userId) as { credential_generation: number } | undefined
+      return { ...identity, credentialGeneration: row?.credential_generation ?? 0 }
+    },
+  }
 }

@@ -17,7 +17,8 @@ type AuthorizationCode = { clientId: string; verifier: string; code: string }
 type AccountState = 'active' | 'disabled' | 'missing' | 'unavailable'
 
 function admissionDb() {
-  const { db, sqlite } = createAuthFixture(USER)
+  const fixture = createAuthFixture(USER)
+  const { db, sqlite } = fixture
   let unavailable = false
   let unreadable = false
   let beforeBatch: (() => void) | undefined
@@ -34,8 +35,7 @@ function admissionDb() {
     },
   })
   return {
-    sqlite,
-    db,
+    ...fixture,
     budget,
     setBeforeBatch(fn: () => void) {
       beforeBatch = fn
@@ -135,7 +135,7 @@ export function fixture(
   let executed = 0
   const options: HostedMcpWorkerOptions<HostedMcpEnv> = {
     name: 'admission-test',
-    identityPort: { resolve: async () => ({ userId: USER, email: 'demo@kit.local' }) },
+    identityPort: { resolve: async () => auth.attest({ userId: USER, email: 'demo@kit.local' }) },
     apiBaseUrl: () => 'http://127.0.0.1:8787',
     consent: { mode: 'demo-loopback', email: 'demo@kit.local' },
     register(server, call) {

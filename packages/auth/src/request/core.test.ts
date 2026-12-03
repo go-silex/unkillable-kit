@@ -2,7 +2,7 @@ import { Hono, type MiddlewareHandler } from 'hono'
 import { every } from 'hono/combine'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { originGuard } from '../origin-guard'
-import { resolveRequestSession } from '../snapshot'
+import { attestRequestSession, resolveRequestSession } from '../snapshot'
 import { KEY, setup, type TestEnv } from './core.fixture'
 import type { AdmittedView } from './request-authorization'
 import type { ImpersonationPolicy } from './request-policy'
@@ -740,4 +740,38 @@ describe('operation hooks', () => {
       expectUnprojected(onError)
     },
   )
+})
+
+describe('attestRequestSession', () => {
+  it('reads the User credential generation in the statement that finds the session live', async () => {
+    const { db, sqlite, browser, auth } = setup()
+    const headers = new Headers(browser)
+    sqlite.prepare("UPDATE user SET credential_generation = 7 WHERE id = 'actor'").run()
+    expect(await attestRequestSession({ db, headers, auth })).toEqual({
+      method: 'session',
+      subject: 'actor',
+      sessionId: 'session-id',
+      email: 'actor@example.test',
+      credentialGeneration: 7,
+    })
+    expect(db.batch).toHaveBeenCalledTimes(1)
+    expect(db.batch.mock.calls[0]?.[0]).toHaveLength(1)
+    expect(await resolveRequestSession({ db, headers, auth })).not.toHaveProperty(
+      'credentialGeneration',
+    )
+
+    sqlite.prepare("UPDATE user SET disabled = 1 WHERE id = 'actor'").run()
+    expect(await attestRequestSession({ db, headers, auth })).toBeNull()
+    sqlite.prepare("UPDATE user SET disabled = 0 WHERE id = 'actor'").run()
+    sqlite.prepare("DELETE FROM session WHERE id = 'session-id'").run()
+    expect(await attestRequestSession({ db, headers, auth })).toBeNull()
+  })
+
+  it('answers unavailable, never an unattested session, when the generation is unreadable', async () => {
+    const { db, sqlite, browser, auth } = setup()
+    sqlite.prepare("UPDATE user SET credential_generation = -1 WHERE id = 'actor'").run()
+    await expect(
+      attestRequestSession({ db, headers: new Headers(browser), auth }),
+    ).rejects.toMatchObject({ status: 503 })
+  })
 })

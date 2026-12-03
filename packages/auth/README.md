@@ -10,7 +10,9 @@ Authentication primitives and integration surfaces; it does not own product-spec
 - `@kit/auth/oidc-provider`: optional OpenID provider composition and administration helpers.
 - `@kit/auth/react`: React authentication forms and helpers.
 - `@kit/auth/hono`: Kit request authorization and Hono guards.
-- `@kit/auth/snapshot`: hosted principal admission and a read-only session probe.
+- `@kit/auth/snapshot`: hosted principal admission, a read-only session probe, and
+  `attestRequestSession`, which reads the User's credential generation in the statement that
+  finds the session live.
 - `@kit/auth/hosted-dispatch`: in-process dispatch capability for the hosted MCP shell.
 - `@kit/auth/repos/*`: individual repository modules under `src/repos/`.
 - `@kit/auth/repos/memory-d1`: explicitly unavailable as a public export.
