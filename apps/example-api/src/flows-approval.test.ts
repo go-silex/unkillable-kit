@@ -215,22 +215,37 @@ describe('HITL approve route', () => {
     expect(invokes).toBe(1)
   })
 
-  it('re-sends a failed wake on a same-decision repeat', async () => {
+  it('logs allowlisted diagnostics for a failed wake and re-sends on a same-decision repeat', async () => {
     const { app, env, db, headers, runId } = await publishWaiting()
     env.FLOW_RUN.get = vi.fn(async () => {
       throw new Error('workflow binding down')
     })
-    const first = await app.request(
-      approvalUrl(runId),
-      { method: 'POST', headers, body: JSON.stringify({ decision: 'approved' }) },
-      env,
-    )
-    expect(first.status).toBe(202)
-    expect((await first.json()) as { woken: boolean; decision: string }).toMatchObject({
-      woken: false,
-      decision: 'approved',
-    })
-    expect(await approvalCount(db)).toBe(1)
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const first = await app.request(
+        approvalUrl(runId),
+        { method: 'POST', headers, body: JSON.stringify({ decision: 'approved' }) },
+        env,
+      )
+      expect(first.status).toBe(202)
+      expect((await first.json()) as { woken: boolean; decision: string }).toMatchObject({
+        woken: false,
+        decision: 'approved',
+      })
+      expect(await approvalCount(db)).toBe(1)
+      expect(log.mock.calls.map(([line]) => JSON.parse(line))).toContainEqual({
+        level: 'error',
+        msg: 'flow_approval_wake_failed',
+        time: expect.any(String),
+        service: 'example-api',
+        component: 'flows-approval',
+        runId,
+        orgId: ORG_ACME,
+        taskId: 'gate',
+      })
+    } finally {
+      log.mockRestore()
+    }
 
     const instance = workflowInstanceStub(runId)
     env.FLOW_RUN.get = vi.fn(async () => instance)

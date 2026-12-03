@@ -1,3 +1,4 @@
+import * as auditRepo from '@kit/auth/repos/audit'
 import * as orgsRepo from '@kit/auth/repos/orgs'
 import { encodeListCursor, MAX_REPRESENTABLE_EPOCH_MS, MIN_REPRESENTABLE_EPOCH_MS } from '@kit/core'
 import { eq } from 'drizzle-orm'
@@ -86,6 +87,37 @@ describe('audit (B-auth-harden go-silex/silex-boilerplate#61)', () => {
     const rows = await db.select().from(auditEvents).where(eq(auditEvents.action, 'first_login'))
     const forUser = rows.filter((r) => r.targetId === subject)
     expect(forUser.length).toBe(1)
+  })
+
+  it.each([
+    {
+      scenario: 'with a request ID',
+      request: { requestId: 'req_test_first_login' },
+      expectedId: 'req_test_first_login',
+    },
+    { scenario: 'without a request ID', request: {}, expectedId: 'unknown' },
+  ])('tryFirstLogin failure emits allowlisted diagnostics ($scenario)', async (row) => {
+    const { db } = await seedEnv()
+    const insertSpy = vi
+      .spyOn(auditRepo, 'insertFirstLoginIfAbsent')
+      .mockRejectedValue(new Error('synthetic first login insert failure'))
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      await expect(
+        auditService.tryFirstLogin(db, { userId: 'usr_1', ...row.request }),
+      ).resolves.toBeUndefined()
+      expect(insertSpy).toHaveBeenCalledOnce()
+      expect(log).toHaveBeenCalledOnce()
+      expect(JSON.parse(String(log.mock.calls[0]?.[0]))).toStrictEqual({
+        level: 'error',
+        msg: 'audit_append_failed',
+        action: 'first_login',
+        requestId: row.expectedId,
+      })
+    } finally {
+      log.mockRestore()
+      insertSpy.mockRestore()
+    }
   })
 
   it('GET /api/admin/audit-events super_admin only', async () => {

@@ -20,22 +20,18 @@ describe('first session hook', () => {
     expect(handler).toHaveBeenCalledWith({ userId: 'usr_1' })
   })
 
-  it('swallows handler errors and logs first_login audit_append_failed', async () => {
-    const err = vi.spyOn(console, 'error').mockImplementation(() => {})
+  it('resolves after a handler failure with allowlisted diagnostics', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
     const handler = vi.fn(async () => {
-      throw new Error('d1 down')
+      throw new Error('synthetic first session handler failure')
     })
     await expect(createFirstSessionAfterHook(handler)({ userId: 'usr_1' })).resolves.toBeUndefined()
-    expect(err).toHaveBeenCalled()
-    const payload = JSON.parse(String(err.mock.calls[0]?.[0])) as {
-      msg: string
-      action: string
-      requestId: string
-      error: string
-    }
-    expect(payload.msg).toBe('audit_append_failed')
-    expect(payload.action).toBe('first_login')
-    expect(payload.requestId).toBe('session_hook')
-    expect(payload.error).toBe('d1 down')
+    expect(log).toHaveBeenCalledOnce()
+    expect(JSON.parse(String(log.mock.calls[0]?.[0]))).toStrictEqual({
+      level: 'error',
+      msg: 'audit_append_failed',
+      action: 'first_login',
+      requestId: 'session_hook',
+    })
   })
 })
