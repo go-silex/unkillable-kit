@@ -139,6 +139,9 @@ record. A successful empty SQL response does not qualify a signal.
    known 5xx invocation once. [Query Builder](https://developers.cloudflare.com/workers/observability/query-builder/#example-composing-a-query)
    documents the status key and [Workers Logs](https://developers.cloudflare.com/workers/observability/logs/workers-logs/#invocation-logs)
    documents the invocation marker; neither documents their exact SQL mapping.
+   Live qualification found that comparing the numeric status attribute with a bound numeric
+   parameter returns no rows. Use literal status bounds and confirm a 2xx-only control
+   window counts zero 5xx responses.
 2. **D1 overload or reset.** Confirm the grouped `message` filter counts a retained D1
    overload or reset when previous evidence is available. If there is none, mark that live
    signal unverified; local fixtures cover the documented signatures. D1 metrics do not
