@@ -12,6 +12,8 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 - Stop the secret scan without starting another pass when interrupted. An active pass
   interrupted by SIGQUIT no longer counts as clean even if the scanner exits zero.
+- Production alerts now count Worker HTTP 5xx responses when Workers Logs SQL would
+  silently return no matches for bound numeric status values (go-silex/unkillable-kit#454).
 
 ## unkillable-kit/v0.24.0 — 2026-12-03
 

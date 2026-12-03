@@ -83,6 +83,8 @@ function workerAggregate(
   logs: WorkerLog[],
   kind: 'http' | 'd1-errors',
 ) {
+  // Model the empty success observed when Workers Logs SQL binds a numeric filter.
+  if (Object.values(params).some((value) => typeof value === 'number')) return jsonRows([])
   assert.match(query, /^SELECT scriptName, COUNT\(\*\) AS count FROM logs\.workersLogs WHERE /i)
   assert.match(query, / GROUP BY scriptName$/i)
   const targetSlots = /scriptName IN \(([^)]+)\)/i.exec(query)?.[1]
@@ -99,11 +101,14 @@ function workerAggregate(
   let matching: WorkerLog[]
   if (kind === 'http') {
     assert.match(query, /AND logType = \$invocationType\b/i)
-    assert.match(query, /AND attributes\['\$workers\.event\.response\.status'\] >= \$minStatus\b/i)
-    assert.match(query, /AND attributes\['\$workers\.event\.response\.status'\] <= \$maxStatus\b/i)
+    const minStatus = Number(
+      /AND attributes\['\$workers\.event\.response\.status'\] >= (\d+) /i.exec(query)?.[1],
+    )
+    const maxStatus = Number(
+      /AND attributes\['\$workers\.event\.response\.status'\] <= (\d+) /i.exec(query)?.[1],
+    )
     assert.doesNotMatch(query, /\boutcome\b/i)
     assert.equal(params.invocationType, 'cf-worker-event')
-    const { minStatus, maxStatus } = params
     assert.equal(minStatus, 500)
     assert.equal(maxStatus, 599)
     matching = candidates.filter((log) => {
@@ -272,6 +277,15 @@ await check(
     assert.match(posts[0], httpLine)
   },
 )
+
+await check('A 2xx-only window stays healthy with an alert threshold of one', async () => {
+  const { result, posts } = await run(
+    { logs: [invocation(200), invocation(299)] },
+    { thresholds: { http5xx: 1 } },
+  )
+  assert.deepEqual(result, { checked: 2, signalCount: 0, posted: false, errors: [] })
+  assert.deepEqual(posts, [])
+})
 
 await check('Each documented D1 overload or reset emits an alert from one Worker log', async () => {
   for (const message of d1Messages) {
