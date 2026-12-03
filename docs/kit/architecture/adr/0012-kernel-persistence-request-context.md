@@ -3,7 +3,7 @@ title: 'ADR-0012 — Kernel persistence + request-context stratum'
 status: accepted
 normative: true
 date: 2026-08-24
-amended: 2026-11-30
+amended: 2026-12-03
 axial: false
 supersedes_notes: >
   2026-11-21: the package migration sketches this ADR compared against are gone
@@ -18,6 +18,8 @@ supersedes_notes: >
   tables' declarations and runtime use; Option C, D3 and the anti-pattern that
   `@kit/db` declares no tables and holds the Kit SQL source only as data.
   No decision changed.
+  2026-12-03: go-silex/unkillable-kit#433 — D3 links to the Package documentation
+  for guarded D1 batches. No decision changed.
 related:
   - docs/kit/architecture/adr/0001-primary-axis-packages-compose-apps.md
   - docs/kit/architecture/adr/0003-multi-tenant-rbac-modules.md
@@ -96,7 +98,7 @@ Product compose: `{ ...kitSchema, ...productTables }`. `demo_*` stays in `apps/e
 
 `@kit/db` = handle + types + `D1_IN_ARRAY_CHUNK` / `mapInChunks` (and `createDb` if that is the existing factory). Not a table home. Not a disclaimer that « schemas live in apps ».
 
-It also prepares [SQL assertions and executes ordered D1 batches](../../../../packages/db/README.md#guarded-d1-batches) without owning App predicates, error policy, or persistence.
+See the Package documentation for [guarded D1 batches](../../../../packages/db/README.md#guarded-d1-batches).
 
 `@kit/db` also owns D1 driver-error classification, but no tables. `isUniqueConstraintError` is the one procedure: `(extended: SQLITE_CONSTRAINT_UNIQUE|PRIMARYKEY)` on a `D1_ERROR:` message when that suffix is present, otherwise the engine prefix `UNIQUE constraint failed:` at the start of a cause message.
 A PRIMARY KEY duplicate is a unique conflict. Bound params and `.code` are not an identity. Exported test helpers `toWorkerdD1Error` and `callSqlite` are the only rethrow shape for in-memory D1 doubles.
