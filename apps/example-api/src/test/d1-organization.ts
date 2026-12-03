@@ -22,11 +22,12 @@ export async function measureOrganizations(record: Set<string>) {
 
   await probe('GET /api/orgs', 3, { headers: owner })
   await probe('GET /api/orgs', 3, apiKey)
-  // Each added per-user budget costs two D1 trips: expired-window cleanup and counter increment.
-  await probe('POST /api/orgs', 61, {
+  // Session, slug lookup, two rate-limit operations, one atomic bootstrap batch.
+  await probe('POST /api/orgs', 5, {
     headers: owner,
     body: { name: 'Budget Organization', slug: 'budget-organization' },
     status: 201,
+    exact: true,
   })
   // Organization detail: one Kit batch, then one Product read.
   await probe('GET /api/orgs/:orgId', 2, { path: team, headers: owner, exact: true })

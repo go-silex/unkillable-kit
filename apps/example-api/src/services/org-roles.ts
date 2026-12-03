@@ -9,7 +9,7 @@ import {
   type ModuleOp,
   ORG_ROLE_KEYS,
   type OrgRoleKey,
-  systemRoleGrantSeed,
+  systemRoleDefaultAccess,
 } from '@kit/auth'
 import * as orgRolesRepo from '@kit/auth/repos/org-roles'
 import * as orgsRepo from '@kit/auth/repos/orgs'
@@ -22,11 +22,20 @@ import * as platformModulesService from './platform-modules'
 
 type Db = DrizzleD1Database<typeof schema>
 
-const SYSTEM_ROLE_NAMES: Record<OrgRoleKey, string> = {
-  owner: 'Owner',
-  admin: 'Admin',
-  member: 'Member',
-  reader: 'Reader',
+export const systemRoleDefaults = {
+  names: {
+    owner: 'Owner',
+    admin: 'Admin',
+    member: 'Member',
+    reader: 'Reader',
+  },
+  moduleIds: KIT_MODULE_IDS,
+  access(roleKey: OrgRoleKey, moduleId: string): ModuleAccess {
+    if (moduleId === FLOWS_MODULE_ID) {
+      return roleKey === 'owner' || roleKey === 'admin' ? 'write' : 'disabled'
+    }
+    return systemRoleDefaultAccess(roleKey)
+  },
 }
 
 function newRoleId(): string {
@@ -45,13 +54,6 @@ function slugRoleKey(input: string): string {
 /** Explicit provisioning only: create missing system roles and grants without changing existing ones. */
 export async function ensureSystemRoles(db: Db, organizationId: string): Promise<void> {
   const now = Date.now()
-  // V0: FLOWS_ADMIN_ROLES (owner|admin) only — do not auto-write for member/reader (Roxabi/roxabi-boilerplate-cf#29 review).
-  const seed = systemRoleGrantSeed(KIT_MODULE_IDS).map((row) => {
-    if (row.moduleId !== FLOWS_MODULE_ID) return row
-    if (row.roleKey === 'owner' || row.roleKey === 'admin')
-      return { ...row, access: 'write' as const }
-    return { ...row, access: 'disabled' as const }
-  })
   for (const roleKey of ORG_ROLE_KEYS) {
     let role = await orgRolesRepo.findRoleByKey(db, organizationId, roleKey)
     if (!role) {
@@ -60,7 +62,7 @@ export async function ensureSystemRoles(db: Db, organizationId: string): Promise
         id,
         organizationId,
         key: roleKey,
-        name: SYSTEM_ROLE_NAMES[roleKey],
+        name: systemRoleDefaults.names[roleKey],
         isSystem: true,
         createdAt: now,
       })
@@ -69,13 +71,13 @@ export async function ensureSystemRoles(db: Db, organizationId: string): Promise
     if (!role) continue
     const existing = await orgRolesRepo.listGrantsForRole(db, role.id)
     const have = new Set(existing.map((g) => g.moduleId))
-    for (const row of seed.filter((s) => s.roleKey === roleKey)) {
-      if (have.has(row.moduleId)) continue
+    for (const moduleId of systemRoleDefaults.moduleIds) {
+      if (have.has(moduleId)) continue
       await orgRolesRepo.upsertGrant(db, {
         organizationId,
         roleId: role.id,
-        moduleId: row.moduleId,
-        access: row.access,
+        moduleId,
+        access: systemRoleDefaults.access(roleKey, moduleId),
       })
     }
   }
