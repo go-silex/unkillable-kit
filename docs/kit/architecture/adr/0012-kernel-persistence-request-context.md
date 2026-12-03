@@ -96,6 +96,8 @@ Product compose: `{ ...kitSchema, ...productTables }`. `demo_*` stays in `apps/e
 
 `@kit/db` = handle + types + `D1_IN_ARRAY_CHUNK` / `mapInChunks` (and `createDb` if that is the existing factory). Not a table home. Not a disclaimer that « schemas live in apps ».
 
+It also prepares [SQL assertions and executes ordered D1 batches](../../../../packages/db/README.md#guarded-d1-batches) without owning App predicates, error policy, or persistence.
+
 `@kit/db` also owns D1 driver-error classification, but no tables. `isUniqueConstraintError` is the one procedure: `(extended: SQLITE_CONSTRAINT_UNIQUE|PRIMARYKEY)` on a `D1_ERROR:` message when that suffix is present, otherwise the engine prefix `UNIQUE constraint failed:` at the start of a cause message.
 A PRIMARY KEY duplicate is a unique conflict. Bound params and `.code` are not an identity. Exported test helpers `toWorkerdD1Error` and `callSqlite` are the only rethrow shape for in-memory D1 doubles.
 

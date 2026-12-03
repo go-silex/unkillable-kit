@@ -1,8 +1,10 @@
 import { dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import Database from 'better-sqlite3'
+import { sql } from 'drizzle-orm'
 import { Miniflare } from 'miniflare'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { executeD1Batch, prepareD1BatchAssertion } from './index'
 import { countD1RoundTrips, createSqliteD1 } from './test/sqlite-d1'
 
 const MODULES_ROOT = dirname(fileURLToPath(import.meta.url))
@@ -150,6 +152,88 @@ for (const backend of backends) {
         await fixture.d1.prepare('SELECT 1').first()
         expect(measured.count).toBe(2)
       })
+
+      it.each([
+        { scenario: 'commit', expected: 1, current: 'original', extra: null, commits: true },
+        {
+          scenario: 'stale revision',
+          expected: 1,
+          current: 'other writer',
+          extra: null,
+          commits: false,
+        },
+        {
+          scenario: 'late assertion',
+          expected: 2,
+          current: 'original',
+          extra: null,
+          commits: false,
+        },
+        {
+          scenario: 'database failure',
+          expected: 1,
+          current: 'original',
+          // An identical engine error outside an assertion must still be a database error.
+          extra: 'SELECT abs(-9223372036854775808)',
+          commits: false,
+        },
+      ])(
+        'preserves or rolls back effect, audit and receipt together: $scenario',
+        async ({ expected, current, extra, commits }) => {
+          const db = fixture.d1
+          await db.exec(
+            'CREATE TABLE audit (entry_id INTEGER NOT NULL);' +
+              'CREATE TABLE receipts (entry_id INTEGER NOT NULL);' +
+              "INSERT INTO entries VALUES (1, 'original');",
+          )
+          const before = prepareD1BatchAssertion(
+            db,
+            sql.raw('NOT EXISTS (SELECT 1 FROM entries WHERE id = ? AND value = ?)'),
+            [1, 'original'],
+          )
+          const after = prepareD1BatchAssertion(
+            db,
+            sql.join([sql.raw('changes() <> '), sql.param(expected)]),
+          )
+          const statements = [
+            before,
+            db.prepare("UPDATE entries SET value = 'changed' WHERE id = 1 RETURNING value"),
+            db.prepare('INSERT INTO audit VALUES (1) RETURNING entry_id'),
+            db.prepare('INSERT INTO receipts VALUES (1) RETURNING entry_id'),
+            after,
+          ]
+          if (current !== 'original') {
+            // Another writer moves the row after planning but before the guarded batch runs.
+            await db.prepare('UPDATE entries SET value = ? WHERE id = 1').bind(current).run()
+          }
+          if (extra) statements.push(db.prepare(extra))
+
+          const result = executeD1Batch(db, statements)
+          if (commits) {
+            expect((await result).map((entry) => entry.results)).toEqual([
+              [{ guard: null }],
+              [{ value: 'changed' }],
+              [{ entry_id: 1 }],
+              [{ entry_id: 1 }],
+              [{ guard: null }],
+            ])
+          } else {
+            await expect(result).rejects.toThrow(/integer overflow/i)
+          }
+
+          const effects = await db
+            .prepare(
+              'SELECT value, (SELECT count(*) FROM audit) AS audits, ' +
+                '(SELECT count(*) FROM receipts) AS receipts FROM entries WHERE id = 1',
+            )
+            .all()
+          expect(effects.results).toEqual([
+            commits
+              ? { value: 'changed', audits: 1, receipts: 1 }
+              : { value: current, audits: 0, receipts: 0 },
+          ])
+        },
+      )
     }
 
     it('keeps each bound statement value independent in a batch', async () => {
