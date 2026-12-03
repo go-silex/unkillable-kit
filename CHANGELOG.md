@@ -15,13 +15,17 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 - **Product action:** If your App calls `insertLink` from `@kit/tasks/repos`, handle
   `TaskLinkWriteError` for rejected TaskLinks. In addition to checking that both tasks belong
   to the Organization, the write now refuses self-links, duplicates, a second parent, and
-  cycles (go-silex/unkillable-kit#440).
-- **Product action:** To adopt Slack, add `slack` to the schema sync sets and apply the migration
-  from `0030_slack.sql` to D1. Compose the Slack schema and installation and User-link routes.
-  For Notifications, also compose Organization destination routes and wire the Slack Channel
-  into your Delivery runtime. Configure the Slack app's OAuth scopes and callback URLs, the
-  Deployment ID and public HTTPS origin, and the credential keyring. Products not adopting
-  Slack need no Slack configuration.
+  cycles within a link kind (go-silex/unkillable-kit#440).
+- **Product action:** To adopt Slack, sync the `slack` schema set and apply the migration
+  from `0030_slack.sql` to D1 before deployment. Compose the Package using
+  the [Example API's Slack setup](https://github.com/go-silex/unkillable-kit/blob/8d4ce40ac5eef9dbcfdeb3dec2b4db75cb0ff9e1/apps/example-api/src/lib/slack-app.ts)
+  and, for Notifications, its [Slack Delivery wiring](https://github.com/go-silex/unkillable-kit/blob/8d4ce40ac5eef9dbcfdeb3dec2b4db75cb0ff9e1/apps/example-api/src/notifications-delivery/slack-attempt.ts).
+  Set the required `SLACK_*` variables from the [environment example](https://github.com/go-silex/unkillable-kit/blob/8d4ce40ac5eef9dbcfdeb3dec2b4db75cb0ff9e1/apps/example-api/.dev.vars.example#L7-L16)
+  (see the [environment schema](https://github.com/go-silex/unkillable-kit/blob/8d4ce40ac5eef9dbcfdeb3dec2b4db75cb0ff9e1/apps/example-api/src/env.schema.ts#L81-L98));
+  the previous key is optional. Register the callbacks built by the Slack setup, and use
+  the [bot scopes](https://github.com/go-silex/unkillable-kit/blob/8d4ce40ac5eef9dbcfdeb3dec2b4db75cb0ff9e1/packages/slack/src/config.ts#L10-L19)
+  and [User-link scope](https://github.com/go-silex/unkillable-kit/blob/8d4ce40ac5eef9dbcfdeb3dec2b4db75cb0ff9e1/packages/slack/src/authorize.ts#L49-L61)
+  declared by the Package. Products not adopting Slack need no Slack configuration.
 - **Breaking:** `DeliveryRow` from `@kit/notifications/repos` now requires
   `retryNotBefore: number | null`. If your code constructs a row, supply `null` when it has no
   retry deadline.
