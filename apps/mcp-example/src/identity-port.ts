@@ -53,7 +53,7 @@ export function createTicketIdentityPort(opts: { redeem: RedeemIdentityTicket })
   }
 }
 
-/** The API attested `credentialGeneration` with the session that minted the ticket; forward it as is. */
+/** The API attested `userId` and `credentialGeneration` with the session that minted the ticket; forward both as is. */
 async function redeemViaApi(
   ticket: string,
   apiBaseUrl: string,
@@ -66,7 +66,7 @@ async function redeemViaApi(
   if (!res.ok) return null
   const body: unknown = await res.json().catch(() => null)
   if (!body || typeof body !== 'object') return null
-  const userId = 'userId' in body && typeof body.userId === 'string' ? body.userId.trim() : ''
+  const userId = 'userId' in body && typeof body.userId === 'string' ? body.userId : ''
   if (!userId) return null
   const credentialGeneration = 'credentialGeneration' in body ? body.credentialGeneration : null
   if (!isCredentialGeneration(credentialGeneration)) return null
