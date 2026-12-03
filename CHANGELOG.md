@@ -4,6 +4,8 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+## unkillable-kit/v0.24.0 — 2026-12-03
+
 ### Slack
 
 - New server-only Package `@kit/slack` (go-silex/unkillable-kit#418, ADR-0021). An Organization
