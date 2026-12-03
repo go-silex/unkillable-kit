@@ -1,4 +1,3 @@
-import * as commentsRepo from '@kit/comments/repos'
 import { AppError, parseOrThrow } from '@kit/core'
 import type { Audience, UpdateTaskInput } from '@kit/tasks'
 import {
@@ -15,6 +14,7 @@ import * as tasksRepo from '@kit/tasks/repos'
 import type { kitTasks } from '@kit/tasks/schema'
 import type { DrizzleD1Database } from 'drizzle-orm/d1'
 import type { schema } from '../db/schema'
+import { deleteTaskWithComments } from '../repos/task-comments'
 import type { NotificationRuntimePorts } from './notifications/service'
 import { recordTaskMutation } from './task-audit'
 import { assertAssigneesAreMembers, replaceAssigneesOrThrow } from './tasks-assignees'
@@ -272,11 +272,7 @@ export async function deleteTaskForOrg(
   audience: Audience,
 ) {
   if (audience === 'external') throw AppError.forbidden('External audience cannot delete tasks')
-  const existing = await tasksRepo.getTask(db, orgId, id)
-  if (!existing) throw AppError.notFound('Task not found')
-  // Comments first: if the task delete then fails, the task is still there and a retry finishes.
-  await commentsRepo.deleteByTarget(db, orgId, 'task', id)
-  await tasksRepo.deleteTask(db, orgId, id)
+  if (!(await deleteTaskWithComments(db, orgId, id))) throw AppError.notFound('Task not found')
   await recordTaskMutation(db, runtime, { kind: 'delete', orgId, taskId: id, actorId })
 }
 
