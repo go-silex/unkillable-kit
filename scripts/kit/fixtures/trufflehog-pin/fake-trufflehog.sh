@@ -3,6 +3,11 @@
 if [ -n "${THOG_FAKE_PID_LOG:-}" ]; then
   printf '%s\n' "$$" >>"$THOG_FAKE_PID_LOG"
 fi
+if [ -n "${THOG_FAKE_SPILL_LOG:-}" ]; then
+  spill="${TMPDIR:?}/scanner-spill"
+  printf '%s\n' 'scanner scratch witness' >"$spill" || exit 1
+  printf '%s\n' "$spill" >>"$THOG_FAKE_SPILL_LOG" || exit 1
+fi
 if [ "${THOG_FAKE_PAUSE:-}" = 1 ] && [ ! -s "${THOG_FAKE_LOG:?}" ]; then
   if [ "${THOG_FAKE_GRACEFUL_QUIT:-}" = 1 ]; then
     trap 'printf "%s\n" "handled QUIT" >>"$THOG_FAKE_LOG"; exit 0' QUIT

@@ -66,12 +66,13 @@ async function run(
   stdout: Output = 'inherit',
   stderr: Output = 'inherit',
   stdin: 'inherit' | Buffer = 'inherit',
+  env?: NodeJS.ProcessEnv,
 ) {
   let child: Bun.Subprocess
   try {
     // Let the gate handle an interrupt before a group signal can end the child
     // and make its exit look like permission to start the next pass.
-    child = Bun.spawn([command, ...args], { stdin, stdout, stderr, detached: true })
+    child = Bun.spawn([command, ...args], { stdin, stdout, stderr, env, detached: true })
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code
     const status = code === 'ENOENT' ? 127 : code === 'EACCES' ? 126 : 1
@@ -97,8 +98,13 @@ async function run(
   }
 }
 
-async function checked(command: string, args: string[], stdout: Output = 'inherit') {
-  const result = await run(command, args, stdout)
+async function checked(
+  command: string,
+  args: string[],
+  stdout: Output = 'inherit',
+  env?: NodeJS.ProcessEnv,
+) {
+  const result = await run(command, args, stdout, 'inherit', 'inherit', env)
   if (result.status !== 0) throw new GateExit(result.status)
   return result.stdout
 }
@@ -408,22 +414,30 @@ async function main(args: string[]): Promise<void> {
   const binary = await ensureBinary(version, pin)
   let scanned = false
   let failed = false
+  let scannerEnv: NodeJS.ProcessEnv | undefined
   async function scanFiles(files: string[]): Promise<void> {
     scanned = true
+    // Own the scanner's temp files even when its own cleanup cannot run.
+    scannerEnv ??= { ...process.env, TMPDIR: tempDir('thog-scan') }
     for (const pass of custom
       ? ['--only-verified', `--config=${detectors}`]
       : ['--only-verified']) {
       // Without --no-update TruffleHog replaces its own pinned executable.
       try {
-        await checked(binary, [
-          '--no-update',
-          'filesystem',
-          pass,
-          '--fail',
-          `--exclude-paths=${excludes}`,
-          '--',
-          ...files,
-        ])
+        await checked(
+          binary,
+          [
+            '--no-update',
+            'filesystem',
+            pass,
+            '--fail',
+            `--exclude-paths=${excludes}`,
+            '--',
+            ...files,
+          ],
+          'inherit',
+          scannerEnv,
+        )
       } catch (error) {
         if (!(error instanceof GateExit)) throw error
         failed = true

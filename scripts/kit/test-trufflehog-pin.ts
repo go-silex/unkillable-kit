@@ -220,6 +220,18 @@ function assertRefusedBeforeScan(hook: HookResult): void {
   assert.doesNotMatch(hook.out, /nothing in range|scanning/)
 }
 
+function scannerScratch(name: string) {
+  const scratch = join(temp, name)
+  const spillLog = join(temp, `${name}.spill`)
+  mkdirSync(scratch)
+  return { scratch, spillLog, env: { TMPDIR: scratch, THOG_FAKE_SPILL_LOG: spillLog } }
+}
+
+function assertScannerScratchClean({ scratch, spillLog }: { scratch: string; spillLog: string }) {
+  assert.ok(readFileSync(spillLog, 'utf8').trim(), 'the scanner wrote a scratch file')
+  assert.deepEqual(readdirSync(scratch), [])
+}
+
 function killInterruptedGroup(pid: number): void {
   try {
     process.kill(-pid, 'SIGKILL')
@@ -234,10 +246,10 @@ async function interruptPatchScan(
   gracefulQuit = false,
 ): Promise<void> {
   const name = gracefulQuit ? 'interrupt-graceful-SIGQUIT' : `interrupt-${signal}`
-  const scratch = join(temp, name)
+  const scannerTemp = scannerScratch(name)
   const callsPath = join(temp, `${name}.log`)
   const pidLog = join(temp, `${name}.pids`)
-  mkdirSync(scratch)
+  const { scratch, spillLog } = scannerTemp
   writeFileSync(callsPath, '')
   writeFileSync(pidLog, '')
   const child = Bun.spawn(
@@ -254,7 +266,7 @@ async function interruptPatchScan(
       env: {
         ...gitEnv,
         PATH: [nonet, process.env.PATH ?? ''].join(delimiter),
-        TMPDIR: scratch,
+        ...scannerTemp.env,
         THOG_FAKE_LOG: callsPath,
         THOG_FAKE_PAUSE: '1',
         THOG_FAKE_PID_LOG: pidLog,
@@ -279,6 +291,8 @@ async function interruptPatchScan(
       readFileSync(join(scratch, patches, `${git(repo, ['rev-parse', 'HEAD'])}.patch`), 'utf8'),
       /^\+patch cleanup witness$/m,
     )
+    const spill = readFileSync(spillLog, 'utf8').trim()
+    assert.equal(readFileSync(spill, 'utf8'), 'scanner scratch witness\n')
     process.kill(-child.pid, signal)
     const { promise: killTimeout, resolve } = Promise.withResolvers<null>()
     const timer = setTimeout(() => resolve(null), 3000)
@@ -291,7 +305,7 @@ async function interruptPatchScan(
       check(`${event} during a patch scan exits ${expected} and removes scratch files`, () => {
         assert.notEqual(exit, null, 'the interrupted gate did not exit')
         assert.equal(exit, expected)
-        assert.deepEqual(readdirSync(scratch), [])
+        assertScannerScratchClean(scannerTemp)
         const log = readFileSync(callsPath, 'utf8')
         assert.equal(countCalls(log, 'filesystem'), signal === 'SIGQUIT' ? 2 : 1)
         if (gracefulQuit) assert.match(log, /^handled QUIT$/m)
@@ -510,11 +524,13 @@ async function main(): Promise<void> {
   const cleanRepo = prepareRepo('clean', pinned)
   writeFileSync(join(cleanRepo, 'staged.txt'), 'staged\n')
   git(cleanRepo, ['add', 'staged.txt'])
-  const clean = runHook(cleanRepo, 'clean')
+  const cleanTemp = scannerScratch('clean-scratch')
+  const clean = runHook(cleanRepo, 'clean', { env: cleanTemp.env })
   check(
     'first hook runs 2 commit-range + 2 staged filesystem scans, all accepted by the parser',
     () => {
       assert.equal(clean.rc, 0)
+      assertScannerScratchClean(cleanTemp)
       assert.equal(clean.log.split('\n').length - 1, 4)
       assert.equal(countCalls(clean.log, 'git'), 0)
       assert.equal(countCalls(clean.log, 'filesystem'), 4)
@@ -541,11 +557,13 @@ async function main(): Promise<void> {
     const repo = prepareRepo(name, pinned)
     syncToBase(repo)
     stageFinding(repo, marker)
-    const hook = runHook(repo, name)
+    const scannerTemp = scannerScratch(`${name}-scratch`)
+    const hook = runHook(repo, name, { env: scannerTemp.env })
     check(
       `staged finding of the ${what} blocks the hook with exit 183`,
       () => {
         assert.equal(hook.rc, 183)
+        assertScannerScratchClean(scannerTemp)
         assert.match(hook.out, /secret\(s\) found/)
         assert.equal(countCalls(hook.log, 'git'), 0)
       },

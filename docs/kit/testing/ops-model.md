@@ -252,9 +252,9 @@ full scan of that run. `sk_<48hex>Z` is detected, `sk_<49hex>` is not. Rationale
 rejects TruffleHog action `uses:` entries (the action's walk can miss commits) and writes each
 introduced patch for both passes.
 
-Either pass failing (findings or execution error) exits 183; see scan output. Earlier setup
-errors can exit 1. SIGKILL bypasses the gate's relay and cleanup, so it can leave the isolated
-subprocess and scratch files behind.
+A failed pass exits 183; see scan output. Earlier setup errors can exit 1. The gate owns the
+scanner's TMPDIR. SIGKILL to the gate bypasses cleanup and can leave that directory and the
+isolated subprocess behind.
 
 **Publication text review.** The selected control is semantic review of every final outgoing title, body and comment part, with existing-tool scanning as an additional best-effort check. TruffleHog and Gitleaks may silently skip text classified as a file format; a clean exit is not complete-byte coverage or a confidentiality proof. No mandatory publisher gate, native adapter, scanner provisioning command or new scanner dependency is provided. The TruffleHog commit/staged gate above remains unchanged.
 
