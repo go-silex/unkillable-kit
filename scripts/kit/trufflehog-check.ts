@@ -444,7 +444,7 @@ async function main(args: string[]): Promise<void> {
   if (failed) refuse('trufflehog: secret(s) found — fix before commit/push (CI is too late)', 183)
 }
 
-function relaySignal(signal: NodeJS.Signals): void {
+function signalActiveGroup(signal: 'SIGQUIT' | 'SIGKILL'): void {
   const child = activeChild
   if (!child) return
   if (signal === 'SIGQUIT') quitChild = child
@@ -458,11 +458,13 @@ function relaySignal(signal: NodeJS.Signals): void {
 
 // Keep QUIT nonfatal to the gate, but interrupt the active child as a group
 // QUIT did when the child still shared the gate's process group.
-process.on('SIGQUIT', () => relaySignal('SIGQUIT'))
+process.on('SIGQUIT', () => signalActiveGroup('SIGQUIT'))
 for (const signal of ['SIGHUP', 'SIGINT', 'SIGTERM', 'SIGPIPE'] as const) {
   process.once(signal, () => {
     try {
-      relaySignal(signal)
+      // The scanner's supervisor can restart on TERM, and Go can ignore PIPE.
+      // Stop the whole group before removing inputs; preserve the gate's exit status.
+      signalActiveGroup('SIGKILL')
     } finally {
       try {
         cleanup()

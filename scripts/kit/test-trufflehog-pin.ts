@@ -237,14 +237,9 @@ async function interruptPatchScan(
   const scratch = join(temp, name)
   const callsPath = join(temp, `${name}.log`)
   const pidLog = join(temp, `${name}.pids`)
-  const quitFifo = gracefulQuit ? join(temp, `${name}.fifo`) : undefined
   mkdirSync(scratch)
   writeFileSync(callsPath, '')
   writeFileSync(pidLog, '')
-  if (quitFifo) {
-    const result = Bun.spawnSync(['mkfifo', '-m', '600', quitFifo])
-    assert.equal(result.exitCode, 0, result.stderr.toString())
-  }
   const child = Bun.spawn(
     [
       process.execPath,
@@ -263,9 +258,10 @@ async function interruptPatchScan(
         THOG_FAKE_LOG: callsPath,
         THOG_FAKE_PAUSE: '1',
         THOG_FAKE_PID_LOG: pidLog,
-        THOG_FAKE_QUIT_FIFO: quitFifo,
+        THOG_FAKE_GRACEFUL_QUIT: gracefulQuit ? '1' : undefined,
       },
       detached: true,
+      stdin: 'pipe',
       stdout: 'ignore',
       stderr: 'inherit',
     },
@@ -304,7 +300,8 @@ async function interruptPatchScan(
       clearTimeout(timer)
     }
   } finally {
-    // The scanner may have its own process group and outlive a failed test.
+    // EOF also ends a paused scanner that has not recorded its PID yet.
+    child.stdin.end()
     killInterruptedGroup(child.pid)
     for (const pid of readFileSync(pidLog, 'utf8').trim().split('\n')) {
       if (pid) killInterruptedGroup(Number(pid))
