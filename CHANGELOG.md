@@ -6,29 +6,73 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## unkillable-kit/v0.24.0 — 2026-12-03
 
-### Slack
+### Upgrade notes
 
-- New server-only Package `@kit/slack` (go-silex/unkillable-kit#418, ADR-0021). An Organization
-  connects one Slack workspace, Users link their Slack identity through OIDC or a verified email,
-  and server code lists channels and posts Block Kit messages. The bot credential is stored only
-  as an AES-256-GCM envelope, and a previous key keeps decrypting after rotation. Disconnecting
-  revokes the credential in Slack; while that revocation is uncertain the installation stays
-  suspended and an admin retries it. The tables come with the opt-in `slack` Kit schema set
-  (`0030_slack.sql`), also copied additively into the Example API journal, whose Drizzle schema
-  composes them. No App wires the Package yet; routes and the Notification Channel follow in
-  go-silex/unkillable-kit#419. The Package adds `jose` as a direct dependency and no Slack SDK.
-  Products need no action; to adopt it, add `slack` to the `--modules` list of the schema sync.
+- **Product action:** If your App uses the `notifications` schema set, run schema sync and apply
+  the migration from `0031_notification_retry_deadline.sql` to D1 before deploying the updated
+  code. Schema sync adds the file; it does not apply it. Both User and Organization Delivery
+  reads require the new column, including on the email path.
+- **Product action:** If your App calls `insertLink` from `@kit/tasks/repos`, handle
+  `TaskLinkWriteError` for rejected TaskLinks. In addition to checking that both tasks belong
+  to the Organization, the write now refuses self-links, duplicates, a second parent, and
+  cycles (go-silex/unkillable-kit#440).
+- **Product action:** To adopt Slack, add `slack` to the schema sync sets and apply the migration
+  from `0030_slack.sql` to D1. Compose the Slack schema and installation and User-link routes.
+  For Notifications, also compose Organization destination routes and wire the Slack Channel
+  into your Delivery runtime. Configure the Slack app's OAuth scopes and callback URLs, the
+  Deployment ID and public HTTPS origin, and the credential keyring. Products not adopting
+  Slack need no Slack configuration.
+- **Breaking:** `DeliveryRow` from `@kit/notifications/repos` now requires
+  `retryNotBefore: number | null`. If your code constructs a row, supply `null` when it has no
+  retry deadline.
 
-- An Organization channel send can mention an App User (go-silex/unkillable-kit#424, ADR-0021
-  amendment). The input carries the App user id only. The Package rereads the member before any
-  Slack call, refuses an IM, a group DM, or a destination that is not explicitly a channel, and
-  calls `users.info` once. Only a `U` or `W` id becomes a token. Nested email encoding, even beside
-  a literal percent, an extra field, or a 429 posts nothing. Direct messages stay unchanged.
+### Slack and notifications
 
-- **Product action:** The `notifications` schema set adds `notification_retry_deadline`
-  (`0031_notification_retry_deadline.sql`). A Product that already records that set must include
-  the new module on its next schema sync. The column keeps a provider retry hint so a resumed
-  delivery send cannot start before it.
+- The new server-only `@kit/slack` Package lets an Organization connect one Slack workspace,
+  resolves Users through an OIDC link or verified email, and lets server code list Slack
+  channels and post Block Kit messages. The Example API already mounts the Slack and
+  Organization destination routes and delivers Notifications through the Slack Channel
+  (ADR-0021, go-silex/unkillable-kit#425, go-silex/unkillable-kit#431).
+- Slack bot credentials are stored in AES-256-GCM envelopes. The previous key can still open
+  them after rotation. Disconnect suspends sends before requesting revocation in Slack; if
+  the result is inconclusive, the installation stays suspended until an admin retries
+  (go-silex/unkillable-kit#425).
+- A post to an Organization's Slack channel can mention an App User by their App User ID.
+  The Package rereads Organization membership before calling Slack and only accepts a channel
+  destination, not a direct or group message. It calls `users.info` at most once to validate a
+  candidate from an OIDC link or verified email. With neither, an otherwise valid post uses
+  the escaped display name when usable, without a mention token or a `users.info` call. Only a
+  revalidated `U` or `W` ID can become a mention token
+  (go-silex/unkillable-kit#430, go-silex/unkillable-kit#435).
+- A stored provider retry deadline prevents a resumed Delivery attempt from sending early.
+  The Example API stores the deadline on a best-effort basis; if that write fails, the
+  Workflow's native retry delay still uses an eligible provider hint (go-silex/unkillable-kit#431).
+
+### Organization and task writes
+
+- The Example API now creates an Organization, its owner membership, system Organization Roles,
+  and initial Module settings and grants in one D1 transaction using the new
+  `provisionOrganization` export from `@kit/auth/repos/orgs` (go-silex/unkillable-kit#441).
+- The Example API checks a task's Organization ownership and visibility when inserting a
+  comment. Deleting the task and its comments now commits as one D1 transaction
+  (go-silex/unkillable-kit#442).
+
+### Package APIs
+
+- `@kit/core` exports `isCivilDate`, `instantToCivilDate`, and `addCivilDays`. The Package
+  README describes how to calculate French national holidays; it does not add a holidays API
+  (go-silex/unkillable-kit#445).
+- `@kit/db` exports `prepareD1BatchAssertion` and `executeD1Batch` for guarded D1 batches.
+  Assertions can abort the transaction, and the batch preserves native statement metadata
+  (go-silex/unkillable-kit#447).
+
+### Delivery and diagnostics
+
+- The Kit's inherited delivery rules now recognize a current, recorded, revocable standing
+  mandate within its scope and require rechecking authorization before merge admission
+  (go-silex/unkillable-kit#436).
+- Harden error logging by limiting logs on the updated paths to allowlisted diagnostic fields
+  (go-silex/unkillable-kit#446, go-silex/unkillable-kit#448).
 
 ## unkillable-kit/v0.23.0 — 2026-12-01
 
