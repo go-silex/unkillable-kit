@@ -42,4 +42,5 @@ export async function mapInChunks<T, R>(
   return out
 }
 
+export { executeD1Batch, prepareD1BatchAssertion } from './guarded-batch'
 export { callSqlite, isUniqueConstraintError, toWorkerdD1Error }
