@@ -6,14 +6,18 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## unkillable-kit/v0.24.1 — 2026-12-03
 
-- Products can opt in to [production alerts](docs/kit/observability.md#production-alerts) for
+- Products can opt in to [production alerts](https://github.com/go-silex/unkillable-kit/blob/644780d400be38e79810042590404d6f009a1de4/docs/kit/observability.md#production-alerts) for
   Worker HTTP 5xx bursts, D1 overloads and resets, and expensive D1 statements. It requires no
   App changes and is off by default (go-silex/unkillable-kit#449).
 
 ### Fixed
 
-- Stop the secret scan without starting another pass when interrupted. An active pass
-  interrupted by SIGQUIT no longer counts as clean even if the scanner exits zero.
+- During an active secret scan, SIGHUP, SIGINT, SIGTERM and SIGPIPE sent to the gate stop the
+  scanner process group without starting another pass. A pass interrupted by SIGQUIT fails
+  even if TruffleHog exits zero. Any remaining pass still runs, then the gate exits 183.
+  The gate gives TruffleHog a dedicated `TMPDIR` and removes it on exit, including when it
+  handles a fatal signal. SIGKILL sent to the gate bypasses cleanup and can leave that directory
+  and the isolated scanner subprocess behind (go-silex/unkillable-kit#450).
 
 ## unkillable-kit/v0.24.0 — 2026-12-03
 
