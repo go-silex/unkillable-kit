@@ -4,6 +4,8 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+## unkillable-kit/v0.24.1 — 2026-12-03
+
 - Products can opt in to [production alerts](docs/kit/observability.md#production-alerts) for
   Worker HTTP 5xx bursts, D1 overloads and resets, and expensive D1 statements. It requires no
   App changes and is off by default (go-silex/unkillable-kit#449).
