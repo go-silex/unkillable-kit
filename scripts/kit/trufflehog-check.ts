@@ -26,6 +26,7 @@ const tempDirs: string[] = []
 const tempRoot = process.env.TMPDIR || '/tmp'
 const argvDecoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 let activeChild: Bun.Subprocess | undefined
+let quitChild: Bun.Subprocess | undefined
 
 class GateExit extends Error {
   constructor(readonly status: number) {
@@ -65,10 +66,13 @@ async function run(
   stdout: Output = 'inherit',
   stderr: Output = 'inherit',
   stdin: 'inherit' | Buffer = 'inherit',
+  env?: NodeJS.ProcessEnv,
 ) {
   let child: Bun.Subprocess
   try {
-    child = Bun.spawn([command, ...args], { stdin, stdout, stderr })
+    // Let the gate handle an interrupt before a group signal can end the child
+    // and make its exit look like permission to start the next pass.
+    child = Bun.spawn([command, ...args], { stdin, stdout, stderr, env, detached: true })
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code
     const status = code === 'ENOENT' ? 127 : code === 'EACCES' ? 126 : 1
@@ -83,14 +87,24 @@ async function run(
         ? new Response(stream).arrayBuffer()
         : undefined,
     ])
-    return { status, stdout: output ? Buffer.from(output) : Buffer.alloc(0) }
+    return {
+      // TruffleHog can exit zero after handling QUIT; that pass was not clean.
+      status: status === 0 && child === quitChild ? 128 + constants.signals.SIGQUIT : status,
+      stdout: output ? Buffer.from(output) : Buffer.alloc(0),
+    }
   } finally {
     activeChild = undefined
+    quitChild = undefined
   }
 }
 
-async function checked(command: string, args: string[], stdout: Output = 'inherit') {
-  const result = await run(command, args, stdout)
+async function checked(
+  command: string,
+  args: string[],
+  stdout: Output = 'inherit',
+  env?: NodeJS.ProcessEnv,
+) {
+  const result = await run(command, args, stdout, 'inherit', 'inherit', env)
   if (result.status !== 0) throw new GateExit(result.status)
   return result.stdout
 }
@@ -400,22 +414,30 @@ async function main(args: string[]): Promise<void> {
   const binary = await ensureBinary(version, pin)
   let scanned = false
   let failed = false
+  let scannerEnv: NodeJS.ProcessEnv | undefined
   async function scanFiles(files: string[]): Promise<void> {
     scanned = true
+    // Own the scanner's temp files even when its own cleanup cannot run.
+    scannerEnv ??= { ...process.env, TMPDIR: tempDir('thog-scan') }
     for (const pass of custom
       ? ['--only-verified', `--config=${detectors}`]
       : ['--only-verified']) {
       // Without --no-update TruffleHog replaces its own pinned executable.
       try {
-        await checked(binary, [
-          '--no-update',
-          'filesystem',
-          pass,
-          '--fail',
-          `--exclude-paths=${excludes}`,
-          '--',
-          ...files,
-        ])
+        await checked(
+          binary,
+          [
+            '--no-update',
+            'filesystem',
+            pass,
+            '--fail',
+            `--exclude-paths=${excludes}`,
+            '--',
+            ...files,
+          ],
+          'inherit',
+          scannerEnv,
+        )
       } catch (error) {
         if (!(error instanceof GateExit)) throw error
         failed = true
@@ -436,13 +458,27 @@ async function main(args: string[]): Promise<void> {
   if (failed) refuse('trufflehog: secret(s) found — fix before commit/push (CI is too late)', 183)
 }
 
-// Synchronous subprocess waits defer Bun's signal callbacks until the child exits.
-// Non-interactive Bash ignores QUIT itself; the child still receives a group QUIT.
-process.on('SIGQUIT', () => {})
+function signalActiveGroup(signal: 'SIGQUIT' | 'SIGKILL'): void {
+  const child = activeChild
+  if (!child) return
+  if (signal === 'SIGQUIT') quitChild = child
+  try {
+    process.kill(-child.pid, signal)
+  } catch (error) {
+    // The child group may have already exited before Bun reports completion.
+    if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error
+  }
+}
+
+// Keep QUIT nonfatal to the gate, but interrupt the active child as a group
+// QUIT did when the child still shared the gate's process group.
+process.on('SIGQUIT', () => signalActiveGroup('SIGQUIT'))
 for (const signal of ['SIGHUP', 'SIGINT', 'SIGTERM', 'SIGPIPE'] as const) {
   process.once(signal, () => {
     try {
-      activeChild?.kill(signal)
+      // The scanner's supervisor can restart on TERM, and Go can ignore PIPE.
+      // Stop the whole group before removing inputs; preserve the gate's exit status.
+      signalActiveGroup('SIGKILL')
     } finally {
       try {
         cleanup()
