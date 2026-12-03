@@ -57,7 +57,8 @@
     ".github/workflows/close-linked-issues.yml",
     ".github/workflows/deploy-gate.yml",
     ".github/workflows/staging-pin.yml",
-    ".github/workflows/deploy-verify.yml"
+    ".github/workflows/deploy-verify.yml",
+    ".github/workflows/production-alerts.yml"
   ],
   "tool_mandated_paths": ["docs/agents/issue-tracker.md"],
   "namespaced_trees": ["config", "scripts", "docs"],
