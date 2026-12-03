@@ -4,6 +4,10 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+- Products can opt in to [production alerts](docs/kit/observability.md#production-alerts) for
+  Worker HTTP 5xx bursts, D1 overloads and resets, and expensive D1 statements. It requires no
+  App changes and is off by default (go-silex/unkillable-kit#449).
+
 ### Fixed
 
 - Stop the secret scan without starting another pass when interrupted. An active pass
