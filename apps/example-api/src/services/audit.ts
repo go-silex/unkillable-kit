@@ -198,7 +198,7 @@ export async function tryFirstLogin(
       ip: opts.ip,
       metaJson: meta ? JSON.stringify(meta) : null,
     })
-  } catch (err) {
+  } catch {
     const rid = opts.requestId ?? 'unknown'
     console.error(
       JSON.stringify({
@@ -206,7 +206,6 @@ export async function tryFirstLogin(
         msg: 'audit_append_failed',
         action: 'first_login',
         requestId: rid,
-        error: err instanceof Error ? err.message : String(err),
       }),
     )
   }

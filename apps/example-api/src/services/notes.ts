@@ -67,13 +67,12 @@ export async function removeNote(db: Db, bucket: KitR2Bucket, id: string, subjec
   await notesRepo.deleteNote(db, id, subject)
   try {
     await demoStorage(bucket).delete([id, 'attachment.txt'])
-  } catch (err) {
+  } catch {
     console.error(
       JSON.stringify({
         level: 'warn',
         msg: 'r2_delete_after_note_failed',
         noteId: id,
-        error: err instanceof Error ? err.message : String(err),
       }),
     )
   }

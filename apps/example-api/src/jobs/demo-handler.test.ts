@@ -76,22 +76,21 @@ describe('demo job handler', () => {
     expect(msg.ack).not.toHaveBeenCalled()
   })
 
-  it('consumeQueueMessage retries and logs when handle throws', async () => {
+  it('consumeQueueMessage retries and logs allowlisted diagnostics when handle throws', async () => {
     const errLog = vi.spyOn(console, 'error').mockImplementation(() => {})
-    const msg = fakeMsg({ type: 'demo.ping', at: 1 })
-    await consumeQueueMessage(msg, async () => {
-      throw new Error('boom')
-    })
-    expect(msg.retry).toHaveBeenCalledOnce()
-    expect(msg.ack).not.toHaveBeenCalled()
-    expect(errLog).toHaveBeenCalledWith(
-      JSON.stringify({
-        level: 'error',
-        msg: 'demo_queue_handler_error',
-        error: 'boom',
-      }),
-    )
-    errLog.mockRestore()
+    try {
+      const msg = fakeMsg({ type: 'demo.ping', at: 1 })
+      await consumeQueueMessage(msg, async () => {
+        throw new Error('boom')
+      })
+      expect(msg.retry).toHaveBeenCalledOnce()
+      expect(msg.ack).not.toHaveBeenCalled()
+      expect(errLog.mock.calls.map(([line]) => JSON.parse(line))).toEqual([
+        { level: 'error', msg: 'demo_queue_handler_error' },
+      ])
+    } finally {
+      errLog.mockRestore()
+    }
   })
 
   it('handleScheduledTick still logs', () => {

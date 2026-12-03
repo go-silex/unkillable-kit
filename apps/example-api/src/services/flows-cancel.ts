@@ -13,9 +13,6 @@ type RunRow = typeof import('../db/schema').flowRuns.$inferSelect
 
 const log = createLogger({ service: 'example-api', component: 'flows-cancel' })
 
-function errorMessage(err: unknown): string {
-  return err instanceof Error ? err.message : String(err)
-}
 async function repairCancelledApprovals(db: Db, row: RunRow): Promise<void> {
   let taskIds: string[]
   try {
@@ -104,11 +101,10 @@ export async function cancelFlowRun(
   try {
     const instance = await env.FLOW_RUN.get(input.runId)
     await instance.terminate()
-  } catch (err) {
+  } catch {
     log.error('flow_run_terminate_failed', {
       runId: input.runId,
       orgId: input.orgId,
-      error: errorMessage(err),
     })
   }
   const cancelled = await flowsRepo.getRun(db, input.runId, input.orgId)

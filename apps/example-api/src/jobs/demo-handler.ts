@@ -77,14 +77,8 @@ export async function consumeQueueMessage(
       return
     }
     msg.ack()
-  } catch (err) {
-    console.error(
-      JSON.stringify({
-        level: 'error',
-        msg: 'demo_queue_handler_error',
-        error: err instanceof Error ? err.message : String(err),
-      }),
-    )
+  } catch {
+    console.error(JSON.stringify({ level: 'error', msg: 'demo_queue_handler_error' }))
     msg.retry()
   }
 }

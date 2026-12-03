@@ -245,11 +245,12 @@ describe('POST /api/flows/runs/:id/cancel', () => {
     expect(row[0]?.status).toBe('cancelled')
   })
 
-  it('terminate throw still leaves cancelled and returns 200', async () => {
+  it('logs allowlisted diagnostics when terminate throws and still returns 200 with a cancelled run', async () => {
     const { app, env, db, headers, runId, getInstance } = await publishQueued()
     getInstance().terminate = vi.fn(async () => {
       throw new Error('workflow terminate down')
     })
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
     const res = await app.request(cancelUrl(runId), { method: 'POST', headers, body: '{}' }, env)
     expect(res.status).toBe(200)
     const body = (await res.json()) as { run: { status: string } }
@@ -257,6 +258,15 @@ describe('POST /api/flows/runs/:id/cancel', () => {
     expect(env.FLOW_RUN.get).toHaveBeenCalledWith(runId)
     const row = await db.select().from(flowRuns).where(eq(flowRuns.id, runId)).all()
     expect(row[0]?.status).toBe('cancelled')
+    expect(log.mock.calls.map(([line]) => JSON.parse(line))).toContainEqual({
+      level: 'error',
+      msg: 'flow_run_terminate_failed',
+      time: expect.any(String),
+      service: 'example-api',
+      component: 'flows-cancel',
+      runId,
+      orgId: ORG_ACME,
+    })
   })
 
   it('denies super_admin who is only an operator member and does not terminate', async () => {

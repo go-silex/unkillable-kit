@@ -15,14 +15,13 @@ export function createFirstSessionAfterHook(
     if (!userId) return
     try {
       await onFirstSession({ userId })
-    } catch (err) {
+    } catch {
       console.error(
         JSON.stringify({
           level: 'error',
           msg: 'audit_append_failed',
           action: 'first_login',
           requestId: 'session_hook',
-          error: err instanceof Error ? err.message : String(err),
         }),
       )
     }
