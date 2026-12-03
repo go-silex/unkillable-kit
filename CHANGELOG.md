@@ -4,6 +4,11 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+### Fixed
+
+- Stop the secret scan without starting another pass when interrupted. An active pass
+  interrupted by SIGQUIT no longer counts as clean even if the scanner exits zero.
+
 ## unkillable-kit/v0.24.0 — 2026-12-03
 
 ### Upgrade notes

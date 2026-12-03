@@ -231,12 +231,20 @@ function killInterruptedGroup(pid: number): void {
 async function interruptPatchScan(
   repo: string,
   signal: 'SIGHUP' | 'SIGTERM' | 'SIGINT' | 'SIGQUIT' | 'SIGPIPE',
+  gracefulQuit = false,
 ): Promise<void> {
-  const name = `interrupt-${signal}`
+  const name = gracefulQuit ? 'interrupt-graceful-SIGQUIT' : `interrupt-${signal}`
   const scratch = join(temp, name)
   const callsPath = join(temp, `${name}.log`)
+  const pidLog = join(temp, `${name}.pids`)
+  const quitFifo = gracefulQuit ? join(temp, `${name}.fifo`) : undefined
   mkdirSync(scratch)
   writeFileSync(callsPath, '')
+  writeFileSync(pidLog, '')
+  if (quitFifo) {
+    const result = Bun.spawnSync(['mkfifo', '-m', '600', quitFifo])
+    assert.equal(result.exitCode, 0, result.stderr.toString())
+  }
   const child = Bun.spawn(
     [
       process.execPath,
@@ -254,6 +262,8 @@ async function interruptPatchScan(
         TMPDIR: scratch,
         THOG_FAKE_LOG: callsPath,
         THOG_FAKE_PAUSE: '1',
+        THOG_FAKE_PID_LOG: pidLog,
+        THOG_FAKE_QUIT_FIFO: quitFifo,
       },
       detached: true,
       stdout: 'ignore',
@@ -281,21 +291,24 @@ async function interruptPatchScan(
       // Non-interactive Bash ignores QUIT itself, but a group QUIT interrupts
       // the scanner subprocess. The failed pass is reported after the other pass.
       const expected = signal === 'SIGQUIT' ? 183 : 128 + constants.signals[signal]
-      check(`${signal} during a patch scan exits ${expected} and removes scratch files`, () => {
+      const event = gracefulQuit ? `${signal} with the scanner exiting zero` : signal
+      check(`${event} during a patch scan exits ${expected} and removes scratch files`, () => {
         assert.notEqual(exit, null, 'the interrupted gate did not exit')
         assert.equal(exit, expected)
         assert.deepEqual(readdirSync(scratch), [])
-        assert.equal(
-          countCalls(readFileSync(callsPath, 'utf8'), 'filesystem'),
-          signal === 'SIGQUIT' ? 2 : 1,
-        )
+        const log = readFileSync(callsPath, 'utf8')
+        assert.equal(countCalls(log, 'filesystem'), signal === 'SIGQUIT' ? 2 : 1)
+        if (gracefulQuit) assert.match(log, /^handled QUIT$/m)
       })
     } finally {
       clearTimeout(timer)
     }
   } finally {
-    // A failed regression can leave the fake scanner alive after the gate exits.
+    // The scanner may have its own process group and outlive a failed test.
     killInterruptedGroup(child.pid)
+    for (const pid of readFileSync(pidLog, 'utf8').trim().split('\n')) {
+      if (pid) killInterruptedGroup(Number(pid))
+    }
     await child.exited
   }
 }
@@ -1018,6 +1031,7 @@ fi`,
   for (const signal of ['SIGHUP', 'SIGTERM', 'SIGINT', 'SIGQUIT', 'SIGPIPE'] as const) {
     await interruptPatchScan(interrupted, signal)
   }
+  await interruptPatchScan(interrupted, 'SIGQUIT', true)
 
   console.log(`trufflehog pin self-test: ${passed} passed, ${failed} failed`)
   if (failed) process.exitCode = 1

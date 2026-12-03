@@ -246,15 +246,15 @@ scanned — full-history job dropped (budget). Force-push on the current ref fal
 full scan of that run. `sk_<48hex>Z` is detected, `sk_<49hex>` is not. Rationale + regex:
 [`scripts/kit/trufflehog-detectors.yaml`](../../../scripts/kit/trufflehog-detectors.yaml).
 
-**Shared local and CI scan.** `scripts/kit/trufflehog-check.ts` runs a **repo-pinned** binary
-(`.cache/trufflehog/<ver>/`, never `PATH`) and passes `--no-update` on every scan, since without it
-TruffleHog replaces its own executable with the latest release (Roxabi/roxabi-boilerplate-cf#261).
-CI invokes the same script with `--commits-only` and explicit range inputs. It must not use the
-TruffleHog action: its base/head walk can miss introduced commits. The script checks that no action
-`uses:` line is present and materializes each introduced commit's patch for both scanner passes.
+**Shared local and CI scan.** `scripts/kit/trufflehog-check.ts` uses a repo-pinned binary
+(`.cache/trufflehog/<ver>/`, never `PATH`) and `--no-update` to prevent self-replacement
+(Roxabi/roxabi-boilerplate-cf#261). CI runs `--commits-only` with explicit ranges. The script
+rejects TruffleHog action `uses:` entries (the action's walk can miss commits) and writes each
+introduced patch for both passes.
 
-The shared script returns exit 183 when either scanner pass fails, whether from findings or an
-execution error. Inspect the scan output to distinguish them; earlier setup errors can exit 1.
+Either pass failing (findings or execution error) exits 183; see scan output. Earlier setup
+errors can exit 1. SIGKILL bypasses the gate's relay and cleanup, so it can leave the isolated
+subprocess and scratch files behind.
 
 **Publication text review.** The selected control is semantic review of every final outgoing title, body and comment part, with existing-tool scanning as an additional best-effort check. TruffleHog and Gitleaks may silently skip text classified as a file format; a clean exit is not complete-byte coverage or a confidentiality proof. No mandatory publisher gate, native adapter, scanner provisioning command or new scanner dependency is provided. The TruffleHog commit/staged gate above remains unchanged.
 

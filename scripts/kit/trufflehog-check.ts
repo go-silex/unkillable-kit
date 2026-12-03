@@ -26,6 +26,7 @@ const tempDirs: string[] = []
 const tempRoot = process.env.TMPDIR || '/tmp'
 const argvDecoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 let activeChild: Bun.Subprocess | undefined
+let quitChild: Bun.Subprocess | undefined
 
 class GateExit extends Error {
   constructor(readonly status: number) {
@@ -68,7 +69,9 @@ async function run(
 ) {
   let child: Bun.Subprocess
   try {
-    child = Bun.spawn([command, ...args], { stdin, stdout, stderr })
+    // Let the gate handle an interrupt before a group signal can end the child
+    // and make its exit look like permission to start the next pass.
+    child = Bun.spawn([command, ...args], { stdin, stdout, stderr, detached: true })
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code
     const status = code === 'ENOENT' ? 127 : code === 'EACCES' ? 126 : 1
@@ -83,9 +86,14 @@ async function run(
         ? new Response(stream).arrayBuffer()
         : undefined,
     ])
-    return { status, stdout: output ? Buffer.from(output) : Buffer.alloc(0) }
+    return {
+      // TruffleHog can exit zero after handling QUIT; that pass was not clean.
+      status: status === 0 && child === quitChild ? 128 + constants.signals.SIGQUIT : status,
+      stdout: output ? Buffer.from(output) : Buffer.alloc(0),
+    }
   } finally {
     activeChild = undefined
+    quitChild = undefined
   }
 }
 
@@ -436,13 +444,25 @@ async function main(args: string[]): Promise<void> {
   if (failed) refuse('trufflehog: secret(s) found — fix before commit/push (CI is too late)', 183)
 }
 
-// Synchronous subprocess waits defer Bun's signal callbacks until the child exits.
-// Non-interactive Bash ignores QUIT itself; the child still receives a group QUIT.
-process.on('SIGQUIT', () => {})
+function relaySignal(signal: NodeJS.Signals): void {
+  const child = activeChild
+  if (!child) return
+  if (signal === 'SIGQUIT') quitChild = child
+  try {
+    process.kill(-child.pid, signal)
+  } catch (error) {
+    // The child group may have already exited before Bun reports completion.
+    if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error
+  }
+}
+
+// Keep QUIT nonfatal to the gate, but interrupt the active child as a group
+// QUIT did when the child still shared the gate's process group.
+process.on('SIGQUIT', () => relaySignal('SIGQUIT'))
 for (const signal of ['SIGHUP', 'SIGINT', 'SIGTERM', 'SIGPIPE'] as const) {
   process.once(signal, () => {
     try {
-      activeChild?.kill(signal)
+      relaySignal(signal)
     } finally {
       try {
         cleanup()
