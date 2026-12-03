@@ -294,11 +294,13 @@ describe('audit (B-auth-harden go-silex/silex-boilerplate#61)', () => {
     })
     expect(insertSpy).toHaveBeenCalledOnce()
     expect(ok).toBe(false)
-    expect(spy).toHaveBeenCalled()
-    const logged = String(spy.mock.calls[0]?.[0] ?? '')
-    expect(logged).toContain('audit_append_failed')
-    expect(logged).toContain('user.created')
-    expect(logged).toContain('req_test_audit_fail')
+    expect(spy).toHaveBeenCalledOnce()
+    expect(JSON.parse(String(spy.mock.calls[0]?.[0]))).toEqual({
+      level: 'error',
+      msg: 'audit_append_failed',
+      action: 'user.created',
+      requestId: 'req_test_audit_fail',
+    })
     insertSpy.mockRestore()
     spy.mockRestore()
   })

@@ -176,9 +176,8 @@ Autres étoiles (contexte, pas spine) : mcp-use (~10k), mcp-agent (~8k), openai-
 #### Backend — `@kit/core`
 
 ```text
-AppError { code, status, message?, details?, cause? }
-  → Hono onError middleware
-    → log: requestId, code, stack/cause (interne)
+Erreur → Hono onError
+    → log 4xx/5xx : enveloppe JSON du logger + liste autorisée (événement fixe, requestId, code et status)
     → JSON public: { error: { code, message }, requestId }
 ```
 

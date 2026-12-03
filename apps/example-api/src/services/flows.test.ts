@@ -64,6 +64,7 @@ describe('flows service org-policy mint', () => {
 
     const run = await createRun(db, env, {
       ...STAFF_ADMIN,
+      requestId: 'req_create_run',
       planId: plan.id,
       authMethod: 'session',
       body: {},
@@ -96,6 +97,7 @@ describe('flows service org-policy mint', () => {
     try {
       await createRun(db, env, {
         ...STAFF_ADMIN,
+        requestId: 'req_create_run',
         planId: plan.id,
         authMethod: 'session',
         body: {},
@@ -120,6 +122,7 @@ describe('flows service org-policy mint', () => {
     await expect(
       createRun(db, env, {
         ...STAFF_ADMIN,
+        requestId: 'req_create_run',
         planId: plan.id,
         authMethod: 'session',
         body: {},
