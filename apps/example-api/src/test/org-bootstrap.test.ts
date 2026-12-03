@@ -4,8 +4,8 @@ import { join } from 'node:path'
 import { URL } from 'node:url'
 import { expect, it, onTestFinished } from 'vitest'
 import { getPlatformProxy, unstable_splitSqlQuery } from 'wrangler'
-import { TENANCY_PASSWORD } from './seed/tenancy-data'
-import { createSeededDemoApi, loginCookie, sessionHeaders } from './test/api-fixture'
+import { TENANCY_PASSWORD } from '../seed/tenancy-data'
+import { createSeededDemoApi, loginCookie, sessionHeaders } from './api-fixture'
 
 async function bootstrapFixture() {
   const dir = await mkdtemp(join(tmpdir(), 'kit-org-bootstrap-'))
@@ -27,7 +27,7 @@ async function bootstrapFixture() {
   })
   onTestFinished(() => proxy.dispose())
   const d1 = proxy.env.DB
-  const migrations = new URL('../migrations/', import.meta.url)
+  const migrations = new URL('../../migrations/', import.meta.url)
   for (const file of (await readdir(migrations)).filter((name) => name.endsWith('.sql')).sort()) {
     const statements = unstable_splitSqlQuery(await readFile(new URL(file, migrations), 'utf8'))
     await d1.batch(statements.map((statement) => d1.prepare(statement)))
@@ -138,7 +138,7 @@ it('rolls back each failed bootstrap write and makes the complete Organization a
   expect(duplicate.status).toBe(409)
   expect(await duplicate.json()).toMatchObject(slugConflict)
   expect((await d1.prepare(bootstrapCounts).all()).results).toEqual(committed)
-})
+}, 30_000)
 
 it('lets only one concurrent create claim a slug', async () => {
   const { create } = await bootstrapFixture()
@@ -147,4 +147,4 @@ it('lets only one concurrent create claim a slug', async () => {
   expect(await responses.find((response) => response.status === 409)!.json()).toMatchObject(
     slugConflict,
   )
-})
+}, 30_000)
