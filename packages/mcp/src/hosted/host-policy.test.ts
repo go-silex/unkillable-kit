@@ -63,10 +63,11 @@ describe('hosted host policy', () => {
     expect(normalizeIdentity(null)).toBeNull()
     expect(normalizeIdentity({ email: 'a@b.c', ...g })).toBeNull()
     expect(normalizeIdentity({ userId: '  ', ...g })).toBeNull()
+    expect(normalizeIdentity({ userId: ' user ', ...g })).toBeNull()
     expect(normalizeIdentity({ userId: 'a:b', ...g })).toBeNull()
     expect(
       normalizeIdentity({
-        userId: ' user ',
+        userId: 'user',
         email: ' a@b.c ',
         organization: 'org',
         grants: ['w'],
