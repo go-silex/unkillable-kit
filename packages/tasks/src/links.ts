@@ -9,6 +9,19 @@ export type LinkIssue = {
 
 export type LinkEdge = Pick<TaskLink, 'orgId' | 'fromTaskId' | 'toTaskId' | 'kind'>
 
+export function linkIssue(code: LinkIssueCode, kind: string): LinkIssue {
+  switch (code) {
+    case 'REFLEXIVE':
+      return { code, message: 'link cannot connect a task to itself' }
+    case 'DUPLICATE_EDGE':
+      return { code, message: 'identical link already exists' }
+    case 'MULTIPLE_PARENTS':
+      return { code, message: 'child task already has a parent link' }
+    case 'CYCLE':
+      return { code, message: `adding ${kind} link would create a cycle` }
+  }
+}
+
 /**
  * parent: from = parent, to = child (one incoming parent per child).
  * blocks: from blocks to.
@@ -17,23 +30,20 @@ export type LinkEdge = Pick<TaskLink, 'orgId' | 'fromTaskId' | 'toTaskId' | 'kin
 export function checkNewLink(existing: readonly LinkEdge[], next: LinkEdge): LinkIssue[] {
   const issues: LinkIssue[] = []
   if (next.fromTaskId === next.toTaskId) {
-    issues.push({ code: 'REFLEXIVE', message: 'link cannot connect a task to itself' })
+    issues.push(linkIssue('REFLEXIVE', next.kind))
     return issues
   }
 
   const sameOrg = existing.filter((e) => e.orgId === next.orgId)
   for (const e of sameOrg) {
     if (e.fromTaskId === next.fromTaskId && e.toTaskId === next.toTaskId && e.kind === next.kind) {
-      issues.push({ code: 'DUPLICATE_EDGE', message: 'identical link already exists' })
+      issues.push(linkIssue('DUPLICATE_EDGE', next.kind))
     }
   }
 
   if (next.kind === 'parent') {
     if (sameOrg.some((e) => e.kind === 'parent' && e.toTaskId === next.toTaskId)) {
-      issues.push({
-        code: 'MULTIPLE_PARENTS',
-        message: 'child task already has a parent link',
-      })
+      issues.push(linkIssue('MULTIPLE_PARENTS', next.kind))
     }
   }
 
@@ -44,10 +54,7 @@ export function checkNewLink(existing: readonly LinkEdge[], next: LinkEdge): Lin
     next.toTaskId,
   )
   if (wouldCycle) {
-    issues.push({
-      code: 'CYCLE',
-      message: `adding ${next.kind} link would create a cycle`,
-    })
+    issues.push(linkIssue('CYCLE', next.kind))
   }
 
   return issues

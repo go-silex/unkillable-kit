@@ -202,6 +202,28 @@ describe('tasks dogfood API', () => {
     )
     expect(link.status).toBe(201)
 
+    const retry = await app.request(
+      '/api/tasks/links',
+      {
+        method: 'POST',
+        headers: sessionHeaders(staffCookie, ORG, ORIGIN),
+        body: JSON.stringify({
+          fromTaskId: shared.task.id,
+          toTaskId: internal.task.id,
+          kind: 'blocks',
+        }),
+      },
+      env,
+    )
+    expect(retry.status).toBe(400)
+    expect(await retry.json()).toMatchObject({
+      error: {
+        code: 'VALIDATION_ERROR',
+        message: 'identical link already exists',
+        details: { issues: [{ code: 'DUPLICATE_EDGE', message: 'identical link already exists' }] },
+      },
+    })
+
     const listLinks = await app.request(
       '/api/tasks/links',
       { headers: sessionHeaders(staffCookie, ORG, ORIGIN) },

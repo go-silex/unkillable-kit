@@ -14,6 +14,9 @@ See [ADR-0007](../../docs/kit/architecture/adr/0007-tasks-comments-kernel.md).
 - Kit dependencies: `@kit/db`, `@kit/types`.
 - Known consumers: `apps/example-api`.
 - Caller rules: [architecture decision](../../docs/kit/architecture/adr/0007-tasks-comments-kernel.md).
+- Create links through `insertLink`: endpoint ownership, cycle checks per link kind and the
+  single incoming parent rule are enforced at write time. Rejected links are not stored.
+  This does not inspect or repair previously stored graphs.
 
 ## Development
 
