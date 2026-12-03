@@ -8,6 +8,11 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   Worker HTTP 5xx bursts, D1 overloads and resets, and expensive D1 statements. It requires no
   App changes and is off by default (go-silex/unkillable-kit#449).
 
+### Fixed
+
+- Stop the secret scan without starting another pass when interrupted. An active pass
+  interrupted by SIGQUIT no longer counts as clean even if the scanner exits zero.
+
 ## unkillable-kit/v0.24.0 — 2026-12-03
 
 ### Upgrade notes

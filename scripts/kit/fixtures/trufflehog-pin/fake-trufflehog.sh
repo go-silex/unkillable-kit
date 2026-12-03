@@ -1,10 +1,22 @@
 #!/usr/bin/env bash
 # Fixture only: exercise real argv parsing, status propagation and Git/filesystem scan dispatch offline.
+if [ -n "${THOG_FAKE_PID_LOG:-}" ]; then
+  printf '%s\n' "$$" >>"$THOG_FAKE_PID_LOG"
+fi
+if [ -n "${THOG_FAKE_SPILL_LOG:-}" ]; then
+  spill="${TMPDIR:?}/scanner-spill"
+  printf '%s\n' 'scanner scratch witness' >"$spill" || exit 1
+  printf '%s\n' "$spill" >>"$THOG_FAKE_SPILL_LOG" || exit 1
+fi
 if [ "${THOG_FAKE_PAUSE:-}" = 1 ] && [ ! -s "${THOG_FAKE_LOG:?}" ]; then
-  # Only the interrupted pass pauses; Bash may continue to the second pass on SIGQUIT.
-  trap 'exit 131' QUIT
+  if [ "${THOG_FAKE_GRACEFUL_QUIT:-}" = 1 ]; then
+    trap 'printf "%s\n" "handled QUIT" >>"$THOG_FAKE_LOG"; exit 0' QUIT
+  else
+    trap 'exit 131' QUIT
+  fi
   printf '%s\n' "$*" >>"$THOG_FAKE_LOG"
-  exec sleep 30
+  IFS= read -r
+  exit 1
 fi
 printf '%s\n' "$*" >>"${THOG_FAKE_LOG:?}"
 sub="" narrowed=0 ended=0 seen=" " since=""
