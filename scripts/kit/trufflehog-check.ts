@@ -5,6 +5,7 @@ import {
   closeSync,
   copyFileSync,
   createReadStream,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   openSync,
@@ -49,11 +50,11 @@ function cleanup(): void {
   while (tempDirs.length) rmSync(tempDirs.pop()!, { recursive: true, force: true })
 }
 
-function isFile(path: string | Buffer): boolean {
+function isFile(path: string | Buffer, stat = statSync): boolean {
   try {
-    return statSync(path).isFile()
+    return stat(path).isFile()
   } catch {
-    // POSIX test -f is false for any failed stat, including loops and inaccessible targets.
+    // Failed stats, including loops and inaccessible targets, do not establish a file.
     return false
   }
 }
@@ -405,11 +406,11 @@ async function main(args: string[]): Promise<void> {
     return
   }
 
-  const excludes = writeExcludes()
-  const detectors = join(workDir, 'trufflehog-detectors.yaml')
+  const detectorsPath = 'scripts/kit/trufflehog-detectors.yaml'
+  const detectors = join(root, detectorsPath)
   // Kit keys cannot be verified with a third party; they need their own unverified pass.
-  const custom = isFile(detectors)
-  if (!custom) console.error(`WARN: ${detectors} missing — kit-issued sk_ keys are NOT scanned`)
+  if (!isFile(detectors, lstatSync)) refuse(`ERROR: ${detectorsPath} must be a regular file`)
+  const excludes = writeExcludes()
   assertActionPin(version)
   const binary = await ensureBinary(version, pin)
   let scanned = false
@@ -419,9 +420,7 @@ async function main(args: string[]): Promise<void> {
     scanned = true
     // Own the scanner's temp files even when its own cleanup cannot run.
     scannerEnv ??= { ...process.env, TMPDIR: tempDir('thog-scan') }
-    for (const pass of custom
-      ? ['--only-verified', `--config=${detectors}`]
-      : ['--only-verified']) {
+    for (const pass of ['--only-verified', `--config=${detectors}`]) {
       // Without --no-update TruffleHog replaces its own pinned executable.
       try {
         await checked(
