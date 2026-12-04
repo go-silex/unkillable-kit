@@ -200,12 +200,17 @@ A maintenance window is one uninterrupted pause of authenticated traffic.
    and any verified upper bound in the recovery record. For an ID absent from the export,
    require a separately verified pre-restore upper bound. Set the generation strictly above
    both the bound and the restored value, within the safe integer range. Keep verified bounds
-   in the recovery record. Do not backfill session stamps.
+   in the recovery record. Do not backfill session stamps. Clearing an existing exclusion also
+   requires the historical evidence in step 4.
 4. **Reconcile unmatched Users.** Record restored IDs without a verified bound and keep them
-   disabled. Reapply these exclusions after every restore, even if an ID is in a later export.
-   Clear an exclusion only after verifying the bound and raising the generation as in step 3.
-   Otherwise leave the old ID disabled; re-enrollment must use a new ID. Record verified bounds
-   for exported IDs now absent and leave those IDs absent unless deliberately reconciled.
+   disabled. Reapply these exclusions after every restore. To clear an exclusion, record a
+   separately verified upper bound covering the history that led to the exclusion, with its
+   source. Do not infer this bound from a disabled or restored row, even if it is in a newer
+   export. Before clearing, set the generation strictly above the historical bound, the
+   window's exported value if present, and the restored value. If the historical bound cannot
+   be verified, keep that ID disabled; the window may reopen for other Users. Re-enrollment
+   must use a new ID. Record verified bounds for exported IDs now absent and leave those IDs
+   absent unless deliberately reconciled.
 5. **Verify and reopen.** Check the written generations and recorded dispositions. Apply the
    schema required by the serving Workers and verify the fleet. If returning to v0.25.0,
    [end all restored sessions](#end-sessions-during-maintenance) before reopening; v0.25.0
