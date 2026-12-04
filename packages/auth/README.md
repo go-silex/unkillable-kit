@@ -155,12 +155,13 @@ in each affected zone. It stops public traffic to the fleet, including session i
 OAuth and identity-ticket traffic, except for the checks below.
 
 1. **Cover every entrance.** Include every hostname and custom domain on the Workers sharing
-   the auth database: web, API, identity ticket and MCP. The zone rule does not cover
+   the auth database (web, API, identity ticket and MCP), and any public relay into them.
+   Include [Preview URLs on custom domains](https://developers.cloudflare.com/workers/previews/custom-domains/)
+   if they reach the fleet or share its auth database. Your zone rule does not cover
    [`*.workers.dev`](https://developers.cloudflare.com/workers/configuration/routing/workers-dev/),
-   [version URLs](https://developers.cloudflare.com/workers/versions-and-deployments/version-urls/)
-   or [preview URLs](https://developers.cloudflare.com/workers/previews/). Disable any such
-   entrance that reaches the fleet or shares its auth database, or block it separately.
-   Keep this coverage in place through redeploys.
+   including its Preview and [Version URLs](https://developers.cloudflare.com/workers/versions-and-deployments/version-urls/).
+   Disable entrances outside the affected zones or block them separately. Keep every block in
+   effect through redeploys.
 2. **Allow only unauthenticated checks.** Limit the operator exception to exact, read-only
    `GET` routes for `/health` and the uncached [version check](../../docs/kit/deploy-verify.md),
    without query parameters. Neither handler may resolve or issue credentials or write state.
@@ -169,27 +170,31 @@ OAuth and identity-ticket traffic, except for the checks below.
    Reject requests with truncated headers or credential headers even on these paths.
    For `Cookie` and `Authorization`, match header names with
    `any(lower(http.request.headers.names[*])[*] in {"cookie" "authorization"})`.
-   An absent header gives a missing value, not `len(...) == 0`. See the
-   [Rules language](https://developers.cloudflare.com/ruleset-engine/rules-language/values/#arrays).
-3. **Stop internal writes.** The zone WAF does not stop Cron Triggers, Queue consumers,
+   An absent header gives a [missing value](https://developers.cloudflare.com/ruleset-engine/rules-language/values/#missing-values),
+   not `len(...) == 0`. See the [Rules language array syntax](https://developers.cloudflare.com/ruleset-engine/rules-language/values/#arrays).
+3. **Stop internal traffic.** The zone WAF does not stop Cron Triggers, Queue consumers,
    Workflows, service bindings or
    [same-zone Worker subrequests](https://developers.cloudflare.com/waf/feature-interoperability/#key-interaction-rules).
-   Suspend those paths if they write authentication state or make session-derived writes.
-   A Cron that only [purges expired rate-limit buckets](src/repos/rate-limit.ts) can keep
-   running: it does not touch sessions, generations, accounts or grants. Record the
-   reason for each job left running in the runbook.
+   Suspend these paths if they issue or use credentials, write authentication state, or make
+   session-derived writes. Confirm that no new work can start on suspended paths; a
+   [Cron Trigger change](https://developers.cloudflare.com/workers/configuration/cron-triggers/#2-update-configuration)
+   can take up to 15 minutes. A Cron that only
+   [purges expired rate-limit buckets](src/repos/rate-limit.ts) can keep running: it does not
+   touch sessions, generations, accounts or grants. Record why each remaining job is safe.
 4. **Verify and drain.** Wait at least 120 seconds after enabling the last block; propagation
    is not simultaneous. Sweep every route twice from at least two network egress points.
-   Confirm the edge blocks non-check routes even without credentials, blocks check requests
-   carrying credential headers, and serves `/health` and the version check without credentials
-   from the allowed IPv4 and IPv6 egress. A refusal from the App does not prove the edge block.
-   Do not begin the migration or rollback until the checks pass and all in-flight requests
-   and jobs affecting authentication or session-derived writes finish.
+   Confirm the edge blocks non-check routes even without credentials and permits the anonymous
+   checks only from the allowed IPv4 and IPv6 egress. Also probe the check routes with credential
+   headers from the allowed egress and without credentials from an unlisted egress: both must
+   be blocked. Confirm the maintenance rule acted in
+   [WAF Security Events](https://developers.cloudflare.com/waf/analytics/security-events/) when
+   those events are available; an App refusal is not proof of an edge block. Wait for in-flight
+   requests and relevant jobs to finish and close authenticated streams before proceeding.
 5. **Lift the barrier last.** Keep it in place through routing verification and any required
-   grant retirement. Once the procedure succeeds, resume paused jobs and lift the public
-   blocks, disabling the zone rule last. Keep the rule saved but disabled for rollback.
-   Sign in a test client only after reopening, and only after hosted grants have been
-   retired where required.
+   grant retirement. Once the procedure succeeds, resume paused jobs and reopen only routes
+   verified to serve the intended build. Keep fixed-version URLs closed. Disable the zone rule
+   last and keep it saved for rollback. Sign in a test client only after reopening, and only
+   after hosted grants have been retired where required.
 
 #### Roll back to v0.25.0
 
@@ -254,11 +259,12 @@ A maintenance window is one uninterrupted [edge barrier](#pause-and-drain-the-fl
    must use a new ID. Record verified bounds for exported IDs now absent and leave those IDs
    absent unless deliberately reconciled.
 5. **Verify and reopen.** Check the written generations and recorded dispositions. Apply the
-   schema required by the serving Workers and verify the fleet. If returning to v0.25.0,
-   [end all restored sessions](#end-sessions-during-maintenance) before reopening; v0.25.0
-   does not check the stamp. Follow the [reopening step](#pause-and-drain-the-fleet).
-   After reopening, any later restore, including undo, starts a new
-   window and requires a fresh export. Keep the cumulative recovery record.
+   schema required by the serving Workers and verify the fleet. If any serving build does not
+   check the session stamp, [end all restored sessions](#end-sessions-during-maintenance)
+   before reopening. If using hosted MCP, reopen it only on a build that enforces grant
+   generations. Follow the [reopening step](#pause-and-drain-the-fleet). After reopening, any
+   later restore, including undo, starts a new window and requires a fresh export.
+   Keep the cumulative recovery record.
 
 ## OpenID provider (opt-in)
 

@@ -212,9 +212,9 @@ eventually consistent and has no atomic compare-and-set.
   [`/token`](src/hosted/token-admission.ts) for code and refresh exchanges.
   [Authorization and consent](src/hosted/account-admission.ts) also check the live generation.
   Earlier generations remain refused even if the KV grant is still visible.
-- **Authorization codes.** The provider does not strictly guarantee single use. PKCE and the
-  client binding still apply. The redirect URI is checked at authorization; if sent again at
-  the token endpoint, it must match.
+- **Authorization codes.** The provider does not strictly guarantee single use. Public clients
+  must use PKCE; an exchange without PKCE must supply the redirect URI. The code is still bound
+  to its client, and a redirect URI supplied at exchange must match the one used at authorization.
 
 Upstream: [refresh rotation](https://github.com/cloudflare/workers-oauth-provider/issues/214),
 [new grant visibility](https://github.com/cloudflare/workers-oauth-provider/issues/419),
