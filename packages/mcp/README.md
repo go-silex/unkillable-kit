@@ -248,9 +248,9 @@ instead of the increment above. D1 Time Travel does not restore `OAUTH_KV`.
 
 Make this check for every retirement, including standalone changes, cutover, rollback and D1
 recovery. Inventory every live entrance to hosted MCP, including custom domains, Worker routes,
-relays, and any active `workers.dev`, Preview or Version URLs. For each Worker, check its exact
-name in [`wrangler deployments status`](https://developers.cloudflare.com/workers/wrangler/commands/workers/#deployments-status):
-the intended version must have 100% of traffic. Match that version ID using an uncached check
+relays, and any active `workers.dev`, Preview or Version URLs. For each Worker, confirm its
+[single-version deployment](../../docs/kit/deploy-verify.md#routing-after-a-worker-secret-change)
+using the exact resolved Worker name. Match the expected version ID using an uncached check
 on the Worker behind each entrance that is live or will reopen, and confirm the intended build
 enforces hosted grant generations. Keep unverified entrances closed. During a pause use only
 the approved anonymous checks and keep fixed-version URLs closed.

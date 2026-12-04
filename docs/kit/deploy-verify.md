@@ -85,8 +85,9 @@ and `wrangler deploy --secrets-file` as deployments too; see [Cloudflare's secre
 2. Record the version ID created by the secret change. If the command does not print it, use the
    Worker's version and deployment history to identify the new ID for that operation. If it is
    ambiguous, stop. Check that [`wrangler deployments status`](https://developers.cloudflare.com/workers/wrangler/commands/workers/#deployments-status)
-   shows that exact ID at 100%. Use the same account and pass the exact resolved Worker name to
-   status with `--name`; do not assume the secret command and status resolve names the same way.
+   lists only the expected version ID at 100%, with [no second ID even at 0%](https://developers.cloudflare.com/workers/versions-and-deployments/version-overrides/#versions-in-the-deployment).
+   Use the same account and pass the exact resolved Worker name to status with `--name`;
+   do not assume the secret command and status resolve names the same way.
 3. Check every affected live ingress. Match the ID observed on an uncached request to the deployed
    ID, using [version metadata](https://developers.cloudflare.com/workers/runtime-apis/bindings/version-metadata/)
    or the request's [Worker version telemetry](https://developers.cloudflare.com/workers/versions-and-deployments/gradual-deployments/#observability).
