@@ -5,6 +5,7 @@ import {
   closeSync,
   copyFileSync,
   createReadStream,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   openSync,
@@ -49,11 +50,11 @@ function cleanup(): void {
   while (tempDirs.length) rmSync(tempDirs.pop()!, { recursive: true, force: true })
 }
 
-function isFile(path: string | Buffer): boolean {
+function isFile(path: string | Buffer, stat = statSync): boolean {
   try {
-    return statSync(path).isFile()
+    return stat(path).isFile()
   } catch {
-    // POSIX test -f is false for any failed stat, including loops and inaccessible targets.
+    // Failed stats, including loops and inaccessible targets, do not establish a file.
     return false
   }
 }
@@ -408,7 +409,7 @@ async function main(args: string[]): Promise<void> {
   const detectorsPath = 'scripts/kit/trufflehog-detectors.yaml'
   const detectors = join(root, detectorsPath)
   // Kit keys cannot be verified with a third party; they need their own unverified pass.
-  if (!isFile(detectors)) refuse(`ERROR: ${detectorsPath} must be a regular file`)
+  if (!isFile(detectors, lstatSync)) refuse(`ERROR: ${detectorsPath} must be a regular file`)
   const excludes = writeExcludes()
   assertActionPin(version)
   const binary = await ensureBinary(version, pin)

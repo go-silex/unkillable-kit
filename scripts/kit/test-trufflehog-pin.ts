@@ -221,36 +221,32 @@ function assertRefusedBeforeScan(hook: HookResult): void {
 }
 
 function checkRequiredDetectors(pinned: string): void {
-  const repo = prepareRepo('no-detectors', pinned)
-  const detectors = join(repo, 'scripts/kit/trufflehog-detectors.yaml')
-  rmSync(detectors)
-  const pinOnly = runHook(repo, 'pin-without-detectors', { args: ['--assert-pin'] })
-  check(
-    '--assert-pin does not require the Kit detector file',
-    () => {
-      assert.equal(pinOnly.rc, 0)
-      assert.match(pinOnly.out, /^trufflehog pin ok:/)
-      assert.equal(pinOnly.log, '')
-    },
-    pinOnly,
-  )
-  for (const kind of ['missing', 'directory']) {
+  const detectorsPath = 'scripts/kit/trufflehog-detectors.yaml'
+  for (const kind of ['missing', 'directory', 'symlink']) {
+    const repo = prepareRepo(`detectors-${kind}`, pinned)
+    const detectors = join(repo, detectorsPath)
+    rmSync(detectors)
     if (kind === 'directory') mkdirSync(detectors)
+    if (kind === 'symlink') symlinkSync(join(root, detectorsPath), detectors)
+    if (kind === 'missing') {
+      const pinOnly = runHook(repo, 'pin-without-detectors', { args: ['--assert-pin'] })
+      check('--assert-pin does not require the Kit detector file', () => {
+        assert.equal(pinOnly.rc, 0)
+        assert.ok(pinOnly.out.startsWith('trufflehog pin ok:'), 'expected the pin confirmation')
+        assert.equal(pinOnly.log.length, 0, 'scanner was invoked')
+      })
+    }
     for (const args of [[], ['--commits-only']]) {
       const mode = args[0] ?? 'default mode'
       const hook = runHook(repo, `detectors-${kind}-${mode}`, { args })
-      check(
-        `${kind} Kit detector file blocks ${mode} before scanning`,
-        () => {
-          assertRefusedBeforeScan(hook)
-          assert.equal(
-            hook.out,
-            'ERROR: scripts/kit/trufflehog-detectors.yaml must be a regular file\n',
-          )
-        },
-        hook,
-        hook.log,
-      )
+      check(`${kind} Kit detector file blocks ${mode} before scanning`, () => {
+        assert.notEqual(hook.rc, 0)
+        assert.equal(hook.log.length, 0, 'scanner was invoked')
+        assert.ok(
+          hook.out === `ERROR: ${detectorsPath} must be a regular file\n`,
+          'expected only the repository-relative detector diagnostic',
+        )
+      })
     }
   }
 }
