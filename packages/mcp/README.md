@@ -162,6 +162,24 @@ When rolling back to v0.25.0, use the same commands during the
 [rollback pause](../auth/README.md#roll-back-to-v0250), before switching Workers. You do not need
 to finish the v0.26.0 rollout first.
 
+If a Worker secret changed during preparation, complete the
+[post-change routing check](../../docs/kit/deploy-verify.md#routing-after-a-worker-secret-change)
+before proceeding. Prepare the witness below before the update:
+
+1. Before maintenance, obtain an access token for a dedicated test client and a User included in
+   the retirement. Record its expiry from the time of issuance and `expires_in`; keep the token
+   out of logs. For a fleet pause, prepare an approved operator-only check path to the live MCP
+   Worker at its configured MCP origin. Keep the public edge barrier unchanged.
+2. Immediately before updating D1, confirm a read-only authenticated request to `/mcp` (for example
+   `tools/list`) succeeds with HTTP `200` on the verified serving Worker. Confirm that the update
+   raised the test User's generation in that Worker's D1, then repeat the same request on the same
+   path and version with the same access token, before its recorded expiry. Do this before
+   refreshing, reauthorizing, cleaning up provider records or switching Workers.
+3. The witness is a Kit `401` from that Worker (plain-text `Unauthorized` and an `invalid_token`
+   Bearer challenge) before any tool runs. A refusal at the edge, a provider token error, a missing
+   `200` baseline, an expired token or an unavailable check path is inconclusive. Record the witness
+   per Deployment; a token from one Deployment does not verify another.
+
 Run each command from the Product API App. Use the `database_name` for the
 `DB` binding in the corresponding Wrangler environment: it must point to that
 Deployment's Better Auth D1. Keep `--remote`; without it, Wrangler updates
@@ -185,12 +203,16 @@ bunx wrangler d1 execute "<production-db>" --remote --env production --command "
 To retire grants for just one User, use the same D1 target and replace the SQL with
 `UPDATE user SET credential_generation = credential_generation + 1 WHERE id = '<user-id>'`.
 
-Affected MCP clients must authorize again: code exchange and refresh answer
-`invalid_grant`, and protected requests answer `401` before any tool runs. Pending
-consent and unspent identity tickets bound to an earlier generation also require
-starting authorization again. The update changes only the generation column, and
-Better Auth web sessions stop matching it: affected Users sign in again. API keys
-are unchanged. No deletion in provider KV is needed to retire the grants.
+Affected MCP clients must authorize again, and consent or identity tickets bound to an earlier
+generation must start authorization again. The update changes only the generation column:
+affected Users sign in again; API keys are unchanged. No deletion in provider KV is needed.
+
+Refresh is a supplementary observation, not proof of retirement. If a valid refresh or code
+exchange reaches Kit admission after the generation changed, it returns `invalid_grant` with
+`Authorization revoked`. The provider then tries to delete that OAuth grant and its tokens from
+KV before responding; once the deletion is visible, a later refresh can instead return
+`invalid_grant` with `Grant not found`. A refresh can also return `invalid_grant` before any
+retirement because of the [KV storage limits](#known-oauth-storage-limits).
 
 If you restore the Better Auth D1 from a bookmark, reconcile User generations against a
 pre-restore export before reopening. Follow [D1 auth reconciliation](../auth/README.md#reconcile-authentication-after-a-d1-restore)

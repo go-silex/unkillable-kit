@@ -71,6 +71,34 @@ The existing `bash scripts/kit/cf-builds/require-deploy-sha.sh` command remains 
 go-silex/unkillable-kit#308. Neither form needs `node_modules`. Use the Kit's pinned Bun; both
 forms refuse Bun older than 1.3.3 because it can load `.env` despite `--no-env-file`.
 
+### Routing after a Worker secret change
+
+On an existing Worker, [`wrangler secret put`](https://developers.cloudflare.com/workers/wrangler/commands/workers/#secret-put)
+and [`wrangler secret delete`](https://developers.cloudflare.com/workers/wrangler/commands/workers/#secret-delete)
+each create a version and deploy it immediately. Replace the routing evidence after every change, not just at the end of a series.
+
+1. Before changing the secret, record the current deployment and identify the uncached checks
+   for the affected routes. Keep other deploys to that Worker stopped until verification is complete.
+2. Before the next step, run [`wrangler deployments status`](https://developers.cloudflare.com/workers/wrangler/commands/workers/#deployments-status)
+   from the same configuration, account and Wrangler environment. Confirm the new version ID has 100% of traffic.
+3. Check each affected live ingress through its uncached version check. Match the serving ID to the
+   new ID using the response's [version metadata ID](https://developers.cloudflare.com/workers/runtime-apis/bindings/version-metadata/)
+   or the request's [Worker version telemetry](https://developers.cloudflare.com/workers/versions-and-deployments/gradual-deployments/#observability).
+   During a pause, use only the approved check paths. Do not use a fixed-version URL or a version
+   override. A commit tag alone, including a green Deploy verify run, cannot distinguish versions
+   of the same build. Stop if the IDs do not match or routing cannot be verified.
+
+For a first bootstrap with no live routes, confirm the new deployment and verify that no custom
+domain, route, or default or preview URL serves the bootstrap Worker before continuing to the first
+App deploy. Verify that App version on its intended live routes before using it.
+
+On an existing Worker, [`wrangler versions secret put`](https://developers.cloudflare.com/workers/wrangler/commands/workers/#versions-secret-put)
+and [`wrangler versions secret delete`](https://developers.cloudflare.com/workers/wrangler/commands/workers/#versions-secret-delete)
+stage a new version without deploying it. Before staging, confirm that the latest uploaded version
+is the intended base. Confirm that live routing stayed unchanged before continuing, then use
+[`wrangler versions deploy`](https://developers.cloudflare.com/workers/wrangler/commands/workers/#versions-deploy)
+with the staged ID and verify the newly deployed version as above before moving on.
+
 ## Configuration
 
 `config/product/deploy-verify.json` is Product-owned. The workflow reads it from the checkout of

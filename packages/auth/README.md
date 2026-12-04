@@ -154,6 +154,10 @@ The Kit has no maintenance switch. The edge barrier is a Cloudflare
 in each affected zone. It stops public traffic to the fleet, including session issuance and use,
 OAuth and identity-ticket traffic, except for the checks below.
 
+During cutover or rollback, if a Worker secret changes, repeat the
+[routing check](../../docs/kit/deploy-verify.md#routing-after-a-worker-secret-change)
+before the next step and keep the barrier in place.
+
 1. **Cover every entrance.** Include every hostname and custom domain on the Workers sharing
    the auth database (web, API, identity ticket and MCP), and any public relay into them.
    Include [Preview URLs on custom domains](https://developers.cloudflare.com/workers/previews/custom-domains/)
