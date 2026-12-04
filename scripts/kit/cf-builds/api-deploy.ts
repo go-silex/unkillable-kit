@@ -67,7 +67,7 @@ if (pending.length) {
 bookmark: ${bookmark}
 pending:  ${pending.join(' ')}
 runbook:  docs/kit/deploy-cloudflare.md § 5b "Recover a migration"
-restore:  (after steps 1–3, including auth export if required; human in a TTY) cd apps/example-api && bunx wrangler d1 time-travel restore ${db} --env production --bookmark=${bookmark}`)
+restore:  (steps 1–3 first; fresh auth export per window if needed; human in a TTY) cd apps/example-api && bunx wrangler d1 time-travel restore ${db} --env production --bookmark=${bookmark}`)
 } else if (!listing.includes('No migrations to apply')) {
   console.error(listing)
   refuse("error: unrecognised 'wrangler d1 migrations list' output — not migrating blind.")

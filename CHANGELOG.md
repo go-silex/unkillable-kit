@@ -10,8 +10,9 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   the maintenance window in the [session cutover runbook](packages/auth/README.md#cut-over-to-v0260).
   Existing sessions are not accepted after the switch. Users sign in again; do not backfill the
   session generation. If you use hosted MCP, retire grants during the cutover before clients
-  authorize again. For recovery, follow the [rollback runbook](packages/auth/README.md#roll-back-to-v0250)
-  or the [D1 auth reconciliation procedure](packages/auth/README.md#reconcile-authentication-after-a-d1-restore).
+  authorize again. For a code-only rollback, follow the [rollback runbook](packages/auth/README.md#roll-back-to-v0250).
+  For D1 recovery, follow the [auth reconciliation procedure](packages/auth/README.md#reconcile-authentication-after-a-d1-restore),
+  including a fresh User generation export at the start of each maintenance window.
   Update any password-change UI: the change ends other sessions, and `revokeOtherSessions`
   selects whether to replace the current session or keep it (go-silex/unkillable-kit#459).
 

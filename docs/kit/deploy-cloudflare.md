@@ -323,7 +323,7 @@ Before `migrations apply`, `api-deploy.ts` lists the pending migrations. When th
 bookmark: 00000097-…
 pending:  0016_….sql 0017_….sql
 runbook:  docs/kit/deploy-cloudflare.md § 5b "Recover a migration"
-restore:  (after steps 1–3, including auth export if required; human in a TTY) cd apps/example-api && bunx wrangler d1 time-travel restore boilerplate-api --env production --bookmark=00000097-…
+restore:  (steps 1–3 first; fresh auth export per window if needed; human in a TTY) cd apps/example-api && bunx wrangler d1 time-travel restore boilerplate-api --env production --bookmark=00000097-…
 ```
 
 Nothing is printed when nothing is pending (only wrangler's stdout table is read; its stderr hints go to the log untouched). If the listing fails or is not recognised, or Time Travel returns no bookmark, the deploy stops **before** migrating. When the migration itself fails, the recovery point is already in the log. Products: copy the pattern into `apps/<product>-*` deploy scripts (the kit script only deploys the showcase).
@@ -353,8 +353,8 @@ as in step 6.
 
 _Full_:
 
-1. **Freeze** — as above. For Better Auth, pause and drain traffic. If the D1 has User
-   generations, [export them before restoring](../../packages/auth/README.md#reconcile-authentication-after-a-d1-restore).
+1. **Freeze** — as above. For Better Auth, pause and drain. If D1 has User generations,
+   [prepare the auth recovery window](../../packages/auth/README.md#reconcile-authentication-after-a-d1-restore).
 2. **Bookmark** — the earliest build-log `bookmark:` whose `pending:` line lists the first bad file (a release can migrate across several builds, e.g. a retry after an Nth-file failure). Without a log: `bunx wrangler d1 time-travel info boilerplate-api --env production --timestamp=<RFC 3339 time before the first migrating build> --json`.
 3. **Roll back the Workers first**, and Pages if changed, to the versions for the restored
    schema. Find the version IDs as in _Code only_. Keep Better Auth traffic paused.
