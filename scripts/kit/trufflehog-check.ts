@@ -61,6 +61,10 @@ function isFile(path: string | Buffer, stat = statSync): boolean {
 
 type Output = 'inherit' | 'pipe' | 'ignore' | number
 
+function pipedResponse(mode: Output, stream: Bun.Subprocess['stdout']): Response | undefined {
+  if (mode === 'pipe' && stream && typeof stream !== 'number') return new Response(stream)
+}
+
 async function run(
   command: string,
   args: string[],
@@ -81,17 +85,18 @@ async function run(
   }
   activeChild = child
   try {
-    const stream = child.stdout
-    const [status, output] = await Promise.all([
+    const outputStream = pipedResponse(stdout, child.stdout)
+    const errorStream = pipedResponse(stderr, child.stderr)
+    const [status, output, errors] = await Promise.all([
       child.exited,
-      stdout === 'pipe' && stream && typeof stream !== 'number'
-        ? new Response(stream).arrayBuffer()
-        : undefined,
+      outputStream?.arrayBuffer(),
+      errorStream?.text(),
     ])
     return {
       // TruffleHog can exit zero after handling QUIT; that pass was not clean.
       status: status === 0 && child === quitChild ? 128 + constants.signals.SIGQUIT : status,
       stdout: output ? Buffer.from(output) : Buffer.alloc(0),
+      stderr: errors,
     }
   } finally {
     activeChild = undefined
@@ -129,18 +134,43 @@ type Finding = {
   SourceMetadata?: { Data?: { Filesystem?: { file?: unknown; line?: unknown } } }
 }
 
-function reportFindings(output: Buffer, scope: ScanScope): boolean {
+type Findings = {
+  records: {
+    scope: ScanScope
+    detector: string
+    location: string
+    line: number | 'unknown'
+    verified: boolean
+  }[]
+  values: Set<string>
+}
+
+function parseRecord<T>(record: string): T | undefined {
+  try {
+    return JSON.parse(record) ?? undefined
+  } catch {
+    // JSON parse errors can quote part of the untrusted record.
+    return undefined
+  }
+}
+
+function rememberValues(finding: Finding, values: Set<string>): void {
+  for (const value of [
+    finding.Raw,
+    finding.RawV2,
+    finding.Redacted,
+    ...Object.values(finding.SecretParts ?? {}),
+  ]) {
+    if (typeof value === 'string' && value !== '') values.add(value)
+  }
+}
+
+function collectFindings(output: Buffer, scope: ScanScope, findings: Findings): boolean {
   let valid = true
   for (const record of shellText(output).split('\n')) {
     if (!record) continue
-    let finding: Finding | null
-    try {
-      finding = JSON.parse(record)
-    } catch {
-      // JSON parse errors can quote part of the untrusted record.
-      valid = false
-      continue
-    }
+    const finding = parseRecord<Finding>(record)
+    if (finding) rememberValues(finding, findings.values)
     const source = finding?.SourceMetadata?.Data?.Filesystem
     if (
       typeof source?.file !== 'string' ||
@@ -151,43 +181,89 @@ function reportFindings(output: Buffer, scope: ScanScope): boolean {
       continue
     }
     // History is scanned as one filesystem patch per commit; its line is a patch line.
-    const location =
-      scope === 'commit' ? basename(source.file, '.patch') : safeFindingFile(source.file, finding)
-    const line = Number.isSafeInteger(source.line) ? source.line : 'unknown'
-    console.log(
-      `trufflehog: detector=${JSON.stringify(finding.DetectorName)} ${scope}=${JSON.stringify(location)} line=${line} verified=${finding.Verified}`,
-    )
+    findings.records.push({
+      scope,
+      detector: finding.DetectorName,
+      location: scope === 'commit' ? basename(source.file, '.patch') : source.file,
+      line:
+        typeof source.line === 'number' && Number.isSafeInteger(source.line)
+          ? source.line
+          : 'unknown',
+      verified: finding.Verified,
+    })
   }
   return valid
 }
 
-function safeFindingFile(file: string, finding: Finding): string {
-  // A staged filename can itself contain a copy of the value found in that file.
-  const values = [
-    finding.Raw,
-    finding.RawV2,
-    finding.Redacted,
-    ...Object.values(finding.SecretParts ?? {}),
-  ]
-  return values.some((value) => typeof value === 'string' && value !== '' && file.includes(value))
-    ? '[withheld]'
-    : file
+function printFindings({ records, values }: Findings): void {
+  // Only print after both passes and scopes: any result can repeat a value in another path.
+  for (const { scope, detector, location, line, verified } of records) {
+    let safeLocation = location
+    for (const value of values) {
+      if (location.includes(value)) {
+        safeLocation = '[withheld]'
+        break
+      }
+    }
+    console.log(
+      `trufflehog: detector=${JSON.stringify(detector)} ${scope}=${JSON.stringify(safeLocation)} line=${line} verified=${verified}`,
+    )
+  }
+}
+
+// v3.99.9 source/job errors can be logged even when the binary returns zero.
+const scanInputErrors = {
+  'encountered errors during scan': true,
+  'unable to get file info': true,
+  'error scanning filesystem': true,
+  'error scanning directory': true,
+  'error scanning symlink': true,
+  'error scanning file': true,
+  'error parsing the provided configuration file': true,
+}
+
+function scannerLogStatus(stderr: string | undefined): 'clean' | 'warning' | 'incomplete' {
+  if (!stderr) return 'clean'
+  let warning = false
+  for (const record of stderr.split('\n')) {
+    if (!record) continue
+    // --json also selects the pinned binary's structured stderr logger.
+    const log = parseRecord<{ level?: unknown; msg?: unknown }>(record)
+    if (
+      log?.level === 'error' &&
+      typeof log.msg === 'string' &&
+      Object.hasOwn(scanInputErrors, log.msg)
+    ) {
+      return 'incomplete'
+    }
+    if (log?.level === 'error' || typeof log?.level !== 'string') warning = true
+  }
+  return warning ? 'warning' : 'clean'
 }
 
 function reportPass(
-  { stdout, status }: { stdout: Buffer; status: number },
+  { stdout, stderr, status }: { stdout: Buffer; stderr: string | undefined; status: number },
   scope: ScanScope,
   name: string,
+  findings: Findings,
 ): 'clean' | 'finding' | 'failed' {
-  const unreadable = stdout.length !== 0 && !reportFindings(stdout, scope)
+  const count = findings.records.length
+  const unreadable = stdout.length !== 0 && !collectFindings(stdout, scope, findings)
+  const diagnostics = scannerLogStatus(stderr)
   if (unreadable) {
     console.error(`trufflehog: ${name} pass returned unreadable finding output (exit ${status})`)
+  }
+  if (diagnostics === 'incomplete') {
+    console.error(`trufflehog: ${name} pass reported an incomplete scan (exit ${status})`)
+  } else if (diagnostics === 'warning' && status === 0) {
+    // Verification errors are not source failures (e.g. unavailable provider endpoints).
+    console.error(`trufflehog: warning: ${name} pass reported diagnostics (exit ${status})`)
   }
   if (status !== 0 && status !== 183) {
     console.error(`trufflehog: ${name} pass failed (exit ${status})`)
   }
-  if (status === 183 || (stdout.length !== 0 && !unreadable)) return 'finding'
-  return unreadable || status !== 0 ? 'failed' : 'clean'
+  if (status === 183 || findings.records.length > count) return 'finding'
+  return unreadable || diagnostics === 'incomplete' || status !== 0 ? 'failed' : 'clean'
 }
 
 function trimLineFeeds(bytes: Buffer): Buffer {
@@ -488,6 +564,7 @@ async function main(args: string[]): Promise<void> {
   let scanned = false
   let failed = false
   let found = false
+  const findings: Findings = { records: [], values: new Set() }
   let scannerEnv: NodeJS.ProcessEnv | undefined
   async function scanFiles(files: string[], scope: ScanScope = 'file'): Promise<void> {
     scanned = true
@@ -512,12 +589,12 @@ async function main(args: string[]): Promise<void> {
             ...files,
           ],
           'pipe',
-          // Detector errors can write arbitrary text to stderr; only report allowlisted findings.
-          'ignore',
+          // Use structured diagnostics without replaying arbitrary scanner text.
+          'pipe',
           'inherit',
           scannerEnv,
         )
-        const outcome = reportPass(result, scope, name)
+        const outcome = reportPass(result, scope, name, findings)
         found ||= outcome === 'finding'
         failed ||= outcome === 'failed'
       } catch (error) {
@@ -538,6 +615,7 @@ async function main(args: string[]): Promise<void> {
     }
   }
   if (!scanned) console.log('trufflehog: nothing in range (on base, no staged files) — ok')
+  printFindings(findings)
   if (found) refuse('trufflehog: secret(s) found — fix before commit/push (CI is too late)', 183)
   if (failed) throw new GateExit(183)
 }

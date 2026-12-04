@@ -537,20 +537,22 @@ cp "\${THOG_TEST_ARCHIVE:?}" "$5"
   }
 }
 
-function checkScannerErrors(pinned: string): void {
+function checkScannerOutput(pinned: string): void {
   const repo = prepareRepo('scanner-errors', pinned)
-  for (const [failure, diagnostic] of [
-    ['scanner', 'generic pass failed (exit 2)'],
-    ['json', 'generic pass returned unreadable finding output (exit 0)'],
-  ]) {
+  for (const [failure, status, diagnostic] of [
+    ['scanner', 183, 'generic pass failed (exit 2)'],
+    ['json', 183, 'generic pass returned unreadable finding output (exit 0)'],
+    ['source', 183, 'generic pass reported an incomplete scan (exit 0)'],
+    ['verification', 0, 'warning: generic pass reported diagnostics (exit 0)'],
+  ] as const) {
     for (const args of [[], ['--commits-only']]) {
       const mode = args[0] ?? 'default mode'
       const hook = runHook(repo, `scanner-${failure}-${mode}`, {
         args,
         env: { THOG_FAKE_FAILURE: failure },
       })
-      check(`${failure} scanner failure refuses ${mode} with a safe diagnostic`, () => {
-        assert.equal(hook.rc, 183)
+      check(`${failure} scanner diagnostics preserve the outcome in ${mode}`, () => {
+        assert.equal(hook.rc, status)
         assert.equal(countCalls(hook.log, 'filesystem'), 2)
         assert.ok(hook.out.includes(`trufflehog: ${diagnostic}\n`), 'expected pass and exit status')
         assert.ok(!hook.out.includes('fixture-private-diagnostic'), 'raw diagnostic appeared')
@@ -558,15 +560,22 @@ function checkScannerErrors(pinned: string): void {
     }
   }
   syncToBase(repo)
-  const marker = passes[1][1]
-  stageFinding(repo, marker, `${marker}.txt`)
-  const result = runHook(repo, 'finding-in-filename')
-  check('a staged filename containing the finding value is withheld', () => {
+  const verified = passes[0][1]
+  const kit = passes[1][1]
+  stageFinding(repo, verified, `${kit}-other-result.txt`)
+  stageFinding(repo, kit, `${kit}-own-result.txt`)
+  const result = runHook(repo, 'findings-in-filenames')
+  check('a filename containing this or another pass’s finding value is withheld', () => {
     assert.equal(result.rc, 183)
-    assert.ok(!result.out.includes(marker), 'finding value appeared in output')
+    assert.ok(!result.out.includes(kit), 'finding value appeared in output')
+    assert.ok(!result.out.includes(verified), 'finding value appeared in output')
+    assert.ok(
+      result.out.includes('file="[withheld]" line=7 verified=true'),
+      'expected safe location for the generic finding',
+    )
     assert.ok(
       result.out.includes('file="[withheld]" line=7 verified=false'),
-      'expected safe location',
+      'expected safe location for the Kit finding',
     )
   })
 }
@@ -617,7 +626,7 @@ async function main(): Promise<void> {
   )
 
   checkRequiredDetectors(pinned)
-  checkScannerErrors(pinned)
+  checkScannerOutput(pinned)
 
   // With HEAD == origin/main, only the staged collector can find these markers.
   for (const [id, marker, what] of passes) {

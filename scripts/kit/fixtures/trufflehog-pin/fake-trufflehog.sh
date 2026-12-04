@@ -84,6 +84,14 @@ if [[ "$seen" == *" only-verified "* ]]; then
       printf '{"Raw":"fixture-private-diagnostic"\n'
       exit 0
       ;;
+    source)
+      printf '{"level":"error","msg":"encountered errors during scan","errors":["fixture-private-diagnostic"]}\n' >&2
+      exit 0
+      ;;
+    verification)
+      printf '{"level":"error","msg":"error finding results in chunk","error":"fixture-private-diagnostic"}\n' >&2
+      exit 0
+      ;;
   esac
 fi
 if [ "$narrowed" -eq 0 ] && [ -n "$want" ] && [[ "$seen" == *" fail "* ]]; then
@@ -103,7 +111,7 @@ if [ "$narrowed" -eq 0 ] && [ -n "$want" ] && [[ "$seen" == *" fail "* ]]; then
         else
           printf 'Raw result: %s\n' "$want"
         fi
-        printf 'fixture scanner diagnostic: %s\n' "$want" >&2
+        printf '{"level":"info-0","msg":"fixture scanner diagnostic","value":"%s"}\n' "$want" >&2
         exit 183
       fi
     done
