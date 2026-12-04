@@ -164,11 +164,12 @@ export function createBetterAuth(input: CreateBetterAuthOpts): KitBetterAuth {
           credentialGeneration: { type: 'number', required: false, input: false, returned: false },
         },
       },
-      database: ((options) =>
-        registerLogoutD1(
-          generation.protect(drizzleAdapter(db, { provider: 'sqlite', schema })(options)),
-          opts.database,
-        )) as ReturnType<typeof drizzleAdapter>,
+      database: ((options) => {
+        const adapter = drizzleAdapter(db, { provider: 'sqlite', schema })(options)
+        // Logout planning sees every stored session; Better Auth reads only current ones.
+        const persisted = { ...adapter }
+        return registerLogoutD1(generation.protect(adapter), opts.database, persisted)
+      }) as ReturnType<typeof drizzleAdapter>,
       hooks: { before: createSessionAccountGuard(db, schema, generation) },
       databaseHooks: {
         account: google ? googleAccountHooks : undefined,

@@ -109,18 +109,29 @@ separate account guard on its native endpoints. Apply the account-state schema m
 
 ### Session credential generation
 
-The Kit stores the credential generation established at sign-in on each session. Native session
-reads and request snapshots require that it still matches the User's generation in the same read.
-MCP session attestation returns that matching stamp. Disabling a User advances the generation;
-enabling them does not make old sessions valid again.
+The Kit stores on each session the credential generation its creation verified: at sign-in, the
+value read before the password check; at sign-up, the generation of the credential that request
+wrote; otherwise the current one. Native session reads and request snapshots require that it still
+matches the User's generation in the same read. MCP session attestation returns that matching
+stamp. Raising the generation ends the User's sessions: a password write, disabling the User, or
+the [grant retirement statement](../mcp/README.md#retire-hosted-grants). Enabling a User again does
+not make old sessions valid.
 
-A password change ends all other sessions. With `revokeOtherSessions` omitted or false, the Kit
-keeps the initiating session and updates its stamp with the password change. With the option set
-to true, Better Auth returns a replacement session cookie. Password reset ends all sessions.
+A password change ends all other sessions in the same guarded write as the new password; a refused
+change ends none. With `revokeOtherSessions` omitted or false, the Kit keeps the initiating session
+and updates its stamp in that write. With the option set to true, Better Auth returns a replacement
+session cookie. OpenID relying parties of the ended sessions are notified after the write commits.
+Password reset ends all sessions. The factory keeps Better Auth's cookie cache off and sets no
+secondary storage: a session served from either would skip the check.
 
-Sync the Kit `core` schema and apply `session_credential_generation` before upgrading all Workers
-that share the session database. Existing rows get the default stamp `-1`. The updated Kit does
-not accept them; users sign in again once after upgrading. Do not backfill those rows.
+Sync the Kit `core` schema and apply `session_credential_generation` before deploying, then move
+every Worker that shares the session database to the updated Kit together. Existing rows get the
+default stamp `-1`. The updated Kit does not accept them; users sign in again once after upgrading.
+Do not backfill those rows. Until the last Worker moves, Workers on the previous Kit accept every
+unexpired session and create sessions stamped `-1`, which the updated Kit refuses. A previous Kit
+accepts every unexpired session row again, so before rolling back, end the sessions this Kit
+refuses from the Product API App:
+`DELETE FROM session WHERE credential_generation <> (SELECT credential_generation FROM user WHERE user.id = session.user_id)`.
 
 ## OpenID provider (opt-in)
 

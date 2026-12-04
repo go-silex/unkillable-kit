@@ -148,17 +148,20 @@ A new authorization from a registered client replaces the User's earlier OAuth g
 
 Raising a User's credential generation retires every earlier hosted grant of that User, open
 consent pages and unspent Example API identity tickets included: code exchange and refresh answer
-`invalid_grant`, and protected requests answer `401` before any tool runs. Better Auth sessions
-and API keys are unchanged; each MCP client authorizes again. Run the statement from the Product
-API App with `bunx wrangler d1 execute <db> --remote --env <env> --command "<sql>"`; without
-`--remote`, wrangler changes the local database only.
+`invalid_grant`, and protected requests answer `401` before any tool runs. It also ends that
+User's Better Auth sessions ([session credential generation](../auth/README.md#session-credential-generation)),
+so the User signs in again; API keys are unchanged and each MCP client authorizes again. Run the
+statement from the Product API App with
+`bunx wrangler d1 execute <db> --remote --env <env> --command "<sql>"`; without `--remote`,
+wrangler changes the local database only.
 
 - One User: `UPDATE user SET credential_generation = credential_generation + 1 WHERE id = '<user-id>'`.
-- Every User, for example after a Kit upgrade that changes how grants are bound:
-  `UPDATE user SET credential_generation = credential_generation + 1`.
+- Every User, for example after a Kit upgrade that changes how grants are bound, right after
+  deploying it: `UPDATE user SET credential_generation = credential_generation + 1`.
 
-The statement writes only that column: no Kit schema trigger runs and no session is revoked.
-Retired grants stay in provider KV; removing them is cleanup only.
+The statement writes only that column: no Kit schema trigger runs and no session row is deleted;
+the sessions stop matching the generation. Retired grants stay in provider KV; removing them is
+cleanup only.
 
 ## Probes
 
