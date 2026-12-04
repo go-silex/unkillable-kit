@@ -220,6 +220,41 @@ function assertRefusedBeforeScan(hook: HookResult): void {
   assert.doesNotMatch(hook.out, /nothing in range|scanning/)
 }
 
+function checkRequiredDetectors(pinned: string): void {
+  const repo = prepareRepo('no-detectors', pinned)
+  const detectors = join(repo, 'scripts/kit/trufflehog-detectors.yaml')
+  rmSync(detectors)
+  const pinOnly = runHook(repo, 'pin-without-detectors', { args: ['--assert-pin'] })
+  check(
+    '--assert-pin does not require the Kit detector file',
+    () => {
+      assert.equal(pinOnly.rc, 0)
+      assert.match(pinOnly.out, /^trufflehog pin ok:/)
+      assert.equal(pinOnly.log, '')
+    },
+    pinOnly,
+  )
+  for (const kind of ['missing', 'directory']) {
+    if (kind === 'directory') mkdirSync(detectors)
+    for (const args of [[], ['--commits-only']]) {
+      const mode = args[0] ?? 'default mode'
+      const hook = runHook(repo, `detectors-${kind}-${mode}`, { args })
+      check(
+        `${kind} Kit detector file blocks ${mode} before scanning`,
+        () => {
+          assertRefusedBeforeScan(hook)
+          assert.equal(
+            hook.out,
+            'ERROR: scripts/kit/trufflehog-detectors.yaml must be a regular file\n',
+          )
+        },
+        hook,
+        hook.log,
+      )
+    }
+  }
+}
+
 function scannerScratch(name: string) {
   const scratch = join(temp, name)
   const spillLog = join(temp, `${name}.spill`)
@@ -550,6 +585,8 @@ async function main(): Promise<void> {
     },
     reused,
   )
+
+  checkRequiredDetectors(pinned)
 
   // With HEAD == origin/main, only the staged collector can find these markers.
   for (const [id, marker, what] of passes) {
