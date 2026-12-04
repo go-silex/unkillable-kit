@@ -16,7 +16,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { constants, machine, type } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { quoteGitPath } from './lib/git-path-quote.ts'
 
 process.chdir(join(import.meta.dir, '../..'))
@@ -61,6 +61,10 @@ function isFile(path: string | Buffer, stat = statSync): boolean {
 
 type Output = 'inherit' | 'pipe' | 'ignore' | number
 
+function pipedResponse(mode: Output, stream: Bun.Subprocess['stdout']): Response | undefined {
+  if (mode === 'pipe' && stream && typeof stream !== 'number') return new Response(stream)
+}
+
 async function run(
   command: string,
   args: string[],
@@ -81,17 +85,18 @@ async function run(
   }
   activeChild = child
   try {
-    const stream = child.stdout
-    const [status, output] = await Promise.all([
+    const outputStream = pipedResponse(stdout, child.stdout)
+    const errorStream = pipedResponse(stderr, child.stderr)
+    const [status, output, errors] = await Promise.all([
       child.exited,
-      stdout === 'pipe' && stream && typeof stream !== 'number'
-        ? new Response(stream).arrayBuffer()
-        : undefined,
+      outputStream?.arrayBuffer(),
+      errorStream?.text(),
     ])
     return {
       // TruffleHog can exit zero after handling QUIT; that pass was not clean.
       status: status === 0 && child === quitChild ? 128 + constants.signals.SIGQUIT : status,
       stdout: output ? Buffer.from(output) : Buffer.alloc(0),
+      stderr: errors,
     }
   } finally {
     activeChild = undefined
@@ -116,6 +121,150 @@ function shellText(output: Buffer): string {
 
 async function gitText(...args: string[]): Promise<string> {
   return shellText(await checked('git', args, 'pipe'))
+}
+
+type ScanScope = 'file' | 'commit'
+type Finding = {
+  DetectorName?: unknown
+  Verified?: unknown
+  Raw?: unknown
+  RawV2?: unknown
+  Redacted?: unknown
+  SecretParts?: Record<string, unknown> | null
+  SourceMetadata?: { Data?: { Filesystem?: { file?: unknown; line?: unknown } } }
+}
+
+type Findings = {
+  records: {
+    scope: ScanScope
+    detector: string
+    location: string
+    line: number | 'unknown'
+    verified: boolean
+  }[]
+  values: Set<string>
+}
+
+function parseRecord<T>(record: string): T | undefined {
+  try {
+    return JSON.parse(record) ?? undefined
+  } catch {
+    // JSON parse errors can quote part of the untrusted record.
+    return undefined
+  }
+}
+
+function rememberValues(finding: Finding, values: Set<string>): void {
+  for (const value of [
+    finding.Raw,
+    finding.RawV2,
+    finding.Redacted,
+    ...Object.values(finding.SecretParts ?? {}),
+  ]) {
+    if (typeof value === 'string' && value !== '') values.add(value)
+  }
+}
+
+function collectFindings(output: Buffer, scope: ScanScope, findings: Findings): boolean {
+  let valid = true
+  for (const record of shellText(output).split('\n')) {
+    if (!record) continue
+    const finding = parseRecord<Finding>(record)
+    if (finding) rememberValues(finding, findings.values)
+    const source = finding?.SourceMetadata?.Data?.Filesystem
+    if (
+      typeof source?.file !== 'string' ||
+      typeof finding?.DetectorName !== 'string' ||
+      typeof finding.Verified !== 'boolean'
+    ) {
+      valid = false
+      continue
+    }
+    // History is scanned as one filesystem patch per commit; its line is a patch line.
+    findings.records.push({
+      scope,
+      detector: finding.DetectorName,
+      location: scope === 'commit' ? basename(source.file, '.patch') : source.file,
+      line:
+        typeof source.line === 'number' && Number.isSafeInteger(source.line)
+          ? source.line
+          : 'unknown',
+      verified: finding.Verified,
+    })
+  }
+  return valid
+}
+
+function withholdLocation(location: string, values: ReadonlySet<string>): string {
+  for (const value of values) {
+    if (location.includes(value)) return '[withheld]'
+  }
+  return location
+}
+
+function printFindings({ records, values }: Findings): void {
+  // Only print after both passes and scopes: any result can repeat a value in another path.
+  for (const { scope, detector, location, line, verified } of records) {
+    const safeLocation = withholdLocation(location, values)
+    console.log(
+      `trufflehog: detector=${JSON.stringify(detector)} ${scope}=${JSON.stringify(safeLocation)} line=${line} verified=${verified}`,
+    )
+  }
+}
+
+// v3.99.9 source/job errors can be logged even when the binary returns zero.
+const scanInputErrors = {
+  'encountered errors during scan': true,
+  'unable to get file info': true,
+  'error scanning filesystem': true,
+  'error scanning directory': true,
+  'error scanning symlink': true,
+  'error scanning file': true,
+  'error parsing the provided configuration file': true,
+}
+
+function scannerLogStatus(stderr: string | undefined): 'clean' | 'warning' | 'incomplete' {
+  if (!stderr) return 'clean'
+  let warning = false
+  for (const record of stderr.split('\n')) {
+    if (!record) continue
+    // --json also selects the pinned binary's structured stderr logger.
+    const log = parseRecord<{ level?: unknown; msg?: unknown }>(record)
+    if (
+      log?.level === 'error' &&
+      typeof log.msg === 'string' &&
+      Object.hasOwn(scanInputErrors, log.msg)
+    ) {
+      return 'incomplete'
+    }
+    if (log?.level === 'error' || typeof log?.level !== 'string') warning = true
+  }
+  return warning ? 'warning' : 'clean'
+}
+
+function reportPass(
+  { stdout, stderr, status }: { stdout: Buffer; stderr: string | undefined; status: number },
+  scope: ScanScope,
+  name: string,
+  findings: Findings,
+): 'clean' | 'finding' | 'failed' {
+  const count = findings.records.length
+  const unreadable = stdout.length !== 0 && !collectFindings(stdout, scope, findings)
+  const diagnostics = scannerLogStatus(stderr)
+  if (unreadable) {
+    console.error(`trufflehog: ${name} pass returned unreadable finding output (exit ${status})`)
+  }
+  if (diagnostics === 'incomplete') {
+    console.error(`trufflehog: ${name} pass reported an incomplete scan (exit ${status})`)
+  } else if (diagnostics === 'warning' && status === 0) {
+    // Verification errors are not source failures (e.g. unavailable provider endpoints).
+    console.error(`trufflehog: warning: ${name} pass reported diagnostics (exit ${status})`)
+  }
+  if (status !== 0 && status !== 183) {
+    console.error(`trufflehog: ${name} pass failed (exit ${status})`)
+  }
+  if (status === 183 || findings.records.length > count) return 'finding'
+  return unreadable || diagnostics === 'incomplete' || status !== 0 ? 'failed' : 'clean'
 }
 
 function trimLineFeeds(bytes: Buffer): Buffer {
@@ -293,7 +442,7 @@ async function detectBaseRef(): Promise<string | undefined> {
   return undefined
 }
 
-async function stagedFiles(): Promise<string[]> {
+async function stagedFiles(values: ReadonlySet<string>): Promise<string[]> {
   const paths = await checked(
     'git',
     ['diff', '--cached', '--name-only', '--diff-filter=d', '-z'],
@@ -309,8 +458,9 @@ async function stagedFiles(): Promise<string[]> {
     try {
       files.push(argvDecoder.decode(path))
     } catch {
+      const location = withholdLocation(quoteGitPath(path), values)
       refuse(
-        `trufflehog: cannot scan staged filename ${quoteGitPath(path)}: not valid UTF-8; rename it before committing`,
+        `trufflehog: cannot scan staged filename ${location}: not valid UTF-8; rename it before committing`,
       )
     }
   }
@@ -319,7 +469,7 @@ async function stagedFiles(): Promise<string[]> {
 
 async function scanHistory(
   commitsOnly: boolean,
-  scanFiles: (files: string[]) => Promise<void>,
+  scanFiles: (files: string[], scope: ScanScope) => Promise<void>,
 ): Promise<void> {
   const { THOG_RANGE_BASE: base, THOG_RANGE_HEAD: rangeHead } = process.env
   const head = await resolveHead(commitsOnly, base, rangeHead)
@@ -348,7 +498,7 @@ async function scanHistory(
       }
       files.push(path)
     }
-    await scanFiles(files)
+    await scanFiles(files, 'commit')
   }
 
   if (base === '') {
@@ -415,18 +565,24 @@ async function main(args: string[]): Promise<void> {
   const binary = await ensureBinary(version, pin)
   let scanned = false
   let failed = false
+  let found = false
+  const findings: Findings = { records: [], values: new Set() }
   let scannerEnv: NodeJS.ProcessEnv | undefined
-  async function scanFiles(files: string[]): Promise<void> {
+  async function scanFiles(files: string[], scope: ScanScope = 'file'): Promise<void> {
     scanned = true
     // Own the scanner's temp files even when its own cleanup cannot run.
     scannerEnv ??= { ...process.env, TMPDIR: tempDir('thog-scan') }
-    for (const pass of ['--only-verified', `--config=${detectors}`]) {
+    for (const [name, pass] of [
+      ['generic', '--only-verified'],
+      ['Kit', `--config=${detectors}`],
+    ]) {
       // Without --no-update TruffleHog replaces its own pinned executable.
       try {
-        await checked(
+        const result = await run(
           binary,
           [
             '--no-update',
+            '--json',
             'filesystem',
             pass,
             '--fail',
@@ -434,11 +590,18 @@ async function main(args: string[]): Promise<void> {
             '--',
             ...files,
           ],
+          'pipe',
+          // Use structured diagnostics without replaying arbitrary scanner text.
+          'pipe',
           'inherit',
           scannerEnv,
         )
+        const outcome = reportPass(result, scope, name, findings)
+        found ||= outcome === 'finding'
+        failed ||= outcome === 'failed'
       } catch (error) {
         if (!(error instanceof GateExit)) throw error
+        console.error(`trufflehog: ${name} pass failed to start (exit ${error.status})`)
         failed = true
       }
     }
@@ -447,14 +610,16 @@ async function main(args: string[]): Promise<void> {
   await scanHistory(commitsOnly, scanFiles)
 
   if (!commitsOnly) {
-    const files = await stagedFiles()
+    const files = await stagedFiles(findings.values)
     if (files.length > 0) {
       console.log(`trufflehog: scanning ${files.length} staged file(s)`)
       await scanFiles(files)
     }
   }
   if (!scanned) console.log('trufflehog: nothing in range (on base, no staged files) — ok')
-  if (failed) refuse('trufflehog: secret(s) found — fix before commit/push (CI is too late)', 183)
+  printFindings(findings)
+  if (found) refuse('trufflehog: secret(s) found — fix before commit/push (CI is too late)', 183)
+  if (failed) throw new GateExit(183)
 }
 
 function signalActiveGroup(signal: 'SIGQUIT' | 'SIGKILL'): void {

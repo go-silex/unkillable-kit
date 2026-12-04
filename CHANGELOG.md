@@ -4,6 +4,8 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+- Secret-scan findings show the detector, location, line and verification status without the matched values.
+
 ## unkillable-kit/v0.27.0 — 2026-12-04
 
 - Products can opt in to a dedicated [production alerts Worker](docs/kit/observability.md#production-alerts)
