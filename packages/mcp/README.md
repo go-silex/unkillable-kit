@@ -154,14 +154,23 @@ staging first, then production. Before each update, confirm that the
 is applied and that the updated identity ticket API (if used) and hosted MCP Worker
 serve all traffic in that Deployment. Wait for any gradual rollout to finish.
 
-Run the matching command from the Product API App. Replace `<staging-db>` and
-`<production-db>` with the database names configured for the `DB` binding in the
-App's `staging` and `production` Wrangler environments, respectively. Each must
-point to that Deployment's Better Auth D1. Keep `--remote`; without it, Wrangler
-updates the local database.
+Run each command from the Product API App. Use the `database_name` for the
+`DB` binding in the corresponding Wrangler environment: it must point to that
+Deployment's Better Auth D1. Keep `--remote`; without it, Wrangler updates
+the local database.
+
+**Staging:** If affected, confirm the prerequisites above for staging, then
+replace `<staging-db>` and run:
 
 ```bash
 bunx wrangler d1 execute "<staging-db>" --remote --env staging --command "UPDATE user SET credential_generation = credential_generation + 1"
+```
+
+**Production:** If staging is affected, wait for its update to succeed. Confirm
+the prerequisites above separately for production, then replace `<production-db>`
+and run:
+
+```bash
 bunx wrangler d1 execute "<production-db>" --remote --env production --command "UPDATE user SET credential_generation = credential_generation + 1"
 ```
 
