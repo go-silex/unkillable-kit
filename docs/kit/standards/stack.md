@@ -16,7 +16,7 @@
 ```text
 API (Hono Worker)     = contrat unique pour web + MCP + skill
 UI (Vite SPA TanStack)= client HTTP + cookies session
-MCP                   = FastMCP (ou SDK) → même auth sk_ / même services
+MCP                   = FastMCP (ou SDK) → voir matrice d’auth
 packages/*            = kit (0 string métier share)
 apps/<product>-*      = produit (exclu à l’extraction)
 ```
@@ -32,7 +32,7 @@ Ref : [changelog Base UI default](https://ui.shadcn.com/docs/kit/changelog/2026-
 
 | Couche          | Choix                                                                                                                                                                       | Quand | Statut | Paquets       |
 | --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- | ------ | ------------- |
-| Language        | **TypeScript 7+ strict** ; gate `bun check --no-script` (pin Bun) ; `tsc` aussi sur le Kit pendant l'essai go-silex/unkillable-kit#236                                      | S0    | livré  | `typescript`  |
+| Language        | **TypeScript 7 strict** ; `^7` vérifié par `bun run ts-major` ; gate `bun check --no-script` (pin Bun) ; `tsc` aussi sur le Kit pendant l'essai go-silex/unkillable-kit#236 | S0    | livré  | `typescript`  |
 | Package manager | **Bun** workspaces (`bun.lock`)                                                                                                                                             | S0    | livré  |               |
 | Task runner     | **Turborepo** (cache, filter, affected) — _pas_ remplacé par Bun                                                                                                            | S0    | livré  | `turbo`       |
 | Edge            | **Cloudflare Workers**                                                                                                                                                      | S0    | livré  |               |
@@ -124,7 +124,7 @@ une réactivation exige une nouvelle connexion. Le Product possède la politique
 | Client fetch | **`credentials: 'include'`** sur apiClient central                                                     |
 | CORS         | si hosts séparés : `Allow-Credentials: true` + origin **explicite** (jamais `*`)                       |
 | CSRF         | SameSite + vérif Origin sur mutations                                                                  |
-| MCP / skill  | **pas de cookies** → Bearer `sk_…` only                                                                |
+| MCP / skill  | **sans cookies** · `sk_…` en stdio / HTTP machine ; token OAuth Worker sur `/mcp`                      |
 | Helpers      | `@kit/auth` cookie options env-aware · `hono/cookie` si besoin                                         |
 
 **Non-default :** Clerk.
@@ -142,7 +142,7 @@ sessions. Les gardes chargent un noyau Kit fermé après routage. Root prouve le
 | **Forgot / reset**   | request-password-reset · reset-password                                                       | email link → set password                        | EmailPort; verification identifiers hashed; reset revokes sessions ([ADR-0002 D8](../architecture/adr/0002-session-hmac-interim-vs-better-auth.md#d8--verification-credentials-and-magic-link-get))                                                                                 | livré  |
 | **API key**          | `Authorization: Bearer sk_…`                                                                  | **no cookie**                                    | MCP **stdio** / machine HTTP; mint after session                                                                                                                                                                                                                                    | livré  |
 | **Remote agent**     | hosted Streamable HTTP `/mcp`                                                                 | **Worker MCP access token**                      | [ADR-0015](../architecture/adr/0015-mcp-remote-oauth-worker.md) — not cookies, not `sk_`, not Google AT                                                                                                                                                                             | livré  |
-| **Google (opt-in)**  | Better Auth Google callback                                                                   | verified Google ID token to **cookie**           | Google is opt-in for existing users with an App-supplied Workspace allowlist; see [`@kit/auth`](../../../packages/auth/README.md#google-sign-in-opt-in). GitHub reste cible : M3 (§ D, ligne OAuth GitHub).                                                                         | livré  |
+| **Google (opt-in)**  | Better Auth Google callback                                                                   | verified Google ID token to **cookie**           | Existing users with an App-supplied Workspace allowlist; see [`@kit/auth`](../../../packages/auth/README.md#google-sign-in-opt-in). GitHub reste cible : M3.                                                                                                                        | livré  |
 
 ---
 
@@ -389,7 +389,7 @@ Ne pas activer PostHog **et** Plausible **et** Sentry Session Replay sans raison
 kit/
 ├── packages/   core config db storage auth types ui i18n email mcp …
 ├── apps/
-│   ├── example-api/ example-web/ mcp-example/   # kit extractible
+│   ├── example-api/ example-web/ mcp-example/ starter-api/ starter-web/   # kit extractible
 │   └── <product>-*                             # product repos only (not in this kit)
 ├── tooling/
 ├── .github/workflows/
@@ -402,7 +402,7 @@ kit/
 | Zone               | Upgrade                                                                                      |
 | ------------------ | -------------------------------------------------------------------------------------------- |
 | `packages/*`       | kit only (optional modules)                                                                  |
-| `apps/example-*`   | prouve kit seul                                                                              |
+| Apps du Kit        | exemples et starters extractibles                                                            |
 | `apps/<product>-*` | product repos (inherit immediate parent as fetch-only `upstream`); never dual-edit kit paths |
 
 ### Couches API

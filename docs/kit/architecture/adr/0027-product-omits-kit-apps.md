@@ -3,6 +3,7 @@ title: 'ADR-0027 — Products omit unused Kit Apps by declaration'
 status: accepted
 normative: true
 date: 2026-11-30
+amended: 2026-12-04
 axial: false
 related:
   - AGENTS.md
@@ -18,6 +19,8 @@ related:
   - docs/kit/product-consumer-contract.md
   - docs/kit/kit-schema-sync.md
   - scripts/kit/kit-upgrade.ts
+supersedes_notes: >
+  2026-12-04: Aligned ignored-file collision checks, the lockfile conflict exception and hosted outer-proof execution with the upgrade and CI scripts.
 summary: 'Products omit unused Kit Apps by declaration; Kit SQL leaves example-api'
 ---
 
@@ -196,12 +199,12 @@ An entry that the tip still lists as a Kit App, but no longer as omittable, stop
 The Product then restores that App from the inherited commit and drops the entry in its own commit, and upgrades after that.
 An entry naming an App that the tip retires is removed from the declaration in the merge commit, together with the marker update, and reported; an emptied declaration is deleted.
 
-`kit-upgrade` then runs `git merge --no-ff --no-commit --no-overwrite-ignore <tip>`, so Git never overwrites an ignored file; a collision with one stops the upgrade before any pruning.
+Before merging, `kit-upgrade` previews the merge when ignored content is present and stops if a merged path would overwrite it. It then runs `git merge --no-ff --no-commit --no-overwrite-ignore <tip>`.
 It prunes only when `MERGE_HEAD` names that tip; if Git opened no merge, it stops as today.
 Pruning removes the tracked and conflicted entries under omitted prefixes from the index and the worktree, and leaves ignored content in place.
 A modify/delete or add conflict there resolves to the deletion, and a file the tip adds there is not kept.
 With a declaration, `kit-upgrade` merges without rename detection, so a Product's own copy of an omitted App never receives that App's upstream edits; a Kit rename that crosses an omitted prefix, into it or out of it, stops the upgrade.
-If unmerged paths remain elsewhere, it stops for manual resolution as today, with the omitted prefixes already pruned.
+If unmerged paths remain elsewhere, it stops for manual resolution with the omitted prefixes already pruned. If `bun.lock` is the only remaining conflict and the Product has an omission declaration, it first attempts the automatic resolution in [open point 4](#open-points).
 The other steps are unchanged and omission-aware: `LICENSE` restore, marker, frozen install, `lock-ranges:check`, commit, Dependabot refresh and the final `zero-edit`.
 `--check` reports pending upstream changes under omitted prefixes as pruned on merge.
 A manual upgrade that keeps a pruned file fails the final zero-edit and the loader as declared omitted but present.
@@ -244,8 +247,8 @@ The Kit tooling self-tests run Root in Product mode against a test allowlist, as
 One fixture per omittable App omits that App alone, and one omits them all; each passes the inventory, both plans and the join, which proves selection, not execution.
 Each conditioned task names the App it skips, and each failing case of D3 fails at the loader in the no-install join fixture, naming the App and the rule.
 A fixture with a Wrangler configuration left under an omitted prefix proves that discovery ignores it; from tranche 2, a web-only Product fixture that omits every Kit App proves the zero-configuration rule of D6.
-A Kit-only outer proof runs the all-omitted checkout once, after a frozen install, wherever the Kit runs its Tooling lane.
-It runs Core, the Coverage of every retained workspace, Packages included, and the Product Tooling lane, then a join over their real receipts.
+The Kit-only outer proof runs Core, Coverage of every retained workspace, Packages included, and the Product Tooling lane against the all-omitted checkout, then joins their real receipts. Locally it uses one checkout and frozen install.
+When hosted Kit CI selects the Tooling lane, each proof shard reconstructs the same checkout and performs a frozen install; the join reconstructs the checkout without installing dependencies.
 The outer proof is not part of the recipe it runs, so the Tooling lane never runs itself.
 Before the allowlist names any App, a complete hosted Kit run that includes the outer proof is recorded and meets the 300-second CI budget.
 A `kit-upgrade` self-test proves that an upstream change to an omitted App, one modified and one added file, is pruned without manual resolution.

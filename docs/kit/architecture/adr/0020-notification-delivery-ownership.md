@@ -3,7 +3,7 @@ title: 'ADR-0020 — Un Workflow complet à identité stable par Delivery'
 status: accepted
 normative: true
 date: 2026-10-22
-amended: 2026-11-21
+amended: 2026-12-04
 axial: false
 related:
   - AGENTS.md
@@ -19,11 +19,12 @@ related:
 summary: 'Stable-ID Workflow ownership for notification Delivery; Queue demo boundary'
 supersedes_notes: >
   2026-11-21 : corps réduit aux décisions, justifications et limites ; les détails d’implémentation résident uniquement dans le code et les tests cités. Aucune décision modifiée.
+  2026-12-04: Alignement de la composition Slack, des DM et de la garde D1 du retry.
 ---
 
 # ADR-0020 — Un Workflow complet à identité stable par Delivery
 
-Contrat accepté le 2026-10-22 : un Workflow par Delivery, admission automatique sous 24 h. User/email est implémenté ; Slack et Organization/email restent non composés.
+Contrat accepté le 2026-10-22 : un Workflow par Delivery, admission sous 24 h. L’App compose User/email et Slack (User et Organization destination), pas Organization/email.
 Les [preuves](../../testing/ownership.md#notifications-email-delivery-owner) ne prouvent pas un déploiement. La configuration demo retries/DLQ de D2 reste une cible, absente du `wrangler.toml` actuel.
 
 Mickael a [explicitement accepté le 2026-11-06](https://github.com/Roxabi/roxabi-boilerplate-cf/issues/480#issuecomment-6685989031) l’amendement de D6 pour E5 : décodage strict des enveloppes natives observées et neutralisation du backoff implicite. Le minimum `retryAfterSeconds`, les cinq retries, les trois steps, le Durable owner unique et l’horizon d’admission de 24 h restent inchangés; les preuves et la revue indépendante restent requises.
@@ -40,7 +41,7 @@ Le Kit compose déjà `WorkflowEntrypoint`, `step.do` et les reçus D1 dans ses 
 
 ### D1 — Le Workflow possède la Delivery entière
 
-Une instance Cloudflare Workflows à ID stable possède chaque Delivery externe entière, User ou Organization destination. Les plan runs gardent leur owner ; le job demo reste sur Queue. Organization et Slack restent non composés.
+Une instance Cloudflare Workflows à ID stable possède chaque Delivery externe entière, User ou Organization destination. Les plan runs gardent leur owner ; le job demo reste sur Queue.
 
 Implémentation : `apps/example-api/src/notifications-delivery/workflow.ts`.
 
@@ -112,7 +113,8 @@ Implémentation : `apps/example-api/src/notifications-delivery/workflow.ts`.
 
 Avant l’appel externe, les guards relisent membership, accès Module effectif, règles courantes et non-résolution de la Notification; pour une Organization destination, ils relisent sa configuration et son opt-in de type. Ils ne rouvrent pas l’ACL de l’objet source : sa visibilité a été établie à l’émission et son snapshot suit le contrat notifications. Un refus connu renvoie `skipped`; une panne de lookup n’est pas transformée en refus. L’Inbox reste la Notification, sans Delivery `in_app`.
 
-La préparation du destinataire a lieu **dans le callback de chaque tentative de `delivery:send`**, y compris un retry natif : recharger l’App User, son email et son état de vérification, puis résoudre l’identité et l’installation courantes. Aucune adresse User, génération ou permission préparée dans un ancien step de préflight ne remplace cette hydratation live. Pour un DM Slack, l’adaptateur revalide l’identité par `users.info` à chaque tentative et applique son lookup de récupération borné avant le POST; son cache email de cinq minutes n’est pas une dispense de cette revalidation. Le Workflow ne checkpointe que le résultat du send, jamais une adresse prévalidée à réutiliser après un réveil.
+Dans chaque callback de `delivery:send`, retry natif inclus, relire User, email et preuve de vérification, puis résoudre identité et installation. Le checkpoint contient le résultat, jamais une adresse, génération ou permission à réutiliser.
+Pour un DM Slack, la liaison OIDC prime sans `users.info` ni fallback email. Avec un email vérifié, revalider même un hint frais (TTL 5 min) par `users.info` ; sans hint valide, au plus un lookup email frais avant POST.
 
 `recordAttempt` et `lastAttemptAt` sont des diagnostics écrits dans le step. Ils ne choisissent jamais la prochaine étape, le nombre de retries restants ou le prochain réveil. Ils ne promettent pas un comptage exactly-once des appels physiques autour d’un crash. Le seul compteur autoritaire est le contexte natif de retry du step.
 
@@ -130,6 +132,7 @@ L’adaptateur Slack parse `Retry-After` en entier sûr non négatif; une valeur
 La classification précède le throw. Le protocole privé non secret accepte strictement les deux enveloppes natives observées ; une enveloppe malformée ou non reconnue arrête le retry au lieu de perdre un hint et d’envoyer trop tôt. Une interruption native sans namespace privé n’apporte aucun hint. La preuve ciblée doit démontrer le décodage réel, le délai planifié et le respect du minimum, pas seulement le résultat d’une fonction appelée directement.
 
 Le délai dynamique respecte le hint et le plafond local ; le backoff natif constant évite un second multiplicateur implicite. Pas de sleep, boucle de nouveaux steps, tableau D1 de tentatives ou remplacement d’instance pour reproduire le runtime.
+Le step tente d’écrire `retry_not_before` avant le throw dans le temps imparti. Si l’échéance lue est future, le callback renvoie le délai restant sans appel provider. D1 ne planifie ni réveil ni budget.
 
 Implémentation : `apps/example-api/src/notifications-delivery/retry.ts` et `apps/example-api/src/notifications-delivery/workflow.ts`.
 
@@ -179,7 +182,7 @@ Implémentation : `apps/example-api/src/notifications-delivery/admission.ts` et 
 - `@kit/jobs` pour le seul demo : contrat générique et dette sans deuxième usage actuel.
 - Boucle D1 de retries, IDs renouvelés ou restart automatique : durabilité artisanale et remplacement interdits par D2.
 
-L’owner unique permet une admission réconciliable dans la fenêtre sûre et une finalisation distincte du send. Il coûte une définition Workflows, des steps et retries, des métadonnées d’admission et une preuve de rétention ; ce n’est pas une Queue gratuite. Une panne d’admission peut dépasser 24 h, une panne D1 le budget de finalisation et un provider peut accepter avant perte du checkpoint.
+L’owner unique coûte une définition Workflows, des steps et retries, des métadonnées d’admission et une preuve de rétention ; ce n’est pas une Queue gratuite.
 
 ## Preuves attendues à l’implémentation
 

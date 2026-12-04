@@ -88,8 +88,9 @@ forms refuse Bun older than 1.3.3 because it can load `.env` despite `--no-env-f
 
 - `targets` is required and names at least one source branch, `main` or `staging`.
 - Each named branch lists 1 to 10 distinct health URLs.
-- A URL is `https`, on a dotted DNS host name, without an IP address, credentials, fragment,
-  whitespace or control character, and at most 2048 characters long.
+- A URL uses `https`; its parsed host contains a dot and is not an IP address. This syntax check
+  does not validate DNS labels or resolution. Credentials, fragments, whitespace and control
+  characters are refused, and the URL is at most 2048 characters long.
 - `timeoutMinutes` is optional: an integer from 1 to 60, 20 by default.
 - Any other key, and any other problem, refuses the run with every finding listed.
 - A branch absent from `targets` gets a notice and is not verified.
@@ -253,7 +254,8 @@ never exceeds 60 minutes.
   the SHA guard refuses a missing, malformed or different CI SHA and a dirty laptop
   worktree, also with the HEAD SHA given or untracked files hidden from `git status`.
 - The Example API tests: `/health` reports the tag uncached, and `null` without one.
-- `bun run actions-pin:check` (in `validate:full`) checks that every action is pinned by SHA.
+- `bun run actions-pin:check` (in `validate:full`) checks that remote action and workflow references
+  are pinned to full commit SHAs, and follows local references separately.
 
 **Does not** prove GitHub delivering the `workflow_run` event, the repository activity API, the
 Slack post, a real Cloudflare deploy or a Product's targets. Each Product proves those at adoption.

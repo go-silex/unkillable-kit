@@ -3,7 +3,7 @@ title: 'ADR-0012 — Kernel persistence + request-context stratum'
 status: accepted
 normative: true
 date: 2026-08-24
-amended: 2026-12-03
+amended: 2026-12-04
 axial: false
 supersedes_notes: >
   2026-11-21: the package migration sketches this ADR compared against are gone
@@ -20,6 +20,8 @@ supersedes_notes: >
   No decision changed.
   2026-12-03: go-silex/unkillable-kit#433 — D3 links to the Package documentation
   for guarded D1 batches. No decision changed.
+  2026-12-04: D5 distinguishes the public FlowRun exports from the step implementations
+  composed by the driver.
 related:
   - docs/kit/architecture/adr/0001-primary-axis-packages-compose-apps.md
   - docs/kit/architecture/adr/0003-multi-tenant-rbac-modules.md
@@ -113,7 +115,8 @@ No Worker middleware on the SPA graph. App keeps a thin Env / wrangler apply pat
 
 ### D5 — FlowRun driver is package-exportable
 
-`@kit/flows/run` exports the existing `drive` / `persist` / `invoke-step` / `infer-step` / `ports`. The App keeps `WorkflowEntrypoint` and Wrangler `[[workflows]]`; persistence uses kit flow tables. Execution is **snapshot-only** (`parseRunnerView`; never reread live `flow_plans`). Infer binding is outside this decision. The runtime remains **incubating** until a second call site.
+`@kit/flows/run` exports the driver, persistence helpers and port types. The driver composes `invoke-step` and `infer-step` internally.
+The App keeps `WorkflowEntrypoint` and Wrangler `[[workflows]]`; persistence uses kit flow tables. Execution is **snapshot-only** (`parseRunnerView`; never reread live `flow_plans`). Infer binding is outside this decision. The runtime remains **incubating** until a second call site.
 
 ### D6 — Catalog is SSoT for `core`
 

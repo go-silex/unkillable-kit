@@ -3,7 +3,7 @@ title: 'ADR-0019 — Notifications: rules, Inbox and external Delivery'
 status: accepted
 normative: true
 date: 2026-10-22
-amended: 2026-11-21
+amended: 2026-12-04
 axial: false
 related:
   - GLOSSARY.md
@@ -20,11 +20,12 @@ related:
 summary: 'Notifications: rules, Inbox, persistence and producer contracts'
 supersedes_notes: >
   2026-11-21: body trimmed to decisions, rationale and limits; implementation detail now lives only in the cited code and tests. No decision changed.
+  2026-12-04: Aligned Slack composition, destination routes and retry guards.
 ---
 
 # ADR-0019 — Notifications: rules, Inbox and external Delivery
 
-Accepted on 2026-10-22. The repository implements User/email Delivery admission, reconciliation and execution, and Task and Flow producers; Slack and Organization/email remain uncomposed. Acceptance and regression suites do not prove live deployment or every contract below.
+Accepted on 2026-10-22. The App composes Task and Flow producers and Delivery admission, reconciliation and execution for User/email and Slack (Users and Organization destinations), but not Organization/email. The proofs below do not establish live deployment.
 
 Amendment 2026-11-14: absent-code specifications linked below are non-normative design notes; the decisions remain binding.
 
@@ -42,7 +43,7 @@ The Workflow owns retries and finalization; Cron only requests bounded admission
 
 The Kit owns pure registration, resolution and Channel contracts, plus separate schema and repositories; the App owns authority, registry, routes and composition. Cloudflare Workflows own complete external Delivery.
 
-Slack Channel interface remains a target: [non-normative design note](../design-notes/0021-slack.md#kitslacknotifications).
+Slack Channel implementation: `packages/slack/src/notifications.ts`.
 
 `orgId` is the Organization that owns the source. It is not the browser's selected Organization or the sender's Organization. Every recipient must be a real member of that Organization, which must be active. A type with `moduleId` also requires the recipient's effective Module **read** access: Deployment availability, Organization enablement and their Role–module grant. The sender's grants or support bypass never substitute for these checks.
 
@@ -155,11 +156,11 @@ Changing retention must preserve ADR-0020's owner/admission horizon constraints.
 
 Implementation: `apps/example-api/src/routes/notifications/`. Endpoints are session-only; there is no client emit, resolve or redrive route, or public unsubscribe endpoint.
 
-Destination DTO remains a target: [non-normative design note](../design-notes/0021-slack.md#routes-génériques-des-destinations).
+Destination DTO details: [non-normative design note](../design-notes/0021-slack.md#routes-génériques-des-destinations).
 
 Types are catalogue metadata, never source parameters/Zod schema/renderers. `available` in effective rules reflects the access ceiling separately from the rule's boolean. Delivery administration reveals metadata only: no title/body/parameters, email, address credential or provider response. No Delivery-status surface is exposed to a User in V0.
 
-Unimplemented destination routes: [non-normative design note](../design-notes/0021-slack.md#routes-génériques-des-destinations).
+Generic destination routes: `apps/example-api/src/routes/notification-destinations.ts`.
 
 Organization admin routes require Organization context + capability; authenticated member/reader receive 403, another Organization receives 404. Inbox/read routes never enable a super_admin bypass. User rules are global subject-owned rows even when the UI previews the current Organization. Installation, Slack channel discovery and User-link routes are specified by ADR-0021; they do not duplicate these generic destination endpoints.
 
@@ -177,7 +178,9 @@ User rule mutations and read marks are **not audited**. Slack destination change
 
 The strict, server-built Workflow input is only `DeliveryRef`: `{orgId,kind:'user'|'organization',id}`. No address, body, actor grant, retry stage or credential from a caller is authority. Load by kind/id/org. Each attempt rechecks current Organization/membership/Module, unresolved Notification/source receipt, rules and destination/installation configuration before address resolution/render/send. A definitive denial/unavailability stores skipped; a lookup failure retries under the owner, never fabricates a durable denial. No source-object ACL recheck is added.
 
-An absent or terminal Delivery stops without provider. Retryable failure records only observation; the existing Workflow retries it. Sent/permanent/skipped outcomes persist before success/final disposition. The Workflow checkpoints a successful send outcome, then finalizes D1 in a separate owner-native step: a D1 receipt-write failure retries finalization, never replays a checkpointed successful send merely to regenerate its receipt. Provider acceptance before the native send-step checkpoint remains ambiguous and may duplicate on owner retry. Attempts count entered engine attempts, not a forensic count of provider accepts. Workflow admission status and execution finalization must be reconciled as ADR-0020 defines, never by recreating a terminated/expired identity.
+Absent or terminal Deliveries stop without provider contact. On retryable failure, the owner attempts a bounded write of `retry_not_before` to D1. A native retry that reads a future deadline returns the remaining delay without contacting the provider; D1 does not schedule retries.
+The Workflow checkpoints the send result and persists sent/permanent/skipped outcomes in a separate native finalization step. A D1 write failure retries finalization, not a checkpointed send. Provider acceptance before the send checkpoint can still duplicate on retry.
+Attempts count engine attempts, not provider accepts. Reconcile admission and finalization per ADR-0020; never recreate a terminated or expired identity.
 
 The guarantee is durable, at-least-once processing **after successful admission**, subject to eligibility, owner policy and retention; ineligibility can stop a Delivery before provider contact. It is not exactly-once delivery, guaranteed provider acceptance, freedom from concurrent effects, unconditional admission after outages, or Workflow atomicity with business writes. Task write → afterMutation has a pre-notification gap; best-effort flow callbacks can lose notices/resolution. An absent D1 receipt does not prove an owner never existed. Reconciliation cannot extend the safe identity-retention horizon.
 
@@ -192,7 +195,7 @@ At implementation delivery, the root gate and these targeted proofs are required
 - Cursor proofs: maximum-length ASCII keysets round-trip through cursor≤512; Unicode identifier keys rejected without restricting localized content; invalid newId rejected before batch write.
 - Delivery/crash: repeated notify, terminal replay, lost provider receipt duplication, observed access/rule/resolution skips, no redirect after destination removal/replacement, admission ambiguity and retention boundaries; independent durable-ownership review.
 
-These proofs do not establish live deployment or the unimplemented Slack and Organization delivery paths.
+These proofs do not establish live deployment.
 
 ## Existing seams and alternatives
 

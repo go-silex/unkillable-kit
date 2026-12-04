@@ -62,30 +62,36 @@ From `@kit/auth/repos/keys`:
    See the [Example API wiring](../../../apps/example-api/src/middleware/authorization.ts) and the
    [Starter wiring](../../../apps/starter-api/src/platform/auth.ts).
 2. Remove every global admission middleware: no key gate, no Impersonation gate, no call that
-   authenticates or admits before routing. Kit reads nothing until a guard or `session(c)` runs.
+   authenticates or admits before routing. Kit loads authorization state on demand: a route guard,
+   `session(c)`, or `betterAuthMount` when Impersonation is configured or a Kit key or hosted
+   dispatch is present.
 3. Mount the most specific guard on each protected route: `requireAuth`, `requireSession`,
    `requireOrgContext(opts)`, `requireOrgRole`, `requireOrgCapability`, `requirePlatformRole` or
-   `requireModule(id, op)`. Every guard authenticates and runs the hooks itself, and `requireModule`
-   also admits the Organization. Inventory every handler the removed global middleware covered and
-   give each an explicit guard, or leave it public with no identity.
+   `requireModule(id, op)`. Each guard authenticates using shared request state. When applicable,
+   Impersonation policy runs once per request; key scope is checked as described below.
+   `requireModule` also admits the Organization. Inventory every handler the removed global
+   middleware covered and give each an explicit guard, or leave it public with no identity.
 4. Mount `authorization.betterAuthMount` before the Better Auth handler on `/api/auth/*`. It lets
    anonymous requests and Better Auth's own Bearer tokens through, such as an OIDC access token at
    `/oauth2/userinfo`. It refuses a Kit API key (any `sk_` Bearer: `401` unless valid, then `403`)
    and a hosted dispatch, and applies the Impersonation fence, which still refuses any Bearer sent
    with an attached delegation.
-5. The `keyScope` hook is synchronous and does no I/O. Without it, every API key is refused. Kit
-   calls it for each terminal registration Hono matched and admits a key only when there is at
-   least one and every call returns `true`. A throw or a non-boolean is a `503`. The hook receives
-   the registration's method and path: Hono answers `HEAD` with a `GET` registration, so a key
-   allowed to read that route may also send `HEAD`. `requireSession` and `session(c)` never call
-   it: a key gets `403` (`This route requires a session cookie`) from `requireSession` and `null`
-   from `session(c)`. Every other guard calls it, even after `session(c)` in the same request;
-   `betterAuthMount` refuses every key without calling it.
+5. The `keyScope` hook must be synchronous and do no I/O. Without it, every API key is refused.
+   For an authenticated API key, Kit calls it for each terminal registration Hono matched and
+   admits the key only when there is at least one and every call returns `true`. A throw or a
+   non-boolean is a `503`; Kit checks the return value, not whether the hook performs I/O. The
+   hook receives the registration's method and path: Hono answers `HEAD` with a `GET` registration,
+   so a key allowed to read that route may also send `HEAD`. `requireSession` and `session(c)`
+   never call it: a key gets `403` (`This route requires a session cookie`) from `requireSession`
+   and `null` from `session(c)`. Other route guards check key scope even after `session(c)`
+   in the same request; `betterAuthMount` refuses every key without calling the hook.
 6. Register the App's global middleware on the served App, before any route guard, inside
    `authorization.middleware(app, () => { ... })`. Only the registrations made there count as
-   middleware, and only before the first Kit guard. Hono reports `app.use` and `app.all` as `ALL`:
-   any other `ALL` registration, even of the same function, counts as terminal, so a key or a hosted
-   dispatch reaching it is refused. Never register an operation handler there.
+   middleware, and only before the first Kit guard. Hono reports `app.use` and `app.all` as `ALL`.
+   A matched `ALL` registration that is neither a Kit guard nor exempt middleware counts as
+   terminal, even if it uses the same function as a middleware registration. Each terminal must
+   pass `keyScope` for API keys or be declared for hosted dispatch. Never register an operation
+   handler inside `authorization.middleware`.
 7. With Impersonation, pass `impersonation: { operation, fence, audit }`. `operation` classifies
    the request as `recovery`, `business` (Modules and `read`/`write`), `conflict` or `null`
    (unavailable during Impersonation), synchronously. `fence` reads the App's context header, and
@@ -148,8 +154,9 @@ meant to exist; no read or guard restores a missing grant.
   Organization, or that Organization is inactive, even on routes without an Organization.
 - A route that reads only `session(c)` gets `null` for a key, so its own refusal applies: the
   Example MCP identity ticket route answers `401`, where the removed global key gate answered `403`.
-- **`400` / `403` / `404`:** a repeated or malformed `X-Org-Id` gets `400`. A valid key targeting a
-  different Organization gets `403`, as does a path/header conflict or a selection that differs from
+- **`400` / `403` / `404`:** authentication comes first: an anonymous request to a protected route
+  gets `401` even with a repeated or malformed `X-Org-Id`; an authenticated request with that header
+  gets `400`. A valid key targeting a different Organization gets `403`, as does a path/header conflict or a selection that differs from
   one already seen in the request. Organization identifiers are compared exactly: the Kit no
   longer trims `X-Org-Id`, so a client must send the exact ID. For session callers without an allowed bypass, a nonmember
   gets `404` and a member of a suspended Organization gets `403`. Super-admin bypass still requires

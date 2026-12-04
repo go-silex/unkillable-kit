@@ -1,6 +1,6 @@
 # Static SPA for kit showcase (Cloudflare Pages project "boilerplate").
 # CD: Pages git build — scripts/kit/cf-builds/web-build.ts (see docs/kit/deploy-cloudflare.md).
-# Break-glass: bun run build && wrangler pages deploy dist --project-name=boilerplate --branch=main
+# Break-glass (from deploy/main): bun run build && wrangler pages deploy dist --project-name=boilerplate --branch=deploy/main
 # Custom domain: boilerplate.roxabi.dev
 name = "boilerplate"
 compatibility_date = "2026-07-01"

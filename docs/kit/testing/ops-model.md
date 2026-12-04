@@ -37,8 +37,9 @@ tooling recipe over three VMs by measured task duration, two tasks at a time and
 shard; siblings continue on failure. The read-only plan refuses empty shards and assigns new tasks.
 With selection false, a pull request skips the three jobs; on push they validate it and skip
 every other step. Invalid selection blocks `ci`. When selected, `ci`
-joins exactly three artifact directories, requiring complete ordered task results bound
+joins exactly three canonical tooling artifact directories, requiring complete ordered task results bound
 to the tooling recipe, checkout, run, attempt and runner, apart from the Root join.
+For selected Kit runs, `ci` separately joins six outer proof receipts from all-omitted Product VMs, scoped to the run and attempt.
 Run `bun run validate:tooling` explicitly when needed.
 These self-tests do not replace live tree checks, Product validation or secret scanning.
 
@@ -282,13 +283,13 @@ bun run validate:full          # Root quality gate for Kit and Product workspace
 
 ### Non-negotiable local discipline
 
-| Rule                                 |                                                                                                                                                                                                                                                                |
-| ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Install hooks                        | `bun install` — prepare installs only if `core.hooksPath` unset; the lefthook **postinstall** (`install -f`, [lefthook#1475](https://github.com/evilmartians/lefthook/issues/1475)) does not run because `trustedDependencies` is `[]` (`lefthook.yml` header) |
-| **Forbidden** without written reason | `git push --no-verify`, `LEFTHOOK=0`                                                                                                                                                                                                                           |
-| **Forbidden** product hook fork      | A tracked Lefthook local overlay disabling kit hooks (ADR-0009 D3); undetected does not mean permitted                                                                                                                                                         |
-| If pre-push is red                   | Fix locally; do **not** “let CI tell us”                                                                                                                                                                                                                       |
-| Docs-only exception                  | Still run hooks unless emergency; extract/banlist are cheap insurance                                                                                                                                                                                          |
+| Rule                            |                                                                                                                                                                                                                                                                |
+| ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Install hooks                   | `bun install` — prepare installs only if `core.hooksPath` unset; the lefthook **postinstall** (`install -f`, [lefthook#1475](https://github.com/evilmartians/lefthook/issues/1475)) does not run because `trustedDependencies` is `[]` (`lefthook.yml` header) |
+| Hook bypass                     | `git push --no-verify` and `LEFTHOOK=0`: never for agents; humans only in an emergency, with the reason in the PR.                                                                                                                                             |
+| **Forbidden** product hook fork | A tracked Lefthook local overlay disabling kit hooks (ADR-0009 D3); undetected does not mean permitted                                                                                                                                                         |
+| If pre-push is red              | Fix locally; do **not** “let CI tell us”                                                                                                                                                                                                                       |
+| Docs-only changes               | Same hook policy; extract/banlist are cheap insurance                                                                                                                                                                                                          |
 
 Rationale: on Free private, branch protection is weak; **local pre-push is the process substitute**. Making CI the only full suite trains bypass culture and burns minutes on avoidable red.
 

@@ -1,9 +1,4 @@
 {
-  "docs/kit/api-contract.md": {
-    "overLimitLines": 3,
-    "maxLineBytes": 521,
-    "fileBytes": 9799
-  },
   "docs/kit/architecture/adr/0014-openapi-from-hono-routes.md": {
     "overLimitLines": 2,
     "maxLineBytes": 570,
@@ -15,59 +10,49 @@
     "fileBytes": 10402
   },
   "docs/kit/architecture/adr/0019-notifications-rules-inbox-and-delivery.md": {
-    "overLimitLines": 23,
+    "overLimitLines": 22,
     "maxLineBytes": 977,
-    "fileBytes": 28229
+    "fileBytes": 28057
   },
   "docs/kit/architecture/adr/0020-notification-delivery-ownership.md": {
-    "overLimitLines": 20,
-    "maxLineBytes": 735,
-    "fileBytes": 23595
+    "overLimitLines": 18,
+    "maxLineBytes": 567,
+    "fileBytes": 23347
   },
   "docs/kit/architecture/adr/0021-slack-installations-and-notification-channel.md": {
-    "overLimitLines": 38,
+    "overLimitLines": 37,
     "maxLineBytes": 736,
-    "fileBytes": 61101
+    "fileBytes": 60875
   },
   "docs/kit/architecture/design-notes/0021-slack.md": {
-    "overLimitLines": 33,
+    "overLimitLines": 28,
     "maxLineBytes": 619,
-    "fileBytes": 45856
-  },
-  "docs/kit/architecture/platform-direction.md": {
-    "overLimitLines": 3,
-    "maxLineBytes": 477,
-    "fileBytes": 6237
+    "fileBytes": 45070
   },
   "docs/kit/auth-abuse-response.md": {
-    "overLimitLines": 16,
+    "overLimitLines": 15,
     "maxLineBytes": 881,
-    "fileBytes": 20588
+    "fileBytes": 20371
   },
   "docs/kit/ci-app-setup.md": {
     "overLimitLines": 14,
     "maxLineBytes": 817,
     "fileBytes": 22646
   },
-  "docs/kit/debt-tracking.md": {
-    "overLimitLines": 1,
-    "maxLineBytes": 446,
-    "fileBytes": 11435
-  },
   "docs/kit/deploy-cloudflare.md": {
     "overLimitLines": 52,
     "maxLineBytes": 3641,
-    "fileBytes": 103476
+    "fileBytes": 103463
   },
   "docs/kit/environments.md": {
     "overLimitLines": 1,
     "maxLineBytes": 421,
-    "fileBytes": 15514
+    "fileBytes": 15405
   },
   "docs/kit/kit-schema-sync.md": {
     "overLimitLines": 3,
     "maxLineBytes": 725,
-    "fileBytes": 9105
+    "fileBytes": 9095
   },
   "docs/kit/playbooks/create-product-day0.md": {
     "overLimitLines": 5,
@@ -77,37 +62,37 @@
   "docs/kit/playbooks/start-product.md": {
     "overLimitLines": 11,
     "maxLineBytes": 1323,
-    "fileBytes": 23741
+    "fileBytes": 23739
   },
   "docs/kit/processes/dev-process.md": {
-    "overLimitLines": 11,
+    "overLimitLines": 9,
     "maxLineBytes": 711,
-    "fileBytes": 19723
+    "fileBytes": 19569
   },
   "docs/kit/product-consumer-contract.md": {
     "overLimitLines": 114,
     "maxLineBytes": 1657,
-    "fileBytes": 171886
+    "fileBytes": 170229
   },
   "docs/kit/standards/stack.md": {
     "overLimitLines": 51,
     "maxLineBytes": 867,
-    "fileBytes": 63702
+    "fileBytes": 63672
   },
   "docs/kit/testing/coverage.md": {
-    "overLimitLines": 7,
+    "overLimitLines": 6,
     "maxLineBytes": 814,
-    "fileBytes": 6220
+    "fileBytes": 5701
   },
   "docs/kit/testing/critical-path.md": {
     "overLimitLines": 92,
     "maxLineBytes": 3787,
-    "fileBytes": 279782
+    "fileBytes": 279779
   },
   "docs/kit/testing/ops-model.md": {
     "overLimitLines": 18,
     "maxLineBytes": 1171,
-    "fileBytes": 34360
+    "fileBytes": 34168
   },
   "docs/kit/testing/ownership.md": {
     "overLimitLines": 27,

@@ -17,27 +17,30 @@ For strict expiry, run `DEBT_EXPIRY_MODE=fail bun run debt:check` directly. Expi
 the file's last commit (a meaningful touch resets the clock), not line-level blame.
 The Root gate ignores inherited debt policy overrides. Direct checks still accept these options.
 
-**Checker reliability:** `warn` tolerates **stale debt**, not an inability to determine it. When expiry needs a Git lookup for an unpinned marker, unavailable Git, a failing Git command, or nonempty invalid Git output is a hard check failure (exit 1), never a clean result. `off`, hard-pinned markers, and scans with no eligible marker do not preflight Git; a successful Git query with empty output means the file has no history and is not stale.
+**Checker reliability:** `warn` tolerates **stale debt**, not an inability to determine it. When expiry needs a Git lookup for an unpinned marker, unavailable Git, a failing Git command, or nonempty invalid Git output is a hard check failure (exit 1), never a clean result.
+`off`, hard-pinned markers, and scans with no eligible marker do not preflight Git; a successful Git query with empty output means the file has no history and is not stale.
 
 ---
 
 ## Grammar
 
-Every suppression in **`apps/`** and **`packages/`** must carry `DEBT:<slug>` after the reason:
+Every suppression in the scanned sources must carry `DEBT:<slug>` after the reason:
 
 ```ts
 // biome-ignore lint/suspicious/noExplicitAny: FastMCP Zod boundary — DEBT:fastmcp-zod-boundary #68
 // @ts-expect-error legacy binding — DEBT:legacy-wrangler-env #19
 ```
 
-| Element         | Rule                                                                                                                                |
-| --------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| Markers scanned | `biome-ignore`, `@ts-expect-error`, `@ts-ignore`                                                                                    |
-| Scope           | `apps/**`, `packages/**` (`.ts` / `.tsx`) — not `scripts/kit/` / `tools/`                                                           |
-| Slug            | kebab-case: `[a-z0-9]+(-[a-z0-9]+)*`                                                                                                |
-| Separator       | `— DEBT:` or `- DEBT:` (em/en dash or hyphen before `DEBT:`)                                                                        |
-| Issue pin       | optional `DEBT:<slug> #<N>` only (space + `#` immediately after slug) — **hard pin**: skips expiry forever until the pin is removed |
-| Prefer          | remove the suppression (fix root cause) over adding DEBT                                                                            |
+The scan skips omitted Kit Apps and directories named `node_modules`, `dist`, `.wrangler`, `coverage`, `.git`, `.turbo`, `build` or `generated`.
+
+| Element         | Rule                                                                                                                           |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| Markers scanned | `biome-ignore`, `@ts-expect-error`, `@ts-ignore`                                                                               |
+| Scope           | `.ts` / `.tsx` under `apps/` and `packages/`, excluding `.d.ts`                                                                |
+| Slug            | Use kebab-case: `[a-z0-9]+(-[a-z0-9]+)*`. The scanner matches up to a word boundary, so some malformed suffixes go undetected. |
+| Separator       | `—`, `-` or `--`, followed by optional whitespace and `DEBT:`                                                                  |
+| Issue pin       | Optional `DEBT:<slug> #<N>` (whitespace before `#`); see expiry below                                                          |
+| Prefer          | remove the suppression (fix root cause) over adding DEBT                                                                       |
 
 **Not scanned (v1):** `// @ts-nocheck`, file-level biome config, `tools/` / `scripts/kit/` helper ignores.
 
@@ -56,7 +59,7 @@ Every suppression in **`apps/`** and **`packages/`** must carry `DEBT:<slug>` af
 A `DEBT:` line is **stale** when **all** hold:
 
 1. The **file** last git-commit date is older than `DEBT_EXPIRY_MONTHS` (file-level inactivity proxy, not marker blame — same as factory).
-2. The marker has **no** issue pin of the form `DEBT:<slug> #<N>` (1–6 digits after the slug).
+2. The first 160 characters of the trimmed line contain **no** issue pin of the form `DEBT:<slug> #<N>` (1–6 digits followed by a word boundary).
 
 **Pin semantics:** `#N` after the slug is a **permanent expiry exemption** (no open-issue check). Use only for actively tracked remediation. Accidental `#rgb` / mid-reason hashes do **not** pin (pin must follow the slug).
 
