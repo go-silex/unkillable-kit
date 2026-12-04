@@ -4,6 +4,8 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+## unkillable-kit/v0.27.0 — 2026-12-04
+
 - Products can opt in to a dedicated [production alerts Worker](docs/kit/observability.md#production-alerts)
   with an external heartbeat for missed evaluations, as specified by [ADR-0028](docs/kit/architecture/adr/0028-production-alerts-heartbeat.md)
   (go-silex/unkillable-kit#466).
