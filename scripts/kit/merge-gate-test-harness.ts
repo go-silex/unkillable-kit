@@ -43,7 +43,7 @@ export function implementation(root: string, runtime: 'bun' | 'cjs' = 'bun') {
 }
 
 const gateCommand =
-  /^bun --no-env-file --config=config\/kit\/bunfig\.gates\.toml --no-install \.\/scripts\/kit\/merge-gate-cli\.ts (preflight|evaluate|land|revoke-reviewed|deps-config|deps-capture|deps-evaluate|deps-publish|deps-withdraw-failed)$/
+  /^bun --no-env-file --config=config\/kit\/bunfig\.gates\.toml --no-install \.\/scripts\/kit\/merge-gate-cli\.ts (preflight|evaluate|land|reconcile-reviewed|deps-config|deps-capture|deps-evaluate|deps-publish|deps-withdraw-failed)$/
 
 export function literalGateCommand(source: string) {
   const line = source.trim()
@@ -149,6 +149,11 @@ const endpointNames = new WeakMap<object, string>()
 export function beginTrace() {
   trace = []
   wrapped = new WeakSet()
+  return trace
+}
+
+export function recordedTrace(): Readonly<Trace> {
+  assert.ok(trace, 'no active case trace')
   return trace
 }
 

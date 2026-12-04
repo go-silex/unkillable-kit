@@ -18,14 +18,14 @@ Repository administrators, App managers, configured human operators, and trusted
    | `HEAD_AUTH_BOT_USER_ID`   | Numeric user ID of that App's bot            |
    | `CI_APP_ID`               | App Client ID used to mint tokens            |
 
-4. Grant the installed App repository **Contents: read and write**, **Workflows: read and write**, and **Pull requests: read and write**; GitHub supplies Metadata read. The merge token requests `contents: write` and `workflows: write` so it can merge workflow-pin changes. The separate PR comment/label publication token requests `pull-requests: write`, not `issues: write`. Gate reads use a separate read-only `GITHUB_TOKEN`; the App's union of permissions does not mean every minted token receives that union. Other inherited consumers may require additional permissions, such as Dependabot alerts read for the optional alert workflow.
-5. Confirm the implementation is present on the default branch and the effective variables and secret are available to the intended workflows. An absent `CI_APP_ID` disables automated writes: a complete valid authorization policy permits read-only merge evaluation, while an absent policy skips evaluation. An operator must perform a separately authorized manual merge; an active App-only ruleset blocks it until the [manual landing procedure](#manual-landing-with-an-app-only-ruleset) is followed. A nonempty ID with a missing key is a configuration failure, not inactive mode. Confirm an actual mint only in a separately authorized operational exercise: dispatch may also merge eligible PRs.
+4. Grant the App **Contents**, **Workflows** and **Pull requests** read/write. GitHub supplies Metadata read. Merge tokens request only Contents and Workflows write; PR comment and label tokens request Pull requests write. A separate read-only `GITHUB_TOKEN` reads gate evidence.
+5. Check that the default branch has these workflows and that the variables and secret are available. An App ID without its key is an error. Test minting only in an authorized exercise: dispatch can land other eligible PRs. If the App is off, follow the [manual landing procedure](#manual-landing-with-an-app-only-ruleset) wherever an App-only ruleset blocks ordinary manual landing.
 
 All `HEAD_AUTH_*` variables must be valid together. Plugin discovery treats all absent as unconfigured **only after complete successful pagination**; that does not automatically select native protected-auto mode. Partial, malformed, unreadable or 403 responses fail closed. Preserve the existing native protected-auto mode when it is explicitly selected by its own process.
 
-With `CI_APP_ID` absent, all-absent `HEAD_AUTH_*` is a successful inactive workflow mode: no policy parsing, evaluation, token mint or automated receipt write occurs. A complete supplied policy is still validated and permits read-only merge evaluation, but cannot enable automation while the App is disabled. Default-ref automation requires a complete valid policy whenever an App identifier or any policy value is supplied; partial or malformed policy remains an error. The unprivileged `pull_request` no-op is filtered before runner allocation; its defensive preflight return still avoids loading an adapter that may not exist on a consumer's inheritance PR. Comment wakeups, revocation and Dependabot capture retain strict validation; capture remains App-gated because it withdraws authorization before evaluation.
+Without the App ID, a complete `HEAD_AUTH_*` policy permits read-only evaluation; all values absent skips evaluation. With any setting present, malformed or partial policy fails. Dependabot capture requires the App to record a withdrawal.
 
-Payload filters avoid ordinary comments and other provable no-ops; they do not authorize a merge. The trusted preflight still validates policy and rereads protocol comments. See the [wakeup contract](./testing/ops-model.md#merge-wakeup-contract) for event delivery and recovery limits.
+Payload filters skip irrelevant events; trusted preflight rereads protocol comments. See the [wakeup contract](./testing/ops-model.md#merge-wakeup-contract) for recovery.
 
 ## Optional main ruleset
 
@@ -159,15 +159,18 @@ Confirm an explicit withdrawal before stopping, reviewing or making a protected 
 withdrawal or conflict, require fresh admission; never silently rebase. Reconcile ambiguous writes
 only by exact operation ID and payload.
 
-On human synchronize or reopen, withdraw the selected grant only if its GitHub comment
-`created_at` is at or before the original run's GitHub `created_at`, not the runner start,
-rerun or PR update time. This cutoff is run creation, not the push itself. Ties do not
-prove freshness; invalid timestamps fail the job. The rule also covers a revisited head.
+A changed head cannot use its predecessor's receipt. For the reviewed lane, the gate also
+compares the receipt timestamp with the latest reopen, force-push, head deletion or head restore
+in the PR's GitHub timeline. This covers a reopened PR at the same SHA and a branch returning to a
+previously reviewed SHA. A receipt must be strictly newer than the event. Unreadable history holds
+the PR. This rule is checked during evaluation and again before landing; it does not depend on
+an event-triggered write.
 
-A proven CI App event withdrawal applies only to its named receipt. If superseded before
-publication, the newer receipt survives. Explicit, legacy and Dependabot withdrawals keep
-their original semantics. Remove `reviewed` only after confirming the event withdrawal
-took effect; readback and label deletion are not atomic.
+Explicit withdrawal is still needed to stop an unchanged PR without a lifecycle event. Prior
+withdrawals keep their effect. The next evaluation can remove a stale `reviewed` hint if no
+current receipt supports it. The write uses a separate `pull-requests: write` token and
+rechecks the PR and receipt first. The hint is not removed at push time and never authorizes
+a merge.
 
 Readers paginate all authenticated records, across heads and lanes. Match numeric operator
 IDs or both App and bot IDs; the machine grant lane also requires the Dependabot PR author.
@@ -176,33 +179,42 @@ and each skipped event withdrawal. Invalid scope, malformed or edited records, d
 operations, missing predecessors and incomplete reads hold. Ordinary comments and untrusted
 copies are not receipts.
 
-After fresh checks, landing rechecks the exact queued receipt just before the SHA-pinned merge.
-A replacement on the same head needs a fresh evaluation. Trusted comments, workflow completion
-and default-ref dispatch can wake evaluation; dispatch scans all eligible PRs. Privileged jobs
-execute trusted code, never PR-head code with credentials.
+After fresh checks, landing rechecks the exact receipt. A replacement needs new evaluation.
+Workflow completions, protocol comments, integration-branch pushes, statuses and default-ref
+dispatch can wake the gate. Jobs use default-branch code and policy and fetch PR facts from GitHub,
+without producer artefacts or PR code.
 
 Initial evaluation checks admission before quality: an unadmitted PR is reported with its authorization reason, not a green quality verdict. Admitted PRs receive the complete quality assessment. At landing, fresh quality precedes the final fresh authorization read and exact-receipt comparison.
 
-Completions of any workflow but the reserved gate wake evaluation except a same-repository, non-dispatch run with no open PR. See the [wakeup contract](./testing/ops-model.md#merge-wakeup-contract) for bounded hosted evidence and delivery limits. Evaluations without candidates mint no merge token; default-ref dispatch retains the configured-App mint diagnostic even with none. Neither wakeup nor mint proves admission.
+The [wakeup contract](./testing/ops-model.md#merge-wakeup-contract) describes which completions
+trigger evaluation and how to recover from missed delivery. Evaluations without candidates
+mint no merge token; default-ref dispatch retains the configured-App mint diagnostic even with
+none. Neither wakeup nor mint proves admission.
 
 ## Holds, repair and residual risk
 
 - Inspect the current PR, head, scope, issuer configuration, comment stream and API errors. Repair missing permissions or invalid variables; a failed withdrawal is not a confirmed disarm. After a confirmed withdrawal, perform fresh source admission and explicit reissue for the current head. Do not delete a denial to restore authority.
 - Assess [API capacity](./testing/ops-model.md#merge-wakeup-contract) per repository before admission or rollout. A rate-limit error or budget overrun calls for holding new admissions and an operator-approved containment or rollback decision. Disabling automation or limiting wakeups is separately authorized mitigation with manual recovery, not a correction; a rollback must retain admission, revocation and required-check success.
-- Append-only is a publisher contract, not immutable GitHub storage: trusted deletion or editing away of history can erase a fence. Returning to identical head A without an accepted withdrawal can match A again; a grant for A never authorizes B.
-- GitHub reads and merge are not atomic. Changes after the final read and old or alternative workflow definitions remain residual risks. A default-ref guard cannot constrain an older definition.
-- On GitHub Free private, merge-on-green is process, not branch protection: writers can merge or push without the gate. Never claim labels enforce checks or review. See [testing.md](./testing/ops-model.md#merge-residual-github-free-private).
+- Append-only is a publisher contract, not immutable GitHub storage: trusted deletion or editing away of history can remove evidence of a withdrawal. The reviewed lane also relies on the lifecycle history returned by GitHub.
+- The [merge residual](./testing/ops-model.md#merge-residual-github-free-private) covers writes outside the gate after its final base read, older definitions and GitHub Free private limits.
 
 ## Workflow consumers and operations
 
-- `merge-on-green.yml`: evaluates the exact receipt and current checks; a scoped App token
-  performs the merge.
-- `dependabot-automerge.yml`: withdraws, captures and evaluates an immutable head/base,
-  then publishes only an allowed machine receipt.
+- `merge-on-green.yml`: evaluates current receipts and checks on `workflow_run` and other trusted
+  wakeups; separately scoped App tokens land a merge and remove stale `reviewed` hints.
+- `dependabot-automerge.yml`: after the first `CI` pull-request run completes, verifies and
+  captures the current Dependabot head and base, then runs the guard before issuing a receipt.
 - `deploy-gate.yml`: uses the CI App for a separately decided deploy-branch promotion.
 - `staging-pin.yml`: checks the push sender against required `HEAD_AUTH_BOT_USER_ID`
   before checkout.
-- `dependabot-alert-slack.yml`: optional alerts; token reads Dependabot alerts only.
+- `dependabot-alert-slack.yml`: optional security PR notification after the same `CI` completion;
+  manual dispatch uses an App token scoped to read Dependabot alerts when configured.
+
+Public Products that inherit these workflows do not need an Actions policy exception for
+`pull_request_target`. Standard App, repository Actions secrets and variables still apply.
+GitHub documents that [a `workflow_run` receiver can use secrets and write tokens](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_run)
+even when the source run could not, including a Dependabot `pull_request` run. Keep credentials
+in repository Actions secrets; do not copy them into Dependabot secrets for these workflows.
 
 For a new Product, follow [the consumer contract](./product-consumer-contract.md) and [start-product playbook](./playbooks/start-product.md); configure the recommended target-only App, or an explicitly approved shared installation, with repository-level credentials rather than editing inherited Kit workflows. For rotation, generate a new key for that App, update every intended reader in the approved scope, verify the new mints under separately authorized conditions, then revoke the old key. A partial or unverified rotation is not complete.
 
