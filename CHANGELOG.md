@@ -8,17 +8,18 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ### Auth
 
-- **Product action:** Before deploying the updated hosted MCP Worker, confirm Better Auth D1
-  already has the [Kit `credential_generation` migration (0029)](https://github.com/go-silex/unkillable-kit/blob/0a139bd8a61add51ca92570bca2f26e5993e59d7/packages/db/kit-schema/0029_credential_generation.sql).
+- **Product action:** Before deploying the updated ticket API (if used) or hosted MCP Worker,
+  confirm Better Auth D1 already has the [Kit `credential_generation` migration (0029)](https://github.com/go-silex/unkillable-kit/blob/0a139bd8a61add51ca92570bca2f26e5993e59d7/packages/db/kit-schema/0029_credential_generation.sql).
   The identity port now returns `AttestedMcpIdentity` (`{ userId, email?, credentialGeneration }`).
   Use the User ID unchanged and the generation from the statement that found the session live,
   as in [`attestRequestSession`](https://github.com/go-silex/unkillable-kit/blob/0a139bd8a61add51ca92570bca2f26e5993e59d7/packages/auth/src/snapshot.ts#L37-L55).
-  For ticket-based identity, the updated ticket API must be live before the updated Worker
-  receives any traffic. Follow the [Example API's issuance and redemption](https://github.com/go-silex/unkillable-kit/blob/0a139bd8a61add51ca92570bca2f26e5993e59d7/apps/example-api/src/routes/mcp-identity.ts#L79-L135):
+  Before the updated Worker receives any traffic, the updated ticket API, if used, must serve
+  all ticket issuance and redemption traffic. Follow the [Example API's issuance and redemption](https://github.com/go-silex/unkillable-kit/blob/0a139bd8a61add51ca92570bca2f26e5993e59d7/apps/example-api/src/routes/mcp-identity.ts#L79-L135):
   issue the ticket with the generation attested for the same session and User that passed
   the policy check, [store it with the ticket](https://github.com/go-silex/unkillable-kit/blob/0a139bd8a61add51ca92570bca2f26e5993e59d7/apps/example-api/src/services/mcp-identity-ticket.ts#L9-L38),
   and return the stored value on redemption. The [identity port forwards it unchanged](https://github.com/go-silex/unkillable-kit/blob/0a139bd8a61add51ca92570bca2f26e5993e59d7/apps/mcp-example/src/identity-port.ts#L27-L74).
-  Migrate Product ticket storage only if it cannot already retain that value.
+  If Product ticket storage cannot already retain that value, migrate it before deploying the
+  updated ticket API.
   Restart authorization for any ticket without an attested generation.
   The [`/authorize` handler](https://github.com/go-silex/unkillable-kit/blob/0a139bd8a61add51ca92570bca2f26e5993e59d7/packages/mcp/src/hosted/authorize.ts#L183-L206)
   returns `500` before consent or a code if the port returns an identity object without a valid
