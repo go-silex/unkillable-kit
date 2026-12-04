@@ -17,6 +17,15 @@ import {
 
 export type Repo = { owner: string; repo: string }
 export type Snapshot = Scope & { previous: number | null }
+export type GateAuthorization = { scope: Scope; createdAt: string | undefined } & (
+  | {
+      allowed: true
+      receipt: Receipt & { record: AuthorizationRecord }
+      reason: null
+      previous: number
+    }
+  | { allowed: false; receipt: Receipt | null; reason: string; previous: number | null }
+)
 type CommentNode = {
   __typename: string
   id: string
@@ -221,35 +230,36 @@ async function observe(
   return { scope, ...project({ comments, policy, scope, proofs }), comments: stream }
 }
 /** The gate's decision read: bounded, see {@link MAX_COMMENTS}. */
-async function readAuthorization(input: Input) {
+async function readAuthorization(input: Input): Promise<GateAuthorization> {
   const { comments, ...result } = await observe(input, MAX_COMMENTS)
-  return result
+  const receiptId =
+    result.allowed && result.receipt.record.lane === 'reviewed' ? result.receipt.id : null
+  const createdAt =
+    receiptId === null
+      ? undefined
+      : comments.find((comment) => comment.id === receiptId)?.created_at
+  return { ...result, createdAt }
 }
 async function captureAuthorization(input: Input): Promise<Snapshot> {
   const { scope, previous } = await observe(input)
   return { ...scope, previous }
 }
-const sameScope = (a: Scope, b: Scope, lane: string) =>
+const sameScope = (a: Scope, b: Scope, requireBaseSha: boolean) =>
   a.repositoryId === b.repositoryId &&
   a.pullRequestId === b.pullRequestId &&
   a.pullRequest === b.pullRequest &&
   a.headSha === b.headSha &&
   a.baseRef === b.baseRef &&
   a.authorId === b.authorId &&
-  (lane !== 'dependabot' || a.baseSha === b.baseSha)
+  (!requireBaseSha || a.baseSha === b.baseSha)
 function confirmPublication(
   after: Awaited<ReturnType<typeof observe>>,
   record: AuthorizationRecord,
   body: string,
-  conditional: boolean | undefined,
 ) {
   const matches = after.comments.filter((c) => decode(c.body)?.operationId === record.operationId)
-  if (matches.length !== 1 || matches[0].body !== body || !after.receipt) return
-  if (after.receipt.id !== matches[0].id) {
-    // No comment CAS: our write did not become the selected withdrawal.
-    // In particular, do not remove a surviving grant's hint.
-    return conditional ? null : undefined
-  }
+  if (matches.length !== 1 || matches[0].body !== body || after.receipt?.id !== matches[0].id)
+    return
   if (record.kind === 'grant' ? after.allowed : after.reason === 'withdrawn') return after.receipt
 }
 type Publication = {
@@ -260,9 +270,8 @@ type Publication = {
   snapshot: Snapshot
   record: AuthorizationRecord
   requirePrevious: boolean
+  requireBaseSha: boolean
 }
-function publish(input: Publication & { conditional: true }): Promise<Receipt | null>
-function publish(input: Publication & { conditional?: false }): Promise<Receipt>
 async function publish({
   github,
   writer,
@@ -271,22 +280,30 @@ async function publish({
   snapshot,
   record,
   requirePrevious,
-  conditional,
-}: Publication & { conditional?: boolean }) {
+  requireBaseSha,
+}: Publication): Promise<Receipt> {
   const input = { github, repo, prNumber: snapshot.pullRequest, policy }
   const before = await observe(input)
-  if (conditional && before.receipt?.id !== record.previous) return null
   if (
-    !sameScope(before.scope, snapshot, record.lane) ||
+    !sameScope(before.scope, snapshot, requireBaseSha) ||
     (requirePrevious && before.previous !== snapshot.previous)
   )
     throw new Error('authorization snapshot or predecessor changed')
+  return writePublication(input, writer, before.comments, record)
+}
+
+async function writePublication(
+  input: Input,
+  writer: Writer,
+  comments: Comment[],
+  record: AuthorizationRecord,
+): Promise<Receipt> {
   const body = render(record)
-  if (before.comments.some((c) => decode(c.body)?.operationId === record.operationId))
+  if (comments.some((c) => decode(c.body)?.operationId === record.operationId))
     throw new Error('authorization operation already exists')
   let writeError: unknown
   try {
-    await writer.rest.issues.createComment({ ...repo, issue_number: snapshot.pullRequest, body })
+    await writer.rest.issues.createComment({ ...input.repo, issue_number: input.prNumber, body })
   } catch (error) {
     if (
       error &&
@@ -300,7 +317,7 @@ async function publish({
       throw error
     writeError = error
   }
-  const receipt = confirmPublication(await observe(input), record, body, conditional)
+  const receipt = confirmPublication(await observe(input), record, body)
   if (receipt === undefined)
     throw new Error(writeError ? 'ambiguous authorization write' : 'authorization write not active')
   return receipt
@@ -341,7 +358,16 @@ async function issueAuthorization({
     previous: snapshot.previous,
     evidence,
   }
-  return publish({ github, writer, repo, snapshot, policy, record, requirePrevious: true })
+  return publish({
+    github,
+    writer,
+    repo,
+    snapshot,
+    policy,
+    record,
+    requirePrevious: true,
+    requireBaseSha: lane === 'dependabot',
+  })
 }
 function withdrawal(snapshot: Snapshot, operationId: string, reason: string): AuthorizationRecord {
   return {
@@ -368,8 +394,11 @@ async function withdrawAuthorization({
   policy,
   operationId,
   reason,
-}: Input & { writer: Writer; operationId: string; reason: string }) {
-  const snapshot = await captureAuthorization({ github, repo, prNumber, policy })
+  expected,
+}: Input & { writer: Writer; operationId: string; reason: string; expected?: Snapshot }) {
+  if (expected && expected.pullRequest !== prNumber)
+    throw new Error('authorization snapshot is for another PR')
+  const snapshot = expected ?? (await captureAuthorization({ github, repo, prNumber, policy }))
   return publish({
     github,
     writer,
@@ -377,58 +406,50 @@ async function withdrawAuthorization({
     snapshot,
     policy,
     record: withdrawal(snapshot, operationId, reason),
-    requirePrevious: false,
+    requirePrevious: expected !== undefined,
+    requireBaseSha: expected !== undefined,
   })
 }
-function timestamp(value: unknown, field: string) {
-  if (typeof value === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(value)) {
-    const time = Date.parse(value)
-    if (Number.isFinite(time) && new Date(time).toISOString() === `${value.slice(0, -1)}.000Z`)
-      return time
-  }
-  throw new Error(`invalid ${field} timestamp for event withdrawal`)
-}
-async function withdrawAuthorizationForPrEvent({
+
+async function withdrawFailedDependabotPublication({
   github,
   writer,
   repo,
-  prNumber,
   policy,
+  snapshot,
   runId,
-  action,
-  runCreatedAt,
-}: Input & {
-  writer: Writer
-  runId: number
-  action: 'synchronize' | 'reopened'
-  runCreatedAt: unknown
-}) {
-  if (!positive(runId) || (action !== 'synchronize' && action !== 'reopened'))
-    throw new Error('invalid PR event for withdrawal')
-  const cutoff = timestamp(runCreatedAt, 'workflow run creation')
-  const state = await observe({ github, repo, prNumber, policy })
-  if (state.receipt?.record?.kind !== 'grant') return null
-  const target = state.comments.find(({ id }) => id === state.receipt?.id)
-  if (timestamp(target?.created_at, 'comment creation') > cutoff) return null
-  const snapshot = { ...state.scope, previous: state.receipt.id }
-  const record = withdrawal(snapshot, `merge-revoke:event:${runId}`, `pull_request_${action}`)
-  return publish({
-    github,
+}: Omit<Input, 'prNumber'> & { writer: Writer; snapshot: Snapshot; runId: number }) {
+  const input = { github, repo, prNumber: snapshot.pullRequest, policy }
+  const before = await observe(input)
+  if (
+    !(sameScope(before.scope, snapshot, true) && before.allowed) ||
+    before.receipt.id !== before.previous ||
+    before.receipt.record.operationId !== `deps-grant:${runId}` ||
+    before.receipt.record.lane !== 'dependabot' ||
+    before.receipt.record.source !== 'dependabot' ||
+    before.receipt.record.previous !== snapshot.previous
+  )
+    return
+
+  // The predecessor condition remains effective if another receipt lands after this read.
+  return writePublication(
+    input,
     writer,
-    repo,
-    snapshot,
-    policy,
-    record,
-    requirePrevious: false,
-    conditional: true,
-  })
+    before.comments,
+    withdrawal(
+      { ...snapshot, previous: before.receipt.id },
+      `deps-revoke:publication:${runId}`,
+      'failed_dependabot_publication',
+    ),
+  )
 }
 
 export {
   captureAuthorization,
   issueAuthorization,
+  matchesId,
   policyFromEnv,
   readAuthorization,
   withdrawAuthorization,
-  withdrawAuthorizationForPrEvent,
+  withdrawFailedDependabotPublication,
 }

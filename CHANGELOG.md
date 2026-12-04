@@ -13,6 +13,10 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 - Kit docs and ADRs now state what the code does where they contradicted it (go-silex/unkillable-kit#474). Agents never skip Git hooks; a human may only in an emergency with a written reason, and never deny-upstream.
 - `docs/kit/testing/pyramid.md`, `docs/kit/testing/anti-patterns.md` and `docs/kit/testing/quick-links.md` are removed; their content remains in `docs/kit/testing.md` and its other pages.
 
+### CI
+
+- Merge on Green, Dependabot Auto-merge and Dependabot Slack notifications use workflow completions for PR activity. Public Products need no Actions event policy exception. Stale `reviewed` hints clear at evaluation rather than at push time (go-silex/unkillable-kit#478).
+
 ## unkillable-kit/v0.26.0 — 2026-12-04
 
 ### Auth

@@ -1,36 +1,14 @@
-# Dependabot CVE → Slack #int-bugs-alert (Flint bot).
-#
-# Note: `dependabot_alert` is a *webhook* event only — NOT a valid GitHub Actions
-# workflow trigger (parser: Unexpected value 'dependabot_alert'). Cron poll was
-# disabled (2026-08-06) — prefer a GitHub App webhook later. Remaining triggers:
-# Dependabot security PRs + manual workflow_dispatch (smoke / catch-up).
-#
-# PR path is `pull_request_target` so repo secrets exist. Dependabot
-# `pull_request` runs cannot read `SLACK_FLINT_BOT_TOKEN` (secret source =
-# Dependabot). The PR job does not check out code; it uses metadata only.
-# The notify job must never fail a PR check: skip version bumps; warn+exit 0
-# on missing token or Slack errors. It is not a merge gate.
-#
-# Channel: C0BDAPS2MG8 · secret: SLACK_FLINT_BOT_TOKEN · var: SLACK_CHANNEL_BUGS_ALERT
-# Docs: docs/kit/security-dependabot.md
+# Optional Dependabot notifications. Manual dispatch polls the alert API;
+# the automatic path uses completed CI runs and reads current PR metadata.
 name: Dependabot alert → Slack
 
 on:
-  # schedule: disabled — no Actions-native dependabot_alert event; revisit via App webhook
-  pull_request_target:
-    types: [opened]
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
   workflow_dispatch: {}
 
-permissions:
-  contents: read
-  # List Dependabot alerts
-  security-events: read
-  # Optional: read PR metadata
-  pull-requests: read
-
-concurrency:
-  group: dependabot-alert-slack-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: false
+permissions: {}
 
 jobs:
   notify-alerts:
@@ -38,15 +16,16 @@ jobs:
     # The poll uses secrets. Dispatch only from the default branch; checkout then
     # uses the event commit that supplied this workflow, not a moving branch tip.
     if: >-
-      github.event_name == 'schedule' ||
-      (github.event_name == 'workflow_dispatch' &&
-       github.ref == format('refs/heads/{0}', github.event.repository.default_branch))
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    permissions:
+      contents: read
+      security-events: read
     runs-on: ubuntu-slim
     timeout-minutes: 5
     steps:
       # GitHub expression equality ignores case; the ref must match exactly.
       - name: Require the exact default branch for dispatch
-        if: github.event_name == 'workflow_dispatch'
         env:
           DEFAULT_REF: refs/heads/${{ github.event.repository.default_branch }}
         run: test "$GITHUB_REF" = "$DEFAULT_REF"
@@ -79,6 +58,7 @@ jobs:
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
 
       # no-cache: a job that holds a CI App token installs a fresh Bun, as deploy-verify does.
@@ -98,49 +78,75 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
         run: bun --no-env-file --config=config/kit/bunfig.gates.toml scripts/kit/dependabot-alert-slack.ts
 
-  notify-security-pr:
-    name: Dependabot security PR opened
+  resolve:
+    name: Resolve Dependabot PR
     if: >-
-      github.event_name == 'pull_request_target' &&
-      github.event.action == 'opened' &&
-      (github.actor == 'dependabot[bot]' || github.event.pull_request.user.login == 'dependabot[bot]')
+      github.event_name == 'workflow_run' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.head_repository.id == github.event.repository.id &&
+      (github.event.workflow_run.actor.id == 49699333 ||
+       startsWith(github.event.workflow_run.head_branch, 'dependabot/') ||
+       startsWith(github.event.workflow_run.head_branch, 'dependabot-') ||
+       startsWith(github.event.workflow_run.head_branch, 'dependabot_')) &&
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    outputs:
+      pr: ${{ steps.pr.outputs.pr }}
+    steps:
+      - name: Require the exact default branch
+        env:
+          DEFAULT_REF: refs/heads/${{ github.event.repository.default_branch }}
+        run: test "$GITHUB_REF" = "$DEFAULT_REF"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+          no-cache: true
+
+      - name: Resolve from GitHub
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN_ID: ${{ github.event.workflow_run.id }}
+        run: bun --no-env-file --config=config/kit/bunfig.gates.toml scripts/kit/dependabot-pr-slack.ts resolve
+
+  notify-security-pr:
+    name: Notify about Dependabot PR
+    needs: resolve
+    if: needs.resolve.outputs.pr != ''
+    permissions:
+      contents: read
+      pull-requests: write
+    concurrency:
+      group: dependabot-pr-slack-${{ needs.resolve.outputs.pr }}
+      cancel-in-progress: false
     runs-on: ubuntu-slim
     timeout-minutes: 5
     steps:
-      - name: Post Dependabot PR to Slack (security-ish)
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+          no-cache: true
+
+      - name: Send optional Slack notification
         env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ needs.resolve.outputs.pr }}
           SLACK_BOT_TOKEN: ${{ secrets.SLACK_FLINT_BOT_TOKEN }}
-          CHANNEL: ${{ vars.SLACK_CHANNEL_BUGS_ALERT || 'C0BDAPS2MG8' }}
-          PR_TITLE: ${{ github.event.pull_request.title }}
-          PR_URL: ${{ github.event.pull_request.html_url }}
-          PR_NUM: ${{ github.event.pull_request.number }}
-          REPO: ${{ github.repository }}
-          PR_BODY: ${{ github.event.pull_request.body }}
-        run: |
-          set -euo pipefail
-          # Dependabot's own security-PR phrasing only, and only the lead-in
-          # (changelogs below often say "security" and must not match).
-          TITLE_LC=$(printf '%s' "$PR_TITLE" | tr '[:upper:]' '[:lower:]')
-          HEAD_LC=$(printf '%s' "${PR_BODY:0:2048}" | tr '[:upper:]' '[:lower:]')
-          if ! grep -qE 'security vulnerability|security update|includes a security fix|dependabot security|\[security\]' \
-            <<<"$TITLE_LC"$'\n'"$HEAD_LC"; then
-            echo "skip: Dependabot PR does not look like a security update"
-            exit 0
-          fi
-          if [ -z "${SLACK_BOT_TOKEN:-}" ]; then
-            echo "::warning::Missing secret SLACK_FLINT_BOT_TOKEN — skip Slack notify (not a merge gate)"
-            exit 0
-          fi
-          TEXT=":warning: *Dependabot security PR* opened on \`${REPO}\`
-          *#${PR_NUM}* — ${PR_TITLE}
-          <${PR_URL}|Open PR>"
-          RESP=$(curl -sS -X POST https://slack.com/api/chat.postMessage \
-            -H "Authorization: Bearer ${SLACK_BOT_TOKEN}" \
-            -H "Content-Type: application/json; charset=utf-8" \
-            --data "$(jq -n --arg ch "$CHANNEL" --arg t "$TEXT" '{channel:$ch, text:$t, unfurl_links:false, unfurl_media:false}')")
-          if ! echo "$RESP" | jq -e '.ok == true' >/dev/null; then
-            echo "::warning::Slack chat.postMessage failed — skip (not a merge gate)"
-            echo "$RESP" | jq .
-            exit 0
-          fi
-          echo "posted PR #$PR_NUM"
+          CHANNEL: ${{ vars.SLACK_CHANNEL_BUGS_ALERT }}
+        run: bun --no-env-file --config=config/kit/bunfig.gates.toml scripts/kit/dependabot-pr-slack.ts deliver

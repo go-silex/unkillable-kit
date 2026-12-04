@@ -82,7 +82,7 @@
     "test:tooling-selector": "bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install run --preload ./scripts/kit/lib/hermetic-git-preload.ts scripts/kit/select-tooling.test.ts",
     "kit:outer-proof": "bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install scripts/kit/outer-proof.ts",
     "test:self-test-runner": "bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install run --preload ./scripts/kit/lib/hermetic-git-preload.ts scripts/kit/test-self-test-runner.ts",
-    "test:dependabot-alert-slack": "bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install run --preload ./scripts/kit/lib/hermetic-git-preload.ts scripts/kit/dependabot-alert-slack.test.ts",
+    "test:dependabot-alert-slack": "bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install run --preload ./scripts/kit/lib/hermetic-git-preload.ts scripts/kit/dependabot-alert-slack.test.ts && bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install run --preload ./scripts/kit/lib/hermetic-git-preload.ts scripts/kit/dependabot-pr-slack.test.ts",
     "prepare": "git config --get core.hooksPath >/dev/null 2>&1 || lefthook install",
     "postinstall": "bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install scripts/kit/invalidate-vitest-cache.ts",
     "dogfood:zero-edit": "bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install scripts/kit/dogfood-zero-edit.ts --self-sim",

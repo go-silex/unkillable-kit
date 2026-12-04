@@ -159,27 +159,29 @@ function authenticatedStream(comments: Comment[], policy: Policy) {
   return stream
 }
 
-// Only the new CI App records are conditional. Historical and explicit stops
-// keep their original semantics, including for readers of protocol v1.
-function eventWithdrawal(record: AuthorizationRecord | null, issuer: StreamEntry['issuer']) {
+// Conditional App withdrawals target a predecessor, not all later grants.
+// Historical and explicit stops retain their original semantics.
+function conditionalWithdrawal(record: AuthorizationRecord | null, issuer: StreamEntry['issuer']) {
   return (
     issuer === 'machine' &&
     record?.kind === 'withdraw' &&
-    /^merge-revoke:event:[1-9][0-9]*$/.test(record.operationId)
+    /^(?:merge-revoke:event|deps-revoke:publication):[1-9][0-9]*$/.test(record.operationId)
   )
 }
-function eventWithdrawalStart(stream: StreamEntry[]) {
+function conditionalWithdrawalStart(stream: StreamEntry[]) {
   let start = stream.length
   while (start > 0) {
     const { comment, issuer } = stream[start - 1]
-    if (!eventWithdrawal(decode(comment.body), issuer)) break
+    if (!conditionalWithdrawal(decode(comment.body), issuer)) break
     start--
   }
   return start
 }
 function authorizationProofTargets(comments: Comment[], policy: Policy) {
   const stream = authenticatedStream(comments, policy)
-  return stream.slice(Math.max(0, eventWithdrawalStart(stream) - 2)).map(({ comment }) => comment)
+  return stream
+    .slice(Math.max(0, conditionalWithdrawalStart(stream) - 2))
+    .map(({ comment }) => comment)
 }
 function toReceipt(comment: Comment, record: AuthorizationRecord | null) {
   return { id: comment.id, operationId: record?.operationId ?? null, body: comment.body, record }
@@ -242,7 +244,7 @@ function selectAuthorization(
   scope: Scope,
   proof: (c: Comment, requireUnedited: boolean) => unknown,
 ) {
-  const start = eventWithdrawalStart(stream)
+  const start = conditionalWithdrawalStart(stream)
   let index = start - 1
   for (let i = start; i < stream.length; i++) {
     const { comment } = stream[i]
