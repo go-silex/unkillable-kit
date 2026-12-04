@@ -322,8 +322,8 @@ Before `migrations apply`, `api-deploy.ts` lists the pending migrations. When th
 == D1 recovery point (Roxabi/roxabi-boilerplate-cf#258) — before migrating boilerplate-api (production) ==
 bookmark: 00000097-…
 pending:  0016_….sql 0017_….sql
-runbook:  docs/kit/deploy-cloudflare.md § 5b "Recover a migration" — freeze, triage and roll the Worker back first
-restore:  (runbook step 4 only, human in a TTY) cd apps/example-api && bunx wrangler d1 time-travel restore boilerplate-api --env production --bookmark=00000097-…
+runbook:  docs/kit/deploy-cloudflare.md § 5b "Recover a migration"
+restore:  (after steps 1–3, including auth export if required; human in a TTY) cd apps/example-api && bunx wrangler d1 time-travel restore boilerplate-api --env production --bookmark=00000097-…
 ```
 
 Nothing is printed when nothing is pending (only wrangler's stdout table is read; its stderr hints go to the log untouched). If the listing fails or is not recognised, or Time Travel returns no bookmark, the deploy stops **before** migrating. When the migration itself fails, the recovery point is already in the log. Products: copy the pattern into `apps/<product>-*` deploy scripts (the kit script only deploys the showcase).
@@ -358,7 +358,9 @@ _Full_:
 2. **Bookmark** — the earliest build-log `bookmark:` whose `pending:` line lists the first bad file (a release can migrate across several builds, e.g. a retry after an Nth-file failure). Without a log: `bunx wrangler d1 time-travel info boilerplate-api --env production --timestamp=<RFC 3339 time before the first migrating build> --json`.
 3. **Roll back the Workers first**, and Pages if changed, to the versions for the restored
    schema. Find the version IDs as in _Code only_. Keep Better Auth traffic paused.
-4. **Restore D1** — `bunx wrangler d1 time-travel restore boilerplate-api --env production --bookmark=<bookmark>`, by a human in an interactive terminal: the `OK to proceed (y/N)` prompt only appears on a TTY — in CI or an agent shell wrangler answers _yes_ itself. Check the bookmark and `--env` before running. Keep the **undo bookmark** it prints (restoring that one undoes the restore).
+4. **Restore D1** — complete steps 1–3 first, including the User generation export where required.
+   Check the bookmark and `--env`, then run `bunx wrangler d1 time-travel restore boilerplate-api --env production --bookmark=<bookmark>`
+   as a human in a TTY. Wrangler skips confirmation without a TTY. Save the printed undo bookmark.
 5. **Check the remote journal** — `bunx wrangler d1 execute boilerplate-api --remote --env production --command "SELECT name FROM d1_migrations ORDER BY id"` must not list the restored-away files.
    For Better Auth with User generations, [reconcile them](../../packages/auth/README.md#reconcile-authentication-after-a-d1-restore)
    before authenticated smoke checks (§7) or reopening. Verify every serving version first.

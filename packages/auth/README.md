@@ -157,7 +157,7 @@ in place and use the same [pause and drain](#cut-over-to-v0260):
 1. **End sessions before switching Workers.** Follow [End sessions during maintenance](#end-sessions-during-maintenance)
    using the current API App and the same remote D1.
 2. **Retire hosted MCP grants**, if used, for all Users while still paused and before switching
-   Workers. Use the same [generation update](../mcp/README.md#retire-hosted-grants) as for cutover.
+   Workers. Use the [rollback instructions for the generation update](../mcp/README.md#retire-hosted-grants).
 3. **Switch and verify** every Worker. Keep traffic paused until every route serves only the
    intended v0.25.0 build. Then reopen; Users sign in again and affected MCP clients authorize
    again.
@@ -186,28 +186,33 @@ A D1 bookmark restores both User generations and session rows, but not hosted MC
 Follow [Recover a migration](../../docs/kit/deploy-cloudflare.md#recover-a-migration-d1-time-travel);
 the [bulk grant retirement command](../mcp/README.md#retire-hosted-grants) alone is not enough.
 
-1. **Before restoring**, use the [fleet pause](#cut-over-to-v0260) and drain all in-flight
+1. **Before the first restore**, use the [fleet pause](#cut-over-to-v0260) and drain all in-flight
    authenticated work and writes to auth state. On the remote D1 for this Deployment, export
-   `SELECT id, credential_generation FROM "user"` in full. Keep the export outside D1, restrict
-   access to it, and verify it is complete before restoring.
-2. **After restoring**, read the restored User IDs and generations while still paused. If the
+   `SELECT id, credential_generation FROM "user"` in full. Verify the export, then keep it and
+   the recovery record below outside D1 with restricted access. Keep the original export for
+   every retry and undo; never replace it with an export from a partially reconciled database.
+2. **After each restore**, read the restored IDs and generations while still paused. If the
    bookmark predates `credential_generation`, apply that additive `core` migration and use the
-   initialized generation as the restored value. Apply the schema required by the Workers that
-   will serve traffic before reopening.
-3. **Raise each matching User's generation.** Match by User ID and write a generation strictly
-   above both values (`max(exported, restored) + 1`, within the safe integer range). Do not
-   update the stamps on restored sessions.
-4. **Reconcile unmatched Users explicitly.** Disable any restored User whose ID is missing from
-   the export. Do not substitute zero. Keep that ID disabled until you can set a generation above
-   the restored value and a verified pre-restore upper bound for that ID, or re-enroll the User
-   with a new ID without reusing the old one. Record IDs in the export but absent from the restore;
-   leave them absent unless deliberately reconciled, and preserve the exported generation as a
-   floor if restoring the same ID later.
-5. **Verify before reopening.** Read back the generations and confirm the bounds and all
-   unmatched dispositions. If the fleet will serve v0.25.0, also
+   initialized generation as the restored value. Apply the schema required by the serving
+   Workers before reopening.
+3. **Raise each restored generation with a verified bound.** Match by User ID. If the ID is
+   in the original export, use the exported generation and any higher verified bound retained
+   for that ID. Otherwise require a separately verified pre-restore upper bound. Write a
+   generation strictly above that bound and the restored value (`max(bound, restored) + 1`,
+   within the safe integer range). Do not update session stamps.
+4. **Reconcile unmatched Users explicitly.** Record restored IDs with no verified pre-restore
+   upper bound in the recovery record and keep those Users disabled, even across a retry, undo,
+   or later restore. Reapply these exclusions after each restore, even when an ID is in a newer
+   export. Do not substitute zero or infer a verified bound from a disabled User's generation.
+   Clear an exclusion only after setting the generation above a verified upper bound and the
+   restored value; alternatively, leave the old ID disabled and re-enroll under a new ID.
+   Record exported IDs that are now absent. Keep them absent unless deliberately reconciled
+   and retain their exported generations as a floor if restoring those IDs later.
+5. **Verify before reopening.** Read back the generations and confirm the bounds and recorded
+   dispositions. If the fleet will serve v0.25.0, also
    [end all restored sessions](#end-sessions-during-maintenance): that version does not check the
    stamp. Resume only once reconciliation and fleet checks succeed. Users sign in again and
-   affected MCP clients authorize again. Repeat this procedure for an undo restore as well.
+   affected MCP clients authorize again.
 
 ## OpenID provider (opt-in)
 

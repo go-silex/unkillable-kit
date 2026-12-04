@@ -148,16 +148,19 @@ A new authorization from a registered client replaces the User's earlier OAuth g
 
 Raising a User's credential generation retires that User's earlier hosted MCP grants and ends
 that User's Better Auth sessions ([session credential generation](../auth/README.md#session-credential-generation)).
-For a Kit upgrade that changes how grants are bound, retire them for all Users
-once per affected [Deployment](../../docs/kit/environments.md#2-isolation-non-negotiable):
-staging first, then production. Before each update, confirm that the
+Before each update, confirm the
 [`credential_generation` Kit migration](../db/kit-schema/0029_credential_generation.sql)
-is applied and that the updated identity ticket API (if used) and hosted MCP Worker
-serve all traffic in that Deployment. Wait for any gradual rollout to finish.
-For the [v0.26.0 cutover](../auth/README.md#cut-over-to-v0260), use that full fleet procedure:
-retire grants after verifying all Workers that share the session D1 have switched, while traffic
-is still paused and before clients authorize again. For a return to v0.25.0, use the
-[auth rollback sequence](../auth/README.md#roll-back-to-v0250).
+is applied. Do the operation per affected [Deployment](../../docs/kit/environments.md#2-isolation-non-negotiable),
+staging first, then production.
+
+On a Kit upgrade that changes how grants are bound, retire them for all Users only after the
+updated identity ticket API (if used) and hosted MCP Worker serve all traffic. For the
+[v0.26.0 cutover](../auth/README.md#cut-over-to-v0260), verify the entire fleet has switched, then
+retire grants while traffic is still paused and before clients authorize again.
+
+When rolling back to v0.25.0, use the same commands during the
+[rollback pause](../auth/README.md#roll-back-to-v0250), before switching Workers. You do not need
+to finish the v0.26.0 rollout first.
 
 Run each command from the Product API App. Use the `database_name` for the
 `DB` binding in the corresponding Wrangler environment: it must point to that
