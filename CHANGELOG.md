@@ -6,34 +6,46 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ### Auth
 
-- **Product action:** A hosted MCP identity port now returns `AttestedMcpIdentity`,
-  `{ userId, email?, credentialGeneration }`: `credentialGeneration` is read in the same
-  statement that found the session live (`attestRequestSession` from `@kit/auth/snapshot` returns
-  both), and `userId` is that session's User ID unchanged. The shell admits that generation only
-  while it is still current and binds the grant to it. Until a Product port returns it,
-  `/authorize` answers `500` before any consent page or code. A Product with its own MCP identity
-  ticket adapts three steps: mint the ticket from `attestRequestSession`, with the same session ID
-  and subject as the policy check, and store its `credentialGeneration` with the ticket (a ticket
-  table without that column needs a Product migration); return that stored value on redemption;
-  have the port forward it unchanged, never reading the generation again. The Example API and
-  `mcp-example` show each step (go-silex/unkillable-kit#456).
-- **Product action:** After deploying this release, retire existing hosted MCP grants so that
-  every grant is bound this way, as described in
-  `@kit/mcp` [Retire hosted grants](packages/mcp/README.md#retire-hosted-grants). Each MCP client
-  then authorizes once (go-silex/unkillable-kit#456).
 - **Product action:** Sync the Kit `core` schema and apply the `session_credential_generation`
   migration before deploying, then move all Workers sharing the session database to the updated
   Kit together. Existing sessions keep their rows with generation `-1` and are no longer accepted:
   users sign in again once after upgrading. No session backfill is required. Until the last Worker
   moves, Workers on the previous Kit accept every unexpired session and create sessions the updated
-  Kit refuses. Raising a User's credential generation now also ends that User's sessions: when you
-  also retire hosted MCP grants (go-silex/unkillable-kit#456), run that statement right after this
-  deploy, in the same window: sessions created between the two end with it. Before rolling back to
-  a previous Kit, which accepts every unexpired session row again, end the sessions this Kit
-  refuses as described in
+  Kit refuses. Raising a User's credential generation now also ends that User's sessions: if
+  hosted grants are still to be retired for go-silex/unkillable-kit#456, retire them right after
+  this deploy, in the same window; sessions created between the two end with it. Before rolling
+  back to a previous Kit, which accepts every unexpired session row again, end the sessions this
+  Kit refuses as described in
   `@kit/auth` [Session credential generation](packages/auth/README.md#session-credential-generation).
   Update any password-change UI: the change ends other sessions, and `revokeOtherSessions`
   selects whether to replace the current session or keep it (go-silex/unkillable-kit#459).
+
+## unkillable-kit/v0.25.0 — 2026-12-04
+
+### Auth
+
+- **Product action:** Before deploying the updated ticket API (if used) or hosted MCP Worker,
+  confirm Better Auth D1 already has the [Kit `credential_generation` migration (0029)](https://github.com/go-silex/unkillable-kit/blob/0a139bd8a61add51ca92570bca2f26e5993e59d7/packages/db/kit-schema/0029_credential_generation.sql).
+  The identity port now returns `AttestedMcpIdentity` (`{ userId, email?, credentialGeneration }`).
+  Use the User ID unchanged and the generation from the statement that found the session live,
+  as in [`attestRequestSession`](https://github.com/go-silex/unkillable-kit/blob/0a139bd8a61add51ca92570bca2f26e5993e59d7/packages/auth/src/snapshot.ts#L37-L55).
+  Before the updated Worker receives any traffic, the updated ticket API, if used, must serve
+  all ticket issuance and redemption traffic. Follow the [Example API's issuance and redemption](https://github.com/go-silex/unkillable-kit/blob/0a139bd8a61add51ca92570bca2f26e5993e59d7/apps/example-api/src/routes/mcp-identity.ts#L79-L135):
+  issue the ticket with the generation attested for the same session and User that passed
+  the policy check, [store it with the ticket](https://github.com/go-silex/unkillable-kit/blob/0a139bd8a61add51ca92570bca2f26e5993e59d7/apps/example-api/src/services/mcp-identity-ticket.ts#L9-L38),
+  and return the stored value on redemption. The [identity port forwards it unchanged](https://github.com/go-silex/unkillable-kit/blob/0a139bd8a61add51ca92570bca2f26e5993e59d7/apps/mcp-example/src/identity-port.ts#L27-L74).
+  If Product ticket storage cannot already retain that value, migrate it before deploying the
+  updated ticket API.
+  Restart authorization for any ticket without an attested generation.
+  The [`/authorize` handler](https://github.com/go-silex/unkillable-kit/blob/0a139bd8a61add51ca92570bca2f26e5993e59d7/packages/mcp/src/hosted/authorize.ts#L183-L206)
+  returns `500` before consent or a code if the port returns an identity object without a valid
+  generation. It forwards a `Response` from the port unchanged; the reference port returns
+  `401` if the redemption response omits the generation. The shell binds the grant only while
+  the attested generation is still current (go-silex/unkillable-kit#456).
+- **Product action:** After the updated ticket API (if used) and Worker serve all traffic
+  in an affected Deployment, [retire existing hosted grants](https://github.com/go-silex/unkillable-kit/blob/0a139bd8a61add51ca92570bca2f26e5993e59d7/packages/mcp/README.md#retire-hosted-grants)
+  there before relying on the new binding for all grants. Affected MCP clients must authorize
+  again (go-silex/unkillable-kit#456).
 
 ## unkillable-kit/v0.24.1 — 2026-12-03
 
