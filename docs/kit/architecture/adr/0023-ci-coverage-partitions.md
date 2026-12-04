@@ -3,7 +3,7 @@ title: 'ADR-0023 — CI coverage partitions for heavy Apps'
 status: accepted
 normative: true
 date: 2026-11-14
-amended: 2026-12-01
+amended: 2026-12-04
 axial: false
 related:
   - docs/kit/architecture/adr/0001-primary-axis-packages-compose-apps.md
@@ -13,6 +13,8 @@ related:
   - docs/kit/testing/critical-path.md
   - docs/kit/product-consumer-contract.md
   - docs/kit/architecture/adr/0024-root-single-quality-gate.md
+supersedes_notes: >
+  2026-12-04: Aligned declaration loading, local execution, CI job grouping, partition retirement and per-part thresholds with the coverage runner.
 summary: 'CI coverage partitions for heavy Apps; full floors apply at merge'
 ---
 
@@ -29,7 +31,7 @@ It grants no merge, deployment or Product adoption admission; each keeps its own
 ## Context
 
 The `ci` check must prove the whole quality DAG within 300 seconds, including every producer's queue, setup, installation, artifact and report handling, receipts, join and cleanup ([ops model](../../testing/ops-model.md#ci-runtime-budget)).
-The Coverage plan gives each App one dedicated job, so one App's single Vitest run can bound the whole DAG.
+Before partitioning, the Coverage plan gave each App one dedicated job, so one App's single Vitest run could bound the whole DAG.
 A longer timeout, paid or larger runners, removed tests, lowered floors and weakened per-file isolation are excluded.
 Hosted runs vary with the VM and the queue, and the cause of slow legs is not identified: this decision adds capacity and is not a causal fix.
 
@@ -46,7 +48,7 @@ A malformed line, a workspace outside `apps/*`, a count outside 2 to 4, a duplic
 A Product declaration names a Product App only, as [ADR-0024](./0024-root-single-quality-gate.md) D2 defines it: a pull request that [ADR-0024](./0024-root-single-quality-gate.md) D4 narrows omits Kit-owned workspaces from coverage, so a Product file must not change a Kit workspace's tier or partitions.
 A line of `config/product/coverage-partitions.txt` that meets every other condition above is refused when it names a Kit App.
 The Product tier file `config/product/coverage-order.txt` follows the same rule: a line with two fields and a known tier is refused when it names anything other than a Product App, before the duplicate and membership checks.
-When either Product file exists, coverage-bar resolution reads Kit App ownership before it parses any declaration and stops if that read fails; if neither exists at that point, a Product declaration that appears later is refused.
+The coverage runner loads the Kit App roster before reading either Product declaration file, even when both files are absent, and stops if the roster cannot be loaded; only the standalone Kit order listing bypasses this load.
 The Kit tiers and partition declarations in `scripts/kit/test-coverage.ts` take no ownership check.
 
 Every tree that carries `example-api` declares `apps/example-api 2` (D10), and every run of it validates that declaration; every local run and push exercises it. Pull requests exercise it only when Kit-owned workspaces are selected ([ADR-0024](./0024-root-single-quality-gate.md)).
@@ -55,12 +57,12 @@ This declaration is the Kit self-proof, not a capacity claim about that App.
 ### D2 — Two execution topologies, one bar
 
 Local Root stays canonical.
-`validate:full` runs every workspace, declared or not, as one monolithic `bunx vitest run --coverage` under its complete configured floors; the literal recipe body and its step order are unchanged.
-When a run includes `test:coverage`, Root validates the declarations once, before its first task, and relays the coverage script's diagnostics if they are invalid.
+`validate:full` runs every workspace, declared or not, as one monolithic coverage run under its complete configured floors. The coverage runner invokes `bunx vitest run --coverage` for non-Product workspaces and uses `scripts/kit/root-gate-coverage-floors.ts` under Node for Product Apps. The Root recipe body and step order are unchanged.
+When a run includes `test:coverage`, Root validates the declarations before its first task and relays the coverage script's diagnostics if they are invalid. The coverage runner also validates them at execution.
 Declarations never change local execution.
 
 CI is the second topology for the same bar.
-`--coverage-plan` emits selected workspaces without partition declarations; `--coverage-parts-plan` emits one descriptor per selected partitioned App: `id` equal to `apps__<name>`, `workspace`, `count` and `indices`, the part indices 1 to `count`.
+`--coverage-plan` gives each selected unpartitioned Product App a dedicated job and packs the other selected unpartitioned workspaces into shared jobs. `--coverage-parts-plan` emits one descriptor per selected partitioned App: `id` equal to `apps__<name>`, `workspace`, `count` and `indices`, the part indices 1 to `count`.
 The plans validate the full bar before selection and together cover the selected bar exactly once. A pull request that [ADR-0024](./0024-root-single-quality-gate.md) D4 narrows selects only Product workspaces; pushes always select the full bar.
 When the topologies disagree, the local monolithic run is the reference.
 
@@ -102,7 +104,7 @@ Part manifests and partial reports never authorize.
 Parts defer exactly the four global keys: `lines`, `functions`, `branches` and `statements`.
 Every part's coverage denominator still includes every `include` file, so a part's percentage can only fall below the merged one: a deferred floor removes false failures, never adds a false pass.
 A declared App must express its floors through those four global keys, as `makeCoverage` in `packages/config/vitest-coverage.mts` does; `perFile: true` reuses those keys and is deferred with them.
-Glob-pattern thresholds and object-form `perFile` thresholds are not deferred, so the parts of such an App fail closed; partitioning it requires amending this decision.
+The runner does not reject Apps with glob-pattern or object-form `perFile` thresholds, but it does not defer those thresholds: they can fail on a part even when the merged run would pass, never the reverse. Partitioning such an App still requires amending this decision.
 
 ### D6 — Join
 
@@ -139,7 +141,7 @@ The `ci.yml` and `coverage-app.yml` workflows, the runner and the coverage scrip
 A Product declares only in its `config/product/` namespace ([ADR-0009](./0009-kit-namespace-polarity-inheritance-marker.md)) and edits no App configuration or Kit zone; a declared App must already meet the D4 summary precondition.
 The App stays the coverage unit ([ADR-0001](./0001-primary-axis-packages-compose-apps.md)); Packages cannot be declared.
 
-Deleting a Product declaration returns that App to one dedicated coverage job with no other change; remove it when the App no longer needs the capacity.
+Deleting a Product declaration returns that App to one dedicated coverage job; remove it when the App no longer needs the capacity, unless it is the last Product declaration and `example-api` is omitted.
 Every tree that carries `example-api` requires the Kit declaration `apps/example-api 2`, even on pull requests that do not select Kit-owned workspaces: the parts plan and the join refuse declarations without it.
 A Product that omits `example-api` under ADR-0027 declares at least one partition of its own instead; removing the declaration any other way requires amending this decision.
 

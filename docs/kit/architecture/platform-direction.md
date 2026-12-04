@@ -16,7 +16,8 @@ The platform JTBD is **not met**: the tenant shell is partial, governed executio
 
 - **D1 — developer:** lint, typecheck and test the three examples; keep product-domain strings out of packages and examples; exercise zero-edit and deny-upstream gates on the consumer path.
 - **D2 — tenant:** demonstrate invitation and membership, fail-closed organization context, module enablement and the appropriate session or org-bound API key.
-- **D3 — governed plan:** on a named external product tenant, demonstrate plan parsing and validation, server-minted grants, narrowing permits and fail-closed effects, an immutable run snapshot, durable Cloudflare Workflows execution, the applicable admin/principal gate, principal-bound side-effect approval and observable outcomes or receipts. The example approval route accepts session plus org admin, not `sk_`; Workflow events are wake-only.
+- **D3 — governed plan:** on a named external product tenant, demonstrate plan parsing and validation, server-minted grants, narrowing permits and fail-closed effects, an immutable run snapshot, durable Cloudflare Workflows execution, the applicable admin/principal gate, principal-bound side-effect approval and observable outcomes or receipts.
+  The example approval route accepts session plus org admin, not `sk_`; Workflow events are wake-only.
 - **Second compose:** demonstrate another product or app call site composing auth, modules and the flows runner without forking the runner or copying its run tables into a local god module. Promotion still requires ADR-0005 D6's stable schema, example dogfood and second call site.
 
 Mark the platform JTBD met only with linked evidence for D2, D3 and the second compose, naming the product repository, organization, deploy and workflow. Agents are outside this proof: their tools must share registry ∩ grants with flows, and an agent package requires D3, a second call site and a spend meter for multi-step loops.
@@ -35,10 +36,13 @@ The kit's green developer path wins over platform growth. Flows and tasks/commen
 
 A product deploy owns its Worker, database, bindings and secrets. An `organization` is the tenant, including a solo organization; users, agents and runs are actors within its grants, not separate tenants. Cross-product identity is a product/SSO concern, not a kit guarantee. An immutable run snapshot isolates execution from later edits; an agent has no inherent privilege.
 
-Governed execution mints grants server-side, checks before execution, narrows grants through permits and registry, binds side-effect approval to a principal, and meters budgets. Empty authority fails closed. Static ceilings alone do not enforce runtime budgets; do not advertise `net` or `r2` permits before enforcement wrappers exist. See [ADR-0005](./adr/0005-flows-platform-agentic-workflows.md) and [ADR-0018](./adr/0018-durable-execution-ownership.md) for binding details.
+Governed execution mints grants server-side, checks before execution, narrows grants through permits and registry, binds side-effect approval to a principal, and meters budgets.
+Empty authority fails closed. Static ceilings alone do not enforce runtime budgets; do not advertise `net` or `r2` permits before enforcement wrappers exist. See [ADR-0005](./adr/0005-flows-platform-agentic-workflows.md) and [ADR-0018](./adr/0018-durable-execution-ownership.md) for binding details.
 
 ## Boundaries
 
-Products compose packages; the kit is not a productivity OS, gadget shell, per-file app host or company-context monorepo. Product plans, prompts and domain belong downstream, not in `packages/*` or synthetic examples. No ambient tool registries, broad connector allowlists, unauthenticated Workflow approval, shell/exec or free-form code mode as kit defaults; code mode is product opt-in only. API keys must not gain create-run and high-permit tools without scoped minting.
+Products compose packages; the kit is not a productivity OS, gadget shell, per-file app host or company-context monorepo. Product plans, prompts and domain belong downstream, not in `packages/*` or synthetic examples.
+No ambient tool registries, broad connector allowlists, unauthenticated Workflow approval, shell/exec or free-form code mode as kit defaults; code mode is product opt-in only. API keys must not gain create-run and high-permit tools without scoped minting.
 
-The Cloudflare Workers/D1/R2 kit is Chemin A; Chemin B is a separate Next and Neon/Supabase boilerplate. Chemin A deployment follows green CI; CI remains blocking before merge and deploy. See the [stack standard](../standards/stack.md) for technical choices.
+The Cloudflare Workers/D1/R2 kit is Chemin A; Chemin B is a separate Next and Neon/Supabase boilerplate.
+Chemin A merges only after green CI, even where GitHub cannot enforce it ([merge residual](../testing/ops-model.md#merge-residual-github-free-private)); it deploys only after green CI, except an emergency [break-glass](../deploy-cloudflare.md#break-glass) deployment. See the [stack standard](../standards/stack.md) for technical choices.

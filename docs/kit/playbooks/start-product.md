@@ -56,7 +56,7 @@ A product has one parent and does not add a remote to its grandparent. Kit HEAD 
    After successful local validation, the operator pushes `main` with `git push -u origin main`. Do **not** create or push a landing branch named `staging`.
 3. The generator installs dependencies and runs normal commit hooks. Resolve any hook failure without bypassing it.
 4. Copy env examples → gitignored local files only (`.dev.vars`, etc.).
-   Public sign-up is **off** unless you set `ALLOW_PUBLIC_SIGNUP=true` (then SPA `/sign-up` appears). Leave unset for invite/admin-only.
+   API signup defaults off; the local env example sets `ALLOW_PUBLIC_SIGNUP=true`. Unset it for invite/admin-only. Add `/sign-up` to the SPA if needed.
    `CORS_ORIGINS` is required outside `development|test` (never `*` / `null`; localhost default is local-only).
 5. **CI App for merge-on-green:** configure the recommended target-only GitHub App, or an explicitly approved [shared-App owner exception](../ci-app-setup.md#shared-app-owner-exception), with repository-level `CI_APP_PRIVATE_KEY`, `CI_APP_ID` and all four numeric-identity `HEAD_AUTH_*` variables per [CI App setup](../ci-app-setup.md#trust-and-setup). On GitHub Free private, org-level Actions values do not reach private repos. If the App is verified inactive, use separately authorized manual merges; a missing key or unreadable configuration is not inactive mode.
    An App-only `main` ruleset blocks that manual path; follow its [bounded disable and restore procedure](../ci-app-setup.md#manual-landing-with-an-app-only-ruleset).
@@ -79,7 +79,7 @@ A product has one parent and does not add a remote to its grandparent. Kit HEAD 
 9. Keep `bun run validate:full` and `bash scripts/product/validate.sh` green. The generator wires product validation from the [templates](../templates/).
 10. Cloudflare: fill `config/kit/deploy.cf.local.toml` (gitignored) from `config/kit/deploy.cf.example.toml` with the account ID, zone and hosts. Follow the [environment and cutover protocol](../environments.md): connect Builds/Pages to `deploy/main` or `deploy/staging`, not `main`/`staging`, and commit `config/product/deploy-gate.json` with your Product workflows.
     Set production `placement.region` near the D1 primary; confirm `served_by_colo` from a D1 read span using the [placement runbook](../deploy-cloudflare.md#production-worker-placement).
-11. UI locales: `apps/<product>-web` `createI18n({ defaultLocale, catalogs })`. **Catalog keys are the locale policy.** One locale → `LocaleSwitcher` is hidden (no FR/EN chrome). Kit `example-web` dogs FR+EN; do not patch it.
+11. UI locales: in `apps/<product>-web`, `createReactI18n({ defaultLocale, catalogs, storageKey })` from `@kit/i18n/react`. Catalog keys set locales; one hides `LocaleSwitcher`. Leave FR+EN `example-web` alone.
 
 ## Project foundations and first issue
 

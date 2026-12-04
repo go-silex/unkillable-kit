@@ -122,10 +122,13 @@ Bun may pick a newer version the range and age gate admit. Review the full diff 
 
 The [Dependabot image](https://github.com/dependabot/dependabot-core/blob/main/bun/Dockerfile)
 pinned Bun 1.4.2 when checked. Locally it dropped `"trustedDependencies": []`
-(go-silex/unkillable-kit#134) and `libc` / `hasInstallScript` from every row it wrote; the
-pinned 1.4.5 restores only the first. Products take Kit rows as new, so the Kit's
-`lock-provenance:check` refuses them (go-silex/unkillable-kit#330): each Kit Bun PR fails
-until a maintainer regenerates it from the base lock.
+(go-silex/unkillable-kit#134) and `libc` / `hasInstallScript` from rows it rewrote.
+`lock-provenance:check` requires an explicit `trustedDependencies` array in `package.json`;
+an absent key in `bun.lock` is treated as `[]`. For lock rows checked against the registry,
+missing `libc` or `hasInstallScript` fails only when the registry projection expects the field.
+Products may omit those fields for IDs already known at the base, or when no base lock is
+available; the Kit has no such exception (go-silex/unkillable-kit#330). Regenerate rejected rows
+from the base lock before landing.
 
 Confirm [explicit withdrawal](./ci-app-setup.md#reviewed-head-authorization) of any live grant
 and rebase the PR on `main` (`@dependabot rebase`). Set `PR_NUMBER` and run:
@@ -199,7 +202,7 @@ appropriate review and authorization; an exemption is not automatic admission.
 `scripts/kit/deps-guard/`) judges an immutable captured PR snapshot. Human mode exits `0` PASS, `2`
 WITHHOLD or `1` error. Machine `--pr-evaluate` emits a bounded JSON verdict with the captured
 identity and exits `0` for either ALLOW or WITHHOLD, `1` on error. Self-test:
-`bun run test:deps-guard` (recorded fixtures, no network, part of `validate:full`). Manual examples:
+`bun run test:deps-guard` (recorded fixtures, no network, part of `validate:tooling`, not `validate:full`). Manual examples:
 
 ```bash
 bun run deps-guard -- --repo OWNER/REPO --pr <N> --repository-id <ID> --pull-request-id <ID> --head <SHA> --base <SHA> --base-ref <REF>
@@ -218,12 +221,12 @@ needs the appropriate existing admission, review and CI.
 | Code                                                | Fires when                                                                                                                                           | Catches                                                                                  |
 | --------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
 | `PROVENANCE_DOWNGRADE`                              | previous version had `dist.attestations`, the new one has none                                                                                       | publish from a stolen token instead of the CI pipeline                                   |
-| `PUBLISHER_CHANGE`                                  | `_npmUser.name` or trusted-publisher OIDC config changed, except for same-repository provenance (details below)                                      | maintainer/account takeover, hand-off, publish from an unrelated repository              |
+| `PUBLISHER_CHANGE`                                  | previous `_npmUser.name` existed and differs (including removal), or both OIDC configs exist and differ; same-repository provenance can clear it     | maintainer/account takeover, hand-off, publish from an unrelated repository              |
 | `NEW_INSTALL_SCRIPT` / `NEW_PACKAGE_INSTALL_SCRIPT` | a `preinstall`/`install`/`postinstall` absent from (or different in) the previous version, or in a package new to the lock                           | worm-style install payloads (also blocked at install by `trustedDependencies: []`)       |
 | `TOO_YOUNG`                                         | published < cooldown ago (`bunfig.toml` value); `lock-provenance:check` also refuses a young version new to the lock on every PR                     | an update prepared outside the version scheduler, including a manual Bun security fix    |
 | `NON_REGISTRY`                                      | git / github / tarball / file / non-default-registry resolution; the Root gate refuses it on every PR unless `lock-policy.json` lists it             | dependency swapped for an unreviewed source                                              |
 | `INTEGRITY_CHANGED`                                 | same `name@version`, different integrity; `lock-provenance:check` refuses any new or changed row whose integrity is not the registry's               | tarball replaced under a fixed version                                                   |
-| `ADVISORY`                                          | the registry bulk advisory endpoint matches a changed version                                                                                        | knowingly vulnerable bump                                                                |
+| `ADVISORY`                                          | a bulk advisory matches the head version but not the selected previous version (or there is no previous version)                                     | vulnerability newly introduced by the change                                             |
 | `METADATA_UNAVAILABLE`                              | the registry has no record of the version, its publish time, or the previous version                                                                 | fail closed                                                                              |
 | `REGENERATE_TYPES`                                  | `wrangler` changed                                                                                                                                   | see above                                                                                |
 | `ACTION_IMPOSTOR`                                   | a new pinned action SHA is not on the action repo's default branch (GitHub `compare` = behind/identical) and is not the commit of its `# vX.Y.Z` tag | fork-network impostor commit that resolves under the parent repo's URL                   |
@@ -240,7 +243,12 @@ as the previous version's own attestation, or its packument `repository` field i
 another repository, an unresolvable previous repository, and an unreadable attestation (fetch
 error, fail closed). An accepted change is listed under `checked`.
 
-Every changed or added package of `bun.lock` is judged, direct and transitive (diffed by `name@version` against the merge base, not the moving `main`).
+The npm rules compare `bun.lock` at the PR head with the merge base. They judge each `name@version`
+new to the lock once, direct or transitive, and separately flag changed integrity for an existing ID.
+The previous version is the highest lower registry version of the same name in the base, or the
+highest registry version there if none is lower. The general diff ignores removals and relocations
+of an identical ID and integrity; the Better Auth rule separately checks additions, removals and
+name or version changes at each lock key.
 
 ### Residual — what no layer here catches
 

@@ -1,6 +1,7 @@
 # Testing strategy — Chemin A kit
 
 SSoT for **how we test** this monorepo. Complements the [`AGENTS.md`](../../AGENTS.md) constitution, [documentation index](./README.md), [development process](./processes/dev-process.md), [stack standard](./standards/stack.md), axial [ADR-0001](architecture/adr/0001-primary-axis-packages-compose-apps.md) and dual-credential [ADR-0002](architecture/adr/0002-session-hmac-interim-vs-better-auth.md).
+ADR-0002 records the retirement of HMAC sessions.
 
 ---
 
@@ -115,12 +116,11 @@ moves the cache with `fsModuleCachePath` is outside this script.
 | Which authentication seams and regressions to test     | [Auth test seams (ADR-0002)](./testing/auth-seams.md)            |
 | Which critical paths are covered and where gaps remain | [Critical path inventory (CP-*)](./testing/critical-path.md)     |
 | What makes an effective test                           | [What a good test looks like](./testing/good-tests.md)           |
-| How test layers form the pyramid                       | [Pyramid (kit)](./testing/pyramid.md)                            |
 | How coverage is measured                               | [Coverage tooling (reference)](./testing/coverage.md)            |
 | What a pull request must demonstrate                   | [PR expectations](./testing/pr-expectations.md)                  |
 | When optional tooling applies                          | [Phased tooling](./testing/phased-tooling.md)                    |
-| Which testing anti-patterns to avoid                   | [Anti-patterns (ban)](./testing/anti-patterns.md)                |
-| Where to find related documentation                    | [Quick links](./testing/quick-links.md)                          |
+
+For [local startup and demo users](../../README.md#local-onboarding), use the root README. For coverage of design decisions, see [ADR-0015: hosted MCP OAuth](./architecture/adr/0015-mcp-remote-oauth-worker.md) and [ADR-0007: tasks and comments](./architecture/adr/0007-tasks-comments-kernel.md).
 
 ## D1 round-trip ceilings
 

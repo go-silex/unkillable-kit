@@ -14,11 +14,11 @@
 **Status**
 
 - This page is normative.
-- Kit `apps/example-*/wrangler.toml`: top-level is **local**; `[env.production]` is
-  showcase; there is **no** `[env.staging]`.
+- Example API: top-level is **local**; `[env.production]` is showcase; no `[env.staging]`.
+  Example Web: top-level is showcase Pages.
 - Kit Git is **`main` only**. Do not create `staging` in the Kit.
-- Kit CD (`scripts/kit/cf-builds/*`) requires CI-gated `deploy/main` and always uses
-  `--env production`; copying it to Product `staging` writes **production** D1.
+- Kit API deploy uses `--env production` on CI-gated `deploy/main` only; it refuses
+  `staging` and `deploy/staging` before D1 migrations.
 - Product `apps/<product>-*` owns `[env.staging]` and `[env.production]` (new files,
   zero-edit). For PR targets and CD, see [§4](#4-git--wrangler--cd) and the
   Product's deployment contract.
@@ -199,6 +199,8 @@ migrations_dir = "migrations"
 
 `REPLACE_*` ids come from `wrangler d1 create` **per plane**. Staging id == production id is a failed review.
 
+Before deploying this fragment, add a production custom-domain route and R2 binding distinct from staging.
+
 ```bash
 bunx wrangler deploy --env staging      # never omit --env for cloud
 bunx wrangler deploy --env production
@@ -228,7 +230,7 @@ Playbook: [`start-product.md`](./playbooks/start-product.md) · contract: [`prod
 
 Hosts, Worker names, and CF Builds commands: [`deploy-cloudflare.md`](./deploy-cloudflare.md) only.
 
-The kit examples have no `[env.staging]` or staging D1/R2. Kit CD deploys **`deploy/main` (CI-gated) + `--env production` only**. Do not run `wrangler deploy --env staging` on example-api or example-web, or modify their Wrangler files for a product. Product staging uses product-owned Wrangler files and CD (§6).
+Kit examples have no staging D1/R2. Do not deploy either example with `--env staging`. For Product staging, see §6.
 
 Provisioning example staging (B4) requires named staging D1/R2, a second Worker project, and `ENVIRONMENT=staging`, never `development`. The Kit merge process requires secret scan and CI green and fresh native or manual admission with an exact-head receipt before merge-on-green; see [CI App setup](./ci-app-setup.md#reviewed-head-authorization). On GitHub Free private repositories, write access can bypass that process.
 
