@@ -4,6 +4,8 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+## unkillable-kit/v0.26.0 — 2026-12-04
+
 ### Auth
 
 - **Product action:** Sync the Kit `core` schema and apply `session_credential_generation` during
