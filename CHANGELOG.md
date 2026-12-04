@@ -6,19 +6,13 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ### Auth
 
-- **Product action:** Sync the Kit `core` schema and apply the `session_credential_generation`
-  migration before deploying, then move all Workers sharing the session database to the updated
-  Kit together. Existing sessions keep their rows with generation `-1` and are no longer accepted:
-  users sign in again once after upgrading. No session backfill is required. Raising a User's
-  credential generation now also ends that User's sessions. With hosted MCP, re-consent MCP grants
-  once all Workers (API, identity ticket API if used, hosted MCP Worker) serve this version: run
-  the every-User statement of `@kit/mcp` [Retire hosted grants](packages/mcp/README.md#retire-hosted-grants)
-  in the same window as the deploy; sessions created between the two end with it. To roll back:
-  pause authenticated traffic and let in-flight work finish, move every Worker to the previous
-  Kit, end every session (`DELETE FROM session`), retire hosted grants the same way, then reopen
-  traffic; users sign in again. No session-derived durable write, such as API key creation, can
-  happen during the pause. See
-  `@kit/auth` [Session credential generation](packages/auth/README.md#session-credential-generation).
+- **Product action:** Sync the Kit `core` schema and apply `session_credential_generation` during
+  the maintenance window in the [session cutover runbook](packages/auth/README.md#cut-over-to-v0260).
+  Existing sessions are not accepted after the switch. Users sign in again; do not backfill the
+  session generation. If you use hosted MCP, retire grants during the cutover before clients
+  authorize again. For a code-only rollback, follow the [rollback runbook](packages/auth/README.md#roll-back-to-v0250).
+  For D1 recovery, follow the [auth reconciliation procedure](packages/auth/README.md#reconcile-authentication-after-a-d1-restore),
+  including a fresh User generation export at the start of each maintenance window.
   Update any password-change UI: the change ends other sessions, and `revokeOtherSessions`
   selects whether to replace the current session or keep it (go-silex/unkillable-kit#459).
 

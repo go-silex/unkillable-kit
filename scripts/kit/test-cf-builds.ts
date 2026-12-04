@@ -132,7 +132,7 @@ function checkCloudflareBuilds(): void {
     const expected = [
       'bookmark: 00000097-0000000a-000050f1-feedface',
       'pending:  0016_add_extra.sql 0017_fails_mid_file.sql',
-      'restore:  (runbook step 4 only, human in a TTY) cd apps/example-api && bunx wrangler d1 time-travel restore boilerplate-api --env production --bookmark=00000097-0000000a-000050f1-feedface',
+      'restore:  (steps 1–3 first; fresh auth export per window if needed; human in a TTY) cd apps/example-api && bunx wrangler d1 time-travel restore boilerplate-api --env production --bookmark=00000097-0000000a-000050f1-feedface',
     ]
     for (const text of expected) assert.ok(before.includes(text), out)
   }

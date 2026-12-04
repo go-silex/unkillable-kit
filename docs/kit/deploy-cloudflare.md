@@ -293,7 +293,10 @@ These are **two Cloudflare APIs**. There is **no** cross-product transaction tha
 
 The two migrate rows were measured, not assumed (throwaway remote D1, wrangler 4.132.0, 2026-09-25, Roxabi/roxabi-boilerplate-cf#258): with 0002 (`ADD COLUMN`) and 0003 (`CREATE TABLE`, then an `INSERT` into a missing table) pending, `migrations apply --remote` printed `0002 ✅`, `0003 🕒️` and `no such table: does_not_exist: SQLITE_ERROR [code: 7500]`. Afterwards `d1_migrations` held 0001 and 0002, the column existed, 0003's table did **not** (the file is atomic), and 0003 was pending again.
 
-Between the two steps, the **old** Worker serves traffic on the **new** schema. That lasts ~12 s when both succeed, and indefinitely when the deploy step fails. Roxabi/roxabi-boilerplate-cf#257 recorded a consumer migration that dropped tables in the same push as the code that stopped using them. It was safe only because the tables had been checked empty by hand.
+The old Worker serves on the new schema for ~12 s if both steps succeed, or until recovery if
+deploy fails. For `session_credential_generation`, use the
+[fleet cutover](../../packages/auth/README.md#cut-over-to-v0260) to keep authenticated traffic
+paused across both steps.
 
 ### Expand → deploy → contract (enforced)
 
@@ -319,8 +322,8 @@ Before `migrations apply`, `api-deploy.ts` lists the pending migrations. When th
 == D1 recovery point (Roxabi/roxabi-boilerplate-cf#258) — before migrating boilerplate-api (production) ==
 bookmark: 00000097-…
 pending:  0016_….sql 0017_….sql
-runbook:  docs/kit/deploy-cloudflare.md § 5b "Recover a migration" — freeze, triage and roll the Worker back first
-restore:  (runbook step 4 only, human in a TTY) cd apps/example-api && bunx wrangler d1 time-travel restore boilerplate-api --env production --bookmark=00000097-…
+runbook:  docs/kit/deploy-cloudflare.md § 5b "Recover a migration"
+restore:  (steps 1–3 first; fresh auth export per window if needed; human in a TTY) cd apps/example-api && bunx wrangler d1 time-travel restore boilerplate-api --env production --bookmark=00000097-…
 ```
 
 Nothing is printed when nothing is pending (only wrangler's stdout table is read; its stderr hints go to the log untouched). If the listing fails or is not recognised, or Time Travel returns no bookmark, the deploy stops **before** migrating. When the migration itself fails, the recovery point is already in the log. Products: copy the pattern into `apps/<product>-*` deploy scripts (the kit script only deploys the showcase).
@@ -329,19 +332,38 @@ Nothing is printed when nothing is pending (only wrangler's stdout table is read
 
 Run every command from `apps/example-api` with the repository's wrangler (`cd apps/example-api && bunx wrangler …`): `deployments list` and `rollback` need its `wrangler.toml`.
 
-**Freeze first, both paths.** Every green commit on `main` still contains the bad one, and merge-on-green and Dependabot keep landing them; the gate would promote the next one and Cloudflare would ship it again. `gh workflow disable "Deploy gate"` stops new runs only, so also cancel the unfinished ones — `gh run list --workflow "Deploy gate" --json databaseId,status -q '.[] | select(.status != "completed") | .databaseId'`, then `gh run cancel <id>` — wait for (or cancel) any running Workers Builds and Pages build, and record `F=$(git ls-remote origin refs/heads/deploy/main | cut -f1)`. Re-check that `deploy/main` still equals `F` before each step below; if it moved, a build is on its way: stop and start over.
+**Freeze first, both paths.** Stop new promotions with `gh workflow disable "Deploy gate"`.
+List unfinished runs with `gh run list --workflow "Deploy gate" --json databaseId,status -q '.[] | select(.status != "completed") | .databaseId'`
+and cancel each with `gh run cancel <id>`. Let active Workers and Pages builds finish or cancel
+them. Record `F=$(git ls-remote origin refs/heads/deploy/main | cut -f1)`. Before each step
+below, check that `deploy/main` still equals `F`; if it moved, stop and freeze again.
 
-**Triage.** A D1 restore throws away every write since the bookmark. Choose _Code only_ when the release broke the code but the schema and the data are fine. The contract gate proves only that no table, view, column or unique constraint was removed or changed; an added index, `UNIQUE` constraint, trigger, or a data statement (`UPDATE`, `DELETE`, `INSERT … SELECT`) can still break the old Worker or the data — check them before choosing _Code only_. Otherwise _Full_.
+**Triage.** Choose _Code only_ if the schema and data are intact and compatible with the
+previous Worker. Check added indexes, `UNIQUE` constraints, triggers and data changes: the
+contract gate does not prove compatibility. Otherwise choose _Full_; it discards all D1
+writes after the bookmark.
 
-_Code only_ — roll the Worker back: `bunx wrangler rollback <version-id> --env production`, with the id of the version before the release (the `Current Version ID` of its build log, or the dashboard; `bunx wrangler deployments list --env production` shows only the last 10 — the id is the UUID on the `Version(s)` line). Pages: roll the SPA back from the dashboard if it changed. Then revert the **code** on `main` and **keep the migration files**: they are applied, and D1 journals by file name (ADR-0008) — deleting one leaves production ahead of the repository. Unfreeze as in step 6.
+_Code only_ — for v0.26.0 to v0.25.0, follow the
+[auth rollback sequence](../../packages/auth/README.md#roll-back-to-v0250). To switch versions,
+run `bunx wrangler rollback <version-id> --env production`. Get the previous UUID from the
+build log, dashboard or `bunx wrangler deployments list --env production` (last 10
+deployments, `Version(s)` line). Roll back Pages from the dashboard if it changed.
+Revert code on `main` but keep applied migration files: D1 journals their names. Unfreeze
+as in step 6.
 
 _Full_:
 
-1. **Freeze** — as above.
+1. **Freeze** — as above. For Better Auth, pause and drain. If D1 has User generations,
+   [prepare the auth recovery window](../../packages/auth/README.md#reconcile-authentication-after-a-d1-restore).
 2. **Bookmark** — the earliest build-log `bookmark:` whose `pending:` line lists the first bad file (a release can migrate across several builds, e.g. a retry after an Nth-file failure). Without a log: `bunx wrangler d1 time-travel info boilerplate-api --env production --timestamp=<RFC 3339 time before the first migrating build> --json`.
-3. **Roll the Worker back first** (and Pages) to the version before the release, as in _Code only_. The code that ran before the release matched the schema the restore brings back; the release's code does not.
-4. **Restore D1** — `bunx wrangler d1 time-travel restore boilerplate-api --env production --bookmark=<bookmark>`, by a human in an interactive terminal: the `OK to proceed (y/N)` prompt only appears on a TTY — in CI or an agent shell wrangler answers _yes_ itself. Check the bookmark and `--env` before running. Keep the **undo bookmark** it prints (restoring that one undoes the restore).
-5. **Check the remote state** — `bunx wrangler d1 execute boilerplate-api --remote --env production --command "SELECT name FROM d1_migrations ORDER BY id"` no longer lists the bad files (`migrations list` compares against your checkout, so it cannot prove this); smoke (§7).
+3. **Roll back the Workers first**, and Pages if changed, to the versions for the restored
+   schema. Find the version IDs as in _Code only_. Keep Better Auth traffic paused.
+4. **Restore D1** — complete steps 1–3 first, including the User generation export where required.
+   Check the bookmark and `--env`, then run `bunx wrangler d1 time-travel restore boilerplate-api --env production --bookmark=<bookmark>`
+   as a human in a TTY. Wrangler skips confirmation without a TTY. Save the printed undo bookmark.
+5. **Check the remote journal** — `bunx wrangler d1 execute boilerplate-api --remote --env production --command "SELECT name FROM d1_migrations ORDER BY id"` must not list the restored-away files.
+   For Better Auth with User generations, [reconcile them](../../packages/auth/README.md#reconcile-authentication-after-a-d1-restore)
+   before authenticated smoke checks (§7) or reopening. Verify every serving version first.
 6. **Unfreeze** — land the revert (here the migration files go too: the restore un-applied them) or the fix on `main` as commit `R`, and wait until `R`'s CI and Secret scan are green. Then `gh workflow enable "Deploy gate"`, `gh workflow run "Deploy gate" -f branch=main`, and check that `deploy/main` is now `R` or a newer green commit on top of it (`git merge-base --is-ancestor R $(git ls-remote origin refs/heads/deploy/main | cut -f1)`). Anything else: freeze again.
 
 **What is lost:** every write to the database after the bookmark, in **all** tables, not only the migrated ones. Other stores are **not** restored: R2 objects, queue messages, Workflows instances and sent emails that refer to dropped rows stay, and restored `AUTOINCREMENT` / rowid values can be reused for new rows — reconcile them. **Window:** Workers Paid 30 days, Free 7 days; at most 10 restores per 10 minutes per database (Cloudflare D1 limits). Time Travel restores the whole database; it cannot restore one table.
