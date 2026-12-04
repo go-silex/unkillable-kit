@@ -66,14 +66,26 @@ type Config = {
 }
 
 export function readConfig(text: string | undefined): Config {
+  return validateConfig(parseConfigJson(text))
+}
+
+export function minifyConfig(text: string | undefined): string {
+  const value = parseConfigJson(text)
+  validateConfig(value)
+  return JSON.stringify(value)
+}
+
+function parseConfigJson(text: string | undefined): unknown {
   if (text === undefined)
     throw new ConfigError(`Missing ${CONFIG_PATH} while production alerts are enabled`)
-  let value: unknown
   try {
-    value = JSON.parse(text)
+    return JSON.parse(text)
   } catch {
     throw new ConfigError(`Invalid JSON in ${CONFIG_PATH}`)
   }
+}
+
+function validateConfig(value: unknown): Config {
   const root = object(value, ['targets', 'thresholds'], CONFIG_PATH)
   const targets = object(root.targets, ['workers', 'databases'], 'targets')
   const defaults = DEFAULT_THRESHOLDS

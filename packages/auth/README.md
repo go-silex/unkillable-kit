@@ -130,7 +130,8 @@ either would skip the check.
 
 Prepare the [Kit `core` schema sync](../../docs/kit/kit-schema-sync.md) and identify every Worker
 that shares the Better Auth D1 in the Deployment, including the API, identity ticket API and
-hosted MCP Worker where used. Then, in this order:
+hosted MCP Worker where used. If retiring hosted grants, [prepare the HTTP witness before the pause](../mcp/README.md#retire-hosted-grants).
+Then, in this order:
 
 1. **Pause and drain.** Apply the [edge barrier](#pause-and-drain-the-fleet) before changing
    the schema or switching any Worker.
@@ -153,6 +154,10 @@ The Kit has no maintenance switch. The edge barrier is a Cloudflare
 [zone WAF custom rule](https://developers.cloudflare.com/waf/custom-rules/) with action **Block**
 in each affected zone. It stops public traffic to the fleet, including session issuance and use,
 OAuth and identity-ticket traffic, except for the checks below.
+
+During cutover or rollback, if a Worker secret changes, repeat the
+[routing check](../../docs/kit/deploy-verify.md#routing-after-a-worker-secret-change)
+before the next step and keep the barrier in place.
 
 1. **Cover every entrance.** Include every hostname and custom domain on the Workers sharing
    the auth database (web, API, identity ticket and MCP), and any public relay into them.
@@ -190,16 +195,17 @@ OAuth and identity-ticket traffic, except for the checks below.
    [WAF Security Events](https://developers.cloudflare.com/waf/analytics/security-events/) when
    those events are available; an App refusal is not proof of an edge block. Wait for in-flight
    requests and relevant jobs to finish and close authenticated streams before proceeding.
-5. **Lift the barrier last.** Keep it in place through routing verification and any required
-   grant retirement. Once the procedure succeeds, resume paused jobs and reopen only routes
-   verified to serve the intended build. Keep fixed-version URLs closed. Disable the zone rule
-   last and keep it saved for rollback. Sign in a test client only after reopening, and only
-   after hosted grants have been retired where required.
+5. **Lift the barrier last.** Keep it in place until the intended builds are serving and any required
+   [hosted grant retirement data checks](../mcp/README.md#retire-hosted-grants) pass. Reopen only
+   verified routes and keep fixed-version URLs closed. Disable the zone rule last and keep it
+   saved for rollback. When following the linked retirement procedure, run its HTTP witness
+   immediately after reopening. Resume paused jobs after the required checks pass.
 
 #### Roll back to v0.25.0
 
 v0.25.0 does not check the session stamp. For a code-only rollback, leave the additive schema
-in place and use the same [edge barrier and drain](#pause-and-drain-the-fleet):
+in place. If retiring hosted grants, [prepare the HTTP witness before the pause](../mcp/README.md#retire-hosted-grants).
+Then use the same [edge barrier and drain](#pause-and-drain-the-fleet):
 
 1. **End sessions before switching Workers.** Follow [End sessions during maintenance](#end-sessions-during-maintenance)
    using the current API App and the same remote D1.
@@ -243,7 +249,8 @@ A maintenance window is one uninterrupted [edge barrier](#pause-and-drain-the-fl
    additional restore in the window. Read the restored generations, but never replace the
    export with one from the restored database. If the bookmark predates `credential_generation`,
    apply that `core` migration and use the initialized generation as the restored value.
-3. **Raise generations.** Match by User ID. Use the higher of the window's exported generation
+3. **Raise generations.** If using hosted MCP, [verify MCP routing and D1](../mcp/README.md#verify-mcp-routing-and-d1)
+   before raising generations. Match by User ID. Use the higher of the window's exported generation
    and any verified upper bound in the recovery record. For an ID absent from the export,
    require a separately verified pre-restore upper bound. Set the generation strictly above
    both the bound and the restored value, within the safe integer range. Keep verified bounds
@@ -261,8 +268,8 @@ A maintenance window is one uninterrupted [edge barrier](#pause-and-drain-the-fl
 5. **Verify and reopen.** Check the written generations and recorded dispositions. Apply the
    schema required by the serving Workers and verify the fleet. If any serving build does not
    check the session stamp, [end all restored sessions](#end-sessions-during-maintenance)
-   before reopening. If using hosted MCP, reopen it only on a build that enforces grant
-   generations. Follow the [reopening step](#pause-and-drain-the-fleet). After reopening, any
+   before reopening. If using hosted MCP, repeat the [routing and D1 check](../mcp/README.md#verify-mcp-routing-and-d1).
+   Follow the [reopening step](#pause-and-drain-the-fleet). After reopening, any
    later restore, including undo, starts a new window and requires a fresh export.
    Keep the cumulative recovery record.
 

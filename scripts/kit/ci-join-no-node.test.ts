@@ -333,7 +333,7 @@ function verify(mode: 'Kit' | 'Product', git: CheckoutIdentity) {
   console.log(`${mode}: no-Node CI join passed with Tooling selected and unselected`)
 }
 
-const omittable = ['example-api', 'example-web', 'mcp-example', 'starter-api', 'starter-web']
+const omittable = readKitRoster(source).omittable
 const omission = (apps: string[]) => JSON.stringify({ version: 1, apps })
 const declaration = join(checkout, OMISSION_FILE)
 const joinArgs = (receipts: string) => [

@@ -3,6 +3,7 @@ title: 'ADR-0028 — Production alerts run on a dedicated Cron Worker watched ex
 status: accepted
 normative: true
 date: 2026-12-04
+amended: 2026-12-04
 axial: false
 related:
   - docs/kit/architecture/adr/0001-primary-axis-packages-compose-apps.md
@@ -11,6 +12,8 @@ related:
   - docs/kit/architecture/adr/0027-product-omits-kit-apps.md
   - docs/kit/observability.md
   - 'go-silex/unkillable-kit#466'
+supersedes_notes: >
+  2026-12-04: Clarified the observable clock and wall-clock limit of D2.
 summary: 'Dedicated production alerts Worker with bounded external heartbeat monitoring'
 ---
 
@@ -60,11 +63,12 @@ as the time input to the Worker evaluator. The existing two-minute ingestion del
 A delayed invocation therefore checks its own window, not a newer window also checked by another invocation.
 The CLI continues to use its actual start time. A skipped slot has no invocation to evaluate it.
 
-After all configured reads and any required Slack post succeed, send one empty HTTPS `POST` to the Product's
-monitor-specific secret URL. No redirects, payload or retry. At send time calculate the budget remaining until
-`scheduledTime + five minutes`. If it is exhausted, fail without sending; otherwise abort the request when that
-remaining budget expires. A timeout, network error or non-`2xx` fails the invocation with a fixed, sanitized
-diagnostic. No ping follows an exception, any evaluator error (even if it posted a confirmed breach from another read),
+After all configured reads and any required Slack post succeed, yield once to the Worker's event loop.
+Then use the Worker's observable clock to calculate the remaining budget until `scheduledTime + five minutes`.
+If the budget is exhausted, fail without sending; otherwise send one empty HTTPS `POST` to the Product's
+monitor-specific secret URL and abort the request when the remaining budget expires. No redirects, payload
+or retry. A timeout, network error or non-`2xx` fails the invocation with a fixed, sanitized diagnostic.
+No ping follows an exception, any evaluator error (even if it posted a confirmed breach from another read),
 or a dry run. A complete, timely run with no breaches does ping. No slot identifier or Kit state is needed.
 
 The Product chooses a service **outside Cloudflare and GitHub** and sets an expected period equal to the Worker
@@ -128,6 +132,12 @@ including its path, is proven redacted. Sanitized application messages alone do 
 ## Consequences and limits
 
 - The external alert reports missing completion evidence, not whether Cron, Analytics, Slack, the network or secret configuration failed. Failure or delay of the independent provider or its channel can exceed the reporting bound.
-- The Worker controls when it sends and stops waiting, not when the provider receives or records an in-flight POST. An arrival-based monitor can treat a late receipt as a newer success or clear an overdue check before its next sweep. The Kit does not promise exact attribution or immutable miss history.
+- The send check is not a strict wall-clock guarantee. Workers' [clock can lag between I/O events](https://developers.cloudflare.com/workers/runtime-apis/performance/#performancenow);
+  yielding does not make the [timer callback's observed time](https://github.com/cloudflare/workerd/blob/v1.20261127.1/src/workerd/io/io-context.c%2B%2B#L1252-L1256)
+  an atomic timestamp for dispatch. Computation or preemption can make a ping start after the wall-clock
+  deadline. It still represents a completed evaluation of that tick's window, not a replay or a substitute for another tick.
+- The Worker also cannot control when the provider receives or records an in-flight POST. An arrival-based
+  monitor can treat a late receipt as a newer success or clear an overdue check before its next sweep.
+  The Kit does not promise exact attribution or immutable miss history.
 - No telemetry backfill, persistent cursor, replay, deduplication of Slack messages, new thresholds, sampling change or expansion of telemetry sources. A heartbeat is evidence about an evaluation, not proof of complete telemetry or uptime.
 - This is not a durable execution. Cron triggers a bounded attempt, never owns it; the heartbeat records completion and reports missing slots, never wakes, retries or resumes an evaluation. No new durable owner under [ADR-0018](./0018-durable-execution-ownership.md).

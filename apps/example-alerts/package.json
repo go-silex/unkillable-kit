@@ -1,0 +1,20 @@
+{
+  "name": "@kit/example-alerts",
+  "version": "0.0.1",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "typecheck": "bun check --no-script --no-pretty -p tsconfig.json",
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
+    "build": "WRANGLER_HIDE_BANNER=true wrangler deploy --dry-run --no-autoconfig --config wrangler.toml --outdir=dist"
+  },
+  "dependencies": {
+    "@kit/production-alerts": "workspace:*"
+  },
+  "devDependencies": {
+    "vitest": "^5.1.2",
+    "wrangler": "^4.169.0"
+  }
+}

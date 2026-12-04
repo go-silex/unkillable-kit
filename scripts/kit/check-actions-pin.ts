@@ -5,6 +5,7 @@
  * a trailing version comment, and one action never drifts to two SHAs. An
  * action path with an empty, `.` or `..` segment or a backslash fails: the
  * runner would resolve another action than the one the rules below compare.
+ * Workflow files under .github/workflows must not declare `pull_request_target`.
  * It also keeps every job that holds write authority on a fresh Bun:
  * `oven-sh/setup-bun` must set `no-cache: true` in a job that mints a token
  * with `actions/create-github-app-token`, or whose effective `permissions`
@@ -111,8 +112,7 @@ function walkYaml(dir: string, output: string[]): void {
 }
 
 /** Parsed once per file, so a parse failure is reported once whichever walk reaches it first. */
-function loadYaml(path: string): Loaded | null {
-  const key = realpathSync(path)
+function loadYaml(path: string, key = realpathSync(path)): Loaded | null {
   const cached = loaded.get(key)
   if (cached !== undefined) return cached
   const file = rel(path)
@@ -235,8 +235,10 @@ function followLocal(value: string, pins: Pin[], counts: Counts, visited: Set<st
   const key = realpathSync(resolved.path)
   if (visited.has(key)) return
   visited.add(key)
-  if (resolved.kind === 'workflow') scanWorkflow(resolved.path, pins, counts, visited)
-  else scanComposite(resolved.path, pins, counts, visited)
+  if (resolved.kind === 'workflow') {
+    const workflow = loadYaml(resolved.path, key)
+    if (workflow) scanWorkflow(workflow, pins, counts, visited)
+  } else scanComposite(resolved.path, pins, counts, visited)
 }
 
 /** Absent `steps` (a reusable-workflow job, a non-composite action) is fine; any other non-list is not. */
@@ -260,10 +262,25 @@ function scanSteps(
   })
 }
 
-function scanWorkflow(path: string, pins: Pin[], counts: Counts, visited: Set<string>): void {
-  const loaded = loadYaml(path)
-  if (!loaded) return
-  const { file, lines, doc } = loaded
+/** Match only event names in the workflow's top-level `on` declaration. */
+function checkWorkflowTrigger(doc: unknown, path: string): void {
+  if (!isMapping(doc)) return
+  const event = 'pull_request_target'
+  const on = doc.on
+  const forbidden = Array.isArray(on)
+    ? on.includes(event)
+    : on === event || (isMapping(on) && Object.hasOwn(on, event))
+  if (forbidden) {
+    report(
+      rel(path),
+      1,
+      `\`${event}\` is not allowed as a workflow trigger. A future exception requires an accepted ADR and an explicit checker change.`,
+    )
+  }
+}
+
+function scanWorkflow(workflow: Loaded, pins: Pin[], counts: Counts, visited: Set<string>): void {
+  const { file, lines, doc } = workflow
   if (!(isMapping(doc) && isMapping(doc.jobs))) {
     report(file, 1, '`jobs` is not a mapping — cannot verify pins')
     return
@@ -498,9 +515,13 @@ function main(): void {
   const visited = new Set<string>()
   for (const path of files) {
     const key = realpathSync(path)
+    const workflow = loadYaml(path, key)
+    if (!workflow) continue
+    // Apply the event policy to discovered workflow paths, even if a local ref reached the file first.
+    checkWorkflowTrigger(workflow.doc, path)
     if (visited.has(key)) continue
     visited.add(key)
-    scanWorkflow(path, pins, counts, visited)
+    scanWorkflow(workflow, pins, counts, visited)
   }
   checkDrift(pins)
   if (files.length === 0) {

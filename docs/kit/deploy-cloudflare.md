@@ -156,7 +156,7 @@ The kit **never** hardcodes which legal CF account is “the” account for all 
 
 ## 2. Bootstrap once (resources + secrets)
 
-Same as before for first-time account setup:
+Follow the [Worker routing check](./deploy-verify.md#routing-after-a-worker-secret-change) for the secret command below.
 
 ```bash
 # Account gate
@@ -173,7 +173,7 @@ bunx wrangler queues create boilerplate-api-demo   # optional
 printf '%s' "$(openssl rand -hex 32)" | bunx wrangler secret put BETTER_AUTH_SECRET --env production
 ```
 
-First production deploy creates Workflow **`boilerplate-api-flow-run`** (`[[env.production.workflows]]` name) — no separate `wrangler` create. Showcase / this Workflow must run on **Workers Paid** (Free = 10 ms CPU/step). Cloudflare **Workflows ≠ Workers for Platforms** (WfP unsupported here).
+The first production deploy creates Workflow **`boilerplate-api-flow-run`** from `[[env.production.workflows]]`. It needs **Workers Paid** (Free: 10 ms CPU/step). Workers for Platforms is not supported here.
 
 Domains: API custom domain on Worker; SPA custom domain on Pages (already used for showcase).
 

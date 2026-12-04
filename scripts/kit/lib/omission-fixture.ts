@@ -28,9 +28,13 @@ export function copyLoader(source: string, tree: string): void {
 export function declareOmission(tree: string, kitCommit: string, apps: string[]): void {
   for (const name of apps) rmSync(join(tree, 'apps', name), { recursive: true, force: true })
   mkdirSync(join(tree, 'config/product'), { recursive: true })
-  const list = apps.map((app) => JSON.stringify(app)).join(', ')
+  const inline = `  "apps": [${apps.map((app) => JSON.stringify(app)).join(', ')}]`
   // Biome's layout: lint in the outer proof reads the file as committed.
-  writeFileSync(join(tree, OMISSION_FILE), `{\n  "version": 1,\n  "apps": [${list}]\n}\n`)
+  const declaration =
+    inline.length <= 100
+      ? `{\n  "version": 1,\n${inline}\n}`
+      : JSON.stringify({ version: 1, apps }, null, 2)
+  writeFileSync(join(tree, OMISSION_FILE), `${declaration}\n`)
   writeFileSync(
     join(tree, 'config/product/inheritance.json'),
     `{ "upstreamCommit": ${JSON.stringify(kitCommit)} }\n`,
