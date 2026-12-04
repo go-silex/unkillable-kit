@@ -14,7 +14,7 @@ Objectif : l’IA accélère, **ne contourne pas** les garde-fous. Même barre q
 | ---------------------------------- | ------------------------------------------------------ | ------------------------------------------------------------------------------------------ |
 | **Fuite de secrets**               | agent lit `.dev.vars` / colle une clé en chat / commit | secrets hors repo · jamais coller de secret dans le prompt · `.gitignore` + secret scan CI |
 | **Code vulnérable confiant**       | auth bypass, IDOR, zip-slip, path traversal R2         | guards + tests sécu + revue par agent indépendant de l’implémentation                      |
-| **Hallucination « c’est safe »**   | claim sans preuve                                      | CI + tests verts = seule preuve ; claim → evidence                                         |
+| **Hallucination « c’est safe »**   | claim sans preuve                                      | CI et tests verts ne suffisent pas : preuve ciblée + revue indépendante (§ 5)              |
 | **Scope creep / dette kit**        | 12 packages vides, Next collé                          | constitution kit-only + review extractibilité                                              |
 | **MCP / tools trop puissants**     | agent avec write prod, delete bulk                     | least privilege · tools scoped · pas de key partagée                                       |
 | **Prompt injection via artefacts** | HTML uploadé / issue GH malveillante lue par agent     | ne pas exécuter aveuglément du contenu user · séparer data/code                            |
@@ -34,14 +34,14 @@ auto-imported there: read `.dev/stack.yml` explicitly.
 | **`docs/kit/README.md`**    | index central des normes, contrats et runbooks                                                                           |
 | **Frame produit**           | `docs/product/*` dans le repo produit                                                                                    |
 | **Skills**                  | utiliser la skill existante (`/code-review`, issue-triage…) plutôt que réinventer                                        |
-| **Hooks**                   | Lefthook : lint/format/typecheck avant commit — **l’IA ne passe pas `--no-verify`**                                      |
+| **Hooks**                   | Lefthook : taille des fichiers, scan de secrets et Biome avant commit ; typecheck dans le gate Root (`validate:full`)    |
 
 Règles dures pour tout agent (humain qui drive l’IA) :
 
 1. Lire frame + AGENTS avant feature non triviale
 2. **Pas** de secrets dans le contexte conversationnel (coller des valeurs)
 3. Vérifier l’[autorisation](../../../AGENTS.md#hard-agent-rules) avant commit et admission. Un accord couvrant la fusion suffit.
-4. **Pas** `--force` / `--hard` / `--amend` publié / `--no-verify`
+4. **Pas** `--force` / `--hard` / `--amend` publié ni contournement des hooks par un agent (§ 4).
 5. Auth, cookies, ACL, R2 paths, zip unpack → **tests + revue par agent indépendant de l’implémentation**
 6. Après changement : `lint` + `typecheck` + `test` (claim done = commandes vertes)
 7. Préférer root-cause fix à un workaround (operator R₁)
@@ -92,7 +92,8 @@ deploy CD             → pull après CI verte
 | Branch protection / merge-on-green   | Sur Free private, merge-on-green est un **process**, pas une protection de branche ; l'accès write peut le contourner ([testing.md](../testing/ops-model.md#merge-residual-github-free-private) § _Merge residual_) |
 | CODEOWNERS (option)                  | auto-request de review sur `auth/`, `mcp/`, `migrations/` — **indisponible sur Free private** (Pro/Team ou repo public) et jamais une review requise sans branch protection                                         |
 
-**Lefthook :** `bun install` → `prepare` appelle `lefthook install` **seulement** si `core.hooksPath` est absent (clone frais) ; le **postinstall** npm de lefthook (`lefthook install -f`, upstream [evilmartians/lefthook#1475](https://github.com/evilmartians/lefthook/issues/1475), ignore la garde v2 hooksPath) ne tourne plus : `trustedDependencies` vaut `[]` dans `package.json`, donc Bun n’exécute aucun script de cycle de vie de dépendance — `prepare` est le seul chemin d’installation. Lefthook reste en devDependency vendored. **Interdit** `git push --no-verify` / `LEFTHOOK=0` sans raison documentée. Ne pas « laisser la CI rattraper ».
+**Lefthook :** `bun install` → seul `prepare` appelle `lefthook install` si `core.hooksPath` est absent. Avec `trustedDependencies: []`, aucun script de dépendance ne tourne, dont le postinstall `lefthook install -f` qui ignore la garde v2 ([evilmartians/lefthook#1475](https://github.com/evilmartians/lefthook/issues/1475)). Lefthook reste en devDependency vendored.
+Jamais de contournement par un agent (`git push --no-verify`, `LEFTHOOK=0`). Exception humaine : urgence et motif écrit dans la PR, jamais pour deny-upstream. Ne pas « laisser la CI rattraper ».
 
 ### 5. Review du code généré par IA
 
@@ -151,8 +152,8 @@ Après l’épuisement d’une revue ou une escalade, l’automatisation normale
 Deux dépôts (le kit et son miroir) numérotent leurs issues et PR chacun de leur côté : un `#N` nu est ambigu.
 
 - **Référence** : toujours `owner/repo#N` (ex. `Roxabi/roxabi-boilerplate-cf#240`, `go-silex/silex-boilerplate#14`) ou une URL complète. Jamais `#N` nu — ni dans le Markdown, ni dans les commentaires, ni dans un commit, ni dans le corps d'une PR.
-- **Commit** : `type(scope): sujet`, le scope nomme un module (`tasks`, `auth`), **pas** un numéro d'issue (un scope `(#<N>)` est refusé, comme tout `#` suivi d'un numéro ailleurs dans l'en-tête, le corps ou le pied). L'issue va en trailer : `Refs: Roxabi/roxabi-boilerplate-cf#240` ou `Closes Roxabi/roxabi-boilerplate-cf#240`. Le hook `commit-msg` (commitlint, règle `no-bare-issue-ref`) rejette tout `#N` nu dans l'en-tête, le corps et le pied.
-- **PR** : le titre suit les mêmes règles (workflow `pr-title.yml`, pas de numéro dans le titre ni le scope) ; `Closes owner/repo#N` dans le corps ferme l'issue au merge (`close-linked-issues.yml` n'agit que sur le dépôt courant).
+- **Commit** : `type(scope): sujet` ; scope = module (`tasks`, `auth`), pas numéro d’issue. Références qualifiées en trailer (`Refs:` ou `Closes`). Le hook `commit-msg` (règle `no-bare-issue-ref` de commitlint) rejette les références nues dans l’en-tête, le corps et le pied.
+- **PR** : `pr-title.yml` vérifie le titre Conventional Commits (scope facultatif, dièse-numéro interdit dans le scope, références nues interdites dans le sujet ; sauf Dependabot et Renovate). Références qualifiées dans le corps. `Closes owner/repo#N` ferme l’issue du dépôt courant au merge (`close-linked-issues.yml`).
 - **Gate fichiers** : `bun run doc:check` échoue sur un `#N` nu dans le Markdown suivi et dans les commentaires/messages du code et de la config.
 - L'historique git n'est jamais réécrit : les anciens commits gardent leurs `#N`.
 

@@ -19,20 +19,20 @@ export default {
 
 The handler classifies the path as Static Assets does (decoded once, repeated slashes collapsed), then decides in this order:
 
-| Request                                                                    | Answer                                                                                    |
-| -------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| No `ASSETS` binding                                                        | The API, for every path: API-only Workers and local `wrangler dev` are unchanged          |
-| `/api`, `/api/*`, `/health` (any case), or an undecodable path             | The API, never the assets or the shell, whatever the `Accept` or `Sec-Fetch-Mode` headers |
-| Another method than `GET`/`HEAD`                                           | JSON 405 with `Allow: GET, HEAD` and `x-request-id`                                       |
-| A file of the build                                                        | The file                                                                                  |
-| A miss under `/assets/`                                                    | The 404, never the shell                                                                  |
-| Another miss: no extension in the last segment, or HTML accepted (`q` > 0) | The shell (`/`)                                                                           |
-| Any other miss                                                             | The 404                                                                                   |
+| Request                                                             | Answer                                                                                    |
+| ------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| No `ASSETS` binding                                                 | The API, for every path: API-only Workers and local `wrangler dev` are unchanged          |
+| `/api`, `/api/*`, `/health` (any case), or an undecodable path      | The API, never the assets or the shell, whatever the `Accept` or `Sec-Fetch-Mode` headers |
+| Another method than `GET`/`HEAD`                                    | JSON 405 with `Allow: GET, HEAD` and `x-request-id`                                       |
+| A file of the build                                                 | The file                                                                                  |
+| A miss under `/assets/`                                             | The 404, never the shell                                                                  |
+| Another miss: no final-segment dot, or `Accept` permits `text/html` | The shell (`/`)                                                                           |
+| Any other miss                                                      | The 404                                                                                   |
 
 - What an API path answers is the API's: JSON errors from the Hono App, Better Auth's own responses under its base path. Routing is not authorization: the API keeps its own checks.
 - HTML responses from the binding get `cache-control: no-cache`, `x-content-type-options`, `x-frame-options` and `referrer-policy`. `shellHeaders` adds Product policy, such as a CSP, and wins on conflict.
-- Outside `/assets/`, requests are fetched without conditional headers: any of them may be HTML, and a 304 would carry the binding's cache policy instead of the shell's. Built files under the prefix keep their 304s.
-- A miss on a dotted path answers `Vary: Accept`, since `Accept` chose between the shell and the 404.
+- Outside `/assets/`, requests are fetched without `If-None-Match` and `If-Modified-Since`: any of them may be HTML, and a 304 would carry the binding's cache policy instead of the shell's. Built files under the prefix keep their 304s.
+- A miss on a dotted path answers `Vary: Accept`, since `Accept` chose between the shell and the 404. Any explicit `text/html` entry counts unless it has `q=0` or a zero-decimal form such as `q=0.0`; there is no general `q` parsing or validation.
 - `isApiPath` and `assetPrefix` override the defaults.
 
 ## Wrangler recipe

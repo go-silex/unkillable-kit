@@ -3,7 +3,7 @@ title: 'ADR-0001 — Primary axis: platform packages compose deployable apps'
 status: accepted
 normative: true
 date: 2026-07-12
-amended: 2026-10-03
+amended: 2026-12-04
 axial: true
 supersedes_notes: >
   2026-10-03: Context line "Dual mission monorepo … future product apps (P1)" is
@@ -14,6 +14,7 @@ supersedes_notes: >
   product family; the product-app example is `apps/<product>-*` and the Test
   forbids a product package under `packages/*`. Wording only; the decision and
   the primary axis are unchanged.
+  2026-12-04: Name the banlist check invoked by the extract dry-run and clarify its scope.
 summary: 'Platform packages compose deployable apps'
 ---
 
@@ -44,7 +45,7 @@ Product-first or deployable-first organization duplicates cross-cutting capabili
 
 - New CF SaaS → new apps under `apps/` in a consumer repository
 - New cross-cutting capability → package when ≥2 call sites or ADR
-- Extract dry-run: no product-share compounds under `packages/**` or `apps/example-*/**`
+- `check-banned-strings`, invoked by the extract dry-run, rejects product-share compounds under `packages/` and carried Kit Apps.
 - Product schemas (e.g. artefacts) live in product apps, not `@kit/db`
 
 ## Anti-pattern signals

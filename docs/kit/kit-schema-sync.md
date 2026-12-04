@@ -71,7 +71,7 @@ If you cloned the dogfood app: run `--adopt` **immediately**, then follow the ex
 | Kit band `0001`–`0999` exhausted                                                                       | **Fail**                                                                                                                                                             |
 | Explicit `--modules` omits a set still listed in `sets` that has catalog ids absent from `modules`     | **Fail** — names those ids; does not write a partial selection                                                                                                       |
 
-Occupied local `NNNN` (including frozen clone domain files): skip that number and append the next free prefix **in 0001–0999**. Product `1000_` files do not occupy kit slots.
+Append after the highest local **0001–0999** prefix (including frozen clone domain files), or start at `0001`. Never fill gaps; prefixes `1000` and up do not count.
 
 Product edits of `apps/example-api/migrations` are forbidden by **zero-edit**, not by this script.
 

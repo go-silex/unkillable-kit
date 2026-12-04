@@ -48,7 +48,7 @@ The gate exists for the _snapshot file_, not for the contract's truth: the contr
 
 | Export                                                                     | Role                                                                                            |
 | -------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| `apiErrorBodySchema`                                                       | The single error envelope (`ApiError` component) mirroring `toApiErrorBody`                     |
+| `errorResponse(description)`                                               | Error response entry using the private `ApiError` schema that mirrors `toApiErrorBody`          |
 | `authErrorResponses` · `validationErrorResponse` · `notFoundErrorResponse` | Reusable 401/403, 400, 404 entries — spread into `responses`                                    |
 | `invalidRequest(message)`                                                  | Per-route validation hook preserving the exact `parseOrThrow` message and `details.fieldErrors` |
 | `securitySchemes`                                                          | `session` (Better Auth cookie) and `apiKey` (org-bound `sk_` bearer)                            |
@@ -59,7 +59,9 @@ A route that enforces a session declares `sessionOnlySecurity` (`sk_` → 403). 
 
 ## `@kit/api-client` stays a generic fetch wrapper
 
-Deliberate, not pending: [`@kit/api-client`](../../packages/api-client/README.md) keeps `fetch` + the kit error envelope + cookie credentials, with no route constants and no generated types. Products own their route paths, and the kit does not ship a second contract surface that could disagree with the spec. A typed client generated from the document is a product-side or later-ADR decision, not a silent dual contract.
+Deliberate, not pending: [`@kit/api-client`](../../packages/api-client/README.md) keeps `fetch` + the kit error envelope + cookie credentials, with no route constants and no generated types.
+Products own their route paths, and the kit does not ship a second contract surface that could disagree with the spec.
+A typed client generated from the document is a product-side or later-ADR decision, not a silent dual contract.
 
 The client distinguishes HTTP responses from transport failures: a non-OK response
 throws `HttpError` with `status`; a kit error envelope with string code and message
@@ -92,10 +94,15 @@ Administration returns Delivery metadata, never content, addresses, display para
 
 Requests reject unknown or repeated query keys and unknown JSON fields; empty-query and `{}` mutation contracts remain exact. Required JSON mutations return the authored `VALIDATION_ERROR` 400 envelope for missing or unsupported media types, not an internal error. Schema field failures retain `details.fieldErrors`; raw unknown-key and cursor failures stay generic.
 
-Lists retain the shared limit and 512-character cursor cap. Registry/effective lists validate their lexical keysets; persisted lists validate safe dates and bounded ASCII ids before querying their independently scoped rows. The full-string identifier and external-Channel grammars, including rejection of `in_app`, are represented in the generated document. Deployment Delivery metadata is one closed object including `orgId`, not an intersection of incompatible closed objects. Localized copy is not restricted to ASCII.
+Lists retain the shared limit and 512-character cursor cap. Registry/effective lists validate their lexical keysets; persisted lists validate safe dates and bounded ASCII ids before querying their independently scoped rows.
+The full-string identifier and external-Channel grammars, including rejection of `in_app`, are represented in the generated document.
+Deployment Delivery metadata is one closed object including `orgId`, not an intersection of incompatible closed objects. Localized copy is not restricted to ASCII.
 
-Inbox content is rendered at read time from API-owned `@kit/i18n` catalogues. Only an exact supported `Accept-Language` value selects that locale; missing, regional, composite or unsupported values use French. Inbox responses declare `Content-Language`, retain `Vary: Accept-Language` and use `Cache-Control: private, no-store`. The root `i18n:check` covers parity within both the API and Web catalogues; the Apps do not have to share the same message keys.
+Inbox content is rendered at read time from API-owned `@kit/i18n` catalogues. Only an exact supported `Accept-Language` value selects that locale; missing, regional, composite or unsupported values use French.
+Inbox responses declare `Content-Language`, retain `Vary: Accept-Language` and use `Cache-Control: private, no-store`.
+The root `i18n:check` covers parity within both the API and Web catalogues; the Apps do not have to share the same message keys.
 
 Approval-source links target the authenticated App route `/app/flows/runs/{runId}` and reuse the existing run view in the active Organization. The existing flows API remains authoritative for read and approval access; the `/admin` entry still requires a Platform actor. No Notifications UI or new approval authority is introduced.
 
-Organization destination endpoints remain S2. In the E3 phase, the API did not emit Notifications, create a service factory, start a Delivery owner or send to a provider.
+List, create, update and delete Organization destinations under `/api/orgs/{orgId}/notification-destinations`.
+In E3, the API did not emit Notifications, create a service factory, start a Delivery owner or send to a provider.

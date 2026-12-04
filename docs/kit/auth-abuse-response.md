@@ -18,12 +18,12 @@ The kit D1 limiter is the **only** Better Auth limiter. `createBetterAuth` pins 
 
 A product mounts Better Auth per the [Better Auth mount contract](./product-consumer-contract.md#better-auth-mount): the organization-route deny, then `throttleBetterAuthRequest` (`@kit/auth/repos/ba-throttle`), then `auth.handler`. Deny by default holds for the **address bucket** only. The e-mail and session-ending sets are kit lists:
 
-- **Exempt:** `GET /api/auth/get-session` and `GET /api/auth/ok`, exact match. Any other method or path variant spends budget.
-- **Address bucket:** every other request, so an endpoint Better Auth or a plugin adds spends it the day it ships.
+- **Exempt:** exact `GET /api/auth/get-session` and `GET /api/auth/ok`.
+- **Address bucket:** every other request reaching the throttle. Organization routes that reach the Better Auth handler return `404` before any throttle charge.
 - **E-mail bucket (kit list):** `POST` to `sign-in/email`, `sign-in/magic-link`, `request-password-reset` and `send-verification-email`. These share one budget per address named in the body. The e-mail is read from the JSON body and lower-cased, as Better Auth does. An unreadable e-mail is a **400** before Better Auth.
-- **Session bucket:** every request that carries a session, except the session-ending `POST`s (kit list: `sign-out`, `revoke-session`, `revoke-sessions`, `revoke-other-sessions`), keyed by the session id. A second session of the same account has its own budget, so it cannot block the owner's password change.
+- **Session bucket:** non-exempt requests that carry a session, except the session-ending `POST`s (kit list: `sign-out`, `revoke-session`, `revoke-sessions`, `revoke-other-sessions`), keyed by the session id. A second session of the same account has its own budget, so it cannot block the owner's password change.
 
-A product that enables another Better Auth plugin gets the address and session buckets on its endpoints. An endpoint that names an account by e-mail (email OTP, for instance) gets the e-mail bucket only once a kit PR adds it to the list.
+New plugin endpoints follow the same rules. An endpoint that names an account by e-mail (e.g. email OTP) gets an e-mail bucket only once a kit PR lists it.
 
 Trusted internal operations instead use `throttleBetterAuthActorRequest` before handling their synthetic request. The caller authenticates a stable actor server-side and separately authorizes the operation; model output and caller-controlled headers are not actor authority. This is not a raw HTTP auth mount. It spends an isolated actor source bucket, not an IP or session bucket, while using the same exemptions and e-mail policy. A shared recipient budget can deny both native and internal requests, regardless of actor. Missing or blank actor identity is rejected.
 
@@ -36,17 +36,17 @@ Across a window boundary, a client may briefly send up to **~2×** the configure
 
 ### Defaults (code constants)
 
-| Surface                                            | Typical key                                                                                                | Limit / window                         |
-| -------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- | -------------------------------------- |
-| Better Auth, any request but the two session reads | `ba-auth:{ip}` (IPv4 address or normalized IPv6 /64) · `ba-auth:no-platform-ip` without a platform address | 20 / 15 min                            |
-| Better Auth, trusted internal actor                | `ba-auth-actor:{actorId}`                                                                                  | 20 / 15 min, per server-verified actor |
-| Better Auth, e-mail sign-in / mail sends           | `ba-auth-email:{sha256(lower-cased e-mail)}`                                                               | 20 / 15 min, shared by the 4 paths     |
-| Better Auth, session holder                        | `ba-auth-session:{sessionId}`, one budget per session, not per account                                     | 20 / 15 min                            |
-| Admin create user                                  | `admin-user-create:{actor}`                                                                                | 20 / 1 h                               |
-| Invite create                                      | `invite-create:{orgId}`                                                                                    | 20 / 1 h                               |
-| Invite accept                                      | `invite-accept:ip:{ip}` · `invite-accept:sub:{subject}` without a platform address                         | 30 / 1 h                               |
-| API key mint                                       | `mint:{subject}`                                                                                           | (see me.ts)                            |
-| Demo email / feedback                              | subject keys                                                                                               | (see routes)                           |
+| Surface                                  | Typical key                                                                                             | Limit / window                         |
+| ---------------------------------------- | ------------------------------------------------------------------------------------------------------- | -------------------------------------- |
+| Better Auth, address bucket              | `ba-auth:{ip}` (IPv4 address or normalized IPv6 /64) · `ba-auth:no-platform-ip` without a valid address | 20 / 15 min                            |
+| Better Auth, trusted internal actor      | `ba-auth-actor:{actorId}`                                                                               | 20 / 15 min, per server-verified actor |
+| Better Auth, e-mail sign-in / mail sends | `ba-auth-email:{sha256(lower-cased e-mail)}`                                                            | 20 / 15 min, shared by the 4 paths     |
+| Better Auth, session holder              | `ba-auth-session:{sessionId}`, one budget per session, not per account                                  | 20 / 15 min                            |
+| Admin create user                        | `admin-user-create:{actor}`                                                                             | 20 / 1 h                               |
+| Invite create                            | `invite-create:{orgId}`                                                                                 | 20 / 1 h                               |
+| Invite accept                            | `invite-accept:ip:{ip}` · `invite-accept:sub:{subject}` without a platform address                      | 30 / 1 h                               |
+| API key mint                             | `mint:{subject}`                                                                                        | (see me.ts)                            |
+| Demo email / feedback                    | subject keys                                                                                            | (see routes)                           |
 
 Better Auth limits are kit constants (`BA_THROTTLE_LIMIT`, `BA_THROTTLE_WINDOW_MS` in `@kit/auth/repos/ba-throttle`): tighten them through a kit PR or a Cloudflare edge rule, per the [mount contract](./product-consumer-contract.md#better-auth-mount). The others are constants in `apps/example-api` (no env overrides in this epic).
 
@@ -100,19 +100,21 @@ GET /api/admin/audit-events?limit=50&cursor=
 
 ### Residual risk: best-effort write
 
-Audit insert runs **after** the domain mutation. If audit write fails, the domain change stays committed and a structured log is emitted:
+Example API `appendAudit` failures leave completed mutations committed and log:
 
 ```json
 { "level": "error", "msg": "audit_append_failed", "action": "...", "requestId": "..." }
 ```
 
-Alert on elevated `audit_append_failed` rate. Full outbox / SIEM is out of scope.
+Alert on elevated `audit_append_failed` rates. Kit account enable/disable and notification destination creation/deletion batch mutations with audit. Full outbox / SIEM is out of scope.
 
 ## Response playbook
 
 Run the SQL of this playbook from the product API app as `bunx wrangler d1 execute <db> --remote --env <env> --command "<sql>"`, as the [rollback runbook](./deploy-cloudflare.md) does. Without `--remote`, wrangler queries the local `.wrangler` database and still reports success.
 
-1. **Identify spray** — 429 spikes on auth; note `cf-connecting-ip` / client IP. The 429 log carries `{code, status}` only, so read the live Better Auth buckets in D1: `SELECT bucket_key, count, window_start_ms FROM rate_limit_buckets WHERE bucket_key LIKE 'ba-auth%' AND window_start_ms > unixepoch() * 1000 - 900000 ORDER BY count DESC LIMIT 50`. The filter keeps the current window: `900000` is `BA_THROTTLE_WINDOW_MS` (15 minutes), so change it with that constant. Rows of an older window are expired; the hourly purge deletes them. A full `ba-auth:no-platform-ip` means requests arrive without a platform address (off Cloudflare).
+1. **Identify spray** — on auth 429 spikes, note `cf-connecting-ip`. The log has only `{code, status}`; query live D1 buckets:
+   `SELECT bucket_key, count, window_start_ms FROM rate_limit_buckets WHERE bucket_key LIKE 'ba-auth%' AND window_start_ms > unixepoch() * 1000 - 900000 ORDER BY count DESC LIMIT 50`.
+   The cutoff excludes older windows; match `900000` to `BA_THROTTLE_WINDOW_MS` (15 minutes). A full `ba-auth:no-platform-ip` means missing, blank or invalid `cf-connecting-ip`; check ingress.
 2. **Confirm limits** — the same IPv4 address or IPv6 /64 should share a D1 counter across isolates (if not, check D1 binding / migration applied). IPv4 addresses behind the same NAT also share a counter. One account locked out of sign-in from many addresses points at its `ba-auth-email:` row; one session locked out points at its `ba-auth-session:` row. `ba-auth-email:` keys are hashes, so compute the lower-case hex SHA-256 of the lower-cased e-mail to find one.
 3. **Inspect audit** — `GET /api/admin/audit-events` with a **super_admin session cookie** (not an API key) for create-user, role, invite, first_login anomalies.
 4. **Contain** — turn off `ALLOW_PUBLIC_SIGNUP` and disable the affected account. Disable and password reset revoke sessions (`revokeSessionsOnPasswordReset: true` for reset). Both, plus signed-in password changes, retire earlier hosted MCP grants; re-enable does not restore them. To retire grants and end web sessions, see [Retire hosted grants](../../packages/mcp/README.md#retire-hosted-grants). Revoke API keys separately. Send the set-password link (`POST /api/admin/users/<user-id>/resend-welcome`) last.

@@ -3,7 +3,7 @@ title: 'ADR-0021 — Installations Slack et Channel de notifications'
 status: accepted
 normative: true
 date: 2026-10-22
-amended: 2026-11-14
+amended: 2026-12-04
 axial: false
 related:
   - AGENTS.md
@@ -22,19 +22,21 @@ related:
   - 'Roxabi/roxabi-boilerplate-cf#461'
   - 'Roxabi/roxabi-boilerplate-cf#462'
 summary: 'Slack installations, User links and notification Channel'
+supersedes_notes: >
+  2026-12-04: Composition Slack, colonnes des destinations et résolution DM alignées sur le code.
 ---
 
 # ADR-0021 — Installations Slack et Channel de notifications
 
 Le Kit fournit `@kit/slack` pour connecter une Organization à un workspace Slack, lier les Users et envoyer des notifications sans recopier OAuth, OIDC ou le stockage de credentials dans chaque App. Le Package cache ces mécanismes derrière une interface serveur ; l’App conserve ses routes, ses accès, ses Notification types et ses Durable owners.
 
-Contrat accepté le 2026-10-22, dont `jose` direct, la conservation du token chiffré désactivé en cas de déconnexion indéterminée, les Organization destinations indépendantes du nombre de Users et le Workflow complet par Delivery. Le dépôt ne contient pas de `packages/slack` : les interfaces et parcours ci-dessous sont une cible, pas une implémentation ni une preuve fournisseur ou de déploiement.
+Contrat accepté le 2026-10-22 : `jose` direct, token chiffré désactivé conservé si la déconnexion est indéterminée, destinations indépendantes du nombre de Users et un Workflow complet par Delivery. Le dépôt contient `packages/slack` ; sa présence ne prouve ni le parcours fournisseur ni le déploiement.
 
-Amendment 2026-11-14: absent-code specifications linked below are non-normative design notes; the decisions remain binding.
+Amendment 2026-11-14: the linked design notes are non-normative; the decisions remain binding.
 
 ## Amendement accepté — mention d’un User (go-silex/unkillable-kit#421)
 
-Statut `accepted` le 2026-12-01. Il ne change ni les DM ni les Organization destinations du contrat accepté. L’implémentation reste go-silex/unkillable-kit#424, bloquée par go-silex/unkillable-kit#419.
+Statut `accepted` le 2026-12-01, sans changement du contrat DM ou des destinations existantes. Le Package implémente la mention (go-silex/unkillable-kit#424) ; l’App d’exemple n’en demande pas dans ses envois.
 
 Une Organization destination peut nommer un User par une mention Slack réelle. C’est une capacité du Kit. L’entrée du Channel porte la référence User stable de l’App, relue dans la tentative. Un identifiant Slack issu d’un checkpoint antérieur n’est pas une adresse.
 
@@ -78,7 +80,7 @@ Scopes bot : `chat:write`, `chat:write.public`, `channels:read`, `groups:read`, 
 
 ## Contrat public
 
-Ces signatures spécifient l’interface à implémenter, pas un Package déjà livré. La racine est serveur uniquement. Le browser utilise les routes App, jamais ce Package ou son schéma.
+Le Package expose ces interfaces côté serveur. Le browser utilise les routes App, jamais ce Package ou son schéma.
 
 ### Racine `@kit/slack`
 
@@ -120,9 +122,9 @@ Aucun champ Slack n’est imposé au cœur ; tous les imports de `@kit/notificat
 
 Preflight and result details: [non-normative design note](../design-notes/0021-slack.md#préflight-et-résultats).
 
-| Préflight / résultat   | Traitement                                                                                                                                                                                                                                                                                                                                        |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `resolveUser → linked` | Préflight App `ready`, génération courante et `target:{kind:'user',user}` où `user` vient d’être relu côté App. Le `slackUserId` retourné n’est ni un checkpoint d’autorisation ni l’adresse d’un prochain POST : `postMessage` revalide l’identité courante. `unmapped` → `unavailable` ; erreur transitoire → `retryable`, pas « aucun match ». |
+| Préflight / résultat   | Traitement                                                                                                                                                                                                                                 |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| DM sans identité Slack | L’App passe le User relu et la génération courante au Channel. `postMessage` résout l’identité avant le DM. Si elle est introuvable, l’App traduit `permanent/identity_unavailable` en `skipped`. Une panne transitoire reste `retryable`. |
 
 Le Workflow reçoit la référence stable `{orgId,kind:'user'|'organization',id}` de la Delivery, pas ce grand input ni un token. **Dans le callback de chaque tentative du step d’envoi, y compris retry natif**, l’App relit le User/email/emailVerified et les accès/règles courants, puis appelle le Channel ; Slack résout/revalide l’identité dans ce même chemin juste avant DM. Un résultat d’adresse, permission ou email obtenu dans un ancien step/checkpoint ne peut pas être réutilisé pour envoyer. En revanche, une reprise de persistance après un step d’envoi réussi ne doit pas reconstruire/réémettre cet effet réussi.
 
@@ -152,7 +154,7 @@ Pas de FK vers User, membership, source Product ou table notifications : les FKs
 
 ### Configuration des Organization destinations : un seul propriétaire
 
-`@kit/notifications/schema` possède `kit_notification_destinations(org_id,channel,external_id,selector,…)`. Slack n’a **pas** de seconde table de destinations/sélecteurs.
+`@kit/notifications/schema` possède `kit_notification_destinations(org_id,channel,external_id,selector_kind,selector_value,…)`. `selector` est recomposé dans le DTO. Slack n’a **pas** de seconde table.
 
 - Pour `channel='slack'`, `external_id = JSON.stringify(['slack',installationId,slackChannelId])`. Tuple déterministe, sans credential ou génération ; la génération est résolue courante à chaque tentative.
 - Une ligne = une adresse et un sélecteur type/catégorie/`*`, avec UNIQUE `(org_id,channel,external_id)` : plusieurs destinations distinctes sont possibles, pas plusieurs subscriptions de la même adresse. Un changement de sélecteur remplace celui de cette adresse.
@@ -424,7 +426,7 @@ Audit listable au `super_admin` seulement. Le bypass org actuel est un log conso
 | Identité email — finding High      | Amorcer hint frais `e→S1`, changer seulement l’email Slack de S1 et attribuer `e` à S2 sans changer App/fingerprint/génération ; S1 reste actif et son POST accepterait. Avant DM, `users.info(S1)` invalide le hint : aucun POST S1, au plus un lookup courant, seul S2 validé peut recevoir. Couvrir TTL 300000 ms/expiration, email absent, team/bot/deleted, 429/timeout sans POST et sans fallback panne ; retry natif après ancien checkpoint doit recharger User et revalider dans le step d’envoi.                          |
 | Auth indéterminée — finding Medium | Injecter `invalid_auth` sur `users.info`, lookup, DM et `auth.revoke` avec token encore valide depuis IP autorisée : CAS `disconnecting/auth_indeterminate`, chiffré inchangé et lisible avec son AAD, aucun nouvel envoi/refresh/retry autonome ; audit/UI sans claim remote-revoked. Après correction IP, l’admin peut appeler `auth.revoke` avec ce même credential puis l’effacer après confirmation ; réponse tardive ancienne génération sans impact nouvelle. Comparer `token_revoked` prouvé et ses reason/audit distincts. |
 
-Ces preuves d’intégration restent à obtenir à l’implémentation. L’acceptation du contrat et les contrôles documentaires E0 ne prouvent pas une exécution Slack ou Workflow déployée.
+Les preuves d’intégration ci-dessus restent requises. Ni l’acceptation du contrat ni les contrôles E0 ne prouvent un déploiement Slack ou Workflow.
 
 ## Références
 

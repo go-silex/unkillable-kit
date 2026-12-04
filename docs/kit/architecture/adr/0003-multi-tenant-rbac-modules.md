@@ -3,7 +3,7 @@ title: 'ADR-0003 — Multi-tenant organization, platform RBAC, dual-level module
 status: accepted
 normative: true
 date: 2026-07-17
-amended: 2026-11-25
+amended: 2026-12-04
 axial: false
 consensus: (archived operator notes)
 supersedes_notes: >
@@ -22,6 +22,8 @@ supersedes_notes: >
   contract migration once no consumer reads the table.
   2026-11-25: D8 accepts an Organization chosen by the server for a route; a path or
   X-Org-Id naming another one is still a 403 mismatch (ADR-0026 D2).
+  2026-12-04: D7 and D8 incorporate the audited super-admin bypass and the server
+  Organization selection already accepted in ADR-0025 and ADR-0026.
 summary: 'Organization tenancy, platform RBAC and dual-level modules'
 ---
 
@@ -123,12 +125,17 @@ End users consume effective modules according to their role grants.
 ```text
 can(user, org, module, op) =
   org.status = active
-  AND membership active (or route-level super_admin flag)
+  AND (
+    (active membership AND role_grant_allows(role_key, module, op))
+    OR explicit audited super_admin support bypass (D9)
+  )
   AND platform_modules.available
   AND organization_modules.enabled
-  AND role_grant(role_key, module, op)   -- per-org role-module grants
-  AND (op ≠ write OR grant allows write)
 ```
+
+In the membership branch, a write requires a write grant. The support branch bypasses
+membership and its grant, not the active Organization, platform availability or org
+enablement checks (ADR-0025 and ADR-0026).
 
 `kit_modules` was migrated to `platform_modules` (`enabled` → `available`) by the `core` catalog id `rbac_modules`. No Kit App writes or reads it.
 The table stays: consumer code may still read it through `@kit/auth/repos/modules`, and a D1 drop is irreversible.
@@ -138,11 +145,13 @@ Implementation: `apps/example-api/src/services/modules.ts` and `apps/example-api
 
 ### D8 — Org context on requests
 
-The SPA keeps its selected org client-side. Authorization prefers an explicit org id in the
-path, otherwise a validated `X-Org-Id` header; there is no Better Auth active-org fallback.
-The Better Auth `set-active` route is denied along with the other organization routes (D10).
-A mismatch is 403, never a silent wrong-tenant write. Every tenant data query is scoped to
-the organization and fails closed.
+The SPA keeps its selected org client-side. Authorization uses the route's `orgId` path
+parameter, otherwise a validated `X-Org-Id` header; if both are supplied, they must agree.
+A guard may instead use an Organization chosen explicitly by the server for that route,
+not as a fallback. A path or header naming another Organization is a 403 mismatch, never a
+silent switch (ADR-0026 D2). There is no Better Auth active-org fallback; the Better Auth
+`set-active` route is denied along with the other organization routes (D10).
+Every tenant data query is scoped to the organization and fails closed.
 
 **Kennel exemption (M-10):** Dogfood `demo_items` / `demo_notes` / demo uploads are
 **subject-owned**. They MUST NOT take an `organization_id` column or `requireOrgContext` —

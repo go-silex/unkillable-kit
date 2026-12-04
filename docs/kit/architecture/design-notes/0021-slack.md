@@ -85,9 +85,19 @@ export type SlackAddress =
   | Readonly<{ kind: 'channel'; slackChannelId: string }>
   | Readonly<{ kind: 'user'; user: SlackUser }>
 export type SlackReceipt = Readonly<{ channelId: string; ts: string }>
+type SlackAppUser = SlackUser & Readonly<{ name: string | null }>
+type SlackMentionInput = SlackInstallationRef & Readonly<{
+  channelId: string
+  userId: string
+  readAppUser: (input: Readonly<{ orgId: string; userId: string }>) => Promise<SlackAppUser | null>
+  text: string
+  link: Readonly<{ href: string; label: string }>
+  allowedAppOrigins: readonly string[]
+}>
 export type SlackAuditEvent = Readonly<{
   action: 'slack.connected' | 'slack.disconnect_requested' | 'slack.disconnected' |
     'slack.revoked' | 'slack.auth_disabled' | 'slack.user_linked' | 'slack.user_unlinked'
+    | 'slack.user_mentioned' | 'slack.mention_unavailable'
   orgId: string
   installationId: string
   actorUserId: string | null
@@ -143,6 +153,7 @@ export type Slack = Readonly<{
   postMessage(input: SlackInstallationRef & Readonly<{
     address: SlackAddress; message: SlackMessage
   }>): Promise<SlackOutcome<SlackReceipt>>
+  mentionOnChannel(input: SlackMentionInput): Promise<SlackOutcome<SlackReceipt>>
 }>
 export declare function createSlack(options: SlackOptions): Slack
 ```
@@ -151,7 +162,7 @@ export declare function createSlack(options: SlackOptions): Slack
 
 ```ts
 import type { Channel } from '@kit/notifications'
-import type { Slack, SlackAddress, SlackMessage } from '@kit/slack'
+import type { Slack, SlackAddress, SlackMessage, SlackUser } from '@kit/slack'
 
 export type SlackNotificationContent = Readonly<{
   message: SlackMessage
@@ -165,10 +176,23 @@ export type SlackNotificationDelivery = Readonly<{
   target: SlackAddress
   message: SlackNotificationContent
 }>
+export type SlackOrganizationMention = Readonly<{
+  kind: 'organization-mention'
+  orgId: string
+  deliveryId: string
+  installationId: string
+  generation: number
+  channelId: string
+  userId: string
+  text: string
+  link: Readonly<{ href: string; label: string }>
+}>
 export declare function createSlackNotificationChannel(options: Readonly<{
-  slack: Pick<Slack, 'postMessage'>
+  slack: Pick<Slack, 'postMessage'> & Partial<Pick<Slack, 'mentionOnChannel'>>
   allowedAppOrigins: readonly string[]
-}>): Channel<SlackNotificationDelivery>
+  readAppUser?: (input: Readonly<{ orgId: string; userId: string }>) =>
+    Promise<(SlackUser & Readonly<{ name: string | null }>) | null>
+}>): Channel<SlackNotificationDelivery | SlackOrganizationMention>
 export declare function escapeSlackText(text: string): string
 ```
 
@@ -179,7 +203,7 @@ export declare function escapeSlackText(text: string): string
 | `slack_installations`      | `id` PK ; `org_id NOT NULL UNIQUE`, `team_id NOT NULL UNIQUE` ; `team_name`, `app_id`, `bot_user_id`, `granted_scopes_json` ; `status active/revoked/disconnecting`, `status_reason NULL` dans les valeurs de `SlackInstallationStatusReason` ; `generation INTEGER NOT NULL` ; `token_ciphertext_json NULL` ; `created_at`, `updated_at` epoch ms. UNIQUE `(id,org_id)` ; `active` implique chiffré présent et reason null ; `disconnecting` implique chiffré conservé et reason `auth_indeterminate` ou `revocation_requested`. |
 | `slack_user_links`         | PK `(installation_id,org_id,user_id)` ; `team_id`, `issuer`, `subject`, `slack_user_id`, `created_at`, `updated_at` ; FK composite installation/org. Aucun email ou token OIDC.                                                                                                                                                                                                                                                                                                                                                   |
 | `slack_email_matches`      | PK `(installation_id,org_id,user_id)` ; `generation`, `email_fingerprint`, `slack_user_id`, `resolved_at` ; FK composite installation/org. Hint positif seulement, TTL maximal 300 000 ms, jamais preuve durable d’identité ; revalidation Slack avant chaque tentative DM même avant expiration.                                                                                                                                                                                                                                 |
-| `slack_oauth_transactions` | `state_hash` PK ; `purpose`, `org_id`, `user_id`, `session_binding_hash`, `created_at`, `expires_at`, `nonce_hash NULL`, `installation_id NULL`, `generation NULL`, `expected_team_id NULL`. Pour `user_link`, ces dernières coordonnées et nonce sont obligatoires. Consommation atomique delete/returning ou CAS équivalent.                                                                                                                                                                                                    |
+| `slack_oauth_transactions` | `state_hash` PK ; `purpose`, `org_id`, `user_id`, `session_binding_hash`, `created_at`, `expires_at`, `nonce_hash NULL`, `installation_id NULL`, `generation NULL`, `expected_team_id NULL`, `consumed_at NULL` (epoch ms). Pour `user_link`, coordonnées et nonce obligatoires. Consommation par CAS sur `consumed_at`.                                                                                                                                                                                                          |
 
 ## Ciphertext
 
@@ -210,18 +234,20 @@ type SlackTokenCiphertext = Readonly<{
 
 | Route générique                                                      | Entrée                                 | Sortie                                                                                                           |
 | -------------------------------------------------------------------- | -------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| `GET /api/orgs/{orgId}/notification-destinations`                    | `limit?,cursor?`                       | Page de `{id,channel,externalId,selector,createdAt,updatedAt}`.                                                  |
+| `GET /api/orgs/{orgId}/notification-destinations`                    | `limit?,cursor?`                       | Page de `{id,orgId,channel,externalId,selector,createdAt,updatedAt,available}`.                                  |
 | `POST /api/orgs/{orgId}/notification-destinations`                   | `{channel,externalId,selector}` strict | 201 `{destination,requestId}`, même DTO. Pour Slack, `externalId` est exactement le tuple JSON défini plus haut. |
 | `PUT /api/orgs/{orgId}/notification-destinations/{destinationId}`    | `{selector}` strict                    | 200 `{destination,requestId}`, même DTO ; identité canal/installation immuable.                                  |
 | `DELETE /api/orgs/{orgId}/notification-destinations/{destinationId}` | Aucun body                             | 200 `{ok:true,requestId}`.                                                                                       |
 
+`orgId` figure dans la réponse, mais pas dans le schéma OpenAPI.
+
 ## Préflight et résultats
 
-| Préflight / résultat                                                   | Traitement                                                                                                   |
-| ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| User sans correspondance, installation inactive, destination supprimée | Le service App écrit `skipped` **avant** Channel. Aucun quatrième résultat ou faux `sent`.                   |
-| Slack accepte le POST                                                  | `sent` signifie acceptation transport, pas lecture/réception finale par le User.                             |
-| Succès rendu invalide                                                  | Aucun POST ; `permanent/payload_invalid`. Le renderer App et son catalogue restent propriétaires du contenu. |
+| Préflight / résultat            | Traitement                                                                                                                                                 |
+| ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Identité ou destination absente | App : `skipped` si User, installation active ou destination manque. Sans match Slack : Channel `permanent/identity_unavailable` sans POST → App `skipped`. |
+| Slack accepte le POST           | `sent` signifie acceptation transport, pas lecture/réception finale par le User.                                                                           |
+| Succès rendu invalide           | Aucun POST ; `permanent/payload_invalid`. Le renderer App et son catalogue restent propriétaires du contenu.                                               |
 
 ## Exports
 
@@ -229,7 +255,7 @@ type SlackTokenCiphertext = Readonly<{
 | ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `.`               | `createSlack` et types ci-dessus, serveur uniquement ; aucune route Hono ni import App.                                                                                                                                                       |
 | `./schema`        | `slackInstallations`, `slackUserLinks`, `slackOAuthTransactions`, `slackEmailMatches`, agrégat `slackDrizzleSchema` ; `SlackInstallationRow`, `SlackUserLinkRow`, `SlackOAuthTransactionRow`, `SlackEmailMatchRow` dérivés de `$inferSelect`. |
-| `./notifications` | `createSlackNotificationChannel`, `escapeSlackText`, `SlackNotificationDelivery`, `SlackNotificationContent`.                                                                                                                                 |
+| `./notifications` | `createSlackNotificationChannel`, `escapeSlackText`, `SlackNotificationDelivery`, `SlackNotificationContent`, `SlackOrganizationMention`.                                                                                                     |
 
 ## Classification des tentatives
 
@@ -241,7 +267,7 @@ type SlackTokenCiphertext = Readonly<{
 | `channel_not_found`, `is_archived`, `not_in_channel`, `restricted_action`, `no_permission`, User invalide | `permanent/destination_invalid`, Delivery `failed` et diagnostic destination ; pas de révocation globale/join automatique. Invalidation email seulement selon contrat ciblé. |
 | `missing_scope`                                                                                           | `permanent/missing_scope`, configuration/réinstallation ; pas une révocation.                                                                                                |
 | `invalid_blocks`, `invalid_arguments`, `no_text`, rendu invalide                                          | `permanent/payload_invalid`, zéro réseau si rejet local ; pas de retry du même payload malformé.                                                                             |
-| `users_not_found` au matching                                                                             | `ok(unmapped)` puis `skipped` avant Channel, pas une panne provider.                                                                                                         |
+| `users_not_found` au matching                                                                             | `ok(unmapped)` en interne ; pour un DM, le Channel retourne `permanent/identity_unavailable`, traduit en `skipped` par l’App. Ce n’est pas une panne provider.               |
 | 2xx invalide ou receipt manquante                                                                         | `retryable/invalid_response`, jamais `sent`.                                                                                                                                 |
 | Autre 4xx/code inconnu                                                                                    | `permanent/provider_error`, code filtré ou `unknown_error`, diagnostic visible ; pas de boucle infinie ou `skipped` silencieux.                                              |
 
@@ -265,13 +291,13 @@ type SlackTokenCiphertext = Readonly<{
 
 ## Préconditions
 
-| Précondition / résultat | Contrat                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Session                 | `sessionId` est lu côté serveur Better Auth ; `userId` est celui de cette session pour une liaison. Aucun User ID browser/state ne remplace cette autorité. L’App vérifie session, Organization active, membership et capability avant l’opération HTTP.                                                                                                                                                                                                                                                                                                                        |
-| Installation            | Predicates/CAS sur `(orgId,installationId,generation)` ; référence absente/périmée → `installation_unavailable`. Un ID seul ne donne aucune autorité cross-org.                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| Temps/réseau            | `now()` et données persistées en epoch **ms** ; JWT et `retryAfterSeconds` en **secondes**. Requêtes avec timeout 10 s, hôtes/endpoints fixes et `redirect:'error'`. Aucun claim/paramètre client ne choisit une URL de fetch.                                                                                                                                                                                                                                                                                                                                                  |
-| Erreurs                 | Erreurs attendues dans `SlackOutcome` ; `providerCode` filtré `[a-z0-9_]{1,64}` ou `unknown_error`, jamais texte/corps provider/email/token. Erreurs DB/programming inattendues restent exceptions, pas succès/permanence métier devinée.                                                                                                                                                                                                                                                                                                                                       |
-| Effets                  | `resolveUser` ne crée ni Notification ni Delivery ; `postMessage` ne choisit pas le User d’App ni une règle. Pour `kind:'user'`, il reçoit le User App courant, résout/revalide lui-même l’identité immédiatement avant `conversations.open`/POST ; un `slackUserId` issu d’un ancien préflight n’est pas accepté comme adresse autoritaire. Identité devenue indisponible après préflight → `permanent/identity_unavailable`, aucun POST ; sinon le bot de l’installation poste vers l’identité courante validée. `ts` reste une string receipt, pas une preuve d’idempotence. |
+| Précondition / résultat | Contrat                                                                                                                                                                                                                                                                                                                                                                            |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Session                 | `sessionId` est lu côté serveur Better Auth ; `userId` est celui de cette session pour une liaison. Aucun User ID browser/state ne remplace cette autorité. L’App vérifie session, Organization active, membership et capability avant l’opération HTTP.                                                                                                                           |
+| Installation            | Predicates/CAS sur `(orgId,installationId,generation)` ; référence absente/périmée → `installation_unavailable`. Un ID seul ne donne aucune autorité cross-org.                                                                                                                                                                                                                    |
+| Temps/réseau            | `now()` et données persistées en epoch **ms** ; JWT et `retryAfterSeconds` en **secondes**. Requêtes avec timeout 10 s, hôtes/endpoints fixes et `redirect:'error'`. Aucun claim/paramètre client ne choisit une URL de fetch.                                                                                                                                                     |
+| Erreurs                 | Erreurs attendues dans `SlackOutcome` ; `providerCode` filtré `[a-z0-9_]{1,64}` ou `unknown_error`, jamais texte/corps provider/email/token. Erreurs DB/programming inattendues restent exceptions, pas succès/permanence métier devinée.                                                                                                                                          |
+| Effets                  | `resolveUser` ne crée ni Notification ni Delivery. `postMessage` ne choisit ni règle ni User App : pour `kind:'user'`, l’App fournit le User courant, pas un `slackUserId` de préflight. Le bot de l’installation résout/revalide avant `conversations.open`/POST. Sans identité : `permanent/identity_unavailable`, aucun POST. Reçu `ts` : string, pas une preuve d’idempotence. |
 
 ## Validation OIDC
 
@@ -292,7 +318,7 @@ type SlackTokenCiphertext = Readonly<{
 | -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Liaison OIDC   | Prioritaire même si emails différents. Un échec DM ne permet jamais un fallback email vers une autre personne ; délier/relier explicitement.                                                                                                                                                                                                                                                                                                                                                   |
 | Sans liaison   | User persisté fourni par App après guards ; `emailVerified===true`, email non vide, normalisation `trim().toLowerCase()` actuelle de `@kit/auth`, sans heuristique alias/Gmail/domaine.                                                                                                                                                                                                                                                                                                        |
-| Lookup courant | `users.lookupByEmail` avec bot de l’installation ; vérifier `user.id`, `team_id` attendu, `deleted:false`, `is_bot:false`, `is_app_user:false` et `profile.email` normalisé égal à l’email App courant vérifié. Réponse absente/incomplète n’autorise aucun DM. `users_not_found` couvre aussi désactivé → `unmapped` puis `skipped` au préflight. Réseau/429 reste `retryable`.                                                                                                               |
+| Lookup courant | `users.lookupByEmail` avec le bot de l’installation : vérifier `user.id`, `team_id` attendu, `deleted:false`, `is_bot:false`, `is_app_user:false` et `profile.email` normalisé égal à l’email App vérifié courant. Réponse absente/incomplète : aucun DM. `users_not_found` (aussi User désactivé) → `unmapped` ; réseau/429 → `retryable`.                                                                                                                                                    |
 | Cache-hint     | Positif, installation/org/User + génération et SHA-256 du tuple `(orgId,installationId,userId,emailNormalisé)` ; TTL **5 min maximum** depuis `resolved_at`, date future/expirée invalide. Le fingerprint reste une donnée personnelle et ne constate **pas** un changement d’email côté Slack. Même un hint frais ne peut autoriser un POST sans revalidation fournisseur courante. Changement email App/perte de vérification/réinstallation invalide le hint ; aucun cache négatif durable. |
 | Déliaison      | Supprimer liaison explicite **et** cache du User courant, puis matching email de nouveau possible. Aucun `auth.revoke` sur le bot ; audit `slack.user_unlinked`. Ce n’est pas un opt-out Slack.                                                                                                                                                                                                                                                                                                |
 
