@@ -7,6 +7,7 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 - Products can opt in to a dedicated [production alerts Worker](docs/kit/observability.md#production-alerts)
   with an external heartbeat for missed evaluations (go-silex/unkillable-kit#466).
   Existing GitHub scheduling stays in place until the Worker is qualified and the production sender is switched.
+- The secret scan requires the Kit detector configuration to be a regular file before starting.
 
 ### Documentation
 
