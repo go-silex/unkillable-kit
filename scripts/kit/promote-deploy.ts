@@ -48,6 +48,7 @@
  */
 import { spawnSync } from 'node:child_process'
 import { appendFileSync, lstatSync } from 'node:fs'
+import { constants } from 'node:os'
 import { join } from 'node:path'
 import {
   checkDeployGate,
@@ -376,27 +377,17 @@ function reportCheck(findings: GateFinding[]): void {
 
 function runActionlint(root: string, files: readonly string[]): void {
   if (files.length === 0) refuse('actionlint was not given any workflow file')
-  const script = join(import.meta.dirname, 'actionlint-check.ts')
-  const config = join(import.meta.dirname, '../../config/kit/bunfig.gates.toml')
-  const r = spawnSync(
-    process.execPath,
-    [
-      '--no-env-file',
-      `--config=${config}`,
-      '--no-install',
-      script,
-      ...files.map((rel) => join(root, rel)),
-    ],
-    {
-      cwd: root,
-      encoding: 'utf8',
-    },
-  )
+  const script = join(import.meta.dirname, 'actionlint-check.sh')
+  const r = spawnSync('bash', [script, process.execPath, ...files.map((rel) => join(root, rel))], {
+    cwd: root,
+    encoding: 'utf8',
+  })
   if (r.error) refuse(`actionlint failed to start: ${r.error.message}`)
   const text = `${r.stderr ?? ''}${r.stdout ?? ''}`.trim()
-  if ((r.status ?? 1) !== 0) {
+  const status = r.status ?? (r.signal ? 128 + constants.signals[r.signal] : 1)
+  if (status !== 0) {
     stderrLine(text || 'promote-deploy: actionlint failed')
-    process.exit(r.status ?? 1)
+    process.exit(status)
   }
 }
 

@@ -1,12 +1,13 @@
 import { type ChildProcess, spawn } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import {
+  chmodSync,
   closeSync,
   createReadStream,
   mkdirSync,
-  mkdtempSync,
   openSync,
   readFileSync,
+  renameSync,
   rmSync,
   statSync,
 } from 'node:fs'
@@ -79,13 +80,42 @@ function commandResult(child: ChildProcess): Promise<string> {
   return promise
 }
 
-function run(command: string, args: string[], capture = false): Promise<string> {
-  return commandResult(
-    spawn(command, args, { stdio: ['inherit', capture ? 'pipe' : 'inherit', 'inherit'] }),
-  )
+let activePid: number | undefined
+let cancelled = false
+for (const signal of ['SIGHUP', 'SIGINT', 'SIGTERM', 'SIGQUIT', 'SIGPIPE'] as const) {
+  process.on(signal, () => {
+    // The Bash supervisor decides the public status. Here, only stop and drain the work.
+    if (signal !== 'SIGQUIT') cancelled = true
+    if (activePid === undefined) return
+    try {
+      process.kill(-activePid, signal)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error
+    }
+  })
+}
+
+function checkCancelled() {
+  if (cancelled) throw new CommandExit(1)
+}
+
+async function run(command: string, args: string[], capture = false): Promise<string> {
+  checkCancelled()
+  const child = spawn(command, args, {
+    detached: true,
+    stdio: ['inherit', capture ? 'pipe' : 'inherit', 'inherit'],
+  })
+  activePid = child.pid
+  try {
+    return await commandResult(child)
+  } finally {
+    activePid = undefined
+    checkCancelled()
+  }
 }
 
 async function installBinary(
+  tmp: string,
   version: string,
   platform: string,
   want: string,
@@ -93,60 +123,26 @@ async function installBinary(
   dir: string,
   bin: string,
 ): Promise<void> {
-  let activePid: number | undefined
-  let interrupted = 0
-  const signals = ['SIGHUP', 'SIGINT', 'SIGTERM', 'SIGQUIT', 'SIGPIPE'] as const
-  function onSignal(signal: (typeof signals)[number]) {
-    // QUIT interrupts the foreground command but remains nonfatal to the installer.
-    if (signal !== 'SIGQUIT') interrupted ||= 128 + constants.signals[signal]
-    if (activePid === undefined) return
-    try {
-      process.kill(-activePid, signal)
-    } catch (error) {
-      // The command can finish before its close event reaches this process.
-      if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error
-    }
-  }
-  const handlers = signals.map((signal) => [signal, () => onSignal(signal)] as const)
-  for (const [signal, handler] of handlers) process.on(signal, handler)
-  function checkSignal() {
-    if (interrupted) throw new CommandExit(interrupted)
-  }
-  async function installCommand(command: string, args: string[]): Promise<void> {
-    checkSignal()
-    // Only the installer receives a group interrupt. Record it before relaying it so the
-    // command cannot exit because of that interrupt before the installer knows about it.
-    const child = spawn(command, args, { detached: true, stdio: 'inherit' })
-    activePid = child.pid
-    try {
-      await commandResult(child)
-    } finally {
-      activePid = undefined
-      checkSignal()
-    }
-  }
-  let tmp: string | undefined
   let staged: string | undefined
   try {
     const archive = `actionlint_${version}_${platform}.tar.gz`
     const url = `https://github.com/rhysd/actionlint/releases/download/v${version}/${archive}`
-    tmp = mkdtempSync(join(process.env.TMPDIR || '/tmp', 'actionlint-pin.'))
     console.error(`actionlint: fetching pinned v${version} (${platform})`)
     const path = join(tmp, archive)
-    if (Bun.which('curl')) await installCommand('curl', ['-fsSL', '--retry', '3', '-o', path, url])
-    else if (Bun.which('wget')) await installCommand('wget', ['-q', '-O', path, url])
+    if (Bun.which('curl')) await run('curl', ['-fsSL', '--retry', '3', '-o', path, url])
+    else if (Bun.which('wget')) await run('wget', ['-q', '-O', path, url])
     else refuse('ERROR: need curl or wget to fetch pinned actionlint')
     const got = await sha256(path)
-    checkSignal()
+    checkCancelled()
     if (got !== want) {
       refuse(
         `ERROR: actionlint archive checksum mismatch (${platform})\n  want ${want}\n  got  ${got}`,
       )
     }
-    await installCommand('tar', ['-xzf', path, '-C', tmp, 'actionlint'])
+    await run('tar', ['-xzf', path, '-C', tmp, 'actionlint'])
     const extracted = join(tmp, 'actionlint')
     const actualBin = await sha256(extracted)
-    checkSignal()
+    checkCancelled()
     if (actualBin !== binWant) {
       refuse(
         `ERROR: extracted actionlint hash mismatch (${platform})\n  want ${binWant}\n  got  ${actualBin}`,
@@ -159,24 +155,23 @@ async function installBinary(
     staged = stage
     closeSync(fd)
     try {
-      await installCommand('cp', [extracted, stage])
-      await installCommand('chmod', ['755', stage])
-      await installCommand('mv', ['-f', stage, bin])
+      await run('cp', [extracted, stage])
+      chmodSync(stage, 0o755)
+      renameSync(stage, bin)
     } catch {
-      checkSignal()
+      checkCancelled()
       refuse(`ERROR: cannot install actionlint at ${bin}`)
     }
   } finally {
-    try {
-      if (staged) rmSync(staged, { force: true })
-    } finally {
-      if (tmp) rmSync(tmp, { recursive: true, force: true })
-      for (const [signal, handler] of handlers) process.off(signal, handler)
-    }
+    if (staged) rmSync(staged, { force: true })
   }
 }
 
-async function ensureBinary(lines: readonly string[], version: string): Promise<string> {
+async function ensureBinary(
+  tmp: string,
+  lines: readonly string[],
+  version: string,
+): Promise<string> {
   const platform = target()
   const want = pinValue(lines, `sha256_${platform}`, `\nERROR: no checksum pin for ${platform}`)
   const binWant = pinValue(lines, `sha256_bin_${platform}`)
@@ -187,7 +182,7 @@ async function ensureBinary(lines: readonly string[], version: string): Promise<
     console.error('actionlint: cached binary hash mismatch — re-fetching')
   }
 
-  await installBinary(version, platform, want, binWant, dir, bin)
+  await installBinary(tmp, version, platform, want, binWant, dir, bin)
   return bin
 }
 
@@ -196,11 +191,11 @@ try {
   if (!file(pin)) refuse(`ERROR: missing pin ${pin}`)
   const lines = readFileSync(pin, 'utf8').split('\n')
   const version = pinValue(lines, 'version')
-  const args = process.argv.slice(2)
-  if (args.length === 0)
+  const [, , tmp, ...args] = process.argv
+  if (!tmp || args.length === 0)
     refuse('ERROR: actionlint-check.sh needs workflow files; it does not scan the tree')
 
-  const bin = await ensureBinary(lines, version)
+  const bin = await ensureBinary(tmp, lines, version)
   const [actualVersion] = (await run(bin, ['-version'], true)).split('\n', 1)
   if (actualVersion !== version)
     refuse(`ERROR: actionlint -version is '${actualVersion}', pin is ${version}`)

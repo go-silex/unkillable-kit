@@ -27,6 +27,7 @@ import { chomp, createSuite, run, tempDir } from './lib/self-test'
 const kitRoot = resolve(import.meta.dirname, '../..')
 const SCRIPT = join(kitRoot, 'scripts/kit/promote-deploy.ts')
 const INSTALLER = join(kitRoot, 'scripts/kit/actionlint-check.ts')
+const SUPERVISOR = join(kitRoot, 'scripts/kit/actionlint-check.sh')
 const GATE_CONFIG = join(kitRoot, 'config/kit/bunfig.gates.toml')
 const BUN = process.execPath
 const suite = createSuite('promote-deploy self-test')
@@ -958,6 +959,7 @@ process.exit(1)
   mkdir(launcherScripts, join(launcher, 'config/kit'))
   copyFileSync(SCRIPT, join(launcherScripts, 'promote-deploy.ts'))
   copyFileSync(GATE_CONFIG, join(launcher, 'config/kit/bunfig.gates.toml'))
+  copyFileSync(SUPERVISOR, join(launcherScripts, 'actionlint-check.sh'))
   symlinkSync(join(kitRoot, 'scripts/kit/lib'), join(launcherScripts, 'lib'))
   lines(
     join(launcherScripts, 'actionlint-check.ts'),
@@ -969,6 +971,12 @@ await Bun.write(process.env.AL_LAUNCH_MARKER!, 'actionlint executed\\n')`,
   )
   checkTree(KIT_OK, { AL_LAUNCH_MARKER: marker }, join(launcherScripts, 'promote-deploy.ts'))
   expect('promote-deploy launches actionlint with --no-install', rc === 0 && existsSync(marker))
+  lines(join(launcherScripts, 'actionlint-check.sh'), 'kill -TERM "$$"')
+  checkTree(KIT_OK, {}, join(launcherScripts, 'promote-deploy.ts'))
+  expect(
+    'promote-deploy propagates TERM before the actionlint supervisor installs traps',
+    rc === 143,
+  )
 
   const KIT_PATHS = join(tmp, 'check-kit-paths')
   mkdir(KIT_PATHS)
@@ -2038,10 +2046,6 @@ function entries(dir: string) {
   return existsSync(dir) ? readdirSync(dir).sort().join('\n') : ''
 }
 
-function readIfPresent(path: string) {
-  return existsSync(path) ? readFileSync(path, 'utf8') : ''
-}
-
 function executable(path: string) {
   try {
     accessSync(path, constants.X_OK)
@@ -2057,16 +2061,17 @@ async function installerCases() {
   const caller = join(tmp, 'actionlint-caller')
   const stubs = join(tmp, 'actionlint-fetch-bin')
   const archiveDir = join(tmp, 'actionlint-fetch-archive')
-  const moves = join(tmp, 'actionlint-fetch-moves')
   const archive = join(archiveDir, 'actionlint.tar.gz')
   const config = join(tree, 'config/kit')
   const script = join(tree, 'scripts/kit/actionlint-check.ts')
+  const supervisor = join(tree, 'scripts/kit/actionlint-check.sh')
   const bunfig = join(config, 'bunfig.gates.toml')
   const cache = join(tree, '.cache')
   const versionDir = join(cache, 'actionlint/0.0.0-fixture')
   const binary = join(archiveDir, 'actionlint')
   mkdir(join(tree, 'scripts/kit'), config, stubs, archiveDir, caller)
   copyFileSync(INSTALLER, script)
+  copyFileSync(SUPERVISOR, supervisor)
   copyFileSync(GATE_CONFIG, bunfig)
   writeFileSync(join(config, 'actionlint.yaml'), '')
   shim(
@@ -2101,31 +2106,17 @@ fi
 `,
     { mode: 0o755 },
   )
-  shim(
-    join(stubs, 'mv'),
-    String.raw`
-import { writeFileSync } from 'node:fs'
-import { basename, dirname } from 'node:path'
-const args = process.argv.slice(2)
-const dest = args.at(-1)!
-if (basename(dest) === 'actionlint') {
-  writeFileSync(process.env.AL_MOVE_LOG!, dirname(args.at(-2)!) + '\n' + dirname(dest) + '\n')
-}
-const moved = Bun.spawnSync([process.env.AL_REAL_MV!, ...args], { stdout: 'inherit', stderr: 'inherit' })
-process.exit(moved.exitCode)
-`,
-  )
   const cmdEnv = {
     ...env,
     PATH: `${stubs}:${env.PATH}`,
     TMPDIR: tmp,
     AL_FIXTURE_ARCHIVE: archive,
-    AL_MOVE_LOG: moves,
     AL_REAL_CP: which('cp'),
     AL_REAL_MV: which('mv'),
   }
-  const args = ['--no-install', '--no-env-file', `--config=${bunfig}`, script, 'workflow.yml']
-  const first = invoke(BUN, args, caller, cmdEnv)
+  const bash = which('bash')
+  const args = [supervisor, BUN, 'workflow.yml']
+  const first = invoke(bash, args, caller, cmdEnv)
   rc = first.code
   out = first.out
   // The shell glob selected the non-hidden platform directory and fails if several match.
@@ -2134,12 +2125,24 @@ process.exit(moved.exitCode)
     : []
   const dir = join(versionDir, cacheDirs.join('\n') || '*')
   expect(
-    'the pinned actionlint reaches its cache path by a rename within that folder',
+    'the pinned actionlint runs from its executable cache entry',
     rc === 0 &&
       out.includes('fixture actionlint ran: workflow.yml') &&
-      chomp(readIfPresent(moves)) === `${dir}\n${dir}` &&
       entries(dir) === 'actionlint' &&
       executable(join(dir, 'actionlint')),
+  )
+  const destination = join(dir, 'actionlint')
+  remove(destination)
+  mkdir(destination)
+  const collision = invoke(bash, args, caller, cmdEnv)
+  await suite.test(
+    'a directory at the actionlint cache path refuses the install without a stage',
+    () => {
+      assert.equal(collision.code, 1)
+      assert.match(collision.out, /ERROR: cannot install actionlint at /)
+      assert.deepEqual(readdirSync(destination), [])
+      assert.deepEqual(readdirSync(dir), ['actionlint'])
+    },
   )
 
   // Exec sleep for group/child signals so the marked PID is the actual foreground command.
@@ -2151,6 +2154,7 @@ case "$dest" in
   */.actionlint.*) ;;
   *) exec "$AL_REAL_CP" "$@" ;;
 esac
+[ "$AL_INTERRUPT_SCOPE" != cleanup ] || exec "$AL_REAL_CP" "$@"
 if [ "$AL_INTERRUPT_SCOPE" = parent ]; then
   trap ': >"$AL_PAUSE/parent-term"' TERM
 fi
@@ -2190,6 +2194,42 @@ exec sleep 30
 `,
     { mode: 0o755 },
   )
+  // The fake worker exits normally with 1 before the stopped supervisor can handle TERM.
+  const earlyWorker = join(stubs, 'early-worker')
+  writeFileSync(
+    earlyWorker,
+    `#!/bin/sh
+: >"$5/partial"
+printf '%s\\n%s\\n' "$$" "$5/partial" >"$AL_PAUSE/staged.tmp"
+"$AL_REAL_MV" "$AL_PAUSE/staged.tmp" "$AL_PAUSE/staged" || exit $?
+for _ in $(seq 1 300); do
+  if [ -e "$AL_PAUSE/release" ]; then exit 1; fi
+  sleep 0.1
+done
+exit 2
+`,
+    { mode: 0o755 },
+  )
+  writeFileSync(
+    join(stubs, 'rm'),
+    `#!/bin/sh
+for dest do :; done
+case "$AL_INTERRUPT_SCOPE:$dest" in
+  cleanup:*/actionlint-pin.*) ;;
+  *) exec "$AL_REAL_RM" "$@" ;;
+esac
+for archive in "$dest"/actionlint_*.tar.gz; do break; done
+[ -f "$archive" ] || exit 1
+printf '%s\\n%s\\n' "$$" "$archive" >"$AL_PAUSE/staged.tmp"
+"$AL_REAL_MV" "$AL_PAUSE/staged.tmp" "$AL_PAUSE/staged" || exit $?
+for _ in $(seq 1 300); do
+  if [ -e "$AL_PAUSE/release" ]; then exec "$AL_REAL_RM" "$@"; fi
+  sleep 0.1
+done
+exit 2
+`,
+    { mode: 0o755 },
+  )
   const pause = join(tmp, 'actionlint-fetch-pause')
   const marker = join(pause, 'staged')
   const release = join(pause, 'release')
@@ -2199,11 +2239,12 @@ exec sleep 30
   const interruptEnv = {
     ...cmdEnv,
     AL_REAL_MKTEMP: which('mktemp'),
+    AL_REAL_RM: which('rm'),
     AL_PAUSE: pause,
   }
   mkdir(pause)
 
-  function ps(pid: number, field: 'comm' | 'pgid' | 'stat') {
+  function ps(pid: number, field: 'comm' | 'pgid' | 'stat' | 'ppid') {
     return Bun.spawnSync(['ps', '-p', String(pid), '-o', `${field}=`])
       .stdout.toString()
       .trim()
@@ -2211,26 +2252,30 @@ exec sleep 30
 
   // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: The signal ordering and cleanup share one installer lifetime.
   async function interrupt(
-    scope: 'parent' | 'group' | 'child' | 'create' | 'download',
+    scope: 'parent' | 'group' | 'child' | 'create' | 'download' | 'launch' | 'cleanup',
     signal: NodeJS.Signals,
   ) {
     remove(cache, marker, join(pause, 'staged.tmp'), release, copied, relayed)
     const fd = openSync(installerLog, 'w')
     try {
-      const installer = Bun.spawn([BUN, ...args], {
-        cwd: caller,
-        env: { ...interruptEnv, AL_INTERRUPT_SCOPE: scope },
-        // Bun isolates the process group without depending on the caller's job control.
-        detached: true,
-        stdout: fd,
-        stderr: fd,
-      })
+      const installer = Bun.spawn(
+        [bash, supervisor, scope === 'launch' ? earlyWorker : BUN, 'workflow.yml'],
+        {
+          cwd: caller,
+          env: { ...interruptEnv, AL_INTERRUPT_SCOPE: scope },
+          // Bun isolates the process group without depending on the caller's job control.
+          detached: true,
+          stdout: fd,
+          stderr: fd,
+        },
+      )
       const { promise: deadline, resolve: expire } = Promise.withResolvers<number>()
       const timer = setTimeout(expire, 3000, -1)
       async function waitFor(done: () => boolean, message: string) {
         while (!done()) assert.notEqual(await Promise.race([Bun.sleep(10), deadline]), -1, message)
       }
       let workerGroup: number | undefined
+      let bunGroup: number | undefined
       try {
         await waitFor(
           () => existsSync(marker) || installer.exitCode !== null || installer.signalCode !== null,
@@ -2243,14 +2288,18 @@ exec sleep 30
           Number.isInteger(foreground) && foreground > 0 && staged,
           'invalid staging marker',
         )
-        if (scope !== 'parent') {
+        if (Number(ps(foreground, 'pgid')) === foreground) workerGroup = foreground
+        if (scope !== 'launch' && scope !== 'cleanup') {
+          const parent = Number(ps(foreground, 'ppid'))
+          if (parent > 1 && Number(ps(parent, 'pgid')) === parent) bunGroup = parent
+        }
+        if (scope !== 'parent' && scope !== 'launch' && scope !== 'cleanup') {
           await waitFor(
             () => basename(ps(foreground, 'comm')) === 'sleep',
             'shim did not exec sleep',
           )
         }
-        if (Number(ps(foreground, 'pgid')) === foreground) workerGroup = foreground
-        if (scope === 'download') {
+        if (scope === 'download' || scope === 'launch' || scope === 'cleanup') {
           assert.equal(dirname(dirname(staged)), tmp)
           assert.ok(basename(dirname(staged)).startsWith('actionlint-pin.'))
         } else {
@@ -2260,11 +2309,15 @@ exec sleep 30
         assert.ok(existsSync(staged), 'staged copy must exist before interruption')
         const target =
           scope === 'parent' ? installer.pid : scope === 'child' ? foreground : -installer.pid
-        if (scope === 'group' || scope === 'create' || scope === 'download') {
+        if (scope === 'group' || scope === 'create' || scope === 'download' || scope === 'launch') {
           // Queue the group signal while the installer is stopped, then let it relay
           // the signal to the blocked command after it resumes.
           process.kill(installer.pid, 'SIGSTOP')
           await waitFor(() => ps(installer.pid, 'stat').startsWith('T'), 'installer did not stop')
+          if (scope === 'launch') {
+            writeFileSync(release, '')
+            await waitFor(() => ps(foreground, 'stat').startsWith('Z'), 'worker did not exit')
+          }
           process.kill(target, signal)
           process.kill(installer.pid, 'SIGCONT')
         } else {
@@ -2278,12 +2331,18 @@ exec sleep 30
           )
           writeFileSync(release, '')
         }
+        if (scope === 'cleanup') writeFileSync(release, '')
         // The installer ignores QUIT; a signal to cp alone is an ordinary install error.
         const status =
           scope === 'child' || signal === 'SIGQUIT' ? 1 : 128 + osConstants.signals[signal]
         assert.equal(await Promise.race([installer.exited, deadline]), status)
         if (scope === 'parent') assert.ok(existsSync(copied), 'copy did not finish successfully')
-        if (scope !== 'download' || existsSync(dir)) assert.deepEqual(readdirSync(dir), [])
+        if (scope === 'cleanup') {
+          assert.match(readFileSync(installerLog, 'utf8'), /fixture actionlint ran: workflow\.yml/)
+          assert.deepEqual(readdirSync(dir), ['actionlint'])
+        } else if (scope !== 'launch' && (scope !== 'download' || existsSync(dir))) {
+          assert.deepEqual(readdirSync(dir), [])
+        }
         assert.deepEqual(
           readdirSync(tmp).filter((entry) => entry.startsWith('actionlint-pin.')),
           [],
@@ -2292,7 +2351,7 @@ exec sleep 30
           assert.match(readFileSync(installerLog, 'utf8'), /ERROR: cannot install actionlint at /)
         }
       } catch (error) {
-        for (const group of [workerGroup, installer.pid]) {
+        for (const group of [workerGroup, bunGroup, installer.pid]) {
           if (group === undefined) continue
           try {
             process.kill(-group, 'SIGKILL')
@@ -2329,6 +2388,12 @@ exec sleep 30
   )
   await suite.test('group SIGTERM during actionlint download removes the download directory', () =>
     interrupt('download', 'SIGTERM'),
+  )
+  await suite.test('pending group TERM wins over an already-exited actionlint worker', () =>
+    interrupt('launch', 'SIGTERM'),
+  )
+  await suite.test('group TERM during actionlint workspace cleanup wins over worker success', () =>
+    interrupt('cleanup', 'SIGTERM'),
   )
 }
 
