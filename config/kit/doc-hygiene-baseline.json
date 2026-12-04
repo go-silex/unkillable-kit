@@ -42,12 +42,12 @@
   "docs/kit/deploy-cloudflare.md": {
     "overLimitLines": 51,
     "maxLineBytes": 3641,
-    "fileBytes": 103148
+    "fileBytes": 103133
   },
   "docs/kit/environments.md": {
     "overLimitLines": 1,
     "maxLineBytes": 421,
-    "fileBytes": 15405
+    "fileBytes": 15395
   },
   "docs/kit/kit-schema-sync.md": {
     "overLimitLines": 3,

@@ -52,7 +52,7 @@ Staging is a **second Worker**, not a preview of production.
 | Worker `name`              | Distinct (`<api>` vs `<api>-staging`)                                                                                                    |
 | D1                         | Distinct `database_id` — migrate each env                                                                                                |
 | R2                         | Distinct `bucket_name`                                                                                                                   |
-| Secrets                    | Distinct `BETTER_AUTH_SECRET`. `wrangler secret put --env staging`                                                                       |
+| Secrets                    | Distinct `BETTER_AUTH_SECRET` per Worker; [check routing after each change](./deploy-verify.md#routing-after-a-worker-secret-change).    |
 | Public hosts               | Distinct custom domains on the **same registrable zone** as the SPA                                                                      |
 | Queues / Workflows / crons | Distinct names; staging **`crons = []`** unless a dry-run is explicit                                                                    |
 | Email                      | Staging: `cf` or `resend` + `EMAIL_ALLOW_DOMAINS` + `[TEST STAGING]` ([ADR-0004](./architecture/adr/0004-email-transport-cf-default.md)) |
@@ -199,7 +199,7 @@ migrations_dir = "migrations"
 
 `REPLACE_*` ids come from `wrangler d1 create` **per plane**. Staging id == production id is a failed review.
 
-Before deploying this fragment, add a production custom-domain route and R2 binding distinct from staging.
+Add a distinct production route and R2 binding before deploying. Follow the secret check in §2.
 
 ```bash
 bunx wrangler deploy --env staging      # never omit --env for cloud
