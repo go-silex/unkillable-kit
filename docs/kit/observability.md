@@ -165,10 +165,10 @@ and raw provider responses.
    tick by its next scheduled tick. Restore Cron and verify recovery.
 3. **Switch.** After commissioning, set the effective legacy `PRODUCTION_ALERTS_ENABLED` to
    `false`. Deleting a repository variable can expose an organization default of `true`.
-   Verify every already queued or running legacy job is terminal before changing the Worker's
-   Slack destination to production. Keep Cron and the monitor in place. Verify the first
-   production receipts and Slack posting using controlled evidence; a heartbeat does not
-   verify the Slack destination. Do not replay old scheduled runs. If rolling back before
+   Before changing the Worker's Slack destination to production, verify all pending, queued
+   or running legacy workflow runs and jobs are terminal. Keep Cron and the monitor in place.
+   Verify the first production receipts and Slack posting using controlled evidence; a heartbeat
+   does not verify the Slack destination. Do not replay old scheduled runs. If rolling back before
    retirement, stop and drain production Worker writes before re-enabling the legacy sender.
 4. **Retire.** Leave the inherited schedule in place until live proof. It is removed in a
    separate Kit change; coordinate each consumer's switch before inheriting that removal. The
@@ -217,13 +217,14 @@ The evaluator does not silently substitute this weaker signal.
   configured database (12 Cloudflare requests maximum, no application or binding requests)
   and at most one Slack call. The SQL API's rate, scan and dataset limits vary. The Worker
   sends one empty HTTPS `POST` only after a complete success (including a clean result with
-  no breaches), with no redirects or retries. The request starts only before the five-minute
-  deadline and the Worker stops waiting at the deadline. Failure, timeout and non-`2xx` are
-  failed invocations; dry runs and evaluation errors never send a heartbeat.
+  no breaches), with no redirects or retries. It yields to the event loop, checks its observable
+  clock against the five-minute deadline, and stops waiting when that budget expires. Timeout,
+  failure and non-`2xx` are failed invocations. Dry runs and evaluation errors never send a heartbeat.
 - The monitor detects missing completion signals, not every missed telemetry record. It does
   not backfill, identify the cause of an outage or assign delayed receipts to exact slots.
-  Stopping the request cannot retract a ping already in flight; a late receipt can hide
-  a miss. An external provider or channel delay can exceed the qualified reporting bound.
+  The Worker's clock can lag between I/O events, so the send check is not a hard wall-clock
+  guarantee. Stopping cannot retract a ping already in flight; a late receipt can hide a miss.
+  A slow external provider or channel can exceed the qualified reporting bound.
 - While the legacy schedule is enabled, one `ubuntu-slim` job every 15 minutes is 2,880
   starts per 30 days, or $5.76 at the [listed $0.002/minute](https://docs.github.com/en/billing/reference/actions-runner-pricing)
   for billable usage if each job rounds to one minute. GitHub scheduling can be delayed,

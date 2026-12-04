@@ -21,7 +21,7 @@ export async function sqlRows(
         scope: { accountTag: cloudflare.accountId },
         time_range: window,
       }),
-      redirect: 'error',
+      redirect: 'manual',
       signal: AbortSignal.timeout(8_000),
     })
     .catch(() => {

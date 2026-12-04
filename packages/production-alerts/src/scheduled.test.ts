@@ -111,7 +111,7 @@ test('a delayed, healthy evaluation reads the scheduled UTC window and posts one
   expect(calls).toEqual([sql, sql, sql, sql, heartbeat])
   expect(pings[0].method).toBe('POST')
   expect(pings[0].body).toBeNull()
-  expect(pings[0].redirect).toBe('error')
+  expect(pings[0].redirect).toBe('manual')
   expect([...pings[0].headers]).toEqual([])
 })
 
@@ -184,6 +184,25 @@ test('consuming the remaining budget during evaluation never sends at the exact 
   })
   await expectSafeFailure(invoke(), 'Production alerts heartbeat deadline expired after evaluation')
   expect(calls).toEqual([sql, sql, sql, sql])
+})
+
+test('a clock frozen during evaluation is sampled again on the next timer turn before posting', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    const { calls } = provider()
+    now = deadline - 1
+    setTimeout(() => {
+      now = deadline
+    }, 0)
+    const completion = invoke().catch((error: unknown) => error)
+    await vi.runAllTimersAsync()
+    expect(calls).toEqual([sql, sql, sql, sql])
+    expect(await completion).toMatchObject({
+      message: 'Production alerts heartbeat deadline expired after evaluation',
+    })
+  } finally {
+    vi.useRealTimers()
+  }
 })
 
 test.each([302, 563])(

@@ -1,8 +1,12 @@
 import { spawn } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
-import { ALERTS_CONFIG, createOmittedProduct, PRODUCT_APP } from './lib/outer-proof-checkout.ts'
+import {
+  createOmittedProduct,
+  PRODUCT_APP,
+  verifyAlertsUpload,
+} from './lib/outer-proof-checkout.ts'
 import {
   outerProofShards,
   rootOutput,
@@ -182,33 +186,7 @@ async function buildAlertsWorker(tree: string, temp: string) {
   )
   if (!ok) return false
 
-  // The actual upload must contain executable code and the untruncated string binding.
-  const upload = readFileSync(join(tree, PRODUCT_APP, 'dist/upload.multipart'))
-  const end = upload.indexOf('\r\n')
-  const boundary = end > 2 && end <= 72 && upload.toString('ascii', 0, end).match(/^--([-\w]+)$/)
-  if (!boundary) throw new Error('Product alerts dry build did not emit a multipart upload')
-  const form = await new Response(upload, {
-    headers: { 'content-type': `multipart/form-data; boundary=${boundary[1]}` },
-  }).formData()
-  const metadata = form.get('metadata')
-  if (typeof metadata !== 'string')
-    throw new Error('Product alerts dry build did not emit Worker metadata')
-  const { main_module, bindings } = JSON.parse(metadata) as {
-    main_module?: string
-    bindings?: { name: string; type: string; text?: string }[]
-  }
-  const module = main_module && form.get(main_module)
-  if (!(module instanceof File) || module.size === 0)
-    throw new Error('Product alerts dry build did not emit its Worker module')
-  const config = JSON.stringify(JSON.parse(readFileSync(join(tree, ALERTS_CONFIG), 'utf8')))
-  if (
-    !bindings?.some(
-      ({ name, type, text }) =>
-        name === 'PRODUCTION_ALERTS_CONFIG' && type === 'plain_text' && text === config,
-    )
-  ) {
-    throw new Error('Product alerts upload does not contain its validated config string')
-  }
+  await verifyAlertsUpload(tree)
   return true
 }
 

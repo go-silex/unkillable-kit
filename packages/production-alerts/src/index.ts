@@ -26,6 +26,8 @@ function heartbeatUrl(value: string): URL {
 }
 
 async function postHeartbeat(url: URL, deadline: number): Promise<void> {
+  // Workers can retain the evaluation's last I/O timestamp until the next timer turn.
+  await new Promise<void>((resume) => setTimeout(resume, 0))
   const remaining = deadline - Date.now()
   if (remaining <= 0)
     throw new Error('Production alerts heartbeat deadline expired after evaluation')
@@ -33,7 +35,7 @@ async function postHeartbeat(url: URL, deadline: number): Promise<void> {
   const signal = AbortSignal.timeout(remaining)
   let response: Response
   try {
-    response = await fetch(url, { method: 'POST', redirect: 'error', signal })
+    response = await fetch(url, { method: 'POST', redirect: 'manual', signal })
   } catch {
     if (signal.aborted) throw new Error('Production alerts heartbeat timed out')
     throw new Error('Production alerts heartbeat failed')

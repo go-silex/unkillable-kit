@@ -5,7 +5,44 @@ import { parseKitRoster, ZONES_FILE } from './kit-apps.ts'
 import { declareOmission } from './omission-fixture.ts'
 
 export const PRODUCT_APP = 'apps/example-product-alerts'
-export const ALERTS_CONFIG = 'config/product/production-alerts.json'
+const ALERTS_CONFIG = 'config/product/production-alerts.json'
+const SLACK_CHANNEL = 'C000000002'
+
+export async function verifyAlertsUpload(tree: string) {
+  // Check Wrangler's actual upload, not its binding summary or the source config alone.
+  const upload = readFileSync(join(tree, PRODUCT_APP, 'dist/upload.multipart'))
+  const end = upload.indexOf('\r\n')
+  const boundary = end > 2 && end <= 72 && upload.toString('ascii', 0, end).match(/^--([-\w]+)$/)
+  if (!boundary) throw new Error('Product alerts dry build did not emit a multipart upload')
+  const form = await new Response(upload, {
+    headers: { 'content-type': `multipart/form-data; boundary=${boundary[1]}` },
+  }).formData()
+  const metadata = form.get('metadata')
+  if (typeof metadata !== 'string')
+    throw new Error('Product alerts dry build did not emit Worker metadata')
+  const { main_module, bindings } = JSON.parse(metadata) as {
+    main_module?: string
+    bindings?: { name: string; type: string; text?: string }[]
+  }
+  const module = main_module && form.get(main_module)
+  if (!(module instanceof File) || module.size === 0)
+    throw new Error('Product alerts dry build did not emit its Worker module')
+
+  const config = JSON.stringify(JSON.parse(readFileSync(join(tree, ALERTS_CONFIG), 'utf8')))
+  for (const [expectedName, expectedText] of [
+    ['PRODUCTION_ALERTS_CONFIG', config],
+    ['SLACK_CHANNEL_BUGS_ALERT', SLACK_CHANNEL],
+  ]) {
+    if (
+      !bindings?.some(
+        ({ name, type, text }) =>
+          name === expectedName && type === 'plain_text' && text === expectedText,
+      )
+    ) {
+      throw new Error(`Product alerts upload does not contain its expected ${expectedName} string`)
+    }
+  }
+}
 
 // ADR-0027 D5 and ADR-0028 D1: the replacement partition actually composes the Package
 // without a Kit App. The lock additions reuse already-pinned dependency resolutions.
@@ -84,7 +121,7 @@ send_metrics = false
 enabled = false
 
 [vars]
-SLACK_CHANNEL_BUGS_ALERT = "C000000002"
+SLACK_CHANNEL_BUGS_ALERT = "${SLACK_CHANNEL}"
 
 # The fixture only bundles; it never registers this trigger.
 [triggers]
@@ -113,6 +150,7 @@ import worker from '../index'
 
 export const heartbeat = 'https://monitor.example.invalid/product-proof'
 export const slack = 'https://slack.com/api/chat.postMessage'
+export const slackChannel = '${SLACK_CHANNEL}'
 export const sql = 'https://api.cloudflare.com/client/v4/analytics/sql'
 const scheduledTime = Date.parse('2026-03-10T12:00:00Z')
 
@@ -135,7 +173,7 @@ export function invoke(reply: (request: Request) => Response | Promise<Response>
     PRODUCTION_ALERTS_CF_TOKEN: ['fixture', 'cf'].join(':'),
     PRODUCTION_ALERTS_HEARTBEAT_URL: heartbeat,
     SLACK_FLINT_BOT_TOKEN: ['fixture', 'slack'].join(':'),
-    SLACK_CHANNEL_BUGS_ALERT: 'C000000002',
+    SLACK_CHANNEL_BUGS_ALERT: slackChannel,
   }
   return { requests, result: worker.scheduled({ scheduledTime }, env) }
 }
@@ -144,7 +182,7 @@ export function invoke(reply: (request: Request) => Response | Promise<Response>
   put(
     `${PRODUCT_APP}/src/alert.test.ts`,
     `import { expect, test } from 'vitest'
-import { heartbeat, invoke, slack, sql } from './test/provider'
+import { heartbeat, invoke, slack, slackChannel, sql } from './test/provider'
 
 test('the Product Worker posts a configured breach before its completion signal', async () => {
   const { requests, result } = invoke(async (request) => {
@@ -160,7 +198,7 @@ test('the Product Worker posts a configured breach before its completion signal'
   await result
   expect(requests.map(({ url }) => url)).toEqual([sql, sql, sql, sql, slack, heartbeat])
   expect(await requests[4].json()).toMatchObject({
-    channel: 'C000000002',
+    channel: slackChannel,
     text: expect.stringContaining('Fixture Product API: 1 HTTP 5xx'),
   })
   expect(requests[5]).toMatchObject({ method: 'POST', body: null })
