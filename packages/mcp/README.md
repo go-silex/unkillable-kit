@@ -197,6 +197,30 @@ pre-restore export before reopening. Follow [D1 auth reconciliation](../auth/REA
 as part of [D1 recovery](../../docs/kit/deploy-cloudflare.md#recover-a-migration-d1-time-travel),
 instead of the increment above. D1 Time Travel does not restore `OAUTH_KV`.
 
+### Known OAuth storage limits
+
+`@cloudflare/workers-oauth-provider` stores hosted MCP OAuth state in `OAUTH_KV`.
+[Workers KV](https://developers.cloudflare.com/kv/concepts/how-kv-works/#consistency) is
+eventually consistent and has no atomic compare-and-set.
+
+- **Refresh.** Closely spaced writes to the same grant from different locations can cause a
+  refresh to return `invalid_grant`. The exchange fails closed: it issues no tokens, and the
+  client must authorize again.
+- **Revocation.** Deleting a grant from KV is not immediately final.
+  [Retire hosted grants](#retire-hosted-grants) uses a separate check: admission reads the
+  User's current credential generation in primary D1 at [`/mcp`](src/hosted/shell.ts) and at
+  [`/token`](src/hosted/token-admission.ts) for code and refresh exchanges.
+  [Authorization and consent](src/hosted/account-admission.ts) also check the live generation.
+  Earlier generations remain refused even if the KV grant is still visible.
+- **Authorization codes.** The provider does not strictly guarantee single use. PKCE and the
+  client binding still apply. The redirect URI is checked at authorization; if sent again at
+  the token endpoint, it must match.
+
+Upstream: [refresh rotation](https://github.com/cloudflare/workers-oauth-provider/issues/214),
+[new grant visibility](https://github.com/cloudflare/workers-oauth-provider/issues/419),
+[code consumption](https://github.com/cloudflare/workers-oauth-provider/issues/420) and
+[grant deletion](https://github.com/cloudflare/workers-oauth-provider/issues/428).
+
 ## Probes
 
 See [testing](../../docs/kit/testing/critical-path.md#mcp-contract-probes--non-claims) **CP-MCP-REG / SMOKE / REFUSAL / SCHEMA / BUDGET / GRANT-ADMISSION**. Consent policy, fallthrough and OAuth grant admission are tested through the public hosted handler in this package. Dogfood connect is **CP-MCP-HTTP-OAUTH** in `apps/mcp-example` (not `smoke:mcp`).
