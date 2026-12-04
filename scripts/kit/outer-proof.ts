@@ -1,8 +1,12 @@
 import { spawn } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
-import { createOmittedProduct } from './lib/outer-proof-checkout.ts'
+import { basename, join, resolve } from 'node:path'
+import {
+  createOmittedProduct,
+  PRODUCT_APP,
+  verifyAlertsUpload,
+} from './lib/outer-proof-checkout.ts'
 import {
   outerProofShards,
   rootOutput,
@@ -36,11 +40,11 @@ const tooling = 'validate:tooling'
 const status = (ok: boolean) => (ok ? 'success' : 'failure')
 const seconds = (start: number) => ((performance.now() - start) / 1000).toFixed(2)
 
-function run(tree: string, args: string[], capture = false) {
+function run(tree: string, args: string[], capture = false, childEnv = env) {
   const { promise, resolve, reject } = Promise.withResolvers<{ ok: boolean; out: string }>()
   const child = spawn(process.execPath, args, {
     cwd: tree,
-    env,
+    env: childEnv,
     stdio: ['ignore', capture ? 'pipe' : 'inherit', 'inherit'],
   })
   let out = ''
@@ -166,13 +170,36 @@ async function productTooling(tree: string, receipts: string, only?: number) {
   return ok
 }
 
+async function buildAlertsWorker(tree: string, temp: string) {
+  const { ok } = await run(
+    tree,
+    [...gateFlags, '--no-install', 'run', '--filter', basename(PRODUCT_APP), 'build'],
+    false,
+    {
+      PATH: env.PATH,
+      HOME: temp,
+      CI: 'true',
+      BUN_OPTIONS: '--no-env-file',
+      WRANGLER_SEND_METRICS: 'false',
+      CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV: 'false',
+    },
+  )
+  if (!ok) return false
+
+  await verifyAlertsUpload(tree)
+  return true
+}
+
 function producers(tree: string, output: string, temp: string) {
   const root = join(output, rootOutput)
   const tools = join(output, toolingOutput)
   return {
     core: () =>
-      phase('Core', () =>
-        gate(tree, full, '--ci-group', 'core', '--receipt', join(root, 'root-core.json')),
+      phase(
+        'Core',
+        async () =>
+          (await phase('Product alerts Worker dry build', () => buildAlertsWorker(tree, temp))) &&
+          (await gate(tree, full, '--ci-group', 'core', '--receipt', join(root, 'root-core.json'))),
       ),
     coverage: () => phase('Coverage workspaces', () => coverage(tree, root)),
     parts: () => phase('Coverage partitions', () => partitions(tree, root, temp)),

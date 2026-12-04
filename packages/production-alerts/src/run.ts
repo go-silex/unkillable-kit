@@ -23,7 +23,7 @@ async function postAlert(
       'Content-Type': 'application/json; charset=utf-8',
     },
     body: JSON.stringify({ channel, text, unfurl_links: false, unfurl_media: false }),
-    redirect: 'error',
+    redirect: 'manual',
     signal: AbortSignal.timeout(8_000),
   })
   if (!response.ok || record(await response.json())?.ok !== true)
