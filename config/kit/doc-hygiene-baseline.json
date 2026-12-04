@@ -35,9 +35,9 @@
     "fileBytes": 20271
   },
   "docs/kit/ci-app-setup.md": {
-    "overLimitLines": 14,
-    "maxLineBytes": 817,
-    "fileBytes": 22646
+    "overLimitLines": 10,
+    "maxLineBytes": 750,
+    "fileBytes": 22259
   },
   "docs/kit/deploy-cloudflare.md": {
     "overLimitLines": 51,
@@ -92,7 +92,7 @@
   "docs/kit/testing/ops-model.md": {
     "overLimitLines": 18,
     "maxLineBytes": 1171,
-    "fileBytes": 34358
+    "fileBytes": 34350
   },
   "docs/kit/testing/ownership.md": {
     "overLimitLines": 27,

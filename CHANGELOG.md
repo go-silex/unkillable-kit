@@ -4,6 +4,10 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+### CI
+
+- Merge on Green, Dependabot Auto-merge and Dependabot Slack notifications use workflow completions for PR activity. Public Products need no Actions event policy exception. Stale `reviewed` hints clear at evaluation rather than at push time (go-silex/unkillable-kit#478).
+
 ### Documentation
 
 - Kit docs and ADRs now state what the code does where they contradicted it (go-silex/unkillable-kit#474). Agents never skip Git hooks; a human may only in an emergency with a written reason, and never deny-upstream.

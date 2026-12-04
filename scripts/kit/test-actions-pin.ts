@@ -1,7 +1,7 @@
 // Hermetic self-test for check-actions-pin.ts. Fixtures only; no network.
 import assert from 'node:assert/strict'
 import { cpSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { createSuite, run, tempDir } from './lib/self-test'
 
 const scanner = resolve(import.meta.dir, 'check-actions-pin.ts')
@@ -73,7 +73,9 @@ function workflowCase(
 ) {
   const tree = join(tmp, dir)
   cpSync(base, tree, { recursive: true })
-  writeFileSync(join(tree, '.github/workflows', file), `name: Pin case\n${body}`)
+  const path = join(tree, '.github/workflows', file)
+  mkdirSync(dirname(path), { recursive: true })
+  writeFileSync(path, `name: Pin case\n${body}`)
   assertCase(name, expected, tree, marker)
 }
 
@@ -89,6 +91,52 @@ function compositeCase(dir: string, name: string, body: string, marker: string) 
 try {
   writeBase(base)
   assertCase('pinned SHAs + exempt local ref', 0, base, ok)
+
+  const triggerJob = `jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo ok
+`
+  const triggerRejection =
+    '`pull_request_target` is not allowed as a workflow trigger. A future exception requires an accepted ADR and an explicit checker change.'
+  for (const [shape, on] of [
+    ['scalar', 'on: pull_request_target'],
+    ['quoted-scalar', '"on": "pull_request_target"'],
+    ['block-list', "on:\n  - push\n  - 'pull_request_target'"],
+    ['flow-list', 'on: [push, "pull_request_target"]'],
+    ['block-map', 'on:\n  push:\n  pull_request_target:\n    types: [opened]'],
+    ['flow-map', "'on': {push: null, 'pull_request_target': null} # accepted ADR exception"],
+  ]) {
+    const file = shape === 'flow-map' ? `nested/trigger-${shape}.yaml` : `trigger-${shape}.yml`
+    workflowCase(
+      `trigger-${shape}`,
+      `workflow trigger denied (${shape})`,
+      `${on}\n${triggerJob}`,
+      `.github/workflows/${file}:1: ${triggerRejection}`,
+      { file },
+    )
+  }
+
+  workflowCase(
+    'trigger-decoys',
+    'mentions outside the event names are allowed',
+    `# on: pull_request_target
+on:
+  pull_request: # pull_request_target
+    branches: [pull_request_target]
+env:
+  EVENT_LABEL: 'pull_request_target'
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          echo 'on: pull_request_target'
+`,
+    'check-actions-pin: OK',
+    { expected: 0 },
+  )
 
   workflowCase(
     'floating',

@@ -1,5 +1,7 @@
 import {
   type AuthorizationPull,
+  type GateAuthorization,
+  matchesId,
   type Reader,
   type Repo,
   readAuthorization,
@@ -24,7 +26,7 @@ type CheckRun = {
   check_suite?: { id: number } | null
 }
 type Job = { id?: number; name: string; status: string; conclusion: string | null }
-type WorkflowRun = {
+export type WorkflowRun = {
   id: number
   workflow_id?: number
   check_suite_id?: number
@@ -37,6 +39,7 @@ type WorkflowRun = {
   head_branch?: string
   head_repository?: { id: number } | null
   created_at?: string
+  repository?: { id: number; owner: { login: string } }
 }
 type IndexedRun = WorkflowRun & { workflow_id: number; check_suite_id: number }
 type PullHead = {
@@ -49,12 +52,19 @@ type PullSummary = {
   state: string
   draft?: boolean
   merged?: boolean
-  base: { ref: string }
+  base: { ref: string; sha?: string; repo?: { id: number } }
   labels?: { name: string }[] | null
   user?: { login: string } | null
   head?: PullHead
 }
-type PullRequest = PullSummary & AuthorizationPull & { mergeable: boolean | null; head: PullHead }
+export type PullRequest = PullSummary &
+  AuthorizationPull & {
+    mergeable: boolean | null
+    head: PullHead
+    title?: string
+    body?: string | null
+    html_url?: string
+  }
 type Side = { inheritance: boolean; gate: string | null }
 type ListBody<R> =
   | R[]
@@ -65,15 +75,17 @@ type Response<T> = { data: T; headers?: { link?: string } }
 type Pagination = { per_page: number; page?: number }
 type History = {
   repository?: {
+    fullDatabaseId?: unknown
     pullRequest?: {
+      fullDatabaseId?: unknown
       number: number
-      baseRefName: string
-      headRefName: string
+      baseRefName?: string
+      headRefName?: string
       headRefOid: string
       headRepository?: { databaseId: number } | null
       timelineItems?: {
-        nodes: ({ __typename: string } | null)[]
-        pageInfo: { hasNextPage: boolean }
+        nodes: ({ __typename?: string; createdAt?: unknown } | null)[]
+        pageInfo?: { hasNextPage: boolean }
       }
     } | null
   } | null
@@ -146,6 +158,7 @@ const OPEN_PR_LIST = 'open PR list'
 const MERGEABLE_READS = 6
 const MERGEABLE_WAIT_MS = 3000
 const SHA = /^[0-9a-f]{40}$/i
+const REVIEW_LIFECYCLE_HOLD = 'review authorization predates PR lifecycle change'
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error))
 const httpStatus = (error: unknown) =>
@@ -697,20 +710,13 @@ function eventPrs(payload: EventPayload): { numbers: number[]; rejected: string 
 async function currentPull(github: GitHubPort, repo: Repo, number: number) {
   for (let read = 1; ; read++) {
     const { data: pr } = await github.rest.pulls.get({ ...repo, pull_number: number })
-    if (pr.mergeable !== null || pr.state !== 'open' || read === MERGEABLE_READS) return pr
+    if (pr.mergeable !== null || ineligible(pr) || read === MERGEABLE_READS) return pr
     await new Promise((resolve) => setTimeout(resolve, MERGEABLE_WAIT_MS))
   }
 }
 
-async function assessHead(
-  github: GitHubPort,
-  repo: Repo,
-  gate: GateApi,
-  number: number,
-  expectedSha?: string,
-) {
+async function assessHead(pr: PullRequest, gate: GateApi, number: number, expectedSha?: string) {
   const tag = `PR #${number}`
-  const pr = await currentPull(github, repo, number)
   const reason = ineligible(pr)
   if (reason) return { sha: null, reason }
   if (pr.mergeable === false) return { sha: null, reason: 'conflict' }
@@ -720,7 +726,101 @@ async function assessHead(
   if (sha !== reportedSha) throw new Error(`${tag} head resolved to a different commit`)
   if (expectedSha && sha !== validSha(expectedSha, `${tag} queued head`))
     return { sha: null, stale: true }
-  return { sha, pr, baseRef: pr.base.ref }
+  return { sha }
+}
+
+async function readPullAuthorization(
+  github: GitHubPort,
+  repo: Repo,
+  policy: AuthorizationPolicy,
+  number: number,
+  pr: PullRequest,
+) {
+  const authority = await readAuthorization({ github, repo, prNumber: number, policy })
+  if (
+    authority.scope.pullRequestId !== pr.id ||
+    authority.scope.headSha !== pr.head.sha ||
+    authority.scope.baseRef !== pr.base.ref
+  )
+    return null
+  return authority
+}
+
+function reviewedTimestamp(value: unknown) {
+  if (typeof value === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(value)) {
+    const time = Date.parse(value)
+    if (Number.isFinite(time) && new Date(time).toISOString() === `${value.slice(0, -1)}.000Z`)
+      return time
+  }
+  throw new Error('invalid review lifecycle timestamp')
+}
+
+async function reviewedLifecycleHold(github: GitHubPort, repo: Repo, authority: GateAuthorization) {
+  if (!authority.allowed || authority.receipt.record.lane !== 'reviewed') return false
+  const created = reviewedTimestamp(authority.createdAt)
+  const scope = authority.scope
+  const query = `query MergeGateReviewedHistory($owner: String!, $repo: String!, $number: Int!) {
+    repository(owner: $owner, name: $repo) {
+      fullDatabaseId
+      pullRequest(number: $number) {
+        fullDatabaseId number headRefOid
+        timelineItems(last: 1, itemTypes: [REOPENED_EVENT, HEAD_REF_FORCE_PUSHED_EVENT, HEAD_REF_DELETED_EVENT, HEAD_REF_RESTORED_EVENT]) {
+          nodes {
+            ... on ReopenedEvent { createdAt }
+            ... on HeadRefForcePushedEvent { createdAt }
+            ... on HeadRefDeletedEvent { createdAt }
+            ... on HeadRefRestoredEvent { createdAt }
+          }
+        }
+      }
+    }
+  }`
+  const response = await github.graphql(query, { ...repo, number: scope.pullRequest })
+  const repository = response?.repository
+  const pr = repository?.pullRequest
+  const nodes = pr?.timelineItems?.nodes
+  if (
+    !(
+      matchesId(repository?.fullDatabaseId, scope.repositoryId) &&
+      matchesId(pr?.fullDatabaseId, scope.pullRequestId)
+    ) ||
+    pr?.number !== scope.pullRequest ||
+    pr.headRefOid !== scope.headSha ||
+    !Array.isArray(nodes) ||
+    nodes.length > 1
+  )
+    throw new Error('invalid review lifecycle history')
+  return nodes.length === 1 && reviewedTimestamp(nodes[0]?.createdAt) >= created
+}
+
+function hasReviewedHint(pr: PullSummary) {
+  return pr.state === 'open' && !pr.merged && pr.labels?.some(({ name }) => name === 'reviewed')
+}
+
+function staleReviewedHint(authority: GateAuthorization, lifecycleHeld: boolean) {
+  const record = authority.receipt?.record
+  return (
+    lifecycleHeld ||
+    !authority.receipt ||
+    authority.reason === 'withdrawn' ||
+    (!!record &&
+      (record.headSha !== authority.scope.headSha || record.baseRef !== authority.scope.baseRef))
+  )
+}
+
+async function isStaleReviewed(
+  github: GitHubPort,
+  repo: Repo,
+  policy: AuthorizationPolicy,
+  number: number,
+) {
+  const { data: pr } = await github.rest.pulls.get({ ...repo, pull_number: number })
+  if (!hasReviewedHint(pr)) return false
+  const authority = await readPullAuthorization(github, repo, policy, number, pr)
+  return (
+    !!authority &&
+    staleReviewedHint(authority, await reviewedLifecycleHold(github, repo, authority))
+  )
 }
 
 async function assessQuality(
@@ -735,8 +835,6 @@ async function assessQuality(
   const tag = `PR #${number}`
   const checkResult = await currentChecksResult(github, repo, sha, pr)
   if (!checkResult.checks) return { sha: null, reason: checkResult.reason }
-  // Keep the revocation check: a head can return to a previously authorized SHA.
-  // The event's own merge wakeup waits for this check rather than bypassing it.
   const others = checkResult.checks.filter((check) => check.name !== SELF_JOB)
   if (!others.length) return { sha: null, reason: 'no check runs on head (fail-closed)' }
   const has = (pattern: RegExp) => others.some((check) => pattern.test(check.name || ''))
@@ -769,20 +867,7 @@ async function assessQuality(
     })
     return { sha: null }
   }
-  return { sha, baseRef: pr.base.ref }
-}
-
-async function assess(
-  github: GitHubPort,
-  repo: Repo,
-  gate: GateApi,
-  number: number,
-  core: Core,
-  expectedSha?: string,
-): Promise<{ sha: string | null; baseRef?: string; stale?: boolean; reason?: string }> {
-  const head = await assessHead(github, repo, gate, number, expectedSha)
-  if (!head.sha) return head
-  return assessQuality(github, repo, gate, number, core, head.sha, head.pr)
+  return { sha }
 }
 
 async function evaluateCandidate(
@@ -792,22 +877,29 @@ async function evaluateCandidate(
   number: number,
   core: Core,
   policy: AuthorizationPolicy,
+  staleReviewed: number[],
 ) {
-  const result = await assessHead(github, repo, gate, number)
+  const pr = await currentPull(github, repo, number)
+  const result = await assessHead(pr, gate, number)
+  const reviewed = hasReviewedHint(pr)
+  const authority =
+    result.sha || reviewed ? await readPullAuthorization(github, repo, policy, number, pr) : null
+  const lifecycleHeld = authority !== null && (await reviewedLifecycleHold(github, repo, authority))
+  if (reviewed && authority && staleReviewedHint(authority, lifecycleHeld))
+    staleReviewed.push(number)
+  if (lifecycleHeld) {
+    core.info(`PR #${number}: authorization held (${REVIEW_LIFECYCLE_HOLD}) — skip.`)
+    return null
+  }
   if (!result.sha) {
     if (result.reason) core.info(`PR #${number}: ${result.reason} — skip.`)
     return null
   }
-  const authority = await readAuthorization({ github, repo, prNumber: number, policy })
-  if (
-    !authority.allowed ||
-    authority.scope.headSha !== result.sha ||
-    authority.scope.baseRef !== result.baseRef
-  ) {
-    core.info(`PR #${number}: authorization held (${authority.reason || 'head changed'}) — skip.`)
+  if (!authority?.allowed) {
+    core.info(`PR #${number}: authorization held (${authority?.reason || 'head changed'}) — skip.`)
     return null
   }
-  const quality = await assessQuality(github, repo, gate, number, core, result.sha, result.pr)
+  const quality = await assessQuality(github, repo, gate, number, core, result.sha, pr)
   if (!quality.sha) {
     if (quality.reason) core.info(`PR #${number}: ${quality.reason} — skip.`)
     return null
@@ -844,16 +936,25 @@ async function evaluate({
       state: 'open',
       per_page: 100,
     })
-    for (const pr of open) if (!ineligible(pr)) candidates.add(pr.number)
+    for (const pr of open) if (!ineligible(pr) || hasReviewedHint(pr)) candidates.add(pr.number)
   } catch (error) {
     unreadable.push(OPEN_PR_LIST)
     core.error(`${OPEN_PR_LIST} unreadable — only the event's PRs are judged: ${errorText(error)}`)
   }
   const gate = fromGitHub(github, repo)
   const toMerge: Array<{ number: number; sha: string; receipt: { id: number; body: string } }> = []
+  const staleReviewed: number[] = []
   for (const number of candidates) {
     try {
-      const candidate = await evaluateCandidate(github, repo, gate, number, core, policy)
+      const candidate = await evaluateCandidate(
+        github,
+        repo,
+        gate,
+        number,
+        core,
+        policy,
+        staleReviewed,
+      )
       if (candidate) toMerge.push(candidate)
     } catch (error) {
       unreadable.push(`PR #${number}`)
@@ -861,7 +962,7 @@ async function evaluate({
     }
   }
   if (!toMerge.length) core.info('No PRs ready to merge.')
-  return { toMerge, unreadable }
+  return { toMerge, unreadable, ...(staleReviewed.length ? { staleReviewed } : {}) }
 }
 
 async function landCandidate(
@@ -876,7 +977,8 @@ async function landCandidate(
 ) {
   const tag = `PR #${number}`
   const expectedSha = validSha(sha, `${tag} queued head`)
-  const result = await assess(github, repo, gate, number, core, expectedSha)
+  const pr = await currentPull(github, repo, number)
+  const result = await assessHead(pr, gate, number, expectedSha)
   if (!result.sha) {
     if (result.stale) {
       stale.push(`${tag} (evaluated ${sha})`)
@@ -884,16 +986,22 @@ async function landCandidate(
     } else if (result.reason) core.info(`${tag}: no longer green (${result.reason}) — skip.`)
     return
   }
-  const authority = await readAuthorization({ github, repo, prNumber: number, policy })
+  const quality = await assessQuality(github, repo, gate, number, core, result.sha, pr)
+  if (!quality.sha) {
+    if (quality.reason) core.info(`${tag}: no longer green (${quality.reason}) — skip.`)
+    return
+  }
+  const authority = await readPullAuthorization(github, repo, policy, number, pr)
   if (
-    !authority.allowed ||
-    authority.scope.headSha !== result.sha ||
-    authority.scope.baseRef !== result.baseRef ||
-    !receipt ||
+    !(authority?.allowed && receipt) ||
     authority.receipt.id !== receipt.id ||
     authority.receipt.body !== receipt.body
   ) {
     core.info(`${tag}: authorization changed — skip.`)
+    return
+  }
+  if (await reviewedLifecycleHold(github, repo, authority)) {
+    core.info(`${tag}: authorization held (${REVIEW_LIFECYCLE_HOLD}) — skip.`)
     return
   }
   await merger.rest.pulls.merge({
@@ -944,4 +1052,4 @@ async function land({
   return { stale, unreadable }
 }
 
-export { evaluate, land, productHold }
+export { evaluate, isStaleReviewed, land, productHold }

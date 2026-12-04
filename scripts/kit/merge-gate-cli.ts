@@ -12,7 +12,7 @@ const commands = [
   'preflight',
   'evaluate',
   'land',
-  'revoke-reviewed',
+  'reconcile-reviewed',
   'deps-config',
   'deps-capture',
   'deps-evaluate',
@@ -34,11 +34,10 @@ type Core = {
 type Payload = {
   issue?: { number: number; url: string; pull_request?: object }
   comment?: { id: number }
-  pull_request?: { number: number; head: { sha: string }; base: { sha: string; ref: string } }
-  action?: 'synchronize' | 'reopened'
+  pull_request?: { number: number }
   repository?: { owner: { login: string }; name: string }
   inputs?: { pr?: string }
-  workflow_run?: { pull_requests?: { number: number }[] }
+  workflow_run?: { id?: number; pull_requests?: { number: number }[] }
 }
 type Context = {
   eventName: string
@@ -83,7 +82,6 @@ const snapshotFields = [
 const fallbackReport =
   '### Dependabot authorization withheld\n\nThe supply-chain guard did not complete. See this run for the checkout, runtime, registry or API failure; diagnose and start a new evaluation.'
 const reportMarker = '<!-- kit-deps-guard -->'
-const dependabotId = 49699333
 
 function required<T>(value: T | undefined, name: string): T {
   if (value === undefined || value === '') throw new Error(`${name} is required`)
@@ -196,6 +194,14 @@ export async function dispatchGateCommand(
     await publishDepsVerdict(context, deps)
     return 0
   }
+  if (command === 'reconcile-reviewed') {
+    await reconcileReviewedHints(context, deps)
+    return 0
+  }
+  if (command === 'deps-capture') {
+    await captureDepsAuthorization(context, deps)
+    return 0
+  }
   await dispatchAuthorizedCommand(command, context, deps)
   return 0
 }
@@ -293,8 +299,75 @@ async function publishDepsVerdict(context: Context, deps: Dependencies) {
   core.setOutput('completed', 'true')
 }
 
+async function reconcileReviewedHints({ repo }: Context, deps: Dependencies) {
+  const { env, core } = deps
+  const github = required(deps.github, 'read client')
+  const { policyFromEnv } = await import('./lib/head-authorization.ts')
+  const { isStaleReviewed } = await import('./lib/merge-gate.ts')
+  const policy = policyFromEnv(env)
+  const numbers = parseJson(env.REVIEWED_PR_NUMBERS ?? '', 'REVIEWED_PR_NUMBERS')
+  if (
+    !Array.isArray(numbers) ||
+    numbers.some((number) => !Number.isSafeInteger(number) || number <= 0)
+  )
+    throw new Error('Invalid reviewed hint list')
+  let failed = false
+  for (const prNumber of new Set<number>(numbers)) {
+    try {
+      if (!(await isStaleReviewed(github, repo, policy, prNumber))) continue
+      await removeLabel(required(deps.writer, 'write client'), repo, prNumber, 'reviewed')
+      core.notice(`${repo.owner}/${repo.repo}#${prNumber}: removed stale reviewed hint`)
+    } catch (error) {
+      failed = true
+      const detail = error instanceof Error ? error.message : 'unknown failure'
+      core.error(`${repo.owner}/${repo.repo}#${prNumber}: reviewed hint not reconciled: ${detail}`)
+    }
+  }
+  if (failed) core.setFailed('One or more reviewed hints could not be reconciled')
+}
+
+async function captureDepsAuthorization(context: Context, deps: Dependencies) {
+  if (context.eventName !== 'workflow_run') throw new Error('Expected a CI completion wakeup')
+  const { env, core } = deps
+  const { repo, runId } = context
+  const payload = context.payload as Payload
+  const github = required(deps.github, 'read client')
+  // Only capture checks out the source-run reader; the other commands use smaller checkouts.
+  const { resolveDependabotPull } = await import('./lib/dependabot-run.ts')
+  const authorization = await import('./lib/head-authorization.ts')
+  const policy = authorization.policyFromEnv(env)
+  const sourceRun = required(payload.workflow_run?.id, 'source CI run ID')
+  const pr = await resolveDependabotPull(github, repo, sourceRun, 'open', true)
+  if (!pr) {
+    core.notice('No current Dependabot PR matches the first CI attempt; no authorization written.')
+    return
+  }
+  const prNumber = pr.number
+  const input = { github, repo, prNumber, policy }
+  const before = await authorization.captureAuthorization(input)
+  if (
+    before.repositoryId !== pr.base.repo.id ||
+    before.pullRequestId !== pr.id ||
+    before.headSha !== pr.head.sha ||
+    before.baseSha !== pr.base.sha ||
+    before.baseRef !== pr.base.ref ||
+    before.authorId !== pr.user.id
+  )
+    throw new Error('Dependabot head or base changed before capture')
+  const writer = required(deps.writer, 'write client')
+  const withdrawal = await authorization.withdrawAuthorization({
+    ...input,
+    writer,
+    expected: before,
+    operationId: `deps-withdraw:${runId}`,
+    reason: 'dependabot_evaluation',
+  })
+  await removeLabel(writer, repo, prNumber, 'deps-automerge')
+  core.setOutput('snapshot', JSON.stringify({ ...before, previous: withdrawal.id }))
+}
+
 async function dispatchAuthorizedCommand(
-  command: Exclude<GateCommand, 'preflight' | 'deps-config' | 'deps-evaluate' | 'deps-publish'>,
+  command: 'evaluate' | 'land' | 'deps-withdraw-failed',
   context: Context,
   deps: Dependencies,
 ) {
@@ -308,7 +381,7 @@ async function dispatchAuthorizedCommand(
   switch (command) {
     case 'evaluate': {
       const { evaluate } = await import('./lib/merge-gate.ts')
-      const { toMerge, unreadable } = await evaluate({
+      const { toMerge, unreadable, staleReviewed } = await evaluate({
         github,
         repo,
         payload,
@@ -317,6 +390,7 @@ async function dispatchAuthorizedCommand(
       })
       core.setOutput('to_merge', JSON.stringify(toMerge))
       core.setOutput('unreadable', JSON.stringify(unreadable))
+      if (staleReviewed?.length) core.setOutput('stale_reviewed', JSON.stringify(staleReviewed))
       break
     }
     case 'land': {
@@ -334,53 +408,6 @@ async function dispatchAuthorizedCommand(
         core.setFailed(
           `Merge refused: evaluated revision is no longer the head — ${stale.join(', ')}. Other candidates may have merged.`,
         )
-      break
-    }
-    case 'revoke-reviewed': {
-      const writer = required(deps.writer, 'write client')
-      const prNumber = payload.pull_request!.number
-      // Use the original run's server timestamp, not runner pickup or rerun time.
-      const { data: run } = await github.rest.actions.getWorkflowRun({ ...repo, run_id: runId })
-      if (run.id !== runId || run.event !== 'pull_request_target')
-        throw new Error('Wrong workflow run for withdrawal')
-      const withdrawal = await authorization.withdrawAuthorizationForPrEvent({
-        github,
-        writer,
-        repo,
-        prNumber,
-        policy: authorization.policyFromEnv(env),
-        runId,
-        action: payload.action!,
-        runCreatedAt: run.created_at,
-      })
-      if (withdrawal) await removeLabel(writer, repo, prNumber, 'reviewed')
-      break
-    }
-    case 'deps-capture': {
-      const policy = authorization.policyFromEnv(env)
-      const writer = required(deps.writer, 'write client')
-      const pr = payload.pull_request!
-      const prNumber = pr.number
-      await authorization.withdrawAuthorization({
-        github,
-        writer,
-        repo,
-        prNumber,
-        policy,
-        operationId: `deps-withdraw:${runId}`,
-        reason: 'dependabot_evaluation',
-      })
-      await removeLabel(writer, repo, prNumber, 'deps-automerge')
-      const snapshot = await authorization.captureAuthorization({ github, repo, prNumber, policy })
-      if (
-        snapshot.headSha !== pr.head.sha ||
-        snapshot.baseSha !== pr.base.sha ||
-        snapshot.baseRef !== pr.base.ref ||
-        snapshot.authorId !== dependabotId
-      ) {
-        throw new Error('Event snapshot no longer matches the current Dependabot PR')
-      }
-      core.setOutput('snapshot', JSON.stringify(snapshot))
       break
     }
     case 'deps-withdraw-failed': {

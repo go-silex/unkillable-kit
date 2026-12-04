@@ -106,7 +106,8 @@ On trusted wakeups, the gate requires an open, mergeable, non-draft PR and a val
 It reads the entire authenticated stream and ignores only proven event withdrawals whose target
 was superseded. Other withdrawals deny all lanes. Invalid scope, issuer, record, predecessor,
 duplicate operation or missing GraphQL edit/association proof holds. A fresh explicit admission
-is required after an effective withdrawal.
+is required after an effective withdrawal. The reviewed lane also holds a receipt that is not
+strictly newer than a reopen or head lifecycle change in the PR's GitHub timeline.
 
 Initial evaluation checks admission before quality. An unadmitted PR is reported with its authorization reason; its quality is **not evaluated**, not green. An admitted PR receives the complete quality assessment. Default-ref dispatch still scans eligible open PRs; its configured-App mint diagnostic does not bypass admission or quality.
 
@@ -114,7 +115,7 @@ Initial evaluation checks admission before quality. An unadmitted PR is reported
 
 Listed check evidence seeds the Kit freshness assessment: it consults producers whose own suites are listed and proven same-PR producers of any listed workflow, not every run merely sharing a workflow ID. GitHub's explicit `latest` check-run listing can still retain checks from distinct suites. A rerun of an already-listed suite uses its latest exact attempt. Across different runs, replacement is limited to `pull_request` runs whose immutable workflow ID, event, head repository, head branch and SHA match the assessed PR. A complete all-state source-head PR listing with fewer than 100 results must prove that only that PR ever used the head, and the filtered PR timeline must show no manual base change, base deletion or automatic base relink. Current run-to-PR associations are not execution provenance.
 
-For a listed workflow, the latest proven same-PR run's exact-attempt jobs count even before its own suite appears in the check snapshot: completed successful jobs can satisfy required success, while pending or nonpassing evidence holds. Independent or unproven contexts contribute only once their own suite has listed checks. An older suite's raw check is removed only when its job ID is proven to belong to that same suite and the replacement is proven by exact-attempt job membership. Unmatched, custom, foreign and null-App checks remain authoritative. Raw checks from the gate's own workflow are retained too: only the `merge-on-green` self job is excluded, so the separate revocation job can still block. A second complete head-run listing fences changes across all nonself runs; even unlisted activity changing during the read can transiently hold. Pending, failed or no-job evidence and a new-run race hold normally; malformed or partial API evidence, failed proof reads and exceeded caps are unreadable failures.
+For a listed workflow, the latest proven same-PR run's exact-attempt jobs count even before its own suite appears in the check snapshot: completed successful jobs can satisfy required success, while pending or nonpassing evidence holds. Independent or unproven contexts contribute only once their own suite has listed checks. An older suite's raw check is removed only when its job ID is proven to belong to that same suite and the replacement is proven by exact-attempt job membership. Unmatched, custom, foreign and null-App checks remain authoritative. Of the gate's own checks, only the `merge-on-green` self job is excluded. A second complete head-run listing checks for changes across all other runs. Pending, failed or no-job evidence and new activity observed during that read can hold a PR. Malformed or partial API evidence, failed proof reads and exceeded caps are unreadable failures.
 
 When branch history or a base-change event proves distinct contexts, the runs stay independent even if a newer run on the same head succeeds. Independently listed unrelated activity at that head can hold the candidate; an older skipped required check may also remain a hold. A rerun of the original draft run reuses its draft payload and cannot clear a skipped draft check. Inspect the actual context and proof first; a fork alone is not a hold, though unknown immutable head or history evidence is treated conservatively.
 
@@ -126,7 +127,7 @@ Evaluation queues the head and exact receipt. Landing performs fresh quality che
 
 A `409` merge response is a stale hold for that candidate and the sequential loop continues to other candidates; any other merge-write error enters the `unreadable` bucket and makes the run red, despite that bucket's name.
 
-Behavioral tests do not establish GitHub event delivery, live configuration or checkout provenance. GitHub reads and merge are separate, so external authorization, base or check changes after the final observation remain residual; older or alternative workflow definitions may omit the maintained guards. Append-only is a publisher convention, not immutable GitHub storage: trusted deletion or editing away of history can erase a fence. Returning to identical A without an accepted withdrawal may match again, although A never authorizes B. Trusted operators, default-branch writers and dispatchers, administrators and App managers remain inside the trust boundary.
+Behavioral tests do not establish GitHub event delivery, live configuration or checkout provenance. Changes after the final GitHub read can still occur before the merge; older or alternative workflow definitions may omit the maintained guards. GitHub stores comments, not an immutable ledger. The reviewed lane depends on the PR lifecycle history that GitHub exposes; a confirmed explicit withdrawal disarms an unchanged receipt even without a lifecycle change. Trusted operators, default-branch writers and dispatchers, administrators and App managers remain inside the trust boundary.
 
 Where repository rulesets are available, the operator can add the [CI App-only bypass ruleset](.././ci-app-setup.md#optional-main-ruleset) without replacing this gate. It restricts updates to the bypass actor, requires PRs and named `ci` and `TruffleHog` checks for non-bypass actors, and blocks force pushes and deletion. On the pull-request path the App bypasses the entire ruleset, including checks and PR requirements; the retained gate, App credentials and trusted workflow provenance therefore remain essential. Neither the ruleset nor this documentation proves configuration or closes the separate races and trusted-principal risks above. Free private repositories without available protection retain the writer bypass described above.
 
@@ -134,21 +135,17 @@ Where repository rulesets are available, the operator can add the [CI App-only b
 
 A wakeup is an eligibility hint, never admission or evidence that a check passed. Every evaluation scans eligible open PRs, even when the payload names an old head, has no PR association or prioritizes another PR. The scan can merge another independently authorized, currently green PR.
 
-| Transition                                                   | Wakeup and fresh decision                                                                                                                                                                                                                                                                 |
-| ------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| A workflow finishes, including a rerun or corrected PR Title | `workflow_run: completed` uses `['**', '!Merge on Green']`: any workflow name but the reserved one (bounded hosted evidence below). A run GitHub associates with no PR is skipped (see below). No success-only filter; checks and authorization stay required.                            |
-| Admission, replacement or withdrawal arrives after checks    | A created protocol comment can wake evaluation. The payload prefix is only a filter; the comment, issuer and PR association are fetched again and the authenticated stream is read in full.                                                                                               |
-| Base changes or `main`/`staging` advances                    | Base edits and pushes wake a fresh scan. Human synchronize/reopen withdraws only a grant at or before the original workflow run's creation; Dependabot retains its separate capture and withdrawal path. A base push does not re-admit a Dependabot receipt bound to an earlier base SHA. |
-| Combined status changes or an external check finishes        | A status event wakes a fresh read. GitHub suppresses `check_run`/`check_suite` events for Actions-associated heads, so an external check finishing last without another wakeup requires authorized default-ref dispatch.                                                                  |
-| Delivery is missed or recovery is requested                  | Default-ref dispatch scans all eligible PRs and can merge them; it requires separate operational authorization. It retains the configured-App mint diagnostic even with an empty queue.                                                                                                   |
+| Transition                                | Wakeup and fresh decision                                                                                                                                                                                                                                                                                            |
+| ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A workflow finishes, including a CI rerun | `workflow_run: completed` uses `['**', '!Merge on Green']`. A PR-source completion is eligible even when GitHub gives an empty PR list. No success-only filter; checks and authorization stay required.                                                                                                              |
+| A receipt or withdrawal is posted         | A created protocol comment can wake evaluation. The payload prefix is only a filter; the comment, issuer and PR association are read from the API.                                                                                                                                                                   |
+| The PR head or base changes               | CI completion after a push or reopen, integration-branch push, and the other trusted wakeups re-evaluate. No direct label or base-edit trigger remains. Labels do not authorize a merge, and a base edit without a new run is checked on the next wakeup or authorized dispatch. An old Dependabot base SHA is held. |
+| A `reviewed` hint becomes stale           | The next evaluation can remove it after a fresh receipt read. The cleanup does not write a withdrawal and does not determine admission.                                                                                                                                                                              |
+| A status changes or a wakeup is missed    | A `status` event wakes evaluation. An external check finishing last without a wakeup, or a base edit that needs immediate reconsideration, requires an authorized default-ref dispatch. Dispatch scans all eligible PRs and retains the App mint diagnostic even with no candidates.                                 |
 
-Pre-runner filters skip ordinary or non-PR comments, unprivileged PR wakeups,
-irrelevant labels, title/body-only edits, off-default dispatch, Dependabot
-synchronize/reopen (handled by capture) and the completion of a same-repository,
-non-dispatch run whose payload `pull_requests` is an explicit empty list (the
-webhook lists no PR: a push or completion-triggered run on the default
-branch, a closed PR's run). Draft-to-ready relies on CI completion. Fresh reads
-can race new check registration; title validation is not atomic.
+Pre-runner filters still skip ordinary comments and off-default dispatch. A same-repository
+completion that is neither a PR run nor a dispatch still skips when it has an explicit empty
+PR list. Draft-to-ready relies on CI completion.
 
 Completion skips preflight. A skipped completion no longer rescans after a
 transient hold; a PR whose head is also the tip of a PR-less branch or tag waits
@@ -157,6 +154,10 @@ runner checks out the receiver's default branch by its full branch ref, never
 the source run's head. Policy, evaluation and landing use that single revision.
 Other evaluation wakeups require successful, eligible preflight and reuse its
 checkout SHA.
+
+The root `actions-pin:check` rejects `pull_request_target` in live workflow declarations.
+No exception is in use, including for public Products. An exception would require an accepted
+ADR and an explicit checker change. This is a static policy check, not hosted trigger proof.
 
 GitHub's [workflow name matching docs][workflow-names] do not establish the
 ordered exclusion. [Event suppression and chain limits][workflow-events]
@@ -203,10 +204,10 @@ authorized **mitigation**; lost wakeups require manual recovery.
 [rest-limit]: https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api
 
 Local replays show decisions from a surviving wakeup, not hosted delivery,
-concurrency or configuration. The lab observation does not qualify this revision.
-Live withdrawal, status/external-check recovery and dispatch minting remain
-post-install checks. A prior same-head draft-to-ready transition with a skipped
-old suite and a green new suite motivates freshness, not qualification.
+concurrency or configuration. After landing a workflow change, confirm over real runs
+that a moved head holds and its stale hint clears, a qualifying Dependabot PR lands
+through its lane, and the optional Slack path delivers an alert or a manual snapshot.
+Status recovery and default-ref dispatch also require hosted verification.
 
 Pilot single-branch first, then staging/main. Require two to three ordinary
 successful merge-and-promotion cycles per pilot. Exercise admission or the final

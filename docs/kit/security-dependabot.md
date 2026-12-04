@@ -157,7 +157,15 @@ The commit triggers `FOREIGN_COMMIT`: get current-head proof and independent rev
   Unreadable policy, ambiguous identity or identity transitions withhold rather than granting
   authorization. After an upstream merge changes the marker, open Dependabot PRs need a rebase and
   fresh evaluation.
-- The workflow withdraws before capturing a new snapshot and running the guard. A failed or unconfirmed withdrawal holds; a new admission after withdrawal must be explicit, not a silently rebased earlier attempt. A head or machine baseline change requires a fresh evaluation.
+- Dependabot Auto-merge wakes on the first attempt of a completed `CI` `pull_request` run. The
+  receiver rereads the source run, identifies one same-repository PR for its branch, and verifies
+  the current head and numeric Dependabot author. An advanced head or ambiguous PR association
+  cannot issue a receipt. The base is the one read and verified at capture, not a workflow payload
+  field. No source-run files are used.
+- The workflow records a withdrawal against that scope before running the guard. If the scope
+  or predecessor changes before publication, the run cannot grant. A new head or a changed
+  Dependabot baseline needs a fresh first-attempt CI wakeup; rerunning the old CI attempt is
+  not a substitute. Merge on Green independently requires current green checks.
 - Selection uses the newest authenticated record over the whole PR stream, not a label or a filtered matching head. See [CI App setup](./ci-app-setup.md#reviewed-head-authorization) for issuer, predecessor, edit-proof and failure rules.
 
 ## Install-time layers
@@ -264,11 +272,11 @@ branch (the SHA is then "on the default branch"); the 3-day cooldown is the only
 
 Keep Dependabot alerts enabled; keep security updates enabled where the ecosystem supports them. The
 optional [Slack workflow](../../.github/workflows/dependabot-alert-slack.yml) has **no active
-schedule** and no Actions-native `dependabot_alert` trigger. Its `pull_request_target` path reads
-security-PR metadata without checking out PR code; because Bun has no native security PRs, that path
-is **not Bun advisory monitoring**. The manual `workflow_dispatch` path (default branch only)
-fetches one page (up to 100 open alerts) and can post a snapshot. It is a catch-up aid, not a
-continuous alert feed.
+schedule** and no Actions-native `dependabot_alert` trigger. After `CI` completes for a security
+PR, the receiver verifies its metadata through the GitHub API. It does not check out PR code.
+The manual `workflow_dispatch` path (default branch only) fetches one page (up to 100 open alerts)
+and can post a snapshot. Neither path is continuous advisory monitoring, and Bun has no native
+security-update PRs.
 
 Review the repository Security tab / paginated alerts API and the relevant advisories; the guard's
 registry bulk-advisory check covers changed lock versions, not continuous scanning of unchanged
@@ -277,9 +285,16 @@ above, and escalate protected ranges or transitives requiring a Kit change to Ki
 inheritance. An urgent young fix requires an explicit reviewed age override; it is not automatically
 admitted.
 
-The workflow's PR notifications warn on missing configuration or Slack errors; its manual snapshot can fail, or warn and return without a snapshot on an integration-permission 403. Neither proves that alerts were delivered. No live alert settings, notification delivery or hosted remediation have been verified by these local changes.
+The automatic path serializes delivery per PR and records a bot-owned marker before posting.
+A later run does not send a duplicate. Missing configuration and delivery errors are visible
+in Actions and do not affect merge admission. A definitive Slack refusal releases the reservation
+for an operator retry. An unconfirmed delivery keeps it; check the channel before sending
+manually. A successful Actions run alone does not prove that a post was delivered.
 
-Configure `SLACK_FLINT_BOT_TOKEN` and `SLACK_CHANNEL_BUGS_ALERT` for the intended destination. Alert snapshots use `CI_APP_PRIVATE_KEY` and `CI_APP_ID`; the GitHub App needs repository **Dependabot alerts: Read** permission. Dependabot-authored `pull_request` runs do not receive repository secrets; keep the target workflow metadata-only and do not duplicate the Slack token into Dependabot secrets.
+Set both `SLACK_FLINT_BOT_TOKEN` and `SLACK_CHANNEL_BUGS_ALERT` to enable automatic PR notices.
+Alert snapshots can use `CI_APP_PRIVATE_KEY` and `CI_APP_ID` with **Dependabot alerts: Read**.
+The automatic receiver uses Actions secrets, not Dependabot secrets. Public Products need no
+override of the GitHub Actions event policy for either Dependabot workflow.
 
 Event delivery is not an authorization guarantee. A stale label cannot replace a current receipt, and a withdrawal error must not be reported as a confirmed disarm.
 

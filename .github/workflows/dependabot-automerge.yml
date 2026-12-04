@@ -3,17 +3,19 @@
 name: Dependabot Auto-merge
 
 on:
-  pull_request_target:
-    types: [opened, reopened, synchronize]
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
 
 permissions:
   contents: read
+  actions: read
   pull-requests: read
   issues: read
 
 concurrency:
-  group: dependabot-automerge-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  group: dependabot-automerge-${{ github.event.workflow_run.head_branch || github.run_id }}
+  cancel-in-progress: false
 
 env:
   CI_APP_ID: ${{ vars.CI_APP_ID }}
@@ -24,7 +26,17 @@ env:
 
 jobs:
   capture:
-    if: github.event.pull_request.user.id == 49699333 && github.run_attempt == 1
+    # Event fields only skip unrelated runs. Capture rereads CI and the PR.
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.head_repository.id == github.event.repository.id &&
+      (github.event.workflow_run.actor.id == 49699333 ||
+       startsWith(github.event.workflow_run.head_branch, 'dependabot/') ||
+       startsWith(github.event.workflow_run.head_branch, 'dependabot-') ||
+       startsWith(github.event.workflow_run.head_branch, 'dependabot_')) &&
+      github.event.workflow_run.run_attempt == 1 &&
+      github.run_attempt == 1 &&
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-slim
     timeout-minutes: 5
     outputs:
@@ -36,12 +48,13 @@ jobs:
         id: checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.repository.default_branch }}
+          ref: ${{ github.sha }}
           persist-credentials: false
           sparse-checkout: |
             /package.json
             /config/kit/bunfig.gates.toml
             /scripts/kit/merge-gate-cli.ts
+            /scripts/kit/lib/dependabot-run.ts
             /scripts/kit/lib/merge-gate.ts
             /scripts/kit/lib/merge-gate-github.ts
             /scripts/kit/lib/merge-gate-guard.ts
@@ -71,7 +84,7 @@ jobs:
           owner: ${{ github.repository_owner }}
           repositories: ${{ github.event.repository.name }}
           permission-pull-requests: write
-      - name: Withdraw and capture before evaluation
+      - name: Capture current head and base, then confirm withdrawal
         id: capture
         if: steps.cfg.outputs.enabled == 'true'
         env:
@@ -81,7 +94,7 @@ jobs:
 
   evaluate:
     needs: capture
-    if: needs.capture.outputs.enabled == 'true'
+    if: needs.capture.outputs.snapshot != ''
     runs-on: ubuntu-slim
     timeout-minutes: 10
     continue-on-error: true
@@ -109,7 +122,9 @@ jobs:
 
   publish:
     needs: [capture, evaluate]
-    if: ${{ !cancelled() && needs.capture.result == 'success' && needs.evaluate.result == 'success' && needs.capture.outputs.enabled == 'true' }}
+    if: >-
+      !cancelled() && needs.capture.result == 'success' &&
+      needs.evaluate.result == 'success' && needs.capture.outputs.snapshot != ''
     runs-on: ubuntu-slim
     timeout-minutes: 5
     steps:

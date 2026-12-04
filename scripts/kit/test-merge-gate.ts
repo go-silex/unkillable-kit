@@ -212,6 +212,7 @@ class Fake {
   commitAsObject = false
   baseEvents = 0
   baseEventType = 'BaseRefChangedEvent'
+  reviewedHistory: string[] = []
   commitBodies: Record<string, unknown> = {}
   comments: Record<number, Comment[]> = {}
   edited = new Set<number>()
@@ -326,7 +327,12 @@ class Fake {
   }
 
   github = {
-    graphql: (async (_query: string, { ids, number }: { ids?: string[]; number?: number }) => {
+    graphql: (async (query: string, { ids, number }: { ids?: string[]; number?: number }) => {
+      if (/\bquery MergeGateReviewedHistory\b/.test(query)) {
+        assert.ok(number)
+        this.fail(`reviewed-history:${number}`)
+        return reviewedHistory(this.prs[number], this.reviewedHistory)
+      }
       if (number !== undefined) {
         this.fail(`timeline:${number}`)
         return graphqlData({
@@ -898,8 +904,10 @@ function runSummary(
 
 const cases: Array<[string, () => Promise<void>]> = []
 const test = (name: string, run: () => Promise<void>) => cases.push([name, run])
+const candidateCases: typeof cases = []
+const candidateTest = (name: string, run: () => Promise<void>) => candidateCases.push([name, run])
 
-test('completion alone can enter the merge queue after skipped preflight, on the receiver branch', async () => {
+candidateTest('completion skips preflight; retained direct wakeups still require it', async () => {
   const jobs = workflowJobs(WORKFLOW)
   const gate = jobs['merge-on-green']
   const checkout = gate.steps.find((step) => step.uses?.startsWith('actions/checkout@'))
@@ -907,7 +915,6 @@ test('completion alone can enter the merge queue after skipped preflight, on the
   assert.ok(checkoutRef)
   const completed = completionContext()
   assert.equal(guardOpen(jobs.preflight.if, completed), false)
-  assert.equal(guardOpen(jobs['revoke-reviewed-on-push'].if, completed), false)
   assert.equal(guardOpen(gate.if, completed), true)
   assert.equal(guardOpen(gate.if, completed, true), false)
   const forkCompletion = {
@@ -940,8 +947,6 @@ test('completion alone can enter the merge queue after skipped preflight, on the
     ['workflow_dispatch', '', 'refs/heads/feature', false],
     ['push', '', 'refs/heads/staging', true],
     ['status', '', 'refs/heads/main', true],
-    ['pull_request_target', 'labeled', 'refs/heads/main', true],
-    ['pull_request_target', 'synchronize', 'refs/heads/main', false],
     ['issue_comment', 'created', 'refs/heads/main', true],
   ] as const) {
     const github = {
@@ -950,9 +955,7 @@ test('completion alone can enter the merge queue after skipped preflight, on the
       ref,
       event: {
         action,
-        label: { name: 'reviewed' },
         issue: { pull_request: { url: 'pr' } },
-        pull_request: { head: { repo: { full_name: 'kit/fixture' } } },
         repository: { default_branch: 'main' },
       },
     }
@@ -969,127 +972,138 @@ test('completion alone can enter the merge queue after skipped preflight, on the
         needs: { preflight: { result, outputs: { eligible, trusted_sha } } },
       }
       assert.equal(guardOpen(gate.if, context), expected && approved, `${event}/${result}`)
+      assert.equal(guardOpen(jobs.preflight.if, context), expected, event)
       if (expected && approved) assert.equal(workflowValue(checkoutRef, context), BASE_B)
     }
   }
 })
 
-test('a completion skips evaluation only for a same-repository, non-dispatch run with no open PR', async () => {
-  const jobs = workflowJobs(WORKFLOW)
-  const base = completionContext()
-  const completion = (workflow_run: ExprContext) => ({
-    ...base,
-    github: { ...base.github, event: { ...base.github.event, workflow_run } },
-  })
-  const same = { id: 1 }
-  for (const [name, run, wakes] of [
-    [
-      'PR run',
-      {
-        event: 'pull_request',
-        head_branch: 'feat',
-        head_repository: same,
-        pull_requests: [{ number: 7 }],
-      },
-      true,
-    ],
-    [
-      'pull_request_target run of an open PR, such as Dependabot Auto-merge',
-      {
-        event: 'pull_request_target',
-        head_branch: 'dependabot/bun/hono-4.13.12',
-        head_repository: same,
-        pull_requests: [{ number: 8 }],
-      },
-      true,
-    ],
-    [
-      'dispatch on a PR branch',
-      {
-        event: 'workflow_dispatch',
-        head_branch: 'feat',
-        head_repository: same,
-        pull_requests: [{ number: 7 }],
-      },
-      true,
-    ],
-    [
-      'dispatch on a tag at a PR head, which GitHub does not associate',
-      {
-        event: 'workflow_dispatch',
-        head_branch: 'v1.2.3',
-        head_repository: same,
-        pull_requests: [],
-      },
-      true,
-    ],
-    [
-      'push run listing only a PR of another repository',
-      {
-        event: 'push',
-        head_branch: 'main',
-        head_repository: same,
-        pull_requests: [{ number: 3, base: { repo: { id: 2 } } }],
-      },
-      true,
-    ],
-    [
-      'push run on a branch with an open PR, such as staging promotion',
-      {
-        event: 'push',
-        head_branch: 'staging',
-        head_repository: same,
-        pull_requests: [{ number: 9 }],
-      },
-      true,
-    ],
-    [
-      'fork PR run, which GitHub never associates',
-      { event: 'pull_request', head_branch: 'feat', head_repository: { id: 2 }, pull_requests: [] },
-      true,
-    ],
-    [
-      'run without a head repository',
-      { event: 'pull_request', head_branch: 'feat', head_repository: null, pull_requests: [] },
-      true,
-    ],
-    [
-      'run without an association list',
-      { event: 'push', head_branch: 'main', head_repository: same },
-      true,
-    ],
-    [
-      'push run on the default branch',
-      { event: 'push', head_branch: 'main', head_repository: same, pull_requests: [] },
-      false,
-    ],
-    [
-      'completion-triggered run such as Deploy gate',
-      { event: 'workflow_run', head_branch: 'main', head_repository: same, pull_requests: [] },
-      false,
-    ],
-    [
-      'run of a closed PR such as Close linked issues',
-      { event: 'pull_request', head_branch: 'merged', head_repository: same, pull_requests: [] },
-      false,
-    ],
-    [
-      'scheduled run on the default branch',
-      { event: 'schedule', head_branch: 'main', head_repository: same, pull_requests: [] },
-      false,
-    ],
-    [
-      'Dependabot version update run, whose event is dynamic',
-      { event: 'dynamic', head_branch: 'main', head_repository: same, pull_requests: [] },
-      false,
-    ],
-  ] as Array<[string, ExprContext, boolean]>) {
-    const context = completion(run)
-    assert.equal(guardOpen(jobs['merge-on-green'].if, context), wakes, name)
-    assert.equal(guardOpen(jobs.preflight.if, context), false, name)
-    assert.equal(guardOpen(jobs['revoke-reviewed-on-push'].if, context), false, name)
-  }
-})
+candidateTest(
+  'same-repository PR completion wakes without association on the default branch only',
+  async () => {
+    const jobs = workflowJobs(WORKFLOW)
+    const base = completionContext()
+    const completion = (workflow_run: ExprContext) => ({
+      ...base,
+      github: { ...base.github, event: { ...base.github.event, workflow_run } },
+    })
+    const same = { id: 1 }
+    for (const [name, run, wakes] of [
+      [
+        'PR run',
+        {
+          event: 'pull_request',
+          head_branch: 'feat',
+          head_repository: same,
+          pull_requests: [{ number: 7 }],
+        },
+        true,
+      ],
+      [
+        'same-repository PR run without an association',
+        {
+          event: 'pull_request',
+          head_branch: 'feature',
+          head_repository: same,
+          pull_requests: [],
+        },
+        true,
+      ],
+      [
+        'dispatch on a PR branch',
+        {
+          event: 'workflow_dispatch',
+          head_branch: 'feat',
+          head_repository: same,
+          pull_requests: [{ number: 7 }],
+        },
+        true,
+      ],
+      [
+        'dispatch on a tag at a PR head, which GitHub does not associate',
+        {
+          event: 'workflow_dispatch',
+          head_branch: 'v1.2.3',
+          head_repository: same,
+          pull_requests: [],
+        },
+        true,
+      ],
+      [
+        'push run listing only a PR of another repository',
+        {
+          event: 'push',
+          head_branch: 'main',
+          head_repository: same,
+          pull_requests: [{ number: 3, base: { repo: { id: 2 } } }],
+        },
+        true,
+      ],
+      [
+        'push run on a branch with an open PR, such as staging promotion',
+        {
+          event: 'push',
+          head_branch: 'staging',
+          head_repository: same,
+          pull_requests: [{ number: 9 }],
+        },
+        true,
+      ],
+      [
+        'fork PR run, which GitHub never associates',
+        {
+          event: 'pull_request',
+          head_branch: 'feat',
+          head_repository: { id: 2 },
+          pull_requests: [],
+        },
+        true,
+      ],
+      [
+        'run without a head repository',
+        { event: 'pull_request', head_branch: 'feat', head_repository: null, pull_requests: [] },
+        true,
+      ],
+      [
+        'run without an association list',
+        { event: 'push', head_branch: 'main', head_repository: same },
+        true,
+      ],
+      [
+        'push run on the default branch',
+        { event: 'push', head_branch: 'main', head_repository: same, pull_requests: [] },
+        false,
+      ],
+      [
+        'completion-triggered run such as Deploy gate',
+        { event: 'workflow_run', head_branch: 'main', head_repository: same, pull_requests: [] },
+        false,
+      ],
+      [
+        'scheduled run on the default branch',
+        { event: 'schedule', head_branch: 'main', head_repository: same, pull_requests: [] },
+        false,
+      ],
+      [
+        'Dependabot version update run, whose event is dynamic',
+        { event: 'dynamic', head_branch: 'main', head_repository: same, pull_requests: [] },
+        false,
+      ],
+    ] as Array<[string, ExprContext, boolean]>) {
+      const context = completion(run)
+      assert.equal(guardOpen(jobs['merge-on-green'].if, context), wakes, name)
+      assert.equal(guardOpen(jobs.preflight.if, context), false, name)
+      assert.equal(
+        guardOpen(jobs['merge-on-green'].if, {
+          ...context,
+          github: { ...context.github, ref: 'refs/heads/feature' },
+        }),
+        false,
+        `${name}: receiver must be on the default branch`,
+      )
+    }
+  },
+)
 
 test('a bootstrap head declaration is judged by its own run and holds when that run is missing', async () => {
   const api = {
@@ -2108,7 +2122,11 @@ test('writer receipts authorize both lanes without labels and bind the machine b
     })
     fake.branches.main = BASE_B
     fake.trees[BASE_B] = tree(undefined, false)
-    assert.equal((await evaluateFake(fake)).toMerge.length, lane === 'reviewed' ? 1 : 0)
+    assert.equal(
+      (await evaluateFake(fake)).toMerge.length,
+      lane === 'reviewed' ? 1 : 0,
+      `${lane}: current base advanced since receipt issuance`,
+    )
   }
 })
 
@@ -2569,6 +2587,7 @@ function fixtureCredential(
     file === WORKFLOW
       ? ['contents', 'pull-requests', 'checks', 'actions', 'statuses', 'issues']
       : ['contents', 'pull-requests', 'issues']
+  if (file === DEPS_WORKFLOW && active.runtime === 'bun') names.push('actions')
   assert.deepEqual(
     effectivePermissions(file, job),
     Object.fromEntries(names.map((name) => [name, 'read'])),
@@ -2607,8 +2626,7 @@ function assertRuntimeSetup(job: GateJob) {
     'credentialed gate jobs must not restore a cached Bun',
   )
   for (const gate of gates) assert.ok(job.steps.indexOf(setup[0]) < job.steps.indexOf(gate))
-  // Publish/capture/preflight setup are unconditional; Merge evaluation and
-  // revocation use precisely the condition of their first effective gate step.
+  // The runtime has precisely the condition of the first effective gate step.
   assert.equal(expressionBody(setup[0].if), expressionBody(gates[0]?.if))
 }
 
@@ -2624,7 +2642,7 @@ function checkoutScope(step: GateStep) {
   }
 }
 
-function triggerInventory(on: Triggers | undefined) {
+function triggerInventory(on: Triggers | undefined): Record<string, Record<string, ExprNode>> {
   if (on === undefined) return {}
   if (typeof on === 'string' || Array.isArray(on))
     return Object.fromEntries((typeof on === 'string' ? [on] : on).map((event) => [event, {}]))
@@ -2830,7 +2848,6 @@ async function runShipped(
     eventName: string
     payload: Record<string, unknown>
     github?: unknown
-    load?: (id: string) => unknown
     writer?: (token: unknown) => unknown
     role?: 'writer' | 'merger'
     outputFile?: string
@@ -2854,591 +2871,324 @@ async function runShipped(
     },
     { eventName: input.eventName, repo, runId: 99, payload: input.payload },
     commands,
-    input.load ?? active.load,
+    active.load,
     input.writer,
     workflowContext,
   )
   return commands
 }
 
-const firstTransition = '2026-01-01T00:01:00Z'
-const secondTransition = '2026-01-01T00:02:00Z'
-const afterTransitions = '2026-01-01T00:03:00Z'
-
-async function runPrRevocation(
-  fake: Fake,
-  {
-    runId = 99,
-    action = 'synchronize',
-    before = HEAD,
-    after = OTHER,
-    at = firstTransition,
-    beforeWrite,
-  }: {
-    runId?: number
-    action?: 'synchronize' | 'reopened'
-    before?: string
-    after?: string
-    at?: string
-    beforeWrite?: () => Promise<unknown>
-  } = {},
-) {
-  const step = workflowJobs(WORKFLOW)['revoke-reviewed-on-push'].steps.find(stepSource)
-  const source = stepSource(step)
-  assert.ok(step && source)
-  const writerCredential = 'fixture-app-revocation'
-  const context = { vars: VALID_POLICY, steps: { app: { outputs: { token: writerCredential } } } }
-  await workflowScript(source)(
-    {
-      ...fake.github,
-      rest: {
-        ...fake.github.rest,
-        actions: {
-          getWorkflowRun: async ({ run_id }: { run_id: number }) => {
-            assert.equal(run_id, runId)
-            fake.fail(`revoke-run:${run_id}`)
-            return { data: { id: runId, event: 'pull_request_target', created_at: at } }
-          },
-        },
-      },
-    },
-    {
-      eventName: 'pull_request_target',
-      repo,
-      runId,
-      payload: {
-        action,
-        ...(action === 'synchronize' ? { before, after } : {}),
-        pull_request: { number: 7, head: { sha: after }, updated_at: afterTransitions },
-      },
-    },
-    { ...core(), ...stepCore() },
-    active.load,
-    (credential) => {
-      assert.equal(credential, writerCredential, 'revocation requires the App credential')
-      return {
-        rest: {
-          issues: {
-            createComment: async ({
-              issue_number,
-              body,
-            }: {
-              issue_number: number
-              body: string
-            }) => {
-              await beforeWrite?.()
-              fake.fail(`write:${issue_number}`)
-              return { data: fake.addComment(issue_number, body, 'machine') }
-            },
-            removeLabel: fake.writer.rest.issues.removeLabel,
-          },
-        },
-      }
-    },
-    context,
-  )
-}
-
 const prAuthorization = (fake: Fake) => ({ github: fake.github, repo, prNumber: 7, policy })
 
-async function grantAfterTransitions(fake: Fake) {
-  fake.commentTime = afterTransitions
-  const input = prAuthorization(fake)
-  return issueAuthorization({
-    ...input,
-    writer: fake.writer,
-    snapshot: await captureAuthorization(input),
-    lane: 'reviewed',
-    source: 'manual',
-    evidence: 'fresh review',
-    operationId: 'fresh-review',
-  })
-}
-
-test('a delayed synchronize withdraws an old receipt, not one issued for the pushed head', async () => {
-  for (const fresh of [true, false]) {
-    const fake = new Fake()
-    fake.prs[7].head.sha = OTHER
-    const grant = fresh ? await grantAfterTransitions(fake) : null
-    await runPrRevocation(fake)
-    const state = await readAuthorization(prAuthorization(fake))
-    assert.equal(state.allowed, fresh)
-    assert.deepEqual(fake.prs[7].labels, fresh ? [{ name: 'reviewed' }] : [])
-    if (grant) {
-      assert.equal(state.receipt?.id, grant.id)
-      assert.equal(fake.comments[7].length, 2)
-    } else {
-      assert.equal(state.reason, 'withdrawn')
-      assert.equal(state.receipt?.record?.previous, fake.comments[7][0].id)
-    }
-  }
-})
-
-test('out-of-order synchronize runs fence earlier grants even when a head is revisited', async () => {
-  for (const current of [HEAD, 'c'.repeat(40)]) {
-    const fake = new Fake()
-    fake.prs[7].head.sha = current
-    const grant = await grantAfterTransitions(fake)
-    await runPrRevocation(fake, { runId: 100, before: OTHER, after: current, at: secondTransition })
-    await runPrRevocation(fake, { runId: 99 })
-    const state = await readAuthorization(prAuthorization(fake))
-    assert.equal(state.allowed, true)
-    assert.equal(state.receipt?.id, grant.id)
-    assert.deepEqual(fake.prs[7].labels, [{ name: 'reviewed' }])
-  }
-  const revisited = new Fake()
-  await runPrRevocation(revisited, { runId: 100, before: OTHER, after: HEAD, at: secondTransition })
-  assert.equal((await readAuthorization(prAuthorization(revisited))).reason, 'withdrawn')
-  await runPrRevocation(revisited, { runId: 99 })
-  assert.equal((await readAuthorization(prAuthorization(revisited))).allowed, false)
-  assert.deepEqual(revisited.prs[7].labels, [])
-})
-
-test('reopen withdraws a pre-reopen grant on the same head and preserves a later grant', async () => {
-  for (const fresh of [true, false]) {
-    const fake = new Fake()
-    if (fresh) await grantAfterTransitions(fake)
-    await runPrRevocation(fake, { action: 'reopened', after: HEAD })
-    assert.equal((await readAuthorization(prAuthorization(fake))).allowed, fresh)
-    assert.deepEqual(fake.prs[7].labels, fresh ? [{ name: 'reviewed' }] : [])
-  }
-})
-
-test('a fresh grant published during the withdrawal write survives with its reviewed hint', async () => {
-  const fake = new Fake()
-  fake.prs[7].head.sha = OTHER
-  await runPrRevocation(fake, { beforeWrite: () => grantAfterTransitions(fake) })
-  assert.equal(fake.comments[7].length, 3)
-  const state = await readAuthorization(prAuthorization(fake))
-  assert.equal(state.allowed, true)
-  assert.equal(state.receipt?.id, fake.comments[7][1].id)
-  assert.deepEqual(fake.prs[7].labels, [{ name: 'reviewed' }])
-  fake.edited.add(fake.comments[7][2].id)
-  const edited = await readAuthorization(prAuthorization(fake))
-  assert.equal(edited.allowed, false)
-  assert.equal(edited.reason, 'unproven authorization association or edit')
-})
-
-test('event withdrawal requires a valid run cutoff and does not count a tie as fresh', async () => {
-  const invalid = new Fake()
-  await assert.rejects(runPrRevocation(invalid, { at: '' }), /workflow run creation timestamp/)
-  assert.deepEqual(invalid.prs[7].labels, [{ name: 'reviewed' }])
-  assert.equal((await readAuthorization(prAuthorization(invalid))).allowed, true)
-
-  const tied = new Fake()
-  tied.comments[7][0].created_at = firstTransition
-  await runPrRevocation(tied, { action: 'reopened', after: HEAD })
-  assert.equal((await readAuthorization(prAuthorization(tied))).reason, 'withdrawn')
-  assert.deepEqual(tied.prs[7].labels, [])
-})
-
-test('a later event still targets a grant behind consecutive superseded withdrawals', async () => {
-  const fake = new Fake()
-  fake.prs[7].head.sha = OTHER
-  await runPrRevocation(fake, {
-    beforeWrite: () =>
-      runPrRevocation(fake, {
-        runId: 100,
-        at: secondTransition,
-        beforeWrite: () => grantAfterTransitions(fake),
-      }),
-  })
-  const input = prAuthorization(fake)
-  const grant = fake.comments[7][1]
-  const active = await readAuthorization(input)
-  assert.equal(active.receipt?.id, grant.id)
-  assert.equal(active.allowed, true)
-  assert.equal((await captureAuthorization(input)).previous, fake.comments[7].at(-1)?.id)
-  await runPrRevocation(fake, { runId: 101, action: 'reopened', at: '2026-01-01T00:04:00Z' })
-  const state = await readAuthorization(input)
-  assert.equal(state.reason, 'withdrawn')
-  assert.equal(state.receipt?.record?.previous, grant.id)
-  assert.deepEqual(fake.prs[7].labels, [])
-})
-
-test('human PR event wakes merge evaluation only after its revocation check succeeds', async () => {
-  const gate = workflowJobs(WORKFLOW)['merge-on-green']
-  for (const action of ['synchronize', 'reopened']) {
-    for (const result of ['success', 'failure', 'skipped']) {
-      const event = {
-        github: { event_name: 'pull_request_target', event: { action } },
-        needs: {
-          preflight: {
-            result: 'success',
-            outputs: { eligible: 'true', trusted_sha: BASE_A, enabled: 'true' },
-          },
-          'revoke-reviewed-on-push': { result },
-        },
-      }
-      assert.equal(guardOpen(gate.if, event), result === 'success', `${action}: ${result}`)
-    }
-  }
-})
-
-test('unprivileged pull_request preflight does not require the default-branch adapter', async () => {
-  const source = stepSource(
-    workflowJobs(WORKFLOW).preflight.steps.find((step) => step.id === 'validate'),
-  )
-  assert.ok(source)
-  const result = await runShipped(
-    source,
-    { vars: { ...VALID_POLICY, CI_APP_ID: '12345' } },
-    {
-      eventName: 'pull_request',
-      payload: {},
-      load: () => {
-        throw new Error('default-branch adapter required')
-      },
-    },
-  )
-  assert.equal(result.outputs.eligible, undefined)
-})
-
-test('inactive workflow_run, revoke, comments, and Dependabot capture do not mint or write', async () => {
-  const merge = workflowJobs(WORKFLOW)
-  const validate = stepSource(merge.preflight.steps.find((step) => step.id === 'validate'))
-  assert.ok(validate)
-  const completed = completionContext()
-  const mergeJob = merge['merge-on-green']
-  const skipped = {
-    ...completed,
-    env: jobEnv(mergeJob, completed),
-    steps: {
-      app: { outcome: 'skipped' },
-      evaluate: { outputs: { to_merge: '', unreadable: '' } },
-      merge: { outputs: { unreadable: '' } },
-    },
-  }
-  assert.equal(
-    guardOpen(mergeJob.steps.find((step) => step.name === 'Report inactive kit-ci')?.if, skipped),
-    true,
-  )
-  assert.equal(guardOpen(mergeJob.steps.find((step) => step.id === 'evaluate')?.if, skipped), false)
-  assert.equal(
-    guardOpen(
-      mergeJob.steps.find((step) => step.uses?.includes('create-github-app-token'))?.if,
-      skipped,
-    ),
-    false,
-  )
-  assert.equal(guardOpen(mergeJob.steps.find((step) => step.id === 'merge')?.if, skipped), false)
-  assert.equal(
-    guardOpen(
-      mergeJob.steps.find((step) => step.name === 'Fail on unreadable merge gate')?.if,
-      skipped,
-    ),
-    false,
-  )
-  const revoke = await runShipped(
-    validate,
-    { vars: EMPTY_AUTH },
-    {
-      eventName: 'pull_request_target',
-      payload: { action: 'synchronize', pull_request: { number: 7, user: { id: 10 } } },
-    },
-  )
-  for (const step of merge['revoke-reviewed-on-push'].steps) {
-    if (step.uses?.includes('create-github-app-token') || stepSource(step)) {
-      assert.equal(guardOpen(step.if, { needs: { preflight: { outputs: revoke.outputs } } }), false)
-    }
-  }
-  const wake = prComment()
-  const commented = await runShipped(
-    validate,
-    { vars: EMPTY_AUTH },
-    {
-      eventName: 'issue_comment',
-      payload: wake.payload,
-      github: wake.github,
-    },
-  )
-  assert.notEqual(commented.outputs.eligible, 'true')
-  assert.deepEqual(wake.reads, [])
-  const deps = workflowJobs(DEPS_WORKFLOW)
-  const captureSource = stepSource(deps.capture.steps.find((step) => step.id === 'cfg'))
-  assert.ok(captureSource)
-  const capture = await runShipped(
-    captureSource,
-    { vars: EMPTY_AUTH },
-    {
-      eventName: 'pull_request_target',
-      payload: { pull_request: { number: 7, user: { id: 49699333 } } },
-    },
-  )
-  const depsContext = {
-    needs: {
-      capture: { result: 'success', outputs: capture.outputs },
-      evaluate: { result: 'skipped' },
-    },
-    steps: { cfg: { outputs: capture.outputs } },
-  }
-  assert.equal(
-    guardOpen(deps.capture.steps.find((step) => step.id === 'app')?.if, depsContext),
-    false,
-  )
-  assert.equal(
-    guardOpen(deps.capture.steps.find((step) => step.id === 'capture')?.if, depsContext),
-    false,
-  )
-  assert.equal(guardOpen(deps.evaluate.if, depsContext), false)
-  assert.equal(guardOpen(deps.publish.if, depsContext), false)
-})
-
-test('valid policy with the App disabled queues a receipt and stays red when Evaluate is unreadable', async () => {
-  const merge = workflowJobs(WORKFLOW)
-  const mergeJob = merge['merge-on-green']
-  const validate = stepSource(merge.preflight.steps.find((step) => step.id === 'validate'))
-  const evaluateStep = mergeJob.steps.find((step) => step.id === 'evaluate')
-  const evaluateScript = stepSource(evaluateStep)
-  const failStep = mergeJob.steps.find((step) => step.name === 'Fail on unreadable merge gate')
-  assert.ok(validate)
-  assert.ok(evaluateScript)
-  assert.ok(evaluateStep?.if)
-  assert.ok(failStep?.if)
-  const completed = completionContext(VALID_POLICY)
-  const env = jobEnv(mergeJob, completed)
-  assert.equal(guardOpen(evaluateStep.if, { ...completed, env }), true)
-  const fake = new Fake()
-  const selected = await runShipped(evaluateScript, completed, {
-    eventName: 'workflow_run',
-    payload: completed.github.event,
-    github: fake.github,
-  })
-  const queue = JSON.parse(selected.outputs.to_merge) as Queue[]
-  assert.equal(queue.length, 1)
-  assert.equal(queue[0].number, 7)
-  assert.equal(queue[0].sha, HEAD)
-  assert.equal(queue[0].receipt.id, fake.comments[7][0].id)
-  assert.equal(queue[0].receipt.body, fake.comments[7][0].body)
-  assert.deepEqual(JSON.parse(selected.outputs.unreadable), [])
-  const held = {
-    ...completed,
-    env,
-    steps: {
-      app: { outcome: 'skipped' },
-      evaluate: {
-        outputs: { to_merge: selected.outputs.to_merge, unreadable: selected.outputs.unreadable },
-      },
-      merge: { outputs: { unreadable: '' } },
-    },
-  }
-  assert.equal(
-    guardOpen(
-      merge['merge-on-green'].steps.find((step) => step.uses?.includes('create-github-app-token'))
-        ?.if,
-      held,
-    ),
-    false,
-  )
-  assert.equal(
-    guardOpen(merge['merge-on-green'].steps.find((step) => step.id === 'merge')?.if, held),
-    false,
-  )
-  assert.equal(guardOpen(failStep.if, held), false)
-  const blocked = new Fake()
-  blocked.errors['pulls.get:7'] = 502
-  const unreadable = await runShipped(evaluateScript, completed, {
-    eventName: 'workflow_run',
-    payload: completed.github.event,
-    github: blocked.github,
-  })
-  const heldOpen = JSON.parse(unreadable.outputs.unreadable) as string[]
-  assert.equal(
-    guardOpen(failStep.if, {
+candidateTest(
+  'inactive workflow_run, comments, and Dependabot capture do not mint or write',
+  async () => {
+    const merge = workflowJobs(WORKFLOW)
+    const validate = stepSource(merge.preflight.steps.find((step) => step.id === 'validate'))
+    assert.ok(validate)
+    const completed = completionContext()
+    const mergeJob = merge['merge-on-green']
+    const skipped = {
+      ...completed,
+      env: jobEnv(mergeJob, completed),
       steps: {
-        evaluate: { outputs: { unreadable: unreadable.outputs.unreadable } },
+        app: { outcome: 'skipped' },
+        evaluate: { outputs: { to_merge: '', unreadable: '' } },
         merge: { outputs: { unreadable: '' } },
       },
-    }),
-    true,
-  )
-  assert.notEqual(runFinalStep(heldOpen, '[]').exitCode, 0)
-  const classified = await runShipped(
-    validate,
-    { vars: VALID_POLICY },
-    {
-      eventName: 'pull_request_target',
-      payload: { action: 'synchronize', pull_request: { number: 7 } },
-    },
-  )
-  assert.equal(classified.outputs.enabled, 'false')
-  for (const step of merge['revoke-reviewed-on-push'].steps) {
-    if (step.uses?.includes('create-github-app-token') || stepSource(step)) {
-      assert.equal(
-        guardOpen(step.if, { needs: { preflight: { outputs: classified.outputs } } }),
-        false,
-      )
     }
-  }
-  const wake = prComment()
-  const admitted = await runShipped(
-    validate,
-    { vars: VALID_POLICY },
-    {
-      eventName: 'issue_comment',
-      payload: wake.payload,
-      github: wake.github,
-    },
-  )
-  assert.equal(admitted.outputs.eligible, 'true')
-  const deps = workflowJobs(DEPS_WORKFLOW)
-  const captureSource = stepSource(deps.capture.steps.find((step) => step.id === 'cfg'))
-  assert.ok(captureSource)
-  const capture = await runShipped(
-    captureSource,
-    { vars: VALID_POLICY },
-    {
-      eventName: 'pull_request_target',
-      payload: { pull_request: { number: 7 } },
-    },
-  )
-  const depsContext = {
-    needs: {
-      capture: { result: 'success', outputs: capture.outputs },
-      evaluate: { result: 'skipped' },
-    },
-    steps: { cfg: { outputs: capture.outputs } },
-  }
-  assert.equal(
-    guardOpen(deps.capture.steps.find((step) => step.id === 'app')?.if, depsContext),
-    false,
-  )
-  assert.equal(
-    guardOpen(deps.capture.steps.find((step) => step.id === 'capture')?.if, depsContext),
-    false,
-  )
-  assert.equal(guardOpen(deps.evaluate.if, depsContext), false)
-  assert.equal(guardOpen(deps.publish.if, depsContext), false)
-})
-
-test('partial, malformed, and App-without-policy reject while an active App still schedules mint', async () => {
-  const validate = stepSource(
-    workflowJobs(WORKFLOW).preflight.steps.find((step) => step.id === 'validate'),
-  )
-  const capture = stepSource(
-    workflowJobs(DEPS_WORKFLOW).capture.steps.find((step) => step.id === 'cfg'),
-  )
-  assert.ok(validate)
-  assert.ok(capture)
-  const wake = prComment()
-  const mergeJob = workflowJobs(WORKFLOW)['merge-on-green']
-  const evaluate = mergeJob.steps.find((step) => step.id === 'evaluate')
-  const mint = mergeJob.steps.find((step) => step.id === 'app')?.if
-  const evaluateScript = stepSource(evaluate)
-  assert.ok(evaluateScript)
-  assert.ok(evaluate?.if)
-  for (const vars of [
-    { ...EMPTY_AUTH, HEAD_AUTH_OPERATOR_IDS: '[10]' },
-    { ...EMPTY_AUTH, HEAD_AUTH_OPERATOR_IDS: 'not-json' },
-    { ...EMPTY_AUTH, CI_APP_ID: '12345' },
-  ]) {
-    const completed = completionContext(vars)
-    const env = jobEnv(mergeJob, completed)
-    assert.equal(guardOpen(evaluate.if, { ...completed, env }), true)
-    await assert.rejects(
-      () =>
-        runShipped(evaluateScript, completed, {
-          eventName: completed.github.event_name,
-          payload: completed.github.event,
-        }),
-      /invalid (HEAD_AUTH_OPERATOR_IDS|head authorization policy)/,
+    assert.equal(
+      guardOpen(mergeJob.steps.find((step) => step.name === 'Report inactive kit-ci')?.if, skipped),
+      true,
     )
     assert.equal(
-      guardOpen(mint, { ...completed, env, steps: { evaluate: { outputs: { to_merge: '' } } } }),
+      guardOpen(mergeJob.steps.find((step) => step.id === 'evaluate')?.if, skipped),
       false,
     )
-  }
-  await assert.rejects(() =>
-    runShipped(
+    for (const id of ['app', 'hints_app', 'reconcile']) {
+      const step = mergeJob.steps.find((step) => step.id === id)
+      assert.ok(step)
+      assert.equal(guardOpen(step.if, skipped), false)
+    }
+    assert.equal(guardOpen(mergeJob.steps.find((step) => step.id === 'merge')?.if, skipped), false)
+    assert.equal(
+      guardOpen(
+        mergeJob.steps.find((step) => step.name === 'Fail on unreadable merge gate')?.if,
+        skipped,
+      ),
+      false,
+    )
+    const wake = prComment()
+    const commented = await runShipped(
       validate,
-      { vars: { ...EMPTY_AUTH, HEAD_AUTH_OPERATOR_IDS: 'not-json' } },
-      {
-        eventName: 'pull_request_target',
-        payload: {},
-      },
-    ),
-  )
-  await assert.rejects(() =>
-    runShipped(
-      validate,
-      { vars: { ...EMPTY_AUTH, CI_APP_ID: '12345' } },
+      { vars: EMPTY_AUTH },
       {
         eventName: 'issue_comment',
         payload: wake.payload,
         github: wake.github,
       },
-    ),
-  )
-  await assert.rejects(() =>
-    runShipped(
-      capture,
-      { vars: { ...EMPTY_AUTH, HEAD_AUTH_APP_ID: '20' } },
-      {
-        eventName: 'pull_request_target',
-        payload: { pull_request: { number: 7 } },
-      },
-    ),
-  )
-  await assert.rejects(() =>
-    runShipped(
-      capture,
-      { vars: { ...EMPTY_AUTH, CI_APP_ID: '12345' } },
-      {
-        eventName: 'pull_request_target',
-        payload: { pull_request: { number: 7 } },
-      },
-    ),
-  )
-  const vars = { ...VALID_POLICY, CI_APP_ID: '12345' }
-  const active = await runShipped(validate, { vars }, { eventName: 'push', payload: {} })
-  const dispatch = {
-    github: { event_name: 'workflow_dispatch' },
-    needs: { preflight: { outputs: active.outputs } },
-    vars,
-    steps: { evaluate: { outputs: { to_merge: '[]' } } },
-  }
-  assert.equal(guardOpen(mint, { ...dispatch, env: jobEnv(mergeJob, dispatch) }), true)
-  assert.equal(active.outputs.enabled, 'true')
-  const completed = completionContext(vars)
-  const env = jobEnv(mergeJob, completed)
-  for (const [queue, expected] of [
-    ['[]', false],
-    ['', false],
-    ['[{"number":7}]', true],
-  ] as const) {
-    assert.equal(
-      guardOpen(mint, {
-        ...completed,
-        env,
-        steps: { evaluate: { outputs: { to_merge: queue } } },
-      }),
-      expected,
     )
-  }
-  assert.equal(
-    guardOpen(
-      workflowJobs(WORKFLOW)['revoke-reviewed-on-push'].steps.find((step) =>
-        step.uses?.includes('create-github-app-token'),
-      )?.if,
-      { needs: { preflight: { outputs: active.outputs } } },
-    ),
-    true,
-  )
-  const depsReady = await runShipped(
-    capture,
-    { vars: { ...VALID_POLICY, CI_APP_ID: '12345' } },
-    {
-      eventName: 'pull_request_target',
-      payload: { pull_request: { number: 7 } },
-    },
-  )
-  assert.equal(
-    guardOpen(workflowJobs(DEPS_WORKFLOW).capture.steps.find((step) => step.id === 'app')?.if, {
-      steps: { cfg: { outputs: depsReady.outputs } },
-    }),
-    true,
-  )
-})
+    assert.notEqual(commented.outputs.eligible, 'true')
+    assert.deepEqual(wake.reads, [])
+    const deps = workflowJobs(DEPS_WORKFLOW)
+    const captureSource = stepSource(deps.capture.steps.find((step) => step.id === 'cfg'))
+    assert.ok(captureSource)
+    const capture = await runShipped(
+      captureSource,
+      { vars: EMPTY_AUTH },
+      {
+        eventName: 'workflow_run',
+        payload: depsCompletionEvent(),
+      },
+    )
+    const depsContext = {
+      needs: {
+        capture: { result: 'success', outputs: capture.outputs },
+        evaluate: { result: 'skipped' },
+      },
+      steps: { cfg: { outputs: capture.outputs } },
+    }
+    assert.equal(
+      guardOpen(deps.capture.steps.find((step) => step.id === 'app')?.if, depsContext),
+      false,
+    )
+    assert.equal(
+      guardOpen(deps.capture.steps.find((step) => step.id === 'capture')?.if, depsContext),
+      false,
+    )
+    assert.equal(guardOpen(deps.evaluate.if, depsContext), false)
+    assert.equal(guardOpen(deps.publish.if, depsContext), false)
+  },
+)
+
+candidateTest(
+  'valid policy with the App disabled queues a receipt and stays red when Evaluate is unreadable',
+  async () => {
+    const merge = workflowJobs(WORKFLOW)
+    const mergeJob = merge['merge-on-green']
+    const validate = stepSource(merge.preflight.steps.find((step) => step.id === 'validate'))
+    const evaluateStep = mergeJob.steps.find((step) => step.id === 'evaluate')
+    const evaluateScript = stepSource(evaluateStep)
+    const failStep = mergeJob.steps.find((step) => step.name === 'Fail on unreadable merge gate')
+    assert.ok(validate)
+    assert.ok(evaluateScript)
+    assert.ok(evaluateStep?.if)
+    assert.ok(failStep?.if)
+    const completed = completionContext(VALID_POLICY)
+    const env = jobEnv(mergeJob, completed)
+    assert.equal(guardOpen(evaluateStep.if, { ...completed, env }), true)
+    const fake = new Fake()
+    const selected = await runShipped(evaluateScript, completed, {
+      eventName: 'workflow_run',
+      payload: completed.github.event,
+      github: fake.github,
+    })
+    const queue = JSON.parse(selected.outputs.to_merge) as Queue[]
+    assert.equal(queue.length, 1)
+    assert.equal(queue[0].number, 7)
+    assert.equal(queue[0].sha, HEAD)
+    assert.equal(queue[0].receipt.id, fake.comments[7][0].id)
+    assert.equal(queue[0].receipt.body, fake.comments[7][0].body)
+    assert.deepEqual(JSON.parse(selected.outputs.unreadable), [])
+    const held = {
+      ...completed,
+      env,
+      steps: {
+        app: { outcome: 'skipped' },
+        evaluate: {
+          outputs: { to_merge: selected.outputs.to_merge, unreadable: selected.outputs.unreadable },
+        },
+        merge: { outputs: { unreadable: '' } },
+      },
+    }
+    assert.equal(guardOpen(mergeJob.steps.find((step) => step.id === 'app')?.if, held), false)
+    assert.equal(
+      guardOpen(merge['merge-on-green'].steps.find((step) => step.id === 'merge')?.if, held),
+      false,
+    )
+    assert.equal(guardOpen(failStep.if, held), false)
+    const blocked = new Fake()
+    blocked.errors['pulls.get:7'] = 502
+    const unreadable = await runShipped(evaluateScript, completed, {
+      eventName: 'workflow_run',
+      payload: completed.github.event,
+      github: blocked.github,
+    })
+    const heldOpen = JSON.parse(unreadable.outputs.unreadable) as string[]
+    assert.equal(
+      guardOpen(failStep.if, {
+        steps: {
+          evaluate: { outputs: { unreadable: unreadable.outputs.unreadable } },
+          merge: { outputs: { unreadable: '' } },
+        },
+      }),
+      true,
+    )
+    assert.notEqual(runFinalStep(heldOpen, '[]').exitCode, 0)
+    const wake = prComment()
+    const admitted = await runShipped(
+      validate,
+      { vars: VALID_POLICY },
+      {
+        eventName: 'issue_comment',
+        payload: wake.payload,
+        github: wake.github,
+      },
+    )
+    assert.equal(admitted.outputs.eligible, 'true')
+    const deps = workflowJobs(DEPS_WORKFLOW)
+    const captureSource = stepSource(deps.capture.steps.find((step) => step.id === 'cfg'))
+    assert.ok(captureSource)
+    const capture = await runShipped(
+      captureSource,
+      { vars: VALID_POLICY },
+      {
+        eventName: 'workflow_run',
+        payload: depsCompletionEvent(),
+      },
+    )
+    const depsContext = {
+      needs: {
+        capture: { result: 'success', outputs: capture.outputs },
+        evaluate: { result: 'skipped' },
+      },
+      steps: { cfg: { outputs: capture.outputs } },
+    }
+    assert.equal(
+      guardOpen(deps.capture.steps.find((step) => step.id === 'app')?.if, depsContext),
+      false,
+    )
+    assert.equal(
+      guardOpen(deps.capture.steps.find((step) => step.id === 'capture')?.if, depsContext),
+      false,
+    )
+    assert.equal(guardOpen(deps.evaluate.if, depsContext), false)
+    assert.equal(guardOpen(deps.publish.if, depsContext), false)
+  },
+)
+
+candidateTest(
+  'partial, malformed, and App-without-policy reject while an active App still schedules mint',
+  async () => {
+    const validate = stepSource(
+      workflowJobs(WORKFLOW).preflight.steps.find((step) => step.id === 'validate'),
+    )
+    const capture = stepSource(
+      workflowJobs(DEPS_WORKFLOW).capture.steps.find((step) => step.id === 'cfg'),
+    )
+    assert.ok(validate)
+    assert.ok(capture)
+    const wake = prComment()
+    const mergeJob = workflowJobs(WORKFLOW)['merge-on-green']
+    const evaluate = mergeJob.steps.find((step) => step.id === 'evaluate')
+    const mint = mergeJob.steps.find((step) => step.id === 'app')?.if
+    const evaluateScript = stepSource(evaluate)
+    assert.ok(evaluateScript)
+    assert.ok(evaluate?.if)
+    for (const vars of [
+      { ...EMPTY_AUTH, HEAD_AUTH_OPERATOR_IDS: '[10]' },
+      { ...EMPTY_AUTH, HEAD_AUTH_OPERATOR_IDS: 'not-json' },
+      { ...EMPTY_AUTH, CI_APP_ID: '12345' },
+    ]) {
+      const completed = completionContext(vars)
+      const env = jobEnv(mergeJob, completed)
+      assert.equal(guardOpen(evaluate.if, { ...completed, env }), true)
+      await assert.rejects(
+        () =>
+          runShipped(evaluateScript, completed, {
+            eventName: completed.github.event_name,
+            payload: completed.github.event,
+          }),
+        /invalid (HEAD_AUTH_OPERATOR_IDS|head authorization policy)/,
+      )
+      assert.equal(
+        guardOpen(mint, { ...completed, env, steps: { evaluate: { outputs: { to_merge: '' } } } }),
+        false,
+      )
+    }
+    await assert.rejects(() =>
+      runShipped(
+        validate,
+        { vars: { ...EMPTY_AUTH, HEAD_AUTH_OPERATOR_IDS: 'not-json' } },
+        {
+          eventName: 'push',
+          payload: {},
+        },
+      ),
+    )
+    await assert.rejects(() =>
+      runShipped(
+        validate,
+        { vars: { ...EMPTY_AUTH, CI_APP_ID: '12345' } },
+        {
+          eventName: 'issue_comment',
+          payload: wake.payload,
+          github: wake.github,
+        },
+      ),
+    )
+    await assert.rejects(() =>
+      runShipped(
+        capture,
+        { vars: { ...EMPTY_AUTH, HEAD_AUTH_APP_ID: '20' } },
+        {
+          eventName: 'workflow_run',
+          payload: depsCompletionEvent(),
+        },
+      ),
+    )
+    await assert.rejects(() =>
+      runShipped(
+        capture,
+        { vars: { ...EMPTY_AUTH, CI_APP_ID: '12345' } },
+        {
+          eventName: 'workflow_run',
+          payload: depsCompletionEvent(),
+        },
+      ),
+    )
+    const vars = { ...VALID_POLICY, CI_APP_ID: '12345' }
+    const active = await runShipped(validate, { vars }, { eventName: 'push', payload: {} })
+    const dispatch = {
+      github: { event_name: 'workflow_dispatch' },
+      needs: { preflight: { outputs: active.outputs } },
+      vars,
+      steps: { evaluate: { outputs: { to_merge: '[]' } } },
+    }
+    assert.equal(guardOpen(mint, { ...dispatch, env: jobEnv(mergeJob, dispatch) }), true)
+    assert.equal(active.outputs.enabled, 'true')
+    const completed = completionContext(vars)
+    const env = jobEnv(mergeJob, completed)
+    for (const [queue, expected] of [
+      ['[]', false],
+      ['', false],
+      ['[{"number":7}]', true],
+    ] as const) {
+      assert.equal(
+        guardOpen(mint, {
+          ...completed,
+          env,
+          steps: { evaluate: { outputs: { to_merge: queue } } },
+        }),
+        expected,
+      )
+    }
+    const depsReady = await runShipped(
+      capture,
+      { vars: { ...VALID_POLICY, CI_APP_ID: '12345' } },
+      {
+        eventName: 'workflow_run',
+        payload: depsCompletionEvent(),
+      },
+    )
+    assert.equal(
+      guardOpen(workflowJobs(DEPS_WORKFLOW).capture.steps.find((step) => step.id === 'app')?.if, {
+        steps: { cfg: { outputs: depsReady.outputs } },
+      }),
+      true,
+    )
+  },
+)
 
 const actionsCheck = (
   name: string,
@@ -3931,7 +3681,7 @@ test('a completion evaluates current jobs from the exact attempt of a declared P
   assert.deepEqual(fake.merges, [{ number: 7, sha: HEAD }])
 })
 
-test('active gate job is ignored without losing any self-workflow revocation checks', async () => {
+test('active gate job is ignored without losing other checks from Merge on Green', async () => {
   const fake = freshnessFixture()
   const self = {
     ...actionsRun(3, 30, 31),
@@ -3949,7 +3699,7 @@ test('active gate job is ignored without losing any self-workflow revocation che
   assert.equal((await evaluateFake(fake)).toMerge.length, 1)
   const old = { ...actionsRun(4, 30, 32), path: self.path }
   fake.runs[HEAD].push(old)
-  fake.checks[HEAD].push(actionsCheck('revoke-reviewed-on-push', 32, 'failure'))
+  fake.checks[HEAD].push(actionsCheck('preflight', 32, 'failure'))
   assert.deepEqual((await evaluateFake(fake)).toMerge, [])
   fake.checks[HEAD].pop()
   fake.checks[HEAD].push({
@@ -4289,6 +4039,51 @@ test('partial GraphQL evidence and direct receipt-page 409 both fail closed befo
 const DEPENDABOT_ID = 49699333
 const depsMarker = '<!-- kit-deps-guard -->'
 const writerCredential = String(42)
+const depsRun = {
+  id: 76,
+  path: '.github/workflows/ci.yml',
+  event: 'pull_request',
+  status: 'completed',
+  conclusion: 'failure',
+  run_attempt: 1,
+  head_sha: HEAD,
+  head_branch: 'dependabot/fixture',
+  actor: { id: DEPENDABOT_ID },
+  repository: { id: 1, owner: { login: 'kit' } },
+  head_repository: { id: 1 },
+  pull_requests: [],
+}
+
+function depsCompletionEvent() {
+  return {
+    action: 'completed',
+    repository: { id: 1, default_branch: 'main', name: repo.repo, owner: { login: repo.owner } },
+    workflow_run: depsRun,
+  }
+}
+
+function configureDepsPull(fake: Fake) {
+  const pr = fake.prs[7]
+  pr.user = { login: 'dependabot[bot]', id: DEPENDABOT_ID }
+  pr.head.ref = depsRun.head_branch
+  const base = { ref: 'main', sha: BASE_A, repo: { id: 1 } }
+  pr.base = base
+}
+
+function reviewedHistory(pr: Pull, timestamps: string[]) {
+  return {
+    repository: {
+      fullDatabaseId: '1',
+      pullRequest: {
+        fullDatabaseId: String(pr.id),
+        number: pr.number,
+        headRefOid: pr.head.sha,
+        timelineItems: { nodes: timestamps.map((createdAt) => ({ createdAt })) },
+      },
+    },
+  }
+}
+
 const depsSnapshot = {
   repositoryId: 1,
   pullRequestId: 1007,
@@ -4311,7 +4106,7 @@ async function depsCase(runCase: (fixture: ReturnType<typeof depsFixture>) => Pr
 function depsFixture(directory: string) {
   const fake = new Fake()
   fake.writerIdentity = 'machine'
-  fake.prs[7].user = { login: 'dependabot[bot]', id: DEPENDABOT_ID }
+  configureDepsPull(fake)
   fake.prs[7].labels = [{ name: 'deps-automerge' }]
   const jobs = workflowJobs(DEPS_WORKFLOW)
   const vars = { ...VALID_POLICY, CI_APP_ID: '12345' }
@@ -4335,7 +4130,7 @@ function depsFixture(directory: string) {
       source,
       { vars, ...context },
       {
-        eventName: 'pull_request_target',
+        eventName: 'workflow_run',
         payload,
         github: fake.github,
         outputFile: path(id),
@@ -4346,39 +4141,46 @@ function depsFixture(directory: string) {
       },
     )
   }
-  async function capture(event = { head: { sha: HEAD }, base: { sha: BASE_A, ref: 'main' } }) {
+  // Seed the already-captured downstream boundary for pinned parity. The
+  // completion receiver that now produces this snapshot is exercised separately.
+  async function capture() {
+    const withdrawal = await withdrawAuthorization({
+      ...prAuthorization(fake),
+      writer: fake.writer,
+      operationId: 'deps-withdraw:99',
+      reason: 'dependabot_evaluation',
+    })
+    await fake.writer.rest.issues.removeLabel({ ...repo, issue_number: 7, name: 'deps-automerge' })
+    const snapshot = { ...depsSnapshot, previous: withdrawal.id }
+    steps.cfg = { outputs: { enabled: 'true' } }
+    steps.checkout = { outputs: { commit: BASE_A } }
+    steps.capture = { outputs: { snapshot: JSON.stringify(snapshot) } }
+    return snapshot
+  }
+
+  async function captureWorkflowRun(sourceRun = depsRun) {
+    fake.runs[HEAD] = [sourceRun]
+    const event = depsCompletionEvent()
     const github = {
+      event_name: 'workflow_run',
+      ref: 'refs/heads/main',
+      sha: BASE_A,
       run_attempt: 1,
-      event: {
-        repository: { default_branch: 'main' },
-        pull_request: { ...event, user: { id: DEPENDABOT_ID } },
-      },
+      event,
     }
     const context = { github, needs: declaredNeeds(jobs.capture, {}) }
     assert.equal(guardOpen(jobs.capture.if, context), true)
-    assertTrustedCheckout(jobs.capture, context, 'main')
+    assertTrustedCheckout(jobs.capture, context, BASE_A)
     const cfg = await script(externalStep('capture', 'cfg'), 'cfg', { ...context, steps }, {})
     steps.cfg = { outputs: outputsFrom(path('cfg')) }
     assert.deepEqual(cfg.outputs, { enabled: 'true' })
     steps.checkout = { outputs: { commit: BASE_A } }
     const step = externalStep('capture', 'capture')
     assert.equal(guardOpen(step.if, { steps }), true)
-    const output = await script(
-      step,
-      'capture',
-      { ...context, steps },
-      {
-        pull_request: { number: 7, ...event, user: { id: DEPENDABOT_ID } },
-      },
-    )
+    const output = await script(step, 'capture', { ...context, steps }, event)
     steps.capture = { outputs: outputsFrom(path('capture')) }
     assert.deepEqual(output.outputs, outputsFrom(path('capture')))
-    const snapshot = JSON.parse(output.outputs.snapshot) as typeof depsSnapshot & {
-      previous: number | null
-    }
-    assert.deepEqual(snapshot, { ...depsSnapshot, previous: fake.comments[7].at(-1)?.id })
-    assert.match(fake.comments[7].at(-1)?.body ?? '', /deps-withdraw:99/)
-    return snapshot
+    return output.outputs
   }
   function jobOutputs(job: string, steps: ExprContext) {
     const wiring = jobs[job].outputs
@@ -4434,7 +4236,7 @@ function depsFixture(directory: string) {
     const context = {
       needs: dependencies,
       steps,
-      github: { event: { pull_request: { head: { sha: HEAD } } } },
+      github: { event: depsCompletionEvent() },
     }
     assert.equal(guardOpen(jobs.publish.if, context), true)
     assert.equal(guardOpen(jobs.publish.if, context, true), false)
@@ -4459,6 +4261,7 @@ function depsFixture(directory: string) {
   }
   return {
     capture,
+    captureWorkflowRun,
     guard,
     publish,
     compensate,
@@ -4467,48 +4270,82 @@ function depsFixture(directory: string) {
   }
 }
 
-test('Dependabot capture withdraws before removing the hint and accepts only a label 404', async () => {
-  for (const status of [undefined, 404, 403]) {
-    await depsCase(async ({ capture, fake, output }) => {
-      const remove = fake.writer.rest.issues.removeLabel
-      fake.writer.rest.issues.removeLabel = async (input) => {
-        assert.match(fake.comments[7].at(-1)?.body ?? '', /deps-withdraw:99/)
-        assert.deepEqual(output('capture'), {})
-        await remove(input)
-      }
-      if (status === 404) fake.prs[7].labels = []
-      if (status) fake.errors['remove-label:7'] = status
-      if (status === 403) {
-        await assert.rejects(capture(), { status })
-        assert.deepEqual(output('capture'), {})
-      } else {
-        await capture()
-        assert.deepEqual(fake.prs[7].labels, [])
-      }
-    })
-  }
-})
+candidateTest(
+  'Dependabot completion captures the live snapshot and withdraws before removing the hint',
+  async () => {
+    for (const status of [undefined, 404, 403]) {
+      await depsCase(async ({ captureWorkflowRun, fake, output }) => {
+        const remove = fake.writer.rest.issues.removeLabel
+        fake.writer.rest.issues.removeLabel = async (input) => {
+          assert.match(fake.comments[7].at(-1)?.body ?? '', /deps-withdraw:99/)
+          assert.deepEqual(output('capture'), {})
+          await remove(input)
+        }
+        if (status === 404) fake.prs[7].labels = []
+        if (status) fake.errors['remove-label:7'] = status
+        if (status === 403) {
+          await assert.rejects(captureWorkflowRun(), { status })
+          assert.deepEqual(output('capture'), {})
+        } else {
+          const { snapshot } = await captureWorkflowRun()
+          assert.deepEqual(JSON.parse(snapshot), {
+            ...depsSnapshot,
+            previous: fake.comments[7].at(-1)?.id,
+          })
+          assert.match(fake.comments[7].at(-1)?.body ?? '', /deps-withdraw:99/)
+          assert.deepEqual(fake.prs[7].labels, [])
+        }
+      })
+    }
+  },
+)
 
-test('Dependabot capture refuses live head, base SHA, base ref and author mismatches after withdrawal', async () => {
-  for (const mismatch of ['head', 'base', 'ref', 'author']) {
-    await depsCase(async ({ capture, fake, output }) => {
-      if (mismatch === 'author') fake.prs[7].user.id = 10
-      await assert.rejects(
-        capture({
-          head: { sha: mismatch === 'head' ? OTHER : HEAD },
-          base: {
-            sha: mismatch === 'base' ? BASE_B : BASE_A,
-            ref: mismatch === 'ref' ? 'staging' : 'main',
-          },
-        }),
-        /Event snapshot no longer matches/,
-      )
-      assert.deepEqual(output('capture'), {})
-      assert.deepEqual(fake.prs[7].labels, [])
-      assert.match(fake.comments[7].at(-1)?.body ?? '', /deps-withdraw:99/)
-    })
-  }
-})
+candidateTest(
+  'Dependabot completion does not write or start its guard for an ineligible live PR',
+  async () => {
+    const mismatches: Record<string, (fake: Fake) => void> = {
+      head: (fake) => {
+        fake.prs[7].head.sha = OTHER
+      },
+      'base repository': (fake) => {
+        const base = { ref: 'main', sha: BASE_A, repo: { id: 2 } }
+        fake.prs[7].base = base
+      },
+      'head repository': (fake) => {
+        fake.prs[7].head.repo.id = 2
+      },
+      author: (fake) => {
+        fake.prs[7].user.id = 10
+      },
+    }
+    for (const mismatch of [...Object.keys(mismatches), 'source attempt']) {
+      await depsCase(async ({ captureWorkflowRun, fake, output }) => {
+        mismatches[mismatch]?.(fake)
+        const before = structuredClone(fake.comments[7])
+        const capture = captureWorkflowRun({
+          ...depsRun,
+          run_attempt: mismatch === 'source attempt' ? 2 : 1,
+        })
+        if (mismatch === 'base repository') {
+          await assert.rejects(capture, /Incomplete Dependabot PR base identity/)
+        } else {
+          assert.deepEqual(await capture, {}, mismatch)
+        }
+        assert.deepEqual(output('capture'), {}, mismatch)
+        assert.deepEqual(fake.prs[7].labels, [{ name: 'deps-automerge' }], mismatch)
+        assert.deepEqual(fake.comments[7], before, mismatch)
+        assert.ok(!fake.calls.some((call) => /^(write|remove-label):/.test(call)), mismatch)
+        assert.equal(
+          guardOpen(workflowJobs(DEPS_WORKFLOW).evaluate.if, {
+            needs: { capture: { result: 'success', outputs: { enabled: 'true' } } },
+          }),
+          false,
+          mismatch,
+        )
+      })
+    }
+  },
+)
 
 test('shipped Dependabot guard passes immutable argv and writes complete result to GITHUB_OUTPUT', () =>
   depsCase(async ({ capture, guard }) => {
@@ -4753,7 +4590,7 @@ test('shipped github-script clients keep pinned zero-retry behavior for both wor
         'evaluate',
         'land',
         'preflight',
-        'revoke-reviewed',
+        'reconcile-reviewed',
       ],
     )
     return
@@ -4808,11 +4645,16 @@ test('always merge summary reports real queue and unreadable outputs on success,
       merge: { outputs: merged },
     }
     const configured = `## Merge on Green\n\n- **kit-ci:** App ID configured\n- Candidates: \`${evaluated.to_merge}\`\n- Held, unreadable: evaluate=\`${evaluated.unreadable}\` merge=\`${merged.unreadable}\`\n`
-    assert.equal(runSummary(steps, true), configured)
-    assert.equal(runSummary(steps, true, false, true), configured)
+    const hints =
+      active.runtime === 'bun'
+        ? '- Reviewed hints: candidates=`[]`, token=not run, reconciliation=not run\n'
+        : ''
+    assert.equal(runSummary(steps, true), configured + hints)
+    assert.equal(runSummary(steps, true, false, true), configured + hints)
     assert.equal(
       runSummary({ evaluate: { outcome: 'failure' } }, false, true, true),
-      '## Merge on Green\n\n- **kit-ci:** **not configured** (auto-merge OFF — operator-authorized merge after normal admission)\n- Setup: `docs/kit/ci-app-setup.md`\n- Evaluation: failure\n- Held, unreadable: evaluate=`[]` merge=`[]`\n',
+      '## Merge on Green\n\n- **kit-ci:** **not configured** (auto-merge OFF — operator-authorized merge after normal admission)\n- Setup: `docs/kit/ci-app-setup.md`\n- Evaluation: failure\n- Held, unreadable: evaluate=`[]` merge=`[]`\n' +
+        hints,
     )
   } finally {
     files.dispose()
@@ -4918,27 +4760,6 @@ test('403, 429, 503 and socket failures at Dependabot grant stop publication and
   }
 })
 
-test('403, 429, 503 and socket failures during revocation are not retried and stop dependent writes', async () => {
-  for (const failure of transportDecisionFailures) {
-    for (const key of ['revoke-run:99', 'write:7', 'remove-label:7']) {
-      const fake = new Fake()
-      fake.prs[7].head.sha = OTHER
-      const attempted = injectFailure(fake, key, failure)
-      await assert.rejects(runPrRevocation(fake), (error: unknown) =>
-        key === 'write:7'
-          ? expectedWriteFailure(error, failure)
-          : expectedStatus(error, failure.status),
-      )
-      if (key === 'write:7') writeFailure(failure, attempted)
-      assert.equal(attempted.filter((value) => value === key).length, 1)
-      assert.equal(attempted.includes('write:7'), key !== 'revoke-run:99')
-      assert.equal(attempted.includes('remove-label:7'), key === 'remove-label:7')
-      assert.equal(fake.comments[7].length, key === 'remove-label:7' ? 2 : 1)
-      assert.deepEqual(fake.prs[7].labels, [{ name: 'reviewed' }])
-    }
-  }
-})
-
 test('Dependabot confirms a committed grant after socket loss without replaying the write', () =>
   depsCase(async ({ capture, guard, publish, compensate, fake, output }) => {
     const snapshot = await capture()
@@ -4967,34 +4788,74 @@ test('Dependabot confirms a committed grant after socket loss without replaying 
     assert.equal(await compensate(), false)
   }))
 
-test('workflow binding inventory preserves job graph, checkout trust and read, writer, merger and guard sources', async () => {
-  for (const file of [WORKFLOW, DEPS_WORKFLOW]) {
-    const config = workflow(file)
-    record('workflow-bindings', {
-      file,
-      triggers: triggerInventory(config.on),
-      env: envInventory(config.env),
-    })
-    for (const [name, job] of Object.entries(workflowJobs(file))) {
-      assertRuntimeSetup(job)
-      const inventory = jobBindingInventory(file, job)
-      record('workflow-job-bindings', { file, job: name, inventory })
-      for (const [, pinnedAction] of inventory.actionPins)
-        assert.match(pinnedAction ?? '', /@[a-f0-9]{40}$/, 'workflow action must be pinned')
+candidateTest(
+  'workflow bindings preserve the retained wakeups and trusted checkout, App, and guard scopes',
+  async () => {
+    for (const file of [WORKFLOW, DEPS_WORKFLOW]) {
+      const config = workflow(file)
+      const triggers = triggerInventory(config.on)
+      assert.deepEqual(
+        Object.keys(triggers).sort(),
+        file === WORKFLOW
+          ? ['issue_comment', 'push', 'status', 'workflow_dispatch', 'workflow_run']
+          : ['workflow_run'],
+      )
+      assert.deepEqual(triggers.workflow_run, {
+        workflows: file === WORKFLOW ? ['**', '!Merge on Green'] : ['CI'],
+        types: ['completed'],
+      })
+      if (file === WORKFLOW) {
+        assert.deepEqual(triggers.push, { branches: ['main', 'staging'] })
+        assert.deepEqual(triggers.issue_comment, { types: ['created'] })
+        assert.deepEqual(dependencyNames(config.jobs['merge-on-green']), ['preflight'])
+      }
+      record('workflow-bindings', {
+        file,
+        triggers: triggerInventory(config.on),
+        env: envInventory(config.env),
+      })
+      for (const [name, job] of Object.entries(workflowJobs(file))) {
+        assertRuntimeSetup(job)
+        const inventory = jobBindingInventory(file, job)
+        record('workflow-job-bindings', { file, job: name, inventory })
+        for (const [, pinnedAction] of inventory.actionPins)
+          assert.match(pinnedAction ?? '', /@[a-f0-9]{40}$/, 'workflow action must be pinned')
+      }
     }
-  }
-  const { capture } = workflowJobs(DEPS_WORKFLOW)
-  const bot = (id: number, attempt: number) => ({
-    github: { run_attempt: attempt, event: { pull_request: { user: { id } } } },
-  })
-  assert.equal(guardOpen(capture.if, bot(DEPENDABOT_ID, 1)), true)
-  assert.equal(guardOpen(capture.if, bot(DEPENDABOT_ID, 2)), false)
-  assert.equal(guardOpen(capture.if, bot(10, 1)), false)
-})
+    const { capture } = workflowJobs(DEPS_WORKFLOW)
+    const bot = (
+      id: number,
+      receiverAttempt: number,
+      sourceAttempt: number,
+      branch = depsRun.head_branch,
+    ) => ({
+      github: {
+        event_name: 'workflow_run',
+        ref: 'refs/heads/main',
+        run_attempt: receiverAttempt,
+        event: {
+          ...depsCompletionEvent(),
+          workflow_run: {
+            ...depsRun,
+            actor: { id },
+            run_attempt: sourceAttempt,
+            head_branch: branch,
+          },
+        },
+      },
+    })
+    assert.equal(guardOpen(capture.if, bot(DEPENDABOT_ID, 1, 1)), true)
+    assert.equal(guardOpen(capture.if, bot(DEPENDABOT_ID, 2, 1)), false)
+    assert.equal(guardOpen(capture.if, bot(DEPENDABOT_ID, 1, 2)), false)
+    assert.equal(guardOpen(capture.if, bot(10, 1, 1)), true)
+    assert.equal(guardOpen(capture.if, bot(10, 1, 1, 'feature')), false)
+  },
+)
 
 test('a prioritised conflicted PR logs the initial eligibility reason and does not enter the queue', async () => {
   const fake = new Fake()
   fake.prs[7].mergeable = false
+  fake.prs[7].labels = []
   const log = core()
   const result = await evaluate({
     github: fake.github,
@@ -5021,7 +4882,114 @@ async function executeCase(set: typeof current, run: () => Promise<void>) {
   }
 }
 
-function compareTrace(baseline: Trace, candidate: Trace) {
+function pinnedNonCallEntry(entry: Trace[number]): Trace[number] | undefined {
+  if (entry.event === 'output' && entry.name === 'stale_reviewed') return undefined
+  if (entry.event === 'summary' && typeof entry.summary === 'string') {
+    return {
+      ...entry,
+      summary: entry.summary.replace(
+        /- Reviewed hints: candidates=`\[\]`, token=not run, reconciliation=not run\n$/,
+        '',
+      ),
+    }
+  }
+  const { expression, ...outcome } = entry
+  if (
+    entry.event === 'workflow-expression' &&
+    typeof expression === 'string' &&
+    ((expression.includes('needs.preflight.result') && expression.includes('github.event_name')) ||
+      expression.includes("needs.capture.outputs.snapshot != ''") ||
+      expression.includes("needs.capture.outputs.enabled == 'true'"))
+  ) {
+    return outcome
+  }
+  return entry
+}
+
+function pinnedCallEntry(entry: Trace[number], callId: number | undefined): Trace[number] {
+  if (entry.event !== 'decision' || !entry.result) return { ...entry, callId }
+  if (entry.method === 'evaluate') {
+    const { staleReviewed: _cleanup, ...result } = entry.result as Record<string, unknown>
+    return { ...entry, callId, result }
+  }
+  if (entry.method === 'readAuthorization') {
+    const { createdAt: _historyTime, ...result } = entry.result as Record<string, unknown>
+    return { ...entry, callId, result }
+  }
+  return { ...entry, callId }
+}
+
+function isReviewedHistoryCall({ method, args }: Trace[number]) {
+  return (
+    method === 'graphql' &&
+    Array.isArray(args) &&
+    Array.isArray(args[1]) &&
+    /\bquery MergeGateReviewedHistory\b/.test(String(args[1][0]))
+  )
+}
+
+function pinnedComparisonTrace(trace: Trace): Trace {
+  // The cutover adds reviewed lifecycle reads and reports cleanup candidates.
+  // Dedicated cases below exercise both additions; retain the rest of the
+  // ordered transport, decision, output, and logging trace exactly.
+  const callIds = new Map<number, number>()
+  const historyCalls = new Set<number>()
+  const projected: Trace = []
+  for (const entry of trace) {
+    const { callId } = entry
+    if (typeof callId !== 'number') {
+      const nonCall = pinnedNonCallEntry(entry)
+      if (nonCall) projected.push(nonCall)
+      continue
+    }
+    if (isReviewedHistoryCall(entry)) {
+      historyCalls.add(callId)
+      continue
+    }
+    if (historyCalls.has(callId)) continue
+    if (entry.phase === 'invoke') callIds.set(callId, projected.length + 1)
+    projected.push(pinnedCallEntry(entry, callIds.get(callId)))
+  }
+  return projected
+}
+
+function pinnedCandidateTrace(name: string, trace: Trace): Trace {
+  switch (name) {
+    case 'scope changes during authorization hold before quality':
+      // The refreshed PR and receipt scopes now disagree explicitly. Keep the
+      // hold at the same point in the trace and compare all reads unchanged.
+      return trace.map((entry) =>
+        entry.event === 'info' &&
+        entry.message === `${prTag(7)}: authorization held (head changed) — skip.`
+          ? {
+              ...entry,
+              message: `${prTag(7)}: authorization held (authorization scope mismatch) — skip.`,
+            }
+          : entry,
+      )
+    case 'always merge summary reports real queue and unreadable outputs on success, failure and cancellation': {
+      const newBindings = {
+        'steps.evaluate.outputs.stale_reviewed': true,
+        'steps.hints_app.outcome': true,
+        'steps.reconcile.outcome': true,
+      }
+      return trace.filter(
+        (entry) =>
+          entry.event !== 'workflow-expression' ||
+          entry.guard !== false ||
+          entry.result !== '' ||
+          typeof entry.expression !== 'string' ||
+          !Object.hasOwn(newBindings, entry.expression),
+      )
+    }
+    default:
+      return trace
+  }
+}
+
+function compareTrace(name: string, expected: Trace, actual: Trace) {
+  const baseline = pinnedComparisonTrace(expected)
+  const candidate = pinnedComparisonTrace(pinnedCandidateTrace(name, actual))
   const limit = Math.max(baseline.length, candidate.length)
   for (let index = 0; index < limit; index++) {
     if (!isDeepStrictEqual(candidate[index], baseline[index])) {
@@ -5067,6 +5035,7 @@ test('independently produced omp-build v1 grant lands only while canonical and c
 })
 
 const firstCandidateOnlyCase = cases.length
+cases.push(...candidateCases)
 test('candidate HTTP client replays pinned github-script wire and refuses cross-origin Link', async () => {
   await checkWireReplay()
 })
@@ -5101,6 +5070,185 @@ function commentProof(fake: Fake, body: string) {
     },
   })
 }
+
+const reviewedReconciliationCases = [
+  'head advanced',
+  'no receipt',
+  'same-head lifecycle',
+  'fresh receipt',
+  'label already absent',
+] as const
+
+function staleReviewedFixture(variant: (typeof reviewedReconciliationCases)[number]) {
+  const fake = new Fake()
+  if (variant === 'head advanced' || variant === 'fresh receipt') {
+    fake.prs[7].head.sha = OTHER
+  } else if (variant === 'no receipt') {
+    fake.comments[7] = []
+  } else {
+    fake.reviewedHistory = ['2026-01-01T00:01:00Z']
+  }
+  return fake
+}
+
+function reviewedProof(fake: Fake, body: string, countHistoryRead: () => void) {
+  const { query, variables } = JSON.parse(body)
+  if (!/\bquery MergeGateReviewedHistory\b/.test(query)) return commentProof(fake, body)
+  assert.deepEqual(variables, { ...repo, number: 7 })
+  assert.match(query, /timelineItems\(last: 1,/)
+  for (const event of [
+    'REOPENED',
+    'HEAD_REF_FORCE_PUSHED',
+    'HEAD_REF_DELETED',
+    'HEAD_REF_RESTORED',
+  ]) {
+    assert.ok(query.includes(`${event}_EVENT`), event)
+  }
+  countHistoryRead()
+  return jsonReply({ data: reviewedHistory(fake.prs[7], fake.reviewedHistory) })
+}
+
+test('literal reconciliation removes only a still-stale reviewed label using its own App token', async () => {
+  const job = workflowJobs(WORKFLOW)['merge-on-green']
+  const evaluate = job.steps.find(({ id }) => id === 'evaluate')
+  const hintsApp = job.steps.find(({ id }) => id === 'hints_app')
+  const reconcile = job.steps.find(({ id }) => id === 'reconcile')
+  const evaluateSource = stepSource(evaluate)
+  const reconcileSource = stepSource(reconcile)
+  assert.ok(evaluate && hintsApp && reconcile && evaluateSource && reconcileSource)
+  assert.deepEqual(
+    Object.fromEntries(
+      Object.entries(hintsApp.with ?? {}).filter(([key]) => key.startsWith('permission-')),
+    ),
+    { 'permission-pull-requests': 'write' },
+  )
+  const baseContext = completionContext({ ...VALID_POLICY, CI_APP_ID: 'fixture-app' })
+  const context = {
+    ...baseContext,
+    env: jobEnv(job, baseContext),
+    secrets: { GITHUB_TOKEN: readerCredential },
+  }
+  for (const variant of reviewedReconciliationCases) {
+    const fake = staleReviewedFixture(variant)
+    const pr = fake.prs[7]
+    const root = '/repos/kit/fixture'
+    const label = `${root}/issues/7/labels/reviewed`
+    let historyReads = 0
+    const deletes: string[] = []
+    const api = await wireServer(({ method, url, headers, body }) => {
+      const path = decodeURIComponent(new URL(url).pathname)
+      const token = method === 'DELETE' ? writerCredential : readerCredential
+      assert.equal(headers.authorization, `token ${token}`)
+      if (method === 'POST' && path === '/graphql') {
+        return reviewedProof(fake, body, () => {
+          historyReads++
+        })
+      }
+      if (method === 'DELETE' && path === label) {
+        deletes.push(path)
+        pr.labels = []
+        return { status: 204 }
+      }
+      assert.equal(method, 'GET', `unexpected write to ${path}`)
+      switch (path) {
+        case root:
+          return jsonReply({ id: 1 })
+        case `${root}/pulls`:
+          return jsonReply([pr])
+        case `${root}/pulls/7`:
+          return jsonReply(pr)
+        case `${root}/issues/7/comments`:
+          return jsonReply(fake.comments[7])
+        case `${root}/commits/refs/heads/main`:
+          return jsonReply({ sha: BASE_A })
+        case `${root}/commits/${pr.head.sha}`:
+          return jsonReply({ sha: pr.head.sha })
+        default:
+          assert.fail(`unexpected reconciliation API request: ${method} ${path}`)
+      }
+    })
+    try {
+      const apiEnv = { GITHUB_API_URL: api.origin }
+      const evaluated = await runLiteralWorkflow(
+        active.root,
+        evaluateSource,
+        'workflow_run',
+        context.github.event,
+        { ...apiEnv, ...workflowEnv(WORKFLOW, job, evaluate, context) },
+      )
+      api.assertHealthy()
+      assert.equal(evaluated.exitCode, 0, evaluated.stdout || evaluated.stderr)
+      assert.deepEqual(evaluated.outputs, {
+        to_merge: '[]',
+        unreadable: '[]',
+        stale_reviewed: '[7]',
+      })
+      if (variant === 'fresh receipt') {
+        fake.commentTime = '2026-01-01T00:02:00Z'
+        const input = prAuthorization(fake)
+        await issueAuthorization({
+          ...input,
+          writer: fake.writer,
+          snapshot: await captureAuthorization(input),
+          lane: 'reviewed',
+          source: 'manual',
+          evidence: 'fresh review',
+          operationId: 'fresh-review',
+        })
+      }
+      const before = structuredClone(fake.comments[7])
+      if (variant === 'label already absent') pr.labels = []
+      const reconcileContext = {
+        ...context,
+        steps: {
+          evaluate: { outputs: evaluated.outputs, outcome: 'success' },
+          hints_app: { outputs: { token: writerCredential }, outcome: 'success' },
+        },
+      }
+      assert.equal(guardOpen(hintsApp.if, reconcileContext), true)
+      assert.equal(guardOpen(reconcile.if, reconcileContext), true)
+      assert.equal(guardOpen(reconcile.if, reconcileContext, true), false)
+      const result = await runLiteralWorkflow(
+        active.root,
+        reconcileSource,
+        'workflow_run',
+        context.github.event,
+        { ...apiEnv, ...workflowEnv(WORKFLOW, job, reconcile, reconcileContext) },
+      )
+      api.assertHealthy()
+      assert.equal(result.exitCode, 0, result.stdout || result.stderr)
+      assert.deepEqual(fake.comments[7], before)
+      const keep = variant === 'fresh receipt' || variant === 'label already absent'
+      assert.deepEqual(deletes, keep ? [] : [label], variant)
+      const expectedHistoryReads: Partial<Record<typeof variant, number>> = {
+        'same-head lifecycle': 2,
+        'fresh receipt': 1,
+        'label already absent': 1,
+      }
+      assert.equal(historyReads, expectedHistoryReads[variant] ?? 0, variant)
+    } finally {
+      api.dispose()
+    }
+  }
+})
+
+test('a same-head lifecycle change between evaluate and land refuses the queued reviewed receipt', async () => {
+  const fake = new Fake()
+  const selected = await evaluateFake(fake)
+  assert.equal(selected.toMerge.length, 1)
+  assert.equal('staleReviewed' in selected, false)
+  fake.reviewedHistory = [fake.comments[7][0].created_at]
+  assert.deepEqual(await landFake(fake, selected.toMerge), { stale: [], unreadable: [] })
+  assert.deepEqual(fake.merges, [])
+  assert.deepEqual(await evaluateFake(fake), { toMerge: [], unreadable: [], staleReviewed: [7] })
+})
+
+test('unreadable reviewed lifecycle history holds without proposing label removal', async () => {
+  const fake = new Fake()
+  fake.errors['reviewed-history:7'] = 503
+  assert.deepEqual(await evaluateFake(fake), { toMerge: [], unreadable: [prTag(7)] })
+  assert.ok(!fake.calls.includes(`checks:${HEAD}`))
+})
 
 test('literal eligible preflight records outputs before reading its authenticated comment', async () => {
   const { preflight } = workflowJobs(WORKFLOW)
@@ -5148,70 +5296,6 @@ test('literal eligible preflight records outputs before reading its authenticate
   }
 })
 
-test('literal revocation withdraws the previous grant before deleting the reviewed hint', async () => {
-  const job = workflowJobs(WORKFLOW)['revoke-reviewed-on-push']
-  const step = job.steps.find((entry) => stepSource(entry))
-  const source = stepSource(step)
-  assert.ok(step && source)
-  const fake = new Fake()
-  fake.prs[7].head.sha = OTHER
-  fake.writerIdentity = 'machine'
-  const root = '/repos/kit/fixture'
-  const comments = `${root}/issues/7/comments`
-  const writes: string[] = []
-  const routes: Record<
-    string,
-    (body: string) => { status: number; headers?: Record<string, string>; body?: string }
-  > = {
-    [`GET ${root}/actions/runs/99`]: () =>
-      jsonReply({ id: 99, event: 'pull_request_target', created_at: firstTransition }),
-    [`GET ${root}`]: () => jsonReply({ id: 1 }),
-    [`GET ${root}/pulls/7`]: () => jsonReply(fake.prs[7]),
-    [`GET ${root}/commits/refs/heads/main`]: () => jsonReply({ sha: BASE_A }),
-    [`GET ${comments}`]: () => jsonReply(fake.comments[7]),
-    'POST /graphql': (body: string) => commentProof(fake, body),
-    [`POST ${comments}`]: (body: string) => {
-      writes.push('withdrawal')
-      return jsonReply(fake.addComment(7, JSON.parse(body).body), 201)
-    },
-    [['DELETE', root + '/issues/7/labels/reviewed'].join(' ')]: () => {
-      assert.match(fake.comments[7].at(-1)?.body ?? '', /merge-revoke:event:99/)
-      writes.push('label')
-      return { status: 204 }
-    },
-  }
-  const api = await wireServer(({ method, url, headers, body }) => {
-    const path = decodeURIComponent(new URL(url).pathname)
-    const writer = path !== '/graphql' && method !== 'GET'
-    assert.equal(headers.authorization, `token ${writer ? writerCredential : readerCredential}`)
-    const route = routes[`${method} ${path}`]
-    assert.ok(route, `unexpected revocation request: ${method} ${path}`)
-    return route(body)
-  })
-  try {
-    const event = {
-      action: 'synchronize',
-      before: HEAD,
-      after: OTHER,
-      pull_request: { number: 7, head: { sha: OTHER }, updated_at: afterTransitions },
-    }
-    const result = await runLiteralWorkflow(active.root, source, 'pull_request_target', event, {
-      ...workflowEnv(WORKFLOW, job, step, {
-        vars: VALID_POLICY,
-        steps: { app: { outputs: { token: writerCredential } } },
-      }),
-      GITHUB_API_URL: api.origin,
-    })
-    api.assertHealthy()
-    assert.equal(result.exitCode, 0, result.stdout || result.stderr)
-    assert.deepEqual(result.outputs, {})
-    assert.deepEqual(writes, ['withdrawal', 'label'])
-    assert.equal((await readAuthorization(prAuthorization(fake))).reason, 'withdrawn')
-  } finally {
-    api.dispose()
-  }
-})
-
 test('literal Dependabot configuration emits both enabled and disabled output', async () => {
   const { capture } = workflowJobs(DEPS_WORKFLOW)
   const step = capture.steps.find(({ id }) => id === 'cfg')
@@ -5222,7 +5306,7 @@ test('literal Dependabot configuration emits both enabled and disabled output', 
     const result = await runLiteralWorkflow(
       active.root,
       source,
-      'pull_request_target',
+      'workflow_run',
       {},
       workflowEnv(DEPS_WORKFLOW, capture, step, { vars: { ...vars, CI_APP_ID } }),
     )
@@ -5260,7 +5344,6 @@ test('runner file command preserves an explicitly empty output and leaves omitte
 test('literal Merge on Green commands preserve file outputs and stale failure from sparse checkout', async () => {
   const mergeJobs = workflowJobs(WORKFLOW)
   const depsJobs = workflowJobs(DEPS_WORKFLOW)
-  const { preflight } = mergeJobs
   const sparsePatterns = (job: GateJob) => {
     const patterns = job.steps.find(({ with: inputs }) => inputs?.['sparse-checkout'])?.with?.[
       'sparse-checkout'
@@ -5268,28 +5351,14 @@ test('literal Merge on Green commands preserve file outputs and stale failure fr
     assert.ok(patterns, 'missing workflow sparse checkout')
     return patterns.trim().split(/\s+/).sort()
   }
-  const paths = sparsePatterns(preflight)
-  for (const job of [
-    mergeJobs['merge-on-green'],
-    mergeJobs['revoke-reviewed-on-push'],
-    depsJobs.capture,
-    depsJobs.publish,
-  ]) {
+  const paths = sparsePatterns(mergeJobs.preflight)
+  for (const job of [mergeJobs['merge-on-green'], depsJobs.publish]) {
     assert.deepEqual(sparsePatterns(job), paths)
   }
-  const validate = stepSource(preflight.steps.find(({ id }) => id === 'validate'))
-  assert.ok(validate)
-  const noOp = await runLiteralWorkflow(
-    active.root,
-    validate,
-    'pull_request',
-    {},
-    {
-      HEAD_AUTH_OPERATOR_IDS: 'invalid-policy-not-read',
-    },
+  assert.deepEqual(
+    sparsePatterns(depsJobs.capture),
+    [...paths, '/scripts/kit/lib/dependabot-run.ts'].sort(),
   )
-  assert.equal(noOp.exitCode, 0, noOp.stderr)
-  assert.deepEqual(noOp.outputs, {})
 
   const steps = shippedSteps()
   const evaluateStep = steps.find(({ id }) => id === 'evaluate')
@@ -5461,7 +5530,7 @@ test('literal Dependabot commands compensate an accepted grant after a failed la
 
   const fake = new Fake()
   fake.writerIdentity = 'machine'
-  fake.prs[7].user = { login: 'dependabot[bot]', id: DEPENDABOT_ID }
+  configureDepsPull(fake)
   const credential = { read: String(41), write: String(42) }
   const repoPath = '/repos/kit/fixture'
   const comments = `${repoPath}/issues/7/comments`
@@ -5477,6 +5546,14 @@ test('literal Dependabot commands compensate an accepted grant after a failed la
     switch ([method, decodeURIComponent(path)].join(' ')) {
       case ['GET', repoPath].join(' '):
         return json({ id: 1 })
+      case ['GET', `${repoPath}/actions/runs/${depsRun.id}`].join(' '):
+        return json(depsRun)
+      case ['GET', `${repoPath}/pulls`].join(' '): {
+        const { searchParams } = new URL(url)
+        assert.equal(searchParams.get('head'), `kit:${depsRun.head_branch}`)
+        assert.equal(searchParams.get('state'), 'all')
+        return json([fake.prs[7]])
+      }
       case ['GET', `${repoPath}/pulls/7`].join(' '):
         return json(fake.prs[7])
       case ['GET', `${repoPath}/commits/refs/heads/main`].join(' '):
@@ -5516,15 +5593,26 @@ test('literal Dependabot commands compensate an accepted grant after a failed la
       secrets: { GITHUB_TOKEN: credential.read },
       steps: { app: { outputs: { token: credential.write } } },
     }
-    const captured = await runLiteralWorkflow(
-      active.root,
-      captureSource,
-      'pull_request_target',
-      {
-        pull_request: { ...fake.prs[7], base: { ref: 'main', sha: BASE_A } },
-      },
-      { ...env, ...workflowEnv(DEPS_WORKFLOW, jobs.capture, capture, context) },
+    const captureAtLiveHead = () =>
+      runLiteralWorkflow(active.root, captureSource, 'workflow_run', depsCompletionEvent(), {
+        ...env,
+        ...workflowEnv(DEPS_WORKFLOW, jobs.capture, capture, context),
+      })
+    fake.prs[7].head.sha = OTHER
+    const old = await captureAtLiveHead()
+    api.assertHealthy()
+    assert.equal(old.exitCode, 0, old.stdout || old.stderr)
+    assert.deepEqual(old.outputs, {})
+    assert.deepEqual(
+      api.requests.map(({ method, url }) => [method, new URL(url).pathname]),
+      [
+        ['GET', `${repoPath}/actions/runs/${depsRun.id}`],
+        ['GET', `${repoPath}/pulls`],
+        ['GET', `${repoPath}/pulls/7`],
+      ],
     )
+    fake.prs[7].head.sha = HEAD
+    const captured = await captureAtLiveHead()
     assert.equal(captured.exitCode, 0, captured.stdout || captured.stderr)
     const snapshot = JSON.parse(captured.outputs.snapshot)
     assert.deepEqual(snapshot, { ...depsSnapshot, previous: fake.comments[7].at(-1)?.id })
@@ -5553,7 +5641,7 @@ test('literal Dependabot commands compensate an accepted grant after a failed la
     const published = await runLiteralWorkflow(
       active.root,
       publishSource,
-      'pull_request_target',
+      'workflow_run',
       {},
       {
         ...env,
@@ -5578,7 +5666,7 @@ test('literal Dependabot commands compensate an accepted grant after a failed la
     const withdrawn = await runLiteralWorkflow(
       active.root,
       compensateSource,
-      'pull_request_target',
+      'workflow_run',
       {},
       {
         ...env,
@@ -5816,63 +5904,6 @@ test('publication and compensation read past the decision bound, so a withdrawal
   assert.equal((await readAuthorization(input)).reason, 'withdrawn')
 })
 
-test('literal push revocation reads past the decision bound and withdraws the grant', async () => {
-  const job = workflowJobs(WORKFLOW)['revoke-reviewed-on-push']
-  const step = job.steps.find((entry) => stepSource(entry))
-  const source = stepSource(step)
-  assert.ok(step && source)
-  const pr = 7
-  const fake = new Fake()
-  // Same-head reopen: only the withdrawal stops the existing grant.
-  fake.writerIdentity = 'machine'
-  while (fake.comments[pr].length <= 1000) fake.addComment(pr, 'review note', 'operator')
-  const root = '/repos/kit/fixture'
-  const comments = `${root}/issues/${pr}/comments`
-  const writes: string[] = []
-  const routes: Record<string, (body: string) => { status: number; body?: string }> = {
-    [`GET ${root}/actions/runs/99`]: () =>
-      jsonReply({ id: 99, event: 'pull_request_target', created_at: firstTransition }),
-    [`GET ${root}`]: () => jsonReply({ id: 1 }),
-    [`GET ${root}/pulls/${pr}`]: () => jsonReply(fake.prs[pr]),
-    [`GET ${root}/commits/refs/heads/main`]: () => jsonReply({ sha: BASE_A }),
-    [`GET ${comments}`]: () => jsonReply(fake.comments[pr]),
-    'POST /graphql': (body: string) => commentProof(fake, body),
-    [`POST ${comments}`]: (body: string) => {
-      writes.push('withdrawal')
-      return jsonReply(fake.addComment(pr, JSON.parse(body).body), 201)
-    },
-    [['DELETE', `${root}/issues/${pr}/labels/reviewed`].join(' ')]: () => {
-      writes.push('label')
-      return { status: 204 }
-    },
-  }
-  const api = await wireServer(({ method, url, body }) => {
-    const route = routes[[method, decodeURIComponent(new URL(url).pathname)].join(' ')]
-    assert.ok(route, `unexpected revocation request: ${method} ${url}`)
-    return route(body)
-  })
-  try {
-    const event = {
-      action: 'reopened',
-      pull_request: { number: pr, head: { sha: HEAD }, updated_at: afterTransitions },
-    }
-    const result = await runLiteralWorkflow(active.root, source, 'pull_request_target', event, {
-      ...workflowEnv(WORKFLOW, job, step, {
-        vars: VALID_POLICY,
-        steps: { app: { outputs: { token: writerCredential } } },
-      }),
-      GITHUB_API_URL: api.origin,
-    })
-    api.assertHealthy()
-    assert.equal(result.exitCode, 0, result.stdout || result.stderr)
-    assert.deepEqual(writes, ['withdrawal', 'label'])
-    fake.comments[pr] = fake.comments[pr].filter(({ body }) => body !== 'review note')
-    assert.equal((await readAuthorization(prAuthorization(fake))).reason, 'withdrawn')
-  } finally {
-    api.dispose()
-  }
-})
-
 // A Product in staging-train opens PRs against `staging`; the Kit never has that branch
 // (docs/kit/environments.md), so these hermetic cases are its staging-base proof. The staging
 // tip BASE_B differs from main's BASE_A, so a read of the wrong base shows up in the calls.
@@ -6008,7 +6039,7 @@ try {
       if (expected && 'error' in expected) throw expected.error
       const actual = await executeCase(current, runCase)
       if (tracePath) traces[name] = actual.trace
-      if (expected) compareTrace(expected.trace, actual.trace)
+      if (expected) compareTrace(name, expected.trace, actual.trace)
       if ('error' in actual) throw actual.error
       console.log(`PASS: ${name}`)
     } catch (error) {
