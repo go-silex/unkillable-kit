@@ -36,7 +36,7 @@ Amendment 2026-11-14: the linked design notes are non-normative; the decisions r
 
 ## Amendement accepté — mention d’un User (go-silex/unkillable-kit#421)
 
-Statut `accepted` le 2026-12-01, sans changement du contrat DM ou des destinations existantes. Le Package implémente la mention ; l’App d’exemple n’en demande pas dans ses envois.
+Statut `accepted` le 2026-12-01, sans changement du contrat DM ou des destinations existantes. Le Package implémente la mention (go-silex/unkillable-kit#424) ; l’App d’exemple n’en demande pas dans ses envois.
 
 Une Organization destination peut nommer un User par une mention Slack réelle. C’est une capacité du Kit. L’entrée du Channel porte la référence User stable de l’App, relue dans la tentative. Un identifiant Slack issu d’un checkpoint antérieur n’est pas une adresse.
 

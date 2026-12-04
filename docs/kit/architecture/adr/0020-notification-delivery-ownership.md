@@ -132,7 +132,7 @@ L’adaptateur Slack parse `Retry-After` en entier sûr non négatif; une valeur
 La classification précède le throw. Le protocole privé non secret accepte strictement les deux enveloppes natives observées ; une enveloppe malformée ou non reconnue arrête le retry au lieu de perdre un hint et d’envoyer trop tôt. Une interruption native sans namespace privé n’apporte aucun hint. La preuve ciblée doit démontrer le décodage réel, le délai planifié et le respect du minimum, pas seulement le résultat d’une fonction appelée directement.
 
 Le délai dynamique respecte le hint et le plafond local ; le backoff natif constant évite un second multiplicateur implicite. Pas de sleep, boucle de nouveaux steps, tableau D1 de tentatives ou remplacement d’instance pour reproduire le runtime.
-Le step tente d’écrire `retry_not_before` avant le throw dans le temps imparti. Si l’échéance lue est future, le callback renvoie le délai restant sans appel provider. D1 ne planifie ni réveil ni budget.
+Le step tente d’écrire `retry_not_before` avant le throw dans le temps imparti. Une échéance future bloque l’appel provider ; le callback signale un retry natif avec le délai restant. D1 ne planifie ni réveil ni budget.
 
 Implémentation : `apps/example-api/src/notifications-delivery/retry.ts` et `apps/example-api/src/notifications-delivery/workflow.ts`.
 
@@ -182,7 +182,7 @@ Implémentation : `apps/example-api/src/notifications-delivery/admission.ts` et 
 - `@kit/jobs` pour le seul demo : contrat générique et dette sans deuxième usage actuel.
 - Boucle D1 de retries, IDs renouvelés ou restart automatique : durabilité artisanale et remplacement interdits par D2.
 
-L’owner unique coûte une définition Workflows, des steps et retries, des métadonnées d’admission et une preuve de rétention ; ce n’est pas une Queue gratuite.
+L’owner unique coûte une définition Workflows, des steps et retries, des métadonnées d’admission et une preuve de rétention ; ce n’est pas une Queue gratuite. Une panne D1 peut dépasser le budget de retries de finalisation.
 
 ## Preuves attendues à l’implémentation
 

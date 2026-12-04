@@ -93,7 +93,7 @@ deploy CD             → pull après CI verte
 | CODEOWNERS (option)                  | auto-request de review sur `auth/`, `mcp/`, `migrations/` — **indisponible sur Free private** (Pro/Team ou repo public) et jamais une review requise sans branch protection                                         |
 
 **Lefthook :** `bun install` → seul `prepare` appelle `lefthook install` si `core.hooksPath` est absent. Avec `trustedDependencies: []`, aucun script de dépendance ne tourne, dont le postinstall `lefthook install -f` qui ignore la garde v2 ([evilmartians/lefthook#1475](https://github.com/evilmartians/lefthook/issues/1475)). Lefthook reste en devDependency vendored.
-Jamais de contournement par un agent (`git push --no-verify`, `LEFTHOOK=0`). Exception humaine : urgence et motif écrit dans la PR. Ne pas « laisser la CI rattraper ».
+Jamais de contournement par un agent (`git push --no-verify`, `LEFTHOOK=0`). Exception humaine : urgence et motif écrit dans la PR, jamais pour deny-upstream. Ne pas « laisser la CI rattraper ».
 
 ### 5. Review du code généré par IA
 

@@ -117,12 +117,11 @@ Worker env SSoT: `apps/example-api/src/env.schema.ts`. Bindings `DB` / `BUCKET` 
 
 ### YAML gate dependency boundary
 
-`bun run doc:check` and `bun run stack-contract:check` disable Bun auto-install. The ADR and release
-checks in `doc:check` use `Bun.YAML.parse`. Only `stack-contract:check` needs the external `yaml`
-module: if absent, it exits non-zero with one `run bun install` diagnostic and does not fetch it.
-`test:stack-contract` checks this by launching the package script in a tracked-tree fixture with no
-resolvable `yaml` and an empty Bun cache. It also checks for IP network syscalls when `strace` is
-available; the missing-dependency assertions run either way.
+`doc:check` and `stack-contract:check` disable Bun auto-install. The ADR and release checks use
+`Bun.YAML.parse`. `stack-contract:check` instead exits non-zero with one `run bun install`
+diagnostic if external `yaml` is missing, without fetching it. `test:stack-contract` runs the
+script in a tracked-tree fixture with no resolvable `yaml` and an empty Bun cache, asserting
+no IP network syscalls when `strace` is available.
 
 ### Gaps known (honest backlog — force tests when code lands)
 
@@ -148,7 +147,7 @@ Manual dogfood (after `bun run db:seed` + API + web):
 3. Log in as `solo@kit.local`, open the link, join; check `/api/me` orgs.
 4. Confirm `team-reader@` cannot invite (403).
 
-Workers default to log transport; Mailpit/SMTP is Node `@kit/email/server` only.
+Workers default to `log` only in development/test; staging/production require `cf` or `resend`. Mailpit/SMTP is Node `@kit/email/server` only.
 
 ### Password reset local E2E (B3 S3)
 

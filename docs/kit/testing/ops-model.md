@@ -32,14 +32,9 @@ For that proof, the authenticated `gh` API must return exactly one open PR for t
 After validating context in Product mode, a push runs inherited tooling self-tests for a
 tooling zero-edit exception or changes to Product configuration, manifests or the shared,
 unprotected `bun.lock`; a pull request, or a pre-push proven to one, follows the live inputs of
-ADR-0024 D5. Uncertainty runs them. CI balances the canonical
-tooling recipe over three VMs by measured task duration, two tasks at a time and fail-fast per
-shard; siblings continue on failure. The read-only plan refuses empty shards and assigns new tasks.
-With selection false, a pull request skips the three jobs; on push they validate it and skip
-every other step. Invalid selection blocks `ci`. When selected, `ci`
-joins exactly three canonical tooling artifact directories, requiring complete ordered task results bound
-to the tooling recipe, checkout, run, attempt and runner, apart from the Root join.
-For selected Kit runs, `ci` separately joins six outer proof receipts from all-omitted Product VMs, scoped to the run and attempt.
+ADR-0024 D5; uncertainty runs them. The read-only plan assigns tasks to three canonical shards by measured duration and rejects empty shards. Each shard runs on its own VM, two tasks at a time, and fails fast without stopping siblings.
+Unselected PRs skip these jobs; unselected pushes only validate selection. Invalid selection blocks `ci`.
+When selected, `ci` joins three canonical artifact directories apart from Root: complete, ordered task results bound to recipe, checkout, run, attempt and runner. Kit runs also join six all-omitted Product VM receipts for that run and attempt.
 Run `bun run validate:tooling` explicitly when needed.
 These self-tests do not replace live tree checks, Product validation or secret scanning.
 
@@ -286,7 +281,7 @@ bun run validate:full          # Root quality gate for Kit and Product workspace
 | Rule                            |                                                                                                                                                                                                                                                                |
 | ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Install hooks                   | `bun install` — prepare installs only if `core.hooksPath` unset; the lefthook **postinstall** (`install -f`, [lefthook#1475](https://github.com/evilmartians/lefthook/issues/1475)) does not run because `trustedDependencies` is `[]` (`lefthook.yml` header) |
-| Hook bypass                     | `git push --no-verify` and `LEFTHOOK=0`: never for agents; humans only in an emergency, with the reason in the PR.                                                                                                                                             |
+| Hook bypass                     | `git push --no-verify` and `LEFTHOOK=0`: never for agents; humans only in an emergency, with the reason in the PR, never deny-upstream.                                                                                                                        |
 | **Forbidden** product hook fork | A tracked Lefthook local overlay disabling kit hooks (ADR-0009 D3); undetected does not mean permitted                                                                                                                                                         |
 | If pre-push is red              | Fix locally; do **not** “let CI tell us”                                                                                                                                                                                                                       |
 | Docs-only changes               | Same hook policy; extract/banlist are cheap insurance                                                                                                                                                                                                          |

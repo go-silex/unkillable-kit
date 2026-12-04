@@ -45,4 +45,4 @@ Products compose packages; the kit is not a productivity OS, gadget shell, per-f
 No ambient tool registries, broad connector allowlists, unauthenticated Workflow approval, shell/exec or free-form code mode as kit defaults; code mode is product opt-in only. API keys must not gain create-run and high-permit tools without scoped minting.
 
 The Cloudflare Workers/D1/R2 kit is Chemin A; Chemin B is a separate Next and Neon/Supabase boilerplate.
-On the normal path, Chemin A merges and deploys only after green CI; the [merge residual](../testing/ops-model.md#merge-residual-github-free-private) and [break-glass](../deploy-cloudflare.md#break-glass) are the documented exceptions. See the [stack standard](../standards/stack.md) for technical choices.
+Chemin A merges only after green CI, even where GitHub cannot enforce it ([merge residual](../testing/ops-model.md#merge-residual-github-free-private)); it deploys only after green CI, except an emergency [break-glass](../deploy-cloudflare.md#break-glass) deployment. See the [stack standard](../standards/stack.md) for technical choices.

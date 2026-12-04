@@ -12,27 +12,27 @@
   "docs/kit/architecture/adr/0019-notifications-rules-inbox-and-delivery.md": {
     "overLimitLines": 22,
     "maxLineBytes": 977,
-    "fileBytes": 28057
+    "fileBytes": 28059
   },
   "docs/kit/architecture/adr/0020-notification-delivery-ownership.md": {
     "overLimitLines": 18,
     "maxLineBytes": 567,
-    "fileBytes": 23347
+    "fileBytes": 23429
   },
   "docs/kit/architecture/adr/0021-slack-installations-and-notification-channel.md": {
     "overLimitLines": 37,
     "maxLineBytes": 736,
-    "fileBytes": 60875
+    "fileBytes": 60699
   },
   "docs/kit/architecture/design-notes/0021-slack.md": {
-    "overLimitLines": 28,
-    "maxLineBytes": 619,
-    "fileBytes": 45070
+    "overLimitLines": 32,
+    "maxLineBytes": 550,
+    "fileBytes": 45618
   },
   "docs/kit/auth-abuse-response.md": {
     "overLimitLines": 15,
     "maxLineBytes": 881,
-    "fileBytes": 20371
+    "fileBytes": 20271
   },
   "docs/kit/ci-app-setup.md": {
     "overLimitLines": 14,
@@ -40,9 +40,9 @@
     "fileBytes": 22646
   },
   "docs/kit/deploy-cloudflare.md": {
-    "overLimitLines": 52,
+    "overLimitLines": 51,
     "maxLineBytes": 3641,
-    "fileBytes": 103463
+    "fileBytes": 103148
   },
   "docs/kit/environments.md": {
     "overLimitLines": 1,
@@ -67,32 +67,32 @@
   "docs/kit/processes/dev-process.md": {
     "overLimitLines": 9,
     "maxLineBytes": 711,
-    "fileBytes": 19569
+    "fileBytes": 19596
   },
   "docs/kit/product-consumer-contract.md": {
     "overLimitLines": 114,
     "maxLineBytes": 1657,
-    "fileBytes": 170229
+    "fileBytes": 171872
   },
   "docs/kit/standards/stack.md": {
     "overLimitLines": 51,
     "maxLineBytes": 867,
-    "fileBytes": 63672
+    "fileBytes": 63655
   },
   "docs/kit/testing/coverage.md": {
-    "overLimitLines": 6,
+    "overLimitLines": 7,
     "maxLineBytes": 814,
-    "fileBytes": 5701
+    "fileBytes": 6220
   },
   "docs/kit/testing/critical-path.md": {
     "overLimitLines": 92,
     "maxLineBytes": 3787,
-    "fileBytes": 279779
+    "fileBytes": 279711
   },
   "docs/kit/testing/ops-model.md": {
     "overLimitLines": 18,
     "maxLineBytes": 1171,
-    "fileBytes": 34168
+    "fileBytes": 34320
   },
   "docs/kit/testing/ownership.md": {
     "overLimitLines": 27,

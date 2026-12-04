@@ -389,8 +389,8 @@ Ne pas activer PostHog **et** Plausible **et** Sentry Session Replay sans raison
 kit/
 ├── packages/   core config db storage auth types ui i18n email mcp …
 ├── apps/
-│   ├── example-api/ example-web/ mcp-example/ starter-api/ starter-web/   # kit extractible
-│   └── <product>-*                             # product repos only (not in this kit)
+│   ├── example-api/ example-web/ mcp-example/ starter-api/ starter-web/
+│   └── <product>-*    # product repos only
 ├── tooling/
 ├── .github/workflows/
 ├── package.json          # bun workspaces

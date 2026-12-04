@@ -6,7 +6,7 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ### Documentation
 
-- Kit docs and ADRs now state what the code does where they contradicted it (go-silex/unkillable-kit#474). A human may skip Git hooks only in an emergency with a written reason; agents never skip them.
+- Kit docs and ADRs now state what the code does where they contradicted it (go-silex/unkillable-kit#474). Agents never skip Git hooks; a human may only in an emergency with a written reason, and never deny-upstream.
 - `docs/kit/testing/pyramid.md`, `docs/kit/testing/anti-patterns.md` and `docs/kit/testing/quick-links.md` are removed; their content remains in `docs/kit/testing.md` and its other pages.
 
 ## unkillable-kit/v0.26.0 — 2026-12-04

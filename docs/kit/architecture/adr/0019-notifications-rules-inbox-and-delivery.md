@@ -178,7 +178,7 @@ User rule mutations and read marks are **not audited**. Slack destination change
 
 The strict, server-built Workflow input is only `DeliveryRef`: `{orgId,kind:'user'|'organization',id}`. No address, body, actor grant, retry stage or credential from a caller is authority. Load by kind/id/org. Each attempt rechecks current Organization/membership/Module, unresolved Notification/source receipt, rules and destination/installation configuration before address resolution/render/send. A definitive denial/unavailability stores skipped; a lookup failure retries under the owner, never fabricates a durable denial. No source-object ACL recheck is added.
 
-Absent or terminal Deliveries stop without provider contact. On retryable failure, the owner attempts a bounded write of `retry_not_before` to D1. A native retry that reads a future deadline returns the remaining delay without contacting the provider; D1 does not schedule retries.
+Absent or terminal Deliveries stop without provider contact. On retryable failure, the owner attempts a bounded write of `retry_not_before` to D1. A future deadline prevents provider contact; the callback signals a native retry with the remaining delay. D1 does not schedule retries.
 The Workflow checkpoints the send result and persists sent/permanent/skipped outcomes in a separate native finalization step. A D1 write failure retries finalization, not a checkpointed send. Provider acceptance before the send checkpoint can still duplicate on retry.
 Attempts count engine attempts, not provider accepts. Reconcile admission and finalization per ADR-0020; never recreate a terminated or expired identity.
 
