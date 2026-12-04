@@ -38,7 +38,12 @@ export {
   type ToolServer,
   toolRefusal,
 } from './catalogue'
-export type { McpIdentity, McpIdentityPort, McpIdentityResolveInput } from './identity'
+export type {
+  AttestedMcpIdentity,
+  McpIdentity,
+  McpIdentityPort,
+  McpIdentityResolveInput,
+} from './identity'
 export {
   isPublicToolErrorCode,
   PublicToolError,

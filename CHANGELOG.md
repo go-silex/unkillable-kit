@@ -4,6 +4,24 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+### Auth
+
+- **Product action:** A hosted MCP identity port now returns `AttestedMcpIdentity`,
+  `{ userId, email?, credentialGeneration }`: `credentialGeneration` is read in the same
+  statement that found the session live (`attestRequestSession` from `@kit/auth/snapshot` returns
+  both), and `userId` is that session's User ID unchanged. The shell admits that generation only
+  while it is still current and binds the grant to it. Until a Product port returns it,
+  `/authorize` answers `500` before any consent page or code. A Product with its own MCP identity
+  ticket adapts three steps: mint the ticket from `attestRequestSession`, with the same session ID
+  and subject as the policy check, and store its `credentialGeneration` with the ticket (a ticket
+  table without that column needs a Product migration); return that stored value on redemption;
+  have the port forward it unchanged, never reading the generation again. The Example API and
+  `mcp-example` show each step (go-silex/unkillable-kit#456).
+- **Product action:** After deploying this release, retire existing hosted MCP grants so that
+  every grant is bound this way, as described in
+  `@kit/mcp` [Retire hosted grants](packages/mcp/README.md#retire-hosted-grants). Each MCP client
+  then authorizes once (go-silex/unkillable-kit#456).
+
 ## unkillable-kit/v0.24.1 — 2026-12-03
 
 - Products can opt in to [production alerts](https://github.com/go-silex/unkillable-kit/blob/db82dc01ca0f0b6a7540cc8c20004f7e85c4b912/docs/kit/observability.md#production-alerts) for

@@ -67,9 +67,17 @@ describe('MCP identity ticket', () => {
       env,
     )
     expect(redeemed.status).toBe(200)
-    const body = (await redeemed.json()) as { userId: string; email?: string }
+    const body = (await redeemed.json()) as {
+      userId: string
+      email?: string
+      credentialGeneration?: number
+    }
     expect(body.userId).toBeTruthy()
     expect(body.email).toBe(DEMO_EMAIL)
+    const current = await env.DB.prepare('SELECT credential_generation FROM user WHERE id = ?')
+      .bind(body.userId)
+      .first<{ credential_generation: number }>()
+    expect(body.credentialGeneration).toBe(current?.credential_generation)
     expect(JSON.stringify(body)).not.toMatch(/sk_/)
     expect(JSON.stringify(body)).not.toMatch(/access_token/)
 
@@ -166,6 +174,40 @@ describe('MCP identity ticket', () => {
       error: { code: 'INTERNAL_ERROR', message: 'Internal error' },
       requestId: expect.any(String),
     })
+  })
+
+  it('mints a ticket only with the generation read in the same statement as the session', async () => {
+    const app = createApp()
+    const env = createMemoryEnv()
+    const cookie = await loginAs(app, env)
+    const read = env.DB.batch.bind(env.DB)
+    let reads = 0
+    vi.spyOn(env.DB, 'batch').mockImplementation(async (statements) => {
+      reads += 1
+      if (reads === 2) {
+        // The state a password reset leaves: no session for the User, then a new generation.
+        await env.DB.prepare(
+          'DELETE FROM session WHERE user_id = (SELECT id FROM user WHERE email = ?)',
+        )
+          .bind(DEMO_EMAIL)
+          .run()
+        await env.DB.prepare(
+          "UPDATE account SET password = 'reset' WHERE user_id = (SELECT id FROM user WHERE email = ?)",
+        )
+          .bind(DEMO_EMAIL)
+          .run()
+      }
+      return read(statements)
+    })
+
+    const response = await app.request(
+      `/api/mcp-identity/ticket?resume=${encodeURIComponent(RESUME)}`,
+      { headers: { cookie } },
+      env,
+    )
+    expect(reads).toBe(2)
+    expect(response.status).toBe(401)
+    expect(response.headers.get('location')).toBeNull()
   })
 
   it('Bearer sk_ is not a session and cannot mint a ticket', async () => {

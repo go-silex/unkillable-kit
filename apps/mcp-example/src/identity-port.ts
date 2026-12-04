@@ -2,7 +2,8 @@
  * Identity port: Better Auth resume via one-time API ticket.
  * Never mints MCP access tokens. Never treats BA cookies or Google ATs as Bearer.
  */
-import type { McpIdentity, McpIdentityPort } from '@kit/mcp'
+import { isCredentialGeneration } from '@kit/auth/snapshot'
+import type { AttestedMcpIdentity, McpIdentityPort } from '@kit/mcp'
 
 /** Query name the API ticket route (`apps/example-api` mcp-identity) resumes `/authorize` with. */
 const IDENTITY_TICKET_QUERY = 'mcp_identity_ticket'
@@ -10,7 +11,7 @@ const IDENTITY_TICKET_QUERY = 'mcp_identity_ticket'
 export type RedeemIdentityTicket = (
   ticket: string,
   apiBaseUrl: string,
-) => Promise<McpIdentity | null>
+) => Promise<AttestedMcpIdentity | null>
 
 function isAbsoluteHttpUrl(raw: string): URL | null {
   try {
@@ -52,7 +53,11 @@ export function createTicketIdentityPort(opts: { redeem: RedeemIdentityTicket })
   }
 }
 
-async function redeemViaApi(ticket: string, apiBaseUrl: string): Promise<McpIdentity | null> {
+/** The API attested `userId` and `credentialGeneration` with the session that minted the ticket; forward both as is. */
+async function redeemViaApi(
+  ticket: string,
+  apiBaseUrl: string,
+): Promise<AttestedMcpIdentity | null> {
   const res = await fetch(new URL('/api/mcp-identity/ticket/redeem', apiBaseUrl), {
     method: 'POST',
     headers: { 'content-type': 'application/json', accept: 'application/json' },
@@ -61,10 +66,12 @@ async function redeemViaApi(ticket: string, apiBaseUrl: string): Promise<McpIden
   if (!res.ok) return null
   const body: unknown = await res.json().catch(() => null)
   if (!body || typeof body !== 'object') return null
-  const userId = 'userId' in body && typeof body.userId === 'string' ? body.userId.trim() : ''
+  const userId = 'userId' in body && typeof body.userId === 'string' ? body.userId : ''
   if (!userId) return null
+  const credentialGeneration = 'credentialGeneration' in body ? body.credentialGeneration : null
+  if (!isCredentialGeneration(credentialGeneration)) return null
   const email = 'email' in body && typeof body.email === 'string' ? body.email.trim() : undefined
-  return email ? { userId, email } : { userId }
+  return email ? { userId, email, credentialGeneration } : { userId, credentialGeneration }
 }
 
 /** Kit adapter: API session mints the ticket; this port only redeems or redirects. */

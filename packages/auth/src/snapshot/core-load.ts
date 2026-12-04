@@ -43,6 +43,8 @@ type Load = {
   organizationId?: string
   impersonation?: boolean
   modules?: true
+  /** Read the session User's credential generation in the session statement itself. */
+  generation?: true
 }
 
 type Credentials = {
@@ -80,7 +82,14 @@ async function credentials(input: Load): Promise<Credentials> {
       delegationToken,
       bearer,
     }
-  return { candidate: token ? { kind: 'session', token } : null, delegationToken, bearer }
+  const session = token
+    ? {
+        kind: 'session' as const,
+        token,
+        ...(input.generation ? { generation: true as const } : {}),
+      }
+    : null
+  return { candidate: session, delegationToken, bearer }
 }
 
 async function readCore(input: Load, { candidate, delegationToken }: Credentials) {
@@ -123,25 +132,40 @@ async function identifyKey(
   })
 }
 
+function generation(row: Row): number {
+  const credentialGeneration = row.credential_generation
+  if (!isCredentialGeneration(credentialGeneration)) throw unavailable()
+  return credentialGeneration
+}
+
+function identifySession(
+  row: Row,
+  candidate: Extract<Candidate, { kind: 'session' }>,
+  subject: string,
+  now: number,
+) {
+  if (integer(row.session_expiry) < now) return null
+  const session = sessionIdentity(subject, row.session_id, row.email)
+  if (!candidate.generation) return session
+  return Object.freeze({ ...session, credentialGeneration: generation(row) })
+}
+
 function identify(
   row: Row,
-  kind: Candidate['kind'],
+  candidate: Candidate,
   bearer: string | null,
   hosted: HostedPrincipalInput | undefined,
   now: number,
 ) {
   if (flag(row.disabled)) return null
   const subject = identifier(row.subject)
-  switch (kind) {
+  switch (candidate.kind) {
     case 'session':
-      return integer(row.session_expiry) < now
-        ? null
-        : sessionIdentity(subject, row.session_id, row.email)
+      return identifySession(row, candidate, subject, now)
     case 'api_key':
       return identifyKey(row, subject, bearer, now)
     case 'mcp': {
-      const credentialGeneration = row.credential_generation
-      if (!isCredentialGeneration(credentialGeneration)) throw unavailable()
+      const credentialGeneration = generation(row)
       const { grantId, clientId, credentialGeneration: expected } = hosted ?? {}
       if (expected !== undefined && expected !== credentialGeneration) return null
       return Object.freeze({
@@ -164,7 +188,7 @@ export async function loadCore(input: Load): Promise<CoreSnapshot> {
     const now = Date.now()
     const { permissions, delegation } = decodeImpersonation(delegationRow, now)
     if (!(row && candidate)) return { ...EMPTY, delegation }
-    const identity = await identify(row, candidate.kind, bearer, input.hosted, now)
+    const identity = await identify(row, candidate, bearer, input.hosted, now)
     if (!identity) return { ...EMPTY, delegation }
     return {
       identity,

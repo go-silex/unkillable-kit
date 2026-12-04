@@ -1,7 +1,8 @@
 import type { AuthRequest } from '@cloudflare/workers-oauth-provider'
+import type { AttestedMcpIdentity } from '../identity'
 import { CONSENT_STYLE } from './consent-style'
 import { AUTHORIZE_PATH, isLoopbackHostname } from './host-policy'
-import { type GrantIdentity, readGrantIdentity } from './identity-props'
+import { normalizeIdentity } from './identity-props'
 import { CONSENT_LABELS, type ResolvedConsentPresentation } from './presentation'
 
 const CONSENT_KV_PREFIX = 'mcp_consent:'
@@ -15,7 +16,7 @@ const CONSENT_ID = /^[0-9a-f]{32}$/
  * PKCE challenge on the page.
  */
 export type ConsentRecord = {
-  identity: GrantIdentity
+  identity: AttestedMcpIdentity
   csrf: string
   request: AuthRequest
   scope: string[]
@@ -79,7 +80,7 @@ function parseConsent(raw: string): ConsentRecord | null {
   if (!parsed || typeof parsed !== 'object') return null
   if (!('csrf' in parsed) || typeof parsed.csrf !== 'string' || !parsed.csrf) return null
   if (!('scope' in parsed && isStringArray(parsed.scope))) return null
-  const identity = readGrantIdentity('identity' in parsed ? parsed.identity : null)
+  const identity = normalizeIdentity('identity' in parsed ? parsed.identity : null)
   const request = parseAuthRequest('request' in parsed ? parsed.request : null)
   if (!(identity && request)) return null
   return { identity, csrf: parsed.csrf, request, scope: parsed.scope }

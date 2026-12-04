@@ -15,7 +15,7 @@ import {
   REGISTER_PATH,
   TOKEN_PATH,
 } from './host-policy'
-import { readGrantIdentity } from './identity-props'
+import { normalizeIdentity } from './identity-props'
 import type { ResolvedConsentPresentation } from './presentation'
 import { type GrantPrincipal, runGrantAdmission, tokenAdmission } from './token-admission'
 
@@ -161,7 +161,7 @@ export function createHostedShell<Env extends HostedMcpEnv, AppEnv extends { Bin
 
   const apiHandler = {
     async fetch(request: Request, env: Env, ctx: ExecutionContext) {
-      const grantIdentity = readGrantIdentity(ctx.props)
+      const grantIdentity = normalizeIdentity(ctx.props)
       if (!grantIdentity) return admissionResponse('denied', request)
       const { credentialGeneration, ...identity } = grantIdentity
       const verified = await requestPrincipal(identity, env, ctx)

@@ -1,5 +1,5 @@
 type Candidate =
-  | { kind: 'session'; token: string }
+  | { kind: 'session'; token: string; generation?: true }
   | { kind: 'api_key'; prefix: string }
   | { kind: 'mcp'; userId: string }
 
@@ -15,11 +15,17 @@ function same(left: string, right: string) {
 
 const CREDENTIAL = '(SELECT credential_id FROM parameters)'
 const SELECTION = '(SELECT selected_org FROM parameters)'
-const SESSION = `
-SELECT u.id AS subject, u.disabled, u.email, u.name, s.id AS session_id, s.expires_at AS session_expiry
+const SESSION_COLUMNS =
+  'u.id AS subject, u.disabled, u.email, u.name, s.id AS session_id, s.expires_at AS session_expiry'
+const SESSION_SOURCE = `
 FROM main."session" AS s
 JOIN main."user" AS u ON ${same('u.id', 's.user_id')}
 WHERE ${same('s.token', CREDENTIAL)}`
+const SESSION = `
+SELECT ${SESSION_COLUMNS}${SESSION_SOURCE}`
+// The generation comes from the statement that finds the session live, never from a later read.
+const ATTESTED_SESSION = `
+SELECT ${SESSION_COLUMNS}, u.credential_generation${SESSION_SOURCE}`
 
 const KEY = `
 SELECT u.id AS subject, u.disabled, k.id AS key_id, k.organization_id AS key_org,
@@ -39,7 +45,7 @@ FROM main."user" AS u WHERE ${same('u.id', CREDENTIAL)}`
 function credential(candidate: Candidate) {
   switch (candidate.kind) {
     case 'session':
-      return { sql: SESSION, value: candidate.token }
+      return { sql: candidate.generation ? ATTESTED_SESSION : SESSION, value: candidate.token }
     case 'api_key':
       return { sql: KEY, value: candidate.prefix }
     case 'mcp':

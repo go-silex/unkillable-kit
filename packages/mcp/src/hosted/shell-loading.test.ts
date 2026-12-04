@@ -38,7 +38,7 @@ function worker(fallthrough?: boolean) {
   return createHostedMcpWorker<HostedMcpEnv>({
     name: 'loading-test',
     apiBaseUrl: () => 'http://127.0.0.1:8787',
-    identityPort: { resolve: async () => ({ userId: 'user_demo' }) },
+    identityPort: { resolve: async () => ({ userId: 'user_demo', credentialGeneration: 0 }) },
     register() {},
     ...(fallthrough
       ? {

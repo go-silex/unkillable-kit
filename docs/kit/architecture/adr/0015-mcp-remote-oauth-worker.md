@@ -3,7 +3,7 @@ title: 'ADR-0015 — Remote MCP uses Streamable HTTP + Worker-issued OAuth token
 status: accepted
 normative: true
 date: 2026-09-16
-amended: 2026-11-25
+amended: 2026-12-03
 supersedes_notes: >
   The current decision incorporates the 2026-10-24 hosted-shell, consent-policy,
   provider 1.2 and configured-origin decisions, the 2026-11-07 static
@@ -18,6 +18,8 @@ supersedes_notes: >
   2026-11-25: D8 gains the in-process dispatch seam of ADR-0026 D6, on two observed
   Product compositions; the shared-fact reuse granted by ADR-0025 D3 ends. No OAuth
   grant, consent policy, token claim or scope changed.
+  2026-12-03: D3 identity port results carry the credential generation attested
+  with the session; the shell admits and binds only that generation.
 axial: false
 related:
   - docs/kit/architecture/adr/0001-primary-axis-packages-compose-apps.md
@@ -117,6 +119,13 @@ storage and consistency; provider revocation is KV-strength, not atomic.
 `McpIdentityPort.resolve` answers “who is the human?” or returns a **redirect Response** to existing Better Auth login. Kit adapter: session-gated one-time **identity ticket** on `example-api` (hashed, TTL seconds). The ticket is not an MCP access token, not a BA cookie, not a Google AT.
 
 The ticket's User is checked again when redeemed; a ticket minted before disablement cannot establish a new hosted identity afterwards.
+
+> **Amendment (2026-12-03) — attested credential generation** (go-silex/unkillable-kit#456).
+> `resolve` also returns the User's credential generation, read in the statement
+> that found the session live. The shell admits it only while it is still the
+> User's current generation and binds the grant to it; a result without one is
+> refused before any consent page or code. The Kit adapter carries the attested
+> generation in the identity ticket. No token claim, scope or consent policy changed.
 
 The identity port resolves identity only; the authorization server mints.
 Products may plug another resolver without forking the authorization server.

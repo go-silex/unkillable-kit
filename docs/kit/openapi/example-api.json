@@ -7667,12 +7667,17 @@
                     "email": {
                       "type": "string"
                     },
+                    "credentialGeneration": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
                     "requestId": {
                       "type": "string"
                     }
                   },
                   "required": [
                     "userId",
+                    "credentialGeneration",
                     "requestId"
                   ]
                 }
