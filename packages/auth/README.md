@@ -194,11 +194,12 @@ before the next step and keep the barrier in place.
    [WAF Security Events](https://developers.cloudflare.com/waf/analytics/security-events/) when
    those events are available; an App refusal is not proof of an edge block. Wait for in-flight
    requests and relevant jobs to finish and close authenticated streams before proceeding.
-5. **Lift the barrier last.** Keep it in place through routing verification and any required
-   grant retirement. Once the procedure succeeds, resume paused jobs and reopen only routes
-   verified to serve the intended build. Keep fixed-version URLs closed. Disable the zone rule
-   last and keep it saved for rollback. Sign in a test client only after reopening, and only
-   after hosted grants have been retired where required.
+5. **Lift the barrier last.** Keep it in place until the intended builds are serving and any required
+   [hosted grant retirement data checks](../mcp/README.md#retire-hosted-grants) pass. Reopen only
+   verified routes and keep fixed-version URLs closed. Disable the zone rule last and keep it
+   saved for rollback. Sign in a test client only after reopening. If retiring hosted grants, run
+   the linked HTTP witness immediately after reopening. Resume paused jobs after the required
+   checks pass.
 
 #### Roll back to v0.25.0
 

@@ -164,21 +164,36 @@ to finish the v0.26.0 rollout first.
 
 If a Worker secret changed during preparation, complete the
 [post-change routing check](../../docs/kit/deploy-verify.md#routing-after-a-worker-secret-change)
-before proceeding. Prepare the witness below before the update:
+before proceeding. Run the following checks separately in each affected Deployment:
 
-1. Before maintenance, obtain an access token for a dedicated test client and a User included in
-   the retirement. Record its expiry from the time of issuance and `expires_in`; keep the token
-   out of logs. For a fleet pause, prepare an approved operator-only check path to the live MCP
-   Worker at its configured MCP origin. Keep the public edge barrier unchanged.
-2. Immediately before updating D1, confirm a read-only authenticated request to `/mcp` (for example
-   `tools/list`) succeeds with HTTP `200` on the verified serving Worker. Confirm that the update
-   raised the test User's generation in that Worker's D1, then repeat the same request on the same
-   path and version with the same access token, before its recorded expiry. Do this before
-   refreshing, reauthorizing, cleaning up provider records or switching Workers.
-3. The witness is a Kit `401` from that Worker (plain-text `Unauthorized` and an `invalid_token`
-   Bearer challenge) before any tool runs. A refusal at the edge, a provider token error, a missing
-   `200` baseline, an expired token or an unavailable check path is inconclusive. Record the witness
-   per Deployment; a token from one Deployment does not verify another.
+1. **Before pausing or updating.** For a dedicated test client and an in-scope User, obtain an
+   access token and confirm a successful `200` from a read-only `/mcp` request such as `tools/list`.
+   Do this as the last authenticated check before the pause, or immediately before retirement if
+   there is no pause. Do not start without that baseline. Record the token's issuance time and
+   expiry (`expires_in`) without recording the token. Allow enough remaining lifetime to finish
+   the post-update check before expiry.
+2. **Verify the data before reopening.** Verify that the intended MCP version serves the Deployment
+   and enforces grant generations. Read its `DB` binding ID with
+   [`wrangler versions view <version-id> --name <resolved-worker-name> --json`](https://developers.cloudflare.com/workers/wrangler/commands/workers/#versions-view).
+   Match that ID to the remote D1 being updated, not just its name. Immediately before the
+   update, save a restricted baseline of `id` and `credential_generation` for every targeted User,
+   including the test User. After the update, `LEFT JOIN` those baseline IDs to the remote `user`
+   table and require a `COUNT(*)` of zero for missing rows or generations not greater than that
+   User's saved value. For rollback, verify the version and binding again after switching. Before
+   reopening, recheck that the old token has time left for the HTTP check and stay paused if any
+   prerequisite is missing.
+3. **Observe `/mcp` immediately after reopening** (or just after the data checks without a pause).
+   On the verified version, repeat the same uncached request with the same pre-retirement access token.
+   It must finish within that token's lifetime and return the Kit's `401` (`Unauthorized` with an
+   `invalid_token` Bearer challenge). Do not refresh, reauthorize or clean up provider records
+   before this request. Then authorize the test client again and confirm `200` on the same version.
+   If either result is missing or inconclusive, immediately reinstate the saved barrier if one
+   was used, then diagnose. A refusal at the edge, a provider token error, a missing baseline
+   or an expired token is not the witness.
+
+The `401` witnesses refusal for the tested token, not why the request was refused or which other
+Users were updated. The data and version checks establish the retirement before reopening; only
+those checks are available between reopening and the HTTP witness.
 
 Run each command from the Product API App. Use the `database_name` for the
 `DB` binding in the corresponding Wrangler environment: it must point to that
@@ -192,9 +207,8 @@ replace `<staging-db>` and run:
 bunx wrangler d1 execute "<staging-db>" --remote --env staging --command "UPDATE user SET credential_generation = credential_generation + 1"
 ```
 
-**Production:** If staging is affected, wait for its update to succeed. Confirm
-the prerequisites above separately for production, then replace `<production-db>`
-and run:
+**Production:** If staging is affected, wait for its data checks and HTTP witness to pass.
+Confirm the prerequisites separately for production, then replace `<production-db>` and run:
 
 ```bash
 bunx wrangler d1 execute "<production-db>" --remote --env production --command "UPDATE user SET credential_generation = credential_generation + 1"

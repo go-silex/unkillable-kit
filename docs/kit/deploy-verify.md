@@ -73,31 +73,41 @@ forms refuse Bun older than 1.3.3 because it can load `.env` despite `--no-env-f
 
 ### Routing after a Worker secret change
 
-On an existing Worker, [`wrangler secret put`](https://developers.cloudflare.com/workers/wrangler/commands/workers/#secret-put)
+Use this check before the next runbook step after **each** Worker secret change. On an existing
+Worker, [`wrangler secret put`](https://developers.cloudflare.com/workers/wrangler/commands/workers/#secret-put)
 and [`wrangler secret delete`](https://developers.cloudflare.com/workers/wrangler/commands/workers/#secret-delete)
-each create a version and deploy it immediately. Replace the routing evidence after every change, not just at the end of a series.
+each create a version and deploy it immediately. Treat `wrangler secret bulk`, dashboard **Deploy**
+and `wrangler deploy --secrets-file` as deployments too; see [Cloudflare's secret management guide](https://developers.cloudflare.com/workers/configuration/secrets/).
 
-1. Before changing the secret, record the current deployment and identify the uncached checks
-   for the affected routes. Keep other deploys to that Worker stopped until verification is complete.
-2. Before the next step, run [`wrangler deployments status`](https://developers.cloudflare.com/workers/wrangler/commands/workers/#deployments-status)
-   from the same configuration, account and Wrangler environment. Confirm the new version ID has 100% of traffic.
-3. Check each affected live ingress through its uncached version check. Match the serving ID to the
-   new ID using the response's [version metadata ID](https://developers.cloudflare.com/workers/runtime-apis/bindings/version-metadata/)
+1. Record the account, exact resolved Worker name, current deployment and serving IDs. Identify how
+   to check every live ingress without caching. Freeze other uploads and deployments to that Worker
+   until verification is complete.
+2. Record the version ID created by the secret change. If the command does not print it, use the
+   Worker's version and deployment history to identify the new ID for that operation. If it is
+   ambiguous, stop. Check that [`wrangler deployments status`](https://developers.cloudflare.com/workers/wrangler/commands/workers/#deployments-status)
+   shows that exact ID at 100%. Use the same account and pass the exact resolved Worker name to
+   status with `--name`; do not assume the secret command and status resolve names the same way.
+3. Check every affected live ingress. Match the ID observed on an uncached request to the deployed
+   ID, using [version metadata](https://developers.cloudflare.com/workers/runtime-apis/bindings/version-metadata/)
    or the request's [Worker version telemetry](https://developers.cloudflare.com/workers/versions-and-deployments/gradual-deployments/#observability).
-   During a pause, use only the approved check paths. Do not use a fixed-version URL or a version
+   During a pause, use only approved check paths. Do not use a fixed-version URL or a version
    override. A commit tag alone, including a green Deploy verify run, cannot distinguish versions
    of the same build. Stop if the IDs do not match or routing cannot be verified.
 
-For a first bootstrap with no live routes, confirm the new deployment and verify that no custom
-domain, route, or default or preview URL serves the bootstrap Worker before continuing to the first
-App deploy. Verify that App version on its intended live routes before using it.
+For a first bootstrap with no live routes, confirm the new deployment and verify the route
+inventory: no custom domain, Worker route, default URL, Preview, or
+[Version URL](https://developers.cloudflare.com/workers/versions-and-deployments/version-urls/)
+may serve the bootstrap Worker. An unhealthy URL does not prove that the route is disabled.
+Verify the exact first App version on all intended live ingresses before using it.
 
-On an existing Worker, [`wrangler versions secret put`](https://developers.cloudflare.com/workers/wrangler/commands/workers/#versions-secret-put)
-and [`wrangler versions secret delete`](https://developers.cloudflare.com/workers/wrangler/commands/workers/#versions-secret-delete)
-stage a new version without deploying it. Before staging, confirm that the latest uploaded version
-is the intended base. Confirm that live routing stayed unchanged before continuing, then use
-[`wrangler versions deploy`](https://developers.cloudflare.com/workers/wrangler/commands/workers/#versions-deploy)
-with the staged ID and verify the newly deployed version as above before moving on.
+[`wrangler versions secret put`](https://developers.cloudflare.com/workers/wrangler/commands/workers/#versions-secret-put),
+`versions secret delete`, `versions secret bulk` and `versions upload --secrets-file` stage a version
+without deploying it. For `versions secret`, confirm that the latest uploaded version is the
+intended base before the edit and hold other uploads until verification finishes. Record the
+staged ID. Before proceeding, confirm the live deployment IDs and traffic shares are unchanged
+and check an uncached request at every affected ingress against that unchanged set of IDs. Stop if
+you cannot verify it. Use [`wrangler versions deploy`](https://developers.cloudflare.com/workers/wrangler/commands/workers/#versions-deploy)
+with that staged ID and complete the post-deploy check above before moving on.
 
 ## Configuration
 
