@@ -34,6 +34,7 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 - **Product action:** If automatic Dependabot Slack notices relied on the default channel, set the
   Actions variable `SLACK_CHANNEL_BUGS_ALERT` to the intended channel. Keep the existing
   `SLACK_FLINT_BOT_TOKEN` Actions secret (go-silex/unkillable-kit#478).
+- The secret scan requires the Kit detector configuration to be a regular file before starting.
 
 ## unkillable-kit/v0.26.0 — 2026-12-04
 
