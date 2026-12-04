@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process'
+import { type ChildProcess, spawn } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import {
   closeSync,
@@ -12,7 +12,6 @@ import {
 } from 'node:fs'
 import { constants, machine, type } from 'node:os'
 import { join } from 'node:path'
-import { setImmediate } from 'node:timers/promises'
 
 // Use the repository pin and config, never an actionlint on PATH or a Product config.
 const root = join(import.meta.dirname, '../..')
@@ -62,11 +61,8 @@ async function sha256(path: string): Promise<string> {
   return hash.digest('hex')
 }
 
-function run(command: string, args: string[], capture = false): Promise<string> {
+function commandResult(child: ChildProcess): Promise<string> {
   const { promise, resolve, reject } = Promise.withResolvers<string>()
-  const child = spawn(command, args, {
-    stdio: ['inherit', capture ? 'pipe' : 'inherit', 'inherit'],
-  })
   let stdout = ''
   child.stdout?.setEncoding('utf8').on('data', (chunk) => {
     stdout += chunk
@@ -83,49 +79,100 @@ function run(command: string, args: string[], capture = false): Promise<string> 
   return promise
 }
 
-async function installBinary(from: string, dir: string, bin: string): Promise<void> {
-  // Stage beside the cache entry so readers never see a copy in progress, even if TMPDIR
-  // is on another filesystem. On a signal, let the child finish before removing its copy.
-  const staged = join(dir, `.actionlint.${randomUUID()}`)
-  let ownsStage = false
-  let interrupted = 0
-  const handlers = (['SIGHUP', 'SIGINT', 'SIGTERM', 'SIGQUIT', 'SIGPIPE'] as const).map(
-    (signal) =>
-      [
-        signal,
-        () => {
-          // Non-interactive Bash ignores QUIT; a failed foreground copy still takes its error path.
-          if (signal !== 'SIGQUIT') interrupted ||= 128 + constants.signals[signal]
-        },
-      ] as const,
+function run(command: string, args: string[], capture = false): Promise<string> {
+  return commandResult(
+    spawn(command, args, { stdio: ['inherit', capture ? 'pipe' : 'inherit', 'inherit'] }),
   )
+}
+
+async function installBinary(
+  version: string,
+  platform: string,
+  want: string,
+  binWant: string,
+  dir: string,
+  bin: string,
+): Promise<void> {
+  let activePid: number | undefined
+  let interrupted = 0
+  const signals = ['SIGHUP', 'SIGINT', 'SIGTERM', 'SIGQUIT', 'SIGPIPE'] as const
+  function onSignal(signal: (typeof signals)[number]) {
+    // QUIT interrupts the foreground command but remains nonfatal to the installer.
+    if (signal !== 'SIGQUIT') interrupted ||= 128 + constants.signals[signal]
+    if (activePid === undefined) return
+    try {
+      process.kill(-activePid, signal)
+    } catch (error) {
+      // The command can finish before its close event reaches this process.
+      if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error
+    }
+  }
+  const handlers = signals.map((signal) => [signal, () => onSignal(signal)] as const)
   for (const [signal, handler] of handlers) process.on(signal, handler)
   function checkSignal() {
     if (interrupted) throw new CommandExit(interrupted)
   }
-  try {
-    // Record ownership without yielding; a killed creator cannot orphan an unreported path.
-    const fd = openSync(staged, 'wx', 0o600)
-    ownsStage = true
-    closeSync(fd)
+  async function installCommand(command: string, args: string[]): Promise<void> {
     checkSignal()
+    // Only the installer receives a group interrupt. Record it before relaying it so the
+    // command cannot exit because of that interrupt before the installer knows about it.
+    const child = spawn(command, args, { detached: true, stdio: 'inherit' })
+    activePid = child.pid
     try {
-      await run('cp', [from, staged])
+      await commandResult(child)
+    } finally {
+      activePid = undefined
       checkSignal()
-      await run('chmod', ['755', staged])
-      checkSignal()
-      await run('mv', ['-f', staged, bin])
-      checkSignal()
+    }
+  }
+  let tmp: string | undefined
+  let staged: string | undefined
+  try {
+    const archive = `actionlint_${version}_${platform}.tar.gz`
+    const url = `https://github.com/rhysd/actionlint/releases/download/v${version}/${archive}`
+    tmp = mkdtempSync(join(process.env.TMPDIR || '/tmp', 'actionlint-pin.'))
+    console.error(`actionlint: fetching pinned v${version} (${platform})`)
+    const path = join(tmp, archive)
+    if (Bun.which('curl')) await installCommand('curl', ['-fsSL', '--retry', '3', '-o', path, url])
+    else if (Bun.which('wget')) await installCommand('wget', ['-q', '-O', path, url])
+    else refuse('ERROR: need curl or wget to fetch pinned actionlint')
+    const got = await sha256(path)
+    checkSignal()
+    if (got !== want) {
+      refuse(
+        `ERROR: actionlint archive checksum mismatch (${platform})\n  want ${want}\n  got  ${got}`,
+      )
+    }
+    await installCommand('tar', ['-xzf', path, '-C', tmp, 'actionlint'])
+    const extracted = join(tmp, 'actionlint')
+    const actualBin = await sha256(extracted)
+    checkSignal()
+    if (actualBin !== binWant) {
+      refuse(
+        `ERROR: extracted actionlint hash mismatch (${platform})\n  want ${binWant}\n  got  ${actualBin}`,
+      )
+    }
+    mkdirSync(dir, { recursive: true })
+    // Own the stage before yielding. Renaming within the cache filesystem is atomic.
+    const stage = join(dir, `.actionlint.${randomUUID()}`)
+    const fd = openSync(stage, 'wx', 0o600)
+    staged = stage
+    closeSync(fd)
+    try {
+      await installCommand('cp', [extracted, stage])
+      await installCommand('chmod', ['755', stage])
+      await installCommand('mv', ['-f', stage, bin])
     } catch {
-      // A group signal can make the child close callback run before Bun dispatches the
-      // same signal to this process. Let the signal callback run before classifying failure.
-      await setImmediate()
       checkSignal()
       refuse(`ERROR: cannot install actionlint at ${bin}`)
     }
   } finally {
-    if (ownsStage) rmSync(staged, { force: true })
-    for (const [signal, handler] of handlers) process.off(signal, handler)
+    try {
+      if (staged) rmSync(staged, { force: true })
+    } finally {
+      if (tmp) rmSync(tmp, { recursive: true, force: true })
+      for (const [signal, handler] of handlers) process.off(signal, handler)
+    }
   }
 }
 
@@ -140,35 +187,8 @@ async function ensureBinary(lines: readonly string[], version: string): Promise<
     console.error('actionlint: cached binary hash mismatch — re-fetching')
   }
 
-  const archive = `actionlint_${version}_${platform}.tar.gz`
-  const url = `https://github.com/rhysd/actionlint/releases/download/v${version}/${archive}`
-  const tmp = mkdtempSync(join(process.env.TMPDIR || '/tmp', 'actionlint-pin.'))
-  try {
-    console.error(`actionlint: fetching pinned v${version} (${platform})`)
-    const path = join(tmp, archive)
-    if (Bun.which('curl')) await run('curl', ['-fsSL', '--retry', '3', '-o', path, url])
-    else if (Bun.which('wget')) await run('wget', ['-q', '-O', path, url])
-    else refuse('ERROR: need curl or wget to fetch pinned actionlint')
-    const got = await sha256(path)
-    if (got !== want) {
-      refuse(
-        `ERROR: actionlint archive checksum mismatch (${platform})\n  want ${want}\n  got  ${got}`,
-      )
-    }
-    await run('tar', ['-xzf', path, '-C', tmp, 'actionlint'])
-    const extracted = join(tmp, 'actionlint')
-    const actualBin = await sha256(extracted)
-    if (actualBin !== binWant) {
-      refuse(
-        `ERROR: extracted actionlint hash mismatch (${platform})\n  want ${binWant}\n  got  ${actualBin}`,
-      )
-    }
-    mkdirSync(dir, { recursive: true })
-    await installBinary(extracted, dir, bin)
-    return bin
-  } finally {
-    rmSync(tmp, { recursive: true, force: true })
-  }
+  await installBinary(version, platform, want, binWant, dir, bin)
+  return bin
 }
 
 try {
