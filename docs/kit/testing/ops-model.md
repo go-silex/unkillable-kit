@@ -232,10 +232,9 @@ Measured on trufflehog 3.96.0 (Roxabi/roxabi-boilerplate-cf#51 dual-pass — sti
 | `--config=scripts/kit/trufflehog-detectors.yaml`, no such flag | `unverified_secrets: 1` → exit 183                   |
 | same config over the whole repo                                | `unverified_secrets: 0` → no false positives         |
 
-So: generic detectors keep `--only-verified`; kit-issued secrets get a **separate** pass
-without it. Adding the detector while keeping the flag yields a green scan and zero coverage —
-the failure mode is invisible, which is why this is written down rather than left to the diff.
-Do **not** merge the two invocations, and do **not** add `--only-verified` to the custom pass.
+The scan refuses to start unless the Kit detector config is a regular file, in both modes.
+Keep `--only-verified` on the generic pass only: adding it to the separate Kit pass hides
+Kit findings. `--assert-pin` checks the pin without running either pass.
 
 Scope: both passes are **diff-scoped** (PR base…head; locally, commits after the origin base).
 A secret force-pushed out of that window, or committed before the gates existed, is **not**
