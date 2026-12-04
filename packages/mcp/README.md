@@ -146,19 +146,43 @@ A new authorization from a registered client replaces the User's earlier OAuth g
 
 ### Retire hosted grants
 
-Raising a User's credential generation retires every earlier hosted grant of that User, open
-consent pages and unspent Example API identity tickets included: code exchange and refresh answer
-`invalid_grant`, and protected requests answer `401` before any tool runs. Better Auth sessions
-and API keys are unchanged; each MCP client authorizes again. Run the statement from the Product
-API App with `bunx wrangler d1 execute <db> --remote --env <env> --command "<sql>"`; without
-`--remote`, wrangler changes the local database only.
+Raising a User's credential generation retires that User's earlier hosted MCP grants.
+For a Kit upgrade that changes how grants are bound, retire them for all Users
+once per affected [Deployment](../../docs/kit/environments.md#2-isolation-non-negotiable):
+staging first, then production. Before each update, confirm that the
+[`credential_generation` Kit migration](../db/kit-schema/0029_credential_generation.sql)
+is applied and that the updated identity ticket API (if used) and hosted MCP Worker
+serve all traffic in that Deployment. Wait for any gradual rollout to finish.
 
-- One User: `UPDATE user SET credential_generation = credential_generation + 1 WHERE id = '<user-id>'`.
-- Every User, for example after a Kit upgrade that changes how grants are bound:
-  `UPDATE user SET credential_generation = credential_generation + 1`.
+Run each command from the Product API App. Use the `database_name` for the
+`DB` binding in the corresponding Wrangler environment: it must point to that
+Deployment's Better Auth D1. Keep `--remote`; without it, Wrangler updates
+the local database.
 
-The statement writes only that column: no Kit schema trigger runs and no session is revoked.
-Retired grants stay in provider KV; removing them is cleanup only.
+**Staging:** If affected, confirm the prerequisites above for staging, then
+replace `<staging-db>` and run:
+
+```bash
+bunx wrangler d1 execute "<staging-db>" --remote --env staging --command "UPDATE user SET credential_generation = credential_generation + 1"
+```
+
+**Production:** If staging is affected, wait for its update to succeed. Confirm
+the prerequisites above separately for production, then replace `<production-db>`
+and run:
+
+```bash
+bunx wrangler d1 execute "<production-db>" --remote --env production --command "UPDATE user SET credential_generation = credential_generation + 1"
+```
+
+To retire grants for just one User, use the same D1 target and replace the SQL with
+`UPDATE user SET credential_generation = credential_generation + 1 WHERE id = '<user-id>'`.
+
+Affected MCP clients must authorize again: code exchange and refresh answer
+`invalid_grant`, and protected requests answer `401` before any tool runs. Pending
+consent and unspent identity tickets bound to an earlier generation also require
+starting authorization again. The update changes only the generation column:
+Better Auth web sessions and API keys are unchanged. No deletion in provider KV
+is needed to retire the grants.
 
 ## Probes
 
