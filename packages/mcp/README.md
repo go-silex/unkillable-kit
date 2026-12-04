@@ -154,6 +154,10 @@ staging first, then production. Before each update, confirm that the
 [`credential_generation` Kit migration](../db/kit-schema/0029_credential_generation.sql)
 is applied and that the updated identity ticket API (if used) and hosted MCP Worker
 serve all traffic in that Deployment. Wait for any gradual rollout to finish.
+For the [v0.26.0 cutover](../auth/README.md#cut-over-to-v0260), use that full fleet procedure:
+retire grants after verifying all Workers that share the session D1 have switched, while traffic
+is still paused and before clients authorize again. For a return to v0.25.0, use the
+[auth rollback sequence](../auth/README.md#roll-back-to-v0250).
 
 Run each command from the Product API App. Use the `database_name` for the
 `DB` binding in the corresponding Wrangler environment: it must point to that
@@ -184,6 +188,11 @@ consent and unspent identity tickets bound to an earlier generation also require
 starting authorization again. The update changes only the generation column, and
 Better Auth web sessions stop matching it: affected Users sign in again. API keys
 are unchanged. No deletion in provider KV is needed to retire the grants.
+
+If you restore the Better Auth D1 from a bookmark, reconcile User generations against a
+pre-restore export before reopening. Follow [D1 auth reconciliation](../auth/README.md#reconcile-authentication-after-a-d1-restore)
+as part of [D1 recovery](../../docs/kit/deploy-cloudflare.md#recover-a-migration-d1-time-travel),
+instead of the increment above. D1 Time Travel does not restore `OAUTH_KV`.
 
 ## Probes
 

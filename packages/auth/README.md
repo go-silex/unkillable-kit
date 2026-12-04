@@ -126,24 +126,88 @@ within those hooks' limits (up to 100 sessions per deletion). Password reset end
 factory keeps Better Auth's cookie cache off and sets no secondary storage: a session served from
 either would skip the check.
 
-Sync the Kit `core` schema and apply `session_credential_generation` before deploying, then move
-every Worker that shares the session database to the updated Kit together. Existing rows get the
-default stamp `-1`. The updated Kit does not accept them; users sign in again once after upgrading.
-Do not backfill those rows. Until the last Worker moves, Workers on the previous Kit accept every
-unexpired session and create sessions stamped `-1`, which the updated Kit refuses. With hosted MCP,
-re-consent MCP grants once every Worker (API, identity ticket API if used, hosted MCP Worker)
-serves the updated Kit: [retire hosted grants](../mcp/README.md#retire-hosted-grants) for every
-User, in the same window as the deploy. Sessions created during the rollout end with it.
+#### Cut over to v0.26.0
 
-A previous Kit accepts every unexpired session row. To roll back, in this order:
+Prepare the [Kit `core` schema sync](../../docs/kit/kit-schema-sync.md) and identify every Worker
+that shares the Better Auth D1 in the Deployment, including the API, identity ticket API and
+hosted MCP Worker where used. Then, in this order:
 
-1. Pause authenticated traffic (maintenance) and let in-flight work finish.
-2. Move every Worker to the previous Kit.
-3. End every session from the Product API App with `DELETE FROM session`.
-4. Retire hosted grants the same way.
-5. Reopen traffic. Users sign in again.
+1. **Pause and drain.** Suspend session issuance and use across the fleet, including sign-in,
+   sign-up, and callbacks. Pause hosted MCP requests, OAuth flows, and identity ticket issuance
+   and redemption too. Let in-flight work finish, and keep background jobs and other entry points
+   from writing authentication state or making session-derived durable writes during maintenance.
+2. **Apply the migration.** Apply `session_credential_generation` to that Deployment's D1.
+   Existing sessions have the default stamp `-1`, which v0.26.0 does not accept. Do not backfill
+   session stamps.
+3. **Switch the fleet.** Deploy v0.26.0 to every Worker that shares that database.
+4. **Verify routing.** Check that every Worker serves only the intended build, with 100% of its
+   traffic on that version and no routes still serving the previous one. An uncached
+   [version check](../../docs/kit/deploy-verify.md) can confirm the build; a single response does
+   not prove that a gradual rollout is complete. If any Worker has not switched, stay paused.
+5. **Retire hosted MCP grants**, if used, for all Users in that Deployment while still paused.
+   Follow [Retire hosted grants](../mcp/README.md#retire-hosted-grants).
+6. **Reopen** only after all steps succeed. Users sign in again, then affected MCP clients
+   authorize again.
 
-No session-derived durable write, such as API key creation, can happen during the pause.
+#### Roll back to v0.25.0
+
+v0.25.0 does not check the session stamp. For a code-only rollback, leave the additive schema
+in place and use the same [pause and drain](#cut-over-to-v0260):
+
+1. **End sessions before switching Workers.** Follow [End sessions during maintenance](#end-sessions-during-maintenance)
+   using the current API App and the same remote D1.
+2. **Retire hosted MCP grants**, if used, for all Users while still paused and before switching
+   Workers. Use the same [generation update](../mcp/README.md#retire-hosted-grants) as for cutover.
+3. **Switch and verify** every Worker. Keep traffic paused until every route serves only the
+   intended v0.25.0 build. Then reopen; Users sign in again and affected MCP clients authorize
+   again.
+
+For a data rollback, follow [Recover a migration](../../docs/kit/deploy-cloudflare.md#recover-a-migration-d1-time-travel)
+and complete [auth reconciliation after the restore](#reconcile-authentication-after-a-d1-restore)
+before reopening.
+
+#### End sessions during maintenance
+
+With the OpenID provider enabled, use a trusted server-side operation in the API App that runs
+the provider against the affected database and is compatible with its schema. Enumerate the
+distinct `user_id` values in `session` and await `endOidcUserSessions(auth, userId)` from
+`@kit/auth/oidc-provider` for each before any direct session deletion. The helper deletes those
+sessions and runs the provider's logout hooks. If a call fails, stay paused
+and resolve the failure rather than substituting a raw delete. Review the
+[provider's logout limits](#openid-provider-opt-in): notifications are best effort and bounded;
+the helper does not confirm delivery or complete refresh-token revocation.
+
+Without the OpenID provider, run `DELETE FROM session` on the remote Better Auth D1 from the
+API App. In either case, verify that `session` is empty before proceeding.
+
+#### Reconcile authentication after a D1 restore
+
+A D1 bookmark restores both User generations and session rows, but not hosted MCP OAuth KV.
+Follow [Recover a migration](../../docs/kit/deploy-cloudflare.md#recover-a-migration-d1-time-travel);
+the [bulk grant retirement command](../mcp/README.md#retire-hosted-grants) alone is not enough.
+
+1. **Before restoring**, use the [fleet pause](#cut-over-to-v0260) and drain all in-flight
+   authenticated work and writes to auth state. On the remote D1 for this Deployment, export
+   `SELECT id, credential_generation FROM "user"` in full. Keep the export outside D1, restrict
+   access to it, and verify it is complete before restoring.
+2. **After restoring**, read the restored User IDs and generations while still paused. If the
+   bookmark predates `credential_generation`, apply that additive `core` migration and use the
+   initialized generation as the restored value. Apply the schema required by the Workers that
+   will serve traffic before reopening.
+3. **Raise each matching User's generation.** Match by User ID and write a generation strictly
+   above both values (`max(exported, restored) + 1`, within the safe integer range). Do not
+   update the stamps on restored sessions.
+4. **Reconcile unmatched Users explicitly.** Disable any restored User whose ID is missing from
+   the export. Do not substitute zero. Keep that ID disabled until you can set a generation above
+   the restored value and a verified pre-restore upper bound for that ID, or re-enroll the User
+   with a new ID without reusing the old one. Record IDs in the export but absent from the restore;
+   leave them absent unless deliberately reconciled, and preserve the exported generation as a
+   floor if restoring the same ID later.
+5. **Verify before reopening.** Read back the generations and confirm the bounds and all
+   unmatched dispositions. If the fleet will serve v0.25.0, also
+   [end all restored sessions](#end-sessions-during-maintenance): that version does not check the
+   stamp. Resume only once reconciliation and fleet checks succeed. Users sign in again and
+   affected MCP clients authorize again. Repeat this procedure for an undo restore as well.
 
 ## OpenID provider (opt-in)
 
