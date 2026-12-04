@@ -85,7 +85,7 @@ From `@kit/auth/repos/keys`:
 6. Register the App's global middleware on the served App, before any route guard, inside
    `authorization.middleware(app, () => { ... })`. Only the registrations made there count as
    middleware, and only before the first Kit guard. Hono reports `app.use` and `app.all` as `ALL`.
-   Any matched `ALL` that is not a guard or exempt middleware is terminal, even for the same
+   Any matched `ALL` that is neither a Kit guard nor exempt middleware is terminal, even for the same
    function. It must pass `keyScope` for API keys or be declared for hosted dispatch. Never
    register an operation handler as middleware.
 7. With Impersonation, pass `impersonation: { operation, fence, audit }`. `operation` classifies
@@ -152,7 +152,7 @@ meant to exist; no read or guard restores a missing grant.
   Example MCP identity ticket route answers `401`, where the removed global key gate answered `403`.
 - **`400` / `403` / `404`:** a repeated or malformed `X-Org-Id` gets `400` if the request reaches
   selector validation. Missing credentials on a protected route normally get `401` first, unless
-  an earlier policy refuses the request. A key targeting another Organization gets `403`, as does
+  an earlier policy refuses the request. A valid, scope-admitted key targeting another Organization gets `403`, as does
   a path/header conflict or a change to the request's selection. Organization identifiers are compared exactly: the Kit no
   longer trims `X-Org-Id`, so a client must send the exact ID. For session callers without an allowed bypass, a nonmember
   gets `404` and a member of a suspended Organization gets `403`. Super-admin bypass still requires
