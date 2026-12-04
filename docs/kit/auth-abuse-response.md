@@ -19,7 +19,7 @@ The kit D1 limiter is the **only** Better Auth limiter. `createBetterAuth` pins 
 A product mounts Better Auth per the [Better Auth mount contract](./product-consumer-contract.md#better-auth-mount): the organization-route deny, then `throttleBetterAuthRequest` (`@kit/auth/repos/ba-throttle`), then `auth.handler`. Deny by default holds for the **address bucket** only. The e-mail and session-ending sets are kit lists:
 
 - **Exempt:** exact `GET /api/auth/get-session` and `GET /api/auth/ok`.
-- **Address bucket:** every other request reaching the throttle. Organization routes return `404` before any charge.
+- **Address bucket:** every other request reaching the throttle. Organization routes that reach the Better Auth handler return `404` before any throttle charge.
 - **E-mail bucket (kit list):** `POST` to `sign-in/email`, `sign-in/magic-link`, `request-password-reset` and `send-verification-email`. These share one budget per address named in the body. The e-mail is read from the JSON body and lower-cased, as Better Auth does. An unreadable e-mail is a **400** before Better Auth.
 - **Session bucket:** non-exempt requests that carry a session, except the session-ending `POST`s (kit list: `sign-out`, `revoke-session`, `revoke-sessions`, `revoke-other-sessions`), keyed by the session id. A second session of the same account has its own budget, so it cannot block the owner's password change.
 
