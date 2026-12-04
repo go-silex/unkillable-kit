@@ -32,7 +32,8 @@ database, the provider composition and the plugins are built on the first use of
 per call. Request authorization reads only the session cookie issuer recorded on the handle, so a
 request that does not reach Better Auth never builds it. An error thrown while building, by Better
 Auth or by the provider composition, surfaces on that first use: a route that never uses the
-instance does not fail on it.
+instance does not fail on it. The factory requires `better-auth` and `@better-auth/core` at the same
+exact version.
 
 ## Auth e-mail rendering
 
@@ -105,6 +106,21 @@ The request snapshot owns the live active-account check for sessions and API key
 An Organization-bound key is governed by its owning User and membership in its bound Organization.
 Missing or disabled Users are refused; an unreadable snapshot fails closed. Better Auth keeps the
 separate account guard on its native endpoints. Apply the account-state schema migration before deploying.
+
+### Session credential generation
+
+The Kit stores the credential generation established at sign-in on each session. Native session
+reads and request snapshots require that it still matches the User's generation in the same read.
+MCP session attestation returns that matching stamp. Disabling a User advances the generation;
+enabling them does not make old sessions valid again.
+
+A password change ends all other sessions. With `revokeOtherSessions` omitted or false, the Kit
+keeps the initiating session and updates its stamp with the password change. With the option set
+to true, Better Auth returns a replacement session cookie. Password reset ends all sessions.
+
+Sync the Kit `core` schema and apply `session_credential_generation` before upgrading all Workers
+that share the session database. Existing rows get the default stamp `-1`. The updated Kit does
+not accept them; users sign in again once after upgrading. Do not backfill those rows.
 
 ## OpenID provider (opt-in)
 

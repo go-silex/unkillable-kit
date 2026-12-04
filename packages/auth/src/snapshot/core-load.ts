@@ -43,7 +43,7 @@ type Load = {
   organizationId?: string
   impersonation?: boolean
   modules?: true
-  /** Read the session User's credential generation in the session statement itself. */
+  /** Include the verified session stamp in the result. */
   generation?: true
 }
 

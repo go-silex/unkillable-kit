@@ -1,8 +1,9 @@
 import { APIError, createAuthMiddleware } from 'better-auth/api'
 import { eq } from 'drizzle-orm'
 import type { BetterAuthTables } from '../better-auth-schema'
-import { isAccountActive } from '../repos/account-state'
 import type { KitRepoDb } from '../repos/db-type'
+import { isCredentialGeneration } from '../snapshot/hosted-principal'
+import type { PasswordChange } from './session-generation'
 
 /** Distinguishes this denial from unrelated Better Auth errors without exposing details. */
 export class InactiveSessionError extends APIError {
@@ -11,28 +12,52 @@ export class InactiveSessionError extends APIError {
   }
 }
 
-/** Check the signed session on every Better Auth endpoint before it can authorize work. */
-export function createSessionAccountGuard(db: KitRepoDb, schema: BetterAuthTables) {
+type GenerationPreparation = {
+  prepareSignIn(email: string): Promise<void>
+  preparePasswordChange(change: PasswordChange): Promise<void>
+}
+
+/** Preserve native inactive-account errors and prepare proof for credential writes. */
+export function createSessionAccountGuard(
+  db: KitRepoDb,
+  { session, user }: BetterAuthTables,
+  generation: GenerationPreparation,
+) {
   return createAuthMiddleware(async (ctx) => {
     const token = await ctx.getSignedCookie(
       ctx.context.authCookies.sessionToken.name,
       ctx.context.secret,
     )
-    if (!token) return
-    // Resolve only the session table: a join would read a missing User-state column first.
-    const sessions = await db
-      .select({ userId: schema.session.userId })
-      .from(schema.session)
-      .where(eq(schema.session.token, token))
-      .limit(1)
-    const session = sessions[0]
-    if (!session) return
-    let active = false
-    try {
-      active = await isAccountActive(db, session.userId, schema.user)
-    } catch {
-      // Unreadable account state is not authorization.
+    if (token) {
+      const [row] = await db
+        .select({
+          sessionId: session.id,
+          userId: user.id,
+          disabled: user.disabled,
+          generation: user.credentialGeneration,
+          stamp: session.credentialGeneration,
+        })
+        .from(session)
+        .leftJoin(user, eq(user.id, session.userId))
+        .where(eq(session.token, token))
+        .limit(1)
+      if (row && (!row.userId || row.disabled !== false)) throw new InactiveSessionError()
+      if (
+        ctx.path === '/change-password' &&
+        row?.userId &&
+        isCredentialGeneration(row.generation) &&
+        row.generation === row.stamp
+      ) {
+        await generation.preparePasswordChange({
+          sessionId: row.sessionId,
+          userId: row.userId,
+          generation: row.generation,
+          revoke: ctx.body?.revokeOtherSessions === true,
+        })
+      }
     }
-    if (!active) throw new InactiveSessionError()
+    if (ctx.path === '/sign-in/email' && typeof ctx.body?.email === 'string') {
+      await generation.prepareSignIn(ctx.body.email)
+    }
   })
 }

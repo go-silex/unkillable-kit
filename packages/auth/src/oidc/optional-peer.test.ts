@@ -26,7 +26,7 @@ describe('factory without the optional OIDC peer', () => {
       for (const name of ['core', 'db', 'email']) {
         linkPackage(project, `@kit/${name}`, join(repoRoot, 'packages', name))
       }
-      for (const name of ['better-auth', 'drizzle-orm', 'zod']) {
+      for (const name of ['better-auth', '@better-auth/core', 'drizzle-orm', 'zod']) {
         linkPackage(project, name, join(authRoot, 'node_modules', name))
       }
 

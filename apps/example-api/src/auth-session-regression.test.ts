@@ -30,6 +30,35 @@ describe('session HTTP regressions', () => {
     expect((await me(fresh)).status).toBe(401)
   })
 
+  it('rejects a persisted session from an earlier credential generation', async () => {
+    const { app, env, db } = await createSeededDemoApi({
+      seed: { notes: false, environment: 'test' },
+    })
+    const cookie = await loginCookie(app, env, 'staff@kit.local', TENANCY_PASSWORD)
+    const me = (value: string) => app.request('/api/me', { headers: sessionHeaders(value) }, env)
+    const listSessions = () =>
+      app.request('/api/auth/list-sessions', { headers: sessionHeaders(cookie) }, env)
+    expect((await me(cookie)).status).toBe(200)
+    expect((await listSessions()).status).toBe(200)
+
+    await env.DB.prepare(
+      'UPDATE user SET credential_generation = credential_generation + 1 WHERE id = ?',
+    )
+      .bind('user_staff')
+      .run()
+    expect(
+      await db
+        .select({ id: baSession.id })
+        .from(baSession)
+        .where(eq(baSession.userId, 'user_staff')),
+    ).toHaveLength(1)
+
+    expect((await me(cookie)).status).toBe(401)
+    expect((await listSessions()).status).toBe(401)
+    const fresh = await loginCookie(app, env, 'staff@kit.local', TENANCY_PASSWORD)
+    expect((await me(fresh)).status).toBe(200)
+  })
+
   it('refreshes through Better Auth HTTP with cookie attributes, then observes revocation', async () => {
     const { app, env, db } = await createSeededDemoApi({
       seed: { notes: false, environment: 'test' },

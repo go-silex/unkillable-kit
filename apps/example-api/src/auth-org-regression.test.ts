@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { apiKeys, baMember, baOrganization, userPlatformRoles } from '@kit/auth/schema'
 import { countD1RoundTrips } from '@kit/db/testing'
 import { eq, sql } from 'drizzle-orm'
@@ -103,7 +106,10 @@ describe('organization authorization HTTP regressions', () => {
     const { app, env, db } = createApiTestContext({
       through: '0014_better_auth_1_7_additive.sql',
     })
-    await env.DB.exec('ALTER TABLE "user" ADD COLUMN "disabled" integer NOT NULL DEFAULT 0')
+    const migrations = join(dirname(fileURLToPath(import.meta.url)), '../migrations')
+    for (const migration of ['0025_account_state.sql', '0029_credential_generation.sql']) {
+      await env.DB.exec(readFileSync(join(migrations, migration), 'utf8'))
+    }
     await env.DB.exec(
       "ALTER TABLE api_keys ADD COLUMN scopes TEXT NOT NULL DEFAULT 'read,write,admin'",
     )

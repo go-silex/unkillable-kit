@@ -61,6 +61,10 @@
     "credential_generation": {
       "kitSha256": "ec2882a1615deb00d502c8692c11ff3b810f644f773f576ff7fbd62b01119419",
       "productFile": "migrations/0015_kit_credential_generation.sql"
+    },
+    "session_credential_generation": {
+      "kitSha256": "428950ddaa231f9932430243755399022af1e1e95cc185dd6083bb5c6b2c57a6",
+      "productFile": "migrations/0016_kit_session_credential_generation.sql"
     }
   },
   "sets": ["audit", "core"]

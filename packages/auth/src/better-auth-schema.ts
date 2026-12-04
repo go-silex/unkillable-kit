@@ -15,6 +15,7 @@ export const baUser = sqliteTable('user', {
   emailVerified: integer('email_verified', { mode: 'boolean' }).default(false).notNull(),
   image: text('image'),
   disabled: integer('disabled', { mode: 'boolean' }).notNull().default(false),
+  credentialGeneration: integer('credential_generation').notNull().default(0),
   createdAt: integer('created_at', { mode: 'timestamp_ms' })
     .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
     .notNull(),
@@ -30,6 +31,7 @@ export const baSession = sqliteTable(
     id: text('id').primaryKey(),
     expiresAt: integer('expires_at', { mode: 'timestamp_ms' }).notNull(),
     token: text('token').notNull().unique(),
+    credentialGeneration: integer('credential_generation').notNull().default(-1),
     createdAt: integer('created_at', { mode: 'timestamp_ms' })
       .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
       .notNull(),

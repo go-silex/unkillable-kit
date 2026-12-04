@@ -21,6 +21,12 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   every grant is bound this way, as described in
   `@kit/mcp` [Retire hosted grants](packages/mcp/README.md#retire-hosted-grants). Each MCP client
   then authorizes once (go-silex/unkillable-kit#456).
+- **Product action:** Sync the Kit `core` schema and apply the `session_credential_generation`
+  migration before deploying. Move all Workers sharing the session database to the updated Kit
+  together. Existing sessions keep their rows with generation `-1` and are no longer accepted by
+  the updated Kit: users sign in again once after upgrading. No session backfill is required.
+  Update any password-change UI: the change ends other sessions, and `revokeOtherSessions`
+  selects whether to replace the current session or keep it (go-silex/unkillable-kit#459).
 
 ## unkillable-kit/v0.24.1 — 2026-12-03
 

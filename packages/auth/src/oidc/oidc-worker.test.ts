@@ -6,6 +6,7 @@ import { build } from 'esbuild'
 import { createLocalJWKSet, type JSONWebKeySet, jwtVerify } from 'jose'
 import { Miniflare, Response as MiniflareResponse } from 'miniflare'
 import { expect, it } from 'vitest'
+import { unstable_splitSqlQuery } from 'wrangler'
 
 const ORIGIN = 'https://auth.example.test'
 const ISSUER = `${ORIGIN}/api/auth`
@@ -83,16 +84,11 @@ async function withWorker(
       ...(oidc
         ? ['0027_better_auth_oidc_provider.sql', '0028_better_auth_oidc_fresh_login.sql']
         : []),
+      '0029_credential_generation.sql',
+      '0032_session_credential_generation.sql',
     ]) {
-      const sql = readKitSchemaSql(migration)
-      const statements = sql
-        .replace(/^\s*--.*$/gm, '')
-        .split(';')
-        .map((s) => s.trim())
-        .filter(Boolean)
-      for (const db of databases) {
-        for (const statement of statements) await db.prepare(statement).run()
-      }
+      const statements = unstable_splitSqlQuery(readKitSchemaSql(migration))
+      for (const db of databases) await db.batch(statements.map((sql) => db.prepare(sql)))
     }
     await run(miniflare)
   } finally {
@@ -351,13 +347,13 @@ it('uses only the selected D1 binding’s authentication evidence for identical 
       // Only the primary binding saw the password sign-in and has its proof.
       const [userRow] = await primary
         .prepare(
-          'SELECT id, name, email, email_verified, created_at, updated_at FROM user WHERE id = ?',
+          'SELECT id, name, email, email_verified, created_at, updated_at, credential_generation FROM user WHERE id = ?',
         )
         .bind(user.id)
         .raw()
       const [sessionRow] = await primary
         .prepare(
-          `SELECT s.id, s.user_id, s.token, s.created_at, s.updated_at, s.expires_at
+          `SELECT s.id, s.user_id, s.token, s.created_at, s.updated_at, s.expires_at, s.credential_generation
          FROM session s JOIN oidc_session_authentication p ON p.session_id = s.id
          WHERE s.user_id = ?`,
         )
@@ -367,12 +363,12 @@ it('uses only the selected D1 binding’s authentication evidence for identical 
       await secondary.batch([
         secondary
           .prepare(
-            'INSERT INTO user (id, name, email, email_verified, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
+            'INSERT INTO user (id, name, email, email_verified, created_at, updated_at, credential_generation) VALUES (?, ?, ?, ?, ?, ?, ?)',
           )
           .bind(...userRow),
         secondary
           .prepare(
-            'INSERT INTO session (id, user_id, token, created_at, updated_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)',
+            'INSERT INTO session (id, user_id, token, created_at, updated_at, expires_at, credential_generation) VALUES (?, ?, ?, ?, ?, ?, ?)',
           )
           .bind(...sessionRow),
       ])

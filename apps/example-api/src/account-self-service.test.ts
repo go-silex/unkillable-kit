@@ -49,6 +49,7 @@ describe('account self-service (B-account go-silex/silex-boilerplate#60)', () =>
     const { app, env } = await seedEnv()
     const email = 'solo@kit.local'
     const cookie = await loginCookie(app, env, email, TENANCY_PASSWORD)
+    const other = await loginCookie(app, env, email, TENANCY_PASSWORD)
     const newPassword = 'new-solo-password-60'
 
     const res = await app.request(
@@ -67,6 +68,9 @@ describe('account self-service (B-account go-silex/silex-boilerplate#60)', () =>
     expect(res.status, `change-password → ${res.status}`).toBeLessThan(400)
     const text = await res.text()
     assertNoPasswordMaterial(text, TENANCY_PASSWORD, newPassword)
+    // The Kit snapshot keeps the initiating session and refuses every other one.
+    expect((await app.request('/api/me', { headers: { cookie } }, env)).status).toBe(200)
+    expect((await app.request('/api/me', { headers: { cookie: other } }, env)).status).toBe(401)
 
     // Login with new password works
     const loginNew = await app.request(

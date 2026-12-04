@@ -43,7 +43,7 @@ const changeCopy = {
   changePasswordSuccess: 'updated',
   changePasswordWrong: 'wrong',
   changePasswordReauth: 'reauth',
-  changePasswordRevokeOthers: 'Revoke others',
+  changePasswordRevokeOthers: 'Replace the session in this browser',
   changePasswordTooShort: 'short',
   changePasswordMismatch: 'mismatch',
   changePasswordCurrentRequired: 'required',

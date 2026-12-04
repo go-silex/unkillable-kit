@@ -7,7 +7,6 @@ import { getBetterAuthSecret } from './better-auth-env'
 import { createBetterAuth } from './better-auth-factory'
 import { betterAuthDrizzleSchema } from './better-auth-schema'
 import type { OidcProviderConfig } from './oidc/oidc-config'
-import * as accountState from './repos/account-state'
 import { requestSessionCookie } from './request/effective-session-cookie'
 
 const SECRET = 'test-better-auth-secret-xxxxxxxx32c!!'
@@ -39,7 +38,9 @@ type BaAuth = ReturnType<typeof createBetterAuth> & {
     databaseHooks: {
       session: {
         create: {
-          before: (session: { userId: string }) => Promise<void>
+          before: (session: {
+            userId: string
+          }) => Promise<{ data: { credentialGeneration: number } }>
           after: (session: { userId: string }) => Promise<void>
         }
       }
@@ -84,7 +85,7 @@ describe('createBetterAuth', () => {
       first: async () => null,
       run: async () => ({}),
       all: async () => ({}),
-      raw: async <T = unknown>(): Promise<T[][]> => [[0 as T]],
+      raw: async <T = unknown>(): Promise<T[][]> => [['user-custom' as T, 7 as T]],
     }
     const database = {
       prepare: (query: string) => {
@@ -95,61 +96,31 @@ describe('createBetterAuth', () => {
     const user = sqliteTable('custom_user', {
       id: text('id').primaryKey(),
       disabled: integer('disabled', { mode: 'boolean' }).notNull(),
+      credentialGeneration: integer('credential_generation').notNull(),
     }) as unknown as typeof betterAuthDrizzleSchema.user
     const auth = factory({ database, schema: { ...betterAuthDrizzleSchema, user } })
     await expect(
       auth.options.databaseHooks.session.create.before({ userId: 'user-custom' }),
-    ).resolves.toBeUndefined()
+    ).resolves.toEqual({ data: { credentialGeneration: 7 } })
     expect(queries).toHaveLength(1)
     expect(queries[0]).toContain('"custom_user"')
     expect(values[0]).toContain('user-custom')
   })
 
-  it('checks each session against the bound database and exact custom user table', async () => {
-    const database = stubD1()
-    const user = sqliteTable('custom_user', {
-      id: text('id').primaryKey(),
-    }) as unknown as typeof betterAuthDrizzleSchema.user
-    const lookup = vi.spyOn(accountState, 'isAccountActive').mockResolvedValue(true)
-    try {
-      const onFirstSession = vi.fn(async () => {})
-      const auth = factory({
-        database,
-        schema: { ...betterAuthDrizzleSchema, user },
-        onFirstSession,
-      })
-      const hook = auth.options.databaseHooks.session.create
-      await expect(hook.before({ userId: 'user-1' })).resolves.toBeUndefined()
-      expect(lookup).toHaveBeenCalledWith(
-        expect.objectContaining({ $client: database }),
-        'user-1',
-        user,
-      )
-      await hook.after({ userId: 'user-1' })
-      expect(onFirstSession).toHaveBeenCalledWith({ userId: 'user-1' })
-    } finally {
-      lookup.mockRestore()
-    }
+  it('passes the signed-in User to the first-session callback', async () => {
+    const onFirstSession = vi.fn(async () => {})
+    const hook = factory({ onFirstSession }).options.databaseHooks.session.create
+    await hook.after({ userId: 'user-1' })
+    expect(onFirstSession).toHaveBeenCalledWith({ userId: 'user-1' })
   })
 
-  it.each(['disabled or missing', 'database failure'])(
-    'rejects session creation generically when account state is %s',
-    async (reason) => {
-      const lookup = vi.spyOn(accountState, 'isAccountActive')
-      if (reason === 'database failure')
-        lookup.mockRejectedValue(new Error('private database detail'))
-      else lookup.mockResolvedValue(false)
-      try {
-        const before = factory().options.databaseHooks.session.create.before
-        await expect(before({ userId: 'user-1' })).rejects.toMatchObject({
-          status: 'UNAUTHORIZED',
-          body: { message: 'Invalid email or password' },
-        })
-      } finally {
-        lookup.mockRestore()
-      }
-    },
-  )
+  it('rejects session creation generically when no active User can be found', async () => {
+    const before = factory().options.databaseHooks.session.create.before
+    await expect(before({ userId: 'user-1' })).rejects.toMatchObject({
+      status: 'UNAUTHORIZED',
+      body: { message: 'Invalid email or password' },
+    })
+  })
 
   it('fail-closed defaults: signup off, secure cookies, kit TTLs, org+magic plugins', () => {
     const send = vi.fn(async () => ({ ok: true, transport: 'log' }))
@@ -612,7 +583,7 @@ describe('createBetterAuth construction', () => {
       first: async () => null,
       run: async () => ({}),
       all: async () => ({}),
-      raw: async <T = unknown>(): Promise<T[][]> => [[0 as T]],
+      raw: async <T = unknown>(): Promise<T[][]> => [['user-a' as T, 0 as T]],
     }
     const database = {
       prepare: (query: string) => {
@@ -624,6 +595,7 @@ describe('createBetterAuth construction', () => {
       sqliteTable(name, {
         id: text('id').primaryKey(),
         disabled: integer('disabled', { mode: 'boolean' }).notNull(),
+        credentialGeneration: integer('credential_generation').notNull(),
       }) as unknown as typeof betterAuthDrizzleSchema.user
     const schema = { ...betterAuthDrizzleSchema, user: table('users_a') }
     const auth = factory({ database, schema })

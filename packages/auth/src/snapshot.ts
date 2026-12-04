@@ -35,11 +35,8 @@ function isAttested(identity: Identity | null): identity is AttestedSessionIdent
 }
 
 /**
- * `resolveRequestSession` plus the User's credential generation, read in the statement that finds
- * the session live. Hosted MCP credentials minted for this session carry that generation, never one
- * read afterwards. Better Auth deletes the User's sessions before it writes a reset or revoking
- * password change, and a disable bumps the generation in the same write, so a revoked session never
- * attests a later generation.
+ * `resolveRequestSession` plus the session's credential generation, verified against the User
+ * generation in the same statement. Hosted MCP credentials minted for this session carry that stamp.
  */
 export async function attestRequestSession(input: {
   db: KitD1Database

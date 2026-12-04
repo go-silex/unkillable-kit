@@ -37,6 +37,8 @@ function setup(
     '0014_better_auth_1_7_additive.sql',
     '0025_account_state.sql',
     '0027_better_auth_oidc_provider.sql',
+    '0029_credential_generation.sql',
+    '0032_session_credential_generation.sql',
   ]) {
     sqlite.exec(readKitSchemaSql(migration))
   }
@@ -120,9 +122,10 @@ function setup(
   const addSession = (id: string, age = 0) =>
     sqlite
       .prepare(
-        'INSERT INTO session (id, token, user_id, expires_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
+        `INSERT INTO session (id, token, user_id, expires_at, created_at, updated_at, credential_generation)
+         SELECT ?, ?, id, ?, ?, ?, credential_generation FROM "user" WHERE id = ?`,
       )
-      .run(id, `token-${id}`, USER_ID, now + 3_600_000, now + age, now + age)
+      .run(id, `token-${id}`, now + 3_600_000, now + age, now + age, USER_ID)
   const addClient = (
     id: string,
     opts: { disabled?: boolean; backchannelLogoutUri?: string | null } = {},

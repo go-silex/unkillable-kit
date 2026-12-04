@@ -245,18 +245,23 @@ describe('starter HTTP composition', () => {
     expect(deniedSignin.headers.get('set-cookie')).toBeNull()
 
     sqlite.prepare('UPDATE user SET disabled = 0 WHERE id = ?').run(profile.subject)
-    for (const headers of [sessionHeaders, keyHeaders.read!]) {
-      expect((await request('/api/me', { headers })).status).toBe(200)
-      expect((await request(memberPath, { headers })).status).toBe(200)
-    }
+    // Disabling advanced the credential generation: enabling restores keys, not the old session.
+    expect((await request('/api/me', { headers: sessionHeaders })).status).toBe(401)
+    expect((await request(memberPath, { headers: sessionHeaders })).status).toBe(401)
+    const staleSession = await request('/api/auth/get-session', { headers: sessionHeaders })
+    expect(staleSession.status).toBe(200)
+    expect(await staleSession.json()).toBeNull()
+    expect((await request('/api/me', { headers: keyHeaders.read! })).status).toBe(200)
+    expect((await request(memberPath, { headers: keyHeaders.read! })).status).toBe(200)
     for (const headers of [keyHeaders.write!, keyHeaders.unscoped!, keyHeaders.malformed!]) {
       expect((await request('/api/me', { headers })).status).toBe(403)
       expect((await request(memberPath, { headers })).status).toBe(403)
     }
-    expect((await request('/api/auth/get-session', { headers: sessionHeaders })).status).toBe(200)
     const signin = await post('/api/auth/sign-in/email', credentials)
     expect(signin.status).toBeLessThan(400)
-    expect(signin.headers.get('set-cookie')).not.toBeNull()
+    const freshCookie = signin.headers.get('set-cookie')!.split(';')[0]!
+    expect((await request('/api/me', { headers: { cookie: freshCookie } })).status).toBe(200)
+    expect((await request(memberPath, { headers: { cookie: freshCookie } })).status).toBe(200)
   })
   it('denies unauthenticated requests and signup unless explicitly enabled', async () => {
     const { request, post } = fixture(false)
