@@ -16,7 +16,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { constants, machine, type } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { quoteGitPath } from './lib/git-path-quote.ts'
 
 process.chdir(join(import.meta.dir, '../..'))
@@ -116,6 +116,78 @@ function shellText(output: Buffer): string {
 
 async function gitText(...args: string[]): Promise<string> {
   return shellText(await checked('git', args, 'pipe'))
+}
+
+type ScanScope = 'file' | 'commit'
+type Finding = {
+  DetectorName?: unknown
+  Verified?: unknown
+  Raw?: unknown
+  RawV2?: unknown
+  Redacted?: unknown
+  SecretParts?: Record<string, unknown> | null
+  SourceMetadata?: { Data?: { Filesystem?: { file?: unknown; line?: unknown } } }
+}
+
+function reportFindings(output: Buffer, scope: ScanScope): boolean {
+  let valid = true
+  for (const record of shellText(output).split('\n')) {
+    if (!record) continue
+    let finding: Finding | null
+    try {
+      finding = JSON.parse(record)
+    } catch {
+      // JSON parse errors can quote part of the untrusted record.
+      valid = false
+      continue
+    }
+    const source = finding?.SourceMetadata?.Data?.Filesystem
+    if (
+      typeof source?.file !== 'string' ||
+      typeof finding?.DetectorName !== 'string' ||
+      typeof finding.Verified !== 'boolean'
+    ) {
+      valid = false
+      continue
+    }
+    // History is scanned as one filesystem patch per commit; its line is a patch line.
+    const location =
+      scope === 'commit' ? basename(source.file, '.patch') : safeFindingFile(source.file, finding)
+    const line = Number.isSafeInteger(source.line) ? source.line : 'unknown'
+    console.log(
+      `trufflehog: detector=${JSON.stringify(finding.DetectorName)} ${scope}=${JSON.stringify(location)} line=${line} verified=${finding.Verified}`,
+    )
+  }
+  return valid
+}
+
+function safeFindingFile(file: string, finding: Finding): string {
+  // A staged filename can itself contain a copy of the value found in that file.
+  const values = [
+    finding.Raw,
+    finding.RawV2,
+    finding.Redacted,
+    ...Object.values(finding.SecretParts ?? {}),
+  ]
+  return values.some((value) => typeof value === 'string' && value !== '' && file.includes(value))
+    ? '[withheld]'
+    : file
+}
+
+function reportPass(
+  { stdout, status }: { stdout: Buffer; status: number },
+  scope: ScanScope,
+  name: string,
+): 'clean' | 'finding' | 'failed' {
+  const unreadable = stdout.length !== 0 && !reportFindings(stdout, scope)
+  if (unreadable) {
+    console.error(`trufflehog: ${name} pass returned unreadable finding output (exit ${status})`)
+  }
+  if (status !== 0 && status !== 183) {
+    console.error(`trufflehog: ${name} pass failed (exit ${status})`)
+  }
+  if (status === 183 || (stdout.length !== 0 && !unreadable)) return 'finding'
+  return unreadable || status !== 0 ? 'failed' : 'clean'
 }
 
 function trimLineFeeds(bytes: Buffer): Buffer {
@@ -319,7 +391,7 @@ async function stagedFiles(): Promise<string[]> {
 
 async function scanHistory(
   commitsOnly: boolean,
-  scanFiles: (files: string[]) => Promise<void>,
+  scanFiles: (files: string[], scope: ScanScope) => Promise<void>,
 ): Promise<void> {
   const { THOG_RANGE_BASE: base, THOG_RANGE_HEAD: rangeHead } = process.env
   const head = await resolveHead(commitsOnly, base, rangeHead)
@@ -348,7 +420,7 @@ async function scanHistory(
       }
       files.push(path)
     }
-    await scanFiles(files)
+    await scanFiles(files, 'commit')
   }
 
   if (base === '') {
@@ -415,18 +487,23 @@ async function main(args: string[]): Promise<void> {
   const binary = await ensureBinary(version, pin)
   let scanned = false
   let failed = false
+  let found = false
   let scannerEnv: NodeJS.ProcessEnv | undefined
-  async function scanFiles(files: string[]): Promise<void> {
+  async function scanFiles(files: string[], scope: ScanScope = 'file'): Promise<void> {
     scanned = true
     // Own the scanner's temp files even when its own cleanup cannot run.
     scannerEnv ??= { ...process.env, TMPDIR: tempDir('thog-scan') }
-    for (const pass of ['--only-verified', `--config=${detectors}`]) {
+    for (const [name, pass] of [
+      ['generic', '--only-verified'],
+      ['Kit', `--config=${detectors}`],
+    ]) {
       // Without --no-update TruffleHog replaces its own pinned executable.
       try {
-        await checked(
+        const result = await run(
           binary,
           [
             '--no-update',
+            '--json',
             'filesystem',
             pass,
             '--fail',
@@ -434,11 +511,18 @@ async function main(args: string[]): Promise<void> {
             '--',
             ...files,
           ],
+          'pipe',
+          // Detector errors can write arbitrary text to stderr; only report allowlisted findings.
+          'ignore',
           'inherit',
           scannerEnv,
         )
+        const outcome = reportPass(result, scope, name)
+        found ||= outcome === 'finding'
+        failed ||= outcome === 'failed'
       } catch (error) {
         if (!(error instanceof GateExit)) throw error
+        console.error(`trufflehog: ${name} pass failed to start (exit ${error.status})`)
         failed = true
       }
     }
@@ -454,7 +538,8 @@ async function main(args: string[]): Promise<void> {
     }
   }
   if (!scanned) console.log('trufflehog: nothing in range (on base, no staged files) — ok')
-  if (failed) refuse('trufflehog: secret(s) found — fix before commit/push (CI is too late)', 183)
+  if (found) refuse('trufflehog: secret(s) found — fix before commit/push (CI is too late)', 183)
+  if (failed) throw new GateExit(183)
 }
 
 function signalActiveGroup(signal: 'SIGQUIT' | 'SIGKILL'): void {

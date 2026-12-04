@@ -8,6 +8,7 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   with an external heartbeat for missed evaluations (go-silex/unkillable-kit#466).
   Existing GitHub scheduling stays in place until the Worker is qualified and the production sender is switched.
 - The secret scan requires the Kit detector configuration to be a regular file before starting.
+- Secret-scan findings show the detector, location, line and verification status without the matched values.
 
 ### Documentation
 

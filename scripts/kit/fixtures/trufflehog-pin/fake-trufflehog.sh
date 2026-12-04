@@ -31,7 +31,7 @@ for a in "$@"; do
       ended=1
       continue
       ;;
-    --no-update | --only-verified | --fail) name="${a#--}" ;;
+    --no-update | --only-verified | --fail | --json) name="${a#--}" ;;
     --config=* | --exclude-paths=* | --since-commit=* | --include-detectors=*)
       name="${a%%=*}"
       name="${name#--}"
@@ -74,10 +74,36 @@ case "$seen" in
   *" only-verified "*) want=FAKE_THOG_VERIFIED ;;
   *" config "*) want=FAKE_THOG_KIT_KEY ;;
 esac
+if [[ "$seen" == *" only-verified "* ]]; then
+  case "${THOG_FAKE_FAILURE:-}" in
+    scanner)
+      printf 'fixture-private-diagnostic\n' >&2
+      exit 2
+      ;;
+    json)
+      printf '{"Raw":"fixture-private-diagnostic"\n'
+      exit 0
+      ;;
+  esac
+fi
 if [ "$narrowed" -eq 0 ] && [ -n "$want" ] && [[ "$seen" == *" fail "* ]]; then
   if [ "$sub" = filesystem ]; then
     for p in "${paths[@]}"; do
       if [ -f "$p" ] && grep -q -e "$want" -- "$p"; then
+        if [[ "$seen" == *" json "* ]]; then
+          file="${p//\\/\\\\}"
+          file="${file//\"/\\\"}"
+          file="${file//$'\n'/\\n}"
+          file="${file//$'\r'/\\r}"
+          file="${file//$'\t'/\\t}"
+          verified=false
+          [[ "$seen" == *" only-verified "* ]] && verified=true
+          printf '{"DetectorName":"FixtureDetector","Verified":%s,"SourceMetadata":{"Data":{"Filesystem":{"file":"%s","line":7}}},"Raw":"%s","RawV2":"%s-v2","Redacted":"%s-redacted","SecretParts":{"part":"%s-part"},"ExtraData":{"extra":"%s-extra"},"StructuredData":{"field":"%s-structured"}}\n' \
+            "$verified" "$file" "$want" "$want" "$want" "$want" "$want" "$want"
+        else
+          printf 'Raw result: %s\n' "$want"
+        fi
+        printf 'fixture scanner diagnostic: %s\n' "$want" >&2
         exit 183
       fi
     done

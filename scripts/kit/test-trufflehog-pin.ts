@@ -537,6 +537,40 @@ cp "\${THOG_TEST_ARCHIVE:?}" "$5"
   }
 }
 
+function checkScannerErrors(pinned: string): void {
+  const repo = prepareRepo('scanner-errors', pinned)
+  for (const [failure, diagnostic] of [
+    ['scanner', 'generic pass failed (exit 2)'],
+    ['json', 'generic pass returned unreadable finding output (exit 0)'],
+  ]) {
+    for (const args of [[], ['--commits-only']]) {
+      const mode = args[0] ?? 'default mode'
+      const hook = runHook(repo, `scanner-${failure}-${mode}`, {
+        args,
+        env: { THOG_FAKE_FAILURE: failure },
+      })
+      check(`${failure} scanner failure refuses ${mode} with a safe diagnostic`, () => {
+        assert.equal(hook.rc, 183)
+        assert.equal(countCalls(hook.log, 'filesystem'), 2)
+        assert.ok(hook.out.includes(`trufflehog: ${diagnostic}\n`), 'expected pass and exit status')
+        assert.ok(!hook.out.includes('fixture-private-diagnostic'), 'raw diagnostic appeared')
+      })
+    }
+  }
+  syncToBase(repo)
+  const marker = passes[1][1]
+  stageFinding(repo, marker, `${marker}.txt`)
+  const result = runHook(repo, 'finding-in-filename')
+  check('a staged filename containing the finding value is withheld', () => {
+    assert.equal(result.rc, 183)
+    assert.ok(!result.out.includes(marker), 'finding value appeared in output')
+    assert.ok(
+      result.out.includes('file="[withheld]" line=7 verified=false'),
+      'expected safe location',
+    )
+  })
+}
+
 async function main(): Promise<void> {
   configureFixtureGit()
   // An invalidated cache must reach a stub and fail immediately, never the network.
@@ -583,6 +617,7 @@ async function main(): Promise<void> {
   )
 
   checkRequiredDetectors(pinned)
+  checkScannerErrors(pinned)
 
   // With HEAD == origin/main, only the staged collector can find these markers.
   for (const [id, marker, what] of passes) {
@@ -592,16 +627,19 @@ async function main(): Promise<void> {
     stageFinding(repo, marker)
     const scannerTemp = scannerScratch(`${name}-scratch`)
     const hook = runHook(repo, name, { env: scannerTemp.env })
-    check(
-      `staged finding of the ${what} blocks the hook with exit 183`,
-      () => {
-        assert.equal(hook.rc, 183)
-        assertScannerScratchClean(scannerTemp)
-        assert.match(hook.out, /secret\(s\) found/)
-        assert.equal(countCalls(hook.log, 'git'), 0)
-      },
-      hook,
-    )
+    check(`staged finding of the ${what} reports only metadata and blocks with exit 183`, () => {
+      assert.equal(hook.rc, 183)
+      assert.ok(!hook.out.includes(marker), 'finding value appeared in output')
+      assert.ok(
+        hook.out.includes(
+          `trufflehog: detector="FixtureDetector" file="leak.txt" line=7 verified=${id === 'verified'}\n`,
+        ),
+        'expected staged finding metadata',
+      )
+      assertScannerScratchClean(scannerTemp)
+      assert.match(hook.out, /secret\(s\) found/)
+      assert.equal(countCalls(hook.log, 'git'), 0)
+    })
   }
   for (const [id, marker, what] of passes) {
     const name = `flagname-${id}`
@@ -836,22 +874,24 @@ fi`,
     const repo = prepareRepo(name, pinned)
     stageFinding(repo, marker, 'ci-leak.txt')
     git(repo, ['commit', '-q', '-m', `ci-leak ${id}`])
+    const head = git(repo, ['rev-parse', 'HEAD'])
     const hook = runHook(repo, name, {
       args: ['--commits-only'],
       env: {
         THOG_RANGE_BASE: git(repo, ['rev-parse', 'origin/main']),
-        THOG_RANGE_HEAD: git(repo, ['rev-parse', 'HEAD']),
+        THOG_RANGE_HEAD: head,
       },
     })
-    check(
-      `CI THOG_RANGE_BASE sha still catches the ${what} (exit 183)`,
-      () => {
-        assert.equal(hook.rc, 183)
-        assert.doesNotMatch(hook.out, /Not a valid object name THOG_RANGE_BASE/)
-      },
-      hook,
-      hook.log,
-    )
+    check(`CI range finding of the ${what} reports only metadata and blocks with exit 183`, () => {
+      assert.equal(hook.rc, 183)
+      assert.ok(!hook.out.includes(marker), 'finding value appeared in output')
+      assert.ok(
+        hook.out.includes(
+          `trufflehog: detector="FixtureDetector" commit="${head}" line=7 verified=${id === 'verified'}\n`,
+        ),
+        'expected commit finding metadata',
+      )
+    })
   }
 
   const unborn = runHook(stageUnborn('unborn-clean', pinned), 'unborn-clean')
