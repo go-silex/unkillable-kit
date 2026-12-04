@@ -22,6 +22,7 @@ import {
   invocation,
   literalGateCommand,
   record,
+  recordedTrace,
   scriptStatus,
   stepCore,
   type Trace,
@@ -4148,10 +4149,9 @@ candidateTest(
         }
         assert.ok(!finalCalls.includes('merge attempt'), change)
         assert.deepEqual(fake.merges, [], change)
-        assert.ok(
-          log.lines.some((line) =>
-            line.includes('Dependabot landing scope changed after authorization'),
-          ),
+        assert.deepEqual(
+          log.warnings,
+          [`${prTag(7)}: landing scope changed after authorization — merge refused.`],
           change,
         )
       }
@@ -5156,14 +5156,43 @@ function isReviewedHistoryCall({ method, args }: Trace[number]) {
   )
 }
 
+function finalReviewedRead(trace: Trace, historyIndex: number, historyCallId: number) {
+  // Match only the new GET immediately between the completed history query and
+  // the merge of the very same PR. Leave unrelated and interleaved calls intact.
+  const history = trace[historyIndex + 1]
+  const read = trace[historyIndex + 2]
+  const readReply = trace[historyIndex + 3]
+  const merge = trace[historyIndex + 4]
+  if (
+    history?.callId !== historyCallId ||
+    history.phase !== 'settle' ||
+    !Object.hasOwn(history, 'result') ||
+    read?.role !== 'read' ||
+    read.method !== 'rest.pulls.get' ||
+    read.phase !== 'invoke' ||
+    typeof read.callId !== 'number' ||
+    readReply?.callId !== read.callId ||
+    readReply.phase !== 'settle' ||
+    !Object.hasOwn(readReply, 'result') ||
+    merge?.role !== 'merger' ||
+    merge.method !== 'rest.pulls.merge' ||
+    merge.phase !== 'invoke'
+  ) {
+    return
+  }
+
+  const [, [mergeInput]] = merge.args as ['array', Record<string, unknown>[]]
+  const { merge_method: _method, sha: _head, ...pull } = mergeInput
+  return isDeepStrictEqual(read.args, ['array', [pull]]) ? read.callId : undefined
+}
+
 function pinnedComparisonTrace(trace: Trace): Trace {
-  // The cutover adds reviewed lifecycle reads and reports cleanup candidates.
-  // Dedicated cases below exercise both additions; retain the rest of the
-  // ordered transport, decision, output, and logging trace exactly.
+  // New reviewed history and the final GET have dedicated cases below. Keep all
+  // other ordered transport, decision, output, and logging comparisons intact.
   const callIds = new Map<number, number>()
-  const historyCalls = new Set<number>()
+  const reviewedOnlyCalls = new Set<number>()
   const projected: Trace = []
-  for (const entry of trace) {
+  for (const [index, entry] of trace.entries()) {
     const { callId } = entry
     if (typeof callId !== 'number') {
       const nonCall = pinnedNonCallEntry(entry)
@@ -5171,10 +5200,11 @@ function pinnedComparisonTrace(trace: Trace): Trace {
       continue
     }
     if (isReviewedHistoryCall(entry)) {
-      historyCalls.add(callId)
+      reviewedOnlyCalls.add(callId)
+      reviewedOnlyCalls.add(finalReviewedRead(trace, index, callId) ?? callId)
       continue
     }
-    if (historyCalls.has(callId)) continue
+    if (reviewedOnlyCalls.has(callId)) continue
     if (entry.phase === 'invoke') callIds.set(callId, projected.length + 1)
     projected.push(pinnedCallEntry(entry, callIds.get(callId)))
   }
@@ -5457,6 +5487,56 @@ test('literal reconciliation removes only a still-stale reviewed label using its
     } finally {
       api.dispose()
     }
+  }
+})
+
+test('reviewed landing rechecks the PR after lifecycle history without reading the base SHA again', async () => {
+  for (const retarget of [false, true]) {
+    const fake = new Fake()
+    const { toMerge } = await evaluateFake(fake)
+    assert.deepEqual(
+      toMerge.map(({ number, sha }) => [number, sha]),
+      [[7, HEAD]],
+    )
+    const graphql = fake.github.graphql
+    fake.github.graphql = (async (...args: Parameters<typeof graphql>) => {
+      const response = await graphql(...args)
+      if (retarget && /\bquery MergeGateReviewedHistory\b/.test(args[0])) {
+        fake.prs[7].base.ref = 'staging'
+      }
+      return response
+    }) as typeof graphql
+
+    const trace = recordedTrace()
+    const start = trace.length
+    const log = core()
+    const result = await land({
+      github: fake.github,
+      merger: fake.merger,
+      repo,
+      queue: toMerge,
+      core: log,
+      policy,
+    })
+    const api = trace.slice(start).filter((entry) => entry.event === 'api')
+    const history = api.findIndex(isReviewedHistoryCall)
+    assert.notEqual(history, -1, 'landing must prove reviewed lifecycle history')
+    assert.deepEqual(
+      api.slice(history).map(({ method, phase }) => `${method}:${phase}`),
+      [
+        'graphql:invoke',
+        'graphql:settle',
+        'rest.pulls.get:invoke',
+        'rest.pulls.get:settle',
+        ...(retarget ? [] : ['rest.pulls.merge:invoke', 'rest.pulls.merge:settle']),
+      ],
+    )
+    assert.deepEqual(result, { stale: [], unreadable: [] })
+    assert.deepEqual(fake.merges, retarget ? [] : [{ number: 7, sha: HEAD }])
+    assert.deepEqual(
+      log.warnings,
+      retarget ? [`${prTag(7)}: landing scope changed after authorization — merge refused.`] : [],
+    )
   }
 })
 

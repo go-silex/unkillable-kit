@@ -152,6 +152,11 @@ export function beginTrace() {
   return trace
 }
 
+export function recordedTrace(): Readonly<Trace> {
+  assert.ok(trace, 'no active case trace')
+  return trace
+}
+
 function canonicalError(error: Error, child: (item: unknown) => unknown) {
   return [
     'error',

@@ -968,7 +968,7 @@ async function evaluate({
   return { toMerge, unreadable, ...(staleReviewed.length ? { staleReviewed } : {}) }
 }
 
-async function currentDependabotLandingScope(
+async function currentLandingScope(
   github: GitHubPort,
   repo: Repo,
   gate: GateApi,
@@ -986,6 +986,7 @@ async function currentDependabotLandingScope(
     pr.base.ref !== record.baseRef
   )
     return false
+  if (record.lane === 'reviewed') return true
   return (await gate.resolveCommit(`refs/heads/${record.baseRef}`)) === record.baseSha
 }
 
@@ -1029,14 +1030,11 @@ async function landCandidate(
     return
   }
   const { record } = authority.receipt
-  if (
-    record.lane === 'dependabot' &&
-    !(await currentDependabotLandingScope(github, repo, gate, record, authority.scope.authorId))
-  ) {
-    core.warning(`${tag}: Dependabot landing scope changed after authorization — merge refused.`)
+  if (!(await currentLandingScope(github, repo, gate, record, authority.scope.authorId))) {
+    core.warning(`${tag}: landing scope changed after authorization — merge refused.`)
     return
   }
-  // GitHub checks the head on write. The final base read is not atomic with the merge.
+  // GitHub checks the head on write. The target read is not atomic with the merge.
   await merger.rest.pulls.merge({
     ...repo,
     pull_number: number,

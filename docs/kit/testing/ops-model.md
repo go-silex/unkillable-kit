@@ -103,10 +103,10 @@ Anyone with **write** (or admin) can:
 - push directly to `main`.
 
 On trusted wakeups, the gate requires an open, mergeable, non-draft PR and a valid receipt.
-It reads the entire authenticated stream and ignores only proven event withdrawals whose target
-was superseded. Other withdrawals deny all lanes. Invalid scope, issuer, record, predecessor,
-duplicate operation or missing GraphQL edit/association proof holds. A fresh explicit admission
-is required after an effective withdrawal. The reviewed lane also holds a receipt that is not
+The gate ignores proven conditional withdrawals of superseded receipts, including failed publication.
+Other withdrawals deny both lanes. Invalid scope, issuer, record, predecessor, duplicate ID or
+missing edit or association proof holds. A confirmed withdrawal requires fresh admission.
+The reviewed lane also holds a receipt that is not
 strictly newer than a reopen or head lifecycle change in the PR's GitHub timeline.
 
 Initial evaluation checks admission before quality. An unadmitted PR is reported with its authorization reason; its quality is **not evaluated**, not green. An admitted PR receives the complete quality assessment. Default-ref dispatch still scans eligible open PRs; its configured-App mint diagnostic does not bypass admission or quality.
@@ -123,11 +123,11 @@ When branch history or a base-change event proves distinct contexts, the runs st
 
 The separate **Product** rule resolves the live base, reads Product declarations at immutable base and head, and requires each declared workflow's latest matching head run and exact-attempt jobs to succeed, with a post-job run re-read. Missing or invalid head declarations and skipped Product evidence hold.
 
-Landing rechecks quality and the exact queued receipt. A replacement needs fresh evaluation. For Dependabot, it rereads the PR and live base immediately before the head-pinned merge; `merge-on-green-repository` serializes gate jobs. Reads use `GITHUB_TOKEN`; a scoped App token merges.
+Landing rechecks quality and the exact receipt, then rereads the PR immediately before the head-pinned merge. Reviewed checks the timeline before that PR read; Dependabot also resolves the live base. `merge-on-green-repository` serializes merges. Reads use `GITHUB_TOKEN`; a scoped App token merges.
 
 A `409` merge response is a stale hold for that candidate and the sequential loop continues to other candidates; any other merge-write error enters the `unreadable` bucket and makes the run red, despite that bucket's name.
 
-The final read shortens the interval but is not atomic. GitHub conditions merge on the head, not the base. A branch write outside the gate can still occur after the final base read and before merge. Older workflows may omit guards. GitHub stores comments, not an immutable ledger. The reviewed lane relies on the timeline and explicit withdrawal. Local tests do not prove hosted delivery or configuration.
+The final read shortens the interval but is not atomic. GitHub conditions merge on the head, not the target. An outside writer can still retarget the PR or advance the base before merge. Older workflows may omit guards. GitHub stores comments, not an immutable ledger. The reviewed lane relies on the timeline and explicit withdrawal. Local tests do not prove hosted delivery or configuration.
 
 Where repository rulesets are available, the operator can add the [CI App-only bypass ruleset](.././ci-app-setup.md#optional-main-ruleset) without replacing this gate. It restricts updates to the bypass actor, requires PRs and named `ci` and `TruffleHog` checks for non-bypass actors, and blocks force pushes and deletion. On the pull-request path the App bypasses the entire ruleset, including checks and PR requirements; the retained gate, App credentials and trusted workflow provenance therefore remain essential. Neither the ruleset nor this documentation proves configuration or closes the separate races and trusted-principal risks above. Free private repositories without available protection retain the writer bypass described above.
 
