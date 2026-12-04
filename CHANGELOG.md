@@ -5,17 +5,35 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 ## Unreleased
 
 - Products can opt in to a dedicated [production alerts Worker](docs/kit/observability.md#production-alerts)
-  with an external heartbeat for missed evaluations (go-silex/unkillable-kit#466).
-  Existing GitHub scheduling stays in place until the Worker is qualified and the production sender is switched.
+  with an external heartbeat for missed evaluations, as specified by [ADR-0028](docs/kit/architecture/adr/0028-production-alerts-heartbeat.md)
+  (go-silex/unkillable-kit#466).
+  This release keeps the inherited GitHub schedule. Its removal is a separate Kit change after live
+  verification of the Worker and the switch to the new sender.
 
 ### Documentation
 
 - Kit docs and ADRs now state what the code does where they contradicted it (go-silex/unkillable-kit#474). Agents never skip Git hooks; a human may only in an emergency with a written reason, and never deny-upstream.
 - `docs/kit/testing/pyramid.md`, `docs/kit/testing/anti-patterns.md` and `docs/kit/testing/quick-links.md` are removed; their content remains in `docs/kit/testing.md` and its other pages.
+- The v0.26.0 auth runbook now explains how to [pause and drain the fleet](packages/auth/README.md#pause-and-drain-the-fleet)
+  for cutover, rollback, and D1 recovery. The hosted MCP guide documents [OAuth storage limits](packages/mcp/README.md#known-oauth-storage-limits)
+  (go-silex/unkillable-kit#467).
+- The deployment runbooks now explain how to [verify the serving Worker version after secret changes](docs/kit/deploy-verify.md#routing-after-a-worker-secret-change)
+  and how to verify the serving versions, D1 binding, and access checks when [retiring hosted MCP grants](packages/mcp/README.md#retire-hosted-grants)
+  (go-silex/unkillable-kit#479).
 
 ### CI
 
-- Merge on Green, Dependabot Auto-merge and Dependabot Slack notifications use workflow completions for PR activity. Public Products need no Actions event policy exception. Stale `reviewed` hints clear at evaluation rather than at push time (go-silex/unkillable-kit#478).
+- **Product action:** Before upgrading, migrate any Product-owned workflows that declare
+  `pull_request_target` to supported triggers. Root validation now rejects that event in all live
+  workflow files (go-silex/unkillable-kit#478).
+- Merge on Green uses workflow completions and other trusted events to reevaluate PRs.
+  Dependabot Auto-merge and automatic Dependabot Slack notices wake on completed PR CI runs;
+  Auto-merge uses only the first attempt. Public Products need no Actions event-policy exception for
+  the inherited workflows. With the CI App configured, stale `reviewed` hints can be cleared at
+  evaluation rather than at push time (go-silex/unkillable-kit#478).
+- **Product action:** If automatic Dependabot Slack notices relied on the default channel, set the
+  Actions variable `SLACK_CHANNEL_BUGS_ALERT` to the intended channel. Keep the existing
+  `SLACK_FLINT_BOT_TOKEN` Actions secret (go-silex/unkillable-kit#478).
 
 ## unkillable-kit/v0.26.0 — 2026-12-04
 
