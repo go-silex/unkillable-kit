@@ -2145,6 +2145,29 @@ fi
     },
   )
 
+  const parentCopy = join(stubs, 'parent-copy')
+  shim(
+    parentCopy,
+    String.raw`
+import { copyFileSync, existsSync, renameSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+const [source, dest] = process.argv.slice(2)
+const pause = process.env.AL_PAUSE!
+const release = join(pause, 'release')
+const pending = join(pause, 'staged.tmp')
+process.on('SIGTERM', () => writeFileSync(join(pause, 'parent-term'), ''))
+writeFileSync(pending, process.pid + '\n' + dest + '\n')
+renameSync(pending, join(pause, 'staged'))
+for (let remaining = 3000; !existsSync(release); remaining--) {
+  if (!remaining) process.exit(2)
+  await Bun.sleep(10)
+}
+if (!existsSync(dest!)) process.exit(1)
+copyFileSync(source!, dest!)
+writeFileSync(join(pause, 'copied'), '')
+`,
+  )
+
   // Exec sleep for group/child signals so the marked PID is the actual foreground command.
   writeFileSync(
     join(stubs, 'cp'),
@@ -2155,25 +2178,11 @@ case "$dest" in
   *) exec "$AL_REAL_CP" "$@" ;;
 esac
 [ "$AL_INTERRUPT_SCOPE" != cleanup ] || exec "$AL_REAL_CP" "$@"
-if [ "$AL_INTERRUPT_SCOPE" = parent ]; then
-  trap ': >"$AL_PAUSE/parent-term"' TERM
-fi
+[ "$AL_INTERRUPT_SCOPE" != parent ] || exec "$AL_PARENT_COPY" "$@"
 printf '%s\\n%s\\n' "$$" "$dest" >"$AL_PAUSE/staged.tmp"
 "$AL_REAL_MV" "$AL_PAUSE/staged.tmp" "$AL_PAUSE/staged" || exit $?
-if [ "$AL_INTERRUPT_SCOPE" != parent ]; then
-  ulimit -c 0
-  exec sleep 30
-fi
-for _ in $(seq 1 300); do
-  if [ -e "$AL_PAUSE/release" ]; then
-    [ -f "$dest" ] || exit 1
-    "$AL_REAL_CP" "$@" || exit $?
-    : >"$AL_PAUSE/copied"
-    exit 0
-  fi
-  sleep 0.1
-done
-exit 1
+ulimit -c 0
+exec sleep 30
 `,
     { mode: 0o755 },
   )
@@ -2218,12 +2227,17 @@ case "$AL_INTERRUPT_SCOPE:$dest" in
   cleanup:*/actionlint-pin.*) ;;
   *) exec "$AL_REAL_RM" "$@" ;;
 esac
+if [ -e "$AL_PAUSE/cleanup-attempted" ]; then exec "$AL_REAL_RM" "$@"; fi
 for archive in "$dest"/actionlint_*.tar.gz; do break; done
 [ -f "$archive" ] || exit 1
 printf '%s\\n%s\\n' "$$" "$archive" >"$AL_PAUSE/staged.tmp"
 "$AL_REAL_MV" "$AL_PAUSE/staged.tmp" "$AL_PAUSE/staged" || exit $?
 for _ in $(seq 1 300); do
-  if [ -e "$AL_PAUSE/release" ]; then exec "$AL_REAL_RM" "$@"; fi
+  if [ -e "$AL_PAUSE/release" ]; then
+    # Model termination before the cleanup process could ignore TERM.
+    : >"$AL_PAUSE/cleanup-attempted"
+    exit 143
+  fi
   sleep 0.1
 done
 exit 2
@@ -2238,6 +2252,7 @@ exit 2
   const installerLog = join(pause, 'out')
   const interruptEnv = {
     ...cmdEnv,
+    AL_PARENT_COPY: parentCopy,
     AL_REAL_MKTEMP: which('mktemp'),
     AL_REAL_RM: which('rm'),
     AL_PAUSE: pause,
@@ -2254,15 +2269,24 @@ exit 2
   async function interrupt(
     scope: 'parent' | 'group' | 'child' | 'create' | 'download' | 'launch' | 'cleanup',
     signal: NodeJS.Signals,
+    shellOptions = '',
   ) {
-    remove(cache, marker, join(pause, 'staged.tmp'), release, copied, relayed)
+    remove(
+      cache,
+      marker,
+      join(pause, 'staged.tmp'),
+      join(pause, 'cleanup-attempted'),
+      release,
+      copied,
+      relayed,
+    )
     const fd = openSync(installerLog, 'w')
     try {
       const installer = Bun.spawn(
         [bash, supervisor, scope === 'launch' ? earlyWorker : BUN, 'workflow.yml'],
         {
           cwd: caller,
-          env: { ...interruptEnv, AL_INTERRUPT_SCOPE: scope },
+          env: { ...interruptEnv, AL_INTERRUPT_SCOPE: scope, SHELLOPTS: shellOptions },
           // Bun isolates the process group without depending on the caller's job control.
           detached: true,
           stdout: fd,
@@ -2389,12 +2413,17 @@ exit 2
   await suite.test('group SIGTERM during actionlint download removes the download directory', () =>
     interrupt('download', 'SIGTERM'),
   )
-  await suite.test('pending group TERM wins over an already-exited actionlint worker', () =>
-    interrupt('launch', 'SIGTERM'),
-  )
-  await suite.test('group TERM during actionlint workspace cleanup wins over worker success', () =>
-    interrupt('cleanup', 'SIGTERM'),
-  )
+  for (const options of ['', 'errexit']) {
+    const suffix = options ? ' with inherited errexit' : ''
+    await suite.test(
+      `pending group TERM wins over an already-exited actionlint worker${suffix}`,
+      () => interrupt('launch', 'SIGTERM', options),
+    )
+    await suite.test(
+      `group TERM is retained across an interrupted workspace cleanup${suffix}`,
+      () => interrupt('cleanup', 'SIGTERM', options),
+    )
+  }
 }
 
 function which(command: string) {

@@ -51,8 +51,11 @@ if workspace=$(trap '' HUP INT TERM PIPE QUIT; exec mktemp -d "${TMPDIR:-/tmp}/a
     if [[ -n $pending ]]; then relay "$pending"; fi
     while :; do
       before=$generation
-      wait "$worker"
-      status=$?
+      if wait "$worker"; then
+        status=0
+      else
+        status=$?
+      fi
       # A trap can interrupt wait without reaping the worker. Wait again in that case.
       if (( before == generation )); then break; fi
     done
@@ -60,8 +63,11 @@ if workspace=$(trap '' HUP INT TERM PIPE QUIT; exec mktemp -d "${TMPDIR:-/tmp}/a
   fi
 
   while :; do
-    (trap '' HUP INT TERM PIPE QUIT; exec rm -rf -- "$workspace")
-    cleaned=$?
+    if (trap '' HUP INT TERM PIPE QUIT; exec rm -rf -- "$workspace"); then
+      cleaned=0
+    else
+      cleaned=$?
+    fi
     # A signal can kill the cleanup process before it installs its ignores.
     if (( cleaned < 128 )); then break; fi
   done
