@@ -80,7 +80,6 @@
   "Dependabot WITHHOLD updates only its own paginated report and does not attempt a grant",
   "Dependabot missing guard result creates the fallback report, not an authorization",
   "Dependabot publish rejects a mismatched result before attempting any mutation",
-  "Dependabot always withdraws a possibly accepted grant when publication fails before completed",
   "baseline archives and blob lookups ignore Git replacement refs",
   "canonical traces distinguish nullish values, binary content and structured errors",
   "guard file-command journal preserves repeated writes across the actual process boundary",
@@ -89,7 +88,6 @@
   "always merge summary reports real queue and unreadable outputs on success, failure and cancellation",
   "403, 429, 503 and socket failures during evaluation hold one candidate and do not retry the read",
   "403, 429, 503 and socket failures at App merge hold one candidate without retry or a fresh read",
-  "403, 429, 503 and socket failures at Dependabot grant stop publication and require compensation",
   "Dependabot confirms a committed grant after socket loss without replaying the write",
   "a prioritised conflicted PR logs the initial eligibility reason and does not enter the queue"
 ]

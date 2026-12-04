@@ -22,8 +22,8 @@ function fixture() {
     user: { id: 49699333, login: 'dependabot[bot]' },
     base: { ref: 'main' },
     head: { sha: 'a'.repeat(40) },
-    title: 'Bump sample [security] <!channel> <https://example.net|click>',
-    body: 'Bumps sample.\n\n**This update includes a security fix.**',
+    title: 'chore(deps): [security] bump sample <!channel> <https://example.net|click>',
+    body: 'Bumps sample from 1.0 to 1.1. **This update includes a security fix.**',
     html_url: 'https://example.net/<!channel>',
   }
   let nextId = 2
@@ -108,17 +108,81 @@ function fixture() {
   assert.deepEqual(calls.slice(4), ['get', 'list'])
 }
 
+// dependabot/dependabot-core message_builder.rb: version_commit_message_intro and metadata_cascades.
+// Grouped notices can follow metadata for earlier dependencies.
+const group = 'Bumps the maintenance group with 2 updates in the / directory: sample and other.'
+const commitDetails = `<details>\n<summary>Commits</summary>\n${'<li>Sample change</li>\n'.repeat(120)}</details>\n<br />`
+const update = 'Updates `other` from 1.0 to 1.1'
+const fixes = ' **This update includes security fixes.**'
+// Hosted security-only group (openai/openai-python#4267) has only the generated commands footer.
+// Hosted ordinary group (go-silex/unkillable-kit#373) has no such footer.
+const footer = [
+  '---',
+  '',
+  '<details>',
+  '<summary>Dependabot commands and options</summary>',
+  '<br />',
+  '',
+  'You can trigger Dependabot actions by commenting on this PR:',
+  '- `@dependabot rebase` will rebase this PR',
+  'You can disable automated security fix PRs for this repo from the [Security Alerts page](https://github.com/example/sample/network/alerts).',
+  '',
+  '</details>',
+  '',
+].join('\n')
+
 for (const body of [
-  'Bumps sample.\n\n<details><summary>Release notes</summary>Includes a security fix</details>',
-  'Bumps sample.\n- [Release notes](https://example.net)\n\nThis release includes a security fix.',
-  'Bumps sample.\n\n## Changelog\n\nIncludes a security fix.',
-  'Bumps sample.\n\n> This release includes a security fix.',
-  'Bumps sample.\n<!-- Dependabot security -->',
+  `Bumps sample from 1.0 to 1.1.${fixes}`,
+  [group, 'Updates `sample` from 1.2 to 1.3', commitDetails, `${update}${fixes}`].join('\n\n'),
+  [
+    group,
+    commitDetails,
+    update,
+    '<details>\n<summary>Vulnerabilities fixed</summary>\n<blockquote>Advisory text</blockquote>\n</details>',
+  ].join('\n\n'),
+  [
+    group,
+    'Updates `sample` from 1.2 to 1.3',
+    commitDetails,
+    update,
+    '<details>\n<summary>Release notes</summary>\n<p>Release text</p>\n</details>\n<br />',
+    "Dependabot will resolve any conflicts with this PR as long as you don't alter it yourself. You can also trigger a rebase manually by commenting `@dependabot rebase`.",
+    '[//]: # (dependabot-automerge-start)\n[//]: # (dependabot-automerge-end)',
+    footer,
+  ].join('\n\n'),
 ]) {
   const { input, pull, calls } = fixture()
-  pull.title = 'Bump sample from 1.0 to 1.1'
+  pull.title = 'chore(deps): bump dependencies'
   pull.body = body
-  assert.equal(await deliverDependabotPull(input), 'not-eligible', body)
+  assert.equal(await deliverDependabotPull(input), 'posted', body)
+  assert.deepEqual(calls, ['get', 'list', 'reserve', 'post'])
+}
+
+{
+  // dependabot/dependabot-core pr_name_prefixer.rb emits the lock in Gitmoji repositories.
+  const { input, pull } = fixture()
+  pull.title = '⬆️🔒 Bump sample from 1.0 to 1.1'
+  pull.body = ''
+  assert.equal(await deliverDependabotPull(input), 'posted')
+}
+
+for (const body of [
+  [group, commitDetails, update].join('\n\n'),
+  `${group}\n\n<details>\n<summary>Release notes</summary>\n${update}${fixes}\n</details>`,
+  `${group}\n\n<details>\n<summary>Changelog</summary>\n<details>\n<summary>Vulnerabilities fixed</summary>\n${update}${fixes}\n</details>\n</details>`,
+  `${group}\n\n<details>\n<summary>Commits</summary>\n${footer}\n</details>`,
+  `${group}\n\n<details>\n<summary>Release notes</summary>\n\`\`\`\n</details>\n${update}${fixes}\n\`\`\`\n</details>`,
+  `${group}\n\n- [Release notes](https://example.net)\n\n${update}${fixes}`,
+  `${group}\n\n## Changelog\n\n${update}${fixes}`,
+  `${group}\n\n> ${update}${fixes}`,
+  `${group}\n\n<!--\n${update}${fixes}\n-->`,
+  `${group}\n\n${footer.replace('/example/sample/', '/example/other/')}`,
+  `${group}\n\n${'x'.repeat(65_536)}\n${update}${fixes}`,
+]) {
+  const { input, pull, calls } = fixture()
+  pull.title = 'Bump sample from 1.0 to 1.1 [security]'
+  pull.body = body
+  assert.equal(await deliverDependabotPull(input), 'security-unconfirmed', body)
   assert.deepEqual(calls, ['get'])
 }
 

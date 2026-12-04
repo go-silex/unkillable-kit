@@ -10,7 +10,7 @@ const positive = (id: unknown): id is number =>
 
 type DependabotPull = PullRequest & {
   head: { sha: string; ref: string; repo: { id: number } }
-  base: { sha: string; ref: string; repo: { id: number } }
+  base: { ref: string; repo: { id: number } }
   user: { id: number }
 }
 
@@ -86,7 +86,7 @@ export async function resolveDependabotPull(
     (state === 'open' && (pr.state !== 'open' || pr.draft !== false))
   )
     return null
-  if (pr.base?.repo?.id !== repositoryId || !pr.base.ref || !SHA.test(pr.base.sha ?? ''))
+  if (pr.base?.repo?.id !== repositoryId || !pr.base.ref)
     throw new Error('Incomplete Dependabot PR base identity')
   return pr as DependabotPull
 }

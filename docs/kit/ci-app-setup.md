@@ -179,11 +179,10 @@ and each skipped event withdrawal. Invalid scope, malformed or edited records, d
 operations, missing predecessors and incomplete reads hold. Ordinary comments and untrusted
 copies are not receipts.
 
-After fresh checks, landing rechecks the exact queued receipt just before the SHA-pinned merge.
-A replacement on the same head needs a fresh evaluation. Workflow completions, trusted protocol
-comments, pushes to an integration branch, commit statuses and default-ref dispatch can wake
-evaluation. Privileged jobs use default-branch code and policy. They fetch PR facts from GitHub's
-API and neither use producer artefacts nor execute PR code.
+After fresh checks, landing rechecks the exact receipt. A replacement needs new evaluation.
+Workflow completions, protocol comments, integration-branch pushes, statuses and default-ref
+dispatch can wake the gate. Jobs use default-branch code and policy and fetch PR facts from GitHub,
+without producer artefacts or PR code.
 
 Initial evaluation checks admission before quality: an unadmitted PR is reported with its authorization reason, not a green quality verdict. Admitted PRs receive the complete quality assessment. At landing, fresh quality precedes the final fresh authorization read and exact-receipt comparison.
 
@@ -197,8 +196,7 @@ none. Neither wakeup nor mint proves admission.
 - Inspect the current PR, head, scope, issuer configuration, comment stream and API errors. Repair missing permissions or invalid variables; a failed withdrawal is not a confirmed disarm. After a confirmed withdrawal, perform fresh source admission and explicit reissue for the current head. Do not delete a denial to restore authority.
 - Assess [API capacity](./testing/ops-model.md#merge-wakeup-contract) per repository before admission or rollout. A rate-limit error or budget overrun calls for holding new admissions and an operator-approved containment or rollback decision. Disabling automation or limiting wakeups is separately authorized mitigation with manual recovery, not a correction; a rollback must retain admission, revocation and required-check success.
 - Append-only is a publisher contract, not immutable GitHub storage: trusted deletion or editing away of history can remove evidence of a withdrawal. The reviewed lane also relies on the lifecycle history returned by GitHub.
-- GitHub reads and merge are not atomic. Changes after the final read and old or alternative workflow definitions remain residual risks. A default-ref guard cannot constrain an older definition.
-- On GitHub Free private, merge-on-green is process, not branch protection: writers can merge or push without the gate. Never claim labels enforce checks or review. See [testing.md](./testing/ops-model.md#merge-residual-github-free-private).
+- The [merge residual](./testing/ops-model.md#merge-residual-github-free-private) covers writes outside the gate after its final base read, older definitions and GitHub Free private limits.
 
 ## Workflow consumers and operations
 

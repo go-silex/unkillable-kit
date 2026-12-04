@@ -2099,8 +2099,12 @@ test('writer receipts authorize both lanes without labels and bind the machine b
     assert.equal(selected.toMerge.length, 1)
     assert.equal(selected.toMerge[0].receipt.id, receipt.id)
     assert.equal(selected.toMerge[0].receipt.body, receipt.body)
-    await landFake(fake, selected.toMerge)
-    assert.deepEqual(fake.merges, [{ number: 7, sha: HEAD }])
+    // The Dependabot lane has a new final fence, exercised by its dedicated
+    // late-change case. Keep the pinned admission comparison for both lanes.
+    if (lane === 'reviewed') {
+      await landFake(fake, selected.toMerge)
+      assert.deepEqual(fake.merges, [{ number: 7, sha: HEAD }])
+    }
   }
   for (const lane of ['reviewed', 'dependabot'] as const) {
     const fake = new Fake()
@@ -4070,6 +4074,91 @@ function configureDepsPull(fake: Fake) {
   pr.base = base
 }
 
+async function grantFixtureDependency(fake: Fake, operationId: string) {
+  const input = prAuthorization(fake)
+  return issueAuthorization({
+    ...input,
+    writer: fake.writer,
+    snapshot: await captureAuthorization(input),
+    lane: 'dependabot',
+    source: 'dependabot',
+    evidence: 'guard',
+    operationId,
+  })
+}
+
+candidateTest(
+  'Dependabot landing reads the PR and live base after proving the receipt',
+  async () => {
+    for (const change of ['stable', 'head', 'base'] as const) {
+      const fake = new Fake()
+      configureDepsPull(fake)
+      fake.writerIdentity = 'machine'
+      fake.comments[7] = []
+      fake.trees[BASE_B] = tree(undefined, false)
+      const grant = await grantFixtureDependency(fake, 'landing-grant')
+      const { toMerge } = await evaluateFake(fake)
+      assert.deepEqual(
+        toMerge.map(({ receipt }) => receipt.id),
+        [grant.id],
+        change,
+      )
+
+      const proof = fake.github.graphql
+      fake.github.graphql = (async (...args: Parameters<typeof proof>) => {
+        const result = await proof(...args)
+        fake.calls.push('receipt proof')
+        if (change === 'head') fake.prs[7].head.sha = OTHER
+        if (change === 'base') fake.branches.main = BASE_B
+        return result
+      }) as typeof proof
+      const merge = fake.merger.rest.pulls.merge
+      fake.merger.rest.pulls.merge = async (input) => {
+        fake.calls.push('merge attempt')
+        return merge(input)
+      }
+      const start = fake.calls.length
+      const log = core()
+      await land({
+        github: fake.github,
+        merger: fake.merger,
+        repo,
+        queue: toMerge,
+        core: log,
+        policy,
+      })
+      const calls = fake.calls.slice(start)
+      const finalCalls = calls.slice(calls.indexOf('receipt proof'))
+      assert.deepEqual(finalCalls.slice(0, 2), ['receipt proof', 'pulls.get:7'], change)
+      if (change === 'stable') {
+        assert.deepEqual(finalCalls, [
+          'receipt proof',
+          'pulls.get:7',
+          `commit:refs/heads/main:${BASE_A}`,
+          'merge attempt',
+        ])
+        assert.deepEqual(fake.merges, [{ number: 7, sha: HEAD }])
+      } else {
+        if (change === 'base') {
+          assert.deepEqual(finalCalls, [
+            'receipt proof',
+            'pulls.get:7',
+            `commit:refs/heads/main:${BASE_B}`,
+          ])
+        }
+        assert.ok(!finalCalls.includes('merge attempt'), change)
+        assert.deepEqual(fake.merges, [], change)
+        assert.ok(
+          log.lines.some((line) =>
+            line.includes('Dependabot landing scope changed after authorization'),
+          ),
+          change,
+        )
+      }
+    }
+  },
+)
+
 function reviewedHistory(pr: Pull, timestamps: string[]) {
   return {
     repository: {
@@ -4298,6 +4387,49 @@ candidateTest(
       })
     }
   },
+)
+
+candidateTest(
+  'Dependabot capture uses the live base ref even when the REST PR base SHA is stale',
+  () =>
+    depsCase(async ({ captureWorkflowRun, fake }) => {
+      fake.prs[7].base.sha = STALE_BASE
+      fake.branches.main = BASE_B
+      fake.trees[BASE_B] = tree(undefined, false)
+      const { snapshot } = await captureWorkflowRun()
+      const withdrawal = await readAuthorization(prAuthorization(fake))
+      assert.equal(withdrawal.reason, 'withdrawn')
+      assert.equal(withdrawal.receipt?.record?.baseSha, BASE_B)
+      assert.deepEqual(JSON.parse(snapshot), {
+        ...depsSnapshot,
+        baseSha: BASE_B,
+        previous: withdrawal.receipt?.id,
+      })
+    }),
+)
+
+candidateTest(
+  'Dependabot capture refuses a live base advance before withdrawal without writing',
+  () =>
+    depsCase(async ({ captureWorkflowRun, fake, output }) => {
+      fake.trees[BASE_B] = tree(undefined, false)
+      const resolveCommit = fake.github.rest.repos.getCommit
+      fake.github.rest.repos.getCommit = async (input) => {
+        const response = await resolveCommit(input)
+        fake.branches.main = BASE_B
+        return response
+      }
+      const comments = structuredClone(fake.comments[7])
+      fake.writer.rest.issues.createComment = async () => assert.fail('unexpected withdrawal')
+      await assert.rejects(captureWorkflowRun(), /authorization snapshot or predecessor changed/)
+      assert.deepEqual(
+        fake.calls.filter((call) => call.startsWith('commit:refs/heads/main:')),
+        [`commit:refs/heads/main:${BASE_A}`, `commit:refs/heads/main:${BASE_B}`],
+      )
+      assert.deepEqual(output('capture'), {})
+      assert.deepEqual(fake.comments[7], comments)
+      assert.deepEqual(fake.prs[7].labels, [{ name: 'deps-automerge' }])
+    }),
 )
 
 candidateTest(
@@ -4537,22 +4669,114 @@ test('Dependabot publish rejects a mismatched result before attempting any mutat
     assert.equal(await compensate(), false)
   }))
 
-test('Dependabot always withdraws a possibly accepted grant when publication fails before completed', () =>
-  depsCase(async ({ capture, guard, publish, compensate, fake, output }) => {
-    const snapshot = await capture()
-    fake.errors['add-labels:7'] = 503
-    const result = guard({ stdout: JSON.stringify({ ...snapshot, verdict: 'ALLOW', report: '' }) })
-    assert.equal(result.exitCode, 0)
-    await assert.rejects(publish(result), { status: 503 })
-    assert.deepEqual(output('publish'), { attempted: 'true' })
-    assert.equal((await readAuthorization(prAuthorization(fake))).allowed, true)
-    assert.equal(await compensate(), true)
-    assert.deepEqual(output('compensate'), {})
-    const state = await readAuthorization(prAuthorization(fake))
-    assert.equal(state.reason, 'withdrawn')
-    assert.match(state.receipt?.body ?? '', /deps-failed-publication:99/)
-    assert.match(state.receipt?.body ?? '', /failed_dependabot_publication/)
-  }))
+candidateTest(
+  'Dependabot compensates its own accepted grant without duplicating a committed withdrawal',
+  () =>
+    depsCase(async ({ capture, guard, publish, compensate, fake, output }) => {
+      const snapshot = await capture()
+      fake.errors['add-labels:7'] = 503
+      const result = guard({
+        stdout: JSON.stringify({ ...snapshot, verdict: 'ALLOW', report: '' }),
+      })
+      assert.equal(result.exitCode, 0)
+      await assert.rejects(publish(result), { status: 503 })
+      assert.deepEqual(output('publish'), { attempted: 'true' })
+      const grant = await readAuthorization(prAuthorization(fake))
+      assert.equal(grant.allowed, true)
+      assert.equal(grant.receipt?.operationId, 'deps-grant:99')
+      const before = fake.comments[7].length
+      fake.errors['comments:7:1'] = 503
+      await assert.rejects(compensate(), { status: 503 })
+      assert.equal(fake.comments[7].length, before)
+      delete fake.errors['comments:7:1']
+      const create = fake.writer.rest.issues.createComment
+      let attempts = 0
+      fake.writer.rest.issues.createComment = async (input) => {
+        attempts++
+        await create(input)
+        throw new Error('lost withdrawal response')
+      }
+      assert.equal(await compensate(), true)
+      assert.deepEqual(output('compensate'), {})
+      const state = await readAuthorization(prAuthorization(fake))
+      assert.equal(state.reason, 'withdrawn')
+      assert.equal(state.receipt?.operationId, 'deps-revoke:publication:99')
+      assert.equal(state.receipt?.record?.previous, grant.receipt?.id)
+      assert.equal(await compensate(), true)
+      assert.equal(attempts, 1)
+      assert.equal(fake.comments[7].length, before + 1)
+    }),
+)
+
+candidateTest(
+  'Dependabot compensation does not withdraw a grant from another publication or scope',
+  async () => {
+    for (const change of ['unaccepted', 'replaced', 'head moved', 'base moved'] as const) {
+      await depsCase(async ({ capture, guard, publish, compensate, fake }) => {
+        const snapshot = await capture()
+        const failureKey = change === 'unaccepted' ? 'write:7' : 'add-labels:7'
+        fake.errors[failureKey] = 503
+        const result = guard({
+          stdout: JSON.stringify({ ...snapshot, verdict: 'ALLOW', report: '' }),
+        })
+        await assert.rejects(publish(result))
+        delete fake.errors[failureKey]
+
+        let laterGrantId: number | undefined
+        switch (change) {
+          case 'head moved':
+            fake.prs[7].head.sha = OTHER
+            break
+          case 'base moved':
+            fake.branches.main = BASE_B
+            fake.trees[BASE_B] = tree(undefined, false)
+            break
+          case 'unaccepted':
+          case 'replaced':
+            laterGrantId = (await grantFixtureDependency(fake, 'deps-grant:100')).id
+            break
+        }
+        const before = structuredClone(fake.comments[7])
+        assert.equal(await compensate(), true, change)
+        assert.deepEqual(fake.comments[7], before, change)
+        if (laterGrantId !== undefined) {
+          const authority = await readAuthorization(prAuthorization(fake))
+          assert.equal(authority.allowed, true, change)
+          assert.equal(authority.receipt?.id, laterGrantId, change)
+        }
+      })
+    }
+  },
+)
+
+candidateTest(
+  'a delayed Dependabot compensation record does not disarm the newer grant',
+  async () => {
+    const fake = new Fake()
+    configureDepsPull(fake)
+    fake.writerIdentity = 'machine'
+    fake.comments[7] = []
+    const old = await grantFixtureDependency(fake, 'deps-grant:99')
+    const replacement = await grantFixtureDependency(fake, 'deps-grant:100')
+    assert.ok(old.record && replacement.record)
+    assert.equal(replacement.record.previous, old.id)
+    fake.addComment(
+      7,
+      render({
+        ...old.record,
+        kind: 'withdraw',
+        lane: 'all',
+        source: 'revoke',
+        operationId: 'deps-revoke:publication:99',
+        previous: old.id,
+        evidence: 'failed_dependabot_publication',
+      }),
+    )
+    const authority = await readAuthorization(prAuthorization(fake))
+    assert.equal(authority.allowed, true)
+    assert.equal(authority.receipt?.id, replacement.id)
+  },
+)
 
 test('baseline archives and blob lookups ignore Git replacement refs', async () => {
   assertBaselineIgnoresReplaceRefs()
@@ -4734,31 +4958,35 @@ test('403, 429, 503 and socket failures at App merge hold one candidate without 
   }
 })
 
-test('403, 429, 503 and socket failures at Dependabot grant stop publication and require compensation', async () => {
-  for (const failure of transportDecisionFailures) {
-    await depsCase(async ({ capture, guard, publish, compensate, fake, output }) => {
-      const snapshot = await capture()
-      const count = fake.comments[7].length
-      const key = 'write:7'
-      const attempted = injectFailure(fake, key, failure)
-      const result = guard({
-        stdout: JSON.stringify({ ...snapshot, verdict: 'ALLOW', report: '' }),
+candidateTest(
+  '403, 429, 503 and socket failures at Dependabot grant stop publication without another write',
+  async () => {
+    for (const failure of transportDecisionFailures) {
+      await depsCase(async ({ capture, guard, publish, compensate, fake, output }) => {
+        const snapshot = await capture()
+        const count = fake.comments[7].length
+        const key = 'write:7'
+        const attempted = injectFailure(fake, key, failure)
+        const result = guard({
+          stdout: JSON.stringify({ ...snapshot, verdict: 'ALLOW', report: '' }),
+        })
+        await assert.rejects(publish(result), (error: unknown) =>
+          expectedWriteFailure(error, failure),
+        )
+        writeFailure(failure, attempted)
+        assert.deepEqual(output('publish'), { attempted: 'true' })
+        assert.equal(attempted.filter((value) => value === key).length, 1)
+        assert.ok(!attempted.includes('add-labels:7'))
+        assert.equal(fake.comments[7].length, count)
+        assert.deepEqual(fake.prs[7].labels, [])
+        delete fake.errors[key]
+        assert.equal(await compensate(), true)
+        assert.equal(fake.comments[7].length, count)
+        assert.equal((await readAuthorization(prAuthorization(fake))).allowed, false)
       })
-      await assert.rejects(publish(result), (error: unknown) =>
-        expectedWriteFailure(error, failure),
-      )
-      writeFailure(failure, attempted)
-      assert.deepEqual(output('publish'), { attempted: 'true' })
-      assert.equal(attempted.filter((value) => value === key).length, 1)
-      assert.ok(!attempted.includes('add-labels:7'))
-      assert.equal(fake.comments[7].length, count)
-      assert.deepEqual(fake.prs[7].labels, [])
-      delete fake.errors[key]
-      assert.equal(await compensate(), true)
-      assert.equal((await readAuthorization(prAuthorization(fake))).allowed, false)
-    })
-  }
-})
+    }
+  },
+)
 
 test('Dependabot confirms a committed grant after socket loss without replaying the write', () =>
   depsCase(async ({ capture, guard, publish, compensate, fake, output }) => {

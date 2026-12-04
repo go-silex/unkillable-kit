@@ -6,7 +6,10 @@ import {
   type Repo,
   readAuthorization,
 } from './head-authorization.ts'
-import type { Policy as AuthorizationPolicy } from './head-authorization-core.ts'
+import type {
+  Policy as AuthorizationPolicy,
+  AuthorizationRecord,
+} from './head-authorization-core.ts'
 import { selectLatestRun } from './latest-run.ts'
 import { INHERITANCE_MARKER, PRODUCT_CONFIG, parseDeclaration } from './product-declaration.ts'
 
@@ -965,6 +968,27 @@ async function evaluate({
   return { toMerge, unreadable, ...(staleReviewed.length ? { staleReviewed } : {}) }
 }
 
+async function currentDependabotLandingScope(
+  github: GitHubPort,
+  repo: Repo,
+  gate: GateApi,
+  record: AuthorizationRecord,
+  authorId: number,
+) {
+  const { data: pr } = await github.rest.pulls.get({ ...repo, pull_number: record.pullRequest })
+  if (
+    ineligible(pr) ||
+    pr.mergeable !== true ||
+    pr.number !== record.pullRequest ||
+    pr.id !== record.pullRequestId ||
+    pr.user?.id !== authorId ||
+    pr.head.sha !== record.headSha ||
+    pr.base.ref !== record.baseRef
+  )
+    return false
+  return (await gate.resolveCommit(`refs/heads/${record.baseRef}`)) === record.baseSha
+}
+
 async function landCandidate(
   github: GitHubPort,
   merger: MergerPort,
@@ -1004,6 +1028,15 @@ async function landCandidate(
     core.info(`${tag}: authorization held (${REVIEW_LIFECYCLE_HOLD}) — skip.`)
     return
   }
+  const { record } = authority.receipt
+  if (
+    record.lane === 'dependabot' &&
+    !(await currentDependabotLandingScope(github, repo, gate, record, authority.scope.authorId))
+  ) {
+    core.warning(`${tag}: Dependabot landing scope changed after authorization — merge refused.`)
+    return
+  }
+  // GitHub checks the head on write. The final base read is not atomic with the merge.
   await merger.rest.pulls.merge({
     ...repo,
     pull_number: number,

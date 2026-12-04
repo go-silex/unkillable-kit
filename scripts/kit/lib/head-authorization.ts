@@ -289,12 +289,21 @@ async function publish({
     (requirePrevious && before.previous !== snapshot.previous)
   )
     throw new Error('authorization snapshot or predecessor changed')
+  return writePublication(input, writer, before.comments, record)
+}
+
+async function writePublication(
+  input: Input,
+  writer: Writer,
+  comments: Comment[],
+  record: AuthorizationRecord,
+): Promise<Receipt> {
   const body = render(record)
-  if (before.comments.some((c) => decode(c.body)?.operationId === record.operationId))
+  if (comments.some((c) => decode(c.body)?.operationId === record.operationId))
     throw new Error('authorization operation already exists')
   let writeError: unknown
   try {
-    await writer.rest.issues.createComment({ ...repo, issue_number: snapshot.pullRequest, body })
+    await writer.rest.issues.createComment({ ...input.repo, issue_number: input.prNumber, body })
   } catch (error) {
     if (
       error &&
@@ -402,6 +411,39 @@ async function withdrawAuthorization({
   })
 }
 
+async function withdrawFailedDependabotPublication({
+  github,
+  writer,
+  repo,
+  policy,
+  snapshot,
+  runId,
+}: Omit<Input, 'prNumber'> & { writer: Writer; snapshot: Snapshot; runId: number }) {
+  const input = { github, repo, prNumber: snapshot.pullRequest, policy }
+  const before = await observe(input)
+  if (
+    !(sameScope(before.scope, snapshot, true) && before.allowed) ||
+    before.receipt.id !== before.previous ||
+    before.receipt.record.operationId !== `deps-grant:${runId}` ||
+    before.receipt.record.lane !== 'dependabot' ||
+    before.receipt.record.source !== 'dependabot' ||
+    before.receipt.record.previous !== snapshot.previous
+  )
+    return
+
+  // The predecessor condition remains effective if another receipt lands after this read.
+  return writePublication(
+    input,
+    writer,
+    before.comments,
+    withdrawal(
+      { ...snapshot, previous: before.receipt.id },
+      `deps-revoke:publication:${runId}`,
+      'failed_dependabot_publication',
+    ),
+  )
+}
+
 export {
   captureAuthorization,
   issueAuthorization,
@@ -409,4 +451,5 @@ export {
   policyFromEnv,
   readAuthorization,
   withdrawAuthorization,
+  withdrawFailedDependabotPublication,
 }

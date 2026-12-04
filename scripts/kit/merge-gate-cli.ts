@@ -345,11 +345,11 @@ async function captureDepsAuthorization(context: Context, deps: Dependencies) {
   const prNumber = pr.number
   const input = { github, repo, prNumber, policy }
   const before = await authorization.captureAuthorization(input)
+  // The snapshot resolves the live base ref; the pull response can carry a cached base SHA.
   if (
     before.repositoryId !== pr.base.repo.id ||
     before.pullRequestId !== pr.id ||
     before.headSha !== pr.head.sha ||
-    before.baseSha !== pr.base.sha ||
     before.baseRef !== pr.base.ref ||
     before.authorId !== pr.user.id
   )
@@ -412,15 +412,18 @@ async function dispatchAuthorizedCommand(
     }
     case 'deps-withdraw-failed': {
       const snapshot = parseJson(env.SNAPSHOT ?? '', 'SNAPSHOT') as Snapshot
-      await authorization.withdrawAuthorization({
+      const withdrawal = await authorization.withdrawFailedDependabotPublication({
         github,
         writer: required(deps.writer, 'write client'),
         repo,
-        prNumber: snapshot.pullRequest,
         policy: authorization.policyFromEnv(env),
-        operationId: `deps-failed-publication:${runId}`,
-        reason: 'failed_dependabot_publication',
+        snapshot,
+        runId,
       })
+      if (!withdrawal)
+        core.notice(
+          `${repo.owner}/${repo.repo}#${snapshot.pullRequest}: failed Dependabot publication is not the current receipt for the captured scope; no withdrawal written.`,
+        )
       break
     }
   }

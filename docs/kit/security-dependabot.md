@@ -270,13 +270,22 @@ branch (the SHA is then "on the default branch"); the 3-day cooldown is the only
 
 ## Alerts and notification setup
 
-Keep Dependabot alerts enabled; keep security updates enabled where the ecosystem supports them. The
-optional [Slack workflow](../../.github/workflows/dependabot-alert-slack.yml) has **no active
-schedule** and no Actions-native `dependabot_alert` trigger. After `CI` completes for a security
-PR, the receiver verifies its metadata through the GitHub API. It does not check out PR code.
-The manual `workflow_dispatch` path (default branch only) fetches one page (up to 100 open alerts)
-and can post a snapshot. Neither path is continuous advisory monitoring, and Bun has no native
-security-update PRs.
+Keep Dependabot alerts enabled and security updates enabled where supported. The optional
+[Slack workflow](../../.github/workflows/dependabot-alert-slack.yml) has no active schedule or
+Actions-native `dependabot_alert` trigger. It wakes after `CI` completes for a Dependabot PR,
+reads current PR metadata from GitHub and never checks out PR code. It posts only when it finds
+a recognized generated security notice; the post contains only the repository and PR link.
+If there is no recognized notice, Actions logs that no post was sent. An unmarked group cannot
+be confirmed this way: check the repository Security tab rather than inferring from its name.
+
+[GitHub does not start PR CI during a merge conflict](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#pull_request).
+Without CI there is no automatic Slack run. Let Dependabot resolve the conflict or request it
+with `@dependabot rebase`; the first completed CI on the resulting head wakes the receiver.
+
+The default-branch manual `workflow_dispatch` reads up to 100 open repository Dependabot alerts
+and can post a snapshot. It checks Slack delivery and the current alerts independently of CI:
+it does not replay a PR notification or verify the automatic trigger. Neither path continuously
+monitors advisories; Bun has no native security-update PRs.
 
 Review the repository Security tab / paginated alerts API and the relevant advisories; the guard's
 registry bulk-advisory check covers changed lock versions, not continuous scanning of unchanged
