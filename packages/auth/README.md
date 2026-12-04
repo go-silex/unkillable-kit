@@ -118,20 +118,25 @@ the [grant retirement statement](../mcp/README.md#retire-hosted-grants). Enablin
 not make old sessions valid.
 
 A password change ends all other sessions in the same guarded write as the new password; a refused
-change ends none. With `revokeOtherSessions` omitted or false, the Kit keeps the initiating session
-and updates its stamp in that write. With the option set to true, Better Auth returns a replacement
-session cookie. OpenID relying parties of the ended sessions are notified after the write commits.
-Password reset ends all sessions. The factory keeps Better Auth's cookie cache off and sets no
-secondary storage: a session served from either would skip the check.
+or failed change ends none. With `revokeOtherSessions` omitted or false, the Kit keeps the
+initiating session and updates its stamp in that write. With the option set to true, Better Auth
+returns a replacement session cookie. After the write commits, Better Auth's session delete hooks
+notify OpenID relying parties of the ended sessions, best effort and within those hooks' limits (up
+to 100 sessions per deletion). Password reset ends all sessions. The factory keeps Better Auth's
+cookie cache off and sets no secondary storage: a session served from either would skip the check.
 
 Sync the Kit `core` schema and apply `session_credential_generation` before deploying, then move
 every Worker that shares the session database to the updated Kit together. Existing rows get the
 default stamp `-1`. The updated Kit does not accept them; users sign in again once after upgrading.
 Do not backfill those rows. Until the last Worker moves, Workers on the previous Kit accept every
-unexpired session and create sessions stamped `-1`, which the updated Kit refuses. A previous Kit
-accepts every unexpired session row again, so before rolling back, end the sessions this Kit
-refuses from the Product API App:
-`DELETE FROM session WHERE credential_generation <> (SELECT credential_generation FROM user WHERE user.id = session.user_id)`.
+unexpired session and create sessions stamped `-1`, which the updated Kit refuses. With hosted MCP,
+re-consent MCP grants once every Worker (API, identity ticket API if used, hosted MCP Worker)
+serves the updated Kit: [retire hosted grants](../mcp/README.md#retire-hosted-grants) for every
+User, in the same window as the deploy. Sessions created during the rollout end with it.
+
+A previous Kit accepts every unexpired session row. To roll back, once the previous Kit serves all
+traffic, end every session from the Product API App with `DELETE FROM session`, then retire hosted
+grants the same way. Users sign in again.
 
 ## OpenID provider (opt-in)
 

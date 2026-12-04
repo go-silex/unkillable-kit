@@ -9,13 +9,13 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 - **Product action:** Sync the Kit `core` schema and apply the `session_credential_generation`
   migration before deploying, then move all Workers sharing the session database to the updated
   Kit together. Existing sessions keep their rows with generation `-1` and are no longer accepted:
-  users sign in again once after upgrading. No session backfill is required. Until the last Worker
-  moves, Workers on the previous Kit accept every unexpired session and create sessions the updated
-  Kit refuses. Raising a User's credential generation now also ends that User's sessions: if
-  hosted grants are still to be retired for go-silex/unkillable-kit#456, retire them right after
-  this deploy, in the same window; sessions created between the two end with it. Before rolling
-  back to a previous Kit, which accepts every unexpired session row again, end the sessions this
-  Kit refuses as described in
+  users sign in again once after upgrading. No session backfill is required. Raising a User's
+  credential generation now also ends that User's sessions. With hosted MCP, re-consent MCP grants
+  once all Workers (API, identity ticket API if used, hosted MCP Worker) serve this version: run
+  the every-User statement of `@kit/mcp` [Retire hosted grants](packages/mcp/README.md#retire-hosted-grants)
+  in the same window as the deploy; sessions created between the two end with it. To roll back,
+  once the previous Kit serves all traffic, end every session (`DELETE FROM session`) and retire
+  hosted grants the same way; users sign in again. See
   `@kit/auth` [Session credential generation](packages/auth/README.md#session-credential-generation).
   Update any password-change UI: the change ends other sessions, and `revokeOtherSessions`
   selects whether to replace the current session or keep it (go-silex/unkillable-kit#459).

@@ -978,6 +978,47 @@ it.each([
   },
 )
 
+it.each([
+  { mode: 'keeping the initiating session', revoke: false, statements: 3 },
+  { mode: 'replacing the initiating session', revoke: true, statements: 2 },
+])(
+  'sends no logout and keeps sessions when the password write fails while $mode',
+  async ({ revoke, statements }) => {
+    const { database, password, sessions, delivery, pending, changePassword, keepId, otherId } =
+      await setupPasswordChange()
+    const oldPassword = password()
+    const batch = vi.spyOn(database, 'batch').mockImplementationOnce(async () => {
+      throw new Error('D1 unavailable')
+    })
+
+    const response = await changePassword(revoke)
+    expect(response.ok).toBe(false)
+    await Promise.all(pending)
+
+    // The request's only batch is the guarded password write.
+    expect(batch).toHaveBeenCalledTimes(1)
+    expect(batch.mock.calls[0]?.[0]).toHaveLength(statements)
+    expect(password()).toBe(oldPassword)
+    expect(sessions()).toEqual([keepId, otherId].sort())
+    expect(delivery).not.toHaveBeenCalled()
+  },
+)
+
+it('replaces the initiating session and notifies both ended sessions after the password change', async () => {
+  const { sessions, delivery, pending, changePassword, keepId, otherId } =
+    await setupPasswordChange()
+
+  const response = await changePassword(true)
+  expect(response.ok).toBe(true)
+  await Promise.all(pending)
+
+  expect(notifiedSessions(delivery).sort()).toEqual([keepId, otherId].sort())
+  const remaining = sessions()
+  expect(remaining).toHaveLength(1)
+  expect(remaining).not.toContain(keepId)
+  expect(remaining).not.toContain(otherId)
+})
+
 it('ends sessions with an outdated credential stamp and notifies their client', async () => {
   const { auth, sqlite, pending, delivery, addSession, addClient, addToken, addRefresh } = setup()
   addClient('client')

@@ -13,14 +13,17 @@ import { isCredentialGeneration } from '../snapshot/hosted-principal'
 
 type Generation = { userId: string; generation: number }
 export type PasswordChange = Generation & { sessionId: string; revoke: boolean }
-type QueuedHooks = { hooks: unknown[]; from: number }
+type AfterCommit = NonNullable<
+  ReturnType<Awaited<ReturnType<typeof getCurrentDBAdapterAsyncLocalStorage>>['getStore']>
+>
+type HeldEnd = { store: AfterCommit; queue: AfterCommit['pendingHooks'] }
 
 export function createSessionGeneration(db: KitRepoDb, schema: BetterAuthTables, google: boolean) {
   const { user, session, account } = schema
   const verified = defineRequestState<Generation | null>(() => null)
   const passwordChange = defineRequestState<PasswordChange | null>(() => null)
   const signUpPassword = defineRequestState<{ userId: string; hash: string } | null>(() => null)
-  const deferredEnd = defineRequestState<QueuedHooks | null>(() => null)
+  const heldEnd = defineRequestState<HeldEnd | null>(() => null)
 
   const path = () => tryGetCurrentAuthEndpointContext()?.path
 
@@ -113,7 +116,6 @@ export function createSessionGeneration(db: KitRepoDb, schema: BetterAuthTables,
               ),
             ),
         )
-    if (!revoke) await planOtherSessionsEnd(userId, sessionId)
     const update = db
       .update(account)
       .set({ password })
@@ -130,38 +132,47 @@ export function createSessionGeneration(db: KitRepoDb, schema: BetterAuthTables,
         ),
       )
       .returning()
-    // `changes()` counts only the previous statement's own rows, not trigger writes.
-    const [accountRows] = revoke
-      ? await db.batch([
-          update,
-          db.delete(session).where(and(eq(session.userId, userId), sql`changes() = 1`)),
-        ])
-      : await db.batch([
-          update,
-          db
-            .update(session)
-            .set({ credentialGeneration: generation + 1 })
-            .where(
-              and(
-                eq(session.id, sessionId),
-                eq(session.userId, userId),
-                eq(session.credentialGeneration, generation),
-                sql`changes() = 1`,
+    let committed = false
+    try {
+      if (!revoke) await planOtherSessionsEnd(userId, sessionId)
+      // `changes()` counts only the previous statement's own rows, not trigger writes.
+      const [accountRows] = revoke
+        ? await db.batch([
+            update,
+            db.delete(session).where(and(eq(session.userId, userId), sql`changes() = 1`)),
+          ])
+        : await db.batch([
+            update,
+            db
+              .update(session)
+              .set({ credentialGeneration: generation + 1 })
+              .where(
+                and(
+                  eq(session.id, sessionId),
+                  eq(session.userId, userId),
+                  eq(session.credentialGeneration, generation),
+                  sql`changes() = 1`,
+                ),
               ),
-            ),
-          db
-            .delete(session)
-            .where(and(eq(session.userId, userId), ne(session.id, sessionId), sql`changes() = 1`)),
-        ])
-    const [changed] = accountRows
-    if (!changed) {
-      // Nothing was deleted: drop the logout work queued for the sessions it would have ended.
-      const queued = await deferredEnd.get()
-      queued?.hooks.splice(queued.from)
-      throw new APIError('UNAUTHORIZED', { message: 'Unauthorized' })
+            db
+              .delete(session)
+              .where(
+                and(eq(session.userId, userId), ne(session.id, sessionId), sql`changes() = 1`),
+              ),
+          ])
+      const [changed] = accountRows
+      if (!changed) throw new APIError('UNAUTHORIZED', { message: 'Unauthorized' })
+      committed = true
+      await verified.set({ userId, generation: generation + 1 })
+      return changed
+    } finally {
+      // Logout work queued for the ended sessions runs only after a confirmed password update.
+      const held = await heldEnd.get()
+      if (held) {
+        if (committed) held.queue.push(...held.store.pendingHooks)
+        held.store.pendingHooks = held.queue
+      }
     }
-    await verified.set({ userId, generation: generation + 1 })
-    return changed
   }
 
   // A scalar expression lets the Drizzle adapter apply the same predicate before ordering,
@@ -199,11 +210,13 @@ export function createSessionGeneration(db: KitRepoDb, schema: BetterAuthTables,
       count(query.model === 'session' ? { ...query, where: readWhere(query.where) } : query)
     adapter.deleteMany = async (query) => {
       if (query.model !== 'session' || !(await endingSessions())) return deleteMany(query)
-      // Defer to the guarded credential batch. Its delete hooks queue after-commit work.
+      // Defer to the guarded credential batch, and hold the after-commit work its delete hooks
+      // queue until that batch confirms the password update.
       const store = (await getCurrentDBAdapterAsyncLocalStorage()).getStore()
       if (!store?.isTransactionActive) throw new APIError('INTERNAL_SERVER_ERROR')
-      if (!(await deferredEnd.get())) {
-        await deferredEnd.set({ hooks: store.pendingHooks, from: store.pendingHooks.length })
+      if (!(await heldEnd.get())) {
+        await heldEnd.set({ store, queue: store.pendingHooks })
+        store.pendingHooks = []
       }
       return 0
     }
