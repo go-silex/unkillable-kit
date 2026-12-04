@@ -8,15 +8,19 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ### Auth
 
-- **Product action:** Sync the Kit `core` schema and apply `session_credential_generation` during
-  the maintenance window in the [session cutover runbook](packages/auth/README.md#cut-over-to-v0260).
-  Existing sessions are not accepted after the switch. Users sign in again; do not backfill the
-  session generation. If you use hosted MCP, retire grants during the cutover before clients
-  authorize again. For a code-only rollback, follow the [rollback runbook](packages/auth/README.md#roll-back-to-v0250).
-  For D1 recovery, follow the [auth reconciliation procedure](packages/auth/README.md#reconcile-authentication-after-a-d1-restore),
-  including a fresh User generation export at the start of each maintenance window.
-  Update any password-change UI: the change ends other sessions, and `revokeOtherSessions`
-  selects whether to replace the current session or keep it (go-silex/unkillable-kit#459).
+- **Product action:** Sync the [Kit `core` schema](https://github.com/go-silex/unkillable-kit/blob/14506f28ded1a689fc4db1d87c34d36409c08499/docs/kit/kit-schema-sync.md)
+  and apply `session_credential_generation` during the [fleet cutover](https://github.com/go-silex/unkillable-kit/blob/14506f28ded1a689fc4db1d87c34d36409c08499/packages/auth/README.md#cut-over-to-v0260).
+  Do not backfill session stamps. v0.26.0 does not accept pre-upgrade sessions; Users sign in again.
+- **Product action:** If you use hosted MCP, [retire grants for all Users](https://github.com/go-silex/unkillable-kit/blob/14506f28ded1a689fc4db1d87c34d36409c08499/packages/mcp/README.md#retire-hosted-grants)
+  after verifying that all Workers have switched and before reopening traffic. After reopening,
+  affected clients authorize again. On v0.26.0, grant retirement also ends Better Auth web
+  sessions; API keys are unchanged.
+- **Product action:** Review the [password-change UI contract](https://github.com/go-silex/unkillable-kit/blob/14506f28ded1a689fc4db1d87c34d36409c08499/packages/auth/README.md#session-credential-generation).
+  A successful password change ends all other sessions. `revokeOtherSessions: true` requests a
+  replacement session; `false` or omitted keeps the initiating session.
+
+For code-only rollback, follow the [v0.25.0 rollback runbook](https://github.com/go-silex/unkillable-kit/blob/14506f28ded1a689fc4db1d87c34d36409c08499/packages/auth/README.md#roll-back-to-v0250).
+For D1 recovery, follow the [auth reconciliation procedure](https://github.com/go-silex/unkillable-kit/blob/14506f28ded1a689fc4db1d87c34d36409c08499/packages/auth/README.md#reconcile-authentication-after-a-d1-restore).
 
 ## unkillable-kit/v0.25.0 — 2026-12-04
 
