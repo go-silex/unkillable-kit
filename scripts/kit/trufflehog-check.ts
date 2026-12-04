@@ -195,16 +195,17 @@ function collectFindings(output: Buffer, scope: ScanScope, findings: Findings): 
   return valid
 }
 
+function withholdLocation(location: string, values: ReadonlySet<string>): string {
+  for (const value of values) {
+    if (location.includes(value)) return '[withheld]'
+  }
+  return location
+}
+
 function printFindings({ records, values }: Findings): void {
   // Only print after both passes and scopes: any result can repeat a value in another path.
   for (const { scope, detector, location, line, verified } of records) {
-    let safeLocation = location
-    for (const value of values) {
-      if (location.includes(value)) {
-        safeLocation = '[withheld]'
-        break
-      }
-    }
+    const safeLocation = withholdLocation(location, values)
     console.log(
       `trufflehog: detector=${JSON.stringify(detector)} ${scope}=${JSON.stringify(safeLocation)} line=${line} verified=${verified}`,
     )
@@ -441,7 +442,7 @@ async function detectBaseRef(): Promise<string | undefined> {
   return undefined
 }
 
-async function stagedFiles(): Promise<string[]> {
+async function stagedFiles(values: ReadonlySet<string>): Promise<string[]> {
   const paths = await checked(
     'git',
     ['diff', '--cached', '--name-only', '--diff-filter=d', '-z'],
@@ -457,8 +458,9 @@ async function stagedFiles(): Promise<string[]> {
     try {
       files.push(argvDecoder.decode(path))
     } catch {
+      const location = withholdLocation(quoteGitPath(path), values)
       refuse(
-        `trufflehog: cannot scan staged filename ${quoteGitPath(path)}: not valid UTF-8; rename it before committing`,
+        `trufflehog: cannot scan staged filename ${location}: not valid UTF-8; rename it before committing`,
       )
     }
   }
@@ -608,7 +610,7 @@ async function main(args: string[]): Promise<void> {
   await scanHistory(commitsOnly, scanFiles)
 
   if (!commitsOnly) {
-    const files = await stagedFiles()
+    const files = await stagedFiles(findings.values)
     if (files.length > 0) {
       console.log(`trufflehog: scanning ${files.length} staged file(s)`)
       await scanFiles(files)

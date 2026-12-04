@@ -578,6 +578,21 @@ function checkScannerOutput(pinned: string): void {
       'expected safe location for the Kit finding',
     )
   })
+  git(repo, ['commit', '-qm', 'fixture with findings'])
+  writeFileSync(Buffer.concat([Buffer.from(`${repo}/${kit}-`), Buffer.from([0xff])]), 'clean\n')
+  git(repo, ['add', '-A'])
+  const invalid = runHook(repo, 'findings-in-non-utf8-filename')
+  check(
+    'a non-UTF-8 pathname diagnostic withholds a finding already collected from history',
+    () => {
+      assert.equal(invalid.rc, 1)
+      assert.ok(!invalid.out.includes(kit), 'finding value appeared in output')
+      assert.ok(
+        invalid.out.includes('cannot scan staged filename [withheld]: not valid UTF-8'),
+        'expected safe rename diagnostic',
+      )
+    },
+  )
 }
 
 async function main(): Promise<void> {
