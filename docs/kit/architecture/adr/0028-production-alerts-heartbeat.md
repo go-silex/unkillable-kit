@@ -1,7 +1,7 @@
 ---
 title: 'ADR-0028 — Production alerts run on a dedicated Cron Worker watched externally'
-status: proposed
-normative: false
+status: accepted
+normative: true
 date: 2026-12-04
 axial: false
 related:
@@ -25,7 +25,7 @@ The evaluator polls a rolling window with no cursor; silence cannot distinguish 
 [go-silex/unkillable-kit#449](https://github.com/go-silex/unkillable-kit/issues/449) requires
 configuration-only opt-in, without Product code or committed secrets.
 
-## Proposed decision
+## Decision
 
 ### D1 — The Product App imports the Kit's scheduled handler
 
