@@ -4,30 +4,69 @@ import { dirname, join } from 'node:path'
 import { parseKitRoster, ZONES_FILE } from './kit-apps.ts'
 import { declareOmission } from './omission-fixture.ts'
 
-const PRODUCT_APP = 'apps/example-product-api'
+export const PRODUCT_APP = 'apps/example-product-alerts'
+const ALERTS_CONFIG = 'config/product/production-alerts.json'
+const SLACK_CHANNEL = 'C000000002'
 
-/**
- * A Product that omits `example-api` holds no Kit partition and declares one of its own
- * (ADR-0027 D5): one App with two test files, partitioned into 2 parts. Its rows join the
- * inherited lock at the head of each table, which Bun reads as data; its Vitest is the range a
- * Package declares, so the frozen install resolves it from rows the lock already holds.
- */
+export async function verifyAlertsUpload(tree: string) {
+  // Check Wrangler's actual upload, not its binding summary or the source config alone.
+  const upload = readFileSync(join(tree, PRODUCT_APP, 'dist/upload.multipart'))
+  const end = upload.indexOf('\r\n')
+  const boundary = end > 2 && end <= 72 && upload.toString('ascii', 0, end).match(/^--([-\w]+)$/)
+  if (!boundary) throw new Error('Product alerts dry build did not emit a multipart upload')
+  const form = await new Response(upload, {
+    headers: { 'content-type': `multipart/form-data; boundary=${boundary[1]}` },
+  }).formData()
+  const metadata = form.get('metadata')
+  if (typeof metadata !== 'string')
+    throw new Error('Product alerts dry build did not emit Worker metadata')
+  const { main_module, bindings } = JSON.parse(metadata) as {
+    main_module?: string
+    bindings?: { name: string; type: string; text?: string }[]
+  }
+  const module = main_module && form.get(main_module)
+  if (!(module instanceof File) || module.size === 0)
+    throw new Error('Product alerts dry build did not emit its Worker module')
+
+  const config = JSON.stringify(JSON.parse(readFileSync(join(tree, ALERTS_CONFIG), 'utf8')))
+  for (const [expectedName, expectedText] of [
+    ['PRODUCTION_ALERTS_CONFIG', config],
+    ['SLACK_CHANNEL_BUGS_ALERT', SLACK_CHANNEL],
+  ]) {
+    if (
+      !bindings?.some(
+        ({ name, type, text }) =>
+          name === expectedName && type === 'plain_text' && text === expectedText,
+      )
+    ) {
+      throw new Error(`Product alerts upload does not contain its expected ${expectedName} string`)
+    }
+  }
+}
+
+// ADR-0027 D5 and ADR-0028 D1: the replacement partition actually composes the Package
+// without a Kit App. The lock additions reuse already-pinned dependency resolutions.
 function addPartitionedProductApp(tree: string) {
   const put = (path: string, text: string) => {
     mkdirSync(dirname(join(tree, path)), { recursive: true })
     writeFileSync(join(tree, path), text)
   }
   const name = PRODUCT_APP.slice('apps/'.length)
-  const core = JSON.parse(readFileSync(join(tree, 'packages/core/package.json'), 'utf8'))
-  const devDependencies = { vitest: core.devDependencies.vitest }
+  const dependencies = { '@kit/production-alerts': 'workspace:*' }
+  const devDependencies = { vitest: '^5.1.2', wrangler: '^4.169.0' }
   const manifest = {
     name,
     private: true,
     type: 'module',
     scripts: {
       typecheck: 'bun check --no-script --no-pretty -p tsconfig.json',
+      test: 'vitest run',
       'test:coverage': 'vitest run --coverage',
+      build:
+        'config=$(cd ../.. && bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install scripts/kit/production-alerts-config.ts) && ' +
+        'WRANGLER_HIDE_BANNER=true wrangler deploy --dry-run --no-autoconfig --config wrangler.toml --outdir=dist --outfile=dist/upload.multipart --var "PRODUCTION_ALERTS_CONFIG:$config"',
     },
+    dependencies,
     devDependencies,
   }
   put(`${PRODUCT_APP}/package.json`, `${JSON.stringify(manifest, null, 2)}\n`)
@@ -36,7 +75,7 @@ function addPartitionedProductApp(tree: string) {
     [
       '{',
       '  "extends": "../../packages/config/tsconfig.base.json",',
-      '  "compilerOptions": { "noEmit": true, "types": [], "lib": ["ES2022"] },',
+      '  "compilerOptions": { "noEmit": true },',
       '  "include": ["src"]',
       '}',
       '',
@@ -47,9 +86,11 @@ function addPartitionedProductApp(tree: string) {
     [
       "import { defineConfig } from 'vitest/config'",
       "import { makeCoverage } from '../../packages/config/vitest-coverage.mts'",
+      "import { ciMaxWorkers } from '../../packages/config/vitest-workers.mts'",
       '',
       'export default defineConfig({',
       '  test: {',
+      '    maxWorkers: ciMaxWorkers,',
       "    include: ['src/**/*.test.ts'],",
       // Root refuses an App without a positive floor on a measured metric (ADR-0024 D2).
       `    coverage: makeCoverage('${name}', { lines: 100 }),`,
@@ -58,25 +99,128 @@ function addPartitionedProductApp(tree: string) {
       '',
     ].join('\n'),
   )
-  put(`${PRODUCT_APP}/src/value.ts`, 'export const double = (value: number) => value * 2\n')
-  for (const [file, input, output] of [
-    ['double', 2, 4],
-    ['zero', 0, 0],
-  ] as const)
-    put(
-      `${PRODUCT_APP}/src/${file}.test.ts`,
-      [
-        "import { expect, test } from 'vitest'",
-        "import { double } from './value'",
-        '',
-        `test('${file}', () => expect(double(${input})).toBe(${output}))`,
-        '',
-      ].join('\n'),
-    )
+  put(
+    `${PRODUCT_APP}/src/index.ts`,
+    `import { scheduled as runScheduled } from '@kit/production-alerts'
+
+const scheduled: typeof runScheduled = (controller, env) => runScheduled(controller, env)
+
+export default { scheduled }
+`,
+  )
+  put(
+    `${PRODUCT_APP}/wrangler.toml`,
+    `name = "${name}"
+main = "src/index.ts"
+compatibility_date = "2026-07-01"
+workers_dev = false
+preview_urls = false
+send_metrics = false
+
+[observability]
+enabled = false
+
+[vars]
+SLACK_CHANNEL_BUGS_ALERT = "${SLACK_CHANNEL}"
+
+# The fixture only bundles; it never registers this trigger.
+[triggers]
+crons = ["*/15 * * * *"]
+`,
+  )
+  put(
+    ALERTS_CONFIG,
+    `${JSON.stringify(
+      {
+        targets: {
+          workers: [{ name: 'fixture-product-api', label: 'Fixture Product API' }],
+          databases: [{ id: '00000000-0000-0000-0000-000000000002', label: 'Fixture Product DB' }],
+        },
+        thresholds: { http5xx: 1 },
+      },
+      null,
+      2,
+    )}\n`,
+  )
+  put(
+    `${PRODUCT_APP}/src/test/provider.ts`,
+    `import { afterEach, vi } from 'vitest'
+import config from '../../../../${ALERTS_CONFIG}'
+import worker from '../index'
+
+export const heartbeat = 'https://monitor.example.invalid/product-proof'
+export const slack = 'https://slack.com/api/chat.postMessage'
+export const slackChannel = '${SLACK_CHANNEL}'
+export const sql = 'https://api.cloudflare.com/client/v4/analytics/sql'
+const scheduledTime = Date.parse('2026-03-10T12:00:00Z')
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
+
+export function invoke(reply: (request: Request) => Response | Promise<Response>) {
+  const requests: Request[] = []
+  vi.spyOn(Date, 'now').mockReturnValue(scheduledTime)
+  vi.stubGlobal('fetch', async (...args: Parameters<typeof fetch>) => {
+    const request = new Request(...args)
+    requests.push(request)
+    return reply(request)
+  })
+  const env = {
+    PRODUCTION_ALERTS_CONFIG: JSON.stringify(config),
+    PRODUCTION_ALERTS_CF_ACCOUNT_ID: 'b'.repeat(32),
+    PRODUCTION_ALERTS_CF_TOKEN: ['fixture', 'cf'].join(':'),
+    PRODUCTION_ALERTS_HEARTBEAT_URL: heartbeat,
+    SLACK_FLINT_BOT_TOKEN: ['fixture', 'slack'].join(':'),
+    SLACK_CHANNEL_BUGS_ALERT: slackChannel,
+  }
+  return { requests, result: worker.scheduled({ scheduledTime }, env) }
+}
+`,
+  )
+  put(
+    `${PRODUCT_APP}/src/alert.test.ts`,
+    `import { expect, test } from 'vitest'
+import { heartbeat, invoke, slack, slackChannel, sql } from './test/provider'
+
+test('the Product Worker posts a configured breach before its completion signal', async () => {
+  const { requests, result } = invoke(async (request) => {
+    if (request.url === sql) {
+      const { params } = (await request.json()) as { params: Record<string, string> }
+      const data = params.invocationType ? [{ scriptName: 'fixture-product-api', count: 1 }] : []
+      return Response.json({ data, rows: data.length })
+    }
+    if (request.url === slack) return Response.json({ ok: true })
+    if (request.url === heartbeat) return new Response(null, { status: 204 })
+    throw new Error('unexpected fixture request')
+  })
+  await result
+  expect(requests.map(({ url }) => url)).toEqual([sql, sql, sql, sql, slack, heartbeat])
+  expect(await requests[4].json()).toMatchObject({
+    channel: slackChannel,
+    text: expect.stringContaining('Fixture Product API: 1 HTTP 5xx'),
+  })
+  expect(requests[5]).toMatchObject({ method: 'POST', body: null })
+})
+`,
+  )
+  put(
+    `${PRODUCT_APP}/src/read-failure.test.ts`,
+    `import { expect, test } from 'vitest'
+import { invoke, sql } from './test/provider'
+
+test('the Product Worker fails an incomplete evaluation without signaling completion', async () => {
+  const { requests, result } = invoke(() => new Response(null, { status: 503 }))
+  await expect(result).rejects.toThrow('Production alerts evaluation failed')
+  expect(requests.map(({ url }) => url)).toEqual([sql, sql, sql, sql])
+})
+`,
+  )
   put('config/product/coverage-order.txt', `high ${PRODUCT_APP}\n`)
   put('config/product/coverage-partitions.txt', `${PRODUCT_APP} 2\n`)
   const lockPath = join(tree, 'bun.lock')
-  const workspace = JSON.stringify({ name, devDependencies })
+  const workspace = JSON.stringify({ name, dependencies, devDependencies })
   const lock = readFileSync(lockPath, 'utf8')
     .replace(/^ {2}"workspaces": \{\n/m, (open) => `${open}    "${PRODUCT_APP}": ${workspace},\n`)
     .replace(
@@ -113,10 +257,16 @@ export function createOmittedProduct(source: string, tree: string, env: NodeJS.P
   git(source, 'clone', '--shared', '--no-checkout', source, tree)
   git(tree, 'switch', '--detach', head)
   git(tree, 'remote', 'set-url', 'origin', `https://github.com/${env.GITHUB_REPOSITORY}.git`)
-  // The proof omits exactly the shipped allowlist, so no App joins it unproven (ADR-0027 D2).
-  const apps = parseKitRoster(readFileSync(join(tree, ZONES_FILE), 'utf8')).omittable
-  if (!apps.length) throw new Error(`${ZONES_FILE}: omittable_apps is empty; nothing to prove`)
-  declareOmission(tree, head, apps)
+  const { apps, omittable } = parseKitRoster(readFileSync(join(tree, ZONES_FILE), 'utf8'))
+  // ADR-0028 D1 requires the Product proof to run with no Kit Apps carried.
+  if (!apps.length) throw new Error(`${ZONES_FILE}: no Kit Apps in the full omission proof`)
+  if (apps.length !== omittable.length) {
+    const carried = apps.filter((app) => !omittable.includes(app))
+    throw new Error(
+      `${ZONES_FILE}: full omission proof would carry Kit Apps: ${carried.join(', ')}`,
+    )
+  }
+  declareOmission(tree, head, omittable)
   addPartitionedProductApp(tree)
   // This Product carries the inherited CI only; its own workflow list is empty.
   writeFileSync(join(tree, 'config/product/deploy-gate.json'), '{ "workflows": [] }\n')

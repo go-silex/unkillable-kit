@@ -31,6 +31,7 @@ const packages = [
   'api-client',
   'i18n',
   'changelog',
+  'production-alerts',
 ]
 const composition = [
   [
@@ -50,6 +51,7 @@ const composition = [
     ],
   ],
   ['mcp-example', ['mcp']],
+  ['example-alerts', ['production-alerts']],
   ['example-web', ['ui', 'types', 'i18n', 'changelog', 'api-client', 'auth']],
 ] as const
 
