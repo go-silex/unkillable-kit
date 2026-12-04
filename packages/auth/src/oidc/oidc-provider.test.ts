@@ -24,6 +24,8 @@ function setup(enabled: boolean, accountStateFailure?: () => boolean, jwtVersion
     ...(enabled
       ? ['0027_better_auth_oidc_provider.sql', '0028_better_auth_oidc_fresh_login.sql']
       : []),
+    '0029_credential_generation.sql',
+    '0032_session_credential_generation.sql',
   ]) {
     sqlite.exec(readKitSchemaSql(migration))
   }
@@ -743,8 +745,13 @@ describe('opt-in OpenID Provider', () => {
     expect(updated.changes).toBe(1)
     sqlite.prepare('UPDATE user SET disabled = 1 WHERE id = ?').run(userId)
     const response = await exchange(auth, client, code, VERIFIER)
-    expect(response.status).toBe(401)
-    expect(await response.json()).not.toHaveProperty('access_token')
+    // Disabling advances the credential generation, so the provider no longer finds the session.
+    expect(response.status).toBe(400)
+    const body = await response.json()
+    expect(body).toEqual({
+      error: 'invalid_request',
+      error_description: 'session no longer exists',
+    })
     expect(sqlite.prepare('SELECT count(*) AS count FROM oauth_access_token').get()).toEqual({
       count: 0,
     })
@@ -762,8 +769,12 @@ describe('opt-in OpenID Provider', () => {
       const code = await codeFor(auth, client.client_id, cookie, { scope })
       sqlite.prepare('UPDATE user SET disabled = 1 WHERE id = ?').run(userId)
       const response = await exchange(auth, client, code, VERIFIER)
-      expect(response.status).toBe(401)
-      expect(await response.json()).not.toHaveProperty('access_token')
+      expect(response.status).toBe(400)
+      const body = await response.json()
+      expect(body).toEqual({
+        error: 'invalid_request',
+        error_description: 'session no longer exists',
+      })
       expect(sqlite.prepare('SELECT count(*) AS count FROM oauth_access_token').get()).toEqual({
         count: 0,
       })

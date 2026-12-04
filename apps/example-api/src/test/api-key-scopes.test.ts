@@ -11,8 +11,10 @@ import { mintApiKey } from '../services/auth'
 import {
   type ApiApp,
   bearerHeaders,
+  createApiTestContext,
   createSeededDemoApi,
   loginCookie,
+  seedDemoEnv,
   sessionHeaders,
 } from './api-fixture'
 
@@ -223,17 +225,16 @@ describe('API key scopes over HTTP', () => {
 
 describe('legacy API key scope migration', () => {
   it('backfills existing keys with all three independent scopes', async () => {
-    const { app, env } = await createSeededDemoApi({
-      env: { through: '0025_account_state.sql' },
-      seed: { notes: true, environment: 'test' },
-    })
+    const { app, env } = createApiTestContext({ through: '0025_account_state.sql' })
+    const migrations = join(dirname(fileURLToPath(import.meta.url)), '../../migrations')
+    await env.DB.exec(readFileSync(join(migrations, '0029_credential_generation.sql'), 'utf8'))
+    await seedDemoEnv(env, { notes: true, environment: 'test' })
     const key = generateApiKey()
     await env.DB.prepare(`INSERT INTO api_keys
       (id, key_hash, key_prefix, subject, organization_id, created_at)
       VALUES (?, ?, ?, ?, ?, ?)`)
       .bind('legacy', await hashApiKey(key), apiKeyPrefix(key), 'user_staff', ORG, 1)
       .run()
-    const migrations = join(dirname(fileURLToPath(import.meta.url)), '../../migrations')
     await env.DB.exec(readFileSync(join(migrations, '0026_api_keys_scopes.sql'), 'utf8'))
     const row = await env.DB.prepare('SELECT scopes FROM api_keys WHERE id = ?')
       .bind('legacy')

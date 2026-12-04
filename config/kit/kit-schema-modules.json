@@ -175,6 +175,12 @@
       "file": "0031_notification_retry_deadline.sql",
       "set": "notifications",
       "kitSha256": "c8f7a9bd1666084750b151b07e1189dc369eb5246f60a447548b487a5741bed9"
+    },
+    {
+      "id": "session_credential_generation",
+      "file": "0032_session_credential_generation.sql",
+      "set": "core",
+      "kitSha256": "428950ddaa231f9932430243755399022af1e1e95cc185dd6083bb5c6b2c57a6"
     }
   ]
 }

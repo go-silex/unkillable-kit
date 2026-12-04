@@ -14,7 +14,7 @@ import type { ApiKeyScope, SessionAuthIdentity } from '../require-auth'
 export type Profile = Readonly<{ name: string; email: string }>
 export type ImpersonationPermissions = Readonly<{ read: boolean; write: boolean }>
 export type SessionIdentity = Readonly<SessionAuthIdentity & { email: string }>
-/** A session whose User credential generation was read in the statement that found it live. */
+/** A session with its verified credential generation. */
 export type AttestedSessionIdentity = Readonly<SessionIdentity & { credentialGeneration: number }>
 export type HostedIdentity = Readonly<{
   method: 'mcp'

@@ -7,7 +7,7 @@
  */
 import type { KitD1Database } from '@kit/db'
 import { drizzleAdapter } from 'better-auth/adapters/drizzle'
-import { APIError, isAPIError } from 'better-auth/api'
+import { isAPIError } from 'better-auth/api'
 // The minimal initializer leaves out Kysely and its migration runner; the factory supplies Drizzle.
 import { betterAuth } from 'better-auth/minimal'
 import { magicLink } from 'better-auth/plugins'
@@ -41,6 +41,7 @@ import { type OidcProviderConfig, providerComposition } from './oidc/oidc-config
 import { registerLogoutD1 } from './oidc/oidc-logout-planning'
 import { createKitOrganizationPlugin } from './org-plugin'
 import { createSessionAccountGuard, InactiveSessionError } from './policy/better-auth-session-guard'
+import { createSessionGeneration } from './policy/session-generation'
 import { isAccountActive } from './repos/account-state'
 import { recordSessionCookie } from './request/effective-session-cookie'
 import { hashVerificationIdentifier } from './verification-identifier'
@@ -139,6 +140,7 @@ export function createBetterAuth(input: CreateBetterAuthOpts): KitBetterAuth {
   })
   const auth = onFirstUse((): KitBetterAuth => {
     const db = store()
+    const generation = createSessionGeneration(db, schema, google)
     const provider = providerComposition(
       opts.oidcProvider,
       (id) => isAccountActive(db, id, schema.user),
@@ -156,31 +158,24 @@ export function createBetterAuth(input: CreateBetterAuthOpts): KitBetterAuth {
       // is memory per isolate, keyed `ip|path`, and on only when NODE_ENV is 'production': pinned off.
       rateLimit: { enabled: false },
       secret: opts.secret,
-      session: { cookieCache: { enabled: false } },
-      database: ((options) =>
-        registerLogoutD1(
-          drizzleAdapter(db, { provider: 'sqlite', schema })(options),
-          opts.database,
-        )) as ReturnType<typeof drizzleAdapter>,
-      hooks: { before: createSessionAccountGuard(db, schema) },
+      session: {
+        cookieCache: { enabled: false },
+        additionalFields: {
+          credentialGeneration: { type: 'number', required: false, input: false, returned: false },
+        },
+      },
+      database: ((options) => {
+        const adapter = drizzleAdapter(db, { provider: 'sqlite', schema })(options)
+        // Logout planning sees every stored session; Better Auth reads only current ones.
+        const persisted = { ...adapter }
+        return registerLogoutD1(generation.protect(adapter), opts.database, persisted)
+      }) as ReturnType<typeof drizzleAdapter>,
+      hooks: { before: createSessionAccountGuard(db, schema, generation) },
       databaseHooks: {
         account: google ? googleAccountHooks : undefined,
         session: {
           create: {
-            before: async (session) => {
-              let active = false
-              try {
-                active = await isAccountActive(db, session.userId, schema.user)
-              } catch {
-                // An unreadable account state must never issue a session.
-              }
-              if (!active) {
-                throw new APIError('UNAUTHORIZED', {
-                  message: 'Invalid email or password',
-                  ...(google ? { code: 'account_inactive' } : {}),
-                })
-              }
-            },
+            before: generation.stamp,
             after: createFirstSessionAfterHook(opts.onFirstSession),
           },
         },

@@ -22,28 +22,25 @@ vi.mock('better-auth/api', async (importOriginal) => ({
 const user = sqliteTable('guard_custom_user', {
   id: text('id').primaryKey(),
   disabled: integer('disabled', { mode: 'boolean' }).notNull(),
+  credentialGeneration: integer('credential_generation').notNull(),
 }) as unknown as typeof betterAuthDrizzleSchema.user
 const session = sqliteTable('guard_custom_session', {
+  id: text('id').primaryKey(),
   token: text('token').notNull(),
   userId: text('user_id').notNull(),
+  credentialGeneration: integer('credential_generation').notNull(),
 }) as unknown as typeof betterAuthDrizzleSchema.session
 const schema = { ...betterAuthDrizzleSchema, user, session }
 
 type Scenario = {
   token?: string
   sessionRows?: unknown[][]
-  userRows?: unknown[][]
   sessionError?: Error
-  userError?: Error
 }
 function queryRows(sql: string, scenario: Scenario) {
   if (sql.includes('"guard_custom_session"')) {
     if (scenario.sessionError) throw scenario.sessionError
     return scenario.sessionRows ?? []
-  }
-  if (sql.includes('"guard_custom_user"')) {
-    if (scenario.userError) throw scenario.userError
-    return scenario.userRows ?? []
   }
   throw new Error(`Unexpected query: ${sql}`)
 }
@@ -67,9 +64,10 @@ function setup(scenario: Scenario = {}) {
     },
   }
   const getSignedCookie = vi.fn(async () => scenario.token)
-  const guard = createSessionAccountGuard(drizzle(database as never), schema) as unknown as (
-    context: unknown,
-  ) => Promise<void>
+  const guard = createSessionAccountGuard(drizzle(database as never), schema, {
+    prepareSignIn: vi.fn(),
+    preparePasswordChange: vi.fn(),
+  }) as unknown as (context: unknown) => Promise<void>
   const signingKey = crypto.randomUUID()
   const run = () =>
     guard({
@@ -98,33 +96,22 @@ describe('Better Auth session dispatch account guard', () => {
 
   it('checks the session owner in the supplied custom user and session tables', async () => {
     const value = crypto.randomUUID()
-    const { run, queries } = setup({ token: value, sessionRows: [['user-123']], userRows: [[0]] })
+    const { run, queries } = setup({
+      token: value,
+      sessionRows: [['session-1', 'user-123', 0, 3, 3]],
+    })
     await expect(run()).resolves.toBeUndefined()
-    expect(queries).toHaveLength(2)
+    expect(queries).toHaveLength(1)
     expect(queries[0]?.sql).toContain('"guard_custom_session"')
     expect(queries[0]?.params).toContain(value)
-    expect(queries[1]?.sql).toContain('"guard_custom_user"')
-    expect(queries[1]?.params).toContain('user-123')
+    expect(queries[0]?.sql).toContain('"guard_custom_user"')
   })
 
   it.each([
-    ['disabled', [[1]]],
-    ['missing', []],
-  ])('denies a %s session owner', async (_state, userRows) => {
-    const { run } = setup({ token: crypto.randomUUID(), sessionRows: [['user-123']], userRows })
-    await expect(run()).rejects.toMatchObject({
-      status: 'UNAUTHORIZED',
-      body: { message: 'Unauthorized' },
-    })
-    await expect(run()).rejects.toBeInstanceOf(InactiveSessionError)
-  })
-
-  it('denies when account state cannot be read without leaking the database error', async () => {
-    const { run } = setup({
-      token: crypto.randomUUID(),
-      sessionRows: [['user-123']],
-      userError: new Error('private account database detail'),
-    })
+    ['disabled', ['session-1', 'user-123', 1, 4, 3]],
+    ['missing', ['session-1', null, null, null, 3]],
+  ])('denies a %s session owner', async (_state, row) => {
+    const { run } = setup({ token: crypto.randomUUID(), sessionRows: [row] })
     await expect(run()).rejects.toMatchObject({
       status: 'UNAUTHORIZED',
       body: { message: 'Unauthorized' },

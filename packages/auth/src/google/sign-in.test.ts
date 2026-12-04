@@ -1,4 +1,5 @@
 import { generateKeyPairSync, sign } from 'node:crypto'
+import { readKitSchemaSql } from '@kit/db/kit-schema'
 import { createSqliteD1 } from '@kit/db/testing'
 import { isAPIError } from 'better-auth/api'
 import Database from 'better-sqlite3'
@@ -69,6 +70,8 @@ function setup(
     CREATE TABLE verification (id TEXT PRIMARY KEY, identifier TEXT NOT NULL, value TEXT NOT NULL,
       expires_at INTEGER NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
   `)
+  sqlite.exec(readKitSchemaSql('0029_credential_generation.sql'))
+  sqlite.exec(readKitSchemaSql('0032_session_credential_generation.sql'))
   if (options.existing !== false) {
     sqlite
       .prepare(
@@ -405,7 +408,13 @@ describe('Google sign-in through Better Auth', () => {
     const response = await callback(auth)
     expect(response.headers.get('location')).toContain('/login?error=account_inactive')
     const after = snapshot(sqlite)
-    expect(after.user).toEqual([{ ...before.user[0], disabled: 1 }])
+    expect(after.user).toEqual([
+      {
+        ...before.user[0],
+        disabled: 1,
+        credential_generation: Number(before.user[0]?.credential_generation) + 1,
+      },
+    ])
     expect(after.account).toHaveLength(1)
     expect(after.account[0]).toMatchObject({
       provider_id: 'google',

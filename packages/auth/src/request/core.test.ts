@@ -3,6 +3,7 @@ import { every } from 'hono/combine'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { originGuard } from '../origin-guard'
 import { attestRequestSession, resolveRequestSession } from '../snapshot'
+import { loadCore } from '../snapshot/core-load'
 import { KEY, setup, type TestEnv } from './core.fixture'
 import type { AdmittedView } from './request-authorization'
 import type { ImpersonationPolicy } from './request-policy'
@@ -502,6 +503,18 @@ describe('request authorization core', () => {
     })
   })
 
+  it.each([7, 6, -1])('reads delegation only with a current session stamp (%d)', async (stamp) => {
+    const { db, cookie, sqlite, attachDelegation } = setup()
+    attachDelegation()
+    sqlite.prepare("UPDATE user SET credential_generation = 7 WHERE id = 'actor'").run()
+    sqlite
+      .prepare("UPDATE session SET credential_generation = ? WHERE id = 'session-id'")
+      .run(stamp)
+    const { delegation } = await loadCore({ db: () => db, cookie, impersonation: true })
+    if (stamp === 7) expect(delegation?.actor.subject).toBe('actor')
+    else expect(delegation).toBeNull()
+  })
+
   it.each([
     ['missing Module', 403, 2],
     ['no later Org guard', 400, 1],
@@ -743,10 +756,11 @@ describe('operation hooks', () => {
 })
 
 describe('attestRequestSession', () => {
-  it('reads the User credential generation in the statement that finds the session live', async () => {
+  it('attests the matching session stamp in the same read without changing normal resolution', async () => {
     const { db, sqlite, browser, auth } = setup()
     const headers = new Headers(browser)
     sqlite.prepare("UPDATE user SET credential_generation = 7 WHERE id = 'actor'").run()
+    sqlite.prepare("UPDATE session SET credential_generation = 7 WHERE id = 'session-id'").run()
     expect(await attestRequestSession({ db, headers, auth })).toEqual({
       method: 'session',
       subject: 'actor',
@@ -756,9 +770,12 @@ describe('attestRequestSession', () => {
     })
     expect(db.batch).toHaveBeenCalledTimes(1)
     expect(db.batch.mock.calls[0]?.[0]).toHaveLength(1)
-    expect(await resolveRequestSession({ db, headers, auth })).not.toHaveProperty(
-      'credentialGeneration',
-    )
+    expect(await resolveRequestSession({ db, headers, auth })).toEqual({
+      method: 'session',
+      subject: 'actor',
+      sessionId: 'session-id',
+      email: 'actor@example.test',
+    })
 
     sqlite.prepare("UPDATE user SET disabled = 1 WHERE id = 'actor'").run()
     expect(await attestRequestSession({ db, headers, auth })).toBeNull()
@@ -767,11 +784,14 @@ describe('attestRequestSession', () => {
     expect(await attestRequestSession({ db, headers, auth })).toBeNull()
   })
 
-  it('answers unavailable, never an unattested session, when the generation is unreadable', async () => {
+  it.each([6, -1])('refuses resolution and attestation of a session stamped %d', async (stamp) => {
     const { db, sqlite, browser, auth } = setup()
-    sqlite.prepare("UPDATE user SET credential_generation = -1 WHERE id = 'actor'").run()
-    await expect(
-      attestRequestSession({ db, headers: new Headers(browser), auth }),
-    ).rejects.toMatchObject({ status: 503 })
+    const headers = new Headers(browser)
+    sqlite.prepare("UPDATE user SET credential_generation = 7 WHERE id = 'actor'").run()
+    sqlite
+      .prepare("UPDATE session SET credential_generation = ? WHERE id = 'session-id'")
+      .run(stamp)
+    expect(await resolveRequestSession({ db, headers, auth })).toBeNull()
+    expect(await attestRequestSession({ db, headers, auth })).toBeNull()
   })
 })

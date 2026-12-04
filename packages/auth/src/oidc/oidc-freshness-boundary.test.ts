@@ -18,6 +18,7 @@ import {
   setup,
   start,
 } from './oidc-login-flow.fixture'
+import { createOidcSessionAuthentication } from './oidc-session-authentication'
 
 const EPOCH = Date.UTC(2026, 10, 1)
 const AUTHORIZE = '/api/auth/oauth2/authorize?'
@@ -151,6 +152,40 @@ it.each(['future', 'mismatched'])('refuses %s password evidence', async (fault) 
     'user@example.test',
   )
 })
+
+it.each([
+  [7, 0, true],
+  [6, 0, false],
+  [-1, 0, false],
+  [7, 1, false],
+] as const)(
+  'checks the password proof for stamp %d and disabled flag %d',
+  async (stamp, disabled, expected) => {
+    const at = clock()
+    const { auth, database, sqlite } = await setup(true)
+    expect((await login(auth)).ok).toBe(true)
+    const session = sqlite
+      .prepare(
+        `SELECT s.id, s.token, s.user_id FROM session s
+         JOIN oidc_session_authentication p ON p.session_id = s.id`,
+      )
+      .get() as { id: string; token: string; user_id: string }
+    sqlite.prepare('UPDATE user SET disabled = ? WHERE id = ?').run(disabled, session.user_id)
+    sqlite.prepare('UPDATE user SET credential_generation = 7 WHERE id = ?').run(session.user_id)
+    sqlite
+      .prepare('UPDATE session SET credential_generation = ? WHERE id = ?')
+      .run(stamp, session.id)
+    at(1000)
+    const proofs = createOidcSessionAuthentication(database)
+    const authorization = {
+      startedAt: EPOCH,
+      expiresAt: EPOCH + 3000,
+      freshness: { sinceStart: true, maxAge: 3 },
+    }
+    expect(await proofs.qualifies({ id: session.id }, authorization)).toBe(expected)
+    expect(await proofs.qualifies({ token: session.token }, authorization)).toBe(expected)
+  },
+)
 
 it('restarts direct navigation with its own policy and replaces client capsule values', async () => {
   const at = clock()

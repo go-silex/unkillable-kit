@@ -3,8 +3,13 @@ import type { DBAdapter } from 'better-auth'
 
 const bindings = new WeakMap<object, { d1: KitD1Database; adapter: DBAdapter }>()
 
-export function registerLogoutD1<T extends DBAdapter>(adapter: T, d1: KitD1Database): T {
-  bindings.set(adapter, { d1, adapter })
+/** `planning` reads persisted rows when Better Auth's own reads go through a narrower view. */
+export function registerLogoutD1<T extends DBAdapter>(
+  adapter: T,
+  d1: KitD1Database,
+  planning: DBAdapter = adapter,
+): T {
+  bindings.set(adapter, { d1, adapter: planning })
   return adapter
 }
 

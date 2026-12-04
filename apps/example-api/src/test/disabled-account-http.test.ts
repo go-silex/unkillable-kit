@@ -76,13 +76,20 @@ describe('disabled accounts over HTTP', () => {
 
     expect(await enableAccount(db, target)).toBe(true)
     expect((await me(sessionHeaders(owner))).status).toBe(401)
+    const priorSession = await app.request(
+      '/api/auth/get-session',
+      { headers: sessionHeaders(owner) },
+      env,
+    )
+    expect(priorSession.status).toBe(200)
+    expect(await priorSession.json()).toBeNull()
     const fresh = await loginCookie(app, env, 'team-owner@kit.local', TENANCY_PASSWORD)
     expect((await me(sessionHeaders(fresh))).status).toBe(200)
     expect((await me(bearerHeaders(key))).status).toBe(200)
     expect((await me(sessionHeaders(solo))).status).toBe(200)
   })
 
-  it('denies Better Auth session reads and mutations when a session survives disabling', async () => {
+  it('denies Better Auth session reads and mutations for a disabled User with a persisted session', async () => {
     const { app, env, db, owner, solo } = await setup()
     const getSession = (cookie: string) =>
       app.request('/api/auth/get-session', { headers: sessionHeaders(cookie) }, env)
@@ -101,14 +108,10 @@ describe('disabled accounts over HTTP', () => {
       .select({ name: baUser.name })
       .from(baUser)
       .where(eq(baUser.id, target.targetUserId))
-    const sessions = await db
-      .select()
-      .from(baSession)
-      .where(eq(baSession.userId, target.targetUserId))
-    expect(sessions).toHaveLength(1)
-    expect(await disableAccount(db, target)).toBe(true)
-    // Model a session created concurrently with revocation after the disable transaction.
-    await db.insert(baSession).values(sessions)
+    const sessionUser = eq(baSession.userId, target.targetUserId)
+    // Keep the session row while exercising the account state and generation checks.
+    await db.update(baUser).set({ disabled: true }).where(eq(baUser.id, target.targetUserId))
+    expect(await db.select({ id: baSession.id }).from(baSession).where(sessionUser)).toHaveLength(1)
 
     const deniedSession = await getSession(owner)
     expect(deniedSession.status).toBe(401)

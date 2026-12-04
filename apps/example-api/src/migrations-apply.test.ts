@@ -131,6 +131,43 @@ describe('D1 migrations', () => {
     }
   })
 
+  it('distinguishes unstamped sessions from sessions with a stored credential generation', () => {
+    const sqlite = new Database(':memory:')
+    try {
+      applyThrough(sqlite, '0031_notification_retry_deadline.sql')
+      sqlite.exec(
+        "INSERT INTO user (id, name, email, created_at, updated_at) VALUES ('user_1', 'User', 'user@example.test', 1, 1)",
+      )
+      const insertUnstamped =
+        "INSERT INTO session (id, expires_at, token, created_at, updated_at, user_id) VALUES (?, 2000, ?, 1000, 1000, 'user_1')"
+      sqlite.prepare(insertUnstamped).run('legacy', 'legacy')
+
+      applyMigration(sqlite, '0032_session_credential_generation.sql')
+      sqlite.prepare(insertUnstamped).run('unstamped', 'unstamped')
+      sqlite.exec(
+        'INSERT INTO session (id, expires_at, token, created_at, updated_at, user_id, credential_generation) ' +
+          "SELECT 'stamped', 2000, 'stamped', 1000, 1000, id, credential_generation FROM user WHERE id = 'user_1'",
+      )
+      expect(
+        sqlite.prepare('SELECT id, credential_generation FROM session ORDER BY id').all(),
+      ).toEqual([
+        { id: 'legacy', credential_generation: -1 },
+        { id: 'stamped', credential_generation: 0 },
+        { id: 'unstamped', credential_generation: -1 },
+      ])
+
+      const setGeneration = sqlite.prepare(
+        "UPDATE session SET credential_generation = ? WHERE id = 'stamped'",
+      )
+      expect(() => setGeneration.run(null)).toThrow(/NOT NULL constraint failed/)
+      for (const value of [-2, Number.MAX_SAFE_INTEGER + 1]) {
+        expect(() => setGeneration.run(value)).toThrow(/CHECK constraint failed/)
+      }
+    } finally {
+      sqlite.close()
+    }
+  })
+
   it('adds credential identity without replacing account and remains compatible with 1.6 inserts', () => {
     const sqlite = new Database(':memory:')
     applyThrough(sqlite, '0013_tasks_comments.sql')

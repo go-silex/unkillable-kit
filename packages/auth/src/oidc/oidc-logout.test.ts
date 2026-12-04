@@ -7,15 +7,22 @@ import Database from 'better-sqlite3'
 import { decodeJwt } from 'jose'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { createBetterAuth } from '../better-auth-factory'
+import { cookies, login, ORIGIN, PASSWORD, request } from './oidc-login-flow.fixture'
 import { createOidcProvider, endOidcUserSessions, registerOidcClient } from './oidc-provider'
 
-const ORIGIN = 'https://auth.example.test'
 const USER_ID = 'pagination-user'
 
 function notifiedClients(delivery: ReturnType<typeof vi.fn>): string[] {
   return delivery.mock.calls.map(([url]) => {
     const href = String(url)
     return href.slice(href.lastIndexOf('/') + 1)
+  })
+}
+
+function notifiedSessions(delivery: ReturnType<typeof vi.fn>) {
+  return delivery.mock.calls.map(([, options]) => {
+    const token = new URLSearchParams(options?.body as string).get('logout_token')
+    return decodeJwt(token as string).sid
   })
 }
 
@@ -37,6 +44,9 @@ function setup(
     '0014_better_auth_1_7_additive.sql',
     '0025_account_state.sql',
     '0027_better_auth_oidc_provider.sql',
+    '0028_better_auth_oidc_fresh_login.sql',
+    '0029_credential_generation.sql',
+    '0032_session_credential_generation.sql',
   ]) {
     sqlite.exec(readKitSchemaSql(migration))
   }
@@ -45,7 +55,7 @@ function setup(
     .prepare(
       'INSERT INTO user (id, name, email, email_verified, created_at, updated_at) VALUES (?, ?, ?, 1, ?, ?)',
     )
-    .run(USER_ID, 'Example User', 'user@example.test', now, now)
+    .run(USER_ID, 'Example User', 'pagination@example.test', now, now)
   const pending: Promise<unknown>[] = []
   const database = createSqliteD1(sqlite, {
     onBind(count) {
@@ -120,9 +130,10 @@ function setup(
   const addSession = (id: string, age = 0) =>
     sqlite
       .prepare(
-        'INSERT INTO session (id, token, user_id, expires_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
+        `INSERT INTO session (id, token, user_id, expires_at, created_at, updated_at, credential_generation)
+         SELECT ?, ?, id, ?, ?, ?, credential_generation FROM "user" WHERE id = ?`,
       )
-      .run(id, `token-${id}`, USER_ID, now + 3_600_000, now + age, now + age)
+      .run(id, `token-${id}`, now + 3_600_000, now + age, now + age, USER_ID)
   const addClient = (
     id: string,
     opts: { disabled?: boolean; backchannelLogoutUri?: string | null } = {},
@@ -144,7 +155,7 @@ function setup(
     id: string,
     sessionId: string,
     clientId: string,
-    opts: { revoked?: number | null } = {},
+    opts: { revoked?: number | null; userId?: string } = {},
   ) =>
     sqlite
       .prepare(
@@ -155,7 +166,7 @@ function setup(
         createHash('sha256').update(`access-${id}`).digest('base64url'),
         clientId,
         sessionId,
-        USER_ID,
+        opts.userId ?? USER_ID,
         now + 3_600_000,
         now,
         JSON.stringify(['openid']),
@@ -165,7 +176,7 @@ function setup(
     id: string,
     sessionId: string,
     clientId: string,
-    opts: { scopes?: string[]; revoked?: number | null } = {},
+    opts: { scopes?: string[]; revoked?: number | null; userId?: string } = {},
   ) =>
     sqlite
       .prepare(
@@ -176,7 +187,7 @@ function setup(
         createHash('sha256').update(`refresh-${id}`).digest('base64url'),
         clientId,
         sessionId,
-        USER_ID,
+        opts.userId ?? USER_ID,
         now + 3_600_000,
         now,
         JSON.stringify(opts.scopes ?? ['openid']),
@@ -184,6 +195,7 @@ function setup(
       )
   return {
     sqlite,
+    database,
     auth,
     pending,
     delivery,
@@ -226,11 +238,7 @@ it('deletes all sessions and notifies only the 25 most recent', async () => {
   for (let i = 0; i < 101; i++) expect((await userinfo(i)).status).toBe(401)
   expect(delivery).toHaveBeenCalledTimes(25)
   expect(sessionCountsAtDelivery).toEqual(Array(25).fill(0))
-  const sessions = delivery.mock.calls.map(([, options]) => {
-    const token = new URLSearchParams(options?.body as string).get('logout_token')
-    return decodeJwt(token as string).sid
-  })
-  expect(new Set(sessions)).toEqual(
+  expect(new Set(notifiedSessions(delivery))).toEqual(
     new Set(Array.from({ length: 25 }, (_, i) => `session-${i + 76}`)),
   )
 })
@@ -818,4 +826,213 @@ it('bounds returned refresh rows when most tokens are revoked', async () => {
   await endOidcUserSessions(auth, USER_ID)
   await Promise.all(pending)
   expect(tokenPlanRows()).toBeLessThan(10)
+})
+
+async function setupPasswordChange() {
+  const fixture = setup()
+  const { auth, sqlite, addClient, addToken, addRefresh } = fixture
+  const signup = await request(auth, '/api/auth/sign-up/email', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', origin: ORIGIN },
+    body: JSON.stringify({
+      name: 'Example User',
+      email: 'user@example.test',
+      password: PASSWORD,
+    }),
+  })
+  expect(signup.status).toBe(200)
+  const { user } = (await signup.json()) as { user: { id: string } }
+  const getSession = (cookie: string) =>
+    request(auth, '/api/auth/get-session', { headers: { cookie } })
+  const sessionId = async (cookie: string) => {
+    const response = await getSession(cookie)
+    expect(response.ok).toBe(true)
+    const { session } = (await response.json()) as { session: { id: string } }
+    return session.id
+  }
+  const keepCookie = cookies(signup)
+  const keepId = await sessionId(keepCookie)
+  const signIn = await login(auth)
+  expect(signIn.status).toBe(200)
+  const otherId = await sessionId(cookies(signIn))
+  expect(otherId).not.toBe(keepId)
+
+  addClient('client')
+  for (const id of [keepId, otherId]) {
+    addToken(`access-${id}`, id, 'client', { userId: user.id })
+    addRefresh(`refresh-${id}`, id, 'client', { userId: user.id })
+  }
+
+  const generation = () =>
+    sqlite
+      .prepare<[string], number>('SELECT credential_generation FROM user WHERE id = ?')
+      .pluck()
+      .get(user.id)
+  const password = () =>
+    sqlite
+      .prepare('SELECT password FROM account WHERE user_id = ? AND provider_id = ?')
+      .pluck()
+      .get(user.id, 'credential')
+  const sessions = () =>
+    sqlite.prepare('SELECT id FROM session WHERE user_id = ? ORDER BY id').pluck().all(user.id)
+  const changePassword = (revokeOtherSessions?: boolean) =>
+    request(auth, '/api/auth/change-password', {
+      method: 'POST',
+      headers: { cookie: keepCookie, 'content-type': 'application/json', origin: ORIGIN },
+      body: JSON.stringify({
+        currentPassword: PASSWORD,
+        newPassword: ['new', PASSWORD].join('-'),
+        revokeOtherSessions,
+      }),
+    })
+  return {
+    ...fixture,
+    userId: user.id,
+    keepId,
+    otherId,
+    generation,
+    password,
+    sessions,
+    changePassword,
+    getKeptSession: () => getSession(keepCookie),
+  }
+}
+
+it('keeps the initiating session and notifies the other session after the password change', async () => {
+  const {
+    generation,
+    password,
+    sessions,
+    delivery,
+    pending,
+    changePassword,
+    getKeptSession,
+    keepId,
+    otherId,
+  } = await setupPasswordChange()
+  const before = generation()
+  const oldPassword = password()
+  let atDelivery:
+    | { generation: number | undefined; password: unknown; sessions: unknown[] }
+    | undefined
+  delivery.mockImplementation(async () => {
+    atDelivery = { generation: generation(), password: password(), sessions: sessions() }
+    return new Response(null, { status: 200 })
+  })
+
+  const response = await changePassword()
+  expect(response.ok).toBe(true)
+  await Promise.all(pending)
+
+  expect(notifiedClients(delivery)).toEqual(['client'])
+  expect(notifiedSessions(delivery)).toEqual([otherId])
+  expect(password()).not.toBe(oldPassword)
+  expect(atDelivery).toEqual({
+    generation: Number(before) + 1,
+    password: password(),
+    sessions: [keepId],
+  })
+  expect(sessions()).toEqual([keepId])
+  const kept = await getKeptSession()
+  expect(kept.ok).toBe(true)
+  expect(await kept.json()).toMatchObject({ session: { id: keepId } })
+})
+
+it.each([
+  { mode: 'keeping the initiating session', revoke: false },
+  { mode: 'replacing the initiating session', revoke: true },
+])(
+  'leaves sessions and notifications unchanged when a password change is refused while $mode',
+  async ({ revoke }) => {
+    const {
+      sqlite,
+      database,
+      userId,
+      generation,
+      password,
+      sessions,
+      delivery,
+      pending,
+      changePassword,
+      keepId,
+      otherId,
+    } = await setupPasswordChange()
+    const before = generation()
+    const oldPassword = password()
+    const batch = database.batch
+    vi.spyOn(database, 'batch').mockImplementationOnce(async (statements) => {
+      sqlite
+        .prepare('UPDATE user SET credential_generation = credential_generation + 1 WHERE id = ?')
+        .run(userId)
+      return batch(statements)
+    })
+
+    const response = await changePassword(revoke)
+    expect(response.status).toBe(401)
+    await Promise.all(pending)
+
+    expect(generation()).toBe(Number(before) + 1)
+    expect(password()).toBe(oldPassword)
+    expect(sessions()).toEqual([keepId, otherId].sort())
+    expect(delivery).not.toHaveBeenCalled()
+  },
+)
+
+it.each([
+  { mode: 'keeping the initiating session', revoke: false, statements: 3 },
+  { mode: 'replacing the initiating session', revoke: true, statements: 2 },
+])(
+  'sends no logout and keeps sessions when the password write fails while $mode',
+  async ({ revoke, statements }) => {
+    const { database, password, sessions, delivery, pending, changePassword, keepId, otherId } =
+      await setupPasswordChange()
+    const oldPassword = password()
+    const batch = vi.spyOn(database, 'batch').mockImplementationOnce(async () => {
+      throw new Error('D1 unavailable')
+    })
+
+    const response = await changePassword(revoke)
+    expect(response.ok).toBe(false)
+    await Promise.all(pending)
+
+    // The request's only batch is the guarded password write.
+    expect(batch).toHaveBeenCalledTimes(1)
+    expect(batch.mock.calls[0]?.[0]).toHaveLength(statements)
+    expect(password()).toBe(oldPassword)
+    expect(sessions()).toEqual([keepId, otherId].sort())
+    expect(delivery).not.toHaveBeenCalled()
+  },
+)
+
+it('replaces the initiating session and notifies both ended sessions after the password change', async () => {
+  const { sessions, delivery, pending, changePassword, keepId, otherId } =
+    await setupPasswordChange()
+
+  const response = await changePassword(true)
+  expect(response.ok).toBe(true)
+  await Promise.all(pending)
+
+  expect(notifiedSessions(delivery).sort()).toEqual([keepId, otherId].sort())
+  const remaining = sessions()
+  expect(remaining).toHaveLength(1)
+  expect(remaining).not.toContain(keepId)
+  expect(remaining).not.toContain(otherId)
+})
+
+it('ends sessions with an outdated credential stamp and notifies their client', async () => {
+  const { auth, sqlite, pending, delivery, addSession, addClient, addToken, addRefresh } = setup()
+  addClient('client')
+  for (const id of ['first', 'second']) {
+    addSession(id)
+    addToken(`access-${id}`, id, 'client')
+    addRefresh(`refresh-${id}`, id, 'client')
+  }
+  sqlite.prepare('UPDATE session SET credential_generation = -1 WHERE user_id = ?').run(USER_ID)
+
+  expect(await endOidcUserSessions(auth, USER_ID)).toEqual({ success: true, truncated: false })
+  await Promise.all(pending)
+
+  expect(notifiedClients(delivery)).toEqual(['client', 'client'])
+  expect(notifiedSessions(delivery).sort()).toEqual(['first', 'second'])
+  expect(sqlite.prepare('SELECT id FROM session WHERE user_id = ?').all(USER_ID)).toEqual([])
 })

@@ -20,12 +20,14 @@ const SESSION_COLUMNS =
 const SESSION_SOURCE = `
 FROM main."session" AS s
 JOIN main."user" AS u ON ${same('u.id', 's.user_id')}
-WHERE ${same('s.token', CREDENTIAL)}`
+WHERE ${same('s.token', CREDENTIAL)}
+  AND s.credential_generation = u.credential_generation
+  AND typeof(s.credential_generation) = 'integer'
+  AND s.credential_generation >= 0`
 const SESSION = `
 SELECT ${SESSION_COLUMNS}${SESSION_SOURCE}`
-// The generation comes from the statement that finds the session live, never from a later read.
 const ATTESTED_SESSION = `
-SELECT ${SESSION_COLUMNS}, u.credential_generation${SESSION_SOURCE}`
+SELECT ${SESSION_COLUMNS}, s.credential_generation${SESSION_SOURCE}`
 
 const KEY = `
 SELECT u.id AS subject, u.disabled, k.id AS key_id, k.organization_id AS key_org,

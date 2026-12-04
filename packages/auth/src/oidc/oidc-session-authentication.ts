@@ -34,7 +34,12 @@ export function createOidcSessionAuthentication(db: KitD1Database) {
       if (!match) return false
       const proof = await db
         .prepare(`SELECT p.method, p.authenticated_at, s.created_at, s.expires_at, s.user_id
-        FROM session s INNER JOIN oidc_session_authentication p ON p.session_id = s.id WHERE ${lookup} = ?`)
+        FROM session s INNER JOIN oidc_session_authentication p ON p.session_id = s.id
+        INNER JOIN "user" u ON u.id = s.user_id
+        WHERE ${lookup} = ? AND u.disabled = 0
+          AND s.credential_generation = u.credential_generation
+          AND typeof(s.credential_generation) = 'integer'
+          AND s.credential_generation >= 0`)
         .bind(match)
         .first<Proof>()
       const now = Date.now()

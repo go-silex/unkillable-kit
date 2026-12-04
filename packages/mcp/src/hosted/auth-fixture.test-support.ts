@@ -27,6 +27,7 @@ export function createAuthFixture(...users: string[]): AuthFixture {
     '0009_organization_roles_grants.sql',
     '0025_account_state.sql',
     '0029_credential_generation.sql',
+    '0032_session_credential_generation.sql',
   ]) {
     sqlite.exec(readKitSchemaSql(migration))
   }

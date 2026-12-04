@@ -47,10 +47,14 @@ describe('legacy Better Auth 1.6 account after additive 1.7 migration', () => {
 
     await insertLegacyCredential(env, await hashPassword(LEGACY_PASSWORD))
 
-    await env.DB.exec(
-      readFileSync(join(__dirname, '../migrations/0014_better_auth_1_7_additive.sql'), 'utf8'),
-    )
-    await env.DB.exec(readFileSync(join(__dirname, '../migrations/0025_account_state.sql'), 'utf8'))
+    for (const migration of [
+      '0014_better_auth_1_7_additive.sql',
+      '0025_account_state.sql',
+      '0029_credential_generation.sql',
+      '0032_session_credential_generation.sql',
+    ]) {
+      await env.DB.exec(readFileSync(join(__dirname, '../migrations', migration), 'utf8'))
+    }
 
     const row = (await env.DB.prepare(
       `SELECT issuer, account_id AS accountId FROM account WHERE id = 'acc_legacy'`,

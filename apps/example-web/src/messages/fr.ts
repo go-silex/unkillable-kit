@@ -500,7 +500,8 @@ export const fr: Messages = {
   profileSaved: 'Profil mis à jour',
   profileNameRequired: 'Le nom est requis',
   changePasswordTitle: 'Changer le mot de passe',
-  changePasswordDesc: 'Session active — pas besoin de lien e-mail.',
+  changePasswordDesc:
+    'Changer votre mot de passe ferme toutes vos autres sessions. Vous restez connecté ici.',
   changePasswordCurrent: 'Mot de passe actuel',
   changePasswordNew: 'Nouveau mot de passe',
   changePasswordConfirm: 'Confirmer',
@@ -508,7 +509,7 @@ export const fr: Messages = {
   changePasswordSuccess: 'Mot de passe mis à jour',
   changePasswordWrong: 'Mot de passe actuel incorrect',
   changePasswordReauth: 'Reconnectez-vous pour modifier le mot de passe',
-  changePasswordRevokeOthers: 'Déconnecter les autres sessions',
+  changePasswordRevokeOthers: 'Remplacer la session dans ce navigateur',
   changePasswordTooShort: 'Au moins 8 caractères',
   changePasswordMismatch: 'Les mots de passe ne correspondent pas',
   changePasswordCurrentRequired: 'Mot de passe actuel requis',

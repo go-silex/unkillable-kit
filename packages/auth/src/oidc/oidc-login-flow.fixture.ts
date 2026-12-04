@@ -47,6 +47,8 @@ async function setup(firstParty: boolean, baseURL = ORIGIN): Promise<LoginFlowFi
     '0025_account_state.sql',
     '0027_better_auth_oidc_provider.sql',
     '0028_better_auth_oidc_fresh_login.sql',
+    '0029_credential_generation.sql',
+    '0032_session_credential_generation.sql',
   ]) {
     sqlite.exec(readKitSchemaSql(migration))
   }

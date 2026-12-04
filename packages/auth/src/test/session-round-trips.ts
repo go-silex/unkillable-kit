@@ -99,9 +99,8 @@ const cases = {
     expect(Date.parse(result.session.expiresAt)).toBeGreaterThan(Date.now() + 6 * day)
   }),
   listSessions: scenario(listSessions, async (f, send) => {
-    const second = await signIn(f)
+    const other = await requireSession(f, await signIn(f))
     const current = await requireSession(f)
-    const other = await requireSession(f, second)
     const sessions = (await (await send()).json()) as Array<{ token: string }>
     const tokens = sessions.map(({ token }) => token).sort()
     expect(tokens).toEqual([current.session.token, other.session.token].sort())
@@ -121,10 +120,12 @@ const cases = {
     expect((await readSession(f))?.user.name).toBe(name)
   }),
   changePassword: scenario(passwordChangeRoute, async (f, send) => {
-    const newPassword = crypto.randomUUID()
-    const body = { currentPassword: f.credentials.password, newPassword }
+    const [{ session }, other] = await Promise.all([requireSession(f), signIn(f)])
+    const body = { currentPassword: f.credentials.password, newPassword: crypto.randomUUID() }
     expect(await (await send({ body })).json()).toMatchObject({ token: null })
-    expect(await readSession(f, await signIn(f, newPassword))).not.toBeNull()
+    expect((await requireSession(f)).session.token).toBe(session.token)
+    expect(await readSession(f, other)).toBeNull()
+    expect(await readSession(f, await signIn(f, body.newPassword))).not.toBeNull()
   }),
   changePasswordRevoke: scenario(passwordChangeRoute, async (f, send) => {
     const other = await signIn(f)
