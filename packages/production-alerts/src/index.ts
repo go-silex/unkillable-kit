@@ -1,0 +1,65 @@
+import { ConfigError } from './config'
+import { runProductionAlerts } from './run'
+
+const HEARTBEAT_GRACE_MS = 5 * 60_000
+
+export type ProductionAlertsEnv = {
+  PRODUCTION_ALERTS_CONFIG: string
+  PRODUCTION_ALERTS_CF_ACCOUNT_ID: string
+  PRODUCTION_ALERTS_CF_TOKEN: string
+  SLACK_FLINT_BOT_TOKEN: string
+  SLACK_CHANNEL_BUGS_ALERT: string
+  PRODUCTION_ALERTS_HEARTBEAT_URL: string
+}
+
+function heartbeatUrl(value: string): URL {
+  // URL parsing can normalize empty userinfo and an empty fragment away.
+  const authority = /^https:\/\/([^/?#\\]+)/i.exec(value)?.[1]
+  if (authority && !authority.includes('@') && !/[#\s\\]/.test(value)) {
+    try {
+      return new URL(value)
+    } catch {
+      // Never retain URL parser errors, which can include the secret input.
+    }
+  }
+  throw new Error('Missing or invalid PRODUCTION_ALERTS_HEARTBEAT_URL')
+}
+
+async function postHeartbeat(url: URL, deadline: number): Promise<void> {
+  const remaining = deadline - Date.now()
+  if (remaining <= 0)
+    throw new Error('Production alerts heartbeat deadline expired after evaluation')
+
+  const signal = AbortSignal.timeout(remaining)
+  let response: Response
+  try {
+    response = await fetch(url, { method: 'POST', redirect: 'error', signal })
+  } catch {
+    if (signal.aborted) throw new Error('Production alerts heartbeat timed out')
+    throw new Error('Production alerts heartbeat failed')
+  }
+  if (signal.aborted || Date.now() >= deadline)
+    throw new Error('Production alerts heartbeat timed out')
+  if (!response.ok) throw new Error('Production alerts heartbeat failed')
+}
+
+export async function scheduled(
+  { scheduledTime }: { scheduledTime: number },
+  env: ProductionAlertsEnv,
+): Promise<void> {
+  const deadline = scheduledTime + HEARTBEAT_GRACE_MS
+  const url = heartbeatUrl(env.PRODUCTION_ALERTS_HEARTBEAT_URL)
+
+  const result = await runProductionAlerts(env.PRODUCTION_ALERTS_CONFIG, env, {
+    now: new Date(scheduledTime),
+    fetch: fetch.bind(globalThis),
+    dryRun: false,
+  }).catch((error: unknown) => {
+    if (error instanceof ConfigError) throw error
+    throw new Error('Unexpected production alerts evaluation failure')
+  })
+  if (result.errors.length) {
+    throw new Error(`Production alerts evaluation failed: ${result.errors.join('; ')}`)
+  }
+  await postHeartbeat(url, deadline)
+}

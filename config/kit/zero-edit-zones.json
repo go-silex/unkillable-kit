@@ -3,6 +3,7 @@
   "description": "ADR-0009: the apps/<name>/ entries of protected_prefixes are the kit-app list (Roxabi/roxabi-boilerplate-cf#318) \u2014 every other app is a product app, and zero-edit refuses any other apps/ entry shape; kit paths under {config,scripts,docs}/kit; product under */product; root and .github/workflows kit surfaces stay on the explicit protected_files list (ADR-0009 D3); workflows are classified by the product- filename prefix or by being listed; under {config,scripts,docs} only tool_mandated_paths (exact paths an external tool fixes, each also in protected_files) are classified outside */kit and */product (ADR-0009 D1 amendment, Roxabi/roxabi-boilerplate-cf#259); bun.lock is intentionally not protected (product workspace co-ownership \u2014 see Roxabi/roxabi-boilerplate-cf#114); .dev/stack.yml is product-owned after inheritance (Roxabi/roxabi-boilerplate-cf#260) and is not on protected_files.",
   "protected_prefixes": [
     "packages/",
+    "apps/example-alerts/",
     "apps/example-api/",
     "apps/example-web/",
     "apps/starter-api/",
@@ -14,7 +15,14 @@
     ".lefthook/",
     "tooling/"
   ],
-  "omittable_apps": ["example-api", "example-web", "starter-api", "starter-web", "mcp-example"],
+  "omittable_apps": [
+    "example-alerts",
+    "example-api",
+    "example-web",
+    "starter-api",
+    "starter-web",
+    "mcp-example"
+  ],
   "protected_files": [
     "lefthook.yml",
     "package.json",

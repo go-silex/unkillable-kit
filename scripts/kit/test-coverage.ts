@@ -33,6 +33,8 @@ const COVERAGE_MEDIUM = [
   'packages/notifications',
   'packages/slack',
   'packages/changelog',
+  'packages/production-alerts',
+  'apps/example-alerts',
 ]
 const COVERAGE_LOWER = ['packages/ui', 'apps/starter-web', 'apps/example-web', 'apps/mcp-example']
 const COVERAGE_PARTITIONS = ['apps/example-api 2']

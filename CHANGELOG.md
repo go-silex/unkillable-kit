@@ -4,6 +4,10 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+- Products can opt in to a dedicated [production alerts Worker](docs/kit/observability.md#production-alerts)
+  with an external heartbeat for missed evaluations (go-silex/unkillable-kit#466).
+  Existing GitHub scheduling stays in place until the Worker is qualified and the production sender is switched.
+
 ### Documentation
 
 - Kit docs and ADRs now state what the code does where they contradicted it (go-silex/unkillable-kit#474). Agents never skip Git hooks; a human may only in an emergency with a written reason, and never deny-upstream.

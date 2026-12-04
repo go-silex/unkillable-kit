@@ -54,7 +54,14 @@ function git(dir: string, ...args: string[]) {
 
 function seedAppScopes(dir: string) {
   copy(dir, zones)
-  for (const app of ['example-api', 'example-web', 'mcp-example', 'starter-api', 'starter-web'])
+  for (const app of [
+    'example-alerts',
+    'example-api',
+    'example-web',
+    'mcp-example',
+    'starter-api',
+    'starter-web',
+  ])
     write(dir, `apps/${app}/package.json`, JSON.stringify({ name: `@fixture/${app}` }))
   mkdirSync(join(dir, 'apps/example-api/src/routes'), { recursive: true })
   mkdirSync(join(dir, 'apps/example-web/src'), { recursive: true })
@@ -74,12 +81,13 @@ function repo(dir: string, origin = 'Roxabi/roxabi-boilerplate-cf', product = fa
       '{"version":1,"upstreamCommit":"deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"}\n',
     )
   for (const file of ['package.json', 'turbo.jsonc', 'biome.json']) write(dir, file, '{}\n')
-  for (const pkg of 'core types auth db storage ui email mcp flows tasks comments notifications slack api-client i18n changelog'.split(
+  for (const pkg of 'core types auth db storage ui email mcp flows tasks comments notifications slack api-client i18n changelog production-alerts'.split(
     ' ',
   )) {
     write(dir, `packages/${pkg}/package.json`, `{"name":"@kit/${pkg}"}\n`)
   }
   for (const [app, imports] of [
+    ['example-alerts', 'production-alerts'],
     ['example-api', 'core auth db storage email flows tasks comments notifications slack'],
     ['example-web', 'ui types i18n api-client auth'],
     ['mcp-example', 'mcp'],

@@ -20,6 +20,17 @@
         "wrangler": "^4.169.0",
       },
     },
+    "apps/example-alerts": {
+      "name": "@kit/example-alerts",
+      "version": "0.0.1",
+      "dependencies": {
+        "@kit/production-alerts": "workspace:*",
+      },
+      "devDependencies": {
+        "vitest": "^5.1.2",
+        "wrangler": "^4.169.0",
+      },
+    },
     "apps/example-api": {
       "name": "@kit/example-api",
       "version": "0.0.1",
@@ -377,6 +388,13 @@
       "devDependencies": {
         "@types/better-sqlite3": "^9.6.0",
         "better-sqlite3": "^13.2.0",
+        "vitest": "^5.1.2",
+      },
+    },
+    "packages/production-alerts": {
+      "name": "@kit/production-alerts",
+      "version": "0.0.1",
+      "devDependencies": {
         "vitest": "^5.1.2",
       },
     },
@@ -825,6 +843,8 @@
 
     "@kit/email": ["@kit/email@workspace:packages/email"],
 
+    "@kit/example-alerts": ["@kit/example-alerts@workspace:apps/example-alerts"],
+
     "@kit/example-api": ["@kit/example-api@workspace:apps/example-api"],
 
     "@kit/example-web": ["@kit/example-web@workspace:apps/example-web"],
@@ -838,6 +858,8 @@
     "@kit/mcp-example": ["@kit/mcp-example@workspace:apps/mcp-example"],
 
     "@kit/notifications": ["@kit/notifications@workspace:packages/notifications"],
+
+    "@kit/production-alerts": ["@kit/production-alerts@workspace:packages/production-alerts"],
 
     "@kit/slack": ["@kit/slack@workspace:packages/slack"],
 
