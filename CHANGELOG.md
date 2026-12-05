@@ -4,10 +4,15 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+## unkillable-kit/v0.27.3 — 2026-12-05
+
 ### Documentation
 
 - The hosted MCP guide explains how Products can [budget or mock the grant write wait in tests](packages/mcp/README.md#testing-the-grant-write-wait)
   without changing runtime behavior (go-silex/unkillable-kit#499).
+- The [public-safe publication rules](CONTRIBUTING.md#public-safe-publication) now explicitly
+  exclude private Product names, their clients’ names, and private Product repository references
+  from public GitHub issues, pull requests, and comments.
 
 ### Root
 

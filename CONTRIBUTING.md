@@ -107,7 +107,7 @@ A public-safe payload:
 
 - states the defect or change in Kit terms
 - includes only a minimal sanitized reproduction
-- omits raw logs, client data, and secret values
+- omits raw logs, client data, and secret values. Client data includes the names of private Products and their clients, and any reference to a private Product repository: its `owner/repo`, a qualified issue or pull-request reference, or a link. Describe the change in Kit terms without identifying them
 - may include an App or User identifier; those identifiers are not automatically secrets
 
 Initial vulnerability reports go only to the email in [SECURITY.md](SECURITY.md). A later public mention follows that file.
