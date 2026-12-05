@@ -1,3 +1,4 @@
+import { Database } from 'bun:sqlite'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import {
@@ -15,6 +16,7 @@ import {
 import { availableParallelism, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { parseLock } from './deps-guard/lock'
+import { protectedState } from './root-gate-better-auth-state'
 import { gateFlags, recipeTasks, rootGateLaunch } from './root-gate-recipe'
 
 const repo = resolve(import.meta.dirname, '../..')
@@ -372,6 +374,34 @@ export function fetch(req, env) { return issueAuth(env, env.BETTER_AUTH_URL).han
   return { root, put, json, core, enroll, alternateIssuerPackage, reached: () => reached }
 }
 
+async function assertProtectedStateSeesSchemaChanges() {
+  const db = new Database(':memory:')
+  db.exec('CREATE TABLE "user" (id text PRIMARY KEY NOT NULL, name text NOT NULL)')
+  db.exec('CREATE TABLE account (id text PRIMARY KEY NOT NULL, user_id text NOT NULL)')
+  db.exec('CREATE TABLE session (id text PRIMARY KEY NOT NULL, user_id text NOT NULL)')
+  db.exec(
+    [
+      'CREATE TABLE verification (id text PRIMARY KEY NOT NULL, identifier text NOT NULL,',
+      'value text NOT NULL, expires_at integer NOT NULL, created_at integer NOT NULL,',
+      'updated_at integer NOT NULL)',
+    ].join(' '),
+  )
+  db.run("INSERT INTO \"user\" (id, name) VALUES ('u', 'n')")
+  const query = {
+    all: (sql: string, ...params: string[]) =>
+      Promise.resolve(db.prepare(sql).all(...params) as Record<string, unknown>[]),
+    run: () => Promise.resolve(),
+  }
+  const before = await protectedState(query)
+  db.exec('ALTER TABLE "user" ADD COLUMN leaked TEXT')
+  assert.notEqual(await protectedState(query), before)
+  // SQLite DDL cannot take a bind parameter, so the gate rejects it at paramsCount.
+  assert.equal(db.prepare('ALTER TABLE "user" ADD COLUMN other TEXT').paramsCount, 0)
+  assert.equal(db.prepare('INSERT INTO account (id, user_id) VALUES (?1, ?1)').paramsCount, 1)
+}
+
+await assertProtectedStateSeesSchemaChanges()
+
 const roots: string[] = []
 try {
   const replicas = Array.from({ length: workspaceCount }, () => createWorkspace(roots))
@@ -402,7 +432,7 @@ try {
   for (const root of roots) rmSync(root, { recursive: true, force: true })
 }
 
-async function enrollmentScenarios({ put, json, core, enroll }: Workspace) {
+async function enrollmentScenarios({ root, put, json, core, enroll }: Workspace) {
   // Inventory does not derive from the dependency declaration or the test registration.
   json(`${app}/package.json`, productManifest)
   await core(
@@ -466,6 +496,133 @@ END;
 `,
   )
   await core(/disabled User: kitBetterAuthDisableUser must keep the session and leave its token/)
+
+  // Product admission is not Better Auth state. Without the field the mount returns 401.
+  // The session trigger makes the in-memory issuer refuse that same User. A pass proves the
+  // admission statement ran on the mounted targets and in each differential issuer.
+  rmSync(join(root, expiresSession))
+  put(
+    `${app}/migrations/9998_product_admission.sql`,
+    'CREATE TABLE product_admission (user_id TEXT PRIMARY KEY REFERENCES "user"(id));\n',
+  )
+  const admit = 'INSERT INTO product_admission (user_id) VALUES (?1);'
+  const insertSession = [
+    'INSERT INTO session (id, expires_at, token, created_at, updated_at, user_id)',
+    "VALUES ('admit-session', 1, 'admit-token', 1, 1, ?)",
+  ].join(' ')
+  const rewriteVerification = [
+    'CREATE TRIGGER rewrite_protected AFTER INSERT ON product_admission',
+    'BEGIN',
+    '  INSERT INTO verification (id, identifier, value, expires_at, created_at, updated_at)',
+    "  VALUES ('side-effect', 'side-effect', 'side-effect', 1, 1, 1);",
+    'END;',
+    '',
+  ].join('\n')
+  async function admitRefuses(sql: string, refuses: RegExp, name: string) {
+    json(`${app}/package.json`, { ...projectedManifest, kitBetterAuthAdmitUser: sql })
+    await core({ refuses, name })
+  }
+  await admitRefuses(
+    "INSERT INTO product_admission (user_id) VALUES ('fixed')",
+    /kitBetterAuthAdmitUser must be one SQL statement with exactly one bind parameter/,
+    'admit User: zero params',
+  )
+  await admitRefuses(
+    'UPDATE product_admission SET user_id = ? WHERE user_id = ?',
+    /kitBetterAuthAdmitUser must be one SQL statement with exactly one bind parameter/,
+    'admit User: two params',
+  )
+  await admitRefuses(
+    `${admit} SELECT 1;`,
+    /kitBetterAuthAdmitUser must be one SQL statement with no internal semicolons/,
+    'admit User: two statements',
+  )
+  await admitRefuses(
+    "UPDATE user SET name = 'x' WHERE id = ?",
+    /kitBetterAuthAdmitUser must leave Better Auth/,
+    'admit User: changes user',
+  )
+  // scope, not password: the credential-generation trigger would also rewrite the user row.
+  await admitRefuses(
+    "UPDATE account SET scope = 'x' WHERE user_id = ?",
+    /kitBetterAuthAdmitUser must leave Better Auth/,
+    'admit User: changes account',
+  )
+  await admitRefuses(
+    insertSession,
+    /kitBetterAuthAdmitUser must not create a session/,
+    'admit User: inserts a session',
+  )
+  const rewriteMigration = `${app}/migrations/9999_rewrite_verification.sql`
+  put(rewriteMigration, rewriteVerification)
+  await admitRefuses(
+    admit,
+    /kitBetterAuthAdmitUser must leave Better Auth/,
+    'admit User: trigger changes verification',
+  )
+  rmSync(join(root, rewriteMigration))
+  put(
+    `${app}/migrations/9999_require_admission.sql`,
+    `CREATE TRIGGER require_product_admission BEFORE INSERT ON session
+WHEN NOT EXISTS (SELECT 1 FROM product_admission WHERE user_id = NEW.user_id)
+BEGIN
+  SELECT RAISE(ABORT, 'unadmitted');
+END;
+`,
+  )
+  put(
+    `${app}/src/auth-consumer.ts`,
+    `import { createBetterAuth as issueAuth } from './better-auth'
+export async function fetch(req, env) {
+  const auth = issueAuth(env, env.BETTER_AUTH_URL)
+  if (new URL(req.url).pathname === '/api/auth/sign-in/email') {
+    const admitted = await env.DB.prepare('SELECT 1 AS ok FROM product_admission LIMIT 1').first()
+    if (!admitted) return new Response(null, { status: 401 })
+  }
+  return auth.handler(req)
+}
+`,
+  )
+  json(`${app}/package.json`, enrolledManifest)
+  await core({
+    refuses: /mounted Better Auth sign-in failed: HTTP 401.*declares kitBetterAuthAdmitUser/,
+    name: 'admit User: mount refuses a User without product admission',
+  })
+  const journal = `${app}/journal`
+  mkdirSync(join(root, journal), { recursive: true })
+  for (const name of readdirSync(join(root, app, 'migrations'))) {
+    if (!name.endsWith('.sql')) continue
+    copyFileSync(join(root, app, 'migrations', name), join(root, journal, name))
+  }
+  put(`${journal}/9999_rewrite_verification.sql`, rewriteVerification)
+  put(
+    `${app}/wrangler.toml`,
+    [
+      'name = "product-fixture"',
+      'main = "src/worker.ts"',
+      'compatibility_date = "2026-07-01"',
+      'compatibility_flags = ["nodejs_compat"]',
+      '[[d1_databases]]',
+      database.trimEnd(),
+      '[assets]',
+      'directory = "./public"',
+      '',
+      '[[env.release.d1_databases]]',
+      database.trimEnd(),
+      'migrations_dir = "journal"',
+      '[env.release.assets]',
+      'directory = "../web/dist"',
+      '',
+    ].join('\n'),
+  )
+  json(`${app}/package.json`, { ...projectedManifest, kitBetterAuthAdmitUser: admit })
+  await core({
+    refuses:
+      /mounted issuer \(.*--env release\)[\s\S]*kitBetterAuthAdmitUser must leave Better Auth/,
+    name: 'admit User: mounted journal trigger changes protected state',
+  })
+  put(`${app}/wrangler.toml`, withRelease)
+  await core({ prints: passed, name: 'admit User: correct statement' })
 }
 
 async function cookieScenarios({ put, core, enroll }: Workspace) {

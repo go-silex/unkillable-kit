@@ -7,6 +7,7 @@ import type { BetterAuthApp } from './root-gate-better-auth-apps'
 import { type BundleInputs, bundleWorker } from './root-gate-better-auth-build.ts'
 import { isBetterAuthServerSpecifier } from './root-gate-better-auth-entries.ts'
 import { inspectStagedModules, inspectWranglerInputs } from './root-gate-better-auth-inventory.ts'
+import { proveAdmission, type StateQuery } from './root-gate-better-auth-state.ts'
 import type { WorkerTarget } from './root-gate-better-auth-worker'
 
 export type CredentialWrites = [sql: string, values: (string | number)[]][]
@@ -25,6 +26,7 @@ export type MountedProbe = {
   email: string
   password: string
   writes: CredentialWrites
+  admitUserSql?: string
   secret: string
 }
 
@@ -322,6 +324,26 @@ function checkedMountedCookies(issuerFields: string[], mountedFields: string[]) 
   return mounted.join('; ')
 }
 
+function d1State(db: ProbeD1Database): StateQuery {
+  return {
+    all: async (sql, ...params) => {
+      const statement = params.length === 0 ? db.prepare(sql) : db.prepare(sql).bind(...params)
+      const result: unknown = await statement.all()
+      if (Array.isArray(result)) return result as Record<string, unknown>[]
+      const rows = (result as { results?: unknown }).results
+      return Array.isArray(rows) ? (rows as Record<string, unknown>[]) : []
+    },
+    run: async (sql, userId) => {
+      await db.batch([db.prepare(sql).bind(userId)])
+    },
+  }
+}
+
+async function proveMountedAdmission(db: ProbeD1Database, probe: MountedProbe) {
+  if (probe.admitUserSql === undefined) return
+  await proveAdmission(d1State(db), probe.admitUserSql, probe.userId, 'kitBetterAuthAdmitUser')
+}
+
 async function run(probe: MountedProbe) {
   const challenge = crypto.randomUUID()
   const { target } = probe
@@ -391,6 +413,7 @@ async function run(probe: MountedProbe) {
       wrangler.unstable_splitSqlQuery,
     )
     await db.batch(probe.writes.map(([sql, values]) => db.prepare(sql).bind(...values)))
+    await proveMountedAdmission(db, probe)
     const signIn = (fixtureHeaders?: Record<string, string>) =>
       worker.fetch(`${fixtureOrigin}/api/auth/sign-in/email`, {
         method: 'POST',
@@ -408,7 +431,13 @@ async function run(probe: MountedProbe) {
         error?: { message?: string }
       } | null
       const reason = body?.error?.message === 'Origin not allowed' ? ' (Origin not allowed)' : ''
-      throw new Error(`mounted Better Auth sign-in failed: HTTP ${response.status}${reason}`)
+      const admit =
+        response.status === 401 || response.status === 403
+          ? '; an App which admits Users through product state declares kitBetterAuthAdmitUser'
+          : ''
+      throw new Error(
+        `mounted Better Auth sign-in failed: HTTP ${response.status}${reason}${admit}`,
+      )
     }
     await response.arrayBuffer()
     const sessions = await db.prepare('SELECT id, user_id, token FROM session').all<{

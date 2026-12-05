@@ -10,6 +10,7 @@ import { createSqliteD1, type SqliteD1 } from '../../packages/db/src/test/sqlite
 import type { BetterAuthApp } from './root-gate-better-auth-apps'
 import type { CredentialWrites, MountedProbe } from './root-gate-better-auth-probe'
 import { kitFactory } from './root-gate-better-auth-source'
+import { proveAdmission, type StateQuery } from './root-gate-better-auth-state'
 
 const secret = crypto.randomUUID()
 const wrongSecret = crypto.randomUUID()
@@ -122,6 +123,77 @@ function seedCredential(sqlite: Database, passwordHash: string) {
   return userId
 }
 
+function sqliteState(db: Database): StateQuery {
+  return {
+    all: (sql, ...params) =>
+      Promise.resolve(db.prepare(sql).all(...params) as Record<string, unknown>[]),
+    run: (sql, userId) => {
+      db.prepare(sql).run(userId)
+      return Promise.resolve()
+    },
+  }
+}
+
+function readMigrations(appDir: string) {
+  const migrations = join(appDir, 'migrations')
+  return readdirSync(migrations)
+    .filter((name) => name.endsWith('.sql'))
+    .sort()
+    .map((name) => readFileSync(join(migrations, name), 'utf8'))
+}
+
+function rejectAdmitShape(db: Database, sql: string, prefix: string) {
+  assert.ok(
+    !sql.trim().replace(/;$/, '').includes(';'),
+    `${prefix} must be one SQL statement with no internal semicolons`,
+  )
+  // paramsCount is the bind-parameter count. Repeated ?1 is one parameter; this is not a tokenizer.
+  let paramsCount: number
+  try {
+    paramsCount = db.prepare(sql).paramsCount
+  } catch (cause) {
+    const detail = cause instanceof Error ? cause.message : String(cause)
+    throw new Error(`${prefix} failed (${detail})`)
+  }
+  assert.equal(
+    paramsCount,
+    1,
+    prefix +
+      ' must be one SQL statement with exactly one bind parameter, bound to the fixture User id',
+  )
+}
+
+async function proveAdmitUser(
+  app: BetterAuthApp,
+  passwordHash: string,
+  migrationSql: readonly string[],
+) {
+  const sql = app.admitUserSql
+  if (sql === undefined) return
+  const prefix = `${app.workspace}: kitBetterAuthAdmitUser`
+  using db = new Database(':memory:')
+  db.exec('PRAGMA foreign_keys = ON')
+  for (const migration of migrationSql) db.exec(migration)
+  const userId = seedCredential(db, passwordHash)
+  rejectAdmitShape(db, sql, prefix)
+  await proveAdmission(sqliteState(db), sql, userId, prefix)
+}
+
+async function proveConfiguredAdmission(app: BetterAuthApp, passwordHash: string) {
+  if (app.admitUserSql === undefined) return
+  await proveAdmitUser(app, passwordHash, readMigrations(app.dir))
+}
+
+async function admitSeededUser(app: BetterAuthApp, issuer: Database, userId: string) {
+  if (app.admitUserSql === undefined) return
+  await proveAdmission(
+    sqliteState(issuer),
+    app.admitUserSql,
+    userId,
+    `${app.workspace}: kitBetterAuthAdmitUser`,
+  )
+}
+
 async function issue(auth: KitBetterAuth, sqlite: Database, profile: Profile, userId: string) {
   const response = await auth.handler(
     new Request(`${origin}/api/auth/sign-in/email`, {
@@ -195,6 +267,7 @@ function proveMountedIssuer(
         password,
         secret,
         ...credentialWrites(passwordHash),
+        admitUserSql: app.admitUserSql,
       }
       const result = Bun.spawnSync(
         [node, join(import.meta.dirname, 'root-gate-better-auth-probe.ts')],
@@ -238,12 +311,9 @@ export async function runBetterAuthDifferential(app: BetterAuthApp, compileCache
     pathToFileURL(cryptoPath).href
   )
   const passwordHash = await hashPassword(password)
+  await proveConfiguredAdmission(app, passwordHash)
   proveMountedIssuer(app, snapshotPath, passwordHash, compileCache)
-  const migrations = join(app.dir, 'migrations')
-  const migrationSql = readdirSync(migrations)
-    .filter((name) => name.endsWith('.sql'))
-    .sort()
-    .map((name) => readFileSync(join(migrations, name), 'utf8'))
+  const migrationSql = readMigrations(app.dir)
 
   for (const profile of [
     { logical: 'kit_session', secure: false, remember: true },
@@ -256,6 +326,7 @@ export async function runBetterAuthDifferential(app: BetterAuthApp, compileCache
     issuer.exec('PRAGMA foreign_keys = ON')
     for (const sql of migrationSql) issuer.exec(sql)
     const userId = seedCredential(issuer, passwordHash)
+    await admitSeededUser(app, issuer, userId)
     const { auth } = fixtureApp(create, issuer, profile)
     const { wire, session, dontRemember, identity } = await issue(auth, issuer, profile, userId)
     const image = issuer.serialize()
