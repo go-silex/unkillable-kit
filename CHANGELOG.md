@@ -12,6 +12,17 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   mounted target (go-silex/unkillable-kit#503).
 - **Product action:** None, unless the App's mount admits Users through product state; then set `kitBetterAuthAdmitUser` beside `kitBetterAuth` ([enrollment](docs/kit/playbooks/migrate-request-authorization.md#enroll-shipping-better-auth-apps-in-root)).
 
+### Production alerts
+
+- The **Production alerts** GitHub workflow no longer runs on a schedule. Manual dispatch on
+  the default branch uses `PRODUCTION_ALERTS_QUALIFICATION_ENABLED` for read-only qualification;
+  it never posts to Slack or sends a heartbeat (go-silex/unkillable-kit#466).
+- **Product action:** If the effective legacy `PRODUCTION_ALERTS_ENABLED` Actions variable is
+  `true`, [put the alerts Worker into service before upgrading](docs/kit/observability.md#upgrade-from-scheduled-github-alerts)
+  or you will lose production alerts. Use the intermediate Kit pin in that procedure if your
+  Kit predates the Worker. Keep the legacy gate off after draining it; a Kit upgrade does not
+  enroll a Worker.
+
 ## unkillable-kit/v0.27.3 — 2026-12-05
 
 ### Documentation

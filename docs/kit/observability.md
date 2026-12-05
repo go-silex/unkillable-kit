@@ -189,14 +189,46 @@ database IDs, secrets, SQL, request URLs, log messages and raw provider response
    the legacy sender will lose production alerts unless its Worker is in service before
    it upgrades. Do not restore scheduled GitHub runs as an automatic fallback.
 
+### Upgrade from scheduled GitHub alerts
+
+If you still rely on the scheduled GitHub workflow, do not upgrade directly to the release
+that removes it. If your inherited version predates the dedicated Worker, first take the
+`unkillable-kit/v0.27.3` pin, which has both the Worker Package and the old sender.
+`kit-upgrade` follows `upstream/main` and cannot select a tag. On a clean Product upgrade
+branch that already shares the Kit history, fetch and verify the exact intermediate commit:
+
+```sh
+git fetch upstream refs/tags/unkillable-kit/v0.27.3 &&
+  tip=$(git rev-parse --verify 'FETCH_HEAD^{commit}') &&
+  test "$tip" = c1a25ffd5b0c7e3590a5ef34d08a4693ae836bfc
+```
+
+Stop if any command fails. Use that `$tip` in the
+[manual Kit merge procedure](./product-consumer-contract.md#pulling-kit-upgrades) instead of
+`upstream/main`: apply its credential-pin and ignored-file preflights, start the merge with
+`git -c rerere.enabled=false merge --no-ff --no-commit --no-overwrite-ignore "$tip"` (also pass
+`-X no-renames` if you declare omitted Kit Apps), and record `$tip` as `upstreamCommit` in
+`config/product/inheritance.json`. Follow the same procedure for omissions, the Product lockfile
+and `LICENSE`, validation, review and release. Do not repoint `upstream/main`.
+
+With the Worker Package available, [configure](#configure-the-product) and
+[commission the Worker and switch writers](#qualify-and-switch-writers). Only after the
+Worker is in service and the legacy writer is drained should you inherit the removal.
+Keep the effective legacy `PRODUCTION_ALERTS_ENABLED` permanently `false` or unset after
+the handoff; ensure no organization default sets it to `true`. GitHub allows
+[reruns at the original commit and ref for up to 30 days](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs).
+Removing the trigger does not rewrite those runs. When GitHub evaluates the old job's
+[`if` with the effective configuration variables](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#vars-context),
+it still checks the legacy gate, not the qualification gate. Do not replay old runs.
+
 ### Run a manual qualification
 
 After confirming the inherited **Production alerts** workflow is dispatch-only, set the
-effective `PRODUCTION_ALERTS_ENABLED` to `true` and dispatch it on the default branch.
-This variable gates only the manual job in the dispatch-only workflow; it does not
-control the Worker. Provide separate, read-only qualification credentials as Actions
-secrets (`PRODUCTION_ALERTS_CF_ACCOUNT_ID` and `PRODUCTION_ALERTS_CF_TOKEN`). The dry run
-reads telemetry with no live input, Slack credentials, Slack post or heartbeat.
+effective `PRODUCTION_ALERTS_QUALIFICATION_ENABLED` to `true` and dispatch it on the default
+branch. This variable gates only the new manual job and does not control the Worker. Provide
+separate, read-only qualification credentials as Actions secrets (`PRODUCTION_ALERTS_CF_ACCOUNT_ID`
+and `PRODUCTION_ALERTS_CF_TOKEN`). The dry run reads telemetry with no live input, Slack
+credentials, Slack post or heartbeat.
 
 ### Disable production alerts
 
@@ -204,8 +236,8 @@ After retirement, remove the Worker's Cron Trigger through the Product's normal 
 path (`[triggers] crons = []`). Allow disable propagation and confirm that no new
 invocations start and all in-flight invocations have ended. For an intentional pause,
 coordinate silencing the external monitor so it does not page on the planned gap;
-re-arm it and verify recovery on resumption. Setting `PRODUCTION_ALERTS_ENABLED` to
-`false` only disables manual GitHub qualification on a dispatch-only workflow.
+re-arm it and verify recovery on resumption. Set `PRODUCTION_ALERTS_QUALIFICATION_ENABLED`
+to `false` to disable manual GitHub qualification separately. Leave the legacy gate off.
 
 ### Qualify the provider reads
 

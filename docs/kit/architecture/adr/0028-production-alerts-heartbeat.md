@@ -3,7 +3,7 @@ title: 'ADR-0028 — Production alerts run on a dedicated Cron Worker watched ex
 status: accepted
 normative: true
 date: 2026-12-04
-amended: 2026-12-04
+amended: 2026-12-05
 axial: false
 related:
   - docs/kit/architecture/adr/0001-primary-axis-packages-compose-apps.md
@@ -14,6 +14,7 @@ related:
   - 'go-silex/unkillable-kit#466'
 supersedes_notes: >
   2026-12-04: Clarified the observable clock and wall-clock limit of D2.
+  2026-12-05: Kept the legacy gate off after retirement and separated the qualification opt-in in D4.
 summary: 'Dedicated production alerts Worker with bounded external heartbeat monitoring'
 ---
 
@@ -120,8 +121,10 @@ including its path, is proven redacted. Sanitized application messages alone do 
    There is only one production Slack writer; repeat posts from overlapping telemetry windows are unchanged.
 4. **Retire.** After live proof, remove `schedule` in a separate Kit change. Existing consumers coordinate their own
    handoff before inheriting that removal; a Kit upgrade is not enrollment. Keep default-branch `workflow_dispatch`
-   as a dry run with no live input, Slack post or heartbeat. It can be re-enabled for qualification once the inherited
-   workflow is dispatch-only. Do not restore scheduled runs as an automatic fallback.
+   as a dry run with no live input, Slack post or heartbeat. Opt in with
+   `PRODUCTION_ALERTS_QUALIFICATION_ENABLED` once the inherited workflow is dispatch-only. Keep the effective legacy
+   `PRODUCTION_ALERTS_ENABLED` off after the handoff so qualification does not re-arm historical runs.
+   Do not restore scheduled runs as an automatic fallback.
 
 ## Alternatives rejected
 
