@@ -5,8 +5,8 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 ## Unreleased
 
 - Hosted MCP adds about one second of latency to every successful `/token` code exchange or
-  refresh to give each grant rewrite its own KV write window for sequential clients
-  (go-silex/unkillable-kit#495).
+  refresh, spacing its grant rewrite from the next request of a client that waits for that
+  successful response (go-silex/unkillable-kit#495).
 
 ## unkillable-kit/v0.27.1 — 2026-12-05
 

@@ -273,12 +273,12 @@ eventually consistent and has no atomic compare-and-set.
   at least one second after the authorization grant write completes, on the
   [Workers I/O clock](https://developers.cloudflare.com/workers/runtime-apis/performance/).
   After a successful `/token` code exchange or refresh, the Kit waits another second on the same
-  clock before returning the tokens, so a client that waits for each response before making its
-  next request leaves a full write window between successive rewrites. The Kit arms each timer
-  only after the provider returns successfully.
-  Concurrent `/token` requests for the same grant are not spaced, and these waits do not change
-  KV propagation. A refresh can still return `invalid_grant` without issuing tokens, requiring
-  the client to authorize again.
+  clock before returning the tokens. A client that waits for that successful response before
+  sending its next request leaves a full write window after the completed rewrite. The Kit arms
+  each timer only after the provider returns successfully.
+  Errors are returned without waiting. These waits do not space concurrent `/token` requests for
+  the same grant or change KV propagation. A refresh can still return `invalid_grant` without
+  issuing tokens, requiring the client to authorize again.
 - **Revocation.** Deleting a grant from KV is not immediately final.
   [Retire hosted grants](#retire-hosted-grants) uses a separate check: admission reads the
   User's current credential generation in primary D1 at [`/mcp`](src/hosted/shell.ts) and at

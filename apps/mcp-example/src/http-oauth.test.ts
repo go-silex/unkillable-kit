@@ -1,8 +1,13 @@
 import type { AttestedMcpIdentity, McpIdentityPort } from '@kit/mcp'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createMcpWorker } from './create-mcp-worker'
 import { createTicketIdentityPort } from './identity-port'
 import type { McpExampleEnv } from './worker-env'
+
+// The Package's controlled-clock tests cover the wait; this probe exercises composition.
+vi.mock('../../../packages/mcp/src/hosted/grant-write-window', () => ({
+  waitForGrantWriteWindow: async () => {},
+}))
 
 class MemoryKv {
   private data = new Map<string, { value: string; exp?: number }>()
