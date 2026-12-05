@@ -466,10 +466,12 @@ its redirect URI, where `<auth-origin>` is the scheme and host of
 `BETTER_AUTH_URL`. Do not append `/api/auth` twice if `BETTER_AUTH_URL` already
 includes it. The App supplies client credentials from secret storage.
 
-The exact `GET /api/auth/callback/google` has its own per-address limit
-(20 requests per 15-minute window). It does not spend the budget for
-`POST /api/auth/sign-in/social` and other auth requests. If the callback
-carries a session, the usual session limit still applies. See the
+An exact Google redirect start (`POST /api/auth/sign-in/social` with
+classifiable Google JSON and no `idToken`) and the exact callback
+(`GET /api/auth/callback/google`) have separate budgets of 40 requests
+per address per 15-minute window. A start whose body exceeds 64 KiB
+still spends the ordinary address budget, as before. Requests carrying
+a session still spend the usual session budget. See the
 [auth abuse runbook](../../docs/kit/auth-abuse-response.md#better-auth-deny-by-default).
 
 In `allowedDomains` mode, supply a non-empty list of DNS domains, normalized to

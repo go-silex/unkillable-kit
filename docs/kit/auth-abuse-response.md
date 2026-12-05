@@ -40,6 +40,8 @@ no Google API call: it inserts one D1 verification row and issues a signed state
 The throttle may read a session for its separate session bucket. The callback verifies state
 before calling Google: one lookup, up to two on hash misses, expiry cleanup as applicable,
 and a delete for valid state.
+An oversized Google start can use the ordinary budget as before, so one address
+may fund up to 40 dedicated starts plus 20 ordinary charges in one window.
 
 Only exact `POST /api/auth/sign-in/email` can repay its IP charge: after admission, a 2xx/3xx
 final response issuing a new session cookie triggers one guarded D1 UPDATE in the original
