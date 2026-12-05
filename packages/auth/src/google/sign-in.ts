@@ -5,8 +5,10 @@ import type { GoogleProfile } from 'better-auth/social-providers'
 export type GoogleSignInOptions = {
   clientId: string
   clientSecret: string
-  allowedDomains: string[]
-}
+} & (
+  | { allowedDomains: string[]; anyAuthoritativeAccount?: never }
+  | { allowedDomains?: never; anyAuthoritativeAccount: true }
+)
 
 function normalizeDomain(domain: string): string | undefined {
   if (
@@ -17,6 +19,20 @@ function normalizeDomain(domain: string): string | undefined {
   )
     return undefined
   return domain.toLowerCase()
+}
+
+function isAllowedGoogleEmail(
+  email: string,
+  hd: unknown,
+  domains: Set<string>,
+  anyAuthoritativeAccount: boolean,
+) {
+  const parts = email.split('@')
+  const domain = parts[1] && normalizeDomain(parts[1])
+  if (parts.length !== 2 || !parts[0] || !domain) return false
+  if (anyAuthoritativeAccount)
+    return domain === 'gmail.com' || (typeof hd === 'string' && hd.trim().length > 0)
+  return typeof hd === 'string' && normalizeDomain(hd) === domain && domains.has(domain)
 }
 
 export function googleRedirectOnlyPlugins(enabled: boolean) {
@@ -51,13 +67,15 @@ function createGoogleSignIn(options: GoogleSignInOptions) {
     !options.clientId.trim() ||
     typeof options.clientSecret !== 'string' ||
     !options.clientSecret.trim() ||
-    !Array.isArray(options.allowedDomains) ||
-    options.allowedDomains.length === 0
+    (options.anyAuthoritativeAccount !== undefined && options.anyAuthoritativeAccount !== true) ||
+    (options.anyAuthoritativeAccount === true
+      ? options.allowedDomains !== undefined
+      : !Array.isArray(options.allowedDomains) || options.allowedDomains.length === 0)
   )
     throw new Error('Invalid Google sign-in configuration')
 
   const domains = new Set(
-    options.allowedDomains.map((domain) => {
+    (options.allowedDomains ?? []).map((domain) => {
       if (typeof domain !== 'string') throw new Error('Invalid Google sign-in domain')
       const normalized = normalizeDomain(domain.trim())
       if (!normalized) throw new Error('Invalid Google sign-in domain')
@@ -85,19 +103,17 @@ function createGoogleSignIn(options: GoogleSignInOptions) {
       if (
         claims?.email_verified !== true ||
         typeof claims.email !== 'string' ||
-        typeof claims.hd !== 'string' ||
         typeof claims.sub !== 'string' ||
         !claims.sub
       )
         return null
-      const parts = claims.email.split('@')
-      const domain = parts[1] && normalizeDomain(parts[1])
       if (
-        parts.length !== 2 ||
-        !parts[0] ||
-        !domain ||
-        normalizeDomain(claims.hd) !== domain ||
-        !domains.has(domain)
+        !isAllowedGoogleEmail(
+          claims.email,
+          claims.hd,
+          domains,
+          options.anyAuthoritativeAccount === true,
+        )
       )
         return null
       return {
@@ -138,8 +154,15 @@ export const googleAccountHooks: NonNullable<BetterAuthOptions['databaseHooks']>
   },
 }
 
+type GoogleLocalUser = {
+  email: string
+  active: boolean
+  emailVerified: boolean
+  hasCredential: boolean
+}
+
 function googleUserPolicy(
-  findUser: (id: string) => Promise<{ email: string; active: boolean } | undefined>,
+  findUser: (id: string) => Promise<GoogleLocalUser | undefined>,
 ): NonNullable<BetterAuthOptions['user']> {
   return {
     validateUserInfo: async ({ user, source }) => {
@@ -149,13 +172,17 @@ function googleUserPolicy(
       if (existing.email.toLowerCase() !== user.email?.toLowerCase()) {
         return { error: 'google_email_mismatch' }
       }
+      if (source.action === 'link-account' && !existing.emailVerified && existing.hasCredential) {
+        return { error: 'account_not_linked' }
+      }
     },
   }
 }
 
 export function googleConfiguration(
   options: GoogleSignInOptions | undefined,
-  findUser: (id: string) => Promise<{ email: string; active: boolean } | undefined>,
+  findUser: (id: string) => Promise<GoogleLocalUser | undefined>,
+  publicSignup: boolean,
 ) {
   if (options === undefined) return {}
   return {
@@ -167,7 +194,7 @@ export function googleConfiguration(
         trustedProviders: ['google'],
         allowDifferentEmails: false,
         disableImplicitLinking: false,
-        requireLocalEmailVerified: true,
+        requireLocalEmailVerified: publicSignup,
       },
       additionalFields: {
         issuer: {

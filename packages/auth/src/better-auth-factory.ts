@@ -11,7 +11,7 @@ import { isAPIError } from 'better-auth/api'
 // The minimal initializer leaves out Kysely and its migration runner; the factory supplies Drizzle.
 import { betterAuth } from 'better-auth/minimal'
 import { magicLink } from 'better-auth/plugins'
-import { eq } from 'drizzle-orm'
+import { and, eq, exists } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/d1'
 import {
   type AuthEmailOptions,
@@ -127,17 +127,35 @@ export function createBetterAuth(input: CreateBetterAuthOpts): KitBetterAuth {
   const schema = authSchema(opts)
   // drizzle-orm/d1 names the workers `D1Database` type; the public contract is `@kit/db` `KitD1Database`.
   const store = lazily(() => drizzle(opts.database as never, { schema }))
-  const googleOptions = googleConfiguration(opts.google, async (id) => {
-    const db = store()
-    const [existing] = await db
-      .select({ email: schema.user.email })
-      .from(schema.user)
-      .where(eq(schema.user.id, id))
-      .limit(1)
-      .catch(() => [])
-    const active = await isAccountActive(db, id, schema.user).catch(() => false)
-    return existing && { email: existing.email, active }
-  })
+  const googleOptions = googleConfiguration(
+    opts.google,
+    async (id) => {
+      const db = store()
+      const [existing] = await db
+        .select({
+          email: schema.user.email,
+          emailVerified: schema.user.emailVerified,
+          hasCredential: exists(
+            db
+              .select({ id: schema.account.id })
+              .from(schema.account)
+              .where(
+                and(
+                  eq(schema.account.userId, schema.user.id),
+                  eq(schema.account.providerId, 'credential'),
+                ),
+              ),
+          ),
+        })
+        .from(schema.user)
+        .where(eq(schema.user.id, id))
+        .limit(1)
+        .catch(() => [])
+      const active = await isAccountActive(db, id, schema.user).catch(() => false)
+      return existing && { ...existing, hasCredential: Boolean(existing.hasCredential), active }
+    },
+    publicSignup,
+  )
   const auth = onFirstUse((): KitBetterAuth => {
     const db = store()
     const generation = createSessionGeneration(db, schema, google)
