@@ -4,6 +4,8 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+## unkillable-kit/v0.29.0 — 2026-12-05
+
 ### Auth
 
 - Google sign-in can opt in to any Google-authoritative account instead of an
