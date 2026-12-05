@@ -73,11 +73,11 @@ successful evaluations even when the Worker cannot report its own failure.
 | Expensive D1 statement | At least 100,000 rows read **or** 250 ms on average per statement in [D1 query analytics](https://developers.cloudflare.com/d1/observability/find-expensive-queries/). The two maxima are checked separately and can come from different statements. |
 
 The default window is 20 minutes, ending two minutes before the scheduled UTC time, even if the
-Worker starts late. The GitHub adapter uses its actual start time. Multiple breaches produce one
-Slack post; no breach produces no post. A failed source does not suppress a confirmed breach
-from another read, but any failed read or unconfirmed Slack post fails the evaluation. Alerts
-and application errors omit account and database IDs, secrets, SQL, request URLs, log messages
-and raw provider responses.
+Worker starts late. The GitHub adapter uses its actual start time and only reads telemetry.
+In the Worker, multiple breaches produce one Slack post; no breach produces no post. A failed
+source does not suppress a confirmed breach from another read, but any failed read or
+unconfirmed Slack post fails the evaluation. Alerts and application errors omit account and
+database IDs, secrets, SQL, request URLs, log messages and raw provider responses.
 
 ### Configure the Product
 
@@ -141,7 +141,7 @@ and raw provider responses.
      is documented for observability, but the [SQL API prerequisites](https://developers.cloudflare.com/analytics/sql-api/get-started/#prerequisites)
      do not specify a universal grant or plan for this dataset. Do not grant Observability Write,
      Workers Editor, D1 write or general deploy access.
-   - `SLACK_FLINT_BOT_TOKEN`: `chat:write` and access to the configured channel only; no read scopes.
+   - `SLACK_FLINT_BOT_TOKEN`: for live Worker runs only; `chat:write` and access to the configured channel, no read scopes.
    - `PRODUCTION_ALERTS_HEARTBEAT_URL`: HTTPS ingestion restricted to one monitor; some services
      also allow start, fail or log pings via this URL. Do not use a project-wide key or management
      URL. Keep the whole URL, including its path, out of logs and outbound traces.
@@ -166,29 +166,46 @@ and raw provider responses.
    first expected UTC tick and its five-minute grace deadline. Allow for [Cron propagation](https://developers.cloudflare.com/workers/configuration/cron-triggers/#2-update-configuration).
    Confirm that the monitor is `up` from the receipt for **that first tick** by the deadline.
    A later ping, or only an HTTP success, does not pass enrollment. If the deadline is missed,
-   leave the legacy sender in place or restore it if it was already disabled. Observe two
+   do not switch to this Worker. If a Product still inherits scheduled GitHub runs, leave
+   the legacy sender in place or restore it if it was already disabled. Observe two
    consecutive successful evaluations and monitor receipts. Stop Cron with the monitor still
    armed, allow for disable propagation, and verify an alert from the first observed missed
    tick by its next scheduled tick. Restore Cron and verify recovery.
    For each expected tick, correlate both Cloudflare invocation reads below with the external
    monitor's state and receipt evidence. Attribute a receipt only when the controlled run
    rules out other pings, including late arrivals from earlier ticks. If the receipt cannot
-   be attributed, commissioning is unverified; keep the legacy sender.
-3. **Switch.** After commissioning, set the effective legacy `PRODUCTION_ALERTS_ENABLED` to
-   `false`. Deleting a repository variable can expose an organization default of `true`.
-   Before changing the Worker's Slack destination to production, verify all pending, queued
-   or running legacy workflow runs and jobs are terminal. Keep Cron and the monitor in place.
+   be attributed, commissioning is unverified; do not switch to this Worker.
+3. **Switch.** After commissioning, if the Product still inherits the legacy schedule, switch
+   **before** inheriting its removal: set the effective legacy `PRODUCTION_ALERTS_ENABLED` to
+   `false` (deleting a repository variable can expose an organization default of `true`) and
+   verify all pending, queued or running legacy workflow runs and jobs are terminal.
+   Then switch the Worker's Slack destination to production. Keep Cron and the monitor in place.
    Verify the first production receipts and Slack posting using controlled evidence; a heartbeat
-   does not verify the Slack destination. Do not replay old scheduled runs. If rolling back before
-   retirement, stop and drain production Worker writes before re-enabling the legacy sender.
-4. **Retire.** Leave the inherited schedule in place until live proof. It is removed in a
-   separate Kit change; coordinate each consumer's switch before inheriting that removal. The
-   default-branch **Production alerts** manual dispatch stays a dry run: it reads telemetry
-   but never posts to Slack or sends a heartbeat. The inherited job currently requires the
-   effective `PRODUCTION_ALERTS_ENABLED` to be `true` for both triggers. Do not turn the
-   schedule back on to run a dry check after switching. The GitHub qualification credentials
-   are separate and never include the heartbeat URL. Once the inherited workflow is
-   dispatch-only, it can be re-enabled for qualification without restarting the legacy writer.
+   does not verify the Slack destination. Do not replay old scheduled runs. On a Product still
+   carrying the legacy schedule, stop and drain production Worker writes before re-enabling
+   the legacy sender during a pre-retirement rollback.
+4. **Retire.** The Kit removed the GitHub schedule after live verification, in a separate
+   change. Inheriting that change does not enroll a Worker. A Product that still relies on
+   the legacy sender will lose production alerts unless its Worker is in service before
+   it upgrades. Do not restore scheduled GitHub runs as an automatic fallback.
+
+### Run a manual qualification
+
+After confirming the inherited **Production alerts** workflow is dispatch-only, set the
+effective `PRODUCTION_ALERTS_ENABLED` to `true` and dispatch it on the default branch.
+This variable gates only the manual job in the dispatch-only workflow; it does not
+control the Worker. Provide separate, read-only qualification credentials as Actions
+secrets (`PRODUCTION_ALERTS_CF_ACCOUNT_ID` and `PRODUCTION_ALERTS_CF_TOKEN`). The dry run
+reads telemetry with no live input, Slack credentials, Slack post or heartbeat.
+
+### Disable production alerts
+
+After retirement, remove the Worker's Cron Trigger through the Product's normal release
+path (`[triggers] crons = []`). Allow disable propagation and confirm that no new
+invocations start and all in-flight invocations have ended. For an intentional pause,
+coordinate silencing the external monitor so it does not page on the planned gap;
+re-arm it and verify recovery on resumption. Setting `PRODUCTION_ALERTS_ENABLED` to
+`false` only disables manual GitHub qualification on a dispatch-only workflow.
 
 ### Qualify the provider reads
 
@@ -267,11 +284,9 @@ The evaluator does not silently substitute this weaker signal.
   Its rows can be absent and `sum.requests` can be extrapolated; neither that dataset nor
   `workersInvocationsScheduled` alone proves a missed tick, and the adaptive count is not
   an exact invocation count.
-- While the legacy schedule is enabled, one `ubuntu-slim` job every 15 minutes is 2,880
-  starts per 30 days, or $5.76 at the [listed $0.002/minute](https://docs.github.com/en/billing/reference/actions-runner-pricing)
-  for billable usage if each job rounds to one minute. GitHub scheduling can be delayed,
-  skipped or disabled. Overlap allows some delay, not unlimited catch-up; either writer can
-  repeat a breach from overlapping windows. There is no stored cursor, cooldown or delivery retry.
+- GitHub uses runner minutes only for enabled manual qualifications, not on a recurring
+  schedule. The Worker can repeat a breach from overlapping windows. There is no stored
+  cursor, cooldown or delivery retry.
 - Logs can be sampled, truncated or absent, and catch paths can hide a D1 error. The HTTP
   signal requires Workers Logs and invocation logs; full head sampling provides the most
   coverage. Requests rejected before the Worker, and logs outside its retention, are not seen.

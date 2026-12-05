@@ -3,21 +3,15 @@ import { runProductionAlerts } from '../../packages/production-alerts/src/run'
 import { readConfigFile } from './production-alerts-config'
 
 try {
-  const dryRun = process.env.GITHUB_EVENT_NAME === 'workflow_dispatch'
   const result = await runProductionAlerts(readConfigFile(), process.env, {
     now: new Date(),
     fetch,
-    dryRun,
+    dryRun: true,
   })
   for (const error of result.errors) console.error(`::error title=Production alerts::${error}`)
   if (result.errors.length) process.exitCode = 1
-  const delivery = result.posted
-    ? 'posted to Slack'
-    : dryRun
-      ? 'dry run; no Slack post'
-      : 'no Slack post'
   console.log(
-    `Production alerts: ${result.signalCount} signal(s) from ${result.checked} configured target(s); ${delivery}.`,
+    `Production alerts: ${result.signalCount} signal(s) from ${result.checked} configured target(s); dry run; no Slack post.`,
   )
 } catch (error) {
   const message = error instanceof ConfigError ? error.message : 'unexpected monitoring failure'

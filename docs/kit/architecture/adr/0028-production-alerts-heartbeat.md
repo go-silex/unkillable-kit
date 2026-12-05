@@ -21,7 +21,8 @@ summary: 'Dedicated production alerts Worker with bounded external heartbeat mon
 
 ## Context
 
-The inherited GitHub workflow posts production alerts only on `schedule`; a manual dispatch is a dry run.
+Before retirement, the inherited GitHub workflow posted production alerts only on `schedule`;
+a manual dispatch was a dry run.
 The [corrected observation](https://github.com/go-silex/unkillable-kit/issues/466#issuecomment-7408007809)
 puts the first Kit tick about 15 hours after registration, without establishing the cause.
 The evaluator polls a rolling window with no cursor; silence cannot distinguish a clean result from a missed evaluation.
@@ -83,7 +84,9 @@ record for every evaluation.
 
 ### D3 — Narrow runtime credentials
 
-Provision these secrets only on the dedicated Worker, per Deployment; the manual GitHub dry run retains its separate qualification credentials and never receives the heartbeat URL.
+Provision the live credentials only on the dedicated Worker, per Deployment. The manual
+GitHub dry run uses separate read-only Analytics credentials; it does not require the
+Slack token or channel and never receives the heartbeat URL.
 
 | Worker secret                                                               | Scope                                                                                                                                                                                                                              |
 | --------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

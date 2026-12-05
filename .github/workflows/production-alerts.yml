@@ -1,9 +1,6 @@
 name: Production alerts
 
 on:
-  schedule:
-    # Avoid the start of the hour; keep the poll off the request path.
-    - cron: "7,22,37,52 * * * *"
   workflow_dispatch:
 
 permissions:
@@ -15,7 +12,7 @@ concurrency:
 
 jobs:
   monitor:
-    # A disabled Product and the Kit itself reserve no runner minutes.
+    # Opt in to manual qualification on the default branch only.
     if: vars.PRODUCTION_ALERTS_ENABLED == 'true' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-slim
     timeout-minutes: 3
@@ -39,6 +36,4 @@ jobs:
         env:
           PRODUCTION_ALERTS_CF_ACCOUNT_ID: ${{ secrets.PRODUCTION_ALERTS_CF_ACCOUNT_ID }}
           PRODUCTION_ALERTS_CF_TOKEN: ${{ secrets.PRODUCTION_ALERTS_CF_TOKEN }}
-          SLACK_FLINT_BOT_TOKEN: ${{ secrets.SLACK_FLINT_BOT_TOKEN }}
-          SLACK_CHANNEL_BUGS_ALERT: ${{ vars.SLACK_CHANNEL_BUGS_ALERT }}
         run: bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install scripts/kit/production-alerts.ts

@@ -16,17 +16,23 @@ const settings = {
   },
   thresholds: { http5xx: 2 },
 }
-const heartbeat = 'https://monitor.example.test/synthetic-inbox'
 const bindings = {
-  GITHUB_EVENT_NAME: 'workflow_dispatch',
   PRODUCTION_ALERTS_CF_ACCOUNT_ID: 'a'.repeat(32),
   PRODUCTION_ALERTS_CF_TOKEN: ['fixture', 'analytics'].join(':'),
+}
+const legacyBindings = {
+  ...bindings,
+  GITHUB_EVENT_NAME: 'schedule',
   SLACK_FLINT_BOT_TOKEN: ['fixture', 'slack'].join(':'),
   SLACK_CHANNEL_BUGS_ALERT: 'C123456789',
-  PRODUCTION_ALERTS_HEARTBEAT_URL: heartbeat,
+  PRODUCTION_ALERTS_HEARTBEAT_URL: 'https://monitor.example.test/synthetic-inbox',
 }
 
-function command(entry: 'production-alerts' | 'production-alerts-config', ...args: string[]) {
+function command(
+  entry: 'production-alerts' | 'production-alerts-config',
+  args: string[] = [],
+  env: NodeJS.ProcessEnv = bindings,
+) {
   const result = spawnSync(
     process.execPath,
     [
@@ -38,7 +44,7 @@ function command(entry: 'production-alerts' | 'production-alerts-config', ...arg
       `scripts/kit/${entry}.ts`,
       ...args,
     ],
-    { cwd: fixture, env: bindings, encoding: 'utf8', timeout: 3_000 },
+    { cwd: fixture, env, encoding: 'utf8', timeout: 3_000 },
   )
   if (result.error) throw result.error
   assert.equal(result.signal, null)
@@ -83,16 +89,23 @@ try {
     stdout: `${JSON.stringify(settings)}\n`,
     stderr: '',
   })
-  assert.deepEqual(command('production-alerts-config', '--unused'), {
+  assert.deepEqual(command('production-alerts-config', ['--unused']), {
     status: 1,
     stdout: '',
     stderr: 'Production alerts config takes no arguments\n',
   })
-  assert.deepEqual(command('production-alerts'), {
-    status: 0,
-    stdout: 'Production alerts: 1 signal(s) from 2 configured target(s); dry run; no Slack post.\n',
-    stderr: 'observed request https://api.cloudflare.com\n'.repeat(4),
-  })
+  for (const env of [legacyBindings, { ...bindings, GITHUB_EVENT_NAME: 'workflow_dispatch' }]) {
+    assert.deepEqual(
+      command('production-alerts', [], env),
+      {
+        status: 0,
+        stdout:
+          'Production alerts: 1 signal(s) from 2 configured target(s); dry run; no Slack post.\n',
+        stderr: 'observed request https://api.cloudflare.com\n'.repeat(4),
+      },
+      env.GITHUB_EVENT_NAME,
+    )
+  }
 
   writeFileSync(config, JSON.stringify({ ...settings, thresholds: { http5xx: 0 } }))
   const invalidThreshold = 'thresholds.http5xx must be an integer from 1 to 1000000\n'

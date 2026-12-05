@@ -4,6 +4,14 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+- The **Production alerts** GitHub workflow no longer runs on a schedule. Manual dispatch on
+  the default branch only reads telemetry; it never posts to Slack or sends a heartbeat
+  (go-silex/unkillable-kit#466).
+- **Product action:** If the effective `PRODUCTION_ALERTS_ENABLED` Actions variable is `true`,
+  put the [production alerts Worker into service](docs/kit/observability.md#qualify-and-switch-writers)
+  before inheriting this change or you will lose production alerts. A Kit upgrade does not
+  enroll a Worker.
+
 ## unkillable-kit/v0.27.3 — 2026-12-05
 
 ### Documentation
