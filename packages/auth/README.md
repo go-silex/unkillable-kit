@@ -439,21 +439,31 @@ checking `auth_time` cannot recover a missing password requirement.
 
 ## Google sign-in (opt-in)
 
-Pass `google: { clientId, clientSecret, allowedDomains }` to `createBetterAuth`.
-Use a Google OAuth **Web application** client and register
-`<auth-origin>/api/auth/callback/google` as its redirect URI, where
-`<auth-origin>` is the scheme and host of `BETTER_AUTH_URL`. Do not append
-`/api/auth` twice if `BETTER_AUTH_URL` already includes it. The App supplies
-the client credentials from secret storage and a non-empty list of DNS domains.
-Domains are normalized to lowercase and matched exactly. Invalid configuration
+Pass `google: { clientId, clientSecret, allowedDomains }` or
+`google: { clientId, clientSecret, anyAuthoritativeAccount: true }` to
+`createBetterAuth`. Exactly one mode is required. Use a Google OAuth **Web
+application** client and register `<auth-origin>/api/auth/callback/google` as
+its redirect URI, where `<auth-origin>` is the scheme and host of
+`BETTER_AUTH_URL`. Do not append `/api/auth` twice if `BETTER_AUTH_URL` already
+includes it. The App supplies client credentials from secret storage.
+
+In `allowedDomains` mode, supply a non-empty list of DNS domains, normalized to
+lowercase and matched exactly. The verified Google ID token must have
+`email_verified: true` and an `hd` matching both the email domain and the
+allowlist. In `anyAuthoritativeAccount` mode, the verified token must have
+`email_verified: true` and either a `gmail.com` email or a non-empty `hd` claim,
+following [Google's guidance on when Google is authoritative](https://developers.google.com/identity/sign-in/web/backend-auth).
+Third-party email addresses without `hd` are refused. Invalid configuration
 throws at construction; omit `google` to leave the provider unconfigured.
 
-Only existing users can sign in: the verified Google ID token must report
-`email_verified: true` and an `hd` matching both the email domain and the
-allowlist. Google accounts without a hosted-domain claim are refused. Google
-accounts link by the same email; first-time implicit linking requires the local
-user's email to be verified. Inactive accounts cannot open a session. Provider
-tokens are discarded before account persistence and are not logged.
+Only existing users can sign in. Accounts link by the same email. An unverified
+user who has never signed in (no linked account and no session) may link on first
+sign-in only when public sign-up is disabled; Google then verifies the local
+email. Otherwise the local email must already be verified. Linking is email-based,
+so a pending password-reset or invitation token sent to that address still works
+after the link, under the same ownership model as magic link. Inactive accounts
+cannot open a session. Provider tokens are discarded before account persistence
+and are not logged.
 
 The App owns the sign-in button and must pass its login page as Better Auth's
 `errorCallbackURL` when starting sign-in. Also configure the top-level
