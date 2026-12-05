@@ -161,7 +161,8 @@ and raw provider responses.
    the observed overdue time is `last receipt + period + grace + detection delay`.
    Passing the next-tick test does not make that timer UTC-aligned as required by D2; see
    [go-silex/unkillable-kit#489](https://github.com/go-silex/unkillable-kit/issues/489).
-2. **Commission.** Before enabling Cron with the non-production Slack destination, record the
+2. **Commission.** Use the intended monitor with no earlier pings and no other sender.
+   Before enabling Cron with the non-production Slack destination, record the
    first expected UTC tick and its five-minute grace deadline. Allow for [Cron propagation](https://developers.cloudflare.com/workers/configuration/cron-triggers/#2-update-configuration).
    Confirm that the monitor is `up` from the receipt for **that first tick** by the deadline.
    A later ping, or only an HTTP success, does not pass enrollment. If the deadline is missed,
@@ -170,8 +171,9 @@ and raw provider responses.
    armed, allow for disable propagation, and verify an alert from the first observed missed
    tick by its next scheduled tick. Restore Cron and verify recovery.
    For each expected tick, correlate both Cloudflare invocation reads below with the external
-   monitor's state and any available receipt timestamps. If the evidence cannot identify the
-   tick, record it as unverified, not missed.
+   monitor's state and receipt evidence. Attribute a receipt only when the controlled run
+   rules out other pings, including late arrivals from earlier ticks. If the receipt cannot
+   be attributed, commissioning is unverified; keep the legacy sender.
 3. **Switch.** After commissioning, set the effective legacy `PRODUCTION_ALERTS_ENABLED` to
    `false`. Deleting a repository variable can expose an organization default of `true`.
    Before changing the Worker's Slack destination to production, verify all pending, queued
@@ -211,8 +213,9 @@ record. A successful empty SQL response does not qualify a signal.
    is not supported on adaptively sampled datasets other than Workers Analytics Engine.
    On an unsampled Workers Logs result, group the same 5xx filter by `requestId` with `COUNT(*)`
    and confirm a maximum of one row per request. Match each group to a separately confirmed
-   5xx and verify the evaluator total against that same record. Mark the count-once check
-   unverified if the result is sampled or truncated, an ID is missing, or the records do not match.
+   5xx. Run the evaluator's [per-Worker 5xx query](../../packages/production-alerts/src/workers.ts)
+   over that same window and compare its total with the independent record. Mark the count-once
+   check unverified for a sampled or truncated result, a missing ID or a mismatch.
 2. **D1 overload or reset.** Confirm the grouped `message` filter counts a retained D1
    overload or reset when previous evidence is available. If there is none, mark that live
    signal unverified; local fixtures cover the documented signatures. D1 metrics do not
@@ -235,7 +238,8 @@ record. A successful empty SQL response does not qualify a signal.
    for the promise returned by the App's `scheduled` handler.
    For an invocation identified as running the Kit handler, `success` implies the heartbeat
    endpoint returned `2xx` because [`postHeartbeat`](../../packages/production-alerts/src/index.ts)
-   rejects any non-`2xx`; it does not prove which slot the monitor credited.
+   rejects any non-`2xx`. A `2xx` does not prove a recorded receipt or slot attribution:
+   some providers [return `200` for ignored pings](https://healthchecks.io/docs/http_api/#success-uuid).
 
 If Workers Logs SQL returns 403 or does not expose a compatible schema, leave the monitor
 disabled until qualified. For an independent, read-only HTTP check, operators can configure a

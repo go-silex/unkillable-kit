@@ -102,14 +102,21 @@ For Product consumers, local inheritance and a green declaration check are not e
 
 ### Cutover (once per repository)
 
-The dashboards keep building `main` until someone switches them, and a push that lands before the switch is not replayed. Order:
+Builds stay on `main` until the switch; earlier pushes are not replayed.
 
 1. Land the gate on `main`. Wait for `main`'s CI to go green.
-2. **Bootstrap** `deploy/main` at that green SHA — one that contains `scripts/kit/promote-deploy.ts`: `git push origin <green-sha>:refs/heads/deploy/main`. Until then, a branch that has never existed only logs the notice `Deploy gate not bootstrapped` (nothing is promoted, no red run). A branch that existed and was deleted is red (`Deploy branch deleted`: who, when, the last promoted SHA, and `git push origin <sha>:refs/heads/deploy/<branch>`, fast-forward). An activity lookup that fails is red too, never the notice. The dashboard branch picker only lists existing branches. Products: also `config/product/deploy-gate.json` on `main` before that SHA, and `deploy/staging` the same way.
-3. Set **Production branch = `deploy/main`** on every Workers Builds project and every Pages project (§3–4). Keep non-production builds off. Products: `deploy/staging` on the staging projects ([environments.md](./environments.md) §4).
+2. **Bootstrap** from a green SHA containing `scripts/kit/promote-deploy.ts`:
+   `git push origin <green-sha>:refs/heads/deploy/main`. A never-created branch logs
+   `Deploy gate not bootstrapped`; a deleted branch or failed lookup fails the gate
+   (see [recovery](#break-glass)). The branch picker requires an existing branch.
+   Products declare `config/product/deploy-gate.json` before the bootstrap SHA and repeat
+   the bootstrap for `deploy/staging` when applicable.
+3. In Workers Builds and Pages, set the production branch to `deploy/main` (§3–4), or
+   `deploy/staging` for [staging projects](./environments.md#4-git--wrangler--cd), with non-production builds off.
 4. Product deploy scripts (`apps/<product>-*/scripts/…`) refuse any branch but `deploy/main` / `deploy/staging` before migrate. The kit's scripts only guard the showcase.
-5. To build with updated Workers Builds settings, use the next push from the Deploy gate
-   to the configured deploy branch, not a Deploy Hook or a retry.
+5. To verify updated Workers Builds settings, use the next push from the Deploy gate that
+   passes the configured [watch paths](https://developers.cloudflare.com/workers/ci-cd/builds/build-watch-paths/#configure-paths)
+   on the deploy branch. Confirm the build starts from that push, not a Deploy Hook or retry.
 
 ### Break-glass
 
@@ -197,10 +204,12 @@ Afterwards: **CF Builds only**.
 Dashboard → **Workers & Pages** → Worker **`boilerplate-api`**.
 
 A [dashboard import](https://developers.cloudflare.com/workers/ci-cd/builds/#connect-a-new-worker)
-can deploy placeholders and build the repository's default branch
+can deploy placeholder versions and queue an initial build of the default branch
 ([go-silex/unkillable-kit#490](https://github.com/go-silex/unkillable-kit/issues/490)).
-The [branch guard](../../scripts/kit/cf-builds/require-deploy-branch.ts) refuses to deploy
-that build if it is not from the gated branch.
+Set the guarded deploy command before **Save and Deploy**: the
+[default command](https://developers.cloudflare.com/workers/ci-cd/builds/configuration/#build-settings)
+does not run the Kit guards. With the guarded command in place, the default-branch build
+cannot deploy from outside the gated branch.
 Before the first gated build of an alerts Worker, check for no routes or custom domains,
 disabled [`workers.dev`](https://developers.cloudflare.com/workers/configuration/routing/workers-dev/#disabling-workersdev),
 and disabled [Version URLs (`preview_urls`)](https://developers.cloudflare.com/workers/versions-and-deployments/version-urls/#enable-or-disable-version-urls).
@@ -211,7 +220,8 @@ and disabled [Version URLs (`preview_urls`)](https://developers.cloudflare.com/w
 - **Build variables:** `KIT_SHOWCASE_DEPLOY=1` and `SKIP_DEPENDENCY_INSTALL=1` (§4b).
 - **Watch paths** (optional): `apps/example-api/**`, `packages/**`, `scripts/kit/cf-builds/**`, `bun.lock`.
 
-`cf:showcase:deploy-api` and `cf:showcase:build-web` **refuse** without `KIT_SHOWCASE_DEPLOY=1` or outside `deploy/main`; `cf:showcase:install` has neither guard.
+`cf:showcase:deploy-api` and `cf:showcase:build-web` require `KIT_SHOWCASE_DEPLOY=1`
+and `deploy/main`; `cf:showcase:install` has neither guard.
 
 A [Deploy Hook](https://developers.cloudflare.com/workers/ci-cd/builds/deploy-hooks/)
 triggers a manual build for a branch.
