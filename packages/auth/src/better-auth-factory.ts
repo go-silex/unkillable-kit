@@ -11,7 +11,7 @@ import { isAPIError } from 'better-auth/api'
 // The minimal initializer leaves out Kysely and its migration runner; the factory supplies Drizzle.
 import { betterAuth } from 'better-auth/minimal'
 import { magicLink } from 'better-auth/plugins'
-import { and, eq, exists } from 'drizzle-orm'
+import { eq, exists, or } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/d1'
 import {
   type AuthEmailOptions,
@@ -135,24 +135,27 @@ export function createBetterAuth(input: CreateBetterAuthOpts): KitBetterAuth {
         .select({
           email: schema.user.email,
           emailVerified: schema.user.emailVerified,
-          hasCredential: exists(
-            db
-              .select({ id: schema.account.id })
-              .from(schema.account)
-              .where(
-                and(
-                  eq(schema.account.userId, schema.user.id),
-                  eq(schema.account.providerId, 'credential'),
-                ),
-              ),
-          ),
+          hasPriorAccess: or(
+            exists(
+              db
+                .select({ id: schema.account.id })
+                .from(schema.account)
+                .where(eq(schema.account.userId, schema.user.id)),
+            ),
+            exists(
+              db
+                .select({ id: schema.session.id })
+                .from(schema.session)
+                .where(eq(schema.session.userId, schema.user.id)),
+            ),
+          )!,
         })
         .from(schema.user)
         .where(eq(schema.user.id, id))
         .limit(1)
         .catch(() => [])
       const active = await isAccountActive(db, id, schema.user).catch(() => false)
-      return existing && { ...existing, hasCredential: Boolean(existing.hasCredential), active }
+      return existing && { ...existing, hasPriorAccess: Boolean(existing.hasPriorAccess), active }
     },
     publicSignup,
   )

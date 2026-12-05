@@ -296,6 +296,18 @@ describe('Google sign-in through Better Auth', () => {
       'Invalid Google sign-in configuration',
     )
   })
+  it('pins the configured mode even if the caller mutates its options', async () => {
+    const options = { ...google }
+    const { auth, sqlite } = setup({ email: 'person@gmail.com', googleOptions: options })
+    const before = snapshot(sqlite)
+    Reflect.set(options, 'anyAuthoritativeAccount', true)
+    Reflect.deleteProperty(options, 'allowedDomains')
+    googleBoundary({ email: 'person@gmail.com', email_verified: true })
+    expect((await callback(auth)).headers.get('location')).toBe(
+      `${origin}/login?error=unable_to_get_user_info`,
+    )
+    expect(snapshot(sqlite)).toEqual(before)
+  })
 
   it.each([
     ['allowlisted domains', google],
@@ -327,6 +339,58 @@ describe('Google sign-in through Better Auth', () => {
       expect(snapshot(sqlite)).toEqual(before)
     },
   )
+  it.each([
+    ['allowlist', google],
+    ['authoritative', authoritative],
+  ])(
+    'refuses unverified users with prior non-credential access in %s mode',
+    async (_label, googleOptions) => {
+      const { auth, sqlite } = setup({ verified: false, googleOptions })
+      sqlite
+        .prepare(
+          `INSERT INTO account (id, account_id, provider_id, user_id, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+        )
+        .run('other-id', 'other-subject', 'other', 'existing-user', Date.now(), Date.now())
+      const before = snapshot(sqlite)
+      googleBoundary({ email: 'person@example.test', email_verified: true, hd: 'example.test' })
+      const location = (await callback(auth)).headers.get('location')
+      expect(new URL(location!).searchParams.get('error')).toBe('account_not_linked')
+      expect(snapshot(sqlite)).toEqual(before)
+    },
+  )
+
+  it.each([
+    ['allowlist', google],
+    ['authoritative', authoritative],
+  ])('refuses unverified users with a prior session in %s mode', async (_label, googleOptions) => {
+    const { auth, sqlite } = setup({ verified: false, googleOptions })
+    sqlite
+      .prepare(
+        `INSERT INTO session (id, token, user_id, expires_at, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      )
+      .run('old-session', 'old-token', 'existing-user', Date.now() + 60000, Date.now(), Date.now())
+    const before = snapshot(sqlite)
+    googleBoundary({ email: 'person@example.test', email_verified: true, hd: 'example.test' })
+    const location = (await callback(auth)).headers.get('location')
+    expect(new URL(location!).searchParams.get('error')).toBe('account_not_linked')
+    expect(snapshot(sqlite)).toEqual(before)
+  })
+
+  it('allows a verified user with an existing session to link', async () => {
+    const { auth, sqlite } = setup()
+    sqlite
+      .prepare(
+        `INSERT INTO session (id, token, user_id, expires_at, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      )
+      .run('old-session', 'old-token', 'existing-user', Date.now() + 60000, Date.now(), Date.now())
+    googleBoundary({ email: 'person@example.test', email_verified: true, hd: 'example.test' })
+    expect((await callback(auth)).headers.get('location')).toBe(`${origin}/done`)
+    expect(rows(sqlite, 'session')).toHaveLength(2)
+    expect(rows(sqlite, 'account')).toMatchObject([{ provider_id: 'google' }])
+  })
 
   it('uses the configured login URL for missing and replayed state', async () => {
     const { auth, sqlite } = setup({ googleErrorURL })

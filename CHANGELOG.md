@@ -7,9 +7,9 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 ### Auth
 
 - Google sign-in can opt in to any Google-authoritative account instead of an
-  explicit domain allowlist. With public sign-up disabled, an unverified invited
-  user without a password can link on first sign-in in either mode
-  (go-silex/unkillable-kit#509).
+  explicit domain allowlist. With public sign-up disabled, an unverified user
+  who has never signed in (no linked account and no session) can link on first
+  sign-in in either mode (go-silex/unkillable-kit#509).
 - **Product action:** None.
 
 ## unkillable-kit/v0.28.0 — 2026-12-05

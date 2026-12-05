@@ -83,6 +83,7 @@ function createGoogleSignIn(options: GoogleSignInOptions) {
     }),
   )
   const { clientId, clientSecret } = options
+  const anyAuthoritativeAccount = options.anyAuthoritativeAccount === true
   return {
     clientId,
     clientSecret,
@@ -107,14 +108,7 @@ function createGoogleSignIn(options: GoogleSignInOptions) {
         !claims.sub
       )
         return null
-      if (
-        !isAllowedGoogleEmail(
-          claims.email,
-          claims.hd,
-          domains,
-          options.anyAuthoritativeAccount === true,
-        )
-      )
+      if (!isAllowedGoogleEmail(claims.email, claims.hd, domains, anyAuthoritativeAccount))
         return null
       return {
         user: {
@@ -158,7 +152,7 @@ type GoogleLocalUser = {
   email: string
   active: boolean
   emailVerified: boolean
-  hasCredential: boolean
+  hasPriorAccess: boolean
 }
 
 function googleUserPolicy(
@@ -172,7 +166,7 @@ function googleUserPolicy(
       if (existing.email.toLowerCase() !== user.email?.toLowerCase()) {
         return { error: 'google_email_mismatch' }
       }
-      if (source.action === 'link-account' && !existing.emailVerified && existing.hasCredential) {
+      if (source.action === 'link-account' && !existing.emailVerified && existing.hasPriorAccess) {
         return { error: 'account_not_linked' }
       }
     },
