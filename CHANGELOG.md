@@ -17,6 +17,7 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 - The **Production alerts** GitHub workflow no longer runs on a schedule. Manual dispatch on
   the default branch uses `PRODUCTION_ALERTS_QUALIFICATION_ENABLED` for read-only qualification;
   it never posts to Slack or sends a heartbeat (go-silex/unkillable-kit#466).
+  Dry runs no longer need the Slack token or channel; the live Worker still requires both.
 - **Product action:** If the effective legacy `PRODUCTION_ALERTS_ENABLED` Actions variable is
   `true`, [put the alerts Worker into service before upgrading](docs/kit/observability.md#upgrade-from-scheduled-github-alerts)
   or you will lose production alerts. Use the intermediate Kit pin in that procedure if your
