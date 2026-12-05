@@ -4,7 +4,11 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+## unkillable-kit/v0.27.1 — 2026-12-05
+
 - Secret-scan findings show the detector, location, line and verification status without the matched values.
+  Git hooks and CI fail on incomplete-scan diagnostics or unreadable finding output even when
+  TruffleHog exits successfully and no findings are reported.
 - Hosted MCP gives the authorization grant write a one-second KV write window before returning the
   code for exchange (go-silex/unkillable-kit#491).
 
