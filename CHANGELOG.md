@@ -4,6 +4,8 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+## unkillable-kit/v0.28.0 — 2026-12-05
+
 ### Root
 
 - Root's Better Auth check accepts optional `kitBetterAuthAdmitUser`: one SQL statement, run after
