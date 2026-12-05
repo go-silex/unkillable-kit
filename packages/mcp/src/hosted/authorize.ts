@@ -73,6 +73,11 @@ async function completeAs(
     if (error instanceof AuthorizationError) return authorizationErrorResponse(error, headers)
     throw error
   }
+  // The provider has finished writing the grant. Leave a full KV write window
+  // before the client can exchange the code and update the same record.
+  await new Promise<void>((resolve) => {
+    setTimeout(resolve, 1_000)
+  })
   return new Response(null, { status: 302, headers: { ...headers, location: redirectTo } })
 }
 

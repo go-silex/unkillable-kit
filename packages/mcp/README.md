@@ -268,9 +268,13 @@ except for the planned cutover or rollback. Repeat this check after any switch, 
 [Workers KV](https://developers.cloudflare.com/kv/concepts/how-kv-works/#consistency) is
 eventually consistent and has no atomic compare-and-set.
 
-- **Refresh.** Closely spaced writes to the same grant from different locations can cause a
-  refresh to return `invalid_grant`. The exchange fails closed: it issues no tokens, and the
-  client must authorize again.
+- **Refresh.** [Workers KV allows one write per second to the same key](https://developers.cloudflare.com/kv/platform/limits/).
+  To space the initial grant write and the rewrite on code exchange, the Kit waits at least
+  one second after the provider finishes authorization (and its grant write) before returning
+  the code. This wait does not change KV propagation or pace later writes: a code exchange
+  followed quickly by a refresh, or two closely spaced refreshes of the same grant, can still
+  rewrite the same key within one second. A refresh can return `invalid_grant` without issuing
+  tokens, requiring the client to authorize again.
 - **Revocation.** Deleting a grant from KV is not immediately final.
   [Retire hosted grants](#retire-hosted-grants) uses a separate check: admission reads the
   User's current credential generation in primary D1 at [`/mcp`](src/hosted/shell.ts) and at
