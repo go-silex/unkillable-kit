@@ -33,22 +33,27 @@ export const RATE_LIMIT_PURGE_AGE_MS = RATE_LIMIT_MAX_WINDOW_MS + 60 * 60 * 1000
 /** Rows one purge run deletes at most, in one statement. */
 export const RATE_LIMIT_PURGE_MAX_ROWS = 500
 
+export function rateLimitWindowStart(now: number, windowMs: number): number {
+  return Math.floor(now / windowMs) * windowMs
+}
+
 /**
  * Fail closed when `limit` hits occur within the current window for `key`.
  * Throws `AppError.rateLimited` (429) with `retryAfterSeconds` for remaining window.
  * A `windowMs` above `RATE_LIMIT_MAX_WINDOW_MS` is a configuration error (500).
+ * A caller that needs to settle this charge may supply the clock sample shared with settlement.
  */
 export async function assertRateLimit(
   db: KitRepoDb,
   key: string,
   limit: number,
   windowMs: number,
+  now = Date.now(),
 ): Promise<void> {
   if (limit < 1 || windowMs < 1 || windowMs > RATE_LIMIT_MAX_WINDOW_MS) {
     throw AppError.internal('Invalid rate limit configuration')
   }
-  const now = Date.now()
-  const windowStartMs = Math.floor(now / windowMs) * windowMs
+  const windowStartMs = rateLimitWindowStart(now, windowMs)
 
   try {
     // Lazy GC of expired windows for this key (best-effort; ignore errors).

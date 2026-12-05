@@ -29,7 +29,7 @@ export function createBetterAuthHandler(): Handler<BetterAuthHandlerEnv> {
     }
     const db = c.get('db')
     if (!db) throw AppError.internal('db not bound — withDb middleware required')
-    await throttleBetterAuthRequest(db, {
+    const settle = await throttleBetterAuthRequest(db, {
       request: c.req.raw,
       ip: clientIp(c.req),
       sessionId: async () => {
@@ -72,6 +72,8 @@ export function createBetterAuthHandler(): Handler<BetterAuthHandlerEnv> {
       }
     }
     const signIn = normalizePasswordSignInResponse(c.req.raw, res, requestId)
-    return normalizeEmailSignUpResponse(c.req.raw, signIn, requestId)
+    const response = await normalizeEmailSignUpResponse(c.req.raw, signIn, requestId)
+    await settle?.(response, auth)
+    return response
   }
 }

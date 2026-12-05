@@ -35,6 +35,25 @@ Auth or by the provider composition, surfaces on that first use: a route that ne
 instance does not fail on it. The factory requires `better-auth` and `@better-auth/core` at the same
 exact version.
 
+## Better Auth throttle
+
+Mount the Kit throttle using the [Better Auth mount contract](../../docs/kit/product-consumer-contract.md#better-auth-mount).
+`throttleBetterAuthRequest(db, input): Promise<BaThrottleSettlement | undefined>` returns
+an optional settlement `(response: Response, auth: BetterAuthLike) => Promise<void>`.
+In the same handler and request, save `const settle = await throttleBetterAuthRequest(...)`,
+then call `const response = await auth.handler(request)` and complete normal response handling.
+Call `await settle?.(response, auth)` with the final response before returning that response.
+The existing shared wrapper needs no action; ignoring settlement keeps the stricter charge.
+
+Only an exact password sign-in admitted before a 2xx/3xx response issues a new session cookie
+can repay its IP charge, never its e-mail or session charge. Settlement cannot reopen a bucket
+already full at admission. If the refund store fails, preserve the response; the Kit retains
+the charge and logs `ba_address_refund_failed`.
+
+Google redirect starts and callbacks have separate address budgets; the session budget remains
+in force. The [auth abuse runbook](../../docs/kit/auth-abuse-response.md) describes the exact
+request classification, limits and D1 operations.
+
 ## Auth e-mail rendering
 
 Products can set `emailConfig.render` on `createBetterAuth` from

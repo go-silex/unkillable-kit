@@ -233,16 +233,21 @@ a staging-train or edit `staging-pin.yml`.
 
 ### Better Auth mount
 
-The one contract for mounting Better Auth on a product Worker. ADR-0002's inject recipe, [start-product](./playbooks/start-product.md) step 8, [`deploy-cloudflare.md`](./deploy-cloudflare.md) and [`auth-abuse-response.md`](./auth-abuse-response.md) link here. `createBetterAuth` pins Better Auth's own limiter off, plugin rate-limit rules included, so a mount that skips this contract has no limiter at all.
+The contract for mounting Better Auth on a Product Worker. `createBetterAuth` pins Better Auth's own limiter off, including plugin rules: a mount that skips this contract has no limiter.
 
 1. **Schema sets `core,audit`:** fresh sync includes both. If `audit` is absent, [sync Kit schema](./kit-schema-sync.md#happy-path-greenfield) with `--modules core,audit` plus every recorded set. Apply the resulting migrations before mounting. Without `rate_limit_buckets` (shipped in `audit`), every non-exempt Better Auth request fails closed with a 500.
-2. **One route: the org deny, then the kit throttle, then the handler.** A catch-all on `/api/auth/*` tests `isBaOrganizationRoute(pathname)` from `@kit/auth` on the raw pathname first. It answers 404 there, before any budget is spent. The deny covers every path under `/api/auth/organization/`, so a route that a Better Auth upgrade adds is denied too. ADR-0003 D10: Better Auth's organization routes skip the kit's role ceiling, org-status check and audit, and the kit organization APIs replace them. Then `throttleBetterAuthRequest(db, { request, ip, sessionId })` from `@kit/auth/repos/ba-throttle`, then `auth.handler(c.req.raw)`. Reference: `apps/example-api/src/routes/auth.ts`.
+2. **One route: org deny, Kit throttle, handler.** On `/api/auth/*`, test `isBaOrganizationRoute(pathname)` from `@kit/auth` on the raw pathname first; return 404 before charging. It denies every path under `/api/auth/organization/`, including future routes. ADR-0003 D10: those routes skip the Kit role ceiling, org-status check and audit; Kit organization APIs replace them. Then call `throttleBetterAuthRequest(db, { request, ip, sessionId })` from `@kit/auth/repos/ba-throttle`, then `auth.handler(c.req.raw)`. Reference: `apps/example-api/src/routes/auth.ts`.
 3. **Inputs:**
    - `request` is `c.req.raw`. The throttle routes on its raw pathname and reads the body from a clone.
    - `ip` is `clientIp(c.req)` from `@kit/auth/repos/rate-limit`, passed as returned (`string | null`). Never template it, default it or read another header.
    - `sessionId` is a callback, `async () => { const session = await auth.api.getSession({ headers: c.req.raw.headers, query: { disableRefresh: true } }); return session?.session.id ?? null }`. It returns the verified session id. It never returns the account id, the session token or a stub: a constant drops the session bucket. `disableRefresh` leaves the session refresh to Better Auth.
 4. **No side door:** `auth.fetch`, direct `auth.api.*` calls and any other Better Auth mount do not themselves spend a budget. A product route never sends caller input directly to `auth.api.*` or `auth.fetch`. A server read with the request's own headers (`getSession`, as the throttle and the session port do) is allowed.
 5. **Kit lists and limits:** deny by default covers the address bucket. The e-mail and session-ending sets are kit lists, so a plugin endpoint that names an account by e-mail needs a kit PR. Limits are kit constants (`BA_THROTTLE_LIMIT`, `BA_THROTTLE_WINDOW_MS`): tighten them through a kit PR, or in front with a Cloudflare edge rule.
+
+After the handler and normal response handling, settle the final response before returning it
+from the same request. The shared wrapper needs no action; custom mounts use the
+[settlement signature and ordering](../../packages/auth/README.md#better-auth-throttle).
+Ignoring settlement keeps the stricter address charge.
 
 For a trusted internal operation, `throttleBetterAuthActorRequest(db, { request, actorId })` from the same repository entry point admits the synthetic Better Auth request before it is handled. The caller must authenticate the actor server-side, bind `actorId` to that verified subject, and separately enforce the operation's authorization and any confirmation. Never take actor authority from a model, request header or client assertion; this limiter authenticates nobody and must not replace the native HTTP mount above. A missing, non-string or blank actor is rejected, including for exempt reads.
 
