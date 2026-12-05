@@ -192,6 +192,14 @@ field when that fails. A configured `assets.directory` must be a non-empty path 
 to nothing yet; Root replaces it with an empty scratch directory: do not build static assets to run
 the gate.
 
+If the App admits Users through product state, set `kitBetterAuthAdmitUser` next to
+`kitBetterAuth`: one SQL statement, with no `;` inside and exactly one bind parameter for the
+fixture User ID. A repeated `?1` is one parameter. The statement may only add product state, and
+must not change any row of Better Auth `user`, `account`, `session` or `verification`, or the
+schema. Root runs it after seeding the fixture User and credential, on every fixture database,
+including each mounted target and the in-memory differential issuers. A mounted sign-in that
+returns 401 or 403 names the field.
+
 ## Update hosted MCP tools, if used
 
 - Remove `facts`, `denyFact` and `authorization.forOrganization` from `createHostedMcpWorker`.
