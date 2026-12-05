@@ -294,6 +294,21 @@ Upstream: [refresh rotation](https://github.com/cloudflare/workers-oauth-provide
 [code consumption](https://github.com/cloudflare/workers-oauth-provider/issues/420) and
 [grant deletion](https://github.com/cloudflare/workers-oauth-provider/issues/428).
 
+### Testing the grant write wait
+
+- **Keep the real wait.** Add one second to the test's timeout for each successful authorization
+  that returns a code and each successful `/token` code exchange or refresh.
+- **Mock only in tests that don't check the wait.** In a Product App's Vitest test, use `vi.mock`
+  to replace `waitForGrantWriteWindow` with an async no-op, as in the
+  [Example App test](https://github.com/go-silex/unkillable-kit/blob/2959d97d0d1e0b278ac30d7779b915b1d59f06a4/apps/mcp-example/src/http-oauth.test.ts#L7-L10).
+  The mock takes a path relative to the test file to the inherited
+  `packages/mcp/src/hosted/grant-write-window.ts`, not a subpath of `@kit/mcp/hosted`.
+  If you alias `@kit/mcp/hosted` in Vitest, point it at the same Kit source tree, not a built copy.
+  This needs no Kit edits under the [Product consumer contract](../../docs/kit/product-consumer-contract.md#zones).
+
+Keep the real wait outside these source-based tests. The Package's controlled-clock tests cover
+the wait for [authorization](src/hosted/authorize.test.ts) and for [code exchange and refresh](src/hosted/token-response.test.ts).
+
 ## Probes
 
 See [testing](../../docs/kit/testing/critical-path.md#mcp-contract-probes--non-claims) **CP-MCP-REG / SMOKE / REFUSAL / SCHEMA / BUDGET / GRANT-ADMISSION**. Consent policy, fallthrough and OAuth grant admission are tested through the public hosted handler in this package. Dogfood connect is **CP-MCP-HTTP-OAUTH** in `apps/mcp-example` (not `smoke:mcp`).
