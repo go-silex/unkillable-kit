@@ -204,12 +204,12 @@ Afterwards: **CF Builds only**.
 Dashboard → **Workers & Pages** → Worker **`boilerplate-api`**.
 
 A [dashboard import](https://developers.cloudflare.com/workers/ci-cd/builds/#connect-a-new-worker)
-can deploy placeholder versions and queue an initial build of the default branch
+can deploy placeholder versions and build the repository's default branch
 ([go-silex/unkillable-kit#490](https://github.com/go-silex/unkillable-kit/issues/490)).
-Set the guarded deploy command before **Save and Deploy**: the
-[default command](https://developers.cloudflare.com/workers/ci-cd/builds/configuration/#build-settings)
-does not run the Kit guards. With the guarded command in place, the default-branch build
-cannot deploy from outside the gated branch.
+Before **Save and Deploy**, set the guarded deploy command; the
+[default command](https://developers.cloudflare.com/workers/ci-cd/builds/configuration/) does not run Kit guards.
+Leave `WORKERS_CI_BRANCH` and `WORKERS_CI_COMMIT_SHA` unset in the project's
+[Build variables](https://developers.cloudflare.com/workers/ci-cd/builds/configuration/#default-variables) and check this before import.
 Before the first gated build of an alerts Worker, check for no routes or custom domains,
 disabled [`workers.dev`](https://developers.cloudflare.com/workers/configuration/routing/workers-dev/#disabling-workersdev),
 and disabled [Version URLs (`preview_urls`)](https://developers.cloudflare.com/workers/versions-and-deployments/version-urls/#enable-or-disable-version-urls).
@@ -220,15 +220,16 @@ and disabled [Version URLs (`preview_urls`)](https://developers.cloudflare.com/w
 - **Build variables:** `KIT_SHOWCASE_DEPLOY=1` and `SKIP_DEPENDENCY_INSTALL=1` (§4b).
 - **Watch paths** (optional): `apps/example-api/**`, `packages/**`, `scripts/kit/cf-builds/**`, `bun.lock`.
 
-`cf:showcase:deploy-api` and `cf:showcase:build-web` require `KIT_SHOWCASE_DEPLOY=1`
-and `deploy/main`; `cf:showcase:install` has neither guard.
-
+The showcase deploy and web build commands require `KIT_SHOWCASE_DEPLOY=1`; the install command has no such guard.
+For a reported `WORKERS_CI_BRANCH`, the [branch guard](../../scripts/kit/cf-builds/require-deploy-branch.ts)
+accepts only `deploy/main` after stripping a `refs/heads/` prefix.
+The [SHA guard](../../scripts/kit/cf-builds/require-deploy-sha.ts) rejects `WORKERS_CI_COMMIT_SHA`
+unless it is a full lowercase SHA matching checkout `HEAD`.
 A [Deploy Hook](https://developers.cloudflare.com/workers/ci-cd/builds/deploy-hooks/)
-triggers a manual build for a branch.
-The [documented `WORKERS_CI_COMMIT_SHA`](https://developers.cloudflare.com/workers/ci-cd/builds/configuration/#default-variables)
-is a commit hash, but a hook-triggered build supplied the branch name instead in
-[qualification](https://github.com/go-silex/unkillable-kit/issues/490).
-The [full-SHA guard](../../scripts/kit/cf-builds/require-deploy-sha.ts) rejects a branch name.
+builds a branch. In the qualification above, it supplied the branch name as the SHA and the guard refused it.
+The guards do not prove promotion. Normal provenance depends on `deploy/main` being the
+production branch and only the Deploy gate advancing it ([Cutover](#cutover-once-per-repository);
+exception: [Break-glass](#break-glass)).
 
 Leave `BUN_VERSION` unset. [Workers Builds](https://developers.cloudflare.com/workers/ci-cd/builds/build-image/#package-manager-versions)
 selects Bun from `package.json#packageManager`; use the same exact pin in the configured
