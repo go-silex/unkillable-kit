@@ -4,6 +4,13 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+### Root
+
+- Root's Better Auth check accepts optional `kitBetterAuthAdmitUser`: one SQL statement, run after
+  the fixture credential is seeded in the mounted D1 image and the in-memory differential issuers,
+  that may only add product state (go-silex/unkillable-kit#503).
+- **Product action:** None, unless the App's mount admits Users through product state; then set `kitBetterAuthAdmitUser` beside `kitBetterAuth` ([enrollment](docs/kit/playbooks/migrate-request-authorization.md#enroll-shipping-better-auth-apps-in-root)).
+
 ## unkillable-kit/v0.27.3 — 2026-12-05
 
 ### Documentation
@@ -13,13 +20,6 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 - The [public-safe publication rules](CONTRIBUTING.md#public-safe-publication) now explicitly
   exclude private Product names, their clients’ names, and private Product repository references
   from public GitHub issues, pull requests, and comments.
-
-### Root
-
-- Root's Better Auth check accepts optional `kitBetterAuthAdmitUser`: one SQL statement, run after
-  the fixture credential is seeded in the mounted D1 image and the in-memory differential issuers,
-  that may only add product state (go-silex/unkillable-kit#503).
-- **Product action:** None, unless the App's mount admits Users through product state; then set `kitBetterAuthAdmitUser` beside `kitBetterAuth` ([enrollment](docs/kit/playbooks/migrate-request-authorization.md#enroll-shipping-better-auth-apps-in-root)).
 
 ## unkillable-kit/v0.27.2 — 2026-12-05
 
