@@ -2,9 +2,11 @@ import { createBetterAuth } from '@kit/auth/factory'
 import { disableAccount, enableAccount } from '@kit/auth/repos/account-state'
 import { createDb } from '@kit/db'
 import { readKitSchemaSql } from '@kit/db/kit-schema'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import type { AuthFixture } from './auth-fixture.test-support'
 import { authorizeUrl, fixture, USER } from './oauth-fixture.test-support'
+
+vi.mock('./grant-write-window', () => ({ waitForGrantWriteWindow: async () => {} }))
 
 const ORIGIN = 'http://127.0.0.1:8787'
 const EMAIL = `${USER}@example.test`

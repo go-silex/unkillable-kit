@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { authorizeUrl, fixture, REDIRECT, USER, VERIFIER } from './oauth-fixture.test-support'
 
+vi.mock('./grant-write-window', () => ({ waitForGrantWriteWindow: async () => {} }))
+
 const CIMD = 'https://agent.example.test/client.json'
 /** Who wrote the earlier OAuth grant: this provider version, or 1.3.0, whose key metadata also carried the redirect URI. */
 const WRITERS = [

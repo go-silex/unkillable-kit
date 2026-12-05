@@ -8,6 +8,7 @@ import {
 import type { AttestedMcpIdentity, McpIdentityPort } from '../identity'
 import { clearConsentCookie, consentResponse, putConsent, readConsent, sameToken } from './consent'
 import type { ConsentPolicy, HostedMcpEnv } from './env'
+import { waitForGrantWriteWindow } from './grant-write-window'
 import { grantedScope, isUrlClientId, shouldAutoApproveConsent } from './host-policy'
 import { grantMetadata, normalizeIdentity } from './identity-props'
 import type { ResolvedConsentPresentation } from './presentation'
@@ -75,9 +76,7 @@ async function completeAs(
   }
   // The provider has finished writing the grant. Leave a full KV write window
   // before the client can exchange the code and update the same record.
-  await new Promise<void>((resolve) => {
-    setTimeout(resolve, 1_000)
-  })
+  await waitForGrantWriteWindow()
   return new Response(null, { status: 302, headers: { ...headers, location: redirectTo } })
 }
 

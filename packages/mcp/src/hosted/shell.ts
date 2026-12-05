@@ -7,6 +7,7 @@ import { accountAdmission } from './account-admission'
 import { handleAuthorize } from './authorize'
 import type { HostedMcpWorkerOptions } from './create-worker'
 import { type ConsentPolicy, type HostedMcpEnv, identityPortFor, stripOauthHelper } from './env'
+import { waitForGrantWriteWindow } from './grant-write-window'
 import {
   ACCESS_TOKEN_TTL_SECONDS,
   AUTHORIZE_PATH,
@@ -214,6 +215,8 @@ export function createHostedShell<Env extends HostedMcpEnv, AppEnv extends { Bin
     fetch(request, env, ctx, arrival) {
       const { origin, registration, refreshTokenTTL } = arrival
       const url = new URL(request.url)
+      const isTokenRequest = url.pathname === TOKEN_PATH
+      let admittedExchange = false
       const provider = new OAuthProvider<Env>({
         apiRoute: MCP_PATH,
         apiHandler,
@@ -226,7 +229,12 @@ export function createHostedShell<Env extends HostedMcpEnv, AppEnv extends { Bin
         // Custom-scheme apps stay a consent-page redirect class (ADR-0015 D5); remote http never is.
         allowPrivateUseRedirectUris: true,
         allowTokenExchangeGrant: false,
-        tokenExchangeCallback,
+        tokenExchangeCallback: isTokenRequest
+          ? async (input) => {
+              await tokenExchangeCallback(input)
+              admittedExchange = true
+            }
+          : tokenExchangeCallback,
         clientIdMetadataDocumentEnabled: true,
         scopesSupported: [MCP_SCOPE],
         requiredScopes: [MCP_SCOPE],
@@ -238,7 +246,13 @@ export function createHostedShell<Env extends HostedMcpEnv, AppEnv extends { Bin
       })
       // The library sets env.OAUTH_PROVIDER only when absent. The router's per-request copy
       // keeps the helper bound to this request's origin instead of the first one served.
-      return provider.fetch(request, env, ctx)
+      const response = provider.fetch(request, env, ctx)
+      if (!isTokenRequest) return response
+      return response.then(async (result) => {
+        // Successful issuance has finished rewriting the grant; preflight and revocation do not issue tokens.
+        if (admittedExchange && result.ok) await waitForGrantWriteWindow()
+        return result
+      })
     },
   }
 }

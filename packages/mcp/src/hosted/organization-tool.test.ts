@@ -15,6 +15,8 @@ import {
   UNKNOWN,
 } from './organization-tool.test-support'
 
+vi.mock('./grant-write-window', () => ({ waitForGrantWriteWindow: async () => {} }))
+
 function expectRefusal(reply: Reply) {
   const payload = { code: 'ORGANIZATION_ACCESS_REFUSED' }
   expect(reply.result).toEqual({
