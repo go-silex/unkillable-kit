@@ -30,9 +30,9 @@
     "fileBytes": 45618
   },
   "docs/kit/auth-abuse-response.md": {
-    "overLimitLines": 15,
-    "maxLineBytes": 881,
-    "fileBytes": 20271
+    "overLimitLines": 12,
+    "maxLineBytes": 708,
+    "fileBytes": 18530
   },
   "docs/kit/ci-app-setup.md": {
     "overLimitLines": 10,

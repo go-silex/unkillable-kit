@@ -8,11 +8,14 @@ import { assertRateLimit } from './rate-limit'
  * Deny-by-default throttle in front of the Better Auth handler, on durable D1 buckets.
  *
  * The kit limiter is the only Better Auth limiter: `createBetterAuth` pins Better Auth's own one
- * off. Every request under {@link BA_BASE_PATH} spends the address bucket except the two session
- * reads, so an endpoint Better Auth adds spends it the day it ships. The e-mail and
- * session-ending sets are kit lists: an endpoint joins them only through a kit change. Each bucket
- * allows {@link BA_THROTTLE_LIMIT} requests per {@link BA_THROTTLE_WINDOW_MS}:
- * - `ba-auth:<ip>` — every non-exempt request; {@link BA_NO_PLATFORM_IP} without a platform address.
+ * off. New endpoints spend the address bucket by default. Only the two session reads spend
+ * nothing. The exact Google GET callback has its own address-keyed bucket, charged before
+ * Better Auth handles OAuth state; starting social sign-in still spends the address bucket.
+ * The e-mail and session-ending sets change only through the kit. Each bucket allows
+ * {@link BA_THROTTLE_LIMIT} requests per {@link BA_THROTTLE_WINDOW_MS}:
+ * - `ba-auth:<ip>` — every other non-exempt HTTP request.
+ * - `ba-auth-callback:<ip>` — exact `GET /callback/google` only.
+ *   Both source buckets use {@link BA_NO_PLATFORM_IP} without a platform address.
  * - `ba-auth-email:<sha256>` — POSTs that name an account by e-mail
  *   ({@link BA_EMAIL_BUDGET_PATHS}), so rotating addresses refills neither guesses nor mail sends.
  * - `ba-auth-session:<id>` — every non-exempt request that carries a session, except the POSTs that
@@ -69,7 +72,7 @@ export type BaThrottleInput = {
   ip: string | null
   /**
    * Verified Better Auth session id of the request (`session.id` from `auth.api.getSession`), or
-   * `null`. Never the account id, never the session token. Called at most once, after the address
+   * `null`. Never the account id, never the session token. Called at most once, after the source
    * charge.
    */
   sessionId: () => Promise<string | null>
@@ -88,7 +91,9 @@ export async function throttleBetterAuthRequest(
   const { method } = input.request
   const pathname = new URL(input.request.url).pathname
   if (isBaThrottleExempt(method, pathname)) return
-  await spend(db, `ba-auth:${input.ip ?? BA_NO_PLATFORM_IP}`)
+  const isGoogleCallback = method === 'GET' && pathname === `${BA_BASE_PATH}/callback/google`
+  const source = isGoogleCallback ? 'ba-auth-callback' : 'ba-auth'
+  await spend(db, `${source}:${input.ip ?? BA_NO_PLATFORM_IP}`)
   if (method !== 'POST') {
     await spendSession(db, input)
     return
