@@ -1,21 +1,27 @@
 import { AppError } from '@kit/core'
+import { and, eq, gt, sql } from 'drizzle-orm'
 import { BA_BASE_PATH } from '../better-auth-base-path'
+import type { BetterAuthLike } from '../better-auth-port'
 import { hashApiKey } from '../keys'
+import { issuedSessionCookieName } from '../request/effective-session-cookie'
+import { parseCookie } from '../session'
+import { rateLimitBuckets } from '../tenancy-schema'
 import type { KitRepoDb } from './db-type'
-import { assertRateLimit } from './rate-limit'
+import { assertRateLimit, rateLimitWindowStart } from './rate-limit'
 
 /**
  * Deny-by-default throttle in front of the Better Auth handler, on durable D1 buckets.
  *
  * The kit limiter is the only Better Auth limiter: `createBetterAuth` pins Better Auth's own one
  * off. New endpoints spend the address bucket by default. Only the two session reads spend
- * nothing. The exact Google GET callback has its own address-keyed bucket, charged before
- * Better Auth handles OAuth state; starting social sign-in still spends the address bucket.
- * The e-mail and session-ending sets change only through the kit. Each bucket allows
- * {@link BA_THROTTLE_LIMIT} requests per {@link BA_THROTTLE_WINDOW_MS}:
- * - `ba-auth:<ip>` — every other non-exempt HTTP request.
- * - `ba-auth-callback:<ip>` — exact `GET /callback/google` only.
- *   Both source buckets use {@link BA_NO_PLATFORM_IP} without a platform address.
+ * nothing. All windows are {@link BA_THROTTLE_WINDOW_MS}; limits are {@link BA_THROTTLE_LIMIT}
+ * unless listed otherwise:
+ * - `ba-auth:<ip>` — every other non-exempt HTTP request. An exact password sign-in can repay
+ *   this charge in the same window, but only when the final response issues a new session.
+ * - `ba-auth-start:<ip>` — exact `POST /sign-in/social` for a Google redirect without `idToken`.
+ * - `ba-auth-callback:<ip>` — exact `GET /callback/google`.
+ *   Each Google bucket allows {@link BA_GOOGLE_OAUTH_LIMIT} requests before Better Auth sees
+ *   OAuth state. All three source buckets use {@link BA_NO_PLATFORM_IP} without a platform address.
  * - `ba-auth-email:<sha256>` — POSTs that name an account by e-mail
  *   ({@link BA_EMAIL_BUDGET_PATHS}), so rotating addresses refills neither guesses nor mail sends.
  * - `ba-auth-session:<id>` — every non-exempt request that carries a session, except the POSTs that
@@ -29,6 +35,7 @@ import { assertRateLimit } from './rate-limit'
  */
 
 export const BA_THROTTLE_LIMIT = 20
+export const BA_GOOGLE_OAUTH_LIMIT = 40
 export const BA_THROTTLE_WINDOW_MS = 15 * 60 * 1000
 /** Address bucket shared by every request without a platform address (off Cloudflare). */
 export const BA_NO_PLATFORM_IP = 'no-platform-ip'
@@ -59,6 +66,8 @@ export const BA_SESSION_ENDING_PATHS: Readonly<Record<string, true>> = {
 const JSON_MEDIA = /^application\/([a-z0-9.+-]*\+)?json/i
 /** RFC 5321 path limit: a longer value is no address. */
 const MAX_EMAIL_LENGTH = 254
+// Bound the work on a clone before the source charge. Larger bodies keep the ordinary budget.
+const GOOGLE_START_CLASSIFIER_BYTES = 64 * 1024
 
 /** True only for `GET` on exactly `/api/auth/get-session` or `/api/auth/ok`. */
 export function isBaThrottleExempt(method: string, pathname: string): boolean {
@@ -78,28 +87,144 @@ export type BaThrottleInput = {
   sessionId: () => Promise<string | null>
 }
 
+/** Settle once with the final response from this request's Kit Better Auth handler. */
+export type BaThrottleSettlement = (response: Response, auth: BetterAuthLike) => Promise<void>
+
 /**
  * Spend the buckets of one Better Auth request, or throw: `AppError.rateLimited` (429 with
  * `retryAfterSeconds`) on a full bucket, `AppError.validation` (400) on an e-mail-budget POST whose
  * e-mail cannot be read, `AppError.internal` (500) when D1 fails. Never lets a request through
  * on an error.
+ *
+ * When returned, call the settlement before returning the final response to the client.
+ * A Product that ignores it keeps the original charge.
  */
 export async function throttleBetterAuthRequest(
   db: KitRepoDb,
   input: BaThrottleInput,
-): Promise<void> {
+): Promise<BaThrottleSettlement | undefined> {
   const { method } = input.request
   const pathname = new URL(input.request.url).pathname
   if (isBaThrottleExempt(method, pathname)) return
-  const isGoogleCallback = method === 'GET' && pathname === `${BA_BASE_PATH}/callback/google`
-  const source = isGoogleCallback ? 'ba-auth-callback' : 'ba-auth'
-  await spend(db, `${source}:${input.ip ?? BA_NO_PLATFORM_IP}`)
-  if (method !== 'POST') {
-    await spendSession(db, input)
-    return
+  const address = input.ip ?? BA_NO_PLATFORM_IP
+  const isPost = method === 'POST'
+  let source = 'ba-auth'
+  if (method === 'GET' && pathname === `${BA_BASE_PATH}/callback/google`) {
+    source = 'ba-auth-callback'
+  } else if (
+    isPost &&
+    pathname === `${BA_BASE_PATH}/sign-in/social` &&
+    (await isGoogleRedirectStart(input.request))
+  ) {
+    source = 'ba-auth-start'
   }
-  const bare = await spendEmail(db, input.request, pathname)
-  if (BA_SESSION_ENDING_PATHS[bare] !== true) await spendSession(db, input)
+  const key = `${source}:${address}`
+  const chargedAt = isPost && pathname === `${BA_BASE_PATH}/sign-in/email` ? Date.now() : undefined
+  const limit = source === 'ba-auth' ? BA_THROTTLE_LIMIT : BA_GOOGLE_OAUTH_LIMIT
+  await assertRateLimit(db, key, limit, BA_THROTTLE_WINDOW_MS, chargedAt)
+  const endsSession =
+    isPost && BA_SESSION_ENDING_PATHS[await spendEmail(db, input.request, pathname)]
+  if (endsSession !== true) await spendSession(db, input)
+  if (chargedAt !== undefined) {
+    const window = rateLimitWindowStart(chargedAt, BA_THROTTLE_WINDOW_MS)
+    return settlePasswordSignIn(db, key, window, input.request.headers.get('cookie'))
+  }
+}
+
+async function isGoogleRedirectStart(request: Request): Promise<boolean> {
+  // Match better-call's allowed media type for this endpoint. Only positive proof moves the charge.
+  const mediaType = request.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase()
+  if (
+    mediaType !== 'application/json' ||
+    !request.body ||
+    request.bodyUsed ||
+    request.body.locked
+  ) {
+    return false
+  }
+  const reader = request.clone().body!.getReader()
+  try {
+    const decoder = new TextDecoder()
+    let text = ''
+    let bytes = 0
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      bytes += value.byteLength
+      if (bytes > GOOGLE_START_CLASSIFIER_BYTES) return false
+      text += decoder.decode(value, { stream: true })
+    }
+    const body: unknown = JSON.parse(text + decoder.decode())
+    return (
+      typeof body === 'object' &&
+      body !== null &&
+      'provider' in body &&
+      body.provider === 'google' &&
+      !('idToken' in body)
+    )
+  } catch {
+    // An unreadable clone cannot qualify for the special budget; the handler gets the original.
+    return false
+  } finally {
+    // A tee's cancellation can wait for the other branch. Do not await it before admission.
+    void reader.cancel().catch(() => undefined)
+    reader.releaseLock()
+  }
+}
+
+function settlePasswordSignIn(
+  db: KitRepoDb,
+  key: string,
+  window: number,
+  requestCookie: string | null,
+): BaThrottleSettlement {
+  let settled = false
+  return async (response, auth) => {
+    if (settled) return
+    settled = true
+    if (response.status < 200 || response.status >= 400) return
+    if (rateLimitWindowStart(Date.now(), BA_THROTTLE_WINDOW_MS) !== window) return
+    const cookieName = issuedSessionCookieName(auth)
+    if (!(cookieName && issuesSession(response, cookieName, requestCookie))) return
+
+    try {
+      await db
+        .update(rateLimitBuckets)
+        .set({ count: sql`${rateLimitBuckets.count} - 1` })
+        .where(
+          and(
+            eq(rateLimitBuckets.bucketKey, key),
+            eq(rateLimitBuckets.windowStartMs, window),
+            gt(rateLimitBuckets.count, 0),
+          ),
+        )
+        .run()
+    } catch {
+      // Admission already succeeded. Leave the charge rather than replacing a successful login.
+      console.warn('ba_address_refund_failed')
+    }
+  }
+}
+
+function issuesSession(response: Response, cookieName: string, requestCookie: string | null) {
+  const prefix = `${cookieName}=`
+  let issued: string | undefined
+  for (const cookie of response.headers.getSetCookie?.() ?? []) {
+    if (!cookie.startsWith(prefix)) continue
+    // Multiple writes for the same name are not reliable proof of a new live cookie.
+    if (issued !== undefined) return false
+    const [pair, ...attrs] = cookie.split(';')
+    if (
+      attrs.some((attr) => {
+        const age = /^\s*max-age\s*=\s*(-?\d+)\s*$/i.exec(attr)
+        return age !== null && Number(age[1]) <= 0
+      })
+    ) {
+      return false
+    }
+    issued = pair.slice(prefix.length)
+  }
+  return Boolean(issued && issued !== parseCookie(requestCookie, cookieName))
 }
 
 /**

@@ -9,6 +9,11 @@ export function recordSessionCookie(auth: BetterAuthLike, name: string, secret: 
   issuedCookies.set(auth, { name, secret })
 }
 
+/** Exact cookie name from the issuing Kit auth handle, including any secure prefix. */
+export function issuedSessionCookieName(auth: BetterAuthLike): string | undefined {
+  return issuedCookies.get(auth)?.name
+}
+
 export function requestSessionCookie(auth: BetterAuthLike, header: string | null) {
   const issuer = issuedCookies.get(auth)
   if (!issuer) throw AppError.internal('Request auth requires the Kit Better Auth factory')

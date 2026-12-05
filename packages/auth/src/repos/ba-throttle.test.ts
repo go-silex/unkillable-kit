@@ -1,7 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { recordSessionCookie } from '../request/effective-session-cookie'
 import { rateLimitBuckets } from '../tenancy-schema'
 import {
+  BA_GOOGLE_OAUTH_LIMIT,
   BA_THROTTLE_LIMIT,
+  BA_THROTTLE_WINDOW_MS,
   type BaThrottleInput,
   isBaThrottleExempt,
   throttleBetterAuthRequest,
@@ -11,6 +14,20 @@ import { createMemoryD1, createMemoryD1Binding } from './memory-d1'
 import { clientIp } from './rate-limit'
 
 const BASE = 'http://localhost:8787/api/auth'
+const SIGN_IN_IP_BUCKET = 'ba-auth:203.0.113.1'
+const SESSION_COOKIE = '__Secure-fixture_session'
+
+function cookieIssuer() {
+  const auth = { api: { getSession: async () => null } }
+  recordSessionCookie(auth, SESSION_COOKIE, 'synthetic-cookie-signer')
+  return auth
+}
+
+function sessionResponse(status: number, ...cookies: string[]) {
+  const headers = new Headers()
+  for (const cookie of cookies) headers.append('set-cookie', cookie)
+  return new Response(null, { status, headers })
+}
 
 function pinThrottleClock() {
   vi.useFakeTimers({ toFake: ['Date'] })
@@ -109,17 +126,60 @@ describe('throttleBetterAuthRequest', () => {
     const db = createMemoryD1()
     const sessionId = vi.fn(async () => null)
     const callback = input(req('GET', '/callback/google'), { ip: null, sessionId })
-    for (let i = 0; i < BA_THROTTLE_LIMIT; i++) {
+    for (let i = 0; i < BA_GOOGLE_OAUTH_LIMIT; i++) {
       await throttleBetterAuthRequest(db, callback)
     }
     sessionId.mockClear()
     await rejectsWith(throttleBetterAuthRequest(db, callback), 'RATE_LIMITED', 429)
     expect(sessionId).not.toHaveBeenCalled()
-    expect(await counts(db)).toEqual({ 'ba-auth-callback:no-platform-ip': BA_THROTTLE_LIMIT + 1 })
+    expect(await counts(db)).toEqual({
+      'ba-auth-callback:no-platform-ip': BA_GOOGLE_OAUTH_LIMIT + 1,
+    })
+  })
+
+  it('charges only the start and existing session buckets for an exact Google redirect', async () => {
+    pinThrottleClock()
+    const db = createMemoryD1()
+    const body = { provider: 'google', callbackURL: '/home', oauth_query: 'fixture' }
+    const request = req('POST', '/sign-in/social', {
+      type: 'application/json; charset=utf-8',
+      body: JSON.stringify(body),
+    })
+    await throttleBetterAuthRequest(db, input(request, { sessionId: async () => 'sess-1' }))
+    expect(await counts(db)).toEqual({
+      'ba-auth-start:203.0.113.1': 1,
+      'ba-auth-session:sess-1': 1,
+    })
+    expect(await request.json()).toEqual(body)
   })
 
   it.each([
-    ['POST', '/sign-in/social'],
+    ['direct token', 'application/json', '{"provider":"google","idToken":{"token":"fixture"}}'],
+    ['other provider', 'application/json', '{"provider":"github"}'],
+    ['malformed JSON', 'application/json', '{"provider":"google"'],
+    ['wrong media type', 'text/plain', '{"provider":"google"}'],
+    [
+      'over the inspection cap',
+      'application/json',
+      `{"provider":"google","padding":"${'é'.repeat(32768)}"}`,
+    ],
+  ])('keeps %s on the ordinary address bucket', async (_, type, body) => {
+    const db = createMemoryD1()
+    const request = req('POST', '/sign-in/social', { type, body })
+    await throttleBetterAuthRequest(db, input(request))
+    expect(await counts(db)).toEqual({ [SIGN_IN_IP_BUCKET]: 1 })
+    expect(await request.text()).toBe(body)
+  })
+
+  it.each([
+    ['POST', '/link-social'],
+    ['GET', '/sign-in/social'],
+    ['HEAD', '/sign-in/social'],
+    ['POST', '/sign-in/social/'],
+    ['POST', '/sign-in//social'],
+    ['POST', '/sign-in/Social'],
+    ['POST', '/sign-in/soci%61l'],
+    ['POST', '/sign-in%2Fsocial'],
     ['POST', '/callback/google'],
     ['HEAD', '/callback/google'],
     ['GET', '/Callback/google'],
@@ -135,8 +195,131 @@ describe('throttleBetterAuthRequest', () => {
     pinThrottleClock()
 
     const db = createMemoryD1()
-    await throttleBetterAuthRequest(db, input(req(method, path)))
+    const request = req(
+      method,
+      path,
+      method === 'POST'
+        ? {
+            type: 'application/json',
+            body: '{"provider":"google"}',
+          }
+        : {},
+    )
+    await throttleBetterAuthRequest(db, input(request))
     expect(await counts(db)).toEqual({ 'ba-auth:203.0.113.1': 1 })
+  })
+
+  it.each([200, 302])(
+    'returns only one address charge for a new session (HTTP %s)',
+    async (status) => {
+      pinThrottleClock()
+      const db = createMemoryD1()
+      await throttleBetterAuthRequest(db, input(req('GET', '/list-sessions')))
+      const settle = (await throttleBetterAuthRequest(
+        db,
+        input(emailPost('/sign-in/email', 'person@example.com'), {
+          sessionId: async () => 'sess-1',
+        }),
+      ))!
+      const before = await counts(db)
+      expect(before).toMatchObject({ [SIGN_IN_IP_BUCKET]: 2, 'ba-auth-session:sess-1': 1 })
+      const auth = cookieIssuer()
+      const response = sessionResponse(
+        status,
+        'state=gone; Max-Age=0',
+        `${SESSION_COOKIE}=new.token`,
+      )
+      await Promise.all([settle(response, auth), settle(response, auth)])
+      expect(await counts(db)).toEqual({ ...before, [SIGN_IN_IP_BUCKET]: 1 })
+    },
+  )
+
+  it.each([
+    [401, [`${SESSION_COOKIE}=unused.token`]],
+    [200, ['__Secure-better-auth.two_factor=challenge']],
+    [200, ['fixture_session=wrong.issuer']],
+    [200, [`${SESSION_COOKIE}=old.token`]],
+    [200, [`${SESSION_COOKIE}=unused.token`, `${SESSION_COOKIE}=; Max-Age=0`]],
+    [200, [`${SESSION_COOKIE}=unused.token; Max-Age=0`]],
+    [200, [`${SESSION_COOKIE}=; Max-Age=0`, `${SESSION_COOKIE}=unused.token`]],
+  ] as const)(
+    'keeps the charge without a fresh final session (%s, %j)',
+    async (status, cookies) => {
+      const db = createMemoryD1()
+      const req = emailPost('/sign-in/email', 'person@example.com')
+      req.headers.set('cookie', `${SESSION_COOKIE}=old.token`)
+      const settle = (await throttleBetterAuthRequest(db, input(req)))!
+      await settle(sessionResponse(status, ...cookies), cookieIssuer())
+      expect((await counts(db))[SIGN_IN_IP_BUCKET]).toBe(1)
+    },
+  )
+
+  it('leaves both windows intact when a password response arrives in the next window', async () => {
+    pinThrottleClock()
+    const db = createMemoryD1()
+    const nextWindowStart = Date.UTC(2026, 0, 1) + BA_THROTTLE_WINDOW_MS
+    const settle = (await throttleBetterAuthRequest(
+      db,
+      input(emailPost('/sign-in/email', 'a@b.test')),
+    ))!
+    vi.setSystemTime(nextWindowStart)
+    await throttleBetterAuthRequest(db, input(req('GET', '/list-sessions')))
+    await settle(sessionResponse(200, `${SESSION_COOKIE}=new.token`), cookieIssuer())
+    const rows = (await db.select().from(rateLimitBuckets))
+      .filter((row) => row.bucketKey === SIGN_IN_IP_BUCKET)
+      .sort((a, b) => a.windowStartMs - b.windowStartMs)
+    expect(rows.map((row) => [row.windowStartMs, row.count])).toEqual([
+      [nextWindowStart - BA_THROTTLE_WINDOW_MS, 1],
+      [nextWindowStart, 1],
+    ])
+  })
+
+  it('does not debit a different bucket or underflow a cleared address count', async () => {
+    pinThrottleClock()
+    const db = createMemoryD1()
+    const settle = (await throttleBetterAuthRequest(
+      db,
+      input(emailPost('/sign-in/email', 'a@b.test')),
+    ))!
+    await db.update(rateLimitBuckets).set({ count: 0 })
+    const before = await counts(db)
+    await settle(sessionResponse(200, `${SESSION_COOKIE}=new.token`), cookieIssuer())
+    expect(await counts(db)).toEqual(before)
+  })
+
+  it('keeps the original charge when the refund write fails', async () => {
+    pinThrottleClock()
+    const db = createMemoryD1()
+    const settle = (await throttleBetterAuthRequest(
+      db,
+      input(emailPost('/sign-in/email', 'a@b.test')),
+    ))!
+    const before = await counts(db)
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const update = vi.spyOn(db, 'update').mockImplementation(() => {
+      throw new Error('D1 unavailable')
+    })
+    try {
+      await settle(sessionResponse(200, `${SESSION_COOKIE}=new.token`), cookieIssuer())
+      expect(await counts(db)).toEqual(before)
+      expect(warn).toHaveBeenCalledWith('ba_address_refund_failed')
+    } finally {
+      update.mockRestore()
+      warn.mockRestore()
+    }
+  })
+
+  it.each([
+    ['POST', '/sign-up/email'],
+    ['POST', '/sign-in/magic-link'],
+    ['GET', '/magic-link/verify'],
+    ['POST', '/sign-in/email/'],
+  ])('does not settle %s %s', async (method, path) => {
+    const db = createMemoryD1()
+    const request = method === 'POST' ? emailPost(path, 'a@b.test') : req(method, path)
+    const settle = await throttleBetterAuthRequest(db, input(request))
+    expect(settle).toBeUndefined()
+    expect((await counts(db))[SIGN_IN_IP_BUCKET]).toBe(1)
   })
 
   it('charges normalized IPv6 prefixes, mapped IPv4 and invalid addresses to their real D1 budgets', async () => {

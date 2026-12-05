@@ -13,7 +13,13 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 - The Google sign-in callback has a separate per-address limit. Returning
   from Google no longer spends the shared budget for starting sign-in
   (go-silex/unkillable-kit#512).
-- **Product action:** None.
+- Qualifying Google redirect starts and callbacks each have a 40 per 15-minute address
+  budget. A successful password sign-in can repay its address charge; e-mail and session
+  charges remain (go-silex/unkillable-kit#514).
+- **Product action:** In a custom Better Auth mount, keep the function returned by
+  `throttleBetterAuthRequest` and `await settle?.(response, auth)` on the final
+  response from the same request before returning it; see the [mount contract](docs/kit/product-consumer-contract.md#better-auth-mount).
+  The shared wrapper already settles. No schema or configuration changes.
 
 ## unkillable-kit/v0.28.0 — 2026-12-05
 

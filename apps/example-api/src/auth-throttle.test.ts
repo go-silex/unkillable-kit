@@ -1,6 +1,9 @@
-import { isBaOrganizationRoute } from '@kit/auth'
+import { generateKeyPairSync, sign } from 'node:crypto'
+import { hashApiKey, isBaOrganizationRoute } from '@kit/auth'
+import { createBetterAuth as createKitBetterAuth } from '@kit/auth/factory'
 import {
   BA_EMAIL_BUDGET_PATHS,
+  BA_GOOGLE_OAUTH_LIMIT,
   BA_SESSION_ENDING_PATHS,
   BA_THROTTLE_LIMIT,
   BA_THROTTLE_WINDOW_MS,
@@ -14,7 +17,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createApp } from './app'
 import { schema } from './db/schema'
 import type { Env } from './env'
-import { createBetterAuth } from './lib/better-auth'
+import * as betterAuthModule from './lib/better-auth'
 import type { KitDb } from './lib/db-type'
 import { seedDemoDatabase } from './seed/seed-db'
 import { DEMO_EMAIL, DEMO_PASSWORD } from './services/auth'
@@ -22,6 +25,65 @@ import { hashFixtureCredential } from './test/fixture-credential'
 import { createMemoryEnv, type EnvLike } from './test/memory-env'
 
 const ORIGIN = 'http://localhost:5173'
+const GOOGLE_CLIENT_ID = 'synthetic-google-client'
+const GOOGLE_USER_EMAIL = 'person@example.test'
+
+function googleFixture() {
+  const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 })
+  const jwk = { ...publicKey.export({ format: 'jwk' }), kid: 'test-key', alg: 'RS256', use: 'sig' }
+  const encode = (value: object) => Buffer.from(JSON.stringify(value)).toString('base64url')
+  const now = Math.floor(Date.now() / 1000)
+  const payload = `${encode({ alg: 'RS256', kid: jwk.kid, typ: 'JWT' })}.${encode({
+    iss: 'https://accounts.google.com',
+    aud: GOOGLE_CLIENT_ID,
+    iat: now,
+    exp: now + 3600,
+    sub: 'synthetic-google-subject',
+    name: 'Synthetic User',
+    email: GOOGLE_USER_EMAIL,
+    email_verified: true,
+    hd: 'example.test',
+  })}`
+  const token = `${payload}.${sign('RSA-SHA256', Buffer.from(payload), privateKey).toString('base64url')}`
+  const fetchGoogle = vi.fn(async (input: string | URL | Request) => {
+    const url = input instanceof Request ? input.url : String(input)
+    if (url === 'https://oauth2.googleapis.com/token') {
+      return Response.json({
+        access_token: 'test',
+        token_type: 'Bearer',
+        expires_in: 3600,
+        id_token: token,
+      })
+    }
+    if (url === 'https://www.googleapis.com/oauth2/v3/certs') return Response.json({ keys: [jwk] })
+    throw new Error(`Unexpected external request: ${url}`)
+  })
+  vi.stubGlobal('fetch', fetchGoogle)
+  vi.spyOn(betterAuthModule, 'createBetterAuth').mockImplementation((env, baseURL) =>
+    createKitBetterAuth({
+      database: env.DB,
+      secret: env.BETTER_AUTH_SECRET!,
+      baseURL,
+      trustedOrigins: [ORIGIN],
+      allowLoopbackOrigins: true,
+      useSecureCookies: false,
+      allowPublicSignup: false,
+      google: {
+        clientId: GOOGLE_CLIENT_ID,
+        clientSecret: env.BETTER_AUTH_SECRET!,
+        allowedDomains: ['example.test'],
+      },
+    }),
+  )
+  return { token, fetchGoogle }
+}
+
+function responseCookies(response: Response) {
+  return response.headers
+    .getSetCookie()
+    .map((cookie) => cookie.split(';', 1)[0])
+    .join('; ')
+}
 
 // One minute into a fixed throttle window, independent of the wall clock.
 const THROTTLE_TEST_NOW =
@@ -56,7 +118,7 @@ type Endpoint = { path: string; methods: string[]; body: unknown }
 function endpoints(env: EnvLike): Endpoint[] {
   // EnvLike is the in-memory stand-in for the Worker Env this factory reads.
   const workerEnv = env as unknown as Env
-  const auth = createBetterAuth(workerEnv, 'http://localhost:8787')
+  const auth = betterAuthModule.createBetterAuth(workerEnv, 'http://localhost:8787')
   const out: Endpoint[] = []
   for (const e of Object.values<unknown>(auth.api)) {
     if (typeof e !== 'function' || !('path' in e) || typeof e.path !== 'string') continue
@@ -135,7 +197,11 @@ async function expectOutcome(res: Response, outcome: Outcome, where: string): Pr
 }
 
 describe('Better Auth throttle — deny by default (Roxabi/roxabi-boilerplate-cf#394)', () => {
-  afterEach(() => vi.useRealTimers())
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+    vi.useRealTimers()
+  })
 
   it('a full address bucket 429s ordinary endpoint probes but not the two session reads', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
@@ -195,14 +261,153 @@ describe('Better Auth throttle — deny by default (Roxabi/roxabi-boilerplate-cf
       [`ba-auth-callback:${ip}`]: 1,
     })
 
-    for (let i = 1; i < BA_THROTTLE_LIMIT; i++) {
-      await assertRateLimit(db, `ba-auth-callback:${ip}`, BA_THROTTLE_LIMIT, BA_THROTTLE_WINDOW_MS)
+    for (let i = 1; i < BA_GOOGLE_OAUTH_LIMIT; i++) {
+      await assertRateLimit(
+        db,
+        `ba-auth-callback:${ip}`,
+        BA_GOOGLE_OAUTH_LIMIT,
+        BA_THROTTLE_WINDOW_MS,
+      )
     }
     await expectOutcome(await app.request(path, init, env), 'throttled', path)
     expect(await bucketCounts(db)).toEqual({
       [`ba-auth:${ip}`]: BA_THROTTLE_LIMIT,
-      [`ba-auth-callback:${ip}`]: BA_THROTTLE_LIMIT + 1,
+      [`ba-auth-callback:${ip}`]: BA_GOOGLE_OAUTH_LIMIT + 1,
     })
+  })
+
+  it('admits 40 real Google starts and callbacks independently of a full address budget', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(THROTTLE_TEST_NOW)
+    expect(BA_GOOGLE_OAUTH_LIMIT).toBe(40)
+    const { fetchGoogle } = googleFixture()
+    const { app, env, db } = setup()
+    const ip = '198.51.100.8'
+    await db.insert(baUser).values({
+      id: 'synthetic-google-user',
+      name: 'Synthetic User',
+      email: GOOGLE_USER_EMAIL,
+      emailVerified: true,
+    })
+    for (let i = 0; i < BA_THROTTLE_LIMIT; i++) {
+      await assertRateLimit(db, `ba-auth:${ip}`, BA_THROTTLE_LIMIT, BA_THROTTLE_WINDOW_MS)
+    }
+
+    for (let i = 0; i < BA_GOOGLE_OAUTH_LIMIT; i++) {
+      const start = post('/sign-in/social', ip, {
+        provider: 'google',
+        callbackURL: `${ORIGIN}/done`,
+      })
+      const before = fetchGoogle.mock.calls.length
+      const started = await app.request(start.url, start.init, env)
+      expect(started.status, `start ${i + 1}`).toBe(200)
+      expect(fetchGoogle).toHaveBeenCalledTimes(before)
+      expect(responseCookies(started)).not.toContain('kit_session=')
+      const { url } = (await started.json()) as { url: string }
+      const authorization = new URL(url)
+      expect(authorization.origin).toBe('https://accounts.google.com')
+      const state = authorization.searchParams.get('state')
+      expect(state).toBeTruthy()
+      const query = new URLSearchParams({ code: 'synthetic-code', state: state! })
+      const callback = await app.request(
+        `/api/auth/callback/google?${query}`,
+        { headers: { 'cf-connecting-ip': ip, cookie: responseCookies(started) } },
+        env,
+      )
+      expect(callback.status, `callback ${i + 1}`).toBe(302)
+      expect(callback.headers.get('location'), `callback ${i + 1}`).toBe(`${ORIGIN}/done`)
+      expect(responseCookies(callback), `callback ${i + 1}`).toContain('kit_session=')
+    }
+    expect(
+      await db.select().from(baSession).where(eq(baSession.userId, 'synthetic-google-user')),
+    ).toHaveLength(BA_GOOGLE_OAUTH_LIMIT)
+    expect(await bucketCounts(db)).toEqual({
+      [`ba-auth:${ip}`]: BA_THROTTLE_LIMIT,
+      [`ba-auth-start:${ip}`]: BA_GOOGLE_OAUTH_LIMIT,
+      [`ba-auth-callback:${ip}`]: BA_GOOGLE_OAUTH_LIMIT,
+    })
+    const extraStart = post('/sign-in/social', ip, { provider: 'google' })
+    await expectOutcome(
+      await app.request(extraStart.url, extraStart.init, env),
+      'throttled',
+      'start 41',
+    )
+    await expectOutcome(
+      await app.request('/api/auth/callback/google', { headers: { 'cf-connecting-ip': ip } }, env),
+      'throttled',
+      'callback 41',
+    )
+    const ordinary = post('/sign-in/social', ip, { provider: 'unsupported' })
+    await expectOutcome(await app.request(ordinary.url, ordinary.init, env), 'throttled', 'address')
+    expect(await bucketCounts(db)).toEqual({
+      [`ba-auth:${ip}`]: BA_THROTTLE_LIMIT + 1,
+      [`ba-auth-start:${ip}`]: BA_GOOGLE_OAUTH_LIMIT + 1,
+      [`ba-auth-callback:${ip}`]: BA_GOOGLE_OAUTH_LIMIT + 1,
+    })
+  }, 30_000)
+
+  it('refunds only successful password address charges, not the email budget or failures', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(THROTTLE_TEST_NOW)
+    const { app, env, db } = setup()
+    await seedDemoDatabase(db, { notes: false, environment: 'test' }, hashFixtureCredential)
+    const ip = '198.51.100.9'
+    const emailKey = `ba-auth-email:${await hashApiKey(DEMO_EMAIL.toLowerCase())}`
+    for (let i = 1; i <= 3; i++) {
+      const request = post('/sign-in/email', ip, { email: DEMO_EMAIL, password: DEMO_PASSWORD })
+      const response = await app.request(request.url, request.init, env)
+      expect(response.status).toBe(200)
+      expect(responseCookies(response)).toContain('kit_session=')
+      const counts = await bucketCounts(db)
+      expect(counts[`ba-auth:${ip}`] ?? 0).toBe(0)
+      expect(counts[emailKey]).toBe(i)
+    }
+    const wrong = post('/sign-in/email', ip, { email: DEMO_EMAIL, password: 'x' })
+    const response = await app.request(wrong.url, wrong.init, env)
+    expect(response.status).not.toBe(200)
+    expect(responseCookies(response)).not.toContain('kit_session=')
+    const counts = await bucketCounts(db)
+    expect(counts[`ba-auth:${ip}`]).toBe(1)
+    expect(counts[emailKey]).toBe(4)
+  })
+
+  it('keeps the address charge for a session-issuing public email signup', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(THROTTLE_TEST_NOW)
+    const app = createApp()
+    const env = createMemoryEnv({ ...BA_OVERRIDES, ALLOW_PUBLIC_SIGNUP: 'true' })
+    const db = createDb(env.DB as unknown as D1Database, schema)
+    const ip = '198.51.100.10'
+    const request = post('/sign-up/email', ip, {
+      email: 'new-user@example.test',
+      password: DEMO_PASSWORD,
+      name: 'New User',
+    })
+    const response = await app.request(request.url, request.init, env)
+    expect(response.status).toBe(200)
+    expect(responseCookies(response)).toContain('kit_session=')
+    expect(await bucketCounts(db)).toEqual({ [`ba-auth:${ip}`]: 1 })
+  })
+
+  it('charges direct idToken, unsupported provider and link-social to the address bucket', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(THROTTLE_TEST_NOW)
+    const { token, fetchGoogle } = googleFixture()
+    const { app, env, db } = setup()
+    const ip = '198.51.100.11'
+    const requests = [
+      post('/sign-in/social', ip, { provider: 'google', idToken: { token } }),
+      post('/sign-in/social', ip, { provider: 'unsupported' }),
+      post('/link-social', ip, { provider: 'google' }),
+    ]
+    for (const [index, request] of requests.entries()) {
+      const response = await app.request(request.url, request.init, env)
+      expect(response.status).toBeGreaterThanOrEqual(400)
+      expect(response.status).not.toBe(429)
+      expect(await bucketCounts(db)).toEqual({ [`ba-auth:${ip}`]: index + 1 })
+    }
+    expect(fetchGoogle).not.toHaveBeenCalled()
+    expect(await db.select().from(baSession)).toEqual([])
   })
 
   it('every endpoint whose body may name an e-mail spends the e-mail budget, or says why not', () => {
