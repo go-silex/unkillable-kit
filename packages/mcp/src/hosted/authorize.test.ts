@@ -49,7 +49,7 @@ afterEach(() => {
 })
 
 it.each(['auto-approved GET', 'consent POST'] as const)(
-  'holds the code for one second after provider completion: %s',
+  'holds the code for the post-write timer’s full second: %s',
   async (path) => {
     const { env, request, deps, submit } = await authorization()
     const input =
@@ -71,7 +71,7 @@ it.each(['auto-approved GET', 'consent POST'] as const)(
     const result = handleAuthorize(input, env, { ...deps, consent: DEMO_CONSENT }).then(delivered)
 
     await started
-    // Time spent inside the provider does not count towards the wait.
+    // The helper must finish before the Kit arms its timer.
     await vi.advanceTimersByTimeAsync(1_500)
     expect(delivered).not.toHaveBeenCalled()
     finish({ redirectTo: LOCATION })

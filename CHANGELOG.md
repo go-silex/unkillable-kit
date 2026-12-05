@@ -5,8 +5,8 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 ## Unreleased
 
 - Secret-scan findings show the detector, location, line and verification status without the matched values.
-- Hosted MCP waits at least one second after authorization finishes before returning its code,
-  giving code exchange a separate KV write window (go-silex/unkillable-kit#491).
+- Hosted MCP gives the authorization grant write a one-second KV write window before returning the
+  code for exchange (go-silex/unkillable-kit#491).
 
 ## unkillable-kit/v0.27.0 — 2026-12-04
 

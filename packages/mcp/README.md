@@ -269,9 +269,11 @@ except for the planned cutover or rollback. Repeat this check after any switch, 
 eventually consistent and has no atomic compare-and-set.
 
 - **Refresh.** [Workers KV allows one write per second to the same key](https://developers.cloudflare.com/kv/platform/limits/).
-  To space the initial grant write and the rewrite on code exchange, the Kit waits at least
-  one second after the provider finishes authorization (and its grant write) before returning
-  the code. This wait does not change KV propagation or pace later writes: a code exchange
+  To space the initial grant write and the rewrite on code exchange, the Kit returns the code
+  at least one second after the authorization grant write completes, on the
+  [Workers I/O clock](https://developers.cloudflare.com/workers/runtime-apis/performance/).
+  The Kit arms the timer only when the provider returns successfully.
+  This wait does not change KV propagation or pace later writes: a code exchange
   followed quickly by a refresh, or two closely spaced refreshes of the same grant, can still
   rewrite the same key within one second. A refresh can return `invalid_grant` without issuing
   tokens, requiring the client to authorize again.
