@@ -4,6 +4,11 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+### Documentation
+
+- The hosted MCP guide explains how Products can [budget or mock the grant write wait in tests](packages/mcp/README.md#testing-the-grant-write-wait)
+  without changing runtime behavior (go-silex/unkillable-kit#499).
+
 ## unkillable-kit/v0.27.2 — 2026-12-05
 
 - Hosted MCP adds about one second of latency to every successful `/token` code exchange or
