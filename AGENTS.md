@@ -15,6 +15,7 @@ The kit is a multi-tenant capability kernel: `@kit/*` packages composed by indep
 ## Seven invariants
 
 Preserve all seven [invariants](docs/kit/agent-invariants.md). Design, implementation, review, audit, verification or a live operation (run, resume, approve, replay) involving plans, runs, grants, permits, approvals, snapshots, isolation, durable ownership, agent tools, registries or MCP metadata → read them first.
+Queue retries, dead-letter redrives or non-plan Workflow restarts → read the invariants first.
 
 ## Kit and product boundaries
 
