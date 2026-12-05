@@ -9,6 +9,13 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 - The hosted MCP guide explains how Products can [budget or mock the grant write wait in tests](packages/mcp/README.md#testing-the-grant-write-wait)
   without changing runtime behavior (go-silex/unkillable-kit#499).
 
+### Root
+
+- Root's Better Auth check accepts optional `kitBetterAuthAdmitUser`: one SQL statement, run after
+  the fixture credential is seeded in the mounted D1 image and the in-memory differential issuers,
+  that may only add product state (go-silex/unkillable-kit#503).
+- **Product action:** None, unless the App's mount admits Users through product state; then set `kitBetterAuthAdmitUser` beside `kitBetterAuth` ([enrollment](docs/kit/playbooks/migrate-request-authorization.md#enroll-shipping-better-auth-apps-in-root)).
+
 ## unkillable-kit/v0.27.2 — 2026-12-05
 
 - Hosted MCP adds about one second of latency to every successful `/token` code exchange or

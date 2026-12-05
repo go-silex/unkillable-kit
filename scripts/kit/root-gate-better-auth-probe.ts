@@ -408,7 +408,13 @@ async function run(probe: MountedProbe) {
         error?: { message?: string }
       } | null
       const reason = body?.error?.message === 'Origin not allowed' ? ' (Origin not allowed)' : ''
-      throw new Error(`mounted Better Auth sign-in failed: HTTP ${response.status}${reason}`)
+      const admit =
+        response.status === 401 || response.status === 403
+          ? '; an App which admits Users through product state declares kitBetterAuthAdmitUser'
+          : ''
+      throw new Error(
+        `mounted Better Auth sign-in failed: HTTP ${response.status}${reason}${admit}`,
+      )
     }
     await response.arrayBuffer()
     const sessions = await db.prepare('SELECT id, user_id, token FROM session').all<{

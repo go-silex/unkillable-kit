@@ -98,8 +98,9 @@ async function atTime<T>(millisecond: number, run: () => Promise<T>): Promise<T>
   }
 }
 
-function credentialWrites(passwordHash: string) {
+function credentialWrites(passwordHash: string, admitUserSql?: string) {
   // The migrated, isolated D1 image gets a User and credential, never a session.
+  // An optional admission statement may only add product state; Root checks that before use.
   const userId = crypto.randomUUID()
   const now = Date.now()
   const writes: CredentialWrites = [
@@ -113,13 +114,75 @@ function credentialWrites(passwordHash: string) {
       [crypto.randomUUID(), userId, userId, passwordHash, now, now],
     ],
   ]
+  if (admitUserSql !== undefined) writes.push([admitUserSql, [userId]])
   return { userId, writes }
 }
 
-function seedCredential(sqlite: Database, passwordHash: string) {
-  const { userId, writes } = credentialWrites(passwordHash)
+function seedCredential(sqlite: Database, passwordHash: string, admitUserSql?: string) {
+  const { userId, writes } = credentialWrites(passwordHash, admitUserSql)
   for (const [sql, values] of writes) sqlite.run(sql, values)
   return userId
+}
+
+function rowImage(db: Database, table: 'user' | 'account', userId: string) {
+  const rows = db.prepare<Record<string, SQLQueryBindings | null>, [string]>(
+    table === 'user'
+      ? 'SELECT * FROM "user" WHERE id = ? ORDER BY rowid'
+      : 'SELECT * FROM account WHERE user_id = ? ORDER BY rowid',
+  )
+  const quote = db.prepare<{ q: string }, [SQLQueryBindings | null]>('SELECT quote(?) AS q')
+  const columns = rows.columnNames
+  const image = rows
+    .all(userId)
+    .map((row) => columns.map((column) => quote.get(row[column] ?? null)?.q))
+  return { count: image.length, text: JSON.stringify({ columns, image }) }
+}
+
+function prepareAdmit(db: Database, sql: string, prefix: string) {
+  try {
+    return db.prepare(sql)
+  } catch (cause) {
+    const detail = cause instanceof Error ? cause.message : String(cause)
+    throw new Error(`${prefix} must be one SQL statement taking the User id (${detail})`)
+  }
+}
+
+function proveAdmitUser(app: BetterAuthApp, passwordHash: string, migrationSql: readonly string[]) {
+  const sql = app.admitUserSql
+  if (sql === undefined) return
+  const prefix = `${app.workspace}: kitBetterAuthAdmitUser`
+  using db = new Database(':memory:')
+  db.exec('PRAGMA foreign_keys = ON')
+  for (const migration of migrationSql) db.exec(migration)
+  const userId = seedCredential(db, passwordHash)
+  assert.ok(
+    !sql.trim().replace(/;$/, '').includes(';'),
+    `${prefix} must be one SQL statement with no internal semicolons`,
+  )
+  const admit = prepareAdmit(db, sql, prefix)
+  assert.equal(admit.paramsCount, 1, `${prefix} must be one SQL statement taking the User id`)
+  const beforeUser = rowImage(db, 'user', userId)
+  const beforeAccount = rowImage(db, 'account', userId)
+  assert.equal(beforeUser.count, 1, `${prefix} expected the fixture user row`)
+  assert.equal(beforeAccount.count, 1, `${prefix} expected the fixture account row`)
+  try {
+    admit.run(userId)
+  } catch (cause) {
+    const detail = cause instanceof Error ? cause.message : String(cause)
+    throw new Error(`${prefix} failed (${detail})`)
+  }
+  assert.equal(
+    rowImage(db, 'user', userId).text,
+    beforeUser.text,
+    `${prefix} must leave the fixture Better Auth user row unchanged`,
+  )
+  assert.equal(
+    rowImage(db, 'account', userId).text,
+    beforeAccount.text,
+    `${prefix} must leave the fixture Better Auth account row unchanged`,
+  )
+  const sessions = db.prepare<{ count: number }, []>('SELECT count(*) AS count FROM session').get()
+  assert.equal(sessions?.count, 0, `${prefix} must not create a session`)
 }
 
 async function issue(auth: KitBetterAuth, sqlite: Database, profile: Profile, userId: string) {
@@ -194,7 +257,7 @@ function proveMountedIssuer(
         email,
         password,
         secret,
-        ...credentialWrites(passwordHash),
+        ...credentialWrites(passwordHash, app.admitUserSql),
       }
       const result = Bun.spawnSync(
         [node, join(import.meta.dirname, 'root-gate-better-auth-probe.ts')],
@@ -238,12 +301,13 @@ export async function runBetterAuthDifferential(app: BetterAuthApp, compileCache
     pathToFileURL(cryptoPath).href
   )
   const passwordHash = await hashPassword(password)
-  proveMountedIssuer(app, snapshotPath, passwordHash, compileCache)
   const migrations = join(app.dir, 'migrations')
   const migrationSql = readdirSync(migrations)
     .filter((name) => name.endsWith('.sql'))
     .sort()
     .map((name) => readFileSync(join(migrations, name), 'utf8'))
+  proveAdmitUser(app, passwordHash, migrationSql)
+  proveMountedIssuer(app, snapshotPath, passwordHash, compileCache)
 
   for (const profile of [
     { logical: 'kit_session', secure: false, remember: true },
@@ -255,7 +319,7 @@ export async function runBetterAuthDifferential(app: BetterAuthApp, compileCache
     using issuer = new Database(':memory:')
     issuer.exec('PRAGMA foreign_keys = ON')
     for (const sql of migrationSql) issuer.exec(sql)
-    const userId = seedCredential(issuer, passwordHash)
+    const userId = seedCredential(issuer, passwordHash, app.admitUserSql)
     const { auth } = fixtureApp(create, issuer, profile)
     const { wire, session, dontRemember, identity } = await issue(auth, issuer, profile, userId)
     const image = issuer.serialize()

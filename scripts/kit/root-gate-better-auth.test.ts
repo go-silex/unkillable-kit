@@ -402,7 +402,7 @@ try {
   for (const root of roots) rmSync(root, { recursive: true, force: true })
 }
 
-async function enrollmentScenarios({ put, json, core, enroll }: Workspace) {
+async function enrollmentScenarios({ root, put, json, core, enroll }: Workspace) {
   // Inventory does not derive from the dependency declaration or the test registration.
   json(`${app}/package.json`, productManifest)
   await core(
@@ -466,6 +466,84 @@ END;
 `,
   )
   await core(/disabled User: kitBetterAuthDisableUser must keep the session and leave its token/)
+
+  // Product admission is not Better Auth state. Without the field the mount returns 401.
+  // The session trigger makes the in-memory issuer refuse that same User, so a pass proves
+  // both the mounted batch and seedCredential applied the statement.
+  rmSync(join(root, expiresSession))
+  put(
+    `${app}/migrations/9998_product_admission.sql`,
+    'CREATE TABLE product_admission (user_id TEXT PRIMARY KEY REFERENCES "user"(id));\n',
+  )
+  const admit = 'INSERT INTO product_admission (user_id) VALUES (?)'
+  const insertSession = [
+    'INSERT INTO session (id, expires_at, token, created_at, updated_at, user_id)',
+    "VALUES ('admit-session', 1, 'admit-token', 1, 1, ?)",
+  ].join(' ')
+  async function admitRefuses(sql: string, refuses: RegExp, name: string) {
+    json(`${app}/package.json`, { ...projectedManifest, kitBetterAuthAdmitUser: sql })
+    await core({ refuses, name })
+  }
+  await admitRefuses(
+    "INSERT INTO product_admission (user_id) VALUES ('fixed')",
+    /kitBetterAuthAdmitUser must be one SQL statement taking the User id/,
+    'admit User: zero params',
+  )
+  await admitRefuses(
+    'UPDATE product_admission SET user_id = ? WHERE user_id = ?',
+    /kitBetterAuthAdmitUser must be one SQL statement taking the User id/,
+    'admit User: two params',
+  )
+  await admitRefuses(
+    `${admit}; SELECT 1;`,
+    /kitBetterAuthAdmitUser must be one SQL statement with no internal semicolons/,
+    'admit User: two statements',
+  )
+  await admitRefuses(
+    "UPDATE user SET name = 'x' WHERE id = ?",
+    /kitBetterAuthAdmitUser must leave the fixture Better Auth user row unchanged/,
+    'admit User: changes user',
+  )
+  // scope, not password: the credential-generation trigger would also rewrite the user row.
+  await admitRefuses(
+    "UPDATE account SET scope = 'x' WHERE user_id = ?",
+    /kitBetterAuthAdmitUser must leave the fixture Better Auth account row unchanged/,
+    'admit User: changes account',
+  )
+  await admitRefuses(
+    insertSession,
+    /kitBetterAuthAdmitUser must not create a session/,
+    'admit User: inserts a session',
+  )
+  put(
+    `${app}/migrations/9999_require_admission.sql`,
+    `CREATE TRIGGER require_product_admission BEFORE INSERT ON session
+WHEN NOT EXISTS (SELECT 1 FROM product_admission WHERE user_id = NEW.user_id)
+BEGIN
+  SELECT RAISE(ABORT, 'unadmitted');
+END;
+`,
+  )
+  put(
+    `${app}/src/auth-consumer.ts`,
+    `import { createBetterAuth as issueAuth } from './better-auth'
+export async function fetch(req, env) {
+  const auth = issueAuth(env, env.BETTER_AUTH_URL)
+  if (new URL(req.url).pathname === '/api/auth/sign-in/email') {
+    const admitted = await env.DB.prepare('SELECT 1 AS ok FROM product_admission LIMIT 1').first()
+    if (!admitted) return new Response(null, { status: 401 })
+  }
+  return auth.handler(req)
+}
+`,
+  )
+  json(`${app}/package.json`, enrolledManifest)
+  await core({
+    refuses: /mounted Better Auth sign-in failed: HTTP 401.*declares kitBetterAuthAdmitUser/,
+    name: 'admit User: mount refuses a User without product admission',
+  })
+  json(`${app}/package.json`, { ...projectedManifest, kitBetterAuthAdmitUser: admit })
+  await core({ prints: passed, name: 'admit User: correct statement' })
 }
 
 async function cookieScenarios({ put, core, enroll }: Workspace) {

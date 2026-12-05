@@ -23,6 +23,7 @@ type BetterAuthComposition = {
   factoryCallee: { start: number; end: number; name: string; hash: string }
   targets: WorkerTarget[]
   disableUserSql?: string
+  admitUserSql?: string
 }
 export type BetterAuthApp = BetterAuthComposition & {
   installation: { factoryPath: string; kitRoot: string; betterAuthRoot: string }
@@ -93,6 +94,13 @@ function installedPackage(name: string, entry: string) {
   throw new Error(`${entry}: could not read the resolved ${name} manifest`)
 }
 
+function enrollmentStatement(workspace: string, field: string, value: unknown) {
+  if (value !== undefined && (typeof value !== 'string' || !value.trim())) {
+    throw new Error(`${workspace}: ${field} must be one SQL statement taking the User id`)
+  }
+  return typeof value === 'string' ? value : undefined
+}
+
 async function discoverComposition(
   root: string,
   path: string,
@@ -105,16 +113,18 @@ async function discoverComposition(
     dependencies?: Record<string, string>
     kitBetterAuth?: unknown
     kitBetterAuthDisableUser?: unknown
+    kitBetterAuthAdmitUser?: unknown
   } = JSON.parse(readFileSync(join(root, path), 'utf8'))
-  const disableUserSql = manifest.kitBetterAuthDisableUser
-  if (
-    disableUserSql !== undefined &&
-    (typeof disableUserSql !== 'string' || !disableUserSql.trim())
-  ) {
-    throw new Error(
-      `${workspace}: kitBetterAuthDisableUser must be one SQL statement taking the User id`,
-    )
-  }
+  const disableUserSql = enrollmentStatement(
+    workspace,
+    'kitBetterAuthDisableUser',
+    manifest.kitBetterAuthDisableUser,
+  )
+  const admitUserSql = enrollmentStatement(
+    workspace,
+    'kitBetterAuthAdmitUser',
+    manifest.kitBetterAuthAdmitUser,
+  )
   const runtime = [...runtimeSources.scanSync({ cwd: dir })].filter(shippingSource).sort()
   const factories = runtime.flatMap((file) => {
     const fullPath = join(dir, file)
@@ -167,6 +177,7 @@ async function discoverComposition(
       factoryCallee: { ...factory.callee, hash: factory.hash },
       targets: verifyWorkerWiring(dir, composition),
       disableUserSql,
+      admitUserSql,
     }
   } catch (cause) {
     throw new Error(`${workspace}: ${cause instanceof Error ? cause.message : String(cause)}`)
