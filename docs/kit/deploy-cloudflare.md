@@ -108,7 +108,8 @@ The dashboards keep building `main` until someone switches them, and a push that
 2. **Bootstrap** `deploy/main` at that green SHA — one that contains `scripts/kit/promote-deploy.ts`: `git push origin <green-sha>:refs/heads/deploy/main`. Until then, a branch that has never existed only logs the notice `Deploy gate not bootstrapped` (nothing is promoted, no red run). A branch that existed and was deleted is red (`Deploy branch deleted`: who, when, the last promoted SHA, and `git push origin <sha>:refs/heads/deploy/<branch>`, fast-forward). An activity lookup that fails is red too, never the notice. The dashboard branch picker only lists existing branches. Products: also `config/product/deploy-gate.json` on `main` before that SHA, and `deploy/staging` the same way.
 3. Set **Production branch = `deploy/main`** on every Workers Builds project and every Pages project (§3–4). Keep non-production builds off. Products: `deploy/staging` on the staging projects ([environments.md](./environments.md) §4).
 4. Product deploy scripts (`apps/<product>-*/scripts/…`) refuse any branch but `deploy/main` / `deploy/staging` before migrate. The kit's scripts only guard the showcase.
-5. Retry the latest build from the dashboard if step 2's push landed before step 3. From then on, every green push moves `deploy/main` and Cloudflare deploys it.
+5. To build with updated Workers Builds settings, use the next push from the Deploy gate
+   to the configured deploy branch, not a Deploy Hook or a retry.
 
 ### Break-glass
 
@@ -195,21 +196,33 @@ Afterwards: **CF Builds only**.
 
 Dashboard → **Workers & Pages** → Worker **`boilerplate-api`**.
 
-| Setting                    | Value                                                                                   |
-| -------------------------- | --------------------------------------------------------------------------------------- |
-| **Production branch**      | **`deploy/main`** only (CI-gated — never `main`)                                        |
-| **Root directory**         | _(empty — repo root)_                                                                   |
-| **Build command**          | `bun run cf:showcase:install`                                                           |
-| **Deploy command**         | `bun run cf:showcase:deploy-api`                                                        |
-| **Build variables**        | `KIT_SHOWCASE_DEPLOY=1` · `SKIP_DEPENDENCY_INSTALL=1` (the build command installs; §4b) |
-| **Non-production builds**  | **Disabled** (required)                                                                 |
-| **Watch paths** (optional) | `apps/example-api/**`, `packages/**`, `scripts/kit/cf-builds/**`, `bun.lock`            |
+A [dashboard import](https://developers.cloudflare.com/workers/ci-cd/builds/#connect-a-new-worker)
+can deploy placeholders and build the repository's default branch
+([go-silex/unkillable-kit#490](https://github.com/go-silex/unkillable-kit/issues/490)).
+The [branch guard](../../scripts/kit/cf-builds/require-deploy-branch.ts) refuses to deploy
+that build if it is not from the gated branch.
+Before the first gated build of an alerts Worker, check for no routes or custom domains,
+disabled [`workers.dev`](https://developers.cloudflare.com/workers/configuration/routing/workers-dev/#disabling-workersdev),
+and disabled [Version URLs (`preview_urls`)](https://developers.cloudflare.com/workers/versions-and-deployments/version-urls/#enable-or-disable-version-urls).
+
+- **Production branch:** `deploy/main` only; disable non-production builds.
+- **Root directory:** leave empty (repository root).
+- **Commands:** build `bun run cf:showcase:install`; deploy `bun run cf:showcase:deploy-api`.
+- **Build variables:** `KIT_SHOWCASE_DEPLOY=1` and `SKIP_DEPENDENCY_INSTALL=1` (§4b).
+- **Watch paths** (optional): `apps/example-api/**`, `packages/**`, `scripts/kit/cf-builds/**`, `bun.lock`.
 
 `cf:showcase:deploy-api` and `cf:showcase:build-web` **refuse** without `KIT_SHOWCASE_DEPLOY=1` or outside `deploy/main`; `cf:showcase:install` has neither guard.
 
-Workers Builds selects the Bun pin from `package.json#packageManager`; leave `BUN_VERSION` unset. [Cloudflare's build image docs](https://developers.cloudflare.com/workers/ci-cd/builds/build-image/#package-manager-versions) say Workers Builds reads `packageManager` from the configured root's `package.json` and also the repository root's if different; use the same exact pin if both set it. [Cloudflare's October 2026 changelog](https://developers.cloudflare.com/changelog/post/2026-10-23-workers-builds-pin-npm-version/) confirms: “The `packageManager` field also sets the version of Yarn, pnpm, and Bun.”
+A [Deploy Hook](https://developers.cloudflare.com/workers/ci-cd/builds/deploy-hooks/)
+triggers a manual build for a branch.
+The [documented `WORKERS_CI_COMMIT_SHA`](https://developers.cloudflare.com/workers/ci-cd/builds/configuration/#default-variables)
+is a commit hash, but a hook-triggered build supplied the branch name instead in
+[qualification](https://github.com/go-silex/unkillable-kit/issues/490).
+The [full-SHA guard](../../scripts/kit/cf-builds/require-deploy-sha.ts) rejects a branch name.
 
-On 2026-11-26 a Product build (`de4bb63e`) deployed with `BUN_VERSION=1.4.5` and the commit's pin at `bun@1.4.4`. It logged `Detected the following tools from environment: bun@1.4.4, nodejs@26.13.1`, then `cf-builds: bun 1.4.4 (package.json#packageManager bun@1.4.4)`. The variable did not select Bun in that build; the build did not run the Kit's `require-bun-version.sh` check.
+Leave `BUN_VERSION` unset. [Workers Builds](https://developers.cloudflare.com/workers/ci-cd/builds/build-image/#package-manager-versions)
+selects Bun from `package.json#packageManager`; use the same exact pin in the configured
+root and repository root if both declare it.
 
 Token: include **D1 Edit** if migrate fails with auth errors.
 

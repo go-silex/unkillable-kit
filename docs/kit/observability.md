@@ -155,6 +155,12 @@ and raw provider responses.
 1. **Qualify.** Confirm the provider reads below with the read-only token. In a separate test
    check, omit one ping between two on-time pings. The independent channel must report the
    miss by the next scheduled tick, including the service's polling and notification delay.
+   Measure from the omitted UTC slot to receipt on the independent channel, not from the
+   last ping or the opening of the provider incident.
+   For a [last-receipt timer](https://healthchecks.io/docs/configuring_checks/#simple-schedules),
+   the observed overdue time is `last receipt + period + grace + detection delay`.
+   Passing the next-tick test does not make that timer UTC-aligned as required by D2; see
+   [go-silex/unkillable-kit#489](https://github.com/go-silex/unkillable-kit/issues/489).
 2. **Commission.** Before enabling Cron with the non-production Slack destination, record the
    first expected UTC tick and its five-minute grace deadline. Allow for [Cron propagation](https://developers.cloudflare.com/workers/configuration/cron-triggers/#2-update-configuration).
    Confirm that the monitor is `up` from the receipt for **that first tick** by the deadline.
@@ -163,6 +169,9 @@ and raw provider responses.
    consecutive successful evaluations and monitor receipts. Stop Cron with the monitor still
    armed, allow for disable propagation, and verify an alert from the first observed missed
    tick by its next scheduled tick. Restore Cron and verify recovery.
+   For each expected tick, correlate both Cloudflare invocation reads below with the external
+   monitor's state and any available receipt timestamps. If the evidence cannot identify the
+   tick, record it as unverified, not missed.
 3. **Switch.** After commissioning, set the effective legacy `PRODUCTION_ALERTS_ENABLED` to
    `false`. Deleting a repository variable can expose an organization default of `true`.
    Before changing the Worker's Slack destination to production, verify all pending, queued
@@ -187,14 +196,23 @@ record. A successful empty SQL response does not qualify a signal.
 
 1. **Worker HTTP status.** Inspect `logs.workersLogs` with
    [dataset and attribute discovery](https://developers.cloudflare.com/analytics/sql-api/datasets/#discover-datasets).
-   In a sample window with known 2xx and returned 5xx, confirm SQL `logType` is `cf-worker-event`
-   and that the numeric flat key `attributes['$workers.event.response.status']` counts each
-   known 5xx invocation once. [Query Builder](https://developers.cloudflare.com/workers/observability/query-builder/#example-composing-a-query)
+   In a bounded window, compare the SQL results with an independent record of known 2xx
+   and returned 5xx from the target Worker. Confirm SQL `logType` is `cf-worker-event`
+   and use the numeric flat key `attributes['$workers.event.response.status']`.
+   [Query Builder](https://developers.cloudflare.com/workers/observability/query-builder/#example-composing-a-query)
    documents the status key and [Workers Logs](https://developers.cloudflare.com/workers/observability/logs/workers-logs/#invocation-logs)
    documents the invocation marker; neither documents their exact SQL mapping.
    Live qualification found that comparing the numeric status attribute with a bound numeric
    parameter returns no rows. Use literal status bounds and confirm a 2xx-only control
    window counts zero 5xx responses.
+   Discover the `requestId` column with SQL introspection; `attributes['$metadata.requestId']`
+   returned null in [qualification](https://github.com/go-silex/unkillable-kit/issues/490).
+   [SQL aggregate `DISTINCT`](https://developers.cloudflare.com/analytics/sql-api/sql-reference/functions/#distinct-aggregates)
+   is not supported on adaptively sampled datasets other than Workers Analytics Engine.
+   On an unsampled Workers Logs result, group the same 5xx filter by `requestId` with `COUNT(*)`
+   and confirm a maximum of one row per request. Match each group to a separately confirmed
+   5xx and verify the evaluator total against that same record. Mark the count-once check
+   unverified if the result is sampled or truncated, an ID is missing, or the records do not match.
 2. **D1 overload or reset.** Confirm the grouped `message` filter counts a retained D1
    overload or reset when previous evidence is available. If there is none, mark that live
    signal unverified; local fixtures cover the documented signatures. D1 metrics do not
@@ -202,6 +220,22 @@ record. A successful empty SQL response does not qualify a signal.
 3. **D1 query analytics.** Observe when a known executed statement appears in `events.d1Queries`
    for the target database. Measure ingestion lag and increase `thresholds.windowMinutes`
    when it requires more overlap. A statement that never appears is unverified, not cheap or absent.
+4. **Cron invocations.** Use the [read-only Analytics token](https://developers.cloudflare.com/analytics/graphql-api/getting-started/authentication/api-token-auth/)
+   and [GraphQL schema discovery](https://developers.cloudflare.com/analytics/graphql-api/features/discovery/introspection/)
+   to check both [invocation datasets](https://developers.cloudflare.com/data-localization/metadata-boundary/graphql-datasets/).
+   Read `scheduledDatetime`, `scriptName` and `status` from `workersInvocationsScheduled`;
+   a new Worker can appear as `__unknown__` on its first ticks
+   ([qualification](https://github.com/go-silex/unkillable-kit/issues/490)).
+   Do not assign an unnamed row to the Worker by time alone.
+   In [`workersInvocationsAdaptive`](https://developers.cloudflare.com/analytics/graphql-api/tutorials/querying-workers-metrics/),
+   filter by the deployed `scriptName`, select Cron invocations (`eventType: "cron"`),
+   and read `status` by `datetimeMinute` and `scriptVersion` with `avg.sampleInterval`
+   for every returned group.
+   The [runtime waits](https://developers.cloudflare.com/workers/runtime-apis/handlers/scheduled/#methods)
+   for the promise returned by the App's `scheduled` handler.
+   For an invocation identified as running the Kit handler, `success` implies the heartbeat
+   endpoint returned `2xx` because [`postHeartbeat`](../../packages/production-alerts/src/index.ts)
+   rejects any non-`2xx`; it does not prove which slot the monitor credited.
 
 If Workers Logs SQL returns 403 or does not expose a compatible schema, leave the monitor
 disabled until qualified. For an independent, read-only HTTP check, operators can configure a
@@ -225,6 +259,10 @@ The evaluator does not silently substitute this weaker signal.
   The Worker's clock can lag between I/O events, so the send check is not a hard wall-clock
   guarantee. Stopping cannot retract a ping already in flight; a late receipt can hide a miss.
   A slow external provider or channel can exceed the qualified reporting bound.
+- Even a low-volume [`workersInvocationsAdaptive` query can be sampled](https://developers.cloudflare.com/analytics/graphql-api/sampling/).
+  Its rows can be absent and `sum.requests` can be extrapolated; neither that dataset nor
+  `workersInvocationsScheduled` alone proves a missed tick, and the adaptive count is not
+  an exact invocation count.
 - While the legacy schedule is enabled, one `ubuntu-slim` job every 15 minutes is 2,880
   starts per 30 days, or $5.76 at the [listed $0.002/minute](https://docs.github.com/en/billing/reference/actions-runner-pricing)
   for billable usage if each job rounds to one minute. GitHub scheduling can be delayed,
