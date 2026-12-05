@@ -137,7 +137,7 @@ async function expectOutcome(res: Response, outcome: Outcome, where: string): Pr
 describe('Better Auth throttle — deny by default (Roxabi/roxabi-boilerplate-cf#394)', () => {
   afterEach(() => vi.useRealTimers())
 
-  it('a full address bucket 429s every Better Auth endpoint but the two session reads', async () => {
+  it('a full address bucket 429s ordinary endpoint probes but not the two session reads', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(THROTTLE_TEST_NOW)
 
@@ -172,6 +172,37 @@ describe('Better Auth throttle — deny by default (Roxabi/roxabi-boilerplate-cf
     // Denied and exempt requests spent nothing; every throttled one spent exactly once.
     const throttled = cases.filter((c) => c.outcome === 'throttled').length
     expect((await bucketCounts(db))[`ba-auth:${ip}`]).toBe(BA_THROTTLE_LIMIT + throttled)
+  })
+
+  it('lets the Google GET reach Better Auth with a full address bucket, then caps its own bucket', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(THROTTLE_TEST_NOW)
+
+    const { app, env, db } = setup()
+    const ip = '198.51.100.7'
+    const path = '/api/auth/callback/google'
+    const init = { headers: { 'cf-connecting-ip': ip } }
+    for (let i = 0; i < BA_THROTTLE_LIMIT; i++) {
+      await assertRateLimit(db, `ba-auth:${ip}`, BA_THROTTLE_LIMIT, BA_THROTTLE_WINDOW_MS)
+    }
+    const admitted = await app.request(path, init, env)
+    expect(admitted.status).toBe(302)
+    expect(new URL(admitted.headers.get('location')!).searchParams.get('error')).toBe(
+      'state_not_found',
+    )
+    expect(await bucketCounts(db)).toEqual({
+      [`ba-auth:${ip}`]: BA_THROTTLE_LIMIT,
+      [`ba-auth-callback:${ip}`]: 1,
+    })
+
+    for (let i = 1; i < BA_THROTTLE_LIMIT; i++) {
+      await assertRateLimit(db, `ba-auth-callback:${ip}`, BA_THROTTLE_LIMIT, BA_THROTTLE_WINDOW_MS)
+    }
+    await expectOutcome(await app.request(path, init, env), 'throttled', path)
+    expect(await bucketCounts(db)).toEqual({
+      [`ba-auth:${ip}`]: BA_THROTTLE_LIMIT,
+      [`ba-auth-callback:${ip}`]: BA_THROTTLE_LIMIT + 1,
+    })
   })
 
   it('every endpoint whose body may name an e-mail spends the e-mail budget, or says why not', () => {

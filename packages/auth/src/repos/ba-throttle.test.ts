@@ -59,17 +59,20 @@ describe('isBaThrottleExempt', () => {
 describe('throttleBetterAuthRequest', () => {
   afterEach(() => vi.useRealTimers())
 
-  it('exempt reads spend nothing and never look the session up', async () => {
-    const db = createMemoryD1()
-    const sessionId = vi.fn(async () => 'sess-1')
-    for (let i = 0; i < 30; i++) {
-      await throttleBetterAuthRequest(db, input(req('GET', '/get-session'), { sessionId }))
-    }
-    expect(sessionId).not.toHaveBeenCalled()
-    expect(await counts(db)).toEqual({})
-  })
+  it.each(['/get-session', '/ok'])(
+    'GET %s spends nothing and never looks up the session',
+    async (path) => {
+      const db = createMemoryD1()
+      const sessionId = vi.fn(async () => 'sess-1')
+      for (let i = 0; i < 30; i++) {
+        await throttleBetterAuthRequest(db, input(req('GET', path), { sessionId }))
+      }
+      expect(sessionId).not.toHaveBeenCalled()
+      expect(await counts(db)).toEqual({})
+    },
+  )
 
-  it('every other request spends the address bucket; no platform address shares one', async () => {
+  it('ordinary requests spend the address bucket; no platform address shares one', async () => {
     pinThrottleClock()
 
     const db = createMemoryD1()
@@ -82,6 +85,58 @@ describe('throttleBetterAuthRequest', () => {
       429,
     )
     expect(await counts(db)).toEqual({ 'ba-auth:no-platform-ip': BA_THROTTLE_LIMIT + 1 })
+  })
+
+  it('charges only the callback and existing session buckets for the exact Google GET', async () => {
+    pinThrottleClock()
+
+    const db = createMemoryD1()
+    await throttleBetterAuthRequest(
+      db,
+      input(req('GET', '/callback/google?code=fixture&state=fixture'), {
+        sessionId: async () => 'sess-1',
+      }),
+    )
+    expect(await counts(db)).toEqual({
+      'ba-auth-callback:203.0.113.1': 1,
+      'ba-auth-session:sess-1': 1,
+    })
+  })
+
+  it('caps callbacks without a platform address before looking up the session', async () => {
+    pinThrottleClock()
+
+    const db = createMemoryD1()
+    const sessionId = vi.fn(async () => null)
+    const callback = input(req('GET', '/callback/google'), { ip: null, sessionId })
+    for (let i = 0; i < BA_THROTTLE_LIMIT; i++) {
+      await throttleBetterAuthRequest(db, callback)
+    }
+    sessionId.mockClear()
+    await rejectsWith(throttleBetterAuthRequest(db, callback), 'RATE_LIMITED', 429)
+    expect(sessionId).not.toHaveBeenCalled()
+    expect(await counts(db)).toEqual({ 'ba-auth-callback:no-platform-ip': BA_THROTTLE_LIMIT + 1 })
+  })
+
+  it.each([
+    ['POST', '/sign-in/social'],
+    ['POST', '/callback/google'],
+    ['HEAD', '/callback/google'],
+    ['GET', '/Callback/google'],
+    ['GET', '/callback/Google'],
+    ['GET', '/callback/google/'],
+    ['GET', '/callback%2Fgoogle'],
+    ['GET', '/callback/google%2F'],
+    ['GET', '/callback/googl%65'],
+    ['GET', '/callb%61ck/google'],
+    ['GET', '/callback/google;x'],
+    ['GET', '/callback/github'],
+  ])('%s %s still charges the ordinary address bucket', async (method, path) => {
+    pinThrottleClock()
+
+    const db = createMemoryD1()
+    await throttleBetterAuthRequest(db, input(req(method, path)))
+    expect(await counts(db)).toEqual({ 'ba-auth:203.0.113.1': 1 })
   })
 
   it('charges normalized IPv6 prefixes, mapped IPv4 and invalid addresses to their real D1 budgets', async () => {

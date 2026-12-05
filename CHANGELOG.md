@@ -10,6 +10,9 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   explicit domain allowlist. With public sign-up disabled, an unverified user
   who has never signed in (no linked account and no session) can link on first
   sign-in in either mode (go-silex/unkillable-kit#509).
+- The Google sign-in callback has a separate per-address limit. Returning
+  from Google no longer spends the shared budget for starting sign-in
+  (go-silex/unkillable-kit#512).
 - **Product action:** None.
 
 ## unkillable-kit/v0.28.0 — 2026-12-05

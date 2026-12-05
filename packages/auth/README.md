@@ -447,6 +447,12 @@ its redirect URI, where `<auth-origin>` is the scheme and host of
 `BETTER_AUTH_URL`. Do not append `/api/auth` twice if `BETTER_AUTH_URL` already
 includes it. The App supplies client credentials from secret storage.
 
+The exact `GET /api/auth/callback/google` has its own per-address limit
+(20 requests per 15-minute window). It does not spend the budget for
+`POST /api/auth/sign-in/social` and other auth requests. If the callback
+carries a session, the usual session limit still applies. See the
+[auth abuse runbook](../../docs/kit/auth-abuse-response.md#better-auth-deny-by-default).
+
 In `allowedDomains` mode, supply a non-empty list of DNS domains, normalized to
 lowercase and matched exactly. The verified Google ID token must have
 `email_verified: true` and an `hd` matching both the email domain and the
