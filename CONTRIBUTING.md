@@ -103,11 +103,11 @@ This local transport proof attests neither hosted settings nor public availabili
 
 Write the final public-safe payload. A private draft, a prompt, or a form field is not a holding area for material that must stay unpublished.
 
-A public-safe payload, whether a tracked file, a commit message, an issue, a pull request or a comment:
+A public-safe payload:
 
 - states the defect or change in Kit terms
 - includes only a minimal sanitized reproduction
-- omits raw logs, client data, and secret values. Client data includes the name of a Product's client or of a private Product, and any reference to a private Product repository: its `owner/repo`, an `owner/repo#N` reference or a link. Write "a Product" instead
+- omits raw logs, client data, and secret values. Client data includes the names of private Products and their clients, and any reference to a private Product repository: its `owner/repo`, a qualified issue or pull-request reference, or a link. Describe the change in Kit terms without identifying them
 - may include an App or User identifier; those identifiers are not automatically secrets
 
 Initial vulnerability reports go only to the email in [SECURITY.md](SECURITY.md). A later public mention follows that file.
