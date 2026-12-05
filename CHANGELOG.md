@@ -7,8 +7,9 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 ### Root
 
 - Root's Better Auth check accepts optional `kitBetterAuthAdmitUser`: one SQL statement, run after
-  the fixture credential is seeded in the mounted D1 image and the in-memory differential issuers,
-  that may only add product state (go-silex/unkillable-kit#503).
+  the fixture credential is seeded, that must not change any Better Auth `user`, `account`,
+  `session` or `verification` row or the schema, checked on every fixture database including each
+  mounted target (go-silex/unkillable-kit#503).
 - **Product action:** None, unless the App's mount admits Users through product state; then set `kitBetterAuthAdmitUser` beside `kitBetterAuth` ([enrollment](docs/kit/playbooks/migrate-request-authorization.md#enroll-shipping-better-auth-apps-in-root)).
 
 ## unkillable-kit/v0.27.3 — 2026-12-05

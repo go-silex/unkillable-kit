@@ -193,11 +193,12 @@ to nothing yet; Root replaces it with an empty scratch directory: do not build s
 the gate.
 
 If the App admits Users through product state, set `kitBetterAuthAdmitUser` next to
-`kitBetterAuth`: one SQL statement, with no `;` inside and exactly one positional `?` for the
-fixture User ID, that only adds that product state. Root runs it after seeding the fixture User
-and credential, in the mounted D1 image and in the in-memory differential issuers, and checks that
-the fixture's Better Auth `user` and `account` rows are unchanged and that no `session` row
-exists. A mounted sign-in that returns 401 or 403 names the field.
+`kitBetterAuth`: one SQL statement, with no `;` inside and exactly one bind parameter for the
+fixture User ID. A repeated `?1` is one parameter. The statement may only add product state, and
+must not change any row of Better Auth `user`, `account`, `session` or `verification`, or the
+schema. Root runs it after seeding the fixture User and credential, on every fixture database,
+including each mounted target and the in-memory differential issuers. A mounted sign-in that
+returns 401 or 403 names the field.
 
 ## Update hosted MCP tools, if used
 
