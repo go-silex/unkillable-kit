@@ -16,6 +16,8 @@ import {
 import type { HostedMcpEnv } from './env'
 import { createProductClient } from './product-registered'
 
+vi.mock('./grant-write-window', () => ({ waitForGrantWriteWindow: async () => {} }))
+
 class MemoryKv {
   readonly data = new Map<string, { value: string; exp?: number }>()
   readonly auth = createAuthFixture(DEMO.userId, OTHER.userId)

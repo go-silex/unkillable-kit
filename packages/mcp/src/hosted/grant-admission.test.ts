@@ -2,6 +2,8 @@ import { OAuthError } from '@cloudflare/workers-oauth-provider'
 import { describe, expect, it, vi } from 'vitest'
 import { type Admission, fixture, USER } from './oauth-fixture.test-support'
 
+vi.mock('./grant-write-window', () => ({ waitForGrantWriteWindow: async () => {} }))
+
 function denyFixture() {
   const denials = new Set<string>()
   const key = (userId: string, grantId: string, clientId: string) =>
