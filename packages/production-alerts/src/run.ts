@@ -41,8 +41,12 @@ export async function runProductionAlerts(
     token: requiredEnv(env, 'PRODUCTION_ALERTS_CF_TOKEN', API_TOKEN),
     fetch: options.fetch,
   }
-  const slackToken = requiredEnv(env, 'SLACK_FLINT_BOT_TOKEN', API_TOKEN)
-  const channel = requiredEnv(env, 'SLACK_CHANNEL_BUGS_ALERT', /^[CG][A-Z0-9]{8,}$/)
+  const slack = options.dryRun
+    ? undefined
+    : {
+        token: requiredEnv(env, 'SLACK_FLINT_BOT_TOKEN', API_TOKEN),
+        channel: requiredEnv(env, 'SLACK_CHANNEL_BUGS_ALERT', /^[CG][A-Z0-9]{8,}$/),
+      }
   const endTime = options.now.getTime() - INGESTION_DELAY_MINUTES * MINUTE_MS
   const window = {
     start: new Date(endTime - thresholds.windowMinutes * MINUTE_MS).toISOString(),
@@ -91,14 +95,14 @@ export async function runProductionAlerts(
   ]
   await Promise.all(checks)
   let posted = false
-  if (alerts.length && !options.dryRun) {
+  if (alerts.length && slack) {
     const message = [
       '*Production alerts*',
       `${window.start} → ${window.end} (UTC)`,
       ...alerts,
     ].join('\n')
     try {
-      await postAlert(options.fetch, slackToken, channel, message)
+      await postAlert(options.fetch, slack.token, slack.channel, message)
       posted = true
     } catch {
       errors.push('Slack did not confirm delivery; check the bot credentials and channel')
