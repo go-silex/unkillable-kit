@@ -8,6 +8,15 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   refresh, spacing its grant rewrite from the next request of a client that waits for that
   successful response (go-silex/unkillable-kit#495).
 
+### Documentation
+
+- The production alerts runbook now explains how to [verify 5xx counts against independent evidence](docs/kit/observability.md#qualify-the-provider-reads)
+  and [qualify and commission the heartbeat](docs/kit/observability.md#qualify-and-switch-writers):
+  measure missed-tick reporting from the omitted UTC slot and correlate both Cron analytics datasets
+  with attributable monitor receipts. The Workers Builds runbook adds [pre-import and first-build checks](docs/kit/deploy-cloudflare.md#3-connect-workers-builds-api--kit-head-only)
+  and verifies [cutover](docs/kit/deploy-cloudflare.md#cutover-once-per-repository) with a Deploy
+  gate push that matches the watch paths, not a dashboard retry or Deploy Hook (go-silex/unkillable-kit#490).
+
 ## unkillable-kit/v0.27.1 — 2026-12-05
 
 - Secret-scan findings show the detector, location, line and verification status without the matched values.
