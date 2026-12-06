@@ -8,7 +8,8 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 - File-length quality gate now scans `scripts/kit/` (with kit exemptions for existing
   oversize helpers and self-tests), so growth in gate scripts is no longer invisible.
-  Product-owned `scripts/product/` stays out of scope. Staged checks also include rename destinations.
+  Product-owned `scripts/product/` stays out of scope. Staged checks include rename destinations
+  and skip paths whose worktree parent has been replaced by a file.
 
 ### Root
 

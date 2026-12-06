@@ -94,7 +94,13 @@ function fileViolation(
   register: Register,
   registerPath: string,
 ): string | undefined {
-  if (TEST.test(file) || !statSync(file, { throwIfNoEntry: false })?.isFile()) return
+  if (TEST.test(file)) return
+  try {
+    if (!statSync(file, { throwIfNoEntry: false })?.isFile()) return
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOTDIR') return
+    throw error
+  }
   const exempt = register.has(file)
   const cap = exempt ? register.get(file) : max
   if (cap === undefined) return
