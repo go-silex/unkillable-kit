@@ -217,11 +217,7 @@ function gitFiles(cwd: string): string[] | undefined {
     cwd,
     checkoutLsFilesArgs(cwd, {
       untracked: { excludePerDirectory: '.gitignore' },
-      pathspecs: [
-        'packages',
-        'apps',
-        ...excludedDirs.map((dir) => `:(exclude,glob)**/${dir}/**`),
-      ],
+      pathspecs: ['packages', 'apps', ...excludedDirs.map((dir) => `:(exclude,glob)**/${dir}/**`)],
     }),
   )
   const dirs = new Map<string, boolean>()
