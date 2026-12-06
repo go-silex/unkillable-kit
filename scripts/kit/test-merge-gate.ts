@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { data, Evaluator, Lexer, Parser } from '@actions/expressions'
-import type { GitHubPort } from './lib/merge-gate'
+import { type GitHubPort, productHold } from './lib/merge-gate'
 import { dispatchGateCommand, logText, runnerCore } from './merge-gate-cli'
 import { assertGuardJournalIsolation, outputsFrom, runGuard } from './merge-gate-guard.test-support'
 import externalReceipts from './merge-gate-omp-build.fixture.json'
@@ -95,7 +95,7 @@ const ROOT = join(import.meta.dirname, '../..')
 const current = implementation(ROOT)
 const active = current
 const { PREFIX, render } = current.receipt
-const { evaluate, land, productHold } = current.gate
+const { evaluate, land } = current.gate
 const { captureAuthorization, readAuthorization, issueAuthorization, withdrawAuthorization } =
   current.authorization
 
