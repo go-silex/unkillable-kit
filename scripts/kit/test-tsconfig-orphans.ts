@@ -354,6 +354,29 @@ try {
   git(offDisk, 'rm', '-rq', '--', 'packages/core')
   assertCase('workspace removed by an uncommitted git rm → 0', 0, offDisk, '0 orphan(s)')
 
+  // A directory that replaces a former tracked manifest must not be opened (EISDIR).
+  // Skipping it drops the workspace, so its src becomes an orphan — exit 1, not a crash.
+  const dirReplace = join(tmp, 'dir-replace')
+  seedTree(dirReplace)
+  put(
+    dirReplace,
+    'apps/web/package.json',
+    '{ "name": "web", "scripts": { "typecheck": "tsc -p tsconfig.json" } }\n',
+  )
+  writeProject(join(dirReplace, 'apps/web/tsconfig.json'), '"src/**/*.ts"')
+  put(dirReplace, 'apps/web/src/index.ts', 'export const web = 1\n')
+  stage(dirReplace)
+  git(dirReplace, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qm', 'workspace')
+  git(dirReplace, 'rm', '-q', '--', 'apps/web/package.json')
+  mkdirSync(join(dirReplace, 'apps/web/package.json'), { recursive: true })
+  writeFileSync(join(dirReplace, 'apps/web/package.json/nested.txt'), 'not a manifest\n')
+  assertCase(
+    'workspace manifest replaced by a directory → 1 (no EISDIR)',
+    1,
+    dirReplace,
+    'ORPHAN apps/web/src/index.ts',
+  )
+
   // --- fail-closed: no git checkout → 2 ---
   const nogit = join(tmp, 'nogit')
   mkdirSync(join(nogit, 'scripts/kit'), { recursive: true })

@@ -9,7 +9,9 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 - Gate scanners that list the Git checkout (`tsconfig-orphans`, `qualified-refs`, Kit App
   leftover detection, import-boundary, and banlist) share `checkoutLsFilesArgs`, which keeps
   HEAD entries while a removal is only staged, closing the gap left after
-  go-silex/unkillable-kit#392 (go-silex/unkillable-kit#394).
+  go-silex/unkillable-kit#392 (go-silex/unkillable-kit#394). Outcomes: a `git rm --cached`
+  violation can still be reported; actual moves and deletions do not produce stale file findings;
+  an omitted Kit App still counts as present while HEAD holds its paths.
 
 ### Root
 
