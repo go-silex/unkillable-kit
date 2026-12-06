@@ -17,6 +17,11 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   or any new collision, takes the next free prefix. A missing register accepts nothing; there is
   no warn-only mode, which would leave every Product without a register unguarded. No action
   without an existing duplicate (go-silex/unkillable-kit#530).
+- `biome.json` `$schema` names the schema shipped in the installed `@biomejs/biome`
+  (`./node_modules/@biomejs/biome/configuration_schema.json`), so a Biome bump needs no
+  `biome.json` edit. `test:biome-strict` refuses any other value (a versioned schema URL
+  included) and fails when that local schema file is missing even if the value is correct
+  (go-silex/unkillable-kit#408).
 
 ### Root
 
@@ -34,6 +39,7 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   explicit domain allowlist. With public sign-up disabled, an unverified user
   who has never signed in (no linked account and no session) can link on first
   sign-in in either mode (go-silex/unkillable-kit#509).
+- **Product action:** None, unless the App relies on `emailVerified: false` to keep Users from signing in when Google sign-in is configured and public sign-up is disabled, or does not deliver password-setting tokens only to the intended User's address: mark Users who must not sign in yet disabled, and never deliver those tokens through a screen or channel the inviter or administrator can read (go-silex/unkillable-kit#509).
 - The Google sign-in callback has a separate per-address limit. Returning
   from Google no longer spends the shared budget for starting sign-in
   (go-silex/unkillable-kit#512).
