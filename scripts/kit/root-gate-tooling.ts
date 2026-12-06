@@ -42,6 +42,7 @@ export const toolingSeconds: ReadonlyMap<string, number> = new Map([
   ['test:stack-contract', 2],
   ['test:trufflehog-pin', 5],
   ['test:migrations-contract', 7],
+  ['test:migration-prefixes', 1],
   ['test:falsify', 2],
   ['test:knip-config', 5],
   ['test:tooling-selector', 5],
