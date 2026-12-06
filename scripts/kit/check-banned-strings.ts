@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 import { lstatSync, statSync } from 'node:fs'
 import { dirname, isAbsolute } from 'node:path'
+import { checkoutLsFilesArgs } from './lib/checkout-ls-files.ts'
 import { type KitApps, loadKitApps } from './lib/kit-apps.ts'
 import {
   assertChildPath,
@@ -209,17 +210,20 @@ function gitFiles(cwd: string): string[] | undefined {
   assertChildPath()
   const worktree = assertGitWorktree(git, cwd)
   assertNoEnclosingIndex(git, cwd, worktree)
-  const stdout = gitOutput(git, cwd, [
-    'ls-files',
-    '-z',
-    '--cached',
-    '--others',
-    '--exclude-per-directory=.gitignore',
-    '--',
-    'packages',
-    'apps',
-    ...excludedDirs.map((dir) => `:(exclude,glob)**/${dir}/**`),
-  ])
+  // `--with-tree=HEAD` keeps a tracked file listed while its removal is only staged
+  // (go-silex/unkillable-kit#394); the push still sends HEAD.
+  const stdout = gitOutput(
+    git,
+    cwd,
+    checkoutLsFilesArgs(cwd, {
+      untracked: { excludePerDirectory: '.gitignore' },
+      pathspecs: [
+        'packages',
+        'apps',
+        ...excludedDirs.map((dir) => `:(exclude,glob)**/${dir}/**`),
+      ],
+    }),
+  )
   const dirs = new Map<string, boolean>()
   const paths = new Set<string>()
   let start = 0

@@ -12,8 +12,11 @@ import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 
 export type CheckoutLsFilesOptions = {
-  /** When true, include `--others --exclude-standard` (untracked, not ignored). */
-  untracked?: boolean
+  /**
+   * When true, include `--others --exclude-standard`.
+   * Pass `{ excludePerDirectory: '.gitignore' }` for banlist's narrower ignore rules.
+   */
+  untracked?: boolean | { excludePerDirectory: string }
   /** Optional pathspecs after `--`. */
   pathspecs?: readonly string[]
 }
@@ -38,7 +41,9 @@ export function checkoutLsFilesArgs(
   env: NodeJS.ProcessEnv = process.env,
 ): string[] {
   const args = ['ls-files', '-z', '--cached']
-  if (options.untracked) args.push('--others', '--exclude-standard')
+  if (options.untracked === true) args.push('--others', '--exclude-standard')
+  else if (options.untracked)
+    args.push('--others', `--exclude-per-directory=${options.untracked.excludePerDirectory}`)
   if (headTreeExists(root, env)) args.push('--with-tree=HEAD')
   if (options.pathspecs?.length) args.push('--', ...options.pathspecs)
   return args

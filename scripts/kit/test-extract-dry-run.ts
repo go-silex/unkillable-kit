@@ -897,6 +897,38 @@ esac
     )
   }
 
+  // A staged removal under an ignore rule is not pushed: `--others` cannot see it,
+  // so only `--with-tree=HEAD` keeps the banlist hit listed (go-silex/unkillable-kit#394).
+  {
+    const staged = join(tmp, 'ban-staged-removal')
+    seedAppScopes(staged)
+    git(staged, 'init', '-q')
+    write(staged, '.gitignore', '/packages/ignored-leak.ts\n')
+    write(staged, 'packages/ignored-leak.ts', leak)
+    git(staged, 'add', '-f', '--', 'packages/ignored-leak.ts', '.gitignore')
+    git(staged, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qm', 'plant ignored leak')
+    for (const [tool, path] of scanners) {
+      if (!path) {
+        suite.skip(`banlist staged-removal fixture (requires ${tool})`)
+        continue
+      }
+      expect(
+        `banlist (${tool}) hits ignored leak while tracked`,
+        () => runBan(staged, { PATH: path, RIPGREP_CONFIG_PATH: undefined }),
+        1,
+        /packages\/ignored-leak\.ts:1:.*\nBANLIST HIT: pattern \/share-mcp\/ under packages/,
+      )
+      git(staged, 'rm', '-q', '--cached', '--', 'packages/ignored-leak.ts')
+      expect(
+        `banlist (${tool}) hits ignored leak whose removal is only staged`,
+        () => runBan(staged, { PATH: path, RIPGREP_CONFIG_PATH: undefined }),
+        1,
+        /packages\/ignored-leak\.ts:1:.*\nBANLIST HIT: pattern \/share-mcp\/ under packages/,
+      )
+      git(staged, 'add', '-f', '--', 'packages/ignored-leak.ts')
+    }
+  }
+
   const broken = join(tmp, 'ban-git-exit')
   seedAppScopes(broken)
   write(broken, 'packages/clean.ts', 'export const clean = true\n')
