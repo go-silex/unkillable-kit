@@ -13,6 +13,9 @@ export type ToolEffect = 'read' | 'write'
 /** Descriptive only — NEVER authorization; real auth stays in handler / API. */
 export type ToolAuthHint = 'none' | 'api_key'
 
+// Keep hosted wire metadata off FastMCP's stdio registration property of the same name.
+export const catalogueToolAnnotations = Symbol('catalogueToolAnnotations')
+
 export type ToolContext = {
   /** Reserved for app-supplied env-derived data; package does not log secrets. */
   env?: Record<string, string | undefined>
@@ -42,6 +45,14 @@ export type ToolDef = {
   output?: z.ZodTypeAny
   effect?: ToolEffect
   auth?: ToolAuthHint
+  /** Descriptive MCP hints published by the Kit's hosted shell, not authorization. */
+  annotations?: {
+    title?: string
+    readOnlyHint?: boolean
+    destructiveHint?: boolean
+    idempotentHint?: boolean
+    openWorldHint?: boolean
+  }
   /**
    * Handler body. Catalogue always passes Zod-parsed `input` (unknown after ZodTypeAny).
    * Return `toolRefusal(payload)` for an explicit domain refusal.
@@ -189,10 +200,12 @@ export function createToolCatalogue(tools: readonly ToolDef[]): ToolCatalogue {
         void tool.effect
         void tool.auth
 
+        const { annotations } = tool
         server.addTool({
           name: tool.name,
           description: tool.description,
           parameters: tool.input,
+          ...(annotations === undefined ? {} : { [catalogueToolAnnotations]: annotations }),
           execute: async (args: unknown) => executeRegisteredTool(tool, args, ctx),
         })
       }

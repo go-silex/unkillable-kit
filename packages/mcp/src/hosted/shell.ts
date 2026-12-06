@@ -1,11 +1,11 @@
 import { type OAuthHelpers, OAuthProvider } from '@cloudflare/workers-oauth-provider'
 import { createHostedDispatch, type HostedDispatchOptions } from '@kit/auth/hosted-dispatch'
 import { authorizeHostedPrincipal } from '@kit/auth/snapshot'
-import { EdgeFastMCP } from 'fastmcp/edge'
 import type { McpIdentity } from '../identity'
 import { accountAdmission } from './account-admission'
 import { handleAuthorize } from './authorize'
 import type { HostedMcpWorkerOptions } from './create-worker'
+import { HostedEdgeFastMCP } from './edge-tool-annotations'
 import { type ConsentPolicy, type HostedMcpEnv, identityPortFor, stripOauthHelper } from './env'
 import { waitForGrantWriteWindow } from './grant-write-window'
 import {
@@ -127,7 +127,7 @@ export function createHostedShell<Env extends HostedMcpEnv, AppEnv extends { Bin
     identity: McpIdentity,
     admission: HostedDispatchOptions<AppEnv>['admission'],
   ) {
-    const server = new EdgeFastMCP({
+    const server = new HostedEdgeFastMCP({
       name: opts.name,
       version: opts.version ?? '0.0.1',
       mcpPath: MCP_PATH,
@@ -154,7 +154,7 @@ export function createHostedShell<Env extends HostedMcpEnv, AppEnv extends { Bin
         env,
         ...(dispatch ? { dispatch: Object.freeze({ fetch: dispatch.fetch }) } : {}),
       })
-      return await server.fetch(request)
+      return await server.fetchWithAnnotations(request)
     } finally {
       dispatch?.close()
     }

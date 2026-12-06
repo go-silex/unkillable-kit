@@ -38,6 +38,12 @@ Do not carry that intuition into `@kit/flows`: its registry field `grantClass` *
 `grantClass: 'mintable'` is what `mintCapabilityGrant` puts in a Capability Grant ceiling. The two
 fields are named apart for that reason (Roxabi/roxabi-boilerplate-cf#243).
 
+For hosted tools, set `annotations` on a `ToolDef` or on a tool passed directly to
+`register`'s `server.addTool`. The hosted `tools/list` reply publishes the declared MCP
+hints (`title`, `readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`);
+it does not infer them from `effect` or `auth`, or add defaults. These hints never
+authorize a call. Stdio catalogue registration is unchanged.
+
 ## Tool results and errors
 
 Return `toolRefusal(payload)` from `execute` for an explicit domain refusal. The tool author is

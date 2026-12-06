@@ -118,11 +118,7 @@ export async function authorizeUrl(clientId: string): Promise<URL> {
 
 export function fixture(
   admission?: Admission,
-  composition?: {
-    app: NonNullable<Options['app']>
-    authorization: NonNullable<Options['authorization']>
-    register: Options['register']
-  },
+  composition?: Pick<Options, 'app' | 'authorization' | 'register'>,
 ) {
   const kv = new MemoryKv()
   const auth = admissionDb()
@@ -138,6 +134,7 @@ export function fixture(
     identityPort: { resolve: async () => auth.attest({ userId: USER, email: 'demo@kit.local' }) },
     apiBaseUrl: () => 'http://127.0.0.1:8787',
     consent: { mode: 'demo-loopback', email: 'demo@kit.local' },
+    ...composition,
     register(server, call) {
       registrations.push(call)
       server.addTool({
@@ -151,7 +148,6 @@ export function fixture(
       composition?.register(server, call)
     },
     ...(admission !== undefined ? { grantAdmission: admission } : {}),
-    ...(composition ? { app: composition.app, authorization: composition.authorization } : {}),
   }
   const hosted = createHostedMcpWorker(options)
   const fetch = (request: Request) => hosted.fetch(request, env, ctx)
@@ -258,7 +254,7 @@ export function fixture(
     const headers = new Headers(extraHeaders)
     headers.set('authorization', `Bearer ${accessToken}`)
     headers.set('content-type', 'application/json')
-    headers.set('accept', 'application/json')
+    if (!headers.has('accept')) headers.set('accept', 'application/json')
     return fetch(
       new Request(`${ORIGIN}/mcp`, {
         method: 'POST',
