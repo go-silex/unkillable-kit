@@ -492,6 +492,15 @@ after the link, under the same ownership model as magic link. Inactive accounts
 cannot open a session. Provider tokens are discarded before account persistence
 and are not logged.
 
+With public sign-up disabled, the Kit assumes the App created every User for the
+person who controls its address. A User with `emailVerified: false` and no
+account or session can therefore be claimed on first Google sign-in by the Google
+owner of that address: `emailVerified: false` does not keep a User from signing
+in. Mark a User that must not sign in yet as disabled. Send set-password and
+invitation tokens only to that address: a token shown to an inviter or
+administrator stays valid after the Google link and can set a password on that
+User.
+
 The App owns the sign-in button and must pass its login page as Better Auth's
 `errorCallbackURL` when starting sign-in. Also configure the top-level
 `createBetterAuth` option `googleErrorURL?: string` with an absolute `https:` or
