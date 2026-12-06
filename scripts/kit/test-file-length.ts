@@ -407,6 +407,15 @@ suite('CP-FILE-LENGTH matrix', (tmp, test) => {
       0,
       /WARN:.*1 line/,
     )
+    write(
+      join(manual, 'nested/adr.md'),
+      'See [ADR-8][axis] for the axis.\n\n[axis]: docs/kit/architecture/adr/0008-axis.md\n',
+    )
+    expectExit(
+      manualGate('check-agents-adr-hygiene', [], { AGENTS_ADR_FILE }),
+      0,
+      /no bare ADR-NNN/,
+    )
   })
 
   test('ADR references require definitions and do not hide bare references on the same line', () => {

@@ -117,7 +117,8 @@ bun run agents-adr:check   # fails on bare ADR-NNN
 `AGENTS_ADR_MODE=warn` reports without failing on a direct run only. The Root gate
 (`validate:full`, pre-push) strips it, so a bare reference still fails the gate.
 
-Linked forms such as [ADR-0002](./architecture/adr/0002-session-hmac-interim-vs-better-auth.md) are fine.
+Linked forms such as [ADR-0002](./architecture/adr/0002-session-hmac-interim-vs-better-auth.md)
+or a reference-style `[ADR-0002][axis]` with a matching `[axis]:` definition are fine.
 
 ---
 
