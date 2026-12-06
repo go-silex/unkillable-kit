@@ -4,6 +4,12 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+### Local gates
+
+- Debt expiry defaults to **fail** under Root (Root already stripped `DEBT_EXPIRY_MODE`, so a
+  warn default never blocked). Untagged-suppression scan covers `scripts/` and `tooling/` as
+  well as `apps/` and `packages/` ([debt tracking](docs/kit/debt-tracking.md)).
+
 ### Root
 
 - **Product action:** If an enrolled Better Auth App has a Wrangler configuration that does not

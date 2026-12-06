@@ -12,10 +12,11 @@ Biome / TypeScript strictness will tighten (plan 007 Phase C). Silent `biome-ign
 `@ts-expect-error` accumulate into invisible debt. This policy **surfaces** untagged and
 stale markers on stderr so debt is **visible and reviewable**.
 
-**Root gate defaults:** untagged suppressions **fail** (exit 1); expiry only **warns**.
-For strict expiry, run `DEBT_EXPIRY_MODE=fail bun run debt:check` directly. Expiry uses
-the file's last commit (a meaningful touch resets the clock), not line-level blame.
-The Root gate ignores inherited debt policy overrides. Direct checks still accept these options.
+**Root gate defaults:** untagged suppressions **fail** (exit 1); expiry **fails** on
+stale unpinned markers. Soften locally with `DEBT_EXPIRY_MODE=warn` or `off` on a direct
+`debt:check` only — Root strips those overrides. Expiry uses the file's last commit (a
+meaningful touch resets the clock), not line-level blame. Direct checks still accept these
+options.
 
 **Checker reliability:** `warn` tolerates **stale debt**, not an inability to determine it. When expiry needs a Git lookup for an unpinned marker, unavailable Git, a failing Git command, or nonempty invalid Git output is a hard check failure (exit 1), never a clean result.
 `off`, hard-pinned markers, and scans with no eligible marker do not preflight Git; a successful Git query with empty output means the file has no history and is not stale.
@@ -36,23 +37,24 @@ The scan skips omitted Kit Apps and directories named `node_modules`, `dist`, `.
 | Element         | Rule                                                                                                                           |
 | --------------- | ------------------------------------------------------------------------------------------------------------------------------ |
 | Markers scanned | `biome-ignore`, `@ts-expect-error`, `@ts-ignore`                                                                               |
-| Scope           | `.ts` / `.tsx` under `apps/` and `packages/`, excluding `.d.ts`                                                                |
+| Scope           | `.ts` / `.tsx` under `apps/`, `packages/`, `scripts/` and `tooling/`, excluding `.d.ts`                                        |
 | Slug            | Use kebab-case: `[a-z0-9]+(-[a-z0-9]+)*`. The scanner matches up to a word boundary, so some malformed suffixes go undetected. |
 | Separator       | `—`, `-` or `--`, followed by optional whitespace and `DEBT:`                                                                  |
 | Issue pin       | Optional `DEBT:<slug> #<N>` (whitespace before `#`); see expiry below                                                          |
 | Prefer          | remove the suppression (fix root cause) over adding DEBT                                                                       |
 
-**Not scanned (v1):** `// @ts-nocheck`, file-level biome config, `tools/` / `scripts/kit/` helper ignores.
+**Not scanned (v1):** `// @ts-nocheck` and file-level biome config. Test files are scanned;
+directive text inside a string literal is not a marker (string state is tracked per line).
 
 ---
 
 ## Modes
 
-| Gate         | Env                                | Default  | Fail when                                                                   |
-| ------------ | ---------------------------------- | -------- | --------------------------------------------------------------------------- |
-| **Untagged** | `DEBT_UNTAGGED_MODE=warn\|fail`    | **fail** | marker without `DEBT:<slug>`                                                |
-| **Expiry**   | `DEBT_EXPIRY_MODE=off\|warn\|fail` | **warn** | `fail` + stale; or an unpinned marker's required Git lookup cannot complete |
-| **Grace**    | `DEBT_EXPIRY_MONTHS`               | **6**    | —                                                                           |
+| Gate         | Env                                | Default  | Fail when                                                                          |
+| ------------ | ---------------------------------- | -------- | ---------------------------------------------------------------------------------- |
+| **Untagged** | `DEBT_UNTAGGED_MODE=warn\|fail`    | **fail** | marker without `DEBT:<slug>`                                                       |
+| **Expiry**   | `DEBT_EXPIRY_MODE=off\|warn\|fail` | **fail** | stale unpinned marker; or an unpinned marker's required Git lookup cannot complete |
+| **Grace**    | `DEBT_EXPIRY_MONTHS`               | **6**    | —                                                                                  |
 
 ### Stale definition (expiry)
 
@@ -66,20 +68,21 @@ A `DEBT:` line is **stale** when **all** hold:
 Remediation: remove the debt · add `DEBT:slug #N` pin · or touch the file with a meaningful fix (resets the file-level clock for all markers in that file).
 
 **Landed:** untagged flipped to **fail** after the tree was tagged clean (M-18).
-Expiry stays **warn** until stale markers are pinned or removed.
+Expiry flipped to **fail** once the tree had no stale unpinned markers under Root
+(Root always strips `DEBT_EXPIRY_MODE`, so a warn default never blocked).
 
 ---
 
 ## Commands
 
 ```bash
-bun run debt:check              # default fail/warn
+bun run debt:check              # default fail/fail
 DEBT_UNTAGGED_MODE=warn bun run debt:check
-DEBT_EXPIRY_MODE=fail bun run debt:check
+DEBT_EXPIRY_MODE=warn bun run debt:check   # soft expiry locally; Root strips this
 bun run test:debt               # CP-DEBT self-test (temp tree)
 ```
 
-`validate:full` uses the checkout's scanner defaults. A required Git lookup failure always blocks.
+`validate:full` uses the checkout's scanner defaults (untagged fail, expiry fail). A required Git lookup failure always blocks.
 
 ---
 
@@ -87,18 +90,21 @@ bun run test:debt               # CP-DEBT self-test (temp tree)
 
 No per-slug Markdown file is required in the kit. If a slug is reused often, add a row:
 
-| Slug                   | Why it exists                                                                                                  | Drain                                                                                                                                                                                                     |
-| ---------------------- | -------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `fastmcp-zod-boundary` | FastMCP + Zod infer mismatch                                                                                   | when FastMCP types stabilize                                                                                                                                                                              |
-| `fastmcp-duck-type`    | FastMCP `addTool` parameter is not assignable without a wide type                                              | when FastMCP types stabilize                                                                                                                                                                              |
-| `cog-gate`             | gate script decision procedure; branches are the spec                                                          | [Roxabi/roxabi-boilerplate-cf#287](https://github.com/Roxabi/roxabi-boilerplate-cf/issues/287): split by responsibility, not by moving branches into a helper. Ceiling in `config/kit/debt-ceilings.json` |
-| `cog-authz`            | flows authority / plan decision table                                                                          | Roxabi/roxabi-boilerplate-cf#287, same rule                                                                                                                                                               |
-| `cog-svc`              | example service or seed decision procedure                                                                     | Roxabi/roxabi-boilerplate-cf#287, same rule                                                                                                                                                               |
-| `cog-ui`               | UI composition branches                                                                                        | Roxabi/roxabi-boilerplate-cf#287, same rule                                                                                                                                                               |
-| `cog-map`              | boundary mapping (client, auth middleware, email, MCP budget)                                                  | Roxabi/roxabi-boilerplate-cf#287, same rule                                                                                                                                                               |
-| `cog-shadcn`           | shadcn chart primitive; do not hand-edit for a score                                                           | vendor bump (not Roxabi/roxabi-boilerplate-cf#287)                                                                                                                                                        |
-| `i18n-react-factory`   | Biome flags the per-catalog typed provider and hook factory definition rather than its module-scope call sites | Remove the markers when Biome stops reporting or the contract moves to a prop-threaded provider                                                                                                           |
-| `modal-a11y-*`         | Base UI modal patterns                                                                                         | product design pass                                                                                                                                                                                       |
+| Slug                         | Why it exists                                                                                                  | Drain                                                                                                                                                                                                     |
+| ---------------------------- | -------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `fastmcp-zod-boundary`       | FastMCP + Zod infer mismatch                                                                                   | when FastMCP types stabilize                                                                                                                                                                              |
+| `fastmcp-duck-type`          | FastMCP `addTool` parameter is not assignable without a wide type                                              | when FastMCP types stabilize                                                                                                                                                                              |
+| `cog-gate`                   | gate script decision procedure; branches are the spec                                                          | [Roxabi/roxabi-boilerplate-cf#287](https://github.com/Roxabi/roxabi-boilerplate-cf/issues/287): split by responsibility, not by moving branches into a helper. Ceiling in `config/kit/debt-ceilings.json` |
+| `cog-authz`                  | flows authority / plan decision table                                                                          | Roxabi/roxabi-boilerplate-cf#287, same rule                                                                                                                                                               |
+| `cog-svc`                    | example service or seed decision procedure                                                                     | Roxabi/roxabi-boilerplate-cf#287, same rule                                                                                                                                                               |
+| `cog-ui`                     | UI composition branches                                                                                        | Roxabi/roxabi-boilerplate-cf#287, same rule                                                                                                                                                               |
+| `cog-map`                    | boundary mapping (client, auth middleware, email, MCP budget)                                                  | Roxabi/roxabi-boilerplate-cf#287, same rule                                                                                                                                                               |
+| `cog-shadcn`                 | shadcn chart primitive; do not hand-edit for a score                                                           | vendor bump (not Roxabi/roxabi-boilerplate-cf#287)                                                                                                                                                        |
+| `i18n-react-factory`         | Biome flags the per-catalog typed provider and hook factory definition rather than its module-scope call sites | Remove the markers when Biome stops reporting or the contract moves to a prop-threaded provider                                                                                                           |
+| `modal-a11y-*`               | Base UI modal patterns                                                                                         | product design pass                                                                                                                                                                                       |
+| `control-chars-in-regex`     | Gate URL check must refuse control characters in the regex itself                                              | keep as long as the health-URL grammar rejects controls explicitly                                                                                                                                        |
+| `promote-ordered-history`    | promote-deploy self-test ordered Git graph                                                                     | split fixtures by phase when the suite is next rewritten                                                                                                                                                  |
+| `promote-installer-lifetime` | promote-deploy interrupt/cleanup fixture                                                                       | split when the installer lifetime cases are next rewritten                                                                                                                                                |
 
 Keep the table short; prefer issue refs on the marker line.
 

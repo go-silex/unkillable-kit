@@ -2,18 +2,19 @@
 /**
  * DEBT hygiene — untagged suppressions + expiry (CP-DEBT).
  *
- * Scans apps/ + packages/ for biome-ignore, ts-expect-error, and ts-ignore line markers.
- * Tagged form: … — DEBT:<slug> [#N]
+ * Scans apps/, packages/, scripts/ and tooling/ for biome-ignore, ts-expect-error, and
+ * ts-ignore line markers. Tagged form: … — DEBT:<slug> [#N]
  *
  * Env:
  *   DEBT_ROOT            monorepo root (self-test harness)
  *   DEBT_UNTAGGED_MODE   warn | fail  (default fail)
- *   DEBT_EXPIRY_MODE     off | warn | fail  (default warn)
+ *   DEBT_EXPIRY_MODE     off | warn | fail  (default fail)
  *   DEBT_EXPIRY_MONTHS   grace period months (default 6)
  *
  * Exit: 0 clean or warn-only findings · 1 fail-mode finding or Git check failure · 2 bad config
  *
- * Does NOT prove: line-level git blame age, biome.json overrides, tools/scripts ignores.
+ * Does NOT prove: line-level git blame age, biome.json overrides, string state across lines
+ * or quotes inside regex literals (string tracking is per line).
  */
 import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
@@ -23,10 +24,10 @@ import { type KitApps, loadKitApps } from './lib/kit-apps.ts'
 // Gate scripts run outside Turbo task graph (same pattern as check-import-boundaries).
 const ROOT = resolve(process.env.DEBT_ROOT ?? join(import.meta.dirname, '../..'))
 const UNTAGGED_MODE = (process.env.DEBT_UNTAGGED_MODE ?? 'fail').toLowerCase()
-const EXPIRY_MODE = (process.env.DEBT_EXPIRY_MODE ?? 'warn').toLowerCase()
+const EXPIRY_MODE = (process.env.DEBT_EXPIRY_MODE ?? 'fail').toLowerCase()
 const EXPIRY_MONTHS = Number(process.env.DEBT_EXPIRY_MONTHS ?? '6')
 
-const SCAN_ROOTS = ['apps', 'packages']
+const SCAN_ROOTS = ['apps', 'packages', 'scripts', 'tooling']
 const SOURCE_EXT = new Set(['.ts', '.tsx'])
 const SKIP_DIRS = new Set([
   'node_modules',
@@ -333,13 +334,27 @@ function collectScanFiles(omitted: ReadonlySet<string>): string[] {
   return files
 }
 
+const DIRECTIVE_RE = /^(?:\/\/|\*)\s*(?:biome-ignore|@ts-expect-error|@ts-ignore)\b/
+
+/** Index of the first `//` outside a quoted string on this line, or -1 (state resets per line). */
+function lineCommentStart(raw: string): number {
+  let quote = ''
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i]
+    if (quote) {
+      if (ch === '\\') i++
+      else if (ch === quote) quote = ''
+    } else if (ch === "'" || ch === '"' || ch === '`') quote = ch
+    else if (ch === '/' && raw[i + 1] === '/') return i
+  }
+  return -1
+}
+
 function isSuppressionComment(raw: string, trimmed: string): boolean {
-  if (!/(?:biome-ignore|@ts-expect-error|@ts-ignore)\b/.test(raw)) return false
-  return (
-    trimmed.startsWith('//') ||
-    trimmed.startsWith('*') ||
-    /\/\/\s*(?:biome-ignore|@ts-expect-error|@ts-ignore)\b/.test(raw)
-  )
+  // Directive is the comment body: a comment line, or a trailing `//` comment outside strings.
+  if (DIRECTIVE_RE.test(trimmed)) return true
+  const start = lineCommentStart(raw)
+  return start >= 0 && DIRECTIVE_RE.test(raw.slice(start))
 }
 
 function scanSuppressions(files: string[]): { untagged: Finding[]; debtLines: DebtLine[] } {
