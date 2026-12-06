@@ -1,3 +1,4 @@
+import { prettyJSON } from 'hono/pretty-json'
 import { describe, expect, it } from 'vitest'
 import * as z from 'zod'
 import { createToolCatalogue, toolRefusal } from '../index'
@@ -28,13 +29,24 @@ const catalogue = createToolCatalogue([
   },
 ])
 
-function annotatedFixture() {
+const directDescription = 'Direct\u2028tool\u2029description'
+const middlewareReply = {
+  jsonrpc: '2.0',
+  id: 1,
+  result: { tools: [{ name: 'direct_tool', description: 'Middleware reply' }] },
+}
+
+function annotatedFixture(middleware?: 'pretty' | 'short-circuit') {
   return fixture(undefined, {
     register(server) {
+      if (middleware === 'pretty') server.getApp().use('/mcp', prettyJSON({ force: true }))
+      if (middleware === 'short-circuit') {
+        server.getApp().use('/mcp', async (context, _next) => context.json(middlewareReply))
+      }
       catalogue.registerAll(server)
       server.addTool({
         name: 'direct_tool',
-        description: 'Direct tool',
+        description: directDescription,
         annotations: { title: 'Direct title', readOnlyHint: false, openWorldHint: true },
         execute: async () => 'direct',
       })
@@ -69,7 +81,7 @@ const tools = [
   },
   {
     name: 'direct_tool',
-    description: 'Direct tool',
+    description: directDescription,
     inputSchema: { type: 'object' },
     annotations: { title: 'Direct title', readOnlyHint: false, openWorldHint: true },
   },
@@ -84,6 +96,26 @@ describe('hosted tool annotations', () => {
 
     expect(response.status).toBe(200)
     expect(await response.json()).toEqual({ jsonrpc: '2.0', id: 1, result: { tools } })
+  })
+
+  it('lets caller middleware format the already annotated JSON', async () => {
+    const f = annotatedFixture('pretty')
+    const { access_token: token } = await f.issue()
+    const response = await f.fetchMcp(token, { jsonrpc: '2.0', id: 1, method: 'tools/list' })
+
+    expect(response.status).toBe(200)
+    const text = await response.text()
+    expect(text).toContain('\n  "result": {')
+    expect(JSON.parse(text)).toEqual({ jsonrpc: '2.0', id: 1, result: { tools } })
+  })
+
+  it('leaves a response supplied by short-circuiting middleware untouched', async () => {
+    const f = annotatedFixture('short-circuit')
+    const { access_token: token } = await f.issue()
+    const response = await f.fetchMcp(token, { jsonrpc: '2.0', id: 1, method: 'ping' })
+
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual(middlewareReply)
   })
 
   it.each(['application/json', 'text/event-stream'])(

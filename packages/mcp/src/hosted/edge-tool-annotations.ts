@@ -45,9 +45,50 @@ function annotateJson(text: string, annotations: AnnotationMap): string {
   return changed ? JSON.stringify(reply) : text
 }
 
+async function annotateResponse(response: Response, annotations: AnnotationMap): Promise<Response> {
+  const mediaType = response.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase()
+  if (
+    response.status !== 200 ||
+    !response.body ||
+    (mediaType !== 'application/json' && mediaType !== 'text/event-stream')
+  ) {
+    return response
+  }
+
+  // Edge's stateless POST replies are finite: JSON or one compact `data:` record per reply.
+  const original = await response.clone().text()
+  const body =
+    mediaType === 'application/json'
+      ? annotateJson(original, annotations)
+      : original.replace(/^data: ([^\r\n]+)(?=\n\n)/gm, (line, json: string) => {
+          const annotated = annotateJson(json, annotations)
+          return annotated === json ? line : `data: ${annotated}`
+        })
+  if (body === original) return response
+  await response.body.cancel()
+  const outgoing = new Response(body, response)
+  outgoing.headers.delete('content-length')
+  return outgoing
+}
+
 /** FastMCP Edge compatibility adapter; remove when the supported peer emits annotations itself. */
 export class HostedEdgeFastMCP extends EdgeFastMCP {
   #annotations?: Map<string, Annotations>
+  #callerAppExposed = false
+  #middlewareReached = false
+
+  override getApp() {
+    const app = super.getApp()
+    if (!this.#callerAppExposed) {
+      this.#callerAppExposed = true
+      // Observe the chain before any caller middleware can short-circuit it.
+      app.use(MCP_PATH, async (_context, next) => {
+        this.#middlewareReached = true
+        await next()
+      })
+    }
+    return app
+  }
 
   override addTool<T>(
     tool: HostedEdgeTool<T> & { [catalogueToolAnnotations]?: Annotations },
@@ -65,39 +106,27 @@ export class HostedEdgeFastMCP extends EdgeFastMCP {
   }
 
   async fetchWithAnnotations(request: Request): Promise<Response> {
-    const response = await this.fetch(request)
+    this.#middlewareReached = false
     const annotations = this.#annotations
     if (
       !annotations?.size ||
       request.method !== 'POST' ||
-      response.status !== 200 ||
       new URL(request.url).pathname !== MCP_PATH
     ) {
-      return response
-    }
-    const mediaType = response.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase()
-    if (
-      !response.body ||
-      response.headers.has('content-encoding') ||
-      (mediaType !== 'application/json' && mediaType !== 'text/event-stream')
-    ) {
-      return response
+      return this.fetch(request)
     }
 
-    // Edge's stateless POST replies are finite: JSON or one compact `data:` record per reply.
-    // Leave GET streams and all other transports to FastMCP.
-    const original = await response.clone().text()
-    const body =
-      mediaType === 'application/json'
-        ? annotateJson(original, annotations)
-        : original.replace(/^data: (.+)(?=\n\n)/gm, (line, json: string) => {
-            const annotated = annotateJson(json, annotations)
-            return annotated === json ? line : `data: ${annotated}`
-          })
-    if (body === original) return response
-    await response.body.cancel()
-    const outgoing = new Response(body, response)
-    outgoing.headers.delete('content-length')
-    return outgoing
+    if (this.#callerAppExposed) {
+      // Run closest to FastMCP, before outer middleware formats or replaces its reply.
+      super.getApp().use(MCP_PATH, async (context, next) => {
+        await next()
+        const response = context.res
+        const amended = await annotateResponse(response, annotations)
+        if (amended !== response) context.res = amended
+      })
+    }
+    const response = await this.fetch(request)
+    // Older Edge peers skip Hono middleware on /mcp, so here their response is still native.
+    return this.#middlewareReached ? response : annotateResponse(response, annotations)
   }
 }
