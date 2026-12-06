@@ -4,6 +4,11 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+### Local gates
+
+- `agents-adr:check` fails on bare `ADR-NNN` in `AGENTS.md` by default. `AGENTS_ADR_MODE=warn`
+  only makes a direct run advisory: the Root gate strips it, so `validate:full` still fails.
+
 ### Root
 
 - **Product action:** If an enrolled Better Auth App has a Wrangler configuration that does not
