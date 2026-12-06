@@ -3,5 +3,6 @@
 # Allowed paths: apps/<product>-{api,web,mcp}/** only.
 # Kit paths (packages/, apps/example-*, scripts/kit/) are refused.
 # Caps are local: growth past N fails the gate. No wildcards. No cap-less lines.
+# Each listed path must be an existing directory; remove a row when it is deleted.
 
 # apps/<product>-web/src/ui  # 50 files — <ticket> <rationale>

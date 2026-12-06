@@ -70,6 +70,7 @@ suite('CP-FOLDER-SIZE matrix', (tmp, test) => {
 
   const dup = make('dupin')
   kit(dup)
+  plant(dup, UI, 1)
   product(dup, `${UI}  # 50 files — a`, `${UI}  # 60 files — b`)
   run('duplicate $1 different comments → 1', dup, 1, /duplicate/)
 
@@ -77,6 +78,23 @@ suite('CP-FOLDER-SIZE matrix', (tmp, test) => {
   kit(absent)
   plant(absent, 'apps/acme-web/src', 3)
   run('product file absent → 0', absent, 0)
+
+  const ghost = make('ghost')
+  kit(ghost)
+  plant(ghost, 'apps/acme-web/src', 3)
+  product(ghost, 'apps/acme-web/src/messages  # 50 files — deleted folder')
+  run('product exemption path not a directory → 1', ghost, 1, /not a directory/)
+
+  test('folder exemptions require a directory, not a file', () => {
+    const tree = make('folder-file-swap')
+    kit(tree)
+    plant(tree, UI, 1)
+    product(tree, `${UI}  # 50 files — directory`)
+    expectExit(gate(tree, 'check_folder_size.ts'), 0)
+    rmSync(join(tree, UI), { recursive: true })
+    write(join(tree, UI), 'not a directory\n')
+    expectExit(gate(tree, 'check_folder_size.ts'), 1, /not a directory/)
+  })
 
   const missing = make('missing-root')
   rmSync(join(missing, 'packages'), { recursive: true })
