@@ -14,7 +14,6 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   `git rm` or a directory that replaced a former file is not opened as a stale file finding;
   an omitted Kit App still counts as present while HEAD holds its paths.
 
-
 ### Root
 
 - **Product action:** If an enrolled Better Auth App has a Wrangler configuration that does not
