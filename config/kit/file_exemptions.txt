@@ -20,7 +20,7 @@ packages/email/src/index.ts  # 350 lines — builders + createEmailPort policy; 
 apps/example-api/src/services/org-roles.ts  # 340 lines — phase-B RBAC service
 apps/example-web/src/routes/items.tsx  # 400 lines — MasterData CRUD demo (go-silex/silex-boilerplate#82); split dialogs if product grows
 
-# scripts/ (file-length coverage; gate scripts and self-tests over the default cap)
+# scripts/kit/ (file-length coverage; gate scripts and self-tests over the default cap)
 scripts/kit/test-merge-gate.ts  # 6367 lines — scripts over default; split when practical
 scripts/kit/test-release-prepare.ts  # 2639 lines — scripts over default; split when practical
 scripts/kit/test-promote-deploy.ts  # 2444 lines — scripts over default; split when practical
