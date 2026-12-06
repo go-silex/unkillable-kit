@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { lstatSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 import { resolveTreeIdentity } from '../resolve-tree-identity.ts'
+import { checkoutEntries, checkoutLsFilesArgs } from './checkout-ls-files.ts'
 import { parsePackageManifest } from './jsonc-strict.ts'
 
 /**
@@ -291,16 +292,16 @@ export function omittedAppLeftover(
   env: NodeJS.ProcessEnv = process.env,
 ): string | undefined {
   const dir = `apps/${name}`
-  // Tracked or staged entries always count; so do untracked files that no ignore rule covers.
-  const listed = git(
+  // Tracked, HEAD-held (staged removal is not pushed), or untracked non-ignored entries count.
+  const paths = git(
     root,
-    ['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', `:(literal)${dir}`],
+    checkoutLsFilesArgs(root, { untracked: true, pathspecs: [`:(literal)${dir}`] }, env),
     env,
   )
     .toString('utf8')
     .split('\0')
-    .find(Boolean)
-  if (listed) return listed
+  const listed = checkoutEntries(root, paths, {}, env)[0]
+  if (listed) return listed.path
   const stat = lstatOrUndefined(join(root, dir))
   if (!stat) return undefined
   if (!stat.isDirectory()) return dir

@@ -154,7 +154,13 @@ if ((process.env.REAL_LOCK === '1' && (install || check || rewrite || provenance
         }
         copyFixture(lockScript)
         // lock-ranges:check reads omitted Kit Apps through the loader (ADR-0027 open point 4).
-        for (const lib of ['jsonc-strict', 'materialize-tree', 'kit-apps', 'omitted-lock-rows'])
+        for (const lib of [
+          'jsonc-strict',
+          'materialize-tree',
+          'kit-apps',
+          'checkout-ls-files',
+          'omitted-lock-rows',
+        ])
           copyFixture(`scripts/kit/lib/${lib}.ts`)
         write(seed, gateConfig, '')
         const pkg = JSON.parse(readFileSync(join(seed, 'package.json'), 'utf8'))
@@ -173,7 +179,13 @@ if ((process.env.REAL_LOCK === '1' && (install || check || rewrite || provenance
         write(seed, 'LICENSE', 'upstream-license\n')
       }
       copyFixture(upgradeScript)
-      for (const lib of ['kit-upgrade-omissions', 'kit-apps', 'jsonc-strict', 'omitted-lock-rows'])
+      for (const lib of [
+        'kit-upgrade-omissions',
+        'kit-apps',
+        'checkout-ls-files',
+        'jsonc-strict',
+        'omitted-lock-rows',
+      ])
         copyFixture(`scripts/kit/lib/${lib}.ts`)
       copyFixture('scripts/kit/resolve-tree-identity.ts')
       // The hoist fixture's apps/c is its one Kit App, for the lock-ranges loader.
@@ -1481,6 +1493,7 @@ if (args[0] === 'show' && args[1] === ${JSON.stringify(`${base}:${zonesFile}`)})
         checker,
         'scripts/kit/lib/jsonc-strict.ts',
         'scripts/kit/lib/kit-apps.ts',
+        'scripts/kit/lib/checkout-ls-files.ts',
         'scripts/kit/lib/physical-path.ts',
         'scripts/kit/lib/product-dependabot.ts',
         'config/kit/zero-edit-zones.json',

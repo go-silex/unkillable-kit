@@ -148,6 +148,7 @@ export class Fixture {
     copy(tree, 'scripts/kit/lib/physical-path.ts')
     copy(tree, 'scripts/kit/lib/product-dependabot.ts')
     copy(tree, 'scripts/kit/lib/kit-apps.ts')
+    copy(tree, 'scripts/kit/lib/checkout-ls-files.ts')
     copy(tree, 'scripts/kit/resolve-tree-identity.ts')
     copy(tree, 'scripts/kit/lib/jsonc-strict.ts')
     this.seedKitAppManifests(tree)

@@ -1,7 +1,7 @@
 import './lib/hermetic-git-preload'
 
 import assert from 'node:assert/strict'
-import { copyFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { hermeticGitEnv } from './lib/hermetic-git'
 import { chomp, createSuite, run, tempDir } from './lib/self-test'
@@ -109,6 +109,14 @@ try {
   const clean = join(tmp, 'clean')
   seedTree(clean)
   assertCase('clean tree, workspace src not an orphan → 0', 0, clean, '0 orphan(s)')
+  const linkedProject = join(tmp, 'linked-project')
+  seedTree(linkedProject)
+  const project = join(linkedProject, 'packages/core/tsconfig.json')
+  copyFileSync(project, join(linkedProject, 'packages/core/project.json'))
+  rmSync(project)
+  symlinkSync('project.json', project)
+  stage(linkedProject)
+  assertCase('tracked tsconfig link owns its workspace → 0', 0, linkedProject, '0 orphan(s)')
 
   // --- a directory under packages/ with NO manifest is not a workspace: nothing
   //     runs a project for it, so its tracked TS must be reported (the hole the
@@ -332,6 +340,50 @@ try {
   seedTree(untracked)
   put(untracked, 'tools/scratch.ts', 'export const scratch = 1\n')
   assertCase('untracked orphan ignored → 0', 0, untracked, '0 orphan(s)')
+
+  // A staged removal is not pushed: the orphan HEAD holds must still fail
+  // (go-silex/unkillable-kit#394; same listing rule as go-silex/unkillable-kit#392).
+  const stagedRemoval = join(tmp, 'staged-removal')
+  seedTree(stagedRemoval)
+  put(stagedRemoval, 'tools/orphan.ts', 'export const orphan = 1\n')
+  stage(stagedRemoval)
+  git(stagedRemoval, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qm', 'plant orphan')
+  assertCase('committed orphan → 1', 1, stagedRemoval, 'ORPHAN tools/orphan.ts')
+  git(stagedRemoval, 'rm', '-q', '--cached', '--', 'tools/orphan.ts')
+  assertCase('orphan whose removal is only staged → 1', 1, stagedRemoval, 'ORPHAN tools/orphan.ts')
+
+  // An uncommitted `git mv` or `git rm` leaves HEAD's path off disk: no project can open it,
+  // so it is neither an orphan nor a manifest to read.
+  const offDisk = join(tmp, 'off-disk')
+  seedTree(offDisk)
+  git(offDisk, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qm', 'seed')
+  git(offDisk, 'mv', 'scripts/kit/covered.ts', 'scripts/kit/renamed.ts')
+  assertCase('covered file renamed by an uncommitted git mv → 0', 0, offDisk, '0 orphan(s)')
+  git(offDisk, 'rm', '-rq', '--', 'packages/core')
+  assertCase('workspace removed by an uncommitted git rm → 0', 0, offDisk, '0 orphan(s)')
+
+  // A directory that replaces a former tracked manifest must not be opened (EISDIR).
+  // Skipping it drops the workspace, so its src becomes an orphan — exit 1, not a crash.
+  const dirReplace = join(tmp, 'dir-replace')
+  seedTree(dirReplace)
+  put(
+    dirReplace,
+    'apps/web/package.json',
+    '{ "name": "web", "scripts": { "typecheck": "tsc -p tsconfig.json" } }\n',
+  )
+  writeProject(join(dirReplace, 'apps/web/tsconfig.json'), '"src/**/*.ts"')
+  put(dirReplace, 'apps/web/src/index.ts', 'export const web = 1\n')
+  stage(dirReplace)
+  git(dirReplace, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qm', 'workspace')
+  git(dirReplace, 'rm', '-q', '--', 'apps/web/package.json')
+  mkdirSync(join(dirReplace, 'apps/web/package.json'), { recursive: true })
+  writeFileSync(join(dirReplace, 'apps/web/package.json/nested.txt'), 'not a manifest\n')
+  assertCase(
+    'workspace manifest replaced by a directory → 1 (no EISDIR)',
+    1,
+    dirReplace,
+    'ORPHAN apps/web/src/index.ts',
+  )
 
   // --- fail-closed: no git checkout → 2 ---
   const nogit = join(tmp, 'nogit')

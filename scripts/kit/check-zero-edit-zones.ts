@@ -712,6 +712,11 @@ if (dependabotChanged || dependabotPreflight) {
     ['scripts/kit/lib/product-dependabot.ts', renderer],
     ['scripts/kit/lib/kit-apps.ts', loader, imported('./kit-apps.ts', renderer)],
     [
+      'scripts/kit/lib/checkout-ls-files.ts',
+      join(checkerDir, 'lib/checkout-ls-files.ts'),
+      imported('./checkout-ls-files.ts', loader),
+    ],
+    [
       'scripts/kit/resolve-tree-identity.ts',
       join(checkerDir, 'resolve-tree-identity.ts'),
       imported('../resolve-tree-identity.ts', loader),
