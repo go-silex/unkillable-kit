@@ -74,6 +74,7 @@ try {
     'lib/jsonc-strict.ts',
     'lib/materialize-tree.ts',
     'lib/kit-apps.ts',
+    'lib/checkout-ls-files.ts',
     'lib/omitted-lock-rows.ts',
     'resolve-tree-identity.ts',
   ])

@@ -16,7 +16,7 @@ export type CheckoutLsFilesOptions = {
 }
 
 /** True when `root` has a commit (so `--with-tree=HEAD` is valid). */
-export function headTreeExists(root: string, env: NodeJS.ProcessEnv = process.env): boolean {
+function headTreeExists(root: string, env: NodeJS.ProcessEnv = process.env): boolean {
   const result = spawnSync('git', ['rev-parse', '--verify', '--quiet', 'HEAD^{tree}'], {
     cwd: root,
     env,

@@ -1481,6 +1481,7 @@ if (args[0] === 'show' && args[1] === ${JSON.stringify(`${base}:${zonesFile}`)})
         checker,
         'scripts/kit/lib/jsonc-strict.ts',
         'scripts/kit/lib/kit-apps.ts',
+        'scripts/kit/lib/checkout-ls-files.ts',
         'scripts/kit/lib/physical-path.ts',
         'scripts/kit/lib/product-dependabot.ts',
         'config/kit/zero-edit-zones.json',

@@ -34,6 +34,7 @@ const shim = 'scripts/kit/configure-product-dependabot.cjs'
 const renderer = 'scripts/kit/lib/product-dependabot.ts'
 const appPolicy = [
   'scripts/kit/lib/kit-apps.ts',
+  'scripts/kit/lib/checkout-ls-files.ts',
   'scripts/kit/lib/jsonc-strict.ts',
   'scripts/kit/resolve-tree-identity.ts',
 ]
