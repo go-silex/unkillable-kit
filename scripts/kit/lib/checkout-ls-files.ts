@@ -1,12 +1,4 @@
-/**
- * Shared `git ls-files` argv for Root gate scanners that must see what HEAD still holds
- * while a removal is only staged (`git rm --cached`). Import-boundary learned this in
- * go-silex/unkillable-kit#392; other scanners that list the index alone keep the gap
- * (go-silex/unkillable-kit#394).
- *
- * Callers that need untracked files pass `untracked: true`. Pathspecs are appended after `--`.
- * Classify the result before opening working-tree files.
- */
+/** Checkout overlay inventory: Git provenance and the current filesystem are separate views. */
 import { spawnSync } from 'node:child_process'
 import { lstatSync, type Stats, statSync } from 'node:fs'
 import { resolve } from 'node:path'
@@ -23,7 +15,6 @@ export type CheckoutLsFilesOptions = {
   git?: string
 }
 
-/** True when `root` has a commit (so `--with-tree=HEAD` is valid). */
 function headTreeExists(root: string, git: string, env: NodeJS.ProcessEnv): boolean {
   const result = spawnSync(git, ['rev-parse', '--verify', '--quiet', 'HEAD^{tree}'], {
     cwd: root,
@@ -33,56 +24,59 @@ function headTreeExists(root: string, git: string, env: NodeJS.ProcessEnv): bool
   return result.status === 0
 }
 
-/**
- * Argv for `git ls-files -z --cached …` that keeps HEAD entries while a removal is only staged.
- * Returns the arguments that follow `git`.
- */
-export function checkoutLsFilesArgs(
-  root: string,
-  options: CheckoutLsFilesOptions = {},
-  env: NodeJS.ProcessEnv = process.env,
-): string[] {
+function listingArgs(options: CheckoutLsFilesOptions, head: boolean): string[] {
   const args = ['ls-files', '-z', '--cached']
   if (options.untracked === true) args.push('--others', '--exclude-standard')
   else if (options.untracked)
     args.push('--others', `--exclude-per-directory=${options.untracked.excludePerDirectory}`)
-  if (headTreeExists(root, options.git ?? 'git', env)) args.push('--with-tree=HEAD')
+  if (head) args.push('--with-tree=HEAD')
   if (options.pathspecs?.length) args.push('--', ...options.pathspecs)
   return args
 }
 
-export type CheckoutEntry =
-  | { path: string; kind: 'head-only' | 'index-only' }
-  | { path: string; kind: 'live'; type: 'file' | 'directory' | 'symlink' | 'other' }
+export type CheckoutEntry = {
+  path: string
+  headMode?: string
+  indexModes: string[]
+  listedWithoutHead: boolean
+  type: 'file' | 'directory' | 'symlink' | 'other' | 'missing'
+}
 
-function gitInventory(root: string, git: string, env: NodeJS.ProcessEnv, args: string[]): string {
+export function gitOutput(
+  root: string,
+  git: string,
+  env: NodeJS.ProcessEnv,
+  args: string[],
+  rejectStderr = false,
+): Buffer {
   const result = spawnSync(
     git,
     ['-c', 'core.fsmonitor=false', '-c', 'core.untrackedCache=false', ...args],
-    { cwd: root, env, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 },
+    { cwd: root, env, maxBuffer: 64 * 1024 * 1024 },
   )
-  if (result.error || result.status !== 0)
-    throw new Error(`git ${args[0]} failed: ${result.error?.message ?? result.stderr.trim()}`)
+  if (result.error || result.status !== 0 || (rejectStderr && result.stderr.length > 0))
+    throw new Error(
+      `git ${args.join(' ')} failed in ${root}: ${result.error?.message ?? result.stderr.toString().trim()}`,
+    )
   return result.stdout
 }
 
-function headModes(root: string, git: string, env: NodeJS.ProcessEnv): Map<string, string> {
-  const modes = new Map<string, string>()
-  if (!headTreeExists(root, git, env)) return modes
-  for (const record of gitInventory(root, git, env, ['ls-tree', '-r', '-z', 'HEAD']).split('\0')) {
-    const tab = record.indexOf('\t')
-    if (tab !== -1) modes.set(record.slice(tab + 1), record.slice(0, 6))
+function records(output: Buffer, strict: boolean): string[] {
+  const paths: string[] = []
+  for (let start = 0; start < output.length; ) {
+    const end = output.indexOf(0, start)
+    if (end === -1) throw new Error('unterminated path in Git inventory')
+    const bytes = output.subarray(start, end)
+    if (strict) {
+      try {
+        paths.push(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes))
+      } catch {
+        throw new Error('non-UTF-8 path in Git inventory')
+      }
+    } else paths.push(bytes.toString())
+    start = end + 1
   }
-  return modes
-}
-
-function stagedGitlinks(root: string, git: string, env: NodeJS.ProcessEnv): Set<string> {
-  return new Set(
-    gitInventory(root, git, env, ['ls-files', '--stage', '-z'])
-      .split('\0')
-      .filter((record) => record.startsWith('160000 '))
-      .map((record) => record.slice(record.indexOf('\t') + 1)),
-  )
+  return paths
 }
 
 function diskType(info: Stats): 'file' | 'directory' | 'symlink' | 'other' {
@@ -92,32 +86,29 @@ function diskType(info: Stats): 'file' | 'directory' | 'symlink' | 'other' {
   return 'other'
 }
 
-function classifyEntry(
-  root: string,
-  path: string,
-  head: () => Map<string, string>,
-  gitlinks: () => Set<string>,
-  listed: () => Set<string>,
-): CheckoutEntry {
-  let info: Stats
-  try {
-    info = lstatSync(resolve(root, path))
-  } catch (error) {
-    if (!['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error
-    return { path, kind: head().has(path) ? 'head-only' : 'index-only' }
-  }
-  const mode = info.isDirectory() ? head().get(path) : undefined
-  if (mode && mode !== '160000' && !gitlinks().has(path)) return { path, kind: 'head-only' }
-  if (info.isSymbolicLink()) {
-    const headMode = head().get(path)
-    if (headMode && headMode !== '120000' && !listed().has(path)) return { path, kind: 'head-only' }
-  }
-  return { path, kind: 'live', type: diskType(info) }
+/** Historical replacements must not be mistaken for live overlay entries. */
+export function isOverlayLive(entry: CheckoutEntry): boolean {
+  if (entry.type === 'missing') return false
+  if (
+    entry.type === 'directory' &&
+    entry.headMode &&
+    entry.headMode !== '160000' &&
+    !entry.indexModes.includes('160000')
+  )
+    return false
+  if (
+    entry.type === 'symlink' &&
+    entry.headMode &&
+    entry.headMode !== '120000' &&
+    !entry.listedWithoutHead
+  )
+    return false
+  return true
 }
 
-/** Follow live links to files for content scanners; do not read historical paths. */
+/** Follow live links to files for content scanners. */
 export function isLiveRegularFile(root: string, entry: CheckoutEntry): boolean {
-  if (entry.kind !== 'live') return false
+  if (!isOverlayLive(entry)) return false
   if (entry.type === 'file') return true
   if (entry.type !== 'symlink') return false
   try {
@@ -128,32 +119,49 @@ export function isLiveRegularFile(root: string, entry: CheckoutEntry): boolean {
   }
 }
 
-/**
- * Classify an overlay listing without confusing a former HEAD file with its replacement
- * directory. An index gitlink is a live directory, not a former regular file.
- */
-export function checkoutEntries(
+/** Enumerate the scoped HEAD/index/untracked union and classify its live objects. */
+export function checkoutInventory(
   root: string,
-  paths: readonly string[],
   options: CheckoutLsFilesOptions = {},
   env: NodeJS.ProcessEnv = process.env,
+  strict = false,
 ): CheckoutEntry[] {
   const git = options.git ?? 'git'
-  let modes: Map<string, string> | undefined
-  let links: Set<string> | undefined
-  let livePaths: Set<string> | undefined
-  const head = () => (modes ??= headModes(root, git, env))
-  const gitlinks = () => (links ??= stagedGitlinks(root, git, env))
-  const listed = () =>
-    (livePaths ??= new Set(
-      gitInventory(
-        root,
-        git,
-        env,
-        checkoutLsFilesArgs(root, options, env).filter((arg) => arg !== '--with-tree=HEAD'),
-      ).split('\0'),
-    ))
-  return [...new Set(paths)]
-    .filter(Boolean)
-    .map((path) => classifyEntry(root, path, head, gitlinks, listed))
+  const headExists = headTreeExists(root, git, env)
+  const list = (args: string[], strictPaths = strict) =>
+    records(gitOutput(root, git, env, args, strict), strictPaths)
+  const paths = list(listingArgs(options, headExists))
+  const withoutHead = headExists ? new Set(list(listingArgs(options, false))) : new Set(paths)
+  const head = new Map<string, string>()
+  if (headExists) {
+    for (const record of list(['ls-tree', '-r', '-z', 'HEAD'], false)) {
+      const tab = record.indexOf('\t')
+      if (tab !== -1) head.set(record.slice(tab + 1), record.slice(0, 6))
+    }
+  }
+  const index = new Map<string, string[]>()
+  for (const record of list(['ls-files', '--stage', '-z'], false)) {
+    const tab = record.indexOf('\t')
+    if (tab === -1) continue
+    const path = record.slice(tab + 1)
+    const modes = index.get(path) ?? []
+    modes.push(record.slice(0, 6))
+    index.set(path, modes)
+  }
+  return [...new Set(paths)].filter(Boolean).map((path) => {
+    let type: CheckoutEntry['type']
+    try {
+      type = diskType(lstatSync(resolve(root, path)))
+    } catch (error) {
+      if (!['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error
+      type = 'missing'
+    }
+    return {
+      path,
+      headMode: head.get(path),
+      indexModes: index.get(path) ?? [],
+      listedWithoutHead: withoutHead.has(path),
+      type,
+    }
+  })
 }

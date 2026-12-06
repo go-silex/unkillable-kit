@@ -60,7 +60,11 @@
  */
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path'
-import { checkoutEntries, checkoutLsFilesArgs, isLiveRegularFile } from './lib/checkout-ls-files.ts'
+import {
+  type CheckoutEntry,
+  checkoutInventory,
+  isLiveRegularFile,
+} from './lib/checkout-ls-files.ts'
 
 const ROOT = realpathSync(
   resolve(process.env.TSCONFIG_ORPHANS_ROOT ?? join(import.meta.dirname, '../..')),
@@ -135,23 +139,13 @@ function fail(message: string, hint?: string): never {
  * took off disk is dropped: no project can open it.
  */
 function gitFiles(pathspecs: string[], untracked: boolean): string[] {
-  const args = ['git', ...checkoutLsFilesArgs(ROOT, { untracked, pathspecs })]
-  const git = Bun.spawnSync(args, {
-    cwd: ROOT,
-    stdout: 'pipe',
-    stderr: 'pipe',
-  })
-  if (git.exitCode !== 0) {
-    fail(
-      `git ls-files failed in ${ROOT} (exit ${git.exitCode})`,
-      git.stderr.toString().trim() || 'Fix: run this gate inside a git checkout',
-    )
+  let entries: CheckoutEntry[]
+  try {
+    entries = checkoutInventory(ROOT, { untracked, pathspecs })
+  } catch (error) {
+    fail(`git ls-files failed in ${ROOT}`, (error as Error).message)
   }
-  const listed = git.stdout
-    .toString()
-    .split('\0')
-    .filter((entry) => entry.length > 0)
-  return checkoutEntries(ROOT, listed, { untracked, pathspecs })
+  return entries
     .filter((entry) => isLiveRegularFile(ROOT, entry))
     .map((entry) => entry.path.split(sep).join('/'))
     .sort()

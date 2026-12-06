@@ -12,11 +12,14 @@
  * A line carrying `qualified-refs:ignore` is data (a fixture), not a reference.
  */
 
-import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { extname, join, relative, resolve } from 'node:path'
 import { findBareRefs } from './lib/bare-issue-ref.ts'
-import { checkoutEntries, checkoutLsFilesArgs, isLiveRegularFile } from './lib/checkout-ls-files.ts'
+import {
+  type CheckoutEntry,
+  checkoutInventory,
+  isLiveRegularFile,
+} from './lib/checkout-ls-files.ts'
 import { KIT_SCHEMA_SOURCE, readCatalog } from './lib/kit-schema-input.ts'
 
 const ROOT = realpathSync(
@@ -61,23 +64,19 @@ function cataloguedSource(): Set<string> {
 }
 
 function listFiles(): string[] {
-  // `--with-tree=HEAD` keeps a tracked file listed while its removal is only staged
-  // (go-silex/unkillable-kit#394); the push still sends HEAD.
-  const result = spawnSync('git', checkoutLsFilesArgs(ROOT, { untracked: true }), {
-    cwd: ROOT,
-    encoding: 'utf8',
-    maxBuffer: 64 * 1024 * 1024,
-  })
-  if (result.status !== 0) {
-    console.error(`check-qualified-refs: git ls-files failed in ${ROOT}: ${result.stderr.trim()}`)
+  let entries: CheckoutEntry[]
+  try {
+    entries = checkoutInventory(ROOT, { untracked: true })
+  } catch (error) {
+    console.error(
+      `check-qualified-refs: git ls-files failed in ${ROOT}: ${(error as Error).message}`,
+    )
     process.exit(2)
   }
   const pinned = cataloguedSource()
-  const listed = result.stdout
-    .split('\0')
-    .filter((file) => file !== '' && SCANNED[extname(file)] === true)
-    .filter((file) => !(APPLIED_MIGRATION.test(file) || pinned.has(file)))
-  return checkoutEntries(ROOT, listed, { untracked: true })
+  return entries
+    .filter(({ path }) => SCANNED[extname(path)] === true)
+    .filter(({ path }) => !(APPLIED_MIGRATION.test(path) || pinned.has(path)))
     .filter((entry) => isLiveRegularFile(ROOT, entry))
     .map((entry) => entry.path)
     .sort()
