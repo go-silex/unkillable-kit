@@ -7,11 +7,13 @@ import {
   copyFileSync,
   existsSync,
   mkdirSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
+import { checkoutEntries, checkoutLsFilesArgs } from './lib/checkout-ls-files'
 import { createGateLaunch } from './lib/gate-launch'
 import { hermeticGitEnv } from './lib/hermetic-git'
 import { createSuite, run, tempDir } from './lib/self-test'
@@ -198,6 +200,85 @@ function assertHookRef({ code, stdout }: { code: number; stdout: string }) {
 console.log('== qualified refs self-test ==')
 const tmp = tempDir('qualified-refs.')
 try {
+  suite.test('checkout listing classifies Git and working-tree state matrix', () => {
+    function fixture(name: string) {
+      const dir = join(tmp, `matrix-${name}`)
+      mkdirSync(join(dir, 'nested'), { recursive: true })
+      git(dir, 'init', '-q')
+      writeFileSync(join(dir, '.gitignore'), 'ignored\n')
+      writeFileSync(join(dir, 'file'), 'original')
+      writeFileSync(join(dir, 'ignored'), 'ignored but tracked')
+      writeFileSync(join(dir, 'nested/old'), 'original')
+      git(dir, 'add', '-f', '--', '.gitignore', 'file', 'ignored', 'nested/old')
+      git(
+        dir,
+        '-c',
+        'user.name=fixture',
+        '-c',
+        'user.email=fixture@example.com',
+        'commit',
+        '-qm',
+        'seed',
+      )
+      return dir
+    }
+    function entries(dir: string) {
+      const result = run('git', checkoutLsFilesArgs(dir, { untracked: true }, env), {
+        cwd: dir,
+        env,
+      })
+      assert.equal(result.code, 0, result.stderr)
+      return new Map(
+        checkoutEntries(dir, result.stdout.split('\0'), {}, env).map((entry) => [
+          entry.path,
+          entry,
+        ]),
+      )
+    }
+    const unchanged = fixture('unchanged')
+    assert.deepEqual(entries(unchanged).get('file'), { path: 'file', kind: 'live', type: 'file' })
+    writeFileSync(join(unchanged, 'file'), 'modified')
+    assert.equal(entries(unchanged).get('file')?.kind, 'live')
+    git(unchanged, 'update-index', '--chmod=+x', '--', 'file')
+    assert.equal(entries(unchanged).get('file')?.kind, 'live')
+    writeFileSync(join(unchanged, 'added'), 'new')
+    git(unchanged, 'add', '--', 'added')
+    assert.equal(entries(unchanged).get('added')?.kind, 'live')
+    rmSync(join(unchanged, 'added'))
+    assert.equal(entries(unchanged).get('added')?.kind, 'index-only')
+    const moved = fixture('staged-move')
+    git(moved, 'mv', 'file', 'moved')
+    assert.equal(entries(moved).get('file')?.kind, 'head-only')
+    assert.equal(entries(moved).get('moved')?.kind, 'live')
+    const unstaged = fixture('unstaged-move')
+    renameSync(join(unstaged, 'file'), join(unstaged, 'moved'))
+    assert.equal(entries(unstaged).get('file')?.kind, 'head-only')
+    assert.equal(entries(unstaged).get('moved')?.kind, 'live')
+    const removed = fixture('removed')
+    git(removed, 'rm', '-q', '--', 'file')
+    assert.equal(entries(removed).get('file')?.kind, 'head-only')
+    git(removed, 'rm', '-q', '--cached', '--', 'ignored')
+    assert.deepEqual(entries(removed).get('ignored'), {
+      path: 'ignored',
+      kind: 'live',
+      type: 'file',
+    })
+    for (const staged of [false, true]) {
+      const fileDir = fixture(`file-dir-${staged}`)
+      rmSync(join(fileDir, 'file'))
+      mkdirSync(join(fileDir, 'file'))
+      writeFileSync(join(fileDir, 'file/new'), 'new')
+      if (staged) git(fileDir, 'add', '-A')
+      assert.equal(entries(fileDir).get('file')?.kind, 'head-only')
+      assert.equal(entries(fileDir).get('file/new')?.kind, 'live')
+      const dirFile = fixture(`dir-file-${staged}`)
+      rmSync(join(dirFile, 'nested'), { recursive: true })
+      writeFileSync(join(dirFile, 'nested'), 'new')
+      if (staged) git(dirFile, 'add', '-A')
+      assert.equal(entries(dirFile).get('nested/old')?.kind, 'head-only')
+      if (staged) assert.equal(entries(dirFile).get('nested')?.kind, 'live')
+    }
+  })
   function expectScan(name: string, cwd: string, expected: number, marker: string) {
     suite.test(name, () => {
       const { code, stdout } = run('bun', [...launch.flags, scanner], {
@@ -214,6 +295,87 @@ try {
     git(cwd, 'init', '-q')
     writeFileSync(join(cwd, path), `${content}\n`)
     expectScan(name, cwd, expected, marker)
+  }
+  {
+    const cwd = join(tmp, 'tracked-file-link')
+    mkdirSync(join(cwd, 'config'), { recursive: true })
+    git(cwd, 'init', '-q')
+    writeFileSync(join(cwd, 'payload.txt'), '// see #12\n') // qualified-refs:ignore — fixture data
+    symlinkSync('../payload.txt', join(cwd, 'config/link.ts'))
+    git(cwd, 'add', '--', 'config/link.ts')
+    expectScan(
+      'tracked file link is audited',
+      cwd,
+      1,
+      'config/link.ts:1: bare issue reference #12', // qualified-refs:ignore — fixture data
+    )
+  }
+  {
+    const cwd = join(tmp, 'file-replaced-by-live-link')
+    mkdirSync(join(cwd, 'config'), { recursive: true })
+    git(cwd, 'init', '-q')
+    writeFileSync(join(cwd, 'config/link.ts'), 'clean\n')
+    writeFileSync(join(cwd, 'payload.txt'), '// see #12\n') // qualified-refs:ignore — fixture data
+    git(cwd, 'add', '--', 'config/link.ts')
+    git(cwd, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qm', 'seed')
+    rmSync(join(cwd, 'config/link.ts'))
+    symlinkSync('../payload.txt', join(cwd, 'config/link.ts'))
+    expectScan(
+      'indexed file replaced by a link is audited',
+      cwd,
+      1,
+      'config/link.ts:1: bare issue reference #12', // qualified-refs:ignore — fixture data
+    )
+    git(cwd, 'rm', '-q', '--cached', '--', 'config/link.ts')
+    expectScan(
+      'untracked replacement link is audited',
+      cwd,
+      1,
+      'config/link.ts:1: bare issue reference #12', // qualified-refs:ignore — fixture data
+    )
+  }
+  // A staged removal under an ignore rule is not pushed: `--others` cannot see it,
+  // so only `--with-tree=HEAD` keeps the bare ref listed (go-silex/unkillable-kit#394).
+  {
+    const cwd = join(tmp, 'staged-removal')
+    mkdirSync(join(cwd, 'build'), { recursive: true })
+    git(cwd, 'init', '-q')
+    writeFileSync(join(cwd, '.gitignore'), '/build/\n')
+    writeFileSync(join(cwd, 'build/note.ts'), '// see #12\n') // qualified-refs:ignore — fixture data
+    git(cwd, 'add', '-f', '--', 'build/note.ts', '.gitignore')
+    git(cwd, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qm', 'plant ignored bare ref')
+    expectScan(
+      'committed ignored bare ref → 1',
+      cwd,
+      1,
+      'build/note.ts:1: bare issue reference #12', // qualified-refs:ignore — fixture data
+    )
+    git(cwd, 'rm', '-q', '--cached', '--', 'build/note.ts')
+    expectScan(
+      'ignored bare ref whose removal is only staged → 1',
+      cwd,
+      1,
+      'build/note.ts:1: bare issue reference #12', // qualified-refs:ignore — fixture data
+    )
+  }
+  // A directory that replaced a former tracked file must not be opened (EISDIR).
+  {
+    const cwd = join(tmp, 'dir-replace')
+    mkdirSync(join(cwd, 'config'), { recursive: true })
+    git(cwd, 'init', '-q')
+    writeFileSync(join(cwd, 'config/note.json'), '{ "see": "#12" }\n') // qualified-refs:ignore — fixture data
+    git(cwd, 'add', '--', 'config/note.json')
+    git(cwd, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qm', 'plant json bare ref')
+    expectScan(
+      'committed json bare ref → 1',
+      cwd,
+      1,
+      'config/note.json:1: bare issue reference #12', // qualified-refs:ignore — fixture data
+    )
+    git(cwd, 'rm', '-q', '--', 'config/note.json')
+    mkdirSync(join(cwd, 'config/note.json'), { recursive: true })
+    writeFileSync(join(cwd, 'config/note.json/nested.txt'), 'not json\n')
+    expectScan('json file replaced by a directory → 0', cwd, 0, ok)
   }
   // ADR-0027 D9: only catalogued Kit SQL source files share the journal's pinned-bytes exemption.
   const source = 'packages/db/kit-schema'
@@ -276,6 +438,10 @@ try {
     copyFileSync(
       join(kitRoot, 'scripts/kit/lib/bare-issue-ref.ts'),
       join(checkout, 'scripts/kit/lib/bare-issue-ref.ts'),
+    )
+    copyFileSync(
+      join(kitRoot, 'scripts/kit/lib/checkout-ls-files.ts'),
+      join(checkout, 'scripts/kit/lib/checkout-ls-files.ts'),
     )
     copyFileSync(
       join(kitRoot, 'scripts/kit/lib/kit-schema-input.ts'),

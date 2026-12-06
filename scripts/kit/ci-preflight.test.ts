@@ -359,6 +359,7 @@ function protectedDriftPreflight() {
       'scripts/kit/inheritance-preflight.ts',
       'scripts/kit/check-zero-edit-zones.ts',
       'scripts/kit/lib/kit-apps.ts',
+      'scripts/kit/lib/checkout-ls-files.ts',
       'scripts/kit/lib/jsonc-strict.ts',
       'scripts/kit/lib/physical-path.ts',
       'scripts/kit/lib/product-dependabot.ts',

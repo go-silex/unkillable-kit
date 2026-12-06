@@ -16,6 +16,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { extname, join, relative, resolve } from 'node:path'
 import { findBareRefs } from './lib/bare-issue-ref.ts'
+import { checkoutEntries, checkoutLsFilesArgs, isLiveRegularFile } from './lib/checkout-ls-files.ts'
 import { KIT_SCHEMA_SOURCE, readCatalog } from './lib/kit-schema-input.ts'
 
 const ROOT = realpathSync(
@@ -60,24 +61,25 @@ function cataloguedSource(): Set<string> {
 }
 
 function listFiles(): string[] {
-  const result = spawnSync(
-    'git',
-    ['ls-files', '-z', '--cached', '--others', '--exclude-standard'],
-    {
-      cwd: ROOT,
-      encoding: 'utf8',
-      maxBuffer: 64 * 1024 * 1024,
-    },
-  )
+  // `--with-tree=HEAD` keeps a tracked file listed while its removal is only staged
+  // (go-silex/unkillable-kit#394); the push still sends HEAD.
+  const result = spawnSync('git', checkoutLsFilesArgs(ROOT, { untracked: true }), {
+    cwd: ROOT,
+    encoding: 'utf8',
+    maxBuffer: 64 * 1024 * 1024,
+  })
   if (result.status !== 0) {
     console.error(`check-qualified-refs: git ls-files failed in ${ROOT}: ${result.stderr.trim()}`)
     process.exit(2)
   }
   const pinned = cataloguedSource()
-  return result.stdout
+  const listed = result.stdout
     .split('\0')
     .filter((file) => file !== '' && SCANNED[extname(file)] === true)
     .filter((file) => !(APPLIED_MIGRATION.test(file) || pinned.has(file)))
+  return checkoutEntries(ROOT, listed, { untracked: true })
+    .filter((entry) => isLiveRegularFile(ROOT, entry))
+    .map((entry) => entry.path)
     .sort()
 }
 
@@ -86,7 +88,6 @@ function main(): void {
   let scanned = 0
   for (const file of listFiles()) {
     const path = join(ROOT, file)
-    if (!existsSync(path)) continue // tracked but deleted in the working tree
     scanned += 1
     const markdown = file.endsWith('.md')
     const lines = readFileSync(path, 'utf8').split(/\r?\n/)

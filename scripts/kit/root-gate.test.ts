@@ -160,6 +160,7 @@ function withFixture(
     for (const name of [
       'lib/jsonc-strict.ts',
       'lib/kit-apps.ts',
+      'lib/checkout-ls-files.ts',
       'resolve-tree-identity.ts',
       'check-lock-provenance.ts',
       'check-release-age-excludes.ts',

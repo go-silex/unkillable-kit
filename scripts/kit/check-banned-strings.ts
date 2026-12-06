@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 import { lstatSync, statSync } from 'node:fs'
 import { dirname, isAbsolute } from 'node:path'
+import { checkoutEntries, checkoutLsFilesArgs } from './lib/checkout-ls-files.ts'
 import { type KitApps, loadKitApps } from './lib/kit-apps.ts'
 import {
   assertChildPath,
@@ -41,6 +42,8 @@ const rgWalkArgs = [
   '-i',
 ]
 const grepArgs = ['-RInE', ...excludedDirs.map((dir) => `--exclude-dir=${dir}`)]
+// Git runs without system or global config, and without an ambient repository (`GIT_DIR`, …).
+const gitEnv = { GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_OPTIONAL_LOCKS: '0' }
 
 function stat(path: string) {
   try {
@@ -123,10 +126,7 @@ function gitMarkerDirectory(cwd: string): string | undefined {
 function gitOutput(git: string, cwd: string, args: string[]): Buffer {
   const { stdout, stderr, exitCode } = Bun.spawnSync(
     [git, '-c', 'core.fsmonitor=false', '-c', 'core.untrackedCache=false', ...args],
-    {
-      cwd,
-      env: { GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_OPTIONAL_LOCKS: '0' },
-    },
+    { cwd, env: gitEnv },
   )
   if (exitCode !== 0 || stderr.length > 0) {
     const detail = stderr.toString().trim()
@@ -209,28 +209,27 @@ function gitFiles(cwd: string): string[] | undefined {
   assertChildPath()
   const worktree = assertGitWorktree(git, cwd)
   assertNoEnclosingIndex(git, cwd, worktree)
-  const stdout = gitOutput(git, cwd, [
-    'ls-files',
-    '-z',
-    '--cached',
-    '--others',
-    '--exclude-per-directory=.gitignore',
-    '--',
-    'packages',
-    'apps',
-    ...excludedDirs.map((dir) => `:(exclude,glob)**/${dir}/**`),
-  ])
+  // The HEAD probe runs this Git in this environment, as the listing does.
+  const options = {
+    untracked: { excludePerDirectory: '.gitignore' },
+    pathspecs: ['packages', 'apps', ...excludedDirs.map((dir) => `:(exclude,glob)**/${dir}/**`)],
+    git,
+  }
+  const stdout = gitOutput(git, cwd, checkoutLsFilesArgs(cwd, options, gitEnv))
   const dirs = new Map<string, boolean>()
-  const paths = new Set<string>()
+  const listed: string[] = []
   let start = 0
   while (start < stdout.length) {
     const end = stdout.indexOf(0, start)
     if (end === -1) throw new Error('unterminated path in Git inventory')
-    const path = decodePath(stdout.subarray(start, end), 'Git inventory')
-    if (inventoryFile(path, dirs)) paths.add(path)
+    listed.push(decodePath(stdout.subarray(start, end), 'Git inventory'))
     start = end + 1
   }
-  return [...paths]
+  const paths: string[] = []
+  for (const entry of checkoutEntries(cwd, listed, options, gitEnv)) {
+    if (entry.kind === 'live' && inventoryFile(entry.path, dirs)) paths.push(entry.path)
+  }
+  return paths
 }
 
 function inventoryFile(path: string, dirs: Map<string, boolean>): boolean {

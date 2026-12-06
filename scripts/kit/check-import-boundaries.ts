@@ -29,11 +29,19 @@
  * tree, or a root below the top of one)
  */
 import { type SpawnSyncReturns, spawnSync } from 'node:child_process'
-import { existsSync, readdirSync, readFileSync, realpathSync, type Stats, statSync } from 'node:fs'
+import {
+  existsSync,
+  lstatSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  type Stats,
+  statSync,
+} from 'node:fs'
 import { basename, dirname, join, normalize, posix, relative, resolve, sep } from 'node:path'
+import { checkoutEntries, checkoutLsFilesArgs } from './lib/checkout-ls-files.ts'
 import { kitAppNames, LEFTOVER_DIRECTORIES } from './lib/kit-apps'
 
-/** Never walked: tool output, dependencies and Git metadata. */
 const NOT_SOURCE_DIRS = new Set(['.git', ...LEFTOVER_DIRECTORIES])
 
 // Harness override for self-test temp trees (scripts run outside Turbo task graph).
@@ -101,29 +109,34 @@ function checkoutFiles(root: string): { files: string[] } | { error: string } {
   if (prefix.error || prefix.status !== 0) return { error: gitFailure(root, prefixArgs, prefix) }
   // Below the top, the enclosing checkout's index and ignore rules would decide.
   if (prefix.stdout.trim()) return { error: `${root} is not the top of its Git work tree` }
-  const born = git(root, ['rev-parse', '--verify', '--quiet', 'HEAD^{tree}']).status === 0
-  const listArgs = ['ls-files', '-z', '--cached', '--others', '--exclude-standard']
-  if (born) listArgs.push('--with-tree=HEAD')
-  listArgs.push('--', 'packages', 'apps')
+  const listArgs = checkoutLsFilesArgs(root, {
+    untracked: true,
+    pathspecs: ['packages', 'apps'],
+  })
   const listed = git(root, listArgs)
   if (listed.error || listed.status !== 0) return { error: gitFailure(root, listArgs, listed) }
   const files = new Set<string>()
-  for (const path of listed.stdout.split('\0')) if (path) addListed(join(root, path), files)
+  for (const entry of checkoutEntries(root, listed.stdout.split('\0'), {
+    untracked: true,
+    pathspecs: ['packages', 'apps'],
+  })) {
+    if (entry.kind === 'live') addListed(join(root, entry.path), files)
+  }
   return { files: [...files] }
 }
 
-/**
- * A listed directory (a link to one, or a submodule) is walked as a whole, except the directories
- * named like tool output or dependencies: Git lists a link to one even where `dist/` is ignored.
- */
+/** Walk live directory links and submodules, excluding tool output. */
 function addListed(abs: string, files: Set<string>): void {
   let st: Stats
+  let isFile: boolean
   try {
-    st = statSync(abs)
+    const disk = lstatSync(abs)
+    st = disk.isSymbolicLink() ? statSync(abs) : disk
+    isFile = st.isFile()
   } catch {
-    return // deleted from the working tree, or a dangling link
+    return
   }
-  if (st.isFile()) files.add(abs)
+  if (isFile) files.add(abs)
   if (!st.isDirectory() || NOT_SOURCE_DIRS.has(basename(abs))) return
   let entries: string[]
   try {

@@ -75,6 +75,7 @@ function recipe(args: string[]) {
         'check-release-age-excludes.ts',
         'lib/jsonc-strict.ts',
         'lib/kit-apps.ts',
+        'lib/checkout-ls-files.ts',
         'resolve-tree-identity.ts',
         ...readdirSync(join(import.meta.dirname, 'lock-provenance'))
           .filter((name) => name.endsWith('.ts'))

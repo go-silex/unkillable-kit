@@ -105,6 +105,7 @@ function copyScanner(tree: string) {
     'jsonc-strict.ts',
     'materialize-tree.ts',
     'kit-apps.ts',
+    'checkout-ls-files.ts',
     'omitted-lock-rows.ts',
   ]) {
     copyFileSync(join(import.meta.dir, 'lib', lib), join(kit, 'lib', lib))

@@ -5,6 +5,7 @@ import { OMISSION_FILE } from './kit-apps.ts'
 /** The Kit App loader and its imports: a fixture that runs a loader consumer copies these. */
 export const LOADER_FILES = [
   'scripts/kit/lib/kit-apps.ts',
+  'scripts/kit/lib/checkout-ls-files.ts',
   'scripts/kit/lib/jsonc-strict.ts',
   'scripts/kit/resolve-tree-identity.ts',
 ]
