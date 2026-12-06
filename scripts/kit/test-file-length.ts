@@ -184,6 +184,19 @@ suite('CP-FILE-LENGTH matrix', (tmp, test) => {
     expectExit(gate(tree, 'check_folder_size.ts'), 1, /2 files \(max 1\)/)
   })
 
+  test('shipped qg.conf scans scripts/kit, not product-owned scripts/product', () => {
+    const tree = make('scripts-root')
+    kit(tree, 'scripts/kit/long.ts  # 301 lines — fixture\n')
+    cpSync(join(ROOT, 'config/kit/qg.conf'), join(tree, 'config/kit/qg.conf'))
+    plant(tree, 'scripts/kit/long.ts', 301)
+    plant(tree, 'scripts/product/report.ts', 301)
+    git(tree, 'add', '-A')
+    expectExit(check(tree, 'tree'), 0)
+    expectExit(check(tree, 'staged'), 0)
+    kit(tree)
+    expectExit(check(tree, 'tree'), 1, /scripts\/kit\/long\.ts - 301 lines \(max 300\)/)
+  })
+
   test('exact file limits pass', () => {
     const tree = make('exact-file-cap')
     plant(tree, GOD, 320)
