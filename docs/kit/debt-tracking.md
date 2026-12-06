@@ -43,8 +43,8 @@ The scan skips omitted Kit Apps and directories named `node_modules`, `dist`, `.
 | Issue pin       | Optional `DEBT:<slug> #<N>` (whitespace before `#`); see expiry below                                                          |
 | Prefer          | remove the suppression (fix root cause) over adding DEBT                                                                       |
 
-**Not scanned (v1):** `// @ts-nocheck`, file-level biome config, and self-test files named
-`*.test.ts` / `*.spec.ts` / `test-*.ts` (they embed suppression text in fixtures).
+**Not scanned (v1):** `// @ts-nocheck` and file-level biome config. Test files are scanned;
+directive text inside a string literal is not a marker (string state is tracked per line).
 
 ---
 

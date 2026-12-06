@@ -279,6 +279,51 @@ try {
   )
   scan('tooling untagged fail', 1, toolingUntagged, 'fail', 'off', /tooling\/helper\.ts/)
 
+  const staleTestFile = seedClean(fixture('stale-test-file'))
+  coreFixture(staleTestFile, 'debt.test.ts', `${stale}\nexport const t = 1`)
+  commitTree(staleTestFile, 'old test debt', '2020-01-15T12:00:00 +0000')
+  scan(
+    'stale debt in packages test file',
+    1,
+    staleTestFile,
+    'fail',
+    undefined,
+    /FAIL: 1 stale[\s\S]*packages\/core\/src\/debt\.test\.ts:1:/,
+  )
+
+  const appTestFile = seedClean(fixture('app-test-untagged'))
+  writeFileSync(
+    join(appTestFile, 'apps/example-api/src/plant.test.ts'),
+    '// @ts-expect-error no tag\nexport const p = 1 as never\n',
+  )
+  scan(
+    'untagged in apps test file',
+    1,
+    appTestFile,
+    'fail',
+    'off',
+    /FAIL: 1 untagged[\s\S]*apps\/example-api\/src\/plant\.test\.ts:1:/,
+  )
+
+  const stringLiterals = seedClean(fixture('string-literals'))
+  coreFixture(
+    stringLiterals,
+    'strings.ts',
+    [
+      "write('a.ts', '// @ts-ignore fixture text\\n')",
+      "const s = 'x' // @ts-expect-error trailing without tag",
+    ].join('\n'),
+  )
+  scan(
+    'directive inside a string literal is not a marker',
+    1,
+    stringLiterals,
+    'fail',
+    'off',
+    /FAIL: 1 untagged[\s\S]*packages\/core\/src\/strings\.ts:2:/,
+    { forbidden: /strings\.ts:1:/ },
+  )
+
   const untracked = seedClean(fixture('untracked'))
   commitTree(untracked, 'initial tree')
   seedDebt(untracked, '// biome-ignore lint/suspicious/noExplicitAny: untracked — DEBT:no-git-demo')

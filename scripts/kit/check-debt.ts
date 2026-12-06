@@ -13,7 +13,8 @@
  *
  * Exit: 0 clean or warn-only findings · 1 fail-mode finding or Git check failure · 2 bad config
  *
- * Does NOT prove: line-level git blame age, biome.json overrides.
+ * Does NOT prove: line-level git blame age, biome.json overrides, string state across lines
+ * or quotes inside regex literals (string tracking is per line).
  */
 import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
@@ -66,14 +67,6 @@ function isSourceFile(name: string): boolean {
   return SOURCE_EXT.has(name.slice(dot))
 }
 
-/** Self-tests embed suppression text in strings; scan real gate scripts, not the fixtures. */
-function isSuppressionScanFile(name: string): boolean {
-  if (!isSourceFile(name)) return false
-  if (/\.(?:test|spec)\.tsx?$/.test(name)) return false
-  if (/^test-[^/]+\.tsx?$/.test(name)) return false
-  return true
-}
-
 function walkSources(dir: string, out: string[], omitted: ReadonlySet<string>): void {
   if (!existsSync(dir)) return
   let entries: string[]
@@ -93,7 +86,7 @@ function walkSources(dir: string, out: string[], omitted: ReadonlySet<string>): 
       continue
     }
     if (st.isDirectory()) walkSources(abs, out, omitted)
-    else if (st.isFile() && isSuppressionScanFile(ent)) out.push(abs)
+    else if (st.isFile() && isSourceFile(ent)) out.push(abs)
   }
 }
 
@@ -341,11 +334,27 @@ function collectScanFiles(omitted: ReadonlySet<string>): string[] {
   return files
 }
 
+const DIRECTIVE_RE = /^(?:\/\/|\*)\s*(?:biome-ignore|@ts-expect-error|@ts-ignore)\b/
+
+/** Index of the first `//` outside a quoted string on this line, or -1 (state resets per line). */
+function lineCommentStart(raw: string): number {
+  let quote = ''
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i]
+    if (quote) {
+      if (ch === '\\') i++
+      else if (ch === quote) quote = ''
+    } else if (ch === "'" || ch === '"' || ch === '`') quote = ch
+    else if (ch === '/' && raw[i + 1] === '/') return i
+  }
+  return -1
+}
+
 function isSuppressionComment(raw: string, trimmed: string): boolean {
-  // Directive is the comment body — not prose or a string that merely mentions one.
-  if (/^(?:\/\/|\*)\s*(?:biome-ignore|@ts-expect-error|@ts-ignore)\b/.test(trimmed)) return true
-  if (/^['"`]/.test(trimmed)) return false
-  return /\/\/\s*(?:biome-ignore|@ts-expect-error|@ts-ignore)\b/.test(raw)
+  // Directive is the comment body: a comment line, or a trailing `//` comment outside strings.
+  if (DIRECTIVE_RE.test(trimmed)) return true
+  const start = lineCommentStart(raw)
+  return start >= 0 && DIRECTIVE_RE.test(raw.slice(start))
 }
 
 function scanSuppressions(files: string[]): { untagged: Finding[]; debtLines: DebtLine[] } {
