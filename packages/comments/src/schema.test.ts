@@ -4,7 +4,12 @@ import {
   canSetVisibility as sharedCanSetVisibility,
 } from '@kit/types'
 import { describe, expect, it } from 'vitest'
-import { isAudience } from './audience'
+import {
+  canSetCommentVisibility,
+  canViewComment,
+  filterCommentsForAudience,
+  isAudience,
+} from './index'
 import {
   parseComment,
   parseCommentTarget,
@@ -12,7 +17,6 @@ import {
   parseUpdateCommentInput,
 } from './schema'
 import { filterByTarget, matchesTarget, targetKey, taskCommentTarget } from './target'
-import { canSetCommentVisibility, canViewComment, filterCommentsForAudience } from './visibility'
 
 describe('comment schema', () => {
   it('parses comment', () => {
