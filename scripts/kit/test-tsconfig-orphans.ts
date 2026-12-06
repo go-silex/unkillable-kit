@@ -333,6 +333,17 @@ try {
   put(untracked, 'tools/scratch.ts', 'export const scratch = 1\n')
   assertCase('untracked orphan ignored → 0', 0, untracked, '0 orphan(s)')
 
+  // A staged removal is not pushed: the orphan HEAD holds must still fail
+  // (go-silex/unkillable-kit#394; same listing rule as go-silex/unkillable-kit#392).
+  const stagedRemoval = join(tmp, 'staged-removal')
+  seedTree(stagedRemoval)
+  put(stagedRemoval, 'tools/orphan.ts', 'export const orphan = 1\n')
+  stage(stagedRemoval)
+  git(stagedRemoval, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qm', 'plant orphan')
+  assertCase('committed orphan → 1', 1, stagedRemoval, 'ORPHAN tools/orphan.ts')
+  git(stagedRemoval, 'rm', '-q', '--cached', '--', 'tools/orphan.ts')
+  assertCase('orphan whose removal is only staged → 1', 1, stagedRemoval, 'ORPHAN tools/orphan.ts')
+
   // --- fail-closed: no git checkout → 2 ---
   const nogit = join(tmp, 'nogit')
   mkdirSync(join(nogit, 'scripts/kit'), { recursive: true })

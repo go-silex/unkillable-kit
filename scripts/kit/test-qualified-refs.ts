@@ -215,6 +215,30 @@ try {
     writeFileSync(join(cwd, path), `${content}\n`)
     expectScan(name, cwd, expected, marker)
   }
+  // A staged removal under an ignore rule is not pushed: `--others` cannot see it,
+  // so only `--with-tree=HEAD` keeps the bare ref listed (go-silex/unkillable-kit#394).
+  {
+    const cwd = join(tmp, 'staged-removal')
+    mkdirSync(join(cwd, 'build'), { recursive: true })
+    git(cwd, 'init', '-q')
+    writeFileSync(join(cwd, '.gitignore'), '/build/\n')
+    writeFileSync(join(cwd, 'build/note.ts'), '// see #12\n') // qualified-refs:ignore — fixture data
+    git(cwd, 'add', '-f', '--', 'build/note.ts', '.gitignore')
+    git(cwd, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qm', 'plant ignored bare ref')
+    expectScan(
+      'committed ignored bare ref → 1',
+      cwd,
+      1,
+      'build/note.ts:1: bare issue reference #12', // qualified-refs:ignore — fixture data
+    )
+    git(cwd, 'rm', '-q', '--cached', '--', 'build/note.ts')
+    expectScan(
+      'ignored bare ref whose removal is only staged → 1',
+      cwd,
+      1,
+      'build/note.ts:1: bare issue reference #12', // qualified-refs:ignore — fixture data
+    )
+  }
   // ADR-0027 D9: only catalogued Kit SQL source files share the journal's pinned-bytes exemption.
   const source = 'packages/db/kit-schema'
   const init = { id: 'init', file: '0001_init.sql', set: 'core', kitSha256: '0'.repeat(64) }
@@ -276,6 +300,10 @@ try {
     copyFileSync(
       join(kitRoot, 'scripts/kit/lib/bare-issue-ref.ts'),
       join(checkout, 'scripts/kit/lib/bare-issue-ref.ts'),
+    )
+    copyFileSync(
+      join(kitRoot, 'scripts/kit/lib/checkout-ls-files.ts'),
+      join(checkout, 'scripts/kit/lib/checkout-ls-files.ts'),
     )
     copyFileSync(
       join(kitRoot, 'scripts/kit/lib/kit-schema-input.ts'),

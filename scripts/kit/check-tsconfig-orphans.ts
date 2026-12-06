@@ -60,6 +60,7 @@
  */
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { checkoutLsFilesArgs } from './lib/checkout-ls-files.ts'
 
 const ROOT = realpathSync(
   resolve(process.env.TSCONFIG_ORPHANS_ROOT ?? join(import.meta.dirname, '../..')),
@@ -130,9 +131,10 @@ function fail(message: string, hint?: string): never {
  * staged, not one commit later.
  */
 function gitFiles(pathspecs: string[], untracked: boolean): string[] {
-  const args = ['git', 'ls-files', '-z', '--cached']
-  if (untracked) args.push('--others', '--exclude-standard')
-  const git = Bun.spawnSync([...args, '--', ...pathspecs], {
+  // `--with-tree=HEAD` keeps a tracked file listed while its removal is only staged
+  // (go-silex/unkillable-kit#394); the push still sends HEAD.
+  const args = ['git', ...checkoutLsFilesArgs(ROOT, { untracked, pathspecs })]
+  const git = Bun.spawnSync(args, {
     cwd: ROOT,
     stdout: 'pipe',
     stderr: 'pipe',
