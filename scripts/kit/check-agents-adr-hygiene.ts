@@ -21,11 +21,27 @@ try {
   // The legacy advisory filtered grep read errors and reported no matches.
   text = ''
 }
+const lines = text.split('\n')
+const normalizeLabel = (label: string) => label.trim().replace(/\s+/g, ' ').toLowerCase()
+const definition =
+  /^ {0,3}\[([^[\]]+)\]:[ \t]*(?:<[^<>]*>|[^\s<>]+)(?:[ \t]+(?:"[^"]*"|'[^']*'|\([^()]*\)))?[ \t]*\r?$/
+const labels = new Set<string>()
+for (const line of lines) {
+  const match = definition.exec(line)
+  if (match) labels.add(normalizeLabel(match[1]))
+}
 const bare: string[] = []
-for (const [index, line] of text.split('\n').entries()) {
-  if (/ADR-[0-9]+/.test(line) && !/\[[^\]]*ADR-[0-9]+[^\]]*\]\([^)]+\)/.test(line)) {
-    bare.push(`${index + 1}:${line}`)
-  }
+for (const [index, line] of lines.entries()) {
+  const unlinked = line
+    .replace(definition, '')
+    .replace(
+      /\[([^[\]]+)\](?:\(([^)]+)\)|\[([^[\]]*)\])?/g,
+      (match, content: string, destination: string | undefined, label: string | undefined) => {
+        if (destination || labels.has(normalizeLabel(label || content))) return ''
+        return match
+      },
+    )
+  if (/ADR-[0-9]+/.test(unlinked)) bare.push(`${index + 1}:${line}`)
 }
 if (!bare.length) {
   console.log(`check-agents-adr-hygiene: no bare ADR-NNN in ${file} — OK`)

@@ -409,6 +409,36 @@ suite('CP-FILE-LENGTH matrix', (tmp, test) => {
     )
   })
 
+  test('ADR references require definitions and do not hide bare references on the same line', () => {
+    const AGENTS_ADR_FILE = join(manual, 'references.md')
+    for (const text of [
+      '[ADR-0001][axis]\n\n[axis]: docs/axis.md\n',
+      '[ADR-0001][]\n\n[adr-0001]: docs/axis.md\n',
+      '[ADR-0001]\n\n[ADR-0001]: docs/axis.md\n',
+      '[ADR-0001][  Primary   Axis ]\n\n[primary axis]: docs/axis.md\n',
+      '[ADR-0001](docs/axis.md) and [ADR-0002][other]\n\n[other]: docs/other.md\n',
+    ]) {
+      write(AGENTS_ADR_FILE, text)
+      expectExit(manualGate('check-agents-adr-hygiene', [], { AGENTS_ADR_FILE }), 0, /— OK/)
+    }
+    for (const text of [
+      '[ADR-0001][missing]\n',
+      '[ADR-0001][]\n',
+      '[ADR-0001]\n',
+      '[ADR-0001][missing]\n\n[ADR-0001]: docs/axis.md\n',
+      '[ADR-0001](docs/axis.md) and ADR-0002\n',
+      '[axis]: docs/axis.md ADR-0002\n',
+      '[ADR-0001][axis] and ADR-0002\n\n[axis]: docs/axis.md\n',
+    ]) {
+      write(AGENTS_ADR_FILE, text)
+      expectExit(
+        manualGate('check-agents-adr-hygiene', [], { AGENTS_ADR_FILE }),
+        1,
+        /FAIL:.*1 line/,
+      )
+    }
+  })
+
   test('raw-byte ADR override does not read a clean replacement-character sibling', () => {
     const path = Buffer.concat([
       Buffer.from(`${manual}/adr-`),
