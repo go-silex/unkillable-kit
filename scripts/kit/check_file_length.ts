@@ -102,7 +102,7 @@ function* treeFiles(root: string): Generator<string> {
 
 function* stagedFiles(roots: string[]): Generator<string> {
   // Git can return arbitrary filenames; only NUL is a separator.
-  const diff = spawnSync('git', ['diff', '--cached', '--name-only', '--diff-filter=ACM', '-z'], {
+  const diff = spawnSync('git', ['diff', '--cached', '--name-only', '--diff-filter=ACMR', '-z'], {
     stdio: ['ignore', 'pipe', 'inherit'],
     maxBuffer: Infinity,
   })
@@ -118,7 +118,13 @@ function fileViolation(
   register: Register,
   registerPath: string,
 ): string | undefined {
-  if (TEST.test(file) || !statSync(file, { throwIfNoEntry: false })?.isFile()) return
+  if (TEST.test(file)) return
+  try {
+    if (!statSync(file, { throwIfNoEntry: false })?.isFile()) return
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOTDIR') return
+    throw error
+  }
   const exempt = register.has(file)
   const cap = exempt ? register.get(file) : max
   if (cap === undefined) return

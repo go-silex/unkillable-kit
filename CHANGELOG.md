@@ -6,6 +6,10 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ### Local gates
 
+- File-length quality gate now scans `scripts/kit/` (with kit exemptions for existing
+  oversize helpers and self-tests), so growth in gate scripts is no longer invisible.
+  Product-owned `scripts/product/` stays out of scope. Staged checks include rename destinations
+  and skip paths whose worktree parent has been replaced by a file.
 - **Product action:** If a gate reports a violation in an ignored file left on disk after
   `git rm --cached`, fix the file or remove it from disk before running the gates. The
   tsconfig-orphans, qualified-refs, import-boundary and banlist scanners include such files

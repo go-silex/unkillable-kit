@@ -251,6 +251,68 @@ suite('CP-FILE-LENGTH matrix', (tmp, test) => {
     expectExit(gate(tree, 'check_folder_size.ts'), 1, /2 files \(max 1\)/)
   })
 
+  test('shipped qg.conf scans scripts/kit, not product-owned scripts/product', () => {
+    const tree = make('scripts-root')
+    kit(tree, 'scripts/kit/long.ts  # 301 lines — fixture\n')
+    cpSync(join(ROOT, 'config/kit/qg.conf'), join(tree, 'config/kit/qg.conf'))
+    plant(tree, 'scripts/kit/long.ts', 301)
+    plant(tree, 'scripts/product/report.ts', 301)
+    git(tree, 'add', '-A')
+    expectExit(check(tree, 'tree'), 0)
+    expectExit(check(tree, 'staged'), 0)
+    kit(tree)
+    expectExit(check(tree, 'tree'), 1, /scripts\/kit\/long\.ts - 301 lines \(max 300\)/)
+  })
+
+  test('staged rename checks the destination against its own cap', () => {
+    const tree = make('scripts-rename')
+    const source = 'scripts/kit/old.ts'
+    const destination = 'scripts/kit/new.ts'
+    cpSync(join(ROOT, 'config/kit/qg.conf'), join(tree, 'config/kit/qg.conf'))
+    kit(tree, `${source}  # 301 lines — fixture\n`)
+    plant(tree, source, 301)
+    git(tree, 'add', '-A')
+    git(tree, 'commit', '-qm', 'add capped helper')
+    git(tree, 'mv', source, destination)
+    expectExit(check(tree, 'staged'), 1, /scripts\/kit\/new\.ts - 301 lines \(max 300\)/)
+  })
+
+  for (const kind of ['add', 'rename'] as const) {
+    test(`staged ${kind} tolerates a worktree parent replaced by a file`, () => {
+      const tree = make(`parent-file-${kind}`)
+      const source = 'scripts/kit/old.ts'
+      const parent = 'scripts/kit/nested'
+      const destination = `${parent}/long.ts`
+      cpSync(join(ROOT, 'config/kit/qg.conf'), join(tree, 'config/kit/qg.conf'))
+      if (kind === 'rename') {
+        plant(tree, source, 301)
+        kit(tree, `${source}  # 301 lines — fixture\n`)
+        git(tree, 'add', '-A')
+        git(tree, 'commit', '-qm', 'add capped helper')
+        mkdirSync(join(tree, parent), { recursive: true })
+        git(tree, 'mv', source, destination)
+      } else {
+        plant(tree, destination, 301)
+        git(tree, 'add', destination)
+      }
+      kit(tree, `${destination}  # 301 lines — fixture\n`)
+      git(tree, 'add', KIT)
+      rmSync(join(tree, parent), { recursive: true })
+      write(join(tree, parent), 'replacement\n')
+      expectExit(check(tree, 'tree'), 0)
+      expectExit(check(tree, 'staged'), 0)
+    })
+  }
+
+  test('staged paths still report other filesystem errors', () => {
+    const tree = make('staged-symlink-loop')
+    plant(tree, GOD, 1)
+    git(tree, 'add', GOD)
+    rmSync(join(tree, GOD))
+    symlinkSync('god.tsx', join(tree, GOD))
+    expectExit(check(tree, 'staged'), 1, /ELOOP/)
+  })
+
   test('exact file limits pass', () => {
     const tree = make('exact-file-cap')
     plant(tree, GOD, 320)
