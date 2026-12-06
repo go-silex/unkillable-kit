@@ -6,10 +6,16 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ### Local gates
 
-- `migration-prefixes:check` fails when two D1 migration filenames in the same journal share a
-  numeric prefix; already-applied duplicates may be listed in
-  `config/kit/migration-prefix-grandfathered.txt` (or the product register) because D1 journals
-  by filename.
+- **Product action:** `migration-prefixes:check` now runs in `validate:full` and fails when two
+  D1 migration files of one journal share a numeric prefix. Do not rename a group that is already
+  applied to D1: before or with the kit sync merge, add one line per group to
+  `config/product/migration-prefix-grandfathered.txt`, `<prefix> <file> <file>…` with every
+  member's repo-relative path, for example
+  `1013 apps/<app>/migrations/1013_a.sql apps/<app>/migrations/1013_b.sql`. The failing gate
+  prints the exact line to copy. Only that exact set of files passes: a new file on that prefix,
+  or any new collision, takes the next free prefix. A missing register accepts nothing; there is
+  no warn-only mode, which would leave every Product without a register unguarded. No action
+  without an existing duplicate (go-silex/unkillable-kit#530).
 
 ### Root
 

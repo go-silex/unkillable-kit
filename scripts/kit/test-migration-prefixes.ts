@@ -7,8 +7,10 @@ import { expectExit, gate, repo, suite, write } from './lib/quality-gate-fixture
 const CHECKER = 'check-migration-prefixes.ts'
 const ZONES = 'config/kit/zero-edit-zones.json'
 const KIT_REG = 'config/kit/migration-prefix-grandfathered.txt'
+const PRODUCT_REG = 'config/product/migration-prefix-grandfathered.txt'
 const APP = 'apps/acme-api'
 const MIG = `${APP}/migrations`
+const PAIR = `1013 ${MIG}/1013_alpha.sql ${MIG}/1013_beta.sql`
 
 suite('CP-MIGRATION-PREFIX', (tmp, test) => {
   function tree(name: string): string {
@@ -40,37 +42,67 @@ suite('CP-MIGRATION-PREFIX', (tmp, test) => {
     test(name, () => expectExit(gate(root, CHECKER, { MIGRATION_PREFIX_ROOT: root }), code, tag))
   }
 
+  function pair(name: string, register: string, text: string): string {
+    const root = tree(name)
+    plant(root, '1013_alpha.sql', '1013_beta.sql')
+    write(join(root, register), text)
+    return root
+  }
+
   const clean = tree('clean')
   plant(clean, '0001_init.sql', '0002_next.sql')
   check('unique prefixes → 0', clean, 0, /check-migration-prefixes: OK/)
 
+  // No product register: fail, and print the exact line that grandfathers the applied pair.
   const dup = tree('dup')
   plant(dup, '1013_alpha.sql', '1013_beta.sql', '1014_ok.sql')
   check(
-    'duplicate prefix → 1',
+    'unlisted duplicate → 1 with the register line to add',
     dup,
     1,
-    /duplicate migration prefix 1013:.*1013_alpha\.sql.*1013_beta\.sql/,
+    new RegExp(`add this line to ${PRODUCT_REG}:\\n\\s+${PAIR}\\n`),
   )
 
   const padded = tree('padded')
   plant(padded, '0013_a.sql', '13_b.sql')
   check('same numeric value different padding → 1', padded, 1, /duplicate migration prefix 13/)
 
-  const allowed = tree('allowed')
-  plant(allowed, '1013_alpha.sql', '1013_beta.sql')
-  write(join(allowed, KIT_REG), `${MIG}/1013_alpha.sql\n${MIG}/1013_beta.sql\n`)
-  check('grandfathered duplicate → 0', allowed, 0, /check-migration-prefixes: OK/)
+  check(
+    'listed group → 0',
+    pair('allowed', PRODUCT_REG, `# applied before the gate\n${PAIR}\n`),
+    0,
+    /check-migration-prefixes: OK/,
+  )
 
-  const partial = tree('partial')
-  plant(partial, '1013_alpha.sql', '1013_beta.sql')
-  write(join(partial, KIT_REG), `${MIG}/1013_alpha.sql\n`)
-  check('partial grandfather → 1', partial, 1, /duplicate migration prefix 1013/)
+  const extra = pair('extra', PRODUCT_REG, `${PAIR}\n`)
+  plant(extra, '1013_gamma.sql')
+  check('new file on a listed prefix → 1', extra, 1, /accepts only .*1013_beta\.sql; give the new/)
+
+  check(
+    'one path per line (old grammar) → 1',
+    pair('per-file', PRODUCT_REG, `${MIG}/1013_alpha.sql\n${MIG}/1013_beta.sql\n`),
+    1,
+    /expected '<prefix> <file> <file>…'/,
+  )
+
+  check(
+    'trailing token → 1',
+    pair('junk', PRODUCT_REG, `${PAIR} deadbeef\n`),
+    1,
+    /deadbeef is not a repo-relative/,
+  )
+
+  check(
+    'product journal in the kit register → 1',
+    pair('owner', KIT_REG, `${PAIR}\n`),
+    1,
+    /apps\/acme-api\/migrations is listed in config\/kit\/.*belongs in config\/product\//,
+  )
 
   const stale = tree('stale')
   plant(stale, '0001_only.sql')
-  write(join(stale, KIT_REG), `${MIG}/1013_alpha.sql\n`)
-  check('stale grandfather → 1', stale, 1, /not a live duplicate-prefix member/)
+  write(join(stale, PRODUCT_REG), `${PAIR}\n`)
+  check('stale row → 1', stale, 1, /no live duplicate group/)
 
   test('planted duplicate fails; unique tree passes', () => {
     const boom = tree('boom')

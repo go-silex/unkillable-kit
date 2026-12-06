@@ -2,16 +2,21 @@
 /**
  * Fail when two D1 migration filenames in the same journal share a numeric prefix.
  *
- * Parallel features often both claim the next `NNNN_` number; git merges without conflict,
- * then Wrangler applies both in an undefined relative order while D1 journals by filename.
- * Renaming an already-applied duplicate re-runs SQL — so already-applied pairs may be listed
- * in the grandfather registers instead of renamed.
+ * Parallel features often both claim the next `NNNN_` number and git merges them without
+ * conflict. The number then names two migrations, and environments that received the two
+ * features in a different order applied them in a different order. D1 journals by filename, so
+ * renaming an already-applied duplicate re-runs its SQL: an applied group is listed once in its
+ * owner's register instead, and only that exact set of files passes.
+ *
+ * Register line: `<prefix> <file> <file>…` — every member's repo-relative path, one journal per
+ * line, `#` starts a comment. Kit App journals go in the kit register, Product App journals in
+ * the product register. A missing register accepts no group: there is no warn-only mode.
  *
  * Env: MIGRATION_PREFIX_ROOT — override repository root (self-test harness).
  */
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
-import { dirname, join, relative, resolve } from 'node:path'
-import { loadKitApps } from './lib/kit-apps.ts'
+import { dirname, join, posix, relative, resolve } from 'node:path'
+import { isUnderKitApp, loadKitApps } from './lib/kit-apps.ts'
 import {
   d1MigrationDirs,
   type JournalPathGuard,
@@ -24,30 +29,106 @@ const ROOT = resolve(process.env.MIGRATION_PREFIX_ROOT ?? join(import.meta.dirna
 const KIT_REGISTER = 'config/kit/migration-prefix-grandfathered.txt'
 const PRODUCT_REGISTER = 'config/product/migration-prefix-grandfathered.txt'
 const PREFIX = /^(\d+)_.*\.sql$/
+const ROW_FILE = /^apps\/\S+\.sql$/
+
+type Owner = 'kit' | 'product'
+type IsKitApp = (path: string) => boolean
+/** One register line: the exact duplicate group it accepts. */
+type Row = { where: string; files: string[] }
+/** Keyed by groupKey(journal, prefix). */
+type Rows = Map<string, Row>
+type Scan = {
+  rows: Rows
+  matched: Set<string>
+  isKitApp: IsKitApp
+  findings: string[]
+}
 
 function rel(path: string): string {
   return relative(ROOT, path).split('\\').join('/')
 }
 
-function readRegister(path: string, errors: string[]): Set<string> {
-  const abs = join(ROOT, path)
-  if (!existsSync(abs)) return new Set()
-  const out = new Set<string>()
-  for (const [i, line] of readFileSync(abs, 'utf8').split('\n').entries()) {
-    const trimmed = line.trim()
-    if (!trimmed || trimmed.startsWith('#')) continue
-    const file = trimmed.split(/\s+/)[0] ?? ''
-    if (!file || /[*?[]/.test(file) || file.split('/').some((p) => p === '.' || p === '..')) {
-      errors.push(`${path}:${i + 1}: invalid path`)
-      continue
-    }
-    if (out.has(file)) {
-      errors.push(`${path}:${i + 1}: duplicate ${file}`)
-      continue
-    }
-    out.add(file)
+function prefixOf(name: string): string | undefined {
+  return PREFIX.exec(name)?.[1]
+}
+
+/** `0013` and `13` are the same migration number. */
+function numeric(prefix: string): string {
+  return prefix.replace(/^0+(?=\d)/, '')
+}
+
+function groupKey(dir: string, prefix: string): string {
+  return `${dir}@${numeric(prefix)}`
+}
+
+function registerFor(dir: string, isKitApp: IsKitApp): string {
+  return isKitApp(dir) ? KIT_REGISTER : PRODUCT_REGISTER
+}
+
+function fileProblem(file: string, dir: string, prefix: string): string | null {
+  const parts = file.split('/')
+  if (
+    !ROW_FILE.test(file) ||
+    /[*?[]/.test(file) ||
+    parts.some((p) => ['', '.', '..'].includes(p))
+  ) {
+    return `${file} is not a repo-relative apps/…/*.sql path`
   }
-  return out
+  if (posix.dirname(file) !== dir) return `${file} is not in ${dir}: one line per journal`
+  const own = prefixOf(posix.basename(file))
+  if (own !== undefined && numeric(own) === numeric(prefix)) return null
+  return `${file} does not carry prefix ${prefix}`
+}
+
+/** A register holds its owner's App journals only, like the migrations-contract registers. */
+function ownerProblem(dir: string, owner: Owner, isKitApp: IsKitApp): string | null {
+  const expected = registerFor(dir, isKitApp)
+  const actual = owner === 'kit' ? KIT_REGISTER : PRODUCT_REGISTER
+  return expected === actual ? null : `${dir} is listed in ${actual}; it belongs in ${expected}`
+}
+
+function parseRow(
+  text: string,
+  owner: Owner,
+  isKitApp: IsKitApp,
+): { key: string; files: string[] } | string {
+  const [prefix = '', ...files] = text.split(/\s+/)
+  const [first] = files
+  if (!/^\d+$/.test(prefix) || first === undefined || files.length < 2) {
+    return `expected '<prefix> <file> <file>…' with every member of the group, got '${text}'`
+  }
+  const dir = posix.dirname(first)
+  const bad = files.map((file) => fileProblem(file, dir, prefix)).find((p) => p !== null)
+  if (bad) return bad
+  if (new Set(files).size !== files.length) return `a file is listed twice in '${text}'`
+  return ownerProblem(dir, owner, isKitApp) ?? { key: groupKey(dir, prefix), files: files.sort() }
+}
+
+function readRegister(
+  path: string,
+  owner: Owner,
+  isKitApp: IsKitApp,
+  rows: Rows,
+  errors: string[],
+): void {
+  const abs = join(ROOT, path)
+  if (!existsSync(abs)) return
+  for (const [i, line] of readFileSync(abs, 'utf8').split('\n').entries()) {
+    const text = line.replace(/#.*$/, '').trim()
+    if (!text) continue
+    const where = `${path}:${i + 1}`
+    const row = parseRow(text, owner, isKitApp)
+    if (typeof row === 'string') {
+      errors.push(`${where}: ${row}`)
+      continue
+    }
+    const prior = rows.get(row.key)
+    if (prior) {
+      errors.push(`${where}: same journal and prefix as ${prior.where}`)
+      continue
+    }
+    rows.set(row.key, { where, files: row.files })
+  }
 }
 
 function migrationDir(
@@ -127,61 +208,56 @@ function collectDirs(omitted: string[], errors: string[]): string[] {
   return [...dirs].sort()
 }
 
-function prefixOf(name: string): string | undefined {
-  const match = PREFIX.exec(name)
-  return match?.[1]
+function duplicateFinding(dir: string, paths: string[], row: Row | undefined, scan: Scan): string {
+  const [first = ''] = paths
+  const prefix = prefixOf(posix.basename(first)) ?? ''
+  const head = `${dir}: duplicate migration prefix ${numeric(prefix)}: ${paths.join(', ')}`
+  if (row) {
+    return `${head} — ${row.where} accepts only ${row.files.join(', ')}; give the new file the next free prefix`
+  }
+  return [
+    `${head} — give the new file the next free prefix before merge.`,
+    `  If every file is already applied to D1, add this line to ${registerFor(dir, scan.isKitApp)}:`,
+    `  ${prefix} ${paths.join(' ')}`,
+  ].join('\n')
 }
 
-function checkDir(
-  abs: string,
-  guard: JournalPathGuard | undefined,
-  grandfathered: Set<string>,
-  used: Set<string>,
-  findings: string[],
-): void {
+function checkDir(abs: string, guard: JournalPathGuard | undefined, scan: Scan): void {
   const dir = rel(abs)
-  const names = journalSqlNames(abs, guard)
   const byPrefix = new Map<string, string[]>()
-  for (const name of names) {
+  for (const name of journalSqlNames(abs, guard)) {
     const prefix = prefixOf(name)
-    if (!prefix) continue
-    const key = String(Number(prefix))
-    const list = byPrefix.get(key) ?? []
-    list.push(name)
-    byPrefix.set(key, list)
+    if (prefix === undefined) continue
+    const key = groupKey(dir, prefix)
+    byPrefix.set(key, [...(byPrefix.get(key) ?? []), `${dir}/${name}`])
   }
-  for (const [key, group] of [...byPrefix.entries()].sort((a, b) => Number(a[0]) - Number(b[0]))) {
+  for (const [key, group] of byPrefix) {
     if (group.length < 2) continue
-    const paths = group.map((name) => `${dir}/${name}`).sort()
-    for (const path of paths) used.add(path)
-    if (paths.every((path) => grandfathered.has(path))) continue
-    findings.push(
-      `${dir}: duplicate migration prefix ${key}: ${paths.join(', ')} — renumber before merge, or list every member in ${KIT_REGISTER} / ${PRODUCT_REGISTER} when already applied`,
-    )
+    scan.matched.add(key)
+    const paths = group.sort()
+    const row = scan.rows.get(key)
+    if (row && row.files.join('\n') === paths.join('\n')) continue
+    scan.findings.push(duplicateFinding(dir, paths, row, scan))
   }
 }
 
 function main(): number {
   const errors: string[] = []
   const findings: string[] = []
-  const { omitted } = loadKitApps(ROOT)
+  const { apps, omitted } = loadKitApps(ROOT)
   for (const app of omitted) {
     console.log(`migration-prefixes:check: skipped journal discovery for omitted Kit App ${app}`)
   }
-  const grandfathered = new Set([
-    ...readRegister(KIT_REGISTER, errors),
-    ...readRegister(PRODUCT_REGISTER, errors),
-  ])
-  const used = new Set<string>()
+  const isKitApp: IsKitApp = (path) => apps.some((app) => isUnderKitApp(path, app))
+  const rows: Rows = new Map()
+  readRegister(KIT_REGISTER, 'kit', isKitApp, rows, errors)
+  readRegister(PRODUCT_REGISTER, 'product', isKitApp, rows, errors)
+  const scan: Scan = { rows, matched: new Set(), isKitApp, findings }
   const policy = wranglerOmissionPolicy(ROOT, omitted)
-  for (const abs of collectDirs(omitted, errors)) {
-    checkDir(abs, policy.guard, grandfathered, used, findings)
-  }
-  for (const path of [...grandfathered].sort()) {
-    if (used.has(path)) continue
-    errors.push(
-      `grandfathered ${path} is not a live duplicate-prefix member — remove it from the register`,
-    )
+  for (const abs of collectDirs(omitted, errors)) checkDir(abs, policy.guard, scan)
+  for (const [key, row] of rows) {
+    if (scan.matched.has(key)) continue
+    errors.push(`${row.where}: no live duplicate group for this prefix — remove the line`)
   }
   for (const line of errors) console.error(`check-migration-prefixes: config error: ${line}`)
   for (const line of findings) console.error(`check-migration-prefixes: ${line}`)
