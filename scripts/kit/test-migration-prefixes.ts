@@ -37,9 +37,7 @@ suite('CP-MIGRATION-PREFIX', (tmp, test) => {
   }
 
   function check(name: string, root: string, code: number, tag: RegExp) {
-    test(name, () =>
-      expectExit(gate(root, CHECKER, { MIGRATION_PREFIX_ROOT: root }), code, tag),
-    )
+    test(name, () => expectExit(gate(root, CHECKER, { MIGRATION_PREFIX_ROOT: root }), code, tag))
   }
 
   const clean = tree('clean')
@@ -61,10 +59,7 @@ suite('CP-MIGRATION-PREFIX', (tmp, test) => {
 
   const allowed = tree('allowed')
   plant(allowed, '1013_alpha.sql', '1013_beta.sql')
-  write(
-    join(allowed, KIT_REG),
-    `${MIG}/1013_alpha.sql\n${MIG}/1013_beta.sql\n`,
-  )
+  write(join(allowed, KIT_REG), `${MIG}/1013_alpha.sql\n${MIG}/1013_beta.sql\n`)
   check('grandfathered duplicate → 0', allowed, 0, /check-migration-prefixes: OK/)
 
   const partial = tree('partial')

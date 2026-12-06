@@ -14,8 +14,8 @@ import { dirname, join, relative, resolve } from 'node:path'
 import { loadKitApps } from './lib/kit-apps.ts'
 import {
   d1MigrationDirs,
-  journalSqlNames,
   type JournalPathGuard,
+  journalSqlNames,
   resolveMissing,
   wranglerOmissionPolicy,
 } from './lib/wrangler-d1.ts'
@@ -68,31 +68,62 @@ function migrationDir(
   }
 }
 
+function addAppJournals(
+  config: string,
+  guard: JournalPathGuard | undefined,
+  dirs: Set<string>,
+  errors: string[],
+): void {
+  try {
+    const base = dirname(config)
+    for (const dir of d1MigrationDirs(config)) {
+      const journal = migrationDir(base, dir, guard)
+      if (journal) dirs.add(journal)
+    }
+  } catch (e) {
+    errors.push(`${rel(config)}: ${e instanceof Error ? e.message : String(e)}`)
+  }
+}
+
+function probeOutsideApps(
+  config: string,
+  guard: JournalPathGuard | undefined,
+  errors: string[],
+): void {
+  try {
+    for (const dir of d1MigrationDirs(config)) migrationDir(dirname(config), dir, guard)
+  } catch (e) {
+    errors.push(`${rel(config)}: ${e instanceof Error ? e.message : String(e)}`)
+  }
+}
+
+function addLegacyAppJournals(
+  appsDir: string,
+  excluded: ReadonlySet<string>,
+  guard: JournalPathGuard | undefined,
+  dirs: Set<string>,
+): void {
+  for (const app of readdirSync(appsDir)) {
+    const dir = join(appsDir, app)
+    if (excluded.has(dir)) continue
+    const journal = migrationDir(dir, 'migrations', guard)
+    if (journal) dirs.add(journal)
+  }
+}
+
 function collectDirs(omitted: string[], errors: string[]): string[] {
   const appsDir = join(ROOT, 'apps')
   if (!existsSync(appsDir)) return []
   const dirs = new Set<string>()
   const policy = wranglerOmissionPolicy(ROOT, omitted)
   for (const config of policy.configs(policy.guard ? ROOT : appsDir)) {
-    try {
-      if (!relative(ROOT, config).startsWith('apps/')) {
-        for (const dir of d1MigrationDirs(config)) migrationDir(dirname(config), dir, policy.guard)
-        continue
-      }
-      for (const dir of d1MigrationDirs(config)) {
-        const journal = migrationDir(dirname(config), dir, policy.guard)
-        if (journal) dirs.add(journal)
-      }
-    } catch (e) {
-      errors.push(`${rel(config)}: ${e instanceof Error ? e.message : String(e)}`)
+    if (!relative(ROOT, config).startsWith('apps/')) {
+      probeOutsideApps(config, policy.guard, errors)
+      continue
     }
+    addAppJournals(config, policy.guard, dirs, errors)
   }
-  for (const app of readdirSync(appsDir)) {
-    const dir = join(appsDir, app)
-    if (policy.excluded.has(dir)) continue
-    const journal = migrationDir(dir, 'migrations', policy.guard)
-    if (journal) dirs.add(journal)
-  }
+  addLegacyAppJournals(appsDir, policy.excluded, policy.guard, dirs)
   return [...dirs].sort()
 }
 
