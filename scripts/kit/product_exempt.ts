@@ -25,6 +25,7 @@ function invalidLine(
   unit: Unit,
   kit: Set<string>,
   seen: Set<string>,
+  exists: (path: string, unit: Unit) => boolean,
 ): string | undefined {
   if (/[*?[]/.test(path)) return 'wildcard product exemption'
   if (!isCanonical(path)) return 'non-canonical'
@@ -33,8 +34,7 @@ function invalidLine(
   if (kit.has(path)) return 'duplicate vs kit'
   if (seen.has(path)) return 'duplicate'
   // Deleted paths must not stay green forever: fail closed when the exemption target is gone.
-  if (unit === 'lines' && !isFile(path)) return 'not a file'
-  if (unit === 'files' && !isDirectory(path)) return 'not a directory'
+  if (!exists(path, unit)) return unit === 'lines' ? 'not a file' : 'not a directory'
 }
 
 export function validateProduct(
@@ -42,6 +42,8 @@ export function validateProduct(
   kitText: string,
   display: string,
   unit: Unit,
+  exists: (path: string, unit: Unit) => boolean = (path, kind) =>
+    kind === 'lines' ? isFile(path) : isDirectory(path),
 ): boolean {
   if (hasSpacedPath(text)) {
     console.error(`ERROR: ${display}: exemption path contains spaces`)
@@ -58,7 +60,7 @@ export function validateProduct(
   for (const line of text.split('\n')) {
     if (/^[ \t\v\f\r]*(?:#|$)/.test(line)) continue
     const path = fields(line)[0]
-    const problem = invalidLine(line, path, unit, kit, seen)
+    const problem = invalidLine(line, path, unit, kit, seen, exists)
     if (problem) {
       console.error(`ERROR: ${display}: ${path} — ${problem}`)
       valid = false

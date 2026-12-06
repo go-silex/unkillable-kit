@@ -9,6 +9,7 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 - **Product action:** Remove entries targeting missing files or directories from
   `config/product/file_exemptions.txt` and `config/product/folder_exemptions.txt` before
   upgrading. The gates reject stale exemption paths and report them.
+  The staged file-length gate checks targets against the Git index; tree checks use the worktree.
 
 ### Root
 

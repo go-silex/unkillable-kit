@@ -85,6 +85,17 @@ suite('CP-FOLDER-SIZE matrix', (tmp, test) => {
   product(ghost, 'apps/acme-web/src/messages  # 50 files — deleted folder')
   run('product exemption path not a directory → 1', ghost, 1, /not a directory/)
 
+  test('folder exemptions require a directory, not a file', () => {
+    const tree = make('folder-file-swap')
+    kit(tree)
+    plant(tree, UI, 1)
+    product(tree, `${UI}  # 50 files — directory`)
+    expectExit(gate(tree, 'check_folder_size.ts'), 0)
+    rmSync(join(tree, UI), { recursive: true })
+    write(join(tree, UI), 'not a directory\n')
+    expectExit(gate(tree, 'check_folder_size.ts'), 1, /not a directory/)
+  })
+
   const missing = make('missing-root')
   rmSync(join(missing, 'packages'), { recursive: true })
   run('missing packages/ → 1', missing, 1, /not found/)

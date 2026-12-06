@@ -144,6 +144,56 @@ suite('CP-FILE-LENGTH matrix', (tmp, test) => {
   run('tree kit-path refuse agrees → 1', refuseBoth, 1, /not a product-app path/)
   run('staged kit-path refuse agrees → 1', refuseBoth, 1, /not a product-app path/, 'staged')
 
+  test('staged exemption targets follow the index, not the worktree', () => {
+    const tree = make('index-targets')
+    kit(tree)
+    plant(tree, GOD, 5)
+    product(tree, `${GOD}  # 400 lines — tracked`)
+    git(tree, 'add', GOD, PRODUCT)
+    git(tree, 'commit', '-m', 'fixture')
+    expectExit(check(tree, 'staged'), 0)
+    git(tree, 'rm', '--cached', GOD)
+    expectExit(check(tree, 'staged'), 1, /not a file/)
+    expectExit(check(tree, 'tree'), 0)
+  })
+
+  test('unstaged deletion does not invalidate an indexed exemption', () => {
+    const tree = make('index-retained')
+    kit(tree)
+    plant(tree, GOD, 5)
+    product(tree, `${GOD}  # 400 lines — tracked`)
+    git(tree, 'add', GOD, PRODUCT)
+    git(tree, 'commit', '-m', 'fixture')
+    rmSync(join(tree, GOD))
+    expectExit(check(tree, 'staged'), 0)
+    expectExit(check(tree, 'tree'), 1, /not a file/)
+  })
+
+  test('staged add, rename, delete and file-directory swaps validate index entries', () => {
+    const tree = make('index-changes')
+    const renamed = 'apps/acme-web/src/renamed.ts'
+    kit(tree)
+    plant(tree, GOD, 5)
+    plant(tree, 'apps/acme-web/src/keep.ts', 1)
+    product(tree, `${GOD}  # 400 lines — added`)
+    git(tree, 'add', GOD, PRODUCT)
+    expectExit(check(tree, 'staged'), 0)
+    git(tree, 'commit', '-m', 'fixture')
+    git(tree, 'mv', GOD, renamed)
+    expectExit(check(tree, 'staged'), 1, /not a file/)
+    product(tree, `${renamed}  # 400 lines — renamed`)
+    git(tree, 'add', PRODUCT)
+    expectExit(check(tree, 'staged'), 0)
+    git(tree, 'commit', '-m', 'rename fixture')
+    git(tree, 'rm', renamed)
+    expectExit(check(tree, 'staged'), 1, /not a file/)
+    mkdirSync(join(tree, renamed), { recursive: true })
+    plant(tree, `${renamed}/nested.ts`, 1)
+    git(tree, 'add', `${renamed}/nested.ts`)
+    expectExit(check(tree, 'staged'), 1, /not a file/)
+    expectExit(check(tree, 'tree'), 1, /not a file/)
+  })
+
   run('QG_FILE_MAX without sentinel → 1', absent, 1, /QG_FILE_HARNESS_SENTINEL/, 'tree', {
     QG_FILE_MAX: '99999',
   })

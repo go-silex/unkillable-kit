@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-// Count raw lines. Product exemptions are validated in the worktree and, in staged mode, applied from the index.
+// Count raw lines. Staged Product exemption targets are validated against the index.
 import { spawnSync } from 'node:child_process'
 import { readFileSync, statSync } from 'node:fs'
 import {
@@ -47,6 +47,30 @@ function* nulPaths(output: Buffer): Generator<string> {
   ) {
     yield utf8(output.subarray(start, end), 'scan path')
   }
+}
+
+function indexedFiles(): Set<string> {
+  const result = spawnSync('git', ['ls-files', '--stage', '-z', '--', 'apps'], {
+    stdio: ['ignore', 'pipe', 'inherit'],
+    maxBuffer: Infinity,
+  })
+  requireCommand('git ls-files (exemption targets)', result)
+  const files = new Set<string>()
+  for (
+    let start = 0, end = result.stdout.indexOf(0);
+    end !== -1;
+    start = end + 1, end = result.stdout.indexOf(0, start)
+  ) {
+    const entry = result.stdout.subarray(start, end)
+    const separator = entry.indexOf(9)
+    if (
+      separator !== -1 &&
+      /^100[0-7]{3} [0-9a-f]+ 0$/.test(entry.subarray(0, separator).toString('ascii'))
+    ) {
+      files.add(entry.subarray(separator + 1).toString('hex'))
+    }
+  }
+  return files
 }
 
 function* treeFiles(root: string): Generator<string> {
@@ -146,10 +170,16 @@ function main(): number {
     fail(`ERROR: ${kit}: exemption path contains spaces — paths with spaces are not supported`)
   }
   const productText = readRegister(product)
-  const worktreeValid = validateProduct(productText, kitText, product, 'lines')
   const applied = mode === 'staged' ? indexedProduct(product) : productText
-  const indexValid = mode !== 'staged' || validateProduct(applied, kitText, product, 'lines')
-  if (!(worktreeValid && indexValid)) return 1
+  if (mode === 'staged') {
+    // Keep validating worktree registry syntax, but only the index determines staged targets.
+    const worktreeValid = validateProduct(productText, kitText, product, 'lines', () => true)
+    const files = applied ? indexedFiles() : new Set<string>()
+    const indexValid = validateProduct(applied, kitText, product, 'lines', (path) =>
+      files.has(Buffer.from(path).toString('hex')),
+    )
+    if (!(worktreeValid && indexValid)) return 1
+  } else if (!validateProduct(productText, kitText, product, 'lines')) return 1
 
   const register = exemptions(kitText + applied, 'lines')
   const productEntries = exemptions(applied, 'lines')
