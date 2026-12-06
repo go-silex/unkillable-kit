@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 import { lstatSync, statSync } from 'node:fs'
 import { dirname, isAbsolute } from 'node:path'
-import { checkoutLsFilesArgs } from './lib/checkout-ls-files.ts'
+import { checkoutEntries, checkoutLsFilesArgs } from './lib/checkout-ls-files.ts'
 import { type KitApps, loadKitApps } from './lib/kit-apps.ts'
 import {
   assertChildPath,
@@ -228,16 +228,19 @@ function gitFiles(cwd: string): string[] | undefined {
     ),
   )
   const dirs = new Map<string, boolean>()
-  const paths = new Set<string>()
+  const listed: string[] = []
   let start = 0
   while (start < stdout.length) {
     const end = stdout.indexOf(0, start)
     if (end === -1) throw new Error('unterminated path in Git inventory')
-    const path = decodePath(stdout.subarray(start, end), 'Git inventory')
-    if (inventoryFile(path, dirs)) paths.add(path)
+    listed.push(decodePath(stdout.subarray(start, end), 'Git inventory'))
     start = end + 1
   }
-  return [...paths]
+  const paths: string[] = []
+  for (const entry of checkoutEntries(cwd, listed, { git }, gitEnv)) {
+    if (entry.kind === 'live' && inventoryFile(entry.path, dirs)) paths.push(entry.path)
+  }
+  return paths
 }
 
 function inventoryFile(path: string, dirs: Map<string, boolean>): boolean {

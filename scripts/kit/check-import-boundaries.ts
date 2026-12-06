@@ -29,12 +29,19 @@
  * tree, or a root below the top of one)
  */
 import { type SpawnSyncReturns, spawnSync } from 'node:child_process'
-import { existsSync, readdirSync, readFileSync, realpathSync, type Stats, statSync } from 'node:fs'
+import {
+  existsSync,
+  lstatSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  type Stats,
+  statSync,
+} from 'node:fs'
 import { basename, dirname, join, normalize, posix, relative, resolve, sep } from 'node:path'
-import { checkoutLsFilesArgs } from './lib/checkout-ls-files.ts'
+import { checkoutEntries, checkoutLsFilesArgs } from './lib/checkout-ls-files.ts'
 import { kitAppNames, LEFTOVER_DIRECTORIES } from './lib/kit-apps'
 
-/** Never walked: tool output, dependencies and Git metadata. */
 const NOT_SOURCE_DIRS = new Set(['.git', ...LEFTOVER_DIRECTORIES])
 
 // Harness override for self-test temp trees (scripts run outside Turbo task graph).
@@ -109,22 +116,24 @@ function checkoutFiles(root: string): { files: string[] } | { error: string } {
   const listed = git(root, listArgs)
   if (listed.error || listed.status !== 0) return { error: gitFailure(root, listArgs, listed) }
   const files = new Set<string>()
-  for (const path of listed.stdout.split('\0')) if (path) addListed(join(root, path), files)
+  for (const entry of checkoutEntries(root, listed.stdout.split('\0'))) {
+    if (entry.kind === 'live') addListed(join(root, entry.path), files)
+  }
   return { files: [...files] }
 }
 
-/**
- * A listed directory (a link to one, or a submodule) is walked as a whole, except the directories
- * named like tool output or dependencies: Git lists a link to one even where `dist/` is ignored.
- */
+/** Walk live directory links and submodules, excluding tool output. */
 function addListed(abs: string, files: Set<string>): void {
   let st: Stats
+  let isFile: boolean
   try {
-    st = statSync(abs)
+    const disk = lstatSync(abs)
+    isFile = disk.isFile()
+    st = disk.isSymbolicLink() ? statSync(abs) : disk
   } catch {
-    return // deleted from the working tree, or a dangling link
+    return
   }
-  if (st.isFile()) files.add(abs)
+  if (isFile) files.add(abs)
   if (!st.isDirectory() || NOT_SOURCE_DIRS.has(basename(abs))) return
   let entries: string[]
   try {

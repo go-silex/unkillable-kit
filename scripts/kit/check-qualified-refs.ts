@@ -16,7 +16,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { extname, join, relative, resolve } from 'node:path'
 import { findBareRefs } from './lib/bare-issue-ref.ts'
-import { checkoutLsFilesArgs, inWorkingTree } from './lib/checkout-ls-files.ts'
+import { checkoutEntries, checkoutLsFilesArgs } from './lib/checkout-ls-files.ts'
 import { KIT_SCHEMA_SOURCE, readCatalog } from './lib/kit-schema-input.ts'
 
 const ROOT = realpathSync(
@@ -77,9 +77,10 @@ function listFiles(): string[] {
     .split('\0')
     .filter((file) => file !== '' && SCANNED[extname(file)] === true)
     .filter((file) => !(APPLIED_MIGRATION.test(file) || pinned.has(file)))
-  // Drop off-disk HEAD paths and directory replacements before readFileSync
-  // (go-silex/unkillable-kit#394 review: EISDIR when a file becomes a directory).
-  return inWorkingTree(ROOT, listed).sort()
+  return checkoutEntries(ROOT, listed)
+    .filter((entry) => entry.kind === 'live' && entry.type === 'file')
+    .map((entry) => entry.path)
+    .sort()
 }
 
 function main(): void {
