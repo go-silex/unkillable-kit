@@ -333,6 +333,27 @@ try {
   put(untracked, 'tools/scratch.ts', 'export const scratch = 1\n')
   assertCase('untracked orphan ignored → 0', 0, untracked, '0 orphan(s)')
 
+  // A staged removal is not pushed: the orphan HEAD holds must still fail
+  // (go-silex/unkillable-kit#394; same listing rule as go-silex/unkillable-kit#392).
+  const stagedRemoval = join(tmp, 'staged-removal')
+  seedTree(stagedRemoval)
+  put(stagedRemoval, 'tools/orphan.ts', 'export const orphan = 1\n')
+  stage(stagedRemoval)
+  git(stagedRemoval, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qm', 'plant orphan')
+  assertCase('committed orphan → 1', 1, stagedRemoval, 'ORPHAN tools/orphan.ts')
+  git(stagedRemoval, 'rm', '-q', '--cached', '--', 'tools/orphan.ts')
+  assertCase('orphan whose removal is only staged → 1', 1, stagedRemoval, 'ORPHAN tools/orphan.ts')
+
+  // An uncommitted `git mv` or `git rm` leaves HEAD's path off disk: no project can open it,
+  // so it is neither an orphan nor a manifest to read.
+  const offDisk = join(tmp, 'off-disk')
+  seedTree(offDisk)
+  git(offDisk, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qm', 'seed')
+  git(offDisk, 'mv', 'scripts/kit/covered.ts', 'scripts/kit/renamed.ts')
+  assertCase('covered file renamed by an uncommitted git mv → 0', 0, offDisk, '0 orphan(s)')
+  git(offDisk, 'rm', '-rq', '--', 'packages/core')
+  assertCase('workspace removed by an uncommitted git rm → 0', 0, offDisk, '0 orphan(s)')
+
   // --- fail-closed: no git checkout → 2 ---
   const nogit = join(tmp, 'nogit')
   mkdirSync(join(nogit, 'scripts/kit'), { recursive: true })

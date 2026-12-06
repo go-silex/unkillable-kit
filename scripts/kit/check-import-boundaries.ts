@@ -31,6 +31,7 @@
 import { type SpawnSyncReturns, spawnSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, realpathSync, type Stats, statSync } from 'node:fs'
 import { basename, dirname, join, normalize, posix, relative, resolve, sep } from 'node:path'
+import { checkoutLsFilesArgs } from './lib/checkout-ls-files.ts'
 import { kitAppNames, LEFTOVER_DIRECTORIES } from './lib/kit-apps'
 
 /** Never walked: tool output, dependencies and Git metadata. */
@@ -101,10 +102,10 @@ function checkoutFiles(root: string): { files: string[] } | { error: string } {
   if (prefix.error || prefix.status !== 0) return { error: gitFailure(root, prefixArgs, prefix) }
   // Below the top, the enclosing checkout's index and ignore rules would decide.
   if (prefix.stdout.trim()) return { error: `${root} is not the top of its Git work tree` }
-  const born = git(root, ['rev-parse', '--verify', '--quiet', 'HEAD^{tree}']).status === 0
-  const listArgs = ['ls-files', '-z', '--cached', '--others', '--exclude-standard']
-  if (born) listArgs.push('--with-tree=HEAD')
-  listArgs.push('--', 'packages', 'apps')
+  const listArgs = checkoutLsFilesArgs(root, {
+    untracked: true,
+    pathspecs: ['packages', 'apps'],
+  })
   const listed = git(root, listArgs)
   if (listed.error || listed.status !== 0) return { error: gitFailure(root, listArgs, listed) }
   const files = new Set<string>()

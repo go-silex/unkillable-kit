@@ -115,6 +115,7 @@ function run(): void {
     copy(tree, RUNNER)
     copy(tree, 'scripts/kit/root-gate-enrollment.ts')
     copy(tree, 'scripts/kit/lib/kit-apps.ts')
+    copy(tree, 'scripts/kit/lib/checkout-ls-files.ts')
     copy(tree, 'scripts/kit/lib/jsonc-strict.ts')
     copy(tree, 'scripts/kit/resolve-tree-identity.ts')
     copy(tree, 'config/kit/zero-edit-zones.json')

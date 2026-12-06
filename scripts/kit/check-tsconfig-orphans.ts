@@ -60,6 +60,7 @@
  */
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { checkoutLsFilesArgs, inWorkingTree } from './lib/checkout-ls-files.ts'
 
 const ROOT = realpathSync(
   resolve(process.env.TSCONFIG_ORPHANS_ROOT ?? join(import.meta.dirname, '../..')),
@@ -128,11 +129,14 @@ function fail(message: string, hint?: string): never {
  * audit opts in: a `tsconfig*.json` sitting in the checkout is already the
  * project vite, vitest and tsserver load, so it must be cited before it is
  * staged, not one commit later.
+ *
+ * A file whose removal is only staged stays listed: the push still sends HEAD
+ * (go-silex/unkillable-kit#394). A path an uncommitted `git mv` or `git rm`
+ * took off disk is dropped: no project can open it.
  */
 function gitFiles(pathspecs: string[], untracked: boolean): string[] {
-  const args = ['git', 'ls-files', '-z', '--cached']
-  if (untracked) args.push('--others', '--exclude-standard')
-  const git = Bun.spawnSync([...args, '--', ...pathspecs], {
+  const args = ['git', ...checkoutLsFilesArgs(ROOT, { untracked, pathspecs })]
+  const git = Bun.spawnSync(args, {
     cwd: ROOT,
     stdout: 'pipe',
     stderr: 'pipe',
@@ -143,10 +147,11 @@ function gitFiles(pathspecs: string[], untracked: boolean): string[] {
       git.stderr.toString().trim() || 'Fix: run this gate inside a git checkout',
     )
   }
-  return git.stdout
+  const listed = git.stdout
     .toString()
     .split('\0')
     .filter((entry) => entry.length > 0)
+  return inWorkingTree(ROOT, listed)
     .map((entry) => entry.split(sep).join('/'))
     .sort()
 }
