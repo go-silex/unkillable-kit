@@ -170,13 +170,50 @@ meant to exist; no read or guard restores a missing grant.
    `@kit/auth/factory` (alias the import). Do not substitute a test issuer.
 2. In an enrolled App, every App-root Wrangler release target, including named environments, must
    use a relative, App-local runtime source `main` outside `dist` and `build`, without `build.command`
-   or `no_bundle = true`. From each `main`, the App-local static dependency graph must reach a runtime
-   call to `createBetterAuth` imported directly from the enrolled module. For each target's local
-   proof, bind D1 as `DB`, provide the configured `migrations_dir` (defaults to `migrations`), and
-   mount working `POST /api/auth/sign-in/email` on that issuer. An App that does not compose Better
-   Auth can omit enrollment and use unbundled Workers, but release inputs must remain inspectable.
+   or `no_bundle = true`. Every target remains bundled and inspectable. By default, each `main`'s
+   App-local static dependency graph must reach a runtime call to `createBetterAuth` imported directly
+   from the enrolled module; its local proof needs D1 bound as `DB`, the configured `migrations_dir`
+   (defaults to `migrations`), and a working `POST /api/auth/sign-in/email` mount on that issuer.
+   If a configuration does not issue sessions, add `"kitBetterAuthNonIssuers": ["wrangler.mcp.toml"]`
+   beside `kitBetterAuth` in the Product App's `package.json`, replacing the example with its exact
+   App-root Wrangler filename. This covers its default and all named environments; do not list issuer
+   configurations. Omit the field when all configurations issue. See the
+   [non-issuer release-target contract](#non-issuer-release-targets) for validation, fixture
+   isolation and the limits of the local negative proof. An App that does not compose Better Auth
+   can omit enrollment and use unbundled Workers, but release inputs must remain inspectable.
 3. Align the shared Bun lockfile on one resolved `better-auth` version across workspaces, including
    nested resolutions, without editing Kit-owned files. Run `bun run validate:full`.
+
+### Non-issuer release targets
+
+An enrolled App may have a separate release target that does not issue Better Auth sessions,
+such as an MCP Worker. In the Product-owned App `package.json`, declare its exact App-root
+Wrangler filename beside `kitBetterAuth`:
+
+```json
+{
+  "kitBetterAuth": "src/lib/better-auth.ts",
+  "kitBetterAuthNonIssuers": ["wrangler.mcp.toml"]
+}
+```
+
+Each entry names a Wrangler configuration file, not a path or environment. It applies to that
+file's default target and every named environment. Unknown or duplicate names are rejected, and
+at least one release target must remain an issuer. Omit the field when the App has one issuer
+configuration or all its configurations issue sessions; their existing positive proof is unchanged.
+Every unlisted target must still reach and prove the enrolled issuer. A listed target may use
+the shared enrolled factory internally but must not introduce another issuer.
+
+All targets, including listed non-issuers, must remain bundled and inspectable: Root builds and
+scans their release inputs. For each non-issuer target Root starts a local Worker in an isolated
+fixture environment and requires `404` without `Set-Cookie` for `POST /api/auth/sign-in/email`,
+`GET /api/auth/get-session` and `GET /api/auth/ok`. The local probes cover synthetic origins and
+configured `MCP_PUBLIC_URL` and `BETTER_AUTH_URL` origins. If `DB` is bound, Root migrates and
+seeds the fixture database with a credential and checks that no session rows exist. No live
+database or deployment is used. This is finite local evidence for those paths, origins and fixture
+conditions, not proof of every possible route or deployed edge routing.
+
+### Issuer fixture options
 
 Root compares only the cookies the enrolled issuer emits on sign-in: each must appear once, with
 the same value and attributes. An App may add its own unrelated cookies to that response; a cookie

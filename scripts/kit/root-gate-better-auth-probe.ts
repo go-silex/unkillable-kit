@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { request as httpRequest } from 'node:http'
 import { createRequire } from 'node:module'
 import { isAbsolute, join, parse, relative, resolve, sep } from 'node:path'
 import type { BetterAuthApp } from './root-gate-better-auth-apps'
@@ -8,11 +9,11 @@ import { type BundleInputs, bundleWorker } from './root-gate-better-auth-build.t
 import { isBetterAuthServerSpecifier } from './root-gate-better-auth-entries.ts'
 import { inspectStagedModules, inspectWranglerInputs } from './root-gate-better-auth-inventory.ts'
 import { proveAdmission, type StateQuery } from './root-gate-better-auth-state.ts'
-import type { WorkerTarget } from './root-gate-better-auth-worker'
+import type { EnrolledWorkerTarget } from './root-gate-better-auth-worker'
 
 export type CredentialWrites = [sql: string, values: (string | number)[]][]
 export type MountedProbe = {
-  target: WorkerTarget
+  target: EnrolledWorkerTarget
   dir: string
   wrangler: string
   kitFactory: string
@@ -35,6 +36,8 @@ type LocalConfig = {
   build: Record<string, unknown>
   name: string
   d1_databases: { binding: string; migrations_dir?: string }[]
+  dev?: { host?: string }
+  vars?: Record<string, unknown>
 }
 type Wrangler = {
   unstable_readConfig(options: { config: string; env?: string }): LocalConfig
@@ -49,7 +52,7 @@ type Wrangler = {
     envFiles: string[]
     bindings: Record<string, { type: 'plain_text' | 'secret_text'; value: string }>
     dev: {
-      server: { hostname: string; port: number }
+      server: { hostname: string; port: number; secure?: false }
       remote: false
       watch: false
       persist: false
@@ -70,14 +73,15 @@ type ProbeD1Database = {
   prepare(sql: string): ProbeD1Statement
   batch(statements: ProbeD1Statement[]): Promise<unknown>
 }
+type ProbeRuntime = {
+  getD1Database(binding: string, worker: string): Promise<ProbeD1Database>
+  ready: Promise<URL>
+  getWorker(name: string): Promise<unknown>
+}
 type LocalWorker = {
   ready: Promise<void>
   config: { name: string }
-  raw: {
-    runtimes: [
-      { mf?: { getD1Database(binding: string, worker: string): Promise<ProbeD1Database> } },
-    ]
-  }
+  raw: { runtimes: [{ mf?: ProbeRuntime }] }
   fetch(url: string, init: RequestInit): Promise<Response>
   dispose(): Promise<void>
 }
@@ -344,8 +348,227 @@ async function proveMountedAdmission(db: ProbeD1Database, probe: MountedProbe) {
   await proveAdmission(d1State(db), probe.admitUserSql, probe.userId, 'kitBetterAuthAdmitUser')
 }
 
+function nonIssuerOrigins(config: LocalConfig) {
+  const origins = new Set([fixtureOrigin])
+  for (const key of ['MCP_PUBLIC_URL', 'BETTER_AUTH_URL']) {
+    const value = config.vars?.[key]
+    if (value === undefined || value === '') continue
+    const url = typeof value === 'string' && URL.canParse(value) ? new URL(value) : undefined
+    assert.ok(
+      url?.protocol === 'https:' || url?.protocol === 'http:',
+      `${key} must be an HTTP(S) URL to check this non-issuer`,
+    )
+    origins.add(url.origin)
+  }
+  return origins
+}
+
+function requestLocalWorker(
+  listener: URL,
+  workerName: string,
+  url: URL,
+  method: string,
+  body: string | undefined,
+) {
+  // The host and scheme in the Worker request need not match its loopback
+  // connection. Use native HTTP so fetch cannot substitute the loopback Host.
+  const { promise, resolve, reject } = Promise.withResolvers<{
+    status: number | undefined
+    hasCookie: boolean
+  }>()
+  const request = httpRequest(
+    listener,
+    {
+      method,
+      path: url.pathname,
+      headers: {
+        'MF-Original-URL': url.href,
+        'MF-Route-Override': workerName,
+        Host: url.host,
+        origin: fixtureClientOrigin,
+        'content-type': 'application/json',
+      },
+    },
+    (response) => {
+      response.once('error', reject)
+      response.once('end', () => {
+        resolve({
+          status: response.statusCode,
+          hasCookie: 'set-cookie' in response.headers,
+        })
+      })
+      response.resume()
+    },
+  )
+  request.once('error', reject)
+  request.end(body)
+  return promise
+}
+
+async function proveNonIssuer(
+  runtime: ProbeRuntime,
+  workerName: string,
+  config: LocalConfig,
+  probe: MountedProbe,
+  db: ProbeD1Database | undefined,
+) {
+  const listener = await runtime.ready
+  assert.ok(
+    listener.protocol === 'http:' && listener.hostname === '127.0.0.1',
+    'Root requires an HTTP loopback Worker listener',
+  )
+  // Do not mistake the router's 404 for the named Worker returning 404.
+  await runtime.getWorker(workerName)
+  const sessions = db?.prepare('SELECT id FROM session LIMIT 1')
+  assert.ok(
+    !(await sessions?.all())?.results.length,
+    'non-issuer fixture must start without a Better Auth session',
+  )
+  const credentials = JSON.stringify({
+    email: probe.email,
+    password: probe.password,
+    rememberMe: true,
+  })
+  for (const origin of nonIssuerOrigins(config)) {
+    for (const [method, path] of [
+      ['POST', '/api/auth/sign-in/email'],
+      ['GET', '/api/auth/get-session'],
+      ['GET', '/api/auth/ok'],
+    ]) {
+      const response = await requestLocalWorker(
+        listener,
+        workerName,
+        new URL(path, origin),
+        method,
+        method === 'POST' ? credentials : undefined,
+      )
+      assert.equal(response.status, 404, `${method} ${path}: expected HTTP 404`)
+      assert.ok(!response.hasCookie, `${method} ${path}: issued Set-Cookie`)
+      assert.ok(
+        !(await sessions?.all())?.results.length,
+        `${method} ${path}: created a Better Auth session`,
+      )
+    }
+  }
+}
+
+async function proveMountedIssuer(
+  worker: LocalWorker,
+  probe: MountedProbe,
+  db: ProbeD1Database,
+  challenge: string,
+) {
+  const signIn = (fixtureHeaders?: Record<string, string>) =>
+    worker.fetch(`${fixtureOrigin}/api/auth/sign-in/email`, {
+      method: 'POST',
+      // Exercise the cross-origin HTTP path used by the Worker Apps.
+      headers: {
+        origin: fixtureClientOrigin,
+        'content-type': 'application/json',
+        ...fixtureHeaders,
+      },
+      body: JSON.stringify({ email: probe.email, password: probe.password, rememberMe: true }),
+    })
+  const response = await signIn()
+  if (!response.ok) {
+    const body = (await response.json().catch(() => null)) as {
+      error?: { message?: string }
+    } | null
+    const reason = body?.error?.message === 'Origin not allowed' ? ' (Origin not allowed)' : ''
+    const admit =
+      response.status === 401 || response.status === 403
+        ? '; an App which admits Users through product state declares kitBetterAuthAdmitUser'
+        : ''
+    throw new Error(`mounted Better Auth sign-in failed: HTTP ${response.status}${reason}${admit}`)
+  }
+  await response.arrayBuffer()
+  const sessions = await db.prepare('SELECT id, user_id, token FROM session').all<{
+    id: string
+    user_id: string
+    token: string
+  }>()
+  assert.equal(sessions.results.length, 1, 'mounted Better Auth must create exactly one session')
+  const [{ id, user_id, token }] = sessions.results
+  assert.equal(user_id, probe.userId, 'mounted Better Auth signed in a different User')
+  const digestFor = (cookies: string[] | string) =>
+    createHash('sha256')
+      .update(JSON.stringify([challenge, cookies, probe.userId, id, probe.email]))
+      .digest('hex')
+  const issuerProof = response.headers.get(issuerCookiesHeader)
+  const issuerFields: unknown = issuerProof && JSON.parse(decodeURIComponent(issuerProof))
+  assert.ok(
+    Array.isArray(issuerFields) &&
+      issuerFields.length > 0 &&
+      issuerFields.every((field) => typeof field === 'string') &&
+      response.headers.get(proofHeader) === digestFor(issuerFields),
+    'mounted Better Auth cookie lacks provenance from the enrolled Kit issuer or did not resolve to the same session',
+  )
+  assert.ok(
+    issuerFields.some((field) => {
+      const { value } = parseSetCookie(field)
+      return decodeURIComponent(value).startsWith(`${token}.`)
+    }),
+    'mounted Better Auth cookie must carry the persisted session token',
+  )
+  const mountedCookies = checkedMountedCookies(issuerFields, response.headers.getSetCookie())
+  const replay = await signIn({ [proofHeader]: challenge, [replayCookiesHeader]: mountedCookies })
+  await replay.arrayBuffer()
+  assert.ok(
+    replay.ok && replay.headers.get(proofHeader) === digestFor(mountedCookies),
+    'mounted Better Auth cookies did not resolve to the same User and session through both readers',
+  )
+}
+
+async function proveLocalTarget(
+  worker: LocalWorker,
+  config: LocalConfig,
+  wrangler: Wrangler,
+  d1: LocalConfig['d1_databases'][number] | undefined,
+  probe: MountedProbe,
+  challenge: string | undefined,
+) {
+  await worker.ready
+  const local = worker.raw.runtimes[0].mf
+  assert.ok(local, 'Wrangler did not start a local Worker')
+  let db: ProbeD1Database | undefined
+  if (d1) {
+    const seeded = await local.getD1Database('DB', worker.config.name)
+    await migrateDatabase(
+      seeded,
+      resolve(probe.dir, d1.migrations_dir ?? 'migrations'),
+      wrangler.unstable_splitSqlQuery,
+    )
+    await seeded.batch(probe.writes.map(([sql, values]) => seeded.prepare(sql).bind(...values)))
+    await proveMountedAdmission(seeded, probe)
+    db = seeded
+  }
+  if (probe.target.nonIssuer) {
+    // Address the local Worker directly: Wrangler's dev proxy can rewrite the request's
+    // origin or answer an unmatched route itself. Neither proves absence at the entrypoint.
+    await proveNonIssuer(local, worker.config.name, config, probe, db)
+  } else {
+    assert.ok(db && challenge)
+    await proveMountedIssuer(worker, probe, db, challenge)
+  }
+}
+
+function readProbeConfig(
+  wrangler: Wrangler,
+  target: EnrolledWorkerTarget,
+  assets: string | undefined,
+) {
+  const config = wrangler.unstable_readConfig({ config: target.config, env: target.env })
+  if (config.assets) {
+    assert.ok(assets, 'Root did not stage an empty assets directory')
+    config.assets = { ...config.assets, directory: assets }
+  }
+  // Local development's upstream alias would replace the release URL and Host.
+  if (target.nonIssuer && config.dev) config.dev = { ...config.dev, host: undefined }
+  return config
+}
+
 async function run(probe: MountedProbe) {
-  const challenge = crypto.randomUUID()
+  const challenge = probe.target.nonIssuer ? undefined : crypto.randomUUID()
   const { target } = probe
   const { build, upload, emptyEnv, assets, inputs, outputs } = bundleWorker(
     process.execPath,
@@ -354,25 +577,27 @@ async function run(probe: MountedProbe) {
     target,
     probe.scratch,
     process.env.NODE_COMPILE_CACHE,
-    installBuildHook(probe, challenge),
+    challenge && installBuildHook(probe, challenge),
   )
-  assert.ok(inputs && outputs, 'The enrolled issuer requires a Wrangler release input graph')
-  verifyFactoryResolution(probe, inputs)
+  assert.ok(inputs && outputs, 'An enrolled Worker requires a Wrangler release input graph')
+  // An internal App import may retain the enrolled factory. Verify its resolution
+  // just as for issuers; only the exact enrolled call is exempt from the scan.
+  if (!target.nonIssuer || inputs[relative(probe.dir, probe.composition)]) {
+    verifyFactoryResolution(probe, inputs)
+  }
   const stagedIssuer = await inspectStagedModules(upload, build, probe.dir, target, outputs)
   const graphIssuer = inspectWranglerInputs(probe.dir, probe.workspaceRoots, inputs, outputs, {
     file: probe.composition,
     callee: probe.factoryCallee,
   })
   const extraIssuer = graphIssuer ?? stagedIssuer
+  if (target.nonIssuer && extraIssuer)
+    throw new Error(`Wrangler release includes an extra Better Auth issuer: ${extraIssuer}`)
   const requireFromWrangler = createRequire(probe.wrangler)
   const wrangler: Wrangler = requireFromWrangler(probe.wrangler)
-  const config = wrangler.unstable_readConfig({ config: target.config, env: target.env })
-  if (config.assets) {
-    assert.ok(assets, 'Root did not stage an empty assets directory')
-    config.assets = { ...config.assets, directory: assets }
-  }
+  const config = readProbeConfig(wrangler, target, assets)
   const d1 = config.d1_databases.find(({ binding }) => binding === 'DB')
-  assert.ok(d1, 'Release config does not declare the DB binding')
+  if (!target.nonIssuer) assert.ok(d1, 'Release config does not declare the DB binding')
   const worker = await wrangler.unstable_startWorker({
     config: {
       ...config,
@@ -386,12 +611,18 @@ async function run(probe: MountedProbe) {
     // Wrangler skips .dev.vars, including the named environment file, when envFiles is explicit.
     envFiles: [emptyEnv],
     bindings: {
-      BETTER_AUTH_URL: { type: 'plain_text', value: fixtureOrigin },
+      BETTER_AUTH_URL: {
+        type: 'plain_text',
+        value:
+          target.nonIssuer && typeof config.vars?.BETTER_AUTH_URL === 'string'
+            ? config.vars.BETTER_AUTH_URL
+            : fixtureOrigin,
+      },
       CORS_ORIGINS: { type: 'plain_text', value: fixtureClientOrigin },
       BETTER_AUTH_SECRET: { type: 'secret_text', value: probe.secret },
     },
     dev: {
-      server: { hostname: '127.0.0.1', port: 0 },
+      server: { hostname: '127.0.0.1', port: 0, secure: target.nonIssuer ? false : undefined },
       remote: false,
       watch: false,
       persist: false,
@@ -402,79 +633,7 @@ async function run(probe: MountedProbe) {
     },
   })
   try {
-    await worker.ready
-    // Same local-runtime binding seam Wrangler's own test harness uses, but with explicit envFiles.
-    const local = worker.raw.runtimes[0].mf
-    assert.ok(local, 'Wrangler did not start a local Worker')
-    const db = await local.getD1Database('DB', worker.config.name)
-    await migrateDatabase(
-      db,
-      resolve(probe.dir, d1.migrations_dir ?? 'migrations'),
-      wrangler.unstable_splitSqlQuery,
-    )
-    await db.batch(probe.writes.map(([sql, values]) => db.prepare(sql).bind(...values)))
-    await proveMountedAdmission(db, probe)
-    const signIn = (fixtureHeaders?: Record<string, string>) =>
-      worker.fetch(`${fixtureOrigin}/api/auth/sign-in/email`, {
-        method: 'POST',
-        // Exercise the cross-origin HTTP path used by the Worker Apps.
-        headers: {
-          origin: fixtureClientOrigin,
-          'content-type': 'application/json',
-          ...fixtureHeaders,
-        },
-        body: JSON.stringify({ email: probe.email, password: probe.password, rememberMe: true }),
-      })
-    const response = await signIn()
-    if (!response.ok) {
-      const body = (await response.json().catch(() => null)) as {
-        error?: { message?: string }
-      } | null
-      const reason = body?.error?.message === 'Origin not allowed' ? ' (Origin not allowed)' : ''
-      const admit =
-        response.status === 401 || response.status === 403
-          ? '; an App which admits Users through product state declares kitBetterAuthAdmitUser'
-          : ''
-      throw new Error(
-        `mounted Better Auth sign-in failed: HTTP ${response.status}${reason}${admit}`,
-      )
-    }
-    await response.arrayBuffer()
-    const sessions = await db.prepare('SELECT id, user_id, token FROM session').all<{
-      id: string
-      user_id: string
-      token: string
-    }>()
-    assert.equal(sessions.results.length, 1, 'mounted Better Auth must create exactly one session')
-    const [{ id, user_id, token }] = sessions.results
-    assert.equal(user_id, probe.userId, 'mounted Better Auth signed in a different User')
-    const digestFor = (cookies: string[] | string) =>
-      createHash('sha256')
-        .update(JSON.stringify([challenge, cookies, probe.userId, id, probe.email]))
-        .digest('hex')
-    const issuerProof = response.headers.get(issuerCookiesHeader)
-    const issuerFields: unknown = issuerProof && JSON.parse(decodeURIComponent(issuerProof))
-    assert.ok(
-      Array.isArray(issuerFields) &&
-        issuerFields.length > 0 &&
-        issuerFields.every((field) => typeof field === 'string') &&
-        response.headers.get(proofHeader) === digestFor(issuerFields),
-      'mounted Better Auth cookie lacks provenance from the enrolled Kit issuer or did not resolve to the same session',
-    )
-    assert.ok(
-      issuerFields.some((field) => {
-        const { value } = parseSetCookie(field)
-        return decodeURIComponent(value).startsWith(`${token}.`)
-      }),
-      'mounted Better Auth cookie must carry the persisted session token',
-    )
-    const mountedCookies = checkedMountedCookies(issuerFields, response.headers.getSetCookie())
-    const replay = await signIn({ [proofHeader]: challenge, [replayCookiesHeader]: mountedCookies })
-    await replay.arrayBuffer()
-    assert.ok(
-      replay.ok && replay.headers.get(proofHeader) === digestFor(mountedCookies),
-      'mounted Better Auth cookies did not resolve to the same User and session through both readers',
-    )
+    await proveLocalTarget(worker, config, wrangler, d1, probe, challenge)
   } finally {
     await worker.dispose()
   }

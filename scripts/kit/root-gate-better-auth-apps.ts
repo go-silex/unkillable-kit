@@ -11,8 +11,8 @@ import {
   shippingSource,
 } from './root-gate-better-auth-source'
 import {
+  type EnrolledWorkerTarget,
   verifyWorkerWiring,
-  type WorkerTarget,
   workerUsesServerFactory,
 } from './root-gate-better-auth-worker'
 
@@ -21,7 +21,7 @@ type BetterAuthComposition = {
   dir: string
   composition: string
   factoryCallee: { start: number; end: number; name: string; hash: string }
-  targets: WorkerTarget[]
+  targets: EnrolledWorkerTarget[]
   disableUserSql?: string
   admitUserSql?: string
 }
@@ -112,6 +112,7 @@ async function discoverComposition(
   const manifest: {
     dependencies?: Record<string, string>
     kitBetterAuth?: unknown
+    kitBetterAuthNonIssuers?: unknown
     kitBetterAuthDisableUser?: unknown
     kitBetterAuthAdmitUser?: unknown
   } = JSON.parse(readFileSync(join(root, path), 'utf8'))
@@ -144,6 +145,7 @@ async function discoverComposition(
   if (
     !factories.length &&
     manifest.kitBetterAuth === undefined &&
+    manifest.kitBetterAuthNonIssuers === undefined &&
     !(await workerUsesServerFactory(dir, workspaceRoots, compileCache))
   ) {
     return
@@ -175,7 +177,7 @@ async function discoverComposition(
       dir,
       composition,
       factoryCallee: { ...factory.callee, hash: factory.hash },
-      targets: verifyWorkerWiring(dir, composition),
+      targets: verifyWorkerWiring(dir, composition, manifest.kitBetterAuthNonIssuers),
       disableUserSql,
       admitUserSql,
     }

@@ -704,8 +704,195 @@ export async function fetch(req, env) {
   }
 }
 
-async function issuerScenarios({ root, put, core, enroll, alternateIssuerPackage }: Workspace) {
+async function issuerScenarios({
+  root,
+  put,
+  json,
+  core,
+  enroll,
+  alternateIssuerPackage,
+}: Workspace) {
   enroll()
+  symlinkSync(join(repo, 'packages/auth/node_modules/hono'), join(root, app, 'node_modules/hono'))
+
+  // A second Worker shares the enrolled composition but does not mount its HTTP handler.
+  json(`${app}/package.json`, {
+    ...projectedManifest,
+    kitBetterAuthNonIssuers: ['wrangler.mcp.toml'],
+  })
+  put(
+    `${app}/wrangler.mcp.toml`,
+    withRelease.replace('main = "src/worker.ts"', 'main = "src/mcp-worker.ts"'),
+  )
+  put(
+    `${app}/src/shared.ts`,
+    `import { createBetterAuth } from './better-auth'
+export function internalAuth(env) { return createBetterAuth(env, env.BETTER_AUTH_URL) }
+export function response() { return new Response(null, { status: 404 }) }
+`,
+  )
+  const nonIssuer = `import { originGuard } from '@kit/auth/hono'
+import { Hono } from 'hono'
+import { internalAuth, response } from './shared'
+const app = new Hono()
+app.use('*', originGuard)
+app.onError((error, c) => c.json({ message: error.message }, error.status ?? 500))
+app.get('/internal', (c) => c.env.USE_AUTH ? new Response(typeof internalAuth(c.env).api) : response())
+export default app
+`
+  const mountedIssuer = `import { internalAuth } from './shared'
+export function fetch(req, env) { return internalAuth(env).handler(req) }
+`
+  put(`${app}/src/auth-consumer.ts`, mountedIssuer)
+  put(`${app}/src/mcp-worker.ts`, nonIssuer)
+  await core({ name: 'accepts a declared non-issuer sharing the enrolled composition' })
+  put(
+    `${app}/src/auth-consumer.ts`,
+    `import { internalAuth } from './shared'
+export function fetch(req, env) { return new Response(typeof internalAuth(env).handler, { status: 404 }) }
+`,
+  )
+  await core({
+    refuses: /mounted issuer \(.*\/wrangler\.toml\) failed:[\s\S]*sign-in failed: HTTP 404/,
+    name: 'still requires the API mount when a non-issuer is declared',
+  })
+  put(`${app}/src/auth-consumer.ts`, mountedIssuer)
+
+  // Undeclared targets retain the positive mounted-issuer proof, even with a shared graph.
+  json(`${app}/package.json`, projectedManifest)
+  await core({
+    refuses: /mounted issuer \(.*wrangler\.mcp\.toml\) failed:[\s\S]*sign-in failed: HTTP 404/,
+    name: 'refuses an ambiguous unlisted target',
+  })
+  put(`${app}/src/mcp-worker.ts`, "export { default } from './worker'\n")
+  await core({ name: 'accepts a second unlisted issuer with the positive proof' })
+
+  const declared = { ...projectedManifest, kitBetterAuthNonIssuers: ['wrangler.mcp.toml'] }
+  json(`${app}/package.json`, declared)
+  await core({
+    refuses: /non-issuer \(.*wrangler\.mcp\.toml\) failed:[\s\S]*expected HTTP 404/,
+    name: 'refuses a declared non-issuer serving Better Auth',
+  })
+  put(`${app}/src/mcp-worker.ts`, nonIssuer)
+
+  // Classification applies to every environment, not just the default Worker.
+  put(
+    `${app}/src/mcp-release.ts`,
+    `import { internalAuth } from './shared'
+export default { fetch(req, env) {
+  const url = new URL(req.url)
+  if (url.origin === env.MCP_PUBLIC_URL && req.headers.get('Host') === url.host)
+    return internalAuth(env).handler(req)
+  return new Response(null, { status: 404 })
+} }
+`,
+  )
+  put(
+    `${app}/wrangler.mcp.toml`,
+    withRelease
+      .replace('main = "src/worker.ts"', 'main = "src/mcp-worker.ts"')
+      .replace(
+        '[[env.release.d1_databases]]',
+        '[env.release]\nmain = "src/mcp-release.ts"\n[env.release.vars]\nMCP_PUBLIC_URL = "https://mcp-fixture.example.invalid"\nBETTER_AUTH_URL = "https://mcp-fixture.example.invalid"\n[[env.release.d1_databases]]',
+      )
+      .concat('\n[dev]\nhost = "local-proxy.example.invalid"\n'),
+  )
+  await core({
+    refuses:
+      /non-issuer \(.*wrangler\.mcp\.toml --env release\) failed:[\s\S]*expected HTTP 404[\s\S]*200 !== 404/,
+    name: 'refuses a named non-issuer mounting Better Auth on the public Host despite dev.host',
+  })
+  put(
+    `${app}/wrangler.mcp.toml`,
+    withRelease.replace('main = "src/worker.ts"', 'main = "src/mcp-worker.ts"'),
+  )
+
+  put(`${app}/src/__fixtures__/mcp-extra-issuer.ts`, `export { betterAuth } from 'better-auth'\n`)
+  put(
+    `${app}/src/mcp-worker.ts`,
+    `import { betterAuth } from './__fixtures__/mcp-extra-issuer'
+export default { fetch(req, env) {
+  if (env.USE_OTHER_ISSUER) return betterAuth({}).handler(req)
+  return new Response(null, { status: 404 })
+} }
+`,
+  )
+  await core({
+    refuses: /Wrangler release includes an extra Better Auth issuer: .*mcp-extra-issuer\.ts/,
+    name: 'scans the declared non-issuer for an additional issuer',
+  })
+  rmSync(join(root, app, 'src/__fixtures__/mcp-extra-issuer.ts'))
+
+  for (const path of ['/api/auth/sign-in/email', '/api/auth/get-session', '/api/auth/ok']) {
+    put(
+      `${app}/src/mcp-worker.ts`,
+      `export default { fetch(req) {
+  return new Response(null, { status: new URL(req.url).pathname === ${JSON.stringify(path)} ? 200 : 404 })
+} }
+`,
+    )
+    await core({
+      refuses: /non-issuer \(.*wrangler\.mcp\.toml\) failed:[\s\S]*expected HTTP 404/,
+      name: `refuses a non-404 response on the non-issuer ${path} probe`,
+    })
+  }
+
+  for (const path of ['/api/auth/sign-in/email', '/api/auth/get-session', '/api/auth/ok']) {
+    put(
+      `${app}/src/mcp-worker.ts`,
+      `export default { fetch(req) {
+  return new URL(req.url).pathname === ${JSON.stringify(path)}
+    ? new Response(null, { status: 404, headers: { 'Set-Cookie': 'leak=1; Path=/' } })
+    : new Response(null, { status: 404 })
+} }
+`,
+    )
+    await core({
+      refuses: /non-issuer \(.*wrangler\.mcp\.toml\) failed:[\s\S]*issued Set-Cookie/,
+      name: `refuses a cookie on the non-issuer ${path} probe`,
+    })
+  }
+  put(
+    `${app}/src/mcp-worker.ts`,
+    `export default { async fetch(req, env) {
+  if (new URL(req.url).pathname === '/api/auth/sign-in/email') {
+    await env.DB.prepare(
+      "INSERT INTO session (id, expires_at, token, created_at, updated_at, user_id) SELECT 'rogue', 9999999999999, 'rogue', 1, 1, id FROM user LIMIT 1"
+    ).run()
+  }
+  return new Response(null, { status: 404 })
+} }
+`,
+  )
+  await core({
+    refuses: /non-issuer \(.*wrangler\.mcp\.toml\) failed:[\s\S]*created a Better Auth session/,
+    name: 'refuses a non-issuer that writes a session while returning 404',
+  })
+
+  for (const [entries, diagnostic] of [
+    [['wrangler.missing.toml'], /must name an existing App-root Wrangler config/],
+    [['wrangler.mcp.toml', 'wrangler.mcp.toml'], /lists .* more than once/],
+    [['wrangler.toml', 'wrangler.mcp.toml'], /must leave at least one Better Auth issuer config/],
+  ] as const) {
+    json(`${app}/package.json`, { ...projectedManifest, kitBetterAuthNonIssuers: entries })
+    await core({
+      refuses: diagnostic,
+      name: `refuses invalid non-issuer declarations: ${entries.join(', ')}`,
+    })
+  }
+
+  // Remove the second target before the existing single-issuer release-input cases.
+  rmSync(join(root, app, 'wrangler.mcp.toml'))
+  rmSync(join(root, app, 'src/mcp-worker.ts'))
+  rmSync(join(root, app, 'src/mcp-release.ts'))
+  put(
+    `${app}/src/auth-consumer.ts`,
+    `import { createBetterAuth as issueAuth } from './better-auth'
+export function fetch(req, env) { return issueAuth(env, env.BETTER_AUTH_URL).handler(req) }
+`,
+  )
+  rmSync(join(root, app, 'src/shared.ts'))
+  json(`${app}/package.json`, projectedManifest)
 
   // The attestation exempts only the proven Kit call, not more issuer code in that file.
   const enrolledSource = readFileSync(join(root, app, wrapper), 'utf8')

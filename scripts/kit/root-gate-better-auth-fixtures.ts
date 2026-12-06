@@ -240,7 +240,7 @@ type Fixture = {
   change?: (db: Database, label: string) => void
 }
 
-function proveMountedIssuer(
+function proveWorkerTargets(
   app: BetterAuthApp,
   snapshotPath: string,
   passwordHash: string,
@@ -287,7 +287,7 @@ function proveMountedIssuer(
       )
       if (!result.success) {
         throw new Error(
-          `${app.workspace}: mounted issuer (${target.config}${target.env ? ` --env ${target.env}` : ''}) failed:\n${result.stdout.toString()}${result.stderr.toString()}`,
+          `${app.workspace}: ${target.nonIssuer ? 'non-issuer' : 'mounted issuer'} (${target.config}${target.env ? ` --env ${target.env}` : ''}) failed:\n${result.stdout.toString()}${result.stderr.toString()}`,
         )
       }
     } finally {
@@ -312,7 +312,7 @@ export async function runBetterAuthDifferential(app: BetterAuthApp, compileCache
   )
   const passwordHash = await hashPassword(password)
   await proveConfiguredAdmission(app, passwordHash)
-  proveMountedIssuer(app, snapshotPath, passwordHash, compileCache)
+  proveWorkerTargets(app, snapshotPath, passwordHash, compileCache)
   const migrationSql = readMigrations(app.dir)
 
   for (const profile of [

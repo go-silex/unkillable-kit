@@ -4,6 +4,16 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+### Root
+
+- **Product action:** If an enrolled Better Auth App has a Wrangler configuration that does not
+  issue sessions, add `"kitBetterAuthNonIssuers": ["wrangler.mcp.toml"]` beside `kitBetterAuth`
+  in its Product-owned `package.json`, replacing the example with the exact App-root filename.
+  The declaration covers the default and all named environments. No action is needed when all
+  configurations issue sessions. Root keeps building and inspecting every target and locally
+  probes declared non-issuers; see the [release-target proof contract](docs/kit/playbooks/migrate-request-authorization.md#non-issuer-release-targets)
+  for requirements and limits (go-silex/unkillable-kit#520).
+
 ### Auth
 
 - Google sign-in can opt in to any Google-authoritative account instead of an
