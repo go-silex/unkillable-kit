@@ -65,7 +65,7 @@ function indexedFiles(): Set<string> {
     const separator = entry.indexOf(9)
     if (
       separator !== -1 &&
-      /^100[0-7]{3} [0-9a-f]+ 0$/.test(entry.subarray(0, separator).toString('ascii'))
+      /^(?:100[0-7]{3}|120000) [0-9a-f]+ 0$/.test(entry.subarray(0, separator).toString('ascii'))
     ) {
       files.add(entry.subarray(separator + 1).toString('hex'))
     }

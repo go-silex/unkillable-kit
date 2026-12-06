@@ -194,6 +194,16 @@ suite('CP-FILE-LENGTH matrix', (tmp, test) => {
     expectExit(check(tree, 'tree'), 1, /not a file/)
   })
 
+  test('staged symlink entry remains an exemption target', () => {
+    const tree = make('index-symlink')
+    kit(tree)
+    plant(tree, 'apps/acme-web/src/target.ts', 5)
+    symlinkSync('target.ts', join(tree, GOD))
+    product(tree, `${GOD}  # 400 lines — symlink`)
+    git(tree, 'add', GOD, PRODUCT)
+    expectExit(check(tree, 'staged'), 0)
+  })
+
   run('QG_FILE_MAX without sentinel → 1', absent, 1, /QG_FILE_HARNESS_SENTINEL/, 'tree', {
     QG_FILE_MAX: '99999',
   })
