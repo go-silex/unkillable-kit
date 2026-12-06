@@ -4,6 +4,12 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+### Local gates
+
+- `test:biome-strict` requires `biome.json` `$schema` to match the exact `@biomejs/biome`
+  version in `package.json`, so a Biome bump cannot leave the schema URL behind
+  (go-silex/unkillable-kit#408).
+
 ### Root
 
 - **Product action:** If an enrolled Better Auth App has a Wrangler configuration that does not

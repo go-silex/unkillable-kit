@@ -59,11 +59,54 @@ function checkComplexity(complexity: unknown, errors: string[]) {
   }
 }
 
+function pinnedBiomeVersion(): string {
+  const packageJson = join(kitRoot, 'package.json')
+  const { devDependencies, dependencies } = JSON.parse(readFileSync(packageJson, 'utf8')) as {
+    devDependencies?: Record<string, string>
+    dependencies?: Record<string, string>
+  }
+  const pinned = devDependencies?.['@biomejs/biome'] ?? dependencies?.['@biomejs/biome']
+  assert.ok(
+    typeof pinned === 'string' && /^\d+\.\d+\.\d+$/.test(pinned),
+    `@biomejs/biome must be an exact version in package.json, got ${show(pinned)}`,
+  )
+  const installed = JSON.parse(
+    readFileSync(join(kitRoot, 'node_modules/@biomejs/biome/package.json'), 'utf8'),
+  ) as { version?: unknown }
+  assert.equal(
+    installed.version,
+    pinned,
+    `installed @biomejs/biome is ${show(installed.version)}, want package.json pin ${pinned}`,
+  )
+  return pinned
+}
+
+function assertSchemaMatchesPin(schema: unknown, pinned: string, errors: string[]) {
+  if (typeof schema !== 'string') {
+    errors.push(`$schema is ${show(schema)}, want a Biome schema URL`)
+    return
+  }
+  const match = /^https:\/\/biomejs\.dev\/schemas\/(\d+\.\d+\.\d+)\/schema\.json$/.exec(schema)
+  if (!match) {
+    errors.push(
+      `$schema is ${show(schema)}, want https://biomejs.dev/schemas/<version>/schema.json matching the pinned @biomejs/biome`,
+    )
+    return
+  }
+  if (match[1] !== pinned) {
+    errors.push(
+      `$schema version is ${match[1]}, want ${pinned} (the pinned @biomejs/biome). Update biome.json when bumping Biome.`,
+    )
+  }
+}
+
 function assertConfig() {
   const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
-  const {
-    linter: { rules },
-  } = JSON.parse(decoder.decode(readFileSync(config)))
+  const parsed = JSON.parse(decoder.decode(readFileSync(config))) as {
+    $schema?: unknown
+    linter?: { rules?: unknown }
+  }
+  const rules = parsed.linter?.rules
   assert.ok(
     rules !== null && typeof rules === 'object' && !Array.isArray(rules),
     'Biome rules must be an object',
@@ -76,7 +119,11 @@ function assertConfig() {
     suspicious?: unknown
     complexity?: unknown
     nursery?: unknown
-  } = rules
+  } = rules as {
+    suspicious?: unknown
+    complexity?: unknown
+    nursery?: unknown
+  }
   let anyLevel: unknown
   if (Object.hasOwn(rules, 'suspicious')) {
     assert.ok(
@@ -86,6 +133,8 @@ function assertConfig() {
     anyLevel = 'noExplicitAny' in suspicious ? suspicious.noExplicitAny : undefined
   }
   const errors: string[] = []
+  const pinned = pinnedBiomeVersion()
+  assertSchemaMatchesPin(parsed.$schema, pinned, errors)
   if (anyLevel !== 'error') errors.push(`noExplicitAny is ${show(anyLevel)}, want error`)
   checkComplexity(complexity, errors)
   if (nursery != null)
