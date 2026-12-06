@@ -401,11 +401,11 @@ suite('CP-FILE-LENGTH matrix', (tmp, test) => {
     write(join(manual, 'nested/adr.md'), 'Bare ADR-8\n')
     write(join(manual, 'adr.md'), '[ADR-8](docs/adr.md)\n')
     const AGENTS_ADR_FILE = 'jump/../adr.md'
-    expectExit(manualGate('check-agents-adr-hygiene', [], { AGENTS_ADR_FILE }), 0, /WARN:.*1 line/)
+    expectExit(manualGate('check-agents-adr-hygiene', [], { AGENTS_ADR_FILE }), 1, /FAIL:.*1 line/)
     expectExit(
-      manualGate('check-agents-adr-hygiene', [], { AGENTS_ADR_FILE, AGENTS_ADR_MODE: 'fail' }),
-      1,
-      /FAIL:.*1 line/,
+      manualGate('check-agents-adr-hygiene', [], { AGENTS_ADR_FILE, AGENTS_ADR_MODE: 'warn' }),
+      0,
+      /WARN:.*1 line/,
     )
   })
 

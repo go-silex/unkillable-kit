@@ -104,14 +104,14 @@ Keep the table short; prefer issue refs on the marker line.
 
 ---
 
-## AGENTS.md ADR hygiene (soft)
+## AGENTS.md ADR hygiene
 
 Operational rules in `AGENTS.md` should be **self-contained** or link a domain page
 (`docs/kit/architecture/…`, `docs/kit/testing.md`, …). Bare `ADR-NNNN` as the only pointer is
-discouraged (ADRs are provenance, not day-to-day law).
+refused (ADRs are provenance, not day-to-day law).
 
 ```bash
-bun run agents-adr:check   # warn-only by default; AGENTS_ADR_MODE=fail to gate
+bun run agents-adr:check   # fails on bare ADR-NNN; AGENTS_ADR_MODE=warn for advisory only
 ```
 
 Linked forms such as [ADR-0002](./architecture/adr/0002-session-hmac-interim-vs-better-auth.md) are fine.

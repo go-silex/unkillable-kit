@@ -1,12 +1,12 @@
 #!/usr/bin/env bun
-// Soft AGENTS.md ADR hygiene: warn by default, fail with AGENTS_ADR_MODE=fail.
+// AGENTS.md ADR hygiene: fail by default; AGENTS_ADR_MODE=warn for advisory only.
 import { readFileSync } from 'node:fs'
 import { isAbsolute } from 'node:path'
 import { checkedPath, isFile } from './check_lib'
 
 const file = checkedPath(process.env.AGENTS_ADR_FILE || 'AGENTS.md', 'AGENTS_ADR_FILE')
 const path = isAbsolute(file) ? file : `${import.meta.dirname}/../../${file}`
-const strict = process.env.AGENTS_ADR_MODE === 'fail'
+const warnOnly = process.env.AGENTS_ADR_MODE === 'warn'
 
 if (!isFile(path)) {
   console.error(`WARN: ${file} not found — skip agents-adr hygiene`)
@@ -32,8 +32,10 @@ if (!bare.length) {
 }
 // Legacy grep prefixed line numbers before checking for headings, so headings with bare refs count too.
 console.error(
-  `\n${strict ? 'FAIL' : 'WARN'}: ${file} has ${bare.length} line(s) with bare ADR-NNN (prefer domain link or [ADR-N](docs/kit/...)):`,
+  `\n${warnOnly ? 'WARN' : 'FAIL'}: ${file} has ${bare.length} line(s) with bare ADR-NNN (prefer domain link or [ADR-N](docs/kit/...)):`,
 )
 console.error(bare.join('\n'))
-console.error('\nSee docs/kit/debt-tracking.md § AGENTS.md ADR hygiene.')
-process.exitCode = strict ? 1 : 0
+console.error(
+  '\nSee docs/kit/debt-tracking.md § AGENTS.md ADR hygiene. Link the ADR or set AGENTS_ADR_MODE=warn for an advisory run.',
+)
+process.exitCode = warnOnly ? 0 : 1
