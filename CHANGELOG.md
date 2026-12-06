@@ -6,8 +6,8 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ### Local gates
 
-- `agents-adr:check` fails on bare `ADR-NNN` in `AGENTS.md` by default; set
-  `AGENTS_ADR_MODE=warn` only for an advisory run.
+- `agents-adr:check` fails on bare `ADR-NNN` in `AGENTS.md` by default. `AGENTS_ADR_MODE=warn`
+  only makes a direct run advisory: the Root gate strips it, so `validate:full` still fails.
 
 ### Root
 

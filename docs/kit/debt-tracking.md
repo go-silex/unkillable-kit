@@ -111,8 +111,11 @@ Operational rules in `AGENTS.md` should be **self-contained** or link a domain p
 refused (ADRs are provenance, not day-to-day law).
 
 ```bash
-bun run agents-adr:check   # fails on bare ADR-NNN; AGENTS_ADR_MODE=warn for advisory only
+bun run agents-adr:check   # fails on bare ADR-NNN
 ```
+
+`AGENTS_ADR_MODE=warn` reports without failing on a direct run only. The Root gate
+(`validate:full`, pre-push) strips it, so a bare reference still fails the gate.
 
 Linked forms such as [ADR-0002](./architecture/adr/0002-session-hmac-interim-vs-better-auth.md) are fine.
 

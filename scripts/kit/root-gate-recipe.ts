@@ -28,8 +28,10 @@ export const scannerEnvOverrides = [
   'ZERO_EDIT_HARNESS_SENTINEL',
   // Search config can change which protected paths the banlist inspects.
   'RIPGREP_CONFIG_PATH',
-  // The Root gate checks this checkout's AGENTS.md, not an alternate file.
+  // The Root gate checks this checkout's AGENTS.md, not an alternate file, and an advisory
+  // mode must not downgrade the check.
   'AGENTS_ADR_FILE',
+  'AGENTS_ADR_MODE',
   // A staged file list is internal scratch state, never an inherited cleanup target.
   'STAGED_NUL',
   // Check this checkout and its history; keep GIT_INDEX_FILE and GIT_CONFIG_*.

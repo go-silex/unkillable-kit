@@ -424,7 +424,6 @@ function scannerPolicyIsReviewed() {
     'check-lock-ranges.ts:BUN_OPTIONS': 'b: effective Bun settings are audited.',
     'check_lib.ts:<computed>': 'e: reads quality settings whose QG_ keys the runner strips.',
     'check_file_length.ts:<computed>': 'd: rejects invoker exemptions without a harness sentinel.',
-    'check-agents-adr-hygiene.ts:AGENTS_ADR_MODE': 'd: only warn changes the fail default.',
     'extract-dry-run.ts:OLDPWD': 'a: captures the caller directory before extraction.',
     'extract-dry-run.ts:PWD': 'b: shell working-directory bookkeeping.',
     'test-coverage.ts:PWD': 'a: set to the coverage runner root.',
@@ -576,6 +575,7 @@ function policyGuardRecognizesAliasesAndLookups() {
 
 const scannerFiles = [
   'check-debt.ts',
+  'check-agents-adr-hygiene.ts',
   'check-zero-edit-zones.ts',
   'check-bun-version.ts',
   'check-actions-pin.ts',
@@ -932,6 +932,12 @@ function scannerOverridesDoNotReachTasks() {
       /inheritance upstreamCommit must be a full SHA/,
       [{ STACK_CONTRACT_ROOT: empty }],
     )
+    // An advisory run must not turn the Root gate green over a bare ADR pointer.
+    writeFileSync(join(fixture, 'AGENTS.md'), 'See ADR-0001 for the axis.\n')
+    scannerParity(fixture, env, 'agents-adr:check', /FAIL: AGENTS\.md has 1 line/, [
+      { AGENTS_ADR_FILE: empty },
+      { AGENTS_ADR_MODE: 'warn' },
+    ])
     documentationScannerParity(fixture, env, empty)
     for (let i = 0; i < 41; i++) {
       writeFileSync(join(fixture, 'apps/example-api', `file-${i}.ts`), '')

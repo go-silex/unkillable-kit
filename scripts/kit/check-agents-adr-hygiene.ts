@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
-// AGENTS.md ADR hygiene: fail by default; AGENTS_ADR_MODE=warn for advisory only.
+// AGENTS.md ADR hygiene: fail by default. AGENTS_ADR_MODE=warn is advisory for a direct run only:
+// the Root gate strips it.
 import { readFileSync } from 'node:fs'
 import { isAbsolute } from 'node:path'
 import { checkedPath, isFile } from './check_lib'
@@ -35,7 +36,5 @@ console.error(
   `\n${warnOnly ? 'WARN' : 'FAIL'}: ${file} has ${bare.length} line(s) with bare ADR-NNN (prefer domain link or [ADR-N](docs/kit/...)):`,
 )
 console.error(bare.join('\n'))
-console.error(
-  '\nSee docs/kit/debt-tracking.md § AGENTS.md ADR hygiene. Link the ADR or set AGENTS_ADR_MODE=warn for an advisory run.',
-)
+console.error('\nSee docs/kit/debt-tracking.md § AGENTS.md ADR hygiene.')
 process.exitCode = warnOnly ? 0 : 1
