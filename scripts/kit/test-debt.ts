@@ -21,12 +21,14 @@ function scan(
   expected: number,
   root: string,
   untagged: UntaggedMode | undefined,
-  expiry: ExpiryMode,
+  expiry: ExpiryMode | undefined,
   marker: RegExp,
   options: { forbidden?: RegExp; path?: string } = {},
 ) {
   suite.test(name, () => {
-    const env: NodeJS.ProcessEnv = { ...gitEnv, DEBT_ROOT: root, DEBT_EXPIRY_MODE: expiry }
+    const env: NodeJS.ProcessEnv = { ...gitEnv, DEBT_ROOT: root }
+    if (expiry === undefined) delete env.DEBT_EXPIRY_MODE
+    else env.DEBT_EXPIRY_MODE = expiry
     if (untagged === undefined) delete env.DEBT_UNTAGGED_MODE
     else {
       env.DEBT_UNTAGGED_MODE = untagged
@@ -245,6 +247,14 @@ try {
   const stale = '// biome-ignore lint/suspicious/noExplicitAny: old — DEBT:stale-demo'
   scan('stale expiry fail', 1, seedOld(fixture('stale-fail'), stale), 'fail', 'fail', /stale/)
   scan('stale expiry warn', 0, seedOld(fixture('stale-warn'), stale), 'fail', 'warn', /stale/)
+  scan(
+    'stale expiry default',
+    1,
+    seedOld(fixture('stale-default'), stale),
+    'fail',
+    undefined,
+    /stale/,
+  )
   const pinned = seedOld(fixture('stale-pin'), `${stale} #42`) // qualified-refs:ignore — fixture data
   scan('stale with pin exempt', 0, pinned, 'fail', 'fail', /clean/, { path: gitFailure })
   const falsePin = seedOld(
@@ -252,6 +262,22 @@ try {
     '// biome-ignore lint/suspicious/noExplicitAny: color #333 — DEBT:stale-demo', // qualified-refs:ignore — fixture data
   )
   scan('mid-reason hash does not pin', 1, falsePin, 'fail', 'fail', /stale/)
+
+  const scriptsUntagged = seedClean(fixture('scripts-untagged'))
+  mkdirSync(join(scriptsUntagged, 'scripts/kit'), { recursive: true })
+  writeFileSync(
+    join(scriptsUntagged, 'scripts/kit/gate.ts'),
+    '// biome-ignore lint/suspicious/noExplicitAny: gate helper\nexport const x: any = 1\n',
+  )
+  scan('scripts untagged fail', 1, scriptsUntagged, 'fail', 'off', /scripts\/kit\/gate\.ts/)
+
+  const toolingUntagged = seedClean(fixture('tooling-untagged'))
+  mkdirSync(join(toolingUntagged, 'tooling'), { recursive: true })
+  writeFileSync(
+    join(toolingUntagged, 'tooling/helper.ts'),
+    '// @ts-expect-error no tag\nexport const y = 1 as never\n',
+  )
+  scan('tooling untagged fail', 1, toolingUntagged, 'fail', 'off', /tooling\/helper\.ts/)
 
   const untracked = seedClean(fixture('untracked'))
   commitTree(untracked, 'initial tree')

@@ -2,18 +2,18 @@
 /**
  * DEBT hygiene — untagged suppressions + expiry (CP-DEBT).
  *
- * Scans apps/ + packages/ for biome-ignore, ts-expect-error, and ts-ignore line markers.
- * Tagged form: … — DEBT:<slug> [#N]
+ * Scans apps/, packages/, scripts/ and tooling/ for biome-ignore, ts-expect-error, and
+ * ts-ignore line markers. Tagged form: … — DEBT:<slug> [#N]
  *
  * Env:
  *   DEBT_ROOT            monorepo root (self-test harness)
  *   DEBT_UNTAGGED_MODE   warn | fail  (default fail)
- *   DEBT_EXPIRY_MODE     off | warn | fail  (default warn)
+ *   DEBT_EXPIRY_MODE     off | warn | fail  (default fail)
  *   DEBT_EXPIRY_MONTHS   grace period months (default 6)
  *
  * Exit: 0 clean or warn-only findings · 1 fail-mode finding or Git check failure · 2 bad config
  *
- * Does NOT prove: line-level git blame age, biome.json overrides, tools/scripts ignores.
+ * Does NOT prove: line-level git blame age, biome.json overrides.
  */
 import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
@@ -23,10 +23,10 @@ import { type KitApps, loadKitApps } from './lib/kit-apps.ts'
 // Gate scripts run outside Turbo task graph (same pattern as check-import-boundaries).
 const ROOT = resolve(process.env.DEBT_ROOT ?? join(import.meta.dirname, '../..'))
 const UNTAGGED_MODE = (process.env.DEBT_UNTAGGED_MODE ?? 'fail').toLowerCase()
-const EXPIRY_MODE = (process.env.DEBT_EXPIRY_MODE ?? 'warn').toLowerCase()
+const EXPIRY_MODE = (process.env.DEBT_EXPIRY_MODE ?? 'fail').toLowerCase()
 const EXPIRY_MONTHS = Number(process.env.DEBT_EXPIRY_MONTHS ?? '6')
 
-const SCAN_ROOTS = ['apps', 'packages']
+const SCAN_ROOTS = ['apps', 'packages', 'scripts', 'tooling']
 const SOURCE_EXT = new Set(['.ts', '.tsx'])
 const SKIP_DIRS = new Set([
   'node_modules',
@@ -66,6 +66,14 @@ function isSourceFile(name: string): boolean {
   return SOURCE_EXT.has(name.slice(dot))
 }
 
+/** Self-tests embed suppression text in strings; scan real gate scripts, not the fixtures. */
+function isSuppressionScanFile(name: string): boolean {
+  if (!isSourceFile(name)) return false
+  if (/\.(?:test|spec)\.tsx?$/.test(name)) return false
+  if (/^test-[^/]+\.tsx?$/.test(name)) return false
+  return true
+}
+
 function walkSources(dir: string, out: string[], omitted: ReadonlySet<string>): void {
   if (!existsSync(dir)) return
   let entries: string[]
@@ -85,7 +93,7 @@ function walkSources(dir: string, out: string[], omitted: ReadonlySet<string>): 
       continue
     }
     if (st.isDirectory()) walkSources(abs, out, omitted)
-    else if (st.isFile() && isSourceFile(ent)) out.push(abs)
+    else if (st.isFile() && isSuppressionScanFile(ent)) out.push(abs)
   }
 }
 
@@ -334,12 +342,10 @@ function collectScanFiles(omitted: ReadonlySet<string>): string[] {
 }
 
 function isSuppressionComment(raw: string, trimmed: string): boolean {
-  if (!/(?:biome-ignore|@ts-expect-error|@ts-ignore)\b/.test(raw)) return false
-  return (
-    trimmed.startsWith('//') ||
-    trimmed.startsWith('*') ||
-    /\/\/\s*(?:biome-ignore|@ts-expect-error|@ts-ignore)\b/.test(raw)
-  )
+  // Directive is the comment body — not prose or a string that merely mentions one.
+  if (/^(?:\/\/|\*)\s*(?:biome-ignore|@ts-expect-error|@ts-ignore)\b/.test(trimmed)) return true
+  if (/^['"`]/.test(trimmed)) return false
+  return /\/\/\s*(?:biome-ignore|@ts-expect-error|@ts-ignore)\b/.test(raw)
 }
 
 function scanSuppressions(files: string[]): { untagged: Finding[]; debtLines: DebtLine[] } {

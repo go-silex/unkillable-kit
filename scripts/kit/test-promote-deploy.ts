@@ -283,7 +283,7 @@ function gitIdentity(dir: string) {
   git('-C', dir, 'config', 'commit.gpgsign', 'false')
 }
 
-// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: The ordered history fixtures share one evolving Git graph.
+// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: The ordered history fixtures share one evolving Git graph — DEBT:promote-ordered-history
 function promoteCases() {
   console.log('== promote-deploy self-test ==')
   mkdir(bin, fixtures, work)
@@ -2265,7 +2265,7 @@ exit 2
       .trim()
   }
 
-  // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: The signal ordering and cleanup share one installer lifetime.
+  // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: The signal ordering and cleanup share one installer lifetime — DEBT:promote-installer-lifetime
   async function interrupt(
     scope: 'parent' | 'group' | 'child' | 'create' | 'download' | 'launch' | 'cleanup',
     signal: NodeJS.Signals,
