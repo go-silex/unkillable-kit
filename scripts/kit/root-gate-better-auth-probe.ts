@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { request as httpRequest } from 'node:http'
 import { createRequire } from 'node:module'
 import { isAbsolute, join, parse, relative, resolve, sep } from 'node:path'
 import type { BetterAuthApp } from './root-gate-better-auth-apps'
@@ -35,6 +36,7 @@ type LocalConfig = {
   build: Record<string, unknown>
   name: string
   d1_databases: { binding: string; migrations_dir?: string }[]
+  dev?: { host?: string }
   vars?: Record<string, unknown>
 }
 type Wrangler = {
@@ -50,7 +52,7 @@ type Wrangler = {
     envFiles: string[]
     bindings: Record<string, { type: 'plain_text' | 'secret_text'; value: string }>
     dev: {
-      server: { hostname: string; port: number }
+      server: { hostname: string; port: number; secure?: false }
       remote: false
       watch: false
       persist: false
@@ -73,7 +75,8 @@ type ProbeD1Database = {
 }
 type ProbeRuntime = {
   getD1Database(binding: string, worker: string): Promise<ProbeD1Database>
-  dispatchFetch(url: string, init: RequestInit): Promise<Response>
+  ready: Promise<URL>
+  getWorker(name: string): Promise<unknown>
 }
 type LocalWorker = {
   ready: Promise<void>
@@ -360,6 +363,48 @@ function nonIssuerOrigins(config: LocalConfig) {
   return origins
 }
 
+function requestLocalWorker(
+  listener: URL,
+  workerName: string,
+  url: URL,
+  method: string,
+  body: string | undefined,
+) {
+  // The host and scheme in the Worker request need not match its loopback
+  // connection. Use native HTTP so fetch cannot substitute the loopback Host.
+  const { promise, resolve, reject } = Promise.withResolvers<{
+    status: number | undefined
+    hasCookie: boolean
+  }>()
+  const request = httpRequest(
+    listener,
+    {
+      method,
+      path: url.pathname,
+      headers: {
+        'MF-Original-URL': url.href,
+        'MF-Route-Override': workerName,
+        Host: url.host,
+        origin: fixtureClientOrigin,
+        'content-type': 'application/json',
+      },
+    },
+    (response) => {
+      response.once('error', reject)
+      response.once('end', () => {
+        resolve({
+          status: response.statusCode,
+          hasCookie: 'set-cookie' in response.headers,
+        })
+      })
+      response.resume()
+    },
+  )
+  request.once('error', reject)
+  request.end(body)
+  return promise
+}
+
 async function proveNonIssuer(
   runtime: ProbeRuntime,
   workerName: string,
@@ -367,37 +412,38 @@ async function proveNonIssuer(
   probe: MountedProbe,
   db: ProbeD1Database | undefined,
 ) {
+  const listener = await runtime.ready
+  assert.ok(
+    listener.protocol === 'http:' && listener.hostname === '127.0.0.1',
+    'Root requires an HTTP loopback Worker listener',
+  )
+  // Do not mistake the router's 404 for the named Worker returning 404.
+  await runtime.getWorker(workerName)
   const sessions = db?.prepare('SELECT id FROM session LIMIT 1')
   assert.ok(
     !(await sessions?.all())?.results.length,
     'non-issuer fixture must start without a Better Auth session',
   )
+  const credentials = JSON.stringify({
+    email: probe.email,
+    password: probe.password,
+    rememberMe: true,
+  })
   for (const origin of nonIssuerOrigins(config)) {
     for (const [method, path] of [
       ['POST', '/api/auth/sign-in/email'],
       ['GET', '/api/auth/get-session'],
       ['GET', '/api/auth/ok'],
     ]) {
-      const response = await runtime.dispatchFetch(`${origin}${path}`, {
+      const response = await requestLocalWorker(
+        listener,
+        workerName,
+        new URL(path, origin),
         method,
-        redirect: 'manual',
-        headers: {
-          'MF-Route-Override': workerName,
-          origin,
-          'content-type': 'application/json',
-        },
-        body:
-          method === 'POST'
-            ? JSON.stringify({ email: probe.email, password: probe.password, rememberMe: true })
-            : undefined,
-      })
-      await response.arrayBuffer()
-      assert.equal(response.status, 404, `${method} ${path}: expected HTTP 404`)
-      assert.equal(
-        response.headers.getSetCookie().length,
-        0,
-        `${method} ${path}: issued Set-Cookie`,
+        method === 'POST' ? credentials : undefined,
       )
+      assert.equal(response.status, 404, `${method} ${path}: expected HTTP 404`)
+      assert.ok(!response.hasCookie, `${method} ${path}: issued Set-Cookie`)
       assert.ok(
         !(await sessions?.all())?.results.length,
         `${method} ${path}: created a Better Auth session`,
@@ -506,6 +552,21 @@ async function proveLocalTarget(
   }
 }
 
+function readProbeConfig(
+  wrangler: Wrangler,
+  target: EnrolledWorkerTarget,
+  assets: string | undefined,
+) {
+  const config = wrangler.unstable_readConfig({ config: target.config, env: target.env })
+  if (config.assets) {
+    assert.ok(assets, 'Root did not stage an empty assets directory')
+    config.assets = { ...config.assets, directory: assets }
+  }
+  // Local development's upstream alias would replace the release URL and Host.
+  if (target.nonIssuer && config.dev) config.dev = { ...config.dev, host: undefined }
+  return config
+}
+
 async function run(probe: MountedProbe) {
   const challenge = probe.target.nonIssuer ? undefined : crypto.randomUUID()
   const { target } = probe
@@ -534,11 +595,7 @@ async function run(probe: MountedProbe) {
     throw new Error(`Wrangler release includes an extra Better Auth issuer: ${extraIssuer}`)
   const requireFromWrangler = createRequire(probe.wrangler)
   const wrangler: Wrangler = requireFromWrangler(probe.wrangler)
-  const config = wrangler.unstable_readConfig({ config: target.config, env: target.env })
-  if (config.assets) {
-    assert.ok(assets, 'Root did not stage an empty assets directory')
-    config.assets = { ...config.assets, directory: assets }
-  }
+  const config = readProbeConfig(wrangler, target, assets)
   const d1 = config.d1_databases.find(({ binding }) => binding === 'DB')
   if (!target.nonIssuer) assert.ok(d1, 'Release config does not declare the DB binding')
   const worker = await wrangler.unstable_startWorker({
@@ -565,7 +622,7 @@ async function run(probe: MountedProbe) {
       BETTER_AUTH_SECRET: { type: 'secret_text', value: probe.secret },
     },
     dev: {
-      server: { hostname: '127.0.0.1', port: 0 },
+      server: { hostname: '127.0.0.1', port: 0, secure: target.nonIssuer ? false : undefined },
       remote: false,
       watch: false,
       persist: false,
