@@ -4,6 +4,13 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+### Local gates
+
+- `migration-prefixes:check` fails when two D1 migration filenames in the same journal share a
+  numeric prefix; already-applied duplicates may be listed in
+  `config/kit/migration-prefix-grandfathered.txt` (or the product register) because D1 journals
+  by filename.
+
 ### Root
 
 - **Product action:** If an enrolled Better Auth App has a Wrangler configuration that does not

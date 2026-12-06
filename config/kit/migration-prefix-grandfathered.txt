@@ -1,0 +1,5 @@
+# Already-applied D1 migrations that share a numeric prefix with another file in the same
+# journal. D1 tracks applied migrations by filename, so renaming would re-apply SQL — list
+# every member of the duplicate group instead. Never add a new duplicate here: renumber before
+# merge. Products: config/product/migration-prefix-grandfathered.txt (same line grammar).
+# Format: <repo-relative path>
