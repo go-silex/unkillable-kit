@@ -6,6 +6,17 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ### Local gates
 
+- **Product action:** `migration-prefixes:check` now runs in `validate:full` and fails when two
+  D1 migration files of one journal share a numeric prefix. Do not rename a group that is already
+  applied to D1: before or with the kit sync merge, add one line per group to
+  `config/product/migration-prefix-grandfathered.txt`, `<prefix> <file> <file>…` with every
+  member's repo-relative path in its discovered journal, including configured journals outside
+  `apps/`, for example `1013 apps/<app>/migrations/1013_a.sql apps/<app>/migrations/1013_b.sql`.
+  The failing gate prints the exact line to copy; special characters in paths use `@`-prefixed
+  percent encoding. Only that exact set of files passes: a new file on that prefix,
+  or any new collision, takes the next free prefix. A missing register accepts nothing; there is
+  no warn-only mode, which would leave every Product without a register unguarded. No action
+  without an existing duplicate (go-silex/unkillable-kit#530).
 - `biome.json` `$schema` names the schema shipped in the installed `@biomejs/biome`
   (`./node_modules/@biomejs/biome/configuration_schema.json`), so a Biome bump needs no
   `biome.json` edit. `test:biome-strict` refuses any other value (a versioned schema URL
