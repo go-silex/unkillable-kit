@@ -31,6 +31,11 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   response from the same request before returning it; see the [mount contract](docs/kit/product-consumer-contract.md#better-auth-mount).
   The shared wrapper already settles. No schema or configuration changes.
 
+### MCP
+
+- Hosted `tools/list` now reports the declared MCP annotations for tools registered
+  through the catalogue or directly with `addTool` (go-silex/unkillable-kit#519).
+
 ## unkillable-kit/v0.28.0 — 2026-12-05
 
 ### Root

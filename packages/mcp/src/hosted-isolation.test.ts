@@ -11,9 +11,9 @@ vi.mock('fastmcp', () => {
   loaded.add('fastmcp')
   return {}
 })
-vi.mock('fastmcp/edge', () => {
+vi.mock('fastmcp/edge', async (importOriginal) => {
   loaded.add('fastmcp/edge')
-  return {}
+  return importOriginal()
 })
 
 // Dynamic imports on purpose: the test is the load order — root, hosted barrel, then the shell.
