@@ -59,24 +59,38 @@ function checkComplexity(complexity: unknown, errors: string[]) {
   }
 }
 
+// The npm package ships the schema of the installed Biome, so a version bump cannot leave it stale.
+const localSchema = './node_modules/@biomejs/biome/configuration_schema.json'
+// A literal kitRoot path keeps this lookup bounded for the tooling selector.
+const localSchemaFile = join(kitRoot, 'node_modules/@biomejs/biome/configuration_schema.json')
+
+function assertLocalSchema(schema: unknown, errors: string[]) {
+  if (schema !== localSchema) {
+    errors.push(
+      `$schema is ${show(schema)}, want ${show(localSchema)}: a versioned schema URL goes stale on every Biome bump`,
+    )
+    return
+  }
+  if (!statSync(localSchemaFile, { throwIfNoEntry: false })?.isFile())
+    errors.push(`$schema ${localSchema} is missing from the installed @biomejs/biome`)
+}
+
 function assertConfig() {
   const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
-  const {
-    linter: { rules },
-  } = JSON.parse(decoder.decode(readFileSync(config)))
+  const parsed = JSON.parse(decoder.decode(readFileSync(config))) as {
+    $schema?: unknown
+    linter?: { rules?: unknown }
+  }
+  const rules = parsed.linter?.rules
   assert.ok(
     rules !== null && typeof rules === 'object' && !Array.isArray(rules),
     'Biome rules must be an object',
   )
-  const {
-    suspicious,
-    complexity,
-    nursery,
-  }: {
+  const { suspicious, complexity, nursery } = rules as {
     suspicious?: unknown
     complexity?: unknown
     nursery?: unknown
-  } = rules
+  }
   let anyLevel: unknown
   if (Object.hasOwn(rules, 'suspicious')) {
     assert.ok(
@@ -86,6 +100,7 @@ function assertConfig() {
     anyLevel = 'noExplicitAny' in suspicious ? suspicious.noExplicitAny : undefined
   }
   const errors: string[] = []
+  assertLocalSchema(parsed.$schema, errors)
   if (anyLevel !== 'error') errors.push(`noExplicitAny is ${show(anyLevel)}, want error`)
   checkComplexity(complexity, errors)
   if (nursery != null)

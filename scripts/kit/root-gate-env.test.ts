@@ -596,6 +596,7 @@ const scannerFiles = [
   'lib/kit-apps.ts',
   'lib/physical-path.ts',
   'check-migrations-contract.ts',
+  'check-migration-prefixes.ts',
   'lib/kit-schema-input.ts',
   'lib/kit-schema-payload.ts',
   'check-tsconfig-orphans.ts',
