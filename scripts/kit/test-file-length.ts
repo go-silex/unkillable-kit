@@ -184,6 +184,19 @@ suite('CP-FILE-LENGTH matrix', (tmp, test) => {
     expectExit(gate(tree, 'check_folder_size.ts'), 1, /2 files \(max 1\)/)
   })
 
+  test('scripts root scans oversize helpers; exemption clears', () => {
+    const tree = make('scripts-root')
+    kit(tree)
+    write(
+      join(tree, 'config/kit/qg.conf'),
+      `: "\${QG_FILE_ROOTS:=apps packages scripts}"\n: "\${QG_FILE_MAX:=300}"\n`,
+    )
+    plant(tree, 'scripts/kit/long.ts', 301)
+    expectExit(check(tree, 'tree'), 1, /scripts\/kit\/long\.ts/)
+    kit(tree, 'scripts/kit/long.ts  # 301 lines — fixture\n')
+    expectExit(check(tree, 'tree'), 0)
+  })
+
   test('exact file limits pass', () => {
     const tree = make('exact-file-cap')
     plant(tree, GOD, 320)
