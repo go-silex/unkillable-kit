@@ -6,8 +6,12 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ### Local gates
 
-- `agents-adr:check` fails on bare `ADR-NNN` in `AGENTS.md` by default. `AGENTS_ADR_MODE=warn`
+- `agents-adr:check` fails on bare `ADR-NNN` in root `AGENTS.md` by default. `AGENTS_ADR_MODE=warn`
   only makes a direct run advisory: the Root gate strips it, so `validate:full` still fails.
+- **Product action:** If an active exact-path zero-edit exception keeps a Product-owned root
+  `AGENTS.md` that still has a bare `ADR-NNN`, move Product-only guidance to
+  `docs/product/AGENTS.md` or replace each retained bare ADR with an inline or reference-style
+  link before the next Kit sync. Products that inherit the Kit root file unchanged need no action.
 
 ### Root
 
