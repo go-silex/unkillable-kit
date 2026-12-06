@@ -1,4 +1,5 @@
-import { capOf, fields, hasSpacedPath, isComment, type Unit } from './check_lib'
+import { statSync } from 'node:fs'
+import { capOf, fields, hasSpacedPath, isComment, isFile, type Unit } from './check_lib'
 
 function isCanonical(path: string): boolean {
   // A trailing separator was ignored by shell field splitting; internal empty segments were not.
@@ -14,6 +15,10 @@ function isProductApp(path: string): boolean {
   return Boolean(name && name !== 'example')
 }
 
+function isDirectory(path: string): boolean {
+  return statSync(path, { throwIfNoEntry: false })?.isDirectory() ?? false
+}
+
 function invalidLine(
   line: string,
   path: string,
@@ -27,6 +32,9 @@ function invalidLine(
   if (capOf(line, unit) === undefined) return 'missing cap'
   if (kit.has(path)) return 'duplicate vs kit'
   if (seen.has(path)) return 'duplicate'
+  // Deleted paths must not stay green forever: fail closed when the exemption target is gone.
+  if (unit === 'lines' && !isFile(path)) return 'not a file'
+  if (unit === 'files' && !isDirectory(path)) return 'not a directory'
 }
 
 export function validateProduct(

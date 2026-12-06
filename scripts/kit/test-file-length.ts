@@ -96,6 +96,7 @@ suite('CP-FILE-LENGTH matrix', (tmp, test) => {
 
   const dup = make('dupin')
   kit(dup)
+  plant(dup, GOD, 5)
   product(dup, `${GOD}  # 400 lines — a`, `${GOD}  # 500 lines — b`)
   run('duplicate $1 different comments → 1', dup, 1, /duplicate/)
 
@@ -103,6 +104,12 @@ suite('CP-FILE-LENGTH matrix', (tmp, test) => {
   kit(absent)
   plant(absent, 'apps/acme-web/src/ok.tsx', 5)
   run('product file absent → 0', absent, 0)
+
+  const ghost = make('ghost')
+  kit(ghost)
+  plant(ghost, 'apps/acme-web/src/ok.tsx', 5)
+  product(ghost, 'apps/acme-web/src/messages/en.ts  # 400 lines — deleted catalog')
+  run('product exemption path not a file → 1', ghost, 1, /not a file/)
 
   const emptyStaged = make('emptystaged')
   kit(emptyStaged)
