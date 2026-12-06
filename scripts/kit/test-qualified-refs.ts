@@ -239,6 +239,25 @@ try {
       'build/note.ts:1: bare issue reference #12', // qualified-refs:ignore — fixture data
     )
   }
+  // A directory that replaced a former tracked file must not be opened (EISDIR).
+  {
+    const cwd = join(tmp, 'dir-replace')
+    mkdirSync(join(cwd, 'config'), { recursive: true })
+    git(cwd, 'init', '-q')
+    writeFileSync(join(cwd, 'config/note.json'), '{ "see": "#12" }\n') // qualified-refs:ignore — fixture data
+    git(cwd, 'add', '--', 'config/note.json')
+    git(cwd, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qm', 'plant json bare ref')
+    expectScan(
+      'committed json bare ref → 1',
+      cwd,
+      1,
+      'config/note.json:1: bare issue reference #12', // qualified-refs:ignore — fixture data
+    )
+    git(cwd, 'rm', '-q', '--', 'config/note.json')
+    mkdirSync(join(cwd, 'config/note.json'), { recursive: true })
+    writeFileSync(join(cwd, 'config/note.json/nested.txt'), 'not json\n')
+    expectScan('json file replaced by a directory → 0', cwd, 0, ok)
+  }
   // ADR-0027 D9: only catalogued Kit SQL source files share the journal's pinned-bytes exemption.
   const source = 'packages/db/kit-schema'
   const init = { id: 'init', file: '0001_init.sql', set: 'core', kitSha256: '0'.repeat(64) }

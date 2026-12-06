@@ -8,7 +8,7 @@
  * Callers that open working files pass the listing through `inWorkingTree`.
  */
 import { spawnSync } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { statSync } from 'node:fs'
 import { resolve } from 'node:path'
 
 export type CheckoutLsFilesOptions = {
@@ -45,9 +45,16 @@ export function checkoutLsFilesArgs(
 }
 
 /**
- * The listed paths still on disk. `--with-tree=HEAD` also lists what an uncommitted `git mv` or
- * `git rm` took off disk; a scanner that opens working files has nothing to open there.
+ * The listed paths that are still regular files on disk. `--with-tree=HEAD` also lists what an
+ * uncommitted `git mv` or `git rm` took off disk, and a directory that replaced a former file:
+ * a scanner that opens working files has nothing to read there.
  */
 export function inWorkingTree(root: string, paths: readonly string[]): string[] {
-  return paths.filter((path) => existsSync(resolve(root, path)))
+  return paths.filter((path) => {
+    try {
+      return statSync(resolve(root, path)).isFile()
+    } catch {
+      return false
+    }
+  })
 }
