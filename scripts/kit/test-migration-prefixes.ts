@@ -1,5 +1,6 @@
 import './lib/hermetic-git-preload'
 
+import assert from 'node:assert/strict'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expectExit, gate, repo, suite, write } from './lib/quality-gate-fixture'
@@ -73,6 +74,66 @@ suite('CP-MIGRATION-PREFIX', (tmp, test) => {
     0,
     /check-migration-prefixes: OK/,
   )
+
+  test('copied line for a configured journal outside apps passes', () => {
+    const root = tree('outside-apps')
+    const dir = 'config/product/d1-migrations'
+    write(
+      join(root, `${APP}/wrangler.toml`),
+      `name = "acme-api"\n[[d1_databases]]\nbinding = "DB"\nmigrations_dir = "../../${dir}"\n`,
+    )
+    write(join(root, `${dir}/1013_alpha.sql`), '-- ok\n')
+    write(join(root, `${dir}/1013_beta.sql`), '-- ok\n')
+    const result = gate(root, CHECKER, { MIGRATION_PREFIX_ROOT: root })
+    expectExit(result, 1, /duplicate migration prefix 1013/)
+    const line = result.output.match(
+      /add this line to config\/product\/migration-prefix-grandfathered\.txt:\n\s+([^\n]+)/,
+    )?.[1]
+    assert.ok(line)
+    write(join(root, PRODUCT_REG), `${line}\n`)
+    expectExit(
+      gate(root, CHECKER, { MIGRATION_PREFIX_ROOT: root }),
+      0,
+      /check-migration-prefixes: OK/,
+    )
+    write(join(root, PRODUCT_REG), '')
+    write(join(root, KIT_REG), `${line}\n`)
+    expectExit(
+      gate(root, CHECKER, { MIGRATION_PREFIX_ROOT: root }),
+      1,
+      /belongs in config\/product\//,
+    )
+    write(join(root, KIT_REG), '')
+    write(join(root, PRODUCT_REG), `${line}\n`)
+    write(join(root, `${dir}/1013_gamma.sql`), '-- ok\n')
+    expectExit(gate(root, CHECKER, { MIGRATION_PREFIX_ROOT: root }), 1, /accepts only/)
+  })
+
+  test('copied line handles filenames with spaces and comment characters', () => {
+    const root = tree('special-names')
+    plant(root, '1013_a space.sql', '1013_b#name.sql')
+    const result = gate(root, CHECKER, { MIGRATION_PREFIX_ROOT: root })
+    expectExit(result, 1, /duplicate migration prefix 1013/)
+    const line = result.output.match(
+      /add this line to config\/product\/migration-prefix-grandfathered\.txt:\n\s+([^\n]+)/,
+    )?.[1]
+    assert.ok(line)
+    write(join(root, PRODUCT_REG), `${line}\n`)
+    expectExit(
+      gate(root, CHECKER, { MIGRATION_PREFIX_ROOT: root }),
+      0,
+      /check-migration-prefixes: OK/,
+    )
+  })
+
+  test('a journal not discovered from configuration is rejected', () => {
+    const root = tree('undiscovered')
+    const dir = 'config/product/unconfigured'
+    write(join(root, `${dir}/1013_alpha.sql`), '-- ok\n')
+    write(join(root, `${dir}/1013_beta.sql`), '-- ok\n')
+    write(join(root, PRODUCT_REG), `1013 ${dir}/1013_alpha.sql ${dir}/1013_beta.sql\n`)
+    expectExit(gate(root, CHECKER, { MIGRATION_PREFIX_ROOT: root }), 1, /no live duplicate group/)
+  })
 
   const extra = pair('extra', PRODUCT_REG, `${PAIR}\n`)
   plant(extra, '1013_gamma.sql')

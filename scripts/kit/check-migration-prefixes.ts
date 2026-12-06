@@ -9,8 +9,9 @@
  * owner's register instead, and only that exact set of files passes.
  *
  * Register line: `<prefix> <file> <file>…` — every member's repo-relative path, one journal per
- * line, `#` starts a comment. Kit App journals go in the kit register, Product App journals in
- * the product register. A missing register accepts no group: there is no warn-only mode.
+ * line, `#` starts a comment. Paths containing whitespace, `#`, glob characters or starting with
+ * `@` use `@` followed by a percent-encoded path. Kit App journals go in the kit register,
+ * Product App journals in the product register. A missing register accepts no group.
  *
  * Env: MIGRATION_PREFIX_ROOT — override repository root (self-test harness).
  */
@@ -29,7 +30,6 @@ const ROOT = resolve(process.env.MIGRATION_PREFIX_ROOT ?? join(import.meta.dirna
 const KIT_REGISTER = 'config/kit/migration-prefix-grandfathered.txt'
 const PRODUCT_REGISTER = 'config/product/migration-prefix-grandfathered.txt'
 const PREFIX = /^(\d+)_.*\.sql$/
-const ROW_FILE = /^apps\/\S+\.sql$/
 
 type Owner = 'kit' | 'product'
 type IsKitApp = (path: string) => boolean
@@ -61,18 +61,27 @@ function groupKey(dir: string, prefix: string): string {
   return `${dir}@${numeric(prefix)}`
 }
 
+function rowToken(file: string): string {
+  return /[\s#*?[]/.test(file) || file.startsWith('@') ? `@${encodeURIComponent(file)}` : file
+}
+
+function rowFile(token: string): string | undefined {
+  if (!token.startsWith('@')) return token
+  try {
+    return decodeURIComponent(token.slice(1))
+  } catch {
+    return undefined
+  }
+}
+
 function registerFor(dir: string, isKitApp: IsKitApp): string {
   return isKitApp(dir) ? KIT_REGISTER : PRODUCT_REGISTER
 }
 
 function fileProblem(file: string, dir: string, prefix: string): string | null {
   const parts = file.split('/')
-  if (
-    !ROW_FILE.test(file) ||
-    /[*?[]/.test(file) ||
-    parts.some((p) => ['', '.', '..'].includes(p))
-  ) {
-    return `${file} is not a repo-relative apps/…/*.sql path`
+  if (!file.endsWith('.sql') || parts.some((p) => ['', '.', '..'].includes(p))) {
+    return `${file} is not a repo-relative .sql path`
   }
   if (posix.dirname(file) !== dir) return `${file} is not in ${dir}: one line per journal`
   const own = prefixOf(posix.basename(file))
@@ -92,7 +101,10 @@ function parseRow(
   owner: Owner,
   isKitApp: IsKitApp,
 ): { key: string; files: string[] } | string {
-  const [prefix = '', ...files] = text.split(/\s+/)
+  const [prefix = '', ...tokens] = text.split(/\s+/)
+  const decoded = tokens.map(rowFile)
+  if (decoded.some((file) => file === undefined)) return `invalid encoded path in '${text}'`
+  const files = decoded as string[]
   const [first] = files
   if (!/^\d+$/.test(prefix) || first === undefined || files.length < 2) {
     return `expected '<prefix> <file> <file>…' with every member of the group, got '${text}'`
@@ -218,7 +230,7 @@ function duplicateFinding(dir: string, paths: string[], row: Row | undefined, sc
   return [
     `${head} — give the new file the next free prefix before merge.`,
     `  If every file is already applied to D1, add this line to ${registerFor(dir, scan.isKitApp)}:`,
-    `  ${prefix} ${paths.join(' ')}`,
+    `  ${prefix} ${paths.map(rowToken).join(' ')}`,
   ].join('\n')
 }
 
