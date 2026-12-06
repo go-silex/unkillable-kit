@@ -14,56 +14,13 @@ import {
   type HostedMcpWorkerOptions,
 } from './create-worker'
 import type { HostedMcpEnv } from './env'
+import { MemoryKv as BaseMemoryKv } from './memory-kv.test-support'
 import { createProductClient } from './product-registered'
 
 vi.mock('./grant-write-window', () => ({ waitForGrantWriteWindow: async () => {} }))
 
-class MemoryKv {
-  readonly data = new Map<string, { value: string; exp?: number }>()
+class MemoryKv extends BaseMemoryKv {
   readonly auth = createAuthFixture(DEMO.userId, OTHER.userId)
-
-  async get(key: string, opts?: { type?: string } | string) {
-    const row = this.data.get(key)
-    if (!row) return null
-    if (row.exp !== undefined && Date.now() > row.exp) {
-      this.data.delete(key)
-      return null
-    }
-    const type = typeof opts === 'string' ? opts : opts?.type
-    if (type === 'json') return JSON.parse(row.value) as unknown
-    return row.value
-  }
-
-  async put(key: string, value: string, opts?: { expirationTtl?: number; expiration?: number }) {
-    let exp: number | undefined
-    if (opts?.expirationTtl !== undefined) exp = Date.now() + opts.expirationTtl * 1000
-    if (opts?.expiration !== undefined) exp = opts.expiration * 1000
-    this.data.set(key, { value, exp })
-  }
-
-  /** Seconds from now until a stored row expires; undefined when it never does. */
-  secondsLeft(key: string): number | undefined {
-    const exp = this.data.get(key)?.exp
-    return exp === undefined ? undefined : Math.round((exp - Date.now()) / 1000)
-  }
-
-  grantKeys(): string[] {
-    return [...this.data.keys()].filter((key) => key.startsWith('grant:'))
-  }
-
-  async delete(key: string) {
-    this.data.delete(key)
-  }
-
-  async list(opts?: { prefix?: string }) {
-    const prefix = opts?.prefix ?? ''
-    const names = [...this.data.keys()].filter((key) => key.startsWith(prefix)).sort()
-    return { keys: names.map((name) => ({ name })), list_complete: true as const }
-  }
-
-  consentKeys(): string[] {
-    return [...this.data.keys()].filter((key) => key.startsWith('mcp_consent:'))
-  }
 }
 
 type Opts = HostedMcpWorkerOptions<HostedMcpEnv>

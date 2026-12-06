@@ -1,6 +1,33 @@
+import { readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import type Database from 'better-sqlite3'
 import type { KitD1Database, KitD1Statement } from '../index'
 import { callSqlite } from '../sqlite-error'
+
+/** Migrates a caller-owned SQLite handle and registers its idempotent teardown. */
+export function createMigratedSqliteD1(
+  sqlite: Database.Database,
+  onFinished: (close: () => void) => void,
+  options: SqliteD1Options = {},
+) {
+  let closed = false
+  const close = () => {
+    if (closed) return
+    closed = true
+    sqlite.close()
+  }
+  onFinished(close)
+  sqlite.pragma('foreign_keys = ON')
+  const schemaDir = fileURLToPath(new URL('../../kit-schema', import.meta.url).href)
+  const files = readdirSync(schemaDir)
+    .filter((name) => !name.startsWith('.') && name.endsWith('.sql'))
+    .sort()
+  for (const file of files) {
+    sqlite.exec(readFileSync(join(schemaDir, file), 'utf8'))
+  }
+  return { d1: createSqliteD1(sqlite, options), close }
+}
 
 export { countD1RoundTrips } from './d1-round-trips'
 

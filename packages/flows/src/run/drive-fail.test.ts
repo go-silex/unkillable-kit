@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { createRunSnapshot, createToolRegistry, loadPlanFromYaml, mintCapabilityGrant } from '..'
+import {
+  createRunSnapshot,
+  createToolRegistry,
+  loadPlanFromYaml,
+  mintCapabilityGrant,
+  parseReceipts,
+  readRunRollup,
+} from '..'
 import { DriveNonRetryableError, type DriveStep, driveFlowRun } from './drive'
 import { INVOKE_ONLY_PLAN_YAML } from './fixtures'
 import { claimRun, persistBundle } from './persist'
@@ -305,27 +312,80 @@ describe('driveFlowRun fail-closed', () => {
     expect(tasks.tasks?.echo_hello?.errorCode).toBe('UNKNOWN_TOOL')
   })
 
-  it('throws persist lost when the terminal bundle write reports two changes', async () => {
+  it.each([0, 2])(
+    'throws persist lost when the terminal bundle write reports %i changes',
+    async (changes) => {
+      const db = createMemoryDb()
+      const snap = sealInvokeOnly(DRIVE_ORG)
+      const runId = `run_persist_${changes}`
+      await insertQueuedRun(db, {
+        runId,
+        snapshotJson: JSON.stringify(snap.runnerView),
+        planDigest: snap.runnerView.planDigest,
+      })
+      let invokeCount = 0
+      await expect(
+        driveFlowRun({
+          step: immediateStep,
+          db,
+          invoke: async () => {
+            invokeCount += 1
+            return { output: 'echo' }
+          },
+          persistBundle: async (database, input) => {
+            if (input.status === 'succeeded') return changes
+            return persistBundle(database, input)
+          },
+          payload: { runId, orgId: DRIVE_ORG },
+          instanceId: INSTANCE_ID,
+        }),
+      ).rejects.toMatchObject({ name: 'DriveNonRetryableError', message: 'persist lost' })
+      const row = await loadRunRow(db, runId)
+      expect(invokeCount).toBe(1)
+      expect(['running', 'failed']).toContain(row?.status)
+      expect(
+        readRunRollup({
+          status: row?.status,
+          receiptJson: row?.receipt_json,
+          errorCode: row?.error_code,
+          instanceStatus: 'complete',
+        } as never).status,
+      ).not.toBe('succeeded')
+      const parsed = parseReceipts(JSON.parse(row?.receipt_json as string) as unknown)
+      expect(parsed.ok).toBe(true)
+      if (parsed.ok) expect(parsed.receipts.tasks.echo_hello?.outcome).toBe('ok')
+    },
+  )
+
+  it('fails closed without invocation when receipt_json is corrupt', async () => {
     const db = createMemoryDb()
     const snap = sealInvokeOnly(DRIVE_ORG)
-    const runId = 'run_persist_two'
+    const runId = 'run_bad_receipts'
     await insertQueuedRun(db, {
       runId,
       snapshotJson: JSON.stringify(snap.runnerView),
       planDigest: snap.runnerView.planDigest,
     })
+    await db
+      .prepare('UPDATE flow_runs SET receipt_json = ? WHERE id = ? AND org_id = ?')
+      .bind('{not-json', runId, DRIVE_ORG)
+      .run()
+    let invokeCount = 0
     await expect(
       driveFlowRun({
         step: immediateStep,
         db,
-        invoke: async () => ({ output: 'echo' }),
-        persistBundle: async (database, input) => {
-          if (input.status === 'succeeded') return 2
-          return persistBundle(database, input)
+        invoke: async () => {
+          invokeCount += 1
+          return { output: 'echo' }
         },
         payload: { runId, orgId: DRIVE_ORG },
         instanceId: INSTANCE_ID,
       }),
-    ).rejects.toMatchObject({ name: 'DriveNonRetryableError', message: 'persist lost' })
+    ).rejects.toBeInstanceOf(DriveNonRetryableError)
+    const row = await loadRunRow(db, runId)
+    expect(invokeCount).toBe(0)
+    expect(row?.status).toBe('failed')
+    expect(row?.error_code).toBe('RECEIPTS_INVALID')
   })
 })
