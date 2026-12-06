@@ -6,6 +6,10 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ### Local gates
 
+- **Product action:** Remove entries targeting missing files or directories from
+  `config/product/file_exemptions.txt` and `config/product/folder_exemptions.txt` before
+  upgrading. The gates reject stale exemption paths and report them.
+  The staged file-length gate checks targets against the Git index; tree checks use the worktree.
 - **Product action:** `migration-prefixes:check` now runs in `validate:full` and fails when two
   D1 migration files of one journal share a numeric prefix. Do not rename a group that is already
   applied to D1: before or with the kit sync merge, add one line per group to
