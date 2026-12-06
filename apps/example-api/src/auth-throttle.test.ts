@@ -14,6 +14,7 @@ import { baSession, baUser, rateLimitBuckets } from '@kit/auth/schema'
 import { createDb } from '@kit/db'
 import { eq } from 'drizzle-orm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { readEndpointMetadata } from '../../../packages/auth/src/test/endpoint-metadata'
 import { createApp } from './app'
 import { schema } from './db/schema'
 import type { Env } from './env'
@@ -120,14 +121,19 @@ function endpoints(env: EnvLike): Endpoint[] {
   const workerEnv = env as unknown as Env
   const auth = betterAuthModule.createBetterAuth(workerEnv, 'http://localhost:8787')
   const out: Endpoint[] = []
-  for (const e of Object.values<unknown>(auth.api)) {
-    if (typeof e !== 'function' || !('path' in e) || typeof e.path !== 'string') continue
-    if (!('options' in e) || typeof e.options !== 'object' || e.options === null) continue
-    const method = 'method' in e.options ? e.options.method : undefined
-    const methods = (Array.isArray(method) ? method : [method]).filter(
+  for (const value of Object.values<unknown>(auth.api)) {
+    const endpoint = readEndpointMetadata(value)
+    if (
+      !endpoint ||
+      typeof endpoint.path !== 'string' ||
+      typeof endpoint.options !== 'object' ||
+      endpoint.options === null
+    )
+      continue
+    const methods = (Array.isArray(endpoint.method) ? endpoint.method : [endpoint.method]).filter(
       (m): m is string => typeof m === 'string',
     )
-    out.push({ path: e.path, methods, body: 'body' in e.options ? e.options.body : undefined })
+    out.push({ path: endpoint.path, methods, body: endpoint.body })
   }
   return out
 }
