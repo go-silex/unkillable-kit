@@ -56,7 +56,7 @@ scripts/kit/lib/kit-apps.ts  # 591 lines — scripts over default; split when pr
 scripts/kit/test-hermetic-git.ts  # 591 lines — scripts over default; split when practical
 scripts/kit/merge-gate-cli.ts  # 590 lines — scripts over default; split when practical
 scripts/kit/test-stack-contract.ts  # 586 lines — scripts over default; split when practical
-scripts/kit/test-file-length.ts  # 573 lines — scripts over default; split when practical
+scripts/kit/test-file-length.ts  # 586 lines — scripts over default; split when practical
 scripts/kit/lib/deploy-gate-check.ts  # 566 lines — scripts over default; split when practical
 scripts/kit/check-lock-ranges.ts  # 565 lines — scripts over default; split when practical
 scripts/kit/check-actions-pin.ts  # 547 lines — scripts over default; split when practical

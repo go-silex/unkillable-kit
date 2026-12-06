@@ -197,6 +197,19 @@ suite('CP-FILE-LENGTH matrix', (tmp, test) => {
     expectExit(check(tree, 'tree'), 1, /scripts\/kit\/long\.ts - 301 lines \(max 300\)/)
   })
 
+  test('staged rename checks the destination against its own cap', () => {
+    const tree = make('scripts-rename')
+    const source = 'scripts/kit/old.ts'
+    const destination = 'scripts/kit/new.ts'
+    cpSync(join(ROOT, 'config/kit/qg.conf'), join(tree, 'config/kit/qg.conf'))
+    kit(tree, `${source}  # 301 lines — fixture\n`)
+    plant(tree, source, 301)
+    git(tree, 'add', '-A')
+    git(tree, 'commit', '-qm', 'add capped helper')
+    git(tree, 'mv', source, destination)
+    expectExit(check(tree, 'staged'), 1, /scripts\/kit\/new\.ts - 301 lines \(max 300\)/)
+  })
+
   test('exact file limits pass', () => {
     const tree = make('exact-file-cap')
     plant(tree, GOD, 320)

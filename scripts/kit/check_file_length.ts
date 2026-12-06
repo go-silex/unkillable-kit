@@ -78,7 +78,7 @@ function* treeFiles(root: string): Generator<string> {
 
 function* stagedFiles(roots: string[]): Generator<string> {
   // Git can return arbitrary filenames; only NUL is a separator.
-  const diff = spawnSync('git', ['diff', '--cached', '--name-only', '--diff-filter=ACM', '-z'], {
+  const diff = spawnSync('git', ['diff', '--cached', '--name-only', '--diff-filter=ACMR', '-z'], {
     stdio: ['ignore', 'pipe', 'inherit'],
     maxBuffer: Infinity,
   })
