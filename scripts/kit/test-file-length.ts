@@ -436,6 +436,8 @@ suite('CP-FILE-LENGTH matrix', (tmp, test) => {
       '[ADR-0001]\n',
       '[ADR-0001][missing]\n\n[ADR-0001]: docs/axis.md\n',
       '[ADR-0001](docs/axis.md) and ADR-0002\n',
+      '[ADR-0001](docs/axis.md) and ADR-0001\n',
+      '[ADR-0001][axis]\n\n[axis]:\n',
       '[axis]: docs/axis.md ADR-0002\n',
       '[ADR-0001][axis] and ADR-0002\n\n[axis]: docs/axis.md\n',
     ]) {
