@@ -1,7 +1,7 @@
 import './lib/hermetic-git-preload'
 
 import assert from 'node:assert/strict'
-import { copyFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { hermeticGitEnv } from './lib/hermetic-git'
 import { chomp, createSuite, run, tempDir } from './lib/self-test'
@@ -109,6 +109,14 @@ try {
   const clean = join(tmp, 'clean')
   seedTree(clean)
   assertCase('clean tree, workspace src not an orphan → 0', 0, clean, '0 orphan(s)')
+  const linkedProject = join(tmp, 'linked-project')
+  seedTree(linkedProject)
+  const project = join(linkedProject, 'packages/core/tsconfig.json')
+  copyFileSync(project, join(linkedProject, 'packages/core/project.json'))
+  rmSync(project)
+  symlinkSync('project.json', project)
+  stage(linkedProject)
+  assertCase('tracked tsconfig link owns its workspace → 0', 0, linkedProject, '0 orphan(s)')
 
   // --- a directory under packages/ with NO manifest is not a workspace: nothing
   //     runs a project for it, so its tracked TS must be reported (the hole the

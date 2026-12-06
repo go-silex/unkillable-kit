@@ -10,8 +10,10 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   `git rm --cached`, fix the file or remove it from disk before running the gates. The
   tsconfig-orphans, qualified-refs, import-boundary and banlist scanners include such files
   while HEAD still tracks them. Actual moves and deletions do not produce stale file findings.
-  An omitted Kit App still counts as present while HEAD holds its paths; commit their removal
-  before declaring the App omitted. Content scanners read working-tree bytes, not HEAD blobs.
+  An omitted Kit App still counts as present while HEAD holds its paths; commit the omission
+  declaration and its deletions in the same commit. The tsconfig-orphans, qualified-refs and
+  import-boundary scanners follow live links to regular files. Content scanners read working-tree
+  bytes, not HEAD blobs; the banlist keeps its strict checks on live links.
 - **Product action:** Remove entries targeting missing files or directories from
   `config/product/file_exemptions.txt` and `config/product/folder_exemptions.txt` before
   upgrading. The gates reject stale exemption paths and report them.

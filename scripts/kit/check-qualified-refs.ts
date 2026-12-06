@@ -16,7 +16,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { extname, join, relative, resolve } from 'node:path'
 import { findBareRefs } from './lib/bare-issue-ref.ts'
-import { checkoutEntries, checkoutLsFilesArgs } from './lib/checkout-ls-files.ts'
+import { checkoutEntries, checkoutLsFilesArgs, isLiveRegularFile } from './lib/checkout-ls-files.ts'
 import { KIT_SCHEMA_SOURCE, readCatalog } from './lib/kit-schema-input.ts'
 
 const ROOT = realpathSync(
@@ -77,8 +77,8 @@ function listFiles(): string[] {
     .split('\0')
     .filter((file) => file !== '' && SCANNED[extname(file)] === true)
     .filter((file) => !(APPLIED_MIGRATION.test(file) || pinned.has(file)))
-  return checkoutEntries(ROOT, listed)
-    .filter((entry) => entry.kind === 'live' && entry.type === 'file')
+  return checkoutEntries(ROOT, listed, { untracked: true })
+    .filter((entry) => isLiveRegularFile(ROOT, entry))
     .map((entry) => entry.path)
     .sort()
 }

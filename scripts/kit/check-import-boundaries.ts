@@ -116,7 +116,10 @@ function checkoutFiles(root: string): { files: string[] } | { error: string } {
   const listed = git(root, listArgs)
   if (listed.error || listed.status !== 0) return { error: gitFailure(root, listArgs, listed) }
   const files = new Set<string>()
-  for (const entry of checkoutEntries(root, listed.stdout.split('\0'))) {
+  for (const entry of checkoutEntries(root, listed.stdout.split('\0'), {
+    untracked: true,
+    pathspecs: ['packages', 'apps'],
+  })) {
     if (entry.kind === 'live') addListed(join(root, entry.path), files)
   }
   return { files: [...files] }
@@ -128,8 +131,8 @@ function addListed(abs: string, files: Set<string>): void {
   let isFile: boolean
   try {
     const disk = lstatSync(abs)
-    isFile = disk.isFile()
     st = disk.isSymbolicLink() ? statSync(abs) : disk
+    isFile = st.isFile()
   } catch {
     return
   }

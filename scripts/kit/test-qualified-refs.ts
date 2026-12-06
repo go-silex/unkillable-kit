@@ -296,6 +296,44 @@ try {
     writeFileSync(join(cwd, path), `${content}\n`)
     expectScan(name, cwd, expected, marker)
   }
+  {
+    const cwd = join(tmp, 'tracked-file-link')
+    mkdirSync(join(cwd, 'config'), { recursive: true })
+    git(cwd, 'init', '-q')
+    writeFileSync(join(cwd, 'payload.txt'), '// see #12\n') // qualified-refs:ignore — fixture data
+    symlinkSync('../payload.txt', join(cwd, 'config/link.ts'))
+    git(cwd, 'add', '--', 'config/link.ts')
+    expectScan(
+      'tracked file link is audited',
+      cwd,
+      1,
+      'config/link.ts:1: bare issue reference #12', // qualified-refs:ignore — fixture data
+    )
+  }
+  {
+    const cwd = join(tmp, 'file-replaced-by-live-link')
+    mkdirSync(join(cwd, 'config'), { recursive: true })
+    git(cwd, 'init', '-q')
+    writeFileSync(join(cwd, 'config/link.ts'), 'clean\n')
+    writeFileSync(join(cwd, 'payload.txt'), '// see #12\n') // qualified-refs:ignore — fixture data
+    git(cwd, 'add', '--', 'config/link.ts')
+    git(cwd, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qm', 'seed')
+    rmSync(join(cwd, 'config/link.ts'))
+    symlinkSync('../payload.txt', join(cwd, 'config/link.ts'))
+    expectScan(
+      'indexed file replaced by a link is audited',
+      cwd,
+      1,
+      'config/link.ts:1: bare issue reference #12', // qualified-refs:ignore — fixture data
+    )
+    git(cwd, 'rm', '-q', '--cached', '--', 'config/link.ts')
+    expectScan(
+      'untracked replacement link is audited',
+      cwd,
+      1,
+      'config/link.ts:1: bare issue reference #12', // qualified-refs:ignore — fixture data
+    )
+  }
   // A staged removal under an ignore rule is not pushed: `--others` cannot see it,
   // so only `--with-tree=HEAD` keeps the bare ref listed (go-silex/unkillable-kit#394).
   {

@@ -82,6 +82,12 @@ try {
   seedWorkspace(r1)
   put(r1, 'packages/core/src/bad-r1.ts', "import { api } from '@kit/example-api'\n")
   assertCase('1 R1 workspace packages→apps → 1', 1, r1, 'R1')
+  const linkedFile = join(tmp, 'linked-file')
+  seedWorkspace(linkedFile)
+  put(linkedFile, 'shared/payload.txt', "import { api } from '@kit/example-api'\n")
+  symlinkSync('../../../shared/payload.txt', join(linkedFile, 'packages/core/src/link.ts'))
+  git(linkedFile, 'add', '--', 'packages/core/src/link.ts')
+  assertCase('tracked file link is audited → 1', 1, linkedFile, '^R1 packages/core/src/link.ts:1')
 
   // --- R2 relative packages → apps ---
   const r2 = join(tmp, 'r2')

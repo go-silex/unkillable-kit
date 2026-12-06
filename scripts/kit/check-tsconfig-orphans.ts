@@ -60,7 +60,7 @@
  */
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path'
-import { checkoutEntries, checkoutLsFilesArgs } from './lib/checkout-ls-files.ts'
+import { checkoutEntries, checkoutLsFilesArgs, isLiveRegularFile } from './lib/checkout-ls-files.ts'
 
 const ROOT = realpathSync(
   resolve(process.env.TSCONFIG_ORPHANS_ROOT ?? join(import.meta.dirname, '../..')),
@@ -151,8 +151,8 @@ function gitFiles(pathspecs: string[], untracked: boolean): string[] {
     .toString()
     .split('\0')
     .filter((entry) => entry.length > 0)
-  return checkoutEntries(ROOT, listed)
-    .filter((entry) => entry.kind === 'live' && entry.type === 'file')
+  return checkoutEntries(ROOT, listed, { untracked, pathspecs })
+    .filter((entry) => isLiveRegularFile(ROOT, entry))
     .map((entry) => entry.path.split(sep).join('/'))
     .sort()
 }

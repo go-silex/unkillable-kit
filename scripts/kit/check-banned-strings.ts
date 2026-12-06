@@ -210,23 +210,12 @@ function gitFiles(cwd: string): string[] | undefined {
   const worktree = assertGitWorktree(git, cwd)
   assertNoEnclosingIndex(git, cwd, worktree)
   // The HEAD probe runs this Git in this environment, as the listing does.
-  const stdout = gitOutput(
+  const options = {
+    untracked: { excludePerDirectory: '.gitignore' },
+    pathspecs: ['packages', 'apps', ...excludedDirs.map((dir) => `:(exclude,glob)**/${dir}/**`)],
     git,
-    cwd,
-    checkoutLsFilesArgs(
-      cwd,
-      {
-        untracked: { excludePerDirectory: '.gitignore' },
-        pathspecs: [
-          'packages',
-          'apps',
-          ...excludedDirs.map((dir) => `:(exclude,glob)**/${dir}/**`),
-        ],
-        git,
-      },
-      gitEnv,
-    ),
-  )
+  }
+  const stdout = gitOutput(git, cwd, checkoutLsFilesArgs(cwd, options, gitEnv))
   const dirs = new Map<string, boolean>()
   const listed: string[] = []
   let start = 0
@@ -237,7 +226,7 @@ function gitFiles(cwd: string): string[] | undefined {
     start = end + 1
   }
   const paths: string[] = []
-  for (const entry of checkoutEntries(cwd, listed, { git }, gitEnv)) {
+  for (const entry of checkoutEntries(cwd, listed, options, gitEnv)) {
     if (entry.kind === 'live' && inventoryFile(entry.path, dirs)) paths.push(entry.path)
   }
   return paths

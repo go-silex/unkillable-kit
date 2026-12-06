@@ -8,7 +8,7 @@
  * Classify the result before opening working-tree files.
  */
 import { spawnSync } from 'node:child_process'
-import { lstatSync, type Stats } from 'node:fs'
+import { lstatSync, type Stats, statSync } from 'node:fs'
 import { resolve } from 'node:path'
 
 export type CheckoutLsFilesOptions = {
@@ -97,6 +97,7 @@ function classifyEntry(
   path: string,
   head: () => Map<string, string>,
   gitlinks: () => Set<string>,
+  listed: () => Set<string>,
 ): CheckoutEntry {
   let info: Stats
   try {
@@ -107,7 +108,24 @@ function classifyEntry(
   }
   const mode = info.isDirectory() ? head().get(path) : undefined
   if (mode && mode !== '160000' && !gitlinks().has(path)) return { path, kind: 'head-only' }
+  if (info.isSymbolicLink()) {
+    const headMode = head().get(path)
+    if (headMode && headMode !== '120000' && !listed().has(path)) return { path, kind: 'head-only' }
+  }
   return { path, kind: 'live', type: diskType(info) }
+}
+
+/** Follow live links to files for content scanners; do not read historical paths. */
+export function isLiveRegularFile(root: string, entry: CheckoutEntry): boolean {
+  if (entry.kind !== 'live') return false
+  if (entry.type === 'file') return true
+  if (entry.type !== 'symlink') return false
+  try {
+    return statSync(resolve(root, entry.path)).isFile()
+  } catch (error) {
+    if (['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '')) return false
+    throw error
+  }
 }
 
 /**
@@ -123,9 +141,19 @@ export function checkoutEntries(
   const git = options.git ?? 'git'
   let modes: Map<string, string> | undefined
   let links: Set<string> | undefined
+  let livePaths: Set<string> | undefined
   const head = () => (modes ??= headModes(root, git, env))
   const gitlinks = () => (links ??= stagedGitlinks(root, git, env))
+  const listed = () =>
+    (livePaths ??= new Set(
+      gitInventory(
+        root,
+        git,
+        env,
+        checkoutLsFilesArgs(root, options, env).filter((arg) => arg !== '--with-tree=HEAD'),
+      ).split('\0'),
+    ))
   return [...new Set(paths)]
     .filter(Boolean)
-    .map((path) => classifyEntry(root, path, head, gitlinks))
+    .map((path) => classifyEntry(root, path, head, gitlinks, listed))
 }
