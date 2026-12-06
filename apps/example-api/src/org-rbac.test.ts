@@ -1,13 +1,10 @@
 import { getPlatformModule } from '@kit/auth/repos/platform-modules'
 import { baMember, baOrganization, platformModules } from '@kit/auth/schema'
-import { createDb } from '@kit/db'
 import { eq, sql } from 'drizzle-orm'
 import { describe, expect, it, onTestFinished } from 'vitest'
 import { createApp } from './app'
-import { apiKeys, schema } from './db/schema'
-import { seedTenancyDemo } from './seed/seed-tenancy'
-import { loginCookie } from './test/api-fixture'
-import { hashFixtureCredential } from './test/fixture-credential'
+import { apiKeys } from './db/schema'
+import { createSeededTenancyApi, loginCookie } from './test/api-fixture'
 import { createMemoryEnv } from './test/memory-env'
 
 const BA_ENV = {
@@ -19,13 +16,7 @@ const BA_ENV = {
 
 const ORIGIN = 'http://localhost:5173'
 
-async function seedEnv() {
-  const app = createApp()
-  const env = createMemoryEnv(BA_ENV)
-  const db = createDb(env.DB as unknown as D1Database, schema)
-  await seedTenancyDemo(db, { environment: 'test', force: true }, hashFixtureCredential)
-  return { app, env, db }
-}
+const seedEnv = () => createSeededTenancyApi(BA_ENV)
 
 describe('org RBAC (ADR-0003 Phase A) — IDOR matrix', () => {
   it('org routes require auth (no anonymous list)', async () => {

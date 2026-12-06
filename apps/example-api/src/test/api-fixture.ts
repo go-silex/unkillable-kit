@@ -4,6 +4,7 @@ import { expect } from 'vitest'
 import { createApp } from '../app'
 import { schema } from '../db/schema'
 import { seedDemoDatabase } from '../seed/seed-db'
+import { seedTenancyDemo } from '../seed/seed-tenancy'
 import type { AppEnv } from '../types'
 import { hashFixtureCredential } from './fixture-credential'
 import { createMemoryEnv, type EnvLike } from './memory-env'
@@ -18,6 +19,14 @@ export function createApiTestContext(envOverrides?: Partial<EnvLike> & { through
   const env = createMemoryEnv(envOverrides)
   const db = createDb(env.DB as unknown as D1Database, schema)
   return { app, env, db }
+}
+
+export async function createSeededTenancyApi(
+  envOverrides?: Partial<EnvLike> & { through?: string },
+) {
+  const context = createApiTestContext(envOverrides)
+  await seedTenancyDemo(context.db, { environment: 'test', force: true }, hashFixtureCredential)
+  return context
 }
 
 export async function seedDemoEnv(env: ApiEnv, seed: Parameters<typeof seedDemoDatabase>[1]) {
