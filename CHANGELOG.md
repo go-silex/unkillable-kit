@@ -4,6 +4,11 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+### Local gates
+
+- Product file-length and folder-size exemption paths must exist (file or directory);
+  a row for a deleted path fails closed instead of staying green forever.
+
 ### Root
 
 - **Product action:** If an enrolled Better Auth App has a Wrangler configuration that does not
