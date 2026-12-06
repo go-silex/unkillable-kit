@@ -76,7 +76,7 @@ A product has one parent and does not add a remote to its grandparent. Kit HEAD 
    if the robot cannot produce a conforming Product-only diff. Keep Dependabot alerts enabled.
 7. The generator syncs `core,audit` to the Product API. Later, [sync Kit schema](../kit-schema-sync.md#happy-path-greenfield) to keep the recorded selection. For named sets see [Core vs opt-in](#core-vs-opt-in). Last-resort clones: `--adopt` immediately (refuses drifted bytes and applied files matching unselected sets). Do not copy `apps/example-api/migrations`. Product domain SQL starts at `1000_`.
 8. Auth: `createBetterAuth` from `@kit/auth/factory` (per-request factory, magic-link + reset EmailPort, optional `onFirstSession`). Mount it per the [Better Auth mount contract](../product-consumer-contract.md#better-auth-mount); step 7 already synced its schema sets. Env helpers (`getBetterAuthSecret`, `assertBetterAuthConfigured`, `allowPublicSignup`) from `@kit/auth`. Tables: `@kit/auth/schema`. SPA forgot/reset/change-password forms from `@kit/auth/react` (app owns routes, chrome, catalogs). See `example-api/src/lib/better-auth.ts` only as a **thin Env adapter**, not the factory. Never import `@kit/auth/react` from a Worker.
-9. Keep `bun run validate:full` and `bash scripts/product/validate.sh` green. The generator wires product validation from the [templates](../templates/).
+9. Keep Root and Product gates green. The generator wires Product validation from the [templates](../templates/).
 10. Cloudflare: fill `config/kit/deploy.cf.local.toml` (gitignored) from `config/kit/deploy.cf.example.toml` with the account ID, zone and hosts. Follow the [environment and cutover protocol](../environments.md): connect Builds/Pages to `deploy/main` or `deploy/staging`, not `main`/`staging`, and commit `config/product/deploy-gate.json` with your Product workflows.
     Set production `placement.region` near the D1 primary; confirm `served_by_colo` from a D1 read span using the [placement runbook](../deploy-cloudflare.md#production-worker-placement).
 11. UI locales: in `apps/<product>-web`, `createReactI18n({ defaultLocale, catalogs, storageKey })` from `@kit/i18n/react`. Catalog keys set locales; one hides `LocaleSwitcher`. Leave FR+EN `example-web` alone.
@@ -88,7 +88,7 @@ A product has one parent and does not add a remote to its grandparent. Kit HEAD 
 3. Capture the product brief in `docs/product/*`, then open the tracker and GitHub issues.
    The product agent entry point is `docs/product/AGENTS.md`; the kit `AGENTS.md` routes agents to it when present.
 4. Implement under `apps/<product>-*` and Product workflows. For APIs, [sync Kit schema](../kit-schema-sync.md#happy-path-greenfield) to keep recorded sets; Kit `validate:full` does not check the Product manifest. If Better Auth is mounted without `audit`, run once with `--modules` naming `core`, `audit` and every recorded set (see [mount contract](../product-consumer-contract.md#better-auth-mount)).
-5. Run `bun run validate:full` and product validation when product apps exist ([templates](../templates/)). Open the PR against product `main`, not a `staging` landing branch.
+5. After the last change, run Product validation manually if Product apps exist; keep it green. Push with the installed hook to run the Root gates; open the PR against Product `main`, not a `staging` landing branch.
 
 Land shared kit fixes on a kit clone; products receive them by fetching and merging their immediate `upstream`.
 
