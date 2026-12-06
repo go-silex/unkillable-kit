@@ -61,6 +61,8 @@ function checkComplexity(complexity: unknown, errors: string[]) {
 
 // The npm package ships the schema of the installed Biome, so a version bump cannot leave it stale.
 const localSchema = './node_modules/@biomejs/biome/configuration_schema.json'
+// A literal kitRoot path keeps this lookup bounded for the tooling selector.
+const localSchemaFile = join(kitRoot, 'node_modules/@biomejs/biome/configuration_schema.json')
 
 function assertLocalSchema(schema: unknown, errors: string[]) {
   if (schema !== localSchema) {
@@ -69,7 +71,7 @@ function assertLocalSchema(schema: unknown, errors: string[]) {
     )
     return
   }
-  if (!statSync(join(kitRoot, localSchema), { throwIfNoEntry: false })?.isFile())
+  if (!statSync(localSchemaFile, { throwIfNoEntry: false })?.isFile())
     errors.push(`$schema ${localSchema} is missing from the installed @biomejs/biome`)
 }
 
