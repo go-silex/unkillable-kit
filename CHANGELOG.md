@@ -4,6 +4,11 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+### Local gates
+
+- The merge-gate test command no longer accepts the historical comparison and trace
+  switches; the suite exercises the current Bun gate and recorded HTTP exchanges.
+
 ## unkillable-kit/v0.29.0 — 2026-12-06
 
 ### Local gates

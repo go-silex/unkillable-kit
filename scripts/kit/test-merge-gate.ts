@@ -2,36 +2,21 @@
 import assert from 'node:assert/strict'
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { isDeepStrictEqual } from 'node:util'
 import { data, Evaluator, Lexer, Parser } from '@actions/expressions'
 import type { GitHubPort } from './lib/merge-gate'
-import frozenCases from './merge-gate-cases.fixture.json'
 import { dispatchGateCommand, logText, runnerCore } from './merge-gate-cli'
 import { assertGuardJournalIsolation, outputsFrom, runGuard } from './merge-gate-guard.test-support'
 import externalReceipts from './merge-gate-omp-build.fixture.json'
 import {
-  AsyncFunction,
-  assertBaselineIgnoresReplaceRefs,
-  assertTraceCanonicalization,
-  beginTrace,
-  client,
   depsWorkflow as DEPS_WORKFLOW,
-  decision,
-  exportBaseline,
   implementation,
-  invocation,
   literalGateCommand,
-  record,
-  recordedTrace,
-  scriptStatus,
   stepCore,
-  type Trace,
   temporaryDirectory,
   mergeWorkflow as WORKFLOW,
 } from './merge-gate-test-harness'
 import {
   assertMediaType,
-  checkTransportFixtures,
   graphqlData,
   paginatePages,
   responseData,
@@ -108,28 +93,11 @@ type Comment = {
 }
 const ROOT = join(import.meta.dirname, '../..')
 const current = implementation(ROOT)
-let active = current
-let fixtureReceipt = current.receipt
-let PREFIX = current.receipt.PREFIX
-const render: typeof current.receipt.render = (...args) => fixtureReceipt.render(...args)
-const evaluate: typeof current.gate.evaluate = (input) =>
-  decision('evaluate', () => active.gate.evaluate(invocation(input)))
-const land: typeof current.gate.land = (input) =>
-  decision('land', () => active.gate.land(invocation(input)))
-const productHold: typeof current.gate.productHold = (api, ...rest) =>
-  decision('productHold', () => active.gate.productHold(client('read', api), ...rest))
-const captureAuthorization: typeof current.authorization.captureAuthorization = (input) =>
-  decision('captureAuthorization', () =>
-    active.authorization.captureAuthorization(invocation(input)),
-  )
-const readAuthorization: typeof current.authorization.readAuthorization = (input) =>
-  decision('readAuthorization', () => active.authorization.readAuthorization(invocation(input)))
-const issueAuthorization: typeof current.authorization.issueAuthorization = (input) =>
-  decision('issueAuthorization', () => active.authorization.issueAuthorization(invocation(input)))
-const withdrawAuthorization: typeof current.authorization.withdrawAuthorization = (input) =>
-  decision('withdrawAuthorization', () =>
-    active.authorization.withdrawAuthorization(invocation(input)),
-  )
+const active = current
+const { PREFIX, render } = current.receipt
+const { evaluate, land, productHold } = current.gate
+const { captureAuthorization, readAuthorization, issueAuthorization, withdrawAuthorization } =
+  current.authorization
 
 const core = () => {
   const lines: string[] = []
@@ -140,21 +108,17 @@ const core = () => {
     notices,
     warnings,
     info: (line: string) => {
-      record('info', { message: line })
       return lines.push(line)
     },
-    notice: (line: string, properties?: Record<string, unknown>) => {
-      record('annotation', { level: 'notice', message: line, properties })
+    notice: (line: string) => {
       lines.push(line)
       notices.push(line)
     },
-    warning: (line: string, properties?: Record<string, unknown>) => {
-      record('annotation', { level: 'warning', message: line, properties })
+    warning: (line: string) => {
       lines.push(line)
       warnings.push(line)
     },
-    error: (line: string, properties?: Record<string, unknown>) => {
-      record('annotation', { level: 'error', message: line, properties })
+    error: (line: string) => {
       lines.push(line)
     },
   }
@@ -710,93 +674,49 @@ type Step = {
 const shippedSteps = () => workflowJobs(WORKFLOW)['merge-on-green'].steps
 
 function stepSource(step: Step | undefined) {
-  if (active.runtime === 'cjs') return step?.with?.script
   return step?.run && literalGateCommand(step.run) ? step.run : undefined
 }
 
 function workflowScript(source: string, role: 'writer' | 'merger' = 'writer') {
-  if (active.runtime === 'bun') {
-    const literal = literalGateCommand(source)
-    assert.ok(literal, 'expected literal Bun gate command')
-    type Inputs = Parameters<typeof dispatchGateCommand>[1]
-    return (
-      github: unknown,
-      context: unknown,
-      commands: { failures?: string[] },
-      _load = active.load,
-      getOctokit?: (token: unknown) => unknown,
-      workflowContext: ExprContext = { vars: VALID_POLICY },
-    ) =>
-      scriptStatus(async () => {
-        const { file, job, step, definition, bindings } = shippedScriptBinding(source)
-        assert.equal(fixtureCredential(file, job, step, 'read'), readerCredential)
-        if (bindings[role] !== undefined)
-          assert.equal(
-            bindings[role],
-            'steps.app.outputs.token',
-            `${job}/${step}: ${role} credential source`,
-          )
-        const env = workflowEnv(file, workflowJobs(file)[job], definition, workflowContext)
-        assert.equal(
-          await dispatchGateCommand(literal.command, {
-            context: context as Inputs['context'],
-            env,
-            core: commands as Inputs['core'],
-            github: client('read', github) as Inputs['github'],
-            get writer() {
-              return role === 'writer' && getOctokit
-                ? (client(role, getOctokit(env.WRITE_TOKEN)) as Inputs['writer'])
-                : undefined
-            },
-            get merger() {
-              return role === 'merger' && getOctokit
-                ? (client(role, getOctokit(env.MERGE_TOKEN)) as Inputs['merger'])
-                : undefined
-            },
-          }),
-          0,
-        )
-      }, commands.failures)
-  }
-  const execute = new AsyncFunction(
-    'github',
-    'context',
-    'core',
-    'require',
-    'getOctokit',
-    'process',
-    source,
-  )
-  return (
+  const literal = literalGateCommand(source)
+  assert.ok(literal, 'expected literal Bun gate command')
+  type Inputs = Parameters<typeof dispatchGateCommand>[1]
+  return async (
     github: unknown,
     context: unknown,
     commands: { failures?: string[] },
-    load = active.load,
     getOctokit?: (token: unknown) => unknown,
     workflowContext: ExprContext = { vars: VALID_POLICY },
-  ) =>
-    scriptStatus(() => {
-      const { file, job, step, definition, bindings } = shippedScriptBinding(source)
-      assert.equal(fixtureCredential(file, job, step, 'read'), readerCredential)
-      const privileged = bindings[role] !== undefined
-      if (getOctokit && privileged)
-        assert.equal(
-          bindings[role],
-          'steps.app.outputs.token',
-          `${job}/${step}: ${role} credential source`,
-        )
-      return execute(
-        client('read', github),
-        context,
-        commands,
-        load,
-        (token: unknown) => {
-          assert.ok(getOctokit && privileged, 'unexpected privileged client request')
-          return client(role, getOctokit(token))
-        },
-        { env: workflowEnv(file, workflowJobs(file)[job], definition, workflowContext) },
+  ) => {
+    const { file, job, step, definition, bindings } = shippedScriptBinding(source)
+    assert.equal(fixtureCredential(file, job, step, 'read'), readerCredential)
+    if (bindings[role] !== undefined)
+      assert.equal(
+        bindings[role],
+        'steps.app.outputs.token',
+        `${job}/${step}: ${role} credential source`,
       )
-    }, commands.failures)
+    const env = workflowEnv(file, workflowJobs(file)[job], definition, workflowContext)
+    assert.equal(
+      await dispatchGateCommand(literal.command, {
+        context: context as Inputs['context'],
+        env,
+        core: commands as Inputs['core'],
+        github: github as Inputs['github'],
+        get writer() {
+          return role === 'writer' && getOctokit
+            ? (getOctokit(env.WRITE_TOKEN) as Inputs['writer'])
+            : undefined
+        },
+        get merger() {
+          return role === 'merger' && getOctokit
+            ? (getOctokit(env.MERGE_TOKEN) as Inputs['merger'])
+            : undefined
+        },
+      }),
+      0,
+    )
+  }
 }
 
 async function runEvaluateWrapper(fake: Fake, outputFile: string) {
@@ -813,7 +733,6 @@ async function runEvaluateWrapper(fake: Fake, outputFile: string) {
     fake.github,
     { repo, payload: { inputs: { pr: '7' } } },
     commands,
-    active.load,
     undefined,
     context,
   )
@@ -848,7 +767,6 @@ async function runMergeWrapper(
     fake.github,
     { repo, payload: {} },
     commands,
-    active.load,
     (credential) => {
       assert.equal(credential, appCredential, 'Merge step must use the App credential')
       return fake.merger
@@ -866,11 +784,6 @@ function runFinalStep(evaluateUnreadable: string[], mergeUnreadable: string | un
     merge: { outputs: { unreadable: mergeUnreadable ?? '' } },
   }
   const result = Bun.spawnSync(['bash', '-e', '-c', step.run], { env: stepEnv(step, { steps }) })
-  record('step-status', {
-    status: result.exitCode === 0 ? 'success' : 'failure',
-    stdout: result.stdout.toString(),
-    stderr: result.stderr.toString(),
-  })
   return result
 }
 
@@ -896,7 +809,6 @@ function runSummary(
     })
     assert.equal(result.exitCode, 0, result.stderr.toString())
     const summary = readFileSync(summaryFile, 'utf8')
-    record('summary', { summary, status: 'success' })
     return summary
   } finally {
     directory.dispose()
@@ -1404,7 +1316,6 @@ test('the shipped Evaluate wrapper executes against the strict fake and returns 
     fake.github,
     { repo, payload: { inputs: { pr: '7' } } },
     commands,
-    active.load,
     undefined,
     mergeDispatchContext().context,
   )
@@ -1858,7 +1769,6 @@ test('land rechecks draft, closed, retargeted, conflicted and still-computing ca
   const delays: Array<number | undefined> = []
   globalThis.setTimeout = ((callback: () => void, delay?: number) => {
     delays.push(delay)
-    record('mergeability-delay', { milliseconds: delay })
     queueMicrotask(callback)
   }) as unknown as typeof setTimeout
   try {
@@ -2592,7 +2502,7 @@ function fixtureCredential(
     file === WORKFLOW
       ? ['contents', 'pull-requests', 'checks', 'actions', 'statuses', 'issues']
       : ['contents', 'pull-requests', 'issues']
-  if (file === DEPS_WORKFLOW && active.runtime === 'bun') names.push('actions')
+  if (file === DEPS_WORKFLOW) names.push('actions')
   assert.deepEqual(
     effectivePermissions(file, job),
     Object.fromEntries(names.map((name) => [name, 'read'])),
@@ -2619,7 +2529,6 @@ const setupNodePin = 'actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c
 const runtimeSetup = (step: GateStep) => step.uses === setupBunPin || step.uses === setupNodePin
 
 function assertRuntimeSetup(job: GateJob) {
-  if (active.runtime === 'cjs') return
   const setup = job.steps.filter(runtimeSetup)
   const gates = job.steps.filter((step) => stepSource(step))
   assert.equal(setup.length, 1, 'one pinned Bun setup for each gate job')
@@ -2749,7 +2658,6 @@ function workflowValue(
   )
     .evaluate()
     .coerceString()
-  record('workflow-expression', { expression: body, result, guard, cancelled })
   return result
 }
 
@@ -2876,7 +2784,6 @@ async function runShipped(
     },
     { eventName: input.eventName, repo, runId: 99, payload: input.payload },
     commands,
-    active.load,
     input.writer,
     workflowContext,
   )
@@ -4024,11 +3931,6 @@ test('prioritized unadmitted dispatch candidate does not hide admitted quality v
   assert.ok(fake.calls.includes(`checks:${OTHER}`))
 })
 
-test(
-  'pinned Octokit fixtures cover Link, list envelopes, terminal 409, partial GraphQL errors and response media',
-  checkTransportFixtures,
-)
-
 test('partial GraphQL evidence and direct receipt-page 409 both fail closed before quality', async () => {
   for (const transport of ['graphql partial data', 'direct 409']) {
     const fake = new Fake()
@@ -4293,7 +4195,6 @@ function depsFixture(directory: string) {
       guardResult === undefined ? 'skipped' : guardResult.exitCode === 0 ? 'success' : 'failure'
     const result =
       outcome === 'failure' && jobs.evaluate['continue-on-error'] === true ? 'success' : outcome
-    record('job-result', { job: 'evaluate', outcome, result })
     return declaredNeeds(jobs[job], {
       capture: { result: 'success', outputs: jobOutputs('capture', steps) },
       evaluate: {
@@ -4496,7 +4397,7 @@ test('shipped Dependabot guard passes immutable argv and writes complete result 
     assert.deepEqual(result.argv, [
       '--no-env-file',
       '--config=config/kit/bunfig.gates.toml',
-      ...(active.runtime === 'bun' ? ['--no-install'] : []),
+      '--no-install',
       'scripts/kit/check-deps-guard.ts',
       '--pr-evaluate',
       '--repo',
@@ -4778,56 +4679,34 @@ candidateTest(
   },
 )
 
-test('baseline archives and blob lookups ignore Git replacement refs', async () => {
-  assertBaselineIgnoresReplaceRefs()
-})
-
-test(
-  'canonical traces distinguish nullish values, binary content and structured errors',
-  assertTraceCanonicalization,
-)
-
 test('guard file-command journal preserves repeated writes across the actual process boundary', async () => {
   assertGuardJournalIsolation()
 })
 
-test('shipped github-script clients keep pinned zero-retry behavior for both workflow roles', async () => {
-  const pin = 'actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3'
+test('shipped gate commands replace github-script clients for both workflow roles', async () => {
   const steps = [WORKFLOW, DEPS_WORKFLOW].flatMap((workflow) =>
     Object.values(workflowJobs(workflow)).flatMap(({ steps }) => steps),
   )
   const actions = steps.filter((step) => step.uses?.startsWith('actions/github-script@'))
-  if (active.runtime === 'bun') {
-    assert.deepEqual(actions, [])
-    assert.deepEqual(
-      steps
-        .flatMap(({ run }) =>
-          run && literalGateCommand(run) ? [literalGateCommand(run)?.command] : [],
-        )
-        .sort(),
-      [
-        'deps-capture',
-        'deps-config',
-        'deps-evaluate',
-        'deps-publish',
-        'deps-withdraw-failed',
-        'evaluate',
-        'land',
-        'preflight',
-        'reconcile-reviewed',
-      ],
-    )
-    return
-  }
-  assert.equal(actions.length, 8)
-  for (const step of actions) {
-    assert.equal(step.uses, pin)
-    assert.equal(
-      Number(step.with?.retries ?? 0),
-      0,
-      `${step.name ?? step.id}: retries must remain disabled`,
-    )
-  }
+  assert.deepEqual(actions, [])
+  assert.deepEqual(
+    steps
+      .flatMap(({ run }) =>
+        run && literalGateCommand(run) ? [literalGateCommand(run)?.command] : [],
+      )
+      .sort(),
+    [
+      'deps-capture',
+      'deps-config',
+      'deps-evaluate',
+      'deps-publish',
+      'deps-withdraw-failed',
+      'evaluate',
+      'land',
+      'preflight',
+      'reconcile-reviewed',
+    ],
+  )
 })
 
 test('base and head declaration reads overlap before the deferred base response settles', async () => {
@@ -4869,10 +4748,7 @@ test('always merge summary reports real queue and unreadable outputs on success,
       merge: { outputs: merged },
     }
     const configured = `## Merge on Green\n\n- **kit-ci:** App ID configured\n- Candidates: \`${evaluated.to_merge}\`\n- Held, unreadable: evaluate=\`${evaluated.unreadable}\` merge=\`${merged.unreadable}\`\n`
-    const hints =
-      active.runtime === 'bun'
-        ? '- Reviewed hints: candidates=`[]`, token=not run, reconciliation=not run\n'
-        : ''
+    const hints = '- Reviewed hints: candidates=`[]`, token=not run, reconciliation=not run\n'
     assert.equal(runSummary(steps, true), configured + hints)
     assert.equal(runSummary(steps, true, false, true), configured + hints)
     assert.equal(
@@ -5037,15 +4913,9 @@ candidateTest(
         assert.deepEqual(triggers.issue_comment, { types: ['created'] })
         assert.deepEqual(dependencyNames(config.jobs['merge-on-green']), ['preflight'])
       }
-      record('workflow-bindings', {
-        file,
-        triggers: triggerInventory(config.on),
-        env: envInventory(config.env),
-      })
-      for (const [name, job] of Object.entries(workflowJobs(file))) {
+      for (const job of Object.values(workflowJobs(file))) {
         assertRuntimeSetup(job)
         const inventory = jobBindingInventory(file, job)
-        record('workflow-job-bindings', { file, job: name, inventory })
         for (const [, pinnedAction] of inventory.actionPins)
           assert.match(pinnedAction ?? '', /@[a-f0-9]{40}$/, 'workflow action must be pinned')
       }
@@ -5097,172 +4967,6 @@ test('a prioritised conflicted PR logs the initial eligibility reason and does n
   assert.deepEqual(fake.merges, [])
 })
 
-async function executeCase(set: typeof current, run: () => Promise<void>) {
-  active = set
-  const trace = beginTrace()
-  try {
-    await run()
-    record('case-status', { status: 'passed' })
-    return { trace }
-  } catch (error) {
-    record('case-status', { status: 'failed', error })
-    return { trace, error }
-  }
-}
-
-function pinnedNonCallEntry(entry: Trace[number]): Trace[number] | undefined {
-  if (entry.event === 'output' && entry.name === 'stale_reviewed') return undefined
-  if (entry.event === 'summary' && typeof entry.summary === 'string') {
-    return {
-      ...entry,
-      summary: entry.summary.replace(
-        /- Reviewed hints: candidates=`\[\]`, token=not run, reconciliation=not run\n$/,
-        '',
-      ),
-    }
-  }
-  const { expression, ...outcome } = entry
-  if (
-    entry.event === 'workflow-expression' &&
-    typeof expression === 'string' &&
-    ((expression.includes('needs.preflight.result') && expression.includes('github.event_name')) ||
-      expression.includes("needs.capture.outputs.snapshot != ''") ||
-      expression.includes("needs.capture.outputs.enabled == 'true'"))
-  ) {
-    return outcome
-  }
-  return entry
-}
-
-function pinnedCallEntry(entry: Trace[number], callId: number | undefined): Trace[number] {
-  if (entry.event !== 'decision' || !entry.result) return { ...entry, callId }
-  if (entry.method === 'evaluate') {
-    const { staleReviewed: _cleanup, ...result } = entry.result as Record<string, unknown>
-    return { ...entry, callId, result }
-  }
-  if (entry.method === 'readAuthorization') {
-    const { createdAt: _historyTime, ...result } = entry.result as Record<string, unknown>
-    return { ...entry, callId, result }
-  }
-  return { ...entry, callId }
-}
-
-function isReviewedHistoryCall({ method, args }: Trace[number]) {
-  return (
-    method === 'graphql' &&
-    Array.isArray(args) &&
-    Array.isArray(args[1]) &&
-    /\bquery MergeGateReviewedHistory\b/.test(String(args[1][0]))
-  )
-}
-
-function finalReviewedRead(trace: Trace, historyIndex: number, historyCallId: number) {
-  // Match only the new GET immediately between the completed history query and
-  // the merge of the very same PR. Leave unrelated and interleaved calls intact.
-  const history = trace[historyIndex + 1]
-  const read = trace[historyIndex + 2]
-  const readReply = trace[historyIndex + 3]
-  const merge = trace[historyIndex + 4]
-  if (
-    history?.callId !== historyCallId ||
-    history.phase !== 'settle' ||
-    !Object.hasOwn(history, 'result') ||
-    read?.role !== 'read' ||
-    read.method !== 'rest.pulls.get' ||
-    read.phase !== 'invoke' ||
-    typeof read.callId !== 'number' ||
-    readReply?.callId !== read.callId ||
-    readReply.phase !== 'settle' ||
-    !Object.hasOwn(readReply, 'result') ||
-    merge?.role !== 'merger' ||
-    merge.method !== 'rest.pulls.merge' ||
-    merge.phase !== 'invoke'
-  ) {
-    return
-  }
-
-  const [, [mergeInput]] = merge.args as ['array', Record<string, unknown>[]]
-  const { merge_method: _method, sha: _head, ...pull } = mergeInput
-  return isDeepStrictEqual(read.args, ['array', [pull]]) ? read.callId : undefined
-}
-
-function pinnedComparisonTrace(trace: Trace): Trace {
-  // New reviewed history and the final GET have dedicated cases below. Keep all
-  // other ordered transport, decision, output, and logging comparisons intact.
-  const callIds = new Map<number, number>()
-  const reviewedOnlyCalls = new Set<number>()
-  const projected: Trace = []
-  for (const [index, entry] of trace.entries()) {
-    const { callId } = entry
-    if (typeof callId !== 'number') {
-      const nonCall = pinnedNonCallEntry(entry)
-      if (nonCall) projected.push(nonCall)
-      continue
-    }
-    if (isReviewedHistoryCall(entry)) {
-      reviewedOnlyCalls.add(callId)
-      reviewedOnlyCalls.add(finalReviewedRead(trace, index, callId) ?? callId)
-      continue
-    }
-    if (reviewedOnlyCalls.has(callId)) continue
-    if (entry.phase === 'invoke') callIds.set(callId, projected.length + 1)
-    projected.push(pinnedCallEntry(entry, callIds.get(callId)))
-  }
-  return projected
-}
-
-function pinnedCandidateTrace(name: string, trace: Trace): Trace {
-  switch (name) {
-    case 'scope changes during authorization hold before quality':
-      // The refreshed PR and receipt scopes now disagree explicitly. Keep the
-      // hold at the same point in the trace and compare all reads unchanged.
-      return trace.map((entry) =>
-        entry.event === 'info' &&
-        entry.message === `${prTag(7)}: authorization held (head changed) — skip.`
-          ? {
-              ...entry,
-              message: `${prTag(7)}: authorization held (authorization scope mismatch) — skip.`,
-            }
-          : entry,
-      )
-    case 'always merge summary reports real queue and unreadable outputs on success, failure and cancellation': {
-      const newBindings = {
-        'steps.evaluate.outputs.stale_reviewed': true,
-        'steps.hints_app.outcome': true,
-        'steps.reconcile.outcome': true,
-      }
-      return trace.filter(
-        (entry) =>
-          entry.event !== 'workflow-expression' ||
-          entry.guard !== false ||
-          entry.result !== '' ||
-          typeof entry.expression !== 'string' ||
-          !Object.hasOwn(newBindings, entry.expression),
-      )
-    }
-    default:
-      return trace
-  }
-}
-
-function compareTrace(name: string, expected: Trace, actual: Trace) {
-  const baseline = pinnedComparisonTrace(expected)
-  const candidate = pinnedComparisonTrace(pinnedCandidateTrace(name, actual))
-  const limit = Math.max(baseline.length, candidate.length)
-  for (let index = 0; index < limit; index++) {
-    if (!isDeepStrictEqual(candidate[index], baseline[index])) {
-      assert.deepEqual(
-        candidate[index],
-        baseline[index],
-        `trace event ${index + 1} (actual checkout vs expected pinned CJS)`,
-      )
-    }
-  }
-}
-
-const caseIds = cases.map(([id]) => id)
-assert.deepEqual(caseIds, frozenCases, 'pinned CJS case inventory lost or reordered a frozen case')
-
 test('independently produced omp-build v1 grant lands only while canonical and current', async () => {
   const {
     comments: [grant, withdrawal],
@@ -5292,7 +4996,6 @@ test('independently produced omp-build v1 grant lands only while canonical and c
   }
 })
 
-const firstCandidateOnlyCase = cases.length
 cases.push(...candidateCases)
 test('candidate HTTP client replays pinned github-script wire and refuses cross-origin Link', async () => {
   await checkWireReplay()
@@ -5507,8 +5210,22 @@ test('reviewed landing rechecks the PR after lifecycle history without reading t
       return response
     }) as typeof graphql
 
-    const trace = recordedTrace()
-    const start = trace.length
+    const events: string[] = []
+    const get = fake.github.rest.pulls.get
+    fake.github.rest.pulls.get = async (...args) => {
+      events.push('pulls.get')
+      return get(...args)
+    }
+    const query = fake.github.graphql
+    fake.github.graphql = (async (...args: Parameters<typeof query>) => {
+      if (/\bquery MergeGateReviewedHistory\b/.test(args[0])) events.push('reviewed history')
+      return query(...args)
+    }) as typeof query
+    const merge = fake.merger.rest.pulls.merge
+    fake.merger.rest.pulls.merge = async (...args) => {
+      events.push('merge')
+      return merge(...args)
+    }
     const log = core()
     const result = await land({
       github: fake.github,
@@ -5518,19 +5235,13 @@ test('reviewed landing rechecks the PR after lifecycle history without reading t
       core: log,
       policy,
     })
-    const api = trace.slice(start).filter((entry) => entry.event === 'api')
-    const history = api.findIndex(isReviewedHistoryCall)
+    const history = events.indexOf('reviewed history')
     assert.notEqual(history, -1, 'landing must prove reviewed lifecycle history')
-    assert.deepEqual(
-      api.slice(history).map(({ method, phase }) => `${method}:${phase}`),
-      [
-        'graphql:invoke',
-        'graphql:settle',
-        'rest.pulls.get:invoke',
-        'rest.pulls.get:settle',
-        ...(retarget ? [] : ['rest.pulls.merge:invoke', 'rest.pulls.merge:settle']),
-      ],
-    )
+    assert.deepEqual(events.slice(history), [
+      'reviewed history',
+      'pulls.get',
+      ...(retarget ? [] : ['merge']),
+    ])
     assert.deepEqual(result, { stale: [], unreadable: [] })
     assert.deepEqual(fake.merges, retarget ? [] : [{ number: 7, sha: HEAD }])
     assert.deepEqual(
@@ -6329,39 +6040,19 @@ test('a staging-base PR whose grant names another head is held at evaluation and
 
 assert.equal(new Set(cases.map(([id]) => id)).size, cases.length, 'duplicate merge-gate case ID')
 
-const compare = process.argv.includes('--compare')
-const tracePath = process.argv.find((arg) => arg.startsWith('--trace='))?.slice('--trace='.length)
-const archive = compare ? exportBaseline(ROOT) : undefined
-const traces: Record<string, Trace> = Object.create(null)
 let failed = 0
-try {
-  const baseline = archive ? implementation(archive.path, 'cjs') : undefined
-  fixtureReceipt = baseline?.receipt ?? current.receipt
-  PREFIX = fixtureReceipt.PREFIX
-  for (const [index, [name, runCase]] of cases.entries()) {
-    try {
-      const expected =
-        baseline && index < firstCandidateOnlyCase
-          ? await executeCase(baseline, runCase)
-          : undefined
-      if (expected && 'error' in expected) throw expected.error
-      const actual = await executeCase(current, runCase)
-      if (tracePath) traces[name] = actual.trace
-      if (expected) compareTrace(name, expected.trace, actual.trace)
-      if ('error' in actual) throw actual.error
-      console.log(`PASS: ${name}`)
-    } catch (error) {
-      failed++
-      console.error(`FAIL: ${name}\n${error instanceof Error ? error.stack : String(error)}`)
-    }
+for (const [name, runCase] of cases) {
+  try {
+    await runCase()
+    console.log(`PASS: ${name}`)
+  } catch (error) {
+    failed++
+    console.error(`FAIL: ${name}\n${error instanceof Error ? error.stack : String(error)}`)
   }
-  if (tracePath) writeFileSync(tracePath, `${JSON.stringify(traces, null, 2)}\n`)
-} finally {
-  archive?.dispose()
 }
 console.log(
   failed === 0
-    ? `test-merge-gate: OK (${cases.length} cases${compare ? `: ${firstCandidateOnlyCase} paired, ${cases.length - firstCandidateOnlyCase} candidate-only` : ''})`
+    ? `test-merge-gate: OK (${cases.length} cases)`
     : `test-merge-gate: ${failed}/${cases.length} FAILED`,
 )
 process.exit(failed === 0 ? 0 : 1)
