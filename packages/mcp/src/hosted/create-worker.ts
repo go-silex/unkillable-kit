@@ -1,6 +1,7 @@
 import type { HostedDispatch, HostedDispatchOptions } from '@kit/auth/hosted-dispatch'
 import type { EdgeFastMCP } from 'fastmcp/edge'
 import type { McpIdentity } from '../identity'
+import type { HostedEdgeTool } from './edge-tool-annotations'
 import {
   type ConsentPolicy,
   type ConsentPresentation,
@@ -25,6 +26,10 @@ export type HostedMcpWorker<Env extends HostedMcpEnv> = {
 /** In-process access to declared App operations, scoped to this MCP request. */
 export type HostedToolDispatch = Pick<HostedDispatch, 'fetch'>
 
+interface HostedRegistrationServer extends EdgeFastMCP {
+  addTool<T>(tool: HostedEdgeTool<T>): this
+}
+
 export type HostedMcpWorkerOptions<
   Env extends HostedMcpEnv,
   AppEnv extends { Bindings: Env } = { Bindings: Env },
@@ -33,7 +38,7 @@ export type HostedMcpWorkerOptions<
   version?: string
   /** Called after grant admission; `env` excludes OAUTH_PROVIDER. */
   register: (
-    server: EdgeFastMCP,
+    server: HostedRegistrationServer,
     call: { identity: McpIdentity; env: Env; dispatch?: HostedToolDispatch },
   ) => void
   /** Deny-only admission for an existing OAuth grant. The environment excludes OAUTH_PROVIDER. */
