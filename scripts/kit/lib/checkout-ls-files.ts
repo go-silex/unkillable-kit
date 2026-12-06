@@ -12,15 +12,20 @@ import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 
 export type CheckoutLsFilesOptions = {
-  /** When true, include `--others --exclude-standard` (untracked, not ignored). */
-  untracked?: boolean
+  /**
+   * When true, include `--others --exclude-standard`.
+   * Pass `{ excludePerDirectory: '.gitignore' }` for banlist's narrower ignore rules.
+   */
+  untracked?: boolean | { excludePerDirectory: string }
   /** Optional pathspecs after `--`. */
   pathspecs?: readonly string[]
+  /** Git binary for the HEAD probe: the one that runs the listing, with the same `env`. */
+  git?: string
 }
 
 /** True when `root` has a commit (so `--with-tree=HEAD` is valid). */
-function headTreeExists(root: string, env: NodeJS.ProcessEnv = process.env): boolean {
-  const result = spawnSync('git', ['rev-parse', '--verify', '--quiet', 'HEAD^{tree}'], {
+function headTreeExists(root: string, git: string, env: NodeJS.ProcessEnv): boolean {
+  const result = spawnSync(git, ['rev-parse', '--verify', '--quiet', 'HEAD^{tree}'], {
     cwd: root,
     env,
     encoding: 'utf8',
@@ -38,8 +43,10 @@ export function checkoutLsFilesArgs(
   env: NodeJS.ProcessEnv = process.env,
 ): string[] {
   const args = ['ls-files', '-z', '--cached']
-  if (options.untracked) args.push('--others', '--exclude-standard')
-  if (headTreeExists(root, env)) args.push('--with-tree=HEAD')
+  if (options.untracked === true) args.push('--others', '--exclude-standard')
+  else if (options.untracked)
+    args.push('--others', `--exclude-per-directory=${options.untracked.excludePerDirectory}`)
+  if (headTreeExists(root, options.git ?? 'git', env)) args.push('--with-tree=HEAD')
   if (options.pathspecs?.length) args.push('--', ...options.pathspecs)
   return args
 }

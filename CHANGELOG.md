@@ -7,8 +7,8 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 ### Local gates
 
 - Gate scanners that list the Git checkout (`tsconfig-orphans`, `qualified-refs`, Kit App
-  leftover detection, and import-boundary) share `checkoutLsFilesArgs`, which keeps HEAD
-  entries while a removal is only staged, closing the gap left after
+  leftover detection, import-boundary, and banlist) share `checkoutLsFilesArgs`, which keeps
+  HEAD entries while a removal is only staged, closing the gap left after
   go-silex/unkillable-kit#392 (go-silex/unkillable-kit#394).
 
 ### Root
