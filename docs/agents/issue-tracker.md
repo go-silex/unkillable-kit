@@ -96,7 +96,13 @@ the issue title, or a spec file.
 | ------------- | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `size:S`      | S      | No SC→Test matrix in the PR body; no decision brief.                                                                                                                         |
 | `size:F-lite` | F-lite | SC→Test matrix required in the PR body; `/feature` writes a decision brief (what, why, chosen solution, pros, cons, rejected alternatives) into the issue before publishing. |
-| `size:F-full` | F-full | Same as F-lite, with the full review panel.                                                                                                                                  |
+| `size:F-full` | F-full | Same as F-lite; native `/feature` uses the full review panel.                                                                                                                |
+
+For the manual delivery path, F-lite has one independent general reviewer. F-full has the same
+general reviewer requirement plus one independent reviewer targeted to each affected risk axis:
+authentication and authorization, organization isolation, migrations, and external effects
+(real sends, payments, production). Subsequent rounds use the same reviewers on the delta.
+A panel without a triggered axis lengthens review rounds without adding coverage.
 
 No `size:` label → τ = `F-lite`, and say so out loud: a silent default is the failure
 `issue-triage` exists to prevent. The tier is derived from the body by the κ rubric in

@@ -487,10 +487,18 @@ Only existing users can sign in. Accounts link by the same email. An unverified
 user who has never signed in (no linked account and no session) may link on first
 sign-in only when public sign-up is disabled; Google then verifies the local
 email. Otherwise the local email must already be verified. Linking is email-based,
-so a pending password-reset or invitation token sent to that address still works
-after the link, under the same ownership model as magic link. Inactive accounts
-cannot open a session. Provider tokens are discarded before account persistence
-and are not logged.
+under the same ownership model as magic link. Inactive accounts cannot open a
+session. Provider tokens are discarded before account persistence and are not
+logged.
+
+With public sign-up disabled, the Kit assumes the App created every User for the
+person who controls its address. A User with `emailVerified: false` and no
+account or session can therefore be claimed on first Google sign-in by the Google
+owner of that address: `emailVerified: false` does not keep a User from signing
+in. Mark a User that must not sign in yet as disabled. Google linking does not
+invalidate a still-valid password-setting token, including one sent in a welcome
+invitation. Send these tokens only to the User's address, never through a screen
+or channel an inviter or administrator can read.
 
 The App owns the sign-in button and must pass its login page as Better Auth's
 `errorCallbackURL` when starting sign-in. Also configure the top-level

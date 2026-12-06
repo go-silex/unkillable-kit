@@ -40,7 +40,12 @@ Product clone → read `docs/product/AGENTS.md` when present and work in product
 
 ## Root gate
 
-Run applicable root gates before push; `package.json` owns commands and `validate:full` checks the current tree. Run scoped tooling self-tests when applicable. CI is a guardrail, not the primary debugging loop. Gate selection and merge protection limits → [testing operations](docs/kit/testing/ops-model.md).
+During iteration, run targeted tests for changed files and their consumers. With Lefthook installed,
+a ref-updating push reaching the validator runs `validate:full` once and `validate:tooling` when
+selected; let the hook run those gates instead of repeating them manually. A deletion-only push
+runs neither lane. Run gates outside the hook manually, such as a derivative's
+`scripts/product/validate.sh`. CI remains the final guardrail. Gate selection and merge protection
+limits → [testing operations](docs/kit/testing/ops-model.md).
 
 ## Conditional reading
 
