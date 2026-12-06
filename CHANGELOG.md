@@ -6,8 +6,9 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ### Local gates
 
-- Product file-length and folder-size exemption paths must exist (file or directory);
-  a row for a deleted path fails closed instead of staying green forever.
+- **Product action:** Remove entries targeting missing files or directories from
+  `config/product/file_exemptions.txt` and `config/product/folder_exemptions.txt` before
+  upgrading. The gates reject stale exemption paths and report them.
 
 ### Root
 
