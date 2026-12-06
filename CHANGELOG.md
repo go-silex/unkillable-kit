@@ -4,6 +4,8 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+## unkillable-kit/v0.29.0 — 2026-12-06
+
 ### Root
 
 - **Product action:** If an enrolled Better Auth App has a Wrangler configuration that does not
