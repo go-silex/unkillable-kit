@@ -59,45 +59,18 @@ function checkComplexity(complexity: unknown, errors: string[]) {
   }
 }
 
-function pinnedBiomeVersion(): string {
-  const packageJson = join(kitRoot, 'package.json')
-  const { devDependencies, dependencies } = JSON.parse(readFileSync(packageJson, 'utf8')) as {
-    devDependencies?: Record<string, string>
-    dependencies?: Record<string, string>
-  }
-  const pinned = devDependencies?.['@biomejs/biome'] ?? dependencies?.['@biomejs/biome']
-  assert.ok(
-    typeof pinned === 'string' && /^\d+\.\d+\.\d+$/.test(pinned),
-    `@biomejs/biome must be an exact version in package.json, got ${show(pinned)}`,
-  )
-  const installed = JSON.parse(
-    readFileSync(join(kitRoot, 'node_modules/@biomejs/biome/package.json'), 'utf8'),
-  ) as { version?: unknown }
-  assert.equal(
-    installed.version,
-    pinned,
-    `installed @biomejs/biome is ${show(installed.version)}, want package.json pin ${pinned}`,
-  )
-  return pinned
-}
+// The npm package ships the schema of the installed Biome, so a version bump cannot leave it stale.
+const localSchema = './node_modules/@biomejs/biome/configuration_schema.json'
 
-function assertSchemaMatchesPin(schema: unknown, pinned: string, errors: string[]) {
-  if (typeof schema !== 'string') {
-    errors.push(`$schema is ${show(schema)}, want a Biome schema URL`)
-    return
-  }
-  const match = /^https:\/\/biomejs\.dev\/schemas\/(\d+\.\d+\.\d+)\/schema\.json$/.exec(schema)
-  if (!match) {
+function assertLocalSchema(schema: unknown, errors: string[]) {
+  if (schema !== localSchema) {
     errors.push(
-      `$schema is ${show(schema)}, want https://biomejs.dev/schemas/<version>/schema.json matching the pinned @biomejs/biome`,
+      `$schema is ${show(schema)}, want ${show(localSchema)}: a versioned schema URL goes stale on every Biome bump`,
     )
     return
   }
-  if (match[1] !== pinned) {
-    errors.push(
-      `$schema version is ${match[1]}, want ${pinned} (the pinned @biomejs/biome). Update biome.json when bumping Biome.`,
-    )
-  }
+  if (!statSync(join(kitRoot, localSchema), { throwIfNoEntry: false })?.isFile())
+    errors.push(`$schema ${localSchema} is missing from the installed @biomejs/biome`)
 }
 
 function assertConfig() {
@@ -111,15 +84,7 @@ function assertConfig() {
     rules !== null && typeof rules === 'object' && !Array.isArray(rules),
     'Biome rules must be an object',
   )
-  const {
-    suspicious,
-    complexity,
-    nursery,
-  }: {
-    suspicious?: unknown
-    complexity?: unknown
-    nursery?: unknown
-  } = rules as {
+  const { suspicious, complexity, nursery } = rules as {
     suspicious?: unknown
     complexity?: unknown
     nursery?: unknown
@@ -133,8 +98,7 @@ function assertConfig() {
     anyLevel = 'noExplicitAny' in suspicious ? suspicious.noExplicitAny : undefined
   }
   const errors: string[] = []
-  const pinned = pinnedBiomeVersion()
-  assertSchemaMatchesPin(parsed.$schema, pinned, errors)
+  assertLocalSchema(parsed.$schema, errors)
   if (anyLevel !== 'error') errors.push(`noExplicitAny is ${show(anyLevel)}, want error`)
   checkComplexity(complexity, errors)
   if (nursery != null)

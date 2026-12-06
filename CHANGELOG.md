@@ -6,8 +6,9 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ### Local gates
 
-- `test:biome-strict` requires `biome.json` `$schema` to match the exact `@biomejs/biome`
-  version in `package.json`, so a Biome bump cannot leave the schema URL behind
+- `biome.json` `$schema` names the schema shipped in the installed `@biomejs/biome`
+  (`./node_modules/@biomejs/biome/configuration_schema.json`), so a Biome bump cannot leave it
+  behind; `test:biome-strict` refuses any other value, a versioned schema URL included
   (go-silex/unkillable-kit#408).
 
 ### Root
