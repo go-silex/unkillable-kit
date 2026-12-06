@@ -1,6 +1,6 @@
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, isAbsolute, relative, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, relative, resolve } from 'node:path'
 import {
   type BindingPattern,
   type BindingRestElement,
@@ -28,6 +28,7 @@ export type WorkerTarget = {
   noBundle?: boolean
   assets?: true
 }
+export type EnrolledWorkerTarget = WorkerTarget & { nonIssuer: boolean }
 type WorkerConfig = {
   main?: unknown
   base_dir?: string
@@ -292,15 +293,45 @@ function reachesAdapter(
   return false
 }
 
-export function verifyWorkerWiring(app: string, composition: string) {
-  const parsed = new Map<string, { sources: string[]; callsAdapter: boolean }>()
+const nonIssuerField = 'kitBetterAuthNonIssuers'
+
+function declaredNonIssuers(targets: readonly WorkerTarget[], value: unknown) {
+  const declared = new Set<string>()
+  if (value === undefined) return declared
+  const field = nonIssuerField
+  if (!Array.isArray(value))
+    throw new Error(`${field} must be an array of App-root Wrangler filenames`)
+  const configs = new Set(targets.map(({ config }) => basename(config)))
+  for (const name of value) {
+    if (typeof name !== 'string')
+      throw new Error(`${field} must be an array of App-root Wrangler filenames`)
+    if (!configs.has(name))
+      throw new Error(`${field} must name an existing App-root Wrangler config: ${name}`)
+    if (declared.has(name)) throw new Error(`${field} lists ${name} more than once`)
+    declared.add(name)
+  }
+  if (declared.size === configs.size)
+    throw new Error(`${field} must leave at least one Better Auth issuer config`)
+  return declared
+}
+
+export function verifyWorkerWiring(
+  app: string,
+  composition: string,
+  nonIssuerConfigs: unknown,
+): EnrolledWorkerTarget[] {
   const targets = workerEntrypoints(app)
-  for (const { entry } of targets) {
-    if (!reachesAdapter(app, entry, composition, parsed)) {
+  const declared = declaredNonIssuers(targets, nonIssuerConfigs)
+
+  const parsed = new Map<string, { sources: string[]; callsAdapter: boolean }>()
+  return targets.map((target) => {
+    const nonIssuer = declared.has(basename(target.config))
+    if (!(nonIssuer || reachesAdapter(app, target.entry, composition, parsed))) {
+      const label = `${relative(app, target.config)}${target.env ? ` --env ${target.env}` : ''}`
       throw new Error(
-        `Wrangler main ${relative(app, entry)} does not reach a runtime call to createBetterAuth imported directly from ${relative(app, composition)}`,
+        `Wrangler main ${relative(app, target.entry)} does not reach a runtime call to createBetterAuth imported directly from ${relative(app, composition)} (${label}); declare Workers that do not mount Better Auth in ${nonIssuerField}`,
       )
     }
-  }
-  return targets
+    return { ...target, nonIssuer }
+  })
 }

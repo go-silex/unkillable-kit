@@ -233,19 +233,20 @@ a staging-train or edit `staging-pin.yml`.
 
 ### Better Auth mount
 
-The contract for mounting Better Auth on a Product Worker. `createBetterAuth` pins Better Auth's own limiter off, including plugin rules: a mount that skips this contract has no limiter.
+`createBetterAuth` disables Better Auth's own limiter, including plugin rules. Follow this contract to limit the mount.
+For enrolled Apps with non-issuer targets, see the [Root release-target proof](./playbooks/migrate-request-authorization.md#non-issuer-release-targets).
 
-1. **Schema sets `core,audit`:** fresh sync includes both. If `audit` is absent, [sync Kit schema](./kit-schema-sync.md#happy-path-greenfield) with `--modules core,audit` plus every recorded set. Apply the resulting migrations before mounting. Without `rate_limit_buckets` (shipped in `audit`), every non-exempt Better Auth request fails closed with a 500.
-2. **One route: org deny, Kit throttle, handler.** On `/api/auth/*`, test `isBaOrganizationRoute(pathname)` from `@kit/auth` on the raw pathname first; return 404 before charging. It denies every path under `/api/auth/organization/`, including future routes. ADR-0003 D10: those routes skip the Kit role ceiling, org-status check and audit; Kit organization APIs replace them. Then call `throttleBetterAuthRequest(db, { request, ip, sessionId })` from `@kit/auth/repos/ba-throttle`, then `auth.handler(c.req.raw)`. Reference: `apps/example-api/src/routes/auth.ts`.
+1. **Schema sets `core,audit`:** fresh sync includes both. If `audit` is absent, [sync Kit schema](./kit-schema-sync.md#happy-path-greenfield) with `--modules core,audit` plus every recorded set. Apply migrations before mounting. Without `rate_limit_buckets` (`audit`), non-exempt Better Auth requests fail closed with a 500.
+2. **One route: org deny, Kit throttle, handler.** On `/api/auth/*`, run `isBaOrganizationRoute(pathname)` from `@kit/auth` on the raw pathname; return 404 before charging. It guards all `/api/auth/organization/` paths, including future ones. They bypass the Kit role ceiling, Organization status check and audit; use Kit Organization APIs (ADR-0003 D10). Then call `throttleBetterAuthRequest(db, { request, ip, sessionId })` from `@kit/auth/repos/ba-throttle`, then `auth.handler(c.req.raw)`. See `apps/example-api/src/routes/auth.ts`.
 3. **Inputs:**
-   - `request` is `c.req.raw`. The throttle routes on its raw pathname and reads the body from a clone.
-   - `ip` is `clientIp(c.req)` from `@kit/auth/repos/rate-limit`, passed as returned (`string | null`). Never template it, default it or read another header.
-   - `sessionId` is a callback, `async () => { const session = await auth.api.getSession({ headers: c.req.raw.headers, query: { disableRefresh: true } }); return session?.session.id ?? null }`. It returns the verified session id. It never returns the account id, the session token or a stub: a constant drops the session bucket. `disableRefresh` leaves the session refresh to Better Auth.
-4. **No side door:** `auth.fetch`, direct `auth.api.*` calls and any other Better Auth mount do not themselves spend a budget. A product route never sends caller input directly to `auth.api.*` or `auth.fetch`. A server read with the request's own headers (`getSession`, as the throttle and the session port do) is allowed.
-5. **Kit lists and limits:** deny by default covers the address bucket. The e-mail and session-ending sets are kit lists, so a plugin endpoint that names an account by e-mail needs a kit PR. Limits are kit constants (`BA_THROTTLE_LIMIT`, `BA_THROTTLE_WINDOW_MS`): tighten them through a kit PR, or in front with a Cloudflare edge rule.
+   - `request` is `c.req.raw`. The throttle routes on the raw pathname and reads a body clone.
+   - `ip` is `clientIp(c.req)` from `@kit/auth/repos/rate-limit`, passed as returned (`string | null`): never template or default it, or read another header.
+   - `sessionId` is `async () => { const session = await auth.api.getSession({ headers: c.req.raw.headers, query: { disableRefresh: true } }); return session?.session.id ?? null }`. Return the verified session id, never the account id, session token or a stub: a constant drops the session bucket. `disableRefresh` leaves session refresh to Better Auth.
+4. **No side door:** `auth.fetch`, direct `auth.api.*` calls and other Better Auth mounts do not themselves spend a budget. A product route never sends caller input directly to `auth.api.*` or `auth.fetch`. A server read with the request's own headers (`getSession`, as the throttle and session port do) is allowed.
+5. **Kit lists and limits:** deny by default covers the address bucket. The e-mail and session-ending sets are Kit lists, so a plugin endpoint that names an account by e-mail needs a Kit PR. Limits are Kit constants (`BA_THROTTLE_LIMIT`, `BA_THROTTLE_WINDOW_MS`): tighten them through a Kit PR, or in front with a Cloudflare edge rule.
 
-After the handler and normal response handling, settle the final response before returning it
-from the same request. The shared wrapper needs no action; custom mounts use the
+Settle the final response after normal handling, before returning it from the same request.
+The shared wrapper needs no action; custom mounts use the
 [settlement signature and ordering](../../packages/auth/README.md#better-auth-throttle).
 Ignoring settlement keeps the stricter address charge.
 
