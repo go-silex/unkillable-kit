@@ -1,7 +1,6 @@
 // Reject copies of the canonical lane recipes and check the hook and CI entrypoints.
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
-import { type Node, type Program, parseSync, Visitor } from 'oxc-parser'
 import {
   assertChildPath,
   assertEntryPath,
@@ -128,167 +127,6 @@ function checkInventory(rel: string, text: string, patterns: Map<string, RegExp[
   return !failed
 }
 
-// Compare the hook's input, command and verdict wiring, not its I/O or scheduler details.
-// This parser belongs to the installed Bar, not the hook.
-const hookContract = `
-import {
-  assertChildPath,
-  assertEntryPath,
-  assertGitEnv,
-  checkedEnvPath,
-  decodePath,
-  physicalPath,
-  resolveTool,
-  validArgv,
-} from './lib/physical-path'
-const gateCli = ['--no-env-file', '--config=config/kit/bunfig.gates.toml', '--no-install']
-function runLane(bun, lane, fd = output) {
-  return Bun.spawn([bun, 'run', lane], { stdin: 'ignore', stdout: fd, stderr: fd }).exited
-}
-function deletesOnly(git, stdin) {
-  if (!stdin.endsWith('\\n')) return false
-  for (const record of stdin.slice(0, -1).split('\\n')) {
-    const [source, local, ref = '', remote = '', ...rest] = record.split(' ')
-    if (source !== '(delete)' || local !== '0'.repeat(40) || !/^[0-9a-f]{40}$/.test(remote))
-      return false
-    if (rest.length > 0 || !ref.startsWith('refs/')) return false
-    const valid = Bun.spawnSync([git, 'check-ref-format', ref], { stdin: 'ignore', stderr: output })
-    if (valid.exitCode !== 0) return false
-  }
-  return true
-}
-function selectTooling(bun, updates) {
-  const selected = Bun.spawnSync(
-    [bun, ...gateCli, 'scripts/kit/select-tooling.ts', '--pre-push', remote],
-    { stdin: Buffer.from(\`\${updates}\\n\`), stderr: output },
-  )
-}
-async function runBothLanes(bun) {
-  const count = Bun.spawnSync(
-    [bun, '-e', 'console.log(require("node:os").availableParallelism())'],
-    {
-      stdin: 'ignore',
-      stderr: output,
-    },
-  )
-  if (!tempRoot) return 1
-  const tooling = runLane(bun, 'validate:tooling', fd)
-  const full = runLane(bun, 'validate:full')
-  fullStatus = await full
-  toolingStatus = await tooling
-  fullStatus = await runLane(bun, 'validate:full')
-  toolingStatus = await runLane(bun, 'validate:tooling')
-  return fullStatus || toolingStatus
-}
-async function readInputs() {
-  try {
-    const cwd = physicalPath('.')
-    assertEntryPath()
-    assertGitEnv()
-    if (!validArgv(2)) throw new Error('non-UTF-8 path in remote name')
-    const stdin = decodePath(Buffer.from(await Bun.stdin.arrayBuffer()), 'pre-push updates')
-    const updates = chomp(stdin)
-    const git = resolveTool('git', cwd)
-    const bun = resolveTool('bun', cwd)
-    assertChildPath()
-    return { stdin, updates, git, bun }
-  } catch (error) {
-    console.log(\`pre-push: refusing push: \${error instanceof Error ? error.message : String(error)}\`)
-  }
-}
-async function main() {
-  const input = await readInputs()
-  if (!input) return 1
-  const { stdin, updates, git, bun } = input
-  if (!git) {
-    console.log('pre-push: git is required to check the checkout')
-    return 1
-  }
-  if (process.argv[2] && deletesOnly(git, stdin)) {
-    console.log('pre-push: every update deletes a remote ref: no lane runs')
-    return 0
-  }
-  const checkoutStatus = checkCheckout(git, updates)
-  if (checkoutStatus !== 0) return checkoutStatus
-  if (!bun) {
-    console.log('pre-push: bun is required to run the lanes')
-    return 1
-  }
-  const selection = selectTooling(bun, updates)
-  if (selection === 2) return 2
-  if (selection === 3) return runLane(bun, 'validate:full')
-  return runBothLanes(bun)
-}
-process.exitCode = await main()
-`
-
-function hookWiring(program: Program) {
-  const declaration = (name: string) =>
-    program.body.find((node) => node.type === 'FunctionDeclaration' && node.id?.name === name)
-  const initializer = (body: Program['body'], name: string) =>
-    body
-      .flatMap((node) => (node.type === 'VariableDeclaration' ? node.declarations : []))
-      .find((node) => node.id.type === 'Identifier' && node.id.name === name)?.init
-  const schedule: Node[] = []
-  const both = declaration('runBothLanes')
-  if (both) {
-    new Visitor({
-      VariableDeclarator(node) {
-        if (node.id.type === 'Identifier' && ['full', 'tooling'].includes(node.id.name)) {
-          schedule.push(node)
-        }
-      },
-      AssignmentExpression(node) {
-        if (
-          node.left.type === 'Identifier' &&
-          ['fullStatus', 'toolingStatus'].includes(node.left.name)
-        ) {
-          schedule.push(node)
-        }
-      },
-      ReturnStatement(node) {
-        schedule.push(node)
-      },
-    }).visit({ ...program, body: [both] })
-  }
-  const selector = declaration('selectTooling')
-  return {
-    guards: program.body.find(
-      (node) => node.type === 'ImportDeclaration' && node.source.value === './lib/physical-path',
-    ),
-    gateCli: initializer(program.body, 'gateCli'),
-    launcher: declaration('runLane'),
-    deletion: declaration('deletesOnly'),
-    selectorParameters: selector?.type === 'FunctionDeclaration' ? selector.params : undefined,
-    selector:
-      selector?.type === 'FunctionDeclaration'
-        ? initializer(selector.body?.body ?? [], 'selected')
-        : undefined,
-    schedulerParameters: both?.type === 'FunctionDeclaration' ? both.params : undefined,
-    processorCount:
-      both?.type === 'FunctionDeclaration'
-        ? initializer(both.body?.body ?? [], 'count')
-        : undefined,
-    schedule,
-    inputs: declaration('readInputs'),
-    dispatch: declaration('main'),
-    exit: program.body.at(-1),
-  }
-}
-
-function hasHookWiring(body: string): boolean {
-  const parsed = parseSync(hook, body)
-  if (parsed.errors.length) {
-    console.error(`error: ${hook}: ${parsed.errors[0]?.message}`)
-    return false
-  }
-  const shape = (program: Program) =>
-    JSON.stringify(hookWiring(program), (key, value) =>
-      ['start', 'end', 'raw', 'typeAnnotation', 'returnType'].includes(key) ? undefined : value,
-    )
-  return shape(parsed.program) === shape(parseSync(hook, hookContract).program)
-}
-
 function checkHook(sources: Map<string, string>): boolean {
   const config = sources.get('lefthook.yml')
   if (config === undefined) return true // The file scan already reports this failure.
@@ -314,12 +152,6 @@ function checkHook(sources: Map<string, string>): boolean {
   if (sources.get(wrapper) !== wrapperSource) {
     console.error(
       `error: ${wrapper}: must exec the pinned Bun pre-push lane script and forward its arguments`,
-    )
-    ok = false
-  }
-  if (!hasHookWiring(sources.get(hook) ?? '')) {
-    console.error(
-      `error: ${hook}: the pre-push lane script must invoke both lanes and the tooling selector and propagate the lane verdict`,
     )
     ok = false
   }

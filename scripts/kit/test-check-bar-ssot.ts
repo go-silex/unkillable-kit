@@ -34,9 +34,6 @@ const lefthook = `pre-push:
       use_stdin: true
 `
 const hookSource = readFileSync(join(root, laneScript), 'utf8')
-const spawnLane =
-  "Bun.spawn([bun, 'run', lane], { stdin: 'ignore', stdout: fd, stderr: fd }).exited"
-const hookDiagnostic = 'the pre-push lane script must invoke both lanes and the tooling selector'
 
 function put(tree: string, path: string, content: string, mode?: number) {
   const target = join(tree, path)
@@ -316,16 +313,6 @@ function matrix() {
     content: string,
     diagnostic?: string,
   ) => fixture(name, code, (tree) => put(tree, file, content), diagnostic)
-  const mutateHook = (name: string, before: string, after: string, code = 1) =>
-    fixture(
-      name,
-      code,
-      (tree) => {
-        assert.ok(hookSource.includes(before), `missing mutation target: ${before}`)
-        put(tree, laneScript, hookSource.replaceAll(before, after))
-      },
-      code === 1 ? hookDiagnostic : undefined,
-    )
   const changeRecipe = (tree: string, lane: string, extra: string) => {
     const pkg = JSON.parse(readFileSync(join(tree, 'package.json'), 'utf8'))
     pkg.scripts[lane] += ` ${extra}`
@@ -392,52 +379,6 @@ function matrix() {
     1,
     'AGENTS.md',
     '# kit\nCI = validate:full (= uniquely-zz-gate · lint · typecheck)\n',
-  )
-  mutateHook(
-    'lefthook copies inner steps',
-    "runLane(bun, 'validate:full')",
-    'Bun.spawn(["bun", "run", "lint"])',
-  )
-  mutateHook(
-    'lefthook plan is not full execution',
-    "runLane(bun, 'validate:full')",
-    "runLane(bun, 'validate:full', '--', '--plan')",
-  )
-  mutateHook(
-    'shared launcher runs plan instead of lanes',
-    "[bun, 'run', lane]",
-    "[bun, 'run', lane, '--', '--plan']",
-  )
-  mutateHook('shared launcher resolves without running lanes', spawnLane, 'Promise.resolve(0)')
-  mutateHook('shared launcher executes no-op argv', "[bun, 'run', lane]", "[bun, '-e', '']")
-  mutateHook(
-    'shared launcher suppresses the child exit status',
-    spawnLane,
-    `${spawnLane}.then(() => 0)`,
-  )
-  mutateHook('launcher must use resolved Bun', "[bun, 'run', lane]", "['bun', 'run', lane]")
-  mutateHook('gate must resolve Bun from checkout', "resolveTool('bun', cwd)", "'bun'")
-  mutateHook('processor count must use resolved Bun', "[bun, '-e',", "['bun', '-e',")
-  mutateHook(
-    'lane verdict suppresses both failures',
-    'return fullStatus || toolingStatus',
-    'return 0',
-  )
-  mutateHook(
-    'hook does not publish the lane verdict',
-    'process.exitCode = await main()',
-    'await main()',
-  )
-  mutateHook(
-    'deletion skip reads only the first record',
-    "stdin.slice(0, -1).split('\\n')",
-    "stdin.slice(0, -1).split('\\n', 1)",
-  )
-  mutateHook(
-    'lane invocation can span multiple lines',
-    "runLane(bun, 'validate:full')",
-    'runLane(\n  bun,\n  "validate:full",\n)',
-    0,
   )
   changeFile('ci plan is not full execution', 1, ci, wiring(`${full} -- --plan`, select, tooling))
   changeFile(
@@ -525,11 +466,6 @@ function matrix() {
     `${select} --pre-push "$1"\n${tooling}\n${full}\n`,
     'must exec the pinned Bun pre-push lane script',
   )
-  mutateHook(
-    'missing hook tooling lane',
-    "toolingStatus = await runLane(bun, 'validate:tooling')",
-    '',
-  )
   changeFile(
     'inline pre-push commands are not scripts',
     1,
@@ -543,12 +479,6 @@ function matrix() {
     lefthook.replace('bash', 'echo'),
   )
   changeFile('missing tooling ci invocation', 1, ci, wiring(full, select, `echo "${tooling}"`))
-  mutateHook(
-    'missing hook selector',
-    "[bun, ...gateCli, 'scripts/kit/select-tooling.ts', '--pre-push', remote]",
-    "[bun, '-e', '']",
-  )
-  mutateHook('selector must use resolved Bun', '[bun, ...gateCli,', "['bun', ...gateCli,")
   changeFile('missing ci selector', 1, ci, wiring(full, tooling))
   fixture('missing docs/kit/testing.md', 1, (tree) => rmSync(join(tree, 'docs/kit/testing.md')))
   fixture('missing package.json', 1, (tree) => rmSync(join(tree, 'package.json')))
@@ -605,12 +535,12 @@ if (argv[0] === '-e') {
 assert.deepEqual(argv, ['--no-env-file', '--config=config/kit/bunfig.gates.toml', '--no-install',
   'scripts/kit/select-tooling.ts', '--pre-push', env.PUSH_URL])
 const head = Bun.spawnSync(['git', 'rev-parse', 'HEAD']).stdout.toString().trimEnd()
-assert.equal(await Bun.stdin.text(), 'refs/heads/main ' + head + ' refs/heads/' + env.FIXTURE_REF + ' ' + '0'.repeat(40) + '\n')
+assert.equal(await Bun.stdin.text(), env.FIXTURE_INPUT ?? 'refs/heads/main ' + head + ' refs/heads/' + env.FIXTURE_REF + ' ' + '0'.repeat(40) + '\n')
 assert.ok(marked('scanned'), 'selector started before the secret scan ended')
 await Bun.sleep(300)
 assert.ok(!marked('full') && !marked('tooling'), 'a lane started before the selector ended')
 mark('selected')
-if (selecting === '3') console.log('tooling lane: skip')
+if (selecting === '3') console.log(env.FIXTURE_DECISION ?? 'tooling lane: skip')
 process.exit(Number(selecting))
 `
 
@@ -674,6 +604,21 @@ sleep "\${FIXTURE_SCAN_HOLD:-0}"
     tmp,
     'bin/bun',
     `#!/usr/bin/env bash\nexec "$REAL_BUN" "\${MEET%/*}/fake-bun.ts" "$@"\n`,
+    0o755,
+  )
+  const realGit = Bun.which('git')
+  assert.ok(realGit)
+  put(
+    tmp,
+    'bin/git',
+    `#!/usr/bin/env bash
+if [[ "\${FIXTURE_PLANT_BUN:-}" = 1 && "$1 $2 $3" = 'rev-parse --verify HEAD^{commit}' ]]; then
+  mkdir -p "$MEET/../early"
+  printf '#!/usr/bin/env bash\\nexit 91\\n' >"$MEET/../early/bun"
+  chmod +x "$MEET/../early/bun"
+fi
+exec "${realGit}" "$@"
+`,
     0o755,
   )
   const installed = run('lefthook', ['install'], { cwd: probe, env, mergeOutput: true })
@@ -741,8 +686,63 @@ sleep "\${FIXTURE_SCAN_HOLD:-0}"
   }
   const skipped = push('skipped', true, { FIXTURE_SELECT: '3' })
   assert.ok(existsSync(join(meet, 'full')) && !existsSync(join(meet, 'tooling')), skipped)
+  const skippedFailure = push('skipped-failure', false, { FIXTURE_SELECT: '3', FIXTURE_FULL: '7' })
+  assert.ok(existsSync(join(meet, 'full.ended')), skippedFailure)
+  assert.ok(!existsSync(join(meet, 'tooling')), skippedFailure)
+  const ambiguous = push('ambiguous', true, { FIXTURE_SELECT: '3', FIXTURE_DECISION: 'skip' })
+  assert.ok(existsSync(join(meet, 'full.ended')), ambiguous)
+  assert.ok(existsSync(join(meet, 'tooling.ended')), ambiguous)
   const unselected = push('unselected', false, { FIXTURE_SELECT: '2' })
   assert.ok(!(existsSync(join(meet, 'full')) || existsSync(join(meet, 'tooling'))), unselected)
+  // Exercise multi-record Git input through the installed hook.
+  const deletion = (ref: string) => `(delete) ${'0'.repeat(40)} refs/heads/${ref} ${head}\n`
+  const update = `refs/heads/main ${head} refs/heads/mixed ${'0'.repeat(40)}\n`
+  const invoke = (input: string, overrides: Record<string, string> = {}) => {
+    rmSync(meet, { recursive: true, force: true })
+    mkdirSync(meet)
+    return run(join(probe, '.git/hooks/pre-push'), [pushUrl, pushUrl], {
+      cwd: probe,
+      env: { ...env, FIXTURE_INPUT: input, ...overrides },
+      stdin: input,
+      mergeOutput: true,
+    })
+  }
+  const deletes = invoke(deletion('one') + deletion('two'))
+  assert.equal(deletes.code, 0, deletes.stdout)
+  assertOutput(deletes.stdout, 'every update deletes a remote ref: no lane runs')
+  assert.ok(!existsSync(join(meet, 'selected')))
+  const mixed = invoke(deletion('one') + update)
+  assert.equal(mixed.code, 0, mixed.stdout)
+  assert.ok(existsSync(join(meet, 'full.ended')))
+  assert.ok(existsSync(join(meet, 'tooling.ended')))
+  const invalidRef = invoke(deletion('invalid..ref'))
+  assert.equal(invalidRef.code, 0, invalidRef.stdout)
+  assert.ok(existsSync(join(meet, 'full.ended')))
+  assert.ok(existsSync(join(meet, 'tooling.ended')))
+  const other = git(
+    '-c',
+    'user.name=Fixture',
+    '-c',
+    'user.email=fixture@example.invalid',
+    'commit-tree',
+    tree,
+    '-m',
+    'other',
+  )
+  const mismatched = invoke(`refs/heads/other ${other} refs/heads/other ${'0'.repeat(40)}\n`)
+  assert.notEqual(mismatched.code, 0, mismatched.stdout)
+  assertOutput(mismatched.stdout, 'is not the checked-out commit')
+  assert.ok(!existsSync(join(meet, 'selected')))
+  // A new earlier PATH entry must not displace the resolved tool.
+  const early = join(tmp, 'early')
+  const resolved = invoke(update, {
+    FIXTURE_PLANT_BUN: '1',
+    PATH: [early, fixtureBin, join(root, 'node_modules/.bin'), process.env.PATH].join(delimiter),
+  })
+  rmSync(early, { recursive: true, force: true })
+  assert.equal(resolved.code, 0, resolved.stdout)
+  assert.ok(existsSync(join(meet, 'full.ended')))
+  assert.ok(existsSync(join(meet, 'tooling.ended')))
   const tempAlias = join(tmp, 'temp-\uFFFD')
   mkdirSync(tempAlias)
   const directWithTemp = (setup: string, processors: string) => {
