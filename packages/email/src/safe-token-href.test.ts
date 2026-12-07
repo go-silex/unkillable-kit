@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { isLoopbackHost } from './loopback-host'
+import { isLoopbackHost } from './index'
 import { assertSafeTokenHref } from './safe-token-href'
 
 const EMPTY = { allowedOrigins: [] as const }

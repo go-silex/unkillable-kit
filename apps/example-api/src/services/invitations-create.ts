@@ -2,12 +2,13 @@ import { normalizeEmail } from '@kit/auth'
 import * as invitationsRepo from '@kit/auth/repos/invitations'
 import * as orgsRepo from '@kit/auth/repos/orgs'
 import { AppError } from '@kit/core'
-import { buildInviteEmailText, buildWelcomeSetPasswordEmailText, type EmailPort } from '@kit/email'
+import { buildInviteEmailText, type EmailPort } from '@kit/email'
 import type { DrizzleD1Database } from 'drizzle-orm/d1'
 import type { schema } from '../db/schema'
 import { emailTemplateOptions } from '../lib/email-config'
 import * as usersRepo from '../repos/users'
 import * as orgRolesService from './org-roles'
+import { sendWelcomeEmail } from './welcome-email'
 
 type Db = DrizzleD1Database<typeof schema>
 
@@ -60,20 +61,14 @@ export async function sendInvitationMail(args: {
   invitationId: string
 }): Promise<void> {
   if (args.welcomeToken && args.provisionedUserId) {
-    const setPasswordUrl = `${args.base}/reset-password?token=${encodeURIComponent(args.welcomeToken)}&next=${encodeURIComponent(`/invite/accept?invitationId=${args.invitationId}`)}`
-    const tmpl = buildWelcomeSetPasswordEmailText({
-      ...(await emailTemplateOptions(args.email)),
-      to: args.email,
-      setPasswordUrl,
+    await sendWelcomeEmail({
+      port: args.port,
+      email: args.email,
+      token: args.welcomeToken,
+      base: args.base,
       allowedOrigins: args.allowedOrigins,
+      nextPath: `/invite/accept?invitationId=${args.invitationId}`,
     })
-    const sent = await args.port.send({
-      to: tmpl.to,
-      subject: tmpl.subject,
-      text: tmpl.text,
-      html: tmpl.html,
-    })
-    if (!sent.ok) throw new Error('email send returned not ok')
     return
   }
   const tmpl = buildInviteEmailText({

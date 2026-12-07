@@ -1,6 +1,6 @@
 # ADR-0021 design note
 
-Non-normative. Extracted from ADR-0021 on 2026-11-14. Binding only once an accepted ADR amendment adopts it when the code is implemented.
+Non-normative. Binding only once an accepted ADR amendment adopts it when the code is implemented.
 
 ## Racine `@kit/slack`
 

@@ -6,8 +6,15 @@
  * Resource links: deferred until kit/product resource system exists.
  */
 
-export type { Audience, AudiencePort } from './audience'
-export { AUDIENCES, isAudience } from './audience'
+export type { Audience, AudiencePort } from '@kit/types'
+export {
+  AUDIENCES,
+  canSetVisibility,
+  canViewByAudience as canViewTask,
+  filterForAudience as filterTasksForAudience,
+  isAudience,
+  type VisibilitySubject,
+} from '@kit/types'
 export { TASK_AUDIT_ACTIONS, type TaskMutationAudit, taskMutationAudit } from './audit'
 export {
   MAX_ASSIGNEES,
@@ -32,7 +39,6 @@ export type {
   TaskMutationKind,
 } from './hooks'
 export { runTaskMutationHook } from './hooks'
-
 export {
   blockedTaskIds,
   checkNewLink,
@@ -41,7 +47,6 @@ export {
   type LinkIssue,
   type LinkIssueCode,
 } from './links'
-
 export {
   type CreateTaskInput,
   type CreateTaskLinkInput,
@@ -62,7 +67,6 @@ export {
   type UpdateTaskInput,
   updateTaskInputSchema,
 } from './schema'
-
 export {
   filterByScope,
   hasScope,
@@ -72,7 +76,6 @@ export {
   type ScopeRef,
   scopeEquals,
 } from './scope'
-
 export {
   checkBoardStages,
   findDefaultStage,
@@ -83,10 +86,3 @@ export {
   stagesForBoard,
   suggestedDoneForStage,
 } from './stages'
-
-export {
-  canSetVisibility,
-  canViewTask,
-  filterTasksForAudience,
-  type VisibilitySubject,
-} from './visibility'

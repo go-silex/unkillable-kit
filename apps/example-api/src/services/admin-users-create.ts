@@ -1,13 +1,12 @@
 import { isInvitableOrgRole, isPlatformRole, normalizeEmail, type PlatformRole } from '@kit/auth'
 import * as orgsRepo from '@kit/auth/repos/orgs'
 import { AppError } from '@kit/core'
-import { buildWelcomeSetPasswordEmailText } from '@kit/email'
 import type { DrizzleD1Database } from 'drizzle-orm/d1'
 import type { schema } from '../db/schema'
-import { emailTemplateOptions } from '../lib/email-config'
 import * as usersRepo from '../repos/users'
 import type { CreateAdminUserInput } from './admin-users'
 import * as orgRolesService from './org-roles'
+import { sendWelcomeEmail } from './welcome-email'
 
 type Db = DrizzleD1Database<typeof schema>
 
@@ -105,26 +104,20 @@ export async function sendWelcomeOrCompensate(
   args: { userId: string; email: string; name: string; token: string },
 ): Promise<boolean> {
   if (input.sendEmail === false) return false
-  const base = input.webBaseUrl.replace(/\/$/, '')
-  let setPasswordUrl = `${base}/reset-password?token=${encodeURIComponent(args.token)}`
-  if (input.afterSetPasswordPath?.startsWith('/') && !input.afterSetPasswordPath.startsWith('//')) {
-    setPasswordUrl += `&next=${encodeURIComponent(input.afterSetPasswordPath)}`
-  }
+  const nextPath =
+    input.afterSetPasswordPath?.startsWith('/') && !input.afterSetPasswordPath.startsWith('//')
+      ? input.afterSetPasswordPath
+      : undefined
   try {
-    const tmpl = buildWelcomeSetPasswordEmailText({
-      ...(await emailTemplateOptions(args.email)),
-      to: args.email,
-      setPasswordUrl,
+    await sendWelcomeEmail({
+      port: input.emailPort,
+      email: args.email,
       name: args.name,
+      token: args.token,
+      base: input.webBaseUrl,
       allowedOrigins: input.allowedOrigins,
+      nextPath,
     })
-    const sent = await input.emailPort.send({
-      to: tmpl.to,
-      subject: tmpl.subject,
-      text: tmpl.text,
-      html: tmpl.html,
-    })
-    if (!sent.ok) throw new Error('email send returned not ok')
     return true
   } catch {
     await usersRepo.deleteBaUserCascade(db, args.userId)

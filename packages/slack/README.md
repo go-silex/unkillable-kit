@@ -1,17 +1,18 @@
 # @kit/slack
 
-Server-only Slack capability for one deployment: an Organization connects one Slack workspace, Users link their Slack identity, and the App lists channels and posts messages. It owns no route, page or Notification Channel. See [ADR-0021](../../docs/kit/architecture/adr/0021-slack-installations-and-notification-channel.md) and its [design note](../../docs/kit/architecture/design-notes/0021-slack.md).
+Server-only Slack capability for one deployment: an Organization connects one Slack workspace, Users link their Slack identity, and the App lists channels and posts messages. It owns no route, page or Notification Delivery; its optional typed adapter supports a Notification Channel. See [ADR-0021](../../docs/kit/architecture/adr/0021-slack-installations-and-notification-channel.md) and its [design note](../../docs/kit/architecture/design-notes/0021-slack.md).
 
 ## Entry points
 
 - `@kit/slack`: `createSlack(options)` and the public types. Never import it from browser code.
 - `@kit/slack/schema`: `slackDrizzleSchema` and the four `slack_*` tables of the opt-in `slack` Kit schema set (`0030_slack.sql`).
+- `@kit/slack/notifications`: optional typed adapter for Notification delivery composition.
 
 ## Composition
 
 - Kit dependencies: `@kit/auth` (email normalization, constant-time comparison), `@kit/db`.
 - External dependency: `jose`, for OIDC signature, JWKS and claim validation. There is no Slack SDK; Web API calls go through the injected `fetch` to `https://slack.com/api/*` only, with a 10 s timeout and redirects refused.
-- Known consumers: none yet. The Notification Channel `@kit/slack/notifications` and the Example App wiring come with go-silex/unkillable-kit#419.
+- Example consumer: `apps/example-api` composes the optional Notification adapter and owns its guards and delivery.
 - Caller rules:
   - Every call takes the Organization, User and session from the App's authenticated server context, never from the request body. `beginAuthorization` and `completeAuthorization` must run under the same Better Auth session; the App checks the admin capability before an installation or a disconnection.
   - `options.keyring` holds dedicated, non-extractable AES-256-GCM keys with `encrypt` and `decrypt` usages and distinct IDs. To rotate, make the old key `previous` and add a new `current`; envelopes sealed with `previous` keep decrypting. Reinstalling re-encrypts with `current`. A credential is never re-encrypted in the background.

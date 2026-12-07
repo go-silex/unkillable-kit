@@ -579,6 +579,7 @@ const scannerFiles = [
   'check-zero-edit-zones.ts',
   'check-bun-version.ts',
   'check-actions-pin.ts',
+  'lib/workflow-sources.ts',
   'check-typescript-major.ts',
   'check-import-boundaries.ts',
   'check-wrangler-migrations-dir.ts',

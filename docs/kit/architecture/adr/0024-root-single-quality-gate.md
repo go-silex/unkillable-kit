@@ -17,12 +17,7 @@ summary: 'Root is the single quality gate; Product CI builds deployment artifact
 
 # ADR-0024 — Root is the single quality gate for Product Apps
 
-The operator accepted these decisions on 2026-11-23; go-silex/unkillable-kit#156 tracks the Kit change.
-The acceptance covers the decisions below only.
-On 2026-11-29 the operator amended D4 with the Kit upgrade rule and D5 with the Product pull-request Tooling selection; go-silex/unkillable-kit#278 tracks that change, and its review added the symlink rule of D4 as uncertainty.
-On 2026-11-30 the operator amended D4, D5 and Alternatives rejected for Kit App omissions under [ADR-0027](./0027-product-omits-kit-apps.md); go-silex/unkillable-kit#365 tracks that change.
-On 2026-12-01 the operator amended D5 under [ADR-0027](./0027-product-omits-kit-apps.md) for a Product that omits `example-api`; go-silex/unkillable-kit#366 tracks that change.
-It grants no merge, deployment or Product adoption admission; each keeps its own review, proof and authorization.
+These rules grant no merge, deployment or Product adoption admission; each keeps its own review, proof and authorization.
 
 ## Context
 
@@ -101,10 +96,6 @@ Checks read files through the filesystem, so a change to a link target does not 
 Push plans, Kit `main` included, always hold the complete Coverage bar of the tree; a Kit App omitted under ADR-0027 is not part of it, so every promoted push SHA carries the full proof.
 The tests of a Kit-owned workspace read only Kit-owned paths; a check that must read Product paths belongs to Root core or tooling.
 
-_Amended on 2026-11-29 (go-silex/unkillable-kit#278):_ the Kit upgrade and symlink rules are new.
-Before, every non-empty, proven Product-only diff narrowed the bar, whatever Kit commit either side inherited.
-_Amended on 2026-11-30 (go-silex/unkillable-kit#365):_ changes to the omission declaration select the full bar, and an omitted Kit App is not part of the tree's bar.
-
 ### D5 — Producers, join and ADR-0023
 
 On a non-draft pull request, a coverage producer (the coverage matrix or the partition calls) is skipped before matrix expansion only when its selected list is empty.
@@ -125,13 +116,6 @@ The Tooling job condition skips its jobs on a pull request whose selection is no
 The join accepts a skipped Tooling producer only on a pull request whose validated plan output is exactly `false`, and otherwise requires success.
 Actions compares strings without case, so the join step checks that spelling itself.
 It trusts that output, as it already does for a selected lane, rather than running the selector again.
-
-_Amended on 2026-11-29 (go-silex/unkillable-kit#278):_ the Tooling paragraph above is new.
-Before, D5 covered only the coverage producers.
-On a pull request the Tooling lane followed the push rule, so a tooling exception or a change to Product configuration, manifests or `bun.lock` ran it.
-Its jobs always started and skipped their steps when the selection was `false`, and the join required their success.
-_Amended on 2026-11-30 (go-silex/unkillable-kit#365):_ the omission declaration joins the Product files that self-tests read.
-_Amended on 2026-12-01 (go-silex/unkillable-kit#366):_ the D1 and D10 bullet below scopes `apps/example-api 2` to trees that carry `example-api`.
 
 For pull-request plans, this amends [ADR-0023](./0023-ci-coverage-partitions.md):
 

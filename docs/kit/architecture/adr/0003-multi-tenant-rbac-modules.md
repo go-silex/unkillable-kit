@@ -86,7 +86,7 @@ admin manages members and org modules and writes business data, member has stand
 and reader is read-only. System-role seed capabilities are defaults; current authorization
 resolves per-organization role-module grants. The server rejects unconfigured role strings.
 
-### D4 — Phase B custom roles (shipped 2026-07-31; status corrected 2026-09-18)
+### D4 — Phase B custom roles
 
 Custom roles and fine-grained grants are per organization, and are the live authority read
 before a flows run is minted. There are no live shared platform templates with a null

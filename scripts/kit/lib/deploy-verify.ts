@@ -15,10 +15,8 @@ const HEALTH_FIELD = 'versionTag'
 const SOURCE_BRANCHES = ['main', 'staging'] as const
 export type SourceBranch = (typeof SOURCE_BRANCHES)[number]
 /**
- * Minutes from promotion to the alert when the config sets none. 323 successful Workers Builds of
- * `deploy/*` (four Workers, 2026-08-30 → 2026-11-26) took 52 s at the median, 132 s at p99 and
- * 1040 s at most, push to finished deploy, 983 s of it queued: 20 minutes clears the slowest with
- * margin. docs/kit/deploy-verify.md § Default timeout.
+ * Minutes from promotion to alert when the config sets none, including build queue time.
+ * See docs/kit/deploy-verify.md § Default timeout.
  */
 export const DEFAULT_TIMEOUT_MINUTES = 20
 const MAX_TIMEOUT_MINUTES = 60

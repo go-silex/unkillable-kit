@@ -60,16 +60,22 @@ export function handlerOf(route: RouterRoute): RouterRoute['handler'] {
   return handler
 }
 
+/** Guard identity belongs to the handler; middleware exemption belongs to the registration. */
+// request-authorization.ts registers guards separately and excludes them from identified middleware.
+function classify(route: RouterRoute, policy: Routes, guarded: boolean) {
+  return (
+    policy.guards.get(handlerOf(route)) ??
+    (!guarded && policy.middleware.has(route) ? 'middleware' : 'terminal')
+  )
+}
+
 /** Only identified middleware preceding the first Kit guard is exempt. */
 export function terminalRoutes(routes: readonly RouterRoute[], policy: Routes): RouterRoute[] {
   let guarded = false
   return routes.filter((route) => {
-    const handler = handlerOf(route)
-    if (policy.guards.has(handler)) {
-      guarded = true
-      return false
-    }
-    return guarded || !policy.middleware.has(route)
+    const kind = classify(route, policy, guarded)
+    if (kind === 'identity' || kind === 'organization') guarded = true
+    return kind === 'terminal'
   })
 }
 
@@ -79,8 +85,8 @@ export function hasOrganizationGuardBeforeTerminal(
   routeIndex: number,
 ): boolean {
   for (let i = routeIndex + 1; i < routes.length; i++) {
-    const guard = policy.guards.get(handlerOf(routes[i]!))
-    if (!guard) return false
+    const guard = classify(routes[i]!, policy, true)
+    if (guard === 'terminal') return false
     if (guard === 'organization') return true
   }
   return false
@@ -92,18 +98,18 @@ export function inspectHostedRoutes(
   app: object,
   orgBound: boolean,
 ) {
-  const start = routes.findIndex((route) => !policy.middleware.has(route))
-  if (start === -1 || !policy.guards.has(handlerOf(routes[start]!))) return null
+  let guarded = false
   let orgGuard = !orgBound
   const declarations: HostedDeclaration[] = []
-  for (let i = start; i < routes.length; i++) {
-    const route = routes[i]!
-    const handler = handlerOf(route)
-    const guard = policy.guards.get(handler)
-    if (guard) {
-      if (guard === 'organization') orgGuard = true
+  for (const route of routes) {
+    const kind = classify(route, policy, guarded)
+    if (kind === 'middleware') continue
+    if (kind === 'identity' || kind === 'organization') {
+      guarded = true
+      if (kind === 'organization') orgGuard = true
       continue
     }
+    if (!guarded) return null
     const declaration = policy.declared.get(route)
     if (!orgGuard || declaration?.app !== app) return null
     declarations.push(declaration)

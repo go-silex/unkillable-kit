@@ -1,9 +1,10 @@
 import './lib/hermetic-git-preload'
 
 import assert from 'node:assert/strict'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expectExit, gate, repo, suite, write } from './lib/quality-gate-fixture'
+import { discoverAppJournals } from './lib/wrangler-d1'
 
 const CHECKER = 'check-migration-prefixes.ts'
 const ZONES = 'config/kit/zero-edit-zones.json'
@@ -14,6 +15,28 @@ const MIG = `${APP}/migrations`
 const PAIR = `1013 ${MIG}/1013_alpha.sql ${MIG}/1013_beta.sql`
 
 suite('CP-MIGRATION-PREFIX', (tmp, test) => {
+  test('journal discovery refuses an App directory that vanishes during discovery', () => {
+    const root = join(tmp, 'vanished-apps')
+    const apps = join(root, 'apps')
+    mkdirSync(apps, { recursive: true })
+    assert.ok(existsSync(apps))
+    renameSync(apps, join(root, 'moved-apps'))
+    assert.throws(
+      () =>
+        discoverAppJournals(
+          root,
+          {
+            configs: () => [],
+            excluded: new Set(),
+            guard: undefined,
+          },
+          () => assert.fail('unexpected journal'),
+          () => assert.fail('unexpected config error'),
+        ),
+      { code: 'ENOENT' },
+    )
+  })
+
   function tree(name: string): string {
     const root = repo(join(tmp, name), 'migration-prefixes')
     write(
