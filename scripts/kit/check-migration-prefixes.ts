@@ -144,6 +144,7 @@ function readRegister(
 
 function collectDirs(omitted: string[], errors: string[]) {
   const policy = wranglerOmissionPolicy(ROOT, omitted)
+  if (!existsSync(join(ROOT, 'apps'))) return { dirs: [], guard: policy.guard }
   const dirs = new Set<string>()
   discoverAppJournals(
     ROOT,

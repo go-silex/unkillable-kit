@@ -149,7 +149,6 @@ export function discoverAppJournals(
   ignoreResolutionErrors = false,
 ): void {
   const appsDir = join(root, 'apps')
-  if (!existsSync(appsDir)) return
   const journal = (base: string, path: string, config: string | undefined, app: boolean) => {
     const lexical = resolve(base, path)
     let physical = lexical
