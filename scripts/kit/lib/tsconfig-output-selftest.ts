@@ -61,18 +61,40 @@ export function testCompilerOutput(c: {
     'non-absolute compiler diagnostic does not hide coverage',
     space,
     Buffer.from(
-      `diagnostic text\n${space}/missing/file.ts\n${space}/scripts/kit/covered.ts/file.ts\n${space}/scripts/kit/covered.ts\n${space}/scripts/kit/orphan.ts\n`,
+      `diagnostic text\n${space}/scripts/kit/covered.ts\n${space}/scripts/kit/orphan.ts\n`,
     ),
     0,
     '0 orphan(s)',
   )
+  const failedWorkspace = join(c.tmp, 'compiler-failed-workspace')
+  c.seedTree(failedWorkspace)
+  c.put(failedWorkspace, 'packages/core/test/workspace.ts', 'export {}\n')
+  c.stage(failedWorkspace)
   test(
-    'invalid output in a failed workspace is refused',
-    space,
-    Buffer.from(`${space}/scripts/kit/covered.ts\n${space}/scripts/kit/orphan.ts\n`),
-    2,
-    'invalid UTF-8',
+    'invalid output in a failed workspace contributes no coverage',
+    failedWorkspace,
+    Buffer.from(`${failedWorkspace}/scripts/kit/covered.ts\n`),
+    1,
+    'ORPHAN packages/core/test/workspace.ts',
     { TEST_FAILED_WORKSPACE: '1' },
+  )
+  test(
+    'missing listed input directory is refused',
+    space,
+    Buffer.from(
+      `${space}/missing/file.ts\n${space}/scripts/kit/covered.ts\n${space}/scripts/kit/orphan.ts\n`,
+    ),
+    2,
+    'directory is gone',
+  )
+  test(
+    'non-directory listed input parent is refused',
+    space,
+    Buffer.from(
+      `${space}/scripts/kit/covered.ts/file.ts\n${space}/scripts/kit/covered.ts\n${space}/scripts/kit/orphan.ts\n`,
+    ),
+    2,
+    'directory is gone',
   )
   if (process.getuid?.() !== 0) {
     const inaccessible = join(space, 'inaccessible')

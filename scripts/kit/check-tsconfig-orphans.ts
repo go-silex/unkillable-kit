@@ -54,10 +54,10 @@
  * orphan its own sources), does NOT audit projects nested below a workspace root,
  * and does not audit `.mjs`/`.js`/`.cjs` files. The root program checks three
  * named CJS files, but this orphan invariant remains TypeScript-only.
- * Semantic type checking belongs to `typecheck` / `typecheck:tooling`.
- *
- * Exit 0 clean · 1 orphans and/or citation breaks · 2 cannot read the tree,
- * the project, or a tsconfig/package manifest.
+ * The root `--listFilesOnly` rejects syntax errors (e.g. TS1134); full
+ * semantic checks belong to `typecheck` / `typecheck:tooling`.
+ * Exit 0 clean · 1 orphans and/or citation breaks · 2 root compiler failure
+ * or a tree, project, or manifest cannot be read.
  * Override: TSCONFIG_ORPHANS_ROOT (throwaway trees in the self-test).
  */
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
@@ -189,13 +189,14 @@ function projectFiles(project: string): Set<string> {
     [tsc, '-p', join(ROOT, project), '--noEmit', '--listFilesOnly', '--pretty', 'false'],
     { cwd: ROOT, stdout: 'pipe', stderr: 'pipe' },
   )
-  if (run.exitCode !== 0 && project === ROOT_PROJECT_REL)
+  if (run.exitCode !== 0) {
+    if (project !== ROOT_PROJECT_REL) return new Set()
     fail(
       `tsc failed for ${project} (exit ${run.exitCode})`,
       run.stdout.toString().trim() || run.stderr.toString().trim(),
     )
+  }
   const output = records(run.stdout, project)
-  if (run.exitCode !== 0) return new Set()
   const covered = new Set<string>()
   for (const path of output) {
     if (!existsSync(path)) continue

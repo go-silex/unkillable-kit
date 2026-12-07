@@ -24,6 +24,12 @@ export function testCompilerRecords(c: {
   c.stage(tree)
   c.assertCase('root compiler error cannot credit a diagnostic fragment', 2, tree, 'exit 1')
 
+  const syntax = join(c.tmp, 'compiler-root-syntax')
+  c.seedTree(syntax)
+  c.put(syntax, 'scripts/kit/covered.ts', 'export const = 1\n')
+  c.stage(syntax)
+  c.assertCase('root syntax error fails the gate', 2, syntax, 'TS1134')
+
   for (const kind of ['tracked', 'ignored', 'outside'] as const) {
     const lfTree = join(c.tmp, `compiler-lf-${kind}`)
     c.seedTree(lfTree)
