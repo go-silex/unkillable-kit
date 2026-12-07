@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import {
@@ -7,17 +7,18 @@ import {
   PRODUCT_APP,
   verifyAlertsUpload,
 } from './lib/outer-proof-checkout.ts'
+import { cleanupOuterProof } from './lib/outer-proof-finalize.ts'
 import {
   outerProofShards,
   rootOutput,
   stageOuterProofReceipts,
   toolingOutput,
 } from './lib/outer-proof-receipts.ts'
+import { commandInert } from './lib/workflow-log.ts'
 import { resolveTreeIdentity } from './resolve-tree-identity.ts'
 import { gateEnv, gateFlags } from './root-gate-recipe.ts'
 
 const source = process.cwd()
-const repository = 'example-org/example-product'
 const env = gateEnv()
 for (const name of Object.keys(env)) {
   if (/^(GIT_|GITHUB_|COVERAGE_|BUN_CONFIG_)/.test(name)) delete env[name]
@@ -30,7 +31,7 @@ Object.assign(env, {
   CI: 'true',
   GITHUB_ACTIONS: 'true',
   GITHUB_EVENT_NAME: 'push',
-  GITHUB_REPOSITORY: repository,
+  GITHUB_REPOSITORY: 'example-org/example-product',
   GITHUB_RUN_ID: process.env.GITHUB_RUN_ID ?? '1',
   GITHUB_RUN_ATTEMPT: process.env.GITHUB_RUN_ATTEMPT ?? '1',
 })
@@ -67,18 +68,14 @@ async function phase(name: string, work: () => boolean | Promise<boolean>) {
   }
 }
 
-function rootArgs(recipe: string, ...options: string[]) {
-  return [...gateFlags, 'run', recipe, '--', ...options]
-}
-
 async function plan<T>(tree: string, recipe: string, flag: string): Promise<T> {
-  const { ok, out } = await run(tree, rootArgs(recipe, flag), true)
+  const { ok, out } = await run(tree, [...gateFlags, 'run', recipe, '--', flag], true)
   if (!ok) throw new Error(`${recipe} ${flag} failed`)
   return JSON.parse(out) as T
 }
 
 async function gate(tree: string, recipe: string, ...args: string[]) {
-  return (await run(tree, rootArgs(recipe, ...args))).ok
+  return (await run(tree, [...gateFlags, 'run', recipe, '--', ...args])).ok
 }
 
 const receiptName = (workspace: string) => `root-coverage-${workspace.replace('/', '__')}.json`
@@ -299,15 +296,16 @@ async function prove(temp: string, mode: Mode) {
 const start = performance.now()
 let temp: string | undefined
 try {
-  if (resolveTreeIdentity({ root: source, env: gateEnv() }).mode !== 'kit') {
+  if (resolveTreeIdentity({ root: source, env: gateEnv() }).mode !== 'kit')
     throw new Error('this command requires a Kit checkout')
-  }
   temp = mkdtempSync(join(tmpdir(), 'kit-outer-proof-'))
   if (!(await prove(temp, parseArgs(process.argv.slice(2))))) process.exitCode = 1
 } catch (error) {
-  console.error(`outer-proof: ${error instanceof Error ? error.message : String(error)}`)
+  console.error(
+    `outer-proof: ${commandInert(error instanceof Error ? error.message : String(error))}`,
+  )
   process.exitCode = 1
 } finally {
-  if (temp) rmSync(temp, { recursive: true, force: true })
+  if (temp) cleanupOuterProof(temp)
   console.log(`outer-proof: total (${seconds(start)} s)`)
 }

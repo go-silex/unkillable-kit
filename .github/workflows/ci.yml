@@ -375,28 +375,36 @@ jobs:
           # Pattern downloads succeed with zero matches. One match is extracted flat;
           # multiple matches have separate directories so duplicate files cannot overwrite.
           if (( ${#entries[@]} == 0 )); then exit 0; fi
-          mkdir -p "$target"
+          mkdir -p "$target" 2>/dev/null || { s=$?; echo "Cannot create coverage receipt directory" >&2; exit "$s"; }
           stage() {
             local receipt name
             for receipt; do
               name="${receipt##*/}"
               if [[ ! -f "$receipt" || -L "$receipt" || "$name" != root-coverage-*.json ]]; then
-                echo "Unexpected coverage receipt: $receipt" >&2
+                echo "Unexpected coverage receipt" >&2
                 exit 1
               fi
-              ln -T -- "$receipt" "$target/$name"
+              ln -T -- "$receipt" "$target/$name" 2>/dev/null || {
+                s=$?
+                if [[ "$s" -lt 126 && ( -e "$target/$name" || -L "$target/$name" ) ]]; then
+                  echo "Duplicate coverage receipt" >&2
+                else
+                  echo "Cannot link coverage receipt" >&2
+                fi
+                exit "$s"
+              }
             done
           }
           if [[ -d "${entries[0]}" ]] && (( ${#entries[@]} > 1 )); then
             for artifact in "${entries[@]}"; do
               if [[ ! -d "$artifact" || -L "$artifact" ||
                 "${artifact##*/}" != root-coverage-"$GITHUB_RUN_ID"-"$GITHUB_RUN_ATTEMPT"-* ]]; then
-                echo "Unexpected coverage artifact: $artifact" >&2
+                echo "Unexpected coverage artifact" >&2
                 exit 1
               fi
               receipts=("$artifact"/*)
               if (( ${#receipts[@]} == 0 )); then
-                echo "Missing receipts in coverage artifact: $artifact" >&2
+                echo "Missing receipts in coverage artifact" >&2
                 exit 1
               fi
               stage "${receipts[@]}"
