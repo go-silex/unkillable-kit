@@ -1,3 +1,4 @@
+import { isUtf8 } from 'node:buffer'
 import { spawnSync } from 'node:child_process'
 import { existsSync, realpathSync } from 'node:fs'
 import { join, relative } from 'node:path'
@@ -25,12 +26,16 @@ export function checkoutGuard(root: string, git: string, env: NodeJS.ProcessEnv)
     throw new Error('invalid sparse checkout configuration response')
   if (sparse === 'true') throw new Error('sparse checkout is configured; restore the full checkout')
   const submodules = new Set<string>()
+  const addSubmodule = (path: Buffer) => {
+    if (!isUtf8(path)) throw new Error('non-UTF-8 gitlink path in Git inventory')
+    const dir = join(root, path.toString())
+    if (existsSync(join(dir, '.git'))) submodules.add(dir)
+  }
   const inspectHead = (record: Buffer) => {
     if (record.toString('ascii', 0, 6) !== '160000') return
     const tab = record.indexOf(9)
     if (tab < 0) throw new Error('malformed tree entry in Git inventory')
-    const dir = join(root, record.subarray(tab + 1).toString())
-    if (existsSync(join(dir, '.git'))) submodules.add(dir)
+    addSubmodule(record.subarray(tab + 1))
   }
   const inspect = (record: Buffer) => {
     const tab = record.indexOf(9)
@@ -41,10 +46,7 @@ export function checkoutGuard(root: string, git: string, env: NodeJS.ProcessEnv)
       throw new Error(
         `skip-worktree or assume-unchanged index entry: ${JSON.stringify(path.toString())}`,
       )
-    if (record.toString('ascii', 2, 8) === '160000') {
-      const dir = join(root, path.toString())
-      if (existsSync(join(dir, '.git'))) submodules.add(dir)
-    }
+    if (record.toString('ascii', 2, 8) === '160000') addSubmodule(path)
   }
   return { inspect, inspectHead, submodules }
 }

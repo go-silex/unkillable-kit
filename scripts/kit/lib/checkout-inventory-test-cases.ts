@@ -9,7 +9,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { checkCompilerParity } from './checkout-compiler-test-cases'
+import { checkUnsafeGitlink } from './checkout-gitlink-test-cases'
 import { createGateLaunch } from './gate-launch'
 import { type createSuite, run } from './self-test'
 
@@ -191,6 +191,7 @@ function checkSubmodules(c: Context) {
   childGit(child, 'rm', '-q', '-f', '--', 'nested')
   c.git('rm', '-q', '-f', '--', module)
   c.commit()
+  checkUnsafeGitlink(c, source)
 }
 
 function checkManifests(c: Context) {
@@ -257,7 +258,4 @@ export function checkInventoryRegressions(
   checkSparse(c)
   checkSubmodules(c)
   checkManifests(c)
-  checkCompilerParity(suite, dirname(dir), env, (tree) =>
-    scan('check-tsconfig-orphans.ts', 'TSCONFIG_ORPHANS_ROOT', {}, tree),
-  )
 }

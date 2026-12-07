@@ -143,11 +143,13 @@ export function checkoutListedPaths(
 }
 
 function retainMode(
-  record: string,
+  bytes: Buffer,
   selected: Set<string>,
   modes: Map<string, string[]>,
   tagged: boolean,
 ): void {
+  if (!selected.size) return
+  const record = bytes.toString()
   const tab = record.indexOf('\t')
   if (tab === -1) return
   const path = record.slice(tab + 1)
@@ -181,7 +183,7 @@ async function readModes(
       const part = bytes.subarray(start, end)
       const record = pending ? Buffer.concat([pending, part]) : part
       if (guard && !problem) problem = guardRecord(guard, record)
-      retainMode(record.toString(), selected, modes, tagged)
+      retainMode(record, selected, modes, tagged)
       pending = undefined
       start = end + 1
     }

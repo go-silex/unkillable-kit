@@ -118,12 +118,14 @@ function swallowsExit(script: string): boolean {
   if (/(?:^|[^|])\|(?:[^|]|$)/.test(script)) return true
   return false
 }
+
 function fail(message: string, hint?: string): never {
   console.error(`tsconfig-orphans: ${message}`)
   if (hint) console.error(hint)
   process.exit(2)
 }
 const inventories = new Map<string, string[]>()
+
 /**
  * `git ls-files` inside ROOT, as posix ROOT-relative paths.
  *
@@ -153,13 +155,17 @@ async function gitFiles(pathspecs: string[], untracked: boolean): Promise<string
   inventories.set(key, paths)
   return paths
 }
+
 /** Workspace roots that own their sources: the ones carrying a manifest. */
 async function manifestWorkspaces(): Promise<Set<string>> {
-  const manifests = (await gitFiles(WORKSPACE_MANIFEST_PATHSPECS, true)).filter((path) =>
-    WORKSPACE_MANIFEST.test(path),
+  const manifests = await gitFiles(WORKSPACE_MANIFEST_PATHSPECS, true)
+  return new Set(
+    manifests
+      .filter((path) => WORKSPACE_MANIFEST.test(path))
+      .map((path) => path.slice(0, -'/package.json'.length)),
   )
-  return new Set(manifests.map((path) => path.slice(0, -'/package.json'.length)))
 }
+
 /** Tracked TS files, sources owned by a real workspace removed. */
 async function candidates(): Promise<string[]> {
   const owned = await manifestWorkspaces()
@@ -201,6 +207,7 @@ function projectFiles(project: string): Set<string> {
   }
   return covered
 }
+
 /** An effective noCheck, including one inherited through extends, is not typechecking. */
 function checksTypes(project: string): boolean {
   const tsc = join(KIT_ROOT, 'node_modules', '.bin', 'tsc')
@@ -221,6 +228,7 @@ function checksTypes(project: string): boolean {
     return false
   }
 }
+
 /**
  * JSONC → object. tsconfig files carry comments (this repo's root project does)
  * and `JSON.parse` refuses them; nothing under scripts/kit exposes a JSONC
@@ -231,6 +239,7 @@ function skipLineComment(text: string, i: number): number {
   while (i < text.length && text[i] !== '\n') i++
   return i
 }
+
 function skipBlockComment(text: string, i: number): number {
   const end = text.indexOf('*/', i + 2)
   return end === -1 ? text.length : end + 2
