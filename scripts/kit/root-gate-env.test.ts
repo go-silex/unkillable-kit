@@ -424,7 +424,6 @@ function scannerPolicyIsReviewed() {
     'check-lock-ranges.ts:BUN_OPTIONS': 'b: effective Bun settings are audited.',
     'check_lib.ts:<computed>': 'e: reads quality settings whose QG_ keys the runner strips.',
     'check_file_length.ts:<computed>': 'd: rejects invoker exemptions without a harness sentinel.',
-    'check-agents-adr-hygiene.ts:AGENTS_ADR_MODE': 'd: only fail changes the warn default.',
     'extract-dry-run.ts:OLDPWD': 'a: captures the caller directory before extraction.',
     'extract-dry-run.ts:PWD': 'b: shell working-directory bookkeeping.',
     'test-coverage.ts:PWD': 'a: set to the coverage runner root.',
@@ -704,6 +703,7 @@ function writeRunnerFixture(fixture: string) {
     'check-release-age-excludes.ts',
     'lib/jsonc-strict.ts',
     'lib/kit-apps.ts',
+    'lib/root-gate-receipt.ts',
     'lib/checkout-ls-files.ts',
     'resolve-tree-identity.ts',
   ]) {

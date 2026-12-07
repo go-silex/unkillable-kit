@@ -456,12 +456,7 @@ suite('CP-FILE-LENGTH matrix', (tmp, test) => {
 
   const manual = join(tmp, 'standalone-gates')
   mkdirSync(join(manual, 'scripts/kit'), { recursive: true })
-  for (const file of [
-    'check_lib.ts',
-    'check-deploy-cf-config.ts',
-    'check-agents-adr-hygiene.ts',
-    'check-zod-major.ts',
-  ])
+  for (const file of ['check_lib.ts', 'check-deploy-cf-config.ts', 'check-zod-major.ts'])
     cpSync(join(ROOT, 'scripts/kit', file), join(manual, 'scripts/kit', file))
   const manualGate = (script: string, args: string[] = [], env: NodeJS.ProcessEnv = {}) =>
     bun(
@@ -519,44 +514,6 @@ suite('CP-FILE-LENGTH matrix', (tmp, test) => {
     expectExit(manualGate('check-deploy-cf-config'), 1, /deploy.cf.local.toml: non-UTF-8 data/)
     write(profile, `cf_account_id = \u2028\n${assignments}`)
     expectExit(manualGate('check-deploy-cf-config'), 1, /non-placeholder value for: cf_account_id/)
-  })
-
-  test('ADR strict mode fails and relative path respects symlink/..', () => {
-    write(join(manual, 'nested/inner/seed'), '')
-    symlinkSync('nested/inner', join(manual, 'jump'))
-    write(join(manual, 'nested/adr.md'), 'Bare ADR-8\n')
-    write(join(manual, 'adr.md'), '[ADR-8](docs/adr.md)\n')
-    const AGENTS_ADR_FILE = 'jump/../adr.md'
-    expectExit(manualGate('check-agents-adr-hygiene', [], { AGENTS_ADR_FILE }), 0, /WARN:.*1 line/)
-    expectExit(
-      manualGate('check-agents-adr-hygiene', [], { AGENTS_ADR_FILE, AGENTS_ADR_MODE: 'fail' }),
-      1,
-      /FAIL:.*1 line/,
-    )
-  })
-
-  test('raw-byte ADR override does not read a clean replacement-character sibling', () => {
-    const path = Buffer.concat([
-      Buffer.from(`${manual}/adr-`),
-      Buffer.from([0xff]),
-      Buffer.from('.md'),
-    ])
-    writeFileSync(path, 'Bare ADR-8\n')
-    write(join(manual, 'adr-\uFFFD.md'), '[ADR-8](docs/adr.md)\n')
-    assert.deepEqual(
-      bun(
-        manual,
-        [
-          '--no-env-file',
-          `--config=${join(ROOT, CONFIG)}`,
-          'run',
-          'scripts/kit/check-agents-adr-hygiene.ts',
-        ],
-        { AGENTS_ADR_MODE: 'fail' },
-        ['AGENTS_ADR_FILE', 'adr-', '.md'],
-      ),
-      { status: 2, output: 'ERROR: AGENTS_ADR_FILE: ambiguous path encoding\n' },
-    )
   })
 
   const paths = ['packages/core', 'packages/flows', 'packages/mcp']

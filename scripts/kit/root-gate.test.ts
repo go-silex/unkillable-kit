@@ -160,6 +160,7 @@ function withFixture(
     for (const name of [
       'lib/jsonc-strict.ts',
       'lib/kit-apps.ts',
+      'lib/root-gate-receipt.ts',
       'lib/checkout-ls-files.ts',
       'resolve-tree-identity.ts',
       'check-lock-provenance.ts',
@@ -1666,6 +1667,34 @@ function joinAdmission() {
       )
     }
     requireSuccess(joinResult())
+    for (const value of ['null', '[]', '1']) {
+      writeFileSync(coveragePath, value)
+      const result = joinResult()
+      assert.equal(result.status, 1)
+      assert.match(result.stderr, /malformed coverage shard/)
+    }
+    rmSync(coveragePath)
+    mkdirSync(coveragePath)
+    const directory = joinResult()
+    assert.equal(directory.status, 1)
+    assert.match(directory.stderr, /coverage shard must be a regular file/)
+    rmSync(coveragePath, { recursive: true })
+    restore()
+    const hostile = join(dir, 'root-coverage-::error::injected.json')
+    rmSync(coveragePath)
+    writeFileSync(hostile, 'null')
+    const malformed = joinResult()
+    assert.equal(malformed.status, 1)
+    assert.match(malformed.stderr, /malformed coverage shard/)
+    assert.doesNotMatch(malformed.stderr, /::/)
+    rmSync(hostile)
+    symlinkSync('missing::target', hostile)
+    const dangling = joinResult()
+    assert.equal(dangling.status, 1)
+    assert.match(dangling.stderr, /coverage shard must be a regular file/)
+    assert.doesNotMatch(dangling.stderr, /::/)
+    rmSync(hostile)
+    restore()
     for (const status of ['failure', 'cancelled', 'skipped']) refused(`producer ${status}`, status)
     for (const [field, value] of Object.entries({
       repository: 'foreign/repository',

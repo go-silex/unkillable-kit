@@ -193,55 +193,25 @@ function fixtures() {
   const kit = initRepo('kit')
   writeStack(kit, upstream)
   mkdirSync(join(kit, 'docs/kit/standards'), { recursive: true })
-  // Kit mode checks docs/kit/standards/stack.md row status against bun.lock.
-  writeFileSync(
-    join(kit, doc),
-    `| Couche | Choix | Statut | Paquets |
-|---|---|---|---|
-| API | **Hono** | livré | \`hono\` |
-| Auth | Better Auth | livré | \`@kit/auth\` |
-| Jobs | helpers | cible | \`@kit/jobs\` |
-| Errors | Sentry | option produit | \`@sentry/cloudflare\` |
-| Edge | Workers | livré | |
-`,
-  )
-  writeFileSync(
-    join(kit, 'bun.lock'),
-    `{
-  "lockfileVersion": 1,
-  "workspaces": { "": { "name": "fixture" } },
-  "packages": {
-    "hono": ["hono@4.13.9", "", {}, "sha512-x"],
-    "@kit/auth": ["@kit/auth@workspace:packages/auth"],
-  },
-}
-`,
-  )
+  writeFileSync(join(kit, doc), '| Couche | Statut |\n| --- | --- |\n| API | livré |\n')
   assertCase('kit shape', 0, kit, kitOk)
 
-  // Formatter-aligned cells must preserve both passing and failing status checks.
-  const kitPadded = copy(kit, 'kit-padded')
-  writeFileSync(
-    join(kitPadded, doc),
-    `| Couche | Choix       | Statut         | Paquets               |
-| ------ | ----------- | -------------- | --------------------- |
-| API    | **Hono**    | livré          | \`hono\`                |
-| Auth   | Better Auth | livré          | \`@kit/auth\`           |
-| Jobs   | helpers     | cible          | \`@kit/jobs\`           |
-| Errors | Sentry      | option produit | \`@sentry/cloudflare\`  |
-`,
-  )
-  assertCase('padded status table', 0, kitPadded, kitOk)
-  appendFileSync(
-    join(kitPadded, doc),
-    '| API    | **Hono**    | cible          | `hono`                |\n',
-  )
+  const badStatus = copy(kit, 'bad-status')
+  rewrite(badStatus, doc, replace(['livré', 'prévu']))
   assertCase(
-    'padded table still detects stale status',
+    'unknown status fails without a lockfile',
     1,
-    kitPadded,
-    'cible package hono is in bun.lock (stale status)',
+    badStatus,
+    'status "prévu" must be one of',
   )
+
+  const noStatus = copy(kit, 'no-status')
+  rewrite(noStatus, doc, replace(['Statut', 'État']))
+  assertCase('missing status header fails', 1, noStatus, 'no table with a Statut column')
+
+  const noDoc = copy(kit, 'no-doc')
+  rewrite(noDoc, doc)
+  assertCase('missing stack documentation fails', 1, noDoc, 'missing docs/kit/standards/stack.md')
 
   const kitChecks = copy(kit, 'kit-checks')
   appendFileSync(join(kitChecks, stack), '  required_checks: []\n')
@@ -271,59 +241,6 @@ function fixtures() {
   const kitCmd = copy(kit, 'kit-cmd')
   rewrite(kitCmd, stack, replace(['validate: bun run validate', 'validate: bun run nope']))
   assertCase('kit mode does not compare commands', 0, kitCmd, kitOk)
-
-  function docMutant(name: string, marker: string, path: string, transform?: Transform) {
-    const tree = copy(kit, name)
-    rewrite(tree, path, transform)
-    assertCase(name, 1, tree, marker)
-  }
-  docMutant(
-    'livre-package-missing',
-    'livré package hono is not in bun.lock',
-    'bun.lock',
-    replace(['    "hono": ["hono@4.13.9", "", {}, "sha512-x"],\n', '']),
-  )
-  docMutant(
-    'cible-package-present',
-    'cible package @kit/jobs is in bun.lock (stale status)',
-    'bun.lock',
-    replace(['  },\n}', '    "@kit/jobs": ["@kit/jobs@workspace:packages/jobs"],\n  },\n}']),
-  )
-  docMutant(
-    'option-package-present',
-    'option produit package @sentry/cloudflare is in bun.lock (stale status)',
-    'bun.lock',
-    replace([
-      '  },\n}',
-      '    "@sentry/cloudflare": ["@sentry/cloudflare@10.0.0", "", {}],\n  },\n}',
-    ]),
-  )
-  docMutant(
-    'status-unknown',
-    'status "prévu" must be one of',
-    doc,
-    replace(['| cible | `@kit/jobs` |', '| prévu | `@kit/jobs` |']),
-  )
-  docMutant(
-    'package-not-npm-name',
-    '"wrangler types" is not an npm package name',
-    doc,
-    replace(['| livré | `hono` |', '| livré | `wrangler types` |']),
-  )
-  docMutant(
-    'no-status-table',
-    'no table with a Statut column',
-    doc,
-    replace(['| Statut |', '| Etat |']),
-  )
-  docMutant(
-    'no-livre-checked',
-    'no livré package was checked against bun.lock',
-    doc,
-    replace(['`hono`', ''], ['`@kit/auth`', '']),
-  )
-  docMutant('doc-missing', 'missing docs/kit/standards/stack.md', doc)
-  docMutant('lock-missing', 'missing bun.lock', 'bun.lock')
 
   const product = initProduct('product')
   writeStack(product, filled)
