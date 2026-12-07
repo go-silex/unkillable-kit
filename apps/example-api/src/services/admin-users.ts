@@ -15,7 +15,13 @@ import {
   sendWelcomeOrCompensate,
 } from './admin-users-create'
 import * as auditService from './audit'
-import { createCredentialRow, issueWelcomeToken, newMemberId, newUserId } from './user-shell'
+import {
+  createCredentialRow,
+  issueWelcomeToken,
+  newMemberId,
+  newUserId,
+  revokeWelcomeToken,
+} from './user-shell'
 import { sendWelcomeEmail } from './welcome-email'
 
 type Db = DrizzleD1Database<typeof schema>
@@ -159,6 +165,7 @@ export async function resendWelcome(
       allowedOrigins: input.allowedOrigins,
     })
   } catch {
+    await revokeWelcomeToken(db, input.userId, token)
     throw AppError.internal('Failed to send welcome email')
   }
 

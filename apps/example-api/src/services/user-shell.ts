@@ -2,8 +2,11 @@
  * BA user shell helpers shared by admin provision and invite S3.
  */
 import { normalizeEmail } from '@kit/auth'
+import { resetPasswordIdentifier } from '@kit/auth/factory'
+import { baVerification } from '@kit/auth/schema'
 import { AppError } from '@kit/core'
 import { hashPassword } from 'better-auth/crypto'
+import { and, eq } from 'drizzle-orm'
 import type { DrizzleD1Database } from 'drizzle-orm/d1'
 import type { schema } from '../db/schema'
 import * as usersRepo from '../repos/users'
@@ -57,6 +60,13 @@ export async function issueWelcomeToken(db: Db, userId: string, now: Date): Prom
     now,
   })
   return token
+}
+
+export async function revokeWelcomeToken(db: Db, userId: string, token: string): Promise<void> {
+  const identifier = await resetPasswordIdentifier(token)
+  await db
+    .delete(baVerification)
+    .where(and(eq(baVerification.identifier, identifier), eq(baVerification.value, userId)))
 }
 
 /**
