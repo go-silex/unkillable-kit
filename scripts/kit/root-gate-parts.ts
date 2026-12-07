@@ -16,6 +16,7 @@ import {
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { basename, join, resolve, sep } from 'node:path'
+import { commandInert } from './lib/workflow-log.ts'
 import { kitAppPrefixes } from './root-gate-enrollment'
 import { gateEnv, gateFlags } from './root-gate-recipe'
 
@@ -153,7 +154,7 @@ function runVitest(cwd: string, stage: string, [executable, ...args]: string[]) 
     }
   })()
   const output = readFileSync(log)
-  process.stdout.write(output)
+  process.stdout.write(output.toString('utf8').split('\n').map(commandInert).join('\n'))
   if (child.status !== 0 || child.error || child.signal) fail('native Vitest command failed')
   if (output.includes('Excluding it from coverage.'))
     fail('native Vitest silently excluded a file from coverage')

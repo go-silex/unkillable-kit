@@ -784,6 +784,16 @@ function outerProofParticipation() {
       ...(proof ? proofShards.map((proof) => ({ id: `proof-${proof}`, proof })) : []),
     ])
   }
+  const hostile = '::sample%##[text\r\nnext'
+  const refused = spawnSync(process.execPath, ['--no-env-file', 'scripts/kit/outer-proof.ts'], {
+    cwd: root,
+    env: { ...invocationEnv(), GITHUB_ACTIONS: 'true', GITHUB_REPOSITORY: hostile },
+    encoding: 'utf8',
+  })
+  assert.equal(refused.status, 1)
+  assert.match(refused.stderr, /cannot classify repo/)
+  assert.ok(refused.stderr.includes(':\\:sample%#\\#[text\\r\\nnext'))
+  assert.equal(refused.stderr.trimEnd().split('\n').length, 1)
   proofSelectionGuard()
   const downloads = mkdtempSync(join(tmpdir(), 'ci-proof-receipts-'))
   try {
@@ -883,6 +893,26 @@ function coverageReceiptStaging() {
     } finally {
       rmSync(fixture, { recursive: true, force: true })
     }
+  }
+  const fixture = mkdtempSync(join(tmpdir(), 'ci-receipt-inert-'))
+  try {
+    const source = join(fixture, 'coverage-receipts')
+    mkdirSync(source)
+    writeFileSync(join(source, '::sample%##[text\r\nnext'), '')
+    const result = spawnSync('bash', ['-euc', staging.run], {
+      env: {
+        ...invocationEnv(),
+        RUNNER_TEMP: fixture,
+        GITHUB_RUN_ID: '123',
+        GITHUB_RUN_ATTEMPT: '1',
+      },
+      encoding: 'utf8',
+    })
+    assert.equal(result.status, 1)
+    assert.equal(result.stderr, 'Unexpected coverage receipt\n')
+    assert.deepEqual(readdirSync(join(fixture, 'root-receipts')), [])
+  } finally {
+    rmSync(fixture, { recursive: true, force: true })
   }
 }
 

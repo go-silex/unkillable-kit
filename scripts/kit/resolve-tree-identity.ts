@@ -33,7 +33,7 @@ function loadJson<T>(path: string, label: string): T | null {
 
 function git(root: string, args: string[], { allowFail = false, env = process.env } = {}) {
   try {
-    return execFileSync('git', args, { cwd: root, encoding: 'utf8', env }).trim()
+    return execFileSync('git', args, { cwd: root, encoding: 'utf8', env, stdio: 'pipe' }).trim()
   } catch (e) {
     if (allowFail) return ''
     const error = e as { stderr?: Buffer | string; message?: string }

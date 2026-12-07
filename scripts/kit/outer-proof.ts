@@ -13,6 +13,7 @@ import {
   stageOuterProofReceipts,
   toolingOutput,
 } from './lib/outer-proof-receipts.ts'
+import { commandInert } from './lib/workflow-log.ts'
 import { resolveTreeIdentity } from './resolve-tree-identity.ts'
 import { gateEnv, gateFlags } from './root-gate-recipe.ts'
 
@@ -299,15 +300,19 @@ async function prove(temp: string, mode: Mode) {
 const start = performance.now()
 let temp: string | undefined
 try {
-  if (resolveTreeIdentity({ root: source, env: gateEnv() }).mode !== 'kit') {
-    throw new Error('this command requires a Kit checkout')
+  try {
+    if (resolveTreeIdentity({ root: source, env: gateEnv() }).mode !== 'kit')
+      throw new Error('this command requires a Kit checkout')
+    temp = mkdtempSync(join(tmpdir(), 'kit-outer-proof-'))
+    if (!(await prove(temp, parseArgs(process.argv.slice(2))))) process.exitCode = 1
+  } finally {
+    if (temp) rmSync(temp, { recursive: true, force: true })
   }
-  temp = mkdtempSync(join(tmpdir(), 'kit-outer-proof-'))
-  if (!(await prove(temp, parseArgs(process.argv.slice(2))))) process.exitCode = 1
 } catch (error) {
-  console.error(`outer-proof: ${error instanceof Error ? error.message : String(error)}`)
+  console.error(
+    `outer-proof: ${commandInert(error instanceof Error ? error.message : String(error))}`,
+  )
   process.exitCode = 1
 } finally {
-  if (temp) rmSync(temp, { recursive: true, force: true })
   console.log(`outer-proof: total (${seconds(start)} s)`)
 }
