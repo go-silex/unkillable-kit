@@ -87,26 +87,6 @@ describe('visibility', () => {
     expect(filterCommentsForAudience).toBe(filterForAudience)
     expect(canSetCommentVisibility).toBe(sharedCanSetVisibility)
   })
-
-  it('external hides internal', () => {
-    expect(canViewComment({ visibility: 'internal' }, 'external')).toBe(false)
-    expect(
-      filterCommentsForAudience(
-        [{ visibility: 'internal' as const }, { visibility: 'shared' as const }],
-        'external',
-      ),
-    ).toHaveLength(1)
-  })
-
-  it('staff sees all and can set internal', () => {
-    expect(canViewComment({ visibility: 'internal' }, 'staff')).toBe(true)
-    expect(filterCommentsForAudience([{ visibility: 'internal' as const }], 'staff')).toHaveLength(
-      1,
-    )
-    expect(canSetCommentVisibility('staff', 'internal')).toBe(true)
-    expect(canSetCommentVisibility('external', 'internal')).toBe(false)
-    expect(canSetCommentVisibility('external', 'shared')).toBe(true)
-  })
 })
 
 describe('parse update + audience helpers', () => {

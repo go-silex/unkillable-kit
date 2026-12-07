@@ -7,6 +7,17 @@ import { TENANCY_PASSWORD } from '../seed/tenancy-data'
 import { createSeededDemoApi, loginCookie, TEST_ORIGIN } from '../test/api-fixture'
 import { createMemoryEnv } from '../test/memory-env'
 
+async function expectSafeMountedError(response: Response) {
+  expect(response.status).toBeGreaterThanOrEqual(500)
+  expect(response.headers.get('set-cookie')).toBeNull()
+  const requestId = response.headers.get('x-request-id')
+  expect(requestId).toMatch(/^req_/)
+  expect(await response.json()).toEqual({
+    error: { code: 'INTERNAL_ERROR', message: 'Internal error' },
+    requestId,
+  })
+}
+
 it.each(['handler', 'fetch', 'app'] as const)(
   'does not emit the session token when D1 rejects creation via %s',
   async (entry) => {
@@ -75,6 +86,7 @@ it.each(['handler', 'fetch', 'app'] as const)(
       let response: Response
       if (entry === 'app') {
         response = await app.request(request, undefined, env)
+        await expectSafeMountedError(response)
       } else if (entry === 'fetch') {
         if (!('fetch' in auth) || typeof auth.fetch !== 'function') throw new Error('missing fetch')
         const result: unknown = await auth.fetch(request)
@@ -173,6 +185,8 @@ it('preserves origin rejection and records APIError 5xx responses safely', async
       new Request('http://localhost:8787/api/auth/get-session', { headers: { cookie } }),
     )
     sessionStatus = failed.status
+    const mounted = await app.request('/api/auth/get-session', { headers: { cookie } }, env)
+    await expectSafeMountedError(mounted)
   } finally {
     for (const spy of spies) spy.mockRestore()
   }

@@ -24,16 +24,21 @@ describe('apiFetch', () => {
     setImpersonationFence(null)
   })
 
-  it('sends credentials and the current impersonation fence', async () => {
+  it('sends credentials and the current fence and returns a typed 401', async () => {
     const fetchMock = vi.fn().mockResolvedValue({
-      ok: true,
-      status: 200,
-      text: async () => JSON.stringify({ ok: true }),
+      ok: false,
+      status: 401,
+      text: async () =>
+        JSON.stringify({
+          error: { code: 'UNAUTHORIZED', message: 'Unauthorized' },
+          requestId: 'req_x',
+        }),
     })
     vi.stubGlobal('fetch', fetchMock)
     setImpersonationFence('imp_test')
-    const data = await apiFetch<{ ok: boolean }>('/health')
-    expect(data.ok).toBe(true)
+    const error = await apiFetch('/health').catch((err: unknown) => err)
+    expect(error).toBeInstanceOf(ApiError)
+    expect(error).toMatchObject({ status: 401, code: 'UNAUTHORIZED', requestId: 'req_x' })
     expect(fetchMock).toHaveBeenCalledWith(
       '/health',
       expect.objectContaining({

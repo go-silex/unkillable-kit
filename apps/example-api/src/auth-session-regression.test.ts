@@ -229,6 +229,37 @@ describe('session HTTP regressions', () => {
     expect((await app.request('/api/me', { headers: sessionHeaders(fresh) }, env)).status).toBe(200)
   })
 
+  it('returns the same generic failure for duplicate and invalid sign-up', async () => {
+    const { app, env } = await createSeededDemoApi({
+      env: { ALLOW_PUBLIC_SIGNUP: 'true' },
+      seed: { notes: false, environment: 'test' },
+    })
+    const duplicate = await app.request(
+      '/api/auth/sign-up/email',
+      postJson({ email: 'staff@kit.local', password: signUpPassword, name: 'Existing User' }),
+      env,
+    )
+    const invalid = await app.request(
+      '/api/auth/sign-up/email',
+      postJson({ email: 'new-signup@kit.local', password: 'short', name: 'New User' }),
+      env,
+    )
+    for (const response of [duplicate, invalid]) {
+      expect(response.status).toBe(400)
+      expect(response.headers.get('set-cookie')).toBeNull()
+      const body = (await response.json()) as {
+        error: { code: string; message: string }
+        requestId: string
+      }
+      expect(body.error).toEqual({
+        code: 'VALIDATION_ERROR',
+        message: 'Could not create the account',
+      })
+      expect(body.requestId).toMatch(/^req_/)
+      expect(response.headers.get('x-request-id')).toBe(body.requestId)
+    }
+  })
+
   it('does not authenticate a sign-up whose credential changed before its session', async () => {
     const { app, env } = await createSeededDemoApi({
       env: { ALLOW_PUBLIC_SIGNUP: 'true' },
