@@ -11,7 +11,6 @@
  */
 import type { CfEmailAddress, SendEmailBinding } from './cf'
 import { emailDomain } from './domain'
-import { isLoopbackHost } from './loopback-host'
 import {
   createCfEmailPort,
   createLogEmailPort,
@@ -21,122 +20,19 @@ import {
 } from './ports'
 import { assertSafeTokenHref, type TokenHrefPolicy } from './safe-token-href'
 import { scrubHeaderLine } from './scrub'
-import type { EmailTemplateOptions } from './templates/copy'
-import { DemoEmail } from './templates/demo'
-import { InviteEmail } from './templates/invite'
-import { MagicLinkEmail } from './templates/magic-link'
-import { ResetPasswordEmail } from './templates/reset-password'
-import { WelcomeSetPasswordEmail } from './templates/welcome-set-password'
 import type { EmailPort, EmailTransport } from './types'
 
+export { isLoopbackHost } from '@kit/core'
 export type { EmailLocale, EmailTemplateOptions } from './templates/copy'
 export { EmailTemplateLocaleError } from './templates/copy'
+export { buildDemoEmailText } from './templates/demo'
+export { buildInviteEmailText } from './templates/invite'
+export { buildMagicLinkEmailText } from './templates/magic-link'
+export { buildResetPasswordEmailText } from './templates/reset-password'
+export { buildWelcomeSetPasswordEmailText } from './templates/welcome-set-password'
 export { EmailPolicyError } from './types'
 export type { EmailPort, EmailTransport, TokenHrefPolicy }
-export { assertSafeTokenHref, createLogEmailPort, isLoopbackHost }
-
-/** Build a plain-text demo email body (React Email-style template). */
-export function buildDemoEmailText(params: { to: string; subjectId: string }): {
-  to: string
-  subject: string
-  text: string
-  html: string
-} {
-  const mail = DemoEmail(params)
-  return {
-    to: mail.to,
-    subject: mail.subject,
-    text: mail.text,
-    html: mail.html,
-  }
-}
-
-/** Org invite email (kit copy only). */
-export function buildInviteEmailText(
-  params: {
-    to: string
-    orgName: string
-    acceptUrl: string
-    expiresAt: Date
-    inviterLabel?: string
-  } & TokenHrefPolicy &
-    EmailTemplateOptions,
-): {
-  to: string
-  subject: string
-  text: string
-  html: string
-} {
-  const mail = InviteEmail(params)
-  return {
-    to: mail.to,
-    subject: mail.subject,
-    text: mail.text,
-    html: mail.html,
-  }
-}
-
-/** Password reset email (kit copy only). */
-export function buildResetPasswordEmailText(
-  params: { to: string; resetUrl: string; expiresHint?: string } & TokenHrefPolicy &
-    EmailTemplateOptions,
-): {
-  to: string
-  subject: string
-  text: string
-  html: string
-} {
-  const mail = ResetPasswordEmail(params)
-  return {
-    to: mail.to,
-    subject: mail.subject,
-    text: mail.text,
-    html: mail.html,
-  }
-}
-
-/** Welcome / first-login set-password email (kit copy only). */
-export function buildWelcomeSetPasswordEmailText(
-  params: {
-    to: string
-    setPasswordUrl: string
-    expiresHint?: string
-    name?: string
-  } & TokenHrefPolicy &
-    EmailTemplateOptions,
-): {
-  to: string
-  subject: string
-  text: string
-  html: string
-} {
-  const mail = WelcomeSetPasswordEmail(params)
-  return {
-    to: mail.to,
-    subject: mail.subject,
-    text: mail.text,
-    html: mail.html,
-  }
-}
-
-/** Magic-link sign-in email (kit copy only). */
-export function buildMagicLinkEmailText(
-  params: { to: string; magicUrl: string; expiresHint?: string } & TokenHrefPolicy &
-    EmailTemplateOptions,
-): {
-  to: string
-  subject: string
-  text: string
-  html: string
-} {
-  const mail = MagicLinkEmail(params)
-  return {
-    to: mail.to,
-    subject: mail.subject,
-    text: mail.text,
-    html: mail.html,
-  }
-}
+export { assertSafeTokenHref, createLogEmailPort }
 
 /** Kit kit: staging From must be this domain (overridable via EMAIL_FROM_DOMAIN). */
 export const DEFAULT_STAGING_FROM_DOMAIN = 'example.com'
