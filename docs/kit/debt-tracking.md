@@ -104,20 +104,6 @@ Keep the table short; prefer issue refs on the marker line.
 
 ---
 
-## AGENTS.md ADR hygiene (soft)
-
-Operational rules in `AGENTS.md` should be **self-contained** or link a domain page
-(`docs/kit/architecture/…`, `docs/kit/testing.md`, …). Bare `ADR-NNNN` as the only pointer is
-discouraged (ADRs are provenance, not day-to-day law).
-
-```bash
-bun run agents-adr:check   # warn-only by default; AGENTS_ADR_MODE=fail to gate
-```
-
-Linked forms such as [ADR-0002](./architecture/adr/0002-session-hmac-interim-vs-better-auth.md) are fine.
-
----
-
 ## Folder size (optional quality gate)
 
 Companion to file length (`scripts/kit/check_file_length.ts`):

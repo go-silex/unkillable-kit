@@ -4,6 +4,13 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+### Local gates
+
+- **Product action:** The `agents-adr:check` advisory and its `AGENTS_ADR_MODE` option
+  have been removed. Remove any local invocations or strict-mode configuration.
+  The Kit stack tables no longer mirror lockfile package data; `stack-contract:check`
+  continues to validate the stack configuration and Product inheritance.
+
 ## unkillable-kit/v0.29.0 — 2026-12-06
 
 ### Local gates

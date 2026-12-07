@@ -55,8 +55,8 @@ scripts/kit/test-lefthook-deletes.ts  # 617 lines — scripts over default; spli
 scripts/kit/lib/kit-apps.ts  # 592 lines — scripts over default; split when practical
 scripts/kit/test-hermetic-git.ts  # 591 lines — scripts over default; split when practical
 scripts/kit/merge-gate-cli.ts  # 590 lines — scripts over default; split when practical
-scripts/kit/test-stack-contract.ts  # 586 lines — scripts over default; split when practical
-scripts/kit/test-file-length.ts  # 689 lines — scripts over default; split when practical
+scripts/kit/test-stack-contract.ts  # 483 lines — scripts over default; split when practical
+scripts/kit/test-file-length.ts  # 650 lines — scripts over default; split when practical
 scripts/kit/lib/deploy-gate-check.ts  # 566 lines — scripts over default; split when practical
 scripts/kit/check-lock-ranges.ts  # 565 lines — scripts over default; split when practical
 scripts/kit/check-actions-pin.ts  # 547 lines — scripts over default; split when practical
@@ -82,7 +82,7 @@ scripts/kit/check-bar-ssot.ts  # 422 lines — scripts over default; split when 
 scripts/kit/merge-gate-test-harness.ts  # 413 lines — scripts over default; split when practical
 scripts/kit/check-banned-strings.ts  # 401 lines — scripts over default; split when practical
 scripts/kit/merge-gate-wire.test-support.ts  # 398 lines — scripts over default; split when practical
-scripts/kit/check-stack-contract.ts  # 395 lines — scripts over default; split when practical
+scripts/kit/check-stack-contract.ts  # 392 lines — scripts over default; split when practical
 scripts/kit/record-merge-gate-transport.ts  # 392 lines — scripts over default; split when practical
 scripts/kit/deps-guard/pr.ts  # 391 lines — scripts over default; split when practical
 scripts/kit/test-coverage.ts  # 387 lines — scripts over default; split when practical
