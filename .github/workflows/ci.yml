@@ -386,7 +386,7 @@ jobs:
               fi
               ln -T -- "$receipt" "$target/$name" 2>/dev/null || {
                 s=$?
-                if [[ "$s" -ne 127 && ( -e "$target/$name" || -L "$target/$name" ) ]]; then
+                if [[ "$s" -lt 126 && ( -e "$target/$name" || -L "$target/$name" ) ]]; then
                   echo "Duplicate coverage receipt" >&2
                 else
                   echo "Cannot link coverage receipt" >&2

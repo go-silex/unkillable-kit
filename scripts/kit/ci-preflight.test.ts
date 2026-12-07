@@ -1053,6 +1053,20 @@ function coverageReceiptStaging() {
       assert.equal(result.status, 127)
       assert.equal(result.stderr, 'Cannot link coverage receipt\n')
       assert.equal(readFileSync(join(target, ordinary), 'utf8'), 'original receipt')
+      writeFileSync(join(bin, 'ln'), '#!/bin/sh\nexit 0\n', { mode: 0o644 })
+      const inaccessible = spawnSync(bash, ['-euc', stageRun], {
+        env: {
+          ...invocationEnv(),
+          RUNNER_TEMP: fixture,
+          GITHUB_RUN_ID: '123',
+          GITHUB_RUN_ATTEMPT: '1',
+          PATH: bin,
+        },
+        encoding: 'utf8',
+      })
+      assert.equal(inaccessible.status, 126)
+      assert.equal(inaccessible.stderr, 'Cannot link coverage receipt\n')
+      assert.equal(readFileSync(join(target, ordinary), 'utf8'), 'original receipt')
     } finally {
       rmSync(fixture, { recursive: true, force: true })
     }
