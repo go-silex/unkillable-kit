@@ -56,7 +56,7 @@ Run `gh issue view <number> --comments`.
 
 ## Labels
 
-The triage vocabulary is exactly these seven labels (`reviewed`, `deps-automerge`, and type labels are separate,
+The triage vocabulary is exactly these eight labels (`reviewed`, `deps-automerge`, and type labels are separate,
 below). They are not authorization. `issue-triage` exits 1 on a label the repository does not carry, so a clone without them
 cannot be triaged. This table is the only list of their names and colours; create them once per
 repository (kit and every product). `size:` is the only source of the review tier — see
@@ -65,8 +65,9 @@ repository (kit and every product). `size:` is the only source of the review tie
 | Role        | Label         | Colour   |
 | ----------- | ------------- | -------- |
 | Size / tier | `size:S`      | `bfd4f2` |
-| Size / tier | `size:F-lite` | `fbca04` |
-| Size / tier | `size:F-full` | `d93f0b` |
+| Size / tier | `size:M`      | `fbca04` |
+| Size / tier | `size:L`      | `d93f0b` |
+| Size / tier | `size:XL`     | `b60205` |
 | Priority    | `P0-critical` | `b60205` |
 | Priority    | `P1-high`     | `d93f0b` |
 | Priority    | `P2-medium`   | `fbca04` |
@@ -74,8 +75,9 @@ repository (kit and every product). `size:` is the only source of the review tie
 
 ```bash
 gh label create 'size:S' --color bfd4f2 --force
-gh label create 'size:F-lite' --color fbca04 --force
-gh label create 'size:F-full' --color d93f0b --force
+gh label create 'size:M' --color fbca04 --force
+gh label create 'size:L' --color d93f0b --force
+gh label create 'size:XL' --color b60205 --force
 gh label create 'P0-critical' --color b60205 --force
 gh label create 'P1-high' --color d93f0b --force
 gh label create 'P2-medium' --color fbca04 --force
@@ -92,19 +94,24 @@ external tracker — is a product surface, not this vocabulary: never use it in 
 The `size:` label is the **only** source of the review tier τ. Do not infer τ from the diff size,
 the issue title, or a spec file.
 
-| Label         | τ      | What it costs                                                                                                                                                                |
-| ------------- | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `size:S`      | S      | No SC→Test matrix in the PR body; no decision brief.                                                                                                                         |
-| `size:F-lite` | F-lite | SC→Test matrix required in the PR body; `/feature` writes a decision brief (what, why, chosen solution, pros, cons, rejected alternatives) into the issue before publishing. |
-| `size:F-full` | F-full | Same as F-lite; native `/feature` uses the full review panel.                                                                                                                |
+| Label     | τ   | κ    | What it costs                                                                                                                                                                                                                               |
+| --------- | --- | ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `size:S`  | S   | 1–3  | No SC→Test matrix or decision brief. One independent reviewer, at most one round.                                                                                                                                                           |
+| `size:M`  | M   | 4–6  | SC→Test matrix in the PR body; native `/feature` writes the decision brief. One independent reviewer, at most two rounds.                                                                                                                   |
+| `size:L`  | L   | 7    | Same as M. One independent reviewer plus one targeted reviewer per affected risk axis: authentication and authorization, Organization isolation, migrations, and external effects (real sends, payments, production). At most three rounds. |
+| `size:XL` | XL  | 8–10 | Never implemented. Before any branch or worktree, split into child issues of at most L with `issue-triage create --parent "#N"`. The XL issue stays the parent and is never delivered itself.                                               |
 
-For the manual delivery path, F-lite has one independent general reviewer. F-full has the same
-general reviewer requirement plus one independent reviewer targeted to each affected risk axis:
-authentication and authorization, organization isolation, migrations, and external effects
-(real sends, payments, production). Subsequent rounds use the same reviewers on the delta.
-A panel without a triggered axis lengthens review rounds without adding coverage.
+Review rules for all tiers:
 
-No `size:` label → τ = `F-lite`, and say so out loud: a silent default is the failure
+1. Review starts on the draft PR head, never on plans, slices, candidates, local diffs or claims before the PR exists. An open framing decision goes to the operator (`grilling`) or `codebase-design`, not a reviewer.
+2. The reviewer checks the diff against the issue's acceptance criteria, not the framing.
+3. A round is one full review of a head by the tier's reviewers, followed by its corrections.
+4. After corrections, the same reviewers run a closing check: read only the delta since the reviewed head, confirm every blocking finding is fixed, and bind their verdict to the new head. This is not a new round unless the delta leaves or introduces a blocking defect. Non-blocking remarks become known limits or follow-up issues, not another fix loop.
+5. Write a witness (falsifying) test only for a blocking finding that can occur in normal use.
+6. The round counter belongs to the PR; renaming or re-prefixing rounds does not reset it. At the tier's bound, the operator decides whether to redesign, split, abandon, or merge with an explicitly accepted and recorded risk exception.
+7. R-advisor, elon and R-architect run only when the operator explicitly asks.
+
+No `size:` label → τ = `M`, and say so out loud: a silent default is the failure
 `issue-triage` exists to prevent. The tier is derived from the body by the κ rubric in
 `issue-triage`; κ is advisory, the label is the record. A body edit that changes a κ input
 (scope, acceptance, unknowns) re-opens the tier: re-assert it with `issue-triage set`, or say in a
