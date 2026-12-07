@@ -24,14 +24,14 @@ supersedes_notes: >
 
 # ADR-0020 — Un Workflow complet à identité stable par Delivery
 
-Contrat accepté le 2026-10-22 : un Workflow par Delivery, admission sous 24 h. L’App compose User/email et Slack (User et Organization destination), pas Organization/email.
+Un Workflow par Delivery, admission sous 24 h. L’App compose User/email et Slack (User et Organization destination), pas Organization/email.
 Les [preuves](../../testing/ownership.md#notifications-email-delivery-owner) ne prouvent pas un déploiement. La configuration demo retries/DLQ de D2 reste une cible, absente du `wrangler.toml` actuel.
 
-L’amendement de D6 pour E5 impose le décodage strict des enveloppes natives observées et la neutralisation du backoff implicite. Le minimum `retryAfterSeconds`, les cinq retries, les trois steps, le Durable owner unique et l’horizon d’admission de 24 h restent inchangés; les preuves et la revue indépendante restent requises.
+D6 pour E5 impose le décodage strict des enveloppes natives observées et la neutralisation du backoff implicite. Le minimum `retryAfterSeconds`, les cinq retries, les trois steps, le Durable owner unique et l’horizon d’admission de 24 h restent requis; les preuves et la revue indépendante restent requises.
 
 ## Contexte
 
-La décision initiale de [Roxabi/roxabi-boilerplate-cf#455](https://github.com/Roxabi/roxabi-boilerplate-cf/issues/455) retenait une outbox D1, une Queue de Deliveries et un Cron de remise des lignes sans `enqueued_at`. Or une Queue peut accepter un message avant un crash qui empêche l’écriture du marqueur. `enqueued_at IS NULL` ne prouve donc pas « jamais accepté ». Une republication peut remplacer un job déjà détenu par son durable owner et rouvrir son budget, ce qu’interdit [ADR-0018 D2](./0018-durable-execution-ownership.md#d2--owner-criterion).
+Une Queue peut accepter un message avant un crash qui empêche l’écriture du marqueur `enqueued_at`. `enqueued_at IS NULL` ne prouve donc pas « jamais accepté ». Une republication peut remplacer un job déjà détenu par son durable owner et rouvrir son budget, ce qu’interdit [ADR-0018 D2](./0018-durable-execution-ownership.md#d2--owner-criterion).
 
 L’ID d’une instance Workflows est choisi à l’admission. Cloudflare refuse de créer un second exemplaire de cet ID tant que le premier existe, y compris pendant sa rétention terminale. Cette protection n’est pas éternelle : après rétention, le même ID peut être réutilisé. Elle justifie une réconciliation bornée, pas une boucle de recréation permanente.
 
@@ -53,7 +53,7 @@ Cette ADR ne modifie pas ADR-0018 : elle applique D1–D4 à une nouvelle exécu
 
 ### D2 — Pas d’extraction `@kit/jobs` sans deuxième usage réel
 
-Le déplacement de la Delivery vers Workflows laisse un seul consumer Queues réel : le demo. Le Kit ne conserve donc pas artificiellement l’extraction `@kit/jobs` envisagée dans [Roxabi/roxabi-boilerplate-cf#471](https://github.com/Roxabi/roxabi-boilerplate-cf/issues/471). Aucun Package vide, helper générique, enveloppe générique ou type de disposition partagé n’est créé pour soutenir cet ancien découpage.
+Le demo est le seul consumer Queues réel. Aucun Package `@kit/jobs` vide, helper générique, enveloppe générique ou type de disposition partagé n’est créé sans deuxième usage réel.
 
 La configuration **cible, non construite** du demo prévoit des retries bornés et une DLQ dans ses deux consumers : `max_retries = 5`, `retry_delay = 60`, batch 10 et timeout 5 inchangés ; DLQ `example-api-demo-dlq` en local simulé et `boilerplate-api-demo-dlq` en showcase. Le `wrangler.toml` actuel ne configure ni ces retries ni ces DLQ. Le changement reste soumis à revue indépendante, sans staging ni transformation de l’Example App en point de départ à copier.
 

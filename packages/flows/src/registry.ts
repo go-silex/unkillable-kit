@@ -83,10 +83,9 @@ function projectEffect(raw: unknown): FlowToolEffect {
  * Flows tool surface: declarations only (no handler, no schema) consumed by `mintCapabilityGrant`
  * and `checkPlan`, plus an optional `effect` retry hint sealed onto `RunnerView.toolEffects`.
  *
- * Forked from MCP `createToolCatalogue` **by decision**, not by drift — ADR-0005 D6 amendment
- * (2026-09-18): that factory owns executable tools (Zod input/output + `execute` + server
- * registration), this one owns an authority classification. If the fork is ever unified it is a
- * promote that replaces both callers — never a third factory or a helper sitting beside them (M-04).
+ * MCP `createToolCatalogue` owns executable tools (Zod input/output + `execute` + server
+ * registration); this factory owns an authority classification. Unifying them requires a
+ * promotion that replaces both callers — never a third factory or an adjacent helper (M-04).
  *
  * Entries are **projected**, not spread: an unknown key (an `execute` handler, a stray MCP field)
  * never reaches the authority surface. `effect` is projected as a retry hint only — absent or

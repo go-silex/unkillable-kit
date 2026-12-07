@@ -49,7 +49,7 @@ break-glass pushes and superseded sources do not propagate. See
 
 ### “Only when CI is green”
 
-Workers Builds / Pages trigger on the **push** to their production branch and cannot wait for a GitHub check. On GitHub Free private, merge-on-green is process, not enforcement: a red commit can still reach `main` (Roxabi/roxabi-boilerplate-cf#256: a consumer's D1 migrations and Worker went live 30 s before its CI finished). So CF never builds `main`:
+Workers Builds / Pages trigger on the **push** to their production branch and cannot wait for a GitHub check. On GitHub Free private, merge-on-green is process, not enforcement: a red commit can still reach `main`. So CF never builds `main`:
 
 **Production branch:** `deploy/main` (Workers Builds and Pages).
 
@@ -232,8 +232,7 @@ For a reported `WORKERS_CI_BRANCH`, the [branch guard](../../scripts/kit/cf-buil
 accepts only `deploy/main` after stripping a `refs/heads/` prefix.
 The [SHA guard](../../scripts/kit/cf-builds/require-deploy-sha.ts) rejects `WORKERS_CI_COMMIT_SHA`
 unless it is a full lowercase SHA matching checkout `HEAD`.
-A [Deploy Hook](https://developers.cloudflare.com/workers/ci-cd/builds/deploy-hooks/)
-builds a branch. In the qualification above, it supplied the branch name as the SHA and the guard refused it.
+A [Deploy Hook](https://developers.cloudflare.com/workers/ci-cd/builds/deploy-hooks/) builds a branch; the SHA guard refuses a branch name supplied as the SHA.
 The guards do not prove promotion. Normal provenance depends on `deploy/main` being the
 production branch and only the Deploy gate advancing it ([Cutover](#cutover-once-per-repository);
 exception: [Break-glass](#break-glass)).
@@ -263,7 +262,7 @@ The [Pages build image's Bun row](https://developers.cloudflare.com/pages/config
 
 ## 4b. Bun and Node versions
 
-Both images can install dependencies before the build command (a Product build, `732fa190`, logged `bun install` before `Executing user build command`; Roxabi/roxabi-boilerplate-cf#316). Set `SKIP_DEPENDENCY_INSTALL=1` on projects whose build command installs, as documented for [Workers Builds](https://developers.cloudflare.com/workers/ci-cd/builds/build-image/#skip-dependency-install) and [Pages](https://developers.cloudflare.com/pages/configuration/build-image/#skip-dependency-install), so installation follows the in-build check.
+Both images can install dependencies before the build command. Set `SKIP_DEPENDENCY_INSTALL=1` on projects whose build command installs, as documented for [Workers Builds](https://developers.cloudflare.com/workers/ci-cd/builds/build-image/#skip-dependency-install) and [Pages](https://developers.cloudflare.com/pages/configuration/build-image/#skip-dependency-install), so installation follows the in-build check.
 
 | Tool | Declared in the repository                                                                                                                                   | Workers Builds                                                                                | Pages                                         |
 | ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------- | --------------------------------------------- |
@@ -321,8 +320,6 @@ These are **two Cloudflare APIs**. There is **no** cross-product transaction tha
 | Both OK, the app breaks, the migration was expand-only, data intact   | Aligned, code wrong                                                                  | Roll the Worker (and Pages) back only — no D1 restore (§ Recover a migration, _Code only_)                                                                    |
 | Both OK, data damaged, or a contract (destructive) migration broke it | Aligned, schema or data wrong                                                        | § Recover a migration, _Full_                                                                                                                                 |
 | Both OK                                                               | Aligned                                                                              | —                                                                                                                                                             |
-
-The two migrate rows were measured, not assumed (throwaway remote D1, wrangler 4.132.0, 2026-09-25, Roxabi/roxabi-boilerplate-cf#258): with 0002 (`ADD COLUMN`) and 0003 (`CREATE TABLE`, then an `INSERT` into a missing table) pending, `migrations apply --remote` printed `0002 ✅`, `0003 🕒️` and `no such table: does_not_exist: SQLITE_ERROR [code: 7500]`. Afterwards `d1_migrations` held 0001 and 0002, the column existed, 0003's table did **not** (the file is atomic), and 0003 was pending again.
 
 The old Worker serves on the new schema for ~12 s if both steps succeed, or until recovery if
 deploy fails. For `session_credential_generation`, use the

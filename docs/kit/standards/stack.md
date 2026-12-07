@@ -4,7 +4,7 @@
 > `.dev/stack.yml` n'en est que la projection machine (paths, commandes et pointeurs).
 > Les changements structurants exigent aussi un ADR sous [`../architecture/adr/`](../architecture/adr/).
 
-## Stack complète (dernière révision 2026-10-03)
+## Stack complète
 
 > **Contrat descriptif** : chaque ligne de livrable porte un **Statut**. Colonne « Quand » / priorité = **scaffold**.  
 > `livré` = présent dans le code et `bun.lock` · `cible` = visé, pas livré · `option produit` = hors kit, un produit l'ajoute · `fermé` = décision close, non livré.  

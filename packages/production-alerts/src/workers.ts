@@ -14,7 +14,7 @@ const HTTP_5XX_MAX_STATUS = 599
 
 // Query Builder documents the status key and Workers Logs documents the
 // invocation marker. Check their mapping to SQL attributes/logType on opt-in.
-// Live qualification found that bound numeric comparisons return no rows.
+// Bound numeric comparisons can return no rows.
 // Inline only Kit constants; keep Worker names and the invocation marker bound.
 const HTTP_5XX = `${BY_WORKER}
   AND logType = $invocationType

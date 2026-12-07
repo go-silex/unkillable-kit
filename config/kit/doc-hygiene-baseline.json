@@ -12,22 +12,22 @@
   "docs/kit/architecture/adr/0019-notifications-rules-inbox-and-delivery.md": {
     "overLimitLines": 22,
     "maxLineBytes": 977,
-    "fileBytes": 28059
+    "fileBytes": 28013
   },
   "docs/kit/architecture/adr/0020-notification-delivery-ownership.md": {
-    "overLimitLines": 17,
-    "maxLineBytes": 567,
-    "fileBytes": 23307
+    "overLimitLines": 15,
+    "maxLineBytes": 525,
+    "fileBytes": 22811
   },
   "docs/kit/architecture/adr/0021-slack-installations-and-notification-channel.md": {
     "overLimitLines": 37,
     "maxLineBytes": 736,
-    "fileBytes": 60699
+    "fileBytes": 60225
   },
   "docs/kit/architecture/design-notes/0021-slack.md": {
     "overLimitLines": 32,
     "maxLineBytes": 550,
-    "fileBytes": 45618
+    "fileBytes": 45579
   },
   "docs/kit/auth-abuse-response.md": {
     "overLimitLines": 4,
@@ -40,9 +40,9 @@
     "fileBytes": 21893
   },
   "docs/kit/deploy-cloudflare.md": {
-    "overLimitLines": 48,
+    "overLimitLines": 47,
     "maxLineBytes": 3641,
-    "fileBytes": 92352
+    "fileBytes": 91576
   },
   "docs/kit/environments.md": {
     "overLimitLines": 1,
@@ -70,14 +70,14 @@
     "fileBytes": 19596
   },
   "docs/kit/product-consumer-contract.md": {
-    "overLimitLines": 113,
+    "overLimitLines": 112,
     "maxLineBytes": 1657,
-    "fileBytes": 171801
+    "fileBytes": 170622
   },
   "docs/kit/standards/stack.md": {
     "overLimitLines": 51,
     "maxLineBytes": 867,
-    "fileBytes": 63655
+    "fileBytes": 63622
   },
   "docs/kit/testing/coverage.md": {
     "overLimitLines": 7,
@@ -90,14 +90,14 @@
     "fileBytes": 279711
   },
   "docs/kit/testing/ops-model.md": {
-    "overLimitLines": 17,
+    "overLimitLines": 12,
     "maxLineBytes": 1171,
-    "fileBytes": 33899
+    "fileBytes": 31262
   },
   "docs/kit/testing/ownership.md": {
-    "overLimitLines": 27,
+    "overLimitLines": 15,
     "maxLineBytes": 1286,
-    "fileBytes": 27236
+    "fileBytes": 20070
   },
   "docs/kit/testing/risk-tiers.md": {
     "overLimitLines": 6,
