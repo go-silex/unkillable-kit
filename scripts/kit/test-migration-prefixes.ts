@@ -20,15 +20,13 @@ suite('CP-MIGRATION-PREFIX', (tmp, test) => {
     const apps = join(root, 'apps')
     mkdirSync(apps, { recursive: true })
     assert.ok(existsSync(apps))
+    renameSync(apps, join(root, 'moved-apps'))
     assert.throws(
       () =>
         discoverAppJournals(
           root,
           {
-            configs: () => {
-              renameSync(apps, join(root, 'moved-apps'))
-              return []
-            },
+            configs: () => [],
             excluded: new Set(),
             guard: undefined,
           },
