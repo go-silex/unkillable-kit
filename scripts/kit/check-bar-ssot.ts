@@ -11,6 +11,7 @@ import {
   resolveLogicalPath,
   resolveTool,
 } from './lib/physical-path'
+import { checkPrePushDispatch } from './lib/pre-push-probe'
 
 const wrapper = '.lefthook/pre-push/validate.sh'
 const hook = 'scripts/kit/pre-push-validate.ts'
@@ -242,6 +243,7 @@ function main(): number {
     console.error('check-bar-ssot: FAIL (SSoT is package.json lane recipes)')
     return 1
   }
+  checkPrePushDispatch(root)
   console.log('check-bar-ssot: OK')
   return 0
 }

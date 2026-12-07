@@ -37,7 +37,7 @@ scripts/kit/check-zero-edit-zones.ts  # 1005 lines — scripts over default; spl
 scripts/kit/test-lock-provenance.ts  # 858 lines — scripts over default; split when practical
 scripts/kit/test-kit-schema-sync.ts  # 832 lines — scripts over default; split when practical
 scripts/kit/licenseChecker.ts  # 818 lines — scripts over default; split when practical
-scripts/kit/test-check-bar-ssot.ts  # 812 lines — scripts over default; split when practical
+scripts/kit/test-check-bar-ssot.ts  # 700 lines — scripts over default; split when practical
 scripts/kit/check-import-boundaries.ts  # 744 lines — scripts over default; split when practical
 scripts/kit/test-product-dependabot.ts  # 713 lines — scripts over default; split when practical
 scripts/kit/test-deploy-verify.ts  # 694 lines — scripts over default; split when practical

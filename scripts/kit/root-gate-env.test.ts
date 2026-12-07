@@ -164,6 +164,8 @@ const portedScannerSources: readonly string[] = [
   'check-zero-edit-zones.ts',
   'deny-upstream-push.ts',
   'lib/physical-path.ts',
+  'lib/pre-push-probe.ts',
+  'lib/self-test.ts',
   'pre-push-validate.ts',
 ]
 
@@ -417,6 +419,7 @@ function scannerPolicyIsReviewed() {
     'lib/physical-path.ts:PWD': 'b: used only when it names the actual working directory.',
     'lib/physical-path.ts:CDPATH': 'd: rejects ambiguous directory operands.',
     'lib/physical-path.ts:SHELLOPTS': 'd: rejects ambiguous physical-mode overrides.',
+    'lib/pre-push-probe.ts:PATH': 'b: executable lookup for isolated hook fixtures.',
     'pre-push-validate.ts:TMPDIR': 'b: scratch location for parallel lane output.',
     'resolve-tree-identity.ts:GITHUB_REPOSITORY': 'c: CI identity paired with the marker.',
     'extract-compose-proof.ts:KIT_MIG_DIR': 'a: set for the proof child from the tree root.',
@@ -595,6 +598,9 @@ const scannerFiles = [
   'resolve-tree-identity.ts',
   'lib/kit-apps.ts',
   'lib/physical-path.ts',
+  'lib/pre-push-probe.ts',
+  'lib/hermetic-git.ts',
+  'lib/self-test.ts',
   'check-migrations-contract.ts',
   'check-migration-prefixes.ts',
   'lib/kit-schema-input.ts',
