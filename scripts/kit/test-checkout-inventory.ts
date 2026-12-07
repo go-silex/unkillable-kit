@@ -178,7 +178,7 @@ exec git "$@"
       '{"protected_prefixes":["apps/example-api/"]}\n',
     )
     writeFileSync(join(dir, 'apps/example-api/package.json'), '{"name":"@kit/example-api"}\n')
-    writeFileSync(join(dir, 'payload.bin'), "import { api } from '@kit/example-api'\n// #1234\n")
+    writeFileSync(join(dir, 'payload.bin'), "import { api } from '@kit/example-api'\n// \x231234\n")
     const raw = Buffer.concat([
       Buffer.from(join(dir, 'packages/demo/src/a')),
       Buffer.from([0x80]),
