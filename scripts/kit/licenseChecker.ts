@@ -358,6 +358,12 @@ function detectLicense(
 
 type SpdxToken = '(' | ')' | 'AND' | 'OR' | string
 
+function isExceptionId(value: string | undefined): boolean {
+  return (
+    !!value && /^[A-Za-z0-9][A-Za-z0-9.+-]*$/.test(value) && !['AND', 'OR', 'WITH'].includes(value)
+  )
+}
+
 function tokenizeSpdx(expr: string): SpdxToken[] {
   // Split on whitespace first, then reassemble WITH pairs as single atoms.
   // WITH must join two atoms (e.g. "Apache-2.0 WITH LLVM-exception").
@@ -373,7 +379,7 @@ function tokenizeSpdx(expr: string): SpdxToken[] {
       i++
     } else if (raw[i + 1] === 'WITH') {
       const exception = raw[i + 2]
-      if (!exception || ['(', ')', 'AND', 'OR', 'WITH'].includes(exception)) return []
+      if (!isExceptionId(exception)) return []
       tokens.push(`${t} WITH ${exception}`)
       i += 3
     } else {
@@ -760,16 +766,21 @@ function selfTest(): never {
     const failure = withTree(fields, (tmp) => selfTestFailure(tmp, license))
     if (failure) failures.push(`(${shape}): ${failure}`)
   }
-  const fixturePolicy = JSON.stringify({ allowedLicenses: ['EPL-2.0'] })
+  const fixturePolicy = JSON.stringify({
+    allowedLicenses: ['EPL-2.0', 'Apache-2.0 WITH LLVM-exception'],
+  })
   for (const [license, allowed] of [
     ['EPL-2.0', true],
     ['EPL-2.0 OR GPL-3.0-or-later', true],
+    ['Apache-2.0 WITH LLVM-exception', true],
+    ['(Apache-2.0 WITH LLVM-exception)', true],
     ['GPL-3.0-or-later', false],
     ['EPL-2.0 OR GPL-3.0-or-later WITH )', false],
     ['EPL-2.0 OR GPL-3.0-or-later WITH (', false],
     ['EPL-2.0 OR GPL-3.0-or-later WITH AND', false],
     ['EPL-2.0 OR GPL-3.0-or-later WITH OR', false],
     ['EPL-2.0 OR GPL-3.0-or-later WITH WITH', false],
+    ['EPL-2.0 OR GPL-3.0-or-later WITH +', false],
     ['EPL-2.0 OR GPL-3.0-or-later WITH', false],
   ] as const) {
     const failure = withTree({ license }, (tmp) => {

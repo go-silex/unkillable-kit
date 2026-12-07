@@ -8,7 +8,9 @@ The [dependency policy](../../.license-policy.json) permits EPL-2.0, including a
 `EPL-2.0 OR GPL-3.0-or-later` dependency used under EPL-2.0. Products distributing
 EPL-covered code, including in client bundles, must preserve existing notices, make
 the corresponding source available even when unmodified, and tell recipients how
-to obtain it. Verify the source matches the distributed code, including modifications.
+to obtain it. The source, including distributed modifications, remains under EPL-2.0:
+include the license text with it and verify it matches the distributed code. See
+[EPL-2.0 §§3.1–3.3](https://www.eclipse.org/legal/epl/epl-v20.html#3-requirements).
 
 ## shadcn UI
 
