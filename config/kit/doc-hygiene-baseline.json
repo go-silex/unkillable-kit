@@ -41,8 +41,8 @@
   },
   "docs/kit/deploy-cloudflare.md": {
     "overLimitLines": 48,
-    "maxLineBytes": 3640,
-    "fileBytes": 100150
+    "maxLineBytes": 3539,
+    "fileBytes": 99334
   },
   "docs/kit/environments.md": {
     "overLimitLines": 1,
