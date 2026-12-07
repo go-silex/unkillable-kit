@@ -26,12 +26,7 @@ type Context = {
   env: NodeJS.ProcessEnv
   git: (...args: string[]) => void
   commit: () => void
-  scan: (
-    file: string,
-    variable: string,
-    extra?: NodeJS.ProcessEnv,
-    tree?: string,
-  ) => ReturnType<typeof run>
+  scan: (file: string, variable: string, extra?: NodeJS.ProcessEnv) => ReturnType<typeof run>
 }
 
 function refusesAll(
@@ -245,10 +240,10 @@ export function checkInventoryRegressions(
   }
   const commit = () =>
     git('-c', 'user.name=fixture', '-c', 'user.email=fixture@example.com', 'commit', '-qm', 'seed')
-  const scan = (file: string, variable: string, extra: NodeJS.ProcessEnv = {}, tree = dir) => {
+  const scan = (file: string, variable: string, extra: NodeJS.ProcessEnv = {}) => {
     const scanner = join(root, 'scripts/kit', file)
     return run('bun', [...createGateLaunch(root, scanner).flags, scanner], {
-      env: { ...env, [variable]: tree, ...extra },
+      env: { ...env, [variable]: dir, ...extra },
       mergeOutput: true,
     })
   }

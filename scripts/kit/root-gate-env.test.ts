@@ -600,6 +600,7 @@ const scannerFiles = [
   'lib/kit-schema-input.ts',
   'lib/kit-schema-payload.ts',
   'check-tsconfig-orphans.ts',
+  'lib/tsconfig-compiler-records.ts',
   'check-lock-ranges.ts',
   'lib/omitted-lock-rows.ts',
   'lib/materialize-tree.ts',

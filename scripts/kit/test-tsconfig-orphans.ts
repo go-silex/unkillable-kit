@@ -5,6 +5,7 @@ import { copyFileSync, existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync
 import { basename, dirname, join } from 'node:path'
 import { hermeticGitEnv } from './lib/hermetic-git'
 import { chomp, createSuite, run, tempDir } from './lib/self-test'
+import { testCompilerRecords } from './lib/tsconfig-records-selftest'
 
 const scanner = join(import.meta.dir, 'check-tsconfig-orphans.ts')
 const config = join(import.meta.dir, '../../config/kit/bunfig.gates.toml')
@@ -26,7 +27,6 @@ function assertCase(name: string, expected: number, tree: string, marker: string
   })
   if (evidence !== undefined) console.log(`    ${evidence}`)
 }
-
 function put(base: string, relativePath: string, contents: string) {
   const path = join(base, relativePath)
   mkdirSync(dirname(path), { recursive: true })
@@ -90,7 +90,6 @@ function seedWorkspace(tree: string, workspace: string, typecheck: string) {
   writeProject(join(path, 'tsconfig.json'), '"src"')
   put(path, 'src/owned.ts', 'export const owned = 1\n')
 }
-
 // The gate reads git ls-files; only the throwaway tree's index is staged.
 function seedTree(tree: string) {
   writeTsconfig(tree, '"scripts/kit/**/*.ts"')
@@ -396,7 +395,7 @@ try {
   const badconf = join(tmp, 'badconf')
   seedTree(badconf)
   put(badconf, 'tsconfig.json', '{ "include": [\n')
-  assertCase('unloadable root project → 2', 2, badconf, 'listed no file')
+  assertCase('unloadable root project → 2', 2, badconf, 'tsc failed for tsconfig.json')
 
   console.log()
   console.log('-- citation: every runnable workspace project is run by its own script --')
@@ -690,6 +689,7 @@ try {
   seedWorkspace(pipe, 'apps/web', 'tsc --noEmit -p tsconfig.json | tail -1')
   stage(pipe)
   assertCase('typecheck piped swallows tsc status → 1', 1, pipe, 'SWALLOWED apps/web')
+  testCompilerRecords({ tmp, seedTree, put, stage, assertCase, suite, env, scanner, config })
 } finally {
   rmSync(tmp, { recursive: true, force: true })
 }
