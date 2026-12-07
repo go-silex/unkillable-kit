@@ -1,5 +1,5 @@
 import { Field, FieldError, PasswordInput } from '@kit/ui'
-import { type ReactNode, useLayoutEffect, useRef } from 'react'
+import { type ReactNode, useLayoutEffect, useReducer, useRef } from 'react'
 
 export function PasswordField({
   name,
@@ -25,9 +25,30 @@ export function PasswordField({
   hidePasswordLabel: string
 }) {
   const inputRef = useRef<HTMLInputElement>(null)
+  const valueRef = useRef(value)
+  const [, reconcile] = useReducer((version: number) => version + 1, 0)
   useLayoutEffect(() => {
-    if (inputRef.current && inputRef.current.value !== value) inputRef.current.value = value
-  }, [value])
+    valueRef.current = value
+    const input = inputRef.current
+    if (input && input.value !== value) input.value = value
+  })
+  useLayoutEffect(() => {
+    const form = inputRef.current?.form
+    if (!form) return
+    const sync = () => {
+      const input = inputRef.current
+      if (input && input.value !== valueRef.current) input.value = valueRef.current
+    }
+    // Reset's default action runs after the event. A same-turn submit needs the
+    // value restored before its handlers run, rather than waiting for the microtask.
+    const onReset = () => queueMicrotask(sync)
+    form.addEventListener('reset', onReset)
+    form.addEventListener('submit', sync, true)
+    return () => {
+      form.removeEventListener('reset', onReset)
+      form.removeEventListener('submit', sync, true)
+    }
+  }, [])
   const invalid = Boolean(error)
   const errId = `${name}-error`
   return (
@@ -42,7 +63,10 @@ export function PasswordField({
         ref={inputRef}
         maskWhenEmpty={value === ''}
         onBlur={onBlur}
-        onChange={(event) => onChange(event.target.value)}
+        onChange={(event) => {
+          onChange(event.target.value)
+          reconcile()
+        }}
         aria-invalid={invalid || undefined}
         aria-describedby={invalid ? errId : undefined}
       />
