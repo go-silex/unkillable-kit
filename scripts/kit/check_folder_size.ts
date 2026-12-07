@@ -19,7 +19,6 @@ import {
   scanRoots,
   treeRoot,
 } from './check_lib'
-import { selfTest } from './lib/quality-gate-self-test'
 import { validateProduct } from './product_exempt'
 
 const SKIP = new Set([
@@ -115,9 +114,7 @@ function main(): number {
 }
 
 try {
-  process.exitCode = process.argv.slice(2).includes('--self-test')
-    ? selfTest('folder_size', import.meta.path)
-    : main()
+  process.exitCode = main()
 } catch (error) {
   fail(`check_folder_size: ${errorMessage(error)}`)
 }

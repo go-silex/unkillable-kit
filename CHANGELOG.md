@@ -10,6 +10,7 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ### Local gates
 
+- **Product action:** Drop `--self-test` invocations of the file-length and folder-size gates.
 - The merge-gate test command no longer accepts the historical comparison and trace
   switches; the suite exercises the current Bun gate and recorded HTTP exchanges.
 

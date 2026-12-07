@@ -12,6 +12,8 @@ import {
   gate,
   git,
   ROOT,
+  refusedPaths,
+  register,
   repo,
   suite,
   write,
@@ -21,8 +23,7 @@ const PRODUCT = 'config/product/file_exemptions.txt'
 const KIT = 'config/kit/file_exemptions.txt'
 const GOD = 'apps/acme-web/src/god.tsx'
 const KIT_PATH = 'packages/ui/src/x.ts'
-const product = (tree: string, ...lines: string[]) =>
-  write(join(tree, PRODUCT), `${lines.join('\n')}\n`)
+const product = (tree: string, ...lines: string[]) => register(tree, PRODUCT, ...lines)
 const kit = (tree: string, text = '') => write(join(tree, KIT), text)
 const plant = (tree: string, path: string, count: number) =>
   write(join(tree, path), Array.from({ length: count }, (_, i) => `// line ${i + 1}\n`).join(''))
@@ -54,12 +55,8 @@ suite('CP-FILE-LENGTH matrix', (tmp, test) => {
   run('over declared product cap → 1', over, 1, /config\/product\/file_exemptions.txt/)
 
   for (const [name, path, tag, expected] of [
-    ['refuse packages/...', 'packages/ui/src/components/ui/sidebar.tsx', 'pkg'],
-    ['refuse apps/example-web/...', 'apps/example-web/src/routes/notes.tsx', 'exweb'],
+    ...refusedPaths.map(([name, file, , tag]) => [name, file, tag] as const),
     ['refuse apps/example-web-branded/...', 'apps/example-web-branded/src/god.tsx', 'branded'],
-    ['refuse apps/mcp-example/...', 'apps/mcp-example/src/index.ts', 'mcp'],
-    ['refuse unsuffixed apps/acme/...', 'apps/acme/foo.ts', 'unsuf'],
-    ['refuse scripts/kit/...', 'scripts/kit/check_file_length.sh', 'skit'],
     [
       'refuse .. traversal',
       'apps/acme-web/../../packages/ui/src/components/ui/sidebar.tsx',

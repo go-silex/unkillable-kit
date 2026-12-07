@@ -28,6 +28,28 @@ export function write(path: string, text: string): void {
   writeFileSync(path, text)
 }
 
+export function register(tree: string, path: string, ...lines: string[]): void {
+  write(join(tree, path), lines.length ? `${lines.join('\n')}\n` : '')
+}
+
+export const refusedPaths: readonly [name: string, file: string, folder: string, tag: string][] = [
+  [
+    'refuse packages/...',
+    'packages/ui/src/components/ui/sidebar.tsx',
+    'packages/ui/src/components/ui',
+    'pkg',
+  ],
+  [
+    'refuse apps/example-web/...',
+    'apps/example-web/src/routes/notes.tsx',
+    'apps/example-web/src/routes',
+    'exweb',
+  ],
+  ['refuse apps/mcp-example/...', 'apps/mcp-example/src/index.ts', 'apps/mcp-example/src', 'mcp'],
+  ['refuse unsuffixed apps/acme/...', 'apps/acme/foo.ts', 'apps/acme/src', 'unsuf'],
+  ['refuse scripts/kit/...', 'scripts/kit/check_file_length.sh', 'scripts/kit', 'skit'],
+]
+
 export function git(cwd: string, ...args: string[]): void {
   const result = spawnSync('git', args, { cwd, env: gitEnv(cwd), encoding: 'utf8' })
   assert.equal(result.status, 0, result.error?.message ?? result.stderr)
