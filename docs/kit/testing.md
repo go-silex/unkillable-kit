@@ -18,11 +18,6 @@ ADR-0002 records the retirement of HMAC sessions.
 
 **Anti-slogan:** “We deprioritized coverage for quality” must never mean “we lowered T0 floors” or “we deleted negative cases.”
 
-The [dependency license policy](../../.license-policy.json) permits EPL-2.0, a weak file-level
-copyleft license; an `EPL-2.0 OR GPL-3.0-or-later` dependency may be used under EPL-2.0.
-Distributors must retain the license notice and point recipients to source for EPL-covered code
-shipped in bundles; modifications to EPL-covered files must be made available under EPL-2.0.
-
 Root core, grouped coverage and the Product CI template call `scripts/kit/ci-install.ts` after
 selecting Node from `.node-version` and Bun from `package.json`. That script exposes npm-bundled
 `node-gyp` through a temporary job-local PATH shim only during the frozen Bun install. A missing

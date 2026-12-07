@@ -11,7 +11,7 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 - The dependency license policy accepts EPL-2.0, including dual-licensed packages
   used under EPL-2.0 (go-silex/unkillable-kit#566).
 - **Product action:** If shipping an EPL-2.0 package in a client bundle, list it in
-  third-party notices and follow the [distributor obligations](docs/kit/testing.md).
+  third-party notices and follow the [distributor obligations](docs/kit/third-party-notices.md#product-dependencies-under-epl-20).
 
 ## unkillable-kit/v0.29.0 — 2026-12-06
 
