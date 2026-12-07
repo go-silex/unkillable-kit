@@ -87,6 +87,19 @@ describe('better-auth env helpers', () => {
     ])
   })
 
+  it('accepts existing trailing-dot origins and rejects long origins with paths', () => {
+    const origins = [
+      'http://127.0.0.1.',
+      'http://127.0.0.1.:8080',
+      'http://127.0.0.1..',
+      'http://127.0.0.1..:8080',
+      'http://127.0.0.1',
+    ]
+    expect(assertTrustedOrigins(origins, { allowLoopback: true })).toEqual(origins)
+    const longOriginWithPath = `http://example.com${'.'.repeat(100_000)}/x`
+    expect(() => assertTrustedOrigins([longOriginWithPath])).toThrow(/no path/)
+  })
+
   it('public signup is off unless exactly true', () => {
     expect(allowPublicSignup({})).toBe(false)
     expect(allowPublicSignup({ ALLOW_PUBLIC_SIGNUP: 'yes' })).toBe(false)

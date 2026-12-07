@@ -68,7 +68,12 @@ function isHttpOrigin(o: string): boolean {
     if (u.protocol !== 'http:' && u.protocol !== 'https:') return false
     if (u.origin === o) return true
     // URL parser drops trailing FQDN dots on IPv4 hosts (`http://127.0.0.1.`).
-    return u.origin === o.replace(/\.+(?=:\d+$|$)/, '')
+    let portStart = o.length
+    while (portStart > 0 && o[portStart - 1] >= '0' && o[portStart - 1] <= '9') portStart--
+    const end = portStart < o.length && o[portStart - 1] === ':' ? portStart - 1 : o.length
+    let dotStart = end
+    while (dotStart > 0 && o[dotStart - 1] === '.') dotStart--
+    return u.origin === o.slice(0, dotStart) + o.slice(end)
   } catch {
     return false
   }
