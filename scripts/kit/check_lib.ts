@@ -11,7 +11,7 @@ export function fail(message: string, code = 1): never {
   process.exit(code)
 }
 
-export function checkedPath(value: string, variable: string): string {
+function checkedPath(value: string, variable: string): string {
   if (value.includes('\uFFFD')) fail(`ERROR: ${variable}: ambiguous path encoding`, 2)
   return value
 }
