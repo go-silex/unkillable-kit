@@ -4,6 +4,14 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+### CI
+
+- The `Tooling` jobs of `ci` time out after eight minutes instead of five. In a Product on
+  v0.30.0, the longest tooling shard took 296 to 315 s over three runs, so a push could fail on
+  time alone and hold back promotion; Kit-mode shards took 105 to 201 s. Shards, tasks and other
+  jobs are unchanged. Products inherit the workflow with the Kit upgrade
+  (go-silex/unkillable-kit#581).
+
 ## unkillable-kit/v0.31.0 — 2026-12-07
 
 ### Local gates

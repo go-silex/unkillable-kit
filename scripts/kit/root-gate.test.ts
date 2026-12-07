@@ -1559,8 +1559,9 @@ function toolingDurations() {
     ],
   )
 
-  // The Kit recipe is fully measured, and its estimated slowest shard leaves room under the
-  // five-minute job timeout for checkout, install (about 30 s) and runner variance.
+  // The Kit recipe is fully measured, and its estimated slowest shard keeps a Kit-mode job, with
+  // checkout, install (about 30 s) and runner variance, within five minutes. The job timeout is
+  // eight minutes because Product-mode shards run longer (go-silex/unkillable-kit#581).
   const manifest = JSON.parse(readFileSync(join(kitScripts, '../../package.json'), 'utf8'))
   const tasks = recipeTasks(manifest.scripts['validate:tooling'])
   assert.deepEqual(

@@ -257,7 +257,10 @@ jobs:
       matrix:
         shard: ${{ fromJson(needs.coverage-plan.outputs.tooling-matrix) }}
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    # Product-mode shards run longer than Kit-mode ones: up to 315 s against 201 s on
+    # 2026-12-07. Eight minutes keeps every shard measured then 25 % under its limit
+    # (go-silex/unkillable-kit#581).
+    timeout-minutes: 8
     steps:
       - name: Validate selection
         env:
