@@ -61,6 +61,7 @@ export function handlerOf(route: RouterRoute): RouterRoute['handler'] {
 }
 
 /** Guard identity belongs to the handler; middleware exemption belongs to the registration. */
+// request-authorization.ts registers guards separately and excludes them from identified middleware.
 function classify(route: RouterRoute, policy: Routes, guarded: boolean) {
   return (
     policy.guards.get(handlerOf(route)) ??
