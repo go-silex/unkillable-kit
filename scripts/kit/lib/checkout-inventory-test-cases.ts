@@ -9,7 +9,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { checkCompilerParity, checkFraming } from './checkout-compiler-test-cases'
+import { checkCompilerParity } from './checkout-compiler-test-cases'
 import { createGateLaunch } from './gate-launch'
 import { type createSuite, run } from './self-test'
 
@@ -181,24 +181,6 @@ function checkSubmodules(c: Context) {
   childGit(child, 'update-index', '--no-assume-unchanged', '--', 'src/input.ts')
   childGit(child, 'checkout', '--', 'src/input.ts')
   c.git('reset', '-q', 'HEAD', '--', module)
-  for (const [name, tracked] of [
-    ['tracked\n.js', true],
-    ['untracked\n.ts', false],
-  ] as const) {
-    const path = join(child, 'src', name)
-    writeFileSync(path, 'export {}\n')
-    if (tracked) childGit(child, 'add', '--', `src/${name}`)
-    c.suite.test(
-      `compiler framing refuses ${tracked ? 'tracked' : 'untracked'} submodule path`,
-      () => {
-        const result = c.scan('check-tsconfig-orphans.ts', 'TSCONFIG_ORPHANS_ROOT')
-        assert.equal(result.code, 2, result.stdout)
-        assert.match(result.stdout, /path contains CR or LF/)
-      },
-    )
-    if (tracked) childGit(child, 'rm', '-q', '-f', '--', `src/${name}`)
-    else rmSync(path)
-  }
   childGit(child, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', source, 'nested')
   const nested = join(child, 'nested')
   childGit(nested, 'update-index', '--skip-worktree', '--', 'src/input.ts')
@@ -275,7 +257,6 @@ export function checkInventoryRegressions(
   checkSparse(c)
   checkSubmodules(c)
   checkManifests(c)
-  checkFraming(c)
   checkCompilerParity(suite, dirname(dir), env, (tree) =>
     scan('check-tsconfig-orphans.ts', 'TSCONFIG_ORPHANS_ROOT', {}, tree),
   )

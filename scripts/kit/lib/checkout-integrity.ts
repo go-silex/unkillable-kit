@@ -79,25 +79,3 @@ export async function inspectSubmodules(
     }
   }
 }
-
-/** Include non-ignored working paths from initialized submodules, not just gitlinks. */
-export async function workingPaths(
-  root: string,
-  git: string,
-  env: NodeJS.ProcessEnv,
-  list: (root: string, env: NodeJS.ProcessEnv) => string[],
-  read: (
-    root: string,
-    env: NodeJS.ProcessEnv,
-    guard: ReturnType<typeof checkoutGuard>,
-  ) => Promise<unknown>,
-) {
-  const paths = list(root, env)
-  const guard = checkoutGuard(root, git, env)
-  await read(root, env, guard)
-  await inspectSubmodules(root, guard.submodules, git, env, async (dir, childEnv, childGuard) => {
-    paths.push(...list(dir, childEnv).map((path) => `${relative(root, dir)}/${path}`))
-    await read(dir, childEnv, childGuard)
-  })
-  return paths
-}

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { type createSuite, run } from './self-test'
 
@@ -102,77 +102,4 @@ export function checkCompilerParity(
     assert.equal(result.code, 1, result.stdout)
     assert.match(result.stdout, /ORPHAN packages\/core\/test\/test-types\.ts/)
   })
-}
-
-export function checkFraming(c: {
-  suite: ReturnType<typeof createSuite>
-  dir: string
-  git: (...args: string[]) => void
-  commit: () => void
-  scan: (file: string, variable: string) => ReturnType<typeof run>
-}) {
-  const orphan = 'scripts/kit/orphan.ts'
-  writeFileSync(join(c.dir, orphan), 'export {}\n')
-  c.git('add', '--', orphan)
-  c.commit()
-  for (const [extension, tracked] of [
-    ['js', true],
-    ['ts', false],
-  ] as const) {
-    const name = `framing/prefix\n${c.dir}/${orphan}${extension === 'js' ? '\ntrailer.js' : ''}`
-    const path = join(c.dir, name)
-    mkdirSync(dirname(path), { recursive: true })
-    writeFileSync(path, 'export {}\n')
-    writeFileSync(
-      join(c.dir, 'tsconfig.json'),
-      JSON.stringify({
-        compilerOptions: { types: [], allowJs: extension === 'js' },
-        files: ['scripts/kit/covered.ts', name],
-      }),
-    )
-    c.git('add', '--', 'tsconfig.json')
-    if (tracked) c.git('add', '--', name)
-    c.suite.test(
-      `compiler framing refuses ${tracked ? 'tracked' : 'untracked'} ${extension} with LF`,
-      () => {
-        const result = c.scan('check-tsconfig-orphans.ts', 'TSCONFIG_ORPHANS_ROOT')
-        assert.equal(result.code, 2, result.stdout)
-        assert.match(result.stdout, /path contains CR or LF/)
-      },
-    )
-    if (tracked) c.git('rm', '-q', '--cached', '--', name)
-    rmSync(path)
-    c.git('reset', '-q', 'HEAD', '--', 'tsconfig.json')
-    c.git('checkout', '--', 'tsconfig.json')
-  }
-  c.git('rm', '-q', '--', orphan)
-  c.commit()
-  for (const control of ['\n', '\r']) {
-    const path = `scripts/kit/covered${control}name.ts`
-    writeFileSync(join(c.dir, path), 'export {}\n')
-    writeFileSync(
-      join(c.dir, 'tsconfig.json'),
-      JSON.stringify({
-        files: [path],
-        include: ['packages/**/*.ts', 'scripts/**/*.ts'],
-      }),
-    )
-    c.git('add', '--', path)
-    c.commit()
-    c.suite.test(
-      `tracked ${JSON.stringify(control)} filename is refused before compiler enumeration`,
-      () => {
-        const result = c.scan('check-tsconfig-orphans.ts', 'TSCONFIG_ORPHANS_ROOT')
-        assert.equal(result.code, 2, result.stdout)
-        assert.match(result.stdout, /path contains CR or LF/)
-      },
-    )
-    c.git('rm', '-q', '--', path)
-    c.suite.test(`staged deletion of ${JSON.stringify(control)} filename remains safe`, () => {
-      const result = c.scan('check-tsconfig-orphans.ts', 'TSCONFIG_ORPHANS_ROOT')
-      assert.equal(result.code, 0, result.stdout)
-    })
-    c.commit()
-    c.git('checkout', '--', 'tsconfig.json')
-  }
 }

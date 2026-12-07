@@ -2,7 +2,7 @@
 import { spawnSync } from 'node:child_process'
 import { lstatSync, statSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { checkoutGuard, inspectSubmodules, workingPaths } from './checkout-integrity.ts'
+import { checkoutGuard, inspectSubmodules } from './checkout-integrity.ts'
 
 export function stagedDiff(stdin: 'ignore' | 'inherit') {
   return spawnSync('git', ['diff', '--cached', '--name-only', '--diff-filter=ACMR', '-z'], {
@@ -140,17 +140,6 @@ export function checkoutListedPaths(
   const git = options.git ?? 'git'
   const args = listingArgs(options, headTreeExists(root, git, env))
   return records(gitOutput(root, git, env, args), false)
-}
-/** Enumerate the index and non-ignored untracked paths without HEAD or disk probing. */
-export function checkoutWorkingPaths(root: string, env: NodeJS.ProcessEnv = process.env) {
-  const git = 'git'
-  return workingPaths(
-    root,
-    git,
-    env,
-    (dir, e) => records(gitOutput(dir, git, e, listingArgs({ untracked: true }, false)), false),
-    (dir, e, guard) => inspectModes(dir, git, e, guard, false),
-  )
 }
 
 function retainMode(

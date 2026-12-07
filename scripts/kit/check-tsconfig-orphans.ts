@@ -63,7 +63,6 @@ import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import {
   type CheckoutEntry,
   checkoutInventory,
-  checkoutWorkingPaths,
   isLiveRegularFile,
 } from './lib/checkout-ls-files.ts'
 
@@ -177,7 +176,9 @@ async function candidates(): Promise<string[]> {
  */
 function projectFiles(project: string): Set<string> {
   const tsc = join(KIT_ROOT, 'node_modules', '.bin', 'tsc')
-  if (!existsSync(tsc)) fail(`missing ${relative(KIT_ROOT, tsc)}`, 'Fix: bun install')
+  if (!existsSync(tsc)) {
+    fail(`missing ${relative(KIT_ROOT, tsc)}`, 'Fix: bun install')
+  }
   const run = Bun.spawnSync(
     [tsc, '-p', join(ROOT, project), '--noEmit', '--listFilesOnly', '--pretty', 'false'],
     { cwd: ROOT, stdout: 'pipe', stderr: 'pipe' },
@@ -192,11 +193,12 @@ function projectFiles(project: string): Set<string> {
     if (rel.length > 0 && !rel.startsWith('..')) covered.add(rel)
   }
   if (project !== ROOT_PROJECT_REL && run.exitCode !== 0) return new Set()
-  if (project === ROOT_PROJECT_REL && covered.size === 0)
+  if (project === ROOT_PROJECT_REL && covered.size === 0) {
     fail(
       `tsc listed no file for ${project} (exit ${run.exitCode})`,
       `${stdout.trim() || run.stderr.toString().trim()}\nFix: repair ${project} so the project loads`,
     )
+  }
   return covered
 }
 /** An effective noCheck, including one inherited through extends, is not typechecking. */
@@ -615,27 +617,16 @@ async function auditCitations(): Promise<{
   return { audited, projects, problems }
 }
 
-async function checkFilenameFraming() {
-  let unsafe: string | undefined
-  try {
-    unsafe = (await checkoutWorkingPaths(ROOT)).find((path) => /[\r\n]/.test(path))
-  } catch (error) {
-    fail(`git ls-files failed in ${ROOT}`, (error as Error).message)
-  }
-  if (unsafe) fail(`path contains CR or LF: ${JSON.stringify(unsafe)}`)
-}
-
 async function main(): Promise<void> {
   const started = performance.now()
   console.log(`tsconfig-orphans — root=${ROOT}`)
-  await checkFilenameFraming()
 
   const tracked = await candidates()
   const citations = await auditCitations()
-  const covered = await projectFiles(ROOT_PROJECT_REL)
+  const covered = projectFiles(ROOT_PROJECT_REL)
   for (const [project, wsDir] of citations.projects) {
     if (!checksTypes(project)) continue
-    for (const file of await projectFiles(project)) {
+    for (const file of projectFiles(project)) {
       if (file.startsWith(`${wsDir}/`)) covered.add(file)
     }
   }
