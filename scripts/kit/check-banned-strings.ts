@@ -1,7 +1,11 @@
 #!/usr/bin/env bun
 import { lstatSync, statSync } from 'node:fs'
 import { dirname, isAbsolute } from 'node:path'
-import { checkoutEntries, checkoutLsFilesArgs } from './lib/checkout-ls-files.ts'
+import {
+  gitOutput as checkoutGitOutput,
+  checkoutInventory,
+  isOverlayLive,
+} from './lib/checkout-ls-files.ts'
 import { type KitApps, loadKitApps } from './lib/kit-apps.ts'
 import {
   assertChildPath,
@@ -124,17 +128,11 @@ function gitMarkerDirectory(cwd: string): string | undefined {
 }
 
 function gitOutput(git: string, cwd: string, args: string[]): Buffer {
-  const { stdout, stderr, exitCode } = Bun.spawnSync(
-    [git, '-c', 'core.fsmonitor=false', '-c', 'core.untrackedCache=false', ...args],
-    { cwd, env: gitEnv },
-  )
-  if (exitCode !== 0 || stderr.length > 0) {
-    const detail = stderr.toString().trim()
-    throw new Error(
-      `cannot enumerate the Git inventory (exit ${exitCode})${detail && `: ${detail}`}`,
-    )
+  try {
+    return checkoutGitOutput(cwd, git, gitEnv, args, true)
+  } catch (error) {
+    throw new Error(`cannot enumerate the Git inventory: ${(error as Error).message}`)
   }
-  return stdout
 }
 
 function gitPath(git: string, cwd: string, option: '--show-toplevel' | '--show-prefix'): string {
@@ -201,7 +199,7 @@ function hasTrackedDescendant(entries: Buffer, subtree: string): boolean {
   return false
 }
 
-function gitFiles(cwd: string): string[] | undefined {
+async function gitFiles(cwd: string): Promise<string[] | undefined> {
   // A marker selects Git mode, but only Git may resolve ownership and worktree layout.
   if (!gitMarkerDirectory(cwd)) return
   const git = resolveTool('git', cwd)
@@ -215,31 +213,20 @@ function gitFiles(cwd: string): string[] | undefined {
     pathspecs: ['packages', 'apps', ...excludedDirs.map((dir) => `:(exclude,glob)**/${dir}/**`)],
     git,
   }
-  const stdout = gitOutput(git, cwd, checkoutLsFilesArgs(cwd, options, gitEnv))
   const dirs = new Map<string, boolean>()
-  const listed: string[] = []
-  let start = 0
-  while (start < stdout.length) {
-    const end = stdout.indexOf(0, start)
-    if (end === -1) throw new Error('unterminated path in Git inventory')
-    listed.push(decodePath(stdout.subarray(start, end), 'Git inventory'))
-    start = end + 1
-  }
   const paths: string[] = []
-  for (const entry of checkoutEntries(cwd, listed, options, gitEnv)) {
-    if (entry.kind === 'live' && inventoryFile(entry.path, dirs)) paths.push(entry.path)
+  for (const entry of await checkoutInventory(cwd, options, gitEnv, true)) {
+    if (isOverlayLive(entry) && inventoryFile(entry.path, entry.type, dirs)) paths.push(entry.path)
   }
   return paths
 }
 
-function inventoryFile(path: string, dirs: Map<string, boolean>): boolean {
+function inventoryFile(path: string, type: string, dirs: Map<string, boolean>): boolean {
   if (!/^(?:apps|packages)(?:\/|$)/.test(path) || /(?:^|\/)\.{1,2}(?:\/|$)/.test(path)) {
     throw new Error(`unexpected path in Git inventory: ${path}`)
   }
   if (!inventoryDir(dirname(path), dirs)) return false
-  const info = lstatSync(path, { throwIfNoEntry: false })
-  if (!info) return false // A deleted working file has no contents to search.
-  if (!info.isFile()) throw new Error(`not a regular file in Git inventory: ${path}`)
+  if (type !== 'file') throw new Error(`not a regular file in Git inventory: ${path}`)
   return true
 }
 
@@ -293,7 +280,7 @@ async function scan(carried: string[], cwd: string) {
   let files: string[] | undefined
   let runner: { tool: string; executable: string | undefined; baseArgs: string[] }
   try {
-    files = gitFiles(cwd)
+    files = await gitFiles(cwd)
     runner = searchTool(cwd, files !== undefined)
     if (runner.executable) assertChildPath()
   } catch (error) {
