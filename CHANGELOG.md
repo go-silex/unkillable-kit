@@ -4,6 +4,10 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+### Changed
+
+- **Product action:** Adopt the S, M, L and XL issue size labels and review budgets in the inherited issue tracker contract; create the new labels before triaging.
+
 ### Added
 
 - `PasswordField` in `@kit/auth/react` for controlled password inputs with validation.
