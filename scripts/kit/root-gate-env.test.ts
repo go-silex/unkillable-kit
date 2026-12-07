@@ -705,6 +705,7 @@ function writeRunnerFixture(fixture: string) {
     'lib/root-gate-receipt.ts',
     'lib/workflow-log.ts',
     'lib/checkout-ls-files.ts',
+    'lib/checkout-integrity.ts',
     'resolve-tree-identity.ts',
   ]) {
     copyFileSync(join(kitScripts, name), join(fixtureScripts, name))
@@ -844,6 +845,7 @@ function workspaceScannerParity(fixture: string, env: NodeJS.ProcessEnv, empty: 
   ])
   mkdirSync(join(fixture, 'node_modules/.bin'))
   symlinkSync(join(kitRoot, 'node_modules/.bin/tsc'), join(fixture, 'node_modules/.bin/tsc'))
+  symlinkSync(join(kitRoot, 'node_modules/typescript'), join(fixture, 'node_modules/typescript'))
   writeFileSync(
     join(fixture, 'tsconfig.json'),
     JSON.stringify({ compilerOptions: { noLib: true }, files: ['apps/example-api/probe.ts'] }),

@@ -2,6 +2,7 @@
 import { spawnSync } from 'node:child_process'
 import { lstatSync, statSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { checkoutGuard } from './checkout-integrity.ts'
 
 export function stagedDiff(stdin: 'ignore' | 'inherit') {
   return spawnSync('git', ['diff', '--cached', '--name-only', '--diff-filter=ACMR', '-z'], {
@@ -32,8 +33,6 @@ export type CheckoutLsFilesOptions = {
   git?: string
   /** Exclude paths before probing the filesystem. */
   include?: (path: string) => boolean
-  /** Limit missing skip-worktree refusals without filtering live entries. */
-  missingInScope?: (path: string, indexModes: readonly string[]) => boolean
 }
 
 function headTreeExists(root: string, git: string, env: NodeJS.ProcessEnv): boolean {
@@ -162,36 +161,41 @@ function retainMode(
   record: string,
   selected: Set<string>,
   modes: Map<string, string[]>,
-  skipped?: Set<string>,
+  tagged: boolean,
 ): void {
   const tab = record.indexOf('\t')
   if (tab === -1) return
   const path = record.slice(tab + 1)
   if (!selected.has(path)) return
   const found = modes.get(path) ?? []
-  if (skipped && record.startsWith('S ')) skipped.add(path)
-  found.push(record.slice(skipped ? 2 : 0, skipped ? 8 : 6))
+  found.push(record.slice(tagged ? 2 : 0, tagged ? 8 : 6))
   modes.set(path, found)
+}
+
+function guardRecord(guard: (record: Buffer) => void, record: Buffer): unknown {
+  try {
+    guard(record)
+  } catch (error) {
+    return error
+  }
 }
 
 async function readModes(
   stream: ReadableStream<Uint8Array>,
   selected: Set<string>,
-  skipped?: Set<string>,
+  guard?: (record: Buffer) => void,
 ) {
   const modes = new Map<string, string[]>()
+  let problem: unknown
   let pending: Buffer | undefined
   for await (const chunk of stream) {
     const bytes = Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength)
     let start = 0
     for (let end = bytes.indexOf(0); end !== -1; end = bytes.indexOf(0, start)) {
       const part = bytes.subarray(start, end)
-      retainMode(
-        (pending ? Buffer.concat([pending, part]) : part).toString(),
-        selected,
-        modes,
-        skipped,
-      )
+      const record = pending ? Buffer.concat([pending, part]) : part
+      if (guard && !problem) problem = guardRecord(guard, record)
+      retainMode(record.toString(), selected, modes, Boolean(guard))
       pending = undefined
       start = end + 1
     }
@@ -200,7 +204,7 @@ async function readModes(
       pending = pending ? Buffer.concat([pending, part]) : part
     }
   }
-  return { modes, unterminated: Boolean(pending?.length) }
+  return { modes, unterminated: Boolean(pending?.length), problem }
 }
 
 /** Stream unscoped metadata and retain only paths selected by the original listing. */
@@ -211,7 +215,7 @@ async function streamModes(
   args: string[],
   selected: Set<string>,
   strict: boolean,
-  skipped?: Set<string>,
+  guard?: (record: Buffer) => void,
 ): Promise<Map<string, string[]>> {
   let proc: ReturnType<typeof Bun.spawn<'ignore', 'pipe', 'pipe'>>
   try {
@@ -229,14 +233,15 @@ async function streamModes(
     throw new CheckoutGitError(`git ${args.join(' ')} failed in ${root}: ${error}`)
   }
   const stderr = new Response(proc.stderr).text()
-  const [{ modes, unterminated }, status, error] = await Promise.all([
-    readModes(proc.stdout, selected, skipped),
+  const [{ modes, unterminated, problem }, status, error] = await Promise.all([
+    readModes(proc.stdout, selected, guard),
     proc.exited,
     stderr,
   ])
   if (status !== 0 || (strict && error.length > 0))
     throw new CheckoutGitError(`git ${args.join(' ')} failed in ${root}: ${error.trim()}`)
   if (unterminated) throw new Error('unterminated path in Git inventory')
+  if (problem) throw problem
   return modes
 }
 
@@ -257,24 +262,18 @@ export async function checkoutInventory(
   const head = headExists
     ? await streamModes(root, git, env, ['ls-tree', '-r', '-z', 'HEAD'], selected, strict)
     : new Map<string, string[]>()
-  const skipped = new Set<string>()
+  const guard = checkoutGuard(root, git, env)
   const index = await streamModes(
     root,
     git,
     env,
-    ['ls-files', '-t', '--stage', '-z'],
+    ['ls-files', '-v', '--stage', '-z'],
     selected,
     strict,
-    skipped,
+    guard,
   )
   return [...new Set(paths)].filter(Boolean).map((path) => {
     const type = diskType(root, path)
-    if (
-      type === 'missing' &&
-      skipped.has(path) &&
-      (options.missingInScope?.(path, index.get(path) ?? []) ?? true)
-    )
-      throw new Error(`skip-worktree file missing from checkout: ${JSON.stringify(path)}`)
     return {
       path,
       headMode: head.get(path)?.at(-1),

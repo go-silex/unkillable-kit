@@ -1,10 +1,224 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import {
+  copyFileSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
+import { dirname, join } from 'node:path'
 import { createGateLaunch } from './gate-launch'
 import { type createSuite, run } from './self-test'
 
-/** Exercises the public scanner policies against one committed checkout. */
+const scanners = [
+  ['check-import-boundaries.ts', 'IMPORT_BOUNDARY_ROOT'],
+  ['check-tsconfig-orphans.ts', 'TSCONFIG_ORPHANS_ROOT'],
+  ['check-qualified-refs.ts', 'QUALIFIED_REFS_ROOT'],
+  ['check-banned-strings.ts', 'ZERO_EDIT_ROOT'],
+] as const
+
+type Context = {
+  suite: ReturnType<typeof createSuite>
+  dir: string
+  git: (...args: string[]) => void
+  commit: () => void
+  scan: (
+    file: string,
+    variable: string,
+    extra?: NodeJS.ProcessEnv,
+    tree?: string,
+  ) => ReturnType<typeof run>
+}
+
+function refusesAll(c: Context, name: string, marker: RegExp, extra: NodeJS.ProcessEnv = {}) {
+  for (const [file, variable] of scanners) {
+    c.suite.test(`${file} refuses ${name}`, () => {
+      const result = c.scan(file, variable, extra)
+      assert.notEqual(result.code, 0, result.stdout)
+      assert.match(result.stdout, marker)
+    })
+  }
+}
+
+function checkFlags(c: Context) {
+  const target = 'packages/core/src/index.ts'
+  for (const [flag, undo] of [
+    ['--skip-worktree', '--no-skip-worktree'],
+    ['--assume-unchanged', '--no-assume-unchanged'],
+  ]) {
+    c.git('update-index', flag, '--', target)
+    refusesAll(c, flag, /skip.worktree|assume.unchanged/i)
+    c.git('update-index', undo, '--', target)
+  }
+  c.git('update-index', '--assume-unchanged', '--', target)
+  rmSync(join(c.dir, target))
+  refusesAll(c, 'an assume-unchanged missing file', /assume.unchanged/i)
+  c.git('update-index', '--no-assume-unchanged', '--', target)
+  c.git('checkout', '--', target)
+  const link = 'packages/core/dist'
+  symlinkSync('src', join(c.dir, link))
+  c.git('add', '--', link)
+  c.commit()
+  c.git('update-index', '--skip-worktree', '--', link)
+  rmSync(join(c.dir, link))
+  refusesAll(c, 'an absent excluded directory link', /skip.worktree/i)
+  c.git('update-index', '--no-skip-worktree', '--', link)
+  c.git('checkout', '--', link)
+  c.git('rm', '-q', '--', link)
+  c.commit()
+}
+
+function checkTypes(c: Context) {
+  const target = 'packages/core/src/index.ts'
+  for (const kind of ['missing', 'directory', 'symlink']) {
+    rmSync(join(c.dir, target))
+    if (kind === 'directory') mkdirSync(join(c.dir, target))
+    if (kind === 'symlink') symlinkSync('keep.ts', join(c.dir, target))
+    refusesAll(c, `tracked file replaced by ${kind}`, /missing|type|mode|checkout/i)
+    rmSync(join(c.dir, target), { recursive: true, force: true })
+    c.git('checkout', '--', target)
+  }
+  const module = 'packages/core/module'
+  mkdirSync(join(c.dir, module))
+  c.git('update-index', '--add', '--cacheinfo', `160000,${'1'.repeat(40)},${module}`)
+  refusesAll(c, 'an uninitialized submodule', /submodule/i)
+  c.git('update-index', '--force-remove', '--', module)
+  rmSync(join(c.dir, module), { recursive: true })
+  c.git('rm', '-q', '--', target)
+  for (const [file, variable] of scanners) {
+    c.suite.test(`${file} preserves staged deletion`, () => {
+      const result = c.scan(file, variable)
+      assert.equal(result.code, 0, result.stdout)
+    })
+  }
+  c.git('reset', '-q', 'HEAD', '--', target)
+  c.git('checkout', '--', target)
+}
+
+function checkSparse(c: Context) {
+  const link = 'apps/example-api/sparse-link'
+  symlinkSync('../../packages/core/src/index.ts', join(c.dir, link))
+  c.git('add', '--', link)
+  c.commit()
+  const alternate = join(c.dir, '.git/alternate-index')
+  copyFileSync(join(c.dir, '.git/index'), alternate)
+  c.git('sparse-checkout', 'set', '--no-cone', '/apps/', '/config/', '/scripts/', '/tsconfig.json')
+  assert.ok(lstatSync(join(c.dir, link)).isSymbolicLink())
+  assert.equal(existsSync(join(c.dir, link)), false)
+  refusesAll(c, 'sparse checkout', /sparse/i)
+  refusesAll(c, 'sparse checkout with alternate index', /sparse/i, { GIT_INDEX_FILE: alternate })
+  c.git('sparse-checkout', 'disable')
+  c.git('rm', '-q', '--', link)
+  c.commit()
+}
+
+function checkManifests(c: Context) {
+  const source = 'packages/core/src/manifest-check.ts'
+  const app = 'apps/example-api/package.json'
+  writeFileSync(join(c.dir, source), "import '@kit/example-api'\n")
+  c.git('add', '--', source)
+  c.commit()
+  const before = c.scan('check-import-boundaries.ts', 'IMPORT_BOUNDARY_ROOT')
+  c.git('update-index', '--skip-worktree', '--', app)
+  rmSync(join(c.dir, app))
+  c.suite.test('missing App manifest cannot hide a package-to-App violation', () => {
+    const after = c.scan('check-import-boundaries.ts', 'IMPORT_BOUNDARY_ROOT')
+    assert.match(before.stdout, /R1/)
+    assert.notEqual(after.code, 0, after.stdout)
+    assert.match(after.stdout, /skip.worktree|missing/i)
+  })
+  c.git('update-index', '--no-skip-worktree', '--', app)
+  c.git('checkout', '--', app)
+  c.git('rm', '-q', '--', source)
+  c.commit()
+  const root = 'package.json'
+  writeFileSync(join(c.dir, root), '{"scripts":{"typecheck:tooling":"bun check -p tsconfig.json"}}')
+  c.git('add', '--', root)
+  c.commit()
+  const beforeRoot = c.scan('check-tsconfig-orphans.ts', 'TSCONFIG_ORPHANS_ROOT')
+  c.git('update-index', '--skip-worktree', '--', root)
+  rmSync(join(c.dir, root))
+  c.suite.test('missing root manifest cannot hide a citation violation', () => {
+    const after = c.scan('check-tsconfig-orphans.ts', 'TSCONFIG_ORPHANS_ROOT')
+    assert.match(beforeRoot.stdout, /SCRIPTED root/)
+    assert.notEqual(after.code, 0, after.stdout)
+    assert.match(after.stdout, /skip.worktree|missing/i)
+  })
+  c.git('update-index', '--no-skip-worktree', '--', root)
+  c.git('checkout', '--', root)
+  c.git('rm', '-q', '--', root)
+  c.commit()
+}
+
+function checkFraming(c: Context) {
+  const orphan = 'scripts/kit/orphan.ts'
+  writeFileSync(join(c.dir, orphan), 'export {}\n')
+  c.git('add', '--', orphan)
+  c.commit()
+  for (const [extension, tracked] of [
+    ['js', true],
+    ['ts', false],
+  ] as const) {
+    const name = `framing/prefix\n${c.dir}/${orphan}${extension === 'js' ? '\ntrailer.js' : ''}`
+    const path = join(c.dir, name)
+    mkdirSync(dirname(path), { recursive: true })
+    writeFileSync(path, 'export {}\n')
+    writeFileSync(
+      join(c.dir, 'tsconfig.json'),
+      JSON.stringify({
+        compilerOptions: { types: [], allowJs: extension === 'js' },
+        files: ['scripts/kit/covered.ts', name],
+      }),
+    )
+    c.git('add', '--', 'tsconfig.json')
+    if (tracked) c.git('add', '--', name)
+    c.suite.test(
+      `compiler framing cannot hide an orphan via ${tracked ? 'tracked' : 'untracked'} ${extension}`,
+      () => {
+        const result = c.scan('check-tsconfig-orphans.ts', 'TSCONFIG_ORPHANS_ROOT')
+        assert.equal(result.code, 1, result.stdout)
+        assert.match(result.stdout, /ORPHAN scripts\/kit\/orphan\.ts/)
+      },
+    )
+    if (tracked) c.git('rm', '-q', '--cached', '--', name)
+    rmSync(path)
+    c.git('reset', '-q', 'HEAD', '--', 'tsconfig.json')
+    c.git('checkout', '--', 'tsconfig.json')
+  }
+  c.git('rm', '-q', '--', orphan)
+  c.commit()
+  for (const control of ['\n', '\r']) {
+    const path = `scripts/kit/covered${control}name.ts`
+    writeFileSync(join(c.dir, path), 'export {}\n')
+    writeFileSync(
+      join(c.dir, 'tsconfig.json'),
+      JSON.stringify({
+        files: [path],
+        include: ['packages/**/*.ts', 'scripts/**/*.ts'],
+      }),
+    )
+    c.git('add', '--', path)
+    c.commit()
+    c.suite.test(
+      `tracked ${JSON.stringify(control)} filename is covered as one compiler input`,
+      () => {
+        const result = c.scan('check-tsconfig-orphans.ts', 'TSCONFIG_ORPHANS_ROOT')
+        assert.equal(result.code, 0, result.stdout)
+      },
+    )
+    c.git('rm', '-q', '--', path)
+    c.suite.test(`staged deletion of ${JSON.stringify(control)} filename remains safe`, () => {
+      const result = c.scan('check-tsconfig-orphans.ts', 'TSCONFIG_ORPHANS_ROOT')
+      assert.equal(result.code, 0, result.stdout)
+    })
+    c.commit()
+    c.git('checkout', '--', 'tsconfig.json')
+  }
+}
+
+/** Exercises real scanner exits, not inventory wiring. */
 export function checkInventoryRegressions(
   suite: ReturnType<typeof createSuite>,
   dir: string,
@@ -17,134 +231,17 @@ export function checkInventoryRegressions(
   }
   const commit = () =>
     git('-c', 'user.name=fixture', '-c', 'user.email=fixture@example.com', 'commit', '-qm', 'seed')
-  const scanners = [
-    ['check-import-boundaries.ts', 'IMPORT_BOUNDARY_ROOT'],
-    ['check-tsconfig-orphans.ts', 'TSCONFIG_ORPHANS_ROOT'],
-    ['check-qualified-refs.ts', 'QUALIFIED_REFS_ROOT'],
-    ['check-banned-strings.ts', 'ZERO_EDIT_ROOT'],
-  ] as const
-  const scan = (file: string, variable: string) => {
+  const scan = (file: string, variable: string, extra: NodeJS.ProcessEnv = {}, tree = dir) => {
     const scanner = join(root, 'scripts/kit', file)
     return run('bun', [...createGateLaunch(root, scanner).flags, scanner], {
-      env: { ...env, [variable]: dir },
+      env: { ...env, [variable]: tree, ...extra },
       mergeOutput: true,
     })
   }
-  const target = 'packages/core/src/index.ts'
-  const outside = 'outside.bin'
-  writeFileSync(join(dir, outside), 'ignored')
-  git('add', '--', outside)
-  commit()
-  git('update-index', '--skip-worktree', outside)
-  rmSync(join(dir, outside))
-  for (const [file, variable] of scanners) {
-    suite.test(`${file} ignores an out-of-scope skip-worktree path`, () => {
-      const result = scan(file, variable)
-      assert.equal(result.code, 0, result.stdout)
-    })
-  }
-  git('update-index', '--no-skip-worktree', outside)
-  git('checkout', '--', outside)
-  const packageBinary = 'packages/core/src/asset.bin'
-  writeFileSync(join(dir, packageBinary), 'not scanned')
-  git('add', '--', packageBinary)
-  commit()
-  git('update-index', '--skip-worktree', packageBinary)
-  rmSync(join(dir, packageBinary))
-  suite.test('import boundaries ignores a missing unscanned package binary', () => {
-    const result = scan('check-import-boundaries.ts', 'IMPORT_BOUNDARY_ROOT')
-    assert.equal(result.code, 0, result.stdout)
-  })
-  git('update-index', '--no-skip-worktree', packageBinary)
-  git('checkout', '--', packageBinary)
-  git('rm', '-q', '--', packageBinary)
-  commit()
-  const nested = ['packages/core/nested/package.json', 'packages/core/nested/tsconfig.json']
-  mkdirSync(join(dir, 'packages/core/nested'))
-  for (const path of nested) writeFileSync(join(dir, path), '{}\n')
-  git('add', '--', ...nested)
-  commit()
-  git('update-index', '--skip-worktree', ...nested)
-  for (const path of nested) rmSync(join(dir, path))
-  suite.test('tsconfig ignores missing nested files outside workspace policy', () => {
-    const result = scan('check-tsconfig-orphans.ts', 'TSCONFIG_ORPHANS_ROOT')
-    assert.equal(result.code, 0, result.stdout)
-  })
-  git('update-index', '--no-skip-worktree', ...nested)
-  git('checkout', '--', ...nested)
-  git('rm', '-q', '--', ...nested)
-  commit()
-  function checkMissing() {
-    for (const mode of ['sparse', 'skip-worktree']) {
-      if (mode === 'sparse') {
-        git(
-          'sparse-checkout',
-          'set',
-          '--no-cone',
-          '/apps/',
-          '/config/',
-          '/scripts/',
-          '/tsconfig.json',
-        )
-      } else {
-        git('update-index', '--skip-worktree', target)
-        rmSync(join(dir, target))
-      }
-      for (const [file, variable] of scanners) {
-        suite.test(`${file} refuses missing ${mode} content`, () => {
-          const result = scan(file, variable)
-          assert.notEqual(result.code, 0, result.stdout)
-          assert.match(result.stdout, /skip-worktree|sparse checkout/i)
-          assert.ok(result.stdout.includes(target), result.stdout)
-        })
-      }
-      if (mode === 'sparse') git('sparse-checkout', 'disable')
-      else {
-        git('update-index', '--no-skip-worktree', target)
-        git('checkout', '--', target)
-      }
-    }
-    git('rm', '-q', '--', target)
-    for (const [file, variable] of scanners) {
-      suite.test(`${file} preserves staged deletion`, () => {
-        const result = scan(file, variable)
-        assert.equal(result.code, 0, result.stdout)
-      })
-    }
-  }
-  checkMissing()
-  function checkLineBreaks() {
-    writeFileSync(
-      join(dir, 'packages/core/package.json'),
-      '{"name":"core","scripts":{"typecheck":"tsc --noEmit -p tsconfig.json"}}',
-    )
-    writeFileSync(join(dir, 'packages/core/tsconfig.json'), '{"include":["src"]}')
-    writeFileSync(join(dir, 'packages/core/src/owned.ts'), 'export {}\n')
-    git('add', '-A')
-    commit()
-    function checkPath(char: string, state: string) {
-      const directory = state === 'workspace' ? 'packages/core/src' : 'scripts/kit'
-      const name = `${directory}/a${char}b.ts`
-      writeFileSync(join(dir, name), 'export {}\n')
-      git('add', '--', name)
-      if (state === 'missing') rmSync(join(dir, name))
-      if (state === 'staged-delete') {
-        commit()
-        git('rm', '-q', '--', name)
-      }
-      suite.test(`tsconfig refuses ${JSON.stringify(char)} in ${state} tracked path`, () => {
-        const result = scan('check-tsconfig-orphans.ts', 'TSCONFIG_ORPHANS_ROOT')
-        assert.notEqual(result.code, 0, result.stdout)
-        assert.match(result.stdout, /newline|line break|carriage return/i)
-      })
-      if (state === 'staged-delete') commit()
-      else {
-        git('rm', '-q', '-f', '--cached', '--', name)
-        rmSync(join(dir, name), { force: true })
-      }
-    }
-    for (const char of ['\n', '\r'])
-      for (const state of ['live', 'workspace', 'missing', 'staged-delete']) checkPath(char, state)
-  }
-  checkLineBreaks()
+  const c = { suite, dir, git, commit, scan }
+  checkFlags(c)
+  checkTypes(c)
+  checkSparse(c)
+  checkManifests(c)
+  checkFraming(c)
 }

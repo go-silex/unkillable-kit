@@ -661,20 +661,16 @@ function exceptionsOverCap(cap: NonNullable<Zones['exception_expiry']>) {
   return over
 }
 const overCap = exceptionsOverCap(expiryCap)
-
 const protectedPaths = [...zones.protected_prefixes, ...zones.protected_files]
-
 const changed = new Set([
   ...gitPaths(['diff', '--name-only', '-z', baseRef, 'HEAD', '--', ...protectedPaths]),
   ...gitPaths(['diff', '--name-only', '-z', 'HEAD', '--', ...protectedPaths]),
   ...gitPaths(['diff', '--cached', '--name-only', '-z', '--', ...protectedPaths]),
   ...gitPaths(['ls-files', '--others', '--exclude-standard', '-z', '--', ...protectedPaths]),
 ])
-
 const violations = []
 const expiredHits: ValidatedException[] = []
 const covered: ValidatedException[] = []
-
 const dependabotPath = '.github/dependabot.yml'
 // This fixed tool path is checked independently of the untrusted zones pathspecs:
 // an exception on zones must not suppress the canonical configuration rule.
@@ -717,6 +713,11 @@ if (dependabotChanged || dependabotPreflight) {
       imported('./checkout-ls-files.ts', loader),
     ],
     [
+      'scripts/kit/lib/checkout-integrity.ts',
+      join(checkerDir, 'lib/checkout-integrity.ts'),
+      imported('./checkout-integrity.ts', join(checkerDir, 'lib/checkout-ls-files.ts')),
+    ],
+    [
       'scripts/kit/resolve-tree-identity.ts',
       join(checkerDir, 'resolve-tree-identity.ts'),
       imported('../resolve-tree-identity.ts', loader),
@@ -750,7 +751,6 @@ if (dependabotChanged || dependabotPreflight) {
     }
   }
 }
-
 /** The committed declaration's Apps under the loader's own D2 rules; undefined when it breaks them. */
 function committedApps(text: string, roster: KitRoster): string | undefined {
   try {

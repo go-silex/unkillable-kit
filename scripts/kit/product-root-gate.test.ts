@@ -127,6 +127,7 @@ function setup(fixtureRoot: string) {
     'scripts/kit/lib/root-gate-receipt.ts',
     'scripts/kit/lib/workflow-log.ts',
     'scripts/kit/lib/checkout-ls-files.ts',
+    'scripts/kit/lib/checkout-integrity.ts',
     'scripts/kit/resolve-tree-identity.ts',
     'scripts/kit/select-tooling.ts',
     'scripts/kit/test-coverage.ts',

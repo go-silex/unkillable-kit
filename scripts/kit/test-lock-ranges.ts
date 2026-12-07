@@ -91,7 +91,6 @@ function copyTree(from: string, name: string) {
   cpSync(from, tree, { recursive: true, verbatimSymlinks: true })
   return tree
 }
-
 function copyScanner(tree: string) {
   const kit = join(tree, 'scripts/kit')
   mkdir(join(kit, 'lib'))
@@ -106,6 +105,7 @@ function copyScanner(tree: string) {
     'materialize-tree.ts',
     'kit-apps.ts',
     'checkout-ls-files.ts',
+    'checkout-integrity.ts',
     'omitted-lock-rows.ts',
   ]) {
     copyFileSync(join(import.meta.dir, 'lib', lib), join(kit, 'lib', lib))

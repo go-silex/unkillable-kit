@@ -59,7 +59,8 @@
  * Override: TSCONFIG_ORPHANS_ROOT (throwaway trees in the self-test).
  */
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
-import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { basename, join, relative, resolve, sep } from 'node:path'
+import { API } from 'typescript/unstable/async'
 import {
   type CheckoutEntry,
   checkoutInventory,
@@ -153,11 +154,7 @@ async function gitFiles(pathspecs: string[], untracked: boolean): Promise<string
     fail(`git ls-files failed in ${ROOT}`, (error as Error).message)
   }
   const paths = entries
-    .filter((entry) => {
-      if (pathspecs === TS_PATHSPECS && /[\r\n]/.test(entry.path))
-        fail('tracked TS filename contains CR or newline', JSON.stringify(entry.path))
-      return isLiveRegularFile(ROOT, entry)
-    })
+    .filter((entry) => isLiveRegularFile(ROOT, entry))
     .map((entry) => entry.path.split(sep).join('/'))
     .sort()
   inventories.set(key, paths)
@@ -182,31 +179,36 @@ async function candidates(): Promise<string[]> {
  * List compiler inputs without repeating the separate semantic typecheck.
  * An unloadable workspace project cannot contribute coverage.
  */
-function projectFiles(project: string): Set<string> {
+async function projectFiles(project: string): Promise<Set<string>> {
   const tsc = join(KIT_ROOT, 'node_modules', '.bin', 'tsc')
-  if (!existsSync(tsc)) {
-    fail(`missing ${relative(KIT_ROOT, tsc)}`, 'Fix: bun install')
-  }
-  const run = Bun.spawnSync(
-    [tsc, '-p', join(ROOT, project), '--noEmit', '--listFilesOnly', '--pretty', 'false'],
-    { cwd: ROOT, stdout: 'pipe', stderr: 'pipe' },
-  )
-  const stdout = run.stdout.toString()
+  if (!existsSync(tsc)) fail(`missing ${relative(KIT_ROOT, tsc)}`, 'Fix: bun install')
+  const api = new API({ cwd: ROOT })
   const covered = new Set<string>()
-  for (const line of stdout.split('\n')) {
-    const path = line.trim()
-    // A listed file exists; a diagnostic line ("file.ts(1,2): error TS…") does not.
-    if (!(isAbsolute(path) && existsSync(path))) continue
-    const rel = relative(ROOT, path).split(sep).join('/')
-    if (rel.length > 0 && !rel.startsWith('..')) covered.add(rel)
+  let diagnostics = 0
+  let loadFailure: string | undefined
+  try {
+    const config = join(ROOT, project)
+    const snapshot = await api.updateSnapshot({ openProjects: [config] })
+    const loaded = snapshot.getProject(config)
+    if (loaded) {
+      ;(await loaded.program.getSourceFileNames()).forEach((path) => {
+        const rel = relative(ROOT, path).split(sep).join('/')
+        if (rel.length > 0 && !rel.startsWith('..')) covered.add(rel)
+      })
+      diagnostics =
+        (await loaded.program.getConfigFileParsingDiagnostics()).length +
+        (await loaded.program.getProgramDiagnostics()).length
+    }
+    await snapshot.dispose()
+  } catch (error) {
+    loadFailure = error instanceof Error ? error.message : String(error)
+  } finally {
+    await api.close()
   }
-  if (project !== ROOT_PROJECT_REL && run.exitCode !== 0) return new Set()
-  if (project === ROOT_PROJECT_REL && covered.size === 0) {
-    fail(
-      `tsc listed no file for ${project} (exit ${run.exitCode})`,
-      `${stdout.trim() || run.stderr.toString().trim()}\nFix: repair ${project} so the project loads`,
-    )
-  }
+  if (loadFailure) fail(`cannot enumerate compiler inputs for ${project}`, loadFailure)
+  if (project !== ROOT_PROJECT_REL && diagnostics) return new Set()
+  if (project === ROOT_PROJECT_REL && covered.size === 0)
+    fail(`tsc listed no file for ${project}`, `Fix: repair ${project} so the project loads`)
   return covered
 }
 
@@ -630,10 +632,10 @@ async function main(): Promise<void> {
 
   const tracked = await candidates()
   const citations = await auditCitations()
-  const covered = projectFiles(ROOT_PROJECT_REL)
+  const covered = await projectFiles(ROOT_PROJECT_REL)
   for (const [project, wsDir] of citations.projects) {
     if (!checksTypes(project)) continue
-    for (const file of projectFiles(project)) {
+    for (const file of await projectFiles(project)) {
       if (file.startsWith(`${wsDir}/`)) covered.add(file)
     }
   }

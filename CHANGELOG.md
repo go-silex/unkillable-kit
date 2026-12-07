@@ -11,9 +11,9 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ### Local gates
 
-- **Product action:** Restore missing sparse-checkout or skip-worktree files in the scope of
-  local content gates before running them. The gates now refuse incomplete checkouts; the
-  tsconfig-orphans gate also rejects tracked TypeScript filenames containing CR or LF.
+- **Product action:** Disable sparse checkout, clear skip-worktree and assume-unchanged flags,
+  initialize submodules and restore tracked files with their indexed types before running local
+  content gates. These gates now refuse incomplete checkouts anywhere in the repository.
 - Root gate join diagnostics encode artifact and filesystem text so it stays plain log text.
 - **Product action:** Drop `--self-test` invocations of the file-length and folder-size gates.
 - **Product action:** The `agents-adr:check` advisory and
