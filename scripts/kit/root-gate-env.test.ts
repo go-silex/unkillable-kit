@@ -602,6 +602,7 @@ const scannerFiles = [
   'check-lock-ranges.ts',
   'lib/omitted-lock-rows.ts',
   'lib/materialize-tree.ts',
+  'lib/stack-doc-status.ts',
   'check_file_length.ts',
   'check_folder_size.ts',
   'check_lib.ts',

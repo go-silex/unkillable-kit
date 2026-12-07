@@ -26,6 +26,7 @@ const env = hermeticGitEnv()
 const suite = createSuite('stack contract self-test')
 const tmp = tempDir('stack-contract.')
 const stack = '.dev/stack.yml'
+const doc = 'docs/kit/standards/stack.md'
 const inheritance = 'config/product/inheritance.json'
 const kitOk = 'check-stack-contract: OK (kit)'
 const productOk = 'check-stack-contract: OK (product)'
@@ -191,7 +192,26 @@ function rewrite(tree: string, path: string, transform?: Transform) {
 function fixtures() {
   const kit = initRepo('kit')
   writeStack(kit, upstream)
+  mkdirSync(join(kit, 'docs/kit/standards'), { recursive: true })
+  writeFileSync(join(kit, doc), '| Couche | Statut |\n| --- | --- |\n| API | livré |\n')
   assertCase('kit shape', 0, kit, kitOk)
+
+  const badStatus = copy(kit, 'bad-status')
+  rewrite(badStatus, doc, replace(['livré', 'prévu']))
+  assertCase(
+    'unknown status fails without a lockfile',
+    1,
+    badStatus,
+    'status "prévu" must be one of',
+  )
+
+  const noStatus = copy(kit, 'no-status')
+  rewrite(noStatus, doc, replace(['Statut', 'État']))
+  assertCase('missing status header fails', 1, noStatus, 'no table with a Statut column')
+
+  const noDoc = copy(kit, 'no-doc')
+  rewrite(noDoc, doc)
+  assertCase('missing stack documentation fails', 1, noDoc, 'missing docs/kit/standards/stack.md')
 
   const kitChecks = copy(kit, 'kit-checks')
   appendFileSync(join(kitChecks, stack), '  required_checks: []\n')

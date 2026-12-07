@@ -3,10 +3,11 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join, resolve } from 'node:path'
+import { checkStackDocStatus } from './lib/stack-doc-status'
 
 /**
  * Key-level contract for product-owned `.dev/stack.yml` (Roxabi/roxabi-boilerplate-cf#260).
- * Kit mode (no inheritance marker): shape.
+ * Kit mode (no inheritance marker): shape and stack documentation status vocabulary.
  * Product mode diffs HEAD against `git show <upstreamCommit>:.dev/stack.yml`.
  * An API-only product may replace the whole `frontend` block with the canonical null scalar
  * `frontend: null` (Roxabi/roxabi-boilerplate-cf#591). That recognition is product mode only and
@@ -343,6 +344,7 @@ function main(): void {
 
   const markerPath = join(ROOT, INHERITANCE)
   if (!existsSync(markerPath)) {
+    checkStackDocStatus(ROOT, report)
     finish('kit')
     return
   }

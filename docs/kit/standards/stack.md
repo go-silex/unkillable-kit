@@ -8,7 +8,7 @@
 
 > **Contrat descriptif** : `livré` = présent dans le code · `cible` = visé, pas livré · `option produit` = hors Kit, un Product l'ajoute · `fermé` = décision close, non livrée.
 > « Quand » / priorité = scaffold. Ces statuts décrivent les choix et leur mise en œuvre, pas le contenu du lockfile.
-> `bun run stack-contract:check` vérifie la forme de `.dev/stack.yml` et l'héritage Product ; il ne vérifie pas les statuts de ce document.
+> `bun run stack-contract:check` vérifie la forme de `.dev/stack.yml`, l'héritage Product et le vocabulaire des statuts, sans les comparer au lockfile.
 > Bun + Turbo comme operator · Hono Workers · TanStack SPA · FastMCP · Better Auth cookies · erreurs centralisées · i18n FR.
 
 ### Principe
@@ -68,8 +68,8 @@ Escape hatch : Postgres/Hyperdrive si un app dépasse D1 — documenté, pas def
 | **TanStack Table**                                             | listes admin selon [ADR-0010](../architecture/adr/0010-list-page-cursor-envelope.md) | M3+         | livré          |
 | **TanStack Hotkeys**                                           | raccourcis clavier ([UI kit](../ui-kit.md))                                          | M3+         | livré          |
 | **TanStack Markdown**                                          | rendu markdown ([UI kit](../ui-kit.md))                                              | M3+         | livré          |
-| **TanStack Virtual**                                           | listes virtualisées                                                                  | P1          | cible          |
-| **TanStack Pacer**                                             | debounce search/upload                                                               | P1          | cible          |
+| **TanStack Virtual**                                           | listes virtualisées (`@tanstack/react-virtual`)                                      | P1          | cible          |
+| **TanStack Pacer**                                             | debounce search/upload (`@tanstack/react-pacer`)                                     | P1          | cible          |
 | **TanStack Start**                                             | **optionnel** SSR/marketing only                                                     | non default | option produit |
 | **Tailwind v4** · **lucide** · **CVA** + clsx + tailwind-merge | style shadcn                                                                         | M3          | livré          |
 | **sonner**                                                     | toasts (`@kit/ui`)                                                                   | M3          | livré          |
@@ -297,7 +297,7 @@ EMAIL_TRANSPORT=log | smtp | cf | resend
 | -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- | ------ |
 | Lint/format          | **Biome**                                                                                                                                                                                                                    | S0    | livré  |
 | Tests                | **Vitest** + harness mémoire : `better-sqlite3` (D1 en mémoire) + vraies migrations (`apps/example-api/src/test/memory-env.ts`)                                                                                              | S0    | livré  |
-| Tests (pool Workers) | `@cloudflare/vitest-pool-workers` — **bloqué** : la version disponible exige un peer Vitest incompatible avec le Kit                                                                                                         | S0    | cible  |
+| Tests (pool Workers) | `@cloudflare/vitest-pool-workers` — **bloqué** : la version 0.22.0 exige le peer `vitest ^4.1.0`, le Kit est sur Vitest 5                                                                                                    | S0    | cible  |
 | E2E                  | **Playwright** via `playwright-core` : script local-only `apps/example-web/scripts/e2e-design-system.ts` (`bun run test:e2e:design-system`), hors CI et hors `validate:full` ([testing](../testing/critical-path.md) CP-E2E) | P1    | livré  |
 | Hooks                | **Lefthook** (pre-commit Biome · **pre-push = validate:full** primary gate) + commitlint · CI = garde-fou                                                                                                                    | S0    | livré  |
 | CI                   | GH Actions `bun run validate:full` (SSoT: root `package.json` script — do not copy the step list here) + secret-scan — **bloquant**                                                                                          | S0    | livré  |
@@ -329,13 +329,13 @@ EMAIL_TRANSPORT=log | smtp | cf | resend
 
 #### Errors vs product analytics vs telemetry (ne pas confondre)
 
-| Besoin                                                         | Outil                     | Reco                                                                                                                                | Statut         |
-| -------------------------------------------------------------- | ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- | -------------- |
-| **Error tracking** (exceptions FE/BE)                          | **Sentry** (ou GlitchTip) | choix produit — source maps, release, Workers SDK si dispo ; câblé seulement si `SENTRY_DSN` ([observability](../observability.md)) | option produit |
-| **Product analytics** (funnels, events, feature flags product) | **PostHog**               | **P2** si on instrumente produit SaaS ; self-host possible                                                                          | option produit |
-| **Web analytics privacy** (pages vues, pas de cookies lourds)  | **Plausible**             | **Deferred-closed** — hub opt-in, pas de phone-home par défaut ; snippet env-gated seulement si une SPA publique entre au hub       | fermé          |
-| **OpenTelemetry**                                              | traces/metrics standard   | **P2** si multi-services + export Better Stack/Grafana ; pas jour 1                                                                 | cible          |
-| ShipFast DataFast                                              | analytics marketing Marc  | non — rester Plausible/PostHog                                                                                                      | fermé          |
+| Besoin                                                         | Outil                     | Reco                                                                                                                                                      | Statut         |
+| -------------------------------------------------------------- | ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------- |
+| **Error tracking** (exceptions FE/BE)                          | **Sentry** (ou GlitchTip) | choix produit — `@sentry/cloudflare`, source maps, release, Workers SDK si dispo ; câblé seulement si `SENTRY_DSN` ([observability](../observability.md)) | option produit |
+| **Product analytics** (funnels, events, feature flags product) | **PostHog**               | **P2** si on instrumente produit SaaS ; `posthog-js` ; self-host possible                                                                                 | option produit |
+| **Web analytics privacy** (pages vues, pas de cookies lourds)  | **Plausible**             | **Deferred-closed** — hub opt-in, pas de phone-home par défaut ; snippet env-gated seulement si une SPA publique entre au hub                             | fermé          |
+| **OpenTelemetry**                                              | traces/metrics standard   | **P2** si multi-services + export Better Stack/Grafana ; pas jour 1                                                                                       | cible          |
+| ShipFast DataFast                                              | analytics marketing Marc  | non — rester Plausible/PostHog                                                                                                                            | fermé          |
 
 **Deferred choices (DR-B8):** Paraglide remains parked while TypeScript catalogs and `@kit/i18n` are live; reconsider only when at least two products encounter key drift or locale-path needs, or a hub mandates it. L1 `@kit/changelog`; L2 if 2 products share CRUD needs beyond static. Plausible remains opt-in as above. TanStack Start is not the default backend: the kit spine is Vite SPA + Hono Worker; marketing/SSR-only use is an exception. Do not unpark these choices without their criteria and a new ADR or goal.
 
