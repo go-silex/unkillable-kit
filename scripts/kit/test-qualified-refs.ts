@@ -361,10 +361,10 @@ try {
     mkdirSync(join(checkout, 'config/kit'), { recursive: true })
     copyFileSync(join(kitRoot, 'config/kit/bunfig.gates.toml'), join(checkout, gateConfig))
     copyFileSync(scanner, fixtureScanner)
-    const libs = 'bare-issue-ref checkout-ls-files checkout-integrity kit-schema-input'.split(' ')
-    for (const name of libs) {
-      const path = `scripts/kit/lib/${name}.ts`
-      copyFileSync(join(kitRoot, path), join(checkout, path))
+    const names = 'bare-issue-ref checkout-ls-files checkout-integrity kit-schema-input'.split(' ')
+    const libs = join(kitRoot, 'scripts/kit/lib')
+    for (const name of names) {
+      copyFileSync(join(libs, `${name}.ts`), join(checkout, 'scripts/kit/lib', `${name}.ts`))
     }
     mkdirSync(cwd)
     git(cwd, 'init', '-q')
