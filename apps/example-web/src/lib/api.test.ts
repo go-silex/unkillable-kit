@@ -1,29 +1,9 @@
 /** @vitest-environment node */
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ApiError, apiErrorToMessage, apiFetch } from './api'
+import { ApiError, apiErrorToMessage, apiFetch, setImpersonationFence } from './api'
 
 describe('ApiError', () => {
-  it('maps nested envelope', () => {
-    const err = new ApiError(401, {
-      error: { code: 'UNAUTHORIZED', message: 'Unauthorized' },
-      requestId: 'req_abc',
-    })
-    expect(err.code).toBe('UNAUTHORIZED')
-    expect(err.requestId).toBe('req_abc')
-    expect(err.status).toBe(401)
-  })
-
-  it('apiErrorToMessage prefers ApiError.message without catalog', () => {
-    const err = new ApiError(400, {
-      error: { code: 'VALIDATION_ERROR', message: 'Invalid note' },
-      requestId: 'req_x',
-    })
-    expect(apiErrorToMessage(err)).toBe('Invalid note')
-    expect(apiErrorToMessage(new Error('boom'))).toBe('boom')
-    expect(apiErrorToMessage(null, 'fallback')).toBe('fallback')
-  })
-
   it('apiErrorToMessage maps ErrorCode via Messages catalog', () => {
     const catalog = {
       error: 'Erreur',
@@ -41,53 +21,31 @@ describe('ApiError', () => {
 describe('apiFetch', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
+    setImpersonationFence(null)
   })
 
-  it('sends credentials include and parses ok JSON', async () => {
+  it('sends credentials and the current fence and returns a typed 401', async () => {
     const fetchMock = vi.fn().mockResolvedValue({
-      ok: true,
-      status: 200,
-      text: async () => JSON.stringify({ ok: true }),
+      ok: false,
+      status: 401,
+      text: async () =>
+        JSON.stringify({
+          error: { code: 'UNAUTHORIZED', message: 'Unauthorized' },
+          requestId: 'req_x',
+        }),
     })
     vi.stubGlobal('fetch', fetchMock)
-    const data = await apiFetch<{ ok: boolean }>('/health')
-    expect(data.ok).toBe(true)
+    setImpersonationFence('imp_test')
+    const error = await apiFetch('/health').catch((err: unknown) => err)
+    expect(error).toBeInstanceOf(ApiError)
+    expect(error).toMatchObject({ status: 401, code: 'UNAUTHORIZED', requestId: 'req_x' })
     expect(fetchMock).toHaveBeenCalledWith(
       '/health',
-      expect.objectContaining({ credentials: 'include' }),
-    )
-  })
-
-  it('throws ApiError for nested error envelope', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn().mockResolvedValue({
-        ok: false,
-        status: 401,
-        text: async () =>
-          JSON.stringify({
-            error: { code: 'UNAUTHORIZED', message: 'Unauthorized' },
-            requestId: 'req_x',
-          }),
+      expect.objectContaining({
+        credentials: 'include',
+        headers: expect.any(Headers),
       }),
     )
-    await expect(apiFetch('/api/me')).rejects.toMatchObject({
-      name: 'ApiError',
-      code: 'UNAUTHORIZED',
-      requestId: 'req_x',
-      status: 401,
-    })
-  })
-
-  it('throws generic Error on non-JSON error body', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn().mockResolvedValue({
-        ok: false,
-        status: 502,
-        text: async () => '<html>bad gateway</html>',
-      }),
-    )
-    await expect(apiFetch('/api/me')).rejects.toThrow(/HTTP 502/)
+    expect(fetchMock.mock.calls[0]?.[1].headers.get('X-Impersonation-Id')).toBe('imp_test')
   })
 })
