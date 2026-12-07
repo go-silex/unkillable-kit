@@ -5,6 +5,7 @@ export {
   assertTrustedOrigins,
   type BetterAuthEnvSlice,
   betterAuthBaseURL,
+  betterAuthOptionsFromEnv,
   corsAllowlist,
   environmentName,
   getBetterAuthSecret,

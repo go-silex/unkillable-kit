@@ -176,3 +176,20 @@ export function betterAuthBaseURL(env: BetterAuthEnvSlice, requestUrl: string): 
   }
   throw AppError.internal('BETTER_AUTH_URL is required outside development|test')
 }
+
+/** Map a Worker environment to the shared Better Auth issuer options. */
+export function betterAuthOptionsFromEnv(env: BetterAuthEnvSlice, baseURL: string) {
+  assertBetterAuthConfigured(env)
+  const dev = isDevLikeEnvironment(env)
+  return {
+    secret: getBetterAuthSecret(env),
+    baseURL,
+    requestDerivedBaseURL: !env.BETTER_AUTH_URL?.trim(),
+    trustedOrigins: corsAllowlist(env),
+    allowLoopbackOrigins: dev,
+    allowKitPlaceholderSecret: dev,
+    cookieName: sessionCookieNameFromEnv(env),
+    useSecureCookies: !dev,
+    allowPublicSignup: allowPublicSignup(env),
+  }
+}

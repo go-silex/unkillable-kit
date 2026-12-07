@@ -5,6 +5,7 @@ import {
   assertBetterAuthConfigured,
   assertTrustedOrigins,
   betterAuthBaseURL,
+  betterAuthOptionsFromEnv,
   corsAllowlist,
   environmentName,
   getBetterAuthSecret,
@@ -146,5 +147,48 @@ describe('better-auth env helpers', () => {
     expect(() => betterAuthBaseURL({ ENVIRONMENT: 'production' }, 'http://x')).toThrow(
       /BETTER_AUTH_URL/,
     )
+  })
+
+  it('maps issuer options without trusting a request-derived origin', () => {
+    const options = betterAuthOptionsFromEnv({ ENVIRONMENT: 'development' }, 'https://host.example')
+    expect(options).toMatchObject({
+      baseURL: 'https://host.example',
+      requestDerivedBaseURL: true,
+      trustedOrigins: ['http://localhost:5173', 'http://127.0.0.1:5173'],
+      allowLoopbackOrigins: true,
+      allowKitPlaceholderSecret: true,
+      cookieName: 'kit_session',
+      useSecureCookies: false,
+      allowPublicSignup: false,
+    })
+    expect(options.trustedOrigins).not.toContain(options.baseURL)
+  })
+
+  it('requires production credentials and maps explicit issuer policy', () => {
+    const env = {
+      ENVIRONMENT: 'production',
+      BETTER_AUTH_SECRET: 'x'.repeat(32),
+      BETTER_AUTH_URL: 'https://api.example.com',
+      CORS_ORIGINS: 'https://app.example.com',
+      SESSION_COOKIE_NAME: 'custom_session',
+      ALLOW_PUBLIC_SIGNUP: 'true',
+    }
+    expect(() =>
+      betterAuthOptionsFromEnv({ ...env, BETTER_AUTH_URL: '' }, env.BETTER_AUTH_URL),
+    ).toThrow()
+    expect(() =>
+      betterAuthOptionsFromEnv({ ...env, BETTER_AUTH_SECRET: '' }, env.BETTER_AUTH_URL),
+    ).toThrow()
+    expect(betterAuthOptionsFromEnv(env, env.BETTER_AUTH_URL)).toMatchObject({
+      secret: env.BETTER_AUTH_SECRET,
+      baseURL: env.BETTER_AUTH_URL,
+      requestDerivedBaseURL: false,
+      trustedOrigins: ['https://app.example.com'],
+      allowLoopbackOrigins: false,
+      allowKitPlaceholderSecret: false,
+      cookieName: 'custom_session',
+      useSecureCookies: true,
+      allowPublicSignup: true,
+    })
   })
 })

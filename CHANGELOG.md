@@ -4,6 +4,10 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+### Added
+
+- `@kit/auth` exports `betterAuthOptionsFromEnv` to map a Worker environment to Better Auth issuer options.
+
 ## unkillable-kit/v0.29.0 — 2026-12-06
 
 ### Local gates
