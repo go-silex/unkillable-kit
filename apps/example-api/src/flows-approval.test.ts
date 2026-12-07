@@ -14,38 +14,20 @@ import { mintApiKey } from './services/auth'
 import { decideRunApproval } from './services/flows-approval'
 import { bearerHeaders, sessionHeaders } from './test/api-fixture'
 import {
-  BOTH_ORGS,
-  enableFlowsForOrgs,
+  approvalPlanYaml,
   expectError,
   insertTeamPlanAndRun,
   login,
   MEMBER_EMAIL,
   ORG_ACME,
   ORG_TEAM,
-  STAFF_EMAIL,
+  publishWaitingRun,
   SUPER_EMAIL,
-  seedFlowsApp,
   seedOperatorWriteOnAcme,
 } from './test/flows-fixture'
 import { workflowInstanceStub } from './test/memory-env'
 
-const APPROVE_YAML = `flows: v0
-plan:
-  id: approve-then-echo
-permits:
-  tools:
-    - echo
-tasks:
-  gate:
-    approve: {}
-  echo_hello:
-    after:
-      - gate
-    invoke:
-      tool: echo
-      args:
-        text: after-approve
-`
+const APPROVE_YAML = approvalPlanYaml('approve-then-echo', 'after-approve')
 
 const WAITING = JSON.stringify({
   receiptVersion: 1,
@@ -53,32 +35,7 @@ const WAITING = JSON.stringify({
   tasks: { gate: { taskId: 'gate', outcome: 'waiting' } },
 })
 
-async function publishWaiting() {
-  const { app, env, db } = await seedFlowsApp()
-  await enableFlowsForOrgs(db, BOTH_ORGS)
-  const cookie = await login(app, env, STAFF_EMAIL)
-  const headers = sessionHeaders(cookie, ORG_ACME)
-  const created = await app.request(
-    '/api/flows/plans',
-    { method: 'POST', headers, body: JSON.stringify({ yaml: APPROVE_YAML }) },
-    env,
-  )
-  expect(created.status).toBe(201)
-  const planId = ((await created.json()) as { plan: { id: string } }).plan.id
-  const queued = await app.request(
-    `/api/flows/plans/${planId}/runs`,
-    { method: 'POST', headers, body: '{}' },
-    env,
-  )
-  expect(queued.status).toBe(202)
-  const runId = ((await queued.json()) as { run: { id: string } }).run.id
-  await db
-    .update(flowRuns)
-    .set({ status: 'running', receiptJson: WAITING, workflowInstanceId: runId })
-    .where(eq(flowRuns.id, runId))
-    .run()
-  return { app, env, db, headers, cookie, runId }
-}
+const publishWaiting = () => publishWaitingRun(APPROVE_YAML)
 
 function approvalUrl(runId: string, taskId = 'gate') {
   return `/api/flows/runs/${runId}/tasks/${taskId}/approval`

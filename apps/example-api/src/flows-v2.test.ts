@@ -18,39 +18,35 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
+describe('publish and check validation', () => {
+  const routes = ['/api/flows/plans', '/api/flows/plans/check']
+  const payloads = [
+    { name: 'extra grant key', body: { yaml: INVOKE_ONLY_PLAN_YAML, grant: {} } },
+    { name: 'allowedTools', body: { yaml: INVOKE_ONLY_PLAN_YAML, allowedTools: ['net'] } },
+    { name: 'empty yaml', body: { yaml: '' } },
+  ]
+  for (const route of routes) {
+    for (const payload of payloads) {
+      it(`POST ${route} with ${payload.name} is 400 VALIDATION_ERROR`, async () => {
+        const { app, env, db } = await seedFlowsApp()
+        await enableFlowsForOrgs(db, BOTH_ORGS)
+        const cookie = await login(app, env, STAFF_EMAIL)
+        const res = await app.request(
+          route,
+          {
+            method: 'POST',
+            headers: sessionHeaders(cookie, ORG_ACME),
+            body: JSON.stringify(payload.body),
+          },
+          env,
+        )
+        await expectError(res, 400, 'VALIDATION_ERROR')
+      })
+    }
+  }
+})
+
 describe('V2 publish + enable', () => {
-  it('POST /api/flows/plans with allowedTools net is 400 VALIDATION_ERROR', async () => {
-    const { app, env, db } = await seedFlowsApp()
-    await enableFlowsForOrgs(db, BOTH_ORGS)
-    const cookie = await login(app, env, STAFF_EMAIL)
-    const res = await app.request(
-      '/api/flows/plans',
-      {
-        method: 'POST',
-        headers: sessionHeaders(cookie, ORG_ACME),
-        body: JSON.stringify({ yaml: INVOKE_ONLY_PLAN_YAML, allowedTools: ['net'] }),
-      },
-      env,
-    )
-    await expectError(res, 400, 'VALIDATION_ERROR')
-  })
-
-  it('POST /api/flows/plans with empty yaml is 400 VALIDATION_ERROR', async () => {
-    const { app, env, db } = await seedFlowsApp()
-    await enableFlowsForOrgs(db, BOTH_ORGS)
-    const cookie = await login(app, env, STAFF_EMAIL)
-    const res = await app.request(
-      '/api/flows/plans',
-      {
-        method: 'POST',
-        headers: sessionHeaders(cookie, ORG_ACME),
-        body: JSON.stringify({ yaml: '' }),
-      },
-      env,
-    )
-    await expectError(res, 400, 'VALIDATION_ERROR')
-  })
-
   it('POST /api/flows/plans with net tool is 400 checkPlan issues', async () => {
     const { app, env, db } = await seedFlowsApp()
     await enableFlowsForOrgs(db, BOTH_ORGS)
@@ -82,22 +78,6 @@ tasks:
     expect(body.error.code).toBe('VALIDATION_ERROR')
     expect(Array.isArray(body.error.details?.issues)).toBe(true)
     expect(body.error.details?.issues?.length).toBeGreaterThan(0)
-  })
-
-  it('POST /api/flows/plans with extra grant key is 400', async () => {
-    const { app, env, db } = await seedFlowsApp()
-    await enableFlowsForOrgs(db, BOTH_ORGS)
-    const cookie = await login(app, env, STAFF_EMAIL)
-    const res = await app.request(
-      '/api/flows/plans',
-      {
-        method: 'POST',
-        headers: sessionHeaders(cookie, ORG_ACME),
-        body: JSON.stringify({ yaml: INVOKE_ONLY_PLAN_YAML, grant: {} }),
-      },
-      env,
-    )
-    await expectError(res, 400, 'VALIDATION_ERROR')
   })
 
   it('POST /api/flows/plans with plan_key unique_plan and a non-unique D1 error is 500', async () => {
@@ -271,54 +251,6 @@ describe('V2 plan check', () => {
     expect(res.status).toBe(200)
     const checked = (await res.json()) as { ok: boolean }
     expect(checked.ok).toBe(true)
-  })
-
-  it('POST /api/flows/plans/check with extra grant key is 400', async () => {
-    const { app, env, db } = await seedFlowsApp()
-    await enableFlowsForOrgs(db, BOTH_ORGS)
-    const cookie = await login(app, env, STAFF_EMAIL)
-    const res = await app.request(
-      '/api/flows/plans/check',
-      {
-        method: 'POST',
-        headers: sessionHeaders(cookie, ORG_ACME),
-        body: JSON.stringify({ yaml: INVOKE_ONLY_PLAN_YAML, grant: {} }),
-      },
-      env,
-    )
-    await expectError(res, 400, 'VALIDATION_ERROR')
-  })
-
-  it('POST /api/flows/plans/check with allowedTools is 400 VALIDATION_ERROR', async () => {
-    const { app, env, db } = await seedFlowsApp()
-    await enableFlowsForOrgs(db, BOTH_ORGS)
-    const cookie = await login(app, env, STAFF_EMAIL)
-    const res = await app.request(
-      '/api/flows/plans/check',
-      {
-        method: 'POST',
-        headers: sessionHeaders(cookie, ORG_ACME),
-        body: JSON.stringify({ yaml: INVOKE_ONLY_PLAN_YAML, allowedTools: ['net'] }),
-      },
-      env,
-    )
-    await expectError(res, 400, 'VALIDATION_ERROR')
-  })
-
-  it('POST /api/flows/plans/check with empty yaml is 400 VALIDATION_ERROR', async () => {
-    const { app, env, db } = await seedFlowsApp()
-    await enableFlowsForOrgs(db, BOTH_ORGS)
-    const cookie = await login(app, env, STAFF_EMAIL)
-    const res = await app.request(
-      '/api/flows/plans/check',
-      {
-        method: 'POST',
-        headers: sessionHeaders(cookie, ORG_ACME),
-        body: JSON.stringify({ yaml: '' }),
-      },
-      env,
-    )
-    await expectError(res, 400, 'VALIDATION_ERROR')
   })
 
   it('POST /api/flows/plans/check with net tool is 400 checkPlan issues', async () => {

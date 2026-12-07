@@ -5,68 +5,20 @@ import { countD1RoundTrips } from '@kit/db/testing'
 import { kitNotifications } from '@kit/notifications/schema'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createNotificationFixture, type NotificationFixture } from './fixture'
+import { inboxBase as base, createInboxFixture, type InboxFixture, type InboxPage } from './fixture'
 
-type InboxItem = {
-  id: string
-  type: string
-  source: { kind: string; id: string }
-  content: { title: string; body: string; href: string }
-  readAt: number | null
-  resolvedAt: number | null
-}
-type Page = { items: InboxItem[]; nextCursor: string | null; requestId: string }
-
-const base = '/api/orgs/org_acme/notifications'
-let f: NotificationFixture
-
-async function insert(id: string, overrides: Partial<typeof kitNotifications.$inferInsert> = {}) {
-  await f.db.insert(kitNotifications).values({
-    id,
-    orgId: 'org_acme',
-    userId: 'user_staff',
-    typeKey: 'tasks.assigned',
-    sourceKind: 'task',
-    sourceId: id,
-    paramsJson: JSON.stringify({ taskTitle: 'Café 東京' }),
-    moduleId: 'tasks',
-    createdAt: 100,
-    ...overrides,
-  })
-}
-
-async function request(path: string, init: RequestInit = {}) {
-  return f.app.request(
-    path,
-    { ...init, headers: { ...(await f.headersFor('user_staff', 'org_acme')), ...init.headers } },
-    f.env,
-  )
-}
-async function page(path = base): Promise<Page> {
-  const response = await request(path)
-  expect(response.status).toBe(200)
-  return response.json() as Promise<Page>
-}
-async function count() {
-  const response = await request(`${base}/unread-count`)
-  expect(response.status).toBe(200)
-  const body: unknown = await response.json()
-  expect(body).toMatchObject({ unreadCount: expect.any(Number) })
-  if (
-    !body ||
-    typeof body !== 'object' ||
-    !('unreadCount' in body) ||
-    typeof body.unreadCount !== 'number'
-  )
-    throw new Error('Invalid unread count')
-  return body.unreadCount
-}
+let f: InboxFixture
+let insert: typeof f.insert
+let request: typeof f.request
+let page: typeof f.page
+let count: typeof f.count
 async function read(path: string, body = '{}') {
   return request(path, { method: 'POST', body })
 }
 
 beforeEach(async () => {
-  f = await createNotificationFixture()
+  f = await createInboxFixture()
+  ;({ insert, request, page, count } = f)
 })
 afterEach(() => {
   f.env.close()
@@ -222,10 +174,10 @@ describe('notification inbox HTTP behavior', () => {
     expect(batch).toHaveBeenCalledTimes(1)
     expect(measured.count).toBe(2)
     expect(visible.status).toBe(200)
-    const visiblePage = (await visible.json()) as Page
+    const visiblePage = (await visible.json()) as InboxPage
     expect(visiblePage.items.map((item) => item.id)).toEqual(['custom'])
     const hidden = await call(base)
-    const hiddenPage = (await hidden.json()) as Page
+    const hiddenPage = (await hidden.json()) as InboxPage
     expect(hidden.status).toBe(200)
     expect(hiddenPage.items).toEqual([])
     const hiddenCount = await call(`${base}/unread-count`)

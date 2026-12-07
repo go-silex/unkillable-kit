@@ -1,5 +1,4 @@
-import { kitSchemaFiles, readKitSchemaSql } from '@kit/db/kit-schema'
-import { createSqliteD1 } from '@kit/db/testing'
+import { createMigratedSqliteD1 } from '@kit/db/testing'
 import Database from 'better-sqlite3'
 import { exportJWK, generateKeyPair, type JWTPayload, SignJWT } from 'jose'
 import { onTestFinished } from 'vitest'
@@ -139,16 +138,12 @@ export type Harness = Readonly<{
 /** A Package over in-memory D1 with fake Slack, a settable clock and recorded audit events. */
 export async function createHarness(overrides: Partial<SlackOptions> = {}): Promise<Harness> {
   const sqlite = new Database(':memory:')
-  onTestFinished(() => {
-    sqlite.close()
-  })
-  sqlite.pragma('foreign_keys = ON')
-  for (const file of kitSchemaFiles()) sqlite.exec(readKitSchemaSql(file))
+  const { d1 } = createMigratedSqliteD1(sqlite, onTestFinished)
   const fake = new FakeSlack()
   const audit: SlackAuditEvent[] = []
   const clock = { now: T0 }
   const options: SlackOptions = {
-    database: createSqliteD1(sqlite),
+    database: d1,
     deploymentId: DEPLOYMENT,
     oauth: {
       clientId: CLIENT_ID,

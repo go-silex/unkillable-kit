@@ -1,15 +1,8 @@
 #!/usr/bin/env bun
-/**
- * Wrangler config discovery and D1 `migrations_dir` values of one config (toml, json, jsonc), top
- * level and every `[env.*]`, parsed with Bun's TOML/JSONC parsers — never a same-line grep. A
- * binding without `migrations_dir` uses wrangler's default, `migrations` (relative to the config).
+/** Wrangler config and D1 journal discovery, including omission-aware path resolution.
+ * TOML/JSONC configs include all environments; absent migrations_dir defaults to `migrations`.
  * Unreadable, unparseable or non-string values throw: callers fail closed.
- *
- * Shared by check-wrangler-migrations-dir.ts (CP-KIT-SCHEMA) and check-migrations-contract.ts
- * (CP-MIGRATION-CONTRACT), including the omitted App prefixes both gates refuse to enter.
- * CLI: `bun scripts/kit/lib/wrangler-d1.ts <file>` prints one directory per line;
- *      `bun scripts/kit/lib/wrangler-d1.ts --configs <root>` prints one config path per line.
- *      Exit 1 + message on error.
+ * CLI: pass a config to list dirs, `--configs <root>` to list configs, or `--resolve <base> <path>`.
  */
 import { spawnSync } from 'node:child_process'
 import {
@@ -21,7 +14,7 @@ import {
   realpathSync,
   statSync,
 } from 'node:fs'
-import { basename, isAbsolute, join, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { loadKitApps } from './kit-apps.ts'
 
 /** Wrangler config basenames: wrangler.toml|json|jsonc and wrangler.<name>.toml|json|jsonc. */
@@ -140,6 +133,53 @@ export function wranglerOmissionPolicy(
     excluded,
     omitted,
     guard,
+  }
+}
+
+/** Visit configured and legacy App journals without deciding which paths a gate scans. */
+export function discoverAppJournals(
+  root: string,
+  policy: {
+    configs: (root?: string) => string[]
+    excluded: ReadonlySet<string>
+    guard: JournalPathGuard | undefined
+  },
+  visit: (journal: { config?: string; lexical: string; physical: string; app: boolean }) => void,
+  onError: (origin: string, error: unknown, legacy: boolean) => void,
+  ignoreResolutionErrors = false,
+): void {
+  const appsDir = join(root, 'apps')
+  const journal = (base: string, path: string, config: string | undefined, app: boolean) => {
+    const lexical = resolve(base, path)
+    let physical = lexical
+    if (policy.guard) {
+      try {
+        physical = resolveMissing(base, path, policy.guard)
+        if (physical !== lexical && path.split('/').includes('..'))
+          resolveMissing(root, lexical, policy.guard)
+      } catch (error) {
+        if (ignoreResolutionErrors) return
+        throw error
+      }
+    }
+    visit({ config, lexical, physical, app })
+  }
+  for (const config of policy.configs(policy.guard ? root : appsDir)) {
+    try {
+      const app = relative(root, config).startsWith('apps/')
+      for (const path of d1MigrationDirs(config)) journal(dirname(config), path, config, app)
+    } catch (error) {
+      onError(config, error, false)
+    }
+  }
+  for (const app of readdirSync(appsDir)) {
+    const dir = join(appsDir, app)
+    if (policy.excluded.has(dir)) continue
+    try {
+      journal(dir, 'migrations', undefined, true)
+    } catch (error) {
+      onError(join(dir, 'migrations'), error, true)
+    }
   }
 }
 

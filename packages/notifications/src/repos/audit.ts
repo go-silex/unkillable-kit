@@ -1,14 +1,8 @@
-import { AppError, decodeListCursor } from '@kit/core'
+import { AppError } from '@kit/core'
 import * as z from 'zod'
 import type { Selector } from '../types'
 import type { AuditRow, RuleScope } from './types'
-import {
-  epochMsSchema,
-  identitySchema,
-  listQuerySchema,
-  parseRepositoryInput,
-  rowIdSchema,
-} from './validation'
+import { epochMsSchema, identitySchema, parseRepositoryInput, rowIdSchema } from './validation'
 
 export const scopeSchema = z.discriminatedUnion('level', [
   z.strictObject({ level: z.literal('deployment') }),
@@ -57,16 +51,4 @@ export function selectorValue(selector: Selector): string {
 export function selectorFrom(kind: string, value: string): Selector {
   if (kind === 'all') return { kind: 'all' }
   return { kind: kind as 'type' | 'category', value }
-}
-
-export function pageInput(input: unknown) {
-  const query = parseRepositoryInput(listQuerySchema, input)
-  const cursor =
-    query.cursor === undefined
-      ? undefined
-      : parseRepositoryInput(
-          z.strictObject({ createdAt: epochMsSchema, id: rowIdSchema }),
-          decodeListCursor(query.cursor),
-        )
-  return { limit: query.limit ?? 50, cursor }
 }

@@ -1,7 +1,6 @@
 import type { BetterAuthEnvSlice } from '@kit/auth'
 import { assertRateLimit } from '@kit/auth/repos/rate-limit'
 import { baOrganization, rateLimitBuckets } from '@kit/auth/schema'
-import { AppError } from '@kit/core'
 import { createDb } from '@kit/db'
 import { eq } from 'drizzle-orm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -251,30 +250,6 @@ describe('createApp dual auth + D1 + R2 (happy path)', () => {
     expect(list.status).toBe(200)
     const listBody = (await list.json()) as { orgs: { id: string }[] }
     expect(listBody.orgs.length).toBeGreaterThan(0)
-  })
-
-  it('login with wrong password returns UNAUTHORIZED kit anti-enum envelope', async () => {
-    const app = createApp()
-    const env = createMemoryEnv()
-    await loginAs(app, env, DEMO_EMAIL, DEMO_PASSWORD)
-    const bad = await app.request(
-      '/api/auth/sign-in/email',
-      {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', Origin: ORIGIN },
-        body: JSON.stringify({ email: DEMO_EMAIL, password: 'wrong-password' }),
-      },
-      env,
-    )
-    expect(bad.status).toBe(401)
-    const body = (await bad.json()) as {
-      error: { code: string; message: string }
-      requestId: string
-    }
-    expect(body.error.code).toBe('UNAUTHORIZED')
-    expect(body.error.message).toBe('Invalid email or password')
-    expect(body.requestId).toMatch(/^req_/)
-    expect(bad.headers.get('set-cookie')).toBeNull()
   })
 
   it('login unknown email matches wrong-password wire envelope (anti-enum)', async () => {
@@ -826,28 +801,6 @@ describe('createApp dual auth + D1 + R2 (happy path)', () => {
     expect(res.status).toBe(401)
     const body = (await res.json()) as { error: { code: string } }
     expect(body.error.code).toBe('UNAUTHORIZED')
-  })
-
-  it('assertRateLimit throws AppError RATE_LIMITED with retryAfterSeconds', async () => {
-    // Use the midpoint of this 60-second window.
-    pinThrottleClock(Date.UTC(2026, 0, 1, 0, 0, 30))
-
-    const env = createMemoryEnv()
-    const db = createDb(env.DB as unknown as D1Database, schema)
-    await assertRateLimit(db, 'unit:test', 2, 60_000)
-    await assertRateLimit(db, 'unit:test', 2, 60_000)
-    try {
-      await assertRateLimit(db, 'unit:test', 2, 60_000)
-      expect.fail('expected rate limit throw')
-    } catch (e) {
-      expect(e).toBeInstanceOf(AppError)
-      const err = e as AppError
-      expect(err.code).toBe('RATE_LIMITED')
-      expect(err.status).toBe(429)
-      const ra = (err.details as { retryAfterSeconds?: number })?.retryAfterSeconds
-      expect(ra).toBeGreaterThanOrEqual(1)
-      expect(ra).toBeLessThanOrEqual(60)
-    }
   })
 
   it('login returns 429 after rate limit exceeded', async () => {

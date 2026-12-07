@@ -2,15 +2,18 @@
  * BA user shell helpers shared by admin provision and invite S3.
  */
 import { normalizeEmail } from '@kit/auth'
+import { resetPasswordIdentifier } from '@kit/auth/factory'
+import { baVerification } from '@kit/auth/schema'
 import { AppError } from '@kit/core'
 import { hashPassword } from 'better-auth/crypto'
+import { and, eq } from 'drizzle-orm'
 import type { DrizzleD1Database } from 'drizzle-orm/d1'
 import type { schema } from '../db/schema'
 import * as usersRepo from '../repos/users'
 
 type Db = DrizzleD1Database<typeof schema>
 
-export const WELCOME_TTL_SEC = 3600
+const WELCOME_TTL_SEC = 3600
 
 export function newUserId(): string {
   return `user_${crypto.randomUUID().replace(/-/g, '')}`
@@ -21,14 +24,49 @@ export function newMemberId(): string {
 }
 
 /** BA generateId(24)-style token. */
-export function newWelcomeToken(): string {
+function newWelcomeToken(): string {
   const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'
   const bytes = crypto.getRandomValues(new Uint8Array(24))
   return Array.from(bytes, (b) => alphabet[b % alphabet.length]).join('')
 }
 
-export function randomUnusablePassword(): string {
+function randomUnusablePassword(): string {
   return `x${crypto.randomUUID()}${crypto.randomUUID()}`
+}
+
+export async function createCredentialRow(
+  db: Db,
+  input: { userId: string; email: string; name: string },
+): Promise<Date> {
+  const passwordHash = await hashPassword(randomUnusablePassword())
+  const now = new Date()
+  await usersRepo.insertBaUserWithCredential(db, {
+    id: input.userId,
+    email: input.email,
+    name: input.name,
+    passwordHash,
+    emailVerified: true,
+    now,
+  })
+  return now
+}
+
+export async function issueWelcomeToken(db: Db, userId: string, now: Date): Promise<string> {
+  const token = newWelcomeToken()
+  await usersRepo.insertResetPasswordToken(db, {
+    userId,
+    token,
+    expiresAt: new Date(now.getTime() + WELCOME_TTL_SEC * 1000),
+    now,
+  })
+  return token
+}
+
+export async function revokeWelcomeToken(db: Db, userId: string, token: string): Promise<void> {
+  const identifier = await resetPasswordIdentifier(token)
+  await db
+    .delete(baVerification)
+    .where(and(eq(baVerification.identifier, identifier), eq(baVerification.value, userId)))
 }
 
 /**
@@ -46,22 +84,7 @@ export async function provisionUserShell(
   }
   const userId = newUserId()
   const name = (input.name?.trim() || email.split('@')[0] || 'User').slice(0, 120)
-  const passwordHash = await hashPassword(randomUnusablePassword())
-  const now = new Date()
-  await usersRepo.insertBaUserWithCredential(db, {
-    id: userId,
-    email,
-    name,
-    passwordHash,
-    emailVerified: true,
-    now,
-  })
-  const welcomeToken = newWelcomeToken()
-  await usersRepo.insertResetPasswordToken(db, {
-    userId,
-    token: welcomeToken,
-    expiresAt: new Date(now.getTime() + WELCOME_TTL_SEC * 1000),
-    now,
-  })
+  const now = await createCredentialRow(db, { userId, email, name })
+  const welcomeToken = await issueWelcomeToken(db, userId, now)
   return { userId, email, name, welcomeToken }
 }

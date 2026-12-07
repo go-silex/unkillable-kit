@@ -5,17 +5,12 @@
 import type { PlatformRole } from '@kit/auth'
 import * as orgsRepo from '@kit/auth/repos/orgs'
 import * as platformRolesRepo from '@kit/auth/repos/platform-roles'
-import {
-  AppError,
-  clampListLimit,
-  decodeListCursor,
-  isRepresentableEpochMs,
-  takeListPage,
-} from '@kit/core'
+import { AppError, clampListLimit, takeListPage } from '@kit/core'
 import type { ListPage } from '@kit/types'
 import type { DrizzleD1Database } from 'drizzle-orm/d1'
 import type { schema } from '../db/schema'
 import * as usersRepo from '../repos/users'
+import { parseCreatedAtIdKeyset } from './list-cursor'
 
 type Db = DrizzleD1Database<typeof schema>
 
@@ -33,23 +28,6 @@ export type AdminUserListItem = {
   name: string
   platformRole: PlatformRole | null
   createdAt: string
-}
-
-function parseCreatedAtIdKeyset(cursor: string): { createdAt: number; id: string } {
-  const decoded = decodeListCursor(cursor)
-  const keys = Object.keys(decoded)
-  if (keys.length !== 2 || !keys.includes('createdAt') || !keys.includes('id')) {
-    throw AppError.validation('Invalid cursor')
-  }
-  const createdAt = decoded.createdAt
-  const id = decoded.id
-  if (typeof createdAt !== 'number' || !isRepresentableEpochMs(createdAt)) {
-    throw AppError.validation('Invalid cursor')
-  }
-  if (typeof id !== 'string' || id.length === 0) {
-    throw AppError.validation('Invalid cursor')
-  }
-  return { createdAt, id }
 }
 
 /**

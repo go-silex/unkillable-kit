@@ -20,13 +20,7 @@ summary: 'CI coverage partitions for heavy Apps; full floors apply at merge'
 
 # ADR-0023 — CI coverage partitions for heavy Apps
 
-The operator accepted this capacity choice on 2026-11-14; go-silex/unkillable-kit#54 tracks the Kit change.
-The acceptance covers the decisions below only.
-On 2026-11-15 the operator amended D2, D4, D6, D7, D8 and D10: one reusable workflow call per declared App, and a partition plan that is never empty.
-On 2026-11-23 [ADR-0024](./0024-root-single-quality-gate.md) D5 amended D1, D2, D6, D7, D8, D10 and the rejected empty-plan skip for pull-request plans.
-On 2026-11-30 the operator amended D1 to record the refusal that go-silex/unkillable-kit#372 introduced: a Product declaration names a Product App only ([ADR-0024](./0024-root-single-quality-gate.md) D2 and D4).
-On 2026-12-01 the operator amended D1, D6, D8 and D10 under [ADR-0027](./0027-product-omits-kit-apps.md), so that a Product omitting `example-api` declares a partition of its own; go-silex/unkillable-kit#366 tracks that change.
-It grants no merge, deployment or Product adoption admission; each keeps its own review, proof and authorization.
+These rules grant no merge, deployment or Product adoption admission; each keeps its own review, proof and authorization.
 
 ## Context
 

@@ -253,11 +253,9 @@ record. A successful empty SQL response does not qualify a signal.
    [Query Builder](https://developers.cloudflare.com/workers/observability/query-builder/#example-composing-a-query)
    documents the status key and [Workers Logs](https://developers.cloudflare.com/workers/observability/logs/workers-logs/#invocation-logs)
    documents the invocation marker; neither documents their exact SQL mapping.
-   Live qualification found that comparing the numeric status attribute with a bound numeric
-   parameter returns no rows. Use literal status bounds and confirm a 2xx-only control
-   window counts zero 5xx responses.
-   Discover the `requestId` column with SQL introspection; `attributes['$metadata.requestId']`
-   returned null in [qualification](https://github.com/go-silex/unkillable-kit/issues/490).
+   Bound numeric status comparisons can return no rows. Use literal status bounds and confirm a
+   2xx-only control window counts zero 5xx responses. Discover the `requestId` column with SQL
+   introspection and verify its values on opt-in; `attributes['$metadata.requestId']` may be null.
    [SQL aggregate `DISTINCT`](https://developers.cloudflare.com/analytics/sql-api/sql-reference/functions/#distinct-aggregates)
    is not supported on adaptively sampled datasets other than Workers Analytics Engine.
    On an unsampled Workers Logs result, group the same 5xx filter by `requestId` with `COUNT(*)`

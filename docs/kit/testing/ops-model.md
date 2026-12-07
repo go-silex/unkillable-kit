@@ -171,14 +171,7 @@ This is not durable FIFO.
 [workflow-names]: https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#onworkflow_runworkflows
 [workflow-events]: https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows
 
-**Bounded hosted filter observation.** The exact pattern was exercised in the public [qualification repository](https://github.com/go-silex/actions-wakeup-qualification) at head `3aaca282966ee2a3cf363d2096b8ca2f17412412`. Two dispatched producers and their observed descendants yielded ten successful runs/jobs, all on attempt 1. For each producer, the literal witness observed the first receiver completion W(R1), and the wildcard receiver observed the first witness completion R(W1); no receiver was observed with `Merge on Green` as parent during the 15-minute observation.
-
-| Producer                                                                                        | First receiver R1                                                                       | First witness W1                                                                        | W(R1)                                                                                      | R(W1)                                                                                      |
-| ----------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------ |
-| [PR Title](https://github.com/go-silex/actions-wakeup-qualification/actions/runs/43319637258)   | [R1](https://github.com/go-silex/actions-wakeup-qualification/actions/runs/43319677447) | [W1](https://github.com/go-silex/actions-wakeup-qualification/actions/runs/43319677457) | [W(R1)](https://github.com/go-silex/actions-wakeup-qualification/actions/runs/43319702507) | [R(W1)](https://github.com/go-silex/actions-wakeup-qualification/actions/runs/43319701387) |
-| [Product CI](https://github.com/go-silex/actions-wakeup-qualification/actions/runs/43319642782) | [R1](https://github.com/go-silex/actions-wakeup-qualification/actions/runs/43319670244) | [W1](https://github.com/go-silex/actions-wakeup-qualification/actions/runs/43319670445) | [W(R1)](https://github.com/go-silex/actions-wakeup-qualification/actions/runs/43319694592) | [R(W1)](https://github.com/go-silex/actions-wakeup-qualification/actions/runs/43319697107) |
-
-No depth-three chain children were created; this is consistent with a chain cutoff, not proof of its cause. The observation has no unnegated control and therefore does not prove that negation caused the absence. It does not establish universal delivery, attempt-two or failure behavior, Product authorization, merge safety or net savings.
+The filter is not proof of universal delivery, failure behavior, Product authorization, merge safety or net savings. Preserve the chain and suppression limits above and use the separately authorized recovery path when needed.
 
 Avoided runner allocations and added read-only evaluations are separate costs. Each full assessment uses two complete head-run listings and job pages for latest runs and observed older suites; when at least two candidate PR runs need provenance, it also reads one REST source-head listing and one GraphQL timeline. Landing assesses afresh without a shared cache. No net savings is established without measurement.
 
@@ -222,9 +215,7 @@ minutes and latency; this sample does not establish a p95.
 confirm against the issuing provider's API. A `sk_` key **this kit mints itself** has no such
 provider, so it is always an _unverified_ finding — and that flag discards it **silently**.
 
-Measured on trufflehog 3.96.0 (Roxabi/roxabi-boilerplate-cf#51 dual-pass — still true). Length-anchor fixtures
-(3.97.0: `sk_<48hex>Z` hits, `sk_<49hex>` does not) live in
-[`scripts/kit/trufflehog-detectors.yaml`](../../../scripts/kit/trufflehog-detectors.yaml).
+Length-anchor fixtures live in [`scripts/kit/trufflehog-detectors.yaml`](../../../scripts/kit/trufflehog-detectors.yaml); the custom detector pass must run without `--only-verified`.
 
 | Invocation                                                     | Result                                               |
 | -------------------------------------------------------------- | ---------------------------------------------------- |

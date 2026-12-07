@@ -5,12 +5,12 @@
  */
 import { escapeHtml } from '../escape-html'
 
-export function DemoEmail(props: { subjectId: string; to: string }) {
+export function buildDemoEmailText(props: { subjectId: string; to: string }) {
   const safeId = escapeHtml(props.subjectId)
   return {
     to: props.to,
     subject: `Kit kit demo (${props.subjectId})`,
-    html: `<p>Hello from <strong>@kit/email</strong> demo template.</p><p>Subject: ${safeId}</p>`,
     text: 'Hello from @kit/email demo template.',
+    html: `<p>Hello from <strong>@kit/email</strong> demo template.</p><p>Subject: ${safeId}</p>`,
   }
 }

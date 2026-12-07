@@ -50,6 +50,34 @@ function owned(
   )
 }
 
+async function findExplicitLink(ctx: SlackContext, access: BotAccess, userId: string) {
+  const [link] = await ctx.db
+    .select({ slackUserId: slackUserLinks.slackUserId })
+    .from(slackUserLinks)
+    .where(owned(slackUserLinks, access, userId))
+    .limit(1)
+  return link
+}
+
+async function prepareSubject(ctx: SlackContext, access: BotAccess, user: SlackUser) {
+  if ((user.email?.length ?? 0) > 320) return { kind: 'invalid' } as const
+  const raw = user.email?.trim() ?? ''
+  if (raw === '' || user.emailVerified !== true) {
+    await dropEmailHint(ctx, access, user.id)
+    return { kind: raw === '' ? 'email_absent' : 'email_unverified' } as const
+  }
+  const email = normalizeEmail(raw)
+  const subject: Subject = {
+    userId: user.id,
+    email,
+    fingerprint: await sha256Hex(
+      ctx.options.crypto,
+      JSON.stringify([access.ref.orgId, access.ref.installationId, user.id, email]),
+    ),
+  }
+  return { kind: 'subject', subject } as const
+}
+
 /** Drops this generation's hint only: an older attempt never removes a newer generation's hint. */
 export async function dropEmailHint(ctx: SlackContext, access: BotAccess, userId: string) {
   await ctx.db
@@ -81,33 +109,50 @@ async function storeHint(ctx: SlackContext, a: BotAccess, s: Subject, slackUserI
 /** Revalidation answers that mean "no current identity behind this ID", not an outage. */
 const GONE = new Set(['user_not_found', 'user_not_visible'])
 
+type IdentityPolicy = 'dm' | 'mention'
+
+async function userInfo(
+  ctx: SlackContext,
+  access: BotAccess,
+  slackUserId: string,
+  policy: IdentityPolicy,
+): Promise<SlackOutcome<SlackUserBody | null>> {
+  const response = await botCall(ctx, access, 'users.info', { form: { user: slackUserId } })
+  if (response.kind === 'error' && GONE.has(response.error)) return { status: 'ok', value: null }
+  const result = settle(response)
+  if (result.status !== 'ok') return result
+  const body = slackUser.safeParse(result.value)
+  if (!body.success) return invalidResponse
+  if (policy === 'mention' && !/^[UW][A-Z0-9]{2,63}$/.test(body.data.user.id))
+    return invalidResponse
+  return { status: 'ok', value: body.data.user }
+}
+
 async function confirmHint(
   ctx: SlackContext,
   access: BotAccess,
   subject: Subject,
   slackUserId: string,
-  strict = false,
+  policy: IdentityPolicy,
 ): Promise<SlackOutcome<boolean>> {
-  const response = await botCall(ctx, access, 'users.info', { form: { user: slackUserId } })
-  if (response.kind === 'error' && GONE.has(response.error)) return { status: 'ok', value: false }
-  const result = settle(response)
+  const result = await userInfo(ctx, access, slackUserId, policy)
   if (result.status !== 'ok') return result
-  const body = slackUser.safeParse(result.value)
-  if (!body.success) return invalidResponse
-  if (strict && !/^[UW][A-Z0-9]{2,63}$/.test(body.data.user.id)) return invalidResponse
-  const same =
-    body.data.user.id === slackUserId &&
-    judge(body.data.user, access.row.teamId, subject.email) === 'valid'
-  return { status: 'ok', value: same }
+  const user = result.value
+  return {
+    status: 'ok',
+    value:
+      user !== null &&
+      user.id === slackUserId &&
+      judge(user, access.row.teamId, subject.email) === 'valid',
+  }
 }
 
-/** A fresh hint is revalidated. `stopOnReject` returns absence instead of a second lookup. */
+/** A fresh hint is revalidated; mention rejects without a second lookup. */
 async function revalidateHint(
   ctx: SlackContext,
   access: BotAccess,
   subject: Subject,
-  stopOnReject = false,
-  strict = false,
+  policy: IdentityPolicy,
 ): Promise<SlackOutcome<string> | 'absent' | null> {
   const [hint] = await ctx.db
     .select()
@@ -122,10 +167,10 @@ async function revalidateHint(
     age >= 0 &&
     age < EMAIL_HINT_TTL_MS
   if (fresh) {
-    const confirmed = await confirmHint(ctx, access, subject, hint.slackUserId, strict)
+    const confirmed = await confirmHint(ctx, access, subject, hint.slackUserId, policy)
     if (confirmed.status !== 'ok') return confirmed
     if (confirmed.value) return { status: 'ok', value: hint.slackUserId }
-    if (stopOnReject) {
+    if (policy === 'mention') {
       await dropEmailHint(ctx, access, subject.userId)
       return 'absent'
     }
@@ -174,34 +219,18 @@ export async function resolveIdentity(
   access: BotAccess,
   user: SlackUser,
 ): Promise<SlackOutcome<SlackUserMatch>> {
-  const [link] = await ctx.db
-    .select({ slackUserId: slackUserLinks.slackUserId })
-    .from(slackUserLinks)
-    .where(owned(slackUserLinks, access, user.id))
-    .limit(1)
+  const link = await findExplicitLink(ctx, access, user.id)
   if (link)
     return {
       status: 'ok',
       value: { kind: 'linked', slackUserId: link.slackUserId, source: 'oidc' },
     }
-  if ((user.email?.length ?? 0) > 320) return permanent('destination_invalid')
-  const raw = user.email?.trim() ?? ''
-  if (raw === '' || user.emailVerified !== true) {
-    // A missing or unverified App email invalidates any hint; no negative cache is kept.
-    await dropEmailHint(ctx, access, user.id)
-    const reason = raw === '' ? 'email_absent' : 'email_unverified'
-    return { status: 'ok', value: { kind: 'unmapped', reason } }
-  }
-  const email = normalizeEmail(raw)
-  const subject: Subject = {
-    userId: user.id,
-    email,
-    fingerprint: await sha256Hex(
-      ctx.options.crypto,
-      JSON.stringify([access.ref.orgId, access.ref.installationId, user.id, email]),
-    ),
-  }
-  const hinted = await revalidateHint(ctx, access, subject)
+  const prepared = await prepareSubject(ctx, access, user)
+  if (prepared.kind === 'invalid') return permanent('destination_invalid')
+  if (prepared.kind !== 'subject')
+    return { status: 'ok', value: { kind: 'unmapped', reason: prepared.kind } }
+  const subject = prepared.subject
+  const hinted = await revalidateHint(ctx, access, subject, 'dm')
   if (hinted === 'absent' || hinted === null) return lookup(ctx, access, subject)
   if (hinted.status !== 'ok') return hinted
   return { status: 'ok', value: { kind: 'linked', slackUserId: hinted.value, source: 'email' } }
@@ -217,20 +246,6 @@ function activeHuman(user: SlackUserBody, teamId: string, slackUserId: string) {
   )
 }
 
-async function confirmActive(
-  ctx: SlackContext,
-  access: BotAccess,
-  slackUserId: string,
-): Promise<SlackOutcome<boolean>> {
-  const response = await botCall(ctx, access, 'users.info', { form: { user: slackUserId } })
-  if (response.kind === 'error' && GONE.has(response.error)) return { status: 'ok', value: false }
-  const result = settle(response)
-  if (result.status !== 'ok') return result
-  const body = slackUser.safeParse(result.value)
-  if (!(body.success && /^[UW][A-Z0-9]{2,63}$/.test(body.data.user.id))) return invalidResponse
-  return { status: 'ok', value: activeHuman(body.data.user, access.row.teamId, slackUserId) }
-}
-
 export type MentionIdentity = Readonly<{ kind: 'token'; slackUserId: string } | { kind: 'absent' }>
 
 async function emailMention(
@@ -238,22 +253,11 @@ async function emailMention(
   access: BotAccess,
   user: SlackUser,
 ): Promise<SlackOutcome<MentionIdentity>> {
-  if ((user.email?.length ?? 0) > 320) return permanent('destination_invalid')
-  const raw = user.email?.trim() ?? ''
-  if (raw === '' || user.emailVerified !== true) {
-    await dropEmailHint(ctx, access, user.id)
-    return { status: 'ok', value: { kind: 'absent' } }
-  }
-  const email = normalizeEmail(raw)
-  const subject: Subject = {
-    userId: user.id,
-    email,
-    fingerprint: await sha256Hex(
-      ctx.options.crypto,
-      JSON.stringify([access.ref.orgId, access.ref.installationId, user.id, email]),
-    ),
-  }
-  const hinted = await revalidateHint(ctx, access, subject, true, true)
+  const prepared = await prepareSubject(ctx, access, user)
+  if (prepared.kind === 'invalid') return permanent('destination_invalid')
+  if (prepared.kind !== 'subject') return { status: 'ok', value: { kind: 'absent' } }
+  const subject = prepared.subject
+  const hinted = await revalidateHint(ctx, access, subject, 'mention')
   if (hinted === 'absent') return { status: 'ok', value: { kind: 'absent' } }
   if (hinted?.status === 'ok')
     return { status: 'ok', value: { kind: 'token', slackUserId: hinted.value } }
@@ -269,7 +273,7 @@ async function confirmedLookup(
   const found = await lookup(ctx, access, subject)
   if (found.status !== 'ok') return found
   if (found.value.kind !== 'linked') return { status: 'ok', value: { kind: 'absent' } }
-  const confirmed = await confirmHint(ctx, access, subject, found.value.slackUserId, true)
+  const confirmed = await confirmHint(ctx, access, subject, found.value.slackUserId, 'mention')
   if (confirmed.status !== 'ok') return confirmed
   if (!confirmed.value) {
     await dropEmailHint(ctx, access, subject.userId)
@@ -284,15 +288,11 @@ export async function resolveMentionIdentity(
   access: BotAccess,
   user: SlackUser,
 ): Promise<SlackOutcome<MentionIdentity>> {
-  const [link] = await ctx.db
-    .select({ slackUserId: slackUserLinks.slackUserId })
-    .from(slackUserLinks)
-    .where(owned(slackUserLinks, access, user.id))
-    .limit(1)
+  const link = await findExplicitLink(ctx, access, user.id)
   if (!link) return emailMention(ctx, access, user)
-  const confirmed = await confirmActive(ctx, access, link.slackUserId)
+  const confirmed = await userInfo(ctx, access, link.slackUserId, 'mention')
   if (confirmed.status !== 'ok') return confirmed
-  return confirmed.value
+  return confirmed.value && activeHuman(confirmed.value, access.row.teamId, link.slackUserId)
     ? { status: 'ok', value: { kind: 'token', slackUserId: link.slackUserId } }
     : { status: 'ok', value: { kind: 'absent' } }
 }

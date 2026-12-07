@@ -4,7 +4,12 @@ import {
   canSetVisibility as sharedCanSetVisibility,
 } from '@kit/types'
 import { describe, expect, it } from 'vitest'
-import { isAudience } from './audience'
+import {
+  canSetCommentVisibility,
+  canViewComment,
+  filterCommentsForAudience,
+  isAudience,
+} from './index'
 import {
   parseComment,
   parseCommentTarget,
@@ -12,7 +17,6 @@ import {
   parseUpdateCommentInput,
 } from './schema'
 import { filterByTarget, matchesTarget, targetKey, taskCommentTarget } from './target'
-import { canSetCommentVisibility, canViewComment, filterCommentsForAudience } from './visibility'
 
 describe('comment schema', () => {
   it('parses comment', () => {
@@ -82,26 +86,6 @@ describe('visibility', () => {
     expect(canViewComment).toBe(canViewByAudience)
     expect(filterCommentsForAudience).toBe(filterForAudience)
     expect(canSetCommentVisibility).toBe(sharedCanSetVisibility)
-  })
-
-  it('external hides internal', () => {
-    expect(canViewComment({ visibility: 'internal' }, 'external')).toBe(false)
-    expect(
-      filterCommentsForAudience(
-        [{ visibility: 'internal' as const }, { visibility: 'shared' as const }],
-        'external',
-      ),
-    ).toHaveLength(1)
-  })
-
-  it('staff sees all and can set internal', () => {
-    expect(canViewComment({ visibility: 'internal' }, 'staff')).toBe(true)
-    expect(filterCommentsForAudience([{ visibility: 'internal' as const }], 'staff')).toHaveLength(
-      1,
-    )
-    expect(canSetCommentVisibility('staff', 'internal')).toBe(true)
-    expect(canSetCommentVisibility('external', 'internal')).toBe(false)
-    expect(canSetCommentVisibility('external', 'shared')).toBe(true)
   })
 })
 

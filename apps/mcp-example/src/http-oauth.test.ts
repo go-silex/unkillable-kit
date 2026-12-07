@@ -127,6 +127,51 @@ async function pkce() {
   return { verifier, challenge }
 }
 
+function authorizationUrl(
+  origin: string,
+  clientId: string,
+  challenge: string,
+  options: {
+    state?: string
+    resource?: string
+    ticket?: string
+  } = {},
+) {
+  const url = new URL(`${origin}/authorize`)
+  url.search = new URLSearchParams({
+    response_type: 'code',
+    client_id: clientId,
+    redirect_uri: REDIRECT,
+    code_challenge: challenge,
+    code_challenge_method: 'S256',
+    ...(options.state !== undefined ? { state: options.state } : {}),
+    ...(options.resource !== undefined ? { resource: options.resource } : {}),
+    ...(options.ticket !== undefined ? { mcp_identity_ticket: options.ticket } : {}),
+  }).toString()
+  return url
+}
+
+function exchangeRequest(
+  origin: string,
+  clientId: string,
+  code: string,
+  verifier: string,
+  resource?: string,
+) {
+  return new Request(`${origin}/token`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      grant_type: 'authorization_code',
+      code,
+      redirect_uri: REDIRECT,
+      client_id: clientId,
+      code_verifier: verifier,
+      ...(resource !== undefined ? { resource } : {}),
+    }),
+  })
+}
+
 async function registerClient(
   worker: ReturnType<typeof createMcpWorker>,
   kv: MemoryKv,
@@ -193,14 +238,10 @@ async function mintAccessToken(
   expect(registered.status).toBe(201)
   const clientId = registered.body.client_id!
   const state = 'state-ok'
-  const authorize = new URL(`${origin}/authorize`)
-  authorize.searchParams.set('response_type', 'code')
-  authorize.searchParams.set('client_id', clientId)
-  authorize.searchParams.set('redirect_uri', REDIRECT)
-  authorize.searchParams.set('code_challenge', challenge)
-  authorize.searchParams.set('code_challenge_method', 'S256')
-  authorize.searchParams.set('state', state)
-  authorize.searchParams.set('resource', `${origin}/mcp`)
+  const authorize = authorizationUrl(origin, clientId, challenge, {
+    state,
+    resource: `${origin}/mcp`,
+  })
   const authRes = await workerFetch(
     createMcpWorker({ identityPort: stubIdentity(identity) }),
     kv,
@@ -216,18 +257,7 @@ async function mintAccessToken(
   const tokenRes = await workerFetch(
     worker,
     kv,
-    new Request(`${origin}/token`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({
-        grant_type: 'authorization_code',
-        code: code!,
-        redirect_uri: REDIRECT,
-        client_id: clientId,
-        code_verifier: verifier,
-        resource: `${origin}/mcp`,
-      }),
-    }),
+    exchangeRequest(origin, clientId, code!, verifier, `${origin}/mcp`),
   )
   const tokenBody = (await tokenRes.json()) as {
     access_token?: string
@@ -301,16 +331,9 @@ describe('CP-MCP-HTTP-OAUTH', () => {
     const worker = createMcpWorker({ identityPort: stubIdentity(DEMO) })
     const { body } = await registerClient(worker, kv)
     const { verifier, challenge } = await pkce()
-    const authorize = new URL(`${LOCAL}/authorize`)
-    for (const [key, value] of Object.entries({
-      response_type: 'code',
-      client_id: body.client_id!,
-      redirect_uri: REDIRECT,
-      code_challenge: challenge,
-      code_challenge_method: 'S256',
+    const authorize = authorizationUrl(LOCAL, body.client_id!, challenge, {
       resource: `${LOCAL}/mcp`,
-    }))
-      authorize.searchParams.set(key, value)
+    })
 
     kv.accountState = 'disabled'
     expect((await workerFetch(worker, kv, new Request(authorize))).status).toBe(401)
@@ -324,18 +347,7 @@ describe('CP-MCP-HTTP-OAUTH', () => {
     const exchange = await workerFetch(
       worker,
       kv,
-      new Request(`${LOCAL}/token`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/x-www-form-urlencoded' },
-        body: new URLSearchParams({
-          grant_type: 'authorization_code',
-          code,
-          client_id: body.client_id!,
-          redirect_uri: REDIRECT,
-          code_verifier: verifier,
-          resource: `${LOCAL}/mcp`,
-        }),
-      }),
+      exchangeRequest(LOCAL, body.client_id!, code, verifier, `${LOCAL}/mcp`),
     )
     expect(exchange.status).toBe(400)
     expect(await exchange.text()).not.toContain('access_token')
@@ -456,35 +468,24 @@ describe('CP-MCP-HTTP-OAUTH', () => {
     const registered = await registerClient(worker, kv)
     expect(registered.status).toBe(201)
     const { challenge } = await pkce()
-    const authorize = new URL(`${LOCAL}/authorize`)
-    authorize.searchParams.set('response_type', 'code')
-    authorize.searchParams.set('client_id', registered.body.client_id!)
-    authorize.searchParams.set('redirect_uri', REDIRECT)
-    authorize.searchParams.set('code_challenge', challenge)
-    authorize.searchParams.set('code_challenge_method', 'S256')
+    const authorize = authorizationUrl(LOCAL, registered.body.client_id!, challenge)
     const res = await workerFetch(worker, kv, new Request(authorize))
     expect(res.status).toBe(302)
     expect(res.headers.get('location')).toContain('/login')
     expect(res.headers.get('location')).not.toContain('code=')
   })
 
-  it('mismatched authorize state does not issue a token', async () => {
+  it('echoes authorize state when resource is omitted', async () => {
     const kv = new MemoryKv()
     const worker = createMcpWorker({ identityPort: stubIdentity(DEMO) })
     const registered = await registerClient(worker, kv)
     const { challenge } = await pkce()
-    const authorize = new URL(`${LOCAL}/authorize`)
-    authorize.searchParams.set('response_type', 'code')
-    authorize.searchParams.set('client_id', registered.body.client_id!)
-    authorize.searchParams.set('redirect_uri', REDIRECT)
-    authorize.searchParams.set('code_challenge', challenge)
-    authorize.searchParams.set('code_challenge_method', 'S256')
-    authorize.searchParams.set('state', 'expected')
-    const res = await workerFetch(worker, kv, new Request(authorize))
-    expect(res.status).toBe(302)
-    const location = new URL(res.headers.get('location')!)
-    expect(location.searchParams.get('state')).toBe('expected')
-    expect(location.searchParams.get('state')).not.toBe('attacker')
+    const authorize = authorizationUrl(LOCAL, registered.body.client_id!, challenge, {
+      state: 'expected',
+    })
+    const response = await workerFetch(worker, kv, new Request(authorize))
+    expect(response.status).toBe(302)
+    expect(new URL(response.headers.get('location')!).searchParams.get('state')).toBe('expected')
   })
 
   it('failed identity → 401, no token', async () => {
@@ -494,12 +495,7 @@ describe('CP-MCP-HTTP-OAUTH', () => {
     })
     const registered = await registerClient(worker, kv)
     const { challenge } = await pkce()
-    const authorize = new URL(`${LOCAL}/authorize`)
-    authorize.searchParams.set('response_type', 'code')
-    authorize.searchParams.set('client_id', registered.body.client_id!)
-    authorize.searchParams.set('redirect_uri', REDIRECT)
-    authorize.searchParams.set('code_challenge', challenge)
-    authorize.searchParams.set('code_challenge_method', 'S256')
+    const authorize = authorizationUrl(LOCAL, registered.body.client_id!, challenge)
     const res = await workerFetch(worker, kv, new Request(authorize))
     expect(res.status).toBe(401)
     expect(res.headers.get('location')).toBeNull()
@@ -755,12 +751,7 @@ describe('CP-MCP-HTTP-OAUTH', () => {
     })
     const registered = await registerClient(worker, kv)
     const { challenge } = await pkce()
-    const authorize = new URL(`${LOCAL}/authorize`)
-    authorize.searchParams.set('response_type', 'code')
-    authorize.searchParams.set('client_id', registered.body.client_id!)
-    authorize.searchParams.set('redirect_uri', REDIRECT)
-    authorize.searchParams.set('code_challenge', challenge)
-    authorize.searchParams.set('code_challenge_method', 'S256')
+    const authorize = authorizationUrl(LOCAL, registered.body.client_id!, challenge)
     const res = await workerFetch(worker, kv, new Request(authorize))
     expect(res.status).toBe(200)
     const html = await res.text()
@@ -784,14 +775,10 @@ describe('CP-MCP-HTTP-OAUTH', () => {
     })
     const registered = await registerClient(worker, kv)
     const { challenge } = await pkce()
-    const authorize = new URL(`${LOCAL}/authorize`)
-    authorize.searchParams.set('response_type', 'code')
-    authorize.searchParams.set('client_id', registered.body.client_id!)
-    authorize.searchParams.set('redirect_uri', REDIRECT)
-    authorize.searchParams.set('code_challenge', challenge)
-    authorize.searchParams.set('code_challenge_method', 'S256')
-    authorize.searchParams.set('state', 'state-ok')
-    authorize.searchParams.set('mcp_identity_ticket', 'mct_once')
+    const authorize = authorizationUrl(LOCAL, registered.body.client_id!, challenge, {
+      state: 'state-ok',
+      ticket: 'mct_once',
+    })
     const getRes = await workerFetch(worker, kv, new Request(authorize))
     expect(getRes.status).toBe(200)
     const html = await getRes.text()

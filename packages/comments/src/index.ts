@@ -4,9 +4,15 @@
  * Attach to tasks via targetType="task", or product entities (project, contract, …).
  */
 
-export type { Audience, AudiencePort } from './audience'
-export { AUDIENCES, isAudience } from './audience'
-
+export type { Audience, AudiencePort } from '@kit/types'
+export {
+  AUDIENCES,
+  canSetVisibility as canSetCommentVisibility,
+  canViewByAudience as canViewComment,
+  filterForAudience as filterCommentsForAudience,
+  isAudience,
+  type VisibilitySubject,
+} from '@kit/types'
 export {
   COMMENT_VISIBILITIES,
   COMMENTS_MODULE_ID,
@@ -17,7 +23,6 @@ export {
   MAX_COMMENT_BODY_LEN,
   MAX_TARGET_TYPE_LEN,
 } from './constants'
-
 export {
   type Comment,
   type CommentTarget,
@@ -32,17 +37,9 @@ export {
   type UpdateCommentInput,
   updateCommentInputSchema,
 } from './schema'
-
 export {
   filterByTarget,
   matchesTarget,
   targetKey,
   taskCommentTarget,
 } from './target'
-
-export {
-  canSetCommentVisibility,
-  canViewComment,
-  filterCommentsForAudience,
-  type VisibilitySubject,
-} from './visibility'

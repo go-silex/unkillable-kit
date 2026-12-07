@@ -22,13 +22,7 @@ summary: 'Dedicated production alerts Worker with bounded external heartbeat mon
 
 ## Context
 
-Before retirement, the inherited GitHub workflow posted production alerts only on `schedule`;
-a manual dispatch was a dry run.
-The [corrected observation](https://github.com/go-silex/unkillable-kit/issues/466#issuecomment-7408007809)
-puts the first Kit tick about 15 hours after registration, without establishing the cause.
 The evaluator polls a rolling window with no cursor; silence cannot distinguish a clean result from a missed evaluation.
-[go-silex/unkillable-kit#449](https://github.com/go-silex/unkillable-kit/issues/449) requires
-configuration-only opt-in, without Product code or committed secrets.
 
 ## Decision
 
@@ -36,9 +30,7 @@ configuration-only opt-in, without Product code or committed secrets.
 
 The Product creates an enrolled `apps/<product>-alerts/` workspace with its own Wrangler configuration and
 a small App-local entry point that imports `scheduled` from `@kit/production-alerts` and exposes it on the default export.
-Wrangler `main` points to that App-local file, so Root still inspects the shipping Worker. Choosing option (b)
-relaxes the configuration-only criterion of go-silex/unkillable-kit#449: adding an entry point and Worker configuration
-is required; no alerting logic is copied, no existing App source changes, and no secret is committed.
+Wrangler `main` points to that App-local file, so Root still inspects the shipping Worker. Adding an entry point and Worker configuration is required; no alerting logic is copied, no existing App source changes, and no secret is committed.
 The dedicated Worker uses the Product's normal CI-gated release path, independently of the monitored API.
 
 The existing `config/product/production-alerts.json` remains the only source for targets and thresholds.

@@ -62,14 +62,14 @@ Do not present a BA cookie or Google access token as MCP Bearer. Do not use `sk_
 
 ### D2 — Worker-issued token only
 
-> **Amendment (2026-11-09) — deny-only OAuth grant admission.** Adds the optional
-> `grantAdmission` seam described below. It can only refuse an existing OAuth
+> **Deny-only OAuth grant admission.** The optional
+> `grantAdmission` seam described below can only refuse an existing OAuth
 > grant, on an authenticated `/mcp` request, an authorization-code exchange or
 > a refresh; it mints nothing and changes no identity props, scope, audience or
-> TTL. Omission keeps every other behavior of this decision. D8 records the
-> owner authorization and its bounded second-consumer exception.
+> TTL. Omission keeps every other behavior of this decision. D8 defines the
+> bounded second-consumer exception.
 
-> **Amendment (2026-11-14) — live User state.** The hosted shell requires a `DB`
+> **Live User state.** The hosted shell requires a `DB`
 > binding to the same Kit authentication database as the API and checks the
 > User's live account state through `@kit/auth` on identity resolution, every
 > authenticated MCP request, and every code or refresh exchange. Disabled,
@@ -120,7 +120,7 @@ storage and consistency; provider revocation is KV-strength, not atomic.
 
 The ticket's User is checked again when redeemed; a ticket minted before disablement cannot establish a new hosted identity afterwards.
 
-> **Amendment (2026-12-03) — attested credential generation** (go-silex/unkillable-kit#456).
+> **Attested credential generation.**
 > `resolve` also returns the User's credential generation, read in the statement
 > that found the session live. The shell admits it only while it is still the
 > User's current generation and binds the grant to it; a result without one is
@@ -139,9 +139,9 @@ use it. Implementation: `packages/mcp/src/hosted/host-policy.ts`.
 
 ### D5 — Consent is a caller policy, default always-show
 
-> **Amendment (2026-11-07) — presentation only.** Adds optional `consentPresentation` independently of `consent`. Omission preserves the existing English consent-page behavior; it does not change whether consent is required.
+> **Presentation only.** Optional `consentPresentation` is independent of `consent`. Omission preserves the existing English consent-page behavior; it does not change whether consent is required.
 
-> **Amendment (2026-11-09) — consent unchanged by `grantAdmission`.** The D2 admission seam never runs on `/authorize`: it cannot show, skip or force this page, and it changes no consent record, cookie, CSRF check, redirect-class warning or Deny redirect. A user can therefore Allow and the client still receive `invalid_grant` at the code exchange, which revokes that new OAuth grant.
+> **Consent and `grantAdmission`.** The D2 admission seam never runs on `/authorize`: it cannot show, skip or force this page, and it changes no consent record, cookie, CSRF check, redirect-class warning or Deny redirect. A user can therefore Allow and the client still receive `invalid_grant` at the code exchange, which revokes that new OAuth grant.
 
 Consent presentation is static data, independent of consent policy. Product
 disclosures describe Product policy, not enforcement. Branding assets must be
@@ -199,25 +199,20 @@ dogfood's English presentation and one Product consumer's French informative pag
 This does not claim two external Products, adoption of the option or deployment.
 Product copy stays Product-owned.
 
-The owner authorized a separate exception to the second-consumer condition for
-the deny-only `grantAdmission` seam alone. One evidenced Product consumer checks
-requests and exchanges to implement its Product-owned barrier.
-No second Product with that barrier was found in the inspected trees; this says
-nothing about other trees. The barrier and its storage remain Product-owned.
+The deny-only `grantAdmission` seam has an exception to the second-consumer
+condition for this seam alone. The barrier and its storage remain Product-owned.
 Tests, fixtures and dogfood prove behavior, not consumer provenance.
 
-A further, separate owner exception covers only the `isReservedPath` export.
-One Product's planned single-Worker containment needs to refuse reserved paths
-before delegation without duplicating classification; this is not a claim of
-an implemented consumer or deployment. A caller may refuse early, but must
-never implement OAuth or MCP or serve SPA content on a reserved path.
+The `isReservedPath` export has a separate exception. A caller may use it to
+refuse reserved paths before delegation without duplicating classification, but
+must never implement OAuth or MCP or serve SPA content on a reserved path.
 
 Neither exception waives the second-consumer gate for another seam or policy,
 relaxes this ADR's controls, or authorizes publication, Product inheritance or
 deployment. Those retain their own authorizations. A new seam or policy still
 requires an ADR-0015 amendment and a second consumer.
 
-> **Amendment (2026-11-25) — in-process dispatch** (go-silex/unkillable-kit#191). Tool registration receives the
+> **In-process dispatch.** Tool registration receives the
 > dispatch capability of [ADR-0026 D6](./0026-request-authorization-kit-core.md#d6--hosted-mcp-selects-the-organization-at-dispatch):
 > a tool designates its Organization at dispatch and calls the composed App's declared operations in process, where
 > Kit guards verify the principal and Organization. Two Products already dispatch tools in process to their own routes

@@ -47,18 +47,12 @@
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
-import { basename, dirname, join, relative, resolve } from 'node:path'
+import { basename, join, relative, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { isUnderKitApp, loadKitApps } from './lib/kit-apps.ts'
 import { KIT_SCHEMA_SOURCE, readCatalog, type SchemaModule } from './lib/kit-schema-input'
 import { kitSchemaPayloadSha256 } from './lib/kit-schema-payload'
-import {
-  d1MigrationDirs,
-  type JournalPathGuard,
-  journalSqlNames,
-  resolveMissing,
-  wranglerOmissionPolicy,
-} from './lib/wrangler-d1.ts'
+import { discoverAppJournals, journalSqlNames, wranglerOmissionPolicy } from './lib/wrangler-d1.ts'
 
 const ROOT = resolve(process.env.MIGRATIONS_CONTRACT_ROOT ?? join(import.meta.dirname, '../..'))
 const KIT_REGISTER = 'config/kit/migrations-contract-grandfathered.txt'
@@ -215,60 +209,25 @@ function journalProblems(catalog: Catalog, errors: string[], note: Note): void {
   }
 }
 
-function migrationDir(
-  base: string,
-  path: string,
-  checkComponent: JournalPathGuard | undefined,
-): string {
-  const abs = resolve(base, path)
-  if (!checkComponent) return abs
-  const physical = resolveMissing(base, path, checkComponent)
-  // Keep the gate's journal paths (used for ownership and pins), but check both
-  // paths if following a symlink can change where `..` points.
-  if (physical !== abs && path.split('/').includes('..')) resolveMissing(ROOT, abs, checkComponent)
-  return abs
-}
-
-function addWranglerJournals(
-  config: string,
-  guard: JournalPathGuard | undefined,
-  dirs: Set<string> | undefined,
-  errors: string[],
-): void {
-  try {
-    const base = dirname(config)
-    for (const dir of d1MigrationDirs(config)) {
-      const journal = migrationDir(base, dir, guard)
-      if (dirs) dirs.add(journal)
-      else if (guard) journalSqlNames(journal, guard)
-    }
-  } catch (e) {
-    errors.push(`${relative(ROOT, config)}: ${e instanceof Error ? e.message : String(e)}`)
-  }
-}
-
 /** Absolute migration dirs discovered under apps/ (Wrangler + legacy migrations/). */
 function collectMigrationDirs(omitted: string[], errors: string[]) {
   const appsDir = join(ROOT, 'apps')
   if (!existsSync(appsDir)) return { dirs: [], guard: undefined }
   const dirs = new Set<string>()
   const policy = wranglerOmissionPolicy(ROOT, omitted)
-  // Keep the App journal inventory. With omissions, also validate pointers in
-  // retained configs elsewhere so those paths cannot reach an omitted App.
-  const configs = policy.configs(policy.guard ? ROOT : appsDir)
-  for (const config of configs) {
-    const appJournal = relative(ROOT, config).startsWith('apps/') ? dirs : undefined
-    addWranglerJournals(config, policy.guard, appJournal, errors)
-  }
-  for (const app of readdirSync(appsDir)) {
-    const dir = join(appsDir, app)
-    if (policy.excluded.has(dir)) continue
-    try {
-      dirs.add(migrationDir(dir, 'migrations', policy.guard))
-    } catch (e) {
-      errors.push(`apps/${app}/migrations: ${e instanceof Error ? e.message : String(e)}`)
-    }
-  }
+  discoverAppJournals(
+    ROOT,
+    policy,
+    ({ lexical, app }) => {
+      if (app) dirs.add(lexical)
+      else if (policy.guard) journalSqlNames(lexical, policy.guard)
+    },
+    (origin, error) => {
+      errors.push(
+        `${relative(ROOT, origin)}: ${error instanceof Error ? error.message : String(error)}`,
+      )
+    },
+  )
   return { dirs: [...dirs].sort(), guard: policy.guard }
 }
 
