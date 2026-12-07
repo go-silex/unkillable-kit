@@ -28,7 +28,6 @@
  * Exit: 0 clean · 1 violations · 2 bad exemptions config, zones or file listing (no Git work
  * tree, or a root below the top of one)
  */
-import { type SpawnSyncReturns, spawnSync } from 'node:child_process'
 import {
   existsSync,
   lstatSync,
@@ -39,7 +38,7 @@ import {
   statSync,
 } from 'node:fs'
 import { basename, dirname, join, normalize, posix, relative, resolve, sep } from 'node:path'
-import { checkoutEntries, checkoutLsFilesArgs } from './lib/checkout-ls-files.ts'
+import { checkoutInventory, gitOutput, isOverlayLive } from './lib/checkout-ls-files.ts'
 import { kitAppNames, LEFTOVER_DIRECTORIES } from './lib/kit-apps'
 
 const NOT_SOURCE_DIRS = new Set(['.git', ...LEFTOVER_DIRECTORIES])
@@ -87,15 +86,6 @@ function isCodeFile(name: string): boolean {
   return dot >= 0 && CODE_EXT.has(name.slice(dot))
 }
 
-function git(root: string, args: string[]): SpawnSyncReturns<string> {
-  return spawnSync('git', args, { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
-}
-
-function gitFailure(root: string, args: string[], result: SpawnSyncReturns<string>): string {
-  const reason = result.error ? result.error.message : result.stderr.trim()
-  return `git ${args.join(' ')} failed in ${root}: ${reason}`
-}
-
 /**
  * The files every rule reads: each one under `packages/` and `apps/` that Git tracks, that HEAD
  * holds (a staged removal is not pushed) or that Git would track, whatever its directories are
@@ -103,26 +93,21 @@ function gitFailure(root: string, args: string[], result: SpawnSyncReturns<strin
  * under an ignored name. Git runs with the gate's environment, as the other gate scanners do
  * (`gateEnv` keeps the checkout's Git config).
  */
-function checkoutFiles(root: string): { files: string[] } | { error: string } {
-  const prefixArgs = ['rev-parse', '--show-prefix']
-  const prefix = git(root, prefixArgs)
-  if (prefix.error || prefix.status !== 0) return { error: gitFailure(root, prefixArgs, prefix) }
-  // Below the top, the enclosing checkout's index and ignore rules would decide.
-  if (prefix.stdout.trim()) return { error: `${root} is not the top of its Git work tree` }
-  const listArgs = checkoutLsFilesArgs(root, {
-    untracked: true,
-    pathspecs: ['packages', 'apps'],
-  })
-  const listed = git(root, listArgs)
-  if (listed.error || listed.status !== 0) return { error: gitFailure(root, listArgs, listed) }
-  const files = new Set<string>()
-  for (const entry of checkoutEntries(root, listed.stdout.split('\0'), {
-    untracked: true,
-    pathspecs: ['packages', 'apps'],
-  })) {
-    if (entry.kind === 'live') addListed(join(root, entry.path), files)
+async function checkoutFiles(root: string): Promise<{ files: string[] } | { error: string }> {
+  try {
+    const prefix = gitOutput(root, 'git', process.env, ['rev-parse', '--show-prefix']).toString()
+    if (prefix.trim()) return { error: `${root} is not the top of its Git work tree` }
+    const files = new Set<string>()
+    for (const entry of await checkoutInventory(root, {
+      untracked: true,
+      pathspecs: ['packages', 'apps'],
+    })) {
+      if (isOverlayLive(entry)) addListed(join(root, entry.path), files)
+    }
+    return { files: [...files] }
+  } catch (error) {
+    return { error: (error as Error).message }
   }
-  return { files: [...files] }
 }
 
 /** Walk live directory links and submodules, excluding tool output. */
@@ -665,7 +650,7 @@ type ScanResult = {
   filesScanned: number
 }
 
-export function scanRoot(root: string = ROOT): ScanResult {
+export async function scanRoot(root: string = ROOT): Promise<ScanResult> {
   const none: ScanResult = {
     violations: [],
     exemptionErrors: [],
@@ -682,7 +667,7 @@ export function scanRoot(root: string = ROOT): ScanResult {
   const workspace = loadWorkspaceMap(root)
   const exemptions = loadExemptions(root)
   if (!exemptions.ok) return { ...none, exemptionErrors: exemptions.errors }
-  const listed = checkoutFiles(root)
+  const listed = await checkoutFiles(root)
   if ('error' in listed) return { ...none, listError: listed.error }
 
   const files = listed.files.filter((abs) => isSourceFile(basename(abs)))
@@ -693,11 +678,11 @@ export function scanRoot(root: string = ROOT): ScanResult {
   return { ...none, violations, filesScanned: files.length }
 }
 
-function main(): void {
+async function main(): Promise<void> {
   const started = performance.now()
   console.log(`import-boundary — root=${ROOT}`)
 
-  const { violations, exemptionErrors, zonesError, listError, filesScanned } = scanRoot(ROOT)
+  const { violations, exemptionErrors, zonesError, listError, filesScanned } = await scanRoot(ROOT)
 
   if (zonesError) {
     console.error(`CONFIG: ${zonesError}`)
@@ -740,5 +725,5 @@ function main(): void {
 }
 
 if (import.meta.main) {
-  main()
+  await main()
 }

@@ -68,7 +68,12 @@ function isHttpOrigin(o: string): boolean {
     if (u.protocol !== 'http:' && u.protocol !== 'https:') return false
     if (u.origin === o) return true
     // URL parser drops trailing FQDN dots on IPv4 hosts (`http://127.0.0.1.`).
-    return u.origin === o.replace(/\.+(?=:\d+$|$)/, '')
+    let portStart = o.length
+    while (portStart > 0 && o[portStart - 1] >= '0' && o[portStart - 1] <= '9') portStart--
+    const end = portStart < o.length && o[portStart - 1] === ':' ? portStart - 1 : o.length
+    let dotStart = end
+    while (dotStart > 0 && o[dotStart - 1] === '.') dotStart--
+    return u.origin === o.slice(0, dotStart) + o.slice(end)
   } catch {
     return false
   }
@@ -175,4 +180,21 @@ export function betterAuthBaseURL(env: BetterAuthEnvSlice, requestUrl: string): 
     }
   }
   throw AppError.internal('BETTER_AUTH_URL is required outside development|test')
+}
+
+/** Map a Worker environment to the shared Better Auth issuer options. */
+export function betterAuthOptionsFromEnv(env: BetterAuthEnvSlice, baseURL: string) {
+  assertBetterAuthConfigured(env)
+  const dev = isDevLikeEnvironment(env)
+  return {
+    secret: getBetterAuthSecret(env),
+    baseURL,
+    requestDerivedBaseURL: !env.BETTER_AUTH_URL?.trim(),
+    trustedOrigins: corsAllowlist(env),
+    allowLoopbackOrigins: dev,
+    allowKitPlaceholderSecret: dev,
+    cookieName: sessionCookieNameFromEnv(env),
+    useSecureCookies: !dev,
+    allowPublicSignup: allowPublicSignup(env),
+  }
 }

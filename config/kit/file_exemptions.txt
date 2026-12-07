@@ -88,7 +88,7 @@ scripts/kit/test-coverage.ts  # 387 lines — scripts over default; split when p
 scripts/kit/test-debt.ts  # 387 lines — scripts over default; split when practical
 scripts/kit/extract-dry-run.ts  # 382 lines — scripts over default; split when practical
 scripts/kit/lib/kit-schema-upgrade-cases.ts  # 382 lines — scripts over default; split when practical
-scripts/kit/test-qualified-refs.ts  # 544 lines — scripts over default; split when practical
+scripts/kit/test-qualified-refs.ts  # 463 lines — scripts over default; split when practical
 scripts/kit/lib/merge-gate-github.ts  # 352 lines — scripts over default; split when practical
 scripts/kit/test-e2e-ci.ts  # 351 lines — scripts over default; split when practical
 scripts/kit/lib/product-dependabot.ts  # 350 lines — scripts over default; split when practical
