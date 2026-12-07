@@ -10,7 +10,7 @@ import * as usersRepo from '../repos/users'
 
 type Db = DrizzleD1Database<typeof schema>
 
-export const WELCOME_TTL_SEC = 3600
+const WELCOME_TTL_SEC = 3600
 
 export function newUserId(): string {
   return `user_${crypto.randomUUID().replace(/-/g, '')}`
@@ -21,13 +21,13 @@ export function newMemberId(): string {
 }
 
 /** BA generateId(24)-style token. */
-export function newWelcomeToken(): string {
+function newWelcomeToken(): string {
   const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'
   const bytes = crypto.getRandomValues(new Uint8Array(24))
   return Array.from(bytes, (b) => alphabet[b % alphabet.length]).join('')
 }
 
-export function randomUnusablePassword(): string {
+function randomUnusablePassword(): string {
   return `x${crypto.randomUUID()}${crypto.randomUUID()}`
 }
 
