@@ -1,5 +1,6 @@
+import { betterAuthBaseURL } from '@kit/auth'
 import type { MiddlewareHandler } from 'hono'
-import { betterAuthBaseURL, createBetterAuth, type KitBetterAuth } from '../lib/better-auth'
+import { createBetterAuth } from '../lib/better-auth'
 import type { AppEnv } from '../types'
 
 /**
@@ -8,6 +9,6 @@ import type { AppEnv } from '../types'
 export const withBetterAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
   const baseURL = betterAuthBaseURL(c.env, c.req.url)
   const auth = createBetterAuth(c.env, baseURL)
-  c.set('betterAuth', auth as KitBetterAuth)
+  c.set('betterAuth', auth)
   await next()
 }

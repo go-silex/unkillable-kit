@@ -1,8 +1,8 @@
 import type { ApiKeyScope, PlatformRole } from '@kit/auth'
+import type { KitBetterAuth } from '@kit/auth/factory'
 import type { SessionIdentity } from '@kit/auth/hono'
 import { newRequestId } from '@kit/core'
 import type { MiddlewareHandler } from 'hono'
-import type { KitBetterAuth } from '../lib/better-auth'
 import type { KitDb } from '../lib/db-type'
 
 export type AppVariables = {

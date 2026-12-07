@@ -4,6 +4,10 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+### Added
+
+- `@kit/auth` exports `betterAuthOptionsFromEnv` to map a Worker environment to Better Auth issuer options.
+
 ### Local gates
 
 - The merge-gate test command no longer accepts the historical comparison and trace
