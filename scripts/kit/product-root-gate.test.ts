@@ -124,6 +124,7 @@ function setup(fixtureRoot: string) {
     'scripts/kit/check-release-age-excludes.ts',
     'scripts/kit/lib/jsonc-strict.ts',
     'scripts/kit/lib/kit-apps.ts',
+    'scripts/kit/lib/root-gate-receipt.ts',
     'scripts/kit/lib/checkout-ls-files.ts',
     'scripts/kit/resolve-tree-identity.ts',
     'scripts/kit/select-tooling.ts',

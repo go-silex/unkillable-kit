@@ -1,5 +1,6 @@
-import { lstatSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { lstatSync, readdirSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
+import { type ReceiptIdentity, validateToolingReceipt } from './lib/root-gate-receipt'
 import type { Outcome } from './root-gate-tasks'
 
 const count = 3
@@ -89,14 +90,7 @@ export const wideTasks: ReadonlySet<string> = new Set([
 const fail = (message: string): never => {
   throw new Error(message)
 }
-type Identity = {
-  repository: string
-  checkoutSha: string
-  runId: string
-  runAttempt: string
-  recipeHash: string
-  runnerHash: string
-}
+type Identity = ReceiptIdentity
 
 export function toolingPlan(tasks: string[]) {
   return toolingShardTasks(tasks).map((selected, offset) => {
@@ -186,11 +180,11 @@ export function joinTooling(dir: string, status: string, tasks: string[], identi
     fail('tooling receipt inventory mismatch')
   for (const { index } of plan) {
     const folder = join(dir, `tooling-${identity.runId}-${identity.runAttempt}-${index}`)
-    validateToolingReceipt(folder, index, tasks, identity)
+    validateToolingArtifact(folder, index, tasks, identity)
   }
 }
 
-function validateToolingReceipt(
+function validateToolingArtifact(
   folder: string,
   index: number,
   tasks: string[],
@@ -200,41 +194,5 @@ function validateToolingReceipt(
   const filename = `tooling-${index}.json`
   if (JSON.stringify(readdirSync(folder)) !== JSON.stringify([filename]))
     fail('tooling artifact inventory mismatch')
-  const path = join(folder, filename)
-  if (!lstatSync(path).isFile()) fail('tooling receipt must be a regular file')
-  const value: unknown = JSON.parse(readFileSync(path, 'utf8'))
-  if (!value || typeof value !== 'object' || Array.isArray(value))
-    return fail('malformed tooling receipt')
-  const entries = Object.entries(value)
-  const expected = { ...identity, version: 1, group: 'tooling', index, count, complete: true }
-  for (const [key, item] of Object.entries(expected)) {
-    if (!entries.some(([actualKey, actual]) => actualKey === key && actual === item))
-      fail(`tooling receipt mismatch: ${key}`)
-  }
-  validateToolingResults(value, toolingTasks(tasks, index))
-}
-
-function validateToolingResults(receipt: object, selected: string[]) {
-  if (!('tasks' in receipt && 'results' in receipt))
-    return fail('tooling receipt task inventory mismatch')
-  const results = receipt.results
-  if (
-    JSON.stringify(receipt.tasks) !== JSON.stringify(selected) ||
-    !Array.isArray(results) ||
-    results.length !== selected.length
-  )
-    return fail('tooling receipt task inventory mismatch')
-  for (let i = 0; i < selected.length; i++) {
-    const result: unknown = results[i]
-    if (
-      !result ||
-      typeof result !== 'object' ||
-      Array.isArray(result) ||
-      !('task' in result) ||
-      !('exitCode' in result) ||
-      result.task !== selected[i] ||
-      result.exitCode !== 0
-    )
-      fail('tooling receipt result mismatch')
-  }
+  validateToolingReceipt(join(folder, filename), toolingTasks(tasks, index), identity, index, count)
 }

@@ -1,9 +1,14 @@
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { lstatSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 import { lockProvenanceRefusal } from './check-lock-provenance'
 import { KIT_PARTITIONED_APP, loadKitApps } from './lib/kit-apps.ts'
+import {
+  type ReceiptIdentity,
+  validateCoreReceipt,
+  validateCoverageReceipt,
+} from './lib/root-gate-receipt'
 import {
   committedPaths,
   hasAppManifestAt,
@@ -24,14 +29,7 @@ function fail(message: string): never {
   throw new Error(message)
 }
 type Group = 'core' | 'coverage'
-type Identity = {
-  repository: string
-  checkoutSha: string
-  runId: string
-  runAttempt: string
-  recipeHash: string
-  runnerHash: string
-}
+type Identity = ReceiptIdentity
 
 function recipe(args: string[]) {
   const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as {
@@ -75,6 +73,7 @@ function recipe(args: string[]) {
         'check-release-age-excludes.ts',
         'lib/jsonc-strict.ts',
         'lib/kit-apps.ts',
+        'lib/root-gate-receipt.ts',
         'lib/checkout-ls-files.ts',
         'resolve-tree-identity.ts',
         ...readdirSync(join(import.meta.dirname, 'lock-provenance'))
@@ -164,39 +163,6 @@ function run(tasks: string[], shard?: string): Outcome {
 function together(tasks: string[], limit: number) {
   bindCoverage(tasks)
   return runTogether(root, tasks, limit)
-}
-
-function validateTaskResults(receipt: Record<string, unknown>, selected: string[]) {
-  if (
-    !Array.isArray(receipt.tasks) ||
-    JSON.stringify(receipt.tasks) !== JSON.stringify(selected) ||
-    !Array.isArray(receipt.results) ||
-    receipt.results.length !== selected.length
-  )
-    fail('receipt task inventory mismatch')
-  for (let i = 0; i < selected.length; i++) {
-    const result = (receipt.results as unknown[])[i]
-    if (
-      !result ||
-      typeof result !== 'object' ||
-      Array.isArray(result) ||
-      (result as Result).task !== selected[i] ||
-      (result as Result).exitCode !== 0
-    )
-      fail('receipt result mismatch')
-  }
-}
-
-function validateReceiptFile(path: string, group: Group, tasks: string[], expected: Identity) {
-  if (!lstatSync(path).isFile()) fail('receipt must be a regular file')
-  const value: unknown = JSON.parse(readFileSync(path, 'utf8'))
-  if (!value || typeof value !== 'object' || Array.isArray(value)) fail('malformed receipt')
-  const receipt = value as Record<string, unknown>
-  if (receipt.version !== 1 || receipt.group !== group || receipt.complete !== true)
-    fail('invalid receipt status or group')
-  for (const [key, item] of Object.entries(expected))
-    if (receipt[key] !== item) fail(`receipt identity mismatch: ${key}`)
-  validateTaskResults(receipt, selection(tasks, group))
 }
 
 function coverageReceiptName(workspace: string): string {
@@ -349,21 +315,6 @@ function coveragePlan(productApps: string[], carried: string[]) {
   return packCoverage(unpartitioned, productApps)
 }
 
-function shardWorkspace(dir: string, file: string): string {
-  const value: unknown = JSON.parse(readFileSync(join(dir, file), 'utf8'))
-  if (
-    value &&
-    typeof value === 'object' &&
-    !Array.isArray(value) &&
-    'shard' in value &&
-    typeof value.shard === 'string' &&
-    coverageReceiptName(value.shard) === file
-  ) {
-    return value.shard
-  }
-  return fail('malformed coverage shard')
-}
-
 function joinShards(
   dir: string,
   entries: string[],
@@ -375,27 +326,19 @@ function joinShards(
   if (!entries.includes('root-core.json') || entries.length !== shards.length + 1) {
     fail('expected Core plus one receipt per selected coverage workspace')
   }
-  validateReceiptFile(join(dir, 'root-core.json'), 'core', tasks, expected)
+  validateCoreReceipt(join(dir, 'root-core.json'), selection(tasks, 'core'), expected)
   const missing = new Set(workspaces)
+  const coverageTasks = selection(tasks, 'coverage')
   for (const file of shards) {
-    const workspace = shardWorkspace(dir, file)
-    if (!missing.delete(workspace))
-      fail(`coverage receipt does not match the selected workspace bar: ${workspace}`)
-    const receipt = JSON.parse(readFileSync(join(dir, file), 'utf8'))
-    const count = partitions.get(workspace)
-    if (
-      count === undefined
-        ? 'partition' in receipt
-        : receipt.partition?.count !== count ||
-          !Array.isArray(receipt.partition?.blobs) ||
-          receipt.partition.blobs.length !== count ||
-          !receipt.partition.blobs.every(
-            (item: unknown) => typeof item === 'string' && /^[a-f0-9]{64}$/.test(item),
-          )
-    ) {
-      fail('coverage receipt partition mode mismatch')
-    }
-    validateReceiptFile(join(dir, file), 'coverage', tasks, expected)
+    validateCoverageReceipt(
+      join(dir, file),
+      file,
+      coverageReceiptName,
+      missing,
+      partitions,
+      coverageTasks,
+      expected,
+    )
   }
   if (missing.size) {
     fail(`coverage receipts missing from the selected workspace bar: ${[...missing].join(', ')}`)
