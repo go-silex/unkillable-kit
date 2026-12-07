@@ -173,6 +173,12 @@ async function candidates(): Promise<string[]> {
     return workspace === undefined || !owned.has(workspace)
   })
 }
+function addProjectFiles(covered: Set<string>, paths: readonly string[]) {
+  for (const path of paths) {
+    const rel = relative(ROOT, path).split(sep).join('/')
+    if (rel.length > 0 && !rel.startsWith('..')) covered.add(rel)
+  }
+}
 
 /**
  * Files a project actually opens, as ROOT-relative posix paths.
@@ -191,10 +197,7 @@ async function projectFiles(project: string): Promise<Set<string>> {
     const snapshot = await api.updateSnapshot({ openProjects: [config] })
     const loaded = snapshot.getProject(config)
     if (loaded) {
-      ;(await loaded.program.getSourceFileNames()).forEach((path) => {
-        const rel = relative(ROOT, path).split(sep).join('/')
-        if (rel.length > 0 && !rel.startsWith('..')) covered.add(rel)
-      })
+      addProjectFiles(covered, await loaded.program.getSourceFileNames())
       diagnostics =
         (await loaded.program.getConfigFileParsingDiagnostics()).length +
         (await loaded.program.getProgramDiagnostics()).length
@@ -211,7 +214,6 @@ async function projectFiles(project: string): Promise<Set<string>> {
     fail(`tsc listed no file for ${project}`, `Fix: repair ${project} so the project loads`)
   return covered
 }
-
 /** An effective noCheck, including one inherited through extends, is not typechecking. */
 function checksTypes(project: string): boolean {
   const tsc = join(KIT_ROOT, 'node_modules', '.bin', 'tsc')
@@ -232,7 +234,6 @@ function checksTypes(project: string): boolean {
     return false
   }
 }
-
 /**
  * JSONC → object. tsconfig files carry comments (this repo's root project does)
  * and `JSON.parse` refuses them; nothing under scripts/kit exposes a JSONC
@@ -243,7 +244,6 @@ function skipLineComment(text: string, i: number): number {
   while (i < text.length && text[i] !== '\n') i++
   return i
 }
-
 function skipBlockComment(text: string, i: number): number {
   const end = text.indexOf('*/', i + 2)
   return end === -1 ? text.length : end + 2

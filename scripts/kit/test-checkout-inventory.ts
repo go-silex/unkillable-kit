@@ -57,14 +57,21 @@ try {
     git(unchanged, 'add', '--', 'added')
     assert.equal((await entries(unchanged)).get('added')?.kind, 'live')
     rmSync(join(unchanged, 'added'))
-    await assert.rejects(() => entries(unchanged), /index mode/)
+    const stagedEntry = (await checkoutInventory(unchanged, { untracked: true }, gitEnv)).find(
+      (entry) => entry.path === 'added',
+    )
+    assert.equal(stagedEntry?.headMode, undefined)
+    assert.deepEqual(stagedEntry?.indexModes, ['100644'])
+    assert.equal(stagedEntry?.type, 'missing')
+    assert.equal((await entries(unchanged)).get('added')?.kind, 'index-only')
     const moved = fixture('staged-move')
     git(moved, 'mv', 'file', 'moved')
     assert.equal((await entries(moved)).get('file')?.kind, 'head-only')
     assert.equal((await entries(moved)).get('moved')?.kind, 'live')
     const unstaged = fixture('unstaged-move')
     renameSync(join(unstaged, 'file'), join(unstaged, 'moved'))
-    await assert.rejects(() => entries(unstaged), /index mode/)
+    assert.equal((await entries(unstaged)).get('file')?.kind, 'head-only')
+    assert.equal((await entries(unstaged)).get('moved')?.kind, 'live')
     const removed = fixture('removed')
     git(removed, 'rm', '-q', '--', 'file')
     assert.equal((await entries(removed)).get('file')?.kind, 'head-only')
@@ -80,18 +87,14 @@ try {
       mkdirSync(join(fileDir, 'file'))
       writeFileSync(join(fileDir, 'file/new'), 'new')
       if (staged) git(fileDir, 'add', '-A')
-      if (staged) {
-        assert.equal((await entries(fileDir)).get('file')?.kind, 'head-only')
-        assert.equal((await entries(fileDir)).get('file/new')?.kind, 'live')
-      } else await assert.rejects(() => entries(fileDir), /index mode/)
+      assert.equal((await entries(fileDir)).get('file')?.kind, 'head-only')
+      assert.equal((await entries(fileDir)).get('file/new')?.kind, 'live')
       const dirFile = fixture(`dir-file-${staged}`)
       rmSync(join(dirFile, 'nested'), { recursive: true })
       writeFileSync(join(dirFile, 'nested'), 'new')
       if (staged) git(dirFile, 'add', '-A')
-      if (staged) {
-        assert.equal((await entries(dirFile)).get('nested/old')?.kind, 'head-only')
-        assert.equal((await entries(dirFile)).get('nested')?.kind, 'live')
-      } else await assert.rejects(() => entries(dirFile), /ENOTDIR|index mode/)
+      assert.equal((await entries(dirFile)).get('nested/old')?.kind, 'head-only')
+      if (staged) assert.equal((await entries(dirFile)).get('nested')?.kind, 'live')
     }
   })
   await suite.test('checkout inventory refuses failed or unterminated Git listings', async () => {
@@ -197,7 +200,7 @@ exec git "$@"
       assert.ok(result.stdout.includes(marker), result.stdout)
     }
   })
-  suite.test('qualified refs refuses tracked files under excluded symlink loops', () => {
+  suite.test('qualified refs filters excluded paths before probing their live type', () => {
     const dir = join(tmp, 'excluded-loops')
     mkdirSync(join(dir, 'binary'), { recursive: true })
     mkdirSync(join(dir, 'migrations'), { recursive: true })
@@ -216,8 +219,8 @@ exec git "$@"
       env: { ...gitEnv, QUALIFIED_REFS_ROOT: dir },
       mergeOutput: true,
     })
-    assert.equal(result.code, 2, result.stdout)
-    assert.match(result.stdout, /ELOOP|index mode/)
+    assert.equal(result.code, 0, result.stdout)
+    assert.match(result.stdout, /check-qualified-refs: OK/)
   })
   suite.test('inherited Git pathspec modes preserve scanner verdicts', () => {
     const dir = join(tmp, 'pathspec-env')

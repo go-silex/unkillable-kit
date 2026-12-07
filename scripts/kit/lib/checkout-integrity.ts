@@ -1,12 +1,4 @@
 import { spawnSync } from 'node:child_process'
-import { lstatSync, type Stats } from 'node:fs'
-import { sep } from 'node:path'
-
-function matchesIndexMode(mode: string, actual: Stats | undefined): boolean {
-  if (mode === '120000') return Boolean(actual?.isSymbolicLink())
-  if (mode === '160000') return Boolean(actual?.isDirectory())
-  return (mode === '100644' || mode === '100755') && Boolean(actual?.isFile())
-}
 
 /** Refuse an incomplete checkout before a content scanner can report success. */
 export function checkoutGuard(root: string, git: string, env: NodeJS.ProcessEnv) {
@@ -26,7 +18,6 @@ export function checkoutGuard(root: string, git: string, env: NodeJS.ProcessEnv)
   )
     throw new Error('invalid sparse checkout configuration response')
   if (sparse === 'true') throw new Error('sparse checkout is configured; restore the full checkout')
-  const prefix = Buffer.from(`${root}${sep}`)
   return (record: Buffer) => {
     const tab = record.indexOf(9)
     if (tab < 0 || tab < 11) throw new Error('malformed index entry in Git inventory')
@@ -36,19 +27,5 @@ export function checkoutGuard(root: string, git: string, env: NodeJS.ProcessEnv)
       throw new Error(
         `skip-worktree or assume-unchanged index entry: ${JSON.stringify(path.toString())}`,
       )
-    if (record[tab - 1] !== 48)
-      throw new Error(`unmerged index entry: ${JSON.stringify(path.toString())}`)
-    const mode = record.toString('ascii', 2, 8)
-    const full = Buffer.concat([prefix, path])
-    const actual = lstatSync(full, { throwIfNoEntry: false })
-    if (!matchesIndexMode(mode, actual))
-      throw new Error(
-        `tracked checkout type differs from index mode ${mode}: ${JSON.stringify(path.toString())}`,
-      )
-    if (
-      mode === '160000' &&
-      !lstatSync(Buffer.concat([full, Buffer.from(`${sep}.git`)]), { throwIfNoEntry: false })
-    )
-      throw new Error(`uninitialized submodule in checkout: ${JSON.stringify(path.toString())}`)
   }
 }

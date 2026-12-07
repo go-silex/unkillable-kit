@@ -11,9 +11,8 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ### Local gates
 
-- **Product action:** Disable sparse checkout, clear skip-worktree and assume-unchanged flags,
-  initialize submodules and restore tracked files with their indexed types before running local
-  content gates. These gates now refuse incomplete checkouts anywhere in the repository.
+- **Product action:** Disable sparse checkout and clear skip-worktree and assume-unchanged flags
+  before running local content gates. The gates refuse Git-hidden entries anywhere in the repository.
 - Root gate join diagnostics encode artifact and filesystem text so it stays plain log text.
 - **Product action:** Drop `--self-test` invocations of the file-length and folder-size gates.
 - **Product action:** The `agents-adr:check` advisory and

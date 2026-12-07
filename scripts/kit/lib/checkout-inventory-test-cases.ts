@@ -68,6 +68,16 @@ function checkFlags(c: Context) {
   c.git('checkout', '--', link)
   c.git('rm', '-q', '--', link)
   c.commit()
+  const binary = 'packages/core/src/unscanned.bin'
+  writeFileSync(join(c.dir, binary), 'binary')
+  c.git('add', '--', binary)
+  c.commit()
+  c.git('update-index', '--skip-worktree', '--', binary)
+  rmSync(join(c.dir, binary))
+  refusesAll(c, 'an absent out-of-scope binary hidden by Git', /skip.worktree/i)
+  c.git('update-index', '--no-skip-worktree', '--', binary)
+  c.git('rm', '-q', '--', binary)
+  c.commit()
 }
 
 function checkTypes(c: Context) {
@@ -76,16 +86,18 @@ function checkTypes(c: Context) {
     rmSync(join(c.dir, target))
     if (kind === 'directory') mkdirSync(join(c.dir, target))
     if (kind === 'symlink') symlinkSync('keep.ts', join(c.dir, target))
-    refusesAll(c, `tracked file replaced by ${kind}`, /missing|type|mode|checkout/i)
+    for (const [file, variable] of scanners) {
+      c.suite.test(`${file} preserves the live ${kind} replacement`, () => {
+        const result = c.scan(file, variable)
+        if (file === 'check-banned-strings.ts' && kind === 'symlink') {
+          assert.equal(result.code, 1, result.stdout)
+          assert.match(result.stdout, /not a regular file/)
+        } else assert.equal(result.code, 0, result.stdout)
+      })
+    }
     rmSync(join(c.dir, target), { recursive: true, force: true })
     c.git('checkout', '--', target)
   }
-  const module = 'packages/core/module'
-  mkdirSync(join(c.dir, module))
-  c.git('update-index', '--add', '--cacheinfo', `160000,${'1'.repeat(40)},${module}`)
-  refusesAll(c, 'an uninitialized submodule', /submodule/i)
-  c.git('update-index', '--force-remove', '--', module)
-  rmSync(join(c.dir, module), { recursive: true })
   c.git('rm', '-q', '--', target)
   for (const [file, variable] of scanners) {
     c.suite.test(`${file} preserves staged deletion`, () => {

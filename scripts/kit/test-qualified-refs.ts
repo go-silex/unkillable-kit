@@ -240,10 +240,10 @@ try {
     rmSync(join(cwd, 'config/link.ts'))
     symlinkSync('../payload.txt', join(cwd, 'config/link.ts'))
     expectScan(
-      'indexed file replaced by a link is refused',
+      'indexed file replaced by a link is audited',
       cwd,
-      2,
-      'tracked checkout type differs from index mode',
+      1,
+      'config/link.ts:1: bare issue reference #12', // qualified-refs:ignore — fixture data
     )
     git(cwd, 'add', '--', 'config/link.ts')
     expectScan(
