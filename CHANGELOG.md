@@ -9,6 +9,10 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 - `PasswordField` in `@kit/auth/react` for controlled password inputs with validation.
 - `@kit/auth` exports `betterAuthOptionsFromEnv` to map a Worker environment to Better Auth issuer options.
 
+### Fixed
+
+- Auth password fields no longer place entered passwords in DOM value attributes.
+
 ### Local gates
 
 - Root gate join diagnostics encode artifact and filesystem text so it stays plain log text.

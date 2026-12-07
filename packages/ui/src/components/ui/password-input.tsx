@@ -6,11 +6,13 @@ import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from '
 export type PasswordInputProps = Omit<ComponentProps<typeof InputGroupInput>, 'type'> & {
   showPasswordLabel: string
   hidePasswordLabel: string
+  maskWhenEmpty?: boolean
 }
 
 export function PasswordInput({
   showPasswordLabel,
   hidePasswordLabel,
+  maskWhenEmpty = false,
   disabled,
   className,
   value,
@@ -19,7 +21,7 @@ export function PasswordInput({
   ...props
 }: PasswordInputProps) {
   const [visible, setVisible] = useState(false)
-  const empty = value === ''
+  const empty = value === '' || maskWhenEmpty
   const [wasEmpty, setWasEmpty] = useState(empty)
   // Handle controlled clears before rendering the input, without replacing its DOM node.
   if (empty !== wasEmpty) {
