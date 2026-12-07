@@ -4,6 +4,8 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+## unkillable-kit/v0.30.0 — 2026-12-07
+
 ### Added
 
 - `PasswordField` in `@kit/auth/react` for controlled password inputs with validation.
