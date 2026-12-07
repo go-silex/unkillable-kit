@@ -4,6 +4,10 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+### Changed
+
+- **Product action:** Adopt the S, M, L and XL issue size labels and review budgets in the inherited issue tracker contract. In the 2026-12-07 migration, the operator renames existing labels in place (`size:F-lite` → `size:M`, `size:F-full` → `size:L`) and creates `size:XL`; renaming preserves their issues. A Product adopting later runs `issue-triage init` after upgrading the plugin, which maps the old labels.
+
 ### Added
 
 - `PasswordField` in `@kit/auth/react` for controlled password inputs with validation.
