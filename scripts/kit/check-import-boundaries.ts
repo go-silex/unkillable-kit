@@ -101,6 +101,10 @@ async function checkoutFiles(root: string): Promise<{ files: string[] } | { erro
     for (const entry of await checkoutInventory(root, {
       untracked: true,
       pathspecs: ['packages', 'apps'],
+      missingInScope: (path, modes) =>
+        modes.some((mode) => mode === '120000' || mode === '160000') ||
+        isSourceFile(basename(path)) ||
+        (path.startsWith('packages/') && isCodeFile(basename(path))),
     })) {
       if (isOverlayLive(entry)) addListed(join(root, entry.path), files)
     }

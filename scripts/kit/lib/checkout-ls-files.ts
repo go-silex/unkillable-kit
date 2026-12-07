@@ -32,6 +32,8 @@ export type CheckoutLsFilesOptions = {
   git?: string
   /** Exclude paths before probing the filesystem. */
   include?: (path: string) => boolean
+  /** Limit missing skip-worktree refusals without filtering live entries. */
+  missingInScope?: (path: string, indexModes: readonly string[]) => boolean
 }
 
 function headTreeExists(root: string, git: string, env: NodeJS.ProcessEnv): boolean {
@@ -156,17 +158,27 @@ export function checkoutListedPaths(
   return records(gitOutput(root, git, env, args), false)
 }
 
-function retainMode(record: string, selected: Set<string>, modes: Map<string, string[]>): void {
+function retainMode(
+  record: string,
+  selected: Set<string>,
+  modes: Map<string, string[]>,
+  skipped?: Set<string>,
+): void {
   const tab = record.indexOf('\t')
   if (tab === -1) return
   const path = record.slice(tab + 1)
   if (!selected.has(path)) return
   const found = modes.get(path) ?? []
-  found.push(record.slice(0, 6))
+  if (skipped && record.startsWith('S ')) skipped.add(path)
+  found.push(record.slice(skipped ? 2 : 0, skipped ? 8 : 6))
   modes.set(path, found)
 }
 
-async function readModes(stream: ReadableStream<Uint8Array>, selected: Set<string>) {
+async function readModes(
+  stream: ReadableStream<Uint8Array>,
+  selected: Set<string>,
+  skipped?: Set<string>,
+) {
   const modes = new Map<string, string[]>()
   let pending: Buffer | undefined
   for await (const chunk of stream) {
@@ -174,7 +186,12 @@ async function readModes(stream: ReadableStream<Uint8Array>, selected: Set<strin
     let start = 0
     for (let end = bytes.indexOf(0); end !== -1; end = bytes.indexOf(0, start)) {
       const part = bytes.subarray(start, end)
-      retainMode((pending ? Buffer.concat([pending, part]) : part).toString(), selected, modes)
+      retainMode(
+        (pending ? Buffer.concat([pending, part]) : part).toString(),
+        selected,
+        modes,
+        skipped,
+      )
       pending = undefined
       start = end + 1
     }
@@ -194,6 +211,7 @@ async function streamModes(
   args: string[],
   selected: Set<string>,
   strict: boolean,
+  skipped?: Set<string>,
 ): Promise<Map<string, string[]>> {
   let proc: ReturnType<typeof Bun.spawn<'ignore', 'pipe', 'pipe'>>
   try {
@@ -212,7 +230,7 @@ async function streamModes(
   }
   const stderr = new Response(proc.stderr).text()
   const [{ modes, unterminated }, status, error] = await Promise.all([
-    readModes(proc.stdout, selected),
+    readModes(proc.stdout, selected, skipped),
     proc.exited,
     stderr,
   ])
@@ -239,12 +257,30 @@ export async function checkoutInventory(
   const head = headExists
     ? await streamModes(root, git, env, ['ls-tree', '-r', '-z', 'HEAD'], selected, strict)
     : new Map<string, string[]>()
-  const index = await streamModes(root, git, env, ['ls-files', '--stage', '-z'], selected, strict)
-  return [...new Set(paths)].filter(Boolean).map((path) => ({
-    path,
-    headMode: head.get(path)?.at(-1),
-    indexModes: index.get(path) ?? [],
-    listedWithoutHead: withoutHead.has(path),
-    type: diskType(root, path),
-  }))
+  const skipped = new Set<string>()
+  const index = await streamModes(
+    root,
+    git,
+    env,
+    ['ls-files', '-t', '--stage', '-z'],
+    selected,
+    strict,
+    skipped,
+  )
+  return [...new Set(paths)].filter(Boolean).map((path) => {
+    const type = diskType(root, path)
+    if (
+      type === 'missing' &&
+      skipped.has(path) &&
+      (options.missingInScope?.(path, index.get(path) ?? []) ?? true)
+    )
+      throw new Error(`skip-worktree file missing from checkout: ${JSON.stringify(path)}`)
+    return {
+      path,
+      headMode: head.get(path)?.at(-1),
+      indexModes: index.get(path) ?? [],
+      listedWithoutHead: withoutHead.has(path),
+      type,
+    }
+  })
 }

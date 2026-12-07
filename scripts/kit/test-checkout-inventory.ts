@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { mkdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { checkInventoryRegressions } from './lib/checkout-inventory-test-cases'
 import { checkoutInventory, isOverlayLive } from './lib/checkout-ls-files'
 import { createGateLaunch } from './lib/gate-launch'
 import { hermeticGitEnv } from './lib/hermetic-git'
@@ -14,6 +15,8 @@ function git(cwd: string, ...args: string[]) {
   const { code, stdout, stderr } = run('git', args, { cwd, env: gitEnv })
   assert.equal(code, 0, stdout + stderr)
 }
+const identity = ['-c', 'user.name=fixture', '-c', 'user.email=fixture@example.com']
+const commit = (dir: string) => git(dir, ...identity, 'commit', '-qm', 'seed')
 try {
   await suite.test('checkout listing classifies Git and working-tree state matrix', async () => {
     function fixture(name: string) {
@@ -25,16 +28,7 @@ try {
       writeFileSync(join(dir, 'ignored'), 'ignored but tracked')
       writeFileSync(join(dir, 'nested/old'), 'original')
       git(dir, 'add', '-f', '--', '.gitignore', 'file', 'ignored', 'nested/old')
-      git(
-        dir,
-        '-c',
-        'user.name=fixture',
-        '-c',
-        'user.email=fixture@example.com',
-        'commit',
-        '-qm',
-        'seed',
-      )
+      commit(dir)
       return dir
     }
     async function entries(dir: string) {
@@ -126,16 +120,7 @@ try {
     git(dir, 'init', '-q')
     writeFileSync(join(dir, 'packages/demo/src/file.ts'), 'export {}')
     git(dir, 'add', '--', 'packages')
-    git(
-      dir,
-      '-c',
-      'user.name=fixture',
-      '-c',
-      'user.email=fixture@example.com',
-      'commit',
-      '-qm',
-      'seed',
-    )
+    commit(dir)
     const fakeGit = join(tmp, 'scoped-git')
     writeFileSync(
       fakeGit,
@@ -190,16 +175,7 @@ exec git "$@"
     const input = Buffer.from(`100644 ${blob.stdout.trim()}\t${name}`, 'latin1')
     const update = spawnSync('git', ['update-index', '-z', '--index-info'], { ...opts, input })
     assert.equal(update.status, 0, update.stderr.toString())
-    git(
-      dir,
-      '-c',
-      'user.name=fixture',
-      '-c',
-      'user.email=fixture@example.com',
-      'commit',
-      '-qm',
-      'seed',
-    )
+    commit(dir)
     git(dir, 'rm', '-r', '-q', '--cached', '--', 'packages')
     const entry = (await checkoutInventory(dir, { untracked: true }, gitEnv)).find(
       (item) => item.path === path,
@@ -251,11 +227,23 @@ exec git "$@"
     mkdirSync(join(dir, 'packages/core/src'), { recursive: true })
     mkdirSync(join(dir, 'scripts/kit'), { recursive: true })
     writeFileSync(join(dir, 'config/kit/import-boundary-exemptions.txt'), '# none\n')
+    mkdirSync(join(dir, 'apps/example-api'), { recursive: true })
+    mkdirSync(join(dir, 'apps/example-api/src/routes'), { recursive: true })
+    writeFileSync(join(dir, 'apps/example-api/src/routes/keep.ts'), 'export {}\n')
+    writeFileSync(
+      join(dir, 'apps/example-api/package.json'),
+      '{"name":"@kit/example-api","scripts":{"typecheck":"tsc --noEmit -p tsconfig.json"}}',
+    )
+    writeFileSync(join(dir, 'apps/example-api/tsconfig.json'), '{"include":["src"]}')
     writeFileSync(
       join(dir, 'config/kit/zero-edit-zones.json'),
-      '{"protected_prefixes":["apps/example-api/"]}\n',
+      JSON.stringify({
+        protected_prefixes: ['apps/example-api/'],
+        omittable_apps: [],
+      }),
     )
     writeFileSync(join(dir, 'packages/core/src/index.ts'), 'export const ok = 1\n')
+    writeFileSync(join(dir, 'packages/core/src/keep.ts'), 'export {}\n')
     writeFileSync(join(dir, 'scripts/kit/covered.ts'), 'export const ok = 1\n')
     writeFileSync(
       join(dir, 'tsconfig.json'),
@@ -263,16 +251,7 @@ exec git "$@"
     )
     git(dir, 'init', '-q')
     git(dir, 'add', '-A')
-    git(
-      dir,
-      '-c',
-      'user.name=fixture',
-      '-c',
-      'user.email=fixture@example.com',
-      'commit',
-      '-qm',
-      'seed',
-    )
+    commit(dir)
     const root = resolve(import.meta.dir, '../..')
     for (const [file, rootVariable] of [
       ['check-import-boundaries.ts', 'IMPORT_BOUNDARY_ROOT'],
@@ -292,6 +271,7 @@ exec git "$@"
         assert.equal(result.code, baseline.code, `${name}: ${result.stdout}`)
       }
     }
+    checkInventoryRegressions(suite, dir, root, gitEnv)
   })
   await suite.finish()
 } finally {

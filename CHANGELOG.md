@@ -11,6 +11,9 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ### Local gates
 
+- **Product action:** Restore missing sparse-checkout or skip-worktree files in the scope of
+  local content gates before running them. The gates now refuse incomplete checkouts; the
+  tsconfig-orphans gate also rejects tracked TypeScript filenames containing CR or LF.
 - **Product action:** Drop `--self-test` invocations of the file-length and folder-size gates.
 - **Product action:** The `agents-adr:check` advisory and
   `scripts/kit/check-agents-adr-hygiene.ts` have been removed. Remove references to both

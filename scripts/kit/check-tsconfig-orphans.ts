@@ -118,14 +118,12 @@ function swallowsExit(script: string): boolean {
   if (/(?:^|[^|])\|(?:[^|]|$)/.test(script)) return true
   return false
 }
-
 function fail(message: string, hint?: string): never {
   console.error(`tsconfig-orphans: ${message}`)
   if (hint) console.error(hint)
   process.exit(2)
 }
 const inventories = new Map<string, string[]>()
-
 /**
  * `git ls-files` inside ROOT, as posix ROOT-relative paths.
  *
@@ -144,28 +142,32 @@ async function gitFiles(pathspecs: string[], untracked: boolean): Promise<string
   if (cached) return cached
   let entries: CheckoutEntry[]
   try {
-    entries = await checkoutInventory(ROOT, { untracked, pathspecs })
+    const shape =
+      pathspecs === WORKSPACE_MANIFEST_PATHSPECS ? WORKSPACE_MANIFEST : WORKSPACE_TSCONFIG
+    entries = await checkoutInventory(ROOT, {
+      untracked,
+      pathspecs,
+      include: pathspecs === TS_PATHSPECS ? undefined : (path) => shape.test(path),
+    })
   } catch (error) {
     fail(`git ls-files failed in ${ROOT}`, (error as Error).message)
   }
   const paths = entries
-    .filter((entry) => isLiveRegularFile(ROOT, entry))
+    .filter((entry) => {
+      if (pathspecs === TS_PATHSPECS && /[\r\n]/.test(entry.path))
+        fail('tracked TS filename contains CR or newline', JSON.stringify(entry.path))
+      return isLiveRegularFile(ROOT, entry)
+    })
     .map((entry) => entry.path.split(sep).join('/'))
     .sort()
   inventories.set(key, paths)
   return paths
 }
-
 /** Workspace roots that own their sources: the ones carrying a manifest. */
 async function manifestWorkspaces(): Promise<Set<string>> {
   const manifests = await gitFiles(WORKSPACE_MANIFEST_PATHSPECS, true)
-  return new Set(
-    manifests
-      .filter((path) => WORKSPACE_MANIFEST.test(path))
-      .map((path) => path.slice(0, -'/package.json'.length)),
-  )
+  return new Set(manifests.map((path) => path.slice(0, -'/package.json'.length)))
 }
-
 /** Tracked TS files, sources owned by a real workspace removed. */
 async function candidates(): Promise<string[]> {
   const owned = await manifestWorkspaces()
@@ -582,12 +584,8 @@ async function auditCitations(): Promise<{
   projects: Map<string, string>
   problems: { report: string; fix: string }[]
 }> {
-  const manifests = (await gitFiles(WORKSPACE_MANIFEST_PATHSPECS, true)).filter((path) =>
-    WORKSPACE_MANIFEST.test(path),
-  )
-  const tsconfigs = (await gitFiles(WORKSPACE_TSCONFIG_PATHSPECS, true)).filter((path) =>
-    WORKSPACE_TSCONFIG.test(path),
-  )
+  const manifests = await gitFiles(WORKSPACE_MANIFEST_PATHSPECS, true)
+  const tsconfigs = await gitFiles(WORKSPACE_TSCONFIG_PATHSPECS, true)
   const problems: { report: string; fix: string }[] = []
   let audited = 0
   const projects = new Map<string, string>()
