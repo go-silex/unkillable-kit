@@ -15,9 +15,9 @@
     "fileBytes": 28059
   },
   "docs/kit/architecture/adr/0020-notification-delivery-ownership.md": {
-    "overLimitLines": 18,
+    "overLimitLines": 17,
     "maxLineBytes": 567,
-    "fileBytes": 23429
+    "fileBytes": 23307
   },
   "docs/kit/architecture/adr/0021-slack-installations-and-notification-channel.md": {
     "overLimitLines": 37,
@@ -42,7 +42,7 @@
   "docs/kit/deploy-cloudflare.md": {
     "overLimitLines": 48,
     "maxLineBytes": 3641,
-    "fileBytes": 100252
+    "fileBytes": 92352
   },
   "docs/kit/environments.md": {
     "overLimitLines": 1,
