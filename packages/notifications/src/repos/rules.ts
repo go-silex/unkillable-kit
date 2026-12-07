@@ -1,14 +1,15 @@
 import { auditEvents } from '@kit/auth/schema'
 import { AppError, takeListPage } from '@kit/core'
 import type { ListQuery } from '@kit/types'
-import { and, desc, eq, lt, or, sql } from 'drizzle-orm'
+import { and, desc, eq, or, sql } from 'drizzle-orm'
 import * as z from 'zod'
 import {
   kitNotificationDeploymentRules as deployment,
   kitNotificationOrganizationRules as organization,
   kitNotificationUserRules as user,
 } from '../drizzle-schema'
-import { pageInput, ruleAudit, scopeSchema, selectorFrom, selectorValue } from './audit'
+import { ruleAudit, scopeSchema, selectorFrom, selectorValue } from './audit'
+import { before, pageInput } from './page'
 import type { AuditRow, Db, RuleRow, RuleScope } from './types'
 import {
   channelKeySchema,
@@ -73,12 +74,7 @@ export async function listRules(db: Db, inputScope: RuleScope, inputQuery: ListQ
   const scope = parseRepositoryInput(scopeSchema, inputScope)
   const { table, owner } = config(scope)
   const { limit, cursor } = pageInput(inputQuery)
-  const seek =
-    cursor &&
-    or(
-      lt(table.createdAt, cursor.createdAt),
-      and(eq(table.createdAt, cursor.createdAt), lt(table.id, cursor.id)),
-    )
+  const seek = before(sql<number>`${table.createdAt}`, sql<string>`${table.id}`, cursor)
   const rows = await db
     .select()
     .from(table)

@@ -2,7 +2,7 @@ import { escapeHtml } from '../escape-html'
 import { assertSafeTokenHref, type TokenHrefPolicy } from '../safe-token-href'
 import { type EmailTemplateOptions, getTemplateCopy, templateValue } from './copy'
 
-export function WelcomeSetPasswordEmail(
+export function buildWelcomeSetPasswordEmailText(
   props: {
     to: string
     setPasswordUrl: string

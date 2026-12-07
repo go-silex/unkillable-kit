@@ -11,6 +11,8 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   from Product-owned scripts and docs, and unset `AGENTS_ADR_FILE` and `AGENTS_ADR_MODE`.
   The Kit stack tables no longer mirror lockfile package data; `stack-contract:check`
   continues to validate stack status vocabulary, configuration and Product inheritance.
+- The merge-gate test command no longer accepts the historical comparison and trace
+  switches; the suite exercises the current Bun gate and recorded HTTP exchanges.
 
 ## unkillable-kit/v0.29.0 — 2026-12-06
 

@@ -16,6 +16,7 @@ import { dirname, join, relative, resolve } from 'node:path'
 import { createGateLaunch } from './lib/gate-launch'
 import { readKitRoster } from './lib/kit-apps'
 import { lifecycleFixtures } from './lib/lifecycle-self-test'
+import { copyLoader } from './lib/omission-fixture'
 import { chomp, run } from './lib/self-test'
 
 const root = resolve(import.meta.dirname, '../..')
@@ -154,13 +155,7 @@ if ((process.env.REAL_LOCK === '1' && (install || check || rewrite || provenance
         }
         copyFixture(lockScript)
         // lock-ranges:check reads omitted Kit Apps through the loader (ADR-0027 open point 4).
-        for (const lib of [
-          'jsonc-strict',
-          'materialize-tree',
-          'kit-apps',
-          'checkout-ls-files',
-          'omitted-lock-rows',
-        ])
+        for (const lib of ['materialize-tree', 'omitted-lock-rows'])
           copyFixture(`scripts/kit/lib/${lib}.ts`)
         write(seed, gateConfig, '')
         const pkg = JSON.parse(readFileSync(join(seed, 'package.json'), 'utf8'))
@@ -179,15 +174,9 @@ if ((process.env.REAL_LOCK === '1' && (install || check || rewrite || provenance
         write(seed, 'LICENSE', 'upstream-license\n')
       }
       copyFixture(upgradeScript)
-      for (const lib of [
-        'kit-upgrade-omissions',
-        'kit-apps',
-        'checkout-ls-files',
-        'jsonc-strict',
-        'omitted-lock-rows',
-      ])
+      for (const lib of ['kit-upgrade-omissions', 'omitted-lock-rows'])
         copyFixture(`scripts/kit/lib/${lib}.ts`)
-      copyFixture('scripts/kit/resolve-tree-identity.ts')
+      copyLoader(root, seed)
       // The hoist fixture's apps/c is its one Kit App, for the lock-ranges loader.
       const roster = hoist ? ',"protected_prefixes":["apps/c/"],"omittable_apps":[]' : ''
       write(

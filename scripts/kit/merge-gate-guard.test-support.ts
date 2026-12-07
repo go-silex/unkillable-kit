@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
-import { literalGateCommand, record, temporaryDirectory } from './merge-gate-test-harness'
+import { literalGateCommand, temporaryDirectory } from './merge-gate-test-harness'
 
 export function outputsFrom(path: string): Record<string, string> {
   if (!existsSync(path)) return {}
@@ -131,18 +131,6 @@ type GuardJournalEntry =
 
 type Child = { stdout?: string; stderr?: string; exit?: number; signal?: string; linger?: boolean }
 
-function diagnosticTrace(stderr: string) {
-  // Keep the failure class, not the engine-specific source excerpt or stack.
-  if (/(?:^|\n)(?:SyntaxError|(?:Error: )?Invalid guard result)/.test(stderr))
-    return stderr.includes('Invalid guard result') ? 'Invalid guard result' : 'SyntaxError'
-  if (stderr.length <= 1024) return stderr
-  return {
-    prefix: stderr.slice(0, 64),
-    bytes: Buffer.byteLength(stderr),
-    sha256: new Bun.CryptoHasher('sha256').update(stderr).digest('hex'),
-  }
-}
-
 export function runGuard(
   script: string,
   cwd: string,
@@ -194,22 +182,16 @@ export function runGuard(
     assert.equal(invocations[0].reader, credential, 'guard child must inherit the read credential')
     const argv = invocations[0]?.argv
     if (literal) assert.equal(argv[2], '--no-install', 'the shipped Bun guard forbids auto-install')
-    // Runtime policy is checked above; compare the actual guard script/arguments
-    // and its I/O without treating that Bun-only launch flag as a decision.
-    const comparableArgv = literal ? [...argv.slice(0, 2), ...argv.slice(3)] : argv
-    for (const { event, ...fields } of journal)
-      record(event, event === 'guard-child' ? { ...fields, argv: comparableArgv } : fields)
-    record('guard-output-file', { bytesBase64: outputBytes })
     const stderr = result.stderr.toString()
-    // Keep large diagnostic streams comparable without bloating the trace.
-    record('process', {
-      argv: comparableArgv,
+    return {
+      outputs,
+      argv,
+      journal,
+      outputBytes,
       exitCode: result.exitCode,
-      signal: result.signalCode,
       stdout: result.stdout.toString(),
-      stderr: diagnosticTrace(stderr),
-    })
-    return { outputs, argv, journal, outputBytes, exitCode: result.exitCode, stderr }
+      stderr,
+    }
   } finally {
     dir.dispose()
   }

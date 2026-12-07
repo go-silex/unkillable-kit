@@ -9,7 +9,7 @@ Shared error, logging, parsing, pagination and civil-date helpers; it does not o
 ## Composition
 
 - Kit dependencies: `@kit/types`.
-- Known consumers: `packages/auth`, `packages/email`, `packages/notifications`, `apps/example-api`.
+- Example consumers include `packages/auth`, `packages/email`, `packages/notifications`, and `apps/example-api`.
 - Caller rules: [architecture decision](../../docs/kit/architecture/adr/0010-list-page-cursor-envelope.md).
 
 ## Civil dates

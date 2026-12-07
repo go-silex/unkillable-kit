@@ -52,7 +52,7 @@ Implementation: `packages/auth/src/require-auth.ts` and
 
 ### D2 — HMAC retired
 
-HMAC was retired on 2026-07-30 and must not be revived.
+HMAC sessions must not be revived.
 
 ### D3 — SessionPort (normative)
 

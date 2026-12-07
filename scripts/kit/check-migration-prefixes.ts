@@ -15,14 +15,13 @@
  *
  * Env: MIGRATION_PREFIX_ROOT — override repository root (self-test harness).
  */
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
-import { dirname, join, posix, relative, resolve } from 'node:path'
+import { existsSync, readFileSync, statSync } from 'node:fs'
+import { join, posix, relative, resolve } from 'node:path'
 import { isUnderKitApp, loadKitApps } from './lib/kit-apps.ts'
 import {
-  d1MigrationDirs,
+  discoverAppJournals,
   type JournalPathGuard,
   journalSqlNames,
-  resolveMissing,
   wranglerOmissionPolicy,
 } from './lib/wrangler-d1.ts'
 
@@ -143,81 +142,24 @@ function readRegister(
   }
 }
 
-function migrationDir(
-  base: string,
-  path: string,
-  guard: JournalPathGuard | undefined,
-): string | undefined {
-  const abs = resolve(base, path)
-  if (!guard) {
-    return existsSync(abs) && statSync(abs).isDirectory() ? abs : undefined
-  }
-  try {
-    const physical = resolveMissing(base, path, guard)
-    if (path.split('/').includes('..') && physical !== abs) resolveMissing(ROOT, abs, guard)
-    return physical
-  } catch {
-    return undefined
-  }
-}
-
-function addAppJournals(
-  config: string,
-  guard: JournalPathGuard | undefined,
-  dirs: Set<string>,
-  errors: string[],
-): void {
-  try {
-    const base = dirname(config)
-    for (const dir of d1MigrationDirs(config)) {
-      const journal = migrationDir(base, dir, guard)
-      if (journal) dirs.add(journal)
-    }
-  } catch (e) {
-    errors.push(`${rel(config)}: ${e instanceof Error ? e.message : String(e)}`)
-  }
-}
-
-function probeOutsideApps(
-  config: string,
-  guard: JournalPathGuard | undefined,
-  errors: string[],
-): void {
-  try {
-    for (const dir of d1MigrationDirs(config)) migrationDir(dirname(config), dir, guard)
-  } catch (e) {
-    errors.push(`${rel(config)}: ${e instanceof Error ? e.message : String(e)}`)
-  }
-}
-
-function addLegacyAppJournals(
-  appsDir: string,
-  excluded: ReadonlySet<string>,
-  guard: JournalPathGuard | undefined,
-  dirs: Set<string>,
-): void {
-  for (const app of readdirSync(appsDir)) {
-    const dir = join(appsDir, app)
-    if (excluded.has(dir)) continue
-    const journal = migrationDir(dir, 'migrations', guard)
-    if (journal) dirs.add(journal)
-  }
-}
-
-function collectDirs(omitted: string[], errors: string[]): string[] {
-  const appsDir = join(ROOT, 'apps')
-  if (!existsSync(appsDir)) return []
-  const dirs = new Set<string>()
+function collectDirs(omitted: string[], errors: string[]) {
   const policy = wranglerOmissionPolicy(ROOT, omitted)
-  for (const config of policy.configs(policy.guard ? ROOT : appsDir)) {
-    if (!relative(ROOT, config).startsWith('apps/')) {
-      probeOutsideApps(config, policy.guard, errors)
-      continue
-    }
-    addAppJournals(config, policy.guard, dirs, errors)
-  }
-  addLegacyAppJournals(appsDir, policy.excluded, policy.guard, dirs)
-  return [...dirs].sort()
+  if (!existsSync(join(ROOT, 'apps'))) return { dirs: [], guard: policy.guard }
+  const dirs = new Set<string>()
+  discoverAppJournals(
+    ROOT,
+    policy,
+    ({ app, physical }) => {
+      if (app && (policy.guard || (existsSync(physical) && statSync(physical).isDirectory())))
+        dirs.add(physical)
+    },
+    (origin, error, legacy) => {
+      if (legacy) throw error
+      errors.push(`${rel(origin)}: ${error instanceof Error ? error.message : String(error)}`)
+    },
+    true,
+  )
+  return { dirs: [...dirs].sort(), guard: policy.guard }
 }
 
 function duplicateFinding(dir: string, paths: string[], row: Row | undefined, scan: Scan): string {
@@ -265,8 +207,8 @@ function main(): number {
   readRegister(KIT_REGISTER, 'kit', isKitApp, rows, errors)
   readRegister(PRODUCT_REGISTER, 'product', isKitApp, rows, errors)
   const scan: Scan = { rows, matched: new Set(), isKitApp, findings }
-  const policy = wranglerOmissionPolicy(ROOT, omitted)
-  for (const abs of collectDirs(omitted, errors)) checkDir(abs, policy.guard, scan)
+  const { dirs, guard } = collectDirs(omitted, errors)
+  for (const abs of dirs) checkDir(abs, guard, scan)
   for (const [key, row] of rows) {
     if (scan.matched.has(key)) continue
     errors.push(`${row.where}: no live duplicate group for this prefix — remove the line`)

@@ -19,7 +19,7 @@ Package tests read it through `kitSchemaFiles()` and `readKitSchemaSql(file)`, n
 ## Composition
 
 - Kit dependencies: none.
-- Known consumers: `packages/auth`, `packages/comments`, `packages/flows`, `packages/notifications`, `packages/tasks`, `apps/example-api`.
+- Example consumers include `packages/auth`, `packages/comments`, `packages/flows`, `packages/notifications`, `packages/tasks`, and `apps/example-api`.
 - Caller rules: [architecture decision](../../docs/kit/architecture/adr/0012-kernel-persistence-request-context.md).
 
 ## Guarded D1 batches

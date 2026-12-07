@@ -1,16 +1,11 @@
 import { upsertOrgModule, upsertPlatformModule } from '@kit/auth/repos/platform-modules'
-import { createDb } from '@kit/db'
 import { createDestination } from '@kit/notifications/repos'
 import { kitNotificationDestinations } from '@kit/notifications/schema'
 import { eq } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
-import { createApp } from '../app'
-import { schema } from '../db/schema'
-import { seedTenancyDemo } from '../seed/seed-tenancy'
+import type { createApp } from '../app'
 import { TENANCY_PASSWORD } from '../seed/tenancy-data'
-import { loginCookie } from '../test/api-fixture'
-import { hashFixtureCredential } from '../test/fixture-credential'
-import { createMemoryEnv } from '../test/memory-env'
+import { createSeededTenancyApi, loginCookie } from '../test/api-fixture'
 
 const ORIGIN = 'http://localhost:5173'
 const SLACK_ORIGIN = 'https://app.example.test'
@@ -20,8 +15,7 @@ const SCOPES =
 type Call = { method: string; body: string }
 
 async function started() {
-  const app = createApp()
-  const env = createMemoryEnv({
+  return createSeededTenancyApi({
     CORS_ORIGINS: ORIGIN,
     SLACK_PUBLIC_ORIGIN: SLACK_ORIGIN,
     SLACK_CLIENT_ID: 'client',
@@ -31,9 +25,6 @@ async function started() {
     SLACK_KEY_ID: 'current',
     SLACK_KEY: btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))),
   })
-  const db = createDb(env.DB as unknown as D1Database, schema)
-  await seedTenancyDemo(db, { environment: 'test', force: true }, hashFixtureCredential)
-  return { app, env, db }
 }
 
 function scriptedFetch(queues: Map<string, unknown[]>, calls: Call[]) {

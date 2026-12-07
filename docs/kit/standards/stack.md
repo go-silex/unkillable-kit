@@ -4,7 +4,7 @@
 > `.dev/stack.yml` n'en est que la projection machine (paths, commandes et pointeurs).
 > Les changements structurants exigent aussi un ADR sous [`../architecture/adr/`](../architecture/adr/).
 
-## Stack complète (dernière révision 2026-10-03)
+## Stack complète
 
 > **Contrat descriptif** : `livré` = présent dans le code · `cible` = visé, pas livré · `option produit` = hors Kit, un Product l'ajoute · `fermé` = décision close, non livrée.
 > « Quand » / priorité = scaffold. Ces statuts décrivent les choix et leur mise en œuvre, pas le contenu du lockfile.

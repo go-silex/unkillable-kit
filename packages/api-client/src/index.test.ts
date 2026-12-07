@@ -331,18 +331,21 @@ describe('apiFetch / createApiClient', () => {
     expect(onUnauthorized).toHaveBeenCalledWith(error)
   })
 
-  it('reports text 429 without exposing the response body', async () => {
+  it.each([
+    { status: 429, body: 'secret rate limit details' },
+    { status: 502, body: '<html>bad gateway</html>' },
+  ])('reports text $status without exposing the response body', async ({ status, body }) => {
     const onUnauthorized = vi.fn()
     const fetch = vi.fn().mockResolvedValue({
       ok: false,
-      status: 429,
-      text: async () => 'secret rate limit details',
+      status,
+      text: async () => body,
     })
     const error = await apiFetch('/limited', undefined, { fetch, onUnauthorized }).catch(
       (err: unknown) => err,
     )
     expect(error).toBeInstanceOf(HttpError)
-    expect(error).toMatchObject({ status: 429, message: 'HTTP 429' })
+    expect(error).toMatchObject({ status, message: `HTTP ${status}` })
     expect(onUnauthorized).not.toHaveBeenCalled()
   })
 

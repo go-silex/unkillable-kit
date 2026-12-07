@@ -79,7 +79,6 @@ scripts/kit/lib/omitted-lock-rows.ts  # 440 lines — scripts over default; spli
 scripts/kit/deploy-verify.ts  # 432 lines — scripts over default; split when practical
 scripts/kit/promote-deploy.ts  # 424 lines — scripts over default; split when practical
 scripts/kit/check-bar-ssot.ts  # 422 lines — scripts over default; split when practical
-scripts/kit/merge-gate-test-harness.ts  # 413 lines — scripts over default; split when practical
 scripts/kit/check-banned-strings.ts  # 401 lines — scripts over default; split when practical
 scripts/kit/merge-gate-wire.test-support.ts  # 398 lines — scripts over default; split when practical
 scripts/kit/check-stack-contract.ts  # 394 lines — scripts over default; split when practical
@@ -104,4 +103,3 @@ scripts/kit/test-dogfood-zero-edit.ts  # 316 lines — scripts over default; spl
 scripts/kit/outer-proof.ts  # 313 lines — scripts over default; split when practical
 scripts/kit/lock-provenance/test-registry.fixture.ts  # 311 lines — scripts over default; split when practical
 scripts/kit/test-falsify.ts  # 311 lines — scripts over default; split when practical
-scripts/kit/merge-gate-transport.test-support.ts  # 301 lines — scripts over default; split when practical

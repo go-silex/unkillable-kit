@@ -22,7 +22,7 @@ supersedes_notes: >
 
 ## Status
 
-**Accepted** (2026-08-06) — direction + normative security AC after adversarial review. Implementation tracks **Roxabi/roxabi-boilerplate-cf#16** children (Roxabi/roxabi-boilerplate-cf#27–36), phased P0–P3.
+The direction and security acceptance criteria are normative. Implementation tracks **Roxabi/roxabi-boilerplate-cf#16** children (Roxabi/roxabi-boilerplate-cf#27–36), phased P0–P3.
 
 ## Context
 
@@ -67,10 +67,10 @@ Without a kit axis, products invent Cron + Queue + ad-hoc agent loops → N×M d
 
 ### D1 — Capability = kit module (primary axis packages)
 
-| Package (target)    | Role                                                                                                                                                                                                                       |
-| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **`@kit/flows`**    | Plan schema, YAML loading, checking, grant∩permits, registry, snapshots and access helpers; `@kit/flows/run` exports the durable run driver. Apps provide bindings and ports.                                              |
-| **`@kit/flows-ui`** | **Not minted (Roxabi/roxabi-boilerplate-cf#33, operator decision B, 2026-09-29).** The P2 console lives in `apps/example-web` (`/admin/flows`). Promote at a second consumer compose (a product or a second example path). |
+| Package (target)    | Role                                                                                                                                                                          |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`@kit/flows`**    | Plan schema, YAML loading, checking, grant∩permits, registry, snapshots and access helpers; `@kit/flows/run` exports the durable run driver. Apps provide bindings and ports. |
+| **`@kit/flows-ui`** | **Not minted.** The P2 console lives in `apps/example-web` (`/admin/flows`). Promote at a second consumer compose (a product or a second example path).                       |
 
 Apps compose packages:
 

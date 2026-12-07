@@ -3,37 +3,16 @@ import { upsertOrgModule, upsertPlatformModule } from '@kit/auth/repos/platform-
 import { kitNotifications } from '@kit/notifications/schema'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { createNotificationFixture, type NotificationFixture } from './fixture'
+import { inboxBase as base, createInboxFixture, type InboxFixture } from './fixture'
 
 type Page = { items: Array<{ content: { title: string; body: string; href: string } }> }
-const base = '/api/orgs/org_acme/notifications'
-let f: NotificationFixture
-
-async function insert(id: string, overrides: Partial<typeof kitNotifications.$inferInsert> = {}) {
-  await f.db.insert(kitNotifications).values({
-    id,
-    orgId: 'org_acme',
-    userId: 'user_staff',
-    typeKey: 'tasks.assigned',
-    sourceKind: 'task',
-    sourceId: id,
-    paramsJson: JSON.stringify({ taskTitle: 'Café 東京' }),
-    moduleId: 'tasks',
-    createdAt: 100,
-    ...overrides,
-  })
-}
-
-async function request(path: string, init: RequestInit = {}) {
-  return f.app.request(
-    path,
-    { ...init, headers: { ...(await f.headersFor('user_staff', 'org_acme')), ...init.headers } },
-    f.env,
-  )
-}
+let f: InboxFixture
+let insert: typeof f.insert
+let request: typeof f.request
 
 beforeEach(async () => {
-  f = await createNotificationFixture()
+  f = await createInboxFixture()
+  ;({ insert, request } = f)
 })
 afterEach(() => {
   f.env.close()
