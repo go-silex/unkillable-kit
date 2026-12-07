@@ -114,14 +114,22 @@ it('retains the initial value and triggers blur and change validation without an
 
 function ControlledPasswordFixture({
   onSubmit,
-  rejectReset = false,
+  clearOnReset = false,
+  cancelReset = false,
+  onChangeObserved,
 }: {
   onSubmit: (value: string) => void
-  rejectReset?: boolean
+  clearOnReset?: boolean
+  cancelReset?: boolean
+  onChangeObserved?: (value: string) => void
 }) {
   const [value, setValue] = useState('initial')
   return (
     <form
+      onReset={(event) => {
+        if (cancelReset) event.preventDefault()
+        if (clearOnReset) setValue('')
+      }}
       onSubmit={(event) => {
         event.preventDefault()
         onSubmit(value)
@@ -134,7 +142,8 @@ function ControlledPasswordFixture({
         value={value}
         onBlur={() => {}}
         onChange={(next) => {
-          if (!rejectReset || next !== '') setValue(next.replaceAll('!', ''))
+          onChangeObserved?.(next)
+          setValue(next.replaceAll('!', ''))
         }}
         error={undefined}
         showPasswordLabel="Show password"
@@ -159,33 +168,54 @@ it('displays the owner value after a rejected edit and submits that value', asyn
   expect(onSubmit).toHaveBeenCalledWith('initial')
 })
 
-it('clears the owner and FormData synchronously on native reset before submitting', async () => {
+it('restores the owner value after native reset before the next submission', async () => {
   const user = userEvent.setup()
   const onSubmit = vi.fn()
   render(<ControlledPasswordFixture onSubmit={onSubmit} />)
   const input = screen.getByLabelText('Password') as HTMLInputElement
   await user.type(input, 'x')
-  let resetValue: FormDataEntryValue | null = null
-  act(() => {
-    input.form!.reset()
-    resetValue = new FormData(input.form!).get('password')
-    fireEvent.submit(input.form!)
-  })
-  expect(resetValue).toBe('')
-  expect(input).toHaveValue('')
+  act(() => input.form!.reset())
+  await waitFor(() => expect(input).toHaveValue('initialx'))
+  await user.click(screen.getByRole('button', { name: 'Submit' }))
+  expect(onSubmit).toHaveBeenCalledWith(input.value)
+  expect(onSubmit).toHaveBeenCalledWith('initialx')
+  expect(input.getAttribute('value')).toBeNull()
+})
+
+it('clears the displayed and submitted value when the owner resets its state', async () => {
+  const user = userEvent.setup()
+  const onSubmit = vi.fn()
+  render(<ControlledPasswordFixture onSubmit={onSubmit} clearOnReset />)
+  const input = screen.getByLabelText('Password') as HTMLInputElement
+  await user.type(input, 'x')
+  act(() => fireEvent.reset(input.form!))
+  await waitFor(() => expect(input).toHaveValue(''))
+  await user.click(screen.getByRole('button', { name: 'Submit' }))
   expect(onSubmit).toHaveBeenCalledWith('')
   expect(input.getAttribute('value')).toBeNull()
 })
 
-it('restores the owner value when a native reset is rejected', async () => {
+it('preserves the displayed and submitted value when the form cancels reset', async () => {
   const user = userEvent.setup()
   const onSubmit = vi.fn()
-  render(<ControlledPasswordFixture onSubmit={onSubmit} rejectReset />)
+  const onChangeObserved = vi.fn()
+  render(
+    <ControlledPasswordFixture
+      onSubmit={onSubmit}
+      cancelReset
+      onChangeObserved={onChangeObserved}
+    />,
+  )
   const input = screen.getByLabelText('Password') as HTMLInputElement
   await user.type(input, 'x')
-  act(() => input.form!.reset())
-  await waitFor(() => expect(input).toHaveValue('initialx'))
-  await user.click(screen.getByRole('button', { name: 'Submit' }))
+  onChangeObserved.mockClear()
+  act(() => {
+    fireEvent.reset(input.form!)
+    fireEvent.submit(input.form!)
+  })
+  expect(input).toHaveValue('initialx')
+  expect(new FormData(input.form!).get('password')).toBe('initialx')
+  expect(onChangeObserved).not.toHaveBeenCalled()
   expect(onSubmit).toHaveBeenCalledWith('initialx')
   expect(input.getAttribute('value')).toBeNull()
 })

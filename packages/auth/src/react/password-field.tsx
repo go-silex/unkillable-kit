@@ -1,6 +1,5 @@
 import { Field, FieldError, PasswordInput } from '@kit/ui'
 import { type ReactNode, useLayoutEffect, useReducer, useRef } from 'react'
-import { flushSync } from 'react-dom'
 
 export function PasswordField({
   name,
@@ -27,33 +26,22 @@ export function PasswordField({
 }) {
   const inputRef = useRef<HTMLInputElement>(null)
   const valueRef = useRef(value)
-  const onChangeRef = useRef(onChange)
   const [, reconcile] = useReducer((version: number) => version + 1, 0)
   useLayoutEffect(() => {
     valueRef.current = value
-    onChangeRef.current = onChange
     const input = inputRef.current
     if (input && input.value !== value) input.value = value
   })
   useLayoutEffect(() => {
-    const form = inputRef.current?.form
-    if (!form) return
     const sync = () => {
       const input = inputRef.current
       if (input && input.value !== valueRef.current) input.value = valueRef.current
     }
-    const onReset = () => {
-      // Commit the owner update before a same-turn submit reads its state.
-      flushSync(() => {
-        onChangeRef.current('')
-        reconcile()
-      })
-      // The native reset runs after this handler; a rejecting owner still wins.
-      if (valueRef.current !== '') queueMicrotask(sync)
-    }
-    form.addEventListener('reset', onReset)
+    const onReset = () => queueMicrotask(sync)
+    const form = inputRef.current?.form
+    form?.addEventListener('reset', onReset)
     return () => {
-      form.removeEventListener('reset', onReset)
+      form?.removeEventListener('reset', onReset)
     }
   }, [])
   const invalid = Boolean(error)
