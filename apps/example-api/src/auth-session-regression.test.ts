@@ -251,11 +251,10 @@ describe('session HTTP regressions', () => {
         error: { code: string; message: string }
         requestId: string
       }
-      expect(body.error).toEqual({
-        code: 'VALIDATION_ERROR',
-        message: 'Could not create the account',
+      expect(body).toStrictEqual({
+        error: { code: 'VALIDATION_ERROR', message: 'Could not create the account' },
+        requestId: expect.stringMatching(/^req_/),
       })
-      expect(body.requestId).toMatch(/^req_/)
       expect(response.headers.get('x-request-id')).toBe(body.requestId)
     }
   })

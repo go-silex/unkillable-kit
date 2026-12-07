@@ -171,6 +171,7 @@ it('preserves origin rejection and records APIError 5xx responses safely', async
   )
   let originStatus = 0
   let sessionStatus = 0
+  let mountedCalls: unknown[][] = []
   try {
     const forbidden = await auth.handler(
       new Request('http://localhost:8787/api/auth/sign-in/email', {
@@ -185,12 +186,15 @@ it('preserves origin rejection and records APIError 5xx responses safely', async
       new Request('http://localhost:8787/api/auth/get-session', { headers: { cookie } }),
     )
     sessionStatus = failed.status
+    const mountedLogStart = calls.length
     const mounted = await app.request('/api/auth/get-session', { headers: { cookie } }, env)
+    mountedCalls = calls.slice(mountedLogStart)
+    expect(mounted.status).toBe(sessionStatus)
     await expectSafeMountedError(mounted)
   } finally {
     for (const spy of spies) spy.mockRestore()
   }
-  const safeResponseEvent = calls.some(
+  const safeResponseEvent = mountedCalls.some(
     (args) => args.length === 1 && args[0] === '[Better Auth] server_error_response',
   )
   const safeCalls = calls.every((args) =>
@@ -211,7 +215,7 @@ it('preserves origin rejection and records APIError 5xx responses safely', async
   )
   const [after] = await db.select().from(baSession).where(eq(baSession.userId, 'user_staff'))
   expect(originStatus).toBe(403)
-  expect(sessionStatus).toBeGreaterThanOrEqual(500)
+  expect(sessionStatus).toBe(500)
   expect(safeResponseEvent).toBe(true)
   expect(typeof token === 'string' && token.length > 0).toBe(true)
   expect(libraryEvent).toBe(true)
