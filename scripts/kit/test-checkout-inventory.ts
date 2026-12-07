@@ -14,7 +14,7 @@ function git(cwd: string, ...args: string[]) {
   assert.equal(code, 0, stdout + stderr)
 }
 try {
-  suite.test('checkout listing classifies Git and working-tree state matrix', () => {
+  await suite.test('checkout listing classifies Git and working-tree state matrix', async () => {
     function fixture(name: string) {
       const dir = join(tmp, `matrix-${name}`)
       mkdirSync(join(dir, 'nested'), { recursive: true })
@@ -36,9 +36,9 @@ try {
       )
       return dir
     }
-    function entries(dir: string) {
+    async function entries(dir: string) {
       return new Map(
-        checkoutInventory(dir, { untracked: true }, gitEnv).map((entry) => [
+        (await checkoutInventory(dir, { untracked: true }, gitEnv)).map((entry) => [
           entry.path,
           {
             path: entry.path,
@@ -49,35 +49,39 @@ try {
       )
     }
     const unchanged = fixture('unchanged')
-    assert.deepEqual(entries(unchanged).get('file'), { path: 'file', kind: 'live', type: 'file' })
+    assert.deepEqual((await entries(unchanged)).get('file'), {
+      path: 'file',
+      kind: 'live',
+      type: 'file',
+    })
     writeFileSync(join(unchanged, 'file'), 'modified')
-    assert.equal(entries(unchanged).get('file')?.kind, 'live')
+    assert.equal((await entries(unchanged)).get('file')?.kind, 'live')
     git(unchanged, 'update-index', '--chmod=+x', '--', 'file')
-    assert.equal(entries(unchanged).get('file')?.kind, 'live')
+    assert.equal((await entries(unchanged)).get('file')?.kind, 'live')
     writeFileSync(join(unchanged, 'added'), 'new')
     git(unchanged, 'add', '--', 'added')
-    assert.equal(entries(unchanged).get('added')?.kind, 'live')
+    assert.equal((await entries(unchanged)).get('added')?.kind, 'live')
     rmSync(join(unchanged, 'added'))
-    const stagedEntry = checkoutInventory(unchanged, { untracked: true }, gitEnv).find(
+    const stagedEntry = (await checkoutInventory(unchanged, { untracked: true }, gitEnv)).find(
       (entry) => entry.path === 'added',
     )
     assert.equal(stagedEntry?.headMode, undefined)
     assert.deepEqual(stagedEntry?.indexModes, ['100644'])
     assert.equal(stagedEntry?.type, 'missing')
-    assert.equal(entries(unchanged).get('added')?.kind, 'index-only')
+    assert.equal((await entries(unchanged)).get('added')?.kind, 'index-only')
     const moved = fixture('staged-move')
     git(moved, 'mv', 'file', 'moved')
-    assert.equal(entries(moved).get('file')?.kind, 'head-only')
-    assert.equal(entries(moved).get('moved')?.kind, 'live')
+    assert.equal((await entries(moved)).get('file')?.kind, 'head-only')
+    assert.equal((await entries(moved)).get('moved')?.kind, 'live')
     const unstaged = fixture('unstaged-move')
     renameSync(join(unstaged, 'file'), join(unstaged, 'moved'))
-    assert.equal(entries(unstaged).get('file')?.kind, 'head-only')
-    assert.equal(entries(unstaged).get('moved')?.kind, 'live')
+    assert.equal((await entries(unstaged)).get('file')?.kind, 'head-only')
+    assert.equal((await entries(unstaged)).get('moved')?.kind, 'live')
     const removed = fixture('removed')
     git(removed, 'rm', '-q', '--', 'file')
-    assert.equal(entries(removed).get('file')?.kind, 'head-only')
+    assert.equal((await entries(removed)).get('file')?.kind, 'head-only')
     git(removed, 'rm', '-q', '--cached', '--', 'ignored')
-    assert.deepEqual(entries(removed).get('ignored'), {
+    assert.deepEqual((await entries(removed)).get('ignored'), {
       path: 'ignored',
       kind: 'live',
       type: 'file',
@@ -88,31 +92,34 @@ try {
       mkdirSync(join(fileDir, 'file'))
       writeFileSync(join(fileDir, 'file/new'), 'new')
       if (staged) git(fileDir, 'add', '-A')
-      assert.equal(entries(fileDir).get('file')?.kind, 'head-only')
-      assert.equal(entries(fileDir).get('file/new')?.kind, 'live')
+      assert.equal((await entries(fileDir)).get('file')?.kind, 'head-only')
+      assert.equal((await entries(fileDir)).get('file/new')?.kind, 'live')
       const dirFile = fixture(`dir-file-${staged}`)
       rmSync(join(dirFile, 'nested'), { recursive: true })
       writeFileSync(join(dirFile, 'nested'), 'new')
       if (staged) git(dirFile, 'add', '-A')
-      assert.equal(entries(dirFile).get('nested/old')?.kind, 'head-only')
-      if (staged) assert.equal(entries(dirFile).get('nested')?.kind, 'live')
+      assert.equal((await entries(dirFile)).get('nested/old')?.kind, 'head-only')
+      if (staged) assert.equal((await entries(dirFile)).get('nested')?.kind, 'live')
     }
   })
-  suite.test('checkout inventory refuses failed or unterminated Git listings', () => {
+  await suite.test('checkout inventory refuses failed or unterminated Git listings', async () => {
     const dir = join(tmp, 'inventory-errors')
     mkdirSync(dir)
     const fakeGit = join(dir, 'git')
     writeFileSync(fakeGit, '#!/bin/sh\ncase "$*" in *rev-parse*) exit 1;; *) exit 7;; esac\n', {
       mode: 0o755,
     })
-    assert.throws(() => checkoutInventory(dir, { git: fakeGit }, gitEnv), /failed/)
+    await assert.rejects(() => checkoutInventory(dir, { git: fakeGit }, gitEnv), /failed/)
     writeFileSync(
       fakeGit,
       '#!/bin/sh\ncase "$*" in *rev-parse*) exit 1;; *) printf unterminated;; esac\n',
     )
-    assert.throws(() => checkoutInventory(dir, { git: fakeGit }, gitEnv), /unterminated path/)
+    await assert.rejects(
+      () => checkoutInventory(dir, { git: fakeGit }, gitEnv),
+      /unterminated path/,
+    )
   })
-  suite.test('scoped provenance retains matching modes without enumerating the full index', () => {
+  await suite.test('unscoped provenance retains only matching modes', async () => {
     const dir = join(tmp, 'scoped-provenance')
     mkdirSync(join(dir, 'packages/demo/src'), { recursive: true })
     git(dir, 'init', '-q')
@@ -133,18 +140,30 @@ try {
       fakeGit,
       `#!/bin/sh
 case " $* " in
-  *" --stage "*) case " $* " in *" -- "*) ;; *) exit 42;; esac;;
+  *" --stage "*) case " $* " in *" -- "*) exit 42;; esac;;
 esac
 exec git "$@"
 `,
       { mode: 0o755 },
     )
     for (const pathspecs of [['*.ts'], ['packages/*/src/*.ts']]) {
-      const [entry] = checkoutInventory(dir, { git: fakeGit, pathspecs }, gitEnv)
+      const [entry] = await checkoutInventory(dir, { git: fakeGit, pathspecs }, gitEnv)
       assert.equal(entry?.path, 'packages/demo/src/file.ts')
       assert.equal(entry?.headMode, '100644')
       assert.deepEqual(entry?.indexModes, ['100644'])
     }
+    writeFileSync(
+      fakeGit,
+      `#!/bin/sh
+case " $* " in
+  *" --stage "*) bun -e 'const {writeSync}=require("node:fs"); const b=Buffer.from(("100644 123 0\\t"+"x".repeat(1000)+"\\0").repeat(1024)); for(let i=0;i<65;i++) for(let n=0;n<b.length;) n+=writeSync(1,b,n,b.length-n)' ;;
+esac
+exec git "$@"
+`,
+    )
+    const [entry] = await checkoutInventory(dir, { git: fakeGit, pathspecs: ['packages'] }, gitEnv)
+    assert.equal(entry?.headMode, '100644')
+    assert.deepEqual(entry?.indexModes, ['100644'])
   })
   suite.test('qualified refs filters excluded paths before probing their live type', () => {
     const dir = join(tmp, 'excluded-loops')
@@ -168,7 +187,55 @@ exec git "$@"
     assert.equal(result.code, 0, result.stdout)
     assert.match(result.stdout, /check-qualified-refs: OK/)
   })
-  suite.finish()
+  suite.test('inherited Git pathspec modes preserve scanner verdicts', () => {
+    const dir = join(tmp, 'pathspec-env')
+    mkdirSync(join(dir, 'config/kit'), { recursive: true })
+    mkdirSync(join(dir, 'packages/core/src'), { recursive: true })
+    mkdirSync(join(dir, 'scripts/kit'), { recursive: true })
+    writeFileSync(join(dir, 'config/kit/import-boundary-exemptions.txt'), '# none\n')
+    writeFileSync(
+      join(dir, 'config/kit/zero-edit-zones.json'),
+      '{"protected_prefixes":["apps/example-api/"]}\n',
+    )
+    writeFileSync(join(dir, 'packages/core/src/index.ts'), 'export const ok = 1\n')
+    writeFileSync(join(dir, 'scripts/kit/covered.ts'), 'export const ok = 1\n')
+    writeFileSync(
+      join(dir, 'tsconfig.json'),
+      '{"include":["packages/**/*.ts","scripts/**/*.ts"]}\n',
+    )
+    git(dir, 'init', '-q')
+    git(dir, 'add', '-A')
+    git(
+      dir,
+      '-c',
+      'user.name=fixture',
+      '-c',
+      'user.email=fixture@example.com',
+      'commit',
+      '-qm',
+      'seed',
+    )
+    const root = resolve(import.meta.dir, '../..')
+    for (const [file, rootVariable] of [
+      ['check-import-boundaries.ts', 'IMPORT_BOUNDARY_ROOT'],
+      ['check-tsconfig-orphans.ts', 'TSCONFIG_ORPHANS_ROOT'],
+    ]) {
+      const scanner = join(root, 'scripts/kit', file)
+      const launch = createGateLaunch(root, scanner)
+      const scan = (extra: Record<string, string>) =>
+        run('bun', [...launch.flags, scanner], {
+          env: { ...gitEnv, [rootVariable]: dir, ...extra },
+          mergeOutput: true,
+        })
+      const baseline = scan({})
+      assert.equal(baseline.code, 0, baseline.stdout)
+      for (const name of ['GIT_GLOB_PATHSPECS', 'GIT_ICASE_PATHSPECS']) {
+        const result = scan({ [name]: '1' })
+        assert.equal(result.code, baseline.code, `${name}: ${result.stdout}`)
+      }
+    }
+  })
+  await suite.finish()
 } finally {
   rmSync(tmp, { recursive: true, force: true })
 }

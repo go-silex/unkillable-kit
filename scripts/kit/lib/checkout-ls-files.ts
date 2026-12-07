@@ -128,45 +128,90 @@ export function isLiveRegularFile(root: string, entry: CheckoutEntry): boolean {
   }
 }
 
-/** `ls-tree` cannot take exclude magic and does not recurse through glob prefixes. */
-function headPathspecs(specs: readonly string[] = []): string[] {
-  const pathspecs: string[] = []
-  for (const spec of specs) {
-    if (spec.startsWith(':(exclude')) continue
-    if (spec.startsWith(':(literal)')) {
-      pathspecs.push(spec)
-      continue
-    }
-    if (spec.startsWith(':')) return []
-    const wildcard = spec.search(/[*?[]/)
-    const prefix = wildcard === -1 ? spec : spec.slice(0, wildcard).replace(/\/[^/]*$/, '')
-    if (!prefix || (wildcard !== -1 && !spec.slice(0, wildcard).includes('/'))) return []
-    pathspecs.push(prefix)
-  }
-  return pathspecs
+/** Enumerate the same scoped union used by the scanners without probing the filesystem. */
+export function checkoutListedPaths(
+  root: string,
+  options: CheckoutLsFilesOptions = {},
+  env: NodeJS.ProcessEnv = process.env,
+): string[] {
+  const git = options.git ?? 'git'
+  const args = listingArgs(options, headTreeExists(root, git, env))
+  return records(gitOutput(root, git, env, args), false)
 }
 
-function indexModes(records: string[], selected: Set<string>): Map<string, string[]> {
-  const index = new Map<string, string[]>()
-  for (const record of records) {
-    const tab = record.indexOf('\t')
-    if (tab === -1) continue
-    const path = record.slice(tab + 1)
-    if (!selected.has(path)) continue
-    const modes = index.get(path) ?? []
-    modes.push(record.slice(0, 6))
-    index.set(path, modes)
+function retainMode(record: string, selected: Set<string>, modes: Map<string, string[]>): void {
+  const tab = record.indexOf('\t')
+  if (tab === -1) return
+  const path = record.slice(tab + 1)
+  if (!selected.has(path)) return
+  const found = modes.get(path) ?? []
+  found.push(record.slice(0, 6))
+  modes.set(path, found)
+}
+
+async function readModes(stream: ReadableStream<Uint8Array>, selected: Set<string>) {
+  const modes = new Map<string, string[]>()
+  let pending: Buffer | undefined
+  for await (const chunk of stream) {
+    const bytes = Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength)
+    let start = 0
+    for (let end = bytes.indexOf(0); end !== -1; end = bytes.indexOf(0, start)) {
+      const part = bytes.subarray(start, end)
+      retainMode((pending ? Buffer.concat([pending, part]) : part).toString(), selected, modes)
+      pending = undefined
+      start = end + 1
+    }
+    if (start < bytes.length) {
+      const part = bytes.subarray(start)
+      pending = pending ? Buffer.concat([pending, part]) : part
+    }
   }
-  return index
+  return { modes, unterminated: Boolean(pending?.length) }
+}
+
+/** Stream unscoped metadata and retain only paths selected by the original listing. */
+async function streamModes(
+  root: string,
+  git: string,
+  env: NodeJS.ProcessEnv,
+  args: string[],
+  selected: Set<string>,
+  strict: boolean,
+): Promise<Map<string, string[]>> {
+  let proc: ReturnType<typeof Bun.spawn<'ignore', 'pipe', 'pipe'>>
+  try {
+    proc = Bun.spawn(
+      [git, '-c', 'core.fsmonitor=false', '-c', 'core.untrackedCache=false', ...args],
+      {
+        cwd: root,
+        env,
+        stdin: 'ignore',
+        stdout: 'pipe',
+        stderr: 'pipe',
+      },
+    )
+  } catch (error) {
+    throw new CheckoutGitError(`git ${args.join(' ')} failed in ${root}: ${error}`)
+  }
+  const stderr = new Response(proc.stderr).text()
+  const [{ modes, unterminated }, status, error] = await Promise.all([
+    readModes(proc.stdout, selected),
+    proc.exited,
+    stderr,
+  ])
+  if (status !== 0 || (strict && error.length > 0))
+    throw new CheckoutGitError(`git ${args.join(' ')} failed in ${root}: ${error.trim()}`)
+  if (unterminated) throw new Error('unterminated path in Git inventory')
+  return modes
 }
 
 /** Enumerate the scoped HEAD/index/untracked union and classify its live objects. */
-export function checkoutInventory(
+export async function checkoutInventory(
   root: string,
   options: CheckoutLsFilesOptions = {},
   env: NodeJS.ProcessEnv = process.env,
   strict = false,
-): CheckoutEntry[] {
+): Promise<CheckoutEntry[]> {
   const git = options.git ?? 'git'
   const headExists = headTreeExists(root, git, env)
   const list = (args: string[], strictPaths = strict) =>
@@ -174,23 +219,13 @@ export function checkoutInventory(
   const paths = list(listingArgs(options, headExists)).filter(options.include ?? (() => true))
   const selected = new Set(paths)
   const withoutHead = headExists ? new Set(list(listingArgs(options, false))) : selected
-  const head = new Map<string, string>()
-  const pathspecs = headPathspecs(options.pathspecs)
-  if (headExists) {
-    const args = ['ls-tree', '-r', '-z', 'HEAD']
-    if (pathspecs?.length) args.push('--', ...pathspecs)
-    for (const record of list(args, false)) {
-      const tab = record.indexOf('\t')
-      if (tab !== -1 && selected.has(record.slice(tab + 1)))
-        head.set(record.slice(tab + 1), record.slice(0, 6))
-    }
-  }
-  const indexArgs = ['ls-files', '--stage', '-z']
-  if (options.pathspecs?.length) indexArgs.push('--', ...options.pathspecs)
-  const index = indexModes(list(indexArgs, false), selected)
+  const head = headExists
+    ? await streamModes(root, git, env, ['ls-tree', '-r', '-z', 'HEAD'], selected, strict)
+    : new Map<string, string[]>()
+  const index = await streamModes(root, git, env, ['ls-files', '--stage', '-z'], selected, strict)
   return [...new Set(paths)].filter(Boolean).map((path) => ({
     path,
-    headMode: head.get(path),
+    headMode: head.get(path)?.[0],
     indexModes: index.get(path) ?? [],
     listedWithoutHead: withoutHead.has(path),
     type: diskType(root, path),

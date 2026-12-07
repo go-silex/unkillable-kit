@@ -199,7 +199,7 @@ function hasTrackedDescendant(entries: Buffer, subtree: string): boolean {
   return false
 }
 
-function gitFiles(cwd: string): string[] | undefined {
+async function gitFiles(cwd: string): Promise<string[] | undefined> {
   // A marker selects Git mode, but only Git may resolve ownership and worktree layout.
   if (!gitMarkerDirectory(cwd)) return
   const git = resolveTool('git', cwd)
@@ -215,7 +215,7 @@ function gitFiles(cwd: string): string[] | undefined {
   }
   const dirs = new Map<string, boolean>()
   const paths: string[] = []
-  for (const entry of checkoutInventory(cwd, options, gitEnv, true)) {
+  for (const entry of await checkoutInventory(cwd, options, gitEnv, true)) {
     if (isOverlayLive(entry) && inventoryFile(entry.path, entry.type, dirs)) paths.push(entry.path)
   }
   return paths
@@ -280,7 +280,7 @@ async function scan(carried: string[], cwd: string) {
   let files: string[] | undefined
   let runner: { tool: string; executable: string | undefined; baseArgs: string[] }
   try {
-    files = gitFiles(cwd)
+    files = await gitFiles(cwd)
     runner = searchTool(cwd, files !== undefined)
     if (runner.executable) assertChildPath()
   } catch (error) {

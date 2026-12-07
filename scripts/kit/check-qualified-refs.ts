@@ -63,11 +63,11 @@ function cataloguedSource(): Set<string> {
   }
 }
 
-function listFiles(): string[] {
+async function listFiles(): Promise<string[]> {
   const pinned = cataloguedSource()
   let entries: CheckoutEntry[]
   try {
-    entries = checkoutInventory(ROOT, {
+    entries = await checkoutInventory(ROOT, {
       untracked: true,
       include: (path) =>
         SCANNED[extname(path)] === true && !APPLIED_MIGRATION.test(path) && !pinned.has(path),
@@ -84,10 +84,10 @@ function listFiles(): string[] {
     .sort()
 }
 
-function main(): void {
+async function main(): Promise<void> {
   const violations: string[] = []
   let scanned = 0
-  for (const file of listFiles()) {
+  for (const file of await listFiles()) {
     const path = join(ROOT, file)
     scanned += 1
     const markdown = file.endsWith('.md')
@@ -110,4 +110,4 @@ function main(): void {
   console.log(`check-qualified-refs: OK (${scanned} files, 0 bare references)`)
 }
 
-main()
+await main()

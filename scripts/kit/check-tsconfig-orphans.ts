@@ -138,13 +138,13 @@ const inventories = new Map<string, string[]>()
  * A file whose removal is only staged stays listed: the push still sends HEAD
  * (go-silex/unkillable-kit#394). Paths removed from disk are dropped: no project can open them.
  */
-function gitFiles(pathspecs: string[], untracked: boolean): string[] {
+async function gitFiles(pathspecs: string[], untracked: boolean): Promise<string[]> {
   const key = `${untracked}:${pathspecs.join('\0')}`
   const cached = inventories.get(key)
   if (cached) return cached
   let entries: CheckoutEntry[]
   try {
-    entries = checkoutInventory(ROOT, { untracked, pathspecs })
+    entries = await checkoutInventory(ROOT, { untracked, pathspecs })
   } catch (error) {
     fail(`git ls-files failed in ${ROOT}`, (error as Error).message)
   }
@@ -157,18 +157,19 @@ function gitFiles(pathspecs: string[], untracked: boolean): string[] {
 }
 
 /** Workspace roots that own their sources: the ones carrying a manifest. */
-function manifestWorkspaces(): Set<string> {
+async function manifestWorkspaces(): Promise<Set<string>> {
+  const manifests = await gitFiles(WORKSPACE_MANIFEST_PATHSPECS, true)
   return new Set(
-    gitFiles(WORKSPACE_MANIFEST_PATHSPECS, true)
+    manifests
       .filter((path) => WORKSPACE_MANIFEST.test(path))
       .map((path) => path.slice(0, -'/package.json'.length)),
   )
 }
 
 /** Tracked TS files, sources owned by a real workspace removed. */
-function candidates(): string[] {
-  const owned = manifestWorkspaces()
-  return gitFiles(TS_PATHSPECS, false).filter((path) => {
+async function candidates(): Promise<string[]> {
+  const owned = await manifestWorkspaces()
+  return (await gitFiles(TS_PATHSPECS, false)).filter((path) => {
     const workspace = WORKSPACE_SRC.exec(path)?.[1]
     return workspace === undefined || !owned.has(workspace)
   })
@@ -576,21 +577,21 @@ function auditMissingProjects(
   }
 }
 
-function auditCitations(): {
+async function auditCitations(): Promise<{
   audited: number
   projects: Map<string, string>
   problems: { report: string; fix: string }[]
-} {
-  const manifests = gitFiles(WORKSPACE_MANIFEST_PATHSPECS, true).filter((path) =>
+}> {
+  const manifests = (await gitFiles(WORKSPACE_MANIFEST_PATHSPECS, true)).filter((path) =>
     WORKSPACE_MANIFEST.test(path),
   )
-  const tsconfigs = gitFiles(WORKSPACE_TSCONFIG_PATHSPECS, true).filter((path) =>
+  const tsconfigs = (await gitFiles(WORKSPACE_TSCONFIG_PATHSPECS, true)).filter((path) =>
     WORKSPACE_TSCONFIG.test(path),
   )
   const problems: { report: string; fix: string }[] = []
   let audited = 0
   const projects = new Map<string, string>()
-  const trackedTs = gitFiles(TS_PATHSPECS, false)
+  const trackedTs = await gitFiles(TS_PATHSPECS, false)
 
   const rootManifest = 'package.json'
   if (existsSync(resolve(ROOT, rootManifest))) {
@@ -625,12 +626,12 @@ function auditCitations(): {
   return { audited, projects, problems }
 }
 
-function main(): void {
+async function main(): Promise<void> {
   const started = performance.now()
   console.log(`tsconfig-orphans — root=${ROOT}`)
 
-  const tracked = candidates()
-  const citations = auditCitations()
+  const tracked = await candidates()
+  const citations = await auditCitations()
   const covered = projectFiles(ROOT_PROJECT_REL)
   for (const [project, wsDir] of citations.projects) {
     if (!checksTypes(project)) continue
@@ -671,5 +672,5 @@ function main(): void {
 }
 
 if (import.meta.main) {
-  main()
+  await main()
 }

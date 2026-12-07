@@ -93,12 +93,12 @@ function isCodeFile(name: string): boolean {
  * under an ignored name. Git runs with the gate's environment, as the other gate scanners do
  * (`gateEnv` keeps the checkout's Git config).
  */
-function checkoutFiles(root: string): { files: string[] } | { error: string } {
+async function checkoutFiles(root: string): Promise<{ files: string[] } | { error: string }> {
   try {
     const prefix = gitOutput(root, 'git', process.env, ['rev-parse', '--show-prefix']).toString()
     if (prefix.trim()) return { error: `${root} is not the top of its Git work tree` }
     const files = new Set<string>()
-    for (const entry of checkoutInventory(root, {
+    for (const entry of await checkoutInventory(root, {
       untracked: true,
       pathspecs: ['packages', 'apps'],
     })) {
@@ -650,7 +650,7 @@ type ScanResult = {
   filesScanned: number
 }
 
-export function scanRoot(root: string = ROOT): ScanResult {
+export async function scanRoot(root: string = ROOT): Promise<ScanResult> {
   const none: ScanResult = {
     violations: [],
     exemptionErrors: [],
@@ -667,7 +667,7 @@ export function scanRoot(root: string = ROOT): ScanResult {
   const workspace = loadWorkspaceMap(root)
   const exemptions = loadExemptions(root)
   if (!exemptions.ok) return { ...none, exemptionErrors: exemptions.errors }
-  const listed = checkoutFiles(root)
+  const listed = await checkoutFiles(root)
   if ('error' in listed) return { ...none, listError: listed.error }
 
   const files = listed.files.filter((abs) => isSourceFile(basename(abs)))
@@ -678,11 +678,11 @@ export function scanRoot(root: string = ROOT): ScanResult {
   return { ...none, violations, filesScanned: files.length }
 }
 
-function main(): void {
+async function main(): Promise<void> {
   const started = performance.now()
   console.log(`import-boundary — root=${ROOT}`)
 
-  const { violations, exemptionErrors, zonesError, listError, filesScanned } = scanRoot(ROOT)
+  const { violations, exemptionErrors, zonesError, listError, filesScanned } = await scanRoot(ROOT)
 
   if (zonesError) {
     console.error(`CONFIG: ${zonesError}`)
@@ -725,5 +725,5 @@ function main(): void {
 }
 
 if (import.meta.main) {
-  main()
+  await main()
 }
