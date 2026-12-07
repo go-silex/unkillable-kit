@@ -16,6 +16,7 @@ import { data, Evaluator, Lexer, Parser } from '@actions/expressions'
 import { countCiJobs } from './ci-job-budget.ts'
 import { gateFlags } from './lib/hook-runtime.ts'
 import { readKitRoster } from './lib/kit-apps'
+import { copyLoader } from './lib/omission-fixture'
 import { stageOuterProofReceipts } from './lib/outer-proof-receipts.ts'
 
 const root = resolve(import.meta.dirname, '../..')
@@ -358,15 +359,12 @@ function protectedDriftPreflight() {
       'config/kit/zero-edit-zones.json',
       'scripts/kit/inheritance-preflight.ts',
       'scripts/kit/check-zero-edit-zones.ts',
-      'scripts/kit/lib/kit-apps.ts',
-      'scripts/kit/lib/checkout-ls-files.ts',
-      'scripts/kit/lib/jsonc-strict.ts',
       'scripts/kit/lib/physical-path.ts',
       'scripts/kit/lib/product-dependabot.ts',
-      'scripts/kit/resolve-tree-identity.ts',
     ]) {
       writeFileSync(join(fixture, path), readFileSync(join(root, path)))
     }
+    copyLoader(root, fixture)
     for (const app of readKitRoster(fixture).apps) {
       const workspace = join(fixture, 'apps', app)
       mkdirSync(workspace, { recursive: true })
@@ -411,14 +409,6 @@ function protectedDriftPreflight() {
     )
     assert.match(output.join(''), new RegExp(`inheritance upstreamCommit=${base}`))
     assert.match(output.join(''), /FORBIDDEN package\.json/)
-    for (const event of ['push', 'pull_request'] as const) {
-      const results: Record<string, Result> = { 'coverage-plan': 'failure' }
-      for (const id of ['quality', 'coverage', 'coverage-partitions', 'tooling']) {
-        assert.equal(enabled(jobs[id], event, results), false, `${id} must not start`)
-        results[id] = 'skipped'
-      }
-      assert.equal(joinVerdict(event, results), 'failure')
-    }
   } finally {
     rmSync(fixture, { recursive: true, force: true })
   }

@@ -3,6 +3,7 @@ import { copyFileSync, mkdirSync, readFileSync, statSync, writeFileSync } from '
 import { dirname, join, resolve } from 'node:path'
 import { command, ExitStatus, pathText } from './extract-process'
 import { parseKitRoster } from './kit-apps'
+import { copyLoader } from './omission-fixture'
 import { chomp } from './self-test'
 
 export const root = resolve(import.meta.dir, '../../..')
@@ -147,10 +148,7 @@ export class Fixture {
     copy(tree, zeroScript)
     copy(tree, 'scripts/kit/lib/physical-path.ts')
     copy(tree, 'scripts/kit/lib/product-dependabot.ts')
-    copy(tree, 'scripts/kit/lib/kit-apps.ts')
-    copy(tree, 'scripts/kit/lib/checkout-ls-files.ts')
-    copy(tree, 'scripts/kit/resolve-tree-identity.ts')
-    copy(tree, 'scripts/kit/lib/jsonc-strict.ts')
+    copyLoader(root, tree)
     this.seedKitAppManifests(tree)
   }
 
