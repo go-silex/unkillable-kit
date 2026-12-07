@@ -18,7 +18,6 @@ import { resolveTreeIdentity } from './resolve-tree-identity.ts'
 import { gateEnv, gateFlags } from './root-gate-recipe.ts'
 
 const source = process.cwd()
-const repository = 'example-org/example-product'
 const env = gateEnv()
 for (const name of Object.keys(env)) {
   if (/^(GIT_|GITHUB_|COVERAGE_|BUN_CONFIG_)/.test(name)) delete env[name]
@@ -31,7 +30,7 @@ Object.assign(env, {
   CI: 'true',
   GITHUB_ACTIONS: 'true',
   GITHUB_EVENT_NAME: 'push',
-  GITHUB_REPOSITORY: repository,
+  GITHUB_REPOSITORY: 'example-org/example-product',
   GITHUB_RUN_ID: process.env.GITHUB_RUN_ID ?? '1',
   GITHUB_RUN_ATTEMPT: process.env.GITHUB_RUN_ATTEMPT ?? '1',
 })
@@ -68,18 +67,14 @@ async function phase(name: string, work: () => boolean | Promise<boolean>) {
   }
 }
 
-function rootArgs(recipe: string, ...options: string[]) {
-  return [...gateFlags, 'run', recipe, '--', ...options]
-}
-
 async function plan<T>(tree: string, recipe: string, flag: string): Promise<T> {
-  const { ok, out } = await run(tree, rootArgs(recipe, flag), true)
+  const { ok, out } = await run(tree, [...gateFlags, 'run', recipe, '--', flag], true)
   if (!ok) throw new Error(`${recipe} ${flag} failed`)
   return JSON.parse(out) as T
 }
 
 async function gate(tree: string, recipe: string, ...args: string[]) {
-  return (await run(tree, rootArgs(recipe, ...args))).ok
+  return (await run(tree, [...gateFlags, 'run', recipe, '--', ...args])).ok
 }
 
 const receiptName = (workspace: string) => `root-coverage-${workspace.replace('/', '__')}.json`
