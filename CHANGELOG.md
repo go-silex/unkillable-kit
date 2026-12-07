@@ -11,8 +11,17 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ### Local gates
 
+- **Product action:** The `agents-adr:check` advisory and
+  `scripts/kit/check-agents-adr-hygiene.ts` have been removed. Remove references to both
+  from Product-owned scripts and docs, and unset `AGENTS_ADR_FILE` and `AGENTS_ADR_MODE`.
+  The Kit stack tables no longer mirror lockfile package data; `stack-contract:check`
+  continues to validate stack status vocabulary, configuration and Product inheritance.
 - The merge-gate test command no longer accepts the historical comparison and trace
   switches; the suite exercises the current Bun gate and recorded HTTP exchanges.
+- The dependency license policy accepts EPL-2.0, including dual-licensed packages
+  used under EPL-2.0 (go-silex/unkillable-kit#566).
+- **Product action:** If shipping an EPL-2.0 package in a client bundle, list it in
+  third-party notices and follow the [distributor obligations](docs/kit/third-party-notices.md#product-dependencies-under-epl-20).
 
 ## unkillable-kit/v0.29.0 — 2026-12-06
 
