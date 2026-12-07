@@ -1,5 +1,6 @@
 import { Field, FieldError, PasswordInput } from '@kit/ui'
 import { type ReactNode, useLayoutEffect, useReducer, useRef } from 'react'
+import { flushSync } from 'react-dom'
 
 export function PasswordField({
   name,
@@ -26,9 +27,11 @@ export function PasswordField({
 }) {
   const inputRef = useRef<HTMLInputElement>(null)
   const valueRef = useRef(value)
+  const onChangeRef = useRef(onChange)
   const [, reconcile] = useReducer((version: number) => version + 1, 0)
   useLayoutEffect(() => {
     valueRef.current = value
+    onChangeRef.current = onChange
     const input = inputRef.current
     if (input && input.value !== value) input.value = value
   })
@@ -39,14 +42,18 @@ export function PasswordField({
       const input = inputRef.current
       if (input && input.value !== valueRef.current) input.value = valueRef.current
     }
-    // Reset's default action runs after the event. A same-turn submit needs the
-    // value restored before its handlers run, rather than waiting for the microtask.
-    const onReset = () => queueMicrotask(sync)
+    const onReset = () => {
+      // Commit the owner update before a same-turn submit reads its state.
+      flushSync(() => {
+        onChangeRef.current('')
+        reconcile()
+      })
+      // The native reset runs after this handler; a rejecting owner still wins.
+      if (valueRef.current !== '') queueMicrotask(sync)
+    }
     form.addEventListener('reset', onReset)
-    form.addEventListener('submit', sync, true)
     return () => {
       form.removeEventListener('reset', onReset)
-      form.removeEventListener('submit', sync, true)
     }
   }, [])
   const invalid = Boolean(error)
