@@ -994,14 +994,13 @@ function runKitCases(tmp: string, kitEligibility: () => string) {
       f.entries(`- Read [Kit docs](${target}).`)
       const rule =
         target.includes('//') || target.endsWith('/')
-          ? 'without doubled or trailing slashes'
-          : 'without . or .. segments or encoded'
+          ? 'use a relative path without doubled or trailing slashes'
+          : 'use a repository-root-relative path without . or .. segments or encoded /, backslash, . or %'
+      const diagnostic = `release-prepare: CHANGELOG.md line 7: ${rule}: ${target}`
       f.grammarRejected(7, rule)
-      f.expect(target)
+      assert(f.out.split('\n').includes(diagnostic))
       f.refuse(['--check-changelog'], 'doc gate accepted an ambiguous relative path')
-      f.expect('CHANGELOG.md line 7:')
-      f.expect(rule)
-      f.expect(target)
+      assert(f.out.split('\n').includes(diagnostic))
     }
   })
   test('an already merged release section waits for manual tagging', () => {
