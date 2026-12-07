@@ -4,13 +4,18 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+## unkillable-kit/v0.31.0 — 2026-12-07
+
 ### Local gates
 
 - **Product action:** Disable sparse checkout and clear skip-worktree and assume-unchanged flags
   in the checkout and initialized submodules before running local content gates. The gates refuse
-  Git-hidden entries.
+  Git-hidden entries. They also refuse a submodule path in HEAD or the index that is not valid
+  UTF-8; rename that submodule path.
 - **Product action:** Repair a root TypeScript project that exits nonzero and remove LF-named
-  entries from directories holding compiler inputs before running the orphans gate.
+  entries from directories holding compiler inputs before running the orphans gate. When the gate
+  reports that a listed input's directory is gone, rerun it once the checkout is stable, and repair
+  the input path if the error persists.
 
 ## unkillable-kit/v0.30.0 — 2026-12-07
 
