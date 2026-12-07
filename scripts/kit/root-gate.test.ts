@@ -307,6 +307,14 @@ function inertJoinDiagnostics() {
       1,
     )
     assert.equal(existsSync(receipts), false)
+    const malformedReceipts = join(fixture, 'malformed-receipts')
+    mkdirSync(malformedReceipts)
+    writeFileSync(join(malformedReceipts, 'root-core.json'), `{"text":${JSON.stringify(hostile)},}`)
+    const malformed = root(...joinArgs(malformedReceipts))
+    assert.equal(malformed.status, 1)
+    assert.match(malformed.stderr, /JSON Parse error/)
+    assert.ok(!malformed.stderr.includes('::sample%##['))
+    assert.ok(!malformed.stdout.includes('full Root passed'))
     for (const flag of ['COVERAGE_LIST_ONLY', 'COVERAGE_LIST_PARTS']) {
       writeFileSync(
         join(fixture, 'scripts/kit/test-coverage.ts'),

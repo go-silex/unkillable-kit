@@ -794,6 +794,30 @@ function outerProofParticipation() {
   assert.match(refused.stderr, /cannot classify repo/)
   assert.ok(refused.stderr.includes(':\\:sample%#\\#[text\\r\\nnext'))
   assert.equal(refused.stderr.trimEnd().split('\n').length, 1)
+  const bin = mkdtempSync(join(tmpdir(), 'ci-proof-git-'))
+  try {
+    writeFileSync(
+      join(bin, 'git'),
+      "#!/bin/sh\nprintf '%s\\r\\n%s\\n' '::sample%##[text' 'next' >&2\nexit 1\n",
+      { mode: 0o755 },
+    )
+    const failedGit = spawnSync(process.execPath, ['--no-env-file', 'scripts/kit/outer-proof.ts'], {
+      cwd: root,
+      env: {
+        ...invocationEnv(),
+        GITHUB_ACTIONS: 'true',
+        GITHUB_REPOSITORY: 'go-silex/unkillable-kit',
+        PATH: `${bin}:${process.env.PATH}`,
+      },
+      encoding: 'utf8',
+    })
+    assert.equal(failedGit.status, 1)
+    assert.ok(failedGit.stderr.includes(':\\:sample%#\\#[text\\r\\nnext'))
+    assert.ok(!failedGit.stderr.includes('::sample%##['))
+    assert.equal(failedGit.stderr.trimEnd().split('\n').length, 1)
+  } finally {
+    rmSync(bin, { recursive: true, force: true })
+  }
   proofSelectionGuard()
   const downloads = mkdtempSync(join(tmpdir(), 'ci-proof-receipts-'))
   try {
