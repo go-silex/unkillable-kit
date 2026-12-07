@@ -439,7 +439,6 @@ function makeFixture(tmp: string, name: string): Fixture {
   for (const tag of ['kit/v0.0.50', 'kit/v999.0.0-rc.1', 'sibling/v900.0.0']) f.git('tag', tag)
   return Object.assign(f, { base: f.git('rev-parse', 'HEAD') })
 }
-
 function test(name: string, body: () => void) {
   try {
     body()
@@ -449,7 +448,6 @@ function test(name: string, body: () => void) {
   }
   suite.report(name, true)
 }
-
 function refreshFixture(f: Fixture) {
   f.entries('- A patch proposal.')
   f.apply()
@@ -979,6 +977,7 @@ function runKitCases(tmp: string, kitEligibility: () => string) {
     f.expect(relative)
   })
   test('relative paths reject empty and dot segments and encoded separators, dots, and percent signs', () => {
+    const f = fixture('invalid-relative-path')
     for (const target of [
       'docs/kit//../README.md',
       'docs/kit//README.md',
@@ -992,16 +991,16 @@ function runKitCases(tmp: string, kitEligibility: () => string) {
       'docs/file%2Emd',
       'docs/x%252fy.md',
     ]) {
-      const f = fixture(`invalid-relative-path-${target.replaceAll('/', '_')}`)
       f.entries(`- Read [Kit docs](${target}).`)
       const rule =
         target.includes('//') || target.endsWith('/')
-          ? 'without doubled or trailing slashes'
-          : 'without . or .. segments or encoded'
+          ? 'use a relative path without doubled or trailing slashes'
+          : 'use a repository-root-relative path without . or .. segments or encoded /, backslash, . or %'
+      const diagnostic = `release-prepare: CHANGELOG.md line 7: ${rule}: ${target}`
       f.grammarRejected(7, rule)
+      assert(f.out.split('\n').includes(diagnostic))
       f.refuse(['--check-changelog'], 'doc gate accepted an ambiguous relative path')
-      f.expect('CHANGELOG.md line 7:')
-      f.expect(rule)
+      assert(f.out.split('\n').includes(diagnostic))
     }
   })
   test('an already merged release section waits for manual tagging', () => {
