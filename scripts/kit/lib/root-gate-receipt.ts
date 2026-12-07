@@ -10,25 +10,8 @@ export type ReceiptIdentity = {
 }
 
 export function readReceipt(path: string, label: string): Record<string, unknown> {
-  let regular: boolean
-  try {
-    regular = lstatSync(path).isFile()
-  } catch {
-    throw new Error(`cannot inspect ${label}`)
-  }
-  if (!regular) throw new Error(`${label} must be a regular file`)
-  let text: string
-  try {
-    text = readFileSync(path, 'utf8')
-  } catch {
-    throw new Error(`cannot read ${label}`)
-  }
-  let value: unknown
-  try {
-    value = JSON.parse(text)
-  } catch {
-    throw new Error(`malformed ${label}`)
-  }
+  if (!lstatSync(path).isFile()) throw new Error(`${label} must be a regular file`)
+  const value: unknown = JSON.parse(readFileSync(path, 'utf8'))
   if (!value || typeof value !== 'object' || Array.isArray(value))
     throw new Error(`malformed ${label}`)
   return value as Record<string, unknown>
@@ -40,7 +23,7 @@ export function validateIdentity(
   label: string,
 ) {
   for (const [key, value] of Object.entries(expected))
-    if (receipt[key] !== value) throw new Error(`${label} mismatch`)
+    if (receipt[key] !== value) throw new Error(`${label} mismatch: ${key}`)
 }
 
 export function validateResults(

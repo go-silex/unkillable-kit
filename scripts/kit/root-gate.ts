@@ -171,13 +171,9 @@ function validateReceipt(
   expected: ReceiptIdentity,
 ) {
   if (receipt.version !== 1 || receipt.group !== group || receipt.complete !== true)
-    fail(`invalid ${group} receipt status or group`)
-  validateIdentity(receipt, expected, `${group} receipt identity`)
-  validateResults(receipt, selection(tasks, group), `${group} receipt`)
-}
-
-function quoteReasonValue(value: string): string {
-  return JSON.stringify(value).replaceAll('#', '\\u0023')
+    fail('invalid receipt status or group')
+  validateIdentity(receipt, expected, 'receipt identity')
+  validateResults(receipt, selection(tasks, group), 'receipt')
 }
 
 function coverageReceiptName(workspace: string): string {
@@ -349,9 +345,7 @@ function joinShards(
     if (typeof workspace !== 'string' || coverageReceiptName(workspace) !== file)
       fail('malformed coverage shard')
     if (!missing.delete(workspace))
-      fail(
-        `coverage receipt does not match the selected workspace bar: ${quoteReasonValue(workspace)}`,
-      )
+      fail(`coverage receipt does not match the selected workspace bar: ${workspace}`)
     const partition = receipt.partition as { count?: unknown; blobs?: unknown } | undefined
     const count = partitions.get(workspace)
     if (
@@ -368,9 +362,7 @@ function joinShards(
     validateReceipt(receipt, 'coverage', tasks, expected)
   }
   if (missing.size) {
-    fail(
-      `coverage receipts missing from the selected workspace bar: ${[...missing].map(quoteReasonValue).join(', ')}`,
-    )
+    fail(`coverage receipts missing from the selected workspace bar: ${[...missing].join(', ')}`)
   }
 }
 

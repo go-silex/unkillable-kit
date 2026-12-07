@@ -327,7 +327,7 @@ function verify(mode: 'Kit' | 'Product', git: CheckoutIdentity) {
     assert.notEqual(missing.status, 0, 'the Product coverage receipt must be required')
     assert.ok(
       missing.stderr.includes(
-        `coverage receipts missing from the selected workspace bar: ${JSON.stringify(productApp)}`,
+        `coverage receipts missing from the selected workspace bar: ${productApp}`,
       ),
       missing.stderr,
     )
@@ -574,7 +574,7 @@ function verifyOmissionBar(omitted: string[], vars: Record<string, string>, expe
   assert.equal(extra.status, 1, extra.stdout + extra.stderr)
   assert.match(
     extra.stderr,
-    /coverage receipt does not match the selected workspace bar: "apps\/starter-web"/,
+    /coverage receipt does not match the selected workspace bar: apps\/starter-web/,
   )
   rmSync(join(receipts, 'root-coverage-apps__starter-web.json'))
   rmSync(join(receipts, 'root-coverage-apps__starter-api.json'))
@@ -582,7 +582,7 @@ function verifyOmissionBar(omitted: string[], vars: Record<string, string>, expe
   assert.equal(missing.status, 1, missing.stdout + missing.stderr)
   assert.match(
     missing.stderr,
-    /coverage receipts missing from the selected workspace bar: "apps\/starter-api"/,
+    /coverage receipts missing from the selected workspace bar: apps\/starter-api/,
   )
 }
 
