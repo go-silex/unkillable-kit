@@ -66,8 +66,8 @@ Do not present a BA cookie or Google access token as MCP Bearer. Do not use `sk_
 > `grantAdmission` seam described below can only refuse an existing OAuth
 > grant, on an authenticated `/mcp` request, an authorization-code exchange or
 > a refresh; it mints nothing and changes no identity props, scope, audience or
-> TTL. Omission keeps every other behavior of this decision. D8 records the
-> owner authorization and its bounded second-consumer exception.
+> TTL. Omission keeps every other behavior of this decision. D8 defines the
+> bounded second-consumer exception.
 
 > **Live User state.** The hosted shell requires a `DB`
 > binding to the same Kit authentication database as the API and checks the
@@ -199,18 +199,13 @@ dogfood's English presentation and one Product consumer's French informative pag
 This does not claim two external Products, adoption of the option or deployment.
 Product copy stays Product-owned.
 
-The owner authorized a separate exception to the second-consumer condition for
-the deny-only `grantAdmission` seam alone. One evidenced Product consumer checks
-requests and exchanges to implement its Product-owned barrier.
-No second Product with that barrier was found in the inspected trees; this says
-nothing about other trees. The barrier and its storage remain Product-owned.
+The deny-only `grantAdmission` seam has an exception to the second-consumer
+condition for this seam alone. The barrier and its storage remain Product-owned.
 Tests, fixtures and dogfood prove behavior, not consumer provenance.
 
-A further, separate owner exception covers only the `isReservedPath` export.
-One Product's planned single-Worker containment needs to refuse reserved paths
-before delegation without duplicating classification; this is not a claim of
-an implemented consumer or deployment. A caller may refuse early, but must
-never implement OAuth or MCP or serve SPA content on a reserved path.
+The `isReservedPath` export has a separate exception. A caller may use it to
+refuse reserved paths before delegation without duplicating classification, but
+must never implement OAuth or MCP or serve SPA content on a reserved path.
 
 Neither exception waives the second-consumer gate for another seam or policy,
 relaxes this ADR's controls, or authorizes publication, Product inheritance or

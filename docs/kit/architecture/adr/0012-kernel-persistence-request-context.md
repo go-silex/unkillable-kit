@@ -39,7 +39,7 @@ summary: 'Applied SQL + `@kit/auth/hono` are the persist/request-context kernel'
 
 **Authority:** binding.
 
-**Implemented:** [Roxabi/roxabi-boilerplate-cf#142](https://github.com/Roxabi/roxabi-boilerplate-cf/issues/142) schema/repos/hono, [Roxabi/roxabi-boilerplate-cf#143](https://github.com/Roxabi/roxabi-boilerplate-cf/issues/143) `@kit/flows/run`, [Roxabi/roxabi-boilerplate-cf#144](https://github.com/Roxabi/roxabi-boilerplate-cf/issues/144) compose proof.
+Implementation and tests: [`packages/db/src`](../../../../packages/db/src), [`packages/auth/src/hono.ts`](../../../../packages/auth/src/hono.ts), [`packages/flows/src/run`](../../../../packages/flows/src/run).
 
 This decision covers capability-owned persistence, request context and the FlowRun driver. The catalog identifies Kit SQL by module ID and hash; `@kit/db` holds the source bytes, and the Example API applies identical journal copies. `packages/*/migrations` are never an apply source.
 

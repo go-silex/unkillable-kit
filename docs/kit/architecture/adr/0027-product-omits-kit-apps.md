@@ -47,10 +47,10 @@ Omitting is not retiring. Retiring removes an App from the Kit's list for every 
 
 ### D2 — Declaration
 
-The Kit lists the Kit Apps a Product may omit in `omittable_apps`, a new key of `config/kit/zero-edit-zones.json`, beside the Kit App list.
+The Kit lists the Kit Apps a Product may omit in `omittable_apps` in `config/kit/zero-edit-zones.json`, beside the Kit App list.
 Each entry names an `apps/<name>/` entry of `protected_prefixes`; any other entry fails the zones check.
 In Product mode, eligibility is the inherited `omittable_apps`: zero-edit refuses an exception that changes it, so a Product cannot grant itself eligibility.
-Tranche 1 lists `example-web`, `mcp-example`, `starter-api` and `starter-web`; tranche 2 adds `example-api` once the Kit SQL has left it (D9).
+The current list contains `example-alerts`, `example-api`, `example-web`, `starter-api`, `starter-web` and `mcp-example`; the inherited `omittable_apps` remains authoritative.
 An App joins the list only once the D10 fixtures and outer proof pass with it omitted.
 
 A Product declares its omissions in the Product-owned `config/product/omitted-kit-apps.json`:
@@ -93,7 +93,7 @@ Discovery of Wrangler configurations and migration journals never enters an omit
 | Carried Kit App whose manifest is absent                                                                                                         | Fails: undeclared omission, besides zero-edit's per-file refusal |
 | A remaining workspace depends on an omitted App's package                                                                                        | Fails                                                            |
 | Product coverage tier, partition or zero-edit exception under an omitted App                                                                     | Fails                                                            |
-| `example-api` omitted while the Product declares no partition (tranche 2)                                                                        | Fails (D5)                                                       |
+| `example-api` omitted while the Product declares no partition                                                                                    | Fails (D5)                                                       |
 
 Each failure names the App and the rule.
 A deletion never passes by accident: undeclared, it fails; declared, it went through the Product's own reviewed commit.
@@ -103,7 +103,7 @@ A deletion never passes by accident: undeclared, it fails; declared, it went thr
 In Product mode, a path under an omitted App's prefix that differs from the inherited commit only by its deletion is accepted.
 Any other change under that prefix, whether an added, modified or untracked file, fails as declared omitted but present.
 Every carried Kit App stays protected as today: an undeclared deletion stays `FORBIDDEN`, and an exception still covers one file, never an App.
-The Product Dependabot check that refuses a changed or deleted Kit manifest accepts the deletion of an omitted App's manifest, and nothing else ([open point 3](#open-points)).
+The Product Dependabot check that refuses a changed or deleted Kit manifest accepts the deletion of an omitted App's manifest, and nothing else.
 
 ### D5 — Coverage
 
@@ -116,9 +116,9 @@ Push plans still hold the complete bar of the tree ([ADR-0024](./0024-root-singl
 On a pull request, a change to the declaration selects the full bar and the Tooling lane, as a change to the inheritance marker does.
 The App paths deleted or restored with it select them anyway, as Kit-owned paths.
 
-`apps/example-api 2` stays the Kit self-proof of [ADR-0023](./0023-ci-coverage-partitions.md) D10 in every tree that carries `example-api`: the Kit always, and every Product until tranche 2.
-From tranche 2, a Product that omits `example-api` holds no Kit partition declaration, and its parts plan and join require exactly its own declarations.
-A push still requires a non-empty partition plan (ADR-0023 D8), so such a Product declares at least one partition of its own ([open point 6](#open-points)).
+`apps/example-api 2` stays the Kit self-proof of [ADR-0023](./0023-ci-coverage-partitions.md) D10 in every tree that carries `example-api`.
+A Product that omits `example-api` holds no Kit partition declaration, and its parts plan and join require exactly its own declarations.
+A push still requires a non-empty partition plan (ADR-0023 D8), so such a Product declares at least one partition of its own.
 
 ### D6 — Root tasks in Product mode
 
@@ -126,7 +126,7 @@ A Root task skips work only when its subject is an omitted App: its build, runti
 A proof whose subject is a Package, a Product App, the install or the lock keeps running; an input it took from an omitted App is re-sourced, never skipped.
 Each conditioned task prints the omitted App whose proof it skips.
 
-| Task                  | Tranche 1: `example-web`, `mcp-example`, starters                                                                                                                              | Tranche 2: `example-api`                                                                                        |
+| Task                  | `example-web`, `mcp-example`, starters                                                                                                                                         | `example-api`                                                                                                   |
 | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------- |
 | `zod-major`           | Reads carried manifests only                                                                                                                                                   | Same                                                                                                            |
 | `extract-dry-run`     | Tree sanity requires carried App manifests only; omitted Apps' composition proofs and the Package orphan scan skipped; starter schema check runs when `starter-api` is carried | Compose proof re-sourced to a temporary App with the same Packages and catalog SQL                              |
@@ -144,12 +144,12 @@ Each conditioned task prints the omitted App whose proof it skips.
 The orphan scan asks whether some App mentions each Package: a property of the Kit's Package set against the Kit's Apps, which the Kit proves on every push.
 A Product composes a subset of Packages, so with omissions the scan has no Product meaning.
 `smoke:mcp` never proved a Product's own MCP App, and `@kit/mcp` keeps its coverage.
-In tranche 2, `check-env-sync.ts` and `gen-openapi.ts` lose their static imports of `example-api`: App-only code moves into that App's own checked project or loads only when the App is carried, and `tsconfig-orphans:check` stays unchanged.
+`check-env-sync.ts` and `gen-openapi.ts` do not statically import `example-api`: App-only code lives in that App's checked project or loads only when the App is carried, and `tsconfig-orphans:check` stays unchanged.
 
 Every other `validate:full` task is unchanged: it has no presence requirement, discovers workspaces, or already handles Product mode.
-This includes `lint`, `typecheck`, `typecheck:reference`, `ts-major`, `import-boundary`, `tsconfig-orphans:check` and the lock checks ([open point 4](#open-points)); `migrations-contract:check` follows D9.
+This includes `lint`, `typecheck`, `typecheck:reference`, `ts-major`, `import-boundary`, `tsconfig-orphans:check` and the lock checks; `migrations-contract:check` follows D9.
 `wrangler-migrations:check` keeps validating every remaining Wrangler configuration, and the Kit still requires at least one.
-From tranche 2, a Product passes with none only when every Kit App that ships a Wrangler configuration at the inherited commit is omitted.
+A Product passes with no Wrangler configuration only when every Kit App that ships one at the inherited commit is omitted.
 `better-auth:check` keeps inventorying the Product's own Better Auth compositions ([ADR-0025](./0025-request-authorization-snapshot.md) D4), so omitting both API Apps cannot empty its proof for a Product that mounts Better Auth.
 
 ### D7 — Tooling self-tests
@@ -157,16 +157,16 @@ From tranche 2, a Product passes with none only when every Kit App that ships a 
 A self-test that runs in a Product ([ADR-0024](./0024-root-single-quality-gate.md) D5) reads no file of an omittable App and runs no module installed under one.
 Fixture sources come from the inherited commit or from synthetic fixtures.
 Installed tools and modules come from locked dependencies that the root manifest or a Package declares, never an omittable App.
-Tranche 1 declares Wrangler in the root manifest, at the range the Kit Worker Apps use, as the tooling Wrangler.
+The root manifest declares the tooling Wrangler at the range the Kit Worker Apps use.
 No self-test is skipped because of an omission.
 
-| Self-test                                  | Omittable input today                                                                                           | Change                                                                                                                                                    |
-| ------------------------------------------ | --------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `test:root-gate-better-auth:*`             | `starter-api` migrations; modules linked from `starter-api`                                                     | Tranche 1: SQL synced from the catalog's current `source_root` into a temporary App; modules from declared providers ([open point 2](#open-points))       |
-| `test:create-product-preflight`            | `mcp-example` sources and the modules linked from it                                                            | Tranche 1: sources from the inherited commit, which its preflight part already checks out; modules from declared providers ([open point 1](#open-points)) |
-| `test:cf-builds`                           | Wrangler installed under `example-api`, with a root fallback                                                    | Tranche 1: the tooling Wrangler                                                                                                                           |
-| `test:kit-schema-sync`                     | `example-api` SQL, a refusal target derived from the SQL directory, `example-web` and `mcp-example` directories | Tranche 0: SQL from the source, and every refusal case on fixture directories                                                                             |
-| `test:root-gate`, `test:product-root-gate` | `example-api` modules                                                                                           | Tranche 2: modules from declared providers                                                                                                                |
+| Self-test                                  | Current inputs                                                                                            |
+| ------------------------------------------ | --------------------------------------------------------------------------------------------------------- |
+| `test:root-gate-better-auth:*`             | SQL synced from the catalog's current `source_root` into a temporary App; modules from declared providers |
+| `test:create-product-preflight`            | Sources from the inherited commit; modules from declared providers                                        |
+| `test:cf-builds`                           | The tooling Wrangler                                                                                      |
+| `test:kit-schema-sync`                     | SQL from the source; refusal cases on fixture directories                                                 |
+| `test:root-gate`, `test:product-root-gate` | Modules from declared providers                                                                           |
 
 `scripts/kit/select-tooling.ts` adds the declaration to the Product files that run the Tooling lane.
 
@@ -182,23 +182,22 @@ It prunes only when `MERGE_HEAD` names that tip; if Git opened no merge, it stop
 Pruning removes the tracked and conflicted entries under omitted prefixes from the index and the worktree, and leaves ignored content in place.
 A modify/delete or add conflict there resolves to the deletion, and a file the tip adds there is not kept.
 With a declaration, `kit-upgrade` merges without rename detection, so a Product's own copy of an omitted App never receives that App's upstream edits; a Kit rename that crosses an omitted prefix, into it or out of it, stops the upgrade.
-If unmerged paths remain elsewhere, it stops for manual resolution with the omitted prefixes already pruned. If `bun.lock` is the only remaining conflict and the Product has an omission declaration, it first attempts the automatic resolution in [open point 4](#open-points).
+If unmerged paths remain elsewhere, it stops for manual resolution with the omitted prefixes already pruned. If `bun.lock` is the only remaining conflict and the Product has an omission declaration, it first attempts the automatic resolution in [Supporting rules](#supporting-rules).
 The other steps are unchanged and omission-aware: `LICENSE` restore, marker, frozen install, `lock-ranges:check`, commit, Dependabot refresh and the final `zero-edit`.
 `--check` reports pending upstream changes under omitted prefixes as pruned on merge.
 A manual upgrade that keeps a pruned file fails the final zero-edit and the loader as declared omitted but present.
 A Kit App that the tip adds is carried until the Product declares it.
 
-### D9 — Kit SQL leaves `example-api` (tranche 0)
+### D9 — Kit SQL source
 
-The Kit SQL source moves to `packages/db/kit-schema/`.
-Every catalogued file is copied there byte for byte under its current name, and the catalog's `source_root` names that directory, so every module `id` and `kitSha256` stays the same ([ADR-0008](./0008-kit-schema-identity-product-compose.md) D2).
+The Kit SQL source is `packages/db/kit-schema/`; the catalog's `source_root` names that directory. Module `id` and `kitSha256` define identity ([ADR-0008](./0008-kit-schema-identity-product-compose.md) D2).
 The directory is a source, never a journal: it is not named `migrations`, and `wrangler-migrations:check` keeps refusing any Wrangler `migrations_dir` under `packages/`.
 It is Package data outside the three namespaced trees of [ADR-0009](./0009-kit-namespace-polarity-inheritance-marker.md) D1, and `packages/` is already Kit-owned.
-`@kit/db` exposes the directory to Package tests, which stop reading `apps/`.
+`@kit/db` exposes the directory to Package tests, which do not read `apps/`.
 
 Why `packages/db`:
 
-- a Package never depends on an App (GLOSSARY, [ADR-0001](./0001-primary-axis-packages-compose-apps.md)), yet tests of `@kit/auth`, `@kit/flows`, `@kit/mcp`, `@kit/notifications` and `@kit/tasks` read the App today;
+- a Package never depends on an App (GLOSSARY, [ADR-0001](./0001-primary-axis-packages-compose-apps.md));
 - `@kit/db` is the persistence kernel ([ADR-0012](./0012-kernel-persistence-request-context.md)) and already a dependency of those Packages, as a development dependency for `@kit/mcp`;
 - the source then ships with the Packages, which no Product omits and extraction keeps;
 - one directory keeps the single catalog `source_root` of ADR-0008.
@@ -213,10 +212,10 @@ A catalogued module keeps the grandfather pin and the `released=` evidence it ha
 Kit mode judges release evidence against the applying Kit journal and the Kit's deployment history.
 Product mode replays the source chain and verifies the inherited bytes and markers; as for a Kit App journal today, it does not judge a Kit release against the Product's deployment refs.
 A new Kit contract is judged on the journal that applies it, which is `example-api`'s in the Kit.
-Tranche 0 proves that the current catalog, including `0015` (grandfathered) and `0019` (released), passes unchanged in the Kit and in a Product fixture without `example-api`.
+The catalog, including `0015` (grandfathered) and `0019` (released), must pass unchanged in the Kit and in a Product fixture without `example-api`.
 
 A Kit check refuses a literal path into a Kit App in Package source and test code, so a Package test cannot quietly start reading an omittable App again.
-Tranche 0 makes the existing mock-only App paths in Package tests synthetic.
+Mock-only App paths in Package tests are synthetic.
 A path built at runtime escapes that check; it then fails loudly in a Product that omits the App.
 
 ### D10 — Kit self-proof
