@@ -27,7 +27,7 @@ supersedes_notes: >
 Contrat accepté le 2026-10-22 : un Workflow par Delivery, admission sous 24 h. L’App compose User/email et Slack (User et Organization destination), pas Organization/email.
 Les [preuves](../../testing/ownership.md#notifications-email-delivery-owner) ne prouvent pas un déploiement. La configuration demo retries/DLQ de D2 reste une cible, absente du `wrangler.toml` actuel.
 
-Mickael a [explicitement accepté le 2026-11-06](https://github.com/Roxabi/roxabi-boilerplate-cf/issues/480#issuecomment-6685989031) l’amendement de D6 pour E5 : décodage strict des enveloppes natives observées et neutralisation du backoff implicite. Le minimum `retryAfterSeconds`, les cinq retries, les trois steps, le Durable owner unique et l’horizon d’admission de 24 h restent inchangés; les preuves et la revue indépendante restent requises.
+L’amendement de D6 pour E5 impose le décodage strict des enveloppes natives observées et la neutralisation du backoff implicite. Le minimum `retryAfterSeconds`, les cinq retries, les trois steps, le Durable owner unique et l’horizon d’admission de 24 h restent inchangés; les preuves et la revue indépendante restent requises.
 
 ## Contexte
 
