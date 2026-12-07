@@ -186,10 +186,8 @@ exec git "$@"
     const opts = { cwd: dir, env: gitEnv }
     const blob = run('git', ['hash-object', '-w', '--stdin'], { ...opts, stdin: 'ordinary file\n' })
     assert.equal(blob.code, 0, blob.stderr)
-    const input = Buffer.from(
-      `100644 ${blob.stdout.trim()}\tpackages/demo/src/a\x80.ts\0`,
-      'latin1',
-    )
+    const name = 'packages/demo/src/a\x80.ts\0'
+    const input = Buffer.from(`100644 ${blob.stdout.trim()}\t${name}`, 'latin1')
     const update = spawnSync('git', ['update-index', '-z', '--index-info'], { ...opts, input })
     assert.equal(update.status, 0, update.stderr.toString())
     git(
