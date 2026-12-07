@@ -1,10 +1,9 @@
-import { Field, FieldError, FieldLabel, PasswordInput } from '@kit/ui'
+import { Field, FieldError, PasswordInput } from '@kit/ui'
 import type { ReactNode } from 'react'
 
 export function PasswordField({
   name,
   label,
-  labelSuffix,
   autoComplete,
   value,
   onBlur,
@@ -16,7 +15,6 @@ export function PasswordField({
 }: {
   name: string
   label: ReactNode
-  labelSuffix?: ReactNode
   autoComplete: 'current-password' | 'new-password'
   value: string
   onBlur: () => void
@@ -28,17 +26,9 @@ export function PasswordField({
 }) {
   const invalid = Boolean(error)
   const errId = `${name}-error`
-  const fieldLabel = <FieldLabel htmlFor={name}>{label}</FieldLabel>
   return (
     <Field data-invalid={markFieldInvalid && invalid ? true : undefined}>
-      {labelSuffix ? (
-        <div className="flex items-center gap-2">
-          {fieldLabel}
-          {labelSuffix}
-        </div>
-      ) : (
-        fieldLabel
-      )}
+      {label}
       <PasswordInput
         id={name}
         name={name}

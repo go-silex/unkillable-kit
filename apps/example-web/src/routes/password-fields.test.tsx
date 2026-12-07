@@ -18,6 +18,16 @@ const unauthenticated = new ApiError(401, {
   requestId: 'r',
 })
 
+async function renderRoute(path: string, queryClient = createTestQueryClient()) {
+  const router = createTestRouter(routeTree, path, queryClient)
+  await router.load()
+  const { container } = renderWithAppProviders(<RouterProvider router={router} />, { queryClient })
+  await waitFor(() => expect(container.querySelector('input[name="password"]')).toBeInTheDocument())
+  return container
+}
+
+const sample = '12345678'
+
 describe('password route fields', () => {
   beforeEach(() => {
     vi.mocked(apiFetch)
@@ -38,18 +48,9 @@ describe('password route fields', () => {
       if (path === '/api/auth/sign-in/email') throw unauthenticated
       return prior(path, init)
     })
-    const queryClient = createTestQueryClient()
-    const router = createTestRouter(routeTree, '/login', queryClient)
-    await router.load()
-    const { container } = renderWithAppProviders(<RouterProvider router={router} />, {
-      queryClient,
-    })
-    await waitFor(() =>
-      expect(container.querySelector('input[name="password"]')).toBeInTheDocument(),
-    )
+    const container = await renderRoute('/login')
     const email = container.querySelector<HTMLInputElement>('input[type="email"]')!
     const password = container.querySelector<HTMLInputElement>('input[name="password"]')!
-    const sample = '12345678'
     fireEvent.change(email, { target: { value: 'person@example.com' } })
     fireEvent.change(password, { target: { value: sample } })
     fireEvent.submit(password.closest('form')!)
@@ -67,7 +68,7 @@ describe('password route fields', () => {
     it(`retries sign-up only on unauthorized profile response (${status})`, async () => {
       const fetch = vi.mocked(apiFetch)
       let signedUp = false
-      let protectedCacheAtRead: unknown = 'not read'
+      let firstRead: { cache: unknown } | undefined
       const queryClient = createTestQueryClient()
       const responseError =
         status === 401
@@ -85,27 +86,20 @@ describe('password route fields', () => {
           })
           .on('POST', '/api/auth/sign-in/email', () => ({}))
           .on('GET', '/api/me', () => {
-            if (signedUp) protectedCacheAtRead = queryClient.getQueryData(['protected'])
+            if (signedUp && !firstRead)
+              firstRead = { cache: queryClient.getQueryData(['protected']) }
             throw signedUp ? responseError : unauthenticated
           }).fetch,
       )
-      const router = createTestRouter(routeTree, '/sign-up', queryClient)
-      await router.load()
-      const { container } = renderWithAppProviders(<RouterProvider router={router} />, {
-        queryClient,
-      })
-      await waitFor(() =>
-        expect(container.querySelector('input[name="password"]')).toBeInTheDocument(),
-      )
+      const container = await renderRoute('/sign-up', queryClient)
       queryClient.setQueryData(['protected'], 'old principal')
       const input = (selector: string) => container.querySelector<HTMLInputElement>(selector)!
-      const sample = '12345678'
       fireEvent.change(input('input[autocomplete="name"]'), { target: { value: 'Person' } })
       fireEvent.change(input('input[type="email"]'), { target: { value: 'person@example.com' } })
       fireEvent.change(input('input[name="password"]'), { target: { value: sample } })
       fireEvent.change(input('input[name="confirm"]'), { target: { value: sample } })
       fireEvent.submit(input('input[name="password"]').closest('form')!)
-      await waitFor(() => expect(protectedCacheAtRead).toBeUndefined())
+      await waitFor(() => expect(firstRead).toEqual({ cache: undefined }))
       expect(fetch).toHaveBeenCalledWith(
         '/api/auth/sign-up/email',
         expect.objectContaining({
@@ -124,6 +118,9 @@ describe('password route fields', () => {
           ),
         )
       } else {
+        await screen.findByText(
+          /Internal error — try again later|Erreur interne — réessayez plus tard/,
+        )
         expect(fetch.mock.calls.some(([path]) => path === '/api/auth/sign-in/email')).toBe(false)
       }
     })
@@ -134,15 +131,7 @@ describe('password route fields', () => {
     ['/sign-up', 'new-password'],
   ] as const) {
     it(`${path} preserves password autocomplete and validation associations`, async () => {
-      const queryClient = createTestQueryClient()
-      const router = createTestRouter(routeTree, path, queryClient)
-      await router.load()
-      const { container } = renderWithAppProviders(<RouterProvider router={router} />, {
-        queryClient,
-      })
-      await waitFor(() =>
-        expect(container.querySelector('input[name="password"]')).toBeInTheDocument(),
-      )
+      const container = await renderRoute(path)
       const input = container.querySelector<HTMLInputElement>('input[name="password"]')!
       expect(input).toHaveAttribute('autocomplete', autocomplete)
       expect(input).toHaveAccessibleName()

@@ -1,4 +1,4 @@
-import { Button, FieldGroup } from '@kit/ui'
+import { Button, FieldGroup, FieldLabel } from '@kit/ui'
 import { useForm } from '@tanstack/react-form'
 import { useState } from 'react'
 import { AUTH_CHANGE_PASSWORD_PATH, changePasswordSchema } from '../password-schemas'
@@ -92,7 +92,7 @@ export function ChangePasswordForm({
           {(field) => (
             <PasswordField
               name={field.name}
-              label={copy.changePasswordCurrent}
+              label={<FieldLabel htmlFor={field.name}>{copy.changePasswordCurrent}</FieldLabel>}
               showPasswordLabel={copy.showPasswordLabel}
               hidePasswordLabel={copy.hidePasswordLabel}
               autoComplete="current-password"
@@ -108,7 +108,7 @@ export function ChangePasswordForm({
           {(field) => (
             <PasswordField
               name={field.name}
-              label={copy.changePasswordNew}
+              label={<FieldLabel htmlFor={field.name}>{copy.changePasswordNew}</FieldLabel>}
               showPasswordLabel={copy.showPasswordLabel}
               hidePasswordLabel={copy.hidePasswordLabel}
               autoComplete="new-password"
@@ -124,7 +124,7 @@ export function ChangePasswordForm({
           {(field) => (
             <PasswordField
               name={field.name}
-              label={copy.changePasswordConfirm}
+              label={<FieldLabel htmlFor={field.name}>{copy.changePasswordConfirm}</FieldLabel>}
               showPasswordLabel={copy.showPasswordLabel}
               hidePasswordLabel={copy.hidePasswordLabel}
               autoComplete="new-password"

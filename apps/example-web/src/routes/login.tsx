@@ -188,14 +188,16 @@ export function LoginPage() {
                 {(field) => (
                   <PasswordField
                     name={field.name}
-                    label={m.password}
-                    labelSuffix={
-                      <Link
-                        to="/forgot-password"
-                        className="ml-auto text-sm underline-offset-4 hover:underline"
-                      >
-                        {m.forgotPassword}
-                      </Link>
+                    label={
+                      <div className="flex items-center gap-2">
+                        <FieldLabel htmlFor={field.name}>{m.password}</FieldLabel>
+                        <Link
+                          to="/forgot-password"
+                          className="ml-auto text-sm underline-offset-4 hover:underline"
+                        >
+                          {m.forgotPassword}
+                        </Link>
+                      </div>
                     }
                     showPasswordLabel={m.showPasswordLabel}
                     hidePasswordLabel={m.hidePasswordLabel}

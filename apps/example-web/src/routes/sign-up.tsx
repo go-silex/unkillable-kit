@@ -195,7 +195,7 @@ export function SignupPage() {
               {(field) => (
                 <PasswordField
                   name={field.name}
-                  label={m.password}
+                  label={<FieldLabel htmlFor={field.name}>{m.password}</FieldLabel>}
                   showPasswordLabel={m.showPasswordLabel}
                   hidePasswordLabel={m.hidePasswordLabel}
                   autoComplete="new-password"
@@ -210,7 +210,7 @@ export function SignupPage() {
               {(field) => (
                 <PasswordField
                   name={field.name}
-                  label={m.resetPasswordConfirm}
+                  label={<FieldLabel htmlFor={field.name}>{m.resetPasswordConfirm}</FieldLabel>}
                   showPasswordLabel={m.showPasswordLabel}
                   hidePasswordLabel={m.hidePasswordLabel}
                   autoComplete="new-password"

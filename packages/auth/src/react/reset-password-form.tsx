@@ -1,4 +1,4 @@
-import { Button, FieldGroup } from '@kit/ui'
+import { Button, FieldGroup, FieldLabel } from '@kit/ui'
 import { useForm } from '@tanstack/react-form'
 import type { ReactNode } from 'react'
 import { AUTH_RESET_PASSWORD_PATH, resetPasswordSchema } from '../password-schemas'
@@ -86,7 +86,7 @@ export function ResetPasswordForm({
           {(field) => (
             <PasswordField
               name={field.name}
-              label={copy.resetPasswordNew}
+              label={<FieldLabel htmlFor={field.name}>{copy.resetPasswordNew}</FieldLabel>}
               showPasswordLabel={copy.showPasswordLabel}
               hidePasswordLabel={copy.hidePasswordLabel}
               autoComplete="new-password"
@@ -101,7 +101,7 @@ export function ResetPasswordForm({
           {(field) => (
             <PasswordField
               name={field.name}
-              label={copy.resetPasswordConfirm}
+              label={<FieldLabel htmlFor={field.name}>{copy.resetPasswordConfirm}</FieldLabel>}
               showPasswordLabel={copy.showPasswordLabel}
               hidePasswordLabel={copy.hidePasswordLabel}
               autoComplete="new-password"
