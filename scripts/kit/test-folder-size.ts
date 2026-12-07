@@ -104,6 +104,13 @@ suite('CP-FOLDER-SIZE matrix', (tmp, test) => {
   run('missing packages/ → 1', missing, 1, /not found/)
   run('missing packages/ + disable → 0', missing, 0, undefined, { QG_FOLDER_SIZE_DISABLE: '1' })
 
+  test('environment folder cap applies without qg.conf', () => {
+    const tree = make('env-folder-cap')
+    plant(tree, UI, 3)
+    expectExit(gate(tree, 'check_folder_size.ts'), 0)
+    expectExit(gate(tree, 'check_folder_size.ts', { QG_FOLDER_MAX: '2' }), 1, /3 files \(max 2\)/)
+  })
+
   test('exact folder limits pass; default cap rejects 41', () => {
     const tree = make('exact-folder-cap')
     plant(tree, UI, 41)

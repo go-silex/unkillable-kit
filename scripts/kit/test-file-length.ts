@@ -206,11 +206,17 @@ suite('CP-FILE-LENGTH matrix', (tmp, test) => {
   })
   const sentinel = make('sentinel')
   kit(sentinel)
-  plant(sentinel, 'apps/acme-web/src/ok.tsx', 5)
+  plant(sentinel, 'apps/acme-web/src/ok.tsx', 4)
   const marker = join(sentinel, '.qg-harness')
   write(marker, '')
   run('QG_FILE_MAX with sentinel → 0', sentinel, 0, undefined, 'tree', {
     QG_FILE_MAX: '99999',
+    QG_FILE_HARNESS_SENTINEL: marker,
+  })
+
+  run('default file cap without qg.conf → 0', sentinel, 0)
+  run('environment file cap without qg.conf → 1', sentinel, 1, /4 lines \(max 3\)/, 'tree', {
+    QG_FILE_MAX: '3',
     QG_FILE_HARNESS_SENTINEL: marker,
   })
 

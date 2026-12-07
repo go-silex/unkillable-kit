@@ -608,7 +608,6 @@ const scannerFiles = [
   'check_folder_size.ts',
   'check_lib.ts',
   'product_exempt.ts',
-  'lib/checkout-ls-files.ts',
 ]
 
 function writeManifest(fixture: string, fixtureScripts: Record<string, string>) {
