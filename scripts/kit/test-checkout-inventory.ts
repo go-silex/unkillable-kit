@@ -143,7 +143,7 @@ exec git "$@"
       fakeGit,
       `#!/bin/sh
 case " $* " in
-  *" --stage "*) bun -e 'const {writeSync}=require("node:fs"); const b=Buffer.from(("H 100644 123 0\\toutside\\0").repeat(2048)); for(let i=0;i<32;i++) for(let n=0;n<b.length;) n+=writeSync(1,b,n,b.length-n)' ;;
+  *" --stage "*) bun -e 'const {writeSync}=require("node:fs"); const b=Buffer.from(("H 100644 123 0\\toutside\\0").repeat(2048)); for(let i=0;i<1500;i++) for(let n=0;n<b.length;) n+=writeSync(1,b,n,b.length-n)' ;;
 esac
 exec git "$@"
 `,

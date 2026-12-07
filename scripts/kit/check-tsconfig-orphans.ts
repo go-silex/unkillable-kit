@@ -59,11 +59,11 @@
  * Override: TSCONFIG_ORPHANS_ROOT (throwaway trees in the self-test).
  */
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
-import { basename, join, relative, resolve, sep } from 'node:path'
-import { API } from 'typescript/unstable/async'
+import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import {
   type CheckoutEntry,
   checkoutInventory,
+  checkoutWorkingPaths,
   isLiveRegularFile,
 } from './lib/checkout-ls-files.ts'
 
@@ -143,13 +143,7 @@ async function gitFiles(pathspecs: string[], untracked: boolean): Promise<string
   if (cached) return cached
   let entries: CheckoutEntry[]
   try {
-    const shape =
-      pathspecs === WORKSPACE_MANIFEST_PATHSPECS ? WORKSPACE_MANIFEST : WORKSPACE_TSCONFIG
-    entries = await checkoutInventory(ROOT, {
-      untracked,
-      pathspecs,
-      include: pathspecs === TS_PATHSPECS ? undefined : (path) => shape.test(path),
-    })
+    entries = await checkoutInventory(ROOT, { untracked, pathspecs })
   } catch (error) {
     fail(`git ls-files failed in ${ROOT}`, (error as Error).message)
   }
@@ -162,7 +156,9 @@ async function gitFiles(pathspecs: string[], untracked: boolean): Promise<string
 }
 /** Workspace roots that own their sources: the ones carrying a manifest. */
 async function manifestWorkspaces(): Promise<Set<string>> {
-  const manifests = await gitFiles(WORKSPACE_MANIFEST_PATHSPECS, true)
+  const manifests = (await gitFiles(WORKSPACE_MANIFEST_PATHSPECS, true)).filter((path) =>
+    WORKSPACE_MANIFEST.test(path),
+  )
   return new Set(manifests.map((path) => path.slice(0, -'/package.json'.length)))
 }
 /** Tracked TS files, sources owned by a real workspace removed. */
@@ -173,45 +169,34 @@ async function candidates(): Promise<string[]> {
     return workspace === undefined || !owned.has(workspace)
   })
 }
-function addProjectFiles(covered: Set<string>, paths: readonly string[]) {
-  for (const path of paths) {
-    const rel = relative(ROOT, path).split(sep).join('/')
-    if (rel.length > 0 && !rel.startsWith('..')) covered.add(rel)
-  }
-}
 
 /**
  * Files a project actually opens, as ROOT-relative posix paths.
  * List compiler inputs without repeating the separate semantic typecheck.
  * An unloadable workspace project cannot contribute coverage.
  */
-async function projectFiles(project: string): Promise<Set<string>> {
+function projectFiles(project: string): Set<string> {
   const tsc = join(KIT_ROOT, 'node_modules', '.bin', 'tsc')
   if (!existsSync(tsc)) fail(`missing ${relative(KIT_ROOT, tsc)}`, 'Fix: bun install')
-  const api = new API({ cwd: ROOT })
+  const run = Bun.spawnSync(
+    [tsc, '-p', join(ROOT, project), '--noEmit', '--listFilesOnly', '--pretty', 'false'],
+    { cwd: ROOT, stdout: 'pipe', stderr: 'pipe' },
+  )
+  const stdout = run.stdout.toString()
   const covered = new Set<string>()
-  let diagnostics = 0
-  let loadFailure: string | undefined
-  try {
-    const config = join(ROOT, project)
-    const snapshot = await api.updateSnapshot({ openProjects: [config] })
-    const loaded = snapshot.getProject(config)
-    if (loaded) {
-      addProjectFiles(covered, await loaded.program.getSourceFileNames())
-      diagnostics =
-        (await loaded.program.getConfigFileParsingDiagnostics()).length +
-        (await loaded.program.getProgramDiagnostics()).length
-    }
-    await snapshot.dispose()
-  } catch (error) {
-    loadFailure = error instanceof Error ? error.message : String(error)
-  } finally {
-    await api.close()
+  for (const line of stdout.split('\n')) {
+    const path = line.trim()
+    // A listed file exists; a diagnostic line ("file.ts(1,2): error TS…") does not.
+    if (!(isAbsolute(path) && existsSync(path))) continue
+    const rel = relative(ROOT, path).split(sep).join('/')
+    if (rel.length > 0 && !rel.startsWith('..')) covered.add(rel)
   }
-  if (loadFailure) fail(`cannot enumerate compiler inputs for ${project}`, loadFailure)
-  if (project !== ROOT_PROJECT_REL && diagnostics) return new Set()
+  if (project !== ROOT_PROJECT_REL && run.exitCode !== 0) return new Set()
   if (project === ROOT_PROJECT_REL && covered.size === 0)
-    fail(`tsc listed no file for ${project}`, `Fix: repair ${project} so the project loads`)
+    fail(
+      `tsc listed no file for ${project} (exit ${run.exitCode})`,
+      `${stdout.trim() || run.stderr.toString().trim()}\nFix: repair ${project} so the project loads`,
+    )
   return covered
 }
 /** An effective noCheck, including one inherited through extends, is not typechecking. */
@@ -586,8 +571,12 @@ async function auditCitations(): Promise<{
   projects: Map<string, string>
   problems: { report: string; fix: string }[]
 }> {
-  const manifests = await gitFiles(WORKSPACE_MANIFEST_PATHSPECS, true)
-  const tsconfigs = await gitFiles(WORKSPACE_TSCONFIG_PATHSPECS, true)
+  const manifests = (await gitFiles(WORKSPACE_MANIFEST_PATHSPECS, true)).filter((path) =>
+    WORKSPACE_MANIFEST.test(path),
+  )
+  const tsconfigs = (await gitFiles(WORKSPACE_TSCONFIG_PATHSPECS, true)).filter((path) =>
+    WORKSPACE_TSCONFIG.test(path),
+  )
   const problems: { report: string; fix: string }[] = []
   let audited = 0
   const projects = new Map<string, string>()
@@ -626,9 +615,20 @@ async function auditCitations(): Promise<{
   return { audited, projects, problems }
 }
 
+async function checkFilenameFraming() {
+  let unsafe: string | undefined
+  try {
+    unsafe = (await checkoutWorkingPaths(ROOT)).find((path) => /[\r\n]/.test(path))
+  } catch (error) {
+    fail(`git ls-files failed in ${ROOT}`, (error as Error).message)
+  }
+  if (unsafe) fail(`path contains CR or LF: ${JSON.stringify(unsafe)}`)
+}
+
 async function main(): Promise<void> {
   const started = performance.now()
   console.log(`tsconfig-orphans — root=${ROOT}`)
+  await checkFilenameFraming()
 
   const tracked = await candidates()
   const citations = await auditCitations()

@@ -2,7 +2,7 @@
 import { spawnSync } from 'node:child_process'
 import { lstatSync, statSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { checkoutGuard } from './checkout-integrity.ts'
+import { checkoutGuard, inspectSubmodules, workingPaths } from './checkout-integrity.ts'
 
 export function stagedDiff(stdin: 'ignore' | 'inherit') {
   return spawnSync('git', ['diff', '--cached', '--name-only', '--diff-filter=ACMR', '-z'], {
@@ -22,10 +22,7 @@ export function* rawRecords(output: Buffer): Generator<Buffer> {
 }
 
 export type CheckoutLsFilesOptions = {
-  /**
-   * When true, include `--others --exclude-standard`.
-   * Pass `{ excludePerDirectory: '.gitignore' }` for banlist's narrower ignore rules.
-   */
+  /** Include non-ignored untracked paths; the object selects a per-directory ignore file. */
   untracked?: boolean | { excludePerDirectory: string }
   /** Optional pathspecs after `--`. */
   pathspecs?: readonly string[]
@@ -36,12 +33,10 @@ export type CheckoutLsFilesOptions = {
 }
 
 function headTreeExists(root: string, git: string, env: NodeJS.ProcessEnv): boolean {
-  const result = spawnSync(git, ['rev-parse', '--verify', '--quiet', 'HEAD^{tree}'], {
-    cwd: root,
-    env,
-    encoding: 'utf8',
-  })
-  return result.status === 0
+  return (
+    spawnSync(git, ['rev-parse', '--verify', '--quiet', 'HEAD^{tree}'], { cwd: root, env })
+      .status === 0
+  )
 }
 
 function listingArgs(options: CheckoutLsFilesOptions, head: boolean): string[] {
@@ -116,20 +111,10 @@ function diskType(root: string, path: string): CheckoutEntry['type'] {
 /** Historical replacements must not be mistaken for live overlay entries. */
 export function isOverlayLive(entry: CheckoutEntry): boolean {
   if (entry.type === 'missing') return false
-  if (
-    entry.type === 'directory' &&
-    entry.headMode &&
-    entry.headMode !== '160000' &&
-    !entry.indexModes.includes('160000')
-  )
-    return false
-  if (
-    entry.type === 'symlink' &&
-    entry.headMode &&
-    entry.headMode !== '120000' &&
-    !entry.listedWithoutHead
-  )
-    return false
+  if (entry.type === 'directory' && entry.headMode && entry.headMode !== '160000')
+    return entry.indexModes.includes('160000')
+  if (entry.type === 'symlink' && entry.headMode && entry.headMode !== '120000')
+    return entry.listedWithoutHead
   return true
 }
 
@@ -155,6 +140,17 @@ export function checkoutListedPaths(
   const git = options.git ?? 'git'
   const args = listingArgs(options, headTreeExists(root, git, env))
   return records(gitOutput(root, git, env, args), false)
+}
+/** Enumerate the index and non-ignored untracked paths without HEAD or disk probing. */
+export function checkoutWorkingPaths(root: string, env: NodeJS.ProcessEnv = process.env) {
+  const git = 'git'
+  return workingPaths(
+    root,
+    git,
+    env,
+    (dir, e) => records(gitOutput(dir, git, e, listingArgs({ untracked: true }, false)), false),
+    (dir, e, guard) => inspectModes(dir, git, e, guard, false),
+  )
 }
 
 function retainMode(
@@ -183,6 +179,7 @@ function guardRecord(guard: (record: Buffer) => void, record: Buffer): unknown {
 async function readModes(
   stream: ReadableStream<Uint8Array>,
   selected: Set<string>,
+  tagged: boolean,
   guard?: (record: Buffer) => void,
 ) {
   const modes = new Map<string, string[]>()
@@ -195,14 +192,12 @@ async function readModes(
       const part = bytes.subarray(start, end)
       const record = pending ? Buffer.concat([pending, part]) : part
       if (guard && !problem) problem = guardRecord(guard, record)
-      retainMode(record.toString(), selected, modes, Boolean(guard))
+      retainMode(record.toString(), selected, modes, tagged)
       pending = undefined
       start = end + 1
     }
-    if (start < bytes.length) {
-      const part = bytes.subarray(start)
-      pending = pending ? Buffer.concat([pending, part]) : part
-    }
+    if (start < bytes.length)
+      pending = pending ? Buffer.concat([pending, bytes.subarray(start)]) : bytes.subarray(start)
   }
   return { modes, unterminated: Boolean(pending?.length), problem }
 }
@@ -217,24 +212,19 @@ async function streamModes(
   strict: boolean,
   guard?: (record: Buffer) => void,
 ): Promise<Map<string, string[]>> {
+  const stdio = { stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' } as const
   let proc: ReturnType<typeof Bun.spawn<'ignore', 'pipe', 'pipe'>>
   try {
     proc = Bun.spawn(
       [git, '-c', 'core.fsmonitor=false', '-c', 'core.untrackedCache=false', ...args],
-      {
-        cwd: root,
-        env,
-        stdin: 'ignore',
-        stdout: 'pipe',
-        stderr: 'pipe',
-      },
+      { cwd: root, env, ...stdio },
     )
   } catch (error) {
     throw new CheckoutGitError(`git ${args.join(' ')} failed in ${root}: ${error}`)
   }
   const stderr = new Response(proc.stderr).text()
   const [{ modes, unterminated, problem }, status, error] = await Promise.all([
-    readModes(proc.stdout, selected, guard),
+    readModes(proc.stdout, selected, args.includes('--stage'), guard),
     proc.exited,
     stderr,
   ])
@@ -243,6 +233,20 @@ async function streamModes(
   if (unterminated) throw new Error('unterminated path in Git inventory')
   if (problem) throw problem
   return modes
+}
+async function inspectModes(
+  root: string,
+  git: string,
+  env: NodeJS.ProcessEnv,
+  guard: ReturnType<typeof checkoutGuard>,
+  strict: boolean,
+) {
+  const selected = new Set<string>()
+  const read = (args: string[], inspect: (record: Buffer) => void) =>
+    streamModes(root, git, env, args, selected, strict, inspect)
+  if (headTreeExists(root, git, env))
+    await read(['-C', root, 'ls-tree', '-r', '-z', 'HEAD'], guard.inspectHead)
+  await read(['-C', root, 'ls-files', '-v', '--stage', '-z'], guard.inspect)
 }
 
 /** Enumerate the scoped HEAD/index/untracked union and classify its live objects. */
@@ -259,10 +263,18 @@ export async function checkoutInventory(
   const paths = list(listingArgs(options, headExists)).filter(options.include ?? (() => true))
   const selected = new Set(paths)
   const withoutHead = headExists ? new Set(list(listingArgs(options, false))) : selected
-  const head = headExists
-    ? await streamModes(root, git, env, ['ls-tree', '-r', '-z', 'HEAD'], selected, strict)
-    : new Map<string, string[]>()
   const guard = checkoutGuard(root, git, env)
+  const head = headExists
+    ? await streamModes(
+        root,
+        git,
+        env,
+        ['ls-tree', '-r', '-z', 'HEAD'],
+        selected,
+        strict,
+        guard.inspectHead,
+      )
+    : new Map<string, string[]>()
   const index = await streamModes(
     root,
     git,
@@ -270,16 +282,16 @@ export async function checkoutInventory(
     ['ls-files', '-v', '--stage', '-z'],
     selected,
     strict,
-    guard,
+    guard.inspect,
   )
-  return [...new Set(paths)].filter(Boolean).map((path) => {
-    const type = diskType(root, path)
-    return {
-      path,
-      headMode: head.get(path)?.at(-1),
-      indexModes: index.get(path) ?? [],
-      listedWithoutHead: withoutHead.has(path),
-      type,
-    }
-  })
+  await inspectSubmodules(guard.submodules, git, env, (dir, childEnv, childGuard) =>
+    inspectModes(dir, git, childEnv, childGuard, strict),
+  )
+  return [...new Set(paths)].filter(Boolean).map((path) => ({
+    path,
+    headMode: head.get(path)?.at(-1),
+    indexModes: index.get(path) ?? [],
+    listedWithoutHead: withoutHead.has(path),
+    type: diskType(root, path),
+  }))
 }

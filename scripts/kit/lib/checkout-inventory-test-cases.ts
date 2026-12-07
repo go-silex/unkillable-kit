@@ -9,6 +9,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { checkCompilerParity, checkFraming } from './checkout-compiler-test-cases'
 import { createGateLaunch } from './gate-launch'
 import { type createSuite, run } from './self-test'
 
@@ -22,6 +23,7 @@ const scanners = [
 type Context = {
   suite: ReturnType<typeof createSuite>
   dir: string
+  env: NodeJS.ProcessEnv
   git: (...args: string[]) => void
   commit: () => void
   scan: (
@@ -121,8 +123,84 @@ function checkSparse(c: Context) {
   assert.equal(existsSync(join(c.dir, link)), false)
   refusesAll(c, 'sparse checkout', /sparse/i)
   refusesAll(c, 'sparse checkout with alternate index', /sparse/i, { GIT_INDEX_FILE: alternate })
+  refusesAll(c, 'sparse checkout despite inherited config override', /sparse/i, {
+    GIT_INDEX_FILE: alternate,
+    GIT_CONFIG: '/dev/null',
+    GIT_CONFIG_COUNT: '1',
+    GIT_CONFIG_KEY_0: 'core.sparseCheckout',
+    GIT_CONFIG_VALUE_0: 'false',
+  })
   c.git('sparse-checkout', 'disable')
   c.git('rm', '-q', '--', link)
+  c.commit()
+}
+
+function checkSubmodules(c: Context) {
+  const source = join(dirname(c.dir), 'submodule-source')
+  mkdirSync(join(source, 'src'), { recursive: true })
+  writeFileSync(join(source, 'src/input.ts'), 'export {}\n')
+  const childGit = (dir: string, ...args: string[]) => {
+    const result = run('git', ['-C', dir, ...args], { env: c.env })
+    assert.equal(result.code, 0, result.stderr)
+  }
+  childGit(source, 'init', '-q')
+  childGit(source, 'add', '-A')
+  childGit(
+    source,
+    '-c',
+    'user.name=fixture',
+    '-c',
+    'user.email=fixture@example.com',
+    'commit',
+    '-qm',
+    'seed',
+  )
+  const module = 'packages/core/vendor'
+  c.git('-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', source, module)
+  c.commit()
+  const child = join(c.dir, module)
+  childGit(child, 'sparse-checkout', 'set', '--no-cone', '/missing/')
+  refusesAll(c, 'sparse checkout inside a submodule', /sparse/i)
+  childGit(child, 'sparse-checkout', 'disable')
+  childGit(child, 'update-index', '--assume-unchanged', '--', 'src/input.ts')
+  rmSync(join(child, 'src/input.ts'))
+  refusesAll(c, 'assume-unchanged missing submodule child', /assume.unchanged/i)
+  childGit(child, 'update-index', '--no-assume-unchanged', '--', 'src/input.ts')
+  childGit(child, 'checkout', '--', 'src/input.ts')
+  c.git('update-index', '--force-remove', '--', module)
+  childGit(child, 'update-index', '--assume-unchanged', '--', 'src/input.ts')
+  rmSync(join(child, 'src/input.ts'))
+  refusesAll(c, 'hidden child in a HEAD-held submodule', /assume.unchanged/i)
+  childGit(child, 'update-index', '--no-assume-unchanged', '--', 'src/input.ts')
+  childGit(child, 'checkout', '--', 'src/input.ts')
+  c.git('reset', '-q', 'HEAD', '--', module)
+  for (const [name, tracked] of [
+    ['tracked\n.js', true],
+    ['untracked\n.ts', false],
+  ] as const) {
+    const path = join(child, 'src', name)
+    writeFileSync(path, 'export {}\n')
+    if (tracked) childGit(child, 'add', '--', `src/${name}`)
+    c.suite.test(
+      `compiler framing refuses ${tracked ? 'tracked' : 'untracked'} submodule path`,
+      () => {
+        const result = c.scan('check-tsconfig-orphans.ts', 'TSCONFIG_ORPHANS_ROOT')
+        assert.equal(result.code, 2, result.stdout)
+        assert.match(result.stdout, /path contains CR or LF/)
+      },
+    )
+    if (tracked) childGit(child, 'rm', '-q', '-f', '--', `src/${name}`)
+    else rmSync(path)
+  }
+  childGit(child, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', source, 'nested')
+  const nested = join(child, 'nested')
+  childGit(nested, 'update-index', '--skip-worktree', '--', 'src/input.ts')
+  rmSync(join(nested, 'src/input.ts'))
+  refusesAll(c, 'skip-worktree in a nested submodule', /skip.worktree/i)
+  childGit(nested, 'update-index', '--no-skip-worktree', '--', 'src/input.ts')
+  childGit(nested, 'checkout', '--', 'src/input.ts')
+  childGit(child, 'rm', '-q', '-f', '--', 'nested')
+  c.git('rm', '-q', '-f', '--', module)
   c.commit()
 }
 
@@ -164,72 +242,6 @@ function checkManifests(c: Context) {
   c.commit()
 }
 
-function checkFraming(c: Context) {
-  const orphan = 'scripts/kit/orphan.ts'
-  writeFileSync(join(c.dir, orphan), 'export {}\n')
-  c.git('add', '--', orphan)
-  c.commit()
-  for (const [extension, tracked] of [
-    ['js', true],
-    ['ts', false],
-  ] as const) {
-    const name = `framing/prefix\n${c.dir}/${orphan}${extension === 'js' ? '\ntrailer.js' : ''}`
-    const path = join(c.dir, name)
-    mkdirSync(dirname(path), { recursive: true })
-    writeFileSync(path, 'export {}\n')
-    writeFileSync(
-      join(c.dir, 'tsconfig.json'),
-      JSON.stringify({
-        compilerOptions: { types: [], allowJs: extension === 'js' },
-        files: ['scripts/kit/covered.ts', name],
-      }),
-    )
-    c.git('add', '--', 'tsconfig.json')
-    if (tracked) c.git('add', '--', name)
-    c.suite.test(
-      `compiler framing cannot hide an orphan via ${tracked ? 'tracked' : 'untracked'} ${extension}`,
-      () => {
-        const result = c.scan('check-tsconfig-orphans.ts', 'TSCONFIG_ORPHANS_ROOT')
-        assert.equal(result.code, 1, result.stdout)
-        assert.match(result.stdout, /ORPHAN scripts\/kit\/orphan\.ts/)
-      },
-    )
-    if (tracked) c.git('rm', '-q', '--cached', '--', name)
-    rmSync(path)
-    c.git('reset', '-q', 'HEAD', '--', 'tsconfig.json')
-    c.git('checkout', '--', 'tsconfig.json')
-  }
-  c.git('rm', '-q', '--', orphan)
-  c.commit()
-  for (const control of ['\n', '\r']) {
-    const path = `scripts/kit/covered${control}name.ts`
-    writeFileSync(join(c.dir, path), 'export {}\n')
-    writeFileSync(
-      join(c.dir, 'tsconfig.json'),
-      JSON.stringify({
-        files: [path],
-        include: ['packages/**/*.ts', 'scripts/**/*.ts'],
-      }),
-    )
-    c.git('add', '--', path)
-    c.commit()
-    c.suite.test(
-      `tracked ${JSON.stringify(control)} filename is covered as one compiler input`,
-      () => {
-        const result = c.scan('check-tsconfig-orphans.ts', 'TSCONFIG_ORPHANS_ROOT')
-        assert.equal(result.code, 0, result.stdout)
-      },
-    )
-    c.git('rm', '-q', '--', path)
-    c.suite.test(`staged deletion of ${JSON.stringify(control)} filename remains safe`, () => {
-      const result = c.scan('check-tsconfig-orphans.ts', 'TSCONFIG_ORPHANS_ROOT')
-      assert.equal(result.code, 0, result.stdout)
-    })
-    c.commit()
-    c.git('checkout', '--', 'tsconfig.json')
-  }
-}
-
 /** Exercises real scanner exits, not inventory wiring. */
 export function checkInventoryRegressions(
   suite: ReturnType<typeof createSuite>,
@@ -250,10 +262,14 @@ export function checkInventoryRegressions(
       mergeOutput: true,
     })
   }
-  const c = { suite, dir, git, commit, scan }
+  const c = { suite, dir, git, commit, scan, env }
   checkFlags(c)
   checkTypes(c)
   checkSparse(c)
+  checkSubmodules(c)
   checkManifests(c)
   checkFraming(c)
+  checkCompilerParity(suite, dirname(dir), env, (tree) =>
+    scan('check-tsconfig-orphans.ts', 'TSCONFIG_ORPHANS_ROOT', {}, tree),
+  )
 }
