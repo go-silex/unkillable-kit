@@ -51,6 +51,7 @@ export function checkoutGuard(root: string, git: string, env: NodeJS.ProcessEnv)
 
 /** Apply the same guard to each initialized submodule's own index, recursively. */
 export async function inspectSubmodules(
+  checkoutRoot: string,
   roots: Set<string>,
   git: string,
   env: NodeJS.ProcessEnv,
@@ -65,12 +66,17 @@ export async function inspectSubmodules(
     delete childEnv[key]
   const visited = new Set<string>()
   for (const root of roots) {
-    const physical = realpathSync(root)
-    if (visited.has(physical)) continue
-    visited.add(physical)
-    const guard = checkoutGuard(root, git, childEnv)
-    await read(root, childEnv, guard)
-    for (const child of guard.submodules) roots.add(child)
+    try {
+      const physical = realpathSync(root)
+      if (visited.has(physical)) continue
+      visited.add(physical)
+      const guard = checkoutGuard(root, git, childEnv)
+      await read(root, childEnv, guard)
+      for (const child of guard.submodules) roots.add(child)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      throw new Error(`submodule ${JSON.stringify(relative(checkoutRoot, root))}: ${message}`)
+    }
   }
 }
 
@@ -89,7 +95,7 @@ export async function workingPaths(
   const paths = list(root, env)
   const guard = checkoutGuard(root, git, env)
   await read(root, env, guard)
-  await inspectSubmodules(guard.submodules, git, env, async (dir, childEnv, childGuard) => {
+  await inspectSubmodules(root, guard.submodules, git, env, async (dir, childEnv, childGuard) => {
     paths.push(...list(dir, childEnv).map((path) => `${relative(root, dir)}/${path}`))
     await read(dir, childEnv, childGuard)
   })

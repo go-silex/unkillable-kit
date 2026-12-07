@@ -34,12 +34,19 @@ type Context = {
   ) => ReturnType<typeof run>
 }
 
-function refusesAll(c: Context, name: string, marker: RegExp, extra: NodeJS.ProcessEnv = {}) {
+function refusesAll(
+  c: Context,
+  name: string,
+  marker: RegExp,
+  extra: NodeJS.ProcessEnv = {},
+  location?: string,
+) {
   for (const [file, variable] of scanners) {
     c.suite.test(`${file} refuses ${name}`, () => {
       const result = c.scan(file, variable, extra)
       assert.notEqual(result.code, 0, result.stdout)
       assert.match(result.stdout, marker)
+      if (location) assert.ok(result.stdout.includes(`submodule "${location}"`), result.stdout)
     })
   }
 }
@@ -160,17 +167,17 @@ function checkSubmodules(c: Context) {
   c.commit()
   const child = join(c.dir, module)
   childGit(child, 'sparse-checkout', 'set', '--no-cone', '/missing/')
-  refusesAll(c, 'sparse checkout inside a submodule', /sparse/i)
+  refusesAll(c, 'sparse checkout inside a submodule', /sparse/i, {}, module)
   childGit(child, 'sparse-checkout', 'disable')
   childGit(child, 'update-index', '--assume-unchanged', '--', 'src/input.ts')
   rmSync(join(child, 'src/input.ts'))
-  refusesAll(c, 'assume-unchanged missing submodule child', /assume.unchanged/i)
+  refusesAll(c, 'assume-unchanged missing submodule child', /assume.unchanged/i, {}, module)
   childGit(child, 'update-index', '--no-assume-unchanged', '--', 'src/input.ts')
   childGit(child, 'checkout', '--', 'src/input.ts')
   c.git('update-index', '--force-remove', '--', module)
   childGit(child, 'update-index', '--assume-unchanged', '--', 'src/input.ts')
   rmSync(join(child, 'src/input.ts'))
-  refusesAll(c, 'hidden child in a HEAD-held submodule', /assume.unchanged/i)
+  refusesAll(c, 'hidden child in a HEAD-held submodule', /assume.unchanged/i, {}, module)
   childGit(child, 'update-index', '--no-assume-unchanged', '--', 'src/input.ts')
   childGit(child, 'checkout', '--', 'src/input.ts')
   c.git('reset', '-q', 'HEAD', '--', module)
@@ -196,7 +203,7 @@ function checkSubmodules(c: Context) {
   const nested = join(child, 'nested')
   childGit(nested, 'update-index', '--skip-worktree', '--', 'src/input.ts')
   rmSync(join(nested, 'src/input.ts'))
-  refusesAll(c, 'skip-worktree in a nested submodule', /skip.worktree/i)
+  refusesAll(c, 'skip-worktree in a nested submodule', /skip.worktree/i, {}, `${module}/nested`)
   childGit(nested, 'update-index', '--no-skip-worktree', '--', 'src/input.ts')
   childGit(nested, 'checkout', '--', 'src/input.ts')
   childGit(child, 'rm', '-q', '-f', '--', 'nested')

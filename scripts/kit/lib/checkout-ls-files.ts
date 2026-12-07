@@ -284,7 +284,7 @@ export async function checkoutInventory(
     strict,
     guard.inspect,
   )
-  await inspectSubmodules(guard.submodules, git, env, (dir, childEnv, childGuard) =>
+  await inspectSubmodules(root, guard.submodules, git, env, (dir, childEnv, childGuard) =>
     inspectModes(dir, git, childEnv, childGuard, strict),
   )
   return [...new Set(paths)].filter(Boolean).map((path) => ({

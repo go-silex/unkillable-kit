@@ -4,6 +4,12 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+### Local gates
+
+- **Product action:** Disable sparse checkout and clear skip-worktree and assume-unchanged flags
+  in the checkout and initialized submodules before running local content gates. The gates refuse
+  Git-hidden entries; the TypeScript coverage gate also refuses non-ignored paths containing CR or LF.
+
 ## unkillable-kit/v0.30.0 — 2026-12-07
 
 ### Changed
@@ -23,9 +29,6 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ### Local gates
 
-- **Product action:** Disable sparse checkout and clear skip-worktree and assume-unchanged flags
-  in the checkout and initialized submodules before running local content gates. The gates refuse
-  Git-hidden entries; the TypeScript coverage gate also refuses non-ignored paths containing CR or LF.
 - Root gate join diagnostics encode artifact and filesystem text so it stays plain log text.
 - **Product action:** Drop `--self-test` invocations of the file-length and folder-size gates.
 - **Product action:** The `agents-adr:check` advisory and
