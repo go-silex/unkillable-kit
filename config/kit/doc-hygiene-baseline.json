@@ -103,10 +103,5 @@
     "overLimitLines": 6,
     "maxLineBytes": 408,
     "fileBytes": 3251
-  },
-  "docs/kit/third-party-notices.md": {
-    "overLimitLines": 2,
-    "maxLineBytes": 539,
-    "fileBytes": 4345
   }
 }
