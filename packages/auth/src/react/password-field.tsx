@@ -37,10 +37,16 @@ export function PasswordField({
       const input = inputRef.current
       if (input && input.value !== valueRef.current) input.value = valueRef.current
     }
-    const onReset = () => queueMicrotask(sync)
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const onReset = () => {
+      clearTimeout(timer)
+      // Trusted reset clicks can run microtasks before the reset default action.
+      timer = setTimeout(sync, 0)
+    }
     const form = inputRef.current?.form
     form?.addEventListener('reset', onReset)
     return () => {
+      clearTimeout(timer)
       form?.removeEventListener('reset', onReset)
     }
   }, [])

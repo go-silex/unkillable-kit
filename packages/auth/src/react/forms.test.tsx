@@ -182,6 +182,22 @@ it('restores the owner value after native reset before the next submission', asy
   expect(input.getAttribute('value')).toBeNull()
 })
 
+it('restores the owner value when reset default action follows microtasks', async () => {
+  const user = userEvent.setup()
+  const onSubmit = vi.fn()
+  render(<ControlledPasswordFixture onSubmit={onSubmit} />)
+  const input = screen.getByLabelText('Password') as HTMLInputElement
+  await user.type(input, 'x')
+  act(() => fireEvent.reset(input.form!))
+  await Promise.resolve()
+  input.value = ''
+  await waitFor(() => expect(input).toHaveValue('initialx'))
+  await user.click(screen.getByRole('button', { name: 'Submit' }))
+  expect(onSubmit).toHaveBeenCalledWith(input.value)
+  expect(onSubmit).toHaveBeenCalledWith('initialx')
+  expect(input.getAttribute('value')).toBeNull()
+})
+
 it('clears the displayed and submitted value when the owner resets its state', async () => {
   const user = userEvent.setup()
   const onSubmit = vi.fn()
