@@ -475,6 +475,19 @@ describe('CP-MCP-HTTP-OAUTH', () => {
     expect(res.headers.get('location')).not.toContain('code=')
   })
 
+  it('echoes authorize state when resource is omitted', async () => {
+    const kv = new MemoryKv()
+    const worker = createMcpWorker({ identityPort: stubIdentity(DEMO) })
+    const registered = await registerClient(worker, kv)
+    const { challenge } = await pkce()
+    const authorize = authorizationUrl(LOCAL, registered.body.client_id!, challenge, {
+      state: 'expected',
+    })
+    const response = await workerFetch(worker, kv, new Request(authorize))
+    expect(response.status).toBe(302)
+    expect(new URL(response.headers.get('location')!).searchParams.get('state')).toBe('expected')
+  })
+
   it('failed identity → 401, no token', async () => {
     const kv = new MemoryKv()
     const worker = createMcpWorker({
