@@ -2,6 +2,7 @@
 import { spawnSync } from 'node:child_process'
 import { lstatSync, statSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { checkoutGuard, inspectSubmodules } from './checkout-integrity.ts'
 
 export function stagedDiff(stdin: 'ignore' | 'inherit') {
   return spawnSync('git', ['diff', '--cached', '--name-only', '--diff-filter=ACMR', '-z'], {
@@ -21,10 +22,7 @@ export function* rawRecords(output: Buffer): Generator<Buffer> {
 }
 
 export type CheckoutLsFilesOptions = {
-  /**
-   * When true, include `--others --exclude-standard`.
-   * Pass `{ excludePerDirectory: '.gitignore' }` for banlist's narrower ignore rules.
-   */
+  /** Include non-ignored untracked paths; the object selects a per-directory ignore file. */
   untracked?: boolean | { excludePerDirectory: string }
   /** Optional pathspecs after `--`. */
   pathspecs?: readonly string[]
@@ -35,12 +33,10 @@ export type CheckoutLsFilesOptions = {
 }
 
 function headTreeExists(root: string, git: string, env: NodeJS.ProcessEnv): boolean {
-  const result = spawnSync(git, ['rev-parse', '--verify', '--quiet', 'HEAD^{tree}'], {
-    cwd: root,
-    env,
-    encoding: 'utf8',
-  })
-  return result.status === 0
+  return (
+    spawnSync(git, ['rev-parse', '--verify', '--quiet', 'HEAD^{tree}'], { cwd: root, env })
+      .status === 0
+  )
 }
 
 function listingArgs(options: CheckoutLsFilesOptions, head: boolean): string[] {
@@ -115,20 +111,10 @@ function diskType(root: string, path: string): CheckoutEntry['type'] {
 /** Historical replacements must not be mistaken for live overlay entries. */
 export function isOverlayLive(entry: CheckoutEntry): boolean {
   if (entry.type === 'missing') return false
-  if (
-    entry.type === 'directory' &&
-    entry.headMode &&
-    entry.headMode !== '160000' &&
-    !entry.indexModes.includes('160000')
-  )
-    return false
-  if (
-    entry.type === 'symlink' &&
-    entry.headMode &&
-    entry.headMode !== '120000' &&
-    !entry.listedWithoutHead
-  )
-    return false
+  if (entry.type === 'directory' && entry.headMode && entry.headMode !== '160000')
+    return entry.indexModes.includes('160000')
+  if (entry.type === 'symlink' && entry.headMode && entry.headMode !== '120000')
+    return entry.listedWithoutHead
   return true
 }
 
@@ -156,34 +142,55 @@ export function checkoutListedPaths(
   return records(gitOutput(root, git, env, args), false)
 }
 
-function retainMode(record: string, selected: Set<string>, modes: Map<string, string[]>): void {
+function retainMode(
+  bytes: Buffer,
+  selected: Set<string>,
+  modes: Map<string, string[]>,
+  tagged: boolean,
+): void {
+  if (!selected.size) return
+  const record = bytes.toString()
   const tab = record.indexOf('\t')
   if (tab === -1) return
   const path = record.slice(tab + 1)
   if (!selected.has(path)) return
   const found = modes.get(path) ?? []
-  found.push(record.slice(0, 6))
+  found.push(record.slice(tagged ? 2 : 0, tagged ? 8 : 6))
   modes.set(path, found)
 }
 
-async function readModes(stream: ReadableStream<Uint8Array>, selected: Set<string>) {
+function guardRecord(guard: (record: Buffer) => void, record: Buffer): unknown {
+  try {
+    guard(record)
+  } catch (error) {
+    return error
+  }
+}
+
+async function readModes(
+  stream: ReadableStream<Uint8Array>,
+  selected: Set<string>,
+  tagged: boolean,
+  guard?: (record: Buffer) => void,
+) {
   const modes = new Map<string, string[]>()
+  let problem: unknown
   let pending: Buffer | undefined
   for await (const chunk of stream) {
     const bytes = Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength)
     let start = 0
     for (let end = bytes.indexOf(0); end !== -1; end = bytes.indexOf(0, start)) {
       const part = bytes.subarray(start, end)
-      retainMode((pending ? Buffer.concat([pending, part]) : part).toString(), selected, modes)
+      const record = pending ? Buffer.concat([pending, part]) : part
+      if (guard && !problem) problem = guardRecord(guard, record)
+      retainMode(record, selected, modes, tagged)
       pending = undefined
       start = end + 1
     }
-    if (start < bytes.length) {
-      const part = bytes.subarray(start)
-      pending = pending ? Buffer.concat([pending, part]) : part
-    }
+    if (start < bytes.length)
+      pending = pending ? Buffer.concat([pending, bytes.subarray(start)]) : bytes.subarray(start)
   }
-  return { modes, unterminated: Boolean(pending?.length) }
+  return { modes, unterminated: Boolean(pending?.length), problem }
 }
 
 /** Stream unscoped metadata and retain only paths selected by the original listing. */
@@ -194,32 +201,43 @@ async function streamModes(
   args: string[],
   selected: Set<string>,
   strict: boolean,
+  guard?: (record: Buffer) => void,
 ): Promise<Map<string, string[]>> {
+  const stdio = { stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' } as const
   let proc: ReturnType<typeof Bun.spawn<'ignore', 'pipe', 'pipe'>>
   try {
     proc = Bun.spawn(
       [git, '-c', 'core.fsmonitor=false', '-c', 'core.untrackedCache=false', ...args],
-      {
-        cwd: root,
-        env,
-        stdin: 'ignore',
-        stdout: 'pipe',
-        stderr: 'pipe',
-      },
+      { cwd: root, env, ...stdio },
     )
   } catch (error) {
     throw new CheckoutGitError(`git ${args.join(' ')} failed in ${root}: ${error}`)
   }
   const stderr = new Response(proc.stderr).text()
-  const [{ modes, unterminated }, status, error] = await Promise.all([
-    readModes(proc.stdout, selected),
+  const [{ modes, unterminated, problem }, status, error] = await Promise.all([
+    readModes(proc.stdout, selected, args.includes('--stage'), guard),
     proc.exited,
     stderr,
   ])
   if (status !== 0 || (strict && error.length > 0))
     throw new CheckoutGitError(`git ${args.join(' ')} failed in ${root}: ${error.trim()}`)
   if (unterminated) throw new Error('unterminated path in Git inventory')
+  if (problem) throw problem
   return modes
+}
+async function inspectModes(
+  root: string,
+  git: string,
+  env: NodeJS.ProcessEnv,
+  guard: ReturnType<typeof checkoutGuard>,
+  strict: boolean,
+) {
+  const selected = new Set<string>()
+  const read = (args: string[], inspect: (record: Buffer) => void) =>
+    streamModes(root, git, env, args, selected, strict, inspect)
+  if (headTreeExists(root, git, env))
+    await read(['-C', root, 'ls-tree', '-r', '-z', 'HEAD'], guard.inspectHead)
+  await read(['-C', root, 'ls-files', '-v', '--stage', '-z'], guard.inspect)
 }
 
 /** Enumerate the scoped HEAD/index/untracked union and classify its live objects. */
@@ -236,10 +254,30 @@ export async function checkoutInventory(
   const paths = list(listingArgs(options, headExists)).filter(options.include ?? (() => true))
   const selected = new Set(paths)
   const withoutHead = headExists ? new Set(list(listingArgs(options, false))) : selected
+  const guard = checkoutGuard(root, git, env)
   const head = headExists
-    ? await streamModes(root, git, env, ['ls-tree', '-r', '-z', 'HEAD'], selected, strict)
+    ? await streamModes(
+        root,
+        git,
+        env,
+        ['ls-tree', '-r', '-z', 'HEAD'],
+        selected,
+        strict,
+        guard.inspectHead,
+      )
     : new Map<string, string[]>()
-  const index = await streamModes(root, git, env, ['ls-files', '--stage', '-z'], selected, strict)
+  const index = await streamModes(
+    root,
+    git,
+    env,
+    ['ls-files', '-v', '--stage', '-z'],
+    selected,
+    strict,
+    guard.inspect,
+  )
+  await inspectSubmodules(root, guard.submodules, git, env, (dir, childEnv, childGuard) =>
+    inspectModes(dir, git, childEnv, childGuard, strict),
+  )
   return [...new Set(paths)].filter(Boolean).map((path) => ({
     path,
     headMode: head.get(path)?.at(-1),

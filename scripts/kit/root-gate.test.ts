@@ -163,6 +163,7 @@ function withFixture(
       'lib/root-gate-receipt.ts',
       'lib/workflow-log.ts',
       'lib/checkout-ls-files.ts',
+      'lib/checkout-integrity.ts',
       'resolve-tree-identity.ts',
       'check-lock-provenance.ts',
       'check-release-age-excludes.ts',

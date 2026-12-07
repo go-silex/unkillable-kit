@@ -245,6 +245,13 @@ try {
       1,
       'config/link.ts:1: bare issue reference #12', // qualified-refs:ignore — fixture data
     )
+    git(cwd, 'add', '--', 'config/link.ts')
+    expectScan(
+      'staged replacement link is audited',
+      cwd,
+      1,
+      'config/link.ts:1: bare issue reference #12', // qualified-refs:ignore — fixture data
+    )
     git(cwd, 'rm', '-q', '--cached', '--', 'config/link.ts')
     expectScan(
       'untracked replacement link is audited',
@@ -354,18 +361,11 @@ try {
     mkdirSync(join(checkout, 'config/kit'), { recursive: true })
     copyFileSync(join(kitRoot, 'config/kit/bunfig.gates.toml'), join(checkout, gateConfig))
     copyFileSync(scanner, fixtureScanner)
-    copyFileSync(
-      join(kitRoot, 'scripts/kit/lib/bare-issue-ref.ts'),
-      join(checkout, 'scripts/kit/lib/bare-issue-ref.ts'),
-    )
-    copyFileSync(
-      join(kitRoot, 'scripts/kit/lib/checkout-ls-files.ts'),
-      join(checkout, 'scripts/kit/lib/checkout-ls-files.ts'),
-    )
-    copyFileSync(
-      join(kitRoot, 'scripts/kit/lib/kit-schema-input.ts'),
-      join(checkout, 'scripts/kit/lib/kit-schema-input.ts'),
-    )
+    const names = 'bare-issue-ref checkout-ls-files checkout-integrity kit-schema-input'.split(' ')
+    const libs = join(kitRoot, 'scripts/kit/lib')
+    for (const name of names) {
+      copyFileSync(join(libs, `${name}.ts`), join(checkout, 'scripts/kit/lib', `${name}.ts`))
+    }
     mkdirSync(cwd)
     git(cwd, 'init', '-q')
     const index = join(cwd, '.git', 'explicit-index')

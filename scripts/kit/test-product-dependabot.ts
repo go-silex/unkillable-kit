@@ -35,6 +35,7 @@ const renderer = 'scripts/kit/lib/product-dependabot.ts'
 const appPolicy = [
   'scripts/kit/lib/kit-apps.ts',
   'scripts/kit/lib/checkout-ls-files.ts',
+  'scripts/kit/lib/checkout-integrity.ts',
   'scripts/kit/lib/jsonc-strict.ts',
   'scripts/kit/resolve-tree-identity.ts',
 ]
@@ -43,7 +44,6 @@ const kit = 'go-silex/unkillable-kit'
 const product = 'example/product'
 const disabled = 'version: 2\nupdates: []\n'
 const fixtureManifest = 'packages/core/test/fixtures/dependencies/package.json'
-
 await lifecycleFixtures(
   import.meta.path,
   root,

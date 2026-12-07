@@ -430,6 +430,7 @@ try {
     'root-gate-enrollment.ts',
     'lib/kit-apps.ts',
     'lib/checkout-ls-files.ts',
+    'lib/checkout-integrity.ts',
     'lib/jsonc-strict.ts',
   ]) {
     mkdirSync(dirname(join(root, 'scripts/kit', name)), { recursive: true })

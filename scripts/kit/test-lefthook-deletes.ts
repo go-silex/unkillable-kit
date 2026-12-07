@@ -117,7 +117,6 @@ if (process.env.HOOK_SIGNAL_RELEASE) {
   while (!await Bun.file(process.env.HOOK_SIGNAL_RELEASE).exists()) await Bun.sleep(5);
 } else setInterval(() => {}, 1000);
 `
-
 function checkLengthScrub(): void {
   const checkout = join(cwd, 'length-scrub')
   const atCheckout = preCommitCheckout(checkout)
@@ -126,6 +125,7 @@ function checkLengthScrub(): void {
     'check_lib.ts',
     'product_exempt.ts',
     'lib/checkout-ls-files.ts',
+    'lib/checkout-integrity.ts',
   ]) {
     copyFileSync(join(root, 'scripts/kit', script), join(checkout, 'scripts/kit', script))
   }

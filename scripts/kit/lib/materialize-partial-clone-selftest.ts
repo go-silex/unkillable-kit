@@ -75,6 +75,7 @@ try {
     'lib/materialize-tree.ts',
     'lib/kit-apps.ts',
     'lib/checkout-ls-files.ts',
+    'lib/checkout-integrity.ts',
     'lib/omitted-lock-rows.ts',
     'resolve-tree-identity.ts',
   ])

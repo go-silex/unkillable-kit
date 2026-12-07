@@ -283,6 +283,7 @@ export function alternateIssuer(options) { return createBetterAuth(options) }
     'scripts/kit/lib/root-gate-receipt.ts',
     'scripts/kit/lib/workflow-log.ts',
     'scripts/kit/lib/checkout-ls-files.ts',
+    'scripts/kit/lib/checkout-integrity.ts',
     'scripts/kit/lib/wrangler-d1.ts',
     'scripts/kit/resolve-tree-identity.ts',
   ])

@@ -77,6 +77,7 @@ function recipe(args: string[]) {
         'lib/root-gate-receipt.ts',
         'lib/workflow-log.ts',
         'lib/checkout-ls-files.ts',
+        'lib/checkout-integrity.ts',
         'resolve-tree-identity.ts',
         ...readdirSync(join(import.meta.dirname, 'lock-provenance'))
           .filter((name) => name.endsWith('.ts'))
