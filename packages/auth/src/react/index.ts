@@ -31,6 +31,7 @@ export {
 } from './forgot-password-form'
 export type { AuthFormFetch, AuthFormNotify } from './notify'
 export { silentNotify } from './notify'
+export { PasswordField } from './password-field'
 export {
   type ResetPasswordCopy,
   ResetPasswordForm,

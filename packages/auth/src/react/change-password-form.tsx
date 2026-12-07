@@ -1,9 +1,10 @@
-import { Button, Field, FieldError, FieldGroup, FieldLabel, PasswordInput } from '@kit/ui'
+import { Button, FieldGroup, FieldLabel } from '@kit/ui'
 import { useForm } from '@tanstack/react-form'
 import { useState } from 'react'
 import { AUTH_CHANGE_PASSWORD_PATH, changePasswordSchema } from '../password-schemas'
 import { changePasswordErrorMessage } from './errors'
 import { type AuthFormFetch, type AuthFormNotify, silentNotify } from './notify'
+import { PasswordField } from './password-field'
 
 export type ChangePasswordCopy = {
   errValidation: string
@@ -88,79 +89,52 @@ export function ChangePasswordForm({
     >
       <FieldGroup>
         <form.Field name="currentPassword">
-          {(field) => {
-            const err = field.state.meta.errors[0]
-            const invalid = Boolean(err)
-            const errId = `${field.name}-error`
-            return (
-              <Field data-invalid={invalid || undefined}>
-                <FieldLabel htmlFor={field.name}>{copy.changePasswordCurrent}</FieldLabel>
-                <PasswordInput
-                  id={field.name}
-                  name={field.name}
-                  showPasswordLabel={copy.showPasswordLabel}
-                  hidePasswordLabel={copy.hidePasswordLabel}
-                  autoComplete="current-password"
-                  value={field.state.value}
-                  onBlur={field.handleBlur}
-                  onChange={(ev) => field.handleChange(ev.target.value)}
-                  aria-invalid={invalid || undefined}
-                  aria-describedby={invalid ? errId : undefined}
-                />
-                {invalid ? <FieldError id={errId}>{String(err)}</FieldError> : null}
-              </Field>
-            )
-          }}
+          {(field) => (
+            <PasswordField
+              name={field.name}
+              label={<FieldLabel htmlFor={field.name}>{copy.changePasswordCurrent}</FieldLabel>}
+              showPasswordLabel={copy.showPasswordLabel}
+              hidePasswordLabel={copy.hidePasswordLabel}
+              autoComplete="current-password"
+              value={field.state.value}
+              onBlur={field.handleBlur}
+              onChange={field.handleChange}
+              error={field.state.meta.errors[0]}
+              markFieldInvalid
+            />
+          )}
         </form.Field>
         <form.Field name="newPassword">
-          {(field) => {
-            const err = field.state.meta.errors[0]
-            const invalid = Boolean(err)
-            const errId = `${field.name}-error`
-            return (
-              <Field data-invalid={invalid || undefined}>
-                <FieldLabel htmlFor={field.name}>{copy.changePasswordNew}</FieldLabel>
-                <PasswordInput
-                  id={field.name}
-                  name={field.name}
-                  showPasswordLabel={copy.showPasswordLabel}
-                  hidePasswordLabel={copy.hidePasswordLabel}
-                  autoComplete="new-password"
-                  value={field.state.value}
-                  onBlur={field.handleBlur}
-                  onChange={(ev) => field.handleChange(ev.target.value)}
-                  aria-invalid={invalid || undefined}
-                  aria-describedby={invalid ? errId : undefined}
-                />
-                {invalid ? <FieldError id={errId}>{String(err)}</FieldError> : null}
-              </Field>
-            )
-          }}
+          {(field) => (
+            <PasswordField
+              name={field.name}
+              label={<FieldLabel htmlFor={field.name}>{copy.changePasswordNew}</FieldLabel>}
+              showPasswordLabel={copy.showPasswordLabel}
+              hidePasswordLabel={copy.hidePasswordLabel}
+              autoComplete="new-password"
+              value={field.state.value}
+              onBlur={field.handleBlur}
+              onChange={field.handleChange}
+              error={field.state.meta.errors[0]}
+              markFieldInvalid
+            />
+          )}
         </form.Field>
         <form.Field name="confirm">
-          {(field) => {
-            const err = field.state.meta.errors[0]
-            const invalid = Boolean(err)
-            const errId = `${field.name}-error`
-            return (
-              <Field data-invalid={invalid || undefined}>
-                <FieldLabel htmlFor={field.name}>{copy.changePasswordConfirm}</FieldLabel>
-                <PasswordInput
-                  id={field.name}
-                  name={field.name}
-                  showPasswordLabel={copy.showPasswordLabel}
-                  hidePasswordLabel={copy.hidePasswordLabel}
-                  autoComplete="new-password"
-                  value={field.state.value}
-                  onBlur={field.handleBlur}
-                  onChange={(ev) => field.handleChange(ev.target.value)}
-                  aria-invalid={invalid || undefined}
-                  aria-describedby={invalid ? errId : undefined}
-                />
-                {invalid ? <FieldError id={errId}>{String(err)}</FieldError> : null}
-              </Field>
-            )
-          }}
+          {(field) => (
+            <PasswordField
+              name={field.name}
+              label={<FieldLabel htmlFor={field.name}>{copy.changePasswordConfirm}</FieldLabel>}
+              showPasswordLabel={copy.showPasswordLabel}
+              hidePasswordLabel={copy.hidePasswordLabel}
+              autoComplete="new-password"
+              value={field.state.value}
+              onBlur={field.handleBlur}
+              onChange={field.handleChange}
+              error={field.state.meta.errors[0]}
+              markFieldInvalid
+            />
+          )}
         </form.Field>
       </FieldGroup>
       <label className="flex cursor-pointer items-center gap-2 text-sm">

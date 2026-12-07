@@ -1,3 +1,4 @@
+import { PasswordField } from '@kit/auth/react'
 import {
   Button,
   cn,
@@ -7,7 +8,6 @@ import {
   FieldLabel,
   Input,
   LocaleSwitcher,
-  PasswordInput,
 } from '@kit/ui'
 import { useForm } from '@tanstack/react-form'
 import { useQueryClient } from '@tanstack/react-query'
@@ -192,54 +192,34 @@ export function SignupPage() {
               }}
             </form.Field>
             <form.Field name="password">
-              {(field) => {
-                const err = field.state.meta.errors[0]
-                const errId = `${field.name}-error`
-                const invalid = Boolean(err)
-                return (
-                  <Field>
-                    <FieldLabel htmlFor={field.name}>{m.password}</FieldLabel>
-                    <PasswordInput
-                      id={field.name}
-                      name={field.name}
-                      showPasswordLabel={m.showPasswordLabel}
-                      hidePasswordLabel={m.hidePasswordLabel}
-                      autoComplete="new-password"
-                      value={field.state.value}
-                      onBlur={field.handleBlur}
-                      onChange={(e) => field.handleChange(e.target.value)}
-                      aria-invalid={invalid || undefined}
-                      aria-describedby={invalid ? errId : undefined}
-                    />
-                    {invalid ? <FieldError id={errId}>{String(err)}</FieldError> : null}
-                  </Field>
-                )
-              }}
+              {(field) => (
+                <PasswordField
+                  name={field.name}
+                  label={<FieldLabel htmlFor={field.name}>{m.password}</FieldLabel>}
+                  showPasswordLabel={m.showPasswordLabel}
+                  hidePasswordLabel={m.hidePasswordLabel}
+                  autoComplete="new-password"
+                  value={field.state.value}
+                  onBlur={field.handleBlur}
+                  onChange={field.handleChange}
+                  error={field.state.meta.errors[0]}
+                />
+              )}
             </form.Field>
             <form.Field name="confirm">
-              {(field) => {
-                const err = field.state.meta.errors[0]
-                const errId = `${field.name}-error`
-                const invalid = Boolean(err)
-                return (
-                  <Field>
-                    <FieldLabel htmlFor={field.name}>{m.resetPasswordConfirm}</FieldLabel>
-                    <PasswordInput
-                      id={field.name}
-                      name={field.name}
-                      showPasswordLabel={m.showPasswordLabel}
-                      hidePasswordLabel={m.hidePasswordLabel}
-                      autoComplete="new-password"
-                      value={field.state.value}
-                      onBlur={field.handleBlur}
-                      onChange={(e) => field.handleChange(e.target.value)}
-                      aria-invalid={invalid || undefined}
-                      aria-describedby={invalid ? errId : undefined}
-                    />
-                    {invalid ? <FieldError id={errId}>{String(err)}</FieldError> : null}
-                  </Field>
-                )
-              }}
+              {(field) => (
+                <PasswordField
+                  name={field.name}
+                  label={<FieldLabel htmlFor={field.name}>{m.resetPasswordConfirm}</FieldLabel>}
+                  showPasswordLabel={m.showPasswordLabel}
+                  hidePasswordLabel={m.hidePasswordLabel}
+                  autoComplete="new-password"
+                  value={field.state.value}
+                  onBlur={field.handleBlur}
+                  onChange={field.handleChange}
+                  error={field.state.meta.errors[0]}
+                />
+              )}
             </form.Field>
             {error ? <FieldError>{error}</FieldError> : null}
             <form.Subscribe selector={(s) => s.isSubmitting}>
