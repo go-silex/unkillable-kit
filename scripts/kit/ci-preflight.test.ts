@@ -848,7 +848,8 @@ exit 1
         }
       }
       assertGitFailure(false)
-      assertGitFailure(true)
+      // Root can remove mode-000 directories, so the cleanup fault cannot be induced for it.
+      if (process.getuid?.() !== 0) assertGitFailure(true)
     } finally {
       for (const entry of readdirSync(temp)) {
         const locked = join(temp, entry, 'locked')
@@ -954,7 +955,7 @@ function coverageReceiptStaging() {
                 ? 'Duplicate coverage receipt\n'
                 : 'Unexpected coverage receipt\n',
             )
-            assert.notEqual(staged.status, 0, inputs.join(', '))
+            assert.equal(staged.status, 1, inputs.join(', '))
           } else {
             assert.equal(staged.status, 0, staged.stderr)
             assert.deepEqual(readdirSync(target).sort(), ['root-core.json', ...expected].sort())
@@ -1011,6 +1012,52 @@ function coverageReceiptStaging() {
     }
   }
   assertStagingFailures()
+  function assertMissingLinkWithDuplicate() {
+    const fixture = mkdtempSync(join(tmpdir(), 'ci-stage-no-ln-'))
+    try {
+      const bin = join(fixture, 'bin')
+      const source = join(fixture, 'coverage-receipts')
+      const target = join(fixture, 'root-receipts')
+      mkdirSync(bin)
+      mkdirSync(source)
+      mkdirSync(target)
+      const mkdir = Bun.which('mkdir')
+      assert.ok(mkdir)
+      const bash = Bun.which('bash')
+      assert.ok(bash)
+      symlinkSync(mkdir, join(bin, 'mkdir'))
+      writeFileSync(join(source, ordinary), 'new receipt')
+      writeFileSync(join(target, ordinary), 'original receipt')
+      const duplicate = spawnSync(bash, ['-euc', stageRun], {
+        env: {
+          ...invocationEnv(),
+          RUNNER_TEMP: fixture,
+          GITHUB_RUN_ID: '123',
+          GITHUB_RUN_ATTEMPT: '1',
+        },
+        encoding: 'utf8',
+      })
+      assert.equal(duplicate.status, 1)
+      assert.equal(duplicate.stderr, 'Duplicate coverage receipt\n')
+      assert.equal(readFileSync(join(target, ordinary), 'utf8'), 'original receipt')
+      const result = spawnSync(bash, ['-euc', stageRun], {
+        env: {
+          ...invocationEnv(),
+          RUNNER_TEMP: fixture,
+          GITHUB_RUN_ID: '123',
+          GITHUB_RUN_ATTEMPT: '1',
+          PATH: bin,
+        },
+        encoding: 'utf8',
+      })
+      assert.equal(result.status, 127)
+      assert.equal(result.stderr, 'Cannot link coverage receipt\n')
+      assert.equal(readFileSync(join(target, ordinary), 'utf8'), 'original receipt')
+    } finally {
+      rmSync(fixture, { recursive: true, force: true })
+    }
+  }
+  assertMissingLinkWithDuplicate()
   const fixture = mkdtempSync(join(tmpdir(), 'ci-receipt-inert-'))
   try {
     const source = join(fixture, 'coverage-receipts')

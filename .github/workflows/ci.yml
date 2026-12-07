@@ -384,11 +384,15 @@ jobs:
                 echo "Unexpected coverage receipt" >&2
                 exit 1
               fi
-              if [[ -e "$target/$name" || -L "$target/$name" ]]; then
-                echo "Duplicate coverage receipt" >&2
-                exit 1
-              fi
-              ln -T -- "$receipt" "$target/$name" 2>/dev/null || { s=$?; echo "Cannot link coverage receipt" >&2; exit "$s"; }
+              ln -T -- "$receipt" "$target/$name" 2>/dev/null || {
+                s=$?
+                if [[ "$s" -ne 127 && ( -e "$target/$name" || -L "$target/$name" ) ]]; then
+                  echo "Duplicate coverage receipt" >&2
+                else
+                  echo "Cannot link coverage receipt" >&2
+                fi
+                exit "$s"
+              }
             done
           }
           if [[ -d "${entries[0]}" ]] && (( ${#entries[@]} > 1 )); then
