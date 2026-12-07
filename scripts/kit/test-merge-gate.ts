@@ -29,6 +29,11 @@ import {
   wireServer,
 } from './merge-gate-wire.test-support'
 
+if (process.argv.length > 2) {
+  console.error(`test-merge-gate: unknown arguments: ${process.argv.slice(2).join(' ')}`)
+  process.exit(1)
+}
+
 type Queue = { number: number; sha: string; receipt: { id: number; body: string } }
 type EventPayload = Parameters<typeof evaluate>[0]['payload']
 type Check = {
@@ -3905,6 +3910,34 @@ test('authorization changes during quality cannot survive final landing revalida
   }
 })
 
+test('withdrawal during the final Product evidence read refuses landing', async () => {
+  const fake = new Fake({ trees: { [BASE_A]: tree([CI]), [HEAD]: tree([CI]) } })
+  fake.runs[HEAD] = [run(101, CI)]
+  fake.jobs[101] = { 1: [job()] }
+  const selected = await evaluateFake(fake)
+  assert.equal(selected.toMerge.length, 1)
+  const getRun = fake.github.rest.actions.getWorkflowRun
+  let finalReads = 0
+  fake.github.rest.actions.getWorkflowRun = async (params) => {
+    const response = await getRun(params)
+    finalReads++
+    await withdrawAuthorization({
+      github: fake.github,
+      repo,
+      prNumber: 7,
+      policy,
+      writer: fake.writer,
+      operationId: 'last-product-read-withdrawal',
+      reason: 'stop',
+    })
+    return response
+  }
+  const result = await landFake(fake, selected.toMerge)
+  assert.equal(finalReads, 1)
+  assert.deepEqual(result.unreadable, [])
+  assert.deepEqual(fake.merges, [])
+})
+
 test('prioritized unadmitted dispatch candidate does not hide admitted quality verdicts', async () => {
   const fake = pair()
   fake.comments[7] = []
@@ -4386,6 +4419,7 @@ test('shipped Dependabot guard passes immutable argv and writes complete result 
     const verdict = { ...snapshot, verdict: 'ALLOW', report: 'line one\nline two=✓' }
     const result = guard({ stdout: JSON.stringify(verdict), stderr: 'child diagnostic\n' })
     assert.equal(result.exitCode, 0)
+    assert.equal(result.stdout, '')
     assert.deepEqual(result.outputs, { result: JSON.stringify(verdict) })
     const bytesBase64 = Buffer.from(`result=${JSON.stringify(verdict)}\n`).toString('base64')
     assert.deepEqual(result.journal, [
@@ -4433,6 +4467,7 @@ test('shipped Dependabot guard refuses invalid JSON, verdict, report and all six
     for (const stdout of cases) {
       const result = guard({ stdout })
       assert.equal(result.exitCode, 1)
+      assert.equal(result.stdout, '')
       assert.deepEqual(result.outputs, {})
       assert.match(result.stderr, /SyntaxError|Invalid guard result/)
     }
@@ -5193,6 +5228,44 @@ test('literal reconciliation removes only a still-stale reviewed label using its
   }
 })
 
+function observeAfterReviewedHistory() {
+  const events: string[] = []
+  let historySettled = false
+  function invoke(
+    object: object,
+    method: (...args: never[]) => unknown,
+    name: string,
+    args: unknown[],
+  ) {
+    const isHistory =
+      name === 'read.graphql' && /\bquery MergeGateReviewedHistory\b/.test(String(args[0]))
+    if (historySettled) events.push(`${name}:invoke`)
+    const result = Reflect.apply(method, object, args)
+    const settle = (response: unknown) => {
+      if (isHistory) {
+        historySettled = true
+        events.push('history:settle')
+      } else if (historySettled) events.push(`${name}:settle`)
+      return response
+    }
+    return result instanceof Promise ? result.then(settle) : settle(result)
+  }
+  function wrap<T extends object>(target: T, prefix: string): T {
+    return new Proxy(target, {
+      get(object, key, receiver) {
+        const value = Reflect.get(object, key, receiver)
+        if (typeof key !== 'string') return value
+        const name = `${prefix}.${key}`
+        if (typeof value === 'function')
+          return (...args: unknown[]) =>
+            invoke(object, value as (...args: never[]) => unknown, name, args)
+        return value && typeof value === 'object' ? wrap(value, name) : value
+      },
+    })
+  }
+  return { events, wrap }
+}
+
 test('reviewed landing rechecks the PR after lifecycle history without reading the base SHA again', async () => {
   for (const retarget of [false, true]) {
     const fake = new Fake()
@@ -5210,37 +5283,23 @@ test('reviewed landing rechecks the PR after lifecycle history without reading t
       return response
     }) as typeof graphql
 
-    const events: string[] = []
-    const get = fake.github.rest.pulls.get
-    fake.github.rest.pulls.get = async (...args) => {
-      events.push('pulls.get')
-      return get(...args)
-    }
-    const query = fake.github.graphql
-    fake.github.graphql = (async (...args: Parameters<typeof query>) => {
-      if (/\bquery MergeGateReviewedHistory\b/.test(args[0])) events.push('reviewed history')
-      return query(...args)
-    }) as typeof query
-    const merge = fake.merger.rest.pulls.merge
-    fake.merger.rest.pulls.merge = async (...args) => {
-      events.push('merge')
-      return merge(...args)
-    }
+    const { events, wrap } = observeAfterReviewedHistory()
+    const reader = wrap(fake.github, 'read')
+    const merger = wrap(fake.merger, 'merger')
     const log = core()
     const result = await land({
-      github: fake.github,
-      merger: fake.merger,
+      github: reader,
+      merger,
       repo,
       queue: toMerge,
       core: log,
       policy,
     })
-    const history = events.indexOf('reviewed history')
-    assert.notEqual(history, -1, 'landing must prove reviewed lifecycle history')
-    assert.deepEqual(events.slice(history), [
-      'reviewed history',
-      'pulls.get',
-      ...(retarget ? [] : ['merge']),
+    assert.deepEqual(events, [
+      'history:settle',
+      'read.rest.pulls.get:invoke',
+      'read.rest.pulls.get:settle',
+      ...(retarget ? [] : ['merger.rest.pulls.merge:invoke', 'merger.rest.pulls.merge:settle']),
     ])
     assert.deepEqual(result, { stale: [], unreadable: [] })
     assert.deepEqual(fake.merges, retarget ? [] : [{ number: 7, sha: HEAD }])
@@ -6035,6 +6094,25 @@ test('a staging-base PR whose grant names another head is held at evaluation and
     // Back on HEAD, the same grant admits the PR: only the head held it.
     fake.prs[7].head.sha = HEAD
     assert.equal((await evaluateStaging(fake, payload)).toMerge.length, 1, event)
+  }
+})
+
+test('unknown test runner arguments fail instead of silently running the suite', async () => {
+  const files = temporaryDirectory('kit-merge-gate-args-')
+  try {
+    const trace = join(files.path, 'trace.json')
+    for (const arg of ['--compare', `--trace=${trace}`, '--unknown']) {
+      const result = Bun.spawnSync([process.execPath, import.meta.path, arg], {
+        cwd: ROOT,
+        stdout: 'pipe',
+        stderr: 'pipe',
+      })
+      assert.notEqual(result.exitCode, 0, arg)
+      assert.match(result.stderr.toString(), /unknown arguments/, arg)
+      assert.equal(result.stdout.toString(), '', arg)
+    }
+  } finally {
+    files.dispose()
   }
 })
 

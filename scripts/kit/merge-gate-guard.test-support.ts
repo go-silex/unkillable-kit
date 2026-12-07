@@ -183,7 +183,15 @@ export function runGuard(
     const argv = invocations[0]?.argv
     if (literal) assert.equal(argv[2], '--no-install', 'the shipped Bun guard forbids auto-install')
     const stderr = result.stderr.toString()
-    return { outputs, argv, journal, outputBytes, exitCode: result.exitCode, stderr }
+    return {
+      outputs,
+      argv,
+      journal,
+      outputBytes,
+      exitCode: result.exitCode,
+      stdout: result.stdout.toString(),
+      stderr,
+    }
   } finally {
     dir.dispose()
   }
