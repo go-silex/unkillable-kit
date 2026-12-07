@@ -5228,27 +5228,34 @@ test('literal reconciliation removes only a still-stale reviewed label using its
   }
 })
 
-function observeAfterReviewedHistory() {
+function observeLandingApi() {
   const events: string[] = []
-  let historySettled = false
   function invoke(
     object: object,
     method: (...args: never[]) => unknown,
     name: string,
     args: unknown[],
   ) {
-    const isHistory =
-      name === 'read.graphql' && /\bquery MergeGateReviewedHistory\b/.test(String(args[0]))
-    if (historySettled) events.push(`${name}:invoke`)
-    const result = Reflect.apply(method, object, args)
+    const operation = name === 'read.graphql' ? String(args[0]).match(/\bquery\s+(\w+)/)?.[1] : null
+    const label = operation ? `${name}.${operation}` : name
+    events.push(`${label}:invoke`)
+    let result: unknown
+    try {
+      result = Reflect.apply(method, object, args)
+    } catch (error) {
+      events.push(`${label}:settle`)
+      throw error
+    }
     const settle = (response: unknown) => {
-      if (isHistory) {
-        historySettled = true
-        events.push('history:settle')
-      } else if (historySettled) events.push(`${name}:settle`)
+      events.push(`${label}:settle`)
       return response
     }
-    return result instanceof Promise ? result.then(settle) : settle(result)
+    return result instanceof Promise
+      ? result.then(settle, (error) => {
+          events.push(`${label}:settle`)
+          throw error
+        })
+      : settle(result)
   }
   function wrap<T extends object>(target: T, prefix: string): T {
     return new Proxy(target, {
@@ -5283,7 +5290,7 @@ test('reviewed landing rechecks the PR after lifecycle history without reading t
       return response
     }) as typeof graphql
 
-    const { events, wrap } = observeAfterReviewedHistory()
+    const { events, wrap } = observeLandingApi()
     const reader = wrap(fake.github, 'read')
     const merger = wrap(fake.merger, 'merger')
     const log = core()
@@ -5296,7 +5303,38 @@ test('reviewed landing rechecks the PR after lifecycle history without reading t
       policy,
     })
     assert.deepEqual(events, [
-      'history:settle',
+      'read.rest.pulls.get:invoke',
+      'read.rest.pulls.get:settle',
+      'read.rest.repos.getCommit:invoke',
+      'read.rest.repos.getCommit:settle',
+      'read.rest.checks.listForRef:invoke',
+      'read.rest.checks.listForRef:settle',
+      'read.rest.repos.getCombinedStatusForRef:invoke',
+      'read.rest.repos.getCombinedStatusForRef:settle',
+      'read.rest.repos.getCommit:invoke',
+      'read.rest.repos.getCommit:invoke',
+      'read.rest.repos.getCommit:settle',
+      'read.rest.repos.getCommit:settle',
+      'read.rest.repos.getContent:invoke',
+      'read.rest.repos.getContent:invoke',
+      'read.rest.repos.getContent:invoke',
+      'read.rest.repos.getContent:invoke',
+      'read.rest.repos.getContent:settle',
+      'read.rest.repos.getContent:settle',
+      'read.rest.repos.getContent:settle',
+      'read.rest.repos.getContent:settle',
+      'read.rest.repos.get:invoke',
+      'read.rest.pulls.get:invoke',
+      'read.rest.repos.get:settle',
+      'read.rest.pulls.get:settle',
+      'read.rest.repos.getCommit:invoke',
+      'read.rest.repos.getCommit:settle',
+      'read.rest.issues.listComments:invoke',
+      'read.rest.issues.listComments:settle',
+      'read.graphql:invoke',
+      'read.graphql:settle',
+      'read.graphql.MergeGateReviewedHistory:invoke',
+      'read.graphql.MergeGateReviewedHistory:settle',
       'read.rest.pulls.get:invoke',
       'read.rest.pulls.get:settle',
       ...(retarget ? [] : ['merger.rest.pulls.merge:invoke', 'merger.rest.pulls.merge:settle']),
