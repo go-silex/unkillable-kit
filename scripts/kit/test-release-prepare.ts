@@ -979,6 +979,7 @@ function runKitCases(tmp: string, kitEligibility: () => string) {
     f.expect(relative)
   })
   test('relative paths reject empty and dot segments and encoded separators, dots, and percent signs', () => {
+    const f = fixture('invalid-relative-path')
     for (const target of [
       'docs/kit//../README.md',
       'docs/kit//README.md',
@@ -992,7 +993,6 @@ function runKitCases(tmp: string, kitEligibility: () => string) {
       'docs/file%2Emd',
       'docs/x%252fy.md',
     ]) {
-      const f = fixture(`invalid-relative-path-${target.replaceAll('/', '_')}`)
       f.entries(`- Read [Kit docs](${target}).`)
       const rule =
         target.includes('//') || target.endsWith('/')

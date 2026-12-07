@@ -60,6 +60,7 @@ import { type RevisionDeclaration, readDeclarationAt } from './lib/deploy-gate-g
 import { classifyDeployRefProbe } from './lib/deploy-ref-probe'
 import { selectLatestRun } from './lib/latest-run.ts'
 import { PRODUCT_CONFIG } from './lib/product-declaration.ts'
+import { commandInert } from './lib/workflow-log'
 
 const SECRET_SCAN = '.github/workflows/secret-scan.yml'
 /** First-parent commits examined per run; older ones wait for the deploy branch to catch up. */
@@ -84,20 +85,6 @@ function git(args: string[]): string {
   const r = run('git', args)
   if (r.code !== 0) throw new Error(`git ${args.join(' ')} failed: ${r.err || r.out}`)
   return r.out
-}
-
-/** One log line. Control characters and workflow-command markers in untrusted text stay inert. */
-function commandInert(text: string): string {
-  let out = ''
-  for (const ch of text) {
-    const code = ch.codePointAt(0) ?? 0
-    if (ch === '\r') out += '\\r'
-    else if (ch === '\n') out += '\\n'
-    else if (code < 0x20 || code === 0x7f || code === 0x85 || code === 0x2028 || code === 0x2029) {
-      out += `\\u${code.toString(16).padStart(4, '0')}`
-    } else out += ch
-  }
-  return out.replace(/::/g, ':\\:').replace(/##\[/g, '#\\#[')
 }
 
 function stderrLine(text: string): void {
