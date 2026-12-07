@@ -250,6 +250,16 @@ async function exchangeCode(
   return { ...((await token.json()) as TokenBody), clientId }
 }
 
+it('inspects expired grant and consent records before KV expiry cleanup', async () => {
+  const kv = new MemoryKv()
+  await kv.put('grant:expired', 'grant', { expiration: 1 })
+  await kv.put('mcp_consent:expired', 'consent', { expiration: 1 })
+  expect(kv.grantKeys()).toEqual(['grant:expired'])
+  expect(kv.consentKeys()).toEqual(['mcp_consent:expired'])
+  expect(await kv.get('grant:expired')).toBeNull()
+  expect((await kv.list({ prefix: 'mcp_consent:' })).keys).toEqual([])
+})
+
 describe('hosted worker routing', () => {
   it('composes site fallthrough without serving the SPA on reserved OAuth or MCP paths', async () => {
     const kv = new MemoryKv()

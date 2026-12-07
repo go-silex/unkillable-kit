@@ -324,22 +324,22 @@ describe('driveFlowRun fail-closed', () => {
         planDigest: snap.runnerView.planDigest,
       })
       let invokeCount = 0
-      await expect(
-        driveFlowRun({
-          step: immediateStep,
-          db,
-          invoke: async () => {
-            invokeCount += 1
-            return { output: 'echo' }
-          },
-          persistBundle: async (database, input) => {
-            if (input.status === 'succeeded') return changes
-            return persistBundle(database, input)
-          },
-          payload: { runId, orgId: DRIVE_ORG },
-          instanceId: INSTANCE_ID,
-        }),
-      ).rejects.toMatchObject({ name: 'DriveNonRetryableError', message: 'persist lost' })
+      const driving = driveFlowRun({
+        step: immediateStep,
+        db,
+        invoke: async () => {
+          invokeCount += 1
+          return { output: 'echo' }
+        },
+        persistBundle: async (database, input) => {
+          if (input.status === 'succeeded') return changes
+          return persistBundle(database, input)
+        },
+        payload: { runId, orgId: DRIVE_ORG },
+        instanceId: INSTANCE_ID,
+      })
+      await expect(driving).rejects.toBeInstanceOf(DriveNonRetryableError)
+      await expect(driving).rejects.toMatchObject({ message: 'persist lost' })
       const row = await loadRunRow(db, runId)
       expect(invokeCount).toBe(1)
       expect(['running', 'failed']).toContain(row?.status)

@@ -39,10 +39,10 @@ export class MemoryKv {
   }
 
   grantKeys(): string[] {
-    return this.keys('grant:')
+    return [...this.data.keys()].filter((key) => key.startsWith('grant:'))
   }
   consentKeys(): string[] {
-    return this.keys('mcp_consent:')
+    return [...this.data.keys()].filter((key) => key.startsWith('mcp_consent:'))
   }
 
   private keys(prefix: string): string[] {
