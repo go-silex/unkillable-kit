@@ -4,6 +4,8 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+## unkillable-kit/v0.31.0 — 2026-12-07
+
 ### Local gates
 
 - **Product action:** Disable sparse checkout and clear skip-worktree and assume-unchanged flags
