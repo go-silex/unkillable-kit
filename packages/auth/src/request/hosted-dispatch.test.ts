@@ -45,6 +45,7 @@ describe('hosted dispatch', () => {
     'identified terminal ALL',
     'identified undeclared ALL before declared GET',
     'reused function in undeclared ALL before guard',
+    'guard without terminal',
   ] as const)('%s preflight refusal enters no handler and does not load', async (mode) => {
     const entered = vi.fn(() => new Response('entered'))
     const fakeMiddleware: MiddlewareHandler<TestEnv> = async () => entered()
@@ -85,6 +86,10 @@ describe('hosted dispatch', () => {
         auth.middleware(app, () => app.use('/elsewhere', fakeMiddleware))
         app.all('/op', fakeMiddleware)
         auth.hosted(app, () => app.get('/op', auth.requireOrgContext(), entered))
+        break
+      case 'guard without terminal':
+        auth.middleware(app, () => app.use('/op', fakeMiddleware))
+        app.use('/op', auth.requireAuth)
         break
     }
     const result = await invoke(f, admission).fetch({

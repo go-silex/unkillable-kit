@@ -2,7 +2,7 @@ import { escapeHtml } from '../escape-html'
 import { assertSafeTokenHref, type TokenHrefPolicy } from '../safe-token-href'
 import { type EmailTemplateOptions, getTemplateCopy, templateValue } from './copy'
 
-export function MagicLinkEmail(
+export function buildMagicLinkEmailText(
   props: { to: string; magicUrl: string; expiresHint?: string } & TokenHrefPolicy &
     EmailTemplateOptions,
 ) {

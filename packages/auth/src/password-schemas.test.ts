@@ -1,5 +1,5 @@
+import { changePasswordSchema, forgotPasswordSchema, resetPasswordSchema } from '@kit/auth'
 import { describe, expect, it } from 'vitest'
-import { changePasswordSchema, forgotPasswordSchema, resetPasswordSchema } from './password-schemas'
 
 describe('forgotPasswordSchema', () => {
   it('requires email', () => {

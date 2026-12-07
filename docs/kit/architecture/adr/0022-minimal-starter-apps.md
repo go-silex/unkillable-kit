@@ -21,8 +21,6 @@ summary: 'Minimal starter Apps and shared request policy'
 
 # ADR-0022 — Minimal starter Apps
 
-Decided by the operator on 2026-11-14.
-
 ## Context
 
 Independent Product deployments need a small, type-checked starting point organized around business modules, without adopting the optional capability showcase.

@@ -1,6 +1,6 @@
-import { encodeListCursor } from '@kit/core'
+import { takeListPage } from '@kit/core'
 import type { ListPage } from '@kit/types'
-import { and, desc, eq, lt, or, sql } from 'drizzle-orm'
+import { and, desc, eq, sql } from 'drizzle-orm'
 import { unionAll } from 'drizzle-orm/sqlite-core'
 import * as z from 'zod'
 import {
@@ -8,7 +8,7 @@ import {
   kitNotificationOrganizationDeliveries as o,
   kitNotificationDeliveries as u,
 } from '../drizzle-schema'
-import { inboxCursor } from './inbox'
+import { before, inboxCursor } from './page'
 import type { Db, DeliveryMetadata, DeliveryQuery } from './types'
 import {
   channelKeySchema,
@@ -83,25 +83,15 @@ async function list(
         query.channel ? eq(combined.channel, query.channel) : undefined,
         query.type ? eq(combined.type, query.type) : undefined,
         query.targetKind ? eq(combined.targetKind, query.targetKind) : undefined,
-        cursor
-          ? or(
-              lt(combined.createdAt, cursor.createdAt),
-              and(eq(combined.createdAt, cursor.createdAt), lt(combined.id, cursor.id)),
-            )
-          : undefined,
+        before(sql<number>`${combined.createdAt}`, sql<string>`${combined.id}`, cursor),
       ),
     )
     .orderBy(desc(combined.createdAt), desc(combined.id))
     .limit(limit + 1)
-  const items = rows.slice(0, limit) as (DeliveryMetadata & { orgId: string })[]
-  const last = items.at(-1)
-  return {
-    items,
-    nextCursor:
-      rows.length > limit && last
-        ? encodeListCursor({ createdAt: last.createdAt, id: last.id })
-        : null,
-  }
+  return takeListPage(rows as (DeliveryMetadata & { orgId: string })[], limit, (row) => ({
+    createdAt: row.createdAt,
+    id: row.id,
+  }))
 }
 export async function listDeliveryMetadata(
   db: Db,

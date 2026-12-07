@@ -3,14 +3,10 @@
  * go-silex/silex-boilerplate#22
  */
 import { deleteGrant, findRoleByKey } from '@kit/auth/repos/org-roles'
-import { createDb } from '@kit/db'
 import { TASKS_MODULE_ID } from '@kit/tasks'
 import { describe, expect, it } from 'vitest'
 import { createApp } from './app'
-import { schema } from './db/schema'
-import { seedTenancyDemo } from './seed/seed-tenancy'
-import { loginCookie, sessionHeaders } from './test/api-fixture'
-import { hashFixtureCredential } from './test/fixture-credential'
+import { createSeededTenancyApi, loginCookie, sessionHeaders } from './test/api-fixture'
 import { createMemoryEnv } from './test/memory-env'
 
 const BA_ENV = {
@@ -22,13 +18,7 @@ const BA_ENV = {
 
 const ORIGIN = 'http://localhost:5173'
 
-async function seedEnv() {
-  const app = createApp()
-  const env = createMemoryEnv(BA_ENV)
-  const db = createDb(env.DB as unknown as D1Database, schema)
-  await seedTenancyDemo(db, { environment: 'test', force: true }, hashFixtureCredential)
-  return { app, env, db }
-}
+const seedEnv = () => createSeededTenancyApi(BA_ENV)
 
 describe('org roles Phase B — IDOR + grants', () => {
   it('1 roles list requires auth', async () => {

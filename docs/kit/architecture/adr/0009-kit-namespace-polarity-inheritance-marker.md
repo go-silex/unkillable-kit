@@ -75,7 +75,7 @@ Kit SQL source bytes are Package data in `packages/db/kit-schema/` (ADR-0027 D9)
 Placement rule: executables go to `scripts/{kit,product}/`, policy and data to `config/{kit,product}/`. Product helpers live in `scripts/product/` or `apps/<product>-*/scripts/`.
 Invoke sites (lefthook, `package.json`, `.dev/stack.yml`, CP harnesses) call `scripts/kit/…` and read `config/kit/…`. They do not honor a product-exported `QG_FILE_*` / `QG_FOLDER_*` as a live pin.
 
-**Tool-mandated paths (amendment 2026-09-25, Roxabi/roxabi-boilerplate-cf#259).** An external tool can read a kit file at a path the two namespaces cannot host.
+**Tool-mandated paths.** An external tool can read a kit file at a path the two namespaces cannot host.
 Such a path is classified only when it is listed **exactly** in `tool_mandated_paths` and also in `protected_files`; the checker refuses an unprotected entry.
 `protected_files` alone classifies nothing under the three trees, and a sibling or same-basename path is never covered. Adding an entry means naming the tool that fixes the path, in this ADR.
 Entries today: `docs/agents/issue-tracker.md` (omp-build `/feature`, `dev-review`, `fix`, `issue-triage`). This is the single carve-out to "anything else → inventory FAIL".
@@ -83,7 +83,7 @@ Entries today: `docs/agents/issue-tracker.md` (omp-build `/feature`, `dev-review
 ### D2 — Surfaces that stay prefix- or list-protected
 
 - `packages/`: kit.
-- Kit apps are exactly the `apps/<name>/` entries of `protected_prefixes` (amendment 2026-10-01, Roxabi/roxabi-boilerplate-cf#318). Zero-edit refuses any other `apps/` entry shape there.
+- Kit apps are exactly the `apps/<name>/` entries of `protected_prefixes`. Zero-edit refuses any other `apps/` entry shape there.
   Every other `apps/` directory is a product app, `apps/example-acme-api` included; adding or retiring a kit app is one edit of the list.
   `check-zero-edit-zones`, `check-migrations-contract`, `extract-dry-run`, `check-banned-strings` and `kit-schema-sync` read that list; the lifecycle tools share `scripts/kit/lib/kit-apps.ts`.
   Not yet migrated: the product exemption registers (`check_file_length.ts`, `check_folder_size.ts`, `check-import-boundaries.ts`) still recognise a product-app path by name (Roxabi/roxabi-boilerplate-cf#327).
@@ -114,7 +114,7 @@ The list shrinks only after a path moves under a kit namespace or after an expli
 
 Outside the list: `bun.lock` is product workspace co-owned (Roxabi/roxabi-boilerplate-cf#114) and is not re-added. `.dev/stack.yml` is product-owned.
 `scripts/kit/check-stack-contract.ts` checks its shape in kit mode and, in product mode, refuses weakening pinned review, landing and command fields against the inherited baseline; additive keys stay free.
-An API-only product replaces the whole `frontend` block with the canonical scalar `frontend: null` (amendment 2026-11-11, Roxabi/roxabi-boilerplate-cf#591).
+An API-only product replaces the whole `frontend` block with the canonical scalar `frontend: null`.
 The stack check does not attest baseline provenance: an ancestor without `config/product/inheritance.json` can launder the baseline, as with zero-edit.
 
 The kit ships no `.semctx/`, `semctx.yml` workflow or `semctx-working-empty` attestation; products must not reintroduce them. Products accept the `GLOSSARY.md` rename and keep no root `CONTEXT.md`.
@@ -127,13 +127,13 @@ Scripts run even when the checkout matches the remote default branch. The toolin
 passes Git's push stdin and remote name to the selector.
 For annotated tags it checks the tagged commit against the checkout, not the tag object ID.
 
-Products must not fork kit hooks, including by committing a Lefthook local overlay (amendment 2026-10-13). Undetected does not mean permitted.
+Products must not fork kit hooks, including by committing a Lefthook local overlay. Undetected does not mean permitted.
 Zero-edit does not detect tracked overlays, and per-developer `LEFTHOOK*` variables or Git `core.hooksPath` can skip hooks.
 CI backs up quality gates, `secret-scan.yml` backs up secret scanning, and GitHub write ACLs back up deny-upstream. Commit-message rules have no CI backstop: `pr-title.yml` lints only the PR title.
 
 #### Content-bound customization at an externally fixed path
 
-Amendment 2026-11-12. This applies only when an external tool fixes the path, a kit-owned pure renderer derives all permitted content from the tracked product inventory, and zero-edit recomputes and compares those bytes exactly.
+This applies only when an external tool fixes the path, a kit-owned pure renderer derives all permitted content from the tracked product inventory, and zero-edit recomputes and compares those bytes exactly.
 Each additional path requires an amendment of this ADR; this is not a general product configuration escape hatch.
 
 The only path is `.github/dependabot.yml`, fixed by GitHub; it stays in `protected_files`.
@@ -156,7 +156,7 @@ It diffs protected paths against that commit plus the dirty tree. It **never** u
 The marker is self-declared: a maintainer who sets `upstreamCommit` to a commit containing their kit-path edit empties the protected diff.
 Provenance attestation and parent-remote fetch stay out of scope; they conflict with no-auto-fetch. Mitigations: the lineage and expiry rules below, independent-agent review on marker bumps, GitHub write ACLs, dogfood.
 
-**Marker lineage (amendment 2026-10-03, audit RED-01).** The base must be an inherited kit or mirror tip, never a product commit.
+**Marker lineage.** The base must be an inherited kit or mirror tip, never a product commit.
 Any base that hides a kit-path edit must contain that edit, hence be a product commit, and every product commit descends from the commit that first added the marker.
 The checker therefore refuses a base whose ancestry contains a commit that _added_ the marker, reading full history so a merge cannot prune a side branch (`git log --full-history -m --no-renames --diff-filter=A`).
 This closes pinning the marker to a product commit and the two-commit delete-and-re-add. Day-0 pins, re-inherit to a newer parent tip and mirror children stay accepted. `stack-contract:check` applies the same rule to its base.
@@ -166,7 +166,7 @@ Not adopted for lineage: forbidding marker deletion (`--diff-filter=D`) is subsu
 **Residual (accepted, not closed).** A base predating the marker's introduction (the day-0 pin is self-declared and agent-reviewed, not proven), a product branch forked before that introduction and merged in, history rewrite or force-push, and forged author dates.
 These need provenance attestation (non-goal) or GitHub ACLs.
 
-**Exception expiry (amendment 2026-10-03, audit RED-02).** `exception_expiry` `{ max_days: 90, effective_from: "2026-10-03" }` caps an expiry granted or extended on or after `effective_from` at `max_days` after the grant day.
+**Exception expiry.** `exception_expiry` `{ max_days: 90, effective_from: "2026-10-03" }` caps an expiry granted or extended on or after `effective_from` at `max_days` after the grant day.
 The grant day comes from git: the author date of the first-parent commit that last extended that entry's `expires`, or today for an uncommitted edit. Earlier exceptions are grandfathered until their own `expires`.
 Rejected: a flat `expires ≤ today + 90`, which cannot tell a new exception from an existing one and would fail exceptions valid when granted. The cap guards against accidental open-ended exceptions; a rewritten author date defeats it.
 

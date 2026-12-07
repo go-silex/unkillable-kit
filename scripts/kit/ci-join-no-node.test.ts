@@ -14,6 +14,7 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { OMISSION_FILE, readKitRoster, ZONES_FILE } from './lib/kit-apps'
+import { copyLoader } from './lib/omission-fixture'
 import { toolingShardTasks } from './root-gate-tooling'
 
 const source = resolve(import.meta.dirname, '../..')
@@ -105,13 +106,9 @@ function fixture(): CheckoutIdentity {
     'scripts/kit/check-lock-provenance.ts',
     'scripts/kit/check-release-age-excludes.ts',
     'scripts/kit/inheritance-preflight.ts',
-    'scripts/kit/lib/jsonc-strict.ts',
-    'scripts/kit/lib/kit-apps.ts',
-    'scripts/kit/lib/checkout-ls-files.ts',
     'scripts/kit/lib/physical-path.ts',
     'scripts/kit/lib/outer-proof-receipts.ts',
     'scripts/kit/lib/product-dependabot.ts',
-    'scripts/kit/resolve-tree-identity.ts',
     'scripts/kit/select-tooling.ts',
     'scripts/kit/test-coverage.ts',
     ...new Bun.Glob('packages/*/package.json').scanSync({ cwd: source }),
@@ -124,6 +121,7 @@ function fixture(): CheckoutIdentity {
     mkdirSync(dirname(target), { recursive: true })
     copyFileSync(join(source, path), target)
   }
+  copyLoader(source, checkout)
   // This fixture is a Kit tree. A Product clone's bun.lock also holds its own Apps and the sources,
   // registries and release-age excludes that only its Product files admit: take the lock of the
   // Kit commit the clone inherits, which matches the Kit inputs copied above.

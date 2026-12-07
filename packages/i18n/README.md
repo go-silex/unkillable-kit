@@ -10,7 +10,7 @@ Locale engine and React adapter; it does not own application message catalogs.
 ## Composition
 
 - Kit dependencies: none.
-- Known consumers: `apps/example-api`, `apps/example-web`.
+- Example consumers include `apps/example-api` and `apps/example-web`.
 - Caller rules: [i18n standard](../../docs/kit/standards/stack.md#g-i18n-multilang).
 
 ## Development

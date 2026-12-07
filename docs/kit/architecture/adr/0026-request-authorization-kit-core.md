@@ -17,9 +17,7 @@ summary: 'Closed Kit authorization core loaded at the route guard; Product polic
 
 # ADR-0026 — Load a closed Kit authorization core at the route guard
 
-The operator accepted these decisions on 2026-11-25; go-silex/unkillable-kit#191 tracks the Kit change.
-The acceptance covers the decisions below only. It grants no release, deployment or Product adoption; each keeps its
-own review, proof and authorization.
+These rules grant no release, deployment or Product adoption; each keeps its own review, proof and authorization.
 
 ## Context
 

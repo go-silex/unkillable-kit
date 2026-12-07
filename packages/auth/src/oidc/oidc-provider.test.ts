@@ -5,6 +5,7 @@ import { createLocalJWKSet, type JSONWebKeySet, jwtVerify } from 'jose'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { createBetterAuth, type KitBetterAuth } from '../better-auth-factory'
 import { createOidcProvider, endOidcUserSessions, registerOidcClient } from './oidc-provider'
+import { cookies, oidcMigrations, pkceFields } from './oidc-test.fixture'
 
 const ORIGIN = 'https://auth.example.test'
 const ISSUER = `${ORIGIN}/api/auth`
@@ -16,17 +17,7 @@ function setup(enabled: boolean, accountStateFailure?: () => boolean, jwtVersion
   onTestFinished(() => {
     sqlite.close()
   })
-  for (const migration of [
-    '0005_better_auth.sql',
-    '0006_better_auth_organization.sql',
-    '0014_better_auth_1_7_additive.sql',
-    '0025_account_state.sql',
-    ...(enabled
-      ? ['0027_better_auth_oidc_provider.sql', '0028_better_auth_oidc_fresh_login.sql']
-      : []),
-    '0029_credential_generation.sql',
-    '0032_session_credential_generation.sql',
-  ]) {
+  for (const migration of oidcMigrations(enabled)) {
     sqlite.exec(readKitSchemaSql(migration))
   }
   const options = {
@@ -112,10 +103,7 @@ async function clientSession(auth: KitBetterAuth) {
   })
   expect(response.ok).toBe(true)
   const body = (await response.json()) as { user: { id: string } }
-  const cookie = response.headers
-    .getSetCookie()
-    .map((value) => value.split(';')[0])
-    .join('; ')
+  const cookie = cookies(response)
   expect(cookie).not.toBe('')
   const client = await registerOidcClient(auth, {
     headers: new Headers({ cookie }),
@@ -133,15 +121,12 @@ async function clientSession(auth: KitBetterAuth) {
 }
 
 async function authorizationUrl(clientId: string, overrides: Record<string, string> = {}) {
-  const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(VERIFIER))
-  const challenge = Buffer.from(hash).toString('base64url')
   const params = new URLSearchParams({
     response_type: 'code',
     client_id: clientId,
     redirect_uri: REDIRECT,
     scope: 'openid email profile',
-    code_challenge: challenge,
-    code_challenge_method: 'S256',
+    ...(await pkceFields(VERIFIER)),
     nonce: NONCE,
     state: 'expected-state',
     ...overrides,

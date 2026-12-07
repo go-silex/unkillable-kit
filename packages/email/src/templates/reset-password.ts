@@ -2,7 +2,7 @@ import { escapeHtml } from '../escape-html'
 import { assertSafeTokenHref, type TokenHrefPolicy } from '../safe-token-href'
 import { type EmailTemplateOptions, getTemplateCopy, templateValue } from './copy'
 
-export function ResetPasswordEmail(
+export function buildResetPasswordEmailText(
   props: { to: string; resetUrl: string; expiresHint?: string } & TokenHrefPolicy &
     EmailTemplateOptions,
 ) {

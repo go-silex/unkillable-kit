@@ -32,7 +32,7 @@ Operator how-to: [`docs/kit/kit-schema-sync.md`](../../kit-schema-sync.md).
 
 ## Problem
 
-When this ADR was decided, `apps/example-api` was three things at once:
+Do not treat `apps/example-api` as all three of these roles:
 
 | Role                | What it is                                  | What products inferred                   |
 | ------------------- | ------------------------------------------- | ---------------------------------------- |
@@ -46,7 +46,7 @@ For example, a product might copy migrations 0001–0008, use 0009 onward for it
 
 Code clone has the same shape: `example-api/src/lib/better-auth.ts` (`createBetterAuth`, `first_login` hook, email-port) is **app glue**, not a package. Products that copied it port the file on every kit merge.
 
-Since ADR-0027 tranche 0, the Kit SQL source is `packages/db/kit-schema/`; the `example-api` journal holds byte-identical copies, not the source (D3).
+The Kit SQL source is `packages/db/kit-schema/`; the `example-api` journal holds byte-identical copies, not the source (D3).
 
 ## Decision
 
@@ -89,7 +89,7 @@ Manifest JSON keys (sync script): `modules.<id>.kitSha256`, `modules.<id>.produc
 
 ### D4 — Sync is append-only
 
-Omitted `--modules` selects `core,audit` for a new manifest and records them (amendment 2026-11-14). For an existing manifest it selects `core` plus the recorded `sets` and never silently adds `audit`.
+Omitted `--modules` selects `core,audit` for a new manifest and records them. For an existing manifest it selects `core` plus the recorded `sets` and never silently adds `audit`.
 `audit` owns `rate_limit_buckets`, which a mounted Better Auth throttle requires: a `core`-only database returns 500 on every non-exempt Better Auth request.
 Explicit `--modules` and `--adopt` record selected sets; when `sets` is absent it is migrated once from recorded ids and canonical headers.
 An explicit list omitting a recorded set fails if catalog ids in that set are missing from `modules`, naming those ids. Delete the set from `sets` to opt out. `--adopt` fails closed when an unclaimed file matches an unselected set.
@@ -119,7 +119,7 @@ The catalog `config/kit/kit-schema-modules.json` maps each set to its ids and th
 
 ### D6 — Code glue is importable (`@kit/auth`)
 
-**Shipped 2026-08-20.** Products **import**; they do not port `example-api/src/lib/better-auth.ts`.
+Products **import**; they do not port `example-api/src/lib/better-auth.ts`.
 
 | Piece                                                                           | Where                                                                                                                                                                                                                                               |
 | ------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

@@ -47,6 +47,58 @@ export async function login(app: ApiApp, env: ApiEnv, email: string) {
   return loginCookie(app, env, email, TENANCY_PASSWORD, ORIGIN)
 }
 
+export function approvalPlanYaml(planId: string, text: string) {
+  return `flows: v0
+plan:
+  id: ${planId}
+permits:
+  tools:
+    - echo
+tasks:
+  gate:
+    approve: {}
+  echo_hello:
+    after:
+      - gate
+    invoke:
+      tool: echo
+      args:
+        text: ${text}
+`
+}
+
+export async function publishWaitingRun(yaml: string) {
+  const { app, env, db } = await seedFlowsApp()
+  await enableFlowsForOrgs(db, BOTH_ORGS)
+  const cookie = await login(app, env, STAFF_EMAIL)
+  const headers = sessionHeaders(cookie, ORG_ACME)
+  const created = await app.request(
+    '/api/flows/plans',
+    { method: 'POST', headers, body: JSON.stringify({ yaml }) },
+    env,
+  )
+  expect(created.status).toBe(201)
+  const planId = ((await created.json()) as { plan: { id: string } }).plan.id
+  const queued = await app.request(
+    `/api/flows/plans/${planId}/runs`,
+    { method: 'POST', headers, body: '{}' },
+    env,
+  )
+  expect(queued.status).toBe(202)
+  const runId = ((await queued.json()) as { run: { id: string } }).run.id
+  const receiptJson = JSON.stringify({
+    receiptVersion: 1,
+    tokensUsed: 0,
+    tasks: { gate: { taskId: 'gate', outcome: 'waiting' } },
+  })
+  await db
+    .update(flowRuns)
+    .set({ status: 'running', receiptJson, workflowInstanceId: runId })
+    .where(eq(flowRuns.id, runId))
+    .run()
+  return { app, env, db, headers, cookie, runId }
+}
+
 /** Insert a plan then a run in org_team (composite FK). snapshot_json is '{}' for RED. */
 export async function insertTeamPlanAndRun(db: KitDb, ids: { planId: string; runId: string }) {
   const now = Date.now()

@@ -2,6 +2,7 @@ import type { KitD1Database } from '@kit/db'
 import { describe, expect, it } from 'vitest'
 import { BA_BASE_PATH } from '../better-auth-base-path'
 import { isBaOrganizationRoute } from '../org-route-deny'
+import { readEndpointMetadata } from './endpoint-metadata'
 
 type Route = `${string} /${string}`
 type Options = { path?: string; body?: unknown; status?: number }
@@ -238,22 +239,12 @@ const magicLinkRoutes: readonly Route[] = [
   'GET /api/auth/magic-link/verify',
 ]
 
-function mountedEndpoint(value: unknown) {
-  if (typeof value !== 'function') return
-  const { path, options } = value as {
-    path?: string
-    options?: { method?: unknown; metadata?: { SERVER_ONLY?: boolean } }
-  }
-  // Better Call excludes pathless and SERVER_ONLY endpoints, not `scope: 'server'`.
-  if (!(path && options) || options.metadata?.SERVER_ONLY) return
-  return { path, method: options.method }
-}
-
 function sessionOrPublicRoutes(api: object) {
   const routes = new Set<Route>()
   for (const value of Object.values(api)) {
-    const endpoint = mountedEndpoint(value)
-    if (!endpoint) continue
+    const endpoint = readEndpointMetadata(value)
+    // Better Call excludes pathless and SERVER_ONLY endpoints, not `scope: 'server'`.
+    if (!(endpoint?.path && endpoint.options) || endpoint.metadata?.SERVER_ONLY) continue
     const path: `/${string}` = `${BA_BASE_PATH}${endpoint.path}`
     // The Kit rejects the BA organization subtree before the vendor handler.
     if (isBaOrganizationRoute(path)) continue
