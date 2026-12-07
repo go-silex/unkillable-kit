@@ -28,7 +28,7 @@ export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
-export function commandCode(
+function commandCode(
   result: Pick<SpawnSyncReturns<Buffer>, 'error' | 'status' | 'signal'>,
 ): number {
   if (result.error) return (result.error as NodeJS.ErrnoException).code === 'ENOENT' ? 127 : 126
