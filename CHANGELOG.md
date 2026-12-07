@@ -6,6 +6,10 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## unkillable-kit/v0.30.0 — 2026-12-07
 
+### Changed
+
+- **Product action:** Adopt the S, M, L and XL issue size labels and review budgets in the inherited issue tracker contract. In the 2026-12-07 migration, the operator renames existing labels in place (`size:F-lite` → `size:M`, `size:F-full` → `size:L`) and creates `size:XL`; renaming preserves their issues. A Product adopting later runs `issue-triage init` after upgrading the plugin, which maps the old labels.
+
 ### Added
 
 - `PasswordField` in `@kit/auth/react` for controlled password inputs with validation.
@@ -14,8 +18,8 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 ### Fixed
 
 - Auth password fields no longer place entered passwords in DOM value attributes.
-- Example API: a failed welcome-email resend now invalidates the sign-in link it issued;
-  the User and any newer link are kept.
+- Example API: a failed welcome-email resend now invalidates the set-password link it
+  issued; the User and any newer link are kept.
 
 ### Local gates
 
@@ -29,8 +33,8 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 - **Product action:** Drop `--compare` and `--trace=…` from invocations of the merge-gate
   test command; it now exits with status 1 when either is passed. The suite exercises the
   current Bun gate and recorded HTTP exchanges.
-- Checkout scanners stream Git index and HEAD metadata, so a checkout whose metadata
-  exceeds 64 MiB no longer makes them fail.
+- Checkout scanners stream Git index and HEAD metadata, so that metadata is no longer
+  limited by the 64 MiB output buffer. Path listings keep that buffer.
 - The dependency license policy accepts EPL-2.0, including dual-licensed packages
   used under EPL-2.0 (go-silex/unkillable-kit#566). The license gate now rejects malformed
   SPDX `WITH` clauses that could previously pass.
