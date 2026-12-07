@@ -1,10 +1,11 @@
 import { auditEvents } from '@kit/auth/schema'
 import { AppError, takeListPage } from '@kit/core'
 import type { ListQuery } from '@kit/types'
-import { and, desc, eq, lt, ne, or, type SQL, sql } from 'drizzle-orm'
+import { and, desc, eq, ne, or, type SQL, sql } from 'drizzle-orm'
 import * as z from 'zod'
 import { kitNotificationDestinations as destinations } from '../drizzle-schema'
-import { checkedAudit, pageInput, selectorFrom, selectorValue } from './audit'
+import { checkedAudit, selectorFrom, selectorValue } from './audit'
+import { before, pageInput } from './page'
 import type { AuditRow, Db, DestinationRow } from './types'
 import {
   channelKeySchema,
@@ -165,12 +166,11 @@ export async function updateDestinationSelector(
 export async function listDestinations(db: Db, inputOrgId: string, inputQuery: ListQuery) {
   const orgId = parseRepositoryInput(identitySchema, inputOrgId)
   const { limit, cursor } = pageInput(inputQuery)
-  const seek =
-    cursor &&
-    or(
-      lt(destinations.createdAt, cursor.createdAt),
-      and(eq(destinations.createdAt, cursor.createdAt), lt(destinations.id, cursor.id)),
-    )
+  const seek = before(
+    sql<number>`${destinations.createdAt}`,
+    sql<string>`${destinations.id}`,
+    cursor,
+  )
   const rows = await db
     .select()
     .from(destinations)

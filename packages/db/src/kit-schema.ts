@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 /** Absolute path of the Kit SQL source directory. */
-export const kitSchemaDir: string = fileURLToPath(new URL('../kit-schema', import.meta.url))
+export const kitSchemaDir: string = fileURLToPath(new URL('../kit-schema', import.meta.url).href)
 
 /** A catalog file name: `NNNN_<name>.sql`, without a directory part. */
 const SOURCE_FILE = /^[0-9]{4}_[A-Za-z0-9_.-]+\.sql$/

@@ -45,8 +45,9 @@
  *   example templates would red-line every actions bump PR and block
  *   dependabot-automerge. Template pins are illustrative, not operational.
  */
-import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { join, relative, resolve, sep } from 'node:path'
+import { splitComment, workflowSources } from './lib/workflow-sources'
 
 const ROOT = realpathSync(
   resolve(process.env.ACTIONS_PIN_ROOT ?? join(import.meta.dirname, '../..')),
@@ -86,29 +87,6 @@ function compareText(a: string, b: string): number {
 
 function isMapping(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
-}
-
-/** Split a YAML line into code and comment, ignoring `#` inside quotes. */
-function splitComment(line: string): [string, string] {
-  let quote = ''
-  for (let index = 0; index < line.length; index += 1) {
-    const char = line[index]
-    if (quote) {
-      if (char === quote && line[index - 1] !== '\\') quote = ''
-    } else if (char === '"' || char === "'") quote = char
-    else if (char === '#') return [line.slice(0, index), line.slice(index + 1)]
-  }
-  return [line, '']
-}
-
-function walkYaml(dir: string, output: string[]): void {
-  if (!existsSync(dir)) return
-  for (const name of readdirSync(dir).sort()) {
-    const path = join(dir, name)
-    const stat = statSync(path)
-    if (stat.isDirectory()) walkYaml(path, output)
-    else if (stat.isFile() && /\.ya?ml$/i.test(name)) output.push(path)
-  }
 }
 
 /** Parsed once per file, so a parse failure is reported once whichever walk reaches it first. */
@@ -507,9 +485,7 @@ function checkDrift(pins: Pin[]): void {
 }
 
 function main(): void {
-  const files: string[] = []
-  walkYaml(join(ROOT, WORKFLOWS), files)
-  files.sort((a, b) => compareText(rel(a), rel(b)))
+  const files = workflowSources(ROOT, [WORKFLOWS])
   const pins: Pin[] = []
   const counts: Counts = { local: 0, remote: 0, fresh: 0 }
   const visited = new Set<string>()

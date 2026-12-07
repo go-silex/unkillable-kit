@@ -4,6 +4,7 @@ import { expect } from 'vitest'
 import { createAuthFixture } from './auth-fixture.test-support'
 import { createHostedMcpWorker, type HostedMcpWorkerOptions } from './create-worker'
 import type { HostedMcpEnv } from './env'
+import { MemoryKv } from './memory-kv.test-support'
 
 const ORIGIN = 'http://127.0.0.1:8788'
 export const REDIRECT = 'http://127.0.0.1:9999/cb'
@@ -53,44 +54,6 @@ function admissionDb() {
           .run(Number(state === 'disabled'), USER)
       }
     },
-  }
-}
-
-/** Workers KV as the provider uses it, key metadata included: its grant scans match on it. */
-class MemoryKv {
-  private readonly data = new Map<string, { value: string; exp?: number; metadata?: unknown }>()
-
-  async get(key: string, opts?: { type?: string } | string) {
-    const row = this.data.get(key)
-    if (!row || (row.exp !== undefined && Date.now() > row.exp)) return null
-    return (typeof opts === 'string' ? opts : opts?.type) === 'json'
-      ? JSON.parse(row.value)
-      : row.value
-  }
-
-  async put(
-    key: string,
-    value: string,
-    opts?: { expirationTtl?: number; expiration?: number; metadata?: unknown },
-  ) {
-    const exp =
-      opts?.expiration !== undefined
-        ? opts.expiration * 1000
-        : opts?.expirationTtl !== undefined
-          ? Date.now() + opts.expirationTtl * 1000
-          : undefined
-    this.data.set(key, { value, exp, metadata: opts?.metadata })
-  }
-
-  async delete(key: string) {
-    this.data.delete(key)
-  }
-  async list(opts?: { prefix?: string }) {
-    const keys = [...this.data.keys()].filter((key) => key.startsWith(opts?.prefix ?? '')).sort()
-    return {
-      keys: keys.map((name) => ({ name, metadata: this.data.get(name)?.metadata })),
-      list_complete: true as const,
-    }
   }
 }
 

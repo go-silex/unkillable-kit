@@ -7,6 +7,7 @@ import { createLocalJWKSet, type JSONWebKeySet, jwtVerify } from 'jose'
 import { Miniflare, Response as MiniflareResponse } from 'miniflare'
 import { expect, it } from 'vitest'
 import { unstable_splitSqlQuery } from 'wrangler'
+import { cookies, oidcMigrations, pkceFields } from './oidc-test.fixture'
 
 const ORIGIN = 'https://auth.example.test'
 const ISSUER = `${ORIGIN}/api/auth`
@@ -76,17 +77,7 @@ async function withWorker(
   try {
     const databases = [await miniflare.getD1Database('DB')]
     if (secondary) databases.push(await miniflare.getD1Database('DB_SECONDARY'))
-    for (const migration of [
-      '0005_better_auth.sql',
-      '0006_better_auth_organization.sql',
-      '0014_better_auth_1_7_additive.sql',
-      '0025_account_state.sql',
-      ...(oidc
-        ? ['0027_better_auth_oidc_provider.sql', '0028_better_auth_oidc_fresh_login.sql']
-        : []),
-      '0029_credential_generation.sql',
-      '0032_session_credential_generation.sql',
-    ]) {
+    for (const migration of oidcMigrations(oidc)) {
       const statements = unstable_splitSqlQuery(readKitSchemaSql(migration))
       for (const db of databases) await db.batch(statements.map((sql) => db.prepare(sql)))
     }
@@ -106,10 +97,7 @@ function postJson(worker: Miniflare, path: string, body: object) {
 }
 
 function sessionCookie(response: MiniflareResponse) {
-  const cookie = response.headers
-    .getSetCookie()
-    .map((value) => value.split(';')[0])
-    .join('; ')
+  const cookie = cookies(response)
   expect(cookie).not.toBe('')
   return cookie
 }
@@ -138,14 +126,12 @@ async function authorize(
   freshness?: { prompt: 'login' } | { max_age: string },
   headers?: Record<string, string>,
 ) {
-  const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(VERIFIER))
   const query = new URLSearchParams({
     response_type: 'code',
     client_id: clientId,
     redirect_uri: REDIRECT,
     scope: 'openid email profile',
-    code_challenge: Buffer.from(hash).toString('base64url'),
-    code_challenge_method: 'S256',
+    ...(await pkceFields(VERIFIER)),
     nonce: 'worker-test-nonce',
     state: 'worker-test-state',
     ...freshness,

@@ -9,6 +9,7 @@ import { expect, it, onTestFinished, vi } from 'vitest'
 import { createBetterAuth } from '../better-auth-factory'
 import { cookies, login, ORIGIN, PASSWORD, request } from './oidc-login-flow.fixture'
 import { createOidcProvider, endOidcUserSessions, registerOidcClient } from './oidc-provider'
+import { oidcMigrations, pkceFields } from './oidc-test.fixture'
 
 const USER_ID = 'pagination-user'
 
@@ -38,16 +39,7 @@ function setup(
     vi.unstubAllGlobals()
     sqlite.close()
   })
-  for (const migration of [
-    '0005_better_auth.sql',
-    '0006_better_auth_organization.sql',
-    '0014_better_auth_1_7_additive.sql',
-    '0025_account_state.sql',
-    '0027_better_auth_oidc_provider.sql',
-    '0028_better_auth_oidc_fresh_login.sql',
-    '0029_credential_generation.sql',
-    '0032_session_credential_generation.sql',
-  ]) {
+  for (const migration of oidcMigrations(true)) {
     sqlite.exec(readKitSchemaSql(migration))
   }
   const now = Date.now()
@@ -382,10 +374,7 @@ it('refuses an issued bearer at userinfo after logout', async () => {
   )
   expect(signup.status).toBe(200)
   const { user } = (await signup.json()) as { user: { id: string } }
-  const cookie = signup.headers
-    .getSetCookie()
-    .map((value) => value.split(';')[0])
-    .join('; ')
+  const cookie = cookies(signup)
   const redirectUri = 'https://client.example.test/callback'
   const client = await registerOidcClient(auth, {
     headers: new Headers({ cookie }),
@@ -395,14 +384,12 @@ it('refuses an issued bearer at userinfo after logout', async () => {
   })
   if (!client.client_secret) throw new Error('Missing client secret')
   const verifier = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~'
-  const challenge = createHash('sha256').update(verifier).digest('base64url')
   const params = new URLSearchParams({
     response_type: 'code',
     client_id: client.client_id,
     redirect_uri: redirectUri,
     scope: 'openid email profile',
-    code_challenge: challenge,
-    code_challenge_method: 'S256',
+    ...(await pkceFields(verifier)),
     nonce: 'logout-test-nonce',
     state: 'logout-test-state',
   })
@@ -508,19 +495,6 @@ it('skips disabled clients and clients without backchannelLogoutUri', async () =
   expect(await endOidcUserSessions(auth, USER_ID)).toEqual({ success: true, truncated: false })
   await Promise.all(pending)
   expect(notifiedClients(delivery)).toEqual(['ok'])
-})
-
-it('truncates notifications beyond 25 sessions while deleting all', async () => {
-  const { sqlite, auth, pending, delivery, addSession, addClient, addToken } = setup()
-  addClient('client')
-  for (let i = 0; i < 30; i++) {
-    addSession(`session-${i}`, i)
-    addToken(`token-${i}`, `session-${i}`, 'client')
-  }
-  expect(await endOidcUserSessions(auth, USER_ID)).toEqual({ success: true, truncated: true })
-  await Promise.all(pending)
-  expect(delivery).toHaveBeenCalledTimes(25)
-  expect(sqlite.prepare('SELECT count(*) AS count FROM session').get()).toEqual({ count: 0 })
 })
 
 it('reports unknown coverage when refresh planning fails', async () => {

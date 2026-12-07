@@ -2,7 +2,7 @@
  * Token-link href policy for email templates (M-09).
  * HTML-escape is not enough: javascript:/data:/off-origin https must not render.
  */
-import { isLoopbackHost } from './loopback-host'
+import { isLoopbackHost } from '@kit/core'
 
 export type TokenHrefPolicy = {
   /** Exact origins (`scheme://host[:port]`). Required — unmigrated callers fail at tsc. */

@@ -1,8 +1,7 @@
 import { createOrgResponseSchema } from '@kit/api-client/me'
-import { changePasswordSchema, forgotPasswordSchema, resetPasswordSchema } from '@kit/auth'
 import * as z from 'zod'
 
-export { changePasswordSchema, createOrgResponseSchema, forgotPasswordSchema, resetPasswordSchema }
+export { createOrgResponseSchema }
 
 /** Shared Zod schemas for TanStack Form (stack contract). */
 export const loginSchema = z.object({

@@ -1,12 +1,7 @@
 import * as auditRepo from '@kit/auth/repos/audit'
-import {
-  AppError,
-  clampListLimit,
-  decodeListCursor,
-  isRepresentableEpochMs,
-  takeListPage,
-} from '@kit/core'
+import { clampListLimit, takeListPage } from '@kit/core'
 import type { KitDb } from '../lib/db-type'
+import { parseCreatedAtIdKeyset } from './list-cursor'
 
 const AUDIT_ACTIONS = [
   'user.created',
@@ -221,23 +216,6 @@ export type ListedAuditEvent = {
   orgId?: string | null
   ip?: string | null
   meta?: Record<string, unknown>
-}
-
-function parseCreatedAtIdKeyset(cursor: string): { createdAt: number; id: string } {
-  const decoded = decodeListCursor(cursor)
-  const keys = Object.keys(decoded)
-  if (keys.length !== 2 || !keys.includes('createdAt') || !keys.includes('id')) {
-    throw AppError.validation('Invalid cursor')
-  }
-  const createdAt = decoded.createdAt
-  const id = decoded.id
-  if (typeof createdAt !== 'number' || !isRepresentableEpochMs(createdAt)) {
-    throw AppError.validation('Invalid cursor')
-  }
-  if (typeof id !== 'string' || id.length === 0) {
-    throw AppError.validation('Invalid cursor')
-  }
-  return { createdAt, id }
 }
 
 export async function listRecentAuditEvents(

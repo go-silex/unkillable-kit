@@ -7,17 +7,11 @@ import type { AuthEmailPort } from '../auth-email'
 import { createBetterAuth, type KitBetterAuth } from '../better-auth-factory'
 import { GOOGLE_CLIENT, googleIdToken, googleJwk } from './oidc-google.fixture'
 import { createOidcProvider, registerOidcClient } from './oidc-provider'
+import { cookies, oidcMigrations, pkceFields } from './oidc-test.fixture'
 
 const ORIGIN = 'https://auth.example.test'
 const REDIRECT = 'https://client.example.test/callback'
 const VERIFIER = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~'
-
-function cookies(response: Response) {
-  return response.headers
-    .getSetCookie()
-    .map((value) => value.split(';', 1)[0])
-    .join('; ')
-}
 
 function request(auth: KitBetterAuth, path: string, init?: RequestInit) {
   return auth.handler(new Request(new URL(path, ORIGIN), init))
@@ -39,17 +33,7 @@ async function setup(firstParty: boolean, baseURL = ORIGIN): Promise<LoginFlowFi
   onTestFinished(() => {
     sqlite.close()
   })
-  for (const migration of [
-    '0005_better_auth.sql',
-    '0006_better_auth_organization.sql',
-    '0010_rate_limit_audit.sql',
-    '0014_better_auth_1_7_additive.sql',
-    '0025_account_state.sql',
-    '0027_better_auth_oidc_provider.sql',
-    '0028_better_auth_oidc_fresh_login.sql',
-    '0029_credential_generation.sql',
-    '0032_session_credential_generation.sql',
-  ]) {
+  for (const migration of oidcMigrations(true, true)) {
     sqlite.exec(readKitSchemaSql(migration))
   }
   const send = vi.fn<AuthEmailPort['send']>(async () => ({ ok: true, transport: 'log' }))
@@ -119,7 +103,6 @@ async function start(
   method: 'GET' | 'POST',
   freshness?: { prompt: string } | { max_age: string },
 ) {
-  const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(VERIFIER))
   const params = new URLSearchParams({
     response_type: 'code',
     client_id: clientId,
@@ -127,8 +110,7 @@ async function start(
     scope: 'openid email profile',
     state: 'expected-state',
     nonce: 'expected-nonce',
-    code_challenge: Buffer.from(hash).toString('base64url'),
-    code_challenge_method: 'S256',
+    ...(await pkceFields(VERIFIER)),
     ...freshness,
   })
   const response = await request(

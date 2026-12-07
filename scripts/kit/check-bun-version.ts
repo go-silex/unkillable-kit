@@ -1,7 +1,8 @@
 #!/usr/bin/env bun
 /** Enforce package.json as the only Bun-version SSoT. No network access. */
-import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { join, relative, resolve, sep } from 'node:path'
+import { splitComment, workflowSources } from './lib/workflow-sources'
 
 const ROOT = realpathSync(
   resolve(process.env.BUN_VERSION_ROOT ?? join(import.meta.dirname, '../..')),
@@ -24,18 +25,6 @@ function compareText(a: string, b: string): number {
 function lineOf(source: string, pattern: RegExp): number {
   const index = source.search(pattern)
   return index < 0 ? 1 : source.slice(0, index).split(/\r?\n/).length
-}
-
-function stripYamlComment(line: string): string {
-  let quote = ''
-  for (let index = 0; index < line.length; index += 1) {
-    const char = line[index]
-    if (quote) {
-      if (char === quote && line[index - 1] !== '\\') quote = ''
-    } else if (char === '"' || char === "'") quote = char
-    else if (char === '#') return line.slice(0, index)
-  }
-  return line
 }
 
 function packageVersion(): string | null {
@@ -71,19 +60,9 @@ function checkStack(): void {
   }
   const lines = readFileSync(path, 'utf8').split(/\r?\n/)
   for (let index = 0; index < lines.length; index += 1) {
-    if (/^\s*bun_version\s*:/.test(stripYamlComment(lines[index]))) {
+    if (/^\s*bun_version\s*:/.test(splitComment(lines[index])[0])) {
       report(file, index + 1, 'bun_version is forbidden; package.json packageManager is the SSoT')
     }
-  }
-}
-
-function walkYaml(dir: string, output: string[]): void {
-  if (!existsSync(dir)) return
-  for (const name of readdirSync(dir).sort()) {
-    const path = join(dir, name)
-    const stat = statSync(path)
-    if (stat.isDirectory()) walkYaml(path, output)
-    else if (stat.isFile() && /\.ya?ml$/i.test(name)) output.push(path)
   }
 }
 
@@ -95,7 +74,7 @@ function stepBounds(lines: string[], useIndex: number): [number, number] {
   const useIndent = indentation(lines[useIndex])
   let start = useIndex
   for (let index = useIndex; index >= 0; index -= 1) {
-    const clean = stripYamlComment(lines[index])
+    const clean = splitComment(lines[index])[0]
     if (/^\s*-\s+/.test(clean) && indentation(lines[index]) <= useIndent) {
       start = index
       break
@@ -104,7 +83,7 @@ function stepBounds(lines: string[], useIndex: number): [number, number] {
   const stepIndent = indentation(lines[start])
   let end = lines.length
   for (let index = start + 1; index < lines.length; index += 1) {
-    const clean = stripYamlComment(lines[index])
+    const clean = splitComment(lines[index])[0]
     if (/^\s*-\s+/.test(clean) && indentation(lines[index]) <= stepIndent) {
       end = index
       break
@@ -114,7 +93,7 @@ function stepBounds(lines: string[], useIndex: number): [number, number] {
 }
 
 function yamlValue(line: string, key: string): string | null {
-  const match = stripYamlComment(line).match(new RegExp(`^\\s*${key}\\s*:\\s*(.*?)\\s*$`))
+  const match = splitComment(line)[0].match(new RegExp(`^\\s*${key}\\s*:\\s*(.*?)\\s*$`))
   if (!match) return null
   const value = match[1]
   if (
@@ -150,7 +129,7 @@ function checkSetupBun(path: string): number {
   const lines = readFileSync(path, 'utf8').split(/\r?\n/)
   let uses = 0
   for (let index = 0; index < lines.length; index += 1) {
-    const clean = stripYamlComment(lines[index])
+    const clean = splitComment(lines[index])[0]
     if (!/^\s*(?:-\s*)?uses\s*:\s*["']?oven-sh\/setup-bun@/i.test(clean)) continue
     uses += 1
     scanSetupBunStep(path, lines, index)
@@ -161,10 +140,7 @@ function checkSetupBun(path: string): number {
 function main(): void {
   const version = packageVersion()
   checkStack()
-  const yaml: string[] = []
-  walkYaml(join(ROOT, '.github/workflows'), yaml)
-  walkYaml(join(ROOT, 'docs/kit/templates'), yaml)
-  yaml.sort((a, b) => compareText(rel(a), rel(b)))
+  const yaml = workflowSources(ROOT, ['.github/workflows', 'docs/kit/templates'])
   let setupCount = 0
   for (const path of yaml) setupCount += checkSetupBun(path)
   issues.sort(
