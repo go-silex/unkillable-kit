@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { mkdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { checkoutInventory, isOverlayLive } from './lib/checkout-ls-files'
@@ -179,15 +180,18 @@ exec git "$@"
     )
     writeFileSync(join(dir, 'apps/example-api/package.json'), '{"name":"@kit/example-api"}\n')
     writeFileSync(join(dir, 'payload.bin'), "import { api } from '@kit/example-api'\n// \x231234\n")
-    const raw = Buffer.concat([
-      Buffer.from(join(dir, 'packages/demo/src/a')),
-      Buffer.from([0x80]),
-      Buffer.from('.ts'),
-    ])
-    writeFileSync(raw, 'ordinary file\n')
     const path = 'packages/demo/src/a\uFFFD.ts'
     symlinkSync('../../../payload.bin', join(dir, path))
     git(dir, 'add', '-f', '--', '.gitignore', 'config', 'packages', 'apps')
+    const opts = { cwd: dir, env: gitEnv }
+    const blob = run('git', ['hash-object', '-w', '--stdin'], { ...opts, stdin: 'ordinary file\n' })
+    assert.equal(blob.code, 0, blob.stderr)
+    const input = Buffer.from(
+      `100644 ${blob.stdout.trim()}\tpackages/demo/src/a\x80.ts\0`,
+      'latin1',
+    )
+    const update = spawnSync('git', ['update-index', '-z', '--index-info'], { ...opts, input })
+    assert.equal(update.status, 0, update.stderr.toString())
     git(
       dir,
       '-c',
