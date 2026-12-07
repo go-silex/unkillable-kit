@@ -760,6 +760,29 @@ function selfTest(): never {
     const failure = withTree(fields, (tmp) => selfTestFailure(tmp, license))
     if (failure) failures.push(`(${shape}): ${failure}`)
   }
+  const kitPolicy = readFileSync(
+    join(resolve(import.meta.dirname ?? '.', '../..'), '.license-policy.json'),
+  )
+  for (const [license, allowed] of [
+    ['EPL-2.0', true],
+    ['EPL-2.0 OR GPL-3.0-or-later', true],
+    ['GPL-3.0-or-later', false],
+  ] as const) {
+    const failure = withTree({ license }, (tmp) => {
+      writeFileSync(join(tmp, '.license-policy.json'), kitPolicy)
+      if (!allowed) return selfTestFailure(tmp, license)
+      const child = runChild(['--self-test-child', '--root', tmp])
+      if (child.status !== 0) return `expected exit 0, got ${child.status}`
+      try {
+        const got = reportShape(JSON.parse(child.stdout))
+        const want = JSON.stringify({ totalPackages: 1, violations: [] })
+        return got === want ? null : `expected ${want}, got ${got}`
+      } catch {
+        return 'exit 0 without a JSON report'
+      }
+    })
+    if (failure) failures.push(`(kit policy "${license}"): ${failure}`)
+  }
   for (const { guard, planted, check } of GUARD_CASES) {
     const failure = withTree(planted ? { license: 'GPL-3.0-only' } : null, check)
     if (failure) failures.push(`(${guard}): ${failure}`)

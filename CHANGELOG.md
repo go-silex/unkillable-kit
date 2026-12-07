@@ -8,6 +8,10 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 - The merge-gate test command no longer accepts the historical comparison and trace
   switches; the suite exercises the current Bun gate and recorded HTTP exchanges.
+- The dependency license policy accepts EPL-2.0, including dual-licensed packages
+  used under EPL-2.0 (go-silex/unkillable-kit#566).
+- **Product action:** If shipping an EPL-2.0 package in a client bundle, list it in
+  third-party notices and follow the [distributor obligations](docs/kit/testing.md).
 
 ## unkillable-kit/v0.29.0 — 2026-12-06
 
