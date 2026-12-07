@@ -18,6 +18,8 @@
  *   is a subset of the files opened by the root project or a runnable,
  *   cited workspace project (`tsc --listFilesOnly`). Coverage requires a
  *   literal `&&` chain of direct checkers and supported setup commands.
+ *   Compiler records must be exact UTF-8 paths, and an LF-named directory entry
+ *   beside an input is refused because it can split a record.
  *
  * The manifest is what makes that subtraction legitimate: a directory under
  * apps|packages without one is not a workspace, nothing runs a project for it,
@@ -59,12 +61,13 @@
  * Override: TSCONFIG_ORPHANS_ROOT (throwaway trees in the self-test).
  */
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
-import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { basename, join, relative, resolve, sep } from 'node:path'
 import {
   type CheckoutEntry,
   checkoutInventory,
   isLiveRegularFile,
 } from './lib/checkout-ls-files.ts'
+import { compilerRecords } from './lib/tsconfig-compiler-records.ts'
 
 const ROOT = realpathSync(
   resolve(process.env.TSCONFIG_ORPHANS_ROOT ?? join(import.meta.dirname, '../..')),
@@ -118,14 +121,13 @@ function swallowsExit(script: string): boolean {
   if (/(?:^|[^|])\|(?:[^|]|$)/.test(script)) return true
   return false
 }
-
 function fail(message: string, hint?: string): never {
   console.error(`tsconfig-orphans: ${message}`)
   if (hint) console.error(hint)
   process.exit(2)
 }
 const inventories = new Map<string, string[]>()
-
+const records = compilerRecords(fail)
 /**
  * `git ls-files` inside ROOT, as posix ROOT-relative paths.
  *
@@ -155,7 +157,6 @@ async function gitFiles(pathspecs: string[], untracked: boolean): Promise<string
   inventories.set(key, paths)
   return paths
 }
-
 /** Workspace roots that own their sources: the ones carrying a manifest. */
 async function manifestWorkspaces(): Promise<Set<string>> {
   const manifests = await gitFiles(WORKSPACE_MANIFEST_PATHSPECS, true)
@@ -165,7 +166,6 @@ async function manifestWorkspaces(): Promise<Set<string>> {
       .map((path) => path.slice(0, -'/package.json'.length)),
   )
 }
-
 /** Tracked TS files, sources owned by a real workspace removed. */
 async function candidates(): Promise<string[]> {
   const owned = await manifestWorkspaces()
@@ -189,25 +189,27 @@ function projectFiles(project: string): Set<string> {
     [tsc, '-p', join(ROOT, project), '--noEmit', '--listFilesOnly', '--pretty', 'false'],
     { cwd: ROOT, stdout: 'pipe', stderr: 'pipe' },
   )
-  const stdout = run.stdout.toString()
+  if (run.exitCode !== 0 && project === ROOT_PROJECT_REL)
+    fail(
+      `tsc failed for ${project} (exit ${run.exitCode})`,
+      run.stdout.toString().trim() || run.stderr.toString().trim(),
+    )
+  const output = records(run.stdout, project)
+  if (run.exitCode !== 0) return new Set()
   const covered = new Set<string>()
-  for (const line of stdout.split('\n')) {
-    const path = line.trim()
-    // A listed file exists; a diagnostic line ("file.ts(1,2): error TS…") does not.
-    if (!(isAbsolute(path) && existsSync(path))) continue
+  for (const path of output) {
+    if (!existsSync(path)) continue
     const rel = relative(ROOT, path).split(sep).join('/')
     if (rel.length > 0 && !rel.startsWith('..')) covered.add(rel)
   }
-  if (project !== ROOT_PROJECT_REL && run.exitCode !== 0) return new Set()
   if (project === ROOT_PROJECT_REL && covered.size === 0) {
     fail(
       `tsc listed no file for ${project} (exit ${run.exitCode})`,
-      `${stdout.trim() || run.stderr.toString().trim()}\nFix: repair ${project} so the project loads`,
+      `${run.stdout.toString().trim() || run.stderr.toString().trim()}\nFix: repair ${project} so the project loads`,
     )
   }
   return covered
 }
-
 /** An effective noCheck, including one inherited through extends, is not typechecking. */
 function checksTypes(project: string): boolean {
   const tsc = join(KIT_ROOT, 'node_modules', '.bin', 'tsc')
@@ -228,7 +230,6 @@ function checksTypes(project: string): boolean {
     return false
   }
 }
-
 /**
  * JSONC → object. tsconfig files carry comments (this repo's root project does)
  * and `JSON.parse` refuses them; nothing under scripts/kit exposes a JSONC
@@ -239,12 +240,10 @@ function skipLineComment(text: string, i: number): number {
   while (i < text.length && text[i] !== '\n') i++
   return i
 }
-
 function skipBlockComment(text: string, i: number): number {
   const end = text.indexOf('*/', i + 2)
   return end === -1 ? text.length : end + 2
 }
-
 function pushJsoncChar(out: string[], char: string, lastSignificant: number): number {
   // Trailing comma: legal in a tsconfig, fatal for JSON.parse.
   if ((char === '}' || char === ']') && out[lastSignificant] === ',') {
