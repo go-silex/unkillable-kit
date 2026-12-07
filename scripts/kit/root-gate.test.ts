@@ -1667,6 +1667,22 @@ function joinAdmission() {
       )
     }
     requireSuccess(joinResult())
+    for (const value of ['null', '[]', '1']) {
+      writeFileSync(coveragePath, value)
+      const result = joinResult()
+      assert.equal(result.status, 1)
+      assert.match(result.stderr, /malformed coverage shard root-coverage-apps__example-api\.json/)
+    }
+    rmSync(coveragePath)
+    mkdirSync(coveragePath)
+    const directory = joinResult()
+    assert.equal(directory.status, 1)
+    assert.match(
+      directory.stderr,
+      /coverage shard root-coverage-apps__example-api\.json must be a regular file/,
+    )
+    rmSync(coveragePath, { recursive: true })
+    restore()
     for (const status of ['failure', 'cancelled', 'skipped']) refused(`producer ${status}`, status)
     for (const [field, value] of Object.entries({
       repository: 'foreign/repository',

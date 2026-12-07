@@ -337,10 +337,10 @@ function joinShards(
   if (!entries.includes('root-core.json') || entries.length !== shards.length + 1) {
     fail('expected Core plus one receipt per selected coverage workspace')
   }
-  validateReceipt(readReceipt(join(dir, 'root-core.json'), 'receipt'), 'core', tasks, expected)
+  validateReceipt(readReceipt(join(dir, 'root-core.json'), 'core receipt'), 'core', tasks, expected)
   const missing = new Set(workspaces)
   for (const file of shards) {
-    const receipt = readReceipt(join(dir, file), 'receipt')
+    const receipt = readReceipt(join(dir, file), `coverage shard ${file}`)
     const workspace = receipt.shard
     if (typeof workspace !== 'string' || coverageReceiptName(workspace) !== file)
       fail('malformed coverage shard')
