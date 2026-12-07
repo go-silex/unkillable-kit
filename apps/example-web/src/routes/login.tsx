@@ -1,3 +1,4 @@
+import { PasswordField } from '@kit/auth/react'
 import {
   Button,
   cn,
@@ -7,7 +8,6 @@ import {
   FieldLabel,
   Input,
   LocaleSwitcher,
-  PasswordInput,
 } from '@kit/ui'
 import { useForm } from '@tanstack/react-form'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -185,37 +185,27 @@ export function LoginPage() {
                 }}
               </passwordForm.Field>
               <passwordForm.Field name="password">
-                {(field) => {
-                  const err = field.state.meta.errors[0]
-                  const errId = `${field.name}-error`
-                  const invalid = Boolean(err)
-                  return (
-                    <Field>
-                      <div className="flex items-center gap-2">
-                        <FieldLabel htmlFor={field.name}>{m.password}</FieldLabel>
-                        <Link
-                          to="/forgot-password"
-                          className="ml-auto text-sm underline-offset-4 hover:underline"
-                        >
-                          {m.forgotPassword}
-                        </Link>
-                      </div>
-                      <PasswordInput
-                        id={field.name}
-                        name={field.name}
-                        showPasswordLabel={m.showPasswordLabel}
-                        hidePasswordLabel={m.hidePasswordLabel}
-                        autoComplete="current-password"
-                        value={field.state.value}
-                        onBlur={field.handleBlur}
-                        onChange={(e) => field.handleChange(e.target.value)}
-                        aria-invalid={invalid || undefined}
-                        aria-describedby={invalid ? errId : undefined}
-                      />
-                      {invalid ? <FieldError id={errId}>{String(err)}</FieldError> : null}
-                    </Field>
-                  )
-                }}
+                {(field) => (
+                  <PasswordField
+                    name={field.name}
+                    label={m.password}
+                    labelSuffix={
+                      <Link
+                        to="/forgot-password"
+                        className="ml-auto text-sm underline-offset-4 hover:underline"
+                      >
+                        {m.forgotPassword}
+                      </Link>
+                    }
+                    showPasswordLabel={m.showPasswordLabel}
+                    hidePasswordLabel={m.hidePasswordLabel}
+                    autoComplete="current-password"
+                    value={field.state.value}
+                    onBlur={field.handleBlur}
+                    onChange={field.handleChange}
+                    error={field.state.meta.errors[0]}
+                  />
+                )}
               </passwordForm.Field>
               {error ? <FieldError>{error}</FieldError> : null}
               <passwordForm.Subscribe selector={(s) => s.isSubmitting}>

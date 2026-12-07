@@ -145,6 +145,19 @@ describe('ForgotPasswordForm', () => {
 })
 
 describe('ResetPasswordForm', () => {
+  it('associates invalid new-password fields without marking the field container', async () => {
+    const user = userEvent.setup()
+    render(<ResetPasswordForm fetch={vi.fn()} copy={resetCopy} token="token" />)
+    const input = screen.getByLabelText('New')
+    expect(input).toHaveAttribute('autocomplete', 'new-password')
+    expect(screen.getByLabelText('Confirm')).toHaveAttribute('autocomplete', 'new-password')
+    await user.click(screen.getByRole('button', { name: 'Reset' }))
+    await waitFor(() => expect(input).toHaveAttribute('aria-invalid', 'true'))
+    expect(input).toHaveAttribute('aria-describedby', 'password-error')
+    expect(document.getElementById('password-error')).toHaveTextContent('short')
+    expect(input.closest('[data-slot="field"]')).not.toHaveAttribute('data-invalid')
+  })
+
   it('POSTs newPassword + token then onSuccess', async () => {
     const user = userEvent.setup()
     const authFetch = vi.fn().mockResolvedValue({})
@@ -209,6 +222,20 @@ describe('ResetPasswordForm', () => {
 })
 
 describe('ChangePasswordForm', () => {
+  it('marks invalid current-password fields and keeps autocomplete associations', async () => {
+    const user = userEvent.setup()
+    render(<ChangePasswordForm fetch={vi.fn()} copy={changeCopy} />)
+    const input = screen.getByLabelText('Current')
+    expect(input).toHaveAttribute('autocomplete', 'current-password')
+    expect(screen.getByLabelText('New')).toHaveAttribute('autocomplete', 'new-password')
+    expect(screen.getByLabelText('Confirm')).toHaveAttribute('autocomplete', 'new-password')
+    await user.click(screen.getByRole('button', { name: 'Update' }))
+    await waitFor(() => expect(input).toHaveAttribute('aria-invalid', 'true'))
+    expect(input).toHaveAttribute('aria-describedby', 'currentPassword-error')
+    expect(document.getElementById('currentPassword-error')).toHaveTextContent('required')
+    expect(input.closest('[data-slot="field"]')).toHaveAttribute('data-invalid', 'true')
+  })
+
   it('POSTs current/new/revoke then resets fields', async () => {
     const user = userEvent.setup()
     const authFetch = vi.fn().mockResolvedValue({})
