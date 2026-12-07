@@ -128,6 +128,8 @@ describe('admin users (B-users go-silex/silex-boilerplate#58)', () => {
   it('SC4: email fail rolls back — no user/member row', async () => {
     const { db } = await seedEnv()
     const { createAdminUser } = await import('./services/admin-users')
+    let provisionedId: string | undefined
+    let hadMembership = false
     await expect(
       createAdminUser(db, {
         actorUserId: 'user_super',
@@ -138,6 +140,18 @@ describe('admin users (B-users go-silex/silex-boilerplate#58)', () => {
         allowedOrigins: [ORIGIN],
         emailPort: {
           send: async () => {
+            const users = await db
+              .select()
+              .from(baUser)
+              .where(eq(baUser.email, 'rollback@kit.local'))
+            provisionedId = users[0]?.id
+            if (provisionedId) {
+              const memberships = await db
+                .select()
+                .from(baMember)
+                .where(eq(baMember.userId, provisionedId))
+              hadMembership = memberships.some((m) => m.organizationId === 'org_solo')
+            }
             throw new Error('smtp down')
           },
         },
@@ -145,8 +159,10 @@ describe('admin users (B-users go-silex/silex-boilerplate#58)', () => {
     ).rejects.toThrow(/Failed to send welcome|Internal/i)
     const users = await db.select().from(baUser).where(eq(baUser.email, 'rollback@kit.local'))
     expect(users.length).toBe(0)
-    const mems = await db.select().from(baMember).where(eq(baMember.organizationId, 'org_solo'))
-    expect(mems.every((m) => m.userId !== 'rollback@kit.local')).toBe(true)
+    expect(provisionedId).toBeDefined()
+    expect(hadMembership).toBe(true)
+    const mems = await db.select().from(baMember).where(eq(baMember.userId, provisionedId!))
+    expect(mems).toEqual([])
   })
 
   it('SC5/SC6: welcome token sets password once; second use fails; login works', async () => {
@@ -199,6 +215,45 @@ describe('admin users (B-users go-silex/silex-boilerplate#58)', () => {
       env,
     )
     expect(login.status).toBeLessThan(400)
+  })
+
+  it('resend invalidates the earlier link and sends only to the intended user', async () => {
+    const { app, env, db } = await seedEnv()
+    const mail = captureMail()
+    const cookie = await loginCookie(app, env, 'super@kit.local', TENANCY_PASSWORD, ORIGIN)
+    const headers = sessionHeaders(cookie, undefined, ORIGIN)
+    const create = await app.request(
+      '/api/admin/users',
+      { method: 'POST', headers, body: JSON.stringify({ email: 'resend@kit.local' }) },
+      env,
+    )
+    expect(create.status).toBe(201)
+    const { user } = (await create.json()) as { user: { id: string } }
+    const oldToken = resetTokenFromLink(mail.link('resend@kit.local', 'Set your password'))
+    const count = mail.count
+    const resend = await app.request(
+      `/api/admin/users/${user.id}/resend-welcome`,
+      { method: 'POST', headers },
+      env,
+    )
+    expect(resend.status).toBe(200)
+    expect(mail.count).toBe(count + 1)
+    expect(mail.message('resend@kit.local').to).toBe('resend@kit.local')
+    const newToken = resetTokenFromLink(mail.link('resend@kit.local', 'Set your password'))
+    expect(newToken).not.toBe(oldToken)
+    await expectTokenAbsentFromVerification(db, newToken)
+    const reset = (token: string) =>
+      app.request(
+        '/api/auth/reset-password',
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', Origin: ORIGIN },
+          body: JSON.stringify({ newPassword: TENANCY_PASSWORD, token }),
+        },
+        env,
+      )
+    expect((await reset(oldToken)).status).toBeGreaterThanOrEqual(400)
+    expect((await reset(newToken)).status).toBeLessThan(400)
   })
 
   it('SC7: existing email → 409', async () => {

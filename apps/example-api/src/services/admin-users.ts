@@ -3,11 +3,9 @@ import * as orgsRepo from '@kit/auth/repos/orgs'
 import * as platformRolesRepo from '@kit/auth/repos/platform-roles'
 import { assertRateLimit } from '@kit/auth/repos/rate-limit'
 import { AppError } from '@kit/core'
-import { buildWelcomeSetPasswordEmailText, type EmailPort } from '@kit/email'
-import { hashPassword } from 'better-auth/crypto'
+import type { EmailPort } from '@kit/email'
 import type { DrizzleD1Database } from 'drizzle-orm/d1'
 import type { schema } from '../db/schema'
-import { emailTemplateOptions } from '../lib/email-config'
 import * as usersRepo from '../repos/users'
 import {
   assertAdminCreateActor,
@@ -17,13 +15,8 @@ import {
   sendWelcomeOrCompensate,
 } from './admin-users-create'
 import * as auditService from './audit'
-import {
-  newMemberId,
-  newUserId,
-  newWelcomeToken,
-  randomUnusablePassword,
-  WELCOME_TTL_SEC,
-} from './user-shell'
+import { createCredentialRow, issueWelcomeToken, newMemberId, newUserId } from './user-shell'
+import { sendWelcomeEmail } from './welcome-email'
 
 type Db = DrizzleD1Database<typeof schema>
 
@@ -70,17 +63,7 @@ export async function createAdminUser(db: Db, input: CreateAdminUserInput) {
 
   const userId = newUserId()
   const name = (input.name?.trim() || email.split('@')[0] || 'User').slice(0, 120)
-  const passwordHash = await hashPassword(randomUnusablePassword())
-  const now = new Date()
-
-  await usersRepo.insertBaUserWithCredential(db, {
-    id: userId,
-    email,
-    name,
-    passwordHash,
-    emailVerified: true,
-    now,
-  })
+  const now = await createCredentialRow(db, { userId, email, name })
 
   if (platformRole) {
     await platformRolesRepo.setPlatformRole(db, userId, platformRole, now.getTime())
@@ -98,14 +81,7 @@ export async function createAdminUser(db: Db, input: CreateAdminUserInput) {
     createdMemberships.push({ organizationId: m.orgId, role: m.role })
   }
 
-  const token = newWelcomeToken()
-  const expiresAt = new Date(now.getTime() + WELCOME_TTL_SEC * 1000)
-  await usersRepo.insertResetPasswordToken(db, {
-    userId,
-    token,
-    expiresAt,
-    now,
-  })
+  const token = await issueWelcomeToken(db, userId, now)
 
   const welcomeEmailSent = await sendWelcomeOrCompensate(db, input, {
     userId,
@@ -172,32 +148,16 @@ export async function resendWelcome(
   }
 
   await usersRepo.deleteVerificationsForUser(db, input.userId)
-  const token = newWelcomeToken()
-  const now = new Date()
-  await usersRepo.insertResetPasswordToken(db, {
-    userId: input.userId,
-    token,
-    expiresAt: new Date(now.getTime() + WELCOME_TTL_SEC * 1000),
-    now,
-  })
-
-  const base = input.webBaseUrl.replace(/\/$/, '')
-  const setPasswordUrl = `${base}/reset-password?token=${encodeURIComponent(token)}`
+  const token = await issueWelcomeToken(db, input.userId, new Date())
   try {
-    const tmpl = buildWelcomeSetPasswordEmailText({
-      ...(await emailTemplateOptions(user.email)),
-      to: user.email,
-      setPasswordUrl,
+    await sendWelcomeEmail({
+      port: input.emailPort,
+      email: user.email,
       name: user.name,
+      token,
+      base: input.webBaseUrl,
       allowedOrigins: input.allowedOrigins,
     })
-    const sent = await input.emailPort.send({
-      to: tmpl.to,
-      subject: tmpl.subject,
-      text: tmpl.text,
-      html: tmpl.html,
-    })
-    if (!sent.ok) throw new Error('email send returned not ok')
   } catch {
     throw AppError.internal('Failed to send welcome email')
   }

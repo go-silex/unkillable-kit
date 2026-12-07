@@ -31,6 +31,34 @@ export function randomUnusablePassword(): string {
   return `x${crypto.randomUUID()}${crypto.randomUUID()}`
 }
 
+export async function createCredentialRow(
+  db: Db,
+  input: { userId: string; email: string; name: string },
+): Promise<Date> {
+  const passwordHash = await hashPassword(randomUnusablePassword())
+  const now = new Date()
+  await usersRepo.insertBaUserWithCredential(db, {
+    id: input.userId,
+    email: input.email,
+    name: input.name,
+    passwordHash,
+    emailVerified: true,
+    now,
+  })
+  return now
+}
+
+export async function issueWelcomeToken(db: Db, userId: string, now: Date): Promise<string> {
+  const token = newWelcomeToken()
+  await usersRepo.insertResetPasswordToken(db, {
+    userId,
+    token,
+    expiresAt: new Date(now.getTime() + WELCOME_TTL_SEC * 1000),
+    now,
+  })
+  return token
+}
+
 /**
  * Shell provision for S3 invite (no platform role). Does not send email — caller sends.
  * On email failure, caller must `deleteBaUserCascade`.
@@ -46,22 +74,7 @@ export async function provisionUserShell(
   }
   const userId = newUserId()
   const name = (input.name?.trim() || email.split('@')[0] || 'User').slice(0, 120)
-  const passwordHash = await hashPassword(randomUnusablePassword())
-  const now = new Date()
-  await usersRepo.insertBaUserWithCredential(db, {
-    id: userId,
-    email,
-    name,
-    passwordHash,
-    emailVerified: true,
-    now,
-  })
-  const welcomeToken = newWelcomeToken()
-  await usersRepo.insertResetPasswordToken(db, {
-    userId,
-    token: welcomeToken,
-    expiresAt: new Date(now.getTime() + WELCOME_TTL_SEC * 1000),
-    now,
-  })
+  const now = await createCredentialRow(db, { userId, email, name })
+  const welcomeToken = await issueWelcomeToken(db, userId, now)
   return { userId, email, name, welcomeToken }
 }
