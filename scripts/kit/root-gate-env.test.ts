@@ -704,6 +704,7 @@ function writeRunnerFixture(fixture: string) {
     'check-release-age-excludes.ts',
     'lib/jsonc-strict.ts',
     'lib/kit-apps.ts',
+    'lib/root-gate-receipt.ts',
     'lib/checkout-ls-files.ts',
     'resolve-tree-identity.ts',
   ]) {
