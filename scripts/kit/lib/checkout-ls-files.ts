@@ -1,6 +1,6 @@
 /** Checkout overlay inventory: Git provenance and the current filesystem are separate views. */
 import { spawnSync } from 'node:child_process'
-import { lstatSync, type Stats, statSync } from 'node:fs'
+import { lstatSync, statSync } from 'node:fs'
 import { resolve } from 'node:path'
 
 export type CheckoutLsFilesOptions = {
@@ -13,6 +13,8 @@ export type CheckoutLsFilesOptions = {
   pathspecs?: readonly string[]
   /** Git binary for the HEAD probe: the one that runs the listing, with the same `env`. */
   git?: string
+  /** Exclude paths before probing the filesystem. */
+  include?: (path: string) => boolean
 }
 
 function headTreeExists(root: string, git: string, env: NodeJS.ProcessEnv): boolean {
@@ -41,6 +43,7 @@ export type CheckoutEntry = {
   listedWithoutHead: boolean
   type: 'file' | 'directory' | 'symlink' | 'other' | 'missing'
 }
+export class CheckoutGitError extends Error {}
 
 export function gitOutput(
   root: string,
@@ -55,7 +58,7 @@ export function gitOutput(
     { cwd: root, env, maxBuffer: 64 * 1024 * 1024 },
   )
   if (result.error || result.status !== 0 || (rejectStderr && result.stderr.length > 0))
-    throw new Error(
+    throw new CheckoutGitError(
       `git ${args.join(' ')} failed in ${root}: ${result.error?.message ?? result.stderr.toString().trim()}`,
     )
   return result.stdout
@@ -79,11 +82,17 @@ function records(output: Buffer, strict: boolean): string[] {
   return paths
 }
 
-function diskType(info: Stats): 'file' | 'directory' | 'symlink' | 'other' {
-  if (info.isFile()) return 'file'
-  if (info.isDirectory()) return 'directory'
-  if (info.isSymbolicLink()) return 'symlink'
-  return 'other'
+function diskType(root: string, path: string): CheckoutEntry['type'] {
+  try {
+    const info = lstatSync(resolve(root, path))
+    if (info.isFile()) return 'file'
+    if (info.isDirectory()) return 'directory'
+    if (info.isSymbolicLink()) return 'symlink'
+    return 'other'
+  } catch (error) {
+    if (!['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error
+    return 'missing'
+  }
 }
 
 /** Historical replacements must not be mistaken for live overlay entries. */
@@ -119,6 +128,38 @@ export function isLiveRegularFile(root: string, entry: CheckoutEntry): boolean {
   }
 }
 
+/** `ls-tree` cannot take exclude magic and does not recurse through glob prefixes. */
+function headPathspecs(specs: readonly string[] = []): string[] {
+  const pathspecs: string[] = []
+  for (const spec of specs) {
+    if (spec.startsWith(':(exclude')) continue
+    if (spec.startsWith(':(literal)')) {
+      pathspecs.push(spec)
+      continue
+    }
+    if (spec.startsWith(':')) return []
+    const wildcard = spec.search(/[*?[]/)
+    const prefix = wildcard === -1 ? spec : spec.slice(0, wildcard).replace(/\/[^/]*$/, '')
+    if (!prefix || (wildcard !== -1 && !spec.slice(0, wildcard).includes('/'))) return []
+    pathspecs.push(prefix)
+  }
+  return pathspecs
+}
+
+function indexModes(records: string[], selected: Set<string>): Map<string, string[]> {
+  const index = new Map<string, string[]>()
+  for (const record of records) {
+    const tab = record.indexOf('\t')
+    if (tab === -1) continue
+    const path = record.slice(tab + 1)
+    if (!selected.has(path)) continue
+    const modes = index.get(path) ?? []
+    modes.push(record.slice(0, 6))
+    index.set(path, modes)
+  }
+  return index
+}
+
 /** Enumerate the scoped HEAD/index/untracked union and classify its live objects. */
 export function checkoutInventory(
   root: string,
@@ -130,38 +171,28 @@ export function checkoutInventory(
   const headExists = headTreeExists(root, git, env)
   const list = (args: string[], strictPaths = strict) =>
     records(gitOutput(root, git, env, args, strict), strictPaths)
-  const paths = list(listingArgs(options, headExists))
-  const withoutHead = headExists ? new Set(list(listingArgs(options, false))) : new Set(paths)
+  const paths = list(listingArgs(options, headExists)).filter(options.include ?? (() => true))
+  const selected = new Set(paths)
+  const withoutHead = headExists ? new Set(list(listingArgs(options, false))) : selected
   const head = new Map<string, string>()
+  const pathspecs = headPathspecs(options.pathspecs)
   if (headExists) {
-    for (const record of list(['ls-tree', '-r', '-z', 'HEAD'], false)) {
+    const args = ['ls-tree', '-r', '-z', 'HEAD']
+    if (pathspecs?.length) args.push('--', ...pathspecs)
+    for (const record of list(args, false)) {
       const tab = record.indexOf('\t')
-      if (tab !== -1) head.set(record.slice(tab + 1), record.slice(0, 6))
+      if (tab !== -1 && selected.has(record.slice(tab + 1)))
+        head.set(record.slice(tab + 1), record.slice(0, 6))
     }
   }
-  const index = new Map<string, string[]>()
-  for (const record of list(['ls-files', '--stage', '-z'], false)) {
-    const tab = record.indexOf('\t')
-    if (tab === -1) continue
-    const path = record.slice(tab + 1)
-    const modes = index.get(path) ?? []
-    modes.push(record.slice(0, 6))
-    index.set(path, modes)
-  }
-  return [...new Set(paths)].filter(Boolean).map((path) => {
-    let type: CheckoutEntry['type']
-    try {
-      type = diskType(lstatSync(resolve(root, path)))
-    } catch (error) {
-      if (!['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error
-      type = 'missing'
-    }
-    return {
-      path,
-      headMode: head.get(path),
-      indexModes: index.get(path) ?? [],
-      listedWithoutHead: withoutHead.has(path),
-      type,
-    }
-  })
+  const indexArgs = ['ls-files', '--stage', '-z']
+  if (options.pathspecs?.length) indexArgs.push('--', ...options.pathspecs)
+  const index = indexModes(list(indexArgs, false), selected)
+  return [...new Set(paths)].filter(Boolean).map((path) => ({
+    path,
+    headMode: head.get(path),
+    indexModes: index.get(path) ?? [],
+    listedWithoutHead: withoutHead.has(path),
+    type: diskType(root, path),
+  }))
 }

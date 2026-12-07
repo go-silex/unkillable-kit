@@ -531,7 +531,6 @@ process.exitCode = result.status ?? 1
       passed(upgrade([], { GIT_LITERAL_PATHSPECS: '1', REAL_ZERO_EDIT: '1' }))
       assert.equal(pg('ls-tree', '-r', 'HEAD', '--', demo), '')
     })
-
     suite.test('an older Git only blocks when ignored paths require a merge preview', () => {
       omittedFixture('old-preview')
       declareOmissions()
@@ -544,22 +543,23 @@ process.exitCode = result.status ?? 1
       passed(upgrade([], extra))
       assert.equal(parents(), 3)
     })
-
-    suite.test('SIGINT during the inherited zones read exits as an interruption', () => {
-      omittedFixture('signal-inherited-zones')
-      declareOmissions()
-      updateOmittedFiles()
-      const base = JSON.parse(readFileSync(join(product, inherit), 'utf8')).upstreamCommit
-      const extra = wrappedGit(`
-if (args[0] === 'show' && args[1] === ${JSON.stringify(`${base}:${zonesFile}`)}) {
+    for (const target of ['inherited-zones', 'omission-listing'] as const) {
+      suite.test(`SIGINT during ${target} exits as an interruption`, () => {
+        omittedFixture(`signal-${target}`)
+        declareOmissions()
+        updateOmittedFiles()
+        const base = JSON.parse(readFileSync(join(product, inherit), 'utf8')).upstreamCommit
+        const extra = wrappedGit(`
+if (${target === 'inherited-zones' ? `args[0] === 'show' && args[1] === ${JSON.stringify(`${base}:${zonesFile}`)}` : "args.includes('ls-files') && args.some((arg) => arg.startsWith(':(literal)apps/'))"}) {
   process.kill(process.ppid, 'SIGINT')
   process.kill(process.pid, 'SIGINT')
 }`)
-      assert.doesNotMatch(refused(upgrade([], extra), undefined, 130), /git show failed/)
-      assert.equal(mergeHead(), false)
-      assert.equal(status(), '')
-    })
-
+        const output = refused(upgrade([], extra), undefined, 130)
+        assert.doesNotMatch(output, /git (?:show|ls-files) failed/)
+        assert.equal(mergeHead(), false)
+        assert.equal(status(), '')
+      })
+    }
     suite.test('other conflicts stay manual after omitted paths are pruned', () => {
       omittedFixture('outside-conflict')
       declareOmissions()

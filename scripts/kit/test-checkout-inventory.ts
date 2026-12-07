@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { mkdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
 import { checkoutInventory, isOverlayLive } from './lib/checkout-ls-files'
+import { createGateLaunch } from './lib/gate-launch'
 import { hermeticGitEnv } from './lib/hermetic-git'
 import { createSuite, run, tempDir } from './lib/self-test'
 
@@ -110,6 +111,62 @@ try {
       '#!/bin/sh\ncase "$*" in *rev-parse*) exit 1;; *) printf unterminated;; esac\n',
     )
     assert.throws(() => checkoutInventory(dir, { git: fakeGit }, gitEnv), /unterminated path/)
+  })
+  suite.test('scoped provenance retains matching modes without enumerating the full index', () => {
+    const dir = join(tmp, 'scoped-provenance')
+    mkdirSync(join(dir, 'packages/demo/src'), { recursive: true })
+    git(dir, 'init', '-q')
+    writeFileSync(join(dir, 'packages/demo/src/file.ts'), 'export {}')
+    git(dir, 'add', '--', 'packages')
+    git(
+      dir,
+      '-c',
+      'user.name=fixture',
+      '-c',
+      'user.email=fixture@example.com',
+      'commit',
+      '-qm',
+      'seed',
+    )
+    const fakeGit = join(tmp, 'scoped-git')
+    writeFileSync(
+      fakeGit,
+      `#!/bin/sh
+case " $* " in
+  *" --stage "*) case " $* " in *" -- "*) ;; *) exit 42;; esac;;
+esac
+exec git "$@"
+`,
+      { mode: 0o755 },
+    )
+    for (const pathspecs of [['*.ts'], ['packages/*/src/*.ts']]) {
+      const [entry] = checkoutInventory(dir, { git: fakeGit, pathspecs }, gitEnv)
+      assert.equal(entry?.path, 'packages/demo/src/file.ts')
+      assert.equal(entry?.headMode, '100644')
+      assert.deepEqual(entry?.indexModes, ['100644'])
+    }
+  })
+  suite.test('qualified refs filters excluded paths before probing their live type', () => {
+    const dir = join(tmp, 'excluded-loops')
+    mkdirSync(join(dir, 'binary'), { recursive: true })
+    mkdirSync(join(dir, 'migrations'), { recursive: true })
+    git(dir, 'init', '-q')
+    writeFileSync(join(dir, 'binary/data.bin'), 'data')
+    writeFileSync(join(dir, 'migrations/old.sql'), 'data')
+    git(dir, 'add', '--', 'binary/data.bin', 'migrations/old.sql')
+    for (const name of ['binary', 'migrations']) {
+      rmSync(join(dir, name), { recursive: true })
+      symlinkSync(name, join(dir, name))
+    }
+    const root = resolve(import.meta.dir, '../..')
+    const scanner = join(root, 'scripts/kit/check-qualified-refs.ts')
+    const launch = createGateLaunch(root, scanner)
+    const result = run('bun', [...launch.flags, scanner], {
+      env: { ...gitEnv, QUALIFIED_REFS_ROOT: dir },
+      mergeOutput: true,
+    })
+    assert.equal(result.code, 0, result.stdout)
+    assert.match(result.stdout, /check-qualified-refs: OK/)
   })
   suite.finish()
 } finally {

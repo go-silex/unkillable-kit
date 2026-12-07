@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { lstatSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 import { resolveTreeIdentity } from '../resolve-tree-identity.ts'
-import { checkoutInventory } from './checkout-ls-files.ts'
+import { type CheckoutEntry, CheckoutGitError, checkoutInventory } from './checkout-ls-files.ts'
 import { parsePackageManifest } from './jsonc-strict.ts'
 
 /**
@@ -293,11 +293,13 @@ export function omittedAppLeftover(
 ): string | undefined {
   const dir = `apps/${name}`
   // Tracked, HEAD-held (staged removal is not pushed), or untracked non-ignored entries count.
-  const listed = checkoutInventory(
-    root,
-    { untracked: true, pathspecs: [`:(literal)${dir}`] },
-    env,
-  )[0]
+  let listed: CheckoutEntry | undefined
+  try {
+    listed = checkoutInventory(root, { untracked: true, pathspecs: [`:(literal)${dir}`] }, env)[0]
+  } catch (error) {
+    if (error instanceof CheckoutGitError) return refuse(error.message)
+    throw error
+  }
   if (listed) return listed.path
   const stat = lstatOrUndefined(join(root, dir))
   if (!stat) return undefined

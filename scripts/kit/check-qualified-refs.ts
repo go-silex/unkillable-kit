@@ -64,19 +64,21 @@ function cataloguedSource(): Set<string> {
 }
 
 function listFiles(): string[] {
+  const pinned = cataloguedSource()
   let entries: CheckoutEntry[]
   try {
-    entries = checkoutInventory(ROOT, { untracked: true })
+    entries = checkoutInventory(ROOT, {
+      untracked: true,
+      include: (path) =>
+        SCANNED[extname(path)] === true && !APPLIED_MIGRATION.test(path) && !pinned.has(path),
+    })
   } catch (error) {
     console.error(
       `check-qualified-refs: git ls-files failed in ${ROOT}: ${(error as Error).message}`,
     )
     process.exit(2)
   }
-  const pinned = cataloguedSource()
   return entries
-    .filter(({ path }) => SCANNED[extname(path)] === true)
-    .filter(({ path }) => !(APPLIED_MIGRATION.test(path) || pinned.has(path)))
     .filter((entry) => isLiveRegularFile(ROOT, entry))
     .map((entry) => entry.path)
     .sort()

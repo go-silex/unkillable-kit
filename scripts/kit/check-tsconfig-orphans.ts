@@ -124,6 +124,7 @@ function fail(message: string, hint?: string): never {
   if (hint) console.error(hint)
   process.exit(2)
 }
+const inventories = new Map<string, string[]>()
 
 /**
  * `git ls-files` inside ROOT, as posix ROOT-relative paths.
@@ -135,20 +136,24 @@ function fail(message: string, hint?: string): never {
  * staged, not one commit later.
  *
  * A file whose removal is only staged stays listed: the push still sends HEAD
- * (go-silex/unkillable-kit#394). A path an uncommitted `git mv` or `git rm`
- * took off disk is dropped: no project can open it.
+ * (go-silex/unkillable-kit#394). Paths removed from disk are dropped: no project can open them.
  */
 function gitFiles(pathspecs: string[], untracked: boolean): string[] {
+  const key = `${untracked}:${pathspecs.join('\0')}`
+  const cached = inventories.get(key)
+  if (cached) return cached
   let entries: CheckoutEntry[]
   try {
     entries = checkoutInventory(ROOT, { untracked, pathspecs })
   } catch (error) {
     fail(`git ls-files failed in ${ROOT}`, (error as Error).message)
   }
-  return entries
+  const paths = entries
     .filter((entry) => isLiveRegularFile(ROOT, entry))
     .map((entry) => entry.path.split(sep).join('/'))
     .sort()
+  inventories.set(key, paths)
+  return paths
 }
 
 /** Workspace roots that own their sources: the ones carrying a manifest. */
