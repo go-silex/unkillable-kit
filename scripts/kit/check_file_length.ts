@@ -19,7 +19,7 @@ import {
   scanRoots,
   utf8,
 } from './check_lib'
-import { selfTest } from './lib/quality-gate-self-test'
+import { rawRecords, stagedDiff } from './lib/checkout-ls-files'
 import { validateProduct } from './product_exempt'
 
 const OVERRIDES = [
@@ -40,13 +40,8 @@ function indexedProduct(path: string): string {
 }
 
 function* nulPaths(output: Buffer): Generator<string> {
-  for (
-    let start = 0, end = output.indexOf(0);
-    end >= 0;
-    start = end + 1, end = output.indexOf(0, start)
-  ) {
-    yield utf8(output.subarray(start, end), 'scan path')
-  }
+  const complete = output.subarray(0, output.lastIndexOf(0) + 1)
+  for (const path of rawRecords(complete)) yield utf8(path, 'scan path')
 }
 
 function indexedFiles(): Set<string> {
@@ -102,10 +97,7 @@ function* treeFiles(root: string): Generator<string> {
 
 function* stagedFiles(roots: string[]): Generator<string> {
   // Git can return arbitrary filenames; only NUL is a separator.
-  const diff = spawnSync('git', ['diff', '--cached', '--name-only', '--diff-filter=ACMR', '-z'], {
-    stdio: ['ignore', 'pipe', 'inherit'],
-    maxBuffer: Infinity,
-  })
+  const diff = stagedDiff('ignore')
   requireCommand('git diff', diff)
   for (const path of nulPaths(diff.stdout)) {
     if (isTypeScript(path) && roots.some((root) => path.startsWith(`${root}/`))) yield path
@@ -202,9 +194,7 @@ function main(): number {
 }
 
 try {
-  process.exitCode = process.argv.slice(2).includes('--self-test')
-    ? selfTest('file_length', import.meta.path)
-    : main()
+  process.exitCode = main()
 } catch (error) {
   fail(`check_file_length: ${errorMessage(error)}`)
 }

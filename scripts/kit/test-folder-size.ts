@@ -3,13 +3,20 @@ import './lib/hermetic-git-preload'
 import assert from 'node:assert/strict'
 import { mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { expectExit, gate, repo, suite, write } from './lib/quality-gate-fixture'
+import {
+  expectExit,
+  gate,
+  refusedPaths,
+  register,
+  repo,
+  suite,
+  write,
+} from './lib/quality-gate-fixture'
 
 const PRODUCT = 'config/product/folder_exemptions.txt'
 const KIT = 'config/kit/folder_exemptions.txt'
 const UI = 'apps/acme-web/src/ui'
-const product = (tree: string, ...lines: string[]) =>
-  write(join(tree, PRODUCT), `${lines.join('\n')}\n`)
+const product = (tree: string, ...lines: string[]) => register(tree, PRODUCT, ...lines)
 const kit = (tree: string, text = '') => write(join(tree, KIT), text)
 function plant(tree: string, directory: string, count: number) {
   for (let i = 1; i <= count; i++)
@@ -34,11 +41,7 @@ suite('CP-FOLDER-SIZE matrix', (tmp, test) => {
   run('over declared product cap → 1', over, 1, /config\/product\/folder_exemptions.txt/)
 
   for (const [name, path, tag, expected] of [
-    ['refuse packages/...', 'packages/ui/src/components/ui', 'pkg'],
-    ['refuse apps/example-web/...', 'apps/example-web/src/routes', 'exweb'],
-    ['refuse apps/mcp-example/...', 'apps/mcp-example/src', 'mcp'],
-    ['refuse unsuffixed apps/acme/...', 'apps/acme/src', 'unsuf'],
-    ['refuse scripts/kit/...', 'scripts/kit', 'skit'],
+    ...refusedPaths.map(([name, , folder, tag]) => [name, folder, tag] as const),
     [
       'refuse .. traversal',
       'apps/acme-web/../../packages/ui/src/components/ui',
@@ -100,6 +103,13 @@ suite('CP-FOLDER-SIZE matrix', (tmp, test) => {
   rmSync(join(missing, 'packages'), { recursive: true })
   run('missing packages/ → 1', missing, 1, /not found/)
   run('missing packages/ + disable → 0', missing, 0, undefined, { QG_FOLDER_SIZE_DISABLE: '1' })
+
+  test('environment folder cap applies without qg.conf', () => {
+    const tree = make('env-folder-cap')
+    plant(tree, UI, 3)
+    expectExit(gate(tree, 'check_folder_size.ts'), 0)
+    expectExit(gate(tree, 'check_folder_size.ts', { QG_FOLDER_MAX: '2' }), 1, /3 files \(max 2\)/)
+  })
 
   test('exact folder limits pass; default cap rejects 41', () => {
     const tree = make('exact-folder-cap')

@@ -3,6 +3,23 @@ import { spawnSync } from 'node:child_process'
 import { lstatSync, statSync } from 'node:fs'
 import { resolve } from 'node:path'
 
+export function stagedDiff(stdin: 'ignore' | 'inherit') {
+  return spawnSync('git', ['diff', '--cached', '--name-only', '--diff-filter=ACMR', '-z'], {
+    stdio: [stdin, 'pipe', 'inherit'],
+    maxBuffer: Infinity,
+  })
+}
+
+// Yield the final unterminated record too; callers decide whether it is valid.
+export function* rawRecords(output: Buffer): Generator<Buffer> {
+  for (let start = 0; start < output.length; ) {
+    const end = output.indexOf(0, start)
+    yield output.subarray(start, end < 0 ? output.length : end)
+    if (end < 0) return
+    start = end + 1
+  }
+}
+
 export type CheckoutLsFilesOptions = {
   /**
    * When true, include `--others --exclude-standard`.
@@ -66,10 +83,11 @@ export function gitOutput(
 
 function records(output: Buffer, strict: boolean): string[] {
   const paths: string[] = []
-  for (let start = 0; start < output.length; ) {
-    const end = output.indexOf(0, start)
-    if (end === -1) throw new Error('unterminated path in Git inventory')
-    const bytes = output.subarray(start, end)
+  let offset = 0
+  for (const bytes of rawRecords(output)) {
+    offset += bytes.length
+    if (offset >= output.length) throw new Error('unterminated path in Git inventory')
+    offset++
     if (strict) {
       try {
         paths.push(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes))
@@ -77,7 +95,6 @@ function records(output: Buffer, strict: boolean): string[] {
         throw new Error('non-UTF-8 path in Git inventory')
       }
     } else paths.push(bytes.toString())
-    start = end + 1
   }
   return paths
 }

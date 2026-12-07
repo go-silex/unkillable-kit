@@ -125,7 +125,7 @@ function checkLengthScrub(): void {
     'check_file_length.ts',
     'check_lib.ts',
     'product_exempt.ts',
-    'lib/quality-gate-self-test.ts',
+    'lib/checkout-ls-files.ts',
   ]) {
     copyFileSync(join(root, 'scripts/kit', script), join(checkout, 'scripts/kit', script))
   }

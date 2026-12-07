@@ -1,29 +1,24 @@
 import { isUtf8 } from 'node:buffer'
-import { spawnSync } from 'node:child_process'
+import { rawRecords, stagedDiff } from './lib/checkout-ls-files.ts'
 import { quoteGitPath } from './lib/git-path-quote.ts'
 import { run, statusOf } from './lib/hook-runtime.ts'
 
 // ACMR only: re-staging deletions would undo staged D entries.
-const staged = spawnSync('git', ['diff', '--cached', '--name-only', '--diff-filter=ACMR', '-z'], {
-  stdio: ['inherit', 'pipe', 'inherit'],
-  maxBuffer: Infinity,
-})
+const staged = stagedDiff('inherit')
 const status = statusOf(staged)
 if (status !== 0) process.exit(status)
 if (!isUtf8(staged.stdout)) {
-  for (let start = 0; start < staged.stdout.length; ) {
-    const end = staged.stdout.indexOf(0, start)
-    const path = staged.stdout.subarray(start, end < 0 ? staged.stdout.length : end)
+  for (const path of rawRecords(staged.stdout)) {
     if (!isUtf8(path)) {
       console.error(
         `lefthook-biome-staged: cannot restage ${quoteGitPath(path)} because its path is not valid UTF-8. Rename the file before committing.`,
       )
       process.exit(1)
     }
-    start = end < 0 ? staged.stdout.length : end + 1
   }
 }
-const files = staged.stdout.toString('utf8').split('\0').slice(0, -1)
+const complete = staged.stdout.subarray(0, staged.stdout.lastIndexOf(0) + 1)
+const files = Array.from(rawRecords(complete), (path) => path.toString('utf8'))
 if (files.length > 0) {
   const formatted = run('bunx', [
     'biome',
