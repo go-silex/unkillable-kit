@@ -1,6 +1,11 @@
 import { lstatSync, readdirSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
-import { type ReceiptIdentity, validateToolingReceipt } from './lib/root-gate-receipt'
+import {
+  type ReceiptIdentity,
+  readReceipt,
+  validateIdentity,
+  validateResults,
+} from './lib/root-gate-receipt'
 import type { Outcome } from './root-gate-tasks'
 
 const count = 3
@@ -90,7 +95,6 @@ export const wideTasks: ReadonlySet<string> = new Set([
 const fail = (message: string): never => {
   throw new Error(message)
 }
-type Identity = ReceiptIdentity
 
 export function toolingPlan(tasks: string[]) {
   return toolingShardTasks(tasks).map((selected, offset) => {
@@ -151,7 +155,7 @@ export async function runToolingShard(
   spec: string,
   path: string,
   tasks: string[],
-  identity: Identity,
+  identity: ReceiptIdentity,
   run: (tasks: string[], limit: number) => Promise<Outcome>,
 ) {
   const match = /^([1-3])\/3$/.exec(spec)
@@ -169,7 +173,12 @@ export async function runToolingShard(
   return outcome.code
 }
 
-export function joinTooling(dir: string, status: string, tasks: string[], identity: Identity) {
+export function joinTooling(
+  dir: string,
+  status: string,
+  tasks: string[],
+  identity: ReceiptIdentity,
+) {
   if (status !== 'success') fail('producer matrix did not succeed')
   const plan = toolingPlan(tasks)
   const entries = readdirSync(dir).sort()
@@ -188,11 +197,17 @@ function validateToolingArtifact(
   folder: string,
   index: number,
   tasks: string[],
-  identity: Identity,
+  identity: ReceiptIdentity,
 ) {
   if (!lstatSync(folder).isDirectory()) fail('tooling artifact must be a directory')
   const filename = `tooling-${index}.json`
   if (JSON.stringify(readdirSync(folder)) !== JSON.stringify([filename]))
     fail('tooling artifact inventory mismatch')
-  validateToolingReceipt(join(folder, filename), toolingTasks(tasks, index), identity, index, count)
+  const receipt = readReceipt(join(folder, filename), 'tooling receipt')
+  validateIdentity(
+    receipt,
+    { ...identity, version: 1, group: 'tooling', index, count, complete: true },
+    'tooling receipt',
+  )
+  validateResults(receipt, toolingTasks(tasks, index), 'tooling receipt')
 }

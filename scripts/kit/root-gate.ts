@@ -6,8 +6,9 @@ import { lockProvenanceRefusal } from './check-lock-provenance'
 import { KIT_PARTITIONED_APP, loadKitApps } from './lib/kit-apps.ts'
 import {
   type ReceiptIdentity,
-  validateCoreReceipt,
-  validateCoverageReceipt,
+  readReceipt,
+  validateIdentity,
+  validateResults,
 } from './lib/root-gate-receipt'
 import {
   committedPaths,
@@ -29,7 +30,6 @@ function fail(message: string): never {
   throw new Error(message)
 }
 type Group = 'core' | 'coverage'
-type Identity = ReceiptIdentity
 
 function recipe(args: string[]) {
   const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as {
@@ -90,7 +90,7 @@ function recipe(args: string[]) {
   }
 }
 
-function identity(recipeHash: string, runnerHash: string): Identity {
+function identity(recipeHash: string, runnerHash: string): ReceiptIdentity {
   const repository = process.env.GITHUB_REPOSITORY ?? ''
   const runId = process.env.GITHUB_RUN_ID ?? ''
   const runAttempt = process.env.GITHUB_RUN_ATTEMPT ?? ''
@@ -163,6 +163,17 @@ function run(tasks: string[], shard?: string): Outcome {
 function together(tasks: string[], limit: number) {
   bindCoverage(tasks)
   return runTogether(root, tasks, limit)
+}
+function validateReceipt(
+  receipt: Record<string, unknown>,
+  group: Group,
+  tasks: string[],
+  expected: ReceiptIdentity,
+) {
+  if (receipt.version !== 1 || receipt.group !== group || receipt.complete !== true)
+    fail('invalid receipt status or group')
+  validateIdentity(receipt, expected, 'receipt identity')
+  validateResults(receipt, selection(tasks, group), 'receipt')
 }
 
 function coverageReceiptName(workspace: string): string {
@@ -320,25 +331,35 @@ function joinShards(
   entries: string[],
   shards: string[],
   tasks: string[],
-  expected: Identity,
+  expected: ReceiptIdentity,
   { workspaces, partitions }: CoverageSelection,
 ) {
   if (!entries.includes('root-core.json') || entries.length !== shards.length + 1) {
     fail('expected Core plus one receipt per selected coverage workspace')
   }
-  validateCoreReceipt(join(dir, 'root-core.json'), selection(tasks, 'core'), expected)
+  validateReceipt(readReceipt(join(dir, 'root-core.json'), 'receipt'), 'core', tasks, expected)
   const missing = new Set(workspaces)
-  const coverageTasks = selection(tasks, 'coverage')
   for (const file of shards) {
-    validateCoverageReceipt(
-      join(dir, file),
-      file,
-      coverageReceiptName,
-      missing,
-      partitions,
-      coverageTasks,
-      expected,
+    const receipt = readReceipt(join(dir, file), 'receipt')
+    const workspace = receipt.shard
+    if (typeof workspace !== 'string' || coverageReceiptName(workspace) !== file)
+      fail('malformed coverage shard')
+    if (!missing.delete(workspace))
+      fail(`coverage receipt does not match the selected workspace bar: ${workspace}`)
+    const partition = receipt.partition as { count?: unknown; blobs?: unknown } | undefined
+    const count = partitions.get(workspace)
+    if (
+      count === undefined
+        ? 'partition' in receipt
+        : partition?.count !== count ||
+          !Array.isArray(partition?.blobs) ||
+          partition.blobs.length !== count ||
+          !partition.blobs.every(
+            (item: unknown) => typeof item === 'string' && /^[a-f0-9]{64}$/.test(item),
+          )
     )
+      fail('coverage receipt partition mode mismatch')
+    validateReceipt(receipt, 'coverage', tasks, expected)
   }
   if (missing.size) {
     fail(`coverage receipts missing from the selected workspace bar: ${[...missing].join(', ')}`)
@@ -351,7 +372,7 @@ function joinReceipts(
   coverageResult: string,
   partsResult: string,
   tasks: string[],
-  expected: Identity,
+  expected: ReceiptIdentity,
   productApps: string[],
   carried: string[],
 ) {
