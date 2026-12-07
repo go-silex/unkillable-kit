@@ -107,6 +107,7 @@ function fixture(): CheckoutIdentity {
     'scripts/kit/check-release-age-excludes.ts',
     'scripts/kit/inheritance-preflight.ts',
     'scripts/kit/lib/root-gate-receipt.ts',
+    'scripts/kit/lib/workflow-log.ts',
     'scripts/kit/lib/physical-path.ts',
     'scripts/kit/lib/outer-proof-receipts.ts',
     'scripts/kit/lib/product-dependabot.ts',

@@ -233,7 +233,7 @@ test('the Product Worker fails an incomplete evaluation without signaling comple
 export function createOmittedProduct(source: string, tree: string, env: NodeJS.ProcessEnv) {
   const gitEnv = { ...env }
   const git = (cwd: string, ...args: string[]) =>
-    execFileSync('git', args, { cwd, env: gitEnv, encoding: 'utf8' }).trim()
+    execFileSync('git', args, { cwd, env: gitEnv, encoding: 'utf8', stdio: 'pipe' }).trim()
   const commit = (message: string) => {
     git(tree, 'add', '-A')
     git(

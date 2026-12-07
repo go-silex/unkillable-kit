@@ -10,6 +10,7 @@ import {
   validateIdentity,
   validateResults,
 } from './lib/root-gate-receipt'
+import { commandInert } from './lib/workflow-log.ts'
 import {
   committedPaths,
   hasAppManifestAt,
@@ -74,6 +75,7 @@ function recipe(args: string[]) {
         'lib/jsonc-strict.ts',
         'lib/kit-apps.ts',
         'lib/root-gate-receipt.ts',
+        'lib/workflow-log.ts',
         'lib/checkout-ls-files.ts',
         'resolve-tree-identity.ts',
         ...readdirSync(join(import.meta.dirname, 'lock-provenance'))
@@ -198,7 +200,7 @@ function listedCoverage(): string[] {
     },
   )
   if (listed.status !== 0) {
-    if (listed.stderr) process.stderr.write(listed.stderr)
+    if (listed.stderr) process.stderr.write(commandInert(listed.stderr) + '\n')
     fail('cannot list coverage workspaces')
   }
   const output = listed.stdout ?? ''
@@ -224,7 +226,7 @@ function listedPartitions(): Map<string, number> {
     },
   )
   if (result.status !== 0) {
-    if (result.stderr) process.stderr.write(result.stderr)
+    if (result.stderr) process.stderr.write(commandInert(result.stderr) + '\n')
     fail('cannot list coverage partitions')
   }
   const parts = new Map<string, number>()
@@ -398,7 +400,7 @@ try {
   // The Root validates its checkout under its tasks' environment policy (gateEnv).
   const kitApps = loadKitApps(root, gateEnv())
   if (kitApps.omitted.length)
-    console.error(`root-gate: omitted Kit Apps: ${kitApps.omitted.join(', ')}`)
+    console.error(`root-gate: omitted Kit Apps: ${commandInert(kitApps.omitted.join(', '))}`)
   const refusal = bunfigRefusal(root)
   if (refusal) fail(refusal)
   const lockRefusal = lockProvenanceRefusal(root)
@@ -591,6 +593,8 @@ try {
     console.log('root-gate: full Root passed by current-run join')
   } else fail('invalid or ambiguous options')
 } catch (error) {
-  console.error(`root-gate: ${error instanceof Error ? error.message : String(error)}`)
+  console.error(
+    `root-gate: ${commandInert(error instanceof Error ? error.message : String(error))}`,
+  )
   process.exitCode = 1
 }

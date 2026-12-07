@@ -161,6 +161,7 @@ function withFixture(
       'lib/jsonc-strict.ts',
       'lib/kit-apps.ts',
       'lib/root-gate-receipt.ts',
+      'lib/workflow-log.ts',
       'lib/checkout-ls-files.ts',
       'resolve-tree-identity.ts',
       'check-lock-provenance.ts',
@@ -287,6 +288,45 @@ function sameRunJoin() {
       missingCoverage.status !== null && missingCoverage.status !== 0,
       'missing Coverage must fail',
     )
+  })
+}
+
+function inertJoinDiagnostics() {
+  withFixture('bun run task.ts test:coverage', (fixture, env) => {
+    const root = (...args: string[]) =>
+      command(fixture, env, process.execPath, ['run', 'validate:full', '--', ...args])
+    const hostile = '::sample%##[text\r\nnext'
+    const receipts = join(fixture, hostile)
+    declareFixturePartition(fixture)
+    const missing = root(...joinArgs(receipts))
+    assert.equal(missing.status, 1)
+    assert.match(missing.stderr, /ENOENT/)
+    assert.ok(missing.stderr.includes(':\\:sample%#\\#[text\\r\\nnext'))
+    assert.equal(
+      missing.stderr.split('\n').filter((line) => line.startsWith('root-gate:')).length,
+      1,
+    )
+    assert.equal(existsSync(receipts), false)
+    const malformedReceipts = join(fixture, 'malformed-receipts')
+    mkdirSync(malformedReceipts)
+    writeFileSync(join(malformedReceipts, 'root-core.json'), `{"text":${JSON.stringify(hostile)},}`)
+    const malformed = root(...joinArgs(malformedReceipts))
+    assert.equal(malformed.status, 1)
+    assert.match(malformed.stderr, /JSON Parse error/)
+    assert.ok(!malformed.stdout.includes('full Root passed'))
+    for (const flag of ['COVERAGE_LIST_ONLY', 'COVERAGE_LIST_PARTS']) {
+      writeFileSync(
+        join(fixture, 'scripts/kit/test-coverage.ts'),
+        `if (process.env.${flag}) { process.stderr.write(${JSON.stringify(hostile)}); process.exit(1) }\nconsole.log(process.env.COVERAGE_LIST_PARTS ? 'apps/example-api 2' : 'apps/example-api')\n`,
+      )
+      const result = root(
+        flag === 'COVERAGE_LIST_ONLY' ? '--coverage-plan' : '--coverage-parts-plan',
+      )
+      assert.equal(result.status, 1)
+      assert.ok(result.stderr.includes(':\\:sample%#\\#[text\\r\\nnext'))
+      assert.match(result.stderr, /cannot list coverage/)
+      assert.ok(!result.stderr.includes('::sample%##['))
+    }
   })
 }
 
@@ -2095,6 +2135,35 @@ function partitionVitest() {
     )
     chmodSync(join(tools, 'bunx'), 0o755)
     env.PATH = `${tools}:${env.PATH}`
+    const wrapper = join(tools, 'bunx')
+    const originalWrapper = readFileSync(wrapper, 'utf8')
+    function assertSplitDiagnostics() {
+      for (const [first, second, marker] of [
+        [':', ':fragment', '::fragment'],
+        ['#', '#[fragment', '##[fragment'],
+      ]) {
+        writeFileSync(
+          wrapper,
+          `#!/bin/sh
+if [ "$2" = list ]; then
+  '${process.execPath}' x "$@" || exit $?
+  printf '%s' '${first}'
+else
+  printf '%s\\n' '${second}'
+  exec '${process.execPath}' x "$@"
+fi
+`,
+        )
+        const result = merge()
+        requireSuccess(result)
+        assert.ok(!result.stdout.includes(marker), result.stdout)
+        assert.ok(result.stdout.includes(`${first}\n${second}`), result.stdout)
+        assert.equal(JSON.parse(readFileSync(receipt, 'utf8')).complete, true)
+        rmSync(receipt)
+      }
+    }
+    assertSplitDiagnostics()
+    writeFileSync(wrapper, originalWrapper)
     const refuseBeforeNative = (label: string) => {
       rmSync(calls, { force: true })
       const result = merge()
@@ -2153,12 +2222,14 @@ function partitionVitest() {
       configPath,
       config.replace(
         'test: { coverage:',
-        "plugins: [{ name: 'warning-fixture', configResolved() { if (process.argv.includes('--merge-reports')) console.error('Excluding it from coverage.') } }], test: { coverage:",
+        "plugins: [{ name: 'warning-fixture', configResolved() { if (process.argv.includes('--merge-reports')) console.error('::sample%##[text\\rnext Excluding it from coverage.') } }], test: { coverage:",
       ),
     )
     const warning = merge()
     assert.notEqual(warning.status, 0)
     assert.match(warning.stderr, /native Vitest silently excluded a file from coverage/)
+    assert.ok(warning.stdout.includes(':\\:sample%#\\#[text\\rnext Excluding it from coverage.'))
+    assert.ok(!warning.stdout.includes('::sample%##['))
     assert.equal(existsSync(receipt), false)
     writeFileSync(configPath, config)
     writeFileSync(join(part(1), 'extra'), 'x')
@@ -2316,6 +2387,7 @@ function partitionVitest() {
 }
 
 sameRunJoin()
+inertJoinDiagnostics()
 console.log('PASS same-run Core and Coverage join; missing Coverage refused')
 refuseCoverageListing()
 coverageShard()

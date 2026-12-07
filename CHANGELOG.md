@@ -11,6 +11,7 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ### Local gates
 
+- Root gate join diagnostics encode artifact and filesystem text so it stays plain log text.
 - **Product action:** Drop `--self-test` invocations of the file-length and folder-size gates.
 - **Product action:** The `agents-adr:check` advisory and
   `scripts/kit/check-agents-adr-hygiene.ts` have been removed. Remove references to both
