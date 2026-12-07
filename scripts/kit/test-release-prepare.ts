@@ -439,7 +439,6 @@ function makeFixture(tmp: string, name: string): Fixture {
   for (const tag of ['kit/v0.0.50', 'kit/v999.0.0-rc.1', 'sibling/v900.0.0']) f.git('tag', tag)
   return Object.assign(f, { base: f.git('rev-parse', 'HEAD') })
 }
-
 function test(name: string, body: () => void) {
   try {
     body()
@@ -449,7 +448,6 @@ function test(name: string, body: () => void) {
   }
   suite.report(name, true)
 }
-
 function refreshFixture(f: Fixture) {
   f.entries('- A patch proposal.')
   f.apply()
@@ -999,9 +997,11 @@ function runKitCases(tmp: string, kitEligibility: () => string) {
           ? 'without doubled or trailing slashes'
           : 'without . or .. segments or encoded'
       f.grammarRejected(7, rule)
+      f.expect(target)
       f.refuse(['--check-changelog'], 'doc gate accepted an ambiguous relative path')
       f.expect('CHANGELOG.md line 7:')
       f.expect(rule)
+      f.expect(target)
     }
   })
   test('an already merged release section waits for manual tagging', () => {
