@@ -225,7 +225,7 @@ export async function checkoutInventory(
   const index = await streamModes(root, git, env, ['ls-files', '--stage', '-z'], selected, strict)
   return [...new Set(paths)].filter(Boolean).map((path) => ({
     path,
-    headMode: head.get(path)?.[0],
+    headMode: head.get(path)?.at(-1),
     indexModes: index.get(path) ?? [],
     listedWithoutHead: withoutHead.has(path),
     type: diskType(root, path),

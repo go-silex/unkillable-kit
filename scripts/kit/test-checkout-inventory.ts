@@ -165,6 +165,62 @@ exec git "$@"
     assert.equal(entry?.headMode, '100644')
     assert.deepEqual(entry?.indexModes, ['100644'])
   })
+  await suite.test('colliding raw paths keep the last HEAD mode for scanner policy', async () => {
+    const dir = join(tmp, 'raw-paths')
+    mkdirSync(join(dir, 'packages/demo/src'), { recursive: true })
+    mkdirSync(join(dir, 'apps/example-api'), { recursive: true })
+    mkdirSync(join(dir, 'config/kit'), { recursive: true })
+    git(dir, 'init', '-q')
+    writeFileSync(join(dir, '.gitignore'), '*\n')
+    writeFileSync(join(dir, 'config/kit/import-boundary-exemptions.txt'), '# none\n')
+    writeFileSync(
+      join(dir, 'config/kit/zero-edit-zones.json'),
+      '{"protected_prefixes":["apps/example-api/"]}\n',
+    )
+    writeFileSync(join(dir, 'apps/example-api/package.json'), '{"name":"@kit/example-api"}\n')
+    writeFileSync(join(dir, 'payload.bin'), "import { api } from '@kit/example-api'\n// #1234\n")
+    const raw = Buffer.concat([
+      Buffer.from(join(dir, 'packages/demo/src/a')),
+      Buffer.from([0x80]),
+      Buffer.from('.ts'),
+    ])
+    writeFileSync(raw, 'ordinary file\n')
+    const path = 'packages/demo/src/a\uFFFD.ts'
+    symlinkSync('../../../payload.bin', join(dir, path))
+    git(dir, 'add', '-f', '--', '.gitignore', 'config', 'packages', 'apps')
+    git(
+      dir,
+      '-c',
+      'user.name=fixture',
+      '-c',
+      'user.email=fixture@example.com',
+      'commit',
+      '-qm',
+      'seed',
+    )
+    git(dir, 'rm', '-r', '-q', '--cached', '--', 'packages')
+    const entry = (await checkoutInventory(dir, { untracked: true }, gitEnv)).find(
+      (item) => item.path === path,
+    )
+    assert.equal(entry?.headMode, '120000')
+    assert.equal(entry?.type, 'symlink')
+    assert.equal(entry?.listedWithoutHead, false)
+    assert.ok(entry && isOverlayLive(entry))
+    const root = resolve(import.meta.dir, '../..')
+    for (const [file, rootVariable, marker] of [
+      ['check-import-boundaries.ts', 'IMPORT_BOUNDARY_ROOT', 'R1'],
+      ['check-qualified-refs.ts', 'QUALIFIED_REFS_ROOT', 'bare issue reference'],
+    ]) {
+      const scanner = join(root, 'scripts/kit', file)
+      const launch = createGateLaunch(root, scanner)
+      const result = run('bun', [...launch.flags, scanner], {
+        env: { ...gitEnv, [rootVariable]: dir },
+        mergeOutput: true,
+      })
+      assert.equal(result.code, 1, result.stdout)
+      assert.ok(result.stdout.includes(marker), result.stdout)
+    }
+  })
   suite.test('qualified refs filters excluded paths before probing their live type', () => {
     const dir = join(tmp, 'excluded-loops')
     mkdirSync(join(dir, 'binary'), { recursive: true })
