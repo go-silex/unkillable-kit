@@ -25,9 +25,9 @@ supersedes_notes: >
 
 # ADR-0019 — Notifications: rules, Inbox and external Delivery
 
-Accepted on 2026-10-22. The App composes Task and Flow producers and Delivery admission, reconciliation and execution for User/email and Slack (Users and Organization destinations), but not Organization/email. The proofs below do not establish live deployment.
+The App composes Task and Flow producers and Delivery admission, reconciliation and execution for User/email and Slack (Users and Organization destinations), but not Organization/email. The proofs below do not establish live deployment.
 
-Amendment 2026-11-14: absent-code specifications linked below are non-normative design notes; the decisions remain binding.
+Absent-code specifications linked below are non-normative design notes; the decisions remain binding.
 
 ## Context and decision
 

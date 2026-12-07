@@ -30,19 +30,19 @@ supersedes_notes: >
 
 Le Kit fournit `@kit/slack` pour connecter une Organization à un workspace Slack, lier les Users et envoyer des notifications sans recopier OAuth, OIDC ou le stockage de credentials dans chaque App. Le Package cache ces mécanismes derrière une interface serveur ; l’App conserve ses routes, ses accès, ses Notification types et ses Durable owners.
 
-Contrat accepté le 2026-10-22 : `jose` direct, token chiffré désactivé conservé si la déconnexion est indéterminée, destinations indépendantes du nombre de Users et un Workflow complet par Delivery. Le dépôt contient `packages/slack` ; sa présence ne prouve ni le parcours fournisseur ni le déploiement.
+Le contrat exige `jose` direct, un token chiffré désactivé conservé si la déconnexion est indéterminée, des destinations indépendantes du nombre de Users et un Workflow complet par Delivery. Le dépôt contient `packages/slack` ; sa présence ne prouve ni le parcours fournisseur ni le déploiement.
 
-Amendment 2026-11-14: the linked design notes are non-normative; the decisions remain binding.
+Les notes de conception liées sont non normatives ; les décisions restent contraignantes.
 
-## Amendement accepté — mention d’un User (go-silex/unkillable-kit#421)
+## Mention d’un User
 
-Statut `accepted` le 2026-12-01, sans changement du contrat DM ou des destinations existantes. Le Package implémente la mention (go-silex/unkillable-kit#424) ; l’App d’exemple n’en demande pas dans ses envois.
+Le Package implémente la mention ; l’App d’exemple n’en demande pas dans ses envois.
 
 Une Organization destination peut nommer un User par une mention Slack réelle. C’est une capacité du Kit. L’entrée du Channel porte la référence User stable de l’App, relue dans la tentative. Un identifiant Slack issu d’un checkpoint antérieur n’est pas une adresse.
 
 Dans la même tentative, le Kit résout dans cet ordre : liaison OIDC explicite, sinon email vérifié sur le workspace de l’installation.
-Décision acceptée, plus stricte que le DM accepté : une mention appelle `users.info` dans cette tentative pour les deux branches, liaison OIDC comprise. Le DM accepté n’appelle `users.info` que pour un hint email ; l’accepter ici n’étend pas ce DM. Un identifiant stocké, même lié, n’est pas revalidé sans cet appel.
-Une panne transitoire, dont un 429, suit la règle DM déjà décidée : `retryable`, aucun POST, aucune mention.
+Une mention appelle `users.info` dans cette tentative pour les deux branches, liaison OIDC comprise. Le DM n’appelle `users.info` que pour un hint email. Un identifiant stocké, même lié, n’est pas revalidé sans cet appel.
+Une panne transitoire, dont un 429, suit la règle DM : `retryable`, aucun POST, aucune mention.
 Seule l’absence ou le rejet définitif d’identité donne le nom du User en texte échappé, sans mention. Le champ email n’entre ni dans le post, ni dans le fallback, ni dans un bloc, ni dans un libellé, ni dans le journal, ni dans l’audit. Un nom absent n’est pas remplacé par l’email.
 La mention est typée. Seul un identifiant revalidé dans cette tentative devient `<@U…>`. Le texte non fiable reste échappé.
 `<!channel>`, `<!here>`, `<!everyone>`, une mention de groupe et leurs formes à libellé (`<!channel|…>`, `<!subteam^…|…>`) restent impossibles : le rendu n’émet pas ces jetons, et l’échappement empêche un texte appelant de les produire. Pas de ping de masse.
@@ -400,7 +400,7 @@ Audit listable au `super_admin` seulement. Le bypass org actuel est un log conso
 | Zéro bibliothèque JWS                    | WebCrypto permettrait le protocole maison, mais Kit posséderait alors parsing JWS, alg/kid/JWKS et gestion de clés ; ce risque ne disparaît pas en supprimant une ligne de dépendance.          |
 | TLS sans signature                       | Exception OIDC étroite, toujours tous les claims ; non retenue pour éviter une policy fragile à la provenance du JWT.                                                                           |
 
-**`jose` direct**, dernière stable revérifiée au registre le jour de l’ajout. Relevé du **2026-10-22 : 6.2.13**, ESM/WebCrypto, zéro dépendance runtime déclarée, MIT, Cloudflare Workers documenté. Le lock actuel contient `6.2.3` transitif via Better Auth/MCP : ni une déclaration directe ni la stable relevée. Déclaration/lock explicites, pas inventaire annoncé vide.
+**`jose` direct** : déclarer et verrouiller explicitement la dépendance, plutôt que de compter sur une dépendance transitive. Vérifier la compatibilité Worker et les conditions de licence pour la version utilisée.
 
 `jose` vérifie JWS/JWKS, pas session/org/state/nonce/workspace/AAD/guards/multi-audience/`at_hash`. Aucun de ces contrôles n’est remplacé par la seule présence d’une bibliothèque. Compatibilité Worker documentée ≠ smoke exécuté pour la compat date du consumer.
 

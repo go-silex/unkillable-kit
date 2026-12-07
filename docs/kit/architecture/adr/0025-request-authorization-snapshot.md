@@ -23,7 +23,7 @@ summary: 'Kit-verified session cookie and API keys; Root proves the Better Auth 
 
 # ADR-0025 — Load authentication and authorization facts once per request
 
-> **Amended 2026-11-25 by [ADR-0026](./0026-request-authorization-kit-core.md).** D1, D2 and D5 are replaced except
+> **[ADR-0026](./0026-request-authorization-kit-core.md) supersedes parts of this record.** D1, D2 and D5 are replaced except
 > the D2 rules listed in ADR-0026; the D3 hosted MCP bullet is replaced by ADR-0026 D6; the D4 mounted-cookie
 > comparison is amended by ADR-0026 D7. The rest of this record stays in force.
 

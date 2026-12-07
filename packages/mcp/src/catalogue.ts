@@ -104,10 +104,9 @@ export function assertToolsMatchAllowlist(names: string[], allowlist: readonly s
 /**
  * MCP tool surface: executable tools (Zod input/output + `execute` + server registration).
  *
- * Forked from flows `createToolRegistry` **by decision**, not by drift — ADR-0005 D6 amendment
- * (2026-09-18): that factory owns an authority classification over declarations, this one owns
- * execution. If the fork is ever unified it is a promote that replaces both callers — never a
- * third factory or a helper sitting beside them (M-04).
+ * Flows `createToolRegistry` owns an authority classification over declarations; this factory
+ * owns execution. Unifying them requires a promotion that replaces both callers — never a
+ * third factory or an adjacent helper (M-04).
  */
 
 async function executeRegisteredTool(

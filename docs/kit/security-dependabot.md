@@ -10,7 +10,7 @@
 | Output      | Version-update PR                                        | Alert when GitHub can identify the dependency; no promise of a Bun security PR       |
 
 [GitHub's current ecosystem table](https://docs.github.com/en/code-security/reference/supply-chain-security/supported-ecosystems-and-repositories#bun)
-lists Bun version updates, but **not security updates** (checked 2026-11-12). Keep alerts enabled;
+lists Bun version updates, but **not security updates**. Keep alerts enabled;
 enabling the security-update setting cannot add unsupported Bun coverage. `cooldown` only controls
 version updates, not the supported ecosystems' security updates.
 

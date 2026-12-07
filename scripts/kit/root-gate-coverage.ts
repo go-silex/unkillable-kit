@@ -1,5 +1,4 @@
-// Rounded median test:coverage seconds from 6–10 hosted runs on a Product consumer's
-// 2-vCPU runners (2026-11-30), with a 1 s minimum. Re-measure when a workspace changes cost;
+// Rounded median test:coverage seconds with a 1 s minimum. Re-measure when a workspace changes cost;
 // CI logs carry one root-gate:task record per workspace.
 const coverageSeconds: ReadonlyMap<string, number> = new Map([
   ['apps/example-web', 85],

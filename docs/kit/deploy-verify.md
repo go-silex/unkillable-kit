@@ -219,17 +219,7 @@ to the Deploy verify run and, when there is one, the Deploy gate run.
 
 ## Default timeout
 
-The 20-minute default comes from the successful Workers Builds of `deploy/*` on four Workers,
-from creation to finish, which includes the queue:
-
-| Window                  | Builds | Median | p90  | p95  | p99   | Max    |
-| ----------------------- | ------ | ------ | ---- | ---- | ----- | ------ |
-| 2026-08-30 → 2026-11-26 | 323    | 52 s   | 85 s | 95 s | 132 s | 1040 s |
-| Last 30 days            | 204    | 56 s   | —    | —    | 132 s | 160 s  |
-
-The 1040-second maximum includes 983 seconds of queue; without that build, the maximum is
-160 seconds. Twenty minutes clears the slowest observed build with margin; the polling window
-never exceeds 60 minutes.
+The default is 20 minutes from promotion to alert, including build queue time. The polling window never exceeds 60 minutes. Adjust the timeout for the Product's build and queue behavior.
 
 ## Adopt in a Product
 
