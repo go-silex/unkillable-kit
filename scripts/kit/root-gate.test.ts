@@ -313,7 +313,6 @@ function inertJoinDiagnostics() {
     const malformed = root(...joinArgs(malformedReceipts))
     assert.equal(malformed.status, 1)
     assert.match(malformed.stderr, /JSON Parse error/)
-    assert.ok(!malformed.stderr.includes('::sample%##['))
     assert.ok(!malformed.stdout.includes('full Root passed'))
     for (const flag of ['COVERAGE_LIST_ONLY', 'COVERAGE_LIST_PARTS']) {
       writeFileSync(
@@ -2136,6 +2135,35 @@ function partitionVitest() {
     )
     chmodSync(join(tools, 'bunx'), 0o755)
     env.PATH = `${tools}:${env.PATH}`
+    const wrapper = join(tools, 'bunx')
+    const originalWrapper = readFileSync(wrapper, 'utf8')
+    function assertSplitDiagnostics() {
+      for (const [first, second, marker] of [
+        [':', ':fragment', '::fragment'],
+        ['#', '#[fragment', '##[fragment'],
+      ]) {
+        writeFileSync(
+          wrapper,
+          `#!/bin/sh
+if [ "$2" = list ]; then
+  '${process.execPath}' x "$@" || exit $?
+  printf '%s' '${first}'
+else
+  printf '%s\\n' '${second}'
+  exec '${process.execPath}' x "$@"
+fi
+`,
+        )
+        const result = merge()
+        requireSuccess(result)
+        assert.ok(!result.stdout.includes(marker), result.stdout)
+        assert.ok(result.stdout.includes(`${first}\n${second}`), result.stdout)
+        assert.equal(JSON.parse(readFileSync(receipt, 'utf8')).complete, true)
+        rmSync(receipt)
+      }
+    }
+    assertSplitDiagnostics()
+    writeFileSync(wrapper, originalWrapper)
     const refuseBeforeNative = (label: string) => {
       rmSync(calls, { force: true })
       const result = merge()

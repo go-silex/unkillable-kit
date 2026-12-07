@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import {
@@ -7,6 +7,7 @@ import {
   PRODUCT_APP,
   verifyAlertsUpload,
 } from './lib/outer-proof-checkout.ts'
+import { cleanupOuterProof } from './lib/outer-proof-finalize.ts'
 import {
   outerProofShards,
   rootOutput,
@@ -295,19 +296,16 @@ async function prove(temp: string, mode: Mode) {
 const start = performance.now()
 let temp: string | undefined
 try {
-  try {
-    if (resolveTreeIdentity({ root: source, env: gateEnv() }).mode !== 'kit')
-      throw new Error('this command requires a Kit checkout')
-    temp = mkdtempSync(join(tmpdir(), 'kit-outer-proof-'))
-    if (!(await prove(temp, parseArgs(process.argv.slice(2))))) process.exitCode = 1
-  } finally {
-    if (temp) rmSync(temp, { recursive: true, force: true })
-  }
+  if (resolveTreeIdentity({ root: source, env: gateEnv() }).mode !== 'kit')
+    throw new Error('this command requires a Kit checkout')
+  temp = mkdtempSync(join(tmpdir(), 'kit-outer-proof-'))
+  if (!(await prove(temp, parseArgs(process.argv.slice(2))))) process.exitCode = 1
 } catch (error) {
   console.error(
     `outer-proof: ${commandInert(error instanceof Error ? error.message : String(error))}`,
   )
   process.exitCode = 1
 } finally {
+  if (temp) cleanupOuterProof(temp)
   console.log(`outer-proof: total (${seconds(start)} s)`)
 }

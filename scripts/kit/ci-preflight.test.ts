@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { type SpawnSyncReturns, spawnSync } from 'node:child_process'
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -784,40 +785,79 @@ function outerProofParticipation() {
       ...(proof ? proofShards.map((proof) => ({ id: `proof-${proof}`, proof })) : []),
     ])
   }
-  const hostile = '::sample%##[text\r\nnext'
-  const refused = spawnSync(process.execPath, ['--no-env-file', 'scripts/kit/outer-proof.ts'], {
-    cwd: root,
-    env: { ...invocationEnv(), GITHUB_ACTIONS: 'true', GITHUB_REPOSITORY: hostile },
-    encoding: 'utf8',
-  })
-  assert.equal(refused.status, 1)
-  assert.match(refused.stderr, /cannot classify repo/)
-  assert.ok(refused.stderr.includes(':\\:sample%#\\#[text\\r\\nnext'))
-  assert.equal(refused.stderr.trimEnd().split('\n').length, 1)
-  const bin = mkdtempSync(join(tmpdir(), 'ci-proof-git-'))
-  try {
-    writeFileSync(
-      join(bin, 'git'),
-      "#!/bin/sh\nprintf '%s\\r\\n%s\\n' '::sample%##[text' 'next' >&2\nexit 1\n",
-      { mode: 0o755 },
-    )
-    const failedGit = spawnSync(process.execPath, ['--no-env-file', 'scripts/kit/outer-proof.ts'], {
-      cwd: root,
-      env: {
-        ...invocationEnv(),
-        GITHUB_ACTIONS: 'true',
-        GITHUB_REPOSITORY: 'go-silex/unkillable-kit',
-        PATH: `${bin}:${process.env.PATH}`,
-      },
-      encoding: 'utf8',
-    })
-    assert.equal(failedGit.status, 1)
-    assert.ok(failedGit.stderr.includes(':\\:sample%#\\#[text\\r\\nnext'))
-    assert.ok(!failedGit.stderr.includes('::sample%##['))
-    assert.equal(failedGit.stderr.trimEnd().split('\n').length, 1)
-  } finally {
-    rmSync(bin, { recursive: true, force: true })
+  function assertProofDiagnostics() {
+    const fixture = mkdtempSync(join(tmpdir(), 'ci-proof-kit-'))
+    const bin = join(fixture, 'bin')
+    const temp = join(fixture, '::cleanup%##[text\r\nnext')
+    try {
+      mkdirSync(join(fixture, 'config/kit'), { recursive: true })
+      writeFileSync(
+        join(fixture, 'config/kit/zero-edit-zones.json'),
+        JSON.stringify({ version: 1, kit_origin_allowlist: ['go-silex/unkillable-kit'] }),
+      )
+      mkdirSync(bin)
+      mkdirSync(temp)
+      const script = join(root, 'scripts/kit/outer-proof.ts')
+      const hostile = '::sample%##[text\r\nnext'
+      const refused = spawnSync(process.execPath, ['--no-env-file', script], {
+        cwd: fixture,
+        env: { ...invocationEnv(), GITHUB_ACTIONS: 'true', GITHUB_REPOSITORY: hostile },
+        encoding: 'utf8',
+      })
+      assert.equal(refused.status, 1)
+      assert.match(refused.stderr, /cannot classify repo/)
+      assert.ok(refused.stderr.includes(':\\:sample%#\\#[text\\r\\nnext'))
+      assert.equal(refused.stderr.trimEnd().split('\n').length, 1)
+      writeFileSync(
+        join(bin, 'git'),
+        `#!/bin/sh
+if [ "\${FAIL_CLEANUP:-}" = 1 ]; then
+  for dir in "$TMPDIR"/kit-outer-proof-*; do
+    [ -d "$dir" ] || continue
+    mkdir "$dir/locked"
+    touch "$dir/locked/file"
+    chmod 000 "$dir/locked"
+  done
+fi
+printf '%s\\r\\n%s\\n' '::sample%##[text' 'next' >&2
+exit 1
+`,
+        { mode: 0o755 },
+      )
+      function assertGitFailure(failCleanup: boolean) {
+        const failedGit = spawnSync(process.execPath, ['--no-env-file', script], {
+          cwd: fixture,
+          env: {
+            ...invocationEnv(),
+            GITHUB_ACTIONS: 'true',
+            GITHUB_REPOSITORY: 'go-silex/unkillable-kit',
+            PATH: `${bin}:${process.env.PATH}`,
+            TMPDIR: temp,
+            ...(failCleanup ? { FAIL_CLEANUP: '1' } : {}),
+          },
+          encoding: 'utf8',
+        })
+        assert.equal(failedGit.status, 1)
+        const lines = failedGit.stderr.trimEnd().split('\n')
+        assert.ok(lines[0].includes(':\\:sample%#\\#[text\\r\\nnext'), failedGit.stderr)
+        assert.ok(!failedGit.stderr.includes('::sample%##['))
+        assert.equal(lines.length, failCleanup ? 2 : 1, failedGit.stderr)
+        if (failCleanup) {
+          assert.match(lines[1], /EACCES/)
+          assert.ok(lines[1].includes(':\\:cleanup%#\\#[text\\r\\nnext'))
+        }
+      }
+      assertGitFailure(false)
+      assertGitFailure(true)
+    } finally {
+      for (const entry of readdirSync(temp)) {
+        const locked = join(temp, entry, 'locked')
+        if (existsSync(locked)) chmodSync(locked, 0o700)
+      }
+      rmSync(fixture, { recursive: true, force: true })
+    }
   }
+  assertProofDiagnostics()
   proofSelectionGuard()
   const downloads = mkdtempSync(join(tmpdir(), 'ci-proof-receipts-'))
   try {
@@ -855,6 +895,7 @@ function coverageReceiptStaging() {
   const download = steps?.find((step) => step.name === 'Download Coverage receipts')
   const staging = steps?.find((step) => step.name === 'Stage Coverage receipts')
   assert.ok(staging?.run, 'coverage receipts need exclusive staging before the join')
+  const stageRun = staging.run
   assert.ok(download?.with)
   assert.equal(
     download.with.pattern,
@@ -884,46 +925,98 @@ function coverageReceiptStaging() {
     [[`${group}/${ordinary}`, `${merge}/${ordinary}`], null],
     [[`${group}/nested/${ordinary}`, `${merge}/${partitioned}`], null],
   ] as const) {
-    const fixture = mkdtempSync(join(tmpdir(), 'ci-receipt-staging-'))
-    try {
-      const target = join(fixture, 'root-receipts')
-      mkdirSync(target)
-      writeFileSync(join(target, 'root-core.json'), 'core')
-      for (const file of inputs) {
-        const receipt = join(fixture, 'coverage-receipts', file)
-        mkdirSync(resolve(receipt, '..'), { recursive: true })
-        writeFileSync(receipt, file)
-      }
-      const staged: SpawnSyncReturns<string> = spawnSync('bash', ['-euc', staging.run], {
-        env: {
-          ...invocationEnv(),
-          RUNNER_TEMP: fixture,
-          GITHUB_RUN_ID: '123',
-          GITHUB_RUN_ATTEMPT: '1',
-        },
-        encoding: 'utf8',
-      })
-      if (staged.error) throw staged.error
-      if (expected === null) {
-        assert.notEqual(staged.status, 0, inputs.join(', '))
-      } else {
-        assert.equal(staged.status, 0, staged.stderr)
-        assert.deepEqual(readdirSync(target).sort(), ['root-core.json', ...expected].sort())
-        for (const file of expected) {
-          const source: string | undefined = inputs.find((candidate) => candidate.endsWith(file))
-          assert.equal(readFileSync(join(target, file), 'utf8'), source)
+    function assertLayout() {
+      const fixture = mkdtempSync(join(tmpdir(), 'ci-receipt-staging-'))
+      try {
+        const target = join(fixture, 'root-receipts')
+        mkdirSync(target)
+        writeFileSync(join(target, 'root-core.json'), 'core')
+        for (const file of inputs) {
+          const receipt = join(fixture, 'coverage-receipts', file)
+          mkdirSync(resolve(receipt, '..'), { recursive: true })
+          writeFileSync(receipt, file)
         }
+        const staged: SpawnSyncReturns<string> = spawnSync('bash', ['-euc', stageRun], {
+          env: {
+            ...invocationEnv(),
+            RUNNER_TEMP: fixture,
+            GITHUB_RUN_ID: '123',
+            GITHUB_RUN_ATTEMPT: '1',
+          },
+          encoding: 'utf8',
+        })
+        if (staged.error) throw staged.error
+        function assertLayoutResult() {
+          if (expected === null) {
+            assert.equal(
+              staged.stderr,
+              inputs[1]?.endsWith(ordinary)
+                ? 'Duplicate coverage receipt\n'
+                : 'Unexpected coverage receipt\n',
+            )
+            assert.notEqual(staged.status, 0, inputs.join(', '))
+          } else {
+            assert.equal(staged.status, 0, staged.stderr)
+            assert.deepEqual(readdirSync(target).sort(), ['root-core.json', ...expected].sort())
+            for (const file of expected) {
+              const source: string | undefined = inputs.find((candidate) =>
+                candidate.endsWith(file),
+              )
+              assert.equal(readFileSync(join(target, file), 'utf8'), source)
+            }
+          }
+        }
+        assertLayoutResult()
+      } finally {
+        rmSync(fixture, { recursive: true, force: true })
       }
-    } finally {
-      rmSync(fixture, { recursive: true, force: true })
+    }
+    assertLayout()
+  }
+  function assertStagingFailures() {
+    for (const [program, status, message] of [
+      ['mkdir', 127, 'Cannot create coverage receipt directory\n'],
+      ['ln', 37, 'Cannot link coverage receipt\n'],
+    ] as const) {
+      const fixture = mkdtempSync(join(tmpdir(), 'ci-stage-failure-'))
+      try {
+        const bin = join(fixture, 'bin')
+        const source = join(fixture, 'coverage-receipts')
+        mkdirSync(bin)
+        mkdirSync(source)
+        writeFileSync(join(source, ordinary), 'receipt')
+        writeFileSync(
+          join(bin, program),
+          `#!/bin/sh\nprintf '%s\\n' '##[untrusted' >&2\nexit ${status}\n`,
+          {
+            mode: 0o755,
+          },
+        )
+        const result = spawnSync('bash', ['-euc', stageRun], {
+          env: {
+            ...invocationEnv(),
+            RUNNER_TEMP: fixture,
+            GITHUB_RUN_ID: '123',
+            GITHUB_RUN_ATTEMPT: '1',
+            PATH: `${bin}:${process.env.PATH}`,
+          },
+          encoding: 'utf8',
+        })
+        assert.equal(result.status, status)
+        assert.equal(result.stderr, message)
+        assert.equal(existsSync(join(fixture, 'root-receipts', ordinary)), false)
+      } finally {
+        rmSync(fixture, { recursive: true, force: true })
+      }
     }
   }
+  assertStagingFailures()
   const fixture = mkdtempSync(join(tmpdir(), 'ci-receipt-inert-'))
   try {
     const source = join(fixture, 'coverage-receipts')
     mkdirSync(source)
     writeFileSync(join(source, '::sample%##[text\r\nnext'), '')
-    const result = spawnSync('bash', ['-euc', staging.run], {
+    const result = spawnSync('bash', ['-euc', stageRun], {
       env: {
         ...invocationEnv(),
         RUNNER_TEMP: fixture,

@@ -375,7 +375,7 @@ jobs:
           # Pattern downloads succeed with zero matches. One match is extracted flat;
           # multiple matches have separate directories so duplicate files cannot overwrite.
           if (( ${#entries[@]} == 0 )); then exit 0; fi
-          mkdir -p "$target" 2>/dev/null || { echo "Cannot create coverage receipt directory" >&2; exit 1; }
+          mkdir -p "$target" 2>/dev/null || { s=$?; echo "Cannot create coverage receipt directory" >&2; exit "$s"; }
           stage() {
             local receipt name
             for receipt; do
@@ -384,7 +384,11 @@ jobs:
                 echo "Unexpected coverage receipt" >&2
                 exit 1
               fi
-              ln -T -- "$receipt" "$target/$name" 2>/dev/null || { echo "Cannot stage coverage receipt (duplicate or filesystem error)" >&2; exit 1; }
+              if [[ -e "$target/$name" || -L "$target/$name" ]]; then
+                echo "Duplicate coverage receipt" >&2
+                exit 1
+              fi
+              ln -T -- "$receipt" "$target/$name" 2>/dev/null || { s=$?; echo "Cannot link coverage receipt" >&2; exit "$s"; }
             done
           }
           if [[ -d "${entries[0]}" ]] && (( ${#entries[@]} > 1 )); then
