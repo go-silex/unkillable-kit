@@ -133,6 +133,18 @@ describe('password route fields', () => {
     it(`${path} preserves password autocomplete and validation associations`, async () => {
       const container = await renderRoute(path)
       const input = container.querySelector<HTMLInputElement>('input[name="password"]')!
+      const toggle = input.closest('[data-slot="field"]')!.querySelector('button')!
+      expect(input.getAttribute('value')).toBeNull()
+      fireEvent.change(input, { target: { value: sample } })
+      expect(input.getAttribute('value')).toBeNull()
+      fireEvent.click(toggle)
+      expect(input).toHaveAttribute('type', 'text')
+      expect(input.getAttribute('value')).toBeNull()
+      fireEvent.click(toggle)
+      expect(input).toHaveAttribute('type', 'password')
+      expect(input.getAttribute('value')).toBeNull()
+      fireEvent.change(input, { target: { value: '' } })
+      expect(input).toHaveValue('')
       expect(input).toHaveAttribute('autocomplete', autocomplete)
       expect(input).toHaveAccessibleName()
       expect(input).not.toHaveAttribute('aria-invalid')

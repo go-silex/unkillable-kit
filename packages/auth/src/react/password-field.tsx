@@ -1,5 +1,5 @@
 import { Field, FieldError, PasswordInput } from '@kit/ui'
-import type { ReactNode } from 'react'
+import { type ReactNode, useLayoutEffect, useRef } from 'react'
 
 export function PasswordField({
   name,
@@ -24,6 +24,10 @@ export function PasswordField({
   showPasswordLabel: string
   hidePasswordLabel: string
 }) {
+  const inputRef = useRef<HTMLInputElement>(null)
+  useLayoutEffect(() => {
+    if (inputRef.current && inputRef.current.value !== value) inputRef.current.value = value
+  }, [value])
   const invalid = Boolean(error)
   const errId = `${name}-error`
   return (
@@ -35,7 +39,8 @@ export function PasswordField({
         showPasswordLabel={showPasswordLabel}
         hidePasswordLabel={hidePasswordLabel}
         autoComplete={autoComplete}
-        value={value}
+        ref={inputRef}
+        maskWhenEmpty={value === ''}
         onBlur={onBlur}
         onChange={(event) => onChange(event.target.value)}
         aria-invalid={invalid || undefined}

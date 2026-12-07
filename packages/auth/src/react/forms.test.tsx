@@ -1,10 +1,13 @@
 /** @vitest-environment happy-dom */
 
-import { render, screen, waitFor } from '@testing-library/react'
+import { FieldLabel } from '@kit/ui'
+import { useForm } from '@tanstack/react-form'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { ChangePasswordForm } from './change-password-form'
 import { ForgotPasswordForm } from './forgot-password-form'
+import { PasswordField } from './password-field'
 import { ResetPasswordForm } from './reset-password-form'
 
 const forgotCopy = {
@@ -51,6 +54,62 @@ const changeCopy = {
   loading: '…',
   error: 'Error',
 }
+
+async function checkPasswordAttribute(label: string, value: string) {
+  const user = userEvent.setup()
+  const input = screen.getByLabelText(label)
+  const field = within(input.closest('[data-slot="field"]') as HTMLElement)
+  expect(input.getAttribute('value')).toBeNull()
+  await user.type(input, value)
+  expect(input.getAttribute('value')).toBeNull()
+  await user.click(field.getByRole('button', { name: 'Show password' }))
+  expect(input).toHaveAttribute('type', 'text')
+  expect(input.getAttribute('value')).toBeNull()
+  await user.click(field.getByRole('button', { name: 'Hide password' }))
+  expect(input).toHaveAttribute('type', 'password')
+  expect(input.getAttribute('value')).toBeNull()
+}
+
+function ValidationFixture() {
+  const form = useForm({ defaultValues: { password: 'initial' } })
+  return (
+    <form.Field
+      name="password"
+      validators={{
+        onBlur: ({ value }) => (value === 'initialxy' ? 'blur error' : undefined),
+        onChange: ({ value }) => (value === 'initialx' ? 'change error' : undefined),
+      }}
+    >
+      {(field) => (
+        <PasswordField
+          name={field.name}
+          label={<FieldLabel htmlFor={field.name}>Password</FieldLabel>}
+          autoComplete="new-password"
+          value={field.state.value}
+          onBlur={field.handleBlur}
+          onChange={field.handleChange}
+          error={field.state.meta.errors[0]}
+          showPasswordLabel="Show password"
+          hidePasswordLabel="Hide password"
+        />
+      )}
+    </form.Field>
+  )
+}
+
+it('retains the initial value and triggers blur and change validation without an attribute', async () => {
+  const user = userEvent.setup()
+  render(<ValidationFixture />)
+  const input = screen.getByLabelText('Password')
+  expect(input).toHaveValue('initial')
+  expect(input.getAttribute('value')).toBeNull()
+  await user.type(input, 'x')
+  expect(await screen.findByText('change error')).toBeInTheDocument()
+  await user.type(input, 'y')
+  await user.tab()
+  expect(await screen.findByText('blur error')).toBeInTheDocument()
+  expect(input.getAttribute('value')).toBeNull()
+})
 
 describe('ForgotPasswordForm', () => {
   it('POSTs email + redirectTo then shows sent copy', async () => {
@@ -165,11 +224,10 @@ describe('ResetPasswordForm', () => {
     render(
       <ResetPasswordForm fetch={authFetch} copy={resetCopy} token="tok_1" onSuccess={onSuccess} />,
     )
-    await user.type(screen.getByLabelText('New'), '12345678')
-    await user.type(screen.getByLabelText('Confirm'), '12345678')
-    for (const toggle of screen.getAllByRole('button', { name: 'Show password' })) {
+    await checkPasswordAttribute('New', '12345678')
+    await checkPasswordAttribute('Confirm', '12345678')
+    for (const toggle of screen.getAllByRole('button', { name: 'Show password' }))
       await user.click(toggle)
-    }
     await user.click(screen.getByRole('button', { name: 'Reset' }))
     await waitFor(() => {
       expect(authFetch).toHaveBeenCalledWith(
@@ -241,12 +299,11 @@ describe('ChangePasswordForm', () => {
     const authFetch = vi.fn().mockResolvedValue({})
     const notify = { success: vi.fn(), error: vi.fn(), message: vi.fn() }
     render(<ChangePasswordForm fetch={authFetch} copy={changeCopy} notify={notify} />)
-    await user.type(screen.getByLabelText('Current'), 'oldpass1')
-    await user.type(screen.getByLabelText('New'), '12345678')
-    await user.type(screen.getByLabelText('Confirm'), '12345678')
-    for (const toggle of screen.getAllByRole('button', { name: 'Show password' })) {
+    await checkPasswordAttribute('Current', 'oldpass1')
+    await checkPasswordAttribute('New', '12345678')
+    await checkPasswordAttribute('Confirm', '12345678')
+    for (const toggle of screen.getAllByRole('button', { name: 'Show password' }))
       await user.click(toggle)
-    }
     await user.click(screen.getByRole('button', { name: 'Update' }))
     await waitFor(() => {
       expect(authFetch).toHaveBeenCalledWith(
