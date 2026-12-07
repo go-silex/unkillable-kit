@@ -533,7 +533,7 @@ function coverageShardJoin(repo: string, env: NodeJS.ProcessEnv) {
     assert.notEqual(missing.status, 0)
     assert.ok(
       missing.stderr.includes(
-        `coverage receipts missing from the selected workspace bar: ${dropped}`,
+        `coverage receipts missing from the selected workspace bar: ${JSON.stringify(dropped)}`,
       ),
     )
     writeShard(dropped)
@@ -1671,17 +1671,31 @@ function joinAdmission() {
       writeFileSync(coveragePath, value)
       const result = joinResult()
       assert.equal(result.status, 1)
-      assert.match(result.stderr, /malformed coverage shard root-coverage-apps__example-api\.json/)
+      assert.match(result.stderr, /malformed coverage shard/)
     }
     rmSync(coveragePath)
     mkdirSync(coveragePath)
     const directory = joinResult()
     assert.equal(directory.status, 1)
-    assert.match(
-      directory.stderr,
-      /coverage shard root-coverage-apps__example-api\.json must be a regular file/,
-    )
+    assert.match(directory.stderr, /coverage shard must be a regular file/)
     rmSync(coveragePath, { recursive: true })
+    restore()
+    const hostile = join(dir, 'root-coverage-::error::injected.json')
+    rmSync(coveragePath)
+    for (const value of ['null', '::error::injected']) {
+      writeFileSync(hostile, value)
+      const result = joinResult()
+      assert.equal(result.status, 1)
+      assert.match(result.stderr, /malformed coverage shard/)
+      assert.doesNotMatch(result.stderr, /::/)
+    }
+    rmSync(hostile)
+    symlinkSync('missing::target', hostile)
+    const dangling = joinResult()
+    assert.equal(dangling.status, 1)
+    assert.match(dangling.stderr, /coverage shard must be a regular file/)
+    assert.doesNotMatch(dangling.stderr, /::/)
+    rmSync(hostile)
     restore()
     for (const status of ['failure', 'cancelled', 'skipped']) refused(`producer ${status}`, status)
     for (const [field, value] of Object.entries({
