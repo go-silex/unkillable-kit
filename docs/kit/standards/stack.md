@@ -70,7 +70,7 @@ Escape hatch : Postgres/Hyperdrive si un app dépasse D1 — documenté, pas def
 | **TanStack Markdown**                                          | rendu markdown ([UI kit](../ui-kit.md))                                              | M3+         | livré          |
 | **TanStack Virtual**                                           | listes virtualisées (`@tanstack/react-virtual`)                                      | P1          | cible          |
 | **TanStack Pacer**                                             | debounce search/upload (`@tanstack/react-pacer`)                                     | P1          | cible          |
-| **TanStack Start**                                             | **optionnel** SSR/marketing only                                                     | non default | option produit |
+| **TanStack Start**                                             | **optionnel** SSR/marketing only (`@tanstack/react-start`)                           | non default | option produit |
 | **Tailwind v4** · **lucide** · **CVA** + clsx + tailwind-merge | style shadcn                                                                         | M3          | livré          |
 | **sonner**                                                     | toasts (`@kit/ui`)                                                                   | M3          | livré          |
 | **Recharts**                                                   | charts (`chart.tsx` shadcn)                                                          | M3+         | livré          |
