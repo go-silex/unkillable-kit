@@ -543,8 +543,8 @@ function toolingProducer(event: 'push' | 'pull_request', results: Record<string,
   assert.equal(joinVerdict(event, results), 'failure')
 }
 
-const toolingShards = [1, 2, 3].map((index) => ({ id: `tooling-${index}`, index, count: 3 }))
-const proofShards = ['core', 'coverage', 'parts', 'tooling-1', 'tooling-2', 'tooling-3']
+const toolingShards = [1, 2, 3, 4].map((index) => ({ id: `tooling-${index}`, index, count: 4 }))
+const proofShards = ['core', 'coverage', 'parts', 'tooling-1-2', 'tooling-3-4']
 
 function runPlanStep(
   selection: string,
@@ -654,7 +654,7 @@ function kitJobBudget() {
     shard: `\${{ fromJson(needs.coverage-plan.outputs.tooling-matrix) }}`,
   })
 
-  // The full Kit plan has three groups and one two-part App; the plan step adds the outer proof.
+  // Four groups and one two-part App are the full Kit plan; the plan step adds the outer proof.
   const groups = (count: number) =>
     Array.from({ length: count }, (_, index) => ({
       id: `coverage-${index + 1}`,
@@ -663,9 +663,9 @@ function kitJobBudget() {
   const parts = [
     { id: 'apps__example-api', workspace: 'apps/example-api', count: 2, indices: [1, 2] },
   ]
-  const full = runPlanStep('true', 'kit', { groups: groups(3), parts }).result
+  const full = runPlanStep('true', 'kit', { groups: groups(4), parts }).result
   assert.equal(full.status, 0, full.stderr)
-  assert.equal(full.stdout.trim(), 'CI job budget: 18 jobs')
+  assert.equal(full.stdout.trim(), 'CI job budget: 19 jobs')
 
   const atLimit = runPlanStep('true', 'kit', { groups: groups(5), parts }).result
   assert.equal(atLimit.status, 0, atLimit.stderr)
@@ -696,7 +696,7 @@ function kitJobBudget() {
   assert.equal(pr.stdout.trim(), 'CI job budget: 3 jobs')
   const push = runPlanStep('false', 'kit', { groups: groups(3), parts }).result
   assert.equal(push.status, 0, push.stderr)
-  assert.equal(push.stdout.trim(), 'CI job budget: 12 jobs')
+  assert.equal(push.stdout.trim(), 'CI job budget: 13 jobs')
 }
 
 function outerProofProducer(event: 'push' | 'pull_request', results: Record<string, Result>) {
@@ -750,7 +750,11 @@ function proofSelectionGuard() {
     ['true', 'kit', 'proof-parts', '', '', 'core', 1],
     ['true', 'product', 'proof-core', '', '', 'core', 1],
     ['false', 'kit', 'proof-core', '', '', 'core', 1],
-    ['false', 'kit', 'tooling-1', '1', '3', '', 0],
+    ['false', 'kit', 'tooling-1', '1', '4', '', 0],
+    ['true', 'kit', 'tooling-4', '4', '4', '', 0],
+    ['true', 'kit', 'proof-tooling-3-4', '', '', 'tooling-3-4', 0],
+    ['true', 'kit', 'proof-tooling-4', '', '', 'tooling-4', 1],
+    ['true', 'kit', 'tooling-1', '1', '3', '', 1],
   ] as const) {
     const result: SpawnSyncReturns<string> = spawnSync('bash', ['-euc', step.run], {
       encoding: 'utf8',

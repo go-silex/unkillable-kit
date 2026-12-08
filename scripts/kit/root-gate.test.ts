@@ -197,10 +197,11 @@ function withFixture(
         trustedDependencies: [],
         scripts: {
           'validate:full': `${rootGateLaunch} core:first test:coverage core:last core:tail`,
-          'validate:tooling': `${rootGateLaunch} tooling:first tooling:last tooling:tail`,
+          'validate:tooling': `${rootGateLaunch} tooling:first tooling:last tooling:tail tooling:zz`,
           'tooling:first': 'bun run task.ts tooling:first',
           'tooling:last': 'bun run task.ts tooling:last',
           'tooling:tail': 'bun run task.ts tooling:tail',
+          'tooling:zz': 'bun run task.ts tooling:zz',
           'core:first': 'bun run task.ts core:first',
           'test:coverage': coverageScript,
           'core:last': 'bun run task.ts core:last',
@@ -666,7 +667,7 @@ function toolingAndPlan() {
     const plan = invoke('--', '--plan')
     requireSuccess(plan)
     const parsed = JSON.parse(plan.stdout)
-    assert.deepEqual(parsed.tasks, ['tooling:first', 'tooling:last', 'tooling:tail'])
+    assert.deepEqual(parsed.tasks, ['tooling:first', 'tooling:last', 'tooling:tail', 'tooling:zz'])
     assert.deepEqual(parsed.core, parsed.tasks)
     assert.deepEqual(parsed.coverage, [])
     assert.equal(existsSync(effects), false, 'tooling plan must not execute tasks')
@@ -900,7 +901,7 @@ function installOnlyBunfig() {
       join(fixture, 'wait.mjs'),
       "import { existsSync } from 'node:fs'\nconst end = Date.now() + 10000\nwhile (!existsSync('bunfig.toml')) {\n  if (Date.now() > end) process.exit(1)\n  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10)\n}\n",
     )
-    const later = Array.from({ length: 6 }, (_, index) => `tooling:later${index}`)
+    const later = Array.from({ length: 9 }, (_, index) => `tooling:later${index}`)
     const planted = ['tooling:plant', ...later]
     manifest.scripts['validate:tooling'] = `${rootGateLaunch} ${planted.join(' ')}`
     manifest.scripts['tooling:plant'] = 'node plant.mjs && node task.mjs tooling:plant'
@@ -912,7 +913,7 @@ function installOnlyBunfig() {
     assert.ok(shard.indexOf('tooling:plant') < 2 && shard.length > 2, `${shard}`)
     assert.ok(planted.length > localTogether, 'a local run must have a slot to free')
     const receipt = join(fixture, `tooling-${index}.json`)
-    const options = ['--ci-tooling-shard', `${index}/3`, '--receipt', receipt]
+    const options = ['--ci-tooling-shard', `${index}/4`, '--receipt', receipt]
     const runs: [string[], string[]][] = [
       [lane, planted],
       [[...lane, '--', ...options], shard],
@@ -1014,13 +1015,13 @@ function kitWorkspaceBunfig() {
   })
 }
 
-/** Runs the lane as CI does: three Tooling shards, whose tasks are dispatched two at a time. */
+/** Runs the lane as CI does: four Tooling shards, whose tasks are dispatched two at a time. */
 function runToolingShards(fixture: string, env: NodeJS.ProcessEnv, launch: string[]) {
   // A package script takes its arguments after `--`; the runner itself takes them directly.
   const separator = launch[1] === 'validate:tooling' ? ['--'] : []
-  for (const index of [1, 2, 3]) {
+  for (const index of [1, 2, 3, 4]) {
     const receipt = join(fixture, `tooling-${index}.json`)
-    const shard = ['--ci-tooling-shard', `${index}/3`, '--receipt', receipt]
+    const shard = ['--ci-tooling-shard', `${index}/4`, '--receipt', receipt]
     requireSuccess(command(fixture, env, process.execPath, [...launch, ...separator, ...shard]))
     rmSync(receipt)
   }
@@ -1043,7 +1044,7 @@ function toolingShards() {
     requireSuccess(plan)
     assert.deepEqual(
       JSON.parse(plan.stdout).toolingShards,
-      [1, 2, 3].map((index) => ({ index, count: 3, id: `tooling-${index}` })),
+      [1, 2, 3, 4].map((index) => ({ index, count: 4, id: `tooling-${index}` })),
     )
     const directory = join(fixture, 'receipts')
     mkdirSync(directory)
@@ -1051,22 +1052,22 @@ function toolingShards() {
       const folder = join(directory, `tooling-12345-1-${index}`)
       mkdirSync(folder)
       const path = join(folder, `tooling-${index}.json`)
-      requireSuccess(invoke('--ci-tooling-shard', `${index}/3`, '--receipt', path))
+      requireSuccess(invoke('--ci-tooling-shard', `${index}/4`, '--receipt', path))
       return path
     }
-    const paths = [1, 2, 3].map(runShard)
+    const paths = [1, 2, 3, 4].map(runShard)
     const receipts = paths.map((path) => JSON.parse(readFileSync(path, 'utf8')))
     // Unmeasured tasks weigh the same, so they are dealt out in recipe order.
     assert.deepEqual(
       receipts.map((receipt) => receipt.tasks),
-      [0, 1, 2].map((index) => tasks.filter((_, offset) => offset % 3 === index)),
+      [0, 1, 2, 3].map((index) => tasks.filter((_, offset) => offset % 4 === index)),
     )
     assert.equal(new Set(receipts.flatMap((receipt) => receipt.tasks)).size, 33)
     const joinReceipts = (status = 'success') =>
       invoke('--ci-tooling-join', directory, '--producers-result', status)
     requireSuccess(joinReceipts())
     assert.notEqual(joinReceipts('failure').status, 0)
-    for (const bad of ['0/3', '4/3', '1/2', '01/3', '1/4', '']) {
+    for (const bad of ['0/4', '5/4', '1/3', '01/4', '1/2', '']) {
       assert.notEqual(
         invoke('--ci-tooling-shard', bad, '--receipt', join(fixture, 'tooling-1.json')).status,
         0,
@@ -1078,13 +1079,13 @@ function toolingShards() {
         'validate:full',
         '--',
         '--ci-tooling-shard',
-        '1/3',
+        '1/4',
         '--receipt',
         join(fixture, 'tooling-1.json'),
       ]).status,
       0,
     )
-    assert.notEqual(invoke('--ci-tooling-shard', '1/3', '--receipt', paths[0]).status, 0)
+    assert.notEqual(invoke('--ci-tooling-shard', '1/4', '--receipt', paths[0]).status, 0)
     const original = readFileSync(paths[0], 'utf8')
     for (const mutation of [
       { checkoutSha: '0'.repeat(40) },
@@ -1119,8 +1120,8 @@ function toolingShards() {
     rmSync(paths[0])
     assert.notEqual(joinReceipts().status, 0)
     // Which task ran beside the failing one depends on timing; toolingShardOverlap pins the results.
-    env.ROOT_FIXTURE_FAIL = tasks[3]
-    assert.notEqual(invoke('--ci-tooling-shard', '1/3', '--receipt', paths[0]).status, 0)
+    env.ROOT_FIXTURE_FAIL = tasks[4]
+    assert.notEqual(invoke('--ci-tooling-shard', '1/4', '--receipt', paths[0]).status, 0)
     assert.equal(JSON.parse(readFileSync(paths[0], 'utf8')).complete, false)
     assert.notEqual(joinReceipts().status, 0)
     delete env.ROOT_FIXTURE_FAIL
@@ -1131,8 +1132,8 @@ function toolingShards() {
     const newPlan = invoke('--plan')
     requireSuccess(newPlan)
     assert.deepEqual(JSON.parse(newPlan.stdout).tasks, tasks)
-    const newPath = join(fixture, 'tooling-1.json')
-    requireSuccess(invoke('--ci-tooling-shard', '1/3', '--receipt', newPath))
+    const newPath = join(fixture, 'tooling-2.json')
+    requireSuccess(invoke('--ci-tooling-shard', '2/4', '--receipt', newPath))
     assert.equal(JSON.parse(readFileSync(newPath, 'utf8')).tasks.at(-1), 'tooling:new')
     tasks.splice(1)
     setRecipe()
@@ -1153,9 +1154,9 @@ function toolingTasks(fixture: string, count: number) {
 
 function toolingShardOverlap() {
   withFixture('bun run task.ts test:coverage', (fixture, env) => {
-    // Unmeasured tasks weigh the same, so the first shard takes every third task.
-    const tasks = toolingTasks(fixture, 12)
-    const [first, second, third, fourth] = tasks.filter((_, offset) => offset % 3 === 0)
+    // Unmeasured tasks weigh the same, so the first shard takes every fourth task.
+    const tasks = toolingTasks(fixture, 16)
+    const [first, second, third, fourth] = tasks.filter((_, offset) => offset % 4 === 0)
     const effects = join(fixture, 'effects.txt')
     const receipt = join(fixture, 'tooling-1.json')
     const output = join(fixture, 'gate.out')
@@ -1164,7 +1165,7 @@ function toolingShardOverlap() {
       for (const stale of [effects, receipt]) rmSync(stale, { force: true })
       const stdout = openSync(output, 'w')
       try {
-        const args = ['run', 'validate:tooling', '--', '--ci-tooling-shard', '1/3']
+        const args = ['run', 'validate:tooling', '--', '--ci-tooling-shard', '1/4']
         return spawnSync(process.execPath, [...args, '--receipt', receipt], {
           cwd: fixture,
           env,
@@ -1481,10 +1482,10 @@ process.stdout.write = (data, done) => {
 
 function toolingLogRefused() {
   withFixture('bun run task.ts test:coverage', (fixture, env) => {
-    toolingTasks(fixture, 6)
+    toolingTasks(fixture, 8)
     const receipt = join(fixture, 'tooling-1.json')
     const effects = join(fixture, 'effects.txt')
-    const shard = '"$0" run validate:tooling -- --ci-tooling-shard 1/3 --receipt "$1"'
+    const shard = '"$0" run validate:tooling -- --ci-tooling-shard 1/4 --receipt "$1"'
     const refused = (reader: string) => {
       rmSync(effects, { force: true })
       const run = spawnSync(
@@ -1514,7 +1515,7 @@ function toolingLogRefused() {
 }
 
 function toolingDurations() {
-  // Round-robin would put heavy:1 and heavy:3 on one shard; duration keeps the heavy tasks apart.
+  // Duration keeps heavy tasks apart even when the recipe interleaves them with light tasks.
   // A shard lists its longest task first, whatever the recipe order.
   const recipe = ['light:1', 'heavy:1', 'heavy:2', 'light:2', 'heavy:3', 'light:3']
   const seconds = new Map([
@@ -1528,11 +1529,11 @@ function toolingDurations() {
   assert.deepEqual(toolingShardTasks(recipe, seconds), [
     ['heavy:1'],
     ['heavy:2'],
-    ['heavy:3', 'light:1', 'light:2', 'light:3'],
+    ['heavy:3'],
+    ['light:1', 'light:2', 'light:3'],
   ])
 
-  // Duration alone would put the three wide tasks on the third shard, two of them side by side.
-  // Dealt first, they go one to a shard.
+  // Wide tasks are dealt first and spread over shards before the remaining tasks.
   const wide = new Set(['wide:1', 'wide:2', 'wide:3', 'wide:4'])
   const wideSeconds = new Map([
     ['long:1', 100],
@@ -1547,11 +1548,9 @@ function toolingDurations() {
   ])
   assert.deepEqual(
     toolingShardTasks(['long:1', 'long:2', 'wide:1', 'wide:2', 'wide:3'], wideSeconds, wide),
-    [['long:1', 'wide:1'], ['long:2', 'wide:2'], ['wide:3']],
+    [['long:2', 'wide:1'], ['wide:2'], ['wide:3'], ['long:1']],
   )
-  // A fourth wide task shares a shard. That shard lists its longest other task, then its wide
-  // tasks, then the rest: with two tasks at a time, the wide ones run one after the other beside
-  // that longest task.
+  // Four wide tasks occupy separate shards, with each shard's longest other task first.
   assert.deepEqual(
     toolingShardTasks(
       ['short:1', 'wide:4', 'mid:1', 'wide:1', 'long:1', 'wide:2', 'long:3', 'long:2', 'wide:3'],
@@ -1559,9 +1558,10 @@ function toolingDurations() {
       wide,
     ),
     [
-      ['long:3', 'wide:1', 'wide:4', 'mid:1'],
-      ['long:1', 'wide:2'],
-      ['long:2', 'wide:3', 'short:1'],
+      ['long:2', 'wide:1'],
+      ['long:3', 'wide:2'],
+      ['mid:1', 'wide:3', 'short:1'],
+      ['long:1', 'wide:4'],
     ],
   )
 
@@ -1571,9 +1571,9 @@ function toolingDurations() {
   assert.equal(shardWallSeconds(['long:1', 'short:1'], wideSeconds), 100)
   assert.equal(shardWallSeconds(['long:1', 'long:2', 'long:3'], wideSeconds), 150)
 
-  // The Kit recipe is fully measured. With its durations read `together` at a time, the estimated
-  // wall time of its slowest shard and the job's own steps (checkout, install: median 15 s, at
-  // most 88 s over the runs measured for go-silex/unkillable-kit#586) stay within five minutes:
+  // The four-shard Kit recipe is fully measured. With its durations read `together` at a time,
+  // the estimated wall time of its slowest shard and the job's own steps (checkout, install:
+  // median 15 s, at most 88 s over the runs measured for go-silex/unkillable-kit#586) stay within five minutes:
   // 210 + 88 <= 300. The job timeout is eight minutes because Product-mode shards run longer
   // (go-silex/unkillable-kit#581).
   const manifest = JSON.parse(readFileSync(join(kitScripts, '../../package.json'), 'utf8'))

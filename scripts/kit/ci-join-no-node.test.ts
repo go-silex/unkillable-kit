@@ -212,7 +212,7 @@ function verifyCoveragePlan(git: CheckoutIdentity) {
       'outer-proof-role=kit',
       `tooling-matrix=${JSON.stringify([
         ...(tooling.toolingShards as unknown[]),
-        ...['core', 'coverage', 'parts', 'tooling-1', 'tooling-2', 'tooling-3'].map((proof) => ({
+        ...['core', 'coverage', 'parts', 'tooling-1-2', 'tooling-3-4'].map((proof) => ({
           id: `proof-${proof}`,
           proof,
         })),

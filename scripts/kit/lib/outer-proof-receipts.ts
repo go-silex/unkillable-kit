@@ -7,9 +7,8 @@ export const outerProofShards: readonly string[] = [
   'core',
   'coverage',
   'parts',
-  'tooling-1',
-  'tooling-2',
-  'tooling-3',
+  'tooling-1-2',
+  'tooling-3-4',
 ]
 
 function stageFiles(source: string, target: string) {

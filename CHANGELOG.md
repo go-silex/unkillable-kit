@@ -16,6 +16,10 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ### CI
 
+- The `Tooling` lane of `ci` runs on four shards instead of three. Its Kit-only all-omitted
+  Product proof runs two Tooling shards per VM. Products inherit the plan with the Kit upgrade
+  (go-silex/unkillable-kit#590).
+
 - The `Tooling` shards of `ci` are planned from task durations re-measured on ten recent Kit runs.
   The plan's check now bounds the estimated wall time of a shard, two tasks at a time, at 210 s,
   instead of the sum of its durations. In Kit mode the slowest shard is estimated at 116 s instead

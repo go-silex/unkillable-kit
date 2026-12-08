@@ -32,9 +32,9 @@ For that proof, the authenticated `gh` API must return exactly one open PR for t
 After validating context in Product mode, a push runs inherited tooling self-tests for a
 tooling zero-edit exception or changes to Product configuration, manifests or the shared,
 unprotected `bun.lock`; a pull request, or a pre-push proven to one, follows the live inputs of
-ADR-0024 D5; uncertainty runs them. The read-only plan assigns tasks to three canonical shards by measured duration, unmeasured ones at a default weight, and rejects empty shards. Each shard runs on its own VM, two tasks at a time, and fails fast without stopping siblings.
+ADR-0024 D5; uncertainty runs them. The read-only plan assigns tasks to four canonical shards by measured duration, unmeasured ones at a default weight, and rejects empty shards. Each shard runs on its own VM, two tasks at a time, and fails fast without stopping siblings.
 Unselected PRs skip these jobs; unselected pushes only validate selection. Invalid selection blocks `ci`.
-When selected, `ci` joins three canonical artifact directories apart from Root: complete, ordered task results bound to recipe, checkout, run, attempt and runner. Kit runs also join six all-omitted Product VM receipts for that run and attempt.
+When selected, `ci` joins four canonical artifact directories apart from Root: complete, ordered task results bound to recipe, checkout, run, attempt and runner. Kit runs also join all-omitted Product receipts: Core, Coverage, parts and all four Tooling shards, with two Tooling shards per proof VM.
 Run `bun run validate:tooling` explicitly when needed.
 These self-tests do not replace live tree checks, Product validation or secret scanning.
 

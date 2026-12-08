@@ -8,7 +8,7 @@ import {
 } from './lib/root-gate-receipt'
 import type { Outcome } from './root-gate-tasks'
 
-const count = 3
+const count = 4
 // Tasks of one shard that run together. Measured on two- and four-CPU runners: two shortens
 // every shard, four does not shorten the longest one (go-silex/unkillable-kit#233).
 export const together = 2
@@ -159,8 +159,9 @@ export async function runToolingShard(
   identity: ReceiptIdentity,
   run: (tasks: string[], limit: number) => Promise<Outcome>,
 ) {
-  const match = /^([1-3])\/3$/.exec(spec)
-  if (!match) return fail('invalid tooling shard')
+  const match = /^([1-9]\d*)\/([1-9]\d*)$/.exec(spec)
+  if (!match || Number(match[2]) !== count || Number(match[1]) > count)
+    return fail('invalid tooling shard')
   const index = Number(match[1])
   toolingPlan(tasks)
   if (basename(path) !== `tooling-${index}.json`) fail('incorrect tooling receipt filename')
