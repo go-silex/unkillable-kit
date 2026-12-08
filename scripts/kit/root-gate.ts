@@ -10,7 +10,9 @@ import {
   validateIdentity,
   validateResults,
 } from './lib/root-gate-receipt'
+import { toolingShardCount } from './lib/tooling-shards.ts'
 import { commandInert } from './lib/workflow-log.ts'
+import { resolveTreeIdentity } from './resolve-tree-identity.ts'
 import {
   committedPaths,
   hasAppManifestAt,
@@ -75,6 +77,7 @@ function recipe(args: string[]) {
         'lib/jsonc-strict.ts',
         'lib/kit-apps.ts',
         'lib/root-gate-receipt.ts',
+        'lib/tooling-shards.ts',
         'lib/workflow-log.ts',
         'lib/checkout-ls-files.ts',
         'lib/checkout-integrity.ts',
@@ -408,6 +411,7 @@ try {
   if (lockRefusal) fail(lockRefusal)
   const args = process.argv.slice(2)
   const current = recipe(args)
+  const shardCount = () => toolingShardCount(resolveTreeIdentity({ root, env: gateEnv() }).mode)
   const provided = args.slice(0, current.tasks.length)
   if (JSON.stringify(provided) !== JSON.stringify(current.tasks))
     fail('arguments differ from canonical recipe')
@@ -433,7 +437,7 @@ try {
         coverage: selection(current.tasks, 'coverage'),
         recipeHash: current.recipeHash,
         ...(current.name === 'validate:tooling'
-          ? { toolingShards: toolingPlan(current.tasks) }
+          ? { toolingShards: toolingPlan(current.tasks, shardCount()) }
           : {}),
         runnerHash: current.runnerHash,
       }),
@@ -463,6 +467,7 @@ try {
       options[3],
       current.tasks,
       identity(current.recipeHash, current.runnerHash),
+      shardCount(),
       together,
     )
   } else if (
@@ -478,6 +483,7 @@ try {
       options[3],
       current.tasks,
       identity(current.recipeHash, current.runnerHash),
+      shardCount(),
     )
     console.log('root-gate: tooling passed by current-run join')
   } else if (

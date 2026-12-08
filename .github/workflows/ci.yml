@@ -85,15 +85,22 @@ jobs:
           printf 'groups=%s\n' "$plan" >> "$GITHUB_OUTPUT"
           parts="$(bun run validate:full -- --coverage-parts-plan)"
           printf 'parts=%s\n' "$parts" >> "$GITHUB_OUTPUT"
-          tooling_plan="$(bun run validate:tooling -- --plan)"
-          tooling_shards="$(printf '%s' "$tooling_plan" | bun -e 'const plan = await Bun.stdin.json(); if (!Array.isArray(plan.toolingShards) || plan.toolingShards.length !== 4) throw new Error("invalid tooling plan"); console.log(JSON.stringify(plan.toolingShards))')"
-          printf 'tooling-shards=%s\n' "$tooling_shards" >> "$GITHUB_OUTPUT"
           identity="$(bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install scripts/kit/resolve-tree-identity.ts)"
           case "$identity" in
             mode=kit\ identity=*) role=kit ;;
             mode=product\ identity=*) role=product ;;
             *) echo 'Invalid tree identity' >&2; exit 1 ;;
           esac
+          tooling_plan="$(bun run validate:tooling -- --plan)"
+          tooling_shards="$(printf '%s' "$tooling_plan" | TREE_ROLE="$role" bun --no-env-file --no-install --config=config/kit/bunfig.gates.toml -e '
+            import { toolingShardCount } from "./scripts/kit/lib/tooling-shards.ts";
+            const plan = await Bun.stdin.json();
+            const count = toolingShardCount(process.env.TREE_ROLE);
+            const expected = Array.from({ length: count }, (_, i) => ({ index: i + 1, count, id: `tooling-${i + 1}` }));
+            if (JSON.stringify(plan.toolingShards) !== JSON.stringify(expected)) throw new Error("invalid tooling plan");
+            console.log(JSON.stringify(plan.toolingShards));
+          ')"
+          printf 'tooling-shards=%s\n' "$tooling_shards" >> "$GITHUB_OUTPUT"
           printf 'outer-proof-role=%s\n' "$role" >> "$GITHUB_OUTPUT"
           matrix="$tooling_shards"
           if [ "$role:$TOOLING_SELECTION" = kit:true ]; then
@@ -275,11 +282,11 @@ jobs:
             true:kit|false:kit|true:product|false:product) ;;
             *) echo 'Invalid tooling selection or tree role' >&2; exit 1 ;;
           esac
-          case "$SHARD_ID:$SHARD_INDEX:$SHARD_COUNT:$PROOF_SHARD" in
-            tooling-1:1:4:|tooling-2:2:4:|tooling-3:3:4:|tooling-4:4:4:) ;;
-            "proof-$PROOF_SHARD:::$PROOF_SHARD")
+          case "$TREE_ROLE:$SHARD_ID:$SHARD_INDEX:$SHARD_COUNT:$PROOF_SHARD" in
+            kit:tooling-1:1:3:|kit:tooling-2:2:3:|kit:tooling-3:3:3:|product:tooling-1:1:4:|product:tooling-2:2:4:|product:tooling-3:3:4:|product:tooling-4:4:4:) ;;
+            "$TREE_ROLE:proof-$PROOF_SHARD:::$PROOF_SHARD")
               case "$TOOLING_SELECTION:$TREE_ROLE:$PROOF_SHARD" in
-                true:kit:core|true:kit:coverage|true:kit:parts|true:kit:tooling-1-2|true:kit:tooling-3-4) ;;
+                true:kit:core|true:kit:coverage|true:kit:parts|true:kit:tooling-1|true:kit:tooling-2|true:kit:tooling-3|true:kit:tooling-4) ;;
                 *) echo 'Invalid outer proof selection' >&2; exit 1 ;;
               esac ;;
             *) echo 'Invalid tooling matrix entry' >&2; exit 1 ;;

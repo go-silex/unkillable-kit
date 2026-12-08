@@ -19,7 +19,6 @@ import { gateFlags } from './lib/hook-runtime.ts'
 import { readKitRoster } from './lib/kit-apps'
 import { copyLoader } from './lib/omission-fixture'
 import { stageOuterProofReceipts } from './lib/outer-proof-receipts.ts'
-import { runPairedProofs } from './lib/outer-proof-tasks.ts'
 
 const root = resolve(import.meta.dirname, '../..')
 type Step = {
@@ -544,8 +543,23 @@ function toolingProducer(event: 'push' | 'pull_request', results: Record<string,
   assert.equal(joinVerdict(event, results), 'failure')
 }
 
-const toolingShards = [1, 2, 3, 4].map((index) => ({ id: `tooling-${index}`, index, count: 4 }))
-const proofShards = ['core', 'coverage', 'parts', 'tooling-1-2', 'tooling-3-4']
+const toolingShards = (role: string) => {
+  const count = role === 'kit' ? 3 : 4
+  return Array.from({ length: count }, (_, offset) => ({
+    index: offset + 1,
+    count,
+    id: `tooling-${offset + 1}`,
+  }))
+}
+const proofShards = [
+  'core',
+  'coverage',
+  'parts',
+  'tooling-1',
+  'tooling-2',
+  'tooling-3',
+  'tooling-4',
+]
 
 function runPlanStep(
   selection: string,
@@ -554,10 +568,12 @@ function runPlanStep(
     event = 'push',
     groups = [],
     parts = [],
+    planRole = role,
   }: {
     event?: 'push' | 'pull_request'
     groups?: { id: string; workspaces: string[] }[]
     parts?: { id: string; workspace: string; count: number; indices: number[] }[]
+    planRole?: string
   } = {},
 ) {
   const plan = jobs['coverage-plan'].steps?.find(({ id }) => id === 'plan')
@@ -592,7 +608,7 @@ function runPlanStep(
         FIXTURE_ROLE: role,
         COVERAGE_GROUPS: JSON.stringify(groups),
         COVERAGE_PARTS: JSON.stringify(parts),
-        TOOLING_PLAN: JSON.stringify({ toolingShards }),
+        TOOLING_PLAN: JSON.stringify({ toolingShards: toolingShards(planRole) }),
       },
     })
     const outputs =
@@ -616,7 +632,7 @@ function plannedToolingMatrix(selection: string, role: string) {
   const expression = jobs.tooling.strategy?.matrix?.shard
   assert.ok(output && expression)
   assert.equal(result.status, 0, result.stderr)
-  assert.equal(outputs['tooling-shards'], JSON.stringify(toolingShards))
+  assert.equal(outputs['tooling-shards'], JSON.stringify(toolingShards(role)))
   const matrix = evaluate(output, { steps: { plan: { outputs } } }, true)
   const source = expression.match(/^\$\{\{\s*fromJson\(([^)]+)\)\s*\}\}$/i)?.[1]
   assert.ok(source)
@@ -666,21 +682,17 @@ function kitJobBudget() {
   ]
   const full = runPlanStep('true', 'kit', { groups: groups(4), parts }).result
   assert.equal(full.status, 0, full.stderr)
-  assert.equal(full.stdout.trim(), 'CI job budget: 19 jobs')
+  assert.equal(full.stdout.trim(), 'CI job budget: 20 jobs')
 
-  const atLimit = runPlanStep('true', 'kit', { groups: groups(5), parts }).result
-  assert.equal(atLimit.status, 0, atLimit.stderr)
-  assert.equal(atLimit.stdout.trim(), 'CI job budget: 20 jobs')
-
-  const overLimit = runPlanStep('true', 'kit', { groups: groups(6), parts }).result
+  const overLimit = runPlanStep('true', 'kit', { groups: groups(5), parts }).result
   assert.equal(overLimit.status, 1, overLimit.stderr)
   assert.match(overLimit.stderr, /21 jobs.*limit of 20/)
   for (const kind of [
     'coverage-plan=1',
     'quality=1',
-    'coverage=6',
+    'coverage=5',
     'coverage-partitions=3',
-    'tooling=9',
+    'tooling=10',
     'ci=1',
   ]) {
     assert.ok(overLimit.stderr.includes(kind), overLimit.stderr)
@@ -697,7 +709,7 @@ function kitJobBudget() {
   assert.equal(pr.stdout.trim(), 'CI job budget: 3 jobs')
   const push = runPlanStep('false', 'kit', { groups: groups(3), parts }).result
   assert.equal(push.status, 0, push.stderr)
-  assert.equal(push.stdout.trim(), 'CI job budget: 13 jobs')
+  assert.equal(push.stdout.trim(), 'CI job budget: 12 jobs')
 }
 
 function outerProofProducer(event: 'push' | 'pull_request', results: Record<string, Result>) {
@@ -751,11 +763,12 @@ function proofSelectionGuard() {
     ['true', 'kit', 'proof-parts', '', '', 'core', 1],
     ['true', 'product', 'proof-core', '', '', 'core', 1],
     ['false', 'kit', 'proof-core', '', '', 'core', 1],
-    ['false', 'kit', 'tooling-1', '1', '4', '', 0],
-    ['true', 'kit', 'tooling-4', '4', '4', '', 0],
-    ['true', 'kit', 'proof-tooling-3-4', '', '', 'tooling-3-4', 0],
-    ['true', 'kit', 'proof-tooling-4', '', '', 'tooling-4', 1],
-    ['true', 'kit', 'tooling-1', '1', '3', '', 1],
+    ['false', 'kit', 'tooling-1', '1', '3', '', 0],
+    ['true', 'product', 'tooling-4', '4', '4', '', 0],
+    ['true', 'kit', 'proof-tooling-4', '', '', 'tooling-4', 0],
+    ['true', 'kit', 'proof-tooling-3-4', '', '', 'tooling-3-4', 1],
+    ['true', 'kit', 'tooling-1', '1', '4', '', 1],
+    ['true', 'product', 'tooling-1', '1', '3', '', 1],
   ] as const) {
     const result: SpawnSyncReturns<string> = spawnSync('bash', ['-euc', step.run], {
       encoding: 'utf8',
@@ -786,9 +799,13 @@ function outerProofParticipation() {
   ]) {
     const proof = selection === 'true' && role === 'kit'
     assert.deepEqual(plannedToolingMatrix(selection, role), [
-      ...toolingShards,
+      ...toolingShards(role),
       ...(proof ? proofShards.map((proof) => ({ id: `proof-${proof}`, proof })) : []),
     ])
+    const wrongPlan = runPlanStep(selection, role, {
+      planRole: role === 'kit' ? 'product' : 'kit',
+    })
+    assert.notEqual(wrongPlan.result.status, 0)
   }
   function assertProofDiagnostics() {
     const fixture = mkdtempSync(join(tmpdir(), 'ci-proof-kit-'))
@@ -1186,27 +1203,6 @@ function gitSentinelPreflight() {
   }
 }
 
-async function pairedProofExecution() {
-  for (const failed of [0, 1, -1]) {
-    const gates = [Promise.withResolvers<void>(), Promise.withResolvers<void>()]
-    const started: number[] = []
-    const completed: number[] = []
-    const result = runPairedProofs([0, 1], async (index) => {
-      started.push(index)
-      await gates[index].promise
-      completed.push(index)
-      return index !== failed
-    })
-    assert.deepEqual(started, [0, 1], 'both proofs start before either finishes')
-    gates[failed === 0 ? 0 : 1].resolve()
-    await Promise.resolve()
-    assert.equal(completed.length, 1)
-    gates[failed === 0 ? 1 : 0].resolve()
-    assert.equal(await result, failed === -1)
-    assert.equal(completed.length, 2)
-  }
-}
-
 portedLauncherInventory()
 hookLauncherInventory()
 coverageReceiptStaging()
@@ -1214,7 +1210,6 @@ coverageParticipation()
 gitSentinelPreflight()
 kitJobBudget()
 outerProofParticipation()
-await pairedProofExecution()
 appIsolation()
 rawArtifactPattern()
 console.log('CI preflight workflow fixtures passed')

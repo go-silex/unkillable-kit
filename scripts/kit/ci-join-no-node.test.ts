@@ -109,6 +109,7 @@ function fixture(): CheckoutIdentity {
     'scripts/kit/lib/root-gate-receipt.ts',
     'scripts/kit/lib/workflow-log.ts',
     'scripts/kit/lib/physical-path.ts',
+    'scripts/kit/lib/tooling-shards.ts',
     'scripts/kit/lib/outer-proof-receipts.ts',
     'scripts/kit/lib/product-dependabot.ts',
     'scripts/kit/select-tooling.ts',
@@ -212,10 +213,9 @@ function verifyCoveragePlan(git: CheckoutIdentity) {
       'outer-proof-role=kit',
       `tooling-matrix=${JSON.stringify([
         ...(tooling.toolingShards as unknown[]),
-        ...['core', 'coverage', 'parts', 'tooling-1-2', 'tooling-3-4'].map((proof) => ({
-          id: `proof-${proof}`,
-          proof,
-        })),
+        ...['core', 'coverage', 'parts', 'tooling-1', 'tooling-2', 'tooling-3', 'tooling-4'].map(
+          (proof) => ({ id: `proof-${proof}`, proof }),
+        ),
       ])}`,
       '',
     ].join('\n'),
@@ -229,6 +229,7 @@ function verify(mode: 'Kit' | 'Product', git: CheckoutIdentity) {
   // Exercise the shell with evaluated job outputs; ci-preflight.test.ts covers Actions expressions.
   const vars = {
     ...git,
+    GITHUB_REPOSITORY: mode === 'Kit' ? 'go-silex/unkillable-kit' : env.GITHUB_REPOSITORY,
     RUNNER_TEMP: runnerTemp,
     PRODUCERS_RESULT: 'success',
     COVERAGE_RESULT: 'success',
@@ -253,7 +254,7 @@ function verify(mode: 'Kit' | 'Product', git: CheckoutIdentity) {
       JSON.stringify({
         version: 1,
         group,
-        repository: env.GITHUB_REPOSITORY,
+        repository: vars.GITHUB_REPOSITORY,
         checkoutSha: git.GITHUB_SHA,
         runId: env.GITHUB_RUN_ID,
         runAttempt: env.GITHUB_RUN_ATTEMPT,
@@ -293,7 +294,7 @@ function verify(mode: 'Kit' | 'Product', git: CheckoutIdentity) {
   checked(step('Stage Coverage receipts'), `${mode}: Stage Coverage receipts`)
 
   const tooling = plan<Plan>('validate:tooling', '--plan')
-  const shards = toolingShardTasks(tooling.tasks)
+  const shards = toolingShardTasks(tooling.tasks, undefined, undefined, mode === 'Kit' ? 3 : 4)
   for (const [offset, tasks] of shards.entries()) {
     const index = offset + 1
     receipt(
@@ -727,7 +728,9 @@ try {
   verifyCoveragePlan(git)
   verify('Kit', git)
   declareProductApp('high')
+  write(join(checkout, marker), JSON.stringify({ upstreamCommit: git.GITHUB_SHA }))
   verify('Product', git)
+  rmSync(join(checkout, marker))
   verifyOmissions()
 } finally {
   rmSync(root, { recursive: true, force: true })

@@ -1,5 +1,6 @@
 import { constants, copyFileSync, mkdirSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
+import { toolingShardCount } from './tooling-shards.ts'
 
 export const rootOutput = 'root-receipts'
 export const toolingOutput = 'tooling-receipts'
@@ -7,8 +8,7 @@ export const outerProofShards: readonly string[] = [
   'core',
   'coverage',
   'parts',
-  'tooling-1-2',
-  'tooling-3-4',
+  ...Array.from({ length: toolingShardCount('product') }, (_, index) => `tooling-${index + 1}`),
 ]
 
 function stageFiles(source: string, target: string) {

@@ -167,6 +167,7 @@ function withFixture(
       'lib/jsonc-strict.ts',
       'lib/kit-apps.ts',
       'lib/root-gate-receipt.ts',
+      'lib/tooling-shards.ts',
       'lib/workflow-log.ts',
       'lib/checkout-ls-files.ts',
       'lib/checkout-integrity.ts',
@@ -185,6 +186,11 @@ function withFixture(
       'config/kit/lock-policy.json',
     ])
       copyFileSync(join(kitScripts, '../..', config), join(fixture, config))
+    mkdirSync(join(fixture, 'config/product'), { recursive: true })
+    writeFileSync(
+      join(fixture, 'config/product/inheritance.json'),
+      JSON.stringify({ upstreamCommit: 'a'.repeat(40) }),
+    )
     for (const app of readKitRoster(fixture).apps) {
       mkdirSync(join(fixture, 'apps', app), { recursive: true })
       writeFileSync(join(fixture, 'apps', app, 'package.json'), '{}\n')
@@ -1046,6 +1052,43 @@ function toolingShards() {
       JSON.parse(plan.stdout).toolingShards,
       [1, 2, 3, 4].map((index) => ({ index, count: 4, id: `tooling-${index}` })),
     )
+    // The same recipe uses three shards in Kit mode and refuses Product shard specifications.
+    const zonesPath = join(fixture, 'config/kit/zero-edit-zones.json')
+    const zones = readFileSync(zonesPath, 'utf8')
+    const kitZones = JSON.parse(zones)
+    kitZones.kit_origin_allowlist.push(env.GITHUB_REPOSITORY)
+    writeFileSync(zonesPath, JSON.stringify(kitZones))
+    const inheritance = join(fixture, 'config/product/inheritance.json')
+    const marker = readFileSync(inheritance, 'utf8')
+    rmSync(inheritance)
+    const kitPlan = invoke('--plan')
+    requireSuccess(kitPlan)
+    assert.deepEqual(
+      JSON.parse(kitPlan.stdout).toolingShards,
+      [1, 2, 3].map((index) => ({ index, count: 3, id: `tooling-${index}` })),
+    )
+    assert.notEqual(
+      invoke('--ci-tooling-shard', '1/4', '--receipt', join(fixture, 'tooling-1.json')).status,
+      0,
+    )
+    const kitReceipts = join(fixture, 'kit-receipts')
+    mkdirSync(kitReceipts)
+    for (const index of [1, 2, 3]) {
+      const folder = join(kitReceipts, `tooling-12345-1-${index}`)
+      mkdirSync(folder)
+      requireSuccess(
+        invoke(
+          '--ci-tooling-shard',
+          `${index}/3`,
+          '--receipt',
+          join(folder, `tooling-${index}.json`),
+        ),
+      )
+    }
+    requireSuccess(invoke('--ci-tooling-join', kitReceipts, '--producers-result', 'success'))
+    rmSync(kitReceipts, { recursive: true })
+    writeFileSync(zonesPath, zones)
+    writeFileSync(inheritance, marker)
     const directory = join(fixture, 'receipts')
     mkdirSync(directory)
     const runShard = (index: number) => {
@@ -1597,7 +1640,7 @@ function toolingDurations() {
   assert.equal(shardWallSeconds(['long:1', 'short:1'], wideSeconds), 100)
   assert.equal(shardWallSeconds(['long:1', 'long:2', 'long:3'], wideSeconds), 150)
 
-  // The four-shard Kit recipe is fully measured. With its durations read `together` at a time,
+  // The three-shard Kit recipe is fully measured. With its durations read `together` at a time,
   // the estimated wall time of its slowest shard and the job's own steps (checkout, install:
   // median 15 s, at most 88 s over the runs measured for go-silex/unkillable-kit#586) stay within five minutes:
   // 210 + 88 <= 300. The job timeout is eight minutes because Product-mode shards run longer
@@ -1614,7 +1657,9 @@ function toolingDurations() {
     [],
     'root-gate-tooling.ts names a wide task that validate:tooling does not run',
   )
-  const walls = toolingShardTasks(tasks).map((shard) => shardWallSeconds(shard, toolingSeconds))
+  const walls = toolingShardTasks(tasks, toolingSeconds, wideTasks, 3).map((shard) =>
+    shardWallSeconds(shard, toolingSeconds),
+  )
   assert.ok(Math.max(...walls) <= 210, `estimated tooling shard wall times exceed 210 s: ${walls}`)
 }
 

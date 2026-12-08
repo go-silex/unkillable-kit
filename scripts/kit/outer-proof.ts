@@ -14,7 +14,6 @@ import {
   stageOuterProofReceipts,
   toolingOutput,
 } from './lib/outer-proof-receipts.ts'
-import { runPairedProofs } from './lib/outer-proof-tasks.ts'
 import { commandInert } from './lib/workflow-log.ts'
 import { resolveTreeIdentity } from './resolve-tree-identity.ts'
 import { gateEnv, gateFlags } from './root-gate-recipe.ts'
@@ -144,11 +143,11 @@ async function partitions(tree: string, receipts: string, temp: string) {
   return ok
 }
 
-async function productTooling(tree: string, receipts: string, only?: readonly number[]) {
+async function productTooling(tree: string, receipts: string, only?: number) {
   const { toolingShards } = await plan<ToolingPlan>(tree, tooling, '--plan')
-  const selected = only ? toolingShards.filter(({ index }) => only.includes(index)) : toolingShards
-  if (!selected.length || (only && selected.length !== only.length))
-    throw new Error('invalid Product Tooling shard selection')
+  const selected =
+    only === undefined ? toolingShards : toolingShards.filter(({ index }) => index === only)
+  if (!selected.length) throw new Error('invalid Product Tooling shard selection')
   const runShard = async ({ index, count }: ToolingPlan['toolingShards'][number]) => {
     const dir = join(receipts, `tooling-${env.GITHUB_RUN_ID}-${env.GITHUB_RUN_ATTEMPT}-${index}`)
     mkdirSync(dir)
@@ -163,7 +162,9 @@ async function productTooling(tree: string, receipts: string, only?: readonly nu
       ),
     )
   }
-  return runPairedProofs(selected, runShard, only !== undefined)
+  let ok = true
+  for (const shard of selected) if (!(await runShard(shard))) ok = false
+  return ok
 }
 
 async function buildAlertsWorker(tree: string, temp: string) {
@@ -199,8 +200,7 @@ function producers(tree: string, output: string, temp: string) {
       ),
     coverage: () => phase('Coverage workspaces', () => coverage(tree, root)),
     parts: () => phase('Coverage partitions', () => partitions(tree, root, temp)),
-    tooling: (indices?: readonly number[]) =>
-      phase('Product Tooling', () => productTooling(tree, tools, indices)),
+    tooling: (index?: number) => phase('Product Tooling', () => productTooling(tree, tools, index)),
   }
 }
 
@@ -284,7 +284,7 @@ async function prove(temp: string, mode: Mode) {
   if (mode.kind === 'shard') {
     const { shard } = mode
     if (shard === 'core' || shard === 'coverage' || shard === 'parts') return jobs[shard]()
-    return jobs.tooling(shard.slice('tooling-'.length).split('-').map(Number))
+    return jobs.tooling(Number(shard.slice('tooling-'.length)))
   }
   const core = await jobs.core()
   const coveragePassed = await jobs.coverage()

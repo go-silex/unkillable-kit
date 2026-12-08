@@ -125,6 +125,7 @@ function setup(fixtureRoot: string) {
     'scripts/kit/lib/jsonc-strict.ts',
     'scripts/kit/lib/kit-apps.ts',
     'scripts/kit/lib/root-gate-receipt.ts',
+    'scripts/kit/lib/tooling-shards.ts',
     'scripts/kit/lib/workflow-log.ts',
     'scripts/kit/lib/checkout-ls-files.ts',
     'scripts/kit/lib/checkout-integrity.ts',
