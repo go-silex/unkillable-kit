@@ -75,11 +75,9 @@ function seed(tree: string) {
     put(tree, path, pointer)
   put(tree, 'lefthook.yml', lefthook)
   put(tree, 'bun.lock', '{"lockfileVersion":1,"workspaces":{"":{}},"packages":{}}\n')
-  put(
-    tree,
-    'config/kit/zero-edit-zones.json',
-    '{"protected_prefixes":["apps/example-api/"],"omittable_apps":[]}\n',
-  )
+  const zones = '{"version":1,"protected_prefixes":["apps/example-api/"],"omittable_apps":[]}\n'
+  put(tree, 'config/kit/zero-edit-zones.json', zones)
+  put(tree, 'config/product/inheritance.json', JSON.stringify({ upstreamCommit: 'a'.repeat(40) }))
   put(tree, 'apps/example-api/package.json', '{}\n')
   put(
     tree,
@@ -93,7 +91,7 @@ else if (process.env.COVERAGE_LIST_ONLY === '1') console.log('apps/example-api')
     'bun --no-env-file --config=config/kit/bunfig.gates.toml run scripts/kit/root-gate.ts'
   const fullTasks =
     'uniquely-zz-gate lint typecheck banlist zod-major ts-major import-boundary test:kit-schema-sync wrangler-migrations:check test:wrangler-migrations zero-edit extract-dry-run test:coverage'
-  const toolingTasks = 'tooling-one tooling-two tooling-three'
+  const toolingTasks = 'tooling-one tooling-two tooling-three tooling-four'
   put(
     tree,
     'package.json',
@@ -475,7 +473,7 @@ function matrix() {
   }
   for (const replacement of [
     `${tooling} -- --plan`,
-    `${tooling} -- --ci-tooling-shard 1/3`,
+    `${tooling} -- --ci-tooling-shard 1/4`,
     `echo "${shard}"`,
   ]) {
     changeFile(
@@ -501,13 +499,13 @@ function matrix() {
     'tooling inventory copied to docs',
     1,
     'AGENTS.md',
-    'validate:tooling = tooling-one · tooling-two · tooling-three\n',
+    'validate:tooling = tooling-one · tooling-two · tooling-three · tooling-four\n',
   )
   changeFile(
     'wrapped tooling inventory',
     1,
     'docs/kit/testing.md',
-    'validate:tooling = tooling-one · tooling-two ·\n  tooling-three\n',
+    'validate:tooling = tooling-one · tooling-two ·\n  tooling-three · tooling-four\n',
   )
   fixture('recursive tooling recipe', 1, (tree) =>
     changeRecipe(tree, 'validate:tooling', 'validate:tooling'),

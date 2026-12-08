@@ -16,14 +16,20 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ### CI
 
+- A Product run selecting the `Tooling` lane of `ci` now runs four shards instead of three,
+  adding one job; Kit keeps three. Products are not subject to the Kit's 20-job check. Jobs
+  above the account's concurrent-job limit (20 on GitHub Free) queue, and queue time counts
+  against the 300-second budget (go-silex/unkillable-kit#590).
+
 - Partitioned App coverage parts can balance the native test files using versioned measured
   durations. Missing or invalid weights retain native sharding; floors, isolation and the
   per-App merged receipt stay unchanged (go-silex/unkillable-kit#542).
 
 - The `Tooling` shards of `ci` are planned from task durations re-measured on ten recent Kit runs.
   The plan's check now bounds the estimated wall time of a shard, two tasks at a time, at 210 s,
-  instead of the sum of its durations. In Kit mode the slowest shard is estimated at 116 s instead
-  of 133 s. Products inherit the plan with the Kit upgrade (go-silex/unkillable-kit#586).
+  instead of the sum of its durations. With the three-shard Kit plan, the slowest shard
+  was estimated at 116 s instead of 133 s. Products inherit the plan with the Kit upgrade
+  (go-silex/unkillable-kit#586).
 
 ## unkillable-kit/v0.31.1 — 2026-12-07
 

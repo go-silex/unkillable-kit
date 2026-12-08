@@ -147,23 +147,23 @@ async function productTooling(tree: string, receipts: string, only?: number) {
   const { toolingShards } = await plan<ToolingPlan>(tree, tooling, '--plan')
   const selected =
     only === undefined ? toolingShards : toolingShards.filter(({ index }) => index === only)
-  if (!selected.length) throw new Error('no Product Tooling shard selected')
-  let ok = true
-  for (const { index, count } of selected) {
+  if (!selected.length) throw new Error('invalid Product Tooling shard selection')
+  const runShard = async ({ index, count }: ToolingPlan['toolingShards'][number]) => {
     const dir = join(receipts, `tooling-${env.GITHUB_RUN_ID}-${env.GITHUB_RUN_ATTEMPT}-${index}`)
     mkdirSync(dir)
-    if (
-      !(await gate(
+    return phase(`Product Tooling shard ${index}`, () =>
+      gate(
         tree,
         tooling,
         '--ci-tooling-shard',
         `${index}/${count}`,
         '--receipt',
         join(dir, `tooling-${index}.json`),
-      ))
+      ),
     )
-      ok = false
   }
+  let ok = true
+  for (const shard of selected) if (!(await runShard(shard))) ok = false
   return ok
 }
 

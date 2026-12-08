@@ -32,9 +32,9 @@ For that proof, the authenticated `gh` API must return exactly one open PR for t
 After validating context in Product mode, a push runs inherited tooling self-tests for a
 tooling zero-edit exception or changes to Product configuration, manifests or the shared,
 unprotected `bun.lock`; a pull request, or a pre-push proven to one, follows the live inputs of
-ADR-0024 D5; uncertainty runs them. The read-only plan assigns tasks to three canonical shards by measured duration, unmeasured ones at a default weight, and rejects empty shards. Each shard runs on its own VM, two tasks at a time, and fails fast without stopping siblings.
+ADR-0024 D5; uncertainty runs them. The plan puts tasks in three Kit or four Product shards by measured duration, defaults unmeasured tasks, and rejects empty shards. Each VM runs two tasks at once and fails fast without stopping siblings.
 Unselected PRs skip these jobs; unselected pushes only validate selection. Invalid selection blocks `ci`.
-When selected, `ci` joins three canonical artifact directories apart from Root: complete, ordered task results bound to recipe, checkout, run, attempt and runner. Kit runs also join six all-omitted Product VM receipts for that run and attempt.
+When selected, `ci` joins each shard's artifact: complete, ordered task results bound to recipe, checkout, run, attempt and runner. Kit also joins all-omitted Product receipts: Core, Coverage, parts and all four Tooling shards, one per proof VM.
 Run `bun run validate:tooling` explicitly when needed.
 These self-tests do not replace live tree checks, Product validation or secret scanning.
 
@@ -42,7 +42,7 @@ These self-tests do not replace live tree checks, Product validation or secret s
 
 Quality jobs and `ci` request five-minute timeouts, which neither prove the budget nor change Product workflow timeouts. Root `package.json` owns the gate; meeting the budget must not remove controls, lower coverage floors or weaken test isolation.
 
-The Kit plan refuses runs over 20 jobs, GitHub Free's organization-wide concurrency limit; queueing behind other runs still counts.
+The Kit plan refuses runs over 20 jobs, GitHub Free's organization-wide concurrency limit; Products are exempt. Queueing behind other runs still counts.
 
 The measurement covers queueing, checkout, install, controls, reports, artifacts, receipts, join and cleanup. Cancellation, `always()` and cleanup can outlive timeouts; only hosted job and workflow timestamps with a complete success verdict prove ≤300 seconds.
 

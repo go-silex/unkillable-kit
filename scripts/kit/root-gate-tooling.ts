@@ -6,9 +6,9 @@ import {
   validateIdentity,
   validateResults,
 } from './lib/root-gate-receipt'
+import { toolingShardCount } from './lib/tooling-shards.ts'
 import type { Outcome } from './root-gate-tasks'
 
-const count = 3
 // Tasks of one shard that run together. Measured on two- and four-CPU runners: two shortens
 // every shard, four does not shorten the longest one (go-silex/unkillable-kit#233).
 export const together = 2
@@ -97,8 +97,8 @@ const fail = (message: string): never => {
   throw new Error(message)
 }
 
-export function toolingPlan(tasks: string[]) {
-  return toolingShardTasks(tasks).map((selected, offset) => {
+export function toolingPlan(tasks: string[], count: number) {
+  return toolingShardTasks(tasks, toolingSeconds, wideTasks, count).map((selected, offset) => {
     if (selected.length === 0) fail('empty tooling shard')
     const index = offset + 1
     return { index, count, id: `tooling-${index}` }
@@ -121,6 +121,7 @@ export function toolingShardTasks(
   tasks: string[],
   seconds = toolingSeconds,
   wide = wideTasks,
+  count = toolingShardCount('product'),
 ): string[][] {
   const shards = Array.from({ length: count }, () => ({
     load: 0,
@@ -148,8 +149,8 @@ export function toolingShardTasks(
   ])
 }
 
-function toolingTasks(tasks: string[], index: number) {
-  return toolingShardTasks(tasks)[index - 1]
+function toolingTasks(tasks: string[], index: number, count: number) {
+  return toolingShardTasks(tasks, toolingSeconds, wideTasks, count)[index - 1]
 }
 
 export async function runToolingShard(
@@ -157,14 +158,16 @@ export async function runToolingShard(
   path: string,
   tasks: string[],
   identity: ReceiptIdentity,
+  count: number,
   run: (tasks: string[], limit: number) => Promise<Outcome>,
 ) {
-  const match = /^([1-3])\/3$/.exec(spec)
-  if (!match) return fail('invalid tooling shard')
+  const match = /^([1-9]\d*)\/([1-9]\d*)$/.exec(spec)
+  if (!match || Number(match[2]) !== count || Number(match[1]) > count)
+    return fail('invalid tooling shard')
   const index = Number(match[1])
-  toolingPlan(tasks)
+  toolingPlan(tasks, count)
   if (basename(path) !== `tooling-${index}.json`) fail('incorrect tooling receipt filename')
-  const selected = toolingTasks(tasks, index)
+  const selected = toolingTasks(tasks, index, count)
   const outcome = await run(selected, together)
   writeFileSync(
     path,
@@ -179,9 +182,10 @@ export function joinTooling(
   status: string,
   tasks: string[],
   identity: ReceiptIdentity,
+  count: number,
 ) {
   if (status !== 'success') fail('producer matrix did not succeed')
-  const plan = toolingPlan(tasks)
+  const plan = toolingPlan(tasks, count)
   const entries = readdirSync(dir).sort()
   const expected = plan
     .map(({ index }) => `tooling-${identity.runId}-${identity.runAttempt}-${index}`)
@@ -190,7 +194,7 @@ export function joinTooling(
     fail('tooling receipt inventory mismatch')
   for (const { index } of plan) {
     const folder = join(dir, `tooling-${identity.runId}-${identity.runAttempt}-${index}`)
-    validateToolingArtifact(folder, index, tasks, identity)
+    validateToolingArtifact(folder, index, tasks, identity, count)
   }
 }
 
@@ -199,6 +203,7 @@ function validateToolingArtifact(
   index: number,
   tasks: string[],
   identity: ReceiptIdentity,
+  count: number,
 ) {
   if (!lstatSync(folder).isDirectory()) fail('tooling artifact must be a directory')
   const filename = `tooling-${index}.json`
@@ -210,5 +215,5 @@ function validateToolingArtifact(
     { ...identity, version: 1, group: 'tooling', index, count, complete: true },
     'tooling receipt',
   )
-  validateResults(receipt, toolingTasks(tasks, index), 'tooling receipt')
+  validateResults(receipt, toolingTasks(tasks, index, count), 'tooling receipt')
 }

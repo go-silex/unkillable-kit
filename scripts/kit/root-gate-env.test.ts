@@ -704,6 +704,7 @@ function writeRunnerFixture(fixture: string) {
     'lib/jsonc-strict.ts',
     'lib/kit-apps.ts',
     'lib/root-gate-receipt.ts',
+    'lib/tooling-shards.ts',
     'lib/workflow-log.ts',
     'lib/checkout-ls-files.ts',
     'lib/checkout-integrity.ts',
