@@ -5,8 +5,8 @@ name: Merge on Green
 
 on:
   workflow_run:
-    # Reserved gate name; ordered exclusion requires hosted qualification.
-    workflows: ["**", "!Merge on Green"]
+    # Only the main Kit and Product quality workflows wake the gate on completion.
+    workflows: ["CI", "Product CI"]
     types: [completed]
   status:
   push:
@@ -87,12 +87,13 @@ jobs:
       group: merge-on-green-repository
       cancel-in-progress: false
     # Completion is the only event that deliberately skips preflight and still evaluates.
-    # It is skipped only for a same-repository run whose `pull_requests` is an explicit empty
-    # list: GitHub found no open PR on its head branch (a push or completion-triggered run on
-    # the default branch). PR and dispatch runs, fork runs and a missing list always evaluate.
+    # Failed or skipped completions do not allocate a runner. A successful completion is also
+    # skipped for a same-repository run with an explicit empty `pull_requests` list, unless it
+    # is a PR or dispatch run. Fork runs and a missing list still evaluate.
     if: >-
       !cancelled() &&
       ((github.event_name == 'workflow_run' && needs.preflight.result == 'skipped' &&
+        github.event.workflow_run.conclusion == 'success' &&
         github.event.repository.default_branch != '' &&
         github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
         (toJSON(github.event.workflow_run.pull_requests) != '[]' ||
