@@ -91,7 +91,7 @@ export function weightedParts(
 ): string[][] {
   const parts = Array.from({ length: count }, () => [] as string[])
   const loads = Array<number>(count).fill(0)
-  for (const file of [...files].sort((a, b) => {
+  for (const file of [...new Set(files)].sort((a, b) => {
     const difference = (weights[b] ?? DEFAULT_WEIGHT) - (weights[a] ?? DEFAULT_WEIGHT)
     return difference || (a < b ? -1 : a > b ? 1 : 0)
   })) {

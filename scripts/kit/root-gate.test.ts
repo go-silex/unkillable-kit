@@ -1982,6 +1982,7 @@ function weightedPartitionPlanning() {
   assert.deepEqual([...parts[0], ...parts[1]].sort(), files.sort())
   assert.equal(new Set(parts.flat()).size, files.length)
   assert.deepEqual(weightedParts([...files].reverse(), 2, weights), parts)
+  assert.deepEqual(weightedParts([...files, files[0]], 2, weights), parts)
   assert.deepEqual(weightedParts(['known', 'unknown'], 2, { known: DEFAULT_WEIGHT + 1 }), [
     ['known'],
     ['unknown'],
