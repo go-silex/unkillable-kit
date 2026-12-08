@@ -113,6 +113,7 @@ Partitioned Apps can use versioned file timings to balance their CI parts
 `config/kit/coverage-file-weights.json`; a Product may put only its declared Apps in
 `config/product/coverage-file-weights.json`. The optional JSON maps each `apps/<name>`
 to test paths relative to that App and positive durations in milliseconds.
+Each weights file is limited to 4 MiB; larger files are refused before parsing.
 
 To refresh a Product App, download every `coverage-raw-*` artifact for that App from a
 complete green run before its one-day retention expires. From the repository root, pass the
@@ -135,6 +136,7 @@ bun scripts/kit/root-gate-coverage-weights-cli.ts print apps/my-api
 The listing uses Vitest discovery. Unknown files receive 1000 ms, removed file entries are
 ignored, and stale measurements can make the parts uneven without changing test membership.
 Missing or invalid weights use native sharding; a wrong-owner or undeclared App is refused.
+Remove an App's weight entry in the same change that retires its partition declaration.
 Refresh after material test-cost changes and check the hosted parts again. The local monolithic
 run, isolation, merge floors and one receipt per App do not change.
 

@@ -1,12 +1,18 @@
 import { createHash } from 'node:crypto'
-import { readdirSync, readFileSync } from 'node:fs'
+import { lstatSync, readdirSync, readFileSync } from 'node:fs'
 import type { Weights } from './root-gate-coverage-weights.ts'
 
 type Run = { count: number; indices: Set<number>; files: Set<string> }
 
+function regular(path: string) {
+  if (!lstatSync(path).isFile()) throw new Error(`not a regular file: ${path}`)
+}
+
 function readPart(workspace: string, dir: string) {
+  if (!lstatSync(dir).isDirectory()) throw new Error(`not a real artifact directory: ${dir}`)
   const manifests = readdirSync(dir).filter((name) => /^part-\d+-\d+\.json$/.test(name))
   if (manifests.length !== 1) throw new Error(`expected one part manifest in ${dir}`)
+  regular(`${dir}/${manifests[0]}`)
   const manifest = JSON.parse(readFileSync(`${dir}/${manifests[0]}`, 'utf8'))
   if (
     manifest.version !== 1 ||
@@ -25,7 +31,9 @@ function readPart(workspace: string, dir: string) {
     manifest.index > manifest.count
   )
     throw new Error(`invalid part identity: ${dir}`)
-  const blob = readFileSync(`${dir}/blob-${manifest.index}-${manifest.count}.json`)
+  const blobPath = `${dir}/blob-${manifest.index}-${manifest.count}.json`
+  regular(blobPath)
+  const blob = readFileSync(blobPath)
   if (createHash('sha256').update(blob).digest('hex') !== manifest.blobSha256)
     throw new Error(`blob digest mismatch: ${dir}`)
   return { manifest, table: JSON.parse(blob.toString('utf8')) }

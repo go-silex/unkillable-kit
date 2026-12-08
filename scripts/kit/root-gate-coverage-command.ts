@@ -16,7 +16,10 @@ export function coverageCommand(
       ? [
           'node',
           join(ROOT, 'scripts/kit/root-gate-coverage-weighted.ts'),
-          JSON.stringify(weights),
+          ownsProduct(dir)
+            ? 'config/product/coverage-file-weights.json'
+            : 'config/kit/coverage-file-weights.json',
+          dir,
           '--coverage',
         ]
       : command

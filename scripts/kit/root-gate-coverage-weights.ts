@@ -34,7 +34,10 @@ function validWeights(value: unknown): Weights | undefined {
 function readWeightFile(root: string, file: string): Record<string, unknown> | undefined {
   const path = `${root}/${file}`
   if (!existsSync(path)) return
-  if (!statSync(path).isFile()) throw new Error(`test-coverage: invalid weights file: ${file}`)
+  const stat = statSync(path)
+  if (!stat.isFile()) throw new Error(`test-coverage: invalid weights file: ${file}`)
+  if (stat.size > 4 * 1024 * 1024)
+    throw new Error(`test-coverage: weights file exceeds 4 MiB: ${file}`)
   let data: unknown
   try {
     data = parsePackageManifest(readFileSync(path, 'utf8'))
@@ -43,6 +46,10 @@ function readWeightFile(root: string, file: string): Record<string, unknown> | u
   }
   if (!data || typeof data !== 'object' || Array.isArray(data)) return
   return data as Record<string, unknown>
+}
+
+export function readAppWeights(root: string, file: string, workspace: string): Weights | undefined {
+  return validWeights(readWeightFile(root, file)?.[workspace])
 }
 
 function addWeights(
@@ -59,7 +66,9 @@ function addWeights(
       throw new Error(`test-coverage: ${file} names an App of the wrong owner: ${workspace}`)
     if (!product && omitted.has(workspace)) continue
     if (!partitions.has(workspace))
-      throw new Error(`test-coverage: stale weights App: ${workspace}`)
+      throw new Error(
+        `test-coverage: stale weights App: ${workspace}; remove its entry from ${file} when removing its partition declaration`,
+      )
     const weights = validWeights(value)
     if (weights) result.set(workspace, weights)
   }

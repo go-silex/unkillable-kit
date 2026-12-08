@@ -149,6 +149,7 @@ A Product declares only in its `config/product/` namespace ([ADR-0009](./0009-ki
 The App stays the coverage unit ([ADR-0001](./0001-primary-axis-packages-compose-apps.md)); Packages cannot be declared.
 
 Deleting a Product declaration returns that App to one dedicated coverage job; remove it when the App no longer needs the capacity, unless it is the last Product declaration and `example-api` is omitted.
+Remove that App's entry in its owner's weights file in the same change.
 Every tree that carries `example-api` requires the Kit declaration `apps/example-api 2`, even on pull requests that do not select Kit-owned workspaces: the parts plan and the join refuse declarations without it.
 A Product that omits `example-api` under ADR-0027 declares at least one partition of its own instead; removing the declaration any other way requires amending this decision.
 
