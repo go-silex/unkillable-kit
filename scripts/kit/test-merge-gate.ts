@@ -834,6 +834,19 @@ candidateTest('completion skips preflight; retained direct wakeups still require
   const completed = completionContext()
   assert.equal(guardOpen(jobs.preflight.if, completed), false)
   assert.equal(guardOpen(gate.if, completed), true)
+  for (const conclusion of ['failure', 'cancelled', 'skipped', 'neutral', 'timed_out', null]) {
+    const unsuccessful = {
+      ...completed,
+      github: {
+        ...completed.github,
+        event: {
+          ...completed.github.event,
+          workflow_run: { ...completed.github.event.workflow_run, conclusion },
+        },
+      },
+    }
+    assert.equal(guardOpen(gate.if, unsuccessful), false, String(conclusion))
+  }
   assert.equal(guardOpen(gate.if, completed, true), false)
   const forkCompletion = {
     ...completed,
@@ -843,6 +856,7 @@ candidateTest('completion skips preflight; retained direct wakeups still require
         ...completed.github.event,
         repository: { id: '1', default_branch: 'main' },
         workflow_run: {
+          conclusion: 'success',
           event: 'pull_request',
           head_repository: { id: '2', full_name: 'fork/fixture' },
           head_sha: BASE_A,
@@ -903,7 +917,10 @@ candidateTest(
     const base = completionContext()
     const completion = (workflow_run: ExprContext) => ({
       ...base,
-      github: { ...base.github, event: { ...base.github.event, workflow_run } },
+      github: {
+        ...base.github,
+        event: { ...base.github.event, workflow_run: { conclusion: 'success', ...workflow_run } },
+      },
     })
     const same = { id: 1 }
     for (const [name, run, wakes] of [
@@ -2717,6 +2734,7 @@ function completionContext(vars: Record<string, string> = EMPTY_AUTH) {
         action: 'completed',
         repository: { id: 1, default_branch: 'main' },
         workflow_run: {
+          conclusion: 'success',
           event: 'pull_request',
           head_branch: 'feature',
           head_sha: HEAD,
@@ -4940,7 +4958,7 @@ candidateTest(
           : ['workflow_run'],
       )
       assert.deepEqual(triggers.workflow_run, {
-        workflows: file === WORKFLOW ? ['**', '!Merge on Green'] : ['CI'],
+        workflows: file === WORKFLOW ? ['CI', 'Product CI'] : ['CI'],
         types: ['completed'],
       })
       if (file === WORKFLOW) {

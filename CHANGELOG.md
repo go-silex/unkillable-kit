@@ -4,6 +4,12 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+### CI
+
+- Merge on Green evaluates successful completions of `CI` or `Product CI` instead of every
+  workflow completion. Other wakeups remain; if a different check finishes last, an authorized
+  default-ref dispatch can recover a waiting PR (go-silex/unkillable-kit#601).
+
 ### MCP
 
 - Hosted MCP can serve Organization-bound API keys as Bearer credentials on a dedicated, opt-in

@@ -132,17 +132,22 @@ Where repository rulesets are available, the operator can add the [CI App-only b
 
 A wakeup is an eligibility hint, never admission or evidence that a check passed. Every evaluation scans eligible open PRs, even when the payload names an old head, has no PR association or prioritizes another PR. The scan can merge another independently authorized, currently green PR.
 
-| Transition                                | Wakeup and fresh decision                                                                                                                                                                                                                                                                                            |
-| ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| A workflow finishes, including a CI rerun | `workflow_run: completed` uses `['**', '!Merge on Green']`. A PR-source completion is eligible even when GitHub gives an empty PR list. No success-only filter; checks and authorization stay required.                                                                                                              |
-| A receipt or withdrawal is posted         | A created protocol comment can wake evaluation. The payload prefix is only a filter; the comment, issuer and PR association are read from the API.                                                                                                                                                                   |
-| The PR head or base changes               | CI completion after a push or reopen, integration-branch push, and the other trusted wakeups re-evaluate. No direct label or base-edit trigger remains. Labels do not authorize a merge, and a base edit without a new run is checked on the next wakeup or authorized dispatch. An old Dependabot base SHA is held. |
-| A `reviewed` hint becomes stale           | The next evaluation can remove it after a fresh receipt read. The cleanup does not write a withdrawal and does not determine admission.                                                                                                                                                                              |
-| A status changes or a wakeup is missed    | A `status` event wakes evaluation. An external check finishing last without a wakeup, or a base edit that needs immediate reconsideration, requires an authorized default-ref dispatch. Dispatch scans all eligible PRs and retains the App mint diagnostic even with no candidates.                                 |
+| Transition                                                | Wakeup and fresh decision                                                                                                                                                                                                                                                                                            |
+| --------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| CI or Product CI finishes successfully, including a rerun | `workflow_run: completed` selects only `CI` and `Product CI`; non-success conclusions skip the gate before runner allocation. A PR-source completion is eligible even when GitHub gives an empty PR list. Checks and authorization stay required.                                                                    |
+| A receipt or withdrawal is posted                         | A created protocol comment can wake evaluation. The payload prefix is only a filter; the comment, issuer and PR association are read from the API.                                                                                                                                                                   |
+| The PR head or base changes                               | CI completion after a push or reopen, integration-branch push, and the other trusted wakeups re-evaluate. No direct label or base-edit trigger remains. Labels do not authorize a merge, and a base edit without a new run is checked on the next wakeup or authorized dispatch. An old Dependabot base SHA is held. |
+| A `reviewed` hint becomes stale                           | The next evaluation can remove it after a fresh receipt read. The cleanup does not write a withdrawal and does not determine admission.                                                                                                                                                                              |
+| A status changes or a wakeup is missed                    | A `status` event wakes evaluation. A base edit needing immediate reconsideration can use an authorized default-ref dispatch. Dispatch scans all eligible PRs and retains the App mint diagnostic even with no candidates.                                                                                            |
 
 Pre-runner filters still skip ordinary comments and off-default dispatch. A same-repository
 completion that is neither a PR run nor a dispatch still skips when it has an explicit empty
 PR list. Draft-to-ready relies on CI completion.
+
+If another check finishes after both `CI` and `Product CI` while the receipt already exists,
+its completion does not wake the gate. The PR waits for another wakeup, such as a push to
+`main` or `staging`, a receipt comment or a status event, or an authorized default-ref
+dispatch. A wakeup before that check completes can hold the PR without a later rescan.
 
 Completion skips preflight. A skipped completion no longer rescans after a
 transient hold; a PR whose head is also the tip of a PR-less branch or tag waits
@@ -156,8 +161,8 @@ The root `actions-pin:check` rejects `pull_request_target` in live workflow decl
 No exception is in use, including for public Products. An exception would require an accepted
 ADR and an explicit checker change. This is a static policy check, not hosted trigger proof.
 
-GitHub's [workflow name matching docs][workflow-names] do not establish the
-ordered exclusion. [Event suppression and chain limits][workflow-events]
+GitHub's [workflow name matching docs][workflow-names] describe the workflow-name filter.
+Still, [event suppression and chain limits][workflow-events]
 (including suppression for `GITHUB_TOKEN`) make delivery non-universal. Do not
 rely on a producer already two `workflow_run` levels deep; recover via separately
 authorized default-ref dispatch. One repository-wide concurrency group allows
