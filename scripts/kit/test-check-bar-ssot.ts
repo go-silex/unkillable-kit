@@ -75,11 +75,8 @@ function seed(tree: string) {
     put(tree, path, pointer)
   put(tree, 'lefthook.yml', lefthook)
   put(tree, 'bun.lock', '{"lockfileVersion":1,"workspaces":{"":{}},"packages":{}}\n')
-  put(
-    tree,
-    'config/kit/zero-edit-zones.json',
-    '{"version":1,"protected_prefixes":["apps/example-api/"],"omittable_apps":[]}\n',
-  )
+  const zones = '{"version":1,"protected_prefixes":["apps/example-api/"],"omittable_apps":[]}\n'
+  put(tree, 'config/kit/zero-edit-zones.json', zones)
   put(tree, 'config/product/inheritance.json', JSON.stringify({ upstreamCommit: 'a'.repeat(40) }))
   put(tree, 'apps/example-api/package.json', '{}\n')
   put(
