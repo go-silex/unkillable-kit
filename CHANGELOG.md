@@ -4,6 +4,16 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+### Auth
+
+- **Product action:** Check that the App passes its own pages, including the OpenID `loginPage`
+  and `consentPage`, as same-origin paths or absolute URLs on a trusted origin; no code change is
+  needed. The auth mount from `createBetterAuth` now refuses a `callbackURL`, `errorCallbackURL`,
+  `newUserCallbackURL` or `redirectTo` whose redirect would take a browser off the trusted origins,
+  with HTTP 403 and the code returned for an untrusted origin. It answers HTTP 403
+  `INVALID_REDIRECT_URL` instead of a relative redirect that would resolve on another origin
+  (go-silex/unkillable-kit#585).
+
 ### CI
 
 - The `Tooling` shards of `ci` are planned from task durations re-measured on ten recent Kit runs.
