@@ -20,9 +20,9 @@ supersedes_notes: >
   grant, consent policy, token claim or scope changed.
   2026-12-03: D3 identity port results carry the credential generation attested
   with the session; the shell admits and binds only that generation.
-  2026-12-08: D1 admits an opt-in Organization-bound API-key Bearer lane;
-  D6 and D7 distinguish its admission and identity from OAuth
-  (go-silex/unkillable-kit#596).
+  2026-12-08: D1 admits an opt-in Organization-bound API-key Bearer on a
+  dedicated key route, `/mcp-key`, while `/mcp` stays OAuth-only; D6 and D7
+  distinguish its admission and identity from OAuth (go-silex/unkillable-kit#596).
 axial: false
 related:
   - docs/kit/architecture/adr/0001-primary-axis-packages-compose-apps.md
@@ -64,23 +64,31 @@ own authorization server. OIDC tokens are distinct too. Human authentication
 alone does not make Better Auth or an upstream login provider the MCP resource
 authorization server.
 
-> **Organization-bound key lane.** A Product may enable `apiKeyBearer` on the
-> hosted shell, off by default. When off, `/mcp` behavior is unchanged, including
-> the OAuth challenge. When on, an `sk_` Bearer is admitted only if it allows the
-> `mcp` surface and is valid as on REST: unexpired, unrevoked, with an active
-> User, Organization and membership. Each key records `rest`, `mcp` or both;
-> the Product chooses the default for new keys. Earlier keys remain REST-only.
-> Access is deny-by-default.
+> **Organization-bound key route.** A Product may enable `apiKeyBearer` on the
+> hosted shell, off by default. When off, the key route `/mcp-key` answers
+> `404`. Option on or off, `/mcp` serves OAuth only: a `/mcp` request carrying
+> `Bearer sk_…` gets exactly the provider's OAuth challenge. On the key route an
+> `sk_` Bearer is admitted only if it allows the `mcp` surface and is valid as
+> on REST: unexpired, unrevoked, with an active User, Organization and
+> membership. Each key records `rest`, `mcp` or both; the Product chooses the
+> default for new keys. Earlier keys remain REST-only. Access is
+> deny-by-default.
 >
 > Tools dispatch in process through canonical App routes as the key's own
-> `api_key` identity, with the same scopes, key-route policy, Organization
-> binding and Module grants as REST. Refusals are `401`, `403` or `503` as
-> appropriate; no refusal falls back to OAuth or another identity. This lane
-> creates no OAuth grant, token, consent or KV write. The lane owns every
-> Bearer that starts `sk_`, valid or malformed, except one in the provider's
-> issued-token shape (`userId:grantId:secret`), so OAuth tokens never reach it,
-> even for a User ID that starts `sk_`. The MCP transport and Product middleware receive
-> the request without its `Authorization` header.
+> `api_key` identity, with the same scopes, per-route key scope policy,
+> Organization binding and Module grants as REST. On the key route, every
+> Bearer that is not an admitted key, OAuth tokens included, is refused with
+> `401`, `403` or `503` as appropriate; no refusal falls back to OAuth or
+> another identity. The route creates no OAuth grant, token, consent or KV
+> write. The MCP transport and Product middleware receive the admitted request
+> without its `Authorization` header.
+>
+> **Why a separate route.** On one route the Worker would have to guess the
+> credential family from the Bearer's shape, and the families overlap: a
+> provider token embeds an arbitrary User ID, which may start `sk_`, and a
+> malformed key can take the provider's token shape. Choosing the lane by path
+> removes the guess. One URL for humans and agents comes back with OAuth Client
+> Credentials, where the Worker's own authorization server issues every token.
 
 An `sk_` is never an OAuth token, exchanged for one or stored by the provider.
 Do not present a Better Auth cookie or Google access token as MCP Bearer.
@@ -206,7 +214,7 @@ strength on KV. Implementation: `packages/mcp/src/hosted/consent.ts`.
 
 ### D6 — Hosted tools require admission
 
-The provider guards OAuth requests; the key lane requires its own admission.
+The provider guards OAuth requests; the key route requires its own admission.
 Unauthenticated or unadmitted requests execute no tools. `register` and
 effect/auth annotations are not authorization points; grant admission refuses
 whole OAuth grants, not individual tools. Connect ≠ spend; Organization is not
@@ -219,7 +227,7 @@ exclude every reserved path. Implementation:
 ### D7 — Hosted whoami polarity
 
 Stdio `whoami` verifies an `sk_` subject through the API. Hosted `whoami`
-reports the OAuth token's User or, on the key lane, the key's subject with
+reports the OAuth token's User or, on the key route, the key's subject with
 `keyPresent: true`. It never returns the key value; missing identity must not
 leak an `sk_`.
 Implementation: `apps/mcp-example/src/index.ts` and
@@ -306,16 +314,17 @@ The probe implementation is `apps/mcp-example/scripts/stdio-smoke.ts`.
 - Defaulting new keys to the `mcp` surface without a Product decision
 - Treating the `mcp` surface as an OAuth scope, passing an `sk_` to the OAuth
   provider or exchanging it for an OAuth token
+- Serving keys and OAuth tokens on one route, which forces a guess of the
+  credential family from the Bearer's shape
 
 ## Known limits
 
-- With the option on, a `/mcp` Bearer that starts `sk_` takes the key lane,
-  valid or not, unless it has the provider's three-part token shape; such a
-  malformed key gets the provider's OAuth challenge instead (still `401`).
+- Clients configure a second URL for keys; a single URL for humans and agents
+  waits for OAuth Client Credentials.
 - Keys stored with surface entries read as having no scope on a Kit version
   before this amendment: a rollback leaves them unusable (fail-closed) until
   re-minted. Keys stored earlier are unaffected.
-- The key lane has no CORS headers and is for machine clients.
+- The key route has no CORS headers and is for machine clients.
 - Key surfaces cannot be edited after issuance; revoke and mint a new key.
 - Static-header clients receive no OAuth step-up.
 

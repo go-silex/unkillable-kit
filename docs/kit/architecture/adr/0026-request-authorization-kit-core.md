@@ -5,7 +5,7 @@ normative: true
 date: 2026-11-25
 amended: 2026-12-08
 supersedes_notes: >
-  2026-12-08: D6 claimed requests from the ADR-0015 D1 opt-in key lane
+  2026-12-08: D6 claimed requests from the ADR-0015 D1 opt-in key route
   re-authenticate the key as `api_key` (go-silex/unkillable-kit#596).
 axial: false
 related:
@@ -222,7 +222,7 @@ selection, framing, hop-by-hop and client-address headers cannot be declared. It
 the principal and designation; there is no public way to mark a
 request. The receiving App claims that association once. A reused, cloned, forwarded or reconstructed request, a
 network fetch or a dispatch after the outer request ends carries no hosted identity, and a guard refuses it as
-unauthenticated. Kit guards authenticate a claimed OAuth request as the hosted principal; on the opt-in key lane
+unauthenticated. Kit guards authenticate a claimed OAuth request as the hosted principal; on the opt-in key route
 they re-authenticate the key as `api_key` ([ADR-0015 D1](./0015-mcp-remote-oauth-worker.md#d1--three-client-classes-stay-distinct)).
 Neither falls back to other credentials or has super-admin bypass.
 

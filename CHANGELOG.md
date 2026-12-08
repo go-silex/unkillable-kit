@@ -6,8 +6,9 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ### MCP
 
-- Hosted MCP optionally accepts Organization-bound API keys as Bearer credentials, through
-  guarded App dispatch; OAuth remains the default (go-silex/unkillable-kit#596).
+- Hosted MCP can serve Organization-bound API keys as Bearer credentials on a dedicated, opt-in
+  `/mcp-key` route, through guarded App dispatch; `/mcp` stays OAuth-only
+  (go-silex/unkillable-kit#596).
 
 ### Auth
 

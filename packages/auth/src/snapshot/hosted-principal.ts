@@ -11,7 +11,7 @@ export type HostedPrincipal = HostedPrincipalInput & {
   readonly credentialGeneration: number
   readonly [principalBrand]: true
 }
-/** An Organization-bound `sk_` key admitted on hosted `/mcp`. It carries no key material. */
+/** An Organization-bound `sk_` key admitted on the hosted MCP key route, without key material. */
 export type HostedKeyPrincipal = Readonly<{
   method: 'api_key'
   userId: string

@@ -8,10 +8,10 @@ export type McpIdentity = {
   email?: string
 }
 
-/** The identity hosted registration receives for one admitted `/mcp` request. */
+/** The identity hosted registration receives for one admitted MCP request. */
 export type HostedMcpIdentity = McpIdentity & {
   /**
-   * Present only when an Organization-bound `sk_` key authenticated the request
+   * Present only when an Organization-bound `sk_` key authenticated the request on the key route
    * (`apiKeyBearer`, ADR-0015 D1): `userId` is the key's subject and `organizationId` its
    * binding. Authority stays with `dispatch`, which checks the key again; never the key value.
    */

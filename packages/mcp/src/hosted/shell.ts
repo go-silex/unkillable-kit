@@ -17,7 +17,7 @@ import {
   TOKEN_PATH,
 } from './host-policy'
 import { normalizeIdentity } from './identity-props'
-import { admitKeyLane, isKeyLaneRequest } from './key-lane'
+import { admitKeyLane, isKeyRoute } from './key-lane'
 import type { ResolvedConsentPresentation } from './presentation'
 import { type GrantPrincipal, runGrantAdmission, tokenAdmission } from './token-admission'
 
@@ -231,7 +231,7 @@ export function createHostedShell<Env extends HostedMcpEnv, AppEnv extends { Bin
   return {
     fetch(request, env, ctx, arrival) {
       const url = new URL(request.url)
-      if (apiKeyBearer && isKeyLaneRequest(request, url)) return serveKey(request, env, ctx)
+      if (apiKeyBearer && isKeyRoute(url)) return serveKey(request, env, ctx)
       const { origin, registration, refreshTokenTTL } = arrival
       const isTokenRequest = url.pathname === TOKEN_PATH
       let admittedExchange = false

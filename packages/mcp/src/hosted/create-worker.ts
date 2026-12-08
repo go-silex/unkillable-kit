@@ -61,9 +61,10 @@ export type HostedMcpWorkerOptions<
   app?: HostedDispatchOptions<AppEnv>['app']
   authorization?: HostedDispatchOptions<AppEnv>['authorization']
   /**
-   * Off by default. `true` also admits, on `/mcp`, an Organization-bound `sk_` key presented as
-   * `Authorization: Bearer` when the key allows the `mcp` surface (ADR-0015 D1). Requires `app`
-   * and `authorization`: tools reach data through `dispatch`, under the key's own identity.
+   * Off by default. `true` serves the dedicated `/mcp-key` route, where an Organization-bound `sk_`
+   * key presented as `Authorization: Bearer` runs tools when it allows the `mcp` surface (ADR-0015
+   * D1); `/mcp` stays OAuth-only. Requires `app` and `authorization`: tools reach data through
+   * `dispatch`, under the key's own identity.
    */
   apiKeyBearer?: boolean
 }

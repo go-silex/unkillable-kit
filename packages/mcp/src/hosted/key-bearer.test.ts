@@ -198,8 +198,18 @@ function keyFixture(apiKeyBearer?: boolean, user = USER) {
     )
   }
 
+  /** A request on the dedicated key route; `null` sends no `Authorization`. */
+  function fetchKey(key: string | null, payload: unknown, extra?: HeadersInit) {
+    const headers = new Headers(extra)
+    if (key !== null) headers.set('authorization', `Bearer ${key}`)
+    headers.set('content-type', 'application/json')
+    if (!headers.has('accept')) headers.set('accept', 'application/json')
+    const body = JSON.stringify(payload)
+    return f.fetch(new Request(`${ORIGIN}/mcp-key`, { method: 'POST', headers, body }))
+  }
+
   async function tool(key: string, name: string, args: unknown = {}, headers?: HeadersInit) {
-    const response = await f.fetchMcp(key, call(1, name, args), headers)
+    const response = await fetchKey(key, call(1, name, args), headers)
     expect(response.status).toBe(200)
     return (await response.json()) as Reply
   }
@@ -214,6 +224,7 @@ function keyFixture(apiKeyBearer?: boolean, user = USER) {
   return {
     ...f,
     addKey,
+    fetchKey,
     revoke,
     rest,
     tool,
@@ -242,9 +253,9 @@ function expectKeyRefusal(response: Response, status: 401 | 403) {
   )
 }
 
-describe('hosted /mcp with Organization-bound keys (apiKeyBearer)', () => {
-  it.each([undefined, false])(
-    'off (%s): a Bearer sk_ gets the provider OAuth challenge, like any token it did not issue',
+describe('hosted MCP key route with Organization-bound keys (apiKeyBearer)', () => {
+  it.each([undefined, false, true])(
+    'option %s: a Bearer sk_ on /mcp gets exactly the provider OAuth challenge',
     async (apiKeyBearer) => {
       const f = keyFixture(apiKeyBearer)
       const { key } = await f.addKey({ scopes: ['read', 'write'], surfaces: ['rest', 'mcp'] })
@@ -264,6 +275,17 @@ describe('hosted /mcp with Organization-bound keys (apiKeyBearer)', () => {
       expect(f.entered).not.toHaveBeenCalled()
     },
   )
+
+  it.each([undefined, false])('off (%s): the key route answers 404', async (apiKeyBearer) => {
+    const f = keyFixture(apiKeyBearer)
+    const { key } = await f.addKey({ scopes: ['read'], surfaces: ['rest', 'mcp'] })
+    const before = f.auth.budget.count
+    const response = await f.fetchKey(key, call(1, 'list'))
+    expect(response.status).toBe(404)
+    expect(response.headers.get('www-authenticate')).toBeNull()
+    expect(f.auth.budget.count).toBe(before)
+    expect(f.counts()).toEqual({ registered: 0, executed: 0 })
+  })
 
   it('runs tools in process under the key identity, with no OAuth grant, token, consent or KV access', async () => {
     const f = keyFixture(true)
@@ -369,7 +391,7 @@ describe('hosted /mcp with Organization-bound keys (apiKeyBearer)', () => {
     const { id, key } = await f.addKey()
     expect(payload(await f.tool(key, 'list'))).toMatchObject({ org: ORG })
     f.revoke(id)
-    expectKeyRefusal(await f.fetchMcp(key, call(2, 'list')), 401)
+    expectKeyRefusal(await f.fetchKey(key, call(2, 'list')), 401)
     expect(f.counts().registered).toBe(1)
 
     const { id: second, key: live } = await f.addKey()
@@ -386,16 +408,19 @@ describe('hosted /mcp with Organization-bound keys (apiKeyBearer)', () => {
   it.each<[string, KeyOptions]>([
     ['written before surfaces existed', { stored: 'read,write' }],
     ['REST-only', { scopes: ['read', 'write'], surfaces: ['rest'] }],
-  ])('refuses a %s key on /mcp with 403, without falling back to OAuth', async (_, opts) => {
-    const f = keyFixture(true)
-    const { key } = await f.addKey(opts)
-    expect((await f.rest('GET', key)).status).toBe(200)
-    const before = f.auth.budget.count
-    expectKeyRefusal(await f.fetchMcp(key, call(1, 'list')), 403)
-    expect(f.auth.budget.count - before).toBe(1)
-    expect(f.counts()).toEqual({ registered: 0, executed: 0 })
-    expect(f.kvTouched()).toBe(false)
-  })
+  ])(
+    'refuses a %s key on the key route with 403, without falling back to OAuth',
+    async (_, opts) => {
+      const f = keyFixture(true)
+      const { key } = await f.addKey(opts)
+      expect((await f.rest('GET', key)).status).toBe(200)
+      const before = f.auth.budget.count
+      expectKeyRefusal(await f.fetchKey(key, call(1, 'list')), 403)
+      expect(f.auth.budget.count - before).toBe(1)
+      expect(f.counts()).toEqual({ registered: 0, executed: 0 })
+      expect(f.kvTouched()).toBe(false)
+    },
+  )
 
   it('refuses an MCP-only key on REST routes', async () => {
     const f = keyFixture(true)
@@ -409,16 +434,17 @@ describe('hosted /mcp with Organization-bound keys (apiKeyBearer)', () => {
     expect(payload(await f.tool(both, 'list'))).toMatchObject({ org: ORG })
   })
 
-  it('refuses malformed, unknown, expired and disabled-User keys with 401, never as OAuth', async () => {
+  it('refuses every Bearer that is not an admitted key with 401, never as OAuth', async () => {
     const f = keyFixture(true)
     const { key: expired } = await f.addKey({ expiresAt: Date.now() - 1 })
     const { key: valid } = await f.addKey()
-    const malformed = ['sk_x', `${valid}x`, `${valid}:x`, `${valid}:a:b:c`]
-    for (const key of [...malformed, generateApiKey(), expired]) {
-      expectKeyRefusal(await f.fetchMcp(key, call(1, 'list')), 401)
+    const providerShaped = `${valid}:${'g'.repeat(16)}:${'s'.repeat(32)}`
+    const malformed = ['sk_x', `${valid}x`, `${valid}:x`, providerShaped, 'opaque-unissued-token']
+    for (const key of [...malformed, generateApiKey(), expired, null]) {
+      expectKeyRefusal(await f.fetchKey(key, call(1, 'list')), 401)
     }
     f.setAccountState('disabled')
-    expectKeyRefusal(await f.fetchMcp(valid, call(1, 'list')), 401)
+    expectKeyRefusal(await f.fetchKey(valid, call(1, 'list')), 401)
     expect(f.counts()).toEqual({ registered: 0, executed: 0 })
     expect(f.kvTouched()).toBe(false)
   })
@@ -427,13 +453,13 @@ describe('hosted /mcp with Organization-bound keys (apiKeyBearer)', () => {
     const f = keyFixture(true)
     const { key } = await f.addKey()
     f.setAccountState('unavailable')
-    const response = await f.fetchMcp(key, call(1, 'list'))
+    const response = await f.fetchKey(key, call(1, 'list'))
     expect(response.status).toBe(503)
     expect(response.headers.get('www-authenticate')).toBeNull()
     expect(f.counts().registered).toBe(0)
   })
 
-  it('keeps the OAuth flow unchanged when on', async () => {
+  it('keeps the OAuth flow on /mcp unchanged when on, and refuses its token on the key route', async () => {
     const f = keyFixture(true)
     const { access_token: token } = await f.issue()
     const response = await f.call(token)
@@ -444,9 +470,11 @@ describe('hosted /mcp with Organization-bound keys (apiKeyBearer)', () => {
     const unissued = await f.fetchMcp('opaque-unissued-token', call(2, 'list'))
     expect(unissued.status).toBe(401)
     expect(unissued.headers.get('www-authenticate')).toContain('resource_metadata=')
+    expectKeyRefusal(await f.fetchKey(token, call(3, 'list')), 401)
+    expect(f.counts()).toEqual({ registered: 1, executed: 1 })
   })
 
-  it('leaves a provider token with the provider when its User ID begins with sk_', async () => {
+  it('serves a provider token on /mcp when its User ID begins with sk_', async () => {
     const user = 'sk_oauth_user'
     const f = keyFixture(true, user)
     const { access_token: token } = await f.issue()
@@ -468,17 +496,17 @@ describe('hosted /mcp with Organization-bound keys (apiKeyBearer)', () => {
     const { id, key } = await f.addKey({ scopes: ['read'] })
     const { key: restOnly } = await f.addKey({ surfaces: ['rest'] })
     const bodies = [
-      await (await f.fetchMcp(key, call(1, 'list'))).text(),
-      await (await f.fetchMcp(key, call(2, 'add'))).text(),
-      await (await f.fetchMcp(key, call(3, 'list', { organizationId: OTHER }))).text(),
-      await (await f.fetchMcp(key, call(4, 'whoami'))).text(),
-      await (await f.fetchMcp(restOnly, call(5, 'list'))).text(),
+      await (await f.fetchKey(key, call(1, 'list'))).text(),
+      await (await f.fetchKey(key, call(2, 'add'))).text(),
+      await (await f.fetchKey(key, call(3, 'list', { organizationId: OTHER }))).text(),
+      await (await f.fetchKey(key, call(4, 'whoami'))).text(),
+      await (await f.fetchKey(restOnly, call(5, 'list'))).text(),
       await (await f.rest('GET', key)).text(),
     ]
     f.revoke(id)
-    bodies.push(await (await f.fetchMcp(key, call(6, 'list'))).text())
+    bodies.push(await (await f.fetchKey(key, call(6, 'list'))).text())
     f.setAccountState('unavailable')
-    bodies.push(await (await f.fetchMcp(restOnly, call(7, 'list'))).text())
+    bodies.push(await (await f.fetchKey(restOnly, call(7, 'list'))).text())
     for (const secret of [key, restOnly]) {
       for (const body of bodies) expect(body).not.toContain(secret)
       for (const spy of logs) expect(JSON.stringify(spy.mock.calls)).not.toContain(secret)

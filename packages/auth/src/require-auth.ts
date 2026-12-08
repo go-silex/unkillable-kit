@@ -1,6 +1,6 @@
 export type ApiKeyScope = 'read' | 'write' | 'admin'
 
-/** Where a key may authenticate: the App's own routes (`rest`) or hosted `/mcp` (`mcp`). */
+/** Where a key may authenticate: the App's routes (`rest`) or the hosted MCP key route (`mcp`). */
 export type ApiKeySurface = 'rest' | 'mcp'
 
 const SURFACE_ENTRY = 'surface:'

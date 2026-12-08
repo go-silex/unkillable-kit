@@ -85,19 +85,10 @@ export async function authorizeHostedPrincipal(input: {
 }
 
 /**
- * A Bearer the hosted key lane owns: any in the Kit's key namespace, valid or malformed, except one
- * in the OAuth provider's issued-token shape (`userId:grantId:secret`, exactly three parts). An
- * OAuth token whose User ID begins `sk_` therefore stays with the provider.
- */
-export function isHostedKeyBearer(authorization: string | null | undefined): boolean {
-  const token = parseBearer(authorization)
-  return token?.startsWith('sk_') === true && token.split(':').length !== 3
-}
-
-/**
- * Authenticate a hosted `/mcp` request's `Authorization` header as an Organization-bound key, on
- * the read the REST path uses (unrevoked, unexpired, active User, Organization and membership),
- * and seal it only when the key allows the `mcp` surface. Never a fallback to another credential.
+ * Authenticate a hosted MCP key-route request's `Authorization` header as an Organization-bound
+ * key, on the read the REST path uses (unrevoked, unexpired, active User, Organization and
+ * membership), and seal it only when the key allows the `mcp` surface. Never a fallback to another
+ * credential.
  */
 export async function authorizeHostedKey(input: {
   db: KitD1Database

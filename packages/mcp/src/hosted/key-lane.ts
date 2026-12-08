@@ -1,6 +1,6 @@
-import { authorizeHostedKey, type HostedKeyAdmission, isHostedKeyBearer } from '@kit/auth/snapshot'
+import { authorizeHostedKey, type HostedKeyAdmission } from '@kit/auth/snapshot'
 import type { HostedMcpIdentity } from '../identity'
-import { MCP_PATH } from './host-policy'
+import { MCP_KEY_PATH, MCP_PATH } from './host-policy'
 
 type KeyLane =
   | Readonly<{
@@ -12,21 +12,18 @@ type KeyLane =
   | Readonly<{ admitted: false; response: Response }>
 
 /**
- * A request the opt-in key lane owns (ADR-0015 D1): the provider's API paths and methods, with a
- * Bearer in the Kit key format. Decided before the provider is built, which would refuse it.
+ * The opt-in key route (ADR-0015 D1). The lane is chosen by path, never by the Bearer's shape:
+ * every Bearer here is judged as a key, and `/mcp` stays with the OAuth provider.
  */
-export function isKeyLaneRequest(request: Request, url: URL): boolean {
-  return (
-    request.method !== 'OPTIONS' &&
-    (url.pathname === MCP_PATH || url.pathname.startsWith(`${MCP_PATH}/`)) &&
-    isHostedKeyBearer(request.headers.get('authorization'))
-  )
+export function isKeyRoute(url: URL): boolean {
+  return url.pathname === MCP_KEY_PATH || url.pathname.startsWith(`${MCP_KEY_PATH}/`)
 }
 
 /**
  * Admits the key itself, or answers its refusal without an OAuth challenge so a key holder is never
- * steered into OAuth. An admitted request continues without `Authorization`: neither tools nor
- * Product middleware see the key, and each dispatch re-authenticates it privately.
+ * steered into OAuth. An admitted request continues on the MCP transport's path without
+ * `Authorization`: neither tools nor Product middleware see the key, and each dispatch
+ * re-authenticates it privately.
  */
 export async function admitKeyLane(request: Request, db: D1Database): Promise<KeyLane> {
   const admission = await authorizeHostedKey({
@@ -39,9 +36,11 @@ export async function admitKeyLane(request: Request, db: D1Database): Promise<Ke
       const { userId, organizationId } = admission.identity
       const headers = new Headers(request.headers)
       headers.delete('authorization')
+      const transport = new URL(request.url)
+      transport.pathname = MCP_PATH + transport.pathname.slice(MCP_KEY_PATH.length)
       return {
         admitted: true,
-        request: new Request(request, { headers }),
+        request: new Request(transport, new Request(request, { headers })),
         identity: { userId, apiKey: Object.freeze({ organizationId }) },
         admission,
       }

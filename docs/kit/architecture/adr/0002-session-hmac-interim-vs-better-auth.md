@@ -23,7 +23,7 @@ supersedes_notes: >
   the retained magic-link GET residual — Roxabi/roxabi-boilerplate-cf#395.
   2026-11-21: body trimmed to decisions, rationale and limits; implementation detail now lives only in the cited code and tests. No decision changed.
   2026-12-08: the hosted MCP anti-pattern defers to the ADR-0015 D1 opt-in key
-  lane; an `sk_` is still never an OAuth token (go-silex/unkillable-kit#596).
+  route; an `sk_` is still never an OAuth token (go-silex/unkillable-kit#596).
 related:
   - docs/kit/architecture/adr/0003-multi-tenant-rbac-modules.md
   - docs/kit/architecture/adr/0015-mcp-remote-oauth-worker.md
@@ -158,8 +158,8 @@ See the [Better Auth mount contract](../../product-consumer-contract.md#better-a
 - Inferring auth from secrets or hardcoding the cookie name outside its shared helper.
 - Using `hashApiKey` for user passwords.
 - Claiming lookup-path constant-time behavior, treating a Better Auth cookie as
-  the hosted MCP Bearer, or using an `sk_` on hosted `/mcp` outside the
-  ADR-0015 D1 opt-in key lane or as an OAuth token.
+  the hosted MCP Bearer, or using an `sk_` on hosted MCP outside the ADR-0015
+  D1 opt-in key route (`/mcp-key`) or as an OAuth token.
 
 ## Related
 
