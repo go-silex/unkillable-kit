@@ -19,6 +19,7 @@ import { gateFlags } from './lib/hook-runtime.ts'
 import { readKitRoster } from './lib/kit-apps'
 import { copyLoader } from './lib/omission-fixture'
 import { stageOuterProofReceipts } from './lib/outer-proof-receipts.ts'
+import { runPairedProofs } from './lib/outer-proof-tasks.ts'
 
 const root = resolve(import.meta.dirname, '../..')
 type Step = {
@@ -1185,6 +1186,27 @@ function gitSentinelPreflight() {
   }
 }
 
+async function pairedProofExecution() {
+  for (const failed of [0, 1, -1]) {
+    const gates = [Promise.withResolvers<void>(), Promise.withResolvers<void>()]
+    const started: number[] = []
+    const completed: number[] = []
+    const result = runPairedProofs([0, 1], async (index) => {
+      started.push(index)
+      await gates[index].promise
+      completed.push(index)
+      return index !== failed
+    })
+    assert.deepEqual(started, [0, 1], 'both proofs start before either finishes')
+    gates[failed === 0 ? 0 : 1].resolve()
+    await Promise.resolve()
+    assert.equal(completed.length, 1)
+    gates[failed === 0 ? 1 : 0].resolve()
+    assert.equal(await result, failed === -1)
+    assert.equal(completed.length, 2)
+  }
+}
+
 portedLauncherInventory()
 hookLauncherInventory()
 coverageReceiptStaging()
@@ -1192,6 +1214,7 @@ coverageParticipation()
 gitSentinelPreflight()
 kitJobBudget()
 outerProofParticipation()
+await pairedProofExecution()
 appIsolation()
 rawArtifactPattern()
 console.log('CI preflight workflow fixtures passed')

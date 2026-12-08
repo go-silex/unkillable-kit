@@ -14,6 +14,7 @@ import {
   stageOuterProofReceipts,
   toolingOutput,
 } from './lib/outer-proof-receipts.ts'
+import { runPairedProofs } from './lib/outer-proof-tasks.ts'
 import { commandInert } from './lib/workflow-log.ts'
 import { resolveTreeIdentity } from './resolve-tree-identity.ts'
 import { gateEnv, gateFlags } from './root-gate-recipe.ts'
@@ -145,15 +146,13 @@ async function partitions(tree: string, receipts: string, temp: string) {
 
 async function productTooling(tree: string, receipts: string, only?: readonly number[]) {
   const { toolingShards } = await plan<ToolingPlan>(tree, tooling, '--plan')
-  const selected =
-    only === undefined ? toolingShards : toolingShards.filter(({ index }) => only.includes(index))
+  const selected = only ? toolingShards.filter(({ index }) => only.includes(index)) : toolingShards
   if (!selected.length || (only && selected.length !== only.length))
     throw new Error('invalid Product Tooling shard selection')
-  let ok = true
-  for (const { index, count } of selected) {
+  const runShard = async ({ index, count }: ToolingPlan['toolingShards'][number]) => {
     const dir = join(receipts, `tooling-${env.GITHUB_RUN_ID}-${env.GITHUB_RUN_ATTEMPT}-${index}`)
     mkdirSync(dir)
-    const passed = await phase(`Product Tooling shard ${index}`, () =>
+    return phase(`Product Tooling shard ${index}`, () =>
       gate(
         tree,
         tooling,
@@ -163,9 +162,8 @@ async function productTooling(tree: string, receipts: string, only?: readonly nu
         join(dir, `tooling-${index}.json`),
       ),
     )
-    if (!passed) ok = false
   }
-  return ok
+  return runPairedProofs(selected, runShard, only !== undefined)
 }
 
 async function buildAlertsWorker(tree: string, temp: string) {

@@ -1534,7 +1534,7 @@ function toolingDurations() {
   ])
 
   // Wide tasks are dealt first and spread over shards before the remaining tasks.
-  const wide = new Set(['wide:1', 'wide:2', 'wide:3', 'wide:4'])
+  const wide = new Set(['wide:1', 'wide:2', 'wide:3', 'wide:4', 'wide:5'])
   const wideSeconds = new Map([
     ['long:1', 100],
     ['long:2', 90],
@@ -1544,6 +1544,7 @@ function toolingDurations() {
     ['wide:3', 40],
     ['mid:1', 30],
     ['wide:4', 20],
+    ['wide:5', 10],
     ['short:1', 5],
   ])
   assert.deepEqual(
@@ -1562,6 +1563,31 @@ function toolingDurations() {
       ['long:3', 'wide:2'],
       ['mid:1', 'wide:3', 'short:1'],
       ['long:1', 'wide:4'],
+    ],
+  )
+  // With five wide tasks, the fifth shares a shard and follows its first wide task.
+  assert.deepEqual(
+    toolingShardTasks(
+      [
+        'short:1',
+        'wide:4',
+        'mid:1',
+        'wide:1',
+        'long:1',
+        'wide:2',
+        'long:3',
+        'long:2',
+        'wide:3',
+        'wide:5',
+      ],
+      wideSeconds,
+      wide,
+    ),
+    [
+      ['long:2', 'wide:1'],
+      ['long:3', 'wide:2'],
+      ['mid:1', 'wide:3', 'short:1'],
+      ['long:1', 'wide:4', 'wide:5'],
     ],
   )
 

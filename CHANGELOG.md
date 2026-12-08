@@ -17,13 +17,14 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 ### CI
 
 - The `Tooling` lane of `ci` runs on four shards instead of three. Its Kit-only all-omitted
-  Product proof runs two Tooling shards per VM. Products inherit the plan with the Kit upgrade
-  (go-silex/unkillable-kit#590).
+  Product proof runs two Tooling shards concurrently per VM. Products inherit the plan with
+  the Kit upgrade (go-silex/unkillable-kit#590).
 
 - The `Tooling` shards of `ci` are planned from task durations re-measured on ten recent Kit runs.
   The plan's check now bounds the estimated wall time of a shard, two tasks at a time, at 210 s,
-  instead of the sum of its durations. In Kit mode the slowest shard is estimated at 116 s instead
-  of 133 s. Products inherit the plan with the Kit upgrade (go-silex/unkillable-kit#586).
+  instead of the sum of its durations. With the prior three-shard plan, the slowest Kit shard
+  was estimated at 116 s instead of 133 s; the four-shard plan estimates 87 s per shard.
+  Products inherit the plan with the Kit upgrade (go-silex/unkillable-kit#586).
 
 ## unkillable-kit/v0.31.1 — 2026-12-07
 
