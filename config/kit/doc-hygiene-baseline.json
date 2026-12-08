@@ -40,9 +40,9 @@
     "fileBytes": 21893
   },
   "docs/kit/deploy-cloudflare.md": {
-    "overLimitLines": 47,
+    "overLimitLines": 46,
     "maxLineBytes": 3539,
-    "fileBytes": 90658
+    "fileBytes": 90437
   },
   "docs/kit/environments.md": {
     "overLimitLines": 1,
@@ -70,9 +70,9 @@
     "fileBytes": 19596
   },
   "docs/kit/product-consumer-contract.md": {
-    "overLimitLines": 112,
-    "maxLineBytes": 1657,
-    "fileBytes": 170535
+    "overLimitLines": 111,
+    "maxLineBytes": 1393,
+    "fileBytes": 170292
   },
   "docs/kit/standards/stack.md": {
     "overLimitLines": 51,
@@ -92,7 +92,7 @@
   "docs/kit/testing/ops-model.md": {
     "overLimitLines": 12,
     "maxLineBytes": 1171,
-    "fileBytes": 29992
+    "fileBytes": 29903
   },
   "docs/kit/testing/ownership.md": {
     "overLimitLines": 15,

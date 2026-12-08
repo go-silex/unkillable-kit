@@ -10,6 +10,10 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   workflow completion. Other wakeups remain; if a different check finishes last, an authorized
   default-ref dispatch can recover a waiting PR (go-silex/unkillable-kit#601).
 
+- Product pushes to `main` and `staging` now carry a light plan and Core proof; coverage and
+  Tooling remain selected on Ready PRs and dispatch as specified by ADR-0024. Kit pushes are
+  unchanged (go-silex/unkillable-kit#600).
+
 ### MCP
 
 - Hosted MCP can serve Organization-bound API keys as Bearer credentials on a dedicated, opt-in

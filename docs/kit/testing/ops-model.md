@@ -29,13 +29,15 @@ After Biome, pre-commit restages the indexed ACMR paths as literal names using t
 
 For that proof, the authenticated `gh` API must return exactly one open PR for the destination branch, with the advertised old head SHA and ref, both repositories matching the push origin, and base `main` or `staging`. Zero or multiple PRs, API failure, observed fork, unknown or stale targets, and initial branches run the lane. This skip covers only that same-repository PR, not unobserved external PRs; CI selects independently from the actual event. The selector writes the rule behind its decision on stderr.
 
-After validating context in Product mode, a push runs inherited tooling self-tests for a
-tooling zero-edit exception or changes to Product configuration, manifests or the shared,
-unprotected `bun.lock`; a pull request, or a pre-push proven to one, follows the live inputs of
-ADR-0024 D5; uncertainty runs them. The plan puts tasks in three Kit or four Product shards by measured duration, defaults unmeasured tasks, and rejects empty shards. Each VM runs two tasks at once and fails fast without stopping siblings.
-Unselected PRs skip these jobs; unselected pushes only validate selection. Invalid selection blocks `ci`.
-When selected, `ci` joins each shard's artifact: complete, ordered task results bound to recipe, checkout, run, attempt and runner. Kit also joins all-omitted Product receipts: Core, Coverage, parts and all four Tooling shards, one per proof VM.
-Run `bun run validate:tooling` explicitly when needed.
+Product pre-push runs tooling for a tooling zero-edit exception or changes to Product config,
+manifests or `bun.lock`. A PR or proven PR push follows ADR-0024 D5; uncertainty runs it.
+Plans use three Kit or four Product shards, ordered by measured duration; unmeasured tasks
+default, empty shards fail, and each VM runs two tasks at once.
+Unselected PRs skip these jobs. Kit pushes retain their existing Tooling selection and validation.
+Product pushes to `main` and `staging` skip the Tooling producer; invalid selection blocks `ci`.
+Selected shards produce ordered receipts bound to recipe, checkout, run, attempt and runner.
+Kit also joins all-omitted Product receipts, one per proof VM. Run `validate:tooling` explicitly
+when needed.
 These self-tests do not replace live tree checks, Product validation or secret scanning.
 
 ### CI runtime budget
@@ -63,8 +65,8 @@ import-boundary checks and tests under coverage floors. CI runs Core on one VM.
 Core checks Product App discovery and enrollment scripts; the [consumer contract](../product-consumer-contract.md#root-and-product-ci) defines risk tiers and floors.
 
 `--coverage-plan` and `--coverage-parts-plan` validate the full bar, then exactly cover the selection.
-Only PRs narrowed by ADR-0024 D4 omit Kit workspaces; Product workspaces always run.
-Pushes and local runs keep the full bar ([ADR-0024](../architecture/adr/0024-root-single-quality-gate.md)).
+Only PRs narrowed by ADR-0024 D4 omit Kit workspaces; Product workspaces always run on those PRs.
+Kit pushes, dispatch and local runs retain the full bar; Product push plans validate it but do not execute it.
 
 Each unpartitioned Product App has a job; Kit workspaces share ~90 s jobs packed by weight.
 Each runs native Vitest sequentially with its isolation, floors and workers. A Product verdict
@@ -74,13 +76,13 @@ receipt. Local monolithic coverage is the reference ([ADR-0023](../architecture/
 
 Each workspace produces a receipt; failure keeps the group red without stopping later members. Before the next invocation clears `coverage/`, its available report tree, even after failure, moves to a workspace-qualified directory; receipts and reports stay separate.
 
-The `ci` join recomputes both coverage lists from trusted context and takes the
-Tooling selection from the plan. It accepts a skipped producer only on a PR with
-an empty list, or for Tooling an exact `false`; otherwise the producer must
-succeed. Core, applicable tooling evidence and one complete
-receipt per selected workspace are required, bound to checkout, run, attempt,
-recipe and runner. Monolithic coverage receipts are refused. Only hosted
-measurements prove latency or billed usage.
+On a Product push to `main` or `staging`, `ci` requires successful plan and Core, exactly
+three skipped coverage, partition and Tooling producers, and one valid current-run and
+current-attempt Core receipt. This light proof does not establish coverage or Tooling success.
+On Ready PRs, dispatch and Kit pushes, the join retains the selected coverage and Tooling
+requirements of ADR-0024, including exact receipt inventory and bindings. Skips outside the
+defined PR selections or the light Product push fail closed. Only hosted measurements prove
+latency or billed usage.
 
 Receipt binding detects accidental stale, foreign or incomplete execution, not malicious changes to trusted workflow code. The pinned official artifact downloader fails on a digest mismatch by default; digest validation does not replace the receipt join.
 
