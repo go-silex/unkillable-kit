@@ -13,7 +13,6 @@ import {
   sealHostedPrincipal,
 } from './snapshot/hosted-principal'
 
-export { hasKitKeyBearer } from './keys'
 export { isCredentialGeneration } from './snapshot/hosted-principal'
 export type { AttestedSessionIdentity, HostedKeyPrincipal, HostedPrincipal, HostedPrincipalInput }
 export type HostedAdmission =
@@ -83,6 +82,16 @@ export async function authorizeHostedPrincipal(input: {
   } catch {
     return { status: 'unavailable' }
   }
+}
+
+/**
+ * A Bearer the hosted key lane owns: in the Kit's key namespace (`sk_` and a hex body), never in
+ * the OAuth provider's `userId:grantId:secret` token format. An OAuth token whose User ID begins
+ * `sk_` therefore stays with the provider.
+ */
+export function isHostedKeyBearer(authorization: string | null | undefined): boolean {
+  const token = parseBearer(authorization)
+  return token?.startsWith('sk_') === true && !token.includes(':')
 }
 
 /**

@@ -49,13 +49,12 @@ type KeyOptions = {
   expiresAt?: number
 }
 
-function keyFixture(apiKeyBearer?: boolean) {
+function keyFixture(apiKeyBearer?: boolean, user = USER) {
   const app = new Hono<Env>()
   const keyScope = vi.fn(
     ({ method, path }: { method: string; path: string }, scopes: readonly ApiKeyScope[]) =>
-      path === '/items' &&
-      ((method === 'GET' && scopes.includes('read')) ||
-        (method === 'POST' && scopes.includes('write'))),
+      (method === 'GET' && scopes.includes('read')) ||
+      (method === 'POST' && path === '/items' && scopes.includes('write')),
   )
   const authorization = createRequestAuthorization<Env>({
     db: (c) => c.env.DB,
@@ -65,6 +64,8 @@ function keyFixture(apiKeyBearer?: boolean) {
   })
   const entered = vi.fn<(op: string, org: string, method: string | undefined) => void>()
   const statuses: number[] = []
+  // What Product middleware on the MCP transport sees in `Authorization`.
+  const seenAuthorization: (string | null)[] = []
   app.onError((error, c) => {
     const { status, body } = toApiErrorBody(error, newRequestId())
     return c.json(body, status as ContentfulStatusCode)
@@ -80,39 +81,58 @@ function keyFixture(apiKeyBearer?: boolean) {
       entered('write', organization!.id, identity?.method)
       return c.json({ written: organization!.id })
     })
+    app.get('/break-glass', authorization.requireOrgContext({ allowSuperAdmin: true }), (c) => {
+      const { identity, organization } = authorization.view(c)
+      entered('break-glass', organization!.id, identity?.method)
+      return c.json({ org: organization!.id })
+    })
   })
   const input = z.object({ organizationId: z.string().min(1).optional() })
 
-  const f = fixture(undefined, {
-    app,
-    authorization,
-    ...(apiKeyBearer !== undefined ? { apiKeyBearer } : {}),
-    register(server, { identity, dispatch }) {
-      if (!dispatch) throw new Error('Missing dispatch')
-      async function items(method: 'GET' | 'POST', args: unknown) {
-        const { organizationId } = input.parse(args)
-        const response = await dispatch!.fetch({
-          method,
-          path: '/items',
-          organizationId: organizationId ?? identity.apiKey?.organizationId ?? ORG,
+  const f = fixture(
+    undefined,
+    {
+      app,
+      authorization,
+      ...(apiKeyBearer !== undefined ? { apiKeyBearer } : {}),
+      register(server, { identity, dispatch }) {
+        if (!dispatch) throw new Error('Missing dispatch')
+        server.getApp().use('/mcp', async (context, next) => {
+          seenAuthorization.push(context.req.header('authorization') ?? null)
+          await next()
         })
-        statuses.push(response.status)
-        if (response.status >= 500) throw new PublicToolError('UNAVAILABLE')
-        if (!response.ok) return toolRefusal({ code: 'REFUSED' })
-        return response.json()
-      }
-      createToolCatalogue([
-        { name: 'list', description: 'Read items', input, execute: (a) => items('GET', a) },
-        { name: 'add', description: 'Write an item', input, execute: (a) => items('POST', a) },
-        {
-          name: 'whoami',
-          description: 'Who is calling',
-          input: z.object({}),
-          execute: () => handleWhoamiFromMcpIdentity(identity),
-        },
-      ]).registerAll(server)
+        async function run(method: 'GET' | 'POST', path: string, args: unknown) {
+          const { organizationId } = input.parse(args)
+          const response = await dispatch!.fetch({
+            method,
+            path,
+            organizationId: organizationId ?? identity.apiKey?.organizationId ?? ORG,
+          })
+          statuses.push(response.status)
+          if (response.status >= 500) throw new PublicToolError('UNAVAILABLE')
+          if (!response.ok) return toolRefusal({ code: 'REFUSED' })
+          return response.json()
+        }
+        createToolCatalogue([
+          { name: 'list', description: 'Read', input, execute: (a) => run('GET', '/items', a) },
+          { name: 'add', description: 'Write', input, execute: (a) => run('POST', '/items', a) },
+          {
+            name: 'peek',
+            description: 'Break-glass read',
+            input,
+            execute: (a) => run('GET', '/break-glass', a),
+          },
+          {
+            name: 'whoami',
+            description: 'Who is calling',
+            input: z.object({}),
+            execute: () => handleWhoamiFromMcpIdentity(identity),
+          },
+        ]).registerAll(server)
+      },
     },
-  })
+    user,
+  )
 
   const { sqlite } = f.auth
   for (const migration of KEY_TABLE) sqlite.exec(readKitSchemaSql(migration))
@@ -127,7 +147,7 @@ function keyFixture(apiKeyBearer?: boolean) {
       .prepare(
         "INSERT INTO member (id, organization_id, user_id, role, created_at) VALUES (?, ?, ?, 'member', 0)",
       )
-      .run(`${org}_member`, org, USER)
+      .run(`${org}_member`, org, user)
     sqlite
       .prepare(
         'INSERT INTO organization_modules (organization_id, module_id, enabled, updated_at) VALUES (?, ?, 1, 0)',
@@ -157,7 +177,7 @@ function keyFixture(apiKeyBearer?: boolean) {
         id,
         await hashApiKey(key),
         apiKeyPrefix(key),
-        USER,
+        user,
         opts.org ?? ORG,
         opts.stored ?? encodeApiKeyScopes(opts.scopes ?? ['read'], opts.surfaces ?? ['mcp']),
         opts.expiresAt ?? null,
@@ -170,9 +190,9 @@ function keyFixture(apiKeyBearer?: boolean) {
   }
 
   /** The same operation over REST, on the App the shell dispatches to. */
-  function rest(method: 'GET' | 'POST', key: string, org = ORG) {
+  function rest(method: 'GET' | 'POST', key: string, org = ORG, path = '/items') {
     return app.request(
-      '/items',
+      path,
       { method, headers: { authorization: `Bearer ${key}`, 'x-org-id': org } },
       { DB: f.auth.db as unknown as D1Database, OAUTH_KV: f.kv },
     )
@@ -200,6 +220,7 @@ function keyFixture(apiKeyBearer?: boolean) {
     keyScope,
     entered,
     statuses,
+    seenAuthorization,
     kvTouched: () => kvAccess.some((spy) => spy.mock.calls.length > 0) || kv.data.size > 0,
   }
 }
@@ -269,6 +290,30 @@ describe('hosted /mcp with Organization-bound keys (apiKeyBearer)', () => {
       { userId: USER, apiKey: { organizationId: ORG } },
     ])
     expect(f.kvTouched()).toBe(false)
+    // Product middleware on the MCP transport never receives the key.
+    expect(f.seenAuthorization).toEqual([null, null])
+  })
+
+  it('keeps a staff key to its binding: Organization break-glass is never reached', async () => {
+    const f = keyFixture(true)
+    f.auth.sqlite
+      .prepare(
+        "INSERT INTO user_platform_roles (user_id, role, updated_at) VALUES (?, 'super_admin', 0)",
+      )
+      .run(USER)
+    f.auth.sqlite
+      .prepare(
+        "INSERT INTO organization (id, name, slug, created_at) VALUES ('org_third', 'T', 't', 0)",
+      )
+      .run()
+    const { key } = await f.addKey({ scopes: ['read'], surfaces: ['rest', 'mcp'] })
+    for (const organizationId of [OTHER, 'org_third']) {
+      expectRefused(await f.tool(key, 'peek', { organizationId }))
+      expect((await f.rest('GET', key, organizationId, '/break-glass')).status).toBe(403)
+    }
+    expect(f.statuses).toEqual([403, 403])
+    expect(f.entered).not.toHaveBeenCalled()
+    expect(payload(await f.tool(key, 'peek'))).toEqual({ org: ORG })
   })
 
   it('reports the key subject from whoami without the key value', async () => {
@@ -394,9 +439,24 @@ describe('hosted /mcp with Organization-bound keys (apiKeyBearer)', () => {
     expect(response.status).toBe(200)
     expect(f.counts()).toEqual({ registered: 1, executed: 1 })
     expect(f.registrations[0]!.identity).toEqual({ userId: USER, email: 'demo@kit.local' })
+    expect(f.seenAuthorization).toEqual([`Bearer ${token}`])
     const unissued = await f.fetchMcp('opaque-unissued-token', call(2, 'list'))
     expect(unissued.status).toBe(401)
     expect(unissued.headers.get('www-authenticate')).toContain('resource_metadata=')
+  })
+
+  it('leaves a provider token with the provider when its User ID begins with sk_', async () => {
+    const user = 'sk_oauth_user'
+    const f = keyFixture(true, user)
+    const { access_token: token } = await f.issue()
+    expect(token.startsWith(`${user}:`)).toBe(true)
+    expect((await f.call(token)).status).toBe(200)
+    expect(f.registrations.map(({ identity }) => identity)).toEqual([
+      { userId: user, email: 'demo@kit.local' },
+    ])
+    const forged = await f.fetchMcp(`${user}:grant:secret`, call(2, 'list'))
+    expect(forged.status).toBe(401)
+    expect(forged.headers.get('www-authenticate')).toContain('resource_metadata=')
   })
 
   it('never writes the key into a response, error or log', async () => {

@@ -76,7 +76,10 @@ authorization server.
 > `api_key` identity, with the same scopes, key-route policy, Organization
 > binding and Module grants as REST. Refusals are `401`, `403` or `503` as
 > appropriate; no refusal falls back to OAuth or another identity. This lane
-> creates no OAuth grant, token, consent or KV write.
+> creates no OAuth grant, token, consent or KV write. The lane owns only a
+> Bearer that starts `sk_` and contains no `:`; provider tokens always do, so
+> OAuth tokens never reach it. The MCP transport and Product middleware receive
+> the request without its `Authorization` header.
 
 An `sk_` is never an OAuth token, exchanged for one or stored by the provider.
 Do not present a Better Auth cookie or Google access token as MCP Bearer.
@@ -305,9 +308,11 @@ The probe implementation is `apps/mcp-example/scripts/stdio-smoke.ts`.
 
 ## Known limits
 
-- With the option on, any `/mcp` Bearer starting `sk_` takes the key lane. An
-  OAuth token would be misrouted if its User ID started with `sk_`; Better Auth
-  IDs do not.
+- With the option on, a `/mcp` Bearer that starts `sk_` without `:` takes the
+  key lane, valid or not.
+- Keys stored with surface entries read as having no scope on a Kit version
+  before this amendment: a rollback leaves them unusable (fail-closed) until
+  re-minted. Keys stored earlier are unaffected.
 - The key lane has no CORS headers and is for machine clients.
 - Key surfaces cannot be edited after issuance; revoke and mint a new key.
 - Static-header clients receive no OAuth step-up.

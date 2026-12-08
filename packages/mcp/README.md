@@ -189,15 +189,16 @@ or both. Existing keys without surface entries remain REST-only. Surfaces cannot
 issuance; revoke and mint a new key. The Example API mint accepts optional `surfaces`, defaulting
 to `['rest']`.
 
-| Response | Key-lane refusal                                                                                                                                                           |
-| -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `401`    | Malformed, unknown, expired or revoked key, or inactive User, Organization or membership.                                                                                  |
-| `403`    | Key lacks the `mcp` surface. A dispatch refused for scope, route policy, Module grant or Organization binding answers `403` to the tool, which maps it to a `toolRefusal`. |
-| `503`    | Required authentication or authorization state is unavailable.                                                                                                             |
+| Response | Key-lane refusal                                                                                                                                                                                         |
+| -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `401`    | Malformed, unknown, expired or revoked key, or inactive User, Organization or membership.                                                                                                                |
+| `403`    | Key lacks the `mcp` surface. A dispatch refused for scope, route policy, Module grant or Organization binding answers `403` to the tool (an unavailable Module `404`), which maps it to a `toolRefusal`. |
+| `503`    | Required authentication or authorization state is unavailable.                                                                                                                                           |
 
 No refusal falls back to OAuth or another identity. The key lane creates no OAuth grant, token,
-consent or KV write. The Kit never puts the key in tool output or logs; Product tools must not echo
-or log it. Keep the key in a secret store, not a checked-in client configuration.
+consent or KV write. The MCP transport and Product middleware receive the request without its
+`Authorization` header, and the Kit never puts the key in tool output or logs; Product tools must
+not echo or log it. Keep the key in a secret store, not a checked-in client configuration.
 
 Configure a machine client with `https://mcp.example.com/mcp` and
 `Authorization: Bearer sk_<your-key>`. For example, a
@@ -226,9 +227,10 @@ this entry in `tools`:
 ```
 
 These are configuration fragments, not complete API requests. Static-header clients do not get
-OAuth step-up. The key lane has no CORS headers and is for machine clients. A Bearer beginning
-`sk_` always enters this lane when enabled; an OAuth token would be misrouted only if its User ID
-started with `sk_` (Better Auth IDs do not).
+OAuth step-up. The key lane has no CORS headers and is for machine clients. It owns a Bearer that
+starts `sk_` and contains no `:`, valid or not; provider-issued OAuth tokens (`userId:grantId:secret`)
+always stay with the provider. Keys stored with surface entries are unusable on a Kit version
+before surfaces existed, so a rollback leaves them refused until re-minted.
 
 ### Retire hosted grants
 
