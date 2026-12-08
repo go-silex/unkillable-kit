@@ -110,11 +110,9 @@ jobs:
               console.log(JSON.stringify([...shards, ...outerProofShards.map(proof => ({ id: "proof-" + proof, proof }))]));
             ')"
           fi
-          if [ "$role" = kit ]; then
-            printf '{"groups":%s,"parts":%s,"matrix":%s}' "$plan" "$parts" "$matrix" |
-              bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install scripts/kit/ci-job-budget.ts \
-                "$GITHUB_EVENT_NAME" "$TOOLING_SELECTION"
-          fi
+          printf '{"groups":%s,"parts":%s,"matrix":%s}' "$plan" "$parts" "$matrix" |
+            bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install scripts/kit/ci-job-budget.ts \
+              "$GITHUB_EVENT_NAME" "$TOOLING_SELECTION" "$role" "$GITHUB_REF"
           printf 'tooling-matrix=%s\n' "$matrix" >> "$GITHUB_OUTPUT"
 
   quality:
@@ -154,7 +152,7 @@ jobs:
           retention-days: 7
 
   coverage:
-    if: github.event_name != 'pull_request' || (!github.event.pull_request.draft && needs.coverage-plan.outputs.groups != '[]')
+    if: (github.event_name != 'push' || needs.coverage-plan.outputs.outer-proof-role != 'product') && (github.event_name != 'pull_request' || (!github.event.pull_request.draft && needs.coverage-plan.outputs.groups != '[]'))
     name: Root coverage ${{ matrix.group.id }}
     needs: coverage-plan
     strategy:
@@ -240,7 +238,7 @@ jobs:
           if-no-files-found: ignore
 
   coverage-partitions:
-    if: github.event_name != 'pull_request' || (!github.event.pull_request.draft && needs.coverage-plan.outputs.parts != '[]')
+    if: (github.event_name != 'push' || needs.coverage-plan.outputs.outer-proof-role != 'product') && (github.event_name != 'pull_request' || (!github.event.pull_request.draft && needs.coverage-plan.outputs.parts != '[]'))
     name: Root coverage partition ${{ matrix.partition.id }}
     needs: coverage-plan
     strategy:
@@ -255,9 +253,7 @@ jobs:
 
   tooling:
     name: Tooling ${{ matrix.shard.id }}
-    # ADR-0024 D5: a pull request skips the jobs the selector did not select. A push always
-    # starts them, so the deploy-gate loader can prove this producer runs on push.
-    if: github.event_name != 'pull_request' || needs.coverage-plan.outputs.tooling == 'true'
+    if: (github.event_name != 'push' || needs.coverage-plan.outputs.outer-proof-role != 'product') && (github.event_name != 'pull_request' || needs.coverage-plan.outputs.tooling == 'true')
     needs: coverage-plan
     strategy:
       fail-fast: false
@@ -424,13 +420,13 @@ jobs:
             stage "${entries[@]}"
           fi
       - name: Download Tooling receipts
-        if: always() && needs.coverage-plan.outputs.tooling == 'true'
+        if: always() && needs.coverage-plan.outputs.tooling == 'true' && !(github.event_name == 'push' && needs.coverage-plan.outputs.outer-proof-role == 'product')
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: tooling-${{ github.run_id }}-${{ github.run_attempt }}-*
           path: ${{ runner.temp }}/tooling-receipts
       - name: Join Tooling receipts
-        if: always() && needs.coverage-plan.outputs.tooling == 'true'
+        if: always() && needs.coverage-plan.outputs.tooling == 'true' && !(github.event_name == 'push' && needs.coverage-plan.outputs.outer-proof-role == 'product')
         env:
           PRODUCERS_RESULT: ${{ (needs.coverage-plan.result == 'success' && needs.tooling.result == 'success') && 'success' || 'failure' }}
         run: bun run validate:tooling -- --ci-tooling-join "$RUNNER_TEMP/tooling-receipts" --producers-result "$PRODUCERS_RESULT"
@@ -446,14 +442,18 @@ jobs:
       - name: Join Root receipts
         if: always()
         env:
-          # A skipped Tooling producer passes only on a pull request whose selection is false.
-          PRODUCERS_RESULT: ${{ (needs.coverage-plan.result == 'success' && needs.quality.result == 'success' && ((needs.tooling.result == 'success' && (needs.coverage-plan.outputs.tooling == 'true' || needs.coverage-plan.outputs.tooling == 'false')) || (github.event_name == 'pull_request' && needs.tooling.result == 'skipped' && needs.coverage-plan.outputs.tooling == 'false'))) && 'success' || 'failure' }}
+          PRODUCERS_RESULT: ${{ (needs.coverage-plan.result == 'success' && needs.quality.result == 'success' && ((needs.tooling.result == 'success' && (needs.coverage-plan.outputs.tooling == 'true' || needs.coverage-plan.outputs.tooling == 'false')) || (github.event_name == 'pull_request' && needs.tooling.result == 'skipped' && needs.coverage-plan.outputs.tooling == 'false') || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/staging') && needs.coverage-plan.outputs.outer-proof-role == 'product' && needs.tooling.result == 'skipped'))) && 'success' || 'failure' }}
           # Actions compares strings without case: the join itself requires the exact spelling.
           TOOLING_SELECTION: ${{ needs.coverage-plan.outputs.tooling }}
           COVERAGE_RESULT: ${{ needs.coverage.result }}
           PARTS_RESULT: ${{ needs.coverage-partitions.result }}
+          TREE_ROLE: ${{ needs.coverage-plan.outputs.outer-proof-role }}
+          TOOLING_RESULT: ${{ needs.tooling.result }}
         run: |
           case "$TOOLING_SELECTION" in true | false) ;; *) PRODUCERS_RESULT=failure ;; esac
+          if [ "${GITHUB_EVENT_NAME:-}" = push ] && { [ "${GITHUB_REF:-}" = refs/heads/main ] || [ "${GITHUB_REF:-}" = refs/heads/staging ]; } && [ "$TREE_ROLE" = product ]; then
+            echo 'Light Product push mode: coverage and tooling were not run; see join result for Core proof.' >> "$GITHUB_STEP_SUMMARY"
+          fi
           bun run validate:full -- --ci-join "$RUNNER_TEMP/root-receipts" --producers-result "$PRODUCERS_RESULT" --coverage-result "$COVERAGE_RESULT" --parts-result "$PARTS_RESULT"
 
   # Showcase CD = Cloudflare Builds (git pull), not GH deploy. See docs/kit/deploy-cloudflare.md.

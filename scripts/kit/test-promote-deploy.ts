@@ -953,6 +953,39 @@ process.exit(1)
     rc === 0 && !out.includes("not 'Product CI'"),
   )
 
+  const kitCi = readFileSync(join(kitRoot, '.github/workflows/ci.yml'), 'utf8')
+  for (const [label, changed] of [
+    ['missing join', kitCi.replace(/\n {2}ci:\n[\s\S]*?\n {2}# Showcase/, '\n  # Showcase')],
+    [
+      'join without always',
+      kitCi.replace('if: always() && (github.event_name', 'if: (github.event_name'),
+    ],
+    [
+      'missing receipt step',
+      kitCi.replace(/\n {6}- name: Join Root receipts\n[\s\S]*?\n {2}# Showcase/, '\n  # Showcase'),
+    ],
+    ['workflow name', kitCi.replace('name: CI\n', 'name: Other\n')],
+    ['plan check name', kitCi.replace('name: Coverage plan', 'name: Other')],
+    ['core check name', kitCi.replace('name: Root core', 'name: Other')],
+    [
+      'reusable target',
+      kitCi.replace(
+        'uses: ./.github/workflows/coverage-app.yml',
+        'uses: ./.github/workflows/other.yml',
+      ),
+    ],
+  ]) {
+    const dir = join(tmp, `check-graph-${label.replaceAll(' ', '-')}`)
+    seedKit(dir)
+    if (changed === kitCi) throw new Error(`fixture did not change ${label}`)
+    writeFileSync(join(dir, '.github/workflows/ci.yml'), changed)
+    checkTree(dir)
+    expect(
+      `light-push graph refuses ${label}`,
+      rc !== 0 && out.includes('.github/workflows/ci.yml'),
+    )
+  }
+
   const launcher = join(tmp, 'actionlint-launch')
   const launcherScripts = join(launcher, 'scripts/kit')
   const marker = join(launcher, 'ran')
@@ -1574,6 +1607,20 @@ jobs:
   plantIf(join(tmp, 'check-if-and'), "github.event_name != 'pull_request' && x")
   checkTree(join(tmp, 'check-if-and'))
   expectCheckFail('an unproved && operand is refused', IF_REFUSED)
+
+  const copiedGraph = join(tmp, 'check-product-light-push')
+  plantGate(copiedGraph)
+  writeFileSync(
+    join(copiedGraph, '.github/workflows/product-ci.yml'),
+    kitCi.replace('name: CI\n', 'name: Product CI\n'),
+  )
+  checkTree(copiedGraph)
+  for (const id of ['coverage', 'coverage-partitions', 'tooling']) {
+    expect(
+      `copied Product graph refuses ${id} light-push condition`,
+      rc !== 0 && out.includes(`job '${id}' has a job-level if`),
+    )
+  }
 
   plantIf(join(tmp, 'check-if-eq-pr'), "github.event_name == 'pull_request' || x")
   checkTree(join(tmp, 'check-if-eq-pr'))
