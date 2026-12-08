@@ -4,7 +4,8 @@ import { isAPIError } from 'better-auth/api'
 import Database from 'better-sqlite3'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { createBetterAuth, type KitBetterAuth } from '../better-auth-factory'
-import { cookies, oidcMigrations } from '../oidc/oidc-test.fixture'
+import { REDIRECT, setup as setupOidc } from '../oidc/oidc-login-flow.fixture'
+import { cookies, oidcMigrations, pkceFields } from '../oidc/oidc-test.fixture'
 import { keepRelativeRedirectsOnOrigin } from './redirect-targets'
 
 const ORIGIN = 'https://auth.example.test'
@@ -106,6 +107,53 @@ describe('auth mount redirect targets', () => {
     expect(bodies).toMatchObject(
       refusals.map(() => ({ code: expect.stringMatching(/^INVALID_[A-Z_]*_URL$/) })),
     )
+  })
+
+  it('refuses an off-origin target on server calls, which carry no request origin', async () => {
+    const auth = setup()
+    const target = '//other.example.test/path'
+    // Server calls reach Better Auth routes that the Kit port type does not list.
+    const api = auth.api as unknown as Record<string, (input: { body: object }) => Promise<unknown>>
+    const calls = [
+      ['signInSocial', { provider: 'google', callbackURL: target }, 'INVALID_CALLBACK_URL'],
+      [
+        'signInSocial',
+        { provider: 'google', errorCallbackURL: target },
+        'INVALID_ERROR_CALLBACK_URL',
+      ],
+      [
+        'signInSocial',
+        { provider: 'google', newUserCallbackURL: target },
+        'INVALID_NEW_USER_CALLBACK_URL',
+      ],
+      [
+        'requestPasswordReset',
+        { email: 'person@example.test', redirectTo: target },
+        'INVALID_REDIRECT_URL',
+      ],
+    ] as const
+    for (const [route, body, code] of calls) {
+      await expect(api[route]({ body })).rejects.toMatchObject({ statusCode: 403, body: { code } })
+    }
+  })
+
+  it('refuses a relative redirect from the mount that would leave the request origin', async () => {
+    const { auth, client } = await setupOidc(true, ORIGIN, '//other.example.test/login')
+    const query = new URLSearchParams({
+      response_type: 'code',
+      client_id: client.client_id,
+      redirect_uri: REDIRECT,
+      scope: 'openid',
+      state: 'expected-state',
+      ...(await pkceFields('a'.repeat(43))),
+    })
+    const response = await auth.handler(
+      new Request(`${ORIGIN}/api/auth/oauth2/authorize?${query}`, {
+        headers: { accept: 'text/html' },
+      }),
+    )
+    expect(response.status).toBe(403)
+    expect(response.headers.has('location')).toBe(false)
   })
 })
 

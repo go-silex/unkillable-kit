@@ -40,11 +40,14 @@ exact version.
 The mount keeps redirects on trusted origins. It refuses a `callbackURL`, `errorCallbackURL`,
 `newUserCallbackURL` or `redirectTo`, in a body or a query, when a browser following the redirect
 built from it would leave the trusted origins. A relative target is judged by the URL a browser
-resolves, not by its spelling. The refusal is HTTP 403 with the code returned for an untrusted
-origin, such as `INVALID_CALLBACK_URL`. A relative `Location` the mount returns must resolve on the
-request origin; otherwise the mount answers HTTP 403 `INVALID_REDIRECT_URL` without a redirect and
-keeps the response cookies. Absolute redirects keep the trusted-origin check; the OpenID provider
-redirects only to the `redirect_uri` registered by its clients. Pass the App's own pages as
+resolves, not by its spelling. Server calls through `auth.api` carry no request origin, so only
+their relative targets are checked. The factory
+handler refuses with HTTP 403 and the code returned for an untrusted origin, such as
+`INVALID_CALLBACK_URL`; `createBetterAuthHandler` keeps its own responses for password sign-in and
+e-mail sign-up. A relative `Location` the mount returns must resolve on the request origin;
+otherwise the factory handler answers HTTP 403 `INVALID_REDIRECT_URL` without a redirect. Absolute
+redirects keep the trusted-origin check; the OpenID provider redirects only to the `redirect_uri`
+registered by its clients. Pass the App's own pages, including the OpenID `loginPage`, as
 same-origin paths or absolute URLs on a trusted origin.
 
 ## Better Auth throttle

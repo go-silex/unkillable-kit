@@ -28,7 +28,11 @@ type LoginFlowFixture = {
   signupCookie: string
 }
 
-async function setup(firstParty: boolean, baseURL = ORIGIN): Promise<LoginFlowFixture> {
+async function setup(
+  firstParty: boolean,
+  baseURL = ORIGIN,
+  loginPage = '/login',
+): Promise<LoginFlowFixture> {
   const sqlite = new Database(':memory:')
   onTestFinished(() => {
     sqlite.close()
@@ -58,7 +62,7 @@ async function setup(firstParty: boolean, baseURL = ORIGIN): Promise<LoginFlowFi
         allowedDomains: ['example.test'],
       },
       oidcProvider: createOidcProvider({
-        loginPage: '/login',
+        loginPage,
         consentPage: '/consent',
         waitUntil: () => {},
       }),

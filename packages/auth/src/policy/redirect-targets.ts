@@ -3,16 +3,20 @@ import { APIError, createAuthMiddleware } from 'better-auth/api'
 
 /** Caller-supplied redirect targets, refused with the error the mount returns for an untrusted origin. */
 const CALLER_TARGETS = {
-  callbackURL: { code: 'INVALID_CALLBACK_URL', message: 'Invalid callbackURL' },
-  errorCallbackURL: { code: 'INVALID_ERROR_CALLBACK_URL', message: 'Invalid errorCallbackURL' },
+  callbackURL: { message: 'Invalid callbackURL', code: 'INVALID_CALLBACK_URL' },
+  errorCallbackURL: { message: 'Invalid errorCallbackURL', code: 'INVALID_ERROR_CALLBACK_URL' },
   newUserCallbackURL: {
-    code: 'INVALID_NEW_USER_CALLBACK_URL',
     message: 'Invalid newUserCallbackURL',
+    code: 'INVALID_NEW_USER_CALLBACK_URL',
   },
-  redirectTo: { code: 'INVALID_REDIRECT_URL', message: 'Invalid redirectURL' },
+  redirectTo: { message: 'Invalid redirectURL', code: 'INVALID_REDIRECT_URL' },
 } as const
 
-const REFERENCE = new URL('https://redirect-target.invalid')
+// Two references: a target that names one of their hosts still leaves the other.
+const REFERENCES = [
+  new URL('https://a.redirect-target.invalid'),
+  new URL('https://b.redirect-target.invalid'),
+]
 
 /** Absolute targets keep their own origin and are judged by the trusted-origin check. */
 function relativeLeavesOrigin(target: string, base: URL) {
@@ -21,10 +25,12 @@ function relativeLeavesOrigin(target: string, base: URL) {
 
 /** A redirect can be built from the normalized target; a browser then resolves that form. */
 function callerTargetLeavesOrigin(target: string) {
-  if (relativeLeavesOrigin(target, REFERENCE)) return true
   if (URL.canParse(target)) return false
-  const { pathname, search, hash } = new URL(target, REFERENCE)
-  return relativeLeavesOrigin(`${pathname}${search}${hash}`, REFERENCE)
+  return REFERENCES.some((base) => {
+    const resolved = URL.parse(target, base)
+    if (resolved?.origin !== base.origin) return true
+    return relativeLeavesOrigin(`${resolved.pathname}${resolved.search}${resolved.hash}`, base)
+  })
 }
 
 /** Refuses, on every route and before it runs, a relative target that a browser would follow off origin. */
