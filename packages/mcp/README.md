@@ -227,9 +227,10 @@ this entry in `tools`:
 ```
 
 These are configuration fragments, not complete API requests. Static-header clients do not get
-OAuth step-up. The key lane has no CORS headers and is for machine clients. It owns a Bearer that
-starts `sk_` and contains no `:`, valid or not; provider-issued OAuth tokens (`userId:grantId:secret`)
-always stay with the provider. Keys stored with surface entries are unusable on a Kit version
+OAuth step-up. The key lane has no CORS headers and is for machine clients. It owns every Bearer
+that starts `sk_`, valid or malformed, except one in the provider's issued-token shape
+(`userId:grantId:secret`): OAuth tokens always stay with the provider, even for a User ID that
+starts `sk_`. Keys stored with surface entries are unusable on a Kit version
 before surfaces existed, so a rollback leaves them refused until re-minted.
 
 ### Retire hosted grants

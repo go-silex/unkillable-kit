@@ -413,7 +413,8 @@ describe('hosted /mcp with Organization-bound keys (apiKeyBearer)', () => {
     const f = keyFixture(true)
     const { key: expired } = await f.addKey({ expiresAt: Date.now() - 1 })
     const { key: valid } = await f.addKey()
-    for (const key of ['sk_x', generateApiKey(), expired, `${valid}x`]) {
+    const malformed = ['sk_x', `${valid}x`, `${valid}:x`, `${valid}:a:b:c`]
+    for (const key of [...malformed, generateApiKey(), expired]) {
       expectKeyRefusal(await f.fetchMcp(key, call(1, 'list')), 401)
     }
     f.setAccountState('disabled')

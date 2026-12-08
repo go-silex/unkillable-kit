@@ -85,13 +85,13 @@ export async function authorizeHostedPrincipal(input: {
 }
 
 /**
- * A Bearer the hosted key lane owns: in the Kit's key namespace (`sk_` and a hex body), never in
- * the OAuth provider's `userId:grantId:secret` token format. An OAuth token whose User ID begins
- * `sk_` therefore stays with the provider.
+ * A Bearer the hosted key lane owns: any in the Kit's key namespace, valid or malformed, except one
+ * in the OAuth provider's issued-token shape (`userId:grantId:secret`, exactly three parts). An
+ * OAuth token whose User ID begins `sk_` therefore stays with the provider.
  */
 export function isHostedKeyBearer(authorization: string | null | undefined): boolean {
   const token = parseBearer(authorization)
-  return token?.startsWith('sk_') === true && !token.includes(':')
+  return token?.startsWith('sk_') === true && token.split(':').length !== 3
 }
 
 /**

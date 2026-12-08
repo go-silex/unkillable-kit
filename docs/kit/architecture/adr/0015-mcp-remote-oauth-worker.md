@@ -76,9 +76,10 @@ authorization server.
 > `api_key` identity, with the same scopes, key-route policy, Organization
 > binding and Module grants as REST. Refusals are `401`, `403` or `503` as
 > appropriate; no refusal falls back to OAuth or another identity. This lane
-> creates no OAuth grant, token, consent or KV write. The lane owns only a
-> Bearer that starts `sk_` and contains no `:`; provider tokens always do, so
-> OAuth tokens never reach it. The MCP transport and Product middleware receive
+> creates no OAuth grant, token, consent or KV write. The lane owns every
+> Bearer that starts `sk_`, valid or malformed, except one in the provider's
+> issued-token shape (`userId:grantId:secret`), so OAuth tokens never reach it,
+> even for a User ID that starts `sk_`. The MCP transport and Product middleware receive
 > the request without its `Authorization` header.
 
 An `sk_` is never an OAuth token, exchanged for one or stored by the provider.
@@ -308,8 +309,9 @@ The probe implementation is `apps/mcp-example/scripts/stdio-smoke.ts`.
 
 ## Known limits
 
-- With the option on, a `/mcp` Bearer that starts `sk_` without `:` takes the
-  key lane, valid or not.
+- With the option on, a `/mcp` Bearer that starts `sk_` takes the key lane,
+  valid or not, unless it has the provider's three-part token shape; such a
+  malformed key gets the provider's OAuth challenge instead (still `401`).
 - Keys stored with surface entries read as having no scope on a Kit version
   before this amendment: a rollback leaves them unusable (fail-closed) until
   re-minted. Keys stored earlier are unaffected.
