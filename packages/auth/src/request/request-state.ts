@@ -6,6 +6,7 @@ import { hasKitKeyBearer, parseBearer } from '../keys'
 import type { PlatformRole } from '../org-roles'
 import { type CoreSnapshot, loadCore } from '../snapshot/core-load'
 import { unavailable } from '../snapshot/core-rows'
+import { requestCredential } from '../snapshot/hosted-principal'
 import { requestSessionCookie } from './effective-session-cookie'
 import {
   type HostedClaim,
@@ -83,9 +84,8 @@ export function createRequestState<E extends Env>(
           : undefined
       return await loadCore({
         db: () => options.db(c),
-        authorization: state.authorization,
+        ...requestCredential(state.claim?.principal, state.authorization),
         cookie: auth ? requestSessionCookie(auth, state.cookie ?? null) : undefined,
-        hosted: state.claim?.principal,
         organizationId,
         modules: options.modules,
         impersonation: Boolean(options.impersonation),
@@ -254,9 +254,10 @@ export function createRequestState<E extends Env>(
   }>
 
   // Per invocation, not memoised with the Impersonation hook: a session-only call skips no guard.
-  function admitKeyRoute(c: Context<E>, first: CoreSnapshot, request: Authentication) {
-    if (request.mode === 'mount' || request.sessionOnly || first.identity?.method !== 'api_key')
-      return
+  function admitKeyRoute(c: Context<E>, state: State, first: CoreSnapshot, guard: Authentication) {
+    if (guard.mode === 'mount' || guard.sessionOnly || first.identity?.method !== 'api_key') return
+    if (!first.identity.surfaces.includes(state.claim ? 'mcp' : 'rest'))
+      throw AppError.forbidden('API key not allowed on this surface')
     admitKeyScope(options.keyScope, terminalRoutes(matchedRoutes(c), routes), first.identity.scopes)
   }
 
@@ -266,7 +267,7 @@ export function createRequestState<E extends Env>(
     const first = await state.initial.promise
     state.policy ??= impersonationPolicy(c, state, first, mode, runningGuard)
     const decision = await state.policy
-    admitKeyRoute(c, first, request)
+    admitKeyRoute(c, state, first, request)
     const delegationMode = typeof decision === 'function' ? 'business' : decision
     assertAdmission(mode, state, first, selection, delegationMode)
     const selected = selection.id ?? state.selected

@@ -8,7 +8,7 @@
 
 import { parseBearer } from '@kit/auth'
 import type { WhoamiStatus } from './agentWire'
-import type { McpIdentity } from './identity'
+import type { HostedMcpIdentity } from './identity'
 import { isLoopbackHostname } from './loopback-host'
 import { meResponseSchema } from './schemas'
 
@@ -40,6 +40,7 @@ export {
 } from './catalogue'
 export type {
   AttestedMcpIdentity,
+  HostedMcpIdentity,
   McpIdentity,
   McpIdentityPort,
   McpIdentityResolveInput,
@@ -196,11 +197,12 @@ export async function handleWhoami(
 }
 
 /**
- * Hosted whoami from the Worker MCP token props.
- * `verified` ⇔ MCP identity present. Never calls /api/me, never returns sk_.
+ * Hosted whoami from the admitted `/mcp` identity: the OAuth token's User, or an
+ * Organization-bound key's subject (`keyPresent`). `verified` ⇔ identity present.
+ * Never calls /api/me, never returns sk_.
  */
 export async function handleWhoamiFromMcpIdentity(
-  identity: McpIdentity | null | undefined,
+  identity: HostedMcpIdentity | null | undefined,
 ): Promise<WhoamiResult> {
   const userId = identity?.userId?.trim()
   if (!userId) {
@@ -215,7 +217,7 @@ export async function handleWhoamiFromMcpIdentity(
   }
   const email = identity?.email?.trim() || null
   return {
-    keyPresent: false,
+    keyPresent: identity?.apiKey !== undefined,
     verified: true,
     subject: userId,
     status: 'ok',

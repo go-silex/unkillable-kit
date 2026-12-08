@@ -85,11 +85,13 @@ export const createOrgResponseSchema = z.object({
 
 /** API key scopes are independent; none implies another. */
 export type ApiKeyScope = 'read' | 'write' | 'admin'
+export type ApiKeySurface = 'rest' | 'mcp'
 
 export type MintApiKeyRequest = {
   name?: string
   organizationId?: string
   scopes: ApiKeyScope[]
+  surfaces?: ApiKeySurface[]
 }
 
 export type ApiKeyMeta = {
@@ -99,6 +101,7 @@ export type ApiKeyMeta = {
   organizationId: string
   name: string | null
   scopes: ApiKeyScope[]
+  surfaces: ApiKeySurface[]
   createdAt: number
   expiresAt: number | null
   revokedAt: number | null

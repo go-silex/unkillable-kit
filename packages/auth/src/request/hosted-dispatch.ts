@@ -1,9 +1,12 @@
 import { AppError, newRequestId } from '@kit/core'
 import type { Env, ExecutionContext, Hono } from 'hono'
 import { tryDecodeURIComponent } from 'hono/utils/url'
-import type { HostedAdmission } from '../snapshot'
 import { isIdentifier, unavailable } from '../snapshot/core-rows'
-import { isHostedPrincipal } from '../snapshot/hosted-principal'
+import {
+  type HostedKeyPrincipal,
+  type HostedPrincipal,
+  isHostedPrincipal,
+} from '../snapshot/hosted-principal'
 import { hostedClaims, hostedRoutes, inspectHostedRoutes, type Routes } from './hosted-routes'
 import { organizationHeader } from './organization-selection'
 import type { RequestAuthorization } from './request-authorization'
@@ -25,7 +28,7 @@ export type HostedDispatch = Readonly<{
 }>
 
 export type HostedDispatchOptions<E extends Env> = Readonly<{
-  admission: Extract<HostedAdmission, { status: 'allowed' }>
+  admission: Readonly<{ status: 'allowed'; principal: HostedPrincipal | HostedKeyPrincipal }>
   authorization: RequestAuthorization<E>
   app: Pick<Hono<E>, 'router' | 'getPath' | 'fetch'>
   env?: E['Bindings']

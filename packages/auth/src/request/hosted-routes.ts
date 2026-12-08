@@ -1,5 +1,5 @@
 import type { RouterRoute } from 'hono/types'
-import type { HostedPrincipal } from '../snapshot/hosted-principal'
+import type { HostedKeyPrincipal, HostedPrincipal } from '../snapshot/hosted-principal'
 
 export type Route = Readonly<{ method: string; path: string }>
 
@@ -131,7 +131,7 @@ export type HostedClaim = {
   readonly policy: Routes
   readonly app: object
   readonly lifetime: { open: boolean }
-  readonly principal: HostedPrincipal
+  readonly principal: HostedPrincipal | HostedKeyPrincipal
   readonly organizationId: string | undefined
   readonly platformRole: boolean
   readonly headers: readonly string[]

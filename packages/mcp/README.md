@@ -117,7 +117,7 @@ export default { ...productWorker, fetch: hosted.fetch }
 
 The hosted shell requires a `DB` D1 binding pointing at the Product's Better Auth database. It uses one live authorization batch on identity resolution, consent submission, each code or refresh exchange, and each verified MCP request. Missing or disabled users are denied; failed or unrecognized required reads return `503`.
 
-`register(server, { identity, env, dispatch })` runs once per admitted `/mcp` request. `identity` is `{ userId, email? }`. Supply `app` and its `authorization` together, and declare each callable operation with `authorization.hosted(app, () => { /* register guarded routes */ })`. Without this pair, `dispatch` is absent.
+`register(server, { identity, env, dispatch })` runs once per admitted `/mcp` request. `identity` is `{ userId, email?, apiKey?: { organizationId } }`; `apiKey` is present on the key lane. Supply `app` and its `authorization` together, and declare each callable operation with `authorization.hosted(app, () => { /* register guarded routes */ })`. Without this pair, `dispatch` is absent.
 
 A tool maps validated arguments to a declared operation and calls `dispatch.fetch({ method, path, organizationId })`. Use an explicit input ID or a server default for Organization-bound operations; for those, a nonempty outer `X-Org-Id` must match exactly and cannot select an Organization itself. Org-free operations omit `organizationId`, are not constrained by the outer `X-Org-Id`, and can discover the ID needed for a subsequent Org-bound call. Each dispatch loads live authority in at most one Kit D1 batch, up to eight dispatches shared by all tools in the outer request. Tools should map a refused response to a sanitized `toolRefusal(...)` and a 5xx to `PublicToolError('UNAVAILABLE')`, without forwarding the response's error details. Neither revokes the grant. The capability expires when the outer request ends.
 
@@ -160,6 +160,75 @@ The shell owns `/mcp` as a prefix, `/authorize`, `/token` (including revocation)
 Bind `OAUTH_KV`. Deployed composes set `ENVIRONMENT=production` or `staging`; otherwise a loopback-looking URL activates development DCR and `demo-loopback` policy. They also set `MCP_PUBLIC_URL` to their public https origin (MCP at `<origin>/mcp`), as `BETTER_AUTH_URL` pins Better Auth: tokens and metadata bind to it, never to a request Host. Unset, only a loopback development host serves OAuth, on its own origin. A value that is neither an https origin nor an http one on a loopback host is a configuration error: like a missing one, it answers `500` on the reserved paths and leaves product routes alone. CIMD requires `global_fetch_strictly_public`, which is its SSRF guard. Access tokens last 8 hours; `refreshTokenTTL` is optional and otherwise keeps the provider default (30 days); it must be `0` (no refresh tokens) or an integer of at least 60 seconds, else `createHostedMcpWorker` throws. Only `mcp` scope is granted; other requested scope returns `invalid_scope` with state. Every error bound for the client's `redirect_uri` waits until the identity port authenticates the user. Plain PKCE, implicit flow, and token exchange are disabled. A redirect URI must be https, http on `localhost`, `127.0.0.0/8` or `[::1]`, or a custom scheme; any other http redirect answers `400` before the identity port or a consent page. Caller code never receives the shell's `OAUTH_PROVIDER`, so a product calling `createProductClient` builds its own helpers with `getOAuthApi`: workers-oauth-provider 1.x requires `resourceMetadata.resource` there (use `<MCP_PUBLIC_URL>/mcp`), and refuses a client none of whose redirect URIs qualifies; a custom scheme qualifies only with `allowPrivateUseRedirectUris: true`.
 
 A new authorization from a registered client replaces the User's earlier OAuth grant for that client and resource. A CIMD client keeps its earlier OAuth grants until they are revoked or expire: its `client_id` is shared by every installation of the client, so an earlier OAuth grant may belong to another device or agent still in use. Nothing caps how many a User holds. To clean up provider records, page through the User's OAuth grants with `listUserGrants` and use `revokeGrant` on helpers built with `getOAuthApi` as above. KV deletion is best-effort: a concurrent refresh can re-save credentials. The D1 generation check remains authoritative for credential changes; a durable `grantAdmission` denial is authoritative for targeted grant revocation.
+
+### Organization-bound keys on `/mcp` (opt-in)
+
+A Product may set `apiKeyBearer: true` in `createHostedMcpWorker`, alongside its composed `app`
+and `authorization`. The option defaults to `false`; without both dependencies enabling it throws.
+
+```ts
+const hosted = createHostedMcpWorker({
+  // ...the hosted options shown above
+  app,
+  authorization,
+  apiKeyBearer: true,
+})
+```
+
+In the `register` callback above, retain the guarded `dispatch` path.
+Tools must use `dispatch` through declared guarded App routes, never `identity` as authority.
+For key identities, `identity.apiKey.organizationId` gives the binding and may be the default
+Organization designation. The key's scopes, route policy, Organization binding and Module grants
+are enforced as on REST. An outer `X-Org-Id` can only narrow a designation. `grantAdmission`
+governs OAuth grants and does not run on this lane.
+
+Choose the default surfaces for new keys in the Product's issuance policy. Use
+`encodeApiKeyScopes(scopes, surfaces)` from `@kit/auth` for the `scopes` value passed to
+`insertApiKey`: for example, `encodeApiKeyScopes(['read'], ['mcp'])`. Choose `rest`, `mcp`,
+or both. Existing keys without surface entries remain REST-only. Surfaces cannot be changed after
+issuance; revoke and mint a new key. The Example API mint accepts optional `surfaces`, defaulting
+to `['rest']`.
+
+| Response | Key-lane refusal                                                                                                                                                           |
+| -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `401`    | Malformed, unknown, expired or revoked key, or inactive User, Organization or membership.                                                                                  |
+| `403`    | Key lacks the `mcp` surface. A dispatch refused for scope, route policy, Module grant or Organization binding answers `403` to the tool, which maps it to a `toolRefusal`. |
+| `503`    | Required authentication or authorization state is unavailable.                                                                                                             |
+
+No refusal falls back to OAuth or another identity. The key lane creates no OAuth grant, token,
+consent or KV write. The Kit never puts the key in tool output or logs; Product tools must not echo
+or log it. Keep the key in a secret store, not a checked-in client configuration.
+
+Configure a machine client with `https://mcp.example.com/mcp` and
+`Authorization: Bearer sk_<your-key>`. For example, a
+[Hermes static-header configuration](https://hermes-agent.nousresearch.com/docs/reference/mcp-config-reference):
+
+```yaml
+mcp_servers:
+  product:
+    url: "https://mcp.example.com/mcp"
+    headers:
+      Authorization: "Bearer sk_<your-key>"
+```
+
+In the [Claude API MCP connector](https://platform.claude.com/docs/en/agents-and-tools/mcp-connector),
+use this entry in `mcp_servers` with a matching `mcp_toolset` in `tools`:
+
+```json
+{ "type": "url", "name": "product", "url": "https://mcp.example.com/mcp", "authorization_token": "sk_<your-key>" }
+```
+
+In [OpenAI Responses](https://developers.openai.com/api/docs/guides/tools-connectors-mcp), use
+this entry in `tools`:
+
+```json
+{ "type": "mcp", "server_label": "product", "server_url": "https://mcp.example.com/mcp", "authorization": "sk_<your-key>" }
+```
+
+These are configuration fragments, not complete API requests. Static-header clients do not get
+OAuth step-up. The key lane has no CORS headers and is for machine clients. A Bearer beginning
+`sk_` always enters this lane when enabled; an OAuth token would be misrouted only if its User ID
+started with `sk_` (Better Auth IDs do not).
 
 ### Retire hosted grants
 

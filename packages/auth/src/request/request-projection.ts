@@ -97,7 +97,12 @@ export function project<E extends Env>(
         })
       : identified.method === 'mcp'
         ? projectHostedIdentity(identified)
-        : identified
+        : Object.freeze({
+            method: 'api_key',
+            subject: identified.subject,
+            organizationId: identified.organizationId,
+            scopes: identified.scopes,
+          })
   const delegationView = delegation
     ? Object.freeze({
         id: delegation.row.id,

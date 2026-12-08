@@ -3,7 +3,7 @@ title: 'ADR-0015 — Remote MCP uses Streamable HTTP + Worker-issued OAuth token
 status: accepted
 normative: true
 date: 2026-09-16
-amended: 2026-12-03
+amended: 2026-12-08
 supersedes_notes: >
   The current decision incorporates the 2026-10-24 hosted-shell, consent-policy,
   provider 1.2 and configured-origin decisions, the 2026-11-07 static
@@ -20,6 +20,9 @@ supersedes_notes: >
   grant, consent policy, token claim or scope changed.
   2026-12-03: D3 identity port results carry the credential generation attested
   with the session; the shell admits and binds only that generation.
+  2026-12-08: D1 admits an opt-in Organization-bound API-key Bearer lane;
+  D6 and D7 distinguish its admission and identity from OAuth
+  (go-silex/unkillable-kit#596).
 axial: false
 related:
   - docs/kit/architecture/adr/0001-primary-axis-packages-compose-apps.md
@@ -46,19 +49,49 @@ MCP Authorization (2025-11-25) expects:
 3. The agent becomes a client via **CIMD** (client_id is an HTTPS metadata URL) or, on localhost/dev only, **DCR**.
 4. The token stored by the agent is issued by **this** authorization server, bound to this resource.
 
+[MCP Authorization 2026-07-28](https://modelcontextprotocol.io/extensions/auth/oauth-client-credentials)
+adds the `io.modelcontextprotocol/oauth-client-credentials` extension for machine actors.
+
 Better Auth already authenticates humans for the SPA. It is **not** an MCP authorization server. FastMCP `GoogleProvider` / GitHub OAuth login providers authenticate a human to FastMCP; they are the wrong role for the MCP resource AS.
 
 ## Decision
 
 ### D1 — Three client classes stay distinct
 
-Browser sessions use Better Auth cookies; machine HTTP uses organization-bound
-`sk_` keys; remote agents use MCP access tokens issued by the Worker's own
-authorization server. OIDC tokens are distinct too: these credentials do not
-cross trust boundaries. Human authentication alone does not make Better Auth
-or an upstream login provider the MCP resource authorization server.
+Browser sessions use Better Auth cookies; machine HTTP uses Organization-bound
+`sk_` keys; remote agents ordinarily use MCP access tokens issued by the Worker's
+own authorization server. OIDC tokens are distinct too. Human authentication
+alone does not make Better Auth or an upstream login provider the MCP resource
+authorization server.
 
-Do not present a BA cookie or Google access token as MCP Bearer. Do not use `sk_` as MCP OAuth. HMAC sessions stay retired (ADR-0002 D2).
+> **Organization-bound key lane.** A Product may enable `apiKeyBearer` on the
+> hosted shell, off by default. When off, `/mcp` behavior is unchanged, including
+> the OAuth challenge. When on, an `sk_` Bearer is admitted only if it allows the
+> `mcp` surface and is valid as on REST: unexpired, unrevoked, with an active
+> User, Organization and membership. Each key records `rest`, `mcp` or both;
+> the Product chooses the default for new keys. Earlier keys remain REST-only.
+> Access is deny-by-default.
+>
+> Tools dispatch in process through canonical App routes as the key's own
+> `api_key` identity, with the same scopes, key-route policy, Organization
+> binding and Module grants as REST. Refusals are `401`, `403` or `503` as
+> appropriate; no refusal falls back to OAuth or another identity. This lane
+> creates no OAuth grant, token, consent or KV write.
+
+An `sk_` is never an OAuth token, exchanged for one or stored by the provider.
+Do not present a Better Auth cookie or Google access token as MCP Bearer.
+HMAC sessions stay retired (ADR-0002 D2).
+
+**Rationale.** Machine actors cannot complete interactive consent without a
+human. Remote agent clients can instead use a URL and static Bearer header:
+[Hermes](https://hermes-agent.nousresearch.com/docs/reference/mcp-config-reference),
+[Claude API](https://platform.claude.com/docs/en/agents-and-tools/mcp-connector)
+and [OpenAI Responses](https://developers.openai.com/api/docs/guides/tools-connectors-mcp)
+expose such configuration. Stdio MCP runs Product code in the agent runtime.
+OAuth Client Credentials is the standards target, not part of this change:
+the installed `@cloudflare/workers-oauth-provider` 1.4.0 does not support its
+grant, and the cited clients' static-header interfaces do not establish support
+for acquiring such credentials.
 
 ### D2 — Worker-issued token only
 
@@ -167,12 +200,13 @@ same client, redirect URI and PKCE challenge; only the original PKCE-verifier
 holder can redeem. This is the provider's authorization-code redemption
 strength on KV. Implementation: `packages/mcp/src/hosted/consent.ts`.
 
-### D6 — Hosted tools sit behind the provider
+### D6 — Hosted tools require admission
 
-The provider guards stateless hosted tools; unauthenticated or unadmitted
-requests execute none. `register` and effect/auth annotations are not
-authorization points; grant admission refuses whole grants, not individual
-tools. Connect ≠ spend; organization is not on the token (ADR-0003).
+The provider guards OAuth requests; the key lane requires its own admission.
+Unauthenticated or unadmitted requests execute no tools. `register` and
+effect/auth annotations are not authorization points; grant admission refuses
+whole OAuth grants, not individual tools. Connect ≠ spend; Organization is not
+on the OAuth token (ADR-0003).
 Reserved paths cannot fall through to product routes. Cloudflare Access must
 exclude every reserved path. Implementation:
 `packages/mcp/src/hosted/create-worker.ts` and
@@ -180,8 +214,10 @@ exclude every reserved path. Implementation:
 
 ### D7 — Hosted whoami polarity
 
-Stdio `whoami` verifies an `sk_` subject through the API; hosted `whoami`
-uses MCP token identity. Missing hosted identity must not leak an `sk_`.
+Stdio `whoami` verifies an `sk_` subject through the API. Hosted `whoami`
+reports the OAuth token's User or, on the key lane, the key's subject with
+`keyPresent: true`. It never returns the key value; missing identity must not
+leak an `sk_`.
 Implementation: `apps/mcp-example/src/index.ts` and
 `apps/mcp-example/src/create-mcp-worker.ts`.
 
@@ -260,7 +296,21 @@ The probe implementation is `apps/mcp-example/scripts/stdio-smoke.ts`.
 - Copying `OAuthProvider` construction into a product instead of calling `@kit/mcp/hosted`
 - Returning `false` from `grantAdmission` when the answer is unknown (it revokes the OAuth grant), or using it to authorize tools
 - Overloading `smoke:mcp` to “prove OAuth”
-- Pasted JWT / `--header` connect as the hosted path
+- Pasting a JWT or an OAuth token copied from another context as the hosted path
+- Enabling `apiKeyBearer` without `app` and `authorization`, or using `identity`
+  (including `identity.apiKey`) as authority rather than dispatching through App guards
+- Defaulting new keys to the `mcp` surface without a Product decision
+- Treating the `mcp` surface as an OAuth scope, passing an `sk_` to the OAuth
+  provider or exchanging it for an OAuth token
+
+## Known limits
+
+- With the option on, any `/mcp` Bearer starting `sk_` takes the key lane. An
+  OAuth token would be misrouted if its User ID started with `sk_`; Better Auth
+  IDs do not.
+- The key lane has no CORS headers and is for machine clients.
+- Key surfaces cannot be edited after issuance; revoke and mint a new key.
+- Static-header clients receive no OAuth step-up.
 
 ## Consequences
 
@@ -271,7 +321,7 @@ The probe implementation is `apps/mcp-example/scripts/stdio-smoke.ts`.
 
 ## Refs
 
-- MCP Authorization 2025-11-25
+- MCP Authorization 2025-11-25 and [OAuth Client Credentials extension 2026-07-28](https://modelcontextprotocol.io/extensions/auth/oauth-client-credentials)
 - RFC 8414, RFC 9728, RFC 7591, RFC 7636 (PKCE)
 - [`@cloudflare/workers-oauth-provider`](https://github.com/cloudflare/workers-oauth-provider)
 - Kit issue Roxabi/roxabi-boilerplate-cf#240

@@ -72,8 +72,11 @@ export {
 export {
   type ApiKeyAuthIdentity,
   type ApiKeyScope,
+  type ApiKeySurface,
   type AuthIdentity,
+  encodeApiKeyScopes,
   parseApiKeyScopes,
+  parseApiKeySurfaces,
   type SessionAuthIdentity,
 } from './require-auth'
 export { parseCookie, parseSessionCookie, SESSION_COOKIE } from './session'

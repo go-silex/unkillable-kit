@@ -1,7 +1,7 @@
 import { type OAuthHelpers, OAuthProvider } from '@cloudflare/workers-oauth-provider'
 import { createHostedDispatch, type HostedDispatchOptions } from '@kit/auth/hosted-dispatch'
-import { authorizeHostedPrincipal } from '@kit/auth/snapshot'
-import type { McpIdentity } from '../identity'
+import { authorizeHostedKey, authorizeHostedPrincipal, hasKitKeyBearer } from '@kit/auth/snapshot'
+import type { HostedMcpIdentity, McpIdentity } from '../identity'
 import { accountAdmission } from './account-admission'
 import { handleAuthorize } from './authorize'
 import type { HostedMcpWorkerOptions } from './create-worker'
@@ -27,6 +27,7 @@ type HostedShellSettings<Env extends HostedMcpEnv, AppEnv extends { Bindings: En
 > & {
   consent: ConsentPolicy
   consentPresentation: ResolvedConsentPresentation | undefined
+  apiKeyBearer: boolean
 }
 
 /**
@@ -109,6 +110,18 @@ function admissionResponse(outcome: 'denied' | 'unavailable', request: Request):
   })
 }
 
+/** A key-lane refusal: no OAuth challenge, so a key holder is never steered into OAuth. */
+function keyRefusal(outcome: 'denied' | 'forbidden' | 'unavailable', request: Request): Response {
+  if (outcome === 'unavailable') return admissionResponse(outcome, request)
+  if (outcome === 'forbidden') {
+    return new Response('Forbidden', { status: 403, headers: { 'Cache-Control': 'no-store' } })
+  }
+  return new Response('Unauthorized', {
+    status: 401,
+    headers: { 'WWW-Authenticate': 'Bearer error="invalid_token"', 'Cache-Control': 'no-store' },
+  })
+}
+
 /**
  * The OAuth authorization server and `/mcp`. Loaded on the first request to a reserved path of
  * the pinned origin, so product routes never evaluate it; the provider stays per request.
@@ -117,14 +130,22 @@ export function createHostedShell<Env extends HostedMcpEnv, AppEnv extends { Bin
   opts: HostedMcpWorkerOptions<Env, AppEnv>,
   settings: HostedShellSettings<Env, AppEnv>,
 ): HostedShell<Env> {
-  const { app, authorization, consent, consentPresentation, grantAdmission, register } = settings
+  const {
+    app,
+    authorization,
+    apiKeyBearer,
+    consent,
+    consentPresentation,
+    grantAdmission,
+    register,
+  } = settings
   const tokenExchangeCallback = tokenAdmission(grantAdmission)
 
   async function serveMcp(
     request: Request,
     env: Env,
     ctx: ExecutionContext,
-    identity: McpIdentity,
+    identity: HostedMcpIdentity,
     admission: HostedDispatchOptions<AppEnv>['admission'],
   ) {
     const server = new HostedEdgeFastMCP({
@@ -186,6 +207,18 @@ export function createHostedShell<Env extends HostedMcpEnv, AppEnv extends { Bin
     },
   }
 
+  /** Admits the key itself and serves tools under its identity; never an OAuth grant or token. */
+  async function serveKey(request: Request, env: Env, ctx: ExecutionContext) {
+    const admission = await authorizeHostedKey({
+      db: env.DB,
+      authorization: request.headers.get('authorization'),
+    })
+    if (admission.status !== 'allowed') return keyRefusal(admission.status, request)
+    const { userId, organizationId } = admission.identity
+    const identity = { userId, apiKey: Object.freeze({ organizationId }) }
+    return serveMcp(request, stripOauthHelper(env), ctx, identity, admission)
+  }
+
   // Only reserved paths reach the provider, so whatever it does not answer itself stays here.
   const defaultHandlerFor = ({ identityPort, apiBaseUrl }: ShellArrival<Env>) => ({
     fetch(request: Request, env: Env) {
@@ -213,8 +246,17 @@ export function createHostedShell<Env extends HostedMcpEnv, AppEnv extends { Bin
 
   return {
     fetch(request, env, ctx, arrival) {
-      const { origin, registration, refreshTokenTTL } = arrival
       const url = new URL(request.url)
+      // Decided before the provider is built: it would refuse a Bearer it did not issue. Same
+      // paths and methods as its API route; a `sk_` Bearer then stays on this lane, valid or not.
+      if (
+        apiKeyBearer &&
+        request.method !== 'OPTIONS' &&
+        (url.pathname === MCP_PATH || url.pathname.startsWith(`${MCP_PATH}/`)) &&
+        hasKitKeyBearer(request.headers.get('authorization'))
+      )
+        return serveKey(request, env, ctx)
+      const { origin, registration, refreshTokenTTL } = arrival
       const isTokenRequest = url.pathname === TOKEN_PATH
       let admittedExchange = false
       const provider = new OAuthProvider<Env>({

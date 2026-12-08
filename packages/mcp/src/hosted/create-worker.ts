@@ -1,6 +1,6 @@
 import type { HostedDispatch, HostedDispatchOptions } from '@kit/auth/hosted-dispatch'
 import type { EdgeFastMCP } from 'fastmcp/edge'
-import type { McpIdentity } from '../identity'
+import type { HostedMcpIdentity } from '../identity'
 import type { HostedEdgeTool } from './edge-tool-annotations'
 import {
   type ConsentPolicy,
@@ -39,7 +39,7 @@ export type HostedMcpWorkerOptions<
   /** Called after grant admission; `env` excludes OAUTH_PROVIDER. */
   register: (
     server: HostedRegistrationServer,
-    call: { identity: McpIdentity; env: Env; dispatch?: HostedToolDispatch },
+    call: { identity: HostedMcpIdentity; env: Env; dispatch?: HostedToolDispatch },
   ) => void
   /** Deny-only admission for an existing OAuth grant. The environment excludes OAUTH_PROVIDER. */
   grantAdmission?: GrantAdmission<Env>
@@ -60,6 +60,12 @@ export type HostedMcpWorkerOptions<
   /** Supply the served Hono App and its Kit authorization instance together. */
   app?: HostedDispatchOptions<AppEnv>['app']
   authorization?: HostedDispatchOptions<AppEnv>['authorization']
+  /**
+   * Off by default. `true` also admits, on `/mcp`, an Organization-bound `sk_` key presented as
+   * `Authorization: Bearer` when the key allows the `mcp` surface (ADR-0015 D1). Requires `app`
+   * and `authorization`: tools reach data through `dispatch`, under the key's own identity.
+   */
+  apiKeyBearer?: boolean
 }
 
 /** Cloudflare KV's minimum expiration window; the provider refuses a shorter refresh TTL. */
@@ -79,6 +85,11 @@ export function createHostedMcpWorker<
   if (Boolean(app) !== Boolean(authorization)) {
     throw new TypeError('app and authorization must be configured together')
   }
+  const apiKeyBearer = opts.apiKeyBearer
+  if (apiKeyBearer !== undefined && typeof apiKeyBearer !== 'boolean') {
+    throw new TypeError('apiKeyBearer must be a boolean')
+  }
+  if (apiKeyBearer && !app) throw new TypeError('apiKeyBearer requires app and authorization')
   const ttl = opts.refreshTokenTTL
   // The provider checks this when built, per request, where a bad value would fail every route.
   if (ttl !== undefined && ttl !== 0 && !(Number.isInteger(ttl) && ttl >= KV_MIN_TTL_SECONDS)) {
@@ -86,7 +97,15 @@ export function createHostedMcpWorker<
       `refreshTokenTTL must be 0 or an integer of at least ${KV_MIN_TTL_SECONDS} seconds`,
     )
   }
-  const settings = { app, authorization, consent, consentPresentation, grantAdmission, register }
+  const settings = {
+    app,
+    authorization,
+    consent,
+    consentPresentation,
+    grantAdmission,
+    register,
+    apiKeyBearer: apiKeyBearer === true,
+  }
   let shell: HostedShell<Env> | undefined
 
   return {

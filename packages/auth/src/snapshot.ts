@@ -1,21 +1,33 @@
 import type { KitD1Database } from '@kit/db'
 import type { BetterAuthLike } from './better-auth-port'
+import { parseBearer } from './keys'
 import { requestSessionCookie } from './request/effective-session-cookie'
 import { loadCore } from './snapshot/core-load'
 import type { AttestedSessionIdentity, Identity, SessionIdentity } from './snapshot/core-rows'
 import {
+  type HostedKeyPrincipal,
   type HostedPrincipal,
   type HostedPrincipalInput,
   readHostedPrincipal,
+  sealHostedKeyPrincipal,
   sealHostedPrincipal,
 } from './snapshot/hosted-principal'
 
+export { hasKitKeyBearer } from './keys'
 export { isCredentialGeneration } from './snapshot/hosted-principal'
-export type { AttestedSessionIdentity, HostedPrincipal, HostedPrincipalInput }
+export type { AttestedSessionIdentity, HostedKeyPrincipal, HostedPrincipal, HostedPrincipalInput }
 export type HostedAdmission =
   | Readonly<{ status: 'allowed'; principal: HostedPrincipal }>
   | Readonly<{ status: 'denied' }>
   | Readonly<{ status: 'unavailable' }>
+/** `denied`: no valid key; `forbidden`: a valid key that does not allow the `mcp` surface. */
+export type HostedKeyAdmission =
+  | Readonly<{
+      status: 'allowed'
+      principal: HostedKeyPrincipal
+      identity: Readonly<{ userId: string; organizationId: string }>
+    }>
+  | Readonly<{ status: 'denied' | 'forbidden' | 'unavailable' }>
 
 /** Probe the actual issuer's read-only session path without a refresh or cookie write. */
 export async function resolveRequestSession(input: {
@@ -67,6 +79,35 @@ export async function authorizeHostedPrincipal(input: {
         ...hosted,
         credentialGeneration: identity.credentialGeneration,
       }),
+    })
+  } catch {
+    return { status: 'unavailable' }
+  }
+}
+
+/**
+ * Authenticate a hosted `/mcp` request's `Authorization` header as an Organization-bound key, on
+ * the read the REST path uses (unrevoked, unexpired, active User, Organization and membership),
+ * and seal it only when the key allows the `mcp` surface. Never a fallback to another credential.
+ */
+export async function authorizeHostedKey(input: {
+  db: KitD1Database
+  authorization: string | null
+}): Promise<HostedKeyAdmission> {
+  try {
+    const key = parseBearer(input.authorization)
+    if (!key?.startsWith('sk_')) return { status: 'denied' }
+    const { identity } = await loadCore({ db: () => input.db, authorization: `Bearer ${key}` })
+    if (identity?.method !== 'api_key') return { status: 'denied' }
+    if (!identity.surfaces.includes('mcp')) return { status: 'forbidden' }
+    const admitted = Object.freeze({
+      userId: identity.subject,
+      organizationId: identity.organizationId,
+    })
+    return Object.freeze({
+      status: 'allowed',
+      principal: sealHostedKeyPrincipal(admitted, key),
+      identity: admitted,
     })
   } catch {
     return { status: 'unavailable' }
