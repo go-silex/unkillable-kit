@@ -78,8 +78,9 @@ function seed(tree: string) {
   put(
     tree,
     'config/kit/zero-edit-zones.json',
-    '{"protected_prefixes":["apps/example-api/"],"omittable_apps":[]}\n',
+    '{"version":1,"protected_prefixes":["apps/example-api/"],"omittable_apps":[]}\n',
   )
+  put(tree, 'config/product/inheritance.json', JSON.stringify({ upstreamCommit: 'a'.repeat(40) }))
   put(tree, 'apps/example-api/package.json', '{}\n')
   put(
     tree,
