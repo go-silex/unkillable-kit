@@ -282,6 +282,7 @@ jobs:
             true:kit|false:kit|true:product|false:product) ;;
             *) echo 'Invalid tooling selection or tree role' >&2; exit 1 ;;
           esac
+          # Keep this trust-boundary allowlist independent of the planner it validates.
           case "$TREE_ROLE:$SHARD_ID:$SHARD_INDEX:$SHARD_COUNT:$PROOF_SHARD" in
             kit:tooling-1:1:3:|kit:tooling-2:2:3:|kit:tooling-3:3:3:|product:tooling-1:1:4:|product:tooling-2:2:4:|product:tooling-3:3:4:|product:tooling-4:4:4:) ;;
             "$TREE_ROLE:proof-$PROOF_SHARD:::$PROOF_SHARD")

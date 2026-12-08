@@ -18,7 +18,9 @@ import { countCiJobs } from './ci-job-budget.ts'
 import { gateFlags } from './lib/hook-runtime.ts'
 import { readKitRoster } from './lib/kit-apps'
 import { copyLoader } from './lib/omission-fixture'
-import { stageOuterProofReceipts } from './lib/outer-proof-receipts.ts'
+import { outerProofShards, stageOuterProofReceipts } from './lib/outer-proof-receipts.ts'
+import { toolingShardCount } from './lib/tooling-shards.ts'
+import { toolingPlan } from './root-gate-tooling.ts'
 
 const root = resolve(import.meta.dirname, '../..')
 type Step = {
@@ -756,6 +758,30 @@ function outerProofProducer(event: 'push' | 'pull_request', results: Record<stri
 function proofSelectionGuard() {
   const step = jobs.tooling.steps?.find(({ name }) => name === 'Validate selection')
   assert.ok(step?.run)
+  // Extract the literal trust-boundary allowlists, not a second hand-written fixture.
+  const matrix = step.run.match(
+    /case "\$TREE_ROLE:\$SHARD_ID:\$SHARD_INDEX:\$SHARD_COUNT:\$PROOF_SHARD" in\s+([^\n]+)\) ;;/,
+  )
+  const proofAllowlist = step.run.match(
+    /case "\$TOOLING_SELECTION:\$TREE_ROLE:\$PROOF_SHARD" in\s+([^\n]+)\) ;;/,
+  )
+  assert.ok(matrix && proofAllowlist, 'matrix guard must expose its literal allowlists')
+  const tasks = Array.from({ length: 64 }, (_, index) => `fixture:${index}`)
+  const expectedPlan = (['kit', 'product'] as const).flatMap((role) =>
+    toolingPlan(tasks, toolingShardCount(role)).map(
+      ({ id, index, count }) => `${role}:${id}:${index}:${count}:`,
+    ),
+  )
+  assert.deepEqual(
+    matrix[1].split('|').sort(),
+    expectedPlan.sort(),
+    'tooling guard differs from planner',
+  )
+  assert.deepEqual(
+    proofAllowlist[1].split('|').sort(),
+    outerProofShards.map((shard) => `true:kit:${shard}`).sort(),
+    'proof guard differs from inventory',
+  )
   for (const [selection, role, id, index, count, proof, expected] of [
     ['true', 'kit', 'proof-core', '', '', 'core', 0],
     ['true', 'kit', 'proof-unexpected', '', '', 'unexpected', 1],
@@ -881,7 +907,6 @@ exit 1
     }
   }
   assertProofDiagnostics()
-  proofSelectionGuard()
   const downloads = mkdtempSync(join(tmpdir(), 'ci-proof-receipts-'))
   try {
     for (const shard of proofShards.slice(1)) mkdirSync(join(downloads, `outer-proof-1-2-${shard}`))
@@ -1203,6 +1228,7 @@ function gitSentinelPreflight() {
   }
 }
 
+proofSelectionGuard()
 portedLauncherInventory()
 hookLauncherInventory()
 coverageReceiptStaging()
