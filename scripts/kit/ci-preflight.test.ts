@@ -601,6 +601,7 @@ function runPlanStep(
       env: {
         ...invocationEnv(),
         GITHUB_EVENT_NAME: event,
+        GITHUB_REF: event === 'push' ? 'refs/heads/main' : 'refs/pull/1/merge',
         GITHUB_OUTPUT: path,
         TOOLING_SELECTION: evaluate(
           plan.env.TOOLING_SELECTION,
@@ -650,6 +651,61 @@ function kitJobBudget() {
   const jobIds = ['ci', 'coverage', 'coverage-partitions', 'coverage-plan', 'quality', 'tooling']
   assert.deepEqual(Object.keys(jobs).sort(), jobIds)
   assert.deepEqual(Object.keys(countCiJobs('push', [], [], true, []).jobs).sort(), jobIds)
+  const sampleGroups = [{ id: 'one' }]
+  const sampleParts = [{ indices: [1, 2] }]
+  const sampleMatrix = [{ id: 'tooling-1' }]
+  for (const ref of ['refs/heads/main', 'refs/heads/staging']) {
+    assert.equal(
+      countCiJobs('push', sampleGroups, sampleParts, true, sampleMatrix, 'product', ref).total,
+      3,
+    )
+    assert.equal(
+      countCiJobs('push', sampleGroups, sampleParts, true, sampleMatrix, 'kit', ref).total,
+      8,
+    )
+  }
+  assert.equal(
+    countCiJobs('workflow_dispatch', sampleGroups, sampleParts, true, sampleMatrix, 'product')
+      .total,
+    8,
+  )
+  assert.equal(
+    countCiJobs('pull_request', sampleGroups, sampleParts, true, sampleMatrix, 'product').total,
+    8,
+  )
+  for (const id of ['coverage', 'coverage-partitions', 'tooling']) {
+    for (const role of ['kit', 'product']) {
+      assert.equal(
+        enabled(jobs[id], 'push', { 'coverage-plan': 'success' }, 'true', {
+          outerProofRole: role,
+        }),
+        role === 'kit',
+        `${id}: push ${role}`,
+      )
+    }
+  }
+  const results: Record<string, Result> = {
+    'coverage-plan': 'success',
+    quality: 'success',
+    coverage: 'skipped',
+    'coverage-partitions': 'skipped',
+    tooling: 'skipped',
+  }
+  const producer = jobs.ci.steps?.find((step) => step.name === 'Join Root receipts')?.env
+    ?.PRODUCERS_RESULT
+  assert.ok(producer)
+  for (const ref of ['refs/heads/main', 'refs/heads/staging']) {
+    const scope = context('push', results, 'true', { outerProofRole: 'product' })
+    scope.github = { event_name: 'push', ref }
+    assert.equal(evaluate(producer, scope, false), 'success')
+    for (const failed of ['coverage-plan', 'quality', 'tooling']) {
+      const bad = context('push', { ...results, [failed]: 'failure' }, 'true', {
+        outerProofRole: 'product',
+      })
+      bad.github = { event_name: 'push', ref }
+      assert.equal(evaluate(producer, bad, false), 'failure', failed)
+    }
+  }
   for (const id of ['ci', 'coverage-plan', 'quality']) {
     assert.equal(jobs[id].strategy?.matrix, undefined, `${id} must be a single job`)
   }
@@ -701,10 +757,17 @@ function kitJobBudget() {
   }
   assert.match(overLimit.stderr, /go-silex\/unkillable-kit#401/)
 
-  // A Product with 21 jobs is not held to the Kit limit.
+  // Product pushes count their light graph; Product PRs are not held to the Kit limit.
   const product = runPlanStep('true', 'product', { groups: groups(12), parts }).result
   assert.equal(product.status, 0, product.stderr)
-  assert.equal(product.stdout, '')
+  assert.equal(product.stdout.trim(), 'CI job budget: 3 jobs')
+  const productPr = runPlanStep('true', 'product', {
+    event: 'pull_request',
+    groups: groups(12),
+    parts,
+  }).result
+  assert.equal(productPr.status, 0, productPr.stderr)
+  assert.equal(productPr.stdout.trim(), 'CI job budget: 22 jobs')
 
   const pr = runPlanStep('false', 'kit', { event: 'pull_request' }).result
   assert.equal(pr.status, 0, pr.stderr)

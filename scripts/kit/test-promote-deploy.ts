@@ -1575,6 +1575,13 @@ jobs:
   checkTree(join(tmp, 'check-if-and'))
   expectCheckFail('an unproved && operand is refused', IF_REFUSED)
 
+  plantIf(
+    join(tmp, 'check-product-light-push'),
+    "(github.event_name != 'push' || needs.coverage-plan.outputs.outer-proof-role != 'product') && (github.event_name != 'pull_request' || needs.coverage-plan.outputs.tooling == 'true')",
+  )
+  checkTree(join(tmp, 'check-product-light-push'))
+  expectCheckFail('Kit light-push exception is refused in a declared Product workflow', IF_REFUSED)
+
   plantIf(join(tmp, 'check-if-eq-pr'), "github.event_name == 'pull_request' || x")
   checkTree(join(tmp, 'check-if-eq-pr'))
   expectCheckFail('!= pull_request is not the same as ==', IF_REFUSED)

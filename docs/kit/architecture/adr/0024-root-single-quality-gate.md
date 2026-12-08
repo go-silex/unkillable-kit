@@ -21,6 +21,9 @@ summary: 'Root is the single quality gate; Product CI builds deployment artifact
 These rules grant no merge, deployment or Product adoption admission; each keeps its own review, proof and authorization.
 On 2026-12-08 D5's Product live-input list was amended for the optional coverage file weights
 (go-silex/unkillable-kit#542).
+On 2026-12-08 the operator amended D4–D6: Product pushes to `main` and `staging`
+carry a light Core proof; Kit pushes, Ready pull requests and dispatch retain their existing bar
+(go-silex/unkillable-kit#600).
 
 ## Context
 
@@ -96,37 +99,35 @@ In a Product, preflight already fails a checkout whose marker is missing or unre
 A symlink in the base or checkout tree selects the full bar.
 Checks read files through the filesystem, so a change to a link target does not show under the path that a check reads.
 
-Push plans, Kit `main` included, always hold the complete Coverage bar of the tree; a Kit App omitted under ADR-0027 is not part of it, so every promoted push SHA carries the full proof.
+Push plans, Kit `main` included, validate the complete Coverage bar of the tree; a Kit App omitted under ADR-0027 is not part of it.
+Product pushes to `main` and `staging` do not execute that bar; Kit pushes do.
 The tests of a Kit-owned workspace read only Kit-owned paths; a check that must read Product paths belongs to Root core or tooling.
 
 ### D5 — Producers, join and ADR-0023
 
 On a non-draft pull request, a coverage producer (the coverage matrix or the partition calls) is skipped before matrix expansion only when its selected list is empty.
-Its job condition must remain provably true on push for the deploy-gate loader, for example through a `github.event_name != 'pull_request'` disjunct.
-The join recomputes both selected lists from the trusted context.
-It accepts `skipped` only for a producer whose recomputed list is empty, and otherwise requires success.
-Core, applicable tooling evidence and exactly one complete current-run receipt per selected workspace remain required.
-No sentinel job stands in for a skipped producer.
-Push rules are unchanged.
+On Product pushes to `main` and `staging`, the three coverage and Tooling producers are skipped
+before runner allocation. The join requires successful plan and Core, exactly those three
+skipped results and one valid current-run, current-attempt Core receipt. This is a light proof,
+not coverage or Tooling evidence. Other unexpected results fail closed.
+On all other events the join recomputes both selected lists from trusted context, accepts
+`skipped` only for an empty PR selection, and requires Core, applicable tooling and exactly
+one complete current-run receipt per selected workspace.
 
 On a Product pull request, and on a local push proven to belong to one, the Tooling lane follows the live inputs of its self-tests.
 It runs for a Kit upgrade, a symlink in either tree as in D4, a zero-edit exception covering a tooling input, any changed path outside the Product-owned paths of D4, and the Product files that self-tests read:
 App manifests, `coverage-order.txt`, `coverage-partitions.txt`, `coverage-file-weights.json`, the inheritance marker, the exceptions file, the omission declaration (`config/product/omitted-kit-apps.json`) and any path a self-test names.
 A literal path in a self-test runs it even when the self-test only writes a fixture there.
 Other Product configuration, scripts, documents and workflows do not run it.
-A base advanced past the event and uncertain context run it; CI push selection is unchanged.
-The Tooling job condition skips its jobs on a pull request whose selection is not `true` and stays provably true on push.
-The join accepts a skipped Tooling producer only on a pull request whose validated plan output is exactly `false`, and otherwise requires success.
+A base advanced past the event and uncertain context run it.
+The Tooling job skips a PR whose selection is not `true`, and Product pushes described above.
+Outside light pushes, the join accepts a skipped Tooling producer only on a pull request whose validated plan output is exactly `false`.
 Actions compares strings without case, so the join step checks that spelling itself.
 It trusts that output, as it already does for a selected lane, rather than running the selector again.
 
-For pull-request plans, this amends [ADR-0023](./0023-ci-coverage-partitions.md):
-
-- **D1 and D10:** Where `example-api` is carried, `apps/example-api 2` stays declared and is validated on every run; on a pull request it executes only when Kit-owned workspaces are selected, and every push and every local run still exercises it.
-  A Product that omits `example-api` validates its own partition declarations instead; a push still requires a non-empty partition plan and exact current-run receipts.
-- **D2 and D7:** the two CI plans together cover the selected bar exactly once, and the reusable workflow is called once per selected partitioned App.
-- **D6 and D8:** the join and the producer result follow this decision; the partition plan is never empty on push.
-- **Alternatives:** the rejected empty-plan skip is admitted for pull requests only, under the conditions above.
+This amends [ADR-0023](./0023-ci-coverage-partitions.md): partition declarations and the
+complete bar remain validated in every plan. Selected PR and dispatch coverage retains D1–D10.
+Kit pushes still execute their full plan; Product pushes validate but do not execute partitions.
 
 ### D6 — Adoption
 
@@ -135,6 +136,8 @@ The Product templates and `scripts/kit/create-product-templates.ts` drop the Pro
 Because the inherited D2 check fails an unenrolled App, a Product adopts in its upgrade pull request.
 It enrolls each Product App, with floors through `makeCoverage` and partitions under [ADR-0023](./0023-ci-coverage-partitions.md) when an App needs them, and removes the calls that D1 forbids from its copied Product validation.
 One Product pilots the release and proves the 300-second budget on hosted runs before other Products adopt.
+Products adopt the light push graph through the normal Kit upgrade. Hosted Product-mode push
+proof is available only after such an upgrade; a Kit push remains Kit mode.
 
 ## Consequences
 
@@ -142,11 +145,12 @@ One Product pilots the release and proves the 300-second budget on hosted runs b
   A suite that cannot meet the budget in four parts must get faster; this decision raises neither the partition cap nor the timeout.
 - **Minutes:** in private Products, enrollment moves test minutes from Product CI to Root, and parts add setup time and per-job rounding.
   Pull-request selection removes Kit-owned coverage jobs from the pull requests that D4 narrows, and Tooling jobs from those that D5 does not select.
-  Push runs keep their full cost.
+  Product pushes now retain only the plan, Core and final join.
 - **Floors:** every Product App gets coverage floors, which the Product sets through `makeCoverage`.
-- **Narrower pull-request proof:** a pull request that D4 narrows does not re-prove Kit-owned workspaces; its own push does.
-  Its base push may itself have failed, so a Kit-owned failure, including a time-dependent or flaky test, surfaces on push rather than on that pull request.
-  A Product pull request that D5 does not select skips the tooling self-tests; its push runs them only under the Product push rule.
+- **Narrower proof:** a narrowed Product PR does not re-prove Kit-owned workspaces, and a
+  Product push no longer supplies coverage or Tooling proof for its exact SHA. A later PR,
+  including the staging-to-main promotion PR, exercises the applicable full selection.
+  Direct pushes and merge-only regressions may reach deployment without that proof.
 - **One topology:** the templates and the generator no longer offer a Product-side test path.
 - **Upgrade:** the release requires a Product action, and an unenrolled Product App fails Root after the upgrade.
 
@@ -157,7 +161,6 @@ One Product pilots the release and proves the 300-second budget on hosted runs b
 - Product typechecks kept in Product CI as a backstop: two producers for one check.
 - An opt-in flag or a Product manifest for enrollment: an omission would again pass silently.
 - Coverage tiers as the source of App ownership: a risk-tier edit would change enrollment and pull-request selection.
-- Skipping Kit-owned coverage on push as well: the promoted SHA would lose the full proof.
-  Omitting a Kit App (ADR-0027) is not a skip: the promoted SHA holds no code of it.
-- Reusing a pull-request verdict for its push, or caching coverage results across runs: the run that judges a SHA must produce its proof.
+- Reusing a pull-request verdict for its push, or caching coverage results across runs: the run
+  must describe the proof it actually produced rather than claim another run's proof.
 - Step-level skips inside Kit coverage jobs that are always scheduled: in private repositories each skipped job still bills a rounded minute.

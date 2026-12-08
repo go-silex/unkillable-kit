@@ -372,6 +372,27 @@ function joinShards(
   }
 }
 
+function joinLightPush(
+  dir: string,
+  coverageResult: string,
+  partsResult: string,
+  tasks: string[],
+  expected: ReceiptIdentity,
+) {
+  if (
+    process.env.TREE_ROLE !== 'product' ||
+    process.env.TOOLING_RESULT !== 'skipped' ||
+    coverageResult !== 'skipped' ||
+    partsResult !== 'skipped'
+  )
+    fail('light push producers must be skipped')
+  const entries = readdirSync(dir).filter((entry) => !entry.startsWith('.'))
+  if (entries.length !== 1 || entries[0] !== 'root-core.json')
+    fail('light push requires exactly one Core receipt')
+  validateReceipt(readReceipt(join(dir, 'root-core.json'), 'core receipt'), 'core', tasks, expected)
+  console.log('root-gate: light Product push Core proof passed by current-run join')
+}
+
 function joinReceipts(
   dir: string,
   status: string,
@@ -384,6 +405,15 @@ function joinReceipts(
 ) {
   if (status !== 'success') fail('producer matrix did not succeed')
   const selected = coverageSelection(productApps, carried)
+  const lightPush =
+    process.env.GITHUB_ACTIONS === 'true' &&
+    process.env.GITHUB_EVENT_NAME === 'push' &&
+    ['refs/heads/main', 'refs/heads/staging'].includes(process.env.GITHUB_REF ?? '') &&
+    resolveTreeIdentity({ root, env: gateEnv() }).mode === 'product'
+  if (lightPush) {
+    joinLightPush(dir, coverageResult, partsResult, tasks, expected)
+    return true
+  }
   const { workspaces, partitions, pr } = selected
   for (const [label, result, partitioned] of [
     ['coverage', coverageResult, false],
@@ -398,6 +428,7 @@ function joinReceipts(
   if (entries.includes('root-coverage.json'))
     fail('monolithic coverage receipt cannot authorize declared partitions')
   joinShards(dir, entries, shards, tasks, expected, selected)
+  return false
 }
 
 try {
@@ -587,7 +618,7 @@ try {
     options[4] === '--coverage-result' &&
     options[6] === '--parts-result'
   ) {
-    joinReceipts(
+    const lightPush = joinReceipts(
       options[1],
       options[3],
       options[5],
@@ -597,7 +628,7 @@ try {
       productApps,
       kitApps.carried,
     )
-    console.log('root-gate: full Root passed by current-run join')
+    if (!lightPush) console.log('root-gate: full Root passed by current-run join')
   } else fail('invalid or ambiguous options')
 } catch (error) {
   console.error(
