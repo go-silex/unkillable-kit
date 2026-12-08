@@ -4,6 +4,8 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+## unkillable-kit/v0.32.0 — 2026-12-08
+
 ### Auth
 
 - **Product action:** Check that the App passes its own pages, including the OpenID `loginPage`
