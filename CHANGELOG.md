@@ -21,6 +21,10 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   above the account's concurrent-job limit (20 on GitHub Free) queue, and queue time counts
   against the 300-second budget (go-silex/unkillable-kit#590).
 
+- Partitioned App coverage parts can balance the native test files using versioned measured
+  durations. Missing or invalid weights retain native sharding; floors, isolation and the
+  per-App merged receipt stay unchanged (go-silex/unkillable-kit#542).
+
 - The `Tooling` shards of `ci` are planned from task durations re-measured on ten recent Kit runs.
   The plan's check now bounds the estimated wall time of a shard, two tasks at a time, at 210 s,
   instead of the sum of its durations. With the three-shard Kit plan, the slowest shard

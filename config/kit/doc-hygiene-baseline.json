@@ -72,7 +72,7 @@
   "docs/kit/product-consumer-contract.md": {
     "overLimitLines": 112,
     "maxLineBytes": 1657,
-    "fileBytes": 170546
+    "fileBytes": 170538
   },
   "docs/kit/standards/stack.md": {
     "overLimitLines": 51,
@@ -86,13 +86,13 @@
   },
   "docs/kit/testing/critical-path.md": {
     "overLimitLines": 92,
-    "maxLineBytes": 3787,
-    "fileBytes": 279710
+    "maxLineBytes": 3706,
+    "fileBytes": 274466
   },
   "docs/kit/testing/ops-model.md": {
     "overLimitLines": 12,
     "maxLineBytes": 1171,
-    "fileBytes": 31251
+    "fileBytes": 31189
   },
   "docs/kit/testing/ownership.md": {
     "overLimitLines": 15,

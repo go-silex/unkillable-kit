@@ -106,6 +106,40 @@ tests the old tree, and the local gate does not detect a `node_modules` out of s
 another run in progress in the same checkout, as after any lock change. A Vitest config that
 moves the cache with `fsModuleCachePath` is outside this script.
 
+### Coverage part weights
+
+Partitioned Apps can use versioned file timings to balance their CI parts
+([ADR-0023](architecture/adr/0023-ci-coverage-partitions.md)). Kit weights live in
+`config/kit/coverage-file-weights.json`; a Product may put only its declared Apps in
+`config/product/coverage-file-weights.json`. The optional JSON maps each `apps/<name>`
+to test paths relative to that App and positive durations in milliseconds.
+Each weights file is limited to 4 MiB; larger files are refused before parsing.
+
+To refresh a Product App, download every `coverage-raw-*` artifact for that App from a
+complete green run before its one-day retention expires. From the repository root, pass the
+downloaded part directories, including all parts of each run, to:
+
+```sh
+bun scripts/kit/root-gate-coverage-weights-cli.ts refresh apps/my-api /path/to/part-1 /path/to/part-2
+```
+
+The output is a JSON object for that App; merge it into the Product file without discarding
+other Apps, then commit it. The tool checks each part manifest and blob digest and uses the
+median of each file's measured execution, collection, setup and worker times across the supplied
+runs. A part manifest alone does not prove that the overall run was green: check the run verdict.
+To inspect the assignment without running tests:
+
+```sh
+bun scripts/kit/root-gate-coverage-weights-cli.ts print apps/my-api
+```
+
+The listing uses Vitest discovery. Unknown files receive 1000 ms, removed file entries are
+ignored, and stale measurements can make the parts uneven without changing test membership.
+Missing or invalid weights use native sharding; a wrong-owner or undeclared App is refused.
+Remove an App's weight entry in the same change that retires its partition declaration.
+Refresh after material test-cost changes and check the hosted parts again. The local monolithic
+run, isolation, merge floors and one receipt per App do not change.
+
 ---
 
 | What it answers                                        | Section                                                          |

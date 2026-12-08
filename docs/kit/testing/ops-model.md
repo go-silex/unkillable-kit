@@ -62,18 +62,15 @@ Root alone owns lint, typecheck, Knip, license, file-length, folder-size and
 import-boundary checks and tests under coverage floors. CI runs Core on one VM.
 Core checks Product App discovery and enrollment scripts; the [consumer contract](../product-consumer-contract.md#root-and-product-ci) defines risk tiers and floors.
 
-`--coverage-plan` and `--coverage-parts-plan` validate the full Coverage bar,
-then cover the selected bar exactly once. Only a PR that ADR-0024 D4 narrows omits
-Kit-owned workspaces; Product workspaces always run, and pushes and local runs
-retain the full bar ([ADR-0024](../architecture/adr/0024-root-single-quality-gate.md)).
+`--coverage-plan` and `--coverage-parts-plan` validate the full bar, then exactly cover the selection.
+Only PRs narrowed by ADR-0024 D4 omit Kit workspaces; Product workspaces always run.
+Pushes and local runs keep the full bar ([ADR-0024](../architecture/adr/0024-root-single-quality-gate.md)).
 
-Each unpartitioned Product App has one job; Kit-owned workspaces share ~90 s
-jobs packed by measured weight. Each runs sequentially through native Vitest
-coverage with its own isolation, floors and worker settings. A Product verdict
-requires a positive floor on a metric actually measured by the run. Each
-selected partitioned App gets a reusable workflow call: native Vitest parts,
-then its own merge and receipt. The local monolithic run is the reference
-([ADR-0023](../architecture/adr/0023-ci-coverage-partitions.md)).
+Each unpartitioned Product App has a job; Kit workspaces share ~90 s jobs packed by weight.
+Each runs native Vitest sequentially with its isolation, floors and workers. A Product verdict
+needs a positive floor on a measured metric. Each selected partitioned App gets a reusable
+workflow: parts weighted by versioned file durations or natively sharded, then its own merge and
+receipt. Local monolithic coverage is the reference ([ADR-0023](../architecture/adr/0023-ci-coverage-partitions.md)).
 
 Each workspace produces a receipt; failure keeps the group red without stopping later members. Before the next invocation clears `coverage/`, its available report tree, even after failure, moves to a workspace-qualified directory; receipts and reports stay separate.
 
