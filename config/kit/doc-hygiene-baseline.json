@@ -86,8 +86,8 @@
   },
   "docs/kit/testing/critical-path.md": {
     "overLimitLines": 92,
-    "maxLineBytes": 3787,
-    "fileBytes": 278378
+    "maxLineBytes": 3706,
+    "fileBytes": 274466
   },
   "docs/kit/testing/ops-model.md": {
     "overLimitLines": 12,
