@@ -4,6 +4,13 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+### CI
+
+- The `Tooling` shards of `ci` are planned from task durations re-measured on ten recent Kit runs.
+  The plan's check now bounds the estimated wall time of a shard, two tasks at a time, at 210 s,
+  instead of the sum of its durations. In Kit mode the slowest shard is estimated at 116 s instead
+  of 133 s. Products inherit the plan with the Kit upgrade (go-silex/unkillable-kit#586).
+
 ## unkillable-kit/v0.31.1 — 2026-12-07
 
 ### CI

@@ -22,7 +22,13 @@ import { linkModules } from './lib/fixture-modules'
 import { readKitRoster } from './lib/kit-apps'
 import { resolveTreeIdentity } from './resolve-tree-identity.ts'
 import { gateEnv, gateFlags, recipeTasks, rootGateLaunch } from './root-gate-recipe'
-import { localTogether, toolingSeconds, toolingShardTasks, wideTasks } from './root-gate-tooling'
+import {
+  localTogether,
+  together,
+  toolingSeconds,
+  toolingShardTasks,
+  wideTasks,
+} from './root-gate-tooling'
 
 const kitScripts = import.meta.dirname
 
@@ -1559,9 +1565,17 @@ function toolingDurations() {
     ],
   )
 
-  // The Kit recipe is fully measured, and its estimated slowest shard keeps a Kit-mode job, with
-  // checkout, install (about 30 s) and runner variance, within five minutes. The job timeout is
-  // eight minutes because Product-mode shards run longer (go-silex/unkillable-kit#581).
+  // A shard starts its tasks in the order listed, each as soon as one of its `together` slots is
+  // free. Its estimated wall time is when the last slot frees: never less than the sum over
+  // `together` or its longest task, and more when the tasks do not split evenly over the slots.
+  assert.equal(shardWallSeconds(['long:1', 'short:1'], wideSeconds), 100)
+  assert.equal(shardWallSeconds(['long:1', 'long:2', 'long:3'], wideSeconds), 150)
+
+  // The Kit recipe is fully measured. With its durations read `together` at a time, the estimated
+  // wall time of its slowest shard and the job's own steps (checkout, install: median 15 s, at
+  // most 88 s over the runs measured for go-silex/unkillable-kit#586) stay within five minutes:
+  // 210 + 88 <= 300. The job timeout is eight minutes because Product-mode shards run longer
+  // (go-silex/unkillable-kit#581).
   const manifest = JSON.parse(readFileSync(join(kitScripts, '../../package.json'), 'utf8'))
   const tasks = recipeTasks(manifest.scripts['validate:tooling'])
   assert.deepEqual(
@@ -1574,10 +1588,17 @@ function toolingDurations() {
     [],
     'root-gate-tooling.ts names a wide task that validate:tooling does not run',
   )
-  const loads = toolingShardTasks(tasks).map((shard) =>
-    shard.reduce((sum, task) => sum + (toolingSeconds.get(task) ?? 0), 0),
-  )
-  assert.ok(Math.max(...loads) <= 210, `estimated tooling shard loads exceed 210 s: ${loads}`)
+  const walls = toolingShardTasks(tasks).map((shard) => shardWallSeconds(shard, toolingSeconds))
+  assert.ok(Math.max(...walls) <= 210, `estimated tooling shard wall times exceed 210 s: ${walls}`)
+}
+
+function shardWallSeconds(shard: string[], seconds: ReadonlyMap<string, number>) {
+  const slots = Array<number>(together).fill(0)
+  for (const task of shard) {
+    const free = slots.indexOf(Math.min(...slots))
+    slots[free] += seconds.get(task) ?? 0
+  }
+  return Math.max(...slots)
 }
 
 function coveragePlan() {
