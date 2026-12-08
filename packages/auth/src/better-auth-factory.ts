@@ -7,7 +7,6 @@
  */
 import type { KitD1Database } from '@kit/db'
 import { drizzleAdapter } from 'better-auth/adapters/drizzle'
-import { isAPIError } from 'better-auth/api'
 // The minimal initializer leaves out Kysely and its migration runner; the factory supplies Drizzle.
 import { betterAuth } from 'better-auth/minimal'
 import { magicLink } from 'better-auth/plugins'
@@ -28,6 +27,7 @@ import type { BetterAuthTables } from './better-auth-schema'
 import { apiErrorOptions, authenticationLinkOrigins } from './better-auth-urls'
 import { authSchema, readCallOptions } from './construction/call-options'
 import { lazily, onFirstUse } from './construction/on-first-use'
+import { createSafeHandler } from './construction/safe-handler'
 import { sessionCookieName } from './cookie-name'
 import { createFirstSessionAfterHook, type FirstSessionHandler } from './first-session-hook'
 import {
@@ -42,6 +42,7 @@ import { registerLogoutD1 } from './oidc/oidc-logout-planning'
 import { createKitOrganizationPlugin } from './org-plugin'
 import { createSessionAccountGuard, InactiveSessionError } from './policy/better-auth-session-guard'
 import { createSessionGeneration } from './policy/session-generation'
+import { keepRelativeRedirectsOnOrigin, redirectTargetPolicy } from './redirect-targets'
 import { isAccountActive } from './repos/account-state'
 import { recordSessionCookie } from './request/effective-session-cookie'
 import { hashVerificationIdentifier } from './verification-identifier'
@@ -86,20 +87,6 @@ export type CreateBetterAuthOpts = {
   /** Opt-in provider composition, created by the separate @kit/auth/oidc-provider entry. */
   oidcProvider?: OidcProviderConfig
 } & AuthEmailOptions
-
-function createSafeHandler(handler: (request: Request) => Response | Promise<Response>) {
-  return async (request: Request): Promise<Response> => {
-    try {
-      const response = await handler(request)
-      if (response.status >= 500) console.error('[Better Auth] server_error_response')
-      return response
-    } catch (error) {
-      if (isAPIError(error)) throw error
-      console.error('[Better Auth] handler_exception')
-      return new Response(null, { status: 500, statusText: 'Internal Server Error' })
-    }
-  }
-}
 
 export function createBetterAuth(input: CreateBetterAuthOpts): KitBetterAuth {
   const opts = readCallOptions(input)
@@ -236,6 +223,7 @@ export function createBetterAuth(input: CreateBetterAuthOpts): KitBetterAuth {
           : {}),
       },
       plugins: [
+        redirectTargetPolicy,
         createKitOrganizationPlugin(),
         ...provider.plugins,
         ...googleRedirectOnlyPlugins(google),
@@ -271,7 +259,7 @@ export function createBetterAuth(input: CreateBetterAuthOpts): KitBetterAuth {
       },
       trustedOrigins,
     })
-    const handle = createSafeHandler(instance.handler)
+    const handle = keepRelativeRedirectsOnOrigin(createSafeHandler(instance.handler))
     instance.fetch = instance.handler = (request) =>
       provider.protectResponse?.(request, handle) ?? handle(request)
     instance.api.getSession = new Proxy(instance.api.getSession, {

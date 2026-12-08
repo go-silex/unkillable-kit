@@ -135,7 +135,7 @@ describe('createBetterAuth', () => {
       attributes: { httpOnly: true, sameSite: 'lax', path: '/', secure: true },
     })
     const ids = auth.options.plugins?.map((p: { id: string }) => p.id)
-    expect(ids).toEqual(['organization', 'magic-link'])
+    expect(ids).toEqual(['kit-redirect-targets', 'organization', 'magic-link'])
     const magic = auth.options.plugins?.find((p: { id: string }) => p.id === 'magic-link') as {
       options?: { expiresIn?: number; disableSignUp?: boolean }
     }
@@ -146,7 +146,10 @@ describe('createBetterAuth', () => {
 
   it('omits magic-link and reset send when emailPort is absent', () => {
     const auth = factory({ emailPort: undefined, emailConfig: undefined })
-    expect(auth.options.plugins?.map((p: { id: string }) => p.id)).toEqual(['organization'])
+    expect(auth.options.plugins?.map((p: { id: string }) => p.id)).toEqual([
+      'kit-redirect-targets',
+      'organization',
+    ])
     expect(auth.options.emailAndPassword?.sendResetPassword).toBeUndefined()
   })
 

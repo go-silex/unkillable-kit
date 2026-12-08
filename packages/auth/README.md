@@ -35,6 +35,18 @@ Auth or by the provider composition, surfaces on that first use: a route that ne
 instance does not fail on it. The factory requires `better-auth` and `@better-auth/core` at the same
 exact version.
 
+### Redirect targets
+
+The mount keeps redirects on trusted origins. It refuses a `callbackURL`, `errorCallbackURL`,
+`newUserCallbackURL` or `redirectTo`, in a body or a query, when a browser following the redirect
+built from it would leave the trusted origins. A relative target is judged by the URL a browser
+resolves, not by its spelling. The refusal is HTTP 403 with the code returned for an untrusted
+origin, such as `INVALID_CALLBACK_URL`. A relative `Location` the mount returns must resolve on the
+request origin; otherwise the mount answers HTTP 403 `INVALID_REDIRECT_URL` without a redirect and
+keeps the response cookies. Absolute redirects keep the trusted-origin check; the OpenID provider
+redirects only to the `redirect_uri` registered by its clients. Pass the App's own pages as
+same-origin paths or absolute URLs on a trusted origin.
+
 ## Better Auth throttle
 
 Mount the Kit throttle using the [Better Auth mount contract](../../docs/kit/product-consumer-contract.md#better-auth-mount).
