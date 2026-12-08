@@ -13,8 +13,10 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   default-ref dispatch can recover a waiting PR (go-silex/unkillable-kit#601).
 
 - Product pushes to `main` and `staging` now carry a light plan and Core proof; coverage and
-  Tooling remain selected on Ready PRs and dispatch as specified by ADR-0024. Kit pushes are
-  unchanged (go-silex/unkillable-kit#600).
+  Tooling remain selected on Ready PRs and dispatch as specified by ADR-0024. A green push `ci`
+  therefore no longer proves coverage or Tooling for the deployed SHA: direct pushes and
+  merge-only regressions can reach deployment without that proof. Kit pushes are unchanged
+  (go-silex/unkillable-kit#600).
 
 ### MCP
 
