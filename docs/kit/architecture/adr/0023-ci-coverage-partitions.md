@@ -3,7 +3,7 @@ title: 'ADR-0023 — CI coverage partitions for heavy Apps'
 status: accepted
 normative: true
 date: 2026-11-14
-amended: 2026-12-04
+amended: 2026-12-08
 axial: false
 related:
   - docs/kit/architecture/adr/0001-primary-axis-packages-compose-apps.md
@@ -15,12 +15,15 @@ related:
   - docs/kit/architecture/adr/0024-root-single-quality-gate.md
 supersedes_notes: >
   2026-12-04: Aligned declaration loading, local execution, CI job grouping, partition retirement and per-part thresholds with the coverage runner.
+  2026-12-08: Balanced part membership by versioned file durations, with native fallback and unchanged merge proof.
 summary: 'CI coverage partitions for heavy Apps; full floors apply at merge'
 ---
 
 # ADR-0023 — CI coverage partitions for heavy Apps
 
 These rules grant no merge, deployment or Product adoption admission; each keeps its own review, proof and authorization.
+On 2026-12-08 D3 was amended to use measured file durations for part assignment
+(go-silex/unkillable-kit#542); the partition limit and adoption proof remain unchanged.
 
 ## Context
 
@@ -63,9 +66,19 @@ When the topologies disagree, the local monolithic run is the reference.
 ### D3 — Parts produce RAW evidence, never a receipt
 
 `scripts/kit/root-gate.ts` dispatches the part and merge modes, and `scripts/kit/root-gate-parts.ts` implements them.
-`bun run validate:full -- --ci-coverage-part <workspace> <index>/<count> --raw <dir>` requires the declared count and runs the canonical runner invocation with only native additions:
-`--shard=<index>/<count>`, the `default` and `blob` reporters with the blob output path, and `0` for the four global thresholds.
-The App configuration is unchanged, so test membership, isolation, pool, `maxWorkers`, `include` and `exclude` are unchanged; the silent-exclusion check still applies.
+`bun run validate:full -- --ci-coverage-part <workspace> <index>/<count> --raw <dir>` requires the declared count.
+The canonical Vitest runner receives `--shard=<index>/<count>`, the `default` and `blob`
+reporters with the blob output path, and `0` for the four global thresholds.
+For an App with valid versioned weights, a Kit sequencer receives the native discovered files,
+orders them by descending weight with path ties, and assigns each to the least-loaded part,
+breaking load ties by part index. Unknown files receive 1000 ms. The same tree gives the same
+assignment locally and in CI. The Kit owns `config/kit/coverage-file-weights.json`; Products
+may supply `config/product/coverage-file-weights.json` for their own declared Apps only.
+Wrong-owner or undeclared App entries are refused; absent or invalid timing data for an App
+falls back to the native Vitest shard. Removed file weights are ignored.
+Neither weights nor the sequencer may add or remove a discovered file. The App configuration,
+isolation, pool, `maxWorkers`, `include` and `exclude` remain unchanged; the silent-exclusion
+check still applies. The merge independently proves the native file inventory.
 
 A successful part writes one blob and the exclusive-create manifest `part-<index>-<count>.json`.
 The manifest holds `version`, `kind`, `workspace`, `index`, `count`, the CI identity, `vitestVersion`, `blobSha256`, `exitCode` and `complete`.
@@ -158,7 +171,8 @@ Fixture evidence in `scripts/kit/test-coverage-order.ts`, `scripts/kit/root-gate
 ## Consequences
 
 - **Budget:** parts and merges count toward the 300-second DAG with their own queue, setup, installation, RAW transfer, merge, report, receipt and cleanup.
-  More legs mean more draws of slow VMs, and native sharding balances parts by file count, not duration.
+  Duration weighting can reduce imbalance without adding jobs, but stale or inaccurate weights,
+  per-part setup, worker scheduling and VM or queue variance can still dominate.
   No result is guaranteed under VM or queue variance.
 - **Concurrency:** each declared App replaces one coverage job with `N` parts and one merge.
   All jobs count against the account's concurrent-job limit (20 standard jobs on GitHub Free), and queued time counts against the same 300 seconds.
@@ -176,7 +190,8 @@ Fixture evidence in `scripts/kit/test-coverage-order.ts`, `scripts/kit/root-gate
 
 - A longer timeout, paid or larger runners, `isolate: false`, lowered floors or removed tests.
 - Product-declared file lists or globs per part, which could exclude tests arbitrarily.
-- A duration-balanced custom sequencer, which would tie test membership to timing data.
+- Arbitrary Product-declared membership, which could exclude tests. Duration weights affect only
+  placement of the native discovered files; D4 still refuses an incomplete or duplicated union.
 - Parts inside the existing `coverage` matrix, or the merge inside the `ci` join: both wait for the slowest unrelated leg.
 - Sentinel jobs, or skipping a nonempty producer: neither proves coverage. [ADR-0024](./0024-root-single-quality-gate.md) D5 admits an empty-plan skip on pull requests only, with a trusted recomputation at the join and push rules unchanged.
 - One parts matrix and one merge matrix shared by all Apps: every merge would wait for every App's parts.

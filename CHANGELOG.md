@@ -16,6 +16,10 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ### CI
 
+- Partitioned App coverage parts can balance the native test files using versioned measured
+  durations. Missing or invalid weights retain native sharding; floors, isolation and the
+  per-App merged receipt stay unchanged (go-silex/unkillable-kit#542).
+
 - The `Tooling` shards of `ci` are planned from task durations re-measured on ten recent Kit runs.
   The plan's check now bounds the estimated wall time of a shard, two tasks at a time, at 210 s,
   instead of the sum of its durations. In Kit mode the slowest shard is estimated at 116 s instead

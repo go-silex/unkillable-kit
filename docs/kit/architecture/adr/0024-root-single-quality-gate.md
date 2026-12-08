@@ -3,6 +3,7 @@ title: 'ADR-0024 — Root is the single quality gate for Product Apps'
 status: accepted
 normative: true
 date: 2026-11-23
+amended: 2026-12-08
 axial: false
 related:
   - docs/kit/architecture/adr/0001-primary-axis-packages-compose-apps.md
@@ -18,6 +19,8 @@ summary: 'Root is the single quality gate; Product CI builds deployment artifact
 # ADR-0024 — Root is the single quality gate for Product Apps
 
 These rules grant no merge, deployment or Product adoption admission; each keeps its own review, proof and authorization.
+On 2026-12-08 D5's Product live-input list was amended for the optional coverage file weights
+(go-silex/unkillable-kit#542).
 
 ## Context
 
@@ -108,7 +111,7 @@ Push rules are unchanged.
 
 On a Product pull request, and on a local push proven to belong to one, the Tooling lane follows the live inputs of its self-tests.
 It runs for a Kit upgrade, a symlink in either tree as in D4, a zero-edit exception covering a tooling input, any changed path outside the Product-owned paths of D4, and the Product files that self-tests read:
-App manifests, `coverage-order.txt`, `coverage-partitions.txt`, the inheritance marker, the exceptions file, the omission declaration (`config/product/omitted-kit-apps.json`) and any path a self-test names.
+App manifests, `coverage-order.txt`, `coverage-partitions.txt`, `coverage-file-weights.json`, the inheritance marker, the exceptions file, the omission declaration (`config/product/omitted-kit-apps.json`) and any path a self-test names.
 A literal path in a self-test runs it even when the self-test only writes a fixture there.
 Other Product configuration, scripts, documents and workflows do not run it.
 A base advanced past the event and uncertain context run it; CI push selection is unchanged.

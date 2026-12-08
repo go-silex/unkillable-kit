@@ -511,6 +511,7 @@ config/product/zero-edit-exceptions.json     # last-resort dual-edit exceptions
 config/product/file_exemptions.txt         # product-owned file-length caps (optional)
 config/product/coverage-order.txt         # required with Product Apps; risk tiers: "<high|medium|lower> <workspace>"
 config/product/coverage-partitions.txt    # CI coverage parts: "apps/<product>-<name> <N>", N in 2-4 (optional; ADR-0023)
+config/product/coverage-file-weights.json  # optional Product CI part timings
 .github/workflows/product-*.yml
 scripts/product/                           # product helpers; not required by kit
 apps/<product>-web/src/theme/*.css         # design token overrides
@@ -518,14 +519,12 @@ apps/<product>-web/src/theme/*.css         # design token overrides
 
 ### Root and Product CI
 
-[Root](./architecture/adr/0024-root-single-quality-gate.md) alone owns workspace
-lint, typecheck, Knip, license, file-length, folder-size and import-boundary checks
-and tests under coverage floors. Inherit Root files unchanged.
+[Root](./architecture/adr/0024-root-single-quality-gate.md) owns workspace lint, typecheck,
+Knip, license, file-length, folder-size, import boundaries and coverage tests. Inherit it unchanged.
 
-A Product App is an `apps/<name>` workspace outside the protected Kit prefixes.
-Root must discover it and its `typecheck` and `test:coverage` scripts. Use its
-directory name in `makeCoverage` with a positive floor on a measured global metric.
-Set a tier in `config/product/coverage-order.txt` and partitions as needed in
+Product Apps are `apps/<name>` outside Kit prefixes. Root must discover `typecheck` and
+`test:coverage`. Set the App directory name and a positive measured global floor in `makeCoverage`,
+its tier in `config/product/coverage-order.txt` and, if needed, its partitions in
 `config/product/coverage-partitions.txt` ([ADR-0023](./architecture/adr/0023-ci-coverage-partitions.md)).
 
 Root validates the full Coverage bar before selection. Only a PR that

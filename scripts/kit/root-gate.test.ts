@@ -21,6 +21,8 @@ import { join } from 'node:path'
 import { linkModules } from './lib/fixture-modules'
 import { readKitRoster } from './lib/kit-apps'
 import { resolveTreeIdentity } from './resolve-tree-identity.ts'
+import { weightsFromBlobs } from './root-gate-coverage-measure.ts'
+import { DEFAULT_WEIGHT, weightedParts } from './root-gate-coverage-weights.ts'
 import { gateEnv, gateFlags, recipeTasks, rootGateLaunch } from './root-gate-recipe'
 import {
   localTogether,
@@ -1966,6 +1968,26 @@ function requiredKitPartition() {
     }
   })
 }
+function weightedPartitionPlanning() {
+  const files = ['a.test.ts', 'b.test.ts', 'c.test.ts', 'd.test.ts']
+  const native = [...files].sort((a, b) => {
+    const ah = createHash('sha1').update(`/${a}`).digest('hex')
+    const bh = createHash('sha1').update(`/${b}`).digest('hex')
+    return ah < bh ? -1 : ah > bh ? 1 : 0
+  })
+  const weights = Object.fromEntries(native.map((file, i) => [file, i < 2 ? 10 : 1]))
+  const parts = weightedParts(files, 2, weights)
+  const loads = parts.map((part) => part.reduce((total, file) => total + weights[file], 0))
+  assert.deepEqual(loads, [11, 11])
+  assert.deepEqual([...parts[0], ...parts[1]].sort(), files.sort())
+  assert.equal(new Set(parts.flat()).size, files.length)
+  assert.deepEqual(weightedParts([...files].reverse(), 2, weights), parts)
+  assert.deepEqual(weightedParts(['known', 'unknown'], 2, { known: DEFAULT_WEIGHT + 1 }), [
+    ['known'],
+    ['unknown'],
+  ])
+  assert.equal(weights[native[0]] + weights[native[1]], 20, 'native shard has both heavy files')
+}
 
 function partitionVitest() {
   withFixture(`bun ${gateFlags.join(' ')} run scripts/kit/test-coverage.ts`, (fixture, env) => {
@@ -2048,6 +2070,21 @@ function partitionVitest() {
       )
       const partitionFile = join(productConfig, 'coverage-partitions.txt')
       writeFileSync(partitionFile, productApps.map((ws, i) => `${ws} ${i + 2}`).join('\n'))
+      const weightsFile = join(productConfig, 'coverage-file-weights.json')
+      writeFileSync(weightsFile, JSON.stringify({ 'apps/acme-two': { 'src/test.ts': 10 } }))
+      requireSuccess(invoke('--coverage-parts-plan'))
+      for (const [workspace, message] of [
+        ['apps/example-api', /wrong owner/],
+        ['apps/missing', /stale weights App/],
+      ] as const) {
+        writeFileSync(weightsFile, JSON.stringify({ [workspace]: { 'src/test.ts': 10 } }))
+        const result = invoke('--coverage-parts-plan')
+        assert.notEqual(result.status, 0)
+        assert.match(result.stderr, message)
+      }
+      writeFileSync(weightsFile, '{invalid JSON')
+      requireSuccess(invoke('--coverage-parts-plan'))
+      rmSync(weightsFile)
       const extendedParts = invoke('--coverage-parts-plan')
       const extendedGroups = invoke('--coverage-plan')
       requireSuccess(extendedParts)
@@ -2095,6 +2132,83 @@ function partitionVitest() {
       for (const ws of productApps) rmSync(join(fixture, ws), { recursive: true })
     }
     assertProductPlans()
+    function assertNativeEquality() {
+      const report = join(fixture, 'reference.json')
+      const native = command(app, env, 'bunx', [
+        'vitest',
+        'run',
+        '--coverage',
+        '--reporter=json',
+        `--outputFile.json=${report}`,
+      ])
+      requireSuccess(native)
+      const reference = JSON.parse(readFileSync(report, 'utf8'))
+      const summaryPath = join(fixture, 'coverage/example-api/coverage-summary.json')
+      const summary = JSON.parse(readFileSync(summaryPath, 'utf8'))
+      const weightsPath = join(fixture, 'config/kit/coverage-file-weights.json')
+      for (const [label, weights] of [
+        ['weighted', { 'src/one.test.ts': 9000 }],
+        ['invalid fallback', { 'src/one.test.ts': -1 }],
+      ] as const) {
+        writeFileSync(weightsPath, JSON.stringify({ 'apps/example-api': weights }))
+        const printed = command(fixture, env, process.execPath, [
+          'run',
+          'scripts/kit/root-gate-coverage-weights-cli.ts',
+          'print',
+          'apps/example-api',
+        ])
+        requireSuccess(printed)
+        const assignment = JSON.parse(printed.stdout)
+        assert.equal(assignment.mode, label === 'weighted' ? 'weighted' : 'native')
+        assert.deepEqual(assignment.parts.flat().sort(), ['src/one.test.ts', 'src/two.test.ts'])
+        assert.equal(new Set(assignment.parts.flat()).size, 2)
+        const rawRoot = join(fixture, label.replace(' ', '-'))
+        mkdirSync(rawRoot)
+        const replayDir = join(fixture, `${label.replace(' ', '-')}-blobs`)
+        mkdirSync(replayDir)
+        for (const i of [1, 2]) {
+          const dir = join(rawRoot, `coverage-raw-12345-1-apps__example-api-${i}-of-2`)
+          requireSuccess(invoke('--ci-coverage-part', 'apps/example-api', `${i}/2`, '--raw', dir))
+          copyFileSync(join(dir, `blob-${i}-2.json`), join(replayDir, `blob-${i}.json`))
+        }
+        const dirs = [1, 2].map((i) =>
+          join(rawRoot, `coverage-raw-12345-1-apps__example-api-${i}-of-2`),
+        )
+        const refreshed = weightsFromBlobs('apps/example-api', dirs)
+        assert.deepEqual(Object.keys(refreshed), ['src/one.test.ts', 'src/two.test.ts'])
+        assert.ok(Object.values(refreshed).every((duration) => duration > 0))
+        assert.throws(
+          () => weightsFromBlobs('apps/example-api', dirs.slice(0, 1)),
+          /incomplete part set/,
+        )
+        const receipt = join(fixture, 'root-coverage-apps__example-api.json')
+        requireSuccess(
+          invoke('--ci-coverage-merge', 'apps/example-api', '--raw', rawRoot, '--receipt', receipt),
+        )
+        assert.deepEqual(JSON.parse(readFileSync(summaryPath, 'utf8')), summary, label)
+        const replayReport = join(fixture, `${label.replace(' ', '-')}.json`)
+        requireSuccess(
+          command(app, env, 'bunx', [
+            'vitest',
+            'run',
+            '--coverage',
+            `--merge-reports=${replayDir}`,
+            '--reporter=json',
+            `--outputFile.json=${replayReport}`,
+          ]),
+        )
+        const replay = JSON.parse(readFileSync(replayReport, 'utf8'))
+        assert.equal(replay.numTotalTests, reference.numTotalTests, label)
+        assert.deepEqual(
+          replay.testResults.map((item: { name: string }) => item.name).sort(),
+          reference.testResults.map((item: { name: string }) => item.name).sort(),
+          label,
+        )
+        rmSync(receipt)
+      }
+      rmSync(weightsPath)
+    }
+    assertNativeEquality()
     const plan = invoke('--coverage-parts-plan')
     requireSuccess(plan)
     assert.deepEqual(JSON.parse(plan.stdout), [
@@ -2432,6 +2546,7 @@ coveragePlan()
 joinAdmission()
 emptyPartitionJoin()
 requiredKitPartition()
+weightedPartitionPlanning()
 partitionVitest()
 console.log('PASS full execution, plan, fail-fast and join admission guards')
 console.log('PASS coverage listing modes refused in full and Coverage group')
