@@ -4,6 +4,8 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+## unkillable-kit/v0.32.1 — 2026-12-08
+
 ### CI
 
 - Merge on Green evaluates successful completions of `CI` or `Product CI` instead of every
