@@ -2,8 +2,8 @@ import { existsSync, readFileSync, statSync } from 'node:fs'
 import { isAbsolute, posix } from 'node:path'
 import { parsePackageManifest } from './lib/jsonc-strict.ts'
 
-export const KIT_WEIGHTS = 'config/kit/coverage-file-weights.json'
-export const PRODUCT_WEIGHTS = 'config/product/coverage-file-weights.json'
+const KIT_WEIGHTS = 'config/kit/coverage-file-weights.json'
+const PRODUCT_WEIGHTS = 'config/product/coverage-file-weights.json'
 export const DEFAULT_WEIGHT = 1000
 export type Weights = Record<string, number>
 
