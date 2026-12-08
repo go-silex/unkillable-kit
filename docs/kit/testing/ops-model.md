@@ -29,14 +29,15 @@ After Biome, pre-commit restages the indexed ACMR paths as literal names using t
 
 For that proof, the authenticated `gh` API must return exactly one open PR for the destination branch, with the advertised old head SHA and ref, both repositories matching the push origin, and base `main` or `staging`. Zero or multiple PRs, API failure, observed fork, unknown or stale targets, and initial branches run the lane. This skip covers only that same-repository PR, not unobserved external PRs; CI selects independently from the actual event. The selector writes the rule behind its decision on stderr.
 
-After validating context in Product mode, a push runs inherited tooling self-tests for a
-tooling zero-edit exception or changes to Product configuration, manifests or the shared,
-unprotected `bun.lock`; a pull request, or a pre-push proven to one, follows the live inputs of
-ADR-0024 D5; uncertainty runs them. The plan puts tasks in three Kit or four Product shards by measured duration, defaults unmeasured tasks, and rejects empty shards. Each VM runs two tasks at once and fails fast without stopping siblings.
+Product pre-push runs tooling for a tooling zero-edit exception or changes to Product config,
+manifests or `bun.lock`. A PR or proven PR push follows ADR-0024 D5; uncertainty runs it.
+Plans use three Kit or four Product shards, ordered by measured duration; unmeasured tasks
+default, empty shards fail, and each VM runs two tasks at once.
 Unselected PRs skip these jobs. Kit pushes retain their existing Tooling selection and validation.
 Product pushes to `main` and `staging` skip the Tooling producer; invalid selection blocks `ci`.
-When selected, `ci` joins each shard's artifact: complete, ordered task results bound to recipe, checkout, run, attempt and runner. Kit also joins all-omitted Product receipts: Core, Coverage, parts and all four Tooling shards, one per proof VM.
-Run `bun run validate:tooling` explicitly when needed.
+Selected shards produce ordered receipts bound to recipe, checkout, run, attempt and runner.
+Kit also joins all-omitted Product receipts, one per proof VM. Run `validate:tooling` explicitly
+when needed.
 These self-tests do not replace live tree checks, Product validation or secret scanning.
 
 ### CI runtime budget
