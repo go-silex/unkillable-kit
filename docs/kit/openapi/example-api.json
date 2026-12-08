@@ -910,6 +910,16 @@
               ]
             }
           },
+          "surfaces": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "rest",
+                "mcp"
+              ]
+            }
+          },
           "createdAt": {
             "type": "number"
           },
@@ -933,6 +943,7 @@
           "organizationId",
           "name",
           "scopes",
+          "surfaces",
           "createdAt",
           "expiresAt",
           "revokedAt"
@@ -7368,6 +7379,17 @@
                         "read",
                         "write",
                         "admin"
+                      ]
+                    },
+                    "minItems": 1
+                  },
+                  "surfaces": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "rest",
+                        "mcp"
                       ]
                     },
                     "minItems": 1

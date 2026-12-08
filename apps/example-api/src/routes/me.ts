@@ -28,6 +28,10 @@ const MINT_WINDOW_MS = 60 * 60 * 1000
 const mintKeySchema = z.object({
   name: z.string().max(80).optional(),
   scopes: z.array(z.enum(['read', 'write', 'admin'])).min(1),
+  surfaces: z
+    .array(z.enum(['rest', 'mcp']))
+    .min(1)
+    .optional(),
   organizationId: z.string().min(1).optional(),
 })
 
@@ -52,6 +56,7 @@ const apiKeySchema = z
     organizationId: z.string(),
     name: z.string().nullable(),
     scopes: z.array(z.enum(['read', 'write', 'admin'])),
+    surfaces: z.array(z.enum(['rest', 'mcp'])),
     createdAt: z.number(),
     expiresAt: z.number().nullable(),
     revokedAt: z.number().nullable(),
@@ -213,6 +218,7 @@ meRoutes.openapi(
     const minted = await authService.mintApiKey(db, subject, {
       name: data.name,
       scopes: data.scopes,
+      surfaces: data.surfaces,
       organizationId,
     })
     await appendAudit(db, {
@@ -221,7 +227,7 @@ meRoutes.openapi(
       targetType: 'api_key',
       targetId: minted.id,
       orgId: minted.organizationId,
-      meta: { scopes: data.scopes },
+      meta: { scopes: data.scopes, surfaces: minted.surfaces },
       requestId: c.get('requestId'),
     })
     return c.json(

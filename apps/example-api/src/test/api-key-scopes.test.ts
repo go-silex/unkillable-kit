@@ -76,6 +76,89 @@ describe('API key scopes over HTTP', () => {
     expect((await create(['read'])).status).toBe(200)
   })
 
+  it('stores and enforces selected key surfaces while retaining legacy REST access', async () => {
+    const { app, env } = await createSeededDemoApi({ seed: { notes: true, environment: 'test' } })
+    const cookie = await loginCookie(app, env, 'staff@kit.local', TENANCY_PASSWORD)
+    const create = (surfaces?: unknown) =>
+      app.request(
+        '/api/keys',
+        {
+          method: 'POST',
+          headers: sessionHeaders(cookie),
+          body: JSON.stringify({
+            organizationId: ORG,
+            scopes: ['read'],
+            ...(surfaces === undefined ? {} : { surfaces }),
+          }),
+        },
+        env,
+      )
+    for (const invalid of [[], ['other'], ['rest', 'other'], null]) {
+      expect((await create(invalid)).status).toBe(400)
+    }
+    const minted = []
+    for (const surfaces of [undefined, ['mcp'], ['rest', 'mcp']]) {
+      const response = await create(surfaces)
+      expect(response.status).toBe(200)
+      minted.push((await response.json()) as { id: string; key: string })
+    }
+    const [rest, mcp, both] = minted
+    const get = (key: string) =>
+      app.request(`/api/orgs/${ORG}`, { headers: bearerHeaders(key) }, env)
+    expect((await get(rest.key)).status).toBe(200)
+    expect((await get(mcp.key)).status).toBe(403)
+    expect((await get(both.key)).status).toBe(200)
+    const stored = (await env.DB.prepare('SELECT scopes FROM api_keys WHERE id = ?')
+      .bind(rest.id)
+      .all()) as { results: { scopes: string }[] }
+    expect(stored.results).toEqual([{ scopes: 'read,surface:rest' }])
+    const audit = (await env.DB.prepare(
+      "SELECT target_id, meta_json FROM audit_events WHERE action = 'api_key.create'",
+    ).all()) as { results: { target_id: string; meta_json: string }[] }
+    for (const [id, surfaces] of [
+      [rest.id, ['rest']],
+      [mcp.id, ['mcp']],
+      [both.id, ['rest', 'mcp']],
+    ] as const) {
+      const event = audit.results.find((row) => row.target_id === id)
+      expect(event).toBeDefined()
+      expect(JSON.parse(event?.meta_json ?? 'null')).toEqual({ scopes: ['read'], surfaces })
+    }
+
+    const legacy = generateApiKey()
+    await env.DB.prepare(`INSERT INTO api_keys
+      (id, key_hash, key_prefix, subject, organization_id, scopes, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?)`)
+      .bind(
+        'legacy-surface',
+        await hashApiKey(legacy),
+        apiKeyPrefix(legacy),
+        'user_staff',
+        ORG,
+        'read',
+        1,
+      )
+      .run()
+    expect((await get(legacy)).status).toBe(200)
+    const response = await app.request('/api/keys', { headers: sessionHeaders(cookie) }, env)
+    expect(response.status).toBe(200)
+    const { keys } = (await response.json()) as {
+      keys: { id: string; scopes: string[]; surfaces: string[] }[]
+    }
+    for (const [id, surfaces] of [
+      [rest.id, ['rest']],
+      [mcp.id, ['mcp']],
+      [both.id, ['rest', 'mcp']],
+      ['legacy-surface', ['rest']],
+    ] as const) {
+      expect(keys.find((key) => key.id === id)).toMatchObject({ scopes: ['read'], surfaces })
+    }
+    const keyList = await app.request('/api/keys', { headers: bearerHeaders(rest.key) }, env)
+    expect(keyList.status).toBe(200)
+    const keyBody = (await keyList.json()) as { keys: { id: string; surfaces: string[] }[] }
+    expect(keyBody.keys.find((key) => key.id === rest.id)?.surfaces).toEqual(['rest'])
+  })
+
   it('enforces independent read, write and admin scopes and organization binding', async () => {
     const { app, env, db } = await createSeededDemoApi({
       seed: { notes: true, environment: 'test' },

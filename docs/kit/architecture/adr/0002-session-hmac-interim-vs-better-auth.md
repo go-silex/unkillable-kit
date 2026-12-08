@@ -3,7 +3,7 @@ title: 'ADR-0002 — SessionPort: Better Auth only + Bearer sk_ dual-path'
 status: accepted
 normative: true
 date: 2026-07-12
-amended: 2026-11-21
+amended: 2026-12-08
 axial: false
 supersedes_notes: >
   2026-07-15: Better Auth first-class via AUTH_SESSION_ADAPTER.
@@ -22,6 +22,8 @@ supersedes_notes: >
   2026-11-09: verification identifiers, password-reset session revocation and
   the retained magic-link GET residual — Roxabi/roxabi-boilerplate-cf#395.
   2026-11-21: body trimmed to decisions, rationale and limits; implementation detail now lives only in the cited code and tests. No decision changed.
+  2026-12-08: the hosted MCP anti-pattern defers to the ADR-0015 D1 opt-in key
+  route; an `sk_` is still never an OAuth token (go-silex/unkillable-kit#596).
 related:
   - docs/kit/architecture/adr/0003-multi-tenant-rbac-modules.md
   - docs/kit/architecture/adr/0015-mcp-remote-oauth-worker.md
@@ -155,8 +157,9 @@ See the [Better Auth mount contract](../../product-consumer-contract.md#better-a
 - Storing session tokens in SPA localStorage or forking session crypto per app.
 - Inferring auth from secrets or hardcoding the cookie name outside its shared helper.
 - Using `hashApiKey` for user passwords.
-- Claiming lookup-path constant-time behavior or treating a Better Auth cookie
-  or `sk_` as the hosted MCP Bearer (ADR-0015).
+- Claiming lookup-path constant-time behavior, treating a Better Auth cookie as
+  the hosted MCP Bearer, or using an `sk_` on hosted MCP outside the ADR-0015
+  D1 opt-in key route (`/mcp-key`) or as an OAuth token.
 
 ## Related
 

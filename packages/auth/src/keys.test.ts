@@ -32,8 +32,15 @@ describe('api keys', () => {
 
   it('parses Bearer header', () => {
     expect(parseBearer('Bearer sk_abc')).toBe('sk_abc')
+    expect(parseBearer(' bearer \t sk_abc  ')).toBe('sk_abc')
+    expect(parseBearer('Bearer a b')).toBe('a b')
+    expect(parseBearer('Bearer  ')).toBeNull()
     expect(parseBearer(null)).toBeNull()
     expect(parseBearer('Basic x')).toBeNull()
+  })
+
+  it('parses in linear time when the token cannot match', () => {
+    expect(parseBearer(`Bearer${'\t'.repeat(200_000)}x\ny`)).toBeNull()
   })
 })
 

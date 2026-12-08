@@ -4,6 +4,17 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+### MCP
+
+- Hosted MCP can serve Organization-bound API keys as Bearer credentials on a dedicated, opt-in
+  `/mcp-key` route, through guarded App dispatch; `/mcp` stays OAuth-only
+  (go-silex/unkillable-kit#596).
+
+### Auth
+
+- API keys can be restricted to REST, MCP or both; existing keys remain REST-only. The Example
+  API mint accepts optional `surfaces`, defaulting to REST (go-silex/unkillable-kit#596).
+
 ## unkillable-kit/v0.32.0 — 2026-12-08
 
 ### Auth

@@ -45,7 +45,8 @@ export function apiKeyPrefix(plaintext: string): string {
 
 export function parseBearer(header: string | null | undefined): string | null {
   if (!header) return null
-  const m = /^Bearer\s+(.+)$/i.exec(header.trim())
+  // The token starts at its first non-space character, so the match cannot backtrack (linear time).
+  const m = /^Bearer\s+(\S.*)$/i.exec(header.trim())
   return m?.[1]?.trim() || null
 }
 

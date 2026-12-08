@@ -1,7 +1,7 @@
 import type { KitD1Database, KitD1Statement } from '@kit/db'
 import { apiKeyPrefix, hasApiKeyFormat, parseBearer, verifyApiKey } from '../keys'
 import type { PlatformRole } from '../org-roles'
-import { parseApiKeyScopes } from '../require-auth'
+import { parseApiKeyScopes, parseApiKeySurfaces } from '../require-auth'
 import { type SessionCookieInput, verifySessionCookie } from './cookie'
 import {
   type Delegation,
@@ -124,11 +124,13 @@ async function identifyKey(
   if (!/^[0-9a-f]{64}$/i.test(hash)) throw unavailable()
   if (!(bearer && (await verifyApiKey(bearer, hash)))) return null
   if (row.key_expiry !== null && integer(row.key_expiry) <= now) return null
+  const stored = text(row.key_scopes)
   return Object.freeze({
     method: 'api_key',
     subject,
     organizationId: identifier(row.key_org),
-    scopes: Object.freeze(parseApiKeyScopes(text(row.key_scopes))),
+    scopes: Object.freeze(parseApiKeyScopes(stored)),
+    surfaces: Object.freeze(parseApiKeySurfaces(stored)),
   })
 }
 

@@ -17,8 +17,8 @@ type AuthorizationCode = { clientId: string; verifier: string; code: string }
 
 type AccountState = 'active' | 'disabled' | 'missing' | 'unavailable'
 
-function admissionDb() {
-  const fixture = createAuthFixture(USER)
+function admissionDb(user: string) {
+  const fixture = createAuthFixture(user)
   const { db, sqlite } = fixture
   let unavailable = false
   let unreadable = false
@@ -47,11 +47,11 @@ function admissionDb() {
     setAccountState(state: AccountState) {
       unavailable = state === 'unavailable'
       if (state === 'missing') {
-        sqlite.prepare('DELETE FROM user WHERE id = ?').run(USER)
+        sqlite.prepare('DELETE FROM user WHERE id = ?').run(user)
       } else if (!unavailable) {
         sqlite
           .prepare('UPDATE user SET disabled = ? WHERE id = ?')
-          .run(Number(state === 'disabled'), USER)
+          .run(Number(state === 'disabled'), user)
       }
     },
   }
@@ -81,10 +81,11 @@ export async function authorizeUrl(clientId: string): Promise<URL> {
 
 export function fixture(
   admission?: Admission,
-  composition?: Pick<Options, 'app' | 'authorization' | 'register'>,
+  composition?: Pick<Options, 'app' | 'authorization' | 'register' | 'apiKeyBearer'>,
+  user = USER,
 ) {
   const kv = new MemoryKv()
-  const auth = admissionDb()
+  const auth = admissionDb(user)
   const env: HostedMcpEnv = {
     OAUTH_KV: kv as unknown as KVNamespace,
     DB: auth.budget.db as unknown as D1Database,
@@ -94,7 +95,7 @@ export function fixture(
   let executed = 0
   const options: HostedMcpWorkerOptions<HostedMcpEnv> = {
     name: 'admission-test',
-    identityPort: { resolve: async () => auth.attest({ userId: USER, email: 'demo@kit.local' }) },
+    identityPort: { resolve: async () => auth.attest({ userId: user, email: 'demo@kit.local' }) },
     apiBaseUrl: () => 'http://127.0.0.1:8787',
     consent: { mode: 'demo-loopback', email: 'demo@kit.local' },
     ...composition,
@@ -105,7 +106,7 @@ export function fixture(
         description: 'test tool',
         execute: async () => {
           executed++
-          return USER
+          return user
         },
       })
       composition?.register(server, call)
@@ -154,7 +155,7 @@ export function fixture(
       const request = await helpers.parseAuthRequest(new Request(url))
       const result = await helpers.completeAuthorization({
         request,
-        userId: USER,
+        userId: user,
         scope: ['mcp'],
         metadata: {},
         props,

@@ -404,6 +404,23 @@ describe('request authorization core', () => {
     expect(handler).toHaveBeenCalledTimes(1)
   })
 
+  it('refuses MCP-only keys before scope policy and admits REST and legacy keys', async () => {
+    const keyScope = vi.fn(() => true)
+    const f = setup({ keyScope })
+    const { headers } = await f.apiKey()
+    f.app.get('/resource', f.authorization.requireAuth, (c) => c.text('entered'))
+    const request = () => f.app.request('/resource', { headers })
+
+    f.sqlite.exec("UPDATE api_keys SET scopes='read,surface:mcp'")
+    expect((await request()).status).toBe(403)
+    expect(keyScope).not.toHaveBeenCalled()
+    f.sqlite.exec("UPDATE api_keys SET scopes='read,surface:rest,surface:mcp'")
+    expect((await request()).status).toBe(200)
+    expect(keyScope).toHaveBeenCalled()
+    f.sqlite.exec("UPDATE api_keys SET scopes='read'")
+    expect((await request()).status).toBe(200)
+  })
+
   it('judges key scope at each guard but not for session-only checks', async () => {
     const keyScope = vi.fn(() => false)
     const f = setup({ keyScope })

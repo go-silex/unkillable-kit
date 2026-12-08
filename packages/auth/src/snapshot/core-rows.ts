@@ -9,7 +9,7 @@ import {
   type PlatformRole,
 } from '../org-roles'
 import type { ImpersonationSession } from '../repos/impersonation'
-import type { ApiKeyScope, SessionAuthIdentity } from '../require-auth'
+import type { ApiKeyScope, ApiKeySurface, SessionAuthIdentity } from '../require-auth'
 
 export type Profile = Readonly<{ name: string; email: string }>
 export type ImpersonationPermissions = Readonly<{ read: boolean; write: boolean }>
@@ -32,6 +32,7 @@ export type Identity =
       subject: string
       organizationId: string
       scopes: readonly ApiKeyScope[]
+      surfaces: readonly ApiKeySurface[]
     }>
 
 export type Organization = Readonly<{

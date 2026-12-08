@@ -1,9 +1,12 @@
 import {
   type ApiKeyScope,
+  type ApiKeySurface,
   apiKeyPrefix,
+  encodeApiKeyScopes,
   generateApiKey,
   hashApiKey,
   parseApiKeyScopes,
+  parseApiKeySurfaces,
 } from '@kit/auth'
 import * as keysRepo from '@kit/auth/repos/keys'
 import { AppError } from '@kit/core'
@@ -13,11 +16,16 @@ import { DEMO_EMAIL, DEMO_EMAIL_B, DEMO_PASSWORD, DEMO_PASSWORD_B } from '../see
 
 type Db = DrizzleD1Database<typeof schema>
 
+// The Example's default for new keys; a Product picks its own. REST-only preserves today's
+// behavior and gives no MCP access.
+const NEW_KEY_SURFACES: readonly ApiKeySurface[] = ['rest']
+
 export async function mintApiKey(
   db: Db,
   subject: string,
   opts: {
     scopes: ApiKeyScope[]
+    surfaces?: readonly ApiKeySurface[]
     name?: string
     expiresAt?: number | null
     ttlMs?: number
@@ -31,7 +39,13 @@ export async function mintApiKey(
      */
     organizationId?: string | null
   },
-): Promise<{ id: string; key: string; keyPrefix: string; organizationId: string }> {
+): Promise<{
+  id: string
+  key: string
+  keyPrefix: string
+  organizationId: string
+  surfaces: ApiKeySurface[]
+}> {
   if (
     !Array.isArray(opts?.scopes) ||
     opts.scopes.length === 0 ||
@@ -41,6 +55,17 @@ export async function mintApiKey(
       scopes: ['At least one valid scope is required'],
     })
   }
+  const surfaces = opts.surfaces ?? NEW_KEY_SURFACES
+  if (
+    !Array.isArray(surfaces) ||
+    surfaces.length === 0 ||
+    surfaces.some((surface) => surface !== 'rest' && surface !== 'mcp')
+  ) {
+    throw AppError.fieldErrors('surfaces must contain at least one valid surface', {
+      surfaces: ['At least one valid surface is required'],
+    })
+  }
+  const effectiveSurfaces = [...new Set(surfaces)]
   const organizationId = opts?.organizationId
   if (!organizationId) {
     throw AppError.fieldErrors('organizationId is required to mint an API key', {
@@ -65,18 +90,22 @@ export async function mintApiKey(
     keyPrefix,
     subject,
     organizationId,
-    scopes: opts.scopes.join(','),
+    scopes: encodeApiKeyScopes(opts.scopes, effectiveSurfaces),
     name: opts?.name ?? null,
     createdAt,
     expiresAt,
   })
-  return { id, key, keyPrefix, organizationId }
+  return { id, key, keyPrefix, organizationId, surfaces: effectiveSurfaces }
 }
 
 /** Session path: all keys for subject (no org filter). */
 export async function listApiKeysForSubject(db: Db, subject: string) {
   const keys = await keysRepo.listApiKeysForSubject(db, subject)
-  return keys.map((key) => ({ ...key, scopes: parseApiKeyScopes(key.scopes) }))
+  return keys.map((key) => ({
+    ...key,
+    scopes: parseApiKeyScopes(key.scopes),
+    surfaces: parseApiKeySurfaces(key.scopes),
+  }))
 }
 
 /**
@@ -87,7 +116,11 @@ export async function listApiKeysForSubject(db: Db, subject: string) {
  */
 export async function listApiKeysForOrg(db: Db, subject: string, organizationId: string) {
   const keys = await keysRepo.listApiKeysForOrg(db, subject, organizationId)
-  return keys.map((key) => ({ ...key, scopes: parseApiKeyScopes(key.scopes) }))
+  return keys.map((key) => ({
+    ...key,
+    scopes: parseApiKeyScopes(key.scopes),
+    surfaces: parseApiKeySurfaces(key.scopes),
+  }))
 }
 
 export async function revokeApiKey(db: Db, id: string, subject: string): Promise<void> {

@@ -30,7 +30,7 @@ const META_ALLOW: Record<string, Record<string, true>> = {
   'platform_role.set': { role: true },
   'membership.add': { role: true },
   first_login: { method: true },
-  'api_key.create': { scopes: true },
+  'api_key.create': { scopes: true, surfaces: true },
   'invite.accept': { invitationId: true },
   'task.create': { boardKey: true, stageId: true },
   'task.update': { boardKey: true, stageId: true },

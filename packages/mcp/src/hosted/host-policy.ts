@@ -11,6 +11,8 @@ export const AUTHORIZE_PATH = '/authorize'
 export const TOKEN_PATH = '/token'
 export const REGISTER_PATH = '/register'
 export const MCP_PATH = '/mcp'
+/** The opt-in key route (ADR-0015 D1); `isReservedPath` keeps it with the shell like `/mcp`. */
+export const MCP_KEY_PATH = '/mcp-key'
 
 const RESERVED_EXACT = new Set([AUTHORIZE_PATH, TOKEN_PATH, REGISTER_PATH])
 

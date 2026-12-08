@@ -1,7 +1,7 @@
 import { type OAuthHelpers, OAuthProvider } from '@cloudflare/workers-oauth-provider'
 import { createHostedDispatch, type HostedDispatchOptions } from '@kit/auth/hosted-dispatch'
 import { authorizeHostedPrincipal } from '@kit/auth/snapshot'
-import type { McpIdentity } from '../identity'
+import type { HostedMcpIdentity, McpIdentity } from '../identity'
 import { accountAdmission } from './account-admission'
 import { handleAuthorize } from './authorize'
 import type { HostedMcpWorkerOptions } from './create-worker'
@@ -17,6 +17,7 @@ import {
   TOKEN_PATH,
 } from './host-policy'
 import { normalizeIdentity } from './identity-props'
+import { admitKeyLane, isKeyRoute } from './key-lane'
 import type { ResolvedConsentPresentation } from './presentation'
 import { type GrantPrincipal, runGrantAdmission, tokenAdmission } from './token-admission'
 
@@ -27,6 +28,7 @@ type HostedShellSettings<Env extends HostedMcpEnv, AppEnv extends { Bindings: En
 > & {
   consent: ConsentPolicy
   consentPresentation: ResolvedConsentPresentation | undefined
+  apiKeyBearer: boolean
 }
 
 /**
@@ -117,14 +119,22 @@ export function createHostedShell<Env extends HostedMcpEnv, AppEnv extends { Bin
   opts: HostedMcpWorkerOptions<Env, AppEnv>,
   settings: HostedShellSettings<Env, AppEnv>,
 ): HostedShell<Env> {
-  const { app, authorization, consent, consentPresentation, grantAdmission, register } = settings
+  const {
+    app,
+    authorization,
+    apiKeyBearer,
+    consent,
+    consentPresentation,
+    grantAdmission,
+    register,
+  } = settings
   const tokenExchangeCallback = tokenAdmission(grantAdmission)
 
   async function serveMcp(
     request: Request,
     env: Env,
     ctx: ExecutionContext,
-    identity: McpIdentity,
+    identity: HostedMcpIdentity,
     admission: HostedDispatchOptions<AppEnv>['admission'],
   ) {
     const server = new HostedEdgeFastMCP({
@@ -186,6 +196,13 @@ export function createHostedShell<Env extends HostedMcpEnv, AppEnv extends { Bin
     },
   }
 
+  /** Serves tools under an admitted key's identity; never an OAuth grant or token. */
+  async function serveKey(request: Request, env: Env, ctx: ExecutionContext) {
+    const lane = await admitKeyLane(request, env.DB)
+    if (!lane.admitted) return lane.response
+    return serveMcp(lane.request, stripOauthHelper(env), ctx, lane.identity, lane.admission)
+  }
+
   // Only reserved paths reach the provider, so whatever it does not answer itself stays here.
   const defaultHandlerFor = ({ identityPort, apiBaseUrl }: ShellArrival<Env>) => ({
     fetch(request: Request, env: Env) {
@@ -213,8 +230,9 @@ export function createHostedShell<Env extends HostedMcpEnv, AppEnv extends { Bin
 
   return {
     fetch(request, env, ctx, arrival) {
-      const { origin, registration, refreshTokenTTL } = arrival
       const url = new URL(request.url)
+      if (apiKeyBearer && isKeyRoute(url)) return serveKey(request, env, ctx)
+      const { origin, registration, refreshTokenTTL } = arrival
       const isTokenRequest = url.pathname === TOKEN_PATH
       let admittedExchange = false
       const provider = new OAuthProvider<Env>({

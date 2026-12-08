@@ -106,6 +106,13 @@ such as invitations and welcome e-mails do not use this hook.
 
 New keys must explicitly store a comma-separated selection of `read`, `write` and `admin` in `scopes`. The scopes are independent: `admin` does not imply `read` or `write`. The migration backfills existing keys with all three scopes. Malformed stored scope strings grant no scopes.
 
+Each key also has `rest`, `mcp`, or both surfaces, distinct from its scopes. They are stored in the
+same `scopes` column as `surface:rest` and `surface:mcp` entries, for example
+`read,write,surface:mcp`. A legacy value without surface entries allows REST only; a key without
+`rest` receives `403` on REST routes. Use `encodeApiKeyScopes(scopes, surfaces)` when issuing keys
+and `parseApiKeyScopes` / `parseApiKeySurfaces` to read them, from `@kit/auth`. The Product chooses
+the default surfaces for new keys; hosted MCP key admission is separately opt-in.
+
 Configure `createRequestAuthorization` with `db`, `auth`, and an optional synchronous
 `keyScope({ method, path }, scopes)` allowlist. Without the hook, all API keys are denied.
 Kit consults it for every matched terminal registration before any identity is projected.
