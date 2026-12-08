@@ -11,70 +11,71 @@ import type { Outcome } from './root-gate-tasks'
 const count = 3
 // Tasks of one shard that run together. Measured on two- and four-CPU runners: two shortens
 // every shard, four does not shorten the longest one (go-silex/unkillable-kit#233).
-const together = 2
+export const together = 2
 // Tasks of a local run of the lane that go together, in recipe order. Measured beside
 // `validate:full`, as pre-push runs it from eight logical CPUs, on a workstation of 24 and
 // pinned to 8 and to 4 of them: with four the lane ends before `validate:full` in all three
 // cases, and six, measured on 24 and on 8, does not shorten the push
 // (go-silex/unkillable-kit#248).
 export const localTogether = 4
-// Median passing duration of each tooling task over six hosted Kit runs with two tasks at a
-// time, in the shard plan before this one (go-silex/unkillable-kit#235): the median of samples
-// rounded to a tenth of a second, then rounded to whole seconds, at least 1. The four files of
-// the former `test:root-gate` are timed from the timestamps of its log. The duration of a task
+// Median passing duration of each tooling task over ten hosted Kit runs of `ci` on `main`, in the
+// shard plan before this one (go-silex/unkillable-kit#586): the median of samples rounded to a
+// tenth of a second, then rounded to whole seconds, at least 1. A shard runs `together` tasks at a
+// time and a duration includes the time a task shared with another, so a shard takes at least the
+// sum of its durations over `together`: with two at a time, each of the 30 shards measured took
+// about half that sum (0.497 to 0.508, read from the log timestamps). The duration of a task
 // depends on what runs beside it, so a duration read in one plan is an estimate in another.
-// Product runners are not measured.
+// Product-mode runs take longer and are not used.
 // Re-measure when a task changes cost: CI logs carry one `root-gate:task` record per task.
-// Bun ports from go-silex/unkillable-kit#306 use the median of three local passing runs.
 export const toolingSeconds: ReadonlyMap<string, number> = new Map([
-  ['test:root-gate', 32], // Local median after integrating go-silex/unkillable-kit#319: 32.217 s.
-  ['test:release-prepare', 54],
-  ['test:create-product-preflight', 20],
-  ['test:root-gate-better-auth:issuers', 36],
-  ['test:root-gate-better-auth:resolution', 35],
-  ['test:kit-schema-sync', 3],
-  ['test:root-gate-better-auth:cookies', 27],
-  ['test:dogfood-zero-edit', 8],
-  ['test:tsconfig-orphans', 35],
-  ['test:root-gate-better-auth:enrollment', 19],
-  ['test:kit-upgrade', 7],
-  ['test:bar-ssot', 14],
-  ['test:promote-deploy', 6],
-  ['test:product-root-gate', 15],
-  ['test:ci-join-no-node', 11], // Local median of three runs: 11.46 s, rounded as above.
-  ['test:doc-hygiene', 6],
-  ['test:lock-ranges', 14],
-  ['test:typecheck-gate', 3],
-  ['test:stack-contract', 2],
-  ['test:trufflehog-pin', 5],
-  ['test:migrations-contract', 7],
+  ['test:root-gate', 79],
+  ['test:release-prepare', 62],
+  ['test:create-product-preflight', 40],
+  ['test:root-gate-better-auth:issuers', 79],
+  ['test:root-gate-better-auth:resolution', 28],
+  ['test:kit-schema-sync', 4],
+  ['test:root-gate-better-auth:cookies', 26],
+  ['test:dogfood-zero-edit', 38],
+  ['test:tsconfig-orphans', 60],
+  ['test:root-gate-better-auth:enrollment', 29],
+  ['test:kit-upgrade', 47],
+  ['test:bar-ssot', 18],
+  ['test:promote-deploy', 13],
+  ['test:product-root-gate', 20],
+  ['test:ci-join-no-node', 19],
+  ['test:doc-hygiene', 17],
+  ['test:lock-ranges', 7],
+  ['test:typecheck-gate', 6],
+  ['test:stack-contract', 5],
+  ['test:trufflehog-pin', 7],
+  ['test:migrations-contract', 6],
   ['test:migration-prefixes', 1],
   ['test:falsify', 2],
   ['test:knip-config', 5],
-  ['test:tooling-selector', 5],
-  ['test:extract-dry-run', 3],
-  ['test:deploy-verify', 3],
+  ['test:tooling-selector', 11],
+  ['test:extract-dry-run', 18],
+  ['test:deploy-verify', 1],
   ['test:production-alerts', 1],
-  ['test:e2e-ci-runner', 3], // Local median of five runs: 2.90 s, rounded as above.
-  ['test:import-boundary', 1],
-  ['test:file-length', 2],
-  ['test:pin-staging', 2], // Local median of three runs, rounded as above; no hosted samples yet.
-  ['test:coverage-order', 2], // Local median of three runs: 1.52 s, rounded as above.
+  ['test:e2e-ci-runner', 2],
+  ['test:import-boundary', 3],
+  ['test:file-length', 3],
+  ['test:pin-staging', 3],
+  ['test:coverage-order', 2],
   ['test:ts-major', 1],
   ['test:dependabot-alert-slack', 1],
-  ['test:merge-gate', 1],
+  ['test:merge-gate', 4],
   ['test:deny-upstream', 1],
-  ['test:lefthook-deletes', 1],
-  ['test:worktree-hooks', 1], // Local median of three runs, rounded as above; no hosted samples yet.
-  ['test:vitest-cache', 3], // Local median of three runs: 3.38 s, rounded as above.
+  ['test:lefthook-deletes', 2],
+  ['test:worktree-hooks', 1],
+  ['test:vitest-cache', 4],
   ['test:hermetic-git', 1],
   ['test:self-test-runner', 1],
   ['test:folder-size', 1],
   ['test:ci-preflight', 1],
-  ['test:root-gate-ci-context', 1],
-  ['test:wrangler-migrations', 1],
-  ['test:cf-builds', 1],
-  ['test:debt', 3],
+  ['test:root-gate-ci-context', 4],
+  ['test:wrangler-migrations', 2],
+  ['test:cf-builds', 2],
+  ['test:debt', 1],
   ['test:bun-version', 1],
   ['test:release-age-excludes', 1],
   ['test:lock-provenance', 1],

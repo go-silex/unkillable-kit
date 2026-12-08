@@ -4,6 +4,8 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+<<<<<<< HEAD
+
 ### Auth
 
 - **Product action:** Check that the App passes its own pages, including the OpenID `loginPage`
@@ -13,6 +15,14 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   with HTTP 403 and the code returned for an untrusted origin. It answers HTTP 403
   `INVALID_REDIRECT_URL` instead of a relative redirect that would resolve on another origin
   (go-silex/unkillable-kit#585).
+  =======
+### CI
+
+- The `Tooling` shards of `ci` are planned from task durations re-measured on ten recent Kit runs.
+  The plan's check now bounds the estimated wall time of a shard, two tasks at a time, at 210 s,
+  instead of the sum of its durations. In Kit mode the slowest shard is estimated at 116 s instead
+  of 133 s. Products inherit the plan with the Kit upgrade (go-silex/unkillable-kit#586).
+> > > > > > > origin/main
 
 ## unkillable-kit/v0.31.1 — 2026-12-07
 
