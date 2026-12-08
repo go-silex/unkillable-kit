@@ -12,6 +12,7 @@ import {
   openSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -21,6 +22,8 @@ import { join } from 'node:path'
 import { linkModules } from './lib/fixture-modules'
 import { readKitRoster } from './lib/kit-apps'
 import { resolveTreeIdentity } from './resolve-tree-identity.ts'
+import { weightsFromBlobs } from './root-gate-coverage-measure.ts'
+import { DEFAULT_WEIGHT, weightedParts } from './root-gate-coverage-weights.ts'
 import { gateEnv, gateFlags, recipeTasks, rootGateLaunch } from './root-gate-recipe'
 import {
   localTogether,
@@ -1966,6 +1969,27 @@ function requiredKitPartition() {
     }
   })
 }
+function weightedPartitionPlanning() {
+  const files = ['a.test.ts', 'b.test.ts', 'c.test.ts', 'd.test.ts']
+  const native = [...files].sort((a, b) => {
+    const ah = createHash('sha1').update(`/${a}`).digest('hex')
+    const bh = createHash('sha1').update(`/${b}`).digest('hex')
+    return ah < bh ? -1 : ah > bh ? 1 : 0
+  })
+  const weights = Object.fromEntries(native.map((file, i) => [file, i < 2 ? 10 : 1]))
+  const parts = weightedParts(files, 2, weights)
+  const loads = parts.map((part) => part.reduce((total, file) => total + weights[file], 0))
+  assert.deepEqual(loads, [11, 11])
+  assert.deepEqual([...parts[0], ...parts[1]].sort(), files.sort())
+  assert.equal(new Set(parts.flat()).size, files.length)
+  assert.deepEqual(weightedParts([...files].reverse(), 2, weights), parts)
+  assert.deepEqual(weightedParts([...files, files[0]], 2, weights), parts)
+  assert.deepEqual(weightedParts(['known', 'unknown'], 2, { known: DEFAULT_WEIGHT + 1 }), [
+    ['known'],
+    ['unknown'],
+  ])
+  assert.equal(weights[native[0]] + weights[native[1]], 20, 'native shard has both heavy files')
+}
 
 function partitionVitest() {
   withFixture(`bun ${gateFlags.join(' ')} run scripts/kit/test-coverage.ts`, (fixture, env) => {
@@ -2001,9 +2025,9 @@ function partitionVitest() {
     linkModules(join(kitScripts, '../../packages/core/node_modules'), join(app, 'node_modules'))
     writeFileSync(
       join(app, 'vitest.config.ts'),
-      `import { defineConfig } from 'vitest/config'\nexport default defineConfig({ test: { coverage: { provider: 'v8', include: ['src/*.ts'], exclude: ['src/*.test.ts'], reportsDirectory: '../../coverage/example-api', reporter: ['json-summary'], reportOnFailure: true, thresholds: { lines: 90, functions: 90, branches: 90, statements: 90 } } } })\n`,
+      `import { defineConfig } from 'vitest/config'\nimport { writeFileSync } from 'node:fs'\nimport { basename } from 'node:path'\nexport default defineConfig({ plugins: [{ name: 'capture-sequencer', configureVitest({ vitest }) { const seq = vitest.getSequencer(); const sort = seq.sort.bind(seq); seq.sort = async (files) => { const result = await sort(files); if (process.env.ORDER_TRACE) writeFileSync(process.env.ORDER_TRACE, seq.constructor.name + '\\n' + result.map((file) => basename(file.moduleId)).join('\\n')); return result } } }], test: { coverage: { provider: 'v8', include: ['src/*.ts'], exclude: ['src/*.test.ts'], reportsDirectory: '../../coverage/example-api', reporter: ['json-summary'], reportOnFailure: true, thresholds: { lines: 90, functions: 90, branches: 90, statements: 90 } }, fileParallelism: false, sequence: { shuffle: { files: true }, seed: 1 } } })\n`,
     )
-    for (const name of ['one', 'two']) {
+    for (const name of ['one', 'two', 'three', 'four']) {
       writeFileSync(join(app, `src/${name}.ts`), `export function ${name}() { return '${name}' }\n`)
       writeFileSync(
         join(app, `src/${name}.test.ts`),
@@ -2048,6 +2072,25 @@ function partitionVitest() {
       )
       const partitionFile = join(productConfig, 'coverage-partitions.txt')
       writeFileSync(partitionFile, productApps.map((ws, i) => `${ws} ${i + 2}`).join('\n'))
+      const weightsFile = join(productConfig, 'coverage-file-weights.json')
+      writeFileSync(weightsFile, JSON.stringify({ 'apps/acme-two': { 'src/test.ts': 10 } }))
+      requireSuccess(invoke('--coverage-parts-plan'))
+      for (const [workspace, message] of [
+        ['apps/example-api', /wrong owner/],
+        ['apps/missing', /stale weights App/],
+      ] as const) {
+        writeFileSync(weightsFile, JSON.stringify({ [workspace]: { 'src/test.ts': 10 } }))
+        const result = invoke('--coverage-parts-plan')
+        assert.notEqual(result.status, 0)
+        assert.match(result.stderr, message)
+      }
+      writeFileSync(weightsFile, '{invalid JSON')
+      requireSuccess(invoke('--coverage-parts-plan'))
+      writeFileSync(weightsFile, ' '.repeat(4 * 1024 * 1024 + 1))
+      const tooLarge = invoke('--coverage-parts-plan')
+      assert.notEqual(tooLarge.status, 0)
+      assert.match(tooLarge.stderr, /weights file exceeds 4 MiB/)
+      rmSync(weightsFile)
       const extendedParts = invoke('--coverage-parts-plan')
       const extendedGroups = invoke('--coverage-plan')
       requireSuccess(extendedParts)
@@ -2083,6 +2126,11 @@ function partitionVitest() {
       const retired = productApps[0]
       const remaining = productApps.slice(1).map((ws, i) => `${ws} ${i + 3}`)
       writeFileSync(partitionFile, remaining.join('\n'))
+      writeFileSync(weightsFile, JSON.stringify({ [retired]: { 'src/test.ts': 10 } }))
+      const stale = invoke('--coverage-plan')
+      assert.notEqual(stale.status, 0)
+      assert.match(stale.stderr, /remove its entry.*when removing its partition declaration/)
+      rmSync(weightsFile)
       const retiredGroups = invoke('--coverage-plan')
       requireSuccess(retiredGroups)
       const groups = JSON.parse(retiredGroups.stdout) as { id: string; workspaces: string[] }[]
@@ -2095,6 +2143,145 @@ function partitionVitest() {
       for (const ws of productApps) rmSync(join(fixture, ws), { recursive: true })
     }
     assertProductPlans()
+    function assertArtifactLinks(dirs: string[], label: string) {
+      const linkedDir = join(fixture, `${label}-linked-dir`)
+      symlinkSync(dirs[0], linkedDir)
+      assert.throws(
+        () => weightsFromBlobs('apps/example-api', [linkedDir, dirs[1]]),
+        /real artifact directory/,
+      )
+      rmSync(linkedDir)
+      for (const filename of ['part-1-2.json', 'blob-1-2.json']) {
+        const original = join(dirs[0], filename)
+        const moved = `${original}.original`
+        renameSync(original, moved)
+        symlinkSync(moved, original)
+        assert.throws(() => weightsFromBlobs('apps/example-api', dirs), /not a regular file/)
+        rmSync(original)
+        renameSync(moved, original)
+      }
+    }
+    function assertShuffledSort(files: string[], trace: string, index: number) {
+      const nativeTrace = join(fixture, `native-order-${index}`)
+      const nativeRun = command(app, { ...env, ORDER_TRACE: nativeTrace }, 'bunx', [
+        'vitest',
+        'run',
+        ...files,
+      ])
+      requireSuccess(nativeRun)
+      const nativeOrder = readFileSync(nativeTrace, 'utf8')
+      assert.match(nativeOrder, /^RandomSequencer\n/)
+      assert.equal(readFileSync(trace, 'utf8'), nativeOrder, 'native shuffled sort')
+    }
+    function assertNativeEquality() {
+      const report = join(fixture, 'reference.json')
+      const native = command(app, env, 'bunx', [
+        'vitest',
+        'run',
+        '--coverage',
+        '--reporter=json',
+        `--outputFile.json=${report}`,
+      ])
+      requireSuccess(native)
+      const reference = JSON.parse(readFileSync(report, 'utf8'))
+      const summaryPath = join(fixture, 'coverage/example-api/coverage-summary.json')
+      const summary = JSON.parse(readFileSync(summaryPath, 'utf8'))
+      const weightsPath = join(fixture, 'config/kit/coverage-file-weights.json')
+      const largeWeights = Object.fromEntries(
+        Array.from({ length: 7000 }, (_, i) => [`unknown/${i}.test.ts`, 1]),
+      )
+      largeWeights['src/one.test.ts'] = 9000
+      assert.ok(Buffer.byteLength(JSON.stringify(largeWeights)) > 136001)
+      const expectedFiles = [
+        'src/one.test.ts',
+        'src/two.test.ts',
+        'src/three.test.ts',
+        'src/four.test.ts',
+      ].sort()
+      for (const [label, mode, weights] of [
+        ['weighted', 'weighted', largeWeights],
+        ['invalid fallback', 'native', { 'src/one.test.ts': -1 }],
+      ] as const) {
+        writeFileSync(weightsPath, JSON.stringify({ 'apps/example-api': weights }))
+        const printed = command(fixture, env, process.execPath, [
+          'run',
+          'scripts/kit/root-gate-coverage-weights-cli.ts',
+          'print',
+          'apps/example-api',
+        ])
+        requireSuccess(printed)
+        const assignment = JSON.parse(printed.stdout)
+        assert.equal(assignment.mode, mode)
+        assert.deepEqual(assignment.parts.flat().sort(), expectedFiles)
+        assert.equal(new Set(assignment.parts.flat()).size, expectedFiles.length)
+        const rawRoot = join(fixture, label.replace(' ', '-'))
+        mkdirSync(rawRoot)
+        const replayDir = join(fixture, `${label.replace(' ', '-')}-blobs`)
+        mkdirSync(replayDir)
+        for (const i of [1, 2]) {
+          const dir = join(rawRoot, `coverage-raw-12345-1-apps__example-api-${i}-of-2`)
+          const trace = join(fixture, `weighted-order-${label}-${i}`)
+          const weightedRun = command(fixture, { ...env, ORDER_TRACE: trace }, process.execPath, [
+            'run',
+            'validate:full',
+            '--',
+            '--ci-coverage-part',
+            'apps/example-api',
+            `${i}/2`,
+            '--raw',
+            dir,
+          ])
+          requireSuccess(weightedRun)
+          const blob = JSON.parse(readFileSync(join(dir, `blob-${i}-2.json`), 'utf8'))
+          const files = blob[Number(blob[0][1])]
+            .map((ref: string) => {
+              const task = blob[Number(ref)]
+              return blob[Number(task.name)]
+            })
+            .sort()
+          assert.deepEqual(files, [...assignment.parts[i - 1]].sort(), `${label} part ${i}`)
+          if (label === 'weighted') assertShuffledSort(assignment.parts[i - 1], trace, i)
+          copyFileSync(join(dir, `blob-${i}-2.json`), join(replayDir, `blob-${i}.json`))
+        }
+        const dirs = [1, 2].map((i) =>
+          join(rawRoot, `coverage-raw-12345-1-apps__example-api-${i}-of-2`),
+        )
+        const refreshed = weightsFromBlobs('apps/example-api', dirs)
+        assert.deepEqual(Object.keys(refreshed), expectedFiles)
+        assert.ok(Object.values(refreshed).every((duration) => duration > 0))
+        assert.throws(
+          () => weightsFromBlobs('apps/example-api', dirs.slice(0, 1)),
+          /incomplete part set/,
+        )
+        assertArtifactLinks(dirs, label)
+        const receipt = join(fixture, 'root-coverage-apps__example-api.json')
+        requireSuccess(
+          invoke('--ci-coverage-merge', 'apps/example-api', '--raw', rawRoot, '--receipt', receipt),
+        )
+        assert.deepEqual(JSON.parse(readFileSync(summaryPath, 'utf8')), summary, label)
+        const replayReport = join(fixture, `${label.replace(' ', '-')}.json`)
+        requireSuccess(
+          command(app, env, 'bunx', [
+            'vitest',
+            'run',
+            '--coverage',
+            `--merge-reports=${replayDir}`,
+            '--reporter=json',
+            `--outputFile.json=${replayReport}`,
+          ]),
+        )
+        const replay = JSON.parse(readFileSync(replayReport, 'utf8'))
+        assert.equal(replay.numTotalTests, reference.numTotalTests, label)
+        assert.deepEqual(
+          replay.testResults.map((item: { name: string }) => item.name).sort(),
+          reference.testResults.map((item: { name: string }) => item.name).sort(),
+          label,
+        )
+        rmSync(receipt)
+      }
+      rmSync(weightsPath)
+    }
+    assertNativeEquality()
     const plan = invoke('--coverage-parts-plan')
     requireSuccess(plan)
     assert.deepEqual(JSON.parse(plan.stdout), [
@@ -2432,6 +2619,7 @@ coveragePlan()
 joinAdmission()
 emptyPartitionJoin()
 requiredKitPartition()
+weightedPartitionPlanning()
 partitionVitest()
 console.log('PASS full execution, plan, fail-fast and join admission guards')
 console.log('PASS coverage listing modes refused in full and Coverage group')

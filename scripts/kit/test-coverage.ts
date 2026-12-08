@@ -254,33 +254,6 @@ async function runAndLog(command: string[], cwd: string, log: string): Promise<b
   return ok && teeOk
 }
 
-function coverageCommand(
-  dir: string,
-  ownsProduct: Ownership,
-  part?: string,
-  blob?: string,
-): string[] {
-  const command = ['bunx', 'vitest', 'run', '--coverage']
-  if (part) {
-    if (!blob) refuse('missing blob path')
-    return [
-      ...command,
-      `--shard=${part}`,
-      '--reporter=default',
-      '--reporter=blob',
-      `--outputFile.blob=${blob}`,
-      '--coverage.thresholds.lines=0',
-      '--coverage.thresholds.functions=0',
-      '--coverage.thresholds.branches=0',
-      '--coverage.thresholds.statements=0',
-    ]
-  }
-  if (ownsProduct(dir)) {
-    return ['node', join(ROOT, 'scripts/kit/root-gate-coverage-floors.ts'), dir]
-  }
-  return command
-}
-
 async function runWorkspace(dir: string, name: string, command: string[]): Promise<boolean> {
   const cwd = join(ROOT, dir)
   const temp = mkdtempSync(join(process.env.TMPDIR || '/tmp', 'kit-coverage-'))
@@ -302,7 +275,12 @@ async function runWorkspace(dir: string, name: string, command: string[]): Promi
   }
 }
 
-async function runCoverage(order: string[], ownsProduct: Ownership): Promise<void> {
+async function runCoverage(
+  order: string[],
+  ownsProduct: Ownership,
+  weights: ReadonlyMap<string, Record<string, number>>,
+): Promise<void> {
+  const { coverageCommand } = await import('./root-gate-coverage-command.ts')
   const { COVERAGE_PART: part, COVERAGE_BLOB: blob } = process.env
   console.log('→ Cleaning coverage/')
   rmSync('coverage', { recursive: true, force: true })
@@ -313,7 +291,9 @@ async function runCoverage(order: string[], ownsProduct: Ownership): Promise<voi
     console.log(
       `\n════════════════════════════════════════\n coverage: ${name} (${dir})\n════════════════════════════════════════`,
     )
-    if (await runWorkspace(dir, name, coverageCommand(dir, ownsProduct, part, blob)))
+    if (
+      await runWorkspace(dir, name, coverageCommand(dir, ownsProduct, part, blob, weights.get(dir)))
+    )
       console.log(`✓ ${name}`)
     else {
       console.error(`✗ ${name} FAILED`)
@@ -367,6 +347,8 @@ async function main(): Promise<void> {
   const ownsProduct = (workspace: string) => isProductApp(workspace, full)
   const resolved = resolveOrder(ownsProduct, absent)
   const partitions = resolvePartitions(resolved.origins, ownsProduct, absent, partitionShape)
+  const { loadWeights } = await import('./root-gate-coverage-weights.ts')
+  const weights = loadWeights(ROOT, partitions, ownsProduct, absent)
   let { order } = resolved
   if (env.COVERAGE_LIST_PARTS === '1') {
     for (const workspace of order) {
@@ -376,7 +358,7 @@ async function main(): Promise<void> {
   }
   order = narrow(order, env.COVERAGE_ONLY, env.COVERAGE_CHANGED_BASE)
   if (env.COVERAGE_LIST_ONLY === '1') console.log(order.join('\n'))
-  else await runCoverage(order, ownsProduct)
+  else await runCoverage(order, ownsProduct, weights)
 }
 
 try {

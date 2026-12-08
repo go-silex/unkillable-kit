@@ -113,6 +113,8 @@ function run(): void {
     const tree = join(TMP, `t${++nextTree}`)
     copy(tree, RUNNER)
     copy(tree, 'scripts/kit/root-gate-enrollment.ts')
+    copy(tree, 'scripts/kit/root-gate-coverage-weights.ts')
+    copy(tree, 'scripts/kit/root-gate-coverage-command.ts')
     copy(tree, 'scripts/kit/lib/kit-apps.ts')
     copy(tree, 'scripts/kit/lib/checkout-ls-files.ts')
     copy(tree, 'scripts/kit/lib/checkout-integrity.ts')
@@ -138,7 +140,6 @@ function run(): void {
   const partitionsFile = 'config/product/coverage-partitions.txt'
   const changed = (base: string) => ({ COVERAGE_LIST_ONLY: '1', COVERAGE_CHANGED_BASE: base })
   const only = (workspace: string) => ({ COVERAGE_LIST_ONLY: '1', COVERAGE_ONLY: workspace })
-
   console.log('== kit-only (no extension file) ==')
   check(makeTree(), 'bare kit: order is the kit tiers', 0, kitOrder)
 
@@ -240,7 +241,6 @@ function run(): void {
     undefined,
     `${partitionsFile} declares Product Apps only, not apps/example-web`,
   )
-
   console.log('== single workspace and changed-base ==')
   tree = makeTree('apps/acme-api', 'apps/acme-web')
   put(tree, orderFile, 'high apps/acme-api\nlower apps/acme-web')

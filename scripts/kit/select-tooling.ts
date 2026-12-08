@@ -165,8 +165,8 @@ const productInputs = [
   OMISSION_FILE,
   'config/product/coverage-order.txt',
   'config/product/coverage-partitions.txt',
+  'config/product/coverage-file-weights.json',
 ]
-
 // On a Product pull request the lane follows its live inputs: a Kit upgrade or a symlink, any
 // path that ADR-0024 D4 does not list as Product-owned, and the Product files that a self-test
 // reads.
