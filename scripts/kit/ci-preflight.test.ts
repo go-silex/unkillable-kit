@@ -206,7 +206,7 @@ function dependencies(job: Job): string[] {
   return job.needs === undefined ? [] : Array.isArray(job.needs) ? job.needs : [job.needs]
 }
 function context(
-  event: 'push' | 'pull_request',
+  event: 'push' | 'pull_request' | 'workflow_dispatch',
   results: Record<string, Result>,
   tooling = '',
   plan: Plan = {},
@@ -231,7 +231,7 @@ function context(
 }
 function enabled(
   job: Job,
-  event: 'push' | 'pull_request',
+  event: 'push' | 'pull_request' | 'workflow_dispatch',
   results: Record<string, Result>,
   tooling = '',
   plan: Plan = {},
@@ -681,6 +681,40 @@ function kitJobBudget() {
         }),
         role === 'kit',
         `${id}: push ${role}`,
+      )
+    }
+  }
+  for (const id of [
+    'coverage-plan',
+    'quality',
+    'coverage',
+    'coverage-partitions',
+    'tooling',
+    'ci',
+  ]) {
+    const allSuccess: Record<string, Result> = {
+      'coverage-plan': 'success',
+      quality: 'success',
+      coverage: 'success',
+      'coverage-partitions': 'success',
+      tooling: 'success',
+    }
+    assert.equal(
+      enabled(jobs[id], 'workflow_dispatch', allSuccess, 'true', {
+        outerProofRole: 'product',
+        groups: '[{}]',
+        parts: '[{}]',
+      }),
+      true,
+      `${id}: Product dispatch`,
+    )
+    for (const ref of ['refs/heads/main', 'refs/heads/staging']) {
+      const scope = context('push', allSuccess, 'true', { outerProofRole: 'kit' })
+      scope.github = { event_name: 'push', ref }
+      assert.equal(
+        evaluate(`!!(${jobs[id].if ?? 'true'})`, scope, true),
+        'true',
+        `${id}: Kit ${ref}`,
       )
     }
   }

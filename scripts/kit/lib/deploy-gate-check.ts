@@ -29,6 +29,7 @@
  * jobs are judged by the same job rules in the caller's push context (a called workflow's
  * `github` context is the caller's).
  */
+import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { INHERITANCE_MARKER, PRODUCT_CONFIG, parseDeclaration } from './product-declaration.ts'
@@ -396,10 +397,18 @@ function kitLightPushGraph(jobs: Record<string, unknown>): boolean {
   const ci = mapping(jobs.ci)
   const outputs = mapping(plan?.outputs)
   const needs = ci?.needs
+  if (!ci) return false
+  // Pin the complete join job, including always(), Core download, receipt command and its inputs.
+  // A deliberate workflow change updates this reference with its negative fixtures.
+  const joinDigest = createHash('sha256').update(JSON.stringify(ci)).digest('hex')
   return (
     Object.keys(jobs).sort().join(',') ===
       'ci,coverage,coverage-partitions,coverage-plan,quality,tooling' &&
     outputs?.['outer-proof-role'] === `\${{ steps.plan.outputs.outer-proof-role }}` &&
+    plan?.name === 'Coverage plan' &&
+    quality?.name === 'Root core' &&
+    joinDigest === 'ace92d3c83049539e112b88c78c118cdd7776e0690bb9d5874625da7d64d923e' &&
+    mapping(jobs['coverage-partitions'])?.uses === './.github/workflows/coverage-app.yml' &&
     quality?.needs === 'coverage-plan' &&
     Array.isArray(needs) &&
     [...needs].sort().join(',') === 'coverage,coverage-partitions,coverage-plan,quality,tooling' &&
@@ -559,6 +568,8 @@ function workflowFindings(
     const name = nameFinding(doc)
     if (name) findings.push(name)
   }
+  if (rel === '.github/workflows/ci.yml' && doc.name !== 'CI')
+    findings.push("workflow name must be 'CI'")
   const event = pushEvent(triggerValue(doc))
   if (!event.present) findings.push('no push trigger')
   else findings.push(...pushMapFindings(event.push, branch))

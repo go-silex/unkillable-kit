@@ -306,6 +306,24 @@ function verify(mode: 'Kit' | 'Product', git: CheckoutIdentity) {
     receipt('root-receipts/root-core.json', 'core', full, full.core)
   }
   if (mode === 'Product') verifyLightPush()
+  const fullContexts =
+    mode === 'Kit'
+      ? ['main', 'staging'].map((branch) => ({
+          GITHUB_EVENT_NAME: 'push',
+          GITHUB_REF: `refs/heads/${branch}`,
+          TREE_ROLE: 'kit',
+        }))
+      : [
+          {
+            GITHUB_EVENT_NAME: 'workflow_dispatch',
+            GITHUB_REF: 'refs/heads/main',
+            TREE_ROLE: 'product',
+          },
+        ]
+  for (const context of fullContexts) {
+    const result = step('Join Root receipts', { ...context, TOOLING_SELECTION: 'true' })
+    assert.notEqual(result.status, 0, `${mode} ${context.GITHUB_EVENT_NAME}: Core alone must fail`)
+  }
   const attempt = `${env.GITHUB_RUN_ID}-${env.GITHUB_RUN_ATTEMPT}`
   const coverageName = (shard: string) => `root-coverage-${shard.replace('/', '__')}.json`
   function coverage(id: string, shard: string, partition?: { count: number; blobs: string[] }) {
@@ -322,6 +340,13 @@ function verify(mode: 'Kit' | 'Product', git: CheckoutIdentity) {
     coverage(`merge-${id}`, workspace, { count, blobs: Array<string>(count).fill('a'.repeat(64)) })
   }
   checked(step('Stage Coverage receipts'), `${mode}: Stage Coverage receipts`)
+  for (const context of fullContexts) {
+    const result = step('Join Root receipts', { ...context, TOOLING_SELECTION: 'true' })
+    assert.match(
+      checked(result, `${mode} ${context.GITHUB_EVENT_NAME}: full receipts`),
+      /full Root passed/,
+    )
+  }
 
   const tooling = plan<Plan>('validate:tooling', '--plan')
   const shards = toolingShardTasks(tooling.tasks, undefined, undefined, mode === 'Kit' ? 3 : 4)
