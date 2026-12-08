@@ -4,6 +4,8 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+## unkillable-kit/v0.31.1 — 2026-12-07
+
 ### CI
 
 - The `Tooling` jobs of `ci` time out after eight minutes instead of five. In a Product on
