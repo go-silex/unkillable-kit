@@ -4,6 +4,19 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+### Kit upgrade
+
+- `kit-upgrade` stops before the merge only when the incoming Kit tree holds an
+  `actions/create-github-app-token` pin that the Product tree lacks. A step that moves with an
+  unchanged pin no longer stops the upgrade (go-silex/unkillable-kit#613).
+
+### Local gates
+
+- The pre-push wrapper `.lefthook/pre-push/validate.sh` clears the variables listed by
+  `git rev-parse --local-env-vars` before it starts the gate, so a push from a linked worktree no
+  longer passes the hook's `GIT_DIR` and `GIT_INDEX_FILE` to the test lanes. Shipped in
+  `unkillable-kit/v0.32.2` without an entry (go-silex/unkillable-kit#605).
+
 ## unkillable-kit/v0.32.2 — 2026-12-09
 
 ### Auth

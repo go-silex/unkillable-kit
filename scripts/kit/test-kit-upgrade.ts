@@ -1581,6 +1581,29 @@ if (${target === 'inherited-zones' ? `args[0] === 'show' && args[1] === ${JSON.s
         },
       )
     }
+    // The step leaves ci.yml for land.yml, so the diff re-adds its `uses:` line (#613).
+    function moveTokenStep(pin: string) {
+      const flow = (name: string, bytes: string) => write(seed, `.github/workflows/${name}`, bytes)
+      const mint = (v: string) => `      - uses: actions/create-github-app-token@${v}\n`
+      const revoke = 'jobs:\n  revoke:\n    steps:\n      - run: revoke\n'
+      fixture(`token-moved-${pin}`, false, () => flow('ci.yml', revoke + mint('v3')))
+      flow('ci.yml', revoke)
+      flow('land.yml', `jobs:\n  land:\n    steps:\n${mint(pin)}`)
+      advance()
+      return head()
+    }
+    suite.test('moved token step keeps pin', () => {
+      const before = moveTokenStep('v3')
+      assert.doesNotMatch(passed(upgrade()), /CI_APP_ID/)
+      assert.notEqual(head(), before)
+      assert.equal(mergeHead(), false)
+    })
+    suite.test('changed token pin stops', () => {
+      const before = moveTokenStep('v4')
+      refused(upgrade(), /new actions\/create-github-app-token pin \(actions\/create/)
+      assert.equal(head(), before)
+      assert.equal(mergeHead(), false)
+    })
     for (const [name, label, hoist, variable, notice] of [
       [
         'lock',
@@ -1860,11 +1883,11 @@ if (${target === 'inherited-zones' ? `args[0] === 'show' && args[1] === ${JSON.s
       const output = refused(
         upgrade(
           ['--check'],
-          wrappedGit(`if (args[0] === 'diff' && args.includes('.github/workflows')) {
+          wrappedGit(`if (args[0] === 'grep' && !args.includes('HEAD')) {
   console.error('fatal: unable to read workflow blob'); process.exit(128)
 }`),
         ),
-        /cannot compare \.github\/workflows with the cached upstream\/main/,
+        /cannot read \.github\/workflows at the cached upstream\/main/,
         1,
       )
       assert.match(output, /^packageManager moves:/m)
