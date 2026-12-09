@@ -1581,7 +1581,7 @@ if (${target === 'inherited-zones' ? `args[0] === 'show' && args[1] === ${JSON.s
         },
       )
     }
-    // The step leaves ci.yml for land.yml, so the diff re-adds its `uses:` line (#613).
+    // go-silex/unkillable-kit#613: the step leaves ci.yml for land.yml; the diff re-adds `uses:`.
     function moveTokenStep(pin: string) {
       const flow = (name: string, bytes: string) => write(seed, `.github/workflows/${name}`, bytes)
       const mint = (v: string) => `      - uses: actions/create-github-app-token@${v}\n`
