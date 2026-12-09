@@ -38,6 +38,8 @@ const KEY_TABLE = [
   '0015_api_keys_org_not_null.sql',
   '0026_api_keys_scopes.sql',
 ]
+/** Paths beginning `/mcp-key/`: a trailing slash, a sub-path and a doubled trailing slash. */
+const UNDER_KEY_ROUTE = ['/mcp-key/', '/mcp-key/x', '/mcp-key//']
 
 type Env = { Bindings: HostedMcpEnv }
 type KeyOptions = {
@@ -63,6 +65,7 @@ function keyFixture(apiKeyBearer?: boolean, user = USER) {
     keyScope,
   })
   const entered = vi.fn<(op: string, org: string, method: string | undefined) => void>()
+  const discovered = vi.fn<(...observed: unknown[]) => void>()
   const statuses: number[] = []
   // What Product middleware on the MCP transport sees in `Authorization`.
   const seenAuthorization: (string | null)[] = []
@@ -85,6 +88,12 @@ function keyFixture(apiKeyBearer?: boolean, user = USER) {
       const { identity, organization } = authorization.view(c)
       entered('break-glass', organization!.id, identity?.method)
       return c.json({ org: organization!.id })
+    })
+    app.get('/discovery', authorization.requireAuth, (c) => {
+      const { identity, organization } = authorization.view(c)
+      discovered(organization, c.req.header('x-org-id'), c.req.header('authorization'))
+      // This Product's discovery route offers the key's own binding, as on REST.
+      return c.json({ id: identity?.method === 'api_key' ? identity.organizationId : null })
     })
   })
   const input = z.object({ organizationId: z.string().min(1).optional() })
@@ -121,6 +130,16 @@ function keyFixture(apiKeyBearer?: boolean, user = USER) {
             description: 'Break-glass read',
             input,
             execute: (a) => run('GET', '/break-glass', a),
+          },
+          {
+            name: 'discover',
+            description: 'Org-free discovery',
+            input: z.object({}),
+            execute: async () => {
+              const response = await dispatch!.fetch({ method: 'GET', path: '/discovery' })
+              statuses.push(response.status)
+              return response.json()
+            },
           },
           {
             name: 'whoami',
@@ -198,14 +217,14 @@ function keyFixture(apiKeyBearer?: boolean, user = USER) {
     )
   }
 
-  /** A request on the dedicated key route; `null` sends no `Authorization`. */
-  function fetchKey(key: string | null, payload: unknown, extra?: HeadersInit) {
+  /** A request on the dedicated key route, or `path`; `null` sends no `Authorization`. */
+  function fetchKey(key: string | null, payload: unknown, extra?: HeadersInit, path = '/mcp-key') {
     const headers = new Headers(extra)
     if (key !== null) headers.set('authorization', `Bearer ${key}`)
     headers.set('content-type', 'application/json')
     if (!headers.has('accept')) headers.set('accept', 'application/json')
     const body = JSON.stringify(payload)
-    return f.fetch(new Request(`${ORIGIN}/mcp-key`, { method: 'POST', headers, body }))
+    return f.fetch(new Request(`${ORIGIN}${path}`, { method: 'POST', headers, body }))
   }
 
   async function tool(key: string, name: string, args: unknown = {}, headers?: HeadersInit) {
@@ -230,6 +249,7 @@ function keyFixture(apiKeyBearer?: boolean, user = USER) {
     tool,
     keyScope,
     entered,
+    discovered,
     statuses,
     seenAuthorization,
     kvTouched: () => kvAccess.some((spy) => spy.mock.calls.length > 0) || kv.data.size > 0,
@@ -276,15 +296,101 @@ describe('hosted MCP key route with Organization-bound keys (apiKeyBearer)', () 
     },
   )
 
-  it.each([undefined, false])('off (%s): the key route answers 404', async (apiKeyBearer) => {
-    const f = keyFixture(apiKeyBearer)
-    const { key } = await f.addKey({ scopes: ['read'], surfaces: ['rest', 'mcp'] })
+  it.each([undefined, false])(
+    'off (%s): the key route and paths under it answer 404',
+    async (apiKeyBearer) => {
+      const f = keyFixture(apiKeyBearer)
+      const { key } = await f.addKey({ scopes: ['read'], surfaces: ['rest', 'mcp'] })
+      const before = f.auth.budget.count
+      for (const path of ['/mcp-key', ...UNDER_KEY_ROUTE]) {
+        for (const bearer of [key, null]) {
+          const response = await f.fetchKey(bearer, call(1, 'list'), undefined, path)
+          expect(response.status, path).toBe(404)
+          expect(response.headers.get('www-authenticate'), path).toBeNull()
+        }
+      }
+      expect(f.auth.budget.count).toBe(before)
+      expect(f.counts()).toEqual({ registered: 0, executed: 0 })
+    },
+  )
+
+  it.each([undefined, false, true])(
+    'option %s: encoded and doubled-slash forms answer 404 without key admission',
+    async (apiKeyBearer) => {
+      const f = keyFixture(apiKeyBearer)
+      const { key } = await f.addKey()
+      const before = f.auth.budget.count
+      for (const path of ['//mcp-key', '/mcp%2Dkey', '/%6Dcp-key', '/mcp-key%2F']) {
+        for (const bearer of [key, null]) {
+          const response = await f.fetchKey(bearer, call(1, 'list'), undefined, path)
+          expect(response.status, path).toBe(404)
+          expect(response.headers.get('www-authenticate'), path).toBeNull()
+        }
+      }
+      expect(f.auth.budget.count).toBe(before)
+      expect(f.counts()).toEqual({ registered: 0, executed: 0 })
+    },
+  )
+
+  it('on: paths under /mcp-key/ enter key admission, and an admitted key gets 404', async () => {
+    const f = keyFixture(true)
+    const { key } = await f.addKey()
+    const { key: restOnly } = await f.addKey({ surfaces: ['rest'] })
     const before = f.auth.budget.count
-    const response = await f.fetchKey(key, call(1, 'list'))
-    expect(response.status).toBe(404)
-    expect(response.headers.get('www-authenticate')).toBeNull()
-    expect(f.auth.budget.count).toBe(before)
-    expect(f.counts()).toEqual({ registered: 0, executed: 0 })
+    for (const path of UNDER_KEY_ROUTE) {
+      expectKeyRefusal(await f.fetchKey(null, call(1, 'list'), undefined, path), 401)
+      expectKeyRefusal(await f.fetchKey(restOnly, call(1, 'list'), undefined, path), 403)
+      // Admitted, but the MCP transport serves /mcp-key alone.
+      const admitted = await f.fetchKey(key, call(1, 'list'), undefined, path)
+      expect(admitted.status, path).toBe(404)
+    }
+    // One admission read per keyed request; a missing Bearer is refused before any read.
+    expect(f.auth.budget.count - before).toBe(2 * UNDER_KEY_ROUTE.length)
+    expect(f.counts().executed).toBe(0)
+    expect(f.entered).not.toHaveBeenCalled()
+    expect(f.kvTouched()).toBe(false)
+    // A path under /mcp/ stays with the OAuth provider, even with a key.
+    const oauth = await f.fetchKey(key, call(1, 'list'), undefined, '/mcp/')
+    expect(oauth.status).toBe(401)
+    expect(oauth.headers.get('www-authenticate')).toContain('resource_metadata=')
+  })
+
+  it('serves Organization-free discovery to an admitted key before an Organization-scoped call', async () => {
+    const f = keyFixture(true)
+    const { key } = await f.addKey()
+    const before = f.auth.budget.count
+    const initialize = await f.fetchKey(key, {
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'initialize',
+      params: {
+        protocolVersion: '2025-06-18',
+        capabilities: {},
+        clientInfo: { name: 'client', version: '1.0.0' },
+      },
+    })
+    expect(initialize.status).toBe(200)
+    expect(await initialize.json()).toMatchObject({
+      id: 1,
+      result: { serverInfo: { name: 'admission-test' } },
+    })
+    const list = await f.fetchKey(key, { jsonrpc: '2.0', id: 2, method: 'tools/list' })
+    expect(list.status).toBe(200)
+    const { result } = (await list.json()) as { result: { tools: { name: string }[] } }
+    expect(result.tools.map(({ name }) => name)).toEqual(
+      expect.arrayContaining(['list', 'add', 'discover']),
+    )
+    // One key admission read per request: no Organization load, dispatch or KV access.
+    expect(f.auth.budget.count - before).toBe(2)
+    expect(f.statuses).toEqual([])
+    expect(f.kvTouched()).toBe(false)
+
+    const { id } = payload(await f.tool(key, 'discover')) as { id: string }
+    expect(id).toBe(ORG)
+    // The Org-free dispatch carries no Organization, designation or key header to the App.
+    expect(f.discovered).toHaveBeenCalledExactlyOnceWith(undefined, undefined, undefined)
+    expect(payload(await f.tool(key, 'list', { organizationId: id }))).toMatchObject({ org: ORG })
+    expect(f.statuses).toEqual([200, 200])
   })
 
   it('runs tools in process under the key identity, with no OAuth grant, token, consent or KV access', async () => {
