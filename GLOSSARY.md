@@ -147,3 +147,13 @@ _Avoid_: workflow (unqualified), job (unqualified)
 **Durable owner**:
 The one general-purpose runtime that persists a durable execution's progress and resumes it after an interruption. [ADR-0018](docs/kit/architecture/adr/0018-durable-execution-ownership.md) D2 holds the criterion and its boundary with the Kit or Product code that composes on the owner.
 _Avoid_: native harness, engine, scheduler
+
+## Inference
+
+**Profile**:
+A server-configured name that selects one AI Gateway dynamic route, `dynamic/<name>`. Not a provider and not a model id. Grants mint profile names as model ids; plans only narrow them.
+_Avoid_: model (when the route is meant), provider
+
+**Inference connector**:
+The Package that calls `dynamic/<name>` through the Workers AI binding and returns text, gateway-reported token usage, and whether the gateway reported a fallback. [ADR-0029](docs/kit/architecture/adr/0029-inference-connector-ai-gateway.md).
+_Avoid_: provider client, model router

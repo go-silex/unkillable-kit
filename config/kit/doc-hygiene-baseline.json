@@ -72,12 +72,12 @@
   "docs/kit/product-consumer-contract.md": {
     "overLimitLines": 112,
     "maxLineBytes": 1393,
-    "fileBytes": 171251
+    "fileBytes": 172306
   },
   "docs/kit/standards/stack.md": {
-    "overLimitLines": 51,
+    "overLimitLines": 52,
     "maxLineBytes": 838,
-    "fileBytes": 60175
+    "fileBytes": 60477
   },
   "docs/kit/testing/coverage.md": {
     "overLimitLines": 7,

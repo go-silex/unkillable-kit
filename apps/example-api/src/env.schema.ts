@@ -74,6 +74,16 @@ const workerStringEnvSchema = z.object({
    * Unset or blank is an empty allowlist: infer plans fail check. Not a secret.
    */
   FLOW_ALLOWED_MODELS: z.string().optional(),
+  /**
+   * AI Gateway id that owns the dynamic routes. Not a provider key.
+   * Unset fails the live infer port closed.
+   */
+  AI_GATEWAY_ID: z.string().optional(),
+  /**
+   * Comma-separated profile names (`name` or `name:nolog`). Not a secret.
+   * Each name is the dynamic route segment. Unset is an empty list.
+   */
+  AI_INFER_PROFILES: z.string().optional(),
   /** Positive integer days; defaults to 90 at maintenance time. */
   NOTIFICATIONS_RETENTION_DAYS: z.string().optional(),
   /** Positive integer days; defaults to 30 at maintenance time. */

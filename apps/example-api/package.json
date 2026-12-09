@@ -28,6 +28,7 @@
     "@kit/email": "workspace:*",
     "@kit/flows": "workspace:*",
     "@kit/i18n": "workspace:*",
+    "@kit/infer": "workspace:*",
     "@kit/notifications": "workspace:*",
     "@kit/slack": "workspace:*",
     "@kit/storage": "workspace:*",

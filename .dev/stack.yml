@@ -41,6 +41,7 @@ shared:
   changelog: packages/changelog
   mcp: packages/mcp
   flows: packages/flows
+  infer: packages/infer
   tasks: packages/tasks
   comments: packages/comments
   notifications: packages/notifications

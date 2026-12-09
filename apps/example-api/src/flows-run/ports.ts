@@ -1,4 +1,4 @@
-/** Dogfood invoke (echo) + InferPort test-double. Workflow binds inferMock. */
+/** Dogfood invoke (echo). inferMock is the driver test double; the workflow uses gatewayInferPort. */
 
 /**
  * Echo port. Binding resolution (Roxabi/roxabi-boilerplate-cf#232) runs in `driveFlowRun` → `runInvokeStep`
@@ -15,7 +15,7 @@ export async function invokeEcho(task: {
   return { output: text.slice(0, 4096) }
 }
 
-/** InferPort test-double — no provider. Shape 2 replaces this with complete(). */
+/** InferPort test-double for driver tests. The live port is gatewayInferPort. */
 export async function inferMock(_task: {
   taskId: string
   prompt: string
