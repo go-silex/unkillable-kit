@@ -53,7 +53,7 @@ export async function sealCursor(
 }
 
 /** Current key, then the previous one. A binding or integrity miss is not a syntax error. */
-export async function openCursor(
+async function openCursor(
   ctx: SlackContext,
   ref: SlackInstallationRef,
   cursor: string,

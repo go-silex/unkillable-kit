@@ -8,7 +8,7 @@ export const OIDC_ISSUER = 'https://slack.com'
 export const OIDC_TEAM_CLAIM = 'https://slack.com/team_id'
 
 /** Bot scopes of ADR-0021; the OIDC flow asks `openid` only. */
-export const BOT_SCOPES = [
+const BOT_SCOPES = [
   'chat:write',
   'chat:write.public',
   'channels:read',
