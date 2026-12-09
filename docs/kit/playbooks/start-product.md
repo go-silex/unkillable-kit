@@ -44,8 +44,8 @@ A product has one parent and does not add a remote to its grandparent. Kit HEAD 
 
 **Product bootstrap uses an independent repository, not the GitHub Fork button.** This is a Product topology rule, not a restriction on copying or forking the public MIT-licensed Kit; contribution permissions are in [CONTRIBUTING](../../../CONTRIBUTING.md). Polarity gates are separate: `deny-upstream` is a no-op only when `config/product/inheritance.json` is absent; `zero-edit` is product-mode whenever that marker exists and origin is **not** in `kit_origin_allowlist`. A fork named `org/<product>` plus the marker works, but remains coupled to the GitHub fork network. A fork that keeps a Kit slug without a marker fails closed (`cannot classify`). Start a Product from an empty repository so its visibility, deletion and PR destination remain independent of the Kit.
 
-1. Create an **empty** private product repo `org/<product>`. Do not GitHub-fork this kit.
-2. Clone the **immediate parent** into a fresh, dedicated directory, then run the [day-0 generator](./create-product-day0.md). It rewrites local remotes, configures the local `gh` default, pins inheritance, creates Apps and commits the setup. Do not use a linked worktree or the Kit checkout.
+1. Create an **empty** private product repo `org/<product>` with merge commits only, so upgrades keep Kit ancestry: `gh repo edit <org>/<product> --enable-squash-merge=false --enable-rebase-merge=false`.
+2. Clone the **immediate parent** into a fresh, dedicated directory, then run the [day-0 generator](./create-product-day0.md). Do not use a linked worktree or the Kit checkout.
 
    ```bash
    git clone <immediate-parent-url> <product>
