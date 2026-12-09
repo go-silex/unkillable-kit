@@ -11,20 +11,25 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   `__Host-kit_session` and `__Host-better-auth.state`) and no longer reads the `__Secure-<name>`
   cookies browsers still hold, so users sign in again and sign-ins in progress at deploy time
   restart. No configuration changes.
-- **Product action:** If your App carries its own copy of `originGuard` or reads the session
-  cookie by name, look for `__Host-<SESSION_COOKIE_NAME>` where it looked for
-  `__Secure-<SESSION_COOKIE_NAME>`, keeping the unprefixed name for development and tests, or
-  import `originGuard` or `parseSessionCookie` from `@kit/auth`. A copy that still looks for
-  `__Secure-` no longer sees the session cookie and silently stops rejecting cookie-authenticated
-  mutations without `Origin`. Update tests and fixtures that assert `__Secure-` wire names.
+- **Product action:** If your App carries its own copy of `originGuard`, detect
+  `__Host-<SESSION_COOKIE_NAME>` where it detected `__Secure-<SESSION_COOKIE_NAME>`, keeping the
+  unprefixed name for development and tests, or import `originGuard` from `@kit/auth`. A copy that
+  still looks for `__Secure-` no longer sees the session cookie and silently stops rejecting
+  cookie-authenticated mutations without `Origin`. Code that reads the session token itself must
+  read exactly `__Host-<SESSION_COOKIE_NAME>` in staging and production, or use the Kit snapshot
+  or `auth.api.getSession`; `parseSessionCookie` also accepts the unprefixed name. Any cookie
+  reader must trim only spaces and tabs around a name, not JavaScript `trim()`. Update tests and
+  fixtures that assert `__Secure-` wire names.
 
 ### Auth
 
 - In staging and production every Better Auth cookie the Kit sets carries the `__Host-` prefix
   (`Secure`, `Path=/`, no `Domain`), so a page on a sibling subdomain can no longer set or shadow
   the session cookie or OAuth state with `Domain=<registrable domain>`. The OIDC provider's logout
-  confirmation cookie is now served on `Path=/`. A sibling subdomain can still flood the domain
-  with cookies; see [ADR-0002 D9](docs/kit/architecture/adr/0002-session-hmac-interim-vs-better-auth.md#d9--auth-cookies-are-__host-)
+  confirmation cookie is now served on `Path=/`. Kit cookie readers, including Better Call's parser
+  (patched) and the hosted MCP consent cookie, trim only spaces and tabs around a name, as browsers
+  do, so a sibling-set name such as `\u00a0__Host-kit_session` is not read as the `__Host-` one.
+  A sibling subdomain can still flood the domain with cookies; see ADR-0002 [D9](docs/kit/architecture/adr/0002-session-hmac-interim-vs-better-auth.md#d9--auth-cookies-are-__host-)
   (go-silex/unkillable-kit#612).
 
 ## unkillable-kit/v0.32.2 — 2026-12-09

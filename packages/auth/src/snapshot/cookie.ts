@@ -1,3 +1,5 @@
+import { trimCookieName } from '../session'
+
 export type SessionCookieInput = { header: string | null; name: string; secret: string }
 
 /** Verify Better Auth's MAC for exactly the cookie name emitted by the composing App. */
@@ -10,7 +12,7 @@ export async function verifySessionCookie({
   let encoded: string | undefined
   for (const pair of header.split(';')) {
     const equals = pair.indexOf('=')
-    if (equals < 0 || pair.slice(0, equals).trim() !== name) continue
+    if (equals < 0 || trimCookieName(pair.slice(0, equals)) !== name) continue
     encoded = pair.slice(equals + 1).trim()
     if (encoded.startsWith('"')) encoded = encoded.slice(1, -1)
     break // Better Auth reads the first occurrence, including when it is invalid.

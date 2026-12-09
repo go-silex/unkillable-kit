@@ -147,6 +147,7 @@
   },
   "patchedDependencies": {
     "zod@4.6.7": "config/kit/patches/zod@4.6.7.patch",
-    "@hono/zod-openapi@1.6.3": "config/kit/patches/@hono+zod-openapi@1.6.3.patch"
+    "@hono/zod-openapi@1.6.3": "config/kit/patches/@hono+zod-openapi@1.6.3.patch",
+    "better-call@1.4.6": "config/kit/patches/better-call@1.4.6.patch"
   }
 }

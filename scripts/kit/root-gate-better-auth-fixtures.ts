@@ -352,8 +352,8 @@ export async function runBetterAuthDifferential(app: BetterAuthApp, compileCache
       { name: 'missing', allowed: false },
       { name: 'malformed', cookie: `${wire}=not-a-signed-cookie`, allowed: false },
       {
-        name: 'wrong wire names, including sibling-settable __Secure-',
-        cookie: `${profile.secure ? profile.logical : `__Host-${wire}`}=${value}; __Secure-${profile.logical}=${value}`,
+        name: 'wrong wire names, including sibling-settable __Secure- and U+00A0-prefixed',
+        cookie: `${profile.secure ? profile.logical : `__Host-${wire}`}=${value}; __Secure-${profile.logical}=${value}; \u00a0${wire}=${value}`,
         allowed: false,
       },
       { name: 'first duplicate valid', cookie: `${session}; ${badSignature}`, allowed: true },

@@ -12,6 +12,8 @@ import {
   startGoogleLogin,
 } from '../oidc/oidc-login-flow.fixture'
 import { cookies } from '../oidc/oidc-test.fixture'
+import { requestSessionCookie } from '../request/effective-session-cookie'
+import { verifySessionCookie } from '../snapshot/cookie'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -107,13 +109,19 @@ describe('auth cookies with secure cookies on', () => {
     const token = cookieValue(signedIn, '__Host-kit_session')
     expect(token).toBeTruthy()
 
-    for (const planted of ['__Secure-kit_session', 'kit_session', '__host-kit_session']) {
-      expect(await sessionUser(auth, `${planted}=${token}`), planted).toBeNull()
-    }
-    // A planted same-named cookie sent first does not displace the genuine `__Host-` one.
-    expect(await sessionUser(auth, `__Secure-kit_session=other; __Host-kit_session=${token}`)).toBe(
-      'user@example.test',
+    // Browsers trim only spaces and tabs, so `\u00a0__Host-` is not a `__Host-` cookie to them.
+    const planted = ['__Secure-', '', '__host-', '\u00a0__Host-'].map(
+      (prefix) => `${prefix}kit_session`,
     )
+    for (const name of planted) {
+      expect(await sessionUser(auth, `${name}=${token}`), name).toBeNull()
+      const alone = requestSessionCookie(auth, `${name}=${token}`)
+      expect(await verifySessionCookie(alone), name).toBeNull()
+      // Sent first, as a longer-Path cookie is, it does not displace the genuine `__Host-` one.
+      const first = `${name}=other; __Host-kit_session=${token}`
+      expect(await sessionUser(auth, first), name).toBe('user@example.test')
+      expect(await verifySessionCookie(requestSessionCookie(auth, first)), name).toBeTruthy()
+    }
   })
 
   it('never binds a Google callback to OAuth state under a name a sibling subdomain can set', async () => {
@@ -131,6 +139,7 @@ describe('auth cookies with secure cookies on', () => {
     for (const [name, genuine] of [
       ['__Secure-better-auth.state', false],
       ['better-auth.state', false],
+      ['\u00a0__Host-better-auth.state', false],
       ['__Host-better-auth.state', true],
     ] as const) {
       const response = await request(auth, callback, {

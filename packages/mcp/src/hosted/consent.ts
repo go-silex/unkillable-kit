@@ -45,7 +45,8 @@ async function consentKey(id: string): Promise<string> {
 function parseCookie(header: string | null, name: string): string | null {
   if (!header) return null
   for (const part of header.split(';')) {
-    const [key, ...rest] = part.trim().split('=')
+    // Spaces and tabs only, as browsers trim: `trim()` would read a sibling-set `\u00a0__Host-` name.
+    const [key, ...rest] = part.replace(/^[ \t]+|[ \t]+$/g, '').split('=')
     if (key === name) return rest.join('=') || null
   }
   return null

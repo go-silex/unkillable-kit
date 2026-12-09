@@ -72,5 +72,7 @@ describe('session cookie helpers', () => {
     expect(parseSessionCookie('__Host-kit_session=tok', SESSION_COOKIE)).toBe('tok')
     expect(parseSessionCookie('kit_session=tok', SESSION_COOKIE)).toBe('tok')
     expect(parseSessionCookie('a=1', SESSION_COOKIE)).toBeNull()
+    // Not a `__Host-` cookie to the browser and never read as the session: originGuard ignores it.
+    expect(parseSessionCookie('\u00a0__Host-kit_session=tok', SESSION_COOKIE)).toBeNull()
   })
 })

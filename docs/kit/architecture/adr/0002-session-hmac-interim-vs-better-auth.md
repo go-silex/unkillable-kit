@@ -159,16 +159,26 @@ logical name and its `__Host-` form: a guard that stops recognising the issued
 session cookie silently stops rejecting cookie-authenticated mutations without
 `Origin`.
 
+Every reader trims only spaces and tabs around a cookie name, as browsers do.
+A name such as `\u00a0__Host-kit_session` is not a `__Host-` cookie to the
+browser, so a sibling subdomain can set it; JavaScript `trim()` would turn it
+into the real name. Better Call's parser, which Better Auth uses for every
+cookie read, carries a Kit patch for this; a Better Call upgrade must carry it
+forward, and the cookie tests fail without it.
+
 **Residual risk — cookie bombing.** A sibling subdomain can still set many or
 large cookies for the registrable domain. It cannot read, set or replace a
 `__Host-` cookie, but it can make the product reject that reader's requests as
 too large, or evict the session cookie from the browser's per-domain store and
-sign the reader out, until the planted cookies expire or are cleared. The only
+sign the reader out, until the planted cookies expire or are cleared. The Kit
+also relies on the browser refusing a nameless cookie whose value starts with
+`__Host-`, which a server cannot tell apart from a `__Host-` cookie. The only
 complete fix is not to share a registrable domain with hosts that serve untrusted
 content.
 
 Implementation: `packages/auth/src/better-auth-factory.ts`,
-`packages/auth/src/session.ts` and `packages/auth/src/origin-guard.ts`.
+`packages/auth/src/session.ts`, `packages/auth/src/snapshot/cookie.ts`,
+`packages/auth/src/origin-guard.ts` and `config/kit/patches/better-call@1.4.6.patch`.
 
 ## Consequences
 

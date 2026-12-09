@@ -3,10 +3,19 @@ export const SESSION_COOKIE = 'kit_session'
 
 const HOST_PREFIX = '__Host-'
 
+/**
+ * Browsers trim only spaces and tabs around a cookie name (RFC 6265bis). JavaScript `trim()` also
+ * strips U+00A0 and other Unicode spaces, so it would read a sibling-set `\u00a0__Host-x` cookie,
+ * which escapes the browser's prefix rules, as `__Host-x`.
+ */
+export function trimCookieName(name: string): string {
+  return name.replace(/^[ \t]+|[ \t]+$/g, '')
+}
+
 export function parseCookie(header: string | null | undefined, name: string): string | null {
   if (!header) return null
   for (const part of header.split(';')) {
-    const [k, ...rest] = part.trim().split('=')
+    const [k, ...rest] = trimCookieName(part).split('=')
     if (k === name) return rest.join('=') || null
   }
   return null
