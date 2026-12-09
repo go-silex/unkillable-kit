@@ -173,6 +173,28 @@ function callers() {
     mkdirSync(dirname(target), { recursive: true })
     cpSync(join(source, path), target)
   }
+  // The wrapper must remove the hook's repository context before any lane or fixture starts.
+  const probeBin = join(callerRoot, 'probe-bin')
+  const probeEnv = join(callerRoot, 'probe-env')
+  mkdirSync(probeBin)
+  writeFileSync(join(probeBin, 'bun'), '#!/bin/sh\nenv > "$FIXTURE_ENV"\n', { mode: 0o755 })
+  const probe = runFixture('bash', ['.lefthook/pre-push/validate.sh', 'origin'], {
+    cwd: callerRoot,
+    env: {
+      ...shell,
+      PATH: `${probeBin}:${shell.PATH}`,
+      FIXTURE_ENV: probeEnv,
+      GIT_DIR: join(callerRoot, '.git'),
+      GIT_INDEX_FILE: join(callerRoot, '.git/index'),
+      GIT_COMMON_DIR: join(callerRoot, '.git'),
+      GIT_WORK_TREE: callerRoot,
+    },
+  })
+  assert.equal(probe.code, 0, probe.stderr)
+  assert.doesNotMatch(
+    readFileSync(probeEnv, 'utf8'),
+    /^GIT_(DIR|INDEX_FILE|COMMON_DIR|WORK_TREE)=/m,
+  )
   const workflow = Bun.YAML.parse(
     readFileSync(join(source, '.github/workflows/ci.yml'), 'utf8'),
   ) as { jobs: Record<string, { steps?: { id?: string; run?: string }[] }> }
