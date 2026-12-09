@@ -42,11 +42,19 @@ async function consentKey(id: string): Promise<string> {
   return `${CONSENT_KV_PREFIX}${hex}`
 }
 
+function trimCookieOws(value: string): string {
+  let start = 0
+  let end = value.length
+  while (start < end && (value.charCodeAt(start) === 32 || value.charCodeAt(start) === 9)) start++
+  while (end > start && (value.charCodeAt(end - 1) === 32 || value.charCodeAt(end - 1) === 9)) end--
+  return value.slice(start, end)
+}
+
 function parseCookie(header: string | null, name: string): string | null {
   if (!header) return null
   for (const part of header.split(';')) {
     // Spaces and tabs only, as browsers trim: `trim()` would read a sibling-set `\u00a0__Host-` name.
-    const [key, ...rest] = part.replace(/^[ \t]+|[ \t]+$/g, '').split('=')
+    const [key, ...rest] = trimCookieOws(part).split('=')
     if (key === name) return rest.join('=') || null
   }
   return null
