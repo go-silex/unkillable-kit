@@ -424,7 +424,7 @@ async function main(args: string[]) {
         : `gh default repository: ${await commands.text('gh', ['repo', 'set-default', '--view'])}`,
     )
     console.log(
-      'Deferred operator steps: git push -u origin main; configure CI App secrets; issue-triage init --dry-run then write; configure Cloudflare locally and perform cutover.',
+      `Deferred operator steps: allow merge commits only (gh repo edit ${productOrigin} --enable-merge-commit --enable-squash-merge=false --enable-rebase-merge=false); git push -u origin main; configure CI App secrets; issue-triage init --dry-run then write; configure Cloudflare locally and perform cutover.`,
     )
   } catch (error) {
     if (rewiring && !(error instanceof Refusal)) console.error(stopped)
