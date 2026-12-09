@@ -1538,11 +1538,14 @@ describe('hosted consent', () => {
     expect(page.res.status).toBe(200)
     expect(page.setCookie).toMatch(/^__Host-mcp_consent_id=[0-9a-f]+; Path=\/; Secure; HttpOnly/)
     const id = page.cookie.split('=')[1] ?? ''
-    const plain = await postConsent(hosted, kv, `${PUBLIC}/authorize`, {
-      cookie: `mcp_consent_id=${id}`,
-      csrf: page.csrf,
-    })
-    expect(plain.status).toBe(401)
+    // A sibling subdomain can set both names: neither escapes to the `__Host-` one.
+    for (const cookie of [`mcp_consent_id=${id}`, `\u00a0__Host-mcp_consent_id=${id}`]) {
+      const planted = await postConsent(hosted, kv, `${PUBLIC}/authorize`, {
+        cookie,
+        csrf: page.csrf,
+      })
+      expect(planted.status, cookie).toBe(401)
+    }
     const done = await postConsent(hosted, kv, `${PUBLIC}/authorize`, {
       cookie: page.cookie,
       csrf: page.csrf,

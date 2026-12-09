@@ -185,7 +185,7 @@ describe('signed-out OIDC authorization', () => {
       expect(response.ok).toBe(false)
       expect(response.headers.get('location') ?? '').not.toContain('code=')
       expect(await response.text()).not.toContain('code=')
-      expect(cookies(response)).not.toContain('__Secure-kit_session=')
+      expect(cookies(response)).not.toContain('__Host-kit_session=')
     })
 
     it(`${method} completes authorization after Google sign-in`, async () => {
@@ -208,7 +208,7 @@ describe('signed-out OIDC authorization', () => {
       expect(response.headers.get('location')).toContain('error=unable_to_get_user_info')
       expect(response.headers.get('location') ?? '').not.toContain('code=')
       expect(await response.text()).not.toContain('code=')
-      expect(cookies(response)).not.toContain('__Secure-kit_session=')
+      expect(cookies(response)).not.toContain('__Host-kit_session=')
     })
   }
 })

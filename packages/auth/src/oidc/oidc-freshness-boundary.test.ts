@@ -299,7 +299,7 @@ it('requires password renewal when a pre-rotation consent URL is re-entered', as
   const signedIn = await login(rotated)
   expect(signedIn.status).toBe(200)
   const cookie = cookies(signedIn)
-  expect(cookie).toContain('__Secure-kit_session=')
+  expect(cookie).toContain('__Host-kit_session=')
   at(300_000)
   const response = await request(rotated, '/api/auth/get-session', { headers: { cookie } })
   expect(await response.json()).toMatchObject({ user: { email: 'user@example.test' } })

@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { verifySessionCookie } from './cookie'
 
 const secret = randomUUID()
-const name = ['__Secure-', 'product.session'].join('')
+const name = ['__Host-', 'product.session'].join('')
 const token = ['product', randomUUID(), 'session'].join('.')
 const signature = createHmac('sha256', secret).update(token).digest('base64')
 const encoded = encodeURIComponent(`${token}.${signature}`)
@@ -19,9 +19,16 @@ describe('Better Auth session cookie verification', () => {
   })
 
   it('matches only the exact wire name and keeps the first duplicate even if malformed', async () => {
+    for (const header of [
+      `product.session=${encoded}`,
+      // Browsers do not trim these, so the names escape the `__Host-` rules: never the wire name.
+      `\u00a0${name}=${encoded}`,
+      `\u2000${name}=${encoded}`,
+    ])
+      await expect(verifySessionCookie({ header, name, secret }), header).resolves.toBeNull()
     await expect(
-      verifySessionCookie({ header: `product.session=${encoded}`, name, secret }),
-    ).resolves.toBeNull()
+      verifySessionCookie({ header: ` \t${name}=${encoded}`, name, secret }),
+    ).resolves.toBe(token)
     await expect(
       verifySessionCookie({ header: `${name}=invalid; ${name}=${encoded}`, name, secret }),
     ).resolves.toBeNull()

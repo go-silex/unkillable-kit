@@ -1,0 +1,42 @@
+diff --git a/dist/cookies.cjs b/dist/cookies.cjs
+index a7aa2f6ca38e378d06ca70c0f03ce0093d3bee95..095f90b67dcff25105597a36cfbe29abcadab410 100644
+--- a/dist/cookies.cjs
++++ b/dist/cookies.cjs
+@@ -31,7 +31,15 @@ function parseCookies(str) {
+ 			index = str.lastIndexOf(";", eqIdx - 1) + 1;
+ 			continue;
+ 		}
+-		const key = str.slice(index, eqIdx).trim();
++		// Kit patch: trim only spaces and tabs, as browsers do. JavaScript trim() would read a
++		// sibling-set "\u00a0__Host-x" cookie, which escapes the browser prefix rules, as "__Host-x".
++		// A scan, not a regex: an alternation of the two ends is polynomial on a long run of tabs.
++		let key = str.slice(index, eqIdx);
++		let keyStart = 0;
++		let keyEnd = key.length;
++		while (keyStart < keyEnd && (key.charCodeAt(keyStart) === 32 || key.charCodeAt(keyStart) === 9)) keyStart++;
++		while (keyEnd > keyStart && (key.charCodeAt(keyEnd - 1) === 32 || key.charCodeAt(keyEnd - 1) === 9)) keyEnd--;
++		key = key.slice(keyStart, keyEnd);
+ 		if (!cookies.has(key)) {
+ 			let val = str.slice(eqIdx + 1, endIdx).trim();
+ 			if (val.codePointAt(0) === 34) val = val.slice(1, -1);
+diff --git a/dist/cookies.mjs b/dist/cookies.mjs
+index 7ee8018785709a8acb48e8e593d156d27a35776e..22c762e46269331b86fd362a7040950b2e193683 100644
+--- a/dist/cookies.mjs
++++ b/dist/cookies.mjs
+@@ -31,7 +31,15 @@ function parseCookies(str) {
+ 			index = str.lastIndexOf(";", eqIdx - 1) + 1;
+ 			continue;
+ 		}
+-		const key = str.slice(index, eqIdx).trim();
++		// Kit patch: trim only spaces and tabs, as browsers do. JavaScript trim() would read a
++		// sibling-set "\u00a0__Host-x" cookie, which escapes the browser prefix rules, as "__Host-x".
++		// A scan, not a regex: an alternation of the two ends is polynomial on a long run of tabs.
++		let key = str.slice(index, eqIdx);
++		let keyStart = 0;
++		let keyEnd = key.length;
++		while (keyStart < keyEnd && (key.charCodeAt(keyStart) === 32 || key.charCodeAt(keyStart) === 9)) keyStart++;
++		while (keyEnd > keyStart && (key.charCodeAt(keyEnd - 1) === 32 || key.charCodeAt(keyEnd - 1) === 9)) keyEnd--;
++		key = key.slice(keyStart, keyEnd);
+ 		if (!cookies.has(key)) {
+ 			let val = str.slice(eqIdx + 1, endIdx).trim();
+ 			if (val.codePointAt(0) === 34) val = val.slice(1, -1);

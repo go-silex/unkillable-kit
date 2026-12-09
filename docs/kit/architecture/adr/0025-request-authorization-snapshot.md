@@ -3,11 +3,13 @@ title: 'ADR-0025 — Load authentication and authorization facts once per reques
 status: accepted
 normative: true
 date: 2026-11-24
-amended: 2026-11-25
+amended: 2026-12-09
 supersedes_notes: >
   2026-11-25: ADR-0026 replaces D1, D2 and D5, except the D2 rules on Module ownership and 404/403 semantics, the
   ADR-0003 D7 bypass amendment, no grant repair, Impersonation and Capability Grant provenance. It replaces the D3
   hosted MCP bullet and amends the D4 mounted-cookie comparison (go-silex/unkillable-kit#191).
+  2026-12-09: D3 and D4 name the `__Host-` wire prefix of ADR-0002 D9 instead of `__Secure-`
+  (go-silex/unkillable-kit#612).
 axial: false
 related:
   - docs/kit/architecture/adr/0002-session-hmac-interim-vs-better-auth.md
@@ -160,7 +162,8 @@ Kit-minted grant and Kit-built registry, not a client, plan, agent claim or snap
 ### D3 — Credential selection and verification
 
 - **Browser session.** Use the exact wire cookie name from the App's Better Auth emission configuration, including
-  `__Secure-` when configured; never look for the other name. Match the reader's percent decoding and first occurrence
+  `__Host-` when secure cookies are on ([ADR-0002 D9](./0002-session-hmac-interim-vs-better-auth.md#d9--auth-cookies-are-__host-));
+  never look for the other name. Match the reader's percent decoding and first occurrence
   for duplicate names. Split the decoded value at the final dot, decode its padded Base64 HMAC-SHA-256 signature, and
   verify with the configured Better Auth secret and Web Crypto `subtle.verify`, never string equality. This verifies
   Better Auth's existing MAC; it does not revive the retired Kit session scheme or change the API-key comparison
@@ -220,7 +223,7 @@ cannot affect the Kit's inputs.
 Compare admission, User identity and verified session ID with `auth.api.getSession({ query: { disableCookieCache: true, disableRefresh: true }, ... })`, not cleanup side effects. Assert the expected
 result independently on both paths so two unrelated failures cannot pass as parity. Cover valid, tampered signature,
 wrong secret, expired (including the millisecond boundary), deleted, disabled User, missing and malformed cookie,
-nondefault name, `__Secure-`, the wrong wire name, duplicate names, and `dont_remember`. Prove the snapshot does not
+nondefault name, `__Host-`, the wrong wire name, duplicate names, and `dont_remember`. Prove the snapshot does not
 delete an expired row or set a cookie. Better Auth upgrades still require independent review.
 
 Include a custom logical cookie name that already starts with `__Secure-`, using what the App actually emits as the expected wire name. For expiration, deletion and disablement, prove the same cookie admitted before changing the fixture state.

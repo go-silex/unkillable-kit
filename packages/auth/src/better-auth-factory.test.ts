@@ -129,9 +129,13 @@ describe('createBetterAuth', () => {
     expect(auth.options.emailAndPassword?.resetPasswordTokenExpiresIn).toBe(
       RESET_PASSWORD_TOKEN_EXPIRES_IN_SEC,
     )
-    expect(auth.options.advanced?.useSecureCookies).toBe(true)
+    expect(auth.options.advanced).toMatchObject({
+      useSecureCookies: false,
+      cookiePrefix: '__Host-better-auth',
+      defaultCookieAttributes: { secure: true, path: '/' },
+    })
     expect(auth.options.advanced?.cookies?.session_token).toEqual({
-      name: 'kit_session',
+      name: '__Host-kit_session',
       attributes: { httpOnly: true, sameSite: 'lax', path: '/', secure: true },
     })
     const ids = auth.options.plugins?.map((p: { id: string }) => p.id)
@@ -493,7 +497,7 @@ describe('createBetterAuth construction', () => {
     const auth = factory({ oidcProvider, cookieName: 'kit_session', useSecureCookies: true })
     expect(requestSessionCookie(auth, 'kit=1')).toEqual({
       header: 'kit=1',
-      name: '__Secure-kit_session',
+      name: '__Host-kit_session',
       secret: SECRET,
     })
     expect(compose).not.toHaveBeenCalled()
@@ -515,11 +519,11 @@ describe('createBetterAuth construction', () => {
       useSecureCookies: false,
     })
     expect(b.options.advanced?.cookies?.session_token).toMatchObject({ name: 'b' })
-    expect(a.options.advanced?.cookies?.session_token).toMatchObject({ name: 'a' })
+    expect(a.options.advanced?.cookies?.session_token).toMatchObject({ name: '__Host-a' })
     expect(first.compose).toHaveBeenCalledWith(expect.any(Function), databaseA)
     expect(second.compose).toHaveBeenCalledWith(expect.any(Function), databaseB)
     expect(a.api).not.toBe(b.api)
-    expect(requestSessionCookie(a, null)).toMatchObject({ name: '__Secure-a', secret: SECRET })
+    expect(requestSessionCookie(a, null)).toMatchObject({ name: '__Host-a', secret: SECRET })
     expect(requestSessionCookie(b, null)).toMatchObject({ name: 'b', secret: `${SECRET}b` })
   })
 

@@ -15,7 +15,7 @@ import { clientIp } from './rate-limit'
 
 const BASE = 'http://localhost:8787/api/auth'
 const SIGN_IN_IP_BUCKET = 'ba-auth:203.0.113.1'
-const SESSION_COOKIE = '__Secure-fixture_session'
+const SESSION_COOKIE = '__Host-fixture_session'
 
 function cookieIssuer() {
   const auth = { api: { getSession: async () => null } }
@@ -236,7 +236,7 @@ describe('throttleBetterAuthRequest', () => {
 
   it.each([
     [401, [`${SESSION_COOKIE}=unused.token`]],
-    [200, ['__Secure-better-auth.two_factor=challenge']],
+    [200, ['__Host-better-auth.two_factor=challenge']],
     [200, ['fixture_session=wrong.issuer']],
     [200, [`${SESSION_COOKIE}=old.token`]],
     [200, [`${SESSION_COOKIE}=unused.token`, `${SESSION_COOKIE}=; Max-Age=0`]],

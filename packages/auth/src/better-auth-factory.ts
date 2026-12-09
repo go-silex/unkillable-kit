@@ -73,6 +73,10 @@ export type CreateBetterAuthOpts = {
   requestDerivedBaseURL?: boolean
   schema?: BetterAuthTables
   cookieName?: string
+  /**
+   * Default true (staging/production): every auth cookie is `__Host-` (Secure, Path=/, no Domain),
+   * so a sibling subdomain cannot set or shadow it. False only for plain-http dev/test.
+   */
   useSecureCookies?: boolean
   allowPublicSignup?: boolean
   google?: GoogleSignInOptions
@@ -98,6 +102,10 @@ export function createBetterAuth(input: CreateBetterAuthOpts): KitBetterAuth {
   })
   const cookieName = sessionCookieName({ name: opts.cookieName })
   const secure = opts.useSecureCookies ?? true
+  // Better Auth's own secure switch prefixes `__Secure-`, which a sibling subdomain can still set
+  // with `Domain=<registrable domain>`. The Kit names every auth cookie `__Host-` itself instead.
+  const hostPrefix = secure ? '__Host-' : ''
+  const sessionCookie = `${hostPrefix}${cookieName}`
   const publicSignup = opts.allowPublicSignup ?? false
   const { emailPort, emailConfig } = opts
   assertEmailConfig(emailPort, emailConfig)
@@ -249,10 +257,12 @@ export function createBetterAuth(input: CreateBetterAuthOpts): KitBetterAuth {
         disableOriginCheck: false,
         backgroundTasks: provider.backgroundTasks,
         database: { joins: true },
-        useSecureCookies: secure,
+        useSecureCookies: false,
+        cookiePrefix: `${hostPrefix}better-auth`,
+        defaultCookieAttributes: { secure, path: '/' },
         cookies: {
           session_token: {
-            name: cookieName,
+            name: sessionCookie,
             attributes: { httpOnly: true, sameSite: 'lax', path: '/', secure },
           },
         },
@@ -283,6 +293,6 @@ export function createBetterAuth(input: CreateBetterAuthOpts): KitBetterAuth {
     return instance
   })
   // Keyed by the returned handle: reading the issuer must not build the instance.
-  recordSessionCookie(auth, secure ? `__Secure-${cookieName}` : cookieName, opts.secret)
+  recordSessionCookie(auth, sessionCookie, opts.secret)
   return auth
 }

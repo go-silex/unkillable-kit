@@ -46,7 +46,7 @@ function acceptConsent(auth: KitBetterAuth, consent: URL, cookie: string) {
 
 function sessionCookie(response: Response) {
   const cookie = cookies(response)
-  expect(cookie).toContain('__Secure-kit_session=')
+  expect(cookie).toContain('__Host-kit_session=')
   return cookie
 }
 
