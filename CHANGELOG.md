@@ -4,6 +4,29 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+### Upgrade notes
+
+- **Product action:** Deploying this version signs every user out once in staging and production.
+  The Kit now issues and reads its auth cookies as `__Host-<name>` (for example
+  `__Host-kit_session` and `__Host-better-auth.state`) and no longer reads the `__Secure-<name>`
+  cookies browsers still hold, so users sign in again and sign-ins in progress at deploy time
+  restart. No configuration changes.
+- **Product action:** If your App carries its own copy of `originGuard` or reads the session
+  cookie by name, look for `__Host-<SESSION_COOKIE_NAME>` where it looked for
+  `__Secure-<SESSION_COOKIE_NAME>`, keeping the unprefixed name for development and tests, or
+  import `originGuard` or `parseSessionCookie` from `@kit/auth`. A copy that still looks for
+  `__Secure-` no longer sees the session cookie and silently stops rejecting cookie-authenticated
+  mutations without `Origin`. Update tests and fixtures that assert `__Secure-` wire names.
+
+### Auth
+
+- In staging and production every Better Auth cookie the Kit sets carries the `__Host-` prefix
+  (`Secure`, `Path=/`, no `Domain`), so a page on a sibling subdomain can no longer set or shadow
+  the session cookie or OAuth state with `Domain=<registrable domain>`. The OIDC provider's logout
+  confirmation cookie is now served on `Path=/`. A sibling subdomain can still flood the domain
+  with cookies; see [ADR-0002 D9](docs/kit/architecture/adr/0002-session-hmac-interim-vs-better-auth.md#d9--auth-cookies-are-__host-)
+  (go-silex/unkillable-kit#612).
+
 ## unkillable-kit/v0.32.2 — 2026-12-09
 
 ### Auth

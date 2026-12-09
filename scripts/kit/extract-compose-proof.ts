@@ -163,7 +163,7 @@ export async function runComposeProof(): Promise<void> {
   if (signup.status !== 200) throw new Error('expected Better Auth signup 200, got ' + signup.status)
   const { user } = (await signup.json()) as { user: { id: string } }
   const cookie = signup.headers.getSetCookie()
-    .find((value) => value.startsWith('__Secure-compose-proof-session='))?.split(';', 1)[0]
+    .find((value) => value.startsWith('__Host-compose-proof-session='))?.split(';', 1)[0]
   if (!cookie) throw new Error('Better Auth did not issue the configured session cookie')
   const now = new Date(0)
   await orgsRepo.insertOrganization(db, {

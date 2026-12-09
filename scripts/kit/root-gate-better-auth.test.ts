@@ -651,7 +651,7 @@ async function cookieScenarios({ put, core, enroll }: Workspace) {
     ],
     [
       'refuses removal of a non-session issuer cookie while keeping the session cookie',
-      `replaceCookies(original.filter((field) => !/^(?:__Secure-)?better-auth\\.dont_remember=/.test(field)))`,
+      `replaceCookies(original.filter((field) => !/^(?:__Host-)?better-auth\\.dont_remember=/.test(field)))`,
       /mounted Better Auth omitted an issuer cookie/,
     ],
     [

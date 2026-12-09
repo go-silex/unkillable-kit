@@ -478,7 +478,7 @@ describe('createApp dual auth + D1 + R2 (happy path)', () => {
     )
     expect(login.status).toBeLessThan(400)
     const cookie = (login.headers.get('set-cookie') ?? '').split(';')[0]
-    expect(cookie).toMatch(/^__Secure-kit_session=/)
+    expect(cookie).toMatch(/^__Host-kit_session=/)
 
     const me = await app.request('/api/me', { headers: { cookie, Origin: SPA_ORIGIN } }, env)
     expect(me.status).toBe(200)
@@ -763,7 +763,7 @@ describe('createApp dual auth + D1 + R2 (happy path)', () => {
     expect(setCookie).toMatch(/SameSite=Lax/i)
     expect(login.headers.get('strict-transport-security')).toMatch(/max-age/i)
     const cookie = setCookie.split(';')[0]!
-    expect(cookie).toMatch(/^__Secure-kit_session=/)
+    expect(cookie).toMatch(/^__Host-kit_session=/)
   })
 
   it('logout via Better Auth sign-out clears session cookie', async () => {

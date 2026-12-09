@@ -3,7 +3,7 @@ title: 'ADR-0002 — SessionPort: Better Auth only + Bearer sk_ dual-path'
 status: accepted
 normative: true
 date: 2026-07-12
-amended: 2026-12-08
+amended: 2026-12-09
 axial: false
 supersedes_notes: >
   2026-07-15: Better Auth first-class via AUTH_SESSION_ADAPTER.
@@ -24,6 +24,8 @@ supersedes_notes: >
   2026-11-21: body trimmed to decisions, rationale and limits; implementation detail now lives only in the cited code and tests. No decision changed.
   2026-12-08: the hosted MCP anti-pattern defers to the ADR-0015 D1 opt-in key
   route; an `sk_` is still never an OAuth token (go-silex/unkillable-kit#596).
+  2026-12-09: D9 added — auth cookies are `__Host-` in staging and production;
+  cookie tossing threat and cookie bombing residual (go-silex/unkillable-kit#612).
 related:
   - docs/kit/architecture/adr/0003-multi-tenant-rbac-modules.md
   - docs/kit/architecture/adr/0015-mcp-remote-oauth-worker.md
@@ -134,6 +136,39 @@ Existing plain verification rows remain readable until expiry; no destructive
 cleanup is performed. Historical Better Auth 1.7.6 magic-link rows are
 incompatible with 1.7.14 independently of the hashing change: request a new
 link. Behavioral tests do not prove a deployment.
+
+### D9 — Auth cookies are `__Host-`
+
+**Threat — cookie tossing.** `__Secure-` only requires `Secure`. A page on any
+subdomain of the product's registrable domain, such as a host serving untrusted
+HTML, can set a cookie of the same name with `Domain=<registrable domain>`. It can
+shadow the session cookie on chosen paths with a session of its own (login CSRF:
+the reader then acts inside another account) or plant OAuth state.
+`originGuard` blocks same-site CSRF on cookie-authenticated mutations; it does
+not stop cookie tossing.
+
+**Decision:** with secure cookies on (staging and production), the Kit factory
+names every Better Auth cookie `__Host-`: `Secure`, `Path=/`, no `Domain`. This
+covers the session token, `dont_remember`, OAuth state, the session data cache
+and the OIDC provider's logout confirmation, named after the session cookie and
+therefore served on `Path=/`. Browsers refuse a `__Host-` cookie that carries
+`Domain`, and the Kit reads only the exact `__Host-` names, so a cookie set by a
+sibling subdomain is never used for authentication or OAuth state. Plain-HTTP
+development and tests keep unprefixed names. `originGuard` recognises the
+logical name and its `__Host-` form: a guard that stops recognising the issued
+session cookie silently stops rejecting cookie-authenticated mutations without
+`Origin`.
+
+**Residual risk — cookie bombing.** A sibling subdomain can still set many or
+large cookies for the registrable domain. It cannot read, set or replace a
+`__Host-` cookie, but it can make the product reject that reader's requests as
+too large, or evict the session cookie from the browser's per-domain store and
+sign the reader out, until the planted cookies expire or are cleared. The only
+complete fix is not to share a registrable domain with hosts that serve untrusted
+content.
+
+Implementation: `packages/auth/src/better-auth-factory.ts`,
+`packages/auth/src/session.ts` and `packages/auth/src/origin-guard.ts`.
 
 ## Consequences
 

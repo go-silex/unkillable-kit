@@ -73,7 +73,7 @@ Sharing production D1/R2 with staging **is** a prod incident. Do **not** copy `[
 
 ## 3. Hosts, cookies, CORS
 
-Better Auth sessions are **host-only cookies** (`HttpOnly` · `Secure` on staging/prod · `SameSite=Lax`).
+Better Auth cookies are **host-only** `__Host-` cookies on staging/prod (`Secure` · `Path=/` · no `Domain` · `HttpOnly` · `SameSite=Lax`), so a sibling subdomain cannot set or shadow them. It can still flood the registrable domain with cookies ([ADR-0002 D9](./architecture/adr/0002-session-hmac-interim-vs-better-auth.md#d9--auth-cookies-are-__host-)).
 
 | Do                                                                            | Do not                                                                 |
 | ----------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
@@ -81,6 +81,7 @@ Better Auth sessions are **host-only cookies** (`HttpOnly` · `Secure` on stagin
 | `workers_dev = false` and `preview_urls = false` on **product** deployed envs | Gradual versions of the **prod** Worker as “staging”                   |
 | `BETTER_AUTH_URL` = public API origin of **that** env                         | Reuse prod `BETTER_AUTH_URL` on staging                                |
 | `CORS_ORIGINS` = explicit SPA origin(s) of **that** env                       | Add the staging SPA origin to **production** CORS to “make login work” |
+| Serve untrusted HTML from a different registrable domain                      | Serve untrusted HTML on a sibling subdomain of the product             |
 
 Kit showcase `[env.production]` does **not** yet set `workers_dev = false` (dogfood leftover). Products must set the flags; do not copy that omission.
 

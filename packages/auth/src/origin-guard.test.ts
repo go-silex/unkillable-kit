@@ -66,6 +66,19 @@ describe('originGuard', () => {
     })
   })
 
+  it('rejects a mutation without Origin carrying the staging/production __Host- session cookie', async () => {
+    for (const [cookie, bindings] of [
+      ['__Host-kit_session=tok', env],
+      ['a=1; __Host-product_session=tok', { ...env, SESSION_COOKIE_NAME: 'product_session' }],
+    ] as const) {
+      const res = await app().request('/x', { method: 'POST', headers: { cookie } }, bindings)
+      expect(res.status, cookie).toBe(403)
+      expect(await res.json()).toMatchObject({
+        message: 'Origin required for cookie-authenticated mutations',
+      })
+    }
+  })
+
   it('allows cookie-less mutation without Origin (CLI / Bearer)', async () => {
     const res = await app().request(
       '/x',

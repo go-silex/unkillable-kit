@@ -221,12 +221,12 @@ async function issue(auth: KitBetterAuth, sqlite: Database, profile: Profile, us
   })
   assert.ok(issued, 'App must write the stored session token in a signed cookie')
   const wire = issued.slice(0, issued.indexOf('='))
-  assert.equal(wire, profile.secure ? `__Secure-${profile.logical}` : profile.logical)
+  assert.equal(wire, profile.secure ? `__Host-${profile.logical}` : profile.logical)
   assert.equal(/;\s*Secure(?:;|$)/i.test(issued), profile.secure)
   assert.equal(/;\s*Max-Age=/i.test(issued), profile.remember)
   const session = issued.split(';', 1)[0]
   const dontRemember = cookies
-    .find((cookie) => /^(?:__Secure-)?better-auth\.dont_remember=/.test(cookie))
+    .find((cookie) => /^(?:__Host-)?better-auth\.dont_remember=/.test(cookie))
     ?.split(';', 1)[0]
   assert.equal(Boolean(dontRemember), !profile.remember, 'expected real dont_remember cookie')
   return { wire, session, dontRemember, identity: { subject, sessionId, email } }
@@ -352,8 +352,8 @@ export async function runBetterAuthDifferential(app: BetterAuthApp, compileCache
       { name: 'missing', allowed: false },
       { name: 'malformed', cookie: `${wire}=not-a-signed-cookie`, allowed: false },
       {
-        name: 'wrong wire name',
-        cookie: `${profile.secure ? profile.logical : `__Secure-${wire}`}=${value}`,
+        name: 'wrong wire names, including sibling-settable __Secure-',
+        cookie: `${profile.secure ? profile.logical : `__Host-${wire}`}=${value}; __Secure-${profile.logical}=${value}`,
         allowed: false,
       },
       { name: 'first duplicate valid', cookie: `${session}; ${badSignature}`, allowed: true },

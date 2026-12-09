@@ -105,7 +105,7 @@ export const securitySchemes = {
     in: 'cookie' as const,
     name: SESSION_COOKIE,
     description:
-      'Kit logical cookie name (`kit_session`); browsers may receive `__Secure-kit_session` when Secure cookies are on; `SESSION_COOKIE_NAME` overrides are product-local and are not this snapshot.',
+      'Kit logical cookie name (`kit_session`); browsers receive `__Host-kit_session` when Secure cookies are on; `SESSION_COOKIE_NAME` overrides are product-local and are not this snapshot.',
   },
   apiKey: {
     type: 'http' as const,

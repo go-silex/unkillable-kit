@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { verifySessionCookie } from './cookie'
 
 const secret = randomUUID()
-const name = ['__Secure-', 'product.session'].join('')
+const name = ['__Host-', 'product.session'].join('')
 const token = ['product', randomUUID(), 'session'].join('.')
 const signature = createHmac('sha256', secret).update(token).digest('base64')
 const encoded = encodeURIComponent(`${token}.${signature}`)

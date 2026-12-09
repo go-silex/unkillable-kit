@@ -68,8 +68,8 @@ describe('session cookie helpers', () => {
     expect(parseCookie('a=1; kit_session=abc; b=2', SESSION_COOKIE)).toBe('abc')
     expect(parseCookie(null, SESSION_COOKIE)).toBeNull()
   })
-  it('parseSessionCookie sees BA __Secure- prefix', () => {
-    expect(parseSessionCookie('__Secure-kit_session=tok', SESSION_COOKIE)).toBe('tok')
+  it('parseSessionCookie sees the Kit __Host- prefix', () => {
+    expect(parseSessionCookie('__Host-kit_session=tok', SESSION_COOKIE)).toBe('tok')
     expect(parseSessionCookie('kit_session=tok', SESSION_COOKIE)).toBe('tok')
     expect(parseSessionCookie('a=1', SESSION_COOKIE)).toBeNull()
   })
