@@ -134,6 +134,10 @@ _Avoid_: Slack integration, workspace (for the connection)
 The naming of one User inside a post to an Organization destination. It is not a direct message to that User, and it does not call everyone reading the destination.
 _Avoid_: ping, mass mention, @channel
 
+**Slack channel history**:
+A bounded read, through the Organization's Slack installation, of messages already posted in one Slack channel. It is not an Events API intake and it does not download files.
+_Avoid_: copied bot token, webhook intake
+
 ## Execution
 
 **Durable execution**:

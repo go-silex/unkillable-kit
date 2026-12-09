@@ -7,11 +7,97 @@ import type { SlackContext } from './store'
 import type { SlackChannelView, SlackInstallationRef, SlackOutcome } from './types'
 
 /** Slack's own cursor: printable ASCII, sealed with this installation's generation. */
-const SLACK_CURSOR = /^[!-~]{1,512}$/
+export const SLACK_CURSOR = /^[!-~]{1,512}$/
 /** AES-GCM output for a 512-character cursor stays well under this App cursor cap. */
 const CURSOR_MAX = 2048
 const IV_BYTES = 12
 const TAG_BYTES = 16
+
+type CursorPurpose = 'channels' | 'history'
+
+function cursorAad(
+  ctx: SlackContext,
+  ref: SlackInstallationRef,
+  purpose: CursorPurpose,
+): Uint8Array<ArrayBuffer> {
+  const binding = [ctx.options.deploymentId, ref.orgId, ref.installationId, ref.generation]
+  // Channel listing keeps its historical binding. History adds a purpose so the cursors cannot be swapped.
+  const parts = purpose === 'channels' ? binding : [...binding, purpose]
+  return utf8(JSON.stringify(parts))
+}
+
+function copyBytes(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
+  const copy = new Uint8Array(bytes.byteLength)
+  copy.set(bytes)
+  return copy
+}
+
+export async function sealCursor(
+  ctx: SlackContext,
+  ref: SlackInstallationRef,
+  providerCursor: string,
+  purpose: CursorPurpose,
+): Promise<string> {
+  const iv = ctx.options.crypto.getRandomValues(new Uint8Array(IV_BYTES))
+  const sealed = new Uint8Array(
+    await ctx.options.crypto.subtle.encrypt(
+      { name: 'AES-GCM', iv, additionalData: cursorAad(ctx, ref, purpose), tagLength: 128 },
+      ctx.options.keyring.current.key,
+      utf8(providerCursor),
+    ),
+  )
+  const bytes = new Uint8Array(iv.byteLength + sealed.byteLength)
+  bytes.set(iv)
+  bytes.set(sealed, iv.byteLength)
+  return base64url(bytes)
+}
+
+/** Current key, then the previous one. A binding or integrity miss is not a syntax error. */
+async function openCursor(
+  ctx: SlackContext,
+  ref: SlackInstallationRef,
+  cursor: string,
+  purpose: CursorPurpose,
+): Promise<string | null | 'malformed'> {
+  if (cursor.length > CURSOR_MAX) return 'malformed'
+  const bytes = fromBase64url(cursor)
+  if (!bytes || bytes.byteLength <= IV_BYTES + TAG_BYTES) return 'malformed'
+  const iv = copyBytes(bytes.subarray(0, IV_BYTES))
+  const sealed = copyBytes(bytes.subarray(IV_BYTES))
+  const keys = [ctx.options.keyring.current.key, ctx.options.keyring.previous?.key].filter(
+    (key): key is CryptoKey => key !== undefined,
+  )
+  for (const key of keys) {
+    try {
+      const plain = fromUtf8(
+        await ctx.options.crypto.subtle.decrypt(
+          { name: 'AES-GCM', iv, additionalData: cursorAad(ctx, ref, purpose), tagLength: 128 },
+          key,
+          sealed,
+        ),
+      )
+      return SLACK_CURSOR.test(plain) ? plain : 'malformed'
+    } catch {
+      // The other key may still own this cursor.
+    }
+  }
+  return null
+}
+
+/** Refuses a stale, foreign or forged cursor before any provider call. */
+export async function slackCursor(
+  ctx: SlackContext,
+  ref: SlackInstallationRef,
+  cursor: string | undefined,
+  purpose: CursorPurpose,
+): Promise<SlackOutcome<string | undefined>> {
+  if (cursor === undefined) return { status: 'ok', value: undefined }
+  const opened = await openCursor(ctx, ref, cursor, purpose)
+  if (opened === 'malformed') return permanent('payload_invalid')
+  if (!opened) return permanent('installation_unavailable')
+  return { status: 'ok', value: opened }
+}
+
 const LIMIT_DEFAULT = 100
 const LIMIT_MAX = 200
 
@@ -57,80 +143,6 @@ function toView(c: Conversation): SlackChannelView {
     isShared: Boolean(c.is_shared || c.is_ext_shared || c.is_org_shared),
   }
 }
-function cursorAad(ctx: SlackContext, ref: SlackInstallationRef): Uint8Array<ArrayBuffer> {
-  return utf8(
-    JSON.stringify([ctx.options.deploymentId, ref.orgId, ref.installationId, ref.generation]),
-  )
-}
-
-function copyBytes(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
-  const copy = new Uint8Array(bytes.byteLength)
-  copy.set(bytes)
-  return copy
-}
-
-async function sealCursor(
-  ctx: SlackContext,
-  ref: SlackInstallationRef,
-  providerCursor: string,
-): Promise<string> {
-  const iv = ctx.options.crypto.getRandomValues(new Uint8Array(IV_BYTES))
-  const sealed = new Uint8Array(
-    await ctx.options.crypto.subtle.encrypt(
-      { name: 'AES-GCM', iv, additionalData: cursorAad(ctx, ref), tagLength: 128 },
-      ctx.options.keyring.current.key,
-      utf8(providerCursor),
-    ),
-  )
-  const bytes = new Uint8Array(iv.byteLength + sealed.byteLength)
-  bytes.set(iv)
-  bytes.set(sealed, iv.byteLength)
-  return base64url(bytes)
-}
-
-/** Current key, then the previous one. A binding or integrity miss is not a syntax error. */
-async function openCursor(
-  ctx: SlackContext,
-  ref: SlackInstallationRef,
-  cursor: string,
-): Promise<string | null | 'malformed'> {
-  if (cursor.length > CURSOR_MAX) return 'malformed'
-  const bytes = fromBase64url(cursor)
-  if (!bytes || bytes.byteLength <= IV_BYTES + TAG_BYTES) return 'malformed'
-  const iv = copyBytes(bytes.subarray(0, IV_BYTES))
-  const sealed = copyBytes(bytes.subarray(IV_BYTES))
-  const keys = [ctx.options.keyring.current.key, ctx.options.keyring.previous?.key].filter(
-    (key): key is CryptoKey => key !== undefined,
-  )
-  for (const key of keys) {
-    try {
-      const plain = fromUtf8(
-        await ctx.options.crypto.subtle.decrypt(
-          { name: 'AES-GCM', iv, additionalData: cursorAad(ctx, ref), tagLength: 128 },
-          key,
-          sealed,
-        ),
-      )
-      return SLACK_CURSOR.test(plain) ? plain : 'malformed'
-    } catch {
-      // The other key may still own this cursor.
-    }
-  }
-  return null
-}
-
-/** Refuses a stale, foreign or forged cursor before any provider call. */
-async function slackCursor(
-  ctx: SlackContext,
-  ref: SlackInstallationRef,
-  cursor: string | undefined,
-) {
-  if (cursor === undefined) return { status: 'ok', value: undefined } as const
-  const opened = await openCursor(ctx, ref, cursor)
-  if (opened === 'malformed') return permanent('payload_invalid')
-  if (!opened) return permanent('installation_unavailable')
-  return { status: 'ok', value: opened } as const
-}
 
 /** One provider page of public and private channels; never the whole list for a keyset. */
 export async function listChannels(
@@ -147,7 +159,7 @@ export async function listChannels(
   const limit = input.limit ?? LIMIT_DEFAULT
   if (!(Number.isInteger(limit) && limit >= 1 && limit <= LIMIT_MAX))
     return permanent('payload_invalid')
-  const cursor = await slackCursor(ctx, ref, input.cursor)
+  const cursor = await slackCursor(ctx, ref, input.cursor, 'channels')
   if (cursor.status !== 'ok') return cursor
   const access = await openBot(ctx, ref)
   if (access.status !== 'ok') return access
@@ -166,7 +178,7 @@ export async function listChannels(
     status: 'ok',
     value: {
       items: body.data.channels.filter(usable).map(toView),
-      nextCursor: next === '' ? null : await sealCursor(ctx, ref, next),
+      nextCursor: next === '' ? null : await sealCursor(ctx, ref, next, 'channels'),
     },
   }
 }

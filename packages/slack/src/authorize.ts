@@ -1,5 +1,5 @@
 import * as z from 'zod'
-import { BOT_SCOPES, OAUTH_AUTHORIZE_URL, OIDC_AUTHORIZE_URL } from './config'
+import { installationScopes, OAUTH_AUTHORIZE_URL, OIDC_AUTHORIZE_URL } from './config'
 import type { SlackOAuthTransactionRow } from './drizzle-schema'
 import { permanent } from './failures'
 import { completeInstallation } from './install'
@@ -50,7 +50,11 @@ export async function beginAuthorization(
   const url = new URL(purpose.data === 'installation' ? OAUTH_AUTHORIZE_URL : OIDC_AUTHORIZE_URL)
   const query =
     purpose.data === 'installation'
-      ? { client_id: clientId, scope: BOT_SCOPES.join(','), redirect_uri: installationRedirectUri }
+      ? {
+          client_id: clientId,
+          scope: installationScopes(ctx.options.history === true).join(','),
+          redirect_uri: installationRedirectUri,
+        }
       : {
           response_type: 'code',
           scope: 'openid',

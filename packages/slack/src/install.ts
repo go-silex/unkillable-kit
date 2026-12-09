@@ -11,7 +11,7 @@ import {
 } from 'drizzle-orm'
 import * as z from 'zod'
 import { settle } from './bot'
-import { BOT_SCOPES, SLACK_ID } from './config'
+import { installationScopes, SLACK_ID } from './config'
 import {
   type SlackInstallationRow,
   type SlackOAuthTransactionRow,
@@ -78,7 +78,8 @@ async function exchange(ctx: SlackContext, code: string): Promise<SlackOutcome<G
   if (echoesSecret(granted.data, [granted.data.access_token, clientSecret, code]))
     return permanent('invalid_response')
   const scopes = new Set(granted.data.scope.split(','))
-  if (!BOT_SCOPES.every((scope) => scopes.has(scope))) return permanent('missing_scope')
+  const required = installationScopes(ctx.options.history === true)
+  if (!required.every((scope) => scopes.has(scope))) return permanent('missing_scope')
   return { status: 'ok', value: granted.data }
 }
 
@@ -90,13 +91,13 @@ async function conflict(ctx: SlackContext, orgId: string, teamId: string): Promi
   )
 }
 
-function fields(granted: Granted, now: number) {
+function fields(granted: Granted, now: number, history: boolean) {
   return {
     teamName: granted.team.name,
     appId: granted.app_id,
     botUserId: granted.bot_user_id,
     // Only the requested scopes are recorded: unrecognized provider text is never persisted.
-    grantedScopesJson: JSON.stringify([...BOT_SCOPES].sort()),
+    grantedScopesJson: JSON.stringify([...installationScopes(history)].sort()),
     status: 'active' as const,
     statusReason: null,
     updatedAt: now,
@@ -150,7 +151,7 @@ async function firstInstall(
     generation: 1,
     tokenCiphertextJson: sealed,
     createdAt: now,
-    ...fields(granted, now),
+    ...fields(granted, now, ctx.options.history === true),
   }
   const written = await sealedWrite(() =>
     ctx.db.batch([
@@ -201,7 +202,7 @@ async function reinstall(
         .set({
           generation: from + 1,
           tokenCiphertextJson: sealed,
-          ...fields(granted, ctx.options.now()),
+          ...fields(granted, ctx.options.now(), ctx.options.history === true),
         })
         .where(
           and(

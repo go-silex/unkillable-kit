@@ -10,9 +10,49 @@ import type {
   SlackAddress,
   SlackInstallationRef,
   SlackMessage,
+  SlackMessageMetadata,
   SlackOutcome,
   SlackReceipt,
 } from './types'
+
+/** Slack event types: letters, digits, underscore, hyphen. No prose and no period. */
+const EVENT_TYPE = /^[A-Za-z0-9_-]{1,64}$/
+/** Opaque correlation id. The same alphabet, so the field cannot carry message text. */
+const OPAQUE_ID = /^[A-Za-z0-9_-]{1,128}$/
+
+const callerMetadata = z.strictObject({
+  eventType: z.string().regex(EVENT_TYPE),
+  id: z.string().regex(OPAQUE_ID),
+})
+
+const echoedMetadata = z.looseObject({
+  event_type: z.string().regex(EVENT_TYPE),
+  event_payload: z.looseObject({ id: z.string().regex(OPAQUE_ID) }),
+})
+
+/**
+ * `undefined` means the caller omitted metadata. `null` is a refusal (`payload_invalid`).
+ * A present value may carry only the event type and the opaque id.
+ */
+function parseMetadata(input: unknown): SlackMessageMetadata | null | undefined {
+  if (input === undefined) return undefined
+  const parsed = callerMetadata.safeParse(input)
+  return parsed.success ? parsed.data : null
+}
+
+/** Provider metadata is returned only as event type and opaque id. Any other field is dropped. */
+export function readMetadata(input: unknown): SlackMessageMetadata | null {
+  const parsed = echoedMetadata.safeParse(input)
+  if (!parsed.success) return null
+  return { eventType: parsed.data.event_type, id: parsed.data.event_payload.id }
+}
+
+function metadataWire(metadata: SlackMessageMetadata): Readonly<{
+  event_type: string
+  event_payload: Readonly<{ id: string }>
+}> {
+  return { event_type: metadata.eventType, event_payload: { id: metadata.id } }
+}
 
 const address = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('channel'), slackChannelId: z.string().regex(CHANNEL_ID) }),
@@ -62,10 +102,13 @@ async function afterIdentityCall(
 
 export async function postMessage(
   ctx: SlackContext,
-  input: SlackInstallationRef & Readonly<{ address: SlackAddress; message: SlackMessage }>,
+  input: SlackInstallationRef &
+    Readonly<{ address: SlackAddress; message: SlackMessage; metadata?: SlackMessageMetadata }>,
 ): Promise<SlackOutcome<SlackReceipt>> {
   const message = parseMessage(input.message)
   if (!message) return permanent('payload_invalid')
+  const metadata = parseMetadata(input.metadata)
+  if (metadata === null) return permanent('payload_invalid')
   const target = address.safeParse(input.address)
   if (!target.success) return permanent('destination_invalid')
   const access = await openBot(ctx, {
@@ -87,6 +130,7 @@ export async function postMessage(
       parse: 'none',
       unfurl_links: false,
       unfurl_media: false,
+      ...(metadata ? { metadata: metadataWire(metadata) } : {}),
     },
   })
   const result = await afterIdentityCall(ctx, access.value, response, destination.value.emailUserId)

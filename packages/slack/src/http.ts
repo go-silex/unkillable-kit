@@ -17,6 +17,8 @@ export type SlackMethod =
   | 'conversations.info'
   | 'conversations.open'
   | 'chat.postMessage'
+  | 'conversations.history'
+  | 'conversations.replies'
 
 export type SlackCredential =
   | Readonly<{ kind: 'bot'; token: string }>

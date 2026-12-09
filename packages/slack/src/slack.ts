@@ -6,6 +6,7 @@ import { assertSlackOptions } from './config'
 import { disconnect } from './disconnect'
 import { slackDrizzleSchema } from './drizzle-schema'
 import { permanent } from './failures'
+import { readChannelHistory } from './history'
 import { resolveIdentity, userInput } from './identity'
 import { unlinkUser } from './link'
 import { mentionOnChannel } from './mention'
@@ -55,6 +56,7 @@ export function createSlack(options: SlackOptions): Slack {
     listChannels: (input) => listChannels(ctx, input),
     checkChannel: (input) => checkChannel(ctx, input),
     postMessage: (input) => postMessage(ctx, input),
+    readChannelHistory: (input) => readChannelHistory(ctx, input),
     mentionOnChannel: (input) => mentionOnChannel(ctx, input),
   }
 }

@@ -112,6 +112,18 @@ export type SlackAddress =
   | Readonly<{ kind: 'channel'; slackChannelId: string }>
   | Readonly<{ kind: 'user'; user: SlackUser }>
 export type SlackReceipt = Readonly<{ channelId: string; ts: string }>
+/** Event type plus an opaque id. No message content. */
+export type SlackMessageMetadata = Readonly<{ eventType: string; id: string }>
+export type SlackHistoryMessage = Readonly<{
+  ts: string
+  threadTs: string | null
+  subtype: string | null
+  userId: string | null
+  text: string
+  replyCount: number
+  fileIds: readonly string[]
+  metadata: SlackMessageMetadata | null
+}>
 export type SlackAppUser = SlackUser & Readonly<{ name: string | null }>
 export type SlackMentionInput = SlackInstallationRef &
   Readonly<{
@@ -166,6 +178,8 @@ export type SlackOptions = Readonly<{
   crypto: Crypto
   now: () => number
   audit: (event: SlackAuditEvent) => Promise<void>
+  /** When true, installation requests history scopes and channel history can be read. */
+  history?: boolean
 }>
 export type Slack = Readonly<{
   beginAuthorization(
@@ -218,11 +232,24 @@ export type Slack = Readonly<{
   checkChannel(
     input: SlackInstallationRef & Readonly<{ slackChannelId: string }>,
   ): Promise<SlackOutcome<SlackChannelView>>
+  readChannelHistory(
+    input: SlackInstallationRef &
+      Readonly<{
+        slackChannelId: string
+        oldest: string
+        latest: string
+        cursor?: string
+        limit?: number
+      }>,
+  ): Promise<
+    SlackOutcome<Readonly<{ messages: readonly SlackHistoryMessage[]; nextCursor: string | null }>>
+  >
   postMessage(
     input: SlackInstallationRef &
       Readonly<{
         address: SlackAddress
         message: SlackMessage
+        metadata?: SlackMessageMetadata
       }>,
   ): Promise<SlackOutcome<SlackReceipt>>
   mentionOnChannel(input: SlackMentionInput): Promise<SlackOutcome<SlackReceipt>>

@@ -108,14 +108,15 @@ function respond(answer: Answer): Response {
   })
 }
 
-export function oauthAccess(overrides: Record<string, unknown> = {}) {
+export function oauthAccess(overrides: Record<string, unknown> = {}, history = false) {
+  const scope = history ? `${ALL_SCOPES},channels:history,groups:history` : ALL_SCOPES
   return {
     body: {
       ok: true,
       app_id: APP_ID,
       token_type: 'bot',
       access_token: GENERATED.botCredential,
-      scope: ALL_SCOPES,
+      scope,
       bot_user_id: 'UBOT',
       team: { id: 'T1', name: 'Workspace One' },
       enterprise: null,
@@ -178,7 +179,7 @@ export async function install(
 ) {
   const begun = await h.slack.beginAuthorization({ actor, purpose: 'installation' })
   if (begun.status !== 'ok') throw new Error(`begin failed: ${begun.code}`)
-  h.fake.on('oauth.v2.access', oauthAccess(access))
+  h.fake.on('oauth.v2.access', oauthAccess(access, h.options.history === true))
   const done = await h.slack.completeAuthorization({
     actor,
     purpose: 'installation',

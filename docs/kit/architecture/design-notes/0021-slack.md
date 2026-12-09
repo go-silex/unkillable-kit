@@ -85,6 +85,17 @@ export type SlackAddress =
   | Readonly<{ kind: 'channel'; slackChannelId: string }>
   | Readonly<{ kind: 'user'; user: SlackUser }>
 export type SlackReceipt = Readonly<{ channelId: string; ts: string }>
+export type SlackMessageMetadata = Readonly<{ eventType: string; id: string }>
+export type SlackHistoryMessage = Readonly<{
+  ts: string
+  threadTs: string | null
+  subtype: string | null
+  userId: string | null
+  text: string
+  replyCount: number
+  fileIds: readonly string[]
+  metadata: SlackMessageMetadata | null
+}>
 type SlackAppUser = SlackUser & Readonly<{ name: string | null }>
 type SlackMentionInput = SlackInstallationRef & Readonly<{
   channelId: string
@@ -124,6 +135,7 @@ export type SlackOptions = Readonly<{
   crypto: Crypto
   now: () => number
   audit: (event: SlackAuditEvent) => Promise<void>
+  history?: boolean
 }>
 export type Slack = Readonly<{
   beginAuthorization(input: Readonly<{
@@ -150,13 +162,20 @@ export type Slack = Readonly<{
     }>>>
   checkChannel(input: SlackInstallationRef & Readonly<{ slackChannelId: string }>):
     Promise<SlackOutcome<SlackChannelView>>
+  readChannelHistory(input: SlackInstallationRef & Readonly<{
+    slackChannelId: string; oldest: string; latest: string; cursor?: string; limit?: number
+  }>): Promise<SlackOutcome<Readonly<{
+    messages: readonly SlackHistoryMessage[]; nextCursor: string | null
+  }>>>
   postMessage(input: SlackInstallationRef & Readonly<{
-    address: SlackAddress; message: SlackMessage
+    address: SlackAddress; message: SlackMessage; metadata?: SlackMessageMetadata
   }>): Promise<SlackOutcome<SlackReceipt>>
   mentionOnChannel(input: SlackMentionInput): Promise<SlackOutcome<SlackReceipt>>
 }>
 export declare function createSlack(options: SlackOptions): Slack
 ```
+
+The history method, the `history` flag and post metadata above are the signatures adopted by the ADR-0021 amendment. `history` defaults off.
 
 ## `@kit/slack/notifications`
 
