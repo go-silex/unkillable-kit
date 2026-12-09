@@ -5,6 +5,7 @@ const coverageSeconds: ReadonlyMap<string, number> = new Map([
   ['packages/auth', 47],
   ['packages/ui', 36],
   ['packages/flows', 14],
+  ['packages/infer', 1],
   ['apps/starter-api', 13],
   ['packages/changelog', 12],
   ['packages/notifications', 8],

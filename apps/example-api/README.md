@@ -14,7 +14,8 @@ See [start a product](../../docs/kit/playbooks/start-product.md#architecture-def
 ## Composition
 
 - Kit dependencies: `@kit/api-client`, `@kit/auth`, `@kit/comments`, `@kit/core`, `@kit/db`, `@kit/email`,
-  `@kit/flows`, `@kit/i18n`, `@kit/notifications`, `@kit/storage`, `@kit/tasks`, `@kit/types`.
+  `@kit/flows`, `@kit/i18n`, `@kit/infer`, `@kit/notifications`, `@kit/storage`, `@kit/tasks`, `@kit/types`.
+  Live `infer` uses `@kit/infer` (`gatewayInferPort`); profile names are the granted model ids. Driver tests keep `inferMock`.
 - Example consumer: `apps/example-web`.
 
 ## Local development

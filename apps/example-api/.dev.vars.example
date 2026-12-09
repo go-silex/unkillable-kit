@@ -37,6 +37,10 @@ EMAIL_TRANSPORT=log
 # Integrations (optional modules) → D1 platform_modules.config_json — configure in admin UI.
 # Flows infer model allowlist (ADR-0005 D2). Comma-separated ids. Unset = empty = infer plans fail check.
 FLOW_ALLOWED_MODELS=kit-infer
+# AI Gateway inference (ADR-0029). Workers AI binding and gateway id only. Not a provider key.
+# Profile names are the model ids in FLOW_ALLOWED_MODELS. A :nolog suffix skips gateway log collection.
+# AI_GATEWAY_ID=gateway-1
+# AI_INFER_PROFILES=kit-infer
 # Maintenance retention in days: positive integers; defaults are 90 and 30 respectively.
 # NOTIFICATIONS_RETENTION_DAYS=90
 # NOTIFICATION_DELIVERIES_RETENTION_DAYS=30

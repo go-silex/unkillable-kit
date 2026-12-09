@@ -21,6 +21,14 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   reader must trim only spaces and tabs around a name, not JavaScript `trim()`. Update tests and
   fixtures that assert `__Secure-` wire names.
 
+### Inference
+
+- **Product action:** Live inference is `@kit/infer` (go-silex/unkillable-kit#610). A product
+  Workflow step calls `complete`; a flows run adapts it to the existing `infer` port, as
+  `apps/example-api` does. Configure the Workers AI binding, `AI_GATEWAY_ID` and
+  `AI_INFER_PROFILES` on the server. Do not put a provider key in a plan, an output or a log.
+  Products that do not infer do nothing.
+
 ### Auth
 
 - In staging and production every Better Auth cookie the Kit sets carries the `__Host-` prefix

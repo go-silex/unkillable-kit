@@ -24,6 +24,11 @@ export type Env = WorkerStringEnv & {
   BUCKET: R2Bucket
   /** Optional send_email binding — required when EMAIL_TRANSPORT=cf. */
   EMAIL?: SendEmailBinding
+  /**
+   * Workers AI binding for `@kit/infer`. Absent fails the live infer port closed.
+   * Not a provider key.
+   */
+  AI?: Ai
   /** Optional demo queue binding (wrangler queues) — absent locally is ok. */
   DEMO_QUEUE?: Queue
   /** Wrangler [[workflows]] binding. Instance names are account-scoped / env-distinct. */

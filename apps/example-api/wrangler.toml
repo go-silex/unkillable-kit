@@ -23,6 +23,10 @@ bucket_name = "example-api-local"
 [[send_email]]
 name = "EMAIL"
 
+# Workers AI binding for @kit/infer (ADR-0029). Gateway id is AI_GATEWAY_ID, not a secret.
+[ai]
+binding = "AI"
+
 # Non-secret defaults for local/dev tooling. Secrets stay in .dev.vars / CF secrets.
 # ALLOW_PUBLIC_SIGNUP unset here (fail-closed). Products opt in via their own
 # apps/<product>-api/wrangler.toml [env.<name>].vars (not .dev.vars — local only).

@@ -45,6 +45,7 @@
         "@kit/email": "workspace:*",
         "@kit/flows": "workspace:*",
         "@kit/i18n": "workspace:*",
+        "@kit/infer": "workspace:*",
         "@kit/notifications": "workspace:*",
         "@kit/slack": "workspace:*",
         "@kit/storage": "workspace:*",
@@ -346,6 +347,16 @@
       "optionalPeers": [
         "react",
       ],
+    },
+    "packages/infer": {
+      "name": "@kit/infer",
+      "version": "0.0.1",
+      "dependencies": {
+        "zod": "^4.6.7",
+      },
+      "devDependencies": {
+        "vitest": "^5.1.2",
+      },
     },
     "packages/mcp": {
       "name": "@kit/mcp",
@@ -853,6 +864,8 @@
     "@kit/flows": ["@kit/flows@workspace:packages/flows"],
 
     "@kit/i18n": ["@kit/i18n@workspace:packages/i18n"],
+
+    "@kit/infer": ["@kit/infer@workspace:packages/infer"],
 
     "@kit/mcp": ["@kit/mcp@workspace:packages/mcp"],
 

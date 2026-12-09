@@ -9,7 +9,8 @@ import { dogfoodToolRegistry } from '../lib/flows-dogfood'
 import { createNotificationDeliveryRuntime } from '../notifications-delivery/admission'
 import { createAppNotificationService } from '../services/notifications/app'
 import { createFlowApprovalNotificationPorts } from '../services/notifications/flow-producer'
-import { inferMock, invokeEcho } from './ports'
+import { gatewayInferPort } from './gateway-infer'
+import { invokeEcho } from './ports'
 
 type FlowRunParams = { runId: string; orgId: string }
 
@@ -58,7 +59,7 @@ export class FlowRunWorkflow extends WorkflowEntrypoint<Env, FlowRunParams> {
         db: this.env.DB,
         // Binding resolution (Roxabi/roxabi-boilerplate-cf#232) runs inside driveFlowRun → runInvokeStep via resolveWholeBindings.
         invoke: invokeEcho,
-        infer: inferMock,
+        infer: gatewayInferPort(this.env),
         hasTool: (name) => registryHas(dogfoodToolRegistry, name),
         approvalNotifications: createFlowApprovalNotificationPorts(
           db,
