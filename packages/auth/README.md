@@ -128,6 +128,12 @@ Mount the appropriate guard on each protected route and `betterAuthMount` on Bet
 Set `modules: true` (and apply the RBAC schema) before creating a Module guard. Read the
 admitted stages via `authorization.view(c)`; App policy and business SQL run after admission.
 
+For an API key, `view(c).identity` is `{ method: 'api_key', subject, organizationId, scopes, keyId }`.
+`keyId` is the `api_keys` row ID of the key that authenticated the request, never its value or
+hash. Use it to tie a write to the exact key, for example to scope idempotency or fill an audit
+field, including while the subject holds two live keys during a rotation. A guarded App route
+dispatched from the hosted MCP key route reads the same field for the same key.
+
 ## Account state
 
 The Product decides who may call `disableAccount` and `enableAccount` from

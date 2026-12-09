@@ -4,6 +4,13 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+### Auth
+
+- `authorization.view(c).identity` for an API key carries `keyId`, the ID of the key that
+  authenticated the request, on REST and on App routes dispatched from the hosted MCP `/mcp-key`
+  route; never the key value or hash. An exact comparison of that identity now sees the new field
+  (go-silex/unkillable-kit#602).
+
 ### Documentation
 
 - The hosted MCP guide states the answers on [paths under `/mcp-key/`](packages/mcp/README.md#organization-bound-keys-on-the-mcp-key-route-opt-in):

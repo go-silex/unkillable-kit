@@ -82,7 +82,8 @@ function keyFixture(apiKeyBearer?: boolean, user = USER) {
     app.post('/items', authorization.requireModule(MODULE, 'write'), (c) => {
       const { identity, organization } = authorization.view(c)
       entered('write', organization!.id, identity?.method)
-      return c.json({ written: organization!.id })
+      // A Product write attributes its effect to the admitted identity, including the key's ID.
+      return c.json({ written: organization!.id, identity })
     })
     app.get('/break-glass', authorization.requireOrgContext({ allowSuperAdmin: true }), (c) => {
       const { identity, organization } = authorization.view(c)
@@ -395,7 +396,7 @@ describe('hosted MCP key route with Organization-bound keys (apiKeyBearer)', () 
 
   it('runs tools in process under the key identity, with no OAuth grant, token, consent or KV access', async () => {
     const f = keyFixture(true)
-    const { key } = await f.addKey({ scopes: ['read', 'write'] })
+    const { id, key } = await f.addKey({ scopes: ['read', 'write'] })
     const before = f.auth.budget.count
     expect(payload(await f.tool(key, 'list'))).toEqual({
       org: ORG,
@@ -404,7 +405,16 @@ describe('hosted MCP key route with Organization-bound keys (apiKeyBearer)', () 
     })
     // One admission read, then one Organization-bound load for the dispatch.
     expect(f.auth.budget.count - before).toBe(2)
-    expect(payload(await f.tool(key, 'add'))).toEqual({ written: ORG })
+    expect(payload(await f.tool(key, 'add'))).toEqual({
+      written: ORG,
+      identity: {
+        method: 'api_key',
+        subject: USER,
+        organizationId: ORG,
+        scopes: ['read', 'write'],
+        keyId: id,
+      },
+    })
     expect(f.entered.mock.calls).toEqual([
       ['read', ORG, 'api_key'],
       ['write', ORG, 'api_key'],
@@ -420,6 +430,39 @@ describe('hosted MCP key route with Organization-bound keys (apiKeyBearer)', () 
     expect(f.kvTouched()).toBe(false)
     // Product middleware on the MCP transport never receives the key.
     expect(f.seenAuthorization).toEqual([null, null])
+  })
+
+  it('attributes a write to the presented key while its subject holds two live keys, as REST does', async () => {
+    const f = keyFixture(true)
+    const first = await f.addKey({ scopes: ['read', 'write'], surfaces: ['rest', 'mcp'] })
+    const second = await f.addKey({ scopes: ['read', 'write'], surfaces: ['rest', 'mcp'] })
+    expect(second.id).not.toBe(first.id)
+    for (const { id, key } of [second, first]) {
+      // Exactly these fields: the key's ID, never its value or hash.
+      const identity = {
+        method: 'api_key',
+        subject: USER,
+        organizationId: ORG,
+        scopes: ['read', 'write'],
+        keyId: id,
+      }
+      expect(payload(await f.tool(key, 'add'))).toEqual({ written: ORG, identity })
+      const rest = await f.rest('POST', key)
+      expect(rest.status).toBe(200)
+      expect(await rest.json()).toEqual({ written: ORG, identity })
+    }
+    expect(f.seenAuthorization).toEqual([null, null])
+  })
+
+  it('keeps the OAuth identity the App sees on /mcp, without a key ID', async () => {
+    const f = keyFixture(true)
+    const { access_token: token, clientId, summary } = await f.issue()
+    const response = await f.fetchMcp(token, call(1, 'add'))
+    expect(response.status).toBe(200)
+    expect(payload((await response.json()) as Reply)).toEqual({
+      written: ORG,
+      identity: { method: 'mcp', subject: USER, grantId: summary.grantId, clientId },
+    })
   })
 
   it('keeps a staff key to its binding: Organization break-glass is never reached', async () => {
@@ -613,7 +656,7 @@ describe('hosted MCP key route with Organization-bound keys (apiKeyBearer)', () 
     bodies.push(await (await f.fetchKey(key, call(6, 'list'))).text())
     f.setAccountState('unavailable')
     bodies.push(await (await f.fetchKey(restOnly, call(7, 'list'))).text())
-    for (const secret of [key, restOnly]) {
+    for (const secret of [key, restOnly, await hashApiKey(key)]) {
       for (const body of bodies) expect(body).not.toContain(secret)
       for (const spy of logs) expect(JSON.stringify(spy.mock.calls)).not.toContain(secret)
     }

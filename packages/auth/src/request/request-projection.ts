@@ -13,6 +13,8 @@ type AdmittedIdentity =
       subject: string
       organizationId: string
       scopes: readonly ApiKeyScope[]
+      /** The `api_keys` row ID of the presented key, on REST and hosted MCP key dispatch alike. */
+      keyId: string
     }>
   | Omit<HostedIdentity, 'credentialGeneration'>
 
@@ -102,6 +104,7 @@ export function project<E extends Env>(
             subject: identified.subject,
             organizationId: identified.organizationId,
             scopes: identified.scopes,
+            keyId: identified.keyId,
           })
   const delegationView = delegation
     ? Object.freeze({
