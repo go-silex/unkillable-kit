@@ -4,6 +4,8 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+## unkillable-kit/v0.32.2 — 2026-12-09
+
 ### Auth
 
 - `authorization.view(c).identity` for an API key carries `keyId`, the ID of the key that
