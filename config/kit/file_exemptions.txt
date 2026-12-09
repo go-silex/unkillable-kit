@@ -78,7 +78,7 @@ scripts/kit/create-product.ts  # 443 lines — scripts over default; split when 
 scripts/kit/lib/omitted-lock-rows.ts  # 440 lines — scripts over default; split when practical
 scripts/kit/deploy-verify.ts  # 432 lines — scripts over default; split when practical
 scripts/kit/promote-deploy.ts  # 424 lines — scripts over default; split when practical
-scripts/kit/check-bar-ssot.ts  # 422 lines — scripts over default; split when practical
+scripts/kit/check-bar-ssot.ts  # 427 lines — scripts over default; split when practical
 scripts/kit/check-banned-strings.ts  # 401 lines — scripts over default; split when practical
 scripts/kit/merge-gate-wire.test-support.ts  # 398 lines — scripts over default; split when practical
 scripts/kit/check-stack-contract.ts  # 394 lines — scripts over default; split when practical
