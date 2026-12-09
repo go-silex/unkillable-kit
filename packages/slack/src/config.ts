@@ -18,6 +18,13 @@ export const BOT_SCOPES = [
   'users:read.email',
 ] as const
 
+/** Opt-in history scopes. Requested and required only when `history` is enabled. */
+export const HISTORY_SCOPES = ['channels:history', 'groups:history'] as const
+
+export function installationScopes(history: boolean): readonly string[] {
+  return history ? [...BOT_SCOPES, ...HISTORY_SCOPES] : BOT_SCOPES
+}
+
 export const STATE_TTL_MS = 600_000
 export const EMAIL_HINT_TTL_MS = 300_000
 export const REQUEST_TIMEOUT_MS = 10_000
@@ -65,6 +72,10 @@ function requireKey(entry: SlackKeyring['current'] | undefined, field: string): 
 }
 
 /** Construction refuses incomplete OAuth configuration, non-HTTPS redirects and an invalid keyring. */
+function assertHistoryOption(history: unknown): void {
+  if (history !== undefined && typeof history !== 'boolean') invalid('history')
+}
+
 export function assertSlackOptions(options: SlackOptions): void {
   if (!options || typeof options !== 'object') invalid('options')
   if (!options.database || typeof options.database.prepare !== 'function') invalid('database')
@@ -88,4 +99,5 @@ export function assertSlackOptions(options: SlackOptions): void {
   }
   if (!options.crypto?.subtle || typeof options.crypto.getRandomValues !== 'function')
     invalid('crypto')
+  assertHistoryOption(options.history)
 }

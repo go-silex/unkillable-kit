@@ -16,6 +16,8 @@ const DESTINATION = new Set([
   'user_not_found',
   'user_not_visible',
   'user_disabled',
+  'thread_not_found',
+  'message_not_found',
   'cannot_dm_bot',
   'method_not_supported_for_channel_type',
 ])
@@ -23,6 +25,9 @@ const PAYLOAD = new Set([
   'invalid_blocks',
   'invalid_blocks_format',
   'invalid_arguments',
+  'metadata_too_large',
+  'invalid_metadata_format',
+  'invalid_metadata_schema',
   'no_text',
   'msg_too_long',
   'too_many_attachments',

@@ -5,11 +5,13 @@ import { CHANNEL_ID } from './config'
 import { permanent } from './failures'
 import type { SlackResponse } from './http'
 import { dropEmailHint, resolveIdentity, userInput } from './identity'
+import { metadataWire, parseMetadata } from './metadata'
 import type { SlackContext } from './store'
 import type {
   SlackAddress,
   SlackInstallationRef,
   SlackMessage,
+  SlackMessageMetadata,
   SlackOutcome,
   SlackReceipt,
 } from './types'
@@ -62,10 +64,13 @@ async function afterIdentityCall(
 
 export async function postMessage(
   ctx: SlackContext,
-  input: SlackInstallationRef & Readonly<{ address: SlackAddress; message: SlackMessage }>,
+  input: SlackInstallationRef &
+    Readonly<{ address: SlackAddress; message: SlackMessage; metadata?: SlackMessageMetadata }>,
 ): Promise<SlackOutcome<SlackReceipt>> {
   const message = parseMessage(input.message)
   if (!message) return permanent('payload_invalid')
+  const metadata = parseMetadata(input.metadata)
+  if (metadata === null) return permanent('payload_invalid')
   const target = address.safeParse(input.address)
   if (!target.success) return permanent('destination_invalid')
   const access = await openBot(ctx, {
@@ -87,6 +92,7 @@ export async function postMessage(
       parse: 'none',
       unfurl_links: false,
       unfurl_media: false,
+      ...(metadata ? { metadata: metadataWire(metadata) } : {}),
     },
   })
   const result = await afterIdentityCall(ctx, access.value, response, destination.value.emailUserId)

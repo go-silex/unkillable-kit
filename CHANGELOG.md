@@ -53,6 +53,15 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   longer passes the hook's `GIT_DIR` and `GIT_INDEX_FILE` to the test lanes. Shipped in
   `unkillable-kit/v0.32.2` without an entry (go-silex/unkillable-kit#605).
 
+### Slack
+
+- `@kit/slack` can read one bounded page of a Slack channel when `createSlack` is
+  constructed with `history: true`. Installation then requests and checks
+  `channels:history` and `groups:history`; an existing Slack installation must be
+  reinstalled to grant them. `postMessage` accepts an optional event type and opaque
+  id, returned by that read. Message text is not written to logs or errors
+  (go-silex/unkillable-kit#611).
+
 ## unkillable-kit/v0.32.2 — 2026-12-09
 
 ### Auth

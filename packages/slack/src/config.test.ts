@@ -80,4 +80,9 @@ describe('Slack construction', () => {
     const { current } = options.keyring
     expectInvalid({ ...options, keyring: { current, previous: current } }, 'keyring.previous.id')
   })
+
+  it('refuses a non-boolean history flag', async () => {
+    const { options } = await createHarness()
+    expectInvalid({ ...options, history: 'yes' }, 'history')
+  })
 })
