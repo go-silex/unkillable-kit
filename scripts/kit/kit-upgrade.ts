@@ -134,6 +134,16 @@ async function preflightDiff(tip: string, path: string) {
   return diff.out
 }
 
+// Whole-tree pin sets: a moved step that keeps its pin is not a new pin (go-silex/unkillable-kit#613).
+async function tokenPins(ref: string, label: string) {
+  const pattern = `[[:alnum:]_.-]+/create-github-app-token@[^[:space:]"']+`
+  const flags = ['--no-color', '--no-line-number', '--no-column', '-h', '-o', '-I', '-E']
+  const grep = await readGit('grep', ...flags, pattern, ref, '--', '.github/workflows')
+  if (grep.code > 1)
+    stop(`stop: cannot read .github/workflows at ${label} (git grep failed; see the error above)`)
+  return new Set(grep.out.split('\n').filter(Boolean))
+}
+
 function releaseComponent(stack: string) {
   let release = false
   let count = 0
@@ -283,11 +293,12 @@ async function checkNotices(tip: string) {
       "packageManager moves: Workers Builds reads the pin; for Pages only, set BUN_VERSION just before the bump reaches each project's deploy/<branch> source branch (row 'Kit bumps packageManager')",
     )
   }
-  if (
-    /(?:^|\n)\+[^\n]*create-github-app-token@/.test(await preflightDiff(tip, '.github/workflows'))
-  ) {
+  const current = await tokenPins('HEAD', 'HEAD')
+  const incoming = await tokenPins(tip, 'the cached upstream/main')
+  const added = [...incoming].filter((pin) => !current.has(pin))
+  if (added.length) {
     stop(
-      "stop: this range bumps actions/create-github-app-token; establish the effective CI_APP_ID mode first (row 'Kit bumps actions/create-github-app-token')",
+      `stop: this range sets a new actions/create-github-app-token pin (${added.join(', ')}); establish the effective CI_APP_ID mode first (row 'Kit bumps actions/create-github-app-token')`,
     )
   }
 }
