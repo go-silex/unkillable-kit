@@ -23,7 +23,7 @@ related:
   - 'Roxabi/roxabi-boilerplate-cf#462'
 summary: 'Slack installations, User links and notification Channel'
 supersedes_notes: >
-  2026-12-09: Lecture bornée de l'historique Slack, scopes history opt-in.
+  2026-12-09: Lecture bornée de l'historique Slack, scopes history opt-in. Amendement accepté.
   2026-12-04: Composition Slack, colonnes des destinations et résolution DM alignées sur le code.
 ---
 
@@ -106,6 +106,8 @@ Pour `kind:'user'`, il reçoit le User App courant, résout/revalide lui-même l
 `completeAuthorization` fournit `linkedSlackUserId` seulement pour `user_link`. Construction : configuration OAuth complète, redirect URIs HTTPS exactes et trousseau valide requis. L’App ne sérialise jamais ces options dans ses erreurs.
 
 ### Lecture d'historique
+
+Amendement accepté le 2026-12-09. Le statut de l'ADR reste `accepted`.
 
 `readChannelHistory` lit une page de l'historique d'un Slack channel déjà accepté par `checkChannel` pour cette Slack installation. La fenêtre est `[oldest, latest)` : `oldest` inclus, `latest` exclu.
 
