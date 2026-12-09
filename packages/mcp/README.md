@@ -186,7 +186,10 @@ Tools must use `dispatch` through declared guarded App routes, never `identity` 
 For key identities, `identity.apiKey.organizationId` gives the binding and may be the default
 Organization designation. The key's scopes, route policy, Organization binding and Module grants
 are enforced as on REST. An outer `X-Org-Id` can only narrow a designation. `grantAdmission`
-governs OAuth grants and does not run on the key route.
+governs OAuth grants and does not run on the key route. A dispatched App route reads the admitted
+key's ID as `authorization.view(c).identity.keyId`, the field a REST request with that key gets
+([API key scopes](../auth/README.md#api-key-scopes)). The forwarded request carries neither the
+key nor its hash.
 
 Choose the default surfaces for new keys in the Product's issuance policy. Use
 `encodeApiKeyScopes(scopes, surfaces)` from `@kit/auth` for the `scopes` value passed to

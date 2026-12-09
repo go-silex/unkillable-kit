@@ -33,6 +33,8 @@ export type Identity =
       organizationId: string
       scopes: readonly ApiKeyScope[]
       surfaces: readonly ApiKeySurface[]
+      /** The `api_keys` row ID of the presented key; never its value or hash. */
+      keyId: string
     }>
 
 export type Organization = Readonly<{

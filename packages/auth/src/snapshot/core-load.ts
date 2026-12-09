@@ -27,7 +27,6 @@ import { type HostedPrincipalInput, isCredentialGeneration } from './hosted-prin
 
 export type CoreSnapshot = Readonly<{
   identity: Identity | null
-  keyId: string | null
   platformRole: PlatformRole | null
   organization: Organization | null
   modules: Modules
@@ -55,7 +54,6 @@ type Credentials = {
 type Row = Record<string, unknown>
 const EMPTY: CoreSnapshot = Object.freeze({
   identity: null,
-  keyId: null,
   platformRole: null,
   organization: null,
   delegation: null,
@@ -131,6 +129,7 @@ async function identifyKey(
     organizationId: identifier(row.key_org),
     scopes: Object.freeze(parseApiKeyScopes(stored)),
     surfaces: Object.freeze(parseApiKeySurfaces(stored)),
+    keyId: identifier(row.key_id),
   })
 }
 
@@ -196,7 +195,6 @@ export async function loadCore(input: Load): Promise<CoreSnapshot> {
       identity,
       delegation,
       impersonationPermissions: identity.method === 'session' ? permissions : null,
-      keyId: identity.method === 'api_key' ? identifier(row.key_id) : null,
       platformRole: role(row.platform_role),
       organization:
         input.organizationId === undefined ? null : organization(row, row.membership_role),

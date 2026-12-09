@@ -56,7 +56,6 @@ function isNativeSignOut<E extends Env>(c: Context<E>): boolean {
 function assertReproduced(first: CoreSnapshot, second: CoreSnapshot) {
   if (!second.identity) throw AppError.unauthorized()
   if (
-    first.keyId !== second.keyId ||
     first.platformRole !== second.platformRole ||
     first.impersonationPermissions?.read !== second.impersonationPermissions?.read ||
     first.impersonationPermissions?.write !== second.impersonationPermissions?.write ||
