@@ -1,6 +1,6 @@
 # `@kit/infer`
 
-Server-side inference through a Cloudflare AI Gateway dynamic route. [ADR-0029](../../docs/kit/architecture/adr/0029-inference-connector-ai-gateway.md) is proposed: it is not normative until accepted.
+Server-side inference through a Cloudflare AI Gateway dynamic route. [ADR-0029](../../docs/kit/architecture/adr/0029-inference-connector-ai-gateway.md) is accepted and binding.
 
 The connector sends a profile name. The route `dynamic/<name>` owns the provider order, the fallback, the timeout, the retries and the budget. The package does not choose a provider and does not retry by switching one.
 

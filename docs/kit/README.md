@@ -69,7 +69,7 @@ This index locates the authoritative home for each rule and the operational guid
 - [ADR-0026 — closed Kit authorization core at the route guard](./architecture/adr/0026-request-authorization-kit-core.md).
 - [ADR-0027 — Products omit unused Kit Apps by declaration](./architecture/adr/0027-product-omits-kit-apps.md).
 - [ADR-0028 — Dedicated production alerts Worker with an external heartbeat](./architecture/adr/0028-production-alerts-heartbeat.md).
-- [ADR-0029 — Server profiles select AI Gateway dynamic routes](./architecture/adr/0029-inference-connector-ai-gateway.md) (proposed).
+- [ADR-0029 — Server profiles select AI Gateway dynamic routes](./architecture/adr/0029-inference-connector-ai-gateway.md).
 - Non-normative design note: [ADR-0021 Slack](./architecture/design-notes/0021-slack.md).
 
 ## Processes, operations and security

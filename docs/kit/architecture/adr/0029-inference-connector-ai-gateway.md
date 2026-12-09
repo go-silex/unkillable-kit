@@ -1,7 +1,7 @@
 ---
 title: 'ADR-0029 — Inference connector: server profiles select AI Gateway dynamic routes'
-status: proposed
-normative: false
+status: accepted
+normative: true
 date: 2026-12-09
 axial: false
 related:
@@ -16,7 +16,7 @@ summary: 'Server profiles select AI Gateway dynamic routes'
 
 ## Status
 
-Proposed. Not normative until accepted. The connector in this change follows the decision below so it can be reviewed; acceptance is a separate operator act and is what makes this record binding.
+Accepted 2026-12-09. Binding.
 
 ## Context
 

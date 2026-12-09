@@ -51,7 +51,7 @@ The table is generated from each ADR's `summary` and status; regenerate it with 
 | [ADR-0026](./adr/0026-request-authorization-kit-core.md)               | Closed Kit authorization core loaded at the route guard; Product policy after admission |
 | [ADR-0027](./adr/0027-product-omits-kit-apps.md)                       | Products omit unused Kit Apps by declaration; Kit SQL leaves example-api                |
 | [ADR-0028](./adr/0028-production-alerts-heartbeat.md)                  | Dedicated production alerts Worker with bounded external heartbeat monitoring           |
-| [ADR-0029](./adr/0029-inference-connector-ai-gateway.md)               | Server profiles select AI Gateway dynamic routes (proposed)                             |
+| [ADR-0029](./adr/0029-inference-connector-ai-gateway.md)               | Server profiles select AI Gateway dynamic routes                                        |
 <!-- ADR-INDEX:END -->
 
 ## Reading an ADR
