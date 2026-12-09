@@ -487,7 +487,7 @@ Pull kit updates from `upstream/main` into `main`. For `.dev/stack.yml`, keep th
 
 ## Day-1 product bootstrap (no kit file edits)
 
-1. Create an **empty** private repo `org/<product>`. Do **not** GitHub-fork the kit. `origin` must be this product URL.
+1. Create an **empty** private repo `org/<product>`, not a fork, with merge commits only. `origin` must be its URL.
 2. Inherit the **immediate parent** (Roxabi → HEAD, go-silex → mirror): rename that remote to `upstream` (fetch-only) and push `main` to product `origin`. Commit `config/product/inheritance.json` on day-0 pinning that parent tip ([`start-product.md`](./playbooks/start-product.md)).
 3. `bun install` (prepare wires lefthook only if `core.hooksPath` is unset; the lefthook postinstall does not run — `trustedDependencies` is `[]`, see `lefthook.yml` header).
 4. Copy env examples → gitignored local files only.

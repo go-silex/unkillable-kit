@@ -62,7 +62,7 @@
   "docs/kit/playbooks/start-product.md": {
     "overLimitLines": 11,
     "maxLineBytes": 1318,
-    "fileBytes": 23713
+    "fileBytes": 23711
   },
   "docs/kit/processes/dev-process.md": {
     "overLimitLines": 9,
@@ -72,7 +72,7 @@
   "docs/kit/product-consumer-contract.md": {
     "overLimitLines": 111,
     "maxLineBytes": 1393,
-    "fileBytes": 170292
+    "fileBytes": 170288
   },
   "docs/kit/standards/stack.md": {
     "overLimitLines": 51,

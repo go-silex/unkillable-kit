@@ -4,6 +4,14 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+### Product setup
+
+- **Product action:** Allow merge commits only in each Product repository: run `gh repo edit` with
+  `--enable-merge-commit`, `--enable-squash-merge=false` and `--enable-rebase-merge=false`. A Kit
+  upgrade landed by squash or rebase drops the Kit tip from the Product history, and `zero-edit`
+  then refuses the inheritance marker. `create-product` lists the setting among the deferred
+  operator steps (go-silex/unkillable-kit#618).
+
 ### Kit upgrade
 
 - `kit-upgrade` stops before the merge only when the incoming Kit tree holds an
