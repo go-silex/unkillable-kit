@@ -2,7 +2,7 @@
 // Staging and production auth cookies are `__Host-`: a sibling subdomain cannot set or shadow them
 // with `Domain=<registrable domain>`, and the names it can set are never read (go-silex/unkillable-kit#612).
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { KitBetterAuth } from './better-auth-factory'
+import type { KitBetterAuth } from '../better-auth-factory'
 import {
   googleBoundary,
   ORIGIN,
@@ -10,8 +10,8 @@ import {
   request,
   setup,
   startGoogleLogin,
-} from './oidc/oidc-login-flow.fixture'
-import { cookies } from './oidc/oidc-test.fixture'
+} from '../oidc/oidc-login-flow.fixture'
+import { cookies } from '../oidc/oidc-test.fixture'
 
 afterEach(() => vi.unstubAllGlobals())
 
