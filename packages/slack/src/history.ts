@@ -1,10 +1,9 @@
 import * as z from 'zod'
 import { type BotAccess, botCall, invalidResponse, openBot, settle } from './bot'
-import { checkChannel } from './channels'
+import { checkChannel, SLACK_CURSOR, sealCursor, slackCursor } from './channels'
 import { CHANNEL_ID, HISTORY_SCOPES } from './config'
-import { SLACK_CURSOR, sealCursor, slackCursor } from './cursor'
 import { permanent } from './failures'
-import { readMetadata } from './metadata'
+import { readMetadata } from './post'
 import { installationAt, type SlackContext } from './store'
 import type { SlackHistoryMessage, SlackInstallationRef, SlackOutcome } from './types'
 

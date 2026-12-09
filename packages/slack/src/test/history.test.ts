@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
-import { createSlack } from './slack'
-import { ACTOR, createHarness, flowParams, GENERATED, install, oauthAccess } from './test/harness'
+import { createSlack } from '../slack'
+import { ACTOR, createHarness, flowParams, GENERATED, install, oauthAccess } from './harness'
 
 const CHANNEL = 'C123'
 const OLDEST = '1700000000.000001'
