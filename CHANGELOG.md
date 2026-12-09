@@ -4,6 +4,12 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+### Documentation
+
+- The hosted MCP guide states the answers on [paths under `/mcp-key/`](packages/mcp/README.md#organization-bound-keys-on-the-mcp-key-route-opt-in):
+  `404` with `apiKeyBearer` off; with it on, the key-route refusals, then `404` for an admitted
+  key. Key admission is unchanged (go-silex/unkillable-kit#598).
+
 ## unkillable-kit/v0.32.1 — 2026-12-08
 
 ### CI
