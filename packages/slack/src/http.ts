@@ -15,6 +15,7 @@ export type SlackMethod =
   | 'users.info'
   | 'conversations.list'
   | 'conversations.info'
+  | 'conversations.members'
   | 'conversations.open'
   | 'chat.postMessage'
   | 'conversations.history'

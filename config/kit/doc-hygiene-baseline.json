@@ -20,9 +20,9 @@
     "fileBytes": 22811
   },
   "docs/kit/architecture/adr/0021-slack-installations-and-notification-channel.md": {
-    "overLimitLines": 39,
+    "overLimitLines": 29,
     "maxLineBytes": 736,
-    "fileBytes": 63681
+    "fileBytes": 62106
   },
   "docs/kit/architecture/design-notes/0021-slack.md": {
     "overLimitLines": 32,
@@ -70,9 +70,9 @@
     "fileBytes": 19596
   },
   "docs/kit/product-consumer-contract.md": {
-    "overLimitLines": 112,
+    "overLimitLines": 111,
     "maxLineBytes": 1393,
-    "fileBytes": 172306
+    "fileBytes": 171928
   },
   "docs/kit/standards/stack.md": {
     "overLimitLines": 52,

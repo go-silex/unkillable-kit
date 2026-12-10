@@ -123,6 +123,28 @@ La sortie porte l'horodatage, l'horodatage de fil, le subtype, l'identifiant Sla
 
 Pas de lecture cross-org : l'installation est rechargée par Organization, identifiant et génération. Le token reste dans le coffre. Events API, édition, suppression et téléchargement de fichiers restent hors périmètre.
 
+### Vérification de l’audience d’un canal Slack
+
+Amendement `proposed` (go-silex/unkillable-kit#624). Les décisions acceptées de l’ADR restent en vigueur.
+
+Pour un envoi réservé aux membres internes, l’App appelle `checkChannelAudience` dans la tentative,
+sur les mêmes Organization, génération de Slack installation et canal. Seul `internal_only` permet
+de continuer. `postMessage` ne lance pas cette vérification. Pas de nouveau scope, d’opt-in ni de
+réinstallation : `channels:read`, `groups:read` et `users:read` suffisent.
+
+Un canal partagé ou en cours de partage donne `external_member`. Trois pages de
+`conversations.members` tolèrent les pages courtes sans parcours illimité. Au plus 25 appels
+`users.info`, un par membre, bornent le coût sans cache ni rafale. Un curseur restant à la borne
+ou une liste de plus de 25 membres donne `audience_too_large`.
+
+Un invité donne `guest_member`, un membre d’un autre workspace `external_member`. Seuls les
+membres à part entière du workspace et le bot de l’installation sont admis. Une lecture incomplète
+ou en échec donne `audience_unreadable`. `missing_scope` et `not_in_channel` restent permanents ;
+un 429 reste retryable pour l’App. Aucune identité de membre ne sort de la vérification.
+
+Le verdict porte sur les membres listés, pas sur tous les lecteurs possibles d’un canal public.
+Lecture et envoi ne sont pas atomiques ; l’App ne conserve pas le verdict entre tentatives.
+
 ### `@kit/slack/notifications` : interface spécialisée, cœur minimal
 
 Adapter signatures: [non-normative design note](../design-notes/0021-slack.md#kitslacknotifications).
@@ -471,3 +493,4 @@ Les preuves d’intégration ci-dessus restent requises. Ni l’acceptation du c
 | Bornes Block Kit        | [Blocks](https://docs.slack.dev/reference/block-kit/blocks/), [Section](https://docs.slack.dev/reference/block-kit/blocks/section-block/), [Header](https://docs.slack.dev/reference/block-kit/blocks/header-block/), [Context](https://docs.slack.dev/reference/block-kit/blocks/context-block/), [Text object](https://docs.slack.dev/reference/block-kit/composition-objects/text-object/).                    |
 | Sécurité/runtime        | [Cloudflare WebCrypto](https://developers.cloudflare.com/workers/runtime-apis/web-crypto/), [registre jose](https://registry.npmjs.org/jose/latest), [jose](https://github.com/panva/jose), [jwtVerify](https://github.com/panva/jose/blob/v6.2.13/docs/jwt/verify/functions/jwtVerify.md), [RemoteJWKSetOptions](https://github.com/panva/jose/blob/v6.2.13/docs/jwks/remote/interfaces/RemoteJWKSetOptions.md). |
 | Historique              | [conversations.history](https://docs.slack.dev/reference/methods/conversations.history/), [conversations.replies](https://docs.slack.dev/reference/methods/conversations.replies/), [metadata](https://docs.slack.dev/messaging/message-metadata/).                                                                                                                                                               |
+| Audience                | [conversations.members](https://docs.slack.dev/reference/methods/conversations.members/), [profil utilisateur](https://docs.slack.dev/reference/objects/user-object/), [Slack Connect](https://docs.slack.dev/apis/slack-connect/).                                                                                                                                                                               |

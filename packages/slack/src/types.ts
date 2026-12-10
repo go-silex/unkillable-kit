@@ -82,6 +82,18 @@ export type SlackChannelView = Readonly<{
   isPrivate: boolean
   isShared: boolean
 }>
+/** An audience verdict without member identity or provider payload. */
+export type SlackChannelAudienceOutcome =
+  | Readonly<{ status: 'ok'; value: Readonly<{ kind: 'internal_only' }> }>
+  | Readonly<{
+      status: 'permanent'
+      code: 'guest_member' | 'external_member' | 'audience_too_large' | 'audience_unreadable'
+    }>
+  | Readonly<{
+      status: 'retryable'
+      code: 'audience_unreadable'
+      retryAfterSeconds?: number
+    }>
 export type SlackPlainText = Readonly<{
   type: 'plain_text'
   text: string
@@ -232,6 +244,9 @@ export type Slack = Readonly<{
   checkChannel(
     input: SlackInstallationRef & Readonly<{ slackChannelId: string }>,
   ): Promise<SlackOutcome<SlackChannelView>>
+  checkChannelAudience(
+    input: SlackInstallationRef & Readonly<{ slackChannelId: string }>,
+  ): Promise<SlackChannelAudienceOutcome>
   readChannelHistory(
     input: SlackInstallationRef &
       Readonly<{

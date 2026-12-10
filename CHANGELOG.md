@@ -69,6 +69,10 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   reinstalled to grant them. `postMessage` accepts an optional event type and opaque
   id, returned by that read. Message text is not written to logs or errors
   (go-silex/unkillable-kit#611).
+- `@kit/slack` can check whether a Slack channel's listed members are internal before an
+  App posts. The check refuses shared, guest, external, oversized or unreadable audiences
+  without returning member identities. No new scopes or reinstall
+  (go-silex/unkillable-kit#624).
 
 ## unkillable-kit/v0.32.2 — 2026-12-09
 
