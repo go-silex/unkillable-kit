@@ -20,9 +20,9 @@
     "fileBytes": 22811
   },
   "docs/kit/architecture/adr/0021-slack-installations-and-notification-channel.md": {
-    "overLimitLines": 39,
+    "overLimitLines": 29,
     "maxLineBytes": 736,
-    "fileBytes": 63287
+    "fileBytes": 63102
   },
   "docs/kit/architecture/design-notes/0021-slack.md": {
     "overLimitLines": 32,

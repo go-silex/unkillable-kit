@@ -1,5 +1,5 @@
 import * as z from 'zod'
-import { botCall, invalidResponse, openBot, settle } from './bot'
+import { type BotAccess, botCall, invalidResponse, openBot, settle } from './bot'
 import { CHANNEL_ID } from './config'
 import { base64url, fromBase64url, fromUtf8, utf8 } from './encoding'
 import { permanent } from './failures'
@@ -106,12 +106,16 @@ const conversation = z.object({
   name: z.string().max(256),
   is_private: z.boolean(),
   is_archived: z.boolean(),
+  is_channel: z.boolean().optional(),
+  is_group: z.boolean().optional(),
   is_im: z.boolean().optional(),
   is_mpim: z.boolean().optional(),
   is_member: z.boolean().optional(),
   is_shared: z.boolean().optional(),
   is_ext_shared: z.boolean().optional(),
+  is_ext_ws_shared: z.boolean().optional(),
   is_org_shared: z.boolean().optional(),
+  is_pending_ext_shared: z.boolean().optional(),
 })
 type Conversation = z.infer<typeof conversation>
 
@@ -196,16 +200,24 @@ export async function checkChannel(
     generation: input.generation,
   })
   if (access.status !== 'ok') return access
+  const result = await readUsableChannel(ctx, access.value, input.slackChannelId)
+  return result.status === 'ok' ? { status: 'ok', value: toView(result.value) } : result
+}
+
+/** Reads the current channel using the attempt's already-open credential. */
+export async function readUsableChannel(
+  ctx: SlackContext,
+  access: BotAccess,
+  slackChannelId: string,
+): Promise<SlackOutcome<Conversation>> {
   const result = settle(
-    await botCall(ctx, access.value, 'conversations.info', {
-      form: { channel: input.slackChannelId },
-    }),
+    await botCall(ctx, access, 'conversations.info', { form: { channel: slackChannelId } }),
   )
   if (result.status !== 'ok') return result
   const body = z.object({ channel: conversation }).safeParse(result.value)
-  if (!body.success || body.data.channel.id !== input.slackChannelId) return invalidResponse
+  if (!body.success || body.data.channel.id !== slackChannelId) return invalidResponse
   if (!usable(body.data.channel)) return permanent('destination_invalid')
-  return { status: 'ok', value: toView(body.data.channel) }
+  return { status: 'ok', value: body.data.channel }
 }
 
 const typedChannel = z.object({
