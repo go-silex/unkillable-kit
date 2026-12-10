@@ -3,7 +3,7 @@ title: 'ADR-0021 — Installations Slack et Channel de notifications'
 status: accepted
 normative: true
 date: 2026-10-22
-amended: 2026-12-09
+amended: 2026-12-10
 axial: false
 related:
   - AGENTS.md
@@ -23,6 +23,7 @@ related:
   - 'Roxabi/roxabi-boilerplate-cf#462'
 summary: 'Slack installations, User links and notification Channel'
 supersedes_notes: >
+  2026-12-10: Contrôle atomique de l’autorité à l’installation Slack. Amendement accepté.
   2026-12-09: Lecture bornée de l'historique Slack, scopes history opt-in. Amendement accepté.
   2026-12-04: Composition Slack, colonnes des destinations et résolution DM alignées sur le code.
 ---
@@ -206,7 +207,7 @@ OAuth flow: [non-normative design note](../design-notes/0021-slack.md#parcours-o
 4. Exiger HTTP réussi, `ok`, forme valide, `token_type` bot, token non vide, `app_id` attendu, `team.id` et scopes requis. Refuser toute Grid (`is_enterprise_install` doit être `false`, `enterprise` explicitement `null`), ainsi que `expires_in` ou `refresh_token`.
 5. L’unicité workspace tranche entre Organizations sans exposer l’autre Organization. Ne jamais révoquer un token refusé : il peut appartenir à la connexion légitime. Après consommation du state, repartir d’un nouveau parcours, sans replay.
 
-### Autorité au commit — amendement `proposed`
+### Autorité au commit
 
 L’App conserve ses guards HTTP. Dans l’écriture initiale ou de réinstallation, le Kit vérifie
 que la session liée au User actif n’est ni révoquée ni expirée selon D1, que sa génération de
