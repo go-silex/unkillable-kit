@@ -67,13 +67,11 @@ Scopes bot : `chat:write`, `chat:write.public`, `channels:read`, `groups:read`, 
 
 ### Propriétaires et invariants
 
-| Propriétaire               | Responsabilité                                                                                                                                                                                                    |
-| -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `@kit/slack`               | State/nonce, OAuth/OIDC, coffre, liaisons/cache email, appels Slack typés, transitions conditionnelles d’installation et événements d’audit structurés.                                                           |
-| `@kit/slack/schema`        | Tables Slack et FKs internes org-scopées, composées par l’App selon ADR-0012. Aucune table dans `@kit/db`.                                                                                                        |
-| `@kit/slack/notifications` | Bornes/rendu Slack et adaptation vers le `Channel`/`ChannelResult` du cœur notifications.                                                                                                                         |
-| App                        | Routes/guards/OpenAPI ; Notification producer ; service de création des Notifications ; catalogues/locale ; configuration générique des Organization destinations ; audit persisté ; bindings/secrets/migrations. |
-| Workflow de Delivery       | Exécution complète à ID stable : préflight, rendu/résolution, tentative Channel, reprises natives, statut terminal. Aucun retry, sleep, publication de remplacement ou Cron de reprise dans le Package Slack.     |
+- **`@kit/slack`** : State/nonce, OAuth/OIDC, coffre, liaisons/cache email, appels Slack typés, transitions conditionnelles d’installation et événements d’audit structurés.
+- **`@kit/slack/schema`** : Tables Slack et FKs internes org-scopées, composées par l’App selon ADR-0012. Aucune table dans `@kit/db`.
+- **`@kit/slack/notifications`** : Bornes/rendu Slack et adaptation vers le `Channel`/`ChannelResult` du cœur notifications.
+- **App** : Routes/guards/OpenAPI ; Notification producer ; service de création des Notifications ; catalogues/locale ; configuration générique des Organization destinations ; audit persisté ; bindings/secrets/migrations.
+- **Workflow de Delivery** : Exécution complète à ID stable : préflight, rendu/résolution, tentative Channel, reprises natives, statut terminal. Aucun retry, sleep, publication de remplacement ou Cron de reprise dans le Package Slack.
 
 1. **Organization obligatoire.** Chaque opération porte `orgId` et l’installation ; aucun registre global ou credential ambiant.
 2. **Accès → Inbox toujours → Channels externes.** Une DM ne remplace jamais la Notification de l’Inbox. Aucune Delivery `in_app` n’est produite ou suivie.
