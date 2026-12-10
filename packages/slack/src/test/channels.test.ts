@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { base64url, fromBase64url } from './encoding'
-import { ACTOR, createHarness, GENERATED, install } from './test/harness'
+import { base64url, fromBase64url } from '../encoding'
+import { ACTOR, createHarness, GENERATED, install } from './harness'
 
 const conversation = (id: string, name: string, overrides: Record<string, unknown> = {}) => ({
   id,
