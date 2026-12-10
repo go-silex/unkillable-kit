@@ -10,6 +10,7 @@ export type SlackErrorCode =
   | 'auth_indeterminate'
   | 'token_expired'
   | 'installation_unavailable'
+  | 'installer_authority_lost'
   | 'destination_invalid'
   | 'identity_unavailable'
   | 'payload_invalid'
@@ -138,6 +139,7 @@ export type SlackMentionInput = SlackInstallationRef &
   }>
 export type SlackAuditAction =
   | 'slack.connected'
+  | 'slack.installation_refused'
   | 'slack.disconnect_requested'
   | 'slack.disconnected'
   | 'slack.revoked'
@@ -149,7 +151,7 @@ export type SlackAuditAction =
 export type SlackAuditEvent = Readonly<{
   action: SlackAuditAction
   orgId: string
-  installationId: string
+  installationId: string | null
   actorUserId: string | null
   subjectUserId?: string
   meta: Readonly<{
