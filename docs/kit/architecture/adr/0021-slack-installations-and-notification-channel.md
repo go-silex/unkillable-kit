@@ -483,14 +483,33 @@ Les preuves d’intégration ci-dessus restent requises. Ni l’acceptation du c
 
 ### Sources fournisseur
 
-| Contrat                 | Source primaire                                                                                                                                                                                                                                                                                                                                                                                                   |
-| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| OAuth/OIDC/scopes       | [Sign in with Slack](https://docs.slack.dev/authentication/sign-in-with-slack/), [openid.connect.token](https://docs.slack.dev/reference/methods/openid.connect.token/), [oauth.v2.access](https://docs.slack.dev/reference/methods/oauth.v2.access/), [discovery](https://slack.com/.well-known/openid-configuration).                                                                                           |
-| Validation ID token/TLS | [OIDC Core §3.1.3.7](https://openid.net/specs/openid-connect-core-1_0.html#IDTokenValidation), [§3.1.3.8](https://openid.net/specs/openid-connect-core-1_0.html#CodeFlowTokenValidation).                                                                                                                                                                                                                         |
-| PKCE/révocation         | [PKCE](https://docs.slack.dev/authentication/using-pkce/), [auth.revoke](https://docs.slack.dev/reference/methods/auth.revoke/).                                                                                                                                                                                                                                                                                  |
-| Identité/canaux/envoi   | [users.lookupByEmail](https://docs.slack.dev/reference/methods/users.lookupByEmail/), [users.info et email](https://docs.slack.dev/reference/methods/users.info/), [conversations.list](https://docs.slack.dev/reference/methods/conversations.list/), [chat.postMessage](https://docs.slack.dev/reference/methods/chat.postMessage/), [rate limits](https://docs.slack.dev/apis/web-api/rate-limits/).           |
-| Auth indéterminée       | [Slack IP allowlist et `invalid_auth`](https://docs.slack.dev/concepts/security/#restrict-ip-addresses) : cette réponse peut signaler une IP refusée, sans invalider le token.                                                                                                                                                                                                                                    |
-| Bornes Block Kit        | [Blocks](https://docs.slack.dev/reference/block-kit/blocks/), [Section](https://docs.slack.dev/reference/block-kit/blocks/section-block/), [Header](https://docs.slack.dev/reference/block-kit/blocks/header-block/), [Context](https://docs.slack.dev/reference/block-kit/blocks/context-block/), [Text object](https://docs.slack.dev/reference/block-kit/composition-objects/text-object/).                    |
-| Sécurité/runtime        | [Cloudflare WebCrypto](https://developers.cloudflare.com/workers/runtime-apis/web-crypto/), [registre jose](https://registry.npmjs.org/jose/latest), [jose](https://github.com/panva/jose), [jwtVerify](https://github.com/panva/jose/blob/v6.2.13/docs/jwt/verify/functions/jwtVerify.md), [RemoteJWKSetOptions](https://github.com/panva/jose/blob/v6.2.13/docs/jwks/remote/interfaces/RemoteJWKSetOptions.md). |
-| Historique              | [conversations.history](https://docs.slack.dev/reference/methods/conversations.history/), [conversations.replies](https://docs.slack.dev/reference/methods/conversations.replies/), [metadata](https://docs.slack.dev/messaging/message-metadata/).                                                                                                                                                               |
-| Audience                | [conversations.members](https://docs.slack.dev/reference/methods/conversations.members/), [profil utilisateur](https://docs.slack.dev/reference/objects/user-object/), [Slack Connect](https://docs.slack.dev/apis/slack-connect/).                                                                                                                                                                               |
+- OAuth/OIDC/scopes : [Sign in with Slack](https://docs.slack.dev/authentication/sign-in-with-slack/),
+  [openid.connect.token](https://docs.slack.dev/reference/methods/openid.connect.token/),
+  [oauth.v2.access](https://docs.slack.dev/reference/methods/oauth.v2.access/),
+  [discovery](https://slack.com/.well-known/openid-configuration).
+- Validation ID token/TLS : [OIDC Core §3.1.3.7](https://openid.net/specs/openid-connect-core-1_0.html#IDTokenValidation),
+  [§3.1.3.8](https://openid.net/specs/openid-connect-core-1_0.html#CodeFlowTokenValidation).
+- PKCE/révocation : [PKCE](https://docs.slack.dev/authentication/using-pkce/),
+  [auth.revoke](https://docs.slack.dev/reference/methods/auth.revoke/).
+- Identité/canaux/envoi : [users.lookupByEmail](https://docs.slack.dev/reference/methods/users.lookupByEmail/),
+  [users.info et email](https://docs.slack.dev/reference/methods/users.info/),
+  [conversations.list](https://docs.slack.dev/reference/methods/conversations.list/),
+  [chat.postMessage](https://docs.slack.dev/reference/methods/chat.postMessage/),
+  [rate limits](https://docs.slack.dev/apis/web-api/rate-limits/).
+- Auth indéterminée : [Slack IP allowlist et `invalid_auth`](https://docs.slack.dev/concepts/security/#restrict-ip-addresses).
+  Cette réponse peut signaler une IP refusée sans invalider le token.
+- Bornes Block Kit : [Blocks](https://docs.slack.dev/reference/block-kit/blocks/),
+  [Section](https://docs.slack.dev/reference/block-kit/blocks/section-block/),
+  [Header](https://docs.slack.dev/reference/block-kit/blocks/header-block/),
+  [Context](https://docs.slack.dev/reference/block-kit/blocks/context-block/),
+  [Text object](https://docs.slack.dev/reference/block-kit/composition-objects/text-object/).
+- Sécurité/runtime : [Cloudflare WebCrypto](https://developers.cloudflare.com/workers/runtime-apis/web-crypto/),
+  [registre jose](https://registry.npmjs.org/jose/latest), [jose](https://github.com/panva/jose),
+  [jwtVerify](https://github.com/panva/jose/blob/v6.2.13/docs/jwt/verify/functions/jwtVerify.md),
+  [RemoteJWKSetOptions](https://github.com/panva/jose/blob/v6.2.13/docs/jwks/remote/interfaces/RemoteJWKSetOptions.md).
+- Historique : [conversations.history](https://docs.slack.dev/reference/methods/conversations.history/),
+  [conversations.replies](https://docs.slack.dev/reference/methods/conversations.replies/),
+  [metadata](https://docs.slack.dev/messaging/message-metadata/).
+- Audience : [conversations.members](https://docs.slack.dev/reference/methods/conversations.members/),
+  [profil utilisateur](https://docs.slack.dev/reference/objects/user-object/),
+  [Slack Connect](https://docs.slack.dev/apis/slack-connect/).
