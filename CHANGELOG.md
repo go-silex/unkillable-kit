@@ -73,6 +73,10 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   App posts. The check refuses shared, guest, external, oversized or unreadable audiences
   without returning member identities. No new scopes or reinstall
   (go-silex/unkillable-kit#624).
+- **Product action:** Custom Slack audit sinks accept `slack.installation_refused`, with no
+  installation ID when the first install is refused. Installation and reinstallation now
+  require the installer's session and Organization Role to remain valid at commit. A refusal
+  leaves any existing installation intact (go-silex/unkillable-kit#623).
 
 ## unkillable-kit/v0.32.2 — 2026-12-09
 

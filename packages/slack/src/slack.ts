@@ -32,7 +32,7 @@ export function createSlack(options: SlackOptions): Slack {
       try {
         await options.audit(event)
       } catch {
-        // The transition is committed; the Slack effect is never repeated for a failed audit.
+        // The local decision is final; a failed audit never repeats a Slack effect.
         console.error(JSON.stringify({ event: 'slack.audit_failed', action: event.action }))
       }
     },

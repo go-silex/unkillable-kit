@@ -1,4 +1,7 @@
+import { auditEvents } from '@kit/auth/schema'
 import { countD1RoundTrips } from '@kit/db/testing'
+import { slackInstallations } from '@kit/slack/schema'
+import { and, eq } from 'drizzle-orm'
 import { expect } from 'vitest'
 import { TENANCY_PASSWORD } from '../seed/tenancy-data'
 import { createSeededDemoApi, loginCookie, sessionHeaders, TEST_ORIGIN } from './api-fixture'
@@ -11,7 +14,7 @@ async function slackKey(): Promise<string> {
 }
 
 export async function measureSlack(record: Set<string>) {
-  const { app, env } = await createSeededDemoApi({
+  const { app, env, db } = await createSeededDemoApi({
     env: {
       CORS_ORIGINS: TEST_ORIGIN,
       SLACK_PUBLIC_ORIGIN: 'https://app.example.test',
@@ -48,12 +51,13 @@ export async function measureSlack(record: Set<string>) {
     expect(response.status, route).toBe(status)
     expect(measured.count, route).toBe(queries)
     record.add(route)
+    return response
   }
   const missing = 'missing-state'
   await probe('GET /api/orgs/:orgId/slack/installation', 200, 2, {
     path: `${orgPath}/slack/installation`,
   })
-  await probe('POST /api/orgs/:orgId/slack/installation/authorize', 200, 4, {
+  const authorized = await probe('POST /api/orgs/:orgId/slack/installation/authorize', 200, 4, {
     path: `${orgPath}/slack/installation/authorize`,
     body: {},
   })
@@ -98,4 +102,55 @@ export async function measureSlack(record: Set<string>) {
   await probe('DELETE /api/orgs/:orgId/notification-destinations/:destinationId', 404, 2, {
     path: `${orgPath}/notification-destinations/nd_missing`,
   })
+
+  const { authorizationUrl } = (await authorized.json()) as { authorizationUrl: string }
+  const state = new URL(authorizationUrl).searchParams.get('state')
+  if (!state) throw new Error('Missing Slack OAuth state')
+  const credential = crypto.randomUUID()
+  const originalFetch = globalThis.fetch
+  globalThis.fetch = async (input) => {
+    if (String(input) !== 'https://slack.com/api/oauth.v2.access')
+      throw new Error('Unexpected provider request')
+    await env.DB.prepare('UPDATE member SET role = ? WHERE organization_id = ? AND user_id = ?')
+      .bind('member', orgId, 'user_staff')
+      .run()
+    return Response.json({
+      ok: true,
+      app_id: 'A0123456789',
+      token_type: 'bot',
+      access_token: credential,
+      scope:
+        'chat:write,chat:write.public,channels:read,groups:read,im:write,users:read,users:read.email',
+      bot_user_id: 'UBOT',
+      team: { id: 'T1', name: 'Workspace One' },
+      enterprise: null,
+      is_enterprise_install: false,
+    })
+  }
+  try {
+    const refused = await probe('GET /api/orgs/:orgId/slack/installation/callback', 303, 5, {
+      path: `${orgPath}/slack/installation/callback?state=${encodeURIComponent(state)}&code=install-code`,
+    })
+    expect(refused.headers.get('location')).toBe(
+      `https://app.example.test/orgs/${orgId}/slack?result=failed`,
+    )
+    const audit = await db
+      .select({
+        action: auditEvents.action,
+        targetId: auditEvents.targetId,
+        meta: auditEvents.metaJson,
+      })
+      .from(auditEvents)
+      .where(and(eq(auditEvents.orgId, orgId), eq(auditEvents.targetType, 'slack.installation')))
+    expect(audit).toEqual([
+      {
+        action: 'slack.installation_refused',
+        targetId: null,
+        meta: '{"reason":"installer_authority_lost"}',
+      },
+    ])
+    expect(await db.select({ id: slackInstallations.id }).from(slackInstallations)).toEqual([])
+  } finally {
+    globalThis.fetch = originalFetch
+  }
 }

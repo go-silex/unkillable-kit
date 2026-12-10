@@ -3,7 +3,7 @@ title: 'ADR-0021 — Installations Slack et Channel de notifications'
 status: accepted
 normative: true
 date: 2026-10-22
-amended: 2026-12-09
+amended: 2026-12-10
 axial: false
 related:
   - AGENTS.md
@@ -23,6 +23,8 @@ related:
   - 'Roxabi/roxabi-boilerplate-cf#462'
 summary: 'Slack installations, User links and notification Channel'
 supersedes_notes: >
+  2026-12-10: Contrôle atomique de l’autorité à l’installation Slack. Amendement accepté.
+  2026-12-10: Vérification bornée de l’audience d’un canal Slack. Amendement accepté.
   2026-12-09: Lecture bornée de l'historique Slack, scopes history opt-in. Amendement accepté.
   2026-12-04: Composition Slack, colonnes des destinations et résolution DM alignées sur le code.
 ---
@@ -67,13 +69,11 @@ Scopes bot : `chat:write`, `chat:write.public`, `channels:read`, `groups:read`, 
 
 ### Propriétaires et invariants
 
-| Propriétaire               | Responsabilité                                                                                                                                                                                                    |
-| -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `@kit/slack`               | State/nonce, OAuth/OIDC, coffre, liaisons/cache email, appels Slack typés, transitions conditionnelles d’installation et événements d’audit structurés.                                                           |
-| `@kit/slack/schema`        | Tables Slack et FKs internes org-scopées, composées par l’App selon ADR-0012. Aucune table dans `@kit/db`.                                                                                                        |
-| `@kit/slack/notifications` | Bornes/rendu Slack et adaptation vers le `Channel`/`ChannelResult` du cœur notifications.                                                                                                                         |
-| App                        | Routes/guards/OpenAPI ; Notification producer ; service de création des Notifications ; catalogues/locale ; configuration générique des Organization destinations ; audit persisté ; bindings/secrets/migrations. |
-| Workflow de Delivery       | Exécution complète à ID stable : préflight, rendu/résolution, tentative Channel, reprises natives, statut terminal. Aucun retry, sleep, publication de remplacement ou Cron de reprise dans le Package Slack.     |
+- **`@kit/slack`** : State/nonce, OAuth/OIDC, coffre, liaisons/cache email, appels Slack typés, transitions conditionnelles d’installation et événements d’audit structurés.
+- **`@kit/slack/schema`** : Tables Slack et FKs internes org-scopées, composées par l’App selon ADR-0012. Aucune table dans `@kit/db`.
+- **`@kit/slack/notifications`** : Bornes/rendu Slack et adaptation vers le `Channel`/`ChannelResult` du cœur notifications.
+- **App** : Routes/guards/OpenAPI ; Notification producer ; service de création des Notifications ; catalogues/locale ; configuration générique des Organization destinations ; audit persisté ; bindings/secrets/migrations.
+- **Workflow de Delivery** : Exécution complète à ID stable : préflight, rendu/résolution, tentative Channel, reprises natives, statut terminal. Aucun retry, sleep, publication de remplacement ou Cron de reprise dans le Package Slack.
 
 1. **Organization obligatoire.** Chaque opération porte `orgId` et l’installation ; aucun registre global ou credential ambiant.
 2. **Accès → Inbox toujours → Channels externes.** Une DM ne remplace jamais la Notification de l’Inbox. Aucune Delivery `in_app` n’est produite ou suivie.
@@ -124,8 +124,6 @@ La sortie porte l'horodatage, l'horodatage de fil, le subtype, l'identifiant Sla
 Pas de lecture cross-org : l'installation est rechargée par Organization, identifiant et génération. Le token reste dans le coffre. Events API, édition, suppression et téléchargement de fichiers restent hors périmètre.
 
 ### Vérification de l’audience d’un canal Slack
-
-Amendement `proposed` (go-silex/unkillable-kit#624). Les décisions acceptées de l’ADR restent en vigueur.
 
 Pour un envoi réservé aux membres internes, l’App appelle `checkChannelAudience` dans la tentative,
 sur les mêmes Organization, génération de Slack installation et canal. Seul `internal_only` permet
@@ -224,11 +222,23 @@ Les noms d’état existants sont conservés, mais `revoked` décrit un état lo
 
 OAuth flow: [non-normative design note](../design-notes/0021-slack.md#parcours-oauth).
 
-1. State CSPRNG **32 octets**, base64url, TTL **600 s** ; SHA-256 stocké avec purpose, Organization, User et hash du `session.id` Better Auth. Pas de state signé réutilisable ou d’autorité choisie par le client. Consommation atomique unique, y compris refus utilisateur ; callbacks concurrents ne peuvent réussir deux fois.
-2. L’App obtient l’ID de session côté serveur depuis son instance Better Auth. Le `SessionPort` fournit cet ID via `sessionId` ; pas de refonte globale ou de hash d’un cookie refreshable à la place.
-3. Endpoints fixes `https://slack.com/oauth/v2/authorize` et `POST https://slack.com/api/oauth.v2.access` ; authentification confidentielle `client_secret_basic`, corps form-urlencoded, redirect URI HTTPS **identique** aux deux étapes. Aucun client secret côté SPA.
-4. Contrôler HTTP et `ok`, forme, bot `token_type`, token non vide, `app_id` attendu, `team.id`, scopes requis. **Rejeter toute Enterprise Grid**, pas seulement l’installation org-wide : `is_enterprise_install` doit être `false`, `enterprise` explicitement nul ; valeur/métadonnée ambiguë échoue fermée. Refuser aussi `expires_in`/`refresh_token` signalant la rotation Slack non gérée.
-5. La contrainte unique workspace arbitre les callbacks de deux Organizations. Conflit public sans divulguer l’autre Organization. **Ne jamais révoquer aveuglément le token d’une réponse refusée**, potentiellement déjà celui de la connexion légitime. Après consommation state, erreur d’échange/commit → nouveau parcours utilisateur, pas replay automatique du code.
+1. State CSPRNG de 32 octets, base64url, TTL 600 s. Stocker son SHA-256 avec purpose, Organization, User et hash du `session.id` Better Auth. Consommer atomiquement une fois, refus utilisateur compris. Un seul callback concurrent peut réussir. Ni state signé réutilisable ni autorité client.
+2. Le `SessionPort` fournit le `sessionId` Better Auth lu côté serveur, jamais un hash de cookie refreshable.
+3. Endpoints fixes `https://slack.com/oauth/v2/authorize` puis `POST https://slack.com/api/oauth.v2.access` (`client_secret_basic`, corps form-urlencoded). Même redirect URI HTTPS aux deux étapes ; aucun secret côté SPA.
+4. Exiger HTTP réussi, `ok`, forme valide, `token_type` bot, token non vide, `app_id` attendu, `team.id` et scopes requis. Refuser toute Grid (`is_enterprise_install` doit être `false`, `enterprise` explicitement `null`), ainsi que `expires_in` ou `refresh_token`.
+5. L’unicité workspace tranche entre Organizations sans exposer l’autre Organization. Ne jamais révoquer un token refusé : il peut appartenir à la connexion légitime. Après consommation du state, repartir d’un nouveau parcours, sans replay.
+
+### Autorité au commit
+
+L’App conserve ses guards HTTP. Dans l’écriture initiale ou de réinstallation, le Kit vérifie
+que la session liée au User actif n’est ni révoquée ni expirée selon D1, que sa génération de
+credential est courante et que le User reste `owner` ou `admin` de l’Organization active.
+Les tables Kit et Slack partagent le D1 primaire ; aucun aller-retour D1 en plus.
+
+Perte d’autorité : `permanent/installer_authority_lost`, sans persister ni révoquer le credential
+ni modifier l’installation existante. Émettre une fois `slack.installation_refused` après le refus :
+User lié, Organization, installation (`null` au premier essai) et `{reason:'installer_authority_lost'}`.
+Pas d’ID de session dans l’audit.
 
 ### PKCE
 
