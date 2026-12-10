@@ -9,7 +9,7 @@ import {
   install,
   oauthAccess,
   T0,
-} from './test/harness'
+} from './harness'
 
 const unavailable = { status: 'permanent', code: 'installation_unavailable' } as const
 const flowInvalid = { status: 'permanent', code: 'flow_invalid' } as const
