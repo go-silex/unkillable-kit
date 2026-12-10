@@ -69,6 +69,10 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   reinstalled to grant them. `postMessage` accepts an optional event type and opaque
   id, returned by that read. Message text is not written to logs or errors
   (go-silex/unkillable-kit#611).
+- **Product action:** Custom Slack audit sinks accept `slack.installation_refused`, with no
+  installation ID when the first install is refused. Installation and reinstallation now
+  require the installer's session and Organization Role to remain valid at commit. A refusal
+  leaves any existing installation intact (go-silex/unkillable-kit#623).
 
 ## unkillable-kit/v0.32.2 — 2026-12-09
 

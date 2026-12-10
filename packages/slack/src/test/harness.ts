@@ -140,6 +140,29 @@ export type Harness = Readonly<{
 export async function createHarness(overrides: Partial<SlackOptions> = {}): Promise<Harness> {
   const sqlite = new Database(':memory:')
   const { d1 } = createMigratedSqliteD1(sqlite, onTestFinished)
+  // Session expiry follows the database clock, independently of the OAuth test clock.
+  const user = sqlite.prepare(
+    'INSERT INTO "user" (id, name, email, created_at, updated_at, credential_generation) VALUES (?, ?, ?, 0, 0, ?)',
+  )
+  user.run('user-a', 'User A', 'user-a@example.test', 1)
+  user.run('user-b', 'User B', 'user-b@example.test', 2)
+  const organization = sqlite.prepare(
+    'INSERT INTO "organization" (id, name, slug, created_at) VALUES (?, ?, ?, 0)',
+  )
+  organization.run('org-a', 'Organization A', 'org-a')
+  organization.run('org-b', 'Organization B', 'org-b')
+  organization.run('org-other', 'Other Organization', 'org-other')
+  const member = sqlite.prepare(
+    'INSERT INTO "member" (id, organization_id, user_id, role, created_at) VALUES (?, ?, ?, ?, 0)',
+  )
+  member.run('member-a', 'org-a', 'user-a', 'owner')
+  member.run('member-b', 'org-b', 'user-b', 'admin')
+  member.run('member-other', 'org-other', 'user-a', 'admin')
+  const session = sqlite.prepare(
+    'INSERT INTO "session" (id, user_id, token, expires_at, created_at, updated_at, credential_generation) VALUES (?, ?, ?, (unixepoch() + 86400) * 1000, 0, 0, ?)',
+  )
+  session.run('session-a', 'user-a', 'token-a', 1)
+  session.run('session-b', 'user-b', 'token-b', 2)
   const fake = new FakeSlack()
   const audit: SlackAuditEvent[] = []
   const clock = { now: T0 }

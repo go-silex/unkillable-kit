@@ -10,19 +10,20 @@ Server-only Slack capability for one deployment: an Organization connects one Sl
 
 ## Composition
 
-- Kit dependencies: `@kit/auth` (email normalization, constant-time comparison), `@kit/db`.
+- Kit dependencies: `@kit/auth` (session and membership schema, email normalization, constant-time comparison), `@kit/db`.
 - External dependency: `jose`, for OIDC signature, JWKS and claim validation. There is no Slack SDK; Web API calls go through the injected `fetch` to `https://slack.com/api/*` only, with a 10 s timeout and redirects refused.
 - Example consumer: `apps/example-api` composes the optional Notification adapter and owns its guards and delivery.
 - Caller rules:
-  - Every call takes the Organization, User and session from the App's authenticated server context, never from the request body. `beginAuthorization` and `completeAuthorization` must run under the same Better Auth session; the App checks the admin capability before an installation or a disconnection.
+  - Every call takes the Organization, User and session from the App's authenticated server context, never from the request body. `beginAuthorization` and `completeAuthorization` must run under the same Better Auth session; the App checks the admin capability before an installation or a disconnection. For installation, bind `database` to the primary D1 database containing both the Kit auth tables and the Slack tables.
   - `options.keyring` holds dedicated, non-extractable AES-256-GCM keys with `encrypt` and `decrypt` usages and distinct IDs. To rotate, make the old key `previous` and add a new `current`; envelopes sealed with `previous` keep decrypting. Reinstalling re-encrypts with `current`. A credential is never re-encrypted in the background.
-  - `options.audit` receives each transition once, after its local commit. A throwing sink is logged as `slack.audit_failed` with the action only, and the Slack effect is never repeated.
+  - `options.audit` receives each transition once, after its local commit or authority refusal. A throwing sink is logged as `slack.audit_failed` with the action only, and the Slack effect is never repeated.
   - Results are `SlackOutcome` values. Unexpected database errors are thrown; an error from a write that binds the credential envelope is replaced by a generic error.
 
 ## Guarantees
 
 - The bot credential never reaches D1, audit events, outcomes or logs in plaintext. D1 holds only the envelope, bound by its AAD to the deployment, Organization, installation, workspace, generation and key ID. Only the requested scopes are recorded, provider metadata that contains the bot credential, client secret or authorization code is refused, and `providerCode` carries only Slack codes documented for the methods called (else `unknown_error`).
 - `state` and `nonce` are stored as SHA-256 hashes, expire after 600 s and are claimed once, only by the session, User, Organization and purpose that opened them; a foreign presentation is refused without consuming the state. The claimed state stays until its flow ends, and an installation commits only while it remains.
+- An initial installation or reinstall commits only if the bound session is still valid and the User is still an owner or admin of the active Organization. The Kit checks this in the credential write itself. Loss of authority returns `permanent/installer_authority_lost` without saving the credential or changing an existing installation. Audit receives `slack.installation_refused` with no installation ID on a refused first installation (`installationId: null`).
 - Enterprise Grid, a workspace already connected to another Organization, an App other than `expectedAppId`, an expiring credential and missing scopes are refused. A refused credential is never revoked, since it may belong to the legitimate connection.
 - A reinstallation keeps the installation ID and increments its generation. Every write is fenced on the generation, so an older callback or Slack answer never replaces or revokes a newer one. A first installation ends the Organization's other first-installation flows, pending or still exchanging their code, so none of them can commit afterwards, even once that installation is disconnected.
 - An OIDC link requires a valid RS256 signature from Slack's JWKS, the issuer, a single audience, `azp`, time bounds, the nonce, the subject and a workspace claim equal to the installation's. The flow asks for `openid` only.
