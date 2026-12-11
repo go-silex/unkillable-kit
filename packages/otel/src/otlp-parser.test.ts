@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { logsRequest, nanos, str } from './otel.fixture'
 import { parseOtlpLogsRequest, parseUnixNanoToMs } from './otlp-parser'
+import { parseProtobufLogsRequest } from './otlp-protobuf'
+import { logsJson, otlpProtobufBytes } from './otlp-protobuf.fixture'
 
 const RECEIVED_AT = Date.UTC(2026, 11, 11, 12, 0, 0)
 const base = { orgId: 'org-a', receivedAt: RECEIVED_AT }
@@ -119,6 +121,24 @@ describe('OTLP/HTTP JSON log parser', () => {
       'fallback',
       'log',
     ])
+  })
+
+  it('normalizes binary logs with the same string and attribute caps as JSON', () => {
+    const options = { ...base, captureContent: false, maxStringChars: 8, maxAttributesBytes: 120 }
+    const binary = parseProtobufLogsRequest(otlpProtobufBytes('logs'), options)
+    const json = parseOtlpLogsRequest(logsJson, options)
+    expect(binary.rejectedCount).toBe(0)
+    expect(binary.events).toEqual(
+      json.events.map((event) => ({ ...event, id: expect.any(String) })),
+    )
+    expect(binary.events[0]).toMatchObject({
+      eventName: 'codex.to',
+      observedAt: 1765454400123,
+      bodyText: null,
+    })
+    expect(
+      new TextEncoder().encode(binary.events[0]?.attributesJson).byteLength,
+    ).toBeLessThanOrEqual(120)
   })
 
   it('names events from the body only when content capture is on', () => {

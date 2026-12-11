@@ -111,18 +111,17 @@ export async function revokeOtelIngestKey(
   return updated.length > 0
 }
 
-/**
- * Verify a presented `otlp_` credential against active hashes using constant-time equality.
- * Only keys of an existing Organization whose status is `active` authenticate.
- */
-export async function authenticateOtelIngestKey(
+export interface MatchedOtelIngestKey extends AuthenticatedIngestKey {
+  lastUsedAt: number | null
+}
+
+/** Verify an active Organization's `otlp_` credential without writing key usage. */
+export async function findOtelIngestKey(
   d1: KitD1Database,
   plaintextKey: string,
-  nowMs = Date.now(),
-): Promise<AuthenticatedIngestKey | null> {
+): Promise<MatchedOtelIngestKey | null> {
   if (!hasOtelIngestKeyFormat(plaintextKey)) return null
-  const db = createDb(d1, otelDrizzleSchema)
-  const candidates = await db
+  const candidates = await createDb(d1, otelDrizzleSchema)
     .select({
       id: otelIngestKeys.id,
       orgId: otelIngestKeys.orgId,
@@ -139,35 +138,49 @@ export async function authenticateOtelIngestKey(
       ),
     )
 
-  let hit: (typeof candidates)[number] | undefined
   for (const row of candidates) {
     if (await verifyOtelIngestKey(plaintextKey, row.keyHash)) {
-      hit = row
-      break
+      return { keyId: row.id, orgId: row.orgId, lastUsedAt: row.lastUsedAt }
     }
   }
-  if (!hit) return null
+  return null
+}
 
+export async function recordOtelIngestKeyUsage(
+  d1: KitD1Database,
+  key: MatchedOtelIngestKey,
+  nowMs: number,
+): Promise<void> {
   const ts = Math.trunc(nowMs)
-  if (hit.lastUsedAt === null || ts - hit.lastUsedAt >= LAST_USED_THROTTLE_MS) {
-    // The predicate re-checks the throttle so concurrent requests write at most once per window.
-    await db
-      .update(otelIngestKeys)
-      .set({ lastUsedAt: ts })
-      .where(
-        and(
-          eq(otelIngestKeys.id, hit.id),
-          eq(otelIngestKeys.orgId, hit.orgId),
-          isNull(otelIngestKeys.revokedAt),
-          or(
-            isNull(otelIngestKeys.lastUsedAt),
-            lte(otelIngestKeys.lastUsedAt, ts - LAST_USED_THROTTLE_MS),
-          ),
-        ),
-      )
-  }
+  if (key.lastUsedAt !== null && ts - key.lastUsedAt < LAST_USED_THROTTLE_MS) return
 
-  return { keyId: hit.id, orgId: hit.orgId }
+  // The predicate re-checks the throttle so concurrent requests write at most once per window.
+  await createDb(d1, otelDrizzleSchema)
+    .update(otelIngestKeys)
+    .set({ lastUsedAt: ts })
+    .where(
+      and(
+        eq(otelIngestKeys.id, key.keyId),
+        eq(otelIngestKeys.orgId, key.orgId),
+        isNull(otelIngestKeys.revokedAt),
+        or(
+          isNull(otelIngestKeys.lastUsedAt),
+          lte(otelIngestKeys.lastUsedAt, ts - LAST_USED_THROTTLE_MS),
+        ),
+      ),
+    )
+}
+
+/** Verify an active Organization's `otlp_` credential and record its use. */
+export async function authenticateOtelIngestKey(
+  d1: KitD1Database,
+  plaintextKey: string,
+  nowMs = Date.now(),
+): Promise<AuthenticatedIngestKey | null> {
+  const key = await findOtelIngestKey(d1, plaintextKey)
+  if (!key) return null
+  await recordOtelIngestKeyUsage(d1, key, nowMs)
+  return { keyId: key.keyId, orgId: key.orgId }
 }
 
 function toSettings(row: typeof otelOrgSettings.$inferSelect): OtelOrgSettings {

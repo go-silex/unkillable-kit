@@ -11,6 +11,7 @@ import {
   asString,
   type OtlpDistributionDataPoint,
   type OtlpMetric,
+  type OtlpMetricsRequest,
   type OtlpNumberDataPoint,
   otlpMetricsRequestSchema,
   parseInt64,
@@ -150,12 +151,14 @@ function appendMetricRows(
   rows: NewOtelMetricRow[],
 ): number {
   let rejected = hasKnownData(metric) ? 0 : 1
-  for (const point of [...sumAndGaugePoints(metric), ...distributionPoints(metric)]) {
-    const usable = point.value !== null || point.pointCount !== null
-    if (usable && rows.length < limits.maxBatch) {
-      rows.push(toMetricRow(metric, point, resource, options, limits))
-    } else {
-      rejected += 1
+  for (const points of [sumAndGaugePoints(metric), distributionPoints(metric)]) {
+    for (const point of points) {
+      const usable = point.value !== null || point.pointCount !== null
+      if (usable && rows.length < limits.maxBatch) {
+        rows.push(toMetricRow(metric, point, resource, options, limits))
+      } else {
+        rejected += 1
+      }
     }
   }
   return rejected
@@ -166,7 +169,14 @@ export function parseOtlpMetricsRequest(
   payload: unknown,
   options: ParseOtlpOptions,
 ): ParsedOtlpMetrics {
-  const parsed = otlpMetricsRequestSchema.parse(payload)
+  return normalizeOtlpMetrics(otlpMetricsRequestSchema.parse(payload), options)
+}
+
+/** Normalize validated wire or JSON points, using the same caps and privacy rules. */
+export function normalizeOtlpMetrics(
+  parsed: OtlpMetricsRequest,
+  options: ParseOtlpOptions,
+): ParsedOtlpMetrics {
   const limits = resolveLimits(options)
   const metrics: NewOtelMetricRow[] = []
   let rejectedCount = 0

@@ -1,5 +1,5 @@
 ---
-title: 'ADR-0030 — Multi-tenant OTLP/HTTP JSON ingestion and D1 query package (@kit/otel)'
+title: 'ADR-0030 — Multi-tenant OTLP/HTTP ingestion and D1 query package (@kit/otel)'
 status: accepted
 normative: true
 date: 2026-12-11
@@ -12,10 +12,10 @@ related:
   - docs/kit/architecture/adr/0026-request-authorization-kit-core.md
   - docs/kit/observability.md
   - 'go-silex/unkillable-kit#654'
-summary: 'Multi-tenant OTLP/HTTP JSON ingestion, write-only ingest keys and D1 storage (@kit/otel)'
+summary: 'Multi-tenant OTLP/HTTP ingestion, write-only ingest keys and D1 storage (@kit/otel)'
 ---
 
-# ADR-0030 — Multi-tenant OTLP/HTTP JSON ingestion and D1 query package (`@kit/otel`)
+# ADR-0030 — Multi-tenant OTLP/HTTP ingestion and D1 query package (`@kit/otel`)
 
 ## Context
 
@@ -65,18 +65,22 @@ OTLP ingestion authenticates with dedicated per-Organization keys stored in `ote
   explicitly refused on OTLP ingest routes. The closed authorization core of
   [ADR-0026](./0026-request-authorization-kit-core.md) remains unchanged.
 
-### D3 — OTLP/HTTP JSON ingestion and Worker memory bounds
+### D3 — OTLP/HTTP ingestion and Worker memory bounds
 
-- `POST /v1/logs` and `POST /v1/metrics` accept `application/json` payloads conforming to the
-  OTLP/HTTP JSON specification (`resourceLogs` and `resourceMetrics`). An empty request (`{}`) is
-  valid. Non-JSON media types and content encodings other than `identity` or `gzip` return HTTP
-  415; malformed JSON, invalid UTF-8, nesting deeper than 64 levels, or invalid OTLP envelopes
-  return HTTP 400. Every error response carries an OTLP `Status` body, including HTTP 500 when D1
-  fails during authentication or storage.
-- Request bodies are streamed and byte-counted against a strict cap (default 512 KiB; HTTP 413 on
-  overflow) before JSON parsing. The cap applies to the declared length, the received bytes and the
-  decompressed gzip bytes, so neither chunked nor compressed payloads can exhaust the 128 MiB Worker
-  isolate limit.
+- `POST /v1/logs` and `POST /v1/metrics` accept OTLP/HTTP JSON (`application/json`) and binary
+  protobuf (`application/x-protobuf`). An empty export message is valid in either format. Other
+  media types and content encodings other than `identity` or `gzip` return HTTP 415.
+- Request bodies are streamed and byte-counted before decoding. A single cap (default 512 KiB;
+  HTTP 413 on overflow) applies to declared length, received bytes and decompressed gzip bytes.
+  This bounds buffered input against the 128 MiB Worker isolate limit.
+- JSON and protobuf have depth limits of 64 for their respective structures. The binary decoder
+  checks varints and child lengths against the enclosing message, skips unknown fields, and
+  projects only fields needed by normalization from the wire envelope. Malformed inputs,
+  invalid UTF-8 and over-nested or invalid envelopes return HTTP 400. Decode the whole envelope
+  before any write, then use the same row normalizer, privacy rules and storage path for both formats.
+- OTLP responses use the request format: an Export response on HTTP 200 (including partial
+  success), or an OTLP `Status` on failure, including HTTP 500 when D1 fails during authentication
+  or storage.
 - Each request is bounded in record count (default 500 log records or metric data points). Records
   past the cap, invalid data points and metric data types the package does not recognise are not
   stored; the response reports them through OTLP `partialSuccess` while the accepted prefix is
@@ -144,13 +148,13 @@ OTLP ingestion authenticates with dedicated per-Organization keys stored in `ote
 
 ## Alternatives rejected
 
-| Alternative                                                    | Why rejected                                                                                        |
-| -------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| Reuse `@kit/auth` `sk_` API keys for workstation OTLP headers  | Leaks REST/MCP authority to every workstation that receives Managed Settings                        |
-| Workers Analytics Engine as primary store                      | Fixed 3-month retention cap and no direct transactional D1 joins with Organization state            |
-| Self-hosted OpenTelemetry Collector + Prometheus/Loki on a VPS | Violates the Cloudflare-first zero-VPS product architecture                                         |
-| OTLP/protobuf or gRPC in V1                                    | Adds heavy protobuf runtime overhead in Workers while target exporters support `http/json` natively |
-| Product-assigned ids written row by row in several batches     | A failure between batches would store part of a request the exporter then retries, duplicating rows |
+| Alternative                                                    | Why rejected                                                                                                                  |
+| -------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| Reuse `@kit/auth` `sk_` API keys for workstation OTLP headers  | Leaks REST/MCP authority to every workstation that receives Managed Settings                                                  |
+| Workers Analytics Engine as primary store                      | Fixed 3-month retention cap and no direct transactional D1 joins with Organization state                                      |
+| Self-hosted OpenTelemetry Collector + Prometheus/Loki on a VPS | Violates the Cloudflare-first zero-VPS product architecture                                                                   |
+| General-purpose protobuf runtime or OTLP/gRPC                  | The bounded HTTP wire decoder supports protobuf-only exporters without carrying a general-purpose runtime or a gRPC transport |
+| Product-assigned ids written row by row in several batches     | A failure between batches would store part of a request the exporter then retries, duplicating rows                           |
 
 ## Consequences
 

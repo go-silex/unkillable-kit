@@ -3,7 +3,7 @@
   "version": "0.0.1",
   "private": true,
   "license": "MIT",
-  "description": "Multi-tenant OTLP/HTTP JSON ingestion, write-only ingest keys, D1 schema and org-scoped telemetry repositories.",
+  "description": "Multi-tenant OTLP/HTTP ingestion, write-only ingest keys, D1 schema and org-scoped telemetry repositories.",
   "type": "module",
   "exports": {
     ".": {
