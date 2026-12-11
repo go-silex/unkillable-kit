@@ -1,10 +1,17 @@
 import type { BetterAuthOptions } from 'better-auth'
 import { APIError, createAuthMiddleware } from 'better-auth/api'
 import type { GoogleProfile } from 'better-auth/social-providers'
+import { eq, exists, or } from 'drizzle-orm'
+import type { BetterAuthTables } from '../better-auth-schema'
+import { isAccountActive } from '../repos/account-state'
+import type { KitRepoDb } from '../repos/db-type'
+import { GOOGLE_ISSUER, type GoogleAdmission, type GoogleAdmissionHook } from './admission'
 
 export type GoogleSignInOptions = {
   clientId: string
   clientSecret: string
+  /** Read-only product policy for creating a new User on the verified Google callback. */
+  admit?: GoogleAdmissionHook
 } & (
   | { allowedDomains: string[]; anyAuthoritativeAccount?: never }
   | { allowedDomains?: never; anyAuthoritativeAccount: true }
@@ -60,7 +67,7 @@ function googleRedirectOnlyPlugin() {
   }
 }
 
-function createGoogleSignIn(options: GoogleSignInOptions) {
+function createGoogleSignIn(options: GoogleSignInOptions, admitNewUser: boolean) {
   if (
     !options ||
     typeof options.clientId !== 'string' ||
@@ -87,7 +94,7 @@ function createGoogleSignIn(options: GoogleSignInOptions) {
   return {
     clientId,
     clientSecret,
-    disableSignUp: true,
+    disableSignUp: !admitNewUser,
     async getUserInfo(tokens: { idToken?: string; expectedIdTokenNonce?: string }) {
       if (!tokens.idToken) return null
       // Older supported Better Auth peers do not export this; load it only for opt-in Google.
@@ -130,7 +137,7 @@ export const googleAccountHooks: NonNullable<BetterAuthOptions['databaseHooks']>
         ? {
             data: {
               ...account,
-              issuer: 'https://accounts.google.com',
+              issuer: GOOGLE_ISSUER,
               accessToken: null,
               refreshToken: null,
               idToken: null,
@@ -148,26 +155,53 @@ export const googleAccountHooks: NonNullable<BetterAuthOptions['databaseHooks']>
   },
 }
 
-type GoogleLocalUser = {
-  email: string
-  active: boolean
-  emailVerified: boolean
-  hasPriorAccess: boolean
+async function findExistingGoogleUser(db: KitRepoDb, tables: BetterAuthTables, id: string) {
+  const { user, account, session } = tables
+  const [existing] = await db
+    .select({
+      email: user.email,
+      emailVerified: user.emailVerified,
+      hasPriorAccess: or(
+        exists(db.select({ id: account.id }).from(account).where(eq(account.userId, user.id))),
+        exists(db.select({ id: session.id }).from(session).where(eq(session.userId, user.id))),
+      )!,
+    })
+    .from(user)
+    .where(eq(user.id, id))
+    .limit(1)
+    .catch(() => [])
+  const active = await isAccountActive(db, id, user).catch(() => false)
+  return existing && { ...existing, hasPriorAccess: Boolean(existing.hasPriorAccess), active }
 }
 
 function googleUserPolicy(
-  findUser: (id: string) => Promise<GoogleLocalUser | undefined>,
+  store: () => KitRepoDb,
+  tables: BetterAuthTables,
+  admission: GoogleAdmission | undefined,
 ): NonNullable<BetterAuthOptions['user']> {
+  async function checkExisting(
+    id: string | undefined,
+    email: string | undefined,
+    linking: boolean,
+  ) {
+    const existing = id ? await findExistingGoogleUser(store(), tables, id) : undefined
+    if (!existing?.active) return { error: 'account_inactive' }
+    if (existing.email.toLowerCase() !== email?.toLowerCase()) {
+      return { error: 'google_email_mismatch' }
+    }
+    if (linking && !existing.emailVerified && existing.hasPriorAccess) {
+      return { error: 'account_not_linked' }
+    }
+  }
+
   return {
-    validateUserInfo: async ({ user, source }) => {
+    validateUserInfo: async ({ user, source }, context) => {
       if (source.oauth?.providerId !== 'google') return
-      const existing = user.id ? await findUser(user.id) : undefined
-      if (!existing?.active) return { error: 'account_inactive' }
-      if (existing.email.toLowerCase() !== user.email?.toLowerCase()) {
-        return { error: 'google_email_mismatch' }
+      if (source.action !== 'create-user') {
+        return checkExisting(user.id, user.email, source.action === 'link-account')
       }
-      if (source.action === 'link-account' && !existing.emailVerified && existing.hasPriorAccess) {
-        return { error: 'account_not_linked' }
+      if (!(await admission?.authorize(source.oauth.profile, context))) {
+        return { error: 'signup_disabled' }
       }
     },
   }
@@ -175,13 +209,15 @@ function googleUserPolicy(
 
 export function googleConfiguration(
   options: GoogleSignInOptions | undefined,
-  findUser: (id: string) => Promise<GoogleLocalUser | undefined>,
+  store: () => KitRepoDb,
+  tables: BetterAuthTables,
   publicSignup: boolean,
+  admission: GoogleAdmission | undefined,
 ) {
   if (options === undefined) return {}
   return {
-    socialProviders: { google: createGoogleSignIn(options) },
-    user: googleUserPolicy(findUser),
+    socialProviders: { google: createGoogleSignIn(options, admission !== undefined) },
+    user: googleUserPolicy(store, tables, admission),
     account: {
       accountLinking: {
         enabled: true,
