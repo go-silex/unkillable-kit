@@ -4,23 +4,17 @@ import { mkdir, mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { type BrowserContext, chromium, type Page, type Response } from 'playwright-core'
+import { matchesApiRequest, observeBrowserErrors } from './e2e-browser-errors'
 
 const BASE = process.env.E2E_BASE_URL ?? 'http://127.0.0.1:5173'
 const API = process.env.E2E_API_URL ?? 'http://127.0.0.1:8787'
 const FULL = process.env.E2E_FULL === '1'
-const DEMO_EMAIL = (!FULL && process.env.E2E_DEMO_EMAIL) || 'demo@kit.local'
-const PASSWORD = (!FULL && process.env.E2E_DEMO_PASSWORD) || 'demo-password-change-me'
-const errors: string[] = []
-const expectedResourceFailures = new Set<string>()
-const contexts: { context: BrowserContext; page: Page; name: string }[] = []
+const API_ORIGINS = FULL ? [API] : [API, BASE]
+const contexts: { context: BrowserContext; page: Page; name: string; assertClean: () => void }[] =
+  []
 
 function browserApiResponse(response: Response, path: string, method: string) {
-  const { origin, pathname } = new URL(response.url())
-  return (
-    (origin === API || (!FULL && origin === BASE)) &&
-    pathname === path &&
-    response.request().method() === method
-  )
+  return matchesApiRequest(response.request(), API_ORIGINS, path, method)
 }
 
 async function pollHttpOk(url: string) {
@@ -55,42 +49,16 @@ async function newJourney(name: string) {
   // Choose a deterministic supported locale without changing application behavior.
   await context.addInitScript(() => localStorage.setItem('kit.locale', 'en'))
   const page = await context.newPage()
-  contexts.push({ context, page, name })
+  contexts.push({ context, page, name, assertClean: observeBrowserErrors(page, name, API_ORIGINS) })
   page.setDefaultTimeout(15_000)
-  page.on('pageerror', (error) => errors.push(`${name}: pageerror: ${error}`))
-  page.on('response', (response) => {
-    // The login screen probes the unauthenticated profile. Nothing else is ignored.
-    const url = new URL(response.url())
-    if (
-      response.status() === 401 &&
-      (url.origin === API || url.origin === BASE) &&
-      url.pathname === '/api/me'
-    ) {
-      expectedResourceFailures.add(`${name}:${response.url()}:401`)
-    }
-  })
-  page.on('console', (message) => {
-    if (message.type() !== 'error') return
-    const location = message.location().url
-    const text = message.text()
-    if (
-      text ===
-        'Failed to load resource: the server responded with a status of 401 (Unauthorized)' &&
-      (location === `${API}/api/me` || location === `${BASE}/api/me`)
-    ) {
-      // Record now and check the matching actual response after the journey.
-      errors.push(`resource:${name}:${location}:401`)
-    } else {
-      errors.push(`${name}: console: ${text} (${location})`)
-    }
-  })
   return { context, page }
 }
 
 async function login(page: Page, context: BrowserContext, email: string) {
   await page.goto(`${BASE}/login`)
   await page.getByLabel('Email', { exact: true }).fill(email)
-  await page.getByLabel('Password', { exact: true }).fill(PASSWORD)
+  // Traces record network bodies. Never accept non-fixture credentials here.
+  await page.getByLabel('Password', { exact: true }).fill('demo-password-change-me')
   const [signIn, profile] = await Promise.all([
     page.waitForResponse((response) =>
       browserApiResponse(response, '/api/auth/sign-in/email', 'POST'),
@@ -119,7 +87,7 @@ async function login(page: Page, context: BrowserContext, email: string) {
 
 async function designSystem() {
   const { page, context } = await newJourney('design-system')
-  await login(page, context, DEMO_EMAIL)
+  await login(page, context, 'demo@kit.local')
   console.log('  PASS: form login and HttpOnly session across reload')
   await page.goto(`${BASE}/admin/design-system#overlays`)
   const tabsSection = page.locator('#tabs')
@@ -272,14 +240,7 @@ try {
     await invitations()
     await tasksAndLogout()
   }
-  const unexpected = errors.filter(
-    (error) =>
-      !(
-        error.startsWith('resource:') &&
-        expectedResourceFailures.has(error.slice('resource:'.length))
-      ),
-  )
-  assert.deepEqual(unexpected, [], 'unexpected browser errors')
+  for (const { assertClean } of contexts) assertClean()
   console.log(`E2E passed (${FULL ? 'full journeys' : 'design-system smoke'})`)
 } catch (error) {
   failed = true

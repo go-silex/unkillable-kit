@@ -16,6 +16,7 @@ function endpoint(
   urlValue: string | undefined,
   fallback: number,
   label: string,
+  defaultHost: string,
 ) {
   const url = urlValue ? new URL(urlValue) : undefined
   if (
@@ -39,7 +40,7 @@ function endpoint(
   ) {
     throw new Error(`${label} port is invalid or disagrees with its URL`)
   }
-  return { port: String(Number(port)), url: url?.origin ?? `http://127.0.0.1:${Number(port)}` }
+  return { port: String(Number(port)), url: url?.origin ?? `http://${defaultHost}:${Number(port)}` }
 }
 
 interface Running {
@@ -54,8 +55,24 @@ class CommandExit extends Error {
 }
 
 async function main() {
-  const api = endpoint(process.env.E2E_API_PORT, process.env.E2E_API_URL, 8787, 'E2E_API_URL')
-  const web = endpoint(process.env.E2E_WEB_PORT, process.env.E2E_BASE_URL, 5173, 'E2E_BASE_URL')
+  const override = process.env.E2E_API_URL || process.env.E2E_BASE_URL
+  const defaultHost = override ? new URL(override).hostname : '127.0.0.1'
+  const api = endpoint(
+    process.env.E2E_API_PORT,
+    process.env.E2E_API_URL,
+    8787,
+    'E2E_API_URL',
+    defaultHost,
+  )
+  const web = endpoint(
+    process.env.E2E_WEB_PORT,
+    process.env.E2E_BASE_URL,
+    5173,
+    'E2E_BASE_URL',
+    defaultHost,
+  )
+  if (new URL(api.url).hostname !== new URL(web.url).hostname)
+    throw new Error('API and web URLs must use the same loopback hostname')
   if (api.port === web.port) throw new Error('API and web ports must differ')
   const work = mkdtempSync(join(tmpdir(), 'kit-e2e-'))
   const artifacts = process.env.E2E_ARTIFACTS_DIR
@@ -69,7 +86,7 @@ async function main() {
   const children = new Set<Running>()
   let signal: NodeJS.Signals | undefined
   let succeeded = false
-  const env = {
+  const env: NodeJS.ProcessEnv = {
     ...process.env,
     E2E_API_URL: api.url,
     E2E_BASE_URL: web.url,
@@ -79,6 +96,7 @@ async function main() {
     CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV: 'true',
     CLOUDFLARE_INCLUDE_PROCESS_ENV: 'false',
   }
+  delete env.CLOUDFLARE_ENV
   function killGroup(child: ChildProcess, sig: NodeJS.Signals) {
     if (!child.pid) return
     try {

@@ -24,9 +24,9 @@ import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs
 import { join } from 'node:path'
 const rawArgs = process.argv.slice(2)
 const args = rawArgs[0] === '--no-install' ? rawArgs.slice(1) : rawArgs
-const { FIXTURE, FAIL_AT, SIGNAL, E2E_API_URL, E2E_BASE_URL, E2E_FULL, VITE_API_URL, E2E_ARTIFACTS_DIR } = process.env
+const { FIXTURE, FAIL_AT, SIGNAL, E2E_API_URL, E2E_BASE_URL, E2E_FULL, VITE_API_URL, E2E_ARTIFACTS_DIR, CLOUDFLARE_ENV } = process.env
 const task = args[0] === 'vite' ? 'vite-' + args[1] : args[0] === 'wrangler' ? 'wrangler-' + args[1] : args[0] === 'run' ? args[1] : args[0]
-appendFileSync(join(FIXTURE, 'calls'), JSON.stringify({ task, args, rawArgs, cwd: process.cwd(), E2E_API_URL, E2E_BASE_URL, E2E_FULL, VITE_API_URL, E2E_ARTIFACTS_DIR }) + '\\n')
+appendFileSync(join(FIXTURE, 'calls'), JSON.stringify({ task, args, rawArgs, cwd: process.cwd(), E2E_API_URL, E2E_BASE_URL, E2E_FULL, VITE_API_URL, E2E_ARTIFACTS_DIR, CLOUDFLARE_ENV }) + '\\n')
 if (task === FAIL_AT && task !== 'test:e2e:design-system') { console.error('fixture failure: ' + task); process.exit(23) }
 if (task === 'wrangler-dev' || task === 'vite-preview') {
   if (task === 'wrangler-dev') writeFileSync(join(FIXTURE, 'vars-seen'), readFileSync(args[args.indexOf('--env-file') + 1]))
@@ -58,6 +58,7 @@ interface Call {
   E2E_FULL: string
   VITE_API_URL: string
   E2E_ARTIFACTS_DIR: string
+  CLOUDFLARE_ENV?: string
 }
 
 async function reservePort() {
@@ -85,6 +86,7 @@ function assertEnvironment(calls: Call[], apiUrl: string, webUrl: string, artifa
     assert.equal(call.VITE_API_URL, apiUrl)
     assert.equal(call.E2E_FULL, '1')
     assert.equal(call.E2E_ARTIFACTS_DIR, artifacts)
+    assert.equal(call.CLOUDFLARE_ENV, undefined)
     if (
       ['playwright-core', 'vite-build', 'wrangler-d1', 'wrangler-dev', 'vite-preview'].includes(
         call.task,
@@ -131,15 +133,43 @@ function assertOutcome(calls: Call[], tree: string, artifacts: string, failAt: s
   }
 }
 
-async function scenario(failAt = '', signal = '', occupied = false, invalidUrl = false) {
+type UrlMode = '' | 'api-localhost' | 'web-localhost' | 'conflict'
+
+function fixtureUrls(apiPort: number, webPort: number, mode: UrlMode, invalidUrl: boolean) {
+  const host = mode === 'api-localhost' || mode === 'web-localhost' ? 'localhost' : '127.0.0.1'
+  const apiUrl = `http://${host}:${apiPort}`
+  const webUrl = `http://${host}:${webPort}`
+  const apiOverride = mode === 'web-localhost' ? undefined : apiUrl
+  const webOverride = mode === 'conflict' ? `http://localhost:${webPort}` : webUrl
+  return {
+    apiUrl,
+    webUrl,
+    env: {
+      E2E_API_URL: invalidUrl ? 'https://example.com' : apiOverride,
+      E2E_BASE_URL: mode === 'api-localhost' ? undefined : webOverride,
+    },
+  }
+}
+
+async function scenario(
+  failAt = '',
+  signal = '',
+  occupied = false,
+  invalidUrl = false,
+  mode: UrlMode = '',
+) {
   const apiSocket = await reservePort()
   const webSocket = await reservePort()
   if (!occupied) await new Promise<void>((resolve) => apiSocket.server.close(() => resolve()))
   await new Promise<void>((resolve) => webSocket.server.close(() => resolve()))
   const tree = mkdtempSync(join(tmpdir(), 'kit-e2e-fixture-'))
   const artifacts = join(tree, 'artifacts')
-  const apiUrl = `http://127.0.0.1:${apiSocket.port}`
-  const webUrl = `http://127.0.0.1:${webSocket.port}`
+  const {
+    apiUrl,
+    webUrl,
+    env: urlOverrides,
+  } = fixtureUrls(apiSocket.port, webSocket.port, mode, invalidUrl)
+  const refused = occupied || invalidUrl || mode === 'conflict'
   try {
     for (const dir of ['scripts/kit', 'apps/example-api', 'apps/example-web', 'bin', 'artifacts'])
       mkdirSync(join(tree, dir), { recursive: true })
@@ -161,12 +191,12 @@ async function scenario(failAt = '', signal = '', occupied = false, invalidUrl =
         CHROME_PATH: '',
         E2E_API_PORT: String(apiSocket.port),
         E2E_WEB_PORT: String(webSocket.port),
-        E2E_API_URL: invalidUrl ? 'https://example.com' : apiUrl,
-        E2E_BASE_URL: webUrl,
+        ...urlOverrides,
+        CLOUDFLARE_ENV: 'production',
         E2E_ARTIFACTS_DIR: artifacts,
       },
     })
-    const expected = expectedExit(failAt, signal, occupied || invalidUrl)
+    const expected = expectedExit(failAt, signal, refused)
     assert.equal(
       result.status,
       expected,
@@ -179,7 +209,7 @@ async function scenario(failAt = '', signal = '', occupied = false, invalidUrl =
           .split('\n')
           .map((line) => JSON.parse(line))
       : []
-    if (occupied || invalidUrl) assert.equal(calls.length, 0)
+    if (refused) assert.equal(calls.length, 0)
     else {
       assertEnvironment(calls, apiUrl, webUrl, artifacts)
       assertIsolation(calls, tree, webUrl, failAt)
@@ -193,6 +223,9 @@ async function scenario(failAt = '', signal = '', occupied = false, invalidUrl =
 
 const cases = [
   ['success', '', '', false, false],
+  ['base URL alone derives localhost API', '', '', false, false, 'web-localhost'],
+  ['API URL alone derives localhost base', '', '', false, false, 'api-localhost'],
+  ['conflicting loopback hosts refused', '', '', false, false, 'conflict'],
   ['browser install failure', 'playwright-core', '', false, false],
   ['build failure', 'vite-build', '', false, false],
   ['migration failure', 'wrangler-d1', '', false, false],
@@ -206,9 +239,9 @@ const cases = [
   ['SIGTERM cleanup', '', 'SIGTERM', false, false],
 ] as const
 let failures = 0
-for (const [name, failAt, signal, occupied, invalidUrl] of cases) {
+for (const [name, failAt, signal, occupied, invalidUrl, mode] of cases) {
   try {
-    await scenario(failAt, signal, occupied, invalidUrl)
+    await scenario(failAt, signal, occupied, invalidUrl, mode)
     console.log(`  PASS: ${name}`)
   } catch (error) {
     failures++
