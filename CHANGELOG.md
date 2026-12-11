@@ -101,6 +101,45 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   require the installer's session and Organization Role to remain valid at commit. A refusal
   leaves any existing installation intact (go-silex/unkillable-kit#623).
 
+### CI
+
+- CI packs selected unpartitioned Product Apps and Kit workspaces into shared coverage
+  jobs with an estimated 90-second budget. An unmeasured Product App is estimated at
+  30 seconds. Coverage floors and per-workspace receipts are unchanged. Products can
+  carry or omit `example-api` without declaring a partition. Existing declarations
+  are still validated and exercised when selected for coverage. The Kit runs
+  `example-api` in ordinary, unpartitioned coverage. The Kit-only partition proof
+  cannot replace a Product's adoption proof (go-silex/unkillable-kit#646, go-silex/unkillable-kit#652).
+- **Product action:** If you retire a Product App's coverage partition, remove its line
+  from `config/product/coverage-partitions.txt` and its matching entry, if present, from
+  `config/product/coverage-file-weights.json` in the same change (go-silex/unkillable-kit#646).
+- On a Product PR or verified pre-push, unrelated edits to a Product App manifest can skip
+  Tooling. Changes to its `scripts`, its `kitBetterAuth*` fields or its Better Auth
+  dependencies, including aliases, still select it. Uncertain inputs retain Tooling
+  (go-silex/unkillable-kit#644).
+- Deploy verify discovers existing `deploy/main` and `deploy/staging` branches before starting
+  verification jobs; only a 404 means absent. Deploy gate skips unsuccessful workflow
+  completions. PR Title runs on Ready PRs, including when marked Ready; Secret scan still runs
+  on drafts (go-silex/unkillable-kit#643).
+- The new browser E2E workflow observes Kit Example App journeys on `main` and dispatch; it is
+  not a Product browser proof or a PR gate. Its runner handles ANSI-formatted readiness output
+  (go-silex/unkillable-kit#647, go-silex/unkillable-kit#650).
+
+### Root
+
+- CI Core and local `validate:full`, including pre-push, run independent read-only checks two
+  at a time on complete checkouts, then run the remaining checks serially. Partial clones stay
+  serial; receipts retain recipe order. Tooling self-tests and planner timings are also updated;
+  the four synthetic outer-proof Tooling runners remain and go-silex/unkillable-kit#590 remains
+  open (go-silex/unkillable-kit#653).
+
+### Testing
+
+- `@kit/db/testing` offers cached migrated SQLite templates and independent clones with foreign
+  keys enabled. `@kit/auth/testing` can issue a signed session cookie for a seeded User in a
+  disposable test database, without password verification. Both are opt-in test helpers; keep
+  real sign-in tests for authentication and seed behavior (go-silex/unkillable-kit#642).
+
 ## unkillable-kit/v0.32.2 — 2026-12-09
 
 ### Auth
