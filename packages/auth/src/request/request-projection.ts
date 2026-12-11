@@ -2,7 +2,13 @@ import { AppError } from '@kit/core'
 import type { Context, Env } from 'hono'
 import type { PlatformRole } from '../org-roles'
 import type { ApiKeyScope } from '../require-auth'
-import type { HostedIdentity, ImpersonationPermissions, Profile } from '../snapshot/core-rows'
+import type {
+  Delegation,
+  HostedIdentity,
+  Identity,
+  ImpersonationPermissions,
+  Profile,
+} from '../snapshot/core-rows'
 import type { AdmittedOrganization } from './request-policy'
 import type { Stage } from './request-state'
 
@@ -29,8 +35,10 @@ export type AdmittedView = Readonly<{
     recovery: boolean
     actorProfile: Profile | null
     targetProfile: Profile | null
+    representation?: Readonly<{ appId: string; expiresAt: number; active: boolean }>
   }>
   impersonationPermissions?: ImpersonationPermissions
+  organizationRepresentationEnabled?: boolean
   platformRole?: PlatformRole | null
   organization?: AdmittedOrganization
 }>
@@ -81,6 +89,50 @@ function projectHostedIdentity(
   return Object.freeze(admitted)
 }
 
+function projectDelegation(delegation: Delegation, recovery: boolean) {
+  const { row, actor, actorProfile, targetProfile, representation } = delegation
+  return Object.freeze({
+    id: row.id,
+    organizationId: row.organizationId,
+    mode: row.mode,
+    startedAt: row.createdAt,
+    actor: Object.freeze({ subject: actor.subject, sessionId: actor.sessionId }),
+    recovery,
+    actorProfile,
+    targetProfile,
+    ...(representation
+      ? {
+          representation: Object.freeze({
+            appId: representation.appId,
+            expiresAt: representation.expiresAt,
+            active: delegation.eligible,
+          }),
+        }
+      : {}),
+  })
+}
+
+function projectIdentity(
+  identified: Identity,
+  representedSubject: string | undefined,
+): AdmittedIdentity {
+  return identified.method === 'session'
+    ? Object.freeze({
+        method: 'session',
+        subject: representedSubject ?? identified.subject,
+        sessionId: identified.sessionId,
+      })
+    : identified.method === 'mcp'
+      ? projectHostedIdentity(identified)
+      : Object.freeze({
+          method: 'api_key',
+          subject: identified.subject,
+          organizationId: identified.organizationId,
+          scopes: identified.scopes,
+          keyId: identified.keyId,
+        })
+}
+
 export function project<E extends Env>(
   c: Context<E>,
   stage: Stage,
@@ -88,39 +140,9 @@ export function project<E extends Env>(
 ) {
   const { state, snapshot, delegationMode, platformRole } = stage
   const delegation = delegationMode ? snapshot.delegation : null
-  const identified = snapshot.identity
-  if (!identified) throw AppError.unauthorized()
-  const identity: AdmittedIdentity =
-    identified.method === 'session'
-      ? Object.freeze({
-          method: 'session',
-          subject: delegation?.row.subjectUserId ?? identified.subject,
-          sessionId: identified.sessionId,
-        })
-      : identified.method === 'mcp'
-        ? projectHostedIdentity(identified)
-        : Object.freeze({
-            method: 'api_key',
-            subject: identified.subject,
-            organizationId: identified.organizationId,
-            scopes: identified.scopes,
-            keyId: identified.keyId,
-          })
-  const delegationView = delegation
-    ? Object.freeze({
-        id: delegation.row.id,
-        organizationId: delegation.row.organizationId,
-        mode: delegation.row.mode,
-        startedAt: delegation.row.createdAt,
-        actor: Object.freeze({
-          subject: delegation.actor.subject,
-          sessionId: delegation.actor.sessionId,
-        }),
-        recovery: delegationMode === 'recovery',
-        actorProfile: delegation.actorProfile,
-        targetProfile: delegation.targetProfile,
-      })
-    : undefined
+  if (!snapshot.identity) throw AppError.unauthorized()
+  const identity = projectIdentity(snapshot.identity, delegation?.row.subjectUserId)
+  const permissions = delegation?.representation ? null : snapshot.impersonationPermissions
   if (organization?.bypass && !state.view.organization?.bypass) {
     console.info(
       JSON.stringify({
@@ -137,9 +159,12 @@ export function project<E extends Env>(
   state.view = Object.freeze({
     ...state.view,
     identity,
-    ...(delegationView ? { delegation: delegationView } : {}),
-    ...(snapshot.impersonationPermissions
-      ? { impersonationPermissions: snapshot.impersonationPermissions }
+    ...(delegation
+      ? { delegation: projectDelegation(delegation, delegationMode === 'recovery') }
+      : {}),
+    ...(permissions ? { impersonationPermissions: permissions } : {}),
+    ...(snapshot.organizationRepresentationEnabled !== undefined
+      ? { organizationRepresentationEnabled: snapshot.organizationRepresentationEnabled }
       : {}),
     ...(platformRole !== undefined ? { platformRole } : {}),
     ...(organization ? { organization } : {}),

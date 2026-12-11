@@ -205,17 +205,16 @@ V1 does not implement consent requests, consent configuration/status, target not
 
 ### Organization representation (opt-in)
 
-Apply the additive `organization_representation` core module through schema sync, retaining
-`audit` and already selected sets. Installing it enables nothing; this Kit surface ships
-storage only. Platform Impersonation V1 and its permissions stay unchanged.
+Apply the additive `organization_representation` and `organization_representation_confirmation`
+core modules through schema sync, retaining `audit` and `rbac`. Installing them enables nothing.
+Platform Impersonation V1 and its permissions stay unchanged.
 
-Before opt-in, document security-audit retention for the subject's journal. Bind a stable
-App identity to a persisted server gate (default off) and compose confirmation, live
-admission, safe reads only, banner, return and personal journal under
-[D15](./architecture/adr/0003-multi-tenant-rbac-modules.md#d15--session-bound-impersonation).
-Evaluate Product policy for the admitted subject, never the actor. Prove the Example App
-flow, refusals, inactivity despite automatic traffic, durable revocation, subject-only
-journal access and unchanged V1 before shipping a surface.
+Follow the [`@kit/auth` composition contract](../../packages/auth/README.md#organization-representation)
+for App identity, confirmation, live admission, safe reads, inactivity and recovery.
+Evaluate Product policy for the admitted subject, never the actor. Before enabling the
+surface, document the Deployment's security-audit retention and compose and prove
+the actor's banner and return, refusal and revocation behavior, and subject-only personal
+journal access under [D15](./architecture/adr/0003-multi-tenant-rbac-modules.md#organization-representation).
 
 ---
 

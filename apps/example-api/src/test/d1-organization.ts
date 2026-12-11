@@ -124,6 +124,25 @@ export async function measureOrganizations(record: Set<string>) {
   })
   expect(await enableDemo.json()).toMatchObject({ modules: { demo: { effective: true } } })
 
+  // The persisted App configuration is absent in the default Example fixture.
+  await probe('POST /api/organization-representation/confirm', 1, {
+    headers: owner,
+    body: { organizationId: TEAM_ID, subjectUserId: 'user_solo', mode: 'read' },
+    status: 403,
+    exact: true,
+  })
+  await probe('POST /api/organization-representation/start', 1, {
+    headers: owner,
+    body: {
+      organizationId: TEAM_ID,
+      subjectUserId: 'user_solo',
+      mode: 'read',
+      confirmationId: 'absent',
+    },
+    status: 403,
+    exact: true,
+  })
+
   await probe('GET /api/platform/modules', 2)
   await probe('PATCH /api/platform/modules/:moduleId', 5, {
     path: '/api/platform/modules/demo',

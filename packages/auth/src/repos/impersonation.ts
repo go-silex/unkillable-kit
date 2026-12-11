@@ -1,5 +1,9 @@
-import { and, eq } from 'drizzle-orm'
-import { impersonationRolePermissions, impersonationSessions } from '../impersonation-schema'
+import { and, eq, sql } from 'drizzle-orm'
+import {
+  impersonationRolePermissions,
+  impersonationSessions,
+  organizationRepresentationSessions,
+} from '../impersonation-schema'
 import { auditEvents } from '../tenancy-schema'
 import type { KitRepoDb } from './db-type'
 
@@ -124,7 +128,50 @@ export async function startImpersonationSession(
   db: KitRepoDb,
   row: ImpersonationSession,
   context: ImpersonationAuditContext,
-): Promise<void> {
+  appId?: string,
+): Promise<boolean> {
+  if (appId !== undefined) {
+    const audit = event(
+      'impersonation.started',
+      context,
+      delegationMetadata(row),
+      'user',
+      row.subjectUserId,
+      row.organizationId,
+    )
+    const start = db
+      .insert(impersonationSessions)
+      .select(sql`
+      select ${row.id}, ${row.sessionId}, ${row.actorUserId}, ${row.subjectUserId},
+        ${row.organizationId}, ${row.mode}, ${row.createdAt}
+      where exists (select 1 from ${impersonationSessions}
+        where ${impersonationSessions.sessionId} = ${row.sessionId})
+      or not exists (
+        select 1 from ${organizationRepresentationSessions} as r
+        where r.session_id collate binary = ${row.sessionId}
+          and typeof(r.session_id) = 'text' and typeof(${row.sessionId}) = 'text'
+          and +r.session_id collate binary = +${row.sessionId}
+          and r.app_id collate binary = ${appId}
+          and typeof(r.app_id) = 'text' and typeof(${appId}) = 'text'
+          and +r.app_id collate binary = +${appId}
+      )
+    `)
+      .returning({ id: impersonationSessions.id })
+    const trace = db.insert(auditEvents).select(sql`
+      select ${audit.id}, ${audit.createdAt}, ${audit.actorUserId}, ${audit.action},
+        ${audit.targetType}, ${audit.targetId}, ${audit.orgId}, ${audit.ip}, ${audit.metaJson}
+      where exists (select 1 from ${impersonationSessions}
+        where ${impersonationSessions.id} = ${row.id}
+          and ${impersonationSessions.sessionId} = ${row.sessionId})
+        and not exists (select 1 from ${organizationRepresentationSessions} as r
+          where r.session_id collate binary = ${row.sessionId}
+            and typeof(r.session_id) = 'text' and +r.session_id collate binary = +${row.sessionId}
+            and r.app_id collate binary = ${appId}
+            and typeof(r.app_id) = 'text' and +r.app_id collate binary = +${appId})
+    `)
+    const [started] = await db.batch([start, trace])
+    return started.length === 1
+  }
   await db.batch([
     db.insert(impersonationSessions).values(row),
     db
@@ -140,6 +187,7 @@ export async function startImpersonationSession(
         ),
       ),
   ])
+  return true
 }
 
 export async function stopImpersonationSession(

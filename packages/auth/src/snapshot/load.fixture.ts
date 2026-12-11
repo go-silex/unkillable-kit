@@ -21,6 +21,10 @@ CREATE TABLE platform_modules (module_id TEXT PRIMARY KEY, available INTEGER);
 CREATE TABLE impersonation_sessions (id TEXT PRIMARY KEY, session_id TEXT UNIQUE, actor_user_id TEXT,
   subject_user_id TEXT, organization_id TEXT, mode TEXT, created_at INTEGER);
 CREATE TABLE impersonation_role_permissions (role TEXT PRIMARY KEY, read INTEGER, write INTEGER);
+CREATE TABLE organization_representation_apps (id TEXT PRIMARY KEY, enabled INTEGER, inactivity_ms INTEGER);
+CREATE TABLE organization_representation_sessions (id TEXT PRIMARY KEY, session_id TEXT UNIQUE, app_id TEXT,
+  actor_user_id TEXT, subject_user_id TEXT, organization_id TEXT, actor_member_id TEXT, subject_member_id TEXT,
+  created_at INTEGER, expires_at INTEGER, inactivity_ms INTEGER, ended_reason TEXT);
 INSERT INTO user (id, name, email, disabled)
 VALUES ('actor', 'Private Actor', 'actor@example.test', 0), ('target', 'Private Target', 'target@example.test', 0);
 INSERT INTO organization VALUES ('chosen', 'client', 'active'), ('other', 'internal', 'active');
@@ -47,6 +51,7 @@ export function fixture(): {
   }
   cookie: { name: string; header: string; secret: string }
   token: string
+  writableDb: KitD1Database
 } {
   const sqlite = new Database(':memory:')
   onTestFinished(() => {
@@ -86,5 +91,5 @@ export function fixture(): {
       throw new Error('This fixture does not permit a replica-capable session')
     }),
   }
-  return { sqlite, db, cookie, token }
+  return { sqlite, db, cookie, token, writableDb: primary }
 }

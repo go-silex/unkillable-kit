@@ -46,6 +46,15 @@ export const keyScopeRoutes: ReadonlyArray<{ method: string; path: string; scope
 // registration as reachable, even when today's first handler does not fall through.
 const taskModules = [TASKS_MODULE_ID]
 const commentModules = [TASKS_MODULE_ID, COMMENTS_MODULE_ID]
+export const EXAMPLE_APP_ID = 'example-api'
+const organizationReads: Readonly<Record<string, true>> = {
+  'GET /api/orgs/:orgId/modules': true,
+  'GET /api/tasks': true,
+  'GET /api/tasks/stages': true,
+  'GET /api/tasks/links': true,
+  'GET /api/tasks/:id': true,
+  'GET /api/tasks/:id/comments': true,
+}
 const delegatedRoutes: Readonly<Partial<Record<string, readonly string[]>>> = {
   'GET /api/modules': [],
   'GET /api/orgs/:orgId/modules': [],
@@ -77,6 +86,16 @@ const specialDelegationRoutes: Readonly<
     method: 'POST',
     pattern: '/api/impersonation/start',
   },
+  'POST /api/organization-representation/confirm': {
+    kind: 'conflict',
+    method: 'POST',
+    pattern: '/api/organization-representation/confirm',
+  },
+  'POST /api/organization-representation/start': {
+    kind: 'conflict',
+    method: 'POST',
+    pattern: '/api/organization-representation/start',
+  },
 }
 
 export const authorization: RequestAuthorization<AppEnv> = createRequestAuthorization<AppEnv>({
@@ -88,6 +107,7 @@ export const authorization: RequestAuthorization<AppEnv> = createRequestAuthoriz
       (entry) => entry.method === method && entry.path === path && scopes.includes(entry.scope),
     ),
   impersonation: {
+    organizationRepresentation: { appId: EXAMPLE_APP_ID },
     operation({ method, path, routes }) {
       if (!routes.length) return null
       const special = specialDelegationRoutes[`${method} ${path}`]
@@ -104,7 +124,14 @@ export const authorization: RequestAuthorization<AppEnv> = createRequestAuthoriz
         if (route.method !== method || !required) return null
         for (const id of required) modules.add(id)
       }
-      return { kind: 'business', modules: [...modules], op: method === 'GET' ? 'read' : 'write' }
+      return {
+        kind: 'business',
+        modules: [...modules],
+        op: method === 'GET' ? 'read' : 'write',
+        ...(routes.every((route) => organizationReads[`${route.method} ${route.path}`] === true)
+          ? { organizationRead: true as const }
+          : {}),
+      }
     },
     fence: (c) => c.req.header('x-impersonation-id'),
     audit: (c, { row, method, path }) =>

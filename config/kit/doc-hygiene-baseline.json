@@ -52,7 +52,7 @@
   "docs/kit/kit-schema-sync.md": {
     "overLimitLines": 3,
     "maxLineBytes": 725,
-    "fileBytes": 7357
+    "fileBytes": 7352
   },
   "docs/kit/playbooks/create-product-day0.md": {
     "overLimitLines": 5,
@@ -72,7 +72,7 @@
   "docs/kit/product-consumer-contract.md": {
     "overLimitLines": 111,
     "maxLineBytes": 1393,
-    "fileBytes": 171864
+    "fileBytes": 171847
   },
   "docs/kit/standards/stack.md": {
     "overLimitLines": 52,

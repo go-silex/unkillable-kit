@@ -8,12 +8,22 @@ import {
   stopImpersonationSession,
 } from './impersonation'
 import {
+  confirmOrganizationRepresentation,
   expireOrganizationRepresentation,
   renewOrganizationRepresentation,
   setOrganizationRepresentationApp,
-  startOrganizationRepresentation,
+  startOrganizationRepresentation as startConfirmed,
   stopOrganizationRepresentation,
 } from './organization-representation'
+
+async function startOrganizationRepresentation(
+  db: Parameters<typeof startConfirmed>[0],
+  binding: Parameters<typeof confirmOrganizationRepresentation>[1],
+  audit?: Parameters<typeof startConfirmed>[2],
+) {
+  const confirmationId = await confirmOrganizationRepresentation(db, binding)
+  return confirmationId ? startConfirmed(db, { ...binding, confirmationId }, audit) : null
+}
 
 const input = {
   appId: 'app-a',

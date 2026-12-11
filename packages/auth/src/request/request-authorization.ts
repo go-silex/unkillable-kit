@@ -1,6 +1,6 @@
 import { AppError } from '@kit/core'
-import type { KitD1Database } from '@kit/db'
-import type { Context, Env, Hono, MiddlewareHandler } from 'hono'
+import { createDb, type KitD1Database } from '@kit/db'
+import type { Context, Env, Hono, MiddlewareHandler, Next } from 'hono'
 import type { BetterAuthLike } from '../better-auth-port'
 import { accessAllows, type ModuleOp } from '../module-grants'
 import {
@@ -10,7 +10,8 @@ import {
   roleAtLeast,
   roleHasCapability,
 } from '../org-roles'
-import type { SessionIdentity } from '../snapshot/core-rows'
+import { renewOrganizationRepresentation } from '../repos/organization-representation'
+import { isIdentifier, type SessionIdentity, unavailable } from '../snapshot/core-rows'
 import { declaredHeaderName, handlerOf, hostedRoutes, type Routes } from './hosted-routes'
 import {
   type AdmittedOrganization,
@@ -44,9 +45,13 @@ export type RequestAuthorization<E extends Env> = Readonly<{
   betterAuthMount: MiddlewareHandler<E>
   session(c: Context<E>): Promise<SessionIdentity | null>
   view(c: Context<E>): AdmittedView
+  /** Call after all Kit guards and App business policy admit an intentional interactive read. */
+  markInteractiveOrganizationRead(c: Context<E>): void
   middleware(app: Pick<Hono<E>, 'routes'>, register: () => void): void
   hosted(app: Pick<Hono<E>, 'routes'>, register: () => void, opts?: HostedOperationOptions): void
 }>
+
+const SPECULATIVE_READ = /\b(?:prefetch|prerender)\b/i
 
 type HostedOperationOptions = Readonly<{
   platformRole?: true
@@ -64,7 +69,34 @@ export function createRequestAuthorization<E extends Env>(
     declared: new WeakMap(),
   }
 
-  const { authenticate, betterAuthMount, view } = createRequestState(options, routes)
+  const appId = options.impersonation?.organizationRepresentation?.appId
+  if (options.impersonation?.organizationRepresentation && !isIdentifier(appId))
+    throw new TypeError('Organization representation requires a stable App ID')
+  const { authenticate, betterAuthMount, view } = createRequestState(options, routes, appId)
+  const interactions = appId ? new WeakMap<Context<E>, { marked: boolean }>() : undefined
+
+  async function withInteraction(c: Context<E>, stage: Stage, next: Next) {
+    const row = stage.snapshot.delegation?.row
+    if (!(appId && interactions && row) || interactions.has(c)) return next()
+    const activity = { marked: false }
+    interactions.set(c, activity)
+    await next()
+    if (
+      !(activity.marked && c.res.ok) ||
+      SPECULATIVE_READ.test(c.req.header('sec-purpose') ?? '') ||
+      SPECULATIVE_READ.test(c.req.header('purpose') ?? '')
+    )
+      return
+    try {
+      await renewOrganizationRepresentation(createDb(options.db(c), {}), {
+        appId,
+        sessionId: row.sessionId,
+        expectedId: row.id,
+      })
+    } catch {
+      throw unavailable()
+    }
+  }
 
   type Check = (c: Context<E>, stage: Stage) => AdmittedOrganization | null
   type GuardOptions = Readonly<{
@@ -83,7 +115,8 @@ export function createRequestAuthorization<E extends Env>(
       })
       const org = check?.(c, stage)
       if (!stage.pending) project(c, stage, org ?? undefined)
-      await next()
+      if (org && stage.delegationMode === 'interactive') await withInteraction(c, stage, next)
+      else await next()
     }
     routes.guards.set(middleware, kind)
     return middleware
@@ -166,6 +199,8 @@ export function createRequestAuthorization<E extends Env>(
       return guard(
         (c, stage) => {
           const org = stage.state.view.organization ?? organization(c, stage)
+          if (op === 'write' && stage.snapshot.delegation?.representation)
+            throw AppError.forbidden('Organization representation is read-only')
           const module = org.modules === 'disabled' ? undefined : org.modules.get(id)
           if (!module?.available) throw AppError.notFound(MODULE_DENIAL.notAvailable)
           if (!(org.bypass || accessAllows(module.access, op)))
@@ -185,6 +220,10 @@ export function createRequestAuthorization<E extends Env>(
       return !delegationMode && snapshot.identity?.method === 'session' ? snapshot.identity : null
     },
     view,
+    markInteractiveOrganizationRead(c: Context<E>) {
+      const activity = interactions?.get(c)
+      if (activity) activity.marked = true
+    },
     middleware(app: Pick<Hono<E>, 'routes'>, register: () => void) {
       const start = app.routes.length
       register()
