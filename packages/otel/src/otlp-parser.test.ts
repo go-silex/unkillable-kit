@@ -141,24 +141,31 @@ describe('OTLP/HTTP JSON log parser', () => {
     expect(event?.costUsd).toBeNull()
   })
 
-  it('redacts credentials in normalized columns, not only in attributes', () => {
-    const leaked = `Bearer ${'a'.repeat(20)}`
+  it('redacts credentials in normalized columns, also when a length cap cuts through them', () => {
+    const ingestKey = `otlp_${'0'.repeat(48)}`
+    const prefix = 'x'.repeat(220)
     const [event] = parseOtlpLogsRequest(
       logsRequest([
         {
-          eventName: leaked,
+          // 220 + 1 + 53 chars: the 256-char cap alone would keep a 35-char key fragment.
+          eventName: `${prefix} ${ingestKey}`,
           severityText: 'token=abc',
-          attributes: [str('tool_name', `sk_${'b'.repeat(20)}`), str('model', 'opus')],
+          attributes: [
+            str('tool_name', `sk_${'b'.repeat(20)}`),
+            str('model', 'opus'),
+            str('note', `${'y'.repeat(2030)} ${ingestKey}`),
+          ],
         },
       ]),
       { ...base, captureContent: false },
     ).events
     expect(event).toMatchObject({
-      eventName: '[redacted]',
+      eventName: `${prefix} [redacted]`,
       severityText: '[redacted]',
       toolName: '[redacted]',
       model: 'opus',
     })
+    expect(event?.attributesJson).not.toContain('otlp_')
   })
 
   it('accepts an empty ProtoJSON request and enforces the record cap', () => {

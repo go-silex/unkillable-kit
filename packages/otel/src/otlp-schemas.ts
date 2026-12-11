@@ -1,10 +1,5 @@
 import * as z from 'zod'
-import {
-  cleanBoundedString,
-  type OtlpAnyValueInput,
-  type OtlpKeyValueInput,
-  redactSensitiveText,
-} from './sanitize'
+import { boundStoredText, type OtlpAnyValueInput, type OtlpKeyValueInput } from './sanitize'
 import { MAX_TOKEN_COUNT, type OtelAggregationTemporality } from './types'
 
 const MAX_SAFE_EPOCH_MS = 9_007_199_254_740_991
@@ -143,11 +138,11 @@ export function parseTemporality(
   return null
 }
 
-/** A trimmed, bounded and credential-redacted string for a normalized column, or null. */
+/** A trimmed, credential-redacted and bounded string for a normalized column, or null. */
 export function asString(value: unknown, maxChars: number): string | null {
   if (typeof value !== 'string') return null
-  const cleaned = cleanBoundedString(value.trim(), maxChars)
-  return cleaned.length > 0 ? redactSensitiveText(cleaned) : null
+  const stored = boundStoredText(value.trim(), maxChars)
+  return stored.length > 0 ? stored : null
 }
 
 /** A finite number within `[min, max]`, from a number or numeric string; otherwise null. */

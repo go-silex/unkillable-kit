@@ -89,6 +89,14 @@ export function redactSensitiveText(value: string): string {
   return value.replace(SECRET_TOKEN_RE, REDACTED)
 }
 
+/**
+ * The stored form of a telemetry string: credentials redacted first, then NUL-free and bounded.
+ * Redacting before the cap keeps a cut from shortening a credential below its matcher's length.
+ */
+export function boundStoredText(value: string, maxChars: number): string {
+  return cleanBoundedString(redactSensitiveText(value), maxChars)
+}
+
 /** The stored form of an attribute key, or null when it is empty, too long or has control chars. */
 function canonicalKey(key: string): string | null {
   for (let i = 0; i < key.length; i += 1) {
@@ -113,7 +121,7 @@ export function isSensitiveAttributeKey(key: string, captureContent: boolean): b
 function boundJsonValue(value: unknown, maxStringChars: number, depth: number): unknown {
   if (value === null || typeof value === 'boolean') return value
   if (typeof value === 'number') return Number.isFinite(value) ? value : null
-  if (typeof value === 'string') return cleanBoundedString(value, maxStringChars)
+  if (typeof value === 'string') return boundStoredText(value, maxStringChars)
   if (depth >= MAX_VALUE_DEPTH || typeof value !== 'object') return null
   if (Array.isArray(value)) {
     return value.slice(0, MAX_ARRAY_ITEMS).map((v) => boundJsonValue(v, maxStringChars, depth + 1))
@@ -133,13 +141,13 @@ function boundJsonValue(value: unknown, maxStringChars: number, depth: number): 
  * keys. JSON too large to decode is dropped: its nested keys could not be filtered.
  */
 function decodeStringValue(raw: string, maxStringChars: number, depth: number): unknown {
-  if (!/^\s*[[{]/.test(raw)) return cleanBoundedString(raw, maxStringChars)
+  if (!/^\s*[[{]/.test(raw)) return boundStoredText(raw, maxStringChars)
   if (raw.length > MAX_JSON_STRING_CHARS) return null
   try {
     return boundJsonValue(JSON.parse(raw) as unknown, maxStringChars, depth)
   } catch {
-    // Not JSON: keep the bounded text; sanitization still redacts credential assignments.
-    return cleanBoundedString(raw, maxStringChars)
+    // Not JSON: store it as redacted, bounded text.
+    return boundStoredText(raw, maxStringChars)
   }
 }
 
@@ -152,7 +160,7 @@ function decodeIntValue(raw: string | number): number | string | null {
     // Unsafe int64 values stay exact as strings instead of being rounded.
     return Number.isSafeInteger(parsed) ? parsed : trimmed
   }
-  return cleanBoundedString(trimmed, 64) || null
+  return boundStoredText(trimmed, 64) || null
 }
 
 /** Decode an OTLP JSON AnyValue into a plain JSON-safe value with bounded depth and size. */
@@ -173,7 +181,7 @@ export function unwrapOtlpAnyValue(
     return decodeIntValue(input.intValue)
   }
   if (typeof input.bytesValue === 'string') {
-    return cleanBoundedString(input.bytesValue, maxStringChars)
+    return boundStoredText(input.bytesValue, maxStringChars)
   }
   const items = input.arrayValue?.values
   if (Array.isArray(items)) {
@@ -227,7 +235,7 @@ function sanitizeValue(
 ): unknown {
   if (value === null || value === undefined) return null
   if (typeof value === 'string') {
-    return redactSensitiveText(cleanBoundedString(value, maxStringChars))
+    return boundStoredText(value, maxStringChars)
   }
   if (typeof value === 'number') return Number.isFinite(value) ? value : null
   if (typeof value === 'boolean') return value

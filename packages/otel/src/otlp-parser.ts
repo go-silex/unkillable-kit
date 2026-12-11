@@ -14,10 +14,9 @@ import {
   parseUnixNanoToMs,
 } from './otlp-schemas'
 import {
-  cleanBoundedString,
+  boundStoredText,
   decodeOtlpAttributes,
   type OtlpKeyValueInput,
-  redactSensitiveText,
   sanitizeAttributes,
 } from './sanitize'
 import {
@@ -141,7 +140,7 @@ function resolveBodyText(rec: OtlpLogRecord, eventName: string, captureContent: 
   if (!captureContent) return null
   const raw = typeof rec.body?.stringValue === 'string' ? rec.body.stringValue.trim() : null
   if (!raw || raw === eventName) return null
-  return redactSensitiveText(cleanBoundedString(raw, MAX_BODY_TEXT_CHARS))
+  return boundStoredText(raw, MAX_BODY_TEXT_CHARS)
 }
 
 function toEventRow(
@@ -154,7 +153,6 @@ function toEventRow(
   const resAttrs = resource.attrs
   const toolParams = extractToolParams(recAttrs)
   const eventName = resolveEventName(rec, recAttrs, options.captureContent)
-  const errorMessage = firstString([recAttrs], ['error', 'error.message', 'error_message'], 2048)
 
   return {
     id: `ev_${crypto.randomUUID()}`,
@@ -199,7 +197,7 @@ function toEventRow(
     cacheReadTokens: asTokenCount(recAttrs.cache_read_tokens),
     cacheCreationTokens: asTokenCount(recAttrs.cache_creation_tokens),
     errorType: firstString([recAttrs], ['error_type', 'error.type'], 256),
-    errorMessage: errorMessage === null ? null : redactSensitiveText(errorMessage),
+    errorMessage: firstString([recAttrs], ['error', 'error.message', 'error_message'], 2048),
     bodyText: resolveBodyText(rec, eventName, options.captureContent),
     attributesJson: rowAttributesJson(recAttrs, resource, options, limits),
   }
