@@ -576,7 +576,7 @@ following [Google's guidance on when Google is authoritative](https://developers
 Third-party email addresses without `hd` are refused. Invalid configuration
 throws at construction; omit `google` to leave the provider unconfigured.
 
-Only existing users can sign in. Accounts link by the same email. An unverified
+By default, only existing users can sign in. Accounts link by the same email. An unverified
 user who has never signed in (no linked account and no session) may link on first
 sign-in only when public sign-up is disabled; Google then verifies the local
 email. Otherwise the local email must already be verified. Linking is email-based,
@@ -602,7 +602,7 @@ missing or already consumed and when account lookup fails; it defaults to
 for normal initial sign-in.
 
 The redirect flow supplies `error` codes: `unable_to_get_user_info` (invalid
-token or identity policy), `signup_disabled` (no existing user),
+token or identity policy), `signup_disabled` (a new User was not admitted),
 `account_inactive` (disabled or unreadable account), `account_not_linked`
 (implicit linking refused), and `google_email_mismatch` (a linked identity's
 email changed). Better Auth may also return protocol errors such as
@@ -611,6 +611,40 @@ account linking are unsupported; direct routes return HTTP 400 with
 `GOOGLE_REDIRECT_ONLY`.
 
 This option supplies no login UI, deployment secrets, or product domain list.
+
+### Admit a new Google User
+
+Set `google.admit` to a `GoogleAdmissionHook` (from `@kit/auth/factory`) in either
+Google mode. For example, an App can check its own invitation records:
+
+```ts
+google: {
+  clientId,
+  clientSecret,
+  anyAuthoritativeAccount: true,
+  admit: ({ claims }) => hasActiveInvitation(claims.email.toLowerCase()),
+}
+```
+
+The hook runs after Better Auth verifies the ID token and the Kit checks the
+Google mode, and only when the callback finds neither a linked Google Account
+nor a User with the same email. It receives `{ claims, request }`: the verified
+`sub`, `email`, `email_verified: true`, optional `hd`, and the HTTP callback
+`Request`. No provider token is passed to the hook. Treat request headers and
+parameters as untrusted; do not log the request or claims.
+
+Return `true` (or a promise for it) to admit. Any other result or a throw returns
+`signup_disabled` without writing a User, Account, or session. The Kit does not
+expose the hook error. An admitted callback creates the User and Google Account
+together, then Better Auth issues the session. A competing callback can lose the
+database race and need a fresh sign-in.
+
+The hook is a read-only decision. It can run more than once for the same
+Google identity, including concurrently; it must not consume invitations,
+provision roles, or write product state. No product transaction is shared with
+auth. Accept invitations and grant access after sign-in under the App's normal
+authorized flow. This hook does not change `allowPublicSignup` or how existing
+Users, including pre-created unverified invitees, link their Accounts.
 
 ## Development
 

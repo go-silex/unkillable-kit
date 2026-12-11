@@ -75,9 +75,9 @@
     "fileBytes": 173051
   },
   "docs/kit/standards/stack.md": {
-    "overLimitLines": 53,
+    "overLimitLines": 52,
     "maxLineBytes": 838,
-    "fileBytes": 60414
+    "fileBytes": 60286
   },
   "docs/kit/testing/coverage.md": {
     "overLimitLines": 7,
