@@ -31,6 +31,12 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ### Auth
 
+- **Product action:** Sync and apply the additive `organization_representation` core schema
+  through normal Kit schema sync, retaining `audit` and already selected sets. This adds
+  separate storage without changing the published Platform Impersonation V1 migration or
+  enabling any representation routes or App opt-in. Before any future opt-in, document the
+  Deployment's security-audit retention for the subject journal
+  (go-silex/unkillable-kit#630).
 - In staging and production every Better Auth cookie the Kit sets carries the `__Host-` prefix
   (`Secure`, `Path=/`, no `Domain`), so a page on a sibling subdomain can no longer set or shadow
   the session cookie or OAuth state with `Domain=<registrable domain>`. The OIDC provider's logout

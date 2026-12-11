@@ -33,6 +33,7 @@ async function setup() {
 
 async function breakAccountStateRead(db: Awaited<ReturnType<typeof setup>>['env']['DB']) {
   await db.prepare('DROP TRIGGER kit_credential_generation_account_disable').run()
+  await db.prepare('DROP TRIGGER organization_representation_user_update').run()
   await db.prepare('ALTER TABLE user DROP COLUMN disabled').run()
 }
 
