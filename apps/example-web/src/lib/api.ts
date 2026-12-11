@@ -69,17 +69,13 @@ export function apiErrorToMessage(err: unknown, fallback: string | Messages = 'E
   return kitApiErrorToMessage(err, { fallback: m.error, messages })
 }
 
-/** Cookie session client — baseUrl from Vite env. */
-export async function apiFetch<T>(path: string, init?: ApiFetchInit<T>): Promise<T> {
-  if (
-    principalTransition &&
-    path !== '/api/me' &&
-    path !== '/api/auth/sign-out' &&
-    path !== '/api/impersonation/start' &&
-    path !== '/api/impersonation/stop' &&
-    path !== '/api/organization-representation/start'
-  )
-    throw new StalePrincipalError()
+/** Only identity reads and session lifecycle actions may dispatch while switching principal. */
+export async function apiFetch<T>(
+  path: string,
+  init?: ApiFetchInit<T>,
+  lane: 'business' | 'session-lifecycle' = 'business',
+): Promise<T> {
+  if (principalTransition && lane === 'business') throw new StalePrincipalError()
   const generation = principalGeneration
   const headers = new Headers(init?.headers)
   headers.set('X-Impersonation-Id', impersonationId)

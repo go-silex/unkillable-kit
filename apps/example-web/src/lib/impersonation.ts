@@ -236,11 +236,15 @@ export async function switchImpersonation(
   let started: ImpersonationInfo | undefined
   try {
     if (representation && path === 'start') {
-      const result = await apiFetch<{ id: string }>('/api/organization-representation/start', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-      })
+      const result = await apiFetch<{ id: string }>(
+        '/api/organization-representation/start',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        },
+        'session-lifecycle',
+      )
       const actor = queryClient?.getQueryData<MeResponse>(meQueryKey)
       started = {
         id: result.id,
@@ -259,6 +263,7 @@ export async function switchImpersonation(
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(body),
         },
+        'session-lifecycle',
       )
       started = result.impersonation
     }

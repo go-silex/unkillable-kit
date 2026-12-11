@@ -1,16 +1,10 @@
 import { Button, Card, CardContent, CardHeader, CardTitle } from '@kit/ui'
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
-import { apiFetch } from '../lib/api'
+import { fetchRepresentationJournal, type RepresentationJournalPage } from '../lib/auth'
 import { useLocale } from '../lib/locale'
 
-type JournalPage = {
-  items: { actorName: string; startedAt: number }[]
-  nextCursor: string | null
-  requestId: string
-}
-
-function journalEntries(items: JournalPage['items'], locale: string) {
+function journalEntries(items: RepresentationJournalPage['items'], locale: string) {
   // Entries deliberately have no IDs. Equal display values remain separate entries.
   const occurrences = new Map<string, number>()
   return items.map(({ actorName, startedAt }) => {
@@ -28,14 +22,10 @@ function journalEntries(items: JournalPage['items'], locale: string) {
 export function RepresentationJournal() {
   const { m, locale } = useLocale()
   const [cursors, setCursors] = useState<(string | null)[]>([null])
-  const cursor = cursors[cursors.length - 1]
+  const cursor = cursors[cursors.length - 1] ?? null
   const query = useQuery({
     queryKey: ['representation-journal', cursor],
-    queryFn: ({ signal }) => {
-      const params = new URLSearchParams({ limit: '20' })
-      if (cursor) params.set('cursor', cursor)
-      return apiFetch<JournalPage>(`/api/me/representation-journal?${params}`, { signal })
-    },
+    queryFn: ({ signal }) => fetchRepresentationJournal(signal, cursor),
     retry: false,
   })
   const nextCursor = query.data?.nextCursor

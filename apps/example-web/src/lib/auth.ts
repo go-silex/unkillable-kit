@@ -45,7 +45,11 @@ export async function fetchMe(context?: { signal: AbortSignal }): Promise<MeResp
   const assertCurrent = await beforeMeRead(signal)
   assertCurrent()
   try {
-    const me = await apiFetch<MeResponse>('/api/me', { parse: parseMe, signal })
+    const me = await apiFetch<MeResponse>(
+      '/api/me',
+      { parse: parseMe, signal },
+      'session-lifecycle',
+    )
     assertCurrent()
     if (
       setImpersonationFence(
@@ -62,6 +66,18 @@ export async function fetchMe(context?: { signal: AbortSignal }): Promise<MeResp
     }
     throw error
   }
+}
+
+export type RepresentationJournalPage = {
+  items: { actorName: string; startedAt: number }[]
+  nextCursor: string | null
+  requestId: string
+}
+
+export function fetchRepresentationJournal(signal: AbortSignal, cursor: string | null) {
+  const params = new URLSearchParams({ limit: '20' })
+  if (cursor) params.set('cursor', cursor)
+  return apiFetch<RepresentationJournalPage>(`/api/me/representation-journal?${params}`, { signal })
 }
 
 export const meQueryKey = ['me'] as const
@@ -237,7 +253,7 @@ export function onSessionUnauthorized(
  * Shared by app-shell + settings (SH3 / anti parallel-path drift).
  */
 export async function signOutAndClearSession(qc: QueryClient): Promise<void> {
-  await apiFetch('/api/auth/sign-out', { method: 'POST', body: '{}' })
+  await apiFetch('/api/auth/sign-out', { method: 'POST', body: '{}' }, 'session-lifecycle')
   setImpersonationFence(null)
   dropPrincipalCache(qc)
 }

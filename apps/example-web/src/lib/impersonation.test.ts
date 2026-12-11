@@ -1,7 +1,7 @@
 import { QueryClient, QueryObserver } from '@tanstack/react-query'
 import { afterEach, expect, it, vi } from 'vitest'
 import { apiFetch, StalePrincipalError, setImpersonationFence, setPrincipalTransition } from './api'
-import { fetchMe, meQueryKey } from './auth'
+import { fetchMe, meQueryKey, signOutAndClearSession } from './auth'
 
 const me = {
   subject: 'user_x',
@@ -98,7 +98,7 @@ it('allows recovery sign-out but rejects business traffic during representation 
   setPrincipalTransition(true)
   try {
     await expect(apiFetch('/api/tasks')).rejects.toBeInstanceOf(StalePrincipalError)
-    await apiFetch('/api/auth/sign-out', { method: 'POST', body: '{}' })
+    await signOutAndClearSession(new QueryClient())
     expect(fetchMock).toHaveBeenCalledTimes(1)
     expect(fetchMock).toHaveBeenCalledWith(
       '/api/auth/sign-out',
