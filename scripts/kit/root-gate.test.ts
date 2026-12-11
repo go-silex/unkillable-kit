@@ -113,7 +113,7 @@ const task = process.argv[2]
 appendFileSync('effects.txt', task + '\\n')
 if (process.env.ROOT_FIXTURE_CAPTURE) writeFileSync('env-' + task, JSON.stringify({
   optionalLocks: process.env.GIT_OPTIONAL_LOCKS,
-  noLazyFetch: process.env.GIT_NO_LAZY_FETCH,
+  transpilerCache: process.env.BUN_RUNTIME_TRANSPILER_CACHE_PATH,
 }))
 if (process.env.ROOT_FIXTURE_PROGRESS) writeSync(1, 'progress:' + task)
 if (process.env.ROOT_FIXTURE_NOISE) writeSync(1, 'x'.repeat(Number(process.env.ROOT_FIXTURE_NOISE)))
@@ -151,6 +151,7 @@ function withFixture(
         key === 'COVERAGE_ONLY' ||
         key === 'COVERAGE_CHANGED_BASE' ||
         key === 'BUN_OPTIONS' ||
+        key === 'BUN_RUNTIME_TRANSPILER_CACHE_PATH' ||
         key === 'ROOT_GATE_INVOKER_BUN_OPTIONS'
       )
         delete env[key]
@@ -673,15 +674,30 @@ function fullAndPlan() {
   })
 }
 
+const serialCore = [
+  'typecheck',
+  'tsconfig-orphans:check',
+  'migrations-contract:check',
+  'lock-ranges:check',
+]
+const coreReadersFixture = ['lint', 'banlist', 'env:check', 'quality-gates:check']
+const coreFixture = [
+  ...coreReadersFixture.slice(0, 2),
+  ...serialCore,
+  ...coreReadersFixture.slice(2),
+]
+
+function installCoreFixture(fixture: string) {
+  const path = join(fixture, 'package.json')
+  const manifest = JSON.parse(readFileSync(path, 'utf8'))
+  manifest.scripts['validate:full'] = `${rootGateLaunch} ${coreFixture.join(' ')} test:coverage`
+  for (const task of coreFixture) manifest.scripts[task] = `bun run task.ts ${task}`
+  writeFileSync(path, JSON.stringify(manifest))
+}
+
 function coreBatches() {
   withFixture('bun run task.ts test:coverage', (fixture, env) => {
-    const manifestPath = join(fixture, 'package.json')
-    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
-    const core = ['lint', 'banlist', 'lock-ranges:check', 'env:check', 'quality-gates:check']
-    manifest.scripts['validate:full'] =
-      `${rootGateLaunch} ${core.slice(0, 3).join(' ')} test:coverage ${core.slice(3).join(' ')}`
-    for (const task of core) manifest.scripts[task] = `bun run task.ts ${task}`
-    writeFileSync(manifestPath, JSON.stringify(manifest))
+    installCoreFixture(fixture)
     const effects = join(fixture, 'effects.txt')
     const receipt = join(fixture, 'root-core.json')
     const output = join(fixture, 'core.out')
@@ -710,24 +726,27 @@ function coreBatches() {
     assert.equal(passed.status, 0, passed.stderr)
     const events = readFileSync(effects, 'utf8').trimEnd().split('\n')
     assert.equal(mostAtOnce(`${events.join('\n')}\n`), 2)
-    for (const task of ['lint', 'banlist', 'env:check', 'quality-gates:check']) {
-      assert.ok(events.indexOf(`end:${task}`) < events.indexOf('lock-ranges:check'))
+    for (const task of coreReadersFixture) {
+      assert.ok(events.indexOf(`end:${task}`) < events.indexOf(serialCore[0]))
       assert.deepEqual(JSON.parse(readFileSync(join(fixture, `env-${task}`), 'utf8')), {
         optionalLocks: '0',
-        noLazyFetch: '1',
+        transpilerCache: '0',
       })
     }
-    assert.deepEqual(JSON.parse(readFileSync(join(fixture, 'env-lock-ranges:check'), 'utf8')), {})
+    assert.deepEqual(
+      events.slice(-2 * serialCore.length),
+      serialCore.flatMap((task) => [task, `end:${task}`]),
+    )
     const complete = JSON.parse(readFileSync(receipt, 'utf8'))
     assert.equal(complete.complete, true)
-    assert.deepEqual(complete.tasks, core)
+    assert.deepEqual(complete.tasks, coreFixture)
     assert.deepEqual(
       complete.results,
-      core.map((task) => ({ task, exitCode: 0 })),
+      coreFixture.map((task) => ({ task, exitCode: 0 })),
     )
     assertTimings(
       readFileSync(output, 'utf8'),
-      ['lint', 'banlist', 'env:check', 'quality-gates:check', 'lock-ranges:check'].map((task) => ({
+      [...coreReadersFixture, ...serialCore].map((task) => ({
         task,
         status: 'passed',
         exitCode: 0,
@@ -759,7 +778,7 @@ function coreBatches() {
       if (options.length) {
         const partial = JSON.parse(readFileSync(receipt, 'utf8'))
         assert.equal(partial.complete, false)
-        assert.deepEqual(partial.tasks, core)
+        assert.deepEqual(partial.tasks, coreFixture)
         assert.deepEqual(partial.results, [
           { task: 'lint', exitCode: 17 },
           { task: 'banlist', exitCode: 0 },
@@ -767,6 +786,31 @@ function coreBatches() {
       }
       rmSync(effects)
     }
+  })
+}
+
+function partialCloneCore() {
+  withFixture('bun run task.ts test:coverage', (fixture, env) => {
+    installCoreFixture(fixture)
+    requireSuccess(command(fixture, env, 'git', ['config', 'remote.origin.promisor', 'true']))
+    env.ROOT_FIXTURE_CAPTURE = '1'
+    const result = command(fixture, env, process.execPath, [
+      'run',
+      'validate:full',
+      '--',
+      '--ci-group',
+      'core',
+      '--receipt',
+      'root-core.json',
+    ])
+    requireSuccess(result)
+    assert.equal(readFileSync(join(fixture, 'effects.txt'), 'utf8'), `${coreFixture.join('\n')}\n`)
+    assert.deepEqual(JSON.parse(readFileSync(join(fixture, 'env-lint'), 'utf8')), {})
+    const receipt = JSON.parse(readFileSync(join(fixture, 'root-core.json'), 'utf8'))
+    assert.deepEqual(
+      receipt.results,
+      coreFixture.map((task) => ({ task, exitCode: 0 })),
+    )
   })
 }
 
@@ -2960,6 +3004,7 @@ liveCoverageShardJoin()
 consumerCoverageShardJoin()
 fullAndPlan()
 coreBatches()
+partialCloneCore()
 toolingAndPlan()
 hermeticRunner()
 hermeticFullLane()

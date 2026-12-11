@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { closeSync, mkdtempSync, openSync, readSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -9,9 +9,9 @@ export type Outcome = { results: Result[]; code: number }
 type End = { result: Result; failed: boolean; record: string }
 type Slot = { task: string; output: number; printed: number; shown: boolean; end?: End }
 
-// Opt in only checkout readers. Unclassified tasks keep serial execution; in particular:
-// Turbo records task state and lock-ranges can write the Git index and use the Bun install cache.
-// License, Wrangler, Actionlint and Knip can write reports, project state or tool caches.
+// Opt in only readers independent of earlier tasks. The orphan scan can read types generated
+// by Product typecheck. The SQL migration replay can attach files. Both stay serial in recipe
+// order, as do the tools that write reports, project state, the Git index or shared caches.
 const coreReaders: Record<string, true> = {
   'lock-provenance:check': true,
   lint: true,
@@ -23,8 +23,6 @@ const coreReaders: Record<string, true> = {
   'extract-dry-run': true,
   'zero-edit': true,
   'import-boundary': true,
-  'tsconfig-orphans:check': true,
-  'migrations-contract:check': true,
   'migration-prefixes:check': true,
   'check:bar-ssot': true,
   'wrangler-migrations:check': true,
@@ -39,18 +37,29 @@ const coreReaders: Record<string, true> = {
   'quality-gates:check': true,
 }
 
-/** Finish the read-only batch before starting any serial task; receipts follow the recipe. */
+// An object read can fetch data into a partial clone. Don't disable lazy fetching: some
+// guards need historical objects to decide correctly, and older Git can ignore that switch.
+function canBatchReaders(root: string) {
+  const config = spawnSync(
+    'git',
+    ['config', '--get-regexp', '^(extensions\\.partialclone|remote\\..*\\.promisor)$'],
+    { cwd: root, stdio: 'ignore' },
+  )
+  return config.status === 1 && !config.error && !config.signal
+}
+
+/** Batch readers before serial work on complete checkouts; receipts follow the recipe. */
 export async function runFull(
   root: string,
   tasks: string[],
   run: (tasks: string[]) => Outcome,
 ): Promise<Outcome> {
   const readers = tasks.filter((task) => Object.hasOwn(coreReaders, task))
-  if (readers.length === 0) return run(tasks)
+  if (readers.length < 2 || !canBatchReaders(root)) return run(tasks)
   const read = await runTogether(root, readers, 2, {
     ...process.env,
     GIT_OPTIONAL_LOCKS: '0',
-    GIT_NO_LAZY_FETCH: '1',
+    BUN_RUNTIME_TRANSPILER_CACHE_PATH: '0',
   })
   if (read.code !== 0 || readers.length === tasks.length) return read
   const serial = run(tasks.filter((task) => !Object.hasOwn(coreReaders, task)))

@@ -822,10 +822,10 @@ function zeroEditIdentityParity(fixture: string, env: NodeJS.ProcessEnv) {
   writeTaskRecipe(fixture, 'zero-edit')
   const local = runTask(fixture, { ...env, ...kitIdentity })
   assert.equal(local.status, 1, local.stdout)
-  assert.match(local.stdout, product)
+  assert.match(local.stdout + local.stderr, product)
   const ci = runTask(fixture, { ...env, ...kitIdentity, GITHUB_ACTIONS: 'true' })
   assert.equal(ci.status, 1, ci.stdout)
-  assert.match(ci.stdout, mismatch)
+  assert.match(ci.stdout + ci.stderr, mismatch)
 }
 
 function workspaceScannerParity(fixture: string, env: NodeJS.ProcessEnv, empty: string) {
