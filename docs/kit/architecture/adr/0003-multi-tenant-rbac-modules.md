@@ -3,7 +3,7 @@ title: 'ADR-0003 — Multi-tenant organization, platform RBAC, dual-level module
 status: accepted
 normative: true
 date: 2026-07-17
-amended: 2026-12-04
+amended: 2026-12-11
 axial: false
 consensus: (archived operator notes)
 supersedes_notes: >
@@ -24,6 +24,8 @@ supersedes_notes: >
   X-Org-Id naming another one is still a 403 mismatch (ADR-0026 D2).
   2026-12-04: D7 and D8 incorporate the audited super-admin bypass and the server
   Organization selection already accepted in ADR-0025 and ADR-0026.
+  2026-12-11: D15 accepts the separate, default-off Organization representation contract
+  and additive storage; it does not change Platform Impersonation V1.
 summary: 'Organization tenancy, platform RBAC and dual-level modules'
 ---
 
@@ -224,6 +226,8 @@ Implementation: `apps/example-api/src/seed/tenancy-data.ts` and `apps/example-ap
 
 ### D15 — Session-bound Impersonation
 
+#### Platform Impersonation V1
+
 Impersonation is a separate, default-deny delegation, not the support bypass in D9.
 A `super_admin` configures independent `read` and `write` permissions for each internal
 Platform Role. Both the real operator and represented User must be members of the same
@@ -260,7 +264,80 @@ configuration or status, target notification, delegation expiry, or step-up. Sto
 repositories are exported by `@kit/auth`; App-owned routing and operation policy compose them.
 The additive `impersonation` core schema id is applied through the normal consumer schema-sync contract.
 
-Implementation: `apps/example-api/src/middleware/impersonation.ts`.
+Implementation: `apps/example-api/src/routes/impersonation.ts` and
+`apps/example-api/src/services/impersonation.ts`.
+
+#### Organization representation
+
+This is an accepted contract for a distinct, read-only form of Impersonation, not a
+shipped route or enabled App surface. It is an explicit, server-authoritative, persisted
+per-App opt-in, default off. A disabled App refuses starts and does not honor a
+representation established by another App. Installing schema, administering Users or
+enabling Platform Impersonation V1 never enables it. V1 retains its permissions,
+read/write modes, eligibility, lifecycle, audit and client behavior, including in an
+opted-in App.
+
+**Start.** An enabled, signed-in User starts from their own verified personal web session.
+The actor must hold the system Organization Role `owner` or `admin` in the selected active
+Organization. The subject must be a different active member of that Organization, holding
+neither `owner` nor `admin` there and no Platform Role. Before start the actor explicitly
+confirms the App, Organization, subject and read-only mode; the start must match that
+confirmation and recheck eligibility. This is actor confirmation, not subject consent or
+reauthentication. The server binds the delegation to the App, actor session, actor, subject,
+Organization and `read` mode. It issues no subject session or credential and refuses
+self-representation, chaining and replacement of an attached delegation without returning.
+
+**Admission.** Every request rechecks App enablement, actor session, both Users' status and
+memberships, Organization status and both role predicates. Route Organization selection
+must agree with the binding under D8 and ADR-0026; a delegation cannot select or switch it.
+Business reads use only the subject's current Role–module grants and Product access rules,
+narrowed to explicitly allowed side-effect-free Organization operations. The actor's role
+admits the delegation, not the business read. No rights union, Platform Role, support
+bypass or fallback to the actor applies. Refuse writes, including effects hidden behind
+reads or lazy initialization, and exclude API keys, MCP/OAuth, other delegations,
+account/security operations, invitations, durable flow operations and personal
+subject-owned routes. Missing or unavailable authorization facts never admit a read.
+
+**Expiry and revocation.** Explicit return, sign-out, actor-session expiry or revocation,
+loss of eligibility, App disablement, or a server-enforced inactivity interval ends the
+delegation. The interval is App-configurable, default 60 minutes, and runs from confirmed
+start or the latest admitted read directly triggered by an intentional actor action.
+Polling, prefetch, refresh, automatic retries, keepalives, identity/recovery probes and
+denied requests never extend it; neither a client timestamp nor a generic heartbeat proves
+activity. A page left open for reading can expire.
+
+A committed disqualifying change permanently invalidates the delegation even if eligibility
+returns before the next request: actor role loss, member removal, User disablement, subject
+gaining `owner`, `admin` or a Platform Role, Organization status change, or App disablement.
+Persist terminal revocation and expiry durably; restoration requires a fresh confirmation.
+Expiry and activity renewal must be atomic and conditional so concurrent or late requests
+cannot revive an ended delegation. Already-admitted work may finish; revocation is not rollback.
+
+**Fence and recovery.** `X-Impersonation-Id` remains a context fence, never a credential.
+A missing or stale context must not silently become the actor, another subject or a Bearer
+identity. Across tabs, retain the actor/subject banner and explicit return. An ended
+delegation with a valid actor session exposes recovery only until return. Return uses the
+real actor session and expected delegation without depending on audit availability. Discard
+stale responses and cached principal data; establish restored identity with a fresh
+`/api/me` read before business access resumes. If the actor session is gone, require
+normal sign-in.
+
+**Audit and journal.** Start commits the delegation, attributed audit event and subject
+journal entry atomically. Before dispatching each admitted represented business request,
+persist an attempt attributed to the real actor, subject and Organization; failure prevents
+dispatch. An attempt does not claim completion. In their own verified, non-represented
+web session, the subject can read who represented them and when it started. The journal
+is account-scoped, not Organization-admin-scoped, and retained independently of active
+delegation rows. Return, sign-out, leaving the Organization or disabling starts does not
+hide retained entries. Do not expose per-request audit, credentials or other Users' entries.
+No proactive notice is required. Retain the journal under the Deployment's security-audit
+retention, with no second timer; document that policy before App opt-in. Membership removal
+is not a retention rule.
+
+**Storage.** The additive core schema id `organization_representation` is synchronized
+through the normal consumer schema-sync contract. It is separate from V1 storage: published
+`0024_impersonation.sql` is not modified. Bind representation rows to stable App identity
+and authoritative persisted App enablement. Applying schema does not enable representation.
 
 ## Consequences
 

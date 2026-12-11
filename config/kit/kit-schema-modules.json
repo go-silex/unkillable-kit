@@ -181,6 +181,12 @@
       "file": "0032_session_credential_generation.sql",
       "set": "core",
       "kitSha256": "428950ddaa231f9932430243755399022af1e1e95cc185dd6083bb5c6b2c57a6"
+    },
+    {
+      "id": "organization_representation",
+      "file": "0033_organization_representation.sql",
+      "set": "core",
+      "kitSha256": "3f3d9662c5f7747b8620190d6ac4add82d53b7be05a06f03ba58e427220a37cc"
     }
   ]
 }

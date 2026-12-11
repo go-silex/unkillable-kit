@@ -15,6 +15,10 @@ The `notifications` set adds the `notifications` id from `0023_notifications.sql
 
 The additive `impersonation` id from `0024_impersonation.sql` belongs to `core`. It creates default-off Platform Role permissions and delegations; installing it grants no authority. Compose the tables through `kitAuthSchema` from `@kit/auth/schema`. Apps using the repositories retain `audit` for start, configuration and pre-dispatch attempts.
 
+The additive `organization_representation` core id installs default-off [Organization
+representation storage](./product-consumer-contract.md#organization-representation-opt-in).
+It does not replace `0024_impersonation.sql` or enable routes.
+
 The opt-in `oidc_provider` set adds OAuth/JWT tables; the migration stores bytes without encrypting them. See [encryption](../../packages/auth/README.md#oidc-private-jwk-encryption).
 
 ## Happy path (greenfield)
@@ -60,16 +64,16 @@ If you cloned the dogfood app: run `--adopt` **immediately**, then follow the ex
 
 ## Fail-closed (script)
 
-| Event                                                                                                  | Sync                                                                                                                                                                 |
-| ------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Published module `id` bytes changed (catalog `kitSha256` ≠ live SQL, or recorded product sha ≠ kit)    | **Fail** — kit must add a **new** id, never mutate the old one                                                                                                       |
-| `--adopt` selected module not present (sha/header miss)                                                | **Fail** — lists unmatched ids; does not write a partial manifest                                                                                                    |
-| `--adopt`, missing manifest, or `sets` absent, and an unclaimed file matches an unselected catalog set | **Fail** — prints `run without --adopt: --modules <union>`. That command records present files and appends missing ids. `--adopt` cannot, because it does not append |
-| Manifest missing, or `modules` not an object, while a `-- kit-schema:` file exists                     | **Fail** — does not rebuild a core-only manifest                                                                                                                     |
-| Target resolves to a Kit App (an `apps/<name>/` prefix of `config/kit/zero-edit-zones.json`)           | **Fail** — a Kit App journal is applied SSoT, never a sync target                                                                                                    |
-| Dest `NNNN_kit_<id>.sql` already exists                                                                | **Fail**                                                                                                                                                             |
-| Kit band `0001`–`0999` exhausted                                                                       | **Fail**                                                                                                                                                             |
-| Explicit `--modules` omits a set still listed in `sets` that has catalog ids absent from `modules`     | **Fail** — names those ids; does not write a partial selection                                                                                                       |
+| Event                                                                                                 | Sync                                                                                                      |
+| ----------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| Published module `id` bytes changed (catalog `kitSha256` ≠ live SQL, or recorded Product sha ≠ Kit)   | **Fail** — add a new Kit id instead.                                                                      |
+| `--adopt` selected module not present (sha/header miss)                                               | **Fail** — lists unmatched ids; no partial manifest.                                                      |
+| `--adopt`, missing manifest or missing `sets` with unclaimed files matching an unselected catalog set | **Fail** — prints `run without --adopt: --modules <union>` to adopt present files and append missing ids. |
+| Manifest missing or `modules` not an object, while a `-- kit-schema:` file exists                     | **Fail** — no core-only rebuild.                                                                          |
+| Target is a Kit App (an `apps/<name>/` prefix in `config/kit/zero-edit-zones.json`)                   | **Fail** — its journal is the applied source of truth, never a sync target.                               |
+| Dest `NNNN_kit_<id>.sql` already exists                                                               | **Fail**                                                                                                  |
+| Kit band `0001`–`0999` exhausted                                                                      | **Fail**                                                                                                  |
+| Explicit `--modules` omits a recorded set with ids absent from `modules`                              | **Fail** — names those ids; no partial selection.                                                         |
 
 Append after the highest local **0001–0999** prefix (including frozen clone domain files), or start at `0001`. Never fill gaps; prefixes `1000` and up do not count.
 

@@ -161,14 +161,16 @@ Normative: [ADR-0008](./architecture/adr/0008-kit-schema-identity-product-compos
 
 `example-api` is dogfood + **wrangler journal**, not a clone template. SQL identity is catalog **module `id` + `kitSha256`**. Products **compose** `@kit/*` and sync kit SQL; they do not edit kit migrations or reuse kit `NNNN_` as identity.
 
-|                                               | Owner                              | Product may                                                                                                                                    |
-| --------------------------------------------- | ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| `apps/example-api/migrations/*`               | **kit** (dogfood wrangler journal) | **Read only.** Never copy-then-domain-at-0009. Never edit.                                                                                     |
-| `config/kit/kit-schema-modules.json`          | **kit**                            | Read only. Catalog of module `id` + hash — identity SSoT.                                                                                      |
-| `apps/<product>-api/migrations/*`             | **product**                        | Local filenames (`0021_kit_rate_limit_audit.sql`, domain `1000_*`). Append via `scripts/kit/kit-schema-sync.ts` — never rewrite applied files. |
-| `apps/<product>-api/kit-schema-manifest.json` | **product**                        | **New product file (allowed).** Records `sets` (opt-in) plus `id` + `kitSha256` (hex of kit source bytes) + `productFile`.                     |
+| Path                                          | Owner   | Product may                                                                       |
+| --------------------------------------------- | ------- | --------------------------------------------------------------------------------- |
+| `apps/example-api/migrations/*`               | Kit     | Read the Example App journal. Never edit it or copy it to start a Product.        |
+| `config/kit/kit-schema-modules.json`          | Kit     | Read the catalog of module IDs and hashes.                                        |
+| `apps/<product>-api/migrations/*`             | Product | Append via schema sync; use `1000_*` for domain SQL. Never rewrite applied files. |
+| `apps/<product>-api/kit-schema-manifest.json` | Product | Record selected `sets` and each module's `id`, `kitSha256` and `productFile`.     |
 
-Default sync (no `--modules`): a fresh Product records `core,audit`; an existing manifest selects `core` ∪ its recorded `sets`, without silently adding `audit`. First opt-in of another named set is explicit — [`start-product.md` § Core vs opt-in](./playbooks/start-product.md#core-vs-opt-in). An explicit list that omits a recorded set exits non-zero when that set has catalog ids not yet in `modules`. Opt out by deleting the set from `sets`. Existing clones: freeze domain history; `--adopt` (name every applied set, or the command exits 1); later runs omit `--modules`.
+Default sync selects `core,audit` for a fresh Product and `core` plus recorded sets for
+an existing manifest. See [schema sync](./kit-schema-sync.md) for explicit set changes
+and adoption of an existing journal.
 
 Auth glue (ADR-0008 D6): import `createBetterAuth` from `@kit/auth/factory`, tables from `@kit/auth/schema`, env helpers from `@kit/auth`. SPA forgot/reset/change-password: `@kit/auth/react` forms (app owns routes + catalogs). Do **not** copy or dual-edit `apps/example-api/src/lib/better-auth.ts` as the factory. Never import `@kit/auth/react` from a Worker.
 
@@ -200,6 +202,20 @@ A completed refresh must prove a successful, non-aborted network `/api/me` read 
 Audit start and permission changes atomically. Persist an attributed request **attempt** before an admitted business handler, without claiming that the mutation committed; trace failure prevents dispatch. Stop must not depend on audit availability. Synchronize principal changes across tabs, discard stale responses, preserve return controls on refresh failure, and never automatically replay a mutation.
 
 V1 does not implement consent requests, consent configuration/status, target notifications, a delegation duration limit or additional reauthentication. These are not optional flags or placeholder interfaces. Full authority constraints are in [ADR-0003 D15](./architecture/adr/0003-multi-tenant-rbac-modules.md#d15--session-bound-impersonation).
+
+### Organization representation (opt-in)
+
+Apply the additive `organization_representation` core module through schema sync, retaining
+`audit` and already selected sets. Installing it enables nothing; this Kit surface ships
+storage only. Platform Impersonation V1 and its permissions stay unchanged.
+
+Before opt-in, document security-audit retention for the subject's journal. Bind a stable
+App identity to a persisted server gate (default off) and compose confirmation, live
+admission, safe reads only, banner, return and personal journal under
+[D15](./architecture/adr/0003-multi-tenant-rbac-modules.md#d15--session-bound-impersonation).
+Evaluate Product policy for the admitted subject, never the actor. Prove the Example App
+flow, refusals, inactivity despite automatic traffic, durable revocation, subject-only
+journal access and unchanged V1 before shipping a surface.
 
 ---
 
