@@ -198,7 +198,7 @@
       "id": "otel",
       "file": "0035_otel.sql",
       "set": "otel",
-      "kitSha256": "90040931ad9e93ec5b1dbf72e82d1cc3d6071e483097974fcc2516fab8da5b7b"
+      "kitSha256": "23f97be6ffc7d3ab620c2f721a4c98cf0e66674d2793d35fbafcc8f8aeb97b64"
     }
   ]
 }

@@ -1,181 +1,171 @@
 import { describe, expect, it } from 'vitest'
-import { parseOtlpLogsRequest, parseOtlpMetricsRequest, parseUnixNanoToMs } from './otlp-parser'
+import { logsRequest, nanos, str } from './otel.fixture'
+import { parseOtlpLogsRequest, parseUnixNanoToMs } from './otlp-parser'
 
 const RECEIVED_AT = Date.UTC(2026, 11, 11, 12, 0, 0)
+const base = { orgId: 'org-a', receivedAt: RECEIVED_AT }
 
-describe('OTLP/HTTP JSON parser', () => {
-  it('converts 64-bit unix nanoseconds to epoch ms safely', () => {
-    expect(parseUnixNanoToMs('1765454400123456789', RECEIVED_AT)).toBe(1765454400123)
-    expect(parseUnixNanoToMs(1_765_454_400_000_000, RECEIVED_AT)).toBe(1_765_454_400)
-    expect(parseUnixNanoToMs('invalid', RECEIVED_AT)).toBe(RECEIVED_AT)
-    expect(parseUnixNanoToMs(null, RECEIVED_AT)).toBe(RECEIVED_AT)
-    expect(parseUnixNanoToMs('0', RECEIVED_AT)).toBe(RECEIVED_AT)
+describe('OTLP/HTTP JSON log parser', () => {
+  it('converts unix nanoseconds to epoch ms and treats zero or malformed values as unknown', () => {
+    expect(parseUnixNanoToMs('1765454400123456789')).toBe(1765454400123)
+    expect(parseUnixNanoToMs(1_765_454_400_000_000)).toBe(1_765_454_400)
+    expect(parseUnixNanoToMs('0')).toBeNull()
+    expect(parseUnixNanoToMs('invalid')).toBeNull()
+    expect(parseUnixNanoToMs('9'.repeat(40))).toBeNull()
+    expect(parseUnixNanoToMs(null)).toBeNull()
   })
 
-  it('normalizes agent skill, command, MCP, decision, and api_request log records', () => {
-    const payload = {
-      resourceLogs: [
+  it('normalizes agent skill, command, MCP and api_request records', () => {
+    const payload = logsRequest(
+      [
         {
-          resource: {
-            attributes: [
-              { key: 'service.name', value: { stringValue: 'claude-code' } },
-              { key: 'service.version', value: { stringValue: '2.1.350' } },
-              { key: 'user.email', value: { stringValue: 'alice@example.test' } },
-            ],
-          },
-          scopeLogs: [
-            {
-              logRecords: [
-                {
-                  timeUnixNano: '1765454400000000000',
-                  severityText: 'INFO',
-                  body: { stringValue: 'claude_code.tool_result' },
-                  attributes: [
-                    { key: 'event.name', value: { stringValue: 'tool_result' } },
-                    { key: 'session.id', value: { stringValue: 'sess-1' } },
-                    { key: 'prompt.id', value: { stringValue: 'prompt-1' } },
-                    { key: 'tool_name', value: { stringValue: 'Skill' } },
-                    {
-                      key: 'tool_parameters',
-                      value: {
-                        stringValue: JSON.stringify({
-                          skill_name: 'upload-creas',
-                          mcp_server_name: 'forge',
-                          mcp_tool_name: 'publish',
-                        }),
-                      },
-                    },
-                    { key: 'success', value: { stringValue: 'true' } },
-                    { key: 'duration_ms', value: { intValue: '420' } },
-                    { key: 'prompt', value: { stringValue: 'sensitive prompt' } },
-                  ],
-                },
-                {
-                  observedTimeUnixNano: '1765454405000000000',
-                  body: { stringValue: 'claude_code.api_request' },
-                  attributes: [
-                    { key: 'session.id', value: { stringValue: 'sess-1' } },
-                    { key: 'model', value: { stringValue: 'claude-sonnet-4-6' } },
-                    { key: 'cost_usd', value: { doubleValue: 0.042 } },
-                    { key: 'input_tokens', value: { intValue: 1500 } },
-                    { key: 'output_tokens', value: { intValue: 350 } },
-                    { key: 'cache_read_tokens', value: { intValue: 8000 } },
-                    { key: 'cache_creation_tokens', value: { intValue: 200 } },
-                    { key: 'success', value: { boolValue: false } },
-                    { key: 'error_type', value: { stringValue: 'rate_limit' } },
-                    { key: 'error', value: { stringValue: '429 Too Many Requests' } },
-                  ],
-                },
-              ],
-            },
+          timeUnixNano: '1765454400000000000',
+          severityText: 'INFO',
+          body: { stringValue: 'claude_code.tool_result' },
+          attributes: [
+            str('event.name', 'tool_result'),
+            str('session.id', 'sess-1'),
+            str('prompt.id', 'prompt-1'),
+            str('tool_name', 'Skill'),
+            str(
+              'tool_parameters',
+              JSON.stringify({
+                skill_name: 'upload-creas',
+                mcp_server_name: 'forge',
+                mcp_tool_name: 'publish',
+                bash_command: 'deploy --token=abc',
+              }),
+            ),
+            str('success', 'true'),
+            { key: 'duration_ms', value: { intValue: '420' } },
+            str('prompt', 'sensitive prompt'),
+          ],
+        },
+        {
+          eventName: 'claude_code.api_request',
+          timeUnixNano: '0',
+          observedTimeUnixNano: '1765454405000000000',
+          attributes: [
+            str('model', 'claude-sonnet-4-6'),
+            { key: 'cost_usd', value: { doubleValue: 0.042 } },
+            { key: 'input_tokens', value: { intValue: 1500 } },
+            { key: 'output_tokens', value: { intValue: '350' } },
+            { key: 'cache_read_tokens', value: { intValue: 8000 } },
+            { key: 'cache_creation_tokens', value: { doubleValue: 2.5 } },
+            { key: 'success', value: { boolValue: false } },
+            str('error_type', 'rate_limit'),
+            str('error', '429 for Bearer abcdefgh12345678'),
           ],
         },
       ],
-    }
+      [str('service.name', 'claude-code'), str('user.email', 'alice@example.test')],
+    )
 
-    const res = parseOtlpLogsRequest(payload, {
-      orgId: 'org-a',
-      receivedAt: RECEIVED_AT,
-      captureContent: false,
-    })
-
+    const res = parseOtlpLogsRequest(payload, { ...base, captureContent: false })
     expect(res.rejectedCount).toBe(0)
-    expect(res.events).toHaveLength(2)
-
     const [first, second] = res.events
-    expect(first?.eventName).toBe('tool_result')
-    expect(first?.serviceName).toBe('claude-code')
-    expect(first?.userEmail).toBe('alice@example.test')
-    expect(first?.skillName).toBe('upload-creas')
-    expect(first?.mcpServer).toBe('forge')
-    expect(first?.mcpTool).toBe('publish')
-    expect(first?.success).toBe(1)
-    expect(first?.durationMs).toBe(420)
-    expect(first?.bodyText).toBeNull()
-    expect(JSON.parse(first?.attributesJson ?? '{}')).not.toHaveProperty('prompt')
 
-    expect(second?.eventName).toBe('claude_code.api_request')
-    expect(second?.model).toBe('claude-sonnet-4-6')
+    expect(first).toMatchObject({
+      eventName: 'tool_result',
+      serviceName: 'claude-code',
+      userEmail: 'alice@example.test',
+      skillName: 'upload-creas',
+      mcpServer: 'forge',
+      mcpTool: 'publish',
+      success: 1,
+      durationMs: 420,
+      bodyText: null,
+    })
+    const firstAttrs = JSON.parse(first?.attributesJson ?? '{}') as Record<string, unknown>
+    expect(firstAttrs).not.toHaveProperty('prompt')
+    expect(firstAttrs).not.toHaveProperty('tool_parameters')
+    expect(firstAttrs['service.name']).toBe('claude-code')
+
+    expect(second).toMatchObject({
+      eventName: 'claude_code.api_request',
+      observedAt: 1765454405000,
+      model: 'claude-sonnet-4-6',
+      inputTokens: 1500,
+      outputTokens: 350,
+      cacheReadTokens: 8000,
+      cacheCreationTokens: null,
+      success: 0,
+      errorType: 'rate_limit',
+      errorMessage: '429 for [redacted]',
+    })
     expect(second?.costUsd).toBeCloseTo(0.042)
-    expect(second?.inputTokens).toBe(1500)
-    expect(second?.outputTokens).toBe(350)
-    expect(second?.cacheReadTokens).toBe(8000)
-    expect(second?.cacheCreationTokens).toBe(200)
-    expect(second?.success).toBe(0)
-    expect(second?.errorType).toBe('rate_limit')
-    expect(second?.errorMessage).toBe('429 Too Many Requests')
   })
 
-  it('enforces maxBatchRecords and tracks rejectedCount on logs and metrics', () => {
-    const logs = parseOtlpLogsRequest(
+  it('names events from the body only when content capture is on', () => {
+    const payload = logsRequest([
+      { body: { stringValue: 'client-acme-merger' } },
+      { body: { stringValue: 'a free text body' }, timeUnixNano: nanos(RECEIVED_AT - 5000) },
+    ])
+
+    const masked = parseOtlpLogsRequest(payload, { ...base, captureContent: false })
+    expect(masked.events.map((e) => [e.eventName, e.bodyText])).toEqual([
+      ['log', null],
+      ['log', null],
+    ])
+    expect(masked.events[0]?.observedAt).toBe(RECEIVED_AT)
+    expect(masked.events[1]?.observedAt).toBe(RECEIVED_AT - 5000)
+
+    const captured = parseOtlpLogsRequest(payload, { ...base, captureContent: true })
+    expect(captured.events.map((e) => [e.eventName, e.bodyText])).toEqual([
+      ['client-acme-merger', null],
+      ['log', 'a free text body'],
+    ])
+  })
+
+  it('stores captured tool parameters as filtered objects and rejects out-of-range counters', () => {
+    const payload = logsRequest([
       {
-        resourceLogs: [
-          {
-            scopeLogs: [
-              {
-                logRecords: [
-                  { body: { stringValue: 'a' } },
-                  { body: { stringValue: 'b' } },
-                  { body: { stringValue: 'c' } },
-                ],
-              },
-            ],
-          },
+        attributes: [
+          str('event.name', 'tool_result'),
+          str('tool_parameters', JSON.stringify({ skill_name: 's1', api_key: 'k', path: '/x' })),
+          { key: 'input_tokens', value: { intValue: '1000000000001' } },
+          { key: 'output_tokens', value: { intValue: '9007199254740993' } },
+          { key: 'cost_usd', value: { doubleValue: -1 } },
         ],
       },
-      { orgId: 'org-a', receivedAt: RECEIVED_AT, captureContent: true, maxBatchRecords: 2 },
-    )
-    expect(logs.events).toHaveLength(2)
-    expect(logs.rejectedCount).toBe(1)
+    ])
+    const [event] = parseOtlpLogsRequest(payload, { ...base, captureContent: true }).events
 
-    const metrics = parseOtlpMetricsRequest(
-      {
-        resourceMetrics: [
-          {
-            resource: {
-              attributes: [{ key: 'service.name', value: { stringValue: 'claude-code' } }],
-            },
-            scopeMetrics: [
-              {
-                metrics: [
-                  {
-                    name: 'claude_code.cost.usage',
-                    unit: 'USD',
-                    sum: {
-                      dataPoints: [
-                        {
-                          timeUnixNano: '1765454400000000000',
-                          asDouble: 0.15,
-                          attributes: [{ key: 'model', value: { stringValue: 'sonnet' } }],
-                        },
-                        { timeUnixNano: '1765454401000000000' }, // missing numeric value -> rejected
-                      ],
-                    },
-                  },
-                  {
-                    name: 'claude_code.active.sessions',
-                    gauge: { dataPoints: [{ asInt: '3' }] },
-                  },
-                  {
-                    name: 'claude_code.turn.latency',
-                    unit: 'ms',
-                    histogram: { dataPoints: [{ sum: 1200, count: '4' }] },
-                  },
-                ],
-              },
-            ],
-          },
-        ],
-      },
-      { orgId: 'org-a', receivedAt: RECEIVED_AT, captureContent: false, maxBatchRecords: 2 },
-    )
+    expect(event?.skillName).toBe('s1')
+    expect(JSON.parse(event?.attributesJson ?? '{}').tool_parameters).toEqual({
+      skill_name: 's1',
+      path: '/x',
+    })
+    expect(event?.inputTokens).toBeNull()
+    expect(event?.outputTokens).toBeNull()
+    expect(event?.costUsd).toBeNull()
+  })
 
-    expect(metrics.metrics).toHaveLength(2)
-    expect(metrics.rejectedCount).toBe(2) // 1 invalid datapoint + 1 over maxBatchRecords
-    expect(metrics.metrics[0]?.metricType).toBe('sum')
-    expect(metrics.metrics[0]?.value).toBeCloseTo(0.15)
-    expect(metrics.metrics[0]?.model).toBe('sonnet')
-    expect(metrics.metrics[1]?.metricType).toBe('gauge')
-    expect(metrics.metrics[1]?.value).toBe(3)
+  it('accepts an empty ProtoJSON request and enforces the record cap', () => {
+    expect(parseOtlpLogsRequest({}, { ...base, captureContent: false })).toEqual({
+      events: [],
+      rejectedCount: 0,
+    })
+    const capped = parseOtlpLogsRequest(logsRequest([{}, {}, {}]), {
+      ...base,
+      captureContent: false,
+      maxBatchRecords: 2,
+    })
+    expect(capped.events).toHaveLength(2)
+    expect(capped.rejectedCount).toBe(1)
+    expect(() =>
+      parseOtlpLogsRequest({ resourceLogs: 'nope' }, { ...base, captureContent: false }),
+    ).toThrow()
+  })
+
+  it('bounds resource attributes repeated in every row', () => {
+    const resource = Array.from({ length: 40 }, (_, i) => str(`res.${i}`, 'v'.repeat(100)))
+    const { events } = parseOtlpLogsRequest(logsRequest([{}, {}], resource), {
+      ...base,
+      captureContent: false,
+    })
+    for (const event of events) {
+      expect(event.attributesJson.length).toBeLessThanOrEqual(2048 + 32)
+    }
   })
 })

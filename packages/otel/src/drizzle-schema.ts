@@ -1,4 +1,5 @@
 import { index, integer, real, sqliteTable, text, unique } from 'drizzle-orm/sqlite-core'
+import type { OtelAggregationTemporality, OtelMetricType } from './types'
 
 /** Applied by the opt-in catalog module `otel` (`packages/db/kit-schema/0035_otel.sql`). */
 export const otelOrgSettings = sqliteTable('otel_org_settings', {
@@ -79,13 +80,17 @@ export const otelMetrics = sqliteTable(
     id: text('id').notNull().primaryKey(),
     orgId: text('org_id').notNull(),
     recordedAt: integer('recorded_at').notNull(),
+    startAt: integer('start_at'),
     receivedAt: integer('received_at').notNull(),
     serviceName: text('service_name'),
     serviceVersion: text('service_version'),
     metricName: text('metric_name').notNull(),
     metricUnit: text('metric_unit'),
-    metricType: text('metric_type').$type<'sum' | 'gauge' | 'histogram'>().notNull(),
-    value: real('value').notNull(),
+    metricType: text('metric_type').$type<OtelMetricType>().notNull(),
+    temporality: text('temporality').$type<OtelAggregationTemporality>(),
+    isMonotonic: integer('is_monotonic'),
+    value: real('value'),
+    pointCount: integer('point_count'),
     userEmail: text('user_email'),
     sessionId: text('session_id'),
     model: text('model'),

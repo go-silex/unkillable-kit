@@ -1,30 +1,37 @@
 import { describe, expect, it } from 'vitest'
 import {
+  composeAttributesJson,
+  serializeBoundedAttributes,
+  toAttributeFragments,
+} from './attributes-json'
+import {
   cleanBoundedString,
   decodeOtlpAttributes,
   isSensitiveAttributeKey,
+  redactSensitiveText,
   sanitizeAttributes,
-  serializeBoundedAttributes,
   unwrapOtlpAnyValue,
 } from './sanitize'
 
-describe('OTLP attribute decoding and sanitization', () => {
-  it('decodes all OTLP AnyValue variants with bounded depth and arrays', () => {
+describe('OTLP attribute decoding', () => {
+  it('decodes AnyValue variants, keeps int64 exact and decodes JSON-encoded strings', () => {
     const attrs = decodeOtlpAttributes([
       { key: 'str', value: { stringValue: 'hello\0world' } },
       { key: 'flag', value: { boolValue: true } },
       { key: 'count', value: { intValue: '42' } },
       { key: 'num', value: { intValue: 7 } },
-      { key: 'big', value: { intValue: 'not-a-number' } },
+      { key: 'unsafe', value: { intValue: '9007199254740993' } },
+      { key: 'notInt', value: { intValue: 'not-a-number' } },
+      { key: 'emptyInt', value: { intValue: '' } },
       { key: 'dbl', value: { doubleValue: 1.25 } },
       { key: 'bytes', value: { bytesValue: 'AQID' } },
       { key: 'arr', value: { arrayValue: { values: [{ stringValue: 'a' }, { intValue: 2 }] } } },
       {
         key: 'nested',
-        value: {
-          kvlistValue: { values: [{ key: 'skill_name', value: { stringValue: 'brief' } }] },
-        },
+        value: { kvlistValue: { values: [{ key: 'skill_name', value: { stringValue: 'b' } }] } },
       },
+      { key: 'json', value: { stringValue: '{"skill_name":"brief","n":[1,2]}' } },
+      { key: 'notJson', value: { stringValue: '[INFO] started' } },
       { key: 'empty', value: {} },
     ])
 
@@ -33,79 +40,136 @@ describe('OTLP attribute decoding and sanitization', () => {
       flag: true,
       count: 42,
       num: 7,
-      big: 'not-a-number',
+      unsafe: '9007199254740993',
+      notInt: 'not-a-number',
+      emptyInt: null,
       dbl: 1.25,
       bytes: 'AQID',
       arr: ['a', 2],
-      nested: { skill_name: 'brief' },
+      nested: { skill_name: 'b' },
+      json: { skill_name: 'brief', n: [1, 2] },
+      notJson: '[INFO] started',
       empty: null,
     })
-
-    // Depth overflow returns null cleanly
     expect(unwrapOtlpAnyValue({ stringValue: 'x' }, 100, 10)).toBeNull()
     expect(decodeOtlpAttributes(null)).toEqual({})
   })
 
-  it('strips prompt/response bodies by default while preserving prompt.id and token counters', () => {
-    expect(isSensitiveAttributeKey('prompt.id', false)).toBe(false)
-    expect(isSensitiveAttributeKey('input_tokens', false)).toBe(false)
-    expect(isSensitiveAttributeKey('output_tokens', false)).toBe(false)
-    expect(isSensitiveAttributeKey('cache_read_tokens', false)).toBe(false)
+  it('keeps at most 128 keys per attribute level', () => {
+    const many = Array.from({ length: 200 }, (_, i) => ({ key: `k${i}`, value: { intValue: i } }))
+    expect(Object.keys(decodeOtlpAttributes(many))).toHaveLength(128)
+  })
+})
 
-    expect(isSensitiveAttributeKey('prompt', false)).toBe(true)
-    expect(isSensitiveAttributeKey('prompt_text', false)).toBe(true)
-    expect(isSensitiveAttributeKey('assistant_response', false)).toBe(true)
-    expect(isSensitiveAttributeKey('raw_api_body', false)).toBe(true)
-    expect(isSensitiveAttributeKey('authorization', false)).toBe(true)
-    expect(isSensitiveAttributeKey('authorization', true)).toBe(true)
-    expect(isSensitiveAttributeKey('api_key', true)).toBe(true)
-    expect(isSensitiveAttributeKey('prompt', true)).toBe(false)
-    expect(isSensitiveAttributeKey('   ', true)).toBe(true)
+describe('OTLP attribute privacy', () => {
+  it('classifies content and credential keys by their canonical form', () => {
+    for (const key of ['prompt.id', 'input_tokens', 'token_type', 'token_count', 'tokens']) {
+      expect(isSensitiveAttributeKey(key, false)).toBe(false)
+    }
+    for (const key of ['prompt', 'raw_api_body', 'tool_parameters', 'tool_input', 'bash_command']) {
+      expect(isSensitiveAttributeKey(key, false)).toBe(true)
+      expect(isSensitiveAttributeKey(key, true)).toBe(false)
+    }
+    for (const key of [
+      'authorization',
+      ' Authorization ',
+      'x-api-key',
+      'accessToken',
+      'csrf_token',
+      'session.token',
+      'credentials',
+      'api\0_key',
+      'pass\nword',
+      '   ',
+      'k'.repeat(257),
+    ]) {
+      expect(isSensitiveAttributeKey(key, true)).toBe(true)
+    }
+  })
 
+  it('strips content by default, credentials always, and stores canonical keys', () => {
     const raw = {
       'prompt.id': 'p-1',
       input_tokens: 1200,
       prompt: 'secret client strategy',
-      assistant_response: 'full model reply',
+      ' team ': 'ops',
+      'api\0_key': 'leak',
       authorization: 'Bearer leak',
-      nested: {
-        skill_name: 'brief',
-        user_prompt: 'nested prompt',
-        access_token: 'secret',
-      },
+      nested: { skill_name: 'brief', user_prompt: 'nested prompt', access_token: 'secret' },
+      list: [{ prompt: 'drop', ok: 'keep' }],
       badNum: Number.NaN,
     }
 
-    const masked = sanitizeAttributes(raw, { captureContent: false, maxStringChars: 50 })
-    expect(masked).toEqual({
+    expect(sanitizeAttributes(raw, { captureContent: false, maxStringChars: 50 })).toEqual({
       'prompt.id': 'p-1',
       input_tokens: 1200,
+      team: 'ops',
       nested: { skill_name: 'brief' },
+      list: [{ ok: 'keep' }],
       badNum: null,
     })
-
     const optedIn = sanitizeAttributes(raw, { captureContent: true, maxStringChars: 50 })
     expect(optedIn.prompt).toBe('secret client strategy')
-    expect(optedIn.assistant_response).toBe('full model reply')
-    expect(optedIn.authorization).toBeUndefined()
-    expect((optedIn.nested as Record<string, unknown>).access_token).toBeUndefined()
+    expect(optedIn).not.toHaveProperty('authorization')
+    expect(optedIn.nested).toEqual({ skill_name: 'brief', user_prompt: 'nested prompt' })
   })
 
-  it('bounds string length and serialized JSON byte length cleanly', () => {
+  it('filters credentials inside JSON-encoded tool parameters when content is captured', () => {
+    const decoded = decodeOtlpAttributes([
+      {
+        key: 'tool_parameters',
+        value: {
+          stringValue: JSON.stringify({
+            skill_name: 'deploy',
+            headers: { Authorization: 'Bearer abcdefghijkl' },
+            api_key: 'k',
+          }),
+        },
+      },
+    ])
+    expect(sanitizeAttributes(decoded, { captureContent: true })).toEqual({
+      tool_parameters: { skill_name: 'deploy', headers: {} },
+    })
+    expect(sanitizeAttributes(decoded, { captureContent: false })).toEqual({})
+  })
+
+  it('redacts credential assignments and known token shapes inside values', () => {
+    expect(redactSensitiveText('call failed: 401 for Bearer abcdefgh12345678')).toBe(
+      'call failed: 401 for [redacted]',
+    )
+    expect(redactSensitiveText(`key sk-ant-${'a'.repeat(24)} rejected`)).toBe(
+      'key [redacted] rejected',
+    )
+    expect(redactSensitiveText(`otlp_${'0'.repeat(48)}`)).toBe('[redacted]')
+    expect(redactSensitiveText('{"api_key": "truncated…')).toBe('[redacted]')
+    expect(redactSensitiveText('PASSWORD=hunter2')).toBe('[redacted]')
+    expect(redactSensitiveText('plain message')).toBe('plain message')
+    expect(
+      sanitizeAttributes({ cmd: 'curl -H "x-api-key: abc"' }, { captureContent: true }),
+    ).toEqual({ cmd: '[redacted]' })
+  })
+})
+
+describe('bounded attributes JSON', () => {
+  it('drops the largest members first, marks truncation and never exceeds the byte cap', () => {
     expect(cleanBoundedString('abcdef', 3)).toBe('abc')
-
-    const large = {
-      small: 'ok',
-      hugeA: 'x'.repeat(2000),
-      hugeB: 'y'.repeat(2000),
-    }
-    const serialized = serializeBoundedAttributes(large, 128)
-    expect(serialized.length).toBeLessThanOrEqual(128)
-    const parsed = JSON.parse(serialized) as Record<string, unknown>
-    expect(parsed.small).toBe('ok')
-    expect(parsed._truncated).toBe(true)
-
-    // Tiny cap falls back cleanly to valid empty JSON object
+    const serialized = serializeBoundedAttributes(
+      { small: 'ok', hugeA: 'x'.repeat(2000), hugeB: 'é'.repeat(2000) },
+      128,
+    )
+    expect(new TextEncoder().encode(serialized).byteLength).toBeLessThanOrEqual(128)
+    expect(JSON.parse(serialized)).toEqual({ small: 'ok', _truncated: true })
     expect(serializeBoundedAttributes({ a: '1234567890' }, 5)).toBe('{}')
+    expect(serializeBoundedAttributes({ a: 1, _truncated: 'x', b: 'y'.repeat(50) }, 40)).toBe(
+      '{"a":1,"_truncated":true}',
+    )
+  })
+
+  it('counts multi-byte UTF-8 exactly and lets record attributes override resource ones', () => {
+    const resource = toAttributeFragments({ team: 'ops', host: 'h'.repeat(100), emoji: '🙂' }, 40)
+    expect(resource.map((f) => f.key).sort()).toEqual(['emoji', 'team'])
+    expect(resource.find((f) => f.key === 'emoji')?.bytes).toBe(14)
+    const merged = composeAttributesJson([resource, toAttributeFragments({ team: 'dev' })], 1024)
+    expect(JSON.parse(merged)).toEqual({ team: 'dev', emoji: '🙂' })
   })
 })

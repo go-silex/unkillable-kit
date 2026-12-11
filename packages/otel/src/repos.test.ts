@@ -1,7 +1,16 @@
-import { createMigratedSqliteD1 } from '@kit/db/testing'
-import Database from 'better-sqlite3'
-import { describe, expect, it, onTestFinished } from 'vitest'
-import { parseOtlpLogsRequest, parseOtlpMetricsRequest } from './otlp-parser'
+import { encodeListCursor } from '@kit/core'
+import { describe, expect, it } from 'vitest'
+import {
+  createOtelTestDb,
+  logsRequest,
+  metricsRequest,
+  nanos,
+  ORG_A,
+  ORG_B,
+  str,
+} from './otel.fixture'
+import { parseOtlpMetricsRequest } from './otlp-metrics'
+import { parseOtlpLogsRequest } from './otlp-parser'
 import {
   authenticateOtelIngestKey,
   createOtelIngestKey,
@@ -11,269 +20,216 @@ import {
   insertOtelMetrics,
   listOtelEvents,
   listOtelIngestKeys,
-  listOtelMetrics,
   purgeExpiredTelemetry,
   revokeOtelIngestKey,
   upsertOtelOrgSettings,
 } from './repos'
+import type { OtlpKeyValueInput } from './sanitize'
 
 const T0 = Date.UTC(2026, 11, 10, 10, 0, 0)
+const DAY = 86_400_000
 
-describe('@kit/otel repositories (D1 / SQLite)', () => {
-  it('manages org-scoped ingest keys with rotation overlap, revocation, and cross-org isolation', async () => {
-    const { d1 } = createMigratedSqliteD1(new Database(':memory:'), onTestFinished)
+describe('@kit/otel ingest keys and settings', () => {
+  it('authenticates active-org keys with rotation overlap, throttled use and scoped revocation', async () => {
+    const d1 = await createOtelTestDb({
+      [ORG_A]: 'active',
+      [ORG_B]: 'active',
+      'org-s': 'suspended',
+    })
+    const k1 = await createOtelIngestKey(d1, { orgId: ORG_A, name: 'primary', nowMs: T0 })
+    const k2 = await createOtelIngestKey(d1, { orgId: ORG_A, name: 'rotation', nowMs: T0 + 1 })
+    const kB = await createOtelIngestKey(d1, { orgId: ORG_B, name: 'other', nowMs: T0 + 2 })
+    const kS = await createOtelIngestKey(d1, { orgId: 'org-s', name: 'suspended', nowMs: T0 })
+    const kGhost = await createOtelIngestKey(d1, { orgId: 'org-ghost', name: 'no org', nowMs: T0 })
 
-    const k1 = await createOtelIngestKey(d1, {
-      orgId: 'org-a',
-      name: 'Workstations primary',
-      createdByUserId: 'user-1',
-      nowMs: T0,
-    })
-    const k2 = await createOtelIngestKey(d1, {
-      orgId: 'org-a',
-      name: 'Workstations rotation',
-      nowMs: T0 + 1000,
-    })
-    const kB = await createOtelIngestKey(d1, {
-      orgId: 'org-b',
-      name: 'Other org key',
-      nowMs: T0 + 2000,
-    })
-
-    // Both keys for org-a authenticate simultaneously during rotation
+    const lastUsed = async () =>
+      (await listOtelIngestKeys(d1, ORG_A)).find((k) => k.id === k1.key.id)?.lastUsedAt
     expect(await authenticateOtelIngestKey(d1, k1.plaintextKey, T0 + 5000)).toEqual({
       keyId: k1.key.id,
-      orgId: 'org-a',
+      orgId: ORG_A,
     })
-    expect(await authenticateOtelIngestKey(d1, k2.plaintextKey, T0 + 5000)).toEqual({
-      keyId: k2.key.id,
-      orgId: 'org-a',
-    })
-
-    // last_used_at updates and throttles within 60s
-    const afterFirstUse = await listOtelIngestKeys(d1, 'org-a')
-    expect(afterFirstUse).toHaveLength(2)
-    expect(afterFirstUse.find((k) => k.id === k1.key.id)?.lastUsedAt).toBe(T0 + 5000)
-
+    expect((await authenticateOtelIngestKey(d1, k2.plaintextKey, T0 + 5000))?.orgId).toBe(ORG_A)
+    expect(await lastUsed()).toBe(T0 + 5000)
     await authenticateOtelIngestKey(d1, k1.plaintextKey, T0 + 10_000)
-    const afterThrottledUse = await listOtelIngestKeys(d1, 'org-a')
-    expect(afterThrottledUse.find((k) => k.id === k1.key.id)?.lastUsedAt).toBe(T0 + 5000)
-
+    expect(await lastUsed()).toBe(T0 + 5000)
     await authenticateOtelIngestKey(d1, k1.plaintextKey, T0 + 70_000)
-    const afterFreshUse = await listOtelIngestKeys(d1, 'org-a')
-    expect(afterFreshUse.find((k) => k.id === k1.key.id)?.lastUsedAt).toBe(T0 + 70_000)
+    expect(await lastUsed()).toBe(T0 + 70_000)
 
-    // Cross-org revocation is refused cleanly
-    expect(
-      await revokeOtelIngestKey(d1, { orgId: 'org-a', keyId: kB.key.id, nowMs: T0 + 80_000 }),
-    ).toBe(false)
-    expect((await authenticateOtelIngestKey(d1, kB.plaintextKey, T0 + 81_000))?.orgId).toBe('org-b')
+    expect(await authenticateOtelIngestKey(d1, kS.plaintextKey, T0)).toBeNull()
+    expect(await authenticateOtelIngestKey(d1, kGhost.plaintextKey, T0)).toBeNull()
+    expect(await authenticateOtelIngestKey(d1, `sk_${'a'.repeat(48)}`, T0)).toBeNull()
 
-    // Same-org revocation immediately invalidates the key
-    expect(
-      await revokeOtelIngestKey(d1, { orgId: 'org-a', keyId: k1.key.id, nowMs: T0 + 80_000 }),
-    ).toBe(true)
-    expect(await authenticateOtelIngestKey(d1, k1.plaintextKey, T0 + 81_000)).toBeNull()
-    expect((await authenticateOtelIngestKey(d1, k2.plaintextKey, T0 + 81_000))?.orgId).toBe('org-a')
-
-    // @kit/auth sk_ key is never accepted
-    expect(await authenticateOtelIngestKey(d1, `sk_${'a'.repeat(48)}`, T0 + 82_000)).toBeNull()
+    expect(await revokeOtelIngestKey(d1, { orgId: ORG_A, keyId: kB.key.id })).toBe(false)
+    expect((await authenticateOtelIngestKey(d1, kB.plaintextKey, T0))?.orgId).toBe(ORG_B)
+    expect(await revokeOtelIngestKey(d1, { orgId: ORG_A, keyId: k1.key.id })).toBe(true)
+    expect(await authenticateOtelIngestKey(d1, k1.plaintextKey, T0 + 200_000)).toBeNull()
+    expect((await authenticateOtelIngestKey(d1, k2.plaintextKey, T0))?.orgId).toBe(ORG_A)
   })
 
-  it('stores and validates per-org privacy and retention settings', async () => {
-    const { d1 } = createMigratedSqliteD1(new Database(':memory:'), onTestFinished)
-
-    const defaults = await getOtelOrgSettings(d1, 'org-a')
-    expect(defaults).toEqual({
-      orgId: 'org-a',
+  it('applies partial settings updates without overwriting fields the caller omitted', async () => {
+    const d1 = await createOtelTestDb()
+    expect(await getOtelOrgSettings(d1, ORG_A)).toEqual({
+      orgId: ORG_A,
       captureContent: false,
       retentionDays: 90,
       updatedAt: 0,
     })
-
-    const updated = await upsertOtelOrgSettings(d1, {
-      orgId: 'org-a',
-      captureContent: true,
+    await upsertOtelOrgSettings(d1, { orgId: ORG_A, captureContent: true, nowMs: T0 })
+    await upsertOtelOrgSettings(d1, { orgId: ORG_A, captureContent: false, nowMs: T0 + 1 })
+    const retentionOnly = await upsertOtelOrgSettings(d1, {
+      orgId: ORG_A,
       retentionDays: 30,
-      nowMs: T0,
+      nowMs: T0 + 2,
     })
-    expect(updated).toEqual({
-      orgId: 'org-a',
-      captureContent: true,
+    expect(retentionOnly).toEqual({
+      orgId: ORG_A,
+      captureContent: false,
       retentionDays: 30,
-      updatedAt: T0,
+      updatedAt: T0 + 2,
     })
-    expect(await getOtelOrgSettings(d1, 'org-a')).toEqual(updated)
+    expect(await getOtelOrgSettings(d1, ORG_A)).toEqual(retentionOnly)
+    for (const retentionDays of [0, 3651, 1.5]) {
+      await expect(upsertOtelOrgSettings(d1, { orgId: ORG_A, retentionDays })).rejects.toThrow(
+        /retentionDays/,
+      )
+    }
+  })
+})
 
-    await expect(upsertOtelOrgSettings(d1, { orgId: 'org-a', retentionDays: 0 })).rejects.toThrow(
-      /retentionDays/,
-    )
-    await expect(
-      upsertOtelOrgSettings(d1, { orgId: 'org-a', retentionDays: 5000 }),
-    ).rejects.toThrow(/retentionDays/)
+describe('@kit/otel telemetry storage and queries', () => {
+  const log = (idx: number, skill: string, extra: OtlpKeyValueInput[] = []) => ({
+    timeUnixNano: nanos(T0 + idx * 60_000),
+    attributes: [
+      str('event.name', 'tool_result'),
+      str('user.email', idx % 2 === 0 ? 'alice@test' : 'bob@test'),
+      str('session.id', `sess-${idx % 3}`),
+      str('tool_name', idx % 4 === 0 ? 'Bash' : 'Skill'),
+      str('tool_parameters.skill_name', skill),
+      { key: 'duration_ms', value: { intValue: 100 + idx * 10 } },
+      { key: 'cost_usd', value: { doubleValue: 0.01 } },
+      { key: 'input_tokens', value: { intValue: 500 } },
+      ...extra,
+    ],
   })
 
-  it('chunks large D1 inserts, isolates orgs, paginates with cursors, summarizes, and purges', async () => {
-    const { d1 } = createMigratedSqliteD1(new Database(':memory:'), onTestFinished, {
-      onBind: (count) => expect(count).toBeLessThanOrEqual(100),
+  it('stores atomically per key, isolates orgs, paginates, summarizes and purges in bounds', async () => {
+    const d1 = await createOtelTestDb()
+    const keyA = await createOtelIngestKey(d1, { orgId: ORG_A, name: 'a', nowMs: T0 })
+    const keyB = await createOtelIngestKey(d1, { orgId: ORG_B, name: 'b', nowMs: T0 })
+    const authA = { keyId: keyA.key.id, orgId: ORG_A }
+    const records = [
+      log(0, 'brief'),
+      log(1, 'brief', [str('success', 'false'), str('error_type', 'tool_error')]),
+      log(2, 'upload'),
+      log(3, 'brief', [str('error', 'overloaded')]),
+      log(4, 'upload'),
+      log(5, 'cr'),
+    ]
+    const parsedA = parseOtlpLogsRequest(logsRequest(records), {
+      orgId: ORG_A,
+      receivedAt: T0,
+      captureContent: false,
     })
+    expect(await insertOtelEvents(d1, authA, parsedA.events)).toBe(6)
+    expect(await insertOtelEvents(d1, authA, [])).toBe(0)
+    // The tenant comes from the key, never from the rows.
+    const copyForB = parsedA.events
+      .slice(0, 1)
+      .map((e) => ({ ...e, id: `ev_${crypto.randomUUID()}` }))
+    expect(await insertOtelEvents(d1, { keyId: keyB.key.id, orgId: ORG_B }, copyForB)).toBe(1)
 
-    const makeLog = (idx: number, skill: string, err = false) => ({
-      timeUnixNano: String(BigInt(T0 + idx * 60_000) * 1_000_000n),
-      attributes: [
-        { key: 'event.name', value: { stringValue: 'tool_result' } },
-        { key: 'user.email', value: { stringValue: idx % 2 === 0 ? 'alice@test' : 'bob@test' } },
-        { key: 'session.id', value: { stringValue: `sess-${idx % 3}` } },
-        { key: 'tool_name', value: { stringValue: 'Skill' } },
-        { key: 'tool_parameters.skill_name', value: { stringValue: skill } },
-        { key: 'success', value: { boolValue: !err } },
-        { key: 'duration_ms', value: { intValue: 100 + idx * 10 } },
-        { key: 'cost_usd', value: { doubleValue: 0.01 } },
-        { key: 'input_tokens', value: { intValue: 500 } },
-        { key: 'output_tokens', value: { intValue: 100 } },
-        ...(err ? [{ key: 'error_type', value: { stringValue: 'tool_error' } }] : []),
-      ],
-    })
+    const pages = []
+    let cursor: string | undefined
+    do {
+      const page = await listOtelEvents(d1, { orgId: ORG_A, limit: 4, cursor })
+      pages.push(page.items)
+      cursor = page.nextCursor ?? undefined
+    } while (cursor)
+    expect(pages.map((p) => p.length)).toEqual([4, 2])
+    expect(new Set(pages.flat().map((e) => e.id)).size).toBe(6)
+    expect((await listOtelEvents(d1, { orgId: ORG_B })).items).toHaveLength(1)
 
-    // 8 events > EVENTS_INSERT_CHUNK (3) to exercise multi-chunk inserts
-    const orgAParsed = parseOtlpLogsRequest(
-      {
-        resourceLogs: [
-          {
-            scopeLogs: [
-              {
-                logRecords: [
-                  makeLog(0, 'brief'),
-                  makeLog(1, 'brief', true),
-                  makeLog(2, 'upload-creas'),
-                  makeLog(3, 'brief'),
-                  makeLog(4, 'upload-creas'),
-                  makeLog(5, 'brief'),
-                  makeLog(6, 'cr'),
-                  makeLog(7, 'brief'),
-                ],
-              },
-            ],
-          },
-        ],
-      },
-      { orgId: 'org-a', receivedAt: T0, captureContent: false },
-    )
-    const orgBParsed = parseOtlpLogsRequest(
-      {
-        resourceLogs: [{ scopeLogs: [{ logRecords: [makeLog(0, 'secret-org-b-skill')] }] }],
-      },
-      { orgId: 'org-b', receivedAt: T0, captureContent: false },
-    )
-
-    expect(await insertOtelEvents(d1, orgAParsed.events)).toBe(8)
-    expect(await insertOtelEvents(d1, orgBParsed.events)).toBe(1)
-
-    // Cursor pagination over org-a never leaks org-b
-    const page1 = await listOtelEvents(d1, { orgId: 'org-a', limit: 3 })
-    expect(page1.items).toHaveLength(3)
-    expect(page1.nextCursor).toBeTruthy()
-    expect(page1.items.every((e) => e.orgId === 'org-a')).toBe(true)
-
-    const page2 = await listOtelEvents(d1, {
-      orgId: 'org-a',
-      limit: 3,
-      cursor: page1.nextCursor ?? undefined,
-    })
-    expect(page2.items).toHaveLength(3)
-    const page3 = await listOtelEvents(d1, {
-      orgId: 'org-a',
-      limit: 3,
-      cursor: page2.nextCursor ?? undefined,
-    })
-    expect(page3.items).toHaveLength(2)
-    expect(page3.nextCursor).toBeNull()
-
-    const allIds = new Set([
-      ...page1.items.map((e) => e.id),
-      ...page2.items.map((e) => e.id),
-      ...page3.items.map((e) => e.id),
+    const summary = await getOtelSummary(d1, { orgId: ORG_A, fromMs: T0 - 1, toMs: T0 + DAY })
+    expect(summary.totals).toMatchObject({ events: 6, errors: 2, users: 2, sessions: 3 })
+    expect(summary.totals.costUsd).toBeCloseTo(0.06)
+    expect(summary.topSkills[0]).toMatchObject({ name: 'brief', count: 3, errorCount: 2 })
+    expect(summary.topTools).toEqual([
+      { toolName: 'Skill', count: 4, errorCount: 2, avgDurationMs: 128 },
+      { toolName: 'Bash', count: 2, errorCount: 0, avgDurationMs: 120 },
     ])
-    expect(allIds.size).toBe(8)
+    expect(summary.daily).toEqual([
+      expect.objectContaining({ day: '2026-12-10', eventCount: 6, errorCount: 2 }),
+    ])
 
-    // Filter by skill & success
-    const failedBriefs = await listOtelEvents(d1, {
-      orgId: 'org-a',
-      skillName: 'brief',
-      success: false,
+    const metrics = parseOtlpMetricsRequest(
+      metricsRequest([{ name: 'tokens', sum: { dataPoints: [{ asInt: 1 }, { asInt: 2 }] } }]),
+      { orgId: ORG_A, receivedAt: T0 + DAY, captureContent: false },
+    ).metrics
+    expect(await insertOtelMetrics(d1, authA, metrics)).toBe(2)
+
+    await upsertOtelOrgSettings(d1, { orgId: ORG_A, retentionDays: 1, nowMs: T0 })
+    // Events were received at T0, metrics at T0 + 1 day: the cutoff is strict.
+    expect(await purgeExpiredTelemetry(d1, { orgId: ORG_A, nowMs: T0 + DAY, limit: 4 })).toEqual({
+      deletedEvents: 0,
+      deletedMetrics: 0,
+      hasMore: false,
     })
-    expect(failedBriefs.items).toHaveLength(1)
-    expect(failedBriefs.items[0]?.errorType).toBe('tool_error')
-
-    // Invalid cursor fails cleanly
-    await expect(listOtelEvents(d1, { orgId: 'org-a', cursor: 'not-valid!' })).rejects.toThrow(
-      /Invalid cursor/,
-    )
-
-    // Summary aggregation isolates org-a from org-b
-    const summary = await getOtelSummary(d1, {
-      orgId: 'org-a',
-      fromMs: T0 - 1000,
-      toMs: T0 + 10_000_000,
+    expect(
+      await purgeExpiredTelemetry(d1, { orgId: ORG_A, nowMs: T0 + DAY + 1, limit: 4 }),
+    ).toEqual({
+      deletedEvents: 4,
+      deletedMetrics: 0,
+      hasMore: true,
     })
-    expect(summary.totals.events).toBe(8)
-    expect(summary.totals.errors).toBe(1)
-    expect(summary.totals.users).toBe(2)
-    expect(summary.totals.sessions).toBe(3)
-    expect(summary.totals.costUsd).toBeCloseTo(0.08)
-    expect(summary.topSkills[0]?.name).toBe('brief')
-    expect(summary.topSkills[0]?.count).toBe(5)
-    expect(summary.topSkills[0]?.errorCount).toBe(1)
-    expect(summary.topSkills.some((s) => s.name === 'secret-org-b-skill')).toBe(false)
-    expect(summary.daily).toHaveLength(1)
-    expect(summary.daily[0]?.day).toBe('2026-12-10')
-
-    // Metrics chunked insert (9 points > METRICS_INSERT_CHUNK = 7) & list
-    const mParsed = parseOtlpMetricsRequest(
-      {
-        resourceMetrics: [
-          {
-            scopeMetrics: [
-              {
-                metrics: [
-                  {
-                    name: 'claude_code.token.usage',
-                    sum: {
-                      dataPoints: Array.from({ length: 9 }, (_, i) => ({
-                        timeUnixNano: String(BigInt(T0 + i * 1000) * 1_000_000n),
-                        asInt: 100 + i,
-                      })),
-                    },
-                  },
-                ],
-              },
-            ],
-          },
-        ],
-      },
-      { orgId: 'org-a', receivedAt: T0, captureContent: false },
-    )
-    expect(await insertOtelMetrics(d1, mParsed.metrics)).toBe(9)
-    const mPage1 = await listOtelMetrics(d1, { orgId: 'org-a', limit: 5 })
-    expect(mPage1.items).toHaveLength(5)
-    expect(mPage1.nextCursor).toBeTruthy()
-    const mPage2 = await listOtelMetrics(d1, {
-      orgId: 'org-a',
-      limit: 5,
-      cursor: mPage1.nextCursor ?? undefined,
+    // Global purge applies each org's own retention: org-b keeps the 90-day default.
+    expect(await purgeExpiredTelemetry(d1, { nowMs: T0 + 2 * DAY + 1 })).toEqual({
+      deletedEvents: 2,
+      deletedMetrics: 2,
+      hasMore: false,
     })
-    expect(mPage2.items).toHaveLength(4)
-    expect(mPage2.nextCursor).toBeNull()
+    expect((await listOtelEvents(d1, { orgId: ORG_B })).items).toHaveLength(1)
+  })
 
-    // Retention purge deletes expired rows only for org-a, leaving org-b untouched
-    await upsertOtelOrgSettings(d1, { orgId: 'org-a', retentionDays: 7, nowMs: T0 })
-    const purged = await purgeExpiredTelemetry(d1, {
-      orgId: 'org-a',
-      nowMs: T0 + 8 * 86_400_000,
+  it('stores nothing once the key is revoked, and pages through equal timestamps', async () => {
+    const d1 = await createOtelTestDb()
+    const key = await createOtelIngestKey(d1, { orgId: ORG_A, name: 'a', nowMs: T0 })
+    const auth = { keyId: key.key.id, orgId: ORG_A }
+    const sameTime = { timeUnixNano: nanos(T0), attributes: [str('event.name', 'tick')] }
+    const { events } = parseOtlpLogsRequest(logsRequest([sameTime, sameTime, sameTime]), {
+      orgId: ORG_A,
+      receivedAt: T0,
+      captureContent: false,
     })
-    expect(purged).toEqual({ deletedEvents: 8, deletedMetrics: 9 })
+    expect(await insertOtelEvents(d1, auth, events)).toBe(3)
 
-    const orgBStillThere = await listOtelEvents(d1, { orgId: 'org-b' })
-    expect(orgBStillThere.items).toHaveLength(1)
+    const seen: string[] = []
+    let cursor: string | undefined
+    do {
+      const page = await listOtelEvents(d1, { orgId: ORG_A, limit: 1, cursor })
+      seen.push(...page.items.map((e) => e.id))
+      cursor = page.nextCursor ?? undefined
+    } while (cursor)
+    expect(new Set(seen).size).toBe(3)
+
+    await revokeOtelIngestKey(d1, { orgId: ORG_A, keyId: key.key.id })
+    expect(
+      await insertOtelEvents(
+        d1,
+        auth,
+        events.map((e) => ({ ...e, id: `${e.id}0` })),
+      ),
+    ).toBe(0)
+    expect((await listOtelEvents(d1, { orgId: ORG_A })).items).toHaveLength(3)
+
+    for (const bad of [
+      'not-valid!',
+      encodeListCursor({ ts: 'bad', id: 123 }),
+      encodeListCursor({ ts: T0, id: 'mt_00000000-0000-0000-0000-000000000000' }),
+      encodeListCursor({ ts: T0, id: seen[0] ?? '', extra: 1 }),
+    ]) {
+      await expect(listOtelEvents(d1, { orgId: ORG_A, cursor: bad })).rejects.toThrow(
+        /Invalid cursor/,
+      )
+    }
   })
 })

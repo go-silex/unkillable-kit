@@ -1,0 +1,120 @@
+import { describe, expect, it } from 'vitest'
+import { metricsRequest, str } from './otel.fixture'
+import { parseOtlpMetricsRequest } from './otlp-metrics'
+
+const RECEIVED_AT = Date.UTC(2026, 11, 11, 12, 0, 0)
+const options = { orgId: 'org-a', receivedAt: RECEIVED_AT, captureContent: false }
+
+describe('OTLP/HTTP JSON metrics parser', () => {
+  it('stores sums with temporality and monotonicity, and gauges with exact integers', () => {
+    const { metrics, rejectedCount } = parseOtlpMetricsRequest(
+      metricsRequest([
+        {
+          name: 'claude_code.cost.usage',
+          unit: 'USD',
+          sum: {
+            aggregationTemporality: 1,
+            isMonotonic: true,
+            dataPoints: [
+              {
+                startTimeUnixNano: '1765454340000000000',
+                timeUnixNano: '1765454400000000000',
+                asDouble: 0.15,
+                attributes: [str('model', 'sonnet')],
+              },
+            ],
+          },
+        },
+        {
+          name: 'claude_code.token.usage',
+          sum: {
+            aggregationTemporality: 'AGGREGATION_TEMPORALITY_CUMULATIVE',
+            dataPoints: [{ asInt: '1200' }],
+          },
+        },
+        { name: 'active.sessions', gauge: { dataPoints: [{ asInt: 3 }] } },
+      ]),
+      options,
+    )
+
+    expect(rejectedCount).toBe(0)
+    expect(metrics).toMatchObject([
+      {
+        metricType: 'sum',
+        temporality: 'delta',
+        isMonotonic: 1,
+        startAt: 1765454340000,
+        recordedAt: 1765454400000,
+        value: 0.15,
+        pointCount: null,
+        model: 'sonnet',
+      },
+      { metricType: 'sum', temporality: 'cumulative', isMonotonic: 0, value: 1200 },
+      {
+        metricType: 'gauge',
+        temporality: null,
+        isMonotonic: null,
+        value: 3,
+        recordedAt: RECEIVED_AT,
+        startAt: null,
+      },
+    ])
+  })
+
+  it('keeps sum and observation count apart for histograms and summaries', () => {
+    const { metrics, rejectedCount } = parseOtlpMetricsRequest(
+      metricsRequest([
+        {
+          name: 'turn.latency',
+          unit: 'ms',
+          histogram: {
+            aggregationTemporality: 2,
+            dataPoints: [{ sum: 1200, count: '4' }, { count: '5' }, {}],
+          },
+        },
+        {
+          name: 'latency.exp',
+          exponentialHistogram: { aggregationTemporality: 1, dataPoints: [{ sum: 9, count: 3 }] },
+        },
+        { name: 'latency.summary', summary: { dataPoints: [{ count: '2' }] } },
+      ]),
+      options,
+    )
+
+    expect(rejectedCount).toBe(0)
+    expect(metrics.map((m) => [m.metricType, m.value, m.pointCount, m.temporality])).toEqual([
+      ['histogram', 1200, 4, 'cumulative'],
+      ['histogram', null, 5, 'cumulative'],
+      ['histogram', null, 0, 'cumulative'],
+      ['exponential_histogram', 9, 3, 'delta'],
+      ['summary', 0, 2, null],
+    ])
+  })
+
+  it('reports invalid points, unsupported metric data and points over the batch cap', () => {
+    const { metrics, rejectedCount } = parseOtlpMetricsRequest(
+      metricsRequest([
+        {
+          name: 'm.sum',
+          sum: {
+            dataPoints: [
+              { asInt: '9007199254740993' },
+              { asInt: '' },
+              {},
+              { asDouble: 1 },
+              { asDouble: 2 },
+              { asDouble: 3 },
+            ],
+          },
+        },
+        { name: 'm.hist', histogram: { dataPoints: [{ count: '-1' }] } },
+        { name: 'm.future', somethingNew: { dataPoints: [{ asDouble: 1 }] } },
+      ]),
+      { ...options, maxBatchRecords: 2 },
+    )
+
+    expect(metrics.map((m) => m.value)).toEqual([1, 2])
+    expect(rejectedCount).toBe(6)
+    expect(parseOtlpMetricsRequest({}, options)).toEqual({ metrics: [], rejectedCount: 0 })
+  })
+})

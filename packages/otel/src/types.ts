@@ -7,8 +7,14 @@ export const DEFAULT_MAX_BODY_BYTES = 512 * 1024
 export const DEFAULT_MAX_BATCH_RECORDS = 500
 export const DEFAULT_MAX_STRING_CHARS = 2048
 export const DEFAULT_MAX_ATTRIBUTES_BYTES = 16_384
+export const DEFAULT_PURGE_LIMIT = 5000
+export const MAX_PURGE_LIMIT = 50_000
+/** Upper bound for stored token counters, so summary sums stay exact and cannot overflow. */
+export const MAX_TOKEN_COUNT = 1_000_000_000_000
 
-export type OtelMetricType = 'sum' | 'gauge' | 'histogram'
+export type OtelMetricType = 'sum' | 'gauge' | 'histogram' | 'exponential_histogram' | 'summary'
+
+export type OtelAggregationTemporality = 'delta' | 'cumulative'
 
 export interface OtelOrgSettings {
   orgId: string
@@ -81,20 +87,28 @@ export interface NewOtelMetricRow {
   id: string
   orgId: string
   recordedAt: number
+  /** Start of the aggregation window for cumulative or delta points, when the exporter sends it. */
+  startAt: number | null
   receivedAt: number
   serviceName: string | null
   serviceVersion: string | null
   metricName: string
   metricUnit: string | null
   metricType: OtelMetricType
-  value: number
+  temporality: OtelAggregationTemporality | null
+  isMonotonic: number | null
+  /** Sum and gauge: the point value. Histogram family and summary: the sum of observations. */
+  value: number | null
+  /** Histogram family and summary: the number of observations. */
+  pointCount: number | null
   userEmail: string | null
   sessionId: string | null
   model: string | null
   attributesJson: string
 }
 
-export interface OtelMetricRecord extends Omit<NewOtelMetricRow, 'attributesJson'> {
+export interface OtelMetricRecord extends Omit<NewOtelMetricRow, 'isMonotonic' | 'attributesJson'> {
+  isMonotonic: boolean | null
   attributes: Record<string, unknown>
 }
 
@@ -143,6 +157,13 @@ export interface OtelSkillStat {
   avgDurationMs: number | null
 }
 
+export interface OtelToolStat {
+  toolName: string
+  count: number
+  errorCount: number
+  avgDurationMs: number | null
+}
+
 export interface OtelUserStat {
   userEmail: string
   eventCount: number
@@ -176,13 +197,24 @@ export interface OtelSummary {
     cacheReadTokens: number
   }
   topSkills: OtelSkillStat[]
+  topTools: OtelToolStat[]
   topUsers: OtelUserStat[]
   daily: OtelDailyPoint[]
+}
+
+export interface OtelPurgeQuery {
+  /** Purge one Organization; omitted purges every Organization that has issued an ingest key. */
+  orgId?: string
+  nowMs?: number
+  /** Maximum rows deleted per table in this call (default 5000, at most 50000). */
+  limit?: number
 }
 
 export interface OtelPurgeResult {
   deletedEvents: number
   deletedMetrics: number
+  /** True when a table reached `limit`; call again to continue. */
+  hasMore: boolean
 }
 
 export interface OtlpStatusResponse {

@@ -1,6 +1,7 @@
+import { baOrganization } from '@kit/auth/schema'
 import { AppError } from '@kit/core'
 import { createDb, type KitD1Database } from '@kit/db'
-import { and, desc, eq, isNull } from 'drizzle-orm'
+import { and, desc, eq, isNull, lte, or } from 'drizzle-orm'
 import { otelDrizzleSchema, otelIngestKeys, otelOrgSettings } from '../drizzle-schema'
 import {
   generateOtelIngestKey,
@@ -22,7 +23,7 @@ import {
 
 const LAST_USED_THROTTLE_MS = 60_000
 
-function assertOrgId(orgId: string): string {
+export function assertOrgId(orgId: string): string {
   const cleaned = orgId.trim()
   if (!cleaned || cleaned.includes('\0') || cleaned.length > 256) {
     throw AppError.validation('Invalid organization id')
@@ -30,26 +31,15 @@ function assertOrgId(orgId: string): string {
   return cleaned
 }
 
-function toKeyRecord(row: {
-  id: string
-  orgId: string
-  name: string
-  keyPrefix: string
-  createdByUserId: string | null
-  createdAt: number
-  lastUsedAt: number | null
-  revokedAt: number | null
-}): OtelIngestKeyRecord {
-  return {
-    id: row.id,
-    orgId: row.orgId,
-    name: row.name,
-    keyPrefix: row.keyPrefix,
-    createdByUserId: row.createdByUserId,
-    createdAt: row.createdAt,
-    lastUsedAt: row.lastUsedAt,
-    revokedAt: row.revokedAt,
-  }
+const keyRecordColumns = {
+  id: otelIngestKeys.id,
+  orgId: otelIngestKeys.orgId,
+  name: otelIngestKeys.name,
+  keyPrefix: otelIngestKeys.keyPrefix,
+  createdByUserId: otelIngestKeys.createdByUserId,
+  createdAt: otelIngestKeys.createdAt,
+  lastUsedAt: otelIngestKeys.lastUsedAt,
+  revokedAt: otelIngestKeys.revokedAt,
 }
 
 export interface CreateOtelIngestKeyInput {
@@ -68,39 +58,22 @@ export async function createOtelIngestKey(
   const name = cleanBoundedString(input.name.trim(), 128)
   if (!name) throw AppError.validation('Ingest key name is required')
 
-  const nowMs = Math.trunc(input.nowMs ?? Date.now())
   const plaintextKey = generateOtelIngestKey()
-  const keyPrefix = otelIngestKeyPrefix(plaintextKey)
-  const keyHash = await hashOtelIngestKey(plaintextKey)
-  const id = `key_${crypto.randomUUID()}`
-  const createdByUserId = input.createdByUserId?.trim() || null
-
-  const db = createDb(d1, otelDrizzleSchema)
-  await db.insert(otelIngestKeys).values({
-    id,
+  const key: OtelIngestKeyRecord = {
+    id: `key_${crypto.randomUUID()}`,
     orgId,
     name,
-    keyPrefix,
-    keyHash,
-    createdByUserId,
-    createdAt: nowMs,
+    keyPrefix: otelIngestKeyPrefix(plaintextKey),
+    createdByUserId: input.createdByUserId?.trim() || null,
+    createdAt: Math.trunc(input.nowMs ?? Date.now()),
     lastUsedAt: null,
     revokedAt: null,
-  })
-
-  return {
-    key: {
-      id,
-      orgId,
-      name,
-      keyPrefix,
-      createdByUserId,
-      createdAt: nowMs,
-      lastUsedAt: null,
-      revokedAt: null,
-    },
-    plaintextKey,
   }
+  const keyHash = await hashOtelIngestKey(plaintextKey)
+  await createDb(d1, otelDrizzleSchema)
+    .insert(otelIngestKeys)
+    .values({ ...key, keyHash })
+  return { key, plaintextKey }
 }
 
 /** List all ingest keys belonging to one Organization (hashes are never selected or returned). */
@@ -109,22 +82,11 @@ export async function listOtelIngestKeys(
   orgIdInput: string,
 ): Promise<OtelIngestKeyRecord[]> {
   const orgId = assertOrgId(orgIdInput)
-  const db = createDb(d1, otelDrizzleSchema)
-  const rows = await db
-    .select({
-      id: otelIngestKeys.id,
-      orgId: otelIngestKeys.orgId,
-      name: otelIngestKeys.name,
-      keyPrefix: otelIngestKeys.keyPrefix,
-      createdByUserId: otelIngestKeys.createdByUserId,
-      createdAt: otelIngestKeys.createdAt,
-      lastUsedAt: otelIngestKeys.lastUsedAt,
-      revokedAt: otelIngestKeys.revokedAt,
-    })
+  return createDb(d1, otelDrizzleSchema)
+    .select(keyRecordColumns)
     .from(otelIngestKeys)
     .where(eq(otelIngestKeys.orgId, orgId))
     .orderBy(desc(otelIngestKeys.createdAt))
-  return rows.map(toKeyRecord)
 }
 
 /** Revoke an active ingest key scoped strictly to its Organization. Returns true if revoked. */
@@ -135,12 +97,9 @@ export async function revokeOtelIngestKey(
   const orgId = assertOrgId(input.orgId)
   const keyId = input.keyId.trim()
   if (!keyId) throw AppError.validation('Ingest key id is required')
-  const nowMs = Math.trunc(input.nowMs ?? Date.now())
-
-  const db = createDb(d1, otelDrizzleSchema)
-  const updated = await db
+  const updated = await createDb(d1, otelDrizzleSchema)
     .update(otelIngestKeys)
-    .set({ revokedAt: nowMs })
+    .set({ revokedAt: Math.trunc(input.nowMs ?? Date.now()) })
     .where(
       and(
         eq(otelIngestKeys.id, keyId),
@@ -152,14 +111,16 @@ export async function revokeOtelIngestKey(
   return updated.length > 0
 }
 
-/** Verify a presented `otlp_` credential against active hashes using constant-time equality. */
+/**
+ * Verify a presented `otlp_` credential against active hashes using constant-time equality.
+ * Only keys of an existing Organization whose status is `active` authenticate.
+ */
 export async function authenticateOtelIngestKey(
   d1: KitD1Database,
   plaintextKey: string,
   nowMs = Date.now(),
 ): Promise<AuthenticatedIngestKey | null> {
   if (!hasOtelIngestKeyFormat(plaintextKey)) return null
-  const prefix = otelIngestKeyPrefix(plaintextKey)
   const db = createDb(d1, otelDrizzleSchema)
   const candidates = await db
     .select({
@@ -169,26 +130,53 @@ export async function authenticateOtelIngestKey(
       lastUsedAt: otelIngestKeys.lastUsedAt,
     })
     .from(otelIngestKeys)
-    .where(and(eq(otelIngestKeys.keyPrefix, prefix), isNull(otelIngestKeys.revokedAt)))
+    .innerJoin(baOrganization, eq(baOrganization.id, otelIngestKeys.orgId))
+    .where(
+      and(
+        eq(otelIngestKeys.keyPrefix, otelIngestKeyPrefix(plaintextKey)),
+        isNull(otelIngestKeys.revokedAt),
+        eq(baOrganization.status, 'active'),
+      ),
+    )
 
-  const matched = [] as typeof candidates
+  let hit: (typeof candidates)[number] | undefined
   for (const row of candidates) {
     if (await verifyOtelIngestKey(plaintextKey, row.keyHash)) {
-      matched.push(row)
+      hit = row
+      break
     }
   }
-  const hit = matched[0]
   if (!hit) return null
 
   const ts = Math.trunc(nowMs)
   if (hit.lastUsedAt === null || ts - hit.lastUsedAt >= LAST_USED_THROTTLE_MS) {
+    // The predicate re-checks the throttle so concurrent requests write at most once per window.
     await db
       .update(otelIngestKeys)
       .set({ lastUsedAt: ts })
-      .where(and(eq(otelIngestKeys.id, hit.id), eq(otelIngestKeys.orgId, hit.orgId)))
+      .where(
+        and(
+          eq(otelIngestKeys.id, hit.id),
+          eq(otelIngestKeys.orgId, hit.orgId),
+          isNull(otelIngestKeys.revokedAt),
+          or(
+            isNull(otelIngestKeys.lastUsedAt),
+            lte(otelIngestKeys.lastUsedAt, ts - LAST_USED_THROTTLE_MS),
+          ),
+        ),
+      )
   }
 
   return { keyId: hit.id, orgId: hit.orgId }
+}
+
+function toSettings(row: typeof otelOrgSettings.$inferSelect): OtelOrgSettings {
+  return {
+    orgId: row.orgId,
+    captureContent: row.captureContent === 1,
+    retentionDays: row.retentionDays,
+    updatedAt: row.updatedAt,
+  }
 }
 
 /** Read an Organization's telemetry privacy and retention settings (defaults when unconfigured). */
@@ -197,27 +185,14 @@ export async function getOtelOrgSettings(
   orgIdInput: string,
 ): Promise<OtelOrgSettings> {
   const orgId = assertOrgId(orgIdInput)
-  const db = createDb(d1, otelDrizzleSchema)
-  const rows = await db
+  const [row] = await createDb(d1, otelDrizzleSchema)
     .select()
     .from(otelOrgSettings)
     .where(eq(otelOrgSettings.orgId, orgId))
     .limit(1)
-  const row = rows[0]
-  if (!row) {
-    return {
-      orgId,
-      captureContent: false,
-      retentionDays: DEFAULT_RETENTION_DAYS,
-      updatedAt: 0,
-    }
-  }
-  return {
-    orgId: row.orgId,
-    captureContent: row.captureContent === 1,
-    retentionDays: row.retentionDays,
-    updatedAt: row.updatedAt,
-  }
+  return row
+    ? toSettings(row)
+    : { orgId, captureContent: false, retentionDays: DEFAULT_RETENTION_DAYS, updatedAt: 0 }
 }
 
 export interface UpsertOtelOrgSettingsInput {
@@ -227,44 +202,39 @@ export interface UpsertOtelOrgSettingsInput {
   nowMs?: number
 }
 
-/** Update privacy or retention settings for one Organization with strict bounds. */
+/**
+ * Update privacy or retention settings for one Organization in a single statement. Omitted
+ * fields keep their stored value at write time, so concurrent partial updates never undo each other.
+ */
 export async function upsertOtelOrgSettings(
   d1: KitD1Database,
   input: UpsertOtelOrgSettingsInput,
 ): Promise<OtelOrgSettings> {
   const orgId = assertOrgId(input.orgId)
-  const current = await getOtelOrgSettings(d1, orgId)
-  const captureContent = input.captureContent ?? current.captureContent
-  const retentionDays = input.retentionDays ?? current.retentionDays
-
+  const { captureContent, retentionDays } = input
   if (
-    !Number.isInteger(retentionDays) ||
-    retentionDays < MIN_RETENTION_DAYS ||
-    retentionDays > MAX_RETENTION_DAYS
+    retentionDays !== undefined &&
+    !(
+      Number.isInteger(retentionDays) &&
+      retentionDays >= MIN_RETENTION_DAYS &&
+      retentionDays <= MAX_RETENTION_DAYS
+    )
   ) {
     throw AppError.validation(
       `retentionDays must be an integer between ${MIN_RETENTION_DAYS} and ${MAX_RETENTION_DAYS}`,
     )
   }
 
-  const nowMs = Math.trunc(input.nowMs ?? Date.now())
-  const db = createDb(d1, otelDrizzleSchema)
-  await db
+  const changes = {
+    updatedAt: Math.trunc(input.nowMs ?? Date.now()),
+    ...(captureContent !== undefined && { captureContent: captureContent ? 1 : 0 }),
+    ...(retentionDays !== undefined && { retentionDays }),
+  }
+  const [row] = await createDb(d1, otelDrizzleSchema)
     .insert(otelOrgSettings)
-    .values({
-      orgId,
-      captureContent: captureContent ? 1 : 0,
-      retentionDays,
-      updatedAt: nowMs,
-    })
-    .onConflictDoUpdate({
-      target: otelOrgSettings.orgId,
-      set: {
-        captureContent: captureContent ? 1 : 0,
-        retentionDays,
-        updatedAt: nowMs,
-      },
-    })
-
-  return { orgId, captureContent, retentionDays, updatedAt: nowMs }
+    .values({ orgId, captureContent: 0, retentionDays: DEFAULT_RETENTION_DAYS, ...changes })
+    .onConflictDoUpdate({ target: otelOrgSettings.orgId, set: changes })
+    .returning()
+  if (!row) throw new Error('Telemetry settings upsert returned no row')
+  return toSettings(row)
 }

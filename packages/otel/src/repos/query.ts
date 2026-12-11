@@ -6,26 +6,35 @@ import {
   takeListPage,
 } from '@kit/core'
 import { createDb, type KitD1Database } from '@kit/db'
-import { and, desc, eq, gte, lt, lte, or, type SQL } from 'drizzle-orm'
+import { and, desc, eq, gte, lt, lte, or, type SQL, sql } from 'drizzle-orm'
 import {
   type OtelEventRow,
   type OtelMetricRow,
   otelDrizzleSchema,
   otelEvents,
+  otelIngestKeys,
   otelMetrics,
+  otelOrgSettings,
 } from '../drizzle-schema'
-import type {
-  ListOtelEventsQuery,
-  ListOtelMetricsQuery,
-  OtelEventRecord,
-  OtelEventsPage,
-  OtelMetricRecord,
-  OtelMetricsPage,
-  OtelPurgeResult,
+import {
+  DEFAULT_PURGE_LIMIT,
+  DEFAULT_RETENTION_DAYS,
+  type ListOtelEventsQuery,
+  type ListOtelMetricsQuery,
+  MAX_PURGE_LIMIT,
+  type OtelEventRecord,
+  type OtelEventsPage,
+  type OtelMetricRecord,
+  type OtelMetricsPage,
+  type OtelPurgeQuery,
+  type OtelPurgeResult,
 } from '../types'
-import { getOtelOrgSettings } from './keys'
+import { runChangesBatch } from './d1-batch'
+import { assertOrgId } from './keys'
 
 const DAY_MS = 86_400_000
+const EVENT_ID_RE = /^ev_[0-9a-f-]{36}$/
+const METRIC_ID_RE = /^mt_[0-9a-f-]{36}$/
 
 function parseAttributesJson(raw: string): Record<string, unknown> {
   try {
@@ -49,18 +58,25 @@ function toEventRecord(row: OtelEventRow): OtelEventRecord {
 }
 
 function toMetricRecord(row: OtelMetricRow): OtelMetricRecord {
-  const { attributesJson, ...rest } = row
+  const { isMonotonic, attributesJson, ...rest } = row
   return {
     ...rest,
+    isMonotonic: isMonotonic === null ? null : isMonotonic === 1,
     attributes: parseAttributesJson(attributesJson),
   }
 }
 
-function decodeTimeIdCursor(cursor: string): { ts: number; id: string } {
+/** ADR-0010 keyset: exactly `{ts, id}`, with an id from the listed table's own domain. */
+function decodeTimeIdCursor(cursor: string, idPattern: RegExp): { ts: number; id: string } {
   const keyset = decodeListCursor(cursor)
-  const ts = keyset.ts
-  const id = keyset.id
-  if (typeof ts !== 'number' || !isRepresentableEpochMs(ts) || typeof id !== 'string' || !id) {
+  const { ts, id } = keyset
+  if (
+    Object.keys(keyset).length !== 2 ||
+    typeof ts !== 'number' ||
+    !isRepresentableEpochMs(ts) ||
+    typeof id !== 'string' ||
+    !idPattern.test(id)
+  ) {
     throw AppError.validation('Invalid cursor')
   }
   return { ts, id }
@@ -71,8 +87,7 @@ export async function listOtelEvents(
   d1: KitD1Database,
   query: ListOtelEventsQuery,
 ): Promise<OtelEventsPage> {
-  const orgId = query.orgId.trim()
-  if (!orgId) throw AppError.validation('Invalid organization id')
+  const orgId = assertOrgId(query.orgId)
   const limit = clampListLimit(query.limit)
 
   const predicates: SQL[] = [eq(otelEvents.orgId, orgId)]
@@ -88,7 +103,7 @@ export async function listOtelEvents(
   if (query.success !== undefined) predicates.push(eq(otelEvents.success, query.success ? 1 : 0))
 
   if (query.cursor) {
-    const { ts, id } = decodeTimeIdCursor(query.cursor)
+    const { ts, id } = decodeTimeIdCursor(query.cursor, EVENT_ID_RE)
     const cursorCond = or(
       lt(otelEvents.observedAt, ts),
       and(eq(otelEvents.observedAt, ts), lt(otelEvents.id, id)),
@@ -96,16 +111,14 @@ export async function listOtelEvents(
     if (cursorCond) predicates.push(cursorCond)
   }
 
-  const db = createDb(d1, otelDrizzleSchema)
-  const rows = await db
+  const rows = await createDb(d1, otelDrizzleSchema)
     .select()
     .from(otelEvents)
     .where(and(...predicates))
     .orderBy(desc(otelEvents.observedAt), desc(otelEvents.id))
     .limit(limit + 1)
 
-  const records = rows.map(toEventRecord)
-  return takeListPage(records, limit, (row) => ({ ts: row.observedAt, id: row.id }))
+  return takeListPage(rows.map(toEventRecord), limit, (row) => ({ ts: row.observedAt, id: row.id }))
 }
 
 /** List normalized OTLP metrics for one Organization with ADR-0010 cursor pagination. */
@@ -113,8 +126,7 @@ export async function listOtelMetrics(
   d1: KitD1Database,
   query: ListOtelMetricsQuery,
 ): Promise<OtelMetricsPage> {
-  const orgId = query.orgId.trim()
-  if (!orgId) throw AppError.validation('Invalid organization id')
+  const orgId = assertOrgId(query.orgId)
   const limit = clampListLimit(query.limit)
 
   const predicates: SQL[] = [eq(otelMetrics.orgId, orgId)]
@@ -126,7 +138,7 @@ export async function listOtelMetrics(
   if (query.model) predicates.push(eq(otelMetrics.model, query.model))
 
   if (query.cursor) {
-    const { ts, id } = decodeTimeIdCursor(query.cursor)
+    const { ts, id } = decodeTimeIdCursor(query.cursor, METRIC_ID_RE)
     const cursorCond = or(
       lt(otelMetrics.recordedAt, ts),
       and(eq(otelMetrics.recordedAt, ts), lt(otelMetrics.id, id)),
@@ -134,42 +146,62 @@ export async function listOtelMetrics(
     if (cursorCond) predicates.push(cursorCond)
   }
 
-  const db = createDb(d1, otelDrizzleSchema)
-  const rows = await db
+  const rows = await createDb(d1, otelDrizzleSchema)
     .select()
     .from(otelMetrics)
     .where(and(...predicates))
     .orderBy(desc(otelMetrics.recordedAt), desc(otelMetrics.id))
     .limit(limit + 1)
 
-  const records = rows.map(toMetricRecord)
-  return takeListPage(records, limit, (row) => ({ ts: row.recordedAt, id: row.id }))
+  return takeListPage(rows.map(toMetricRecord), limit, (row) => ({
+    ts: row.recordedAt,
+    id: row.id,
+  }))
 }
 
-/** Purge expired events and metrics for one Organization using its configured retention window. */
+/** Delete at most `limit` rows received before each in-scope Organization's retention cutoff. */
+function purgeStatement(
+  table: typeof otelEvents | typeof otelMetrics,
+  orgScope: SQL,
+  nowMs: number,
+  limit: number,
+): SQL {
+  return sql`DELETE FROM ${table} WHERE rowid IN (
+    SELECT t.rowid FROM ${orgScope} AS o
+    JOIN ${table} AS t ON t.org_id = o.org_id
+    WHERE t.received_at < ${nowMs} - COALESCE(
+      (SELECT s.retention_days FROM ${otelOrgSettings} AS s WHERE s.org_id = o.org_id),
+      ${DEFAULT_RETENTION_DAYS}
+    ) * ${DAY_MS}
+    LIMIT ${limit})`
+}
+
+/**
+ * Purge expired events and metrics in one bounded transaction, using each Organization's
+ * retention window. With `orgId`, only that Organization; otherwise every Organization that has
+ * issued an ingest key (keys are revoked, never deleted, so telemetry always has one).
+ */
 export async function purgeExpiredTelemetry(
   d1: KitD1Database,
-  input: { orgId: string; nowMs?: number },
+  input: OtelPurgeQuery = {},
 ): Promise<OtelPurgeResult> {
-  const orgId = input.orgId.trim()
-  if (!orgId) throw AppError.validation('Invalid organization id')
-  const settings = await getOtelOrgSettings(d1, orgId)
+  const orgScope =
+    input.orgId === undefined
+      ? sql`(SELECT DISTINCT org_id FROM ${otelIngestKeys})`
+      : sql`(SELECT ${assertOrgId(input.orgId)} AS org_id)`
   const nowMs = Math.trunc(input.nowMs ?? Date.now())
-  const cutoffMs = Math.max(0, nowMs - settings.retentionDays * DAY_MS)
+  const limit = Math.min(
+    MAX_PURGE_LIMIT,
+    Math.max(1, Math.trunc(input.limit ?? DEFAULT_PURGE_LIMIT)),
+  )
 
-  const db = createDb(d1, otelDrizzleSchema)
-  const deletedEventsRows = await db
-    .delete(otelEvents)
-    .where(and(eq(otelEvents.orgId, orgId), lt(otelEvents.receivedAt, cutoffMs)))
-    .returning({ id: otelEvents.id })
-
-  const deletedMetricsRows = await db
-    .delete(otelMetrics)
-    .where(and(eq(otelMetrics.orgId, orgId), lt(otelMetrics.receivedAt, cutoffMs)))
-    .returning({ id: otelMetrics.id })
-
+  const [deletedEvents = 0, deletedMetrics = 0] = await runChangesBatch(d1, [
+    purgeStatement(otelEvents, orgScope, nowMs, limit),
+    purgeStatement(otelMetrics, orgScope, nowMs, limit),
+  ])
   return {
-    deletedEvents: deletedEventsRows.length,
-    deletedMetrics: deletedMetricsRows.length,
+    deletedEvents,
+    deletedMetrics,
+    hasMore: deletedEvents >= limit || deletedMetrics >= limit,
   }
 }

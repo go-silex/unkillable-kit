@@ -1,5 +1,6 @@
 import * as z from 'zod'
 import { cleanBoundedString, type OtlpAnyValueInput, type OtlpKeyValueInput } from './sanitize'
+import { MAX_TOKEN_COUNT, type OtelAggregationTemporality } from './types'
 
 const MAX_SAFE_EPOCH_MS = 9_007_199_254_740_991
 
@@ -20,75 +21,121 @@ const keyValueSchema: z.ZodType<OtlpKeyValueInput> = z.object({
   value: anyValueSchema.nullish(),
 })
 
-const resourceSchema = z.object({ attributes: z.array(keyValueSchema).nullish() }).nullish()
+const int64Schema = z.union([z.string(), z.number()]).nullish()
+const attributesSchema = z.array(keyValueSchema).nullish()
+const resourceSchema = z.object({ attributes: attributesSchema }).nullish()
 
 const logRecordSchema = z.object({
-  timeUnixNano: z.union([z.string(), z.number()]).nullish(),
-  observedTimeUnixNano: z.union([z.string(), z.number()]).nullish(),
+  timeUnixNano: int64Schema,
+  observedTimeUnixNano: int64Schema,
+  eventName: z.string().nullish(),
   severityText: z.string().nullish(),
   body: anyValueSchema.nullish(),
-  attributes: z.array(keyValueSchema).nullish(),
+  attributes: attributesSchema,
 })
 
 export type OtlpLogRecord = z.infer<typeof logRecordSchema>
 
+/** ProtoJSON omits empty repeated fields, so `{}` is a valid empty export request. */
 export const otlpLogsRequestSchema = z.object({
-  resourceLogs: z.array(
-    z.object({
-      resource: resourceSchema,
-      scopeLogs: z.array(z.object({ logRecords: z.array(logRecordSchema).nullish() })).nullish(),
-    }),
-  ),
+  resourceLogs: z
+    .array(
+      z.object({
+        resource: resourceSchema,
+        scopeLogs: z.array(z.object({ logRecords: z.array(logRecordSchema).nullish() })).nullish(),
+      }),
+    )
+    .nullish(),
 })
 
 const numberDataPointSchema = z.object({
-  timeUnixNano: z.union([z.string(), z.number()]).nullish(),
+  startTimeUnixNano: int64Schema,
+  timeUnixNano: int64Schema,
   asDouble: z.number().nullish(),
-  asInt: z.union([z.string(), z.number()]).nullish(),
-  attributes: z.array(keyValueSchema).nullish(),
+  asInt: int64Schema,
+  attributes: attributesSchema,
 })
 
-const histogramDataPointSchema = z.object({
-  timeUnixNano: z.union([z.string(), z.number()]).nullish(),
+export type OtlpNumberDataPoint = z.infer<typeof numberDataPointSchema>
+
+/** Histogram, exponential histogram and summary points: only `sum` and `count` are stored. */
+const distributionDataPointSchema = z.object({
+  startTimeUnixNano: int64Schema,
+  timeUnixNano: int64Schema,
   sum: z.number().nullish(),
-  count: z.union([z.string(), z.number()]).nullish(),
-  attributes: z.array(keyValueSchema).nullish(),
+  count: int64Schema,
+  attributes: attributesSchema,
 })
+
+export type OtlpDistributionDataPoint = z.infer<typeof distributionDataPointSchema>
+
+const temporalitySchema = z.union([z.number(), z.string()]).nullish()
 
 const metricSchema = z.object({
   name: z.string().min(1),
   unit: z.string().nullish(),
-  sum: z.object({ dataPoints: z.array(numberDataPointSchema).nullish() }).nullish(),
+  sum: z
+    .object({
+      dataPoints: z.array(numberDataPointSchema).nullish(),
+      aggregationTemporality: temporalitySchema,
+      isMonotonic: z.boolean().nullish(),
+    })
+    .nullish(),
   gauge: z.object({ dataPoints: z.array(numberDataPointSchema).nullish() }).nullish(),
-  histogram: z.object({ dataPoints: z.array(histogramDataPointSchema).nullish() }).nullish(),
+  histogram: z
+    .object({
+      dataPoints: z.array(distributionDataPointSchema).nullish(),
+      aggregationTemporality: temporalitySchema,
+    })
+    .nullish(),
+  exponentialHistogram: z
+    .object({
+      dataPoints: z.array(distributionDataPointSchema).nullish(),
+      aggregationTemporality: temporalitySchema,
+    })
+    .nullish(),
+  summary: z.object({ dataPoints: z.array(distributionDataPointSchema).nullish() }).nullish(),
 })
 
 export type OtlpMetric = z.infer<typeof metricSchema>
 
 export const otlpMetricsRequestSchema = z.object({
-  resourceMetrics: z.array(
-    z.object({
-      resource: resourceSchema,
-      scopeMetrics: z.array(z.object({ metrics: z.array(metricSchema).nullish() })).nullish(),
-    }),
-  ),
+  resourceMetrics: z
+    .array(
+      z.object({
+        resource: resourceSchema,
+        scopeMetrics: z.array(z.object({ metrics: z.array(metricSchema).nullish() })).nullish(),
+      }),
+    )
+    .nullish(),
 })
 
-/** Convert an OTLP nanosecond timestamp (string or number) to a safe integer epoch ms. */
-export function parseUnixNanoToMs(
+/**
+ * Convert an OTLP nanosecond timestamp (string or number) to epoch ms. Returns null when absent,
+ * zero (OTLP "unknown"), malformed or out of the safe range.
+ */
+export function parseUnixNanoToMs(raw: string | number | null | undefined): number | null {
+  if (raw === null || raw === undefined) return null
+  const str = typeof raw === 'number' ? Math.trunc(raw).toString() : raw.trim()
+  if (str.length > 20 || !/^\d+$/.test(str)) return null
+  const ms = Number(BigInt(str) / 1_000_000n)
+  return ms > 0 && ms <= MAX_SAFE_EPOCH_MS ? ms : null
+}
+
+/** Parse an int64 field exactly; values outside the safe integer range are rejected (null). */
+export function parseInt64(raw: string | number | null | undefined): number | null {
+  if (typeof raw === 'number') return Number.isSafeInteger(raw) ? raw : null
+  if (typeof raw !== 'string' || !/^-?\d+$/.test(raw.trim())) return null
+  const parsed = Number(raw.trim())
+  return Number.isSafeInteger(parsed) ? parsed : null
+}
+
+export function parseTemporality(
   raw: string | number | null | undefined,
-  fallbackMs: number,
-): number {
-  if (raw === null || raw === undefined || raw === '') return fallbackMs
-  try {
-    const str = typeof raw === 'number' ? Math.trunc(raw).toString() : raw.trim()
-    if (!/^\d+$/.test(str)) return fallbackMs
-    const ms = Number(BigInt(str) / 1_000_000n)
-    if (!Number.isSafeInteger(ms) || ms <= 0 || ms > MAX_SAFE_EPOCH_MS) return fallbackMs
-    return ms
-  } catch {
-    return fallbackMs
-  }
+): OtelAggregationTemporality | null {
+  if (raw === 1 || raw === 'AGGREGATION_TEMPORALITY_DELTA') return 'delta'
+  if (raw === 2 || raw === 'AGGREGATION_TEMPORALITY_CUMULATIVE') return 'cumulative'
+  return null
 }
 
 export function asString(value: unknown, maxChars: number): string | null {
@@ -97,19 +144,21 @@ export function asString(value: unknown, maxChars: number): string | null {
   return cleaned.length > 0 ? cleaned : null
 }
 
-export function asNumber(value: unknown, min = 0): number | null {
+/** A finite number within `[min, max]`, from a number or numeric string; otherwise null. */
+export function asNumber(value: unknown, min: number, max: number): number | null {
   const num =
     typeof value === 'number'
       ? value
       : typeof value === 'string' && value.trim() !== ''
         ? Number(value)
         : Number.NaN
-  return Number.isFinite(num) && num >= min ? num : null
+  return Number.isFinite(num) && num >= min && num <= max ? num : null
 }
 
-export function asNonNegInt(value: unknown): number | null {
-  const num = asNumber(value, 0)
-  return num === null ? null : Math.trunc(num)
+/** A token counter: a non-negative integer up to `MAX_TOKEN_COUNT`, never rounded. */
+export function asTokenCount(value: unknown): number | null {
+  const num = asNumber(value, 0, MAX_TOKEN_COUNT)
+  return num !== null && Number.isInteger(num) ? num : null
 }
 
 export function asBoolInt(value: unknown): number | null {
@@ -122,21 +171,10 @@ export function asBoolInt(value: unknown): number | null {
   return null
 }
 
-/** Decode nested `tool_parameters` whether encoded as OTLP kvlist or JSON string. */
+/** `tool_parameters` as an object: OTLP kvlist and JSON strings are both decoded upstream. */
 export function extractToolParams(attrs: Record<string, unknown>): Record<string, unknown> {
   const raw = attrs.tool_parameters
-  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
-    return raw as Record<string, unknown>
-  }
-  if (typeof raw === 'string' && raw.trim().startsWith('{')) {
-    try {
-      const parsed = JSON.parse(raw) as unknown
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        return parsed as Record<string, unknown>
-      }
-    } catch {
-      return {}
-    }
-  }
-  return {}
+  return raw && typeof raw === 'object' && !Array.isArray(raw)
+    ? (raw as Record<string, unknown>)
+    : {}
 }
