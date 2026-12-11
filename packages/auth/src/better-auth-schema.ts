@@ -216,6 +216,10 @@ export {
   impersonationDrizzleSchema,
   impersonationRolePermissions,
   impersonationSessions,
+  organizationRepresentationApps,
+  organizationRepresentationDrizzleSchema,
+  organizationRepresentationJournal,
+  organizationRepresentationSessions,
 } from './impersonation-schema'
 export { oidcProviderDrizzleSchema } from './oidc/oidc-provider-schema'
 export {
@@ -231,7 +235,10 @@ export {
   userPlatformRoles,
 } from './tenancy-schema'
 
-import { impersonationDrizzleSchema } from './impersonation-schema'
+import {
+  impersonationDrizzleSchema,
+  organizationRepresentationDrizzleSchema,
+} from './impersonation-schema'
 
 import { tenancyDrizzleSchema } from './tenancy-schema'
 
@@ -240,4 +247,5 @@ export const kitAuthSchema = {
   ...betterAuthDrizzleSchema,
   ...tenancyDrizzleSchema,
   ...impersonationDrizzleSchema,
+  ...organizationRepresentationDrizzleSchema,
 }

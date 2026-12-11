@@ -68,6 +68,10 @@ _Avoid_: role (unqualified), Platform Role, user type
 A delegation that lets an explicitly authorized operator use another User's rights inside one shared Organization, while remaining accountable as the real actor. It never combines the operator's privileges with the represented User's rights.
 _Avoid_: shared login, silent identity substitution
 
+**Organization representation**:
+A read-only form of Impersonation in which an authorized Organization administrator checks what another member of the same Organization can see. It is distinct from Platform Impersonation V1.
+_Avoid_: User administration, support bypass
+
 **Role–module grant**:
 The access one Organization Role has on one Module. It is live policy: changing it affects the next request, never a run already under way.
 _Avoid_: grant (unqualified), Capability Grant
