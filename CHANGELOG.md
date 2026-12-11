@@ -4,11 +4,19 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+### Telemetry
+
+- Logs from Rust tracing exporters use the `event.name` attribute instead of a default source
+  location in `eventName`; explicit event names keep precedence (go-silex/unkillable-kit#667).
+
 ### CI
 
 - Product Apps can declare five or six coverage parts after inheriting the Kit.
   Timeouts, runner class and coverage floors stay unchanged. Prove coverage equality and
   hosted duration in the Product before adopting the declaration (go-silex/unkillable-kit#633).
+- `create-product` aligns the generated Product CI action pins with live Kit workflows.
+  New Products no longer fail day-zero validation after a Kit action update
+  (go-silex/unkillable-kit#658).
 
 ### Auth
 
