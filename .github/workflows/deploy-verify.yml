@@ -9,8 +9,8 @@ name: Deploy verify
 #
 # Which branch: a Deploy gate run started by workflow_run always runs on the default branch, so its
 # run does not say which source branch it evaluated. Every gate run that evaluated one (one of its
-# jobs ran) verifies both deploy/main and deploy/staging; a gate run of a pull-request CI run
-# evaluates none and verifies nothing. A branch already served passes on the first round.
+# jobs ran) verifies the existing branches among deploy/main and deploy/staging. A gate run
+# with only skipped jobs verifies nothing. A branch already served passes on the first round.
 #
 # Trust: the same as the Deploy gate's. The script, its Bun version and the config come from a
 # checkout of the already-promoted deploy/<branch>, never from an untested tip; Bun is downloaded,
@@ -55,48 +55,70 @@ permissions:
 
 jobs:
   evaluated:
-    name: Did the Deploy gate evaluate a branch?
+    name: Select deploy branches to verify
     runs-on: ubuntu-slim
     timeout-minutes: 5
     outputs:
-      evaluated: ${{ steps.gate.outputs.evaluated }}
+      branches: ${{ steps.select.outputs.branches }}
     steps:
-      - name: Read the Deploy gate run's jobs
-        id: gate
+      - name: Check the gate run and discover existing deploy branches
+        id: select
         env:
           GH_TOKEN: ${{ github.token }}
           EVENT_NAME: ${{ github.event_name }}
           GATE_RUN_ID: ${{ github.event.workflow_run.id }}
           GATE_RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          DISPATCH_BRANCH: ${{ inputs.branch || 'main' }}
         run: |
           set -euo pipefail
-          if [ "$EVENT_NAME" != workflow_run ]; then
-            echo "evaluated=true" >>"$GITHUB_OUTPUT"
-            exit 0
-          fi
-          if [[ ! "$GATE_RUN_ID" =~ ^[0-9]+$ || ! "$GATE_RUN_ATTEMPT" =~ ^[0-9]+$ ]]; then
-            echo "::error title=Deploy verify::the triggering Deploy gate run has no id or attempt"
-            exit 1
-          fi
-          # The jobs of the attempt whose completion triggered this run. Only a non-empty list of
-          # skipped jobs skips; a lookup failure or a timeout verifies anyway: a needless check
-          # beats a missed one.
-          if ! counts="$(timeout 60 gh api \
-            "repos/${GITHUB_REPOSITORY}/actions/runs/${GATE_RUN_ID}/attempts/${GATE_RUN_ATTEMPT}/jobs?per_page=100" \
-            --jq '"\(.jobs | length) \([.jobs[] | select(.conclusion != "skipped")] | length)"' 2>/dev/null)"; then
-            echo "::warning title=Deploy verify::the jobs of Deploy gate run ${GATE_RUN_ID} could not be read; verifying anyway."
-            counts=unknown
-          fi
-          if [[ "$counts" =~ ^[1-9][0-9]*\ 0$ ]]; then
-            echo "::notice title=Deploy verify::Deploy gate run ${GATE_RUN_ID} evaluated no branch; nothing to verify."
-            echo "evaluated=false" >>"$GITHUB_OUTPUT"
+          if [ "$EVENT_NAME" = workflow_dispatch ]; then
+            case "$DISPATCH_BRANCH" in
+              main|staging) candidates=("$DISPATCH_BRANCH") ;;
+              *) echo "::error title=Deploy verify::expected dispatch branch main or staging"; exit 1 ;;
+            esac
           else
-            echo "evaluated=true" >>"$GITHUB_OUTPUT"
+            candidates=(main staging)
+            if [[ ! "$GATE_RUN_ID" =~ ^[0-9]+$ || ! "$GATE_RUN_ATTEMPT" =~ ^[0-9]+$ ]]; then
+              echo "::error title=Deploy verify::the triggering Deploy gate run has no id or attempt"
+              exit 1
+            fi
+            # Only a non-empty list of skipped jobs skips. A lookup failure or timeout still
+            # checks any existing branches: a needless verification beats a missed one.
+            if ! counts="$(timeout 60 gh api \
+              "repos/${GITHUB_REPOSITORY}/actions/runs/${GATE_RUN_ID}/attempts/${GATE_RUN_ATTEMPT}/jobs?per_page=100" \
+              --jq '"\(.jobs | length) \([.jobs[] | select(.conclusion != "skipped")] | length)"' 2>/dev/null)"; then
+              echo "::warning title=Deploy verify::the jobs of Deploy gate run ${GATE_RUN_ID} could not be read; checking deploy branches anyway."
+              counts=unknown
+            fi
+            if [[ "$counts" =~ ^[1-9][0-9]*\ 0$ ]]; then
+              echo "::notice title=Deploy verify::Deploy gate run ${GATE_RUN_ID} evaluated no branch; nothing to verify."
+              echo "branches=[]" >>"$GITHUB_OUTPUT"
+              exit 0
+            fi
           fi
+
+          branches=()
+          for branch in "${candidates[@]}"; do
+            # The exact Git ref endpoint does not resolve historical branch names.
+            if out="$(timeout 60 gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/deploy/${branch}" --include --jq .ref 2>/dev/null)"; then
+              if [[ "${out##*$'\n'}" != "refs/heads/deploy/${branch}" ]]; then
+                echo "::error title=Deploy verify::GitHub did not return the exact ref for deploy/${branch}"
+                exit 1
+              fi
+              branches+=("\"$branch\"")
+            elif [[ ${out%%$'\n'*} =~ ^HTTP/[0-9.]+\ 404([[:space:]]|$) ]]; then
+              echo "::notice title=Deploy verify: no config::deploy/${branch} does not exist; nothing verified."
+            else
+              echo "::error title=Deploy verify::could not read deploy/${branch} from the GitHub API"
+              exit 1
+            fi
+          done
+          IFS=,
+          printf 'branches=[%s]\n' "${branches[*]}" >>"$GITHUB_OUTPUT"
 
   verify:
     needs: evaluated
-    if: needs.evaluated.outputs.evaluated == 'true'
+    if: needs.evaluated.outputs.branches != '[]'
     name: deploy/${{ matrix.branch }}
     # Not ubuntu-slim: it stops a job at 15 minutes.
     runs-on: ubuntu-latest
@@ -105,8 +127,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Fixed literals only: the dispatch input picks one, it is never interpolated.
-        branch: ${{ fromJSON(github.event_name == 'workflow_dispatch' && (inputs.branch == 'staging' && '["staging"]' || '["main"]') || '["main","staging"]') }}
+        branch: ${{ fromJSON(needs.evaluated.outputs.branches) }}
     # A pinned dispatch gets its own group: it never replaces the queued verification of a promotion.
     concurrency:
       group: deploy-verify-${{ matrix.branch }}${{ inputs.expected_sha && '-pinned' || '' }}
@@ -114,25 +135,26 @@ jobs:
     env:
       SOURCE_BRANCH: ${{ matrix.branch }}
     steps:
-      # 404 = no deploy branch (not cut over, or a kit tree): nothing to verify. Any other failure
-      # is an error, never "not configured".
+      # Resolve the current tip inside the branch's concurrency group. A branch can disappear
+      # after discovery; only a 404 is "not configured".
       - name: Resolve deploy/${{ matrix.branch }}
         id: deploy
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          if out="$(gh api "repos/${GITHUB_REPOSITORY}/branches/deploy%2F${SOURCE_BRANCH}" --jq .commit.sha 2>&1)"; then
-            if [[ ! "$out" =~ ^[0-9a-f]{40}$ ]]; then
-              echo "::error title=Deploy verify::deploy/${SOURCE_BRANCH} resolved to no commit SHA"
+          if out="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/deploy/${SOURCE_BRANCH}" \
+            --include --jq '[.ref, .object.sha] | @tsv' 2>/dev/null)"; then
+            IFS=$'\t' read -r ref sha <<<"${out##*$'\n'}"
+            if [[ "$ref" != "refs/heads/deploy/${SOURCE_BRANCH}" || ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "::error title=Deploy verify::GitHub did not return an exact deploy/${SOURCE_BRANCH} ref and commit SHA"
               exit 1
             fi
-            echo "sha=${out}" >>"$GITHUB_OUTPUT"
-          elif [[ "$out" == *"HTTP 404"* ]]; then
+            echo "sha=${sha}" >>"$GITHUB_OUTPUT"
+          elif [[ ${out%%$'\n'*} =~ ^HTTP/[0-9.]+\ 404([[:space:]]|$) ]]; then
             echo "::notice title=Deploy verify: no config::deploy/${SOURCE_BRANCH} does not exist; nothing verified."
           else
-            out="${out//$'\n'/ }"
-            echo "::error title=Deploy verify cannot read deploy/${SOURCE_BRANCH}::${out//::/: :}"
+            echo "::error title=Deploy verify::could not read deploy/${SOURCE_BRANCH} from the GitHub API"
             exit 1
           fi
 

@@ -37,14 +37,14 @@ permissions:
   contents: read
   actions: read
 
-# Only real evaluations share a slot, so a skipped PR-event run cannot cancel a pending push one.
+# Only eligible runs share a slot; a skipped run must not replace a pending evaluation.
 concurrency:
-  group: deploy-gate-${{ (github.event_name == 'workflow_dispatch' || github.event.workflow_run.event == 'push') && (github.event.workflow_run.head_branch || inputs.branch) || github.run_id }}
+  group: deploy-gate-${{ (github.event_name == 'workflow_dispatch' || (github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success')) && (github.event.workflow_run.head_branch || inputs.branch) || github.run_id }}
   cancel-in-progress: false
 
 jobs:
   promote:
-    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.event == 'push'
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success')
     name: promote-deploy
     runs-on: ubuntu-slim
     timeout-minutes: 5
