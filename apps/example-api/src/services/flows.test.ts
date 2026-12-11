@@ -4,7 +4,12 @@ import { AppError } from '@kit/core'
 import { FLOWS_MODULE_ID } from '@kit/flows'
 import { INVOKE_ONLY_PLAN_YAML } from '@kit/flows/run'
 import { describe, expect, it } from 'vitest'
-import { BOTH_ORGS, enableFlowsForOrgs, ORG_ACME, seedFlowsApp } from '../test/flows-fixture'
+import {
+  BOTH_ORGS,
+  enableFlowsForOrgs,
+  ORG_ACME,
+  seedFlowsApp,
+} from '../test/flows-fixture.test-support'
 import { checkPlanYaml, createPlan, createRun, listPlansForOrg } from './flows'
 import { ensureSystemRoles } from './org-roles'
 import { setOrgModuleEnabled } from './platform-modules'

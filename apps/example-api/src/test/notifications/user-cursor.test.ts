@@ -1,7 +1,7 @@
 import { encodeListCursor } from '@kit/core'
 import { kitNotificationUserRules } from '@kit/notifications/schema'
 import { expect, it } from 'vitest'
-import { createNotificationFixture } from './fixture'
+import { createNotificationFixture } from './fixture.test-support'
 
 it('roundtrips a maximum produced personal rule cursor without crossing owners', async () => {
   const f = await createNotificationFixture()

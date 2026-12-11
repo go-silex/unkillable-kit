@@ -9,9 +9,8 @@ import { createApp } from '../app'
 import { schema } from '../db/schema'
 import type { Env } from '../env'
 import { seedTenancyDemo } from '../seed/seed-tenancy'
-import { TENANCY_PASSWORD } from '../seed/tenancy-data'
 import { createAppNotificationService } from '../services/notifications/app'
-import { loginCookie } from '../test/api-fixture'
+import { businessSessionCookie } from '../test/business-session.test-support'
 import { hashFixtureCredential } from '../test/fixture-credential'
 import { createMemoryEnv } from '../test/memory-env'
 import { createRecordingNotificationRuntime } from '../test/notification-runtime'
@@ -148,7 +147,7 @@ describe('App Slack identity boundary', () => {
     const queues = new Map<string, unknown[]>()
     const restore = scriptedFetch(queues, calls)
     try {
-      const cookie = await loginCookie(app, env, 'staff@kit.local', TENANCY_PASSWORD, ORIGIN)
+      const cookie = await businessSessionCookie(env, 'staff@kit.local')
       const installation = await install(app, env, cookie, queues)
       await db
         .update(baUser)
@@ -186,7 +185,7 @@ describe('App Slack identity boundary', () => {
     const queues = new Map<string, unknown[]>()
     const restore = scriptedFetch(queues, calls)
     try {
-      const cookie = await loginCookie(app, env, 'staff@kit.local', TENANCY_PASSWORD, ORIGIN)
+      const cookie = await businessSessionCookie(env, 'staff@kit.local')
       await install(app, env, cookie, queues)
       await db.update(baUser).set({ emailVerified: false }).where(eq(baUser.id, USER_ID))
       calls.length = 0

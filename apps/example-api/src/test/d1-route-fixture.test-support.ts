@@ -2,6 +2,7 @@ import { countD1RoundTrips } from '@kit/db/testing'
 import { expect } from 'vitest'
 import { DEMO_EMAIL, DEMO_PASSWORD } from '../services/auth'
 import { createSeededDemoApi, loginCookie, sessionHeaders, TEST_ORIGIN } from './api-fixture'
+import { businessSessionCookie } from './business-session.test-support'
 
 type Route = `${string} /${string}`
 
@@ -18,12 +19,14 @@ export type Probe = (
   },
 ) => Promise<Response>
 
-export async function createRouteFixture(record?: Set<string>) {
+export async function createRouteFixture(record?: Set<string>, authentication = false) {
   const { app, env, db } = await createSeededDemoApi({
     env: { CORS_ORIGINS: TEST_ORIGIN },
     seed: { environment: 'test' },
   })
-  const cookie = await loginCookie(app, env, DEMO_EMAIL, DEMO_PASSWORD)
+  const cookie = authentication
+    ? await loginCookie(app, env, DEMO_EMAIL, DEMO_PASSWORD)
+    : await businessSessionCookie(env, DEMO_EMAIL)
   const headers = sessionHeaders(cookie)
   const probe: Probe = async (route, ceiling, options = {}) => {
     const space = route.indexOf(' ')

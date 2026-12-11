@@ -12,7 +12,7 @@ import {
 } from '../../services/notifications/app'
 import { createNotificationService } from '../../services/notifications/service'
 import { createRecordingNotificationRuntime } from '../notification-runtime'
-import { createNotificationFixture, type NotificationFixture } from './fixture'
+import { createNotificationFixture, type NotificationFixture } from './fixture.test-support'
 
 const orgId = 'org_team'
 const owner = 'user_team_owner'

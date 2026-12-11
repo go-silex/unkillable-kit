@@ -3,8 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { createApp } from '../app'
 import { schema } from '../db/schema'
 import { seedTenancyDemo } from '../seed/seed-tenancy'
-import { TENANCY_PASSWORD } from '../seed/tenancy-data'
-import { loginCookie } from '../test/api-fixture'
+import { businessSessionCookie } from '../test/business-session.test-support'
 import { hashFixtureCredential } from '../test/fixture-credential'
 import { createMemoryEnv } from '../test/memory-env'
 
@@ -33,11 +32,11 @@ async function started() {
 }
 
 async function cookie(
-  app: ReturnType<typeof createApp>,
+  _app: ReturnType<typeof createApp>,
   env: Awaited<ReturnType<typeof started>>['env'],
   email: string,
 ) {
-  return loginCookie(app, env, email, TENANCY_PASSWORD, ORIGIN)
+  return businessSessionCookie(env, email)
 }
 
 describe('slack routes', () => {

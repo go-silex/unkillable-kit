@@ -1,19 +1,20 @@
 import { createOrgResponseSchema, meResponseSchema } from '@kit/api-client/me'
 import { describe, expect, it } from 'vitest'
 import { createApp } from './app'
-import { loginCookie, seedDemoEnv } from './test/api-fixture'
+import { seedDemoEnv } from './test/api-fixture'
+import { businessSessionCookie } from './test/business-session.test-support'
 import { createMemoryEnv } from './test/memory-env'
 
 const ORIGIN = 'http://localhost:5173'
 
 async function loginAs(
-  app: ReturnType<typeof createApp>,
+  _app: ReturnType<typeof createApp>,
   env: ReturnType<typeof createMemoryEnv>,
   email: string,
-  password: string,
+  _password: string,
 ) {
   await seedDemoEnv(env, { notes: false, environment: 'test' })
-  return loginCookie(app, env, email, password, ORIGIN)
+  return businessSessionCookie(env, email)
 }
 
 describe('SPA parse-on-read contract against the real Worker', () => {

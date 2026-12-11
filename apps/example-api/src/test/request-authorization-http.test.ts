@@ -26,7 +26,7 @@ import {
   loginCookie,
   sessionHeaders,
 } from './api-fixture'
-import { enableFlowsForOrgs, expectError } from './flows-fixture'
+import { enableFlowsForOrgs, expectError } from './flows-fixture.test-support'
 
 const ORG = 'org_acme'
 const OWNER = 'team-owner@kit.local'

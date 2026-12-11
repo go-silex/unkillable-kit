@@ -17,7 +17,7 @@ import {
   STAFF_EMAIL,
   SUPER_EMAIL,
   seedFlowsApp,
-} from './test/flows-fixture'
+} from './test/flows-fixture.test-support'
 
 describe('flows admin API (V1 gates + GET)', () => {
   it('GET /api/flows/plans is 401 without cookie', async () => {

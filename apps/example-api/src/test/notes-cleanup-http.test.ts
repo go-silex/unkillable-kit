@@ -1,10 +1,11 @@
 import { expect, it, onTestFinished, vi } from 'vitest'
-import { DEMO_EMAIL, DEMO_PASSWORD } from '../services/auth'
-import { createSeededDemoApi, loginCookie, sessionHeaders } from './api-fixture'
+import { DEMO_EMAIL } from '../services/auth'
+import { createSeededDemoApi, sessionHeaders } from './api-fixture'
+import { businessSessionCookie } from './business-session.test-support'
 
 it('deletes the note and emits allowlisted diagnostics when attachment cleanup fails', async () => {
   const { app, env } = await createSeededDemoApi({ seed: { notes: true, environment: 'test' } })
-  const headers = sessionHeaders(await loginCookie(app, env, DEMO_EMAIL, DEMO_PASSWORD))
+  const headers = sessionHeaders(await businessSessionCookie(env, DEMO_EMAIL))
   const create = await app.request(
     '/api/notes',
     {

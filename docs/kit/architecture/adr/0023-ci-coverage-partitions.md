@@ -49,7 +49,7 @@ The Product tier file `config/product/coverage-order.txt` follows the same rule:
 The coverage runner loads the Kit App roster before reading either Product declaration file, even when both files are absent, and stops if the roster cannot be loaded; only the standalone Kit order listing bypasses this load.
 The Kit tiers and partition declarations in `scripts/kit/test-coverage.ts` take no ownership check.
 
-The Kit currently declares `apps/example-api 2` for capacity while it carries that App; its removal awaits go-silex/unkillable-kit#639. A declaration is not required merely because the App is carried.
+The Kit declares no partitions. `apps/example-api` runs in the ordinary Coverage matrix (go-silex/unkillable-kit#639). A declaration is not required merely because an App is carried.
 Every run validates the declarations; full coverage events exercise every selected declaration. The separate Kit-only self-proof in D7 exercises the reusable workflow independently.
 
 ### D2 — Two execution topologies, one bar
@@ -159,7 +159,7 @@ The App stays the coverage unit ([ADR-0001](./0001-primary-axis-packages-compose
 
 Deleting a Product declaration returns that App to ordinary shared coverage packing; remove it when the App no longer needs the capacity.
 Remove that App's entry in its owner's weights file in the same change.
-Partition declarations are optional, including when a Product omits `example-api` under ADR-0027. The existing Kit `apps/example-api 2` declaration remains for capacity until go-silex/unkillable-kit#639; any declaration that remains is still fully validated and proved.
+Partition declarations are optional, including when a Product omits `example-api` under ADR-0027. Any declaration that remains is still fully validated and proved.
 
 ## Adoption proof
 

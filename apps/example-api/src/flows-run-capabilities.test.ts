@@ -10,7 +10,7 @@ import {
   SUPER_EMAIL,
   type seedFlowsApp,
   seedOperatorWriteOnAcme,
-} from './test/flows-fixture'
+} from './test/flows-fixture.test-support'
 
 const APPROVE_YAML = approvalPlanYaml('approve-caps', 'after')
 

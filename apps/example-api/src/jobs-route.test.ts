@@ -1,14 +1,15 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createApp } from './app'
-import { DEMO_EMAIL, DEMO_PASSWORD } from './seed/demo-data'
-import { loginCookie, seedDemoEnv } from './test/api-fixture'
+import { DEMO_EMAIL } from './seed/demo-data'
+import { seedDemoEnv } from './test/api-fixture'
+import { businessSessionCookie } from './test/business-session.test-support'
 import { createMemoryEnv } from './test/memory-env'
 
 const ORIGIN = 'http://localhost:5173'
 
-async function login(app: ReturnType<typeof createApp>, env: ReturnType<typeof createMemoryEnv>) {
+async function login(_app: ReturnType<typeof createApp>, env: ReturnType<typeof createMemoryEnv>) {
   await seedDemoEnv(env, { notes: false, environment: 'test' })
-  return loginCookie(app, env, DEMO_EMAIL, DEMO_PASSWORD, ORIGIN)
+  return businessSessionCookie(env, DEMO_EMAIL)
 }
 
 describe('jobs ping route', () => {

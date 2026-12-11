@@ -8,7 +8,7 @@ import {
 import { describe, expect, it } from 'vitest'
 import { createAppNotificationService } from '../../services/notifications/app'
 import { createRecordingNotificationRuntime } from '../notification-runtime'
-import { createNotificationFixture } from './fixture'
+import { createNotificationFixture } from './fixture.test-support'
 
 const orgId = 'org_team'
 const destinationId = 'nd_approval'

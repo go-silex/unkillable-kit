@@ -13,7 +13,7 @@ import {
   ORG_TEAM,
   STAFF_EMAIL,
   seedFlowsApp,
-} from './test/flows-fixture'
+} from './test/flows-fixture.test-support'
 
 afterEach(() => {
   vi.restoreAllMocks()

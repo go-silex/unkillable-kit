@@ -10,7 +10,7 @@ import { eq } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
 import { createAppNotificationService } from '../../services/notifications/app'
 import { createRecordingNotificationRuntime } from '../notification-runtime'
-import { createNotificationFixture } from './fixture'
+import { createNotificationFixture } from './fixture.test-support'
 
 describe('notification configuration pagination', () => {
   it('hydrates deployment, organization and global user rules beyond the first page', async () => {

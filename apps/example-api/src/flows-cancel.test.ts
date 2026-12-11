@@ -16,7 +16,7 @@ import {
   SUPER_EMAIL,
   seedFlowsApp,
   seedOperatorWriteOnAcme,
-} from './test/flows-fixture'
+} from './test/flows-fixture.test-support'
 import { workflowInstanceStub } from './test/memory-env'
 
 afterEach(() => {

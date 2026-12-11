@@ -7,7 +7,13 @@ import { flowRuns } from '../db/schema'
 import { createAppNotificationService } from '../services/notifications/app'
 import { createFlowApprovalNotificationPorts } from '../services/notifications/flow-producer'
 import { sessionHeaders } from './api-fixture'
-import { enableFlowsForOrgs, login, ORG_ACME, STAFF_EMAIL, seedFlowsApp } from './flows-fixture'
+import {
+  enableFlowsForOrgs,
+  login,
+  ORG_ACME,
+  STAFF_EMAIL,
+  seedFlowsApp,
+} from './flows-fixture.test-support'
 import { createRecordingNotificationRuntime } from './notification-runtime'
 
 const yaml = `flows: v0

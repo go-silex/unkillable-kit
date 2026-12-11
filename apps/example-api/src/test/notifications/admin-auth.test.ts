@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { createNotificationFixture } from './fixture'
+import { createNotificationFixture } from './fixture.test-support'
 
 const rule = {
   selector: { kind: 'type', value: 'tasks.assigned' },

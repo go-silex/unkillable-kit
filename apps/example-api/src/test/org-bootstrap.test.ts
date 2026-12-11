@@ -4,8 +4,8 @@ import { join } from 'node:path'
 import { URL } from 'node:url'
 import { expect, it, onTestFinished } from 'vitest'
 import { getPlatformProxy, unstable_splitSqlQuery } from 'wrangler'
-import { TENANCY_PASSWORD } from '../seed/tenancy-data'
-import { createSeededDemoApi, loginCookie, sessionHeaders } from './api-fixture'
+import { createSeededDemoApi, sessionHeaders } from './api-fixture'
+import { businessSessionCookie } from './business-session.test-support'
 
 async function bootstrapFixture() {
   const dir = await mkdtemp(join(tmpdir(), 'kit-org-bootstrap-'))
@@ -33,7 +33,7 @@ async function bootstrapFixture() {
     await d1.batch(statements.map((statement) => d1.prepare(statement)))
   }
   const { app, env } = await createSeededDemoApi({ env: { DB: d1 }, seed: { environment: 'test' } })
-  const headers = sessionHeaders(await loginCookie(app, env, 'solo@kit.local', TENANCY_PASSWORD))
+  const headers = sessionHeaders(await businessSessionCookie(env, 'solo@kit.local'))
   const create = (slug: string) =>
     app.request(
       '/api/orgs',

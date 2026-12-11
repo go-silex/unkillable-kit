@@ -8,14 +8,9 @@ import { describe, expect, it } from 'vitest'
 import { createApp } from './app'
 import { schema } from './db/schema'
 import type { KitDb } from './lib/db-type'
-import { TENANCY_PASSWORD } from './seed/tenancy-data'
 import { setOrgModuleEnabled } from './services/platform-modules'
-import {
-  loginCookie,
-  seedDemoEnv,
-  sessionHeaders,
-  signIn as signInRequest,
-} from './test/api-fixture'
+import { seedDemoEnv, sessionHeaders } from './test/api-fixture'
+import { businessSessionCookie } from './test/business-session.test-support'
 import { createMemoryEnv } from './test/memory-env'
 
 const ORIGIN = 'http://localhost:5173'
@@ -23,12 +18,12 @@ const ORG = 'org_acme'
 const ORG_TEAM = 'org_team'
 
 async function login(
-  app: ReturnType<typeof createApp>,
+  _app: ReturnType<typeof createApp>,
   env: ReturnType<typeof createMemoryEnv>,
   email: string,
 ) {
   await seedDemoEnv(env, { notes: true, environment: 'test' })
-  return loginCookie(app, env, email, TENANCY_PASSWORD, ORIGIN)
+  return businessSessionCookie(env, email)
 }
 
 /** Every `kit_comments` id, sorted: a delete that reaches one row too many shows up here. */
@@ -338,13 +333,7 @@ describe('tasks dogfood API', () => {
     )
     expect(linkRes.status).toBe(201)
 
-    const teamCookie = (
-      await signInRequest(app, env, {
-        email: 'team-owner@kit.local',
-        password: TENANCY_PASSWORD,
-        origin: ORIGIN,
-      })
-    ).cookie
+    const teamCookie = await businessSessionCookie(env, 'team-owner@kit.local')
     const team = sessionHeaders(teamCookie, ORG_TEAM, ORIGIN)
 
     const list = await app.request('/api/tasks', { headers: team }, env)
@@ -444,13 +433,7 @@ describe('tasks dogfood API', () => {
     await setOrgModuleEnabled(db, ORG_TEAM, TASKS_MODULE_ID, true)
     await setOrgModuleEnabled(db, ORG_TEAM, COMMENTS_MODULE_ID, true)
     const team = sessionHeaders(
-      (
-        await signInRequest(app, env, {
-          email: 'team-owner@kit.local',
-          password: TENANCY_PASSWORD,
-          origin: ORIGIN,
-        })
-      ).cookie,
+      await businessSessionCookie(env, 'team-owner@kit.local'),
       ORG_TEAM,
       ORIGIN,
     )
@@ -560,13 +543,7 @@ describe('tasks dogfood API', () => {
     const { comment } = (await seeded.json()) as { comment: { id: string } }
 
     const commenter = sessionHeaders(
-      (
-        await signInRequest(app, env, {
-          email: 'team-reader@kit.local',
-          password: TENANCY_PASSWORD,
-          origin: ORIGIN,
-        })
-      ).cookie,
+      await businessSessionCookie(env, 'team-reader@kit.local'),
       ORG,
       ORIGIN,
     )
@@ -616,15 +593,9 @@ describe('tasks dogfood API', () => {
     const db = createDb(env.DB as unknown as D1Database, schema)
     await setOrgModuleEnabled(db, ORG_TEAM, TASKS_MODULE_ID, true)
     await setOrgModuleEnabled(db, ORG_TEAM, COMMENTS_MODULE_ID, true)
-    // signIn, not login: login reseeds and resets the module switches.
+    // Create a session without reseeding and resetting the module switches.
     const team = sessionHeaders(
-      (
-        await signInRequest(app, env, {
-          email: 'team-owner@kit.local',
-          password: TENANCY_PASSWORD,
-          origin: ORIGIN,
-        })
-      ).cookie,
+      await businessSessionCookie(env, 'team-owner@kit.local'),
       ORG_TEAM,
       ORIGIN,
     )
@@ -731,13 +702,7 @@ describe('tasks dogfood API', () => {
     // user_staff administers org_acme, but is not a member of org_team: assigning across orgs fails.
     const db = createDb(env.DB as unknown as D1Database, schema)
     await setOrgModuleEnabled(db, ORG_TEAM, TASKS_MODULE_ID, true)
-    const teamCookie = (
-      await signInRequest(app, env, {
-        email: 'team-owner@kit.local',
-        password: TENANCY_PASSWORD,
-        origin: ORIGIN,
-      })
-    ).cookie
+    const teamCookie = await businessSessionCookie(env, 'team-owner@kit.local')
     const team = sessionHeaders(teamCookie, ORG_TEAM, ORIGIN)
     const teamTask = await app.request(
       '/api/tasks',

@@ -1,7 +1,7 @@
 import { auditEvents } from '@kit/auth/schema'
 import { encodeListCursor } from '@kit/core'
 import { describe, expect, it } from 'vitest'
-import { createNotificationFixture } from './fixture'
+import { createNotificationFixture } from './fixture.test-support'
 
 const types = '/api/notification-types'
 const rules = '/api/me/notification-rules'

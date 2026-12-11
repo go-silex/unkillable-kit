@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { createNotificationFixture, type NotificationFixture } from './fixture'
+import { createNotificationFixture, type NotificationFixture } from './fixture.test-support'
 
 let f: NotificationFixture
 

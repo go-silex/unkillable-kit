@@ -17,7 +17,7 @@ import {
   SUPER_EMAIL,
   seedFlowsApp,
   seedOperatorWriteOnAcme,
-} from './test/flows-fixture'
+} from './test/flows-fixture.test-support'
 
 async function listCaps(
   app: Awaited<ReturnType<typeof seedFlowsApp>>['app'],

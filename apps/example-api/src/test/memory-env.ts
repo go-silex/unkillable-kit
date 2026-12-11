@@ -3,31 +3,16 @@
  * better-sqlite3 works under Vitest (Node). Drizzle D1 driver needs bind/all/raw/run.
  */
 
-import { readdirSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { createSqliteD1, type SqliteD1 } from '@kit/db/testing'
+import { cloneSqliteTemplate, createMigratedSqliteTemplate, type SqliteD1 } from '@kit/db/testing'
 import type { DeliveryRef } from '@kit/notifications'
-import Database from 'better-sqlite3'
 import { onTestFinished } from 'vitest'
 import { createMemoryNotificationWorkflow } from './memory-notification-workflow'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 
-function applyMigrations(sqlite: Database.Database, through?: string) {
-  const migDir = join(__dirname, '../../migrations')
-  // Same order as Wrangler: all *.sql lexical
-  const files = readdirSync(migDir)
-    .filter((f) => f.endsWith('.sql'))
-    .sort()
-  if (through && !files.includes(through)) {
-    throw new Error(`createMemoryEnv through=${through} is not a migration file`)
-  }
-  for (const name of files) {
-    sqlite.exec(readFileSync(join(migDir, name), 'utf8'))
-    if (through && name === through) break
-  }
-}
+const migrationsDir = join(__dirname, '../../migrations')
 
 function makeR2() {
   const store = new Map<string, { body: string }>()
@@ -148,19 +133,12 @@ export function createMemoryEnv(
   overrides?: Partial<EnvLike> & { through?: string },
 ): EnvLike & { close(): void } {
   const { through, ...envOverrides } = overrides ?? {}
-  const sqlite = new Database(':memory:')
-  let closed = false
-  const close = () => {
-    if (closed) return
-    closed = true
-    sqlite.close()
-  }
+  const { d1, close } = cloneSqliteTemplate(
+    createMigratedSqliteTemplate(migrationsDir, { through }),
+  )
   onTestFinished(close)
-  // Enforce composite FKs (e.g. flow_runs.plan_id+org_id) in tests — SQLite default is OFF.
-  sqlite.pragma('foreign_keys = ON')
-  applyMigrations(sqlite, through)
   return {
-    DB: createSqliteD1(sqlite),
+    DB: d1,
     BUCKET: makeR2(),
     FLOW_RUN: {
       create: async (opts) => workflowInstanceStub(opts?.id ?? 'wf_test'),

@@ -3,7 +3,7 @@ import { kitNotifications } from '@kit/notifications/schema'
 import { kitTasks } from '@kit/tasks/schema'
 import { eq, sql } from 'drizzle-orm'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { createNotificationFixture, type NotificationFixture } from './fixture'
+import { createNotificationFixture, type NotificationFixture } from './fixture.test-support'
 
 let f: NotificationFixture
 beforeEach(async () => {

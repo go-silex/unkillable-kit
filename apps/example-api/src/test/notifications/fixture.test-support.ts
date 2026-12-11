@@ -9,9 +9,9 @@ import {
   type ApiEnv,
   bearerHeaders,
   createApiTestContext,
-  loginCookie,
   sessionHeaders,
 } from '../api-fixture'
+import { businessSessionCookie } from '../business-session.test-support'
 import { hashFixtureCredential } from '../fixture-credential'
 
 export type NotificationFixture = {
@@ -22,7 +22,7 @@ export type NotificationFixture = {
   bearerFor(userId: string, orgId: string): Promise<Record<string, string>>
 }
 
-/** Real migrations, seeded tenancy and lazily authenticated HTTP credentials. */
+/** Real migrations, seeded tenancy and lazily created session credentials. */
 export async function createNotificationFixture(): Promise<NotificationFixture> {
   const { app, env, db } = createApiTestContext()
   await seedTenancyDemo(db, { environment: 'test', force: true }, hashFixtureCredential)
@@ -33,7 +33,7 @@ export async function createNotificationFixture(): Promise<NotificationFixture> 
     if (!persona) throw new Error(`Unknown tenancy persona: ${userId}`)
     let cookie = cookies.get(userId)
     if (!cookie) {
-      cookie = loginCookie(app, env, persona.email, persona.password)
+      cookie = businessSessionCookie(env, persona.email)
       cookies.set(userId, cookie)
     }
     return sessionHeaders(await cookie, orgId)

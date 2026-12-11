@@ -2,7 +2,7 @@ import { baMember } from '@kit/auth/schema'
 import { kitNotificationDeliveries, kitNotifications } from '@kit/notifications/schema'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { createNotificationFixture, type NotificationFixture } from './fixture'
+import { createNotificationFixture, type NotificationFixture } from './fixture.test-support'
 
 let f: NotificationFixture
 const org = 'org_acme'

@@ -3,7 +3,7 @@ import {
   kitNotificationOrganizationRules,
 } from '@kit/notifications/schema'
 import { describe, expect, it } from 'vitest'
-import { createNotificationFixture } from './fixture'
+import { createNotificationFixture } from './fixture.test-support'
 
 const body = {
   selector: { kind: 'type', value: 'tasks.assigned' },

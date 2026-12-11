@@ -3,7 +3,7 @@ import { upsertOrgModule, upsertPlatformModule } from '@kit/auth/repos/platform-
 import { kitNotifications } from '@kit/notifications/schema'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { inboxBase as base, createInboxFixture, type InboxFixture } from './fixture'
+import { inboxBase as base, createInboxFixture, type InboxFixture } from './fixture.test-support'
 
 type Page = { items: Array<{ content: { title: string; body: string; href: string } }> }
 let f: InboxFixture

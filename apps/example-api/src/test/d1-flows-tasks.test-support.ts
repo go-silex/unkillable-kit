@@ -6,8 +6,8 @@ import { mintApiKey } from '../services/auth'
 import { createAppNotificationService } from '../services/notifications/app'
 import { createFlowApprovalNotificationPorts } from '../services/notifications/flow-producer'
 import { type ApiEnv, bearerHeaders, sessionHeaders } from './api-fixture'
-import { createRouteFixture, type Probe } from './d1-route-fixture'
-import { enableFlowsForOrgs, login, ORG_ACME, STAFF_EMAIL } from './flows-fixture'
+import { createRouteFixture, type Probe } from './d1-route-fixture.test-support'
+import { enableFlowsForOrgs, login, ORG_ACME, STAFF_EMAIL } from './flows-fixture.test-support'
 import { workflowInstanceStub } from './memory-env'
 
 const approvalYaml = `flows: v0

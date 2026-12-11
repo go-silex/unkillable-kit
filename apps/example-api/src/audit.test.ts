@@ -7,6 +7,7 @@ import { auditEvents } from './db/schema'
 import { TENANCY_PASSWORD } from './seed/tenancy-data'
 import * as auditService from './services/audit'
 import { createSeededDemoApi, loginCookie } from './test/api-fixture'
+import { businessSessionCookie } from './test/business-session.test-support'
 
 const ORIGIN = 'http://localhost:5173'
 
@@ -37,7 +38,7 @@ describe('audit (B-auth-harden go-silex/silex-boilerplate#61)', () => {
 
   it('create user emits user.created + membership + optional platform_role', async () => {
     const { app, env, db } = await seedEnv()
-    const cookie = await loginCookie(app, env, 'super@kit.local', TENANCY_PASSWORD, ORIGIN)
+    const cookie = await businessSessionCookie(env, 'super@kit.local')
     const email = `audit-user-${Date.now()}@example.com`
     const res = await app.request(
       '/api/admin/users',
@@ -122,8 +123,8 @@ describe('audit (B-auth-harden go-silex/silex-boilerplate#61)', () => {
 
   it('GET /api/admin/audit-events super_admin only', async () => {
     const { app, env } = await seedEnv()
-    const superCookie = await loginCookie(app, env, 'super@kit.local', TENANCY_PASSWORD, ORIGIN)
-    const staffCookie = await loginCookie(app, env, 'staff@kit.local', TENANCY_PASSWORD, ORIGIN)
+    const superCookie = await businessSessionCookie(env, 'super@kit.local')
+    const staffCookie = await businessSessionCookie(env, 'staff@kit.local')
 
     const ok = await app.request(
       '/api/admin/audit-events?limit=10',
@@ -148,7 +149,7 @@ describe('audit (B-auth-harden go-silex/silex-boilerplate#61)', () => {
 
   it('GET /api/admin/audit-events rejects an org-bound super_admin API key', async () => {
     const { app, env, db } = await seedEnv()
-    const superCookie = await loginCookie(app, env, 'super@kit.local', TENANCY_PASSWORD, ORIGIN)
+    const superCookie = await businessSessionCookie(env, 'super@kit.local')
     await orgsRepo.insertMember(db, {
       id: 'mem_super_acme_audit',
       organizationId: 'org_acme',
@@ -192,7 +193,7 @@ describe('audit (B-auth-harden go-silex/silex-boilerplate#61)', () => {
 
   it('GET /api/admin/audit-events returns an opaque two-page envelope without duplicate ids', async () => {
     const { app, env, db } = await seedEnv()
-    const cookie = await loginCookie(app, env, 'super@kit.local', TENANCY_PASSWORD, ORIGIN)
+    const cookie = await businessSessionCookie(env, 'super@kit.local')
     const limit = 2
     await db.insert(auditEvents).values(
       Array.from({ length: limit + 1 }, (_, index) => ({
@@ -243,7 +244,7 @@ describe('audit (B-auth-harden go-silex/silex-boilerplate#61)', () => {
 
   it('GET /api/admin/audit-events rejects a legacy createdAt:id cursor', async () => {
     const { app, env } = await seedEnv()
-    const cookie = await loginCookie(app, env, 'super@kit.local', TENANCY_PASSWORD, ORIGIN)
+    const cookie = await businessSessionCookie(env, 'super@kit.local')
     const res = await app.request(
       '/api/admin/audit-events?cursor=123456%3Aevt_x',
       { headers: { cookie } },
@@ -258,7 +259,7 @@ describe('audit (B-auth-harden go-silex/silex-boilerplate#61)', () => {
 
   it('GET /api/admin/audit-events rejects out-of-range and fractional cursor createdAt values', async () => {
     const { app, env } = await seedEnv()
-    const cookie = await loginCookie(app, env, 'super@kit.local', TENANCY_PASSWORD, ORIGIN)
+    const cookie = await businessSessionCookie(env, 'super@kit.local')
     const invalidCursors = [
       encodeListCursor({ createdAt: 1e300, id: 'evt_x' }),
       encodeListCursor({ createdAt: -1e300, id: 'evt_x' }),
@@ -281,8 +282,16 @@ describe('audit (B-auth-harden go-silex/silex-boilerplate#61)', () => {
   })
 
   it('GET /api/admin/audit-events accepts representable boundary cursor createdAt values', async () => {
-    const { app, env } = await seedEnv()
-    const cookie = await loginCookie(app, env, 'super@kit.local', TENANCY_PASSWORD, ORIGIN)
+    const { app, env, db } = await seedEnv()
+    const cookie = await businessSessionCookie(env, 'super@kit.local')
+    await db.insert(auditEvents).values({
+      id: 'evt_cursor',
+      createdAt: 1_754_000_000_123,
+      actorUserId: 'user_super',
+      action: 'user.updated',
+      targetType: 'user',
+      targetId: 'user_cursor',
+    })
 
     const minCursor = encodeListCursor({
       createdAt: MIN_REPRESENTABLE_EPOCH_MS,
@@ -309,7 +318,7 @@ describe('audit (B-auth-harden go-silex/silex-boilerplate#61)', () => {
     )
     expect(maxRes.status).toBe(200)
     const maxBody = (await maxRes.json()) as { items: unknown[]; nextCursor: string | null }
-    expect(maxBody.items.length).toBeGreaterThan(0)
+    expect(maxBody.items).toMatchObject([{ id: 'evt_cursor' }])
   })
 
   it('appendAudit failure logs action+requestId and returns false', async () => {
