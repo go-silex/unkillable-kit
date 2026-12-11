@@ -13,7 +13,7 @@ function copyTemplate(source: string, target: string) {
 
 const WORKFLOWS = '.github/workflows'
 const ACTION_PIN =
-  /^([ \t]*(?:-[ \t]+)?(?:uses|'uses'|"uses"):[ \t]+)(['"]?)([\w.-]+\/[\w.-]+(?:\/[^@\s'"]+)*)@([0-9a-f]{40})\2([ \t]+#[ \t]*)(v\d+(?:\.\d+)*(?:[-+][0-9A-Za-z.-]+)?)(?=[ \t]*$)/gm
+  /^([ \t]*(?:-[ \t]+)?(?:uses|'uses'|"uses"):[ \t]+)(['"]?)([\w.-]+\/[\w.-]+(?:\/[^/@\s'"]+)*)@([0-9a-f]{40})\2([ \t]+#[ \t]*)(v\d+(?:\.\d+)*(?:[-+][0-9A-Za-z.-]+)?)(?=[ \t]*$)/gm
 
 type Workflow = { jobs?: Record<string, { uses?: string; steps?: { uses?: string }[] }> }
 

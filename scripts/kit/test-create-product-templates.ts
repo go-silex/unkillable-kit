@@ -115,6 +115,16 @@ printf '%s %s\n' "\${PWD##*/}" "$*" >> "$TRACE"
       writeFileSync(trace, '')
     }
 
+    function materialize(web: boolean, mcp: boolean) {
+      const previous = process.cwd()
+      try {
+        process.chdir(fixture)
+        materializeProductTemplates('fixture', web, mcp)
+      } finally {
+        process.chdir(previous)
+      }
+    }
+
     suite.test('generated CI brings stale action pins in line with live workflows', () => {
       seed(0)
       const workflows = join(fixture, '.github/workflows')
@@ -137,11 +147,7 @@ printf '%s %s\n' "\${PWD##*/}" "$*" >> "$TRACE"
         workflow(`uses: '${node}' # v2.2`, `run: |\n          uses: ${staleCheckout}`),
       )
 
-      const generated = run(process.execPath, [...generator, 'fixture', '0', '0'], {
-        cwd: fixture,
-        env,
-      })
-      assert.equal(generated.code, 0, generated.stderr)
+      materialize(false, false)
       assert.equal(
         readUtf8(join(workflows, 'product-ci.yml')),
         workflow(`uses: ${checkout} # v2.1`, `uses: "${node}" # v2.2`, `uses: ${templateOnly}`),
@@ -173,13 +179,7 @@ printf '%s %s\n' "\${PWD##*/}" "$*" >> "$TRACE"
     ]) {
       suite.test(`generated validation (web=${web}, mcp=${mcp})`, () => {
         seed(web)
-        const previous = process.cwd()
-        try {
-          process.chdir(fixture)
-          materializeProductTemplates('fixture', Boolean(web), Boolean(mcp))
-        } finally {
-          process.chdir(previous)
-        }
+        materialize(Boolean(web), Boolean(mcp))
         let script = 'scripts/product/validate.sh'
         if (mcp && !web) {
           const appLocal = 'apps/fixture-api/scripts/kit/product-validate.sh'
