@@ -31,12 +31,14 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ### Telemetry
 
-- **Product action:** Multi-tenant OTLP/HTTP JSON ingestion is `@kit/otel`
-  (go-silex/unkillable-kit#654), decided in ADR-0030
-  ([OTLP ingestion](docs/kit/architecture/adr/0030-otel-otlp-ingestion.md)). Opt-in Products sync the
-  `otel` schema set (`0035_otel.sql`), compose `otelDrizzleSchema` from `@kit/otel/schema`, mount
-  `createOtelIngestApp` from `@kit/otel/hono`, and manage write-only `otlp_` ingest keys and
-  org-scoped telemetry queries through `@kit/otel/repos`. Products that do not ingest OTLP do nothing.
+- **Product action:** To adopt `@kit/otel` (go-silex/unkillable-kit#654), sync the `otel`
+  schema set (`0035_otel.sql`), compose `otelDrizzleSchema` from `@kit/otel/schema`, and mount
+  `createOtelIngestApp` from `@kit/otel/hono`. Configure exporters for OTLP/HTTP JSON with a
+  write-only `otlp_` ingest key. Use `@kit/otel/repos` for key management and org-scoped queries.
+  Schedule a Product Cron job to call `purgeExpiredTelemetry` and repeat while `hasMore` is true;
+  the configured retention window does not delete rows by itself.
+  See the ADR-0030 [OTLP ingestion](docs/kit/architecture/adr/0030-otel-otlp-ingestion.md) decision.
+  Products that do not ingest OTLP do nothing.
 
 ### Auth
 
@@ -86,20 +88,22 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ### Slack
 
-- `@kit/slack` can read one bounded page of a Slack channel when `createSlack` is
-  constructed with `history: true`. Installation then requests and checks
-  `channels:history` and `groups:history`; an existing Slack installation must be
-  reinstalled to grant them. `postMessage` accepts an optional event type and opaque
-  id, returned by that read. Message text is not written to logs or errors
+- **Product action:** To use `@kit/slack` channel history, set `history: true` in `createSlack`
+  and reinstall each existing Slack installation that will read history to grant
+  `channels:history` and `groups:history`. Products that leave history off do nothing.
+  `readChannelHistory` reads one bounded page. `postMessage` accepts an optional event type
+  and opaque ID returned by that read. Message text is not written to logs or errors
   (go-silex/unkillable-kit#611).
 - `@kit/slack` can check whether a Slack channel's listed members are internal before an
   App posts. The check refuses shared, guest, external, oversized or unreadable audiences
   without returning member identities. No new scopes or reinstall
   (go-silex/unkillable-kit#624).
-- **Product action:** Custom Slack audit sinks accept `slack.installation_refused`, with no
-  installation ID when the first install is refused. Installation and reinstallation now
-  require the installer's session and Organization Role to remain valid at commit. A refusal
-  leaves any existing installation intact (go-silex/unkillable-kit#623).
+- **Product action:** Keep App route guards and pass `createSlack` the primary D1 binding
+  containing both the Kit auth tables and Slack tables. Install and reinstall now recheck
+  the installer's session and Organization Role in the write. Handle `installer_authority_lost`
+  and update custom audit sinks to accept `slack.installation_refused` with `installationId: null`
+  on a refused first install. A refusal leaves any existing installation intact
+  (go-silex/unkillable-kit#623).
 
 ### CI
 
