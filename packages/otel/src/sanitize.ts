@@ -53,8 +53,13 @@ const CONTENT_SUFFIX_RE = /(?:[._])(prompt|prompt_text|response|response_text|ra
 const EMBEDDED_CREDENTIAL_RE =
   /["']?(?:authorization|password|passwd|secret|api[_-]?key|token|private[_-]?key|cookie|credentials?)["']?\s*[:=]/i
 
+/**
+ * Known credential shapes. Generic prefixes (`Bearer`, `sk-`, `sk_`) need a word boundary so
+ * identifiers such as `risk-assessment-checklist` survive; distinctive formats match anywhere,
+ * even glued to a preceding word.
+ */
 const SECRET_TOKEN_RE =
-  /\b(?:Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}|\b(?:sk-[A-Za-z0-9_-]{16,}|sk_[A-Za-z0-9_]{16,}|otlp_[0-9a-f]{48}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16})/g
+  /\b(?:Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}|\b(?:sk-[A-Za-z0-9_-]{16,}|sk_[A-Za-z0-9_]{16,})|otlp_[0-9a-f]{48}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}/g
 
 export interface OtlpKeyValueInput {
   key: string

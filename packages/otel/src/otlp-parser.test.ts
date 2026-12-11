@@ -155,6 +155,8 @@ describe('OTLP/HTTP JSON log parser', () => {
             str('model', 'opus'),
             // A NUL splitting the key must not hide it from the matcher once removed.
             str('session.id', `otlp_${'0'.repeat(24)}\0${'0'.repeat(24)}`),
+            str('user.id', `abc\0otlp_${'0'.repeat(48)}`),
+            str('command_name', 'risk-assessment-checklist-v2'),
             str('note', `${'y'.repeat(2030)} ${ingestKey}`),
           ],
         },
@@ -167,6 +169,8 @@ describe('OTLP/HTTP JSON log parser', () => {
       toolName: '[redacted]',
       model: 'opus',
       sessionId: '[redacted]',
+      userId: 'abc[redacted]',
+      commandName: 'risk-assessment-checklist-v2',
     })
     expect(event?.attributesJson).not.toContain('otlp_')
   })

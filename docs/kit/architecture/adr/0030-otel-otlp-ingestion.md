@@ -108,8 +108,11 @@ OTLP ingestion authenticates with dedicated per-Organization keys stored in `ote
 - String attributes that hold JSON (such as `tool_parameters`) are decoded before filtering, so the
   same key rules apply inside them; JSON strings too large to decode (over 64 KiB) are dropped.
   Every stored string, normalized columns (`event_name`, `tool_name`, metric names…) and
-  `error_message` included, has bearer tokens, known key formats and credential assignments
-  (`password=…`, `"token": …`) redacted.
+  `error_message` included, has NULs removed, then bearer tokens, known key formats and credential
+  assignments (`password=…`, `"token": …`) redacted, then its length capped. Redaction is defense
+  in depth against accidental leaks of well-formed credentials. It cannot recognise a credential
+  that an exporter deliberately obfuscates; only holders of the Organization's own ingest keys
+  can write, and the structural guarantees remain key-based dropping and content capture off.
 - Individual attribute strings are truncated to a strict character cap (default 2,048 chars).
   `attributes_json` is bounded (default 16 KiB; resource attributes, repeated on every row, to
   2 KiB) by dropping the largest attributes first and adding `"_truncated": true`, so it stays
