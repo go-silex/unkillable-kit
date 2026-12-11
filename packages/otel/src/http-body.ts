@@ -128,7 +128,7 @@ export async function readBoundedJson(request: Request, maxBytes: number): Promi
   const bytes = await readBounded(stream, maxBytes)
   let text: string
   try {
-    text = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+    text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: false }).decode(bytes)
   } catch {
     throw badRequest('Request body is not valid UTF-8')
   }
