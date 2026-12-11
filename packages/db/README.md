@@ -5,7 +5,7 @@ D1 database helpers, a SQLite test adapter and the Kit SQL source; it does not o
 ## Entry points
 
 - `@kit/db`: D1 client and database utilities.
-- `@kit/db/testing`: SQLite-backed D1 test adapter and D1 round-trip counter.
+- `@kit/db/testing`: SQLite-backed D1 test adapter, migrated SQLite templates and D1 round-trip counter.
 - `@kit/db/kit-schema`: the Kit SQL source directory and its read helpers, for Package tests.
 
 ## Kit SQL source
@@ -72,6 +72,36 @@ The [native D1 test](src/sqlite-d1.test.ts) checks success, a stale revision, a 
 after writes, and an unrelated database failure. The Example API composes the actual
 [Notification admission plan](../../apps/example-api/src/test/notifications/admission-batch.test.ts)
 with assertions outside the planned statements and checks success and deduplication.
+
+## Migrated SQLite templates
+
+Kit Apps and Products can opt in by passing their App's migration directory.
+Build a template once and open a fresh clone for each test:
+
+```ts
+import { cloneSqliteTemplate, createMigratedSqliteTemplate } from '@kit/db/testing'
+
+const template = createMigratedSqliteTemplate(migrationsDir, {
+  seed(sqlite) {
+    sqlite.prepare('INSERT INTO categories (name) VALUES (?)').run('general')
+  },
+})
+const { sqlite, d1, close } = cloneSqliteTemplate(template)
+try {
+  // Use sqlite or the D1-compatible binding.
+} finally {
+  close()
+}
+```
+
+The template applies `.sql` files in lexical order, then calls the optional synchronous seed,
+which returns no value. `through` selects an inclusive migration filename; an unknown filename
+throws.
+Templates are cached per resolved directory, `through` value and seed callback identity.
+Reuse the same callback to reuse its snapshot; use a different callback for different seed
+data. Migration files and seed data must stay unchanged for the lifetime of that cache key.
+Each clone has isolated data and foreign keys enabled. Call its idempotent `close()` when
+finished; the template retains no open database handle.
 
 ## Measuring HTTP requests
 

@@ -45,6 +45,11 @@
       "import": "./src/request/hosted-dispatch.ts",
       "default": "./src/request/hosted-dispatch.ts"
     },
+    "./testing": {
+      "types": "./src/testing.test-support.ts",
+      "import": "./src/testing.test-support.ts",
+      "default": "./src/testing.test-support.ts"
+    },
     "./repos/memory-d1": null,
     "./repos/*": {
       "types": "./src/repos/*.ts",
