@@ -216,14 +216,12 @@ export {
   impersonationDrizzleSchema,
   impersonationRolePermissions,
   impersonationSessions,
-} from './impersonation-schema'
-export { oidcProviderDrizzleSchema } from './oidc/oidc-provider-schema'
-export {
   organizationRepresentationApps,
   organizationRepresentationDrizzleSchema,
   organizationRepresentationJournal,
   organizationRepresentationSessions,
-} from './organization-representation-schema'
+} from './impersonation-schema'
+export { oidcProviderDrizzleSchema } from './oidc/oidc-provider-schema'
 export {
   apiKeys,
   auditEvents,
@@ -237,8 +235,10 @@ export {
   userPlatformRoles,
 } from './tenancy-schema'
 
-import { impersonationDrizzleSchema } from './impersonation-schema'
-import { organizationRepresentationDrizzleSchema } from './organization-representation-schema'
+import {
+  impersonationDrizzleSchema,
+  organizationRepresentationDrizzleSchema,
+} from './impersonation-schema'
 
 import { tenancyDrizzleSchema } from './tenancy-schema'
 

@@ -1,10 +1,10 @@
 import { and, isNull, type SQL, sql } from 'drizzle-orm'
-import { impersonationSessions } from '../impersonation-schema'
 import {
   organizationRepresentationApps as apps,
+  impersonationSessions,
   organizationRepresentationJournal as journal,
   organizationRepresentationSessions as sessions,
-} from '../organization-representation-schema'
+} from '../impersonation-schema'
 import { auditEvents } from '../tenancy-schema'
 import type { KitRepoDb } from './db-type'
 
