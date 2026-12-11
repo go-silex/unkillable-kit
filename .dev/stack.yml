@@ -45,6 +45,7 @@ shared:
   tasks: packages/tasks
   comments: packages/comments
   notifications: packages/notifications
+  otel: packages/otel
 build:
   orchestrator: turbo
   formatter: biome

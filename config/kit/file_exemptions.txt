@@ -86,7 +86,7 @@ scripts/kit/record-merge-gate-transport.ts  # 392 lines — scripts over default
 scripts/kit/deps-guard/pr.ts  # 391 lines — scripts over default; split when practical
 scripts/kit/test-coverage.ts  # 387 lines — scripts over default; split when practical
 scripts/kit/test-debt.ts  # 387 lines — scripts over default; split when practical
-scripts/kit/extract-dry-run.ts  # 382 lines — scripts over default; split when practical
+scripts/kit/extract-dry-run.ts  # 384 lines — scripts over default; split when practical
 scripts/kit/lib/kit-schema-upgrade-cases.ts  # 382 lines — scripts over default; split when practical
 scripts/kit/test-qualified-refs.ts  # 463 lines — scripts over default; split when practical
 scripts/kit/lib/merge-gate-github.ts  # 352 lines — scripts over default; split when practical

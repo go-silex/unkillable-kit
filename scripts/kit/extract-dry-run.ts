@@ -32,6 +32,7 @@ const packages = [
   'i18n',
   'changelog',
   'production-alerts',
+  'otel',
 ]
 const composition = [
   [
@@ -48,6 +49,7 @@ const composition = [
       'comments',
       'notifications',
       'slack',
+      'otel',
     ],
   ],
   ['mcp-example', ['mcp']],

@@ -193,6 +193,12 @@
       "file": "0034_organization_representation_confirmation.sql",
       "set": "core",
       "kitSha256": "1bb0a8ad10b4d6a7fa191a535277bcb0695fea83d02d343fa9b896b1f796ff7f"
+    },
+    {
+      "id": "otel",
+      "file": "0035_otel.sql",
+      "set": "otel",
+      "kitSha256": "90040931ad9e93ec5b1dbf72e82d1cc3d6071e483097974fcc2516fab8da5b7b"
     }
   ]
 }

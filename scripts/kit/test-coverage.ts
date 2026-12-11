@@ -33,6 +33,7 @@ const COVERAGE_MEDIUM = [
   'packages/comments',
   'packages/notifications',
   'packages/slack',
+  'packages/otel',
   'packages/changelog',
   'packages/production-alerts',
   'apps/example-alerts',

@@ -1,0 +1,58 @@
+{
+  "name": "@kit/otel",
+  "version": "0.0.1",
+  "private": true,
+  "license": "MIT",
+  "description": "Multi-tenant OTLP/HTTP JSON ingestion, write-only ingest keys, D1 schema and org-scoped telemetry repositories.",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "import": "./src/index.ts",
+      "default": "./src/index.ts"
+    },
+    "./schema": {
+      "types": "./src/drizzle-schema.ts",
+      "import": "./src/drizzle-schema.ts",
+      "default": "./src/drizzle-schema.ts"
+    },
+    "./repos": {
+      "types": "./src/repos.ts",
+      "import": "./src/repos.ts",
+      "default": "./src/repos.ts"
+    },
+    "./hono": {
+      "types": "./src/hono.ts",
+      "import": "./src/hono.ts",
+      "default": "./src/hono.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "bun check --no-script --no-pretty -p tsconfig.json",
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
+    "build": "echo ok"
+  },
+  "dependencies": {
+    "@kit/auth": "workspace:*",
+    "@kit/core": "workspace:*",
+    "@kit/db": "workspace:*",
+    "@kit/types": "workspace:*",
+    "drizzle-orm": "^0.45.4",
+    "zod": "^4.6.7"
+  },
+  "peerDependencies": {
+    "hono": ">=4.0.0"
+  },
+  "peerDependenciesMeta": {
+    "hono": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^9.6.0",
+    "better-sqlite3": "^13.2.0",
+    "hono": "^4.13.23",
+    "vitest": "^5.1.2"
+  }
+}
