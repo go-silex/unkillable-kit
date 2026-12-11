@@ -203,6 +203,8 @@ async function main() {
       [
         'wrangler',
         'dev',
+        // Even a local dev server otherwise opens a remote session for Workers AI.
+        '--local',
         '--ip',
         '127.0.0.1',
         '--port',

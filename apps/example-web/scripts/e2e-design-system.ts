@@ -105,7 +105,7 @@ async function login(page: Page, context: BrowserContext, email: string) {
   await page.waitForURL(/\/(app|admin)(?:\/|$)/)
   const cookies = await context.cookies(FULL ? API : [API, BASE])
   assert.ok(
-    cookies.some((cookie) => /session_token/.test(cookie.name) && cookie.httpOnly && cookie.value),
+    cookies.some((cookie) => cookie.name === 'kit_session' && cookie.httpOnly && cookie.value),
     'HttpOnly session cookie',
   )
   const [reloaded] = await Promise.all([

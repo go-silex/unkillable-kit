@@ -103,6 +103,7 @@ function assertIsolation(calls: Call[], tree: string, webUrl: string, failAt: st
   const web = calls.find((call) => call.task === 'vite-preview')
   if (seed && migrate) assert.equal(seed.args.at(-1), migrate.args.at(-1))
   if (api && seed) {
+    assert.ok(api.args.includes('--local'), 'Wrangler must disable remote bindings')
     assert.equal(api.args[api.args.indexOf('--persist-to') + 1], seed.args.at(-1))
     if (failAt !== 'wrangler-dev')
       assert.ok(readFileSync(join(tree, 'vars-seen'), 'utf8').includes(`CORS_ORIGINS=${webUrl}\n`))
