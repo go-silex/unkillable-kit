@@ -215,7 +215,7 @@ function listedPartitions(): Map<string, number> {
   }
   const parts = new Map<string, number>()
   for (const line of (result.stdout ?? '').trim().split('\n').filter(Boolean)) {
-    const match = /^(apps\/[A-Za-z0-9._-]+) ([234])$/.exec(line)
+    const match = /^(apps\/[A-Za-z0-9._-]+) ([2-6])$/.exec(line)
     if (!match || parts.has(match[1])) fail('invalid coverage partition listing')
     coverageReceiptName(match[1])
     parts.set(match[1], Number(match[2]))
@@ -540,7 +540,7 @@ try {
     options[3] === '--raw'
   ) {
     const workspace = options[1]
-    const match = /^([1-4])\/([2-4])$/.exec(options[2])
+    const match = /^([1-6])\/([2-6])$/.exec(options[2])
     const { count, runnerHash } = partitionRun(workspace, current.runnerHash, options.length === 6)
     if (!match || count === undefined || count !== Number(match[2]) || Number(match[1]) > count)
       fail('invalid coverage part')

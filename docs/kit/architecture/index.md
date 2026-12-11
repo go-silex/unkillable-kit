@@ -45,7 +45,7 @@ The table is generated from each ADR's `summary` and status; regenerate it with 
 | [ADR-0020](./adr/0020-notification-delivery-ownership.md)              | Stable-ID Workflow ownership for notification Delivery; Queue demo boundary              |
 | [ADR-0021](./adr/0021-slack-installations-and-notification-channel.md) | Slack installations, User links and notification Channel                                 |
 | [ADR-0022](./adr/0022-minimal-starter-apps.md)                         | Minimal starter Apps and shared request policy                                           |
-| [ADR-0023](./adr/0023-ci-coverage-partitions.md)                       | CI coverage partitions for heavy Apps; full floors apply at merge                        |
+| [ADR-0023](./adr/0023-ci-coverage-partitions.md)                       | CI coverage partitions for heavy Apps; full floors apply at merge (proposed)             |
 | [ADR-0024](./adr/0024-root-single-quality-gate.md)                     | Root is the single quality gate; Product CI builds deployment artifacts                  |
 | [ADR-0025](./adr/0025-request-authorization-snapshot.md)               | Kit-verified session cookie and API keys; Root proves the Better Auth version            |
 | [ADR-0026](./adr/0026-request-authorization-kit-core.md)               | Closed Kit authorization core loaded at the route guard; Product policy after admission  |

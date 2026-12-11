@@ -831,6 +831,30 @@ function kitJobBudget() {
   assert.equal(productPr.status, 0, productPr.stderr)
   assert.equal(productPr.stdout.trim(), 'CI job budget: 22 jobs')
 
+  for (const [count, selection, rootJobs] of [
+    [5, 'false', 16],
+    [6, 'false', 17],
+    [6, 'true', 21],
+  ] as const) {
+    // ADR-0023: three ordinary groups, two partitioned Apps and a separate Tooling lane.
+    const prParts = [
+      { id: 'apps__fixture-web', workspace: 'apps/fixture-web', count: 3, indices: [1, 2, 3] },
+      {
+        id: 'apps__fixture-api',
+        workspace: 'apps/fixture-api',
+        count,
+        indices: Array.from({ length: count }, (_, index) => index + 1),
+      },
+    ]
+    const { result } = runPlanStep(selection, 'product', {
+      event: 'pull_request',
+      groups: groups(3),
+      parts: prParts,
+    })
+    assert.equal(result.status, 0, result.stderr)
+    assert.equal(result.stdout.trim(), `CI job budget: ${rootJobs} jobs`)
+  }
+
   const pr = runPlanStep('false', 'kit', { event: 'pull_request', outerProof: 'false' }).result
   assert.equal(pr.status, 0, pr.stderr)
   assert.equal(pr.stdout.trim(), 'CI job budget: 3 jobs')
@@ -1169,10 +1193,44 @@ function rawArtifactPattern() {
     spawnSync('bash', ['-c', '[[ "$1" == $2 ]]', 'glob', name, pattern], {
       env: invocationEnv(),
     }).status === 0
-  assert.equal(matches('coverage-raw-123-1-apps__example-api-1-of-2'), true)
-  assert.equal(matches('coverage-raw-123-1-apps__example-api-2-of-2'), true)
-  assert.equal(matches('coverage-raw-123-1-apps__example-api-v2-1-of-2'), false)
-  assert.equal(matches('coverage-raw-123-1-apps__example-api-1-of-2-extra'), false)
+  for (const count of [2, 4, 5, 6])
+    for (let index = 1; index <= count; index++)
+      assert.equal(matches(`coverage-raw-123-1-apps__example-api-${index}-of-${count}`), true)
+  assert.equal(matches('coverage-raw-123-1-apps__example-api-v2-1-of-6'), false)
+  assert.equal(matches('coverage-raw-123-1-apps__example-api-6-of-6-extra'), false)
+  assert.equal(matches('coverage-raw-123-2-apps__example-api-6-of-6'), false)
+  assert.equal(matches('coverage-raw-123-1-apps__example-api-1-of-1'), false)
+  assert.equal(matches('coverage-raw-123-1-apps__example-api-7-of-7'), false)
+
+  const run = appWorkflow.jobs.part.steps?.find((step) => step.id === 'part')?.run
+  assert.ok(run)
+  // Stop at the CLI boundary; the Product fixture runs the same command with real Vitest.
+  const script = `bun() { exit 0; }\n${run}`
+  for (const [count, index, accepted] of [
+    [2, 2, true],
+    [4, 4, true],
+    [5, 5, true],
+    [6, 6, true],
+    [1, 1, false],
+    [7, 7, false],
+    [5, 6, false],
+    [6, 0, false],
+  ] as const) {
+    const result: SpawnSyncReturns<string> = spawnSync('bash', ['-c', script], {
+      env: {
+        ...invocationEnv(),
+        WORKSPACE: 'apps/fixture-api',
+        COUNT: String(count),
+        INDEX: String(index),
+        PROOF: 'false',
+        GITHUB_OUTPUT: '/dev/null',
+        RUNNER_TEMP: '/unused',
+      },
+      encoding: 'utf8',
+    })
+    if (result.error) throw result.error
+    assert.equal(result.status, accepted ? 0 : 1, `${index}/${count}: ${result.stderr}`)
+  }
 }
 
 function coverageReceiptStaging() {

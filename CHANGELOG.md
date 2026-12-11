@@ -107,6 +107,9 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ### CI
 
+- Product Apps can declare five or six coverage parts after inheriting the Kit.
+  Timeouts, runner class and coverage floors stay unchanged. Prove coverage equality and
+  hosted duration in the Product before adopting the declaration (go-silex/unkillable-kit#633).
 - CI packs selected unpartitioned Product Apps and Kit workspaces into shared coverage
   jobs with an estimated 90-second budget. An unmeasured Product App is estimated at
   30 seconds. Coverage floors and per-workspace receipts are unchanged. Products can

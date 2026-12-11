@@ -53,7 +53,7 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$WORKSPACE" =~ ^apps/[A-Za-z0-9._-]+$ && "$WORKSPACE" != */. && "$WORKSPACE" != */.. ]]
-          [[ "$COUNT" =~ ^[234]$ && "$INDEX" =~ ^[1-4]$ && "$INDEX" -le "$COUNT" ]]
+          [[ "$COUNT" =~ ^[2-6]$ && "$INDEX" =~ ^[1-6]$ && "$INDEX" -le "$COUNT" ]]
           printf 'safe=%s\n' "${WORKSPACE//\//__}" >> "$GITHUB_OUTPUT"
           args=()
           case "$PROOF" in true) args+=(--proof) ;; false) ;; *) exit 1 ;; esac
@@ -91,7 +91,7 @@ jobs:
           printf 'safe=%s\n' "${WORKSPACE//\//__}" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: coverage-raw-${{ github.run_id }}-${{ github.run_attempt }}-${{ steps.target.outputs.safe }}-[1-4]-of-[2-4]
+          pattern: coverage-raw-${{ github.run_id }}-${{ github.run_attempt }}-${{ steps.target.outputs.safe }}-[1-6]-of-[2-6]
           path: ${{ runner.temp }}/coverage-raw
       - name: Merge coverage
         env:

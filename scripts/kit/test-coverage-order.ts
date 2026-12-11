@@ -219,7 +219,7 @@ function run(): void {
   for (const declaration of [
     'apps/acme-api',
     'apps/acme-api 1',
-    'apps/acme-api 5',
+    'apps/acme-api 7',
     'packages/auth 2',
     'apps/missing 2',
     'apps/example-api 2',

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { type SpawnSyncReturns, spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import {
   copyFileSync,
   cpSync,
@@ -16,6 +17,7 @@ import { dirname, join } from 'node:path'
 import { linkModules } from './lib/fixture-modules'
 import { OMISSION_FILE, ZONES_FILE } from './lib/kit-apps'
 import { packCoverage } from './root-gate-coverage'
+import { weightsFromBlobs } from './root-gate-coverage-measure'
 import { gateFlags, recipeTasks, rootGateLaunch } from './root-gate-recipe'
 
 const repo = join(import.meta.dirname, '../..')
@@ -350,6 +352,7 @@ test('fixture value', () => expect(value).toBe(2))
   failed(joinReceipts('skipped'), /coverage producer did not succeed: skipped/)
   rmSync(coverageReceipt)
   failed(joinReceipts(), /coverage receipts missing.*apps\/product-fixture/)
+  rmSync(coreReceipt)
 
   // A configured floor is still enforced by native Vitest, not just discovered by Root.
   put(`${app}/src/uncovered.ts`, 'export const uncovered = 1\n')
@@ -441,6 +444,90 @@ test('second fixture value', () => expect(value).toBe(2))
   checked(partitionedCoverage('Partition Product under a measured line floor'))
   assert.equal(JSON.parse(readFileSync(coverageReceipt, 'utf8')).complete, true)
   rmSync(coverageReceipt)
+
+  // The actual Product loader and both planners share the declaration bounds.
+  for (const count of [2, 4, 5, 6]) {
+    put('config/product/coverage-partitions.txt', `${app} ${count}\n`)
+    const groups = JSON.parse(checked(gate('--coverage-plan'))) as { workspaces: string[] }[]
+    assert.ok(groups.every(({ workspaces }) => !workspaces.includes(app)))
+    assert.deepEqual(JSON.parse(checked(gate('--coverage-parts-plan'))), [
+      {
+        id: 'apps__product-fixture',
+        workspace: app,
+        count,
+        indices: Array.from({ length: count }, (_, index) => index + 1),
+      },
+    ])
+  }
+  for (const count of [1, 7]) {
+    put('config/product/coverage-partitions.txt', `${app} ${count}\n`)
+    for (const flag of ['--coverage-plan', '--coverage-parts-plan'])
+      failed(gate(flag), new RegExp(`invalid, duplicate, or stale partition: ${app} ${count}`))
+  }
+
+  // One selected Product PR runs six real Vitest parts and joins their native merge with Core.
+  put('config/product/coverage-partitions.txt', `${app} 6\n`)
+  commit('Partition Product six ways')
+  mergePullRequest('six-part-coverage', () => {
+    for (let index = 3; index <= 6; index++)
+      put(
+        `${app}/src/part-${index}.test.ts`,
+        `import { expect, test } from 'vitest'\nimport { value } from './value'\ntest('fixture ${index}', () => expect(value).toBe(2))\n`,
+      )
+  })
+  assert.deepEqual(JSON.parse(checked(gate('--coverage-plan'))), [])
+  assert.deepEqual(JSON.parse(checked(gate('--coverage-parts-plan'))), [
+    { id: 'apps__product-fixture', workspace: app, count: 6, indices: [1, 2, 3, 4, 5, 6] },
+  ])
+  checked(core())
+  checked(
+    spawnSync(process.execPath, [...gateFlags, 'run', 'test:coverage'], {
+      cwd: fixtureRoot,
+      env: { ...env, COVERAGE_ONLY: app },
+      encoding: 'utf8',
+    }),
+  )
+  const monolithic = JSON.parse(readFileSync(join(fixtureRoot, summaryFile), 'utf8'))
+  const raw = join(fixtureRoot, 'raw')
+  mkdirSync(raw)
+  try {
+    const directories = Array.from({ length: 6 }, (_, index) =>
+      join(raw, `coverage-raw-12345-1-apps__product-fixture-${index + 1}-of-6`),
+    )
+    for (const [index, dir] of directories.entries())
+      checked(gate('--ci-coverage-part', app, `${index + 1}/6`, '--raw', dir))
+    const weights = weightsFromBlobs(app, directories)
+    assert.deepEqual(Object.keys(weights).sort(), [
+      'src/another.test.ts',
+      'src/part-3.test.ts',
+      'src/part-4.test.ts',
+      'src/part-5.test.ts',
+      'src/part-6.test.ts',
+      'src/value.test.ts',
+    ])
+    checked(gate('--ci-coverage-merge', app, '--raw', raw, '--receipt', coverageReceipt))
+    assert.deepEqual(JSON.parse(readFileSync(join(fixtureRoot, summaryFile), 'utf8')), monolithic)
+    const receipt = JSON.parse(readFileSync(coverageReceipt, 'utf8'))
+    assert.equal(receipt.complete, true)
+    assert.deepEqual(receipt.partition, {
+      count: 6,
+      blobs: directories.map((dir, index) =>
+        createHash('sha256')
+          .update(readFileSync(join(dir, `blob-${index + 1}-6.json`)))
+          .digest('hex'),
+      ),
+    })
+    assert.match(
+      checked(joinReceipts('skipped', 'success')),
+      /full Root passed by current-run join/,
+    )
+  } finally {
+    rmSync(raw, { recursive: true, force: true })
+  }
+  rmSync(coverageReceipt)
+  delete env.GITHUB_EVENT_NAME
+  delete env.GITHUB_EVENT_PATH
+  put('config/product/coverage-partitions.txt', `${app} 2\n`)
 
   // Seed the native summary from the previous successful merge, not a fresh report.
   const priorSummary = readFileSync(join(fixtureRoot, summaryFile), 'utf8')
