@@ -1,5 +1,4 @@
 #!/usr/bin/env bun
-// Hermetic CLI coverage for promotion, working-tree validation and the pinned actionlint installer.
 import './lib/hermetic-git-preload'
 
 import assert from 'node:assert/strict'
@@ -22,6 +21,7 @@ import {
 import { constants as osConstants } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { hermeticGitEnv } from './lib/hermetic-git'
+import { promotionWorkflowCases } from './lib/satellite-workflow-test'
 import { chomp, createSuite, run, tempDir } from './lib/self-test'
 
 const kitRoot = resolve(import.meta.dirname, '../..')
@@ -2480,7 +2480,7 @@ function which(command: string) {
 }
 
 try {
-  assert.ok(existsSync(SCRIPT), `missing ${SCRIPT}`)
+  promotionWorkflowCases(kitRoot, suite)
   promoteCases()
   checkCases()
   retentionCases()

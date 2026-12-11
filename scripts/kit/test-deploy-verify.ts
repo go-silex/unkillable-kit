@@ -1,11 +1,5 @@
 #!/usr/bin/env bun
-/**
- * Self-test for Deploy verify (go-silex/unkillable-kit#215). The core runs on a fake clock: a target
- * that serves the promoted SHA, one that never does, one unreachable or with an invalid body, a
- * moved deploy branch. The CLI then runs hermetically, `gh` and `curl` stubbed on PATH, with the
- * promotion already older than the timeout, so the deadline cases need no waiting: no config, the
- * alert and its marker, the second run that does not alert again, refusals and inert output.
- */
+// Self-test for Deploy verify: fake-clock polling and a hermetic CLI with stubbed gh and curl.
 import { strict as assert } from 'node:assert'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -35,6 +29,7 @@ import {
   type VerifyIo,
   verify,
 } from './lib/deploy-verify'
+import { verifyWorkflowCases } from './lib/satellite-workflow-test'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const CLI = join(ROOT, 'scripts/kit/deploy-verify.ts')
@@ -459,6 +454,8 @@ cat "$STUB_HEALTH/$key.body"; printf '\\n%s' "$(cat "$STUB_HEALTH/$key.status")"
 )
 chmodSync(join(BIN, 'gh'), 0o755)
 chmodSync(join(BIN, 'curl'), 0o755)
+
+await verifyWorkflowCases(ROOT, check)
 
 function health(url: string, answer: { status?: number; body?: unknown; exit?: number }): void {
   const key = createHash('md5').update(url).digest('hex')
