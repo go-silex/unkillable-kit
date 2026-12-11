@@ -9,13 +9,15 @@ import {
   onSessionUnauthorized,
 } from './auth'
 import { defaultLocale, t } from './i18n'
+import { onIdentityReadError } from './impersonation'
 
 export function createAppQueryClient(): QueryClient {
   const queryClient = new QueryClient({
     queryCache: new QueryCache({
       onSuccess: (_data, query) => onSessionQuerySuccess(queryClient, query),
       onError: (error, query) => {
-        onSessionUnauthorized(queryClient, error, query)
+        if (query.queryKey[0] === meQueryKey[0]) onIdentityReadError(queryClient, error)
+        else onSessionUnauthorized(queryClient, error, query)
       },
     }),
     mutationCache: new MutationCache({

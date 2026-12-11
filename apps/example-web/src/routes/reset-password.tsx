@@ -1,11 +1,12 @@
 import { ResetPasswordForm } from '@kit/auth/react'
 import { Button, cn, LocaleSwitcher } from '@kit/ui'
+import { useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useSearch } from '@tanstack/react-router'
 import { GalleryVerticalEnd } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { apiErrorToMessage, apiFetch, HttpError } from '../lib/api'
-import { defaultHomePath, fetchMe } from '../lib/auth'
+import { defaultHomePath, fetchMe, meQueryKey } from '../lib/auth'
 import { useLocale } from '../lib/locale'
 import { safePostAuthPath } from '../lib/safe-return-path'
 
@@ -18,6 +19,7 @@ export function ResetPasswordPage() {
   const { m, locale, setLocale, locales } = useLocale()
   const navigate = useNavigate()
   const search = useSearch({ from: '/reset-password' })
+  const client = useQueryClient()
   const stripped = useRef(false)
   const [token, setToken] = useState(() => search.token?.trim() ?? '')
   const [nextPath, setNextPath] = useState(() => safePostAuthPath(search.next) ?? '')
@@ -48,7 +50,7 @@ export function ResetPasswordPage() {
       return
     }
     try {
-      const me = await fetchMe()
+      const me = await client.fetchQuery({ queryKey: meQueryKey, queryFn: fetchMe, staleTime: 0 })
       const home = preferred === '/app' || preferred === '/admin' ? preferred : defaultHomePath(me)
       await navigate({ to: home })
     } catch {

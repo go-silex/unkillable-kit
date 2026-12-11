@@ -146,9 +146,10 @@ it('keeps a remote transition fenced after a failed read and releases it only af
 it.each(['established principal', 'remote transition'])(
   'discards old business responses on a definitive 401 after %s',
   async (source) => {
-    // The channel is captured at module load; exercise the storage-event fallback.
+    // These imports initialize the channel; stub first to exercise storage-event fallback.
     vi.stubGlobal('BroadcastChannel', undefined)
     const { configureImpersonation, refreshImpersonation } = await import('./impersonation')
+    const { createAppQueryClient } = await import('./query-client')
     // ES2022 test target does not provide Promise.withResolvers.
     let releaseWrite!: (response: Response) => void
     const writeResponse = new Promise<Response>((resolve) => {
@@ -167,7 +168,7 @@ it.each(['established principal', 'remote transition'])(
       return Promise.resolve(new Response('{}'))
     })
     vi.stubGlobal('fetch', fetchMock)
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const client = createAppQueryClient()
     configureImpersonation(client, async () => {})
     await refreshImpersonation()
     client.setQueryData(['private'], { secret: true })

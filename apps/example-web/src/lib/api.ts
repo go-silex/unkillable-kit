@@ -37,6 +37,17 @@ export function beginPrincipalTransition(blockBusiness: boolean): void {
 function blocksBusiness(): boolean {
   return ownership.kind === 'transition' && ownership.blockBusiness
 }
+const identityLosses = new WeakMap<HttpError, number>()
+
+/** Only an owned, current identity read can mark a definitive loss. */
+export function recordIdentityLoss(error: HttpError): void {
+  if (!setImpersonationFence(null)) invalidatePrincipalGeneration()
+  identityLosses.set(error, principalGeneration)
+}
+
+export function isCurrentIdentityLoss(error: unknown): boolean {
+  return error instanceof HttpError && identityLosses.get(error) === principalGeneration
+}
 
 export function invalidatePrincipalGeneration(): void {
   principalGeneration += 1

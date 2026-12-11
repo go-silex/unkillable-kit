@@ -6,6 +6,7 @@ import {
   HttpError,
   invalidatePrincipalGeneration,
   readPrincipalOwnership,
+  recordIdentityLoss,
   setImpersonationFence,
   settlePrincipal,
 } from './api'
@@ -65,7 +66,7 @@ export async function fetchMe(context?: { signal: AbortSignal }): Promise<MeResp
   } catch (error) {
     if (error instanceof HttpError && error.status === 401) {
       assertCurrent()
-      if (owner !== 'anonymous') setImpersonationFence(null)
+      if (owner !== 'anonymous') recordIdentityLoss(error)
     }
     throw error
   }

@@ -5,12 +5,12 @@ import {
   apiFetch,
   beginPrincipalTransition,
   invalidatePrincipalGeneration,
+  isCurrentIdentityLoss,
   readPrincipalOwnership,
   setImpersonationFence,
   settlePrincipal,
 } from './api'
 import {
-  dropPrincipalCache,
   fetchMe,
   isUnauthorized,
   type MeResponse,
@@ -76,9 +76,7 @@ function setSessionExpired(expired: boolean): void {
 
 /** Release the fence after the authenticated shell has unmounted. */
 export function finishExpiredSession(): void {
-  if (sessionExpired && queryClient && readPrincipalOwnership() === 'transition') {
-    dropPrincipalCache(queryClient)
-  }
+  if (sessionExpired && readPrincipalOwnership() === 'transition') settlePrincipal('anonymous')
 }
 
 export function isImpersonationRecoveryPending(): boolean {
@@ -90,30 +88,20 @@ export function clearImpersonationRecovery(): void {
   setRecovery(null)
 }
 
-function markSessionExpired(client: QueryClient): void {
+/** Handle all committed identity read errors, regardless of which observer read the identity. */
+export function onIdentityReadError(client: QueryClient, error: unknown): void {
+  if (client !== queryClient || !isCurrentIdentityLoss(error)) return
   // Keep business requests fenced until the shell has unmounted.
   beginPrincipalTransition(true)
   revision += 1
   invalidatePrincipalGeneration()
-  setImpersonationFence(null)
+  client.removeQueries({
+    predicate: (query) => query.queryKey[0] !== meQueryKey[0] || query.state.data !== undefined,
+  })
+  client.getMutationCache().clear()
   setSessionExpired(true)
   setRecovery(null)
-  client.clear()
   if (listeners.size === 0) finishExpiredSession()
-}
-
-async function settleRefreshFailure(
-  client: QueryClient,
-  invalidateRouter: () => Promise<unknown>,
-  started: number,
-  expired: boolean,
-  error: unknown,
-): Promise<false> {
-  if (started !== revision) return false
-  if (expired) markSessionExpired(client)
-  await invalidateRouter()
-  if (!expired && started !== revision) return false
-  throw error
 }
 
 async function resyncAttempt(
@@ -121,9 +109,7 @@ async function resyncAttempt(
   invalidateRouter: () => Promise<unknown>,
 ): Promise<boolean> {
   const started = revision
-  const owner = readPrincipalOwnership()
   const previous = client.getQueryData<MeResponse>(meQueryKey)
-  let identityReadCompleted = false
   try {
     await client.cancelQueries({ queryKey: meQueryKey, exact: true })
     if (started !== revision) return false
@@ -135,7 +121,6 @@ async function resyncAttempt(
       staleTime: 0,
     })
     if (started !== revision) return false
-    identityReadCompleted = true
     if (!meReads.committed(client, fetched, readSequence, updateCount)) {
       throw new Error('Impersonation refresh did not complete a current network read')
     }
@@ -148,8 +133,11 @@ async function resyncAttempt(
     await invalidateRouter()
     return started === revision
   } catch (error) {
-    const expired = owner !== 'anonymous' && !identityReadCompleted && isUnauthorized(error)
-    return settleRefreshFailure(client, invalidateRouter, started, expired, error)
+    if (isUnauthorized(error)) throw error
+    if (started !== revision) return false
+    await invalidateRouter()
+    if (started !== revision) return false
+    throw error
   }
 }
 
