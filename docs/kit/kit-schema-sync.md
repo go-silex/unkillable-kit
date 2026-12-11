@@ -15,9 +15,9 @@ The `notifications` set adds the `notifications` id from `0023_notifications.sql
 
 The additive `impersonation` id from `0024_impersonation.sql` belongs to `core`. It creates default-off Platform Role permissions and delegations; installing it grants no authority. Compose the tables through `kitAuthSchema` from `@kit/auth/schema`. Apps using the repositories retain `audit` for start, configuration and pre-dispatch attempts.
 
-The additive `organization_representation` core id installs default-off [Organization
-representation storage](./product-consumer-contract.md#organization-representation-opt-in).
-It does not replace `0024_impersonation.sql` or enable routes.
+Core modules `organization_representation` and `organization_representation_confirmation`
+install [default-off Organization representation](./product-consumer-contract.md#organization-representation-opt-in)
+without changing V1 storage.
 
 The opt-in `oidc_provider` set adds OAuth/JWT tables; the migration stores bytes without encrypting them. See [encryption](../../packages/auth/README.md#oidc-private-jwk-encryption).
 

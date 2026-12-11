@@ -4,7 +4,7 @@ import { matchedRoutes } from 'hono/route'
 import { BA_BASE_PATH } from '../better-auth-base-path'
 import { hasKitKeyBearer, parseBearer } from '../keys'
 import type { PlatformRole } from '../org-roles'
-import { type CoreSnapshot, loadCore } from '../snapshot/core-load'
+import { assertReproduced, type CoreSnapshot, loadCore } from '../snapshot/core-load'
 import { unavailable } from '../snapshot/core-rows'
 import { requestCredential } from '../snapshot/hosted-principal'
 import { requestSessionCookie } from './effective-session-cookie'
@@ -22,12 +22,13 @@ import type { RequestAuthorizationOptions } from './request-authorization'
 import {
   admitImpersonation,
   admitKeyScope,
+  type BusinessMode,
   type DeferredDelegation,
+  type DelegationMode,
   type OrgContextOpts,
 } from './request-policy'
 import { type AdmittedView, EMPTY_VIEW } from './request-projection'
 
-type DelegationMode = 'recovery' | 'business' | undefined
 type State = {
   claim?: HostedClaim
   authorization?: string
@@ -36,7 +37,7 @@ type State = {
   initial: { selection: Selection; promise: Promise<CoreSnapshot> }
   scoped?: Promise<CoreSnapshot>
   policy?: Promise<DelegationMode | DeferredDelegation>
-  deferred?: Promise<'business'>
+  deferred?: Promise<BusinessMode>
   view: AdmittedView
 }
 
@@ -53,21 +54,21 @@ function isNativeSignOut<E extends Env>(c: Context<E>): boolean {
   return c.req.method === 'POST' && new URL(c.req.url).pathname === `${BA_BASE_PATH}/sign-out`
 }
 
-function assertReproduced(first: CoreSnapshot, second: CoreSnapshot) {
-  if (!second.identity) throw AppError.unauthorized()
-  if (
-    first.platformRole !== second.platformRole ||
-    first.impersonationPermissions?.read !== second.impersonationPermissions?.read ||
-    first.impersonationPermissions?.write !== second.impersonationPermissions?.write ||
-    JSON.stringify(first.identity) !== JSON.stringify(second.identity) ||
-    JSON.stringify(first.delegation) !== JSON.stringify(second.delegation)
-  )
-    throw unavailable()
+function hasImpersonationFence<E extends Env>(c: Context<E>) {
+  const fence = c.req.header('x-impersonation-id')
+  return fence !== undefined && fence !== 'none'
+}
+
+function assertNativeMount(state: State, identity: CoreSnapshot['identity'], mode: DelegationMode) {
+  if (hasKitKeyBearer(state.authorization))
+    throw identity ? AppError.forbidden() : AppError.unauthorized()
+  if (state.claim || (mode && mode !== 'recovery')) throw AppError.forbidden()
 }
 
 export function createRequestState<E extends Env>(
   options: RequestAuthorizationOptions<E>,
   routes: Routes,
+  organizationRepresentationAppId?: string,
 ) {
   const requests = new WeakMap<Context<E>, State>()
 
@@ -88,6 +89,7 @@ export function createRequestState<E extends Env>(
         organizationId,
         modules: options.modules,
         impersonation: Boolean(options.impersonation),
+        organizationRepresentationAppId,
       })
     } catch {
       throw unavailable()
@@ -102,11 +104,17 @@ export function createRequestState<E extends Env>(
     mode: Invocation,
     runningGuard?: MiddlewareHandler<E>,
   ) {
-    if (state.claim || !options.impersonation) return
+    if (state.claim) return
+    if (!options.impersonation) {
+      if (hasImpersonationFence(c)) throw AppError.conflict('Impersonation context changed')
+      return
+    }
     const matched = matchedRoutes(c)
     return admitImpersonation({
       c,
+      db: () => options.db(c),
       policy: options.impersonation,
+      organizationGuard: mode === 'organization',
       snapshot,
       routes: terminalRoutes(matched, routes),
       selection: state.initial.selection.id,
@@ -171,18 +179,6 @@ export function createRequestState<E extends Env>(
     return selection
   }
 
-  function assertNativeMount(
-    state: State,
-    identity: CoreSnapshot['identity'],
-    delegationMode: DelegationMode,
-  ) {
-    if (hasKitKeyBearer(state.authorization)) {
-      if (!identity) throw AppError.unauthorized()
-      throw AppError.forbidden()
-    }
-    if (state.claim || delegationMode === 'business') throw AppError.forbidden()
-  }
-
   function assertAdmission(
     mode: Invocation,
     state: State,
@@ -193,8 +189,7 @@ export function createRequestState<E extends Env>(
     const { claim } = state
     if (claim && !claim.lifetime.open) throw AppError.unauthorized()
     if (mode === 'mount') assertNativeMount(state, first.identity, delegationMode)
-    if (!first.identity && (mode === 'guard' || mode === 'organization'))
-      throw AppError.unauthorized()
+    else if (mode !== 'helper' && !first.identity) throw AppError.unauthorized()
     const error = state.initial.selection.error ?? selection.error
     if (first.identity && error) throw error
   }
@@ -204,7 +199,7 @@ export function createRequestState<E extends Env>(
     if (first.identity?.method === 'api_key' && selected !== first.identity.organizationId) {
       throw AppError.forbidden('API key is bound to a different organization')
     }
-    if (mode === 'business' && first.delegation?.row.organizationId !== selected) {
+    if (mode && mode !== 'recovery' && first.delegation?.row.organizationId !== selected) {
       throw AppError.forbidden('Organization mismatch')
     }
   }
@@ -267,7 +262,7 @@ export function createRequestState<E extends Env>(
     state.policy ??= impersonationPolicy(c, state, first, mode, runningGuard)
     const decision = await state.policy
     admitKeyRoute(c, state, first, request)
-    const delegationMode = typeof decision === 'function' ? 'business' : decision
+    let delegationMode: DelegationMode = typeof decision === 'function' ? 'business' : decision
     assertAdmission(mode, state, first, selection, delegationMode)
     const selected = selection.id ?? state.selected
     assertBinding(first, selected, delegationMode)
@@ -275,7 +270,7 @@ export function createRequestState<E extends Env>(
     const snapshot = pending ? first : await scoped(c, state, first, selected)
     if (typeof decision === 'function' && mode === 'organization')
       state.deferred ??= decision(snapshot, selected)
-    if (state.deferred) await state.deferred
+    if (state.deferred) delegationMode = await state.deferred
     const platformRole =
       delegationMode || (claim && !claim.platformRole) ? undefined : snapshot.platformRole
     return { state, snapshot, selection: selected, delegationMode, platformRole, pending }
@@ -284,6 +279,7 @@ export function createRequestState<E extends Env>(
   const betterAuthMount: MiddlewareHandler<E> = async (c, next) => {
     if (
       options.impersonation ||
+      hasImpersonationFence(c) ||
       hostedClaims.has(c.req.raw) ||
       hasKitKeyBearer(c.req.header('authorization'))
     )

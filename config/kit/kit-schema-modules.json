@@ -187,6 +187,12 @@
       "file": "0033_organization_representation.sql",
       "set": "core",
       "kitSha256": "61a79390b19f49c6d961870a17f37b0183c403e7460925f0b7f9e212e5e60aa1"
+    },
+    {
+      "id": "organization_representation_confirmation",
+      "file": "0034_organization_representation_confirmation.sql",
+      "set": "core",
+      "kitSha256": "1bb0a8ad10b4d6a7fa191a535277bcb0695fea83d02d343fa9b896b1f796ff7f"
     }
   ]
 }

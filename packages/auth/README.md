@@ -134,6 +134,43 @@ hash. Use it to tie a write to the exact key, for example to scope idempotency o
 field, including while the subject holds two live keys during a rotation. A guarded App route
 dispatched from the hosted MCP key route reads the same field for the same key.
 
+## Organization representation
+
+Apply the `organization_representation` and `organization_representation_confirmation`
+core schema modules and retain the audit and RBAC sets. Configure
+`impersonation.organizationRepresentation: { appId }` on `createRequestAuthorization`
+with a stable, server-owned App ID. Configure that same ID in
+`setOrganizationRepresentationApp` on the server; a missing or disabled row does not
+permit starts. Keep App identity configured when disabling an App so its ended sessions
+still have the recovery path. Never derive the App ID or enablement from a request.
+
+Use the same App ID when composing confirmation, start, return and the App-aware
+V1 start (`startImpersonationSessionForApp`). Apps without the representation
+composition keep `startImpersonationSession`.
+Require a personal browser session and explicit actor confirmation of the displayed App,
+Organization, subject and read-only mode. A pending confirmation is bound to the session
+and tuple, replaced by a later confirmation for that App and session, expires after five
+minutes, and is consumed atomically on successful start. A live or ended representation
+owns recovery in its App until an expected-ID return. Keep other Apps' V1 paths unchanged.
+
+Mark only authorized, side-effect-free Organization GET operations with
+`organizationRead: true` in the all-matched-route Impersonation policy. Mount a Kit
+Organization guard before the handler, and scope Product policy and SQL to the admitted
+subject and Organization. `/api/me`, expected-ID return and native sign-out are recovery,
+not business reads. The Kit records the business attempt before dispatch.
+
+For inactivity renewal, reserve a dedicated read operation for an intentional actor
+interaction, declare `organizationRead: 'interactive'`, and call
+`authorization.markInteractiveOrganizationRead(c)` **after** all Kit guards and
+Product business checks admit it. Do not share that operation with polling, automatic
+refresh, prefetch, retries or keepalives. A client flag or timestamp is not proof of
+intent. Kit renews a marked successful read once, including an admitted conditional
+read that returns `304`, on the database clock and only while the original attachment
+remains eligible and unexpired. A refused response, speculative fetch or recovery route
+cannot renew.
+
+Full requirements: [Organization representation in D15](../../docs/kit/architecture/adr/0003-multi-tenant-rbac-modules.md#organization-representation).
+
 ## Account state
 
 The Product decides who may call `disableAccount` and `enableAccount` from

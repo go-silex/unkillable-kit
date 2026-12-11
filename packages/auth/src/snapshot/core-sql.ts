@@ -55,11 +55,30 @@ function credential(candidate: Candidate) {
   }
 }
 
+function binding(candidate: Candidate, useRepresentation: boolean, useDelegation: boolean) {
+  if (candidate.kind === 'api_key') return `AND ${same('org.id', 'c.key_org')}`
+  if (useRepresentation && useDelegation)
+    return `AND (CASE WHEN r.id IS NOT NULL THEN ${same('org.id', 'r.organization_id')} WHEN d.id IS NOT NULL THEN ${same('org.id', 'd.organization_id')} ELSE 1 END)`
+  if (useRepresentation) return `AND (r.id IS NULL OR ${same('org.id', 'r.organization_id')})`
+  if (useDelegation) return `AND (d.id IS NULL OR ${same('org.id', 'd.organization_id')})`
+  return ''
+}
+
+function subject(useRepresentation: boolean, useDelegation: boolean) {
+  if (useRepresentation && useDelegation)
+    return 'CASE WHEN r.id IS NOT NULL THEN r.subject_user_id WHEN d.id IS NOT NULL THEN d.subject_user_id ELSE c.subject END'
+  if (useRepresentation)
+    return 'CASE WHEN r.id IS NOT NULL THEN r.subject_user_id ELSE c.subject END'
+  if (useDelegation) return 'CASE WHEN d.id IS NULL THEN c.subject ELSE d.subject_user_id END'
+  return 'c.subject'
+}
+
 export function coreQueries(
   candidate: Candidate,
   selectedOrg: string | undefined,
   delegated: boolean,
   modules: boolean,
+  representationAppId?: string,
 ) {
   const { sql, value } = credential(candidate)
   const queries: { core: Query; modules?: Query } = {
@@ -74,18 +93,24 @@ export function coreQueries(
   if (selectedOrg === undefined) return queries
 
   const useDelegation = delegated && candidate.kind === 'session'
-  const attachment = useDelegation
-    ? `LEFT JOIN main."impersonation_sessions" AS d ON ${same('d.session_id', 'c.session_id')}`
-    : ''
-  const matchesBinding =
-    candidate.kind === 'api_key'
-      ? `AND ${same('org.id', 'c.key_org')}`
-      : useDelegation
-        ? `AND (d.session_id IS NULL OR ${same('org.id', 'd.organization_id')})`
-        : ''
-  const effectiveSubject = useDelegation
-    ? 'CASE WHEN d.session_id IS NULL THEN c.subject ELSE d.subject_user_id END'
-    : 'c.subject'
+  const useRepresentation = representationAppId !== undefined && candidate.kind === 'session'
+  const attachment = `${
+    useRepresentation
+      ? `LEFT JOIN main."organization_representation_sessions" AS r ON ${same('r.session_id', 'c.session_id')} AND ${same('r.app_id', '(SELECT app_id FROM parameters)')}`
+      : ''
+  } ${
+    useDelegation
+      ? `LEFT JOIN main."impersonation_sessions" AS d ON ${same('d.session_id', 'c.session_id')}`
+      : ''
+  }`
+  const matchesBinding = binding(candidate, useRepresentation, useDelegation)
+  const effectiveSubject = subject(useRepresentation, useDelegation)
+  const parameters = useRepresentation
+    ? '? AS credential_id, ? AS selected_org, ? AS app_id'
+    : '? AS credential_id, ? AS selected_org'
+  const values = useRepresentation
+    ? [value, selectedOrg, representationAppId as string]
+    : [value, selectedOrg]
   const scope = `
     FROM credential AS c ${attachment}
     LEFT JOIN main."organization" AS org ON ${same('org.id', SELECTION)} ${matchesBinding}
@@ -98,27 +123,57 @@ export function coreQueries(
         : ''
     }`
   queries.core = {
-    sql: `WITH parameters AS (SELECT ? AS credential_id, ? AS selected_org), credential AS (${sql})
+    sql: `WITH parameters AS (SELECT ${parameters}), credential AS (${sql})
       SELECT c.*, platform.role AS platform_role, org.id AS org_id, org.kind AS org_kind,
         org.status AS org_status, membership.role AS membership_role
       ${scope}
       LEFT JOIN main."user_platform_roles" AS platform ON ${same('platform.user_id', 'c.subject')}
       LIMIT 2`,
-    values: [value, selectedOrg],
+    values,
   }
   if (modules) {
     queries.modules = {
-      sql: `WITH parameters AS (SELECT ? AS credential_id, ? AS selected_org), credential AS (${sql})
+      sql: `WITH parameters AS (SELECT ${parameters}), credential AS (${sql})
         SELECT om.module_id, om.enabled, pm.available, grants.access
         ${scope}
         JOIN main."organization_modules" AS om ON ${same('om.organization_id', 'org.id')}
         LEFT JOIN main."platform_modules" AS pm ON ${same('pm.module_id', 'om.module_id')}
         LEFT JOIN main."organization_role_module_grants" AS grants
           ON ${same('grants.role_id', 'org_role.id')} AND ${same('grants.module_id', 'om.module_id')}`,
-      values: [value, selectedOrg],
+      values,
     }
   }
   return queries
+}
+
+export function representationQuery(token: string, appId: string): Query {
+  return {
+    sql: `WITH parameters AS (SELECT ? AS credential_id, ? AS app_id), cookie_actor AS (${SESSION})
+      SELECT c.subject AS actor, c.session_id, c.session_expiry, c.disabled AS actor_disabled,
+        cast(round(unixepoch('subsec') * 1000) as integer) AS read_time,
+        app.enabled AS app_enabled, r.id, r.app_id, r.actor_user_id, r.subject_user_id AS target_id,
+        r.organization_id, r.created_at, r.expires_at, r.ended_reason,
+        r.actor_member_id, r.subject_member_id,
+        org.id AS org_id, org.kind AS org_kind, org.status AS org_status,
+        actor_member.role AS actor_membership_role, target_member.role AS target_membership_role,
+        actor_role.role AS actor_platform_role, target_role.role AS target_platform_role,
+        target_role.user_id AS target_platform_user_id, target.disabled AS target_disabled,
+        c.name AS actor_name, c.email AS actor_email, target.name AS target_name, target.email AS target_email
+      FROM cookie_actor AS c
+      LEFT JOIN main."organization_representation_apps" AS app ON ${same('app.id', '(SELECT app_id FROM parameters)')}
+      LEFT JOIN main."organization_representation_sessions" AS r ON ${same('r.session_id', 'c.session_id')}
+        AND ${same('r.app_id', '(SELECT app_id FROM parameters)')}
+      LEFT JOIN main."organization" AS org ON ${same('org.id', 'r.organization_id')}
+      LEFT JOIN main."member" AS actor_member ON ${same('actor_member.id', 'r.actor_member_id')}
+        AND ${same('actor_member.organization_id', 'r.organization_id')} AND ${same('actor_member.user_id', 'r.actor_user_id')}
+      LEFT JOIN main."member" AS target_member ON ${same('target_member.id', 'r.subject_member_id')}
+        AND ${same('target_member.organization_id', 'r.organization_id')} AND ${same('target_member.user_id', 'r.subject_user_id')}
+      LEFT JOIN main."user_platform_roles" AS actor_role ON ${same('actor_role.user_id', 'c.subject')}
+      LEFT JOIN main."user_platform_roles" AS target_role ON ${same('target_role.user_id', 'r.subject_user_id')}
+      LEFT JOIN main."user" AS target ON ${same('target.id', 'r.subject_user_id')}
+      LIMIT 2`,
+    values: [token, appId],
+  }
 }
 
 export function delegationQuery(token: string): Query {

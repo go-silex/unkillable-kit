@@ -52,6 +52,19 @@ export const impersonationInfoSchema = z.object({
   active: z.boolean(),
 })
 
+export const organizationRepresentationSessionSchema = impersonationInfoSchema.extend({
+  mode: z.literal('read'),
+  appId: z.string().min(1),
+  expiresAt: z.number().int().nonnegative(),
+})
+
+export const organizationRepresentationSchema = z.object({
+  enabled: z.boolean(),
+  session: organizationRepresentationSessionSchema.nullable(),
+})
+
+export type OrganizationRepresentation = z.infer<typeof organizationRepresentationSchema>
+
 export type ImpersonationMode = z.infer<typeof impersonationModeSchema>
 export type ImpersonationPermissions = z.infer<typeof impersonationPermissionsSchema>
 export type ImpersonationRolePermission = z.infer<typeof impersonationRolePermissionSchema>
@@ -66,6 +79,7 @@ export const meResponseSchema = z.object({
   orgs: z.array(meOrgSchema),
   impersonation: impersonationInfoSchema.nullable(),
   impersonationPermissions: impersonationPermissionsSchema,
+  organizationRepresentation: organizationRepresentationSchema.optional(),
   requestId: z.string(),
 })
 

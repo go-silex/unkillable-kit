@@ -269,10 +269,11 @@ Implementation: `apps/example-api/src/routes/impersonation.ts` and
 
 #### Organization representation
 
-This is an accepted contract for a distinct, read-only form of Impersonation, not a
-shipped route or enabled App surface. It is an explicit, server-authoritative, persisted
-per-App opt-in, default off. A disabled App refuses starts and does not honor a
-representation established by another App. Installing schema, administering Users or
+Organization representation is a distinct, read-only form of Impersonation. It is an
+explicit, server-authoritative, persisted per-App opt-in, default off. The Kit supplies
+server-side admission and recovery; the Example App is not enabled by default.
+A disabled App refuses starts and does not honor a representation established by
+another App. Installing schema, administering Users or
 enabling Platform Impersonation V1 never enables it. V1 retains its permissions,
 read/write modes, eligibility, lifecycle, audit and client behavior, including in an
 opted-in App.
@@ -334,8 +335,9 @@ No proactive notice is required. Retain the journal under the Deployment's secur
 retention, with no second timer; document that policy before App opt-in. Membership removal
 is not a retention rule.
 
-**Storage.** The additive core schema id `organization_representation` is synchronized
-through the normal consumer schema-sync contract. It is separate from V1 storage: published
+**Storage.** The additive core schema IDs `organization_representation` and
+`organization_representation_confirmation` are synchronized through the normal consumer
+schema-sync contract. They are separate from V1 storage: published
 `0024_impersonation.sql` is not modified. Bind representation rows to stable App identity
 and authoritative persisted App enablement. Applying schema does not enable representation.
 

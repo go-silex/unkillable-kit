@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm'
-import { check, index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
+import { check, index, integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
 
 // Reference table identities without importing the composing Better Auth module.
 const session = sqliteTable('session', { id: text('id').primaryKey() })
@@ -63,6 +63,27 @@ export const organizationRepresentationApps = sqliteTable(
     check(
       'organization_representation_apps_inactivity_check',
       sql`typeof(${t.inactivityMs}) = 'integer' and ${t.inactivityMs} between 1 and 9007199254740991`,
+    ),
+  ],
+)
+
+export const organizationRepresentationConfirmations = sqliteTable(
+  'organization_representation_confirmations',
+  {
+    id: text('id').primaryKey().notNull(),
+    appId: text('app_id').notNull(),
+    sessionId: text('session_id')
+      .notNull()
+      .references(() => session.id, { onDelete: 'cascade' }),
+    actorUserId: text('actor_user_id').notNull(),
+    subjectUserId: text('subject_user_id').notNull(),
+    organizationId: text('organization_id').notNull(),
+    expiresAt: integer('expires_at').notNull(),
+  },
+  (t) => [
+    uniqueIndex('organization_representation_confirmations_app_session_idx').on(
+      t.appId,
+      t.sessionId,
     ),
   ],
 )
@@ -134,6 +155,7 @@ export const organizationRepresentationJournal = sqliteTable(
 
 export const organizationRepresentationDrizzleSchema = {
   organizationRepresentationApps,
+  organizationRepresentationConfirmations,
   organizationRepresentationSessions,
   organizationRepresentationJournal,
 }

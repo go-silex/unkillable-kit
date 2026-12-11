@@ -3,6 +3,7 @@
  */
 import type { ImpersonationInfo, ImpersonationPermissions } from '@kit/api-client/me'
 import type { PlatformRole } from '@kit/auth'
+import type { AdmittedView } from '@kit/auth/hono'
 import type { DrizzleD1Database } from 'drizzle-orm/d1'
 import type { schema } from '../db/schema'
 import * as usersRepo from '../repos/users'
@@ -19,6 +20,24 @@ export type MeProfile = {
   orgs: MeOrg[]
   impersonation: ImpersonationInfo | null
   impersonationPermissions: ImpersonationPermissions
+}
+
+/** Representation state remains distinct from the V1 capability and session. */
+export function organizationRepresentationForMe(view: AdmittedView, profile: MeProfile) {
+  const representation = view.delegation?.representation
+  return {
+    enabled: view.organizationRepresentationEnabled ?? false,
+    session:
+      representation && profile.impersonation
+        ? {
+            ...profile.impersonation,
+            mode: 'read' as const,
+            appId: representation.appId,
+            expiresAt: representation.expiresAt,
+            active: representation.active,
+          }
+        : null,
+  }
 }
 
 type MeOptions = {
