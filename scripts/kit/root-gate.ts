@@ -431,6 +431,41 @@ function joinReceipts(
   return false
 }
 
+function joinOuterProof(
+  dir: string,
+  status: string,
+  partsResult: string,
+  tasks: string[],
+  expected: ReceiptIdentity,
+  productApps: string[],
+  kitApps: { carried: string[]; omitted: string[] },
+) {
+  if (status !== 'success' || partsResult !== 'success')
+    fail('outer proof producers did not succeed')
+  if (
+    resolveTreeIdentity({ root, env: gateEnv() }).mode !== 'product' ||
+    kitApps.carried.length !== 0 ||
+    kitApps.omitted.length === 0 ||
+    productApps.length === 0
+  )
+    fail('outer proof join requires an all-omitted Product with Product Apps')
+  const selected = coverageSelection(productApps, kitApps.carried)
+  if (selected.pr) fail('outer proof join requires the full coverage selection')
+  const parts = selected.workspaces.filter((workspace) => selected.partitions.has(workspace))
+  if (
+    parts.length === 0 ||
+    parts.some((workspace) => !productApps.includes(workspace)) ||
+    productApps.some((workspace) => !parts.includes(workspace)) ||
+    selected.workspaces.some(
+      (workspace) => !(workspace.startsWith('packages/') || parts.includes(workspace)),
+    )
+  )
+    fail('outer proof requires partitioned Product Apps and unpartitioned Kit packages only')
+  const entries = readdirSync(dir)
+  const shards = entries.filter((entry) => /^root-coverage-.+\.json$/.test(entry))
+  joinShards(dir, entries, shards, tasks, expected, { ...selected, workspaces: parts })
+}
+
 try {
   // The Root validates its checkout under its tasks' environment policy (gateEnv).
   const kitApps = loadKitApps(root, gateEnv())
@@ -451,9 +486,12 @@ try {
     .filter((arg, index) => !(arg === '--' && index === 0))
   const validatesCore =
     options.length === 0 || (options[0] === '--ci-group' && options[1] === 'core')
-  const plansCoverage = ['--coverage-plan', '--coverage-parts-plan', '--ci-join'].includes(
-    options[0],
-  )
+  const plansCoverage = [
+    '--coverage-plan',
+    '--coverage-parts-plan',
+    '--ci-join',
+    '--outer-proof-join',
+  ].includes(options[0])
   const productApps =
     current.name === 'validate:full' && (validatesCore || plansCoverage)
       ? productAppWorkspaces(root)
@@ -610,6 +648,24 @@ try {
       options[5],
       identity(current.recipeHash, current.runnerHash),
     )
+  } else if (
+    current.name === 'validate:full' &&
+    options.length === 6 &&
+    options[0] === '--outer-proof-join' &&
+    options[1] &&
+    options[2] === '--producers-result' &&
+    options[4] === '--parts-result'
+  ) {
+    joinOuterProof(
+      options[1],
+      options[3],
+      options[5],
+      current.tasks,
+      identity(current.recipeHash, current.runnerHash),
+      productApps,
+      kitApps,
+    )
+    console.log('root-gate: all-omitted Product outer proof passed by current-run join')
   } else if (
     options.length === 8 &&
     options[0] === '--ci-join' &&

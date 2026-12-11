@@ -1,7 +1,9 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, posix, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { isDeepStrictEqual } from 'node:util'
+import { parsePackageManifest } from './lib/jsonc-strict'
 import { OMISSION_FILE } from './lib/kit-apps.ts'
 import {
   committedPaths,
@@ -19,7 +21,6 @@ const prefixes = [
   '.github/',
   '.lefthook/',
   'tooling/',
-  'docs/kit/',
   'packages/auth/',
   'apps/example-api/migrations/',
   'packages/db/kit-schema/',
@@ -40,10 +41,9 @@ const files = [
   '.node-version',
   '.license-policy.json',
   '.editorconfig',
-  // dogfood-zero-edit.ts edits it in a clone of the checkout; its text is not scanned below.
-  'README.md',
 ]
 export function isToolingInput(path: string): boolean {
+  if (path === 'config/kit/doc-hygiene-baseline.json') return false
   return files.includes(path) || prefixes.some((p) => path === p.slice(0, -1) || path.startsWith(p))
 }
 
@@ -82,7 +82,7 @@ function testReferences(path: string): boolean {
   )
   return tests.some((name) => {
     const text = readFileSync(join(dir, name), 'utf8')
-    if (path.includes('/') && text.includes(path)) return true
+    if (name !== 'select-tooling.test.ts' && path.includes('/') && text.includes(path)) return true
     const refs = text.matchAll(
       /(?:\$\{(?:ROOT|REPO_ROOT)\}|\$(?:ROOT|REPO_ROOT))\/([A-Za-z0-9_.@/-]+)/g,
     )
@@ -121,6 +121,7 @@ function productExceptionReason(): string | undefined {
       throw new Error('invalid product exception path')
     if (
       isToolingInput(value) ||
+      /^apps(?:\/[^/]+(?:\/package\.json)?)?$/.test(value) ||
       prefixes.some((p) => p.startsWith(`${value}/`)) ||
       files.some((p) => p.startsWith(`${value}/`)) ||
       testReferences(value)
@@ -147,7 +148,17 @@ function productPushReason(paths: string[]): string | undefined {
   }
 }
 
+function documentaryPath(path: string): boolean {
+  return (
+    path === 'README.md' ||
+    path === 'docs/kit' ||
+    path.startsWith('docs/kit/') ||
+    path === 'config/kit/doc-hygiene-baseline.json'
+  )
+}
+
 function toolingPathReason(path: string): string | undefined {
+  if (documentaryPath(path)) return
   if (isToolingInput(path)) return `tooling input: ${quoteReasonValue(path)}`
   if (testReferences(path)) return `tooling self-test reference: ${quoteReasonValue(path)}`
 }
@@ -167,6 +178,79 @@ const productInputs = [
   'config/product/coverage-partitions.txt',
   'config/product/coverage-file-weights.json',
 ]
+function manifestObject(value: unknown): Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value))
+    throw new Error('invalid manifest object')
+  return value as Record<string, unknown>
+}
+
+function manifestStrings(value: unknown): [string, string][] {
+  return Object.entries(manifestObject(value)).map(([key, spec]) => {
+    if (typeof spec !== 'string') throw new Error('invalid manifest field value')
+    return [key, spec]
+  })
+}
+
+function isBetterAuthDependency([name, spec]: [string, string]) {
+  return (
+    name === 'better-auth' ||
+    name.startsWith('@better-auth/') ||
+    /^npm:better-auth(?:@|$)/.test(spec) ||
+    /^npm:@better-auth\//.test(spec)
+  )
+}
+
+const dependencySections = [
+  'dependencies',
+  'devDependencies',
+  'optionalDependencies',
+  'peerDependencies',
+]
+const strictUtf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
+
+// Only an ordinary, clean modification of an existing manifest can be narrowed.
+function manifestProjection(revision: string, path: string): unknown {
+  const entry = git(['ls-tree', '-z', revision, '--', `:(literal)${path}`])
+  const blob = /^100(?:644|755) blob ([0-9a-f]{40})\t[^\0]+\0$/.exec(entry)?.[1]
+  if (!blob) throw new Error('manifest is not a regular committed file')
+  const bytes = execFileSync('git', ['cat-file', 'blob', blob], {
+    cwd: root,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  const manifest = manifestObject(parsePackageManifest(strictUtf8.decode(bytes)))
+  const protectedFields: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(manifest)) {
+    if (key === 'scripts') protectedFields[key] = Object.fromEntries(manifestStrings(value))
+    else if (key.startsWith('kitBetterAuth')) protectedFields[key] = value
+    else if (dependencySections.includes(key)) {
+      const selected = manifestStrings(value).filter(isBetterAuthDependency)
+      if (selected.length) protectedFields[key] = Object.fromEntries(selected)
+    }
+  }
+  return protectedFields
+}
+
+function manifestChanged(path: string, base: string, head: string): boolean {
+  const literal = `:(literal)${path}`
+  if (
+    !lstatSync(join(root, path)).isFile() ||
+    git(['diff', '--name-only', '-z', '--', literal]) ||
+    git(['diff', '--cached', '--name-only', '-z', '--', literal]) ||
+    git(['diff', '--summary', base, head, '--', literal])
+  )
+    return true
+  const changes = git(['diff', '--name-status', '-z', '--find-renames', base, head, '--']).split(
+    '\0',
+  )
+  for (let i = 0; i < changes.length && changes[i]; ) {
+    const status = changes[i++]
+    const first = changes[i++]
+    const second = /^[RC]/.test(status) ? changes[i++] : undefined
+    if ((first === path || second === path) && status !== 'M') return true
+  }
+  return !isDeepStrictEqual(manifestProjection(base, path), manifestProjection(head, path))
+}
+
 // On a Product pull request the lane follows its live inputs: a Kit upgrade or a symlink, any
 // path that ADR-0024 D4 does not list as Product-owned, and the Product files that a self-test
 // reads.
@@ -189,7 +273,7 @@ function productPullRequestReason(paths: string[], base: string, head: string): 
       return `not Product-owned: ${quoteReasonValue(path)}`
     if (productInputs.includes(path)) return `Product self-test input: ${quoteReasonValue(path)}`
     if (path === exceptions) return `zero-edit exceptions file: ${quoteReasonValue(path)}`
-    if (/^apps\/[^/]+\/package\.json$/.test(path))
+    if (/^apps\/[^/]+\/package\.json$/.test(path) && manifestChanged(path, base, head))
       return `Product App manifest: ${quoteReasonValue(path)}`
     if (testReferences(path)) return `tooling self-test reference: ${quoteReasonValue(path)}`
   }

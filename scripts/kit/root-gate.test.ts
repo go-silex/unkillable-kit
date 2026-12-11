@@ -21,6 +21,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { linkModules } from './lib/fixture-modules'
 import { readKitRoster } from './lib/kit-apps'
+import { declareOmission } from './lib/omission-fixture'
 import { resolveTreeIdentity } from './resolve-tree-identity.ts'
 import { weightsFromBlobs } from './root-gate-coverage-measure.ts'
 import { DEFAULT_WEIGHT, weightedParts } from './root-gate-coverage-weights.ts'
@@ -1935,6 +1936,130 @@ function joinAdmission() {
   })
 }
 
+function outerProofJoin() {
+  withFixture('bun run task.ts test:coverage', (fixture, env) => {
+    const roster = readKitRoster(fixture)
+    const git = (...args: string[]) => command(fixture, env, 'git', args)
+    for (const app of roster.apps) {
+      writeFileSync(
+        join(fixture, 'apps', app, 'package.json'),
+        JSON.stringify({ name: `@kit/${app}` }),
+      )
+    }
+    requireSuccess(git('add', '--', 'apps'))
+    requireSuccess(git('commit', '-q', '-m', 'name the Kit App fixtures'))
+    const inherited = git('rev-parse', 'HEAD')
+    requireSuccess(inherited)
+    declareOmission(fixture, inherited.stdout.trim(), roster.apps)
+    const manifestPath = join(fixture, 'package.json')
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
+    manifest.workspaces = ['apps/*', 'packages/*']
+    writeFileSync(manifestPath, JSON.stringify(manifest))
+    mkdirSync(join(fixture, 'apps/product-alerts'), { recursive: true })
+    writeFileSync(
+      join(fixture, 'apps/product-alerts/package.json'),
+      JSON.stringify({ scripts: { typecheck: 'true', 'test:coverage': 'true' } }),
+    )
+    writeFileSync(
+      join(fixture, 'config/product/coverage-partitions.txt'),
+      'apps/product-alerts 2\n',
+    )
+    writeFileSync(
+      join(fixture, 'scripts/kit/test-coverage.ts'),
+      `console.log(process.env.COVERAGE_LIST_PARTS === '1' ? 'apps/product-alerts 2' : 'apps/product-alerts\\npackages/core')\n`,
+    )
+    requireSuccess(git('add', '--all'))
+    requireSuccess(git('commit', '-q', '-m', 'all-omitted product'))
+    const sha = git('rev-parse', 'HEAD')
+    requireSuccess(sha)
+    env.GITHUB_SHA = sha.stdout.trim()
+    const dir = join(fixture, 'receipts')
+    mkdirSync(dir)
+    const invoke = (recipe: string, ...args: string[]) =>
+      command(fixture, env, process.execPath, ['run', recipe, '--', ...args])
+    const full = (...args: string[]) => invoke('validate:full', ...args)
+    const outer = (producer = 'success', parts = 'success') =>
+      full('--outer-proof-join', dir, '--producers-result', producer, '--parts-result', parts)
+    requireSuccess(full('--ci-group', 'core', '--receipt', join(dir, 'root-core.json')))
+    requireSuccess(full('--ci-group', 'coverage', '--receipt', join(dir, 'root-coverage.json')))
+    const coveragePath = join(dir, 'root-coverage.json')
+    const coverage = JSON.parse(readFileSync(coveragePath, 'utf8'))
+    rmSync(coveragePath)
+    const partitions = new Map([['apps/product-alerts', 2]])
+    const partPath = join(dir, 'root-coverage-apps__product-alerts.json')
+    writeFixtureShard(dir, 'apps/product-alerts', coverage, partitions)
+    const originalPart = readFileSync(partPath, 'utf8')
+    requireSuccess(outer())
+    assert.notEqual(full(...joinArgs(dir)).status, 0, 'normal join still requires package coverage')
+    assert.notEqual(
+      invoke(
+        'validate:tooling',
+        '--outer-proof-join',
+        dir,
+        '--producers-result',
+        'success',
+        '--parts-result',
+        'success',
+      ).status,
+      0,
+      'tooling recipe cannot use outer proof join',
+    )
+    for (const result of ['failure', 'cancelled', 'skipped', 'unknown']) {
+      assert.notEqual(outer(result).status, 0)
+      assert.notEqual(outer('success', result).status, 0)
+    }
+    rmSync(partPath)
+    assert.notEqual(outer().status, 0, 'missing partition')
+    writeFileSync(partPath, originalPart)
+    for (const [field, value] of Object.entries({
+      checkoutSha: 'f'.repeat(40),
+      runId: '99999',
+      runAttempt: '9',
+      complete: false,
+      partition: { count: 3, blobs: Array(3).fill('a'.repeat(64)) },
+    })) {
+      writeFileSync(partPath, JSON.stringify({ ...JSON.parse(originalPart), [field]: value }))
+      assert.notEqual(outer().status, 0, `invalid partition ${field}`)
+    }
+    writeFileSync(partPath, originalPart)
+    writeFixtureShard(dir, 'packages/core', coverage, partitions)
+    assert.notEqual(outer().status, 0, 'old package coverage is an extra receipt')
+    requireSuccess(full(...joinArgs(dir)))
+    rmSync(join(dir, 'root-coverage-packages__core.json'))
+    writeFileSync(join(dir, '.extra'), '{}')
+    assert.notEqual(outer().status, 0, 'hidden extra receipt')
+    rmSync(join(dir, '.extra'))
+    writeFileSync(coveragePath, '{}')
+    assert.notEqual(outer().status, 0, 'monolithic coverage is an extra receipt')
+    rmSync(coveragePath)
+    const listingPath = join(fixture, 'scripts/kit/test-coverage.ts')
+    const listing = readFileSync(listingPath, 'utf8')
+    writeFileSync(
+      listingPath,
+      `console.log(process.env.COVERAGE_LIST_PARTS === '1' ? '' : 'apps/product-alerts\\npackages/core')\n`,
+    )
+    assert.notEqual(outer().status, 0, 'unpartitioned Product App is refused')
+    writeFileSync(listingPath, listing)
+    requireSuccess(outer())
+  })
+
+  withFixture('bun run task.ts test:coverage', (fixture, env) => {
+    declareFixturePartition(fixture)
+    const result = command(fixture, env, process.execPath, [
+      'run',
+      'validate:full',
+      '--',
+      '--outer-proof-join',
+      fixture,
+      '--producers-result',
+      'success',
+      '--parts-result',
+      'success',
+    ])
+    assert.notEqual(result.status, 0, 'a Product carrying Kit Apps cannot use outer proof join')
+  })
+}
+
 function emptyPartitionJoin() {
   withFixture('bun run task.ts test:coverage', (fixture, env) => {
     writeFileSync(
@@ -2687,6 +2812,7 @@ toolingRunFaults()
 toolingLogRefused()
 toolingDurations()
 coveragePlan()
+outerProofJoin()
 joinAdmission()
 emptyPartitionJoin()
 requiredKitPartition()

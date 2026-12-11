@@ -6,7 +6,6 @@ export const rootOutput = 'root-receipts'
 export const toolingOutput = 'tooling-receipts'
 export const outerProofShards: readonly string[] = [
   'core',
-  'coverage',
   'parts',
   ...Array.from({ length: toolingShardCount('product') }, (_, index) => `tooling-${index + 1}`),
 ]

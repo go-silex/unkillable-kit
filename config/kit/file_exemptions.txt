@@ -49,7 +49,7 @@ scripts/kit/check-migrations-contract.ts  # 662 lines — scripts over default; 
 scripts/kit/kit-schema-sync.ts  # 657 lines — scripts over default; split when practical
 scripts/kit/root-gate-better-auth-probe.ts  # 649 lines — scripts over default; split when practical
 scripts/kit/test-tsconfig-orphans.ts  # 696 lines — scripts over default; split when practical
-scripts/kit/root-gate.ts  # 638 lines — scripts over default; split when practical
+scripts/kit/root-gate.ts  # 694 lines — scripts over default; split when practical
 scripts/kit/test-actions-pin.ts  # 626 lines — scripts over default; split when practical
 scripts/kit/test-lefthook-deletes.ts  # 617 lines — scripts over default; split when practical
 scripts/kit/lib/kit-apps.ts  # 592 lines — scripts over default; split when practical
@@ -72,7 +72,7 @@ scripts/kit/kit-upgrade.ts  # 478 lines — scripts over default; split when pra
 scripts/kit/test-create-product-preflight.ts  # 465 lines — scripts over default; split when practical
 scripts/kit/test-coverage-order.ts  # 465 lines — scripts over default; split when practical
 scripts/kit/lib/head-authorization.ts  # 455 lines — scripts over default; split when practical
-scripts/kit/select-tooling.ts  # 450 lines — scripts over default; split when practical
+scripts/kit/select-tooling.ts  # 534 lines — scripts over default; split when practical
 scripts/kit/test-wrangler-migrations-dir.ts  # 450 lines — scripts over default; split when practical
 scripts/kit/create-product.ts  # 443 lines — scripts over default; split when practical
 scripts/kit/lib/omitted-lock-rows.ts  # 440 lines — scripts over default; split when practical
