@@ -4,6 +4,8 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+## unkillable-kit/v0.33.0 — 2026-12-11
+
 ### Upgrade notes
 
 - **Product action:** Deploying this version signs every user out once in staging and production.
