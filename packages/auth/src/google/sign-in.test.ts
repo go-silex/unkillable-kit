@@ -46,6 +46,7 @@ function setup(
   options: {
     configured?: boolean
     publicSignup?: boolean
+    disablePasswordAuth?: boolean
     disabled?: boolean
     existing?: boolean
     allowedDomains?: string[]
@@ -117,6 +118,7 @@ function setup(
       ...(options.googleErrorURL === undefined ? {} : { googleErrorURL: options.googleErrorURL }),
       useSecureCookies: false,
       allowPublicSignup: options.publicSignup ?? false,
+      disablePasswordAuth: options.disablePasswordAuth,
       ...(options.configured === false
         ? {}
         : {
@@ -256,6 +258,19 @@ function captureLogs() {
 }
 
 afterEach(() => vi.unstubAllGlobals())
+
+describe('Google sign-in with password authentication disabled', () => {
+  it('completes the callback and reads the issued session', async () => {
+    const { auth } = setup({ disablePasswordAuth: true, credential: true })
+    googleBoundary({ email: 'person@example.test', email_verified: true, hd: 'example.test' })
+    const response = await callback(auth)
+    expect(response.headers.get('location')).toBe(`${origin}/done`)
+    const session = await auth.api.getSession({
+      headers: new Headers({ cookie: responseCookies(response) }),
+    })
+    expect(session?.user.id).toBe('existing-user')
+  })
+})
 
 describe('Google sign-in through Better Auth', () => {
   const authoritative = {

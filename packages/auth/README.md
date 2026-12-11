@@ -63,6 +63,25 @@ Auth or by the provider composition, surfaces on that first use: a route that ne
 instance does not fail on it. The factory requires `better-auth` and `@better-auth/core` at the same
 exact version.
 
+### Password sign-in opt-out
+
+The native email/password routes are on by default. To turn them off for a Deployment, set
+`DISABLE_PASSWORD_AUTH = "true"` in its tracked Wrangler `[vars]` or `[env.<name>.vars]` and
+spread `betterAuthOptionsFromEnv(env, baseURL)` into the enrolled factory call. Use the quoted
+string, not a TOML boolean. Other environments retain their own settings. For a direct factory
+call, the corresponding option is `disablePasswordAuth: true`.
+
+The Auth mount returns 404 for email/password sign-in, email/password sign-up, requesting or
+completing a password reset, and changing a password. Public sign-up does not reopen those
+routes. Google sign-in, configured magic links and existing sessions are independent of this
+setting. Existing password records are not deleted.
+
+Before opting in, verify a non-password sign-in for the intended Users. Remove password forms
+and reset links from the Product UI and stop any Product-owned password provisioning or reset
+flows. The option only governs the Kit's native Auth mount; it does not configure Google or
+change Product onboarding. Root proves the mode declared in each enrolled Worker environment
+without contacting Google or sending mail.
+
 ### Redirect targets
 
 The mount keeps redirects on trusted origins. It refuses a `callbackURL`, `errorCallbackURL`,

@@ -23,6 +23,7 @@ export type BetterAuthEnvSlice = {
   SESSION_COOKIE_NAME?: string | null
   CORS_ORIGINS?: string | null
   ALLOW_PUBLIC_SIGNUP?: string | null
+  DISABLE_PASSWORD_AUTH?: string | null
 }
 
 /** Explicit env only — missing ENVIRONMENT is not treated as development. */
@@ -196,5 +197,6 @@ export function betterAuthOptionsFromEnv(env: BetterAuthEnvSlice, baseURL: strin
     cookieName: sessionCookieNameFromEnv(env),
     useSecureCookies: !dev,
     allowPublicSignup: allowPublicSignup(env),
+    disablePasswordAuth: env.DISABLE_PASSWORD_AUTH === 'true',
   }
 }

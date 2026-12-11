@@ -44,6 +44,8 @@ const workerStringEnvSchema = z.object({
    * Default off (disableSignUp) — seed / invite / admin-only. Product forks opt in.
    */
   ALLOW_PUBLIC_SIGNUP: z.string().optional(),
+  /** When `true`, the native email/password routes are not served. */
+  DISABLE_PASSWORD_AUTH: z.string().optional(),
   /**
    * Email transport (ADR-0004): log | cf | resend.
    * development|test defaults to log when unset; staging|production must set cf|resend.

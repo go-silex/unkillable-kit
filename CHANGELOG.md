@@ -28,6 +28,12 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   New Products no longer fail day-zero validation after a Kit action update
   (go-silex/unkillable-kit#658).
 
+### Auth
+
+- A Deployment can set `DISABLE_PASSWORD_AUTH = "true"` to unmount native password sign-in,
+  sign-up, reset and change. Existing sessions and configured passwordless sign-in are
+  unchanged. Root checks the mode declared for each enrolled Worker (go-silex/unkillable-kit#665).
+
 ## unkillable-kit/v0.33.0 — 2026-12-11
 
 ### Upgrade notes

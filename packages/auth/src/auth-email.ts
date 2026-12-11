@@ -120,3 +120,31 @@ export function sendResetPasswordMail(
 ): Promise<void> {
   return sendAuthEmail(emailPort, input, 'reset-password', RESET_PASSWORD_TOKEN_EXPIRES_IN_SEC)
 }
+
+export function createResetPasswordSender(
+  emailPort: AuthEmailPort,
+  emailConfig: AuthEmailConfig,
+  tokenHref: TokenHrefPolicy,
+  expiresInSec: number,
+) {
+  return async ({ user, url, token }: { user: { email: string }; url: string; token: string }) => {
+    const callback = new URL(url)
+    const redirectTo = callback.searchParams.get('callbackURL')
+    // Returning silently preserves Better Auth's generic response without a redirect.
+    if (!redirectTo) return
+    callback.pathname = callback.pathname.slice(
+      0,
+      callback.pathname.lastIndexOf('/reset-password/'),
+    )
+    callback.search = ''
+    const resetUrl = new URL(redirectTo, callback)
+    resetUrl.searchParams.set('token', token)
+    await sendResetPasswordMail(emailPort, {
+      email: user.email,
+      url: resetUrl.href,
+      emailConfig,
+      expiresInSec,
+      ...tokenHref,
+    })
+  }
+}

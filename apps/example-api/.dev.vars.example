@@ -19,6 +19,8 @@ BETTER_AUTH_URL=http://localhost:8787
 # Product forks: leave off unless you want open registration.
 # Kit showcase prod already sets true in wrangler [env.production].
 # ALLOW_PUBLIC_SIGNUP=true
+# Opt out of native Better Auth password routes (the Example UI still uses passwords).
+# DISABLE_PASSWORD_AUTH=true
 CORS_ORIGINS=http://localhost:5173,http://127.0.0.1:5173
 # Prefer tenancy BA users after seed (staff@ / solo@ …) — see README / tenancy-data.ts
 DEMO_USER_EMAIL=staff@kit.local

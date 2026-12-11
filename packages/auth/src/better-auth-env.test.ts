@@ -173,6 +173,7 @@ describe('better-auth env helpers', () => {
       cookieName: 'kit_session',
       useSecureCookies: false,
       allowPublicSignup: false,
+      disablePasswordAuth: false,
     })
     expect(options.trustedOrigins).not.toContain(options.baseURL)
   })
@@ -185,6 +186,7 @@ describe('better-auth env helpers', () => {
       CORS_ORIGINS: 'https://app.example.com',
       SESSION_COOKIE_NAME: 'custom_session',
       ALLOW_PUBLIC_SIGNUP: 'true',
+      DISABLE_PASSWORD_AUTH: 'true',
     }
     expect(() =>
       betterAuthOptionsFromEnv({ ...env, BETTER_AUTH_URL: '' }, env.BETTER_AUTH_URL),
@@ -202,6 +204,13 @@ describe('better-auth env helpers', () => {
       cookieName: 'custom_session',
       useSecureCookies: true,
       allowPublicSignup: true,
+      disablePasswordAuth: true,
     })
+    for (const value of ['TRUE', ' true', 'true ', 'false', '1', '']) {
+      expect(
+        betterAuthOptionsFromEnv({ ...env, DISABLE_PASSWORD_AUTH: value }, env.BETTER_AUTH_URL)
+          .disablePasswordAuth,
+      ).toBe(false)
+    }
   })
 })
