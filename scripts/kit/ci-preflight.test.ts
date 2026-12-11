@@ -587,8 +587,7 @@ function runPlanStep(
     const inputs = `
       bun() {
         case "$*" in
-          "run validate:full -- --coverage-plan") printf '%s\\n' "$COVERAGE_GROUPS" ;;
-          "run validate:full -- --coverage-parts-plan") printf '%s\\n' "$COVERAGE_PARTS" ;;
+          "run validate:full -- --ci-coverage-plan") printf '%s\\n' "$COVERAGE_GROUPS" "$COVERAGE_PARTS" ;;
           "run validate:tooling -- --plan") printf '%s\\n' "$TOOLING_PLAN" ;;
           *scripts/kit/resolve-tree-identity.ts) printf 'mode=%s identity=fixture\\n' "$FIXTURE_ROLE" ;;
           *) command bun "$@" ;;

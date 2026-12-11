@@ -312,8 +312,7 @@ function coverageSelection(productApps: string[], carried: string[]): CoverageSe
   return { workspaces: bar, partitions, pr: !!pr }
 }
 
-function partsPlan(productApps: string[], carried: string[]) {
-  const { workspaces, partitions } = coverageSelection(productApps, carried)
+function partsPlan({ workspaces, partitions }: CoverageSelection) {
   return workspaces.flatMap((workspace) => {
     const count = partitions.get(workspace)
     if (count === undefined) return []
@@ -326,9 +325,8 @@ function partsPlan(productApps: string[], carried: string[]) {
   })
 }
 
-function coveragePlan(productApps: string[], carried: string[]) {
-  const { workspaces: bar, partitions } = coverageSelection(productApps, carried)
-  const unpartitioned = bar.filter((workspace) => !partitions.has(workspace))
+function coveragePlan({ workspaces, partitions }: CoverageSelection, productApps: string[]) {
+  const unpartitioned = workspaces.filter((workspace) => !partitions.has(workspace))
   return packCoverage(unpartitioned, productApps)
 }
 
@@ -451,9 +449,10 @@ try {
     .filter((arg, index) => !(arg === '--' && index === 0))
   const validatesCore =
     options.length === 0 || (options[0] === '--ci-group' && options[1] === 'core')
-  const plansCoverage = ['--coverage-plan', '--coverage-parts-plan', '--ci-join'].includes(
-    options[0],
-  )
+  const coveragePlanMode =
+    (current.name === 'validate:full' && options[0] === '--ci-coverage-plan') ||
+    ['--coverage-plan', '--coverage-parts-plan'].includes(options[0])
+  const plansCoverage = coveragePlanMode || options[0] === '--ci-join'
   const productApps =
     current.name === 'validate:full' && (validatesCore || plansCoverage)
       ? productAppWorkspaces(root)
@@ -473,10 +472,11 @@ try {
         runnerHash: current.runnerHash,
       }),
     )
-  } else if (options.length === 1 && options[0] === '--coverage-plan') {
-    console.log(JSON.stringify(coveragePlan(productApps, kitApps.carried)))
-  } else if (options.length === 1 && options[0] === '--coverage-parts-plan') {
-    console.log(JSON.stringify(partsPlan(productApps, kitApps.carried)))
+  } else if (options.length === 1 && coveragePlanMode) {
+    const selected = coverageSelection(productApps, kitApps.carried)
+    if (options[0] !== '--coverage-parts-plan')
+      console.log(JSON.stringify(coveragePlan(selected, productApps)))
+    if (options[0] !== '--coverage-plan') console.log(JSON.stringify(partsPlan(selected)))
   } else if (options.length === 0) {
     // A tooling self-test works on fixtures in a temporary folder, so several run at a time. The
     // tasks of `validate:full` build and test in the checkout: one at a time.

@@ -180,17 +180,28 @@ function plan(repo: string, env: NodeJS.ProcessEnv, mode: string) {
   return JSON.parse(result.stdout)
 }
 
+function ciPlan(repo: string, env: NodeJS.ProcessEnv) {
+  const result = list(repo, env, '--ci-coverage-plan')
+  assert.equal(result.status, 0, result.stderr)
+  return result.stdout
+    .trimEnd()
+    .split('\n')
+    .map((line) => JSON.parse(line))
+}
+
 fixture(
   (repo, env, change) => {
     // Both commits are valid: changing only the declaration order must still retain the full bar.
     change([[OMISSION_FILE, JSON.stringify({ version: 1, apps: ['starter-api', 'mcp-example'] })]])
-    assert.deepEqual(plan(repo, env, '--coverage-plan'), [
-      { id: 'coverage-1', workspaces: ['packages/core', 'apps/example-web'] },
-      { id: 'apps__fixture-web', workspaces: ['apps/fixture-web'] },
-    ])
-    assert.deepEqual(plan(repo, env, '--coverage-parts-plan'), [
-      { id: 'apps__example-api', workspace: 'apps/example-api', count: 2, indices: [1, 2] },
-      { id: 'apps__fixture-api', workspace: 'apps/fixture-api', count: 3, indices: [1, 2, 3] },
+    assert.deepEqual(ciPlan(repo, env), [
+      [
+        { id: 'coverage-1', workspaces: ['packages/core', 'apps/example-web'] },
+        { id: 'apps__fixture-web', workspaces: ['apps/fixture-web'] },
+      ],
+      [
+        { id: 'apps__example-api', workspace: 'apps/example-api', count: 2, indices: [1, 2] },
+        { id: 'apps__fixture-api', workspace: 'apps/fixture-api', count: 3, indices: [1, 2, 3] },
+      ],
     ])
   },
   ['mcp-example', 'starter-api'],
@@ -220,8 +231,7 @@ fixture((repo, env, change) => {
     '.github/workflows/product-check.yaml',
   ]) {
     change([path])
-    assert.deepEqual(plan(repo, env, '--coverage-plan'), productGroups, path)
-    assert.deepEqual(plan(repo, env, '--coverage-parts-plan'), [productPart], path)
+    assert.deepEqual(ciPlan(repo, env), [productGroups, [productPart]], path)
   }
 
   // A marker change that keeps the Kit commit is a Product change like any other.
@@ -237,8 +247,7 @@ fixture((repo, env, change) => {
   ]
   for (const [description, paths, removals] of upgrades) {
     change([...paths, 'apps/fixture-web/src/main.ts'], removals)
-    assert.deepEqual(plan(repo, env, '--coverage-plan'), fullGroups, description)
-    assert.deepEqual(plan(repo, env, '--coverage-parts-plan'), fullParts, description)
+    assert.deepEqual(ciPlan(repo, env), [fullGroups, fullParts], description)
   }
   // Behind a symlink, Git paths no longer show what a check reads.
   change([['docs/product/fixture-link.md', { link: 'README.md' }], 'apps/fixture-web/src/main.ts'])
@@ -260,8 +269,7 @@ fixture((repo, env, change) => {
   }
 
   change([], ['apps/fixture-web/package.json'])
-  assert.deepEqual(plan(repo, env, '--coverage-plan'), [])
-  assert.deepEqual(plan(repo, env, '--coverage-parts-plan'), [productPart])
+  assert.deepEqual(ciPlan(repo, env), [[], [productPart]])
 
   change(['apps/fixture-web/src/main.ts'])
   env.GITHUB_EVENT_NAME = 'push'

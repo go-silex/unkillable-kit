@@ -81,10 +81,12 @@ jobs:
           TOOLING_SELECTION: ${{ steps.tooling.outputs.run }}
         run: |
           set -euo pipefail
-          plan="$(bun run validate:full -- --coverage-plan)"
-          printf 'groups=%s\n' "$plan" >> "$GITHUB_OUTPUT"
-          parts="$(bun run validate:full -- --coverage-parts-plan)"
-          printf 'parts=%s\n' "$parts" >> "$GITHUB_OUTPUT"
+          coverage="$(bun run validate:full -- --ci-coverage-plan)"
+          mapfile -t matrices <<< "$coverage"
+          [[ "${#matrices[@]}" -eq 2 ]]
+          plan="${matrices[0]}"
+          parts="${matrices[1]}"
+          printf 'groups=%s\nparts=%s\n' "$plan" "$parts" >> "$GITHUB_OUTPUT"
           identity="$(bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install scripts/kit/resolve-tree-identity.ts)"
           case "$identity" in
             mode=kit\ identity=*) role=kit ;;
