@@ -7,6 +7,7 @@ import {
 import { AppError } from '@kit/core'
 import type { Context, MiddlewareHandler } from 'hono'
 import * as z from 'zod'
+import { EXAMPLE_APP_ID } from '../lib/app-id'
 import {
   authErrorResponses,
   errorResponse,
@@ -14,7 +15,7 @@ import {
   sessionOnlySecurity,
   validationErrorResponse,
 } from '../lib/openapi'
-import { authorization, EXAMPLE_APP_ID } from '../middleware/authorization'
+import { authorization } from '../middleware/authorization'
 import type { AppEnv } from '../types'
 
 const selection = z

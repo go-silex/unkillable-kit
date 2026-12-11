@@ -1,6 +1,6 @@
 import { setOrganizationRepresentationApp } from '@kit/auth/repos/organization-representation'
 import { expect } from 'vitest'
-import { EXAMPLE_APP_ID } from '../middleware/authorization'
+import { EXAMPLE_APP_ID } from '../lib/app-id'
 import { TENANCY_PASSWORD } from '../seed/tenancy-data'
 import { mintApiKey } from '../services/auth'
 import { bearerHeaders, loginCookie, sessionHeaders } from './api-fixture'

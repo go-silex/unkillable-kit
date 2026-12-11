@@ -3,6 +3,7 @@ import { createRequestAuthorization, type RequestAuthorization } from '@kit/auth
 import { recordImpersonationRequest } from '@kit/auth/repos/impersonation'
 import { COMMENTS_MODULE_ID } from '@kit/comments'
 import { TASKS_MODULE_ID } from '@kit/tasks'
+import { EXAMPLE_APP_ID } from '../lib/app-id'
 import type { AppEnv } from '../types'
 
 // An exact method and path declaration is required before a key can reach a handler.
@@ -46,7 +47,6 @@ export const keyScopeRoutes: ReadonlyArray<{ method: string; path: string; scope
 // registration as reachable, even when today's first handler does not fall through.
 const taskModules = [TASKS_MODULE_ID]
 const commentModules = [TASKS_MODULE_ID, COMMENTS_MODULE_ID]
-export const EXAMPLE_APP_ID = 'example-api'
 const organizationReads: Readonly<Record<string, true>> = {
   'GET /api/orgs/:orgId/modules': true,
   'GET /api/tasks': true,

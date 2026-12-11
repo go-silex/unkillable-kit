@@ -17,7 +17,7 @@ import { fileURLToPath } from 'node:url'
 import { organizationRepresentationApps } from '@kit/auth/schema'
 import { createDb, type KitD1Database, type KitD1Statement } from '@kit/db'
 import { schema } from '../src/db/schema'
-import { EXAMPLE_APP_ID } from '../src/middleware/authorization'
+import { EXAMPLE_APP_ID } from '../src/lib/app-id'
 import { SEED_NOTES, SEED_USERS } from '../src/seed/demo-data'
 import { seedDemoDatabase } from '../src/seed/seed-db'
 
