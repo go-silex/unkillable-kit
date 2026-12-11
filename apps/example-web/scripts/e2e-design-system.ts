@@ -220,12 +220,19 @@ async function tasksAndLogout() {
     .waitFor({ state: 'visible' })
   console.log('  PASS: task creation, update and reload')
   await page.getByRole('button', { name: /team-owner@kit\.local/ }).click()
-  const [logout] = await Promise.all([
+  const [logout, loginProfile] = await Promise.all([
     page.waitForResponse((response) => browserApiResponse(response, '/api/auth/sign-out', 'POST')),
+    page.waitForResponse(
+      (response) =>
+        browserApiResponse(response, '/api/me', 'GET') &&
+        new URL(response.frame().url()).pathname === '/login',
+    ),
     page.getByRole('menuitem', { name: 'Sign out' }).click(),
   ])
   assert.equal(logout.status(), 200)
   await page.waitForURL(/\/login(?:\?|$)/)
+  // Do not tear down the sign-in document with its own profile request still in flight.
+  await loginProfile.finished()
   const protectedUrl = `${BASE}/app/tasks`
   const profileUrl = `${API}/api/me`
   const protectedResponses = new WeakMap<Request, APIResponse>()
@@ -248,6 +255,11 @@ async function tasksAndLogout() {
   assert.equal(me.status(), 401)
   const upstream = protectedResponses.get(me.request())
   assert.ok(upstream)
+  // Playwright may supply missing CORS headers when fulfilling an intercepted request.
+  const webOrigin = new URL(BASE).origin
+  if (new URL(API).origin !== webOrigin) {
+    assert.equal(upstream.headers()['access-control-allow-origin'], webOrigin)
+  }
   const body = await upstream.json()
   assert.equal(body.error.code, 'UNAUTHORIZED')
   assert.equal(typeof body.error.message, 'string')
