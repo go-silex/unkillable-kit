@@ -928,6 +928,8 @@ try {
     ['{"optionalDependencies":{"better-auth":"1"}}', 0],
     ['{"dependencies":{"unrelated":"1"},"description":"metadata"}', SKIP],
     ['{"scripts":{},"scripts":{}}', 0],
+    ['{"description":"valid JSONC, invalid JSON",}', 0],
+    ['{"keywords":["valid JSONC, invalid JSON",]}', 0],
     ['{"dependencies":null}', 0],
     ['[1]', 0],
     ['{', 0],

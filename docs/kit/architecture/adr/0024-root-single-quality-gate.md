@@ -127,7 +127,8 @@ Other Product configuration, scripts, documents and workflows do not run it. A b
 past the event runs it.
 
 In Kit mode, changes to `docs/kit/`, `config/kit/doc-hygiene-baseline.json`, and the root `README.md`
-do not select Tooling. Root core still runs `doc:check`; zero-edit dogfood exercises a synthetic input.
+do not select Tooling. Root core still runs `doc:check` and validates the executable Product CI
+template through `deploy-gate:check`; zero-edit dogfood exercises a synthetic input.
 The Tooling producer skips a PR without a Tooling selection and the light Product pushes described
 above. The shared matrix also carries outer-proof jobs when selected.
 Outside light pushes, the join accepts skipped Tooling jobs only on a pull request whose validated

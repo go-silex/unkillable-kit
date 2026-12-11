@@ -217,7 +217,9 @@ function manifestProjection(revision: string, path: string): unknown {
     cwd: root,
     stdio: ['ignore', 'pipe', 'pipe'],
   })
-  const manifest = manifestObject(parsePackageManifest(strictUtf8.decode(bytes)))
+  const text = strictUtf8.decode(bytes)
+  const manifest = manifestObject(JSON.parse(text))
+  parsePackageManifest(text) // JSON.parse refuses JSONC, but accepts duplicate keys.
   const protectedFields: Record<string, unknown> = {}
   for (const [key, value] of Object.entries(manifest)) {
     if (key === 'scripts') protectedFields[key] = Object.fromEntries(manifestStrings(value))

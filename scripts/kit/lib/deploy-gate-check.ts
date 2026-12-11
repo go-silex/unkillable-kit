@@ -627,6 +627,7 @@ export function checkDeployGate(
     for (const file of inspected.files) syntaxFiles.add(file)
   }
   for (const rel of KIT_WORKFLOWS) inspect(rel, false)
+  inspect('docs/kit/templates/product-ci.example.yml', true)
   for (const rel of loaded.product) inspect(rel, true)
   for (const rel of retained) inspect(rel, true)
   return { count: loaded.product.length, findings, syntaxFiles: [...syntaxFiles] }
