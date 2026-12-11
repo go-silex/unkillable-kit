@@ -6,19 +6,28 @@ import {
   invalidatePrincipalGeneration,
   StalePrincipalError,
   setImpersonationFence,
+  setPrincipalTransition,
 } from './api'
 import {
   fetchMe,
   type MeResponse,
   meQueryKey,
+  principalIdentity,
   setFenceChangeHandler,
   setMeReadBarrier,
+  setMeReadReceiptHandler,
 } from './auth'
 
 let queryClient: QueryClient | undefined
 let revalidate: (() => Promise<unknown>) | undefined
 let recovery: ImpersonationInfo | null = null
+let recoveryRepresentation = false
 let revision = 0
+let meReadSequence = 0
+const meReadReceipts = new WeakMap<
+  MeResponse,
+  { sequence: number; revision: number; signal?: AbortSignal }
+>()
 let refresh: Promise<void> | undefined
 const listeners = new Set<() => void>()
 let lifecycle: Promise<void> | undefined
@@ -27,9 +36,10 @@ const channel =
   typeof BroadcastChannel === 'undefined' ? undefined : new BroadcastChannel('kit.impersonation')
 const noticeKey = 'kit.impersonation.notice'
 
-function setRecovery(info: ImpersonationInfo | null): void {
-  if (recovery === info) return
+function setRecovery(info: ImpersonationInfo | null, representation = false): void {
+  if (recovery === info && recoveryRepresentation === representation) return
   recovery = info
+  recoveryRepresentation = info !== null && representation
   for (const listener of listeners) listener()
 }
 
@@ -64,6 +74,27 @@ function notifyTabs(): void {
   }
 }
 
+function committedMeRead(
+  client: QueryClient,
+  me: MeResponse,
+  readSequence: number,
+  updateCount: number,
+): boolean {
+  // The coordinator can join an observer's read. Require its exact fetched value,
+  // not a cached value returned when the query cancelled and reverted.
+  const receipt = meReadReceipts.get(me)
+  const cached = client.getQueryState<MeResponse>(meQueryKey)
+  return Boolean(
+    receipt &&
+      receipt.sequence > readSequence &&
+      receipt.revision === revision &&
+      !receipt.signal?.aborted &&
+      cached?.data &&
+      cached.dataUpdateCount > updateCount &&
+      principalIdentity(cached.data) === principalIdentity(me),
+  )
+}
+
 async function resyncAttempt(
   client: QueryClient,
   invalidateRouter: () => Promise<unknown>,
@@ -73,28 +104,23 @@ async function resyncAttempt(
   try {
     await client.cancelQueries({ queryKey: meQueryKey, exact: true })
     if (started !== revision) return false
-    let receipt: { me: MeResponse; signal: AbortSignal } | undefined
-    await client.fetchQuery({
+    const updateCount = client.getQueryState(meQueryKey)?.dataUpdateCount ?? 0
+    const readSequence = meReadSequence
+    const fetched = await client.fetchQuery({
       queryKey: meQueryKey,
-      queryFn: async (context) => {
-        const signal = context.signal
-        const me = await fetchMe(context)
-        if (!signal.aborted) receipt = { me, signal }
-        return me
-      },
+      queryFn: fetchMe,
       staleTime: 0,
     })
     if (started !== revision) return false
-    // TypeScript does not track the assignment inside the query callback.
-    const current = receipt as { me: MeResponse; signal: AbortSignal } | undefined
-    if (!current || current.signal.aborted) {
+    if (!committedMeRead(client, fetched, readSequence, updateCount)) {
       throw new Error('Impersonation refresh did not complete a current network read')
     }
-    if (previous && previous.subject !== current.me.subject) {
+    if (previous && previous.subject !== fetched.subject) {
       invalidatePrincipalGeneration()
       client.removeQueries({ predicate: (query) => query.queryKey[0] !== meQueryKey[0] })
     }
     setRecovery(null)
+    if (started === revision && !lifecycle) setPrincipalTransition(false)
     await invalidateRouter()
     return started === revision
   } catch (error) {
@@ -127,6 +153,7 @@ export function refreshImpersonation(): Promise<void> {
 }
 
 function receiveNotice(): void {
+  setPrincipalTransition(true)
   revision += 1
   if (!lifecycle) invalidatePrincipalGeneration()
   queryClient?.removeQueries({ predicate: (query) => query.queryKey[0] !== meQueryKey[0] })
@@ -171,6 +198,9 @@ export function configureImpersonation(
   queryClient = client
   revalidate = invalidateRouter
   setMeReadBarrier(beforeMeRead)
+  setMeReadReceiptHandler((me, signal) => {
+    meReadReceipts.set(me, { sequence: ++meReadSequence, revision, signal })
+  })
   setFenceChangeHandler(() => {
     client.removeQueries({ predicate: (query) => query.queryKey[0] !== meQueryKey[0] })
     if (!refresh) void invalidateRouter()
@@ -184,7 +214,11 @@ export function configureImpersonation(
   })
 }
 
-export async function switchImpersonation(path: 'start' | 'stop', body: object): Promise<void> {
+export async function switchImpersonation(
+  path: 'start' | 'stop',
+  body: object,
+  representation?: { organizationId: string; subject: { id: string; name: string } },
+): Promise<void> {
   while (lifecycle) await lifecycle
   // ES2022 does not include Promise.withResolvers.
   lifecycle = new Promise<void>((resolve) => {
@@ -194,13 +228,40 @@ export async function switchImpersonation(path: 'start' | 'stop', body: object):
   // Cancellation is initiated synchronously; a hung network response must not block Return.
   void queryClient?.cancelQueries({ queryKey: meQueryKey, exact: true })
   invalidatePrincipalGeneration()
-  let result: { impersonation: ImpersonationInfo } | undefined
+  const previous = queryClient?.getQueryData<MeResponse>(meQueryKey)
+  const isRepresentation =
+    Boolean(representation || previous?.organizationRepresentation?.session) ||
+    (recovery !== null && recoveryRepresentation)
+  if (isRepresentation) setPrincipalTransition(true)
+  let started: ImpersonationInfo | undefined
   try {
-    result = await apiFetch<{ impersonation: ImpersonationInfo }>(`/api/impersonation/${path}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    })
+    if (representation && path === 'start') {
+      const result = await apiFetch<{ id: string }>('/api/organization-representation/start', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+      const actor = queryClient?.getQueryData<MeResponse>(meQueryKey)
+      started = {
+        id: result.id,
+        organizationId: representation.organizationId,
+        mode: 'read',
+        actor: { id: actor?.subject ?? '', name: actor?.name, email: actor?.email },
+        subject: representation.subject,
+        startedAt: Date.now(),
+        active: true,
+      }
+    } else {
+      const result = await apiFetch<{ impersonation: ImpersonationInfo }>(
+        `/api/impersonation/${path}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        },
+      )
+      started = result.impersonation
+    }
   } catch (error) {
     // A notice during POST defers generation invalidation until the POST settles.
     invalidatePrincipalGeneration()
@@ -212,9 +273,11 @@ export async function switchImpersonation(path: 'start' | 'stop', body: object):
     throw error
   }
   invalidatePrincipalGeneration()
-  const prior = recovery ?? queryClient?.getQueryData<MeResponse>(meQueryKey)?.impersonation ?? null
-  setRecovery(path === 'start' ? result.impersonation : prior)
-  setImpersonationFence(path === 'start' ? result.impersonation.id : null)
+  const current = queryClient?.getQueryData<MeResponse>(meQueryKey)
+  const prior =
+    recovery ?? current?.impersonation ?? current?.organizationRepresentation?.session ?? null
+  setRecovery(path === 'start' ? (started ?? null) : prior, isRepresentation)
+  setImpersonationFence(path === 'start' ? (started?.id ?? null) : null)
   revision += 1
   queryClient?.removeQueries({ predicate: (query) => query.queryKey[0] !== meQueryKey[0] })
   finishLifecycle?.()

@@ -60,6 +60,11 @@ function wrap(ui: ReactElement) {
   return renderWithAppProviders(ui)
 }
 
+function AccountView({ onMount }: { onMount: () => void }) {
+  onMount()
+  return <div>personal journal</div>
+}
+
 const okMe: MeResponse = createMe({
   subject: 'user_solo',
   email: 'solo@kit.local',
@@ -226,6 +231,79 @@ describe('AuthGate', () => {
       expect(navigate).toHaveBeenCalledWith({ to: '/login' })
     },
   )
+
+  it('does not mount an account query while Organization representation is active', () => {
+    const accountQuery = vi.fn()
+    useMeMock.mockReturnValue({
+      isLoading: false,
+      isError: false,
+      data: {
+        ...okMe,
+        organizationRepresentation: {
+          enabled: true,
+          session: {
+            id: 'rep_active',
+            mode: 'read',
+            organizationId: 'org_solo',
+            actor: { id: 'actor' },
+            subject: { id: 'subject' },
+            startedAt: 1,
+            expiresAt: 2,
+            appId: 'example',
+            active: true,
+          },
+        },
+      },
+      error: null,
+      refetch: vi.fn(),
+    })
+    wrap(
+      <AuthGate>
+        <AccountView onMount={accountQuery} />
+      </AuthGate>,
+    )
+    expect(accountQuery).not.toHaveBeenCalled()
+  })
+
+  it('shows only explicit return for a terminal Organization representation', async () => {
+    useMeMock.mockReturnValue({
+      isLoading: false,
+      isError: false,
+      data: {
+        ...okMe,
+        organizationRepresentation: {
+          enabled: false,
+          session: {
+            id: 'rep_terminal',
+            mode: 'read',
+            organizationId: 'org_solo',
+            actor: { id: 'actor', name: 'Actor' },
+            subject: { id: 'subject', name: 'Subject' },
+            startedAt: 1,
+            expiresAt: 2,
+            appId: 'example',
+            active: false,
+          },
+        },
+      },
+      error: null,
+      refetch: vi.fn(),
+    })
+    switchMock.mockResolvedValue(undefined)
+    wrap(
+      <AuthGate>
+        <div>secret-child</div>
+      </AuthGate>,
+    )
+    expect(screen.queryByText('secret-child')).toBeNull()
+    expect(screen.getByText(/Actor.*Subject/)).toBeTruthy()
+    fireEvent.click(
+      screen.getByRole('button', { name: /Revenir à mon compte|Return to my account/i }),
+    )
+    await waitFor(() =>
+      expect(switchMock).toHaveBeenCalledWith('stop', { impersonationId: 'rep_terminal' }),
+    )
+  })
 
   it('renders children when session is ok', () => {
     useMeMock.mockReturnValue({

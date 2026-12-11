@@ -21,7 +21,7 @@ export function PlatformGate({ children }: { children: ReactNode }) {
   const me = useMe()
   const navigate = useNavigate()
   const { m } = useLocale()
-  const delegated = Boolean(me.data?.impersonation)
+  const delegated = Boolean(me.data?.impersonation ?? me.data?.organizationRepresentation?.session)
   const forbidden = !(me.isLoading || isPlatformActor(me.data))
 
   useEffect(() => {
@@ -103,16 +103,13 @@ function AuthenticatedShell({
   children: ReactNode
 }) {
   const { m } = useLocale()
-  if (me.impersonation && !me.impersonation.active) {
+  const delegation = me.impersonation ?? me.organizationRepresentation?.session
+  if (delegation && !delegation.active) {
     return <ImpersonationBanner recovery />
   }
   const allowedDelegatedPath = pathname === '/app/tasks' || pathname === '/app/tasks/'
   const content =
-    me.impersonation && !allowedDelegatedPath ? (
-      <p role="alert">{m.impersonationRestricted}</p>
-    ) : (
-      children
-    )
+    delegation && !allowedDelegatedPath ? <p role="alert">{m.impersonationRestricted}</p> : children
   return (
     <OrgProvider me={me}>
       <AppShell mode={mode}>{content}</AppShell>
@@ -137,7 +134,13 @@ export function AuthGate({ children, mode = 'app' }: { children: ReactNode; mode
     }
   }, [unauth, navigate])
 
-  useDelegationRedirect(Boolean(!(loading || recovery) && me.data?.impersonation?.active), pathname)
+  useDelegationRedirect(
+    Boolean(
+      !(loading || recovery) &&
+        (me.data?.impersonation ?? me.data?.organizationRepresentation?.session)?.active,
+    ),
+    pathname,
+  )
 
   if (recovery) {
     return <ImpersonationBanner recovery />
@@ -157,7 +160,10 @@ export function AuthGate({ children, mode = 'app' }: { children: ReactNode; mode
 
   if (hardError) {
     return (
-      <AuthLoadError delegated={Boolean(me.data?.impersonation)} retry={() => void me.refetch()} />
+      <AuthLoadError
+        delegated={Boolean(me.data?.impersonation ?? me.data?.organizationRepresentation?.session)}
+        retry={() => void me.refetch()}
+      />
     )
   }
 

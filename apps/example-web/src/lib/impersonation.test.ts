@@ -1,6 +1,6 @@
 import { QueryClient, QueryObserver } from '@tanstack/react-query'
 import { afterEach, expect, it, vi } from 'vitest'
-import { apiFetch, StalePrincipalError, setImpersonationFence } from './api'
+import { apiFetch, StalePrincipalError, setImpersonationFence, setPrincipalTransition } from './api'
 import { fetchMe, meQueryKey } from './auth'
 
 const me = {
@@ -15,6 +15,98 @@ const me = {
 
 afterEach(() => {
   vi.unstubAllGlobals()
+})
+
+it('fences representation transitions, recovers a terminal remote session, and returns with its expected id', async () => {
+  // Load after stubbing the channel, which is initialized at module load.
+  vi.stubGlobal('BroadcastChannel', undefined)
+  const { configureImpersonation, refreshImpersonation, switchImpersonation } = await import(
+    './impersonation'
+  )
+  const session = {
+    id: 'rep-1',
+    mode: 'read',
+    organizationId: 'org-1',
+    actor: { id: 'user_x', name: 'Actor' },
+    subject: { id: 'subject-1', name: 'Subject' },
+    startedAt: 1,
+    active: false,
+    appId: 'example',
+    expiresAt: 100,
+  }
+  // ES2022 test target does not provide Promise.withResolvers.
+  let releaseStart!: (response: Response) => void
+  const heldStart = new Promise<Response>((resolve) => {
+    releaseStart = resolve
+  })
+  let represented = true
+  const fetchMock = vi.fn((url: string, init?: RequestInit) => {
+    if (url === '/api/organization-representation/start') return heldStart
+    if (url === '/api/impersonation/stop') {
+      expect(JSON.parse(String(init?.body))).toEqual({ impersonationId: 'rep-1' })
+      represented = false
+      return Promise.resolve(new Response(JSON.stringify({ stopped: true })))
+    }
+    if (url === '/api/me')
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            ...me,
+            subject: represented ? 'subject-1' : 'user_x',
+            organizationRepresentation: { enabled: true, session: represented ? session : null },
+          }),
+        ),
+      )
+    return Promise.resolve(new Response('{}'))
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  client.setQueryData(meQueryKey, me)
+  client.setQueryData(['private'], { actorOnly: true })
+  configureImpersonation(client, async () => {})
+  const switching = switchImpersonation(
+    'start',
+    { confirmationId: 'c' },
+    {
+      organizationId: 'org-1',
+      subject: { id: 'subject-1', name: 'Subject' },
+    },
+  )
+  await expect(apiFetch('/api/tasks')).rejects.toBeInstanceOf(StalePrincipalError)
+  releaseStart(new Response(JSON.stringify({ id: 'rep-1' })))
+  await switching
+  expect(client.getQueryData(['private'])).toBeUndefined()
+  expect(client.getQueryData(meQueryKey)).toMatchObject({
+    organizationRepresentation: { session: { id: 'rep-1', active: false } },
+  })
+  window.dispatchEvent(
+    new StorageEvent('storage', { key: 'kit.impersonation.notice', newValue: 'remote' }),
+  )
+  await refreshImpersonation()
+  await switchImpersonation('stop', { impersonationId: 'rep-1' })
+  expect(client.getQueryData(meQueryKey)).toMatchObject({
+    subject: 'user_x',
+    organizationRepresentation: { session: null },
+  })
+  const stop = fetchMock.mock.calls.find(([url]) => url === '/api/impersonation/stop')
+  expect(new Headers(stop?.[1]?.headers).get('X-Impersonation-Id')).toBe('rep-1')
+})
+
+it('allows recovery sign-out but rejects business traffic during representation transition', async () => {
+  const fetchMock = vi.fn(() => Promise.resolve(new Response('{}')))
+  vi.stubGlobal('fetch', fetchMock)
+  setPrincipalTransition(true)
+  try {
+    await expect(apiFetch('/api/tasks')).rejects.toBeInstanceOf(StalePrincipalError)
+    await apiFetch('/api/auth/sign-out', { method: 'POST', body: '{}' })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/auth/sign-out',
+      expect.objectContaining({ method: 'POST' }),
+    )
+  } finally {
+    setPrincipalTransition(false)
+  }
 })
 
 it('keeps cached data and an in-flight write when focus confirms the same principal', async () => {
@@ -451,6 +543,92 @@ it('serializes three queued lifecycle POSTs and then unblocks direct readers', a
   releases[2](new Response(JSON.stringify({ impersonation: info, requestId: 'req' })))
   await Promise.all([first, second, third, reader])
   expect(reads).toBeGreaterThan(0)
+})
+
+it('accepts a fresh representation read started by an observer during recovery', async () => {
+  // Load after stubbing the channel, which is initialized at module load.
+  const { configureImpersonation, isImpersonationRecoveryPending, switchImpersonation } =
+    await import('./impersonation')
+  const session = {
+    id: 'rep-observer',
+    mode: 'read',
+    organizationId: 'org-1',
+    actor: { id: 'user_x', name: 'Actor' },
+    subject: { id: 'subject-1', name: 'Subject' },
+    startedAt: 1,
+    active: true,
+    appId: 'example',
+    expiresAt: 100,
+  }
+  // ES2022 test target does not provide Promise.withResolvers.
+  let releaseMe!: (response: Response) => void
+  const meResponse = new Promise<Response>((resolve) => {
+    releaseMe = resolve
+  })
+  let startedMe!: () => void
+  const meStarted = new Promise<void>((resolve) => {
+    startedMe = resolve
+  })
+  vi.stubGlobal(
+    'fetch',
+    vi.fn((url: string) => {
+      if (url === '/api/organization-representation/start')
+        return Promise.resolve(new Response(JSON.stringify({ id: session.id })))
+      startedMe()
+      return meResponse
+    }),
+  )
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  client.setQueryData(meQueryKey, me)
+  const observer = new QueryObserver(client, {
+    queryKey: meQueryKey,
+    queryFn: fetchMe,
+    enabled: false,
+  })
+  const unsubscribe = observer.subscribe(() => {})
+  const cancel = client.cancelQueries.bind(client)
+  const fetchQuery = client.fetchQuery.bind(client)
+  let coordinatorJoined!: () => void
+  const joined = new Promise<void>((resolve) => {
+    coordinatorJoined = resolve
+  })
+  vi.spyOn(client, 'fetchQuery').mockImplementation((...args) => {
+    const result = fetchQuery(...args)
+    coordinatorJoined()
+    return result
+  })
+  let cancellations = 0
+  vi.spyOn(client, 'cancelQueries').mockImplementation(async (...args) => {
+    await cancel(...args)
+    cancellations += 1
+    if (cancellations === 2) void observer.refetch()
+  })
+  configureImpersonation(client, async () => {})
+  const switching = switchImpersonation(
+    'start',
+    { confirmationId: 'c' },
+    {
+      organizationId: 'org-1',
+      subject: session.subject,
+    },
+  )
+  await meStarted
+  await joined
+  releaseMe(
+    new Response(
+      JSON.stringify({
+        ...me,
+        subject: 'subject-1',
+        organizationRepresentation: { enabled: true, session },
+      }),
+    ),
+  )
+  await switching
+  expect(client.getQueryData(meQueryKey)).toMatchObject({
+    organizationRepresentation: { session: { id: session.id } },
+  })
+  expect(isImpersonationRecoveryPending()).toBe(false)
+  unsubscribe()
 })
 
 it('keeps recovery when the last observer cancels and reverts the delegated me refresh', async () => {
