@@ -5,7 +5,7 @@ import {
 } from '../../../../packages/auth/src/test/session-round-trips'
 import { DEMO_EMAIL, DEMO_PASSWORD } from '../services/auth'
 import { createApiTestContext, TEST_ORIGIN } from './api-fixture'
-import { createRouteFixture } from './d1-route-fixture'
+import { createRouteFixture } from './d1-route-fixture.test-support'
 
 const ceilings: SessionRoundTripCeilings = {
   getSession: 3,
@@ -38,7 +38,7 @@ sessionRoundTripTests({
   organizationDenyCeiling: 1,
   magicLinks: true,
   async createFixture() {
-    const { app, env, cookie, probe } = await createRouteFixture()
+    const { app, env, cookie, probe } = await createRouteFixture(undefined, true)
     return {
       db: env.DB,
       cookie,

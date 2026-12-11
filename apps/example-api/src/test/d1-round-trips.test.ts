@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import { createApp } from '../app'
 import { keyScopeRoutes } from '../middleware/authorization'
-import { measureFlowsAndTasks } from './d1-flows-tasks'
-import { measureNotificationsAndAdmin } from './d1-notification-admin'
-import { measureOrganizations } from './d1-organization'
-import { measureResources } from './d1-resource-routes'
-import { measureSlack } from './d1-slack'
+import { measureFlowsAndTasks } from './d1-flows-tasks.test-support'
+import { measureNotificationsAndAdmin } from './d1-notification-admin.test-support'
+import { measureOrganizations } from './d1-organization.test-support'
+import { measureResources } from './d1-resource-routes.test-support'
+import { measureSlack } from './d1-slack.test-support'
 
 it('classifies the ALL registrations that do not have their own route budget', () => {
   const registrations = new Map<string, number>()

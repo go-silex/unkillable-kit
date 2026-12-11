@@ -12,7 +12,7 @@ import * as keysRepo from '@kit/auth/repos/keys'
 import { AppError } from '@kit/core'
 import type { DrizzleD1Database } from 'drizzle-orm/d1'
 import type { schema } from '../db/schema'
-import { DEMO_EMAIL, DEMO_EMAIL_B, DEMO_PASSWORD, DEMO_PASSWORD_B } from '../seed/demo-data'
+import { DEMO_EMAIL, DEMO_EMAIL_B, DEMO_PASSWORD } from '../seed/demo-data'
 
 type Db = DrizzleD1Database<typeof schema>
 
@@ -128,4 +128,4 @@ export async function revokeApiKey(db: Db, id: string, subject: string): Promise
   if (!ok) throw AppError.notFound('API key not found')
 }
 
-export { DEMO_EMAIL, DEMO_EMAIL_B, DEMO_PASSWORD, DEMO_PASSWORD_B }
+export { DEMO_EMAIL, DEMO_EMAIL_B, DEMO_PASSWORD }

@@ -1,28 +1,18 @@
-import { createDb } from '@kit/db'
 import { describe, expect, it } from 'vitest'
-import { createApp } from '../app'
-import { schema } from '../db/schema'
-import { seedTenancyDemo } from '../seed/seed-tenancy'
-import { TENANCY_PASSWORD } from '../seed/tenancy-data'
-import { loginCookie } from '../test/api-fixture'
-import { hashFixtureCredential } from '../test/fixture-credential'
-import { createMemoryEnv } from '../test/memory-env'
+import { createSeededTenancyApi } from '../test/api-fixture'
+import { businessSessionCookie } from '../test/business-session.test-support'
 
 const ORIGIN = 'http://localhost:5173'
 
 async function started() {
-  const app = createApp()
-  const env = createMemoryEnv({ CORS_ORIGINS: ORIGIN })
-  const db = createDb(env.DB as unknown as D1Database, schema)
-  await seedTenancyDemo(db, { environment: 'test', force: true }, hashFixtureCredential)
-  return { app, env }
+  return createSeededTenancyApi({ CORS_ORIGINS: ORIGIN })
 }
 
 describe('notification destinations', () => {
   it('refuses a member, a foreign organization, and a channel name', async () => {
     const { app, env } = await started()
-    const member = await loginCookie(app, env, 'team-owner@kit.local', TENANCY_PASSWORD, ORIGIN)
-    const admin = await loginCookie(app, env, 'staff@kit.local', TENANCY_PASSWORD, ORIGIN)
+    const member = await businessSessionCookie(env, 'team-owner@kit.local')
+    const admin = await businessSessionCookie(env, 'staff@kit.local')
     const headers = { cookie: member, origin: ORIGIN }
     const memberResponse = await app.request(
       '/api/orgs/org_acme/notification-destinations',
@@ -66,8 +56,8 @@ describe('notification destinations', () => {
 
   it('refuses an anonymous caller, a reader, and tasks.assigned', async () => {
     const { app, env } = await started()
-    const reader = await loginCookie(app, env, 'team-reader@kit.local', TENANCY_PASSWORD, ORIGIN)
-    const admin = await loginCookie(app, env, 'team-owner@kit.local', TENANCY_PASSWORD, ORIGIN)
+    const reader = await businessSessionCookie(env, 'team-reader@kit.local')
+    const admin = await businessSessionCookie(env, 'team-owner@kit.local')
     const anonymous = await app.request('/api/orgs/org_team/notification-destinations', {}, env)
     const readerResponse = await app.request(
       '/api/orgs/org_team/notification-destinations',

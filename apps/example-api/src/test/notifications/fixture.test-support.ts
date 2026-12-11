@@ -2,17 +2,15 @@ import { kitNotifications } from '@kit/notifications/schema'
 import type { DrizzleD1Database } from 'drizzle-orm/d1'
 import { expect } from 'vitest'
 import type { schema } from '../../db/schema'
-import { seedTenancyDemo } from '../../seed/seed-tenancy'
 import { TENANCY_PERSONAS } from '../../seed/tenancy-data'
 import {
   type ApiApp,
   type ApiEnv,
   bearerHeaders,
-  createApiTestContext,
-  loginCookie,
+  createSeededTenancyApi,
   sessionHeaders,
 } from '../api-fixture'
-import { hashFixtureCredential } from '../fixture-credential'
+import { businessSessionCookie } from '../business-session.test-support'
 
 export type NotificationFixture = {
   app: ApiApp
@@ -22,10 +20,9 @@ export type NotificationFixture = {
   bearerFor(userId: string, orgId: string): Promise<Record<string, string>>
 }
 
-/** Real migrations, seeded tenancy and lazily authenticated HTTP credentials. */
+/** Real migrations, seeded tenancy and lazily created session credentials. */
 export async function createNotificationFixture(): Promise<NotificationFixture> {
-  const { app, env, db } = createApiTestContext()
-  await seedTenancyDemo(db, { environment: 'test', force: true }, hashFixtureCredential)
+  const { app, env, db } = await createSeededTenancyApi()
   const cookies = new Map<string, Promise<string>>()
 
   async function headersFor(userId: string, orgId?: string): Promise<Record<string, string>> {
@@ -33,7 +30,7 @@ export async function createNotificationFixture(): Promise<NotificationFixture> 
     if (!persona) throw new Error(`Unknown tenancy persona: ${userId}`)
     let cookie = cookies.get(userId)
     if (!cookie) {
-      cookie = loginCookie(app, env, persona.email, persona.password)
+      cookie = businessSessionCookie(env, persona.email)
       cookies.set(userId, cookie)
     }
     return sessionHeaders(await cookie, orgId)

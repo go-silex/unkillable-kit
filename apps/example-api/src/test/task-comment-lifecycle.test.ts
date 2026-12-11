@@ -2,9 +2,9 @@ import { kitComments } from '@kit/comments/schema'
 import { kitTasks } from '@kit/tasks/schema'
 import { eq } from 'drizzle-orm'
 import { expect, it, vi } from 'vitest'
-import { TENANCY_PASSWORD } from '../seed/tenancy-data'
 import { createCommentForOrg } from '../services/comments'
-import { type ApiEnv, createSeededDemoApi, loginCookie, sessionHeaders } from './api-fixture'
+import { type ApiEnv, createSeededDemoApi, sessionHeaders } from './api-fixture'
+import { businessSessionCookie } from './business-session.test-support'
 
 const ORG = 'org_acme'
 const STAFF = 'user_staff'
@@ -15,10 +15,7 @@ async function fixture() {
   const { app, env, db } = await createSeededDemoApi({
     seed: { notes: true, environment: 'test' },
   })
-  const headers = sessionHeaders(
-    await loginCookie(app, env, 'staff@kit.local', TENANCY_PASSWORD),
-    ORG,
-  )
+  const headers = sessionHeaders(await businessSessionCookie(env, 'staff@kit.local'), ORG)
   const request = async (path: string, method: string, body?: object) =>
     app.request(path, { method, headers, body: JSON.stringify(body) }, env)
 

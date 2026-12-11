@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url'
 import Database from 'better-sqlite3'
 import { sql } from 'drizzle-orm'
 import { Miniflare } from 'miniflare'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { executeD1Batch, prepareD1BatchAssertion } from './index'
 import { countD1RoundTrips, createSqliteD1 } from './test/sqlite-d1'
 
@@ -103,20 +103,27 @@ const backends: Backend[] = [
 for (const backend of backends) {
   describe(`createSqliteD1 D1 contract: ${backend.name}`, () => {
     let fixture!: Fixture
-    let cleanup: Fixture | undefined
+
+    beforeAll(async () => {
+      fixture = await backend.create()
+    }, 30_000)
 
     beforeEach(async () => {
-      fixture = await backend.create()
-      cleanup = fixture
+      const tables = await fixture.d1
+        .prepare(
+          "SELECT name FROM sqlite_schema WHERE type = 'table' AND substr(name, 1, 7) != 'sqlite_' AND substr(name, 1, 4) != '_cf_'",
+        )
+        .all<{ name: string }>()
+      for (const { name } of tables.results) {
+        await fixture.d1.exec('DROP TABLE "' + name.replaceAll('"', '""') + '"')
+      }
       await fixture.d1.exec(
         'CREATE TABLE entries (id INTEGER PRIMARY KEY, value TEXT UNIQUE NOT NULL)',
       )
     })
 
-    afterEach(async () => {
-      const current = cleanup
-      cleanup = undefined
-      if (current) await current.dispose()
+    afterAll(async () => {
+      if (fixture) await fixture.dispose()
     })
 
     it('counts executions, not statement construction or the statements inside a batch', async () => {
