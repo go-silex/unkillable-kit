@@ -1,5 +1,5 @@
 // Materialize Product-owned CI and optional stdio MCP from Kit contracts.
-import { chmodSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { readUtf8 } from './lib/create-product-process'
 
 export function validProductName(name: string): boolean {
@@ -11,11 +11,53 @@ function copyTemplate(source: string, target: string) {
   writeFileSync(target, readFileSync(source), { mode: statSync(source).mode & 0o777 })
 }
 
+const WORKFLOWS = '.github/workflows'
+const ACTION_PIN =
+  /^([ \t]*(?:-[ \t]+)?(?:uses|'uses'|"uses"):[ \t]+)(['"]?)([\w.-]+\/[\w.-]+(?:\/[^@\s'"]+)*)@([0-9a-f]{40})\2([ \t]+#[ \t]*)(v\d+(?:\.\d+)*(?:[-+][0-9A-Za-z.-]+)?)(?=[ \t]*$)/gm
+
+type Workflow = { jobs?: Record<string, { uses?: string; steps?: { uses?: string }[] }> }
+
+function workflowUses(source: string): Set<string> {
+  const workflow = Bun.YAML.parse(source) as Workflow | undefined
+  const refs = new Set<string>()
+  for (const job of Object.values(workflow?.jobs ?? {})) {
+    if (job.uses) refs.add(job.uses)
+    for (const step of job.steps ?? []) if (step.uses) refs.add(step.uses)
+  }
+  return refs
+}
+
+function materializeProductCi(): void {
+  // Dependabot updates live workflows, not the template; Root already enforces one live SHA per action.
+  const pins = new Map<string, { sha: string; version: string }>()
+  for (const entry of readdirSync(WORKFLOWS, { withFileTypes: true })) {
+    if (!(entry.isFile() && /\.ya?ml$/.test(entry.name))) continue
+    const source = readUtf8(`${WORKFLOWS}/${entry.name}`)
+    const refs = workflowUses(source)
+    // Take the comment from the same line as the SHA, only for live references.
+    for (const [, , , action, sha, , version] of source.matchAll(ACTION_PIN)) {
+      if (action && sha && version && refs.has(`${action}@${sha}`))
+        pins.set(action.toLowerCase(), { sha, version })
+    }
+  }
+
+  const path = 'docs/kit/templates/product-ci.example.yml'
+  const template = readUtf8(path)
+  const refs = workflowUses(template)
+  const workflow = template.replace(
+    ACTION_PIN,
+    (line, prefix: string, quote: string, action: string, sha: string, comment: string) => {
+      const pin = refs.has(`${action}@${sha}`) ? pins.get(action.toLowerCase()) : undefined
+      return pin ? `${prefix}${quote}${action}@${pin.sha}${quote}${comment}${pin.version}` : line
+    },
+  )
+  writeFileSync(`${WORKFLOWS}/product-ci.yml`, workflow, { mode: statSync(path).mode & 0o777 })
+}
+
 export function materializeProductTemplates(name: string, web: boolean, mcp: boolean): void {
-  for (const path of ['scripts/product', 'config/product', 'docs/product', '.github/workflows'])
+  for (const path of ['scripts/product', 'config/product', 'docs/product', WORKFLOWS])
     mkdirSync(path, { recursive: true })
-  // The maintained consumer templates are the CI and validation source of truth.
-  copyTemplate('docs/kit/templates/product-ci.example.yml', '.github/workflows/product-ci.yml')
+  materializeProductCi()
   const validate = readUtf8('docs/kit/templates/product-validate.example.sh')
   const lines = validate.split('\n')
   if (lines.at(-1) === '') lines.pop()
