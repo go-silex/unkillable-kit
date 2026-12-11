@@ -103,16 +103,20 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ### CI
 
-- Unpartitioned Product Apps now share coverage jobs with Kit workspaces under an estimated
-  90-second budget instead of receiving dedicated jobs; an unmeasured Product App is estimated
-  at 30 seconds. Coverage floors and per-workspace receipts remain. Partition declarations are
-  optional, including when omitting `example-api`; existing declarations remain validated and
-  proved. To retire a declaration, remove its file weights in the same change. The Kit no longer
-  partitions `example-api`. A separate Kit-only workflow exercises partitions and cannot replace
-  a Product's adoption proof (go-silex/unkillable-kit#646, go-silex/unkillable-kit#652).
+- CI packs selected unpartitioned Product Apps and Kit workspaces into shared coverage
+  jobs with an estimated 90-second budget. An unmeasured Product App is estimated at
+  30 seconds. Coverage floors and per-workspace receipts are unchanged. Products can
+  carry or omit `example-api` without declaring a partition. Existing declarations
+  are still validated and exercised when selected for coverage. The Kit runs
+  `example-api` in ordinary, unpartitioned coverage. The Kit-only partition proof
+  cannot replace a Product's adoption proof (go-silex/unkillable-kit#646, go-silex/unkillable-kit#652).
+- **Product action:** If you retire a Product App's coverage partition, remove its line
+  from `config/product/coverage-partitions.txt` and its matching entry, if present, from
+  `config/product/coverage-file-weights.json` in the same change (go-silex/unkillable-kit#646).
 - On a Product PR or verified pre-push, unrelated edits to a Product App manifest can skip
-  Tooling; changes to its relevant scripts, Better Auth fields or dependencies still select it.
-  Uncertain inputs retain Tooling (go-silex/unkillable-kit#644).
+  Tooling. Changes to its `scripts`, its `kitBetterAuth*` fields or its Better Auth
+  dependencies, including aliases, still select it. Uncertain inputs retain Tooling
+  (go-silex/unkillable-kit#644).
 - Deploy verify discovers existing `deploy/main` and `deploy/staging` branches before starting
   verification jobs; only a 404 means absent. Deploy gate skips unsuccessful workflow
   completions. PR Title runs on Ready PRs, including when marked Ready; Secret scan still runs
