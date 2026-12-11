@@ -4,6 +4,13 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+### Auth
+
+- Products can opt in to admitting new Google Users at the verified OAuth callback
+  with `google.admit`. Refusals leave no User, Account, or session; existing linking
+  and public sign-up are unchanged (go-silex/unkillable-kit#666).
+- **Product action:** None unless opting in. Set a read-only `google.admit` policy in the factory.
+
 ### Telemetry
 
 - Logs from Rust tracing exporters use the `event.name` attribute instead of a default source

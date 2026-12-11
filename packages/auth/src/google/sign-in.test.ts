@@ -109,28 +109,32 @@ function setup(
         Date.now(),
       )
   }
-  const auth = createBetterAuth({
-    database: createSqliteD1(sqlite),
-    secret: 'test-better-auth-secret-xxxxxxxx32c!!',
-    baseURL: origin,
-    trustedOrigins: [origin, appOrigin],
-    ...(options.googleErrorURL === undefined ? {} : { googleErrorURL: options.googleErrorURL }),
-    useSecureCookies: false,
-    allowPublicSignup: options.publicSignup ?? false,
-    disablePasswordAuth: options.disablePasswordAuth,
-    ...(options.configured === false
-      ? {}
-      : {
-          google: options.googleOptions ?? {
-            ...google,
-            allowedDomains: options.allowedDomains ?? google.allowedDomains,
-          },
-        }),
-  })
-  return { auth, sqlite }
+  const makeAuth = () =>
+    createBetterAuth({
+      database: createSqliteD1(sqlite),
+      secret: 'test-better-auth-secret-xxxxxxxx32c!!',
+      baseURL: origin,
+      trustedOrigins: [origin, appOrigin],
+      ...(options.googleErrorURL === undefined ? {} : { googleErrorURL: options.googleErrorURL }),
+      useSecureCookies: false,
+      allowPublicSignup: options.publicSignup ?? false,
+      ...(options.configured === false
+        ? {}
+        : {
+            google: options.googleOptions ?? {
+              ...google,
+              allowedDomains: options.allowedDomains ?? google.allowedDomains,
+            },
+          }),
+    })
+  return { auth: makeAuth(), makeAuth, sqlite }
 }
 
-function googleBoundary(profile: Profile, invalidSignature = false) {
+function googleBoundary(
+  profile: Profile,
+  invalidSignature = false,
+  profilesByCode: Record<string, Profile> = {},
+) {
   const calls: string[] = []
   const token = idToken(profile)
   const sentToken = invalidSignature
@@ -138,16 +142,18 @@ function googleBoundary(profile: Profile, invalidSignature = false) {
     : token
   vi.stubGlobal(
     'fetch',
-    vi.fn(async (input: string | URL | Request) => {
+    vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
       const url = input instanceof Request ? input.url : String(input)
       calls.push(url)
       if (url === 'https://oauth2.googleapis.com/token') {
+        const code = new URLSearchParams(String(init?.body)).get('code')
+        const selectedProfile = code ? profilesByCode[code] : undefined
         return Response.json({
           access_token: 'google-access-token',
           refresh_token: 'google-refresh-token',
           token_type: 'Bearer',
           expires_in: 3600,
-          id_token: sentToken,
+          id_token: selectedProfile ? idToken(selectedProfile) : sentToken,
         })
       }
       if (url === 'https://www.googleapis.com/oauth2/v3/certs')
@@ -180,7 +186,7 @@ function responseCookies(response: Response) {
     .join('; ')
 }
 
-async function callbackRequest(auth: KitBetterAuth) {
+async function callbackRequest(auth: KitBetterAuth, code = 'google-authorization-code') {
   const start = await auth.handler(
     new Request(`${origin}/api/auth/sign-in/social`, {
       method: 'POST',
@@ -199,7 +205,7 @@ async function callbackRequest(auth: KitBetterAuth) {
     .map((cookie) => cookie.split(';', 1)[0])
     .join('; ')
   return new Request(
-    `${origin}/api/auth/callback/google?${new URLSearchParams({ code: 'google-authorization-code', state: state! })}`,
+    `${origin}/api/auth/callback/google?${new URLSearchParams({ code, state: state! })}`,
     { headers: { cookie: cookies } },
   )
 }
@@ -328,7 +334,8 @@ describe('Google sign-in through Better Auth', () => {
     ['allowlisted domains', google],
     ['authoritative accounts', authoritative],
   ])('verifies and links an invited unverified user in %s mode', async (_label, googleOptions) => {
-    const { auth, sqlite } = setup({ verified: false, googleOptions })
+    const admit = vi.fn(() => true)
+    const { auth, sqlite } = setup({ verified: false, googleOptions: { ...googleOptions, admit } })
     googleBoundary({ email: 'person@example.test', email_verified: true, hd: 'example.test' })
     expect((await callback(auth)).headers.get('location')).toBe(`${origin}/done`)
     expect(rows(sqlite, 'user')).toMatchObject([{ email_verified: 1 }])
@@ -336,6 +343,7 @@ describe('Google sign-in through Better Auth', () => {
       { provider_id: 'google', user_id: 'existing-user' },
     ])
     expect(rows(sqlite, 'session')).toHaveLength(1)
+    expect(admit).not.toHaveBeenCalled()
   })
 
   it.each([
@@ -346,12 +354,19 @@ describe('Google sign-in through Better Auth', () => {
   ])(
     'refuses unverified first link: %s',
     async (_label, googleOptions, publicSignup, credential) => {
-      const { auth, sqlite } = setup({ verified: false, googleOptions, publicSignup, credential })
+      const admit = vi.fn(() => true)
+      const { auth, sqlite } = setup({
+        verified: false,
+        googleOptions: { ...googleOptions, admit },
+        publicSignup,
+        credential,
+      })
       const before = snapshot(sqlite)
       googleBoundary({ email: 'person@example.test', email_verified: true, hd: 'example.test' })
       const location = (await callback(auth)).headers.get('location')
       expect(new URL(location!).searchParams.get('error')).toBe('account_not_linked')
       expect(snapshot(sqlite)).toEqual(before)
+      expect(admit).not.toHaveBeenCalled()
     },
   )
   it.each([
@@ -460,7 +475,8 @@ describe('Google sign-in through Better Auth', () => {
   })
 
   it('rejects tokenless Google account linking without changing state', async () => {
-    const { auth, sqlite } = setup()
+    const admit = vi.fn(() => true)
+    const { auth, sqlite } = setup({ googleOptions: { ...google, admit } })
     googleBoundary({ email: 'person@example.test', email_verified: true, hd: 'example.test' })
     const signedIn = await callback(auth)
     expect(signedIn.headers.get('location')).toBe(`${origin}/done`)
@@ -479,11 +495,13 @@ describe('Google sign-in through Better Auth', () => {
       message: 'Google sign-in requires the redirect flow',
     })
     expect(snapshot(sqlite)).toEqual(before)
+    expect(admit).not.toHaveBeenCalled()
   })
 
   it('links an existing user once and creates sessions on subsequent sign-ins', async () => {
     const assertSecret = captureLogs()
-    const { auth, sqlite } = setup()
+    const admit = vi.fn(() => true)
+    const { auth, sqlite } = setup({ googleOptions: { ...google, admit } })
     const { calls, token } = googleBoundary({
       email: 'person@example.test',
       email_verified: true,
@@ -516,6 +534,7 @@ describe('Google sign-in through Better Auth', () => {
       true,
     )
     assertSecret(token)
+    expect(admit).not.toHaveBeenCalled()
   })
 
   it.each([
@@ -535,19 +554,22 @@ describe('Google sign-in through Better Auth', () => {
     ],
   ])('rejects %s without issuing a session', async (_reason, profile) => {
     const assertSecret = captureLogs()
-    const { auth, sqlite } = setup()
+    const admit = vi.fn(() => true)
+    const { auth, sqlite } = setup({ existing: false, googleOptions: { ...google, admit } })
     const before = snapshot(sqlite)
     const { calls, token } = googleBoundary(profile)
     const response = await callback(auth)
     expect(calls).toContain('https://oauth2.googleapis.com/token')
     expect(response.headers.get('location')).toBe(`${origin}/login?error=unable_to_get_user_info`)
     expect(snapshot(sqlite)).toEqual(before)
+    expect(admit).not.toHaveBeenCalled()
     assertSecret(token)
   })
 
   it('rejects a Google token whose signature does not match the published key', async () => {
     const assertSecret = captureLogs()
-    const { auth, sqlite } = setup()
+    const admit = vi.fn(() => true)
+    const { auth, sqlite } = setup({ existing: false, googleOptions: { ...google, admit } })
     const before = snapshot(sqlite)
     const { calls, token } = googleBoundary(
       { email: 'person@example.test', email_verified: true, hd: 'example.test' },
@@ -557,6 +579,7 @@ describe('Google sign-in through Better Auth', () => {
     expect(calls).toContain('https://www.googleapis.com/oauth2/v3/certs')
     expect(response.headers.get('location')).toBe(`${origin}/login?error=unable_to_get_user_info`)
     expect(snapshot(sqlite)).toEqual(before)
+    expect(admit).not.toHaveBeenCalled()
     assertSecret(token)
   })
   it.each([false, true])(
@@ -570,6 +593,195 @@ describe('Google sign-in through Better Auth', () => {
       expect(snapshot(sqlite)).toEqual(before)
     },
   )
+
+  it('admits a verified new identity with its callback request even when public signup is disabled', async () => {
+    const admit = vi.fn(async (_input: { claims: unknown; request: Request }) => true)
+    const { auth, sqlite } = setup({
+      existing: false,
+      publicSignup: false,
+      googleOptions: { ...google, admit },
+    })
+    googleBoundary({ email: 'person@example.test', email_verified: true, hd: 'example.test' })
+    const start = await callbackRequest(auth)
+    const headers = new Headers(start.headers)
+    headers.set('x-test-context', 'callback-context')
+    const request = new Request(start, { headers })
+    const response = await auth.handler(request)
+    expect(response.headers.get('location')).toBe(`${origin}/done`)
+    expect(admit).toHaveBeenCalledOnce()
+    const input = admit.mock.calls[0]![0]
+    expect(input.claims).toEqual({
+      sub: 'google-subject',
+      email: 'person@example.test',
+      email_verified: true,
+      hd: 'example.test',
+    })
+    expect(input.request.url).toBe(request.url)
+    expect(input.request.headers.get('x-test-context')).toBe('callback-context')
+    const users = rows(sqlite, 'user')
+    expect(users).toHaveLength(1)
+    expect(users[0]).toMatchObject({ email: 'person@example.test', email_verified: 1 })
+    expect(rows(sqlite, 'account')).toMatchObject([
+      {
+        user_id: users[0]?.id,
+        account_id: 'google-subject',
+        provider_id: 'google',
+        issuer: 'https://accounts.google.com',
+        access_token: null,
+        refresh_token: null,
+        id_token: null,
+      },
+    ])
+    expect(rows(sqlite, 'session')).toMatchObject([{ user_id: users[0]?.id }])
+    const cookie = responseCookies(response)
+    expect(cookie).toContain('kit_session=')
+    const session = await auth.handler(
+      new Request(`${origin}/api/auth/get-session`, { headers: { cookie } }),
+    )
+    expect(session.status).toBe(200)
+    expect(await session.json()).toMatchObject({
+      user: { id: users[0]?.id, email: 'person@example.test' },
+    })
+  })
+
+  it('admits an authoritative Gmail identity without a hosted-domain claim', async () => {
+    const admit = vi.fn((_input: { claims: unknown; request: Request }) => true)
+    const { auth, sqlite } = setup({
+      existing: false,
+      googleOptions: { ...authoritative, admit },
+    })
+    googleBoundary({ email: 'person@gmail.com', email_verified: true })
+    const response = await callback(auth)
+    expect(response.headers.get('location')).toBe(`${origin}/done`)
+    expect(admit).toHaveBeenCalledOnce()
+    expect(admit.mock.calls[0]![0].claims).toEqual({
+      sub: 'google-subject',
+      email: 'person@gmail.com',
+      email_verified: true,
+    })
+    expect(rows(sqlite, 'user')).toMatchObject([{ email: 'person@gmail.com', email_verified: 1 }])
+    expect(rows(sqlite, 'account')).toHaveLength(1)
+    expect(rows(sqlite, 'session')).toHaveLength(1)
+  })
+
+  it.each([
+    ['false', () => false],
+    ['async false', async () => false],
+    [
+      'throw',
+      () => {
+        throw new Error('private admission failure')
+      },
+    ],
+    [
+      'rejection',
+      async () => {
+        throw new Error('private admission failure')
+      },
+    ],
+  ])('refuses admission on %s without writes or leaking errors', async (_label, decide) => {
+    const spies = ['log', 'warn', 'error', 'debug'].map((level) =>
+      vi.spyOn(console, level as 'log' | 'warn' | 'error' | 'debug').mockImplementation(() => {}),
+    )
+    onTestFinished(() => {
+      for (const spy of spies) spy.mockRestore()
+    })
+    const admit = vi.fn(decide)
+    const { auth, sqlite } = setup({ existing: false, googleOptions: { ...google, admit } })
+    const before = snapshot(sqlite)
+    googleBoundary({ email: 'person@example.test', email_verified: true, hd: 'example.test' })
+    const response = await callback(auth)
+    const location = new URL(response.headers.get('location')!)
+    expect(location.origin + location.pathname).toBe(`${origin}/login`)
+    expect(location.searchParams.get('error')).toBe('signup_disabled')
+    expect(location.href).not.toContain('private admission failure')
+    expect(responseCookies(response)).not.toContain('kit_session=')
+    expect(await response.text()).not.toContain('private admission failure')
+    expect(JSON.stringify([...response.headers])).not.toContain('private admission failure')
+    for (const spy of spies)
+      expect(JSON.stringify(spy.mock.calls)).not.toContain('private admission failure')
+    expect(admit).toHaveBeenCalledOnce()
+    expect(snapshot(sqlite)).toEqual(before)
+  })
+
+  it('rolls back the new user if the Google account insert fails', async () => {
+    const admit = vi.fn(() => true)
+    const { auth, sqlite } = setup({ existing: false, googleOptions: { ...google, admit } })
+    sqlite.exec(
+      "CREATE TRIGGER reject_google_account BEFORE INSERT ON account WHEN NEW.provider_id = 'google' BEGIN SELECT RAISE(ABORT, 'account insert failed'); END;",
+    )
+    const before = snapshot(sqlite)
+    googleBoundary({ email: 'person@example.test', email_verified: true, hd: 'example.test' })
+    const response = await callback(auth)
+    expect(new URL(response.headers.get('location')!).searchParams.get('error')).toBe(
+      'unable_to_create_user',
+    )
+    expect(responseCookies(response)).not.toContain('kit_session=')
+    expect(admit).toHaveBeenCalledOnce()
+    expect(snapshot(sqlite)).toEqual(before)
+  })
+
+  it('creates only one identity when concurrent callbacks observe an unknown subject with different emails', async () => {
+    let entered = 0
+    let release!: () => void
+    const rendezvous = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const admit = vi.fn(async (_input: { claims: { email: string } }) => {
+      entered++
+      if (entered === 2) release()
+      await rendezvous
+      return true
+    })
+    const { auth, makeAuth, sqlite } = setup({
+      existing: false,
+      googleOptions: { ...google, admit },
+    })
+    const otherAuth = makeAuth()
+    const first = { email: 'first@example.test', email_verified: true, hd: 'example.test' }
+    const second = { email: 'second@example.test', email_verified: true, hd: 'example.test' }
+    googleBoundary(first, false, { first, second })
+    const [firstRequest, secondRequest] = await Promise.all([
+      callbackRequest(auth, 'first'),
+      callbackRequest(otherAuth, 'second'),
+    ])
+    const responses = await Promise.all([
+      auth.handler(firstRequest),
+      otherAuth.handler(secondRequest),
+    ])
+    expect(admit).toHaveBeenCalledTimes(2)
+    expect(admit.mock.calls.map(([input]) => input.claims.email).sort()).toEqual([
+      first.email,
+      second.email,
+    ])
+    expect(
+      responses.filter((response) => response.headers.get('location') === `${origin}/done`),
+    ).toHaveLength(1)
+    expect(
+      responses.filter((response) => responseCookies(response).includes('kit_session=')),
+    ).toHaveLength(1)
+    const users = rows(sqlite, 'user')
+    expect(users).toHaveLength(1)
+    expect([first.email, second.email]).toContain(users[0]?.email)
+    expect(rows(sqlite, 'account')).toMatchObject([
+      {
+        user_id: users[0]?.id,
+        account_id: 'google-subject',
+        provider_id: 'google',
+        issuer: 'https://accounts.google.com',
+      },
+    ])
+    expect(rows(sqlite, 'session')).toMatchObject([{ user_id: users[0]?.id }])
+    const winner = users[0]?.email === first.email ? first : second
+    googleBoundary(winner)
+    const retry = await callback(auth)
+    expect(retry.headers.get('location')).toBe(`${origin}/done`)
+    expect(responseCookies(retry)).toContain('kit_session=')
+    expect(admit).toHaveBeenCalledTimes(2)
+    expect(rows(sqlite, 'user')).toHaveLength(1)
+    expect(rows(sqlite, 'account')).toHaveLength(1)
+    expect(rows(sqlite, 'session')).toHaveLength(2)
+  })
 
   it('does not issue a session to a disabled existing user', async () => {
     const { auth, sqlite } = setup({ disabled: true })
@@ -682,7 +894,8 @@ describe('Google sign-in through Better Auth', () => {
 
   it('refuses changed-email redirect sign-in and both direct routes without modifying any rows', async () => {
     const assertSecret = captureLogs()
-    const { auth, sqlite } = setup()
+    const admit = vi.fn(() => true)
+    const { auth, sqlite } = setup({ googleOptions: { ...google, admit } })
     googleBoundary({ email: 'person@example.test', email_verified: true, hd: 'example.test' })
     const initial = await callback(auth)
     expect(initial.headers.get('location')).toBe(`${origin}/done`)
@@ -713,6 +926,7 @@ describe('Google sign-in through Better Auth', () => {
       expect(snapshot(sqlite)).toEqual(before)
     }
     assertSecret(token)
+    expect(admit).not.toHaveBeenCalled()
   })
 
   it.each([

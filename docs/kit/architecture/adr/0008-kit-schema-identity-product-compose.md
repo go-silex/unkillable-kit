@@ -3,7 +3,7 @@ title: 'ADR-0008 — Kit schema identity is module id + hash, not example-api NN
 status: accepted
 normative: true
 date: 2026-08-19
-amended: 2026-11-30
+amended: 2026-12-11
 axial: false
 supersedes_notes: >
   2026-11-21: D4 restates the 2026-11-14 `core,audit` fresh default as the
@@ -14,8 +14,10 @@ supersedes_notes: >
   byte-identical copies.
   2026-11-30: go-silex/unkillable-kit#388 — the problem, D4 and the consequences
   say which copy holds the SQL bytes: the catalog names files under
-  `source_root`, a new Kit module is written in the source, then copied into the
-  journal, and Products edit neither. No decision changed.
+  `source_root`, a new Kit module is written in the source, then copied into
+  the journal, and Products edit neither. No decision changed.
+  2026-12-11: D6 adds the optional Product Google admission decision
+  (go-silex/unkillable-kit#666).
 related:
   - docs/kit/architecture/adr/0001-primary-axis-packages-compose-apps.md
   - docs/kit/product-consumer-contract.md
@@ -133,6 +135,13 @@ Products **import**; they do not port `example-api/src/lib/better-auth.ts`.
 `example-api/src/lib/better-auth.ts` is a thin **Env adapter** (dogfood): maps Worker env → factory opts + lazy `emailPort` + `onFirstSession`. It is the mapping example, not a second factory. Do not `cp` it as the BA implementation.
 
 `emailPort.send` runs only when BA sends mail. Do **not** call `resolveEmailPort(env)` at factory construction — that 500s every request (including `/health`) when staging/prod lacks `EMAIL_TRANSPORT`. Wrap: `emailPort: { send: (input) => resolveEmailPort(env).send(input) }, emailConfig: { productName, fallbackLocale, resolveRecipientLocale }`.
+
+When an App opts in through [`google.admit`](../../../../packages/auth/README.md#admit-a-new-google-user),
+the App decides eligibility for new Google Users from verified claims. The Kit keeps the
+Google callback, atomic User–Account write, and Better Auth session with the identity
+owner. This replaces pre-creating Users merely to test eligibility. The hook reads
+product state; product writes and invitation consumption do not join the identity write.
+Existing User linking and public sign-up policy remain separate.
 
 SQL identity is still D1–D5 (this ADR). D6 does **not** move applied SQL into `packages/*/migrations`.
 

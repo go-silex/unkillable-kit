@@ -23,4 +23,6 @@ export {
   createFirstSessionAfterHook,
   type FirstSessionHandler,
 } from './first-session-hook'
+export type { GoogleAdmissionHook } from './google/admission'
+export type { GoogleSignInOptions } from './google/sign-in'
 export { hashVerificationIdentifier, resetPasswordIdentifier } from './verification-identifier'

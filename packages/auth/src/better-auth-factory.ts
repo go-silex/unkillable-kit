@@ -10,7 +10,6 @@ import { drizzleAdapter } from 'better-auth/adapters/drizzle'
 // The minimal initializer leaves out Kysely and its migration runner; the factory supplies Drizzle.
 import { betterAuth } from 'better-auth/minimal'
 import { magicLink } from 'better-auth/plugins'
-import { eq, exists, or } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/d1'
 import {
   type AuthEmailOptions,
@@ -30,6 +29,7 @@ import { lazily, onFirstUse } from './construction/on-first-use'
 import { createSafeHandler } from './construction/safe-handler'
 import { sessionCookieName } from './cookie-name'
 import { createFirstSessionAfterHook, type FirstSessionHandler } from './first-session-hook'
+import { createGoogleAdmission } from './google/admission'
 import {
   type GoogleSignInOptions,
   googleAccountHooks,
@@ -125,37 +125,13 @@ export function createBetterAuth(input: CreateBetterAuthOpts): KitBetterAuth {
   const schema = authSchema(opts)
   // drizzle-orm/d1 names the workers `D1Database` type; the public contract is `@kit/db` `KitD1Database`.
   const store = lazily(() => drizzle(opts.database as never, { schema }))
+  const googleAdmission = createGoogleAdmission(opts.google?.admit)
   const googleOptions = googleConfiguration(
     opts.google,
-    async (id) => {
-      const db = store()
-      const [existing] = await db
-        .select({
-          email: schema.user.email,
-          emailVerified: schema.user.emailVerified,
-          hasPriorAccess: or(
-            exists(
-              db
-                .select({ id: schema.account.id })
-                .from(schema.account)
-                .where(eq(schema.account.userId, schema.user.id)),
-            ),
-            exists(
-              db
-                .select({ id: schema.session.id })
-                .from(schema.session)
-                .where(eq(schema.session.userId, schema.user.id)),
-            ),
-          )!,
-        })
-        .from(schema.user)
-        .where(eq(schema.user.id, id))
-        .limit(1)
-        .catch(() => [])
-      const active = await isAccountActive(db, id, schema.user).catch(() => false)
-      return existing && { ...existing, hasPriorAccess: Boolean(existing.hasPriorAccess), active }
-    },
+    store,
+    schema,
     publicSignup,
+    googleAdmission,
   )
   const auth = onFirstUse((): KitBetterAuth => {
     const db = store()
@@ -187,7 +163,9 @@ export function createBetterAuth(input: CreateBetterAuthOpts): KitBetterAuth {
         const adapter = drizzleAdapter(db, { provider: 'sqlite', schema })(options)
         // Logout planning sees every stored session; Better Auth reads only current ones.
         const persisted = { ...adapter }
-        return registerLogoutD1(generation.protect(adapter), opts.database, persisted)
+        const guarded = generation.protect(adapter)
+        googleAdmission?.protect(guarded, db, schema)
+        return registerLogoutD1(guarded, opts.database, persisted)
       }) as ReturnType<typeof drizzleAdapter>,
       hooks: { before: createSessionAccountGuard(db, schema, generation) },
       databaseHooks: {
