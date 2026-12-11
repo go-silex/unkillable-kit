@@ -60,7 +60,7 @@ jobs:
             const locked = packages["@kit/example-web/playwright-core"] ?? packages["playwright-core"];
             const version = /^playwright-core@(\d+\.\d+\.\d+(?:[-+][\w.+-]+)?)$/.exec(locked?.[0])?.[1];
             if (!version) throw new Error("Missing locked playwright-core version");
-            console.log(`version=${version}`);
+            console.log("version=" + version);
           ' >> "$GITHUB_OUTPUT"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
