@@ -7,11 +7,6 @@ import { createMemoryEnv } from './test/memory-env'
 
 const ORIGIN = 'http://localhost:5173'
 
-async function login(_app: ReturnType<typeof createApp>, env: ReturnType<typeof createMemoryEnv>) {
-  await seedDemoEnv(env, { notes: false, environment: 'test' })
-  return businessSessionCookie(env, DEMO_EMAIL)
-}
-
 describe('jobs ping route', () => {
   it('requires auth', async () => {
     const app = createApp()
@@ -31,7 +26,8 @@ describe('jobs ping route', () => {
     }
     const send = vi.fn().mockResolvedValue(undefined)
     env.DEMO_QUEUE = { send }
-    const cookie = await login(app, env)
+    await seedDemoEnv(env, { notes: false, environment: 'test' })
+    const cookie = await businessSessionCookie(env, DEMO_EMAIL)
     const res = await app.request(
       '/api/jobs/ping',
       {
@@ -51,7 +47,8 @@ describe('jobs ping route', () => {
     const fixture = 'queue-diagnostic-fixture-1781ee'
     const send = vi.fn().mockRejectedValue(new Error(fixture))
     const env = Object.assign(createMemoryEnv(), { DEMO_QUEUE: { send } })
-    const cookie = await login(app, env)
+    await seedDemoEnv(env, { notes: false, environment: 'test' })
+    const cookie = await businessSessionCookie(env, DEMO_EMAIL)
     const requestId = 'req_queue_diagnostic'
     const log = vi.spyOn(console, 'error').mockImplementation(() => {})
     try {

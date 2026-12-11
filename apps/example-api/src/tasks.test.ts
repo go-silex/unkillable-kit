@@ -17,15 +17,6 @@ const ORIGIN = 'http://localhost:5173'
 const ORG = 'org_acme'
 const ORG_TEAM = 'org_team'
 
-async function login(
-  _app: ReturnType<typeof createApp>,
-  env: ReturnType<typeof createMemoryEnv>,
-  email: string,
-) {
-  await seedDemoEnv(env, { notes: true, environment: 'test' })
-  return businessSessionCookie(env, email)
-}
-
 /** Every `kit_comments` id, sorted: a delete that reaches one row too many shows up here. */
 async function commentIds(db: KitDb) {
   const rows = await db.select({ id: kitComments.id }).from(kitComments)
@@ -57,7 +48,8 @@ describe('tasks dogfood API', () => {
   it('CRUD + visibility hide from reader + comment', async () => {
     const app = createApp()
     const env = createMemoryEnv()
-    const staffCookie = await login(app, env, 'staff@kit.local')
+    await seedDemoEnv(env, { notes: true, environment: 'test' })
+    const staffCookie = await businessSessionCookie(env, 'staff@kit.local')
     // add reader to acme for external audience test
     const db = createDb(env.DB as unknown as D1Database, schema)
     // team-reader is only on org_solo in seed — use member create internal/shared as staff
@@ -114,7 +106,7 @@ describe('tasks dogfood API', () => {
       createdAt: new Date(),
     })
 
-    const readerCookie = await login(app, env, 'team-reader@kit.local')
+    const readerCookie = await businessSessionCookie(env, 'team-reader@kit.local')
     const listReader = await app.request(
       '/api/tasks',
       { headers: sessionHeaders(readerCookie, ORG, ORIGIN) },
@@ -272,7 +264,8 @@ describe('tasks dogfood API', () => {
   it('stolen task id with other org X-Org-Id is 404', async () => {
     const app = createApp()
     const env = createMemoryEnv()
-    const staffCookie = await login(app, env, 'staff@kit.local')
+    await seedDemoEnv(env, { notes: true, environment: 'test' })
+    const staffCookie = await businessSessionCookie(env, 'staff@kit.local')
     const db = createDb(env.DB as unknown as D1Database, schema)
     await setOrgModuleEnabled(db, ORG_TEAM, TASKS_MODULE_ID, true)
     await setOrgModuleEnabled(db, ORG_TEAM, COMMENTS_MODULE_ID, true)
@@ -428,7 +421,8 @@ describe('tasks dogfood API', () => {
   it('deleting a task deletes its comments and no other comment row', async () => {
     const app = createApp()
     const env = createMemoryEnv()
-    const staff = sessionHeaders(await login(app, env, 'staff@kit.local'), ORG, ORIGIN)
+    await seedDemoEnv(env, { notes: true, environment: 'test' })
+    const staff = sessionHeaders(await businessSessionCookie(env, 'staff@kit.local'), ORG, ORIGIN)
     const db = createDb(env.DB as unknown as D1Database, schema)
     await setOrgModuleEnabled(db, ORG_TEAM, TASKS_MODULE_ID, true)
     await setOrgModuleEnabled(db, ORG_TEAM, COMMENTS_MODULE_ID, true)
@@ -489,7 +483,8 @@ describe('tasks dogfood API', () => {
   it('task comment routes need the tasks grant, not only comments (403)', async () => {
     const app = createApp()
     const env = createMemoryEnv()
-    const staffCookie = await login(app, env, 'staff@kit.local')
+    await seedDemoEnv(env, { notes: true, environment: 'test' })
+    const staffCookie = await businessSessionCookie(env, 'staff@kit.local')
     const staff = sessionHeaders(staffCookie, ORG, ORIGIN)
     const db = createDb(env.DB as unknown as D1Database, schema)
 
@@ -589,7 +584,7 @@ describe('tasks dogfood API', () => {
   it('task comment routes answer 404 when the tasks module is not effective', async () => {
     const app = createApp()
     const env = createMemoryEnv()
-    await login(app, env, 'staff@kit.local')
+    await seedDemoEnv(env, { notes: true, environment: 'test' })
     const db = createDb(env.DB as unknown as D1Database, schema)
     await setOrgModuleEnabled(db, ORG_TEAM, TASKS_MODULE_ID, true)
     await setOrgModuleEnabled(db, ORG_TEAM, COMMENTS_MODULE_ID, true)
@@ -654,7 +649,8 @@ describe('tasks dogfood API', () => {
   it('assignees must be members of the task org (ADR-0007 D2)', async () => {
     const app = createApp()
     const env = createMemoryEnv()
-    const staffCookie = await login(app, env, 'staff@kit.local')
+    await seedDemoEnv(env, { notes: true, environment: 'test' })
+    const staffCookie = await businessSessionCookie(env, 'staff@kit.local')
     const acme = sessionHeaders(staffCookie, ORG, ORIGIN)
     const post = (body: object) =>
       app.request('/api/tasks', { method: 'POST', headers: acme, body: JSON.stringify(body) }, env)

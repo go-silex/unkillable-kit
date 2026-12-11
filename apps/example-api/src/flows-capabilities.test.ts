@@ -9,7 +9,7 @@ import {
   BOTH_ORGS,
   enableFlowsForOrgs,
   expectError,
-  login,
+  flowSessionCookie,
   MEMBER_EMAIL,
   ORG_ACME,
   ORG_TEAM,
@@ -55,7 +55,7 @@ describe('GET /api/flows/plans allowedOperations', () => {
   it('matches PATCH and POST-run for admin; operator, read role, and super_admin operator stay denied', async () => {
     const { app, env, db } = await seedFlowsApp()
     await enableFlowsForOrgs(db, BOTH_ORGS)
-    const staffCookie = await login(app, env, STAFF_EMAIL)
+    const staffCookie = await flowSessionCookie(env, STAFF_EMAIL)
     const created = await app.request(
       '/api/flows/plans',
       {
@@ -86,7 +86,7 @@ describe('GET /api/flows/plans allowedOperations', () => {
     expect((await patchEnabled(app, env, staffCookie, ORG_ACME, planId, false)).status).toBe(200)
 
     await seedOperatorWriteOnAcme(db)
-    const operatorCookie = await login(app, env, MEMBER_EMAIL)
+    const operatorCookie = await flowSessionCookie(env, MEMBER_EMAIL)
     expect((await listCaps(app, env, operatorCookie, ORG_ACME)).allowedOperations).toEqual({
       setPlanEnabled: false,
       createPlan: false,
@@ -118,7 +118,7 @@ describe('GET /api/flows/plans allowedOperations', () => {
       .set({ role: 'auditor' })
       .where(eq(baMember.userId, 'user_team_reader'))
       .run()
-    const readerCookie = await login(app, env, 'team-reader@kit.local')
+    const readerCookie = await flowSessionCookie(env, 'team-reader@kit.local')
     const reader = await listCaps(app, env, readerCookie, ORG_TEAM)
     expect(reader.status).toBe(200)
     expect(reader.allowedOperations).toEqual({
@@ -137,7 +137,7 @@ describe('GET /api/flows/plans allowedOperations', () => {
         createdAt: new Date(),
       })
       .run()
-    const superCookie = await login(app, env, SUPER_EMAIL)
+    const superCookie = await flowSessionCookie(env, SUPER_EMAIL)
     expect((await listCaps(app, env, superCookie, ORG_ACME)).allowedOperations).toEqual({
       setPlanEnabled: false,
       createPlan: false,
@@ -175,7 +175,7 @@ describe('GET /api/flows/plans allowedOperations', () => {
   it('super_admin with a flows read-only custom role gets no write operations', async () => {
     const { app, env, db } = await seedFlowsApp()
     await enableFlowsForOrgs(db, BOTH_ORGS)
-    const staffCookie = await login(app, env, STAFF_EMAIL)
+    const staffCookie = await flowSessionCookie(env, STAFF_EMAIL)
     const created = await app.request(
       '/api/flows/plans',
       {
@@ -212,7 +212,7 @@ describe('GET /api/flows/plans allowedOperations', () => {
         createdAt: new Date(),
       })
       .run()
-    const superCookie = await login(app, env, SUPER_EMAIL)
+    const superCookie = await flowSessionCookie(env, SUPER_EMAIL)
     expect((await listCaps(app, env, superCookie, ORG_ACME)).allowedOperations).toEqual({
       setPlanEnabled: false,
       createPlan: false,

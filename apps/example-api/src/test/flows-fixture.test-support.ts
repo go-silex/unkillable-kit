@@ -42,7 +42,7 @@ export async function seedFlowsApp() {
   return createSeededDemoApi({ seed: { notes: true, environment: 'test' } })
 }
 
-export async function login(_app: ApiApp, env: ApiEnv, email: string) {
+export async function flowSessionCookie(env: ApiEnv, email: string) {
   return businessSessionCookie(env, email)
 }
 
@@ -69,7 +69,7 @@ tasks:
 export async function publishWaitingRun(yaml: string) {
   const { app, env, db } = await seedFlowsApp()
   await enableFlowsForOrgs(db, BOTH_ORGS)
-  const cookie = await login(app, env, STAFF_EMAIL)
+  const cookie = await flowSessionCookie(env, STAFF_EMAIL)
   const headers = sessionHeaders(cookie, ORG_ACME)
   const created = await app.request(
     '/api/flows/plans',

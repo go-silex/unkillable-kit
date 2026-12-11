@@ -8,8 +8,8 @@ import {
   BOTH_ORGS,
   enableFlowsForOrgs,
   expectError,
+  flowSessionCookie,
   insertTeamPlanAndRun,
-  login,
   MEMBER_EMAIL,
   ORG_ACME,
   STAFF_EMAIL,
@@ -44,7 +44,7 @@ function cancelUrl(runId: string) {
 async function publishQueued() {
   const { app, env, db } = await seedFlowsApp()
   await enableFlowsForOrgs(db, BOTH_ORGS)
-  const cookie = await login(app, env, STAFF_EMAIL)
+  const cookie = await flowSessionCookie(env, STAFF_EMAIL)
   const headers = sessionHeaders(cookie, ORG_ACME)
   const created = await app.request(
     '/api/flows/plans',
@@ -134,7 +134,7 @@ describe('POST /api/flows/runs/:id/cancel', () => {
     const before = await db.select().from(flowRuns).where(eq(flowRuns.id, runId)).all()
     expect(before[0]?.status).toBe('queued')
 
-    const memberCookie = await login(app, env, MEMBER_EMAIL)
+    const memberCookie = await flowSessionCookie(env, MEMBER_EMAIL)
     const member = await app.request(
       cancelUrl(runId),
       { method: 'POST', headers: sessionHeaders(memberCookie, ORG_ACME), body: '{}' },
@@ -282,7 +282,7 @@ describe('POST /api/flows/runs/:id/cancel', () => {
         createdAt: new Date(),
       })
       .run()
-    const superCookie = await login(app, env, SUPER_EMAIL)
+    const superCookie = await flowSessionCookie(env, SUPER_EMAIL)
     const res = await app.request(
       cancelUrl(runId),
       { method: 'POST', headers: sessionHeaders(superCookie, ORG_ACME), body: '{}' },

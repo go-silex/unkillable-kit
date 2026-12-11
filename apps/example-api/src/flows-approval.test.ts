@@ -16,8 +16,8 @@ import { bearerHeaders, sessionHeaders } from './test/api-fixture'
 import {
   approvalPlanYaml,
   expectError,
+  flowSessionCookie,
   insertTeamPlanAndRun,
-  login,
   MEMBER_EMAIL,
   ORG_ACME,
   ORG_TEAM,
@@ -71,7 +71,7 @@ describe('HITL approve route', () => {
     )
     await expectError(sk, 403, 'FORBIDDEN')
 
-    const memberCookie = await login(app, env, MEMBER_EMAIL)
+    const memberCookie = await flowSessionCookie(env, MEMBER_EMAIL)
     const member = await app.request(
       url,
       { method: 'POST', headers: sessionHeaders(memberCookie, ORG_ACME), body },
@@ -80,7 +80,7 @@ describe('HITL approve route', () => {
     await expectError(member, 403, 'FORBIDDEN')
 
     await seedOperatorWriteOnAcme(db)
-    const operatorCookie = await login(app, env, MEMBER_EMAIL)
+    const operatorCookie = await flowSessionCookie(env, MEMBER_EMAIL)
     const operator = await app.request(
       url,
       { method: 'POST', headers: sessionHeaders(operatorCookie, ORG_ACME), body },
@@ -338,7 +338,7 @@ describe('HITL approve guards', () => {
         createdAt: new Date(),
       })
       .run()
-    const superCookie = await login(app, env, SUPER_EMAIL)
+    const superCookie = await flowSessionCookie(env, SUPER_EMAIL)
     const res = await app.request(
       approvalUrl(runId),
       {
@@ -384,7 +384,7 @@ describe('HITL approve guards', () => {
       .run()
     const instance = workflowInstanceStub(stolen)
     env.FLOW_RUN.get = vi.fn(async () => instance)
-    const teamHeaders = sessionHeaders(await login(app, env, MEMBER_EMAIL), ORG_TEAM)
+    const teamHeaders = sessionHeaders(await flowSessionCookie(env, MEMBER_EMAIL), ORG_TEAM)
     const first = await app.request(
       approvalUrl(stolen),
       { method: 'POST', headers: teamHeaders, body: JSON.stringify({ decision: 'approved' }) },

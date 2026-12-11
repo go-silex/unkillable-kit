@@ -91,4 +91,3 @@ export const SEED_ITEMS: readonly SeedItem[] = [
 export const DEMO_EMAIL = SEED_USERS[0]!.email
 export const DEMO_PASSWORD = SEED_USERS[0]!.password
 export const DEMO_EMAIL_B = SEED_USERS[1]!.email
-export const DEMO_PASSWORD_B = SEED_USERS[1]!.password

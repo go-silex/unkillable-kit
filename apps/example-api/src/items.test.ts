@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { createApp } from './app'
-import { DEMO_EMAIL, DEMO_EMAIL_B, DEMO_PASSWORD, DEMO_PASSWORD_B } from './seed/demo-data'
-import { TENANCY_PASSWORD } from './seed/tenancy-data'
+import { DEMO_EMAIL, DEMO_EMAIL_B } from './seed/demo-data'
 import { seedDemoEnv, sessionHeaders } from './test/api-fixture'
 import { businessSessionCookie } from './test/business-session.test-support'
 import { createMemoryEnv } from './test/memory-env'
@@ -29,16 +28,6 @@ async function mintOrgKey(
   return body.key
 }
 
-async function loginAs(
-  _app: ReturnType<typeof createApp>,
-  env: ReturnType<typeof createMemoryEnv>,
-  email: string,
-  _password: string,
-) {
-  await seedDemoEnv(env, { notes: true, environment: 'test' })
-  return businessSessionCookie(env, email)
-}
-
 describe('MasterData demo_items API', () => {
   it('requires auth', async () => {
     const app = createApp()
@@ -50,9 +39,10 @@ describe('MasterData demo_items API', () => {
   it('CRUD + IDOR isolation + conflict on code', async () => {
     const app = createApp()
     const env = createMemoryEnv()
-    const staffCookie = await loginAs(app, env, 'staff@kit.local', TENANCY_PASSWORD)
-    const cookieA = await loginAs(app, env, DEMO_EMAIL, DEMO_PASSWORD)
-    const cookieB = await loginAs(app, env, DEMO_EMAIL_B, DEMO_PASSWORD_B)
+    await seedDemoEnv(env, { notes: true, environment: 'test' })
+    const staffCookie = await businessSessionCookie(env, 'staff@kit.local')
+    const cookieA = await businessSessionCookie(env, DEMO_EMAIL)
+    const cookieB = await businessSessionCookie(env, DEMO_EMAIL_B)
 
     const create = await app.request(
       '/api/items',
@@ -96,7 +86,7 @@ describe('MasterData demo_items API', () => {
     expect(idorGet.status).toBe(404)
 
     // Two write-capable members of org_acme: grant passes; subject WHERE must still 404.
-    const ownerCookie = await loginAs(app, env, 'team-owner@kit.local', TENANCY_PASSWORD)
+    const ownerCookie = await businessSessionCookie(env, 'team-owner@kit.local')
     const idorPatch = await app.request(
       `/api/items/${id}`,
       {
@@ -162,7 +152,8 @@ describe('demo_items personal kennel (M-10)', () => {
   it('allows team-reader to create their own kennel row without an org grant', async () => {
     const app = createApp()
     const env = createMemoryEnv()
-    const cookie = await loginAs(app, env, 'team-reader@kit.local', TENANCY_PASSWORD)
+    await seedDemoEnv(env, { notes: true, environment: 'test' })
+    const cookie = await businessSessionCookie(env, 'team-reader@kit.local')
 
     const create = await app.request(
       '/api/items',
@@ -186,7 +177,8 @@ describe('demo_items personal kennel (M-10)', () => {
   it('returns 404 when team-reader PATCH/DELETE a staff-created row (subject WHERE)', async () => {
     const app = createApp()
     const env = createMemoryEnv()
-    const staffCookie = await loginAs(app, env, 'staff@kit.local', TENANCY_PASSWORD)
+    await seedDemoEnv(env, { notes: true, environment: 'test' })
+    const staffCookie = await businessSessionCookie(env, 'staff@kit.local')
     const created = await app.request(
       '/api/items',
       {
@@ -199,7 +191,7 @@ describe('demo_items personal kennel (M-10)', () => {
     expect(created.status).toBe(201)
     const { item } = (await created.json()) as { item: { id: string; label: string } }
 
-    const readerCookie = await loginAs(app, env, 'team-reader@kit.local', TENANCY_PASSWORD)
+    const readerCookie = await businessSessionCookie(env, 'team-reader@kit.local')
     const patch = await app.request(
       `/api/items/${item.id}`,
       {
@@ -235,7 +227,8 @@ describe('demo_items personal kennel (M-10)', () => {
   it('returns 201 when team-reader POSTs without X-Org-Id', async () => {
     const app = createApp()
     const env = createMemoryEnv()
-    const cookie = await loginAs(app, env, 'team-reader@kit.local', TENANCY_PASSWORD)
+    await seedDemoEnv(env, { notes: true, environment: 'test' })
+    const cookie = await businessSessionCookie(env, 'team-reader@kit.local')
 
     const create = await app.request(
       '/api/items',
@@ -257,7 +250,8 @@ describe('demo_items personal kennel (M-10)', () => {
   it('returns 201 when staff POSTs with X-Org-Id org_acme', async () => {
     const app = createApp()
     const env = createMemoryEnv()
-    const cookie = await loginAs(app, env, 'staff@kit.local', TENANCY_PASSWORD)
+    await seedDemoEnv(env, { notes: true, environment: 'test' })
+    const cookie = await businessSessionCookie(env, 'staff@kit.local')
 
     const create = await app.request(
       '/api/items',
@@ -276,8 +270,9 @@ describe('demo_items personal kennel (M-10)', () => {
   it('returns 404 on GET IDOR demo@ vs demo-b@ without org header', async () => {
     const app = createApp()
     const env = createMemoryEnv()
-    const cookieA = await loginAs(app, env, DEMO_EMAIL, DEMO_PASSWORD)
-    const cookieB = await loginAs(app, env, DEMO_EMAIL_B, DEMO_PASSWORD_B)
+    await seedDemoEnv(env, { notes: true, environment: 'test' })
+    const cookieA = await businessSessionCookie(env, DEMO_EMAIL)
+    const cookieB = await businessSessionCookie(env, DEMO_EMAIL_B)
 
     const own = await app.request(
       '/api/items/item_seed_catalog_a',
@@ -297,7 +292,8 @@ describe('demo_items personal kennel (M-10)', () => {
   it('personal kennel: subject list ignores org; org-bound key still sees own rows', async () => {
     const app = createApp()
     const env = createMemoryEnv()
-    const staffCookie = await loginAs(app, env, 'staff@kit.local', TENANCY_PASSWORD)
+    await seedDemoEnv(env, { notes: true, environment: 'test' })
+    const staffCookie = await businessSessionCookie(env, 'staff@kit.local')
 
     const create = await app.request(
       '/api/items',

@@ -10,7 +10,7 @@ import {
   BOTH_ORGS,
   enableFlowsForOrgs,
   expectError,
-  login,
+  flowSessionCookie,
   ORG_ACME,
   STAFF_EMAIL,
   seedFlowsApp,
@@ -35,7 +35,7 @@ type CreateArg = { id: string; params: { runId: string; orgId: string } }
 async function staffWithPlan() {
   const { app, env, db } = await seedFlowsApp()
   await enableFlowsForOrgs(db, BOTH_ORGS)
-  const cookie = await login(app, env, STAFF_EMAIL)
+  const cookie = await flowSessionCookie(env, STAFF_EMAIL)
   const headers = sessionHeaders(cookie, ORG_ACME)
   const created = await app.request(
     '/api/flows/plans',
@@ -339,7 +339,7 @@ describe('create-run model allowlist (Roxabi/roxabi-boilerplate-cf#227)', () => 
   it('POST run of an infer plan with an empty FLOW_ALLOWED_MODELS is 400 EMPTY_MODELS', async () => {
     const { app, env, db } = await seedFlowsApp()
     await enableFlowsForOrgs(db, BOTH_ORGS)
-    const headers = sessionHeaders(await login(app, env, STAFF_EMAIL), ORG_ACME)
+    const headers = sessionHeaders(await flowSessionCookie(env, STAFF_EMAIL), ORG_ACME)
     const planId = await publishedPlanId(app, env, headers)
     env.FLOW_ALLOWED_MODELS = ''
     const res = await postRun(app, env, headers, planId, '{}')
@@ -351,7 +351,7 @@ describe('create-run model allowlist (Roxabi/roxabi-boilerplate-cf#227)', () => 
   it('POST run body allowedModels is a strict-body 400, not a model check', async () => {
     const { app, env, db } = await seedFlowsApp()
     await enableFlowsForOrgs(db, BOTH_ORGS)
-    const headers = sessionHeaders(await login(app, env, STAFF_EMAIL), ORG_ACME)
+    const headers = sessionHeaders(await flowSessionCookie(env, STAFF_EMAIL), ORG_ACME)
     const planId = await publishedPlanId(app, env, headers)
     env.FLOW_ALLOWED_MODELS = 'kit-infer'
     const res = await postRun(
@@ -377,7 +377,7 @@ describe('create-run model allowlist (Roxabi/roxabi-boilerplate-cf#227)', () => 
   it('POST run of an infer plan with FLOW_ALLOWED_MODELS unset is 400 EMPTY_MODELS', async () => {
     const { app, env, db } = await seedFlowsApp()
     await enableFlowsForOrgs(db, BOTH_ORGS)
-    const headers = sessionHeaders(await login(app, env, STAFF_EMAIL), ORG_ACME)
+    const headers = sessionHeaders(await flowSessionCookie(env, STAFF_EMAIL), ORG_ACME)
     const planId = await publishedPlanId(app, env, headers)
     delete env.FLOW_ALLOWED_MODELS
     const res = await postRun(app, env, headers, planId, '{}')
@@ -389,7 +389,7 @@ describe('create-run model allowlist (Roxabi/roxabi-boilerplate-cf#227)', () => 
   it('POST run of an infer plan whose model is listed is 202', async () => {
     const { app, env, db } = await seedFlowsApp()
     await enableFlowsForOrgs(db, BOTH_ORGS)
-    const headers = sessionHeaders(await login(app, env, STAFF_EMAIL), ORG_ACME)
+    const headers = sessionHeaders(await flowSessionCookie(env, STAFF_EMAIL), ORG_ACME)
     const planId = await publishedPlanId(app, env, headers)
     env.FLOW_ALLOWED_MODELS = 'kit-infer'
     const res = await postRun(app, env, headers, planId, '{}')
@@ -407,7 +407,7 @@ describe('create-run model allowlist (Roxabi/roxabi-boilerplate-cf#227)', () => 
       '/api/flows/plans/check',
       {
         method: 'POST',
-        headers: sessionHeaders(await login(app, env, STAFF_EMAIL), ORG_ACME),
+        headers: sessionHeaders(await flowSessionCookie(env, STAFF_EMAIL), ORG_ACME),
         body: JSON.stringify({ yaml: INVOKE_ONLY_PLAN_YAML }),
       },
       env,
@@ -423,7 +423,7 @@ describe('create-run model allowlist (Roxabi/roxabi-boilerplate-cf#227)', () => 
       '/api/flows/plans/check',
       {
         method: 'POST',
-        headers: sessionHeaders(await login(app, env, STAFF_EMAIL), ORG_ACME),
+        headers: sessionHeaders(await flowSessionCookie(env, STAFF_EMAIL), ORG_ACME),
         body: JSON.stringify({ yaml: INFER_PLAN_YAML }),
       },
       env,
@@ -435,7 +435,7 @@ describe('create-run model allowlist (Roxabi/roxabi-boilerplate-cf#227)', () => 
   it('POST run fails MODEL_NOT_GRANTED when env lists a different id than the plan', async () => {
     const { app, env, db } = await seedFlowsApp()
     await enableFlowsForOrgs(db, BOTH_ORGS)
-    const headers = sessionHeaders(await login(app, env, STAFF_EMAIL), ORG_ACME)
+    const headers = sessionHeaders(await flowSessionCookie(env, STAFF_EMAIL), ORG_ACME)
     const planId = await publishedPlanId(app, env, headers)
     env.FLOW_ALLOWED_MODELS = 'other-model'
     const res = await postRun(app, env, headers, planId, '{}')
@@ -448,7 +448,7 @@ describe('create-run model allowlist (Roxabi/roxabi-boilerplate-cf#227)', () => 
   it('POST check body allowedModels is 400 strict', async () => {
     const { app, env, db } = await seedFlowsApp()
     await enableFlowsForOrgs(db, BOTH_ORGS)
-    const cookie = await login(app, env, STAFF_EMAIL)
+    const cookie = await flowSessionCookie(env, STAFF_EMAIL)
     const res = await app.request(
       '/api/flows/plans/check',
       {

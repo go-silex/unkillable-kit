@@ -7,7 +7,7 @@ import {
   BOTH_ORGS,
   enableFlowsForOrgs,
   expectError,
-  login,
+  flowSessionCookie,
   MEMBER_EMAIL,
   ORG_ACME,
   ORG_TEAM,
@@ -68,7 +68,7 @@ describe('plan version identity (Roxabi/roxabi-boilerplate-cf#228)', () => {
   it('POST same YAML twice is 200 with the same id and version and no new row', async () => {
     const { app, env, db } = await seedFlowsApp()
     await enableFlowsForOrgs(db, BOTH_ORGS)
-    const cookie = await login(app, env, STAFF_EMAIL)
+    const cookie = await flowSessionCookie(env, STAFF_EMAIL)
     const headers = sessionHeaders(cookie, ORG_ACME)
     const first = await postYaml(app, env, headers, INVOKE_ONLY_PLAN_YAML)
     expect(first.status).toBe(201)
@@ -91,7 +91,7 @@ describe('plan version identity (Roxabi/roxabi-boilerplate-cf#228)', () => {
   it('POST whitespace-different YAML that parses equal is 201 version 2', async () => {
     const { app, env, db } = await seedFlowsApp()
     await enableFlowsForOrgs(db, BOTH_ORGS)
-    const cookie = await login(app, env, STAFF_EMAIL)
+    const cookie = await flowSessionCookie(env, STAFF_EMAIL)
     const headers = sessionHeaders(cookie, ORG_ACME)
     const spaced = INVOKE_ONLY_PLAN_YAML.replace('flows: v0', 'flows:  v0')
     expect(spaced).not.toBe(INVOKE_ONLY_PLAN_YAML)
@@ -117,7 +117,7 @@ describe('plan version identity (Roxabi/roxabi-boilerplate-cf#228)', () => {
   it('seeded unequal yaml_source under the same plan key is version n+1', async () => {
     const { app, env, db } = await seedFlowsApp()
     await enableFlowsForOrgs(db, BOTH_ORGS)
-    const cookie = await login(app, env, STAFF_EMAIL)
+    const cookie = await flowSessionCookie(env, STAFF_EMAIL)
     const headers = sessionHeaders(cookie, ORG_ACME)
     const posted = INVOKE_ONLY_PLAN_YAML.replace('text: hello-flows', 'text: other-bytes')
     const inserted = await flowsRepo.insertPlan(
@@ -139,7 +139,7 @@ describe('plan version identity (Roxabi/roxabi-boilerplate-cf#228)', () => {
   it('a row with null yaml_source is not a byte match', async () => {
     const { app, env, db } = await seedFlowsApp()
     await enableFlowsForOrgs(db, BOTH_ORGS)
-    const cookie = await login(app, env, STAFF_EMAIL)
+    const cookie = await flowSessionCookie(env, STAFF_EMAIL)
     const headers = sessionHeaders(cookie, ORG_ACME)
     const inserted = await flowsRepo.insertPlan(
       db,
@@ -160,8 +160,8 @@ describe('plan version identity (Roxabi/roxabi-boilerplate-cf#228)', () => {
   it('same YAML in org B does not return org A id', async () => {
     const { app, env, db } = await seedFlowsApp()
     await enableFlowsForOrgs(db, BOTH_ORGS)
-    const staff = await login(app, env, STAFF_EMAIL)
-    const owner = await login(app, env, MEMBER_EMAIL)
+    const staff = await flowSessionCookie(env, STAFF_EMAIL)
+    const owner = await flowSessionCookie(env, MEMBER_EMAIL)
     const acme = sessionHeaders(staff, ORG_ACME)
     const team = sessionHeaders(owner, ORG_TEAM)
 
@@ -183,7 +183,7 @@ describe('plan version identity (Roxabi/roxabi-boilerplate-cf#228)', () => {
   it('invalid YAML is 400 and does not bump version', async () => {
     const { app, env, db } = await seedFlowsApp()
     await enableFlowsForOrgs(db, BOTH_ORGS)
-    const cookie = await login(app, env, STAFF_EMAIL)
+    const cookie = await flowSessionCookie(env, STAFF_EMAIL)
     const headers = sessionHeaders(cookie, ORG_ACME)
     const first = await postYaml(app, env, headers, INVOKE_ONLY_PLAN_YAML)
     expect(first.status).toBe(201)
@@ -199,7 +199,7 @@ describe('plan version identity (Roxabi/roxabi-boilerplate-cf#228)', () => {
   it('staggered overlapping publishes of the same bytes leave one row and one id', async () => {
     const { app, env, db } = await seedFlowsApp()
     await enableFlowsForOrgs(db, BOTH_ORGS)
-    const headers = sessionHeaders(await login(app, env, STAFF_EMAIL), ORG_ACME)
+    const headers = sessionHeaders(await flowSessionCookie(env, STAFF_EMAIL), ORG_ACME)
     const realInsert = flowsRepo.insertPlanVersionIfNewBytes
     const realRead = flowsRepo.getLowestPlanVersionByBytes
     let inserts = 0
@@ -244,7 +244,7 @@ describe('plan version identity (Roxabi/roxabi-boilerplate-cf#228)', () => {
   it('overlapping publishes of different bytes each get their own version', async () => {
     const { app, env, db } = await seedFlowsApp()
     await enableFlowsForOrgs(db, BOTH_ORGS)
-    const headers = sessionHeaders(await login(app, env, STAFF_EMAIL), ORG_ACME)
+    const headers = sessionHeaders(await flowSessionCookie(env, STAFF_EMAIL), ORG_ACME)
     const other = INVOKE_ONLY_PLAN_YAML.replace('text: hello-flows', 'text: other')
     const [a, b] = await Promise.all([
       postYaml(app, env, headers, INVOKE_ONLY_PLAN_YAML),
@@ -262,8 +262,8 @@ describe('plan version identity (Roxabi/roxabi-boilerplate-cf#228)', () => {
   it('byte match is scoped to the org even when another org stores a lower version', async () => {
     const { app, env, db } = await seedFlowsApp()
     await enableFlowsForOrgs(db, BOTH_ORGS)
-    const staff = sessionHeaders(await login(app, env, STAFF_EMAIL), ORG_ACME)
-    const owner = sessionHeaders(await login(app, env, MEMBER_EMAIL), ORG_TEAM)
+    const staff = sessionHeaders(await flowSessionCookie(env, STAFF_EMAIL), ORG_ACME)
+    const owner = sessionHeaders(await flowSessionCookie(env, MEMBER_EMAIL), ORG_TEAM)
     const other = INVOKE_ONLY_PLAN_YAML.replace('text: hello-flows', 'text: other')
     const teamV1 = await postYaml(app, env, owner, INVOKE_ONLY_PLAN_YAML)
     expect(teamV1.status).toBe(201)
@@ -281,7 +281,7 @@ describe('plan version identity (Roxabi/roxabi-boilerplate-cf#228)', () => {
   it('unique race loser with identical bytes re-reads once and is 200', async () => {
     const { app, env, db } = await seedFlowsApp()
     await enableFlowsForOrgs(db, BOTH_ORGS)
-    const headers = sessionHeaders(await login(app, env, STAFF_EMAIL), ORG_ACME)
+    const headers = sessionHeaders(await flowSessionCookie(env, STAFF_EMAIL), ORG_ACME)
     const now = Date.now()
     const winner = {
       id: 'plan_winner',
@@ -313,7 +313,7 @@ describe('plan version identity (Roxabi/roxabi-boilerplate-cf#228)', () => {
   it('unique race loser with different bytes is retryable PLAN_VERSION_RACE', async () => {
     const { app, env, db } = await seedFlowsApp()
     await enableFlowsForOrgs(db, BOTH_ORGS)
-    const headers = sessionHeaders(await login(app, env, STAFF_EMAIL), ORG_ACME)
+    const headers = sessionHeaders(await flowSessionCookie(env, STAFF_EMAIL), ORG_ACME)
     const other = INVOKE_ONLY_PLAN_YAML.replace('text: hello-flows', 'text: winner')
     const now = Date.now()
     expect(

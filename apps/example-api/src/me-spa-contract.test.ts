@@ -7,21 +7,12 @@ import { createMemoryEnv } from './test/memory-env'
 
 const ORIGIN = 'http://localhost:5173'
 
-async function loginAs(
-  _app: ReturnType<typeof createApp>,
-  env: ReturnType<typeof createMemoryEnv>,
-  email: string,
-  _password: string,
-) {
-  await seedDemoEnv(env, { notes: false, environment: 'test' })
-  return businessSessionCookie(env, email)
-}
-
 describe('SPA parse-on-read contract against the real Worker', () => {
   it('GET /api/me 200 body satisfies meResponseSchema', async () => {
     const app = createApp()
     const env = createMemoryEnv()
-    const cookie = await loginAs(app, env, 'staff@kit.local', 'demo-password-change-me')
+    await seedDemoEnv(env, { notes: false, environment: 'test' })
+    const cookie = await businessSessionCookie(env, 'staff@kit.local')
     const res = await app.request('/api/me', { headers: { cookie, Origin: ORIGIN } }, env)
     expect(res.status).toBe(200)
     const parsed = meResponseSchema.parse(await res.json())
@@ -33,7 +24,8 @@ describe('SPA parse-on-read contract against the real Worker', () => {
   it('POST /api/orgs 201 body satisfies createOrgResponseSchema', async () => {
     const app = createApp()
     const env = createMemoryEnv()
-    const cookie = await loginAs(app, env, 'solo@kit.local', 'demo-password-change-me')
+    await seedDemoEnv(env, { notes: false, environment: 'test' })
+    const cookie = await businessSessionCookie(env, 'solo@kit.local')
     const res = await app.request(
       '/api/orgs',
       {

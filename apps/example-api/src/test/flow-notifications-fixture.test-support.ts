@@ -9,7 +9,7 @@ import { createFlowApprovalNotificationPorts } from '../services/notifications/f
 import { sessionHeaders } from './api-fixture'
 import {
   enableFlowsForOrgs,
-  login,
+  flowSessionCookie,
   ORG_ACME,
   STAFF_EMAIL,
   seedFlowsApp,
@@ -43,7 +43,7 @@ export async function setupFlowNotifications() {
     .update(baMember)
     .set({ role: 'owner' })
     .where(and(eq(baMember.organizationId, ORG_ACME), eq(baMember.userId, 'user_staff')))
-  const headers = sessionHeaders(await login(f.app, f.env, STAFF_EMAIL), ORG_ACME)
+  const headers = sessionHeaders(await flowSessionCookie(f.env, STAFF_EMAIL), ORG_ACME)
   const plan = await f.app.request(
     '/api/flows/plans',
     { method: 'POST', headers, body: JSON.stringify({ yaml }) },
