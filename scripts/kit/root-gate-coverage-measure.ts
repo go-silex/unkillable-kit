@@ -25,7 +25,7 @@ function readPart(workspace: string, dir: string) {
   if (
     !Number.isInteger(manifest.count) ||
     manifest.count < 2 ||
-    manifest.count > 4 ||
+    manifest.count > 6 ||
     !Number.isInteger(manifest.index) ||
     manifest.index < 1 ||
     manifest.index > manifest.count

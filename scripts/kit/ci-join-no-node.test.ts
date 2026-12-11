@@ -705,7 +705,8 @@ function declareReplacementPartition(singleton: boolean, commit: (name: string) 
     // A carried Kit App, a malformed count, or a stray field is not a valid declaration.
     for (const lines of [
       ['apps/example-web 2'],
-      [`${productApp} 5`],
+      [`${productApp} 1`],
+      [`${productApp} 7`],
       [`${productApp} 2 extra`],
       [`${productApp} 2`, 'apps/example-web 2'],
     ]) {
@@ -713,9 +714,23 @@ function declareReplacementPartition(singleton: boolean, commit: (name: string) 
       assertOmissionRefused(
         { GITHUB_SHA: commit(`Product partitions ${lines.join(', ')}`) },
         new RegExp(
-          `example-api: omitted, but config/product/coverage-partitions\\.txt:${lines.length} is not a partition of a Product App`,
+          `example-api: omitted, but config/product/coverage-partitions\\.txt:${lines.length} is not a partition of a Product App.*\\(ADR-0027 D5\\)`,
         ),
       )
+    }
+    for (const count of [2, 4, 5, 6]) {
+      write(partitions, `${productApp} ${count}\n`)
+      const vars = { GITHUB_SHA: commit(`Product partitions into ${count}`) }
+      const result = runRoot(vars, '--coverage-parts-plan')
+      assert.deepEqual(JSON.parse(checked(result, `omission partition count ${count}`)), [
+        {
+          id: productApp.replace('/', '__'),
+          workspace: productApp,
+          count,
+          indices: Array.from({ length: count }, (_, index) => index + 1),
+        },
+      ])
+      assert.match(result.stderr, /root-gate: omitted/)
     }
     write(partitions, 'apps/nonexistent 2\n')
     assertOmissionRefused(

@@ -17,12 +17,12 @@ const COVERAGE_ORDER_FILE = 'config/product/coverage-order.txt'
 const PARTITIONS_FILE = 'config/product/coverage-partitions.txt'
 export const EXAMPLE_API_APP = 'example-api'
 
-/** A coverage partition line `apps/<name> <2-4>` (ADR-0023 D10); Coverage and the loader share it. */
+/** A coverage partition line `apps/<name> <2-6>` (ADR-0023 D1); Coverage and the loader share it. */
 export function partitionShape(workspace: string, count: string): boolean {
   return (
     /^apps\/[A-Za-z0-9._-]+$/.test(workspace) &&
     !/\/\.{1,2}$/.test(workspace) &&
-    /^[234]$/.test(count)
+    /^[2-6]$/.test(count)
   )
 }
 
@@ -476,6 +476,16 @@ function declaredLines(text: string): [number, string[]][] {
     .filter(([, fields]) => fields.length > 0)
 }
 
+/** Source location for diagnostics after the coverage planner has resolved the declaration. */
+export function productPartitionLocation(root: string, workspace: string): string | undefined {
+  const text = declarationText(root, PARTITIONS_FILE)
+  if (text === undefined) return undefined
+  for (const [index, [declared]] of declaredLines(text)) {
+    if (declared === workspace) return `${PARTITIONS_FILE}:${index + 1}`
+  }
+  return undefined
+}
+
 function refuseDeclaredLines(root: string, file: string, omitted: string[]) {
   const text = declarationText(root, file)
   if (text === undefined) return
@@ -506,7 +516,7 @@ function validateOmissionPartitions(
       !apps.some((name) => isUnderKitApp(workspace, name))
     if (!own)
       refuse(
-        `${EXAMPLE_API_APP}: omitted, but ${PARTITIONS_FILE}:${index + 1} is not a partition of a Product App (\`apps/<name> <2-4>\`, outside the Kit Apps) (ADR-0027 D5)`,
+        `${EXAMPLE_API_APP}: omitted, but ${PARTITIONS_FILE}:${index + 1} is not a partition of a Product App (\`apps/<name> <2-6>\`, outside the Kit Apps) (ADR-0027 D5)`,
       )
     if (
       !(
