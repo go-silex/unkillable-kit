@@ -93,15 +93,14 @@ describe('createOtelIngestApp (Hono OTLP/HTTP JSON)', () => {
         controller.close()
       },
     })
-    const streamedTooBig = await app.request(
-      new Request('http://localhost/v1/logs', {
-        method: 'POST',
-        headers: { ...auth, 'content-type': 'application/json' },
-        body: stream,
-        // @ts-expect-error duplex required in Node/Undici Request for ReadableStream
-        duplex: 'half',
-      }),
-    )
+    // Node/Undici requires `duplex` for a streamed body; lib.dom's RequestInit does not declare it.
+    const streamedInit: RequestInit & { duplex: 'half' } = {
+      method: 'POST',
+      headers: { ...auth, 'content-type': 'application/json' },
+      body: stream,
+      duplex: 'half',
+    }
+    const streamedTooBig = await app.request(new Request('http://localhost/v1/logs', streamedInit))
     expect(streamedTooBig.status).toBe(413)
 
     // 400 on invalid JSON

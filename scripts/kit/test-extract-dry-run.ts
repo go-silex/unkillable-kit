@@ -82,14 +82,14 @@ function repo(dir: string, origin = 'Roxabi/roxabi-boilerplate-cf', product = fa
       '{"version":1,"upstreamCommit":"deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"}\n',
     )
   for (const file of ['package.json', 'turbo.jsonc', 'biome.json']) write(dir, file, '{}\n')
-  for (const pkg of 'core types auth db storage ui email mcp flows tasks comments notifications slack api-client i18n changelog production-alerts'.split(
+  for (const pkg of 'core types auth db storage ui email mcp flows tasks comments notifications slack api-client i18n changelog production-alerts otel'.split(
     ' ',
   )) {
     write(dir, `packages/${pkg}/package.json`, `{"name":"@kit/${pkg}"}\n`)
   }
   for (const [app, imports] of [
     ['example-alerts', 'production-alerts'],
-    ['example-api', 'core auth db storage email flows tasks comments notifications slack'],
+    ['example-api', 'core auth db storage email flows tasks comments notifications slack otel'],
     ['example-web', 'ui types i18n api-client auth'],
     ['mcp-example', 'mcp'],
   ]) {
