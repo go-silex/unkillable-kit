@@ -17,15 +17,22 @@ import { testE2eWorkflow } from './lib/test-e2e-workflow'
 const ROOT = resolve(import.meta.dirname, '../..')
 const ENTRY = 'scripts/kit/e2e-ci.ts'
 const original = 'USER_SECRET=unchanged\n'
+const appDotenv = 'CLOUDFLARE_ENV=production\n'
 
 // Stub executable boundaries, while binding real loopback sockets for readiness and collisions.
 const program = `#!${process.execPath}
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 const rawArgs = process.argv.slice(2)
-const args = rawArgs[0] === '--no-install' ? rawArgs.slice(1) : rawArgs
+const args = ['--no-install', '--no-env-file'].includes(rawArgs[0]) ? rawArgs.slice(1) : rawArgs
 const { FIXTURE, FAIL_AT, SIGNAL, E2E_API_URL, E2E_BASE_URL, E2E_FULL, VITE_API_URL, E2E_ARTIFACTS_DIR, CLOUDFLARE_ENV } = process.env
-const task = args[0] === 'vite' ? 'vite-' + args[1] : args[0] === 'wrangler' ? 'wrangler-' + args[1] : args[0] === 'run' ? args[1] : args[0]
+const isWrangler = basename(process.argv[1]) === 'wrangler'
+const entry = args[0].endsWith('/scripts/seed-local.ts') ? 'scripts/seed-local.ts' : args[0]
+const task = isWrangler ? 'wrangler-' + entry : entry === 'vite' ? 'vite-' + args[1] : entry === 'run' ? args[1] : entry
+if (isWrangler && ['.env', '.env.local'].some(file => existsSync(file) && readFileSync(file, 'utf8').includes('CLOUDFLARE_ENV=production'))) {
+  console.error('fixture selected the wrong Wrangler environment')
+  process.exit(41)
+}
 appendFileSync(join(FIXTURE, 'calls'), JSON.stringify({ task, args, rawArgs, cwd: process.cwd(), E2E_API_URL, E2E_BASE_URL, E2E_FULL, VITE_API_URL, E2E_ARTIFACTS_DIR, CLOUDFLARE_ENV }) + '\\n')
 if (task === FAIL_AT && task !== 'test:e2e:design-system') { console.error('fixture failure: ' + task); process.exit(23) }
 if (task === 'wrangler-dev' || task === 'vite-preview') {
@@ -87,11 +94,7 @@ function assertEnvironment(calls: Call[], apiUrl: string, webUrl: string, artifa
     assert.equal(call.E2E_FULL, '1')
     assert.equal(call.E2E_ARTIFACTS_DIR, artifacts)
     assert.equal(call.CLOUDFLARE_ENV, undefined)
-    if (
-      ['playwright-core', 'vite-build', 'wrangler-d1', 'wrangler-dev', 'vite-preview'].includes(
-        call.task,
-      )
-    )
+    if (['playwright-core', 'vite-build', 'vite-preview'].includes(call.task))
       assert.equal(call.rawArgs[0], '--no-install')
   }
   assert.deepEqual(calls[0].args, ['playwright-core', 'install', 'chromium', '--only-shell'])
@@ -104,6 +107,13 @@ function assertIsolation(calls: Call[], tree: string, webUrl: string, failAt: st
   const api = calls.find((call) => call.task === 'wrangler-dev')
   const web = calls.find((call) => call.task === 'vite-preview')
   if (seed && migrate) assert.equal(seed.args.at(-1), migrate.args.at(-1))
+  for (const call of [migrate, api]) {
+    if (!call) continue
+    const config = call.args[call.args.indexOf('--config') + 1]
+    assert.equal(config, join(tree, 'apps/example-api/wrangler.toml'))
+    assert.equal(call.args[call.args.indexOf('--env-file') + 1], join(call.cwd, 'vars.env'))
+    assert.ok(call.cwd.startsWith(join(tree, 'kit-e2e-')), 'Wrangler must not load app dotenv')
+  }
   if (api && seed) {
     assert.ok(api.args.includes('--local'), 'Wrangler must disable remote bindings')
     assert.equal(api.args[api.args.indexOf('--persist-to') + 1], seed.args.at(-1))
@@ -171,10 +181,21 @@ async function scenario(
   } = fixtureUrls(apiSocket.port, webSocket.port, mode, invalidUrl)
   const refused = occupied || invalidUrl || mode === 'conflict'
   try {
-    for (const dir of ['scripts/kit', 'apps/example-api', 'apps/example-web', 'bin', 'artifacts'])
+    for (const dir of [
+      'scripts/kit',
+      'apps/example-api/node_modules/.bin',
+      'apps/example-web',
+      'bin',
+      'artifacts',
+    ])
       mkdirSync(join(tree, dir), { recursive: true })
     copyFileSync(join(ROOT, ENTRY), join(tree, ENTRY))
     writeFileSync(join(tree, 'apps/example-api/.dev.vars'), original)
+    for (const name of ['.env', '.env.local'])
+      writeFileSync(join(tree, 'apps/example-api', name), appDotenv)
+    writeFileSync(join(tree, 'apps/example-api/node_modules/.bin/wrangler'), program, {
+      mode: 0o700,
+    })
     for (const tool of ['bun', 'bunx'])
       writeFileSync(join(tree, 'bin', tool), program, { mode: 0o700 })
     const result = spawnSync(process.execPath, ['--no-env-file', 'run', ENTRY], {
@@ -203,6 +224,8 @@ async function scenario(
       `${result.error ?? ''}\n${result.stdout}\n${result.stderr}`,
     )
     assert.equal(readFileSync(join(tree, 'apps/example-api/.dev.vars'), 'utf8'), original)
+    for (const name of ['.env', '.env.local'])
+      assert.equal(readFileSync(join(tree, 'apps/example-api', name), 'utf8'), appDotenv)
     const calls: Call[] = existsSync(join(tree, 'calls'))
       ? readFileSync(join(tree, 'calls'), 'utf8')
           .trim()

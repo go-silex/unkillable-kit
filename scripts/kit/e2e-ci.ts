@@ -8,6 +8,8 @@ import { join, resolve } from 'node:path'
 
 const ROOT = resolve(import.meta.dirname, '../..')
 const API = join(ROOT, 'apps/example-api')
+const WRANGLER = join(API, 'node_modules/.bin/wrangler')
+const SEED = join(API, 'scripts/seed-local.ts')
 const WEB = join(ROOT, 'apps/example-web')
 setDefaultResultOrder('ipv4first')
 
@@ -200,26 +202,26 @@ async function main() {
     console.log('e2e-ci: build example-web')
     await run('bunx', ['vite', 'build', '--outDir', output], WEB)
     console.log('e2e-ci: migrate + seed isolated D1')
+    const config = ['--config', join(API, 'wrangler.toml'), '--env-file', vars]
     await run(
-      'bunx',
+      WRANGLER,
       [
-        'wrangler',
         'd1',
         'migrations',
         'apply',
         'example-api-local',
         '--local',
+        ...config,
         '--persist-to',
         persist,
       ],
-      API,
+      work,
     )
-    await run('bun', ['scripts/seed-local.ts', '--persist-to', persist], API)
+    await run('bun', ['--no-env-file', SEED, '--persist-to', persist], work)
     console.log(`e2e-ci: start example-api (:${api.port})`)
     const apiServer = launch(
-      'bunx',
+      WRANGLER,
       [
-        'wrangler',
         'dev',
         // Even a local dev server otherwise opens a remote session for Workers AI.
         '--local',
@@ -229,10 +231,9 @@ async function main() {
         api.port,
         '--persist-to',
         persist,
-        '--env-file',
-        vars,
+        ...config,
       ],
-      API,
+      work,
       apiLog,
     )
     await ready(
