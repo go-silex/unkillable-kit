@@ -476,6 +476,16 @@ function declaredLines(text: string): [number, string[]][] {
     .filter(([, fields]) => fields.length > 0)
 }
 
+/** Source location for diagnostics after the coverage planner has resolved the declaration. */
+export function productPartitionLocation(root: string, workspace: string): string | undefined {
+  const text = declarationText(root, PARTITIONS_FILE)
+  if (text === undefined) return undefined
+  for (const [index, [declared]] of declaredLines(text)) {
+    if (declared === workspace) return `${PARTITIONS_FILE}:${index + 1}`
+  }
+  return undefined
+}
+
 function refuseDeclaredLines(root: string, file: string, omitted: string[]) {
   const text = declarationText(root, file)
   if (text === undefined) return

@@ -68,6 +68,8 @@ When the topologies disagree, the local monolithic run is the reference.
 
 `scripts/kit/root-gate.ts` dispatches the part and merge modes, and `scripts/kit/root-gate-parts.ts` implements them.
 `bun run validate:full -- --ci-coverage-part <workspace> <index>/<count> --raw <dir>` requires the declared count.
+Declare no more parts than Vitest discovers test files. Each part checks discovery before
+running its shard or writing RAW evidence; the no-install plan does not load Vitest.
 The canonical Vitest runner receives `--shard=<index>/<count>`, the `default` and `blob`
 reporters with the blob output path, and `0` for the four global thresholds.
 For an App with valid versioned weights, a Kit sequencer receives the native discovered files,

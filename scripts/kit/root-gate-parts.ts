@@ -16,6 +16,7 @@ import {
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { basename, join, resolve, sep } from 'node:path'
+import { productPartitionLocation } from './lib/kit-apps.ts'
 import { commandInert } from './lib/workflow-log.ts'
 import { kitAppPrefixes } from './root-gate-enrollment'
 import { gateEnv, gateFlags } from './root-gate-recipe'
@@ -63,6 +64,19 @@ export function runPart(
   raw: string,
   bound: Identity,
 ) {
+  const stage = mkdtempSync(join(tmpdir(), 'kit-coverage-list-'))
+  try {
+    const discovered = listTestFiles(join(root, workspace), stage).length
+    if (count > discovered) {
+      const location = productPartitionLocation(root, workspace)
+      fail(
+        `${location ? `${location}: ` : ''}${workspace} declares ${count} coverage parts but Vitest discovered ${discovered} test files`,
+      )
+    }
+  } finally {
+    rmSync(stage, { recursive: true, force: true })
+  }
+
   const dir = resolve(raw)
   mkdirSync(dir, { recursive: false })
   const blob = join(dir, `blob-${index}-${count}.json`)
@@ -171,11 +185,16 @@ function runVitest(cwd: string, stage: string, [executable, ...args]: string[]) 
     fail('native Vitest silently excluded a file from coverage')
 }
 
+function listTestFiles(cwd: string, stage: string): string[] {
+  const listing = join(stage, 'listing.json')
+  runVitest(cwd, stage, ['bunx', 'vitest', 'list', '--filesOnly', `--json=${listing}`])
+  return json(listing).map((item: { file: string }) => item.file)
+}
+
 function replayParts(root: string, workspace: string, stage: string) {
   const cwd = join(root, workspace)
-  const listing = join(stage, 'listing.json')
   const report = join(stage, 'report.json')
-  runVitest(cwd, stage, ['bunx', 'vitest', 'list', '--filesOnly', `--json=${listing}`])
+  const listed = listTestFiles(cwd, stage)
   const merge = [
     '--merge-reports',
     join(stage, 'blobs'),
@@ -187,7 +206,6 @@ function replayParts(root: string, workspace: string, stage: string) {
     ? ['bunx', 'vitest', 'run', '--coverage']
     : ['node', join(root, 'scripts/kit/root-gate-coverage-floors.ts'), workspace]
   runVitest(cwd, stage, [...command, ...merge])
-  const listed = json(listing).map((item: { file: string }) => item.file)
   const replayed = json(report).testResults.map((item: { name: string }) => item.name)
   if (
     !listed.length ||

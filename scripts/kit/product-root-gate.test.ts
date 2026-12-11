@@ -525,6 +525,44 @@ test('second fixture value', () => expect(value).toBe(2))
     rmSync(raw, { recursive: true, force: true })
   }
   rmSync(coverageReceipt)
+
+  // Each real part rejects a declaration larger than Vitest's discovered file count.
+  const removedTests = [4, 5, 6].map((index) => {
+    const path = `${app}/src/part-${index}.test.ts`
+    const text = readFileSync(join(fixtureRoot, path), 'utf8')
+    rmSync(join(fixtureRoot, path))
+    return { path, text }
+  })
+  const boundaryRaw = join(fixtureRoot, 'boundary-raw')
+  try {
+    for (const [offset, count] of [4, 5, 6].entries()) {
+      put('config/product/coverage-partitions.txt', `# partition boundary\n${app} ${count}\n`)
+      failed(
+        gate('--ci-coverage-part', app, `1/${count}`, '--raw', boundaryRaw),
+        new RegExp(
+          `config/product/coverage-partitions\\.txt:2: ${app} declares ${count} coverage parts but Vitest discovered ${count - 1} test files`,
+        ),
+      )
+      assert.equal(existsSync(boundaryRaw), false)
+      assert.equal(existsSync(coverageReceipt), false)
+      put(removedTests[offset].path, removedTests[offset].text)
+    }
+
+    // Seven discovered files are accepted for six parts, including a real blob.
+    const extraTest = `${app}/src/part-7.test.ts`
+    put(extraTest, removedTests[2].text)
+    try {
+      checked(gate('--ci-coverage-part', app, '1/6', '--raw', boundaryRaw))
+      assert.equal(existsSync(join(boundaryRaw, 'blob-1-6.json')), true)
+      assert.equal(existsSync(join(boundaryRaw, 'part-1-6.json')), true)
+    } finally {
+      rmSync(join(fixtureRoot, extraTest))
+    }
+  } finally {
+    for (const { path, text } of removedTests) put(path, text)
+    rmSync(boundaryRaw, { recursive: true, force: true })
+  }
+
   delete env.GITHUB_EVENT_NAME
   delete env.GITHUB_EVENT_PATH
   put('config/product/coverage-partitions.txt', `${app} 2\n`)
