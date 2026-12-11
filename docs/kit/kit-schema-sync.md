@@ -64,16 +64,19 @@ If you cloned the dogfood app: run `--adopt` **immediately**, then follow the ex
 
 ## Fail-closed (script)
 
-| Event                                                                                                 | Sync                                                                                                      |
-| ----------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| Published module `id` bytes changed (catalog `kitSha256` ≠ live SQL, or recorded Product sha ≠ Kit)   | **Fail** — add a new Kit id instead.                                                                      |
-| `--adopt` selected module not present (sha/header miss)                                               | **Fail** — lists unmatched ids; no partial manifest.                                                      |
-| `--adopt`, missing manifest or missing `sets` with unclaimed files matching an unselected catalog set | **Fail** — prints `run without --adopt: --modules <union>` to adopt present files and append missing ids. |
-| Manifest missing or `modules` not an object, while a `-- kit-schema:` file exists                     | **Fail** — no core-only rebuild.                                                                          |
-| Target is a Kit App (an `apps/<name>/` prefix in `config/kit/zero-edit-zones.json`)                   | **Fail** — its journal is the applied source of truth, never a sync target.                               |
-| Dest `NNNN_kit_<id>.sql` already exists                                                               | **Fail**                                                                                                  |
-| Kit band `0001`–`0999` exhausted                                                                      | **Fail**                                                                                                  |
-| Explicit `--modules` omits a recorded set with ids absent from `modules`                              | **Fail** — names those ids; no partial selection.                                                         |
+Sync refuses when:
+
+- A published module's `kitSha256` differs from the Kit SQL or the recorded Product
+  hash. Publish a new Kit id instead.
+- `--adopt` cannot find a selected module by SHA or header. It lists missing ids.
+- An unclaimed file matches an unselected set during adoption, or with no manifest or
+  no `sets`. Use the printed `run without --adopt: --modules <union>` to adopt present
+  files and append missing ids.
+- A `-- kit-schema:` file exists without a manifest or without its `modules` object.
+  Sync does not recreate a core-only manifest.
+- The target is a Kit App, the destination exists, or the `0001`–`0999` band is exhausted.
+- Explicit `--modules` omits a recorded set with missing ids. Sync names the missing ids
+  and leaves the selection intact.
 
 Append after the highest local **0001–0999** prefix (including frozen clone domain files), or start at `0001`. Never fill gaps; prefixes `1000` and up do not count.
 

@@ -161,12 +161,12 @@ Normative: [ADR-0008](./architecture/adr/0008-kit-schema-identity-product-compos
 
 `example-api` is dogfood + **wrangler journal**, not a clone template. SQL identity is catalog **module `id` + `kitSha256`**. Products **compose** `@kit/*` and sync kit SQL; they do not edit kit migrations or reuse kit `NNNN_` as identity.
 
-| Path                                          | Owner   | Product may                                                                       |
-| --------------------------------------------- | ------- | --------------------------------------------------------------------------------- |
-| `apps/example-api/migrations/*`               | Kit     | Read the Example App journal. Never edit it or copy it to start a Product.        |
-| `config/kit/kit-schema-modules.json`          | Kit     | Read the catalog of module IDs and hashes.                                        |
-| `apps/<product>-api/migrations/*`             | Product | Append via schema sync; use `1000_*` for domain SQL. Never rewrite applied files. |
-| `apps/<product>-api/kit-schema-manifest.json` | Product | Record selected `sets` and each module's `id`, `kitSha256` and `productFile`.     |
+- **Kit-owned:** `apps/example-api/migrations/*` is the Example App journal. Read it;
+  never edit or clone it. `config/kit/kit-schema-modules.json` owns module IDs and hashes.
+- **Product-owned:** append to `apps/<product>-api/migrations/*` through schema sync;
+  domain SQL starts at `1000_*`. Never rewrite applied files. The App's
+  `kit-schema-manifest.json` records selected `sets` and each module's `id`, `kitSha256`
+  and `productFile`.
 
 Default sync selects `core,audit` for a fresh Product and `core` plus recorded sets for
 an existing manifest. See [schema sync](./kit-schema-sync.md) for explicit set changes
