@@ -238,6 +238,35 @@ describe('Organization representation HTTP admission', () => {
     ).toBe(200)
   })
 
+  it('can return when a concurrent probe has already persisted expiry', async () => {
+    const { env, request, begin } = await setup()
+    const id = await begin()
+    const original = env.DB
+    await original
+      .prepare('UPDATE organization_representation_sessions SET expires_at = 1 WHERE id = ?')
+      .bind(id)
+      .run()
+    let probed = false
+    env.DB = {
+      ...original,
+      async batch(statements) {
+        const batch = await original.batch(statements)
+        if (!probed) {
+          probed = true
+          const probe = await request('/api/me', 'GET', undefined, id)
+          const me = meResponseSchema.parse(await probe.json())
+          expect(me.organizationRepresentation?.session).toMatchObject({ id, active: false })
+        }
+        return batch
+      },
+    }
+    const returned = await request('/api/impersonation/stop', 'POST', { impersonationId: id }, id)
+    expect(returned.status).toBe(200)
+    expect(await returned.json()).toMatchObject({ stopped: true })
+    const me = meResponseSchema.parse(await (await request('/api/me')).json())
+    expect(me.organizationRepresentation?.session).toBeNull()
+  })
+
   it('does not dispatch on audit failure and permits return independently', async () => {
     const { env, request, begin } = await setup()
     const id = await begin()

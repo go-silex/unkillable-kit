@@ -185,15 +185,15 @@ const live = sql`exists (
 const ended = sql`${timedOut} or not (${live})`
 const terminalReason = sql`case when ${timedOut} then 'expired' else 'revoked' end`
 
-/** Persist a time-based end without clearing the attachment needed for explicit return. */
+/** Establish that the exact attachment is terminal, preserving any earlier terminal reason. */
 export async function expireOrganizationRepresentation(
   db: KitRepoDb,
   key: AttachedKey,
 ): Promise<boolean> {
   const rows = await db
     .update(sessions)
-    .set({ endedReason: terminalReason })
-    .where(and(attachment(key), isNull(sessions.endedReason), sql`(${ended})`))
+    .set({ endedReason: sql`coalesce(${sessions.endedReason}, ${terminalReason})` })
+    .where(and(attachment(key), sql`(${sessions.endedReason} is not null or ${ended})`))
     .returning({ id: sessions.id })
   return rows.length === 1
 }

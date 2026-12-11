@@ -320,11 +320,20 @@ describe('organization representation storage on Kit migrations', () => {
       const result = await Promise.all(
         order === 'expire-first' ? [expire(), renew()] : [renew(), expire()],
       )
-      expect(result).toEqual(order === 'expire-first' ? [true, false] : [false, false])
+      expect(result).toEqual(order === 'expire-first' ? [true, false] : [false, true])
       expect(await renewOrganizationRepresentation(db, key)).toBe(false)
       expect(sessionRows(sqlite)).toEqual([expect.objectContaining({ ended_reason: 'expired' })])
     },
   )
+
+  it('does not replace a prior revocation with expiry', async () => {
+    const { sqlite, db, key } = await active()
+    sqlite.exec(
+      "UPDATE organization_representation_sessions SET ended_reason = 'revoked', expires_at = 1",
+    )
+    expect(await expireOrganizationRepresentation(db, key)).toBe(true)
+    expect(sessionRows(sqlite)).toEqual([expect.objectContaining({ ended_reason: 'revoked' })])
+  })
 
   it.each(['stop-first', 'renew-first'])(
     'never resurrects a stopped delegation in %s ordering',
