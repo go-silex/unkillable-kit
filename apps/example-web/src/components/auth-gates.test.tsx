@@ -29,12 +29,16 @@ const refreshMock = vi.fn()
 const switchMock = vi.fn()
 const clearRecoveryMock = vi.fn()
 const signOutMock = vi.fn()
+const expiredMock = vi.fn()
+const finishExpiredMock = vi.fn()
 
 vi.mock('../lib/impersonation', () => ({
   useImpersonationRecovery: () => useRecoveryMock(),
   refreshImpersonation: (...args: unknown[]) => refreshMock(...args),
   switchImpersonation: (...args: unknown[]) => switchMock(...args),
   clearImpersonationRecovery: () => clearRecoveryMock(),
+  useSessionExpired: () => expiredMock(),
+  finishExpiredSession: () => finishExpiredMock(),
 }))
 
 vi.mock('../lib/auth', async () => {
@@ -54,6 +58,8 @@ afterEach(() => {
   switchMock.mockReset()
   clearRecoveryMock.mockReset()
   signOutMock.mockReset()
+  expiredMock.mockReset()
+  finishExpiredMock.mockReset()
 })
 
 function wrap(ui: ReactElement) {
@@ -97,6 +103,20 @@ describe('AuthGate', () => {
     expect(screen.getByText(/Chargement|Loading/i)).toBeTruthy()
   })
 
+  it('unmounts recovery and releases the fence before navigating after session expiry', () => {
+    expiredMock.mockReturnValue(true)
+    useRecoveryMock.mockReturnValue({ id: 'old' })
+    useMeMock.mockReturnValue({ isLoading: false, isError: false, data: okMe, error: null })
+    wrap(
+      <AuthGate>
+        <div>secret-child</div>
+      </AuthGate>,
+    )
+    expect(screen.queryByText('secret-child')).toBeNull()
+    expect(finishExpiredMock).toHaveBeenCalledOnce()
+    expect(navigate).toHaveBeenCalledWith({ to: '/login' })
+  })
+
   it('navigates to login on 401', () => {
     useMeMock.mockReturnValue({
       isLoading: false,
@@ -119,6 +139,7 @@ describe('AuthGate', () => {
 
   it('shows hard-error with retry on non-401 failure', () => {
     const refetch = vi.fn()
+    refreshMock.mockResolvedValue(undefined)
     useMeMock.mockReturnValue({
       isLoading: false,
       isError: true,
@@ -138,7 +159,8 @@ describe('AuthGate', () => {
     expect(screen.getByRole('button', { name: /Réessayer|Retry/i })).toBeTruthy()
     expect(screen.getByRole('button', { name: /Connexion|Login|Sign/i })).toBeTruthy()
     screen.getByRole('button', { name: /Réessayer|Retry/i }).click()
-    expect(refetch).toHaveBeenCalled()
+    expect(refreshMock).toHaveBeenCalled()
+    expect(refetch).not.toHaveBeenCalled()
   })
 
   it.each([true, false])(

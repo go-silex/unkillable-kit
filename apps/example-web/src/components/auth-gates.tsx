@@ -10,7 +10,12 @@ import {
   useMe,
   useSessionRecheckBoundary,
 } from '../lib/auth'
-import { useImpersonationRecovery } from '../lib/impersonation'
+import {
+  finishExpiredSession,
+  refreshImpersonation,
+  useImpersonationRecovery,
+  useSessionExpired,
+} from '../lib/impersonation'
 import { useLocale } from '../lib/locale'
 import { OrgProvider } from '../lib/org-context'
 import { AppShell, type ShellMode } from './app-shell'
@@ -117,30 +122,34 @@ function AuthenticatedShell({
   )
 }
 
+function useSignedOutRedirect(expired: boolean, unauthenticated: boolean): void {
+  const navigate = useNavigate()
+  useEffect(() => {
+    if (expired) finishExpiredSession()
+    if (expired || unauthenticated) void navigate({ to: '/login' })
+  }, [expired, unauthenticated, navigate])
+}
+
+function readDelegation(me: MeResponse | undefined) {
+  return me?.impersonation ?? me?.organizationRepresentation?.session
+}
+
 export function AuthGate({ children, mode = 'app' }: { children: ReactNode; mode?: ShellMode }) {
   const me = useMe()
   const unmounting = useSessionRecheckBoundary()
   const recovery = useImpersonationRecovery()
-  const navigate = useNavigate()
+  const expired = useSessionExpired()
   const { m } = useLocale()
   const pathname = useRouterState({ select: (state) => state.location.pathname })
   const loading = unmounting || me.isPending || me.isLoading
   const unauth = !(recovery || loading) && (isUnauthorized(me.error) || !(me.isError || me.data))
   const hardError = !loading && me.isError && !isUnauthorized(me.error)
+  const delegation = readDelegation(me.data)
 
-  useEffect(() => {
-    if (unauth) {
-      void navigate({ to: '/login' })
-    }
-  }, [unauth, navigate])
+  useSignedOutRedirect(expired, unauth)
+  useDelegationRedirect(Boolean(!(loading || recovery) && delegation?.active), pathname)
 
-  useDelegationRedirect(
-    Boolean(
-      !(loading || recovery) &&
-        (me.data?.impersonation ?? me.data?.organizationRepresentation?.session)?.active,
-    ),
-    pathname,
-  )
+  if (expired) return null
 
   if (recovery) {
     return <ImpersonationBanner recovery />
@@ -161,8 +170,8 @@ export function AuthGate({ children, mode = 'app' }: { children: ReactNode; mode
   if (hardError) {
     return (
       <AuthLoadError
-        delegated={Boolean(me.data?.impersonation ?? me.data?.organizationRepresentation?.session)}
-        retry={() => void me.refetch()}
+        delegated={Boolean(delegation)}
+        retry={() => void refreshImpersonation().catch(() => {})}
       />
     )
   }

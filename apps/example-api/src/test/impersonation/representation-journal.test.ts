@@ -7,6 +7,7 @@ import {
 } from '@kit/auth/repos/organization-representation'
 import { baMember, baSession, baUser, organizationRepresentationJournal } from '@kit/auth/schema'
 import { authorizeHostedPrincipal } from '@kit/auth/snapshot'
+import { countD1RoundTrips } from '@kit/db/testing'
 import { and, eq } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
 import { authorization } from '../../middleware/authorization'
@@ -143,6 +144,82 @@ describe('personal representation journal', () => {
       expect(await own.json()).toMatchObject({ items: [], nextCursor: null })
       expect((await request(cookie, `${path}?subjectUserId=user_team_reader`)).status).toBe(400)
     }
+  })
+
+  it('refuses if a V1 delegation commits after authentication but before the journal read', async () => {
+    const { app, env, db } = await createSeededDemoApi({
+      seed: { environment: 'test', notes: false },
+    })
+    const actor = await loginCookie(app, env, 'staff@kit.local', TENANCY_PASSWORD)
+    const admin = await loginCookie(app, env, 'super@kit.local', TENANCY_PASSWORD)
+    const request = (cookie: string, url: string, body: object) =>
+      app.request(
+        url,
+        {
+          method: 'POST',
+          headers: { ...sessionHeaders(cookie, 'org_acme'), 'X-Impersonation-Id': 'none' },
+          body: JSON.stringify(body),
+        },
+        env,
+      )
+    const permission = await app.request(
+      '/api/admin/impersonation/permissions',
+      {
+        method: 'PATCH',
+        headers: { ...sessionHeaders(admin, 'org_acme'), 'X-Impersonation-Id': 'none' },
+        body: JSON.stringify({ role: 'staff', read: true, write: false }),
+      },
+      env,
+    )
+    expect(permission.status).toBe(200)
+    await db.insert(organizationRepresentationJournal).values({
+      delegationId: 'earlier-start',
+      subjectUserId: 'user_staff',
+      actorUserId: 'user_team_owner',
+      actorName: 'Earlier actor',
+      startedAt: 1700000000000,
+    })
+    const baseline = await app.request(
+      path,
+      {
+        headers: { ...sessionHeaders(actor), 'X-Impersonation-Id': 'none' },
+      },
+      env,
+    )
+    expect(baseline.status).toBe(200)
+    expect(await baseline.json()).toMatchObject({
+      items: [{ actorName: 'Earlier actor', startedAt: 1700000000000 }],
+    })
+    let committed = false
+    const binding = env.DB
+    const intercepted = {
+      ...binding,
+      async batch(statements: unknown[]) {
+        const snapshot = await binding.batch(statements)
+        if (!committed) {
+          committed = true
+          const start = await request(actor, '/api/impersonation/start', {
+            organizationId: 'org_acme',
+            subjectUserId: 'user_team_owner',
+            mode: 'read',
+          })
+          expect(start.status).toBe(200)
+        }
+        return snapshot
+      },
+    }
+    const measured = countD1RoundTrips(intercepted)
+    const response = await app.request(
+      path,
+      {
+        headers: { ...sessionHeaders(actor), 'X-Impersonation-Id': 'none' },
+      },
+      { ...env, DB: measured.db },
+    )
+    expect(committed).toBe(true)
+    expect(response.status).toBe(403)
+    expect(JSON.stringify(await response.json())).not.toContain('Earlier actor')
+    expect(measured.count).toBe(2)
   })
 
   it('refuses a branded hosted OAuth/MCP dispatch on the real app', async () => {

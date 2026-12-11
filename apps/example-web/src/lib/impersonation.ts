@@ -4,34 +4,35 @@ import { useSyncExternalStore } from 'react'
 import {
   apiFetch,
   invalidatePrincipalGeneration,
-  StalePrincipalError,
   setImpersonationFence,
   setPrincipalTransition,
 } from './api'
 import {
+  dropPrincipalCache,
   fetchMe,
+  isUnauthorized,
   type MeResponse,
   meQueryKey,
-  principalIdentity,
   setFenceChangeHandler,
   setMeReadBarrier,
   setMeReadReceiptHandler,
 } from './auth'
+import { createMeReadCoordinator } from './me-read-coordinator'
 
 let queryClient: QueryClient | undefined
 let revalidate: (() => Promise<unknown>) | undefined
 let recovery: ImpersonationInfo | null = null
 let recoveryRepresentation = false
+let sessionExpired = false
 let revision = 0
-let meReadSequence = 0
-const meReadReceipts = new WeakMap<
-  MeResponse,
-  { sequence: number; revision: number; signal?: AbortSignal }
->()
 let refresh: Promise<void> | undefined
 const listeners = new Set<() => void>()
 let lifecycle: Promise<void> | undefined
 let finishLifecycle: (() => void) | undefined
+const meReads = createMeReadCoordinator(
+  () => revision,
+  () => lifecycle,
+)
 const channel =
   typeof BroadcastChannel === 'undefined' ? undefined : new BroadcastChannel('kit.impersonation')
 const noticeKey = 'kit.impersonation.notice'
@@ -49,11 +50,37 @@ export function useImpersonationRecovery(): ImpersonationInfo | null {
       listeners.add(listener)
       return () => {
         listeners.delete(listener)
+        if (sessionExpired && listeners.size === 0) finishExpiredSession()
       }
     },
     () => recovery,
     () => null,
   )
+}
+
+export function useSessionExpired(): boolean {
+  return useSyncExternalStore(
+    (listener) => {
+      listeners.add(listener)
+      return () => {
+        listeners.delete(listener)
+        if (sessionExpired && listeners.size === 0) finishExpiredSession()
+      }
+    },
+    () => sessionExpired,
+    () => false,
+  )
+}
+
+function setSessionExpired(expired: boolean): void {
+  if (sessionExpired === expired) return
+  sessionExpired = expired
+  for (const listener of listeners) listener()
+}
+
+/** Release the fence after the authenticated shell has unmounted. */
+export function finishExpiredSession(): void {
+  if (sessionExpired && queryClient) dropPrincipalCache(queryClient)
 }
 
 export function isImpersonationRecoveryPending(): boolean {
@@ -74,25 +101,29 @@ function notifyTabs(): void {
   }
 }
 
-function committedMeRead(
+function markSessionExpired(client: QueryClient): void {
+  // Keep business requests fenced until the shell has unmounted.
+  revision += 1
+  invalidatePrincipalGeneration()
+  setImpersonationFence(null)
+  setSessionExpired(true)
+  setRecovery(null)
+  client.clear()
+  if (listeners.size === 0) finishExpiredSession()
+}
+
+async function settleRefreshFailure(
   client: QueryClient,
-  me: MeResponse,
-  readSequence: number,
-  updateCount: number,
-): boolean {
-  // The coordinator can join an observer's read. Require its exact fetched value,
-  // not a cached value returned when the query cancelled and reverted.
-  const receipt = meReadReceipts.get(me)
-  const cached = client.getQueryState<MeResponse>(meQueryKey)
-  return Boolean(
-    receipt &&
-      receipt.sequence > readSequence &&
-      receipt.revision === revision &&
-      !receipt.signal?.aborted &&
-      cached?.data &&
-      cached.dataUpdateCount > updateCount &&
-      principalIdentity(cached.data) === principalIdentity(me),
-  )
+  invalidateRouter: () => Promise<unknown>,
+  started: number,
+  expired: boolean,
+  error: unknown,
+): Promise<false> {
+  if (started !== revision) return false
+  if (expired) markSessionExpired(client)
+  await invalidateRouter()
+  if (!expired && started !== revision) return false
+  throw error
 }
 
 async function resyncAttempt(
@@ -101,18 +132,20 @@ async function resyncAttempt(
 ): Promise<boolean> {
   const started = revision
   const previous = client.getQueryData<MeResponse>(meQueryKey)
+  let identityReadCompleted = false
   try {
     await client.cancelQueries({ queryKey: meQueryKey, exact: true })
     if (started !== revision) return false
     const updateCount = client.getQueryState(meQueryKey)?.dataUpdateCount ?? 0
-    const readSequence = meReadSequence
+    const readSequence = meReads.checkpoint()
     const fetched = await client.fetchQuery({
       queryKey: meQueryKey,
       queryFn: fetchMe,
       staleTime: 0,
     })
     if (started !== revision) return false
-    if (!committedMeRead(client, fetched, readSequence, updateCount)) {
+    identityReadCompleted = true
+    if (!meReads.committed(client, fetched, readSequence, updateCount)) {
       throw new Error('Impersonation refresh did not complete a current network read')
     }
     if (previous && previous.subject !== fetched.subject) {
@@ -124,10 +157,8 @@ async function resyncAttempt(
     await invalidateRouter()
     return started === revision
   } catch (error) {
-    if (started !== revision) return false
-    await invalidateRouter()
-    if (started !== revision) return false
-    throw error
+    const expired = !identityReadCompleted && isUnauthorized(error)
+    return settleRefreshFailure(client, invalidateRouter, started, expired, error)
   }
 }
 
@@ -162,44 +193,16 @@ function receiveNotice(): void {
   void refreshImpersonation().catch(() => {})
 }
 
-async function beforeMeRead(signal?: AbortSignal): Promise<() => void> {
-  while (lifecycle) {
-    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
-    const pending = lifecycle
-    if (!signal) {
-      await pending
-    } else {
-      // ES2022 does not include Promise.withResolvers; the abort listener must be removed on settlement.
-      await new Promise<void>((resolve, reject) => {
-        const abort = () => {
-          signal.removeEventListener('abort', abort)
-          reject(new DOMException('Aborted', 'AbortError'))
-        }
-        signal.addEventListener('abort', abort, { once: true })
-        void pending.then(() => {
-          signal.removeEventListener('abort', abort)
-          resolve()
-        })
-      })
-    }
-  }
-  if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
-  const started = revision
-  return () => {
-    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
-    if (lifecycle || started !== revision) throw new StalePrincipalError()
-  }
-}
-
 export function configureImpersonation(
   client: QueryClient,
   invalidateRouter: () => Promise<unknown>,
 ): void {
   queryClient = client
   revalidate = invalidateRouter
-  setMeReadBarrier(beforeMeRead)
+  setMeReadBarrier(meReads.barrier)
   setMeReadReceiptHandler((me, signal) => {
-    meReadReceipts.set(me, { sequence: ++meReadSequence, revision, signal })
+    meReads.record(me, signal)
+    setSessionExpired(false)
   })
   setFenceChangeHandler(() => {
     client.removeQueries({ predicate: (query) => query.queryKey[0] !== meQueryKey[0] })

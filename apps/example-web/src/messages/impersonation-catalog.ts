@@ -26,6 +26,7 @@ export type ImpersonationMessages = {
   representationConfirm: string
   representationCancel: string
   representationApp: string
+  representationSubjectId: string
   representationJournal: string
   representationJournalEmpty: string
   representationJournalNext: string
@@ -62,6 +63,7 @@ export const impersonationFr: ImpersonationMessages = {
   representationConfirm: 'Confirmer et représenter',
   representationCancel: 'Annuler',
   representationApp: 'Application',
+  representationSubjectId: 'Identifiant utilisateur',
   representationJournal: 'Journal de représentation',
   representationJournalEmpty: 'Aucune représentation enregistrée.',
   representationJournalNext: 'Suivant',
@@ -98,6 +100,7 @@ export const impersonationEn: ImpersonationMessages = {
   representationConfirm: 'Confirm and represent',
   representationCancel: 'Cancel',
   representationApp: 'App',
+  representationSubjectId: 'User ID',
   representationJournal: 'Representation journal',
   representationJournalEmpty: 'No representations recorded.',
   representationJournalNext: 'Next',

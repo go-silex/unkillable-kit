@@ -109,6 +109,64 @@ it('allows recovery sign-out but rejects business traffic during representation 
   }
 })
 
+it('keeps a remote transition fenced after a failed read and releases it only after coordinator retry', async () => {
+  // Load after stubbing the channel, which is initialized at module load.
+  vi.stubGlobal('BroadcastChannel', undefined)
+  const { configureImpersonation, refreshImpersonation } = await import('./impersonation')
+  let failure = true
+  const fetchMock = vi.fn((url: string) => {
+    if (url === '/api/me')
+      return Promise.resolve(
+        new Response(JSON.stringify(failure ? {} : me), { status: failure ? 503 : 200 }),
+      )
+    return Promise.resolve(new Response('{}'))
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  client.setQueryData(meQueryKey, me)
+  client.setQueryData(['private'], { secret: true })
+  configureImpersonation(client, async () => {})
+  window.dispatchEvent(
+    new StorageEvent('storage', { key: 'kit.impersonation.notice', newValue: 'retry' }),
+  )
+  await expect(refreshImpersonation()).rejects.toBeDefined()
+  expect(client.getQueryData(['private'])).toBeUndefined()
+  await expect(apiFetch('/api/tasks')).rejects.toBeInstanceOf(StalePrincipalError)
+  failure = false
+  await refreshImpersonation()
+  await expect(apiFetch('/api/tasks')).resolves.toEqual({})
+})
+
+it('clears remote transition and stale principal after a definitive unauthorized identity read', async () => {
+  // Load after stubbing the channel, which is initialized at module load.
+  vi.stubGlobal('BroadcastChannel', undefined)
+  const { configureImpersonation, refreshImpersonation } = await import('./impersonation')
+  let identityStatus = 401
+  const fetchMock = vi.fn((url: string, init?: RequestInit) => {
+    if (url === '/api/me')
+      return Promise.resolve(
+        new Response(JSON.stringify(identityStatus === 401 ? {} : me), { status: identityStatus }),
+      )
+    expect(new Headers(init?.headers).get('X-Impersonation-Id')).toBe('none')
+    return Promise.resolve(new Response('{}'))
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  client.setQueryData(meQueryKey, me)
+  client.setQueryData(['private'], { secret: true })
+  configureImpersonation(client, async () => {})
+  setImpersonationFence('remote-session')
+  window.dispatchEvent(
+    new StorageEvent('storage', { key: 'kit.impersonation.notice', newValue: 'expired' }),
+  )
+  await expect(refreshImpersonation()).rejects.toMatchObject({ status: 401 })
+  expect(client.getQueryData(meQueryKey)).toBeUndefined()
+  expect(client.getQueryData(['private'])).toBeUndefined()
+  await expect(apiFetch('/probe')).resolves.toEqual({})
+  identityStatus = 200
+  await expect(fetchMe()).resolves.toMatchObject({ subject: 'user_x' })
+})
+
 it('keeps cached data and an in-flight write when focus confirms the same principal', async () => {
   // Load after stubbing the browser channel, which is initialized at module load.
   vi.stubGlobal('BroadcastChannel', undefined)

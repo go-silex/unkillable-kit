@@ -1,7 +1,7 @@
 import { sql } from 'drizzle-orm'
 import type { KitDb } from '../lib/db-type'
 
-/** Gate and read in one snapshot: attached sessions from any App never select journal rows. */
+/** Gate and read in one snapshot: no attached delegation may select journal rows. */
 export async function listRepresentationJournal(
   db: KitDb,
   subject: string,
@@ -20,8 +20,10 @@ export async function listRepresentationJournal(
     rowid: number | null
   }>(sql`
     with gate as (
-      select exists (select 1 from organization_representation_sessions
-        where session_id = ${sessionId}) as blocked
+      select (exists (select 1 from organization_representation_sessions
+        where session_id = ${sessionId})
+        or exists (select 1 from impersonation_sessions
+        where session_id = ${sessionId})) as blocked
     )
     select gate.blocked, journal.actor_name as actorName,
       journal.started_at as startedAt, journal.rowid as rowid

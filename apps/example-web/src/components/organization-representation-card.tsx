@@ -62,7 +62,7 @@ export function OrganizationRepresentationCard({
               {m.impersonationOrganization}: {orgName}
             </p>
             <p>
-              {m.impersonationSubject}: {selected.name}
+              {m.impersonationSubject}: {selected.name} · {m.representationSubjectId}: {selected.id}
             </p>
             <p>
               {m.impersonationMode}: {m.impersonationReadMode}
@@ -89,7 +89,9 @@ export function OrganizationRepresentationCard({
           <ul className="space-y-2">
             {eligibility.data.subjects.map((subject) => (
               <li key={subject.id} className="flex items-center justify-between gap-2">
-                <span>{subject.name}</span>
+                <span>
+                  {subject.name} · {m.representationSubjectId}: {subject.id}
+                </span>
                 <Button
                   type="button"
                   variant="outline"
