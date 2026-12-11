@@ -2,12 +2,12 @@ import { drizzleAdapter } from 'better-auth/adapters/drizzle'
 import { betterAuth } from 'better-auth/minimal'
 import { testUtils } from 'better-auth/plugins'
 import { drizzle } from 'drizzle-orm/d1'
-import { BA_BASE_PATH } from './better-auth-base-path'
-import type { CreateBetterAuthOpts } from './better-auth-factory'
-import { betterAuthDrizzleSchema } from './better-auth-schema'
-import { sessionCookieName } from './cookie-name'
-import { createKitOrganizationPlugin } from './org-plugin'
-import { createSessionGeneration } from './policy/session-generation'
+import { BA_BASE_PATH } from '../better-auth-base-path'
+import type { CreateBetterAuthOpts } from '../better-auth-factory'
+import { betterAuthDrizzleSchema } from '../better-auth-schema'
+import { sessionCookieName } from '../cookie-name'
+import { createKitOrganizationPlugin } from '../org-plugin'
+import { createSessionGeneration } from '../policy/session-generation'
 
 type TestSessionOptions = Pick<
   CreateBetterAuthOpts,
