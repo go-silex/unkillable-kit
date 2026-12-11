@@ -9,7 +9,12 @@ import { parseProtobufLogsRequest, parseProtobufMetricsRequest } from './otlp-pr
 import { encodeProtobufExportResponse, encodeProtobufStatus } from './otlp-protobuf-response'
 import { InvalidProtobufError } from './protobuf-wire'
 import { insertOtelEvents, insertOtelMetrics } from './repos/ingest'
-import { authenticateOtelIngestKey, getOtelOrgSettings } from './repos/keys'
+import {
+  findOtelIngestKey,
+  getOtelOrgSettings,
+  type MatchedOtelIngestKey,
+  recordOtelIngestKeyUsage,
+} from './repos/keys'
 import {
   type AuthenticatedIngestKey,
   DEFAULT_MAX_ATTRIBUTES_BYTES,
@@ -123,23 +128,34 @@ async function storeMetrics(
   }
 }
 
-function storeSignal(
+function parseSignal(
+  signal: Signal,
+  payload: IngestPayload,
+  options: ParseOtlpOptions,
+): ParsedOtlpLogs | ParsedOtlpMetrics {
+  if (signal === 'logs') {
+    return payload.protobuf
+      ? parseProtobufLogsRequest(payload.body, options)
+      : parseOtlpLogsRequest(payload.body, options)
+  }
+  return payload.protobuf
+    ? parseProtobufMetricsRequest(payload.body, options)
+    : parseOtlpMetricsRequest(payload.body, options)
+}
+
+async function storeSignal(
   db: KitD1Database,
-  key: AuthenticatedIngestKey,
+  key: MatchedOtelIngestKey,
   signal: Signal,
   payload: IngestPayload,
   options: ParseOtlpOptions & { maxBatchRecords: number },
 ): Promise<OtlpLogsResponse | OtlpMetricsResponse | null> {
-  if (signal === 'logs') {
-    const parsed = payload.protobuf
-      ? parseProtobufLogsRequest(payload.body, options)
-      : parseOtlpLogsRequest(payload.body, options)
-    return storeLogs(db, key, parsed, options.maxBatchRecords)
-  }
-  const parsed = payload.protobuf
-    ? parseProtobufMetricsRequest(payload.body, options)
-    : parseOtlpMetricsRequest(payload.body, options)
-  return storeMetrics(db, key, parsed)
+  const parsed = parseSignal(signal, payload, options)
+  // A malformed or oversized protobuf request must not write even key usage.
+  if (payload.protobuf) await recordOtelIngestKeyUsage(db, key, options.receivedAt)
+  return 'events' in parsed
+    ? storeLogs(db, key, parsed, options.maxBatchRecords)
+    : storeMetrics(db, key, parsed)
 }
 
 /**
@@ -165,8 +181,9 @@ export function createOtelIngestApp<TEnv extends Record<string, unknown> = Recor
       const token = parseOtelBearer(c.req.header('authorization'))
       const db = options.getDb(c)
       const receivedAt = Math.trunc(now())
-      const key = token ? await authenticateOtelIngestKey(db, token, receivedAt) : null
+      const key = token ? await findOtelIngestKey(db, token) : null
       if (!key) return statusResponse(c, protobuf, 401, GRPC_UNAUTHENTICATED, 'Unauthorized')
+      if (!protobuf) await recordOtelIngestKeyUsage(db, key, receivedAt)
       if (!protobuf && mime !== 'application/json') {
         return statusResponse(
           c,

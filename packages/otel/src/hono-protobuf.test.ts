@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { createOtelIngestApp } from './hono'
 import { createOtelTestDb, ORG_A } from './otel.fixture'
 import { logsJson, metricsJson, otlpProtobufBytes } from './otlp-protobuf.fixture'
-import { createOtelIngestKey, listOtelEvents, listOtelMetrics } from './repos'
+import { createOtelIngestKey, listOtelEvents, listOtelIngestKeys, listOtelMetrics } from './repos'
 
 const T0 = Date.UTC(2026, 11, 11, 14, 0, 0)
 type Signal = 'logs' | 'metrics'
@@ -26,7 +26,9 @@ async function createTestEnv(maxBatchRecords = 500, maxBodyBytes = 2048) {
     signal === 'logs'
       ? (await listOtelEvents(d1, { orgId: ORG_A })).items
       : (await listOtelMetrics(d1, { orgId: ORG_A })).items
-  return { post, rows }
+  const lastUsedAt = async () =>
+    (await listOtelIngestKeys(d1, ORG_A)).find((key) => key.id === created.key.id)?.lastUsedAt
+  return { post, rows, lastUsedAt }
 }
 
 function concat(...parts: Uint8Array[]): Uint8Array<ArrayBuffer> {
@@ -123,6 +125,8 @@ describe('OTLP protobuf HTTP ingest', () => {
       expect(await binary(protoResponse)).toEqual(new Uint8Array())
       expect(jsonResponse.status).toBe(200)
       expect(await jsonResponse.json()).toEqual({})
+      expect(await proto.lastUsedAt()).toBe(T0)
+      expect(await json.lastUsedAt()).toBe(T0)
       const actual = await proto.rows(signal)
       expect(actual).toHaveLength(signal === 'logs' ? 1 : 5)
       expect(normalized(actual)).toEqual(normalized(await json.rows(signal)))
@@ -165,6 +169,7 @@ describe('OTLP protobuf HTTP ingest', () => {
         expect(response.headers.get('content-type')).toBe('application/x-protobuf')
         expect(await binary(response)).toEqual(codeAndText(3, `Invalid OTLP ${signal} payload`))
         expect(await env.rows(signal)).toEqual([])
+        expect(await env.lastUsedAt()).toBeNull()
       }
     })
 
@@ -193,6 +198,7 @@ describe('OTLP protobuf HTTP ingest', () => {
           codeAndText(8, 'Request body exceeds maximum allowed bytes'),
         )
         expect(await env.rows(signal)).toEqual([])
+        expect(await env.lastUsedAt()).toBeNull()
       }
     })
 
