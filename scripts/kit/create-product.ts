@@ -9,6 +9,12 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { materializeProductTemplates, validProductName } from './create-product-templates'
+import {
+  findProtectedOverlap,
+  type ProtectedOverlap,
+  productDestinations,
+  type Zones,
+} from './lib/create-product-destinations'
 import { CommandFailure, gateFlags, productCommands, readUtf8 } from './lib/create-product-process'
 
 class Refusal extends Error {}
@@ -211,11 +217,6 @@ async function main(args: string[]) {
       die('expected exactly one remote named origin; already rewired or not a fresh clone')
   }
 
-  type Zones = {
-    kit_origin_allowlist: string[]
-    protected_prefixes: string[]
-    protected_files: string[]
-  }
   async function checkOrigins() {
     const parentUrl = await git('remote', 'get-url', 'origin')
     const protocol = ['https://github.com/', 'git@github.com:'].find((prefix) =>
@@ -245,39 +246,22 @@ async function main(args: string[]) {
     return { parentUrl, newUrl, zones }
   }
 
-  function checkProtectedPaths(zones: Zones, paths: string[]) {
-    let roots: string[]
+  function checkProtectedPaths(zones: Zones, protectedPaths: string[]) {
+    let overlap: ProtectedOverlap | undefined
     try {
-      roots = [...zones.protected_prefixes, ...zones.protected_files].map((path) =>
-        path.replace(/\/+$/, ''),
-      )
+      overlap = findProtectedOverlap(zones, protectedPaths)
     } catch (error) {
       console.error(error)
       die('Product destination overlaps a protected Kit path')
     }
-    for (const path of paths) {
-      const overlap = roots.find(
-        (zone) => path === zone || path.startsWith(`${zone}/`) || zone.startsWith(`${path}/`),
-      )
-      if (overlap !== undefined) {
-        console.error(`create-product: ${path} overlaps protected path ${overlap}`)
-        die('Product destination overlaps a protected Kit path')
-      }
+    if (overlap !== undefined) {
+      console.error(`create-product: ${overlap.path} overlaps protected path ${overlap.overlap}`)
+      die('Product destination overlaps a protected Kit path')
     }
   }
 
-  function checkDestinations(zones: Zones, appPaths: string[]) {
-    const newPaths = [
-      ...appPaths,
-      'config/product/inheritance.json',
-      'scripts/product/validate.sh',
-      '.github/workflows/product-ci.yml',
-      'config/product/deploy-gate.json',
-      'docs/product/AGENTS.md',
-      'config/product/coverage-order.txt',
-    ]
-    // Dependabot has its own bounded canonical-generation exception in zero-edit.
-    checkProtectedPaths(zones, [...newPaths, '.dev/stack.yml', 'bun.lock'])
+  function checkDestinations(zones: Zones, newPaths: string[], protectedPaths: string[]) {
+    checkProtectedPaths(zones, protectedPaths)
     for (const path of newPaths)
       if (lstatSync(path, { throwIfNoEntry: false })) die(`destination already exists: ${path}`)
     if (!statSync('apps/starter-api/package.json', { throwIfNoEntry: false })?.isFile())
@@ -350,12 +334,9 @@ async function main(args: string[]) {
   try {
     await checkClone()
     const { parentUrl, newUrl, zones } = await checkOrigins()
-    const appPaths = [
-      `apps/${name}-api`,
-      ...(web ? [`apps/${name}-web`] : []),
-      ...(mcp ? [`apps/${name}-mcp`] : []),
-    ]
-    checkDestinations(zones, appPaths)
+    const { appPaths, newPaths, protectedPaths } = productDestinations(name, web, mcp)
+    // Dependabot has its own bounded canonical-generation exception in zero-edit.
+    checkDestinations(zones, newPaths, protectedPaths)
     const parentSha = await readParent()
 
     // From here on failure is intentionally fix-forward: never reset or clean the clone.
@@ -434,10 +415,12 @@ async function main(args: string[]) {
   }
 }
 
-try {
-  await main(process.argv.slice(2))
-} catch (error) {
-  if (!(error instanceof CommandFailure))
-    console.error(`create-product: ${error instanceof Error ? error.message : error}`)
-  process.exitCode = error instanceof CommandFailure ? error.code : 1
+if (import.meta.main) {
+  try {
+    await main(process.argv.slice(2))
+  } catch (error) {
+    if (!(error instanceof CommandFailure))
+      console.error(`create-product: ${error instanceof Error ? error.message : error}`)
+    process.exitCode = error instanceof CommandFailure ? error.code : 1
+  }
 }

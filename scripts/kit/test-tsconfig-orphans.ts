@@ -6,6 +6,10 @@ import { basename, dirname, join } from 'node:path'
 import { hermeticGitEnv } from './lib/hermetic-git'
 import { chomp, createSuite, run, tempDir } from './lib/self-test'
 import { testCompilerRecords } from './lib/tsconfig-records-selftest'
+import {
+  testUnreachedCommands,
+  testUnsafeCoverageCommands,
+} from './lib/tsconfig-script-matrix-selftest'
 
 const scanner = join(import.meta.dir, 'check-tsconfig-orphans.ts')
 const config = join(import.meta.dir, '../../config/kit/bunfig.gates.toml')
@@ -209,28 +213,17 @@ try {
   const unsafeCoverage = join(tmp, 'unsafe-coverage')
   seedTree(unsafeCoverage)
   put(unsafeCoverage, 'packages/core/test/owned.test.ts', 'export const test = 1\n')
-  for (const script of [
-    'echo ok # tsc --noEmit -p tsconfig.json',
-    'tsc --noEmit -p tsconfig.json; true',
-    'true || tsc --noEmit -p tsconfig.json',
-    'tsc --noEmit -p tsconfig.json --noCheck',
-    'tsc --noEmit -p tsconfig.json --showConfig',
-    'bun check --no-script -p tsconfig.json --noCheck',
-    'bun check --no-script -p tsconfig.json --build',
-    'bun check --no-script -p tsconfig.json src',
-    'tsc --noEmit -p tsconfig.json & true',
-    'echo $(tsc --noEmit -p tsconfig.json)',
-  ]) {
-    seedWorkspace(unsafeCoverage, 'packages/core', script)
-    writeProject(join(unsafeCoverage, 'packages/core/tsconfig.json'), '"src", "test"')
-    stage(unsafeCoverage)
-    assertCase(
-      `unsupported checking command: ${script} → orphan`,
-      1,
-      unsafeCoverage,
-      'ORPHAN packages/core/test/owned.test.ts',
-    )
-  }
+  testUnsafeCoverageCommands(suite)
+
+  seedWorkspace(unsafeCoverage, 'packages/core', 'tsc --noEmit -p tsconfig.json --noCheck')
+  writeProject(join(unsafeCoverage, 'packages/core/tsconfig.json'), '"src", "test"')
+  stage(unsafeCoverage)
+  assertCase(
+    'unsupported checker cannot cover test through CLI → orphan',
+    1,
+    unsafeCoverage,
+    'ORPHAN packages/core/test/owned.test.ts',
+  )
 
   // A newline after -p changes the shell command, despite looking like whitespace
   // to the legacy citation parser. The nested decoy avoids a PHANTOM diagnostic.
@@ -258,13 +251,13 @@ try {
   put(
     unsafeCoverage,
     'packages/core/tsconfig.base.json',
-    String.raw`{ "compilerOptions": { "noCheck": true } }
+    `{ "compilerOptions": { "noCheck": true } }
 `,
   )
   put(
     unsafeCoverage,
     'packages/core/tsconfig.json',
-    String.raw`{ "extends": "./tsconfig.base.json", "include": ["src", "test"] }
+    `{ "extends": "./tsconfig.base.json", "include": ["src", "test"] }
 `,
   )
   stage(unsafeCoverage)
@@ -296,7 +289,7 @@ try {
   put(
     badTest,
     'packages/core/tsconfig.json',
-    String.raw`{ "compilerOptions": { "target": "not-a-target" }, "include": ["src", "test"] }
+    `{ "compilerOptions": { "target": "not-a-target" }, "include": ["src", "test"] }
 `,
   )
   stage(badTest)
@@ -499,7 +492,7 @@ try {
   put(
     scripted,
     'apps/web/package.json',
-    String.raw`{"name":"@kit/web","private":true,"scripts":{"check":"true","typecheck":"bun check -p tsconfig.json"}}
+    `{"name":"@kit/web","private":true,"scripts":{"check":"true","typecheck":"bun check -p tsconfig.json"}}
 `,
   )
   stage(scripted)
@@ -528,7 +521,7 @@ try {
   put(
     scripted,
     'package.json',
-    String.raw`{"name":"fixture","private":true,"scripts":{"typecheck:tooling":"bun check -p tsconfig.json"}}
+    `{"name":"fixture","private":true,"scripts":{"typecheck:tooling":"bun check -p tsconfig.json"}}
 `,
   )
   stage(scripted)
@@ -634,28 +627,19 @@ try {
   // These checkers never run. A tracked source error would escape a green gate.
   const unreached = join(tmp, 'unreached')
   seedTree(unreached)
-  for (const script of [
-    'echo done # && bun check --no-script -p tsconfig.json',
-    'true || bun check --no-script -p tsconfig.json',
-    'bun check --no-script --no-pretty -p tsconfig.json; echo done',
-    "echo '&& bun check --no-script -p tsconfig.json &&'",
-    'bun check --no-script --no-pretty -p tsconfig.json good.ts',
-    'bun check --no-script --no-pretty -p tsconfig.json --noCheck',
-    'bun check --no-script -p tsconfig.json # trailing comment',
-    'true || tsc --noEmit -p tsconfig.json',
-  ]) {
-    seedWorkspace(unreached, 'apps/web', script)
-    put(unreached, 'apps/web/src/owned.ts', 'export const broken: number = "not a number"\n')
-    put(unreached, 'apps/web/good.ts', 'export const good = 1\n')
-    writeTsconfig(unreached, '"scripts/kit/**/*.ts", "apps/web/good.ts"')
-    stage(unreached)
-    assertCase(
-      `checker does not cite a project: ${script} → 1`,
-      1,
-      unreached,
-      'UNCITED apps/web/tsconfig.json',
-    )
-  }
+  testUnreachedCommands(suite)
+
+  seedWorkspace(unreached, 'apps/web', 'bun check --no-script --no-pretty -p tsconfig.json good.ts')
+  put(unreached, 'apps/web/src/owned.ts', 'export const broken: number = "not a number"\n')
+  put(unreached, 'apps/web/good.ts', 'export const good = 1\n')
+  writeTsconfig(unreached, '"scripts/kit/**/*.ts", "apps/web/good.ts"')
+  stage(unreached)
+  assertCase(
+    'checker with positional input does not cite through CLI → 1',
+    1,
+    unreached,
+    'UNCITED apps/web/tsconfig.json',
+  )
 
   seedWorkspace(unreached, 'apps/web', "echo '#' && tsc --noEmit -p tsconfig.json")
   stage(unreached)

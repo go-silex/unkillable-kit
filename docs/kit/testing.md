@@ -52,10 +52,12 @@ receipt.
 
 A local `validate:tooling` run takes four tasks at a time, in recipe order, with the same blocks
 and records; once it has seen a failure it starts no further task and waits for the running
-ones. `validate:full` still runs its tasks one at a time and stops at the first failure: they
-build and test in the checkout. Pre-push runs the upstream guard, the secret scan, then one lane
-script. That script asks the tooling selector first, because the selector reads the checkout and
-a lane writes there. It then runs `validate:full` and, unless the selector decided to skip it, the
+ones. CI Core and local `validate:full` run audited checkout readers two at a time. Only after
+they pass do tasks that can write to the checkout or shared tool state run one at a time, in
+recipe order. Core receipts keep recipe order across both phases. Pre-push runs the upstream
+guard, the secret scan, then one lane script. The script asks the tooling selector first
+because the selector reads the checkout and a lane writes there.
+It then runs `validate:full` and, unless the selector decided to skip it, the
 tooling lane: at once when the push may use at least eight logical processors, one after the
 other below that or when the count cannot be read. Pinned to four processors on a loaded
 machine, a test of `validate:full` ran out of time beside the tooling lane; six and seven were

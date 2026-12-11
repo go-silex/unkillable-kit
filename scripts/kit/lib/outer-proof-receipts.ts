@@ -4,11 +4,21 @@ import { toolingShardCount } from './tooling-shards.ts'
 
 export const rootOutput = 'root-receipts'
 export const toolingOutput = 'tooling-receipts'
+const proofToolingJobCount = 2
 export const outerProofShards: readonly string[] = [
   'core',
   'parts',
-  ...Array.from({ length: toolingShardCount('product') }, (_, index) => `tooling-${index + 1}`),
+  ...Array.from({ length: proofToolingJobCount }, (_, index) => `tooling-${index + 1}`),
 ]
+
+/** Pack the Product plan onto fewer proof VMs without changing its shard receipts or join. */
+export function outerProofToolingMembers(shard: string): number[] {
+  const index = outerProofShards.indexOf(shard) - 2
+  if (index < 0) throw new Error(`invalid outer proof Tooling shard: ${shard}`)
+  return Array.from({ length: toolingShardCount('product') }, (_, index) => index + 1).filter(
+    (_, offset) => offset % proofToolingJobCount === index,
+  )
+}
 
 function stageFiles(source: string, target: string) {
   for (const receipt of readdirSync(source, { withFileTypes: true })) {

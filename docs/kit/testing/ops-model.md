@@ -43,14 +43,15 @@ default, empty shards fail, and each VM runs two tasks at once.
 Product pushes to `main` and `staging` skip the Tooling producer; invalid selection blocks `ci`.
 Selected shards produce ordered receipts bound to recipe, checkout, run, attempt and runner.
 
-Kit CI selects the all-omitted Product outer proof independently of Tooling (ADR-0024 D5).
-Documentation-only Kit changes skip both; `doc:check` still runs in Root core. The outer proof
-checks discovery and joins synthetic Core, partition and Tooling receipts. The normal Kit join
-still requires the Package coverage receipts.
+Kit CI selects the all-omitted Product proof independently of Tooling (ADR-0024 D5). Docs-only
+changes skip both, not Core. The proof checks discovery and joins synthetic Core, partition and
+Tooling receipts. Two VMs each run two Product Tooling shards in sequence; all four receipts
+are required. The Kit join still requires Package coverage receipts.
 
 ### CI runtime budget
 
-Quality jobs and `ci` request five-minute timeouts; these neither prove the budget nor change Product timeouts. Root `package.json` owns the gate. Never remove controls, lower floors or weaken isolation to meet the budget.
+Quality jobs and `ci` request five-minute timeouts; these do not prove the budget or change
+Product timeouts. Keep all controls, floors and isolation.
 
 The Kit plan refuses over 20 jobs, GitHub Free's organization-wide concurrency limit; Products are exempt. Queueing still counts.
 

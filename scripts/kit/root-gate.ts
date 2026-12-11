@@ -4,12 +4,7 @@ import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 import { lockProvenanceRefusal } from './check-lock-provenance'
 import { loadKitApps } from './lib/kit-apps.ts'
-import {
-  type ReceiptIdentity,
-  readReceipt,
-  validateIdentity,
-  validateResults,
-} from './lib/root-gate-receipt'
+import { type ReceiptIdentity, readReceipt } from './lib/root-gate-receipt'
 import { toolingShardCount } from './lib/tooling-shards.ts'
 import { commandInert } from './lib/workflow-log.ts'
 import { resolveTreeIdentity } from './resolve-tree-identity.ts'
@@ -22,9 +17,16 @@ import {
 } from './root-gate-ci-context'
 import { packCoverage } from './root-gate-coverage'
 import { kitAppPrefixes, productAppWorkspaces } from './root-gate-enrollment'
+import {
+  type CoverageSelection,
+  coverageReceiptName,
+  joinShards,
+  selection,
+  validateReceipt,
+} from './root-gate-join'
 import { mergeParts, partitionProof, runPart } from './root-gate-parts'
 import { bunfigRefusal, gateEnv, gateFlags, recipeTasks, rootGateLaunch } from './root-gate-recipe'
-import { type Outcome, type Result, runTogether, taskEnd } from './root-gate-tasks'
+import { type Outcome, type Result, runFull, runTogether, taskEnd } from './root-gate-tasks'
 import { joinTooling, localTogether, runToolingShard, toolingPlan } from './root-gate-tooling'
 
 const root = resolve(import.meta.dirname, '../..')
@@ -119,10 +121,6 @@ function identity(recipeHash: string, runnerHash: string): ReceiptIdentity {
   return { repository, checkoutSha, runId, runAttempt, recipeHash, runnerHash }
 }
 
-function selection(tasks: string[], group: Group) {
-  return tasks.filter((task) => (task === 'test:coverage') === (group === 'coverage'))
-}
-
 function bindCoverage(tasks: string[], shard?: string) {
   if (!tasks.includes('test:coverage')) return
   if (
@@ -170,24 +168,6 @@ function together(tasks: string[], limit: number) {
   bindCoverage(tasks)
   return runTogether(root, tasks, limit)
 }
-function validateReceipt(
-  receipt: Record<string, unknown>,
-  group: Group,
-  tasks: string[],
-  expected: ReceiptIdentity,
-) {
-  if (receipt.version !== 1 || receipt.group !== group || receipt.complete !== true)
-    fail('invalid receipt status or group')
-  validateIdentity(receipt, expected, 'receipt identity')
-  validateResults(receipt, selection(tasks, group), 'receipt')
-}
-
-function coverageReceiptName(workspace: string): string {
-  if (!/^(apps|packages)\/[A-Za-z0-9._-]+$/.test(workspace) || /\/\.{1,2}$/.test(workspace))
-    fail('invalid coverage shard')
-  return `root-coverage-${workspace.replace('/', '__')}.json`
-}
-
 function listedCoverage(): string[] {
   const env: NodeJS.ProcessEnv = gateEnv({ ...process.env, COVERAGE_LIST_ONLY: '1' })
   delete env.COVERAGE_LIST_PARTS
@@ -204,7 +184,7 @@ function listedCoverage(): string[] {
     },
   )
   if (listed.status !== 0) {
-    if (listed.stderr) process.stderr.write(commandInert(listed.stderr) + '\n')
+    if (listed.stderr) process.stderr.write(`${commandInert(listed.stderr)}\n`)
     fail('cannot list coverage workspaces')
   }
   const output = listed.stdout ?? ''
@@ -230,7 +210,7 @@ function listedPartitions(): Map<string, number> {
     },
   )
   if (result.status !== 0) {
-    if (result.stderr) process.stderr.write(commandInert(result.stderr) + '\n')
+    if (result.stderr) process.stderr.write(`${commandInert(result.stderr)}\n`)
     fail('cannot list coverage partitions')
   }
   const parts = new Map<string, number>()
@@ -267,12 +247,6 @@ function productPathsOnly(paths: string[], apps: Set<string>, base: string): boo
     return owned
   }
   return paths.every((path) => productOwnedPath(path, kitApps, isProductApp))
-}
-
-type CoverageSelection = {
-  workspaces: string[]
-  partitions: Map<string, number>
-  pr: boolean
 }
 
 function coverageSelection(productApps: string[]): CoverageSelection {
@@ -322,46 +296,6 @@ function partitionRun(workspace: string, runnerHash: string, proof: boolean) {
   return proof
     ? partitionProof(workspace, runnerHash)
     : { count: coveragePartitions().get(workspace), runnerHash }
-}
-
-function joinShards(
-  dir: string,
-  entries: string[],
-  shards: string[],
-  tasks: string[],
-  expected: ReceiptIdentity,
-  { workspaces, partitions }: CoverageSelection,
-) {
-  if (!entries.includes('root-core.json') || entries.length !== shards.length + 1) {
-    fail('expected Core plus one receipt per selected coverage workspace')
-  }
-  validateReceipt(readReceipt(join(dir, 'root-core.json'), 'core receipt'), 'core', tasks, expected)
-  const missing = new Set(workspaces)
-  for (const file of shards) {
-    const receipt = readReceipt(join(dir, file), 'coverage shard')
-    const workspace = receipt.shard
-    if (typeof workspace !== 'string' || coverageReceiptName(workspace) !== file)
-      fail('malformed coverage shard')
-    if (!missing.delete(workspace))
-      fail(`coverage receipt does not match the selected workspace bar: ${workspace}`)
-    const partition = receipt.partition as { count?: unknown; blobs?: unknown } | undefined
-    const count = partitions.get(workspace)
-    if (
-      count === undefined
-        ? 'partition' in receipt
-        : partition?.count !== count ||
-          !Array.isArray(partition?.blobs) ||
-          partition.blobs.length !== count ||
-          !partition.blobs.every(
-            (item: unknown) => typeof item === 'string' && /^[a-f0-9]{64}$/.test(item),
-          )
-    )
-      fail('coverage receipt partition mode mismatch')
-    validateReceipt(receipt, 'coverage', tasks, expected)
-  }
-  if (missing.size) {
-    fail(`coverage receipts missing from the selected workspace bar: ${[...missing].join(', ')}`)
-  }
 }
 
 function joinLightPush(
@@ -508,12 +442,11 @@ try {
   } else if (options.length === 1 && options[0] === '--coverage-parts-plan') {
     console.log(JSON.stringify(partsPlan(productApps)))
   } else if (options.length === 0) {
-    // A tooling self-test works on fixtures in a temporary folder, so several run at a time. The
-    // tasks of `validate:full` build and test in the checkout: one at a time.
+    bindCoverage(current.tasks)
     const outcome =
       current.name === 'validate:tooling'
         ? await together(current.tasks, localTogether)
-        : run(current.tasks)
+        : await runFull(root, current.tasks, run)
     if (outcome.code === 0) console.log('root-gate: full Root passed')
     process.exitCode = outcome.code
   } else if (
@@ -559,7 +492,7 @@ try {
     const bound = identity(current.recipeHash, current.runnerHash)
     const tasks = selection(current.tasks, group)
     console.log(`root-gate: partial ${group} execution`)
-    const outcome = run(tasks)
+    const outcome = group === 'core' ? await runFull(root, tasks, run) : run(tasks)
     writeFileSync(
       options[3],
       `${JSON.stringify({

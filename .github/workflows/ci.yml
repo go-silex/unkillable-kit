@@ -290,7 +290,7 @@ jobs:
             kit:tooling-1:1:3:|kit:tooling-2:2:3:|kit:tooling-3:3:3:|product:tooling-1:1:4:|product:tooling-2:2:4:|product:tooling-3:3:4:|product:tooling-4:4:4:) ;;
             "$TREE_ROLE:proof-$PROOF_SHARD:::$PROOF_SHARD")
               case "$OUTER_PROOF_SELECTION:$TREE_ROLE:$PROOF_SHARD" in
-                true:kit:core|true:kit:parts|true:kit:tooling-1|true:kit:tooling-2|true:kit:tooling-3|true:kit:tooling-4) ;;
+                true:kit:core|true:kit:parts|true:kit:tooling-1|true:kit:tooling-2) ;;
                 *) echo 'Invalid outer proof selection' >&2; exit 1 ;;
               esac ;;
             *) echo 'Invalid tooling matrix entry' >&2; exit 1 ;;

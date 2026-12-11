@@ -123,7 +123,7 @@ function seedCredential(sqlite: Database, passwordHash: string) {
   return userId
 }
 
-function sqliteState(db: Database): StateQuery {
+export function sqliteState(db: Database): StateQuery {
   return {
     all: (sql, ...params) =>
       Promise.resolve(db.prepare(sql).all(...params) as Record<string, unknown>[]),
@@ -142,7 +142,7 @@ function readMigrations(appDir: string) {
     .map((name) => readFileSync(join(migrations, name), 'utf8'))
 }
 
-function rejectAdmitShape(db: Database, sql: string, prefix: string) {
+export function rejectAdmitShape(db: Database, sql: string, prefix: string) {
   assert.ok(
     !sql.trim().replace(/;$/, '').includes(';'),
     `${prefix} must be one SQL statement with no internal semicolons`,

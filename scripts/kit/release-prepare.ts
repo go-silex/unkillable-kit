@@ -73,7 +73,6 @@ function output(text: string): void {
 }
 
 type CommandTimeout = { ms: number; message: string }
-
 class InvalidUtf8 extends Error {}
 
 function command(
@@ -110,7 +109,6 @@ function git(args: string[], input?: string, extra?: NodeJS.ProcessEnv): string 
 }
 
 class GrammarError extends Error {}
-
 function grammarError(line: number, rule: string): never {
   throw new GrammarError(`CHANGELOG.md line ${line}: ${rule}`)
 }
@@ -231,7 +229,7 @@ function parseSectionHeading(
   return unreleased
 }
 
-function releaseSection(text: string, component: string): ReleaseSection {
+export function releaseSection(text: string, component: string): ReleaseSection {
   let unreleased: Heading | undefined
   const headings: ReleaseHeading[] = []
   const actions: { start: number; end: number }[] = []
@@ -1443,9 +1441,11 @@ function reconcileSource(
   )
 }
 
-try {
-  main()
-} catch (error) {
-  output(`release-prepare: ${error instanceof Error ? error.message : String(error)}`)
-  process.exitCode = 1
+if (import.meta.main) {
+  try {
+    main()
+  } catch (error) {
+    output(`release-prepare: ${error instanceof Error ? error.message : String(error)}`)
+    process.exitCode = 1
+  }
 }

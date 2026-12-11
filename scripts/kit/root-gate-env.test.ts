@@ -601,6 +601,7 @@ const scannerFiles = [
   'lib/kit-schema-payload.ts',
   'check-tsconfig-orphans.ts',
   'lib/tsconfig-compiler-records.ts',
+  'lib/tsconfig-orphan-inventory.ts',
   'check-lock-ranges.ts',
   'lib/omitted-lock-rows.ts',
   'lib/materialize-tree.ts',
@@ -788,8 +789,9 @@ function scannerParity(
 ) {
   writeTaskRecipe(fixture, task)
   const baseline = runTask(fixture, env)
-  assert.equal(baseline.status, 1, baseline.stderr)
-  assert.match(baseline.stderr, expected)
+  const output = baseline.stdout + baseline.stderr
+  assert.equal(baseline.status, 1, output)
+  assert.match(output, expected)
   for (const change of overrides) {
     assert.deepEqual(
       runTask(fixture, { ...env, ...change }),
@@ -819,11 +821,11 @@ function zeroEditIdentityParity(fixture: string, env: NodeJS.ProcessEnv) {
 
   writeTaskRecipe(fixture, 'zero-edit')
   const local = runTask(fixture, { ...env, ...kitIdentity })
-  assert.equal(local.status, 1, local.stderr)
-  assert.match(local.stderr, product)
+  assert.equal(local.status, 1, local.stdout)
+  assert.match(local.stdout, product)
   const ci = runTask(fixture, { ...env, ...kitIdentity, GITHUB_ACTIONS: 'true' })
-  assert.equal(ci.status, 1, ci.stderr)
-  assert.match(ci.stderr, mismatch)
+  assert.equal(ci.status, 1, ci.stdout)
+  assert.match(ci.stdout, mismatch)
 }
 
 function workspaceScannerParity(fixture: string, env: NodeJS.ProcessEnv, empty: string) {

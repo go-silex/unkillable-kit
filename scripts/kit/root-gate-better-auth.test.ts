@@ -1,6 +1,6 @@
 import { Database } from 'bun:sqlite'
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
+import { type ChildProcess, spawn, spawnSync } from 'node:child_process'
 import {
   copyFileSync,
   cpSync,
@@ -15,9 +15,14 @@ import {
 } from 'node:fs'
 import { availableParallelism, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
+import { createInterface } from 'node:readline'
+import type { Readable } from 'node:stream'
+import { fileURLToPath } from 'node:url'
 import { parseLock } from './deps-guard/lock'
-import { protectedState } from './root-gate-better-auth-state'
-import { gateFlags, recipeTasks, rootGateLaunch } from './root-gate-recipe'
+import { checkedMountedCookies } from './root-gate-better-auth-cookies'
+import { rejectAdmitShape, sqliteState } from './root-gate-better-auth-fixtures'
+import { protectedState, proveAdmission } from './root-gate-better-auth-state'
+import { gateEnv, gateFlags, recipeTasks, rootGateLaunch } from './root-gate-recipe'
 
 const repo = resolve(import.meta.dirname, '../..')
 const app = 'apps/product-fixture'
@@ -115,6 +120,7 @@ type Expectation = {
   prints?: RegExp
   omits?: RegExp
   after?: () => void
+  discovery?: boolean
 }
 /** A Core run's exit status, receipt and output, then the scenario's own follow-up check. */
 function verifyCore(
@@ -122,14 +128,17 @@ function verifyCore(
   status: number,
   output: string,
   { refuses, name, prints, omits, after }: Expectation,
+  receiptExpected: boolean,
 ) {
   const context = name ? `${name}\n${output}` : output
   assert.equal(status, refuses ? 1 : 0, context)
   if (refuses) assert.match(output, refuses, name ?? 'expected core failure')
-  const receipt = JSON.parse(readFileSync(join(root, 'root-core.json'), 'utf8'))
-  assert.deepEqual(receipt.tasks, ['better-auth:check'])
-  assert.equal(receipt.complete, !refuses)
-  rmSync(join(root, 'root-core.json'))
+  if (receiptExpected) {
+    const receipt = JSON.parse(readFileSync(join(root, 'root-core.json'), 'utf8'))
+    assert.deepEqual(receipt.tasks, ['better-auth:check'])
+    assert.equal(receipt.complete, !refuses)
+    rmSync(join(root, 'root-core.json'))
+  }
   if (prints) assert.match(output, prints, context)
   if (omits) assert.doesNotMatch(output, omits, context)
   after?.()
@@ -142,15 +151,52 @@ type Workspace = {
   enroll(): void
   alternateIssuerPackage(): void
   reached(): number
+  close(): Promise<void>
 }
 
 /** A synthetic Product that inherits the Root gate's Better Auth Core. */
 function createWorkspace(roots: string[]): Workspace {
   const root = mkdtempSync(join(tmpdir(), 'product-root-better-auth-'))
-  roots.push(root)
+  const compileCache = mkdtempSync(join(tmpdir(), 'root-better-auth-test-compile-'))
+  roots.push(root, compileCache)
   const modules = join(root, app, 'node_modules')
   const env: NodeJS.ProcessEnv = { ...release }
   let reached = 0
+  let discovery: ChildProcess | undefined
+  let replies: AsyncIterator<string> | undefined
+  let discoveryExit: Promise<void> | undefined
+
+  async function discover() {
+    if (!discovery) {
+      discovery = spawn(
+        process.execPath,
+        [
+          ...gateFlags,
+          '--no-install',
+          fileURLToPath(new URL('./root-gate-better-auth-discovery.test.ts', import.meta.url)),
+        ],
+        { cwd: root, env, stdio: ['pipe', 'inherit', 'inherit', 'pipe'] },
+      )
+      const { promise, resolve: resolveExit, reject } = Promise.withResolvers<void>()
+      discoveryExit = promise
+      discovery.once('error', reject)
+      discovery.once('exit', (code) => {
+        if (code === 0) resolveExit()
+        else reject(new Error(`discovery process exited with status ${code}`))
+      })
+      replies = createInterface({ input: discovery.stdio[3] as Readable })[Symbol.asyncIterator]()
+    }
+    discovery.stdin!.write(`${JSON.stringify({ root, compileCache })}\n`)
+    const reply = await replies!.next()
+    if (reply.done) throw new Error('discovery process closed without a result')
+    return JSON.parse(reply.value) as { count?: number; error?: string }
+  }
+
+  async function close() {
+    if (!discovery) return
+    discovery.stdin!.end()
+    await discoveryExit
+  }
 
   function put(file: string, contents: string) {
     mkdirSync(dirname(join(root, file)), { recursive: true })
@@ -170,36 +216,43 @@ function createWorkspace(roots: string[]): Workspace {
     assert.equal(result.status, 0, output)
     return output.trim()
   }
-  /** One Core run, `validate:full -- --ci-group core`, unless another workspace ran it. */
-  async function core(expected?: RegExp | Expectation) {
-    const run = reached++
-    if (stopped) throw new Stopped()
-    if (claimed.has(run)) return
-    claimed.add(run)
-    const child = Bun.spawn(
-      [
-        process.execPath,
-        'run',
-        'validate:full',
-        '--',
-        '--ci-group',
-        'core',
-        '--receipt',
-        'root-core.json',
-      ],
-      { cwd: root, env, stdout: 'pipe', stderr: 'pipe' },
-    )
+  async function verifyDiscovery(expectation: Expectation) {
+    const result = await discover()
+    if (group === 'resolution' && !result.error) assert.equal(result.count, 0)
+    const output =
+      result.error ?? `better-auth:check: ${result.count} shipping App composition(s) checked`
+    verifyCore(root, result.error ? 1 : 0, output, expectation, false)
+  }
+
+  async function verifyRuntime(expectation: Expectation, direct: boolean) {
+    const args = direct
+      ? [...gateFlags, '--no-install', 'run', 'scripts/kit/root-gate-better-auth.ts']
+      : ['run', 'validate:full', '--', '--ci-group', 'core', '--receipt', 'root-core.json']
+    const child = Bun.spawn([process.execPath, ...args], {
+      cwd: root,
+      env: direct ? gateEnv(env) : env,
+      stdout: 'pipe',
+      stderr: 'pipe',
+    })
     const [stdout, stderr, status] = await Promise.all([
       new Response(child.stdout).text(),
       new Response(child.stderr).text(),
       child.exited,
     ])
-    verifyCore(
-      root,
-      status,
-      `${stdout}${stderr}`,
-      expected instanceof RegExp ? { refuses: expected } : (expected ?? {}),
-    )
+    verifyCore(root, status, `${stdout}${stderr}`, expectation, !direct)
+  }
+
+  /** Replay the case unless another workspace already claimed it. The first runs Root Core. */
+  async function core(expected?: RegExp | Expectation) {
+    const run = reached++
+    if (stopped) throw new Stopped()
+    if (claimed.has(run)) return
+    claimed.add(run)
+    const expectation = expected instanceof RegExp ? { refuses: expected } : (expected ?? {})
+    // Discovery still runs Wrangler's graph. Cookie mutations keep a fresh runtime per case.
+    if (run > 0 && (group === 'resolution' || expectation.discovery))
+      await verifyDiscovery(expectation)
+    else await verifyRuntime(expectation, group === 'cookies' && run > 0)
     verified++
   }
 
@@ -376,7 +429,7 @@ export function fetch(req, env) { return issueAuth(env, env.BETTER_AUTH_URL).han
     'Synthetic Product',
   )
   env.GITHUB_SHA = git('rev-parse', 'HEAD')
-  return { root, put, json, core, enroll, alternateIssuerPackage, reached: () => reached }
+  return { root, put, json, core, enroll, alternateIssuerPackage, reached: () => reached, close }
 }
 
 async function assertProtectedStateSeesSchemaChanges() {
@@ -408,8 +461,9 @@ async function assertProtectedStateSeesSchemaChanges() {
 await assertProtectedStateSeesSchemaChanges()
 
 const roots: string[] = []
+const replicas: Workspace[] = []
 try {
-  const replicas = Array.from({ length: workspaceCount }, () => createWorkspace(roots))
+  replicas.push(...Array.from({ length: workspaceCount }, () => createWorkspace(roots)))
   const results = await Promise.allSettled(
     replicas.map(async (workspace) => {
       try {
@@ -434,6 +488,7 @@ try {
     `product-root-gate: inherited Better Auth Core ${group} fixtures passed (${runs} Core runs, ${replicas.length} workspaces)`,
   )
 } finally {
+  await Promise.all(replicas.map((workspace) => workspace.close()))
   for (const root of roots) rmSync(root, { recursive: true, force: true })
 }
 
@@ -444,37 +499,48 @@ async function enrollmentScenarios({ root, put, json, core, enroll }: Workspace)
     /apps\/product-fixture: shipping Better Auth composition must declare better-auth directly/,
   )
   json(`${app}/package.json`, { ...productManifest, dependencies: { 'better-auth': '*' } })
-  await core(/kitBetterAuth must name the sole shipping createBetterAuth export/)
+  await core({
+    refuses: /kitBetterAuth must name the sole shipping createBetterAuth export/,
+    discovery: true,
+  })
   json(`${app}/package.json`, {
     ...productManifest,
     dependencies: { 'better-auth': '*' },
     kitBetterAuth: 'src/separate.test.ts',
   })
-  await core(
-    /kitBetterAuth must name the sole shipping createBetterAuth export.*src\/better-auth\.ts/,
-  )
+  await core({
+    refuses:
+      /kitBetterAuth must name the sole shipping createBetterAuth export.*src\/better-auth\.ts/,
+    discovery: true,
+  })
   json(`${app}/package.json`, enrolledManifest)
   const unwired = /Wrangler main src\/worker\.ts does not reach a runtime call to createBetterAuth/
-  await core(unwired) // The only call is in an orphan source file.
+  await core({ refuses: unwired, discovery: true }) // The only call is in an orphan source file.
   put(
     `${app}/src/worker.ts`,
     `import { createBetterAuth } from './better-auth'
 export default { fetch: () => new Response(null, { status: 503 }) }
 `,
   )
-  await core(unwired) // The reachable module imports the adapter but does not call it.
+  // The reachable module imports the adapter but does not call it.
+  await core({ refuses: unwired, discovery: true })
   enroll()
   await core({ prints: passed })
 
   put(`${app}/wrangler.toml`, withRelease.replace('directory = "../web/dist"', 'directory = ""'))
-  await core(/wrangler\.toml --env release: assets\.directory must be a non-empty string/)
+  await core({
+    refuses: /wrangler\.toml --env release: assets\.directory must be a non-empty string/,
+    discovery: true,
+  })
   put(
     `${app}/wrangler.toml`,
     withRelease.replace('directory = "../web/dist"', 'directory = "./src/auth-consumer.ts"'),
   )
-  await core(
-    /wrangler\.toml --env release: assets\.directory points to a non-directory path: .*auth-consumer\.ts/,
-  )
+  await core({
+    refuses:
+      /wrangler\.toml --env release: assets\.directory points to a non-directory path: .*auth-consumer\.ts/,
+    discovery: true,
+  })
 
   // Only the default target is needed to prove the disabled-User failures.
   put(`${app}/wrangler.toml`, workerConfig)
@@ -511,10 +577,6 @@ END;
     'CREATE TABLE product_admission (user_id TEXT PRIMARY KEY REFERENCES "user"(id));\n',
   )
   const admit = 'INSERT INTO product_admission (user_id) VALUES (?1);'
-  const insertSession = [
-    'INSERT INTO session (id, expires_at, token, created_at, updated_at, user_id)',
-    "VALUES ('admit-session', 1, 'admit-token', 1, 1, ?)",
-  ].join(' ')
   const rewriteVerification = [
     'CREATE TRIGGER rewrite_protected AFTER INSERT ON product_admission',
     'BEGIN',
@@ -523,49 +585,7 @@ END;
     'END;',
     '',
   ].join('\n')
-  async function admitRefuses(sql: string, refuses: RegExp, name: string) {
-    json(`${app}/package.json`, { ...projectedManifest, kitBetterAuthAdmitUser: sql })
-    await core({ refuses, name })
-  }
-  await admitRefuses(
-    "INSERT INTO product_admission (user_id) VALUES ('fixed')",
-    /kitBetterAuthAdmitUser must be one SQL statement with exactly one bind parameter/,
-    'admit User: zero params',
-  )
-  await admitRefuses(
-    'UPDATE product_admission SET user_id = ? WHERE user_id = ?',
-    /kitBetterAuthAdmitUser must be one SQL statement with exactly one bind parameter/,
-    'admit User: two params',
-  )
-  await admitRefuses(
-    `${admit} SELECT 1;`,
-    /kitBetterAuthAdmitUser must be one SQL statement with no internal semicolons/,
-    'admit User: two statements',
-  )
-  await admitRefuses(
-    "UPDATE user SET name = 'x' WHERE id = ?",
-    /kitBetterAuthAdmitUser must leave Better Auth/,
-    'admit User: changes user',
-  )
-  // scope, not password: the credential-generation trigger would also rewrite the user row.
-  await admitRefuses(
-    "UPDATE account SET scope = 'x' WHERE user_id = ?",
-    /kitBetterAuthAdmitUser must leave Better Auth/,
-    'admit User: changes account',
-  )
-  await admitRefuses(
-    insertSession,
-    /kitBetterAuthAdmitUser must not create a session/,
-    'admit User: inserts a session',
-  )
-  const rewriteMigration = `${app}/migrations/9999_rewrite_verification.sql`
-  put(rewriteMigration, rewriteVerification)
-  await admitRefuses(
-    admit,
-    /kitBetterAuthAdmitUser must leave Better Auth/,
-    'admit User: trigger changes verification',
-  )
-  rmSync(join(root, rewriteMigration))
+  await admissionComparisonScenarios(rewriteVerification)
   put(
     `${app}/migrations/9999_require_admission.sql`,
     `CREATE TRIGGER require_product_admission BEFORE INSERT ON session
@@ -630,65 +650,197 @@ export async function fetch(req, env) {
   await core({ prints: passed, name: 'admit User: correct statement' })
 }
 
-async function cookieScenarios({ put, core, enroll }: Workspace) {
-  enroll()
-
-  const consumer = `${app}/src/auth-consumer.ts`
-  // Test response changes through the shipping sign-in mount, not against a standalone parser.
-  put(`${app}/wrangler.toml`, workerConfig)
-  for (const [name, modify, failure, secure] of [
+async function admissionComparisonScenarios(rewriteVerification: string) {
+  const cases = [
     [
-      'allows unrelated App cookies (including a near-match name and Expires with a comma)',
+      "INSERT INTO product_admission (user_id) VALUES ('fixed')",
+      /kitBetterAuthAdmitUser must be one SQL statement with exactly one bind parameter/,
+      'zero params',
+    ],
+    [
+      'UPDATE product_admission SET user_id = ? WHERE user_id = ?',
+      /kitBetterAuthAdmitUser must be one SQL statement with exactly one bind parameter/,
+      'two params',
+    ],
+    [
+      'INSERT INTO product_admission (user_id) VALUES (?1); SELECT 1;',
+      /kitBetterAuthAdmitUser must be one SQL statement with no internal semicolons/,
+      'two statements',
+    ],
+    [
+      "UPDATE user SET name = 'x' WHERE id = ?",
+      /kitBetterAuthAdmitUser must leave Better Auth/,
+      'changes user',
+    ],
+    [
+      "UPDATE account SET scope = 'x' WHERE user_id = ?",
+      /kitBetterAuthAdmitUser must leave Better Auth/,
+      'changes account',
+    ],
+    [
+      "INSERT INTO session (id, expires_at, token, created_at, updated_at, user_id) VALUES ('admit-session', 1, 'admit-token', 1, 1, ?)",
+      /kitBetterAuthAdmitUser must not create a session/,
+      'inserts session',
+    ],
+    [
+      'INSERT INTO product_admission (user_id) VALUES (?1);',
+      /kitBetterAuthAdmitUser must leave Better Auth/,
+      'trigger changes verification',
+      true,
+    ],
+  ] as const
+  for (const [sql, diagnostic, name, trigger] of cases) {
+    using db = new Database(':memory:')
+    db.exec(
+      [
+        'CREATE TABLE user (id TEXT PRIMARY KEY, name TEXT);',
+        'CREATE TABLE account (id TEXT PRIMARY KEY, user_id TEXT, scope TEXT);',
+        'CREATE TABLE session (id TEXT PRIMARY KEY, expires_at INTEGER, token TEXT, created_at INTEGER, updated_at INTEGER, user_id TEXT);',
+        'CREATE TABLE verification (id TEXT PRIMARY KEY, identifier TEXT, value TEXT, expires_at INTEGER, created_at INTEGER, updated_at INTEGER);',
+        'CREATE TABLE product_admission (user_id TEXT PRIMARY KEY REFERENCES user(id));',
+        "INSERT INTO user VALUES ('u', 'name');",
+        "INSERT INTO account VALUES ('a', 'u', 'original');",
+      ].join('\n'),
+    )
+    if (trigger) db.exec(rewriteVerification)
+    await assert.rejects(
+      async () => {
+        rejectAdmitShape(db, sql, 'kitBetterAuthAdmitUser')
+        await proveAdmission(sqliteState(db), sql, 'u', 'kitBetterAuthAdmitUser')
+      },
+      diagnostic,
+      'admit User: ' + name,
+    )
+  }
+}
+
+function cookieComparisonScenarios() {
+  type CookieCase = {
+    name: string
+    secure?: boolean
+    modify(headers: Headers, original: string[], logical: string): void
+    failure?: RegExp
+    expected?: string
+  }
+  function replace(headers: Headers, fields: string[]) {
+    headers.delete('Set-Cookie')
+    for (const field of fields) headers.append('Set-Cookie', field)
+  }
+  const session = 'better-auth.session_token'
+  const remember = 'better-auth.dont_remember'
+  const cases: CookieCase[] = [
+    {
+      name: 'allows unrelated cookies, a near-match, and Expires with a comma',
+      modify(headers) {
+        headers.append('Set-Cookie', 'app_locale=fr; Expires=Wed, 21 Oct 2037 07:28:00 GMT; Path=/')
+        headers.append('Set-Cookie', `${session}.display=compact; Path=/`)
+      },
+      expected: `${session}=signed; ${remember}=true; app_locale=fr; ${session}.display=compact`,
+    },
+    {
+      name: 'allows reordered attributes and cookies',
+      modify(headers, original) {
+        replace(
+          headers,
+          original
+            .map((field) => {
+              const [pair, ...attrs] = field.split(';')
+              return [pair, ...attrs.reverse()].join(';')
+            })
+            .reverse(),
+        )
+      },
+      expected: `${remember}=true; ${session}=signed`,
+    },
+    {
+      name: 'refuses omission of the non-session issuer cookie',
+      modify(headers, original) {
+        replace(
+          headers,
+          original.filter((field) => !/^(?:__Host-)?better-auth\.dont_remember=/.test(field)),
+        )
+      },
+      failure: /mounted Better Auth omitted an issuer cookie/,
+    },
+    {
+      name: 'refuses a rewritten issuer cookie attribute',
+      modify(headers, original) {
+        replace(headers, [
+          original[0].replace(/;\s*Path=\/(?=;|$)/i, '; Path=/elsewhere'),
+          ...original.slice(1),
+        ])
+      },
+      failure: /mounted Better Auth rewrote an issuer cookie/,
+    },
+    {
+      name: 'refuses a rewritten issuer cookie value',
+      modify(headers, original) {
+        replace(headers, [original[0].replace(/[=][^;]*/, '=rewritten'), ...original.slice(1)])
+      },
+      failure: /mounted Better Auth rewrote an issuer cookie/,
+    },
+    {
+      name: 'refuses a duplicate issuer cookie',
+      modify(headers, original) {
+        headers.append('Set-Cookie', original[0])
+      },
+      failure: /mounted Better Auth duplicated an issuer cookie/,
+    },
+    ...(
+      [
+        ['a prefixed spelling', '__Secure-', '', false],
+        ['an unprefixed spelling', '', '', true],
+        ['an unprefixed chunk', '', '.0', false],
+        ['a prefixed chunk', '__Host-', '.1', false],
+      ] as const
+    ).map(
+      ([name, prefix, suffix, secure]) =>
+        ({
+          name: `refuses ${name} in an issuer cookie family`,
+          secure,
+          modify(headers, _original, logical) {
+            headers.append('Set-Cookie', `${prefix}${logical}${suffix}=other; Path=/`)
+          },
+          failure: /mounted Better Auth added a cookie in an issuer cookie family/,
+        }) as CookieCase,
+    ),
+  ]
+  for (const test of cases) {
+    const prefix = test.secure ? '__Host-' : ''
+    const original = [
+      `${prefix}${session}=signed; Path=/; HttpOnly; SameSite=Lax`,
+      `${prefix}${remember}=true; Path=/; HttpOnly; SameSite=Lax`,
+    ]
+    const headers = new Headers()
+    for (const field of original) headers.append('Set-Cookie', field)
+    test.modify(headers, original, session)
+    const compare = () => checkedMountedCookies(original, headers.getSetCookie())
+    if (test.failure) assert.throws(compare, test.failure, test.name)
+    else assert.equal(compare(), test.expected, test.name)
+  }
+}
+
+async function cookieScenarios({ put, core, enroll }: Workspace) {
+  cookieComparisonScenarios()
+  enroll()
+  put(`${app}/wrangler.toml`, workerConfig)
+  for (const [name, modify, failure] of [
+    [
+      'allows unrelated App cookies through the mounted issuer',
       `mounted.headers.append('Set-Cookie', 'app_locale=fr; Expires=Wed, 21 Oct 2037 07:28:00 GMT; Path=/')
        mounted.headers.append('Set-Cookie', name + '.display=compact; Path=/')`,
     ],
     [
-      'allows reordering issuer attributes without changing their meaning',
-      `replaceCookies(original.map((field) => {
-         const [pair, ...attrs] = field.split(';')
-         return [pair, ...attrs.reverse()].join(';')
-       }).reverse())`,
-    ],
-    [
-      'refuses removal of a non-session issuer cookie while keeping the session cookie',
-      `replaceCookies(original.filter((field) => !/^(?:__Host-)?better-auth\\.dont_remember=/.test(field)))`,
-      /mounted Better Auth omitted an issuer cookie/,
-    ],
-    [
-      'refuses rewriting an issuer cookie attribute while retaining its name and value',
+      'refuses a rewritten issuer cookie attribute through the mounted issuer',
       `replaceCookies([original[0].replace(/;\\s*Path=\\/(?=;|$)/i, '; Path=/elsewhere'), ...original.slice(1)])`,
       /mounted Better Auth rewrote an issuer cookie/,
     ],
-    [
-      'refuses rewriting an issuer cookie value',
-      `replaceCookies([original[0].replace(/=[^;]*/, '=rewritten'), ...original.slice(1)])`,
-      /mounted Better Auth rewrote an issuer cookie/,
-    ],
-    [
-      'refuses duplicating an issuer cookie',
-      `mounted.headers.append('Set-Cookie', original[0])`,
-      /mounted Better Auth duplicated an issuer cookie/,
-    ],
-    ...[
-      ['a prefixed spelling', `"__Secure-" + logical`],
-      ['an unprefixed spelling', 'logical', true],
-      ['an unprefixed chunk', 'logical + ".0"'],
-      ['a prefixed chunk', '"__Host-" + logical + ".1"'],
-    ].map(
-      ([kind, alias, secure]) =>
-        [
-          `refuses ${kind} in an issuer cookie family`,
-          `mounted.headers.append('Set-Cookie', ${alias} + '=other; Path=/')`,
-          /mounted Better Auth added a cookie in an issuer cookie family/,
-          secure,
-        ] as const,
-    ),
   ] as const) {
     put(
-      consumer,
+      `${app}/src/auth-consumer.ts`,
       `import { createBetterAuth as issueAuth } from './better-auth'
 export async function fetch(req, env) {
-  const auth = issueAuth({ ...env, ENVIRONMENT: ${JSON.stringify(secure ? 'production' : '')} }, env.BETTER_AUTH_URL)
+  const auth = issueAuth({ ...env, ENVIRONMENT: '' }, env.BETTER_AUTH_URL)
   req = new Request(req, { body: JSON.stringify({ ...await req.json(), rememberMe: false }) })
   const response = await auth.handler(req)
   const original = response.headers.getSetCookie()
@@ -699,7 +851,6 @@ export async function fetch(req, env) {
     for (const field of fields) mounted.headers.append('Set-Cookie', field)
   }
   const name = original[0].slice(0, original[0].indexOf('='))
-  const logical = name.replace(/^__(?:Secure|Host)-/, '')
   ${modify}
   return mounted
 }
@@ -883,6 +1034,7 @@ export default { fetch(req, env) {
     await core({
       refuses: diagnostic,
       name: `refuses invalid non-issuer declarations: ${entries.join(', ')}`,
+      discovery: true,
     })
   }
 

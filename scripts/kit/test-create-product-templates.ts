@@ -12,6 +12,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
+import { materializeProductTemplates } from './create-product-templates'
 import { readUtf8 } from './lib/create-product-process'
 import { createGateLaunch } from './lib/gate-launch'
 import { lifecycleFixtures } from './lib/lifecycle-self-test'
@@ -139,15 +140,13 @@ printf '%s %s\n' "\${PWD##*/}" "$*" >> "$TRACE"
     ]) {
       suite.test(`generated validation (web=${web}, mcp=${mcp})`, () => {
         seed(web)
-        const generated = run(
-          process.execPath,
-          [...generator, 'fixture', String(web), String(mcp)],
-          {
-            cwd: fixture,
-            env,
-          },
-        )
-        assert.equal(generated.code, 0, generated.stderr)
+        const previous = process.cwd()
+        try {
+          process.chdir(fixture)
+          materializeProductTemplates('fixture', Boolean(web), Boolean(mcp))
+        } finally {
+          process.chdir(previous)
+        }
         let script = 'scripts/product/validate.sh'
         if (mcp && !web) {
           const appLocal = 'apps/fixture-api/scripts/kit/product-validate.sh'

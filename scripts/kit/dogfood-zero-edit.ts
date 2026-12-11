@@ -42,7 +42,7 @@ async function chain(f: Fixture, source: string, work: string, label: string) {
   const kitTip = await f.git(kit, 'rev-parse', 'HEAD')
   requireCase(kitTip === wantHead, `kit seed HEAD mismatch (want ${wantHead}, got ${kitTip})`)
 
-  await f.git('.', 'clone', `file://${kit}`, mirror)
+  await f.git('.', 'clone', '--shared', kit, mirror)
   await f.git(mirror, 'remote', 'set-url', 'origin', `https://github.com/${mirrorIdentity}.git`)
   write(mirror, 'config/product/mirror-stamp.json', '{"version":1,"chain":"mirror"}\n')
   appendFileSync(join(mirror, 'package.json'), '\n')
@@ -50,7 +50,7 @@ async function chain(f: Fixture, source: string, work: string, label: string) {
   await f.git(mirror, 'commit', '-q', '-m', 'chore: mirror stamp for dogfood chain')
   const mirrorTip = await f.git(mirror, 'rev-parse', 'HEAD')
 
-  await f.git('.', 'clone', `file://${mirror}`, product)
+  await f.git('.', 'clone', '--shared', mirror, product)
   await f.git(product, 'remote', 'rename', 'origin', 'kit-origin')
   await f.git(product, 'remote', 'add', 'origin', `https://github.com/${productIdentity}.git`)
   await f.git(product, 'remote', 'add', 'upstream', `file://${mirror}`)
@@ -181,7 +181,7 @@ async function selfSim(f: Fixture, tmp: string) {
 
   console.log('== dogfood: detached-HEAD source probe ==')
   const detached = join(tmp, 'detached-src')
-  await f.git('.', 'clone', '--no-checkout', `file://${source}`, detached)
+  await f.git('.', 'clone', '--shared', '--no-checkout', source, detached)
   await f.git(detached, 'checkout', '-q', '--detach', head)
   requireCase(
     !(await f.git(detached, 'branch', '--show-current')),

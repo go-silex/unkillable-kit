@@ -25,8 +25,11 @@ import { declareOmission } from './lib/omission-fixture'
 import { resolveTreeIdentity } from './resolve-tree-identity.ts'
 import { weightsFromBlobs } from './root-gate-coverage-measure.ts'
 import { DEFAULT_WEIGHT, weightedParts } from './root-gate-coverage-weights.ts'
+import { joinShards } from './root-gate-join'
+import { stageParts } from './root-gate-parts'
 import { gateEnv, gateFlags, recipeTasks, rootGateLaunch } from './root-gate-recipe'
 import {
+  joinTooling,
   localTogether,
   together,
   toolingSeconds,
@@ -105,9 +108,13 @@ function mostAtOnce(effects: string) {
 // NOISE prints that many bytes, AWAIT holds a task until a file contains every text given
 // ({"<task>": ["<file>", "<text>", …]}, exit 98 after 30 s), HOLD keeps every task open that
 // many milliseconds and records its end.
-const fixtureTask = `import { appendFileSync, existsSync, readFileSync, writeSync } from 'node:fs'
+const fixtureTask = `import { appendFileSync, existsSync, readFileSync, writeFileSync, writeSync } from 'node:fs'
 const task = process.argv[2]
 appendFileSync('effects.txt', task + '\\n')
+if (process.env.ROOT_FIXTURE_CAPTURE) writeFileSync('env-' + task, JSON.stringify({
+  optionalLocks: process.env.GIT_OPTIONAL_LOCKS,
+  noLazyFetch: process.env.GIT_NO_LAZY_FETCH,
+}))
 if (process.env.ROOT_FIXTURE_PROGRESS) writeSync(1, 'progress:' + task)
 if (process.env.ROOT_FIXTURE_NOISE) writeSync(1, 'x'.repeat(Number(process.env.ROOT_FIXTURE_NOISE)))
 const [file, ...texts] = JSON.parse(process.env.ROOT_FIXTURE_AWAIT ?? '{}')[task] ?? []
@@ -666,6 +673,103 @@ function fullAndPlan() {
   })
 }
 
+function coreBatches() {
+  withFixture('bun run task.ts test:coverage', (fixture, env) => {
+    const manifestPath = join(fixture, 'package.json')
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
+    const core = ['lint', 'banlist', 'lock-ranges:check', 'env:check', 'quality-gates:check']
+    manifest.scripts['validate:full'] =
+      `${rootGateLaunch} ${core.slice(0, 3).join(' ')} test:coverage ${core.slice(3).join(' ')}`
+    for (const task of core) manifest.scripts[task] = `bun run task.ts ${task}`
+    writeFileSync(manifestPath, JSON.stringify(manifest))
+    const effects = join(fixture, 'effects.txt')
+    const receipt = join(fixture, 'root-core.json')
+    const output = join(fixture, 'core.out')
+    env.ROOT_FIXTURE_HOLD = '100'
+    env.ROOT_FIXTURE_CAPTURE = '1'
+    env.ROOT_FIXTURE_AWAIT = JSON.stringify({
+      lint: ['effects.txt', 'banlist\n'],
+      banlist: ['effects.txt', 'lint\n'],
+      'env:check': ['effects.txt', 'quality-gates:check\n'],
+      'quality-gates:check': ['effects.txt', 'env:check\n'],
+    })
+    const run = (options: string[]) => {
+      const stdout = openSync(output, 'w')
+      try {
+        return spawnSync(process.execPath, ['run', 'validate:full', '--', ...options], {
+          cwd: fixture,
+          env,
+          stdio: ['ignore', stdout, 'pipe'],
+          encoding: 'utf8',
+        })
+      } finally {
+        closeSync(stdout)
+      }
+    }
+    const passed = run(['--ci-group', 'core', '--receipt', receipt])
+    assert.equal(passed.status, 0, passed.stderr)
+    const events = readFileSync(effects, 'utf8').trimEnd().split('\n')
+    assert.equal(mostAtOnce(`${events.join('\n')}\n`), 2)
+    for (const task of ['lint', 'banlist', 'env:check', 'quality-gates:check']) {
+      assert.ok(events.indexOf(`end:${task}`) < events.indexOf('lock-ranges:check'))
+      assert.deepEqual(JSON.parse(readFileSync(join(fixture, `env-${task}`), 'utf8')), {
+        optionalLocks: '0',
+        noLazyFetch: '1',
+      })
+    }
+    assert.deepEqual(JSON.parse(readFileSync(join(fixture, 'env-lock-ranges:check'), 'utf8')), {})
+    const complete = JSON.parse(readFileSync(receipt, 'utf8'))
+    assert.equal(complete.complete, true)
+    assert.deepEqual(complete.tasks, core)
+    assert.deepEqual(
+      complete.results,
+      core.map((task) => ({ task, exitCode: 0 })),
+    )
+    assertTimings(
+      readFileSync(output, 'utf8'),
+      ['lint', 'banlist', 'env:check', 'quality-gates:check', 'lock-ranges:check'].map((task) => ({
+        task,
+        status: 'passed',
+        exitCode: 0,
+      })),
+    )
+
+    rmSync(effects)
+    env.COVERAGE_ONLY = 'apps/example-api'
+    const refused = run([])
+    assert.notEqual(refused.status, 0)
+    assert.equal(existsSync(effects), false, 'coverage refusal precedes every Core task')
+    delete env.COVERAGE_ONLY
+
+    env.ROOT_FIXTURE_FAIL = 'lint'
+    delete env.ROOT_FIXTURE_HOLD
+    env.ROOT_FIXTURE_AWAIT = JSON.stringify({ banlist: ['core.out', '"task":"lint"'] })
+    rmSync(receipt)
+    for (const options of [['--ci-group', 'core', '--receipt', receipt], []]) {
+      const failed = run(options)
+      assert.equal(failed.status, 17, failed.stderr)
+      assert.deepEqual(readFileSync(effects, 'utf8').trimEnd().split('\n').sort(), [
+        'banlist',
+        'lint',
+      ])
+      assertTimings(readFileSync(output, 'utf8'), [
+        { task: 'lint', status: 'failed', exitCode: 17 },
+        { task: 'banlist', status: 'passed', exitCode: 0 },
+      ])
+      if (options.length) {
+        const partial = JSON.parse(readFileSync(receipt, 'utf8'))
+        assert.equal(partial.complete, false)
+        assert.deepEqual(partial.tasks, core)
+        assert.deepEqual(partial.results, [
+          { task: 'lint', exitCode: 17 },
+          { task: 'banlist', exitCode: 0 },
+        ])
+      }
+      rmSync(effects)
+    }
+  })
+}
+
 function toolingAndPlan() {
   withFixture('bun run task.ts test:coverage', (fixture, env) => {
     const invoke = (...args: string[]) =>
@@ -1131,6 +1235,10 @@ function toolingShards() {
     )
     assert.notEqual(invoke('--ci-tooling-shard', '1/4', '--receipt', paths[0]).status, 0)
     const original = readFileSync(paths[0], 'utf8')
+    const { repository, checkoutSha, runId, runAttempt, recipeHash, runnerHash } = receipts[0]
+    const identity = { repository, checkoutSha, runId, runAttempt, recipeHash, runnerHash }
+    const joinDirect = () => joinTooling(directory, 'success', tasks, identity, 4)
+    joinDirect()
     for (const mutation of [
       { checkoutSha: '0'.repeat(40) },
       { repository: 'other/repo' },
@@ -1150,24 +1258,24 @@ function toolingShards() {
       { tasks: [...receipts[0].tasks].reverse() },
     ]) {
       writeFileSync(paths[0], JSON.stringify({ ...receipts[0], ...mutation }))
-      assert.notEqual(joinReceipts().status, 0, JSON.stringify(mutation))
+      assert.throws(joinDirect, /./, JSON.stringify(mutation))
     }
     writeFileSync(paths[0], original)
     const extra = join(directory, 'extra')
     mkdirSync(extra)
-    assert.notEqual(joinReceipts().status, 0)
+    assert.throws(joinDirect)
     rmSync(extra, { recursive: true })
     const duplicate = join(directory, 'tooling-12345-1-1', 'duplicate.json')
     copyFileSync(paths[0], duplicate)
-    assert.notEqual(joinReceipts().status, 0)
+    assert.throws(joinDirect)
     rmSync(duplicate)
     rmSync(paths[0])
-    assert.notEqual(joinReceipts().status, 0)
+    assert.throws(joinDirect)
     // Which task ran beside the failing one depends on timing; toolingShardOverlap pins the results.
     env.ROOT_FIXTURE_FAIL = tasks[4]
     assert.notEqual(invoke('--ci-tooling-shard', '1/4', '--receipt', paths[0]).status, 0)
     assert.equal(JSON.parse(readFileSync(paths[0], 'utf8')).complete, false)
-    assert.notEqual(joinReceipts().status, 0)
+    assert.throws(joinDirect)
     delete env.ROOT_FIXTURE_FAIL
     rmSync(paths[0])
     tasks.push('tooling:new')
@@ -1641,7 +1749,7 @@ function toolingDurations() {
   assert.equal(shardWallSeconds(['long:1', 'short:1'], wideSeconds), 100)
   assert.equal(shardWallSeconds(['long:1', 'long:2', 'long:3'], wideSeconds), 150)
 
-  // The three-shard Kit recipe is fully measured. With its durations read `together` at a time,
+  // The three-shard Kit recipe has a weight for every task. With two running at a time,
   // the estimated wall time of its slowest shard and the job's own steps (checkout, install:
   // median 15 s, at most 88 s over the runs measured for go-silex/unkillable-kit#586) stay within five minutes:
   // 210 + 88 <= 300. The job timeout is eight minutes because Product-mode shards run longer
@@ -1775,6 +1883,27 @@ function joinAdmission() {
     )
     const originalCore = readFileSync(corePath, 'utf8')
     const originalCoverage = readFileSync(coveragePath, 'utf8')
+    const { repository, checkoutSha, runId, runAttempt, recipeHash, runnerHash } =
+      JSON.parse(originalCore)
+    const identity = { repository, checkoutSha, runId, runAttempt, recipeHash, runnerHash }
+    const selected = {
+      workspaces: ['apps/example-api'],
+      partitions: new Map([['apps/example-api', 2]]),
+      pr: false,
+    }
+    const directJoin = () => {
+      const entries = readdirSync(dir).filter((entry) => !entry.startsWith('.'))
+      const shards = entries.filter((entry) => /^root-coverage-.+\.json$/.test(entry))
+      joinShards(
+        dir,
+        entries,
+        shards,
+        ['core:first', 'test:coverage', 'core:last', 'core:tail'],
+        identity,
+        selected,
+      )
+    }
+    directJoin()
     const restore = () => {
       writeFileSync(corePath, originalCore)
       writeFileSync(coveragePath, originalCoverage)
@@ -1831,7 +1960,7 @@ function joinAdmission() {
       coverage[field] = value
       writeFileSync(corePath, JSON.stringify(core))
       writeFileSync(coveragePath, JSON.stringify(coverage))
-      refused(`same foreign ${field}`)
+      assert.throws(directJoin, /./, `same foreign ${field}`)
       restore()
     }
     const defects: [string, (receipt: FixtureReceipt) => void][] = [
@@ -1900,19 +2029,19 @@ function joinAdmission() {
       const core: FixtureReceipt = JSON.parse(originalCore)
       mutate(core)
       writeFileSync(corePath, JSON.stringify(core))
-      refused(label)
+      assert.throws(directJoin, /./, label)
       restore()
     }
     writeFileSync(join(dir, 'extra.json'), '{}')
-    refused('extra receipt')
+    assert.throws(directJoin, /./, 'extra receipt')
     rmSync(join(dir, 'extra.json'))
     writeFileSync(corePath, '{')
-    refused('malformed receipt')
+    assert.throws(directJoin, /./, 'malformed receipt')
     rmSync(corePath)
     const target = join(fixture, 'linked-core.json')
     writeFileSync(target, originalCore)
     symlinkSync(target, corePath)
-    refused('symlink receipt')
+    assert.throws(directJoin, /./, 'symlink receipt')
     rmSync(corePath)
     restore()
     requireSuccess(joinResult())
@@ -2579,15 +2708,26 @@ fi
     }
     assertSplitDiagnostics()
     writeFileSync(wrapper, originalWrapper)
-    const refuseBeforeNative = (label: string) => {
-      rmSync(calls, { force: true })
-      const result = merge()
-      assert.notEqual(result.status, 0, label)
-      assert.equal(existsSync(calls), false, `${label} ran native Vitest`)
-      assert.equal(existsSync(receipt), false)
-    }
     const file = join(part(1), 'part-1-2.json')
     const original = readFileSync(file, 'utf8')
+    const { repository, checkoutSha, runId, runAttempt, recipeHash, runnerHash } =
+      JSON.parse(original)
+    const bound = { repository, checkoutSha, runId, runAttempt, recipeHash, runnerHash }
+    const refuseBeforeNative = (label: string) => {
+      rmSync(calls, { force: true })
+      const stage = mkdtempSync(join(fixture, 'admission-'))
+      try {
+        assert.throws(
+          () => stageParts(fixture, 'apps/example-api', 2, raw, bound, stage),
+          /./,
+          label,
+        )
+        assert.equal(existsSync(calls), false, `${label} ran native Vitest`)
+        assert.equal(existsSync(receipt), false)
+      } finally {
+        rmSync(stage, { recursive: true, force: true })
+      }
+    }
     function assertArtifactAdmission() {
       for (const [key, value] of Object.entries({
         version: 2,
@@ -2620,7 +2760,11 @@ fi
       const helper = join(fixture, 'scripts/kit/root-gate-parts.ts')
       const helperOriginal = readFileSync(helper, 'utf8')
       writeFileSync(helper, `${helperOriginal}\n// changed runner fixture\n`)
-      refuseBeforeNative('runner helper changed after part production')
+      rmSync(calls, { force: true })
+      const changedRunner = merge()
+      assert.notEqual(changedRunner.status, 0, 'runner helper changed after part production')
+      assert.equal(existsSync(calls), false, 'changed runner ran native Vitest')
+      assert.equal(existsSync(receipt), false)
       writeFileSync(helper, helperOriginal)
     }
     assertArtifactAdmission()
@@ -2654,7 +2798,8 @@ fi
     cpSync(part(2), extra, { recursive: true })
     refuseBeforeNative('extra artifact')
     rmSync(extra, { recursive: true })
-    rmSync(part(2), { recursive: true })
+    const passingSecond = join(fixture, 'passing-part-2')
+    renameSync(part(2), passingSecond)
     refuseBeforeNative('missing part')
     assert.equal(existsSync(receipt), false)
     cpSync(part(1), part(2), { recursive: true })
@@ -2668,18 +2813,23 @@ fi
     writeFileSync(join(part(2), 'part-2-2.json'), JSON.stringify(second))
     assert.notEqual(merge().status, 0, 'duplicate replay must not hide an omitted file')
     assert.equal(existsSync(receipt), false)
-    rmSync(part(1), { recursive: true })
     rmSync(part(2), { recursive: true })
-    writeFileSync(join(app, 'src/uncovered.ts'), 'export function uncovered() { return 42 }\n')
-    for (const i of [1, 2])
-      requireSuccess(invoke('--ci-coverage-part', 'apps/example-api', `${i}/2`, '--raw', part(i)))
-    assert.notEqual(merge().status, 0, 'full merged coverage must enforce original floors')
-    assert.equal(existsSync(receipt), false)
-    rmSync(join(app, 'src/uncovered.ts'))
-    for (const i of [1, 2]) {
-      rmSync(part(i), { recursive: true })
-      requireSuccess(invoke('--ci-coverage-part', 'apps/example-api', `${i}/2`, '--raw', part(i)))
+    renameSync(passingSecond, part(2))
+    function assertCoverageFloors() {
+      const passing = (i: number) => join(fixture, `passing-part-${i}`)
+      for (const i of [1, 2]) renameSync(part(i), passing(i))
+      writeFileSync(join(app, 'src/uncovered.ts'), 'export function uncovered() { return 42 }\n')
+      for (const i of [1, 2])
+        requireSuccess(invoke('--ci-coverage-part', 'apps/example-api', `${i}/2`, '--raw', part(i)))
+      assert.notEqual(merge().status, 0, 'full merged coverage must enforce original floors')
+      assert.equal(existsSync(receipt), false)
+      rmSync(join(app, 'src/uncovered.ts'))
+      for (const i of [1, 2]) {
+        rmSync(part(i), { recursive: true })
+        renameSync(passing(i), part(i))
+      }
     }
+    assertCoverageFloors()
     const testPath = join(app, 'src/one.test.ts')
     const goodTest = readFileSync(testPath, 'utf8')
     function assertReplayFloors(summaryPath: string, label: string) {
@@ -2809,6 +2959,7 @@ coverageShard()
 liveCoverageShardJoin()
 consumerCoverageShardJoin()
 fullAndPlan()
+coreBatches()
 toolingAndPlan()
 hermeticRunner()
 hermeticFullLane()

@@ -25,6 +25,7 @@ import {
   writeInheritance,
   zonesFile,
 } from './dogfood-fixture'
+import { rosterPrefixCases } from './dogfood-roster-cases'
 import { OMISSION_FILE } from './kit-apps'
 import { renderProductDependabot } from './product-dependabot'
 import { run } from './self-test'
@@ -98,7 +99,6 @@ export async function inventoryCases(f: Fixture, work: string) {
     fail.out,
   )
   console.log('dogfood workflow inventory: rogue.yml + rogue.yaml unlisted → fail')
-
   const docs = join(work, 'docs-inventory')
   mkdirSync(docs)
   await f.git(docs, 'init', '-q')
@@ -124,10 +124,8 @@ export async function inventoryCases(f: Fixture, work: string) {
     'docs/other/README.md',
     protectedOnly,
   ]
-  for (const path of strays) {
-    write(docs, path, '# stray\n')
-    await f.git(docs, 'add', '-N', '--', path)
-  }
+  for (const path of strays) write(docs, path, '# stray\n')
+  await f.git(docs, 'add', '-N', '--', ...strays)
   const failed = await f.zero(docs, kitIdentity)
   requireCase(failed.code !== 0, 'stray docs paths must fail the inventory gate', failed.out)
   const lines = failed.out.split('\n')
@@ -157,23 +155,7 @@ export async function inventoryCases(f: Fixture, work: string) {
     unprotected.out,
   )
   console.log('dogfood docs inventory: unprotected tool-mandated path → config error')
-  for (const narrowed of ['apps/example-api/src/', 'apps/', './apps/example-api/']) {
-    copy(docs, zonesFile)
-    mutateZones(docs, (policy) => {
-      policy.protected_prefixes = policy.protected_prefixes.map((entry) =>
-        entry === 'apps/example-api/' ? narrowed : entry,
-      )
-    })
-    const invalid = await f.zero(docs, kitIdentity)
-    requireCase(
-      invalid.code !== 0 &&
-        invalid.out.includes(
-          `protected_prefixes apps entry must be exactly apps/<name>/: ${narrowed}`,
-        ),
-      `protected_prefixes entry ${narrowed} must be a config error`,
-      invalid.out,
-    )
-  }
+  await rosterPrefixCases(f, docs)
   console.log(
     'dogfood docs inventory: narrowed / bare / dot-prefixed apps protected_prefixes entry → config error',
   )
@@ -186,7 +168,6 @@ export async function inventoryCases(f: Fixture, work: string) {
     badEligibility.out,
   )
 }
-
 export async function omissionCases(f: Fixture, tree: string) {
   const omitted = 'apps/starter-web'
   const inherited = `${omitted}/inherited.ts`
@@ -373,7 +354,6 @@ export async function omissionCases(f: Fixture, tree: string) {
     'HEAD, the index and the worktree must hold one declaration',
   )
 }
-
 export async function stackCases(f: Fixture, work: string) {
   const tree = join(work, 'stack-ownership')
   mkdirSync(tree)
@@ -440,7 +420,6 @@ export async function stackCases(f: Fixture, work: string) {
   )
   console.log('dogfood stack contract: filled product → pass; new never → fail')
 }
-
 export async function baseLineage(f: Fixture, work: string) {
   const kit = join(work, 'kit')
   const mirror = join(work, 'mirror')
@@ -530,9 +509,10 @@ export async function baseLineage(f: Fixture, work: string) {
   await f.git('.', 'clone', '-q', '--depth', '3', `file://${product}`, shallow)
   await f.assertZero('shallow clone: lineage unverifiable → refused', shallow, 1, 'shallow clone')
 }
-
 export async function nonAsciiCases(f: Fixture, work: string) {
   if (process.platform === 'linux') await zeroEditByteInputs(f, work)
+  const seed = join(work, 'seed')
+  await f.seedKit(seed)
   const cases = [
     ['clean', '', 'clean product mode with core.quotePath=true → accepted'],
     ['product-owned', 'apps/acme-web/équipe.ts', 'product-owned non-ASCII path → accepted'],
@@ -563,9 +543,8 @@ export async function nonAsciiCases(f: Fixture, work: string) {
     ],
   ]
   for (const [name, path, label] of cases)
-    await nonAsciiCase(f, join(work, name), name, path, label)
+    await nonAsciiCase(f, seed, join(work, name), name, path, label)
 }
-
 async function zeroEditRootPaths(
   f: Fixture,
   work: string,
@@ -698,7 +677,6 @@ async function zeroEditRootPaths(
   )
   console.log('dogfood zero-edit root: zones targets must agree; the sentinel stays literal')
 }
-
 async function zeroEditByteInputs(f: Fixture, work: string) {
   const tree = join(work, 'root-\uFFFD')
   mkdirSync(tree, { recursive: true })
@@ -943,9 +921,15 @@ export PATH="$PWD/git-$bad:$ZERO_TEST_GIT_SHIM:$PATH"`,
   }
   console.log('dogfood zero-edit byte inputs: a raw PATH miss cannot reach child Git or renderer')
 }
-
-async function nonAsciiCase(f: Fixture, tree: string, name: string, path: string, label: string) {
-  await f.seedKit(tree)
+async function nonAsciiCase(
+  f: Fixture,
+  seed: string,
+  tree: string,
+  name: string,
+  path: string,
+  label: string,
+) {
+  await f.git('.', 'clone', '-q', `file://${seed}`, tree)
   await f.git(tree, 'config', 'core.quotePath', 'true')
   if (name.endsWith('-edit')) {
     write(tree, path, 'export const inherited = true\n')
@@ -974,7 +958,6 @@ async function nonAsciiCase(f: Fixture, tree: string, name: string, path: string
     allowed ? 'OK (product mode' : `FORBIDDEN ${path}`,
   )
 }
-
 export async function exceptionExpiry(f: Fixture, tree: string) {
   const [d30, d60, d120] = [dayIn(30), dayIn(60), dayIn(120)]
   await f.seedKit(tree)

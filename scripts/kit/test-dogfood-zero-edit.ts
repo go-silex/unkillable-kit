@@ -9,6 +9,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { join } from 'node:path'
+import { dogfoodOperandCases } from './lib/dogfood-operand-cases'
 import { hermeticGitEnv } from './lib/hermetic-git'
 import { createSuite, run, tempDir } from './lib/self-test'
 
@@ -77,36 +78,7 @@ try {
   })
 
   await suite.test('live Product refuses ambiguous cd operands before running gates', () => {
-    const search = join(tmp, 'search')
-    mkdirSync(join(search, 'live'), { recursive: true })
-    symlinkSync(tree, join(tmp, '-'))
-    const inspect = (args: string[], cdpath: string) =>
-      run(process.execPath, [...entry, ...args], {
-        cwd: tmp,
-        env: { ...fixtureEnv, CDPATH: cdpath, OLDPWD: tree },
-        mergeOutput: true,
-      })
-    for (const mode of [[], ['--generated-product']]) {
-      const ambiguous = inspect([...mode, 'live'], search)
-      assert.equal(ambiguous.code, 1, ambiguous.stdout)
-      assert.equal(
-        ambiguous.stdout.trimEnd(),
-        'ambiguous under CDPATH: live; use ./live or an absolute path',
-      )
-      const dash = inspect([...mode, '-'], '')
-      assert.equal(dash.code, 1, dash.stdout)
-      assert.equal(dash.stdout.trimEnd(), 'ambiguous operand -; use ./- or an absolute path')
-    }
-    for (const [operand, cdpath] of [
-      ['live', ''],
-      ['./live', search],
-      [tree, search],
-      ['./-', search],
-    ] as const) {
-      const explicit = inspect(['--generated-product', operand], cdpath)
-      assert.equal(explicit.code, 0, explicit.stdout)
-      assert.match(explicit.stdout, /dogfood product: OK/)
-    }
+    dogfoodOperandCases(tmp, tree, fixtureEnv, entry)
   })
 
   await suite.test('relative generated Product follows the logical cwd through a symlink', () => {

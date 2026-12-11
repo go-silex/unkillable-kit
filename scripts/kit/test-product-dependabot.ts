@@ -53,7 +53,6 @@ await lifecycleFixtures(
     let repo = main
     const expiry = new Date()
     expiry.setUTCDate(expiry.getUTCDate() + 30)
-
     function write(path: string, data: string | Uint8Array) {
       mkdirSync(dirname(join(repo, path)), { recursive: true })
       writeFileSync(join(repo, path), data)
@@ -80,9 +79,7 @@ await lifecycleFixtures(
         message,
       )
     }
-    function identity(githubRepository?: string) {
-      return { ...env, GITHUB_REPOSITORY: githubRepository }
-    }
+    const identity = (repository?: string) => ({ ...env, GITHUB_REPOSITORY: repository })
     function check(githubRepository: string | null = product, ...args: string[]) {
       return run('bun', [...flags, checker, ...args], {
         cwd: repo,
@@ -153,7 +150,6 @@ await lifecycleFixtures(
         })}\n`,
       )
     }
-
     suite.test(
       'tracked Kit workspaces use only supported workspace patterns and dependency specs',
       () => {
@@ -162,7 +158,6 @@ await lifecycleFixtures(
         assert.ok(indexedKitRegistryDependencyNames(root, JSON.parse(indexedPolicy.stdout)).length)
       },
     )
-
     copyTree(repo, [
       checker,
       shim,
@@ -286,7 +281,6 @@ await lifecycleFixtures(
         assert.match(generated, /dependency-name: "omitted-only"/)
         assert.doesNotMatch(generated, /"\/apps\/starter-web"/)
         pass(check())
-
         write(
           omittedManifest,
           '{"name":"@kit/starter-web","dependencies":{"omitted-only":"2.0.0"}}\n',
@@ -303,7 +297,6 @@ await lifecycleFixtures(
           assert.match(result.stdout, /starter-web: declared omitted but present/)
         }
         rmSync(join(repo, omittedManifest))
-
         git('rm', '-q', '--', 'apps/example-web/package.json')
         for (const result of [preflight(), generate(), check()]) {
           fail(result)
@@ -447,31 +440,37 @@ await lifecycleFixtures(
       'v2-tool.tgz',
       '2026-release.TAR.GZ',
     ]
-    for (const [i, spec] of refusedSpecs.entries()) {
-      suite.test(`unsupported dependency spec fails closed (${spec})`, () => {
-        branch(`unsupported-kit-spec-${i}`, () => {
+    branch('indexed-invalid-matrix', () => {
+      for (const spec of refusedSpecs) {
+        suite.test(`unsupported dependency spec fails closed (${spec})`, () => {
           const path = 'packages/core/package.json'
-          write(path, `${JSON.stringify({ name: '@kit/core', dependencies: { hono: spec } })}\n`)
-          git('add', path)
-          const diagnostic = `unsupported dependency spec in Kit workspace manifest ${path} dependencies: hono@${spec}; extend scripts/kit/lib/product-dependabot.ts`
-          assert.throws(() => indexedKitRegistryDependencyNames(repo, policy), {
-            message: diagnostic,
-          })
+          try {
+            write(path, `${JSON.stringify({ name: '@kit/core', dependencies: { hono: spec } })}\n`)
+            git('add', path)
+            const diagnostic = `unsupported dependency spec in Kit workspace manifest ${path} dependencies: hono@${spec}; extend scripts/kit/lib/product-dependabot.ts`
+            assert.throws(() => indexedKitRegistryDependencyNames(repo, policy), {
+              message: diagnostic,
+            })
+          } finally {
+            git('restore', '--staged', '--worktree', '--', path)
+          }
         })
-      })
-    }
-    for (const [i, pattern] of ['./apps/*', '!packages/mcp', 'packages/**'].entries()) {
-      suite.test(`unsupported workspace pattern fails closed (${pattern})`, () => {
-        branch(`unsupported-kit-workspace-${i}`, () => {
+      }
+      for (const pattern of ['./apps/*', '!packages/mcp', 'packages/**']) {
+        suite.test(`unsupported workspace pattern fails closed (${pattern})`, () => {
           const path = 'package.json'
-          write(path, `${JSON.stringify({ workspaces: [pattern] })}\n`)
-          git('add', path)
-          assert.throws(() => indexedKitRegistryDependencyNames(repo, policy), {
-            message: `unsupported workspace pattern in package.json: ${JSON.stringify(pattern)}; extend scripts/kit/lib/product-dependabot.ts`,
-          })
+          try {
+            write(path, `${JSON.stringify({ workspaces: [pattern] })}\n`)
+            git('add', path)
+            assert.throws(() => indexedKitRegistryDependencyNames(repo, policy), {
+              message: `unsupported workspace pattern in package.json: ${JSON.stringify(pattern)}; extend scripts/kit/lib/product-dependabot.ts`,
+            })
+          } finally {
+            git('restore', '--staged', '--worktree', '--', path)
+          }
         })
-      })
-    }
+      }
+    })
     suite.test('staging a canonical repair cannot hide invalid committed configuration', () => {
       branch('committed-dependabot', () => {
         write(config, disabled)

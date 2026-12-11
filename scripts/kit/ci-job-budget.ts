@@ -2,7 +2,7 @@ const limit = 20
 
 type CoveragePartition = { indices: readonly number[] }
 
-// The plan step only runs for non-draft runs. Count runner jobs, not reusable workflow calls.
+// Count runner jobs, not reusable workflow calls or Product shards packed into one proof job.
 export function countCiJobs(
   event: string,
   groups: readonly unknown[],

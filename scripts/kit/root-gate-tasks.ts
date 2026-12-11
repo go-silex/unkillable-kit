@@ -9,6 +9,62 @@ export type Outcome = { results: Result[]; code: number }
 type End = { result: Result; failed: boolean; record: string }
 type Slot = { task: string; output: number; printed: number; shown: boolean; end?: End }
 
+// Opt in only checkout readers. Unclassified tasks keep serial execution; in particular:
+// Turbo records task state and lock-ranges can write the Git index and use the Bun install cache.
+// License, Wrangler, Actionlint and Knip can write reports, project state or tool caches.
+const coreReaders: Record<string, true> = {
+  'lock-provenance:check': true,
+  lint: true,
+  'typecheck:reference': true,
+  'typecheck:tooling': true,
+  banlist: true,
+  'zod-major': true,
+  'ts-major': true,
+  'extract-dry-run': true,
+  'zero-edit': true,
+  'import-boundary': true,
+  'tsconfig-orphans:check': true,
+  'migrations-contract:check': true,
+  'migration-prefixes:check': true,
+  'check:bar-ssot': true,
+  'wrangler-migrations:check': true,
+  'debt:check': true,
+  'openapi:check': true,
+  'doc:check': true,
+  'bun-version:check': true,
+  'release-age-excludes:check': true,
+  'stack-contract:check': true,
+  'actions-pin:check': true,
+  'env:check': true,
+  'quality-gates:check': true,
+}
+
+/** Finish the read-only batch before starting any serial task; receipts follow the recipe. */
+export async function runFull(
+  root: string,
+  tasks: string[],
+  run: (tasks: string[]) => Outcome,
+): Promise<Outcome> {
+  const readers = tasks.filter((task) => Object.hasOwn(coreReaders, task))
+  if (readers.length === 0) return run(tasks)
+  const read = await runTogether(root, readers, 2, {
+    ...process.env,
+    GIT_OPTIONAL_LOCKS: '0',
+    GIT_NO_LAZY_FETCH: '1',
+  })
+  if (read.code !== 0 || readers.length === tasks.length) return read
+  const serial = run(tasks.filter((task) => !Object.hasOwn(coreReaders, task)))
+  const byTask = new Map(
+    [...read.results, ...serial.results].map((result) => [result.task, result]),
+  )
+  const results: Result[] = []
+  for (const task of tasks) {
+    const result = byTask.get(task)
+    if (result) results.push(result)
+  }
+  return { results, code: serial.code }
+}
+
 /** How a task ended: its receipt entry, whether it failed, and the record printed after it. */
 export function taskEnd(
   task: string,
@@ -44,8 +100,14 @@ export function taskEnd(
  * opened, read or removed, a process that cannot be started, a write that stdout refuses. After
  * the first one no further task starts; the run waits for the running ones, then rejects with it.
  */
-export function runTogether(root: string, tasks: string[], limit: number): Promise<Outcome> {
+export function runTogether(
+  root: string,
+  tasks: string[],
+  limit: number,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<Outcome> {
   const { promise, resolve, reject } = Promise.withResolvers<Outcome>()
+  const taskEnv = gateEnv(env)
   const folder = mkdtempSync(join(tmpdir(), 'root-gate-output-'))
   const started: Slot[] = []
   // The capture files still open for reading.
@@ -135,7 +197,7 @@ export function runTogether(root: string, tasks: string[], limit: number): Promi
       const began = performance.now()
       const child = spawn(process.execPath, [...gateFlags, 'run', task], {
         cwd: root,
-        env: gateEnv(),
+        env: taskEnv,
         stdio: ['ignore', sink, sink],
       })
       const ended = (status: number | null, abnormal: boolean) => {

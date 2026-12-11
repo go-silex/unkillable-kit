@@ -3,6 +3,7 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { inheritancePreflight } from './inheritance-preflight'
 
 const root = join(import.meta.dirname, '../..')
 const git = Bun.which('git')
@@ -50,16 +51,16 @@ function runPreflight() {
 
 let passed = 0
 let failed = 0
-function test(name: string, contents?: string, refuse = false): void {
+function test(name: string, contents?: string, refuse = false, cli = false): void {
   try {
     if (contents !== undefined) writeFileSync(marker, contents)
-    const result = runPreflight()
+    const result = cli ? runPreflight() : undefined
+    if (result?.stdout) process.stdout.write(result.stdout)
+    const status = result ? result.status : inheritancePreflight(work, { ...env, PATH: bin })
     if (refuse) {
-      assert.notEqual(result.status, 0, `preflight unexpectedly accepted ${name}`)
+      assert.notEqual(status, 0, `preflight unexpectedly accepted ${name}`)
     } else {
-      process.stdout.write(result.stdout)
-      process.stderr.write(result.stderr)
-      assert.equal(result.status, 0)
+      assert.equal(status, 0)
     }
     console.log(`PASS: ${name}`)
     passed++
@@ -86,8 +87,8 @@ try {
   )
   const sha = fixtureGit('rev-parse', 'HEAD')
   test('no marker')
-  test('a known commit with surrounding whitespace', `{"upstreamCommit":" ${sha} "}\n`)
-  test('an unknown commit', `{"upstreamCommit":"${'0'.repeat(40)}"}\n`, true)
+  test('a known commit with surrounding whitespace', `{"upstreamCommit":" ${sha} "}\n`, false, true)
+  test('an unknown commit', `{"upstreamCommit":"${'0'.repeat(40)}"}\n`, true, true)
   test('a missing upstreamCommit', '{}\n', true)
   test('invalid JSON', '{broken\n', true)
 } finally {
