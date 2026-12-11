@@ -1,18 +1,14 @@
 import { baUser } from '@kit/auth/schema'
-import { createDb } from '@kit/db'
 import { loadDelivery } from '@kit/notifications/repos'
 import { slackUserLinks } from '@kit/slack/schema'
 import { eq } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
 import * as z from 'zod'
-import { createApp } from '../app'
-import { schema } from '../db/schema'
+import type { createApp } from '../app'
 import type { Env } from '../env'
-import { seedTenancyDemo } from '../seed/seed-tenancy'
 import { createAppNotificationService } from '../services/notifications/app'
+import { createSeededTenancyApi } from '../test/api-fixture'
 import { businessSessionCookie } from '../test/business-session.test-support'
-import { hashFixtureCredential } from '../test/fixture-credential'
-import { createMemoryEnv } from '../test/memory-env'
 import { createRecordingNotificationRuntime } from '../test/notification-runtime'
 import { sendSlackAttempt } from './slack-attempt'
 
@@ -31,8 +27,7 @@ type App = ReturnType<typeof createApp>
 type Started = Awaited<ReturnType<typeof started>>
 
 async function started() {
-  const app = createApp()
-  const env = createMemoryEnv({
+  return createSeededTenancyApi({
     CORS_ORIGINS: ORIGIN,
     SLACK_PUBLIC_ORIGIN: 'https://app.example.test',
     SLACK_CLIENT_ID: 'client',
@@ -42,9 +37,6 @@ async function started() {
     SLACK_KEY_ID: 'current',
     SLACK_KEY: btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))),
   })
-  const db = createDb(env.DB as unknown as D1Database, schema)
-  await seedTenancyDemo(db, { environment: 'test', force: true }, hashFixtureCredential)
-  return { app, env, db }
 }
 
 /** Memory D1 omits unused session APIs; this path only prepares statements. */

@@ -1,16 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import { createApp } from './app'
 import { DEMO_EMAIL } from './seed/demo-data'
-import { seedDemoEnv, sessionHeaders } from './test/api-fixture'
+import { createSeededDemoApi, sessionHeaders } from './test/api-fixture'
 import { businessSessionCookie } from './test/business-session.test-support'
 import { createMemoryEnv } from './test/memory-env'
 
 const ORIGIN = 'http://localhost:5173'
-
-async function login(_app: ReturnType<typeof createApp>, env: ReturnType<typeof createMemoryEnv>) {
-  await seedDemoEnv(env, { notes: false, environment: 'test' })
-  return businessSessionCookie(env, DEMO_EMAIL)
-}
 
 describe('uploads presign demo', () => {
   it('requires auth on presign', async () => {
@@ -29,10 +24,12 @@ describe('uploads presign demo', () => {
   })
 
   it('presign then complete in mock mode without secrets leak', async () => {
-    const app = createApp()
-    const env = createMemoryEnv()
-    ;(env as { PRESIGN_MODE?: string }).PRESIGN_MODE = 'mock'
-    const cookie = await login(app, env)
+    const overrides = { PRESIGN_MODE: 'mock', ENVIRONMENT: 'test' }
+    const { app, env } = await createSeededDemoApi({
+      env: overrides,
+      seed: { notes: false, environment: 'test' },
+    })
+    const cookie = await businessSessionCookie(env, DEMO_EMAIL)
 
     const badSize = await app.request(
       '/api/uploads/presign',

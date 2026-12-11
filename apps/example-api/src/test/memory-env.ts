@@ -3,11 +3,18 @@
  * better-sqlite3 works under Vitest (Node). Drizzle D1 driver needs bind/all/raw/run.
  */
 
+import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { cloneSqliteTemplate, createMigratedSqliteTemplate, type SqliteD1 } from '@kit/db/testing'
+import {
+  cloneSqliteTemplate,
+  createMigratedSqliteTemplate,
+  createSqliteD1,
+  type SqliteD1,
+} from '@kit/db/testing'
 import type { DeliveryRef } from '@kit/notifications'
-import { onTestFinished } from 'vitest'
+import Database from 'better-sqlite3'
+import { inject, onTestFinished } from 'vitest'
 import { createMemoryNotificationWorkflow } from './memory-notification-workflow'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
@@ -128,15 +135,55 @@ export type EnvLike = {
   NOTIFICATION_DELIVERIES_RETENTION_DAYS?: string
 }
 
+type SeedSnapshot = 'tenancy' | 'demo-notes' | 'demo-no-notes'
+
+const snapshotBytes = new Map<string, Buffer>()
+
+function openSnapshot(kind: SeedSnapshot | 'empty') {
+  const path = join(inject('seedSnapshotDir'), `${kind}.sqlite`)
+  let bytes = snapshotBytes.get(path)
+  if (!bytes) {
+    bytes = readFileSync(path)
+    snapshotBytes.set(path, bytes)
+  }
+  return new Database(bytes)
+}
+
 /** Fresh in-memory SQLite + R2 for each test (same createApp entry as Worker). */
 export function createMemoryEnv(
   overrides?: Partial<EnvLike> & { through?: string },
+  snapshot?: SeedSnapshot,
 ): EnvLike & { close(): void } {
-  const { through, ...envOverrides } = overrides ?? {}
-  const { d1, close } = cloneSqliteTemplate(
-    createMigratedSqliteTemplate(migrationsDir, { through }),
-  )
-  onTestFinished(close)
+  const { through, DB: overriddenDb, ...envOverrides } = overrides ?? {}
+  if (snapshot && through !== undefined) {
+    throw new Error('Seeded snapshots cannot be combined with a partial migration')
+  }
+  let d1 = overriddenDb
+  let close = () => {}
+  if (!d1) {
+    if (through === undefined) {
+      const sqlite = openSnapshot(snapshot ?? 'empty')
+      try {
+        sqlite.pragma('foreign_keys = ON')
+        d1 = createSqliteD1(sqlite)
+      } catch (error) {
+        sqlite.close()
+        throw error
+      }
+      let closed = false
+      close = () => {
+        if (!closed) {
+          sqlite.close()
+          closed = true
+        }
+      }
+    } else {
+      const clone = cloneSqliteTemplate(createMigratedSqliteTemplate(migrationsDir, { through }))
+      d1 = clone.d1
+      close = clone.close
+    }
+    onTestFinished(close)
+  }
   return {
     DB: d1,
     BUCKET: makeR2(),

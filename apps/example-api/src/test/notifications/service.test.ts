@@ -5,14 +5,15 @@ import { putRule } from '@kit/notifications/repos'
 import { kitNotificationDeliveries, kitNotifications } from '@kit/notifications/schema'
 import { eq } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
+import type { KitDb } from '../../lib/db-type'
 import { notificationsDogfoodRegistry } from '../../lib/notifications-dogfood'
 import {
   createAppNotificationPersistencePorts,
   createAppNotificationService,
 } from '../../services/notifications/app'
 import { createNotificationService } from '../../services/notifications/service'
+import { createSeededTenancyDb } from '../db-only'
 import { createRecordingNotificationRuntime } from '../notification-runtime'
-import { createNotificationFixture, type NotificationFixture } from './fixture.test-support'
 
 const orgId = 'org_team'
 const owner = 'user_team_owner'
@@ -23,7 +24,7 @@ const task = {
   params: { taskTitle: 'Original' },
 }
 
-async function enableTasks(db: NotificationFixture['db']) {
+async function enableTasks(db: KitDb) {
   await upsertPlatformModule(db, {
     moduleId: 'tasks',
     available: true,
@@ -40,7 +41,7 @@ async function enableTasks(db: NotificationFixture['db']) {
 
 describe('notification app service', () => {
   it('checks membership and module access and excludes an actor only when supplied', async () => {
-    const { db } = await createNotificationFixture()
+    const { db } = createSeededTenancyDb()
     const service = createAppNotificationService(db, createRecordingNotificationRuntime().runtime)
     await enableTasks(db)
     const excluded = await service.notify({
@@ -75,7 +76,7 @@ describe('notification app service', () => {
   })
 
   it('keeps inbox with external channels off, preserves read and params on duplicates and resolves independently', async () => {
-    const { db } = await createNotificationFixture()
+    const { db } = createSeededTenancyDb()
     await enableTasks(db)
     for (const channel of ['email', 'slack']) {
       await putRule(
@@ -112,7 +113,7 @@ describe('notification app service', () => {
   })
 
   it('persists the SHA owner identity and original 24-hour deadline', async () => {
-    const { db } = await createNotificationFixture()
+    const { db } = createSeededTenancyDb()
     await enableTasks(db)
     const before = Date.now()
     const result = await createAppNotificationService(
@@ -142,7 +143,7 @@ describe('notification app service', () => {
   })
 
   it('continues sibling admissions after a postcommit failure and does not readmit duplicates', async () => {
-    const { db } = await createNotificationFixture()
+    const { db } = createSeededTenancyDb()
     await enableTasks(db)
     for (const channel of ['email', 'slack']) {
       await putRule(
@@ -180,7 +181,7 @@ describe('notification app service', () => {
   })
 
   it('rejects an invalid generated identity before the persistence boundary', async () => {
-    const { db } = await createNotificationFixture()
+    const { db } = createSeededTenancyDb()
     const ports = {
       ...createAppNotificationPersistencePorts(db),
       ...createRecordingNotificationRuntime().runtime,

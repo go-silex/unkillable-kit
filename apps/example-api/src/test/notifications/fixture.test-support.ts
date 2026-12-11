@@ -2,17 +2,15 @@ import { kitNotifications } from '@kit/notifications/schema'
 import type { DrizzleD1Database } from 'drizzle-orm/d1'
 import { expect } from 'vitest'
 import type { schema } from '../../db/schema'
-import { seedTenancyDemo } from '../../seed/seed-tenancy'
 import { TENANCY_PERSONAS } from '../../seed/tenancy-data'
 import {
   type ApiApp,
   type ApiEnv,
   bearerHeaders,
-  createApiTestContext,
+  createSeededTenancyApi,
   sessionHeaders,
 } from '../api-fixture'
 import { businessSessionCookie } from '../business-session.test-support'
-import { hashFixtureCredential } from '../fixture-credential'
 
 export type NotificationFixture = {
   app: ApiApp
@@ -24,8 +22,7 @@ export type NotificationFixture = {
 
 /** Real migrations, seeded tenancy and lazily created session credentials. */
 export async function createNotificationFixture(): Promise<NotificationFixture> {
-  const { app, env, db } = createApiTestContext()
-  await seedTenancyDemo(db, { environment: 'test', force: true }, hashFixtureCredential)
+  const { app, env, db } = await createSeededTenancyApi()
   const cookies = new Map<string, Promise<string>>()
 
   async function headersFor(userId: string, orgId?: string): Promise<Record<string, string>> {

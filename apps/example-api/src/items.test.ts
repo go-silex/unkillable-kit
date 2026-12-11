@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { createApp } from './app'
 import { DEMO_EMAIL, DEMO_EMAIL_B } from './seed/demo-data'
-import { seedDemoEnv, sessionHeaders } from './test/api-fixture'
+import { createSeededDemoApi, sessionHeaders } from './test/api-fixture'
 import { businessSessionCookie } from './test/business-session.test-support'
 import { createMemoryEnv } from './test/memory-env'
 
@@ -37,9 +37,9 @@ describe('MasterData demo_items API', () => {
   })
 
   it('CRUD + IDOR isolation + conflict on code', async () => {
-    const app = createApp()
-    const env = createMemoryEnv()
-    await seedDemoEnv(env, { notes: true, environment: 'test' })
+    const { app, env } = await createSeededDemoApi({
+      seed: { notes: true, environment: 'test' },
+    })
     const staffCookie = await businessSessionCookie(env, 'staff@kit.local')
     const cookieA = await businessSessionCookie(env, DEMO_EMAIL)
     const cookieB = await businessSessionCookie(env, DEMO_EMAIL_B)
@@ -150,9 +150,9 @@ describe('MasterData demo_items API', () => {
 
 describe('demo_items personal kennel (M-10)', () => {
   it('allows team-reader to create their own kennel row without an org grant', async () => {
-    const app = createApp()
-    const env = createMemoryEnv()
-    await seedDemoEnv(env, { notes: true, environment: 'test' })
+    const { app, env } = await createSeededDemoApi({
+      seed: { notes: true, environment: 'test' },
+    })
     const cookie = await businessSessionCookie(env, 'team-reader@kit.local')
 
     const create = await app.request(
@@ -175,9 +175,9 @@ describe('demo_items personal kennel (M-10)', () => {
   })
 
   it('returns 404 when team-reader PATCH/DELETE a staff-created row (subject WHERE)', async () => {
-    const app = createApp()
-    const env = createMemoryEnv()
-    await seedDemoEnv(env, { notes: true, environment: 'test' })
+    const { app, env } = await createSeededDemoApi({
+      seed: { notes: true, environment: 'test' },
+    })
     const staffCookie = await businessSessionCookie(env, 'staff@kit.local')
     const created = await app.request(
       '/api/items',
@@ -225,9 +225,9 @@ describe('demo_items personal kennel (M-10)', () => {
   })
 
   it('returns 201 when team-reader POSTs without X-Org-Id', async () => {
-    const app = createApp()
-    const env = createMemoryEnv()
-    await seedDemoEnv(env, { notes: true, environment: 'test' })
+    const { app, env } = await createSeededDemoApi({
+      seed: { notes: true, environment: 'test' },
+    })
     const cookie = await businessSessionCookie(env, 'team-reader@kit.local')
 
     const create = await app.request(
@@ -248,9 +248,9 @@ describe('demo_items personal kennel (M-10)', () => {
   })
 
   it('returns 201 when staff POSTs with X-Org-Id org_acme', async () => {
-    const app = createApp()
-    const env = createMemoryEnv()
-    await seedDemoEnv(env, { notes: true, environment: 'test' })
+    const { app, env } = await createSeededDemoApi({
+      seed: { notes: true, environment: 'test' },
+    })
     const cookie = await businessSessionCookie(env, 'staff@kit.local')
 
     const create = await app.request(
@@ -268,9 +268,9 @@ describe('demo_items personal kennel (M-10)', () => {
   })
 
   it('returns 404 on GET IDOR demo@ vs demo-b@ without org header', async () => {
-    const app = createApp()
-    const env = createMemoryEnv()
-    await seedDemoEnv(env, { notes: true, environment: 'test' })
+    const { app, env } = await createSeededDemoApi({
+      seed: { notes: true, environment: 'test' },
+    })
     const cookieA = await businessSessionCookie(env, DEMO_EMAIL)
     const cookieB = await businessSessionCookie(env, DEMO_EMAIL_B)
 
@@ -290,9 +290,9 @@ describe('demo_items personal kennel (M-10)', () => {
   })
 
   it('personal kennel: subject list ignores org; org-bound key still sees own rows', async () => {
-    const app = createApp()
-    const env = createMemoryEnv()
-    await seedDemoEnv(env, { notes: true, environment: 'test' })
+    const { app, env } = await createSeededDemoApi({
+      seed: { notes: true, environment: 'test' },
+    })
     const staffCookie = await businessSessionCookie(env, 'staff@kit.local')
 
     const create = await app.request(

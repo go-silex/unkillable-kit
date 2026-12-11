@@ -1,17 +1,15 @@
 import { createOrgResponseSchema, meResponseSchema } from '@kit/api-client/me'
 import { describe, expect, it } from 'vitest'
-import { createApp } from './app'
-import { seedDemoEnv } from './test/api-fixture'
+import { createSeededDemoApi } from './test/api-fixture'
 import { businessSessionCookie } from './test/business-session.test-support'
-import { createMemoryEnv } from './test/memory-env'
 
 const ORIGIN = 'http://localhost:5173'
 
 describe('SPA parse-on-read contract against the real Worker', () => {
   it('GET /api/me 200 body satisfies meResponseSchema', async () => {
-    const app = createApp()
-    const env = createMemoryEnv()
-    await seedDemoEnv(env, { notes: false, environment: 'test' })
+    const { app, env } = await createSeededDemoApi({
+      seed: { notes: false, environment: 'test' },
+    })
     const cookie = await businessSessionCookie(env, 'staff@kit.local')
     const res = await app.request('/api/me', { headers: { cookie, Origin: ORIGIN } }, env)
     expect(res.status).toBe(200)
@@ -22,9 +20,9 @@ describe('SPA parse-on-read contract against the real Worker', () => {
   })
 
   it('POST /api/orgs 201 body satisfies createOrgResponseSchema', async () => {
-    const app = createApp()
-    const env = createMemoryEnv()
-    await seedDemoEnv(env, { notes: false, environment: 'test' })
+    const { app, env } = await createSeededDemoApi({
+      seed: { notes: false, environment: 'test' },
+    })
     const cookie = await businessSessionCookie(env, 'solo@kit.local')
     const res = await app.request(
       '/api/orgs',

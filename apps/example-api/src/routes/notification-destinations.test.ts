@@ -1,20 +1,11 @@
-import { createDb } from '@kit/db'
 import { describe, expect, it } from 'vitest'
-import { createApp } from '../app'
-import { schema } from '../db/schema'
-import { seedTenancyDemo } from '../seed/seed-tenancy'
+import { createSeededTenancyApi } from '../test/api-fixture'
 import { businessSessionCookie } from '../test/business-session.test-support'
-import { hashFixtureCredential } from '../test/fixture-credential'
-import { createMemoryEnv } from '../test/memory-env'
 
 const ORIGIN = 'http://localhost:5173'
 
 async function started() {
-  const app = createApp()
-  const env = createMemoryEnv({ CORS_ORIGINS: ORIGIN })
-  const db = createDb(env.DB as unknown as D1Database, schema)
-  await seedTenancyDemo(db, { environment: 'test', force: true }, hashFixtureCredential)
-  return { app, env }
+  return createSeededTenancyApi({ CORS_ORIGINS: ORIGIN })
 }
 
 describe('notification destinations', () => {

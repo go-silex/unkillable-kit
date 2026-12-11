@@ -2,31 +2,57 @@ import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { URL } from 'node:url'
-import { expect, it, onTestFinished } from 'vitest'
+import { afterAll, beforeAll, expect, it } from 'vitest'
 import { getPlatformProxy, unstable_splitSqlQuery } from 'wrangler'
 import { createSeededDemoApi, sessionHeaders } from './api-fixture'
 import { businessSessionCookie } from './business-session.test-support'
 
-async function bootstrapFixture() {
-  const dir = await mkdtemp(join(tmpdir(), 'kit-org-bootstrap-'))
-  onTestFinished(() => rm(dir, { recursive: true, force: true }))
-  const configPath = join(dir, 'wrangler.json')
-  await writeFile(
-    configPath,
-    JSON.stringify({
-      name: 'org-bootstrap-test',
-      compatibility_date: '2026-07-01',
-      d1_databases: [{ binding: 'DB', database_name: 'org-bootstrap-test', database_id: 'local' }],
-    }),
-  )
-  const proxy = await getPlatformProxy<{ DB: D1Database }>({
-    configPath,
-    envFiles: [],
-    persist: false,
-    remoteBindings: false,
-  })
-  onTestFinished(() => proxy.dispose())
-  const d1 = proxy.env.DB
+let dir: string | undefined
+let proxy:
+  | { env: { ROLLBACK_DB: D1Database; RACE_DB: D1Database }; dispose(): Promise<void> }
+  | undefined
+
+beforeAll(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'kit-org-bootstrap-'))
+  try {
+    const configPath = join(dir, 'wrangler.json')
+    await writeFile(
+      configPath,
+      JSON.stringify({
+        name: 'org-bootstrap-test',
+        compatibility_date: '2026-07-01',
+        d1_databases: [
+          { binding: 'ROLLBACK_DB', database_name: 'rollback', database_id: 'rollback' },
+          { binding: 'RACE_DB', database_name: 'race', database_id: 'race' },
+        ],
+      }),
+    )
+    proxy = await getPlatformProxy<{ ROLLBACK_DB: D1Database; RACE_DB: D1Database }>({
+      configPath,
+      envFiles: [],
+      persist: false,
+      remoteBindings: false,
+    })
+  } catch (error) {
+    try {
+      await rm(dir, { recursive: true, force: true })
+      dir = undefined
+    } catch (cleanupError) {
+      throw new AggregateError([error, cleanupError], 'Bootstrap setup and cleanup failed')
+    }
+    throw error
+  }
+}, 30_000)
+
+afterAll(async () => {
+  try {
+    await proxy?.dispose()
+  } finally {
+    if (dir) await rm(dir, { recursive: true, force: true })
+  }
+})
+
+async function bootstrapFixture(d1: D1Database) {
   const migrations = new URL('../../migrations/', import.meta.url)
   for (const file of (await readdir(migrations)).filter((name) => name.endsWith('.sql')).sort()) {
     const statements = unstable_splitSqlQuery(await readFile(new URL(file, migrations), 'utf8'))
@@ -52,7 +78,7 @@ const bootstrapCounts = `SELECT
 const slugConflict = { error: { code: 'CONFLICT', message: 'Organization slug already exists' } }
 
 it('rolls back each failed bootstrap write and makes the complete Organization available on retry', async () => {
-  const { app, env, d1, headers, create } = await bootstrapFixture()
+  const { app, env, d1, headers, create } = await bootstrapFixture(proxy!.env.ROLLBACK_DB)
   await d1.prepare("UPDATE platform_modules SET available = (module_id <> 'flows')").run()
   const slug = 'bootstrap-retry'
   const baseline = (await d1.prepare(bootstrapCounts).all()).results
@@ -141,7 +167,7 @@ it('rolls back each failed bootstrap write and makes the complete Organization a
 }, 30_000)
 
 it('lets only one concurrent create claim a slug', async () => {
-  const { create } = await bootstrapFixture()
+  const { create } = await bootstrapFixture(proxy!.env.RACE_DB)
   const responses = await Promise.all([create('concurrent-slug'), create('concurrent-slug')])
   expect(responses.map((response) => response.status).sort()).toEqual([201, 409])
   expect(await responses.find((response) => response.status === 409)!.json()).toMatchObject(
