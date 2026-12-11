@@ -149,7 +149,7 @@ async function partitions(tree: string, receipts: string, temp: string) {
   return ok
 }
 
-async function productTooling(tree: string, receipts: string, only?: number[]) {
+async function productTooling(tree: string, receipts: string, only?: readonly number[]) {
   const { toolingShards } = await plan<ToolingPlan>(tree, tooling, '--plan')
   const selected =
     only === undefined ? toolingShards : toolingShards.filter(({ index }) => only.includes(index))
@@ -206,7 +206,7 @@ function producers(tree: string, output: string, temp: string) {
           (await gate(tree, full, '--ci-group', 'core', '--receipt', join(root, 'root-core.json'))),
       ),
     parts: () => phase('Coverage partitions', () => partitions(tree, root, temp)),
-    tooling: (members?: number[]) =>
+    tooling: (members?: readonly number[]) =>
       phase('Product Tooling', () => productTooling(tree, tools, members)),
   }
 }

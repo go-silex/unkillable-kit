@@ -45,8 +45,8 @@ Selected shards produce ordered receipts bound to recipe, checkout, run, attempt
 
 Kit CI selects the all-omitted Product proof independently of Tooling (ADR-0024 D5). Docs-only
 changes skip both, not Core. The proof checks discovery and joins synthetic Core, partition and
-Tooling receipts. Two VMs each run two Product Tooling shards in sequence; all four receipts
-are required. The Kit join still requires Package coverage receipts.
+Tooling receipts. Three VMs run four shards; one runs shards 2 and 4 in sequence.
+The join requires all four receipts and Kit Package coverage receipts.
 
 ### CI runtime budget
 

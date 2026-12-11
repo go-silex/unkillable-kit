@@ -579,7 +579,7 @@ const toolingShards = (role: string) => {
     id: `tooling-${offset + 1}`,
   }))
 }
-const proofShards = ['core', 'parts', 'tooling-1', 'tooling-2']
+const proofShards = ['core', 'parts', 'tooling-1', 'tooling-2', 'tooling-3']
 
 function runPlanStep(
   selection: string,
@@ -789,7 +789,7 @@ function kitJobBudget() {
     shard: `\${{ fromJson(needs.coverage-plan.outputs.tooling-matrix) }}`,
   })
 
-  // Two packed proof jobs keep the same Product shard inventory on the smaller Kit matrix.
+  // The packed proof keeps all Product shard receipts on the smaller Kit matrix.
   const groups = (count: number) =>
     Array.from({ length: count }, (_, index) => ({
       id: `coverage-${index + 1}`,
@@ -807,16 +807,19 @@ function kitJobBudget() {
   })
   assert.equal(dispatch.result.status, 0, dispatch.result.stderr)
   assert.equal(dispatch.outputs['outer-proof'], 'true')
-  assert.equal(full.stdout.trim(), 'CI job budget: 17 jobs')
+  assert.equal(full.stdout.trim(), 'CI job budget: 18 jobs')
+  const atLimit = runPlanStep('true', 'kit', { groups: groups(6), parts }).result
+  assert.equal(atLimit.status, 0, atLimit.stderr)
+  assert.equal(atLimit.stdout.trim(), 'CI job budget: 20 jobs')
   const overLimit = runPlanStep('true', 'kit', { groups: groups(8), parts }).result
   assert.equal(overLimit.status, 1, overLimit.stderr)
-  assert.match(overLimit.stderr, /21 jobs.*limit of 20/)
+  assert.match(overLimit.stderr, /22 jobs.*limit of 20/)
   for (const kind of [
     'coverage-plan=1',
     'quality=1',
     'coverage=8',
     'coverage-partitions=3',
-    'tooling=7',
+    'tooling=8',
     'ci=1',
   ]) {
     assert.ok(overLimit.stderr.includes(kind), overLimit.stderr)
@@ -840,7 +843,7 @@ function kitJobBudget() {
   assert.equal(pr.stdout.trim(), 'CI job budget: 3 jobs')
   const push = runPlanStep('false', 'kit', { groups: groups(3), parts }).result
   assert.equal(push.status, 0, push.stderr)
-  assert.equal(push.stdout.trim(), 'CI job budget: 16 jobs')
+  assert.equal(push.stdout.trim(), 'CI job budget: 17 jobs')
 }
 
 function outerProofProducer(event: 'push' | 'pull_request', results: Record<string, Result>) {
@@ -932,7 +935,7 @@ function proofSelectionGuard() {
     ['false', 'kit', 'tooling-1', '1', '3', '', 0],
     ['true', 'product', 'tooling-4', '4', '4', '', 0],
     ['true', 'kit', 'proof-tooling-2', '', '', 'tooling-2', 0],
-    ['true', 'kit', 'proof-tooling-3', '', '', 'tooling-3', 1],
+    ['true', 'kit', 'proof-tooling-3', '', '', 'tooling-3', 0],
     ['true', 'kit', 'proof-tooling-4', '', '', 'tooling-4', 1],
     ['true', 'kit', 'proof-tooling-3-4', '', '', 'tooling-3-4', 1],
     ['true', 'kit', 'tooling-1', '1', '4', '', 1],
@@ -1050,9 +1053,12 @@ function outerProofDiffs() {
 }
 
 function outerProofParticipation() {
-  assert.deepEqual(outerProofToolingMembers('tooling-1'), [1, 3])
+  assert.deepEqual(
+    proofShards.slice(2).flatMap(outerProofToolingMembers).sort(),
+    toolingShards('product').map(({ index }) => index),
+  )
   assert.deepEqual(outerProofToolingMembers('tooling-2'), [2, 4])
-  assert.throws(() => outerProofToolingMembers('tooling-3'), /invalid outer proof Tooling shard/)
+  assert.throws(() => outerProofToolingMembers('tooling-4'), /invalid outer proof Tooling shard/)
   for (const [selection, role, outerProof] of [
     ['true', 'kit', 'true'],
     ['false', 'kit', 'true'],
