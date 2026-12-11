@@ -1300,7 +1300,8 @@ function hostedPartitionProof() {
     indices: '[1,2]',
     proof: true,
   })
-  assert.ok(proof.if)
+  const { preflight } = proofWorkflow.jobs
+  assert.ok(preflight.if)
   for (const [repository, event, draft, expected] of [
     ['go-silex/unkillable-kit', 'push', false, true],
     ['go-silex/unkillable-kit', 'workflow_dispatch', false, true],
@@ -1309,12 +1310,40 @@ function hostedPartitionProof() {
     ['other/product', 'push', false, false],
   ] as const) {
     const github = { repository, event_name: event, event: { pull_request: { draft } } }
-    assert.equal(evaluate(`!!(${proof.if})`, { github }, true), String(expected))
+    assert.equal(evaluate(`!!(${preflight.if})`, { github }, true), String(expected))
   }
   const receipt = appWorkflow.jobs.merge.steps?.find((step) =>
     step.with?.name?.includes('root-coverage'),
   )
   assert.ok(receipt?.with?.name?.includes("inputs.proof && 'proof-coverage' || 'root-coverage'"))
+  assertProofInstallRequiresProvenance(proof, preflight)
+}
+
+function assertProofInstallRequiresProvenance(proof: Job, preflight: Job) {
+  const check = preflight.steps?.find((step) => step.name === 'Check lock registry provenance')
+  assert.ok(check?.run)
+  assert.equal(check.if, undefined)
+  const fixture = mkdtempSync(join(tmpdir(), 'coverage-proof-preflight-'))
+  try {
+    mkdirSync(join(fixture, 'config/kit'), { recursive: true })
+    writeFileSync(
+      join(fixture, 'config/kit/lock-policy.json'),
+      readFileSync(join(root, 'config/kit/lock-policy.json')),
+    )
+    writeFileSync(join(fixture, 'package.json'), '{"trustedDependencies":[]}\n')
+    writeFileSync(join(fixture, 'bun.lock'), '{"lockfileVersion":99}\n')
+    const result = spawnSync('bash', ['-e', '-c', check.run], {
+      cwd: root,
+      env: { ...invocationEnv(), LOCK_PROVENANCE_ROOT: fixture },
+      encoding: 'utf8',
+    })
+    assert.match(result.stderr, /lock-provenance:.*lockfileVersion/)
+    assert.equal(result.status, 1)
+    assert.equal(enabled(proof, 'pull_request', { preflight: 'failure' }), false)
+    assert.equal(enabled(proof, 'pull_request', { preflight: 'success' }), true)
+  } finally {
+    rmSync(fixture, { recursive: true, force: true })
+  }
 }
 
 function gitSentinelPreflight() {
