@@ -114,14 +114,11 @@ Console-mock compatibility covers spies created on the captured console method. 
 
 `packages/db/src/sqlite-d1.test.ts` runs the same binding scenarios against the adapter and **actual local D1** through pinned Miniflare/workerd. It belongs to ordinary Package `test` and `test:coverage`, not an opt-in command, and needs no Cloudflare credentials. It is a bounded binding-contract proof, not a substitute for migration, deployment-configuration or remote-D1 verification.
 
-### Design-system e2e (local only)
+### Browser E2E
 
-- **Kit composition proof** (`@kit/ui` + admin shell in `example-web`).
-- **Not** product e2e. Do not grow it into artefact/upload flows.
-- **Local (API + web already up):** `bun run test:e2e:design-system` — fast when stack is warm.
-- **Local one-shot (cold start):** `bun run test:e2e:ci` (`scripts/kit/e2e-ci.ts` — migrate, seed, start API+web, Chromium smoke, teardown).
-- **Not** in GitHub Actions CI, `validate:full`, or Lefthook pre-push — Free minutes + flake risk; local-first gate stays machine-cheap.
-- **CP-E2E** — proves: BA cookie login path + design-system overlays open without Base UI contract console errors. **Does not prove:** dual-auth, IDOR, org RBAC, product flows, a11y matrix.
+- **Overlay smoke (API + web already up):** `bun run test:e2e:design-system`.
+- **Full Kit suite:** `bun run test:e2e:ci` uses Chromium, Vite preview and a freshly migrated and seeded local D1. Failed browser journeys retain traces and screenshots.
+- **Phase 1:** `e2e.yml` runs only in Kit mode on pushes to `main` and on manual dispatch. The suite stays out of pull-request CI and `validate:full`.
 
 ### When product lands
 

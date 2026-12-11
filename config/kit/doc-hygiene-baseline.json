@@ -77,7 +77,7 @@
   "docs/kit/standards/stack.md": {
     "overLimitLines": 52,
     "maxLineBytes": 838,
-    "fileBytes": 60477
+    "fileBytes": 59889
   },
   "docs/kit/testing/coverage.md": {
     "overLimitLines": 7,
@@ -85,9 +85,9 @@
     "fileBytes": 6220
   },
   "docs/kit/testing/critical-path.md": {
-    "overLimitLines": 90,
+    "overLimitLines": 89,
     "maxLineBytes": 3706,
-    "fileBytes": 268031
+    "fileBytes": 264622
   },
   "docs/kit/testing/ops-model.md": {
     "overLimitLines": 10,
@@ -97,7 +97,7 @@
   "docs/kit/testing/ownership.md": {
     "overLimitLines": 15,
     "maxLineBytes": 1286,
-    "fileBytes": 20070
+    "fileBytes": 19741
   },
   "docs/kit/testing/risk-tiers.md": {
     "overLimitLines": 6,

@@ -8,7 +8,7 @@ import { buildSpaCsp } from './src/lib/csp.ts'
 export default defineConfig(({ mode }) => {
   const fileEnv = loadEnv(mode, import.meta.dirname, 'VITE_')
   const spaApiUrl = process.env.VITE_API_URL || fileEnv.VITE_API_URL
-  const SPA_CSP = buildSpaCsp(spaApiUrl)
+  const csp = buildSpaCsp(spaApiUrl)
 
   /** API origin for Vite proxy (e2e-ci may set E2E_API_URL when using non-default ports). */
   const apiProxyTarget =
@@ -21,7 +21,7 @@ export default defineConfig(({ mode }) => {
   }
 
   const securityHeaders = {
-    'Content-Security-Policy': SPA_CSP,
+    'Content-Security-Policy': csp.header,
     ...frameHeaders,
   }
 
@@ -32,7 +32,7 @@ export default defineConfig(({ mode }) => {
       transformIndexHtml(html) {
         return html.replace(
           '<!-- CSP_INJECT -->',
-          `<meta http-equiv="Content-Security-Policy" content="${SPA_CSP}" />`,
+          `<meta http-equiv="Content-Security-Policy" content="${csp.meta}" />`,
         )
       },
       writeBundle(output) {
@@ -41,7 +41,7 @@ export default defineConfig(({ mode }) => {
           join(output.dir, '_headers'),
           [
             '/*',
-            `  Content-Security-Policy: ${SPA_CSP}`,
+            `  Content-Security-Policy: ${csp.header}`,
             '  X-Frame-Options: DENY',
             '  X-Content-Type-Options: nosniff',
             '  Referrer-Policy: strict-origin-when-cross-origin',

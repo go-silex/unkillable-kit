@@ -54,6 +54,7 @@
     ".github/dependabot.yml",
     ".github/dependabot.yaml",
     ".github/workflows/ci.yml",
+    ".github/workflows/e2e.yml",
     ".github/workflows/coverage-app.yml",
     ".github/workflows/deploy-main.yml",
     ".github/workflows/secret-scan.yml",

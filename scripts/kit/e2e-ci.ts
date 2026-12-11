@@ -1,187 +1,290 @@
-// Local/CI orchestrator for design-system smoke. Not part of validate:full or pre-push.
+// Local/CI orchestrator for the real browser journeys; not part of validate:full.
 import { type ChildProcess, spawn } from 'node:child_process'
-import {
-  appendFileSync,
-  closeSync,
-  copyFileSync,
-  openSync,
-  renameSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs'
-import { constants } from 'node:os'
+import { setDefaultResultOrder } from 'node:dns'
+import { closeSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:net'
+import { constants, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
 const ROOT = resolve(import.meta.dirname, '../..')
 const API = join(ROOT, 'apps/example-api')
+const WRANGLER = join(API, 'node_modules/.bin/wrangler')
+const SEED = join(API, 'scripts/seed-local.ts')
 const WEB = join(ROOT, 'apps/example-web')
-const API_PORT = process.env.E2E_API_PORT || '8787'
-const WEB_PORT = process.env.E2E_WEB_PORT || '5173'
-const API_URL = process.env.E2E_API_URL || `http://127.0.0.1:${API_PORT}`
-const BASE_URL = process.env.E2E_BASE_URL || `http://127.0.0.1:${WEB_PORT}`
-const TEMP = process.env.TMPDIR || '/tmp'
-const API_LOG = join(TEMP, `kit-e2e-api.${process.pid}.log`)
-const WEB_LOG = join(TEMP, `kit-e2e-web.${process.pid}.log`)
-const DEV_VARS = join(API, '.dev.vars')
+setDefaultResultOrder('ipv4first')
+
+function endpoint(
+  portValue: string | undefined,
+  urlValue: string | undefined,
+  fallback: number,
+  label: string,
+  defaultHost: string,
+) {
+  const url = urlValue ? new URL(urlValue) : undefined
+  if (
+    url &&
+    (url.protocol !== 'http:' ||
+      !['127.0.0.1', 'localhost'].includes(url.hostname) ||
+      url.username ||
+      url.password ||
+      url.pathname !== '/' ||
+      url.search ||
+      url.hash)
+  ) {
+    throw new Error(`${label} must be a loopback HTTP origin`)
+  }
+  const port = portValue ?? (url ? url.port || '80' : String(fallback))
+  if (
+    !/^[0-9]+$/.test(port) ||
+    Number(port) < 1 ||
+    Number(port) > 65535 ||
+    (url && Number(url.port || '80') !== Number(port))
+  ) {
+    throw new Error(`${label} port is invalid or disagrees with its URL`)
+  }
+  return { port: String(Number(port)), url: url?.origin ?? `http://${defaultHost}:${Number(port)}` }
+}
 
 interface Running {
   child: ChildProcess
   done: Promise<number>
+  exited: boolean
 }
-
-function launch(
-  command: string,
-  args: string[],
-  cwd: string,
-  log?: string,
-  output: 'normal' | 'quiet' | 'stderr' = 'normal',
-): Running {
-  const fd = log ? openSync(log, 'w') : undefined
-  try {
-    const child = spawn(command, args, {
-      cwd,
-      env: { ...process.env, E2E_API_URL: API_URL, E2E_BASE_URL: BASE_URL, PWD: cwd },
-      stdio:
-        fd === undefined
-          ? output === 'stderr'
-            ? ['ignore', process.stderr, 'inherit']
-            : output === 'quiet'
-              ? ['inherit', 'inherit', 'ignore']
-              : 'inherit'
-          : ['ignore', fd, fd],
-    })
-    const { promise, resolve } = Promise.withResolvers<number>()
-    child.once('error', (error: NodeJS.ErrnoException) => {
-      const missing = error.code === 'ENOENT'
-      const message = `${command}: ${missing ? 'command not found' : error.message}`
-      if (log) appendFileSync(log, `${message}\n`)
-      else if (output === 'normal') console.error(message)
-      resolve(missing ? 127 : 126)
-    })
-    child.once('exit', (code, signal) =>
-      resolve(code ?? (signal ? 128 + constants.signals[signal] : 1)),
-    )
-    return { child, done: promise }
-  } finally {
-    if (fd !== undefined) closeSync(fd)
-  }
-}
-
 class CommandExit extends Error {
   constructor(readonly code: number) {
     super(`command exited ${code}`)
   }
 }
 
-async function main(): Promise<void> {
-  process.chdir(ROOT)
-  let backup: string | undefined
-  let created = false
-  const servers: Running[] = []
-  function startServer(args: string[], cwd: string, log: string): void {
+async function main() {
+  const override = process.env.E2E_API_URL || process.env.E2E_BASE_URL
+  const defaultHost = override ? new URL(override).hostname : '127.0.0.1'
+  const api = endpoint(
+    process.env.E2E_API_PORT,
+    process.env.E2E_API_URL,
+    8787,
+    'E2E_API_URL',
+    defaultHost,
+  )
+  const web = endpoint(
+    process.env.E2E_WEB_PORT,
+    process.env.E2E_BASE_URL,
+    5173,
+    'E2E_BASE_URL',
+    defaultHost,
+  )
+  if (new URL(api.url).hostname !== new URL(web.url).hostname)
+    throw new Error('API and web URLs must use the same loopback hostname')
+  if (api.port === web.port) throw new Error('API and web ports must differ')
+  const work = mkdtempSync(join(tmpdir(), 'kit-e2e-'))
+  const artifacts = process.env.E2E_ARTIFACTS_DIR
+    ? resolve(process.env.E2E_ARTIFACTS_DIR)
+    : mkdtempSync(join(tmpdir(), 'kit-e2e-artifacts-'))
+  const persist = join(work, 'state')
+  const output = join(work, 'web')
+  const vars = join(work, 'vars.env')
+  const apiLog = join(work, 'api.log')
+  const webLog = join(work, 'web.log')
+  const children = new Set<Running>()
+  let signal: NodeJS.Signals | undefined
+  let succeeded = false
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    E2E_API_URL: api.url,
+    E2E_BASE_URL: web.url,
+    E2E_FULL: '1',
+    E2E_ARTIFACTS_DIR: artifacts,
+    VITE_API_URL: api.url,
+    CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV: 'true',
+    CLOUDFLARE_INCLUDE_PROCESS_ENV: 'false',
+  }
+  delete env.CLOUDFLARE_ENV
+  function killGroup(child: ChildProcess, sig: NodeJS.Signals) {
+    if (!child.pid) return
     try {
-      servers.push(launch('bunx', args, cwd, log))
+      process.kill(-child.pid, sig)
     } catch (error) {
-      // Redirection failure in the old background job did not skip readiness checks.
-      console.error(error)
+      if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error
     }
   }
-
-  // Like the Bash trap, let the active foreground command finish and use its
-  // status, even if successful. Never advance the workflow after the signal.
-  let interrupted = false
-  const interrupt = () => {
-    interrupted = true
+  const interrupt = (sig: NodeJS.Signals) => {
+    signal ??= sig
+    for (const { child } of children) killGroup(child, 'SIGTERM')
   }
-  process.on('SIGINT', interrupt)
-  process.on('SIGTERM', interrupt)
-  async function foreground(
-    command: string,
-    args: string[],
-    cwd = ROOT,
-    output: 'normal' | 'quiet' | 'stderr' = 'normal',
-  ): Promise<number> {
-    const code = await launch(command, args, cwd, undefined, output).done
-    if (interrupted) throw new CommandExit(code)
-    return code
+  const onInt = () => interrupt('SIGINT')
+  const onTerm = () => interrupt('SIGTERM')
+  process.on('SIGINT', onInt)
+  process.on('SIGTERM', onTerm)
+  function checkSignal() {
+    if (signal) throw new CommandExit(128 + constants.signals[signal])
   }
-  async function run(command: string, args: string[], cwd = ROOT): Promise<void> {
-    const code = await foreground(command, args, cwd)
-    if (code !== 0) throw new CommandExit(code)
+  function launch(command: string, args: string[], cwd: string, log?: string): Running {
+    checkSignal()
+    const fd = log ? openSync(log, 'w') : undefined
+    let child: ChildProcess
+    try {
+      child = spawn(command, command === 'bunx' ? ['--no-install', ...args] : args, {
+        cwd,
+        env,
+        detached: true,
+        stdio: fd === undefined ? 'inherit' : ['ignore', fd, fd],
+      })
+    } finally {
+      if (fd !== undefined) closeSync(fd)
+    }
+    const running: Running = { child, exited: false, done: Promise.resolve(1) }
+    const { promise, resolve } = Promise.withResolvers<number>()
+    running.done = promise
+    const finish = (code: number) => {
+      if (running.exited) return
+      running.exited = true
+      // The wrapper has exited; terminate descendants before its group can be forgotten.
+      killGroup(child, 'SIGTERM')
+      killGroup(child, 'SIGKILL')
+      children.delete(running)
+      resolve(code)
+    }
+    child.once('error', (error) => {
+      console.error(`${command}: ${error.message}`)
+      finish(127)
+    })
+    child.once('exit', (code, sig) => finish(code ?? (sig ? 128 + constants.signals[sig] : 1)))
+    children.add(running)
+    return running
   }
-  async function pollOk(url: string, label: string): Promise<void> {
-    for (let attempt = 0; attempt < 90; attempt++) {
-      if (
-        (await foreground('curl', ['-fsS', '-m', '2', '-o', '/dev/null', url], ROOT, 'quiet')) === 0
-      ) {
+  async function run(command: string, args: string[], cwd = ROOT) {
+    const code = await launch(command, args, cwd).done
+    checkSignal()
+    if (code) throw new CommandExit(code)
+  }
+  async function freePort(port: string) {
+    const server = createServer()
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', () => reject(new Error(`port ${port} is already in use`)))
+      server.listen(Number(port), '127.0.0.1', () =>
+        server.close((error) => (error ? reject(error) : resolve())),
+      )
+    })
+    checkSignal()
+  }
+  async function responds(url: string): Promise<boolean> {
+    try {
+      return (await fetch(url, { signal: AbortSignal.timeout(2000) })).ok
+    } catch {
+      return false
+    }
+  }
+  async function ready(server: Running, log: string, marker: RegExp, url: string, label: string) {
+    const deadline = Date.now() + 90_000
+    while (Date.now() < deadline) {
+      checkSignal()
+      if (server.exited)
+        throw new Error(`${label} exited before readiness:\n${readFileSync(log, 'utf8')}`)
+      // Do not probe a different process that acquired the port between the check and bind.
+      if (marker.test(readFileSync(log, 'utf8')) && (await responds(url)) && !server.exited) {
         console.log(`e2e-ci: ready ${label} (${url})`)
         return
       }
-      await run('sleep', ['1'])
+      await new Promise((resolve) => setTimeout(resolve, 200))
     }
-    console.error(`e2e-ci: timeout waiting for ${label} (${url})`)
-    for (const [log, name, count] of [
-      [API_LOG, 'api', '-80'],
-      [WEB_LOG, 'web', '-40'],
-    ]) {
-      if (!statSync(log, { throwIfNoEntry: false })?.isFile()) continue
-      console.error(`--- ${name} log (tail) ---`)
-      await foreground('tail', [count, log], ROOT, 'stderr')
-    }
-    throw new CommandExit(1)
+    throw new Error(`timeout waiting for ${label}:\n${readFileSync(log, 'utf8')}`)
   }
   try {
-    console.log('e2e-ci: install playwright chromium (if needed)')
-    await run('bunx', ['playwright-core', 'install', 'chromium'], WEB)
-
-    console.log('e2e-ci: write isolated .dev.vars for this run (restore user file on exit)')
-    if (statSync(DEV_VARS, { throwIfNoEntry: false })?.isFile()) {
-      const path = `${DEV_VARS}.e2e-bak.${process.pid}`
-      copyFileSync(DEV_VARS, path)
-      backup = path
-    } else created = true
-    // Complete Kit-local file; a partial overwrite risks losing required keys.
+    await freePort(api.port)
+    await freePort(web.port)
     writeFileSync(
-      DEV_VARS,
-      `ENVIRONMENT=development
-BETTER_AUTH_SECRET=dev-better-auth-secret-change-me-32c!!
-BETTER_AUTH_URL=${API_URL}
-CORS_ORIGINS=http://127.0.0.1:${WEB_PORT},http://localhost:${WEB_PORT}
-DEMO_USER_EMAIL=demo@kit.local
-SMTP_HOST=127.0.0.1
-SMTP_PORT=1025
-EMAIL_TRANSPORT=log
-PRESIGN_MODE=mock
-`,
+      vars,
+      `ENVIRONMENT=development\nBETTER_AUTH_SECRET=dev-better-auth-secret-change-me-32c!!\nBETTER_AUTH_URL=${api.url}\nCORS_ORIGINS=${web.url}\nDEMO_USER_EMAIL=demo@kit.local\nSMTP_HOST=127.0.0.1\nSMTP_PORT=1025\nEMAIL_TRANSPORT=log\nPRESIGN_MODE=mock\n`,
     )
-    console.log('e2e-ci: migrate + seed D1 local')
-    await run('bun', ['run', 'db:migrate'])
-    await run('bun', ['run', 'db:seed'])
-
-    console.log(`e2e-ci: start example-api (:${API_PORT})`)
-    startServer(['wrangler', 'dev', '--ip', '127.0.0.1', '--port', API_PORT], API, API_LOG)
-    console.log(`e2e-ci: start example-web (:${WEB_PORT}) proxy→${API_URL}`)
-    startServer(['vite', '--host', '127.0.0.1', '--port', WEB_PORT, '--strictPort'], WEB, WEB_LOG)
-    await pollOk(`${API_URL}/health`, 'API')
-    await pollOk(`${BASE_URL}/`, 'web')
-
-    console.log('e2e-ci: run design-system smoke')
+    console.log('e2e-ci: install playwright chromium (if needed)')
+    if (!process.env.CHROME_PATH)
+      await run('bunx', ['playwright-core', 'install', 'chromium', '--only-shell'], WEB)
+    console.log('e2e-ci: build example-web')
+    await run('bunx', ['vite', 'build', '--outDir', output], WEB)
+    console.log('e2e-ci: migrate + seed isolated D1')
+    const config = ['--config', join(API, 'wrangler.toml'), '--env-file', vars]
+    await run(
+      WRANGLER,
+      [
+        'd1',
+        'migrations',
+        'apply',
+        'example-api-local',
+        '--local',
+        ...config,
+        '--persist-to',
+        persist,
+      ],
+      work,
+    )
+    await run('bun', ['--no-env-file', SEED, '--persist-to', persist], work)
+    console.log(`e2e-ci: start example-api (:${api.port})`)
+    const apiServer = launch(
+      WRANGLER,
+      [
+        'dev',
+        // Even a local dev server otherwise opens a remote session for Workers AI.
+        '--local',
+        '--ip',
+        '127.0.0.1',
+        '--port',
+        api.port,
+        '--persist-to',
+        persist,
+        ...config,
+      ],
+      work,
+      apiLog,
+    )
+    await ready(
+      apiServer,
+      apiLog,
+      new RegExp(`Ready on\\s+http://127\\.0\\.0\\.1:${api.port}(?:/|\\s|$)`, 'i'),
+      `${api.url}/health`,
+      'API',
+    )
+    console.log(`e2e-ci: start example-web (:${web.port})`)
+    const webServer = launch(
+      'bunx',
+      [
+        'vite',
+        'preview',
+        '--host',
+        '127.0.0.1',
+        '--port',
+        web.port,
+        '--strictPort',
+        '--outDir',
+        output,
+      ],
+      WEB,
+      webLog,
+    )
+    await ready(
+      webServer,
+      webLog,
+      new RegExp(`Local:\\s+http://127\\.0\\.0\\.1:${web.port}(?:/|\\s|$)`, 'i'),
+      `${web.url}/`,
+      'web',
+    )
+    console.log('e2e-ci: run browser journeys')
     await run('bun', ['run', 'test:e2e:design-system'])
+    succeeded = true
     console.log('e2e-ci: OK')
   } finally {
-    try {
-      for (const { child, done } of servers) {
-        child.kill()
-        await done
-      }
-      if (backup && statSync(backup, { throwIfNoEntry: false })?.isFile())
-        renameSync(backup, DEV_VARS)
-      else if (created && statSync(DEV_VARS, { throwIfNoEntry: false })?.isFile()) rmSync(DEV_VARS)
-    } finally {
-      process.off('SIGINT', interrupt)
-      process.off('SIGTERM', interrupt)
+    const active = [...children]
+    for (const { child } of active) killGroup(child, 'SIGTERM')
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    for (const running of active) if (!running.exited) killGroup(running.child, 'SIGKILL')
+    await Promise.all(active.map(({ done }) => done))
+    process.off('SIGINT', onInt)
+    process.off('SIGTERM', onTerm)
+    rmSync(work, { recursive: true, force: true })
+    if (!process.env.E2E_ARTIFACTS_DIR) {
+      if (succeeded) rmSync(artifacts, { recursive: true, force: true })
+      else console.error(`e2e-ci: artifacts preserved at ${artifacts}`)
     }
+    checkSignal()
   }
 }
 
