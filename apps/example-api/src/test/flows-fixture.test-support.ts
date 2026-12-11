@@ -5,16 +5,15 @@ import { and, eq } from 'drizzle-orm'
 import { expect } from 'vitest'
 import { flowPlans, flowRuns } from '../db/schema'
 import type { KitDb } from '../lib/db-type'
-import { TENANCY_PASSWORD } from '../seed/tenancy-data'
 import { setOrgModuleEnabled, setPlatformAvailable } from '../services/platform-modules'
 import {
   type ApiApp,
   type ApiEnv,
   createApiTestContext,
   createSeededDemoApi,
-  loginCookie,
   sessionHeaders,
 } from './api-fixture'
+import { businessSessionCookie } from './business-session.test-support'
 
 export const ORIGIN = 'http://localhost:5173'
 export const ORG_ACME = 'org_acme'
@@ -43,8 +42,8 @@ export async function seedFlowsApp() {
   return createSeededDemoApi({ seed: { notes: true, environment: 'test' } })
 }
 
-export async function login(app: ApiApp, env: ApiEnv, email: string) {
-  return loginCookie(app, env, email, TENANCY_PASSWORD, ORIGIN)
+export async function flowSessionCookie(env: ApiEnv, email: string) {
+  return businessSessionCookie(env, email)
 }
 
 export function approvalPlanYaml(planId: string, text: string) {
@@ -70,7 +69,7 @@ tasks:
 export async function publishWaitingRun(yaml: string) {
   const { app, env, db } = await seedFlowsApp()
   await enableFlowsForOrgs(db, BOTH_ORGS)
-  const cookie = await login(app, env, STAFF_EMAIL)
+  const cookie = await flowSessionCookie(env, STAFF_EMAIL)
   const headers = sessionHeaders(cookie, ORG_ACME)
   const created = await app.request(
     '/api/flows/plans',

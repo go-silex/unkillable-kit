@@ -7,7 +7,7 @@ import { notifyTaskMutation } from '../../services/notifications/task-producer'
 import { createTaskNotificationService } from '../../services/notifications/task-service'
 import { recordTaskLinkMutation, recordTaskMutation } from '../../services/task-audit'
 import { createRecordingNotificationRuntime } from '../notification-runtime'
-import { createNotificationFixture, type NotificationFixture } from './fixture'
+import { createNotificationFixture, type NotificationFixture } from './fixture.test-support'
 
 let f: NotificationFixture
 const orgId = 'org_acme'

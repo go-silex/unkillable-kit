@@ -4,8 +4,8 @@ import { kitNotificationDestinations } from '@kit/notifications/schema'
 import { eq } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
 import type { createApp } from '../app'
-import { TENANCY_PASSWORD } from '../seed/tenancy-data'
-import { createSeededTenancyApi, loginCookie } from '../test/api-fixture'
+import { createSeededTenancyApi } from '../test/api-fixture'
+import { businessSessionCookie } from '../test/business-session.test-support'
 
 const ORIGIN = 'http://localhost:5173'
 const SLACK_ORIGIN = 'https://app.example.test'
@@ -117,7 +117,7 @@ describe('slack HTTP proofs', () => {
     const queues = new Map<string, unknown[]>()
     const restore = scriptedFetch(queues, calls)
     try {
-      const cookie = await loginCookie(app, env, 'staff@kit.local', TENANCY_PASSWORD, ORIGIN)
+      const cookie = await businessSessionCookie(env, 'staff@kit.local')
       await install(app, env, cookie, queues)
       queues.set('conversations.list', [
         { ok: true, channels: [], response_metadata: { next_cursor: 'page-2' } },
@@ -178,7 +178,7 @@ describe('slack HTTP proofs', () => {
         enabled: true,
         updatedAt: 1,
       })
-      const cookie = await loginCookie(app, env, 'staff@kit.local', TENANCY_PASSWORD, ORIGIN)
+      const cookie = await businessSessionCookie(env, 'staff@kit.local')
       const installation = await install(app, env, cookie, queues)
       const headers = { cookie, origin: ORIGIN, 'content-type': 'application/json' }
       const post = (id: string) =>
@@ -240,7 +240,7 @@ describe('slack HTTP proofs', () => {
         enabled: true,
         updatedAt: 1,
       })
-      const cookie = await loginCookie(app, env, 'staff@kit.local', TENANCY_PASSWORD, ORIGIN)
+      const cookie = await businessSessionCookie(env, 'staff@kit.local')
       const installation = await install(app, env, cookie, queues)
       const headers = { cookie, origin: ORIGIN, 'content-type': 'application/json' }
       queues.set('conversations.info', [channelBody('C0PUBLIC')])
@@ -327,7 +327,7 @@ describe('slack HTTP proofs', () => {
     const calls: Call[] = []
     const restore = scriptedFetch(new Map(), calls)
     try {
-      const cookie = await loginCookie(app, env, 'staff@kit.local', TENANCY_PASSWORD, ORIGIN)
+      const cookie = await businessSessionCookie(env, 'staff@kit.local')
       await createDestination(db, {
         orgId: 'org_team',
         id: 'nd_foreign',

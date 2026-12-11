@@ -116,8 +116,8 @@ Push plans still hold the complete bar of the tree ([ADR-0024](./0024-root-singl
 On a pull request, a change to the declaration selects the full bar and the Tooling lane, as a change to the inheritance marker does.
 The App paths deleted or restored with it select them anyway, as Kit-owned paths.
 
-The Kit retains `apps/example-api 2` for capacity while that App is carried, pending go-silex/unkillable-kit#639 ([ADR-0023](./0023-ci-coverage-partitions.md) D10).
-A Product that omits `example-api` has no such Kit declaration and need not declare a replacement; its parts plan may be empty even on full events. Any declarations it does have remain required and are proved normally.
+A Product can carry or omit `example-api` without declaring a partition ([ADR-0023](./0023-ci-coverage-partitions.md) D10).
+Its parts plan may be empty even on full events. Any declarations it does have remain required and are proved normally.
 
 ### D6 — Root tasks in Product mode
 

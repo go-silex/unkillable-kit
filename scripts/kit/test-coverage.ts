@@ -39,7 +39,7 @@ const COVERAGE_MEDIUM = [
   'apps/example-alerts',
 ]
 const COVERAGE_LOWER = ['packages/ui', 'apps/starter-web', 'apps/example-web', 'apps/mcp-example']
-const COVERAGE_PARTITIONS = ['apps/example-api 2']
+const COVERAGE_PARTITIONS: readonly string[] = []
 const kitOrder = [...COVERAGE_HIGH, ...COVERAGE_MEDIUM, ...COVERAGE_LOWER]
 
 function refuse(message: string): never {

@@ -1,14 +1,16 @@
 import { baMember } from '@kit/auth/schema'
 import { expect, onTestFinished } from 'vitest'
+import { DEMO_EMAIL, DEMO_PASSWORD } from '../services/auth'
 import { resetIdentityTickets } from '../services/mcp-identity-ticket'
-import { createRouteFixture, type Probe } from './d1-route-fixture'
+import { loginCookie, sessionHeaders } from './api-fixture'
+import { createRouteFixture, type Probe } from './d1-route-fixture.test-support'
 
 async function responseJson<T>(response: Response): Promise<T> {
   return response.json() as Promise<T>
 }
 
 export async function measureResources(record: Set<string>) {
-  const { db, env, probe } = await createRouteFixture(record)
+  const { app, db, env, probe } = await createRouteFixture(record)
   const jobs: unknown[] = []
   Object.assign(env, {
     EMAIL_TRANSPORT: 'log',
@@ -52,9 +54,11 @@ export async function measureResources(record: Set<string>) {
   await probe('DELETE /api/keys/:id', 3, { path: `/api/keys/${id}` })
 
   onTestFinished(resetIdentityTickets)
+  const identityCookie = await loginCookie(app, env, DEMO_EMAIL, DEMO_PASSWORD)
   const resume = 'http://127.0.0.1:8788/authorize?client_id=c1&state=s1'
   const minted = await probe('GET /api/mcp-identity/ticket', 2, {
     path: `/api/mcp-identity/ticket?resume=${encodeURIComponent(resume)}`,
+    headers: sessionHeaders(identityCookie),
     status: 302,
   })
   const ticket = new URL(minted.headers.get('location')!).searchParams.get('mcp_identity_ticket')

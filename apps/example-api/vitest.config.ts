@@ -17,6 +17,7 @@ export default defineConfig({
   test: {
     maxWorkers: ciMaxWorkers,
     environment: 'node',
+    globalSetup: ['./src/test/seed-snapshots.setup.ts'],
     include: ['src/**/*.test.ts', 'src/**/*.test.tsx'],
     // Backend kit bar — keep high; raise further when adding domains.
     coverage: makeCoverage('example-api', {

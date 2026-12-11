@@ -6,7 +6,8 @@ import { deleteGrant, findRoleByKey } from '@kit/auth/repos/org-roles'
 import { TASKS_MODULE_ID } from '@kit/tasks'
 import { describe, expect, it } from 'vitest'
 import { createApp } from './app'
-import { createSeededTenancyApi, loginCookie, sessionHeaders } from './test/api-fixture'
+import { createSeededTenancyApi, sessionHeaders } from './test/api-fixture'
+import { businessSessionCookie } from './test/business-session.test-support'
 import { createMemoryEnv } from './test/memory-env'
 
 const BA_ENV = {
@@ -30,13 +31,7 @@ describe('org roles Phase B — IDOR + grants', () => {
 
   it('2 owner lists seeded system roles', async () => {
     const { app, env } = await seedEnv()
-    const cookie = await loginCookie(
-      app,
-      env,
-      'team-owner@kit.local',
-      'demo-password-change-me',
-      ORIGIN,
-    )
+    const cookie = await businessSessionCookie(env, 'team-owner@kit.local')
     const res = await app.request(
       '/api/orgs/org_team/roles',
       { headers: { cookie, Origin: ORIGIN } },
@@ -54,7 +49,7 @@ describe('org roles Phase B — IDOR + grants', () => {
 
   it('3 cross-org IDOR: acme staff cannot list team roles', async () => {
     const { app, env } = await seedEnv()
-    const cookie = await loginCookie(app, env, 'staff@kit.local', 'demo-password-change-me', ORIGIN)
+    const cookie = await businessSessionCookie(env, 'staff@kit.local')
     const res = await app.request(
       '/api/orgs/org_team/roles',
       { headers: { cookie, Origin: ORIGIN } },
@@ -65,13 +60,7 @@ describe('org roles Phase B — IDOR + grants', () => {
 
   it('4 reader cannot create custom role (403)', async () => {
     const { app, env } = await seedEnv()
-    const cookie = await loginCookie(
-      app,
-      env,
-      'team-reader@kit.local',
-      'demo-password-change-me',
-      ORIGIN,
-    )
+    const cookie = await businessSessionCookie(env, 'team-reader@kit.local')
     const res = await app.request(
       '/api/orgs/org_team/roles',
       {
@@ -86,13 +75,7 @@ describe('org roles Phase B — IDOR + grants', () => {
 
   it('5 owner creates custom role with read grant', async () => {
     const { app, env } = await seedEnv()
-    const cookie = await loginCookie(
-      app,
-      env,
-      'team-owner@kit.local',
-      'demo-password-change-me',
-      ORIGIN,
-    )
+    const cookie = await businessSessionCookie(env, 'team-owner@kit.local')
     const res = await app.request(
       '/api/orgs/org_team/roles',
       {
@@ -114,13 +97,7 @@ describe('org roles Phase B — IDOR + grants', () => {
 
   it('6 system role grants are immutable', async () => {
     const { app, env } = await seedEnv()
-    const cookie = await loginCookie(
-      app,
-      env,
-      'team-owner@kit.local',
-      'demo-password-change-me',
-      ORIGIN,
-    )
+    const cookie = await businessSessionCookie(env, 'team-owner@kit.local')
     const list = await app.request(
       '/api/orgs/org_team/roles',
       { headers: { cookie, Origin: ORIGIN } },
@@ -142,13 +119,7 @@ describe('org roles Phase B — IDOR + grants', () => {
 
   it('7 cannot patch grants on other org role id', async () => {
     const { app, env } = await seedEnv()
-    const ownerTeam = await loginCookie(
-      app,
-      env,
-      'team-owner@kit.local',
-      'demo-password-change-me',
-      ORIGIN,
-    )
+    const ownerTeam = await businessSessionCookie(env, 'team-owner@kit.local')
     const create = await app.request(
       '/api/orgs/org_team/roles',
       {
@@ -169,7 +140,7 @@ describe('org roles Phase B — IDOR + grants', () => {
     expect(create.status).toBe(201)
     const roleId = ((await create.json()) as { role: { id: string } }).role.id
 
-    const solo = await loginCookie(app, env, 'solo@kit.local', 'demo-password-change-me', ORIGIN)
+    const solo = await businessSessionCookie(env, 'solo@kit.local')
     const res = await app.request(
       `/api/orgs/org_solo/roles/${roleId}/grants/demo`,
       {
@@ -184,13 +155,7 @@ describe('org roles Phase B — IDOR + grants', () => {
 
   it('8 cannot delete system role', async () => {
     const { app, env } = await seedEnv()
-    const cookie = await loginCookie(
-      app,
-      env,
-      'team-owner@kit.local',
-      'demo-password-change-me',
-      ORIGIN,
-    )
+    const cookie = await businessSessionCookie(env, 'team-owner@kit.local')
     const list = await app.request(
       '/api/orgs/org_team/roles',
       { headers: { cookie, Origin: ORIGIN } },
@@ -212,7 +177,7 @@ describe('org roles Phase B — IDOR + grants', () => {
 
   it('9 super_admin write on roles routes is denied without membership', async () => {
     const { app, env } = await seedEnv()
-    const cookie = await loginCookie(app, env, 'super@kit.local', 'demo-password-change-me', ORIGIN)
+    const cookie = await businessSessionCookie(env, 'super@kit.local')
     const res = await app.request(
       '/api/orgs/org_team/roles',
       {
@@ -228,13 +193,7 @@ describe('org roles Phase B — IDOR + grants', () => {
 
   it('10 create role rejects system key reuse', async () => {
     const { app, env } = await seedEnv()
-    const cookie = await loginCookie(
-      app,
-      env,
-      'team-owner@kit.local',
-      'demo-password-change-me',
-      ORIGIN,
-    )
+    const cookie = await businessSessionCookie(env, 'team-owner@kit.local')
     const res = await app.request(
       '/api/orgs/org_team/roles',
       {
@@ -249,13 +208,7 @@ describe('org roles Phase B — IDOR + grants', () => {
 
   it('11 delete custom role still assigned → 409', async () => {
     const { app, env, db } = await seedEnv()
-    const cookie = await loginCookie(
-      app,
-      env,
-      'team-owner@kit.local',
-      'demo-password-change-me',
-      ORIGIN,
-    )
+    const cookie = await businessSessionCookie(env, 'team-owner@kit.local')
     const create = await app.request(
       '/api/orgs/org_team/roles',
       {
@@ -323,13 +276,7 @@ describe('org roles Phase B — IDOR + grants', () => {
 
   it('13 custom role with write cannot be used to assign system admin', async () => {
     const { app, env, db } = await seedEnv()
-    const cookie = await loginCookie(
-      app,
-      env,
-      'team-owner@kit.local',
-      'demo-password-change-me',
-      ORIGIN,
-    )
+    const cookie = await businessSessionCookie(env, 'team-owner@kit.local')
     const create = await app.request(
       '/api/orgs/org_team/roles',
       {
@@ -353,13 +300,7 @@ describe('org roles Phase B — IDOR + grants', () => {
 
   it('14 grant ceiling: cannot create role stronger than demoted actor', async () => {
     const { app, env, db } = await seedEnv()
-    const cookie = await loginCookie(
-      app,
-      env,
-      'team-owner@kit.local',
-      'demo-password-change-me',
-      ORIGIN,
-    )
+    const cookie = await businessSessionCookie(env, 'team-owner@kit.local')
     // Demote owner system grant to read so ceiling can fire
     const { ensureSystemRoles } = await import('./services/org-roles')
     const orgRolesRepo = await import('@kit/auth/repos/org-roles')
@@ -393,7 +334,7 @@ describe('system Role–module grant removal', () => {
   it('does not restore a removed grant when listing roles between Module requests', async () => {
     const { app, env, db } = await seedEnv()
     const orgId = 'org_acme'
-    const cookie = await loginCookie(app, env, 'staff@kit.local', 'demo-password-change-me', ORIGIN)
+    const cookie = await businessSessionCookie(env, 'staff@kit.local')
     const headers = sessionHeaders(cookie, orgId, ORIGIN)
     const listRoles = async () => {
       const response = await app.request(`/api/orgs/${orgId}/roles`, { headers }, env)
@@ -420,13 +361,7 @@ describe('system Role–module grant removal', () => {
   it('denies inviting to a custom role after the inviter loses its Module grant', async () => {
     const { app, env, db } = await seedEnv()
     const orgId = 'org_team'
-    const cookie = await loginCookie(
-      app,
-      env,
-      'team-owner@kit.local',
-      'demo-password-change-me',
-      ORIGIN,
-    )
+    const cookie = await businessSessionCookie(env, 'team-owner@kit.local')
     const headers = sessionHeaders(cookie, orgId, ORIGIN)
     const post = (resource: string, body: unknown) =>
       app.request(

@@ -3,8 +3,8 @@ import { countD1RoundTrips } from '@kit/db/testing'
 import { slackInstallations } from '@kit/slack/schema'
 import { and, eq } from 'drizzle-orm'
 import { expect } from 'vitest'
-import { TENANCY_PASSWORD } from '../seed/tenancy-data'
-import { createSeededDemoApi, loginCookie, sessionHeaders, TEST_ORIGIN } from './api-fixture'
+import { createSeededDemoApi, sessionHeaders, TEST_ORIGIN } from './api-fixture'
+import { businessSessionCookie } from './business-session.test-support'
 
 const orgId = 'org_acme'
 const orgPath = `/api/orgs/${orgId}`
@@ -27,10 +27,7 @@ export async function measureSlack(record: Set<string>) {
     },
     seed: { environment: 'test' },
   })
-  const headers = sessionHeaders(
-    await loginCookie(app, env, 'staff@kit.local', TENANCY_PASSWORD),
-    orgId,
-  )
+  const headers = sessionHeaders(await businessSessionCookie(env, 'staff@kit.local'), orgId)
   const probe = async (
     route: `${string} /${string}`,
     status: number,
