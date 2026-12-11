@@ -523,24 +523,19 @@ apps/<product>-web/src/theme/*.css         # design token overrides
 [Root](./architecture/adr/0024-root-single-quality-gate.md) owns workspace lint, typecheck,
 Knip, license, file-length, folder-size, import boundaries and coverage tests. Inherit it unchanged.
 
-Product Apps are `apps/<name>` outside Kit prefixes. Root must discover `typecheck` and
-`test:coverage`. Set the App directory name and a positive measured global floor in `makeCoverage`,
-its tier in `config/product/coverage-order.txt` and, if needed, its partitions in
-`config/product/coverage-partitions.txt` ([ADR-0023](./architecture/adr/0023-ci-coverage-partitions.md)).
+Product Apps outside Kit prefixes need `typecheck`, `test:coverage`, a
+`makeCoverage` config named for the App directory with a positive measured global floor,
+and a tier in `config/product/coverage-order.txt`.
 
-Unpartitioned Product Apps share coverage groups with unpartitioned Kit workspaces under an
-approximately 90-second estimated budget; an unmeasured Product App defaults to 30 seconds.
-Each workspace still needs its own receipt. A declared partition uses its parts and merge under
-the unchanged floors and isolation; declarations are optional.
+Unpartitioned Apps and Packages share ~90 s estimated groups (30 s per unmeasured
+Product App); each has its own receipt. Optional `config/product/coverage-partitions.txt`
+declarations keep floors and isolation ([ADR-0023](./architecture/adr/0023-ci-coverage-partitions.md)).
 
-Root validates the full Coverage bar before selection. On Ready PRs,
-[ADR-0024](./architecture/adr/0024-root-single-quality-gate.md) D4 can omit Kit coverage;
-Product workspaces stay selected. Dispatch and local runs retain the full bar.
-Product pushes to `main` or `staging` run a light plan and Core proof, not coverage or Tooling.
-Kit pushes retain their existing full proof. A green `ci` on a Product push therefore does not
-prove coverage or Tooling for that SHA; direct pushes and merge-only regressions are not covered
-by the preceding PR's proof. The specific Kit CI exception does not relax the push rules for
-declared Product workflows.
+Root validates the full bar. Ready PRs may narrow coverage to Product workspaces
+([ADR-0024](./architecture/adr/0024-root-single-quality-gate.md) D4).
+Kit pushes, dispatch and local runs keep the full bar. Product pushes to `main` or
+`staging` prove Core only, not coverage or Tooling for that SHA. Declared Product
+workflows keep their push rules.
 
 The [start checklist](./playbooks/start-product.md#day-0-checklist) requires Product CI:
 
