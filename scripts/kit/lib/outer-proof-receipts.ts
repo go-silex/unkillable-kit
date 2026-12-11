@@ -1,22 +1,14 @@
 import { constants, copyFileSync, mkdirSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
+import { toolingShardCount } from './tooling-shards.ts'
 
 export const rootOutput = 'root-receipts'
 export const toolingOutput = 'tooling-receipts'
-// Keep the two slower Product shards on their own VMs (go-silex/unkillable-kit#590).
-const proofToolingPlan = new Map<string, readonly number[]>([
-  ['tooling-1', [1]],
-  ['tooling-2', [2, 4]],
-  ['tooling-3', [3]],
-])
-export const outerProofShards: readonly string[] = ['core', 'parts', ...proofToolingPlan.keys()]
-
-/** Pack the Product plan onto fewer proof VMs without changing its shard receipts or join. */
-export function outerProofToolingMembers(shard: string): readonly number[] {
-  const members = proofToolingPlan.get(shard)
-  if (!members) throw new Error(`invalid outer proof Tooling shard: ${shard}`)
-  return members
-}
+export const outerProofShards: readonly string[] = [
+  'core',
+  'parts',
+  ...Array.from({ length: toolingShardCount('product') }, (_, index) => `tooling-${index + 1}`),
+]
 
 function stageFiles(source: string, target: string) {
   for (const receipt of readdirSync(source, { withFileTypes: true })) {

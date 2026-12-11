@@ -10,7 +10,6 @@ import {
 import { cleanupOuterProof } from './lib/outer-proof-finalize.ts'
 import {
   outerProofShards,
-  outerProofToolingMembers,
   rootOutput,
   stageOuterProofReceipts,
   toolingOutput,
@@ -149,12 +148,11 @@ async function partitions(tree: string, receipts: string, temp: string) {
   return ok
 }
 
-async function productTooling(tree: string, receipts: string, only?: readonly number[]) {
+async function productTooling(tree: string, receipts: string, only?: number) {
   const { toolingShards } = await plan<ToolingPlan>(tree, tooling, '--plan')
   const selected =
-    only === undefined ? toolingShards : toolingShards.filter(({ index }) => only.includes(index))
-  if (!selected.length || (only && selected.length !== only.length))
-    throw new Error('invalid Product Tooling shard selection')
+    only === undefined ? toolingShards : toolingShards.filter(({ index }) => index === only)
+  if (!selected.length) throw new Error('invalid Product Tooling shard selection')
   const runShard = async ({ index, count }: ToolingPlan['toolingShards'][number]) => {
     const dir = join(receipts, `tooling-${env.GITHUB_RUN_ID}-${env.GITHUB_RUN_ATTEMPT}-${index}`)
     mkdirSync(dir)
@@ -206,8 +204,7 @@ function producers(tree: string, output: string, temp: string) {
           (await gate(tree, full, '--ci-group', 'core', '--receipt', join(root, 'root-core.json'))),
       ),
     parts: () => phase('Coverage partitions', () => partitions(tree, root, temp)),
-    tooling: (members?: readonly number[]) =>
-      phase('Product Tooling', () => productTooling(tree, tools, members)),
+    tooling: (index?: number) => phase('Product Tooling', () => productTooling(tree, tools, index)),
   }
 }
 
@@ -246,8 +243,15 @@ function parseArgs(args: string[]): Mode {
   if (args.length === 0) return { kind: 'local' }
   if (flag === '--join' && args.length === 2 && first)
     return { kind: 'join', downloads: resolve(first) }
-  if (args.length === 3 && flag === '--shard' && second && outerProofShards.includes(first))
+  if (
+    flag === '--shard' &&
+    args.length === 3 &&
+    first &&
+    second &&
+    outerProofShards.includes(first)
+  ) {
     return { kind: 'shard', shard: first, output: resolve(second) }
+  }
   throw new Error('usage: kit:outer-proof [--shard <name> <receipt-output> | --join <downloads>]')
 }
 
@@ -283,7 +287,7 @@ async function prove(temp: string, mode: Mode) {
   if (mode.kind === 'shard') {
     const { shard } = mode
     if (shard === 'core' || shard === 'parts') return jobs[shard]()
-    return jobs.tooling(outerProofToolingMembers(shard))
+    return jobs.tooling(Number(shard.slice('tooling-'.length)))
   }
   const core = await jobs.core()
   const parts = await jobs.parts()
