@@ -96,6 +96,31 @@ describe('OTLP/HTTP JSON log parser', () => {
     expect(second?.costUsd).toBeCloseTo(0.042)
   })
 
+  it('ignores tracing source locations without overriding explicit event names', () => {
+    const tracingDefault = 'event otel/src/events/session_telemetry.rs:368'
+    const payload = logsRequest([
+      { eventName: tracingDefault, attributes: [str('event.name', 'codex.api_request')] },
+      {
+        eventName: `event ${'nested/'.repeat(40)}telemetry.rs:42`,
+        attributes: [str('event.name', 'deep.path')],
+      },
+      { eventName: 'agent.api_request', attributes: [str('event.name', 'ignored')] },
+      { attributes: [str('event.name', 'claude_code.tool_result')] },
+      { eventName: tracingDefault, attributes: [str('name', 'fallback')] },
+      { eventName: tracingDefault, body: { stringValue: 'private.body' } },
+    ])
+
+    const { events } = parseOtlpLogsRequest(payload, { ...base, captureContent: false })
+    expect(events.map((event) => event.eventName)).toEqual([
+      'codex.api_request',
+      'deep.path',
+      'agent.api_request',
+      'claude_code.tool_result',
+      'fallback',
+      'log',
+    ])
+  })
+
   it('names events from the body only when content capture is on', () => {
     const payload = logsRequest([
       { body: { stringValue: 'client-acme-merger' } },

@@ -59,6 +59,7 @@ export interface ResourceContext {
 /** Each row repeats its resource attributes, so they get a small fixed share of the row cap. */
 const RESOURCE_ATTRIBUTES_BUDGET_BYTES = 2048
 const EVENT_NAME_RE = /^[A-Za-z0-9._:/-]+$/
+const TRACING_DEFAULT_EVENT_NAME_RE = /^event [^\r\n]+\.rs:[0-9]+$/
 const MAX_BODY_TEXT_CHARS = 4096
 const MAX_COST_USD = 1_000_000_000
 const MAX_DURATION_MS = 1_000_000_000_000
@@ -129,7 +130,10 @@ function resolveEventName(
   recAttrs: Record<string, unknown>,
   captureContent: boolean,
 ): string {
-  const named = asString(rec.eventName, 256) ?? firstString([recAttrs], ['event.name', 'name'], 256)
+  const explicit = rec.eventName?.trim()
+  const eventName =
+    explicit && !TRACING_DEFAULT_EVENT_NAME_RE.test(explicit) ? asString(explicit, 256) : null
+  const named = eventName ?? firstString([recAttrs], ['event.name', 'name'], 256)
   if (named) return named
   if (!captureContent) return 'log'
   const bodyStr = asString(rec.body?.stringValue, 256)
