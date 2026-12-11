@@ -1,0 +1,27 @@
+name: Coverage App Proof
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - .github/workflows/coverage-app.yml
+      - .github/workflows/coverage-app-proof.yml
+      - scripts/kit/root-gate-parts.ts
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+  checks: read
+  pull-requests: read
+
+jobs:
+  proof:
+    if: github.repository == 'go-silex/unkillable-kit' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    uses: ./.github/workflows/coverage-app.yml
+    with:
+      workspace: apps/mcp-example
+      count: 2
+      indices: "[1,2]"
+      proof: true

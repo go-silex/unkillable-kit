@@ -1,55 +1,57 @@
-// Rounded median test:coverage seconds with a 1 s minimum. Re-measure when a workspace changes cost;
-// CI logs carry one root-gate:task record per workspace.
+// Rounded median of three green Kit main CI runs (2026-12-09–10), with a 1 s minimum.
+// Re-measure from the per-workspace root-gate:task records when a suite changes cost.
 const coverageSeconds: ReadonlyMap<string, number> = new Map([
-  ['apps/example-web', 85],
-  ['packages/auth', 47],
-  ['packages/ui', 36],
-  ['packages/flows', 14],
-  ['packages/infer', 1],
-  ['apps/starter-api', 13],
-  ['packages/changelog', 12],
-  ['packages/notifications', 8],
-  ['packages/db', 7],
-  ['packages/mcp', 6],
-  ['apps/mcp-example', 4],
-  ['packages/tasks', 3],
-  ['apps/starter-web', 3],
+  ['apps/example-web', 39],
+  ['packages/auth', 26],
+  ['packages/ui', 15],
+  ['packages/mcp', 13],
+  ['packages/slack', 9],
+  ['apps/starter-api', 7],
+  ['packages/flows', 4],
+  ['packages/changelog', 4],
+  ['packages/notifications', 4],
+  ['packages/db', 4],
+  ['apps/example-alerts', 2],
+  ['apps/mcp-example', 2],
   ['packages/core', 2],
-  ['packages/email', 2],
-  ['packages/comments', 2],
+  ['apps/starter-web', 1],
+  ['packages/comments', 1],
+  ['packages/email', 1],
   ['packages/i18n', 1],
+  ['packages/infer', 1],
+  ['packages/production-alerts', 1],
+  ['packages/tasks', 1],
   ['packages/storage', 1],
   ['packages/api-client', 1],
   ['packages/types', 1],
 ])
 
 export function packCoverage(workspaces: string[], productApps: string[]) {
+  if (workspaces.length === 0) return []
   const product = new Set(productApps)
-  const dedicated: { id: string; workspaces: string[] }[] = []
-  const kit: { workspace: string; seconds: number; bin: number }[] = []
   let total = 0
-  for (const workspace of workspaces) {
-    if (product.has(workspace)) {
-      dedicated.push({ id: workspace.replace('/', '__'), workspaces: [workspace] })
-    } else {
-      const seconds = coverageSeconds.get(workspace) ?? 10
-      kit.push({ workspace, seconds, bin: 0 })
-      total += seconds
-    }
-  }
-  if (kit.length === 0) return dedicated
+  const entries = workspaces.map((workspace) => {
+    const seconds = coverageSeconds.get(workspace) ?? (product.has(workspace) ? 30 : 10)
+    total += seconds
+    return { workspace, seconds, bin: 0 }
+  })
 
-  const count = Math.min(kit.length, Math.max(1, Math.ceil(total / 90)))
+  const budget = 90
+  const count = Math.min(entries.length, Math.ceil(total / budget))
   const loads = Array<number>(count).fill(0)
   // Stable sorting breaks equal-weight ties in bar order; a strict comparison keeps the first bin.
-  for (const entry of kit.slice().sort((a, b) => b.seconds - a.seconds)) {
+  for (const entry of entries.slice().sort((a, b) => b.seconds - a.seconds)) {
     let lightest = 0
-    for (let bin = 1; bin < count; bin++) if (loads[bin] < loads[lightest]) lightest = bin
+    for (let bin = 1; bin < loads.length; bin++) if (loads[bin] < loads[lightest]) lightest = bin
+    if (loads[lightest] > 0 && loads[lightest] + entry.seconds > budget) {
+      lightest = loads.length
+      loads.push(0)
+    }
     entry.bin = lightest
     loads[lightest] += entry.seconds
   }
 
   const groups = loads.map((_, bin) => ({ id: `coverage-${bin + 1}`, workspaces: [] as string[] }))
-  for (const { workspace, bin } of kit) groups[bin].workspaces.push(workspace)
-  return groups.concat(dedicated)
+  for (const { workspace, bin } of entries) groups[bin].workspaces.push(workspace)
+  return groups
 }

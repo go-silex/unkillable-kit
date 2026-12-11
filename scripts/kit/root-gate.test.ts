@@ -577,10 +577,7 @@ function coverageShardJoin(repo: string, env: NodeJS.ProcessEnv) {
         0,
         'whole-coverage receipt must not bypass declared partitions',
       )
-      assert.match(
-        result.stderr,
-        /monolithic coverage receipt cannot authorize declared partitions/,
-      )
+      assert.match(result.stderr, /monolithic coverage receipt cannot authorize CI coverage/)
     } finally {
       rmSync(whole, { recursive: true, force: true })
     }
@@ -1697,19 +1694,11 @@ function coveragePlan() {
       requireSuccess(result)
       return JSON.parse(result.stdout) as { id: string; workspaces: string[] }[]
     }
-    const inventory = [
-      'apps/shared',
-      'packages/ui',
-      'packages/zeta',
-      'packages/flows',
-      'packages/auth',
-      'packages/tasks',
-    ]
-    // At 120 s total, LPT balances these into 60 s bins, breaking the 10 s tie in bar order.
-    const expected = [
-      { id: 'coverage-1', workspaces: ['apps/shared', 'packages/auth', 'packages/tasks'] },
-      { id: 'coverage-2', workspaces: ['packages/ui', 'packages/zeta', 'packages/flows'] },
-    ]
+    const inventory = ['apps/shared', ...Array.from({ length: 11 }, (_, i) => `packages/kit-${i}`)]
+    const expected = [0, 1].map((bin) => ({
+      id: `coverage-${bin + 1}`,
+      workspaces: inventory.filter((_, index) => index % 2 === bin),
+    }))
     const actual = plan(inventory)
     assert.deepEqual(actual, expected, 'Kit Apps and Packages share bins in bar order')
     assert.deepEqual(plan(inventory), actual, 'identical inventory produces an identical plan')
@@ -1723,19 +1712,13 @@ function coveragePlan() {
     assert.equal(existsSync(join(fixture, 'effects.txt')), false, 'planning must not execute tasks')
 
     assert.deepEqual(plan([]), [], 'a partitioned App alone produces no ordinary group')
-    const ninetySeconds = [
-      'packages/auth',
-      'apps/starter-api',
-      'packages/changelog',
-      'packages/notifications',
-      'packages/zeta',
-    ]
-    // The four measured workspaces total 80 s, so only a 10 s fallback crosses 90 s at +1.
+    // Unknown Kit workspaces weigh 10 s; nine fit exactly, but the tenth needs another VM.
+    const ninetySeconds = inventory.slice(0, 9)
     assert.deepEqual(plan(ninetySeconds), [{ id: 'coverage-1', workspaces: ninetySeconds }])
-    assert.deepEqual(plan([...ninetySeconds, 'packages/types']), [
-      { id: 'coverage-1', workspaces: ['packages/auth'] },
-      { id: 'coverage-2', workspaces: [...ninetySeconds.slice(1), 'packages/types'] },
-    ])
+    assert.deepEqual(
+      plan(inventory.slice(0, 10)),
+      expected.map(({ id, workspaces }) => ({ id, workspaces: workspaces.slice(0, 5) })),
+    )
 
     for (const [flag, value] of [
       ['COVERAGE_ONLY', 'apps/shared'],
@@ -1939,35 +1922,58 @@ function emptyPartitionJoin() {
   withFixture('bun run task.ts test:coverage', (fixture, env) => {
     writeFileSync(
       join(fixture, 'scripts/kit/test-coverage.ts'),
-      `import { appendFileSync } from 'node:fs'\nif (process.env.COVERAGE_LIST_PARTS === '1') appendFileSync('partition-calls', 'x')\nelse console.log('packages/core')\n`,
+      `if (process.env.COVERAGE_LIST_PARTS !== '1') console.log('packages/core')\n`,
     )
+    rmSync(join(fixture, 'config/product/inheritance.json'))
+    env.GITHUB_REPOSITORY = 'go-silex/unkillable-kit'
+    env.GITHUB_REF = 'refs/heads/main'
     const dir = join(fixture, 'receipts')
     mkdirSync(dir)
     const invoke = (...args: string[]) =>
       command(fixture, env, process.execPath, ['run', 'validate:full', '--', ...args])
-    requireSuccess(invoke('--ci-group', 'core', '--receipt', join(dir, 'root-core.json')))
-    requireSuccess(
-      invoke(
-        '--ci-coverage-shard',
-        'packages/core',
-        '--receipt',
-        join(dir, 'root-coverage-packages__core.json'),
-      ),
-    )
-    for (const status of ['success', 'skipped']) {
-      rmSync(join(fixture, 'partition-calls'), { force: true })
-      assert.notEqual(invoke(...joinArgs(dir, 'success', 'success', status)).status, 0)
-      assert.equal(readFileSync(join(fixture, 'partition-calls'), 'utf8'), 'x')
+    const git = (...args: string[]) => {
+      const result = command(fixture, env, 'git', args)
+      requireSuccess(result)
+      return result.stdout.trim()
     }
-    rmSync(join(fixture, 'partition-calls'), { force: true })
-    const plan = invoke('--coverage-parts-plan')
-    assert.notEqual(plan.status, 0)
-    assert.match(plan.stderr, /ADR-0023 D10/)
-    assert.equal(readFileSync(join(fixture, 'partition-calls'), 'utf8'), 'x')
+    const base = env.GITHUB_SHA ?? ''
+    const head = git('commit-tree', 'HEAD^{tree}', '-p', base, '-m', 'PR head')
+    for (const event of ['push', 'workflow_dispatch', 'pull_request']) {
+      env.GITHUB_EVENT_NAME = event
+      if (event === 'pull_request') {
+        env.GITHUB_SHA = git('commit-tree', 'HEAD^{tree}', '-p', base, '-p', head, '-m', 'PR merge')
+        git('update-ref', 'HEAD', env.GITHUB_SHA)
+        env.GITHUB_EVENT_PATH = join(fixture, 'event.json')
+        writeFileSync(
+          env.GITHUB_EVENT_PATH,
+          JSON.stringify({ pull_request: { base: { sha: base }, head: { sha: head } } }),
+        )
+      }
+      const parts = invoke('--coverage-parts-plan')
+      requireSuccess(parts)
+      assert.deepEqual(JSON.parse(parts.stdout), [])
+      const core = join(dir, 'root-core.json')
+      const shard = join(dir, 'root-coverage-packages__core.json')
+      requireSuccess(invoke('--ci-group', 'core', '--receipt', core))
+      requireSuccess(invoke('--ci-coverage-shard', 'packages/core', '--receipt', shard))
+      const joinGate = (partsResult: string) =>
+        invoke(...joinArgs(dir, 'success', 'success', partsResult))
+      requireSuccess(joinGate('skipped'))
+      for (const result of ['failure', 'cancelled']) {
+        const joined = joinGate(result)
+        assert.notEqual(joined.status, 0)
+        assert.match(joined.stderr, /coverage partitions producer did not succeed/)
+      }
+      rmSync(shard)
+      const missing = joinGate('skipped')
+      assert.notEqual(missing.status, 0)
+      assert.match(missing.stderr, /coverage receipts missing.*packages\/core/)
+      rmSync(core)
+    }
   })
 }
 
-function requiredKitPartition() {
+function declaredPartitions() {
   withFixture('bun run task.ts test:coverage', (fixture, env) => {
     const listing = join(fixture, 'scripts/kit/test-coverage.ts')
     const declarations = join(fixture, 'partitions.txt')
@@ -2030,13 +2036,15 @@ function requiredKitPartition() {
       if (count === undefined) partitions.delete('apps/example-api')
       else partitions.set('apps/example-api', count)
       writeShard('apps/example-api')
-      for (const result of [invoke('--coverage-parts-plan'), joinGate()]) {
-        assert.notEqual(result.status, 0)
-        assert.match(
-          result.stderr,
-          /ADR-0023 D10 requires apps\/example-api partitioned into 2 parts/,
-        )
-      }
+      const updated = invoke('--coverage-parts-plan')
+      requireSuccess(updated)
+      assert.deepEqual(
+        (JSON.parse(updated.stdout) as { workspace: string; count: number }[]).map(
+          ({ workspace, count }) => [workspace, count],
+        ),
+        [...(count === undefined ? [] : [['apps/example-api', count]]), ['apps/acme-api', 2]],
+      )
+      requireSuccess(joinGate())
     }
   })
 }
@@ -2205,11 +2213,12 @@ function partitionVitest() {
       const retiredGroups = invoke('--coverage-plan')
       requireSuccess(retiredGroups)
       const groups = JSON.parse(retiredGroups.stdout) as { id: string; workspaces: string[] }[]
-      assert.deepEqual(
-        groups.filter(({ workspaces }) => workspaces.includes(retired)),
-        [{ id: retired.replace('/', '__'), workspaces: [retired] }],
-        'retiring a Product partition returns the App to its own job',
-      )
+      const group = groups.find(({ workspaces }) => workspaces.includes(retired))
+      assert.ok(group && group.workspaces.length > 1, 'retired Product App shares a coverage job')
+      const parts = invoke('--coverage-parts-plan')
+      requireSuccess(parts)
+      const afterRetirement = JSON.parse(parts.stdout) as { workspace: string }[]
+      assert.ok(!afterRetirement.some(({ workspace }) => workspace === retired))
       rmSync(productConfig, { recursive: true })
       for (const ws of productApps) rmSync(join(fixture, ws), { recursive: true })
     }
@@ -2689,7 +2698,7 @@ toolingDurations()
 coveragePlan()
 joinAdmission()
 emptyPartitionJoin()
-requiredKitPartition()
+declaredPartitions()
 weightedPartitionPlanning()
 partitionVitest()
 console.log('PASS full execution, plan, fail-fast and join admission guards')

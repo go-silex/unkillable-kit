@@ -48,6 +48,16 @@ const jobs = workflow.jobs
 const appWorkflow = Bun.YAML.parse(
   readFileSync(join(root, '.github/workflows/coverage-app.yml'), 'utf8'),
 ) as { jobs: Record<string, Job> }
+const proofWorkflow = Bun.YAML.parse(
+  readFileSync(join(root, '.github/workflows/coverage-app-proof.yml'), 'utf8'),
+) as {
+  on: {
+    push: { branches: string[] }
+    pull_request: { types: string[]; paths: string[] }
+    workflow_dispatch: Record<string, never>
+  }
+  jobs: Record<string, Job & { with: Record<string, string | number | boolean> }>
+}
 type Value = string | boolean | { [key: string]: Value }
 
 // A local hook can launch these fixtures with Git aimed at the hook's repository.
@@ -434,7 +444,10 @@ function coverageParticipation() {
       false,
       id,
     )
-    assert.equal(enabled(job, 'push', results, '', { [output]: '[]' }), true, id)
+    for (const event of ['push', 'workflow_dispatch'] as const) {
+      assert.equal(enabled(job, event, results, '', { [output]: '[]' }), id === 'coverage', id)
+      assert.equal(enabled(job, event, results, '', { [output]: selected }), true, id)
+    }
     assert.equal(enabled(job, 'push', { 'coverage-plan': 'failure' }), false, id)
   }
 }
@@ -763,7 +776,7 @@ function kitJobBudget() {
     shard: `\${{ fromJson(needs.coverage-plan.outputs.tooling-matrix) }}`,
   })
 
-  // Four groups and one two-part App are the full Kit plan; the plan step adds the outer proof.
+  // Synthetic boundary: four groups and a two-part App fill the Kit job budget.
   const groups = (count: number) =>
     Array.from({ length: count }, (_, index) => ({
       id: `coverage-${index + 1}`,
@@ -1265,6 +1278,45 @@ function appIsolation() {
   )
 }
 
+function hostedPartitionProof() {
+  assert.deepEqual(proofWorkflow.on.push.branches, ['main'])
+  assert.deepEqual(proofWorkflow.on.pull_request.types, [
+    'opened',
+    'synchronize',
+    'reopened',
+    'ready_for_review',
+  ])
+  assert.deepEqual(proofWorkflow.on.pull_request.paths, [
+    '.github/workflows/coverage-app.yml',
+    '.github/workflows/coverage-app-proof.yml',
+    'scripts/kit/root-gate-parts.ts',
+  ])
+  assert.ok(proofWorkflow.on.workflow_dispatch)
+  const proof = proofWorkflow.jobs.proof
+  assert.equal(proof.uses, './.github/workflows/coverage-app.yml')
+  assert.deepEqual(proof.with, {
+    workspace: 'apps/mcp-example',
+    count: 2,
+    indices: '[1,2]',
+    proof: true,
+  })
+  assert.ok(proof.if)
+  for (const [repository, event, draft, expected] of [
+    ['go-silex/unkillable-kit', 'push', false, true],
+    ['go-silex/unkillable-kit', 'workflow_dispatch', false, true],
+    ['go-silex/unkillable-kit', 'pull_request', false, true],
+    ['go-silex/unkillable-kit', 'pull_request', true, false],
+    ['other/product', 'push', false, false],
+  ] as const) {
+    const github = { repository, event_name: event, event: { pull_request: { draft } } }
+    assert.equal(evaluate(`!!(${proof.if})`, { github }, true), String(expected))
+  }
+  const receipt = appWorkflow.jobs.merge.steps?.find((step) =>
+    step.with?.name?.includes('root-coverage'),
+  )
+  assert.ok(receipt?.with?.name?.includes("inputs.proof && 'proof-coverage' || 'root-coverage'"))
+}
+
 function gitSentinelPreflight() {
   const sentinel = mkdtempSync(join(tmpdir(), 'ci-preflight-sentinel-'))
   const git = fixtureGit(sentinel, fixtureEnv(sentinel))
@@ -1334,5 +1386,6 @@ gitSentinelPreflight()
 kitJobBudget()
 outerProofParticipation()
 appIsolation()
+hostedPartitionProof()
 rawArtifactPattern()
 console.log('CI preflight workflow fixtures passed')

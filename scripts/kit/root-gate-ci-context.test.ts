@@ -185,8 +185,7 @@ fixture(
     // Both commits are valid: changing only the declaration order must still retain the full bar.
     change([[OMISSION_FILE, JSON.stringify({ version: 1, apps: ['starter-api', 'mcp-example'] })]])
     assert.deepEqual(plan(repo, env, '--coverage-plan'), [
-      { id: 'coverage-1', workspaces: ['packages/core', 'apps/example-web'] },
-      { id: 'apps__fixture-web', workspaces: ['apps/fixture-web'] },
+      { id: 'coverage-1', workspaces: ['packages/core', 'apps/example-web', 'apps/fixture-web'] },
     ])
     assert.deepEqual(plan(repo, env, '--coverage-parts-plan'), [
       { id: 'apps__example-api', workspace: 'apps/example-api', count: 2, indices: [1, 2] },
@@ -197,7 +196,7 @@ fixture(
 )
 
 fixture((repo, env, change) => {
-  const productGroups = [{ id: 'apps__fixture-web', workspaces: ['apps/fixture-web'] }]
+  const productGroups = [{ id: 'coverage-1', workspaces: ['apps/fixture-web'] }]
   const productPart = {
     id: 'apps__fixture-api',
     workspace: 'apps/fixture-api',
@@ -205,8 +204,7 @@ fixture((repo, env, change) => {
     indices: [1, 2, 3],
   }
   const fullGroups = [
-    { id: 'coverage-1', workspaces: ['packages/core', 'apps/example-web'] },
-    ...productGroups,
+    { id: 'coverage-1', workspaces: ['packages/core', 'apps/example-web', 'apps/fixture-web'] },
   ]
   const fullParts = [
     { id: 'apps__example-api', workspace: 'apps/example-api', count: 2, indices: [1, 2] },

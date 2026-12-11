@@ -15,8 +15,7 @@ export const ZONES_FILE = 'config/kit/zero-edit-zones.json'
 export const OMISSION_FILE = 'config/product/omitted-kit-apps.json'
 const COVERAGE_ORDER_FILE = 'config/product/coverage-order.txt'
 const PARTITIONS_FILE = 'config/product/coverage-partitions.txt'
-/** The Kit App that holds the Kit coverage partition `apps/example-api 2` (ADR-0023 D10). */
-export const KIT_PARTITIONED_APP = 'example-api'
+export const EXAMPLE_API_APP = 'example-api'
 
 /** A coverage partition line `apps/<name> <2-4>` (ADR-0023 D10); Coverage and the loader share it. */
 export function partitionShape(workspace: string, count: string): boolean {
@@ -488,22 +487,18 @@ function refuseDeclaredLines(root: string, file: string, omitted: string[]) {
   }
 }
 
-/**
- * `example-api` carries the Kit partition (ADR-0023 D10). A push still requires a non-empty
- * partition plan (ADR-0023 D8), so a Product that omits it declares partitions of its own
- * (ADR-0027 D5, open point 6): every line partitions a discovered App workspace outside the
- * Kit roster. Coverage then validates enrollment and duplicates.
- */
-function refuseNoOwnPartition(
+// A partition is optional even when the Product omits example-api. Validate any declared
+// Product partitions before other no-install omission consumers proceed.
+function validateOmissionPartitions(
   root: string,
   omitted: string[],
   apps: string[],
   manifests: readonly string[],
 ) {
-  if (!omitted.includes(KIT_PARTITIONED_APP)) return
+  if (!omitted.includes(EXAMPLE_API_APP)) return
   const text = declarationText(root, PARTITIONS_FILE)
-  const lines = text === undefined ? [] : declaredLines(text)
-  for (const [index, fields] of lines) {
+  if (text === undefined) return
+  for (const [index, fields] of declaredLines(text)) {
     const [workspace = '', count = ''] = fields
     const own =
       fields.length === 2 &&
@@ -511,7 +506,7 @@ function refuseNoOwnPartition(
       !apps.some((name) => isUnderKitApp(workspace, name))
     if (!own)
       refuse(
-        `${KIT_PARTITIONED_APP}: omitted, but ${PARTITIONS_FILE}:${index + 1} is not a partition of a Product App (\`apps/<name> <2-4>\`, outside the Kit Apps) (ADR-0027 D5)`,
+        `${EXAMPLE_API_APP}: omitted, but ${PARTITIONS_FILE}:${index + 1} is not a partition of a Product App (\`apps/<name> <2-4>\`, outside the Kit Apps) (ADR-0027 D5)`,
       )
     if (
       !(
@@ -520,13 +515,9 @@ function refuseNoOwnPartition(
       )
     )
       refuse(
-        `${KIT_PARTITIONED_APP}: omitted, but ${PARTITIONS_FILE}:${index + 1} does not name a discovered Product App workspace: ${workspace} (ADR-0027 D5)`,
+        `${EXAMPLE_API_APP}: omitted, but ${PARTITIONS_FILE}:${index + 1} does not name a discovered Product App workspace: ${workspace} (ADR-0027 D5)`,
       )
   }
-  if (lines.length === 0)
-    refuse(
-      `${KIT_PARTITIONED_APP}: omitted, but ${PARTITIONS_FILE} declares no partition of its own; a push requires a non-empty partition plan (ADR-0027 D5)`,
-    )
 }
 
 function refuseExceptions(root: string, file: string, omitted: string[]) {
@@ -584,7 +575,7 @@ export function loadKitApps(root: string, env: NodeJS.ProcessEnv = process.env):
   refuseDependents(root, packages, manifests)
   refuseDeclaredLines(root, COVERAGE_ORDER_FILE, omitted)
   refuseDeclaredLines(root, PARTITIONS_FILE, omitted)
-  refuseNoOwnPartition(root, omitted, roster.apps, manifests)
+  validateOmissionPartitions(root, omitted, roster.apps, manifests)
   refuseExceptions(root, zonesPath(zones, 'exceptions_file', DEFAULT_EXCEPTIONS_FILE), omitted)
   const inputs = [ZONES_FILE, OMISSION_FILE, marker]
   return { ...roster, omitted, carried, inheritedCommit: commit, inputs }

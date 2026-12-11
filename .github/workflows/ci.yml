@@ -189,10 +189,7 @@ jobs:
               || group.workspaces.length < 1 || group.workspaces.length > 64
               || !group.workspaces.every(valid)
               || new Set(group.workspaces).size !== group.workspaces.length
-              || !(/^coverage-[1-9][0-9]*$/.test(group.id)
-                || (group.workspaces.length === 1
-                  && group.workspaces[0].startsWith("apps/")
-                  && group.id === group.workspaces[0].replace("/", "__"))))
+              || !/^coverage-[1-9][0-9]*$/.test(group.id))
               throw new Error("invalid coverage group");
             await Bun.write(process.argv[1], group.workspaces.join("\n") + "\n");
           ' "$RUNNER_TEMP/coverage-workspaces.txt"
@@ -238,7 +235,7 @@ jobs:
           if-no-files-found: ignore
 
   coverage-partitions:
-    if: (github.event_name != 'push' || needs.coverage-plan.outputs.outer-proof-role != 'product') && (github.event_name != 'pull_request' || (!github.event.pull_request.draft && needs.coverage-plan.outputs.parts != '[]'))
+    if: needs.coverage-plan.outputs.parts != '[]' && (github.event_name != 'push' || needs.coverage-plan.outputs.outer-proof-role != 'product') && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     name: Root coverage partition ${{ matrix.partition.id }}
     needs: coverage-plan
     strategy:

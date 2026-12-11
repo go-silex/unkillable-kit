@@ -11,14 +11,14 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { KIT_PARTITIONED_APP, loadKitApps } from './lib/kit-apps.ts'
+import { EXAMPLE_API_APP, loadKitApps } from './lib/kit-apps.ts'
 
 const ROOT = join(import.meta.dirname, '../..')
 const OUT = join(ROOT, 'docs/kit/openapi/example-api.json')
 const check = process.argv.includes('--check')
 
 // ADR-0027 D6: load the App only when this tree carries it.
-if (!loadKitApps(ROOT).carried.includes(KIT_PARTITIONED_APP)) {
+if (!loadKitApps(ROOT).carried.includes(EXAMPLE_API_APP)) {
   if (check) {
     console.log('openapi:check: skipped snapshot check for omitted Kit App example-api')
     process.exit(0)

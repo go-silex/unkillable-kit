@@ -373,7 +373,7 @@ const KIT_LIGHT_PUSH_CONDITIONS: Record<string, string> = {
   coverage:
     "(github.event_name != 'push' || needs.coverage-plan.outputs.outer-proof-role != 'product') && (github.event_name != 'pull_request' || (!github.event.pull_request.draft && needs.coverage-plan.outputs.groups != '[]'))",
   'coverage-partitions':
-    "(github.event_name != 'push' || needs.coverage-plan.outputs.outer-proof-role != 'product') && (github.event_name != 'pull_request' || (!github.event.pull_request.draft && needs.coverage-plan.outputs.parts != '[]'))",
+    "needs.coverage-plan.outputs.parts != '[]' && (github.event_name != 'push' || needs.coverage-plan.outputs.outer-proof-role != 'product') && (github.event_name != 'pull_request' || !github.event.pull_request.draft)",
   tooling:
     "(github.event_name != 'push' || needs.coverage-plan.outputs.outer-proof-role != 'product') && (github.event_name != 'pull_request' || needs.coverage-plan.outputs.tooling == 'true')",
 }
