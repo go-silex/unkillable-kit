@@ -52,7 +52,7 @@
   "docs/kit/kit-schema-sync.md": {
     "overLimitLines": 3,
     "maxLineBytes": 725,
-    "fileBytes": 9095
+    "fileBytes": 7357
   },
   "docs/kit/playbooks/create-product-day0.md": {
     "overLimitLines": 5,
@@ -70,9 +70,9 @@
     "fileBytes": 19596
   },
   "docs/kit/product-consumer-contract.md": {
-    "overLimitLines": 112,
+    "overLimitLines": 111,
     "maxLineBytes": 1393,
-    "fileBytes": 172306
+    "fileBytes": 171864
   },
   "docs/kit/standards/stack.md": {
     "overLimitLines": 52,
@@ -85,9 +85,9 @@
     "fileBytes": 6220
   },
   "docs/kit/testing/critical-path.md": {
-    "overLimitLines": 91,
+    "overLimitLines": 90,
     "maxLineBytes": 3706,
-    "fileBytes": 271057
+    "fileBytes": 268031
   },
   "docs/kit/testing/ops-model.md": {
     "overLimitLines": 12,
