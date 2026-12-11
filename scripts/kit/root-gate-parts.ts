@@ -121,7 +121,7 @@ function validatePartManifest(
     if (item[key] !== value) fail(`part identity mismatch: ${key}`)
 }
 
-function stageParts(
+export function stageParts(
   root: string,
   workspace: string,
   count: number,

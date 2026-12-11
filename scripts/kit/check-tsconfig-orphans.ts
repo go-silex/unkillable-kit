@@ -68,40 +68,23 @@ import {
   isLiveRegularFile,
 } from './lib/checkout-ls-files.ts'
 import { compilerRecords } from './lib/tsconfig-compiler-records.ts'
+import {
+  PROJECT_INPUT_KEYS,
+  ROOT_PROJECT_REL,
+  TS_PATHSPECS,
+  WORKSPACE_MANIFEST,
+  WORKSPACE_MANIFEST_PATHSPECS,
+  WORKSPACE_SRC,
+  WORKSPACE_TSCONFIG,
+  WORKSPACE_TSCONFIG_PATHSPECS,
+} from './lib/tsconfig-orphan-inventory.ts'
 
 const ROOT = realpathSync(
   resolve(process.env.TSCONFIG_ORPHANS_ROOT ?? join(import.meta.dirname, '../..')),
 )
 
-/**
- * The kit checkout that owns this script. `tsc` is always taken from here, so
- * the self-test can point ROOT at a temp tree with no node_modules.
- */
+// Use the Kit's compiler even when a self-test points ROOT at a tree without node_modules.
 const KIT_ROOT = realpathSync(resolve(join(import.meta.dirname, '../..')))
-
-/** git pathspecs for the file kinds a TS project can own. */
-const TS_PATHSPECS = ['*.ts', '*.tsx', '*.mts', '*.cts']
-
-/** Files under a workspace `src/` are owned by that workspace's project. */
-const WORKSPACE_SRC = /^((?:apps|packages)\/[^/]+)\/src\//
-
-const ROOT_PROJECT_REL = 'tsconfig.json'
-
-/** Workspace roots, as git pathspecs plus the exact shape they must have. */
-const WORKSPACE_MANIFEST_PATHSPECS = ['apps/*/package.json', 'packages/*/package.json']
-const WORKSPACE_MANIFEST = /^(?:apps|packages)\/[^/]+\/package\.json$/
-const WORKSPACE_TSCONFIG_PATHSPECS = ['apps/*/tsconfig*.json', 'packages/*/tsconfig*.json']
-const WORKSPACE_TSCONFIG = /^(?:apps|packages)\/[^/]+\/tsconfig[^/]*\.json$/
-
-/**
- * A `tsconfig*.json` is a runnable PROJECT once it declares its own inputs.
- * Declaring none makes it a base meant for `extends` only — `tsc -p` on it
- * would sweep every file under its directory, which is never what a base is
- * for (`packages/config/tsconfig.base.json`). Structural on purpose: renaming
- * that base changes nothing here, and the day a base grows an `include` it
- * becomes executable and starts being audited.
- */
-const PROJECT_INPUT_KEYS = ['files', 'include', 'references']
 
 /** `tsc`, `tsgo`, `vue-tsc`, or any of them reached through a path. */
 const TSC_BINARY = /(?:^|\/)(?:[\w.]+-)?ts(?:c|go)$/
@@ -577,6 +560,24 @@ function auditMissingProjects(
   }
 }
 
+export function scriptProjects(
+  script: string | undefined,
+  wsDir: string,
+  problems: { report: string; fix: string }[],
+) {
+  const commands = auditScriptCommands(
+    script,
+    `${wsDir}/package.json`,
+    'typecheck',
+    wsDir,
+    problems,
+  )
+  const swallowed = script !== undefined && swallowsExit(stripScriptComment(script))
+  const eligible = strictChainProjects(script, wsDir)
+  const runs = eligible ?? (swallowed ? new Set<string>() : legacyCitedProjects(commands, wsDir))
+  return { swallowed, eligible, runs }
+}
+
 async function auditCitations(): Promise<{
   audited: number
   projects: Map<string, string>
@@ -602,10 +603,7 @@ async function auditCitations(): Promise<{
   for (const manifest of manifests) {
     const wsDir = manifest.slice(0, -'/package.json'.length)
     const script = manifestScript(manifest, 'typecheck')
-    const commands = auditScriptCommands(script, manifest, 'typecheck', wsDir, problems)
-    const swallowed = script !== undefined && swallowsExit(stripScriptComment(script))
-    const eligible = strictChainProjects(script, wsDir)
-    const runs = eligible ?? (swallowed ? new Set<string>() : legacyCitedProjects(commands, wsDir))
+    const { swallowed, eligible, runs } = scriptProjects(script, wsDir, problems)
 
     if (swallowed) {
       problems.push({

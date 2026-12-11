@@ -144,7 +144,7 @@ function collidesWithIgnored(
   return false
 }
 
-function refuseCrossingRenames(omitted: string[], output: string) {
+export function refuseCrossingRenames(omitted: string[], output: string) {
   const prefixes = omitted.map((name) => Buffer.from(`apps/${name}`).toString('latin1'))
   const under = (path: string, prefix: string) => path === prefix || path.startsWith(`${prefix}/`)
   const fields = output.split('\0')

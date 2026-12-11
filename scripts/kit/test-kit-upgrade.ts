@@ -4,6 +4,7 @@ import { spawn } from 'node:child_process'
 import {
   appendFileSync,
   copyFileSync,
+  cpSync,
   existsSync,
   mkdirSync,
   readdirSync,
@@ -15,6 +16,12 @@ import {
 import { dirname, join, relative, resolve } from 'node:path'
 import { createGateLaunch } from './lib/gate-launch'
 import { readKitRoster } from './lib/kit-apps'
+import { refuseCrossingRenames } from './lib/kit-upgrade-omissions'
+import {
+  createUpgradeHoistFixtures,
+  reusableOmissionFixture,
+  writeUpgradeTestBun,
+} from './lib/kit-upgrade-test-fixture'
 import { lifecycleFixtures } from './lib/lifecycle-self-test'
 import { copyLoader } from './lib/omission-fixture'
 import { chomp, run } from './lib/self-test'
@@ -51,37 +58,14 @@ await lifecycleFixtures(
       KIT_UPGRADE_HARNESS_SENTINEL: join(tmp, 'harness-sentinel'),
       KIT_UPGRADE_BUN: join(tmp, 'fixture-bun'),
     }
-    writeFileSync(join(tmp, 'harness-sentinel'), '')
-    writeFileSync(
-      join(tmp, 'fixture-bun'),
-      `#!${process.execPath}
-import { appendFileSync } from 'node:fs'
-import { spawnSync } from 'node:child_process'
-const args = process.argv.slice(2)
-appendFileSync(process.env.KIT_UPGRADE_TEST_LOG, args.join(' ') + '\\n')
-const install = args[0] === 'install' && args[1] === '--frozen-lockfile'
-const check = args[0] === 'run' && args[1] === 'lock-ranges:check'
-if ((install && process.env.FAIL_FROZEN === '1') || (check && process.env.FAIL_LOCK === '1')) process.exit(1)
-const zero = args[0] === 'run' && args[1] === 'zero-edit'
-const rewrite = args.includes('--offline')
-const provenance = args[0] === 'run' && args[1] === 'lock-provenance:check'
-if (provenance && process.env.FAIL_PROVENANCE === '1') process.exit(1)
-if ((process.env.REAL_LOCK === '1' && (install || check || rewrite || provenance)) || (process.env.REAL_ZERO_EDIT === '1' && zero)) {
-  const script = check ? '${lockScript}' : provenance ? '${provenanceScript}' : zero ? '${zeroScript}' : undefined
-  const result = spawnSync(process.execPath, script ? [...${JSON.stringify(flags)}, 'run', script] : args, { stdio: 'inherit' })
-  if (result.error) throw result.error
-  if (result.signal) process.kill(process.pid, result.signal)
-  if (check && result.status === 0 && process.env.DIRTY_AFTER_CHECK === '1') appendFileSync('bun.lock', '\\n')
-  process.exitCode = result.status ?? 1
-}
-`,
-      { mode: 0o755 },
-    )
+    writeUpgradeTestBun(tmp, flags)
 
     let dir = ''
     let seed = ''
     let product = ''
     let remote = ''
+    const fixtureTemplates = new Map<string, string>()
+    const hoistFixture = createUpgradeHoistFixtures(root, tmp, flags, env)
     const inherit = 'config/product/inheritance.json'
     const upstream = 'refs/remotes/upstream/main'
     const status = () => pg('status', '--porcelain')
@@ -119,53 +103,26 @@ if ((process.env.REAL_LOCK === '1' && (install || check || rewrite || provenance
       pg('add', inherit)
       pg('commit', '-qm', 'product')
     }
-    function fixture(name: string, hoist = false, plant?: () => void, graphPackages = false) {
+    function fixture(
+      name: string,
+      hoist = false,
+      plant?: () => void,
+      graphPackages = false,
+      fixtureKey = !(hoist || plant) ? 'standard' : undefined,
+    ) {
       dir = join(tmp, name)
       seed = join(dir, 'seed')
       product = join(dir, 'product')
       remote = join(dir, 'upstream.git')
-      mkdirSync(seed, { recursive: true })
+      const template = fixtureKey && fixtureTemplates.get(fixtureKey)
+      if (template) {
+        cpSync(template, dir, { recursive: true })
+        pg('remote', 'set-url', 'upstream', remote)
+        return
+      }
       mkdirSync(join(seed, '.github/workflows'), { recursive: true })
-      if (hoist) {
-        passed(
-          run(
-            'bun',
-            [
-              ...flags.map((flag) =>
-                flag.startsWith('--config=') ? `--config=${join(root, gateConfig)}` : flag,
-              ),
-              join(root, 'scripts/kit/lib/build-hoist-fixture.ts'),
-              seed,
-              join(tmp, 'cache'),
-              join(root, lockScript),
-              ...(graphPackages ? ['--with-graph-packages'] : []),
-            ],
-            { cwd: tmp, env },
-          ),
-        )
-        write(seed, '.gitignore', 'node_modules/\n.pkg/\n.hermetic-home/\n')
-        for (const path of [
-          'node_modules',
-          '.pkg',
-          '.hermetic-home',
-          'apps/a/node_modules',
-          'apps/b/node_modules',
-        ]) {
-          rmSync(join(seed, path), { recursive: true, force: true })
-        }
-        copyFixture(lockScript)
-        // lock-ranges:check reads omitted Kit Apps through the loader (ADR-0027 open point 4).
-        for (const lib of ['materialize-tree', 'omitted-lock-rows'])
-          copyFixture(`scripts/kit/lib/${lib}.ts`)
-        write(seed, gateConfig, '')
-        const pkg = JSON.parse(readFileSync(join(seed, 'package.json'), 'utf8'))
-        pkg.scripts = {
-          ...pkg.scripts,
-          'lock-ranges:check': `bun ${flags.join(' ')} run ${lockScript}`,
-          'zero-edit': 'bun -e "process.exit(0)"',
-        }
-        write(seed, 'package.json', `${JSON.stringify(pkg, null, 2)}\n`)
-      } else {
+      if (hoist) hoistFixture(seed, graphPackages)
+      else {
         copyFixture(gateConfig)
         write(seed, 'package.json', '{"packageManager":"bun@1.0"}\n')
         write(seed, 'bun.lock', 'lock\n')
@@ -191,6 +148,11 @@ if ((process.env.REAL_LOCK === '1' && (install || check || rewrite || provenance
       sg('clone', '-q', '--bare', seed, remote)
       sg('clone', '-q', remote, product)
       initProduct()
+      if (fixtureKey) {
+        const template = join(tmp, `fixture-template-${fixtureKey}`)
+        cpSync(dir, template, { recursive: true })
+        fixtureTemplates.set(fixtureKey, template)
+      }
     }
     function push(...args: string[]) {
       sg('push', '-q', remote, ...(args.length ? args : ['main']))
@@ -256,7 +218,6 @@ process.exitCode = result.status ?? 1
     function generateLock(cwd: string) {
       passed(run('bun', rewriteLock, { cwd, env }))
     }
-
     function writeOmittedManifest(
       version = '1.0.0',
       withLock = false,
@@ -350,7 +311,6 @@ process.exitCode = result.status ?? 1
       }
       write(cwd, 'bun.lock', `${JSON.stringify(lock, null, 2)}\n`)
     }
-
     function omittedFixture(
       name: string,
       apps = ['demo'],
@@ -387,6 +347,9 @@ process.exitCode = result.status ?? 1
           if (withLock) plantLockFixture(stableLayout, options)
         },
         options.graphPackages,
+        reusableOmissionFixture(apps, stableLayout, options)
+          ? `omitted-${withLock ? 'lock' : 'basic'}`
+          : undefined,
       )
     }
 
@@ -396,7 +359,6 @@ process.exitCode = result.status ?? 1
       pg('add', omissionFile)
       pg('commit', '-qm', 'omit Kit Apps')
     }
-
     function updateOmittedFiles() {
       write(seed, `${demo}/move.txt`, 'updated omitted source\n')
       write(seed, `${demo}/added.txt`, 'upstream addition\n')
@@ -454,32 +416,66 @@ process.exitCode = result.status ?? 1
       assert.equal(status(), '')
     })
 
-    for (const [label, app, from, to, editSource] of [
-      ['upstream rename into', 'demo', 'apps/carried/move.txt', `${demo}/in.txt`, false],
-      ['upstream rename out of', 'demo', `${demo}/move.txt`, 'apps/carried/out.txt', false],
-      [
-        'upstream rename of Product-edited source into',
-        'demo',
-        'apps/carried/move.txt',
-        `${demo}/in.txt`,
-        true,
-      ],
-      ['upstream rename into accented', 'démo', 'apps/carried/move.txt', 'apps/démo/in.txt', true],
-    ] as const) {
-      suite.test(`${label} an omitted prefix stops before merge`, () => {
-        omittedFixture(`rename-${app}-${editSource}-${to.replaceAll('/', '-')}`, [app])
-        declareOmissions([app])
-        if (editSource) {
-          write(product, from, 'Product edit\n')
-          pg('commit', '-qam', 'edit carried source')
-        }
-        sg('mv', from, to)
+    suite.test(
+      'upstream rename of Product-edited source into an omitted prefix stops before merge',
+      () => {
+        omittedFixture('rename-edited', ['demo'])
+        declareOmissions(['demo'])
+        write(product, 'apps/carried/move.txt', 'Product edit\n')
+        pg('commit', '-qam', 'edit carried source')
+        sg('mv', 'apps/carried/move.txt', `${demo}/in.txt`)
         advance()
         const before = head()
         refused(upgrade(), /rename crosses an omitted Kit App prefix/)
         assert.equal(head(), before)
         assert.equal(mergeHead(), false)
         assert.equal(status(), '')
+      },
+    )
+
+    let renamePolicyReady = false
+    for (const [label, app, from, to, editSource] of [
+      ['upstream rename into', 'demo', 'apps/carried/move.txt', `${demo}/in.txt`, false],
+      ['upstream rename out of', 'demo', `${demo}/move.txt`, 'apps/carried/out.txt', false],
+      ['upstream rename into accented', 'démo', 'apps/carried/move.txt', 'apps/démo/in.txt', true],
+    ] as const) {
+      suite.test(`${label} an omitted prefix stops before merge`, () => {
+        if (!renamePolicyReady) {
+          omittedFixture('rename-policy', ['demo', 'démo'])
+          declareOmissions(['demo', 'démo'])
+          renamePolicyReady = true
+        }
+        if (editSource) {
+          write(product, from, 'Product edit\n')
+          pg('commit', '-qam', 'edit carried source')
+        }
+        const base = sg('rev-parse', 'HEAD')
+        sg('mv', from, to)
+        sg('commit', '-qam', 'rename')
+        const before = head()
+        const diff = passed(
+          git(seed, [
+            'diff',
+            '--no-ext-diff',
+            '--no-textconv',
+            '--find-renames',
+            '-l0',
+            '--diff-filter=R',
+            '--name-status',
+            '-z',
+            base,
+            'HEAD',
+          ]),
+        )
+        assert.throws(
+          () => refuseCrossingRenames([app], Buffer.from(diff).toString('latin1')),
+          /rename crosses an omitted Kit App prefix/,
+        )
+        assert.equal(head(), before)
+        assert.equal(mergeHead(), false)
+        assert.equal(status(), '')
+        sg('mv', to, from)
+        sg('commit', '-qam', 'restore rename source')
       })
     }
 

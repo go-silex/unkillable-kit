@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { closeSync, mkdtempSync, openSync, readSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -8,6 +8,76 @@ export type Result = { task: string; exitCode: number }
 export type Outcome = { results: Result[]; code: number }
 type End = { result: Result; failed: boolean; record: string }
 type Slot = { task: string; output: number; printed: number; shown: boolean; end?: End }
+
+// Opt in only readers independent of earlier tasks. The orphan scan can read types generated
+// by Product typecheck. The SQL migration replay can attach files. Both stay serial in recipe
+// order, as do the tools that write reports, project state, the Git index or shared caches.
+const coreReaders: Record<string, true> = {
+  'lock-provenance:check': true,
+  lint: true,
+  'typecheck:reference': true,
+  'typecheck:tooling': true,
+  banlist: true,
+  'zod-major': true,
+  'ts-major': true,
+  'extract-dry-run': true,
+  'zero-edit': true,
+  'import-boundary': true,
+  'migration-prefixes:check': true,
+  'check:bar-ssot': true,
+  'wrangler-migrations:check': true,
+  'debt:check': true,
+  'openapi:check': true,
+  'doc:check': true,
+  'bun-version:check': true,
+  'release-age-excludes:check': true,
+  'stack-contract:check': true,
+  'actions-pin:check': true,
+  'env:check': true,
+  'quality-gates:check': true,
+}
+
+// An object read can fetch data into a partial clone. Don't disable lazy fetching: some
+// guards need historical objects to decide correctly, and older Git can ignore that switch.
+function canBatchReaders(root: string, env: NodeJS.ProcessEnv) {
+  // GIT_CONFIG redirects only `git config`, so it can't describe what object readers use.
+  if (env.GIT_CONFIG !== undefined) return false
+  const config = spawnSync(
+    'git',
+    ['config', '--get-regexp', '^(extensions\\.partialclone|remote\\..*\\.promisor)$'],
+    { cwd: root, env, stdio: 'ignore' },
+  )
+  return config.status === 1 && !config.error && !config.signal
+}
+
+/** Batch readers before serial work on complete checkouts; receipts follow the recipe. */
+export async function runFull(
+  root: string,
+  tasks: string[],
+  run: (tasks: string[]) => Outcome,
+): Promise<Outcome> {
+  const readers = tasks.filter((task) => Object.hasOwn(coreReaders, task))
+  if (readers.length < 2) return run(tasks)
+  // Probe the same Git context the readers will inherit, not the invoking hook's.
+  const readerEnv = gateEnv({
+    ...process.env,
+    GIT_OPTIONAL_LOCKS: '0',
+    BUN_RUNTIME_TRANSPILER_CACHE_PATH: '0',
+  })
+  if (!canBatchReaders(root, readerEnv)) return run(tasks)
+  const read = await runTogether(root, readers, 2, readerEnv)
+  if (read.code !== 0 || readers.length === tasks.length) return read
+  const serial = run(tasks.filter((task) => !Object.hasOwn(coreReaders, task)))
+  const byTask = new Map(
+    [...read.results, ...serial.results].map((result) => [result.task, result]),
+  )
+  const results: Result[] = []
+  for (const task of tasks) {
+    const result = byTask.get(task)
+    if (result) results.push(result)
+  }
+  return { results, code: serial.code }
+}
 
 /** How a task ended: its receipt entry, whether it failed, and the record printed after it. */
 export function taskEnd(
@@ -44,8 +114,14 @@ export function taskEnd(
  * opened, read or removed, a process that cannot be started, a write that stdout refuses. After
  * the first one no further task starts; the run waits for the running ones, then rejects with it.
  */
-export function runTogether(root: string, tasks: string[], limit: number): Promise<Outcome> {
+export function runTogether(
+  root: string,
+  tasks: string[],
+  limit: number,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<Outcome> {
   const { promise, resolve, reject } = Promise.withResolvers<Outcome>()
+  const taskEnv = gateEnv(env)
   const folder = mkdtempSync(join(tmpdir(), 'root-gate-output-'))
   const started: Slot[] = []
   // The capture files still open for reading.
@@ -135,7 +211,7 @@ export function runTogether(root: string, tasks: string[], limit: number): Promi
       const began = performance.now()
       const child = spawn(process.execPath, [...gateFlags, 'run', task], {
         cwd: root,
-        env: gateEnv(),
+        env: taskEnv,
         stdio: ['ignore', sink, sink],
       })
       const ended = (status: number | null, abnormal: boolean) => {

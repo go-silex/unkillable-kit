@@ -6,6 +6,7 @@ import {
   appendFileSync,
   chmodSync,
   copyFileSync,
+  cpSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -18,6 +19,7 @@ import {
 import { join } from 'node:path'
 import { hermeticGitEnv } from './lib/hermetic-git'
 import { chomp, createSuite, run, tempDir } from './lib/self-test'
+import { releaseSection } from './release-prepare'
 
 const kitRoot = join(import.meta.dir, '../..')
 let suite: ReturnType<typeof createSuite>
@@ -71,161 +73,6 @@ function workflowRun(
   return { id, path, head_sha: sha, head_branch: 'main', event, conclusion }
 }
 
-function ghApiOptions(args: string[], repo: string) {
-  if (args.shift() !== 'api') return
-  const prefix = `repos/${repo}/`
-  let method = 'GET',
-    path = '',
-    query = ''
-  while (args.length) {
-    const arg = args.shift()!
-    switch (arg) {
-      case '--method':
-        method = args.shift()!
-        break
-      case '--input':
-        assert.equal(args.shift(), '-')
-        break
-      case '--jq':
-        query = args.shift()!
-        break
-      case '--paginate':
-      case '--slurp':
-        break
-      default:
-        assert.equal(path, '')
-        path = arg.startsWith(prefix) ? arg.slice(prefix.length) : arg
-    }
-  }
-  return { method, path, query }
-}
-
-// Only the GitHub boundary is fake. Git uses a real bare remote with only the file protocol enabled.
-export function fakeGh(args: string[]) {
-  const { STATE, FIXTURE_BRANCH, GITHUB_REPOSITORY, GH_TOKEN } = process.env
-  assert(STATE && FIXTURE_BRANCH && GITHUB_REPOSITORY)
-  const state = (name: string) => join(STATE, name)
-  const options = ghApiOptions(args, GITHUB_REPOSITORY)
-  if (!options) return 90
-  const { method, path, query } = options
-  if (GH_TOKEN !== (method === 'GET' ? fixtureReadToken : fixtureWriteToken))
-    return method === 'GET' ? 92 : 93
-  if (method !== 'GET') append(state('writes'), lines(`${method} ${path}`))
-  const env = { ...hermeticGitEnv(), GIT_ALLOW_PROTOCOL: 'file' }
-  const ref = (name: string) =>
-    run('git', [`--git-dir=${state('origin.git')}`, 'rev-parse', '--verify', name], { env })
-  const branch = `refs/heads/${FIXTURE_BRANCH}`
-  const refSha = (name: string) => {
-    const result = ref(name)
-    assert.equal(result.code, 0, result.stderr)
-    return chomp(result.stdout)
-  }
-  const showPull = (sha = '', status = 'open', baseRef = 'main', baseRepo = GITHUB_REPOSITORY) => ({
-    ...json(state('pull')),
-    state: status || 'open',
-    head: {
-      sha: sha && sha !== '-' ? sha : refSha(branch),
-      ref: FIXTURE_BRANCH,
-      repo: { full_name: GITHUB_REPOSITORY },
-    },
-    base: { ref: baseRef || 'main', repo: { full_name: baseRepo || GITHUB_REPOSITORY } },
-  })
-  const emit = (value: unknown) => console.log(JSON.stringify(value))
-  const optional = (name: string, fallback: string) =>
-    existsSync(state(name)) ? chomp(read(state(name))) : fallback
-  const payload = () => JSON.parse(readFileSync(0, 'utf8'))
-  function get() {
-    switch (true) {
-      case path === 'git/ref/heads/main': {
-        const sha = refSha('refs/heads/main')
-        if (query === '.object.sha') console.log(sha)
-        else emit({ object: { sha } })
-        return 0
-      }
-      case path.startsWith('actions/runs?'): {
-        const sha = refSha('refs/heads/main')
-        if (!path.includes(`head_sha=${sha}&`)) return 95
-        if (existsSync(state('runs'))) process.stdout.write(read(state('runs')))
-        else
-          emit([
-            { workflow_runs: defaultGates.map((gate, index) => workflowRun(index + 1, gate, sha)) },
-          ])
-        return 0
-      }
-      case path === `git/matching-refs/heads/${FIXTURE_BRANCH}`: {
-        const found = ref(branch)
-        emit(found.code === 0 ? [{ ref: branch, object: { sha: chomp(found.stdout) } }] : [])
-        return 0
-      }
-      case path.startsWith('pulls?'): {
-        const base = optional('list-base', 'main')
-        emit(
-          !existsSync(state('pull')) || (path.includes('base=main&') && base !== 'main')
-            ? [[]]
-            : [[showPull(optional('list-sha', ''), 'open', base)]],
-        )
-        return 0
-      }
-      case path === 'pulls/7': {
-        const count = Number(optional('pull-reads', '0')) + 1
-        write(state('pull-reads'), lines(String(count)))
-        const entries = optional('pull-sequence', '').split('\n')
-        const [sha, status, baseRef, baseRepo] =
-          entries[Math.min(count, entries.length) - 1]!.split(/[ \t]+/)
-        emit(showPull(sha, status, baseRef, baseRepo))
-        return 0
-      }
-      case path === 'user/42':
-        emit({ type: 'Bot', id: 42, login: 'kit-ci[bot]' })
-        return 0
-      case path.startsWith('issues/7/comments?'):
-        emit([json(state('comments'))])
-        return 0
-      default:
-        console.error(`unexpected fake gh operation: ${method} ${path}`)
-        return 94
-    }
-  }
-  if (method === 'GET') return get()
-  switch (`${method} ${path}`) {
-    case 'POST pulls':
-    case 'PATCH pulls/7': {
-      const data = payload()
-      if (method === 'POST')
-        assert(
-          data.head === FIXTURE_BRANCH && data.base === 'main',
-          'POST must target main from the proposal branch',
-        )
-      writeJson(state('pull'), { ...data, number: 7, state: 'open' })
-      emit(showPull())
-      return 0
-    }
-    case 'POST issues/7/comments':
-      writeJson(state('comments.next'), [
-        ...json(state('comments')),
-        { ...payload(), id: 101, user: { id: 42 } },
-      ])
-      renameSync(state('comments.next'), state('comments'))
-      emit({})
-      return 0
-    case 'PATCH issues/comments/101': {
-      const update = payload()
-      writeJson(
-        state('comments.next'),
-        json(state('comments')).map((comment: { id: number }) =>
-          comment.id === 101 ? { ...comment, ...update } : comment,
-        ),
-      )
-      renameSync(state('comments.next'), state('comments'))
-      emit({})
-      return 0
-    }
-    default:
-      console.error(`unexpected fake gh operation: ${method} ${path}`)
-      return 94
-  }
-}
-
 function executable(path: string, source: string) {
   write(path, `#!${process.execPath} --no-env-file\n${source}`)
   chmodSync(path, 0o755)
@@ -268,6 +115,8 @@ interface Fixture {
   fullAction(): void
   maintainerPreserved(sha: string): void
 }
+
+let fixtureSeed: { repo: string; base: string } | undefined
 
 function makeFixture(tmp: string, name: string): Fixture {
   const dir = join(tmp, name)
@@ -427,17 +276,33 @@ function makeFixture(tmp: string, name: string): Fixture {
       assert.equal(f.head(), sha, 'expected maintainer head to stay unchanged')
     },
   }
+  mkdirSync(dir, { recursive: true })
+  // Trailing spaces and no final newline detect normalization.
+  write(state('old'), '## kit/v0.1.0 — 2026-01-01\n\n- Previously released\n\nOld tail  ')
+  if (fixtureSeed) {
+    cpSync(fixtureSeed.repo, f.repo, { recursive: true })
+    return Object.assign(f, { base: fixtureSeed.base })
+  }
   mkdirSync(f.file('.dev'), { recursive: true })
   f.git('init', '-q', '-b', 'main')
   write(f.file('.dev/stack.yml'), 'release:\n  component: kit\n')
-  // Trailing spaces and no final newline detect normalization.
-  write(state('old'), '## kit/v0.1.0 — 2026-01-01\n\n- Previously released\n\nOld tail  ')
   write(f.file('CHANGELOG.md'), `${changelogHeader}\n${read(state('old'))}`)
   f.git('add', '.')
   f.git('commit', '-qm', 'initial')
   f.git('tag', '-am', 'baseline', 'kit/v0.1.0')
-  for (const tag of ['kit/v0.0.50', 'kit/v999.0.0-rc.1', 'sibling/v900.0.0']) f.git('tag', tag)
-  return Object.assign(f, { base: f.git('rev-parse', 'HEAD') })
+  const base = f.git('rev-parse', 'HEAD')
+  checked('git', ['-C', f.repo, 'update-ref', '--stdin'], {
+    env,
+    stdin: lines(
+      ...['kit/v0.0.50', 'kit/v999.0.0-rc.1', 'sibling/v900.0.0'].map(
+        (tag) => `create refs/tags/${tag} ${base}`,
+      ),
+    ),
+  })
+  const seed = join(tmp, 'release-fixture-seed')
+  cpSync(f.repo, seed, { recursive: true })
+  fixtureSeed = { repo: seed, base }
+  return Object.assign(f, { base })
 }
 function test(name: string, body: () => void) {
   try {
@@ -848,8 +713,20 @@ function runKitCases(tmp: string, kitEligibility: () => string) {
     )
   })
   for (const [invalid, line, rule, ...notes] of grammarCases)
-    test(`invalid ${invalid} fails preparation and the doc gate`, () => {
-      const f = fixture(`grammar-${invalid}`)
+    test(`invalid ${invalid} fails changelog grammar`, () => {
+      let text = `${changelogHeader}${lines('', '### Consumer changes', '', ...notes, '')}## kit/v0.1.0 — 2026-01-01\n\n- Previously released\n\nOld tail  `
+      if (invalid === 'unreleased-first')
+        text = `# Changelog\n\n## kit/v0.2.0 — 2026-01-02\n${text.split('\n').slice(2).join('\n')}`
+      assert.throws(
+        () => releaseSection(text, 'kit'),
+        (error: Error) =>
+          error.message.includes(`CHANGELOG.md line ${line}:`) && error.message.includes(rule),
+      )
+    })
+  for (const invalid of ['fence', 'unreleased-first']) {
+    const [, line, rule, ...notes] = grammarCases.find(([name]) => name === invalid)!
+    test(`invalid ${invalid} fails preparation and the doc gate CLI`, () => {
+      const f = fixture(`grammar-cli-${invalid}`)
       f.entries(...notes)
       if (invalid === 'unreleased-first') {
         const path = f.file('CHANGELOG.md')
@@ -863,6 +740,7 @@ function runKitCases(tmp: string, kitEligibility: () => string) {
       f.refuse(['--check-changelog'], `doc gate accepted ${invalid}`)
       f.expect(`CHANGELOG.md line ${line}:`)
     })
+  }
   test('same-text heading substitution fails before writing', () => {
     const f = fixture('same-text-heading-substitution')
     f.entries(
@@ -1511,8 +1389,10 @@ function kitUpdate(out: string, nonempty = false) {
   return selected.length ? lines(...selected) : ''
 }
 
+const releaseScriptSource = read(releaseScript)
+
 function mutant(f: Fixture, tmp: string, name: string, needle: string, replacement: string) {
-  const input = read(releaseScript)
+  const input = releaseScriptSource
   assert.equal(input.split(needle).length, 2, `expected one mutation target: ${needle}`)
   f.script = join(tmp, `${name}.ts`)
   write(
@@ -2609,7 +2489,7 @@ function main() {
     mkdirSync(bin)
     executable(
       join(bin, 'gh'),
-      `import { fakeGh } from ${JSON.stringify(import.meta.path)}; process.exitCode = fakeGh(process.argv.slice(2))\n`,
+      `import { fakeGh } from ${JSON.stringify(new URL('./lib/release-prepare-fake-gh.ts', import.meta.url).href)}; process.exitCode = fakeGh(process.argv.slice(2))\n`,
     )
     // Move only the process clock; an explicit source committer Date stays real.
     write(

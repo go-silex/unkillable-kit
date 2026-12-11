@@ -1,18 +1,17 @@
 // Finite preflight and launch-boundary tests. No generated Product runs the root gate here.
 import assert from 'node:assert/strict'
-import { createHash } from 'node:crypto'
 import {
   appendFileSync,
   copyFileSync,
   existsSync,
   mkdirSync,
-  readdirSync,
-  readFileSync,
   renameSync,
   rmSync,
   writeFileSync,
 } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { findProtectedOverlap, productDestinations } from './lib/create-product-destinations'
+import { snapshotProductFixture } from './lib/create-product-preflight-snapshot'
 import { readUtf8 } from './lib/create-product-process'
 import { createGateLaunch } from './lib/gate-launch'
 import { lifecycleFixtures } from './lib/lifecycle-self-test'
@@ -60,7 +59,7 @@ await lifecycleFixtures(
       git(tree, 'update-ref', 'refs/remotes/origin/main', git(tree, 'rev-parse', 'HEAD'))
     function clone(label: string) {
       const tree = join(tmp, label)
-      checked('git', ['clone', '-q', '--no-hardlinks', root, tree])
+      checked('git', ['clone', '-q', '--shared', root, tree])
       git(tree, 'remote', 'set-url', 'origin', parent)
       git(tree, 'checkout', '-q', '--detach', source)
       pin(tree)
@@ -73,25 +72,7 @@ await lifecycleFixtures(
       }
       return tree
     }
-    const hash = (file: string) => createHash('sha256').update(readFileSync(file)).digest('hex')
-    function snapshot(tree: string) {
-      const head = git(tree, 'rev-parse', 'HEAD')
-      const status = git(tree, 'status', '--porcelain=v1', '--untracked-files=all')
-      const local = git(tree, 'config', '--local', '--list').split('\n').sort()
-      const refs = git(tree, 'for-each-ref', '--format=%(refname) %(objectname)').split('\n').sort()
-      // Include ignored/untracked files and the index: status alone misses modified bytes.
-      const files: Record<string, string> = {}
-      function scan(relative: string) {
-        for (const entry of readdirSync(join(tree, relative), { withFileTypes: true })) {
-          const path = join(relative, entry.name)
-          if (entry.isFile()) files[path] = hash(join(tree, path))
-          else if (entry.isDirectory() && path !== '.git') scan(path)
-        }
-      }
-      scan('')
-      const index = hash(join(git(tree, 'rev-parse', '--absolute-git-dir'), 'index'))
-      return { head, status, local, refs, files, index }
-    }
+    const snapshot = (tree: string) => snapshotProductFixture(tree, git)
     function refuse(
       label: string,
       expected: string,
@@ -433,16 +414,26 @@ fi
           rule === 'file' ? path : `${path}/`,
           'fixture: protect generated destination',
         )
+        const currentZones = JSON.parse(readUtf8(join(future, zonesFile)))
         for (const [variant, flags] of candidateVariants) {
-          refuse(
-            `future ${rule} ${destination} (${variant})`,
-            'overlaps protected path',
-            future,
-            [...args, ...flags],
-            future,
-            path,
-          )
+          suite.test(`future ${rule} ${destination} (${variant})`, () => {
+            const paths = productDestinations(
+              'sample',
+              flags.includes('--web'),
+              flags.includes('--mcp'),
+            ).protectedPaths
+            assert.equal(findProtectedOverlap(currentZones, paths)?.overlap, path)
+          })
         }
+        const [variant, flags] = candidateVariants[0]
+        refuse(
+          `future ${rule} ${destination} (${variant}) CLI`,
+          'overlaps protected path',
+          future,
+          [...args, ...flags],
+          future,
+          path,
+        )
       }
 
       for (const [kind, destination] of destinations) {

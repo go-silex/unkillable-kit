@@ -25,20 +25,21 @@ export const localTogether = 4
 // sum of its durations over `together`: with two at a time, each of the 30 shards measured took
 // about half that sum (0.497 to 0.508, read from the log timestamps). The duration of a task
 // depends on what runs beside it, so a duration read in one plan is an estimate in another.
-// Product-mode runs take longer and are not used.
-// Re-measure when a task changes cost: CI logs carry one `root-gate:task` record per task.
+// For the changed suites in go-silex/unkillable-kit#590, scale the hosted medians by the
+// measured local before/after ratios until representative hosted samples are available.
+// CI logs carry one `root-gate:task` record per task; do not mix Kit and Product samples.
 export const toolingSeconds: ReadonlyMap<string, number> = new Map([
-  ['test:root-gate', 79],
-  ['test:release-prepare', 62],
-  ['test:create-product-preflight', 40],
-  ['test:root-gate-better-auth:issuers', 79],
-  ['test:root-gate-better-auth:resolution', 28],
+  ['test:root-gate', 77],
+  ['test:release-prepare', 60],
+  ['test:create-product-preflight', 24],
+  ['test:root-gate-better-auth:issuers', 91],
+  ['test:root-gate-better-auth:resolution', 27],
   ['test:kit-schema-sync', 4],
-  ['test:root-gate-better-auth:cookies', 26],
-  ['test:dogfood-zero-edit', 38],
-  ['test:tsconfig-orphans', 60],
-  ['test:root-gate-better-auth:enrollment', 29],
-  ['test:kit-upgrade', 47],
+  ['test:root-gate-better-auth:cookies', 10],
+  ['test:dogfood-zero-edit', 28],
+  ['test:tsconfig-orphans', 57],
+  ['test:root-gate-better-auth:enrollment', 23],
+  ['test:kit-upgrade', 37],
   ['test:bar-ssot', 18],
   ['test:promote-deploy', 13],
   ['test:product-root-gate', 20],
