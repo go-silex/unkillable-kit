@@ -3,9 +3,11 @@ import type { QueryClient } from '@tanstack/react-query'
 import { useSyncExternalStore } from 'react'
 import {
   apiFetch,
+  beginPrincipalTransition,
   invalidatePrincipalGeneration,
+  readPrincipalOwnership,
   setImpersonationFence,
-  setPrincipalTransition,
+  settlePrincipal,
 } from './api'
 import {
   dropPrincipalCache,
@@ -18,6 +20,7 @@ import {
   setMeReadReceiptHandler,
 } from './auth'
 import { createMeReadCoordinator } from './me-read-coordinator'
+import { listenForPrincipalNotice, notifyPrincipalChange } from './principal-notice'
 
 let queryClient: QueryClient | undefined
 let revalidate: (() => Promise<unknown>) | undefined
@@ -33,9 +36,6 @@ const meReads = createMeReadCoordinator(
   () => revision,
   () => lifecycle,
 )
-const channel =
-  typeof BroadcastChannel === 'undefined' ? undefined : new BroadcastChannel('kit.impersonation')
-const noticeKey = 'kit.impersonation.notice'
 
 function setRecovery(info: ImpersonationInfo | null, representation = false): void {
   if (recovery === info && recoveryRepresentation === representation) return
@@ -44,15 +44,17 @@ function setRecovery(info: ImpersonationInfo | null, representation = false): vo
   for (const listener of listeners) listener()
 }
 
+function subscribe(listener: () => void): () => void {
+  listeners.add(listener)
+  return () => {
+    listeners.delete(listener)
+    if (listeners.size === 0) finishExpiredSession()
+  }
+}
+
 export function useImpersonationRecovery(): ImpersonationInfo | null {
   return useSyncExternalStore(
-    (listener) => {
-      listeners.add(listener)
-      return () => {
-        listeners.delete(listener)
-        if (sessionExpired && listeners.size === 0) finishExpiredSession()
-      }
-    },
+    subscribe,
     () => recovery,
     () => null,
   )
@@ -60,13 +62,7 @@ export function useImpersonationRecovery(): ImpersonationInfo | null {
 
 export function useSessionExpired(): boolean {
   return useSyncExternalStore(
-    (listener) => {
-      listeners.add(listener)
-      return () => {
-        listeners.delete(listener)
-        if (sessionExpired && listeners.size === 0) finishExpiredSession()
-      }
-    },
+    subscribe,
     () => sessionExpired,
     () => false,
   )
@@ -80,7 +76,9 @@ function setSessionExpired(expired: boolean): void {
 
 /** Release the fence after the authenticated shell has unmounted. */
 export function finishExpiredSession(): void {
-  if (sessionExpired && queryClient) dropPrincipalCache(queryClient)
+  if (sessionExpired && queryClient && readPrincipalOwnership() === 'transition') {
+    dropPrincipalCache(queryClient)
+  }
 }
 
 export function isImpersonationRecoveryPending(): boolean {
@@ -92,17 +90,9 @@ export function clearImpersonationRecovery(): void {
   setRecovery(null)
 }
 
-function notifyTabs(): void {
-  channel?.postMessage('changed')
-  try {
-    localStorage.setItem(noticeKey, `${Date.now()}-${Math.random()}`)
-  } catch {
-    // BroadcastChannel and focus refresh remain available when storage is disabled.
-  }
-}
-
 function markSessionExpired(client: QueryClient): void {
   // Keep business requests fenced until the shell has unmounted.
+  beginPrincipalTransition(true)
   revision += 1
   invalidatePrincipalGeneration()
   setImpersonationFence(null)
@@ -131,6 +121,7 @@ async function resyncAttempt(
   invalidateRouter: () => Promise<unknown>,
 ): Promise<boolean> {
   const started = revision
+  const owner = readPrincipalOwnership()
   const previous = client.getQueryData<MeResponse>(meQueryKey)
   let identityReadCompleted = false
   try {
@@ -153,11 +144,11 @@ async function resyncAttempt(
       client.removeQueries({ predicate: (query) => query.queryKey[0] !== meQueryKey[0] })
     }
     setRecovery(null)
-    if (started === revision && !lifecycle) setPrincipalTransition(false)
+    if (started === revision && !lifecycle) settlePrincipal('established')
     await invalidateRouter()
     return started === revision
   } catch (error) {
-    const expired = !identityReadCompleted && isUnauthorized(error)
+    const expired = owner !== 'anonymous' && !identityReadCompleted && isUnauthorized(error)
     return settleRefreshFailure(client, invalidateRouter, started, expired, error)
   }
 }
@@ -183,14 +174,20 @@ export function refreshImpersonation(): Promise<void> {
   return refresh
 }
 
-function receiveNotice(): void {
-  setPrincipalTransition(true)
-  revision += 1
-  if (!lifecycle) invalidatePrincipalGeneration()
-  queryClient?.removeQueries({ predicate: (query) => query.queryKey[0] !== meQueryKey[0] })
-  // Abort the old /me before it can apply its fence or populate the cache.
-  void queryClient?.cancelQueries({ queryKey: meQueryKey, exact: true })
+function refreshInBackground(): void {
   void refreshImpersonation().catch(() => {})
+}
+
+function receiveNotice(): void {
+  revision += 1
+  if (readPrincipalOwnership() !== 'anonymous') {
+    beginPrincipalTransition(true)
+    if (!lifecycle) invalidatePrincipalGeneration()
+    queryClient?.removeQueries({ predicate: (query) => query.queryKey[0] !== meQueryKey[0] })
+  }
+  // Start a post-notice identity read even on an anonymous tab, without retiring sign-in.
+  void queryClient?.cancelQueries({ queryKey: meQueryKey, exact: true })
+  refreshInBackground()
 }
 
 export function configureImpersonation(
@@ -199,6 +196,7 @@ export function configureImpersonation(
 ): void {
   queryClient = client
   revalidate = invalidateRouter
+  settlePrincipal(client.getQueryData(meQueryKey) ? 'established' : 'anonymous')
   setMeReadBarrier(meReads.barrier)
   setMeReadReceiptHandler((me, signal) => {
     meReads.record(me, signal)
@@ -208,13 +206,8 @@ export function configureImpersonation(
     client.removeQueries({ predicate: (query) => query.queryKey[0] !== meQueryKey[0] })
     if (!refresh) void invalidateRouter()
   })
-  if (channel) channel.onmessage = receiveNotice
-  window.addEventListener('storage', (event) => {
-    if (event.key === noticeKey && !channel) receiveNotice()
-  })
-  window.addEventListener('focus', () => {
-    void refreshImpersonation().catch(() => {})
-  })
+  listenForPrincipalNotice(receiveNotice)
+  window.addEventListener('focus', refreshInBackground)
 }
 
 export async function switchImpersonation(
@@ -235,7 +228,7 @@ export async function switchImpersonation(
   const isRepresentation =
     Boolean(representation || previous?.organizationRepresentation?.session) ||
     (recovery !== null && recoveryRepresentation)
-  if (isRepresentation) setPrincipalTransition(true)
+  beginPrincipalTransition(isRepresentation)
   let started: ImpersonationInfo | undefined
   try {
     if (representation && path === 'start') {
@@ -276,8 +269,8 @@ export async function switchImpersonation(
     finishLifecycle?.()
     lifecycle = undefined
     finishLifecycle = undefined
-    notifyTabs()
-    void refreshImpersonation().catch(() => {})
+    notifyPrincipalChange()
+    refreshInBackground()
     throw error
   }
   invalidatePrincipalGeneration()
@@ -291,7 +284,7 @@ export async function switchImpersonation(
   finishLifecycle?.()
   lifecycle = undefined
   finishLifecycle = undefined
-  notifyTabs()
+  notifyPrincipalChange()
   // The POST succeeded. A refresh failure leaves recovery visible, not a false POST error.
   await refreshImpersonation().catch(() => {})
 }

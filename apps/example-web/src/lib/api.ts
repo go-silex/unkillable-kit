@@ -15,10 +15,27 @@ export { ApiError, apiErrorFieldErrors, fieldErrorsFirstMessages, HttpError }
 export const API_BASE = import.meta.env.VITE_API_URL ?? ''
 let principalGeneration = 0
 let impersonationId = 'none'
-let principalTransition = false
 
-export function setPrincipalTransition(active: boolean): void {
-  principalTransition = active
+type PrincipalOwnership =
+  | { kind: 'anonymous' | 'established' }
+  | { kind: 'transition'; blockBusiness: boolean }
+
+let ownership: PrincipalOwnership = { kind: 'anonymous' }
+
+export function readPrincipalOwnership(): PrincipalOwnership['kind'] {
+  return ownership.kind
+}
+
+export function settlePrincipal(kind: 'anonymous' | 'established'): void {
+  if (ownership.kind !== kind) ownership = { kind }
+}
+
+export function beginPrincipalTransition(blockBusiness: boolean): void {
+  ownership = { kind: 'transition', blockBusiness: blockBusiness || blocksBusiness() }
+}
+
+function blocksBusiness(): boolean {
+  return ownership.kind === 'transition' && ownership.blockBusiness
 }
 
 export function invalidatePrincipalGeneration(): void {
@@ -75,7 +92,7 @@ export async function apiFetch<T>(
   init?: ApiFetchInit<T>,
   lane: 'business' | 'session-lifecycle' = 'business',
 ): Promise<T> {
-  if (principalTransition && lane === 'business') throw new StalePrincipalError()
+  if (lane === 'business' && blocksBusiness()) throw new StalePrincipalError()
   const generation = principalGeneration
   const headers = new Headers(init?.headers)
   headers.set('X-Impersonation-Id', impersonationId)

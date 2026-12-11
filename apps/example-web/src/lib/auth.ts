@@ -5,8 +5,9 @@ import {
   apiFetch,
   HttpError,
   invalidatePrincipalGeneration,
+  readPrincipalOwnership,
   setImpersonationFence,
-  setPrincipalTransition,
+  settlePrincipal,
 } from './api'
 import { healthQueryKey } from './health'
 import { safeInviteReturnPath, safeMcpOAuthResumePath } from './safe-return-path'
@@ -44,6 +45,7 @@ export async function fetchMe(context?: { signal: AbortSignal }): Promise<MeResp
   const signal = context?.signal
   const assertCurrent = await beforeMeRead(signal)
   assertCurrent()
+  const owner = readPrincipalOwnership()
   try {
     const me = await apiFetch<MeResponse>(
       '/api/me',
@@ -57,12 +59,13 @@ export async function fetchMe(context?: { signal: AbortSignal }): Promise<MeResp
       )
     )
       onFenceChange?.()
+    if (readPrincipalOwnership() === 'anonymous') settlePrincipal('established')
     onMeRead?.(me, signal)
     return me
   } catch (error) {
     if (error instanceof HttpError && error.status === 401) {
       assertCurrent()
-      setImpersonationFence(null)
+      if (owner !== 'anonymous') setImpersonationFence(null)
     }
     throw error
   }
@@ -139,8 +142,8 @@ export function dropPrincipalCache(qc: QueryClient): void {
     session.checkedHashes.clear()
     setSessionPhase(session, 'idle')
   }
-  invalidatePrincipalGeneration()
-  setPrincipalTransition(false)
+  if (!setImpersonationFence(null)) invalidatePrincipalGeneration()
+  settlePrincipal('anonymous')
   qc.clear()
 }
 
@@ -254,7 +257,6 @@ export function onSessionUnauthorized(
  */
 export async function signOutAndClearSession(qc: QueryClient): Promise<void> {
   await apiFetch('/api/auth/sign-out', { method: 'POST', body: '{}' }, 'session-lifecycle')
-  setImpersonationFence(null)
   dropPrincipalCache(qc)
 }
 
