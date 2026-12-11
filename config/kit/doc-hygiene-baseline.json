@@ -90,9 +90,9 @@
     "fileBytes": 268031
   },
   "docs/kit/testing/ops-model.md": {
-    "overLimitLines": 12,
-    "maxLineBytes": 1171,
-    "fileBytes": 29903
+    "overLimitLines": 10,
+    "maxLineBytes": 896,
+    "fileBytes": 29172
   },
   "docs/kit/testing/ownership.md": {
     "overLimitLines": 15,

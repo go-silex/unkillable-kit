@@ -25,20 +25,28 @@ After Biome, pre-commit restages the indexed ACMR paths as literal names using t
 | **Product CI** (`product-validate`) | Deployment builds and Product guards via the [Product script](../templates/product-validate.example.sh) | Product repos only; no duplicate Root checks |
 | **Secret scan**                     | Orthogonal security                                                                                     | Always — two passes, see below               |
 
-`validate:full` retains current-tree checks; `validate:tooling` runs the gate tooling self-tests. Local pre-push queries the actual push remote once, comparing the advertised predecessor and supported PR bases. The push target must match `origin`; `main` is required, and absent `staging` is allowed only after a successful listing. Existing bases must be local ancestors. A local app-only skip also requires network access, authentication and an existing verifiable PR: read-only GitHub context must prove its exact base and head refs. Missing, ambiguous or unauthenticated PR context, missing or new predecessors, unknown remotes, unavailable objects, non-ancestor synthetic merges and other uncertainty select the lane conservatively. A Kit push to `main` always selects it; a non-HEAD source is refused because the current tree cannot attest the pushed commit. CI compares the push event's before SHA or the PR base with the head. The selector owns the input classes and discovers test references: `$ROOT/<path>` and literal paths with a directory part, not dynamically constructed or indirect paths; authors adding tooling dependencies must update the input classes.
-
-For that proof, the authenticated `gh` API must return exactly one open PR for the destination branch, with the advertised old head SHA and ref, both repositories matching the push origin, and base `main` or `staging`. Zero or multiple PRs, API failure, observed fork, unknown or stale targets, and initial branches run the lane. This skip covers only that same-repository PR, not unobserved external PRs; CI selects independently from the actual event. The selector writes the rule behind its decision on stderr.
+Local pre-push compares the checkout with the predecessor and PR bases advertised by `origin`.
+It requires `main`; `staging` may be absent only after a successful listing. Existing bases must
+be local ancestors. A non-HEAD push is refused: the checkout cannot attest it.
+Narrowing requires authenticated `gh` to identify exactly one open PR with the advertised old
+head SHA and ref, both repositories matching `origin`, and base `main` or `staging`.
+New branches, forks, missing objects and any other uncertainty keep Tooling; CI selects independently
+from the event base and head. Kit pushes to `main` always run Tooling. The selector logs its reason
+and detects literal test references, not indirect ones; declare new indirect inputs in the selector.
 
 Product pre-push runs tooling for a tooling zero-edit exception or changes to Product config,
-manifests or `bun.lock`. A PR or proven PR push follows ADR-0024 D5; uncertainty runs it.
+manifests or `bun.lock` when it cannot narrow to a verified PR. A verified PR or PR push follows
+[ADR-0024 D5](../architecture/adr/0024-root-single-quality-gate.md#d5--producers-join-and-adr-0023);
+only relevant changes to Product App manifest keys run the lane.
 Plans use three Kit or four Product shards, ordered by measured duration; unmeasured tasks
 default, empty shards fail, and each VM runs two tasks at once.
-Unselected PRs skip these jobs. Kit pushes retain their existing Tooling selection and validation.
 Product pushes to `main` and `staging` skip the Tooling producer; invalid selection blocks `ci`.
 Selected shards produce ordered receipts bound to recipe, checkout, run, attempt and runner.
-Kit also joins all-omitted Product receipts, one per proof VM. Run `validate:tooling` explicitly
-when needed.
-These self-tests do not replace live tree checks, Product validation or secret scanning.
+
+Kit CI selects the all-omitted Product outer proof independently of Tooling (ADR-0024 D5).
+Documentation-only Kit changes skip both; `doc:check` still runs in Root core. The outer proof
+checks discovery and joins synthetic Core, partition and Tooling receipts. The normal Kit join
+still requires the Package coverage receipts.
 
 ### CI runtime budget
 

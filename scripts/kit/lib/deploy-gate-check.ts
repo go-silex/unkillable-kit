@@ -375,7 +375,7 @@ const KIT_LIGHT_PUSH_CONDITIONS: Record<string, string> = {
   'coverage-partitions':
     "(github.event_name != 'push' || needs.coverage-plan.outputs.outer-proof-role != 'product') && (github.event_name != 'pull_request' || (!github.event.pull_request.draft && needs.coverage-plan.outputs.parts != '[]'))",
   tooling:
-    "(github.event_name != 'push' || needs.coverage-plan.outputs.outer-proof-role != 'product') && (github.event_name != 'pull_request' || needs.coverage-plan.outputs.tooling == 'true')",
+    "(github.event_name != 'push' || needs.coverage-plan.outputs.outer-proof-role != 'product') && (github.event_name != 'pull_request' || needs.coverage-plan.outputs.tooling == 'true' || needs.coverage-plan.outputs.outer-proof == 'true')",
 }
 
 function isKitLightPushCondition(chain: readonly string[], id: string, value: unknown): boolean {
@@ -398,16 +398,16 @@ function kitLightPushGraph(jobs: Record<string, unknown>): boolean {
   const outputs = mapping(plan?.outputs)
   const needs = ci?.needs
   if (!ci) return false
-  // Pin the complete join job, including always(), Core download, receipt command and its inputs.
-  // A deliberate workflow change updates this reference with its negative fixtures.
+  // Pin the complete join job; deliberate changes update the digest with its negative fixtures.
   const joinDigest = createHash('sha256').update(JSON.stringify(ci)).digest('hex')
   return (
     Object.keys(jobs).sort().join(',') ===
       'ci,coverage,coverage-partitions,coverage-plan,quality,tooling' &&
     outputs?.['outer-proof-role'] === `\${{ steps.plan.outputs.outer-proof-role }}` &&
+    outputs['outer-proof'] === `\${{ steps.plan.outputs.outer-proof }}` &&
     plan?.name === 'Coverage plan' &&
     quality?.name === 'Root core' &&
-    joinDigest === 'ace92d3c83049539e112b88c78c118cdd7776e0690bb9d5874625da7d64d923e' &&
+    joinDigest === '1dbfb16208347e0e98827866ae9f52a1cdfc567d638567730b3a1e0baab20cc6' &&
     mapping(jobs['coverage-partitions'])?.uses === './.github/workflows/coverage-app.yml' &&
     quality?.needs === 'coverage-plan' &&
     Array.isArray(needs) &&
@@ -627,6 +627,7 @@ export function checkDeployGate(
     for (const file of inspected.files) syntaxFiles.add(file)
   }
   for (const rel of KIT_WORKFLOWS) inspect(rel, false)
+  inspect('docs/kit/templates/product-ci.example.yml', true)
   for (const rel of loaded.product) inspect(rel, true)
   for (const rel of retained) inspect(rel, true)
   return { count: loaded.product.length, findings, syntaxFiles: [...syntaxFiles] }

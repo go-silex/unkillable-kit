@@ -45,8 +45,8 @@ async function chain(f: Fixture, source: string, work: string, label: string) {
   await f.git('.', 'clone', `file://${kit}`, mirror)
   await f.git(mirror, 'remote', 'set-url', 'origin', `https://github.com/${mirrorIdentity}.git`)
   write(mirror, 'config/product/mirror-stamp.json', '{"version":1,"chain":"mirror"}\n')
-  appendFileSync(join(mirror, 'README.md'), '\n<!-- dogfood mirror inherit -->\n')
-  await f.git(mirror, 'add', 'config/product/mirror-stamp.json', 'README.md')
+  appendFileSync(join(mirror, 'package.json'), '\n')
+  await f.git(mirror, 'add', 'config/product/mirror-stamp.json', 'package.json')
   await f.git(mirror, 'commit', '-q', '-m', 'chore: mirror stamp for dogfood chain')
   const mirrorTip = await f.git(mirror, 'rev-parse', 'HEAD')
 
@@ -80,7 +80,6 @@ async function chain(f: Fixture, source: string, work: string, label: string) {
     staleRef,
     'HEAD',
     '--',
-    'README.md',
     'package.json',
   )
   requireCase(
