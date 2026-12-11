@@ -1,7 +1,7 @@
 import { Hono } from 'hono'
 import { describe, expect, it, vi } from 'vitest'
-import { createBetterAuth } from './better-auth-factory'
-import { type BetterAuthHandlerEnv, createBetterAuthHandler } from './policy/better-auth-handler'
+import { createBetterAuth } from '../better-auth-factory'
+import { type BetterAuthHandlerEnv, createBetterAuthHandler } from './better-auth-handler'
 
 const origin = 'https://auth.example.test'
 
