@@ -28,6 +28,13 @@ bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install \
    Exporters may send `Content-Encoding: gzip`; protobuf and gRPC are not accepted.
 5. Schedule retention: call `purgeExpiredTelemetry(db, { nowMs })` from a Cron trigger and repeat while the result has `hasMore: true`.
 
+## Log event names
+
+A log record's explicit `eventName` takes precedence, except for Rust `tracing` source locations
+of the form `event <path>.rs:<line>`. The parser skips these default names and tries the
+`event.name` and `name` record attributes in that order. Without a name, the record uses `log`
+unless content capture is on and the body is a valid event name.
+
 ## Privacy
 
 Organizations start with `captureContent: false`: prompts, responses, tool inputs, outputs and parameters, and shell commands are dropped before storage. Credential attributes are always dropped, and stored strings have bearer tokens and key assignments redacted. Histogram and summary points keep their sum and count only. See [ADR-0030](../../docs/kit/architecture/adr/0030-otel-otlp-ingestion.md) D3–D5 for the full contract.

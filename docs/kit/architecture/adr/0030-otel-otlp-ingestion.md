@@ -90,9 +90,9 @@ OTLP ingestion authenticates with dedicated per-Organization keys stored in `ote
   `decision`, `duration_ms`, `cost_usd`, `input_tokens`, `output_tokens`, `cache_read_tokens`,
   `cache_creation_tokens`, `error_type`, `error_message`) alongside bounded `attributes_json`.
   Counters outside their range (tokens above 10¹², negative values) are stored as unknown.
-- `event_name` comes from the record `eventName`, then the `event.name` or `name` attribute. The
-  log body names the event only when the Organization captures content; otherwise unnamed records
-  are stored as `log`.
+- `event_name` comes from the record `eventName` unless it is a Rust `tracing` source location
+  (`event <path>.rs:<line>`), then from the `event.name` or `name` attribute. The log body names
+  the event only when the Organization captures content; otherwise unnamed records are stored as `log`.
 
 ### D4 — Privacy-by-default and bounded retention
 

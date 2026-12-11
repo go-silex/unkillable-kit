@@ -4,6 +4,11 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+### Telemetry
+
+- Logs from Rust tracing exporters use the `event.name` attribute instead of a default source
+  location in `eventName`; explicit event names keep precedence (go-silex/unkillable-kit#667).
+
 ### CI
 
 - Product Apps can declare five or six coverage parts after inheriting the Kit.
