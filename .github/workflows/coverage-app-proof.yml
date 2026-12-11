@@ -1,0 +1,43 @@
+name: Coverage App Proof
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - .github/workflows/coverage-app.yml
+      - .github/workflows/coverage-app-proof.yml
+      - scripts/kit/root-gate-parts.ts
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+  checks: read
+  pull-requests: read
+
+jobs:
+  preflight:
+    if: github.repository == 'go-silex/unkillable-kit' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    name: Coverage proof preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+      - name: Check lock registry provenance
+        run: bun run lock-provenance:check
+
+  proof:
+    needs: preflight
+    uses: ./.github/workflows/coverage-app.yml
+    with:
+      workspace: apps/mcp-example
+      count: 2
+      indices: "[1,2]"
+      proof: true

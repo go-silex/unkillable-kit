@@ -16,7 +16,7 @@ GitHub CI     → same applicable gates    # guardrail only
 merge-on-green (current exact-head authorization receipt + checks)
 ```
 
-After Biome, pre-commit restages the indexed ACMR paths as literal names using tracked-only updates, including already-indexed files under ignore rules. It does not discover ignored untracked neighbors, and staged deletions remain deletions. `test:lefthook-deletes` exercises these index boundaries.
+After Biome, pre-commit restages indexed ACMR paths literally using tracked-only updates, including indexed ignored files. It excludes ignored untracked neighbors and preserves staged deletions. `test:lefthook-deletes` exercises these boundaries.
 
 | Layer                               | Role                                                                                                    | Cost expectation                             |
 | ----------------------------------- | ------------------------------------------------------------------------------------------------------- | -------------------------------------------- |
@@ -50,49 +50,53 @@ still requires the Package coverage receipts.
 
 ### CI runtime budget
 
-Quality jobs and `ci` request five-minute timeouts, which neither prove the budget nor change Product workflow timeouts. Root `package.json` owns the gate; meeting the budget must not remove controls, lower coverage floors or weaken test isolation.
+Quality jobs and `ci` request five-minute timeouts; these neither prove the budget nor change Product timeouts. Root `package.json` owns the gate. Never remove controls, lower floors or weaken isolation to meet the budget.
 
-The Kit plan refuses runs over 20 jobs, GitHub Free's organization-wide concurrency limit; Products are exempt. Queueing behind other runs still counts.
+The Kit plan refuses over 20 jobs, GitHub Free's organization-wide concurrency limit; Products are exempt. Queueing still counts.
 
-The measurement covers queueing, checkout, install, controls, reports, artifacts, receipts, join and cleanup. Cancellation, `always()` and cleanup can outlive timeouts; only hosted job and workflow timestamps with a complete success verdict prove ≤300 seconds.
+Measurement includes queueing, checkout, install, controls, reports, artifacts, receipts, join and cleanup. Cancellation, `always()` and cleanup can outlive timeouts; only hosted job and workflow timestamps with complete success prove ≤300 seconds.
 
-Record runner, cache state and exit status. Tell cold task/transform caches from warm runs; a download hit is not a task hit. Kit and Product each need hosted proof.
+Record runner, cache and exit status. Distinguish cold task/transform caches from warm runs; a download hit is not a task hit. Kit and Product each need hosted proof.
 
 See the [shared Vitest worker policy](../testing.md) for CI defaults and Product adoption.
 `COVERAGE_CHANGED_BASE` is local and cannot execute Root.
 
-Coverage plan runs on Bun and checks inheritance and zero-edit with full Git
-history before install or matrix expansion. All producers depend on the plan;
-coverage producers still use Node. Final `ci` requires plan success and relevant
-receipts. Product CI and Secret scan remain independent and blocking.
+The Bun coverage plan checks inheritance and zero-edit with full Git history before install or
+matrix expansion. All producers depend on it; coverage uses Node. Final `ci` requires plan
+success and relevant receipts. Product CI and Secret scan remain independent and blocking.
 
-`test:dogfood-zero-edit` exercises canonical Product Dependabot configuration and the Bun inheritance preflight. Ownership fixtures reject protected Product manifest edits and noncanonical/disabled configurations; dependency-admission fixtures evaluate immutable Product identity and protected manifest paths while retaining whole-lock supply-chain checks. These local fixtures do not prove hosted Bun updater diffs, App-only shared-lock regeneration or GitHub runner savings.
+`test:dogfood-zero-edit` exercises canonical Product Dependabot configuration and Bun inheritance preflight. Ownership fixtures reject protected Product manifest edits and noncanonical/disabled configurations; dependency-admission fixtures check immutable Product identity, protected manifests and whole-lock supply-chain policy. These fixtures do not prove hosted Bun updater diffs, App-only shared-lock regeneration or runner savings.
 
-Root alone owns lint, typecheck, Knip, license, file-length, folder-size and
-import-boundary checks and tests under coverage floors. CI runs Core on one VM.
-Core checks Product App discovery and enrollment scripts; the [consumer contract](../product-consumer-contract.md#root-and-product-ci) defines risk tiers and floors.
+Root alone owns lint, typecheck, Knip, license, file-length, folder-size, import boundaries and
+coverage. Core runs on one VM and checks Product App discovery and enrollment; the
+[consumer contract](../product-consumer-contract.md#root-and-product-ci) defines tiers and floors.
 
-`--coverage-plan` and `--coverage-parts-plan` validate the full bar, then exactly cover the selection.
-Only PRs narrowed by ADR-0024 D4 omit Kit workspaces; Product workspaces always run on those PRs.
-Kit pushes, dispatch and local runs retain the full bar; Product push plans validate it but do not execute it.
+`--coverage-plan` and `--coverage-parts-plan` validate the full bar, then cover the selection.
+Only PRs narrowed by ADR-0024 D4 omit Kit workspaces; Product workspaces always run.
+Kit pushes, dispatch and local runs keep the full bar; Product push plans validate without running.
 
-Each unpartitioned Product App has a job; Kit workspaces share ~90 s jobs packed by weight.
-Each runs native Vitest sequentially with its isolation, floors and workers. A Product verdict
-needs a positive floor on a measured metric. Each selected partitioned App gets a reusable
-workflow: parts weighted by versioned file durations or natively sharded, then its own merge and
-receipt. Local monolithic coverage is the reference ([ADR-0023](../architecture/adr/0023-ci-coverage-partitions.md)).
+Unpartitioned Kit workspaces and Product Apps share ~90 s coverage groups; unmeasured
+Product Apps default to 30 s. Each runs native Vitest sequentially with its isolation, floors and
+workers. A Product verdict needs a positive measured floor. Each selected partitioned App gets
+weighted or natively sharded parts, merge and receipt. Local monolithic coverage is
+the reference ([ADR-0023](../architecture/adr/0023-ci-coverage-partitions.md)).
 
-Each workspace produces a receipt; failure keeps the group red without stopping later members. Before the next invocation clears `coverage/`, its available report tree, even after failure, moves to a workspace-qualified directory; receipts and reports stay separate.
+Each workspace emits a receipt; a failed member turns the group red without stopping later ones. Before the next run clears `coverage/`, its report moves to a workspace-qualified path; receipts and reports stay separate.
 
-On a Product push to `main` or `staging`, `ci` requires successful plan and Core, exactly
-three skipped coverage, partition and Tooling producers, and one valid current-run and
-current-attempt Core receipt. This light proof does not establish coverage or Tooling success.
-On Ready PRs, dispatch and Kit pushes, the join retains the selected coverage and Tooling
-requirements of ADR-0024, including exact receipt inventory and bindings. Skips outside the
-defined PR selections or the light Product push fail closed. Only hosted measurements prove
+On Product pushes to `main` or `staging`, `ci` requires successful plan and Core, three
+skipped coverage, partition and Tooling producers, and one valid current-run, current-attempt
+Core receipt. This light proof does not establish coverage or Tooling success.
+On Ready PRs, dispatch and Kit pushes, the join requires ADR-0024 coverage and Tooling evidence
+with exact per-workspace receipt inventory and bindings. It accepts a skipped partition producer
+only when the recomputed selection is empty, including on full events; ordinary coverage keeps
+its PR-only empty-skip rule. Failed or cancelled producers do not pass.
+
+Kit-only `coverage-app-proof.yml` exercises the reusable workflow with two parts of
+`apps/mcp-example` on main pushes, dispatch and targeted PRs. Its isolated receipts cannot
+authorize the Root join or replace repository adoption proof. Only hosted measurements prove
 latency or billed usage.
 
-Receipt binding detects accidental stale, foreign or incomplete execution, not malicious changes to trusted workflow code. The pinned official artifact downloader fails on a digest mismatch by default; digest validation does not replace the receipt join.
+Receipt binding detects stale, foreign or incomplete execution, not malicious trusted workflow changes. The pinned artifact downloader fails on digest mismatch; digest validation does not replace the receipt join.
 
 Auth tests default to Node; files requiring a browser DOM opt in with `/** @vitest-environment happy-dom */`. The real forms renderer uses that environment, with explicit React Testing Library cleanup before the shared mock, global, environment, timer and storage restorers. Server tests retain their real behavior and per-file isolation; the coverage floors and test membership are unchanged.
 

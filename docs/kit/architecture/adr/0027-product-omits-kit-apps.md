@@ -3,7 +3,7 @@ title: 'ADR-0027 — Products omit unused Kit Apps by declaration'
 status: accepted
 normative: true
 date: 2026-11-30
-amended: 2026-12-04
+amended: 2026-12-11
 axial: false
 related:
   - AGENTS.md
@@ -21,6 +21,7 @@ related:
   - scripts/kit/kit-upgrade.ts
 supersedes_notes: >
   2026-12-04: Aligned ignored-file collision checks, the lockfile conflict exception and hosted outer-proof execution with the upgrade and CI scripts.
+  2026-12-11: Made partition declarations optional when omitting example-api.
 summary: 'Products omit unused Kit Apps by declaration; Kit SQL leaves example-api'
 ---
 
@@ -93,7 +94,6 @@ Discovery of Wrangler configurations and migration journals never enters an omit
 | Carried Kit App whose manifest is absent                                                                                                         | Fails: undeclared omission, besides zero-edit's per-file refusal |
 | A remaining workspace depends on an omitted App's package                                                                                        | Fails                                                            |
 | Product coverage tier, partition or zero-edit exception under an omitted App                                                                     | Fails                                                            |
-| `example-api` omitted while the Product declares no partition                                                                                    | Fails (D5)                                                       |
 
 Each failure names the App and the rule.
 A deletion never passes by accident: undeclared, it fails; declared, it went through the Product's own reviewed commit.
@@ -116,9 +116,8 @@ Push plans still hold the complete bar of the tree ([ADR-0024](./0024-root-singl
 On a pull request, a change to the declaration selects the full bar and the Tooling lane, as a change to the inheritance marker does.
 The App paths deleted or restored with it select them anyway, as Kit-owned paths.
 
-`apps/example-api 2` stays the Kit self-proof of [ADR-0023](./0023-ci-coverage-partitions.md) D10 in every tree that carries `example-api`.
-A Product that omits `example-api` holds no Kit partition declaration, and its parts plan and join require exactly its own declarations.
-A push still requires a non-empty partition plan (ADR-0023 D8), so such a Product declares at least one partition of its own.
+The Kit retains `apps/example-api 2` for capacity while that App is carried, pending go-silex/unkillable-kit#639 ([ADR-0023](./0023-ci-coverage-partitions.md) D10).
+A Product that omits `example-api` has no such Kit declaration and need not declare a replacement; its parts plan may be empty even on full events. Any declarations it does have remain required and are proved normally.
 
 ### D6 — Root tasks in Product mode
 
@@ -224,8 +223,8 @@ The Kit tooling self-tests run Root in Product mode against a test allowlist, as
 One fixture per omittable App omits that App alone, and one omits them all; each passes the inventory, both plans and the join, which proves selection, not execution.
 Each conditioned task names the App it skips, and each failing case of D3 fails at the loader in the no-install join fixture, naming the App and the rule.
 A fixture with a Wrangler configuration left under an omitted prefix proves that discovery ignores it; a web-only Product fixture that omits every Kit App proves the zero-configuration rule of D6.
-The Kit-only outer proof runs Core, Coverage of every retained workspace, Packages included, and the Product Tooling lane against the all-omitted checkout, then joins their real receipts. Locally it uses one checkout and frozen install.
-When hosted Kit CI selects the Tooling lane, each proof shard reconstructs the same checkout and performs a frozen install; the join reconstructs the checkout without installing dependencies.
+The Kit-only outer proof checks Core, coverage discovery, plans and receipt joining, and Product Tooling in the all-omitted checkout. It does not rerun Package Vitest suites already covered by the Kit's coverage jobs at the same SHA. A real Product still covers every retained workspace, including Packages.
+Under [ADR-0024](./0024-root-single-quality-gate.md) D5 (go-silex/unkillable-kit#634), hosted outer proof runs on Kit pushes to `main`, dispatch, and PR changes to `scripts/kit/`, `.github/workflows/`, `config/kit/zero-edit-zones.json`, `package.json` or `bun.lock`. Proof shards reconstruct the checkout and install frozen dependencies when needed; the join installs none.
 The outer proof is not part of the recipe it runs, so the Tooling lane never runs itself.
 A `kit-upgrade` self-test proves that an upstream change to an omitted App, one modified and one added file, is pruned without manual resolution.
 It also proves that an unopened merge, an ignored-file collision, a rename across an omitted prefix and a conflict elsewhere stop, that the ignored file stays unchanged, and that a retired App's entry leaves the declaration.
@@ -237,14 +236,14 @@ The outer proof catches dependencies that the all-omitted checkout exercises; a 
 - The Better Auth self-test syncs `core,audit` from the catalog's current `source_root` into a temporary App, links Better Auth from a Package that depends on it and uses the tooling Wrangler. Never skip it: [ADR-0025](./0025-request-authorization-snapshot.md) D4 proves the version the Product's lock resolves.
 - The Product Dependabot check accepts deletion of an omitted App's manifest only; an edited or replaced manifest fails. Read omitted Apps' registry names from the inherited commit so the Kit-owned ignore list does not shrink.
 - A Product never edits `bun.lock` rows merely to omit an App. `kit-upgrade` resolves a lock conflict automatically only when the Product's lock change since the merge base pruned omitted-App rows. Independent changes on both sides merge row by row; a real conflict on a row that is not omitted-only stays manual. Without Product-side pruning, the upgrade stops for manual resolution.
-- The Kit keeps every App and every proof under ADR-0001. A Product omitting `example-api` declares a partition of its own; revisit that requirement only when a Product without partitions asks to omit it.
+- The Kit keeps every App and every proof under ADR-0001. Omitting `example-api` does not require a Product partition declaration.
 - The catalog's opt-in `demo` set holds `0011_demo_items.sql` with the other Kit SQL source bytes. The table's runtime owner stays `example-api`; `packages/db` holds bytes, not ownership.
 
 A Product adopts omission in its own pull request: declare and delete in one commit, then run the full bar.
 
 ## Consequences
 
-- **Capacity:** a Product push sheds jobs for omitted Kit Apps, minus any partition the Product adds under D5.
+- **Capacity:** full coverage events shed jobs for omitted Kit Apps; Product pushes retain the light proof under ADR-0024 D5.
 - **Proof:** only proofs whose subject is an omitted App leave a Product. Packages, Product Apps, the install, the lock and the Kit SQL keep their proofs under the Product's own inputs.
 - **Kit maintenance:** every gate that reads a Kit App goes through the loader; the self-proof (D10) and the literal-path check (D9) hold that rule.
 - **Root commands:** showcase and development commands such as `cf:showcase:*`, `db:*`, `test:e2e:ci` and `i18n:check` fail loudly in a Product that omits their App; none is a gate.

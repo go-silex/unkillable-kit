@@ -72,7 +72,7 @@
   "docs/kit/product-consumer-contract.md": {
     "overLimitLines": 111,
     "maxLineBytes": 1393,
-    "fileBytes": 171847
+    "fileBytes": 171661
   },
   "docs/kit/standards/stack.md": {
     "overLimitLines": 52,
@@ -92,7 +92,7 @@
   "docs/kit/testing/ops-model.md": {
     "overLimitLines": 10,
     "maxLineBytes": 896,
-    "fileBytes": 29172
+    "fileBytes": 29120
   },
   "docs/kit/testing/ownership.md": {
     "overLimitLines": 15,

@@ -19,7 +19,7 @@
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { KIT_PARTITIONED_APP, loadKitApps } from './lib/kit-apps.ts'
+import { EXAMPLE_API_APP, loadKitApps } from './lib/kit-apps.ts'
 
 const ROOT = join(import.meta.dirname, '../..')
 const DEV_VARS_EXAMPLE = join(ROOT, 'apps/example-api/.dev.vars.example')
@@ -115,7 +115,7 @@ async function collectSecretErrors(paths: string[]): Promise<string[]> {
 }
 
 async function main() {
-  const carried = loadKitApps(ROOT).carried.includes(KIT_PARTITIONED_APP)
+  const carried = loadKitApps(ROOT).carried.includes(EXAMPLE_API_APP)
   const errors: string[] = []
   let workerStringKeys: readonly string[] = []
   if (carried) {

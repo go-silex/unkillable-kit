@@ -56,6 +56,7 @@
     ".github/workflows/ci.yml",
     ".github/workflows/e2e.yml",
     ".github/workflows/coverage-app.yml",
+    ".github/workflows/coverage-app-proof.yml",
     ".github/workflows/deploy-main.yml",
     ".github/workflows/secret-scan.yml",
     ".github/workflows/merge-on-green.yml",

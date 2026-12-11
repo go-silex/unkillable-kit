@@ -3,7 +3,7 @@ title: 'ADR-0023 — CI coverage partitions for heavy Apps'
 status: accepted
 normative: true
 date: 2026-11-14
-amended: 2026-12-08
+amended: 2026-12-11
 axial: false
 related:
   - docs/kit/architecture/adr/0001-primary-axis-packages-compose-apps.md
@@ -16,6 +16,7 @@ related:
 supersedes_notes: >
   2026-12-04: Aligned declaration loading, local execution, CI job grouping, partition retirement and per-part thresholds with the coverage runner.
   2026-12-08: Balanced part membership by versioned file durations, with native fallback and unchanged merge proof.
+  2026-12-11: Packed unpartitioned Product Apps with Kit workspaces and made partition selection optional, with isolated hosted self-proof.
 summary: 'CI coverage partitions for heavy Apps; full floors apply at merge'
 ---
 
@@ -48,8 +49,8 @@ The Product tier file `config/product/coverage-order.txt` follows the same rule:
 The coverage runner loads the Kit App roster before reading either Product declaration file, even when both files are absent, and stops if the roster cannot be loaded; only the standalone Kit order listing bypasses this load.
 The Kit tiers and partition declarations in `scripts/kit/test-coverage.ts` take no ownership check.
 
-Every tree that carries `example-api` declares `apps/example-api 2` (D10), and every run of it validates that declaration; every local run and push exercises it. Pull requests exercise it only when Kit-owned workspaces are selected ([ADR-0024](./0024-root-single-quality-gate.md)).
-This declaration is the Kit self-proof, not a capacity claim about that App.
+The Kit currently declares `apps/example-api 2` for capacity while it carries that App; its removal awaits go-silex/unkillable-kit#639. A declaration is not required merely because the App is carried.
+Every run validates the declarations; full coverage events exercise every selected declaration. The separate Kit-only self-proof in D7 exercises the reusable workflow independently.
 
 ### D2 — Two execution topologies, one bar
 
@@ -59,8 +60,9 @@ When a run includes `test:coverage`, Root validates the declarations before its 
 Declarations never change local execution.
 
 CI is the second topology for the same bar.
-`--coverage-plan` gives each selected unpartitioned Product App a dedicated job and packs the other selected unpartitioned workspaces into shared jobs. `--coverage-parts-plan` emits one descriptor per selected partitioned App: `id` equal to `apps__<name>`, `workspace`, `count` and `indices`, the part indices 1 to `count`.
-The plans validate the full bar before selection and together cover the selected bar exactly once. A pull request that [ADR-0024](./0024-root-single-quality-gate.md) D4 narrows selects only Product workspaces; pushes always select the full bar.
+`--coverage-plan` packs selected unpartitioned Kit workspaces and Product Apps together into jobs under the same approximately 90-second estimated budget. An unmeasured Product App has a 30-second default estimate; the estimate does not change the Coverage bar.
+`--coverage-parts-plan` emits one descriptor per selected partitioned App: `id` equal to `apps__<name>`, `workspace`, `count` and `indices`, the part indices 1 to `count`. The selected partition list may be empty.
+The plans validate the full bar before selection and together cover the selected bar exactly once. A pull request that [ADR-0024](./0024-root-single-quality-gate.md) D4 narrows selects only Product workspaces; full-event plans select the full bar. Product pushes execute only the light proof in ADR-0024 D5.
 When the topologies disagree, the local monolithic run is the reference.
 
 ### D3 — Parts produce RAW evidence, never a receipt
@@ -115,11 +117,11 @@ The runner does not reject Apps with glob-pattern or object-form `perFile` thres
 
 ### D6 — Join
 
-`--ci-join` in `scripts/kit/root-gate.ts` recomputes the declarations and both selected lists from trusted context and refuses declarations without the Kit `apps/example-api 2` one (D10) in a tree that carries `example-api`.
+`--ci-join` in `scripts/kit/root-gate.ts` recomputes the declarations and both selected lists from trusted context, including when no App is declared or selected for partitioning.
 It requires the producer results in D8, Core, applicable tooling evidence and exactly one complete current-run coverage receipt per selected workspace.
 A selected partitioned App's receipt must carry its declared count and that many blob digests; an unpartitioned workspace's receipt must carry no `partition`.
 A mode or count mismatch fails closed.
-The legacy monolithic `root-coverage.json` receipt is always refused, since a partition is always declared.
+The legacy monolithic `root-coverage.json` receipt is always refused: hosted inventories require per-workspace evidence regardless of declarations.
 The `ci` check name, merge-on-green and deploy-gate inputs are unchanged.
 
 ### D7 — Workflow topology
@@ -131,11 +133,18 @@ A slow or failing App therefore delays or fails only its own merge; no other App
 Parts and merges live neither in the existing `coverage` matrix nor in the final `ci` job: `needs` waits for every leg of a matrix, so either placement would put the slowest unrelated leg on each declared App's path.
 The callee is a Kit workflow listed in `protected_files`, as [ADR-0009](./0009-kit-namespace-polarity-inheritance-marker.md) D3 requires.
 
+The separate Kit-only `.github/workflows/coverage-app-proof.yml` calls the same reusable
+workflow with the fixed lightweight Kit App `apps/mcp-example` in two parts on pushes to
+`main`, dispatch and PRs targeting the reusable workflow or partition runner. Its explicit
+trailing `--proof` part and merge mode accepts only that App and count and binds a distinct
+runner hash. Proof receipts cannot pass the normal Root join; unsupported or tampered proof
+results cannot authorize. This satellite exercises the path, not admission, a Product proof
+or a replacement for D4 and the adoption proofs.
+
 ### D8 — Producer result
 
-On a non-draft pull request, each coverage producer is skipped before matrix expansion only when its own selected list is empty. The join accepts `skipped` only for an empty recomputed list on a pull request, and otherwise requires the producer to succeed.
-The partition plan is never empty on push: the Kit declaration remains mandatory where `example-api` is carried, and a Product that omits it declares at least one partition of its own. Producer job conditions must be provably true on push to the [deploy-gate loader](../../deploy-cloudflare.md), for example through a `github.event_name != 'pull_request'` disjunct.
-Missing or unsuccessful required evidence never passes, and no sentinel or no-op job stands in for a skipped producer.
+On a non-draft pull request, each coverage producer is skipped before matrix expansion only when its own selected list is empty. Outside the light Product pushes in ADR-0024 D5, the join accepts a skipped partition producer only when its recomputed selected partition list is empty, on PRs, Kit pushes and dispatch alike; otherwise it requires success.
+The ordinary coverage producer retains its PR-only empty-selection skip rule. Failed, cancelled, missing or otherwise unsuccessful required producers fail closed, and no sentinel or no-op job stands in for a skipped producer.
 
 ### D9 — Runner identity
 
@@ -144,14 +153,13 @@ Parts, merges and the join therefore bind the same runner code.
 
 ### D10 — Ownership and retirement
 
-The `ci.yml` and `coverage-app.yml` workflows, the runner and the coverage script stay Kit-owned under [ADR-0009](./0009-kit-namespace-polarity-inheritance-marker.md) D3.
+The `ci.yml`, `coverage-app.yml` and Kit-only `coverage-app-proof.yml` workflows, the runner and the coverage script stay Kit-owned under [ADR-0009](./0009-kit-namespace-polarity-inheritance-marker.md) D3.
 A Product declares only in its `config/product/` namespace ([ADR-0009](./0009-kit-namespace-polarity-inheritance-marker.md)) and edits no App configuration or Kit zone; a declared App must already meet the D4 summary precondition.
 The App stays the coverage unit ([ADR-0001](./0001-primary-axis-packages-compose-apps.md)); Packages cannot be declared.
 
-Deleting a Product declaration returns that App to one dedicated coverage job; remove it when the App no longer needs the capacity, unless it is the last Product declaration and `example-api` is omitted.
+Deleting a Product declaration returns that App to ordinary shared coverage packing; remove it when the App no longer needs the capacity.
 Remove that App's entry in its owner's weights file in the same change.
-Every tree that carries `example-api` requires the Kit declaration `apps/example-api 2`, even on pull requests that do not select Kit-owned workspaces: the parts plan and the join refuse declarations without it.
-A Product that omits `example-api` under ADR-0027 declares at least one partition of its own instead; removing the declaration any other way requires amending this decision.
+Partition declarations are optional, including when a Product omits `example-api` under ADR-0027. The existing Kit `apps/example-api 2` declaration remains for capacity until go-silex/unkillable-kit#639; any declaration that remains is still fully validated and proved.
 
 ## Adoption proof
 
@@ -175,11 +183,11 @@ Fixture evidence in `scripts/kit/test-coverage-order.ts`, `scripts/kit/root-gate
   Duration weighting can reduce imbalance without adding jobs, but stale or inaccurate weights,
   per-part setup, worker scheduling and VM or queue variance can still dominate.
   No result is guaranteed under VM or queue variance.
-- **Concurrency:** each declared App replaces one coverage job with `N` parts and one merge.
+- **Concurrency:** each declared App adds `N` parts and one merge instead of its membership in an ordinary coverage group.
   All jobs count against the account's concurrent-job limit (20 standard jobs on GitHub Free), and queued time counts against the same 300 seconds.
 - **Minutes:** [GitHub bills](https://docs.github.com/en/billing/concepts/product-billing/github-actions) no compute for standard GitHub-hosted runners in public repositories, so in the public Kit the extra jobs cost queue time and concurrency, not billed minutes.
   In a private repository each extra job draws its runtime, rounded up per job to a whole minute, from the plan's included Actions usage.
-  Products inherit the Kit declaration. A private Product pays for the `example-api` parts and merge on pushes and pull requests that select Kit-owned workspaces, as well as for its own declarations.
+  Products inherit the Kit declaration when they carry `example-api`. A private Product pays for its parts and merge on full coverage events that select Kit-owned workspaces, as well as for its own declarations; light Product pushes do not execute them.
 - **Storage:** RAW blobs carry coverage maps and test results, and their size grows with the suite.
   One-day retention bounds their lifetime; in private repositories they still accrue against the artifact storage allowance shared with Packages (500 MB on GitHub Free), and an exhausted allowance can block uploads and so fail CI.
 - **Second topology:** merged and monolithic coverage are different computations of one bar.
@@ -194,9 +202,9 @@ Fixture evidence in `scripts/kit/test-coverage-order.ts`, `scripts/kit/root-gate
 - Arbitrary Product-declared membership, which could exclude tests. Duration weights affect only
   placement of the native discovered files; D4 still refuses an incomplete or duplicated union.
 - Parts inside the existing `coverage` matrix, or the merge inside the `ci` join: both wait for the slowest unrelated leg.
-- Sentinel jobs, or skipping a nonempty producer: neither proves coverage. [ADR-0024](./0024-root-single-quality-gate.md) D5 admits an empty-plan skip on pull requests only, with a trusted recomputation at the join and push rules unchanged.
+- Sentinel jobs, or skipping a nonempty producer: neither proves coverage. Empty partition selections may skip only with trusted recomputation at the join; ordinary coverage keeps its PR-only empty-skip rule.
 - One parts matrix and one merge matrix shared by all Apps: every merge would wait for every App's parts.
 - Static per-App jobs in `ci.yml`: a Product would have to edit a Kit workflow.
 - A merge that polls for its parts, or a last part that merges: a second scheduler beside `needs`.
-- A temporary Kit declaration for the proof only, which would leave the path unexercised afterwards.
+- A temporary Kit declaration solely for self-proof: the separate isolated satellite keeps the path exercised without making a declaration mandatory.
 - Extending the `coverage-order.txt` grammar, which would mix run order with CI topology.

@@ -45,6 +45,16 @@ const version = (root: string, workspace: string) =>
   json(createRequire(join(root, workspace, 'package.json')).resolve('vitest/package.json'))
     .version as string
 
+// The standalone hosted proof exercises the real part and merge without a Root declaration.
+// Its blobs and receipt cannot bind to an ordinary Root merge or join in the same run.
+export function partitionProof(workspace: string, runnerHash: string) {
+  if (workspace !== 'apps/mcp-example') fail('invalid coverage proof workspace')
+  return {
+    count: 2,
+    runnerHash: createHash('sha256').update(`coverage-proof\0${runnerHash}`).digest('hex'),
+  }
+}
+
 export function runPart(
   root: string,
   workspace: string,

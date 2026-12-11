@@ -570,8 +570,14 @@ function omissionConflicts(vars: Record<string, string>) {
   write(carried, before)
 }
 
-function verifyOmissionBar(omitted: string[], vars: Record<string, string>, expected: string[]) {
-  const receipts = join(root, `omit-${omitted.join('-')}`)
+function verifyOmissionBar(
+  omitted: string[],
+  vars: Record<string, string>,
+  expected: string[],
+  partitioned?: string,
+) {
+  const runnerTemp = join(root, `omit-${omitted.join('-')}`)
+  const receipts = join(runnerTemp, 'root-receipts')
   const inventory = checked(
     command(['bun', 'run', 'scripts/kit/test-coverage.ts'], checkout, {
       ...vars,
@@ -591,10 +597,12 @@ function verifyOmissionBar(omitted: string[], vars: Record<string, string>, expe
   const full = plan<Plan>('--plan')
   const groups = plan<Group[]>('--coverage-plan')
   const parts = plan<Parts[]>('--coverage-parts-plan')
-  const partitioned = omitted.includes('example-api') ? productApp : 'apps/example-api'
-  assert.deepEqual(parts, [
-    { id: partitioned.replace('/', '__'), workspace: partitioned, count: 2, indices: [1, 2] },
-  ])
+  assert.deepEqual(
+    parts,
+    partitioned
+      ? [{ id: partitioned.replace('/', '__'), workspace: partitioned, count: 2, indices: [1, 2] }]
+      : [],
+  )
   assert.deepEqual(
     groups.flatMap(({ workspaces }) => workspaces).sort(),
     expected.filter((workspace) => workspace !== partitioned).sort(),
@@ -616,18 +624,53 @@ function verifyOmissionBar(omitted: string[], vars: Record<string, string>, expe
         results: tasks.map((task) => ({ task, exitCode: 0 })),
         complete: true,
         ...(shard && { shard }),
-        ...(shard === partitioned && {
-          partition: { count: 2, blobs: ['a'.repeat(64), 'b'.repeat(64)] },
-        }),
+        ...(partitioned &&
+          shard === partitioned && {
+            partition: { count: 2, blobs: ['a'.repeat(64), 'b'.repeat(64)] },
+          }),
       }),
     )
   }
   receipt()
+  if (!partitioned && vars.GITHUB_EVENT_NAME !== 'pull_request') {
+    const script = steps.find((step) => step.name === 'Join Root receipts')?.run
+    assert.ok(script)
+    const result = command(
+      ['bash', '--noprofile', '--norc', '-e', '-o', 'pipefail', '-c', script],
+      checkout,
+      {
+        ...vars,
+        RUNNER_TEMP: runnerTemp,
+        GITHUB_REF: 'refs/heads/main',
+        GITHUB_STEP_SUMMARY: join(runnerTemp, 'summary'),
+        TREE_ROLE: 'product',
+        OUTER_PROOF_SELECTION: 'false',
+        TOOLING_SELECTION: 'true',
+        TOOLING_RESULT: 'skipped',
+        PRODUCERS_RESULT: 'success',
+        COVERAGE_RESULT: 'skipped',
+        PARTS_RESULT: 'skipped',
+      },
+    )
+    assert.match(
+      checked(result, 'all-omitted light Product push with Core alone'),
+      /light Product push Core proof/,
+    )
+  }
   for (const workspace of expected) receipt(workspace)
+  const args = joinArgs(receipts)
+  if (!partitioned) args[args.length - 1] = 'skipped'
   assert.match(
-    checked(runRoot(vars, ...joinArgs(receipts)), 'carried receipts only'),
+    checked(runRoot(vars, ...args), 'carried receipts only'),
     /full Root passed by current-run join/,
   )
+  if (!partitioned) {
+    const skippedCoverage = [...args]
+    skippedCoverage[skippedCoverage.indexOf('--coverage-result') + 1] = 'skipped'
+    assert.notEqual(runRoot(vars, ...skippedCoverage).status, 0)
+    for (const result of ['failure', 'cancelled'])
+      assert.notEqual(runRoot(vars, ...args.slice(0, -1), result).status, 0)
+  }
   if (omitted.length !== 1 || omitted[0] !== 'starter-web') return
 
   receipt('apps/starter-web')
@@ -651,12 +694,7 @@ function declareReplacementPartition(singleton: boolean, commit: (name: string) 
   declareProductApp('lower')
   const partitions = join(checkout, 'config/product/coverage-partitions.txt')
   if (singleton) {
-    const vars = { GITHUB_SHA: commit('Product omits example-api without a partition') }
-    assertOmissionRefused(
-      vars,
-      /example-api: omitted, but config\/product\/coverage-partitions\.txt declares no partition of its own; a push requires a non-empty partition plan \(ADR-0027 D5\)/,
-    )
-    // A carried Kit App, a malformed count, or a stray field is no partition of the Product's own.
+    // A carried Kit App, a malformed count, or a stray field is not a valid declaration.
     for (const lines of [
       ['apps/example-web 2'],
       [`${productApp} 5`],
@@ -754,15 +792,44 @@ function verifyOmissions() {
   const grantedVars = { GITHUB_SHA: commit('Product grants itself omission eligibility') }
   assertOmissionRefused(grantedVars, /example-api: not omittable/)
 
-  const mixed = ['example-api', 'starter-api', 'mcp-example']
-  for (const omitted of [...omittable.map((app) => [app]), mixed, omittable]) {
+  function omitFromInherited(omitted: string[]) {
     git('switch', '-q', '--detach', inherited)
     write(join(checkout, marker), JSON.stringify({ upstreamCommit: inherited }))
     write(declaration, omission(omitted))
     for (const app of omitted) rmSync(join(checkout, 'apps', app), { recursive: true })
     // A regular file beside the Apps is no workspace: it never breaks a valid omission.
     write(join(checkout, 'apps/README.md'), 'Product Apps\n')
-    if (omitted.includes('example-api')) declareReplacementPartition(omitted.length === 1, commit)
+  }
+  function verifyAllOmitted() {
+    omitFromInherited(omittable)
+    const head = commit('Product omits every omittable Kit App')
+    const absent = new Set(omittable.map((name) => `apps/${name}`))
+    const expected = kitOrder.filter((path) => !absent.has(path))
+    verifyOmissionBar(omittable, { GITHUB_SHA: head }, expected)
+
+    git('switch', '-q', '--detach', inherited)
+    git('merge', '-q', '--no-ff', '-m', 'Merge all-omitted Product PR', head)
+    const event = join(root, 'all-omitted-event.json')
+    write(
+      event,
+      JSON.stringify({ pull_request: { base: { sha: inherited }, head: { sha: head } } }),
+    )
+    verifyOmissionBar(
+      omittable,
+      {
+        GITHUB_SHA: git('rev-parse', 'HEAD'),
+        GITHUB_EVENT_NAME: 'pull_request',
+        GITHUB_EVENT_PATH: event,
+      },
+      expected,
+    )
+  }
+
+  const mixed = ['example-api', 'starter-api', 'mcp-example']
+  for (const omitted of [...omittable.map((app) => [app]), mixed]) {
+    omitFromInherited(omitted)
+    const replacesExample = omitted.includes('example-api')
+    if (replacesExample) declareReplacementPartition(omitted.length === 1, commit)
     const vars = { GITHUB_SHA: commit(`Product omits ${omitted.join(', ')}`) }
     if (omitted.length === 1 && omitted[0] === 'starter-web') {
       malformedDeclarations(vars)
@@ -773,11 +840,12 @@ function verifyOmissions() {
     }
     const absent = new Set(omitted.map((name) => `apps/${name}`))
     const expected = kitOrder.filter((path) => !absent.has(path))
-    if (absent.has('apps/example-api')) expected.push(productApp)
-    verifyOmissionBar(omitted, vars, expected)
+    if (replacesExample) expected.push(productApp)
+    verifyOmissionBar(omitted, vars, expected, replacesExample ? productApp : 'apps/example-api')
     if (omitted.length === 1 && omitted[0] === 'starter-web')
       rmSync(join(checkout, 'apps/starter-web'), { recursive: true })
   }
+  verifyAllOmitted()
   assert.equal(existsSync(join(checkout, 'node_modules')), false)
   console.log(
     'Product: singleton and all omissions pass no-install planning and join; invalid omissions are refused',

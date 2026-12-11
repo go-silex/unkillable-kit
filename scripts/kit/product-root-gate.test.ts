@@ -15,6 +15,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { linkModules } from './lib/fixture-modules'
 import { OMISSION_FILE, ZONES_FILE } from './lib/kit-apps'
+import { packCoverage } from './root-gate-coverage'
 import { gateFlags, recipeTasks, rootGateLaunch } from './root-gate-recipe'
 
 const repo = join(import.meta.dirname, '../..')
@@ -159,6 +160,23 @@ function setup(fixtureRoot: string) {
   git('init', '-q', '-b', 'main')
 
   return { root: fixtureRoot, manifest, workspace, source, put, json, commit, bun, gate, git, env }
+}
+// Product-only inventories use the default weight and retain bar order within each bin.
+for (const [count, expectedGroups] of [
+  [3, 1],
+  [4, 2],
+] as const) {
+  const inventory = Array.from({ length: count }, (_, index) => `apps/product-${index + 1}`)
+  const groups = packCoverage(inventory, inventory)
+  assert.equal(groups.length, expectedGroups)
+  const packed = groups.flatMap(({ workspaces }) => workspaces)
+  assert.deepEqual([...packed].sort(), [...inventory].sort())
+  assert.equal(new Set(packed).size, inventory.length)
+  for (const { workspaces } of groups)
+    assert.deepEqual(
+      workspaces,
+      inventory.filter((workspace) => workspaces.includes(workspace)),
+    )
 }
 
 const fixtureRoot = mkdtempSync(join(tmpdir(), 'product-root-gate-'))
@@ -316,7 +334,7 @@ test('fixture value', () => expect(value).toBe(2))
   })
 
   assert.deepEqual(JSON.parse(checked(gate('--coverage-plan'))), [
-    { id: 'apps__product-fixture', workspaces: [app] },
+    { id: 'coverage-1', workspaces: [app] },
   ])
   assert.deepEqual(JSON.parse(checked(gate('--coverage-parts-plan'))), [])
   assert.match(checked(core()), /apps-product-fixture:typecheck/)
@@ -460,16 +478,13 @@ export default { test: {
   failed(shard(), /AssertionError: expected 1 to be 2/)
   assert.equal(JSON.parse(readFileSync(coverageReceipt, 'utf8')).complete, false)
 
-  // ADR-0027 D5: without example-api, the Product must supply its own push partition.
+  // Omitting example-api does not require a replacement partition.
   json('config/product/inheritance.json', { upstreamCommit: inherited })
   json(OMISSION_FILE, { version: 1, apps: ['example-api'] })
   rmSync(join(fixtureRoot, kitApp), { recursive: true })
   put('config/product/coverage-partitions.txt', '# No Product partition\n')
   commit('Omit example-api without a Product partition')
-  failed(
-    gate('--coverage-parts-plan'),
-    /example-api: omitted, but config\/product\/coverage-partitions\.txt declares no partition of its own; a push requires a non-empty partition plan \(ADR-0027 D5\)/,
-  )
+  assert.deepEqual(JSON.parse(checked(gate('--coverage-parts-plan'))), [])
   put('config/product/coverage-partitions.txt', `${app} 2\n`)
   commit('Partition the Product App instead of example-api')
   assert.deepEqual(JSON.parse(checked(gate('--coverage-parts-plan'))), [

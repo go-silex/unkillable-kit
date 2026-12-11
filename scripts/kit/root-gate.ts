@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 import { lockProvenanceRefusal } from './check-lock-provenance'
-import { KIT_PARTITIONED_APP, loadKitApps } from './lib/kit-apps.ts'
+import { loadKitApps } from './lib/kit-apps.ts'
 import {
   type ReceiptIdentity,
   readReceipt,
@@ -22,7 +22,7 @@ import {
 } from './root-gate-ci-context'
 import { packCoverage } from './root-gate-coverage'
 import { kitAppPrefixes, productAppWorkspaces } from './root-gate-enrollment'
-import { mergeParts, runPart } from './root-gate-parts'
+import { mergeParts, partitionProof, runPart } from './root-gate-parts'
 import { bunfigRefusal, gateEnv, gateFlags, recipeTasks, rootGateLaunch } from './root-gate-recipe'
 import { type Outcome, type Result, runTogether, taskEnd } from './root-gate-tasks'
 import { joinTooling, localTogether, runToolingShard, toolingPlan } from './root-gate-tooling'
@@ -275,24 +275,10 @@ type CoverageSelection = {
   pr: boolean
 }
 
-/**
- * Where `example-api` is carried, the Kit self-proof `apps/example-api 2` (ADR-0023 D10). A
- * Product that omits it holds no Kit partition, and a push still needs a non-empty partition
- * plan, so it declares at least one of its own (ADR-0027 D5, open point 6).
- */
-function requirePartitionPlan(partitions: Map<string, number>, carried: string[]) {
-  if (carried.includes(KIT_PARTITIONED_APP)) {
-    if (partitions.get(`apps/${KIT_PARTITIONED_APP}`) !== 2)
-      fail('ADR-0023 D10 requires apps/example-api partitioned into 2 parts')
-  } else if (partitions.size === 0)
-    fail('ADR-0027 D5: a Product that omits example-api declares at least one partition of its own')
-}
-
-function coverageSelection(productApps: string[], carried: string[]): CoverageSelection {
+function coverageSelection(productApps: string[]): CoverageSelection {
   const bar = listedCoverage()
   enforceCoverageEnrollment(productApps, bar)
   const partitions = coveragePartitions()
-  requirePartitionPlan(partitions, carried)
   for (const workspace of partitions.keys()) {
     if (!bar.includes(workspace)) fail(`partition outside coverage bar: ${workspace}`)
   }
@@ -312,8 +298,8 @@ function coverageSelection(productApps: string[], carried: string[]): CoverageSe
   return { workspaces: bar, partitions, pr: !!pr }
 }
 
-function partsPlan(productApps: string[], carried: string[]) {
-  const { workspaces, partitions } = coverageSelection(productApps, carried)
+function partsPlan(productApps: string[]) {
+  const { workspaces, partitions } = coverageSelection(productApps)
   return workspaces.flatMap((workspace) => {
     const count = partitions.get(workspace)
     if (count === undefined) return []
@@ -326,10 +312,16 @@ function partsPlan(productApps: string[], carried: string[]) {
   })
 }
 
-function coveragePlan(productApps: string[], carried: string[]) {
-  const { workspaces: bar, partitions } = coverageSelection(productApps, carried)
+function coveragePlan(productApps: string[]) {
+  const { workspaces: bar, partitions } = coverageSelection(productApps)
   const unpartitioned = bar.filter((workspace) => !partitions.has(workspace))
   return packCoverage(unpartitioned, productApps)
+}
+
+function partitionRun(workspace: string, runnerHash: string, proof: boolean) {
+  return proof
+    ? partitionProof(workspace, runnerHash)
+    : { count: coveragePartitions().get(workspace), runnerHash }
 }
 
 function joinShards(
@@ -401,10 +393,9 @@ function joinReceipts(
   tasks: string[],
   expected: ReceiptIdentity,
   productApps: string[],
-  carried: string[],
 ) {
   if (status !== 'success') fail('producer matrix did not succeed')
-  const selected = coverageSelection(productApps, carried)
+  const selected = coverageSelection(productApps)
   const lightPush =
     process.env.GITHUB_ACTIONS === 'true' &&
     process.env.GITHUB_EVENT_NAME === 'push' &&
@@ -421,12 +412,13 @@ function joinReceipts(
   ] as const) {
     if (result === 'success') continue
     const empty = !workspaces.some((workspace) => partitions.has(workspace) === partitioned)
-    if (!(result === 'skipped' && pr && empty)) fail(`${label} producer did not succeed: ${result}`)
+    if (!(result === 'skipped' && empty && (partitioned || pr)))
+      fail(`${label} producer did not succeed: ${result}`)
   }
   const entries = readdirSync(dir).filter((entry) => !entry.startsWith('.'))
   const shards = entries.filter((entry) => /^root-coverage-.+\.json$/.test(entry))
   if (entries.includes('root-coverage.json'))
-    fail('monolithic coverage receipt cannot authorize declared partitions')
+    fail('monolithic coverage receipt cannot authorize CI coverage')
   joinShards(dir, entries, shards, tasks, expected, selected)
   return false
 }
@@ -449,7 +441,7 @@ function joinOuterProof(
     productApps.length === 0
   )
     fail('outer proof join requires an all-omitted Product with Product Apps')
-  const selected = coverageSelection(productApps, kitApps.carried)
+  const selected = coverageSelection(productApps)
   if (selected.pr) fail('outer proof join requires the full coverage selection')
   const parts = selected.workspaces.filter((workspace) => selected.partitions.has(workspace))
   if (
@@ -512,9 +504,9 @@ try {
       }),
     )
   } else if (options.length === 1 && options[0] === '--coverage-plan') {
-    console.log(JSON.stringify(coveragePlan(productApps, kitApps.carried)))
+    console.log(JSON.stringify(coveragePlan(productApps)))
   } else if (options.length === 1 && options[0] === '--coverage-parts-plan') {
-    console.log(JSON.stringify(partsPlan(productApps, kitApps.carried)))
+    console.log(JSON.stringify(partsPlan(productApps)))
   } else if (options.length === 0) {
     // A tooling self-test works on fixtures in a temporary folder, so several run at a time. The
     // tasks of `validate:full` build and test in the checkout: one at a time.
@@ -610,13 +602,13 @@ try {
     )
     process.exitCode = outcome.code
   } else if (
-    options.length === 5 &&
+    (options.length === 5 || (options.length === 6 && options[5] === '--proof')) &&
     options[0] === '--ci-coverage-part' &&
     options[3] === '--raw'
   ) {
     const workspace = options[1]
     const match = /^([1-4])\/([2-4])$/.exec(options[2])
-    const count = coveragePartitions().get(workspace)
+    const { count, runnerHash } = partitionRun(workspace, current.runnerHash, options.length === 6)
     if (!match || count === undefined || count !== Number(match[2]) || Number(match[1]) > count)
       fail('invalid coverage part')
     bindCoverage(['test:coverage'], workspace)
@@ -627,16 +619,16 @@ try {
       Number(match[1]),
       count,
       options[4],
-      identity(current.recipeHash, current.runnerHash),
+      identity(current.recipeHash, runnerHash),
     )
   } else if (
-    options.length === 6 &&
+    (options.length === 6 || (options.length === 7 && options[6] === '--proof')) &&
     options[0] === '--ci-coverage-merge' &&
     options[2] === '--raw' &&
     options[4] === '--receipt'
   ) {
     const workspace = options[1]
-    const count = coveragePartitions().get(workspace)
+    const { count, runnerHash } = partitionRun(workspace, current.runnerHash, options.length === 7)
     if (!count || basename(options[5]) !== coverageReceiptName(workspace))
       fail('invalid coverage merge')
     bindCoverage(['test:coverage'])
@@ -646,7 +638,7 @@ try {
       count,
       options[3],
       options[5],
-      identity(current.recipeHash, current.runnerHash),
+      identity(current.recipeHash, runnerHash),
     )
   } else if (
     current.name === 'validate:full' &&
@@ -682,7 +674,6 @@ try {
       current.tasks,
       identity(current.recipeHash, current.runnerHash),
       productApps,
-      kitApps.carried,
     )
     if (!lightPush) console.log('root-gate: full Root passed by current-run join')
   } else fail('invalid or ambiguous options')

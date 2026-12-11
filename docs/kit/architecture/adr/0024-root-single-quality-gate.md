@@ -110,9 +110,10 @@ On Product pushes to `main` and `staging`, the three coverage and Tooling produc
 before runner allocation. The join requires successful plan and Core, exactly those three
 skipped results and one valid current-run, current-attempt Core receipt. This is a light proof,
 not coverage or Tooling evidence. Other unexpected results fail closed.
-On all other events the join recomputes both selected lists from trusted context, accepts
-`skipped` only for an empty PR selection, and requires Core, applicable tooling and exactly
-one complete current-run receipt per selected workspace.
+On all other events the join recomputes both selected lists from trusted context. It accepts a
+skipped partition producer only when its selected partition list is empty, including on Kit pushes
+and dispatch; ordinary coverage keeps its PR-only empty-selection skip. It requires Core, applicable
+tooling and exactly one complete current-run receipt per selected workspace.
 
 On a Product pull request, and on a local push proven to belong to one, the Tooling lane follows the live inputs of its self-tests.
 It runs for a Kit upgrade, a symlink in either tree as in D4, a zero-edit exception covering a tooling input, any changed path outside the Product-owned paths of D4, and the Product files that self-tests read:
