@@ -1,7 +1,9 @@
-// Rounded median of three green Kit main CI runs (2026-12-09–10), with a 1 s minimum.
-// Re-measure from the per-workspace root-gate:task records when a suite changes cost.
+// Kit main CI medians (2026-12-09–10), with a 1 s minimum. The example-api estimate
+// allows headroom over the four-core CI-mode coverage measurement at partition retirement.
+// Re-measure from per-workspace root-gate:task records when a suite changes cost.
 const coverageSeconds: ReadonlyMap<string, number> = new Map([
   ['apps/example-web', 39],
+  ['apps/example-api', 32],
   ['packages/auth', 26],
   ['packages/ui', 15],
   ['packages/mcp', 13],

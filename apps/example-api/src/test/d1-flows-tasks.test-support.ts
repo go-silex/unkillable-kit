@@ -6,8 +6,13 @@ import { mintApiKey } from '../services/auth'
 import { createAppNotificationService } from '../services/notifications/app'
 import { createFlowApprovalNotificationPorts } from '../services/notifications/flow-producer'
 import { type ApiEnv, bearerHeaders, sessionHeaders } from './api-fixture'
-import { createRouteFixture, type Probe } from './d1-route-fixture'
-import { enableFlowsForOrgs, login, ORG_ACME, STAFF_EMAIL } from './flows-fixture'
+import { createRouteFixture, type Probe } from './d1-route-fixture.test-support'
+import {
+  enableFlowsForOrgs,
+  flowSessionCookie,
+  ORG_ACME,
+  STAFF_EMAIL,
+} from './flows-fixture.test-support'
 import { workflowInstanceStub } from './memory-env'
 
 const approvalYaml = `flows: v0
@@ -154,7 +159,7 @@ async function measureTasks(probe: Probe, anchorId: string) {
 
 export async function measureFlowsAndTasks(record: Set<string>) {
   const { app, env, db, probe } = await createRouteFixture(record)
-  const headers = sessionHeaders(await login(app, env, STAFF_EMAIL), ORG_ACME)
+  const headers = sessionHeaders(await flowSessionCookie(env, STAFF_EMAIL), ORG_ACME)
   const sessionProbe = withAuth(probe, headers)
   await measureFlows(db, env, sessionProbe)
 

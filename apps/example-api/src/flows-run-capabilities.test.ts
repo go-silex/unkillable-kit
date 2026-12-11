@@ -3,14 +3,14 @@ import { describe, expect, it } from 'vitest'
 import { sessionHeaders } from './test/api-fixture'
 import {
   approvalPlanYaml,
-  login,
+  flowSessionCookie,
   MEMBER_EMAIL,
   ORG_ACME,
   publishWaitingRun,
   SUPER_EMAIL,
   type seedFlowsApp,
   seedOperatorWriteOnAcme,
-} from './test/flows-fixture'
+} from './test/flows-fixture.test-support'
 
 const APPROVE_YAML = approvalPlanYaml('approve-caps', 'after')
 
@@ -43,7 +43,7 @@ describe('GET /api/flows/runs/:id allowedOperations.decideApproval', () => {
     })
 
     await seedOperatorWriteOnAcme(db)
-    const operatorCookie = await login(app, env, MEMBER_EMAIL)
+    const operatorCookie = await flowSessionCookie(env, MEMBER_EMAIL)
     expect((await getRunCaps(app, env, operatorCookie, runId)).allowedOperations).toEqual({
       decideApproval: false,
     })
@@ -58,7 +58,7 @@ describe('GET /api/flows/runs/:id allowedOperations.decideApproval', () => {
         createdAt: new Date(),
       })
       .run()
-    const superCookie = await login(app, env, SUPER_EMAIL)
+    const superCookie = await flowSessionCookie(env, SUPER_EMAIL)
     expect((await getRunCaps(app, env, superCookie, runId)).allowedOperations).toEqual({
       decideApproval: false,
     })

@@ -238,7 +238,6 @@ function verify(mode: 'Kit' | 'Product', git: CheckoutIdentity) {
     RUNNER_TEMP: runnerTemp,
     PRODUCERS_RESULT: 'success',
     COVERAGE_RESULT: 'success',
-    PARTS_RESULT: 'success',
     TREE_ROLE: mode.toLowerCase(),
     OUTER_PROOF_SELECTION: 'false',
   }
@@ -278,6 +277,7 @@ function verify(mode: 'Kit' | 'Product', git: CheckoutIdentity) {
   const full = plan<Plan>('validate:full', '--plan')
   const groups = plan<Group[]>('validate:full', '--coverage-plan')
   const parts = plan<Parts[]>('validate:full', '--coverage-parts-plan')
+  const partsResult = { PARTS_RESULT: parts.length ? 'success' : 'skipped' }
   assert.equal(
     groups.some(({ workspaces }) => workspaces.includes(productApp)),
     mode === 'Product',
@@ -327,7 +327,11 @@ function verify(mode: 'Kit' | 'Product', git: CheckoutIdentity) {
           },
         ]
   for (const context of fullContexts) {
-    const result = step('Join Root receipts', { ...context, TOOLING_SELECTION: 'true' })
+    const result = step('Join Root receipts', {
+      ...context,
+      ...partsResult,
+      TOOLING_SELECTION: 'true',
+    })
     assert.notEqual(result.status, 0, `${mode} ${context.GITHUB_EVENT_NAME}: Core alone must fail`)
   }
   const attempt = `${env.GITHUB_RUN_ID}-${env.GITHUB_RUN_ATTEMPT}`
@@ -347,7 +351,11 @@ function verify(mode: 'Kit' | 'Product', git: CheckoutIdentity) {
   }
   checked(step('Stage Coverage receipts'), `${mode}: Stage Coverage receipts`)
   for (const context of fullContexts) {
-    const result = step('Join Root receipts', { ...context, TOOLING_SELECTION: 'true' })
+    const result = step('Join Root receipts', {
+      ...context,
+      ...partsResult,
+      TOOLING_SELECTION: 'true',
+    })
     assert.match(
       checked(result, `${mode} ${context.GITHUB_EVENT_NAME}: full receipts`),
       /full Root passed/,
@@ -371,7 +379,7 @@ function verify(mode: 'Kit' | 'Product', git: CheckoutIdentity) {
     /tooling passed by current-run join/,
   )
   function joinRoot(selection: 'true' | 'false') {
-    return step('Join Root receipts', { TOOLING_SELECTION: selection })
+    return step('Join Root receipts', { ...partsResult, TOOLING_SELECTION: selection })
   }
   assert.match(
     checked(joinRoot('true'), `${mode}: selected Tooling`),
@@ -653,7 +661,7 @@ function verifyOmissionBar(
       },
     )
     assert.match(
-      checked(result, 'all-omitted light Product push with Core alone'),
+      checked(result, 'light Product push with Core alone'),
       /light Product push Core proof/,
     )
   }
@@ -674,7 +682,7 @@ function verifyOmissionBar(
   if (omitted.length !== 1 || omitted[0] !== 'starter-web') return
 
   receipt('apps/starter-web')
-  const extra = runRoot(vars, ...joinArgs(receipts))
+  const extra = runRoot(vars, ...args)
   assert.equal(extra.status, 1, extra.stdout + extra.stderr)
   assert.match(
     extra.stderr,
@@ -682,7 +690,7 @@ function verifyOmissionBar(
   )
   rmSync(join(receipts, 'root-coverage-apps__starter-web.json'))
   rmSync(join(receipts, 'root-coverage-apps__starter-api.json'))
-  const missing = runRoot(vars, ...joinArgs(receipts))
+  const missing = runRoot(vars, ...args)
   assert.equal(missing.status, 1, missing.stdout + missing.stderr)
   assert.match(
     missing.stderr,
@@ -841,7 +849,7 @@ function verifyOmissions() {
     const absent = new Set(omitted.map((name) => `apps/${name}`))
     const expected = kitOrder.filter((path) => !absent.has(path))
     if (replacesExample) expected.push(productApp)
-    verifyOmissionBar(omitted, vars, expected, replacesExample ? productApp : 'apps/example-api')
+    verifyOmissionBar(omitted, vars, expected, replacesExample ? productApp : undefined)
     if (omitted.length === 1 && omitted[0] === 'starter-web')
       rmSync(join(checkout, 'apps/starter-web'), { recursive: true })
   }

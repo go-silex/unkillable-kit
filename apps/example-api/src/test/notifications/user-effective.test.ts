@@ -7,7 +7,7 @@ import {
 } from '@kit/notifications/schema'
 import { and, eq } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
-import { createNotificationFixture } from './fixture'
+import { createNotificationFixture } from './fixture.test-support'
 
 const endpoint = '/api/orgs/org_team/notifications/effective-rules'
 

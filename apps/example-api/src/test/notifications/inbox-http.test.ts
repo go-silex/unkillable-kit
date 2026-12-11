@@ -5,7 +5,12 @@ import { countD1RoundTrips } from '@kit/db/testing'
 import { kitNotifications } from '@kit/notifications/schema'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { inboxBase as base, createInboxFixture, type InboxFixture, type InboxPage } from './fixture'
+import {
+  inboxBase as base,
+  createInboxFixture,
+  type InboxFixture,
+  type InboxPage,
+} from './fixture.test-support'
 
 let f: InboxFixture
 let insert: typeof f.insert

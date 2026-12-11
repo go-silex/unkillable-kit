@@ -1,6 +1,6 @@
 import type { OpenAPIHono } from '@hono/zod-openapi'
 import { createDb } from '@kit/db'
-import { expect } from 'vitest'
+import { expect, vi } from 'vitest'
 import { createApp } from '../app'
 import { schema } from '../db/schema'
 import { seedDemoDatabase } from '../seed/seed-db'
@@ -15,17 +15,31 @@ export type ApiApp = OpenAPIHono<AppEnv>
 export type ApiEnv = EnvLike & { close(): void }
 
 export function createApiTestContext(envOverrides?: Partial<EnvLike> & { through?: string }) {
+  return createContext(envOverrides)
+}
+
+function createContext(
+  envOverrides?: Partial<EnvLike> & { through?: string },
+  snapshot?: 'tenancy' | 'demo-notes' | 'demo-no-notes',
+) {
   const app = createApp()
-  const env = createMemoryEnv(envOverrides)
+  const env = createMemoryEnv(envOverrides, snapshot)
   const db = createDb(env.DB as unknown as D1Database, schema)
   return { app, env, db }
+}
+
+function canUseSnapshot(env?: Partial<EnvLike> & { through?: string }) {
+  return env?.DB === undefined && env?.through === undefined && vi.getMockedSystemTime() === null
 }
 
 export async function createSeededTenancyApi(
   envOverrides?: Partial<EnvLike> & { through?: string },
 ) {
-  const context = createApiTestContext(envOverrides)
-  await seedTenancyDemo(context.db, { environment: 'test', force: true }, hashFixtureCredential)
+  const useSnapshot = canUseSnapshot(envOverrides)
+  const context = createContext(envOverrides, useSnapshot ? 'tenancy' : undefined)
+  if (!useSnapshot) {
+    await seedTenancyDemo(context.db, { environment: 'test', force: true }, hashFixtureCredential)
+  }
   return context
 }
 
@@ -39,8 +53,18 @@ export async function createSeededDemoApi(options: {
   env?: Partial<EnvLike> & { through?: string }
   seed: Parameters<typeof seedDemoDatabase>[1]
 }) {
-  const context = createApiTestContext(options.env)
-  await seedDemoDatabase(context.db, options.seed, hashFixtureCredential)
+  const seed = options.seed
+  const standardSeed =
+    seed !== undefined &&
+    Object.keys(seed).every((key) => key === 'notes' || key === 'environment') &&
+    (seed.notes === undefined || typeof seed.notes === 'boolean') &&
+    (seed.environment === undefined || seed.environment === 'test')
+  const useSnapshot = standardSeed && canUseSnapshot(options.env)
+  const context = createContext(
+    options.env,
+    useSnapshot ? (seed.notes === false ? 'demo-no-notes' : 'demo-notes') : undefined,
+  )
+  if (!useSnapshot) await seedDemoDatabase(context.db, seed, hashFixtureCredential)
   return context
 }
 

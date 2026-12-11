@@ -1,12 +1,7 @@
-import { createDb } from '@kit/db'
 import { describe, expect, it } from 'vitest'
-import { createApp } from '../app'
-import { schema } from '../db/schema'
-import { seedTenancyDemo } from '../seed/seed-tenancy'
-import { TENANCY_PASSWORD } from '../seed/tenancy-data'
-import { loginCookie } from '../test/api-fixture'
-import { hashFixtureCredential } from '../test/fixture-credential'
-import { createMemoryEnv } from '../test/memory-env'
+import type { createApp } from '../app'
+import { createSeededTenancyApi } from '../test/api-fixture'
+import { businessSessionCookie } from '../test/business-session.test-support'
 
 const ORIGIN = 'http://localhost:5173'
 const SLACK_ORIGIN = 'https://app.example.test'
@@ -16,8 +11,7 @@ async function key(): Promise<string> {
 }
 
 async function started() {
-  const app = createApp()
-  const env = createMemoryEnv({
+  return createSeededTenancyApi({
     CORS_ORIGINS: ORIGIN,
     SLACK_PUBLIC_ORIGIN: SLACK_ORIGIN,
     SLACK_CLIENT_ID: 'client',
@@ -27,17 +21,14 @@ async function started() {
     SLACK_KEY_ID: 'current',
     SLACK_KEY: await key(),
   })
-  const db = createDb(env.DB as unknown as D1Database, schema)
-  await seedTenancyDemo(db, { environment: 'test', force: true }, hashFixtureCredential)
-  return { app, env }
 }
 
 async function cookie(
-  app: ReturnType<typeof createApp>,
+  _app: ReturnType<typeof createApp>,
   env: Awaited<ReturnType<typeof started>>['env'],
   email: string,
 ) {
-  return loginCookie(app, env, email, TENANCY_PASSWORD, ORIGIN)
+  return businessSessionCookie(env, email)
 }
 
 describe('slack routes', () => {

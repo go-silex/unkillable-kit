@@ -1,8 +1,8 @@
 import { expect } from 'vitest'
-import { TENANCY_PASSWORD } from '../seed/tenancy-data'
 import { mintApiKey } from '../services/auth'
-import { bearerHeaders, loginCookie, sessionHeaders } from './api-fixture'
-import { createRouteFixture } from './d1-route-fixture'
+import { bearerHeaders, sessionHeaders } from './api-fixture'
+import { businessSessionCookie } from './business-session.test-support'
+import { createRouteFixture } from './d1-route-fixture.test-support'
 
 const TEAM_ID = 'org_team'
 const team = `/api/orgs/${TEAM_ID}`
@@ -10,10 +10,8 @@ const inviteeEmail = 'solo@kit.local'
 
 export async function measureOrganizations(record: Set<string>) {
   const { app, env, db, probe } = await createRouteFixture(record)
-  const owner = sessionHeaders(
-    await loginCookie(app, env, 'team-owner@kit.local', TENANCY_PASSWORD),
-  )
-  const invitee = sessionHeaders(await loginCookie(app, env, inviteeEmail, TENANCY_PASSWORD))
+  const owner = sessionHeaders(await businessSessionCookie(env, 'team-owner@kit.local'))
+  const invitee = sessionHeaders(await businessSessionCookie(env, inviteeEmail))
   const { key } = await mintApiKey(db, 'user_team_owner', {
     organizationId: TEAM_ID,
     scopes: ['read', 'admin'],
