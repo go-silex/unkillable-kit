@@ -118,6 +118,7 @@ function setup(
       ...(options.googleErrorURL === undefined ? {} : { googleErrorURL: options.googleErrorURL }),
       useSecureCookies: false,
       allowPublicSignup: options.publicSignup ?? false,
+      disablePasswordAuth: options.disablePasswordAuth,
       ...(options.configured === false
         ? {}
         : {
