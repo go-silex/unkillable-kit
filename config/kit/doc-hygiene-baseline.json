@@ -77,7 +77,7 @@
   "docs/kit/standards/stack.md": {
     "overLimitLines": 52,
     "maxLineBytes": 838,
-    "fileBytes": 60420
+    "fileBytes": 59889
   },
   "docs/kit/testing/coverage.md": {
     "overLimitLines": 7,
@@ -87,7 +87,7 @@
   "docs/kit/testing/critical-path.md": {
     "overLimitLines": 91,
     "maxLineBytes": 3706,
-    "fileBytes": 271093
+    "fileBytes": 271057
   },
   "docs/kit/testing/ops-model.md": {
     "overLimitLines": 12,
