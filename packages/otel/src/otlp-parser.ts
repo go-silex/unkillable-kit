@@ -1,0 +1,227 @@
+import {
+  type AttributeFragment,
+  composeAttributesJson,
+  toAttributeFragments,
+} from './attributes-json'
+import {
+  asBoolInt,
+  asNumber,
+  asString,
+  asTokenCount,
+  extractToolParams,
+  type OtlpLogRecord,
+  otlpLogsRequestSchema,
+  parseUnixNanoToMs,
+} from './otlp-schemas'
+import {
+  boundStoredText,
+  decodeOtlpAttributes,
+  type OtlpKeyValueInput,
+  sanitizeAttributes,
+} from './sanitize'
+import {
+  DEFAULT_MAX_ATTRIBUTES_BYTES,
+  DEFAULT_MAX_BATCH_RECORDS,
+  DEFAULT_MAX_STRING_CHARS,
+  type NewOtelEventRow,
+} from './types'
+
+export { otlpLogsRequestSchema, parseUnixNanoToMs } from './otlp-schemas'
+
+export interface ParseOtlpOptions {
+  orgId: string
+  receivedAt: number
+  captureContent: boolean
+  maxBatchRecords?: number
+  maxStringChars?: number
+  maxAttributesBytes?: number
+}
+
+export interface ParsedOtlpLogs {
+  events: NewOtelEventRow[]
+  rejectedCount: number
+}
+
+export interface ParseLimits {
+  maxBatch: number
+  maxString: number
+  maxAttrBytes: number
+}
+
+/** Resource attributes decoded, sanitized and serialized once, then shared by its records. */
+export interface ResourceContext {
+  attrs: Record<string, unknown>
+  fragments: AttributeFragment[]
+  serviceName: string | null
+  serviceVersion: string | null
+}
+
+/** Each row repeats its resource attributes, so they get a small fixed share of the row cap. */
+const RESOURCE_ATTRIBUTES_BUDGET_BYTES = 2048
+const EVENT_NAME_RE = /^[A-Za-z0-9._:/-]+$/
+const MAX_BODY_TEXT_CHARS = 4096
+const MAX_COST_USD = 1_000_000_000
+const MAX_DURATION_MS = 1_000_000_000_000
+
+export function resolveLimits(options: ParseOtlpOptions): ParseLimits {
+  return {
+    maxBatch: options.maxBatchRecords ?? DEFAULT_MAX_BATCH_RECORDS,
+    maxString: options.maxStringChars ?? DEFAULT_MAX_STRING_CHARS,
+    maxAttrBytes: options.maxAttributesBytes ?? DEFAULT_MAX_ATTRIBUTES_BYTES,
+  }
+}
+
+export function resourceContext(
+  attributes: readonly OtlpKeyValueInput[] | null | undefined,
+  options: ParseOtlpOptions,
+  limits: ParseLimits,
+): ResourceContext {
+  const attrs = decodeOtlpAttributes(attributes, limits.maxString)
+  const sanitized = sanitizeAttributes(attrs, {
+    captureContent: options.captureContent,
+    maxStringChars: limits.maxString,
+  })
+  return {
+    attrs,
+    fragments: toAttributeFragments(
+      sanitized,
+      Math.min(RESOURCE_ATTRIBUTES_BUDGET_BYTES, limits.maxAttrBytes),
+    ),
+    serviceName: asString(attrs['service.name'], 256),
+    serviceVersion: asString(attrs['service.version'], 128),
+  }
+}
+
+/** Row attributes: sanitized record attributes over the resource's shared fragments, byte-capped. */
+export function rowAttributesJson(
+  recordAttrs: Record<string, unknown>,
+  resource: ResourceContext,
+  options: ParseOtlpOptions,
+  limits: ParseLimits,
+): string {
+  const sanitized = sanitizeAttributes(recordAttrs, {
+    captureContent: options.captureContent,
+    maxStringChars: limits.maxString,
+  })
+  return composeAttributesJson(
+    [resource.fragments, toAttributeFragments(sanitized)],
+    limits.maxAttrBytes,
+  )
+}
+
+export function firstString(
+  sources: readonly Record<string, unknown>[],
+  keys: readonly string[],
+  maxChars: number,
+): string | null {
+  for (const src of sources) {
+    for (const key of keys) {
+      const value = asString(src[key], maxChars)
+      if (value !== null) return value
+    }
+  }
+  return null
+}
+
+/** Explicit event metadata first; the body names the event only when content capture is on. */
+function resolveEventName(
+  rec: OtlpLogRecord,
+  recAttrs: Record<string, unknown>,
+  captureContent: boolean,
+): string {
+  const named = asString(rec.eventName, 256) ?? firstString([recAttrs], ['event.name', 'name'], 256)
+  if (named) return named
+  if (!captureContent) return 'log'
+  const bodyStr = asString(rec.body?.stringValue, 256)
+  return bodyStr && EVENT_NAME_RE.test(bodyStr) ? bodyStr : 'log'
+}
+
+function resolveBodyText(rec: OtlpLogRecord, eventName: string, captureContent: boolean) {
+  if (!captureContent) return null
+  const raw = typeof rec.body?.stringValue === 'string' ? rec.body.stringValue.trim() : null
+  if (!raw || raw === eventName) return null
+  return boundStoredText(raw, MAX_BODY_TEXT_CHARS)
+}
+
+function toEventRow(
+  rec: OtlpLogRecord,
+  resource: ResourceContext,
+  options: ParseOtlpOptions,
+  limits: ParseLimits,
+): NewOtelEventRow {
+  const recAttrs = decodeOtlpAttributes(rec.attributes, limits.maxString)
+  const resAttrs = resource.attrs
+  const toolParams = extractToolParams(recAttrs)
+  const eventName = resolveEventName(rec, recAttrs, options.captureContent)
+
+  return {
+    id: `ev_${crypto.randomUUID()}`,
+    orgId: options.orgId,
+    observedAt:
+      parseUnixNanoToMs(rec.timeUnixNano) ??
+      parseUnixNanoToMs(rec.observedTimeUnixNano) ??
+      options.receivedAt,
+    receivedAt: options.receivedAt,
+    serviceName: resource.serviceName,
+    serviceVersion: resource.serviceVersion,
+    eventName,
+    severityText: asString(rec.severityText, 64),
+    userEmail: firstString([recAttrs, resAttrs], ['user.email', 'user_email'], 320),
+    userId: firstString([recAttrs, resAttrs], ['user.id', 'user.account_uuid', 'user_id'], 256),
+    sessionId: firstString([recAttrs, resAttrs], ['session.id', 'session_id'], 256),
+    promptId: firstString([recAttrs], ['prompt.id', 'prompt_id'], 256),
+    toolName: firstString([recAttrs], ['tool_name', 'tool.name'], 256),
+    skillName: firstString(
+      [recAttrs, toolParams],
+      ['tool_parameters.skill_name', 'skill_name', 'skill.name', 'skill'],
+      256,
+    ),
+    commandName: firstString([recAttrs, toolParams], ['command_name', 'command.name'], 256),
+    mcpServer: firstString(
+      [recAttrs, toolParams],
+      ['mcp_server_name', 'tool_parameters.mcp_server_name', 'mcp.server'],
+      256,
+    ),
+    mcpTool: firstString(
+      [recAttrs, toolParams],
+      ['mcp_tool_name', 'tool_parameters.mcp_tool_name', 'mcp.tool'],
+      256,
+    ),
+    model: firstString([recAttrs, resAttrs], ['model', 'gen_ai.request.model'], 256),
+    success: asBoolInt(recAttrs.success),
+    decision: firstString([recAttrs], ['decision'], 64),
+    durationMs: asNumber(recAttrs.duration_ms ?? recAttrs['duration.ms'], 0, MAX_DURATION_MS),
+    costUsd: asNumber(recAttrs.cost_usd ?? recAttrs['cost.usd'], 0, MAX_COST_USD),
+    inputTokens: asTokenCount(recAttrs.input_tokens),
+    outputTokens: asTokenCount(recAttrs.output_tokens),
+    cacheReadTokens: asTokenCount(recAttrs.cache_read_tokens),
+    cacheCreationTokens: asTokenCount(recAttrs.cache_creation_tokens),
+    errorType: firstString([recAttrs], ['error_type', 'error.type'], 256),
+    errorMessage: firstString([recAttrs], ['error', 'error.message', 'error_message'], 2048),
+    bodyText: resolveBodyText(rec, eventName, options.captureContent),
+    attributesJson: rowAttributesJson(recAttrs, resource, options, limits),
+  }
+}
+
+/** Validate and normalize an OTLP/HTTP JSON `/v1/logs` payload into D1 rows. */
+export function parseOtlpLogsRequest(payload: unknown, options: ParseOtlpOptions): ParsedOtlpLogs {
+  const parsed = otlpLogsRequestSchema.parse(payload)
+  const limits = resolveLimits(options)
+  const events: NewOtelEventRow[] = []
+  let rejectedCount = 0
+
+  for (const rl of parsed.resourceLogs ?? []) {
+    const resource = resourceContext(rl.resource?.attributes, options, limits)
+    for (const sl of rl.scopeLogs ?? []) {
+      for (const rec of sl.logRecords ?? []) {
+        if (events.length >= limits.maxBatch) {
+          rejectedCount += 1
+          continue
+        }
+        events.push(toEventRow(rec, resource, options, limits))
+      }
+    }
+  }
+
+  return { events, rejectedCount }
+}

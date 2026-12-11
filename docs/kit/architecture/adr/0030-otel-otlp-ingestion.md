@@ -1,0 +1,159 @@
+---
+title: 'ADR-0030 — Multi-tenant OTLP/HTTP JSON ingestion and D1 query package (@kit/otel)'
+status: accepted
+normative: true
+date: 2026-12-11
+axial: false
+related:
+  - docs/kit/architecture/adr/0001-primary-axis-packages-compose-apps.md
+  - docs/kit/architecture/adr/0008-kit-schema-identity-product-compose.md
+  - docs/kit/architecture/adr/0010-list-page-cursor-envelope.md
+  - docs/kit/architecture/adr/0012-kernel-persistence-request-context.md
+  - docs/kit/architecture/adr/0026-request-authorization-kit-core.md
+  - docs/kit/observability.md
+  - 'go-silex/unkillable-kit#654'
+summary: 'Multi-tenant OTLP/HTTP JSON ingestion, write-only ingest keys and D1 storage (@kit/otel)'
+---
+
+# ADR-0030 — Multi-tenant OTLP/HTTP JSON ingestion and D1 query package (`@kit/otel`)
+
+## Context
+
+Products built on the Kit need a Cloudflare-native way to ingest OpenTelemetry Protocol (OTLP)
+logs and metrics emitted by CLI agents, coding assistants, and services without operating a
+separate collector server or paying for an external observability SaaS.
+
+In managed workstation deployments, every member of an Organization receives the same telemetry
+exporter header (`Authorization: Bearer <token>`). Reusing a general-purpose user-bound `sk_`
+API key for telemetry ingestion would expose REST or MCP authority to every workstation.
+
+## Decision
+
+### D1 — Package boundaries and subpath exports
+
+`@kit/otel` is a Kit capability package with four subpath exports and zero product domain strings:
+
+- `@kit/otel`: pure types, write-only ingest key helpers (`otlp_` prefix), OTLP/HTTP JSON parsers,
+  and attribute privacy sanitizers.
+- `@kit/otel/schema`: Drizzle SQLite table definitions (`otelDrizzleSchema`) matching the opt-in
+  catalog module `otel`.
+- `@kit/otel/repos`: Organization-scoped D1 repositories for ingest key lifecycle, org telemetry
+  settings, atomic event/metric ingestion, ADR-0010 cursor-paginated listing, summary
+  aggregations, and bounded retention purges.
+- `@kit/otel/hono`: mountable Hono application (`createOtelIngestApp`) serving `POST /v1/logs`
+  and `POST /v1/metrics`.
+
+Product dashboards, organization administration routes, Cron triggers, and MCP read tools stay
+product-owned in `apps/<product>-*`.
+
+### D2 — Dedicated write-only organization ingest keys (`otlp_`)
+
+OTLP ingestion authenticates with dedicated per-Organization keys stored in `otel_ingest_keys`:
+
+- Plaintext keys use the `otlp_` prefix followed by 48 random hex characters and are returned once
+  at creation time.
+- Storage persists only the 12-character lookup prefix (`key_prefix`) and the lowercase SHA-256
+  hex digest (`key_hash`), verified with constant-time comparison (`timingSafeEqualHex` from
+  `@kit/auth`).
+- Multiple active keys per Organization are permitted so administrators can rotate credentials
+  with zero ingestion gap. Revoking a key takes effect immediately, including for an upload already
+  in flight: every write re-checks that the key is still active.
+- A key authenticates only while its Organization row exists with `status = 'active'`, and every
+  write re-checks it. Products that suspend or archive an Organization stop its ingestion, uploads
+  in flight included, without touching its keys.
+- Ingest keys carry no `@kit/auth` session, REST, or MCP authority, and `@kit/auth` `sk_` keys are
+  explicitly refused on OTLP ingest routes. The closed authorization core of
+  [ADR-0026](./0026-request-authorization-kit-core.md) remains unchanged.
+
+### D3 — OTLP/HTTP JSON ingestion and Worker memory bounds
+
+- `POST /v1/logs` and `POST /v1/metrics` accept `application/json` payloads conforming to the
+  OTLP/HTTP JSON specification (`resourceLogs` and `resourceMetrics`). An empty request (`{}`) is
+  valid. Non-JSON media types and content encodings other than `identity` or `gzip` return HTTP
+  415; malformed JSON, invalid UTF-8, nesting deeper than 64 levels, or invalid OTLP envelopes
+  return HTTP 400. Every error response carries an OTLP `Status` body, including HTTP 500 when D1
+  fails during authentication or storage.
+- Request bodies are streamed and byte-counted against a strict cap (default 512 KiB; HTTP 413 on
+  overflow) before JSON parsing. The cap applies to the declared length, the received bytes and the
+  decompressed gzip bytes, so neither chunked nor compressed payloads can exhaust the 128 MiB Worker
+  isolate limit.
+- Each request is bounded in record count (default 500 log records or metric data points). Records
+  past the cap, invalid data points and metric data types the package does not recognise are not
+  stored; the response reports them through OTLP `partialSuccess` while the accepted prefix is
+  stored.
+- Accepted rows are written in one D1 batch (one transaction): each statement binds its rows as one
+  JSON array read through `json_each`, so the bound-parameter count stays constant. A request is
+  either stored whole or not at all.
+- Log records extract normalized indexed columns for agent/tool telemetry (`service_name`,
+  `service_version`, `event_name`, `user_email`, `user_id`, `session_id`, `prompt_id`,
+  `tool_name`, `skill_name`, `command_name`, `mcp_server`, `mcp_tool`, `model`, `success`,
+  `decision`, `duration_ms`, `cost_usd`, `input_tokens`, `output_tokens`, `cache_read_tokens`,
+  `cache_creation_tokens`, `error_type`, `error_message`) alongside bounded `attributes_json`.
+  Counters outside their range (tokens above 10¹², negative values) are stored as unknown.
+- `event_name` comes from the record `eventName`, then the `event.name` or `name` attribute. The
+  log body names the event only when the Organization captures content; otherwise unnamed records
+  are stored as `log`.
+
+### D4 — Privacy-by-default and bounded retention
+
+- Every Organization defaults to `capture_content = false` (`otel_org_settings.capture_content = 0`)
+  and `retention_days = 90` (configurable between 1 and 3650 days). A settings update writes only
+  the fields it supplies, in one atomic upsert.
+- Attribute keys are trimmed; keys that are empty, longer than 256 characters or contain control
+  characters are dropped. Credential-like attributes (`authorization`, `secret`, `password`,
+  `api_key`, `token`, `credentials`, `cookie`, and their variants) are always dropped.
+- When `capture_content` is false, prompt text, assistant response bodies, raw API bodies, tool
+  inputs, outputs and parameters, and shell commands are dropped before persistence; token
+  counters and identifier attributes (`prompt.id`, `prompt_id`) are preserved.
+- String attributes that hold JSON (such as `tool_parameters`) are decoded before filtering, so the
+  same key rules apply inside them; JSON strings too large to decode (over 64 KiB) are dropped.
+  Every stored string, normalized columns (`event_name`, `tool_name`, metric names…) and
+  `error_message` included, has NULs removed, then bearer tokens, known key formats and credential
+  assignments (`password=…`, `"token": …`) redacted, then its length capped. Redaction is defense
+  in depth against accidental leaks of well-formed credentials. It cannot recognise a credential
+  that an exporter deliberately obfuscates; only holders of the Organization's own ingest keys
+  can write, and the structural guarantees remain key-based dropping and content capture off.
+- Individual attribute strings are truncated to a strict character cap (default 2,048 chars).
+  `attributes_json` is bounded (default 16 KiB; resource attributes, repeated on every row, to
+  2 KiB) by dropping the largest attributes first and adding `"_truncated": true`, so it stays
+  valid JSON.
+- `purgeExpiredTelemetry` deletes rows whose `received_at` precedes each Organization's configured
+  retention cutoff, for one Organization or for every Organization that has issued an ingest key.
+  Each call deletes at most `limit` rows per table (default 5,000) and returns `hasMore`, so a Cron
+  job loops until the backlog is gone without exceeding D1 limits.
+
+### D5 — Opt-in D1 schema set `otel`
+
+- SQL DDL ships as `packages/db/kit-schema/0035_otel.sql` under the opt-in catalog set `otel`
+  (`config/kit/kit-schema-modules.json`), with a byte-identical copy in the Kit journal
+  (`apps/example-api/migrations/0035_otel.sql`).
+- Products adopt the tables via `kit-schema-sync --modules core,audit,otel` and compose
+  `otelDrizzleSchema` from `@kit/otel/schema`.
+- Every read, summary, key-management, and Organization-scoped purge query requires an explicit
+  `orgId` predicate so cross-Organization reads or mutations are impossible by construction. Rows
+  take their `org_id` from the authenticated key, never from the payload.
+- Event and metric listing follow [ADR-0010](./0010-list-page-cursor-envelope.md) opaque keyset
+  pagination ordered by `(timestamp, id)`.
+- `otel_metrics` stores one row per data point with `metric_type` (`sum`, `gauge`, `histogram`,
+  `exponential_histogram`, `summary`), `start_at`, `temporality`, and `is_monotonic`. Sums and
+  gauges store `value`. Histogram-family and summary points store their `sum` in `value` and their
+  observation count in `point_count`; buckets and quantiles are not retained.
+- `getOtelSummary` returns totals (events, errors, sessions, users, cost and tokens), top skills,
+  tools and users, and a daily series over a time window. Errors count failed records and records
+  carrying an error type or message.
+
+## Alternatives rejected
+
+| Alternative                                                    | Why rejected                                                                                        |
+| -------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| Reuse `@kit/auth` `sk_` API keys for workstation OTLP headers  | Leaks REST/MCP authority to every workstation that receives Managed Settings                        |
+| Workers Analytics Engine as primary store                      | Fixed 3-month retention cap and no direct transactional D1 joins with Organization state            |
+| Self-hosted OpenTelemetry Collector + Prometheus/Loki on a VPS | Violates the Cloudflare-first zero-VPS product architecture                                         |
+| OTLP/protobuf or gRPC in V1                                    | Adds heavy protobuf runtime overhead in Workers while target exporters support `http/json` natively |
+| Product-assigned ids written row by row in several batches     | A failure between batches would store part of a request the exporter then retries, duplicating rows |
+
+## Consequences
+
+- Products can add multi-tenant OTLP ingestion and analytics in one schema sync plus one Hono
+  mount without duplicating OTLP parsing, privacy sanitization, or key verification.
+- `/v1/traces` and R2 long-term raw payload offloading remain additive future extensions.

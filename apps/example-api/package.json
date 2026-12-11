@@ -30,6 +30,7 @@
     "@kit/i18n": "workspace:*",
     "@kit/infer": "workspace:*",
     "@kit/notifications": "workspace:*",
+    "@kit/otel": "workspace:*",
     "@kit/slack": "workspace:*",
     "@kit/storage": "workspace:*",
     "@kit/tasks": "workspace:*",

@@ -70,6 +70,7 @@ This index locates the authoritative home for each rule and the operational guid
 - [ADR-0027 — Products omit unused Kit Apps by declaration](./architecture/adr/0027-product-omits-kit-apps.md).
 - [ADR-0028 — Dedicated production alerts Worker with an external heartbeat](./architecture/adr/0028-production-alerts-heartbeat.md).
 - [ADR-0029 — Server profiles select AI Gateway dynamic routes](./architecture/adr/0029-inference-connector-ai-gateway.md).
+- [ADR-0030 — Multi-tenant OTLP/HTTP JSON ingestion and write-only ingest keys](./architecture/adr/0030-otel-otlp-ingestion.md).
 - Non-normative design note: [ADR-0021 Slack](./architecture/design-notes/0021-slack.md).
 
 ## Processes, operations and security

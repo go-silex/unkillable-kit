@@ -1,0 +1,95 @@
+import { DEFAULT_MAX_ATTRIBUTES_BYTES } from './types'
+
+/** One serialized `"key":value` member of an attributes object, with its UTF-8 byte length. */
+export interface AttributeFragment {
+  key: string
+  json: string
+  bytes: number
+}
+
+const TRUNCATED_KEY = '_truncated'
+const TRUNCATED_MEMBER = `"${TRUNCATED_KEY}":true`
+
+function utf8ByteLength(text: string): number {
+  let bytes = 0
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i)
+    if (code < 0x80) {
+      bytes += 1
+    } else if (code < 0x800) {
+      bytes += 2
+    } else if (code >= 0xd800 && code <= 0xdbff && i + 1 < text.length) {
+      bytes += 4
+      i += 1
+    } else {
+      bytes += 3
+    }
+  }
+  return bytes
+}
+
+/**
+ * Serialize each attribute once. With a budget, keep the smallest members that fit so a shared
+ * group (resource attributes) costs at most `budgetBytes` in every row that repeats it.
+ */
+export function toAttributeFragments(
+  attrs: Record<string, unknown>,
+  budgetBytes = Number.POSITIVE_INFINITY,
+): AttributeFragment[] {
+  const fragments: AttributeFragment[] = []
+  let total = 0
+  for (const [key, value] of Object.entries(attrs)) {
+    const json = `${JSON.stringify(key)}:${JSON.stringify(value ?? null)}`
+    const bytes = utf8ByteLength(json)
+    fragments.push({ key, json, bytes })
+    total += bytes + 1
+  }
+  if (total <= budgetBytes) return fragments
+  fragments.sort((a, b) => a.bytes - b.bytes)
+  const kept: AttributeFragment[] = []
+  let size = 0
+  for (const fragment of fragments) {
+    if (size + fragment.bytes + 1 > budgetBytes) break
+    kept.push(fragment)
+    size += fragment.bytes + 1
+  }
+  return kept
+}
+
+/**
+ * Join fragment groups into one JSON object of at most `maxBytes` UTF-8 bytes. Later groups
+ * override earlier keys. When the members do not fit, the largest are dropped and
+ * `"_truncated":true` is added; a cap too small for that marker yields `{}`.
+ */
+export function composeAttributesJson(
+  groups: readonly (readonly AttributeFragment[])[],
+  maxBytes = DEFAULT_MAX_ATTRIBUTES_BYTES,
+): string {
+  const merged = new Map<string, AttributeFragment>()
+  for (const group of groups) {
+    for (const fragment of group) merged.set(fragment.key, fragment)
+  }
+  const members = [...merged.values()]
+  const total = members.reduce((sum, fragment) => sum + fragment.bytes + 1, 1)
+  if (total <= maxBytes) return `{${members.map((fragment) => fragment.json).join(',')}}`
+
+  let size = 2 + TRUNCATED_MEMBER.length
+  if (size > maxBytes) return '{}'
+  merged.delete(TRUNCATED_KEY)
+  const kept: string[] = []
+  for (const fragment of [...merged.values()].sort((a, b) => a.bytes - b.bytes)) {
+    if (size + fragment.bytes + 1 > maxBytes) break
+    kept.push(fragment.json)
+    size += fragment.bytes + 1
+  }
+  kept.push(TRUNCATED_MEMBER)
+  return `{${kept.join(',')}}`
+}
+
+/** Serialize attributes to a valid JSON object guaranteed to stay within `maxBytes`. */
+export function serializeBoundedAttributes(
+  attrs: Record<string, unknown>,
+  maxBytes = DEFAULT_MAX_ATTRIBUTES_BYTES,
+): string {
+  return composeAttributesJson([toAttributeFragments(attrs)], maxBytes)
+}

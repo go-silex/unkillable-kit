@@ -29,6 +29,15 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   `AI_INFER_PROFILES` on the server. Do not put a provider key in a plan, an output or a log.
   Products that do not infer do nothing.
 
+### Telemetry
+
+- **Product action:** Multi-tenant OTLP/HTTP JSON ingestion is `@kit/otel`
+  (go-silex/unkillable-kit#654), decided in ADR-0030
+  ([OTLP ingestion](docs/kit/architecture/adr/0030-otel-otlp-ingestion.md)). Opt-in Products sync the
+  `otel` schema set (`0035_otel.sql`), compose `otelDrizzleSchema` from `@kit/otel/schema`, mount
+  `createOtelIngestApp` from `@kit/otel/hono`, and manage write-only `otlp_` ingest keys and
+  org-scoped telemetry queries through `@kit/otel/repos`. Products that do not ingest OTLP do nothing.
+
 ### Auth
 
 - **Product action:** Sync and apply the additive `organization_representation` and
