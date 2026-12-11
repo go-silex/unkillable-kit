@@ -10,6 +10,7 @@ import {
   asTokenCount,
   extractToolParams,
   type OtlpLogRecord,
+  type OtlpLogsRequest,
   otlpLogsRequestSchema,
   parseUnixNanoToMs,
 } from './otlp-schemas'
@@ -209,19 +210,27 @@ function toEventRow(
 
 /** Validate and normalize an OTLP/HTTP JSON `/v1/logs` payload into D1 rows. */
 export function parseOtlpLogsRequest(payload: unknown, options: ParseOtlpOptions): ParsedOtlpLogs {
-  const parsed = otlpLogsRequestSchema.parse(payload)
+  return normalizeOtlpLogs(otlpLogsRequestSchema.parse(payload), options)
+}
+
+/** Normalize validated wire or JSON records, using the same caps and privacy rules. */
+export function normalizeOtlpLogs(
+  parsed: OtlpLogsRequest,
+  options: ParseOtlpOptions,
+): ParsedOtlpLogs {
   const limits = resolveLimits(options)
   const events: NewOtelEventRow[] = []
   let rejectedCount = 0
 
   for (const rl of parsed.resourceLogs ?? []) {
-    const resource = resourceContext(rl.resource?.attributes, options, limits)
+    let resource: ResourceContext | undefined
     for (const sl of rl.scopeLogs ?? []) {
       for (const rec of sl.logRecords ?? []) {
         if (events.length >= limits.maxBatch) {
           rejectedCount += 1
           continue
         }
+        resource ??= resourceContext(rl.resource?.attributes, options, limits)
         events.push(toEventRow(rec, resource, options, limits))
       }
     }

@@ -4,6 +4,8 @@ import {
   serializeBoundedAttributes,
   toAttributeFragments,
 } from './attributes-json'
+import { parseProtobufLogsRequest } from './otlp-protobuf'
+import { otlpProtobufBytes } from './otlp-protobuf.fixture'
 import {
   cleanBoundedString,
   decodeOtlpAttributes,
@@ -144,6 +146,31 @@ describe('OTLP attribute privacy', () => {
         { key: 'm', value: { intValue: 7 } },
       ]),
     ).toEqual({ n: null, m: 7 })
+  })
+
+  it('applies content opt-in and unconditional credential filtering to protobuf AnyValues', () => {
+    const options = { orgId: 'org-a', receivedAt: 0 }
+    const bytes = otlpProtobufBytes('logs')
+    const [masked] = parseProtobufLogsRequest(bytes, { ...options, captureContent: false }).events
+    const [captured] = parseProtobufLogsRequest(bytes, { ...options, captureContent: true }).events
+    expect(masked?.bodyText).toBeNull()
+    expect(captured?.bodyText).toBe('private prompt body')
+    const maskedAttributes = JSON.parse(masked?.attributesJson ?? '{}') as Record<string, unknown>
+    const capturedAttributes = JSON.parse(captured?.attributesJson ?? '{}') as Record<
+      string,
+      unknown
+    >
+    expect(maskedAttributes).not.toHaveProperty('prompt')
+    expect(maskedAttributes).not.toHaveProperty('tool_parameters')
+    expect(capturedAttributes).toMatchObject({
+      prompt: 'private prompt',
+      tool_parameters: { command: 'echo synthetic' },
+    })
+    for (const attrs of [maskedAttributes, capturedAttributes]) {
+      expect(attrs.error).toBe('[redacted]')
+      expect(attrs.context).toEqual({ region: 'local', labels: ['sample', true, -7, 'AQID', 1.25] })
+    }
+    expect(capturedAttributes).not.toHaveProperty('tool_parameters.api_key')
   })
 
   it('redacts credential assignments and known token shapes inside values', () => {

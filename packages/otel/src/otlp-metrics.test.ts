@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { metricsRequest, str } from './otel.fixture'
 import { parseOtlpMetricsRequest } from './otlp-metrics'
+import { parseProtobufMetricsRequest } from './otlp-protobuf'
+import { metricsJson, otlpProtobufBytes } from './otlp-protobuf.fixture'
 
 const RECEIVED_AT = Date.UTC(2026, 11, 11, 12, 0, 0)
 const options = { orgId: 'org-a', receivedAt: RECEIVED_AT, captureContent: false }
@@ -88,6 +90,22 @@ describe('OTLP/HTTP JSON metrics parser', () => {
       ['histogram', null, 0, 'cumulative'],
       ['exponential_histogram', 9, 3, 'delta'],
       ['summary', 0, 2, null],
+    ])
+  })
+
+  it('keeps the same delta, signed gauge, histogram and summary values in protobuf', () => {
+    const binary = parseProtobufMetricsRequest(otlpProtobufBytes('metrics'), options)
+    const json = parseOtlpMetricsRequest(metricsJson, options)
+    expect(binary.rejectedCount).toBe(0)
+    expect(binary.metrics).toEqual(
+      json.metrics.map((point) => ({ ...point, id: expect.any(String) })),
+    )
+    expect(binary.metrics).toMatchObject([
+      { metricType: 'sum', temporality: 'delta', isMonotonic: 1, value: 0.15 },
+      { metricType: 'gauge', value: -3 },
+      { metricType: 'histogram', value: 12, pointCount: 4 },
+      { metricType: 'exponential_histogram', value: 9, pointCount: 3 },
+      { metricType: 'summary', value: 5, pointCount: 2 },
     ])
   })
 

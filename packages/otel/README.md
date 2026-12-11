@@ -1,6 +1,6 @@
 # `@kit/otel`
 
-Multi-tenant OpenTelemetry (OTLP/HTTP JSON) ingestion, write-only organization ingest keys, D1 schema, and org-scoped telemetry query repositories ([ADR-0030](../../docs/kit/architecture/adr/0030-otel-otlp-ingestion.md)).
+Multi-tenant OpenTelemetry ingestion (OTLP/HTTP JSON and binary protobuf), write-only organization ingest keys, D1 schema, and org-scoped telemetry query repositories ([ADR-0030](../../docs/kit/architecture/adr/0030-otel-otlp-ingestion.md)).
 
 ## Subpaths
 
@@ -21,12 +21,19 @@ bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install \
 2. Compose `otelDrizzleSchema` into your app Drizzle schema.
 3. Mount `createOtelIngestApp` on your Worker (e.g. `app.route('/', createOtelIngestApp({ getDb: (c) => c.env.DB }))`).
 4. Issue an `otlp_` ingest key via `createOtelIngestKey` and configure exporters with:
-   - `OTEL_EXPORTER_OTLP_PROTOCOL=http/json`
+   - `OTEL_EXPORTER_OTLP_PROTOCOL=http/json` or `http/protobuf`
    - `OTEL_EXPORTER_OTLP_ENDPOINT=https://<host>`
    - `OTEL_EXPORTER_OTLP_HEADERS=Authorization=Bearer otlp_<secret>`
 
-   Exporters may send `Content-Encoding: gzip`; protobuf and gRPC are not accepted.
+   The endpoints accept `application/json` and `application/x-protobuf` with identity or gzip
+   encoding. Responses use the request format. gRPC is not accepted.
 5. Schedule retention: call `purgeExpiredTelemetry(db, { nowMs })` from a Cron trigger and repeat while the result has `hasMore: true`.
+
+## Request limits
+
+Both formats use the same body, batch and privacy limits. An oversized received or decompressed
+body returns 413. Malformed or over-nested input returns 400. Neither error writes rows. A valid
+batch with more records than the batch limit returns OTLP partial success for the rejected records.
 
 ## Log event names
 

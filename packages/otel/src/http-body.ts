@@ -102,11 +102,13 @@ function exceedsJsonDepth(text: string, maxDepth: number): boolean {
 }
 
 /**
- * Read an `identity` or `gzip` JSON body. The declared length, the received bytes and the decoded
- * bytes are each capped at `maxBytes`, so neither a lying `Content-Length` nor a gzip bomb or an
- * oversized compressed upload exceeds it.
+ * Read an `identity` or `gzip` body. The declared length, received bytes and decompressed bytes
+ * are each capped at `maxBytes`. An absent identity body is an empty byte sequence.
  */
-export async function readBoundedJson(request: Request, maxBytes: number): Promise<unknown> {
+export async function readBoundedBody(
+  request: Request,
+  maxBytes: number,
+): Promise<Uint8Array<ArrayBuffer> | null> {
   const declared = Number(request.headers.get('content-length') ?? Number.NaN)
   if (declared > maxBytes) throw tooLarge()
   const encoding = (request.headers.get('content-encoding') ?? 'identity').trim().toLowerCase()
@@ -117,7 +119,10 @@ export async function readBoundedJson(request: Request, maxBytes: number): Promi
       'Content-Encoding must be gzip or identity',
     )
   }
-  if (!request.body) throw badRequest('Empty request body')
+  if (!request.body) {
+    if (encoding === 'gzip') throw badRequest('Empty request body')
+    return null
+  }
 
   const stream =
     encoding === 'gzip'
@@ -125,7 +130,12 @@ export async function readBoundedJson(request: Request, maxBytes: number): Promi
           .pipeThrough(receivedByteCap(maxBytes))
           .pipeThrough(new DecompressionStream('gzip'))
       : request.body
-  const bytes = await readBounded(stream, maxBytes)
+  return readBounded(stream, maxBytes)
+}
+
+export async function readBoundedJson(request: Request, maxBytes: number): Promise<unknown> {
+  const bytes = await readBoundedBody(request, maxBytes)
+  if (bytes === null) throw badRequest('Empty request body')
   let text: string
   try {
     text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: false }).decode(bytes)

@@ -8,6 +8,9 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 - Logs from Rust tracing exporters use the `event.name` attribute instead of a default source
   location in `eventName`; explicit event names keep precedence (go-silex/unkillable-kit#667).
+- `@kit/otel` accepts OTLP/HTTP protobuf on `/v1/logs` and `/v1/metrics`, with the same gzip,
+  byte limits and privacy rules as JSON. Exporters can use `http/protobuf`
+  (go-silex/unkillable-kit#668).
 
 ### CI
 

@@ -1,10 +1,13 @@
 import type { KitD1Database } from '@kit/db'
 import { type Context, Hono } from 'hono'
 import { ZodError } from 'zod'
-import { RequestBodyError, readBoundedJson } from './http-body'
+import { RequestBodyError, readBoundedBody, readBoundedJson } from './http-body'
 import { parseOtelBearer } from './keys'
-import { parseOtlpMetricsRequest } from './otlp-metrics'
-import { type ParseOtlpOptions, parseOtlpLogsRequest } from './otlp-parser'
+import { type ParsedOtlpMetrics, parseOtlpMetricsRequest } from './otlp-metrics'
+import { type ParsedOtlpLogs, type ParseOtlpOptions, parseOtlpLogsRequest } from './otlp-parser'
+import { parseProtobufLogsRequest, parseProtobufMetricsRequest } from './otlp-protobuf'
+import { encodeProtobufExportResponse, encodeProtobufStatus } from './otlp-protobuf-response'
+import { InvalidProtobufError } from './protobuf-wire'
 import { insertOtelEvents, insertOtelMetrics } from './repos/ingest'
 import { authenticateOtelIngestKey, getOtelOrgSettings } from './repos/keys'
 import {
@@ -21,8 +24,12 @@ import {
 const GRPC_INVALID_ARGUMENT = 3
 const GRPC_INTERNAL = 13
 const GRPC_UNAUTHENTICATED = 16
+const PROTOBUF_CONTENT_TYPE = 'application/x-protobuf'
 
 type Signal = 'logs' | 'metrics'
+type IngestPayload =
+  | { protobuf: true; body: Uint8Array | null }
+  | { protobuf: false; body: unknown }
 
 export interface CreateOtelIngestAppOptions<
   TEnv extends Record<string, unknown> = Record<string, unknown>,
@@ -35,43 +42,65 @@ export interface CreateOtelIngestAppOptions<
   now?: () => number
 }
 
-interface Admitted {
-  db: KitD1Database
-  key: AuthenticatedIngestKey
-  receivedAt: number
-  payload: unknown
+function protobufResponse(bytes: Uint8Array<ArrayBuffer>, status: number): Response {
+  return new Response(bytes, { status, headers: { 'content-type': PROTOBUF_CONTENT_TYPE } })
 }
 
-function statusJson(
+function statusResponse(
   c: Context,
+  protobuf: boolean,
   httpStatus: 400 | 401 | 413 | 415 | 500,
   code: number,
   message: string,
 ): Response {
+  if (protobuf) return protobufResponse(encodeProtobufStatus(code, message), httpStatus)
   const body: OtlpStatusResponse = { code, message }
   return c.json(body, httpStatus)
 }
 
-function isJsonContentType(header: string | undefined): boolean {
-  const mime = header?.split(';', 1)[0]?.trim().toLowerCase()
-  return mime === 'application/json'
+function ingestFailure(c: Context, protobuf: boolean, signal: Signal, err: unknown): Response {
+  if (err instanceof RequestBodyError) {
+    return statusResponse(c, protobuf, err.status, err.grpcCode, err.message)
+  }
+  if (err instanceof ZodError || err instanceof InvalidProtobufError) {
+    return statusResponse(c, protobuf, 400, GRPC_INVALID_ARGUMENT, `Invalid OTLP ${signal} payload`)
+  }
+  return statusResponse(c, protobuf, 500, GRPC_INTERNAL, `Failed to store OTLP ${signal}`)
+}
+
+function ingestResponse(
+  c: Context,
+  protobuf: boolean,
+  body: OtlpLogsResponse | OtlpMetricsResponse,
+): Response {
+  if (!protobuf) return c.json(body, 200)
+  const partial = body.partialSuccess
+  return protobufResponse(
+    encodeProtobufExportResponse(
+      partial && {
+        rejected:
+          'rejectedLogRecords' in partial ? partial.rejectedLogRecords : partial.rejectedDataPoints,
+        message: partial.errorMessage,
+      },
+    ),
+    200,
+  )
 }
 
 /** Store parsed logs; null when the key lost admission before the write (nothing stored). */
 async function storeLogs(
   db: KitD1Database,
   key: AuthenticatedIngestKey,
-  payload: unknown,
-  options: ParseOtlpOptions & { maxBatchRecords: number },
+  parsed: ParsedOtlpLogs,
+  maxBatchRecords: number,
 ): Promise<OtlpLogsResponse | null> {
-  const parsed = parseOtlpLogsRequest(payload, options)
   const stored = await insertOtelEvents(db, key, parsed.events)
   if (stored === 0 && parsed.events.length > 0) return null
   if (parsed.rejectedCount === 0) return {}
   return {
     partialSuccess: {
       rejectedLogRecords: parsed.rejectedCount,
-      errorMessage: `Batch limit (${options.maxBatchRecords}) exceeded`,
+      errorMessage: `Batch limit (${maxBatchRecords}) exceeded`,
     },
   }
 }
@@ -80,10 +109,8 @@ async function storeLogs(
 async function storeMetrics(
   db: KitD1Database,
   key: AuthenticatedIngestKey,
-  payload: unknown,
-  options: ParseOtlpOptions,
+  parsed: ParsedOtlpMetrics,
 ): Promise<OtlpMetricsResponse | null> {
-  const parsed = parseOtlpMetricsRequest(payload, options)
   const stored = await insertOtelMetrics(db, key, parsed.metrics)
   if (stored === 0 && parsed.metrics.length > 0) return null
   if (parsed.rejectedCount === 0) return {}
@@ -96,8 +123,27 @@ async function storeMetrics(
   }
 }
 
+function storeSignal(
+  db: KitD1Database,
+  key: AuthenticatedIngestKey,
+  signal: Signal,
+  payload: IngestPayload,
+  options: ParseOtlpOptions & { maxBatchRecords: number },
+): Promise<OtlpLogsResponse | OtlpMetricsResponse | null> {
+  if (signal === 'logs') {
+    const parsed = payload.protobuf
+      ? parseProtobufLogsRequest(payload.body, options)
+      : parseOtlpLogsRequest(payload.body, options)
+    return storeLogs(db, key, parsed, options.maxBatchRecords)
+  }
+  const parsed = payload.protobuf
+    ? parseProtobufMetricsRequest(payload.body, options)
+    : parseOtlpMetricsRequest(payload.body, options)
+  return storeMetrics(db, key, parsed)
+}
+
 /**
- * Create a mountable Hono app serving OTLP/HTTP JSON `POST /v1/logs` and `POST /v1/metrics`.
+ * Create a mountable Hono app serving OTLP/HTTP `POST /v1/logs` and `POST /v1/metrics`.
  * Authenticates exclusively with dedicated write-only `otlp_` keys (ADR-0030 D2).
  */
 export function createOtelIngestApp<TEnv extends Record<string, unknown> = Record<string, unknown>>(
@@ -112,24 +158,27 @@ export function createOtelIngestApp<TEnv extends Record<string, unknown> = Recor
   }
   const now = options.now ?? (() => Date.now())
 
-  async function admit(c: Context<{ Bindings: TEnv }>): Promise<Admitted | Response> {
-    const token = parseOtelBearer(c.req.header('authorization'))
-    const db = options.getDb(c)
-    const receivedAt = Math.trunc(now())
-    const key = token ? await authenticateOtelIngestKey(db, token, receivedAt) : null
-    if (!key) return statusJson(c, 401, GRPC_UNAUTHENTICATED, 'Unauthorized')
-    if (!isJsonContentType(c.req.header('content-type'))) {
-      return statusJson(c, 415, GRPC_INVALID_ARGUMENT, 'Content-Type must be application/json')
-    }
-    const payload = await readBoundedJson(c.req.raw, maxBodyBytes)
-    return { db, key, receivedAt, payload }
-  }
-
   async function ingest(c: Context<{ Bindings: TEnv }>, signal: Signal): Promise<Response> {
+    const mime = c.req.header('content-type')?.split(';', 1)[0]?.trim().toLowerCase()
+    const protobuf = mime === PROTOBUF_CONTENT_TYPE
     try {
-      const admitted = await admit(c)
-      if (admitted instanceof Response) return admitted
-      const { db, key, receivedAt, payload } = admitted
+      const token = parseOtelBearer(c.req.header('authorization'))
+      const db = options.getDb(c)
+      const receivedAt = Math.trunc(now())
+      const key = token ? await authenticateOtelIngestKey(db, token, receivedAt) : null
+      if (!key) return statusResponse(c, protobuf, 401, GRPC_UNAUTHENTICATED, 'Unauthorized')
+      if (!protobuf && mime !== 'application/json') {
+        return statusResponse(
+          c,
+          false,
+          415,
+          GRPC_INVALID_ARGUMENT,
+          `Content-Type must be application/json or ${PROTOBUF_CONTENT_TYPE}`,
+        )
+      }
+      const payload: IngestPayload = protobuf
+        ? { protobuf: true, body: await readBoundedBody(c.req.raw, maxBodyBytes) }
+        : { protobuf: false, body: await readBoundedJson(c.req.raw, maxBodyBytes) }
       const settings = await getOtelOrgSettings(db, key.orgId)
       const parseOptions = {
         orgId: key.orgId,
@@ -137,21 +186,12 @@ export function createOtelIngestApp<TEnv extends Record<string, unknown> = Recor
         captureContent: settings.captureContent,
         ...limits,
       }
-      const body =
-        signal === 'logs'
-          ? await storeLogs(db, key, payload, parseOptions)
-          : await storeMetrics(db, key, payload, parseOptions)
+      const body = await storeSignal(db, key, signal, payload, parseOptions)
       return body === null
-        ? statusJson(c, 401, GRPC_UNAUTHENTICATED, 'Unauthorized')
-        : c.json(body, 200)
+        ? statusResponse(c, protobuf, 401, GRPC_UNAUTHENTICATED, 'Unauthorized')
+        : ingestResponse(c, protobuf, body)
     } catch (err) {
-      if (err instanceof RequestBodyError) {
-        return statusJson(c, err.status, err.grpcCode, err.message)
-      }
-      if (err instanceof ZodError) {
-        return statusJson(c, 400, GRPC_INVALID_ARGUMENT, `Invalid OTLP ${signal} payload`)
-      }
-      return statusJson(c, 500, GRPC_INTERNAL, `Failed to store OTLP ${signal}`)
+      return ingestFailure(c, protobuf, signal, err)
     }
   }
 

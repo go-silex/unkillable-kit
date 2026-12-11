@@ -55,7 +55,7 @@ describe('createOtelIngestApp authentication and transport', () => {
   it('maps media type, encoding, size, depth and JSON errors to OTLP statuses', async () => {
     const { app, created, post } = await createTestEnv()
     const cases: [BodyInit, Record<string, string>, number][] = [
-      ['raw', { 'content-type': 'application/x-protobuf' }, 415],
+      ['raw', { 'content-type': 'application/octet-stream' }, 415],
       ['{}', { 'content-encoding': 'br' }, 415],
       ['{}', { 'content-length': '999999' }, 413],
       [gzipSync(JSON.stringify({ pad: 'x'.repeat(100_000) })), { 'content-encoding': 'gzip' }, 413],

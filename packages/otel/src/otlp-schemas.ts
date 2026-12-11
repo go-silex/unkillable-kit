@@ -48,6 +48,8 @@ export const otlpLogsRequestSchema = z.object({
     .nullish(),
 })
 
+export type OtlpLogsRequest = z.infer<typeof otlpLogsRequestSchema>
+
 const numberDataPointSchema = z.object({
   startTimeUnixNano: int64Schema,
   timeUnixNano: int64Schema,
@@ -109,6 +111,8 @@ export const otlpMetricsRequestSchema = z.object({
     )
     .nullish(),
 })
+
+export type OtlpMetricsRequest = z.infer<typeof otlpMetricsRequestSchema>
 
 /**
  * Convert an OTLP nanosecond timestamp (string or number) to epoch ms. Returns null when absent,
