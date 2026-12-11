@@ -11,9 +11,9 @@
       "default": "./src/index.ts"
     },
     "./testing": {
-      "types": "./src/test/sqlite-d1.ts",
-      "import": "./src/test/sqlite-d1.ts",
-      "default": "./src/test/sqlite-d1.ts"
+      "types": "./src/test/index.ts",
+      "import": "./src/test/index.ts",
+      "default": "./src/test/index.ts"
     },
     "./kit-schema": {
       "types": "./src/kit-schema.ts",

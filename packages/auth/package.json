@@ -45,6 +45,11 @@
       "import": "./src/request/hosted-dispatch.ts",
       "default": "./src/request/hosted-dispatch.ts"
     },
+    "./testing": {
+      "types": "./src/testing/session-cookie.test-support.ts",
+      "import": "./src/testing/session-cookie.test-support.ts",
+      "default": "./src/testing/session-cookie.test-support.ts"
+    },
     "./repos/memory-d1": null,
     "./repos/*": {
       "types": "./src/repos/*.ts",

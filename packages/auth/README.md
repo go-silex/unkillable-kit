@@ -14,6 +14,7 @@ Authentication primitives and integration surfaces; it does not own product-spec
   `attestRequestSession`, which reads the User's credential generation in the statement that
   finds the session live.
 - `@kit/auth/hosted-dispatch`: in-process dispatch capability for the hosted MCP shell.
+- `@kit/auth/testing`: Better Auth session fixture for Node tests only.
 - `@kit/auth/repos/*`: individual repository modules under `src/repos/`.
 - `@kit/auth/repos/memory-d1`: explicitly unavailable as a public export.
 
@@ -22,6 +23,33 @@ Authentication primitives and integration surfaces; it does not own product-spec
 - Kit dependencies: `@kit/core`, `@kit/db`; optional peers `@kit/email`, `@kit/ui`.
 - Known consumers: `apps/example-api`, `apps/example-web`, `packages/mcp`, `packages/notifications`.
 - Caller rules: [architecture decision](../../docs/kit/architecture/adr/0003-multi-tenant-rbac-modules.md).
+
+## Authenticated business tests
+
+Use `createTestSessionCookie` from `@kit/auth/testing` for business tests that need a
+real session but are not testing sign-in. Seed the User and any Organization and
+membership in a disposable SQLite-backed D1 or local D1 database. Pass the same
+fixture database, secret, base URL, optional cookie settings and schema as the App:
+
+```ts
+import { createTestSessionCookie } from '@kit/auth/testing'
+
+const cookie = await createTestSessionCookie(authOptions, {
+  userId: fixtureUser.id,
+  activeOrganizationId: fixtureOrganization.id,
+})
+const response = await app.request(`/api/orgs/${fixtureOrganization.id}`, {
+  headers: { Cookie: cookie },
+})
+```
+
+Better Auth writes the session and returns the signed `Cookie` header without
+requiring a password or running scrypt. `activeOrganizationId` is optional session
+state, not an Organization selector or a grant; keep the route's `orgId` or
+`X-Org-Id` and the real guards. The helper does not run sign-in policies or
+first-session side effects. Keep the real HTTP sign-in and scrypt in `CP-AUTH-*`
+and seed tests. Only import this entry from test files or `*.test-support.ts`
+fixtures, run it with `NODE_ENV=test`, and use synthetic data and a test secret.
 
 ## Factory construction
 
