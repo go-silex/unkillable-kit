@@ -132,9 +132,3 @@ BEGIN
   SET ended_reason = CASE WHEN OLD.expires_at <= CAST(ROUND(unixepoch('subsec') * 1000) AS INTEGER) THEN 'expired' ELSE 'revoked' END
   WHERE ended_reason IS NULL AND session_id = OLD.id;
 END;
-
-CREATE TRIGGER organization_representation_impersonation_slot BEFORE INSERT ON impersonation_sessions
-WHEN EXISTS (SELECT 1 FROM organization_representation_sessions WHERE session_id = NEW.session_id)
-BEGIN
-  SELECT RAISE(ABORT, 'actor session already has organization representation');
-END;

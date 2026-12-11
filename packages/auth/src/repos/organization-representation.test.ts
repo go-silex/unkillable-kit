@@ -283,6 +283,21 @@ describe('organization representation storage on Kit migrations', () => {
     ])
   })
 
+  it('extends the persisted deadline on admitted activity before expiry', async () => {
+    const { sqlite, db, key, representation } = await active()
+    const earlierDeadline = representation.createdAt + 5 * 60_000
+    sqlite
+      .prepare('UPDATE organization_representation_sessions SET expires_at = ? WHERE id = ?')
+      .run(earlierDeadline, representation.id)
+
+    expect(await renewOrganizationRepresentation(db, key)).toBe(true)
+    const deadline = sqlite
+      .prepare('SELECT expires_at FROM organization_representation_sessions WHERE id = ?')
+      .pluck()
+      .get(representation.id)
+    expect(deadline).toBeGreaterThan(earlierDeadline)
+  })
+
   it.each(['expire-first', 'renew-first'])(
     'does not revive a past deadline in %s ordering',
     async (order) => {
@@ -316,14 +331,14 @@ describe('organization representation storage on Kit migrations', () => {
     },
   )
 
-  it('preserves V1 storage and does not allow both modes on one session', async () => {
-    const { db } = setup()
+  it('refuses representation when V1 is attached without changing the existing V1 writer', async () => {
+    const { sqlite, db } = setup()
     const v1 = {
       id: 'v1',
       sessionId: 'session-a',
       actorUserId: 'actor',
-      subjectUserId: 'subject',
-      organizationId: 'org-a',
+      subjectUserId: 'other',
+      organizationId: 'org-b',
       mode: 'read' as const,
       createdAt: 1,
     }
@@ -338,7 +353,12 @@ describe('organization representation storage on Kit migrations', () => {
         { actorUserId: 'actor' },
       ),
     ).toBe(true)
-    expect(await startOrganizationRepresentation(db, input)).not.toBeNull()
-    await expect(startImpersonationSession(db, v1, { actorUserId: 'actor' })).rejects.toThrow()
+    const representation = await startOrganizationRepresentation(db, input)
+    expect(representation).not.toBeNull()
+    await startImpersonationSession(db, v1, { actorUserId: 'actor' })
+    expect(await findImpersonationSession(db, input.sessionId)).toEqual(v1)
+    expect(sessionRows(sqlite)).toEqual([
+      expect.objectContaining({ app_id: input.appId, organization_id: input.organizationId }),
+    ])
   })
 })
