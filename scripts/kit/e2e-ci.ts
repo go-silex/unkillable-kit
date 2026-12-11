@@ -99,6 +99,8 @@ async function main() {
     CLOUDFLARE_INCLUDE_PROCESS_ENV: 'false',
   }
   delete env.CLOUDFLARE_ENV
+  const serverEnv: NodeJS.ProcessEnv = { ...env, NO_COLOR: '1' }
+  delete serverEnv.FORCE_COLOR
   function killGroup(child: ChildProcess, sig: NodeJS.Signals) {
     if (!child.pid) return
     try {
@@ -113,8 +115,7 @@ async function main() {
   }
   const onInt = () => interrupt('SIGINT')
   const onTerm = () => interrupt('SIGTERM')
-  process.on('SIGINT', onInt)
-  process.on('SIGTERM', onTerm)
+  process.on('SIGINT', onInt).on('SIGTERM', onTerm)
   function checkSignal() {
     if (signal) throw new CommandExit(128 + constants.signals[signal])
   }
@@ -125,16 +126,15 @@ async function main() {
     try {
       child = spawn(command, command === 'bunx' ? ['--no-install', ...args] : args, {
         cwd,
-        env,
+        env: fd === undefined ? env : serverEnv,
         detached: true,
         stdio: fd === undefined ? 'inherit' : ['ignore', fd, fd],
       })
     } finally {
       if (fd !== undefined) closeSync(fd)
     }
-    const running: Running = { child, exited: false, done: Promise.resolve(1) }
     const { promise, resolve } = Promise.withResolvers<number>()
-    running.done = promise
+    const running: Running = { child, exited: false, done: promise }
     const finish = (code: number) => {
       if (running.exited) return
       running.exited = true
@@ -181,7 +181,8 @@ async function main() {
       if (server.exited)
         throw new Error(`${label} exited before readiness:\n${readFileSync(log, 'utf8')}`)
       // Do not probe a different process that acquired the port between the check and bind.
-      if (marker.test(readFileSync(log, 'utf8')) && (await responds(url)) && !server.exited) {
+      const output = Bun.stripANSI(readFileSync(log, 'utf8'))
+      if (marker.test(output) && (await responds(url)) && !server.exited) {
         console.log(`e2e-ci: ready ${label} (${url})`)
         return
       }
