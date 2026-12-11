@@ -820,7 +820,7 @@ function cookieComparisonScenarios() {
   }
 }
 
-async function cookieScenarios({ put, core, enroll }: Workspace) {
+async function cookieScenarios({ root, put, core, enroll }: Workspace) {
   cookieComparisonScenarios()
   enroll()
   put(`${app}/wrangler.toml`, workerConfig)
@@ -858,6 +858,38 @@ export async function fetch(req, env) {
     )
     await core({ refuses: failure, name, prints: failure ? undefined : passed })
   }
+
+  put(
+    `${app}/src/auth-consumer.ts`,
+    `import { createBetterAuth as issueAuth } from './better-auth'
+export function fetch(req, env) { return issueAuth(env, env.BETTER_AUTH_URL).handler(req) }
+`,
+  )
+  put(
+    `${app}/wrangler.toml`,
+    `${workerConfig}\n[[env.production.d1_databases]]\n${database}
+[env.production.vars]
+DISABLE_PASSWORD_AUTH = "true"
+`,
+  )
+  const source = readFileSync(join(root, app, wrapper), 'utf8')
+  put(
+    `${app}/${wrapper}`,
+    source.replace(
+      '    allowPublicSignup: false,',
+      "    disablePasswordAuth: env.DISABLE_PASSWORD_AUTH === 'true',\n    allowPublicSignup: false,",
+    ),
+  )
+  await core({
+    name: 'accepts a passwordless production issuer alongside the password-on default',
+    prints: passed,
+  })
+  put(`${app}/${wrapper}`, source)
+  await core({
+    name: 'refuses a production issuer that ignores its passwordless declaration',
+    refuses:
+      /mounted issuer \(.*wrangler\.toml --env production\) failed:[\s\S]*password authentication disabled; expected HTTP 404/,
+  })
 }
 
 async function issuerScenarios({

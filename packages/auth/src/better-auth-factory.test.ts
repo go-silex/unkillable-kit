@@ -21,6 +21,7 @@ type BaAuth = ReturnType<typeof createBetterAuth> & {
     secret?: string
     baseURL?: string
     emailAndPassword?: {
+      enabled?: boolean
       disableSignUp?: boolean
       resetPasswordTokenExpiresIn?: number
       sendResetPassword?: (i: {
@@ -125,6 +126,7 @@ describe('createBetterAuth', () => {
   it('fail-closed defaults: signup off, secure cookies, kit TTLs, org+magic plugins', () => {
     const send = vi.fn(async () => ({ ok: true, transport: 'log' }))
     const auth = factory({ emailPort: { send } })
+    expect(auth.options.emailAndPassword?.enabled).toBe(true)
     expect(auth.options.emailAndPassword?.disableSignUp).toBe(true)
     expect(auth.options.emailAndPassword?.resetPasswordTokenExpiresIn).toBe(
       RESET_PASSWORD_TOKEN_EXPIRES_IN_SEC,
@@ -538,6 +540,7 @@ describe('createBetterAuth construction', () => {
       trustedOrigins: ['http://localhost:5173'],
       allowLoopbackOrigins: true,
       oidcProvider: first.oidcProvider,
+      disablePasswordAuth: true,
     }
     const a = createBetterAuth(options) as BaAuth
     Object.assign(options, {
@@ -545,9 +548,12 @@ describe('createBetterAuth construction', () => {
       secret: `${SECRET}b`,
       baseURL: 'http://localhost:8788',
       oidcProvider: second.oidcProvider,
+      disablePasswordAuth: false,
     })
     first.oidcProvider.compose = second.compose
     const b = createBetterAuth(options) as BaAuth
+    expect(a.options.emailAndPassword?.enabled).toBe(false)
+    expect(b.options.emailAndPassword?.enabled).toBe(true)
     expect([a.options.secret, a.options.baseURL]).toEqual([SECRET, 'http://localhost:8787'])
     expect([b.options.secret, b.options.baseURL]).toEqual([`${SECRET}b`, 'http://localhost:8788'])
     expect(first.compose).toHaveBeenCalledExactlyOnceWith(expect.any(Function), databaseA)

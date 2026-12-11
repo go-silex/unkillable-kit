@@ -6,6 +6,7 @@ import { throttleBetterAuthRequest } from '../repos/ba-throttle'
 import type { KitRepoDb } from '../repos/db-type'
 import { clientIp } from '../repos/rate-limit'
 import { scrubBetterAuthServerError } from './ba-server-error'
+import { isDisabledPasswordRoute } from './password-routes'
 import { isPasswordSignInPath, normalizePasswordSignInResponse } from './sign-in-anti-enum'
 import { isEmailSignUpPath, normalizeEmailSignUpResponse } from './sign-up-anti-enum'
 
@@ -17,16 +18,24 @@ export type BetterAuthHandlerEnv = {
   }
 }
 
+function assertMountedRoute(auth: BetterAuthLike, pathname: string): void {
+  if (isBaOrganizationRoute(pathname)) {
+    throw AppError.notFound(
+      'Better Auth organization routes are off; use the kit organization APIs',
+    )
+  }
+  if (isDisabledPasswordRoute(auth, pathname)) {
+    throw AppError.notFound('Better Auth password routes are off')
+  }
+}
+
 /** Mount on /api/auth/* after binding the request-scoped database and Better Auth instance. */
 export function createBetterAuthHandler(): Handler<BetterAuthHandlerEnv> {
   return async (c) => {
     const auth = c.get('betterAuth')
     if (!auth) throw AppError.internal('Better Auth not initialized')
-    if (isBaOrganizationRoute(new URL(c.req.raw.url).pathname)) {
-      throw AppError.notFound(
-        'Better Auth organization routes are off; use the kit organization APIs',
-      )
-    }
+    const pathname = new URL(c.req.raw.url).pathname
+    assertMountedRoute(auth, pathname)
     const db = c.get('db')
     if (!db) throw AppError.internal('db not bound — withDb middleware required')
     const settle = await throttleBetterAuthRequest(db, {
@@ -46,8 +55,7 @@ export function createBetterAuthHandler(): Handler<BetterAuthHandlerEnv> {
     if (
       res.status === 409 &&
       c.req.raw.method === 'POST' &&
-      (isPasswordSignInPath(new URL(c.req.raw.url).pathname) ||
-        isEmailSignUpPath(new URL(c.req.raw.url).pathname))
+      (isPasswordSignInPath(pathname) || isEmailSignUpPath(pathname))
     ) {
       // Preflight can request restart before account handling. If a capsule
       // expires later, a successful credential check may already have written

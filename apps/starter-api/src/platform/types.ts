@@ -13,6 +13,7 @@ export type Env = {
   SESSION_COOKIE_NAME?: string
   CORS_ORIGINS?: string
   ALLOW_PUBLIC_SIGNUP?: string
+  DISABLE_PASSWORD_AUTH?: string
 }
 export type AppEnv = {
   Bindings: Env

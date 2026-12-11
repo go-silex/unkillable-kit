@@ -9,7 +9,11 @@ import { type BundleInputs, bundleWorker } from './root-gate-better-auth-build.t
 import { checkedMountedCookies, parseSetCookie } from './root-gate-better-auth-cookies.ts'
 import { isBetterAuthServerSpecifier } from './root-gate-better-auth-entries.ts'
 import { inspectStagedModules, inspectWranglerInputs } from './root-gate-better-auth-inventory.ts'
-import { proveAdmission, type StateQuery } from './root-gate-better-auth-state.ts'
+import {
+  passwordlessProof,
+  provePasswordRoutesAbsent,
+} from './root-gate-better-auth-passwordless.ts'
+import { protectedState, proveAdmission, type StateQuery } from './root-gate-better-auth-state.ts'
 import type { EnrolledWorkerTarget } from './root-gate-better-auth-worker'
 
 export type CredentialWrites = [sql: string, values: (string | number)[]][]
@@ -95,7 +99,12 @@ const fixtureOrigin = 'https://root-fixture.example.invalid'
 
 // Appended to the exact enrolled source in the disposable build. Only its original
 // return call is wrapped; any other factory consumer still uses ordinary resolution.
-function proofModule(probe: MountedProbe, challenge: string, wrapper: string) {
+function proofModule(
+  probe: MountedProbe,
+  challenge: string,
+  wrapper: string,
+  passwordless: boolean,
+) {
   return `
 import { resolveRequestSession as ${wrapper}_resolve } from ${JSON.stringify(probe.snapshotPath)}
 function ${wrapper}(factory) {
@@ -113,6 +122,11 @@ function ${wrapper}(factory) {
       return Array.from(digest, (byte) => byte.toString(16).padStart(2, '0')).join('')
     }
     auth.fetch = auth.handler = async (request) => {
+      ${
+        passwordless
+          ? passwordlessProof(challenge, probe.email, proofHeader, replayCookiesHeader) +
+            'return handle(request)'
+          : `
       if (request.method !== 'POST' || new URL(request.url).pathname !== '/api/auth/sign-in/email') return handle(request)
       // Replay only inside the disposable fixture, without signing in a second time.
       const replay = request.headers.get(${JSON.stringify(replayCookiesHeader)})
@@ -129,6 +143,8 @@ function ${wrapper}(factory) {
       proved.headers.set(${JSON.stringify(issuerCookiesHeader)}, encodeURIComponent(JSON.stringify(cookies)))
       proved.headers.set(${JSON.stringify(proofHeader)}, digest)
       return proved
+      `
+      }
     }
     return auth
   }
@@ -136,7 +152,7 @@ function ${wrapper}(factory) {
 `
 }
 
-function installBuildHook(probe: MountedProbe, challenge: string) {
+function installBuildHook(probe: MountedProbe, challenge: string, passwordless: boolean) {
   const composition = JSON.stringify(probe.composition)
   const wrapper = `__root_gate_issuer_${challenge.replaceAll('-', '')}`
   const { start, end, hash } = probe.factoryCallee
@@ -164,7 +180,7 @@ const plugin = {
       }
       const callee = source.slice(${start}, ${end})
       const contents = source.slice(0, ${start}) + '${wrapper}(' + callee + ')' +
-        source.slice(${end}) + ${JSON.stringify(proofModule(probe, challenge, wrapper))}
+        source.slice(${end}) + ${JSON.stringify(proofModule(probe, challenge, wrapper, passwordless))}
       const ext = extname(path)
       const loader = ext.endsWith('x') ? ext.slice(1) : ext.endsWith('ts') ? 'ts' : 'js'
       return { contents, loader, resolveDir: dirname(path) }
@@ -369,17 +385,34 @@ async function proveMountedIssuer(
   probe: MountedProbe,
   db: ProbeD1Database,
   challenge: string,
+  passwordless: boolean,
 ) {
+  if (passwordless) {
+    const sessions = await db.prepare('SELECT id FROM session LIMIT 1').all()
+    assert.equal(sessions.results.length, 0, 'passwordless fixture must start without a session')
+    await provePasswordRoutesAbsent(
+      (url, init) => worker.fetch(url, init),
+      fixtureOrigin,
+      fixtureClientOrigin,
+      probe.email,
+      probe.password,
+      () => protectedState(d1State(db)),
+      challenge,
+    )
+  }
   const signIn = (fixtureHeaders?: Record<string, string>) =>
-    worker.fetch(`${fixtureOrigin}/api/auth/sign-in/email`, {
-      method: 'POST',
+    worker.fetch(`${fixtureOrigin}/api/auth/${passwordless ? 'get-session' : 'sign-in/email'}`, {
+      method: passwordless ? 'GET' : 'POST',
       // Exercise the cross-origin HTTP path used by the Worker Apps.
       headers: {
         origin: fixtureClientOrigin,
         'content-type': 'application/json',
+        ...(passwordless ? { [proofHeader]: challenge } : {}),
         ...fixtureHeaders,
       },
-      body: JSON.stringify({ email: probe.email, password: probe.password, rememberMe: true }),
+      body: passwordless
+        ? undefined
+        : JSON.stringify({ email: probe.email, password: probe.password, rememberMe: true }),
     })
   const response = await signIn()
   if (!response.ok) {
@@ -460,20 +493,18 @@ async function proveLocalTarget(
     await proveNonIssuer(local, worker.config.name, config, probe, db)
   } else {
     assert.ok(db && challenge)
-    await proveMountedIssuer(worker, probe, db, challenge)
+    await proveMountedIssuer(
+      worker,
+      probe,
+      db,
+      challenge,
+      config.vars?.DISABLE_PASSWORD_AUTH === 'true',
+    )
   }
 }
 
-function readProbeConfig(
-  wrangler: Wrangler,
-  target: EnrolledWorkerTarget,
-  assets: string | undefined,
-) {
+function readProbeConfig(wrangler: Wrangler, target: EnrolledWorkerTarget) {
   const config = wrangler.unstable_readConfig({ config: target.config, env: target.env })
-  if (config.assets) {
-    assert.ok(assets, 'Root did not stage an empty assets directory')
-    config.assets = { ...config.assets, directory: assets }
-  }
   // Local development's upstream alias would replace the release URL and Host.
   if (target.nonIssuer && config.dev) config.dev = { ...config.dev, host: undefined }
   return config
@@ -482,6 +513,10 @@ function readProbeConfig(
 async function run(probe: MountedProbe) {
   const challenge = probe.target.nonIssuer ? undefined : crypto.randomUUID()
   const { target } = probe
+  const requireFromWrangler = createRequire(probe.wrangler)
+  const wrangler: Wrangler = requireFromWrangler(probe.wrangler)
+  const config = readProbeConfig(wrangler, target)
+  const passwordless = config.vars?.DISABLE_PASSWORD_AUTH === 'true'
   const { build, upload, emptyEnv, assets, inputs, outputs } = bundleWorker(
     process.execPath,
     probe.wrangler,
@@ -489,7 +524,7 @@ async function run(probe: MountedProbe) {
     target,
     probe.scratch,
     process.env.NODE_COMPILE_CACHE,
-    challenge && installBuildHook(probe, challenge),
+    challenge && installBuildHook(probe, challenge, passwordless),
   )
   assert.ok(inputs && outputs, 'An enrolled Worker requires a Wrangler release input graph')
   // An internal App import may retain the enrolled factory. Verify its resolution
@@ -505,9 +540,10 @@ async function run(probe: MountedProbe) {
   const extraIssuer = graphIssuer ?? stagedIssuer
   if (target.nonIssuer && extraIssuer)
     throw new Error(`Wrangler release includes an extra Better Auth issuer: ${extraIssuer}`)
-  const requireFromWrangler = createRequire(probe.wrangler)
-  const wrangler: Wrangler = requireFromWrangler(probe.wrangler)
-  const config = readProbeConfig(wrangler, target, assets)
+  if (config.assets) {
+    assert.ok(assets, 'Root did not stage an empty assets directory')
+    config.assets = { ...config.assets, directory: assets }
+  }
   const d1 = config.d1_databases.find(({ binding }) => binding === 'DB')
   if (!target.nonIssuer) assert.ok(d1, 'Release config does not declare the DB binding')
   const worker = await wrangler.unstable_startWorker({

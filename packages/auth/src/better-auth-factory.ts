@@ -15,10 +15,10 @@ import { drizzle } from 'drizzle-orm/d1'
 import {
   type AuthEmailOptions,
   assertEmailConfig,
+  createResetPasswordSender,
   MAGIC_LINK_EXPIRES_IN_SEC,
   RESET_PASSWORD_TOKEN_EXPIRES_IN_SEC,
   sendMagicLinkMail,
-  sendResetPasswordMail,
 } from './auth-email'
 import { BA_BASE_PATH } from './better-auth-base-path'
 import { assertAuthSecret, assertTrustedOrigins } from './better-auth-env'
@@ -41,6 +41,7 @@ import { type OidcProviderConfig, providerComposition } from './oidc/oidc-config
 import { registerLogoutD1 } from './oidc/oidc-logout-planning'
 import { createKitOrganizationPlugin } from './org-plugin'
 import { createSessionAccountGuard, InactiveSessionError } from './policy/better-auth-session-guard'
+import { disablePasswordRoutes, isDisabledPasswordRoute } from './policy/password-routes'
 import { keepRelativeRedirectsOnOrigin, redirectTargetPolicy } from './policy/redirect-targets'
 import { createSessionGeneration } from './policy/session-generation'
 import { isAccountActive } from './repos/account-state'
@@ -79,6 +80,8 @@ export type CreateBetterAuthOpts = {
    */
   useSecureCookies?: boolean
   allowPublicSignup?: boolean
+  /** Disable native password authentication routes. Default false. */
+  disablePasswordAuth?: boolean
   google?: GoogleSignInOptions
   /** Absolute trusted App login URL for Google errors when OAuth state cannot supply one. */
   googleErrorURL?: string
@@ -199,34 +202,19 @@ export function createBetterAuth(input: CreateBetterAuthOpts): KitBetterAuth {
       verification: { storeIdentifier: { hash: hashVerificationIdentifier } },
       ...googleOptions,
       emailAndPassword: {
-        enabled: true,
+        enabled: !opts.disablePasswordAuth,
         disableSignUp: !publicSignup,
         // Hosted MCP grants use the D1 generation trigger on the password write instead.
         revokeSessionsOnPasswordReset: true,
         resetPasswordTokenExpiresIn,
-        ...(emailPort && emailConfig
+        ...(!opts.disablePasswordAuth && emailPort && emailConfig
           ? {
-              sendResetPassword: async ({ user, url, token }) => {
-                const callback = new URL(url)
-                const redirectTo = callback.searchParams.get('callbackURL')
-                // Better Auth invokes this only for known accounts. Returning silently
-                // preserves its generic response when no redirect was supplied.
-                if (!redirectTo) return
-                callback.pathname = callback.pathname.slice(
-                  0,
-                  callback.pathname.lastIndexOf('/reset-password/'),
-                )
-                callback.search = ''
-                const resetUrl = new URL(redirectTo, callback)
-                resetUrl.searchParams.set('token', token)
-                await sendResetPasswordMail(emailPort, {
-                  email: user.email,
-                  url: resetUrl.href,
-                  emailConfig,
-                  expiresInSec: resetPasswordTokenExpiresIn,
-                  ...tokenHref,
-                })
-              },
+              sendResetPassword: createResetPasswordSender(
+                emailPort,
+                emailConfig,
+                tokenHref,
+                resetPasswordTokenExpiresIn,
+              ),
             }
           : {}),
       },
@@ -270,8 +258,15 @@ export function createBetterAuth(input: CreateBetterAuthOpts): KitBetterAuth {
       trustedOrigins,
     })
     const handle = keepRelativeRedirectsOnOrigin(createSafeHandler(instance.handler))
-    instance.fetch = instance.handler = (request) =>
-      provider.protectResponse?.(request, handle) ?? handle(request)
+    instance.fetch = instance.handler = (request) => {
+      if (
+        opts.disablePasswordAuth &&
+        isDisabledPasswordRoute(auth, new URL(request.url).pathname)
+      ) {
+        return Promise.resolve(new Response(null, { status: 404 }))
+      }
+      return provider.protectResponse?.(request, handle) ?? handle(request)
+    }
     instance.api.getSession = new Proxy(instance.api.getSession, {
       async apply(target, thisArg, args) {
         try {
@@ -294,5 +289,6 @@ export function createBetterAuth(input: CreateBetterAuthOpts): KitBetterAuth {
   })
   // Keyed by the returned handle: reading the issuer must not build the instance.
   recordSessionCookie(auth, sessionCookie, opts.secret)
+  if (opts.disablePasswordAuth) disablePasswordRoutes(auth)
   return auth
 }

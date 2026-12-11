@@ -1,5 +1,6 @@
 import { RESET_PASSWORD_TOKEN_EXPIRES_IN_SEC, resetPasswordIdentifier } from '@kit/auth/factory'
-import { baAccount, baVerification } from '@kit/auth/schema'
+import { baAccount, baSession, baUser, baVerification } from '@kit/auth/schema'
+import { countD1RoundTrips } from '@kit/db/testing'
 import { eq } from 'drizzle-orm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DEMO_EMAIL, DEMO_PASSWORD } from './services/auth'
@@ -187,6 +188,57 @@ describe('password reset (B3 S3)', () => {
       env,
     )
     await expectInvalidToken(reuse)
+  })
+
+  it('unmounts password routes without using an existing credential, reset link or session', async () => {
+    const { app, env, db } = await seedEnv()
+    const headers = { 'content-type': 'application/json', Origin: ORIGIN }
+    const post = (body: object, cookie?: string) => ({
+      method: 'POST',
+      headers: cookie ? { ...headers, cookie } : headers,
+      body: JSON.stringify(body),
+    })
+    const cookie = await loginCookie(app, env, DEMO_EMAIL, DEMO_PASSWORD, ORIGIN)
+    const mail = captureMail()
+    const redirectTo = `${ORIGIN}/reset-password`
+    const requestReset = post({ email: DEMO_EMAIL, redirectTo })
+    const issued = await app.request('/api/auth/request-password-reset', requestReset, env)
+    expect(issued.status).toBe(200)
+    const token = resetTokenFromLink(mail.link(DEMO_EMAIL, 'Reset link'))
+
+    const sessionBefore = await db.select().from(baSession)
+    const credentialsBefore = await db.select().from(baAccount)
+    const verificationBefore = await db.select().from(baVerification)
+    const passwordOff = { ...env, DISABLE_PASSWORD_AUTH: 'true' }
+    const query = new URLSearchParams({ callbackURL: redirectTo })
+    const newPassword = crypto.randomUUID()
+    const email = 'new-user@example.test'
+    const routes: [label: string, path: string, init: RequestInit][] = [
+      ['sign-in', 'sign-in/email', post({ email: DEMO_EMAIL, password: DEMO_PASSWORD })],
+      ['sign-up', 'sign-up/email', post({ email, password: newPassword, name: 'New User' })],
+      ['request reset', 'request-password-reset', requestReset],
+      ['reset callback', `reset-password/${token}?${query}`, { headers }],
+      ['reset', 'reset-password', post({ token, newPassword })],
+      ['change', 'change-password', post({ currentPassword: DEMO_PASSWORD, newPassword }, cookie)],
+    ]
+    for (const [label, path, init] of routes) {
+      const measured = countD1RoundTrips(env.DB)
+      const response = await app.request(`/api/auth/${path}`, init, {
+        ...passwordOff,
+        DB: measured.db,
+      })
+      expect(response.status, label).toBe(404)
+      expect(response.headers.has('set-cookie'), label).toBe(false)
+      measured.assertAtMost(label, 1)
+    }
+
+    expect(await db.select().from(baAccount)).toEqual(credentialsBefore)
+    expect(await db.select().from(baSession)).toEqual(sessionBefore)
+    expect(await db.select().from(baVerification)).toEqual(verificationBefore)
+    expect(await db.select().from(baUser).where(eq(baUser.email, email)).get()).toBeUndefined()
+    const me = await app.request('/api/me', { headers: { cookie, Origin: ORIGIN } }, passwordOff)
+    expect(me.status).toBe(200)
+    expect(await me.json()).toMatchObject({ subject: 'user_demo' })
   })
 
   it.each(['expired', 'unknown'] as const)('returns INVALID_TOKEN for %s tokens', async (kind) => {

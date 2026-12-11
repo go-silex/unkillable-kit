@@ -20,6 +20,7 @@ export function readCallOptions(input: CreateBetterAuthOpts): CreateBetterAuthOp
     cookieName: input.cookieName,
     useSecureCookies: input.useSecureCookies,
     allowPublicSignup: input.allowPublicSignup,
+    disablePasswordAuth: input.disablePasswordAuth,
     google: input.google,
     googleErrorURL: input.googleErrorURL,
     onFirstSession: input.onFirstSession,

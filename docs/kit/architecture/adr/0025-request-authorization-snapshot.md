@@ -228,6 +228,17 @@ delete an expired row or set a cookie. Better Auth upgrades still require indepe
 
 Include a custom logical cookie name that already starts with `__Secure-`, using what the App actually emits as the expected wire name. For expiration, deletion and disablement, prove the same cookie admitted before changing the fixture state.
 
+For each enrolled Wrangler issuer environment declaring `DISABLE_PASSWORD_AUTH = "true"`,
+Root requires 404 without a session cookie on the mounted password routes before attempting
+issuance. In the disposable Worker build only, the enrolled Kit factory issues the fixture
+User a real session through a native magic link delivered in memory. The Product need not
+offer magic links in its Deployment; Root does not change the password setting, insert a
+session row, sign a fixture cookie itself or call an external identity provider.
+The mounted cookie must retain issuer provenance, match the persisted session, survive the
+App's response unchanged and replay to the same identity and session through both readers.
+Environments without the declaration retain mounted password sign-in proof; the separate
+differential profiles still exercise the default configuration.
+
 ### D5 — One cutover, measured before and after
 
 The implementation removes `createKitRequireAuth`, `createRequireAuth`, `createOrgMiddleware`,
