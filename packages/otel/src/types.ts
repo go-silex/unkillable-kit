@@ -12,9 +12,19 @@ export const MAX_PURGE_LIMIT = 50_000
 /** Upper bound for stored token counters, so summary sums stay exact and cannot overflow. */
 export const MAX_TOKEN_COUNT = 1_000_000_000_000
 
-export type OtelMetricType = 'sum' | 'gauge' | 'histogram' | 'exponential_histogram' | 'summary'
+export const OTEL_METRIC_TYPES = [
+  'sum',
+  'gauge',
+  'histogram',
+  'exponential_histogram',
+  'summary',
+] as const
 
-export type OtelAggregationTemporality = 'delta' | 'cumulative'
+export type OtelMetricType = (typeof OTEL_METRIC_TYPES)[number]
+
+export const OTEL_AGGREGATION_TEMPORALITIES = ['delta', 'cumulative'] as const
+
+export type OtelAggregationTemporality = (typeof OTEL_AGGREGATION_TEMPORALITIES)[number]
 
 export interface OtelOrgSettings {
   orgId: string
