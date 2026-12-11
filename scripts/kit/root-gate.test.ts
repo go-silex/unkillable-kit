@@ -513,7 +513,8 @@ function coverageShardJoin(repo: string, env: NodeJS.ProcessEnv) {
         partitions,
       )
     for (const workspace of workspaces) writeShard(workspace)
-    const joinGate = (coverage = 'success', parts = 'success') =>
+    const partsResult = partitions.size ? 'success' : 'skipped'
+    const joinGate = (coverage = 'success', parts = partsResult) =>
       command(repo, env, process.execPath, [
         'run',
         'validate:full',
@@ -521,24 +522,35 @@ function coverageShardJoin(repo: string, env: NodeJS.ProcessEnv) {
         ...joinArgs(dir, 'success', coverage, parts),
       ])
     const partitioned = workspaces.find((ws) => partitions.has(ws))
-    assert.ok(partitioned, 'the bar must include a partitioned workspace')
-    const partitionPath = join(dir, `root-coverage-${partitioned.replace('/', '__')}.json`)
-    const partitionReceipt = readFileSync(partitionPath, 'utf8')
-    const altered = JSON.parse(partitionReceipt)
-    delete altered.partition
-    writeFileSync(partitionPath, JSON.stringify(altered))
-    assert.notEqual(joinGate().status, 0, 'single receipt must not authorize a partitioned App')
-    const wrongCount = partitions.get(partitioned) === 2 ? 3 : 2
-    altered.partition = { count: wrongCount, blobs: Array<string>(wrongCount).fill('a'.repeat(64)) }
-    writeFileSync(partitionPath, JSON.stringify(altered))
-    assert.notEqual(joinGate().status, 0, 'wrong partition count must fail')
-    writeFileSync(partitionPath, partitionReceipt)
+    const partitionPath = partitioned
+      ? join(dir, `root-coverage-${partitioned.replace('/', '__')}.json`)
+      : undefined
+    if (partitionPath && partitioned) {
+      const partitionReceipt = readFileSync(partitionPath, 'utf8')
+      const altered = JSON.parse(partitionReceipt)
+      delete altered.partition
+      writeFileSync(partitionPath, JSON.stringify(altered))
+      assert.notEqual(joinGate().status, 0, 'single receipt must not authorize a partitioned App')
+      const wrongCount = partitions.get(partitioned) === 2 ? 3 : 2
+      altered.partition = {
+        count: wrongCount,
+        blobs: Array<string>(wrongCount).fill('a'.repeat(64)),
+      }
+      writeFileSync(partitionPath, JSON.stringify(altered))
+      assert.notEqual(joinGate().status, 0, 'wrong partition count must fail')
+      writeFileSync(partitionPath, partitionReceipt)
+    }
     requireSuccess(joinGate())
-    for (const result of ['failure', 'cancelled', 'skipped', 'unknown']) {
+    if (!partitions.size) requireSuccess(joinGate('success', 'success'))
+    const rejectedParts = ['failure', 'cancelled', 'unknown']
+    if (partitions.size) rejectedParts.push('skipped')
+    for (const result of rejectedParts) {
       const noParts = joinGate('success', result)
       assert.notEqual(noParts.status, 0)
       assert.match(noParts.stderr, /coverage partitions producer did not succeed/)
-      const noCoverage = joinGate(result, 'success')
+    }
+    for (const result of ['failure', 'cancelled', 'skipped', 'unknown']) {
+      const noCoverage = joinGate(result)
       assert.notEqual(noCoverage.status, 0)
       assert.match(noCoverage.stderr, /coverage producer did not succeed/)
     }
@@ -558,26 +570,21 @@ function coverageShardJoin(repo: string, env: NodeJS.ProcessEnv) {
     const whole = mkdtempSync(join(tmpdir(), 'kit-whole-coverage-'))
     try {
       copyFileSync(join(dir, 'root-core.json'), join(whole, 'root-core.json'))
-      copyFileSync(partitionPath, join(whole, 'root-coverage.json'))
-      const skippedWhole = command(repo, env, process.execPath, [
-        'run',
-        'validate:full',
-        '--',
-        ...joinArgs(whole, 'success', 'success', 'skipped'),
-      ])
-      assert.notEqual(skippedWhole.status, 0)
-      assert.match(skippedWhole.stderr, /coverage partitions producer did not succeed/)
-      const result = command(repo, env, process.execPath, [
-        'run',
-        'validate:full',
-        '--',
-        ...joinArgs(whole),
-      ])
-      assert.notEqual(
-        result.status,
-        0,
-        'whole-coverage receipt must not bypass declared partitions',
-      )
+      copyFileSync(partitionPath ?? ordinaryPath, join(whole, 'root-coverage.json'))
+      const joinWhole = (parts: string) =>
+        command(repo, env, process.execPath, [
+          'run',
+          'validate:full',
+          '--',
+          ...joinArgs(whole, 'success', 'success', parts),
+        ])
+      if (partitions.size) {
+        const skippedWhole = joinWhole('skipped')
+        assert.notEqual(skippedWhole.status, 0)
+        assert.match(skippedWhole.stderr, /coverage partitions producer did not succeed/)
+      }
+      const result = joinWhole(partsResult)
+      assert.notEqual(result.status, 0, 'whole-coverage receipt must not authorize CI coverage')
       assert.match(result.stderr, /monolithic coverage receipt cannot authorize CI coverage/)
     } finally {
       rmSync(whole, { recursive: true, force: true })
@@ -2204,9 +2211,13 @@ function partitionVitest() {
       [...gateFlags, 'run', join(kitScripts, 'test-coverage.ts')],
     )
     requireSuccess(kit)
-    copyFileSync(
-      join(kitScripts, 'test-coverage.ts'),
+    const runnerSource = readFileSync(join(kitScripts, 'test-coverage.ts'), 'utf8')
+    writeFileSync(
       join(fixture, 'scripts/kit/test-coverage.ts'),
+      runnerSource.replace(
+        /^const COVERAGE_PARTITIONS: readonly string\[\] = \[\]$/m,
+        "const COVERAGE_PARTITIONS: readonly string[] = ['apps/example-api 2']",
+      ),
     )
     const pkgPath = join(fixture, 'package.json')
     const manifest = JSON.parse(readFileSync(pkgPath, 'utf8'))

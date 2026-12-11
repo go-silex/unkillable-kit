@@ -35,10 +35,10 @@ let passed = 0
 let failed = 0
 let nextTree = 0
 
-function test(name: string, run: () => void, suffix = ''): void {
+function test(name: string, run: () => void): void {
   try {
     run()
-    console.log(`  PASS: ${name}${suffix}`)
+    console.log(`  PASS: ${name}`)
     passed++
   } catch (error) {
     console.error(`  FAIL: ${name}`, error)
@@ -93,17 +93,13 @@ function check(
   marker?: string,
   overrides: NodeJS.ProcessEnv = { COVERAGE_LIST_ONLY: '1' },
 ): void {
-  test(
-    name,
-    () => {
-      const result = bun(tree, RUNNER, overrides)
-      assert.equal(result.status, code, `${result.stdout}\n${result.stderr}`)
-      if (expected !== undefined) assert.equal(result.stdout, `${expected}\n`)
-      if (marker !== undefined) assert.ok(result.stderr.includes(marker), result.stderr)
-      assert.equal(existsSync(join(tree, 'coverage')), false, 'listing must not touch coverage/')
-    },
-    ` (exit ${code})`,
-  )
+  test(`${name} (exit ${code})`, () => {
+    const result = bun(tree, RUNNER, overrides)
+    assert.equal(result.status, code, `${result.stdout}\n${result.stderr}`)
+    if (expected !== undefined) assert.equal(result.stdout, expected ? `${expected}\n` : '')
+    if (marker !== undefined) assert.ok(result.stderr.includes(marker), result.stderr)
+    assert.equal(existsSync(join(tree, 'coverage')), false, 'listing must not touch coverage/')
+  })
 }
 function run(): void {
   const kitOrder = output(bun(ROOT, RUNNER, { COVERAGE_LIST_KIT: '1' }))
@@ -214,12 +210,12 @@ function run(): void {
   check(tree, 'line without a tier is malformed', 1, undefined, 'malformed line')
 
   console.log('== coverage partitions ==')
+  const partsOnly = { COVERAGE_LIST_PARTS: '1' }
+  check(makeTree(), 'bare Kit can list no partitions', 0, '', undefined, partsOnly)
   tree = makeTree('apps/acme-api')
   put(tree, orderFile, 'high apps/acme-api')
   put(tree, partitionsFile, 'apps/acme-api 3')
-  check(tree, 'kit and product partitions', 0, 'apps/example-api 2\napps/acme-api 3', undefined, {
-    COVERAGE_LIST_PARTS: '1',
-  })
+  check(tree, 'Product partitions only', 0, 'apps/acme-api 3', undefined, partsOnly)
   for (const declaration of [
     'apps/acme-api',
     'apps/acme-api 1',
@@ -415,7 +411,7 @@ function run(): void {
     const listKit = bun(standalone, RUNNER, { ...isolated, COVERAGE_LIST_KIT: '1' })
     for (const [result, expected] of [
       [listOnly, `${liveOrder.join('\n')}\n`],
-      [listParts, 'apps/example-api 2\napps/acme-api 3\n'],
+      [listParts, 'apps/acme-api 3\n'],
       [listKit, `${kitOrder}\n`],
     ] as const) {
       assert.equal(result.status, 0, result.stderr)

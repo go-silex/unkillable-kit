@@ -25,7 +25,7 @@ import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs
 import { basename, join } from 'node:path'
 const rawArgs = process.argv.slice(2)
 const args = ['--no-install', '--no-env-file'].includes(rawArgs[0]) ? rawArgs.slice(1) : rawArgs
-const { FIXTURE, FAIL_AT, SIGNAL, E2E_API_URL, E2E_BASE_URL, E2E_FULL, VITE_API_URL, E2E_ARTIFACTS_DIR, CLOUDFLARE_ENV } = process.env
+const { FIXTURE, FAIL_AT, SIGNAL, E2E_API_URL, E2E_BASE_URL, E2E_FULL, VITE_API_URL, E2E_ARTIFACTS_DIR, CLOUDFLARE_ENV, NO_COLOR, FORCE_COLOR } = process.env
 const isWrangler = basename(process.argv[1]) === 'wrangler'
 const entry = args[0].endsWith('/scripts/seed-local.ts') ? 'scripts/seed-local.ts' : args[0]
 const task = isWrangler ? 'wrangler-' + entry : entry === 'vite' ? 'vite-' + args[1] : entry === 'run' ? args[1] : entry
@@ -33,7 +33,7 @@ if (isWrangler && ['.env', '.env.local'].some(file => existsSync(file) && readFi
   console.error('fixture selected the wrong Wrangler environment')
   process.exit(41)
 }
-appendFileSync(join(FIXTURE, 'calls'), JSON.stringify({ task, args, rawArgs, cwd: process.cwd(), E2E_API_URL, E2E_BASE_URL, E2E_FULL, VITE_API_URL, E2E_ARTIFACTS_DIR, CLOUDFLARE_ENV }) + '\\n')
+appendFileSync(join(FIXTURE, 'calls'), JSON.stringify({ task, args, rawArgs, cwd: process.cwd(), E2E_API_URL, E2E_BASE_URL, E2E_FULL, VITE_API_URL, E2E_ARTIFACTS_DIR, CLOUDFLARE_ENV, NO_COLOR, FORCE_COLOR }) + '\\n')
 if (task === FAIL_AT && task !== 'test:e2e:design-system') { console.error('fixture failure: ' + task); process.exit(23) }
 if (task === 'wrangler-dev' || task === 'vite-preview') {
   if (task === 'wrangler-dev') writeFileSync(join(FIXTURE, 'vars-seen'), readFileSync(args[args.indexOf('--env-file') + 1]))
@@ -46,7 +46,11 @@ if (task === 'wrangler-dev' || task === 'vite-preview') {
     while (!existsSync(join(FIXTURE, 'descendant-ready'))) await Bun.sleep(5)
   }
   writeFileSync(join(FIXTURE, task + '.pid'), String(process.pid))
-  console.log(task === 'wrangler-dev' ? 'Ready on http://127.0.0.1:' + port : 'Local: http://127.0.0.1:' + port)
+  const url = 'http://127.0.0.1:' + port
+  // Emit escapes even when the runner asks for plain logs.
+  console.log(task === 'wrangler-dev'
+    ? 'Ready on \\x1b]8;;' + url + '\\x07' + url + '\\x1b]8;;\\x1b\\\\'
+    : '  ➜  \\x1b[1mLocal\\x1b[22m:   \\x1b[36mhttp://127.0.0.1:\\x1b[1m' + port + '\\x1b[22m/\\x1b[39m')
   process.on('SIGTERM', async () => { server.stop(true); if (descendant) await descendant.exited; process.exit(0) })
 } else if (task === 'test:e2e:design-system') {
   writeFileSync(join(E2E_ARTIFACTS_DIR, 'trace.zip'), 'fixture trace')
@@ -66,6 +70,8 @@ interface Call {
   VITE_API_URL: string
   E2E_ARTIFACTS_DIR: string
   CLOUDFLARE_ENV?: string
+  NO_COLOR?: string
+  FORCE_COLOR?: string
 }
 
 async function reservePort() {
@@ -94,6 +100,10 @@ function assertEnvironment(calls: Call[], apiUrl: string, webUrl: string, artifa
     assert.equal(call.E2E_FULL, '1')
     assert.equal(call.E2E_ARTIFACTS_DIR, artifacts)
     assert.equal(call.CLOUDFLARE_ENV, undefined)
+    if (call.task === 'wrangler-dev' || call.task === 'vite-preview') {
+      assert.equal(call.NO_COLOR, '1')
+      assert.equal(call.FORCE_COLOR, undefined)
+    }
     if (['playwright-core', 'vite-build', 'vite-preview'].includes(call.task))
       assert.equal(call.rawArgs[0], '--no-install')
   }
@@ -208,6 +218,8 @@ async function scenario(
         FIXTURE: tree,
         FAIL_AT: failAt,
         SIGNAL: signal,
+        FORCE_COLOR: '1',
+        NO_COLOR: '',
         TMPDIR: tree,
         CHROME_PATH: '',
         E2E_API_PORT: String(apiSocket.port),
@@ -245,7 +257,7 @@ async function scenario(
 }
 
 const cases = [
-  ['success', '', '', false, false],
+  ['readiness with ANSI-formatted server output', '', '', false, false],
   ['base URL alone derives localhost API', '', '', false, false, 'web-localhost'],
   ['API URL alone derives localhost base', '', '', false, false, 'api-localhost'],
   ['conflicting loopback hosts refused', '', '', false, false, 'conflict'],

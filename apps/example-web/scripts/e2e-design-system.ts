@@ -3,7 +3,14 @@ import assert from 'node:assert/strict'
 import { mkdir, mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { type BrowserContext, chromium, type Page, type Response } from 'playwright-core'
+import {
+  type APIResponse,
+  type BrowserContext,
+  chromium,
+  type Page,
+  type Request,
+  type Response,
+} from 'playwright-core'
 import { matchesApiRequest, observeBrowserErrors } from './e2e-browser-errors'
 
 const BASE = process.env.E2E_BASE_URL ?? 'http://127.0.0.1:5173'
@@ -213,18 +220,47 @@ async function tasksAndLogout() {
     .waitFor({ state: 'visible' })
   console.log('  PASS: task creation, update and reload')
   await page.getByRole('button', { name: /team-owner@kit\.local/ }).click()
-  const [logout] = await Promise.all([
+  const [logout, loginProfile] = await Promise.all([
     page.waitForResponse((response) => browserApiResponse(response, '/api/auth/sign-out', 'POST')),
+    page.waitForResponse(
+      (response) =>
+        browserApiResponse(response, '/api/me', 'GET') &&
+        new URL(response.frame().url()).pathname === '/login',
+    ),
     page.getByRole('menuitem', { name: 'Sign out' }).click(),
   ])
   assert.equal(logout.status(), 200)
   await page.waitForURL(/\/login(?:\?|$)/)
+  // Do not tear down the sign-in document with its own profile request still in flight.
+  await loginProfile.finished()
+  const protectedUrl = `${BASE}/app/tasks`
+  const profileUrl = `${API}/api/me`
+  const protectedResponses = new WeakMap<Request, APIResponse>()
+  await page.route(profileUrl, async (route) => {
+    const request = route.request()
+    if (request.method() !== 'GET' || request.frame().url() !== protectedUrl) {
+      await route.continue()
+      return
+    }
+    // Keep the real response outside the document, then deliver it unchanged to the browser.
+    const upstream = await route.fetch({ maxRedirects: 0 })
+    protectedResponses.set(request, upstream)
+    await route.fulfill({ response: upstream })
+  })
   const [me] = await Promise.all([
-    page.waitForResponse((response) => browserApiResponse(response, '/api/me', 'GET')),
-    page.goto(`${BASE}/app/tasks`),
+    page.waitForResponse((response) => protectedResponses.has(response.request())),
+    page.goto(protectedUrl),
   ])
+  await page.unroute(profileUrl)
   assert.equal(me.status(), 401)
-  const body = await me.json()
+  const upstream = protectedResponses.get(me.request())
+  assert.ok(upstream)
+  // Playwright may supply missing CORS headers when fulfilling an intercepted request.
+  const webOrigin = new URL(BASE).origin
+  if (new URL(API).origin !== webOrigin) {
+    assert.equal(upstream.headers()['access-control-allow-origin'], webOrigin)
+  }
+  const body = await upstream.json()
   assert.equal(body.error.code, 'UNAUTHORIZED')
   assert.equal(typeof body.error.message, 'string')
   assert.equal(typeof body.requestId, 'string')

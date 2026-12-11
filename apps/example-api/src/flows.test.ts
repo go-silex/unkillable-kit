@@ -6,9 +6,9 @@ import {
   BOTH_ORGS,
   enableFlowsForOrgs,
   expectError,
+  flowSessionCookie,
   freshApp,
   insertTeamPlanAndRun,
-  login,
   MEMBER_EMAIL,
   ORG_ACME,
   ORG_TEAM,
@@ -17,7 +17,7 @@ import {
   STAFF_EMAIL,
   SUPER_EMAIL,
   seedFlowsApp,
-} from './test/flows-fixture'
+} from './test/flows-fixture.test-support'
 
 describe('flows admin API (V1 gates + GET)', () => {
   it('GET /api/flows/plans is 401 without cookie', async () => {
@@ -34,7 +34,7 @@ describe('flows admin API (V1 gates + GET)', () => {
 
   it('GET /api/flows/plans is 400 when session is missing X-Org-Id', async () => {
     const { app, env } = await seedFlowsApp()
-    const cookie = await login(app, env, STAFF_EMAIL)
+    const cookie = await flowSessionCookie(env, STAFF_EMAIL)
     const res = await app.request(
       '/api/flows/plans',
       {
@@ -74,7 +74,7 @@ describe('flows admin API (V1 gates + GET)', () => {
 
   it('GET /api/flows/plans is 404 when flows module is off', async () => {
     const { app, env } = await seedFlowsApp()
-    const cookie = await login(app, env, STAFF_EMAIL)
+    const cookie = await flowSessionCookie(env, STAFF_EMAIL)
     const res = await app.request(
       '/api/flows/plans',
       { headers: sessionHeaders(cookie, ORG_ACME) },
@@ -92,7 +92,7 @@ describe('flows admin API (V1 gates + GET)', () => {
 
   it('GET /api/flows/runs is 404 when flows module is off', async () => {
     const { app, env } = await seedFlowsApp()
-    const cookie = await login(app, env, STAFF_EMAIL)
+    const cookie = await flowSessionCookie(env, STAFF_EMAIL)
     const res = await app.request(
       '/api/flows/runs',
       { headers: sessionHeaders(cookie, ORG_ACME) },
@@ -107,7 +107,7 @@ describe('flows admin API (V1 gates + GET)', () => {
   it('GET /api/flows/plans returns empty list after enableFlows', async () => {
     const { app, env, db } = await seedFlowsApp()
     await enableFlowsForOrgs(db, BOTH_ORGS)
-    const cookie = await login(app, env, STAFF_EMAIL)
+    const cookie = await flowSessionCookie(env, STAFF_EMAIL)
     const res = await app.request(
       '/api/flows/plans',
       { headers: sessionHeaders(cookie, ORG_ACME) },
@@ -122,7 +122,7 @@ describe('flows admin API (V1 gates + GET)', () => {
   it('GET /api/flows/runs returns empty list after enableFlows', async () => {
     const { app, env, db } = await seedFlowsApp()
     await enableFlowsForOrgs(db, BOTH_ORGS)
-    const cookie = await login(app, env, STAFF_EMAIL)
+    const cookie = await flowSessionCookie(env, STAFF_EMAIL)
     const res = await app.request(
       '/api/flows/runs',
       { headers: sessionHeaders(cookie, ORG_ACME) },
@@ -140,7 +140,7 @@ describe('flows admin API (V1 gates + GET)', () => {
     const stolenPlanId = 'plan_stolen_team'
     const stolenRunId = 'run_stolen_team'
     await insertTeamPlanAndRun(db, { planId: stolenPlanId, runId: stolenRunId })
-    const teamCookie = await login(app, env, MEMBER_EMAIL)
+    const teamCookie = await flowSessionCookie(env, MEMBER_EMAIL)
     const teamHeaders = sessionHeaders(teamCookie, ORG_TEAM)
     const teamPlans = await app.request('/api/flows/plans', { headers: teamHeaders }, env)
     expect(teamPlans.status).toBe(200)
@@ -153,7 +153,7 @@ describe('flows admin API (V1 gates + GET)', () => {
     const teamRunIds = ((await teamRuns.json()) as { runs: { id: string }[] }).runs.map((r) => r.id)
     expect(teamRunIds).toContain(stolenRunId)
 
-    const cookie = await login(app, env, STAFF_EMAIL)
+    const cookie = await flowSessionCookie(env, STAFF_EMAIL)
     const headers = sessionHeaders(cookie, ORG_ACME)
     const acmePlans = await app.request('/api/flows/plans', { headers }, env)
     expect(acmePlans.status).toBe(200)
@@ -194,7 +194,7 @@ describe('flows admin API (V1 gates + GET)', () => {
   it('GET unknown plan/run id on enabled org_acme is 404', async () => {
     const { app, env, db } = await seedFlowsApp()
     await enableFlowsForOrgs(db, BOTH_ORGS)
-    const cookie = await login(app, env, STAFF_EMAIL)
+    const cookie = await flowSessionCookie(env, STAFF_EMAIL)
     const headers = sessionHeaders(cookie, ORG_ACME)
     const plan = await app.request('/api/flows/plans/plan_unknown', { headers }, env)
     await expectError(plan, 404, 'NOT_FOUND')
@@ -205,7 +205,7 @@ describe('flows admin API (V1 gates + GET)', () => {
   it('GET /api/flows/plans is 403 for seed member on org_acme', async () => {
     const { app, env, db } = await seedFlowsApp()
     await enableFlowsForOrgs(db, BOTH_ORGS)
-    const cookie = await login(app, env, MEMBER_EMAIL)
+    const cookie = await flowSessionCookie(env, MEMBER_EMAIL)
     const res = await app.request(
       '/api/flows/plans',
       { headers: sessionHeaders(cookie, ORG_ACME) },
@@ -219,7 +219,7 @@ describe('V2 publish + enable', () => {
   it('POST /api/flows/plans as staff after enableFlows returns 201 invoke-only plan', async () => {
     const { app, env, db } = await seedFlowsApp()
     await enableFlowsForOrgs(db, BOTH_ORGS)
-    const cookie = await login(app, env, STAFF_EMAIL)
+    const cookie = await flowSessionCookie(env, STAFF_EMAIL)
     const res = await app.request(
       '/api/flows/plans',
       {
@@ -255,7 +255,7 @@ describe('V0 custom write non-admin (operator)', () => {
   it('POST/PATCH/run is 403 for operator with flows=write (not owner/admin)', async () => {
     const { app, env, db } = await seedFlowsApp()
     await enableFlowsForOrgs(db, BOTH_ORGS)
-    const staffCookie = await login(app, env, STAFF_EMAIL)
+    const staffCookie = await flowSessionCookie(env, STAFF_EMAIL)
     const staffHeaders = sessionHeaders(staffCookie, ORG_ACME)
     await provisionOperatorWriteOnAcmeOverHttp(app, env, db, staffCookie)
 
@@ -271,7 +271,7 @@ describe('V0 custom write non-admin (operator)', () => {
     expect(published.status).toBe(201)
     const planId = ((await published.json()) as { plan: { id: string } }).plan.id
 
-    const cookie = await login(app, env, MEMBER_EMAIL)
+    const cookie = await flowSessionCookie(env, MEMBER_EMAIL)
     const headers = sessionHeaders(cookie, ORG_ACME)
 
     const list = await app.request('/api/flows/plans', { headers }, env)
@@ -308,7 +308,7 @@ describe('V0 super_admin without membership', () => {
   it('GET /api/flows/plans is 404 for super_admin not in org', async () => {
     const { app, env, db } = await seedFlowsApp()
     await enableFlowsForOrgs(db, BOTH_ORGS)
-    const cookie = await login(app, env, SUPER_EMAIL)
+    const cookie = await flowSessionCookie(env, SUPER_EMAIL)
     const res = await app.request(
       '/api/flows/plans',
       { headers: sessionHeaders(cookie, ORG_ACME) },

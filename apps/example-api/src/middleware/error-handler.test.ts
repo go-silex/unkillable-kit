@@ -4,8 +4,9 @@ import { DrizzleQueryError } from 'drizzle-orm/errors'
 import { Hono } from 'hono'
 import { HTTPException } from 'hono/http-exception'
 import { describe, expect, it, vi } from 'vitest'
-import { DEMO_EMAIL, DEMO_PASSWORD } from '../seed/demo-data'
-import { createSeededDemoApi, loginCookie } from '../test/api-fixture'
+import { DEMO_EMAIL } from '../seed/demo-data'
+import { createSeededDemoApi } from '../test/api-fixture'
+import { businessSessionCookie } from '../test/business-session.test-support'
 import type { AppEnv } from '../types'
 import { mapHttpException, mapStorageError, onError } from './error-handler'
 import { requestIdMiddleware } from './request-id'
@@ -14,7 +15,7 @@ const ORIGIN = 'http://localhost:5173'
 
 async function loginDemo() {
   const { app, env } = await createSeededDemoApi({ seed: { notes: true, environment: 'test' } })
-  const cookie = await loginCookie(app, env, DEMO_EMAIL, DEMO_PASSWORD, ORIGIN)
+  const cookie = await businessSessionCookie(env, DEMO_EMAIL)
   return { app, env, cookie }
 }
 

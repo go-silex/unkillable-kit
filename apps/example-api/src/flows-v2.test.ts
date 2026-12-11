@@ -7,12 +7,12 @@ import {
   BOTH_ORGS,
   enableFlowsForOrgs,
   expectError,
-  login,
+  flowSessionCookie,
   MEMBER_EMAIL,
   ORG_ACME,
   STAFF_EMAIL,
   seedFlowsApp,
-} from './test/flows-fixture'
+} from './test/flows-fixture.test-support'
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -30,7 +30,7 @@ describe('publish and check validation', () => {
       it(`POST ${route} with ${payload.name} is 400 VALIDATION_ERROR`, async () => {
         const { app, env, db } = await seedFlowsApp()
         await enableFlowsForOrgs(db, BOTH_ORGS)
-        const cookie = await login(app, env, STAFF_EMAIL)
+        const cookie = await flowSessionCookie(env, STAFF_EMAIL)
         const res = await app.request(
           route,
           {
@@ -50,7 +50,7 @@ describe('V2 publish + enable', () => {
   it('POST /api/flows/plans with net tool is 400 checkPlan issues', async () => {
     const { app, env, db } = await seedFlowsApp()
     await enableFlowsForOrgs(db, BOTH_ORGS)
-    const cookie = await login(app, env, STAFF_EMAIL)
+    const cookie = await flowSessionCookie(env, STAFF_EMAIL)
     const yaml = `flows: v0
 plan:
   id: net-only
@@ -83,7 +83,7 @@ tasks:
   it('POST /api/flows/plans with plan_key unique_plan and a non-unique D1 error is 500', async () => {
     const { app, env, db } = await seedFlowsApp()
     await enableFlowsForOrgs(db, BOTH_ORGS)
-    const cookie = await login(app, env, STAFF_EMAIL)
+    const cookie = await flowSessionCookie(env, STAFF_EMAIL)
     vi.spyOn(flowsRepo, 'insertPlanVersionIfNewBytes').mockRejectedValue(
       Object.assign(new Error('Failed query: insert into flow_plans\nparams: unique_plan'), {
         params: ['unique_plan'],
@@ -110,7 +110,7 @@ tasks:
   it('POST /api/flows/plans identical YAML is 200 with the same id', async () => {
     const { app, env, db } = await seedFlowsApp()
     await enableFlowsForOrgs(db, BOTH_ORGS)
-    const cookie = await login(app, env, STAFF_EMAIL)
+    const cookie = await flowSessionCookie(env, STAFF_EMAIL)
     const headers = sessionHeaders(cookie, ORG_ACME)
     const body = JSON.stringify({ yaml: INVOKE_ONLY_PLAN_YAML })
     const first = await app.request('/api/flows/plans', { method: 'POST', headers, body }, env)
@@ -126,7 +126,7 @@ tasks:
   it('POST /api/flows/plans different bytes after the first publish is 201 version 2', async () => {
     const { app, env, db } = await seedFlowsApp()
     await enableFlowsForOrgs(db, BOTH_ORGS)
-    const cookie = await login(app, env, STAFF_EMAIL)
+    const cookie = await flowSessionCookie(env, STAFF_EMAIL)
     const headers = sessionHeaders(cookie, ORG_ACME)
     const yamlA = INVOKE_ONLY_PLAN_YAML.replace('id: echo-only', 'id: unique_plan')
     const yamlB = yamlA.replace('text: hello-flows', 'text: other')
@@ -149,7 +149,7 @@ tasks:
   it('PATCH /api/flows/plans/:planId enabled false then GET shows enabled false', async () => {
     const { app, env, db } = await seedFlowsApp()
     await enableFlowsForOrgs(db, BOTH_ORGS)
-    const cookie = await login(app, env, STAFF_EMAIL)
+    const cookie = await flowSessionCookie(env, STAFF_EMAIL)
     const headers = sessionHeaders(cookie, ORG_ACME)
     const created = await app.request(
       '/api/flows/plans',
@@ -197,7 +197,7 @@ tasks:
   it('POST /api/flows/plans is 403 for seed member on org_acme', async () => {
     const { app, env, db } = await seedFlowsApp()
     await enableFlowsForOrgs(db, BOTH_ORGS)
-    const cookie = await login(app, env, MEMBER_EMAIL)
+    const cookie = await flowSessionCookie(env, MEMBER_EMAIL)
     const res = await app.request(
       '/api/flows/plans',
       {
@@ -217,7 +217,7 @@ describe('V2 plan check', () => {
   it('POST /api/flows/plans/check with invoke-only yaml is 200 and does not insert', async () => {
     const { app, env, db } = await seedFlowsApp()
     await enableFlowsForOrgs(db, BOTH_ORGS)
-    const cookie = await login(app, env, STAFF_EMAIL)
+    const cookie = await flowSessionCookie(env, STAFF_EMAIL)
     const headers = sessionHeaders(cookie, ORG_ACME)
     const res = await app.request(
       '/api/flows/plans/check',
@@ -242,7 +242,7 @@ describe('V2 plan check', () => {
   it('POST /api/flows/plans/check after createPlan is 200 not 409', async () => {
     const { app, env, db } = await seedFlowsApp()
     await enableFlowsForOrgs(db, BOTH_ORGS)
-    const cookie = await login(app, env, STAFF_EMAIL)
+    const cookie = await flowSessionCookie(env, STAFF_EMAIL)
     const headers = sessionHeaders(cookie, ORG_ACME)
     const body = JSON.stringify({ yaml: INVOKE_ONLY_PLAN_YAML })
     const created = await app.request('/api/flows/plans', { method: 'POST', headers, body }, env)
@@ -256,7 +256,7 @@ describe('V2 plan check', () => {
   it('POST /api/flows/plans/check with net tool is 400 checkPlan issues', async () => {
     const { app, env, db } = await seedFlowsApp()
     await enableFlowsForOrgs(db, BOTH_ORGS)
-    const cookie = await login(app, env, STAFF_EMAIL)
+    const cookie = await flowSessionCookie(env, STAFF_EMAIL)
     const yaml = `flows: v0
 plan:
   id: net-only
@@ -309,7 +309,7 @@ tasks:
   it('POST /api/flows/plans/check is 403 for seed member on org_acme', async () => {
     const { app, env, db } = await seedFlowsApp()
     await enableFlowsForOrgs(db, BOTH_ORGS)
-    const cookie = await login(app, env, MEMBER_EMAIL)
+    const cookie = await flowSessionCookie(env, MEMBER_EMAIL)
     const res = await app.request(
       '/api/flows/plans/check',
       {

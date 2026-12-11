@@ -3,7 +3,7 @@ import { expect, it, vi } from 'vitest'
 import { requireSession } from '../middleware/require-session'
 import { mintApiKey } from '../services/auth'
 import { bearerHeaders, sessionHeaders } from '../test/api-fixture'
-import { createRouteFixture } from '../test/d1-route-fixture'
+import { createRouteFixture } from '../test/d1-route-fixture.test-support'
 
 const { mediaKey } = vi.hoisted(() => ({ mediaKey: `${'a'.repeat(64)}.gif` }))
 const mediaPath = `/api/changelog/media/${mediaKey}`

@@ -5,7 +5,7 @@ import { readKitSchemaSql } from '@kit/db/kit-schema'
 import { build } from 'esbuild'
 import { createLocalJWKSet, type JSONWebKeySet, jwtVerify } from 'jose'
 import { Miniflare, Response as MiniflareResponse } from 'miniflare'
-import { expect, it } from 'vitest'
+import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest'
 import { unstable_splitSqlQuery } from 'wrangler'
 import { cookies, oidcMigrations, pkceFields } from './oidc-test.fixture'
 
@@ -19,17 +19,63 @@ type Client = { client_id: string; client_secret: string }
 type OutboundRequest = Pick<Request, 'url' | 'method' | 'text'>
 const root = dirname(fileURLToPath(import.meta.url))
 
-async function withWorker(
-  oidc: boolean,
-  run: (worker: Miniflare) => Promise<void>,
-  {
-    onOutbound,
-    secondary = false,
-  }: {
-    onOutbound?: (request: OutboundRequest) => Promise<void>
-    secondary?: boolean
-  } = {},
-) {
+let miniflare: Miniflare | undefined
+let workers: { enabled: Worker; disabled: Worker }
+let onOutbound: ((request: OutboundRequest) => Promise<void>) | undefined
+let dirty: Worker | undefined
+
+async function createMode(runtime: Miniflare, name: string, oidc: boolean) {
+  const fetcher = await runtime.getWorker(name)
+  const databases = [
+    await runtime.getD1Database('DB', name),
+    await runtime.getD1Database('DB_SECONDARY', name),
+  ]
+  for (const migration of oidcMigrations(oidc)) {
+    const statements = unstable_splitSqlQuery(readKitSchemaSql(migration))
+    for (const db of databases) await db.batch(statements.map((sql) => db.prepare(sql)))
+  }
+
+  const db = databases[0]
+  const tables = await db
+    .prepare(
+      "SELECT name FROM sqlite_schema WHERE type = 'table' AND substr(name, 1, 7) != 'sqlite_' AND substr(name, 1, 4) != '_cf_'",
+    )
+    .all<{ name: string }>()
+  const names = new Set(tables.results.map(({ name }) => name))
+  const ordered: string[] = []
+  const visited = new Set<string>()
+  const visiting = new Set<string>()
+  const quote = (table: string) => '"' + table.replaceAll('"', '""') + '"'
+  async function visit(table: string): Promise<void> {
+    if (visited.has(table)) return
+    if (visiting.has(table)) throw new Error('Cyclic foreign keys involving ' + table)
+    visiting.add(table)
+    const keys = await db
+      .prepare('PRAGMA foreign_key_list(' + quote(table) + ')')
+      .all<{ table: string }>()
+    for (const key of keys.results) {
+      if (key.table !== table && names.has(key.table)) await visit(key.table)
+    }
+    visiting.delete(table)
+    visited.add(table)
+    ordered.push(table)
+  }
+  for (const table of names) await visit(table)
+  const deletes = ordered.reverse().map((table) => 'DELETE FROM ' + quote(table))
+  const reset = databases.map((database) => ({
+    database,
+    statements: deletes.map((sql) => database.prepare(sql)),
+  }))
+  return {
+    dispatchFetch: fetcher.fetch.bind(fetcher),
+    getD1Database: (binding: string) => runtime.getD1Database(binding, name),
+    reset,
+  }
+}
+
+type Worker = Awaited<ReturnType<typeof createMode>>
+
+beforeAll(async () => {
   const bundle = await build({
     entryPoints: [fileURLToPath(new URL('./oidc-worker.fixture.ts', import.meta.url))],
     bundle: true,
@@ -39,55 +85,86 @@ async function withWorker(
     conditions: ['workerd', 'worker', 'browser'],
     external: ['node:*'],
   })
-  const name = 'oidc-worker-test'
-  const miniflare = new Miniflare({
-    workers: [
-      {
-        config: {
-          name,
-          compatibilityDate: '2026-07-01',
-          compatibilityFlags: ['nodejs_compat'],
-          env: {
-            OIDC_ENABLED: { type: 'json', value: oidc },
-            DB: { type: 'd1', name, id: '00000000-0000-0000-0000-000000000001' },
-            DB_SECONDARY: {
-              type: 'd1',
-              name: `${name}-secondary`,
-              id: '00000000-0000-0000-0000-000000000002',
-            },
-          },
-          manifest: {
-            mainModule: 'worker.mjs',
-            modulesRoot: root,
-            modules: { 'worker.mjs': { type: 'esm', contents: bundle.outputFiles[0].text } },
+  const modes = [
+    { name: 'oidc-enabled', oidc: true, primary: '1', secondary: '2' },
+    { name: 'oidc-disabled', oidc: false, primary: '3', secondary: '4' },
+  ]
+  const runtime = new Miniflare({
+    workers: modes.map(({ name, oidc, primary, secondary }) => ({
+      config: {
+        name,
+        compatibilityDate: '2026-07-01',
+        compatibilityFlags: ['nodejs_compat'],
+        // Permit the fixture origin through Miniflare's internal service-binding proxy.
+        triggers: oidc ? [{ type: 'fetch' as const, pattern: 'auth.example.test/*' }] : [],
+        env: {
+          OIDC_ENABLED: { type: 'json' as const, value: oidc },
+          DB: { type: 'd1' as const, name, id: '00000000-0000-0000-0000-00000000000' + primary },
+          DB_SECONDARY: {
+            type: 'd1' as const,
+            name: name + '-secondary',
+            id: '00000000-0000-0000-0000-00000000000' + secondary,
           },
         },
-        dev: {
-          outboundService: {
-            type: 'fetcher',
-            handler: async (request) => {
-              await onOutbound?.(request)
-              return new MiniflareResponse(null, { status: 200 })
-            },
+        manifest: {
+          mainModule: 'worker.mjs',
+          modulesRoot: root,
+          modules: { 'worker.mjs': { type: 'esm' as const, contents: bundle.outputFiles[0].text } },
+        },
+      },
+      dev: {
+        outboundService: {
+          type: 'fetcher' as const,
+          handler: async (request: OutboundRequest) => {
+            await onOutbound?.(request)
+            return new MiniflareResponse(null, { status: 200 })
           },
         },
       },
-    ],
+    })),
   })
   try {
-    const databases = [await miniflare.getD1Database('DB')]
-    if (secondary) databases.push(await miniflare.getD1Database('DB_SECONDARY'))
-    for (const migration of oidcMigrations(oidc)) {
-      const statements = unstable_splitSqlQuery(readKitSchemaSql(migration))
-      for (const db of databases) await db.batch(statements.map((sql) => db.prepare(sql)))
+    workers = {
+      enabled: await createMode(runtime, modes[0].name, true),
+      disabled: await createMode(runtime, modes[1].name, false),
     }
-    await run(miniflare)
+    miniflare = runtime
+  } catch (error) {
+    await runtime.dispose()
+    throw error
+  }
+}, 30_000)
+
+afterAll(async () => {
+  if (miniflare) await miniflare.dispose()
+})
+
+beforeEach(async () => {
+  if (!dirty) return
+  for (const { database, statements } of dirty.reset) {
+    if (statements.length) await database.batch(statements)
+  }
+  dirty = undefined
+}, 30_000)
+
+async function withWorker(
+  oidc: boolean,
+  run: (worker: Worker) => Promise<void>,
+  options: {
+    onOutbound?: (request: OutboundRequest) => Promise<void>
+  } = {},
+) {
+  const worker = oidc ? workers.enabled : workers.disabled
+  dirty = worker
+  onOutbound = options.onOutbound
+  try {
+    await run(worker)
   } finally {
-    await miniflare.dispose()
+    onOutbound = undefined
   }
 }
 
-function postJson(worker: Miniflare, path: string, body: object) {
+function postJson(worker: Worker, path: string, body: object) {
   return worker.dispatchFetch(`${ISSUER}/${path}`, {
     method: 'POST',
     redirect: 'manual',
@@ -102,14 +179,14 @@ function sessionCookie(response: MiniflareResponse) {
   return cookie
 }
 
-async function signup(worker: Miniflare) {
+async function signup(worker: Worker) {
   const response = await postJson(worker, 'sign-up/email', { name: 'Example User', ...CREDENTIALS })
   expect(response.status).toBe(200)
   const { user } = (await response.json()) as { user: { id: string } }
   return { user, cookie: sessionCookie(response) }
 }
 
-async function register(worker: Miniflare, cookie: string, headers?: Record<string, string>) {
+async function register(worker: Worker, cookie: string, headers?: Record<string, string>) {
   const response = await worker.dispatchFetch(`${ORIGIN}/__test/register`, {
     headers: { cookie, ...headers },
   })
@@ -120,7 +197,7 @@ async function register(worker: Miniflare, cookie: string, headers?: Record<stri
 }
 
 async function authorize(
-  worker: Miniflare,
+  worker: Worker,
   clientId: string,
   cookie: string,
   freshness?: { prompt: 'login' } | { max_age: string },
@@ -154,7 +231,7 @@ async function continuation(response: MiniflareResponse) {
   return new URL(body.url, ORIGIN)
 }
 
-async function exchangeCode(worker: Miniflare, client: Client, callback: URL) {
+async function exchangeCode(worker: Worker, client: Client, callback: URL) {
   expect(`${callback.origin}${callback.pathname}`).toBe(REDIRECT)
   expect(callback.searchParams.get('state')).toBe('worker-test-state')
   const code = callback.searchParams.get('code')
@@ -316,81 +393,75 @@ it('creates ordinary signup and password sessions on Workers with only base auth
 }, 30_000)
 
 it('uses only the selected D1 binding’s authentication evidence for identical password sessions', async () => {
-  await withWorker(
-    true,
-    async (worker) => {
-      const primary = await worker.getD1Database('DB')
-      const secondary = await worker.getD1Database('DB_SECONDARY')
-      const onSecondary = { 'x-test-database': 'secondary' }
+  await withWorker(true, async (worker) => {
+    const primary = await worker.getD1Database('DB')
+    const secondary = await worker.getD1Database('DB_SECONDARY')
+    const onSecondary = { 'x-test-database': 'secondary' }
 
-      const { user } = await signup(worker)
-      const signedIn = await postJson(worker, 'sign-in/email', CREDENTIALS)
-      expect(signedIn.status).toBe(200)
-      const cookie = sessionCookie(signedIn)
-      const client = await register(worker, cookie)
+    const { user } = await signup(worker)
+    const signedIn = await postJson(worker, 'sign-in/email', CREDENTIALS)
+    expect(signedIn.status).toBe(200)
+    const cookie = sessionCookie(signedIn)
+    const client = await register(worker, cookie)
 
-      // Give the same signed cookie the same user and session identity in both databases.
-      // Only the primary binding saw the password sign-in and has its proof.
-      const [userRow] = await primary
-        .prepare(
-          'SELECT id, name, email, email_verified, created_at, updated_at, credential_generation FROM user WHERE id = ?',
-        )
-        .bind(user.id)
-        .raw()
-      const [sessionRow] = await primary
-        .prepare(
-          `SELECT s.id, s.user_id, s.token, s.created_at, s.updated_at, s.expires_at, s.credential_generation
+    // Give the same signed cookie the same user and session identity in both databases.
+    // Only the primary binding saw the password sign-in and has its proof.
+    const [userRow] = await primary
+      .prepare(
+        'SELECT id, name, email, email_verified, created_at, updated_at, credential_generation FROM user WHERE id = ?',
+      )
+      .bind(user.id)
+      .raw()
+    const [sessionRow] = await primary
+      .prepare(
+        `SELECT s.id, s.user_id, s.token, s.created_at, s.updated_at, s.expires_at, s.credential_generation
          FROM session s JOIN oidc_session_authentication p ON p.session_id = s.id
          WHERE s.user_id = ?`,
-        )
-        .bind(user.id)
-        .raw()
-      if (!(userRow && sessionRow)) throw new Error('Missing user or password session')
-      await secondary.batch([
-        secondary
-          .prepare(
-            'INSERT INTO user (id, name, email, email_verified, created_at, updated_at, credential_generation) VALUES (?, ?, ?, ?, ?, ?, ?)',
-          )
-          .bind(...userRow),
-        secondary
-          .prepare(
-            'INSERT INTO session (id, user_id, token, created_at, updated_at, expires_at, credential_generation) VALUES (?, ?, ?, ?, ?, ?, ?)',
-          )
-          .bind(...sessionRow),
-      ])
-      expect(
-        await secondary.prepare('SELECT session_id FROM oidc_session_authentication').first(),
-      ).toBeNull()
-
-      const secondaryClient = await register(worker, cookie, onSecondary)
-      // Keep the authorization request identical; the client secret is not used on this endpoint.
-      await secondary
-        .prepare('UPDATE oauth_client SET client_id = ? WHERE client_id = ?')
-        .bind(client.client_id, secondaryClient.client_id)
-        .run()
-
-      for (const headers of [undefined, onSecondary]) {
-        const ordinary = await continuation(
-          await authorize(worker, client.client_id, cookie, undefined, headers),
-        )
-        expect(`${ordinary.origin}${ordinary.pathname}`).toBe(REDIRECT)
-        expect(ordinary.searchParams.get('code')).toBeTruthy()
-      }
-
-      const freshness = { max_age: '60' }
-      const proven = await continuation(
-        await authorize(worker, client.client_id, cookie, freshness),
       )
-      expect(`${proven.origin}${proven.pathname}`).toBe(REDIRECT)
-      expect(proven.searchParams.get('code')).toBeTruthy()
+      .bind(user.id)
+      .raw()
+    if (!(userRow && sessionRow)) throw new Error('Missing user or password session')
+    await secondary.batch([
+      secondary
+        .prepare(
+          'INSERT INTO user (id, name, email, email_verified, created_at, updated_at, credential_generation) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        )
+        .bind(...userRow),
+      secondary
+        .prepare(
+          'INSERT INTO session (id, user_id, token, created_at, updated_at, expires_at, credential_generation) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        )
+        .bind(...sessionRow),
+    ])
+    expect(
+      await secondary.prepare('SELECT session_id FROM oidc_session_authentication').first(),
+    ).toBeNull()
 
-      const unproven = await continuation(
-        await authorize(worker, client.client_id, cookie, freshness, onSecondary),
+    const secondaryClient = await register(worker, cookie, onSecondary)
+    // Keep the authorization request identical; the client secret is not used on this endpoint.
+    await secondary
+      .prepare('UPDATE oauth_client SET client_id = ? WHERE client_id = ?')
+      .bind(client.client_id, secondaryClient.client_id)
+      .run()
+
+    for (const headers of [undefined, onSecondary]) {
+      const ordinary = await continuation(
+        await authorize(worker, client.client_id, cookie, undefined, headers),
       )
-      expect(`${unproven.origin}${unproven.pathname}`).toBe(`${ORIGIN}/login`)
-      expect(unproven.searchParams.get('sig')).toBeTruthy()
-      expect(unproven.searchParams.has('code')).toBe(false)
-    },
-    { secondary: true },
-  )
+      expect(`${ordinary.origin}${ordinary.pathname}`).toBe(REDIRECT)
+      expect(ordinary.searchParams.get('code')).toBeTruthy()
+    }
+
+    const freshness = { max_age: '60' }
+    const proven = await continuation(await authorize(worker, client.client_id, cookie, freshness))
+    expect(`${proven.origin}${proven.pathname}`).toBe(REDIRECT)
+    expect(proven.searchParams.get('code')).toBeTruthy()
+
+    const unproven = await continuation(
+      await authorize(worker, client.client_id, cookie, freshness, onSecondary),
+    )
+    expect(`${unproven.origin}${unproven.pathname}`).toBe(`${ORIGIN}/login`)
+    expect(unproven.searchParams.get('sig')).toBeTruthy()
+    expect(unproven.searchParams.has('code')).toBe(false)
+  })
 }, 30_000)

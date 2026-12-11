@@ -1,7 +1,7 @@
 import { auditEvents } from '@kit/auth/schema'
 import { eq, like } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
-import { createNotificationFixture } from './fixture'
+import { createNotificationFixture } from './fixture.test-support'
 
 const input = {
   selector: { kind: 'type', value: 'tasks.assigned' },

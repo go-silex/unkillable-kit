@@ -3,7 +3,8 @@ import { expect } from 'vitest'
 import type { KitDb } from '../lib/db-type'
 import { TENANCY_PASSWORD } from '../seed/tenancy-data'
 import { type ApiApp, type ApiEnv, loginCookie, sessionHeaders } from './api-fixture'
-import { createRouteFixture, type Probe } from './d1-route-fixture'
+import { businessSessionCookie } from './business-session.test-support'
+import { createRouteFixture, type Probe } from './d1-route-fixture.test-support'
 
 const orgId = 'org_acme'
 const memberId = 'user_team_owner'
@@ -197,9 +198,9 @@ async function measureAdministration(probe: Probe, headers: Record<string, strin
 }
 
 export async function measureNotificationsAndAdmin(record: Set<string>) {
-  const { app, env, db, probe } = await createRouteFixture(record)
-  const staff = await loginCookie(app, env, 'staff@kit.local', TENANCY_PASSWORD)
-  const member = await loginCookie(app, env, 'team-owner@kit.local', TENANCY_PASSWORD)
+  const { app, env, db, probe } = await createRouteFixture(record, true)
+  const staff = await businessSessionCookie(env, 'staff@kit.local')
+  const member = await businessSessionCookie(env, 'team-owner@kit.local')
   const staffHeaders = sessionHeaders(staff, orgId)
   const memberHeaders = sessionHeaders(member, orgId)
   const deliveryId = await seedInbox(app, env, db, staffHeaders)
@@ -218,5 +219,6 @@ export async function measureNotificationsAndAdmin(record: Set<string>) {
     ...delivery,
     orgId,
   })
-  await measureAdministration(probe, sessionHeaders(staff))
+  const adminStaff = await loginCookie(app, env, 'staff@kit.local', TENANCY_PASSWORD)
+  await measureAdministration(probe, sessionHeaders(adminStaff))
 }

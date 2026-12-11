@@ -7,8 +7,15 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createApp } from './app'
 import { schema } from './db/schema'
 import { useSecureCookie } from './lib/session-env'
-import { DEMO_EMAIL, DEMO_EMAIL_B, DEMO_PASSWORD, DEMO_PASSWORD_B } from './services/auth'
-import { loginCookie, seedDemoEnv, sessionHeaders } from './test/api-fixture'
+import { DEMO_EMAIL, DEMO_EMAIL_B, DEMO_PASSWORD } from './services/auth'
+import {
+  type ApiEnv,
+  createSeededDemoApi,
+  loginCookie,
+  seedDemoEnv,
+  sessionHeaders,
+} from './test/api-fixture'
+import { businessSessionCookie } from './test/business-session.test-support'
 import { hashFixtureCredential } from './test/fixture-credential'
 import { createMemoryEnv } from './test/memory-env'
 
@@ -29,6 +36,11 @@ async function loginAs(
 ) {
   await seedDemoEnv(env, { notes: true, environment: 'test' })
   return loginCookie(app, env, email, password, ORIGIN)
+}
+
+async function businessLoginAs(env: ApiEnv, email: string) {
+  await seedDemoEnv(env, { notes: true, environment: 'test' })
+  return businessSessionCookie(env, email)
 }
 
 describe('createApp shipped entry — health & errors', () => {
@@ -190,9 +202,8 @@ describe('createApp dual auth + D1 + R2 (happy path)', () => {
   })
 
   it('GET /api/me — staff has platformRole + membership orgs only', async () => {
-    const app = createApp()
-    const env = createMemoryEnv()
-    const cookie = await loginAs(app, env, 'staff@kit.local', 'demo-password-change-me')
+    const { app, env } = await createSeededDemoApi({ seed: { notes: true, environment: 'test' } })
+    const cookie = await businessSessionCookie(env, 'staff@kit.local')
 
     const me = await app.request('/api/me', { headers: { cookie } }, env)
     expect(me.status).toBe(200)
@@ -212,9 +223,8 @@ describe('createApp dual auth + D1 + R2 (happy path)', () => {
   })
 
   it('GET /api/me — solo has null platformRole + org_solo only', async () => {
-    const app = createApp()
-    const env = createMemoryEnv()
-    const cookie = await loginAs(app, env, 'solo@kit.local', 'demo-password-change-me')
+    const { app, env } = await createSeededDemoApi({ seed: { notes: true, environment: 'test' } })
+    const cookie = await businessSessionCookie(env, 'solo@kit.local')
 
     const me = await app.request('/api/me', { headers: { cookie } }, env)
     expect(me.status).toBe(200)
@@ -230,9 +240,8 @@ describe('createApp dual auth + D1 + R2 (happy path)', () => {
   })
 
   it('GET /api/me — super_admin platformRole; me.orgs memberships only (not catalogue)', async () => {
-    const app = createApp()
-    const env = createMemoryEnv()
-    const cookie = await loginAs(app, env, 'super@kit.local', 'demo-password-change-me')
+    const { app, env } = await createSeededDemoApi({ seed: { notes: true, environment: 'test' } })
+    const cookie = await businessSessionCookie(env, 'super@kit.local')
 
     const me = await app.request('/api/me', { headers: { cookie } }, env)
     expect(me.status).toBe(200)
@@ -658,9 +667,8 @@ describe('createApp dual auth + D1 + R2 (happy path)', () => {
   })
 
   it('D1 notes CRUD + R2 attachment under demo/ prefix', async () => {
-    const app = createApp()
-    const env = createMemoryEnv()
-    const cookie = await loginAs(app, env, DEMO_EMAIL, DEMO_PASSWORD)
+    const { app, env } = await createSeededDemoApi({ seed: { notes: true, environment: 'test' } })
+    const cookie = await businessSessionCookie(env, DEMO_EMAIL)
     const auth = sessionHeaders(cookie, undefined, ORIGIN)
 
     const create = await app.request(
@@ -841,7 +849,7 @@ describe('createApp dual auth + D1 + R2 (happy path)', () => {
 
     const app = createApp()
     const env = createMemoryEnv()
-    const cookie = await loginAs(app, env, DEMO_EMAIL, DEMO_PASSWORD)
+    const cookie = await businessLoginAs(env, DEMO_EMAIL)
     const me = await app.request('/api/me', { headers: { cookie } }, env)
     const subject = ((await me.json()) as { subject: string }).subject
     const db = createDb(env.DB as unknown as D1Database, schema)
@@ -871,7 +879,7 @@ describe('createApp dual auth + D1 + R2 (happy path)', () => {
 
     const app = createApp()
     const env = createMemoryEnv()
-    const cookie = await loginAs(app, env, DEMO_EMAIL, DEMO_PASSWORD)
+    const cookie = await businessLoginAs(env, DEMO_EMAIL)
     const me = await app.request('/api/me', { headers: { cookie } }, env)
     const subject = ((await me.json()) as { subject: string }).subject
     const db = createDb(env.DB as unknown as D1Database, schema)
@@ -897,7 +905,7 @@ describe('createApp dual auth + D1 + R2 (happy path)', () => {
     pinThrottleClock(windowStartMs + 12 * 60 * 60 * 1000)
     const app = createApp()
     const env = createMemoryEnv()
-    const cookie = await loginAs(app, env, 'solo@kit.local', DEMO_PASSWORD)
+    const cookie = await businessLoginAs(env, 'solo@kit.local')
     const headers = sessionHeaders(cookie, undefined, ORIGIN)
     const db = createDb(env.DB as unknown as D1Database, schema)
     await db.insert(rateLimitBuckets).values({
@@ -976,9 +984,8 @@ describe('createApp dual auth + D1 + R2 (happy path)', () => {
   })
 
   it('authed note create rejects empty title with VALIDATION_ERROR', async () => {
-    const app = createApp()
-    const env = createMemoryEnv()
-    const cookie = await loginAs(app, env, DEMO_EMAIL, DEMO_PASSWORD)
+    const { app, env } = await createSeededDemoApi({ seed: { notes: true, environment: 'test' } })
+    const cookie = await businessSessionCookie(env, DEMO_EMAIL)
     const res = await app.request(
       '/api/notes',
       {
@@ -1028,9 +1035,8 @@ describe('createApp dual auth + D1 + R2 (happy path)', () => {
   })
 
   it('GET /api/modules returns demo enabled after dogfood seed (configured without remote)', async () => {
-    const app = createApp()
-    const env = createMemoryEnv()
-    const cookie = await loginAs(app, env, DEMO_EMAIL, DEMO_PASSWORD)
+    const { app, env } = await createSeededDemoApi({ seed: { notes: true, environment: 'test' } })
+    const cookie = await businessSessionCookie(env, DEMO_EMAIL)
     const res = await app.request('/api/modules', { headers: { cookie } }, env)
     expect(res.status).toBe(200)
     const body = (await res.json()) as {
@@ -1045,9 +1051,8 @@ describe('createApp dual auth + D1 + R2 (happy path)', () => {
   })
 
   it('GET /api/modules rejects a client session without a platform role', async () => {
-    const app = createApp()
-    const env = createMemoryEnv()
-    const cookie = await loginAs(app, env, 'solo@kit.local', 'demo-password-change-me')
+    const { app, env } = await createSeededDemoApi({ seed: { notes: true, environment: 'test' } })
+    const cookie = await businessSessionCookie(env, 'solo@kit.local')
     const res = await app.request('/api/modules', { headers: { cookie } }, env)
     expect(res.status).toBe(403)
     const body = (await res.json()) as { error: { code: string } }
@@ -1055,9 +1060,8 @@ describe('createApp dual auth + D1 + R2 (happy path)', () => {
   })
 
   it('GET /api/modules rejects an org-bound API key', async () => {
-    const app = createApp()
-    const env = createMemoryEnv()
-    const cookie = await loginAs(app, env, 'staff@kit.local', 'demo-password-change-me')
+    const { app, env } = await createSeededDemoApi({ seed: { notes: true, environment: 'test' } })
+    const cookie = await businessSessionCookie(env, 'staff@kit.local')
     const mint = await app.request(
       '/api/keys',
       {
@@ -1081,9 +1085,8 @@ describe('createApp dual auth + D1 + R2 (happy path)', () => {
   })
 
   it('PATCH /api/modules/demo enables without remote integration', async () => {
-    const app = createApp()
-    const env = createMemoryEnv()
-    const cookie = await loginAs(app, env, DEMO_EMAIL, DEMO_PASSWORD)
+    const { app, env } = await createSeededDemoApi({ seed: { notes: true, environment: 'test' } })
+    const cookie = await businessSessionCookie(env, DEMO_EMAIL)
     const res = await app.request(
       '/api/modules/demo',
       {
@@ -1097,9 +1100,8 @@ describe('createApp dual auth + D1 + R2 (happy path)', () => {
   })
 
   it('PATCH /api/modules/:id requires admin', async () => {
-    const app = createApp()
-    const env = createMemoryEnv()
-    const cookieB = await loginAs(app, env, DEMO_EMAIL_B, DEMO_PASSWORD_B)
+    const { app, env } = await createSeededDemoApi({ seed: { notes: true, environment: 'test' } })
+    const cookieB = await businessSessionCookie(env, DEMO_EMAIL_B)
     const res = await app.request(
       '/api/modules/demo',
       {
@@ -1113,10 +1115,9 @@ describe('createApp dual auth + D1 + R2 (happy path)', () => {
   })
 
   it('notes are subject-scoped (IDOR: B cannot read A note)', async () => {
-    const app = createApp()
-    const env = createMemoryEnv()
+    const { app, env } = await createSeededDemoApi({ seed: { notes: true, environment: 'test' } })
 
-    const cookieA = await loginAs(app, env, DEMO_EMAIL, DEMO_PASSWORD)
+    const cookieA = await businessSessionCookie(env, DEMO_EMAIL)
 
     const created = await app.request(
       '/api/notes',
@@ -1130,7 +1131,7 @@ describe('createApp dual auth + D1 + R2 (happy path)', () => {
     expect(created.status).toBe(201)
     const noteId = ((await created.json()) as { note: { id: string } }).note.id
 
-    const cookieB = await loginAs(app, env, DEMO_EMAIL_B, DEMO_PASSWORD_B)
+    const cookieB = await businessSessionCookie(env, DEMO_EMAIL_B)
 
     const listB = await app.request('/api/notes', { headers: { cookie: cookieB } }, env)
     expect(listB.status).toBe(200)

@@ -9,7 +9,7 @@ import type { Env } from '../env'
 import * as emailPort from '../lib/email-port'
 import { createAppNotificationService } from '../services/notifications/app'
 import { createRecordingNotificationRuntime } from '../test/notification-runtime'
-import { createNotificationFixture } from '../test/notifications/fixture'
+import { createNotificationFixture } from '../test/notifications/fixture.test-support'
 import { sendNotificationAttempt } from './attempt'
 import { sendSlackAttempt } from './slack-attempt'
 

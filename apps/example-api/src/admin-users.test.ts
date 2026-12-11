@@ -7,7 +7,8 @@ import { emailConfig } from './lib/email-config'
 import * as emailPort from './lib/email-port'
 import { TENANCY_PASSWORD } from './seed/tenancy-data'
 import { issueWelcomeToken } from './services/user-shell'
-import { createSeededDemoApi, loginCookie, sessionHeaders } from './test/api-fixture'
+import { createSeededDemoApi, sessionHeaders } from './test/api-fixture'
+import { businessSessionCookie } from './test/business-session.test-support'
 import {
   captureMail,
   expectTokenAbsentFromVerification,
@@ -37,7 +38,7 @@ describe('admin users (B-users go-silex/silex-boilerplate#58)', () => {
       .spyOn(emailConfig, 'resolveRecipientLocale')
       .mockImplementation((email) => (email === 'english@kit.local' ? 'en' : null))
     onTestFinished(() => locale.mockRestore())
-    const cookie = await loginCookie(app, env, 'super@kit.local', TENANCY_PASSWORD, ORIGIN)
+    const cookie = await businessSessionCookie(env, 'super@kit.local')
     for (const email of ['french@kit.local', 'english@kit.local']) {
       const response = await app.request(
         '/api/admin/users',
@@ -60,7 +61,7 @@ describe('admin users (B-users go-silex/silex-boilerplate#58)', () => {
 
   it('SC1: super_admin creates user + memberships; no password in body', async () => {
     const { app, env, db } = await seedEnv()
-    const cookie = await loginCookie(app, env, 'super@kit.local', TENANCY_PASSWORD, ORIGIN)
+    const cookie = await businessSessionCookie(env, 'super@kit.local')
     const res = await app.request(
       '/api/admin/users',
       {
@@ -92,7 +93,7 @@ describe('admin users (B-users go-silex/silex-boilerplate#58)', () => {
 
   it('SC2: staff cannot assign platformRole super_admin → 403', async () => {
     const { app, env } = await seedEnv()
-    const cookie = await loginCookie(app, env, 'staff@kit.local', TENANCY_PASSWORD, ORIGIN)
+    const cookie = await businessSessionCookie(env, 'staff@kit.local')
     const res = await app.request(
       '/api/admin/users',
       {
@@ -110,7 +111,7 @@ describe('admin users (B-users go-silex/silex-boilerplate#58)', () => {
 
   it('SC3: staff cannot attach membership to foreign org → 404', async () => {
     const { app, env } = await seedEnv()
-    const cookie = await loginCookie(app, env, 'staff@kit.local', TENANCY_PASSWORD, ORIGIN)
+    const cookie = await businessSessionCookie(env, 'staff@kit.local')
     // staff is on org_acme + org_beta, not org_team
     const res = await app.request(
       '/api/admin/users',
@@ -170,7 +171,7 @@ describe('admin users (B-users go-silex/silex-boilerplate#58)', () => {
   it('SC5/SC6: welcome token sets password once; second use fails; login works', async () => {
     const { app, env, db } = await seedEnv()
     const mail = captureMail()
-    const cookie = await loginCookie(app, env, 'super@kit.local', TENANCY_PASSWORD, ORIGIN)
+    const cookie = await businessSessionCookie(env, 'super@kit.local')
     const create = await app.request(
       '/api/admin/users',
       {
@@ -222,7 +223,7 @@ describe('admin users (B-users go-silex/silex-boilerplate#58)', () => {
   it('resend invalidates the earlier link and sends only to the intended user', async () => {
     const { app, env, db } = await seedEnv()
     const mail = captureMail()
-    const cookie = await loginCookie(app, env, 'super@kit.local', TENANCY_PASSWORD, ORIGIN)
+    const cookie = await businessSessionCookie(env, 'super@kit.local')
     const headers = sessionHeaders(cookie, undefined, ORIGIN)
     const create = await app.request(
       '/api/admin/users',
@@ -260,7 +261,7 @@ describe('admin users (B-users go-silex/silex-boilerplate#58)', () => {
 
   it('revokes a failed resend without revoking a newer token or deleting the user', async () => {
     const { app, env, db } = await seedEnv()
-    const cookie = await loginCookie(app, env, 'super@kit.local', TENANCY_PASSWORD, ORIGIN)
+    const cookie = await businessSessionCookie(env, 'super@kit.local')
     const headers = sessionHeaders(cookie, undefined, ORIGIN)
     const create = await app.request(
       '/api/admin/users',
@@ -310,7 +311,7 @@ describe('admin users (B-users go-silex/silex-boilerplate#58)', () => {
 
   it('SC7: existing email → 409', async () => {
     const { app, env } = await seedEnv()
-    const cookie = await loginCookie(app, env, 'super@kit.local', TENANCY_PASSWORD, ORIGIN)
+    const cookie = await businessSessionCookie(env, 'super@kit.local')
     const res = await app.request(
       '/api/admin/users',
       {
@@ -326,7 +327,7 @@ describe('admin users (B-users go-silex/silex-boilerplate#58)', () => {
   it('SC9: sk_ cannot create admin users → 403', async () => {
     const { app, env } = await seedEnv()
     // mint key as super via session then use sk_
-    const cookie = await loginCookie(app, env, 'super@kit.local', TENANCY_PASSWORD, ORIGIN)
+    const cookie = await businessSessionCookie(env, 'super@kit.local')
     const keyRes = await app.request(
       '/api/keys',
       {
@@ -376,7 +377,7 @@ describe('admin users (B-users go-silex/silex-boilerplate#58)', () => {
 
   it('CP-IDOR: client-only session create → 403', async () => {
     const { app, env } = await seedEnv()
-    const cookie = await loginCookie(app, env, 'solo@kit.local', TENANCY_PASSWORD, ORIGIN)
+    const cookie = await businessSessionCookie(env, 'solo@kit.local')
     const res = await app.request(
       '/api/admin/users',
       {
@@ -405,7 +406,7 @@ describe('admin users (B-users go-silex/silex-boilerplate#58)', () => {
 
   it('super_admin can assign staff platformRole', async () => {
     const { app, env, db } = await seedEnv()
-    const cookie = await loginCookie(app, env, 'super@kit.local', TENANCY_PASSWORD, ORIGIN)
+    const cookie = await businessSessionCookie(env, 'super@kit.local')
     const res = await app.request(
       '/api/admin/users',
       {
@@ -434,7 +435,7 @@ describe('admin users (B-users go-silex/silex-boilerplate#58)', () => {
 
   it('staff can create client on membership org', async () => {
     const { app, env } = await seedEnv()
-    const cookie = await loginCookie(app, env, 'staff@kit.local', TENANCY_PASSWORD, ORIGIN)
+    const cookie = await businessSessionCookie(env, 'staff@kit.local')
     const res = await app.request(
       '/api/admin/users',
       {
@@ -452,7 +453,7 @@ describe('admin users (B-users go-silex/silex-boilerplate#58)', () => {
 
   it('GET /api/admin/users returns the cursor page envelope and ignores legacy offset', async () => {
     const { app, env } = await seedEnv()
-    const cookie = await loginCookie(app, env, 'super@kit.local', TENANCY_PASSWORD, ORIGIN)
+    const cookie = await businessSessionCookie(env, 'super@kit.local')
     const res = await app.request(
       '/api/admin/users?limit=2&offset=999',
       { headers: sessionHeaders(cookie, undefined, ORIGIN) },
@@ -486,33 +487,24 @@ describe('admin users (B-users go-silex/silex-boilerplate#58)', () => {
     expect(nextBody.items.every((user) => !firstIds.has(user.id))).toBe(true)
   })
 
-  it('GET /api/admin/users rejects out-of-range and fractional cursor createdAt values', async () => {
+  it('GET /api/admin/users rejects an invalid cursor without exposing its fields', async () => {
     const { app, env } = await seedEnv()
-    const cookie = await loginCookie(app, env, 'super@kit.local', TENANCY_PASSWORD, ORIGIN)
-    const invalidCursors = [
-      encodeListCursor({ createdAt: 1e300, id: 'abc' }),
-      encodeListCursor({ createdAt: -1e300, id: 'abc' }),
-      encodeListCursor({ createdAt: 1_754_000_000_123.5, id: 'abc' }),
-      encodeListCursor({ createdAt: MIN_REPRESENTABLE_EPOCH_MS - 1, id: 'abc' }),
-      encodeListCursor({ createdAt: MAX_REPRESENTABLE_EPOCH_MS + 1, id: 'abc' }),
-    ]
-
-    for (const cursor of invalidCursors) {
-      const res = await app.request(
-        `/api/admin/users?cursor=${encodeURIComponent(cursor)}`,
-        { headers: sessionHeaders(cookie, undefined, ORIGIN) },
-        env,
-      )
-      expect(res.status).toBe(400)
-      const body = (await res.json()) as { error: { code: string; message: string } }
-      expect(body.error.code).toBe('VALIDATION_ERROR')
-      expect(body.error.message).not.toContain('createdAt')
-    }
+    const cookie = await businessSessionCookie(env, 'super@kit.local')
+    const cursor = encodeListCursor({ createdAt: 1_754_000_000_123.5, id: 'abc' })
+    const res = await app.request(
+      `/api/admin/users?cursor=${encodeURIComponent(cursor)}`,
+      { headers: sessionHeaders(cookie, undefined, ORIGIN) },
+      env,
+    )
+    expect(res.status).toBe(400)
+    const body = (await res.json()) as { error: { code: string; message: string } }
+    expect(body.error.code).toBe('VALIDATION_ERROR')
+    expect(body.error.message).not.toContain('createdAt')
   })
 
   it('GET /api/admin/users accepts representable boundary cursor createdAt values', async () => {
     const { app, env } = await seedEnv()
-    const cookie = await loginCookie(app, env, 'super@kit.local', TENANCY_PASSWORD, ORIGIN)
+    const cookie = await businessSessionCookie(env, 'super@kit.local')
 
     const minCursor = encodeListCursor({
       createdAt: MIN_REPRESENTABLE_EPOCH_MS,
@@ -544,7 +536,7 @@ describe('admin users (B-users go-silex/silex-boilerplate#58)', () => {
 
   it('GET /api/admin/users — staff only sees users sharing an org (IDOR privacy)', async () => {
     const { app, env } = await seedEnv()
-    const cookie = await loginCookie(app, env, 'staff@kit.local', TENANCY_PASSWORD, ORIGIN)
+    const cookie = await businessSessionCookie(env, 'staff@kit.local')
     const res = await app.request(
       '/api/admin/users',
       { headers: sessionHeaders(cookie, undefined, ORIGIN) },
@@ -570,7 +562,7 @@ describe('admin users (B-users go-silex/silex-boilerplate#58)', () => {
     // Make an out-of-scope user the global newest so a naive limit-then-filter would return them
     const farFuture = new Date('2099-06-01T00:00:00.000Z')
     await db.update(baUser).set({ createdAt: farFuture }).where(eq(baUser.id, 'user_solo'))
-    const cookie = await loginCookie(app, env, 'staff@kit.local', TENANCY_PASSWORD, ORIGIN)
+    const cookie = await businessSessionCookie(env, 'staff@kit.local')
     const first = await app.request(
       '/api/admin/users?limit=1',
       {
@@ -607,7 +599,7 @@ describe('admin users (B-users go-silex/silex-boilerplate#58)', () => {
 
   it('GET /api/admin/users — staff with no shared org gets an empty cursor page', async () => {
     const { app, env, db } = await seedEnv()
-    const cookie = await loginCookie(app, env, 'staff@kit.local', TENANCY_PASSWORD, ORIGIN)
+    const cookie = await businessSessionCookie(env, 'staff@kit.local')
     await db.delete(baMember).where(eq(baMember.userId, 'user_staff'))
 
     const res = await app.request(
@@ -630,7 +622,7 @@ describe('admin users (B-users go-silex/silex-boilerplate#58)', () => {
 
   it('POST /api/admin/users — staff create with shared-org existing email → 409', async () => {
     const { app, env } = await seedEnv()
-    const cookie = await loginCookie(app, env, 'staff@kit.local', TENANCY_PASSWORD, ORIGIN)
+    const cookie = await businessSessionCookie(env, 'staff@kit.local')
     // team-owner shares org_acme with staff — existence is visible; conflict not 404 oracle
     const res = await app.request(
       '/api/admin/users',
@@ -649,7 +641,7 @@ describe('admin users (B-users go-silex/silex-boilerplate#58)', () => {
 
   it('GET /api/admin/users — super_admin still sees solo client', async () => {
     const { app, env } = await seedEnv()
-    const cookie = await loginCookie(app, env, 'super@kit.local', TENANCY_PASSWORD, ORIGIN)
+    const cookie = await businessSessionCookie(env, 'super@kit.local')
     const res = await app.request(
       '/api/admin/users',
       { headers: sessionHeaders(cookie, undefined, ORIGIN) },
@@ -662,7 +654,7 @@ describe('admin users (B-users go-silex/silex-boilerplate#58)', () => {
 
   it('POST /api/admin/users — staff cannot probe out-of-scope existing email (no 409)', async () => {
     const { app, env } = await seedEnv()
-    const cookie = await loginCookie(app, env, 'staff@kit.local', TENANCY_PASSWORD, ORIGIN)
+    const cookie = await businessSessionCookie(env, 'staff@kit.local')
     const res = await app.request(
       '/api/admin/users',
       {

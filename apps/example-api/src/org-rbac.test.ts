@@ -4,7 +4,8 @@ import { eq, sql } from 'drizzle-orm'
 import { describe, expect, it, onTestFinished } from 'vitest'
 import { createApp } from './app'
 import { apiKeys } from './db/schema'
-import { createSeededTenancyApi, loginCookie } from './test/api-fixture'
+import { createSeededTenancyApi } from './test/api-fixture'
+import { businessSessionCookie } from './test/business-session.test-support'
 import { createMemoryEnv } from './test/memory-env'
 
 const BA_ENV = {
@@ -28,7 +29,7 @@ describe('org RBAC (ADR-0003 Phase A) — IDOR matrix', () => {
 
   it('BA org mutation paths are denied (Phase A seed-only)', async () => {
     const { app, env } = await seedEnv()
-    const cookie = await loginCookie(app, env, 'staff@kit.local', 'demo-password-change-me', ORIGIN)
+    const cookie = await businessSessionCookie(env, 'staff@kit.local')
     const res = await app.request(
       '/api/auth/organization/create',
       {
@@ -47,7 +48,7 @@ describe('org RBAC (ADR-0003 Phase A) — IDOR matrix', () => {
 
   it('staff can open acme membership org', async () => {
     const { app, env } = await seedEnv()
-    const cookie = await loginCookie(app, env, 'staff@kit.local', 'demo-password-change-me', ORIGIN)
+    const cookie = await businessSessionCookie(env, 'staff@kit.local')
     const res = await app.request(
       '/api/orgs/org_acme',
       { headers: { cookie, Origin: ORIGIN } },
@@ -58,7 +59,7 @@ describe('org RBAC (ADR-0003 Phase A) — IDOR matrix', () => {
 
   it('staff without membership gets 404 on solo org', async () => {
     const { app, env } = await seedEnv()
-    const cookie = await loginCookie(app, env, 'staff@kit.local', 'demo-password-change-me', ORIGIN)
+    const cookie = await businessSessionCookie(env, 'staff@kit.local')
     const res = await app.request(
       '/api/orgs/org_solo',
       { headers: { cookie, Origin: ORIGIN } },
@@ -69,13 +70,7 @@ describe('org RBAC (ADR-0003 Phase A) — IDOR matrix', () => {
 
   it('team reader cannot PATCH org modules', async () => {
     const { app, env } = await seedEnv()
-    const cookie = await loginCookie(
-      app,
-      env,
-      'team-reader@kit.local',
-      'demo-password-change-me',
-      ORIGIN,
-    )
+    const cookie = await businessSessionCookie(env, 'team-reader@kit.local')
     const res = await app.request(
       '/api/orgs/org_team/modules/demo',
       {
@@ -94,7 +89,7 @@ describe('org RBAC (ADR-0003 Phase A) — IDOR matrix', () => {
 
   it('non-super platform PATCH modules is 403', async () => {
     const { app, env } = await seedEnv()
-    const cookie = await loginCookie(app, env, 'staff@kit.local', 'demo-password-change-me', ORIGIN)
+    const cookie = await businessSessionCookie(env, 'staff@kit.local')
     const res = await app.request(
       '/api/platform/modules/demo',
       {
@@ -113,7 +108,7 @@ describe('org RBAC (ADR-0003 Phase A) — IDOR matrix', () => {
 
   it('path vs X-Org-Id mismatch returns 403', async () => {
     const { app, env } = await seedEnv()
-    const cookie = await loginCookie(app, env, 'staff@kit.local', 'demo-password-change-me', ORIGIN)
+    const cookie = await businessSessionCookie(env, 'staff@kit.local')
     const res = await app.request(
       '/api/orgs/org_acme',
       {
@@ -130,7 +125,7 @@ describe('org RBAC (ADR-0003 Phase A) — IDOR matrix', () => {
 
   it('BA mint requires organizationId', async () => {
     const { app, env } = await seedEnv()
-    const cookie = await loginCookie(app, env, 'staff@kit.local', 'demo-password-change-me', ORIGIN)
+    const cookie = await businessSessionCookie(env, 'staff@kit.local')
     const res = await app.request(
       '/api/keys',
       {
@@ -149,7 +144,7 @@ describe('org RBAC (ADR-0003 Phase A) — IDOR matrix', () => {
 
   it('mint for non-member org is forbidden', async () => {
     const { app, env } = await seedEnv()
-    const cookie = await loginCookie(app, env, 'staff@kit.local', 'demo-password-change-me', ORIGIN)
+    const cookie = await businessSessionCookie(env, 'staff@kit.local')
     const res = await app.request(
       '/api/keys',
       {
@@ -168,7 +163,7 @@ describe('org RBAC (ADR-0003 Phase A) — IDOR matrix', () => {
 
   it('org-bound key cannot hop to another membership org', async () => {
     const { app, env, db } = await seedEnv()
-    const cookie = await loginCookie(app, env, 'staff@kit.local', 'demo-password-change-me', ORIGIN)
+    const cookie = await businessSessionCookie(env, 'staff@kit.local')
     const mint = await app.request(
       '/api/keys',
       {
@@ -218,7 +213,7 @@ describe('org RBAC (ADR-0003 Phase A) — IDOR matrix', () => {
    */
   it('api_keys.organization_id cannot be nulled after 0015', async () => {
     const { app, env, db } = await seedEnv()
-    const cookie = await loginCookie(app, env, 'staff@kit.local', 'demo-password-change-me', ORIGIN)
+    const cookie = await businessSessionCookie(env, 'staff@kit.local')
     const mint = await app.request(
       '/api/keys',
       {
@@ -250,7 +245,7 @@ describe('org RBAC (ADR-0003 Phase A) — IDOR matrix', () => {
       .update(baOrganization)
       .set({ status: 'suspended' })
       .where(eq(baOrganization.id, 'org_acme'))
-    const cookie = await loginCookie(app, env, 'staff@kit.local', 'demo-password-change-me', ORIGIN)
+    const cookie = await businessSessionCookie(env, 'staff@kit.local')
     const res = await app.request(
       '/api/orgs/org_acme',
       { headers: { cookie, Origin: ORIGIN } },
@@ -261,7 +256,7 @@ describe('org RBAC (ADR-0003 Phase A) — IDOR matrix', () => {
 
   it('super_admin cannot write tenant modules without break-glass', async () => {
     const { app, env } = await seedEnv()
-    const cookie = await loginCookie(app, env, 'super@kit.local', 'demo-password-change-me', ORIGIN)
+    const cookie = await businessSessionCookie(env, 'super@kit.local')
     // super is not a member of org_solo; write default off → 404 (no membership leak path)
     const res = await app.request(
       '/api/orgs/org_solo/modules/demo',
@@ -281,7 +276,7 @@ describe('org RBAC (ADR-0003 Phase A) — IDOR matrix', () => {
 
   it('super_admin can read foreign org with allowSuperAdmin route', async () => {
     const { app, env } = await seedEnv()
-    const cookie = await loginCookie(app, env, 'super@kit.local', 'demo-password-change-me', ORIGIN)
+    const cookie = await businessSessionCookie(env, 'super@kit.local')
     // GET /api/orgs/:id uses allowSuperAdmin: true
     const res = await app.request(
       '/api/orgs/org_solo',
@@ -293,13 +288,7 @@ describe('org RBAC (ADR-0003 Phase A) — IDOR matrix', () => {
 
   it('team owner can list own org members', async () => {
     const { app, env } = await seedEnv()
-    const cookie = await loginCookie(
-      app,
-      env,
-      'team-owner@kit.local',
-      'demo-password-change-me',
-      ORIGIN,
-    )
+    const cookie = await businessSessionCookie(env, 'team-owner@kit.local')
     const res = await app.request(
       '/api/orgs/org_team/members',
       { headers: { cookie, Origin: ORIGIN } },
@@ -310,20 +299,8 @@ describe('org RBAC (ADR-0003 Phase A) — IDOR matrix', () => {
 
   it('super_admin can list platform modules; staff can list too', async () => {
     const { app, env } = await seedEnv()
-    const superCookie = await loginCookie(
-      app,
-      env,
-      'super@kit.local',
-      'demo-password-change-me',
-      ORIGIN,
-    )
-    const staffCookie = await loginCookie(
-      app,
-      env,
-      'staff@kit.local',
-      'demo-password-change-me',
-      ORIGIN,
-    )
+    const superCookie = await businessSessionCookie(env, 'super@kit.local')
+    const staffCookie = await businessSessionCookie(env, 'staff@kit.local')
     const s = await app.request(
       '/api/platform/modules',
       { headers: { cookie: superCookie, Origin: ORIGIN } },
@@ -341,14 +318,8 @@ describe('org RBAC (ADR-0003 Phase A) — IDOR matrix', () => {
   it('returns module catalogue defaults without inserting rows on GET', async () => {
     const { app, env, db } = await seedEnv()
     onTestFinished(() => env.close())
-    const staff = await loginCookie(app, env, 'staff@kit.local', 'demo-password-change-me', ORIGIN)
-    const owner = await loginCookie(
-      app,
-      env,
-      'team-owner@kit.local',
-      'demo-password-change-me',
-      ORIGIN,
-    )
+    const staff = await businessSessionCookie(env, 'staff@kit.local')
+    const owner = await businessSessionCookie(env, 'team-owner@kit.local')
     await db.delete(platformModules).where(eq(platformModules.moduleId, 'demo'))
     const configured = { configured: true, configPath: '/admin/modules' }
     const probes = [
@@ -371,7 +342,7 @@ describe('org RBAC (ADR-0003 Phase A) — IDOR matrix', () => {
 
   it('GET /api/platform/modules rejects an org-bound staff API key', async () => {
     const { app, env } = await seedEnv()
-    const cookie = await loginCookie(app, env, 'staff@kit.local', 'demo-password-change-me', ORIGIN)
+    const cookie = await businessSessionCookie(env, 'staff@kit.local')
     const mint = await app.request(
       '/api/keys',
       {
@@ -400,13 +371,7 @@ describe('org RBAC (ADR-0003 Phase A) — IDOR matrix', () => {
 
   it('team owner can GET org modules effective shape', async () => {
     const { app, env } = await seedEnv()
-    const cookie = await loginCookie(
-      app,
-      env,
-      'team-owner@kit.local',
-      'demo-password-change-me',
-      ORIGIN,
-    )
+    const cookie = await businessSessionCookie(env, 'team-owner@kit.local')
     const res = await app.request(
       '/api/orgs/org_team/modules',
       { headers: { cookie, Origin: ORIGIN } },
@@ -422,7 +387,7 @@ describe('org RBAC (ADR-0003 Phase A) — IDOR matrix', () => {
 
   it('key list includes organizationId; org list scoped for bound key', async () => {
     const { app, env } = await seedEnv()
-    const cookie = await loginCookie(app, env, 'staff@kit.local', 'demo-password-change-me', ORIGIN)
+    const cookie = await businessSessionCookie(env, 'staff@kit.local')
     const mint = await app.request(
       '/api/keys',
       {
@@ -473,7 +438,7 @@ describe('org RBAC (ADR-0003 Phase A) — IDOR matrix', () => {
 
   it('D11: Bearer listApiKeys scopes to key org (staff multi-org)', async () => {
     const { app, env } = await seedEnv()
-    const cookie = await loginCookie(app, env, 'staff@kit.local', 'demo-password-change-me', ORIGIN)
+    const cookie = await businessSessionCookie(env, 'staff@kit.local')
 
     const mintAcme = await app.request(
       '/api/keys',

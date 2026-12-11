@@ -6,7 +6,7 @@ import {
 } from '@kit/notifications/schema'
 import { describe, expect, it } from 'vitest'
 import { auditEvents } from '../../db/schema'
-import { createNotificationFixture } from './fixture'
+import { createNotificationFixture } from './fixture.test-support'
 
 const userRule = {
   selector: { kind: 'type', value: 'tasks.assigned' },
