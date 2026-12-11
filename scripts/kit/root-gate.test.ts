@@ -792,25 +792,33 @@ function coreBatches() {
 function partialCloneCore() {
   withFixture('bun run task.ts test:coverage', (fixture, env) => {
     installCoreFixture(fixture)
+    const completeGit = join(fixture, 'complete-git')
+    cpSync(join(fixture, '.git'), completeGit, { recursive: true })
     requireSuccess(command(fixture, env, 'git', ['config', 'remote.origin.promisor', 'true']))
-    env.ROOT_FIXTURE_CAPTURE = '1'
-    const result = command(fixture, env, process.execPath, [
-      'run',
-      'validate:full',
-      '--',
-      '--ci-group',
-      'core',
-      '--receipt',
-      'root-core.json',
-    ])
-    requireSuccess(result)
-    assert.equal(readFileSync(join(fixture, 'effects.txt'), 'utf8'), `${coreFixture.join('\n')}\n`)
-    assert.deepEqual(JSON.parse(readFileSync(join(fixture, 'env-lint'), 'utf8')), {})
-    const receipt = JSON.parse(readFileSync(join(fixture, 'root-core.json'), 'utf8'))
-    assert.deepEqual(
-      receipt.results,
-      coreFixture.map((task) => ({ task, exitCode: 0 })),
-    )
+    const effects = join(fixture, 'effects.txt')
+    const receiptPath = join(fixture, 'root-core.json')
+    for (const inherited of [
+      {},
+      { GIT_DIR: completeGit, GIT_COMMON_DIR: completeGit },
+      { GIT_CONFIG: join(completeGit, 'config') },
+    ]) {
+      const result = command(
+        fixture,
+        { ...env, ...inherited, ROOT_FIXTURE_CAPTURE: '1' },
+        process.execPath,
+        ['run', 'validate:full', '--', '--ci-group', 'core', '--receipt', receiptPath],
+      )
+      requireSuccess(result)
+      assert.equal(readFileSync(effects, 'utf8'), `${coreFixture.join('\n')}\n`)
+      assert.deepEqual(JSON.parse(readFileSync(join(fixture, 'env-lint'), 'utf8')), {})
+      const receipt = JSON.parse(readFileSync(receiptPath, 'utf8'))
+      assert.deepEqual(
+        receipt.results,
+        coreFixture.map((task) => ({ task, exitCode: 0 })),
+      )
+      rmSync(effects)
+      rmSync(receiptPath)
+    }
   })
 }
 

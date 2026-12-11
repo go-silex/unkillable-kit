@@ -39,11 +39,13 @@ const coreReaders: Record<string, true> = {
 
 // An object read can fetch data into a partial clone. Don't disable lazy fetching: some
 // guards need historical objects to decide correctly, and older Git can ignore that switch.
-function canBatchReaders(root: string) {
+function canBatchReaders(root: string, env: NodeJS.ProcessEnv) {
+  // GIT_CONFIG redirects only `git config`, so it can't describe what object readers use.
+  if (env.GIT_CONFIG !== undefined) return false
   const config = spawnSync(
     'git',
     ['config', '--get-regexp', '^(extensions\\.partialclone|remote\\..*\\.promisor)$'],
-    { cwd: root, stdio: 'ignore' },
+    { cwd: root, env, stdio: 'ignore' },
   )
   return config.status === 1 && !config.error && !config.signal
 }
@@ -55,12 +57,15 @@ export async function runFull(
   run: (tasks: string[]) => Outcome,
 ): Promise<Outcome> {
   const readers = tasks.filter((task) => Object.hasOwn(coreReaders, task))
-  if (readers.length < 2 || !canBatchReaders(root)) return run(tasks)
-  const read = await runTogether(root, readers, 2, {
+  if (readers.length < 2) return run(tasks)
+  // Probe the same Git context the readers will inherit, not the invoking hook's.
+  const readerEnv = gateEnv({
     ...process.env,
     GIT_OPTIONAL_LOCKS: '0',
     BUN_RUNTIME_TRANSPILER_CACHE_PATH: '0',
   })
+  if (!canBatchReaders(root, readerEnv)) return run(tasks)
+  const read = await runTogether(root, readers, 2, readerEnv)
   if (read.code !== 0 || readers.length === tasks.length) return read
   const serial = run(tasks.filter((task) => !Object.hasOwn(coreReaders, task)))
   const byTask = new Map(
