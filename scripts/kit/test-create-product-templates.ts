@@ -115,6 +115,45 @@ printf '%s %s\n' "\${PWD##*/}" "$*" >> "$TRACE"
       writeFileSync(trace, '')
     }
 
+    function materialize(web: boolean, mcp: boolean) {
+      const previous = process.cwd()
+      try {
+        process.chdir(fixture)
+        materializeProductTemplates('fixture', web, mcp)
+      } finally {
+        process.chdir(previous)
+      }
+    }
+
+    suite.test('generated CI brings stale action pins in line with live workflows', () => {
+      seed(0)
+      const workflows = join(fixture, '.github/workflows')
+      mkdirSync(workflows, { recursive: true })
+      const checkout = `actions/checkout@${'1'.repeat(40)}`
+      const node = `actions/setup-node@${'2'.repeat(40)}`
+      const templateOnly = `example/template-only@${'3'.repeat(40)} # v1`
+      const staleCheckout = `actions/checkout@${'4'.repeat(40)} # v1`
+      const staleNode = `"actions/setup-node@${'5'.repeat(40)}" # v1`
+      const workflow = (...steps: string[]) =>
+        `jobs:\n  check:\n    runs-on: ubuntu-latest\n    steps:\n${steps.map((step) => `      - ${step}`).join('\n')}\n`
+      const path = join(fixture, 'docs/kit/templates/product-ci.example.yml')
+      writeFileSync(
+        path,
+        workflow(`uses: ${staleCheckout}`, `uses: ${staleNode}`, `uses: ${templateOnly}`),
+      )
+      writeFileSync(join(workflows, 'ci.yml'), workflow(`uses: ${checkout} # v2.1`))
+      writeFileSync(
+        join(workflows, 'other.yaml'),
+        workflow(`uses: '${node}' # v2.2`, `run: |\n          uses: ${staleCheckout}`),
+      )
+
+      materialize(false, false)
+      assert.equal(
+        readUtf8(join(workflows, 'product-ci.yml')),
+        workflow(`uses: ${checkout} # v2.1`, `uses: "${node}" # v2.2`, `uses: ${templateOnly}`),
+      )
+    })
+
     suite.test('generated files respect a restrictive umask', () => {
       seed(0)
       const previous = process.umask(0o077)
@@ -140,13 +179,7 @@ printf '%s %s\n' "\${PWD##*/}" "$*" >> "$TRACE"
     ]) {
       suite.test(`generated validation (web=${web}, mcp=${mcp})`, () => {
         seed(web)
-        const previous = process.cwd()
-        try {
-          process.chdir(fixture)
-          materializeProductTemplates('fixture', Boolean(web), Boolean(mcp))
-        } finally {
-          process.chdir(previous)
-        }
+        materialize(Boolean(web), Boolean(mcp))
         let script = 'scripts/product/validate.sh'
         if (mcp && !web) {
           const appLocal = 'apps/fixture-api/scripts/kit/product-validate.sh'

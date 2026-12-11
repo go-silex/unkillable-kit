@@ -14,6 +14,9 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 - Product Apps can declare five or six coverage parts after inheriting the Kit.
   Timeouts, runner class and coverage floors stay unchanged. Prove coverage equality and
   hosted duration in the Product before adopting the declaration (go-silex/unkillable-kit#633).
+- `create-product` aligns the generated Product CI action pins with live Kit workflows.
+  New Products no longer fail day-zero validation after a Kit action update
+  (go-silex/unkillable-kit#658).
 
 ## unkillable-kit/v0.33.0 — 2026-12-11
 
