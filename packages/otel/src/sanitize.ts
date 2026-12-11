@@ -90,11 +90,14 @@ export function redactSensitiveText(value: string): string {
 }
 
 /**
- * The stored form of a telemetry string: credentials redacted first, then NUL-free and bounded.
- * Redacting before the cap keeps a cut from shortening a credential below its matcher's length.
+ * The stored form of a telemetry string: NULs removed, then credentials redacted, then bounded.
+ * Matching the NUL-free text keeps a NUL from splitting a credential past the matcher, and
+ * redacting before the cap keeps a cut from shortening a credential below its matcher's length.
  */
 export function boundStoredText(value: string, maxChars: number): string {
-  return cleanBoundedString(redactSensitiveText(value), maxChars)
+  const withoutNul = value.includes('\0') ? value.replaceAll('\0', '') : value
+  const redacted = redactSensitiveText(withoutNul)
+  return redacted.length <= maxChars ? redacted : redacted.slice(0, maxChars)
 }
 
 /** The stored form of an attribute key, or null when it is empty, too long or has control chars. */
