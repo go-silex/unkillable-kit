@@ -30,6 +30,7 @@ import { notificationsInboxRoutes } from './routes/notifications/inbox'
 import { notificationsUserRoutes } from './routes/notifications/user'
 import { organizationRepresentationRoutes } from './routes/organization-representation'
 import { orgsRoutes } from './routes/orgs'
+import { representationJournalRoutes } from './routes/representation-journal'
 import { slackRoutes } from './routes/slack'
 import { tasksRoutes } from './routes/tasks'
 import { uploadsRoutes } from './routes/uploads'
@@ -70,6 +71,7 @@ export function createApp() {
   app.route('/', adminAuditRoutes)
   app.route('/', impersonationRoutes)
   app.route('/', organizationRepresentationRoutes)
+  app.route('/', representationJournalRoutes)
   app.route('/', meRoutes)
   app.route('/', mcpIdentityRoutes)
   app.route('/', modulesRoutes)

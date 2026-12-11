@@ -1,7 +1,7 @@
 import { meResponseSchema } from '@kit/api-client/me'
 import { setOrganizationRepresentationApp } from '@kit/auth/repos/organization-representation'
 import { upsertOrgModule } from '@kit/auth/repos/platform-modules'
-import { baMember, baUser, userPlatformRoles } from '@kit/auth/schema'
+import { baMember, baOrganization, baUser, userPlatformRoles } from '@kit/auth/schema'
 import { countD1RoundTrips } from '@kit/db/testing'
 import { TASKS_MODULE_ID } from '@kit/tasks'
 import { kitTaskStages } from '@kit/tasks/schema'
@@ -14,6 +14,7 @@ import { createSeededDemoApi, loginCookie, sessionHeaders } from '../api-fixture
 const selected = { organizationId: 'org_team', subjectUserId: 'user_team_reader', mode: 'read' }
 const confirmPath = '/api/organization-representation/confirm'
 const startPath = '/api/organization-representation/start'
+const eligibilityPath = '/api/organization-representation/eligibility?organizationId=org_team'
 
 async function setup(enabled = true) {
   const ctx = await createSeededDemoApi({ seed: { environment: 'test', notes: false } })
@@ -51,12 +52,94 @@ async function setup(enabled = true) {
 
 describe('Organization representation HTTP admission', () => {
   it('is disabled by default without changing V1 capability', async () => {
-    const { request, confirm, start } = await setup(false)
+    const { env, request, confirm, start } = await setup(false)
     const me = meResponseSchema.parse(await (await request('/api/me')).json())
     expect(me.organizationRepresentation).toEqual({ enabled: false, session: null })
     expect(me.impersonation).toBeNull()
     expect((await confirm()).status).toBe(403)
     expect((await start({ ...selected, confirmationId: 'absent' })).status).toBe(403)
+    const binding = env.DB
+    const d1 = countD1RoundTrips(binding)
+    env.DB = d1.db
+    const eligibility = await request(eligibilityPath)
+    env.DB = binding
+    expect(eligibility.status).toBe(403)
+    expect(d1.count).toBe(1)
+  })
+
+  it('lists only live eligible subjects and rejects malformed or cross-organization requests', async () => {
+    const { app, env, cookie, request } = await setup()
+    const binding = env.DB
+    const d1 = countD1RoundTrips(binding)
+    env.DB = d1.db
+    const response = await request(eligibilityPath)
+    env.DB = binding
+    expect(response.status).toBe(200)
+    expect(response.headers.get('cache-control')).toContain('no-store')
+    expect(await response.json()).toEqual({
+      subjects: [{ id: 'user_team_reader', name: 'Team Reader' }],
+      requestId: expect.any(String),
+    })
+    expect(d1.count).toBe(2)
+    for (const path of [
+      '/api/organization-representation/eligibility',
+      '/api/organization-representation/eligibility?organizationId=',
+      `${eligibilityPath}&organizationId=org_team`,
+      `${eligibilityPath}&subjectUserId=user_team_reader`,
+    ])
+      expect((await request(path)).status, path).toBe(400)
+    expect(
+      (await request('/api/organization-representation/eligibility?organizationId=org_acme'))
+        .status,
+    ).toBe(403)
+    const crossOrg = await app.request(
+      '/api/organization-representation/eligibility?organizationId=org_acme',
+      { headers: { ...sessionHeaders(cookie, 'org_acme'), 'X-Impersonation-Id': 'none' } },
+      env,
+    )
+    expect(crossOrg.status).toBe(200)
+    expect(await crossOrg.json()).toMatchObject({ subjects: [] })
+  })
+
+  it('rechecks eligibility at start and excludes inactive Organizations', async () => {
+    const { db, request, confirm, start } = await setup()
+    expect(await (await request(eligibilityPath)).json()).toMatchObject({
+      subjects: [{ id: 'user_team_reader' }],
+    })
+    const confirmation = await confirm()
+    const { confirmationId } = (await confirmation.json()) as { confirmationId: string }
+    await db.update(baUser).set({ disabled: true }).where(eq(baUser.id, 'user_team_reader'))
+    expect((await start({ ...selected, confirmationId })).status).toBe(403)
+    await db.update(baUser).set({ disabled: false }).where(eq(baUser.id, 'user_team_reader'))
+    await db
+      .update(baOrganization)
+      .set({ status: 'suspended' })
+      .where(eq(baOrganization.id, 'org_team'))
+    const response = await request(eligibilityPath)
+    expect(response.status).toBe(200)
+    expect(await response.json()).toMatchObject({ subjects: [] })
+  })
+
+  it('rejects API keys and represented sessions', async () => {
+    const { app, env, db, cookie, request, begin } = await setup()
+    const { key } = await mintApiKey(db, 'user_team_owner', {
+      organizationId: 'org_team',
+      scopes: ['read'],
+    })
+    const credentialHeaders: HeadersInit[] = [
+      { authorization: `Bearer ${key}`, 'x-org-id': 'org_team' },
+      { ...sessionHeaders(cookie, 'org_team'), authorization: `Bearer ${key}` },
+    ]
+    for (const headers of credentialHeaders) {
+      const response = await app.request(eligibilityPath, { headers }, env)
+      expect(response.status).toBe(403)
+    }
+    const id = await begin()
+    const response = await request(eligibilityPath, 'GET', undefined, id)
+    expect([403, 409]).toContain(response.status)
+    await setOrganizationRepresentationApp(db, 'example-api', { enabled: false })
+    const terminal = await request(eligibilityPath, 'GET', undefined, id)
+    expect([403, 409]).toContain(terminal.status)
   })
 
   it('requires confirmation of the exact selected tuple and read mode', async () => {
@@ -124,7 +207,7 @@ describe('Organization representation HTTP admission', () => {
   it.each(['self', 'outside', 'owner', 'admin', 'disabled', 'platform'] as const)(
     'refuses a disqualified %s subject without disclosing details',
     async (reason) => {
-      const { db, confirm, start } = await setup()
+      const { db, request, confirm, start } = await setup()
       let subjectUserId = 'user_team_reader'
       if (reason === 'self') subjectUserId = 'user_team_owner'
       if (reason === 'outside') subjectUserId = 'user_solo'
@@ -139,6 +222,10 @@ describe('Organization representation HTTP admission', () => {
         await db
           .insert(userPlatformRoles)
           .values({ userId: subjectUserId, role: 'staff', updatedAt: Date.now() })
+      const eligibility = await request(eligibilityPath)
+      expect(eligibility.status).toBe(200)
+      const { subjects } = (await eligibility.json()) as { subjects: { id: string }[] }
+      expect(subjects.map((subject) => subject.id)).not.toContain(subjectUserId)
       const selection = { ...selected, subjectUserId }
       const confirmation = await confirm(selection)
       if (confirmation.status === 200) {
@@ -149,11 +236,14 @@ describe('Organization representation HTTP admission', () => {
   )
 
   it('admits an Organization admin but refuses an actor who is only a reader', async () => {
-    const { app, env, db, confirm, start } = await setup()
+    const { app, env, db, request, confirm, start } = await setup()
     await db
       .update(baMember)
       .set({ role: 'reader' })
       .where(and(eq(baMember.organizationId, 'org_team'), eq(baMember.userId, 'user_team_owner')))
+    const eligibility = await request(eligibilityPath)
+    expect(eligibility.status).toBe(200)
+    expect(await eligibility.json()).toMatchObject({ subjects: [] })
     const refused = await confirm()
     if (refused.status === 200) {
       const { confirmationId } = (await refused.json()) as { confirmationId: string }

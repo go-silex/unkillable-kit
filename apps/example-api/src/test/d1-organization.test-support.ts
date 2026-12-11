@@ -1,4 +1,6 @@
+import { setOrganizationRepresentationApp } from '@kit/auth/repos/organization-representation'
 import { expect } from 'vitest'
+import { EXAMPLE_APP_ID } from '../lib/app-id'
 import { mintApiKey } from '../services/auth'
 import { bearerHeaders, sessionHeaders } from './api-fixture'
 import { businessSessionCookie } from './business-session.test-support'
@@ -139,6 +141,47 @@ export async function measureOrganizations(record: Set<string>) {
     },
     status: 403,
     exact: true,
+  })
+
+  const eligibilityRoute = 'GET /api/organization-representation/eligibility'
+  const eligibilityPath = `/api/organization-representation/eligibility?organizationId=${TEAM_ID}`
+  await probe(eligibilityRoute, 1, {
+    path: eligibilityPath,
+    headers: owner,
+    status: 403,
+    exact: true,
+  })
+
+  await setOrganizationRepresentationApp(db, EXAMPLE_APP_ID, { enabled: true })
+  // Both screens add only their scoped SELECT after the personal session snapshot.
+  const eligibility = await probe(eligibilityRoute, 2, {
+    path: eligibilityPath,
+    headers: owner,
+    exact: true,
+  })
+  expect(await eligibility.json()).toMatchObject({
+    subjects: expect.arrayContaining([{ id: 'user_solo', name: 'Solo Client' }]),
+  })
+
+  const tuple = { organizationId: TEAM_ID, subjectUserId: 'user_solo', mode: 'read' }
+  const confirmed = await probe('POST /api/organization-representation/confirm', 2, {
+    headers: owner,
+    body: tuple,
+    exact: true,
+  })
+  const { confirmationId } = (await confirmed.json()) as { confirmationId: string }
+  await probe('POST /api/organization-representation/start', 2, {
+    headers: owner,
+    body: { ...tuple, confirmationId },
+    exact: true,
+  })
+  const journal = await probe('GET /api/me/representation-journal', 2, {
+    headers: invitee,
+    exact: true,
+  })
+  expect(await journal.json()).toMatchObject({
+    items: [{ actorName: 'Team Owner', startedAt: expect.any(Number) }],
+    nextCursor: null,
   })
 
   await probe('GET /api/platform/modules', 2)

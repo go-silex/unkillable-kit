@@ -16,6 +16,39 @@ export const API_BASE = import.meta.env.VITE_API_URL ?? ''
 let principalGeneration = 0
 let impersonationId = 'none'
 
+type PrincipalOwnership =
+  | { kind: 'anonymous' | 'established' }
+  | { kind: 'transition'; blockBusiness: boolean }
+
+let ownership: PrincipalOwnership = { kind: 'anonymous' }
+
+export function readPrincipalOwnership(): PrincipalOwnership['kind'] {
+  return ownership.kind
+}
+
+export function settlePrincipal(kind: 'anonymous' | 'established'): void {
+  if (ownership.kind !== kind) ownership = { kind }
+}
+
+export function beginPrincipalTransition(blockBusiness: boolean): void {
+  ownership = { kind: 'transition', blockBusiness: blockBusiness || blocksBusiness() }
+}
+
+function blocksBusiness(): boolean {
+  return ownership.kind === 'transition' && ownership.blockBusiness
+}
+const identityLosses = new WeakMap<HttpError, number>()
+
+/** Only an owned, current identity read can mark a definitive loss. */
+export function recordIdentityLoss(error: HttpError): void {
+  if (!setImpersonationFence(null)) invalidatePrincipalGeneration()
+  identityLosses.set(error, principalGeneration)
+}
+
+export function isCurrentIdentityLoss(error: unknown): boolean {
+  return error instanceof HttpError && identityLosses.get(error) === principalGeneration
+}
+
 export function invalidatePrincipalGeneration(): void {
   principalGeneration += 1
 }
@@ -64,8 +97,13 @@ export function apiErrorToMessage(err: unknown, fallback: string | Messages = 'E
   return kitApiErrorToMessage(err, { fallback: m.error, messages })
 }
 
-/** Cookie session client — baseUrl from Vite env. */
-export async function apiFetch<T>(path: string, init?: ApiFetchInit<T>): Promise<T> {
+/** Only identity reads and session lifecycle actions may dispatch while switching principal. */
+export async function apiFetch<T>(
+  path: string,
+  init?: ApiFetchInit<T>,
+  lane: 'business' | 'session-lifecycle' = 'business',
+): Promise<T> {
+  if (lane === 'business' && blocksBusiness()) throw new StalePrincipalError()
   const generation = principalGeneration
   const headers = new Headers(init?.headers)
   headers.set('X-Impersonation-Id', impersonationId)

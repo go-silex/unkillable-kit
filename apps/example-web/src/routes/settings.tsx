@@ -17,6 +17,7 @@ import { toast } from 'sonner'
 import { AccountPasswordForm } from '../components/account-password-form'
 import { AccountProfileForm } from '../components/account-profile-form'
 import { PageHeader } from '../components/app-shell'
+import { RepresentationJournal } from '../components/representation-journal'
 import { signOutAndClearSession, useMe } from '../lib/auth'
 import { localeLabels } from '../lib/i18n'
 import { useLocale } from '../lib/locale'
@@ -129,6 +130,8 @@ export function SettingsPage() {
             </Button>
           </CardContent>
         </Card>
+
+        <RepresentationJournal />
 
         <Card id="password">
           <CardHeader>

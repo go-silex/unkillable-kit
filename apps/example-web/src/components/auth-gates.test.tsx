@@ -29,12 +29,16 @@ const refreshMock = vi.fn()
 const switchMock = vi.fn()
 const clearRecoveryMock = vi.fn()
 const signOutMock = vi.fn()
+const expiredMock = vi.fn()
+const finishExpiredMock = vi.fn()
 
 vi.mock('../lib/impersonation', () => ({
   useImpersonationRecovery: () => useRecoveryMock(),
   refreshImpersonation: (...args: unknown[]) => refreshMock(...args),
   switchImpersonation: (...args: unknown[]) => switchMock(...args),
   clearImpersonationRecovery: () => clearRecoveryMock(),
+  useSessionExpired: () => expiredMock(),
+  finishExpiredSession: () => finishExpiredMock(),
 }))
 
 vi.mock('../lib/auth', async () => {
@@ -54,10 +58,17 @@ afterEach(() => {
   switchMock.mockReset()
   clearRecoveryMock.mockReset()
   signOutMock.mockReset()
+  expiredMock.mockReset()
+  finishExpiredMock.mockReset()
 })
 
 function wrap(ui: ReactElement) {
   return renderWithAppProviders(ui)
+}
+
+function AccountView({ onMount }: { onMount: () => void }) {
+  onMount()
+  return <div>personal journal</div>
 }
 
 const okMe: MeResponse = createMe({
@@ -92,6 +103,20 @@ describe('AuthGate', () => {
     expect(screen.getByText(/Chargement|Loading/i)).toBeTruthy()
   })
 
+  it('unmounts recovery and releases the fence before navigating after session expiry', () => {
+    expiredMock.mockReturnValue(true)
+    useRecoveryMock.mockReturnValue({ id: 'old' })
+    useMeMock.mockReturnValue({ isLoading: false, isError: false, data: okMe, error: null })
+    wrap(
+      <AuthGate>
+        <div>secret-child</div>
+      </AuthGate>,
+    )
+    expect(screen.queryByText('secret-child')).toBeNull()
+    expect(finishExpiredMock).toHaveBeenCalledOnce()
+    expect(navigate).toHaveBeenCalledWith({ to: '/login' })
+  })
+
   it('navigates to login on 401', () => {
     useMeMock.mockReturnValue({
       isLoading: false,
@@ -114,6 +139,7 @@ describe('AuthGate', () => {
 
   it('shows hard-error with retry on non-401 failure', () => {
     const refetch = vi.fn()
+    refreshMock.mockResolvedValue(undefined)
     useMeMock.mockReturnValue({
       isLoading: false,
       isError: true,
@@ -133,7 +159,8 @@ describe('AuthGate', () => {
     expect(screen.getByRole('button', { name: /Réessayer|Retry/i })).toBeTruthy()
     expect(screen.getByRole('button', { name: /Connexion|Login|Sign/i })).toBeTruthy()
     screen.getByRole('button', { name: /Réessayer|Retry/i }).click()
-    expect(refetch).toHaveBeenCalled()
+    expect(refreshMock).toHaveBeenCalled()
+    expect(refetch).not.toHaveBeenCalled()
   })
 
   it.each([true, false])(
@@ -226,6 +253,79 @@ describe('AuthGate', () => {
       expect(navigate).toHaveBeenCalledWith({ to: '/login' })
     },
   )
+
+  it('does not mount an account query while Organization representation is active', () => {
+    const accountQuery = vi.fn()
+    useMeMock.mockReturnValue({
+      isLoading: false,
+      isError: false,
+      data: {
+        ...okMe,
+        organizationRepresentation: {
+          enabled: true,
+          session: {
+            id: 'rep_active',
+            mode: 'read',
+            organizationId: 'org_solo',
+            actor: { id: 'actor' },
+            subject: { id: 'subject' },
+            startedAt: 1,
+            expiresAt: 2,
+            appId: 'example',
+            active: true,
+          },
+        },
+      },
+      error: null,
+      refetch: vi.fn(),
+    })
+    wrap(
+      <AuthGate>
+        <AccountView onMount={accountQuery} />
+      </AuthGate>,
+    )
+    expect(accountQuery).not.toHaveBeenCalled()
+  })
+
+  it('shows only explicit return for a terminal Organization representation', async () => {
+    useMeMock.mockReturnValue({
+      isLoading: false,
+      isError: false,
+      data: {
+        ...okMe,
+        organizationRepresentation: {
+          enabled: false,
+          session: {
+            id: 'rep_terminal',
+            mode: 'read',
+            organizationId: 'org_solo',
+            actor: { id: 'actor', name: 'Actor' },
+            subject: { id: 'subject', name: 'Subject' },
+            startedAt: 1,
+            expiresAt: 2,
+            appId: 'example',
+            active: false,
+          },
+        },
+      },
+      error: null,
+      refetch: vi.fn(),
+    })
+    switchMock.mockResolvedValue(undefined)
+    wrap(
+      <AuthGate>
+        <div>secret-child</div>
+      </AuthGate>,
+    )
+    expect(screen.queryByText('secret-child')).toBeNull()
+    expect(screen.getByText(/Actor.*Subject/)).toBeTruthy()
+    fireEvent.click(
+      screen.getByRole('button', { name: /Revenir à mon compte|Return to my account/i }),
+    )
+    await waitFor(() =>
+      expect(switchMock).toHaveBeenCalledWith('stop', { impersonationId: 'rep_terminal' }),
+    )
+  })
 
   it('renders children when session is ok', () => {
     useMeMock.mockReturnValue({

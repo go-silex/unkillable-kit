@@ -4,6 +4,7 @@ import { useMemo } from 'react'
 import { toast } from 'sonner'
 import { PageHeader } from '../components/app-shell'
 import { OrgRolesCard } from '../components/org-roles-card'
+import { OrganizationRepresentationCard } from '../components/organization-representation-card'
 import { apiErrorToMessage } from '../lib/api'
 import { canManageMembers, useMe } from '../lib/auth'
 import { useLocale } from '../lib/locale'
@@ -173,6 +174,12 @@ export function OrgMembersPage() {
       <PageHeader title={m.navMembers} description={org ? `${org.name} · ${org.slug}` : orgId} />
 
       <div className="grid max-w-3xl gap-4">
+        {me.data?.organizationRepresentation?.enabled &&
+        !me.data.impersonation &&
+        !me.data.organizationRepresentation.session &&
+        org ? (
+          <OrganizationRepresentationCard key={orgId} orgId={orgId} orgName={org.name} />
+        ) : null}
         <OrgMembersInviteCard orgId={orgId} roleNameByKey={roleNameByKey} />
 
         <OrgMembersManagedBody

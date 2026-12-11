@@ -49,7 +49,10 @@ function membershipOrgId(
 export function OrgProvider({ me, children }: { me: MeResponse | undefined; children: ReactNode }) {
   const orgs = me?.orgs ?? []
   const [picked, setPicked] = useState<string | null>(() => readStoredOrgId())
-  const activeOrgId = membershipOrgId(orgs, picked)
+  const delegation = me?.organizationRepresentation?.session
+  const activeOrgId = delegation
+    ? (orgs.find((org) => org.id === delegation.organizationId)?.id ?? null)
+    : membershipOrgId(orgs, picked)
   const activeOrg = useMemo(
     () => orgs.find((org) => org.id === activeOrgId) ?? null,
     [orgs, activeOrgId],
@@ -60,9 +63,10 @@ export function OrgProvider({ me, children }: { me: MeResponse | undefined; chil
   }, [])
 
   useEffect(() => {
+    if (delegation) return
     writeStoredOrgId(activeOrgId)
     if (picked !== activeOrgId) setPicked(activeOrgId)
-  }, [activeOrgId, picked])
+  }, [activeOrgId, picked, delegation])
 
   const value = useMemo(
     () => ({ orgs, activeOrgId, activeOrg, setActiveOrgId }),
