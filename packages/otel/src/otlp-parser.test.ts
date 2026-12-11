@@ -141,6 +141,26 @@ describe('OTLP/HTTP JSON log parser', () => {
     expect(event?.costUsd).toBeNull()
   })
 
+  it('redacts credentials in normalized columns, not only in attributes', () => {
+    const leaked = `Bearer ${'a'.repeat(20)}`
+    const [event] = parseOtlpLogsRequest(
+      logsRequest([
+        {
+          eventName: leaked,
+          severityText: 'token=abc',
+          attributes: [str('tool_name', `sk_${'b'.repeat(20)}`), str('model', 'opus')],
+        },
+      ]),
+      { ...base, captureContent: false },
+    ).events
+    expect(event).toMatchObject({
+      eventName: '[redacted]',
+      severityText: '[redacted]',
+      toolName: '[redacted]',
+      model: 'opus',
+    })
+  })
+
   it('accepts an empty ProtoJSON request and enforces the record cap', () => {
     expect(parseOtlpLogsRequest({}, { ...base, captureContent: false })).toEqual({
       events: [],

@@ -1,3 +1,4 @@
+import { baOrganization } from '@kit/auth/schema'
 import type { KitD1Database } from '@kit/db'
 import { getTableColumns, type SQL, sql } from 'drizzle-orm'
 import { otelEvents, otelIngestKeys, otelMetrics } from '../drizzle-schema'
@@ -49,7 +50,8 @@ function jsonChunks(rows: readonly object[]): string[] {
 
 /**
  * Insert every chunk in one D1 batch (one transaction). Each statement re-checks that the
- * ingest key is still active, so a key revoked during the upload stores nothing.
+ * ingest key is unrevoked and its Organization active, so a revocation or suspension during
+ * the upload stores nothing.
  */
 async function insertRows(
   d1: KitD1Database,
@@ -62,8 +64,9 @@ async function insertRows(
     (json) => sql`INSERT INTO ${table} ("org_id", ${projection.columns})
       SELECT ${key.orgId}, ${projection.values} FROM json_each(${json})
       WHERE EXISTS (SELECT 1 FROM ${otelIngestKeys}
+        INNER JOIN ${baOrganization} ON ${baOrganization.id} = ${otelIngestKeys.orgId}
         WHERE ${otelIngestKeys.id} = ${key.keyId} AND ${otelIngestKeys.orgId} = ${key.orgId}
-          AND ${otelIngestKeys.revokedAt} IS NULL)`,
+          AND ${otelIngestKeys.revokedAt} IS NULL AND ${baOrganization.status} = 'active')`,
   )
   if (statements.length === 0) return 0
   const changes = await runChangesBatch(d1, statements)
@@ -72,7 +75,7 @@ async function insertRows(
 
 /**
  * Atomically store normalized OTLP log events for the authenticated key's Organization.
- * Returns the stored row count: 0 for non-empty input means the key was revoked meanwhile.
+ * Returns the stored row count: 0 for non-empty input means the key was revoked or its Organization suspended meanwhile.
  */
 export function insertOtelEvents(
   d1: KitD1Database,

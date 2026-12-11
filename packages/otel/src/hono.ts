@@ -57,7 +57,7 @@ function isJsonContentType(header: string | undefined): boolean {
   return mime === 'application/json'
 }
 
-/** Store parsed logs; null when the key was revoked before the write (nothing stored). */
+/** Store parsed logs; null when the key lost admission before the write (nothing stored). */
 async function storeLogs(
   db: KitD1Database,
   key: AuthenticatedIngestKey,
@@ -76,7 +76,7 @@ async function storeLogs(
   }
 }
 
-/** Store parsed metric points; null when the key was revoked before the write (nothing stored). */
+/** Store parsed metric points; null when the key lost admission before the write (nothing stored). */
 async function storeMetrics(
   db: KitD1Database,
   key: AuthenticatedIngestKey,

@@ -49,9 +49,9 @@ const CONTENT_EXACT_KEYS: Record<string, true> = {
 
 const CONTENT_SUFFIX_RE = /(?:[._])(prompt|prompt_text|response|response_text|raw_body|api_body)$/i
 
-/** A credential assignment inside free text or a JSON fragment (`"api_key": …`, `PASSWORD=…`). */
+/** A credential assignment inside free text or a JSON fragment (`"api_key": …`, `x-auth-token=…`). */
 const EMBEDDED_CREDENTIAL_RE =
-  /["']?(?:authorization|password|passwd|secret|api[_-]?key|access[_-]?token|refresh[_-]?token|private[_-]?key|cookie|credentials?)["']?\s*[:=]/i
+  /["']?(?:authorization|password|passwd|secret|api[_-]?key|token|private[_-]?key|cookie|credentials?)["']?\s*[:=]/i
 
 const SECRET_TOKEN_RE =
   /\b(?:Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}|\b(?:sk-[A-Za-z0-9_-]{16,}|sk_[A-Za-z0-9_]{16,}|otlp_[0-9a-f]{48}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16})/g
@@ -128,20 +128,24 @@ function boundJsonValue(value: unknown, maxStringChars: number, depth: number): 
   return out
 }
 
-/** Decode JSON-encoded objects and arrays (e.g. `tool_parameters`) so privacy rules reach nested keys. */
+/**
+ * Decode JSON-encoded objects and arrays (e.g. `tool_parameters`) so privacy rules reach nested
+ * keys. JSON too large to decode is dropped: its nested keys could not be filtered.
+ */
 function decodeStringValue(raw: string, maxStringChars: number, depth: number): unknown {
-  if (raw.length <= MAX_JSON_STRING_CHARS && /^\s*[[{]/.test(raw)) {
-    try {
-      return boundJsonValue(JSON.parse(raw) as unknown, maxStringChars, depth)
-    } catch {
-      // Not JSON: keep the bounded text; sanitization still redacts credential assignments.
-    }
+  if (!/^\s*[[{]/.test(raw)) return cleanBoundedString(raw, maxStringChars)
+  if (raw.length > MAX_JSON_STRING_CHARS) return null
+  try {
+    return boundJsonValue(JSON.parse(raw) as unknown, maxStringChars, depth)
+  } catch {
+    // Not JSON: keep the bounded text; sanitization still redacts credential assignments.
+    return cleanBoundedString(raw, maxStringChars)
   }
-  return cleanBoundedString(raw, maxStringChars)
 }
 
 function decodeIntValue(raw: string | number): number | string | null {
-  if (typeof raw === 'number') return Number.isFinite(raw) ? raw : null
+  // A JSON number past 2^53 was already rounded by JSON.parse: its exact value is lost.
+  if (typeof raw === 'number') return Number.isSafeInteger(raw) ? raw : null
   const trimmed = raw.trim()
   if (/^-?\d+$/.test(trimmed)) {
     const parsed = Number(trimmed)

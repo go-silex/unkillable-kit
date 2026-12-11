@@ -103,6 +103,11 @@ describe('createOtelIngestApp authentication and transport', () => {
     ])
     expect((await post('/v1/logs', '{}')).status).toBe(200)
     expect((await post('/v1/metrics', '{}')).status).toBe(200)
+
+    // Stored (level 0) gzip is larger than its content: only the received bytes exceed the cap.
+    const stored = gzipSync(JSON.stringify({ pad: 'x'.repeat(2030) }), { level: 0 })
+    expect(stored.byteLength).toBeGreaterThan(2048)
+    expect((await post('/v1/logs', stored, { 'content-encoding': 'gzip' })).status).toBe(413)
   })
 })
 
@@ -143,19 +148,25 @@ describe('createOtelIngestApp storage', () => {
     expect((await listOtelMetrics(d1, { orgId: ORG_A })).items.map((m) => m.value)).toEqual([0.25])
   })
 
-  it('answers 401 and stores nothing when the key is revoked during the upload', async () => {
-    let keyId = ''
-    const { d1, post, created } = await createTestEnv((db) => ({
-      ...db,
-      batch: async (statements: unknown[]) => {
-        await revokeOtelIngestKey(db, { orgId: ORG_A, keyId })
-        return db.batch?.(statements)
-      },
-    }))
-    keyId = created.key.id
-    const res = await post('/v1/logs', JSON.stringify(logsRequest([{}])))
-    expect(res.status).toBe(401)
-    expect((await listOtelEvents(d1, { orgId: ORG_A })).items).toEqual([])
+  it('answers 401 and stores nothing when admission is lost during the upload', async () => {
+    const revokeKey = (db: KitD1Database, keyId: string) =>
+      revokeOtelIngestKey(db, { orgId: ORG_A, keyId })
+    const suspendOrg = (db: KitD1Database) =>
+      db.prepare("UPDATE organization SET status = 'suspended' WHERE id = ?").bind(ORG_A).run()
+    for (const loseAdmission of [revokeKey, suspendOrg]) {
+      let keyId = ''
+      const { d1, post, created } = await createTestEnv((db) => ({
+        ...db,
+        batch: async (statements: unknown[]) => {
+          await loseAdmission(db, keyId)
+          return db.batch?.(statements)
+        },
+      }))
+      keyId = created.key.id
+      const res = await post('/v1/logs', JSON.stringify(logsRequest([{}])))
+      expect(res.status).toBe(401)
+      expect((await listOtelEvents(d1, { orgId: ORG_A })).items).toEqual([])
+    }
   })
 
   it('answers gRPC INTERNAL when D1 fails during authentication or storage', async () => {

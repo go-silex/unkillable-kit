@@ -8,6 +8,7 @@ import {
   rowAttributesJson,
 } from './otlp-parser'
 import {
+  asString,
   type OtlpDistributionDataPoint,
   type OtlpMetric,
   type OtlpNumberDataPoint,
@@ -16,7 +17,7 @@ import {
   parseTemporality,
   parseUnixNanoToMs,
 } from './otlp-schemas'
-import { cleanBoundedString, decodeOtlpAttributes } from './sanitize'
+import { cleanBoundedString, decodeOtlpAttributes, redactSensitiveText } from './sanitize'
 import type { NewOtelMetricRow, OtelAggregationTemporality, OtelMetricType } from './types'
 
 export { otlpMetricsRequestSchema } from './otlp-schemas'
@@ -120,8 +121,8 @@ function toMetricRow(
     receivedAt: options.receivedAt,
     serviceName: resource.serviceName,
     serviceVersion: resource.serviceVersion,
-    metricName: cleanBoundedString(metric.name, 256),
-    metricUnit: metric.unit ? cleanBoundedString(metric.unit, 64) : null,
+    metricName: redactSensitiveText(cleanBoundedString(metric.name, 256)),
+    metricUnit: asString(metric.unit, 64),
     metricType: mp.type,
     temporality: mp.temporality,
     isMonotonic: mp.isMonotonic,

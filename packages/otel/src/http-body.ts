@@ -26,6 +26,24 @@ function badRequest(message: string): RequestBodyError {
   return new RequestBodyError(400, GRPC_INVALID_ARGUMENT, message)
 }
 
+function tooLarge(): RequestBodyError {
+  return new RequestBodyError(413, GRPC_RESOURCE_EXHAUSTED, TOO_LARGE_MESSAGE)
+}
+
+/** Pass received bytes through, failing the stream once more than `maxBytes` arrive. */
+function receivedByteCap(
+  maxBytes: number,
+): TransformStream<Uint8Array<ArrayBuffer>, Uint8Array<ArrayBuffer>> {
+  let total = 0
+  return new TransformStream({
+    transform(chunk, controller) {
+      total += chunk.byteLength
+      if (total > maxBytes) throw tooLarge()
+      controller.enqueue(chunk)
+    },
+  })
+}
+
 async function readBounded(stream: ReadableStream<Uint8Array>, maxBytes: number) {
   const reader = stream.getReader()
   const chunks: Uint8Array[] = []
@@ -37,7 +55,7 @@ async function readBounded(stream: ReadableStream<Uint8Array>, maxBytes: number)
       total += value.byteLength
       if (total > maxBytes) {
         await reader.cancel()
-        throw new RequestBodyError(413, GRPC_RESOURCE_EXHAUSTED, TOO_LARGE_MESSAGE)
+        throw tooLarge()
       }
       chunks.push(value)
     }
@@ -84,14 +102,13 @@ function exceedsJsonDepth(text: string, maxDepth: number): boolean {
 }
 
 /**
- * Read an `identity` or `gzip` JSON body. Both the declared length and the decoded stream are
- * capped at `maxBytes`, so neither a lying `Content-Length` nor a gzip bomb exceeds it.
+ * Read an `identity` or `gzip` JSON body. The declared length, the received bytes and the decoded
+ * bytes are each capped at `maxBytes`, so neither a lying `Content-Length` nor a gzip bomb or an
+ * oversized compressed upload exceeds it.
  */
 export async function readBoundedJson(request: Request, maxBytes: number): Promise<unknown> {
   const declared = Number(request.headers.get('content-length') ?? Number.NaN)
-  if (declared > maxBytes) {
-    throw new RequestBodyError(413, GRPC_RESOURCE_EXHAUSTED, TOO_LARGE_MESSAGE)
-  }
+  if (declared > maxBytes) throw tooLarge()
   const encoding = (request.headers.get('content-encoding') ?? 'identity').trim().toLowerCase()
   if (encoding !== 'identity' && encoding !== 'gzip') {
     throw new RequestBodyError(
@@ -103,7 +120,11 @@ export async function readBoundedJson(request: Request, maxBytes: number): Promi
   if (!request.body) throw badRequest('Empty request body')
 
   const stream =
-    encoding === 'gzip' ? request.body.pipeThrough(new DecompressionStream('gzip')) : request.body
+    encoding === 'gzip'
+      ? request.body
+          .pipeThrough(receivedByteCap(maxBytes))
+          .pipeThrough(new DecompressionStream('gzip'))
+      : request.body
   const bytes = await readBounded(stream, maxBytes)
   let text: string
   try {

@@ -58,8 +58,9 @@ OTLP ingestion authenticates with dedicated per-Organization keys stored in `ote
 - Multiple active keys per Organization are permitted so administrators can rotate credentials
   with zero ingestion gap. Revoking a key takes effect immediately, including for an upload already
   in flight: every write re-checks that the key is still active.
-- A key authenticates only while its Organization row exists with `status = 'active'`. Products
-  that suspend or archive an Organization stop its ingestion without touching its keys.
+- A key authenticates only while its Organization row exists with `status = 'active'`, and every
+  write re-checks it. Products that suspend or archive an Organization stop its ingestion, uploads
+  in flight included, without touching its keys.
 - Ingest keys carry no `@kit/auth` session, REST, or MCP authority, and `@kit/auth` `sk_` keys are
   explicitly refused on OTLP ingest routes. The closed authorization core of
   [ADR-0026](./0026-request-authorization-kit-core.md) remains unchanged.
@@ -105,8 +106,10 @@ OTLP ingestion authenticates with dedicated per-Organization keys stored in `ote
   inputs, outputs and parameters, and shell commands are dropped before persistence; token
   counters and identifier attributes (`prompt.id`, `prompt_id`) are preserved.
 - String attributes that hold JSON (such as `tool_parameters`) are decoded before filtering, so the
-  same key rules apply inside them. Every stored string, including `error_message`, has
-  bearer tokens, known key formats and `key=value` credential assignments redacted.
+  same key rules apply inside them; JSON strings too large to decode (over 64 KiB) are dropped.
+  Every stored string, normalized columns (`event_name`, `tool_name`, metric names…) and
+  `error_message` included, has bearer tokens, known key formats and credential assignments
+  (`password=…`, `"token": …`) redacted.
 - Individual attribute strings are truncated to a strict character cap (default 2,048 chars).
   `attributes_json` is bounded (default 16 KiB; resource attributes, repeated on every row, to
   2 KiB) by dropping the largest attributes first and adding `"_truncated": true`, so it stays

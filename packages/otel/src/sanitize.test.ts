@@ -131,6 +131,19 @@ describe('OTLP attribute privacy', () => {
       tool_parameters: { skill_name: 'deploy', headers: {} },
     })
     expect(sanitizeAttributes(decoded, { captureContent: false })).toEqual({})
+
+    // JSON too large to decode cannot be filtered key by key, so it is not stored at all.
+    const oversized = JSON.stringify({ token: 'opaque-secret', pad: 'x'.repeat(70_000) })
+    const huge = decodeOtlpAttributes([
+      { key: 'tool_parameters', value: { stringValue: oversized } },
+    ])
+    expect(sanitizeAttributes(huge, { captureContent: true })).toEqual({ tool_parameters: null })
+    expect(
+      decodeOtlpAttributes([
+        { key: 'n', value: { intValue: 2 ** 53 + 2 } },
+        { key: 'm', value: { intValue: 7 } },
+      ]),
+    ).toEqual({ n: null, m: 7 })
   })
 
   it('redacts credential assignments and known token shapes inside values', () => {
@@ -143,6 +156,9 @@ describe('OTLP attribute privacy', () => {
     expect(redactSensitiveText(`otlp_${'0'.repeat(48)}`)).toBe('[redacted]')
     expect(redactSensitiveText('{"api_key": "truncated…')).toBe('[redacted]')
     expect(redactSensitiveText('PASSWORD=hunter2')).toBe('[redacted]')
+    expect(redactSensitiveText('{"token": "opaque" (truncated')).toBe('[redacted]')
+    expect(redactSensitiveText('x-auth-token=abc')).toBe('[redacted]')
+    expect(redactSensitiveText('input_tokens: 5')).toBe('input_tokens: 5')
     expect(redactSensitiveText('plain message')).toBe('plain message')
     expect(
       sanitizeAttributes({ cmd: 'curl -H "x-api-key: abc"' }, { captureContent: true }),
