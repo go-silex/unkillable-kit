@@ -59,7 +59,8 @@ export function ShellBrand({
   subtitle: string
   appTitle: string
 }) {
-  const impersonation = useMe().data?.impersonation
+  const me = useMe().data
+  const impersonation = me?.impersonation ?? me?.organizationRepresentation?.session
   const { activeOrg } = useOrgContext()
   if (mode === 'app' && impersonation) {
     return (

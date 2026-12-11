@@ -39,6 +39,12 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   document the Deployment's security-audit retention for the subject journal, and
   follow the [composition contract](packages/auth/README.md#organization-representation)
   (go-silex/unkillable-kit#630, go-silex/unkillable-kit#631).
+- **Product action:** Before opting an App into Organization representation, expose the
+  retained journal to the subject's own unrepresented web session and apply the Deployment's
+  security-audit retention. The Example App demonstrates the member confirmation and
+  explicit return, and Settings shows who represented the signed-in User and when.
+  Only the local demo seed opts in; installing the schema leaves the capability off
+  (go-silex/unkillable-kit#632).
 - In staging and production every Better Auth cookie the Kit sets carries the `__Host-` prefix
   (`Secure`, `Path=/`, no `Domain`), so a page on a sibling subdomain can no longer set or shadow
   the session cookie or OAuth state with `Domain=<registrable domain>`. The OIDC provider's logout

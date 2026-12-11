@@ -1,7 +1,13 @@
 import { type MeResponse, meResponseSchema, type PlatformRole, parseMe } from '@kit/api-client/me'
 import { type Query, type QueryClient, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useSyncExternalStore } from 'react'
-import { apiFetch, HttpError, invalidatePrincipalGeneration, setImpersonationFence } from './api'
+import {
+  apiFetch,
+  HttpError,
+  invalidatePrincipalGeneration,
+  setImpersonationFence,
+  setPrincipalTransition,
+} from './api'
 import { healthQueryKey } from './health'
 import { safeInviteReturnPath, safeMcpOAuthResumePath } from './safe-return-path'
 
@@ -15,6 +21,13 @@ export {
 
 /** Sole /api/me network reader. Optimistic me-cache patches go through writeMeCache. */
 let onFenceChange: (() => void) | undefined
+let onMeRead: ((me: MeResponse, signal?: AbortSignal) => void) | undefined
+
+export function setMeReadReceiptHandler(
+  handler: (me: MeResponse, signal?: AbortSignal) => void,
+): void {
+  onMeRead = handler
+}
 let beforeMeRead: (signal?: AbortSignal) => Promise<() => void> = async (signal) => () => {
   if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
 }
@@ -32,9 +45,19 @@ export async function fetchMe(context?: { signal: AbortSignal }): Promise<MeResp
   const assertCurrent = await beforeMeRead(signal)
   assertCurrent()
   try {
-    const me = await apiFetch<MeResponse>('/api/me', { parse: parseMe, signal })
+    const me = await apiFetch<MeResponse>(
+      '/api/me',
+      { parse: parseMe, signal },
+      'session-lifecycle',
+    )
     assertCurrent()
-    if (setImpersonationFence(me.impersonation?.id ?? null)) onFenceChange?.()
+    if (
+      setImpersonationFence(
+        me.impersonation?.id ?? me.organizationRepresentation?.session?.id ?? null,
+      )
+    )
+      onFenceChange?.()
+    onMeRead?.(me, signal)
     return me
   } catch (error) {
     if (error instanceof HttpError && error.status === 401) {
@@ -45,10 +68,26 @@ export async function fetchMe(context?: { signal: AbortSignal }): Promise<MeResp
   }
 }
 
+export type RepresentationJournalPage = {
+  items: { actorName: string; startedAt: number }[]
+  nextCursor: string | null
+  requestId: string
+}
+
+export function fetchRepresentationJournal(signal: AbortSignal, cursor: string | null) {
+  const params = new URLSearchParams({ limit: '20' })
+  if (cursor) params.set('cursor', cursor)
+  return apiFetch<RepresentationJournalPage>(`/api/me/representation-journal?${params}`, { signal })
+}
+
 export const meQueryKey = ['me'] as const
 
 export function principalIdentity(me: MeResponse): string {
-  return JSON.stringify([me.subject, me.impersonation?.id])
+  return JSON.stringify([
+    me.subject,
+    me.impersonation?.id,
+    me.organizationRepresentation?.session?.id,
+  ])
 }
 
 /**
@@ -101,6 +140,7 @@ export function dropPrincipalCache(qc: QueryClient): void {
     setSessionPhase(session, 'idle')
   }
   invalidatePrincipalGeneration()
+  setPrincipalTransition(false)
   qc.clear()
 }
 
@@ -213,7 +253,7 @@ export function onSessionUnauthorized(
  * Shared by app-shell + settings (SH3 / anti parallel-path drift).
  */
 export async function signOutAndClearSession(qc: QueryClient): Promise<void> {
-  await apiFetch('/api/auth/sign-out', { method: 'POST', body: '{}' })
+  await apiFetch('/api/auth/sign-out', { method: 'POST', body: '{}' }, 'session-lifecycle')
   setImpersonationFence(null)
   dropPrincipalCache(qc)
 }

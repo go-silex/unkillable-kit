@@ -15,6 +15,11 @@ export { ApiError, apiErrorFieldErrors, fieldErrorsFirstMessages, HttpError }
 export const API_BASE = import.meta.env.VITE_API_URL ?? ''
 let principalGeneration = 0
 let impersonationId = 'none'
+let principalTransition = false
+
+export function setPrincipalTransition(active: boolean): void {
+  principalTransition = active
+}
 
 export function invalidatePrincipalGeneration(): void {
   principalGeneration += 1
@@ -64,8 +69,13 @@ export function apiErrorToMessage(err: unknown, fallback: string | Messages = 'E
   return kitApiErrorToMessage(err, { fallback: m.error, messages })
 }
 
-/** Cookie session client — baseUrl from Vite env. */
-export async function apiFetch<T>(path: string, init?: ApiFetchInit<T>): Promise<T> {
+/** Only identity reads and session lifecycle actions may dispatch while switching principal. */
+export async function apiFetch<T>(
+  path: string,
+  init?: ApiFetchInit<T>,
+  lane: 'business' | 'session-lifecycle' = 'business',
+): Promise<T> {
+  if (principalTransition && lane === 'business') throw new StalePrincipalError()
   const generation = principalGeneration
   const headers = new Headers(init?.headers)
   headers.set('X-Impersonation-Id', impersonationId)

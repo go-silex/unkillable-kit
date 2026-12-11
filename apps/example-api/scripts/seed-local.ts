@@ -14,8 +14,10 @@ import { Database, type SQLQueryBindings } from 'bun:sqlite'
 import { mkdirSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { organizationRepresentationApps } from '@kit/auth/schema'
 import { createDb, type KitD1Database, type KitD1Statement } from '@kit/db'
 import { schema } from '../src/db/schema'
+import { EXAMPLE_APP_ID } from '../src/lib/app-id'
 import { SEED_NOTES, SEED_USERS } from '../src/seed/demo-data'
 import { seedDemoDatabase } from '../src/seed/seed-db'
 
@@ -137,6 +139,11 @@ async function main() {
   try {
     const db = createDb(d1, schema)
     const result = await seedDemoDatabase(db, { reset: RESET, environment: 'development' })
+    // Local demo opt-in only; preserve an explicit disablement when reseeding.
+    await db
+      .insert(organizationRepresentationApps)
+      .values({ id: EXAMPLE_APP_ID, enabled: true })
+      .onConflictDoNothing()
 
     if (JSON_OUT) {
       console.log(JSON.stringify({ ok: true, db: path, ...result }, null, 2))

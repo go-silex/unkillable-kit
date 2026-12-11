@@ -33,6 +33,45 @@ const validSession = sql`typeof(s.expires_at) = 'integer' and s.expires_at > ${n
   and s.credential_generation = actor.credential_generation
   and actor.disabled = 0`
 
+// Both discovery and start use the same live membership and session predicate.
+function eligibleSubject(appId: string, actorUserId: string): SQL {
+  return sql`${same(sql`app.id`, sql`${appId}`)} and app.enabled = 1
+    and ${same(sql`actor.id`, sql`${actorUserId}`)} and actor.id collate binary <> subject.id
+    and ${validSession} and subject.disabled = 0 and org.status collate binary = 'active'
+    and am.role collate binary in ('owner', 'admin')
+    and sm.role collate binary not in ('owner', 'admin')
+    and not exists (
+      select 1 from user_platform_roles as role where ${same(sql`role.user_id`, sql`subject.id`)}
+    )
+    and not exists (
+      select 1 from ${sessions} where ${same(sql`${sessions.sessionId}`, sql`s.id`)}
+    )
+    and not exists (
+      select 1 from ${impersonationSessions}
+      where ${same(sql`${impersonationSessions.sessionId}`, sql`s.id`)}
+    )`
+}
+
+/** Discover eligible subjects without granting authority to start a representation. */
+export async function listOrganizationRepresentationSubjects(
+  db: KitRepoDb,
+  { appId, sessionId, actorUserId, organizationId }: Omit<StartBinding, 'subjectUserId'>,
+): Promise<{ id: string; name: string }[]> {
+  return db.all<{ id: string; name: string }>(sql`
+    select subject.id, subject.name
+    from organization_representation_apps as app
+    join session as s on ${same(sql`s.id`, sql`${sessionId}`)}
+    join user as actor on ${same(sql`actor.id`, sql`s.user_id`)}
+    join organization as org on ${same(sql`org.id`, sql`${organizationId}`)}
+    join member as am on ${same(sql`am.organization_id`, sql`org.id`)}
+      and ${same(sql`am.user_id`, sql`actor.id`)}
+    join member as sm on ${same(sql`sm.organization_id`, sql`org.id`)}
+    join user as subject on ${same(sql`subject.id`, sql`sm.user_id`)}
+    where ${eligibleSubject(appId, actorUserId)}
+    order by subject.name collate binary, subject.id collate binary
+  `)
+}
+
 /** Server configuration, never a request flag. A missing row is disabled. */
 export async function setOrganizationRepresentationApp(
   db: KitRepoDb,
@@ -108,21 +147,7 @@ export async function startOrganizationRepresentation(
         and ${same(sql`am.user_id`, sql`actor.id`)}
       join member as sm on ${same(sql`sm.organization_id`, sql`org.id`)}
         and ${same(sql`sm.user_id`, sql`subject.id`)}
-      where ${same(sql`app.id`, sql`${appId}`)} and app.enabled = 1
-        and ${same(sql`actor.id`, sql`${actorUserId}`)} and actor.id collate binary <> subject.id
-        and ${validSession} and subject.disabled = 0 and org.status collate binary = 'active'
-        and am.role collate binary in ('owner', 'admin')
-        and sm.role collate binary not in ('owner', 'admin')
-        and not exists (
-          select 1 from user_platform_roles as role where ${same(sql`role.user_id`, sql`subject.id`)}
-        )
-        and not exists (
-          select 1 from ${sessions} where ${same(sql`${sessions.sessionId}`, sql`s.id`)}
-        )
-        and not exists (
-          select 1 from ${impersonationSessions}
-          where ${same(sql`${impersonationSessions.sessionId}`, sql`s.id`)}
-        )
+      where ${eligibleSubject(appId, actorUserId)}
     `)
     .returning()
 

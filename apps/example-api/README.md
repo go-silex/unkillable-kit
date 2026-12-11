@@ -17,16 +17,28 @@ See [start a product](../../docs/kit/playbooks/start-product.md#architecture-def
   `@kit/flows`, `@kit/i18n`, `@kit/infer`, `@kit/notifications`, `@kit/storage`, `@kit/tasks`, `@kit/types`.
   Live `infer` uses `@kit/infer` (`gatewayInferPort`); profile names are the granted model ids. Driver tests keep `inferMock`.
 - Example consumer: `apps/example-web`.
-- Organization representation is configured for stable App ID `example-api`, but remains
-  disabled unless explicitly enabled in persisted App configuration. Confirm and start
-  use a personal session; explicit return shares `/api/impersonation/stop`. The Example
-  does not renew inactivity on reads. Product opt-in requires an audit retention policy.
+- Organization representation uses stable App ID `example-api`. Applying migrations does not
+  enable it. The local demo seed creates an enabled row when none exists; reseeding preserves
+  any explicit disablement. Confirm and start use a personal session; explicit return shares
+  `/api/impersonation/stop`. Example reads do not renew inactivity.
+
+### Security-audit retention
+
+The Example Deployment keeps security-audit events and subject representation journal
+entries for the lifetime of its Deployment database. There is no separate journal expiry
+or scheduled deletion for either record set. Use synthetic data for the local demo and
+discard its database when the demo ends. Returning, signing out, leaving an Organization
+or disabling representation does not delete retained history. Products must document
+and implement their own Deployment's security-audit retention before opting in.
 
 ## Local development
 
 - Configure `.dev.vars` first: see [local onboarding](../../README.md#local-onboarding).
 - Prepare local data: `bun run --filter @kit/example-api db:migrate`, then `bun run --filter @kit/example-api db:seed`.
 - Start: `bun run --filter @kit/example-api dev`.
+- To try representation, sign in as the seeded Staff Agent, open Members in Acme Client and
+  represent Team Owner. After returning, sign in as Team Owner to read the personal journal
+  in Settings. No hosted Deployment is opted in by the local seed.
 - Test: `bun run --filter @kit/example-api test`
 - Typecheck: `bun run --filter @kit/example-api typecheck`
 

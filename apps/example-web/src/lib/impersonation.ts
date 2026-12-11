@@ -4,32 +4,43 @@ import { useSyncExternalStore } from 'react'
 import {
   apiFetch,
   invalidatePrincipalGeneration,
-  StalePrincipalError,
   setImpersonationFence,
+  setPrincipalTransition,
 } from './api'
 import {
+  dropPrincipalCache,
   fetchMe,
+  isUnauthorized,
   type MeResponse,
   meQueryKey,
   setFenceChangeHandler,
   setMeReadBarrier,
+  setMeReadReceiptHandler,
 } from './auth'
+import { createMeReadCoordinator } from './me-read-coordinator'
 
 let queryClient: QueryClient | undefined
 let revalidate: (() => Promise<unknown>) | undefined
 let recovery: ImpersonationInfo | null = null
+let recoveryRepresentation = false
+let sessionExpired = false
 let revision = 0
 let refresh: Promise<void> | undefined
 const listeners = new Set<() => void>()
 let lifecycle: Promise<void> | undefined
 let finishLifecycle: (() => void) | undefined
+const meReads = createMeReadCoordinator(
+  () => revision,
+  () => lifecycle,
+)
 const channel =
   typeof BroadcastChannel === 'undefined' ? undefined : new BroadcastChannel('kit.impersonation')
 const noticeKey = 'kit.impersonation.notice'
 
-function setRecovery(info: ImpersonationInfo | null): void {
-  if (recovery === info) return
+function setRecovery(info: ImpersonationInfo | null, representation = false): void {
+  if (recovery === info && recoveryRepresentation === representation) return
   recovery = info
+  recoveryRepresentation = info !== null && representation
   for (const listener of listeners) listener()
 }
 
@@ -39,11 +50,37 @@ export function useImpersonationRecovery(): ImpersonationInfo | null {
       listeners.add(listener)
       return () => {
         listeners.delete(listener)
+        if (sessionExpired && listeners.size === 0) finishExpiredSession()
       }
     },
     () => recovery,
     () => null,
   )
+}
+
+export function useSessionExpired(): boolean {
+  return useSyncExternalStore(
+    (listener) => {
+      listeners.add(listener)
+      return () => {
+        listeners.delete(listener)
+        if (sessionExpired && listeners.size === 0) finishExpiredSession()
+      }
+    },
+    () => sessionExpired,
+    () => false,
+  )
+}
+
+function setSessionExpired(expired: boolean): void {
+  if (sessionExpired === expired) return
+  sessionExpired = expired
+  for (const listener of listeners) listener()
+}
+
+/** Release the fence after the authenticated shell has unmounted. */
+export function finishExpiredSession(): void {
+  if (sessionExpired && queryClient) dropPrincipalCache(queryClient)
 }
 
 export function isImpersonationRecoveryPending(): boolean {
@@ -64,44 +101,64 @@ function notifyTabs(): void {
   }
 }
 
+function markSessionExpired(client: QueryClient): void {
+  // Keep business requests fenced until the shell has unmounted.
+  revision += 1
+  invalidatePrincipalGeneration()
+  setImpersonationFence(null)
+  setSessionExpired(true)
+  setRecovery(null)
+  client.clear()
+  if (listeners.size === 0) finishExpiredSession()
+}
+
+async function settleRefreshFailure(
+  client: QueryClient,
+  invalidateRouter: () => Promise<unknown>,
+  started: number,
+  expired: boolean,
+  error: unknown,
+): Promise<false> {
+  if (started !== revision) return false
+  if (expired) markSessionExpired(client)
+  await invalidateRouter()
+  if (!expired && started !== revision) return false
+  throw error
+}
+
 async function resyncAttempt(
   client: QueryClient,
   invalidateRouter: () => Promise<unknown>,
 ): Promise<boolean> {
   const started = revision
   const previous = client.getQueryData<MeResponse>(meQueryKey)
+  let identityReadCompleted = false
   try {
     await client.cancelQueries({ queryKey: meQueryKey, exact: true })
     if (started !== revision) return false
-    let receipt: { me: MeResponse; signal: AbortSignal } | undefined
-    await client.fetchQuery({
+    const updateCount = client.getQueryState(meQueryKey)?.dataUpdateCount ?? 0
+    const readSequence = meReads.checkpoint()
+    const fetched = await client.fetchQuery({
       queryKey: meQueryKey,
-      queryFn: async (context) => {
-        const signal = context.signal
-        const me = await fetchMe(context)
-        if (!signal.aborted) receipt = { me, signal }
-        return me
-      },
+      queryFn: fetchMe,
       staleTime: 0,
     })
     if (started !== revision) return false
-    // TypeScript does not track the assignment inside the query callback.
-    const current = receipt as { me: MeResponse; signal: AbortSignal } | undefined
-    if (!current || current.signal.aborted) {
+    identityReadCompleted = true
+    if (!meReads.committed(client, fetched, readSequence, updateCount)) {
       throw new Error('Impersonation refresh did not complete a current network read')
     }
-    if (previous && previous.subject !== current.me.subject) {
+    if (previous && previous.subject !== fetched.subject) {
       invalidatePrincipalGeneration()
       client.removeQueries({ predicate: (query) => query.queryKey[0] !== meQueryKey[0] })
     }
     setRecovery(null)
+    if (started === revision && !lifecycle) setPrincipalTransition(false)
     await invalidateRouter()
     return started === revision
   } catch (error) {
-    if (started !== revision) return false
-    await invalidateRouter()
-    if (started !== revision) return false
-    throw error
+    const expired = !identityReadCompleted && isUnauthorized(error)
+    return settleRefreshFailure(client, invalidateRouter, started, expired, error)
   }
 }
 
@@ -127,6 +184,7 @@ export function refreshImpersonation(): Promise<void> {
 }
 
 function receiveNotice(): void {
+  setPrincipalTransition(true)
   revision += 1
   if (!lifecycle) invalidatePrincipalGeneration()
   queryClient?.removeQueries({ predicate: (query) => query.queryKey[0] !== meQueryKey[0] })
@@ -135,42 +193,17 @@ function receiveNotice(): void {
   void refreshImpersonation().catch(() => {})
 }
 
-async function beforeMeRead(signal?: AbortSignal): Promise<() => void> {
-  while (lifecycle) {
-    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
-    const pending = lifecycle
-    if (!signal) {
-      await pending
-    } else {
-      // ES2022 does not include Promise.withResolvers; the abort listener must be removed on settlement.
-      await new Promise<void>((resolve, reject) => {
-        const abort = () => {
-          signal.removeEventListener('abort', abort)
-          reject(new DOMException('Aborted', 'AbortError'))
-        }
-        signal.addEventListener('abort', abort, { once: true })
-        void pending.then(() => {
-          signal.removeEventListener('abort', abort)
-          resolve()
-        })
-      })
-    }
-  }
-  if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
-  const started = revision
-  return () => {
-    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
-    if (lifecycle || started !== revision) throw new StalePrincipalError()
-  }
-}
-
 export function configureImpersonation(
   client: QueryClient,
   invalidateRouter: () => Promise<unknown>,
 ): void {
   queryClient = client
   revalidate = invalidateRouter
-  setMeReadBarrier(beforeMeRead)
+  setMeReadBarrier(meReads.barrier)
+  setMeReadReceiptHandler((me, signal) => {
+    meReads.record(me, signal)
+    setSessionExpired(false)
+  })
   setFenceChangeHandler(() => {
     client.removeQueries({ predicate: (query) => query.queryKey[0] !== meQueryKey[0] })
     if (!refresh) void invalidateRouter()
@@ -184,7 +217,11 @@ export function configureImpersonation(
   })
 }
 
-export async function switchImpersonation(path: 'start' | 'stop', body: object): Promise<void> {
+export async function switchImpersonation(
+  path: 'start' | 'stop',
+  body: object,
+  representation?: { organizationId: string; subject: { id: string; name: string } },
+): Promise<void> {
   while (lifecycle) await lifecycle
   // ES2022 does not include Promise.withResolvers.
   lifecycle = new Promise<void>((resolve) => {
@@ -194,13 +231,45 @@ export async function switchImpersonation(path: 'start' | 'stop', body: object):
   // Cancellation is initiated synchronously; a hung network response must not block Return.
   void queryClient?.cancelQueries({ queryKey: meQueryKey, exact: true })
   invalidatePrincipalGeneration()
-  let result: { impersonation: ImpersonationInfo } | undefined
+  const previous = queryClient?.getQueryData<MeResponse>(meQueryKey)
+  const isRepresentation =
+    Boolean(representation || previous?.organizationRepresentation?.session) ||
+    (recovery !== null && recoveryRepresentation)
+  if (isRepresentation) setPrincipalTransition(true)
+  let started: ImpersonationInfo | undefined
   try {
-    result = await apiFetch<{ impersonation: ImpersonationInfo }>(`/api/impersonation/${path}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    })
+    if (representation && path === 'start') {
+      const result = await apiFetch<{ id: string }>(
+        '/api/organization-representation/start',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        },
+        'session-lifecycle',
+      )
+      const actor = queryClient?.getQueryData<MeResponse>(meQueryKey)
+      started = {
+        id: result.id,
+        organizationId: representation.organizationId,
+        mode: 'read',
+        actor: { id: actor?.subject ?? '', name: actor?.name, email: actor?.email },
+        subject: representation.subject,
+        startedAt: Date.now(),
+        active: true,
+      }
+    } else {
+      const result = await apiFetch<{ impersonation: ImpersonationInfo }>(
+        `/api/impersonation/${path}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        },
+        'session-lifecycle',
+      )
+      started = result.impersonation
+    }
   } catch (error) {
     // A notice during POST defers generation invalidation until the POST settles.
     invalidatePrincipalGeneration()
@@ -212,9 +281,11 @@ export async function switchImpersonation(path: 'start' | 'stop', body: object):
     throw error
   }
   invalidatePrincipalGeneration()
-  const prior = recovery ?? queryClient?.getQueryData<MeResponse>(meQueryKey)?.impersonation ?? null
-  setRecovery(path === 'start' ? result.impersonation : prior)
-  setImpersonationFence(path === 'start' ? result.impersonation.id : null)
+  const current = queryClient?.getQueryData<MeResponse>(meQueryKey)
+  const prior =
+    recovery ?? current?.impersonation ?? current?.organizationRepresentation?.session ?? null
+  setRecovery(path === 'start' ? (started ?? null) : prior, isRepresentation)
+  setImpersonationFence(path === 'start' ? (started?.id ?? null) : null)
   revision += 1
   queryClient?.removeQueries({ predicate: (query) => query.queryKey[0] !== meQueryKey[0] })
   finishLifecycle?.()

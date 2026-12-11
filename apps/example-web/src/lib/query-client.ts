@@ -1,7 +1,13 @@
 import { MutationCache, QueryCache, QueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
-import { apiErrorToMessage, HttpError } from './api'
-import { isUnauthorized, meQueryKey, onSessionQuerySuccess, onSessionUnauthorized } from './auth'
+import { apiErrorToMessage, HttpError, StalePrincipalError } from './api'
+import {
+  isUnauthorized,
+  type MeResponse,
+  meQueryKey,
+  onSessionQuerySuccess,
+  onSessionUnauthorized,
+} from './auth'
 import { defaultLocale, t } from './i18n'
 
 export function createAppQueryClient(): QueryClient {
@@ -27,9 +33,18 @@ export function createAppQueryClient(): QueryClient {
         refetchOnWindowFocus: true,
         // Login reuses the confirmed anonymous principal instead of immediately reading me again.
         retryOnMount: (query) =>
-          query.queryKey[0] !== meQueryKey[0] || !isUnauthorized(query.state.error),
+          !(
+            query.state.error instanceof StalePrincipalError ||
+            queryClient.getQueryData<MeResponse>(meQueryKey)?.organizationRepresentation?.session
+          ) &&
+          (query.queryKey[0] !== meQueryKey[0] || !isUnauthorized(query.state.error)),
         retry: (failureCount, error) => {
-          if (error instanceof HttpError && (error.status === 401 || error.status === 403)) {
+          const me = queryClient.getQueryData<MeResponse>(meQueryKey)
+          if (
+            me?.organizationRepresentation?.session ||
+            error instanceof StalePrincipalError ||
+            (error instanceof HttpError && (error.status === 401 || error.status === 403))
+          ) {
             return false
           }
           return failureCount < 1
