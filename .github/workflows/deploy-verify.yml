@@ -99,7 +99,12 @@ jobs:
 
           branches=()
           for branch in "${candidates[@]}"; do
-            if out="$(timeout 60 gh api "repos/${GITHUB_REPOSITORY}/branches/deploy%2F${branch}" --include --silent 2>/dev/null)"; then
+            # The exact Git ref endpoint does not resolve historical branch names.
+            if out="$(timeout 60 gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/deploy/${branch}" --include --jq .ref 2>/dev/null)"; then
+              if [[ "${out##*$'\n'}" != "refs/heads/deploy/${branch}" ]]; then
+                echo "::error title=Deploy verify::GitHub did not return the exact ref for deploy/${branch}"
+                exit 1
+              fi
               branches+=("\"$branch\"")
             elif [[ ${out%%$'\n'*} =~ ^HTTP/[0-9.]+\ 404([[:space:]]|$) ]]; then
               echo "::notice title=Deploy verify: no config::deploy/${branch} does not exist; nothing verified."
@@ -138,10 +143,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          if out="$(gh api "repos/${GITHUB_REPOSITORY}/branches/deploy%2F${SOURCE_BRANCH}" --include --jq .commit.sha 2>/dev/null)"; then
-            sha="${out##*$'\n'}"
-            if [[ ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then
-              echo "::error title=Deploy verify::deploy/${SOURCE_BRANCH} resolved to no commit SHA"
+          if out="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/deploy/${SOURCE_BRANCH}" \
+            --include --jq '[.ref, .object.sha] | @tsv' 2>/dev/null)"; then
+            IFS=$'\t' read -r ref sha <<<"${out##*$'\n'}"
+            if [[ "$ref" != "refs/heads/deploy/${SOURCE_BRANCH}" || ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "::error title=Deploy verify::GitHub did not return an exact deploy/${SOURCE_BRANCH} ref and commit SHA"
               exit 1
             fi
             echo "sha=${sha}" >>"$GITHUB_OUTPUT"

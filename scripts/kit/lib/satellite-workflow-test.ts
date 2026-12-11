@@ -95,12 +95,14 @@ export function promotionWorkflowCases(root: string, suite: SelfTestSuite) {
 const GH = String.raw`#!/usr/bin/env bash
 printf '%s\n' "$2" >>"$STUB_LOG"
 case "$*" in
-  "api repos/example/product/branches/deploy%2Fmain --include "*|"api repos/example/product/branches/deploy%2Fstaging --include "*)
-    if [[ "$2" == */deploy%2Fmain ]]; then status="$STUB_MAIN"; else status="$STUB_STAGING"; fi
+  "api repos/example/product/git/ref/heads/deploy/main --include "*|"api repos/example/product/git/ref/heads/deploy/staging --include "*)
+    if [[ "$2" == */main ]]; then status="$STUB_MAIN"; else status="$STUB_STAGING"; fi
     [[ "$status" != transport ]] || { echo "connection failed" >&2; exit 1; }
     printf 'HTTP/2.0 %s fixture\nContent-Type: application/json\r\n\r\n' "$status"
     if [[ "$status" == 200 ]]; then
-      if [[ "$4" == --jq ]]; then printf '%s\n' "$STUB_TIP"; fi
+      ref="refs/heads/deploy/$STUB_REF_BRANCH"
+      if [[ "$STUB_REF_BRANCH" == requested ]]; then ref="refs/heads/deploy/$(basename "$2")"; fi
+      if [[ "$5" == .ref ]]; then printf '%s\n' "$ref"; else printf '%s\t%s\n' "$ref" "$STUB_TIP"; fi
     else
       echo "gh: fixture mentions HTTP 404 (HTTP $status)" >&2
       exit 1
@@ -150,6 +152,7 @@ export async function verifyWorkflowCases(
         STUB_MAIN: '404',
         STUB_STAGING: '404',
         STUB_TIP: sha,
+        STUB_REF_BRANCH: 'requested',
         ...env,
       },
     })
@@ -205,6 +208,14 @@ export async function verifyWorkflowCases(
       }
     })
 
+    await check('workflow: a different ref cannot schedule verification or supply a SHA', () => {
+      for (const job of ['evaluated', 'verify'] as const) {
+        const r = runStep(job, { STUB_MAIN: '200', STUB_REF_BRANCH: 'renamed' })
+        assert.equal(r.code, 1, r.stdout)
+        assert.equal(r.outputs, '')
+      }
+    })
+
     await check('workflow: dispatch checks only its chosen literal branch', () => {
       for (const branch of ['main', 'staging']) {
         const r = runStep('evaluated', {
@@ -215,7 +226,7 @@ export async function verifyWorkflowCases(
         })
         assert.equal(r.code, 0, r.stdout)
         assert.equal(r.outputs, `branches=["${branch}"]\n`)
-        assert.deepEqual(r.requests, [`branches/deploy%2F${branch}`])
+        assert.deepEqual(r.requests, [`git/ref/heads/deploy/${branch}`])
       }
       const missing = runStep('evaluated', { EVENT_NAME: 'workflow_dispatch' })
       assert.equal(missing.code, 0, missing.stdout)
