@@ -44,7 +44,7 @@ function terminalReason(stored: unknown, expiresAt: number, now: number, live: b
 }
 
 export function decodeRepresentation(data: Row | null, now: number) {
-  if (!data || flag(data.actor_disabled) || integer(data.session_expiry) <= now)
+  if (!data || flag(data.actor_disabled) || integer(data.session_expiry) < now)
     return { enabled: false, delegation: null }
   const enabled = data.app_enabled === null ? false : flag(data.app_enabled)
   if (data.id === null) return { enabled, delegation: null }
@@ -63,6 +63,7 @@ export function decodeRepresentation(data: Row | null, now: number) {
   identifier(data.actor_member_id)
   identifier(data.subject_member_id)
   const expiresAt = integer(data.expires_at)
+  const readTime = integer(data.read_time)
   const storedReason = data.ended_reason
   const org = organization(data, data.target_membership_role)
   const actorMembershipRole =
@@ -71,7 +72,7 @@ export function decodeRepresentation(data: Row | null, now: number) {
   const targetPlatformRole = role(data.target_platform_role)
   const targetActive = data.target_disabled !== null && !flag(data.target_disabled)
   const live = representationLive(
-    enabled,
+    enabled && integer(data.session_expiry) > readTime,
     row,
     actor,
     org,
@@ -79,7 +80,7 @@ export function decodeRepresentation(data: Row | null, now: number) {
     targetActive,
     data.target_platform_user_id,
   )
-  const endedReason = terminalReason(storedReason, expiresAt, now, live)
+  const endedReason = terminalReason(storedReason, expiresAt, readTime, live)
   const eligible = endedReason === null
   const delegation: Delegation = Object.freeze({
     actor,

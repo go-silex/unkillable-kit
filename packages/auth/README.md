@@ -144,7 +144,9 @@ with a stable, server-owned App ID. Configure that same ID in
 permit starts. Keep App identity configured when disabling an App so its ended sessions
 still have the recovery path. Never derive the App ID or enablement from a request.
 
-Use the same App ID when composing the confirmation, start, return and V1 start repos.
+Use the same App ID when composing confirmation, start, return and the App-aware
+V1 start (`startImpersonationSessionForApp`). Apps without the representation
+composition keep `startImpersonationSession`.
 Require a personal browser session and explicit actor confirmation of the displayed App,
 Organization, subject and read-only mode. A pending confirmation is bound to the session
 and tuple, replaced by a later confirmation for that App and session, expires after five
@@ -162,9 +164,10 @@ interaction, declare `organizationRead: 'interactive'`, and call
 `authorization.markInteractiveOrganizationRead(c)` **after** all Kit guards and
 Product business checks admit it. Do not share that operation with polling, automatic
 refresh, prefetch, retries or keepalives. A client flag or timestamp is not proof of
-intent. Kit renews a marked successful read once, on the database clock, only while the
-original attachment remains eligible and unexpired. A refused response, speculative
-fetch or recovery route cannot renew.
+intent. Kit renews a marked successful read once, including an admitted conditional
+read that returns `304`, on the database clock and only while the original attachment
+remains eligible and unexpired. A refused response, speculative fetch or recovery route
+cannot renew.
 
 Full requirements: [Organization representation in D15](../../docs/kit/architecture/adr/0003-multi-tenant-rbac-modules.md#organization-representation).
 

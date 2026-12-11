@@ -150,6 +150,7 @@ export function representationQuery(token: string, appId: string): Query {
   return {
     sql: `WITH parameters AS (SELECT ? AS credential_id, ? AS app_id), cookie_actor AS (${SESSION})
       SELECT c.subject AS actor, c.session_id, c.session_expiry, c.disabled AS actor_disabled,
+        cast(round(unixepoch('subsec') * 1000) as integer) AS read_time,
         app.enabled AS app_enabled, r.id, r.app_id, r.actor_user_id, r.subject_user_id AS target_id,
         r.organization_id, r.created_at, r.expires_at, r.ended_reason,
         r.actor_member_id, r.subject_member_id,

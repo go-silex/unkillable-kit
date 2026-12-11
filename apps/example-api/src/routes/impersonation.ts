@@ -3,7 +3,7 @@ import {
   findImpersonationSession,
   listImpersonationPermissions,
   setImpersonationPermissions,
-  startImpersonationSession,
+  startImpersonationSessionForApp,
   stopImpersonationSession,
 } from '@kit/auth/repos/impersonation'
 import { stopOrganizationRepresentation } from '@kit/auth/repos/organization-representation'
@@ -172,7 +172,7 @@ impersonationRoutes.openapi(
     const impersonation = await findEligibleImpersonation(db, row)
     if (!impersonation) throw AppError.forbidden('Impersonation is not permitted')
     try {
-      const started = await startImpersonationSession(
+      const started = await startImpersonationSessionForApp(
         db,
         row,
         {

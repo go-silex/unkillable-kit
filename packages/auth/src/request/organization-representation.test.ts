@@ -5,7 +5,7 @@ import { countD1RoundTrips, createMigratedSqliteD1 } from '@kit/db/testing'
 import Database from 'better-sqlite3'
 import { Hono } from 'hono'
 import { describe, expect, it, onTestFinished } from 'vitest'
-import { startImpersonationSession } from '../repos/impersonation'
+import { startImpersonationSessionForApp } from '../repos/impersonation'
 import {
   confirmOrganizationRepresentation,
   setOrganizationRepresentationApp,
@@ -108,6 +108,7 @@ async function setup() {
     })
     app.get('/org/:orgId/poll', read, (c) => {
       auth.markInteractiveOrganizationRead(c)
+      if (c.req.header('If-None-Match') === '"current"') return c.body(null, 304)
       return c.json(auth.view(c))
     })
     app.get('/org/:orgId/restricted', auth.requireModule('actor-only'), (c) => c.text('entered'))
@@ -137,7 +138,7 @@ describe('represented request admission and activity', () => {
       200,
     )
     expect(
-      (await app.request(INTERACTIVE, { ...claimed, 'If-None-Match': '"current"' })).status,
+      (await app.request('/org/org-a/poll', { ...claimed, 'If-None-Match': '"current"' })).status,
     ).toBe(304)
     expect((await app.request(INTERACTIVE, f.browser)).status).toBe(409)
     expect((await app.request(INTERACTIVE, claimed, 'POST')).status).toBe(403)
@@ -159,6 +160,18 @@ describe('represented request admission and activity', () => {
     expect(renewed.expires_at).toBeGreaterThan(before.expires_at + 3_000_000)
     expect(renewed.expires_at).toBeLessThan(Date.now() + 3_660_000)
     expect(renewed.ended_reason).toBeNull()
+  })
+
+  it('renews an admitted intentional conditional read even when the data has not changed', async () => {
+    const f = await setup()
+    f.expiryUpdate.run(Date.now() + 60_000)
+    const before = f.leaseQuery.get()!.expires_at
+    const response = await f.compose(binding.appId).request(INTERACTIVE, {
+      ...f.fenced,
+      'If-None-Match': '"current"',
+    })
+    expect(response.status).toBe(304)
+    expect(f.leaseQuery.get()!.expires_at).toBeGreaterThan(before + 3_000_000)
   })
 
   it('background reads and recovery do not prevent durable expiry', async () => {
@@ -209,7 +222,7 @@ describe('represented request admission and activity', () => {
       "INSERT INTO user_platform_roles VALUES ('actor', 'super_admin', 0); INSERT INTO impersonation_role_permissions VALUES ('super_admin', 1, 1)",
     )
     expect(
-      await startImpersonationSession(
+      await startImpersonationSessionForApp(
         f.db,
         {
           id: 'legacy',

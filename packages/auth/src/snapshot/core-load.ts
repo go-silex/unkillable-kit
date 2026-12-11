@@ -205,11 +205,12 @@ async function readDelegation(
   const { delegationRow, representationRow, representationRead } = rows
   const representation = representationRead ? decodeRepresentation(representationRow, now) : null
   if (representation?.needsEnd && representation.delegation?.representation) {
-    await expireOrganizationRepresentation(createDb(input.db(), {}), {
+    const ended = await expireOrganizationRepresentation(createDb(input.db(), {}), {
       appId: representation.delegation.representation.appId,
       sessionId: representation.delegation.row.sessionId,
       expectedId: representation.delegation.row.id,
     })
+    if (!ended) throw unavailable()
   }
   const { permissions, delegation: v1 } = representation?.delegation
     ? { permissions: null, delegation: null }
@@ -222,6 +223,12 @@ async function readDelegation(
   return { permissions, delegation, setting }
 }
 
+function stableDelegation(delegation: Delegation | null) {
+  return JSON.stringify(delegation, function (this: unknown, key, value) {
+    return this === delegation?.representation && key === 'expiresAt' ? undefined : value
+  })
+}
+
 export function assertReproduced(first: CoreSnapshot, second: CoreSnapshot) {
   if (!second.identity) throw AppError.unauthorized()
   if (
@@ -230,7 +237,7 @@ export function assertReproduced(first: CoreSnapshot, second: CoreSnapshot) {
     first.impersonationPermissions?.write !== second.impersonationPermissions?.write ||
     first.organizationRepresentationEnabled !== second.organizationRepresentationEnabled ||
     JSON.stringify(first.identity) !== JSON.stringify(second.identity) ||
-    JSON.stringify(first.delegation) !== JSON.stringify(second.delegation)
+    stableDelegation(first.delegation) !== stableDelegation(second.delegation)
   )
     throw unavailable()
 }

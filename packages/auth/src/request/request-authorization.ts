@@ -81,8 +81,10 @@ export function createRequestAuthorization<E extends Env>(
     const activity = { marked: false }
     interactions.set(c, activity)
     await next()
+    if (!activity.marked) return
+    const response = c.res
     if (
-      !(activity.marked && c.res.ok) ||
+      !(response.ok || response.status === 304) ||
       SPECULATIVE_READ.test(c.req.header('sec-purpose') ?? '') ||
       SPECULATIVE_READ.test(c.req.header('purpose') ?? '')
     )

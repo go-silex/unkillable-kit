@@ -52,6 +52,13 @@ describe('impersonation persistence', () => {
     ).rejects.toThrow()
   })
 
+  it('preserves the void contract for the legacy start', async () => {
+    const db = createMemoryD1()
+    const result: Promise<void> = startImpersonationSession(db, row, context)
+    expect(await result).toBeUndefined()
+    expect(await findImpersonationSession(db, row.sessionId)).toEqual(row)
+  })
+
   it('deletes only the expected delegation and succeeds even if stop audit fails', async () => {
     const db = createMemoryD1()
     await startImpersonationSession(db, row, context)

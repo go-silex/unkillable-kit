@@ -101,6 +101,26 @@ describe('Organization representation HTTP admission', () => {
     expect((await request(startPath, 'POST', { ...selected, confirmationId }, id)).status).toBe(409)
   })
 
+  it('rejects a conflicting Organization header without replacing or spending the confirmation', async () => {
+    const { app, env, cookie, confirm, start } = await setup()
+    const confirmed = await confirm()
+    expect(confirmed.status).toBe(200)
+    const { confirmationId } = (await confirmed.json()) as { confirmationId: string }
+    const postWithMismatch = (path: string, body: object) =>
+      app.request(
+        path,
+        {
+          method: 'POST',
+          headers: { ...sessionHeaders(cookie, 'org_acme'), 'X-Impersonation-Id': 'none' },
+          body: JSON.stringify(body),
+        },
+        env,
+      )
+    expect((await postWithMismatch(confirmPath, selected)).status).toBe(403)
+    expect((await postWithMismatch(startPath, { ...selected, confirmationId })).status).toBe(403)
+    expect((await start({ ...selected, confirmationId })).status).toBe(200)
+  })
+
   it.each(['self', 'outside', 'owner', 'admin', 'disabled', 'platform'] as const)(
     'refuses a disqualified %s subject without disclosing details',
     async (reason) => {

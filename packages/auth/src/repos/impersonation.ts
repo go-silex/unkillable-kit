@@ -124,24 +124,24 @@ export async function findImpersonationSession(
   )
 }
 
-export async function startImpersonationSession(
+/** App-aware V1 start; its write serializes against the App's representation attachment. */
+export async function startImpersonationSessionForApp(
   db: KitRepoDb,
   row: ImpersonationSession,
   context: ImpersonationAuditContext,
-  appId?: string,
+  appId: string,
 ): Promise<boolean> {
-  if (appId !== undefined) {
-    const audit = event(
-      'impersonation.started',
-      context,
-      delegationMetadata(row),
-      'user',
-      row.subjectUserId,
-      row.organizationId,
-    )
-    const start = db
-      .insert(impersonationSessions)
-      .select(sql`
+  const audit = event(
+    'impersonation.started',
+    context,
+    delegationMetadata(row),
+    'user',
+    row.subjectUserId,
+    row.organizationId,
+  )
+  const start = db
+    .insert(impersonationSessions)
+    .select(sql`
       select ${row.id}, ${row.sessionId}, ${row.actorUserId}, ${row.subjectUserId},
         ${row.organizationId}, ${row.mode}, ${row.createdAt}
       where exists (select 1 from ${impersonationSessions}
@@ -156,8 +156,8 @@ export async function startImpersonationSession(
           and +r.app_id collate binary = +${appId}
       )
     `)
-      .returning({ id: impersonationSessions.id })
-    const trace = db.insert(auditEvents).select(sql`
+    .returning({ id: impersonationSessions.id })
+  const trace = db.insert(auditEvents).select(sql`
       select ${audit.id}, ${audit.createdAt}, ${audit.actorUserId}, ${audit.action},
         ${audit.targetType}, ${audit.targetId}, ${audit.orgId}, ${audit.ip}, ${audit.metaJson}
       where exists (select 1 from ${impersonationSessions}
@@ -169,9 +169,15 @@ export async function startImpersonationSession(
             and r.app_id collate binary = ${appId}
             and typeof(r.app_id) = 'text' and +r.app_id collate binary = +${appId})
     `)
-    const [started] = await db.batch([start, trace])
-    return started.length === 1
-  }
+  const [started] = await db.batch([start, trace])
+  return started.length === 1
+}
+
+export async function startImpersonationSession(
+  db: KitRepoDb,
+  row: ImpersonationSession,
+  context: ImpersonationAuditContext,
+): Promise<void> {
   await db.batch([
     db.insert(impersonationSessions).values(row),
     db
@@ -187,7 +193,6 @@ export async function startImpersonationSession(
         ),
       ),
   ])
-  return true
 }
 
 export async function stopImpersonationSession(

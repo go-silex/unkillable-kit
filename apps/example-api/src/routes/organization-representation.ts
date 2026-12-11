@@ -36,7 +36,7 @@ const confirm = createRoute({
   summary: 'Confirm a read-only Organization representation',
   security: sessionOnlySecurity,
   middleware: [authorization.requireSession] as const,
-  request: { body: { content: { 'application/json': { schema: selection } } } },
+  request: { body: { required: true, content: { 'application/json': { schema: selection } } } },
   responses: {
     200: {
       description: 'Confirmation',
@@ -56,7 +56,7 @@ const start = createRoute({
   summary: 'Start a confirmed Organization representation',
   security: sessionOnlySecurity,
   middleware: [authorization.requireSession] as const,
-  request: { body: { content: { 'application/json': { schema: startBody } } } },
+  request: { body: { required: true, content: { 'application/json': { schema: startBody } } } },
   responses: {
     200: {
       description: 'Representation started',
@@ -80,6 +80,9 @@ function binding(c: Context<AppEnv>, selected: z.infer<typeof selection>) {
     throw AppError.forbidden('Representation is not permitted')
   if (!view.organizationRepresentationEnabled)
     throw AppError.forbidden('Representation is not permitted')
+  const organizationId = c.req.header('x-org-id')
+  if (organizationId && organizationId !== selected.organizationId)
+    throw AppError.forbidden('Organization mismatch')
   return {
     appId: EXAMPLE_APP_ID,
     sessionId: view.identity.sessionId,

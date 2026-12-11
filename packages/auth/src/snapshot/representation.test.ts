@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
-import { loadCore } from './core-load'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
+import { assertReproduced, loadCore } from './core-load'
 import { DELEGATION_ROWS, fixture } from './load.fixture'
 
 function setup() {
@@ -84,6 +84,76 @@ describe('live organization representation snapshot', () => {
     expect(
       f.sqlite.prepare('SELECT ended_reason FROM organization_representation_sessions').get(),
     ).toEqual({ ended_reason: reason })
+  })
+
+  it('retains the attachment at the personal session expiry boundary without admitting it', async () => {
+    const f = setup()
+    f.sqlite.exec(DELEGATION_ROWS)
+    const { now } = f.sqlite
+      .prepare("SELECT cast(round(unixepoch('subsec') * 1000) as integer) AS now")
+      .get() as { now: number }
+    f.sqlite.prepare('UPDATE session SET expires_at = ?').run(now)
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now)
+    onTestFinished(() => clock.mockRestore())
+    const snapshot = await f.load()
+    expect(snapshot.identity?.method).toBe('session')
+    expect(snapshot.delegation).toMatchObject({
+      row: { id: 'representation' },
+      eligible: false,
+      representation: { endedReason: 'revoked' },
+    })
+  })
+
+  it('uses the database read time for inactivity even if decoding happens later', async () => {
+    const f = setup()
+    f.sqlite.exec(
+      "UPDATE session SET expires_at = 4102444800000; UPDATE organization_representation_sessions SET expires_at = cast(round(unixepoch('subsec') * 1000) as integer) + 30000",
+    )
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 60000)
+    onTestFinished(() => clock.mockRestore())
+    const snapshot = await f.load()
+    expect(snapshot.delegation).toMatchObject({
+      eligible: true,
+      representation: { endedReason: null },
+    })
+  })
+
+  it('fails closed if a conditional terminal transition loses a concurrent renewal', async () => {
+    const f = setup()
+    f.sqlite.exec('UPDATE organization_representation_sessions SET expires_at = 1')
+    const db = {
+      ...f.writableDb,
+      batch: async (statements: unknown[]) => {
+        const result = await f.writableDb.batch?.(statements)
+        f.sqlite.exec('UPDATE organization_representation_sessions SET expires_at = 4102444800000')
+        return result
+      },
+    }
+    await expect(
+      loadCore({
+        db: () => db,
+        cookie: f.cookie,
+        impersonation: true,
+        organizationRepresentationAppId: 'app-a',
+      }),
+    ).rejects.toMatchObject({ status: 503 })
+    expect(
+      f.sqlite.prepare('SELECT ended_reason FROM organization_representation_sessions').get(),
+    ).toEqual({ ended_reason: null })
+  })
+
+  it('reproduces authorization across timer renewal but not revocation or identity change', async () => {
+    const f = setup()
+    const first = await f.load()
+    f.sqlite.exec('UPDATE organization_representation_sessions SET expires_at = expires_at + 1000')
+    const renewed = await f.load()
+    expect(() => assertReproduced(first, renewed)).not.toThrow()
+    f.sqlite.exec("UPDATE organization_representation_sessions SET ended_reason = 'revoked'")
+    const revoked = await f.load()
+    expect(() => assertReproduced(first, revoked)).toThrow()
+    if (!renewed.identity) throw new Error('expected session identity')
+    const changed = { ...renewed, identity: { ...renewed.identity, subject: 'other' } }
+    expect(() => assertReproduced(first, changed)).toThrow()
   })
 
   it('rejects malformed live facts rather than admitting them', async () => {
