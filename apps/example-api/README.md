@@ -17,6 +17,10 @@ See [start a product](../../docs/kit/playbooks/start-product.md#architecture-def
   `@kit/flows`, `@kit/i18n`, `@kit/infer`, `@kit/notifications`, `@kit/storage`, `@kit/tasks`, `@kit/types`.
   Live `infer` uses `@kit/infer` (`gatewayInferPort`); profile names are the granted model ids. Driver tests keep `inferMock`.
 - Example consumer: `apps/example-web`.
+- Organization representation is configured for stable App ID `example-api`, but remains
+  disabled unless explicitly enabled in persisted App configuration. Confirm and start
+  use a personal session; explicit return shares `/api/impersonation/stop`. The Example
+  does not renew inactivity on reads. Product opt-in requires an audit retention policy.
 
 ## Local development
 

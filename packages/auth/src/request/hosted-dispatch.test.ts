@@ -503,6 +503,7 @@ describe('hosted dispatch', () => {
     'Authorization',
     'cookie',
     'X-Org-Id',
+    'X-Impersonation-Id',
     'Host',
     'Connection',
     'Transfer-Encoding',

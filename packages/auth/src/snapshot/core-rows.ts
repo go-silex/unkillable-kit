@@ -57,6 +57,11 @@ export type Delegation = Readonly<{
   eligible: boolean
   actorProfile: Profile | null
   targetProfile: Profile | null
+  representation?: Readonly<{
+    appId: string
+    expiresAt: number
+    endedReason: 'expired' | 'revoked' | null
+  }>
 }>
 
 type Row = Record<string, unknown>

@@ -68,8 +68,8 @@ async function phase(name: string, work: () => boolean | Promise<boolean>) {
   }
 }
 
-async function plan<T>(tree: string, recipe: string, flag: string): Promise<T> {
-  const { ok, out } = await run(tree, [...gateFlags, 'run', recipe, '--', flag], true)
+async function plan<T>(tree: string, recipe: string, flag: string, childEnv = env): Promise<T> {
+  const { ok, out } = await run(tree, [...gateFlags, 'run', recipe, '--', flag], true, childEnv)
   if (!ok) throw new Error(`${recipe} ${flag} failed`)
   return JSON.parse(out) as T
 }
@@ -82,26 +82,31 @@ const receiptName = (workspace: string) => `root-coverage-${workspace.replace('/
 type Partition = { id: string; workspace: string; count: number; indices: number[] }
 type ToolingPlan = { toolingShards: { index: number; count: number }[] }
 
-async function coverage(tree: string, receipts: string) {
-  const groups = await plan<{ workspaces: string[] }[]>(tree, full, '--coverage-plan')
-  let ok = true
-  // Each Root coverage command clears the checkout's shared coverage directory.
-  for (const { workspaces } of groups) {
-    for (const workspace of workspaces) {
-      const passed = await gate(
-        tree,
-        full,
-        '--ci-coverage-shard',
-        workspace,
-        '--receipt',
-        join(receipts, receiptName(workspace)),
-      )
-      if (!passed) ok = false
-    }
-  }
-  return ok
+async function coverageDiscovery(tree: string) {
+  const kit = await plan<{ workspaces: string[] }[]>(source, full, '--coverage-plan', {
+    ...env,
+    GITHUB_REPOSITORY: process.env.GITHUB_REPOSITORY,
+  })
+  const product = await plan<{ workspaces: string[] }[]>(tree, full, '--coverage-plan')
+  const kitPackages = kit
+    .flatMap(({ workspaces }) => workspaces)
+    .filter((ws) => ws.startsWith('packages/'))
+    .sort()
+  const productWorkspaces = product.flatMap(({ workspaces }) => workspaces)
+  if (
+    kitPackages.length === 0 ||
+    productWorkspaces.some((ws) => !ws.startsWith('packages/')) ||
+    JSON.stringify([...productWorkspaces].sort()) !== JSON.stringify(kitPackages)
+  )
+    throw new Error('all-omitted Product coverage inventory differs from Kit packages')
+  const parts = await plan<Partition[]>(tree, full, '--coverage-parts-plan')
+  if (!parts.length || parts.some(({ workspace }) => workspace !== PRODUCT_APP))
+    throw new Error('all-omitted Product requires its Product App partition')
+  console.log(
+    `outer-proof: discovered ${kitPackages.length} unpartitioned Kit packages; coverage is proved by the normal Kit CI join`,
+  )
+  return true
 }
-
 async function mergePartition(tree: string, raw: string, receipt: string, part: Partition) {
   const { id, workspace, count, indices } = part
   let ok = true
@@ -198,13 +203,12 @@ function producers(tree: string, output: string, temp: string) {
           (await phase('Product alerts Worker dry build', () => buildAlertsWorker(tree, temp))) &&
           (await gate(tree, full, '--ci-group', 'core', '--receipt', join(root, 'root-core.json'))),
       ),
-    coverage: () => phase('Coverage workspaces', () => coverage(tree, root)),
     parts: () => phase('Coverage partitions', () => partitions(tree, root, temp)),
     tooling: (index?: number) => phase('Product Tooling', () => productTooling(tree, tools, index)),
   }
 }
 
-type Results = { core: boolean; coverage: boolean; parts: boolean; tooling: boolean }
+type Results = { core: boolean; parts: boolean; tooling: boolean }
 async function joins(tree: string, output: string, results: Results) {
   return phase('joins', async () => {
     const toolingJoin = await gate(
@@ -218,12 +222,10 @@ async function joins(tree: string, output: string, results: Results) {
     const rootJoin = await gate(
       tree,
       full,
-      '--ci-join',
+      '--outer-proof-join',
       join(output, rootOutput),
       '--producers-result',
       status(results.core && toolingJoin),
-      '--coverage-result',
-      status(results.coverage),
       '--parts-result',
       status(results.parts),
     )
@@ -265,6 +267,7 @@ async function prove(temp: string, mode: Mode) {
     mkdirSync(join(output, toolingOutput))
     return true
   })
+  if (mode.kind !== 'shard') await phase('Coverage discovery', () => coverageDiscovery(tree))
   if (mode.kind === 'join') {
     stageOuterProofReceipts(
       mode.downloads,
@@ -272,7 +275,7 @@ async function prove(temp: string, mode: Mode) {
       `${env.GITHUB_RUN_ID}-${env.GITHUB_RUN_ATTEMPT}`,
     )
     // The hosted aggregate invokes the joins only after the producer matrix succeeds.
-    return joins(tree, output, { core: true, coverage: true, parts: true, tooling: true })
+    return joins(tree, output, { core: true, parts: true, tooling: true })
   }
   const install = await phase(
     'frozen install',
@@ -283,14 +286,13 @@ async function prove(temp: string, mode: Mode) {
   const jobs = producers(tree, output, temp)
   if (mode.kind === 'shard') {
     const { shard } = mode
-    if (shard === 'core' || shard === 'coverage' || shard === 'parts') return jobs[shard]()
+    if (shard === 'core' || shard === 'parts') return jobs[shard]()
     return jobs.tooling(Number(shard.slice('tooling-'.length)))
   }
   const core = await jobs.core()
-  const coveragePassed = await jobs.coverage()
   const parts = await jobs.parts()
   const toolingPassed = await jobs.tooling()
-  return joins(tree, output, { core, coverage: coveragePassed, parts, tooling: toolingPassed })
+  return joins(tree, output, { core, parts, tooling: toolingPassed })
 }
 
 const start = performance.now()

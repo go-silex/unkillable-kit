@@ -33,6 +33,7 @@ const RESERVED_HEADERS = new Set([
   'transfer-encoding',
   'true-client-ip',
   'upgrade',
+  'x-impersonation-id',
   'x-org-id',
   'x-real-ip',
   'x-request-id',

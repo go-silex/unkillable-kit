@@ -1,9 +1,11 @@
-import { AppError } from '@kit/core'
+import { AppError, newRequestId } from '@kit/core'
+import { createDb, type KitD1Database } from '@kit/db'
 import type { Context, Env } from 'hono'
 import type { RouterRoute } from 'hono/types'
 import { accessAllows, type ModuleOp } from '../module-grants'
 import type { PlatformRole } from '../org-roles'
 import type { ImpersonationSession } from '../repos/impersonation'
+import { recordOrganizationRepresentationRequest } from '../repos/organization-representation'
 import type { ApiKeyScope } from '../require-auth'
 import type { CoreSnapshot } from '../snapshot/core-load'
 import { isIdentifier, type Modules, type Organization, unavailable } from '../snapshot/core-rows'
@@ -12,9 +14,17 @@ import type { Route } from './hosted-routes'
 export type ImpersonationOperation =
   | Readonly<{ kind: 'recovery' }>
   | Readonly<{ kind: 'conflict' }>
-  | Readonly<{ kind: 'business'; modules: readonly string[]; op: ModuleOp }>
+  | Readonly<{
+      kind: 'business'
+      modules: readonly string[]
+      op: ModuleOp
+      /** An explicitly side-effect-free Organization read; interactive routes never serve background reads. */
+      organizationRead?: true | 'interactive'
+    }>
 
 export type ImpersonationPolicy<E extends Env> = Readonly<{
+  /** A stable, server-configured App identity. Enablement itself is read from the database. */
+  organizationRepresentation?: Readonly<{ appId: string }>
   operation(
     request: Readonly<{ method: string; path: string; routes: readonly Route[] }>,
   ): ImpersonationOperation | null
@@ -61,7 +71,9 @@ export function admitKeyScope(
 
 type ImpersonationAdmission<E extends Env> = {
   c: Context<E>
+  db: () => KitD1Database
   policy: ImpersonationPolicy<E>
+  organizationGuard: boolean
   snapshot: CoreSnapshot
   routes: readonly RouterRoute[]
   selection: string | undefined
@@ -78,6 +90,9 @@ function isOperation(value: ImpersonationOperation | null): boolean {
   return (
     value?.kind === 'business' &&
     (value.op === 'read' || value.op === 'write') &&
+    (value.organizationRead === undefined ||
+      value.organizationRead === true ||
+      value.organizationRead === 'interactive') &&
     Array.isArray(value.modules) &&
     value.modules.every(isIdentifier)
   )
@@ -110,7 +125,10 @@ function assertAttachedIdentity(
 ) {
   if (hasBearerScheme)
     throw AppError.forbidden('Bearer credentials cannot be combined with impersonation')
-  if (delegation.row.actorUserId !== delegation.actor.subject || !delegation.targetActive) {
+  if (
+    delegation.row.actorUserId !== delegation.actor.subject ||
+    !(delegation.representation || delegation.targetActive)
+  ) {
     throw AppError.unauthorized()
   }
 }
@@ -133,7 +151,7 @@ function assertBusiness<E extends Env>(
   fence: string | undefined,
   delegation: NonNullable<CoreSnapshot['delegation']>,
 ): asserts operation is Extract<ImpersonationOperation, { kind: 'business' }> {
-  const { row, eligible } = delegation
+  const { row, eligible, representation } = delegation
   const { selection, selectionError, nativeMount } = input
   if (fence !== row.id) throw AppError.conflict('Impersonation context changed')
   if (operation?.kind === 'conflict') throw AppError.conflict('Impersonation already active')
@@ -141,7 +159,8 @@ function assertBusiness<E extends Env>(
   if (
     nativeMount ||
     operation?.kind !== 'business' ||
-    (row.mode === 'read' && operation.op === 'write')
+    (row.mode === 'read' && operation.op === 'write') ||
+    (representation && (input.c.req.method !== 'GET' || !operation.organizationRead))
   ) {
     throw AppError.forbidden('Operation unavailable during impersonation')
   }
@@ -150,10 +169,57 @@ function assertBusiness<E extends Env>(
     throw AppError.forbidden('Organization mismatch')
 }
 
-export type DeferredDelegation = (snapshot: CoreSnapshot, selection?: string) => Promise<'business'>
+export type BusinessMode = 'business' | 'interactive'
+export type DelegationMode = 'recovery' | BusinessMode | undefined
+export type DeferredDelegation = (
+  snapshot: CoreSnapshot,
+  selection?: string,
+) => Promise<BusinessMode>
+
+async function auditBusiness<E extends Env>(
+  input: ImpersonationAdmission<E>,
+  delegation: NonNullable<CoreSnapshot['delegation']>,
+  method: string,
+  path: string,
+) {
+  const { c, policy, db } = input
+  try {
+    if (!delegation.representation) {
+      await policy.audit(c, Object.freeze({ row: delegation.row, method, path }))
+      return true
+    }
+    const requestId = (c as unknown as Context<{ Variables: { requestId?: string } }>).get(
+      'requestId',
+    )
+    return await recordOrganizationRepresentationRequest(
+      createDb(db(), {}),
+      { ...delegation.row, appId: delegation.representation.appId },
+      {
+        requestId: requestId ?? newRequestId(),
+        method,
+        path,
+        ip: c.req.header('cf-connecting-ip'),
+      },
+    )
+  } catch {
+    throw unavailable()
+  }
+}
+
+function shouldDefer<E extends Env>(
+  input: ImpersonationAdmission<E>,
+  represented: boolean,
+  hasModules: boolean,
+) {
+  if (represented && !input.organizationGuard) {
+    if (!input.canDeferModules()) throw AppError.forbidden('Organization context required')
+    return true
+  }
+  return input.selection === undefined && hasModules && input.canDeferModules()
+}
 
 export async function admitImpersonation<E extends Env>(input: ImpersonationAdmission<E>) {
-  const { c, policy, snapshot, hasBearerScheme, hasParsedBearer, signOut } = input
+  const { c, snapshot, hasBearerScheme, hasParsedBearer, signOut } = input
   const delegation = snapshot.delegation
   if (delegation) assertAttachedIdentity(delegation, hasBearerScheme)
   const { method } = c.req
@@ -176,19 +242,17 @@ export async function admitImpersonation<E extends Env>(input: ImpersonationAdmi
     return 'recovery' as const
   }
   assertBusiness(input, operation, fence, delegation)
+  const represented = Boolean(delegation.representation)
   const admit: DeferredDelegation = async (scoped, selected) => {
+    if (represented && selected === undefined) throw AppError.validation(NEED_ORG)
     assertDelegatedModules(scoped.modules, operation, selected)
-    try {
-      await policy.audit(c, Object.freeze({ row: delegation.row, method, path }))
-    } catch {
-      throw unavailable()
-    }
-    return 'business'
+    if (!(await auditBusiness(input, delegation, method, path)))
+      throw AppError.forbidden('Impersonation is no longer eligible')
+    return represented && operation.organizationRead === 'interactive' ? 'interactive' : 'business'
   }
-  if (input.selection === undefined && operation.modules.length && input.canDeferModules()) {
-    return admit
-  }
-  return admit(snapshot, input.selection)
+  return shouldDefer(input, represented, operation.modules.length > 0)
+    ? admit
+    : admit(snapshot, input.selection)
 }
 
 export type AdmittedOrganization = Organization & Readonly<{ bypass: boolean; modules: Modules }>

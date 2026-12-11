@@ -489,7 +489,15 @@ try {
     }
   }
   let liveSuites = commit('copy live checkout self-tests')
-  for (const path of ['event.json', 'CHANGELOG.md', join('apps/example-web/src', 'main.tsx')]) {
+  for (const path of [
+    'event.json',
+    'CHANGELOG.md',
+    join('apps/example-web/src', 'main.tsx'),
+    'docs/kit/README.md',
+    'docs/kit/templates/product-ci.example.yml',
+    'config/kit/doc-hygiene-baseline.json',
+    'README.md',
+  ]) {
     put(path, 'unrelated')
     const unrelated = commit(`only an unrelated change to ${path}`)
     assert.equal(
@@ -541,12 +549,12 @@ try {
     'tooling input: "packages/db/kit-schema/0001_init.sql"',
   )
   const markerName = '##[fixture]::notes.md'
-  const markerPath = join('docs', 'kit', markerName)
+  const markerPath = join('packages', 'auth', markerName)
   put(markerPath, 'log quoting fixture')
   assertDecision(
     selectResult('--base', sourceHead, '--head', sourceHead),
     'run',
-    `tooling input: "${join('docs', 'kit', '\\u0023\\u0023[fixture]::notes.md')}"`,
+    `tooling input: "${join('packages', 'auth', '\\u0023\\u0023[fixture]::notes.md')}"`,
   )
   rmSync(join(root, markerPath))
   git('checkout', '-q', originalBranch)
@@ -821,7 +829,11 @@ try {
   // On a Product pull request the lane follows its live inputs (ADR-0024 D5); pushes stay broad.
   const productBranch = git('symbolic-ref', '--short', 'HEAD')
   const event = join(bin, 'event.json')
-  const pullRequest = (prBase: string, prHead: string): SpawnSyncReturns<string> => {
+  const pullRequest = (
+    prBase: string,
+    prHead: string,
+    dirtyManifest = false,
+  ): SpawnSyncReturns<string> => {
     const checkout = git(
       '-c',
       'user.name=Fixture',
@@ -841,6 +853,9 @@ try {
       JSON.stringify({ pull_request: { base: { sha: prBase }, head: { sha: prHead } } }),
     )
     git('checkout', '-q', '--detach', checkout)
+    const manifestPath = join(root, 'apps/widget-web/package.json')
+    const originalManifest = dirtyManifest ? readFileSync(manifestPath) : undefined
+    if (dirtyManifest) writeFileSync(manifestPath, '{"private":"dirty"}')
     const child = spawnSync(
       process.execPath,
       [join(root, 'scripts/kit/select-tooling.ts'), '--base', prBase, '--head', checkout],
@@ -855,6 +870,7 @@ try {
         encoding: 'utf8',
       },
     )
+    if (originalManifest) writeFileSync(manifestPath, originalManifest)
     assert.equal(child.signal, null, child.stderr)
     return child
   }
@@ -879,7 +895,7 @@ try {
     ['config/product/custom.json', '{}', SKIP],
     ['docs/product/fixture-notes.md', 'changed', SKIP],
     ['.github/workflows/product-fixture.yml', 'changed', SKIP],
-    ['apps/widget-web/package.json', '{"private":true}', 0],
+    ['apps/widget-web/package.json', '{"private":true}', SKIP],
     ['config/product/coverage-order.txt', 'changed', 0],
     ['config/product/coverage-partitions.txt', 'changed', 0],
     ['config/product/coverage-file-weights.json', '{}', 0],
@@ -902,6 +918,78 @@ try {
       assertDecision(result, 'skip', 'no matching changed paths; checked 1 path(s)')
     else assert.equal(result.status, expected, `product PR: ${path}`)
   }
+  for (const [content, expected] of [
+    ['{"scripts":{"test":"bun test"}}', 0],
+    ['{"kitBetterAuth":"src/auth.ts"}', 0],
+    ['{"kitBetterAuthFuture":true}', 0],
+    ['{"dependencies":{"better-auth":"1"}}', 0],
+    ['{"devDependencies":{"alias":"npm:better-auth@1"}}', 0],
+    ['{"peerDependencies":{"@better-auth/core":"1"}}', 0],
+    ['{"optionalDependencies":{"better-auth":"1"}}', 0],
+    ['{"dependencies":{"unrelated":"1"},"description":"metadata"}', SKIP],
+    ['{"scripts":{},"scripts":{}}', 0],
+    ['{"description":"valid JSONC, invalid JSON",}', 0],
+    ['{"keywords":["valid JSONC, invalid JSON",]}', 0],
+    ['{"dependencies":null}', 0],
+    ['[1]', 0],
+    ['{', 0],
+  ] as const) {
+    const result = pullRequest(prBase, proposal('apps/widget-web/package.json', content))
+    assert.equal(result.status, expected, `manifest projection: ${content}`)
+  }
+  const metadataHead = proposal('apps/widget-web/package.json', '{"private":true}')
+  assert.equal(pullRequest(prBase, metadataHead, true).status, 0, 'dirty manifest runs')
+  git('checkout', '-q', '--detach', prBase)
+  put(
+    'apps/widget-web/package.json',
+    '{"scripts":{"test":"one"},"dependencies":{"better-auth":"1","other":"1"}}',
+  )
+  const manifestBase = commit('protected manifest base')
+  put(
+    'apps/widget-web/package.json',
+    '{"dependencies":{"other":"2","better-auth":"1"},"scripts":{"test":"one"},"description":"changed"}',
+  )
+  assert.equal(pullRequest(manifestBase, commit('unrelated manifest fields')).status, SKIP)
+  git('checkout', '-q', '--detach', manifestBase)
+  put(
+    'apps/widget-web/package.json',
+    '{"scripts":{"test":"two"},"dependencies":{"better-auth":"1","other":"1"}}',
+  )
+  assert.equal(pullRequest(manifestBase, commit('changed script')).status, 0)
+  git('checkout', '-q', '--detach', prBase)
+  put('apps/widget-web/package.json', '{')
+  const malformedBase = commit('malformed base manifest')
+  put('apps/widget-web/package.json', '{"private":true}')
+  assert.equal(pullRequest(malformedBase, commit('repair manifest')).status, 0)
+  git('checkout', '-q', '--detach', prBase)
+  put('apps/widget-web/package.json', '{"name":"one","name":"two"}')
+  const duplicateBase = commit('duplicate manifest keys')
+  put('apps/widget-web/package.json', '{"name":"two"}')
+  assert.equal(pullRequest(duplicateBase, commit('repair duplicate keys')).status, 0)
+  const manifestExcepted = proposal(
+    'config/product/zero-edit-exceptions.json',
+    JSON.stringify({ version: 1, exceptions: [{ path: 'apps/widget-web/package.json' }] }),
+  )
+  git('checkout', '-q', '--detach', manifestExcepted)
+  put('docs/product/fixture-notes.md', 'changed')
+  assert.equal(pullRequest(manifestExcepted, commit('beside manifest exception')).status, 0)
+  git('checkout', '-q', '--detach', prBase)
+  rmSync(join(root, 'apps/widget-web/package.json'))
+  assert.equal(pullRequest(prBase, commit('delete manifest')).status, 0)
+  git('checkout', '-q', '--detach', prBase)
+  put('apps/another-web/package.json', '{}')
+  assert.equal(pullRequest(prBase, commit('add manifest')).status, 0)
+  git('checkout', '-q', '--detach', prBase)
+  git('mv', 'apps/widget-web', 'apps/renamed-web')
+  assert.equal(pullRequest(prBase, commit('rename manifest')).status, 0)
+  git('checkout', '-q', '--detach', prBase)
+  put(
+    'scripts/kit/test-real-manifest.ts',
+    `readFileSync(join(${checkoutVar}, "apps/widget-web/package.json"))\n`,
+  )
+  const manifestReference = commit('live manifest reference')
+  put('apps/widget-web/package.json', '{"private":true}')
+  assert.equal(pullRequest(manifestReference, commit('referenced manifest metadata')).status, 0)
   git('checkout', '-q', '--detach', prBase)
   put('scripts/kit/test-dynamic-input.ts', `readFileSync(join(${checkoutVar}, inputPath))\n`)
   const dynamicBase = commit('computed checkout input')
@@ -971,6 +1059,14 @@ try {
   )
   git('update-ref', 'refs/remotes/origin/main', prBase)
   git('update-ref', 'refs/remotes/origin/staging', prBase)
+  const productMetadata = proposal('apps/widget-web/package.json', '{"description":"changed"}')
+  assert.equal(
+    push(update(productMetadata, 'refs/heads/topic', prBase)),
+    SKIP,
+    'PR push metadata skips',
+  )
+  const productScripts = proposal('apps/widget-web/package.json', '{"scripts":{"test":"changed"}}')
+  assert.equal(push(update(productScripts, 'refs/heads/topic', prBase)), 0, 'PR push scripts run')
   const productScript = proposal('scripts/product/fixture-check.sh')
   assert.equal(
     push(update(productScript, 'refs/heads/topic', prBase)),

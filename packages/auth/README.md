@@ -14,6 +14,7 @@ Authentication primitives and integration surfaces; it does not own product-spec
   `attestRequestSession`, which reads the User's credential generation in the statement that
   finds the session live.
 - `@kit/auth/hosted-dispatch`: in-process dispatch capability for the hosted MCP shell.
+- `@kit/auth/testing`: Better Auth session fixture for Node tests only.
 - `@kit/auth/repos/*`: individual repository modules under `src/repos/`.
 - `@kit/auth/repos/memory-d1`: explicitly unavailable as a public export.
 
@@ -22,6 +23,33 @@ Authentication primitives and integration surfaces; it does not own product-spec
 - Kit dependencies: `@kit/core`, `@kit/db`; optional peers `@kit/email`, `@kit/ui`.
 - Known consumers: `apps/example-api`, `apps/example-web`, `packages/mcp`, `packages/notifications`.
 - Caller rules: [architecture decision](../../docs/kit/architecture/adr/0003-multi-tenant-rbac-modules.md).
+
+## Authenticated business tests
+
+Use `createTestSessionCookie` from `@kit/auth/testing` for business tests that need a
+real session but are not testing sign-in. Seed the User and any Organization and
+membership in a disposable SQLite-backed D1 or local D1 database. Pass the same
+fixture database, secret, base URL, optional cookie settings and schema as the App:
+
+```ts
+import { createTestSessionCookie } from '@kit/auth/testing'
+
+const cookie = await createTestSessionCookie(authOptions, {
+  userId: fixtureUser.id,
+  activeOrganizationId: fixtureOrganization.id,
+})
+const response = await app.request(`/api/orgs/${fixtureOrganization.id}`, {
+  headers: { Cookie: cookie },
+})
+```
+
+Better Auth writes the session and returns the signed `Cookie` header without
+requiring a password or running scrypt. `activeOrganizationId` is optional session
+state, not an Organization selector or a grant; keep the route's `orgId` or
+`X-Org-Id` and the real guards. The helper does not run sign-in policies or
+first-session side effects. Keep the real HTTP sign-in and scrypt in `CP-AUTH-*`
+and seed tests. Only import this entry from test files or `*.test-support.ts`
+fixtures, run it with `NODE_ENV=test`, and use synthetic data and a test secret.
 
 ## Factory construction
 
@@ -133,6 +161,43 @@ For an API key, `view(c).identity` is `{ method: 'api_key', subject, organizatio
 hash. Use it to tie a write to the exact key, for example to scope idempotency or fill an audit
 field, including while the subject holds two live keys during a rotation. A guarded App route
 dispatched from the hosted MCP key route reads the same field for the same key.
+
+## Organization representation
+
+Apply the `organization_representation` and `organization_representation_confirmation`
+core schema modules and retain the audit and RBAC sets. Configure
+`impersonation.organizationRepresentation: { appId }` on `createRequestAuthorization`
+with a stable, server-owned App ID. Configure that same ID in
+`setOrganizationRepresentationApp` on the server; a missing or disabled row does not
+permit starts. Keep App identity configured when disabling an App so its ended sessions
+still have the recovery path. Never derive the App ID or enablement from a request.
+
+Use the same App ID when composing confirmation, start, return and the App-aware
+V1 start (`startImpersonationSessionForApp`). Apps without the representation
+composition keep `startImpersonationSession`.
+Require a personal browser session and explicit actor confirmation of the displayed App,
+Organization, subject and read-only mode. A pending confirmation is bound to the session
+and tuple, replaced by a later confirmation for that App and session, expires after five
+minutes, and is consumed atomically on successful start. A live or ended representation
+owns recovery in its App until an expected-ID return. Keep other Apps' V1 paths unchanged.
+
+Mark only authorized, side-effect-free Organization GET operations with
+`organizationRead: true` in the all-matched-route Impersonation policy. Mount a Kit
+Organization guard before the handler, and scope Product policy and SQL to the admitted
+subject and Organization. `/api/me`, expected-ID return and native sign-out are recovery,
+not business reads. The Kit records the business attempt before dispatch.
+
+For inactivity renewal, reserve a dedicated read operation for an intentional actor
+interaction, declare `organizationRead: 'interactive'`, and call
+`authorization.markInteractiveOrganizationRead(c)` **after** all Kit guards and
+Product business checks admit it. Do not share that operation with polling, automatic
+refresh, prefetch, retries or keepalives. A client flag or timestamp is not proof of
+intent. Kit renews a marked successful read once, including an admitted conditional
+read that returns `304`, on the database clock and only while the original attachment
+remains eligible and unexpired. A refused response, speculative fetch or recovery route
+cannot renew.
+
+Full requirements: [Organization representation in D15](../../docs/kit/architecture/adr/0003-multi-tenant-rbac-modules.md#organization-representation).
 
 ## Account state
 

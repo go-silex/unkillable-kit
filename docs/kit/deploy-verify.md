@@ -140,10 +140,11 @@ Without the file, the run posts a notice and verifies nothing.
 
 - **After each Deploy gate run that evaluated a branch.** A gate run triggered by `workflow_run`
   always runs on the default branch, so it does not say which source branch it evaluated. Every
-  gate run of which one job ran verifies both `deploy/main` and `deploy/staging`; a branch already
-  served passes on the first round. The workflow reads the jobs of the gate run attempt that
-  triggered it: a non-empty list of skipped jobs, such as for a pull-request CI run, verifies
-  nothing. An empty list, a read error or a read past 60 seconds verifies both branches anyway.
+  gate run of which one job ran checks the existing branches among `deploy/main` and `deploy/staging`;
+  a branch already served passes on the first round. The workflow reads the jobs of the gate run
+  attempt that triggered it: a non-empty list of skipped jobs, such as for an unsuccessful CI
+  completion, verifies nothing. An empty list, a read error or a read past 60 seconds still checks
+  for existing branches.
   This YAML is the default branch's.
 - **By hand.** `workflow_dispatch` verifies one branch with the YAML of the ref it selects: select
   the default branch. The optional `expected_sha` input pins the commit to expect instead of the
@@ -154,8 +155,11 @@ Without the file, the run posts a notice and verifies nothing.
 
 ## Decision
 
-The workflow resolves `deploy/<branch>`; a missing branch gets a notice, any other read error
-fails. It checks out that commit and runs `scripts/kit/deploy-verify.ts` from it.
+The slim preflight checks which branches exist before allocating verification runners. HTTP 404
+means the branch is absent; any other read failure stops the workflow. With no selected branches,
+no verification runner starts. Each allocated job re-resolves its branch tip inside its
+concurrency group, checks out that commit and runs `scripts/kit/deploy-verify.ts` from it. A branch
+that disappears before the second lookup gets a notice.
 
 - Each round requests every target. The run succeeds when one round sees every target serve the
   expected SHA; a target that served it and then regressed does not count.

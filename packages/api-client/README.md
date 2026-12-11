@@ -54,7 +54,11 @@ try {
 `PlatformRole`) are the hand-written parse-on-read contract for `GET /api/me` and
 `POST /api/orgs`, exported from the `@kit/api-client/me` subpath.
 
-They live in this package — not in an app — because both sides of the wire consume
+`organizationRepresentation` is an optional additive `/api/me` field. Its nullable
+session is read-only and carries the App ID, expiry and recovery state; legacy
+`impersonation` remains reserved for Platform Impersonation V1.
+
+The schemas live in this package — not in an app — because both sides of the wire consume
 them: the SPA parses every read through `parseMe`, and `example-api` asserts its own
 200/201 bodies against the same schemas (`apps/example-api/src/me-spa-contract.test.ts`).
 A copy per app would let the contract drift silently; a cross-app deep import would

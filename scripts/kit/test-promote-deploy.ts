@@ -1,5 +1,4 @@
 #!/usr/bin/env bun
-// Hermetic CLI coverage for promotion, working-tree validation and the pinned actionlint installer.
 import './lib/hermetic-git-preload'
 
 import assert from 'node:assert/strict'
@@ -22,6 +21,7 @@ import {
 import { constants as osConstants } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { hermeticGitEnv } from './lib/hermetic-git'
+import { promotionWorkflowCases } from './lib/satellite-workflow-test'
 import { chomp, createSuite, run, tempDir } from './lib/self-test'
 
 const kitRoot = resolve(import.meta.dirname, '../..')
@@ -829,6 +829,12 @@ function copyKitWorkflows(dir: string) {
   for (const name of ['ci.yml', 'coverage-app.yml', 'secret-scan.yml']) {
     copyFileSync(join(source, name), join(dest, name))
   }
+  const templates = 'docs/kit/templates'
+  mkdir(join(dir, templates))
+  copyFileSync(
+    join(kitRoot, 'docs/kit/templates/product-ci.example.yml'),
+    join(dir, templates, 'product-ci.example.yml'),
+  )
 }
 
 // Actionlint resolves a local callee only inside a git project.
@@ -1639,13 +1645,29 @@ jobs:
   expectCheckFail('unbalanced parentheses are not proved', IF_REFUSED)
 
   const TPL = join(tmp, 'check-template')
-  plantGate(TPL)
-  copyFileSync(
-    join(kitRoot, 'docs/kit/templates/product-ci.example.yml'),
-    join(TPL, '.github/workflows/product-ci.yml'),
+  seedKit(TPL)
+  const template = join(TPL, 'docs/kit/templates/product-ci.example.yml')
+  const originalTemplate = readFileSync(template, 'utf8')
+  checkTree(TPL)
+  expectCheckOk('Root deploy gate checks the Product CI template in place', CHECK_OK_NONE)
+  writeFileSync(
+    template,
+    originalTemplate.replace(
+      '  product-validate:\n',
+      '  product-validate:\n    needs: missing-job\n',
+    ),
   )
   checkTree(TPL)
-  expectCheckOk('copied product-ci.example.yml passes --check', CHECK_OK_ONE)
+  expectCheckFail(
+    'Root deploy gate rejects invalid needs in the Product CI template',
+    "docs/kit/templates/product-ci.example.yml: job 'product-validate' needs 'missing-job'",
+  )
+  rmSync(template)
+  checkTree(TPL)
+  expectCheckFail(
+    'Root deploy gate requires the Product CI template',
+    'docs/kit/templates/product-ci.example.yml: file missing',
+  )
 
   const NO_CALL = join(tmp, 'check-callee-no-workflow-call')
   mkdir(join(NO_CALL, 'config/product'), join(NO_CALL, '.github/workflows'))
@@ -2480,7 +2502,7 @@ function which(command: string) {
 }
 
 try {
-  assert.ok(existsSync(SCRIPT), `missing ${SCRIPT}`)
+  promotionWorkflowCases(kitRoot, suite)
   promoteCases()
   checkCases()
   retentionCases()

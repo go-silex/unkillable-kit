@@ -1,0 +1,85 @@
+name: Kit browser E2E
+
+# Phase 1: observe on main and on demand; never a pull-request gate.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  identity:
+    name: Classify checkout
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    outputs:
+      mode: ${{ steps.tree.outputs.mode }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+      - name: Resolve tree identity
+        id: tree
+        run: |
+          set -euo pipefail
+          identity="$(env -u ROOT -u EXTRACT_MODE -u EXTRACT_HARNESS_SENTINEL \
+            bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install scripts/kit/resolve-tree-identity.ts)"
+          case "$identity" in
+            mode=kit\ identity=*) echo 'mode=kit' >> "$GITHUB_OUTPUT" ;;
+            mode=product\ identity=*) echo 'mode=product' >> "$GITHUB_OUTPUT" ;;
+            *) echo 'Invalid tree identity' >&2; exit 1 ;;
+          esac
+
+  browser:
+    name: Chromium journeys
+    needs: identity
+    if: needs.identity.outputs.mode == 'kit'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+      - name: Read locked Playwright version
+        id: playwright
+        run: |
+          set -euo pipefail
+          bun --no-env-file --no-install -e '
+            const { packages } = Bun.JSONC.parse(await Bun.file("bun.lock").text());
+            const locked = packages["@kit/example-web/playwright-core"] ?? packages["playwright-core"];
+            const version = /^playwright-core@(\d+\.\d+\.\d+(?:[-+][\w.+-]+)?)$/.exec(locked?.[0])?.[1];
+            if (!version) throw new Error("Missing locked playwright-core version");
+            console.log("version=" + version);
+          ' >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}
+      - name: Install locked dependencies
+        run: bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install scripts/kit/ci-install.ts
+      - name: Install Chromium system dependencies
+        working-directory: apps/example-web
+        run: bunx --no-install playwright-core install-deps chromium
+      - name: Run Chromium journeys
+        env:
+          E2E_ARTIFACTS_DIR: ${{ runner.temp }}/kit-e2e-artifacts
+        run: bun run test:e2e:ci
+      - name: Upload browser failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: kit-e2e-failure
+          path: ${{ runner.temp }}/kit-e2e-artifacts
+          if-no-files-found: ignore
+          retention-days: 7

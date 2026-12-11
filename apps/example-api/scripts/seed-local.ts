@@ -22,9 +22,18 @@ import { seedDemoDatabase } from '../src/seed/seed-db'
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const API_ROOT = join(__dirname, '..')
 const MIGRATIONS_DIR = join(API_ROOT, 'migrations')
-const D1_DIR = join(API_ROOT, '.wrangler/state/v3/d1/miniflare-D1DatabaseObject')
-
 const args = new Set(process.argv.slice(2))
+const persistIndex = process.argv.indexOf('--persist-to')
+if (
+  persistIndex !== -1 &&
+  (!process.argv[persistIndex + 1] || process.argv[persistIndex + 1].startsWith('--'))
+) {
+  throw new Error('--persist-to requires a directory')
+}
+const D1_DIR = join(
+  persistIndex === -1 ? join(API_ROOT, '.wrangler/state') : process.argv[persistIndex + 1],
+  'v3/d1/miniflare-D1DatabaseObject',
+)
 const RESET = args.has('--reset')
 const JSON_OUT = args.has('--json')
 

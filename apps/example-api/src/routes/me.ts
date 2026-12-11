@@ -1,5 +1,9 @@
 import { createRoute, OpenAPIHono } from '@hono/zod-openapi'
-import { impersonationInfoSchema, impersonationPermissionsSchema } from '@kit/api-client/me'
+import {
+  impersonationInfoSchema,
+  impersonationPermissionsSchema,
+  organizationRepresentationSchema,
+} from '@kit/api-client/me'
 import { assertRateLimit } from '@kit/auth/repos/rate-limit'
 import { AppError } from '@kit/core'
 import * as z from 'zod'
@@ -90,6 +94,7 @@ const getMe = createRoute({
             orgs: z.array(meOrgSchema),
             impersonation: impersonationInfoSchema.nullable(),
             impersonationPermissions: impersonationPermissionsSchema,
+            organizationRepresentation: organizationRepresentationSchema.optional(),
             requestId: z.string(),
           }),
         },
@@ -103,21 +108,30 @@ meRoutes.openapi(getMe, async (c) => {
   const subject = c.get('subject')!
   const db = c.get('db')!
   const authMethod = c.get('authMethod')
-  const { delegation, impersonationPermissions } = authorization.view(c)
+  const view = authorization.view(c)
+  const { delegation, impersonationPermissions } = view
   const impersonation =
     delegation &&
     impersonationInfo(
       { ...delegation, actorUserId: delegation.actor.subject, subjectUserId: subject },
-      delegation.actorProfile,
-      delegation.targetProfile,
+      delegation.representation && !delegation.representation.active
+        ? null
+        : delegation.actorProfile,
+      delegation.representation && !delegation.representation.active
+        ? null
+        : delegation.targetProfile,
     )
   const profile = await meService.getMeProfile(db, subject, {
     authMethod,
     keyOrganizationId: c.get('keyOrganizationId'),
     platformRole: c.get('platformRole') ?? null,
     impersonation,
-    impersonationPermissions,
+    impersonationPermissions: delegation?.representation
+      ? { read: false, write: false }
+      : impersonationPermissions,
   })
+  const representation = delegation?.representation
+  const organizationRepresentation = meService.organizationRepresentationForMe(view, profile)
 
   return c.json({
     subject,
@@ -126,8 +140,9 @@ meRoutes.openapi(getMe, async (c) => {
     authMethod: c.get('authMethod'),
     platformRole: profile.platformRole,
     orgs: profile.orgs,
-    impersonation: profile.impersonation,
+    impersonation: representation ? null : profile.impersonation,
     impersonationPermissions: profile.impersonationPermissions,
+    organizationRepresentation,
     requestId: c.get('requestId'),
   })
 })

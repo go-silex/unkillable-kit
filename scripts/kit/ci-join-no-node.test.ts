@@ -114,6 +114,7 @@ function fixture(): CheckoutIdentity {
     'scripts/kit/lib/outer-proof-receipts.ts',
     'scripts/kit/lib/product-dependabot.ts',
     'scripts/kit/select-tooling.ts',
+    'scripts/kit/select-outer-proof.ts',
     'scripts/kit/test-coverage.ts',
     ...new Bun.Glob('packages/*/package.json').scanSync({ cwd: source }),
     ...new Bun.Glob('scripts/kit/lock-provenance/*.ts').scanSync({ cwd: source }),
@@ -184,6 +185,7 @@ function verifyCoveragePlan(git: CheckoutIdentity) {
         BASE_SHA: git.GITHUB_SHA,
         HEAD_SHA: git.GITHUB_SHA,
         KIT_MAIN_PUSH: 'false',
+        GITHUB_REF: 'refs/heads/main',
         TOOLING_SELECTION: 'true',
       }),
       `coverage plan: ${step.id ?? step.name}`,
@@ -212,11 +214,13 @@ function verifyCoveragePlan(git: CheckoutIdentity) {
       `parts=${baseline('validate:full', '--coverage-parts-plan')}`,
       `tooling-shards=${JSON.stringify(tooling.toolingShards)}`,
       'outer-proof-role=kit',
+      'outer-proof=true',
       `tooling-matrix=${JSON.stringify([
         ...(tooling.toolingShards as unknown[]),
-        ...['core', 'coverage', 'parts', 'tooling-1', 'tooling-2', 'tooling-3', 'tooling-4'].map(
-          (proof) => ({ id: `proof-${proof}`, proof }),
-        ),
+        ...['core', 'parts', 'tooling-1', 'tooling-2', 'tooling-3', 'tooling-4'].map((proof) => ({
+          id: `proof-${proof}`,
+          proof,
+        })),
       ])}`,
       '',
     ].join('\n'),
@@ -235,6 +239,8 @@ function verify(mode: 'Kit' | 'Product', git: CheckoutIdentity) {
     PRODUCERS_RESULT: 'success',
     COVERAGE_RESULT: 'success',
     PARTS_RESULT: 'success',
+    TREE_ROLE: mode.toLowerCase(),
+    OUTER_PROOF_SELECTION: 'false',
   }
   function plan<T>(recipe: string, flag: string): T {
     const args = ['bun', 'run', recipe, '--', flag]
@@ -638,6 +644,7 @@ function verifyOmissionBar(
         GITHUB_REF: 'refs/heads/main',
         GITHUB_STEP_SUMMARY: join(runnerTemp, 'summary'),
         TREE_ROLE: 'product',
+        OUTER_PROOF_SELECTION: 'false',
         TOOLING_SELECTION: 'true',
         TOOLING_RESULT: 'skipped',
         PRODUCERS_RESULT: 'success',

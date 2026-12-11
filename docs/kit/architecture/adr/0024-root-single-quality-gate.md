@@ -117,14 +117,35 @@ tooling and exactly one complete current-run receipt per selected workspace.
 
 On a Product pull request, and on a local push proven to belong to one, the Tooling lane follows the live inputs of its self-tests.
 It runs for a Kit upgrade, a symlink in either tree as in D4, a zero-edit exception covering a tooling input, any changed path outside the Product-owned paths of D4, and the Product files that self-tests read:
-App manifests, `coverage-order.txt`, `coverage-partitions.txt`, `coverage-file-weights.json`, the inheritance marker, the exceptions file, the omission declaration (`config/product/omitted-kit-apps.json`) and any path a self-test names.
-A literal path in a self-test runs it even when the self-test only writes a fixture there.
-Other Product configuration, scripts, documents and workflows do not run it.
-A base advanced past the event and uncertain context run it.
-The Tooling job skips a PR whose selection is not `true`, and Product pushes described above.
-Outside light pushes, the join accepts a skipped Tooling producer only on a pull request whose validated plan output is exactly `false`.
-Actions compares strings without case, so the join step checks that spelling itself.
-It trusts that output, as it already does for a selected lane, rather than running the selector again.
+`coverage-order.txt`, `coverage-partitions.txt`, `coverage-file-weights.json`, the inheritance marker,
+the exceptions file, the omission declaration (`config/product/omitted-kit-apps.json`) and paths named by a self-test.
+A literal Product path runs the lane even when the self-test only writes a fixture there.
+A Product App manifest modification runs the lane when it changes `scripts`, a `kitBetterAuth*` key,
+or a `better-auth` dependency. Tooling skips unrelated manifest edits only when regular files on
+both sides of the trusted diff can be parsed and the relevant values are unchanged. Additions,
+deletions, renames, parsing failures and uncertain context run it.
+Other Product configuration, scripts, documents and workflows do not run it. A base advanced
+past the event runs it.
+
+In Kit mode, changes to `docs/kit/`, `config/kit/doc-hygiene-baseline.json`, and the root `README.md`
+do not select Tooling. Root core still runs `doc:check` and validates the executable Product CI
+template through `deploy-gate:check`; zero-edit dogfood exercises a synthetic input.
+The Tooling producer skips a PR without a Tooling selection and the light Product pushes described
+above. The shared matrix also carries outer-proof jobs when selected.
+Outside light pushes, the join accepts skipped Tooling jobs only on a pull request whose validated
+plan selects neither Tooling nor the outer proof. Actions compares strings without case, so the join
+validates the exact spellings of both plan outputs.
+
+Kit CI selects the all-omitted Product outer proof on `main` pushes and dispatch, or on a pull
+request touching `scripts/kit/`, `.github/workflows/`, `config/kit/zero-edit-zones.json`,
+`package.json` or `bun.lock`. A verified checkout with an advanced base also runs the proof;
+an unprovable pull-request context fails the plan.
+This replaces the trigger and coverage rules of [ADR-0027 D10](./0027-product-omits-kit-apps.md#d10--kit-self-proof)
+for the outer proof (go-silex/unkillable-kit#634).
+The outer proof validates coverage discovery and planning, runs Core, Product coverage partitions and Tooling,
+and joins exactly their current-run receipts for the synthetic checkout.
+It does not execute unpartitioned Package suites: the normal Kit coverage producers and join
+prove those for the source checkout in the same run.
 
 This amends [ADR-0023](./0023-ci-coverage-partitions.md): partition declarations and the
 complete bar remain validated in every plan. Selected PR and dispatch coverage retains D1–D10.

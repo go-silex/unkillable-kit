@@ -3,9 +3,10 @@ import {
   findImpersonationSession,
   listImpersonationPermissions,
   setImpersonationPermissions,
-  startImpersonationSession,
+  startImpersonationSessionForApp,
   stopImpersonationSession,
 } from '@kit/auth/repos/impersonation'
+import { stopOrganizationRepresentation } from '@kit/auth/repos/organization-representation'
 import { AppError } from '@kit/core'
 import type { Context } from 'hono'
 import * as z from 'zod'
@@ -16,7 +17,7 @@ import {
   sessionOnlySecurity,
   validationErrorResponse,
 } from '../lib/openapi'
-import { authorization } from '../middleware/authorization'
+import { authorization, EXAMPLE_APP_ID } from '../middleware/authorization'
 import { findEligibleImpersonation } from '../services/impersonation'
 import type { AppEnv } from '../types'
 
@@ -171,11 +172,17 @@ impersonationRoutes.openapi(
     const impersonation = await findEligibleImpersonation(db, row)
     if (!impersonation) throw AppError.forbidden('Impersonation is not permitted')
     try {
-      await startImpersonationSession(db, row, {
-        actorUserId,
-        requestId: c.get('requestId'),
-        ip: c.req.header('cf-connecting-ip'),
-      })
+      const started = await startImpersonationSessionForApp(
+        db,
+        row,
+        {
+          actorUserId,
+          requestId: c.get('requestId'),
+          ip: c.req.header('cf-connecting-ip'),
+        },
+        EXAMPLE_APP_ID,
+      )
+      if (!started) throw AppError.conflict('Already impersonating')
     } catch (error) {
       if (await findImpersonationSession(db, sessionId))
         throw AppError.conflict('Already impersonating')
@@ -201,6 +208,15 @@ impersonationRoutes.openapi(
     const current = authorization.view(c).delegation
     if (current && (current.id !== expectedId || current.actor.subject !== actorUserId))
       throw AppError.conflict('Impersonation context changed')
+    if (current?.representation) {
+      const stopped = await stopOrganizationRepresentation(db, {
+        appId: EXAMPLE_APP_ID,
+        sessionId,
+        expectedId,
+      })
+      if (!stopped) throw AppError.conflict('Impersonation context changed')
+      return c.json({ stopped, requestId: c.get('requestId') }, 200)
+    }
     const stopped = await stopImpersonationSession(
       db,
       { sessionId, expectedId },

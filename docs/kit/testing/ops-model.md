@@ -25,20 +25,28 @@ After Biome, pre-commit restages indexed ACMR paths literally using tracked-only
 | **Product CI** (`product-validate`) | Deployment builds and Product guards via the [Product script](../templates/product-validate.example.sh) | Product repos only; no duplicate Root checks |
 | **Secret scan**                     | Orthogonal security                                                                                     | Always — two passes, see below               |
 
-`validate:full` retains current-tree checks; `validate:tooling` runs the gate tooling self-tests. Local pre-push queries the actual push remote once, comparing the advertised predecessor and supported PR bases. The push target must match `origin`; `main` is required, and absent `staging` is allowed only after a successful listing. Existing bases must be local ancestors. A local app-only skip also requires network access, authentication and an existing verifiable PR: read-only GitHub context must prove its exact base and head refs. Missing, ambiguous or unauthenticated PR context, missing or new predecessors, unknown remotes, unavailable objects, non-ancestor synthetic merges and other uncertainty select the lane conservatively. A Kit push to `main` always selects it; a non-HEAD source is refused because the current tree cannot attest the pushed commit. CI compares the push event's before SHA or the PR base with the head. The selector owns the input classes and discovers test references: `$ROOT/<path>` and literal paths with a directory part, not dynamically constructed or indirect paths; authors adding tooling dependencies must update the input classes.
-
-The authenticated `gh` API must prove exactly one open PR for the destination branch, with the advertised old head SHA and ref, both repositories matching the push origin, and base `main` or `staging`. Zero or multiple PRs, API failure, forks, unknown or stale targets, and initial branches run the lane. This skip covers only that same-repository PR; CI selects independently from the event. The selector logs its rule on stderr.
+Local pre-push compares the checkout with the predecessor and PR bases advertised by `origin`.
+It requires `main`; `staging` may be absent only after a successful listing. Existing bases must
+be local ancestors. A non-HEAD push is refused: the checkout cannot attest it.
+Narrowing requires authenticated `gh` to identify exactly one open PR with the advertised old
+head SHA and ref, both repositories matching `origin`, and base `main` or `staging`.
+New branches, forks, missing objects and any other uncertainty keep Tooling; CI selects independently
+from the event base and head. Kit pushes to `main` always run Tooling. The selector logs its reason
+and detects literal test references, not indirect ones; declare new indirect inputs in the selector.
 
 Product pre-push runs tooling for a tooling zero-edit exception or changes to Product config,
-manifests or `bun.lock`. A PR or proven PR push follows ADR-0024 D5; uncertainty runs it.
+manifests or `bun.lock` when it cannot narrow to a verified PR. A verified PR or PR push follows
+[ADR-0024 D5](../architecture/adr/0024-root-single-quality-gate.md#d5--producers-join-and-adr-0023);
+only relevant changes to Product App manifest keys run the lane.
 Plans use three Kit or four Product shards, ordered by measured duration; unmeasured tasks
 default, empty shards fail, and each VM runs two tasks at once.
-Unselected PRs skip these jobs. Kit pushes retain their existing Tooling selection and validation.
 Product pushes to `main` and `staging` skip the Tooling producer; invalid selection blocks `ci`.
 Selected shards produce ordered receipts bound to recipe, checkout, run, attempt and runner.
-Kit also joins all-omitted Product receipts, one per proof VM. Run `validate:tooling` explicitly
-when needed.
-These self-tests do not replace live tree checks, Product validation or secret scanning.
+
+Kit CI selects the all-omitted Product outer proof independently of Tooling (ADR-0024 D5).
+Documentation-only Kit changes skip both; `doc:check` still runs in Root core. The outer proof
+checks discovery and joins synthetic Core, partition and Tooling receipts. The normal Kit join
+still requires the Package coverage receipts.
 
 ### CI runtime budget
 
@@ -63,27 +71,27 @@ Root alone owns lint, typecheck, Knip, license, file-length, folder-size, import
 coverage. Core runs on one VM and checks Product App discovery and enrollment; the
 [consumer contract](../product-consumer-contract.md#root-and-product-ci) defines tiers and floors.
 
-`--coverage-plan` and `--coverage-parts-plan` validate the full bar, then exactly cover the selection.
-Only PRs narrowed by ADR-0024 D4 omit Kit workspaces; Product workspaces always run on those PRs.
-Kit pushes, dispatch and local runs retain the full bar; Product push plans validate it but do not execute it.
+`--coverage-plan` and `--coverage-parts-plan` validate the full bar, then cover the selection.
+Only PRs narrowed by ADR-0024 D4 omit Kit workspaces; Product workspaces always run.
+Kit pushes, dispatch and local runs keep the full bar; Product push plans validate without running.
 
-Unpartitioned Kit workspaces and Product Apps share ~90 s estimated coverage groups; unmeasured
+Unpartitioned Kit workspaces and Product Apps share ~90 s coverage groups; unmeasured
 Product Apps default to 30 s. Each runs native Vitest sequentially with its isolation, floors and
 workers. A Product verdict needs a positive measured floor. Each selected partitioned App gets
-weighted or natively sharded parts, then its own merge and receipt. Local monolithic coverage is
+weighted or natively sharded parts, merge and receipt. Local monolithic coverage is
 the reference ([ADR-0023](../architecture/adr/0023-ci-coverage-partitions.md)).
 
-Each workspace produces a receipt; a failed member leaves the group red but does not stop later members. Before the next invocation clears `coverage/`, its available report, even after failure, moves to a workspace-qualified directory; receipts and reports stay separate.
+Each workspace emits a receipt; a failed member turns the group red without stopping later ones. Before the next run clears `coverage/`, its report moves to a workspace-qualified path; receipts and reports stay separate.
 
-On a Product push to `main` or `staging`, `ci` requires successful plan and Core, exactly
-three skipped coverage, partition and Tooling producers, and one valid current-run and
-current-attempt Core receipt. This light proof does not establish coverage or Tooling success.
-On Ready PRs, dispatch and Kit pushes, the join requires the coverage and Tooling evidence of
-ADR-0024, including exact per-workspace receipt inventory and bindings. It accepts a skipped
-partition producer only for an empty recomputed selection, including on full events; ordinary
-coverage keeps its PR-only empty-skip rule. Failed or cancelled producers do not pass.
+On Product pushes to `main` or `staging`, `ci` requires successful plan and Core, three
+skipped coverage, partition and Tooling producers, and one valid current-run, current-attempt
+Core receipt. This light proof does not establish coverage or Tooling success.
+On Ready PRs, dispatch and Kit pushes, the join requires ADR-0024 coverage and Tooling evidence
+with exact per-workspace receipt inventory and bindings. It accepts a skipped partition producer
+only when the recomputed selection is empty, including on full events; ordinary coverage keeps
+its PR-only empty-skip rule. Failed or cancelled producers do not pass.
 
-The Kit-only `coverage-app-proof.yml` exercises the reusable workflow with two parts of
+Kit-only `coverage-app-proof.yml` exercises the reusable workflow with two parts of
 `apps/mcp-example` on main pushes, dispatch and targeted PRs. Its isolated receipts cannot
 authorize the Root join or replace repository adoption proof. Only hosted measurements prove
 latency or billed usage.
