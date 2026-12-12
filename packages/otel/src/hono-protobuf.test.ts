@@ -115,6 +115,26 @@ describe('OTLP protobuf HTTP ingest', () => {
       {
         attrs: [
           ['event.name', 'codex.sse_event'],
+          ['event.kind', 'response.completed'],
+          ['input_token_count', '1000000000000.00001'],
+          ['output_token_count', '1e3'],
+          ['cached_token_count', '0x10'],
+        ],
+        expected: { inputTokens: null, outputTokens: null, cacheReadTokens: null },
+      },
+      {
+        attrs: [
+          ['event.name', 'codex.sse_event'],
+          ['event.kind', 'response.completed'],
+          ['input_token_count', '1000000000000'],
+          ['output_token_count', '00045'],
+          ['cached_token_count', '0'],
+        ],
+        expected: { inputTokens: 1000000000000, outputTokens: 45, cacheReadTokens: 0 },
+      },
+      {
+        attrs: [
+          ['event.name', 'codex.sse_event'],
           ['event.kind', 'response.created'],
           ['input_token_count', '123'],
         ],

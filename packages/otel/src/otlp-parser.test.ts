@@ -138,6 +138,14 @@ describe('OTLP/HTTP JSON log parser', () => {
       },
       {
         attributes: [
+          ...completed,
+          str('input_token_count', '1000000000000.00001'),
+          str('output_token_count', '1e3'),
+          str('cached_token_count', '0x10'),
+        ],
+      },
+      {
+        attributes: [
           str('event.name', 'codex.sse_event'),
           str('event.kind', 'response.created'),
           ...aliases,
@@ -165,6 +173,7 @@ describe('OTLP/HTTP JSON log parser', () => {
         [123, 45, 67],
         [0, 8, 9],
         [22, null, null],
+        [null, null, null],
         [null, null, null],
         [null, null, null],
         [null, null, null],

@@ -148,6 +148,12 @@ function resolveBodyText(rec: OtlpLogRecord, eventName: string, captureContent: 
   return boundStoredText(raw, MAX_BODY_TEXT_CHARS)
 }
 
+/** Codex string counters are decimal integers, not lossy numeric expressions. */
+function asCodexTokenCount(value: unknown): number | null {
+  if (typeof value === 'string' && !/^\d+$/.test(value.trim())) return null
+  return asTokenCount(value)
+}
+
 function toEventRow(
   rec: OtlpLogRecord,
   resource: ResourceContext,
@@ -201,13 +207,13 @@ function toEventRow(
     costUsd: asNumber(recAttrs.cost_usd ?? recAttrs['cost.usd'], 0, MAX_COST_USD),
     inputTokens:
       asTokenCount(recAttrs.input_tokens) ??
-      (codexCompleted ? asTokenCount(recAttrs.input_token_count) : null),
+      (codexCompleted ? asCodexTokenCount(recAttrs.input_token_count) : null),
     outputTokens:
       asTokenCount(recAttrs.output_tokens) ??
-      (codexCompleted ? asTokenCount(recAttrs.output_token_count) : null),
+      (codexCompleted ? asCodexTokenCount(recAttrs.output_token_count) : null),
     cacheReadTokens:
       asTokenCount(recAttrs.cache_read_tokens) ??
-      (codexCompleted ? asTokenCount(recAttrs.cached_token_count) : null),
+      (codexCompleted ? asCodexTokenCount(recAttrs.cached_token_count) : null),
     cacheCreationTokens: asTokenCount(recAttrs.cache_creation_tokens),
     errorType: firstString([recAttrs], ['error_type', 'error.type'], 256),
     errorMessage: firstString([recAttrs], ['error', 'error.message', 'error_message'], 2048),
