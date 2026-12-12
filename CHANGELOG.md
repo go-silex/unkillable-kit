@@ -4,6 +4,8 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+## unkillable-kit/v0.34.1 — 2026-12-12
+
 ### Telemetry
 
 - Codex response-completed logs retain input, output and cached token counts in the existing
