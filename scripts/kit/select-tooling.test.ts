@@ -405,26 +405,32 @@ function callers() {
     )
     rejects(malformed(`set -- "$@" $'remote-\\xff'`), /non-UTF-8 path in remote name/)
     rejects(malformed(`export GIT_INDEX_FILE=$'index-\\xff'`), /non-UTF-8 path in GIT_INDEX_FILE/)
-    rejects(malformed(`mkdir $'checkout-\\xff'; cd $'checkout-\\xff'`), /non-UTF-8 path in \./)
-    rejects(
-      malformed(
-        `bad=$'git-bin-\\xff'; mkdir "$bad"; cp "$FIXTURE_BIN/git" "$bad/git"; export PATH="$bad:$PATH"`,
-      ),
-      /cannot launch git from a non-UTF-8 PATH element/,
+    if (process.platform === 'linux') {
+      rejects(malformed(`mkdir $'checkout-\\xff'; cd $'checkout-\\xff'`), /non-UTF-8 path in \./)
+      rejects(
+        malformed(
+          `bad=$'git-bin-\\xff'; mkdir "$bad"; cp "$FIXTURE_BIN/git" "$bad/git"; export PATH="$bad:$PATH"`,
+        ),
+        /cannot launch git from a non-UTF-8 PATH element/,
+      )
+      rejects(
+        malformed(
+          `raw=$'descendant-bin-\\xff'; alias='descendant-bin-�'; mkdir "$raw" "$alias"; cp "$FIXTURE_BIN/git" "$alias/git"; export PATH="$raw:$PATH"`,
+        ),
+        /non-UTF-8 path in PATH/,
+      )
+      rejects(
+        malformed(
+          `raw=$'scripts/kit/pre-push-\\xff.ts'; cp "$2" "$raw"; cp "$2" 'scripts/kit/pre-push-�.ts'; set -- "$1" "$raw"`,
+        ),
+        /non-UTF-8 path in script path/,
+      )
+    }
+    const valid = malformed(
+      process.platform === 'linux'
+        ? `set -- "$@" 'remote-�' $'ignored-url-\\xff'`
+        : `set -- "$@" 'remote-valid' $'ignored-url-\\xff'`,
     )
-    rejects(
-      malformed(
-        `raw=$'descendant-bin-\\xff'; alias='descendant-bin-�'; mkdir "$raw" "$alias"; cp "$FIXTURE_BIN/git" "$alias/git"; export PATH="$raw:$PATH"`,
-      ),
-      /non-UTF-8 path in PATH/,
-    )
-    rejects(
-      malformed(
-        `raw=$'scripts/kit/pre-push-\\xff.ts'; cp "$2" "$raw"; cp "$2" 'scripts/kit/pre-push-�.ts'; set -- "$1" "$raw"`,
-      ),
-      /non-UTF-8 path in script path/,
-    )
-    const valid = malformed(`set -- "$@" 'remote-�' $'ignored-url-\\xff'`)
     assert.equal(valid.status, 0, valid.stdout + valid.stderr)
     assert.ok(existsSync(marker), 'valid remote name and unused URL must reach Git')
   } finally {

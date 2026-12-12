@@ -256,40 +256,27 @@ function matrix() {
   suite.test('lossy root override refuses a literal replacement-character alias', () => {
     const tree = join(tmp, 'root-\uFFFD')
     cpSync(baseline, tree, { recursive: true })
-    check(tree, 0)
-    const result = run(
-      'bash',
-      [
-        '-c',
-        `export BAR_SSOT_ROOT="$1/root-"$'\\xff'; shift; exec "$@"`,
-        'fixture',
-        tmp,
-        bun,
-        ...cli,
-        'scripts/kit/check-bar-ssot.ts',
-      ],
-      { cwd: root },
-    )
+    // Only Linux exposes the original environment bytes to disambiguate a literal U+FFFD.
+    if (process.platform === 'linux') check(tree, 0)
+    else check(tree, 1, 'non-UTF-8 path in BAR_SSOT_ROOT')
+    const setup = `export BAR_SSOT_ROOT="$1/root-"$'\\xff'; shift; exec "$@"`
+    const args = ['-c', setup, 'fixture', tmp, bun, ...cli, 'scripts/kit/check-bar-ssot.ts']
+    const result = run('bash', args, { cwd: root })
     assert.equal(result.code, 1, result.stdout + result.stderr)
     assert.match(result.stderr, /non-UTF-8 path in BAR_SSOT_ROOT/)
   })
-  suite.test('refuses selected Bun from a raw PATH entry before reading plans', () => {
-    const result = run(
-      'bash',
-      [
-        '-ec',
-        `bad="$1/plan-bin-"$'\\xff'; mkdir "$bad"; ln -s "$2" "$bad/bun"; export PATH="$bad:$PATH"; shift; exec "$@"`,
-        'fixture',
-        tmp,
-        bun,
-        ...cli,
-        'scripts/kit/check-bar-ssot.ts',
-      ],
-      { cwd: root, env: { ...process.env, BAR_SSOT_ROOT: baseline } },
-    )
-    assert.equal(result.code, 1, result.stdout + result.stderr)
-    assert.match(result.stderr, /cannot launch bun from a non-UTF-8 PATH element/)
-  })
+  if (process.platform === 'linux') {
+    suite.test('refuses selected Bun from a raw PATH entry before reading plans', () => {
+      const setup = `bad="$1/plan-bin-"$'\\xff'; mkdir "$bad"; ln -s "$2" "$bad/bun"; export PATH="$bad:$PATH"; shift; exec "$@"`
+      const args = ['-ec', setup, 'fixture', tmp, bun, ...cli, 'scripts/kit/check-bar-ssot.ts']
+      const result = run('bash', args, {
+        cwd: root,
+        env: { ...process.env, BAR_SSOT_ROOT: baseline },
+      })
+      assert.equal(result.code, 1, result.stdout + result.stderr)
+      assert.match(result.stderr, /cannot launch bun from a non-UTF-8 PATH element/)
+    })
+  }
   const fixture = (
     name: string,
     code: number,
@@ -350,22 +337,24 @@ function matrix() {
   fixture('literal replacement character in inventory document', 0, (tree) =>
     put(tree, 'docs/kit/testing/\uFFFD.md', pointer),
   )
-  fixture(
-    'lossy inventory document refuses its valid alias',
-    1,
-    (tree) => {
-      put(tree, 'docs/kit/testing/\uFFFD.md', pointer)
-      writeFileSync(
-        Buffer.concat([
-          Buffer.from(`${tree}/docs/kit/testing/`),
-          Buffer.from([0xff]),
-          Buffer.from('.md'),
-        ]),
-        'validate:full = lint · typecheck · banlist\n',
-      )
-    },
-    'non-UTF-8 path in docs/kit/testing',
-  )
+  if (process.platform === 'linux') {
+    fixture(
+      'lossy inventory document refuses its valid alias',
+      1,
+      (tree) => {
+        put(tree, 'docs/kit/testing/\uFFFD.md', pointer)
+        writeFileSync(
+          Buffer.concat([
+            Buffer.from(`${tree}/docs/kit/testing/`),
+            Buffer.from([0xff]),
+            Buffer.from('.md'),
+          ]),
+          'validate:full = lint · typecheck · banlist\n',
+        )
+      },
+      'non-UTF-8 path in docs/kit/testing',
+    )
+  }
   changeFile(
     'wrapped middot inventory in TS hook',
     1,
@@ -741,7 +730,7 @@ sleep "\${FIXTURE_SCAN_HOLD:-0}"
   assert.ok(existsSync(join(meet, 'full')) && !existsSync(join(meet, 'tooling')), skipped)
   const unselected = push('unselected', false, { FIXTURE_SELECT: '2' })
   assert.ok(!(existsSync(join(meet, 'full')) || existsSync(join(meet, 'tooling'))), unselected)
-  const tempAlias = join(tmp, 'temp-\uFFFD')
+  const tempAlias = join(tmp, process.platform === 'linux' ? 'temp-\uFFFD' : 'temp-valid')
   mkdirSync(tempAlias)
   const directWithTemp = (setup: string, processors: string) => {
     rmSync(meet, { recursive: true, force: true })
@@ -774,16 +763,21 @@ sleep "\${FIXTURE_SCAN_HOLD:-0}"
   assert.equal(rejected.code, 1, rejected.stdout + rejected.stderr)
   assertOutput(rejected.stdout, 'non-UTF-8 path in TMPDIR')
   assert.ok(!(existsSync(join(meet, 'full')) || existsSync(join(meet, 'tooling'))))
-  const linkedTemp = directWithTemp(
-    `raw="$1/linked-target-"$'\\xff'; mkdir "$raw"; ln -s "$raw" "$1/linked-temp"; export TMPDIR="$1/linked-temp"`,
-    '8',
-  )
-  assert.equal(linkedTemp.code, 1, linkedTemp.stdout + linkedTemp.stderr)
-  assertOutput(linkedTemp.stdout, `non-UTF-8 path in ${join(tmp, 'linked-temp')}`)
-  assert.ok(!(existsSync(join(meet, 'full')) || existsSync(join(meet, 'tooling'))))
+  if (process.platform === 'linux') {
+    const linkedTemp = directWithTemp(
+      `raw="$1/linked-target-"$'\\xff'; mkdir "$raw"; ln -s "$raw" "$1/linked-temp"; export TMPDIR="$1/linked-temp"`,
+      '8',
+    )
+    assert.equal(linkedTemp.code, 1, linkedTemp.stdout + linkedTemp.stderr)
+    assertOutput(linkedTemp.stdout, `non-UTF-8 path in ${join(tmp, 'linked-temp')}`)
+    assert.ok(!(existsSync(join(meet, 'full')) || existsSync(join(meet, 'tooling'))))
+  }
   const sequential = directWithTemp(`export TMPDIR="$1/temp-"$'\\xff'`, '7')
   assert.equal(sequential.code, 0, sequential.stdout + sequential.stderr)
-  const parallel = directWithTemp(`export TMPDIR="$1/temp-�" TMP="$1/temp-"$'\\xff'`, '8')
+  const parallel = directWithTemp(
+    `export TMPDIR="$1/${process.platform === 'linux' ? 'temp-�' : 'temp-valid'}" TMP="$1/temp-"$'\\xff'`,
+    '8',
+  )
   assert.equal(parallel.code, 0, parallel.stdout + parallel.stderr)
   assert.deepEqual(readdirSync(tempAlias), [], 'temporary lane output is cleaned up')
   put(

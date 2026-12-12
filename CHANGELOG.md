@@ -4,6 +4,11 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+### Tooling
+
+- Pre-push self-tests now accept a symlinked temporary directory on macOS. Cases that
+  create non-UTF-8 filenames run on Linux, where those names can be created.
+
 ## unkillable-kit/v0.34.1 — 2026-12-12
 
 ### Telemetry

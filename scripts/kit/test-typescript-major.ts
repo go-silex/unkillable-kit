@@ -435,22 +435,22 @@ exec "$@"`,
     1,
     `${core} could not parse typescript pin`,
   )
-  check(
-    'an undecodable App directory cannot hide a workspace ^6 pin',
-    {},
-    1,
-    'apps/raw-\ufffd/package.json could not parse typescript pin',
-    {
-      prepare(tree) {
-        const apps = join(tree, 'apps')
-        mkdirSync(apps)
-        const app = Buffer.concat([Buffer.from(`${apps}/raw-`), Buffer.from([0xff])])
-        mkdirSync(app)
-        writeFileSync(Buffer.concat([app, Buffer.from('/package.json')]), manifest('^6'))
-      },
-    },
-  )
   if (process.platform === 'linux') {
+    check(
+      'an undecodable App directory cannot hide a workspace ^6 pin',
+      {},
+      1,
+      'apps/raw-\ufffd/package.json could not parse typescript pin',
+      {
+        prepare(tree) {
+          const apps = join(tree, 'apps')
+          mkdirSync(apps)
+          const app = Buffer.concat([Buffer.from(`${apps}/raw-`), Buffer.from([0xff])])
+          mkdirSync(app)
+          writeFileSync(Buffer.concat([app, Buffer.from('/package.json')]), manifest('^6'))
+        },
+      },
+    )
     check('use the canonical default root when TS_MAJOR_ROOT is unset', {}, 0, success, {
       shell: `${aliasRootSetup}
 unset TS_MAJOR_ROOT

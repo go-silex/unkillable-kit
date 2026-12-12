@@ -402,44 +402,43 @@ try {
     checkLengthScrub,
   )
   check('commit-msg and pre-push launch Bun without inherited overrides', checkOtherHookLaunches)
-
-  check('linked worktree snapshot and restore preserve non-UTF-8 Git directory bytes', () => {
-    const linked = join(temp, 'linked')
-    execFileSync(
-      'bash',
-      [
-        '-ec',
-        String.raw`
+  if (process.platform === 'linux') {
+    check('linked worktree snapshot and restore preserve non-UTF-8 Git directory bytes', () => {
+      const linked = join(temp, 'linked')
+      execFileSync(
+        'bash',
+        [
+          '-ec',
+          String.raw`
 base=$(printf 'base-\377')
-git init -q --template= "$base"
-printf 'gone\n' >"$base/gone.txt"
-git -C "$base" add gone.txt
-git -C "$base" -c user.email=kit@example.com -c user.name=kit commit -q -m init
+git init -q --template= "$base"; printf 'gone\n' >"$base/gone.txt"
+git -C "$base" add gone.txt; git -C "$base" -c user.email=kit@example.com -c user.name=kit commit -q -m init
 git -C "$base" worktree add -q --detach "$1" HEAD
 `,
-        'fixture',
-        linked,
-      ],
-      { ...opts, cwd: temp },
-    )
-    const atLinked = (...args: string[]) => git('-C', linked, ...args)
-    const linkedOpts = { ...opts, cwd: linked }
-    const snapshot = Buffer.concat([
-      Buffer.from(`${temp}/`),
-      Buffer.from('base-\xff/.git/worktrees/linked/lefthook-index-tree', 'latin1'),
-    ])
-    atLinked('rm', '-q', 'gone.txt')
-    const tree = atLinked('write-tree')
-    const saved = spawnSync(process.execPath, bunArgs('snapshot-deletes'), linkedOpts)
-    assert.equal(saved.status, 0, saved.stderr)
-    assert.equal(readFileSync(snapshot, 'utf8'), `${tree}\n`)
-    atLinked('checkout', 'HEAD', '--', 'gone.txt')
-    assert.equal(atLinked('diff', '--cached', '--name-status'), '')
-    const restored = spawnSync(process.execPath, bunArgs('restore-deletes'), linkedOpts)
-    assert.equal(restored.status, 0, restored.stderr)
-    assert.equal(atLinked('diff', '--cached', '--name-status'), 'D\tgone.txt')
-    assert.equal(existsSync(snapshot), false)
-  })
+          'fixture',
+          linked,
+        ],
+        { ...opts, cwd: temp },
+      )
+      const atLinked = (...args: string[]) => git('-C', linked, ...args)
+      const linkedOpts = { ...opts, cwd: linked }
+      const snapshot = Buffer.concat([
+        Buffer.from(`${temp}/`),
+        Buffer.from('base-\xff/.git/worktrees/linked/lefthook-index-tree', 'latin1'),
+      ])
+      atLinked('rm', '-q', 'gone.txt')
+      const tree = atLinked('write-tree')
+      const saved = spawnSync(process.execPath, bunArgs('snapshot-deletes'), linkedOpts)
+      assert.equal(saved.status, 0, saved.stderr)
+      assert.equal(readFileSync(snapshot, 'utf8'), `${tree}\n`)
+      atLinked('checkout', 'HEAD', '--', 'gone.txt')
+      assert.equal(atLinked('diff', '--cached', '--name-status'), '')
+      const restored = spawnSync(process.execPath, bunArgs('restore-deletes'), linkedOpts)
+      assert.equal(restored.status, 0, restored.stderr)
+      assert.equal(atLinked('diff', '--cached', '--name-status'), 'D\tgone.txt')
+      assert.equal(existsSync(snapshot), false)
+    })
+  }
 
   check('commit-msg reads a relative message from cwd even when PWD is stale', () => {
     const actual = join(cwd, 'message-cwd')
@@ -586,29 +585,30 @@ git -C "$base" worktree add -q --detach "$1" HEAD
     assert.equal(typeof broken.status, 'number')
     assert.notEqual(broken.status, 0)
   })
-
-  check('non-UTF-8 staged path is named and refused without restaging', () => {
-    const path = Buffer.from('raw-\xff.txt', 'latin1')
-    const fullPath = Buffer.concat([Buffer.from(`${cwd}/`), path])
-    writeFileSync(fullPath, 'staged bytes\n')
-    execFileSync(
-      'git',
-      ['--literal-pathspecs', 'add', '--pathspec-from-file=-', '--pathspec-file-nul'],
-      { ...opts, input: Buffer.concat([path, Buffer.from([0])]) },
-    )
-    const index = git('write-tree')
-    writeFileSync(fullPath, 'unstaged bytes\n')
-    const refused = spawnSync(process.execPath, bunArgs('biome-staged'), opts)
-    assert.equal(refused.status, 1)
-    assert.equal(refused.stdout, '')
-    assert.equal(
-      refused.stderr,
-      String.raw`lefthook-biome-staged: cannot restage "raw-\377.txt" because its path is not valid UTF-8. Rename the file before committing.` +
-        '\n',
-    )
-    assert.equal(git('write-tree'), index)
-    assert.equal(readFileSync(fullPath, 'utf8'), 'unstaged bytes\n')
-  })
+  if (process.platform === 'linux') {
+    check('non-UTF-8 staged path is named and refused without restaging', () => {
+      const path = Buffer.from('raw-\xff.txt', 'latin1')
+      const fullPath = Buffer.concat([Buffer.from(`${cwd}/`), path])
+      writeFileSync(fullPath, 'staged bytes\n')
+      execFileSync(
+        'git',
+        ['--literal-pathspecs', 'add', '--pathspec-from-file=-', '--pathspec-file-nul'],
+        { ...opts, input: Buffer.concat([path, Buffer.from([0])]) },
+      )
+      const index = git('write-tree')
+      writeFileSync(fullPath, 'unstaged bytes\n')
+      const refused = spawnSync(process.execPath, bunArgs('biome-staged'), opts)
+      assert.equal(refused.status, 1)
+      assert.equal(refused.stdout, '')
+      assert.equal(
+        refused.stderr,
+        String.raw`lefthook-biome-staged: cannot restage "raw-\377.txt" because its path is not valid UTF-8. Rename the file before committing.` +
+          '\n',
+      )
+      assert.equal(git('write-tree'), index)
+      assert.equal(readFileSync(fullPath, 'utf8'), 'unstaged bytes\n')
+    })
+  }
 } finally {
   rmSync(temp, { recursive: true, force: true })
 }

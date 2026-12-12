@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { hermeticGitEnv } from './hermetic-git'
+import { tempDir } from './self-test'
 
 export const ROOT = resolve(import.meta.dirname, '../../..')
 export const CONFIG = 'config/kit/bunfig.gates.toml'
@@ -119,7 +119,7 @@ export function suite(
   fixtures: (tmp: string, test: (name: string, body: () => void) => void) => void,
 ): void {
   console.log(`== ${title} ==`)
-  const tmp = mkdtempSync(join(tmpdir(), 'kit-quality-'))
+  const tmp = tempDir('kit-quality-')
   let passed = 0
   let failed = 0
   try {
