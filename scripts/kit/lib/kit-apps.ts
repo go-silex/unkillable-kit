@@ -585,6 +585,7 @@ export function loadKitApps(root: string, env: NodeJS.ProcessEnv = process.env):
   refuseDependents(root, packages, manifests)
   refuseDeclaredLines(root, COVERAGE_ORDER_FILE, omitted)
   refuseDeclaredLines(root, PARTITIONS_FILE, omitted)
+  refuseDeclaredLines(root, 'config/product/coverage-isolation.txt', omitted)
   validateOmissionPartitions(root, omitted, roster.apps, manifests)
   refuseExceptions(root, zonesPath(zones, 'exceptions_file', DEFAULT_EXCEPTIONS_FILE), omitted)
   const inputs = [ZONES_FILE, OMISSION_FILE, marker]

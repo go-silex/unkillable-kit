@@ -898,6 +898,7 @@ try {
     ['apps/widget-web/package.json', '{"private":true}', SKIP],
     ['config/product/coverage-order.txt', 'changed', 0],
     ['config/product/coverage-partitions.txt', 'changed', 0],
+    ['config/product/coverage-isolation.txt', 'changed', 0],
     ['config/product/coverage-file-weights.json', '{}', 0],
     [OMISSION_FILE, '{"version":1,"apps":["example-web"]}', 0],
     ['config/product/zero-edit-exceptions.json', '{"version":1,"exceptions":[]}', 0],
@@ -1032,6 +1033,7 @@ try {
   for (const [input, link] of [
     ['apps/widget-web/package.json', '../../docs/product/fixture-manifest.json'],
     ['config/product/coverage-partitions.txt', '../../docs/product/fixture-partitions.txt'],
+    ['config/product/coverage-isolation.txt', '../../docs/product/fixture-isolation.txt'],
     ['config/product/coverage-file-weights.json', '../../docs/product/fixture-weights.json'],
     ['fixture-root-link.json', 'config/product/fixture-root.json'],
   ] as const) {

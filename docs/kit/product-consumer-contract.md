@@ -527,6 +527,7 @@ config/product/zero-edit-exceptions.json     # last-resort dual-edit exceptions
 config/product/file_exemptions.txt         # product-owned file-length caps (optional)
 config/product/coverage-order.txt         # required with Product Apps; risk tiers: "<high|medium|lower> <workspace>"
 config/product/coverage-partitions.txt    # CI coverage parts: "apps/<product>-<name> <N>", N in 2-6 (optional; ADR-0023)
+config/product/coverage-isolation.txt     # optional Node Product Apps: "apps/<name> shared" (ADR-0023 D11)
 config/product/coverage-file-weights.json  # optional Product CI part timings
 .github/workflows/product-*.yml
 scripts/product/                           # product helpers; not required by kit
@@ -542,9 +543,19 @@ Product Apps outside Kit prefixes need `typecheck`, `test:coverage`, a
 `makeCoverage` config named for the App directory with a positive measured global floor,
 and a tier in `config/product/coverage-order.txt`.
 
+A Product can opt a Node App into shared file isolation for coverage by adding
+`apps/<name> shared` to its Product-owned `config/product/coverage-isolation.txt`, one per
+line with optional `#` comments. The Kit rejects malformed, duplicate, unknown, non-Product
+and non-Coverage-bar entries, unknown modes and non-Node resolved environments. Partitioning
+is independent; the same options apply locally and to CI parts. The Kit shuffles files with
+a logged replayable seed, unstubs environments and globals, and appends real-timer cleanup to
+the App's setup. The Product remains responsible for module singletons, direct `process.env`
+writes and raw globals across files; `vi.mock` remains file-scoped. Removing the declaration
+returns the App to its ordinary isolation. See [ADR-0023 D11](./architecture/adr/0023-ci-coverage-partitions.md#d11--explicit-shared-isolation-for-a-product-app).
+
 Unpartitioned Apps and Packages share ~90 s estimated groups (30 s per unmeasured
 Product App); each has its own receipt. Optional `config/product/coverage-partitions.txt`
-declarations keep floors and isolation ([ADR-0023](./architecture/adr/0023-ci-coverage-partitions.md)).
+declarations keep floors and the App's declared isolation ([ADR-0023](./architecture/adr/0023-ci-coverage-partitions.md)).
 
 Root validates the full bar. Ready PRs may narrow coverage to Product workspaces
 ([ADR-0024](./architecture/adr/0024-root-single-quality-gate.md) D4).

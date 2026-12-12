@@ -176,6 +176,7 @@ const productInputs = [
   OMISSION_FILE,
   'config/product/coverage-order.txt',
   'config/product/coverage-partitions.txt',
+  'config/product/coverage-isolation.txt',
   'config/product/coverage-file-weights.json',
 ]
 function manifestObject(value: unknown): Record<string, unknown> {

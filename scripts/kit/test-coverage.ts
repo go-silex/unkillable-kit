@@ -281,8 +281,12 @@ async function runCoverage(
   order: string[],
   ownsProduct: Ownership,
   weights: ReadonlyMap<string, Record<string, number>>,
+  shared: ReadonlySet<string>,
 ): Promise<void> {
   const { coverageCommand } = await import('./root-gate-coverage-command.ts')
+  const { coverageIsolationSeed, takeSharedSeed } = await import(
+    './root-gate-coverage-isolation.ts'
+  )
   const { COVERAGE_PART: part, COVERAGE_BLOB: blob } = process.env
   console.log('→ Cleaning coverage/')
   rmSync('coverage', { recursive: true, force: true })
@@ -293,8 +297,29 @@ async function runCoverage(
     console.log(
       `\n════════════════════════════════════════\n coverage: ${name} (${dir})\n════════════════════════════════════════`,
     )
+    let seed: number | undefined
+    if (shared.has(dir)) {
+      const rawSeed = process.env.COVERAGE_SHARED_SEED
+      const override =
+        rawSeed === undefined ? undefined : takeSharedSeed([`--kit-shared-seed=${rawSeed}`])
+      seed =
+        override ??
+        coverageIsolationSeed(
+          process.env.GITHUB_RUN_ID,
+          process.env.GITHUB_RUN_ATTEMPT,
+          part?.split('/')[0] ?? '0',
+        )
+      const partReplay = part ? ` COVERAGE_PART=${part} COVERAGE_BLOB=/tmp/coverage-blob.json` : ''
+      console.log(
+        `coverage isolation: ${dir} shared seed=${seed}; replay: COVERAGE_ONLY=${dir} COVERAGE_SHARED_SEED=${seed}${partReplay} bun run test:coverage`,
+      )
+    }
     if (
-      await runWorkspace(dir, name, coverageCommand(dir, ownsProduct, part, blob, weights.get(dir)))
+      await runWorkspace(
+        dir,
+        name,
+        coverageCommand(dir, ownsProduct, part, blob, weights.get(dir), seed),
+      )
     )
       console.log(`✓ ${name}`)
     else {
@@ -349,6 +374,9 @@ async function main(): Promise<void> {
   const ownsProduct = (workspace: string) => isProductApp(workspace, full)
   const resolved = resolveOrder(ownsProduct, absent)
   const partitions = resolvePartitions(resolved.origins, ownsProduct, absent, partitionShape)
+  // The standalone Kit list above intentionally works when only this file was copied.
+  const { loadCoverageIsolation } = await import('./root-gate-coverage-isolation.ts')
+  const shared = loadCoverageIsolation(ROOT, new Set(resolved.order), ownsProduct)
   const { loadWeights } = await import('./root-gate-coverage-weights.ts')
   const weights = loadWeights(ROOT, partitions, ownsProduct, absent)
   let { order } = resolved
@@ -360,7 +388,7 @@ async function main(): Promise<void> {
   }
   order = narrow(order, env.COVERAGE_ONLY, env.COVERAGE_CHANGED_BASE)
   if (env.COVERAGE_LIST_ONLY === '1') console.log(order.join('\n'))
-  else await runCoverage(order, ownsProduct, weights)
+  else await runCoverage(order, ownsProduct, weights, shared)
 }
 
 try {

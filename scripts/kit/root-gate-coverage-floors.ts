@@ -2,8 +2,15 @@ import { lstatSync, readFileSync, rmSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { basename, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import {
+  applySharedOptions,
+  configureSharedProjects,
+  sharedViteOverrides,
+  takeSharedSeed,
+} from './root-gate-coverage-isolation.ts'
 
 const [workspace, ...args] = process.argv.slice(2)
+const sharedSeed = takeSharedSeed(args)
 // Vitest is installed by each App, not declared as a Root dependency.
 const fromApp = createRequire(join(process.cwd(), 'package.json'))
 const moduleUrl = pathToFileURL(fromApp.resolve('vitest/node')).href
@@ -24,14 +31,16 @@ rmSync(summaryPath, { force: true })
 // Root owns the operation: an App config may configure the run, but cannot turn
 // it into report replay, tag listing, cache clearing, or standalone mode.
 const { filter, options } = parseCLI(['vitest', 'run', '--coverage', ...args])
+if (sharedSeed !== undefined) applySharedOptions(options, sharedSeed)
 const replay: string | undefined = options.mergeReports
 options.watch = false
 // Match native Vitest CLI startup before resolving the App's config.
 process.env.TEST = 'true'
 process.env.VITEST = 'true'
 process.env.NODE_ENV ??= 'test'
-const vitest = await createVitest(options)
+const vitest = await createVitest(options, sharedSeed === undefined ? {} : sharedViteOverrides())
 try {
+  if (sharedSeed !== undefined) configureSharedProjects(vitest.projects, workspace)
   if (replay) await vitest.mergeReports(replay)
   else await vitest.start(filter)
   if (!process.exitCode) {

@@ -19,6 +19,11 @@ invalid-weight fallback merges. It also checks wrong-owner and stale-App refusal
 `scripts/kit/select-tooling.test.ts` covers the new Product input. These fixtures do not replace
 the real-App equality or hosted adoption proofs.
 
+**CP-COVERAGE-SHARED:** `scripts/kit/test-coverage-order.ts` checks Product declaration
+validation, command and resolved-option assembly, seed binding, part admission, preservation of
+App setup, timer cleanup across files and non-Node refusal. It does not prove a Product's
+order-independent state or hosted performance; those require the Product's own adoption proof.
+
 - **CP-AUTH-SESSION:** `@kit/auth` and Example API verify session signatures and
   the session guard, with HttpOnly, production Secure and SameSite cookie coverage.
 - **CP-AUTH-DUAL:** Example API proves that either a cookie or Bearer credential

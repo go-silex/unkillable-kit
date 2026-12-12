@@ -50,7 +50,7 @@ still requires the Package coverage receipts.
 
 ### CI runtime budget
 
-Quality jobs and `ci` request five-minute timeouts; these neither prove the budget nor change Product timeouts. Root `package.json` owns the gate. Never remove controls, lower floors or weaken isolation to meet the budget.
+Quality jobs and `ci` request five-minute timeouts; these neither prove the budget nor change Product timeouts. Root `package.json` owns the gate. Never remove controls or lower floors to meet the budget. Per-file isolation stays on except for the explicit, guarded Product App opt-in in [ADR-0023 D11](../architecture/adr/0023-ci-coverage-partitions.md#d11--explicit-shared-isolation-for-a-product-app).
 
 The Kit plan refuses over 20 jobs, GitHub Free's organization-wide concurrency limit; Products are exempt. Queueing still counts.
 
@@ -76,7 +76,7 @@ Only PRs narrowed by ADR-0024 D4 omit Kit workspaces; Product workspaces always 
 Kit pushes, dispatch and local runs keep the full bar; Product push plans validate without running.
 
 Unpartitioned Kit workspaces and Product Apps share ~90 s coverage groups; unmeasured
-Product Apps default to 30 s. Each runs native Vitest sequentially with its isolation, floors and
+Product Apps default to 30 s. Each runs native Vitest sequentially with its declared isolation, floors and
 workers. A Product verdict needs a positive measured floor. Each selected partitioned App gets
 weighted or natively sharded parts, merge and receipt. Local monolithic coverage is
 the reference ([ADR-0023](../architecture/adr/0023-ci-coverage-partitions.md)).

@@ -3,7 +3,7 @@ title: 'ADR-0023 — CI coverage partitions for heavy Apps'
 status: proposed
 normative: false
 date: 2026-11-14
-amended: 2026-12-11
+amended: 2026-12-12
 axial: false
 related:
   - docs/kit/architecture/adr/0001-primary-axis-packages-compose-apps.md
@@ -18,6 +18,7 @@ supersedes_notes: >
   2026-12-08: Balanced part membership by versioned file durations, with native fallback and unchanged merge proof.
   2026-12-11: Packed unpartitioned Product Apps with Kit workspaces and made partition selection optional, with isolated hosted self-proof.
   2026-12-11: Allow five or six parts for a Product App and spell out the Product PR job budget (go-silex/unkillable-kit#633).
+  2026-12-12: Allow explicit shared-file isolation for a Node Product App with shuffled, replayable coverage (go-silex/unkillable-kit#679).
 summary: 'CI coverage partitions for heavy Apps; full floors apply at merge'
 ---
 
@@ -29,7 +30,8 @@ These rules grant no merge, deployment or Product adoption admission; each keeps
 
 The `ci` check must prove the whole quality DAG within 300 seconds, including every producer's queue, setup, installation, artifact and report handling, receipts, join and cleanup ([ops model](../../testing/ops-model.md#ci-runtime-budget)).
 Before partitioning, the Coverage plan gave each App one dedicated job, so one App's single Vitest run could bound the whole DAG.
-A longer timeout, paid or larger runners, removed tests, lowered floors and weakened per-file isolation are excluded.
+A longer timeout, paid or larger runners, removed tests and lowered floors are excluded.
+The explicitly guarded Product App isolation option in D11 is the only allowance for shared file state.
 Hosted runs vary with the VM and the queue, and the cause of slow legs is not identified: this decision adds capacity and is not a causal fix.
 
 ## Decision
@@ -56,7 +58,8 @@ Every run validates the declarations; full coverage events exercise every select
 Local Root stays canonical.
 `validate:full` runs every workspace, declared or not, as one monolithic coverage run under its complete configured floors. The coverage runner invokes `bunx vitest run --coverage` for non-Product workspaces and uses `scripts/kit/root-gate-coverage-floors.ts` under Node for Product Apps. The Root recipe body and step order are unchanged.
 When a run includes `test:coverage`, Root validates the declarations before its first task and relays the coverage script's diagnostics if they are invalid. The coverage runner also validates them at execution.
-Declarations never change local execution.
+Partition declarations never change local execution. The separate D11 isolation declaration applies
+to both local and CI execution.
 
 CI is the second topology for the same bar.
 `--coverage-plan` packs selected unpartitioned Kit workspaces and Product Apps together into jobs under the same approximately 90-second estimated budget. An unmeasured Product App has a 30-second default estimate; the estimate does not change the Coverage bar.
@@ -79,12 +82,12 @@ assignment locally and in CI. The Kit owns `config/kit/coverage-file-weights.jso
 may supply `config/product/coverage-file-weights.json` for their own declared Apps only.
 Wrong-owner or undeclared App entries are refused; absent or invalid timing data for an App
 falls back to the native Vitest shard. Removed file weights are ignored.
-Neither weights nor the sequencer may add or remove a discovered file. The App configuration,
-isolation, pool, `maxWorkers`, `include` and `exclude` remain unchanged; the silent-exclusion
+Neither weights nor the sequencer may add or remove a discovered file. Except for D11's explicit
+isolation and ordering options, the App configuration, pool, `maxWorkers`, `include` and `exclude` remain unchanged; the silent-exclusion
 check still applies. The merge independently proves the native file inventory.
 
 A successful part writes one blob and the exclusive-create manifest `part-<index>-<count>.json`.
-The manifest holds `version`, `kind`, `workspace`, `index`, `count`, the CI identity, `vitestVersion`, `blobSha256`, `exitCode` and `complete`.
+The manifest holds `version`, `kind`, `workspace`, `index`, `count`, the CI identity, `vitestVersion`, `isolation`, `seed`, `blobSha256`, `exitCode` and `complete`. An isolated part has a null seed.
 A failed part writes no manifest and uploads nothing.
 
 This RAW evidence never authorizes and never enters the receipts directory.
@@ -99,6 +102,7 @@ It then validates the RAW set before Vitest runs:
 - each directory holds exactly its blob and its manifest;
 - each manifest names this workspace, its index and the declared count, the installed Vitest version, `complete: true` and exit code 0;
 - each manifest's identity equals the merge job's own: repository, checkout SHA, run, attempt, recipe hash and runner hash;
+- each isolation mode matches the checkout declaration and every sibling; a shared part's seed matches its run, attempt and part index;
 - each blob matches its recorded SHA-256 digest.
 
 The merge then runs native `vitest run --merge-reports` with coverage in the App directory, under the App's unchanged configuration.
@@ -162,6 +166,23 @@ Deleting a Product declaration returns that App to ordinary shared coverage pack
 Remove that App's entry in its owner's weights file in the same change.
 Partition declarations are optional, including when a Product omits `example-api` under ADR-0027. Any declaration that remains is still fully validated and proved.
 
+### D11 — Explicit shared isolation for a Product App
+
+A Product may declare `apps/<name> shared` in `config/product/coverage-isolation.txt`,
+one App per line with optional `#` comments. The declaration is independent of partitions.
+Only a discovered Product App in the Coverage bar is eligible; duplicates, malformed lines,
+unknown modes, stale Apps and Kit Apps fail. A declared App must resolve to Vitest's `node`
+environment at execution. An App configuration alone is not a declaration.
+
+The Kit applies `isolate: false`, file-only shuffle, environment and global unstubbing, and
+a Kit setup file that restores real timers. It appends that file to the App's setup files.
+In CI the seed derives from run, attempt and part index; locally it is random unless the
+logged `COVERAGE_SHARED_SEED` replay command supplies one. A part records its mode and seed;
+merge verifies both against this checkout and the run identity. Discovery and inventory equality
+remain unchanged. Product owns any remaining state shared between files, especially module
+singletons, direct environment writes and raw globals; randomized order continuously exercises
+that responsibility. `vi.mock` remains file-scoped.
+
 ## Adoption proof
 
 Each repository proves the budget before its own admission.
@@ -209,7 +230,8 @@ Fixture evidence in `scripts/kit/test-coverage-order.ts`, `scripts/kit/root-gate
 
 ## Alternatives rejected
 
-- A longer timeout, paid or larger runners, `isolate: false`, lowered floors or removed tests.
+- A longer timeout, paid or larger runners, lowered floors or removed tests.
+- Blanket `isolate: false`: only D11's explicit Product App declaration is allowed.
 - Product-declared file lists or globs per part, which could exclude tests arbitrarily.
 - Arbitrary Product-declared membership, which could exclude tests. Duration weights affect only
   placement of the native discovered files; D4 still refuses an incomplete or duplicated union.

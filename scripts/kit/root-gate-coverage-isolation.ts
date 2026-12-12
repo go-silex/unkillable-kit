@@ -1,0 +1,139 @@
+import { createHash, randomInt } from 'node:crypto'
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import { isProductApp, kitAppPrefixes } from './root-gate-enrollment.ts'
+
+const DECLARATION = 'config/product/coverage-isolation.txt'
+const SETUP = resolve(import.meta.dirname, 'root-gate-coverage-shared-setup.ts')
+
+type SharedOptions = {
+  isolate?: boolean
+  unstubEnvs?: boolean
+  unstubGlobals?: boolean
+  sequence?: { shuffle?: boolean | { files?: boolean; tests?: boolean }; seed?: number }
+}
+
+/** Mutate the parsed options before Vitest resolves the App configuration. */
+export function applySharedOptions(options: SharedOptions, seed: number): void {
+  options.isolate = false
+  options.unstubEnvs = true
+  options.unstubGlobals = true
+  options.sequence = { ...options.sequence, shuffle: { files: true, tests: false }, seed }
+}
+
+/** Let Vitest choose its RandomSequencer even when an App config names a custom one. */
+export function sharedViteOverrides() {
+  return {
+    plugins: [
+      {
+        name: 'kit-coverage-shared-sequencer',
+        enforce: 'post',
+        configResolved(config: { test?: { sequence?: { sequencer?: unknown } } }) {
+          if (config.test?.sequence) delete config.test.sequence.sequencer
+        },
+      },
+    ],
+  }
+}
+
+/** Preserve every resolved App setup file; only Node projects may opt in. */
+export function configureSharedProjects(
+  projects: { config: { environment: string; setupFiles: string[] } }[],
+  workspace: string,
+): void {
+  for (const project of projects) {
+    if (project.config.environment !== 'node')
+      throw new Error(`${workspace}: shared coverage requires the node Vitest environment`)
+  }
+  for (const project of projects) project.config.setupFiles.push(SETUP)
+}
+
+export function takeSharedSeed(args: string[]): number | undefined {
+  const index = args.findIndex((arg) => arg.startsWith('--kit-shared-seed='))
+  if (index < 0) return undefined
+  const raw = args.splice(index, 1)[0].slice('--kit-shared-seed='.length)
+  const seed = Number(raw)
+  if (!(/^\d+$/.test(raw) && Number.isSafeInteger(seed)) || seed > 0xffffffff)
+    throw new Error('test-coverage: invalid shared isolation seed')
+  return seed
+}
+
+/** Stable across CI jobs for the same run attempt and part; random for local runs. */
+export function coverageIsolationSeed(
+  runId: string | undefined,
+  runAttempt: string | undefined,
+  partIndex: string,
+): number {
+  if (!(runId && runAttempt)) return randomInt(1, 0x7fffffff)
+  return createHash('sha256')
+    .update(`${runId}\0${runAttempt}\0${partIndex}`)
+    .digest()
+    .readUInt32BE(0)
+}
+
+function addCoverageWorkspaces(root: string, glob: string, bar: Set<string>): void {
+  const match = /^(.+)\/\*$/.exec(glob)
+  if (!match) throw new Error(`test-coverage: unsupported workspace glob "${glob}"`)
+  const base = join(root, match[1])
+  if (!existsSync(base)) return
+  for (const entry of readdirSync(base, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue
+    const workspace = `${match[1]}/${entry.name}`
+    const path = join(root, workspace, 'package.json')
+    if (!existsSync(path)) continue
+    const pkg = JSON.parse(readFileSync(path, 'utf8')) as { scripts?: Record<string, string> }
+    if (pkg.scripts?.['test:coverage']) bar.add(workspace)
+  }
+}
+
+/** Resolve the checkout declaration for part production and merge. */
+export function checkoutCoverageIsolation(root: string): Set<string> {
+  const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as {
+    workspaces?: string[]
+  }
+  const bar = new Set<string>()
+  for (const glob of manifest.workspaces ?? []) addCoverageWorkspaces(root, glob, bar)
+  const kitApps = kitAppPrefixes(root)
+  return loadCoverageIsolation(root, bar, (workspace) => isProductApp(workspace, kitApps))
+}
+
+function declareIsolation(
+  fields: string[],
+  origin: string,
+  coverageBar: ReadonlySet<string>,
+  isProductApp: (workspace: string) => boolean,
+  declared: Set<string>,
+): void {
+  if (fields.length !== 2) throw new Error(`${origin}: expected "apps/<name> shared"`)
+  const [workspace, mode] = fields
+  if (!/^apps\/[A-Za-z0-9._-]+$/.test(workspace) || /\/\.{1,2}$/.test(workspace))
+    throw new Error(`${origin}: invalid App ${workspace}`)
+  if (mode !== 'shared') throw new Error(`${origin}: unknown isolation mode ${mode}`)
+  if (!isProductApp(workspace)) throw new Error(`${origin}: ${workspace} is not a Product App`)
+  if (!coverageBar.has(workspace))
+    throw new Error(`${origin}: ${workspace} is not in the coverage bar`)
+  if (declared.has(workspace)) throw new Error(`${origin}: duplicate App ${workspace}`)
+  declared.add(workspace)
+}
+
+/** Resolve the entire Product declaration against the discovered coverage bar. */
+export function loadCoverageIsolation(
+  root: string,
+  coverageBar: ReadonlySet<string>,
+  isProductApp: (workspace: string) => boolean,
+): Set<string> {
+  const path = join(root, DECLARATION)
+  const stat = statSync(path, { throwIfNoEntry: false })
+  if (!stat) return new Set()
+  if (!stat.isFile()) throw new Error(`${DECLARATION}: expected a file`)
+  const declared = new Set<string>()
+  for (const [index, raw] of readFileSync(path, 'utf8').split('\n').entries()) {
+    const fields = raw
+      .split('#', 1)[0]
+      .split(/[ \t]+/)
+      .filter(Boolean)
+    if (!fields.length) continue
+    declareIsolation(fields, `${DECLARATION}:${index + 1}`, coverageBar, isProductApp, declared)
+  }
+  return declared
+}

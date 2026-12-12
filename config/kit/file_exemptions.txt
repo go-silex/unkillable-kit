@@ -52,7 +52,7 @@ scripts/kit/test-tsconfig-orphans.ts  # 696 lines — scripts over default; spli
 scripts/kit/root-gate.ts  # 694 lines — scripts over default; split when practical
 scripts/kit/test-actions-pin.ts  # 626 lines — scripts over default; split when practical
 scripts/kit/test-lefthook-deletes.ts  # 617 lines — scripts over default; split when practical
-scripts/kit/lib/kit-apps.ts  # 592 lines — scripts over default; split when practical
+scripts/kit/lib/kit-apps.ts  # 593 lines — scripts over default; split when practical
 scripts/kit/test-hermetic-git.ts  # 591 lines — scripts over default; split when practical
 scripts/kit/merge-gate-cli.ts  # 590 lines — scripts over default; split when practical
 scripts/kit/test-stack-contract.ts  # 503 lines — scripts over default; split when practical
@@ -70,9 +70,9 @@ scripts/kit/check-debt.ts  # 483 lines — scripts over default; split when prac
 scripts/kit/check-doc-hygiene.ts  # 479 lines — scripts over default; split when practical
 scripts/kit/kit-upgrade.ts  # 478 lines — scripts over default; split when practical
 scripts/kit/test-create-product-preflight.ts  # 465 lines — scripts over default; split when practical
-scripts/kit/test-coverage-order.ts  # 465 lines — scripts over default; split when practical
+scripts/kit/test-coverage-order.ts  # 475 lines — scripts over default; split when practical
 scripts/kit/lib/head-authorization.ts  # 455 lines — scripts over default; split when practical
-scripts/kit/select-tooling.ts  # 536 lines — scripts over default; split when practical
+scripts/kit/select-tooling.ts  # 537 lines — scripts over default; split when practical
 scripts/kit/test-wrangler-migrations-dir.ts  # 450 lines — scripts over default; split when practical
 scripts/kit/create-product.ts  # 443 lines — scripts over default; split when practical
 scripts/kit/lib/omitted-lock-rows.ts  # 440 lines — scripts over default; split when practical
@@ -84,7 +84,7 @@ scripts/kit/merge-gate-wire.test-support.ts  # 398 lines — scripts over defaul
 scripts/kit/check-stack-contract.ts  # 394 lines — scripts over default; split when practical
 scripts/kit/record-merge-gate-transport.ts  # 392 lines — scripts over default; split when practical
 scripts/kit/deps-guard/pr.ts  # 391 lines — scripts over default; split when practical
-scripts/kit/test-coverage.ts  # 387 lines — scripts over default; split when practical
+scripts/kit/test-coverage.ts  # 399 lines — scripts over default; split when practical
 scripts/kit/test-debt.ts  # 387 lines — scripts over default; split when practical
 scripts/kit/extract-dry-run.ts  # 384 lines — scripts over default; split when practical
 scripts/kit/lib/kit-schema-upgrade-cases.ts  # 382 lines — scripts over default; split when practical

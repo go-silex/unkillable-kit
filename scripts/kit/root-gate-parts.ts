@@ -18,6 +18,7 @@ import { tmpdir } from 'node:os'
 import { basename, join, resolve, sep } from 'node:path'
 import { productPartitionLocation } from './lib/kit-apps.ts'
 import { commandInert } from './lib/workflow-log.ts'
+import { checkoutCoverageIsolation, coverageIsolationSeed } from './root-gate-coverage-isolation'
 import { kitAppPrefixes } from './root-gate-enrollment'
 import { gateEnv, gateFlags } from './root-gate-recipe'
 
@@ -80,12 +81,19 @@ export function runPart(
   const dir = resolve(raw)
   mkdirSync(dir, { recursive: false })
   const blob = join(dir, `blob-${index}-${count}.json`)
+  const isolation = checkoutCoverageIsolation(root).has(workspace) ? 'shared' : 'isolated'
+  const seed =
+    isolation === 'shared'
+      ? coverageIsolationSeed(bound.runId, bound.runAttempt, String(index))
+      : null
   const env = gateEnv({
     ...process.env,
     COVERAGE_ONLY: workspace,
     COVERAGE_PART: `${index}/${count}`,
     COVERAGE_BLOB: blob,
+    ...(seed === null ? {} : { COVERAGE_SHARED_SEED: String(seed) }),
   })
+  if (seed === null) delete env.COVERAGE_SHARED_SEED
   const child = spawnSync(process.execPath, [...gateFlags, 'run', 'test:coverage'], {
     cwd: root,
     env,
@@ -104,6 +112,8 @@ export function runPart(
       count,
       ...bound,
       vitestVersion: version(root, workspace),
+      isolation,
+      seed,
       blobSha256: digest(blob),
       exitCode,
       complete: true,
@@ -119,6 +129,7 @@ function validatePartManifest(
   count: number,
   vitestVersion: string,
   bound: Identity,
+  isolation: 'shared' | 'isolated',
 ) {
   if (
     item.version !== 1 ||
@@ -128,7 +139,12 @@ function validatePartManifest(
     item.count !== count ||
     item.complete !== true ||
     item.exitCode !== 0 ||
-    item.vitestVersion !== vitestVersion
+    item.vitestVersion !== vitestVersion ||
+    item.isolation !== isolation ||
+    item.seed !==
+      (isolation === 'shared'
+        ? coverageIsolationSeed(bound.runId, bound.runAttempt, String(index))
+        : null)
   )
     fail('invalid part manifest')
   for (const [key, value] of Object.entries(bound))
@@ -150,6 +166,7 @@ export function stageParts(
   const blobs = join(stage, 'blobs')
   mkdirSync(blobs)
   const hashes: string[] = []
+  const isolation = checkoutCoverageIsolation(root).has(workspace) ? 'shared' : 'isolated'
   for (let i = 1; i <= count; i++) {
     const dir = join(raw, `${prefix}${i}-of-${count}`)
     if (!lstatSync(dir).isDirectory()) fail('raw artifact is not a directory')
@@ -157,7 +174,7 @@ export function stageParts(
     const manifest = `part-${i}-${count}.json`
     if (!same(readdirSync(dir), [blob, manifest])) fail('raw part inventory mismatch')
     const item = json(join(dir, manifest))
-    validatePartManifest(item, workspace, i, count, version(root, workspace), bound)
+    validatePartManifest(item, workspace, i, count, version(root, workspace), bound, isolation)
     regular(join(dir, blob))
     const hash = digest(join(dir, blob))
     if (item.blobSha256 !== hash) fail('part blob digest mismatch')

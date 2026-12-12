@@ -17,6 +17,7 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { hermeticGitEnv } from './lib/hermetic-git'
+import { isolationTests } from './test-coverage-isolation'
 
 const ROOT = resolve(import.meta.dirname, '../..')
 const RUNNER = 'scripts/kit/test-coverage.ts'
@@ -110,7 +111,12 @@ function run(): void {
     copy(tree, RUNNER)
     copy(tree, 'scripts/kit/root-gate-enrollment.ts')
     copy(tree, 'scripts/kit/root-gate-coverage-weights.ts')
+    copy(tree, 'scripts/kit/root-gate-coverage-isolation.ts')
     copy(tree, 'scripts/kit/root-gate-coverage-command.ts')
+    copy(tree, 'scripts/kit/test-coverage-isolation.ts')
+    copy(tree, 'scripts/kit/root-gate-parts.ts')
+    copy(tree, 'scripts/kit/root-gate-recipe.ts')
+    copy(tree, 'scripts/kit/lib/workflow-log.ts')
     copy(tree, 'scripts/kit/lib/kit-apps.ts')
     copy(tree, 'scripts/kit/lib/checkout-ls-files.ts')
     copy(tree, 'scripts/kit/lib/checkout-integrity.ts')
@@ -237,6 +243,7 @@ function run(): void {
     undefined,
     `${partitionsFile} declares Product Apps only, not apps/example-web`,
   )
+  isolationTests({ test, makeTree, put, copy, check, ROOT, env })
   console.log('== single workspace and changed-base ==')
   tree = makeTree('apps/acme-api', 'apps/acme-web')
   put(tree, orderFile, 'high apps/acme-api\nlower apps/acme-web')
