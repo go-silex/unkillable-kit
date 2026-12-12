@@ -55,6 +55,7 @@ const config: KnipConfig = {
         'scripts/kit/print-coverage-summary.ts',
         'scripts/kit/resolve-tree-identity.ts',
         'scripts/kit/root-gate-coverage-floors.ts',
+        'scripts/kit/root-gate-coverage-shared-setup.ts',
         'scripts/kit/root-gate-coverage-weighted.ts',
         'scripts/kit/root-gate-coverage-weights-cli.ts',
         'scripts/kit/worktree-setup.ts',
