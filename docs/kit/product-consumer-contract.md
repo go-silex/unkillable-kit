@@ -1,7 +1,7 @@
 # Product consumer contract — zero-edit upstream
 
-**Goal:** a product repo that takes this kit as `upstream` must **not** modify kit-owned files in divergent ways.  
-Pulling `upstream/main` should only conflict when the **product** deliberately touches a shared surface or when kit deletes/renames something the product depended on (acceptable: fix forward).
+**Goal:** Products must not divergently edit Kit-owned files. An `upstream/main` pull should
+conflict only after a deliberate shared edit or a Kit deletion/rename; fix forward.
 
 **Expected conflict:** `.dev/stack.yml` is co-owned. Before upgrading, choose a
 Product `release.component`. Merge only the [Product fills](#stack-map-devstackyml)
@@ -32,8 +32,8 @@ default to staging-train.
 
 **Axis:** kit = shared capability; product = new apps + config **outside** kit paths.
 
-Which GitHub repo is kit HEAD vs mirror / which URL to set as `upstream` is **operator topology**, not this contract.  
-Machine gates here only care: product does not dual-edit kit paths; `upstream` is fetch-only for products.
+Kit HEAD, mirrors and the `upstream` URL are operator topology. Gates require no Product
+dual-edits of Kit paths; Product `upstream` is fetch-only.
 
 ---
 
@@ -487,7 +487,10 @@ Do **not** hardcode product chassis names into kit defaults. Prefer full repo sl
 
 **Client-side only:** this hook is UX / footgun prevention. `LEFTHOOK=0` and `git push --no-verify` still bypass it. Real kit integrity = **GitHub write ACLs** (product has no write to boilerplate / chassis). Proof: `bun run test:deny-upstream` (**CP-DENY** in [`testing.md`](./testing/critical-path.md)).
 
-**Misconfiguration:** a product without `inheritance.json` is treated as a kit clone (`deny-upstream` no-op). If origin is also not in `kit_origin_allowlist`, `zero-edit` fails closed (`cannot classify`). GitHub Fork of a kit repo is still **DENY**: PRs default to the kit parent and private/deletion stay coupled to that network ([`start-product.md`](./playbooks/start-product.md)).
+Without `inheritance.json`, a Product is treated as a Kit clone (`deny-upstream` no-op).
+If origin is not in `kit_origin_allowlist`, `zero-edit` fails closed (`cannot classify`).
+A Kit fork is **DENY**: PRs default to the parent and privacy/deletion remain coupled
+([`start-product.md`](./playbooks/start-product.md)).
 
 ## Git branches
 
@@ -503,15 +506,25 @@ Pull kit updates from `upstream/main` into `main`. For `.dev/stack.yml`, keep th
 
 ## Day-1 product bootstrap (no kit file edits)
 
-1. Create an **empty** private repo `org/<product>`, not a fork, with merge commits only. `origin` must be its URL.
-2. Inherit the **immediate parent** (Roxabi → HEAD, go-silex → mirror): rename that remote to `upstream` (fetch-only) and push `main` to product `origin`. Commit `config/product/inheritance.json` on day-0 pinning that parent tip ([`start-product.md`](./playbooks/start-product.md)).
-3. `bun install` (prepare wires lefthook only if `core.hooksPath` is unset; the lefthook postinstall does not run — `trustedDependencies` is `[]`, see `lefthook.yml` header).
-4. Copy env examples → gitignored local files only.
-5. Configure a target-only **kit-ci** App and repository-scoped credentials and authorization variables, or establish verified inactive App mode and use separately authorized manual merge — see [`ci-app-setup.md`](./ci-app-setup.md#trust-and-setup).
-6. Choose the Product's terms in the root `LICENSE` ([Zones](#zones)), then add product apps under `apps/<product>-*` only.
-   Stage the Product App manifests, [regenerate the bounded Product scan](#product-dependabot-configuration), and commit the output with the Product setup.
-7. If `apps/<product>-api` exists, [sync Kit schema](./kit-schema-sync.md#happy-path-greenfield). Fresh sync selects `core,audit` for the Better Auth throttle. Existing manifests retain their sets; add `audit` if absent before mounting Better Auth. Last-resort clones: `--adopt` immediately. Product domain SQL starts at `1000_`.
-8. Enroll each Product App in Root and keep `bun run validate:full` green. Wire Product CI for deployment builds and Product-specific checks (see below).
+1. Create an **empty**, private, non-fork `org/<product>` with merge commits only; set `origin`.
+2. Rename the **immediate parent** (Roxabi → HEAD, go-silex → mirror) to fetch-only `upstream`;
+   push `main` to `origin` and pin that parent tip in `config/product/inheritance.json` on day 0
+   ([start](./playbooks/start-product.md)).
+3. `bun install`: prepare wires lefthook only when `core.hooksPath` is unset; its postinstall does
+   not run (`trustedDependencies` is `[]`; see `lefthook.yml`).
+4. Copy env examples only to gitignored local files.
+5. Configure the target-only **kit-ci** App, repository-scoped credentials and authorization
+   variables, or verified inactive App mode with separately authorized manual merge
+   ([setup](./ci-app-setup.md#trust-and-setup)).
+6. Choose Product terms in root `LICENSE` ([Zones](#zones)); add Apps only under
+   `apps/<product>-*`. Stage their manifests, [regenerate the bounded Product scan](#product-dependabot-configuration)
+   and commit it with setup.
+7. If an API exists, [sync Kit schema](./kit-schema-sync.md#happy-path-greenfield). Fresh sync
+   selects `core,audit` for the Better Auth throttle; existing manifests retain their sets and
+   must add missing `audit` before mounting Better Auth. Last-resort clones: immediately
+   `--adopt`. Product domain SQL starts at `1000_`.
+8. Enroll each App in Root, keep `bun run validate:full` green and wire Product CI for deployment
+   builds and Product-specific checks.
 
 Product-owned paths (safe for upstream merge):
 
@@ -543,15 +556,13 @@ Product Apps outside Kit prefixes need `typecheck`, `test:coverage`, a
 `makeCoverage` config named for the App directory with a positive measured global floor,
 and a tier in `config/product/coverage-order.txt`.
 
-A Product can opt a Node App into shared file isolation for coverage by adding
-`apps/<name> shared` to its Product-owned `config/product/coverage-isolation.txt`, one per
-line with optional `#` comments. The Kit rejects malformed, duplicate, unknown, non-Product
-and non-Coverage-bar entries, unknown modes and non-Node resolved environments. Partitioning
-is independent; the same options apply locally and to CI parts. The Kit shuffles files with
-a logged replayable seed, unstubs environments and globals, and appends real-timer cleanup to
-the App's setup. The Product remains responsible for module singletons, direct `process.env`
-writes and raw globals across files; `vi.mock` remains file-scoped. Removing the declaration
-returns the App to its ordinary isolation. See [ADR-0023 D11](./architecture/adr/0023-ci-coverage-partitions.md#d11--explicit-shared-isolation-for-a-product-app).
+A Product opts a Node App into shared coverage isolation with `apps/<name> shared` in its
+`config/product/coverage-isolation.txt` (one per line; `#` comments allowed). Kit rejects
+malformed, duplicate, unknown, non-Product or non-coverage-bar Apps, unknown modes and non-Node
+resolved environments. Local and CI parts shuffle with a logged replayable seed, unstub
+environments and globals, and append timer cleanup to App setup; partitioning is independent.
+Products own singleton, direct `process.env` and raw global state across files; `vi.mock` remains
+file-scoped. Removing the entry restores ordinary isolation. [ADR-0023 D11](./architecture/adr/0023-ci-coverage-partitions.md#d11--explicit-shared-isolation-for-a-product-app).
 
 Unpartitioned Apps and Packages share ~90 s estimated groups (30 s per unmeasured
 Product App); each has its own receipt. Optional `config/product/coverage-partitions.txt`
@@ -563,19 +574,17 @@ Kit pushes, dispatch and local runs keep the full bar. Product pushes to `main` 
 `staging` prove Core only, not coverage or Tooling for that SHA. Declared Product
 workflows keep their push rules.
 
-The [start checklist](./playbooks/start-product.md#day-0-checklist) requires Product CI:
+Product CI ([checklist](./playbooks/start-product.md#day-0-checklist)):
 
 1. Copy the [script](./templates/product-validate.example.sh) to
-   `scripts/product/validate.sh` and substitute the App prefix for `<product>`.
-2. Build the SPA with Vite directly, without `tsc`; omit it for API-only Products.
-   Dry-run every deployed Wrangler environment (unnamed by default in the
-   starter). Never deploy from Product CI.
-3. Keep Product changelog and API schema guards. Do not rerun typecheck, tests
-   (including MCP), `zero-edit` or `deploy-gate:check`.
-4. Copy the [workflow](./templates/product-ci.example.yml) to
-   `.github/workflows/product-ci.yml` and list it in `config/product/deploy-gate.json`.
-   Use full Git history, Node/Bun setup and the inherited frozen install.
-   Delegate to the one Product script, using its direct path if App-local.
+   `scripts/product/validate.sh`; substitute the App prefix.
+2. Build the SPA with Vite, without `tsc` (omit for API-only Products); dry-run every deployed
+   Wrangler environment (unnamed by default). Never deploy from Product CI.
+3. Keep Product changelog and API schema guards; do not rerun typecheck, tests (including MCP),
+   `zero-edit` or `deploy-gate:check`.
+4. Copy the [workflow](./templates/product-ci.example.yml) to `.github/workflows/product-ci.yml`
+   and declare it in `config/product/deploy-gate.json`. Use full history, Node/Bun and the
+   inherited frozen install. Delegate to the Product script by direct path if App-local.
 
 In the upgrade PR, enroll every App with floors and any needed partitions and
 trim copied Product CI. Before wider adoption, one Product must prove the
@@ -603,16 +612,24 @@ Retire a Product workflow in two PRs for the merge hold: undeclare it while keep
 
 ### Inherited merge-on-green rollout and recovery
 
-Follow the [Cloudflare deploy runbook's canonical five-stage operator procedure](./deploy-cloudflare.md#merge-on-green-consumer-rollout-and-unreadable-recovery); do not duplicate or alter its commands in a product workflow. For a consumer, its essential boundaries are:
+Follow the [five-stage deploy runbook](./deploy-cloudflare.md#merge-on-green-consumer-rollout-and-unreadable-recovery); do not duplicate or alter its commands in Product workflows:
 
-- Each existing supported base is cut over through normal current-head independent review and green quality CI; the inheritance head is manually landed only after the all-label pause and old-job drain; the finite reset follows the landings, still paused, before enable. It never enters through the old automatic path.
-- The procedure freezes all labels that the actual old workflow can consume, drains/accounts for every old gate job, resets `reviewed`, contains pending Dependabot label writers, and checks only relevant `deps-automerge` PR refs against that base's `L_base`. It then enables and fresh-dispatches on the default branch; it never replays an old gate or authorization-label run.
-- An `unreadable` final red result may follow partial success and may have an API, kit-ci GitHub App permission/merge, or priority-input cause. Inspect that cause before another fresh default-branch scan; do not blindly retry candidates.
+- Each supported base needs current-head independent review and green CI. Pause all labels and
+  drain old jobs before manually landing inheritance heads; reset while paused before enable.
+  Never use the old automatic path.
+- Freeze every label the old workflow can consume, account for every old gate job, reset
+  `reviewed`, contain pending Dependabot label writers and check relevant `deps-automerge` PR
+  refs against the base's `L_base`. Enable and fresh-dispatch on the default branch; never replay
+  an old gate or authorization-label run.
+- An `unreadable` red result may follow partial success or an API, kit-ci App permission/merge
+  or priority-input failure. Inspect its cause before a fresh default-branch scan; never retry blindly.
 
-This is process-only and non-atomic; it does not prove event/ref timing, Product workflow wiring, branch protection or a live Product. Local workflow files, declaration checks and inherited configuration leave live Product infrastructure **not proved / not wired** until current repository evidence shows the workflow and its runs.
+This non-atomic process does not prove event/ref timing, workflow wiring, branch protection or
+a live Product. Infrastructure remains **not proved / not wired** until current repository
+evidence shows its workflow and runs.
 
-Do **not** add a kit workflow that filters product package names (it would go red on bare kit clones).  
-Do **not** commit live `product-*.yml` into the **kit** repo under `.github/workflows/` — only into product repos.
+Do **not** filter Product package names in a Kit workflow: bare clones would fail. Commit live
+`product-*.yml` only in Product repos, never Kit `.github/workflows/`.
 
 ---
 

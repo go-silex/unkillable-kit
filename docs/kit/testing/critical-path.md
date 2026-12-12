@@ -2,27 +2,26 @@
 
 ## Critical path inventory (CP-*)
 
-Validation and selected self-tests enforce these paths.
-Root `package.json` owns lane membership; tooling self-tests run in `validate:tooling`.
-CLI fixtures cover tooling shards and receipts; workflow fixtures cover selection and producer
-verdicts, not hosted delivery or runner savings.
+Root `package.json` owns lane membership; self-tests run in `validate:tooling`. CLI fixtures
+cover shards and receipts; workflow fixtures cover selection and verdicts, not hosted savings.
 
 Release-age exemptions: `release-age-excludes:check` validates exact, unique package versions
 offline; `test:release-age-excludes` covers malformed entries. Neither proves resolution or age.
 
-**CP-LOCK-RANGES stability:** raw-blob materialize (`ls-tree`/`cat-file --batch`), refuse non-canonical locks (CR/BOM/comments) and escaping symlinks, then ordinary offline install + write-suppression canary on the `bun pm cache` path. Tracked symlinks must resolve inside the tree. Targets accidental drift only; not clean-cache install, payload integrity, or `file:` presence (a clean frozen install does).
+**CP-LOCK-RANGES stability:** materialize raw blobs (`ls-tree`/`cat-file --batch`); refuse
+non-canonical locks (CR/BOM/comments) and escaping symlinks; run offline install and a
+write-suppression canary on `bun pm cache`. This targets accidental drift, not clean-cache
+install, payload integrity or `file:` presence (a clean frozen install does).
 
-**CP-COVERAGE-PARTITION weighting:** `scripts/kit/root-gate.test.ts` exercises a deliberately
-skewed native shard against the weighted planner, deterministic ties and unknown files, and
-compares a small App's monolithic test inventory, count and coverage summary with weighted and
-invalid-weight fallback merges. It also checks wrong-owner and stale-App refusal;
-`scripts/kit/select-tooling.test.ts` covers the new Product input. These fixtures do not replace
-the real-App equality or hosted adoption proofs.
+**CP-COVERAGE-PARTITION weighting:** `scripts/kit/root-gate.test.ts` compares skewed native and
+weighted shards, deterministic ties, unknown files, and a small App's monolithic inventory,
+count and coverage summary with weighted and invalid-weight fallback merges. It refuses
+wrong-owner and stale Apps; `scripts/kit/select-tooling.test.ts` covers Product input. Neither
+replaces real-App equality or hosted adoption proofs.
 
-**CP-COVERAGE-SHARED:** `scripts/kit/test-coverage-order.ts` checks Product declaration
-validation, command and resolved-option assembly, seed binding, part admission, preservation of
-App setup, timer cleanup across files and non-Node refusal. It does not prove a Product's
-order-independent state or hosted performance; those require the Product's own adoption proof.
+**CP-COVERAGE-SHARED:** `scripts/kit/test-coverage-order.ts` checks declarations, options,
+seed-bound parts, App setup, timer cleanup and non-Node refusal. Product state independence and
+hosted performance need Product adoption proof.
 
 - **CP-AUTH-SESSION:** `@kit/auth` and Example API verify session signatures and
   the session guard, with HttpOnly, production Secure and SameSite cookie coverage.
