@@ -9,6 +9,10 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 - Product Apps can opt into shared file isolation under shuffled, replayable coverage with
   cleanup guards and part-manifest checks (go-silex/unkillable-kit#679).
 - **Product action:** None unless a Product opts in to shared coverage isolation for a Node App.
+### Tooling
+
+- Pre-push self-tests now accept a symlinked temporary directory on macOS. Cases that
+  create non-UTF-8 filenames run on Linux, where those names can be created.
 
 ## unkillable-kit/v0.34.1 — 2026-12-12
 

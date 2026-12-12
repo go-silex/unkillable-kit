@@ -375,18 +375,19 @@ suite('CP-FILE-LENGTH matrix', (tmp, test) => {
     product(tree, `${actual}\0 # 400 lines`)
     expectExit(check(tree, 'tree'), 1, /NUL in exemption register/)
   })
-
   test('malformed Git root, staged or tree paths are refused', () => {
     const tree = make('malformed-file-name')
-    const raw = Buffer.concat([
-      Buffer.from(`${tree}/apps/`),
-      Buffer.from([0xff]),
-      Buffer.from('.ts'),
-    ])
-    writeFileSync(raw, 'export {}\n')
-    expectExit(check(tree, 'tree'), 1, /scan path: non-UTF-8 data .*ff/)
-    git(tree, 'add', '-A')
-    expectExit(check(tree, 'staged'), 1, /scan path: non-UTF-8 data .*ff/)
+    if (process.platform === 'linux') {
+      const raw = Buffer.concat([
+        Buffer.from(`${tree}/apps/`),
+        Buffer.from([0xff]),
+        Buffer.from('.ts'),
+      ])
+      writeFileSync(raw, 'export {}\n')
+      expectExit(check(tree, 'tree'), 1, /scan path: non-UTF-8 data .*ff/)
+      git(tree, 'add', '-A')
+      expectExit(check(tree, 'staged'), 1, /scan path: non-UTF-8 data .*ff/)
+    }
     const bin = join(tree, 'bin')
     mkdirSync(bin)
     writeFileSync(join(bin, 'git'), '#!/bin/sh\nprintf "/bad\\377\\n"\n', { mode: 0o755 })
@@ -398,7 +399,6 @@ suite('CP-FILE-LENGTH matrix', (tmp, test) => {
     make('root-newline')
     expectExit(check(make('root-newline\n'), 'tree'), 1, /git rev-parse: invalid worktree path/)
   })
-
   test('Bash glob spelling is retained, and ** has only one level', () => {
     const tree = make('glob-spelling')
     plant(tree, GOD, 301)
@@ -411,12 +411,13 @@ suite('CP-FILE-LENGTH matrix', (tmp, test) => {
     expectExit(check(tree, 'staged'), 0)
     write(config, "QG_FILE_ROOTS='./apps/*'\n")
     expectExit(check(tree, 'tree'), 1, /\.\/apps\/acme-web\/src\/god\.tsx/)
-    const raw = Buffer.concat([Buffer.from(`${tree}/apps/`), Buffer.from([0xff])])
-    mkdirSync(raw)
-    write(config, "QG_FILE_ROOTS='apps/*'\n")
-    expectExit(check(tree, 'tree'), 1, /scan-root glob output: non-UTF-8 data .*ff/)
+    if (process.platform === 'linux') {
+      const raw = Buffer.concat([Buffer.from(`${tree}/apps/`), Buffer.from([0xff])])
+      mkdirSync(raw)
+      write(config, "QG_FILE_ROOTS='apps/*'\n")
+      expectExit(check(tree, 'tree'), 1, /scan-root glob output: non-UTF-8 data .*ff/)
+    }
   })
-
   test('Bash cap whitespace works and invalid caps fail closed', () => {
     const tree = make('file-cap-setting')
     const config = join(tree, 'config/kit/qg.conf')
@@ -428,13 +429,13 @@ suite('CP-FILE-LENGTH matrix', (tmp, test) => {
     write(config, 'QG_FILE_MAX=not-a-number\n')
     expectExit(check(tree, 'tree'), 1, /integer expression expected/)
   })
-
-  test('raw-byte file roots cannot alias a clean directory, even with qg.conf', () => {
+  test('raw-byte file roots cannot alias clean roots', () => {
     const tree = make('env-file-root')
-    const path = (suffix: string) =>
-      Buffer.concat([Buffer.from(`${tree}/apps/raw-`), Buffer.from([0xff]), Buffer.from(suffix)])
-    mkdirSync(path(''))
-    writeFileSync(path('/oversized.ts'), 'x\n'.repeat(301))
+    if (process.platform === 'linux') {
+      const raw = Buffer.concat([Buffer.from(`${tree}/apps/raw-`), Buffer.from([0xff])])
+      mkdirSync(raw)
+      writeFileSync(Buffer.concat([raw, Buffer.from('/oversized.ts')]), 'x\n'.repeat(301))
+    }
     mkdirSync(join(tree, 'apps/raw-\uFFFD'))
     write(join(tree, 'sentinel'), '')
     const env = { QG_FILE_HARNESS_SENTINEL: 'sentinel' }

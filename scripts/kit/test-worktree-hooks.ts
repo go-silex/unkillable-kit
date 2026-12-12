@@ -264,27 +264,29 @@ await check('teardown leaves local files, dependencies and Git configuration alo
   assert.equal(existsSync(join(cwd, 'git.calls')), false)
 })
 
-await check('setup copies raw app paths without touching their UTF-8 lookalikes', (cwd) => {
-  const app = Buffer.concat([Buffer.from(`${cwd}/apps/raw-`), Buffer.from([0xff])])
-  const path = Buffer.concat([app, Buffer.from('/.dev.vars')])
-  const lookalike = `${cwd}/apps/raw-\uFFFD`
-  mkdirSync(join(cwd, 'apps'))
-  mkdirSync(app)
-  mkdirSync(lookalike)
-  writeFileSync(Buffer.concat([path, Buffer.from('.example')]), 'raw path\n')
-  writeFileSync(join(lookalike, '.dev.vars'), 'existing lookalike\n')
-  assert.deepEqual(run(cwd, 'setup', {}, 'buffer'), {
-    status: 0,
-    stdout: Buffer.concat([
-      Buffer.from('worktree-setup: created apps/raw-'),
-      Buffer.from([0xff]),
-      Buffer.from(`/.dev.vars from .dev.vars.example\n${installOutput}`),
-    ]),
-    stderr: installError,
+if (process.platform === 'linux') {
+  await check('setup copies raw app paths without touching their UTF-8 lookalikes', (cwd) => {
+    const app = Buffer.concat([Buffer.from(`${cwd}/apps/raw-`), Buffer.from([0xff])])
+    const path = Buffer.concat([app, Buffer.from('/.dev.vars')])
+    const lookalike = `${cwd}/apps/raw-\uFFFD`
+    mkdirSync(join(cwd, 'apps'))
+    mkdirSync(app)
+    mkdirSync(lookalike)
+    writeFileSync(Buffer.concat([path, Buffer.from('.example')]), 'raw path\n')
+    writeFileSync(join(lookalike, '.dev.vars'), 'existing lookalike\n')
+    assert.deepEqual(run(cwd, 'setup', {}, 'buffer'), {
+      status: 0,
+      stdout: Buffer.concat([
+        Buffer.from('worktree-setup: created apps/raw-'),
+        Buffer.from([0xff]),
+        Buffer.from(`/.dev.vars from .dev.vars.example\n${installOutput}`),
+      ]),
+      stderr: installError,
+    })
+    assert.equal(readFileSync(path, 'utf8'), 'raw path\n')
+    assert.equal(readFileSync(join(lookalike, '.dev.vars'), 'utf8'), 'existing lookalike\n')
   })
-  assert.equal(readFileSync(path, 'utf8'), 'raw path\n')
-  assert.equal(readFileSync(join(lookalike, '.dev.vars'), 'utf8'), 'existing lookalike\n')
-})
+}
 
 console.log(`${passed} passed, ${failed} failed`)
 process.exitCode = failed === 0 ? 0 : 1

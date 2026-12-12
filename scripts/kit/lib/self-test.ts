@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync } from 'node:fs'
+import { mkdtempSync, realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -31,7 +31,8 @@ export interface SelfTestSuite {
 }
 
 export function tempDir(prefix: string): string {
-  return mkdtempSync(join(tmpdir(), prefix))
+  // Workers and Git report physical paths even when TMPDIR goes through a symlink (macOS /var).
+  return mkdtempSync(join(realpathSync(tmpdir()), prefix))
 }
 export function createSuite(name: string): SelfTestSuite {
   let pass = 0

@@ -235,7 +235,6 @@ function identityCases(tmp: string, expect: Expect) {
 
 function inventoryCases(tmp: string, kit: string, expect: Expect) {
   const productOrigin = 'acme/product-consumer'
-
   const tools = repo(join(tmp, 'tools-fail'))
   write(tools, 'tools/checker.sh', '#!/bin/sh\n')
   expect('tools/ resurrection fails', () => runGate(tools), 1, /tools\/ must stay empty/)
@@ -267,7 +266,6 @@ function inventoryCases(tmp: string, kit: string, expect: Expect) {
     1,
     /tools\/ must stay empty/,
   )
-
   const starter = repo(join(tmp, 'starter-scope-fail'))
   rmSync(join(starter, 'apps/starter-api/kit-schema-manifest.json'))
   expect(
@@ -329,14 +327,16 @@ function inventoryCases(tmp: string, kit: string, expect: Expect) {
     1,
     /UNEXPECTED app \(not in kit allowlist\): apps\/.share-api/,
   )
-  const encoded = repo(join(tmp, 'encoding'))
-  mkdirSync(Buffer.concat([Buffer.from(`${encoded}/apps/acme-`), Buffer.from([0xff])]))
-  expect(
-    'app directory with invalid UTF-8 is refused, not decoded lossily',
-    () => runGate(encoded),
-    1,
-    /non-UTF-8 path is not supported/,
-  )
+  if (process.platform === 'linux') {
+    const encoded = repo(join(tmp, 'encoding'))
+    mkdirSync(Buffer.concat([Buffer.from(`${encoded}/apps/acme-`), Buffer.from([0xff])]))
+    expect(
+      'app directory with invalid UTF-8 is refused, not decoded lossily',
+      () => runGate(encoded),
+      1,
+      /non-UTF-8 path is not supported/,
+    )
+  }
   const newlineApp = repo(join(tmp, 'newline-app'))
   mkdirSync(join(newlineApp, 'apps/example-api\nmcp-example'))
   expect(

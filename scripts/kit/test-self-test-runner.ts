@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
+import { mkdirSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { createSuite, run } from './lib/self-test'
+import { createSuite, run, tempDir } from './lib/self-test'
 
 const kitRoot = resolve(import.meta.dir, '../..')
 const suite = createSuite('self-test runner')
@@ -63,6 +64,45 @@ suite.test('omitting finish fails even when every case settled', () => {
   const result = probe("suite.test('sync pass', () => {});", '')
   assert.equal(result.code, 1, result.stdout)
   assert.equal(result.stdout, 'PASS: sync pass\nFAIL: probe: finish() was not called; no summary\n')
+})
+
+suite.test('lifecycle workers accept a symlinked TMPDIR but reject a different cwd', () => {
+  const root = tempDir('lifecycle-test-')
+  try {
+    const physical = join(root, 'physical')
+    const alias = join(root, 'alias')
+    mkdirSync(physical)
+    symlinkSync(physical, alias)
+    const entry = join(root, 'probe.ts')
+    writeFileSync(
+      entry,
+      `import assert from 'node:assert/strict'
+import { dirname } from 'node:path'
+import { lifecycleFixtures } from ${JSON.stringify(join(import.meta.dir, 'lib/lifecycle-self-test.ts'))}
+await lifecycleFixtures(import.meta.path, ${JSON.stringify(kitRoot)}, 'probe', (tmp, suite) => {
+  suite.test('physical worker directory', () => {
+    assert.equal(dirname(tmp), ${JSON.stringify(physical)})
+    assert.equal(tmp, process.cwd())
+  })
+})`,
+    )
+    const args = [
+      '--no-env-file',
+      `--config=${join(kitRoot, 'config/kit/bunfig.gates.toml')}`,
+      '--no-install',
+      entry,
+    ]
+    const result = run(process.execPath, args, { env: { ...process.env, TMPDIR: alias } })
+    assert.equal(result.code, 0, result.stderr)
+    assert.match(result.stdout, /^PASS: physical worker directory$/m)
+    assert.deepEqual(readdirSync(physical), [])
+
+    const wrong = run(process.execPath, [...args, '--fixture-worker', physical], { cwd: root })
+    assert.notEqual(wrong.code, 0)
+    assert.match(wrong.stderr, /fixture worker requires its own cwd/)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
 })
 
 await suite.finish()

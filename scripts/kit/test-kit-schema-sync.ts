@@ -49,7 +49,6 @@ await lifecycleFixtures(import.meta.path, root, 'kit-schema-sync', (tmp, suite, 
   }
   const domain =
     '-- product domain\nCREATE TABLE IF NOT EXISTS acme_domain (id TEXT PRIMARY KEY);\n'
-
   suite.test('0 catalog 1:1 + kitSha256 pins match live SQL', () => {
     assert.ok(modules.length)
     assert.equal(sqlNames(kitSql).length, modules.length)
@@ -92,7 +91,6 @@ await lifecycleFixtures(import.meta.path, root, 'kit-schema-sync', (tmp, suite, 
       readFileSync(join(kitSql, '0001_init.sql')),
     ),
   )
-
   suite.test('1b adopt-all on 0001-0008 exits 1, writes 0', () => {
     const dir = app('case1b', 1, 8)
     refused(dir, /adopt unmatched/, '--modules', 'all', '--adopt')
@@ -394,9 +392,7 @@ await lifecycleFixtures(import.meta.path, root, 'kit-schema-sync', (tmp, suite, 
     refused(dir, /kit migration band overflow/, '--modules', 'core,audit')
     assert.ok(!existsSync(join(dir, 'migrations/1000_kit_rate_limit_audit.sql')))
   })
-
   testSchemaUpgrades(suite, fixtures, a2, a15)
-
   suite.test('35 manifest directory refuses instead of nesting journal', () => {
     const dir = app('case35')
     mkdirSync(join(dir, manifestName))
@@ -404,20 +400,22 @@ await lifecycleFixtures(import.meta.path, root, 'kit-schema-sync', (tmp, suite, 
     refused(dir, /manifest is a directory/, '--modules', 'core', '--check')
     assert.equal(count(dir), 0)
   })
-  suite.test('36 SQL filename with invalid UTF-8 is refused before writes', () => {
-    const dir = app('case36')
-    writeFileSync(
-      Buffer.concat([
-        Buffer.from(`${dir}/migrations/1000_`),
-        Buffer.from([0xff]),
-        Buffer.from('.sql'),
-      ]),
-      '-- domain\n',
-    )
-    refused(dir, /non-UTF-8 path/, '--modules', 'core')
-    assert.equal(count(dir), 1)
-    assert.ok(!existsSync(join(dir, manifestName)))
-  })
+  if (process.platform === 'linux')
+    suite.test('36 SQL filename with invalid UTF-8 is refused before writes', () => {
+      const dir = app('case36')
+      writeFileSync(
+        Buffer.concat([
+          Buffer.from(`${dir}/migrations/1000_`),
+          Buffer.from([0xff]),
+          Buffer.from('.sql'),
+        ]),
+        '-- domain\n',
+      )
+      refused(dir, /non-UTF-8 path/, '--modules', 'core')
+      assert.equal(count(dir), 1)
+      assert.ok(!existsSync(join(dir, manifestName)))
+    })
+  else suite.skip('36 SQL filename with invalid UTF-8 is refused before writes')
   suite.test('37 SQL filename containing newline is refused before writes', () => {
     const dir = app('case37')
     writeFileSync(join(dir, 'migrations/1000_domain\n.sql'), '-- domain\n')
@@ -515,39 +513,41 @@ await lifecycleFixtures(import.meta.path, root, 'kit-schema-sync', (tmp, suite, 
       assert.equal(result.output.trimEnd(), `kit-schema-sync: ${diagnostic}`)
     }
   })
-  suite.test('42 invalid physical cwd never aliases its literal replacement neighbor', () => {
-    const parent = app('case42')
-    const literal = join(parent, '\uFFFD')
-    const malformed = Buffer.concat([Buffer.from(`${parent}/`), Buffer.from([0xff])])
-    const rawApp = Buffer.concat([malformed, Buffer.from('/product')])
-    const rawMigrations = Buffer.concat([rawApp, Buffer.from('/migrations')])
-    mkdirSync(rawMigrations, { recursive: true })
-    const neighbor = join(literal, 'product')
-    mkdirSync(join(neighbor, 'migrations'), { recursive: true })
-    writeFileSync(join(neighbor, 'migrations/0040_domain.sql'), domain)
-    const before = treeDigest(neighbor)
-    for (const args of [['--check'], []]) {
-      const result = rawInvocation(
-        `parent=$1; shift; cd -- "$parent/"$'\\xff' || exit; unset PWD; exec "$@"`,
-        [
-          parent,
-          process.execPath,
-          ...schemaFlags,
-          schemaScript,
-          '--app',
-          'product',
-          '--modules',
-          'core',
-          ...args,
-        ],
-      )
-      assert.equal(result.code, 1, result.output)
-      assert.match(result.output, /non-UTF-8 path/)
-      assert.deepEqual(treeDigest(neighbor), before)
-      assert.deepEqual(readdirSync(rawApp), ['migrations'])
-      assert.deepEqual(readdirSync(rawMigrations), [])
-    }
-  })
+  if (process.platform === 'linux')
+    suite.test('42 invalid physical cwd never aliases its literal replacement neighbor', () => {
+      const parent = app('case42')
+      const literal = join(parent, '\uFFFD')
+      const malformed = Buffer.concat([Buffer.from(`${parent}/`), Buffer.from([0xff])])
+      const rawApp = Buffer.concat([malformed, Buffer.from('/product')])
+      const rawMigrations = Buffer.concat([rawApp, Buffer.from('/migrations')])
+      mkdirSync(rawMigrations, { recursive: true })
+      const neighbor = join(literal, 'product')
+      mkdirSync(join(neighbor, 'migrations'), { recursive: true })
+      writeFileSync(join(neighbor, 'migrations/0040_domain.sql'), domain)
+      const before = treeDigest(neighbor)
+      for (const args of [['--check'], []]) {
+        const result = rawInvocation(
+          `parent=$1; shift; cd -- "$parent/"$'\\xff' || exit; unset PWD; exec "$@"`,
+          [
+            parent,
+            process.execPath,
+            ...schemaFlags,
+            schemaScript,
+            '--app',
+            'product',
+            '--modules',
+            'core',
+            ...args,
+          ],
+        )
+        assert.equal(result.code, 1, result.output)
+        assert.match(result.output, /non-UTF-8 path/)
+        assert.deepEqual(treeDigest(neighbor), before)
+        assert.deepEqual(readdirSync(rawApp), ['migrations'])
+        assert.deepEqual(readdirSync(rawMigrations), [])
+      }
+    })
+  else suite.skip('42 invalid physical cwd never aliases its literal replacement neighbor')
   if (process.platform === 'linux') {
     suite.test('42b relative schema sync refuses malformed logical and stale PWD', () => {
       const parent = app('case42b')

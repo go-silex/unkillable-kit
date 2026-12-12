@@ -122,17 +122,18 @@ suite('CP-FOLDER-SIZE matrix', (tmp, test) => {
     expectExit(gate(tree, 'check_folder_size.ts'), 0)
   })
 
-  test('malformed .ts symlink name is refused instead of re-opening a lossy path', () => {
-    const tree = make('malformed-symlink')
-    const raw = Buffer.concat([
-      Buffer.from(`${tree}/apps/`),
-      Buffer.from([0xff]),
-      Buffer.from('.ts'),
-    ])
-    write(join(tree, 'target'), 'export {}\n')
-    symlinkSync('../target', raw)
-    expectExit(gate(tree, 'check_folder_size.ts'), 1, /non-UTF-8 data .*ff/)
-  })
+  if (process.platform === 'linux')
+    test('malformed .ts symlink names are refused', () => {
+      const tree = make('malformed-symlink')
+      const raw = Buffer.concat([
+        Buffer.from(`${tree}/apps/`),
+        Buffer.from([0xff]),
+        Buffer.from('.ts'),
+      ])
+      write(join(tree, 'target'), 'export {}\n')
+      symlinkSync('../target', raw)
+      expectExit(gate(tree, 'check_folder_size.ts'), 1, /non-UTF-8 data .*ff/)
+    })
 
   test('overflowing declared folder cap is refused', () => {
     const tree = make('overflowing-folder-cap')
@@ -141,12 +142,14 @@ suite('CP-FOLDER-SIZE matrix', (tmp, test) => {
     expectExit(gate(tree, 'check_folder_size.ts'), 1, /integer expression expected/)
   })
 
-  test('raw-byte folder roots cannot alias a clean directory, even with qg.conf', () => {
+  test('raw-byte folder roots cannot alias clean roots', () => {
     const tree = make('env-folder-root')
-    const raw = Buffer.concat([Buffer.from(`${tree}/apps/raw-`), Buffer.from([0xff])])
-    mkdirSync(raw)
-    for (let i = 0; i < 41; i++)
-      writeFileSync(Buffer.concat([raw, Buffer.from(`/file-${i}.ts`)]), 'export {}\n')
+    if (process.platform === 'linux') {
+      const raw = Buffer.concat([Buffer.from(`${tree}/apps/raw-`), Buffer.from([0xff])])
+      mkdirSync(raw)
+      for (let i = 0; i < 41; i++)
+        writeFileSync(Buffer.concat([raw, Buffer.from(`/file-${i}.ts`)]), 'export {}\n')
+    }
     mkdirSync(join(tree, 'apps/raw-\uFFFD'))
     const checkRoot = () =>
       gate(tree, 'check_folder_size.ts', {}, ['QG_FOLDER_ROOTS', 'apps/raw-', ''])
