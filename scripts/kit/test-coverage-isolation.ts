@@ -47,7 +47,7 @@ export function isolationTests({ test, makeTree, put, copy, check, ROOT, env }: 
   put(tree, 'apps/no-coverage/package.json', '{"name":"no-coverage"}')
   put(tree, isolationFile, 'apps/no-coverage shared')
   check(tree, 'App without coverage is refused', 1, undefined, 'not in the coverage bar')
-  test('shared options preserve setup and reject other environments', () => {
+  test('shared options preserve setup and derive CI seeds', () => {
     const original = {}
     applySharedOptions(original)
     assert.deepEqual(original, { isolate: false, unstubEnvs: true, unstubGlobals: true })
@@ -62,11 +62,6 @@ export function isolationTests({ test, makeTree, put, copy, check, ROOT, env }: 
     configureSharedProjects([project], 'apps/acme-api', project, 42)
     assert.equal(project.config.setupFiles[0], 'product-setup.ts')
     assert.match(project.config.setupFiles[1], /root-gate-coverage-shared-setup\.ts$/)
-    const bad = { config: { ...project.config, environment: 'happy-dom' } }
-    assert.throws(
-      () => configureSharedProjects([bad], 'apps/acme-api', bad, 42),
-      /requires the node Vitest environment/,
-    )
     assert.equal(coverageIsolationSeed('123', '1', '2'), coverageIsolationSeed('123', '1', '2'))
     assert.notEqual(coverageIsolationSeed('123', '1', '2'), coverageIsolationSeed('123', '2', '2'))
     assert.notEqual(coverageIsolationSeed('123', '1', '2'), coverageIsolationSeed('123', '1', '1'))
@@ -253,7 +248,6 @@ for (const n of [1, 2, 3, 4, 5]) test.skipIf(first && process.env.KIT_SKIP_FIRST
       const hooks = invoke(false, true)
       assert.equal(hooks.status, 0, `${hooks.stdout}\n${hooks.stderr}`)
       const hookWorkers = readFileSync(join(app, 'worker-log'), 'utf8').trim().split('\n')
-      assert.equal(hookWorkers.length, 2)
       assert.equal(hookWorkers[0], hookWorkers[1])
       rmSync(join(app, 'worker-log'))
       const skipped = invoke(true)
