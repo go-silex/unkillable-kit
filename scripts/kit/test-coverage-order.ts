@@ -114,6 +114,7 @@ function run(): void {
     copy(tree, 'scripts/kit/root-gate-coverage-isolation.ts')
     copy(tree, 'scripts/kit/root-gate-coverage-command.ts')
     copy(tree, 'scripts/kit/test-coverage-isolation.ts')
+    copy(tree, 'scripts/kit/test-coverage-shared-regressions.ts')
     copy(tree, 'scripts/kit/root-gate-parts.ts')
     copy(tree, 'scripts/kit/root-gate-recipe.ts')
     copy(tree, 'scripts/kit/lib/workflow-log.ts')

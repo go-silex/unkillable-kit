@@ -21,53 +21,69 @@ export function applySharedOptions(options: SharedOptions): void {
 }
 
 /** Admit only Product ordering that leaves the Kit in control of file sequencing. */
-export function sharedViteOverrides(workspace: string, seed: number) {
+export function sharedViteOverrides(seed: number) {
+  let forbiddenSequence: string | undefined
   return {
-    plugins: [
-      {
-        name: 'kit-coverage-shared-sequencer',
-        enforce: 'post',
-        config: {
-          order: 'post',
-          handler(config: { test?: { sequence?: Record<string, unknown> } }) {
-            const sequence = config.test?.sequence
-            for (const key of ['shuffle', 'seed', 'sequencer']) {
-              if (sequence && key in sequence)
-                throw new Error(
-                  `${workspace}: shared coverage does not allow Product sequence.${key}`,
-                )
-            }
-            return { test: { sequence: { shuffle: { files: true, tests: false }, seed } } }
+    forbiddenSequence: () => forbiddenSequence,
+    overrides: {
+      plugins: [
+        {
+          name: 'kit-coverage-shared-sequencer',
+          enforce: 'post',
+          config: {
+            order: 'post',
+            handler(config: { test?: { sequence?: Record<string, unknown> } }) {
+              const sequence = config.test?.sequence
+              for (const key of ['shuffle', 'seed', 'sequencer']) {
+                if (sequence && key in sequence) forbiddenSequence ??= key
+              }
+              return { test: { sequence: { shuffle: { files: true, tests: false }, seed } } }
+            },
           },
         },
-      },
-    ],
+      ],
+    },
   }
 }
 
-/** Preserve every resolved App setup file; only Node projects may opt in. */
+/** Validate the final effective project after all Vitest plugin hooks have completed. */
 export function configureSharedProjects(
-  projects: {
-    config: {
-      environment: string
-      setupFiles: string[]
-      pool: string
-      sequence: { shuffle: boolean; seed: number }
-      runner?: string
-    }
-  }[],
+  vitest: {
+    projects: {
+      config: {
+        environment: string
+        setupFiles: string[]
+        pool: string
+        isolate: boolean
+        unstubEnvs: boolean
+        unstubGlobals: boolean
+        sequence: { shuffle: boolean; seed: number }
+        runner?: string
+      }
+    }[]
+    getRootProject: () => unknown
+    getSequencer: () => { sort: (...args: never[]) => unknown }
+  },
   workspace: string,
-  rootProject: unknown,
   seed: number,
+  forbiddenSequence?: string,
 ): void {
-  if (projects.length !== 1 || projects[0] !== rootProject)
+  if (vitest.projects.length !== 1 || vitest.projects[0] !== vitest.getRootProject())
     throw new Error(`${workspace}: shared coverage does not allow projects`)
-  const config = projects[0].config
+  const config = vitest.projects[0].config
+  if (forbiddenSequence)
+    throw new Error(
+      `${workspace}: shared coverage does not allow Product sequence.${forbiddenSequence}`,
+    )
+  for (const key of ['isolate', 'unstubEnvs', 'unstubGlobals'] as const) {
+    if (config[key] !== (key !== 'isolate'))
+      throw new Error(`${workspace}: shared coverage requires ${key} to be ${key !== 'isolate'}`)
+  }
   if (config.environment !== 'node')
     throw new Error(`${workspace}: shared coverage requires the node Vitest environment`)
   if (config.pool !== 'forks' && config.pool !== 'threads')
     throw new Error(`${workspace}: shared coverage does not allow pool ${config.pool}`)
-  if (config.runner)
+  if (config.runner && config.runner !== SETUP)
     throw new Error(
       `${workspace}: shared coverage cannot use a custom Vitest runner; remove the shared declaration or the custom runner`,
     )
@@ -75,18 +91,17 @@ export function configureSharedProjects(
     throw new Error(
       `${workspace}: shared coverage requires files-only sequence.shuffle and the Kit seed`,
     )
+  if (vitest.getSequencer().constructor.name !== 'RandomSequencer')
+    throw new Error(`${workspace}: shared coverage requires the Kit sequence.sequencer`)
   config.runner = SETUP
   config.setupFiles.push(SETUP)
 }
 
 /** Check the selected files after sharding, using Vitest's environment docblock grammar. */
-export function configureSharedSequencer<T extends { moduleId: string }>(
-  vitest: { getSequencer: () => { sort: (files: T[]) => Promise<T[]> } },
-  workspace: string,
-): void {
+export function configureSharedSequencer<T extends { moduleId: string }>(vitest: {
+  getSequencer: () => { sort: (files: T[]) => Promise<T[]> }
+}): void {
   const sequencer = vitest.getSequencer()
-  if (sequencer.constructor.name !== 'RandomSequencer')
-    throw new Error(`${workspace}: shared coverage requires the Kit sequence.sequencer`)
   const sort = sequencer.sort.bind(sequencer)
   sequencer.sort = async (files) => {
     await Promise.all(

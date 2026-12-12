@@ -4,12 +4,9 @@ import { createHash } from 'node:crypto'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { coverageCommand } from './root-gate-coverage-command'
-import {
-  applySharedOptions,
-  configureSharedProjects,
-  coverageIsolationSeed,
-} from './root-gate-coverage-isolation'
+import { applySharedOptions, coverageIsolationSeed } from './root-gate-coverage-isolation'
 import { runPart, stageParts } from './root-gate-parts'
+import { sharedRegressionTests } from './test-coverage-shared-regressions'
 
 type Fixture = {
   test: (name: string, run: () => void) => void
@@ -51,20 +48,8 @@ export function isolationTests({ test, makeTree, put, copy, check, ROOT, env }: 
     const original = {}
     applySharedOptions(original)
     assert.deepEqual(original, { isolate: false, unstubEnvs: true, unstubGlobals: true })
-    const project = {
-      config: {
-        environment: 'node',
-        pool: 'forks',
-        sequence: { shuffle: false, seed: 42 },
-        setupFiles: ['product-setup.ts'],
-      },
-    }
-    configureSharedProjects([project], 'apps/acme-api', project, 42)
-    assert.equal(project.config.setupFiles[0], 'product-setup.ts')
-    assert.match(project.config.setupFiles[1], /root-gate-coverage-shared-setup\.ts$/)
     assert.equal(coverageIsolationSeed('123', '1', '2'), coverageIsolationSeed('123', '1', '2'))
     assert.notEqual(coverageIsolationSeed('123', '1', '2'), coverageIsolationSeed('123', '2', '2'))
-    assert.notEqual(coverageIsolationSeed('123', '1', '2'), coverageIsolationSeed('123', '1', '1'))
   })
   test('commands change only for declared App execution', () => {
     const product = (ws: string) => ws === 'apps/acme-api'
@@ -103,6 +88,7 @@ export function isolationTests({ test, makeTree, put, copy, check, ROOT, env }: 
     )
   })
   if (process.argv[2] !== '--consumer-fixture') {
+    sharedRegressionTests({ test, makeTree, put, ROOT, env })
     test('shared manifests bind mode and derived seeds at merge', () => {
       const fixture = makeTree('apps/acme-api')
       put(fixture, orderFile, 'high apps/acme-api')

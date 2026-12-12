@@ -7,8 +7,9 @@ const fromApp = createRequire(join(process.cwd(), 'package.json'))
 const vitestUrl = pathToFileURL(join(dirname(fromApp.resolve('vitest/node')), 'index.js')).href
 const { TestRunner, vi } = await import(/* @vite-ignore */ vitestUrl)
 
-// Capture once per worker before any Product setup or test can stub a clock.
-const timers = {
+// Setup-file re-evaluation must never replace the runner's first worker snapshot.
+const timerKey = Symbol.for('kit.coverage.shared.original-clock')
+const captureTimers = () => ({
   setTimeout: globalThis.setTimeout,
   clearTimeout: globalThis.clearTimeout,
   setInterval: globalThis.setInterval,
@@ -25,7 +26,10 @@ const timers = {
   nextTick: process.nextTick,
   hrtime: process.hrtime,
   hrtimeBigint: process.hrtime.bigint,
-}
+})
+const timers: ReturnType<typeof captureTimers> =
+  Reflect.get(globalThis, timerKey) ?? captureTimers()
+if (!Reflect.has(globalThis, timerKey)) Reflect.set(globalThis, timerKey, timers)
 
 export default class SharedCoverageRunner extends TestRunner {
   constructor(config: unknown) {

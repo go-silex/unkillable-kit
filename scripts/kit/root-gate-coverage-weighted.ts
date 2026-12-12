@@ -26,14 +26,12 @@ options.watch = false
 process.env.TEST = 'true'
 process.env.VITEST = 'true'
 process.env.NODE_ENV ??= 'test'
-const vitest = await createVitest(
-  options,
-  sharedSeed === undefined ? {} : sharedViteOverrides(workspace, sharedSeed),
-)
+const shared = sharedSeed === undefined ? undefined : sharedViteOverrides(sharedSeed)
+const vitest = await createVitest(options, shared?.overrides ?? {})
 try {
   if (sharedSeed !== undefined) {
-    configureSharedProjects(vitest.projects, workspace, vitest.getRootProject(), sharedSeed)
-    configureSharedSequencer(vitest, workspace)
+    configureSharedProjects(vitest, workspace, sharedSeed, shared?.forbiddenSequence())
+    configureSharedSequencer(vitest)
   }
   // Keep Vitest's resolved sequencer (including custom sort and shuffle), replacing only sharding.
   if (weights)
