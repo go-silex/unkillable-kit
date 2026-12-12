@@ -50,13 +50,17 @@ still requires the Package coverage receipts.
 
 ### CI runtime budget
 
-Quality jobs and `ci` request five-minute timeouts; these neither prove the budget nor change Product timeouts. Root `package.json` owns the gate. Never remove controls or lower floors to meet the budget. Per-file isolation stays on except for the explicit, guarded Product App opt-in in [ADR-0023 D11](../architecture/adr/0023-ci-coverage-partitions.md#d11--explicit-shared-isolation-for-a-product-app).
+Quality jobs and `ci` request five-minute timeouts; these do not prove the budget or change
+Product timeouts. Never remove controls or lower floors to meet it. Per-file isolation stays on
+except for the guarded Product opt-in in [ADR-0023 D11](../architecture/adr/0023-ci-coverage-partitions.md#d11--explicit-shared-isolation-for-a-product-app).
 
 The Kit plan refuses over 20 jobs, GitHub Free's organization-wide concurrency limit; Products are exempt. Queueing still counts.
 
-Measurement includes queueing, checkout, install, controls, reports, artifacts, receipts, join and cleanup. Cancellation, `always()` and cleanup can outlive timeouts; only hosted job and workflow timestamps with complete success prove ≤300 seconds.
+Measure queueing through cleanup. Cancellation, `always()` and cleanup can outlive timeouts;
+only hosted job and workflow timestamps with complete success prove ≤300 seconds.
 
-Record runner, cache and exit status. Distinguish cold task/transform caches from warm runs; a download hit is not a task hit. Kit and Product each need hosted proof.
+Record runner, cache and exit status; distinguish cold from warm task/transform caches.
+A download hit is not a task hit. Kit and Product each need hosted proof.
 
 See the [shared Vitest worker policy](../testing.md) for CI defaults and Product adoption.
 `COVERAGE_CHANGED_BASE` is local and cannot execute Root.
@@ -65,7 +69,9 @@ The Bun coverage plan checks inheritance and zero-edit with full Git history bef
 matrix expansion. All producers depend on it; coverage uses Node. Final `ci` requires plan
 success and relevant receipts. Product CI and Secret scan remain independent and blocking.
 
-`test:dogfood-zero-edit` exercises canonical Product Dependabot configuration and Bun inheritance preflight. Ownership fixtures reject protected Product manifest edits and noncanonical/disabled configurations; dependency-admission fixtures check immutable Product identity, protected manifests and whole-lock supply-chain policy. These fixtures do not prove hosted Bun updater diffs, App-only shared-lock regeneration or runner savings.
+`test:dogfood-zero-edit` exercises Product Dependabot configuration, Bun inheritance preflight,
+ownership and whole-lock dependency admission. It does not prove hosted Bun updater diffs,
+App-only shared-lock regeneration or runner savings.
 
 Root alone owns lint, typecheck, Knip, license, file-length, folder-size, import boundaries and
 coverage. Core runs on one VM and checks Product App discovery and enrollment; the
