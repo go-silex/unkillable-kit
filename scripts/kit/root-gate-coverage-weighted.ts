@@ -21,16 +21,19 @@ const fromApp = createRequire(`${process.cwd()}/package.json`)
 const { createVitest, parseCLI } = await import(pathToFileURL(fromApp.resolve('vitest/node')).href)
 
 const { filter, options } = parseCLI(['vitest', 'run', ...args])
-if (sharedSeed !== undefined) applySharedOptions(options, sharedSeed)
+if (sharedSeed !== undefined) applySharedOptions(options)
 options.watch = false
 process.env.TEST = 'true'
 process.env.VITEST = 'true'
 process.env.NODE_ENV ??= 'test'
-const vitest = await createVitest(options, sharedSeed === undefined ? {} : sharedViteOverrides())
+const vitest = await createVitest(
+  options,
+  sharedSeed === undefined ? {} : sharedViteOverrides(workspace, sharedSeed),
+)
 try {
   if (sharedSeed !== undefined) {
-    configureSharedProjects(vitest.projects, workspace)
-    configureSharedSequencer(vitest)
+    configureSharedProjects(vitest.projects, workspace, vitest.getRootProject(), sharedSeed)
+    configureSharedSequencer(vitest, workspace)
   }
   // Keep Vitest's resolved sequencer (including custom sort and shuffle), replacing only sharding.
   if (weights)

@@ -48,45 +48,28 @@ export function isolationTests({ test, makeTree, put, copy, check, ROOT, env }: 
   put(tree, isolationFile, 'apps/no-coverage shared')
   check(tree, 'App without coverage is refused', 1, undefined, 'not in the coverage bar')
   test('shared options preserve setup and reject other environments', () => {
-    const original = { sequence: { shuffle: { files: false, tests: true }, seed: 1 } }
-    applySharedOptions(original, 42)
-    assert.deepEqual(original, {
-      isolate: false,
-      unstubEnvs: true,
-      unstubGlobals: true,
-      sequence: { shuffle: { files: true, tests: false }, seed: 42 },
-    })
-    const projects: Parameters<typeof configureSharedProjects>[0] = [
-      { config: { environment: 'node', setupFiles: ['product-setup.ts'] } },
-    ]
-    configureSharedProjects(projects, 'apps/acme-api')
-    assert.equal(projects[0].config.setupFiles[0], 'product-setup.ts')
-    assert.match(projects[0].config.setupFiles[1], /root-gate-coverage-shared-setup\.ts$/)
-    assert.equal(projects[0].config.isolate, false)
-    assert.equal(projects[0].config.unstubEnvs, true)
-    assert.equal(projects[0].config.unstubGlobals, true)
+    const original = {}
+    applySharedOptions(original)
+    assert.deepEqual(original, { isolate: false, unstubEnvs: true, unstubGlobals: true })
+    const project = {
+      config: {
+        environment: 'node',
+        pool: 'forks',
+        sequence: { shuffle: false, seed: 42 },
+        setupFiles: ['product-setup.ts'],
+      },
+    }
+    configureSharedProjects([project], 'apps/acme-api', project, 42)
+    assert.equal(project.config.setupFiles[0], 'product-setup.ts')
+    assert.match(project.config.setupFiles[1], /root-gate-coverage-shared-setup\.ts$/)
+    const bad = { config: { ...project.config, environment: 'happy-dom' } }
     assert.throws(
-      () =>
-        configureSharedProjects(
-          [{ config: { environment: 'happy-dom', setupFiles: [] } }],
-          'apps/acme-api',
-        ),
+      () => configureSharedProjects([bad], 'apps/acme-api', bad, 42),
       /requires the node Vitest environment/,
     )
     assert.equal(coverageIsolationSeed('123', '1', '2'), coverageIsolationSeed('123', '1', '2'))
     assert.notEqual(coverageIsolationSeed('123', '1', '2'), coverageIsolationSeed('123', '2', '2'))
     assert.notEqual(coverageIsolationSeed('123', '1', '2'), coverageIsolationSeed('123', '1', '1'))
-  })
-  test('shared coverage refuses a custom runner in any project before modifying options', () => {
-    const projects = [
-      { config: { environment: 'node', setupFiles: ['product-setup.ts'] } },
-      { config: { environment: 'node', setupFiles: [], runner: '/product/runner.ts' } },
-    ]
-    assert.throws(
-      () => configureSharedProjects(projects, 'apps/acme-api'),
-      /apps\/acme-api:.*custom Vitest runner; remove the shared declaration or the custom runner/,
-    )
-    assert.deepEqual(projects[0].config.setupFiles, ['product-setup.ts'])
   })
   test('commands change only for declared App execution', () => {
     const product = (ws: string) => ws === 'apps/acme-api'
@@ -199,9 +182,7 @@ export function isolationTests({ test, makeTree, put, copy, check, ROOT, env }: 
         '{"type":"module","scripts":{"test:coverage":"vitest run --coverage"}}',
       )
       const baseConfig = `import { defineConfig } from 'vitest/config'
-import { BaseSequencer } from 'vitest/node'
-class WrongSequencer extends BaseSequencer { async sort() { throw new Error('unshuffled sequencer used') } }
-export default defineConfig({ test: { sequence: { sequencer: WrongSequencer, hooks: 'list' }, maxWorkers: 1, setupFiles: ['./original.ts'], coverage: { provider: 'v8', include: ['src/value.ts'], reportsDirectory: '../../coverage/acme-api', reporter: ['json-summary'], thresholds: { lines: 1 } } } })`
+export default defineConfig({ test: { maxWorkers: 1, setupFiles: ['./original.ts'], coverage: { provider: 'v8', include: ['src/value.ts'], reportsDirectory: '../../coverage/acme-api', reporter: ['json-summary'], thresholds: { lines: 1 } } } })`
       put(fixture, 'apps/acme-api/vitest.config.ts', baseConfig)
       put(
         fixture,
@@ -212,7 +193,10 @@ aroundAll(async (run) => {
   await run()
   vi.stubEnv('KIT_LEAK', 'leaked')
   vi.stubGlobal('kitLeak', 'leaked')
-  vi.useFakeTimers()
+  const spy = Object.assign(() => {}, { kitStub: true })
+  if (process.env.KIT_REVERSE === '1') vi.useFakeTimers()
+  vi.stubGlobal('setTimeout', spy)
+  if (process.env.KIT_REVERSE !== '1') vi.useFakeTimers()
 })`,
       )
       put(fixture, 'apps/acme-api/src/value.ts', 'export const value = 1')
@@ -227,6 +211,10 @@ import { value } from './value'
 expect(process.env.KIT_LEAK).toBeUndefined()
 expect(globalThis.kitLeak).toBeUndefined()
 expect(vi.isFakeTimers()).toBe(false)
+expect(globalThis.setTimeout.kitStub).toBeUndefined()
+const clock = [setTimeout, clearTimeout, setInterval, clearInterval, setImmediate, clearImmediate, queueMicrotask, Date, Intl, globalThis.Temporal, performance, performance.now, process.nextTick, process.hrtime, process.hrtime.bigint]
+if (globalThis.kitClock) expect(clock).toEqual(globalThis.kitClock)
+else globalThis.kitClock = clock
 const first = !existsSync('worker-log')
 appendFileSync('worker-log', process.pid + ':' + threadId + '\\n')
 if (first && process.env.KIT_SKIP_FIRST === '1') {
@@ -234,9 +222,10 @@ if (first && process.env.KIT_SKIP_FIRST === '1') {
   vi.stubGlobal('kitLeak', 'leaked')
   vi.useFakeTimers()
 }
-test.skipIf(first && process.env.KIT_SKIP_FIRST === '1')('${file}', () => { expect(globalThis.productSetup).toBe(true); expect(value).toBe(1) })`,
+let order = 0
+for (const n of [1, 2, 3, 4, 5]) test.skipIf(first && process.env.KIT_SKIP_FIRST === '1')('${file} ' + n, () => { expect(++order).toBe(n); expect(globalThis.productSetup).toBe(true); expect(value).toBe(1) })`,
         )
-      const invoke = (skipFirst = false) =>
+      const invoke = (skipFirst = false, reverse = false) =>
         spawnSync(
           'node',
           [
@@ -246,21 +235,29 @@ test.skipIf(first && process.env.KIT_SKIP_FIRST === '1')('${file}', () => { expe
           ],
           {
             cwd: app,
-            env: { ...env, VITEST_MAX_WORKERS: '1', KIT_SKIP_FIRST: skipFirst ? '1' : '0' },
+            env: {
+              ...env,
+              VITEST_MAX_WORKERS: '1',
+              KIT_SKIP_FIRST: skipFirst ? '1' : '0',
+              KIT_REVERSE: reverse ? '1' : '0',
+            },
             encoding: 'utf8',
           },
         )
-      const good = invoke(true)
+      const good = invoke()
       assert.equal(good.status, 0, `${good.stdout}\n${good.stderr}`)
       const workers = readFileSync(join(app, 'worker-log'), 'utf8').trim().split('\n')
       assert.equal(workers.length, 2)
       assert.equal(workers[0], workers[1], 'both files must reuse the same worker')
       rmSync(join(app, 'worker-log'))
-      const hooks = invoke()
+      const hooks = invoke(false, true)
       assert.equal(hooks.status, 0, `${hooks.stdout}\n${hooks.stderr}`)
       const hookWorkers = readFileSync(join(app, 'worker-log'), 'utf8').trim().split('\n')
       assert.equal(hookWorkers.length, 2)
       assert.equal(hookWorkers[0], hookWorkers[1])
+      rmSync(join(app, 'worker-log'))
+      const skipped = invoke(true)
+      assert.equal(skipped.status, 0, `${skipped.stdout}\n${skipped.stderr}`)
       rmSync(join(app, 'worker-log'))
       put(
         fixture,
@@ -269,11 +266,28 @@ test.skipIf(first && process.env.KIT_SKIP_FIRST === '1')('${file}', () => { expe
 export default defineConfig({ test: { projects: [{ extends: false, test: { name: 'independent', root: process.cwd(), maxWorkers: 1, setupFiles: ['./original.ts'], unstubEnvs: false, unstubGlobals: false } }], coverage: { provider: 'v8', include: ['src/value.ts'], reportsDirectory: '../../coverage/acme-api', reporter: ['json-summary'], thresholds: { lines: 1 } } } })`,
       )
       const independent = invoke()
-      assert.equal(independent.status, 0, `${independent.stdout}\n${independent.stderr}`)
-      const independentWorkers = readFileSync(join(app, 'worker-log'), 'utf8').trim().split('\n')
-      assert.equal(independentWorkers.length, 2)
-      assert.equal(independentWorkers[0], independentWorkers[1])
-      rmSync(join(app, 'worker-log'))
+      assert.notEqual(independent.status, 0)
+      assert.match(independent.stderr, /apps\/acme-api:.*projects/)
+      for (const [field, value] of [
+        ['pool', "'vmThreads'"],
+        ['pool', "'vmForks'"],
+        ['sequence.shuffle', 'true'],
+        ['sequence.shuffle', '{ files: true, tests: false }'],
+        ['sequence.seed', '123'],
+        ['sequence.sequencer', 'class Custom {}'],
+      ]) {
+        const option = field.startsWith('sequence.')
+          ? `sequence: { ${field.slice(9)}: ${value} }`
+          : `${field}: ${value}`
+        put(
+          fixture,
+          'apps/acme-api/vitest.config.ts',
+          `import { defineConfig } from 'vitest/config'\nexport default defineConfig({ test: { ${option} } })`,
+        )
+        const refused = invoke()
+        assert.notEqual(refused.status, 0, field)
+        assert.match(refused.stderr, new RegExp(`apps/acme-api:.*${field.replace('.', '\\.')}`))
+      }
       put(fixture, 'apps/acme-api/vitest.config.ts', baseConfig)
       for (const script of [
         'scripts/kit/root-gate-coverage-floors.ts',

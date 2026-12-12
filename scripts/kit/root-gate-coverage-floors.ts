@@ -32,18 +32,21 @@ rmSync(summaryPath, { force: true })
 // Root owns the operation: an App config may configure the run, but cannot turn
 // it into report replay, tag listing, cache clearing, or standalone mode.
 const { filter, options } = parseCLI(['vitest', 'run', '--coverage', ...args])
-if (sharedSeed !== undefined) applySharedOptions(options, sharedSeed)
+if (sharedSeed !== undefined) applySharedOptions(options)
 const replay: string | undefined = options.mergeReports
 options.watch = false
 // Match native Vitest CLI startup before resolving the App's config.
 process.env.TEST = 'true'
 process.env.VITEST = 'true'
 process.env.NODE_ENV ??= 'test'
-const vitest = await createVitest(options, sharedSeed === undefined ? {} : sharedViteOverrides())
+const vitest = await createVitest(
+  options,
+  sharedSeed === undefined ? {} : sharedViteOverrides(workspace, sharedSeed),
+)
 try {
   if (sharedSeed !== undefined) {
-    configureSharedProjects(vitest.projects, workspace)
-    configureSharedSequencer(vitest)
+    configureSharedProjects(vitest.projects, workspace, vitest.getRootProject(), sharedSeed)
+    configureSharedSequencer(vitest, workspace)
   }
   if (replay) await vitest.mergeReports(replay)
   else await vitest.start(filter)

@@ -556,20 +556,20 @@ Product Apps outside Kit prefixes need `typecheck`, `test:coverage`, a
 `makeCoverage` config named for the App directory with a positive measured global floor,
 and a tier in `config/product/coverage-order.txt`.
 
-Opt a Node Product App into shared coverage via `apps/<name> shared` in
-`config/product/coverage-isolation.txt` (one per line; `#` comments allowed). Kit rejects
-malformed, duplicate, unknown, non-Product or non-bar Apps, unknown modes, non-Node environments
-and custom Vitest runners. Remove the declaration or the custom runner to proceed. Local and CI
-parts shuffle with a logged seed, unstub environments and globals, and append timer cleanup;
-partitioning is independent. Products own module, direct `process.env` and raw global state;
-`vi.mock` stays file-scoped. Removing the entry restores isolation.
+Declare `apps/<name> shared` in `config/product/coverage-isolation.txt` (one per line; `#` comments).
+Only coverage-bar Product Apps may be named once. Kit rejects malformed lines, unknown Apps/modes,
+non-Node environments, child projects, pools other than `forks`/`threads`, custom runners and
+Product-set `sequence.shuffle`, `sequence.seed` or `sequence.sequencer`. Remove the declaration
+or incompatible config. Kit shuffles files with a logged seed and restores stubs and
+timer globals. Products own module, direct `process.env` and raw global state. `vi.mock` remains
+file-scoped; remove the declaration to restore isolation. Partitions are independent.
 [ADR-0023 D11](./architecture/adr/0023-ci-coverage-partitions.md#d11--explicit-shared-isolation-for-a-product-app).
 
-Unpartitioned Apps and Packages share ~90 s estimated groups (30 s per unmeasured
-Product App); each has its own receipt. Optional `config/product/coverage-partitions.txt`
-declarations keep floors and the App's declared isolation ([ADR-0023](./architecture/adr/0023-ci-coverage-partitions.md)).
+Unpartitioned Apps and Packages share ~90 s estimated groups (30 s per unmeasured Product App);
+each has its own receipt. Partitions preserve floors and isolation
+([ADR-0023](./architecture/adr/0023-ci-coverage-partitions.md)).
 
-Root validates the full bar. Ready PRs may narrow coverage to Product workspaces
+Root validates the full bar except on ready PRs, which may narrow coverage to Product workspaces
 ([ADR-0024](./architecture/adr/0024-root-single-quality-gate.md) D4).
 Kit pushes, dispatch and local runs keep the full bar. Product pushes to `main` or
 `staging` prove Core only, not coverage or Tooling for that SHA. Declared Product

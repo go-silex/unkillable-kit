@@ -7,6 +7,26 @@ const fromApp = createRequire(join(process.cwd(), 'package.json'))
 const vitestUrl = pathToFileURL(join(dirname(fromApp.resolve('vitest/node')), 'index.js')).href
 const { TestRunner, vi } = await import(/* @vite-ignore */ vitestUrl)
 
+// Capture once per worker before any Product setup or test can stub a clock.
+const timers = {
+  setTimeout: globalThis.setTimeout,
+  clearTimeout: globalThis.clearTimeout,
+  setInterval: globalThis.setInterval,
+  clearInterval: globalThis.clearInterval,
+  setImmediate: globalThis.setImmediate,
+  clearImmediate: globalThis.clearImmediate,
+  queueMicrotask: globalThis.queueMicrotask,
+  Date: globalThis.Date,
+  Intl: globalThis.Intl,
+  temporalPresent: 'Temporal' in globalThis,
+  Temporal: Reflect.get(globalThis, 'Temporal'),
+  performance: globalThis.performance,
+  performanceNow: Object.getOwnPropertyDescriptor(globalThis.performance, 'now'),
+  nextTick: process.nextTick,
+  hrtime: process.hrtime,
+  hrtimeBigint: process.hrtime.bigint,
+}
+
 export default class SharedCoverageRunner extends TestRunner {
   constructor(config: unknown) {
     super(config)
@@ -21,6 +41,24 @@ export default class SharedCoverageRunner extends TestRunner {
       vi.unstubAllEnvs()
       vi.unstubAllGlobals()
       vi.useRealTimers()
+      globalThis.setTimeout = timers.setTimeout
+      globalThis.clearTimeout = timers.clearTimeout
+      globalThis.setInterval = timers.setInterval
+      globalThis.clearInterval = timers.clearInterval
+      globalThis.setImmediate = timers.setImmediate
+      globalThis.clearImmediate = timers.clearImmediate
+      globalThis.queueMicrotask = timers.queueMicrotask
+      globalThis.Date = timers.Date
+      globalThis.Intl = timers.Intl
+      if (timers.temporalPresent) Reflect.set(globalThis, 'Temporal', timers.Temporal)
+      else Reflect.deleteProperty(globalThis, 'Temporal')
+      globalThis.performance = timers.performance
+      if (timers.performanceNow)
+        Object.defineProperty(globalThis.performance, 'now', timers.performanceNow)
+      else Reflect.deleteProperty(globalThis.performance, 'now')
+      process.nextTick = timers.nextTick
+      process.hrtime = timers.hrtime
+      process.hrtime.bigint = timers.hrtimeBigint
     }
   }
 }

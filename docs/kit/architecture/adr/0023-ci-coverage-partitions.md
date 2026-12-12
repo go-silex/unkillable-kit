@@ -172,10 +172,13 @@ A Product may declare `apps/<name> shared` in `config/product/coverage-isolation
 one App per line with optional `#` comments. The declaration is independent of partitions.
 Only a discovered Product App in the Coverage bar is eligible; duplicates, malformed lines,
 unknown modes, stale Apps and Kit Apps fail. A declared App must resolve to Vitest's `node`
-environment at execution. An App configuration alone is not a declaration.
+environment at execution, with one root project and a `forks` or `threads` pool. Custom runners
+and Product-set `sequence.shuffle`, `sequence.seed` or `sequence.sequencer` are refused.
+An App configuration alone is not a declaration.
 
 The Kit applies `isolate: false`, file-only shuffle, and a file-exit runner that restores
-environment and global stubs and real timers. It appends the Kit file to App setup files.
+environment and global stubs and the worker's original timer and clock globals, in either stub
+order. It appends the Kit file to App setup files.
 In CI the seed derives from run, attempt and part index; locally it is random unless the
 logged `COVERAGE_SHARED_SEED` replay command supplies one. Replay fixes the file order, not
 parallel file-to-worker assignment. A part records its mode and seed;
