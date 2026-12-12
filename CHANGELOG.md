@@ -4,6 +4,11 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+### Telemetry
+
+- Codex response-completed logs retain input, output and cached token counts in the existing
+  typed columns without storing the alternate attributes (go-silex/unkillable-kit#675).
+
 ## unkillable-kit/v0.34.0 — 2026-12-11
 
 ### Auth

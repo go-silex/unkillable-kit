@@ -158,6 +158,8 @@ function toEventRow(
   const resAttrs = resource.attrs
   const toolParams = extractToolParams(recAttrs)
   const eventName = resolveEventName(rec, recAttrs, options.captureContent)
+  const codexCompleted =
+    eventName === 'codex.sse_event' && recAttrs['event.kind'] === 'response.completed'
 
   return {
     id: `ev_${crypto.randomUUID()}`,
@@ -197,9 +199,15 @@ function toEventRow(
     decision: firstString([recAttrs], ['decision'], 64),
     durationMs: asNumber(recAttrs.duration_ms ?? recAttrs['duration.ms'], 0, MAX_DURATION_MS),
     costUsd: asNumber(recAttrs.cost_usd ?? recAttrs['cost.usd'], 0, MAX_COST_USD),
-    inputTokens: asTokenCount(recAttrs.input_tokens),
-    outputTokens: asTokenCount(recAttrs.output_tokens),
-    cacheReadTokens: asTokenCount(recAttrs.cache_read_tokens),
+    inputTokens:
+      asTokenCount(recAttrs.input_tokens) ??
+      (codexCompleted ? asTokenCount(recAttrs.input_token_count) : null),
+    outputTokens:
+      asTokenCount(recAttrs.output_tokens) ??
+      (codexCompleted ? asTokenCount(recAttrs.output_token_count) : null),
+    cacheReadTokens:
+      asTokenCount(recAttrs.cache_read_tokens) ??
+      (codexCompleted ? asTokenCount(recAttrs.cached_token_count) : null),
     cacheCreationTokens: asTokenCount(recAttrs.cache_creation_tokens),
     errorType: firstString([recAttrs], ['error_type', 'error.type'], 256),
     errorMessage: firstString([recAttrs], ['error', 'error.message', 'error_message'], 2048),
