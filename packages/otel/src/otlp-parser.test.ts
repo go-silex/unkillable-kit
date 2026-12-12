@@ -98,6 +98,104 @@ describe('OTLP/HTTP JSON log parser', () => {
     expect(second?.costUsd).toBeCloseTo(0.042)
   })
 
+  it('normalizes only completed Codex token aliases, without persisting them', () => {
+    const aliases = [
+      str('input_token_count', '123'),
+      str('output_token_count', '45'),
+      { key: 'cached_token_count', value: { intValue: '67' } },
+    ]
+    const completed = [
+      str('event.name', 'codex.sse_event'),
+      str('event.kind', 'response.completed'),
+    ]
+    const payload = logsRequest([
+      { attributes: [...completed, ...aliases] },
+      {
+        attributes: [
+          ...completed,
+          ...aliases,
+          { key: 'input_tokens', value: { intValue: '0' } },
+          { key: 'output_tokens', value: { intValue: '8' } },
+          { key: 'cache_read_tokens', value: { intValue: '9' } },
+        ],
+      },
+      {
+        attributes: [
+          ...completed,
+          str('input_tokens', 'invalid'),
+          str('input_token_count', '22'),
+          str('output_token_count', '-1'),
+          str('cached_token_count', '2.5'),
+        ],
+      },
+      {
+        attributes: [
+          ...completed,
+          str('input_token_count', '1000000000001'),
+          str('output_token_count', 'not-a-number'),
+          str('cached_token_count', 'token=synthetic-secret'),
+        ],
+      },
+      {
+        attributes: [
+          ...completed,
+          str('input_token_count', '1000000000000.00001'),
+          str('output_token_count', '1e3'),
+          str('cached_token_count', '0x10'),
+        ],
+      },
+      {
+        attributes: [
+          ...completed,
+          { key: 'input_token_count', value: { intValue: `${' '.repeat(70)}1.5` } },
+          str('output_token_count', '12\0'),
+          str('cached_token_count', `${' '.repeat(2050)}25`),
+        ],
+      },
+      {
+        attributes: [
+          str('event.name', 'codex.sse_event'),
+          str('event.kind', 'response.created'),
+          ...aliases,
+        ],
+      },
+      {
+        attributes: [
+          str('event.name', 'codex.api_request'),
+          str('event.kind', 'response.completed'),
+          ...aliases,
+        ],
+      },
+      { attributes: completed },
+    ])
+
+    for (const captureContent of [false, true]) {
+      const { events } = parseOtlpLogsRequest(payload, { ...base, captureContent })
+      expect(
+        events.map(({ inputTokens, outputTokens, cacheReadTokens }) => [
+          inputTokens,
+          outputTokens,
+          cacheReadTokens,
+        ]),
+      ).toEqual([
+        [123, 45, 67],
+        [0, 8, 9],
+        [22, null, null],
+        [null, null, null],
+        [null, null, null],
+        [null, null, 25],
+        [null, null, null],
+        [null, null, null],
+        [null, null, null],
+      ])
+      for (const event of events) {
+        expect(event.attributesJson).not.toMatch(
+          /input_token_count|output_token_count|cached_token_count|synthetic-secret/,
+        )
+      }
+    }
+  })
+
   it('ignores tracing source locations without overriding explicit event names', () => {
     const tracingDefault = 'event otel/src/events/session_telemetry.rs:368'
     const payload = logsRequest([

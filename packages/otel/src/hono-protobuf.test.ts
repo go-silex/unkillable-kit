@@ -1,15 +1,24 @@
 import { gzipSync } from 'node:zlib'
 import { describe, expect, it } from 'vitest'
 import { createOtelIngestApp } from './hono'
-import { createOtelTestDb, ORG_A } from './otel.fixture'
+import { createOtelTestDb, logsRequest, ORG_A, str } from './otel.fixture'
 import { logsJson, metricsJson, otlpProtobufBytes } from './otlp-protobuf.fixture'
-import { createOtelIngestKey, listOtelEvents, listOtelIngestKeys, listOtelMetrics } from './repos'
+import {
+  createOtelIngestKey,
+  listOtelEvents,
+  listOtelIngestKeys,
+  listOtelMetrics,
+  upsertOtelOrgSettings,
+} from './repos'
 
 const T0 = Date.UTC(2026, 11, 11, 14, 0, 0)
 type Signal = 'logs' | 'metrics'
 
-async function createTestEnv(maxBatchRecords = 500, maxBodyBytes = 2048) {
+async function createTestEnv(maxBatchRecords = 500, maxBodyBytes = 2048, captureContent = false) {
   const d1 = await createOtelTestDb()
+  if (captureContent) {
+    await upsertOtelOrgSettings(d1, { orgId: ORG_A, captureContent, nowMs: T0 })
+  }
   const app = createOtelIngestApp({ getDb: () => d1, maxBodyBytes, maxBatchRecords, now: () => T0 })
   const created = await createOtelIngestKey(d1, { orgId: ORG_A, name: 'k1', nowMs: T0 })
   const post = (signal: Signal, body: BodyInit, extra: Record<string, string> = {}) =>
@@ -80,6 +89,114 @@ function tooDeep(): Uint8Array<ArrayBuffer> {
 const invalidUtf8 = field(1, field(2, field(1, field(1, Uint8Array.of(0xff)))))
 
 describe('OTLP protobuf HTTP ingest', () => {
+  it('persists equivalent Codex counts and privacy over JSON and protobuf HTTP', async () => {
+    const cases = [
+      {
+        attrs: [
+          ['event.name', 'codex.sse_event'],
+          ['event.kind', 'response.completed'],
+          ['input_token_count', '123'],
+          ['output_token_count', '45'],
+          ['cached_token_count', '67'],
+        ],
+        expected: { inputTokens: 123, outputTokens: 45, cacheReadTokens: 67 },
+      },
+      {
+        attrs: [
+          ['event.name', 'codex.sse_event'],
+          ['event.kind', 'response.completed'],
+          ['input_tokens', '0'],
+          ['input_token_count', '123'],
+          ['output_token_count', '-1'],
+          ['cached_token_count', 'token=synthetic-secret'],
+        ],
+        expected: { inputTokens: 0, outputTokens: null, cacheReadTokens: null },
+      },
+      {
+        attrs: [
+          ['event.name', 'codex.sse_event'],
+          ['event.kind', 'response.completed'],
+          ['input_token_count', '1000000000000.00001'],
+          ['output_token_count', '1e3'],
+          ['cached_token_count', '0x10'],
+        ],
+        expected: { inputTokens: null, outputTokens: null, cacheReadTokens: null },
+      },
+      {
+        attrs: [
+          ['event.name', 'codex.sse_event'],
+          ['event.kind', 'response.completed'],
+          ['input_token_count', '1000000000000'],
+          ['output_token_count', '00045'],
+          ['cached_token_count', '0'],
+        ],
+        expected: { inputTokens: 1000000000000, outputTokens: 45, cacheReadTokens: 0 },
+      },
+      {
+        attrs: [
+          ['event.name', 'codex.sse_event'],
+          ['event.kind', 'response.completed'],
+          ['input_token_count', `${' '.repeat(2035)}1000000000000.00001`],
+          ['output_token_count', '12\0'],
+          ['cached_token_count', '4'],
+          ['cached_token_count', '5\0'],
+        ],
+        expected: { inputTokens: null, outputTokens: null, cacheReadTokens: null },
+      },
+      {
+        attrs: [
+          ['event.name', 'codex.sse_event'],
+          ['event.kind', 'response.completed'],
+          ['input_token_count', `${' '.repeat(2050)}25`],
+          ['output_token_count', '1\0'],
+          ['output_token_count', '7'],
+          ['cached_token_count', ' 9 '],
+        ],
+        expected: { inputTokens: 25, outputTokens: 7, cacheReadTokens: 9 },
+      },
+      {
+        attrs: [
+          ['event.name', 'codex.sse_event'],
+          ['event.kind', 'response.created'],
+          ['input_token_count', '123'],
+        ],
+        expected: { inputTokens: null, outputTokens: null, cacheReadTokens: null },
+      },
+    ] as const
+    const encoder = new TextEncoder()
+    for (const captureContent of [false, true]) {
+      for (const { attrs, expected } of cases) {
+        const protoAttrs = attrs.map(([key, value]) =>
+          field(
+            6,
+            concat(field(1, encoder.encode(key)), field(2, field(1, encoder.encode(value)))),
+          ),
+        )
+        const request = field(1, field(2, field(2, concat(...protoAttrs))))
+        const proto = await createTestEnv(500, 8192, captureContent)
+        const json = await createTestEnv(500, 8192, captureContent)
+        expect((await proto.post('logs', request)).status).toBe(200)
+        expect(
+          (
+            await json.post(
+              'logs',
+              JSON.stringify(
+                logsRequest([{ attributes: attrs.map(([key, value]) => str(key, value)) }]),
+              ),
+              { 'content-type': 'application/json' },
+            )
+          ).status,
+        ).toBe(200)
+        const actual = await proto.rows('logs')
+        expect(actual).toMatchObject([expected])
+        expect(normalized(actual)).toEqual(normalized(await json.rows('logs')))
+        expect(JSON.stringify(actual)).not.toMatch(
+          /input_token_count|output_token_count|cached_token_count|synthetic-secret/,
+        )
+      }
+    }
+  })
+
   it('uses the last known oneof case when singular messages merge and skips an unknown group', async () => {
     const env = await createTestEnv()
     const utf8 = new TextEncoder()

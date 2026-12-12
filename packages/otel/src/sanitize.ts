@@ -207,6 +207,7 @@ export function decodeOtlpAttributes(
   items: readonly OtlpKeyValueInput[] | null | undefined,
   maxStringChars = DEFAULT_MAX_STRING_CHARS,
   depth = 0,
+  onAttribute?: (item: OtlpKeyValueInput) => void,
 ): Record<string, unknown> {
   const out: Record<string, unknown> = {}
   if (!items) return out
@@ -214,6 +215,7 @@ export function decodeOtlpAttributes(
   for (const item of items) {
     if (count >= MAX_OBJECT_KEYS) break
     if (typeof item.key === 'string' && item.key.length > 0) {
+      onAttribute?.(item)
       out[item.key] = unwrapOtlpAnyValue(item.value, maxStringChars, depth)
       count += 1
     }
