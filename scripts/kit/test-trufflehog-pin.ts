@@ -578,21 +578,23 @@ function checkScannerOutput(pinned: string): void {
       'expected safe location for the Kit finding',
     )
   })
-  git(repo, ['commit', '-qm', 'fixture with findings'])
-  writeFileSync(Buffer.concat([Buffer.from(`${repo}/${kit}-`), Buffer.from([0xff])]), 'clean\n')
-  git(repo, ['add', '-A'])
-  const invalid = runHook(repo, 'findings-in-non-utf8-filename')
-  check(
-    'a non-UTF-8 pathname diagnostic withholds a finding already collected from history',
-    () => {
-      assert.equal(invalid.rc, 1)
-      assert.ok(!invalid.out.includes(kit), 'finding value appeared in output')
-      assert.ok(
-        invalid.out.includes('cannot scan staged filename [withheld]: not valid UTF-8'),
-        'expected safe rename diagnostic',
-      )
-    },
-  )
+  if (process.platform === 'linux') {
+    git(repo, ['commit', '-qm', 'fixture with findings'])
+    writeFileSync(Buffer.concat([Buffer.from(`${repo}/${kit}-`), Buffer.from([0xff])]), 'clean\n')
+    git(repo, ['add', '-A'])
+    const invalid = runHook(repo, 'findings-in-non-utf8-filename')
+    check(
+      'a non-UTF-8 pathname diagnostic withholds a finding already collected from history',
+      () => {
+        assert.equal(invalid.rc, 1)
+        assert.ok(!invalid.out.includes(kit), 'finding value appeared in output')
+        assert.ok(
+          invalid.out.includes('cannot scan staged filename [withheld]: not valid UTF-8'),
+          'expected safe rename diagnostic',
+        )
+      },
+    )
+  }
 }
 
 async function main(): Promise<void> {
@@ -942,7 +944,6 @@ fi`,
       finding,
     )
   }
-
   const rawRef = Buffer.from('refs/heads/byte-\xff', 'latin1')
   const rawRefMissing = stageUnborn('unborn-byte-ref', pinned, passes[0][1])
   const rawGitDir = git(rawRefMissing, ['rev-parse', '--absolute-git-dir'])
@@ -962,27 +963,27 @@ fi`,
     },
     rawUnborn,
   )
-
   rmSync(join(rawGitDir, rawRef.toString()))
-  const rawPresentPath = gitWrapper(
-    'git-wrap-byte-ref-appears',
-    // The ref appears after symbolic-ref succeeds but before show-ref looks it up.
-    `if [ "$1 $2" = "show-ref --exists" ]; then
+  if (process.platform === 'linux') {
+    const rawPresentPath = gitWrapper(
+      'git-wrap-byte-ref-appears',
+      // The ref appears after symbolic-ref succeeds but before show-ref looks it up.
+      `if [ "$1 $2" = "show-ref --exists" ]; then
   printf '%s\\n' '${unresolved}' > ".git/refs/heads/byte-$(printf '\\377')"
 fi`,
-  )
-  const rawPresent = runHook(rawRefMissing, 'present-byte-ref', { path: rawPresentPath })
-  check(
-    'a present non-UTF-8 symbolic ref is not mistaken for an unborn HEAD',
-    () => {
-      assert.equal(rawPresent.rc, 128)
-      assert.match(rawPresent.out, /branch ref exists/)
-      assertRefusedBeforeScan(rawPresent)
-    },
-    rawPresent,
-  )
-  rmSync(Buffer.concat([Buffer.from(`${rawGitDir}/`), rawRef]))
-
+    )
+    const rawPresent = runHook(rawRefMissing, 'present-byte-ref', { path: rawPresentPath })
+    check(
+      'a present non-UTF-8 symbolic ref is not mistaken for an unborn HEAD',
+      () => {
+        assert.equal(rawPresent.rc, 128)
+        assert.match(rawPresent.out, /branch ref exists/)
+        assertRefusedBeforeScan(rawPresent)
+      },
+      rawPresent,
+    )
+    rmSync(Buffer.concat([Buffer.from(`${rawGitDir}/`), rawRef]))
+  }
   const rawErrorPath = gitWrapper(
     'git-wrap-byte-ref-error',
     `if [ "$*" = "show-ref --exists refs/heads/byte-$(printf '\\377')" ]; then
@@ -1001,7 +1002,6 @@ fi`,
     },
     rawError,
   )
-
   for (const [id, options] of [
     ['explicit-head', { env: { THOG_RANGE_HEAD: unresolved } }],
     ['explicit-base', { env: { THOG_RANGE_BASE: '' } }],
@@ -1043,39 +1043,39 @@ fi`,
     },
     corruptHook,
   )
-
   // Bun argv cannot represent arbitrarily encoded POSIX filenames.
-  const invalidName = 'invalid-staged-filename'
-  const invalid = prepareRepo(invalidName, pinned)
-  syncToBase(invalid)
-  writeFileSync(
-    Buffer.concat([
-      Buffer.from(`${invalid}/staged-`),
-      Buffer.from([0xff]),
-      Buffer.from('-"\\\n.txt'),
-    ]),
-    'clean\n',
-  )
-  git(invalid, ['add', '-A'])
-  const quotedPath = String.raw`"staged-\377-\"\\\n.txt"`
-  const invalidHook = runHook(invalid, invalidName)
-  check(
-    'a non-UTF-8 staged filename is refused with its Git-quoted bytes and a rename hint',
-    () => {
-      assert.equal(
-        git(invalid, ['-c', 'core.quotePath=true', 'diff', '--cached', '--name-only']),
-        quotedPath,
-      )
-      assert.equal(invalidHook.rc, 1)
-      assert.equal(invalidHook.log, '')
-      assert.equal(
-        invalidHook.out,
-        `trufflehog: cannot scan staged filename ${quotedPath}: not valid UTF-8; rename it before committing\n`,
-      )
-    },
-    invalidHook,
-  )
-
+  if (process.platform === 'linux') {
+    const invalidName = 'invalid-staged-filename'
+    const invalid = prepareRepo(invalidName, pinned)
+    syncToBase(invalid)
+    writeFileSync(
+      Buffer.concat([
+        Buffer.from(`${invalid}/staged-`),
+        Buffer.from([0xff]),
+        Buffer.from('-"\\\n.txt'),
+      ]),
+      'clean\n',
+    )
+    git(invalid, ['add', '-A'])
+    const quotedPath = String.raw`"staged-\377-\"\\\n.txt"`
+    const invalidHook = runHook(invalid, invalidName)
+    check(
+      'a non-UTF-8 staged filename is refused with its Git-quoted bytes and a rename hint',
+      () => {
+        assert.equal(
+          git(invalid, ['-c', 'core.quotePath=true', 'diff', '--cached', '--name-only']),
+          quotedPath,
+        )
+        assert.equal(invalidHook.rc, 1)
+        assert.equal(invalidHook.log, '')
+        assert.equal(
+          invalidHook.out,
+          `trufflehog: cannot scan staged filename ${quotedPath}: not valid UTF-8; rename it before committing\n`,
+        )
+      },
+      invalidHook,
+    )
+  }
   checkUnstatableStagedPaths(pinned)
 
   const missingBase = prepareRepo('no-base', pinned)

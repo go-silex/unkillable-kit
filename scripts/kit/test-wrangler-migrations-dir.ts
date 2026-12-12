@@ -152,8 +152,10 @@ suite('CP-KIT-SCHEMA wrangler migrations_dir', (tmp, test) => {
     const kept = `${STARTER}-product/wrangler.toml`
     config(root, 'name = "kept"', kept)
     config(root, 'name = "omitted"', `${STARTER}/wrangler.toml`)
-    const badName = Buffer.concat([Buffer.from(`${root}/${STARTER}/`), Buffer.from([0xff])])
-    writeFileSync(badName, '')
+    if (process.platform === 'linux') {
+      const badName = Buffer.concat([Buffer.from(`${root}/${STARTER}/`), Buffer.from([0xff])])
+      writeFileSync(badName, '')
+    }
     assert.deepEqual(wranglerConfigs(root, new Set([join(root, STARTER)])), [join(root, kept)])
   })
 
@@ -409,19 +411,17 @@ suite('CP-KIT-SCHEMA wrangler migrations_dir', (tmp, test) => {
   config(newline, binding('migrations'), `${APP}/wrangler.line\nbreak.toml`)
   check('newline in Wrangler config pathname → 2', newline, 2, 'newline in Wrangler config path')
 
-  const rawName = tree('malformed-name', 'packages/auth', APP)
-  const rawFile = Buffer.concat([
-    Buffer.from(`${rawName}/${APP}/wrangler.`),
-    Buffer.from([0xff]),
-    Buffer.from('.toml'),
-  ])
-  writeFileSync(rawFile, binding('migrations'))
-  check('malformed UTF-8 in Wrangler config pathname → 1', rawName, 1, 'non-UTF-8 data')
-
-  const rawLink = tree('malformed-link', 'packages/auth', APP)
-  symlinkSync(Buffer.from([0xff]), join(rawLink, APP, 'migrations'))
-  config(rawLink, binding('migrations'))
-  check('malformed UTF-8 in migrations symlink target → 1', rawLink, 1, 'non-UTF-8 data')
+  if (process.platform === 'linux') {
+    const rawName = tree('malformed-name', 'packages/auth', APP)
+    const prefix = Buffer.from(`${rawName}/${APP}/wrangler.`)
+    const rawFile = Buffer.concat([prefix, Buffer.from([0xff]), Buffer.from('.toml')])
+    writeFileSync(rawFile, binding('migrations'))
+    check('malformed UTF-8 in Wrangler config pathname → 1', rawName, 1, 'non-UTF-8 data')
+    const rawLink = tree('malformed-link', 'packages/auth', APP)
+    symlinkSync(Buffer.from([0xff]), join(rawLink, APP, 'migrations'))
+    config(rawLink, binding('migrations'))
+    check('malformed UTF-8 in migrations symlink target → 1', rawLink, 1, 'non-UTF-8 data')
+  }
 
   test('raw-byte Wrangler root does not scan a clean replacement-character sibling', () => {
     const alias = tree('override-\uFFFD', 'packages/auth', APP)

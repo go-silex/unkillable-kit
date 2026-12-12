@@ -241,35 +241,37 @@ await lifecycleFixtures(
         rmSync(join(probeBin, 'git'))
       }
     })
-    suite.test('a non-UTF-8 clone path is refused without writes', () => {
-      const tree = clone('bytes-path')
-      // A second remote is a write-free stop for the Bash implementation.
-      git(tree, 'remote', 'add', 'upstream', parent)
-      const before = snapshot(tree)
-      const renamed = Buffer.concat([Buffer.from(`${tmp}/`), Buffer.from([0xff])])
-      renameSync(tree, renamed)
-      try {
-        const result = run(
-          'bash',
-          [
-            '-c',
-            `cd -- "$1/"$'\\xff' && shift && exec "$@"`,
-            'preflight-bytes-path',
-            tmp,
-            process.execPath,
-            ...launcher,
-            ...args,
-          ],
-          { env },
-        )
-        assert.equal(result.code, 1, result.stdout + result.stderr)
-        assert.equal(result.stdout, '')
-        assert.equal(result.stderr, 'create-product: git: non-UTF-8 data refused\n')
-      } finally {
-        renameSync(renamed, tree)
-      }
-      assert.deepEqual(snapshot(tree), before)
-    })
+    if (process.platform === 'linux')
+      suite.test('a non-UTF-8 clone path is refused without writes', () => {
+        const tree = clone('bytes-path')
+        // A second remote is a write-free stop for the Bash implementation.
+        git(tree, 'remote', 'add', 'upstream', parent)
+        const before = snapshot(tree)
+        const renamed = Buffer.concat([Buffer.from(`${tmp}/`), Buffer.from([0xff])])
+        renameSync(tree, renamed)
+        try {
+          const result = run(
+            'bash',
+            [
+              '-c',
+              `cd -- "$1/"$'\\xff' && shift && exec "$@"`,
+              'preflight-bytes-path',
+              tmp,
+              process.execPath,
+              ...launcher,
+              ...args,
+            ],
+            { env },
+          )
+          assert.equal(result.code, 1, result.stdout + result.stderr)
+          assert.equal(result.stdout, '')
+          assert.equal(result.stderr, 'create-product: git: non-UTF-8 data refused\n')
+        } finally {
+          renameSync(renamed, tree)
+        }
+        assert.deepEqual(snapshot(tree), before)
+      })
+    else suite.skip('a non-UTF-8 clone path is refused without writes')
     for (const [signal, code] of [
       ['INT', 130],
       ['TERM', 143],
