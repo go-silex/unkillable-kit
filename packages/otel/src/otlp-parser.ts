@@ -17,6 +17,7 @@ import {
 import {
   boundStoredText,
   decodeOtlpAttributes,
+  type OtlpAnyValueInput,
   type OtlpKeyValueInput,
   sanitizeAttributes,
 } from './sanitize'
@@ -148,10 +149,19 @@ function resolveBodyText(rec: OtlpLogRecord, eventName: string, captureContent: 
   return boundStoredText(raw, MAX_BODY_TEXT_CHARS)
 }
 
-/** Codex string counters are decimal integers, not lossy numeric expressions. */
-function asCodexTokenCount(value: unknown): number | null {
-  if (typeof value === 'string' && !/^\d+$/.test(value.trim())) return null
-  return asTokenCount(value)
+/** Read Codex counters from the unmodified wire value, before bounded attribute decoding. */
+function asCodexTokenCount(value: OtlpAnyValueInput | null | undefined): number | null {
+  if (!value) return null
+  const raw =
+    typeof value.stringValue === 'string'
+      ? value.stringValue
+      : typeof value.boolValue === 'boolean'
+        ? value.boolValue
+        : typeof value.doubleValue === 'number'
+          ? value.doubleValue
+          : value.intValue
+  if (typeof raw === 'string' && !/^\s*\d+\s*$/.test(raw)) return null
+  return asTokenCount(raw)
 }
 
 function toEventRow(
@@ -160,7 +170,16 @@ function toEventRow(
   options: ParseOtlpOptions,
   limits: ParseLimits,
 ): NewOtelEventRow {
-  const recAttrs = decodeOtlpAttributes(rec.attributes, limits.maxString)
+  const codexCounts: Record<string, number | null> = {}
+  const recAttrs = decodeOtlpAttributes(rec.attributes, limits.maxString, 0, (item) => {
+    if (
+      item.key === 'input_token_count' ||
+      item.key === 'output_token_count' ||
+      item.key === 'cached_token_count'
+    ) {
+      codexCounts[item.key] = asCodexTokenCount(item.value)
+    }
+  })
   const resAttrs = resource.attrs
   const toolParams = extractToolParams(recAttrs)
   const eventName = resolveEventName(rec, recAttrs, options.captureContent)
@@ -207,13 +226,13 @@ function toEventRow(
     costUsd: asNumber(recAttrs.cost_usd ?? recAttrs['cost.usd'], 0, MAX_COST_USD),
     inputTokens:
       asTokenCount(recAttrs.input_tokens) ??
-      (codexCompleted ? asCodexTokenCount(recAttrs.input_token_count) : null),
+      (codexCompleted ? (codexCounts.input_token_count ?? null) : null),
     outputTokens:
       asTokenCount(recAttrs.output_tokens) ??
-      (codexCompleted ? asCodexTokenCount(recAttrs.output_token_count) : null),
+      (codexCompleted ? (codexCounts.output_token_count ?? null) : null),
     cacheReadTokens:
       asTokenCount(recAttrs.cache_read_tokens) ??
-      (codexCompleted ? asCodexTokenCount(recAttrs.cached_token_count) : null),
+      (codexCompleted ? (codexCounts.cached_token_count ?? null) : null),
     cacheCreationTokens: asTokenCount(recAttrs.cache_creation_tokens),
     errorType: firstString([recAttrs], ['error_type', 'error.type'], 256),
     errorMessage: firstString([recAttrs], ['error', 'error.message', 'error_message'], 2048),

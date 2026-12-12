@@ -135,6 +135,28 @@ describe('OTLP protobuf HTTP ingest', () => {
       {
         attrs: [
           ['event.name', 'codex.sse_event'],
+          ['event.kind', 'response.completed'],
+          ['input_token_count', `${' '.repeat(2035)}1000000000000.00001`],
+          ['output_token_count', '12\0'],
+          ['cached_token_count', '4'],
+          ['cached_token_count', '5\0'],
+        ],
+        expected: { inputTokens: null, outputTokens: null, cacheReadTokens: null },
+      },
+      {
+        attrs: [
+          ['event.name', 'codex.sse_event'],
+          ['event.kind', 'response.completed'],
+          ['input_token_count', `${' '.repeat(2050)}25`],
+          ['output_token_count', '1\0'],
+          ['output_token_count', '7'],
+          ['cached_token_count', ' 9 '],
+        ],
+        expected: { inputTokens: 25, outputTokens: 7, cacheReadTokens: 9 },
+      },
+      {
+        attrs: [
+          ['event.name', 'codex.sse_event'],
           ['event.kind', 'response.created'],
           ['input_token_count', '123'],
         ],
@@ -151,8 +173,8 @@ describe('OTLP protobuf HTTP ingest', () => {
           ),
         )
         const request = field(1, field(2, field(2, concat(...protoAttrs))))
-        const proto = await createTestEnv(500, 2048, captureContent)
-        const json = await createTestEnv(500, 2048, captureContent)
+        const proto = await createTestEnv(500, 8192, captureContent)
+        const json = await createTestEnv(500, 8192, captureContent)
         expect((await proto.post('logs', request)).status).toBe(200)
         expect(
           (
