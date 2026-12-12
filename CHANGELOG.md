@@ -15,10 +15,10 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 - A Deployment can set `DISABLE_PASSWORD_AUTH = "true"` to unmount native password sign-in,
   sign-up, reset and change. Existing sessions and configured passwordless sign-in are
   unchanged. Root checks the mode declared for each enrolled Worker (go-silex/unkillable-kit#665).
-- **Product action:** None unless opting in. Declare the quoted string in the Deployment's
-  tracked Wrangler vars and spread `betterAuthOptionsFromEnv` into the enrolled factory call,
-  or pass `disablePasswordAuth: true` to a direct call. Root refuses a Worker that declares
-  the mode without passing it to the factory.
+- **Product action:** None unless opting in. Set `DISABLE_PASSWORD_AUTH = "true"` in the
+  Deployment's tracked Wrangler vars. Also spread `betterAuthOptionsFromEnv` into the enrolled
+  factory call, or set `disablePasswordAuth: true` in a direct factory call for that Deployment.
+  Root checks that the mounted password routes return 404 in the declared passwordless mode.
 
 ### Telemetry
 
@@ -27,8 +27,8 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   enabled, or `log` otherwise. Other explicit names still take precedence
   (go-silex/unkillable-kit#667).
 - **Product action:** Update exact-match `listOtelEvents` filters and alerts that use Rust
-  source-location event names. Existing rows keep their old name, so a query spanning the
-  upgrade includes both names.
+  source-location event names. Existing rows keep their old name, so query the old and new
+  names separately to span the upgrade.
 - `@kit/otel` accepts OTLP/HTTP protobuf on `/v1/logs` and `/v1/metrics`, with the same gzip,
   byte limits and privacy rules as JSON. Exporters can use `http/protobuf`
   (go-silex/unkillable-kit#668).
