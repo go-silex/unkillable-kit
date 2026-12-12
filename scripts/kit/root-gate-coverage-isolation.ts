@@ -1,5 +1,6 @@
 import { createHash, randomInt } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { isProductApp, kitAppPrefixes } from './root-gate-enrollment.ts'
 
@@ -38,14 +39,50 @@ export function sharedViteOverrides() {
 
 /** Preserve every resolved App setup file; only Node projects may opt in. */
 export function configureSharedProjects(
-  projects: { config: { environment: string; setupFiles: string[] } }[],
+  projects: {
+    config: {
+      environment: string
+      setupFiles: string[]
+      isolate?: boolean
+      unstubEnvs?: boolean
+      unstubGlobals?: boolean
+      runner?: string
+    }
+  }[],
   workspace: string,
 ): void {
   for (const project of projects) {
     if (project.config.environment !== 'node')
       throw new Error(`${workspace}: shared coverage requires the node Vitest environment`)
   }
-  for (const project of projects) project.config.setupFiles.push(SETUP)
+  for (const project of projects) {
+    project.config.isolate = false
+    project.config.unstubEnvs = true
+    project.config.unstubGlobals = true
+    project.config.runner = SETUP
+    project.config.setupFiles.push(SETUP)
+  }
+}
+
+/** Check the selected files after sharding, using Vitest's environment docblock grammar. */
+export function configureSharedSequencer<T extends { moduleId: string }>(vitest: {
+  getSequencer: () => { sort: (files: T[]) => Promise<T[]> }
+}): void {
+  const sequencer = vitest.getSequencer()
+  const sort = sequencer.sort.bind(sequencer)
+  sequencer.sort = async (files) => {
+    await Promise.all(
+      files.map(async ({ moduleId }) => {
+        const source = await readFile(moduleId, 'utf8')
+        const environment = source.match(/@(?:vitest|jest)-environment\s+([\w-]+)\b/)?.[1]
+        if (environment && environment !== 'node')
+          throw new Error(
+            `${moduleId}: shared coverage requires the node Vitest environment for every file`,
+          )
+      }),
+    )
+    return sort(files)
+  }
 }
 
 export function takeSharedSeed(args: string[]): number | undefined {

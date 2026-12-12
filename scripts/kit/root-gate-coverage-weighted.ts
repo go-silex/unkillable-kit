@@ -4,6 +4,7 @@ import { pathToFileURL } from 'node:url'
 import {
   applySharedOptions,
   configureSharedProjects,
+  configureSharedSequencer,
   sharedViteOverrides,
   takeSharedSeed,
 } from './root-gate-coverage-isolation.ts'
@@ -27,7 +28,10 @@ process.env.VITEST = 'true'
 process.env.NODE_ENV ??= 'test'
 const vitest = await createVitest(options, sharedSeed === undefined ? {} : sharedViteOverrides())
 try {
-  if (sharedSeed !== undefined) configureSharedProjects(vitest.projects, workspace)
+  if (sharedSeed !== undefined) {
+    configureSharedProjects(vitest.projects, workspace)
+    configureSharedSequencer(vitest)
+  }
   // Keep Vitest's resolved sequencer (including custom sort and shuffle), replacing only sharding.
   if (weights)
     vitest.getSequencer().shard = async (files: { moduleId: string }[]) => {

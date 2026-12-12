@@ -174,10 +174,11 @@ Only a discovered Product App in the Coverage bar is eligible; duplicates, malfo
 unknown modes, stale Apps and Kit Apps fail. A declared App must resolve to Vitest's `node`
 environment at execution. An App configuration alone is not a declaration.
 
-The Kit applies `isolate: false`, file-only shuffle, environment and global unstubbing, and
-a Kit setup file that restores real timers. It appends that file to the App's setup files.
+The Kit applies `isolate: false`, file-only shuffle, and a file-exit runner that restores
+environment and global stubs and real timers. It appends the Kit file to App setup files.
 In CI the seed derives from run, attempt and part index; locally it is random unless the
-logged `COVERAGE_SHARED_SEED` replay command supplies one. A part records its mode and seed;
+logged `COVERAGE_SHARED_SEED` replay command supplies one. Replay fixes the file order, not
+parallel file-to-worker assignment. A part records its mode and seed;
 merge verifies both against this checkout and the run identity. Discovery and inventory equality
 remain unchanged. Product owns any remaining state shared between files, especially module
 singletons, direct environment writes and raw globals; randomized order continuously exercises

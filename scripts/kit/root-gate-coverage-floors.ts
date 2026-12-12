@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url'
 import {
   applySharedOptions,
   configureSharedProjects,
+  configureSharedSequencer,
   sharedViteOverrides,
   takeSharedSeed,
 } from './root-gate-coverage-isolation.ts'
@@ -40,7 +41,10 @@ process.env.VITEST = 'true'
 process.env.NODE_ENV ??= 'test'
 const vitest = await createVitest(options, sharedSeed === undefined ? {} : sharedViteOverrides())
 try {
-  if (sharedSeed !== undefined) configureSharedProjects(vitest.projects, workspace)
+  if (sharedSeed !== undefined) {
+    configureSharedProjects(vitest.projects, workspace)
+    configureSharedSequencer(vitest)
+  }
   if (replay) await vitest.mergeReports(replay)
   else await vitest.start(filter)
   if (!process.exitCode) {

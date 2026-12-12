@@ -56,10 +56,15 @@ export function isolationTests({ test, makeTree, put, copy, check, ROOT, env }: 
       unstubGlobals: true,
       sequence: { shuffle: { files: true, tests: false }, seed: 42 },
     })
-    const projects = [{ config: { environment: 'node', setupFiles: ['product-setup.ts'] } }]
+    const projects: Parameters<typeof configureSharedProjects>[0] = [
+      { config: { environment: 'node', setupFiles: ['product-setup.ts'] } },
+    ]
     configureSharedProjects(projects, 'apps/acme-api')
     assert.equal(projects[0].config.setupFiles[0], 'product-setup.ts')
     assert.match(projects[0].config.setupFiles[1], /root-gate-coverage-shared-setup\.ts$/)
+    assert.equal(projects[0].config.isolate, false)
+    assert.equal(projects[0].config.unstubEnvs, true)
+    assert.equal(projects[0].config.unstubGlobals, true)
     assert.throws(
       () =>
         configureSharedProjects(
@@ -114,7 +119,7 @@ export function isolationTests({ test, makeTree, put, copy, check, ROOT, env }: 
       put(fixture, orderFile, 'high apps/acme-api')
       put(fixture, isolationFile, 'apps/acme-api shared')
       symlinkSync(
-        join(ROOT, 'apps/example-api/node_modules'),
+        join(ROOT, 'packages/auth/node_modules'),
         join(fixture, 'apps/acme-api/node_modules'),
       )
       const bound = {
@@ -176,33 +181,51 @@ export function isolationTests({ test, makeTree, put, copy, check, ROOT, env }: 
     test('shared execution preserves App setup and restores timers between files', () => {
       const fixture = makeTree('apps/acme-api')
       const app = join(fixture, 'apps/acme-api')
-      symlinkSync(join(ROOT, 'apps/example-api/node_modules'), join(app, 'node_modules'))
+      symlinkSync(join(ROOT, 'packages/auth/node_modules'), join(app, 'node_modules'))
       put(
         fixture,
         'apps/acme-api/package.json',
         '{"type":"module","scripts":{"test:coverage":"vitest run --coverage"}}',
       )
-      put(
-        fixture,
-        'apps/acme-api/vitest.config.ts',
-        `import { defineConfig } from 'vitest/config'
+      const baseConfig = `import { defineConfig } from 'vitest/config'
 import { BaseSequencer } from 'vitest/node'
 class WrongSequencer extends BaseSequencer { async sort() { throw new Error('unshuffled sequencer used') } }
-export default defineConfig({ test: { sequence: { sequencer: WrongSequencer, hooks: 'list' }, maxWorkers: 1, setupFiles: ['./original.ts'], coverage: { provider: 'v8', include: ['src/value.ts'], reportsDirectory: '../../coverage/acme-api', reporter: ['json-summary'], thresholds: { lines: 1 } } } })`,
+export default defineConfig({ test: { sequence: { sequencer: WrongSequencer, hooks: 'list' }, maxWorkers: 1, setupFiles: ['./original.ts'], coverage: { provider: 'v8', include: ['src/value.ts'], reportsDirectory: '../../coverage/acme-api', reporter: ['json-summary'], thresholds: { lines: 1 } } } })`
+      put(fixture, 'apps/acme-api/vitest.config.ts', baseConfig)
+      put(
+        fixture,
+        'apps/acme-api/original.ts',
+        `import { aroundAll, vi } from 'vitest'
+globalThis.productSetup = true
+aroundAll(async (run) => {
+  await run()
+  vi.stubEnv('KIT_LEAK', 'leaked')
+  vi.stubGlobal('kitLeak', 'leaked')
+  vi.useFakeTimers()
+})`,
       )
-      put(fixture, 'apps/acme-api/original.ts', 'globalThis.productSetup = true')
       put(fixture, 'apps/acme-api/src/value.ts', 'export const value = 1')
       for (const file of ['one', 'two'])
         put(
           fixture,
           `apps/acme-api/src/${file}.test.ts`,
-          `import { test, expect, vi, afterAll, beforeAll } from 'vitest'
+          `import { test, expect, vi } from 'vitest'
+import { appendFileSync, existsSync } from 'node:fs'
+import { threadId } from 'node:worker_threads'
 import { value } from './value'
-beforeAll(() => () => vi.useFakeTimers())
-afterAll(() => vi.useFakeTimers())
-test('${file}', () => { expect(globalThis.productSetup).toBe(true); expect(vi.isFakeTimers()).toBe(false); expect(value).toBe(1); vi.useFakeTimers() })`,
+expect(process.env.KIT_LEAK).toBeUndefined()
+expect(globalThis.kitLeak).toBeUndefined()
+expect(vi.isFakeTimers()).toBe(false)
+const first = !existsSync('worker-log')
+appendFileSync('worker-log', process.pid + ':' + threadId + '\\n')
+if (first && process.env.KIT_SKIP_FIRST === '1') {
+  vi.stubEnv('KIT_LEAK', 'leaked')
+  vi.stubGlobal('kitLeak', 'leaked')
+  vi.useFakeTimers()
+}
+test.skipIf(first && process.env.KIT_SKIP_FIRST === '1')('${file}', () => { expect(globalThis.productSetup).toBe(true); expect(value).toBe(1) })`,
         )
-      const invoke = () =>
+      const invoke = (skipFirst = false) =>
         spawnSync(
           'node',
           [
@@ -210,10 +233,37 @@ test('${file}', () => { expect(globalThis.productSetup).toBe(true); expect(vi.is
             'apps/acme-api',
             '--kit-shared-seed=42',
           ],
-          { cwd: app, env, encoding: 'utf8' },
+          {
+            cwd: app,
+            env: { ...env, VITEST_MAX_WORKERS: '1', KIT_SKIP_FIRST: skipFirst ? '1' : '0' },
+            encoding: 'utf8',
+          },
         )
-      const good = invoke()
+      const good = invoke(true)
       assert.equal(good.status, 0, `${good.stdout}\n${good.stderr}`)
+      const workers = readFileSync(join(app, 'worker-log'), 'utf8').trim().split('\n')
+      assert.equal(workers.length, 2)
+      assert.equal(workers[0], workers[1], 'both files must reuse the same worker')
+      rmSync(join(app, 'worker-log'))
+      const hooks = invoke()
+      assert.equal(hooks.status, 0, `${hooks.stdout}\n${hooks.stderr}`)
+      const hookWorkers = readFileSync(join(app, 'worker-log'), 'utf8').trim().split('\n')
+      assert.equal(hookWorkers.length, 2)
+      assert.equal(hookWorkers[0], hookWorkers[1])
+      rmSync(join(app, 'worker-log'))
+      put(
+        fixture,
+        'apps/acme-api/vitest.config.ts',
+        `import { defineConfig } from 'vitest/config'
+export default defineConfig({ test: { projects: [{ extends: false, test: { name: 'independent', root: process.cwd(), maxWorkers: 1, setupFiles: ['./original.ts'], unstubEnvs: false, unstubGlobals: false } }], coverage: { provider: 'v8', include: ['src/value.ts'], reportsDirectory: '../../coverage/acme-api', reporter: ['json-summary'], thresholds: { lines: 1 } } } })`,
+      )
+      const independent = invoke()
+      assert.equal(independent.status, 0, `${independent.stdout}\n${independent.stderr}`)
+      const independentWorkers = readFileSync(join(app, 'worker-log'), 'utf8').trim().split('\n')
+      assert.equal(independentWorkers.length, 2)
+      assert.equal(independentWorkers[0], independentWorkers[1])
+      rmSync(join(app, 'worker-log'))
+      put(fixture, 'apps/acme-api/vitest.config.ts', baseConfig)
       for (const script of [
         'scripts/kit/root-gate-coverage-floors.ts',
         'scripts/kit/root-gate-coverage-weighted.ts',
@@ -246,19 +296,23 @@ test('${file}', () => { expect(globalThis.productSetup).toBe(true); expect(vi.is
       }
       const raw = join(fixture, 'part-raw')
       mkdirSync(raw)
-      for (const index of [1, 2]) {
-        if (index === 2)
-          put(
-            fixture,
-            'config/product/coverage-file-weights.json',
-            '{"apps/acme-api":{"src/one.test.ts":10,"src/two.test.ts":20}}',
-          )
+      function verifyPart(index: number, expected: RegExp, other: RegExp) {
         const dir = join(raw, `coverage-raw-123-1-apps__acme-api-${index}-of-2`)
         runPart(fixture, 'apps/acme-api', index, 2, dir, bound)
         const part = JSON.parse(readFileSync(join(dir, `part-${index}-2.json`), 'utf8'))
         assert.equal(part.isolation, 'shared')
         assert.equal(part.seed, coverageIsolationSeed('123', '1', String(index)))
+        const blobText = readFileSync(join(dir, `blob-${index}-2.json`), 'utf8')
+        assert.match(blobText, expected)
+        assert.doesNotMatch(blobText, other)
       }
+      verifyPart(1, /src\/one\.test\.ts/, /src\/two\.test\.ts/)
+      put(
+        fixture,
+        'config/product/coverage-file-weights.json',
+        '{"apps/acme-api":{"src/one.test.ts":20,"src/two.test.ts":10}}',
+      )
+      verifyPart(2, /src\/two\.test\.ts/, /src\/one\.test\.ts/)
       const staged = mkdtempSync(join(fixture, 'staged-'))
       assert.equal(stageParts(fixture, 'apps/acme-api', 2, raw, bound, staged).length, 2)
       put(
@@ -270,6 +324,44 @@ export default defineConfig({ test: { environment: 'happy-dom' } })`,
       const rejected = invoke()
       assert.notEqual(rejected.status, 0)
       assert.match(rejected.stderr, /requires the node Vitest environment/)
+      put(
+        fixture,
+        'apps/acme-api/vitest.config.ts',
+        `import { defineConfig } from 'vitest/config'
+export default defineConfig({ test: { maxWorkers: 1, setupFiles: ['./original.ts'], coverage: { provider: 'v8', include: ['src/value.ts'], thresholds: { lines: 1 } } } })`,
+      )
+      put(
+        fixture,
+        'apps/acme-api/src/one.test.ts',
+        `// @vitest-environment happy-dom
+import { test } from 'vitest'
+test('must not execute', () => { throw new Error('DOM test executed') })`,
+      )
+      const fileOverride = invoke()
+      assert.notEqual(fileOverride.status, 0)
+      assert.match(
+        fileOverride.stderr + fileOverride.stdout,
+        /requires the node Vitest environment/,
+      )
+      assert.doesNotMatch(fileOverride.stderr + fileOverride.stdout, /DOM test executed/)
+      const partOverride = spawnSync(
+        'node',
+        [
+          join(ROOT, 'scripts/kit/root-gate-coverage-weighted.ts'),
+          '-',
+          'apps/acme-api',
+          '--kit-shared-seed=42',
+          '--coverage',
+          '--shard=1/1',
+        ],
+        { cwd: app, env: { ...env, VITEST_MAX_WORKERS: '1' }, encoding: 'utf8' },
+      )
+      assert.notEqual(partOverride.status, 0)
+      assert.match(
+        partOverride.stderr + partOverride.stdout,
+        /requires the node Vitest environment/,
+      )
+      assert.doesNotMatch(partOverride.stderr + partOverride.stdout, /DOM test executed/)
     })
   }
 }
