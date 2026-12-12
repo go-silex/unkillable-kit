@@ -54,6 +54,10 @@ export function configureSharedProjects(
   for (const project of projects) {
     if (project.config.environment !== 'node')
       throw new Error(`${workspace}: shared coverage requires the node Vitest environment`)
+    if (project.config.runner)
+      throw new Error(
+        `${workspace}: shared coverage cannot use a custom Vitest runner; remove the shared declaration or the custom runner`,
+      )
   }
   for (const project of projects) {
     project.config.isolate = false

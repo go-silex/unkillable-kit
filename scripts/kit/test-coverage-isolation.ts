@@ -77,6 +77,17 @@ export function isolationTests({ test, makeTree, put, copy, check, ROOT, env }: 
     assert.notEqual(coverageIsolationSeed('123', '1', '2'), coverageIsolationSeed('123', '2', '2'))
     assert.notEqual(coverageIsolationSeed('123', '1', '2'), coverageIsolationSeed('123', '1', '1'))
   })
+  test('shared coverage refuses a custom runner in any project before modifying options', () => {
+    const projects = [
+      { config: { environment: 'node', setupFiles: ['product-setup.ts'] } },
+      { config: { environment: 'node', setupFiles: [], runner: '/product/runner.ts' } },
+    ]
+    assert.throws(
+      () => configureSharedProjects(projects, 'apps/acme-api'),
+      /apps\/acme-api:.*custom Vitest runner; remove the shared declaration or the custom runner/,
+    )
+    assert.deepEqual(projects[0].config.setupFiles, ['product-setup.ts'])
+  })
   test('commands change only for declared App execution', () => {
     const product = (ws: string) => ws === 'apps/acme-api'
     const ordinary = coverageCommand('apps/acme-api', product, '1/2', '/tmp/blob')
@@ -324,6 +335,20 @@ export default defineConfig({ test: { environment: 'happy-dom' } })`,
       const rejected = invoke()
       assert.notEqual(rejected.status, 0)
       assert.match(rejected.stderr, /requires the node Vitest environment/)
+      put(fixture, 'apps/acme-api/custom-runner.ts', 'throw new Error("custom runner executed")')
+      put(
+        fixture,
+        'apps/acme-api/vitest.config.ts',
+        `import { defineConfig } from 'vitest/config'
+export default defineConfig({ test: { runner: './custom-runner.ts' } })`,
+      )
+      const customRunner = invoke()
+      assert.notEqual(customRunner.status, 0)
+      assert.match(
+        customRunner.stderr,
+        /apps\/acme-api:.*remove the shared declaration or the custom runner/,
+      )
+      assert.doesNotMatch(customRunner.stderr + customRunner.stdout, /custom runner executed/)
       put(
         fixture,
         'apps/acme-api/vitest.config.ts',

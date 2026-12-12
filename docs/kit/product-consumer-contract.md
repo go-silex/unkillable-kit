@@ -556,13 +556,14 @@ Product Apps outside Kit prefixes need `typecheck`, `test:coverage`, a
 `makeCoverage` config named for the App directory with a positive measured global floor,
 and a tier in `config/product/coverage-order.txt`.
 
-A Product opts a Node App into shared coverage isolation with `apps/<name> shared` in its
+Opt a Node Product App into shared coverage via `apps/<name> shared` in
 `config/product/coverage-isolation.txt` (one per line; `#` comments allowed). Kit rejects
-malformed, duplicate, unknown, non-Product or non-coverage-bar Apps, unknown modes and non-Node
-resolved environments. Local and CI parts shuffle with a logged replayable seed, unstub
-environments and globals, and append timer cleanup to App setup; partitioning is independent.
-Products own singleton, direct `process.env` and raw global state across files; `vi.mock` remains
-file-scoped. Removing the entry restores ordinary isolation. [ADR-0023 D11](./architecture/adr/0023-ci-coverage-partitions.md#d11--explicit-shared-isolation-for-a-product-app).
+malformed, duplicate, unknown, non-Product or non-bar Apps, unknown modes, non-Node environments
+and custom Vitest runners. Remove the declaration or the custom runner to proceed. Local and CI
+parts shuffle with a logged seed, unstub environments and globals, and append timer cleanup;
+partitioning is independent. Products own module, direct `process.env` and raw global state;
+`vi.mock` stays file-scoped. Removing the entry restores isolation.
+[ADR-0023 D11](./architecture/adr/0023-ci-coverage-partitions.md#d11--explicit-shared-isolation-for-a-product-app).
 
 Unpartitioned Apps and Packages share ~90 s estimated groups (30 s per unmeasured
 Product App); each has its own receipt. Optional `config/product/coverage-partitions.txt`
