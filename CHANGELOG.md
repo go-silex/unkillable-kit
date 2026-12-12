@@ -4,6 +4,8 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+## unkillable-kit/v0.34.2 — 2026-12-12
+
 ### Tooling
 
 - Pre-push self-tests now accept a symlinked temporary directory on macOS. Cases that
