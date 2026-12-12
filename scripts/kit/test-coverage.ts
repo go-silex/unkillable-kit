@@ -277,6 +277,12 @@ async function runWorkspace(dir: string, name: string, command: string[]): Promi
   }
 }
 
+function githubRunIdentity(): [string | undefined, string | undefined] {
+  return process.env.GITHUB_ACTIONS === 'true'
+    ? [process.env.GITHUB_RUN_ID, process.env.GITHUB_RUN_ATTEMPT]
+    : [undefined, undefined]
+}
+
 async function runCoverage(
   order: string[],
   ownsProduct: Ownership,
@@ -302,13 +308,8 @@ async function runCoverage(
       const rawSeed = process.env.COVERAGE_SHARED_SEED
       const override =
         rawSeed === undefined ? undefined : takeSharedSeed([`--kit-shared-seed=${rawSeed}`])
-      seed =
-        override ??
-        coverageIsolationSeed(
-          process.env.GITHUB_RUN_ID,
-          process.env.GITHUB_RUN_ATTEMPT,
-          part?.split('/')[0] ?? '0',
-        )
+      const [runId, attempt] = githubRunIdentity()
+      seed = override ?? coverageIsolationSeed(runId, attempt, part?.split('/')[0] ?? '0')
       const partReplay = part ? ` COVERAGE_PART=${part} COVERAGE_BLOB=/tmp/coverage-blob.json` : ''
       console.log(
         `coverage isolation: ${dir} shared seed=${seed}; replay: COVERAGE_ONLY=${dir} COVERAGE_SHARED_SEED=${seed}${partReplay} bun run test:coverage`,

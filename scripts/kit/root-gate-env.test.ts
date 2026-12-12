@@ -445,6 +445,7 @@ function scannerPolicyIsReviewed() {
     'test-coverage.ts:COVERAGE_ONLY': 'e: admission binds it to the shard.',
     'test-coverage.ts:COVERAGE_PART': 'e: admission rejects it; set for coverage parts.',
     'test-coverage.ts:COVERAGE_SHARED_SEED': 'e: changes shuffle order, not coverage membership.',
+    'test-coverage.ts:GITHUB_ACTIONS': 'e: selects CI seed derivation, not coverage membership.',
     'test-coverage.ts:GITHUB_RUN_ID': 'e: only contributes to the shuffle seed.',
     'test-coverage.ts:GITHUB_RUN_ATTEMPT': 'e: only contributes to the shuffle seed.',
   }
