@@ -4,17 +4,31 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+## unkillable-kit/v0.34.0 — 2026-12-11
+
 ### Auth
 
 - Products can opt in to admitting new Google Users at the verified OAuth callback
   with `google.admit`. Refusals leave no User, Account, or session; existing linking
   and public sign-up are unchanged (go-silex/unkillable-kit#666).
 - **Product action:** None unless opting in. Set a read-only `google.admit` policy in the factory.
+- A Deployment can set `DISABLE_PASSWORD_AUTH = "true"` to unmount native password sign-in,
+  sign-up, reset and change. Existing sessions and configured passwordless sign-in are
+  unchanged. Root checks the mode declared for each enrolled Worker (go-silex/unkillable-kit#665).
+- **Product action:** None unless opting in. Set `DISABLE_PASSWORD_AUTH = "true"` in the
+  Deployment's tracked Wrangler vars. Also spread `betterAuthOptionsFromEnv` into the enrolled
+  factory call, or set `disablePasswordAuth: true` in a direct factory call for that Deployment.
+  Root checks that the mounted password routes return 404 in the declared passwordless mode.
 
 ### Telemetry
 
-- Logs from Rust tracing exporters use the `event.name` attribute instead of a default source
-  location in `eventName`; explicit event names keep precedence (go-silex/unkillable-kit#667).
+- New logs whose `eventName` is a Rust tracing source location use the `event.name` or `name`
+  attribute instead. If neither is set, they use a valid body name only when content capture is
+  enabled, or `log` otherwise. Other explicit names still take precedence
+  (go-silex/unkillable-kit#667).
+- **Product action:** Update exact-match `listOtelEvents` filters and alerts that use Rust
+  source-location event names. Existing rows keep their old name, so query the old and new
+  names separately to span the upgrade.
 - `@kit/otel` accepts OTLP/HTTP protobuf on `/v1/logs` and `/v1/metrics`, with the same gzip,
   byte limits and privacy rules as JSON. Exporters can use `http/protobuf`
   (go-silex/unkillable-kit#668).
@@ -24,15 +38,13 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 - Product Apps can declare five or six coverage parts after inheriting the Kit.
   Timeouts, runner class and coverage floors stay unchanged. Prove coverage equality and
   hosted duration in the Product before adopting the declaration (go-silex/unkillable-kit#633).
+- **Product action:** Coverage now refuses an App whose declared parts exceed the test files
+  Vitest discovers, including existing two- to four-part declarations. Lower that count in
+  `config/product/coverage-partitions.txt`, or remove the line and its
+  `config/product/coverage-file-weights.json` entry to return the App to unpartitioned coverage.
 - `create-product` aligns the generated Product CI action pins with live Kit workflows.
   New Products no longer fail day-zero validation after a Kit action update
   (go-silex/unkillable-kit#658).
-
-### Auth
-
-- A Deployment can set `DISABLE_PASSWORD_AUTH = "true"` to unmount native password sign-in,
-  sign-up, reset and change. Existing sessions and configured passwordless sign-in are
-  unchanged. Root checks the mode declared for each enrolled Worker (go-silex/unkillable-kit#665).
 
 ## unkillable-kit/v0.33.0 — 2026-12-11
 
