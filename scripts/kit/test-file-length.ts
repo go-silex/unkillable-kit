@@ -429,23 +429,23 @@ suite('CP-FILE-LENGTH matrix', (tmp, test) => {
     write(config, 'QG_FILE_MAX=not-a-number\n')
     expectExit(check(tree, 'tree'), 1, /integer expression expected/)
   })
-  if (process.platform === 'linux')
-    test('raw-byte file roots cannot alias clean roots', () => {
-      const tree = make('env-file-root')
-      const path = (suffix: string) =>
-        Buffer.concat([Buffer.from(`${tree}/apps/raw-`), Buffer.from([0xff]), Buffer.from(suffix)])
-      mkdirSync(path(''))
-      writeFileSync(path('/oversized.ts'), 'x\n'.repeat(301))
-      mkdirSync(join(tree, 'apps/raw-\uFFFD'))
-      write(join(tree, 'sentinel'), '')
-      const env = { QG_FILE_HARNESS_SENTINEL: 'sentinel' }
-      const checkRoot = () =>
-        gate(tree, 'check_file_length.ts', env, ['QG_FILE_ROOTS', 'apps/raw-', ''])
-      const expected = { status: 2, output: 'ERROR: QG_FILE_ROOTS: ambiguous path encoding\n' }
-      assert.deepEqual(checkRoot(), expected)
-      write(join(tree, 'config/kit/qg.conf'), '# keep the inherited settings\n')
-      assert.deepEqual(checkRoot(), expected)
-    })
+  test('raw-byte file roots cannot alias clean roots', () => {
+    const tree = make('env-file-root')
+    if (process.platform === 'linux') {
+      const raw = Buffer.concat([Buffer.from(`${tree}/apps/raw-`), Buffer.from([0xff])])
+      mkdirSync(raw)
+      writeFileSync(Buffer.concat([raw, Buffer.from('/oversized.ts')]), 'x\n'.repeat(301))
+    }
+    mkdirSync(join(tree, 'apps/raw-\uFFFD'))
+    write(join(tree, 'sentinel'), '')
+    const env = { QG_FILE_HARNESS_SENTINEL: 'sentinel' }
+    const checkRoot = () =>
+      gate(tree, 'check_file_length.ts', env, ['QG_FILE_ROOTS', 'apps/raw-', ''])
+    const expected = { status: 2, output: 'ERROR: QG_FILE_ROOTS: ambiguous path encoding\n' }
+    assert.deepEqual(checkRoot(), expected)
+    write(join(tree, 'config/kit/qg.conf'), '# keep the inherited settings\n')
+    assert.deepEqual(checkRoot(), expected)
+  })
 
   test('raw-byte file sentinel cannot alias an existing sentinel file', () => {
     const tree = make('env-file-sentinel')

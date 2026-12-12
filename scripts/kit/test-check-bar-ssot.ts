@@ -256,7 +256,9 @@ function matrix() {
   suite.test('lossy root override refuses a literal replacement-character alias', () => {
     const tree = join(tmp, 'root-\uFFFD')
     cpSync(baseline, tree, { recursive: true })
-    check(tree, 0)
+    // Only Linux exposes the original environment bytes to disambiguate a literal U+FFFD.
+    if (process.platform === 'linux') check(tree, 0)
+    else check(tree, 1, 'non-UTF-8 path in BAR_SSOT_ROOT')
     const setup = `export BAR_SSOT_ROOT="$1/root-"$'\\xff'; shift; exec "$@"`
     const args = ['-c', setup, 'fixture', tmp, bun, ...cli, 'scripts/kit/check-bar-ssot.ts']
     const result = run('bash', args, { cwd: root })

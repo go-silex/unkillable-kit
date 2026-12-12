@@ -417,11 +417,11 @@ suite('CP-KIT-SCHEMA wrangler migrations_dir', (tmp, test) => {
     const rawFile = Buffer.concat([prefix, Buffer.from([0xff]), Buffer.from('.toml')])
     writeFileSync(rawFile, binding('migrations'))
     check('malformed UTF-8 in Wrangler config pathname → 1', rawName, 1, 'non-UTF-8 data')
-    const rawLink = tree('malformed-link', 'packages/auth', APP)
-    symlinkSync(Buffer.from([0xff]), join(rawLink, APP, 'migrations'))
-    config(rawLink, binding('migrations'))
-    check('malformed UTF-8 in migrations symlink target → 1', rawLink, 1, 'non-UTF-8 data')
   }
+  const rawLink = tree('malformed-link', 'packages/auth', APP)
+  symlinkSync(Buffer.from([0xff]), join(rawLink, APP, 'migrations'))
+  config(rawLink, binding('migrations'))
+  check('malformed UTF-8 in migrations symlink target → 1', rawLink, 1, 'non-UTF-8 data')
 
   test('raw-byte Wrangler root does not scan a clean replacement-character sibling', () => {
     const alias = tree('override-\uFFFD', 'packages/auth', APP)
