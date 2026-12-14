@@ -141,7 +141,7 @@
     "oxc-parser": "0.162.0",
     "turbo": "^2.11.14",
     "typescript": "^7.0.2",
-    "wrangler": "^4.172.1"
+    "wrangler": "^4.173.1"
   },
   "trustedDependencies": [],
   "overrides": {
