@@ -9,6 +9,7 @@ on:
       - .github/workflows/coverage-app.yml
       - .github/workflows/coverage-app-proof.yml
       - scripts/kit/root-gate-parts.ts
+      - scripts/kit/fetch-inherited-commit.ts
   workflow_dispatch: {}
 
 permissions:

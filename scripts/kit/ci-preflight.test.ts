@@ -12,12 +12,12 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { data, Evaluator, Lexer, Parser } from '@actions/expressions'
 import { countCiJobs } from './ci-job-budget.ts'
 import { gateFlags } from './lib/hook-runtime.ts'
-import { readKitRoster } from './lib/kit-apps'
-import { copyLoader } from './lib/omission-fixture'
+import { loadKitApps, readKitRoster } from './lib/kit-apps'
+import { copyLoader, declareOmission } from './lib/omission-fixture'
 import { outerProofShards, stageOuterProofReceipts } from './lib/outer-proof-receipts.ts'
 import { toolingShardCount } from './lib/tooling-shards.ts'
 import { toolingPlan } from './root-gate-tooling.ts'
@@ -1465,6 +1465,107 @@ function appIsolation() {
   )
 }
 
+// Parts and merges check out only the tested commit. A Product omitting Kit Apps also fetches
+// the inherited Kit commit whose roster its loader reads (go-silex/unkillable-kit#223, ADR-0027).
+function shallowPartitionCheckout() {
+  const fetchRun = (job: 'part' | 'merge') => {
+    const steps = appWorkflow.jobs[job].steps ?? []
+    const at = (match: (step: Step) => boolean) => steps.findIndex(match)
+    const checkout = steps[at((step) => !!step.uses?.startsWith('actions/checkout@'))]
+    assert.equal(String(checkout?.with?.['fetch-depth']), '1', `${job} checks out one commit`)
+    const fetch = at((step) => step.name === 'Fetch the inherited Kit commit')
+    assert.ok(fetch > at((step) => !!step.uses?.startsWith('oven-sh/setup-bun@')), job)
+    assert.ok(fetch < at((step) => !!step.run?.includes('bun run validate:full')), job)
+    const run = steps[fetch].run
+    assert.ok(run)
+    return run
+  }
+  const run = fetchRun('part')
+  assert.equal(fetchRun('merge'), run)
+
+  const fixture = mkdtempSync(join(tmpdir(), 'ci-preflight-shallow-'))
+  try {
+    const env = {
+      ...fixtureEnv(fixture),
+      GITHUB_REPOSITORY: 'example/product',
+      PATH: `${dirname(process.execPath)}:${process.env.PATH ?? ''}`,
+    }
+    const origin = join(fixture, 'origin')
+    mkdirSync(join(origin, 'config/kit'), { recursive: true })
+    const git = fixtureGit(origin, env)
+    git('init', '-q')
+    // GitHub serves a reachable commit by SHA, as actions/checkout requests it.
+    git('config', 'uploadpack.allowReachableSHA1InWant', 'true')
+    writeFileSync(
+      join(origin, 'config/kit/bunfig.gates.toml'),
+      readFileSync(join(root, 'config/kit/bunfig.gates.toml')),
+    )
+    writeFileSync(
+      join(origin, 'config/kit/zero-edit-zones.json'),
+      '{"version":1,"protected_prefixes":["apps/example-api/","apps/starter-web/"],"omittable_apps":["starter-web"]}\n',
+    )
+    copyLoader(root, origin)
+    writeFileSync(
+      join(origin, 'scripts/kit/fetch-inherited-commit.ts'),
+      readFileSync(join(root, 'scripts/kit/fetch-inherited-commit.ts')),
+    )
+    for (const app of ['example-api', 'starter-web']) {
+      mkdirSync(join(origin, 'apps', app), { recursive: true })
+      writeFileSync(join(origin, 'apps', app, 'package.json'), `{"name":"@kit/${app}"}\n`)
+    }
+    writeFileSync(join(origin, 'package.json'), '{"workspaces":["apps/*"]}\n')
+    const commit = (message: string) => {
+      git('add', '-A')
+      git('-c', 'maintenance.auto=false', '-c', 'gc.auto=0', 'commit', '-qm', message)
+      return git('rev-parse', 'HEAD')
+    }
+    const kit = commit('kit tip')
+    mkdirSync(join(origin, 'config/product'))
+    writeFileSync(join(origin, 'config/product/inheritance.json'), `{"upstreamCommit":"${kit}"}\n`)
+    const carrying = commit('product carries every Kit App')
+    declareOmission(origin, kit, ['starter-web'])
+    const omitting = commit('product omits starter-web')
+
+    // As actions/checkout with fetch-depth 1: the tested commit and no other.
+    const checkout = (name: string, sha: string) => {
+      const dir = join(fixture, name)
+      mkdirSync(dir)
+      const clone = fixtureGit(dir, env)
+      clone('init', '-q')
+      clone('remote', 'add', 'origin', `file://${origin}`)
+      clone('fetch', '-q', '--no-tags', '--depth=1', 'origin', sha)
+      clone('checkout', '-q', '--detach', sha)
+      return dir
+    }
+    const step = (dir: string) => {
+      const result = spawnSync('bash', ['-c', run], { cwd: dir, env, encoding: 'utf8' })
+      if (result.error) throw result.error
+      return result
+    }
+    const probe = ['cat-file', '-e', `${kit}^{commit}`]
+
+    const omitted = checkout('omitting', omitting)
+    assert.throws(() => loadKitApps(omitted, env), /git show failed/)
+    const fetched = step(omitted)
+    assert.equal(fetched.status, 0, fetched.stderr)
+    assert.deepEqual(loadKitApps(omitted, env).omitted, ['starter-web'])
+
+    const carried = checkout('carrying', carrying)
+    const skipped = step(carried)
+    assert.equal(skipped.status, 0, skipped.stderr)
+    assert.notEqual(spawnSync('git', probe, { cwd: carried, env }).status, 0, 'nothing fetched')
+
+    const invalid = checkout('invalid', omitting)
+    writeFileSync(join(invalid, 'config/product/inheritance.json'), '{"upstreamCommit":"nope"}\n')
+    const refused = step(invalid)
+    assert.equal(refused.status, 1)
+    assert.match(refused.stderr, /upstreamCommit must be a full commit SHA/)
+    assert.notEqual(spawnSync('git', probe, { cwd: invalid, env }).status, 0)
+  } finally {
+    rmSync(fixture, { recursive: true, force: true })
+  }
+}
+
 function hostedPartitionProof() {
   assert.deepEqual(proofWorkflow.on.push.branches, ['main'])
   assert.deepEqual(proofWorkflow.on.pull_request.types, [
@@ -1477,6 +1578,7 @@ function hostedPartitionProof() {
     '.github/workflows/coverage-app.yml',
     '.github/workflows/coverage-app-proof.yml',
     'scripts/kit/root-gate-parts.ts',
+    'scripts/kit/fetch-inherited-commit.ts',
   ])
   assert.ok(proofWorkflow.on.workflow_dispatch)
   const proof = proofWorkflow.jobs.proof
@@ -1602,6 +1704,7 @@ gitSentinelPreflight()
 kitJobBudget()
 outerProofParticipation()
 appIsolation()
+shallowPartitionCheckout()
 hostedPartitionProof()
 rawArtifactPattern()
 console.log('CI preflight workflow fixtures passed')

@@ -258,7 +258,7 @@ function git(root: string, args: string[], env: NodeJS.ProcessEnv): Buffer {
   }
 }
 
-function readDeclaration(root: string): string | undefined {
+export function readDeclaration(root: string): string | undefined {
   const stat = lstatOrUndefined(join(root, OMISSION_FILE))
   if (!stat) return undefined
   if (!stat.isFile()) refuse(`${OMISSION_FILE}: must be a regular file, not a symbolic link`)
@@ -315,8 +315,8 @@ function treeMode(root: string, env: NodeJS.ProcessEnv): string {
   }
 }
 
-/** The inherited Kit commit of a Product and the marker that names it. */
-function inheritance(root: string, zones: Record<string, unknown>, env: NodeJS.ProcessEnv) {
+/** The inherited Kit commit an omission is validated at, and the marker that names it. */
+export function omissionInheritance(root: string, env: NodeJS.ProcessEnv, zones = zonesAt(root)) {
   if (treeMode(root, env) !== 'product')
     refuse(`${OMISSION_FILE}: a Kit tree cannot declare omitted Kit Apps`)
   const marker = zonesPath(zones, 'inheritance_file', DEFAULT_INHERITANCE_FILE)
@@ -570,7 +570,7 @@ export function loadKitApps(root: string, env: NodeJS.ProcessEnv = process.env):
     refuseMissingCarried(root, roster.apps)
     return { ...roster, omitted: [], carried: roster.apps }
   }
-  const { commit, marker } = inheritance(root, zones, env)
+  const { commit, marker } = omissionInheritance(root, env, zones)
   const omitted = parseOmissionDeclaration(text, inheritedRoster(root, commit, env))
   const carried = roster.apps.filter((name) => !omitted.includes(name))
   refuseMissingCarried(root, carried)

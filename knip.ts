@@ -46,6 +46,7 @@ const config: KnipConfig = {
         'scripts/kit/lib/product-dependabot.ts',
         'scripts/kit/extract-compose-proof.ts',
         'scripts/kit/extract-residency.ts',
+        'scripts/kit/fetch-inherited-commit.ts',
         'scripts/kit/lefthook-biome-staged.ts',
         'scripts/kit/lefthook-commit-msg.ts',
         'scripts/kit/lefthook-pre-commit.ts',
