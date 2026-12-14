@@ -20,7 +20,7 @@
     "@kit/db": "workspace:*",
     "better-auth": "^1.7.28",
     "drizzle-orm": "^0.45.4",
-    "hono": "^4.13.23"
+    "hono": "^4.13.24"
   },
   "devDependencies": {
     "@types/better-sqlite3": "^9.6.0",

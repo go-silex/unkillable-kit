@@ -16,17 +16,17 @@
     "build": "echo ok"
   },
   "dependencies": {
-    "@cloudflare/workers-oauth-provider": "^1.4.0",
+    "@cloudflare/workers-oauth-provider": "^1.4.2",
     "@kit/auth": "workspace:*",
     "@kit/core": "workspace:*",
     "@kit/mcp": "workspace:*",
-    "fastmcp": "^4.30.0",
-    "hono": "^4.13.23",
+    "fastmcp": "^4.30.21",
+    "hono": "^4.13.24",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/bun": "^1.4.5",
-    "@types/node": "^26.6.11",
+    "@types/node": "^26.6.12",
     "vitest": "^5.1.2",
     "wrangler": "^4.172.1"
   }
