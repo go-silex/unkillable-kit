@@ -20,7 +20,7 @@
     "@kit/auth": "workspace:*",
     "@kit/core": "workspace:*",
     "@kit/mcp": "workspace:*",
-    "fastmcp": "^4.30.21",
+    "fastmcp": "^4.30.23",
     "hono": "^4.13.24",
     "zod": "^4.6.7"
   },

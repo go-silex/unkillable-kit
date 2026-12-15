@@ -40,12 +40,12 @@
   },
   "devDependencies": {
     "@cloudflare/workers-oauth-provider": "^1.4.2",
-    "@cloudflare/workers-types": "^5.20261209.1",
+    "@cloudflare/workers-types": "^5.20261210.1",
     "@kit/core": "workspace:*",
     "@kit/db": "workspace:*",
     "@types/better-sqlite3": "^9.6.0",
     "better-sqlite3": "^13.2.0",
-    "fastmcp": "^4.30.21",
+    "fastmcp": "^4.30.23",
     "hono": "^4.13.24",
     "vitest": "^5.1.2"
   }
