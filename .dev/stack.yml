@@ -35,6 +35,7 @@ shared:
   db: packages/db
   core: packages/core
   health: packages/health
+  forge: packages/forge
   storage: packages/storage
   email: packages/email
   api_client: packages/api-client
