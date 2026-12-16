@@ -203,13 +203,17 @@ function postConsent(
   hosted: Hosted,
   kv: MemoryKv,
   url: string,
-  form: { cookie: string; csrf: string; consent?: string },
+  form: { cookie: string; csrf: string; consent?: string; accept?: string },
   hostedEnv = envFor(kv, new URL(url).origin),
 ) {
   return hosted.fetch(
     new Request(url, {
       method: 'POST',
-      headers: { 'content-type': 'application/x-www-form-urlencoded', cookie: form.cookie },
+      headers: {
+        'content-type': 'application/x-www-form-urlencoded',
+        cookie: form.cookie,
+        ...(form.accept ? { accept: form.accept } : {}),
+      },
       body: new URLSearchParams({ csrf: form.csrf, consent: form.consent ?? 'yes' }),
     }),
     hostedEnv,
@@ -1217,6 +1221,108 @@ describe('hosted consent', () => {
     vi.unstubAllGlobals()
   })
 
+  it('renders a localized invalid request without reflecting authorization parameters', async () => {
+    const kv = new MemoryKv()
+    const resolve = vi.fn(async () => DEMO)
+    const hosted = worker({
+      identityPort: { resolve },
+      consentPresentation: {
+        locale: 'auto',
+        visualIdentity: { document: { displayName: 'Example <Studio>' } },
+        disclosures: [{ label: 'Consent only', text: 'Not an error page disclosure' }],
+      },
+    })
+    const url = await authorizeUrl('synthetic-unknown-client')
+    const response = await hosted.fetch(
+      new Request(url, { headers: { accept: 'text/html', 'accept-language': 'fr-CA' } }),
+      env(kv),
+      ctx(),
+    )
+    expect(response.status).toBe(400)
+    expect(response.headers.get('content-type')).toBe('text/html; charset=utf-8')
+    expect(response.headers.get('location')).toBeNull()
+    const html = await response.text()
+    expect(html).toContain('<html lang="fr">')
+    expect(html).toContain('<h1>Demande d’autorisation invalide</h1>')
+    expect(html).toContain('Cette demande d’autorisation n’a pas pu être acceptée.')
+    expect(html).toContain('lancez une nouvelle demande d’autorisation')
+    expect(html).toContain('Example &lt;Studio&gt;')
+    expect(html).not.toMatch(/synthetic-unknown-client|state-ok|Consent only|127\.0\.0\.1:9999/)
+    expect(resolve).not.toHaveBeenCalled()
+  })
+
+  it('renders expired consent without replay controls, identity or cookie changes', async () => {
+    const kv = new MemoryKv()
+    const hosted = worker({ identityPort: port(DEMO) })
+    const page = await consentPage(hosted, kv, await authorizeUrl(await registerClient(hosted, kv)))
+    vi.useFakeTimers({ toFake: ['Date'] })
+    let response: Response
+    try {
+      vi.setSystemTime(Date.now() + 601_000)
+      response = await postConsent(hosted, kv, `${LOCAL}/authorize`, {
+        ...page,
+        accept: 'text/html',
+      })
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(response.status).toBe(401)
+    expect(response.headers.get('cache-control')).toBe('no-store')
+    expect(response.headers.get('referrer-policy')).toBe('no-referrer')
+    expect(response.headers.get('set-cookie')).toBeNull()
+    expect(response.headers.get('location')).toBeNull()
+    const html = await response.text()
+    expect(html).toContain('<html lang="en">')
+    expect(html).toContain('<h1>Consent expired</h1>')
+    expect(html).toContain('This authorization page has expired or is no longer available.')
+    expect(html).toContain('Return to your MCP client and start a new authorization request.')
+    expect(html).not.toMatch(/<(?:form|input|img|script|a)\b/)
+    expect(html).not.toContain(page.csrf)
+    expect(html).not.toContain(DEMO.email)
+    const nonce = /<style nonce="([^"]+)"/.exec(html)?.[1]
+    expect(nonce).toBeTruthy()
+    expect(response.headers.get('content-security-policy')).toContain(`style-src 'nonce-${nonce}'`)
+    expect(response.headers.get('content-security-policy')).toContain("frame-ancestors 'none'")
+    expect(kv.grantKeys()).toEqual([])
+  })
+
+  it.each([undefined, '*/*', 'application/json, text/html;q=0'])(
+    'keeps local errors in their wire format with Accept: %s',
+    async (accept) => {
+      const kv = new MemoryKv()
+      const hosted = worker({ identityPort: port(DEMO) })
+      const headers = accept ? { accept } : undefined
+      const url = await authorizeUrl('synthetic-unknown-client')
+      const invalid = await hosted.fetch(new Request(url, { headers }), env(kv), ctx())
+      expect(invalid.status).toBe(400)
+      expect(invalid.headers.get('content-type')).toMatch(/^text\/plain/)
+      expect(await invalid.text()).toBe('Invalid client_id')
+      const expired = await hosted.fetch(
+        new Request(`${LOCAL}/authorize`, { method: 'POST', headers }),
+        env(kv),
+        ctx(),
+      )
+      expect(expired.status).toBe(401)
+      expect(await expired.text()).toBe('Invalid or expired consent')
+    },
+  )
+
+  it('passes a Product error response through even when HTML is requested', async () => {
+    const kv = new MemoryKv()
+    const refused = Response.json({ error: 'product_sign_in_required' }, { status: 401 })
+    const hosted = worker({ identityPort: port(refused) })
+    const url = await authorizeUrl(await registerClient(hosted, kv))
+    const result = await hosted.fetch(
+      new Request(url, { headers: { accept: 'text/html' } }),
+      env(kv),
+      ctx(),
+    )
+    expect(result.status).toBe(401)
+    expect(result.headers.get('content-type')).toBe('application/json')
+    expect(await result.json()).toEqual({ error: 'product_sign_in_required' })
+    expect(kv.consentKeys()).toEqual([])
+  })
+
   it('always-show names the client and redirect host on an unframable page', async () => {
     const kv = new MemoryKv()
     const hosted = worker({ identityPort: port(DEMO) })
@@ -1482,8 +1588,13 @@ describe('hosted consent', () => {
     const invalid = await postConsent(hosted, kv, `${LOCAL}/authorize`, {
       cookie: page.cookie,
       csrf: 'wrong',
+      accept: 'text/html',
     })
     expect(invalid.status).toBe(400)
+    const invalidHtml = await invalid.text()
+    expect(invalidHtml).toContain('<h1>Consentement non vérifié</h1>')
+    expect(invalidHtml).not.toMatch(/<form\b|wrong/)
+    expect(invalidHtml).not.toContain(page.csrf)
     expect(kv.grantKeys()).toEqual([])
     identity = DEMO
     const swapped = new URL(`${LOCAL}/authorize`)
@@ -1524,6 +1635,7 @@ describe('hosted consent', () => {
     const denied = await postConsent(hosted, kv, swapped.toString(), {
       ...deniedPage,
       consent: 'no',
+      accept: 'text/html',
     })
     expect(denied.status).toBe(302)
     expect(denied.headers.get('set-cookie')).toMatch(/^mcp_consent_id=; .*Max-Age=0/)
@@ -1722,10 +1834,12 @@ describe('hosted consent', () => {
       [badScope, 'invalid_scope'],
       [noPkce, 'invalid_request'],
     ] as const) {
-      const before = await anonymous.fetch(new Request(url), env(kv), ctx())
+      const navigation = new Request(url, { headers: { accept: 'text/html' } })
+      const before = await anonymous.fetch(navigation, env(kv), ctx())
       expect(before.status, error).toBe(302)
       expect(before.headers.get('location'), error).toBe(login)
-      const after = await signedIn.fetch(new Request(url), env(kv), ctx())
+      const after = await signedIn.fetch(navigation, env(kv), ctx())
+      expect(after.status, error).toBe(302)
       const location = new URL(after.headers.get('location') ?? '')
       expect(`${location.origin}${location.pathname}`, error).toBe(landing)
       expect(location.searchParams.get('error')).toBe(error)
@@ -1832,11 +1946,16 @@ describe('hosted consent', () => {
     const hosted = worker({ identityPort: port(DEMO), consent: 'skip' })
     const clientId = await registerClient(hosted, kv)
     const res = await hosted.fetch(
-      new Request(await authorizeUrl(clientId), { method: 'PUT' }),
+      new Request(await authorizeUrl(clientId), {
+        method: 'PUT',
+        headers: { accept: 'text/html' },
+      }),
       env(kv),
       ctx(),
     )
     expect(res.status).toBe(405)
+    expect(res.headers.get('allow')).toBe('GET, POST')
+    expect(await res.text()).toBe('Method not allowed')
   })
 
   it('redirects invalid_scope for a scope other than mcp', async () => {

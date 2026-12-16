@@ -28,7 +28,7 @@ export type HostedMcpEnv = {
  */
 export type ConsentPolicy = 'always' | 'skip' | { mode: 'demo-loopback'; email: string }
 
-/** Static text and bounded branding for the Kit-owned consent page. */
+/** Static text and bounded branding for Kit-owned authorization pages. */
 export type ConsentPresentation = {
   readonly locale?: 'en' | 'fr' | 'auto'
   readonly visualIdentity?: VisualIdentityInput

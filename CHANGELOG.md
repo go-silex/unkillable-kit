@@ -33,6 +33,12 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 - The command palette reuses downloaded notes while it stays open. Reopening it or changing
   notes refreshes the results on the next search (go-silex/unkillable-kit#768).
 
+### MCP
+
+- Browser authorization errors for invalid requests and expired or invalid consent show the
+  same Visual Identity as consent and explain how to start again in the MCP client.
+  OAuth redirects and non-HTML responses are unchanged (go-silex/unkillable-kit#803).
+
 ### Testing
 
 - Pre-push shares the available CPUs between concurrent validation lanes. Web Apps and
