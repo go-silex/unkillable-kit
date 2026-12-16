@@ -1,0 +1,38 @@
+# Copy to apps/<product>-maintenance/wrangler.toml. Set main relative to that directory:
+# ../<product>-api/src/maintenance/worker.ts. Replace every sample name and proxied host.
+name = "example-maintenance-local"
+main = "src/maintenance/worker.ts"
+compatibility_date = "2026-07-01"
+workers_dev = false
+preview_urls = false
+
+# One origin for the SPA, API and hosted MCP.
+[env.staging]
+name = "example-maintenance-staging"
+routes = [{ pattern = "staging.example.com/*", zone_name = "example.com" }]
+
+[env.staging.vars]
+ENVIRONMENT = "staging"
+MAINTENANCE_MODE = "off"
+WEB_HOST = "staging.example.com"
+HEALTH_HOST = "staging.example.com"
+PUBLIC_NAME = "Espace de démonstration"
+PUBLIC_REASON = "Nous mettons à jour la recherche. L’accès est suspendu pendant la vérification des résultats."
+# ESTIMATED_RETURN = "2030-01-15T10:30:00+01:00"
+
+# Split origins: list every public entrance. Only the API serves the real probe.
+[env.production]
+name = "example-maintenance-production"
+routes = [
+  { pattern = "app.example.com/*", zone_name = "example.com" },
+  { pattern = "api.example.com/*", zone_name = "example.com" },
+  { pattern = "mcp.example.com/*", zone_name = "example.com" },
+]
+
+[env.production.vars]
+ENVIRONMENT = "production"
+MAINTENANCE_MODE = "off"
+WEB_HOST = "app.example.com"
+HEALTH_HOST = "api.example.com"
+PUBLIC_NAME = "Espace en ligne"
+PUBLIC_REASON = "Nous mettons à jour la recherche. L’accès est suspendu pendant la vérification des résultats."

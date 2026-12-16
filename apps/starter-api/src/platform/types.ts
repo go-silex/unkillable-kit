@@ -7,6 +7,7 @@ export const schema = kitAuthSchema
 export type Db = DrizzleD1Database<typeof schema>
 export type Env = {
   DB: D1Database
+  CF_VERSION_METADATA?: WorkerVersionMetadata
   ENVIRONMENT?: string
   BETTER_AUTH_SECRET?: string
   BETTER_AUTH_URL?: string
