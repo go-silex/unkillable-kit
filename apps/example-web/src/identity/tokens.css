@@ -1,0 +1,4 @@
+/* Product-owned CSS wins over the projected Visual Identity. This uses a local system font. */
+:root {
+  --font-sans: ui-serif, Georgia, serif;
+}

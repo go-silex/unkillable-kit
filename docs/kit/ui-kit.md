@@ -104,8 +104,11 @@ so they need no exception and preserve `bun run zero-edit`.
 
 The web App made by `create-product --web` starts without `@kit/ui` or Tailwind. In the
 Product repository, set up the Product App before applying the CSS below. The App made by
-`create-product --web-shell` already has this setup: its `src/index.css` imports
-`@kit/ui/base.css`, then `src/identity/tokens.css`, which holds the Product tokens.
+`create-product --web-shell` already has this setup: its `src/index.css` loads
+`@kit/ui/base.css`, the typed projection from `src/identity/identity.ts`, then
+`src/identity/tokens.css` for local overrides. The same identity supplies the initial
+title, optional logo and favicon, and browser storage keys. The build supplies the
+same-origin `/theme-boot.js` script; the key does not need to be copied into it.
 
 1. Add dependencies in `apps/<product>-web/package.json`. Use the current Example App's
    `@tailwindcss/vite` range; at this Kit revision:

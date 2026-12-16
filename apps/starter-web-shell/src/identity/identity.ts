@@ -1,16 +1,11 @@
-/**
- * Product identity: the one place that names and brands this App.
- * Colors, radius and fonts live beside it in `tokens.css` (the Kit theme recipe).
- */
-export type Identity = {
-  /** Display name in the sidebar, on the sign-in page and in the document title. */
+import type { VisualIdentityLayer } from '@kit/ui/visual-identity'
+
+type Identity = Omit<VisualIdentityLayer, 'displayName' | 'contexts'> & {
   name: string
-  /** Optional logo URL, for example a file under `public/`. Without it, the name's initial is shown. */
-  logo?: string
-  /** Browser storage keys owned by this App. `public/theme-boot.js` repeats the theme key. */
   storageKeys: { theme: string; locale: string; organization: string }
 }
 
+/** Product-owned identity. Optional logo and icon paths are relative to public/. */
 export const identity: Identity = {
   name: 'Starter Web Shell',
   storageKeys: {
@@ -18,4 +13,8 @@ export const identity: Identity = {
     locale: 'starter-web-shell.locale',
     organization: 'starter-web-shell.organization',
   },
+}
+
+export function identityAssetUrl(path: string, base = import.meta.env.BASE_URL): string {
+  return base + path.replace(/^(?:\.\/|\/)/, '')
 }

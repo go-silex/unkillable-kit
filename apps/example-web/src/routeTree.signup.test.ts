@@ -32,7 +32,7 @@ describe('/sign-up beforeLoad', () => {
     await router.load()
     renderWithAppProviders(createElement(RouterProvider, { router }), { queryClient })
     await screen.findByRole('heading', {
-      name: /Welcome to Unkillable Kit|Bienvenue sur Unkillable Kit/,
+      name: /Welcome to |Bienvenue sur /,
     })
     return router
   }

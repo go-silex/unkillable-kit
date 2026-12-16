@@ -1,18 +1,33 @@
-/* Official shadcn Base (base-nova) tokens + utilities from @kit/ui */
 @import "@kit/ui/styles.css";
-
-/*
- * Product theming (zero-edit): do NOT patch packages/ui.
- * After the kit import, override CSS variables in a product file, e.g.:
- *
- *   @import "@kit/ui/styles.css";
- *   @import "./theme/product-tokens.css";  // :root { --primary: … }
- *
- * Compose product shells in apps/<product>-web/src/components (wrap @kit/ui).
- * See docs/kit/product-consumer-contract.md + config/kit/zero-edit-zones.json design_overrides.
- */
+/* WEB_IDENTITY_TOKENS */
+@import "./identity/tokens.css";
 
 /* Monorepo content detection — package + app sources */
 @source "../../../packages/ui/src/**/*.{ts,tsx}";
 @source "../../../packages/changelog/src/react/**/*.{ts,tsx}";
 @source "./**/*.{ts,tsx}";
+
+html {
+  color-scheme: light;
+  /* The styled Kit entry inlines Geist; keep the App's font token overridable. */
+  font-family: var(--font-sans, "Geist Variable", sans-serif);
+}
+
+html.dark {
+  color-scheme: dark;
+}
+
+.boot-brand {
+  display: flex;
+  min-height: 100svh;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  font-weight: 600;
+}
+
+.boot-brand img {
+  width: 2rem;
+  height: 2rem;
+  object-fit: contain;
+}

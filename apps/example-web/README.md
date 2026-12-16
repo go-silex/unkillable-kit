@@ -18,6 +18,13 @@ See [start a product](../../docs/kit/playbooks/start-product.md#architecture-def
 Deleting an item retains the confirmation and item on failure, with error feedback. On success,
 the confirmation closes after the item list refreshes.
 
+## Visual Identity
+
+`src/identity/identity.ts` supplies a synthetic name, a local logo and favicon, light and dark
+tokens, and the existing browser storage keys. The document and mounted App consume the same
+data. `src/index.css` keeps the styled Kit entry point; `src/identity/tokens.css` demonstrates
+a local typography override without changing Kit CSS or loading a font from another origin.
+
 ## Local development
 
 - Configure the API's `.dev.vars` first: see the [quickstart](../../README.md#quickstart).

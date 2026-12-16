@@ -8,7 +8,6 @@ import { type KeysMessages, keysFr } from './keys-catalog'
 import { type SortMessages, sortFr } from './sort-catalog'
 
 export type Messages = {
-  appTitle: string
   appSubtitle: string
   login: string
   loginTitle: string
@@ -311,12 +310,11 @@ export const fr: Messages = {
   ...impersonationFr,
   ...keysFr,
   ...sortFr,
-  appTitle: 'Unkillable Kit',
   appSubtitle: 'Votre espace de travail en un coup d’œil',
   login: 'Connexion',
   loginTitle: 'Connexion',
   loginDesc: 'Connectez-vous pour accéder à votre espace.',
-  welcomeTitle: 'Bienvenue sur Unkillable Kit',
+  welcomeTitle: 'Bienvenue sur {name}',
   forgotPassword: 'Mot de passe oublié ?',
   forgotTitle: 'Réinitialiser le mot de passe',
   forgotDesc: 'Entrez votre e-mail — nous enverrons un lien si un compte existe.',
