@@ -4,6 +4,12 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+### MCP
+
+- Browser authorization errors for invalid requests and expired or invalid consent show the
+  same Visual Identity as consent and explain how to start again in the MCP client.
+  OAuth redirects and non-HTML responses are unchanged (go-silex/unkillable-kit#803).
+
 ## unkillable-kit/v0.37.0 — 2026-12-16
 
 ### CI

@@ -1,6 +1,6 @@
 import type { AuthRequest } from '@cloudflare/workers-oauth-provider'
 import type { AttestedMcpIdentity } from '../identity'
-import { CONSENT_STYLE, NEUTRAL_CONSENT_IDENTITY_STYLE } from './consent-style'
+import { authorizationPage, escapeHtml } from './authorization-page'
 import { AUTHORIZE_PATH, isLoopbackHostname } from './host-policy'
 import { normalizeIdentity } from './identity-props'
 import { CONSENT_LABELS, type ResolvedConsentPresentation } from './presentation'
@@ -58,14 +58,6 @@ function parseCookie(header: string | null, name: string): string | null {
     if (key === name) return rest.join('=') || null
   }
   return null
-}
-
-function escapeHtml(value: string): string {
-  return value
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
 }
 
 function isStringArray(value: unknown): value is string[] {
@@ -137,18 +129,6 @@ export async function readConsent(
   return record ? { ...record, key } : null
 }
 
-function consentPageHeaders(cookie: string, nonce: string, hasImages: boolean): Headers {
-  const images = hasImages ? "; img-src 'self'" : ''
-  return new Headers({
-    'content-type': 'text/html; charset=utf-8',
-    'content-security-policy': `default-src 'none'; frame-ancestors 'none'; base-uri 'none'; style-src 'nonce-${nonce}'${images}`,
-    'x-frame-options': 'DENY',
-    'cache-control': 'no-store',
-    'referrer-policy': 'no-referrer',
-    'set-cookie': cookie,
-  })
-}
-
 /** Hosts that only reach this machine: dotted 127/8 (as the provider matches it), IPv6 forms. */
 const LOOPBACK_IP =
   /^(127\.\d{1,3}\.\d{1,3}\.\d{1,3}|\[::1\]|\[::ffff:7f[0-9a-f]{2}:[0-9a-f]{1,4}\])$/
@@ -186,20 +166,6 @@ export function consentResponse(opts: {
   const destination = redirect.host ? `${redirect.protocol}//${redirect.host}` : redirect.protocol
   const { locale } = opts
   const labels = CONSENT_LABELS[locale]
-  const {
-    serviceName,
-    brand,
-    identityStyle = NEUTRAL_CONSENT_IDENTITY_STYLE,
-  } = opts.presentation ?? {}
-  const nonce = randomToken()
-  const brandStyle = brand?.accentColor
-    ? `\n:root { --accent: ${brand.accentColor}; --button-ink: ${brand.buttonInk}; }\n`
-    : ''
-  const logo = brand?.logoPath ? `<img class="logo" src="${brand.logoPath}" alt=""/>` : ''
-  const backdrop = brand?.backdropPath
-    ? `<img class="backdrop" src="${brand.backdropPath}" alt=""/>`
-    : ''
-  const classes = brand ? ` class="branded${brand.serifHeading ? ' serif' : ''}"` : ''
   const disclosures =
     opts.presentation?.disclosures
       ?.map(
@@ -207,23 +173,12 @@ export function consentResponse(opts: {
           `    <p><strong>${escapeHtml(label)}</strong> ${escapeHtml(text)}</p>\n`,
       )
       .join('') ?? ''
-  const html = `<!doctype html>
-<html lang="${locale}">
-  <head>
-    <meta charset="utf-8"/>
-    <meta name="viewport" content="width=device-width, initial-scale=1"/>
-    <title>${labels.title}</title>
-    <style nonce="${nonce}">${identityStyle}${CONSENT_STYLE}${brandStyle}</style>
-  </head>
-  <body>
-    ${backdrop}
-    <main${classes}>
-      <header>
-        ${logo}
-        <h1>${labels.title}</h1>
-        ${serviceName ? `<p class="service">${escapeHtml(serviceName)}</p>` : ''}
-      </header>
-      <div class="details">
+  return authorizationPage({
+    title: labels.title,
+    locale,
+    cookie: opts.cookie,
+    presentation: opts.presentation,
+    content: `<div class="details">
         <p>${labels.signedInAs} ${escapeHtml(opts.email || labels.noEmail)}.</p>
         <p>${labels.client}: ${escapeHtml(opts.clientName || opts.clientId)}</p>
         <p>${labels.clientId}: <code>${escapeHtml(opts.clientId)}</code></p>
@@ -235,11 +190,6 @@ export function consentResponse(opts: {
         <input type="hidden" name="csrf" value="${escapeHtml(opts.csrf)}"/>
         <button type="submit" name="consent" value="yes">${labels.allow}</button>
         <button type="submit" name="consent" value="no">${labels.deny}</button>
-      </form>
-    </main>
-  </body>
-</html>`
-  return new Response(html, {
-    headers: consentPageHeaders(opts.cookie, nonce, !!(logo || backdrop)),
+      </form>`,
   })
 }
