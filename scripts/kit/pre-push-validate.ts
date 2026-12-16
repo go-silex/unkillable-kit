@@ -34,14 +34,17 @@ type LaneAffinity = { prefix: string[]; processors: number }
 let pushUpdates = ''
 
 function laneEnv(affinity: LaneAffinity | null) {
+  const env = { ...process.env }
+  delete env.KIT_LOCAL_PUSH_DEST_CLEAN
   const requested = process.env.VITEST_MAX_WORKERS
-  if (!(affinity && requested)) return
+  if (!(affinity && requested)) return env
   // Vitest applies this override after resolving its affinity-aware default. Keep a
   // smaller override, but if needed reserve a CPU for the runner as the default does.
   const ceiling = affinity.processors - 1
   if (Number.parseInt(requested, 0) > ceiling) {
-    return { ...process.env, VITEST_MAX_WORKERS: String(ceiling) }
+    env.VITEST_MAX_WORKERS = String(ceiling)
   }
+  return env
 }
 
 function runLane(
@@ -50,23 +53,16 @@ function runLane(
   fd: number = output,
   affinity: LaneAffinity | null = null,
 ) {
-  const remoteUrl = process.argv[3] ?? ''
+  const remote = process.argv[2] ?? ''
   const local =
     lane === 'validate:full' &&
-    remoteUrl !== '' &&
-    validArgv(3) &&
-    Buffer.byteLength(remoteUrl, 'utf8') <= 512 &&
     process.env.GITHUB_ACTIONS !== 'true' &&
+    process.env.KIT_LOCAL_PUSH_DEST_CLEAN === '1' &&
+    /^[A-Za-z0-9._-]+$/.test(remote) &&
+    Buffer.byteLength(remote, 'utf8') <= 256 &&
     Buffer.byteLength(pushUpdates, 'utf8') <= 1024 &&
-    Buffer.byteLength(process.argv[2] ?? '', 'utf8') <= 256 &&
     pushUpdates.split('\n').filter(Boolean).length <= 1
-      ? [
-          '--',
-          '--local-pre-push',
-          process.argv[2] ?? '',
-          remoteUrl,
-          Buffer.from(pushUpdates).toString('base64'),
-        ]
+      ? ['--', '--local-pre-push', remote, Buffer.from(pushUpdates).toString('base64')]
       : []
   const argv = [...(affinity?.prefix ?? []), bun, 'run', lane, ...local]
   // Share a descriptor so a lane's stdout and stderr retain their order under Lefthook.
@@ -123,8 +119,8 @@ function checkCheckout(git: string, updates: string): number {
 function selectTooling(bun: string, updates: string): number {
   // Select before a lane starts writing to the checkout. Only the exact skip is a skip.
   const remote = process.argv[2]
-  if (remote === undefined) {
-    console.log('pre-push: missing remote name')
+  if (remote === undefined || !/^[A-Za-z0-9._-]+$/.test(remote) || remote.startsWith('-')) {
+    console.log('pre-push: missing or invalid remote name')
     console.log('pre-push: tooling selector exit 1 without a decision: the tooling lane runs')
     return 0
   }

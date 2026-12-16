@@ -236,13 +236,7 @@ export default { test: {
   })
   const inherited = commit('Bare Kit')
   failed(
-    gate(
-      '--local-pre-push',
-      'origin',
-      'https://github.com/fixture/product.git',
-      '',
-      '--coverage-plan',
-    ),
+    gate('--local-pre-push', 'origin', '', '--coverage-plan'),
     /invalid or ambiguous local pre-push/,
   )
   assert.match(checked(core()), /apps-example-api:typecheck/)
@@ -688,12 +682,7 @@ test('value', () => expect(value).toBe(1))
   const feature = commit('Product feature')
   const updates = `refs/heads/feat-x ${feature} refs/heads/feat-x ${'0'.repeat(40)}`
   const result = checked(
-    gate(
-      '--local-pre-push',
-      'origin',
-      'https://github.com/fixture/product.git',
-      Buffer.from(updates).toString('base64'),
-    ),
+    gate('--local-pre-push', 'origin', Buffer.from(updates).toString('base64')),
   )
   assert.match(result, /local pre-push coverage: Product workspaces only/)
   assert.match(result, /root-gate: running typecheck/)

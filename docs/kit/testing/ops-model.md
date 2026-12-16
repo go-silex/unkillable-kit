@@ -69,10 +69,9 @@ coverage. Core runs on one VM and checks Product App discovery and enrollment; t
 Only PRs narrowed by ADR-0024 D4 omit Kit workspaces; Product workspaces always run.
 Kit pushes, dispatch and ordinary local runs keep the full bar; Product push plans validate without running.
 Local Product pre-push checks the full bar; only Product Apps may run, at full floors.
-It requires a clean tree and verified non-fork GitHub target, push URL, updates and diffs.
+Requires clean tree, stable Git config and verified non-fork GitHub target, updates and diffs.
 Staging-only needs a proven PR. Trunk pushes, symlinks, replace refs, exceptions, empty diffs
-and uncertainty keep full coverage. Actions keeps the full bar. All other tasks run.
-This is not a CI receipt.
+and uncertainty keep full coverage. Actions keeps the full bar. Other tasks run. Not a CI receipt.
 
 Unpartitioned Kit workspaces and Product Apps share ~90 s coverage groups; unmeasured
 Product Apps default to 30 s. Each runs native Vitest sequentially with its isolation, floors and

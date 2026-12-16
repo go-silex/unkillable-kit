@@ -31,8 +31,8 @@ const head = () => git('rev-parse', 'HEAD')
 const record = (destination = 'refs/heads/feature', local = head(), old = zeros) =>
   `refs/heads/feature ${local} ${destination} ${old}`
 const github = 'https://github.com/fixture/product.git'
-const select = (updates = record(), apps = ['apps/product'], remoteUrl = github) =>
-  localCoverageSelection(root, 'origin', remoteUrl, updates, apps)
+const select = (updates = record(), apps = ['apps/product']) =>
+  localCoverageSelection(root, 'origin', updates, apps)
 try {
   git('init', '-q')
   git('init', '-q', '--bare', remote)
@@ -78,10 +78,6 @@ try {
   rmSync(join(root, 'packages/core/untracked.ts'))
   rmSync(join(root, 'apps/product/untracked.ts'))
   assert.deepEqual(select(), { narrow: true })
-  assert.deepEqual(select(undefined, undefined, 'https://github.com/fork/product.git'), {
-    narrow: false,
-    reason: 'push destination differs from configured URL',
-  })
   const validRepo = process.env.FIXTURE_REPO_JSON!
   process.env.FIXTURE_REPO_JSON = JSON.stringify({ ...JSON.parse(validRepo), fork: true })
   assert.deepEqual(select(), {
@@ -98,7 +94,7 @@ try {
   assert.equal(select().narrow, false)
   delete process.env.FIXTURE_REJECT_GH
   process.env.FIXTURE_GITHUB = '0'
-  assert.deepEqual(select(undefined, undefined, remote), {
+  assert.deepEqual(select(), {
     narrow: false,
     reason: 'fork repository or unproven non-fork target',
   })
@@ -209,7 +205,7 @@ try {
   git('config', `url.${remote}.insteadOf`, pushRemote)
   assert.equal(git('remote', 'get-url', '--push', 'origin'), pushRemote)
   assert.equal(git('ls-remote', '--get-url', pushRemote), remote)
-  assert.deepEqual(select(undefined, undefined, pushRemote), {
+  assert.deepEqual(select(), {
     narrow: false,
     reason: 'push URL rewrites on fetch',
   })
@@ -222,7 +218,7 @@ try {
     encoding: 'utf8',
   })
   assert.equal(rewritten, `${remote} \n`)
-  assert.deepEqual(select(undefined, undefined, `${remote} `), {
+  assert.deepEqual(select(), {
     narrow: false,
     reason: 'push URL rewrites on fetch',
   })

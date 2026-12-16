@@ -379,7 +379,6 @@ function refuseCoverageListing() {
       '--',
       '--local-pre-push',
       'origin',
-      'https://github.com/fixture/product.git',
       '',
     ])
     requireSuccess(result)

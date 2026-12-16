@@ -233,12 +233,15 @@ const namespaceStatements = new Map(
     [
       'pre-push-validate.ts',
       `function laneEnv(affinity: LaneAffinity | null) {
+        const env = { ...process.env }
+        delete env.KIT_LOCAL_PUSH_DEST_CLEAN
         const requested = process.env.VITEST_MAX_WORKERS
-        if (!(affinity && requested)) return
+        if (!(affinity && requested)) return env
         const ceiling = affinity.processors - 1
         if (Number.parseInt(requested, 0) > ceiling) {
-          return { ...process.env, VITEST_MAX_WORKERS: String(ceiling) }
+          env.VITEST_MAX_WORKERS = String(ceiling)
         }
+        return env
       }`,
     ],
     [
@@ -429,6 +432,8 @@ function scannerPolicyIsReviewed() {
     'lib/physical-path.ts:CDPATH': 'd: rejects ambiguous directory operands.',
     'lib/physical-path.ts:SHELLOPTS': 'd: rejects ambiguous physical-mode overrides.',
     'pre-push-validate.ts:GITHUB_ACTIONS': 'd: hosted runs retain full coverage.',
+    'pre-push-validate.ts:KIT_LOCAL_PUSH_DEST_CLEAN':
+      'd: wrapper proof for local coverage; stripped from lanes.',
     'pre-push-validate.ts:TMPDIR': 'b: scratch location for parallel lane output.',
     'pre-push-validate.ts:VITEST_MAX_WORKERS': 'b: worker limit capped by lane affinity.',
     'resolve-tree-identity.ts:GITHUB_REPOSITORY': 'c: CI identity paired with the marker.',
@@ -604,6 +609,7 @@ const scannerFiles = [
   'check-qualified-refs.ts',
   'lib/bare-issue-ref.ts',
   'check-bar-ssot.ts',
+  'lib/bar-ssot-wrapper.ts',
   'check-stack-contract.ts',
   'check-banned-strings.ts',
   'extract-dry-run.ts',

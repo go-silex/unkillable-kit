@@ -10,7 +10,12 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { delimiter, dirname, join, resolve } from 'node:path'
-import { checkDirectPushHooks, fakeBun, fakeTaskset } from './lib/bar-ssot-push-fixture'
+import {
+  checkDestinationProof,
+  checkDirectPushHooks,
+  fakeBun,
+  fakeTaskset,
+} from './lib/bar-ssot-push-fixture'
 import { hermeticGitEnv } from './lib/hermetic-git'
 import { createSuite, run, tempDir } from './lib/self-test'
 
@@ -30,7 +35,7 @@ const lefthook = `pre-push:
   scripts:
     "validate.sh":
       runner: bash
-      args: '"{1}" "{2}"'
+      args: '"{1}"'
       skip: false
       use_stdin: true
 `
@@ -399,7 +404,11 @@ function matrix() {
   )
   mutateHook('local coverage receives push updates', 'pushUpdates = updates', "pushUpdates = ''")
   mutateHook('local coverage receives the remote', "process.argv[2] ?? ''", "'origin'")
-  mutateHook('local coverage receives the destination', "process.argv[3] ?? ''", "'origin'")
+  mutateHook(
+    'local coverage requires destination proof',
+    "process.env.KIT_LOCAL_PUSH_DEST_CLEAN === '1'",
+    'true',
+  )
   mutateHook('local coverage flag cannot be dropped', "'--local-pre-push'", "'--plan'")
   mutateHook('shared launcher resolves without running lanes', spawnLane, 'Promise.resolve(0)')
   mutateHook(
@@ -516,10 +525,10 @@ function matrix() {
     lefthook.replace('validate.sh', 'trufflehog.sh'),
   )
   changeFile(
-    'hook must forward Git destination',
+    'hook must not expand Git destination',
     1,
     'lefthook.yml',
-    lefthook.replace('"{1}" "{2}"', '"{1}"'),
+    lefthook.replace('"{1}"', '"{1}" "{2}"'),
   )
   changeFile(
     'bad wrapper cannot retain the old inline invocations',
@@ -584,7 +593,10 @@ function pushProbe() {
     PUSH_URL: pushUrl,
     MEET: meet,
     REAL_BUN: bun,
+    HOME: tmp,
+    XDG_CONFIG_HOME: tmp,
   })
+  for (const key of Object.keys(env)) if (key.startsWith('GIT_')) delete env[key]
   const git = (...args: string[]) => {
     const result = run('git', args, { cwd: probe, env, mergeOutput: true })
     assert.equal(result.code, 0, result.stdout)
@@ -606,6 +618,7 @@ function pushProbe() {
   )
   git('update-ref', 'refs/heads/main', head)
   git('push', '-q', pushUrl, 'main')
+  git('remote', 'add', 'origin', pushUrl)
   for (const path of [
     'lefthook.yml',
     laneWrapper,
@@ -642,7 +655,7 @@ sleep "\${FIXTURE_SCAN_HOLD:-0}"
   const push = (ref: string, accepted: boolean, overrides = {}, prefix: string[] = []) => {
     rmSync(meet, { recursive: true, force: true })
     mkdirSync(meet)
-    const args = [...prefix, 'git', 'push', pushUrl, `main:${ref}`]
+    const args = [...prefix, 'git', 'push', 'origin', `main:${ref}`]
     const result = run(args[0], args.slice(1), {
       cwd: probe,
       env: { ...env, FIXTURE_REF: ref, ...overrides },
@@ -731,7 +744,7 @@ sleep "\${FIXTURE_SCAN_HOLD:-0}"
     rmSync(meet, { recursive: true, force: true })
     mkdirSync(meet)
     const refs = Array.from({ length: 800 }, (_, i) => `main:bulk-${i}`)
-    const result = run('git', ['push', pushUrl, ...refs], {
+    const result = run('git', ['push', 'origin', ...refs], {
       cwd: probe,
       env: { ...env, FIXTURE_REFS: '800' },
       mergeOutput: true,
@@ -745,6 +758,7 @@ sleep "\${FIXTURE_SCAN_HOLD:-0}"
   const unselected = push('unselected', false, { FIXTURE_SELECT: '2' })
   assert.ok(!(existsSync(join(meet, 'full')) || existsSync(join(meet, 'tooling'))), unselected)
   checkDirectPushHooks({ tmp, meet, probe, env, head, pushUrl, bun, cli, laneScript })
+  checkDestinationProof({ probe, meet, env, head, pushUrl })
   put(
     probe,
     'config/product/inheritance.json',

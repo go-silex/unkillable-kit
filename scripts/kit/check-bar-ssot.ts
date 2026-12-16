@@ -2,6 +2,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { type Node, type Program, parseSync, Visitor } from 'oxc-parser'
+import { wrapperSource } from './lib/bar-ssot-wrapper'
 import {
   assertChildPath,
   assertEntryPath,
@@ -15,17 +16,6 @@ import {
 
 const wrapper = '.lefthook/pre-push/validate.sh'
 const hook = 'scripts/kit/pre-push-validate.ts'
-const wrapperSource = [
-  '#!/usr/bin/env bash',
-  'set -euo pipefail',
-  "# The hook's Git environment points to the real repository; fixtures can write to it.",
-  'git_local_env=$(git rev-parse --local-env-vars)',
-  '# shellcheck disable=SC2086 # variable names, no spaces',
-  'unset $git_local_env',
-  `unset BUN_OPTIONS "\${!BUN_CONFIG_@}"`,
-  `exec bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install ${hook} "$@"`,
-  '',
-].join('\n')
 const files = [
   'AGENTS.md',
   'docs/kit/README.md',
@@ -144,9 +134,9 @@ import {
 } from './lib/physical-path'
 const gateCli = ['--no-env-file', '--config=config/kit/bunfig.gates.toml', '--no-install']
 let pushUpdates = ''; function runLane(bun, lane, fd = output, affinity = null) {
-  const remoteUrl = process.argv[3] ?? ''
-  const local = lane === 'validate:full' && remoteUrl !== '' && validArgv(3) && Buffer.byteLength(remoteUrl, 'utf8') <= 512 && process.env.GITHUB_ACTIONS !== 'true' && Buffer.byteLength(pushUpdates, 'utf8') <= 1024 && Buffer.byteLength(process.argv[2] ?? '', 'utf8') <= 256 && pushUpdates.split('\\n').filter(Boolean).length <= 1
-    ? ['--', '--local-pre-push', process.argv[2] ?? '', remoteUrl, Buffer.from(pushUpdates).toString('base64')]
+  const remote = process.argv[2] ?? ''
+  const local = lane === 'validate:full' && process.env.GITHUB_ACTIONS !== 'true' && process.env.KIT_LOCAL_PUSH_DEST_CLEAN === '1' && /^[A-Za-z0-9._-]+$/.test(remote) && Buffer.byteLength(remote, 'utf8') <= 256 && Buffer.byteLength(pushUpdates, 'utf8') <= 1024 && pushUpdates.split('\\n').filter(Boolean).length <= 1
+    ? ['--', '--local-pre-push', remote, Buffer.from(pushUpdates).toString('base64')]
     : []
   const argv = [...(affinity?.prefix ?? []), bun, 'run', lane, ...local]
   return Bun.spawn(argv, { stdin: 'ignore', stdout: fd, stderr: fd, env: laneEnv(affinity) }).exited
@@ -309,7 +299,7 @@ function checkHook(sources: Map<string, string>): boolean {
   if (
     lane?.runner !== 'bash' ||
     lane.skip !== false ||
-    lane.args !== '"{1}" "{2}"' ||
+    lane.args !== '"{1}"' ||
     lane.use_stdin !== true
   ) {
     console.error(

@@ -44,7 +44,7 @@ function pushRecords(root: string, updates: string, head: string): Push[] {
     return { old, destination: remoteRef }
   })
 }
-function verifiedPushUrl(root: string, remote: string, remoteUrl: string): string {
+function verifiedPushUrl(root: string, remote: string): string {
   if (!/^[A-Za-z0-9._-]+$/.test(remote)) throw new Error('invalid remote name')
   const urls = git(root, 'remote', 'get-url', '--push', '--all', remote)
     .replace(/\n$/, '')
@@ -52,8 +52,6 @@ function verifiedPushUrl(root: string, remote: string, remoteUrl: string): strin
   if (urls.length !== 1 || !urls[0] || /[\r\n\0]/.test(urls[0]))
     throw new Error('ambiguous push URL')
   const pushUrl = urls[0]
-  if (!remoteUrl || remoteUrl !== pushUrl)
-    throw new Error('push destination differs from configured URL')
   const lookup = git(root, 'ls-remote', '--get-url', pushUrl).replace(/\n$/, '')
   if (/[\r\n\0]/.test(lookup) || lookup !== pushUrl) throw new Error('push URL rewrites on fetch')
   return pushUrl
@@ -61,9 +59,8 @@ function verifiedPushUrl(root: string, remote: string, remoteUrl: string): strin
 function advertisedTrunks(
   root: string,
   remote: string,
-  remoteUrl: string,
 ): { pushUrl: string; repository: string; trunks: string[] } {
-  const pushUrl = verifiedPushUrl(root, remote, remoteUrl)
+  const pushUrl = verifiedPushUrl(root, remote)
   const repository = verifiedRepository(root, pushUrl)
   let lines: string[]
   try {
@@ -213,14 +210,13 @@ function canUseStaging(
 function comparePaths(
   root: string,
   remote: string,
-  remoteUrl: string,
   updates: string,
   apps: string[],
   exceptions: string,
   head: string,
 ): string | undefined {
   const records = pushRecords(root, updates, head)
-  const { pushUrl, repository, trunks } = advertisedTrunks(root, remote, remoteUrl)
+  const { pushUrl, repository, trunks } = advertisedTrunks(root, remote)
   const kit = kitAppPrefixes(root)
   const checkPaths = (paths: string[]) => firstPathReason(paths, exceptions, apps, kit)
   const check = (base: string): string | undefined => {
@@ -250,7 +246,6 @@ function comparePaths(
 export function localCoverageSelection(
   root: string,
   remote: string,
-  remoteUrl: string,
   updates: string,
   apps: string[],
 ): Selection {
@@ -282,7 +277,7 @@ export function localCoverageSelection(
         .some((entry) => entry.startsWith('120000 '))
     )
       return { narrow: false, reason: 'symlink in index' }
-    const reason = comparePaths(root, remote, remoteUrl, updates, committedApps, exceptions, head)
+    const reason = comparePaths(root, remote, updates, committedApps, exceptions, head)
     return reason ? { narrow: false, reason } : { narrow: true }
   } catch (error) {
     return {
