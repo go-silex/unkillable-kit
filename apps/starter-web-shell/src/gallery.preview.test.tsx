@@ -23,6 +23,6 @@ it('renders every page without an API or session', async () => {
   for (const entry of galleryPreviews) {
     const { html, identity: resolved } = await entry.render({ locale: 'en', mode: 'light' })
     expect(html).toContain('<div id="root">')
-    expect(resolved.displayName).toBe('Starter Web Shell')
+    expect(resolved.displayName).toBe(identity.name)
   }
 })

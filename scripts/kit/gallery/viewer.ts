@@ -10,7 +10,8 @@ import type { GalleryData } from './collect.ts'
 export function mountGallery(
   container: HTMLElement,
   data: GalleryData,
-  { syncHash = false }: { syncHash?: boolean } = {},
+  // `inlineScripts`: the embedding page lets preview frames run inline scripts.
+  { syncHash = false, inlineScripts = false }: { syncHash?: boolean; inlineScripts?: boolean } = {},
 ) {
   const policy =
     "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'"
@@ -118,8 +119,16 @@ export function mountGallery(
     control.value = items.some(([value]) => value === wanted) ? wanted : items[0]![0]
     control.disabled = items.length < 2
   }
+  // Links stay visible but do not navigate the frame: pointer events never reach them, and where
+  // inline scripts run, keyboard activation is cancelled too. An embedding page that blocks inline
+  // scripts also restricts the frame's navigation through its own policy.
+  const inertLinks = `<style>a[href]{pointer-events:none!important}</style>${
+    inlineScripts
+      ? "<script>addEventListener('click',function(e){var t=e.target;if(t&&t.closest&&t.closest('a[href]'))e.preventDefault()},true)</script>"
+      : ''
+  }`
   const withPolicy = (html: string, stylesheet: number | undefined) => {
-    const head = `<meta http-equiv="Content-Security-Policy" content="${policy}">${
+    const head = `<meta http-equiv="Content-Security-Policy" content="${policy}">${inertLinks}${
       stylesheet === undefined ? '' : `<style>${data.documents[stylesheet]}</style>`
     }`
     const match = /<head[^>]*>/i.exec(html)

@@ -35,7 +35,10 @@ An App previews itself with its own resolved identity.
   sessions, set maintenance mode, issue grants or send mail.
 - Each preview is a sandboxed `srcdoc` frame without same-origin access, forms, popups or top
   navigation, under a policy that refuses network requests. Controls in a preview are inert.
-- The choices change only the preview. Nothing is saved or exported.
+- Links in a preview stay visible but do not navigate. Images an App serves from `public/`
+  travel inline.
+- The choices change only the preview. Nothing is saved or exported. The command replaces
+  only a gallery it wrote: it refuses an `--out` directory holding another `index.html`.
 
 ## App previews
 

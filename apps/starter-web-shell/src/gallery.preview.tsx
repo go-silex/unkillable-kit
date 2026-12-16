@@ -9,7 +9,7 @@ import {
 } from '@tanstack/react-router'
 import type { ReactElement } from 'react'
 import { renderToString } from 'react-dom/server'
-import { identity } from './identity/identity'
+import { identity, identityAssetUrl } from './identity/identity'
 import stylesheet from './index.css?inline'
 import { type Locale, LocaleProvider } from './messages'
 import { LoginPage } from './pages/login'
@@ -22,6 +22,17 @@ import { ErrorPage, LoadingPage, NotFoundPage, SessionErrorPage } from './shell/
 const { name, storageKeys: _storageKeys, ...layer } = identity
 // The same resolution as scripts/web-identity.ts, which projects this identity into the build.
 const visualIdentity = resolveVisualIdentity({ overrides: { ...layer, displayName: name } })
+
+// The preview frame refuses network requests, so configured public/ images travel inline.
+const publicImages = import.meta.glob<string>('../public/**/*.{svg,png,jpg,jpeg,webp,gif,ico}', {
+  eager: true,
+  query: '?inline',
+  import: 'default',
+})
+const inlineAssets = Object.values(identity.assets ?? {}).flatMap((path) => {
+  const file = publicImages[`../public/${path.replace(/^(?:\.\/|\/)/, '')}`]
+  return path && file ? [[`src="${identityAssetUrl(path)}"`, `src="${file}"`] as const] : []
+})
 
 const noop = () => {}
 const pages: [string, string, string, () => ReactElement][] = [
@@ -79,10 +90,11 @@ async function renderPage(Page: () => ReactElement, locale: Locale, mode: 'light
       </ThemeProvider>,
     ),
   )
+  const body = inlineAssets.reduce((html, [from, to]) => html.replaceAll(from, to), markup)
   return `<!doctype html>
 <html lang="${locale}"${mode === 'dark' ? ' class="dark"' : ''}>
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${name}</title></head>
-<body><div id="root">${markup}</div></body>
+<body><div id="root">${body}</div></body>
 </html>`
 }
 

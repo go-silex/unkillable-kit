@@ -1,5 +1,13 @@
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { appSurfaces, collectCheckout, collectGallery, variantKey } from './collect.ts'
@@ -112,5 +120,21 @@ if (existsSync(join(root, 'apps/starter-api'))) {
   )
   assert.equal(response.status, 503)
   assert.equal(withoutNonce(html), withoutNonce(await response.text()))
+}
+// The CLI replaces only a gallery it wrote; another index.html in --out stays untouched.
+const foreign = mkdtempSync(join(tmpdir(), 'kit-gallery-out-'))
+try {
+  writeFileSync(join(foreign, 'index.html'), '<!doctype html><title>Site</title>')
+  const run = Bun.spawnSync(['bun', join(import.meta.dirname, 'cli.ts'), '--out', foreign], {
+    stderr: 'pipe',
+  })
+  assert.equal(run.exitCode, 1)
+  assert.match(run.stderr.toString(), /is not a surface gallery/)
+  assert.equal(
+    readFileSync(join(foreign, 'index.html'), 'utf8'),
+    '<!doctype html><title>Site</title>',
+  )
+} finally {
+  rmSync(foreign, { recursive: true, force: true })
 }
 console.log('gallery: previews match their production renderers; no request, state or Example App')
