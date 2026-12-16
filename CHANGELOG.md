@@ -4,6 +4,11 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+### Example App
+
+- The web gallery demonstrates Home and Work compositions from a local Skin, with a
+  partial-skin fallback and a native comparison (go-silex/unkillable-kit#799).
+
 ## unkillable-kit/v0.37.0 — 2026-12-16
 
 ### CI
@@ -30,8 +35,6 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ### Example App
 
-- The web gallery demonstrates Home and Work compositions from a local Skin, with a
-  partial-skin fallback and a native comparison (go-silex/unkillable-kit#799).
 - The Example API and API starter expose a named `Health` entrypoint for private, uncached
   Worker-to-Worker liveness. Existing public health and Deploy verify contracts are unchanged.
   Adoption and environment-specific bindings: [private Worker liveness](apps/starter-api/README.md#private-liveness).
