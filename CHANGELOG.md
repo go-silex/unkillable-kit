@@ -4,6 +4,13 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+### Forge
+
+- New `@kit/forge` package: `createForgeDirectoryClient` calls the seven unkill-forge Directory
+  Sync endpoints for one directory source, with paged and walked reads, strict response
+  validation, typed errors and bounded retries of network failures and `5xx`. Products that do
+  not sync a Forge directory see no change (go-silex/unkillable-kit#788).
+
 ## unkillable-kit/v0.37.2 — 2026-12-16
 
 ### CI

@@ -42,6 +42,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@kit/forge": "workspace:*",
     "@kit/health": "workspace:*",
     "@kit/instructions": "workspace:*",
     "@types/better-sqlite3": "^9.6.0",

@@ -58,6 +58,7 @@
         "zod": "^4.6.7",
       },
       "devDependencies": {
+        "@kit/forge": "workspace:*",
         "@kit/health": "workspace:*",
         "@kit/instructions": "workspace:*",
         "@types/better-sqlite3": "^9.6.0",
@@ -358,6 +359,16 @@
         "@cloudflare/workers-types": "^5.20261209.1",
         "@types/better-sqlite3": "^9.6.0",
         "better-sqlite3": "^13.2.0",
+        "vitest": "^5.1.2",
+      },
+    },
+    "packages/forge": {
+      "name": "@kit/forge",
+      "version": "0.0.1",
+      "dependencies": {
+        "zod": "^4.6.7",
+      },
+      "devDependencies": {
         "vitest": "^5.1.2",
       },
     },
@@ -944,6 +955,8 @@
     "@kit/example-web": ["@kit/example-web@workspace:apps/example-web"],
 
     "@kit/flows": ["@kit/flows@workspace:packages/flows"],
+
+    "@kit/forge": ["@kit/forge@workspace:packages/forge"],
 
     "@kit/health": ["@kit/health@workspace:packages/health"],
 
