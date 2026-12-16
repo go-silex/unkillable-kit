@@ -8,6 +8,7 @@ Reusable React components and styling; it does not own application-specific scre
 - `@kit/ui/styles.css`: shared global styles with Geist.
 - `@kit/ui/globals.css`: alias for `@kit/ui/styles.css`.
 - `@kit/ui/base.css`: the same shared styles without Geist; defaults to the system font stack.
+- `@kit/ui/visual-identity`: typed build-time resolver and standalone CSS projection. This entry point imports no React or styles.
 
 ## Composition
 
@@ -20,3 +21,4 @@ Reusable React components and styling; it does not own application-specific scre
 - Where to add: `src/components/ui/` for components; `src/styles/` for styles; `src/theme.tsx` for themes.
 - Test: `bun run --filter @kit/ui test`
 - Typecheck: `bun run --filter @kit/ui typecheck`
+- After changing the neutral identity, regenerate the checked-in CSS: `bun run --filter @kit/ui identity:generate`.

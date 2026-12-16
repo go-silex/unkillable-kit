@@ -18,6 +18,44 @@ From `@kit/ui`, import `ThemeProvider`, `useTheme`, and `Theme`. Wrap the App wi
 
 The Example App’s `public/theme-boot.js` uses `kit.theme` before React mounts; match the provider’s key and theme rules.
 
+## Typed visual identity
+
+Use `@kit/ui/visual-identity` at build time when a renderer needs the same visual identity
+as a UI surface but does not use React. Keep Skin and Document adapters in the caller;
+this interface takes normalized TypeScript data, not a document or file format.
+
+```ts
+import { resolveVisualIdentity, visualIdentityCss } from '@kit/ui/visual-identity'
+
+const identity = resolveVisualIdentity({
+  document: {
+    displayName: 'Northstar',
+    modes: { light: { colors: { accent: '#eaf2ff' } } },
+  },
+})
+
+const css = visualIdentityCss(identity)
+const source = identity.provenance['modes.light.colors.accent'] // 'document'
+```
+
+- Precedence is neutral → Skin → Document → local `overrides`. A missing or `undefined`
+  property inherits its value and source. Select a named `context` to apply the matching
+  `contexts` patch inside each layer, before moving to the next layer. The result always
+  includes both color modes.
+- Asset references describe local `logo` and `icon` paths; the resolver does not open or
+  embed files. Typography takes ordered family names. Spacing, base radius and shadow lengths
+  are numbers in `rem`; density is a unitless scale.
+- Specify colors as `#rrggbb`. For semantic text/background pairs, choose both roles so
+  they meet 4.5:1 where one inherited role does not suffice. The resolver reports errors
+  without changing explicit values. The inherited neutral light muted pair is retained for
+  visual compatibility; changing either role requires the pair to pass.
+- The CSS projection emits custom properties on `:root` and mode changes on `.dark`. It loads
+  no fonts and applies no component styles. Use the plain result or its CSS projection
+  with the renderer's own assets and layout.
+- The Kit styles consume the checked-in neutral CSS projection. When editing its typed
+  defaults, run `bun run --filter @kit/ui identity:generate`. Keep using the existing CSS
+  entry points in Apps.
+
 ## Zero-edit / product brand
 
 ### Product theme recipe

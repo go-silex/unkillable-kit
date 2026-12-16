@@ -35,6 +35,12 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 - On macOS without ripgrep, the banlist no longer flags allowed `/api/me` references in the
   Example App. Direct calls outside the allowed files still fail the check.
 
+### UI
+
+- Standalone renderers can resolve a typed visual identity and generate CSS through
+  `@kit/ui/visual-identity` without importing React. Existing UI styles keep their neutral
+  palettes and font choices (go-silex/unkillable-kit#791).
+
 ## unkillable-kit/v0.36.0 — 2026-12-15
 
 ### Dependencies

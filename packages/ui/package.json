@@ -10,6 +10,11 @@
       "import": "./src/index.ts",
       "default": "./src/index.ts"
     },
+    "./visual-identity": {
+      "types": "./src/visual-identity/index.ts",
+      "import": "./src/visual-identity/index.ts",
+      "default": "./src/visual-identity/index.ts"
+    },
     "./styles.css": "./src/styles/styles.css",
     "./globals.css": "./src/styles/styles.css",
     "./base.css": "./src/styles/globals.css"
@@ -19,6 +24,7 @@
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
     "build": "echo ok",
+    "identity:generate": "bun scripts/generate-neutral-css.ts",
     "ui:add": "bunx --bun shadcn@latest add -c . -y -o"
   },
   "dependencies": {
