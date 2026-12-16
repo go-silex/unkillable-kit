@@ -18,6 +18,7 @@ WEB_HOST = "staging.example.com"
 HEALTH_HOST = "staging.example.com"
 PUBLIC_NAME = "Espace de démonstration"
 PUBLIC_REASON = "Nous mettons à jour la recherche. L’accès est suspendu pendant la vérification des résultats."
+PUBLIC_REASON_EN = "We are updating search. Access is paused while we verify the results."
 # ESTIMATED_RETURN = "2030-01-15T10:30:00+01:00"
 
 # Split origins: list every public entrance. Only the API serves the real probe.
@@ -36,3 +37,4 @@ WEB_HOST = "app.example.com"
 HEALTH_HOST = "api.example.com"
 PUBLIC_NAME = "Espace en ligne"
 PUBLIC_REASON = "Nous mettons à jour la recherche. L’accès est suspendu pendant la vérification des résultats."
+PUBLIC_REASON_EN = "We are updating search. Access is paused while we verify the results."

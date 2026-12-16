@@ -5,10 +5,18 @@ import {
   resolveDisplayPreferences,
   resolveRequestDisplayPreferences,
 } from '@kit/ui/display-preferences'
+import {
+  type DisplayPreferencePolicy,
+  resolveRequestDisplayPreferences as resolveWorkerPreferences,
+} from '@kit/ui/display-preferences/request'
 import { describe, expect, it } from 'vitest'
 
 const locales = ['fr', 'en'] as const
-const policy = { locales, defaultLocale: 'fr', defaultColorMode: 'dark' } as const
+const policy = {
+  locales,
+  defaultLocale: 'fr',
+  defaultColorMode: 'dark',
+} as const satisfies DisplayPreferencePolicy<(typeof locales)[number]>
 const cookies = createDisplayPreferenceCookies({ namespace: 'sample', locales })
 const request = (headers?: Record<string, string>) =>
   new Request('https://sample.example/document', { headers })
@@ -16,13 +24,12 @@ const request = (headers?: Record<string, string>) =>
 describe('standalone display preferences', () => {
   it('resolves first load with no cookie, weighing supported request languages', () => {
     expect(
-      resolveRequestDisplayPreferences(
+      resolveWorkerPreferences(
         request({
           'Accept-Language': 'de-DE,en-GB;q=0.9,fr;q=0.5,fr-CA;q=broken',
           'Sec-CH-Prefers-Color-Scheme': '"light"',
         }),
         policy,
-        cookies,
       ),
     ).toEqual({ theme: 'system', colorMode: 'light', locale: 'en' })
   })
@@ -33,7 +40,7 @@ describe('standalone display preferences', () => {
       'Accept-Language': 'fr-CA',
       'Sec-CH-Prefers-Color-Scheme': '"dark"',
     })
-    expect(resolveRequestDisplayPreferences(navigation, policy, cookies)).toEqual({
+    expect(resolveWorkerPreferences(navigation, policy, cookies)).toEqual({
       theme: 'light',
       colorMode: 'light',
       locale: 'en',

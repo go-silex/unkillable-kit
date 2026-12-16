@@ -30,7 +30,8 @@ unsupported locale uses the first supported browser language, then the Productâ€
   same `theme` and `locale` keys as the App when they share an origin. Omit the keys when
   storage is not shared. This is a snapshot; call it again if the document needs to react to
   changes. Unavailable storage does not prevent reading browser preferences.
-- **HTTP document:** call `resolveRequestDisplayPreferences(request, policy)`. A fresh
+- **HTTP document:** import `resolveRequestDisplayPreferences` from `@kit/ui/display-preferences/request`
+  in Workers and other non-browser runtimes, then call it with `(request, policy)`. A fresh
   request can use `Accept-Language` and, when supplied, `Sec-CH-Prefers-Color-Scheme`.
   Without an appearance hint it resolves to the configured default. A document with both
   mode styles can use `prefers-color-scheme` when `theme` is `system`, including browsers

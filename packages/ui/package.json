@@ -20,6 +20,11 @@
       "import": "./src/display-preferences.ts",
       "default": "./src/display-preferences.ts"
     },
+    "./display-preferences/request": {
+      "types": "./src/display-preferences-request.ts",
+      "import": "./src/display-preferences-request.ts",
+      "default": "./src/display-preferences-request.ts"
+    },
     "./styles.css": "./src/styles/styles.css",
     "./globals.css": "./src/styles/styles.css",
     "./base.css": "./src/styles/globals.css"
