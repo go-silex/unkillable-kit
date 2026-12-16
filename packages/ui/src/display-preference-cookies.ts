@@ -53,7 +53,7 @@ export function createDisplayPreferenceCookies<L extends string>({
         typeof document === 'undefined'
       )
         return
-      // biome-ignore lint/suspicious/noDocumentCookie: explicit user selection must be visible to the next navigation; names and values are validated.
+      // biome-ignore lint/suspicious/noDocumentCookie: persist validated values before the next navigation — DEBT:sync-display-cookie
       document.cookie = `${name}=${value}; Max-Age=${MAX_AGE}; Path=/; Secure; SameSite=Lax`
     } catch {
       // Cookies can be unavailable even in a browser.
