@@ -31,6 +31,7 @@ function exitStatus({
 }
 
 type LaneAffinity = { prefix: string[]; processors: number }
+let pushUpdates = ''
 
 function laneEnv(affinity: LaneAffinity | null) {
   const requested = process.env.VITEST_MAX_WORKERS
@@ -49,7 +50,20 @@ function runLane(
   fd: number = output,
   affinity: LaneAffinity | null = null,
 ) {
-  const argv = [...(affinity?.prefix ?? []), bun, 'run', lane]
+  const remote = process.argv[2] ?? ''
+  const local =
+    lane === 'validate:full' &&
+    process.env.GITHUB_ACTIONS !== 'true' &&
+    /^[A-Za-z0-9_][A-Za-z0-9._-]*$/.test(remote) &&
+    pushUpdates.length > 0 &&
+    Buffer.byteLength(pushUpdates) <= 4096 &&
+    pushUpdates.split('\n').every((line) => {
+      const fields = line.trim().split(/\s+/)
+      return fields.length === 4 && fields[0] !== '(delete)' && fields[1] !== '0'.repeat(40)
+    })
+      ? ['--', '--local-pre-push', remote, Buffer.from(pushUpdates).toString('base64')]
+      : []
+  const argv = [...(affinity?.prefix ?? []), bun, 'run', lane, ...local]
   // Share a descriptor so a lane's stdout and stderr retain their order under Lefthook.
   return Bun.spawn(argv, { stdin: 'ignore', stdout: fd, stderr: fd, env: laneEnv(affinity) }).exited
 }
@@ -250,6 +264,7 @@ async function main(): Promise<number> {
   const input = await readInputs()
   if (!input) return 1
   const { stdin, updates, git, bun } = input
+  pushUpdates = updates
   if (!git) {
     console.log('pre-push: git is required to check the checkout')
     return 1

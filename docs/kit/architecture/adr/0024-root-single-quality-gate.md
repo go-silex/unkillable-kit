@@ -3,7 +3,7 @@ title: 'ADR-0024 — Root is the single quality gate for Product Apps'
 status: accepted
 normative: true
 date: 2026-11-23
-amended: 2026-12-11
+amended: 2026-12-16
 axial: false
 related:
   - docs/kit/architecture/adr/0001-primary-axis-packages-compose-apps.md
@@ -24,6 +24,8 @@ On 2026-12-08 D5's Product live-input list was amended for the optional coverage
 On 2026-12-08 the operator amended D4–D6: Product pushes to `main` and `staging`
 carry a light Core proof; Kit pushes, Ready pull requests and dispatch retain their existing bar
 (go-silex/unkillable-kit#600).
+On 2026-12-16 the operator amended this decision with D7: local Product pre-push coverage
+may narrow within the workstation trust boundary; hosted merge proof remains authoritative.
 
 ## Context
 
@@ -160,6 +162,41 @@ It enrolls each Product App, with floors through `makeCoverage` and partitions u
 One Product pilots the release and proves the 300-second budget on hosted runs before other Products adopt.
 Products adopt the light push graph through the normal Kit upgrade. Hosted Product-mode push
 proof is available only after such an upgrade; a Kit push remains Kit mode.
+
+### D7 — Local pre-push Product coverage narrowing
+
+Hosted GitHub Actions CI (`ci.yml`, `merge-on-green.yml`) remains the authoritative D4 merge
+guardrail. `--local-pre-push` is refused when `GITHUB_ACTIONS=true` and cannot be combined with
+plan, CI or proof options. Local narrowing changes no hosted selection, receipt or coverage floor.
+
+Outside hosted CI, the pre-push validator passes `--local-pre-push <remote> <updatesB64>` to
+`validate:full` only for a remote matching `/^[A-Za-z0-9_][A-Za-z0-9._-]*$/`, non-empty updates of at most
+4096 bytes and no deletions. Root validates the full bar, Product enrollment and coverage
+partitions first and still executes every other task. In a Product checkout with enrolled Product
+Apps, it selects all those Apps for coverage only if all of the following hold; otherwise it runs
+the full bar and logs why:
+
+1. The checkout is clean, including no untracked files or assume-unchanged or skip-worktree
+   entries; it is neither shallow nor partial, has no grafts, replace refs or index symlinks, and its enrolled Product
+   Apps match those committed at `HEAD`.
+2. Each update pushes `HEAD` to a valid branch other than `main` or `staging`; deletions and
+   non-branch updates are refused for narrowing.
+3. Local `refs/remotes/<remote>/main` exists. Normally compare the merge-base of `main` and
+   `HEAD`; when `staging` exists, also compare its merge-base. Every merge-base must be unique.
+   If `main` is an ancestor of
+   `staging` and the `main` merge-base is a strict ancestor of the `staging` merge-base,
+   compare only the `staging` merge-base. For every non-zero remote old SHA, require its
+   commit locally and compare both the old commit and its merge-base with `HEAD`.
+4. Each range has a non-empty committed diff, no symlinks at either endpoint, no Kit upgrade
+   and only D4 Product-owned paths: enrolled Product Apps, Product config, docs and scripts,
+   and Product workflows. Kit Apps, the inheritance marker, omitted-Kit-Apps declaration and
+   zero-edit exceptions file are excluded. Active or unreadable exceptions retain the full bar.
+
+This is a local workstation trust boundary, like `LEFTHOOK=0`, `--no-verify` and the hostile
+environment boundary in [testing](../../testing.md): local tracking refs, Git config and
+workstation transport and attributes are trusted. Selection performs no process forensics,
+SSH or HTTPS inspection, `gh api` or `git ls-remote` network calls. Hosted CI and
+`merge-on-green` enforce D4 parity, fork rules and GitHub merge-commit proofs before merge.
 
 ## Consequences
 
