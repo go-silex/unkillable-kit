@@ -97,14 +97,11 @@ function memberSetSteps(
   remote: RemoteState,
   steps: ForgeReconcileStep[],
 ): void {
-  // 3. Member sets that differ. A new or reactivated group starts empty. Forge itself drops a
-  // member from the set when step 1 changes their affiliation or step 5 removes them, so only
-  // subjects that stay active with the group's stored affiliation count as current.
+  // 3. Member sets that differ from the sets read. A new or reactivated group starts empty.
+  // The diff never counts on a member write of step 1 or 5 succeeding: when that write fails,
+  // the set must still converge.
   for (const [id, { externalType, externalId, members }] of desired.groups) {
-    const stored = remote.groups.get(id)?.affiliation
-    const current = new Set<string>()
-    for (const subject of remote.groupMembers.get(id) ?? [])
-      if (desired.members.get(subject)?.affiliation === stored) current.add(subject)
+    const current = remote.groupMembers.get(id) ?? new Set<string>()
     if (current.size === members.length && members.every((subject) => current.has(subject)))
       continue
     steps.push({

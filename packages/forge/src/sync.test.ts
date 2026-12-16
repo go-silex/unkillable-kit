@@ -112,9 +112,10 @@ describe('syncGroupChange', () => {
     expect(forge.writes[3]).not.toHaveProperty('input.slugHint')
   })
 
-  it('archives without a member set or slug hint', async () => {
+  it('archives without a member set or slug hint, whatever members it carries', async () => {
     const forge = createFakeForge()
-    expect(await syncGroupChange(forge.client, { ...core, status: 'archived' })).toBe(true)
+    const members = Array.from({ length: 1100 }, (_, i) => `${i}`.padStart(255, 's'))
+    expect(await syncGroupChange(forge.client, { ...core, members, status: 'archived' })).toBe(true)
     expect(forge.writes).toEqual([
       {
         kind: 'upsertGroup',

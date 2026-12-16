@@ -373,29 +373,33 @@ describe('reconcileForgeDirectory', () => {
     expect(forge.groups.get('unit/core')?.members).toEqual(new Set(['subject-ada', 'subject-bob']))
   })
 
-  it('plans no member set Forge already drops through an affiliation change or a removal', async () => {
+  it('replaces member sets from the state read, even when a member write fails', async () => {
     const forge = createFakeForge()
     await reconcileForgeDirectory(forge.client, full)
+    // The only active admin is the sole member of a group the snapshot keeps.
+    forge.seedMember({ subject: 'subject-admin', role: 'admin' })
+    forge.seedGroup({ externalType: 'unit', externalId: 'ops', name: 'Ops' }, ['subject-admin'])
+    const ops: ForgeProjectedGroup = {
+      externalType: 'unit',
+      externalId: 'ops',
+      name: 'Ops',
+      affiliation: 'internal',
+      members: [],
+    }
     const before = forge.writes.length
 
-    // Bob turns external and leaves the internal group; Ada leaves the directory.
     const report = await reconcileForgeDirectory(forge.client, {
-      members: [{ ...bob, affiliation: 'external' }, eve],
-      groups: [{ ...core, members: [] }, client1],
+      members: full.members,
+      groups: [...full.groups, ops],
     })
 
-    expect(changes(report)).toEqual(['updateMember', 'removeMember'])
+    // Forge refuses the removal but accepts the set: the admin leaves the group regardless.
+    expect(changes(report)).toEqual(['replaceGroupMembers', 'removeMember'])
+    expect(report.warnings.map(({ code }) => code)).toEqual(['last_admin_protected'])
     expect(report.errors).toEqual([])
     expect(forge.writes).toHaveLength(before + 2)
-    expect(forge.groups.get('unit/core')?.members.size).toBe(0)
-    expect(
-      (
-        await reconcileForgeDirectory(forge.client, {
-          members: [{ ...bob, affiliation: 'external' }, eve],
-          groups: [{ ...core, members: [] }, client1],
-        })
-      ).planned,
-    ).toEqual([])
+    expect(forge.groups.get('unit/ops')?.members.size).toBe(0)
+    expect(forge.members.get('subject-admin')?.status).toBe('active')
   })
 
   it('removes a member and archives a group whose stored metadata the API would refuse', async () => {

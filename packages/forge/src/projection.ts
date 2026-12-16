@@ -98,7 +98,15 @@ const snapshotSchema = z.strictObject({
   groups: z.array(groupSchema),
 })
 const memberChangeSchema = memberSchema.extend({ status: z.enum(['active', 'removed']) })
-const groupChangeSchema = groupSchema.extend({ status: z.enum(['active', 'archived']) })
+// Archiving sends neither the member set nor the slug hint, so only their types are checked.
+const groupChangeSchema = z.discriminatedUnion('status', [
+  groupSchema.extend({ status: z.literal('active') }),
+  groupSchema.extend({
+    status: z.literal('archived'),
+    slugHint: z.string().optional(),
+    members: z.array(z.string()),
+  }),
+])
 const groupKeySchema = z.strictObject({ externalType, externalId })
 const externalTypesSchema = z.array(externalType)
 

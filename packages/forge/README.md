@@ -75,7 +75,7 @@ The snapshot is validated before any request: an invalid one throws a `TypeError
 
 1. Create, update or reactivate members, so that member sets can name them.
 2. Create, update (name, `kind`) or reactivate groups. `slugHint` is sent only on creation.
-3. Replace the member sets that differ, counting the memberships Forge drops itself when step 1 changes a member's affiliation or step 5 removes them. A reactivated group comes back empty. A set whose group write failed is not sent (`skipped`).
+3. Replace the member sets that differ from the sets read, even when Forge would also drop a member through step 1 or 5, so a set converges when that member write fails. A reactivated group comes back empty. A set whose group write failed is not sent (`skipped`).
 4. Archive active groups absent from the snapshot. With `externalTypes`, only groups of those types; every snapshot group must use one of them.
 5. Remove active members absent from the snapshot. Pending and removed members are left alone. The removal keeps the stored name and email, cut or cleared when the directory API would refuse them.
 
