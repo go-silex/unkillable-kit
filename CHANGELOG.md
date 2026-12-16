@@ -49,6 +49,9 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 - Standalone renderers can resolve a typed visual identity and generate CSS through
   `@kit/ui/visual-identity` without importing React. Existing UI styles keep their neutral
   palettes and font choices (go-silex/unkillable-kit#791).
+- Build callers can opt into a [pinned local Skin](scripts/kit/skin/README.md), inspect missing
+  bindings before publishing, and remove the Skin to restore neutral presentation
+  (go-silex/unkillable-kit#793).
 
 ## unkillable-kit/v0.36.0 — 2026-12-15
 
