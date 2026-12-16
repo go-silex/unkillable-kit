@@ -170,7 +170,7 @@ guardrail. `--local-pre-push` is refused when `GITHUB_ACTIONS=true` and cannot b
 plan, CI or proof options. Local narrowing changes no hosted selection, receipt or coverage floor.
 
 Outside hosted CI, the pre-push validator passes `--local-pre-push <remote> <updatesB64>` to
-`validate:full` only for a remote matching `/^[A-Za-z0-9._-]+$/`, non-empty updates of at most
+`validate:full` only for a remote matching `/^[A-Za-z0-9_][A-Za-z0-9._-]*$/`, non-empty updates of at most
 4096 bytes and no deletions. Root validates the full bar, Product enrollment and coverage
 partitions first and still executes every other task. In a Product checkout with enrolled Product
 Apps, it selects all those Apps for coverage only if all of the following hold; otherwise it runs

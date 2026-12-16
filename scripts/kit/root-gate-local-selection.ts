@@ -46,10 +46,14 @@ function trackingRef(root: string, ref: string): string | undefined {
   return sha
 }
 function gitCommonDir(root: string): string {
-  const dir = git(root, 'rev-parse', '--path-format=absolute', '--git-common-dir').replace(
-    /\r?\n$/,
-    '',
+  const raw = execFileSync(
+    'git',
+    ['--no-replace-objects', 'rev-parse', '--path-format=absolute', '--git-common-dir'],
+    { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] },
   )
+  const dir = new TextDecoder('utf-8', { fatal: true })
+    .decode(raw)
+    .replace(process.platform === 'win32' ? /\r?\n$/ : /\n$/, '')
   if (!dir) throw new Error('missing git common dir')
   return dir
 }

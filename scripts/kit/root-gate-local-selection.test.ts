@@ -264,6 +264,60 @@ try {
     rmSync(spaceParent, { recursive: true, force: true })
   }
 
+  // Non-UTF-8 separate git-dir must fail closed rather than looking up a lossily decoded path
+  if (process.platform === 'linux') {
+    const nonUtf8Parent = mkdtempSync(join(tmpdir(), 'local-selection-nonutf8-'))
+    try {
+      const nonUtf8Work = join(nonUtf8Parent, 'work')
+      mkdirSync(nonUtf8Work)
+      execFileSync(
+        'bash',
+        ['-c', 'git init -q --separate-git-dir="$1/git-"$\'\\xff\' -b main', '_', nonUtf8Parent],
+        { cwd: nonUtf8Work, stdio: 'ignore' },
+      )
+      const ngit = (...args: string[]) =>
+        execFileSync('git', args, {
+          cwd: nonUtf8Work,
+          encoding: 'utf8',
+          stdio: ['ignore', 'pipe', 'pipe'],
+        }).trim()
+      const nput = (path: string, value: string) => {
+        mkdirSync(dirname(join(nonUtf8Work, path)), { recursive: true })
+        writeFileSync(join(nonUtf8Work, path), value)
+      }
+      const ncommit = (msg: string) => {
+        ngit('add', '-A')
+        ngit('commit', '-qm', msg)
+        return ngit('rev-parse', 'HEAD')
+      }
+      ngit('config', 'user.name', 'Test')
+      ngit('config', 'user.email', 'test@example.com')
+      nput(
+        'config/kit/zero-edit-zones.json',
+        JSON.stringify({
+          protected_prefixes: ['apps/example/'],
+          omittable_apps: [],
+          exceptions_file: 'config/product/zero-edit-exceptions.json',
+        }),
+      )
+      nput('config/product/inheritance.json', JSON.stringify({ upstreamCommit: 'a'.repeat(40) }))
+      nput('apps/product/package.json', JSON.stringify({ name: '@p/product' }))
+      nput('apps/product/source.ts', 'export const a = 1\n')
+      const nbase = ncommit('base')
+      ngit('update-ref', 'refs/remotes/origin/main', nbase)
+      ngit('switch', '-qc', 'feat')
+      nput('apps/product/source.ts', 'export const a = 2\n')
+      const nhead = ncommit('product edit')
+      const nrecord = `refs/heads/feat ${nhead} refs/heads/feat ${'0'.repeat(40)}`
+      assert.match(
+        localCoverageSelection(nonUtf8Work, 'origin', nrecord, ['apps/product'])!,
+        /cannot prove selection/,
+      )
+    } finally {
+      execFileSync('rm', ['-rf', nonUtf8Parent], { stdio: 'ignore' })
+    }
+  }
+
   // Dangling staging symref must fail closed on files backend (all Git versions)
   git('switch', '-qc', 'dangling-staging-files', product)
   git('update-ref', 'refs/remotes/origin/main', base)
