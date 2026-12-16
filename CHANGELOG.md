@@ -34,6 +34,8 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 - On macOS without ripgrep, the banlist no longer flags allowed `/api/me` references in the
   Example App. Direct calls outside the allowed files still fail the check.
+- Product builds can use a [DESIGN.md](docs/kit/playbooks/design-document.md) as the editable
+  source of Visual Identity tokens and export a portable snapshot (go-silex/unkillable-kit#792).
 
 ### UI
 
