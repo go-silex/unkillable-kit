@@ -6,14 +6,23 @@
 
 ## Source bytes
 
-Identity is the catalog's **module `id` + `kitSha256`**, not the example-api `NNNN_` filename. Sync hashes its `source_root`, `packages/db/kit-schema/*`, which no Wrangler configuration applies; the `example-api` journal holds byte-identical copies.
-`packages/*/migrations/` hold READMEs only, and `@kit/auth` does not export `./migrations/*`; `bun run wrangler-migrations:check` rejects any Wrangler `migrations_dir` under `packages/`.
+Identity is catalog **module `id` + `kitSha256`**, not the example-api `NNNN_` filename.
+Sync hashes `packages/db/kit-schema/*`; Wrangler does not apply this source root.
+The `example-api` journal holds identical bytes.
+`packages/*/migrations/` hold READMEs only. `@kit/auth` does not export `./migrations/*`;
+`bun run wrangler-migrations:check` rejects a Wrangler `migrations_dir` under `packages/`.
 
-The `tasks` set adds `kit_tasks_stage_org_guard` for stage ownership and includes the `0019` contract. Neither proves remote application. Follow expand/deploy/contract ordering and inspect purge counts before authorized contract apply. FK rebuilds in `apps/example-api/migrations-pending/` aren't journaled, catalogued or synced; their headers specify per-database counts, approvals and promotion.
+The `tasks` set adds stage guard `kit_tasks_stage_org_guard` and the `0019` contract.
+Neither proves remote application. Follow expand/deploy/contract order and inspect purge
+counts before authorized contract apply. FK rebuilds in `apps/example-api/migrations-pending/`
+are not journaled, catalogued or synced; their headers specify counts, approvals and promotion.
 
 The `notifications` set adds the `notifications` id from `0023_notifications.sql` and the additive `notification_retry_deadline` id from `0031_notification_retry_deadline.sql`, leaving pending `0021`/`0022` untouched. It is opt-in and does not add a governed Module or disable Inbox. Compose `notificationsDrizzleSchema` from `@kit/notifications/schema`; use `@kit/notifications/repos` for persistence. Include `audit` when composing administration writes, which commit into the existing `audit_events` table. The pure root needs no SQL; each consumer composes producer wiring and an external Delivery runtime separately from schema sync.
 
-The additive `impersonation` id from `0024_impersonation.sql` belongs to `core`. It creates default-off Platform Role permissions and delegations; installing it grants no authority. Compose the tables through `kitAuthSchema` from `@kit/auth/schema`. Apps using the repositories retain `audit` for start, configuration and pre-dispatch attempts.
+The `impersonation` core id from `0024_impersonation.sql` adds default-off Platform Role
+permissions and delegations; installation grants no authority. Compose tables via
+`kitAuthSchema` from `@kit/auth/schema`. Apps using its repositories retain `audit`
+for start, configuration and pre-dispatch attempts.
 
 Core modules `organization_representation` and `organization_representation_confirmation`
 install [default-off Organization representation](./product-consumer-contract.md#organization-representation-opt-in)
@@ -32,7 +41,10 @@ The opt-in `login_addresses` set has two modules: 0036 fails on a normalized col
 bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install scripts/kit/kit-schema-sync.ts --app apps/<product>-api
 ```
 
-3. Product domain SQL starts at **`1000_`**. Leave `0009`–`0999` for later kit appends (`NNNN_kit_*`).
+3. Product domain SQL starts at **`1000_`**. Leave `0009`–`0999` for Kit appends.
+   Prefer UTC timestamps such as `202612161030_add_widget.sql` (`YYYYMMDDHHMM_<slug>.sql`)
+   to avoid sequential-number collisions across parallel branches. Wrangler D1's numeric
+   order places these after Kit `0001`–`0999` and legacy Product `1000`–`9999` files.
 
 For opt-in sets, add `--modules core,audit,rbac` (only if you mount those routes) or
 `--modules all` (every catalogued module, not the default). Keep `audit` when mounting Better Auth.
@@ -46,15 +58,15 @@ D1 journal = filename. Do **not** rename applied files. Do **not** rewrite `d1_m
 1. Freeze domain history already at `0009`–`0020` (or whatever you applied).
 2. Adopt kit files already present. `--adopt` is fail-closed: selected modules must match kit bytes (or already be recorded). It does **not** append missing modules.
 
-Add `--adopt` to the schema sync command above. Without a manifest, the default is `core,audit`.
-Unclaimed files matching another catalog set exit 1 and print `run without --adopt: --modules core,<sets>`.
-Use the printed union of requested sets and sets on disk: adoption cannot append a missing id
-of a partial set (`0012` present, `0016` absent).
+Add `--adopt` above. Without a manifest, the default is `core,audit`. Unclaimed files
+matching another set exit 1 and print `run without --adopt: --modules core,<sets>`.
+Use that union: adoption cannot append a missing id of a partial set (`0012` but not `0016`).
 
 To append later, run the schema sync command above with `--modules core,audit` and no `--adopt`.
 
 3. Later kit modules **append** as local `NNNN_kit_*.sql` (e.g. `0021_kit_rate_limit_audit.sql`).
-4. **New** product domain SQL at **`1000_`** — never in `0001`–`0999`.
+4. **New** Product domain SQL starts at **`1000_`** — never in `0001`–`0999`.
+   Use the UTC timestamp convention above to avoid parallel-branch collisions.
 
 ## Last-resort `cp -R apps/example-api`
 
@@ -62,7 +74,9 @@ If you cloned the dogfood app: run `--adopt` **immediately**, then follow the ex
 
 ## Check
 
-`--check` prints the sync plan and writes nothing. It exits 0 when the same sync would write nothing, 2 when it would write, 1 on a refusal below. It proves files, not applied migrations. The [validate template](./templates/product-validate.example.sh) runs it.
+`--check` prints the plan without writing: 0 if sync would not write, 2 if it would,
+1 on refusal. It proves files, not applied migrations. The
+[validate template](./templates/product-validate.example.sh) runs it.
 
 ## Fail-closed (script)
 
@@ -80,17 +94,21 @@ Sync refuses when:
 - Explicit `--modules` omits a recorded set with missing ids. Sync names the missing ids
   and leaves the selection intact.
 
-Append after the highest local **0001–0999** prefix (including frozen clone domain files), or start at `0001`. Never fill gaps; prefixes `1000` and up do not count.
+Append after the highest **0001–0999** prefix (including frozen clone domain files), or start at `0001`. Never fill gaps; `1000` and up do not count.
 
 Product edits of `apps/example-api/migrations` are forbidden by **zero-edit**, not by this script.
 
 Append-only: never rewrite an applied local file.
 
-Run one schema sync at a time per Product checkout. Don't edit its manifest or migrations during sync.
+Run one sync per Product checkout; don't edit its manifest or migrations during sync.
 
 ## Manifest
 
-Product-owned. JSON keys (see [`templates/kit-schema-manifest.example.json`](./templates/kit-schema-manifest.example.json)): `version`, `app`, `sets`, `modules.<id>.kitSha256`, `modules.<id>.productFile`. `sets` records the fresh default, explicit `--modules`, and `--adopt`. A manifest without `sets` is migrated once from recorded ids and canonical `-- kit-schema:` headers, then written. `kitSha256` is the hex sha256 of **kit source bytes** (not of the headed product copy). Do not dual-edit the catalog by hand in a product.
+Product-owned: see [`templates/kit-schema-manifest.example.json`](./templates/kit-schema-manifest.example.json).
+Keys: `version`, `app`, `sets`, `modules.<id>.kitSha256`, `modules.<id>.productFile`.
+`sets` records the fresh default, `--modules`, and `--adopt`. If absent, it is migrated
+once from recorded ids and canonical `-- kit-schema:` headers. `kitSha256` hashes
+**Kit source bytes**, not the headed Product copy. Never dual-edit the catalog in a Product.
 
 ## Not this doc
 

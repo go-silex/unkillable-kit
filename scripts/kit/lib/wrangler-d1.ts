@@ -16,6 +16,9 @@ import {
 } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { loadKitApps } from './kit-apps.ts'
+import { compareMigrationNames } from './migration-order.ts'
+
+export { compareMigrationNames } from './migration-order.ts'
 
 /** Wrangler config basenames: wrangler.toml|json|jsonc and wrangler.<name>.toml|json|jsonc. */
 const WRANGLER_CONFIG = /^wrangler(\.[^/]+)?\.(toml|json|jsonc)$/
@@ -188,7 +191,7 @@ export function journalSqlNames(dir: string, guard?: JournalPathGuard): string[]
   if (!(existsSync(dir) && statSync(dir).isDirectory())) return []
   const names = readdirSync(dir)
     .filter((name) => name.endsWith('.sql'))
-    .sort()
+    .sort(compareMigrationNames)
   if (guard) {
     for (const name of names) {
       const entry = join(dir, name)

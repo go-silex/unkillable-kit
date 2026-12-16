@@ -598,6 +598,7 @@ const scannerFiles = [
   'check-import-boundaries.ts',
   'check-wrangler-migrations-dir.ts',
   'lib/wrangler-d1.ts',
+  'lib/migration-order.ts',
   'check-doc-hygiene.ts',
   'check-adr-frontmatter.ts',
   'check-qualified-refs.ts',

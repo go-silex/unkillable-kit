@@ -346,6 +346,7 @@ export function alternateIssuer(options) { return createBetterAuth(options) }
     'scripts/kit/lib/checkout-ls-files.ts',
     'scripts/kit/lib/checkout-integrity.ts',
     'scripts/kit/lib/wrangler-d1.ts',
+    'scripts/kit/lib/migration-order.ts',
     'scripts/kit/resolve-tree-identity.ts',
   ])
     copy(file)
@@ -594,8 +595,9 @@ END;
   ].join('\n')
   await admissionComparisonScenarios(rewriteVerification)
   put(
-    `${app}/migrations/9999_require_admission.sql`,
-    `CREATE TRIGGER require_product_admission BEFORE INSERT ON session
+    `${app}/migrations/202612161030_require_admission.sql`,
+    `ALTER TABLE product_admission ADD COLUMN note TEXT;
+CREATE TRIGGER require_product_admission BEFORE INSERT ON session
 WHEN NOT EXISTS (SELECT 1 FROM product_admission WHERE user_id = NEW.user_id)
 BEGIN
   SELECT RAISE(ABORT, 'unadmitted');
@@ -654,7 +656,7 @@ export async function fetch(req, env) {
     name: 'admit User: mounted journal trigger changes protected state',
   })
   put(`${app}/wrangler.toml`, withRelease)
-  await core({ prints: passed, name: 'admit User: correct statement' })
+  await core({ prints: passed, name: 'admit User: mixed-width migration replay' })
 }
 
 async function admissionComparisonScenarios(rewriteVerification: string) {
