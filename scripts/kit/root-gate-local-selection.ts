@@ -8,7 +8,7 @@ type Selection = { narrow: true } | { narrow: false; reason: string }
 type Push = { old: string; destination: string }
 const zero = '0'.repeat(40)
 function git(root: string, ...args: string[]): string {
-  return execFileSync('git', args, {
+  return execFileSync('git', ['--no-replace-objects', ...args], {
     cwd: root,
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -34,14 +34,17 @@ function pushRecords(root: string, updates: string, head: string): Push[] {
     )
       throw new Error('direct trunk or non-branch push')
     if (
-      spawnSync('git', ['check-ref-format', remoteRef], { cwd: root, stdio: 'ignore' }).status !== 0
+      spawnSync('git', ['--no-replace-objects', 'check-ref-format', remoteRef], {
+        cwd: root,
+        stdio: 'ignore',
+      }).status !== 0
     )
       throw new Error('invalid destination ref')
     if (commit(root, localSha) !== head) throw new Error('push does not match HEAD')
     return { old, destination: remoteRef }
   })
 }
-function verifiedPushUrl(root: string, remote: string): string {
+function verifiedPushUrl(root: string, remote: string, remoteUrl: string): string {
   if (!/^[A-Za-z0-9._-]+$/.test(remote)) throw new Error('invalid remote name')
   const urls = git(root, 'remote', 'get-url', '--push', '--all', remote)
     .replace(/\n$/, '')
@@ -49,6 +52,8 @@ function verifiedPushUrl(root: string, remote: string): string {
   if (urls.length !== 1 || !urls[0] || /[\r\n\0]/.test(urls[0]))
     throw new Error('ambiguous push URL')
   const pushUrl = urls[0]
+  if (!remoteUrl || remoteUrl !== pushUrl)
+    throw new Error('push destination differs from configured URL')
   const lookup = git(root, 'ls-remote', '--get-url', pushUrl).replace(/\n$/, '')
   if (/[\r\n\0]/.test(lookup) || lookup !== pushUrl) throw new Error('push URL rewrites on fetch')
   return pushUrl
@@ -56,8 +61,9 @@ function verifiedPushUrl(root: string, remote: string): string {
 function advertisedTrunks(
   root: string,
   remote: string,
+  remoteUrl: string,
 ): { pushUrl: string; repository: string; trunks: string[] } {
-  const pushUrl = verifiedPushUrl(root, remote)
+  const pushUrl = verifiedPushUrl(root, remote, remoteUrl)
   const repository = verifiedRepository(root, pushUrl)
   let lines: string[]
   try {
@@ -89,10 +95,14 @@ function advertisedTrunks(
   }
 }
 function ancestry(root: string, ancestor: string, descendant: string): number | null {
-  return spawnSync('git', ['merge-base', '--is-ancestor', ancestor, descendant], {
-    cwd: root,
-    stdio: 'ignore',
-  }).status
+  return spawnSync(
+    'git',
+    ['--no-replace-objects', 'merge-base', '--is-ancestor', ancestor, descendant],
+    {
+      cwd: root,
+      stdio: 'ignore',
+    },
+  ).status
 }
 function provesStagingPullRequests(
   root: string,
@@ -128,8 +138,8 @@ function provesStagingPullRequests(
           `https://github.com/${repository.toLowerCase()}/pull/${pr.number}` &&
         pr.head?.sha === old &&
         pr.head?.ref === branch &&
-        pr.head?.repo?.full_name === repository &&
-        pr.base?.repo?.full_name === repository &&
+        pr.head?.repo?.full_name?.toLowerCase() === repository.toLowerCase() &&
+        pr.base?.repo?.full_name?.toLowerCase() === repository.toLowerCase() &&
         pr.base?.ref === 'staging' &&
         pr.base?.sha === staging
       )
@@ -203,13 +213,14 @@ function canUseStaging(
 function comparePaths(
   root: string,
   remote: string,
+  remoteUrl: string,
   updates: string,
   apps: string[],
   exceptions: string,
   head: string,
 ): string | undefined {
   const records = pushRecords(root, updates, head)
-  const { pushUrl, repository, trunks } = advertisedTrunks(root, remote)
+  const { pushUrl, repository, trunks } = advertisedTrunks(root, remote, remoteUrl)
   const kit = kitAppPrefixes(root)
   const checkPaths = (paths: string[]) => firstPathReason(paths, exceptions, apps, kit)
   const check = (base: string): string | undefined => {
@@ -239,10 +250,13 @@ function comparePaths(
 export function localCoverageSelection(
   root: string,
   remote: string,
+  remoteUrl: string,
   updates: string,
   apps: string[],
 ): Selection {
   try {
+    if (git(root, 'for-each-ref', 'refs/replace/'))
+      return { narrow: false, reason: 'local replace refs present' }
     if (!apps.length) return { narrow: false, reason: 'no Product Apps' }
     if (git(root, 'rev-parse', '--is-shallow-repository').trim() !== 'false')
       return { narrow: false, reason: 'shallow repository' }
@@ -268,7 +282,7 @@ export function localCoverageSelection(
         .some((entry) => entry.startsWith('120000 '))
     )
       return { narrow: false, reason: 'symlink in index' }
-    const reason = comparePaths(root, remote, updates, committedApps, exceptions, head)
+    const reason = comparePaths(root, remote, remoteUrl, updates, committedApps, exceptions, head)
     return reason ? { narrow: false, reason } : { narrow: true }
   } catch (error) {
     return {

@@ -427,7 +427,7 @@ try {
   const local = options.includes('--local-pre-push')
   if (
     local &&
-    (current.name !== 'validate:full' || options.length !== 3 || options[0] !== '--local-pre-push')
+    (current.name !== 'validate:full' || options.length !== 4 || options[0] !== '--local-pre-push')
   )
     fail('invalid or ambiguous local pre-push options')
   const validatesCore =
@@ -472,13 +472,14 @@ try {
       if (process.env.GITHUB_ACTIONS === 'true') reason = 'GitHub Actions'
       else if (resolveTreeIdentity({ root, env: gateEnv() }).mode !== 'product') reason = 'Kit mode'
       else {
-        const encoded = options[2]
+        const encoded = options[3]
         if (!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(encoded))
           reason = 'invalid push updates'
         else {
           const selected = localCoverageSelection(
             root,
             options[1],
+            options[2],
             Buffer.from(encoded, 'base64').toString('utf8'),
             productApps,
           )

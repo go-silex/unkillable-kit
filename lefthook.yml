@@ -54,7 +54,7 @@ pre-push:
     # docs/kit/testing.md says what the lanes may share.
     "validate.sh":
       runner: bash
-      args: '"{1}"'
+      args: '"{1}" "{2}"'
       priority: 3
       skip: false
       use_stdin: true

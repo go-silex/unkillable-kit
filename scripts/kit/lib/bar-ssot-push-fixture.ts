@@ -1,5 +1,10 @@
 // This executable replaces Bun at the hook boundary. The wrappers themselves still run with
 // real Bun; the selector and two lanes leave marks to prove their actual ordering.
+import assert from 'node:assert/strict'
+import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { run } from './self-test'
+
 export const fakeBun = String.raw`
 import assert from 'node:assert/strict'
 import { existsSync, writeFileSync } from 'node:fs'
@@ -21,8 +26,8 @@ if (argv[0] === 'run') {
   const head = Bun.spawnSync(['git', 'rev-parse', 'HEAD']).stdout.toString().trimEnd()
   const refs = env.FIXTURE_REFS ? Array.from({length: Number(env.FIXTURE_REFS)}, (_, i) => 'bulk-' + i) : [env.FIXTURE_REF]
   const updates = refs.map(ref => 'refs/heads/main ' + head + ' refs/heads/' + ref + ' ' + '0'.repeat(40)).join('\n')
-  assert.deepEqual(argv, name === 'full' && env.GITHUB_ACTIONS !== 'true' && refs.length <= 1 && Buffer.byteLength(updates) <= 1024 && Buffer.byteLength(env.PUSH_URL) <= 256
-    ? ['run', 'validate:full', '--', '--local-pre-push', env.PUSH_URL, Buffer.from(updates).toString('base64')]
+  assert.deepEqual(argv, name === 'full' && env.FIXTURE_NO_LOCAL !== '1' && env.GITHUB_ACTIONS !== 'true' && refs.length <= 1 && Buffer.byteLength(updates) <= 1024 && Buffer.byteLength(env.PUSH_URL) <= 256
+    ? ['run', 'validate:full', '--', '--local-pre-push', env.PUSH_URL, env.PUSH_URL, Buffer.from(updates).toString('base64')]
     : ['run', 'validate:' + name])
   const other = name === 'full' ? 'tooling' : 'full'
   console.log('fixture ' + name + ' lane starts')
@@ -88,3 +93,99 @@ if [ -n "$FIXTURE_REAL_TASKSET" ]; then exec "$FIXTURE_REAL_TASKSET" "$@"; fi
 shift 2
 exec "$@"
 `
+
+export function checkDirectPushHooks({
+  tmp,
+  meet,
+  probe,
+  env,
+  head,
+  pushUrl,
+  bun,
+  cli,
+  laneScript,
+}: {
+  tmp: string
+  meet: string
+  probe: string
+  env: NodeJS.ProcessEnv
+  head: string
+  pushUrl: string
+  bun: string
+  cli: string[]
+  laneScript: string
+}) {
+  const tempAlias = join(tmp, process.platform === 'linux' ? 'temp-\uFFFD' : 'temp-valid')
+  mkdirSync(tempAlias)
+  const directWithTemp = (
+    setup: string,
+    processors: string,
+    destination: string | null = pushUrl,
+    invalid = false,
+  ) => {
+    rmSync(meet, { recursive: true, force: true })
+    mkdirSync(meet)
+    writeFileSync(join(meet, 'scanned'), '')
+    return run(
+      'bash',
+      [
+        '-c',
+        `unset TMPDIR TMP TEMP; ${setup}; shift; ${invalid ? `set -- "$@" $'ignored-url-\\xff';` : ''} exec "$@"`,
+        'fixture',
+        tmp,
+        bun,
+        ...cli,
+        laneScript,
+        pushUrl,
+        ...(destination === null ? [] : [destination]),
+      ],
+      {
+        cwd: probe,
+        env: {
+          ...env,
+          FIXTURE_REF: 'temp-output',
+          FIXTURE_PROCESSORS: processors,
+          FIXTURE_NO_LOCAL:
+            destination === null || Buffer.byteLength(destination) > 512 ? '1' : '0',
+        },
+        stdin: `refs/heads/main ${head} refs/heads/temp-output ${'0'.repeat(40)}\n`,
+      },
+    )
+  }
+  const fallback = directWithTemp('export TMP="$1/missing-tmp" TEMP="$1/missing-temp"', '8')
+  assert.equal(fallback.code, 0, fallback.stdout + fallback.stderr)
+  assert.ok(existsSync(join(meet, 'full.ended')) && existsSync(join(meet, 'tooling.ended')))
+  for (const [destination, invalid] of [
+    [null, false],
+    ['x'.repeat(513), false],
+    [null, true],
+  ] as const) {
+    const fullOnly = directWithTemp(':', '7', destination, invalid)
+    assert.equal(fullOnly.code, 0, fullOnly.stdout + fullOnly.stderr)
+    assert.ok(existsSync(join(meet, 'full.ended')) && existsSync(join(meet, 'tooling.ended')))
+  }
+  const rejected = directWithTemp(`export TMPDIR="$1/temp-"$'\\xff'`, '8')
+  assert.equal(rejected.code, 1, rejected.stdout + rejected.stderr)
+  assert.ok(rejected.stdout.includes('non-UTF-8 path in TMPDIR'), rejected.stdout)
+  assert.ok(!(existsSync(join(meet, 'full')) || existsSync(join(meet, 'tooling'))))
+  if (process.platform === 'linux') {
+    const linkedTemp = directWithTemp(
+      `raw="$1/linked-target-"$'\\xff'; mkdir "$raw"; ln -s "$raw" "$1/linked-temp"; export TMPDIR="$1/linked-temp"`,
+      '8',
+    )
+    assert.equal(linkedTemp.code, 1, linkedTemp.stdout + linkedTemp.stderr)
+    assert.ok(
+      linkedTemp.stdout.includes(`non-UTF-8 path in ${join(tmp, 'linked-temp')}`),
+      linkedTemp.stdout,
+    )
+    assert.ok(!(existsSync(join(meet, 'full')) || existsSync(join(meet, 'tooling'))))
+  }
+  const sequential = directWithTemp(`export TMPDIR="$1/temp-"$'\\xff'`, '7')
+  assert.equal(sequential.code, 0, sequential.stdout + sequential.stderr)
+  const parallel = directWithTemp(
+    `export TMPDIR="$1/${process.platform === 'linux' ? 'temp-�' : 'temp-valid'}" TMP="$1/temp-"$'\\xff'`,
+    '8',
+  )
+  assert.equal(parallel.code, 0, parallel.stdout + parallel.stderr)
+  assert.deepEqual(readdirSync(tempAlias), [], 'temporary lane output is cleaned up')
+}

@@ -50,8 +50,12 @@ function runLane(
   fd: number = output,
   affinity: LaneAffinity | null = null,
 ) {
+  const remoteUrl = process.argv[3] ?? ''
   const local =
     lane === 'validate:full' &&
+    remoteUrl !== '' &&
+    validArgv(3) &&
+    Buffer.byteLength(remoteUrl, 'utf8') <= 512 &&
     process.env.GITHUB_ACTIONS !== 'true' &&
     Buffer.byteLength(pushUpdates, 'utf8') <= 1024 &&
     Buffer.byteLength(process.argv[2] ?? '', 'utf8') <= 256 &&
@@ -60,6 +64,7 @@ function runLane(
           '--',
           '--local-pre-push',
           process.argv[2] ?? '',
+          remoteUrl,
           Buffer.from(pushUpdates).toString('base64'),
         ]
       : []

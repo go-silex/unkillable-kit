@@ -3,7 +3,7 @@ import { hasAppManifestAt } from './root-gate-ci-context'
 import { isProductApp, kitAppPrefixes } from './root-gate-enrollment'
 
 function git(root: string, ...args: string[]): string {
-  return execFileSync('git', args, {
+  return execFileSync('git', ['--no-replace-objects', ...args], {
     cwd: root,
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],

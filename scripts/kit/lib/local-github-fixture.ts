@@ -8,6 +8,8 @@ export function localGitHubFixture(bin: string, remote: string): NodeJS.ProcessE
   writeFileSync(
     join(bin, 'git'),
     `#!/bin/sh
+prefix=
+if [ "$1" = --no-replace-objects ]; then prefix=--no-replace-objects; shift; fi
 if [ "$FIXTURE_GITHUB" = 1 ] && [ "$1" = remote ] && [ "$2" = get-url ]; then
   echo https://github.com/fixture/product.git
   exit
@@ -18,9 +20,9 @@ if [ "$FIXTURE_GITHUB" = 1 ] && [ "$1" = ls-remote ] && [ "$2" = --get-url ] && 
 fi
 if [ "$FIXTURE_GITHUB" = 1 ] && [ "$1" = ls-remote ] && [ "$3" = https://github.com/fixture/product.git ]; then
   shift 3
-  exec "$FIXTURE_GIT" ls-remote --heads "$FIXTURE_REMOTE" "$@"
+  exec "$FIXTURE_GIT" \${prefix:+"$prefix"} ls-remote --heads "$FIXTURE_REMOTE" "$@"
 fi
-exec "$FIXTURE_GIT" "$@"
+exec "$FIXTURE_GIT" \${prefix:+"$prefix"} "$@"
 `,
   )
   writeFileSync(

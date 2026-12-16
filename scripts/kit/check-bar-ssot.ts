@@ -143,10 +143,10 @@ import {
   validArgv,
 } from './lib/physical-path'
 const gateCli = ['--no-env-file', '--config=config/kit/bunfig.gates.toml', '--no-install']
-let pushUpdates = ''
-function runLane(bun, lane, fd = output, affinity = null) {
-  const local = lane === 'validate:full' && process.env.GITHUB_ACTIONS !== 'true' && Buffer.byteLength(pushUpdates, 'utf8') <= 1024 && Buffer.byteLength(process.argv[2] ?? '', 'utf8') <= 256 && pushUpdates.split('\\n').filter(Boolean).length <= 1
-    ? ['--', '--local-pre-push', process.argv[2] ?? '', Buffer.from(pushUpdates).toString('base64')]
+let pushUpdates = ''; function runLane(bun, lane, fd = output, affinity = null) {
+  const remoteUrl = process.argv[3] ?? ''
+  const local = lane === 'validate:full' && remoteUrl !== '' && validArgv(3) && Buffer.byteLength(remoteUrl, 'utf8') <= 512 && process.env.GITHUB_ACTIONS !== 'true' && Buffer.byteLength(pushUpdates, 'utf8') <= 1024 && Buffer.byteLength(process.argv[2] ?? '', 'utf8') <= 256 && pushUpdates.split('\\n').filter(Boolean).length <= 1
+    ? ['--', '--local-pre-push', process.argv[2] ?? '', remoteUrl, Buffer.from(pushUpdates).toString('base64')]
     : []
   const argv = [...(affinity?.prefix ?? []), bun, 'run', lane, ...local]
   return Bun.spawn(argv, { stdin: 'ignore', stdout: fd, stderr: fd, env: laneEnv(affinity) }).exited
@@ -309,7 +309,7 @@ function checkHook(sources: Map<string, string>): boolean {
   if (
     lane?.runner !== 'bash' ||
     lane.skip !== false ||
-    lane.args !== '"{1}"' ||
+    lane.args !== '"{1}" "{2}"' ||
     lane.use_stdin !== true
   ) {
     console.error(

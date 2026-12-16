@@ -30,8 +30,9 @@ const zeros = '0'.repeat(40)
 const head = () => git('rev-parse', 'HEAD')
 const record = (destination = 'refs/heads/feature', local = head(), old = zeros) =>
   `refs/heads/feature ${local} ${destination} ${old}`
-const select = (updates = record(), apps = ['apps/product']) =>
-  localCoverageSelection(root, 'origin', updates, apps)
+const github = 'https://github.com/fixture/product.git'
+const select = (updates = record(), apps = ['apps/product'], remoteUrl = github) =>
+  localCoverageSelection(root, 'origin', remoteUrl, updates, apps)
 try {
   git('init', '-q')
   git('init', '-q', '--bare', remote)
@@ -77,6 +78,10 @@ try {
   rmSync(join(root, 'packages/core/untracked.ts'))
   rmSync(join(root, 'apps/product/untracked.ts'))
   assert.deepEqual(select(), { narrow: true })
+  assert.deepEqual(select(undefined, undefined, 'https://github.com/fork/product.git'), {
+    narrow: false,
+    reason: 'push destination differs from configured URL',
+  })
   const validRepo = process.env.FIXTURE_REPO_JSON!
   process.env.FIXTURE_REPO_JSON = JSON.stringify({ ...JSON.parse(validRepo), fork: true })
   assert.deepEqual(select(), {
@@ -93,7 +98,7 @@ try {
   assert.equal(select().narrow, false)
   delete process.env.FIXTURE_REJECT_GH
   process.env.FIXTURE_GITHUB = '0'
-  assert.deepEqual(select(), {
+  assert.deepEqual(select(undefined, undefined, remote), {
     narrow: false,
     reason: 'fork repository or unproven non-fork target',
   })
@@ -171,6 +176,14 @@ try {
   git('add', 'packages/core/kit.ts')
   git('commit', '-qm', 'Kit upgrade on staging')
   const staging = head()
+  assert.match(
+    git('--no-replace-objects', 'diff', '--name-only', base, staging),
+    /packages\/core\/kit.ts/,
+  )
+  git('replace', base, staging)
+  assert.equal(git('diff', '--name-only', base, staging), '')
+  assert.deepEqual(select(), { narrow: false, reason: 'local replace refs present' })
+  git('replace', '-d', base)
   advertise('staging', staging)
   put('apps/product/source.ts', 'feature')
   git('add', 'apps/product/source.ts')
@@ -196,7 +209,10 @@ try {
   git('config', `url.${remote}.insteadOf`, pushRemote)
   assert.equal(git('remote', 'get-url', '--push', 'origin'), pushRemote)
   assert.equal(git('ls-remote', '--get-url', pushRemote), remote)
-  assert.deepEqual(select(), { narrow: false, reason: 'push URL rewrites on fetch' })
+  assert.deepEqual(select(undefined, undefined, pushRemote), {
+    narrow: false,
+    reason: 'push URL rewrites on fetch',
+  })
   git('config', '--unset', `url.${pushRemote}.pushInsteadOf`)
   git('config', '--unset', `url.${remote}.insteadOf`)
   git('remote', 'set-url', 'origin', remote)
@@ -206,9 +222,11 @@ try {
     encoding: 'utf8',
   })
   assert.equal(rewritten, `${remote} \n`)
-  assert.deepEqual(select(), { narrow: false, reason: 'push URL rewrites on fetch' })
+  assert.deepEqual(select(undefined, undefined, `${remote} `), {
+    narrow: false,
+    reason: 'push URL rewrites on fetch',
+  })
   git('config', '--unset', `url.${remote} .insteadOf`)
-  const github = 'https://github.com/fixture/product.git'
   git('remote', 'set-url', 'origin', alias)
   git('config', `url.${github}.pushInsteadOf`, alias)
   git('config', `url.${github}\r.insteadOf`, github)
@@ -238,6 +256,14 @@ try {
   process.env.FIXTURE_PR_JSON = JSON.stringify([{ ...pr, base: { ...pr.base, ref: 'main' } }])
   assert.equal(select(update).narrow, false)
   process.env.FIXTURE_PR_JSON = JSON.stringify([pr])
+  assert.deepEqual(select(update), { narrow: true })
+  process.env.FIXTURE_PR_JSON = JSON.stringify([
+    {
+      ...pr,
+      head: { ...pr.head, repo: { full_name: 'Fixture/Product' } },
+      base: { ...pr.base, repo: { full_name: 'Fixture/Product' } },
+    },
+  ])
   assert.deepEqual(select(update), { narrow: true })
   process.env.FIXTURE_REJECT_GH = '1'
   assert.equal(select(update).narrow, false)

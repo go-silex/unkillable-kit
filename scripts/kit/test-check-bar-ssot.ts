@@ -10,7 +10,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { delimiter, dirname, join, resolve } from 'node:path'
-import { fakeBun, fakeTaskset } from './lib/bar-ssot-push-fixture'
+import { checkDirectPushHooks, fakeBun, fakeTaskset } from './lib/bar-ssot-push-fixture'
 import { hermeticGitEnv } from './lib/hermetic-git'
 import { createSuite, run, tempDir } from './lib/self-test'
 
@@ -30,7 +30,7 @@ const lefthook = `pre-push:
   scripts:
     "validate.sh":
       runner: bash
-      args: '"{1}"'
+      args: '"{1}" "{2}"'
       skip: false
       use_stdin: true
 `
@@ -399,6 +399,7 @@ function matrix() {
   )
   mutateHook('local coverage receives push updates', 'pushUpdates = updates', "pushUpdates = ''")
   mutateHook('local coverage receives the remote', "process.argv[2] ?? ''", "'origin'")
+  mutateHook('local coverage receives the destination', "process.argv[3] ?? ''", "'origin'")
   mutateHook('local coverage flag cannot be dropped', "'--local-pre-push'", "'--plan'")
   mutateHook('shared launcher resolves without running lanes', spawnLane, 'Promise.resolve(0)')
   mutateHook(
@@ -513,6 +514,12 @@ function matrix() {
     1,
     'lefthook.yml',
     lefthook.replace('validate.sh', 'trufflehog.sh'),
+  )
+  changeFile(
+    'hook must forward Git destination',
+    1,
+    'lefthook.yml',
+    lefthook.replace('"{1}" "{2}"', '"{1}"'),
   )
   changeFile(
     'bad wrapper cannot retain the old inline invocations',
@@ -737,56 +744,7 @@ sleep "\${FIXTURE_SCAN_HOLD:-0}"
   assert.ok(!existsSync(join(meet, 'full.cpus')), skipped)
   const unselected = push('unselected', false, { FIXTURE_SELECT: '2' })
   assert.ok(!(existsSync(join(meet, 'full')) || existsSync(join(meet, 'tooling'))), unselected)
-  const tempAlias = join(tmp, process.platform === 'linux' ? 'temp-\uFFFD' : 'temp-valid')
-  mkdirSync(tempAlias)
-  const directWithTemp = (setup: string, processors: string) => {
-    rmSync(meet, { recursive: true, force: true })
-    mkdirSync(meet)
-    writeFileSync(join(meet, 'scanned'), '')
-    return run(
-      'bash',
-      [
-        '-c',
-        `unset TMPDIR TMP TEMP; ${setup}; shift; exec "$@"`,
-        'fixture',
-        tmp,
-        bun,
-        ...cli,
-        laneScript,
-        pushUrl,
-      ],
-      {
-        cwd: probe,
-        env: { ...env, FIXTURE_REF: 'temp-output', FIXTURE_PROCESSORS: processors },
-        stdin: `refs/heads/main ${head} refs/heads/temp-output ${'0'.repeat(40)}\n`,
-      },
-    )
-  }
-  const fallback = directWithTemp('export TMP="$1/missing-tmp" TEMP="$1/missing-temp"', '8')
-  assert.equal(fallback.code, 0, fallback.stdout + fallback.stderr)
-  assert.ok(existsSync(join(meet, 'full.ended')) && existsSync(join(meet, 'tooling.ended')))
-
-  const rejected = directWithTemp(`export TMPDIR="$1/temp-"$'\\xff'`, '8')
-  assert.equal(rejected.code, 1, rejected.stdout + rejected.stderr)
-  assertOutput(rejected.stdout, 'non-UTF-8 path in TMPDIR')
-  assert.ok(!(existsSync(join(meet, 'full')) || existsSync(join(meet, 'tooling'))))
-  if (process.platform === 'linux') {
-    const linkedTemp = directWithTemp(
-      `raw="$1/linked-target-"$'\\xff'; mkdir "$raw"; ln -s "$raw" "$1/linked-temp"; export TMPDIR="$1/linked-temp"`,
-      '8',
-    )
-    assert.equal(linkedTemp.code, 1, linkedTemp.stdout + linkedTemp.stderr)
-    assertOutput(linkedTemp.stdout, `non-UTF-8 path in ${join(tmp, 'linked-temp')}`)
-    assert.ok(!(existsSync(join(meet, 'full')) || existsSync(join(meet, 'tooling'))))
-  }
-  const sequential = directWithTemp(`export TMPDIR="$1/temp-"$'\\xff'`, '7')
-  assert.equal(sequential.code, 0, sequential.stdout + sequential.stderr)
-  const parallel = directWithTemp(
-    `export TMPDIR="$1/${process.platform === 'linux' ? 'temp-�' : 'temp-valid'}" TMP="$1/temp-"$'\\xff'`,
-    '8',
-  )
-  assert.equal(parallel.code, 0, parallel.stdout + parallel.stderr)
-  assert.deepEqual(readdirSync(tempAlias), [], 'temporary lane output is cleaned up')
+  checkDirectPushHooks({ tmp, meet, probe, env, head, pushUrl, bun, cli, laneScript })
   put(
     probe,
     'config/product/inheritance.json',
