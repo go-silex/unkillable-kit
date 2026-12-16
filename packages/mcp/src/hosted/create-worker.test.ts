@@ -188,8 +188,11 @@ async function authorizeUrl(
   return url
 }
 
-async function consentPage(hosted: Hosted, kv: MemoryKv, url: URL) {
-  const res = await hosted.fetch(new Request(url), envFor(kv, url.origin), ctx())
+async function consentPage(hosted: Hosted, kv: MemoryKv, url: URL, acceptLanguage?: string) {
+  const request = new Request(url, {
+    headers: acceptLanguage ? { 'Accept-Language': acceptLanguage } : undefined,
+  })
+  const res = await hosted.fetch(request, envFor(kv, url.origin), ctx())
   const html = await res.text()
   const csrf = /name="csrf" value="([^"]+)"/.exec(html)?.[1] ?? ''
   const setCookie = res.headers.get('set-cookie') ?? ''
@@ -1218,8 +1221,14 @@ describe('hosted consent', () => {
     const kv = new MemoryKv()
     const hosted = worker({ identityPort: port(DEMO) })
     const clientId = await registerClient(hosted, kv)
-    const { res, html, setCookie } = await consentPage(hosted, kv, await authorizeUrl(clientId))
+    const { res, html, setCookie } = await consentPage(
+      hosted,
+      kv,
+      await authorizeUrl(clientId),
+      'fr',
+    )
     expect(res.status).toBe(200)
+    expect(html).toMatch(/<html\s+lang="en"/)
     expect(html).toContain('Authorize MCP client')
     expect(html).toContain('hosted-test-client')
     expect(html).toContain(clientId)
@@ -1305,12 +1314,82 @@ describe('hosted consent', () => {
 
   it.each([
     { logoPath: 'https://other.example/logo.svg' },
+    { logoPath: '/assets/logo@2x.svg' },
     { backdropPath: '/assets/document.html' },
     { accentColor: 'red' },
   ])('rejects invalid branding at construction: %o', (brand) => {
     expect(() =>
       worker({ identityPort: port(DEMO), consentPresentation: { brand, serviceName: 'Service' } }),
     ).toThrow(TypeError)
+  })
+
+  it('snapshots Product identity, keeping its name as text independently of the logo', async () => {
+    const kv = new MemoryKv()
+    const document = {
+      displayName: 'Example <Studio>',
+      assets: { logo: '/brand/identity@2x.svg' },
+    }
+    const hosted = worker({
+      identityPort: port(DEMO),
+      consentPresentation: { visualIdentity: { document }, locale: 'auto' },
+    })
+    document.displayName = 'Changed Studio'
+    document.assets.logo = '/brand/changed.svg'
+
+    const clientId = await registerClient(hosted, kv)
+    const { html, res } = await consentPage(
+      hosted,
+      kv,
+      await authorizeUrl(clientId),
+      'de, en;q=0.3, fr-CA;q=0.8',
+    )
+    expect(html).toMatch(/<html\s+lang="fr"/)
+    expect(html).toContain('>Example &lt;Studio&gt;</p>')
+    expect(html).toContain('src="/brand/identity@2x.svg" alt=""')
+    expect(html).toContain('>Autoriser</button>')
+    expect(html).toContain('>Refuser</button>')
+    expect(html).not.toContain('Changed Studio')
+    expect(html).not.toContain('/brand/changed.svg')
+    expect(res.headers.get('content-security-policy')).toContain("img-src 'self'")
+    expect(res.headers.get('cache-control')).toBe('no-store')
+  })
+
+  it('preserves explicit labels and branding over Visual Identity and browser preferences', async () => {
+    const kv = new MemoryKv()
+    const hosted = worker({
+      identityPort: port(DEMO),
+      consentPresentation: {
+        visualIdentity: {
+          document: { displayName: 'Identity name', assets: { logo: '/brand/identity.svg' } },
+        },
+        serviceName: 'Explicit name',
+        brand: { logoPath: '/brand/explicit.svg', accentColor: '#fffbeb' },
+        locale: 'en',
+      },
+    })
+    const clientId = await registerClient(hosted, kv)
+    const { html } = await consentPage(hosted, kv, await authorizeUrl(clientId), 'fr')
+    expect(html).toContain('>Explicit name</p>')
+    expect(html).toContain('src="/brand/explicit.svg"')
+    expect(html).toContain('>Allow</button>')
+    expect(html).not.toContain('Identity name')
+    expect(html).not.toContain('/brand/identity.svg')
+    expect(html).toContain('--accent: #fffbeb; --button-ink: black;')
+  })
+
+  it('requires a trusted root-relative image and a real display name for an identity logo', () => {
+    const create = (logo: string, displayName?: string) =>
+      worker({
+        identityPort: port(DEMO),
+        consentPresentation: {
+          visualIdentity: {
+            document: { assets: { logo }, ...(displayName ? { displayName } : {}) },
+          },
+        },
+      })
+    expect(() => create('brand/logo.svg', 'Example Studio')).toThrow(/root-relative image path/)
+    expect(() => create('/brand/readme.html', 'Example Studio')).toThrow(/root-relative image path/)
+    expect(() => create('/brand/logo.svg')).toThrow(/serviceName/)
   })
 
   it('requires a text service name when a logo identifies the service', () => {
@@ -1390,7 +1469,10 @@ describe('hosted consent', () => {
     let identity = OTHER
     const hosted = worker({
       identityPort: { resolve: async () => identity },
-      consentPresentation: { locale: 'fr', serviceName: 'Example service' },
+      consentPresentation: {
+        locale: 'fr',
+        visualIdentity: { document: { displayName: 'Example service' } },
+      },
     })
     const clientId = await registerClient(hosted, kv)
     const { verifier, challenge } = await pkce()
