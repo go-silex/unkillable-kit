@@ -4,14 +4,45 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+### Example App
+
+- The admin catalog previews consent, local authorization errors and transactional email from
+  their Package renderers, read-only and with synthetic data (go-silex/unkillable-kit#804).
+
+### Tooling
+
+- `bun run gallery` writes a local, read-only page previewing Kit surfaces and opted-in App
+  surfaces in each mode, locale and visual context, without a server, session or credential.
+  Starter APIs keep the maintenance identity in `src/maintenance/identity.ts`
+  (go-silex/unkillable-kit#804).
+
+## unkillable-kit/v0.37.1 — 2026-12-16
+
+### Example App
+
+- The web gallery demonstrates Home and Work compositions from a local Skin, with a
+  partial-skin fallback and a native comparison (go-silex/unkillable-kit#799).
+
+### MCP
+
+- Browser authorization errors for invalid requests and expired or invalid consent show the
+  same Visual Identity as consent and explain how to start again in the MCP client.
+  OAuth redirects and non-HTML responses are unchanged (go-silex/unkillable-kit#803).
+- `@kit/mcp/hosted` type-checks again in a Worker without the DOM library: consent locale
+  selection uses the request-only display preferences entry, and the package check now runs
+  without DOM declarations (go-silex/unkillable-kit#826).
+
+## unkillable-kit/v0.37.0 — 2026-12-16
+
 ### CI
 
 - Root coverage rebalances ordinary groups using recent Kit workspace timings. The full Kit
   bar uses three groups instead of two. Product Apps, partitions and omissions determine the
   inherited job count. The five-minute timeout, coverage floors and required receipts are unchanged.
-- Deploy verify runs the verifier and Bun from the default-branch workflow revision and reads
-  only the JSON config from the deployed commit. Select the default branch for manual runs,
-  then choose `main` or `staging` as the target. Each branch notifies Slack independently and
+- **Product action:** Run Deploy verify manually from the default branch and use the `branch`
+  input to choose `main` or `staging`. Dispatches from other refs fail before verification.
+  Deploy verify runs the verifier and Bun from the default-branch workflow revision and reads
+  only the JSON config from the deployed commit. Each branch notifies Slack independently and
   checks for a prior successful post before sending a queued alert for the same revision.
 
 ### Documentation
@@ -54,6 +85,9 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 - Build callers can opt into a [pinned local Skin](scripts/kit/skin/README.md), inspect missing
   bindings before publishing, and remove the Skin to restore neutral presentation
   (go-silex/unkillable-kit#793).
+- Web Apps use a supported browser language when there is no valid saved locale.
+  Standalone documents can resolve the same display choices without sign-in, with
+  optional HTTPS cookie sharing on the App host (go-silex/unkillable-kit#796).
 
 ## unkillable-kit/v0.36.0 — 2026-12-15
 

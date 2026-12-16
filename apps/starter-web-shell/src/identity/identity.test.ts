@@ -1,21 +1,28 @@
-import { readFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import { identity } from './identity'
 
-const here = dirname(fileURLToPath(import.meta.url))
-const boot = readFileSync(join(here, '../../public/theme-boot.js'), 'utf8')
+afterEach(() => {
+  vi.unstubAllGlobals()
+  localStorage.clear()
+  document.documentElement.classList.remove('dark')
+})
 
 it.each([
-  ['dark', true],
-  ['light', false],
+  ['dark', false, true],
+  ['light', true, false],
+  ['system', true, true],
+  ['unsupported', true, true],
+  [null, false, false],
 ] as const)(
-  'boots the stored %s theme from the identity key before React mounts',
-  (theme, dark) => {
-    localStorage.setItem(identity.storageKeys.theme, theme)
+  'boots the stored %s choice with system dark=%s before React mounts',
+  async (theme, systemDark, dark) => {
+    if (theme !== null) localStorage.setItem(identity.storageKeys.theme, theme)
+    localStorage.setItem('kit.theme', dark ? 'light' : 'dark')
+    vi.stubGlobal('matchMedia', () => ({ matches: systemDark }))
     document.documentElement.classList.toggle('dark', !dark)
-    new Function(boot)()
+    // Each case sets storage before the parser-time entry executes.
+    vi.resetModules()
+    await import('./theme-boot')
     expect(document.documentElement.classList.contains('dark')).toBe(dark)
   },
 )

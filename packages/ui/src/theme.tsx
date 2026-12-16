@@ -7,59 +7,49 @@ import {
   useMemo,
   useState,
 } from 'react'
+import { type ColorMode, parseTheme, resolveColorMode, type Theme } from './display-theme'
+import { getSystemColorScheme, readDisplayStorage } from './display-theme-browser'
 
-export type Theme = 'light' | 'dark' | 'system'
+export type { Theme } from './display-theme'
 
 type ThemeContext = {
   theme: Theme
   setTheme: (theme: Theme) => void
-  resolved: 'light' | 'dark'
+  resolved: ColorMode
 }
 
 const Context = createContext<ThemeContext | null>(null)
 
-function readStored(storageKey: string): Theme {
-  try {
-    const value = window.localStorage.getItem(storageKey)
-    if (value === 'light' || value === 'dark' || value === 'system') return value
-  } catch {
-    // Storage may be unavailable, including during server rendering.
-  }
-  return 'system'
-}
-
-function getSystemPreference(): MediaQueryList | undefined {
-  try {
-    return typeof window !== 'undefined' && typeof window.matchMedia === 'function'
-      ? window.matchMedia('(prefers-color-scheme: dark)')
-      : undefined
-  } catch {
-    return undefined
-  }
-}
-
 export function ThemeProvider({
   children,
   storageKey,
+  defaultColorMode = 'light',
+  onThemeChange,
 }: {
   children: ReactNode
   storageKey: string
+  defaultColorMode?: ColorMode
+  onThemeChange?: (theme: Theme) => void
 }) {
-  const [theme, setThemeState] = useState<Theme>(() => readStored(storageKey))
-  const [resolved, setResolved] = useState<'light' | 'dark'>('light')
+  const [theme, setThemeState] = useState<Theme>(
+    () => parseTheme(readDisplayStorage(storageKey)) ?? 'system',
+  )
+  const [resolved, setResolved] = useState<ColorMode>(defaultColorMode)
 
   useEffect(() => {
-    const media = theme === 'system' ? getSystemPreference() : undefined
+    const media = theme === 'system' ? getSystemColorScheme() : undefined
     const apply = () => {
-      const dark = theme === 'dark' || (theme === 'system' && !!media?.matches)
-      if (typeof document !== 'undefined') document.documentElement.classList.toggle('dark', dark)
-      setResolved(dark ? 'dark' : 'light')
+      const mode = resolveColorMode(theme, media?.matches, defaultColorMode)
+      if (typeof document !== 'undefined') {
+        document.documentElement.classList.toggle('dark', mode === 'dark')
+      }
+      setResolved(mode)
     }
     apply()
     if (!media || typeof media.addEventListener !== 'function') return
     media.addEventListener('change', apply)
     return () => media.removeEventListener('change', apply)
-  }, [theme])
+  }, [defaultColorMode, theme])
 
   const setTheme = useCallback(
     (value: Theme) => {
@@ -69,8 +59,9 @@ export function ThemeProvider({
       } catch {
         // Keep the in-memory selection when storage is unavailable.
       }
+      onThemeChange?.(value)
     },
-    [storageKey],
+    [onThemeChange, storageKey],
   )
 
   const value = useMemo(() => ({ theme, setTheme, resolved }), [theme, setTheme, resolved])

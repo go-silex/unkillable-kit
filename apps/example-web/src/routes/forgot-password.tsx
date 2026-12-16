@@ -1,8 +1,9 @@
 import { ForgotPasswordForm } from '@kit/auth/react'
 import { buttonVariants, cn, LocaleSwitcher } from '@kit/ui'
 import { Link } from '@tanstack/react-router'
-import { GalleryVerticalEnd } from 'lucide-react'
 import { toast } from 'sonner'
+import { BrandMark } from '../components/brand-mark'
+import { identity } from '../identity/identity'
 import { profileErrorMessage } from '../lib/account-errors'
 import { apiFetch } from '../lib/api'
 import { useLocale } from '../lib/locale'
@@ -25,9 +26,8 @@ export function ForgotPasswordPage() {
 
       <div className={cn('flex w-full max-w-sm flex-col gap-6')}>
         <div className="flex flex-col items-center gap-2 text-center">
-          <div className="flex size-8 items-center justify-center rounded-md bg-primary text-primary-foreground">
-            <GalleryVerticalEnd className="size-5" aria-hidden />
-          </div>
+          <BrandMark />
+          <p className="text-sm font-semibold">{identity.name}</p>
           <h1 className="text-xl font-bold">{m.forgotTitle}</h1>
           <p className="text-sm text-muted-foreground">{m.forgotDesc}</p>
         </div>

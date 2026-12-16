@@ -1,9 +1,11 @@
 import { Badge } from '@kit/ui'
 import { Palette } from 'lucide-react'
 import { PageHeader } from '../components/app-shell'
+import { Composition } from '../components/design-system/composition'
 import { DataTanstack } from '../components/design-system/data-tanstack'
 import { FeedbackOverlays } from '../components/design-system/feedback-overlays'
 import { Foundations } from '../components/design-system/foundations'
+import { Surfaces } from '../components/design-system/surfaces'
 import { Templates } from '../components/design-system/templates'
 import { useLocale } from '../lib/locale'
 
@@ -20,6 +22,8 @@ export function DesignSystemPage() {
     { id: 'data', label: m.dsData },
     { id: 'tanstack', label: m.dsTanstack },
     { id: 'templates', label: m.dsTemplates },
+    { id: 'composition', label: 'Composition' },
+    { id: 'surfaces', label: 'Surfaces' },
   ]
 
   return (
@@ -56,6 +60,8 @@ export function DesignSystemPage() {
           <FeedbackOverlays />
           <DataTanstack />
           <Templates />
+          <Composition />
+          <Surfaces />
 
           <p className="text-center text-xs text-muted-foreground">{m.designSystemFooter}</p>
         </div>

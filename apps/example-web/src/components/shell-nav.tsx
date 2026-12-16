@@ -25,6 +25,7 @@ import type { ReactNode } from 'react'
 import { useMe } from '../lib/auth'
 import type { useLocale } from '../lib/locale'
 import { useOrgContext } from '../lib/org-context'
+import { BrandMark } from './brand-mark'
 import { OrgSwitcher } from './org-switcher'
 
 type ShellMode = 'app' | 'admin'
@@ -78,14 +79,7 @@ export function ShellBrand({
           className="data-[slot=sidebar-menu-button]:p-1.5!"
           render={<Link to={homeTo} />}
         >
-          <div className="flex size-8 items-center justify-center rounded-lg bg-sidebar-primary text-sidebar-primary-foreground">
-            <span className="text-xs font-bold">
-              {appTitle
-                .split(' ')
-                .map((word) => word[0])
-                .join('')}
-            </span>
-          </div>
+          <BrandMark />
           <div className="grid flex-1 text-left text-sm leading-tight">
             <span className="truncate font-semibold">{appTitle}</span>
             <span className="truncate text-xs text-muted-foreground">{subtitle}</span>

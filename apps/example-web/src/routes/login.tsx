@@ -13,10 +13,11 @@ import {
 import { useForm } from '@tanstack/react-form'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useSearch } from '@tanstack/react-router'
-import { GalleryVerticalEnd } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
+import { BrandMark } from '../components/brand-mark'
 import { LoginMagicForm } from '../components/login-magic-form'
+import { identity } from '../identity/identity'
 import { loginErrorMessage, profileErrorMessage } from '../lib/account-errors'
 import { apiFetch } from '../lib/api'
 import { dropPrincipalCache, fetchMe, meQueryKey, postAuthTarget, useMe } from '../lib/auth'
@@ -115,10 +116,10 @@ export function LoginPage() {
 
       <div className={cn('flex w-full max-w-sm flex-col gap-6')}>
         <div className="flex flex-col items-center gap-2 text-center">
-          <div className="flex size-8 items-center justify-center rounded-md bg-primary text-primary-foreground">
-            <GalleryVerticalEnd className="size-5" aria-hidden />
-          </div>
-          <h1 className="text-xl font-bold">{m.welcomeTitle}</h1>
+          <BrandMark />
+          <h1 className="text-xl font-bold">
+            {m.welcomeTitle.replace('{name}', () => identity.name)}
+          </h1>
           <p className="text-sm text-muted-foreground">{m.loginDesc}</p>
         </div>
 

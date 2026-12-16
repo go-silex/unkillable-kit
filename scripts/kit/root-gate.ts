@@ -29,7 +29,7 @@ import {
   selection,
   validateReceipt,
 } from './root-gate-join'
-import { localCoverageSelection } from './root-gate-local-selection'
+import { type LocalCoverageSelection, localCoverageSelection } from './root-gate-local-selection'
 import { mergeParts, partitionProof, runPart } from './root-gate-parts'
 import { bunfigRefusal, gateEnv, gateFlags, recipeTasks, rootGateLaunch } from './root-gate-recipe'
 import { type Outcome, type Result, runFull, runTogether, taskEnd } from './root-gate-tasks'
@@ -471,8 +471,9 @@ try {
       enforceCoverageEnrollment(productApps, bar)
       for (const workspace of coveragePartitions().keys())
         if (!bar.includes(workspace)) fail(`partition outside coverage bar: ${workspace}`)
-      let reason: string | undefined
-      if (resolveTreeIdentity({ root, env: gateEnv() }).mode !== 'product') reason = 'Kit mode'
+      let selection: LocalCoverageSelection
+      if (resolveTreeIdentity({ root, env: gateEnv() }).mode !== 'product')
+        selection = { kind: 'full', reason: 'Kit mode' }
       else {
         const encoded = options[2]
         if (
@@ -481,27 +482,32 @@ try {
             /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(encoded)
           )
         )
-          reason = 'invalid push updates'
+          selection = { kind: 'full', reason: 'invalid push updates' }
         else {
           const bytes = Buffer.from(encoded, 'base64')
           if (bytes.length > 4096 || bytes.toString('base64') !== encoded)
-            reason = 'invalid push updates'
+            selection = { kind: 'full', reason: 'invalid push updates' }
           else {
             try {
               const updates = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
-              reason = localCoverageSelection(root, options[1], updates, productApps)
+              selection = localCoverageSelection(root, options[1], updates, productApps)
             } catch {
-              reason = 'invalid push updates'
+              selection = { kind: 'full', reason: 'invalid push updates' }
             }
           }
         }
       }
-      if (reason)
-        console.log(`root-gate: local pre-push coverage: full bar (${commandInert(reason)})`)
-      else {
-        localProductCoverage = productApps
+      if (selection.kind === 'full')
         console.log(
-          `root-gate: local pre-push coverage: Product workspaces only (${productApps.length}/${bar.length}: ${productApps.join(', ')})`,
+          `root-gate: local pre-push coverage: full bar (${commandInert(selection.reason)})`,
+        )
+      else {
+        localProductCoverage = selection.workspaces
+        const detail = selection.fallbackReason
+          ? `; all Product Apps: ${commandInert(selection.fallbackReason)}`
+          : ''
+        console.log(
+          `root-gate: local pre-push coverage: Product workspaces only (${selection.workspaces.length}/${bar.length}: ${selection.workspaces.join(', ')}${detail})`,
         )
       }
     }

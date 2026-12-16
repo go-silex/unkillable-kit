@@ -89,6 +89,7 @@ export const toolingSeconds: ReadonlyMap<string, number> = new Map([
   ['test:deps-guard', 1],
   ['test:biome-strict', 1],
   ['test:skin-adapter', 1], // Initial local median: 0.04 s, rounded up to the 1 s floor.
+  ['test:gallery', 4], // Initial local median: 3.5 s (two App Vite loads), rounded up.
 ])
 const unmeasuredSeconds = 10
 // Tasks that keep the runner busy on their own: a Better Auth group runs one workspace per CPU,

@@ -113,7 +113,46 @@ const hosted = createHostedMcpWorker({
 export default { ...productWorker, fetch: hosted.fetch }
 ```
 
-`consentPresentation` controls only the Kit-owned OAuth page. It is optional; by default the page is English, neutral and loads no assets. Set `locale: 'fr'` for French protocol labels; `serviceName` and `disclosures: [{ label, text }]` are escaped plain text. Each `brand` field is optional. Serve `logoPath` and `backdropPath` directly as trusted same-origin static SVG, PNG, JPEG, WebP or AVIF files: no redirect, query, fragment, or external URL. A logo requires a nonblank `serviceName`, which remains visible and accessible without the image. `accentColor` must be `#RRGGBB` (the Kit picks readable button text); `serifHeading` selects system serif fonts for the heading. The factory validates and snapshots the branding. Do not rewrite the resulting HTML or inject a Product stylesheet. Consent policy, security labels, CSRF, and the form remain Kit-owned.
+`consentPresentation` controls Kit-owned OAuth documents. Omission gives English,
+neutral pages with no images. The browser selects light or dark mode with its system
+preference; no script or display cookie is needed. Use `locale: 'fr'` for French protocol
+labels, or opt in to `locale: 'auto'` to use `Accept-Language` (English fallback).
+`serviceName` and `disclosures: [{ label, text }]` are escaped plain text.
+
+Pass the same normalized `VisualIdentityInput` used by other surfaces as
+`consentPresentation.visualIdentity`. The factory resolves and snapshots its color roles
+for both modes, display name and logo. The Kit owns the layout and uses system fonts.
+Explicit `serviceName`, `brand.logoPath` and `brand.accentColor` retain precedence over
+identity values. The legacy `accentColor` is `#RRGGBB` with readable button text chosen
+by the Kit; `brand.serifHeading` selects system serif fonts for the heading.
+
+The effective logo and optional `brand.backdropPath` must be trusted, root-relative static
+SVG, PNG, JPEG, WebP or AVIF images. Serve them directly on the **OAuth origin**, without
+redirects, queries or fragments. On a dedicated Worker, publish the files on that Worker's
+static asset route, not on the separate App origin. On a co-located Worker, serve the files
+from that origin's static assets (or its existing `fallthrough` for non-reserved paths);
+do not send those paths to a SPA fallback. A logo requires a nonblank display name
+(`serviceName` or the explicit Visual Identity name), shown as text even if images fail.
+
+Do not rewrite the HTML or inject a Product stylesheet. Consent policy, security labels,
+CSRF and the form remain Kit-owned.
+
+### Local authorization errors
+
+On `GET /authorize`, an invalid request with no client redirect to use returns `400`.
+On `POST /authorize`, invalid or expired consent returns `401` and an invalid consent
+submission returns `400`. These responses use the consent page's Visual Identity and language
+when `Accept` explicitly allows `text/html`. Requests with no such media type (including
+wildcards alone or `text/html;q=0`) keep the existing plain-text responses. The HTML tells
+the person to start again from the MCP client; it contains no form, retry link or request
+details. Product disclosures apply only to the consent decision.
+
+- Validated OAuth client redirects are unchanged, including Deny and client-bound errors.
+- Client metadata fetch, account admission, provider completion, configuration and unsupported
+  method failures retain their existing responses, as do the token, registration, MCP and
+  discovery endpoints. Unsupported `/authorize` methods still advertise `GET, POST`.
+- Responses from the Product identity port (including sign-in redirects) and the Product
+  `fallthrough` are passed through, not re-rendered.
 
 The hosted shell requires a `DB` D1 binding pointing at the Product's Better Auth database. It uses one live authorization batch on identity resolution, consent submission, each code or refresh exchange, and each verified MCP request. Missing or disabled users are denied; failed or unrecognized required reads return `503`.
 

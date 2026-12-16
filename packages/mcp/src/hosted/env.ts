@@ -1,3 +1,4 @@
+import type { VisualIdentityInput } from '@kit/ui/visual-identity'
 import type { McpIdentityPort } from '../identity'
 
 export type HostedMcpEnv = {
@@ -27,9 +28,10 @@ export type HostedMcpEnv = {
  */
 export type ConsentPolicy = 'always' | 'skip' | { mode: 'demo-loopback'; email: string }
 
-/** Static text and bounded branding for the Kit-owned consent page. */
+/** Static text and bounded branding for Kit-owned authorization pages. */
 export type ConsentPresentation = {
-  readonly locale?: 'en' | 'fr'
+  readonly locale?: 'en' | 'fr' | 'auto'
+  readonly visualIdentity?: VisualIdentityInput
   readonly serviceName?: string
   readonly disclosures?: readonly { readonly label: string; readonly text: string }[]
   readonly brand?: {

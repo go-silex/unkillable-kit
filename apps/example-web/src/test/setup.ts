@@ -12,6 +12,11 @@ aroundEach(async (runTest) => {
   const failures: unknown[] = []
   try {
     beginRuntimeErrorCapture()
+    const navigator = globalThis.window?.navigator
+    if (navigator) {
+      // Keep localized assertions independent of the test browser's default language.
+      vi.spyOn(navigator, 'languages', 'get').mockReturnValue(['fr'])
+    }
     await runTest()
   } catch (error) {
     failures.push(error)

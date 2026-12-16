@@ -18,6 +18,36 @@ See [start a product](../../docs/kit/playbooks/start-product.md#architecture-def
 Deleting an item retains the confirmation and item on failure, with error feedback. On success,
 the confirmation closes after the item list refreshes.
 
+## Visual Identity
+
+`src/identity/identity.ts` supplies a synthetic name, a local logo and favicon, light and dark
+tokens, and the existing browser storage keys. The document and mounted App consume the same
+data. `src/index.css` keeps the styled Kit entry point; `src/identity/tokens.css` demonstrates
+a local typography override without changing Kit CSS or loading a font from another origin.
+
+### Web composition specimen
+
+Open **Composition** in `/admin/design-system` with the local demo administrator. Home and
+Work show the same synthetic records; either Visual Context works in light or dark mode.
+Choose **Partial skin** to see which layout slots fall back to native themed primitives, or
+**Native** to compare without overrides. The sample edits stay in the page.
+
+The pinned source in `scripts/composition-skin/` is data. The App maps its binding IDs to
+its own styles and passes the selected Visual Context to Kit primitives, including portalled
+popups. Restart development or build with `VITE_EXAMPLE_WEB_SKIN=none` to omit the Skin
+copy and serve only Native. This does not read the manifest or change the specimen's actions.
+
+Focused Chromium proof: run root `test:e2e:ci` with `E2E_COMPOSITION_ONLY=1`; optionally
+set `E2E_COMPOSITION_SCREENSHOTS` to a directory for comparison captures. Repeat with
+`VITE_EXAMPLE_WEB_SKIN=none` to exercise the build without the Skin.
+
+### Surface gallery
+
+**Surfaces** in `/admin/design-system` previews consent, local authorization errors and
+transactional email from their Package renderers with synthetic data. `scripts/design-gallery.ts`
+collects them at build time without loading other Apps, and the same journey checks it. For
+the maintenance and web shell surfaces, run the root [surface gallery](../../scripts/kit/gallery/README.md).
+
 ## Local development
 
 - Configure the API's `.dev.vars` first: see the [quickstart](../../README.md#quickstart).

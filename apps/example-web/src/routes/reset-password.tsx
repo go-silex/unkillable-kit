@@ -2,9 +2,10 @@ import { ResetPasswordForm } from '@kit/auth/react'
 import { Button, cn, LocaleSwitcher } from '@kit/ui'
 import { useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useSearch } from '@tanstack/react-router'
-import { GalleryVerticalEnd } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
+import { BrandMark } from '../components/brand-mark'
+import { identity } from '../identity/identity'
 import { apiErrorToMessage, apiFetch, HttpError } from '../lib/api'
 import { defaultHomePath, fetchMe, meQueryKey } from '../lib/auth'
 import { useLocale } from '../lib/locale'
@@ -69,9 +70,8 @@ export function ResetPasswordPage() {
 
       <div className={cn('flex w-full max-w-sm flex-col gap-6')}>
         <div className="flex flex-col items-center gap-2 text-center">
-          <div className="flex size-8 items-center justify-center rounded-md bg-primary text-primary-foreground">
-            <GalleryVerticalEnd className="size-5" aria-hidden />
-          </div>
+          <BrandMark />
+          <p className="text-sm font-semibold">{identity.name}</p>
           <h1 className="text-xl font-bold">{m.resetPasswordTitle}</h1>
           <p className="text-sm text-muted-foreground">{m.resetPasswordDesc}</p>
         </div>

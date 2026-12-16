@@ -698,7 +698,14 @@ test('value', () => expect(value).toBe(1))
 `,
   )
   const other = 'apps/product-other'
-  put('config/product/coverage-order.txt', `lower ${app}\nlower ${other}\n`)
+  const shared = 'apps/product-shared'
+  put('config/product/coverage-order.txt', `lower ${app}\nlower ${other}\nlower ${shared}\n`)
+  json(`${app}/package.json`, {
+    name: 'apps-product-fixture',
+    private: true,
+    dependencies: { 'apps-product-shared': 'workspace:*' },
+    scripts: { typecheck, 'test:coverage': coverage },
+  })
   workspace(other, { typecheck, 'test:coverage': coverage })
   source(other, 'export const value: number = 1\n')
   put(
@@ -710,6 +717,22 @@ export default { test: { maxWorkers: 1, coverage: makeCoverage('product-other', 
   linkModules(join(repo, 'packages/core/node_modules'), join(localRoot, other, 'node_modules'))
   put(
     `${other}/src/value.test.ts`,
+    `import { expect, test } from 'vitest'
+import { value } from './value'
+test('value', () => expect(value).toBe(1))
+`,
+  )
+  workspace(shared, { typecheck, 'test:coverage': coverage })
+  source(shared, 'export const value: number = 1\n')
+  put(
+    `${shared}/vitest.config.mts`,
+    `import { makeCoverage } from '../../packages/config/vitest-coverage.mts'
+export default { test: { maxWorkers: 1, coverage: makeCoverage('product-shared', { lines: 100 }) } }
+`,
+  )
+  linkModules(join(repo, 'packages/core/node_modules'), join(localRoot, shared, 'node_modules'))
+  put(
+    `${shared}/src/value.test.ts`,
     `import { expect, test } from 'vitest'
 import { value } from './value'
 test('value', () => expect(value).toBe(1))
@@ -733,11 +756,40 @@ test('value', () => expect(value).toBe(1))
     /invalid or ambiguous local pre-push/,
   )
   const result = checked(gate('--local-pre-push', 'origin', encoded))
-  assert.match(result, /local pre-push coverage: Product workspaces only/)
+  assert.match(result, /local pre-push coverage: Product workspaces only \(1\//)
   assert.match(result, /root-gate: running typecheck/)
   assert.match(result, /coverage: product-fixture \(apps\/product-fixture\)/)
-  assert.match(result, /coverage: product-other \(apps\/product-other\)/)
+  assert.doesNotMatch(result, /coverage: product-other \(apps\/product-other\)/)
+  assert.doesNotMatch(result, /coverage: product-shared \(apps\/product-shared\)/)
   assert.doesNotMatch(result, /coverage: example-api \(apps\/example-api\)/)
+
+  // Editing a shared Product App selects it and its dependent Product App, skipping unrelated Apps
+  git('switch', '-qc', 'shared-change', baseline)
+  put(`${shared}/src/extra.txt`, 'Shared change\n')
+  const sharedHead = commit('Shared Product change')
+  const sharedEncoded = Buffer.from(
+    `refs/heads/shared-change ${sharedHead} refs/heads/shared-change ${'0'.repeat(40)}`,
+  ).toString('base64')
+  const sharedResult = checked(gate('--local-pre-push', 'origin', sharedEncoded))
+  assert.match(sharedResult, /local pre-push coverage: Product workspaces only \(2\//)
+  assert.match(sharedResult, /coverage: product-fixture \(apps\/product-fixture\)/)
+  assert.match(sharedResult, /coverage: product-shared \(apps\/product-shared\)/)
+  assert.doesNotMatch(sharedResult, /coverage: product-other \(apps\/product-other\)/)
+  assert.doesNotMatch(sharedResult, /coverage: example-api \(apps\/example-api\)/)
+
+  // Editing a non-App Product path falls back to all Product Apps (still skipping Kit)
+  put('docs/product/notes.md', 'Product notes\n')
+  const docsHead = commit('Product docs change')
+  const docsEncoded = Buffer.from(
+    `refs/heads/shared-change ${docsHead} refs/heads/shared-change ${'0'.repeat(40)}`,
+  ).toString('base64')
+  const docsResult = checked(gate('--local-pre-push', 'origin', docsEncoded))
+  assert.match(docsResult, /local pre-push coverage: Product workspaces only \(3\//)
+  assert.match(docsResult, /all Product Apps: non-App Product path: docs\/product\/notes\.md/)
+  assert.match(docsResult, /coverage: product-fixture \(apps\/product-fixture\)/)
+  assert.match(docsResult, /coverage: product-other \(apps\/product-other\)/)
+  assert.match(docsResult, /coverage: product-shared \(apps\/product-shared\)/)
+  assert.doesNotMatch(docsResult, /coverage: example-api \(apps\/example-api\)/)
 } finally {
   rmSync(localRoot, { recursive: true, force: true })
 }

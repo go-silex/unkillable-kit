@@ -16,10 +16,14 @@ Run `@kit/starter-api` on port 8787, with its database and authentication config
 
 `src/identity/` is the one place that names and brands the App:
 
-- `identity.ts`: display name, optional logo URL (for example a file under `public/`) and the App's browser storage keys. `public/theme-boot.js` repeats the theme key so the stored theme applies before React mounts; keep both equal.
-- `tokens.css`: Product tokens following the [theme recipe](../../docs/kit/ui-kit.md#product-theme-recipe), light values on `:root` and dark values on `.dark`. `src/index.css` imports `@kit/ui/base.css` (system fonts), then this file; import Product fonts between them.
+- `identity.ts`: display name, optional logo and favicon paths under `public/`, typed Visual Identity overrides, and App-owned browser storage keys. The build uses this data in the initial document and generates `/theme-boot.js` so the stored theme applies before React mounts. Without a logo the App still shows its name.
+- `tokens.css`: local overrides following the [theme recipe](../../docs/kit/ui-kit.md#product-theme-recipe), light values on `:root` and dark values on `.dark`. `src/index.css` loads `@kit/ui/base.css` (system fonts), the typed projection, then this file. Import local fonts before the projection and set `--font-sans` here to override its typography.
 
 Interface text lives in `src/messages/`. Catalog keys are the locales; keep a single catalog to hide the language switcher.
+
+`src/gallery.preview.tsx` renders the sign-in and state pages as static markup for the
+[surface gallery](../../scripts/kit/gallery/README.md), in each locale and mode, without an API
+or a session.
 
 ## Pages and navigation
 
@@ -39,9 +43,9 @@ The App uses `POST /api/auth/sign-in/email` with `{ email, password }`, `POST /a
 
 - No sign-up, password recovery, invitation or Organization creation screens. The starter API offers email sign-up when `ALLOW_PUBLIC_SIGNUP=true` and none of the others; add the screens and the routes they need.
 - No delegated sessions (impersonation or Organization representation) and no Platform Role screens.
-- Locale is stored in the browser, not in the URL. The theme boot script is an external file; adapt it if a content security policy forbids it.
+- Locale is stored in the browser, not in the URL. Theme boot needs the same-origin script permitted by the deployment's content security policy.
 - The member list shows user IDs and roles, as returned by the starter API.
 
 ## Rename map
 
-`create-product --web-shell` copies this App to `apps/<product>-web` and renames `starter-web-shell` to `<product>-web` in `package.json`, `vitest.config.ts`, this README, `src/identity/identity.ts` and `public/theme-boot.js`, `starter-api` to `<product>-api` in this README, and the display name `Starter Web Shell` to `<product>` in `src/identity/identity.ts` and this README. If the API App is renamed, retain the API contract and proxy alignment.
+`create-product --web-shell` copies this App to `apps/<product>-web` and renames `starter-web-shell` to `<product>-web` in `package.json`, `vitest.config.ts`, this README and `src/identity/identity.ts`, `starter-api` to `<product>-api` in this README, and the display name `Starter Web Shell` to `<product>` in `src/identity/identity.ts` and this README. The generated document and theme boot use the renamed identity. If the API App is renamed, retain the API contract and proxy alignment.

@@ -1,8 +1,11 @@
 import { defineConfig } from 'vitest/config'
 import { makeCoverage } from '../../packages/config/vitest-coverage.mts'
 import { ciMaxWorkers } from '../../packages/config/vitest-workers.mts'
+import { designGallery } from './scripts/design-gallery.ts'
+import { webComposition } from './scripts/web-composition.ts'
 
 export default defineConfig({
+  plugins: [webComposition(), designGallery()],
   test: {
     maxWorkers: ciMaxWorkers,
     environment: 'happy-dom',

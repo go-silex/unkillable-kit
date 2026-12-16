@@ -132,6 +132,7 @@
         "@kit/core": "workspace:*",
         "@kit/db": "workspace:*",
         "@kit/health": "workspace:*",
+        "@kit/ui": "workspace:*",
         "better-auth": "^1.7.30",
         "drizzle-orm": "^0.45.4",
         "hono": "^4.13.24",
@@ -420,6 +421,7 @@
       "version": "0.0.1",
       "dependencies": {
         "@kit/auth": "workspace:*",
+        "@kit/ui": "workspace:*",
         "zod": "^4.6.7",
       },
       "devDependencies": {
