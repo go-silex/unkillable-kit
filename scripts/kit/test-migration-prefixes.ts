@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expectExit, gate, repo, suite, write } from './lib/quality-gate-fixture'
-import { discoverAppJournals } from './lib/wrangler-d1'
+import { compareMigrationNames, discoverAppJournals, journalSqlNames } from './lib/wrangler-d1'
 
 const CHECKER = 'check-migration-prefixes.ts'
 const ZONES = 'config/kit/zero-edit-zones.json'
@@ -72,6 +72,48 @@ suite('CP-MIGRATION-PREFIX', (tmp, test) => {
     write(join(root, register), text)
     return root
   }
+
+  test('journal filenames follow Wrangler numeric and code-unit ordering', () => {
+    const root = tree('order')
+    const names = [
+      '0001_kit.sql',
+      '1072_legacy.sql',
+      '10000_wide.sql',
+      '202612161030_feature_a.sql',
+      '202612161031_feature_b.sql',
+    ]
+    plant(root, ...names)
+    assert.deepEqual([...names].reverse().sort(compareMigrationNames), names)
+    assert.deepEqual(journalSqlNames(join(root, MIG)), names)
+    assert.deepEqual(
+      ['z.sql', '10b.sql', '10a_foo.sql', '010_bar.sql', 'a.sql'].sort(compareMigrationNames),
+      ['010_bar.sql', '10a_foo.sql', '10b.sql', 'a.sql', 'z.sql'],
+    )
+  })
+
+  const timestamps = tree('timestamps')
+  plant(
+    timestamps,
+    '0001_init.sql',
+    '1072_legacy.sql',
+    '202612161030_a.sql',
+    '20261216103100_b.sql',
+  )
+  check(
+    'legacy and 12/14-digit timestamps have unique prefixes',
+    timestamps,
+    0,
+    /check-migration-prefixes: OK/,
+  )
+
+  const timestampDup = tree('timestamp-dup')
+  plant(timestampDup, '202612161030_a.sql', '202612161030_b.sql')
+  check(
+    'duplicate timestamp recommends a unique UTC prefix',
+    timestampDup,
+    1,
+    /duplicate migration prefix 202612161030:.*unique UTC timestamp prefix YYYYMMDDHHMM_/,
+  )
 
   const clean = tree('clean')
   plant(clean, '0001_init.sql', '0002_next.sql')

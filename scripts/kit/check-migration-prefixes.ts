@@ -166,11 +166,14 @@ function duplicateFinding(dir: string, paths: string[], row: Row | undefined, sc
   const [first = ''] = paths
   const prefix = prefixOf(posix.basename(first)) ?? ''
   const head = `${dir}: duplicate migration prefix ${numeric(prefix)}: ${paths.join(', ')}`
+  const guidance = scan.isKitApp(dir)
+    ? 'the next free prefix'
+    : 'a unique UTC timestamp prefix YYYYMMDDHHMM_ or the next free prefix to avoid parallel-branch collisions'
   if (row) {
-    return `${head} — ${row.where} accepts only ${row.files.join(', ')}; give the new file the next free prefix`
+    return `${head} — ${row.where} accepts only ${row.files.join(', ')}; give the new file ${guidance}`
   }
   return [
-    `${head} — give the new file the next free prefix before merge.`,
+    `${head} — give the new file ${guidance} before merge.`,
     `  If every file is already applied to D1, add this line to ${registerFor(dir, scan.isKitApp)}:`,
     `  ${prefix} ${paths.map(rowToken).join(' ')}`,
   ].join('\n')

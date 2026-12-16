@@ -328,6 +328,14 @@ await lifecycleFixtures(import.meta.path, root, 'kit-schema-sync', (tmp, suite, 
     assert.ok(!existsSync(join(dir, 'migrations/1001_kit_rate_limit_audit.sql')))
     assert.ok(existsSync(join(dir, 'migrations/1000_acme_domain.sql')))
   })
+  suite.test('timestamped Product migration does not consume a Kit prefix', () => {
+    const dir = app('timestamp-prefix', 1, 8)
+    const productFile = join(dir, 'migrations/202612161030_acme_domain.sql')
+    writeFileSync(productFile, domain)
+    seed(dir, '--modules', 'core,audit')
+    assert.ok(existsSync(join(dir, 'migrations/0009_kit_rate_limit_audit.sql')))
+    assert.equal(readFileSync(productFile, 'utf8'), domain)
+  })
   suite.test('11 adopt on mutated 0001 exits 1, no rewrite', () => {
     const dir = app('case11', 1, 8)
     const file = join(dir, 'migrations/0001_init.sql')
