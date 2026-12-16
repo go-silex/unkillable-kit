@@ -54,7 +54,7 @@ function unavailable(
   headers.set('Content-Type', 'text/html; charset=utf-8')
   headers.set(
     'Content-Security-Policy',
-    `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'`,
+    `default-src 'none'; img-src data:; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'`,
   )
   const { locale, colorMode } = resolveRequestDisplayPreferences(request, displayPolicy)
   headers.set('Content-Language', locale)
@@ -63,7 +63,7 @@ function unavailable(
   const hint = request.headers.get('Sec-CH-Prefers-Color-Scheme')
   const page = maintenancePage({
     name: env.PUBLIC_NAME?.trim() || undefined,
-    reason: (locale === 'en' && env.PUBLIC_REASON_EN?.trim()) || env.PUBLIC_REASON?.trim(),
+    reason: (locale === 'en' ? env.PUBLIC_REASON_EN : env.PUBLIC_REASON)?.trim(),
     locale,
     colorScheme: hint === '"dark"' || hint === '"light"' ? colorMode : 'system',
     returnAt: estimate(env.ESTIMATED_RETURN?.trim()),
@@ -72,7 +72,7 @@ function unavailable(
   return new Response(page, init)
 }
 
-/** The local mark map contains trusted inline SVG from the Product's Worker source, never URLs. */
+/** The local artwork map contains trusted, self-contained SVG from the Product's Worker source. */
 export function createMaintenanceWorker(
   identity: ResolvedVisualIdentity,
   localMarks?: Readonly<Record<string, string>>,

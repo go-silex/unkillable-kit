@@ -88,11 +88,12 @@ export function createMaintenancePage(
     system: `${light}\n    @media (prefers-color-scheme: dark) { ${dark} }`,
   }
   const radius = identity.tokens.radii.base
+  const artworkSource = artwork ? `data:image/svg+xml,${encodeURIComponent(artwork)}` : undefined
   return (options) =>
     renderPage(
       options,
       options.name ?? identity.displayName,
-      artwork,
+      artworkSource,
       styles[options.colorScheme],
       radius,
     )
@@ -101,7 +102,7 @@ export function createMaintenancePage(
 function renderPage(
   { reason, locale, colorScheme, returnAt, nonce }: MaintenancePageOptions,
   name: string,
-  artwork: string | undefined,
+  artworkSource: string | undefined,
   css: string,
   radius: number,
 ): string {
@@ -173,10 +174,10 @@ function renderPage(
     .shell { width: min(100% - 3rem, 68rem); min-height: 100vh; min-height: 100dvh; margin: auto; display: flex; flex-direction: column; }
     header { padding: 2rem 0; display: flex; align-items: center; gap: .75rem; font-size: .95rem; font-weight: 700; letter-spacing: -.02em; overflow-wrap: anywhere; }
     .mark { flex: none; width: 2rem; height: 2rem; border-radius: var(--radius); background: var(--primary); display: grid; place-items: center; color: var(--primary-foreground); text-transform: uppercase; }
-    .mark svg { width: 1.25rem; height: 1.25rem; }
     main { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; padding: 2rem 0 5rem; }
     .card { width: min(100%, 38rem); padding: clamp(1.75rem, 5vw, 3.5rem); background: var(--card); color: var(--card-foreground); border: 1px solid var(--border); border-radius: calc(var(--radius) * 2); }
     .symbol { width: 3.5rem; height: 3.5rem; display: grid; place-items: center; background: var(--accent); color: var(--accent-foreground); border-radius: var(--radius); margin-bottom: 2rem; }
+    .artwork { display: block; width: auto; height: 3.5rem; max-width: 100%; object-fit: contain; object-position: left center; margin-bottom: 2rem; }
     .eyebrow { font-size: .75rem; font-weight: 750; letter-spacing: .12em; text-transform: uppercase; margin: 0 0 .75rem; }
     h1 { font-size: clamp(2rem, 5vw, 3rem); line-height: 1.1; letter-spacing: -.045em; margin: 0 0 1.25rem; }
     .reason { font-size: 1.05rem; line-height: 1.7; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -193,10 +194,14 @@ function renderPage(
 </head>
 <body>
   <div class="shell">
-    <header><span class="mark" aria-hidden="true">${artwork || escapeHtml(initial ?? '')}</span><span>${safeName}</span></header>
+    <header><span class="mark" aria-hidden="true">${escapeHtml(initial ?? '')}</span><span>${safeName}</span></header>
     <main>
       <section class="card" aria-labelledby="title">
-        <div class="symbol" aria-hidden="true"><svg width="30" height="30" viewBox="0 0 30 30" fill="none"><circle cx="15" cy="15" r="10" stroke="currentColor" stroke-width="1.5"/><path d="M15 9v6l4 2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+        ${
+          artworkSource
+            ? `<img class="artwork" src="${artworkSource}" alt="">`
+            : '<div class="symbol" aria-hidden="true"><svg width="30" height="30" viewBox="0 0 30 30" fill="none"><circle cx="15" cy="15" r="10" stroke="currentColor" stroke-width="1.5"/><path d="M15 9v6l4 2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></div>'
+        }
         <p class="eyebrow">${copy.eyebrow}</p>
         <h1 id="title">${copy.title}</h1>
         <p class="reason">${escapeHtml(reason || copy.reason)}</p>${estimate}

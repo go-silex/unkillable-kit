@@ -165,12 +165,13 @@ it.each(['GET', 'POST'])(
   },
 )
 
-it('serves the resolved Product name, bundled mark and selected public translation', async () => {
+it('serves a readable local mark, isolated artwork and the selected public translation', async () => {
   const identity = resolveVisualIdentity({
     document: { displayName: 'Aster Product', assets: { icon: 'marks/aster.svg' } },
   })
-  const mark = '<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="7" fill="currentColor"/></svg>'
-  const branded = createMaintenanceWorker(identity, { 'marks/aster.svg': mark })
+  const artwork =
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><style>circle{fill:blue}</style><circle cx="8" cy="8" r="7"/></svg>'
+  const branded = createMaintenanceWorker(identity, { 'marks/aster.svg': artwork })
   const request = new Request(web, {
     headers: { ...navigation, 'Accept-Language': 'fr;q=0.4, en-GB;q=0.9' },
   })
@@ -183,29 +184,35 @@ it('serves the resolved Product name, bundled mark and selected public translati
   expect(html).toContain('<title>Maintenance — Aster Product</title>')
   expect(html).toContain('Maintenance in progress')
   expect(html).toContain(settings.PUBLIC_REASON_EN)
-  expect(html).toContain(mark)
-  expect(html).not.toContain('marks/aster.svg')
+  expect(html).toContain('aria-hidden="true">A</span>')
+  expect(html).toContain(`src="data:image/svg+xml,${encodeURIComponent(artwork)}"`)
+  expect(html).not.toContain('<style>circle')
+  expect(response.headers.get('content-security-policy')).toContain('img-src data:')
 
   const fallback = await createMaintenanceWorker(identity).fetch(request, settings)
   const fallbackHtml = await fallback.text()
   expect(fallbackHtml).toContain('aria-hidden="true">A</span>')
+  expect(fallbackHtml).not.toContain('data:image/svg+xml')
   expect(fallbackHtml).toContain(settings.PUBLIC_REASON_EN)
 })
 
-it('preserves a legacy public reason and localizes the default when no reason is configured', async () => {
-  const request = new Request(web, {
-    headers: { ...navigation, 'Accept-Language': 'en' },
-  })
-  expect(await (await worker.fetch(request, env)).text()).toContain(env.PUBLIC_REASON)
-  const fallback = await worker.fetch(request, { ...env, PUBLIC_REASON: ' ' })
-  expect(await fallback.text()).toContain('The service is temporarily unavailable for maintenance.')
+it('preserves the legacy French reason without serving it as English', async () => {
+  const settings = { ...env, PUBLIC_REASON: 'Travaux planifiés.' }
+  const fallback = await worker.fetch(
+    new Request(web, { headers: { ...navigation, 'Accept-Language': 'en' } }),
+    settings,
+  )
+  expect(fallback.headers.get('content-language')).toBe('en')
+  const fallbackHtml = await fallback.text()
+  expect(fallbackHtml).toContain('The service is temporarily unavailable for maintenance.')
+  expect(fallbackHtml).not.toContain(settings.PUBLIC_REASON)
 
   const french = await worker.fetch(
     new Request(web, { headers: { ...navigation, 'Accept-Language': 'fr-CA, en;q=0.5' } }),
-    { ...env, PUBLIC_REASON: 'Travaux planifiés.', PUBLIC_REASON_EN: 'Scheduled work.' },
+    settings,
   )
   expect(french.headers.get('content-language')).toBe('fr')
-  expect(await french.text()).toContain('Travaux planifiés.')
+  expect(await french.text()).toContain(settings.PUBLIC_REASON)
 })
 
 it('escapes public text, honors the offset and reports an overrun without reopening', async () => {
