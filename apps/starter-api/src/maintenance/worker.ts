@@ -1,6 +1,7 @@
 import { isCivilDate } from '@kit/core'
 import { resolveRequestDisplayPreferences } from '@kit/ui/display-preferences/request'
-import { type ResolvedVisualIdentity, resolveVisualIdentity } from '@kit/ui/visual-identity'
+import type { ResolvedVisualIdentity } from '@kit/ui/visual-identity'
+import { maintenanceIdentity, maintenanceMarks } from './identity'
 import { createMaintenancePage, type MaintenancePage } from './page'
 
 type MaintenanceEnv = {
@@ -103,6 +104,4 @@ export function createMaintenanceWorker(
   } satisfies ExportedHandler<MaintenanceEnv>
 }
 
-export default createMaintenanceWorker(
-  resolveVisualIdentity({ overrides: { displayName: 'Service en ligne' } }),
-)
+export default createMaintenanceWorker(maintenanceIdentity, maintenanceMarks)

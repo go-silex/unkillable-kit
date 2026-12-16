@@ -14,6 +14,7 @@ import {
 import { matchesApiRequest, observeBrowserErrors } from './e2e-browser-errors'
 import { compositionJourney } from './e2e-composition'
 import { galleryOverlays } from './e2e-gallery-overlays'
+import { surfacesJourney } from './e2e-surfaces'
 
 const BASE = process.env.E2E_BASE_URL ?? 'http://127.0.0.1:5173'
 const API = process.env.E2E_API_URL ?? 'http://127.0.0.1:8787'
@@ -57,7 +58,10 @@ async function newJourney(name: string) {
   const context = await browser.newContext({ viewport: { width: 1400, height: 900 } })
   await context.tracing.start({ screenshots: true, snapshots: true, sources: true })
   // Choose a deterministic supported locale without changing application behavior.
-  await context.addInitScript(() => localStorage.setItem('kit.locale', 'en'))
+  // Only the App document: sandboxed preview frames have no storage.
+  await context.addInitScript(() => {
+    if (window === window.top) localStorage.setItem('kit.locale', 'en')
+  })
   const page = await context.newPage()
   contexts.push({ context, page, name, assertClean: observeBrowserErrors(page, name, API_ORIGINS) })
   page.setDefaultTimeout(15_000)
@@ -103,6 +107,8 @@ async function designSystem() {
   await galleryOverlays(page)
   await page.goto(`${BASE}/admin/design-system#composition`)
   await compositionJourney(page)
+  await page.goto(`${BASE}/admin/design-system#surfaces`)
+  await surfacesJourney(page)
 }
 
 async function compositionAccess() {

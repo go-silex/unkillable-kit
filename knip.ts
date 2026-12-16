@@ -69,6 +69,14 @@ const config: KnipConfig = {
       // Knip's Lefthook plugin reads only lefthook.yml `run` strings, not that script.
       ignoreDependencies: ['@commitlint/cli'],
     },
+    // scripts/kit/gallery loads each App's optional preview module through a computed path.
+    // `entry` replaces Knip's default; keep its source pattern (the root one matches no App).
+    'apps/*': {
+      entry: [
+        'src/{index,cli,main}.{js,mjs,cjs,jsx,ts,tsx,mts,cts}',
+        'src/gallery.preview.{ts,tsx}',
+      ],
+    },
     ...(carried.includes('example-web') && {
       'apps/example-web': {
         // Public client types/constants for the flows console; call sites land with Roxabi/roxabi-boilerplate-cf#288.

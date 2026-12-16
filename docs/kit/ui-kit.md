@@ -90,6 +90,13 @@ const source = identity.provenance['modes.light.colors.accent'] // 'document'
   defaults, run `bun run --filter @kit/ui identity:generate`. Keep using the existing CSS
   entry points in Apps.
 
+### Surface gallery
+
+`bun run gallery` writes a local, read-only page that previews consent, local authorization
+errors, transactional email and the opted-in App surfaces. It shows each mode, locale and visual
+context, and which identity properties fall back to neutral. See the
+[surface gallery](../../scripts/kit/gallery/README.md).
+
 ## Zero-edit / product brand
 
 ### Product theme recipe

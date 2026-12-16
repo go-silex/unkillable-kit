@@ -4,6 +4,18 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+### Example App
+
+- The admin catalog previews consent, local authorization errors and transactional email from
+  their Package renderers, read-only and with synthetic data (go-silex/unkillable-kit#804).
+
+### Tooling
+
+- `bun run gallery` writes a local, read-only page previewing Kit surfaces and opted-in App
+  surfaces in each mode, locale and visual context, without a server, session or credential.
+  Starter APIs keep the maintenance identity in `src/maintenance/identity.ts`
+  (go-silex/unkillable-kit#804).
+
 ## unkillable-kit/v0.37.1 — 2026-12-16
 
 ### Example App
