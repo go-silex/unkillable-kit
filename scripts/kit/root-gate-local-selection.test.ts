@@ -60,11 +60,28 @@ try {
   git('commit', '-qm', 'product')
   const product = head()
   put('apps/product/untracked.ts', 'untracked Product file')
-  assert.deepEqual(select(), { narrow: true })
+  assert.deepEqual(select(), { narrow: false, reason: 'dirty or untracked working tree' })
   put('packages/core/untracked.ts', 'untracked Kit file')
   assert.equal(select().narrow, false)
   rmSync(join(root, 'packages/core/untracked.ts'))
   rmSync(join(root, 'apps/product/untracked.ts'))
+  assert.deepEqual(select(), { narrow: true })
+  put('apps/product/source.ts', 'modified Product file')
+  assert.deepEqual(select(), { narrow: false, reason: 'dirty or untracked working tree' })
+  git('checkout', '--', 'apps/product/source.ts')
+  const originalBranch = git('symbolic-ref', '--short', 'HEAD')
+  git('switch', '-qc', 'scratch-manifest')
+  put('apps/scratch/file.ts', 'committed')
+  git('add', 'apps/scratch/file.ts')
+  git('commit', '-qm', 'scratch file without manifest')
+  put('apps/scratch/package.json', '{}')
+  assert.deepEqual(select(), { narrow: false, reason: 'dirty or untracked working tree' })
+  rmSync(join(root, 'apps/scratch/package.json'))
+  put('apps/product/source.ts', 'staged Product change')
+  git('add', 'apps/product/source.ts')
+  assert.deepEqual(select(), { narrow: false, reason: 'dirty or untracked working tree' })
+  git('commit', '-qm', 'staged Product change')
+  git('switch', '-q', originalBranch)
   for (const ref of ['refs/heads/main', 'refs/heads/staging', 'refs/tags/v1'])
     assert.deepEqual(select(record(ref)), {
       narrow: false,
@@ -125,6 +142,16 @@ try {
   git('remote', 'set-url', '--push', 'origin', pushRemote)
   assert.deepEqual(select(), { narrow: false, reason: 'stale tracking refs' })
   git('remote', 'set-url', '--delete', '--push', 'origin', pushRemote)
+  const alias = join(temp, 'alias')
+  git('remote', 'set-url', 'origin', alias)
+  git('config', `url.${pushRemote}.pushInsteadOf`, alias)
+  git('config', `url.${remote}.insteadOf`, pushRemote)
+  assert.equal(git('remote', 'get-url', '--push', 'origin'), pushRemote)
+  assert.equal(git('ls-remote', '--get-url', pushRemote), remote)
+  assert.deepEqual(select(), { narrow: false, reason: 'push URL rewrites on fetch' })
+  git('config', '--unset', `url.${pushRemote}.pushInsteadOf`)
+  git('config', '--unset', `url.${remote}.insteadOf`)
+  git('remote', 'set-url', 'origin', remote)
   advertise('main', base)
 
   // Reuse real Git for the fixture while substituting a GitHub URL and gh response.
@@ -137,6 +164,10 @@ try {
     `#!/bin/sh
 if [ "$1" = remote ] && [ "$2" = get-url ] && [ "$FIXTURE_GITHUB" = 1 ]; then
   echo https://github.com/acme/product.git
+  exit
+fi
+if [ "$1" = ls-remote ] && [ "$2" = --get-url ]; then
+  echo "$3"
   exit
 fi
 if [ "$1" = ls-remote ] && [ "$3" = https://github.com/acme/product.git ]; then
@@ -207,6 +238,33 @@ exec "$FIXTURE_GIT" "$@"
   const old = head()
   git('switch', '-q', 'divergent-feature')
   assert.equal(select(record('refs/heads/feature', head(), old)).narrow, false)
+
+  // The PR merge can be empty although each direct comparison has Product changes.
+  git('switch', '-qc', 'cherry-main', base)
+  git('cherry-pick', product)
+  put('apps/product/main-only.ts', 'second Product change')
+  git('add', 'apps/product/main-only.ts')
+  git('commit', '-qm', 'second Product change')
+  const cherryMain = head()
+  advertise('main', cherryMain)
+  git('--git-dir', remote, 'update-ref', '-d', 'refs/heads/staging')
+  git('update-ref', '-d', 'refs/remotes/origin/staging')
+  git('switch', '-q', '--detach', product)
+  assert.notEqual(git('diff', '--name-only', git('merge-base', cherryMain, product), product), '')
+  assert.notEqual(git('diff', '--name-only', cherryMain, product), '')
+  const merged = git('merge-tree', '--write-tree', '--no-messages', cherryMain, product)
+  assert.equal(git('diff', '--name-only', cherryMain, merged), '')
+  assert.deepEqual(select(), { narrow: false, reason: 'empty merge diff' })
+  git('switch', '-q', 'cherry-main')
+  put('apps/product/source.ts', 'conflicting main')
+  git('add', 'apps/product/source.ts')
+  git('commit', '-qm', 'main conflict')
+  advertise('main', head())
+  git('switch', '-qc', 'conflicting-feature', product)
+  put('apps/product/source.ts', 'conflicting feature')
+  git('add', 'apps/product/source.ts')
+  git('commit', '-qm', 'feature conflict')
+  assert.deepEqual(select(), { narrow: false, reason: 'cannot merge trunk and HEAD' })
   const worker = resolve(import.meta.dir, '../../packages/config/vitest-workers.mts')
   for (const [actions, expected] of [
     ['', 'undefined'],

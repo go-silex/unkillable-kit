@@ -68,10 +68,10 @@ coverage. Core runs on one VM and checks Product App discovery and enrollment; t
 `--coverage-plan` and `--coverage-parts-plan` validate the full bar, then cover the selection.
 Only PRs narrowed by ADR-0024 D4 omit Kit workspaces; Product workspaces always run.
 Kit pushes, dispatch and ordinary local runs keep the full bar; Product push plans validate without running.
-Local Product feature pre-push validates the full bar, then may run Product Apps at full floors.
-It verifies push URL, updates and committed diffs against both trunks. A staging-only match needs
-a proven staging PR. Dirty Kit paths, trunk pushes, symlinks, exceptions, uncertainty and empty
-committed diffs keep full coverage. Actions pre-push uses the full bar. Other Root tasks run;
+Local Product pre-push checks the full bar and may cover only Product Apps at full floors.
+It needs no staged, unstaged or untracked changes and verifies push URL, updates and merge diffs.
+A staging-only match needs a proven staging PR. Trunk pushes, symlinks, exceptions, uncertainty
+and empty diffs keep full coverage. Actions pre-push runs full coverage. Other Root tasks run;
 this is not a CI receipt.
 
 Unpartitioned Kit workspaces and Product Apps share ~90 s coverage groups; unmeasured
