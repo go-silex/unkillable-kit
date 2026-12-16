@@ -173,7 +173,7 @@ Outside hosted CI, the pre-push validator passes `--local-pre-push <remote> <upd
 `validate:full` only for a remote matching `/^[A-Za-z0-9_][A-Za-z0-9._-]*$/`, non-empty updates of at most
 4096 bytes and no deletions. Root validates the full bar, Product enrollment and coverage
 partitions first and still executes every other task. In a Product checkout with enrolled Product
-Apps, it selects all those Apps for coverage only if all of the following hold; otherwise it runs
+Apps, it narrows coverage to Product Apps only if all of the following hold; otherwise it runs
 the full bar and logs why:
 
 1. The checkout is clean, including no untracked files or assume-unchanged or skip-worktree
@@ -191,6 +191,16 @@ the full bar and logs why:
    and only D4 Product-owned paths: enrolled Product Apps, Product config, docs and scripts,
    and Product workflows. Kit Apps, the inheritance marker, omitted-Kit-Apps declaration and
    zero-edit exceptions file are excluded. Active or unreadable exceptions retain the full bar.
+5. When the union of committed diffs across all comparison ranges touches only files inside
+   enrolled Product Apps and modifies no Product App `package.json`, local coverage runs only
+   the touched Product Apps and their transitive reverse dependents computed from the committed
+   `HEAD` Product App manifests (`dependencies`, `devDependencies`, `peerDependencies`,
+   `optionalDependencies`, `bundledDependencies`, `bundleDependencies` and `imports`, including
+   `workspace:`, `npm:`, `file:`, `link:` and `portal:` references), at full floors. Any non-App
+   Product path, Product App `package.json` edit, root `overrides`/`resolutions` targeting a
+   Product App, duplicate package name or unreadable/ambiguous manifest falls back to all enrolled
+   Product Apps. Undeclared relative cross-App imports remain covered by
+   full `typecheck` locally and all-Product-Apps coverage in hosted CI.
 
 This is a local workstation trust boundary, like `LEFTHOOK=0`, `--no-verify` and the hostile
 environment boundary in [testing](../../testing.md): local tracking refs, Git config and
