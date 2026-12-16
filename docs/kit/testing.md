@@ -107,8 +107,9 @@ Fetched cache files are renamed into place. **Does not prove:** hostile env (`PA
 `GIT_CONFIG_*`, `LD_PRELOAD`) or transitive imports and shell sources (e.g. `GIT_CONFIG_COUNT`
 in `hermetic-git`) are outside the inventory.
 
-Workspace Vitest configs use the shared `ciMaxWorkers` setting: CI uses all available CPUs;
-outside CI, Vitest keeps its defaults. Coverage parts and their merge use the same App config.
+Workspace Vitest configs use the shared `ciMaxWorkers` setting: GitHub Actions
+(`GITHUB_ACTIONS=true`) uses all available CPUs; locally (including `CI=true` shells), Vitest
+keeps its defaults. Coverage parts and their merge use the same App config.
 Root lint checks the dedicated Vitest config or the Vite fallback without loading it. It
 reports a missing config in a Vitest workspace, a missing shared setting or `fileParallelism: false`
 (which forces one worker). Kit findings fail lint; Product findings warn without failing it.
