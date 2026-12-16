@@ -518,26 +518,44 @@ describe('bounded retries', () => {
     expect(calls).toHaveLength(3)
   })
 
+  const broken = (status: number) =>
+    new Response(
+      new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode('{"error":'))
+          controller.error(new Error(`connection reset ${AUTHORIZATION}`))
+        },
+      }),
+      { status },
+    )
+
   it('retries a success whose body fails mid-stream', async () => {
-    const broken = () =>
-      new Response(
-        new ReadableStream({
-          start(controller) {
-            controller.enqueue(new TextEncoder().encode('{"members":['))
-            controller.error(new Error('connection reset'))
-          },
-        }),
-        { status: 200 },
-      )
     const page = { members: [member], nextCursor: null }
-    const { client, calls, sleeps } = setup([broken(), json(page)])
+    const { client, calls, sleeps } = setup([broken(200), json(page)])
     await expect(client.listMembers()).resolves.toEqual(page)
     expect(calls).toHaveLength(2)
     expect(sleeps).toEqual([5])
-    const exhausted = setup([broken(), broken(), broken()])
+    const exhausted = setup([broken(200), broken(201), broken(200)])
     const error = await rejection(exhausted.client.listMembers())
-    expect(error).toMatchObject({ status: null, code: 'network_error' })
+    expect(error).toMatchObject({ status: 200, code: 'network_error' })
+    expect(error.cause).toBeUndefined()
     expect(exhausted.calls).toHaveLength(3)
+  })
+
+  it.each<[number, typeof ForgeError, string, number]>([
+    [401, ForgeAuthError, 'http_401', 1],
+    [404, ForgeNotFoundError, 'http_404', 1],
+    [409, ForgeTransportError, 'invalid_response', 1],
+    [422, ForgeUnprocessableError, 'http_422', 1],
+    [400, ForgeRequestError, 'http_400', 1],
+    [302, ForgeTransportError, 'unexpected_status', 1],
+    [503, ForgeTransportError, 'http_503', 3],
+  ])('keeps a received %i whose body fails mid-stream', async (status, type, code, attempts) => {
+    const { client, calls } = setup([broken(status), broken(status), broken(status)])
+    const error = await rejection(client.listMembers())
+    expect(error).toBeInstanceOf(type)
+    expect(error).toMatchObject({ status, code })
+    expect(calls).toHaveLength(attempts)
   })
 
   it('treats a non-Error rejection or a synchronous throw as a network failure', async () => {
