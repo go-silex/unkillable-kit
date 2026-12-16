@@ -333,6 +333,19 @@ function mixedOmission() {
 
 function fixtures() {
   console.log('== migrations contract self-test ==')
+  const mixed = newTree('mixed-width-order')
+  plant(mixed, 'apps/product-api/migrations/1072_create.sql', 'CREATE TABLE widget (id text);')
+  plant(
+    mixed,
+    'apps/product-api/migrations/10000_alter.sql',
+    'ALTER TABLE widget ADD COLUMN name text;',
+  )
+  plant(
+    mixed,
+    'apps/product-api/migrations/202612161030_add_col.sql',
+    'ALTER TABLE widget ADD COLUMN description text;',
+  )
+  expect('mixed-width Product migrations replay in numeric order', 0, mixed, 'OK (5 migration(s)')
   caseSql(
     'additive-only migration passes',
     0,

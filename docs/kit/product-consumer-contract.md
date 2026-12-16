@@ -159,12 +159,16 @@ link to their changelog. Publish manually.
 
 Normative: [ADR-0008](./architecture/adr/0008-kit-schema-identity-product-compose.md) · operator: [`kit-schema-sync.md`](./kit-schema-sync.md).
 
-`example-api` is dogfood + **wrangler journal**, not a clone template. SQL identity is catalog **module `id` + `kitSha256`**. Products **compose** `@kit/*` and sync kit SQL; they do not edit kit migrations or reuse kit `NNNN_` as identity.
+`example-api` is dogfood and a **Wrangler journal**, not a clone template. SQL identity
+is catalog **module `id` + `kitSha256`**. Products compose `@kit/*` and sync Kit SQL;
+they do not edit Kit migrations or use Kit `NNNN_` as identity.
 
 - **Kit-owned:** `apps/example-api/migrations/*` is the Example App journal. Read it;
   never edit or clone it. `config/kit/kit-schema-modules.json` owns module IDs and hashes.
 - **Product-owned:** append to `apps/<product>-api/migrations/*` through schema sync;
-  domain SQL starts at `1000_*`. Never rewrite applied files. The App's
+  domain SQL starts at `1000_`. Prefer UTC `YYYYMMDDHHMM_<slug>.sql` to avoid
+  parallel-branch collisions; Wrangler sorts it after Kit and legacy four-digit files.
+  Never rewrite applied files. The App's
   `kit-schema-manifest.json` records selected `sets` and each module's `id`, `kitSha256`
   and `productFile`.
 
@@ -411,17 +415,27 @@ Commit the file with the merge (or immediately after). Stale marker → false du
 
 ### Transition to an independent public lineage
 
-The approved public-first target is `go-silex/unkillable-kit`, initialized with an independent Git root. This is the planned publication identity, not a claim that the target exists or has passed its publication audit. Only the audited source tree and intended public refs may enter that lineage; legacy Git commits, historical refs and GitHub records are not imported. Future Kit changes are maintained in the public lineage after cutover rather than exported indefinitely from a private bridge.
+The approved public-first target is `go-silex/unkillable-kit`, with an independent Git root.
+This planned identity does not assert existence or a passed publication audit. Only the
+audited source tree and intended public refs enter it; legacy commits, refs and GitHub
+records are not imported. After cutover, maintain Kit changes in the public lineage,
+not by indefinite exports from a private bridge.
 
-Existing direct and mirror-mediated consumers transition explicitly to the new immediate parent. This is not an ordinary remote rename or a permission to replace Product history:
+Direct and mirror-mediated consumers must transition to the new parent; this is neither
+an ordinary remote rename nor permission to replace Product history:
 
 1. Work in a full-history disposable clone first. An already-public Product must start from its anonymous public origin only, not from a private clone that may contain additional history. Record the old consumer tip and the Product files, lawful stack values, exception entries and patches, and applied SQL filenames, hashes and schema-manifest records that must survive. The public parent must have no Product inheritance marker.
-2. Preserve the Product's `origin`. Point `upstream` at the approved public parent, keep its push URL `no_push`, fetch the exact candidate, and check its identity against `config/kit/zero-edit-zones.json`. Do not use identity environment overrides.
+2. Preserve Product `origin`. Point `upstream` at the approved public parent, keep its
+   push URL `no_push`, fetch the exact candidate and check `config/kit/zero-edit-zones.json`.
+   Do not use identity environment overrides.
 3. Join the independent histories once with a real non-squashed merge (`--allow-unrelated-histories --no-ff --no-commit`). Resolve Kit-owned paths against the new parent's ownership manifest, retaining only approved Product exceptions. Preserve Product-owned content, stack scalars and additions, and all applied migration bytes and manifest identities. Retire removed Kit files rather than silently retaining protected differences. Root `LICENSE` is Product-owned ([Zones](#zones)): before committing, restore its pre-merge presence and bytes, conflict or not, with the `LICENSE` lines of `scripts/kit/kit-upgrade.ts`; `HEAD` is still the pre-merge Product commit during `--no-commit`. Choosing new terms is the Product's own reviewed commit, not part of this merge.
 4. Update the **existing** inheritance marker to the public parent tip actually merged; retain its original introduction history. Commit the merge before running ancestry-dependent checks. Both the previous consumer tip and the declared public parent must be ancestors of the result; neither the marker commit nor an arbitrary equal tree is a valid parent pin.
 5. Run the applicable Kit and Product checks, then exercise a second, ordinary fetch/merge/marker update from a later public parent tip without `--allow-unrelated-histories`. Verify the same Product and migration preservation obligations again. A fetched but unmerged parent must still fail the ancestry check.
 
-Never push the Product transition merge, legacy parent history or a private bridge back into the public Kit. A private Product keeps the joined histories on its own private origin. Existing source and mirror repositories retain their history and are archived only after their supported consumers have transitioned. Any real migration, activation of automation, publication or rollback remains a separately authorized operation.
+Never push the Product transition merge, legacy history or private bridge to public Kit.
+A private Product keeps joined histories on its private origin. Archive source and mirror
+repositories only after their consumers transition, retaining their history. Migration,
+automation activation, publication and rollback each require separate authorization.
 
 An already-public Product must not become an alternate publication path for a private candidate:
 
@@ -505,12 +519,17 @@ Pull kit updates from `upstream/main` into `main`. For `.dev/stack.yml`, keep th
 
 1. Create an **empty** private repo `org/<product>`, not a fork, with merge commits only. `origin` must be its URL.
 2. Inherit the **immediate parent** (Roxabi → HEAD, go-silex → mirror): rename that remote to `upstream` (fetch-only) and push `main` to product `origin`. Commit `config/product/inheritance.json` on day-0 pinning that parent tip ([`start-product.md`](./playbooks/start-product.md)).
-3. `bun install` (prepare wires lefthook only if `core.hooksPath` is unset; the lefthook postinstall does not run — `trustedDependencies` is `[]`, see `lefthook.yml` header).
+3. `bun install` (prepare wires lefthook only if `core.hooksPath` is unset; its postinstall does not run with `trustedDependencies: []`, see `lefthook.yml`).
 4. Copy env examples → gitignored local files only.
 5. Configure a target-only **kit-ci** App and repository-scoped credentials and authorization variables, or establish verified inactive App mode and use separately authorized manual merge — see [`ci-app-setup.md`](./ci-app-setup.md#trust-and-setup).
-6. Choose the Product's terms in the root `LICENSE` ([Zones](#zones)), then add product apps under `apps/<product>-*` only.
-   Stage the Product App manifests, [regenerate the bounded Product scan](#product-dependabot-configuration), and commit the output with the Product setup.
-7. If `apps/<product>-api` exists, [sync Kit schema](./kit-schema-sync.md#happy-path-greenfield). Fresh sync selects `core,audit` for the Better Auth throttle. Existing manifests retain their sets; add `audit` if absent before mounting Better Auth. Last-resort clones: `--adopt` immediately. Product domain SQL starts at `1000_`.
+6. Choose Product terms in the root `LICENSE` ([Zones](#zones)); add apps only under
+   `apps/<product>-*`. Stage their manifests, [regenerate the Product scan](#product-dependabot-configuration),
+   and commit it with the Product setup.
+7. If `apps/<product>-api` exists, [sync Kit schema](./kit-schema-sync.md#happy-path-greenfield).
+   Fresh sync selects `core,audit` for the Better Auth throttle. Existing manifests retain
+   their sets; add `audit` if absent before mounting Better Auth. Last-resort clones:
+   `--adopt` immediately. Product domain SQL starts at `1000_`; prefer unique UTC
+   `YYYYMMDDHHMM_<slug>.sql` prefixes to avoid parallel-branch collisions.
 8. Enroll each Product App in Root and keep `bun run validate:full` green. Wire Product CI for deployment builds and Product-specific checks (see below).
 
 Product-owned paths (safe for upstream merge):
