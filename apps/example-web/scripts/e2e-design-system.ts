@@ -12,10 +12,13 @@ import {
   type Response,
 } from 'playwright-core'
 import { matchesApiRequest, observeBrowserErrors } from './e2e-browser-errors'
+import { compositionJourney } from './e2e-composition'
+import { galleryOverlays } from './e2e-gallery-overlays'
 
 const BASE = process.env.E2E_BASE_URL ?? 'http://127.0.0.1:5173'
 const API = process.env.E2E_API_URL ?? 'http://127.0.0.1:8787'
 const FULL = process.env.E2E_FULL === '1'
+const COMPOSITION_ONLY = process.env.E2E_COMPOSITION_ONLY === '1'
 const API_ORIGINS = FULL ? [API] : [API, BASE]
 const contexts: { context: BrowserContext; page: Page; name: string; assertClean: () => void }[] =
   []
@@ -97,36 +100,22 @@ async function designSystem() {
   await login(page, context, 'demo@kit.local')
   console.log('  PASS: form login and HttpOnly session across reload')
   await page.goto(`${BASE}/admin/design-system#overlays`)
-  const tabsSection = page.locator('#tabs')
-  const tabs = tabsSection.getByRole('tablist')
-  const first = tabs.getByRole('tab').first()
-  const second = tabs.getByRole('tab').nth(1)
-  await first.focus()
-  await first.press('ArrowRight')
-  await second.and(page.locator(':focus[aria-selected="true"]')).waitFor({ state: 'visible' })
-  const label = (await second.textContent())?.trim()
-  assert.ok(label, 'the second tab labels its panel')
-  await tabsSection
-    .getByRole('tabpanel', { name: label, exact: true })
-    .waitFor({ state: 'visible' })
+  await galleryOverlays(page)
+  await page.goto(`${BASE}/admin/design-system#composition`)
+  await compositionJourney(page)
+}
 
-  const dropdown = page.getByRole('button', { name: 'Dropdown', exact: true })
-  const menu = page.locator('[data-slot="dropdown-menu-label"]').filter({ hasText: 'Actions' })
-  await dropdown.click()
-  await menu.waitFor({ state: 'visible' })
-  await page.keyboard.press('Escape')
-  await menu.waitFor({ state: 'hidden' })
-  for (const [button, slot, title] of [
-    ['Open Dialog', 'dialog-title', 'Dialog reference'],
-    ['Open Sheet', 'sheet-title', 'Sheet reference'],
-  ]) {
-    await page.getByRole('button', { name: button, exact: true }).click()
-    const heading = page.locator(`[data-slot="${slot}"]`).filter({ hasText: title })
-    await heading.waitFor({ state: 'visible' })
-    await page.keyboard.press('Escape')
-    await heading.waitFor({ state: 'hidden' })
-  }
-  console.log('  PASS: keyboard tabs and dropdown, dialog and sheet')
+async function compositionAccess() {
+  const { page, context } = await newJourney('composition-route-gate')
+  const gallery = `${BASE}/admin/design-system#composition`
+  await page.goto(gallery)
+  await page.waitForURL(/\/login(?:\?|$)/)
+  assert.equal(await page.locator('#composition').count(), 0)
+  await login(page, context, 'solo@kit.local')
+  await page.goto(gallery)
+  await page.waitForURL(/\/app(?:\/|$)/)
+  assert.equal(await page.locator('#composition').count(), 0)
+  console.log('  PASS: composition keeps the existing anonymous and non-admin route denials')
 }
 
 async function invitations() {
@@ -272,12 +261,16 @@ async function tasksAndLogout() {
 let failed = false
 try {
   await designSystem()
-  if (FULL) {
+  if (COMPOSITION_ONLY) {
+    await compositionAccess()
+  } else if (FULL) {
     await invitations()
     await tasksAndLogout()
   }
   for (const { assertClean } of contexts) assertClean()
-  console.log(`E2E passed (${FULL ? 'full journeys' : 'design-system smoke'})`)
+  console.log(
+    `E2E passed (${COMPOSITION_ONLY ? 'composition' : FULL ? 'full journeys' : 'design-system smoke'})`,
+  )
 } catch (error) {
   failed = true
   const directory = process.env.E2E_ARTIFACTS_DIR ?? (await mkdtemp(join(tmpdir(), 'kit-e2e-')))

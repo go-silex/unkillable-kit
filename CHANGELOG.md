@@ -4,6 +4,11 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+### Example App
+
+- The web gallery demonstrates Home and Work compositions from a local Skin, with a
+  partial-skin fallback and a native comparison (go-silex/unkillable-kit#799).
+
 ### MCP
 
 - Browser authorization errors for invalid requests and expired or invalid consent show the

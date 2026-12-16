@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
 import { defineConfig, loadEnv, type Plugin } from 'vite'
+import { webComposition } from './scripts/web-composition.ts'
 import { webIdentity } from './scripts/web-identity.ts'
 import { buildSpaCsp } from './src/lib/csp.ts'
 
@@ -79,7 +80,14 @@ export default defineConfig(({ mode }) => {
   }
 
   return {
-    plugins: [webIdentity(), react(), tailwindcss(), spaCspPlugin(), ipv6LoopbackGuard()],
+    plugins: [
+      webIdentity(),
+      webComposition(),
+      react(),
+      tailwindcss(),
+      spaCspPlugin(),
+      ipv6LoopbackGuard(),
+    ],
     server: {
       // Loopback only: `true` would listen on every network interface. `localhost` can
       // bind [::1] alone, which would break http://127.0.0.1:5173. `ipv6LoopbackGuard`
