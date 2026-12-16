@@ -65,13 +65,16 @@ export default {
     const url = new URL(request.url)
     if (
       url.hostname === env.HEALTH_HOST &&
-      url.pathname === '/health' &&
-      !url.search &&
+      request.url === `${url.origin}/health` &&
       (request.method === 'GET' || request.method === 'HEAD') &&
       !request.headers.has('upgrade')
     ) {
-      // Probe the serving application anonymously. Never follow a redirect to a closed route.
-      return fetch(url, { method: request.method, redirect: 'manual', cache: 'no-store' })
+      // The edge may already have normalized the URL. Send only the canonical probe.
+      return fetch(`https://${env.HEALTH_HOST}/health`, {
+        method: request.method,
+        redirect: 'manual',
+        cache: 'no-store',
+      })
     }
     return unavailable(request, url, env)
   },

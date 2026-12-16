@@ -55,6 +55,7 @@ it.each([
   ['GET', `${api}/Health`],
   ['GET', `${api}/%68ealth`],
   ['GET', `${api}/api/health`],
+  ['GET', `${api}/health?`],
   ['GET', `${api}/health?extra=1`],
   ['GET', `${web}/health`],
   ['POST', `${api}/health`],
@@ -93,12 +94,13 @@ it.each(['GET', 'HEAD'])(
       expect(probe.url).toBe(`${api}/health`)
       expect(probe.method).toBe(method)
       expect(probe.redirect).toBe('manual')
+      expect(probe.cache).toBe('no-store')
       expect(probe.headers.has('authorization')).toBe(false)
       expect(probe.headers.has('cookie')).toBe(false)
       return redirect
     })
     vi.stubGlobal('fetch', origin)
-    const request = new Request(`${api}/health`, {
+    const request = new Request(`http://${env.HEALTH_HOST}/health`, {
       method,
       headers: { authorization: 'Bearer example', cookie: 'session=example' },
     })
