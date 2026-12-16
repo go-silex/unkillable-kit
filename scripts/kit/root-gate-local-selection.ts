@@ -1,7 +1,7 @@
 import { execFileSync, spawnSync } from 'node:child_process'
-import { lstatSync } from 'node:fs'
+import { lstatSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { committedPaths, keepsFullSelection, productOwnedPath } from './root-gate-ci-context'
+import { keepsFullSelection, productOwnedPath } from './root-gate-ci-context'
 import { kitAppPrefixes } from './root-gate-enrollment'
 import { exceptionsFile, headProductApps } from './root-gate-local-tree'
 
@@ -46,20 +46,55 @@ function trackingRef(root: string, ref: string): string | undefined {
   return sha
 }
 function absentStaging(root: string, remote: string, ref: string): boolean {
-  const result = spawnSync(
-    'git',
-    ['--no-replace-objects', 'for-each-ref', '--format=%(objectname)', ref],
-    { cwd: root, encoding: 'utf8' },
-  )
-  if (result.status !== 0 || result.stdout || result.stderr) return false
+  const exists = spawnSync('git', ['--no-replace-objects', 'show-ref', '--exists', ref], {
+    cwd: root,
+    stdio: 'ignore',
+  })
+  if (exists.status !== 2) return false
+  const sym = spawnSync('git', ['--no-replace-objects', 'symbolic-ref', '--quiet', ref], {
+    cwd: root,
+    stdio: 'ignore',
+  })
+  if (sym.status === 0) return false
   const common = git(root, 'rev-parse', '--path-format=absolute', '--git-common-dir').trim()
   try {
     lstatSync(join(common, 'refs', 'remotes', remote, 'staging'))
     return false
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return true
-    return false
+    return (error as NodeJS.ErrnoException).code === 'ENOENT'
   }
+}
+function hasGraftOverride(root: string): boolean {
+  if (process.env.GIT_GRAFT_FILE) return true
+  const common = git(root, 'rev-parse', '--path-format=absolute', '--git-common-dir').trim()
+  const grafts = join(common, 'info', 'grafts')
+  try {
+    const stat = lstatSync(grafts)
+    if (!stat.isFile()) return true
+    return readFileSync(grafts, 'utf8')
+      .split('\n')
+      .some((line) => {
+        const trimmed = line.trim()
+        return trimmed.length > 0 && !trimmed.startsWith('#')
+      })
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== 'ENOENT'
+  }
+}
+function localCommittedPaths(root: string, base: string, head: string): string[] {
+  return git(
+    root,
+    'diff',
+    '--ignore-submodules=none',
+    '--no-renames',
+    '--name-only',
+    '-z',
+    base,
+    head,
+    '--',
+  )
+    .split('\0')
+    .filter(Boolean)
 }
 function localBases(root: string, remote: string, head: string): string[] {
   const main = trackingRef(root, `refs/remotes/${remote}/main`)
@@ -126,7 +161,7 @@ function checkRanges(
   const kit = kitAppPrefixes(root)
   for (const base of bases) {
     if (keepsFullSelection(root, base, head)) return 'Kit upgrade or symlink in comparison tree'
-    const paths = committedPaths(root, base, head)
+    const paths = localCommittedPaths(root, base, head)
     if (!paths.length) return 'empty committed diff'
     for (const path of paths) {
       if (
@@ -138,6 +173,39 @@ function checkRanges(
     }
   }
 }
+function cleanRepoReason(root: string): string | undefined {
+  if (git(root, 'rev-parse', '--is-shallow-repository').trim() !== 'false')
+    return 'shallow repository'
+  if (hasGraftOverride(root)) return 'grafted repository'
+  for (const args of [
+    ['config', '--get-all', 'extensions.partialClone'],
+    ['config', '--get-regexp', '^remote\\..*\\.promisor$'],
+  ]) {
+    const result = spawnSync('git', ['--no-replace-objects', ...args], {
+      cwd: root,
+      stdio: 'ignore',
+    })
+    if (result.status !== 1) return 'partial clone repository'
+  }
+  if (git(root, 'for-each-ref', 'refs/replace/')) return 'local replace refs present'
+  if (
+    git(root, 'status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignore-submodules=none')
+  )
+    return 'dirty or untracked working tree'
+  if (
+    git(root, 'ls-files', '-v', '-z')
+      .split('\0')
+      .some((entry) => /^[Sa-z]/.test(entry))
+  )
+    return 'hidden index modification'
+  if (
+    git(root, 'ls-files', '--stage', '-z')
+      .split('\0')
+      .some((entry) => entry.startsWith('120000 '))
+  )
+    return 'symlink in index'
+  return undefined
+}
 export function localCoverageSelection(
   root: string,
   remote: string,
@@ -147,33 +215,8 @@ export function localCoverageSelection(
   try {
     if (!/^[A-Za-z0-9._-]+$/.test(remote)) return 'invalid remote name'
     if (!apps.length) return 'no Product Apps'
-    if (git(root, 'rev-parse', '--is-shallow-repository').trim() !== 'false')
-      return 'shallow repository'
-    for (const args of [
-      ['config', '--get-all', 'extensions.partialClone'],
-      ['config', '--get-regexp', '^remote\\..*\\.promisor$'],
-    ]) {
-      const result = spawnSync('git', ['--no-replace-objects', ...args], {
-        cwd: root,
-        stdio: 'ignore',
-      })
-      if (result.status !== 1) return 'partial clone repository'
-    }
-    if (git(root, 'for-each-ref', 'refs/replace/')) return 'local replace refs present'
-    if (git(root, 'status', '--porcelain=v1', '-z', '--untracked-files=all'))
-      return 'dirty or untracked working tree'
-    if (
-      git(root, 'ls-files', '-v', '-z')
-        .split('\0')
-        .some((entry) => /^[Sa-z]/.test(entry))
-    )
-      return 'hidden index modification'
-    if (
-      git(root, 'ls-files', '--stage', '-z')
-        .split('\0')
-        .some((entry) => entry.startsWith('120000 '))
-    )
-      return 'symlink in index'
+    const repoReason = cleanRepoReason(root)
+    if (repoReason) return repoReason
     const head = commit(root, 'HEAD')
     const committed = headProductApps(root, head)
     if (

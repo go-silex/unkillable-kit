@@ -154,6 +154,101 @@ try {
   assert.match(select()!, /ambiguous merge base/)
   git('update-ref', '-d', 'refs/remotes/origin/staging')
   assert.match(select(record('refs/heads/feature', left))!, /ambiguous merge base/)
+
+  // Grafted history (info/grafts and GIT_GRAFT_FILE) must fail closed even when hiding a Kit change
+  git('switch', '-qc', 'graft-test', base)
+  put('packages/core/hidden.ts', 'export const hidden = 1\n')
+  const kitEdit = commit('Kit edit')
+  put('apps/product/on-top.ts', 'export const top = 1\n')
+  const productOnKit = commit('Product edit on top of Kit edit')
+  git('update-ref', 'refs/remotes/origin/main', base)
+  assert.match(select()!, /non-Product path: packages\/core\/hidden\.ts/)
+  const graftsPath = join(root, '.git', 'info', 'grafts')
+  writeFileSync(graftsPath, `${productOnKit} ${base}\n`)
+  assert.match(select()!, /grafted repository/)
+  rmSync(graftsPath)
+  const previousGraftEnv = process.env.GIT_GRAFT_FILE
+  try {
+    process.env.GIT_GRAFT_FILE = join(root, 'external-grafts')
+    writeFileSync(process.env.GIT_GRAFT_FILE, `${productOnKit} ${base}\n`)
+    assert.match(select()!, /grafted repository/)
+  } finally {
+    if (previousGraftEnv === undefined) delete process.env.GIT_GRAFT_FILE
+    else process.env.GIT_GRAFT_FILE = previousGraftEnv
+    rmSync(join(root, 'external-grafts'), { force: true })
+  }
+  assert.ok(kitEdit)
+
+  // Committed non-Product gitlink update hidden by .gitmodules ignore = all must still fail closed
+  git('switch', '-qc', 'gitlink-test', base)
+  put(
+    '.gitmodules',
+    '[submodule "vendor/sub"]\n\tpath = vendor/sub\n\turl = https://example.com/sub.git\n\tignore = all\n',
+  )
+  mkdirSync(join(root, 'vendor/sub'), { recursive: true })
+  git('add', '.gitmodules')
+  git('update-index', '--add', '--cacheinfo', `160000,${base},vendor/sub`)
+  git('commit', '-qm', 'Add ignored non-Product gitlink')
+  const gitlinkBase = git('rev-parse', 'HEAD')
+  git('update-ref', 'refs/remotes/origin/main', gitlinkBase)
+  git('update-index', '--cacheinfo', `160000,${product},vendor/sub`)
+  put('apps/product/gitlink-touch.ts', 'export const g = 1\n')
+  git('add', 'apps/product/gitlink-touch.ts')
+  git('commit', '-qm', 'Update ignored non-Product gitlink alongside Product file')
+  assert.match(select()!, /non-Product path: vendor\/sub/)
+
+  // Reftable repo with dangling refs/remotes/origin/staging symref must fail closed
+  const reftableRoot = mkdtempSync(join(tmpdir(), 'local-selection-reftable-'))
+  try {
+    const rgit = (...args: string[]) =>
+      execFileSync('git', args, {
+        cwd: reftableRoot,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+      }).trim()
+    const rput = (path: string, value: string) => {
+      mkdirSync(dirname(join(reftableRoot, path)), { recursive: true })
+      writeFileSync(join(reftableRoot, path), value)
+    }
+    const rcommit = (msg: string) => {
+      rgit('add', '-A')
+      rgit('commit', '-qm', msg)
+      return rgit('rev-parse', 'HEAD')
+    }
+    rgit('init', '-q', '--ref-format=reftable', '-b', 'main')
+    rgit('config', 'user.name', 'Test')
+    rgit('config', 'user.email', 'test@example.com')
+    rput(
+      'config/kit/zero-edit-zones.json',
+      JSON.stringify({
+        protected_prefixes: ['apps/example/'],
+        omittable_apps: [],
+        exceptions_file: 'config/product/zero-edit-exceptions.json',
+      }),
+    )
+    rput('config/product/inheritance.json', JSON.stringify({ upstreamCommit: 'a'.repeat(40) }))
+    rput('apps/product/package.json', JSON.stringify({ name: '@p/product' }))
+    rput('apps/product/source.ts', 'export const a = 1\n')
+    const rbase = rcommit('base')
+    rgit('update-ref', 'refs/remotes/origin/main', rbase)
+    rgit('switch', '-qc', 'feat')
+    rput('apps/product/source.ts', 'export const a = 2\n')
+    const rhead = rcommit('product edit')
+    const rrecord = `refs/heads/feat ${rhead} refs/heads/feat ${'0'.repeat(40)}`
+    rgit('symbolic-ref', 'refs/remotes/origin/staging', 'refs/remotes/origin/dangling')
+    assert.match(
+      localCoverageSelection(reftableRoot, 'origin', rrecord, ['apps/product'])!,
+      /unreadable staging tracking ref/,
+    )
+    rgit('symbolic-ref', '-d', 'refs/remotes/origin/staging')
+    assert.equal(
+      localCoverageSelection(reftableRoot, 'origin', rrecord, ['apps/product']),
+      undefined,
+    )
+  } finally {
+    rmSync(reftableRoot, { recursive: true, force: true })
+  }
+
   console.log('root-gate-local-selection: OK')
 } finally {
   rmSync(root, { recursive: true, force: true })

@@ -177,7 +177,7 @@ Apps, it selects all those Apps for coverage only if all of the following hold; 
 the full bar and logs why:
 
 1. The checkout is clean, including no untracked files or assume-unchanged or skip-worktree
-   entries; it is neither shallow nor partial, has no replace refs or index symlinks, and its enrolled Product
+   entries; it is neither shallow nor partial, has no grafts, replace refs or index symlinks, and its enrolled Product
    Apps match those committed at `HEAD`.
 2. Each update pushes `HEAD` to a valid branch other than `main` or `staging`; deletions and
    non-branch updates are refused for narrowing.
