@@ -12,7 +12,7 @@ import {
 } from './contract.ts'
 import { kitSurfaces } from './kit-surfaces.ts'
 
-export type GalleryVariant = {
+type GalleryVariant = {
   /** Indexes into `GalleryData.documents`, so identical output is stored once. */
   html: number
   text?: number
@@ -22,7 +22,7 @@ export type GalleryVariant = {
   total?: number
 }
 
-export type GalleryEntry = Omit<PreviewSurface, 'render' | 'modes' | 'contexts'> & {
+type GalleryEntry = Omit<PreviewSurface, 'render' | 'modes' | 'contexts'> & {
   owner: string
   modes: readonly PreviewMode[]
   contexts: readonly { id: string; label: string }[]
