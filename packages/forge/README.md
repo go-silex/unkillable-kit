@@ -64,4 +64,4 @@ Every failure is a `ForgeError` with `operation` (the route template, never the 
 
 ## Retries
 
-Every operation is a `GET` or a set-state `PUT`, so the client retries network failures and `5xx` responses with the configured delays, then throws. It never retries a `4xx`, including `429`.
+Every operation is a `GET` or a set-state `PUT`, so the client retries network failures, including one while reading the response body, and `5xx` responses with the configured delays, then throws. It never retries a `4xx`, including `429`. A `network_error` carries no `cause`: a transport diagnostic may echo the request headers.

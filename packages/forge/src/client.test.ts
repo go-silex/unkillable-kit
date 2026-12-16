@@ -456,9 +456,9 @@ describe('errors', () => {
   it('never includes the bearer value, origin or concrete path in messages', async () => {
     const { client } = setup([
       fail(401, 'unauthorized', 'Missing or invalid directory bearer token'),
-      new Error(`boom ${SYNTHETIC}`),
       new Error('x'),
       new Error('y'),
+      new Error(`Authorization: ${AUTHORIZATION}`),
     ])
     const errors = [
       await rejection(client.upsertMember('private-subject', memberInput)),
@@ -469,6 +469,7 @@ describe('errors', () => {
       expect(error.message).not.toContain('manage.example.test')
       expect(error.message).not.toContain('private-subject')
       expect(JSON.stringify(error)).not.toContain(SYNTHETIC)
+      expect(error.cause).toBeUndefined()
     }
     expect(errors[0].message).toBe('Forge directory PUT /members/:subject failed: 401 unauthorized')
     expect(errors[1].message).toBe('Forge directory GET /members failed: no response network_error')
@@ -510,26 +511,52 @@ describe('bounded retries', () => {
     expect(sleeps).toEqual([5, 10])
   })
 
-  it('stops after the last delay on network errors and keeps the cause', async () => {
-    const cause = new TypeError('fetch failed')
-    const { client, calls } = setup([new Error('a'), new Error('b'), cause])
+  it('stops after the last delay on network errors', async () => {
+    const { client, calls } = setup([new Error('a'), new Error('b'), new TypeError('fetch failed')])
     const error = await rejection(client.listGroups())
     expect(error).toMatchObject({ status: null, code: 'network_error' })
-    expect(error.cause).toBe(cause)
     expect(calls).toHaveLength(3)
   })
 
-  it('wraps a non-Error rejection', async () => {
-    const client = createForgeDirectoryClient({
-      manageOrigin: ORIGIN,
-      providerId: 'team',
-      token: SYNTHETIC,
-      retryDelaysMs: [],
-      fetch: () => Promise.reject('down'),
-    })
-    const error = await rejection(client.listMembers())
-    expect(error.code).toBe('network_error')
-    expect(error.cause).toMatchObject({ message: 'fetch failed' })
+  it('retries a success whose body fails mid-stream', async () => {
+    const broken = () =>
+      new Response(
+        new ReadableStream({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode('{"members":['))
+            controller.error(new Error('connection reset'))
+          },
+        }),
+        { status: 200 },
+      )
+    const page = { members: [member], nextCursor: null }
+    const { client, calls, sleeps } = setup([broken(), json(page)])
+    await expect(client.listMembers()).resolves.toEqual(page)
+    expect(calls).toHaveLength(2)
+    expect(sleeps).toEqual([5])
+    const exhausted = setup([broken(), broken(), broken()])
+    const error = await rejection(exhausted.client.listMembers())
+    expect(error).toMatchObject({ status: null, code: 'network_error' })
+    expect(exhausted.calls).toHaveLength(3)
+  })
+
+  it('treats a non-Error rejection or a synchronous throw as a network failure', async () => {
+    for (const fetch of [
+      () => Promise.reject('down'),
+      () => {
+        throw new Error('sync')
+      },
+    ]) {
+      const client = createForgeDirectoryClient({
+        manageOrigin: ORIGIN,
+        providerId: 'team',
+        token: SYNTHETIC,
+        retryDelaysMs: [],
+        fetch,
+      })
+      const error = await rejection(client.listMembers())
+      expect(error.code).toBe('network_error')
+    }
   })
 
   it('does not retry when retries are disabled', async () => {

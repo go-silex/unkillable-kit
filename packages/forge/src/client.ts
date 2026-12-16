@@ -53,12 +53,21 @@ export function createForgeDirectoryClient(
   const base = `${origin}/api/directory/${encodeURIComponent(providerId)}`
   const authorization = `Bearer ${token}`
 
+  /**
+   * One request with its whole body. `null` is a network failure, before or during the body.
+   * The rejection is dropped on purpose: a transport diagnostic may echo the Authorization header.
+   */
+  async function exchange(init: RequestInit, url: string) {
+    try {
+      const response = await fetchImpl(url, init)
+      return { status: response.status, text: await response.text() }
+    } catch {
+      return null
+    }
+  }
+
   /** Every operation is a `GET` or a set-state `PUT`, so each is idempotent and retryable. */
-  async function send(
-    method: 'GET' | 'PUT',
-    path: string,
-    body: unknown,
-  ): Promise<Response | Error> {
+  async function send(method: 'GET' | 'PUT', path: string, body: unknown) {
     const headers: Record<string, string> = {
       Accept: 'application/json',
       Authorization: authorization,
@@ -68,12 +77,9 @@ export function createForgeDirectoryClient(
     const init: RequestInit = { method, headers, redirect: 'manual' }
     if (method === 'PUT') init.body = JSON.stringify(body)
     for (let attempt = 0; ; attempt++) {
-      const outcome = await fetchImpl(`${base}${path}`, init).catch((cause: unknown) =>
-        cause instanceof Error ? cause : new Error('fetch failed'),
-      )
-      const transient = outcome instanceof Error || (outcome.status >= 500 && outcome.status <= 599)
+      const outcome = await exchange(init, `${base}${path}`)
+      const transient = outcome === null || (outcome.status >= 500 && outcome.status <= 599)
       if (!transient || attempt >= delays.length) return outcome
-      if (!(outcome instanceof Error)) await outcome.body?.cancel()
       await sleep(delays[attempt])
     }
   }
@@ -86,12 +92,11 @@ export function createForgeDirectoryClient(
     body?: unknown,
   ): Promise<T> {
     const response = await send(method, path, body)
-    if (response instanceof Error)
-      throw new ForgeTransportError(operation, null, 'network_error', null, { cause: response })
+    if (response === null) throw new ForgeTransportError(operation, null, 'network_error', null)
     const { status } = response
     let json: unknown
     try {
-      json = JSON.parse(await response.text())
+      json = JSON.parse(response.text)
     } catch {
       // `undefined` matches no schema: reported below as an invalid or unexpected response.
     }
