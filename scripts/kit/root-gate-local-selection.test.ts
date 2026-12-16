@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
+import { localGitHubFixture } from './lib/local-github-fixture'
 import { localCoverageSelection } from './root-gate-local-selection'
 
 const temp = mkdtempSync(join(tmpdir(), 'local-selection-'))
@@ -53,6 +54,16 @@ try {
   const base = head()
   advertise('main', base)
   advertise('deploy/main', base, false)
+  const fixtureEnv = localGitHubFixture(join(temp, 'bin'), remote)
+  const previousEnv = Object.fromEntries(
+    Object.keys(fixtureEnv).map((key) => [key, process.env[key]]),
+  )
+  const previousGhHost = process.env.GH_HOST
+  const previousGhToken = process.env.GH_ENTERPRISE_TOKEN
+  Object.assign(process.env, fixtureEnv, {
+    GH_HOST: 'ghe.example.test',
+    GH_ENTERPRISE_TOKEN: 'test-token',
+  })
   assert.deepEqual(select(), { narrow: false, reason: 'empty committed push diff' })
   put('apps/product/source.ts', 'product')
   assert.equal(select().narrow, false)
@@ -66,6 +77,27 @@ try {
   rmSync(join(root, 'packages/core/untracked.ts'))
   rmSync(join(root, 'apps/product/untracked.ts'))
   assert.deepEqual(select(), { narrow: true })
+  const validRepo = process.env.FIXTURE_REPO_JSON!
+  process.env.FIXTURE_REPO_JSON = JSON.stringify({ ...JSON.parse(validRepo), fork: true })
+  assert.deepEqual(select(), {
+    narrow: false,
+    reason: 'fork repository or unproven non-fork target',
+  })
+  process.env.FIXTURE_REPO_JSON = JSON.stringify({
+    ...JSON.parse(validRepo),
+    html_url: 'https://other.invalid',
+  })
+  assert.equal(select().narrow, false)
+  process.env.FIXTURE_REPO_JSON = validRepo
+  process.env.FIXTURE_REJECT_GH = '1'
+  assert.equal(select().narrow, false)
+  delete process.env.FIXTURE_REJECT_GH
+  process.env.FIXTURE_GITHUB = '0'
+  assert.deepEqual(select(), {
+    narrow: false,
+    reason: 'fork repository or unproven non-fork target',
+  })
+  process.env.FIXTURE_GITHUB = '1'
   put('apps/product/source.ts', 'modified Product file')
   assert.deepEqual(select(), { narrow: false, reason: 'dirty or untracked working tree' })
   git('checkout', '--', 'apps/product/source.ts')
@@ -153,7 +185,10 @@ try {
   git('--git-dir', pushRemote, 'update-ref', 'refs/heads/main', base)
   advertise('main', staging)
   git('remote', 'set-url', '--push', 'origin', pushRemote)
+  process.env.FIXTURE_REMOTE = pushRemote
   assert.deepEqual(select(), { narrow: false, reason: 'stale tracking refs' })
+  process.env.FIXTURE_REMOTE = remote
+  process.env.FIXTURE_GITHUB = '0'
   git('remote', 'set-url', '--delete', '--push', 'origin', pushRemote)
   const alias = join(temp, 'alias')
   git('remote', 'set-url', 'origin', alias)
@@ -173,56 +208,31 @@ try {
   assert.equal(rewritten, `${remote} \n`)
   assert.deepEqual(select(), { narrow: false, reason: 'push URL rewrites on fetch' })
   git('config', '--unset', `url.${remote} .insteadOf`)
+  const github = 'https://github.com/fixture/product.git'
+  git('remote', 'set-url', 'origin', alias)
+  git('config', `url.${github}.pushInsteadOf`, alias)
+  git('config', `url.${github}\r.insteadOf`, github)
+  assert.equal(git('remote', 'get-url', '--push', 'origin'), github)
+  const rewrittenCr = execFileSync('git', ['ls-remote', '--get-url', github], {
+    cwd: root,
+    encoding: 'utf8',
+  })
+  assert.equal(rewrittenCr, `${github}\r\n`)
+  assert.deepEqual(select(), { narrow: false, reason: 'push URL rewrites on fetch' })
+  git('config', '--unset', `url.${github}.pushInsteadOf`)
+  git('config', '--unset', `url.${github}\r.insteadOf`)
+  git('remote', 'set-url', 'origin', remote)
+  process.env.FIXTURE_GITHUB = '1'
   advertise('main', base)
 
-  // Reuse real Git for the fixture while substituting a GitHub URL and gh response.
+  // The shim proves both target identity and the staging PR.
   advertise('feature', staging)
-  const bin = join(temp, 'bin')
-  mkdirSync(bin)
-  const realGit = execFileSync('which', ['git'], { encoding: 'utf8' }).trim()
-  writeFileSync(
-    join(bin, 'git'),
-    `#!/bin/sh
-if [ "$1" = remote ] && [ "$2" = get-url ] && [ "$FIXTURE_GITHUB" = 1 ]; then
-  echo https://github.com/acme/product.git
-  exit
-fi
-if [ "$1" = ls-remote ] && [ "$2" = --get-url ]; then
-  echo "$3"
-  exit
-fi
-if [ "$1" = ls-remote ] && [ "$3" = https://github.com/acme/product.git ]; then
-  shift 3
-  exec "$FIXTURE_GIT" ls-remote --heads "$FIXTURE_REMOTE" "$@"
-fi
-exec "$FIXTURE_GIT" "$@"
-`,
-  )
-  writeFileSync(
-    join(bin, 'gh'),
-    `#!/bin/sh
-[ "$1" = api ] && [ "$2" = --hostname ] && [ "$3" = github.com ] || exit 1
-[ -z "\${GH_HOST+x}" ] && [ -z "\${GH_ENTERPRISE_TOKEN+x}" ] || exit 1
-[ "$FIXTURE_REJECT_GH" != 1 ] || exit 1
-printf "%s" "$FIXTURE_PR_JSON"
-`,
-  )
-  chmodSync(join(bin, 'git'), 0o755)
-  chmodSync(join(bin, 'gh'), 0o755)
-  const previousPath = process.env.PATH
-  const previousGhHost = process.env.GH_HOST
-  const previousGhToken = process.env.GH_ENTERPRISE_TOKEN
-  Object.assign(process.env, {
-    GH_HOST: 'ghe.example.test',
-    GH_ENTERPRISE_TOKEN: 'test-token',
-    PATH: `${bin}:${previousPath}`,
-    FIXTURE_GIT: realGit,
-    FIXTURE_REMOTE: remote,
-    FIXTURE_GITHUB: '1',
-  })
   const pr = {
-    head: { sha: staging, ref: 'feature', repo: { full_name: 'acme/product' } },
-    base: { sha: staging, ref: 'staging', repo: { full_name: 'acme/product' } },
+    number: 42,
+    url: 'https://api.github.com/repos/fixture/product/pulls/42',
+    html_url: 'https://github.com/fixture/product/pull/42',
+    head: { sha: staging, ref: 'feature', repo: { full_name: 'fixture/product' } },
+    base: { sha: staging, ref: 'staging', repo: { full_name: 'fixture/product' } },
   }
   const update = record('refs/heads/feature', head(), staging)
   process.env.FIXTURE_PR_JSON = JSON.stringify([{ ...pr, base: { ...pr.base, ref: 'main' } }])
@@ -239,6 +249,8 @@ printf "%s" "$FIXTURE_PR_JSON"
     [{ ...pr, head: { ...pr.head, repo: { full_name: 'other/product' } } }],
     [{ ...pr, base: { ...pr.base, repo: { full_name: 'other/product' } } }],
     [{ ...pr, base: { ...pr.base, sha: base } }],
+    [{ ...pr, html_url: 'https://other.invalid/42' }],
+    [{ ...pr, html_url: undefined }],
   ]) {
     process.env.FIXTURE_PR_JSON = JSON.stringify(bad)
     assert.equal(select(update).narrow, false)
@@ -247,15 +259,6 @@ printf "%s" "$FIXTURE_PR_JSON"
   assert.equal(select(update).narrow, false)
   process.env.FIXTURE_PR_JSON = JSON.stringify([pr, pr])
   assert.equal(select(update).narrow, false)
-  process.env.PATH = previousPath
-  if (previousGhHost === undefined) delete process.env.GH_HOST
-  else process.env.GH_HOST = previousGhHost
-  if (previousGhToken === undefined) delete process.env.GH_ENTERPRISE_TOKEN
-  else process.env.GH_ENTERPRISE_TOKEN = previousGhToken
-  delete process.env.FIXTURE_GITHUB
-  delete process.env.FIXTURE_GIT
-  delete process.env.FIXTURE_REMOTE
-  delete process.env.FIXTURE_PR_JSON
   // Divergent tips, with Kit change only on main and feature based on staging.
   git('switch', '-qc', 'divergent-main', base)
   put('packages/core/other.ts', 'main Kit change')
@@ -323,6 +326,15 @@ printf "%s" "$FIXTURE_PR_JSON"
     assert.equal(result.status, 0, result.stderr)
     assert.equal(result.stdout.trim(), expected)
   }
+  for (const [key, value] of Object.entries(previousEnv)) {
+    if (value === undefined) delete process.env[key]
+    else process.env[key] = value
+  }
+  if (previousGhHost === undefined) delete process.env.GH_HOST
+  else process.env.GH_HOST = previousGhHost
+  if (previousGhToken === undefined) delete process.env.GH_ENTERPRISE_TOKEN
+  else process.env.GH_ENTERPRISE_TOKEN = previousGhToken
+  delete process.env.FIXTURE_PR_JSON
   console.log('root-gate-local-selection: OK')
 } finally {
   rmSync(temp, { recursive: true, force: true })

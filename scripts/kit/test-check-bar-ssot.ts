@@ -720,6 +720,18 @@ sleep "\${FIXTURE_SCAN_HOLD:-0}"
     )
   })
   assertOutput(push('actions', true, { GITHUB_ACTIONS: 'true' }), fullBlock)
+  {
+    rmSync(meet, { recursive: true, force: true })
+    mkdirSync(meet)
+    const refs = Array.from({ length: 800 }, (_, i) => `main:bulk-${i}`)
+    const result = run('git', ['push', pushUrl, ...refs], {
+      cwd: probe,
+      env: { ...env, FIXTURE_REFS: '800' },
+      mergeOutput: true,
+    })
+    assert.equal(result.code, 0, result.stdout)
+    assertOutput(result.stdout, fullBlock)
+  }
   const skipped = push('skipped', true, { FIXTURE_SELECT: '3' })
   assert.ok(existsSync(join(meet, 'full')) && !existsSync(join(meet, 'tooling')), skipped)
   assert.ok(!existsSync(join(meet, 'full.cpus')), skipped)

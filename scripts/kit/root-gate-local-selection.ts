@@ -1,6 +1,7 @@
 import { execFileSync, spawnSync } from 'node:child_process'
 import { committedPaths, hasSymlink, kitUpgraded, productOwnedPath } from './root-gate-ci-context'
 import { kitAppPrefixes } from './root-gate-enrollment'
+import { githubApi, verifiedRepository } from './root-gate-local-github'
 import { exceptionsFile, headProductApps } from './root-gate-local-tree'
 
 type Selection = { narrow: true } | { narrow: false; reason: string }
@@ -43,16 +44,21 @@ function pushRecords(root: string, updates: string, head: string): Push[] {
 function verifiedPushUrl(root: string, remote: string): string {
   if (!/^[A-Za-z0-9._-]+$/.test(remote)) throw new Error('invalid remote name')
   const urls = git(root, 'remote', 'get-url', '--push', '--all', remote)
-    .replace(/\r?\n$/, '')
+    .replace(/\n$/, '')
     .split('\n')
-  if (urls.length !== 1 || !urls[0]) throw new Error('ambiguous push URL')
+  if (urls.length !== 1 || !urls[0] || /[\r\n\0]/.test(urls[0]))
+    throw new Error('ambiguous push URL')
   const pushUrl = urls[0]
-  if (git(root, 'ls-remote', '--get-url', pushUrl).replace(/\r?\n$/, '') !== pushUrl)
-    throw new Error('push URL rewrites on fetch')
+  const lookup = git(root, 'ls-remote', '--get-url', pushUrl).replace(/\n$/, '')
+  if (/[\r\n\0]/.test(lookup) || lookup !== pushUrl) throw new Error('push URL rewrites on fetch')
   return pushUrl
 }
-function advertisedTrunks(root: string, remote: string): { pushUrl: string; trunks: string[] } {
+function advertisedTrunks(
+  root: string,
+  remote: string,
+): { pushUrl: string; repository: string; trunks: string[] } {
   const pushUrl = verifiedPushUrl(root, remote)
+  const repository = verifiedRepository(root, pushUrl)
   let lines: string[]
   try {
     lines = git(root, 'ls-remote', '--heads', pushUrl, 'refs/heads/main', 'refs/heads/staging')
@@ -78,6 +84,7 @@ function advertisedTrunks(root: string, remote: string): { pushUrl: string; trun
   }
   return {
     pushUrl,
+    repository,
     trunks: [refs.get('main')!, ...(refs.has('staging') ? [refs.get('staging')!] : [])],
   }
 }
@@ -90,47 +97,35 @@ function ancestry(root: string, ancestor: string, descendant: string): number | 
 function provesStagingPullRequests(
   root: string,
   pushUrl: string,
+  repository: string,
   records: Push[],
   staging: string,
 ): boolean {
-  const match = /^(?:https:\/\/github\.com\/|git@github\.com:)([^/]+\/[^/]+?)(?:\.git)?$/.exec(
-    pushUrl,
-  )
-  if (!match) return false
-  const repository = match[1]
   const owner = repository.split('/')[0]
-  const env = { ...process.env }
-  delete env.GH_HOST
-  delete env.GH_ENTERPRISE_TOKEN
   try {
     return records.every(({ old, destination }) => {
       if (old === zero) return false
       const advertised = git(root, 'ls-remote', '--heads', pushUrl, destination).trim()
       if (advertised !== `${old}\t${destination}`) return false
       const branch = destination.slice('refs/heads/'.length)
-      const prs = JSON.parse(
-        execFileSync(
-          'gh',
-          [
-            'api',
-            '--hostname',
-            'github.com',
-            '--method',
-            'GET',
-            `repos/${repository}/pulls`,
-            '-f',
-            'state=open',
-            '-f',
-            `head=${owner}:${branch}`,
-            '-f',
-            'per_page=100',
-          ],
-          { cwd: root, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
-        ),
+      const prs = githubApi(
+        root,
+        `repos/${repository}/pulls`,
+        '-f',
+        'state=open',
+        '-f',
+        `head=${owner}:${branch}`,
+        '-f',
+        'per_page=100',
       )
       if (!Array.isArray(prs) || prs.length !== 1) return false
       const pr = prs[0]
       return (
+        typeof pr.number === 'number' &&
+        pr.url?.toLowerCase() ===
+          `https://api.github.com/repos/${repository.toLowerCase()}/pulls/${pr.number}` &&
+        pr.html_url?.toLowerCase() ===
+          `https://github.com/${repository.toLowerCase()}/pull/${pr.number}` &&
         pr.head?.sha === old &&
         pr.head?.ref === branch &&
         pr.head?.repo?.full_name === repository &&
@@ -190,6 +185,7 @@ function checkTrunk(
 function canUseStaging(
   root: string,
   pushUrl: string,
+  repository: string,
   records: Push[],
   main: string,
   staging: string | undefined,
@@ -201,7 +197,7 @@ function canUseStaging(
     reason !== 'symlink in comparison tree' &&
     !!staging &&
     ancestry(root, main, staging) === 0 &&
-    provesStagingPullRequests(root, pushUrl, records, staging)
+    provesStagingPullRequests(root, pushUrl, repository, records, staging)
   )
 }
 function comparePaths(
@@ -213,7 +209,7 @@ function comparePaths(
   head: string,
 ): string | undefined {
   const records = pushRecords(root, updates, head)
-  const { pushUrl, trunks } = advertisedTrunks(root, remote)
+  const { pushUrl, repository, trunks } = advertisedTrunks(root, remote)
   const kit = kitAppPrefixes(root)
   const checkPaths = (paths: string[]) => firstPathReason(paths, exceptions, apps, kit)
   const check = (base: string): string | undefined => {
@@ -227,7 +223,7 @@ function comparePaths(
   const mainReason = checkTrunk(root, main, head, check)
   const stagingReason = staging ? checkTrunk(root, staging, head, check) : undefined
   if (stagingReason) return stagingReason
-  const stagingOnly = canUseStaging(root, pushUrl, records, main, staging, mainReason)
+  const stagingOnly = canUseStaging(root, pushUrl, repository, records, main, staging, mainReason)
   if (mainReason && !stagingOnly) return mainReason
   for (const trunk of stagingOnly ? [staging!] : trunks) {
     const reason = checkMerge(root, trunk, head, checkPaths)

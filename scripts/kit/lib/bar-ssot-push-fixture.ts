@@ -19,8 +19,9 @@ if (argv[0] === 'run') {
   const name = argv[1].slice('validate:'.length)
   assert.ok(name === 'full' || name === 'tooling', argv.join(' '))
   const head = Bun.spawnSync(['git', 'rev-parse', 'HEAD']).stdout.toString().trimEnd()
-  const updates = 'refs/heads/main ' + head + ' refs/heads/' + env.FIXTURE_REF + ' ' + '0'.repeat(40)
-  assert.deepEqual(argv, name === 'full' && env.GITHUB_ACTIONS !== 'true'
+  const refs = env.FIXTURE_REFS ? Array.from({length: Number(env.FIXTURE_REFS)}, (_, i) => 'bulk-' + i) : [env.FIXTURE_REF]
+  const updates = refs.map(ref => 'refs/heads/main ' + head + ' refs/heads/' + ref + ' ' + '0'.repeat(40)).join('\n')
+  assert.deepEqual(argv, name === 'full' && env.GITHUB_ACTIONS !== 'true' && refs.length <= 1 && Buffer.byteLength(updates) <= 1024 && Buffer.byteLength(env.PUSH_URL) <= 256
     ? ['run', 'validate:full', '--', '--local-pre-push', env.PUSH_URL, Buffer.from(updates).toString('base64')]
     : ['run', 'validate:' + name])
   const other = name === 'full' ? 'tooling' : 'full'
@@ -63,7 +64,8 @@ if (argv[0] === '-e') {
 assert.deepEqual(argv, ['--no-env-file', '--config=config/kit/bunfig.gates.toml', '--no-install',
   'scripts/kit/select-tooling.ts', '--pre-push', env.PUSH_URL])
 const head = Bun.spawnSync(['git', 'rev-parse', 'HEAD']).stdout.toString().trimEnd()
-assert.equal(await Bun.stdin.text(), 'refs/heads/main ' + head + ' refs/heads/' + env.FIXTURE_REF + ' ' + '0'.repeat(40) + '\n')
+const refs = env.FIXTURE_REFS ? Array.from({length: Number(env.FIXTURE_REFS)}, (_, i) => 'bulk-' + i) : [env.FIXTURE_REF]
+assert.equal(await Bun.stdin.text(), refs.map(ref => 'refs/heads/main ' + head + ' refs/heads/' + ref + ' ' + '0'.repeat(40)).join('\n') + '\n')
 assert.ok(marked('scanned'), 'selector started before the secret scan ended')
 await Bun.sleep(300)
 assert.ok(!marked('full') && !marked('tooling'), 'a lane started before the selector ended')

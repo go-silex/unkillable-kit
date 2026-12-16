@@ -17,6 +17,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { linkModules } from './lib/fixture-modules'
 import { OMISSION_FILE, ZONES_FILE } from './lib/kit-apps'
+import { localGitHubFixture } from './lib/local-github-fixture'
 import { packCoverage } from './root-gate-coverage'
 import { weightsFromBlobs } from './root-gate-coverage-measure'
 import { gateFlags, recipeTasks, rootGateLaunch } from './root-gate-recipe'
@@ -644,11 +645,13 @@ export default { test: {
 // A real local Product gate keeps core work but executes coverage only for the Product App.
 const localRoot = mkdtempSync(join(tmpdir(), 'product-local-gate-'))
 const localRemote = mkdtempSync(join(tmpdir(), 'product-local-remote-'))
+const localBin = mkdtempSync(join(tmpdir(), 'product-local-bin-'))
 try {
   const { workspace, source, put, json, commit, bun, gate, git, env } = setup(localRoot)
   delete env.GITHUB_ACTIONS
   git('init', '-q', '--bare', localRemote)
   git('remote', 'add', 'origin', localRemote)
+  Object.assign(env, localGitHubFixture(localBin, localRemote))
   checked(bun('install', '--lockfile-only', '--offline'))
   const kit = commit('Kit baseline')
   json('config/product/inheritance.json', { upstreamCommit: kit })
@@ -688,4 +691,5 @@ test('value', () => expect(value).toBe(1))
 } finally {
   rmSync(localRoot, { recursive: true, force: true })
   rmSync(localRemote, { recursive: true, force: true })
+  rmSync(localBin, { recursive: true, force: true })
 }
