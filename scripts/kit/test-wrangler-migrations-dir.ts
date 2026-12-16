@@ -389,6 +389,7 @@ suite('CP-KIT-SCHEMA wrangler migrations_dir', (tmp, test) => {
     for (const path of [
       `scripts/kit/${CHECKER}`,
       'scripts/kit/lib/wrangler-d1.ts',
+      'scripts/kit/lib/migration-order.ts',
       CONFIG,
       ...LOADER_FILES,
     ]) {

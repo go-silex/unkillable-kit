@@ -346,6 +346,7 @@ export function alternateIssuer(options) { return createBetterAuth(options) }
     'scripts/kit/lib/checkout-ls-files.ts',
     'scripts/kit/lib/checkout-integrity.ts',
     'scripts/kit/lib/wrangler-d1.ts',
+    'scripts/kit/lib/migration-order.ts',
     'scripts/kit/resolve-tree-identity.ts',
   ])
     copy(file)
