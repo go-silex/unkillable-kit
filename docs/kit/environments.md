@@ -214,8 +214,6 @@ bunx wrangler secret put BETTER_AUTH_SECRET --env staging
 
 ## 6. Product (`apps/<product>-*`)
 
-For a public 503 page that survives an application deploy, see [optional maintenance mode](../../apps/starter-api/README.md#optional-maintenance-mode). Its Worker has its own routes and publication cycle per environment.
-
 Zero-edit: **do not** patch `apps/example-*/wrangler.toml` or `scripts/kit/cf-builds/*`.
 
 1. New `apps/<product>-api/wrangler.toml` with **both** envs (ids from step 2).
