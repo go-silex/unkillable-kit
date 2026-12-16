@@ -74,13 +74,13 @@ function validateTokenTree(tree: TokenMap, section: string, value: unknown) {
   walk(tokenMap(value, section), [section])
 }
 
-function colorRole(name: string): VisualIdentityColorRole | undefined {
+function colorRole(name: string, value: unknown): VisualIdentityColorRole | undefined {
+  if (isTokenMap(value)) return
   if (Object.hasOwn(semanticRoles, name)) return semanticRoles[name]
   if (colorRoles.has(name)) return name as VisualIdentityColorRole
 }
 
-function colorValue(tree: TokenMap, path: string[], raw: unknown): string | undefined {
-  if (isTokenMap(raw)) return
+function colorValue(tree: TokenMap, path: string[]): string | undefined {
   const value = readTokenReference(tree, path)
   if (typeof value === 'string' && hex.test(value)) return value
 }
@@ -97,9 +97,9 @@ function mapRoles(
     if (!mode && (name === 'light' || name === 'dark')) continue
     const path = mode ? ['colors', mode, name] : ['colors', name]
     const address = path.join('.')
-    const role = colorRole(name)
+    const role = colorRole(name, tokens[name])
     if (!role) {
-      unsupported(address, 'No Kit color role; use an explicit role or listed alias')
+      unsupported(address, 'No scalar Kit color selection; map leaf tokens to an explicit role')
       continue
     }
     const previous = claimed.get(role)
@@ -108,7 +108,7 @@ function mapRoles(
         `DESIGN.md ${address}: ambiguous Kit role ${role}; already defined by ${previous}`,
       )
     claimed.set(role, address)
-    const color = colorValue(tree, path, tokens[name])
+    const color = colorValue(tree, path)
     if (color !== undefined) colors[role] = color
     else {
       unsupported(address, 'Kit identity accepts only opaque #rrggbb choices')

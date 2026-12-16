@@ -72,6 +72,13 @@ check('C2: prose, commented and nested examples have no effect; changing YAML do
   assert.match(edited.css, /\.primary-action:hover \{ background-color: #163247;/)
 })
 
+check('C2: raw HTML examples are prose, and later YAML still applies', () => {
+  const example = '<pre>\n```yaml\nspacing: { base: 1rem }\n```\n</pre>'
+  const revised = source.replace('## Typography', `${example}\n\n## Typography`)
+  assert.equal(build(revised).css, build(source).css)
+  assert.equal(build(revised).identity.tokens.spacing.unit, 0.375)
+})
+
 check('C2: unsupported mappings identify the omitted Document fields', () => {
   const input = front(`
 colors:
@@ -130,6 +137,44 @@ spacing:
   ])
 })
 
+check('C1/C2: organizational color groups neither claim a Kit role nor mask a shared role', () => {
+  const { identity, imported } = build(
+    front(`
+colors:
+  surface: { canvas: '#fafafa' }
+  background: '{colors.surface.canvas}'
+  foreground: '#20242a'
+  light:
+    surface: { inset: '#eeeeee' }
+    chart-1: '{colors.light.surface.inset}'`),
+  )
+  assert.equal(identity.modes.light.colors.background, '#fafafa')
+  assert.equal(identity.modes.dark.colors.background, '#fafafa')
+  assert.equal(identity.provenance['modes.light.colors.background'], 'document')
+  assert.equal(identity.modes.light.colors['chart-1'], '#eeeeee')
+  assert.deepEqual(
+    imported.diagnostics.map(({ path }) => path),
+    ['colors.surface', 'colors.light.surface'],
+  )
+})
+
+check('C1: dotted token keys and nested tokens both resolve in style output', () => {
+  const { css, identity } = build(
+    front(`
+colors:
+  'brand.accent': '#244466'
+  brand:
+    default: '#558899'
+  chart-1: '{colors.brand.default}'
+components:
+  button-primary-hover:
+    backgroundColor: '{colors.brand.accent}'
+    padding: 2px`),
+  )
+  assert.equal(identity.modes.light.colors['chart-1'], '#558899')
+  assert.match(css, /\.primary-action:hover \{ background-color: #244466; padding: 2px; \}/)
+})
+
 check('C2: ambiguous declarations and invalid references fail before generating CSS', () => {
   const invalid = [
     ['colors: { surface: "#ffffff", background: "#000000" }', /ambiguous Kit role background/],
@@ -147,6 +192,10 @@ check('C2: ambiguous declarations and invalid references fail before generating 
     ['colors: { primary: "{colors..other}" }', /Malformed token reference/],
     [
       'colors: { primary-light: "#123456", primary: { light: "#123456" } }',
+      /flattened token conflicts/,
+    ],
+    [
+      'colors: { "brand.accent": "#123456", brand: { accent: "#345678" } }',
       /flattened token conflicts/,
     ],
     ['colors: { primary: "#111111", primary: "#222222" }', /invalid YAML.*unique/i],

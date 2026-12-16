@@ -71,6 +71,14 @@ function mergeFence(tokens: TokenMap, lines: string[], start: number, end: numbe
   mergeBlock(tokens, block.map((line) => line.replace(strip, '')).join('\n'), start + 1)
 }
 
+function rawHtmlEnd(lines: string[], start: number, tag: string): number {
+  const close = new RegExp(`</${tag}\\s*>`, 'i')
+  for (let index = start; index < lines.length; index++) {
+    if (close.test(lines[index] ?? '')) return index
+  }
+  return lines.length
+}
+
 export function parseDesignTokens(source: string): TokenMap {
   const lines = source.split(/\r?\n/)
   const tokens: TokenMap = Object.create(null)
@@ -79,6 +87,11 @@ export function parseDesignTokens(source: string): TokenMap {
     const line = lines[index] ?? ''
     if (inComment || /^ {0,3}<!--/.test(line)) {
       inComment = !line.includes('-->')
+      continue
+    }
+    const rawTag = /^ {0,3}<(pre|script|style|textarea)(?=[\s>]|$)/i.exec(line)?.[1]
+    if (rawTag) {
+      index = rawHtmlEnd(lines, index, rawTag)
       continue
     }
     const fence = openFence(line)
@@ -101,6 +114,32 @@ function tokenAt(tree: TokenMap, path: readonly string[], origin: readonly strin
   return value
 }
 
+function referenceAt(tree: TokenMap, target: readonly string[], origin: readonly string[]) {
+  let match: { path: string[]; value: unknown } | undefined
+  const path: string[] = []
+  function search(value: unknown, index: number) {
+    if (index === target.length) {
+      if (match)
+        throw new Error(`Ambiguous token reference ${target.join('.')} (from ${origin.join('.')})`)
+      match = { path: [...path], value }
+      return
+    }
+    if (!isTokenMap(value)) return
+    let key = target[index]!
+    for (let end = index + 1; end <= target.length; end++) {
+      if (Object.hasOwn(value, key)) {
+        path.push(key)
+        search(value[key], end)
+        path.pop()
+      }
+      if (end < target.length) key += `.${target[end]}`
+    }
+  }
+  search(tree, 0)
+  if (!match) throw new Error(`Missing token ${target.join('.')} (from ${origin.join('.')})`)
+  return match
+}
+
 function referenceTarget(value: unknown, path: readonly string[]) {
   if (typeof value !== 'string' || !value.startsWith('{')) return
   const target = /^\{([^{}\s]+)\}$/.exec(value)?.[1]?.split('.')
@@ -121,13 +160,14 @@ export function readTokenReference(
   if (target) {
     const seen = new Set([JSON.stringify(current)])
     do {
-      current = target
+      const resolved = referenceAt(tree, target, path)
+      current = resolved.path
       const key = JSON.stringify(current)
       if (seen.has(key)) {
         throw new Error(`Token reference cycle at ${current.join('.')} (from ${path.join('.')})`)
       }
       seen.add(key)
-      value = tokenAt(tree, current, path)
+      value = resolved.value
       target = referenceTarget(value, current)
     } while (target)
   }

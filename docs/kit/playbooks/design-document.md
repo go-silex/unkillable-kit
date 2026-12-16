@@ -9,8 +9,9 @@ text; it does not fetch files, resolve prose links, infer values with AI, or imp
 ## Mapping
 
 Use YAML in initial `---` front matter, top-level fenced `yaml` blocks, or both. Each top-level
-key belongs to one block only. Values in a fenced example inside another fence or a Markdown
-block comment are not tokens. Use `{path.to.token}` for local YAML references, not interpolation.
+key belongs to one block only. Fenced examples inside another fence, a Markdown block comment,
+or a raw HTML text block such as `<pre>` are not tokens. Use `{path.to.token}` for local YAML
+references, not interpolation. Nested and literal dotted keys can serve as reference targets.
 For example, set `typography.sans.fontFamily` to `'{typography.body-md.fontFamily}'` to reuse a
 palette's type choice without defining it again. Prose gives guidance only.
 
