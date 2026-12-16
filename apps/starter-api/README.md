@@ -12,6 +12,56 @@ For a same-origin SPA and API on one Worker, see the [one Worker playbook](../..
 
 API keys require the independent `read` scope for both endpoints. The `keyScope` hook in `src/platform/auth.ts` allows only the listed route registrations; the Better Auth mount refuses API keys. Public routes do not load or use credentials. The scopes migration preserves legacy keys with `read,write,admin`; newly created keys must receive explicit scopes.
 
+## Private liveness
+
+The named `Health` entrypoint serves only `GET /health`. It proves that the receiving Worker
+can answer, not that its dependencies, public routing or login work. It does not enter the
+application router, expose diagnostics or replace [Deploy verify](../../docs/kit/deploy-verify.md).
+No caller is bound by default. Leave Cloudflare Access and public routes unchanged.
+
+The starter uses the unscoped package name (`starter-api` here, `<product>-api` after
+generation). The Example API uses `example-api`. To adopt in an existing API, add `@kit/health`
+as a workspace dependency and add this class alongside the default export in `src/index.ts`.
+Replace `starter-api` with the stable identity that the caller expects:
+
+```ts
+import { WorkerEntrypoint } from 'cloudflare:workers'
+import { privateHealthResponse } from '@kit/health'
+
+export class Health extends WorkerEntrypoint<{ ENVIRONMENT?: string }> {
+  fetch(request: Request) {
+    return privateHealthResponse(request, 'starter-api', this.env.ENVIRONMENT)
+  }
+}
+```
+
+Set `ENVIRONMENT` on the **receiver** (`development`, `test`, `staging` or `production`).
+Deploy that Worker first. On the **caller**, bind only the target for each monitored
+environment. For example, in the caller's staging configuration:
+
+```toml
+[[env.staging.services]]
+binding = "API_HEALTH"
+service = "starter-api-staging"
+entrypoint = "Health"
+```
+
+**Do not omit `entrypoint`**: that would target the entire default Worker. Use a distinct
+binding per destination if one caller monitors multiple environments. Replace the old
+whole-Worker binding for this probe rather than retaining it as a fallback.
+See [Cloudflare named entrypoints](https://developers.cloudflare.com/workers/runtime-apis/bindings/service-bindings/rpc/#named-entrypoints).
+
+Call `env.API_HEALTH.fetch('https://health.internal/health', { redirect: 'manual' })`.
+The host is ignored. Require 200, `Cache-Control: no-store`, `ok: true` and the expected
+`service` and `environment`. Invalid identity returns 503 with only `{ ok: false }`.
+Other paths or methods, queries (even an empty `?`), fragments, bodies and upgrades
+return 404. Treat errors as failures; do not retry through a public hostname.
+
+Run `bun run test src/health-binding.test.ts` from the API directory. The test starts
+two local Workers, checks the receiving environment and service, rejects `/api/me` through
+the same binding, and checks the public version response separately. After publishing,
+confirm the result from the actual caller; a public HTTP 200 does not verify its binding.
+
 ## Optional maintenance mode
 
 The starter does not install a maintenance route. The separate [Worker](src/maintenance/worker.ts) can serve a 503 page even while the application is unavailable. Neither a redeploy of the application nor the end of an estimate reopens traffic.
@@ -30,8 +80,8 @@ This only stops new HTTP requests reaching the Route. Drain in-flight requests a
 | Starter value                            | Product replacement                             |
 | ---------------------------------------- | ----------------------------------------------- |
 | `apps/starter-api`                       | `apps/<product>-api` (including manifest `app`) |
-| `@kit/starter-api`                       | Product workspace package name                  |
-| `starter-api`                            | Product Worker name in `wrangler.toml`          |
+| `@kit/starter-api`                       | Package name; unscoped part identifies `Health` |
+| `starter-api`                            | Worker name in `wrangler.toml`                  |
 | `starter-api-local`, `local-starter-api` | Product D1 name and database ID                 |
 | `@kit/starter-api` README title          | Product API title                               |
 

@@ -27,6 +27,10 @@ The Example API is the reference: `apps/example-api/wrangler.toml` declares the 
 `apps/example-api/src/routes/health.ts` returns the field with `Cache-Control: no-store` and
 `scripts/kit/cf-builds/api-deploy.ts` tags the version.
 
+This public version check is distinct from [private Worker liveness](../../apps/starter-api/README.md#private-liveness):
+the named `Health` entrypoint has no `versionTag` and does not replace a listed public URL or
+change Deploy verify's contract.
+
 ### Branch guard
 
 A Product production deploy or build script, built from `deploy/main`, refuses any other branch

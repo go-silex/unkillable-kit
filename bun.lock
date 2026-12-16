@@ -130,6 +130,7 @@
         "@kit/auth": "workspace:*",
         "@kit/core": "workspace:*",
         "@kit/db": "workspace:*",
+        "@kit/health": "workspace:*",
         "better-auth": "^1.7.30",
         "drizzle-orm": "^0.45.4",
         "hono": "^4.13.24",
