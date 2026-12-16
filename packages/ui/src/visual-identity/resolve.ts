@@ -177,7 +177,7 @@ function applyPatch(
   const keys = structure[path]!
   const input = object(patch, path || 'layer', source, keys)
   for (const key of keys) {
-    if (!Object.hasOwn(input, key)) continue
+    if (!Object.hasOwn(input, key) || input[key] === undefined) continue
     const childPath = path ? `${path}.${key}` : key
     if (structure[childPath]) {
       applyPatch(

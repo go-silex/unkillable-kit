@@ -38,9 +38,10 @@ const css = visualIdentityCss(identity)
 const source = identity.provenance['modes.light.colors.accent'] // 'document'
 ```
 
-- Precedence is neutral → Skin → Document → local `overrides`. Properties inherit
-  individually. Select a named `context` to apply the matching `contexts` patch inside each
-  layer, before moving to the next layer. The result always includes both color modes.
+- Precedence is neutral → Skin → Document → local `overrides`. A missing or `undefined`
+  property inherits its value and source. Select a named `context` to apply the matching
+  `contexts` patch inside each layer, before moving to the next layer. The result always
+  includes both color modes.
 - Asset references describe local `logo` and `icon` paths; the resolver does not open or
   embed files. Typography takes ordered family names. Spacing, base radius and shadow lengths
   are numbers in `rem`; density is a unitless scale.

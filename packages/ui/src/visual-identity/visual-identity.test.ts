@@ -80,6 +80,29 @@ describe('visual identity', () => {
     expect(ordinary.modes.dark.colors['chart-1']).toBe('#222222')
   })
 
+  it('inherits values when optional document properties are undefined', () => {
+    const supplied: { logo?: string } = {}
+    const identity = resolveVisualIdentity({
+      skin: {
+        assets: { logo: '/brand/logo.svg' },
+        tokens: { spacing: { unit: 0.3 } },
+        modes: { light: { colors: { 'chart-1': '#123456' } } },
+      },
+      document: {
+        assets: { logo: supplied.logo },
+        tokens: { spacing: undefined },
+        modes: { light: { colors: { 'chart-1': undefined } } },
+      },
+    })
+
+    expect(identity.assets.logo).toBe('/brand/logo.svg')
+    expect(identity.provenance['assets.logo']).toBe('skin')
+    expect(identity.tokens.spacing.unit).toBe(0.3)
+    expect(identity.provenance['tokens.spacing.unit']).toBe('skin')
+    expect(identity.modes.light.colors['chart-1']).toBe('#123456')
+    expect(identity.provenance['modes.light.colors.chart-1']).toBe('skin')
+  })
+
   it('resolves optional local assets and independent style scaffolding', () => {
     const identity = resolveVisualIdentity({
       document: {
