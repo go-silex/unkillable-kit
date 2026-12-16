@@ -23,7 +23,8 @@
     "build": "echo ok"
   },
   "dependencies": {
-    "@kit/core": "workspace:*"
+    "@kit/core": "workspace:*",
+    "@kit/ui": "workspace:*"
   },
   "devDependencies": {
     "vitest": "^5.1.2"

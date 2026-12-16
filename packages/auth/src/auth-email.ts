@@ -7,6 +7,7 @@ import {
   buildResetPasswordEmailText,
   type EmailLocale,
   type EmailPort,
+  type EmailPresentation,
   type TokenHrefPolicy,
 } from '@kit/email'
 
@@ -31,6 +32,7 @@ type AuthEmailContent = { subject: string; text: string; html: string }
 export type AuthEmailConfig = {
   productName: string
   fallbackLocale: EmailLocale
+  presentation?: EmailPresentation
   resolveRecipientLocale: (
     email: string,
   ) => string | null | undefined | Promise<string | null | undefined>
@@ -121,6 +123,7 @@ async function sendAuthEmail(
       resetUrl: input.url,
       productName,
       locale,
+      presentation: emailConfig.presentation,
       allowedOrigins: input.allowedOrigins,
       allowLoopbackHttp: input.allowLoopbackHttp,
     }

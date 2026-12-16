@@ -73,6 +73,7 @@ export async function sendAddressProofMail(
       proofUrl: input.url,
       productName,
       locale,
+      presentation: emailConfig.presentation,
       allowedOrigins: input.allowedOrigins,
       allowLoopbackHttp: input.allowLoopbackHttp,
     })

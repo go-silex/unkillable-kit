@@ -1,4 +1,4 @@
-import type { EmailPort } from '@kit/email'
+import { createEmailPresentation, type EmailPort } from '@kit/email'
 import { describe, expect, it, vi } from 'vitest'
 import { sendAddressProofMail } from './proof-mail'
 
@@ -11,6 +11,7 @@ const emailConfig = {
 }
 const input = { email, url, emailConfig, allowedOrigins: ['https://app.example.test'] }
 const content = { subject: 'Confirm', text: 'Proof text', html: '<p>Proof</p>' }
+const presentation = createEmailPresentation(undefined, { supportEmail: 'help@example.test' })
 
 function recordingPort() {
   const send = vi.fn(async (_message: Parameters<EmailPort['send']>[0]) => ({
@@ -35,10 +36,29 @@ describe('address proof mail', () => {
     )
   })
 
+  it('uses the configured presentation in the default proof template', async () => {
+    const port = recordingPort()
+    await sendAddressProofMail(port, { ...input, emailConfig: { ...emailConfig, presentation } })
+    expect(port.send).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        to: email,
+        purpose: 'address-proof',
+        text: expect.stringContaining('help@example.test'),
+        html: expect.stringContaining('help@example.test'),
+      }),
+    )
+    expect(port.send.mock.calls[0]?.[0].text).toContain(url)
+    expect(port.send.mock.calls[0]?.[0].html).toContain(url)
+  })
+
   it('calls the dedicated renderer with the exact proof input and sends its result', async () => {
     const port = recordingPort()
     const render = vi.fn(async () => content)
-    await sendAddressProofMail(port, { ...input, render })
+    await sendAddressProofMail(port, {
+      ...input,
+      emailConfig: { ...emailConfig, presentation },
+      render,
+    })
     expect(render).toHaveBeenCalledExactlyOnceWith({
       kind: 'address-proof',
       to: email,
