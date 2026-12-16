@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -197,28 +197,47 @@ try {
   git('commit', '-qm', 'Update ignored non-Product gitlink alongside Product file')
   assert.match(select()!, /non-Product path: vendor\/sub/)
 
-  // Reftable repo with dangling refs/remotes/origin/staging symref must fail closed
-  const reftableRoot = mkdtempSync(join(tmpdir(), 'local-selection-reftable-'))
+  // Dash-prefixed remote name must fail closed without passing an option to Git
+  assert.equal(
+    localCoverageSelection(root, '--mirror', record(), ['apps/product']),
+    'invalid remote name',
+  )
+
+  // Alternate replace ref namespace via GIT_REPLACE_REF_BASE must fail closed
+  const previousReplaceBase = process.env.GIT_REPLACE_REF_BASE
   try {
-    const rgit = (...args: string[]) =>
+    process.env.GIT_REPLACE_REF_BASE = 'refs/alt-replace/'
+    assert.match(select()!, /local replace refs/)
+  } finally {
+    if (previousReplaceBase === undefined) delete process.env.GIT_REPLACE_REF_BASE
+    else process.env.GIT_REPLACE_REF_BASE = previousReplaceBase
+  }
+
+  // Separate git-dir with trailing space and info/grafts must still be detected
+  const spaceParent = mkdtempSync(join(tmpdir(), 'local-selection-space-'))
+  try {
+    const spaceWork = join(spaceParent, 'work')
+    const spaceGit = join(spaceParent, 'gitdir ')
+    mkdirSync(spaceWork)
+    const sgit = (...args: string[]) =>
       execFileSync('git', args, {
-        cwd: reftableRoot,
+        cwd: spaceWork,
         encoding: 'utf8',
         stdio: ['ignore', 'pipe', 'pipe'],
       }).trim()
-    const rput = (path: string, value: string) => {
-      mkdirSync(dirname(join(reftableRoot, path)), { recursive: true })
-      writeFileSync(join(reftableRoot, path), value)
+    const sput = (path: string, value: string) => {
+      mkdirSync(dirname(join(spaceWork, path)), { recursive: true })
+      writeFileSync(join(spaceWork, path), value)
     }
-    const rcommit = (msg: string) => {
-      rgit('add', '-A')
-      rgit('commit', '-qm', msg)
-      return rgit('rev-parse', 'HEAD')
+    const scommit = (msg: string) => {
+      sgit('add', '-A')
+      sgit('commit', '-qm', msg)
+      return sgit('rev-parse', 'HEAD')
     }
-    rgit('init', '-q', '--ref-format=reftable', '-b', 'main')
-    rgit('config', 'user.name', 'Test')
-    rgit('config', 'user.email', 'test@example.com')
-    rput(
+    sgit('init', '-q', `--separate-git-dir=${spaceGit}`, '-b', 'main')
+    sgit('config', 'user.name', 'Test')
+    sgit('config', 'user.email', 'test@example.com')
+    sput(
       'config/kit/zero-edit-zones.json',
       JSON.stringify({
         protected_prefixes: ['apps/example/'],
@@ -226,25 +245,86 @@ try {
         exceptions_file: 'config/product/zero-edit-exceptions.json',
       }),
     )
-    rput('config/product/inheritance.json', JSON.stringify({ upstreamCommit: 'a'.repeat(40) }))
-    rput('apps/product/package.json', JSON.stringify({ name: '@p/product' }))
-    rput('apps/product/source.ts', 'export const a = 1\n')
-    const rbase = rcommit('base')
-    rgit('update-ref', 'refs/remotes/origin/main', rbase)
-    rgit('switch', '-qc', 'feat')
-    rput('apps/product/source.ts', 'export const a = 2\n')
-    const rhead = rcommit('product edit')
-    const rrecord = `refs/heads/feat ${rhead} refs/heads/feat ${'0'.repeat(40)}`
-    rgit('symbolic-ref', 'refs/remotes/origin/staging', 'refs/remotes/origin/dangling')
+    sput('config/product/inheritance.json', JSON.stringify({ upstreamCommit: 'a'.repeat(40) }))
+    sput('apps/product/package.json', JSON.stringify({ name: '@p/product' }))
+    sput('apps/product/source.ts', 'export const a = 1\n')
+    const sbase = scommit('base')
+    sgit('update-ref', 'refs/remotes/origin/main', sbase)
+    sgit('switch', '-qc', 'feat')
+    sput('apps/product/source.ts', 'export const a = 2\n')
+    const shead = scommit('product edit')
+    const srecord = `refs/heads/feat ${shead} refs/heads/feat ${'0'.repeat(40)}`
+    assert.equal(localCoverageSelection(spaceWork, 'origin', srecord, ['apps/product']), undefined)
+    writeFileSync(join(spaceGit, 'info', 'grafts'), `${shead} ${sbase}\n`)
     assert.match(
-      localCoverageSelection(reftableRoot, 'origin', rrecord, ['apps/product'])!,
-      /unreadable staging tracking ref/,
+      localCoverageSelection(spaceWork, 'origin', srecord, ['apps/product'])!,
+      /grafted repository/,
     )
-    rgit('symbolic-ref', '-d', 'refs/remotes/origin/staging')
-    assert.equal(
-      localCoverageSelection(reftableRoot, 'origin', rrecord, ['apps/product']),
-      undefined,
-    )
+  } finally {
+    rmSync(spaceParent, { recursive: true, force: true })
+  }
+
+  // Dangling staging symref must fail closed on files backend (all Git versions)
+  git('switch', '-qc', 'dangling-staging-files', product)
+  git('update-ref', 'refs/remotes/origin/main', base)
+  git('symbolic-ref', 'refs/remotes/origin/staging', 'refs/remotes/origin/dangling')
+  assert.match(select()!, /unreadable staging tracking ref/)
+  git('symbolic-ref', '-d', 'refs/remotes/origin/staging')
+  assert.equal(select(), undefined)
+
+  // Reftable repo with dangling refs/remotes/origin/staging symref must fail closed (Git >= 2.45)
+  const reftableRoot = mkdtempSync(join(tmpdir(), 'local-selection-reftable-'))
+  try {
+    const initReftable = spawnSync('git', ['init', '-q', '--ref-format=reftable', '-b', 'main'], {
+      cwd: reftableRoot,
+      stdio: 'ignore',
+    })
+    if (initReftable.status === 0) {
+      const rgit = (...args: string[]) =>
+        execFileSync('git', args, {
+          cwd: reftableRoot,
+          encoding: 'utf8',
+          stdio: ['ignore', 'pipe', 'pipe'],
+        }).trim()
+      const rput = (path: string, value: string) => {
+        mkdirSync(dirname(join(reftableRoot, path)), { recursive: true })
+        writeFileSync(join(reftableRoot, path), value)
+      }
+      const rcommit = (msg: string) => {
+        rgit('add', '-A')
+        rgit('commit', '-qm', msg)
+        return rgit('rev-parse', 'HEAD')
+      }
+      rgit('config', 'user.name', 'Test')
+      rgit('config', 'user.email', 'test@example.com')
+      rput(
+        'config/kit/zero-edit-zones.json',
+        JSON.stringify({
+          protected_prefixes: ['apps/example/'],
+          omittable_apps: [],
+          exceptions_file: 'config/product/zero-edit-exceptions.json',
+        }),
+      )
+      rput('config/product/inheritance.json', JSON.stringify({ upstreamCommit: 'a'.repeat(40) }))
+      rput('apps/product/package.json', JSON.stringify({ name: '@p/product' }))
+      rput('apps/product/source.ts', 'export const a = 1\n')
+      const rbase = rcommit('base')
+      rgit('update-ref', 'refs/remotes/origin/main', rbase)
+      rgit('switch', '-qc', 'feat')
+      rput('apps/product/source.ts', 'export const a = 2\n')
+      const rhead = rcommit('product edit')
+      const rrecord = `refs/heads/feat ${rhead} refs/heads/feat ${'0'.repeat(40)}`
+      rgit('symbolic-ref', 'refs/remotes/origin/staging', 'refs/remotes/origin/dangling')
+      assert.match(
+        localCoverageSelection(reftableRoot, 'origin', rrecord, ['apps/product'])!,
+        /unreadable staging tracking ref/,
+      )
+      rgit('symbolic-ref', '-d', 'refs/remotes/origin/staging')
+      assert.equal(
+        localCoverageSelection(reftableRoot, 'origin', rrecord, ['apps/product']),
+        undefined,
+      )
+    }
   } finally {
     rmSync(reftableRoot, { recursive: true, force: true })
   }

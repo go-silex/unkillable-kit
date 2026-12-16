@@ -721,6 +721,7 @@ sleep "\${FIXTURE_SCAN_HOLD:-0}"
     )
   })
   assertOutput(push('actions', true, { GITHUB_ACTIONS: 'true' }), fullBlock)
+  assertOutput(push('local-forward', true, { GITHUB_ACTIONS: '' }), fullBlock)
   const skipped = push('skipped', true, { FIXTURE_SELECT: '3' })
   assert.ok(existsSync(join(meet, 'full')) && !existsSync(join(meet, 'tooling')), skipped)
   assert.ok(!existsSync(join(meet, 'full.cpus')), skipped)
@@ -728,7 +729,7 @@ sleep "\${FIXTURE_SCAN_HOLD:-0}"
   assert.ok(!(existsSync(join(meet, 'full')) || existsSync(join(meet, 'tooling'))), unselected)
   const tempAlias = join(tmp, process.platform === 'linux' ? 'temp-\uFFFD' : 'temp-valid')
   mkdirSync(tempAlias)
-  const directWithTemp = (setup: string, processors: string) => {
+  const directWithTemp = (setup: string, processors: string, remote = pushUrl) => {
     rmSync(meet, { recursive: true, force: true })
     mkdirSync(meet)
     writeFileSync(join(meet, 'scanned'), '')
@@ -742,13 +743,13 @@ sleep "\${FIXTURE_SCAN_HOLD:-0}"
         bun,
         ...cli,
         laneScript,
-        pushUrl,
+        remote,
       ],
       {
         cwd: probe,
         env: {
           ...env,
-          PUSH_URL: pushUrl,
+          PUSH_URL: remote,
           FIXTURE_REF: 'temp-output',
           FIXTURE_PROCESSORS: processors,
         },
@@ -758,6 +759,9 @@ sleep "\${FIXTURE_SCAN_HOLD:-0}"
   }
   const fallback = directWithTemp('export TMP="$1/missing-tmp" TEMP="$1/missing-temp"', '8')
   assert.equal(fallback.code, 0, fallback.stdout + fallback.stderr)
+  assert.ok(existsSync(join(meet, 'full.ended')) && existsSync(join(meet, 'tooling.ended')))
+  const dashRemote = directWithTemp('export GITHUB_ACTIONS=', '8', '--mirror')
+  assert.equal(dashRemote.code, 0, dashRemote.stdout + dashRemote.stderr)
   assert.ok(existsSync(join(meet, 'full.ended')) && existsSync(join(meet, 'tooling.ended')))
 
   const rejected = directWithTemp(`export TMPDIR="$1/temp-"$'\\xff'`, '8')

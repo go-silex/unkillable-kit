@@ -1,9 +1,9 @@
 import { execFileSync, spawnSync } from 'node:child_process'
 import { lstatSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { keepsFullSelection, productOwnedPath } from './root-gate-ci-context'
+import { productOwnedPath } from './root-gate-ci-context'
 import { kitAppPrefixes } from './root-gate-enrollment'
-import { exceptionsFile, headProductApps } from './root-gate-local-tree'
+import { exceptionsFile, headProductApps, localKeepsFullSelection } from './root-gate-local-tree'
 
 function git(root: string, ...args: string[]): string {
   return execFileSync('git', ['--no-replace-objects', ...args], {
@@ -45,20 +45,37 @@ function trackingRef(root: string, ref: string): string | undefined {
     throw new Error(`invalid tracking ref ${ref}`)
   return sha
 }
+function gitCommonDir(root: string): string {
+  const dir = git(root, 'rev-parse', '--path-format=absolute', '--git-common-dir').replace(
+    /\r?\n$/,
+    '',
+  )
+  if (!dir) throw new Error('missing git common dir')
+  return dir
+}
 function absentStaging(root: string, remote: string, ref: string): boolean {
   const exists = spawnSync('git', ['--no-replace-objects', 'show-ref', '--exists', ref], {
     cwd: root,
     stdio: 'ignore',
   })
-  if (exists.status !== 2) return false
+  if (exists.status === 129) {
+    // Git < 2.43 lacks `show-ref --exists` and supports only the files ref backend.
+    const listed = spawnSync(
+      'git',
+      ['--no-replace-objects', 'for-each-ref', '--format=%(objectname)', ref],
+      { cwd: root, encoding: 'utf8' },
+    )
+    if (listed.status !== 0 || listed.stdout || listed.stderr) return false
+  } else if (exists.status !== 2) {
+    return false
+  }
   const sym = spawnSync('git', ['--no-replace-objects', 'symbolic-ref', '--quiet', ref], {
     cwd: root,
     stdio: 'ignore',
   })
   if (sym.status === 0) return false
-  const common = git(root, 'rev-parse', '--path-format=absolute', '--git-common-dir').trim()
   try {
-    lstatSync(join(common, 'refs', 'remotes', remote, 'staging'))
+    lstatSync(join(gitCommonDir(root), 'refs', 'remotes', remote, 'staging'))
     return false
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === 'ENOENT'
@@ -66,8 +83,7 @@ function absentStaging(root: string, remote: string, ref: string): boolean {
 }
 function hasGraftOverride(root: string): boolean {
   if (process.env.GIT_GRAFT_FILE) return true
-  const common = git(root, 'rev-parse', '--path-format=absolute', '--git-common-dir').trim()
-  const grafts = join(common, 'info', 'grafts')
+  const grafts = join(gitCommonDir(root), 'info', 'grafts')
   try {
     const stat = lstatSync(grafts)
     if (!stat.isFile()) return true
@@ -160,7 +176,8 @@ function checkRanges(
 ): string | undefined {
   const kit = kitAppPrefixes(root)
   for (const base of bases) {
-    if (keepsFullSelection(root, base, head)) return 'Kit upgrade or symlink in comparison tree'
+    if (localKeepsFullSelection(root, base, head))
+      return 'Kit upgrade or symlink in comparison tree'
     const paths = localCommittedPaths(root, base, head)
     if (!paths.length) return 'empty committed diff'
     for (const path of paths) {
@@ -187,7 +204,8 @@ function cleanRepoReason(root: string): string | undefined {
     })
     if (result.status !== 1) return 'partial clone repository'
   }
-  if (git(root, 'for-each-ref', 'refs/replace/')) return 'local replace refs present'
+  if ('GIT_REPLACE_REF_BASE' in process.env || git(root, 'for-each-ref', 'refs/replace/'))
+    return 'local replace refs present'
   if (
     git(root, 'status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignore-submodules=none')
   )
@@ -213,7 +231,7 @@ export function localCoverageSelection(
   apps: string[],
 ): string | undefined {
   try {
-    if (!/^[A-Za-z0-9._-]+$/.test(remote)) return 'invalid remote name'
+    if (!/^[A-Za-z0-9_][A-Za-z0-9._-]*$/.test(remote)) return 'invalid remote name'
     if (!apps.length) return 'no Product Apps'
     const repoReason = cleanRepoReason(root)
     if (repoReason) return repoReason

@@ -140,7 +140,7 @@ const gateCli = ['--no-env-file', '--config=config/kit/bunfig.gates.toml', '--no
 function runLane(bun, lane, fd = output, affinity = null) {
   const remote = process.argv[2] ?? ''
   const local = lane === 'validate:full' && process.env.GITHUB_ACTIONS !== 'true' &&
-    /^[A-Za-z0-9._-]+$/.test(remote) && pushUpdates.length > 0 && Buffer.byteLength(pushUpdates) <= 4096 &&
+    /^[A-Za-z0-9_][A-Za-z0-9._-]*$/.test(remote) && pushUpdates.length > 0 && Buffer.byteLength(pushUpdates) <= 4096 &&
     pushUpdates.split('\\n').every((line) => {
       const fields = line.trim().split(/\\s+/)
       return fields.length === 4 && fields[0] !== '(delete)' && fields[1] !== '0'.repeat(40)

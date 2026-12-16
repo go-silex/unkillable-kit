@@ -54,7 +54,7 @@ function runLane(
   const local =
     lane === 'validate:full' &&
     process.env.GITHUB_ACTIONS !== 'true' &&
-    /^[A-Za-z0-9._-]+$/.test(remote) &&
+    /^[A-Za-z0-9_][A-Za-z0-9._-]*$/.test(remote) &&
     pushUpdates.length > 0 &&
     Buffer.byteLength(pushUpdates) <= 4096 &&
     pushUpdates.split('\n').every((line) => {
