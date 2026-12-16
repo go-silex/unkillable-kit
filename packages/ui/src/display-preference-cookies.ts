@@ -4,18 +4,26 @@ const MAX_AGE = 60 * 60 * 24 * 365
 const NAMESPACE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 const LOCALE = /^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$/
 
+const COOKIE_PADDING = /^[ \t]$/
+
 function uniqueCookie(parts: readonly string[], name: string): string | undefined {
   let found = false
   let value: string | undefined
   for (const part of parts) {
-    // Normalize only HTTP separator whitespace, not the cookie name.
-    const entry = part.replace(/^[ \t]+|[ \t]+$/g, '')
-    const separator = entry.indexOf('=')
-    const key = separator < 0 ? entry : entry.slice(0, separator)
-    if (key !== name) continue
+    // Skip only HTTP separator whitespace; compare the exact wire name.
+    let start = 0
+    while (COOKIE_PADDING.test(part.charAt(start))) start++
+    if (!part.startsWith(name, start)) continue
+
+    const separator = start + name.length
+    let end = part.length
+    while (end > separator && COOKIE_PADDING.test(part.charAt(end - 1))) end--
+    const hasValue = part[separator] === '='
+    if (!hasValue && end !== separator) continue
+
     if (found) return undefined
     found = true
-    if (separator >= 0) value = entry.slice(separator + 1)
+    if (hasValue) value = part.slice(separator + 1, end)
   }
   return value
 }
