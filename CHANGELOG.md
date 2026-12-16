@@ -4,14 +4,24 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+### Example App
+
+- The admin catalog previews consent, local authorization errors and transactional email from
+  their Package renderers, read-only and with synthetic data (go-silex/unkillable-kit#804).
+
+### Tooling
+
+- `bun run gallery` writes a local, read-only page previewing Kit surfaces and opted-in App
+  surfaces in each mode, locale and visual context, without a server, session or credential.
+  Starter APIs keep the maintenance identity in `src/maintenance/identity.ts`
+  (go-silex/unkillable-kit#804).
+
 ## unkillable-kit/v0.37.1 — 2026-12-16
 
 ### Example App
 
 - The web gallery demonstrates Home and Work compositions from a local Skin, with a
   partial-skin fallback and a native comparison (go-silex/unkillable-kit#799).
-- The admin catalog previews consent, local authorization errors and transactional email from
-  their Package renderers, read-only and with synthetic data (go-silex/unkillable-kit#804).
 
 ### MCP
 
@@ -21,13 +31,6 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 - `@kit/mcp/hosted` type-checks again in a Worker without the DOM library: consent locale
   selection uses the request-only display preferences entry, and the package check now runs
   without DOM declarations (go-silex/unkillable-kit#826).
-
-### Tooling
-
-- `bun run gallery` writes a local, read-only page previewing Kit surfaces and opted-in App
-  surfaces in each mode, locale and visual context, without a server, session or credential.
-  Starter APIs keep the maintenance identity in `src/maintenance/identity.ts`
-  (go-silex/unkillable-kit#804).
 
 ## unkillable-kit/v0.37.0 — 2026-12-16
 
