@@ -6,6 +6,7 @@ import {
   type OAuthHelpers,
 } from '@cloudflare/workers-oauth-provider'
 import type { AttestedMcpIdentity, McpIdentityPort } from '../identity'
+import { localAuthorizationPage } from './authorization-page'
 import { clearConsentCookie, consentResponse, putConsent, readConsent, sameToken } from './consent'
 import type { ConsentPolicy, HostedMcpEnv } from './env'
 import { waitForGrantWriteWindow } from './grant-write-window'
@@ -87,11 +88,17 @@ async function handleConsentPost(
 ): Promise<Response> {
   const consent = await readConsent(env.OAUTH_KV, request)
   if (!consent) {
-    return new Response('Invalid or expired consent', { status: 401 })
+    return (
+      localAuthorizationPage(request, 'expiredConsent', deps.consentPresentation) ??
+      new Response('Invalid or expired consent', { status: 401 })
+    )
   }
   const form = await request.formData().catch(() => null)
   if (!(form && sameToken(String(form.get('csrf') ?? ''), consent.csrf))) {
-    return new Response('Invalid consent CSRF', { status: 400 })
+    return (
+      localAuthorizationPage(request, 'invalidConsent', deps.consentPresentation) ??
+      new Response('Invalid consent CSRF', { status: 400 })
+    )
   }
   const refused = await deps.accountAdmission(
     consent.identity.userId,
@@ -162,12 +169,17 @@ async function completesWithoutPage(
 async function parseRequest(
   env: AuthorizeEnv,
   request: Request,
+  presentation: ResolvedConsentPresentation | undefined,
 ): Promise<AuthRequest | AuthorizationError | Response> {
   try {
     return await env.OAUTH_PROVIDER.parseAuthRequest(request)
   } catch (error) {
     if (error instanceof AuthorizationError) {
-      return error.redirectUri ? error : authorizationErrorResponse(error)
+      if (error.redirectUri) return error
+      return (
+        localAuthorizationPage(request, 'invalidRequest', presentation) ??
+        authorizationErrorResponse(error)
+      )
     }
     if (error instanceof CimdFetchError) {
       return new Response('Client metadata document unavailable', { status: 400 })
@@ -185,7 +197,7 @@ export async function handleAuthorize(
   if (request.method !== 'GET') {
     return new Response('Method not allowed', { status: 405, headers: { allow: 'GET, POST' } })
   }
-  const parsed = await parseRequest(env, request)
+  const parsed = await parseRequest(env, request, deps.consentPresentation)
   if (parsed instanceof Response) return parsed
   const resolved = await deps.identityPort.resolve({ request, apiBaseUrl: deps.apiBaseUrl })
   if (resolved instanceof Response) return resolved

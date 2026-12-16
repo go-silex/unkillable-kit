@@ -4,10 +4,11 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
-### Example App
+### MCP
 
-- The web gallery demonstrates Home and Work compositions from a local Skin, with a
-  partial-skin fallback and a native comparison (go-silex/unkillable-kit#799).
+- Browser authorization errors for invalid requests and expired or invalid consent show the
+  same Visual Identity as consent and explain how to start again in the MCP client.
+  OAuth redirects and non-HTML responses are unchanged (go-silex/unkillable-kit#803).
 
 ## unkillable-kit/v0.37.0 — 2026-12-16
 
