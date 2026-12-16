@@ -1,6 +1,6 @@
-import { escapeHtml } from '../escape-html'
 import { assertSafeTokenHref, type TokenHrefPolicy } from '../safe-token-href'
-import { type EmailTemplateOptions, getTemplateCopy, templateValue } from './copy'
+import { getTemplateCopy, templateValue } from './copy'
+import { type EmailTemplateOptions, renderTransactionalEmail } from './presentation'
 
 export function buildMagicLinkEmailText(
   props: { to: string; magicUrl: string; expiresHint?: string } & TokenHrefPolicy &
@@ -11,10 +11,10 @@ export function buildMagicLinkEmailText(
   const href = assertSafeTokenHref(props.magicUrl, props)
   const intro = c.magicIntro(product)
   const expiry = c.expiresIn(templateValue(props.expiresHint ?? c.fiveMinutes))
-  return {
-    to: props.to,
+  return renderTransactionalEmail(props, {
     subject: c.magicSubject(product),
-    text: [intro, c.magicLink(href), expiry, c.ignoreRequest].join('\n'),
-    html: `<p>${escapeHtml(intro)}</p><p><a href="${escapeHtml(href)}">${escapeHtml(c.magicAction)}</a></p><p>${escapeHtml(expiry)}</p><p>${escapeHtml(c.ignoreRequest)}</p>`,
-  }
+    before: [intro],
+    action: { href, label: c.magicAction, text: c.magicLink(href) },
+    after: [expiry, c.ignoreRequest],
+  })
 }

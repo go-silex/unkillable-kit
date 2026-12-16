@@ -12,5 +12,6 @@ export async function emailTemplateOptions(email: string) {
   return {
     productName: emailConfig.productName,
     locale: await resolveRecipientEmailLocale(emailConfig, email),
+    ...(emailConfig.presentation === undefined ? {} : { presentation: emailConfig.presentation }),
   }
 }

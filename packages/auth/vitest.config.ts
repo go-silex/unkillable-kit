@@ -10,9 +10,7 @@ const rootDir = path.dirname(fileURLToPath(import.meta.url))
 export default defineConfig({
   plugins: [react()],
   resolve: {
-    alias: {
-      '@kit/ui': path.resolve(rootDir, '../ui/src/index.ts'),
-    },
+    alias: [{ find: /^@kit\/ui$/, replacement: path.resolve(rootDir, '../ui/src/index.ts') }],
   },
   test: {
     maxWorkers: ciMaxWorkers,

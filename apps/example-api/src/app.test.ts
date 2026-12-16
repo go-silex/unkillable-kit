@@ -7,6 +7,7 @@ import { eq } from 'drizzle-orm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createApp } from './app'
 import { schema } from './db/schema'
+import { Health } from './index'
 import { useSecureCookie } from './lib/session-env'
 import { DEMO_EMAIL, DEMO_EMAIL_B, DEMO_PASSWORD } from './services/auth'
 import {
@@ -45,6 +46,17 @@ async function businessLoginAs(env: ApiEnv, email: string) {
 }
 
 describe('createApp shipped entry — health & errors', () => {
+  it('keeps demo credentials and application routes out of the named Health entrypoint', async () => {
+    const health = new Health({} as ExecutionContext, { ENVIRONMENT: 'development' })
+    const probe = health.fetch(new Request('https://probe.test/health'))
+    expect(await probe.json()).toStrictEqual({
+      ok: true,
+      service: 'example-api',
+      environment: 'development',
+    })
+    expect(health.fetch(new Request('https://probe.test/api/me')).status).toBe(404)
+  })
+
   it('GET /health returns 200 with requestId', async () => {
     const app = createApp()
     const env = createMemoryEnv()

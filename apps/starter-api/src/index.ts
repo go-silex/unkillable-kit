@@ -1,20 +1,15 @@
-import { purgeExpiredRateLimits } from '@kit/auth/repos/rate-limit'
-import { createSiteFetch } from '@kit/core'
-import { createDb } from '@kit/db'
-import { createApp } from './app'
-import { type Env, schema } from './platform/types'
+import { WorkerEntrypoint } from 'cloudflare:workers'
+import { privateHealthResponse } from '@kit/health'
+import { name } from '../package.json'
+import type { Env } from './platform/types'
 
-const app = createApp()
+export { default } from './worker'
 
-export default {
-  fetch: createSiteFetch<Env & { ASSETS?: Fetcher }, ExecutionContext>({
-    api: (request, env, ctx) => app.fetch(request, env, ctx),
-    assets: (env) => env.ASSETS,
-  }),
+// create-product names the package after the generated API.
+const service = name.slice(name.lastIndexOf('/') + 1)
 
-  // Hourly `[triggers]` Cron: retention of the rate-limit rows the Better Auth throttle writes
-  // (docs/kit/auth-abuse-response.md § Residual risks, Retention).
-  async scheduled(_controller: ScheduledController, env: Env) {
-    await purgeExpiredRateLimits(createDb(env.DB, schema))
-  },
+export class Health extends WorkerEntrypoint<Pick<Env, 'ENVIRONMENT'>> {
+  fetch(request: Request) {
+    return privateHealthResponse(request, service, this.env.ENVIRONMENT)
+  }
 }

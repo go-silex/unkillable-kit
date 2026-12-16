@@ -1,10 +1,18 @@
+import { WorkerEntrypoint } from 'cloudflare:workers'
 import { purgeExpiredRateLimits } from '@kit/auth/repos/rate-limit'
 import { createDb } from '@kit/db'
+import { privateHealthResponse } from '@kit/health'
 import { createApp } from './app'
 import { schema } from './db/schema'
 import type { Env } from './env'
 import { consumeQueueMessage, handleScheduledTick } from './jobs/demo-handler'
 import { runNotificationMaintenance } from './notifications-delivery/maintenance'
+
+export class Health extends WorkerEntrypoint<Pick<Env, 'ENVIRONMENT'>> {
+  fetch(request: Request) {
+    return privateHealthResponse(request, 'example-api', this.env.ENVIRONMENT)
+  }
+}
 
 const app = createApp()
 

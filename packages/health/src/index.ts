@@ -93,3 +93,36 @@ export function readinessResponse(result: ReadinessResult): Response {
     },
   )
 }
+
+export function privateHealthResponse(
+  request: Request,
+  service: string,
+  environment: string | undefined,
+): Response {
+  const url = new URL(request.url)
+  const headers = { 'Cache-Control': 'no-store' }
+  if (
+    request.method !== 'GET' ||
+    url.pathname !== '/health' ||
+    url.href.includes('?') ||
+    url.href.includes('#') ||
+    request.body !== null ||
+    request.headers.has('Upgrade')
+  ) {
+    return new Response(null, { status: 404, headers })
+  }
+
+  if (
+    typeof service !== 'string' ||
+    service.length === 0 ||
+    service.trim() !== service ||
+    (environment !== 'development' &&
+      environment !== 'test' &&
+      environment !== 'staging' &&
+      environment !== 'production')
+  ) {
+    return Response.json({ ok: false }, { status: 503, headers })
+  }
+
+  return Response.json({ ok: true, service, environment }, { status: 200, headers })
+}

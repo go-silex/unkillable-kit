@@ -19,8 +19,17 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 - **Product action:** Keep inherited Kit files and code-scanning checks unchanged, report inherited
   alerts privately to the Kit maintainers, and verify the upstream fix after upgrading.
 
+### Email
+
+- Transactional authentication, address proof, welcome and invitation messages share a
+  neutral layout. Products can apply one Visual Identity to the default templates without
+  replacing localized copy or existing renderers (go-silex/unkillable-kit#795).
+
 ### Example App
 
+- The Example API and API starter expose a named `Health` entrypoint for private, uncached
+  Worker-to-Worker liveness. Existing public health and Deploy verify contracts are unchanged.
+  Adoption and environment-specific bindings: [private Worker liveness](apps/starter-api/README.md#private-liveness).
 - The command palette reuses downloaded notes while it stays open. Reopening it or changing
   notes refreshes the results on the next search (go-silex/unkillable-kit#768).
 
@@ -40,6 +49,9 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 - Standalone renderers can resolve a typed visual identity and generate CSS through
   `@kit/ui/visual-identity` without importing React. Existing UI styles keep their neutral
   palettes and font choices (go-silex/unkillable-kit#791).
+- Build callers can opt into a [pinned local Skin](scripts/kit/skin/README.md), inspect missing
+  bindings before publishing, and remove the Skin to restore neutral presentation
+  (go-silex/unkillable-kit#793).
 - Web Apps use a supported browser language when there is no valid saved locale.
   Standalone documents can resolve the same display choices without sign-in, with
   optional HTTPS cookie sharing on the App host (go-silex/unkillable-kit#796).
