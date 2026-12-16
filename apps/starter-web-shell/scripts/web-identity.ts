@@ -1,8 +1,8 @@
 import { resolve } from 'node:path'
 import type { ResolvedVisualIdentity } from '@kit/ui/visual-identity'
 import { build, type Plugin, runnerImport } from 'vite'
-import { identity, identityAssetUrl } from './identity'
-import type * as Projection from './projection'
+import { identity, identityAssetUrl } from '../src/identity/identity.ts'
+import type * as Projection from './identity-projection'
 
 const bootFile = 'theme-boot.js'
 
@@ -57,7 +57,7 @@ export function webIdentity(): Plugin {
       root = config.root
       base = config.base
       const { module } = await runnerImport<typeof Projection>(
-        resolve(root, 'src/identity/projection.ts'),
+        resolve(root, 'scripts/identity-projection.ts'),
         { root },
       )
       const { name, storageKeys: _storageKeys, ...layer } = identity
