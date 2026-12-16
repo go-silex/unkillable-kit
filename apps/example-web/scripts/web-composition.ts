@@ -21,7 +21,8 @@ export function webComposition(): Plugin {
       stylesheet = resolve(root, 'src/components/design-system/composition.css')
       composition = loadCompositionSkins(
         module.visualIdentityCss,
-        process.env.EXAMPLE_WEB_SKIN === 'none'
+        // A public build selector; the Vite task forwards it and hashes it in Turbo.
+        process.env.VITE_EXAMPLE_WEB_SKIN === 'none'
           ? undefined
           : resolve(root, 'scripts/composition-skin/manifest.json'),
       )

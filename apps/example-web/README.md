@@ -34,12 +34,12 @@ Choose **Partial skin** to see which layout slots fall back to native themed pri
 
 The pinned source in `scripts/composition-skin/` is data. The App maps its binding IDs to
 its own styles and passes the selected Visual Context to Kit primitives, including portalled
-popups. Restart development or build with `EXAMPLE_WEB_SKIN=none` to omit the Skin copy and
-serve only Native. This does not read the manifest or change the specimen's actions.
+popups. Restart development or build with `VITE_EXAMPLE_WEB_SKIN=none` to omit the Skin
+copy and serve only Native. This does not read the manifest or change the specimen's actions.
 
 Focused Chromium proof: run root `test:e2e:ci` with `E2E_COMPOSITION_ONLY=1`; optionally
 set `E2E_COMPOSITION_SCREENSHOTS` to a directory for comparison captures. Repeat with
-`EXAMPLE_WEB_SKIN=none` to exercise the build without the Skin.
+`VITE_EXAMPLE_WEB_SKIN=none` to exercise the build without the Skin.
 
 ## Local development
 

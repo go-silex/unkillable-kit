@@ -186,7 +186,7 @@ async function compareFallback(section: Locator, directory?: string) {
 }
 
 export async function compositionJourney(page: Page) {
-  const noSkin = process.env.EXAMPLE_WEB_SKIN === 'none'
+  const noSkin = process.env.VITE_EXAMPLE_WEB_SKIN === 'none'
   const directory = process.env.E2E_COMPOSITION_SCREENSHOTS
   if (directory) await mkdir(directory, { recursive: true })
   const section = page.locator('#composition')
