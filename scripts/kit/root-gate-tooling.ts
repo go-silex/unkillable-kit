@@ -57,6 +57,8 @@ export const toolingSeconds: ReadonlyMap<string, number> = new Map([
   ['test:falsify', 2],
   ['test:knip-config', 5],
   ['test:tooling-selector', 11],
+  // Local median of five passing runs: 0.06 s, rounded up to the 1 s minimum.
+  ['test:design-document', 1],
   ['test:extract-dry-run', 18],
   ['test:deploy-verify', 1],
   ['test:production-alerts', 1],
