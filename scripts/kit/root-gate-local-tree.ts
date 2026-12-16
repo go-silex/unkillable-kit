@@ -15,6 +15,12 @@ export function exceptionsFile(root: string, head: string): string {
   const path = zones.exceptions_file
   if (path !== 'config/product/zero-edit-exceptions.json')
     throw new Error('invalid exceptions file')
+  const entry = git(root, 'ls-tree', '-z', head, '--', path)
+  if (!entry) return path
+  if (
+    !/^100(?:644|755) blob [0-9a-f]{40}\tconfig\/product\/zero-edit-exceptions\.json\0$/.test(entry)
+  )
+    throw new Error('invalid exceptions file entry')
   const data = JSON.parse(git(root, 'show', `${head}:${path}`))
   if (data.version !== 1 || !Array.isArray(data.exceptions) || data.exceptions.length)
     throw new Error('zero-edit exceptions present or invalid')

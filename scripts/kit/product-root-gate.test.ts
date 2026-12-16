@@ -647,8 +647,37 @@ const localRoot = mkdtempSync(join(tmpdir(), 'product-local-gate-'))
 try {
   const { workspace, source, put, json, commit, bun, gate, git, env } = setup(localRoot)
   delete env.GITHUB_ACTIONS
+  git('remote', 'add', 'origin', 'https://github.com/go-silex/unkillable-kit.git')
+  env.COVERAGE_LIST_KIT = '1'
+  const kitWorkspaces = checked(bun('run', 'scripts/kit/test-coverage.ts')).split('\n')
+  delete env.COVERAGE_LIST_KIT
+  for (const path of kitWorkspaces) {
+    source(path, 'export const value: number = 1\n')
+    linkModules(join(repo, 'packages/core/node_modules'), join(localRoot, path, 'node_modules'))
+    put(
+      `${path}/vitest.config.mts`,
+      `import { makeCoverage } from '../../packages/config/vitest-coverage.mts'
+export default { test: { maxWorkers: 1, coverage: makeCoverage('${path.replace('/', '-')}', { lines: 100 }) } }
+`,
+    )
+    put(
+      `${path}/src/value.test.ts`,
+      `import { expect, test } from 'vitest'
+import { value } from './value'
+test('value', () => expect(value).toBe(1))
+`,
+    )
+  }
   checked(bun('install', '--lockfile-only', '--offline'))
   const kit = commit('Kit baseline')
+  const kitUpdate = Buffer.from(
+    `refs/heads/feature ${kit} refs/heads/feature ${'0'.repeat(40)}`,
+  ).toString('base64')
+  const kitResult = checked(gate('--local-pre-push', 'origin', kitUpdate))
+  assert.match(kitResult, /local pre-push coverage: full bar \(Kit mode\)/)
+  assert.match(kitResult, /coverage: example-api \(apps\/example-api\)/)
+  assert.match(kitResult, /coverage: core \(packages\/core\)/)
+  git('remote', 'set-url', 'origin', 'https://github.com/example/product.git')
   json('config/product/inheritance.json', { upstreamCommit: kit })
   json('config/product/zero-edit-exceptions.json', { version: 1, exceptions: [] })
   put('config/product/coverage-order.txt', `lower ${app}\n`)

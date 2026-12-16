@@ -1,4 +1,6 @@
 import { execFileSync, spawnSync } from 'node:child_process'
+import { lstatSync } from 'node:fs'
+import { join } from 'node:path'
 import { committedPaths, keepsFullSelection, productOwnedPath } from './root-gate-ci-context'
 import { kitAppPrefixes } from './root-gate-enrollment'
 import { exceptionsFile, headProductApps } from './root-gate-local-tree'
@@ -23,19 +25,51 @@ function ancestor(root: string, base: string, head: string): boolean {
   return result.status === 0
 }
 function mergeBase(root: string, base: string, head: string): string {
-  return git(root, 'merge-base', base, head).trim()
+  const result = spawnSync('git', ['--no-replace-objects', 'merge-base', '--all', base, head], {
+    cwd: root,
+    encoding: 'utf8',
+  })
+  if (result.status !== 0 && result.status !== 1) throw new Error('cannot compute merge base')
+  const bases = result.stdout.trim().split('\n').filter(Boolean)
+  if (bases.length !== 1) throw new Error('ambiguous merge base')
+  return bases[0]
+}
+function trackingRef(root: string, ref: string): string | undefined {
+  const result = spawnSync('git', ['--no-replace-objects', 'show-ref', '--verify', '--hash', ref], {
+    cwd: root,
+    encoding: 'utf8',
+  })
+  if (result.status !== 0) return undefined
+  const sha = result.stdout.trim()
+  if (!/^[0-9a-f]{40}$/.test(sha) || git(root, 'cat-file', '-t', sha).trim() !== 'commit')
+    throw new Error(`invalid tracking ref ${ref}`)
+  return sha
+}
+function absentStaging(root: string, remote: string, ref: string): boolean {
+  const result = spawnSync(
+    'git',
+    ['--no-replace-objects', 'for-each-ref', '--format=%(objectname)', ref],
+    { cwd: root, encoding: 'utf8' },
+  )
+  if (result.status !== 0 || result.stdout || result.stderr) return false
+  const common = git(root, 'rev-parse', '--path-format=absolute', '--git-common-dir').trim()
+  try {
+    lstatSync(join(common, 'refs', 'remotes', remote, 'staging'))
+    return false
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return true
+    return false
+  }
 }
 function localBases(root: string, remote: string, head: string): string[] {
-  const main = commit(root, `refs/remotes/${remote}/main`)
+  const main = trackingRef(root, `refs/remotes/${remote}/main`)
+  if (!main) throw new Error('unreadable main tracking ref')
   const stagingRef = `refs/remotes/${remote}/staging`
-  const found = spawnSync(
-    'git',
-    ['--no-replace-objects', 'show-ref', '--verify', '--quiet', stagingRef],
-    { cwd: root, stdio: 'ignore' },
-  )
-  if (found.status === 1) return [mergeBase(root, main, head)]
-  if (found.status !== 0) throw new Error('cannot inspect staging ref')
-  const staging = commit(root, stagingRef)
+  const staging = trackingRef(root, stagingRef)
+  if (!staging) {
+    if (!absentStaging(root, remote, stagingRef)) throw new Error('unreadable staging tracking ref')
+    return [mergeBase(root, main, head)]
+  }
   const mainBase = mergeBase(root, main, head)
   const stagingBase = mergeBase(root, staging, head)
   if (
@@ -115,6 +149,16 @@ export function localCoverageSelection(
     if (!apps.length) return 'no Product Apps'
     if (git(root, 'rev-parse', '--is-shallow-repository').trim() !== 'false')
       return 'shallow repository'
+    for (const args of [
+      ['config', '--get-all', 'extensions.partialClone'],
+      ['config', '--get-regexp', '^remote\\..*\\.promisor$'],
+    ]) {
+      const result = spawnSync('git', ['--no-replace-objects', ...args], {
+        cwd: root,
+        stdio: 'ignore',
+      })
+      if (result.status !== 1) return 'partial clone repository'
+    }
     if (git(root, 'for-each-ref', 'refs/replace/')) return 'local replace refs present'
     if (git(root, 'status', '--porcelain=v1', '-z', '--untracked-files=all'))
       return 'dirty or untracked working tree'

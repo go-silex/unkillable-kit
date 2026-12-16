@@ -49,6 +49,22 @@ try {
   assert.match(select()!, /dirty or untracked/)
   const product = commit('product')
   assert.equal(select(), undefined)
+  git('update-ref', 'refs/heads/refs/remotes/origin/main', base)
+  git('update-ref', '-d', 'refs/remotes/origin/main')
+  assert.match(select()!, /unreadable main tracking ref/)
+  git('update-ref', 'refs/remotes/origin/main', base)
+  git('update-ref', '-d', 'refs/heads/refs/remotes/origin/main')
+  put('.git/refs/remotes/origin/staging', 'broken ref\n')
+  assert.match(select()!, /unreadable staging tracking ref/)
+  rmSync(join(root, '.git/refs/remotes/origin/staging'))
+  for (const [key, value] of [
+    ['extensions.partialClone', 'origin'],
+    ['remote.origin.promisor', 'true'],
+  ]) {
+    git('config', key, value)
+    assert.match(select()!, /partial clone repository/)
+    git('config', '--unset', key)
+  }
   put('docs/product/notes.md', 'Product notes')
   commit('Product documentation')
   assert.equal(select(), undefined)
@@ -115,6 +131,29 @@ try {
   symlinkSync('source.ts', join(root, 'apps/product/link'))
   commit('symlink')
   assert.match(select()!, /symlink/)
+
+  git('switch', '-qc', 'no-exceptions', stagingHead)
+  rmSync(join(root, 'config/product/zero-edit-exceptions.json'))
+  const noExceptions = commit('No exceptions file')
+  git('update-ref', 'refs/remotes/origin/main', noExceptions)
+  git('update-ref', '-d', 'refs/remotes/origin/staging')
+  put('apps/product/another.ts', 'another')
+  commit('Product edit without exceptions file')
+  assert.equal(select(), undefined)
+
+  const tree = git('rev-parse', `${product}^{tree}`)
+  const first = git('commit-tree', tree, '-p', product, '-m', 'first')
+  const second = git('commit-tree', tree, '-p', product, '-m', 'second')
+  const left = git('commit-tree', tree, '-p', first, '-p', second, '-m', 'left merge')
+  const right = git('commit-tree', tree, '-p', second, '-p', first, '-m', 'right merge')
+  git('switch', '-qc', 'criss-cross', right)
+  git('update-ref', 'refs/remotes/origin/main', left)
+  assert.match(select()!, /ambiguous merge base/)
+  git('update-ref', 'refs/remotes/origin/main', product)
+  git('update-ref', 'refs/remotes/origin/staging', left)
+  assert.match(select()!, /ambiguous merge base/)
+  git('update-ref', '-d', 'refs/remotes/origin/staging')
+  assert.match(select(record('refs/heads/feature', left))!, /ambiguous merge base/)
   console.log('root-gate-local-selection: OK')
 } finally {
   rmSync(root, { recursive: true, force: true })

@@ -177,12 +177,13 @@ Apps, it selects all those Apps for coverage only if all of the following hold; 
 the full bar and logs why:
 
 1. The checkout is clean, including no untracked files or assume-unchanged or skip-worktree
-   entries; it is not shallow, has no replace refs or index symlinks, and its enrolled Product
+   entries; it is neither shallow nor partial, has no replace refs or index symlinks, and its enrolled Product
    Apps match those committed at `HEAD`.
 2. Each update pushes `HEAD` to a valid branch other than `main` or `staging`; deletions and
    non-branch updates are refused for narrowing.
 3. Local `refs/remotes/<remote>/main` exists. Normally compare the merge-base of `main` and
-   `HEAD`; when `staging` exists, also compare its merge-base. If `main` is an ancestor of
+   `HEAD`; when `staging` exists, also compare its merge-base. Every merge-base must be unique.
+   If `main` is an ancestor of
    `staging` and the `main` merge-base is a strict ancestor of the `staging` merge-base,
    compare only the `staging` merge-base. For every non-zero remote old SHA, require its
    commit locally and compare both the old commit and its merge-base with `HEAD`.
