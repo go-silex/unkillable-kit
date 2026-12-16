@@ -4,6 +4,8 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+## unkillable-kit/v0.37.1 — 2026-12-16
+
 ### Example App
 
 - The web gallery demonstrates Home and Work compositions from a local Skin, with a
