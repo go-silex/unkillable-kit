@@ -436,6 +436,7 @@ try {
     )
     mput('config/product/zero-edit-exceptions.json', JSON.stringify({ version: 1, exceptions: [] }))
     mput('config/product/inheritance.json', JSON.stringify({ upstreamCommit: 'a'.repeat(40) }))
+    mput('package.json', JSON.stringify({ workspaces: ['apps/*'] }))
     mput('apps/product-shared/package.json', JSON.stringify({ name: '@p/shared' }))
     mput(
       'apps/product-api/package.json',
@@ -451,7 +452,7 @@ try {
       'apps/product-web/package.json',
       JSON.stringify({
         name: '@p/web',
-        dependencies: { 'shared-alias': 'workspace:@p/shared@*' },
+        dependencies: { 'shared-alias': 'workspace:../product-shared' },
       }),
     )
     mput(
@@ -490,7 +491,7 @@ try {
       workspaces: ['apps/product-api', 'apps/product-leaf', 'apps/product-bridge'],
     })
 
-    // 3. Shared edit pulls ALL 5 apps via workspace:* + workspace:@pkg@* + transitive file:/npm:, preserving caller order
+    // A Shared edit pulls direct workspace name and path dependents, then their consumers.
     mgit('switch', '-qc', 'shared-only', mbase)
     mput('apps/product-shared/src/index.ts', 'export const v = 2\n')
     const sharedHead = mcommit('shared edit')
@@ -622,6 +623,38 @@ try {
     if (overrideResult.kind === 'product') {
       assert.deepEqual(overrideResult.workspaces, mapps)
       assert.match(overrideResult.fallbackReason ?? '', /root overrides references Product App/)
+    }
+
+    for (const [label, rootManifest, expected] of [
+      [
+        'indirect',
+        {
+          dependencies: { 'shared-ref': 'workspace:@p/shared@*' },
+          overrides: { 'shared-alias': '$shared-ref' },
+        },
+        'root overrides references Product App',
+      ],
+      [
+        'unrelated',
+        {
+          dependencies: { 'external-ref': '^1.0.0' },
+          overrides: { 'external-alias': '$external-ref' },
+        },
+        undefined,
+      ],
+      ['unreadable', { description: 'x'.repeat(1024 * 1024) }, 'unreadable root package.json'],
+    ] as const) {
+      mgit('switch', '-qc', `root-${label}`, mbase)
+      mput('package.json', JSON.stringify({ workspaces: ['apps/*'], ...rootManifest }))
+      mgit('update-ref', 'refs/remotes/origin/main', mcommit(`${label} root manifest`))
+      mput('apps/product-web/src/index.ts', 'export const v = 6\n')
+      const result = mselect(zeros, mcommit(`web edit under ${label} manifest`))
+      assert.deepEqual(
+        result,
+        expected
+          ? { kind: 'product', workspaces: mapps, fallbackReason: expected }
+          : { kind: 'product', workspaces: ['apps/product-web'] },
+      )
     }
   } finally {
     rmSync(multiRoot, { recursive: true, force: true })

@@ -38,7 +38,8 @@ function extractPathTarget(spec: string): string | undefined {
   for (const proto of PATH_PROTOCOLS) {
     if (spec.startsWith(proto)) return spec.slice(proto.length)
   }
-  return spec.startsWith('./') || spec.startsWith('../') ? spec : undefined
+  const target = spec.startsWith('workspace:') ? spec.slice('workspace:'.length) : spec
+  return /^(?:\.{1,2}\/|\/)/.test(target) ? target : undefined
 }
 
 function resolveRelApp(

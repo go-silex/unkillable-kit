@@ -18,11 +18,12 @@ export type AppManifest = {
 export type Result<T> = { ok: true; value: T } | { ok: false; reason: string }
 
 function gitBlob(root: string, revision: string, path: string): string {
-  return execFileSync('git', ['--no-replace-objects', 'cat-file', 'blob', `${revision}:${path}`], {
-    cwd: root,
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'pipe'],
-  })
+  const blob = execFileSync(
+    'git',
+    ['--no-replace-objects', 'cat-file', 'blob', `${revision}:${path}`],
+    { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] },
+  )
+  return new TextDecoder('utf-8', { fatal: true }).decode(blob)
 }
 
 function isObjectRecord(value: unknown): value is Record<string, unknown> {
@@ -140,6 +141,29 @@ export function loadAppManifests(
   return { ok: true, value: { manifests, byName } }
 }
 
+function checkOverrideReferences(
+  tokens: string[],
+  rootManifest: Record<string, unknown>,
+  label: string,
+  matches: (token: string) => boolean,
+): string | undefined {
+  if (tokens.some(matches)) return `${label} references Product App`
+  const references = tokens.filter((token) => token.startsWith('$'))
+  if (!references.length) return undefined
+
+  const deps = parseDeps('root', rootManifest)
+  if (!deps.ok) return deps.reason
+  for (const token of references) {
+    const name = token.slice(1)
+    const specs = deps.value.filter(([dep]) => dep === name)
+    if (!specs.length) return `unresolved reference in ${label}: ${token}`
+    if (specs.some(([, spec]) => matches(spec))) return `${label} references Product App`
+    if (specs.some(([, spec]) => spec !== specs[0][1]))
+      return `ambiguous reference in ${label}: ${token}`
+  }
+  return undefined
+}
+
 export function checkRootOverrides(
   root: string,
   head: string,
@@ -149,17 +173,19 @@ export function checkRootOverrides(
   try {
     raw = gitBlob(root, head, 'package.json')
   } catch {
-    return undefined
+    return 'unreadable root package.json'
   }
   const json = parseJsonRecord(raw, 'root package.json')
   if (!json.ok) return json.reason
   for (const key of OVERRIDE_SECTIONS) {
     const section = json.value[key]
     if (section === undefined) continue
+    const label = `root ${key}`
     const tokens: string[] = []
-    const err = collectOverrideTokens(section, tokens, `root ${key}`)
+    const err =
+      collectOverrideTokens(section, tokens, label) ||
+      checkOverrideReferences(tokens, json.value, label, matches)
     if (err) return err
-    if (tokens.some(matches)) return `root ${key} references Product App`
   }
   return undefined
 }
