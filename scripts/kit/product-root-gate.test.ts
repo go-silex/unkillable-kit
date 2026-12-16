@@ -665,9 +665,9 @@ test('second fixture value', () => expect(value).toBe(2))
       )
       assert.match(
         refused.stdout,
-        new RegExp(`Lower the declared count in .* to at most ${count - 1}, one part per`),
+        new RegExp(`refused this declaration for its discovered test files \\(${count - 1}\\)`),
       )
-      assert.doesNotMatch(refused.stdout, /Raise the declared count/)
+      assert.doesNotMatch(refused.stdout, /Raise the declared count|Lower the declared count/)
       assert.equal(existsSync(boundaryRaw), false)
       assert.equal(existsSync(coverageReceipt), false)
       put(removedTests[offset].path, removedTests[offset].text)

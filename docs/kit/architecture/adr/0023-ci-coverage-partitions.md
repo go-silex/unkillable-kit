@@ -89,7 +89,7 @@ A successful part writes one blob and the exclusive-create manifest `part-<index
 The manifest holds `version`, `kind`, `workspace`, `index`, `count`, the CI identity, `vitestVersion`, `blobSha256`, `exitCode` and `complete`.
 A failed part writes no manifest and uploads nothing.
 A part that ends past 75 % of its job timeout also emits one warning annotation asking for a higher count or recalibrated weights; it changes no exit status, RAW evidence or merge.
-The count it suggests never exceeds 8 or the discovered test files. At that ceiling it asks instead for recalibrated weights or faster, shorter or split slow test files, without removing tests or weakening isolation; a part refused for declaring more parts than files asks for a lower count, or for removing the declaration when fewer than two files remain.
+The count it suggests never exceeds 8 or the discovered test files. At that ceiling it asks instead for recalibrated weights or faster, shorter or split slow test files, without removing tests or weakening isolation; a part refused for declaring more parts than files gives no repair advice and refers to the discovery error.
 
 This RAW evidence never authorizes and never enters the receipts directory.
 It is uploaded as `coverage-raw-<run>-<attempt>-<workspace__>-<index>-of-<count>`, which the join's `root-coverage-<run>-<attempt>-*` receipt pattern cannot match, and is retained for one day.

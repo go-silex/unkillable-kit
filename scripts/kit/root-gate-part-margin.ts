@@ -5,9 +5,9 @@ import { PARTITION_COUNTS } from './lib/kit-apps.ts'
  * The part job passes its first step's epoch second and the timeout it runs under; a missing or
  * malformed value, or a start after now or more than the timeout ago, cannot be this live job's,
  * so there is nothing to compare. Whole seconds; at exactly 75 % there is no warning.
- * The advice stays within the counts a declaration accepts, capped by the discovered test files
- * (go-silex/unkillable-kit#831): below the cap, a higher count; above it, a lower one or, when no
- * count fits, removing the declaration; at it, the remaining levers.
+ * The advice is capped by the counts a declaration accepts and the discovered test files
+ * (go-silex/unkillable-kit#831): below the cap, a higher count; at it, the remaining levers. A
+ * declaration discovery refused gets no repair advice; the warning refers to the discovery error.
  */
 export function partMarginWarning(
   env: Record<string, string | undefined>,
@@ -26,10 +26,8 @@ export function partMarginWarning(
   const { min, max } = PARTITION_COUNTS
   const ceiling = Math.min(max, files ?? max)
   let advice = `Raise the declared count in config/product/coverage-partitions.txt (up to ${ceiling}) or recalibrate config/product/coverage-file-weights.json.`
-  if (ceiling < min)
-    advice = `Vitest discovered fewer test files (${files}) than the minimum of ${min} parts: remove this App's line from config/product/coverage-partitions.txt to return it to unpartitioned coverage.`
-  else if (count > ceiling)
-    advice = `Lower the declared count in config/product/coverage-partitions.txt to at most ${ceiling}, one part per discovered test file.`
+  if (ceiling < min || count > ceiling)
+    advice = `Coverage refused this declaration for its discovered test files (${files}): see the discovery error.`
   else if (count === ceiling)
     advice = `The declared count already reaches ${ceiling < max ? `one part per discovered test file (${ceiling})` : `the maximum of ${max}`}: recalibrate config/product/coverage-file-weights.json, or shorten or split the slowest test files and their setup without removing tests or weakening isolation.`
   const message = `${workspace} coverage part ${index}/${count} ran ${elapsed} s since the part job's first step, over the ${threshold} s threshold (75 % of its ${timeout}-minute timeout). ${advice}`
