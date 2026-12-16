@@ -18,6 +18,7 @@
     // No `lint` task either: Biome is a single root pass (`biome check .`) and no
     // workspace declares a `lint` script.
     "test": {
+      "env": ["GITHUB_ACTIONS"],
       "dependsOn": ["^typecheck"]
     },
     "dev": {
