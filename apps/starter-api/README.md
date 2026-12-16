@@ -12,6 +12,19 @@ For a same-origin SPA and API on one Worker, see the [one Worker playbook](../..
 
 API keys require the independent `read` scope for both endpoints. The `keyScope` hook in `src/platform/auth.ts` allows only the listed route registrations; the Better Auth mount refuses API keys. Public routes do not load or use credentials. The scopes migration preserves legacy keys with `read,write,admin`; newly created keys must receive explicit scopes.
 
+## Optional maintenance mode
+
+The starter does not install a maintenance route. The separate [Worker](src/maintenance/worker.ts) can serve a 503 page even while the application is unavailable. Neither a redeploy of the application nor the end of an estimate reopens traffic.
+
+1. In a Product, copy [the template](maintenance.example.toml) to `apps/<product>-maintenance/wrangler.toml`. Point `main` at `../<product>-api/src/maintenance/worker.ts`. Give each environment its own Worker name and exact proxied hosts. Keep this Worker out of application deploys. It needs no database, application secrets or assets.
+2. Use [Workers Routes in front of Custom Domains](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/#interaction-with-routes) or a proxied origin. Do not stack two Worker Routes: `fetch` on the outer Route needs to reach the original application. Check for more specific routes, DNS aliases and cache rules. Cover every web, API and hosted MCP entrance. Set `WEB_HOST` and `HEALTH_HOST` to bare hostnames; they may be identical.
+3. On the **application**, repeat `[env.<name>.version_metadata]` with `binding = "CF_VERSION_METADATA"` for each named environment and [tag application deploys](../../docs/kit/deploy-verify.md#contract). Only the exact `GET`/`HEAD /health` on `HEALTH_HOST`, with no query delimiter or upgrade, can trigger the probe. [Cloudflare can normalize the request URL before the Route](https://developers.cloudflare.com/rules/normalization/). The Route does not forward the client URL or headers: it sends a new anonymous HTTPS probe to the configured host and `/health` path. Its response is the application's real status and uncached `versionTag` (`null` without a tag). Do not cache this URL.
+4. In the **maintenance** config, set the selected environment's `PUBLIC_NAME` and `PUBLIC_REASON` to public plain text. Explain what users cannot do and why, without internal details. Optionally set `ESTIMATED_RETURN` to an ISO date and time with `Z` or a numeric offset. The page shows local time and a countdown, then extended maintenance. Omit the estimate when unknown. Retry always navigates to `/` with GET.
+5. Check the selected config from `apps/<product>-maintenance` with `bunx wrangler deploy --env staging --dry-run`. Use the Product's authorized publishing process for this Worker only, always naming the environment. First publish with `MAINTENANCE_MODE = "off"` and verify normal traffic. Set `"on"` and republish to close. Only `"off"` or an absent mode passes traffic through; a typo stays closed.
+6. Confirm propagation on every host before starting work: HTML navigation, a static file, API and MCP must return uncached 503, and `/health` must still report the serving version. Check the other environment is unchanged. After the application deploy, verify the expected tag and continued closure. Explicitly republish the same maintenance Worker with `"off"` and verify normal responses.
+
+This only stops new HTTP requests reaching the Route. Drain in-flight requests and open streams separately. Suspend relevant Cron Triggers, Queues and Workflows, and account for service bindings, direct origins, `workers.dev`, previews, other hostnames and already cached clients. For authentication cutovers use the [fleet barrier and drain procedure](../../packages/auth/README.md#pause-and-drain-the-fleet), not this page.
+
 ## Copy / rename map
 
 | Starter value                            | Product replacement                             |

@@ -45,7 +45,9 @@ it('does not load authorization for public or unmatched requests carrying a Bear
     exact: true,
     headers: { authorization: `Bearer ${generateApiKey()}` },
   }
-  expect(await (await measure('GET /health', 0, options)).json()).toEqual({ ok: true })
+  const health = await measure('GET /health', 0, options)
+  expect(health.headers.get('cache-control')).toBe('no-store')
+  expect(await health.json()).toEqual({ ok: true, versionTag: null })
   await measure('GET /api/orgs/unknown/missing-endpoint', 0, { ...options, status: 404 })
 })
 
