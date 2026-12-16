@@ -4,13 +4,14 @@ import { join } from 'node:path'
 import {
   committedPaths,
   hasAppManifestAt,
-  keepsFullSelection,
+  hasSymlink,
+  kitUpgraded,
   productOwnedPath,
 } from './root-gate-ci-context'
 import { kitAppPrefixes } from './root-gate-enrollment'
 
 type Selection = { narrow: true } | { narrow: false; reason: string }
-type Push = { old: string }
+type Push = { old: string; destination: string }
 const zero = '0'.repeat(40)
 function git(root: string, ...args: string[]): string {
   return execFileSync('git', args, {
@@ -43,14 +44,17 @@ function pushRecords(root: string, updates: string, head: string): Push[] {
     )
       throw new Error('invalid destination ref')
     if (commit(root, localSha) !== head) throw new Error('push does not match HEAD')
-    return { old }
+    return { old, destination: remoteRef }
   })
 }
-function advertisedTrunks(root: string, remote: string): string[] {
+function advertisedTrunks(root: string, remote: string): { pushUrl: string; trunks: string[] } {
   if (!/^[A-Za-z0-9._-]+$/.test(remote)) throw new Error('invalid remote name')
+  const urls = git(root, 'remote', 'get-url', '--push', '--all', remote).trim().split('\n')
+  if (urls.length !== 1 || !urls[0]) throw new Error('ambiguous push URL')
+  const pushUrl = urls[0]
   let lines: string[]
   try {
-    lines = git(root, 'ls-remote', '--heads', remote, 'refs/heads/main', 'refs/heads/staging')
+    lines = git(root, 'ls-remote', '--heads', pushUrl, 'refs/heads/main', 'refs/heads/staging')
       .trim()
       .split('\n')
       .filter(Boolean)
@@ -71,7 +75,10 @@ function advertisedTrunks(root: string, remote: string): string[] {
       throw new Error('stale tracking refs')
     }
   }
-  return [refs.get('main')!, ...(refs.has('staging') ? [refs.get('staging')!] : [])]
+  return {
+    pushUrl,
+    trunks: [refs.get('main')!, ...(refs.has('staging') ? [refs.get('staging')!] : [])],
+  }
 }
 function ancestry(root: string, ancestor: string, descendant: string): number | null {
   return spawnSync('git', ['merge-base', '--is-ancestor', ancestor, descendant], {
@@ -79,27 +86,56 @@ function ancestry(root: string, ancestor: string, descendant: string): number | 
     stdio: 'ignore',
   }).status
 }
-function comparisonBases(root: string, remote: string, records: Push[], head: string): string[] {
-  const [main, staging] = advertisedTrunks(root, remote)
-  let trunks = [main]
-  let divergent = false
-  if (staging && main !== staging) {
-    const a = ancestry(root, main, staging)
-    const b = ancestry(root, staging, main)
-    if (a === 0 && b === 1) trunks = [staging]
-    else if (a !== 1 || b !== 0) {
-      trunks = [main, staging]
-      divergent = true
-    }
+function provesStagingPullRequests(
+  root: string,
+  pushUrl: string,
+  records: Push[],
+  staging: string,
+): boolean {
+  const match = /^(?:https:\/\/github\.com\/|git@github\.com:)([^/]+\/[^/]+?)(?:\.git)?$/.exec(
+    pushUrl,
+  )
+  if (!match) return false
+  const repository = match[1]
+  const owner = repository.split('/')[0]
+  try {
+    return records.every(({ old, destination }) => {
+      if (old === zero) return false
+      const advertised = git(root, 'ls-remote', '--heads', pushUrl, destination).trim()
+      if (advertised !== `${old}\t${destination}`) return false
+      const branch = destination.slice('refs/heads/'.length)
+      const prs = JSON.parse(
+        execFileSync(
+          'gh',
+          [
+            'api',
+            '--method',
+            'GET',
+            `repos/${repository}/pulls`,
+            '-f',
+            'state=open',
+            '-f',
+            `head=${owner}:${branch}`,
+            '-f',
+            'per_page=100',
+          ],
+          { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
+        ),
+      )
+      if (!Array.isArray(prs) || prs.length !== 1) return false
+      const pr = prs[0]
+      return (
+        pr.head?.sha === old &&
+        pr.head?.ref === branch &&
+        pr.head?.repo?.full_name === repository &&
+        pr.base?.repo?.full_name === repository &&
+        pr.base?.ref === 'staging' &&
+        pr.base?.sha === staging
+      )
+    })
+  } catch {
+    return false
   }
-  const bases = trunks.map((trunk) => git(root, 'merge-base', trunk, head).trim())
-  if (divergent) bases.push(...trunks)
-  for (const { old } of records) {
-    if (old === zero) continue
-    const oldCommit = commit(root, old)
-    bases.push(git(root, 'merge-base', oldCommit, head).trim(), oldCommit)
-  }
-  return bases
 }
 function changedPaths(root: string): string[] {
   return [
@@ -154,20 +190,44 @@ function comparePaths(
   head: string,
 ): string | undefined {
   const records = pushRecords(root, updates, head)
-  const bases = comparisonBases(root, remote, records, head)
+  const { pushUrl, trunks } = advertisedTrunks(root, remote)
   const dirty = changedPaths(root)
   const kit = kitAppPrefixes(root)
-  let nonempty = false
-  for (const base of bases) {
-    if (keepsFullSelection(root, base, head)) return 'Kit upgrade or symlink in comparison tree'
-    const paths = [...committedPaths(root, base, head), ...dirty]
-    if (paths.length) nonempty = true
-    for (const path of paths) {
+  const check = (base: string): string | undefined => {
+    if (hasSymlink(root, base) || hasSymlink(root, head)) return 'symlink in comparison tree'
+    if (kitUpgraded(root, base, head)) return 'Kit upgrade in comparison tree'
+    const committed = committedPaths(root, base, head)
+    if (!committed.length) return 'empty committed push diff'
+    for (const path of [...committed, ...dirty]) {
       const reason = pathReason(root, path, exceptions, apps, base, kit)
       if (reason) return reason
     }
   }
-  if (!nonempty) return 'empty diff'
+  const checkTrunk = (trunk: string) => {
+    if (hasSymlink(root, trunk)) return 'symlink in comparison tree'
+    return check(git(root, 'merge-base', trunk, head).trim()) ?? check(trunk)
+  }
+  const [main, staging] = trunks
+  const mainReason = checkTrunk(main)
+  const stagingReason = staging ? checkTrunk(staging) : undefined
+  if (stagingReason) return stagingReason
+  if (
+    mainReason &&
+    !(
+      mainReason !== 'empty committed push diff' &&
+      mainReason !== 'symlink in comparison tree' &&
+      staging &&
+      ancestry(root, main, staging) === 0 &&
+      provesStagingPullRequests(root, pushUrl, records, staging)
+    )
+  )
+    return mainReason
+  for (const { old } of records) {
+    if (old === zero) continue
+    const oldCommit = commit(root, old)
+    const reason = check(git(root, 'merge-base', oldCommit, head).trim()) ?? check(oldCommit)
+    if (reason) return reason
+  }
 }
 export function localCoverageSelection(
   root: string,

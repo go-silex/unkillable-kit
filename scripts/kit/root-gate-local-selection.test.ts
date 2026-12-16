@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { localCoverageSelection } from './root-gate-local-selection'
@@ -53,9 +53,18 @@ try {
   const base = head()
   advertise('main', base)
   advertise('deploy/main', base, false)
-  assert.deepEqual(select(), { narrow: false, reason: 'empty diff' })
+  assert.deepEqual(select(), { narrow: false, reason: 'empty committed push diff' })
   put('apps/product/source.ts', 'product')
+  assert.equal(select().narrow, false)
+  git('add', 'apps/product/source.ts')
+  git('commit', '-qm', 'product')
+  const product = head()
+  put('apps/product/untracked.ts', 'untracked Product file')
   assert.deepEqual(select(), { narrow: true })
+  put('packages/core/untracked.ts', 'untracked Kit file')
+  assert.equal(select().narrow, false)
+  rmSync(join(root, 'packages/core/untracked.ts'))
+  rmSync(join(root, 'apps/product/untracked.ts'))
   for (const ref of ['refs/heads/main', 'refs/heads/staging', 'refs/tags/v1'])
     assert.deepEqual(select(record(ref)), {
       narrow: false,
@@ -91,9 +100,6 @@ try {
   )
   assert.equal(select().narrow, false)
   git('checkout', '--', 'config/product/zero-edit-exceptions.json')
-  git('add', 'apps/product/source.ts')
-  git('commit', '-qm', 'product')
-  const product = head()
   assert.equal(select(record('refs/heads/feature', base)).narrow, false)
   advertise('staging', product, false)
   assert.deepEqual(select(), { narrow: false, reason: 'stale tracking refs' })
@@ -102,12 +108,83 @@ try {
   put('packages/core/kit.ts', 'Kit upgrade')
   git('add', 'packages/core/kit.ts')
   git('commit', '-qm', 'Kit upgrade on staging')
-  advertise('staging', head())
+  const staging = head()
+  advertise('staging', staging)
   put('apps/product/source.ts', 'feature')
   git('add', 'apps/product/source.ts')
   git('commit', '-qm', 'feature')
-  assert.deepEqual(select(), { narrow: true })
+  assert.equal(select().narrow, false) // first push has no proven staging PR
   assert.equal(select(record('refs/heads/feature', head(), base)).narrow, false)
+
+  // A push destination behind the fetched main must not borrow the fetch remote's proof.
+  const pushRemote = join(temp, 'push.git')
+  git('init', '-q', '--bare', pushRemote)
+  git('--git-dir', pushRemote, 'fetch', '-q', root, base)
+  git('--git-dir', pushRemote, 'update-ref', 'refs/heads/main', base)
+  advertise('main', staging)
+  git('remote', 'set-url', '--push', 'origin', pushRemote)
+  assert.deepEqual(select(), { narrow: false, reason: 'stale tracking refs' })
+  git('remote', 'set-url', '--delete', '--push', 'origin', pushRemote)
+  advertise('main', base)
+
+  // Reuse real Git for the fixture while substituting a GitHub URL and gh response.
+  advertise('feature', staging)
+  const bin = join(temp, 'bin')
+  mkdirSync(bin)
+  const realGit = execFileSync('which', ['git'], { encoding: 'utf8' }).trim()
+  writeFileSync(
+    join(bin, 'git'),
+    `#!/bin/sh
+if [ "$1" = remote ] && [ "$2" = get-url ] && [ "$FIXTURE_GITHUB" = 1 ]; then
+  echo https://github.com/acme/product.git
+  exit
+fi
+if [ "$1" = ls-remote ] && [ "$3" = https://github.com/acme/product.git ]; then
+  shift 3
+  exec "$FIXTURE_GIT" ls-remote --heads "$FIXTURE_REMOTE" "$@"
+fi
+exec "$FIXTURE_GIT" "$@"
+`,
+  )
+  writeFileSync(join(bin, 'gh'), '#!/bin/sh\nprintf "%s" "$FIXTURE_PR_JSON"\n')
+  chmodSync(join(bin, 'git'), 0o755)
+  chmodSync(join(bin, 'gh'), 0o755)
+  const previousPath = process.env.PATH
+  Object.assign(process.env, {
+    PATH: `${bin}:${previousPath}`,
+    FIXTURE_GIT: realGit,
+    FIXTURE_REMOTE: remote,
+    FIXTURE_GITHUB: '1',
+  })
+  const pr = {
+    head: { sha: staging, ref: 'feature', repo: { full_name: 'acme/product' } },
+    base: { sha: staging, ref: 'staging', repo: { full_name: 'acme/product' } },
+  }
+  const update = record('refs/heads/feature', head(), staging)
+  process.env.FIXTURE_PR_JSON = JSON.stringify([{ ...pr, base: { ...pr.base, ref: 'main' } }])
+  assert.equal(select(update).narrow, false)
+  process.env.FIXTURE_PR_JSON = JSON.stringify([pr])
+  assert.deepEqual(select(update), { narrow: true })
+  for (const bad of [
+    [],
+    [{ ...pr, head: { ...pr.head, sha: base } }],
+    [{ ...pr, head: { ...pr.head, ref: 'other' } }],
+    [{ ...pr, head: { ...pr.head, repo: { full_name: 'other/product' } } }],
+    [{ ...pr, base: { ...pr.base, repo: { full_name: 'other/product' } } }],
+    [{ ...pr, base: { ...pr.base, sha: base } }],
+  ]) {
+    process.env.FIXTURE_PR_JSON = JSON.stringify(bad)
+    assert.equal(select(update).narrow, false)
+  }
+  process.env.FIXTURE_PR_JSON = 'not JSON'
+  assert.equal(select(update).narrow, false)
+  process.env.FIXTURE_PR_JSON = JSON.stringify([pr, pr])
+  assert.equal(select(update).narrow, false)
+  process.env.PATH = previousPath
+  delete process.env.FIXTURE_GITHUB
+  delete process.env.FIXTURE_GIT
+  delete process.env.FIXTURE_REMOTE
+  delete process.env.FIXTURE_PR_JSON
   // Divergent tips, with Kit change only on main and feature based on staging.
   git('switch', '-qc', 'divergent-main', base)
   put('packages/core/other.ts', 'main Kit change')
