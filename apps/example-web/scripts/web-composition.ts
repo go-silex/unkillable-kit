@@ -1,24 +1,26 @@
 import { resolve } from 'node:path'
 import { type Plugin, runnerImport } from 'vite'
-import type * as Composition from './composition-skin/data'
+import { type BuiltComposition, loadCompositionSkins } from './composition-skin/data.ts'
+import type * as Projection from './identity-projection'
 
 const moduleId = 'virtual:composition-skins'
 const resolvedId = `\0${moduleId}`
 
 export function webComposition(): Plugin {
   let stylesheet: string
-  let composition: Composition.BuiltComposition
+  let composition: BuiltComposition
 
   return {
     name: 'web-composition',
     enforce: 'pre',
     async configResolved({ root }) {
-      const { module } = await runnerImport<typeof Composition>(
-        resolve(root, 'scripts/composition-skin/data.ts'),
+      const { module } = await runnerImport<typeof Projection>(
+        resolve(root, 'scripts/identity-projection.ts'),
         { root },
       )
       stylesheet = resolve(root, 'src/components/design-system/composition.css')
-      composition = module.loadCompositionSkins(
+      composition = loadCompositionSkins(
+        module.visualIdentityCss,
         process.env.EXAMPLE_WEB_SKIN === 'none'
           ? undefined
           : resolve(root, 'scripts/composition-skin/manifest.json'),

@@ -1,4 +1,4 @@
-import { visualIdentityCss } from '@kit/ui/visual-identity'
+import type { ResolvedVisualIdentity } from '@kit/ui/visual-identity'
 import * as z from 'zod'
 import {
   type LocalSkinAdapter,
@@ -41,7 +41,10 @@ function adapter(recipe: 'full' | 'partial'): LocalSkinAdapter {
 
 export type BuiltComposition = { skins: CompositionSkins; css: string }
 
-export function loadCompositionSkins(manifestPath?: string): BuiltComposition {
+export function loadCompositionSkins(
+  visualIdentityCss: (identity: ResolvedVisualIdentity) => string,
+  manifestPath?: string,
+): BuiltComposition {
   const styles: string[] = []
   function choice(recipe: 'native' | 'full' | 'partial') {
     const installed = recipe !== 'native'
