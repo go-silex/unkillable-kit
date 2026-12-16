@@ -17,21 +17,54 @@ function git(root: string, ...args: string[]): string {
   })
 }
 
-function revisions(root: string, remote: string, updates: string): string[] {
+function ancestry(root: string, ancestor: string, descendant: string): number | null {
+  return spawnSync('git', ['merge-base', '--is-ancestor', ancestor, descendant], {
+    cwd: root,
+    stdio: 'ignore',
+  }).status
+}
+
+function pushRecords(updates: string) {
+  return updates
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => {
+      const fields = line.trim().split(/\s+/)
+      if (fields.length < 4) throw new Error('invalid push update')
+      const old = fields.at(-1)!
+      if (!/^[0-9a-f]{40}$/.test(old)) throw new Error('invalid remote old SHA')
+      return { destination: fields.at(-2), old }
+    })
+}
+
+function trunkBases(root: string, main: string, staging: string): string[] {
+  if (main === staging) return [main]
+  const mainBeforeStaging = ancestry(root, main, staging)
+  const stagingBeforeMain = ancestry(root, staging, main)
+  if (mainBeforeStaging === 0 && stagingBeforeMain === 1) return [staging]
+  if (mainBeforeStaging === 1 && stagingBeforeMain === 0) return [main]
+  return [main, staging]
+}
+
+function revisions(root: string, remote: string, updates: string, head: string): string[] {
   if (!(remote && /^[A-Za-z0-9._-]+$/.test(remote))) throw new Error('invalid remote name')
-  const refs = [`refs/remotes/${remote}/main`]
+  const main = git(root, 'rev-parse', '--verify', `refs/remotes/${remote}/main^{commit}`).trim()
+  const mainBase = git(root, 'merge-base', main, head).trim()
   const staging = `refs/remotes/${remote}/staging`
   const exists = spawnSync('git', ['show-ref', '--verify', '--quiet', staging], { cwd: root })
-  if (exists.status === 0) refs.push(staging)
-  else if (exists.status !== 1) throw new Error('cannot inspect staging ref')
-  const result = refs.map((ref) => git(root, 'rev-parse', '--verify', `${ref}^{commit}`).trim())
-  for (const line of updates.split('\n').filter(Boolean)) {
-    const fields = line.trim().split(/\s+/)
-    if (fields.length < 4) throw new Error('invalid push update')
-    const old = fields.at(-1)!
-    if (!/^[0-9a-f]{40}$/.test(old)) throw new Error('invalid remote old SHA')
-    if (old !== '0'.repeat(40))
-      result.push(git(root, 'rev-parse', '--verify', `${old}^{commit}`).trim())
+  if (exists.status !== 0 && exists.status !== 1) throw new Error('cannot inspect staging ref')
+  const records = pushRecords(updates)
+  let result = [mainBase]
+  if (
+    exists.status === 0 &&
+    !records.some(({ destination }) => destination === 'refs/heads/main')
+  ) {
+    const stagingSha = git(root, 'rev-parse', '--verify', `${staging}^{commit}`).trim()
+    const stagingBase = git(root, 'merge-base', stagingSha, head).trim()
+    result = trunkBases(root, mainBase, stagingBase)
+  }
+  for (const { old } of records) {
+    if (old !== '0'.repeat(40)) result.push(git(root, 'merge-base', old, head).trim())
   }
   return result
 }
@@ -95,8 +128,7 @@ function comparePaths(
   const dirty = changedPaths(root)
   const kit = kitAppPrefixes(root)
   let nonempty = false
-  for (const revision of revisions(root, remote, updates)) {
-    const base = git(root, 'merge-base', revision, head).trim()
+  for (const base of revisions(root, remote, updates, head)) {
     if (keepsFullSelection(root, base, head)) return 'Kit upgrade or symlink in comparison tree'
     const paths = [...committedPaths(root, base, head), ...dirty]
     if (paths.length) nonempty = true

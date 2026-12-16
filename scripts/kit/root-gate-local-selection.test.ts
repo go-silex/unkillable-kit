@@ -69,7 +69,7 @@ try {
   git('commit', '-qm', 'product')
   assert.equal(select(), undefined)
   git('update-ref', 'refs/remotes/origin/staging', git('rev-parse', 'HEAD'))
-  assert.equal(select(), undefined)
+  assert.match(select()!, /empty diff/)
   assert.ok(localCoverageSelection(root, 'missing', '', ['apps/product']))
   assert.ok(
     localCoverageSelection(
@@ -79,6 +79,45 @@ try {
       ['apps/product'],
     ),
   )
+  // A Product feature based on staging need not repeat Kit work already in staging.
+  put('packages/core/kit.ts', 'Kit upgrade')
+  git('add', 'packages/core/kit.ts')
+  git('commit', '-qm', 'Kit upgrade on staging')
+  const staging = git('rev-parse', 'HEAD')
+  git('update-ref', 'refs/remotes/origin/staging', staging)
+  put('apps/product/source.ts', 'feature')
+  git('add', 'apps/product/source.ts')
+  git('commit', '-qm', 'Product feature')
+  const feature = git('rev-parse', 'HEAD')
+  const zeros = '0'.repeat(40)
+  assert.equal(select(), undefined)
+  assert.ok(
+    localCoverageSelection(
+      root,
+      'origin',
+      `refs/heads/feature ${feature} refs/heads/main ${zeros}`,
+      ['apps/product'],
+    ),
+  )
+  assert.ok(
+    localCoverageSelection(
+      root,
+      'origin',
+      `refs/heads/feature ${feature} refs/heads/feature ${base}`,
+      ['apps/product'],
+    ),
+  )
+
+  // Merge incomparable trunk histories: both merge bases must be checked.
+  git('switch', '-qc', 'divergent-main', base)
+  put('packages/core/other.ts', 'different Kit change')
+  git('add', 'packages/core/other.ts')
+  git('commit', '-qm', 'Kit change on main')
+  const main = git('rev-parse', 'HEAD')
+  git('update-ref', 'refs/remotes/origin/main', main)
+  git('switch', '-qc', 'divergent-feature', feature)
+  git('merge', '-q', '--no-ff', '-m', 'Merge divergent main', main)
+  assert.ok(select(), 'divergent trunk merge bases retain the full bar')
   console.log('root-gate-local-selection: OK')
 } finally {
   rmSync(root, { recursive: true, force: true })
