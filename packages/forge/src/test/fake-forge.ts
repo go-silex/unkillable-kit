@@ -51,6 +51,24 @@ export function createFakeForge() {
     for (const group of groups.values()) if (!keep?.(group)) group.members.delete(subject)
   }
 
+  // Forge lists only active same-source humans of the group's affiliation.
+  function listed(group: Group) {
+    return [...group.members]
+      .filter((subject) => {
+        const member = members.get(subject)
+        return member?.status === 'active' && member.affiliation === group.record.affiliation
+      })
+      .sort()
+  }
+
+  function remove(member: ForgeDirectoryMember) {
+    const activeAdmin = (m: ForgeDirectoryMember) => m.role === 'admin' && m.status === 'active'
+    if (activeAdmin(member) && [...members.values()].filter(activeAdmin).length === 1)
+      throw new ForgeConflictError('PUT', 409, 'last_admin_protected', null)
+    member.status = 'removed'
+    dropMemberships(member.subject)
+  }
+
   const client: ForgeDirectoryClient = {
     listMembers: () => Promise.reject(new Error('unused')),
     listGroups: () => Promise.reject(new Error('unused')),
@@ -69,7 +87,7 @@ export function createFakeForge() {
       read()
       const group = groups.get(groupKey(type, id))
       if (!group) throw new ForgeNotFoundError('GET', 404, 'not_found', null)
-      yield* items(group.record.status === 'active' ? [...group.members].sort() : [])
+      yield* items(group.record.status === 'active' ? listed(group) : [])
     },
 
     async upsertMember(subject, input: ForgeMemberInput) {
@@ -77,8 +95,7 @@ export function createFakeForge() {
       const current = members.get(subject)
       if (input.status === 'removed') {
         if (!current) return { memberId: null, subject, status: 'removed', created: false }
-        current.status = 'removed'
-        dropMemberships(subject)
+        remove(current)
       } else if (current) {
         if (current.affiliation !== input.affiliation)
           dropMemberships(subject, (group) => group.record.affiliation === input.affiliation)
@@ -166,7 +183,7 @@ export function createFakeForge() {
         const group = groups.get(groupKey(record.binding.externalType, record.binding.externalId))
         yield {
           ...record,
-          memberCount: record.status === 'active' ? (group?.members.size ?? 0) : 0,
+          memberCount: record.status === 'active' && group ? listed(group).length : 0,
         }
       }
     },

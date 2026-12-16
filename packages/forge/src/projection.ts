@@ -46,6 +46,9 @@ export type ForgeMemberChange = ForgeProjectedMember & { status: 'active' | 'rem
 export type ForgeGroupChange = ForgeProjectedGroup & { status: 'active' | 'archived' }
 
 const maxSetSize = 5000
+// Forge refuses a `PUT` body over 256 KiB with `413`.
+const maxBodyBytes = 256 * 1024
+const utf8 = new TextEncoder()
 const kindPattern = /^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/
 
 const affiliation = z.enum(['internal', 'external'])
@@ -65,14 +68,16 @@ const subjectSet = z
   .array(subject)
   .transform((subjects) => [...new Set(subjects)])
   .refine((subjects) => subjects.length <= maxSetSize, `More than ${maxSetSize} subjects`)
+  .refine(
+    (subjects) => utf8.encode(JSON.stringify({ subjects })).byteLength <= maxBodyBytes,
+    'Member set larger than the 256 KiB request limit',
+  )
 
+const emailSchema = z.email()
 const memberSchema = z.strictObject({
   subject,
   name,
-  email: z
-    .email()
-    .nullish()
-    .transform((value) => value ?? null),
+  email: emailSchema.nullish().transform((value) => value ?? null),
   affiliation,
 })
 const groupSchema = z.strictObject({
@@ -120,7 +125,23 @@ function parse<S extends z.ZodType>(schema: S, value: unknown, what: string): z.
   const result = schema.safeParse(value)
   if (result.success) return result.data
   const [issue] = result.error.issues as [z.core.$ZodIssue]
-  return invalid(what, issue.path.join('.'), issue.message)
+  // An unknown key may itself be personal data, such as an object keyed by email.
+  const message = issue.code === 'unrecognized_keys' ? 'Unknown field' : issue.message
+  return invalid(what, issue.path.join('.'), message)
+}
+
+/**
+ * A name the directory API accepts, from one Forge stored through another path (such as OIDC
+ * admission): trimmed, without NUL or lone surrogates, cut to 100 code points, else `fallback`.
+ */
+export function writableName(stored: string, fallback: string): string {
+  const points = [...stored.trim()].filter((point) => validKeyString(point, 1))
+  return points.slice(0, 100).join('').trim() || fallback
+}
+
+/** A stored email the directory API accepts, else `null`: email is metadata only. */
+export function writableEmail(stored: string | null): string | null {
+  return emailSchema.safeParse(stored).success ? stored : null
 }
 
 const snapshotWhat = 'Forge directory snapshot'

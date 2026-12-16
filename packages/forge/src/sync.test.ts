@@ -226,6 +226,16 @@ describe('runForgeSyncBestEffort', () => {
     expect(() => runForgeSyncBestEffort(waitUntil, async () => {}, onError)).not.toThrow()
     expect(onError).toHaveBeenCalledWith(failure, undefined)
 
+    // An async scheduler that rejects is reported too, never left unhandled.
+    const rejected = new Error('async waitUntil')
+    const asyncOnError = vi.fn()
+    runForgeSyncBestEffort(
+      async () => Promise.reject(rejected),
+      async () => {},
+      asyncOnError,
+    )
+    await vi.waitFor(() => expect(asyncOnError).toHaveBeenCalledWith(rejected, undefined))
+
     const throwing = () => {
       throw new Error('handler')
     }

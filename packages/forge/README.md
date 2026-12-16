@@ -52,27 +52,32 @@ The client throws a `TypeError` for invalid options. It sends `Authorization` on
 ## Reconcile a directory
 
 ```ts
-import { reconcileForgeDirectory } from '@kit/forge'
+import { ForgeError, reconcileForgeDirectory } from '@kit/forge'
 
 const report = await reconcileForgeDirectory(forge, snapshot, {
   dryRun: false,
   externalTypes: ['unit'], // optional: the group types this snapshot owns
-  onError: (error, operation) => log.warn('forge sync failed', { error, operation }),
+  // `operation` carries names and emails: log its kind, never the whole object.
+  onError: (error, operation) =>
+    log.warn('forge sync failed', {
+      code: error instanceof ForgeError ? error.code : 'unexpected_error',
+      kind: operation?.kind,
+    }),
 })
 ```
 
 A snapshot lists every active member and group of the source, nothing else:
 
 - `members`: `{ subject, name, email?, affiliation }`, each subject once.
-- `groups`: `{ externalType, externalId, name, kind?, affiliation, slugHint?, members }`, each key once. `members` is a flat set of snapshot subjects of the group's affiliation; the App resolves any hierarchy first. Duplicates collapse; at most 5,000 subjects.
+- `groups`: `{ externalType, externalId, name, kind?, affiliation, slugHint?, members }`, each key once. `members` is a flat set of snapshot subjects of the group's affiliation; the App resolves any hierarchy first. Duplicates collapse; at most 5,000 subjects, and the replacement body within Forge's 256 KiB limit.
 
 The snapshot is validated before any request: an invalid one throws a `TypeError` naming the path, never the value. The run then reads every member, group and needed member set, diffs, and sends only the writes that change something, in this order:
 
 1. Create, update or reactivate members, so that member sets can name them.
 2. Create, update (name, `kind`) or reactivate groups. `slugHint` is sent only on creation.
-3. Replace the member sets that differ. A reactivated group comes back empty.
+3. Replace the member sets that differ, counting the memberships Forge drops itself when step 1 changes a member's affiliation or step 5 removes them. A reactivated group comes back empty. A set whose group write failed is not sent (`skipped`).
 4. Archive active groups absent from the snapshot. With `externalTypes`, only groups of those types; every snapshot group must use one of them.
-5. Remove active members absent from the snapshot. Pending and removed members are left alone.
+5. Remove active members absent from the snapshot. Pending and removed members are left alone. The removal keeps the stored name and email, cut or cleared when the directory API would refuse them.
 
 | Report field        | Content                                                                     |
 | ------------------- | --------------------------------------------------------------------------- |
@@ -80,7 +85,7 @@ The snapshot is validated before any request: an invalid one throws a `TypeError
 | `applied`           | The writes Forge accepted. Empty on a dry run.                              |
 | `members`, `groups` | Subjects and group keys by change: planned on a dry run, applied otherwise. |
 | `warnings`          | `409 last_admin_protected`: Forge kept the last active admin.               |
-| `errors`            | Every other failed write, with its `code`.                                  |
+| `errors`            | Every other failed or skipped write, with its `code`.                       |
 | `counts`            | Number of planned and applied writes, warnings and errors.                  |
 
 - `dryRun: true` sends no write and returns the same `planned` a real run would send.

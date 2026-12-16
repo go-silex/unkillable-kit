@@ -309,16 +309,7 @@ describe('reconcileForgeDirectory', () => {
     const forge = createFakeForge()
     forge.seedMember({ subject: 'subject-admin', role: 'admin' })
     const onError = vi.fn()
-    const lastAdmin = new ForgeConflictError(
-      'PUT /members/:subject',
-      409,
-      'last_admin_protected',
-      null,
-    )
     const outage = new ForgeTransportError('PUT /groups/:externalType/:externalId', 503, 'x', null)
-    const clearAdmin = forge.fault((write) =>
-      write.kind === 'upsertMember' && write.subject === 'subject-admin' ? lastAdmin : undefined,
-    )
     const clearOutage = forge.fault((write) =>
       write.kind === 'upsertGroup' && write.externalId === 'client-1' ? outage : undefined,
     )
@@ -326,26 +317,123 @@ describe('reconcileForgeDirectory', () => {
     const report = await reconcileForgeDirectory(forge.client, full, { onError })
 
     expect(report.warnings).toEqual([
-      { step: report.planned.at(-1), code: 'last_admin_protected', error: lastAdmin },
+      {
+        step: report.planned.at(-1),
+        code: 'last_admin_protected',
+        error: expect.any(ForgeConflictError),
+      },
     ])
     expect(report.errors.map(({ code, step }) => [code, step.change])).toEqual([
       ['x', 'createGroup'],
-      // Forge refuses the set of the group that was not created; the run carries on.
-      ['not_found', 'replaceGroupMembers'],
+      // The set of the group that failed is not sent; the run carries on.
+      ['skipped', 'replaceGroupMembers'],
     ])
+    expect(report.errors[1]?.error).toBe(outage)
     expect(report.counts).toEqual({ planned: 8, applied: 5, warnings: 1, errors: 2 })
     expect(report.members.created).toHaveLength(3)
     expect(report.groups.created).toEqual([{ externalType: 'unit', externalId: 'core' }])
     expect(report.members.removed).toEqual([])
-    expect(onError).toHaveBeenCalledTimes(3)
+    expect(forge.members.get('subject-admin')?.status).toBe('active')
+    expect(onError).toHaveBeenCalledTimes(2)
     expect(onError).toHaveBeenCalledWith(outage, report.errors[0]?.step.operation)
 
-    clearAdmin()
+    // The outage ends and the snapshot now keeps another admin, so Forge accepts the removal.
     clearOutage()
-    const retry = await reconcileForgeDirectory(forge.client, full)
+    forge.seedMember({ subject: 'subject-admin-2', role: 'admin' })
+    const kept = {
+      members: [
+        ...full.members,
+        { subject: 'subject-admin-2', name: 'subject-admin-2', affiliation: 'internal' as const },
+      ],
+      groups: full.groups,
+    }
+    const retry = await reconcileForgeDirectory(forge.client, kept)
     expect(changes(retry)).toEqual(['createGroup', 'replaceGroupMembers', 'removeMember'])
     expect(retry.errors).toEqual([])
-    expect((await reconcileForgeDirectory(forge.client, full)).planned).toEqual([])
+    expect(retry.warnings).toEqual([])
+    expect((await reconcileForgeDirectory(forge.client, kept)).planned).toEqual([])
+  })
+
+  it('never sends the member set of a group whose write failed', async () => {
+    const forge = createFakeForge()
+    await reconcileForgeDirectory(forge.client, full)
+    const before = forge.writes.length
+
+    // The projection flips an existing group's affiliation: Forge refuses, the set must stay.
+    const report = await reconcileForgeDirectory(forge.client, {
+      members: full.members,
+      groups: [{ ...core, affiliation: 'external', members: [] }, client1],
+    })
+
+    expect(report.errors.map(({ code, step }) => [code, step.change])).toEqual([
+      ['affiliation_immutable', 'updateGroup'],
+      ['skipped', 'replaceGroupMembers'],
+    ])
+    expect(forge.writes.slice(before).map((write) => write.kind)).toEqual(['upsertGroup'])
+    expect(forge.groups.get('unit/core')?.members).toEqual(new Set(['subject-ada', 'subject-bob']))
+  })
+
+  it('plans no member set Forge already drops through an affiliation change or a removal', async () => {
+    const forge = createFakeForge()
+    await reconcileForgeDirectory(forge.client, full)
+    const before = forge.writes.length
+
+    // Bob turns external and leaves the internal group; Ada leaves the directory.
+    const report = await reconcileForgeDirectory(forge.client, {
+      members: [{ ...bob, affiliation: 'external' }, eve],
+      groups: [{ ...core, members: [] }, client1],
+    })
+
+    expect(changes(report)).toEqual(['updateMember', 'removeMember'])
+    expect(report.errors).toEqual([])
+    expect(forge.writes).toHaveLength(before + 2)
+    expect(forge.groups.get('unit/core')?.members.size).toBe(0)
+    expect(
+      (
+        await reconcileForgeDirectory(forge.client, {
+          members: [{ ...bob, affiliation: 'external' }, eve],
+          groups: [{ ...core, members: [] }, client1],
+        })
+      ).planned,
+    ).toEqual([])
+  })
+
+  it('removes a member and archives a group whose stored metadata the API would refuse', async () => {
+    const forge = createFakeForge()
+    forge.seedMember({
+      subject: 'subject-long',
+      name: ` ${'é'.repeat(120)} `,
+      email: 'not-an-email',
+    })
+    forge.seedMember({ subject: 'subject-nul', name: '\0', email: 'kept@example.test' })
+    forge.seedGroup({ externalType: 'unit', externalId: 'legacy', name: 'g'.repeat(150) })
+
+    const report = await reconcileForgeDirectory(forge.client, { members: [], groups: [] })
+
+    expect(report.planned.map(({ operation }) => operation)).toEqual([
+      {
+        kind: 'upsertGroup',
+        externalType: 'unit',
+        externalId: 'legacy',
+        input: { name: 'g'.repeat(100), kind: null, affiliation: 'internal', status: 'archived' },
+      },
+      {
+        kind: 'upsertMember',
+        subject: 'subject-long',
+        input: { name: 'é'.repeat(100), email: null, affiliation: 'internal', status: 'removed' },
+      },
+      {
+        kind: 'upsertMember',
+        subject: 'subject-nul',
+        input: {
+          name: 'Removed member',
+          email: 'kept@example.test',
+          affiliation: 'internal',
+          status: 'removed',
+        },
+      },
+    ])
+    expect(report.errors).toEqual([])
   })
 
   it('reports non-Forge failures and an affiliation change Forge refuses as errors', async () => {
@@ -366,6 +454,7 @@ describe('reconcileForgeDirectory', () => {
       'unexpected_error',
       'affiliation_immutable',
     ])
+    expect(report.warnings).toEqual([])
     expect(throwing).toHaveBeenCalledTimes(2)
   })
 
@@ -380,7 +469,7 @@ describe('reconcileForgeDirectory', () => {
   describe('snapshot validation', () => {
     const cases: [string, unknown, Record<string, unknown>, RegExp][] = [
       ['not an object', null, {}, /at \(root\)/],
-      ['an unknown field', { ...full, extra: 1 }, {}, /Unrecognized key/],
+      ['an unknown field', { ...full, extra: 1 }, {}, /\(root\): Unknown field/],
       [
         'an invalid affiliation',
         { members: [{ ...ada, affiliation: 'partner' }], groups: [] },
@@ -458,6 +547,20 @@ describe('reconcileForgeDirectory', () => {
         /groups\.1\.externalType: Outside externalTypes/,
       ],
       ['an invalid external type scope', full, { externalTypes: ['Unit'] }, /externalTypes at 0/],
+      [
+        'a member set over 256 KiB',
+        {
+          members: [],
+          groups: [
+            {
+              ...core,
+              members: Array.from({ length: 1100 }, (_, i) => `${i}`.padStart(255, 's')),
+            },
+          ],
+        },
+        {},
+        /larger than the 256 KiB request limit/,
+      ],
     ]
 
     it.each(cases)('rejects %s before any request', async (_, snapshot, options, message) => {
@@ -477,6 +580,13 @@ describe('reconcileForgeDirectory', () => {
       }).catch((caught: unknown) => caught)
       expect(error).toBeInstanceOf(TypeError)
       expect(String(error)).not.toContain('private-person')
+
+      const keyed = await reconcileForgeDirectory(forge.client, {
+        members: [{ ...ada, 'private-person@example.test': true } as ForgeProjectedMember],
+        groups: [],
+      }).catch((caught: unknown) => caught)
+      expect(String(keyed)).toMatch(/members\.0: Unknown field/)
+      expect(String(keyed)).not.toContain('private-person')
     })
   })
 })

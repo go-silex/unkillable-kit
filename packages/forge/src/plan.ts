@@ -3,7 +3,13 @@ import type {
   ForgeGroupOperation,
   ForgeMemberOperation,
 } from './operations'
-import type { ParsedGroup, ParsedMember, ParsedSnapshot } from './projection'
+import {
+  type ParsedGroup,
+  type ParsedMember,
+  type ParsedSnapshot,
+  writableEmail,
+  writableName,
+} from './projection'
 import type { ForgeDirectoryGroup, ForgeDirectoryMember } from './schemas'
 
 /** One write of the diff, with the change it makes. */
@@ -81,9 +87,24 @@ export function plan(
     if (step) steps.push(step)
   }
 
-  // 3. Member sets that differ. A new or reactivated group starts empty.
+  memberSetSteps(desired, remote, steps)
+  return retireSteps(desired, remote, scope, steps)
+}
+
+/** Step 3, appended to `steps`. */
+function memberSetSteps(
+  desired: ParsedSnapshot,
+  remote: RemoteState,
+  steps: ForgeReconcileStep[],
+): void {
+  // 3. Member sets that differ. A new or reactivated group starts empty. Forge itself drops a
+  // member from the set when step 1 changes their affiliation or step 5 removes them, so only
+  // subjects that stay active with the group's stored affiliation count as current.
   for (const [id, { externalType, externalId, members }] of desired.groups) {
-    const current = remote.groupMembers.get(id) ?? new Set<string>()
+    const stored = remote.groups.get(id)?.affiliation
+    const current = new Set<string>()
+    for (const subject of remote.groupMembers.get(id) ?? [])
+      if (desired.members.get(subject)?.affiliation === stored) current.add(subject)
     if (current.size === members.length && members.every((subject) => current.has(subject)))
       continue
     steps.push({
@@ -91,7 +112,6 @@ export function plan(
       operation: { kind: 'replaceGroupMembers', externalType, externalId, subjects: members },
     })
   }
-  return retireSteps(desired, remote, scope, steps)
 }
 
 /** Steps 4 and 5, appended to `steps`: what the snapshot dropped, once nothing needs it. */
@@ -112,12 +132,19 @@ function retireSteps(
         kind: 'upsertGroup',
         externalType,
         externalId,
-        input: { name, kind, affiliation, status: 'archived' },
+        input: {
+          name: writableName(name, 'Archived group'),
+          kind,
+          affiliation,
+          status: 'archived',
+        },
       },
     })
   }
 
-  // 5. Remove active members the snapshot dropped, keeping their stored metadata.
+  // 5. Remove active members the snapshot dropped, keeping their stored metadata. A record
+  // admitted through OIDC may hold a name or email this API refuses: send a writable one, so
+  // the removal cannot fail on metadata and leave the member's access in place.
   for (const { subject, name, email, affiliation, status } of remote.members.values()) {
     if (status !== 'active' || desired.members.has(subject)) continue
     steps.push({
@@ -125,7 +152,12 @@ function retireSteps(
       operation: {
         kind: 'upsertMember',
         subject,
-        input: { name, email, affiliation, status: 'removed' },
+        input: {
+          name: writableName(name, 'Removed member'),
+          email: writableEmail(email),
+          affiliation,
+          status: 'removed',
+        },
       },
     })
   }

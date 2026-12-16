@@ -110,7 +110,7 @@ export async function syncGroupMembers(
  * throw or rejection, including from `waitUntil` itself, to `onError`. Returns at once.
  */
 export function runForgeSyncBestEffort(
-  waitUntil: (promise: Promise<void>) => void,
+  waitUntil: (promise: Promise<void>) => unknown,
   task: () => unknown,
   onError: ForgeSyncErrorHandler,
 ): void {
@@ -121,7 +121,7 @@ export function runForgeSyncBestEffort(
       (error: unknown) => notify(onError, error),
     )
   try {
-    waitUntil(settled)
+    Promise.resolve(waitUntil(settled)).catch((error: unknown) => notify(onError, error))
   } catch (error) {
     notify(onError, error)
   }

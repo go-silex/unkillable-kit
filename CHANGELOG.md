@@ -12,9 +12,10 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   not sync a Forge directory see no change (go-silex/unkillable-kit#788).
 - `reconcileForgeDirectory` converges a Forge directory source to an App's snapshot of active
   members and groups, with a dry run, archiving scoped to owned external types and a report of
-  planned, applied and failed writes; a second run sends no write. `syncMemberChange`,
-  `syncGroupChange`, `syncGroupMembers` and `runForgeSyncBestEffort` push one change after a
-  mutation and report failures without throwing (go-silex/unkillable-kit#789).
+  planned, applied and failed writes; a run right after a successful one sends no write.
+  `syncMemberChange`, `syncGroupChange`, `syncGroupMembers` and `runForgeSyncBestEffort` push
+  one change after a mutation and report failures without throwing
+  (go-silex/unkillable-kit#789).
 
 ## unkillable-kit/v0.37.2 — 2026-12-16
 

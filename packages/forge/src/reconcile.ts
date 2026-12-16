@@ -27,7 +27,10 @@ export interface ForgeReconcileOptions {
 /** A write Forge refused or that could not complete. */
 export interface ForgeReconcileIssue {
   step: ForgeReconcileStep
-  /** `ForgeError.code`, or `unexpected_error` for any other failure. */
+  /**
+   * `ForgeError.code`, `unexpected_error` for any other failure, or `skipped` for a member set
+   * not sent because its group's write failed (`error` is that failure).
+   */
   code: string
   error: unknown
 }
@@ -136,6 +139,47 @@ function summarize(
   return report
 }
 
+/** Sends the planned writes in order, recording each failure and carrying on. */
+async function apply(
+  client: ForgeDirectoryClient,
+  planned: readonly ForgeReconcileStep[],
+  onError: ForgeSyncErrorHandler | undefined,
+) {
+  const applied: ForgeReconcileStep[] = []
+  const warnings: ForgeReconcileIssue[] = []
+  const errors: ForgeReconcileIssue[] = []
+  // The member set of a group whose write failed must not change: Forge may still hold the
+  // group under another affiliation, where the new set would revoke access.
+  const failedGroups = new Map<string, unknown>()
+  for (const step of planned) {
+    const { operation } = step
+    if (operation.kind === 'replaceGroupMembers' && failedGroups.has(groupId(operation))) {
+      errors.push({ step, code: 'skipped', error: failedGroups.get(groupId(operation)) })
+      continue
+    }
+    // `then` also catches a client method that throws before returning its promise.
+    const error = await Promise.resolve()
+      .then((): Promise<unknown> => perform(client, operation))
+      .then(
+        () => null,
+        (failure: unknown) => ({ failure }),
+      )
+    if (error === null) {
+      applied.push(step)
+      continue
+    }
+    const code = error.failure instanceof ForgeError ? error.failure.code : 'unexpected_error'
+    const issue = { step, code, error: error.failure }
+    ;(error.failure instanceof ForgeConflictError && code === 'last_admin_protected'
+      ? warnings
+      : errors
+    ).push(issue)
+    if (operation.kind === 'upsertGroup') failedGroups.set(groupId(operation), error.failure)
+    notify(onError, error.failure, operation)
+  }
+  return { applied, warnings, errors }
+}
+
 /**
  * Converges the directory source to `snapshot`: reads every member, group and needed member set,
  * diffs, then writes in dependency order (members, groups, member sets, archives, removals).
@@ -158,19 +202,6 @@ export async function reconcileForgeDirectory(
   const dryRun = options.dryRun === true
   if (dryRun) return summarize(true, planned, [], [], [])
 
-  const applied: ForgeReconcileStep[] = []
-  const warnings: ForgeReconcileIssue[] = []
-  const errors: ForgeReconcileIssue[] = []
-  for (const step of planned) {
-    try {
-      await perform(client, step.operation)
-      applied.push(step)
-    } catch (error) {
-      const code = error instanceof ForgeError ? error.code : 'unexpected_error'
-      const protectedAdmin = error instanceof ForgeConflictError && code === 'last_admin_protected'
-      ;(protectedAdmin ? warnings : errors).push({ step, code, error })
-      notify(options.onError, error, step.operation)
-    }
-  }
+  const { applied, warnings, errors } = await apply(client, planned, options.onError)
   return summarize(false, planned, applied, warnings, errors)
 }
