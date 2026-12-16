@@ -1,8 +1,8 @@
 import { fileURLToPath, URL } from 'node:url'
 import { cloneSqliteTemplate, createMigratedSqliteTemplate } from '@kit/db/testing'
 import { onTestFinished } from 'vitest'
-import worker from '../index'
 import type { Env } from '../platform/types'
+import worker from '../worker'
 
 export const starterTestOrigin = 'http://localhost:8787'
 const ctx = { waitUntil() {}, passThroughOnException() {} } as unknown as ExecutionContext

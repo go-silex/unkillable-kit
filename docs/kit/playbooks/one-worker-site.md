@@ -4,7 +4,8 @@ A Product can serve its web build and its API from one Worker, on one origin. Se
 
 ## Compose
 
-`apps/starter-api/src/index.ts` composes `createSiteFetch` from `@kit/core` over the Hono App:
+`apps/starter-api/src/worker.ts` composes `createSiteFetch` from `@kit/core` over the Hono App.
+`src/index.ts` exports it as the default Worker alongside the separate `Health` entrypoint:
 
 ```ts
 import { createSiteFetch } from '@kit/core'

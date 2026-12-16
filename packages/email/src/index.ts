@@ -24,11 +24,16 @@ import type { EmailPort, EmailTransport } from './types'
 
 export { isLoopbackHost } from '@kit/core'
 export { buildAddressProofEmailText } from './templates/address-proof'
-export type { EmailLocale, EmailTemplateOptions } from './templates/copy'
+export type { EmailLocale } from './templates/copy'
 export { EmailTemplateLocaleError } from './templates/copy'
 export { buildDemoEmailText } from './templates/demo'
 export { buildInviteEmailText } from './templates/invite'
 export { buildMagicLinkEmailText } from './templates/magic-link'
+export {
+  createEmailPresentation,
+  type EmailPresentation,
+  type EmailTemplateOptions,
+} from './templates/presentation'
 export { buildResetPasswordEmailText } from './templates/reset-password'
 export { buildWelcomeSetPasswordEmailText } from './templates/welcome-set-password'
 export { EmailPolicyError } from './types'

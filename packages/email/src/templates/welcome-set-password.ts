@@ -1,6 +1,6 @@
-import { escapeHtml } from '../escape-html'
 import { assertSafeTokenHref, type TokenHrefPolicy } from '../safe-token-href'
-import { type EmailTemplateOptions, getTemplateCopy, templateValue } from './copy'
+import { getTemplateCopy, templateValue } from './copy'
+import { type EmailTemplateOptions, renderTransactionalEmail } from './presentation'
 
 export function buildWelcomeSetPasswordEmailText(
   props: {
@@ -18,10 +18,10 @@ export function buildWelcomeSetPasswordEmailText(
   const greeting = c.greeting(name)
   const intro = c.welcomeIntro(product)
   const expiry = c.expiresIn(templateValue(props.expiresHint ?? c.oneHour))
-  return {
-    to: props.to,
+  return renderTransactionalEmail(props, {
     subject: c.welcomeSubject(product),
-    text: [greeting, intro, c.welcomeLink(href), expiry, c.ignoreWelcome].join('\n'),
-    html: `<p>${escapeHtml(greeting)}</p><p>${escapeHtml(intro)}</p><p><a href="${escapeHtml(href)}">${escapeHtml(c.welcomeAction)}</a></p><p>${escapeHtml(expiry)}</p><p>${escapeHtml(c.ignoreWelcome)}</p>`,
-  }
+    before: [greeting, intro],
+    action: { href, label: c.welcomeAction, text: c.welcomeLink(href) },
+    after: [expiry, c.ignoreWelcome],
+  })
 }

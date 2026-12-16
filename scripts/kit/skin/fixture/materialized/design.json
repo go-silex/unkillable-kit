@@ -1,0 +1,46 @@
+{
+  "sourceVersion": "1.2.0",
+  "name": "Synthetic specimen",
+  "fontFamilies": ["Arial", "sans-serif"],
+  "entries": [
+    {
+      "context": "workspace",
+      "modes": {
+        "light": {
+          "background": "#f4f8ff",
+          "foreground": "#102038",
+          "primary": "#16468a",
+          "primary-foreground": "#ffffff"
+        },
+        "dark": {
+          "background": "#101c30",
+          "foreground": "#f4f8ff",
+          "primary": "#aaccff",
+          "primary-foreground": "#102038"
+        }
+      }
+    },
+    {
+      "context": "handout",
+      "modes": {
+        "light": {
+          "background": "#fff8ed",
+          "foreground": "#38200f",
+          "primary": "#803a12",
+          "primary-foreground": "#ffffff"
+        },
+        "dark": {
+          "background": "#301b12",
+          "foreground": "#fff8ed",
+          "primary": "#ffc49a",
+          "primary-foreground": "#38200f"
+        }
+      }
+    }
+  ],
+  "assets": { "logo": "logo.svg", "icon": "icon.svg" },
+  "slots": {
+    "components": [["button", "outline-button"]],
+    "templates": [["panel", "framed-panel"]]
+  }
+}

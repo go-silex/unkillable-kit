@@ -2,9 +2,9 @@ import { RATE_LIMIT_PURGE_AGE_MS } from '@kit/auth/repos/rate-limit'
 import { rateLimitBuckets } from '@kit/auth/schema'
 import { createDb } from '@kit/db'
 import { afterEach, expect, it, vi } from 'vitest'
-import worker from './index'
 import { schema } from './platform/types'
 import { createStarterHttpFixture, starterTestOrigin as origin } from './test/d1-route-fixture'
+import worker from './worker'
 
 afterEach(() => vi.useRealTimers())
 
