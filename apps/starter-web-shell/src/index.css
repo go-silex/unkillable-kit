@@ -1,5 +1,30 @@
 @import "@kit/ui/base.css";
+/* WEB_IDENTITY_TOKENS */
 @import "./identity/tokens.css";
 
 @source "../../../packages/ui/src/**/*.{ts,tsx}";
 @source "./**/*.{ts,tsx}";
+
+html {
+  color-scheme: light;
+  font-family: var(--font-sans, var(--identity-font-sans));
+}
+
+html.dark {
+  color-scheme: dark;
+}
+
+.boot-brand {
+  display: flex;
+  min-height: 100svh;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  font-weight: 600;
+}
+
+.boot-brand img {
+  width: 2rem;
+  height: 2rem;
+  object-fit: contain;
+}

@@ -4,11 +4,11 @@ import { QueryClientProvider } from '@tanstack/react-query'
 import { createRouter, RouterProvider } from '@tanstack/react-router'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
+import { identity } from './identity/identity'
 import { configureImpersonation } from './lib/impersonation'
 import { LocaleProvider } from './lib/locale'
 import { createAppQueryClient } from './lib/query-client'
 import { routeTree } from './routeTree'
-import './index.css'
 
 const queryClient = createAppQueryClient()
 
@@ -34,7 +34,7 @@ if (!root) throw new Error('root missing')
 
 createRoot(root).render(
   <StrictMode>
-    <ThemeProvider storageKey="kit.theme">
+    <ThemeProvider storageKey={identity.storageKeys.theme}>
       <LocaleProvider>
         <QueryClientProvider client={queryClient}>
           <HotkeysProvider>

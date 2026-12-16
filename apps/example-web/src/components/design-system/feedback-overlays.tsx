@@ -24,6 +24,7 @@ import {
 import { AlertTriangle, Check, Copy, Info, Settings, Trash2 } from 'lucide-react'
 import { useId, useRef, useState } from 'react'
 import { toast } from 'sonner'
+import { identity } from '../../identity/identity'
 import { useLocale } from '../../lib/locale'
 import { DemoBox, Section } from './section'
 
@@ -52,7 +53,7 @@ export function FeedbackOverlays() {
             <div className="flex items-center gap-3">
               <Avatar>
                 <AvatarFallback>
-                  {m.appTitle
+                  {identity.name
                     .split(' ')
                     .map((word) => word[0])
                     .join('')}

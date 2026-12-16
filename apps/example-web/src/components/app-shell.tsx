@@ -20,6 +20,7 @@ import { useNavigate, useRouterState } from '@tanstack/react-router'
 import { Moon, Sun, SunMoon } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { toast } from 'sonner'
+import { identity } from '../identity/identity'
 import { canManageMembers, isPlatformActor, signOutAndClearSession, useMe } from '../lib/auth'
 import { localeLabels } from '../lib/i18n'
 import { useLocale } from '../lib/locale'
@@ -80,7 +81,7 @@ function ShellChrome({ mode, children }: { mode: ShellMode; children: ReactNode 
       {/* sidebar-07: collapses to icons */}
       <Sidebar collapsible="icon">
         <SidebarHeader>
-          <ShellBrand mode={mode} homeTo={homeTo} subtitle={subtitle} appTitle={m.appTitle} />
+          <ShellBrand mode={mode} homeTo={homeTo} subtitle={subtitle} appTitle={identity.name} />
         </SidebarHeader>
 
         <SidebarContent>

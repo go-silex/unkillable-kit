@@ -1,9 +1,20 @@
-import { identity } from '../identity/identity'
+import { useState } from 'react'
+import { identity, identityAssetUrl } from '../identity/identity'
 
-/** The Product mark: the identity logo, or the first letter of its name. */
+/** Decorative alongside the Product name, even if the configured file fails to load. */
 export function BrandMark() {
-  if (identity.logo)
-    return <img src={identity.logo} alt="" className="size-8 rounded-md object-contain" />
+  const [unavailable, setUnavailable] = useState(false)
+  const logo = identity.assets?.logo
+  if (logo && !unavailable) {
+    return (
+      <img
+        src={identityAssetUrl(logo)}
+        alt=""
+        className="size-8 shrink-0 rounded-md object-contain"
+        onError={() => setUnavailable(true)}
+      />
+    )
+  }
   return (
     <span
       aria-hidden="true"

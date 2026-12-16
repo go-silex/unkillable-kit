@@ -90,7 +90,7 @@ function configureStarters(name: string, webStarter: WebStarter | undefined) {
     'vitest.config.ts': [id],
     'README.md': [id, ['starter-api', `${name}-api`], title],
     ...(shell
-      ? { 'src/identity/identity.ts': [id, title], 'public/theme-boot.js': [id] }
+      ? { 'src/identity/identity.ts': [id, title] }
       : { 'index.html': [title], 'src/app.tsx': [title] }),
   }
   for (const [file, replacements] of Object.entries(files))
