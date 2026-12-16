@@ -1,0 +1,51 @@
+{
+  "release": "1.0.0",
+  "surfaces": {
+    "home": {
+      "light": {
+        "background": "#fff8ed",
+        "foreground": "#32221a",
+        "primary": "#853b22",
+        "primary-foreground": "#fff8ed",
+        "popover": "#fff3df",
+        "popover-foreground": "#32221a"
+      },
+      "dark": {
+        "background": "#2c201a",
+        "foreground": "#fff1dd",
+        "primary": "#f6ba83",
+        "primary-foreground": "#32221a",
+        "popover": "#3b2b21",
+        "popover-foreground": "#fff1dd"
+      }
+    },
+    "work": {
+      "light": {
+        "background": "#edf5ff",
+        "foreground": "#182c48",
+        "primary": "#214f8c",
+        "primary-foreground": "#f6faff",
+        "popover": "#e4effd",
+        "popover-foreground": "#182c48"
+      },
+      "dark": {
+        "background": "#142236",
+        "foreground": "#e7f2ff",
+        "primary": "#a6cbff",
+        "primary-foreground": "#142236",
+        "popover": "#21364e",
+        "popover-foreground": "#e7f2ff"
+      }
+    }
+  },
+  "recipes": {
+    "full": {
+      "templates": { "page": "shaped", "navigation": "shaped", "table": "shaped" },
+      "components": { "dialog": "shaped", "select": "shaped" }
+    },
+    "partial": {
+      "templates": { "page": "shaped", "navigation": "shaped" },
+      "components": { "dialog": "shaped" }
+    }
+  }
+}

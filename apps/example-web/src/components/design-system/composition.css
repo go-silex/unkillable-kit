@@ -1,0 +1,206 @@
+.composition-controls,
+.composition-control-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+.composition-controls {
+  justify-content: space-between;
+  gap: 1rem;
+}
+.composition-control-group > legend {
+  margin-bottom: 0.25rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+.composition-coverage {
+  color: var(--muted-foreground);
+  font-size: 0.875rem;
+}
+.composition-specimen {
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--background);
+  color: var(--foreground);
+}
+.composition-navigation {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1rem;
+  padding: 1rem;
+}
+.composition-main {
+  min-width: 0;
+  padding: 1rem;
+}
+.composition-intro h3 {
+  font-size: 1.5rem;
+  font-weight: 600;
+}
+.composition-intro p,
+.composition-records-heading p {
+  color: var(--muted-foreground);
+}
+.composition-records {
+  margin-top: 2rem;
+  min-width: 0;
+}
+.composition-records-heading {
+  margin-bottom: 1rem;
+}
+.composition-records-heading h4 {
+  font-weight: 600;
+}
+.composition-table {
+  max-width: 100%;
+  overflow-x: auto;
+}
+.composition-table table {
+  width: 100%;
+  table-layout: fixed;
+}
+.composition-table th,
+.composition-table td {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.composition-table th:nth-child(1) {
+  width: 22%;
+}
+.composition-table th:nth-child(2) {
+  width: 30%;
+}
+.composition-table th:nth-child(3) {
+  width: 22%;
+}
+.composition-table th:nth-child(4) {
+  width: 26%;
+}
+.composition-dialog-form {
+  display: grid;
+  gap: 0.75rem;
+}
+.composition-dialog-form label {
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+.composition-dialog-form [data-slot="dialog-footer"] {
+  margin-top: 1rem;
+}
+
+.composition-page-shaped[data-context="home"] .composition-main {
+  padding: clamp(1.5rem, 5vw, 4rem);
+}
+.composition-page-shaped[data-context="home"] .composition-intro {
+  max-width: 35rem;
+  padding-block: 2rem;
+}
+.composition-page-shaped[data-context="home"] .composition-intro h3 {
+  margin-block: 0.75rem;
+  font-size: clamp(2rem, 5vw, 3.5rem);
+  line-height: 1.05;
+  letter-spacing: -0.04em;
+}
+.composition-page-shaped[data-context="home"] .composition-intro > p:first-child {
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+.composition-page-shaped[data-context="work"] .composition-main {
+  padding: clamp(1rem, 3vw, 2rem);
+}
+.composition-page-shaped[data-context="work"] .composition-intro h3 {
+  margin-block: 0.25rem;
+  font-size: 1.5rem;
+}
+.composition-page-shaped[data-context="work"] .composition-intro > p:first-child {
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+.composition-navigation-shaped {
+  border-bottom: 1px solid var(--border);
+  background: var(--muted);
+  font-size: 0.875rem;
+}
+.composition-navigation-shaped strong {
+  margin-right: auto;
+}
+.composition-navigation-shaped a {
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+.composition-specimen[data-context="work"] .composition-navigation-shaped {
+  align-items: flex-start;
+}
+.composition-table-shaped {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--card);
+}
+.composition-table.composition-table-shaped th {
+  background: var(--muted);
+}
+.composition-specimen[data-context="home"] .composition-table-shaped td,
+.composition-specimen[data-context="home"] .composition-table-shaped th {
+  padding-block: 1rem;
+}
+.composition-specimen[data-context="work"] .composition-table-shaped td,
+.composition-specimen[data-context="work"] .composition-table-shaped th {
+  padding-block: 0.5rem;
+}
+.composition-dialog-shaped[data-context="home"] {
+  border-top: 0.35rem solid var(--primary);
+  border-radius: calc(var(--radius) * 2);
+  padding: 2rem;
+}
+.composition-dialog-shaped[data-context="home"] .composition-dialog-form {
+  gap: 1rem;
+}
+.composition-dialog-shaped[data-context="work"] {
+  border-left: 0.35rem solid var(--primary);
+  border-radius: var(--radius);
+  padding: 1rem;
+}
+.composition-dialog-shaped[data-context="work"] .composition-dialog-form {
+  gap: 0.5rem;
+}
+.composition-select-shaped[data-context="home"] {
+  border-radius: calc(var(--radius) * 2);
+  padding: 0.5rem;
+  box-shadow: 0 0.5rem 1.5rem var(--border);
+}
+.composition-select-shaped[data-context="work"] {
+  border-left: 0.25rem solid var(--primary);
+  border-radius: var(--radius);
+  padding: 0.125rem;
+}
+@media (max-width: 480px) {
+  .composition-table th,
+  .composition-table td {
+    padding-inline: 0.2rem;
+    font-size: 0.75rem;
+  }
+  .composition-table button {
+    padding-inline: 0.35rem;
+  }
+}
+@media (min-width: 768px) {
+  .composition-page-shaped[data-context="work"] {
+    display: grid;
+    grid-template-columns: 12rem minmax(0, 1fr);
+  }
+  .composition-specimen[data-context="work"] .composition-navigation-shaped {
+    flex-direction: column;
+    border-right: 1px solid var(--border);
+    border-bottom: 0;
+  }
+  .composition-specimen[data-context="work"] .composition-navigation-shaped strong {
+    margin: 0 0 1.5rem;
+  }
+}
