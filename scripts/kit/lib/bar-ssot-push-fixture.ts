@@ -18,7 +18,11 @@ const marked = (name) => existsSync(join(env.MEET, name))
 if (argv[0] === 'run') {
   const name = argv[1].slice('validate:'.length)
   assert.ok(name === 'full' || name === 'tooling', argv.join(' '))
-  assert.deepEqual(argv, ['run', 'validate:' + name])
+  const head = Bun.spawnSync(['git', 'rev-parse', 'HEAD']).stdout.toString().trimEnd()
+  const updates = 'refs/heads/main ' + head + ' refs/heads/' + env.FIXTURE_REF + ' ' + '0'.repeat(40)
+  assert.deepEqual(argv, name === 'full'
+    ? ['run', 'validate:full', '--', '--local-pre-push', env.PUSH_URL, Buffer.from(updates).toString('base64')]
+    : ['run', 'validate:tooling'])
   const other = name === 'full' ? 'tooling' : 'full'
   console.log('fixture ' + name + ' lane starts')
   mark(name)

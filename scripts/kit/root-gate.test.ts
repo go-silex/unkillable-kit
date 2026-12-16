@@ -149,6 +149,7 @@ function withFixture(
         key === 'COVERAGE_LIST_ONLY' ||
         key === 'COVERAGE_LIST_KIT' ||
         key === 'COVERAGE_ONLY' ||
+        key === 'COVERAGE_PRODUCT_ONLY' ||
         key === 'COVERAGE_CHANGED_BASE' ||
         key === 'BUN_OPTIONS' ||
         key === 'BUN_RUNTIME_TRANSPILER_CACHE_PATH' ||
@@ -377,6 +378,7 @@ function refuseCoverageListing() {
     ['COVERAGE_PART', '1/2', 'coverage listing mode cannot execute the Root gate'],
     ['COVERAGE_BLOB', '/tmp/blob', 'coverage listing mode cannot execute the Root gate'],
     ['COVERAGE_ONLY', 'apps/example-api', 'narrowed coverage cannot execute the Root gate'],
+    ['COVERAGE_PRODUCT_ONLY', '1', 'internal Product coverage selection cannot be inherited'],
   ] as const
   for (const [flag, value, marker] of flags) {
     for (const mode of ['full', 'coverage']) {

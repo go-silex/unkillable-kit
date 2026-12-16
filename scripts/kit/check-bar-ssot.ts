@@ -80,7 +80,6 @@ function readPlans(root: string, bun: string) {
   }
   return patterns
 }
-
 function filesToScan(root: string) {
   const sections = join(root, 'docs/kit/testing')
   if (!statSync(sections, { throwIfNoEntry: false })?.isDirectory()) return files
@@ -93,7 +92,6 @@ function filesToScan(root: string) {
       .map((name) => `docs/kit/testing/${name}`),
   )
 }
-
 function copiedInventory(line: string, markers: RegExp[]) {
   let count = 0
   for (const marker of markers) {
@@ -101,7 +99,6 @@ function copiedInventory(line: string, markers: RegExp[]) {
   }
   return false
 }
-
 function checkInventory(rel: string, text: string, patterns: Map<string, RegExp[]>): boolean {
   let failed = false
   const reportInventory = (line: string, at: number, wrapped = false) => {
@@ -146,8 +143,12 @@ import {
   validArgv,
 } from './lib/physical-path'
 const gateCli = ['--no-env-file', '--config=config/kit/bunfig.gates.toml', '--no-install']
+let pushUpdates = ''
 function runLane(bun, lane, fd = output, affinity = null) {
-  const argv = [...(affinity?.prefix ?? []), bun, 'run', lane]
+  const local = lane === 'validate:full'
+    ? ['--', '--local-pre-push', process.argv[2] ?? '', Buffer.from(pushUpdates).toString('base64')]
+    : []
+  const argv = [...(affinity?.prefix ?? []), bun, 'run', lane, ...local]
   return Bun.spawn(argv, { stdin: 'ignore', stdout: fd, stderr: fd, env: laneEnv(affinity) }).exited
 }
 function deletesOnly(git, stdin) {
@@ -205,6 +206,7 @@ async function main() {
   const input = await readInputs()
   if (!input) return 1
   const { stdin, updates, git, bun } = input
+  pushUpdates = updates
   if (!git) {
     console.log('pre-push: git is required to check the checkout')
     return 1
@@ -262,6 +264,7 @@ function hookWiring(program: Program) {
       (node) => node.type === 'ImportDeclaration' && node.source.value === './lib/physical-path',
     ),
     gateCli: initializer(program.body, 'gateCli'),
+    pushUpdates: initializer(program.body, 'pushUpdates'),
     launcher: declaration('runLane'),
     deletion: declaration('deletesOnly'),
     selectorParameters: selector?.type === 'FunctionDeclaration' ? selector.params : undefined,
@@ -280,7 +283,6 @@ function hookWiring(program: Program) {
     exit: program.body.at(-1),
   }
 }
-
 function hasHookWiring(body: string): boolean {
   const parsed = parseSync(hook, body)
   if (parsed.errors.length) {
@@ -293,7 +295,6 @@ function hasHookWiring(body: string): boolean {
     )
   return shape(parsed.program) === shape(parseSync(hook, hookContract).program)
 }
-
 function checkHook(sources: Map<string, string>): boolean {
   const config = sources.get('lefthook.yml')
   if (config === undefined) return true // The file scan already reports this failure.
@@ -330,7 +331,6 @@ function checkHook(sources: Map<string, string>): boolean {
   }
   return ok
 }
-
 function checkCi(root: string): boolean {
   const ci = join(root, '.github/workflows/ci.yml')
   if (!statSync(ci, { throwIfNoEntry: false })?.isFile()) return true

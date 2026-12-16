@@ -37,7 +37,7 @@ const lefthook = `pre-push:
 const hookSource = readFileSync(join(root, laneScript), 'utf8')
 const spawnLane =
   "Bun.spawn(argv, { stdin: 'ignore', stdout: fd, stderr: fd, env: laneEnv(affinity) }).exited"
-const laneArgv = "[...(affinity?.prefix ?? []), bun, 'run', lane]"
+const laneArgv = "[...(affinity?.prefix ?? []), bun, 'run', lane, ...local]"
 const hookDiagnostic = 'the pre-push lane script must invoke both lanes and the tooling selector'
 
 function put(tree: string, path: string, content: string, mode?: number) {
@@ -397,6 +397,9 @@ function matrix() {
     laneArgv,
     laneArgv.replace("'run', lane", "'run', lane, '--', '--plan'"),
   )
+  mutateHook('local coverage receives push updates', 'pushUpdates = updates', "pushUpdates = ''")
+  mutateHook('local coverage receives the remote', "process.argv[2] ?? ''", "'origin'")
+  mutateHook('local coverage flag cannot be dropped', "'--local-pre-push'", "'--plan'")
   mutateHook('shared launcher resolves without running lanes', spawnLane, 'Promise.resolve(0)')
   mutateHook(
     'shared launcher executes no-op argv',

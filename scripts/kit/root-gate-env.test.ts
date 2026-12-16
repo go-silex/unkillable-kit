@@ -456,6 +456,8 @@ function scannerPolicyIsReviewed() {
     'test-coverage.ts:COVERAGE_LIST_PARTS': 'e: admission rejects it; set for preflight.',
     'test-coverage.ts:COVERAGE_ONLY': 'e: admission binds it to the shard.',
     'test-coverage.ts:COVERAGE_PART': 'e: admission rejects it; set for coverage parts.',
+    'test-coverage.ts:COVERAGE_PRODUCT_ONLY':
+      'e: admission rejects it; set for local Product pre-push.',
   }
   reviewScannerEnv(
     allowed,
