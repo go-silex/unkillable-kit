@@ -11,7 +11,12 @@ export const identity: Identity = {
   assets: { logo: 'northstar.svg', icon: 'northstar.svg' },
   modes: {
     light: {
-      colors: { background: '#f5f3ff', primary: '#513bab', 'primary-foreground': '#ffffff' },
+      colors: {
+        background: '#f5f3ff',
+        'muted-foreground': '#595267',
+        primary: '#513bab',
+        'primary-foreground': '#ffffff',
+      },
     },
     dark: {
       colors: { background: '#18132d', primary: '#c4b5fd', 'primary-foreground': '#18132d' },
