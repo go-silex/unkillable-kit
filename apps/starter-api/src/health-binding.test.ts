@@ -10,7 +10,7 @@ it('binds only to the receiving API’s private liveness handler', async () => {
       {
         config: {
           name: 'caller',
-          main: './test/health-caller.ts',
+          main: fileURLToPath(new URL('./test/health-caller.ts', import.meta.url)),
           compatibility_date: '2026-07-01',
           services: [{ binding: 'HEALTH', service: 'receiver', entrypoint: 'Health' }],
           vars: { ENVIRONMENT: 'production' },
@@ -19,7 +19,7 @@ it('binds only to the receiving API’s private liveness handler', async () => {
       {
         config: {
           name: 'receiver',
-          main: './index.ts',
+          main: fileURLToPath(new URL('./index.ts', import.meta.url)),
           compatibility_date: '2026-07-01',
           compatibility_flags: ['nodejs_compat'],
           d1_databases: [{ binding: 'DB', database_name: 'local', database_id: 'local' }],
