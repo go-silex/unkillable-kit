@@ -1,3 +1,4 @@
+import './root-gate-local-selection.test'
 import assert from 'node:assert/strict'
 import { type SpawnSyncReturns, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -233,6 +234,11 @@ export default { test: {
     omittable_apps: [...new Set(['example-api', ...zones.omittable_apps])],
   })
   const inherited = commit('Bare Kit')
+  failed(gate('--local-pre-push', 'origin', ''), /invalid or ambiguous local pre-push/)
+  failed(
+    gate('--local-pre-push', 'origin', '', '--coverage-plan'),
+    /invalid or ambiguous local pre-push/,
+  )
   assert.match(checked(core()), /apps-example-api:typecheck/)
   rmSync(coreReceipt)
 
@@ -634,4 +640,44 @@ export default { test: {
   console.log('product-root-gate: Kit and Product App coverage and enrollment fixtures passed')
 } finally {
   rmSync(fixtureRoot, { recursive: true, force: true })
+}
+
+// A real local Product gate keeps core work but executes coverage only for the Product App.
+const localRoot = mkdtempSync(join(tmpdir(), 'product-local-gate-'))
+try {
+  const { workspace, source, put, json, commit, bun, gate, git, env } = setup(localRoot)
+  delete env.GITHUB_ACTIONS
+  git('remote', 'add', 'origin', 'https://github.com/example/product.git')
+  checked(bun('install', '--lockfile-only', '--offline'))
+  const kit = commit('Kit baseline')
+  json('config/product/inheritance.json', { upstreamCommit: kit })
+  json('config/product/zero-edit-exceptions.json', { version: 1, exceptions: [] })
+  put('config/product/coverage-order.txt', `lower ${app}\n`)
+  workspace(app, { typecheck, 'test:coverage': coverage })
+  source(app, 'export const value: number = 1\n')
+  put(
+    `${app}/vitest.config.mts`,
+    `import { makeCoverage } from '../../packages/config/vitest-coverage.mts'
+export default { test: { maxWorkers: 1, coverage: makeCoverage('product-fixture', { lines: 100 }) } }
+`,
+  )
+  linkModules(join(repo, 'packages/core/node_modules'), join(localRoot, app, 'node_modules'))
+  put(
+    `${app}/src/value.test.ts`,
+    `import { expect, test } from 'vitest'
+import { value } from './value'
+test('value', () => expect(value).toBe(1))
+`,
+  )
+  checked(bun('install', '--lockfile-only', '--offline'))
+  const baseline = commit('Product baseline')
+  git('update-ref', 'refs/remotes/origin/main', baseline)
+  put(`${app}/src/extra.txt`, 'Product change\n')
+  const result = checked(gate('--local-pre-push', 'origin', ''))
+  assert.match(result, /local pre-push coverage: Product workspaces only/)
+  assert.match(result, /root-gate: running typecheck/)
+  assert.match(result, /coverage: product-fixture \(apps\/product-fixture\)/)
+  assert.doesNotMatch(result, /coverage: example-api \(apps\/example-api\)/)
+} finally {
+  rmSync(localRoot, { recursive: true, force: true })
 }

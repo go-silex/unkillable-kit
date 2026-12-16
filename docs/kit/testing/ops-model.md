@@ -26,23 +26,17 @@ pre-push `validate:full` is the guardrail. `test:lefthook-deletes` covers the ho
 | **Product CI** (`product-validate`) | Deployment builds and Product guards via the [Product script](../templates/product-validate.example.sh) | Product repos only; no duplicate Root checks |
 | **Secret scan**                     | Orthogonal security                                                                                     | Always — two passes, see below               |
 
-Local pre-push compares the checkout with the predecessor and PR bases advertised by `origin`.
-It requires `main`; `staging` may be absent only after a successful listing. Existing bases must
-be local ancestors. A non-HEAD push is refused: the checkout cannot attest it.
-Narrowing requires authenticated `gh` to identify exactly one open PR with the advertised old
-head SHA and ref, both repositories matching `origin`, and base `main` or `staging`.
-New branches, forks, missing objects and any other uncertainty keep Tooling; CI selects independently
-from the event base and head. Kit pushes to `main` always run Tooling. The selector logs its reason
-and detects literal test references, not indirect ones; declare new indirect inputs in the selector.
+Local Tooling selection requires `main`, locally ancestral advertised bases, and authenticated `gh`
+proof of one same-origin PR against `main` or `staging`. A non-HEAD push is refused. New branches,
+forks, missing objects and other uncertainty keep Tooling; CI selects independently. Kit pushes to
+`main` run Tooling. The selector logs its reason and detects literal, not indirect test references;
+declare indirect inputs in the selector.
 
-Product pre-push runs tooling for a tooling zero-edit exception or changes to Product config,
-manifests or `bun.lock` when it cannot narrow to a verified PR. A verified PR or PR push follows
-[ADR-0024 D5](../architecture/adr/0024-root-single-quality-gate.md#d5--producers-join-and-adr-0023);
-only relevant changes to Product App manifest keys run the lane.
-Plans use three Kit or four Product shards, ordered by measured duration; unmeasured tasks
-default, empty shards fail, and each VM runs two tasks at once.
-Product pushes to `main` and `staging` skip the Tooling producer; invalid selection blocks `ci`.
-Selected shards produce ordered receipts bound to recipe, checkout, run, attempt and runner.
+For a verified Product PR, Tooling follows [ADR-0024 D5](../architecture/adr/0024-root-single-quality-gate.md#d5--producers-join-and-adr-0023);
+otherwise exceptions and Product config, manifests or `bun.lock` changes select it.
+Plans use three Kit or four Product shards, ordered by duration; empty shards fail and each VM
+runs two tasks at once. Product `main` and `staging` pushes skip Tooling; invalid selection blocks
+`ci`. Receipts bind recipe, checkout, run, attempt and runner.
 
 Kit CI selects the all-omitted Product outer proof independently of Tooling (ADR-0024 D5).
 Documentation-only Kit changes skip both; `doc:check` still runs in Root core. The outer proof
@@ -73,7 +67,12 @@ coverage. Core runs on one VM and checks Product App discovery and enrollment; t
 
 `--coverage-plan` and `--coverage-parts-plan` validate the full bar, then cover the selection.
 Only PRs narrowed by ADR-0024 D4 omit Kit workspaces; Product workspaces always run.
-Kit pushes, dispatch and local runs keep the full bar; Product push plans validate without running.
+Kit pushes, dispatch and ordinary local runs keep the full bar; Product push plans validate without running.
+Local Product pre-push validates the full bar and all declarations, then runs every Product App
+under its full floors only if the remote main and any local staging ref and pushed old SHA prove
+exclusively Product-owned changes. Shallow history, missing proof, exceptions, symlinks, upgrades,
+root or Kit changes and an empty diff retain the full bar. Other Root tasks still run.
+This local selection is not a CI receipt.
 
 Unpartitioned Kit workspaces and Product Apps share ~90 s coverage groups; unmeasured
 Product Apps default to 30 s. Each runs native Vitest sequentially with its isolation, floors and

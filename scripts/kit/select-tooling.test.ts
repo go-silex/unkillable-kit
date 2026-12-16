@@ -152,7 +152,7 @@ function callers() {
     join(callerRoot, 'package.json'),
     JSON.stringify({
       scripts: {
-        'validate:full': `echo ran validate:full; exit \${FIXTURE_FULL_STATUS:-0}`,
+        'validate:full': `echo ran validate:full; exit \${FIXTURE_FULL_STATUS:-0}; #`,
         'validate:tooling': `echo ran validate:tooling; exit \${FIXTURE_TOOLING_STATUS:-0}`,
       },
     }),

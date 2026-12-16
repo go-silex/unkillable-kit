@@ -22,6 +22,25 @@ function requireAppScripts(manifest: string, workspace: string) {
   }
 }
 
+export function productCoverageOrder(
+  root: string,
+  order: string[],
+  env: NodeJS.ProcessEnv,
+): string[] {
+  if (
+    env.COVERAGE_PRODUCT_ONLY !== '1' ||
+    env.GITHUB_ACTIONS === 'true' ||
+    env.COVERAGE_ONLY ||
+    env.COVERAGE_CHANGED_BASE ||
+    env.COVERAGE_LIST_ONLY === '1'
+  )
+    throw new Error('test-coverage: invalid Product coverage selection')
+  const apps = productAppWorkspaces(root)
+  if (!apps.length || apps.some((app) => !order.includes(app)))
+    throw new Error('test-coverage: incomplete Product coverage selection')
+  return order.filter((workspace) => apps.includes(workspace))
+}
+
 export function productAppWorkspaces(root: string): string[] {
   const kitApps = kitAppPrefixes(root)
   const appsDir = join(root, 'apps')

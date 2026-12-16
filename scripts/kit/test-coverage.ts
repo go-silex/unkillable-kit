@@ -350,7 +350,7 @@ async function main(): Promise<void> {
   }
   // The standalone Kit list also works when only this script was copied.
   const { kitAppPrefix, loadKitApps, partitionShape } = await import('./lib/kit-apps')
-  const { isProductApp } = await import('./root-gate-enrollment')
+  const { isProductApp, productCoverageOrder } = await import('./root-gate-enrollment')
   const { apps, omitted } = loadKitApps(ROOT)
   const full = new Set(apps.map(kitAppPrefix))
   const absent = new Set(omitted.map((name) => `apps/${name}`))
@@ -367,6 +367,7 @@ async function main(): Promise<void> {
     return
   }
   order = narrow(order, env.COVERAGE_ONLY, env.COVERAGE_CHANGED_BASE)
+  if (env.COVERAGE_PRODUCT_ONLY) order = productCoverageOrder(ROOT, order, env)
   if (env.COVERAGE_LIST_ONLY === '1') console.log(order.join('\n'))
   else await runCoverage(order, ownsProduct, weights)
 }
