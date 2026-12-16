@@ -7,6 +7,7 @@ import { pathToFileURL } from 'node:url'
 import type { KitBetterAuth } from '../../packages/auth/src/factory'
 import type { resolveRequestSession } from '../../packages/auth/src/snapshot'
 import { createSqliteD1, type SqliteD1 } from '../../packages/db/src/test/sqlite-d1'
+import { compareMigrationNames } from './lib/migration-order'
 import type { BetterAuthApp } from './root-gate-better-auth-apps'
 import type { CredentialWrites, MountedProbe } from './root-gate-better-auth-probe'
 import { kitFactory } from './root-gate-better-auth-source'
@@ -138,7 +139,7 @@ function readMigrations(appDir: string) {
   const migrations = join(appDir, 'migrations')
   return readdirSync(migrations)
     .filter((name) => name.endsWith('.sql'))
-    .sort()
+    .sort(compareMigrationNames)
     .map((name) => readFileSync(join(migrations, name), 'utf8'))
 }
 

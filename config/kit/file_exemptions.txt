@@ -65,7 +65,7 @@ scripts/kit/test-deny-upstream.ts  # 532 lines — scripts over default; split w
 scripts/kit/test-cf-builds.ts  # 519 lines — scripts over default; split when practical
 scripts/kit/lib/kit-upgrade-omissions.ts  # 509 lines — scripts over default; split when practical
 scripts/kit/test-pin-staging.ts  # 501 lines — scripts over default; split when practical
-scripts/kit/root-gate-better-auth-fixtures.ts  # 491 lines — scripts over default; split when practical
+scripts/kit/root-gate-better-auth-fixtures.ts  # 492 lines — scripts over default; split when practical
 scripts/kit/check-debt.ts  # 483 lines — scripts over default; split when practical
 scripts/kit/check-doc-hygiene.ts  # 479 lines — scripts over default; split when practical
 scripts/kit/kit-upgrade.ts  # 478 lines — scripts over default; split when practical

@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import { readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { isAbsolute, join, parse, relative, resolve, sep } from 'node:path'
+import { compareMigrationNames } from './lib/migration-order.ts'
 import type { BetterAuthApp } from './root-gate-better-auth-apps'
 import { type BundleInputs, bundleWorker } from './root-gate-better-auth-build.ts'
 import { checkedMountedCookies, parseSetCookie } from './root-gate-better-auth-cookies.ts'
@@ -242,7 +243,7 @@ async function migrateDatabase(
 ) {
   const files = readdirSync(directory)
     .filter((name) => name.endsWith('.sql'))
-    .sort()
+    .sort(compareMigrationNames)
   for (const file of files) {
     const statements = splitSql(readFileSync(join(directory, file), 'utf8'))
     await db.batch(statements.map((sql) => db.prepare(sql)))
