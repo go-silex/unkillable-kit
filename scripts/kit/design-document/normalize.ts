@@ -3,7 +3,14 @@ import {
   type VisualIdentityColorRole,
   type VisualIdentityLayer,
 } from '../../../packages/ui/src/visual-identity'
-import { isTokenMap, readTokenReference } from './parse'
+import { isTokenMap } from './parse'
+import {
+  indexTokens,
+  resolveToken,
+  type TokenIndex,
+  tokenMap,
+  validateReferences,
+} from './token-index'
 
 export type DocumentDiagnostic = {
   code: 'unsupported-mapping' | 'export-loss'
@@ -39,211 +46,157 @@ const semanticRoles: Readonly<Partial<Record<string, VisualIdentityColorRole>>> 
 }
 const hex = /^#[0-9a-f]{6}$/i
 const dimension = /^(?:\d+(?:\.\d+)?|\.\d+)(px|em|rem)$/
-const groups = ['colors', 'typography', 'spacing', 'rounded']
+const remLength = /^(?:\d+(?:\.\d+)?|\.\d+)rem$/
+const tokenSections = ['colors', 'typography', 'spacing', 'rounded', 'components']
 const standardMetadata = ['version', 'name', 'description', 'omitted']
 
 type ReportUnsupported = (path: string, message: string) => void
 
-function tokenMap(value: unknown, path: string): TokenMap {
-  if (!isTokenMap(value)) throw new Error(`DESIGN.md ${path}: expected a mapping`)
-  return value
+function invalid(path: string, message: string): never {
+  throw new Error(`DESIGN.md ${path}: ${message}`)
 }
 
-// Validate references even on unmapped tokens. Flat/grouped collisions are errors in the
-// portable format independently of whether a token is a Kit role.
-function validateTokenTree(tree: TokenMap, section: string, value: unknown) {
-  const flattened = new Map<string, string>()
-  function leaf(node: unknown, path: string[]) {
-    if (groups.includes(section)) {
-      const flat = path.slice(1).join('-').replaceAll('.', '-')
-      const previous = flattened.get(flat)
-      if (previous)
-        throw new Error(`DESIGN.md ${path.join('.')}: flattened token conflicts with ${previous}`)
-      flattened.set(flat, path.join('.'))
-    }
-    if (typeof node === 'string' && node.startsWith('{')) {
-      readTokenReference(tree, path, { composite: section === 'components' })
-    }
-  }
-  function walk(node: unknown, path: string[]) {
-    if (path.length > 22)
-      throw new Error(`DESIGN.md ${path.join('.')}: token nesting exceeds 20 groups`)
-    if (!isTokenMap(node)) return leaf(node, path)
-    for (const [key, child] of Object.entries(node)) walk(child, [...path, key])
-  }
-  walk(tokenMap(value, section), [section])
-}
-
-function colorRole(name: string, value: unknown): VisualIdentityColorRole | undefined {
-  if (isTokenMap(value)) return
+function colorRole(name: string): VisualIdentityColorRole | undefined {
   if (Object.hasOwn(semanticRoles, name)) return semanticRoles[name]
   if (colorRoles.has(name)) return name as VisualIdentityColorRole
 }
 
-function colorValue(tree: TokenMap, path: string[]): string | undefined {
-  const value = readTokenReference(tree, path)
-  if (typeof value === 'string' && hex.test(value)) return value
-}
-
-function mapRoles(
-  tree: TokenMap,
-  tokens: TokenMap,
-  mode: 'light' | 'dark' | undefined,
-  colors: Colors,
-  unsupported: ReportUnsupported,
-) {
-  const claimed = new Map<string, string>()
-  for (const name of Object.keys(tokens)) {
-    if (!mode && (name === 'light' || name === 'dark')) continue
-    const path = mode ? ['colors', mode, name] : ['colors', name]
-    const address = path.join('.')
-    const role = colorRole(name, tokens[name])
-    if (!role) {
-      unsupported(address, 'No scalar Kit color selection; map leaf tokens to an explicit role')
-      continue
-    }
-    const previous = claimed.get(role)
-    if (previous)
-      throw new Error(
-        `DESIGN.md ${address}: ambiguous Kit role ${role}; already defined by ${previous}`,
-      )
-    claimed.set(role, address)
-    const color = colorValue(tree, path)
-    if (color !== undefined) colors[role] = color
-    else {
-      unsupported(address, 'Kit identity accepts only opaque #rrggbb choices')
-      // A declared mode selection owns the slot even if it cannot be normalized.
-      delete colors[role]
-    }
-  }
+// Exact paths only: colors.<role> is shared, colors.light.<role> and colors.dark.<role> per mode.
+function colorSlot(path: string): [scope: 'shared' | 'light' | 'dark', role: string] | undefined {
+  const parts = path.split('.').slice(1)
+  if (parts.length === 1) return ['shared', parts[0]!]
+  const [mode, name] = parts
+  if (parts.length === 2 && (mode === 'light' || mode === 'dark')) return [mode, name!]
 }
 
 function normalizeColors(
-  tree: TokenMap,
+  index: TokenIndex,
   unsupported: ReportUnsupported,
 ): VisualIdentityLayer['modes'] {
-  if (!Object.hasOwn(tree, 'colors')) return
-  const shared: Colors = {}
-  const colors = tokenMap(tree.colors, 'colors')
-  mapRoles(tree, colors, undefined, shared, unsupported)
-  const light = { ...shared }
-  const dark = { ...shared }
-  for (const [mode, target] of [
-    ['light', light],
-    ['dark', dark],
-  ] as const) {
-    if (!Object.hasOwn(colors, mode)) continue
-    const group = colors[mode]
-    if (isTokenMap(group)) mapRoles(tree, group, mode, target, unsupported)
-    else unsupported(`colors.${mode}`, 'Kit maps this name only as a mode group')
+  if (!index.groups.has('colors')) return
+  const scopes = { shared: {} as Colors, light: {} as Colors, dark: {} as Colors }
+  const claimed = new Map<string, string>()
+  for (const [path, raw] of index.values) {
+    if (!path.startsWith('colors.')) continue
+    const [scope, name] = colorSlot(path) ?? []
+    const role = name === undefined ? undefined : colorRole(name)
+    if (!(scope && role)) {
+      unsupported(
+        path,
+        'No Kit color role at this exact path; reference it from a role to apply it',
+      )
+      continue
+    }
+    const previous = claimed.get(`${scope}.${role}`)
+    if (previous) invalid(path, `ambiguous Kit role ${role}; already defined by ${previous}`)
+    claimed.set(`${scope}.${role}`, path)
+    const color = resolveToken(index, raw, path)
+    if (typeof color !== 'string' || !hex.test(color))
+      invalid(path, `Kit color role ${role} accepts only opaque #rrggbb, got ${String(color)}`)
+    scopes[scope][role] = color
   }
-  return { light: { colors: light }, dark: { colors: dark } }
+  return {
+    light: { colors: { ...scopes.shared, ...scopes.light } },
+    dark: { colors: { ...scopes.shared, ...scopes.dark } },
+  }
 }
 
 function normalizeTypography(
-  tree: TokenMap,
-  value: TokenMap,
+  index: TokenIndex,
   unsupported: ReportUnsupported,
 ): readonly string[] | undefined {
-  for (const name of Object.keys(value)) {
-    if (name !== 'sans')
-      unsupported(`typography.${name}`, 'Only typography.sans maps to the Kit font stack')
+  for (const path of index.composites) {
+    if (path.startsWith('typography.') && path !== 'typography.sans')
+      unsupported(path, 'Only typography.sans maps to the Kit font stack')
   }
-  if (!Object.hasOwn(value, 'sans')) return
-  const sans = tokenMap(value.sans, 'typography.sans')
+  if (!index.composites.has('typography.sans')) return
+  const sans = index.values.get('typography.sans') as TokenMap
   for (const property of Object.keys(sans)) {
     if (property !== 'fontFamily')
       unsupported(`typography.sans.${property}`, 'Kit has no slot for this property')
   }
   if (!Object.hasOwn(sans, 'fontFamily')) return
-  const fontFamily = readTokenReference(tree, ['typography', 'sans', 'fontFamily'])
-  if (typeof fontFamily !== 'string')
-    throw new Error('DESIGN.md typography.sans.fontFamily: expected a font family string')
+  const path = 'typography.sans.fontFamily'
+  const fontFamily = resolveToken(index, sans.fontFamily, path)
+  if (typeof fontFamily !== 'string' || !fontFamily.trim())
+    invalid(path, 'expected a font family string')
   return fontFamily
     .split(',')
     .map((family) => family.trim().replace(/^(?:"([^"]*)"|'([^']*)')$/, '$1$2'))
 }
 
 function normalizeScale(
-  tree: TokenMap,
+  index: TokenIndex,
   section: 'spacing' | 'rounded',
-  scale: TokenMap,
   unsupported: ReportUnsupported,
 ): number | undefined {
-  const accepted = section === 'spacing' ? ['base', 'unit'] : ['base']
-  const selected = accepted.filter((key) => Object.hasOwn(scale, key))
+  const accepted = (section === 'spacing' ? ['base', 'unit'] : ['base']).map(
+    (key) => `${section}.${key}`,
+  )
+  const selected = accepted.filter((path) => index.values.has(path))
   if (selected.length > 1)
-    throw new Error(
-      'DESIGN.md spacing: ambiguous Kit spacing unit; choose either spacing.base or spacing.unit',
-    )
-  for (const key of Object.keys(scale)) {
-    if (!accepted.includes(key))
-      unsupported(`${section}.${key}`, `Only ${section}.base maps to the Kit scale`)
+    invalid(section, 'ambiguous Kit spacing unit; choose either spacing.base or spacing.unit')
+  for (const path of index.values.keys()) {
+    if (path.startsWith(`${section}.`) && !accepted.includes(path))
+      unsupported(path, `Only ${section}.base maps to the Kit scale`)
   }
-  const key = selected[0]
-  if (!key) return
-  const address = `${section}.${key}`
-  const value = isTokenMap(scale[key]) ? undefined : readTokenReference(tree, [section, key])
-  if (typeof value !== 'string' || !dimension.test(value) || !value.endsWith('rem')) {
-    unsupported(address, 'Use explicit nonnegative rem; no root font size is assumed')
-    return
-  }
+  const path = selected[0]
+  if (!path) return
+  const value = resolveToken(index, index.values.get(path), path)
+  if (typeof value !== 'string' || !remLength.test(value))
+    invalid(path, `use an explicit nonnegative rem length, got ${String(value)}`)
   const rem = Number(value.slice(0, -3))
-  if (!Number.isFinite(rem))
-    throw new Error(`DESIGN.md ${address}: expected a finite rem dimension`)
+  if (!Number.isFinite(rem)) invalid(path, 'expected a finite rem length')
   return rem
 }
 
-function componentStyle(
-  tree: TokenMap,
-  path: [string, string, string],
-  unsupported: ReportUnsupported,
-) {
-  const property = path[2] as keyof typeof componentProperties
-  if (!Object.hasOwn(componentProperties, property)) {
-    unsupported(
-      path.join('.'),
-      'No projection for this property; declare states with separate variant keys',
-    )
-    return
-  }
+function componentStyle(index: TokenIndex, path: string, raw: unknown) {
+  const property = path.split('.').at(-1) as keyof typeof componentProperties
+  const value = resolveToken(index, raw, path, { composite: true })
+  if (!Object.hasOwn(componentProperties, property)) return
   const kind = componentProperties[property]
-  const value = readTokenReference(tree, path)
   if (typeof value === 'string' && (kind === 'color' ? hex : dimension).test(value)) return value
-  unsupported(
-    path.join('.'),
+  invalid(
+    path,
     kind === 'color'
-      ? 'Component projection accepts opaque #rrggbb colors'
-      : 'Component projection accepts one nonnegative px, em or rem dimension',
+      ? 'component projection accepts opaque #rrggbb colors'
+      : 'component projection accepts one nonnegative px, em or rem dimension',
   )
 }
 
 function normalizeComponents(
-  tree: TokenMap,
+  index: TokenIndex,
   tokens: TokenMap,
   unsupported: ReportUnsupported,
 ): DocumentComponentStyles {
   const entries = []
   for (const [name, properties] of Object.entries(tokens)) {
-    const keys = Object.keys(tokenMap(properties, `components.${name}`))
-    if (!keys.length) unsupported(`components.${name}`, 'Empty variant has no projected styles')
+    const variant = Object.entries(tokenMap(properties, `components.${name}`))
+    if (!variant.length) unsupported(`components.${name}`, 'Empty variant has no projected styles')
     const styles = []
-    for (const property of keys) {
-      const value = componentStyle(tree, ['components', name, property], unsupported)
+    for (const [property, raw] of variant) {
+      const path = `components.${name}.${property}`
+      if (isTokenMap(raw)) invalid(path, 'expected a token value, not a group')
+      const value = componentStyle(index, path, raw)
       if (value !== undefined) styles.push([property, value])
+      else
+        unsupported(
+          path,
+          'No projection for this property; declare states with separate variant keys',
+        )
     }
     if (styles.length) entries.push([name, Object.fromEntries(styles)])
   }
   return Object.fromEntries(entries)
 }
 
-function validateSections(tree: TokenMap, unsupported: ReportUnsupported) {
-  for (const [section, value] of Object.entries(tree)) {
-    if (groups.includes(section) || section === 'components' || section === 'motion') {
-      validateTokenTree(tree, section, value)
-    }
-    if (groups.includes(section) || section === 'components' || standardMetadata.includes(section))
-      continue
+function validateMetadata(tree: TokenMap, unsupported: ReportUnsupported) {
+  if (!Object.hasOwn(tree, 'name')) invalid('name', 'required by the pinned specification')
+  if (typeof tree.name !== 'string' || !tree.name.trim()) invalid('name', 'expected a string')
+  if (Object.hasOwn(tree, 'version') && tree.version !== 'alpha')
+    invalid('version', 'expected alpha (the pinned specification)')
+  for (const section of Object.keys(tree)) {
+    if (tokenSections.includes(section) || standardMetadata.includes(section)) continue
     unsupported(
       section,
       section === 'motion'
@@ -253,45 +206,30 @@ function validateSections(tree: TokenMap, unsupported: ReportUnsupported) {
   }
 }
 
-function normalizeScales(
-  tree: TokenMap,
-  unsupported: ReportUnsupported,
-): VisualIdentityLayer['tokens'] {
-  const tokens: NonNullable<VisualIdentityLayer['tokens']> = {}
-  if (Object.hasOwn(tree, 'typography')) {
-    const sans = normalizeTypography(tree, tokenMap(tree.typography, 'typography'), unsupported)
-    if (sans) tokens.typography = { sans }
-  }
-  if (Object.hasOwn(tree, 'spacing')) {
-    const unit = normalizeScale(tree, 'spacing', tokenMap(tree.spacing, 'spacing'), unsupported)
-    if (unit !== undefined) tokens.spacing = { unit }
-  }
-  if (Object.hasOwn(tree, 'rounded')) {
-    const base = normalizeScale(tree, 'rounded', tokenMap(tree.rounded, 'rounded'), unsupported)
-    if (base !== undefined) tokens.radii = { base }
-  }
-  if (Object.keys(tokens).length) return tokens
-}
-
+/**
+ * Validate the whole Document, then project it. Any invalid projected value, reference, role
+ * or required field throws before a layer exists, so callers keep their last valid identity.
+ */
 export function normalizeDesignTokens(tree: TokenMap, diagnostics: DocumentDiagnostic[]) {
   const unsupported: ReportUnsupported = (path, message) => {
     diagnostics.push({ code: 'unsupported-mapping', path, message })
   }
-  validateSections(tree, unsupported)
-  if (Object.hasOwn(tree, 'version') && tree.version !== 'alpha') {
-    throw new Error('DESIGN.md version: expected alpha (the pinned specification)')
-  }
-  const layer: VisualIdentityLayer = {}
-  if (Object.hasOwn(tree, 'name')) {
-    if (typeof tree.name !== 'string') throw new Error('DESIGN.md name: expected a string')
-    layer.displayName = tree.name
-  }
-  const modes = normalizeColors(tree, unsupported)
+  validateMetadata(tree, unsupported)
+  const index = indexTokens(tree)
+  validateReferences(index)
+  const layer: VisualIdentityLayer = { displayName: tree.name as string }
+  const modes = normalizeColors(index, unsupported)
   if (modes) layer.modes = modes
-  const tokens = normalizeScales(tree, unsupported)
-  if (tokens) layer.tokens = tokens
+  const tokens: NonNullable<VisualIdentityLayer['tokens']> = {}
+  const sans = normalizeTypography(index, unsupported)
+  if (sans) tokens.typography = { sans }
+  const unit = normalizeScale(index, 'spacing', unsupported)
+  if (unit !== undefined) tokens.spacing = { unit }
+  const base = normalizeScale(index, 'rounded', unsupported)
+  if (base !== undefined) tokens.radii = { base }
+  if (Object.keys(tokens).length) layer.tokens = tokens
   const components = Object.hasOwn(tree, 'components')
-    ? normalizeComponents(tree, tokenMap(tree.components, 'components'), unsupported)
+    ? normalizeComponents(index, tokenMap(tree.components, 'components'), unsupported)
     : {}
   return { layer, components }
 }

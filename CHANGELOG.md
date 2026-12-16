@@ -15,6 +15,9 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   surfaces in each mode, locale and visual context, without a server, session or credential.
   Starter APIs keep the maintenance identity in `src/maintenance/identity.ts`
   (go-silex/unkillable-kit#804).
+- Product builds can use a [DESIGN.md](docs/kit/playbooks/design-document.md) as the editable
+  source of Visual Identity tokens and export a portable snapshot. An invalid Document applies
+  nothing and names the failing path (go-silex/unkillable-kit#792).
 
 ## unkillable-kit/v0.37.1 — 2026-12-16
 
@@ -74,8 +77,6 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 - On macOS without ripgrep, the banlist no longer flags allowed `/api/me` references in the
   Example App. Direct calls outside the allowed files still fail the check.
-- Product builds can use a [DESIGN.md](docs/kit/playbooks/design-document.md) as the editable
-  source of Visual Identity tokens and export a portable snapshot (go-silex/unkillable-kit#792).
 
 ### UI
 

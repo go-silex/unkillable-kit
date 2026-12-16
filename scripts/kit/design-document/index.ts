@@ -30,6 +30,8 @@ export function importDesignDocument(source: string): ImportedDesignDocument {
   return { layer, components, diagnostics, description }
 }
 
+const hex = /^#[0-9a-f]{6}$/i
+
 // The portable dimension grammar uses decimal notation even when a JS number prints an exponent.
 function rem(value: number): string {
   const [mantissa, exponent] = String(value).split('e') as [string, string | undefined]
@@ -76,20 +78,25 @@ export function exportDesignDocument(
     loss('tokens.shadows.raised', 'The pinned format has no structured shadow token')
   if (tokens.density.scale !== neutralIdentity.tokens.density.scale)
     loss('tokens.density.scale', 'There is no portable Kit density setting')
+  // Kit imports only opaque hex roles, so other inherited CSS colors stay out of the snapshot.
+  const explicit = (colors: Readonly<Record<string, string>>) =>
+    Object.fromEntries(Object.entries(colors).filter(([, color]) => hex.test(color)))
+  const light = explicit(modes.light.colors)
+  const dark = explicit(modes.dark.colors)
   if (
-    Object.values(modes.light.colors).some((color) => !color.startsWith('#')) ||
-    Object.values(modes.dark.colors).some((color) => !color.startsWith('#'))
+    Object.keys(light).length < Object.keys(modes.light.colors).length ||
+    Object.keys(dark).length < Object.keys(modes.dark.colors).length
   ) {
     loss(
       'colors',
-      'Inherited CSS colors are portable values, but Kit cannot re-import them as explicit opaque hex choices; re-import against the same neutral defaults',
+      'Colors that are not opaque #rrggbb are omitted; re-import against the same lower Kit layers to inherit them',
     )
   }
   const output = {
     version: 'alpha',
     name: identity.displayName,
     ...(source?.description !== undefined && { description: source.description }),
-    colors: { light: modes.light.colors, dark: modes.dark.colors },
+    colors: { light, dark },
     typography: {
       sans: {
         fontFamily: tokens.typography.sans

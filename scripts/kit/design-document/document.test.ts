@@ -23,7 +23,7 @@ function build(document: string) {
 }
 
 function front(yaml: string) {
-  return `---\n${yaml}\n---\n`
+  return `---\nname: Synthetic\n${yaml}\n---\n`
 }
 
 check('C1: front matter plus interleaved tokens drive real CSS and a hover rule', () => {
@@ -48,7 +48,7 @@ check('C1: front matter plus interleaved tokens drive real CSS and a hover rule'
 
 check('C1: a plain fenced document inherits natively without a Product manifest', () => {
   const imported = importDesignDocument(
-    '## Layout\n\n  ```yaml\n  spacing: { unit: 0.5rem }\n  ```\n',
+    '## Layout\n\n  ```yaml\n  name: Plain\n  spacing: { unit: 0.5rem }\n  ```\n',
   )
   const skin = { tokens: { spacing: { unit: 0.25 }, radii: { base: 0.25 } } }
   const identity = resolveVisualIdentity({ skin, document: imported.layer })
@@ -79,21 +79,19 @@ check('C2: raw HTML examples are prose, and later YAML still applies', () => {
   assert.equal(build(revised).identity.tokens.spacing.unit, 0.375)
 })
 
-check('C2: unsupported mappings identify the omitted Document fields', () => {
+check('C2: unprojected standard fields are reported while valid projections apply', () => {
   const input = front(`
 colors:
   'brand palette': '#abcdef'
   primary: '#123456'
   on-primary: '#ffffff'
-  light:
-    primary: 'oklch(0.5 0.1 40)'
-spacing: { base: 12px }
+spacing: { base: 0.25rem, gutter: 24px }
 typography:
   sans: { fontFamily: Field Sans, fontWeight: 700 }
 components:
   button-primary-hover:
     typography: '{typography.sans}'
-    padding: '4px 8px'
+    padding: 4px
   button-primary-pressed: { opacity: '0.5' }
 motion:
   fade: { duration: 100ms }
@@ -102,19 +100,29 @@ kit:
   const { imported, identity } = build(input)
   assert.deepEqual(imported.diagnostics.map(({ path }) => path).sort(), [
     'colors.brand palette',
-    'colors.light.primary',
-    'components.button-primary-hover.padding',
     'components.button-primary-hover.typography',
     'components.button-primary-pressed.opacity',
     'kit',
     'motion',
-    'spacing.base',
+    'spacing.gutter',
     'typography.sans.fontWeight',
   ])
-  assert.equal(identity.provenance['modes.light.colors.primary'], 'neutral')
   assert.equal(identity.modes.dark.colors.primary, '#123456')
-  assert.equal(identity.provenance['tokens.spacing.unit'], 'neutral')
-  assert.deepEqual(imported.components, {})
+  assert.equal(identity.tokens.spacing.unit, 0.25)
+  assert.deepEqual(imported.components, { 'button-primary-hover': { padding: '4px' } })
+})
+
+check('C1: optional standard omissions keep lower Kit layers without Kit-only fields', () => {
+  const minimal = build(front('description: Only a name.'))
+  assert.deepEqual(minimal.imported.layer, { displayName: 'Synthetic' })
+  assert.deepEqual(minimal.imported.diagnostics, [])
+  assert.deepEqual(minimal.identity.modes, resolveVisualIdentity().modes)
+  const partial = build(
+    front('colors: { chart-2: "#335566" }\ntypography: { sans: { fontWeight: 400 } }'),
+  )
+  assert.equal(partial.identity.modes.light.colors['chart-2'], '#335566')
+  assert.equal(partial.identity.provenance['modes.light.colors.primary'], 'neutral')
+  assert.equal(partial.identity.provenance['tokens.typography.sans'], 'neutral')
 })
 
 check('C2: standard groups with Kit role names are reported, not flattened into a Kit role', () => {
@@ -132,8 +140,8 @@ spacing:
   assert.equal(identity.provenance['modes.light.colors.primary'], 'neutral')
   assert.deepEqual(imported.diagnostics.map(({ path }) => path).sort(), [
     'colors.light',
-    'colors.primary',
-    'spacing.base',
+    'colors.primary.60-tone',
+    'spacing.base.small',
   ])
 })
 
@@ -154,7 +162,7 @@ colors:
   assert.equal(identity.modes.light.colors['chart-1'], '#eeeeee')
   assert.deepEqual(
     imported.diagnostics.map(({ path }) => path),
-    ['colors.surface', 'colors.light.surface'],
+    ['colors.surface.canvas', 'colors.light.surface.inset'],
   )
 })
 
@@ -175,6 +183,24 @@ components:
   assert.match(css, /\.primary-action:hover \{ background-color: #244466; padding: 2px; \}/)
 })
 
+check('C1: a value and a same-prefix group resolve by exact path, never by homonym', () => {
+  const { css, identity } = build(
+    front(`
+colors:
+  brand:
+    accent: '#244466'
+  'brand.accent':
+    muted: '#558899'
+  chart-1: '{colors.brand.accent}'
+components:
+  button-primary-hover:
+    backgroundColor: '{colors.brand.accent.muted}'
+    padding: 2px`),
+  )
+  assert.equal(identity.modes.light.colors['chart-1'], '#244466')
+  assert.match(css, /\.primary-action:hover \{ background-color: #558899; padding: 2px; \}/)
+})
+
 check('C2: ambiguous declarations and invalid references fail before generating CSS', () => {
   const invalid = [
     ['colors: { surface: "#ffffff", background: "#000000" }', /ambiguous Kit role background/],
@@ -184,6 +210,18 @@ check('C2: ambiguous declarations and invalid references fail before generating 
       'colors: { primary: "{colors.light}", light: { ring: "#123456" } }',
       /colors\.light is a group/,
     ],
+    [
+      'colors: { brand: { tone: "#123456" }, chart-1: "{colors.brand}" }',
+      /colors\.brand is a group/,
+    ],
+    [
+      'colors: { primary: "{typography.sans}" }\ntypography: { sans: { fontFamily: A } }',
+      /composite/,
+    ],
+    ['colors: { light: { primary: "oklch(0.5 0.1 40)" } }', /colors\.light\.primary: .*#rrggbb/],
+    ['spacing: { base: 12px }', /spacing\.base: .*rem/],
+    ['components: { a-hover: { padding: "4px 8px" } }', /a-hover\.padding: .*dimension/],
+    ['typography: { sans: { body: { fontFamily: A } }, size: 12px }', /typography: mixes/],
     ['colors: { primary: "{colors.accent}", accent: "{colors.primary}" }', /reference cycle/],
     [
       'components: { action-hover: { borderColor: "{colors.missing}" } }',
@@ -196,7 +234,7 @@ check('C2: ambiguous declarations and invalid references fail before generating 
     ],
     [
       'colors: { "brand.accent": "#123456", brand: { accent: "#345678" } }',
-      /flattened token conflicts/,
+      /colors\.brand\.accent: duplicate token path/,
     ],
     ['colors: { primary: "#111111", primary: "#222222" }', /invalid YAML.*unique/i],
     ['colors: { <<: { primary: "#111111" } }', /YAML merge keys/],
@@ -211,12 +249,26 @@ check('C2: ambiguous declarations and invalid references fail before generating 
     /duplicate top-level key colors/,
   )
   assert.throws(() => build('---\nname: Open\n'), /Unclosed YAML front matter/)
+  assert.throws(() => build('---\ncolors: { primary: "#123456" }\n---\n'), /name: required/)
   assert.throws(() => build('## Colors\n```yaml\ncolors: {}\n'), /Unclosed YAML block/)
   assert.throws(() => build('```yaml\nname: One\n---\nname: Two\n```\n'), /invalid YAML/)
   assert.throws(
     () => build(front('colors: { light: { muted: "#eeeeee", muted-foreground: "#dddddd" } }')),
     /light.*muted.*4\.5:1 contrast/,
   )
+})
+
+check('C2: a rejected Document leaves the source and the last valid theme untouched', () => {
+  const path = new URL('./fixtures/DESIGN.md', import.meta.url)
+  let theme = build(source)
+  const accepted = structuredClone(theme.identity)
+  const broken = source.replace("backgroundColor: '#0e3344'", "backgroundColor: '{colors.brand}'")
+  assert.notEqual(broken, source)
+  assert.throws(() => {
+    theme = build(broken)
+  }, /Missing token colors\.brand \(from components\.button-primary-hover/)
+  assert.deepEqual(theme.identity, accepted)
+  assert.equal(readFileSync(path, 'utf8'), source)
 })
 
 check(
