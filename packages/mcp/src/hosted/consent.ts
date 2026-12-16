@@ -1,6 +1,6 @@
 import type { AuthRequest } from '@cloudflare/workers-oauth-provider'
 import type { AttestedMcpIdentity } from '../identity'
-import { CONSENT_STYLE } from './consent-style'
+import { CONSENT_STYLE, NEUTRAL_CONSENT_IDENTITY_STYLE } from './consent-style'
 import { AUTHORIZE_PATH, isLoopbackHostname } from './host-policy'
 import { normalizeIdentity } from './identity-props'
 import { CONSENT_LABELS, type ResolvedConsentPresentation } from './presentation'
@@ -179,13 +179,18 @@ export function consentResponse(opts: {
   email: string
   csrf: string
   cookie: string
+  locale: keyof typeof CONSENT_LABELS
   presentation?: ResolvedConsentPresentation
 }): Response {
   const redirect = new URL(opts.redirectUri)
   const destination = redirect.host ? `${redirect.protocol}//${redirect.host}` : redirect.protocol
-  const locale = opts.presentation?.locale === 'fr' ? 'fr' : 'en'
+  const { locale } = opts
   const labels = CONSENT_LABELS[locale]
-  const { serviceName, brand } = opts.presentation ?? {}
+  const {
+    serviceName,
+    brand,
+    identityStyle = NEUTRAL_CONSENT_IDENTITY_STYLE,
+  } = opts.presentation ?? {}
   const nonce = randomToken()
   const brandStyle = brand?.accentColor
     ? `\n:root { --accent: ${brand.accentColor}; --button-ink: ${brand.buttonInk}; }\n`
@@ -208,7 +213,7 @@ export function consentResponse(opts: {
     <meta charset="utf-8"/>
     <meta name="viewport" content="width=device-width, initial-scale=1"/>
     <title>${labels.title}</title>
-    <style nonce="${nonce}">${CONSENT_STYLE}${brandStyle}</style>
+    <style nonce="${nonce}">${identityStyle}${CONSENT_STYLE}${brandStyle}</style>
   </head>
   <body>
     ${backdrop}

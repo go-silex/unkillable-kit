@@ -11,7 +11,7 @@ import type { ConsentPolicy, HostedMcpEnv } from './env'
 import { waitForGrantWriteWindow } from './grant-write-window'
 import { grantedScope, isUrlClientId, shouldAutoApproveConsent } from './host-policy'
 import { grantMetadata, normalizeIdentity } from './identity-props'
-import type { ResolvedConsentPresentation } from './presentation'
+import { consentLocale, type ResolvedConsentPresentation } from './presentation'
 import { isProductRegistered } from './product-registered'
 
 export type AuthorizeEnv = HostedMcpEnv & { OAUTH_PROVIDER: OAuthHelpers }
@@ -129,6 +129,7 @@ async function renderConsentPage(
     redirectUri: oauthRequest.redirectUri,
     email: identity.email ?? '',
     csrf,
+    locale: consentLocale(request, presentation?.locale),
     ...(presentation ? { presentation } : {}),
   })
 }

@@ -1,17 +1,21 @@
+import { resolveRequestDisplayPreferences } from '@kit/ui/display-preferences'
+import { resolveVisualIdentity } from '@kit/ui/visual-identity'
+import { consentIdentityStyle } from './consent-style'
 import type { ConsentPresentation } from './env'
 
 type ConsentBrand = NonNullable<ConsentPresentation['brand']>
 
-export type ResolvedConsentPresentation = Omit<ConsentPresentation, 'brand'> & {
+export type ResolvedConsentPresentation = Omit<ConsentPresentation, 'brand' | 'visualIdentity'> & {
   readonly brand?: ConsentBrand & { readonly buttonInk?: 'black' | 'white' }
+  readonly identityStyle?: string
 }
 
 const IMAGE_PATH = /^\/(?:[\w-]+(?:\.[\w-]+)*\/)*[\w-]+(?:\.[\w-]+)*\.(?:svg|png|jpe?g|webp|avif)$/i
 
-function imagePath(path: string | undefined, key: 'logoPath' | 'backdropPath'): string | undefined {
+function imagePath(path: string | undefined, key: string): string | undefined {
   if (path === undefined) return
   if (typeof path !== 'string' || !IMAGE_PATH.test(path)) {
-    throw new TypeError(`consentPresentation.brand.${key} must be a root-relative image path`)
+    throw new TypeError(`consentPresentation.${key} must be a root-relative image path`)
   }
   return path
 }
@@ -20,8 +24,8 @@ function snapshotBrand(brand: ConsentBrand): NonNullable<ResolvedConsentPresenta
   if (!brand || typeof brand !== 'object' || Array.isArray(brand)) {
     throw new TypeError('consentPresentation.brand must be an object')
   }
-  const logoPath = imagePath(brand.logoPath, 'logoPath')
-  const backdropPath = imagePath(brand.backdropPath, 'backdropPath')
+  const logoPath = imagePath(brand.logoPath, 'brand.logoPath')
+  const backdropPath = imagePath(brand.backdropPath, 'brand.backdropPath')
   const { accentColor, serifHeading } = brand
   let buttonInk: 'black' | 'white' | undefined
   if (accentColor !== undefined) {
@@ -53,18 +57,42 @@ export function snapshotPresentation(
   value?: ConsentPresentation,
 ): ResolvedConsentPresentation | undefined {
   if (!value) return undefined
-  const brand = value.brand === undefined ? undefined : snapshotBrand(value.brand)
-  if (brand?.logoPath && (typeof value.serviceName !== 'string' || !value.serviceName.trim())) {
+  const identity =
+    value.visualIdentity === undefined ? undefined : resolveVisualIdentity(value.visualIdentity)
+  const legacyBrand = value.brand === undefined ? undefined : snapshotBrand(value.brand)
+  const identityName =
+    identity?.provenance.displayName === 'neutral' ? undefined : identity?.displayName
+  const serviceName = value.serviceName ?? identityName
+  const logoPath =
+    legacyBrand?.logoPath ?? imagePath(identity?.assets.logo, 'visualIdentity.assets.logo')
+  const brand = logoPath ? { ...legacyBrand, logoPath } : legacyBrand
+  if (logoPath && (typeof serviceName !== 'string' || !serviceName.trim())) {
     throw new TypeError('consentPresentation.serviceName is required when a brand logo is set')
   }
   return {
     ...(value.locale !== undefined ? { locale: value.locale } : {}),
-    ...(value.serviceName !== undefined ? { serviceName: value.serviceName } : {}),
+    ...(serviceName !== undefined ? { serviceName } : {}),
+    ...(identity ? { identityStyle: consentIdentityStyle(identity) } : {}),
     ...(value.disclosures !== undefined
       ? { disclosures: value.disclosures.map(({ label, text }) => ({ label, text })) }
       : {}),
     ...(brand ? { brand } : {}),
   }
+}
+
+const CONSENT_LOCALES = ['en', 'fr'] as const
+
+export function consentLocale(
+  request: Request,
+  locale: ConsentPresentation['locale'],
+): 'en' | 'fr' {
+  if (locale === 'auto') {
+    return resolveRequestDisplayPreferences(request, {
+      locales: CONSENT_LOCALES,
+      defaultLocale: 'en',
+    }).locale
+  }
+  return locale === 'fr' ? 'fr' : 'en'
 }
 
 type ConsentLabels = {
