@@ -4,6 +4,8 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+## unkillable-kit/v0.37.0 — 2026-12-16
+
 ### CI
 
 - Root coverage rebalances ordinary groups using recent Kit workspace timings. The full Kit
