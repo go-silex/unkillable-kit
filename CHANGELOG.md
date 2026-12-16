@@ -16,6 +16,9 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 - Browser authorization errors for invalid requests and expired or invalid consent show the
   same Visual Identity as consent and explain how to start again in the MCP client.
   OAuth redirects and non-HTML responses are unchanged (go-silex/unkillable-kit#803).
+- `@kit/mcp/hosted` type-checks again in a Worker without the DOM library: consent locale
+  selection uses the request-only display preferences entry, and the package check now runs
+  without DOM declarations (go-silex/unkillable-kit#826).
 
 ### Tooling
 
