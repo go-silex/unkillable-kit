@@ -4,14 +4,17 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+## unkillable-kit/v0.37.0 — 2026-12-16
+
 ### CI
 
 - Root coverage rebalances ordinary groups using recent Kit workspace timings. The full Kit
   bar uses three groups instead of two. Product Apps, partitions and omissions determine the
   inherited job count. The five-minute timeout, coverage floors and required receipts are unchanged.
-- Deploy verify runs the verifier and Bun from the default-branch workflow revision and reads
-  only the JSON config from the deployed commit. Select the default branch for manual runs,
-  then choose `main` or `staging` as the target. Each branch notifies Slack independently and
+- **Product action:** Run Deploy verify manually from the default branch and use the `branch`
+  input to choose `main` or `staging`. Dispatches from other refs fail before verification.
+  Deploy verify runs the verifier and Bun from the default-branch workflow revision and reads
+  only the JSON config from the deployed commit. Each branch notifies Slack independently and
   checks for a prior successful post before sending a queued alert for the same revision.
 
 ### Documentation
