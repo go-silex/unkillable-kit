@@ -73,13 +73,15 @@ The starter does not install a maintenance route. The separate [Worker](src/main
 5. Check the selected config from `apps/<product>-maintenance` with `bunx wrangler deploy --env staging --dry-run`. Use the Product's authorized publishing process for this Worker only, always naming the environment. First publish with `MAINTENANCE_MODE = "off"` and verify normal traffic. Set `"on"` and republish to close. Only `"off"` or an absent mode passes traffic through; a typo stays closed.
 6. Confirm propagation on every host before starting work: HTML navigation, a static file, API and MCP must return uncached 503, and `/health` must still report the serving version. Check the other environment is unchanged. After the application deploy, verify the expected tag and continued closure. Explicitly republish the same maintenance Worker with `"off"` and verify normal responses.
 
-To brand a Product copy, pass its resolved Visual Identity to `createMaintenanceWorker` in the
-Worker entrypoint. The header uses the display name's initial as a readable mark in both modes.
+To brand a Product copy, set its resolved Visual Identity in `src/maintenance/identity.ts`; the
+Worker entrypoint passes it to `createMaintenanceWorker`. The header uses the display name's initial as a readable mark in both modes.
 Optionally map a local icon or logo path to trusted, self-contained SVG from the Worker source
 (icon first, then logo). The card shows the artwork as a standalone image, keeping its own colors
 and styles. Include its own backdrop if it needs one. If it is not bundled, the card shows the
 neutral maintenance symbol instead. Do not fetch artwork or fonts from the App. The document
 follows the available browser color preference without setting cookies or reading a session.
+`src/gallery.preview.ts` renders the same page for the [surface gallery](../../scripts/kit/gallery/README.md)
+without and with an estimate, without setting `MAINTENANCE_MODE`.
 
 This only stops new HTTP requests reaching the Route. Drain in-flight requests and open streams separately. Suspend relevant Cron Triggers, Queues and Workflows, and account for service bindings, direct origins, `workers.dev`, previews, other hostnames and already cached clients. For authentication cutovers use the [fleet barrier and drain procedure](../../packages/auth/README.md#pause-and-drain-the-fleet), not this page.
 

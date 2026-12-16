@@ -8,12 +8,21 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 - The web gallery demonstrates Home and Work compositions from a local Skin, with a
   partial-skin fallback and a native comparison (go-silex/unkillable-kit#799).
+- The admin catalog previews consent, local authorization errors and transactional email from
+  their Package renderers, read-only and with synthetic data (go-silex/unkillable-kit#804).
 
 ### MCP
 
 - Browser authorization errors for invalid requests and expired or invalid consent show the
   same Visual Identity as consent and explain how to start again in the MCP client.
   OAuth redirects and non-HTML responses are unchanged (go-silex/unkillable-kit#803).
+
+### Tooling
+
+- `bun run gallery` writes a local, read-only page previewing Kit surfaces and opted-in App
+  surfaces in each mode, locale and visual context, without a server, session or credential.
+  Starter APIs keep the maintenance identity in `src/maintenance/identity.ts`
+  (go-silex/unkillable-kit#804).
 
 ## unkillable-kit/v0.37.0 — 2026-12-16
 

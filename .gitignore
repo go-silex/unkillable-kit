@@ -64,3 +64,6 @@ trufflehog-exclude.txt
 
 # Repo-pinned actionlint binary (scripts/kit/actionlint-check.ts)
 /.cache/actionlint/
+
+# Local surface gallery (bun run gallery)
+/.gallery/

@@ -1,0 +1,62 @@
+# Surface gallery
+
+A read-only local page that previews the Kit's real surfaces from synthetic data. Each preview
+is the output of the renderer that serves the surface, so a source change shows up in both.
+
+## Open it
+
+```sh
+bun run gallery            # writes .gallery/index.html and prints its file:// URL
+bun run gallery --out dir  # another output directory
+```
+
+Open the printed URL in a browser. No signed-in user, application server, database, Worker
+binding or credential is needed. Rebuild after a source change; the page is a static snapshot.
+
+Choose the surface, a viewport (390, 768 or 1440 px), light or dark mode, English or French, the
+visual context and, for email, HTML or plain text. **Neutral fallback** counts the Visual Identity
+properties a surface takes from the Kit neutral defaults; open **Properties** for the list.
+
+## What it shows
+
+| Owner                    | Surfaces                                                              | Renderer                        |
+| ------------------------ | --------------------------------------------------------------------- | ------------------------------- |
+| Kit                      | Consent, consent with a loopback redirect, local authorization errors | `packages/mcp/src/hosted/`      |
+| Kit                      | Magic link, invitation, password reset, welcome, address proof        | `packages/email/src/templates/` |
+| `apps/starter-api`       | Maintenance without estimate, with an estimate ahead and overdue      | `src/maintenance/page.ts`       |
+| `apps/starter-web-shell` | Sign-in, loading, session error, error, not found                     | `src/pages/`, `src/shell/`      |
+
+Kit surfaces use three visual contexts: Kit neutral, a synthetic Product and its handout context.
+An App previews itself with its own resolved identity.
+
+## Read-only by construction
+
+- Collection calls pure renderers with synthetic `.test` data. It does not start Workers, open
+  sessions, set maintenance mode, issue grants or send mail.
+- Each preview is a sandboxed `srcdoc` frame without same-origin access, forms, popups or top
+  navigation, under a policy that refuses network requests. Controls in a preview are inert.
+- The choices change only the preview. Nothing is saved or exported.
+
+## App previews
+
+An App opts in with `src/gallery.preview.ts` or `src/gallery.preview.tsx` exporting
+`galleryPreviews`. The structural contract is in [`contract.ts`](contract.ts); Apps do not import
+it. Each entry renders the App's own sources:
+
+- `id`, `group`, `title` and `source` (relative to the App) identify it.
+- `modes` and `contexts` list the variants it supports. Leave them out for light and dark with
+  the App's default context.
+- `render({ locale, mode, context })` returns `html`, optionally `text`, a shared `stylesheet`
+  and the resolved `identity` used for the neutral-fallback report.
+
+An App with `vite.config.ts` is loaded through its own Vite, so CSS and asset imports resolve as
+in its build. An omitted App contributes nothing, so a Product without the Example App builds the
+same gallery from the Apps it carries.
+
+The admin catalog of `apps/example-web` embeds the Kit surfaces under **Surfaces** with the same
+viewer, behind its existing access rules.
+
+## Check
+
+`bun run test:gallery` compares previews with their production responses, builds the gallery
+for a checkout without the Example App and checks that collection makes no request.

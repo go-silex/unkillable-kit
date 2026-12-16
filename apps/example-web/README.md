@@ -41,6 +41,13 @@ Focused Chromium proof: run root `test:e2e:ci` with `E2E_COMPOSITION_ONLY=1`; op
 set `E2E_COMPOSITION_SCREENSHOTS` to a directory for comparison captures. Repeat with
 `VITE_EXAMPLE_WEB_SKIN=none` to exercise the build without the Skin.
 
+### Surface gallery
+
+**Surfaces** in `/admin/design-system` previews consent, local authorization errors and
+transactional email from their Package renderers with synthetic data. `scripts/design-gallery.ts`
+collects them at build time without loading other Apps, and the same journey checks it. For
+the maintenance and web shell surfaces, run the root [surface gallery](../../scripts/kit/gallery/README.md).
+
 ## Local development
 
 - Configure the API's `.dev.vars` first: see the [quickstart](../../README.md#quickstart).

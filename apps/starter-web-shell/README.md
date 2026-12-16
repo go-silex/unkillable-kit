@@ -21,6 +21,10 @@ Run `@kit/starter-api` on port 8787, with its database and authentication config
 
 Interface text lives in `src/messages/`. Catalog keys are the locales; keep a single catalog to hide the language switcher.
 
+`src/gallery.preview.tsx` renders the sign-in and state pages as static markup for the
+[surface gallery](../../scripts/kit/gallery/README.md), in each locale and mode, without an API
+or a session.
+
 ## Pages and navigation
 
 Add a page under `src/pages/`, register its route below the shell layout in `src/router.tsx`, then list it in `src/navigation.tsx`, which defines the sidebar sections and items. Navigation is never authorization. Pages below the shell read the session with `useSignedInSession()` and the current Organization with `useActiveOrganization()`. Overview and Members are neutral samples to replace.
