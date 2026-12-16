@@ -69,7 +69,13 @@ export function runPart(
 ) {
   let files: number | undefined
   try {
-    files = discoverParts(root, workspace, count)
+    files = discoveredFiles(root, workspace)
+    if (count > files) {
+      const location = productPartitionLocation(root, workspace)
+      fail(
+        `${location ? `${location}: ` : ''}${workspace} declares ${count} coverage parts but Vitest discovered ${files} test files`,
+      )
+    }
     executePart(root, workspace, index, count, raw, bound)
   } finally {
     const warning = partMarginWarning(process.env, Date.now(), workspace, index, count, files)
@@ -77,18 +83,10 @@ export function runPart(
   }
 }
 
-/** The discovered test file count, refusing a declaration with more parts than files. */
-function discoverParts(root: string, workspace: string, count: number): number {
+function discoveredFiles(root: string, workspace: string): number {
   const stage = mkdtempSync(join(tmpdir(), 'kit-coverage-list-'))
   try {
-    const discovered = listTestFiles(join(root, workspace), stage).length
-    if (count > discovered) {
-      const location = productPartitionLocation(root, workspace)
-      fail(
-        `${location ? `${location}: ` : ''}${workspace} declares ${count} coverage parts but Vitest discovered ${discovered} test files`,
-      )
-    }
-    return discovered
+    return listTestFiles(join(root, workspace), stage).length
   } finally {
     rmSync(stage, { recursive: true, force: true })
   }

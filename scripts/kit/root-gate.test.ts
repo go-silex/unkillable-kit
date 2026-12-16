@@ -2442,6 +2442,19 @@ function partTimeoutMargin() {
     assert.equal(advise(count, files).match(atCeiling)?.[1], reached, `${count}/${files}`)
     assert.doesNotMatch(advise(count, files), /Raise the declared count/)
   }
+  // A part refused for declaring more parts than files points down to the file count.
+  for (const [count, files] of [
+    [7, 6],
+    [8, 2],
+  ] as const) {
+    assert.match(
+      advise(count, files),
+      new RegExp(
+        `Lower the declared count in config/product/coverage-partitions\\.txt to at most ${files}, one part per discovered test file\\.$`,
+      ),
+    )
+    assert.doesNotMatch(advise(count, files), /Raise the declared count|already reaches/)
+  }
   // The threshold follows the timeout the job runs under.
   assert.equal(warn(270_000, undefined, '6'), undefined)
   assert.match(
