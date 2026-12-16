@@ -8,7 +8,13 @@ import {
   useMemo,
   useState,
 } from 'react'
-import { createI18n, hasLocaleSwitcher, resolveLocale } from './index'
+import {
+  createI18n,
+  hasLocaleSwitcher,
+  isLocale,
+  resolveDisplayLocale,
+  resolveLocale,
+} from './index'
 
 /**
  * Call once per catalog set at module scope and export the pair, as with
@@ -20,6 +26,7 @@ export function createReactI18n<C extends Record<string, unknown>>(opts: {
   catalogs: C
   defaultLocale: NoInfer<keyof C & string>
   storageKey: string
+  onLocaleChange?: (locale: NoInfer<keyof C & string>) => void
 }) {
   type Locale = keyof C & string
   type Messages = C[Locale]
@@ -49,15 +56,18 @@ export function createReactI18n<C extends Record<string, unknown>>(opts: {
   function LocaleProvider({ children }: { children: ReactNode }) {
     const [locale, setLocaleState] = useState<Locale>(() => {
       if (typeof window === 'undefined') return engine.defaultLocale
+      let stored: string | null = null
       try {
-        return resolveLocale(
-          engine.locales,
-          engine.defaultLocale,
-          window.localStorage.getItem(opts.storageKey),
-        )
+        stored = window.localStorage.getItem(opts.storageKey)
       } catch {
-        return engine.defaultLocale
+        // Browser preferences remain available when storage is disabled.
       }
+      const languages = window.navigator.languages?.length
+        ? window.navigator.languages
+        : window.navigator.language
+          ? [window.navigator.language]
+          : []
+      return resolveDisplayLocale(engine.locales, engine.defaultLocale, stored, languages)
     })
 
     useEffect(() => {
@@ -73,6 +83,7 @@ export function createReactI18n<C extends Record<string, unknown>>(opts: {
         // Storage may be disabled; document and state still update.
       }
       updateDocument(next)
+      if (isLocale(engine.locales, value)) opts.onLocaleChange?.(value)
     }, [])
 
     const value = useMemo<LocaleContext>(

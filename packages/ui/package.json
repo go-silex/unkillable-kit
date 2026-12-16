@@ -15,6 +15,11 @@
       "import": "./src/visual-identity/index.ts",
       "default": "./src/visual-identity/index.ts"
     },
+    "./display-preferences": {
+      "types": "./src/display-preferences.ts",
+      "import": "./src/display-preferences.ts",
+      "default": "./src/display-preferences.ts"
+    },
     "./styles.css": "./src/styles/styles.css",
     "./globals.css": "./src/styles/styles.css",
     "./base.css": "./src/styles/globals.css"

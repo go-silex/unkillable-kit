@@ -191,6 +191,24 @@ describe('ThemeProvider public contract', () => {
     expectTheme('dark', 'dark')
   })
 
+  it('uses the Product mode without a system signal and publishes only explicit choices', () => {
+    vi.stubGlobal('matchMedia', undefined)
+    const publish = vi.fn()
+    render(
+      <ThemeProvider storageKey="kit.theme" defaultColorMode="dark" onThemeChange={publish}>
+        <ThemeConsumer />
+      </ThemeProvider>,
+    )
+    expectTheme('system', 'dark')
+    expect(publish).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Light' }))
+    expectTheme('light', 'light')
+    fireEvent.click(screen.getByRole('button', { name: 'System' }))
+    expectTheme('system', 'dark')
+    expect(publish.mock.calls).toEqual([['light'], ['system']])
+  })
+
   it('rejects useTheme outside its provider', () => {
     expect(() => renderToString(<ThemeConsumer />)).toThrow(
       'useTheme must be used within ThemeProvider',

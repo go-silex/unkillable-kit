@@ -40,6 +40,9 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 - Standalone renderers can resolve a typed visual identity and generate CSS through
   `@kit/ui/visual-identity` without importing React. Existing UI styles keep their neutral
   palettes and font choices (go-silex/unkillable-kit#791).
+- Web Apps use a supported browser language when there is no valid saved locale.
+  Standalone documents can resolve the same display choices without sign-in, with
+  optional HTTPS cookie sharing on the App host (go-silex/unkillable-kit#796).
 
 ## unkillable-kit/v0.36.0 — 2026-12-15
 

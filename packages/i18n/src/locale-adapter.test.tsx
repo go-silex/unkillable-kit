@@ -5,6 +5,8 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+const onLocaleChange = vi.fn()
+
 const { LocaleProvider, useLocale } = createReactI18n({
   catalogs: {
     es: { greeting: { title: 'Hola' } },
@@ -12,6 +14,7 @@ const { LocaleProvider, useLocale } = createReactI18n({
   },
   defaultLocale: 'es',
   storageKey: 'ua.locale',
+  onLocaleChange,
 })
 
 const single = createReactI18n({
@@ -32,6 +35,7 @@ function SingleConsumer() {
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
+  onLocaleChange.mockClear()
   localStorage.clear()
 })
 
@@ -167,6 +171,35 @@ describe('React locale adapter', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Deutsch' }))
     expect(screen.getByTestId('catalog')).toHaveTextContent('Hallo')
     expect(document.documentElement.lang).toBe('de')
+  })
+
+  it('uses browser preferences when storage is unavailable and publishes only valid selections', () => {
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new Error('denied')
+    })
+    vi.spyOn(window.navigator, 'languages', 'get').mockReturnValue(['fr-CA', 'DE-at'])
+    render(
+      <LocaleProvider>
+        <Consumer />
+      </LocaleProvider>,
+    )
+    expect(screen.getByTestId('locale')).toHaveTextContent('de')
+    expect(onLocaleChange).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Invalid' }))
+    expect(onLocaleChange).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Deutsch' }))
+    expect(onLocaleChange).toHaveBeenCalledExactlyOnceWith('de')
+  })
+
+  it('uses navigator.language when the languages list is empty', () => {
+    vi.spyOn(window.navigator, 'languages', 'get').mockReturnValue([])
+    vi.spyOn(window.navigator, 'language', 'get').mockReturnValue('de-DE')
+    render(
+      <LocaleProvider>
+        <Consumer />
+      </LocaleProvider>,
+    )
+    expect(screen.getByTestId('locale')).toHaveTextContent('de')
   })
 
   it('hides the switcher for a single catalog', () => {
