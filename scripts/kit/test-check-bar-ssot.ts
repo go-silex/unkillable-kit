@@ -37,7 +37,7 @@ const lefthook = `pre-push:
 const hookSource = readFileSync(join(root, laneScript), 'utf8')
 const spawnLane =
   "Bun.spawn(argv, { stdin: 'ignore', stdout: fd, stderr: fd, env: laneEnv(affinity) }).exited"
-const laneArgv = "[...(affinity?.prefix ?? []), bun, 'run', lane]"
+const laneArgv = "[...(affinity?.prefix ?? []), bun, 'run', lane, ...local]"
 const hookDiagnostic = 'the pre-push lane script must invoke both lanes and the tooling selector'
 
 function put(tree: string, path: string, content: string, mode?: number) {
@@ -397,6 +397,9 @@ function matrix() {
     laneArgv,
     laneArgv.replace("'run', lane", "'run', lane, '--', '--plan'"),
   )
+  mutateHook('local coverage receives push updates', 'pushUpdates = updates', "pushUpdates = ''")
+  mutateHook('local coverage receives the remote', "process.argv[2] ?? ''", "'origin'")
+  mutateHook('local coverage flag cannot be dropped', "'--local-pre-push'", "'--plan'")
   mutateHook('shared launcher resolves without running lanes', spawnLane, 'Promise.resolve(0)')
   mutateHook(
     'shared launcher executes no-op argv',
@@ -571,7 +574,7 @@ function pushProbe() {
   const env = hermeticGitEnv({
     ...process.env,
     PATH: [fixtureBin, join(root, 'node_modules/.bin'), process.env.PATH].join(delimiter),
-    PUSH_URL: pushUrl,
+    PUSH_URL: 'origin',
     MEET: meet,
     REAL_BUN: bun,
   })
@@ -596,6 +599,7 @@ function pushProbe() {
   )
   git('update-ref', 'refs/heads/main', head)
   git('push', '-q', pushUrl, 'main')
+  git('remote', 'add', 'origin', pushUrl)
   for (const path of [
     'lefthook.yml',
     laneWrapper,
@@ -632,7 +636,7 @@ sleep "\${FIXTURE_SCAN_HOLD:-0}"
   const push = (ref: string, accepted: boolean, overrides = {}, prefix: string[] = []) => {
     rmSync(meet, { recursive: true, force: true })
     mkdirSync(meet)
-    const args = [...prefix, 'git', 'push', pushUrl, `main:${ref}`]
+    const args = [...prefix, 'git', 'push', 'origin', `main:${ref}`]
     const result = run(args[0], args.slice(1), {
       cwd: probe,
       env: { ...env, FIXTURE_REF: ref, ...overrides },
@@ -716,6 +720,7 @@ sleep "\${FIXTURE_SCAN_HOLD:-0}"
       `pre-push: processor count 12: both lanes at once\npre-push: CPU split: validate:full 8, validate:tooling 4\n${fullBlock}${toolingBlock}${summary(0, 0)}`,
     )
   })
+  assertOutput(push('actions', true, { GITHUB_ACTIONS: 'true' }), fullBlock)
   const skipped = push('skipped', true, { FIXTURE_SELECT: '3' })
   assert.ok(existsSync(join(meet, 'full')) && !existsSync(join(meet, 'tooling')), skipped)
   assert.ok(!existsSync(join(meet, 'full.cpus')), skipped)
@@ -741,7 +746,12 @@ sleep "\${FIXTURE_SCAN_HOLD:-0}"
       ],
       {
         cwd: probe,
-        env: { ...env, FIXTURE_REF: 'temp-output', FIXTURE_PROCESSORS: processors },
+        env: {
+          ...env,
+          PUSH_URL: pushUrl,
+          FIXTURE_REF: 'temp-output',
+          FIXTURE_PROCESSORS: processors,
+        },
         stdin: `refs/heads/main ${head} refs/heads/temp-output ${'0'.repeat(40)}\n`,
       },
     )

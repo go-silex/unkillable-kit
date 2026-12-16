@@ -29,6 +29,7 @@ import {
   selection,
   validateReceipt,
 } from './root-gate-join'
+import { localCoverageSelection } from './root-gate-local-selection'
 import { mergeParts, partitionProof, runPart } from './root-gate-parts'
 import { bunfigRefusal, gateEnv, gateFlags, recipeTasks, rootGateLaunch } from './root-gate-recipe'
 import { type Outcome, type Result, runFull, runTogether, taskEnd } from './root-gate-tasks'
@@ -126,6 +127,7 @@ function identity(recipeHash: string, runnerHash: string): ReceiptIdentity {
   return { repository, checkoutSha, runId, runAttempt, recipeHash, runnerHash }
 }
 
+let localProductCoverage: string[] = []
 function bindCoverage(tasks: string[], shard?: string) {
   if (!tasks.includes('test:coverage')) return
   if (
@@ -156,9 +158,12 @@ function run(tasks: string[], shard?: string): Outcome {
   for (const task of tasks) {
     console.log(`root-gate: running ${task}`)
     const started = performance.now()
+    const env = gateEnv()
+    if (task === 'test:coverage' && localProductCoverage.length)
+      env.COVERAGE_ONLY = localProductCoverage.join(',')
     const child = spawnSync(process.execPath, [...gateFlags, 'run', task], {
       cwd: root,
-      env: gateEnv(),
+      env,
       stdio: 'inherit',
     })
     const end = taskEnd(task, started, child.status, !!child.error || !!child.signal)
@@ -418,8 +423,18 @@ try {
   const options = args
     .slice(current.tasks.length)
     .filter((arg, index) => !(arg === '--' && index === 0))
+  const local = options.includes('--local-pre-push')
+  if (
+    local &&
+    (process.env.GITHUB_ACTIONS === 'true' ||
+      current.name !== 'validate:full' ||
+      options.length !== 3 ||
+      options[0] !== '--local-pre-push' ||
+      options.slice(1).some((option) => option.startsWith('--')))
+  )
+    fail('invalid or ambiguous local pre-push options')
   const validatesCore =
-    options.length === 0 || (options[0] === '--ci-group' && options[1] === 'core')
+    local || options.length === 0 || (options[0] === '--ci-group' && options[1] === 'core')
   const plansCoverage = [
     '--coverage-plan',
     '--coverage-parts-plan',
@@ -449,8 +464,47 @@ try {
     console.log(JSON.stringify(coveragePlan(productApps)))
   } else if (options.length === 1 && options[0] === '--coverage-parts-plan') {
     console.log(JSON.stringify(partsPlan(productApps)))
-  } else if (options.length === 0) {
+  } else if (options.length === 0 || local) {
     bindCoverage(current.tasks)
+    if (local) {
+      const bar = listedCoverage()
+      enforceCoverageEnrollment(productApps, bar)
+      for (const workspace of coveragePartitions().keys())
+        if (!bar.includes(workspace)) fail(`partition outside coverage bar: ${workspace}`)
+      let reason: string | undefined
+      if (resolveTreeIdentity({ root, env: gateEnv() }).mode !== 'product') reason = 'Kit mode'
+      else {
+        const encoded = options[2]
+        if (
+          !(
+            encoded &&
+            /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(encoded)
+          )
+        )
+          reason = 'invalid push updates'
+        else {
+          const bytes = Buffer.from(encoded, 'base64')
+          if (bytes.length > 4096 || bytes.toString('base64') !== encoded)
+            reason = 'invalid push updates'
+          else {
+            try {
+              const updates = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+              reason = localCoverageSelection(root, options[1], updates, productApps)
+            } catch {
+              reason = 'invalid push updates'
+            }
+          }
+        }
+      }
+      if (reason)
+        console.log(`root-gate: local pre-push coverage: full bar (${commandInert(reason)})`)
+      else {
+        localProductCoverage = productApps
+        console.log(
+          `root-gate: local pre-push coverage: Product workspaces only (${productApps.length}/${bar.length}: ${productApps.join(', ')})`,
+        )
+      }
+    }
     const outcome =
       current.name === 'validate:tooling'
         ? await together(current.tasks, localTogether)

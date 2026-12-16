@@ -1,0 +1,151 @@
+import { execFileSync, spawnSync } from 'node:child_process'
+import { committedPaths, keepsFullSelection, productOwnedPath } from './root-gate-ci-context'
+import { kitAppPrefixes } from './root-gate-enrollment'
+import { exceptionsFile, headProductApps } from './root-gate-local-tree'
+
+function git(root: string, ...args: string[]): string {
+  return execFileSync('git', ['--no-replace-objects', ...args], {
+    cwd: root,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+}
+function commit(root: string, ref: string): string {
+  return git(root, 'rev-parse', '--verify', '--end-of-options', `${ref}^{commit}`).trim()
+}
+function ancestor(root: string, base: string, head: string): boolean {
+  const result = spawnSync(
+    'git',
+    ['--no-replace-objects', 'merge-base', '--is-ancestor', base, head],
+    { cwd: root, stdio: 'ignore' },
+  )
+  if (result.status !== 0 && result.status !== 1) throw new Error('cannot compare ancestry')
+  return result.status === 0
+}
+function mergeBase(root: string, base: string, head: string): string {
+  return git(root, 'merge-base', base, head).trim()
+}
+function localBases(root: string, remote: string, head: string): string[] {
+  const main = commit(root, `refs/remotes/${remote}/main`)
+  const stagingRef = `refs/remotes/${remote}/staging`
+  const found = spawnSync(
+    'git',
+    ['--no-replace-objects', 'show-ref', '--verify', '--quiet', stagingRef],
+    { cwd: root, stdio: 'ignore' },
+  )
+  if (found.status === 1) return [mergeBase(root, main, head)]
+  if (found.status !== 0) throw new Error('cannot inspect staging ref')
+  const staging = commit(root, stagingRef)
+  const mainBase = mergeBase(root, main, head)
+  const stagingBase = mergeBase(root, staging, head)
+  if (
+    ancestor(root, main, staging) &&
+    mainBase !== stagingBase &&
+    ancestor(root, mainBase, stagingBase)
+  )
+    return [stagingBase]
+  return [mainBase, stagingBase]
+}
+function oldBases(root: string, updates: string, head: string): string[] {
+  const lines = updates.split('\n')
+  if (!updates || Buffer.byteLength(updates) > 4096 || lines.some((line) => !line))
+    throw new Error('invalid push updates')
+  const bases: string[] = []
+  for (const line of lines) {
+    const old = validPush(root, line, head)
+    if (old !== '0'.repeat(40)) {
+      const previous = commit(root, old)
+      bases.push(mergeBase(root, previous, head), previous)
+    }
+  }
+  return bases
+}
+function validPush(root: string, line: string, head: string): string {
+  const fields = line.trim().split(/\s+/)
+  if (fields.length !== 4) throw new Error('invalid push update')
+  const [source, sha, ref, old] = fields
+  if (
+    !(/^[0-9a-f]{40}$/.test(sha) && /^[0-9a-f]{40}$/.test(old)) ||
+    source === '(delete)' ||
+    sha === '0'.repeat(40)
+  )
+    throw new Error('invalid push SHA or deletion')
+  if (!ref.startsWith('refs/heads/') || ref === 'refs/heads/main' || ref === 'refs/heads/staging')
+    throw new Error('trunk or non-branch push')
+  if (
+    spawnSync('git', ['--no-replace-objects', 'check-ref-format', ref], {
+      cwd: root,
+      stdio: 'ignore',
+    }).status !== 0
+  )
+    throw new Error('invalid destination ref')
+  if (commit(root, sha) !== head) throw new Error('push does not match HEAD')
+  return old
+}
+function checkRanges(
+  root: string,
+  bases: string[],
+  head: string,
+  apps: string[],
+  exceptions: string,
+): string | undefined {
+  const kit = kitAppPrefixes(root)
+  for (const base of bases) {
+    if (keepsFullSelection(root, base, head)) return 'Kit upgrade or symlink in comparison tree'
+    const paths = committedPaths(root, base, head)
+    if (!paths.length) return 'empty committed diff'
+    for (const path of paths) {
+      if (
+        path === exceptions ||
+        path === 'config/product/inheritance.json' ||
+        !productOwnedPath(path, kit, (workspace) => apps.includes(workspace))
+      )
+        return `non-Product path: ${path}`
+    }
+  }
+}
+export function localCoverageSelection(
+  root: string,
+  remote: string,
+  updates: string,
+  apps: string[],
+): string | undefined {
+  try {
+    if (!/^[A-Za-z0-9._-]+$/.test(remote)) return 'invalid remote name'
+    if (!apps.length) return 'no Product Apps'
+    if (git(root, 'rev-parse', '--is-shallow-repository').trim() !== 'false')
+      return 'shallow repository'
+    if (git(root, 'for-each-ref', 'refs/replace/')) return 'local replace refs present'
+    if (git(root, 'status', '--porcelain=v1', '-z', '--untracked-files=all'))
+      return 'dirty or untracked working tree'
+    if (
+      git(root, 'ls-files', '-v', '-z')
+        .split('\0')
+        .some((entry) => /^[Sa-z]/.test(entry))
+    )
+      return 'hidden index modification'
+    if (
+      git(root, 'ls-files', '--stage', '-z')
+        .split('\0')
+        .some((entry) => entry.startsWith('120000 '))
+    )
+      return 'symlink in index'
+    const head = commit(root, 'HEAD')
+    const committed = headProductApps(root, head)
+    if (
+      apps.length !== committed.length ||
+      [...apps].sort().some((app, index) => app !== committed[index])
+    )
+      return 'Product Apps differ from HEAD'
+    const exceptions = exceptionsFile(root, head)
+    return checkRanges(
+      root,
+      [...localBases(root, remote, head), ...oldBases(root, updates, head)],
+      head,
+      committed,
+      exceptions,
+    )
+  } catch (error) {
+    return `cannot prove selection: ${error instanceof Error ? error.message.split('\n')[0] : String(error)}`
+  }
+}

@@ -89,6 +89,11 @@ check this repository's checkout only: the submodule commits that a recursive pu
 not validated by these lanes, before or after this skip. Git pushes them from the submodule
 repository, which runs its own hooks if it has any installed.
 
+Product pre-push may narrow coverage to all enrolled Product Apps under
+[ADR-0024 D7](architecture/adr/0024-root-single-quality-gate.md#d7--local-pre-push-product-coverage-narrowing).
+This local optimization trusts the workstation's Git refs and transport; hosted CI and
+merge-on-green remain the authoritative merge guardrail.
+
 The two lanes then share one checkout while `validate:full` writes into it: build outputs,
 coverage and Wrangler state. So a tooling self-test works on fixtures and on
 tracked files, and reads no part of the live tree that `validate:full` writes: when it walks,

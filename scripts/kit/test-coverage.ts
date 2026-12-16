@@ -332,11 +332,16 @@ function narrow(order: string[], only?: string, base?: string): string[] {
     refuse('test-coverage: COVERAGE_ONLY and COVERAGE_CHANGED_BASE are mutually exclusive')
   if (base) return changedOrder(base, order)
   if (!only) return order
-  if (!/^(apps|packages)\/[A-Za-z0-9._-]+$/.test(only))
-    refuse(`test-coverage: COVERAGE_ONLY ${only} is not a workspace path`)
-  if (!order.includes(only))
-    refuse(`test-coverage: COVERAGE_ONLY ${only} is not in the coverage order`)
-  return [only]
+  const requested = only.split(',')
+  for (const workspace of requested) {
+    if (!/^(apps|packages)\/[A-Za-z0-9._-]+$/.test(workspace))
+      refuse(`test-coverage: COVERAGE_ONLY ${workspace} is not a workspace path`)
+    if (!order.includes(workspace))
+      refuse(`test-coverage: COVERAGE_ONLY ${workspace} is not in the coverage order`)
+  }
+  if (new Set(requested).size !== requested.length)
+    refuse('test-coverage: COVERAGE_ONLY contains duplicate workspaces')
+  return order.filter((workspace) => requested.includes(workspace))
 }
 
 async function main(): Promise<void> {

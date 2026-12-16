@@ -135,27 +135,25 @@ function checkInventory(rel: string, text: string, patterns: Map<string, RegExp[
 
 // The installed Bar checks inputs, commands and verdicts, not I/O or scheduling details.
 const hookContract = `
-import {
-  assertChildPath,
-  assertEntryPath,
-  assertGitEnv,
-  checkedEnvPath,
-  decodePath,
-  physicalPath,
-  resolveTool,
-  validArgv,
-} from './lib/physical-path'
-const gateCli = ['--no-env-file', '--config=config/kit/bunfig.gates.toml', '--no-install']
+import { assertChildPath, assertEntryPath, assertGitEnv, checkedEnvPath, decodePath, physicalPath, resolveTool, validArgv } from './lib/physical-path'
+const gateCli = ['--no-env-file', '--config=config/kit/bunfig.gates.toml', '--no-install']; let pushUpdates = ''
 function runLane(bun, lane, fd = output, affinity = null) {
-  const argv = [...(affinity?.prefix ?? []), bun, 'run', lane]
+  const remote = process.argv[2] ?? ''
+  const local = lane === 'validate:full' && process.env.GITHUB_ACTIONS !== 'true' &&
+    /^[A-Za-z0-9._-]+$/.test(remote) && pushUpdates.length > 0 && Buffer.byteLength(pushUpdates) <= 4096 &&
+    pushUpdates.split('\\n').every((line) => {
+      const fields = line.trim().split(/\\s+/)
+      return fields.length === 4 && fields[0] !== '(delete)' && fields[1] !== '0'.repeat(40)
+    })
+      ? ['--', '--local-pre-push', remote, Buffer.from(pushUpdates).toString('base64')] : []
+  const argv = [...(affinity?.prefix ?? []), bun, 'run', lane, ...local]
   return Bun.spawn(argv, { stdin: 'ignore', stdout: fd, stderr: fd, env: laneEnv(affinity) }).exited
 }
 function deletesOnly(git, stdin) {
   if (!stdin.endsWith('\\n')) return false
   for (const record of stdin.slice(0, -1).split('\\n')) {
     const [source, local, ref = '', remote = '', ...rest] = record.split(' ')
-    if (source !== '(delete)' || local !== '0'.repeat(40) || !/^[0-9a-f]{40}$/.test(remote))
-      return false
+    if (source !== '(delete)' || local !== '0'.repeat(40) || !/^[0-9a-f]{40}$/.test(remote)) return false
     if (rest.length > 0 || !ref.startsWith('refs/')) return false
     const valid = Bun.spawnSync([git, 'check-ref-format', ref], { stdin: 'ignore', stderr: output })
     if (valid.exitCode !== 0) return false
@@ -205,6 +203,7 @@ async function main() {
   const input = await readInputs()
   if (!input) return 1
   const { stdin, updates, git, bun } = input
+  pushUpdates = updates
   if (!git) {
     console.log('pre-push: git is required to check the checkout')
     return 1
@@ -262,6 +261,7 @@ function hookWiring(program: Program) {
       (node) => node.type === 'ImportDeclaration' && node.source.value === './lib/physical-path',
     ),
     gateCli: initializer(program.body, 'gateCli'),
+    pushUpdates: initializer(program.body, 'pushUpdates'),
     launcher: declaration('runLane'),
     deletion: declaration('deletesOnly'),
     selectorParameters: selector?.type === 'FunctionDeclaration' ? selector.params : undefined,

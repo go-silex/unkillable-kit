@@ -428,6 +428,7 @@ function scannerPolicyIsReviewed() {
     'lib/physical-path.ts:PWD': 'b: used only when it names the actual working directory.',
     'lib/physical-path.ts:CDPATH': 'd: rejects ambiguous directory operands.',
     'lib/physical-path.ts:SHELLOPTS': 'd: rejects ambiguous physical-mode overrides.',
+    'pre-push-validate.ts:GITHUB_ACTIONS': 'd: hosted runs retain full coverage.',
     'pre-push-validate.ts:TMPDIR': 'b: scratch location for parallel lane output.',
     'pre-push-validate.ts:VITEST_MAX_WORKERS': 'b: worker limit capped by lane affinity.',
     'resolve-tree-identity.ts:GITHUB_REPOSITORY': 'c: CI identity paired with the marker.',
