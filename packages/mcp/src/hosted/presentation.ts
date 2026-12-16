@@ -1,4 +1,4 @@
-import { resolveRequestDisplayPreferences } from '@kit/ui/display-preferences'
+import { resolveRequestDisplayPreferences } from '@kit/ui/display-preferences/request'
 import { resolveVisualIdentity } from '@kit/ui/visual-identity'
 import { consentIdentityStyle } from './consent-style'
 import type { ConsentPresentation } from './env'
