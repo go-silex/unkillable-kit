@@ -6,8 +6,7 @@ is the output of the renderer that serves the surface, so a source change shows 
 ## Open it
 
 ```sh
-bun run gallery            # writes .gallery/index.html and prints its file:// URL
-bun run gallery --out dir  # another output directory
+bun run gallery   # writes .gallery/index.html and prints its file:// URL
 ```
 
 Open the printed URL in a browser. No signed-in user, application server, database, Worker
@@ -37,8 +36,8 @@ An App previews itself with its own resolved identity.
   navigation, under a policy that refuses network requests. Controls in a preview are inert.
 - Links in a preview stay visible but do not navigate. Images an App serves from `public/`
   travel inline.
-- The choices change only the preview. Nothing is saved or exported. The command replaces
-  only a gallery it wrote: it refuses an `--out` directory holding another `index.html`.
+- The choices change only the preview. Nothing is saved or exported. The command writes only
+  `.gallery/index.html` and refuses to replace a file there that it did not write.
 
 ## App previews
 

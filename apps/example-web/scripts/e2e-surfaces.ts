@@ -40,14 +40,16 @@ export async function surfacesJourney(page: Page) {
   assert.equal(backgrounds.size, 2, [...backgrounds].join(', '))
   assert.notEqual(...([...backgrounds].map((entry) => entry.split(':')[1]) as [string, string]))
 
-  // Preview links stay inert: clicking one leaves the frame on the same document.
+  // Preview links stay inert: clicking or pressing Enter leaves the frame on the same document.
   await field('Surface').selectOption('email-magic-link')
   const email = section.frameLocator('iframe')
-  const links = email.locator('a[href^="https://app.example.test/"]')
+  const links = email.locator('a[href]')
   const count = await links.count()
   assert.ok(count > 0)
+  assert.equal(await email.locator('a[href]:not([href="about:srcdoc#"])').count(), 0)
   const link = links.first()
-  await link.click({ force: true })
+  await link.click()
+  await link.press('Enter')
   // A navigation would replace the frame's document within this delay.
   await page.waitForTimeout(500)
   assert.equal(await links.count(), count)

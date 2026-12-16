@@ -14,6 +14,7 @@ import { appSurfaces, collectCheckout, collectGallery, variantKey } from './coll
 import type { PreviewSelection } from './contract.ts'
 import { galleryDocument } from './document.ts'
 import { kitSurfaces } from './kit-surfaces.ts'
+import { writeGallery } from './output.ts'
 
 const root = resolve(import.meta.dirname, '../../..')
 const nonce = /nonce="[^"]*"|nonce-[^;'"]*/g
@@ -121,20 +122,17 @@ if (existsSync(join(root, 'apps/starter-api'))) {
   assert.equal(response.status, 503)
   assert.equal(withoutNonce(html), withoutNonce(await response.text()))
 }
-// The CLI replaces only a gallery it wrote; another index.html in --out stays untouched.
-const foreign = mkdtempSync(join(tmpdir(), 'kit-gallery-out-'))
+// The gallery replaces only a page it wrote; another file at its path stays untouched.
+const output = mkdtempSync(join(tmpdir(), 'kit-gallery-out-'))
 try {
-  writeFileSync(join(foreign, 'index.html'), '<!doctype html><title>Site</title>')
-  const run = Bun.spawnSync(['bun', join(import.meta.dirname, 'cli.ts'), '--out', foreign], {
-    stderr: 'pipe',
-  })
-  assert.equal(run.exitCode, 1)
-  assert.match(run.stderr.toString(), /is not a surface gallery/)
-  assert.equal(
-    readFileSync(join(foreign, 'index.html'), 'utf8'),
-    '<!doctype html><title>Site</title>',
-  )
+  const page = join(output, '.gallery', 'index.html')
+  writeGallery(page, galleryDocument({ documents: [], entries: [] }))
+  writeGallery(page, '<!doctype html><title>Rebuilt</title><!-- gallery -->')
+  assert.throws(() => writeGallery(page, 'again'), /not a surface gallery/)
+  writeFileSync(page, '<!doctype html><title>Site</title>')
+  assert.throws(() => writeGallery(page, galleryDocument(preview)), /not a surface gallery/)
+  assert.equal(readFileSync(page, 'utf8'), '<!doctype html><title>Site</title>')
 } finally {
-  rmSync(foreign, { recursive: true, force: true })
+  rmSync(output, { recursive: true, force: true })
 }
 console.log('gallery: previews match their production renderers; no request, state or Example App')

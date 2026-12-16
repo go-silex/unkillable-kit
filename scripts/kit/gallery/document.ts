@@ -25,7 +25,7 @@ ${GALLERY_MARKER}
 </header>
 <main id="gallery"></main>
 <script type="application/json" id="gallery-data">${json}</script>
-<script>(${viewer})(document.getElementById('gallery'), JSON.parse(document.getElementById('gallery-data').textContent), { syncHash: true, inlineScripts: true })</script>
+<script>(${viewer})(document.getElementById('gallery'), JSON.parse(document.getElementById('gallery-data').textContent), { syncHash: true })</script>
 </body>
 </html>
 `

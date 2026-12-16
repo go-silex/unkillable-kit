@@ -23,16 +23,23 @@ const { name, storageKeys: _storageKeys, ...layer } = identity
 // The same resolution as scripts/web-identity.ts, which projects this identity into the build.
 const visualIdentity = resolveVisualIdentity({ overrides: { ...layer, displayName: name } })
 
-// The preview frame refuses network requests, so configured public/ images travel inline.
-const publicImages = import.meta.glob<string>('../public/**/*.{svg,png,jpg,jpeg,webp,gif,ico}', {
-  eager: true,
+// The preview frame refuses network requests, so the identity's public/ files travel inline. Only
+// the paths the identity sets are loaded, resolved as the App resolves them.
+const publicFiles = import.meta.glob<string>('../public/**/*', {
   query: '?inline',
   import: 'default',
 })
-const inlineAssets = Object.values(identity.assets ?? {}).flatMap((path) => {
-  const file = publicImages[`../public/${path.replace(/^(?:\.\/|\/)/, '')}`]
-  return path && file ? [[`src="${identityAssetUrl(path)}"`, `src="${file}"`] as const] : []
-})
+// Loaded while the module loads: the gallery renders after its loader has finished.
+const inlineAssets = await Promise.all(
+  Object.values(identity.assets ?? {})
+    .filter((path): path is string => typeof path === 'string' && path !== '')
+    .flatMap((path) => {
+      const load = publicFiles[identityAssetUrl(path, '../public/')]
+      return load
+        ? [load().then((file) => [`"${identityAssetUrl(path)}"`, `"${file}"`] as const)]
+        : []
+    }),
+)
 
 const noop = () => {}
 const pages: [string, string, string, () => ReactElement][] = [

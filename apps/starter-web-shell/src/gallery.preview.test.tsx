@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { galleryPreviews } from './gallery.preview'
 import { identity } from './identity/identity'
 import { en } from './messages/en'
@@ -25,4 +25,16 @@ it('renders every page without an API or session', async () => {
     expect(html).toContain('<div id="root">')
     expect(resolved.displayName).toBe(identity.name)
   }
+})
+
+it('renders an identity whose optional asset is explicitly unset', async () => {
+  vi.resetModules()
+  vi.doMock('./identity/identity', async (load) => {
+    const actual = await load<typeof import('./identity/identity')>()
+    return { ...actual, identity: { ...actual.identity, assets: { logo: undefined } } }
+  })
+  const { galleryPreviews: previews } = await import('./gallery.preview')
+  const { html } = await previews[0]!.render({ locale: 'en', mode: 'light' })
+  expect(html).toContain(identity.name)
+  vi.doUnmock('./identity/identity')
 })
