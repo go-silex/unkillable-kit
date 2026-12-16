@@ -38,6 +38,19 @@ _Avoid_: retired, removed, skipped
 A Kit-owned App whose only purpose is to exercise Packages against real interfaces. It is synthetic, never a starting copy for a Product, and never evidence that a Product has adopted the Kit.
 _Avoid_: Proof App, template, starter, clone source
 
+## Visual identity
+
+**Visual Identity**:
+The display name, asset references and visual roles shared by one or more rendering surfaces.
+_Avoid_: theme (when referring to more than a color mode)
+
+**Skin**:
+A reusable set of visual choices a Document can inherit. The Document can override an individual choice without replacing the whole Skin.
+
+**Visual Context**:
+A named variation for a rendering purpose, independent of light or dark mode.
+_Avoid_: color mode
+
 ## Tenancy
 
 **Deployment**:

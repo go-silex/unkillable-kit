@@ -55,6 +55,7 @@ The table is generated from each ADR's `summary` and status; regenerate it with 
 | [ADR-0030](./adr/0030-otel-otlp-ingestion.md)                          | Multi-tenant OTLP/HTTP ingestion, write-only ingest keys and D1 storage (@kit/otel)     |
 | [ADR-0031](./adr/0031-verified-login-addresses.md)                     | Verified login addresses on one stable User; the Kit owns proof and primary selection   |
 | [ADR-0032](./adr/0032-tested-automation-instructions.md)               | Tested automation instructions: immutable history, capped trials, pinned selection      |
+| [ADR-0033](./adr/0033-typed-visual-identity.md)                        | One typed visual identity resolves to standalone data and CSS at build time             |
 <!-- ADR-INDEX:END -->
 
 ## Reading an ADR

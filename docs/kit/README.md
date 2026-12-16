@@ -73,6 +73,7 @@ This index locates the authoritative home for each rule and the operational guid
 - [ADR-0030 — Multi-tenant OTLP/HTTP ingestion and write-only ingest keys](./architecture/adr/0030-otel-otlp-ingestion.md).
 - [ADR-0031 — Verified login addresses on one stable User](./architecture/adr/0031-verified-login-addresses.md).
 - [ADR-0032 — Tested automation instructions](./architecture/adr/0032-tested-automation-instructions.md).
+- [ADR-0033 — Typed visual identity](./architecture/adr/0033-typed-visual-identity.md).
 - Non-normative design note: [ADR-0021 Slack](./architecture/design-notes/0021-slack.md).
 
 ## Processes, operations and security
