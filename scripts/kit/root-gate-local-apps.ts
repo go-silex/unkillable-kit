@@ -38,8 +38,10 @@ function extractPathTarget(spec: string): string | undefined {
   for (const proto of PATH_PROTOCOLS) {
     if (spec.startsWith(proto)) return spec.slice(proto.length)
   }
-  const target = spec.startsWith('workspace:') ? spec.slice('workspace:'.length) : spec
-  return /^(?:\.{1,2}\/|\/)/.test(target) ? target : undefined
+  if (!spec.startsWith('workspace:')) return /^(?:\.{1,2}\/|\/)/.test(spec) ? spec : undefined
+  const target = spec.slice('workspace:'.length)
+  // A slash is also part of a scoped workspace alias, not a path in that case.
+  return target.includes('/') && !target.startsWith('@') ? target : undefined
 }
 
 function resolveRelApp(
@@ -64,19 +66,24 @@ function matchPkgRef(ref: string, byName: Map<string, string>): string | undefin
   return undefined
 }
 
+function resolveSpec(directory: string, spec: string, index: AppIndex): Result<string | undefined> {
+  const name = extractPkgSpec(spec, 'npm:') ?? extractPkgSpec(spec, 'workspace:')
+  if (name) return { ok: true, value: index.byName.get(name) }
+  const path = extractPathTarget(spec)
+  return path === undefined
+    ? { ok: true, value: undefined }
+    : resolveRelApp(directory, path, index.appSet)
+}
+
 function addResolvedDep(
   consumer: string,
-  entry: [string, string],
+  [name, spec]: [string, string],
   index: AppIndex,
   targets: Set<string>,
 ): string | undefined {
-  const [depName, spec] = entry
-  for (const name of [depName, extractPkgSpec(spec, 'npm:'), extractPkgSpec(spec, 'workspace:')]) {
-    if (name && index.byName.has(name)) targets.add(index.byName.get(name) as string)
-  }
-  const pathTarget = extractPathTarget(spec)
-  if (pathTarget === undefined) return undefined
-  const resolved = resolveRelApp(consumer, pathTarget, index.appSet)
+  const named = index.byName.get(name)
+  if (named) targets.add(named)
+  const resolved = resolveSpec(consumer, spec, index)
   if (!resolved.ok) return resolved.reason
   if (resolved.value) targets.add(resolved.value)
   return undefined
@@ -121,15 +128,9 @@ function collectTargets(
   return { ok: true, value: targets }
 }
 
-function overrideReferencesApp(value: string, index: AppIndex): boolean {
-  if (matchPkgRef(value, index.byName)) return true
-  for (const name of [extractPkgSpec(value, 'npm:'), extractPkgSpec(value, 'workspace:')]) {
-    if (name && index.byName.has(name)) return true
-  }
-  const pathTarget = extractPathTarget(value)
-  return (
-    pathTarget !== undefined && appForPath(posix.normalize(pathTarget), index.appSet) !== undefined
-  )
+function resolveOverride(value: string, index: AppIndex): Result<string | undefined> {
+  const named = matchPkgRef(value, index.byName)
+  return named ? { ok: true, value: named } : resolveSpec('.', value, index)
 }
 
 function classifyPaths(paths: Iterable<string>, appSet: Set<string>): Result<Set<string>> {
@@ -176,9 +177,7 @@ export function selectTouchedProductApps(
   const loaded = loadAppManifests(root, head, apps)
   if (!loaded.ok) return { kind: 'all', reason: loaded.reason }
   const index: AppIndex = { byName: loaded.value.byName, appSet }
-  const overrideReason = checkRootOverrides(root, head, (token) =>
-    overrideReferencesApp(token, index),
-  )
+  const overrideReason = checkRootOverrides(root, head, (token) => resolveOverride(token, index))
   if (overrideReason) return { kind: 'all', reason: overrideReason }
   const graph = buildDependents(loaded.value.manifests, index)
   if (!graph.ok) return { kind: 'all', reason: graph.reason }

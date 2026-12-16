@@ -459,7 +459,7 @@ try {
       'apps/product-bridge/package.json',
       JSON.stringify({
         name: '@p/bridge',
-        devDependencies: { 'api-local': 'file:../product-api' },
+        devDependencies: { 'api-local': 'file:../product-api/dist' },
       }),
     )
     mput(
@@ -566,7 +566,7 @@ try {
       assert.match(dupResult.fallbackReason ?? '', /duplicate Product App package name/)
     }
 
-    // 9. workspace:<pkg>@* alias, file: subpath, and package.json imports cross-App references
+    // Workspace name and bare path aliases, and package.json imports across Apps.
     mgit('switch', '-qc', 'alias-base', mbase)
     mput('apps/product-web/package.json', JSON.stringify({ name: '@p/web' }))
     mput(
@@ -581,7 +581,7 @@ try {
       'apps/product-api/package.json',
       JSON.stringify({
         name: '@p/api',
-        dependencies: { 'sub-ref': 'file:../product-shared/dist' },
+        dependencies: { 'shared-path': 'workspace:src/../../product-shared' },
       }),
     )
     const aliasBase = mcommit('alias, subpath, and imports base')
@@ -595,10 +595,10 @@ try {
     })
     mgit('switch', '-qc', 'alias-shared', aliasBase)
     mput('apps/product-shared/src/index.ts', 'export const s = 3\n')
-    const subpathHead = mcommit(
-      'shared edit pulls api/bridge via subpath and leaf via workspace alias',
+    const barePathHead = mcommit(
+      'shared edit pulls api/bridge via workspace path and leaf via workspace alias',
     )
-    assert.deepEqual(mselect(zeros, subpathHead), {
+    assert.deepEqual(mselect(zeros, barePathHead), {
       kind: 'product',
       workspaces: [
         'apps/product-api',
@@ -630,6 +630,14 @@ try {
         'indirect',
         {
           dependencies: { 'shared-ref': 'workspace:@p/shared@*' },
+          overrides: { 'shared-alias': '$shared-ref' },
+        },
+        'root overrides references Product App',
+      ],
+      [
+        'indirect-path',
+        {
+          dependencies: { 'shared-ref': 'workspace:apps/product-shared' },
           overrides: { 'shared-alias': '$shared-ref' },
         },
         'root overrides references Product App',

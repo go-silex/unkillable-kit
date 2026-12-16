@@ -141,13 +141,29 @@ export function loadAppManifests(
   return { ok: true, value: { manifests, byName } }
 }
 
+type ResolveOverride = (token: string) => Result<string | undefined>
+
+function checkOverrideTargets(
+  tokens: Iterable<string>,
+  label: string,
+  resolve: ResolveOverride,
+): string | undefined {
+  for (const token of tokens) {
+    const target = resolve(token)
+    if (!target.ok) return target.reason
+    if (target.value) return `${label} references Product App`
+  }
+  return undefined
+}
+
 function checkOverrideReferences(
   tokens: string[],
   rootManifest: Record<string, unknown>,
   label: string,
-  matches: (token: string) => boolean,
+  resolve: ResolveOverride,
 ): string | undefined {
-  if (tokens.some(matches)) return `${label} references Product App`
+  const direct = checkOverrideTargets(tokens, label, resolve)
+  if (direct) return direct
   const references = tokens.filter((token) => token.startsWith('$'))
   if (!references.length) return undefined
 
@@ -157,9 +173,10 @@ function checkOverrideReferences(
     const name = token.slice(1)
     const specs = deps.value.filter(([dep]) => dep === name)
     if (!specs.length) return `unresolved reference in ${label}: ${token}`
-    if (specs.some(([, spec]) => matches(spec))) return `${label} references Product App`
     if (specs.some(([, spec]) => spec !== specs[0][1]))
       return `ambiguous reference in ${label}: ${token}`
+    const reason = checkOverrideTargets([specs[0][1]], label, resolve)
+    if (reason) return reason
   }
   return undefined
 }
@@ -167,7 +184,7 @@ function checkOverrideReferences(
 export function checkRootOverrides(
   root: string,
   head: string,
-  matches: (token: string) => boolean,
+  resolve: ResolveOverride,
 ): string | undefined {
   let raw: string
   try {
@@ -184,7 +201,7 @@ export function checkRootOverrides(
     const tokens: string[] = []
     const err =
       collectOverrideTokens(section, tokens, label) ||
-      checkOverrideReferences(tokens, json.value, label, matches)
+      checkOverrideReferences(tokens, json.value, label, resolve)
     if (err) return err
   }
   return undefined
