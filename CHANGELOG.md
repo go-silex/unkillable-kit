@@ -21,6 +21,9 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ### Example App
 
+- The Example API and API starter expose a named `Health` entrypoint for private, uncached
+  Worker-to-Worker liveness. Existing public health and Deploy verify contracts are unchanged.
+  Adoption and environment-specific bindings: [private Worker liveness](apps/starter-api/README.md#private-liveness).
 - The command palette reuses downloaded notes while it stays open. Reopening it or changing
   notes refreshes the results on the next search (go-silex/unkillable-kit#768).
 

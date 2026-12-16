@@ -17,6 +17,9 @@ See [start a product](../../docs/kit/playbooks/start-product.md#architecture-def
   `@kit/flows`, `@kit/i18n`, `@kit/infer`, `@kit/notifications`, `@kit/storage`, `@kit/tasks`, `@kit/types`.
   Live `infer` uses `@kit/infer` (`gatewayInferPort`); profile names are the granted model ids. Driver tests keep `inferMock`.
 - Example consumer: `apps/example-web`.
+- `Health`, the named [private liveness entrypoint](../starter-api/README.md#private-liveness),
+  uses `@kit/health` to report `example-api` and `ENVIRONMENT` without calling Hono.
+  It does not expose the public route's version, signup flags or local demo data.
 - Organization representation uses stable App ID `example-api`. Applying migrations does not
   enable it. The local demo seed creates an enabled row when none exists; reseeding preserves
   any explicit disablement. Confirm and start use a personal session; explicit return shares
