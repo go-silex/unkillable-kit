@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
 import { defineConfig, loadEnv, type Plugin } from 'vite'
-import { webIdentity } from './src/identity/web-identity.ts'
+import { webIdentity } from './scripts/web-identity.ts'
 import { buildSpaCsp } from './src/lib/csp.ts'
 
 export default defineConfig(({ mode }) => {
