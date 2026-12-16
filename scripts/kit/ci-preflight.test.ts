@@ -833,10 +833,14 @@ function kitJobBudget() {
   assert.equal(productPr.status, 0, productPr.stderr)
   assert.equal(productPr.stdout.trim(), 'CI job budget: 22 jobs')
 
+  // Each part above six adds one Root job; the merge per App is unchanged.
   for (const [count, selection, rootJobs] of [
     [5, 'false', 16],
     [6, 'false', 17],
+    [7, 'false', 18],
+    [8, 'false', 19],
     [6, 'true', 21],
+    [8, 'true', 23],
   ] as const) {
     // ADR-0023: three ordinary groups, two partitioned Apps and a separate Tooling lane.
     const prParts = [
@@ -1195,14 +1199,15 @@ function rawArtifactPattern() {
     spawnSync('bash', ['-c', '[[ "$1" == $2 ]]', 'glob', name, pattern], {
       env: invocationEnv(),
     }).status === 0
-  for (const count of [2, 4, 5, 6])
+  for (const count of [2, 4, 5, 6, 7, 8])
     for (let index = 1; index <= count; index++)
       assert.equal(matches(`coverage-raw-123-1-apps__example-api-${index}-of-${count}`), true)
-  assert.equal(matches('coverage-raw-123-1-apps__example-api-v2-1-of-6'), false)
-  assert.equal(matches('coverage-raw-123-1-apps__example-api-6-of-6-extra'), false)
-  assert.equal(matches('coverage-raw-123-2-apps__example-api-6-of-6'), false)
+  assert.equal(matches('coverage-raw-123-1-apps__example-api-v2-1-of-8'), false)
+  assert.equal(matches('coverage-raw-123-1-apps__example-api-8-of-8-extra'), false)
+  assert.equal(matches('coverage-raw-123-2-apps__example-api-8-of-8'), false)
   assert.equal(matches('coverage-raw-123-1-apps__example-api-1-of-1'), false)
-  assert.equal(matches('coverage-raw-123-1-apps__example-api-7-of-7'), false)
+  assert.equal(matches('coverage-raw-123-1-apps__example-api-9-of-9'), false)
+  assert.equal(matches('coverage-raw-123-1-apps__example-api-1-of-9'), false)
 
   const run = appWorkflow.jobs.part.steps?.find((step) => step.id === 'part')?.run
   assert.ok(run)
@@ -1213,10 +1218,13 @@ function rawArtifactPattern() {
     [4, 4, true],
     [5, 5, true],
     [6, 6, true],
+    [7, 7, true],
+    [8, 8, true],
     [1, 1, false],
-    [7, 7, false],
-    [5, 6, false],
-    [6, 0, false],
+    [9, 9, false],
+    [9, 1, false],
+    [7, 8, false],
+    [8, 0, false],
   ] as const) {
     const result: SpawnSyncReturns<string> = spawnSync('bash', ['-c', script], {
       env: {
