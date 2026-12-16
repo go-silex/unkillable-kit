@@ -111,7 +111,7 @@ Jamais de contournement par un agent (`git push --no-verify`, `LEFTHOOK=0`). Exc
 
 ### Traitement sous supervision opérateur
 
-Après l’épuisement d’une revue ou une escalade, l’automatisation normale reste arrêtée et désarmée : aucun reset implicite, nouvelle revue de la PR épuisée, label `reviewed` brut ni merge manuel ne contourne l’admission ; aucun blocker n’est écarté et la supervision n’ajoute aucun mode d’exécution.
+Au seuil du tier, appliquer le [contrat de revue](../../agents/issue-tracker.md#tier). Budget épuisé ou escalade : retour à l’opérateur. L’automatisation reste désarmée : ni reset, ni nouvelle revue de la PR épuisée, ni label `reviewed`, ni merge manuel ne contourne l’admission ; les blocages restent ouverts.
 
 1. L’opérateur approuve explicitement le périmètre révisé, le plan de diagnostic/correction et le checkpoint de poursuite ; il ne réalise ni revue de code, ni correction, ni test.
 2. Les agents exécutent le diagnostic, les corrections de code ou de documentation et les preuves ciblées ; un agent distinct des implémenteurs réalise la revue technique finale du head.
