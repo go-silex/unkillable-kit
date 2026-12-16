@@ -18,7 +18,10 @@ export function createApp() {
     const { body, status } = toApiErrorBody(AppError.notFound(), c.get('requestId'))
     return c.json(body, status as ContentfulStatusCode)
   })
-  app.get('/health', (c) => c.json({ ok: true }))
+  app.get('/health', (c) => {
+    c.header('Cache-Control', 'no-store')
+    return c.json({ ok: true, versionTag: c.env.CF_VERSION_METADATA?.tag || null })
+  })
   app.all('/api/auth/*', betterAuthMount, createBetterAuthHandler())
   app.route('/', me)
   app.route('/', members)

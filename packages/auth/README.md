@@ -281,7 +281,8 @@ Then, in this order:
 
 #### Pause and drain the fleet
 
-The Kit has no maintenance switch. The edge barrier is a Cloudflare
+The [optional maintenance page](../../docs/kit/environments.md#6-product-appsproduct-) does not replace this procedure.
+The edge barrier is a Cloudflare
 [zone WAF custom rule](https://developers.cloudflare.com/waf/custom-rules/) with action **Block**
 in each affected zone. It stops public traffic to the fleet, including session issuance and use,
 OAuth and identity-ticket traffic, except for the checks below.
