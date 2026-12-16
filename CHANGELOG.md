@@ -4,6 +4,8 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+## unkillable-kit/v0.37.2 — 2026-12-16
+
 ### CI
 
 - Product Apps can declare seven or eight coverage parts after inheriting the Kit. Each part
