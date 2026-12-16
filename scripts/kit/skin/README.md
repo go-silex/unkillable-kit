@@ -20,7 +20,7 @@ Keep these three fields in a local manifest alongside the copy:
 `schemaVersion` selects the manifest contract. `sourceVersion` is the exact release identifier
 reported by the adapter, not a range or a content digest. Track the manifest and materialized
 files together. `directory` is relative to the manifest. Source and asset paths are relative to
-that directory; use regular files, not symlinks or remote URLs.
+that directory. A leading `./` is optional; use regular files, not symlinks or remote URLs.
 
 Run [`resolveLocalSkin`](local-skin.ts) before replacing any installed output. It does not write.
 An unsupported manifest version, mismatched source pin, missing required source file, malformed

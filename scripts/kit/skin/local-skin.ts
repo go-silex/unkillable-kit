@@ -72,7 +72,7 @@ function localEntry(
   label: string,
   kind: 'directory' | 'file',
 ): string | undefined {
-  const parts = typeof relative === 'string' ? relative.split('/') : []
+  const parts = typeof relative === 'string' ? relative.replace(/^\.\//, '').split('/') : []
   if (parts.length === 0 || !parts.every((part) => /^[\w@-][\w@.-]*$/.test(part))) {
     throw new Error(`Skin: ${label} must be a relative path inside the local copy`)
   }

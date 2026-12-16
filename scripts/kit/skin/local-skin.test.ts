@@ -74,6 +74,8 @@ try {
   const partial = structuredClone(design)
   partial.slots.components = []
   delete partial.assets.logo
+  partial.assets.icon = './icon.svg'
+  writeManifest({ ...originalManifest, directory: './materialized' })
   writeDesign(partial)
   const fallback = buildSpecimen(manifest, 'workspace')
   assert.equal(fallback.bindings.components.button, neutral.bindings.components.button)
