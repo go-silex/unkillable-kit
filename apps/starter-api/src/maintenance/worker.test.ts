@@ -1,6 +1,7 @@
+import { resolveVisualIdentity } from '@kit/ui/visual-identity'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createStarterHttpFixture } from '../test/d1-route-fixture'
-import worker from './worker'
+import worker, { createMaintenanceWorker } from './worker'
 
 const web = 'https://web.example.test'
 const api = 'https://api.example.test'
@@ -119,6 +120,8 @@ it('stays closed across real application version changes and isolates another en
   const blocked = new Request(`${web}/api/me`)
   const other = new Request('https://staging.example.test/api/me')
   const staging = { MAINTENANCE_MODE: 'off' }
+  expect((await worker.fetch(blocked, { ...env, MAINTENANCE_MODE: 'off' })).status).toBe(401)
+  origin.mockClear()
   for (const tag of ['a'.repeat(40), 'b'.repeat(40)]) {
     app.env.CF_VERSION_METADATA = { tag, id: 'release', timestamp: '2026-01-01T10:00:00Z' }
     const probe = await worker.fetch(new Request(`${api}/health`), env)
@@ -161,6 +164,49 @@ it.each(['GET', 'POST'])(
     expect(origin).not.toHaveBeenCalled()
   },
 )
+
+it('serves the resolved Product name, bundled mark and selected public translation', async () => {
+  const identity = resolveVisualIdentity({
+    document: { displayName: 'Aster Product', assets: { icon: 'marks/aster.svg' } },
+  })
+  const mark = '<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="7" fill="currentColor"/></svg>'
+  const branded = createMaintenanceWorker(identity, { 'marks/aster.svg': mark })
+  const request = new Request(web, {
+    headers: { ...navigation, 'Accept-Language': 'fr;q=0.4, en-GB;q=0.9' },
+  })
+  const settings = { ...env, PUBLIC_NAME: ' ', PUBLIC_REASON_EN: 'Service checks in progress.' }
+  const response = await branded.fetch(request, settings)
+  const html = await response.text()
+  expect(response.status).toBe(503)
+  expect(response.headers.get('content-language')).toBe('en')
+  expect(response.headers.has('set-cookie')).toBe(false)
+  expect(html).toContain('<title>Maintenance — Aster Product</title>')
+  expect(html).toContain('Maintenance in progress')
+  expect(html).toContain(settings.PUBLIC_REASON_EN)
+  expect(html).toContain(mark)
+  expect(html).not.toContain('marks/aster.svg')
+
+  const fallback = await createMaintenanceWorker(identity).fetch(request, settings)
+  const fallbackHtml = await fallback.text()
+  expect(fallbackHtml).toContain('aria-hidden="true">A</span>')
+  expect(fallbackHtml).toContain(settings.PUBLIC_REASON_EN)
+})
+
+it('preserves a legacy public reason and localizes the default when no reason is configured', async () => {
+  const request = new Request(web, {
+    headers: { ...navigation, 'Accept-Language': 'en' },
+  })
+  expect(await (await worker.fetch(request, env)).text()).toContain(env.PUBLIC_REASON)
+  const fallback = await worker.fetch(request, { ...env, PUBLIC_REASON: ' ' })
+  expect(await fallback.text()).toContain('The service is temporarily unavailable for maintenance.')
+
+  const french = await worker.fetch(
+    new Request(web, { headers: { ...navigation, 'Accept-Language': 'fr-CA, en;q=0.5' } }),
+    { ...env, PUBLIC_REASON: 'Travaux planifiés.', PUBLIC_REASON_EN: 'Scheduled work.' },
+  )
+  expect(french.headers.get('content-language')).toBe('fr')
+  expect(await french.text()).toContain('Travaux planifiés.')
+})
 
 it('escapes public text, honors the offset and reports an overrun without reopening', async () => {
   vi.useFakeTimers({ toFake: ['Date'] })

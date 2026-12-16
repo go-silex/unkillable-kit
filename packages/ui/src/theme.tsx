@@ -7,14 +7,8 @@ import {
   useMemo,
   useState,
 } from 'react'
-import {
-  type ColorMode,
-  getSystemColorScheme,
-  parseTheme,
-  readDisplayStorage,
-  resolveColorMode,
-  type Theme,
-} from './display-theme'
+import { type ColorMode, parseTheme, resolveColorMode, type Theme } from './display-theme'
+import { getSystemColorScheme, readDisplayStorage } from './display-theme-browser'
 
 export type { Theme } from './display-theme'
 
