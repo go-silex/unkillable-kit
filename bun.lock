@@ -337,6 +337,7 @@
       "version": "0.0.1",
       "dependencies": {
         "@kit/core": "workspace:*",
+        "@kit/ui": "workspace:*",
       },
       "devDependencies": {
         "vitest": "^5.1.2",

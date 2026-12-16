@@ -19,6 +19,12 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 - **Product action:** Keep inherited Kit files and code-scanning checks unchanged, report inherited
   alerts privately to the Kit maintainers, and verify the upstream fix after upgrading.
 
+### Email
+
+- Transactional authentication, address proof, welcome and invitation messages share a
+  neutral layout. Products can apply one Visual Identity to the default templates without
+  replacing localized copy or existing renderers (go-silex/unkillable-kit#795).
+
 ### Example App
 
 - The command palette reuses downloaded notes while it stays open. Reopening it or changing

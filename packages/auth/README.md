@@ -146,8 +146,12 @@ Keep the renderer fast and free of I/O; use it only for template work. It runs
 in the existing send path. Slow rendering can widen the existing response
 timing difference between reset requests for known and unknown accounts.
 
-Omit `render` to keep the Kit's default templates unchanged. App-sent e-mails
-such as invitations and welcome e-mails do not use this hook.
+Omit `render` to use the Kit's default templates. Set `emailConfig.presentation`
+to an `EmailPresentation` created by `createEmailPresentation` from `@kit/email`
+to customize their visual identity and footer; without it, the presentation is
+neutral. The configured `productName` remains the name used in message copy.
+App-sent e-mails such as invitations and welcome e-mails do not use this hook
+or automatically inherit this configuration.
 
 ## API key scopes
 
@@ -819,6 +823,9 @@ prefix and required staging allowlist, token-link origins and log redaction stil
 `loginAddresses.renderProof` renderer takes `{ kind: 'address-proof', to, url, locale, productName,
 expiresInSec }`; `emailConfig.render` continues to receive only `magic-link` and
 `reset-password`. Recipient locale comes from `emailConfig.resolveRecipientLocale(address)`.
+Without `loginAddresses.renderProof`, the default proof template also uses
+`emailConfig.presentation`. Each custom renderer takes precedence over the default
+template for its own messages and receives the same inputs regardless of presentation.
 
 All four routes spend the address and session front buckets (20 per 15 minutes each). After
 validation, before recording or sending, request spends the per-holder proof budget (5 per 15

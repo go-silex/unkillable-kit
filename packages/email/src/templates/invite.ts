@@ -1,6 +1,6 @@
-import { escapeHtml } from '../escape-html'
 import { assertSafeTokenHref, type TokenHrefPolicy } from '../safe-token-href'
-import { type EmailTemplateOptions, getTemplateCopy, templateValue } from './copy'
+import { getTemplateCopy, templateValue } from './copy'
+import { type EmailTemplateOptions, renderTransactionalEmail } from './presentation'
 
 export function buildInviteEmailText(
   props: {
@@ -21,10 +21,10 @@ export function buildInviteEmailText(
   const intro = c.inviteIntro(org, product)
   const by = inviter ? c.invitedBy(inviter) : ''
   const expiry = c.expires(exp)
-  return {
-    to: props.to,
+  return renderTransactionalEmail(props, {
     subject: c.inviteSubject(org, product),
-    text: [intro, by, c.acceptLink(href), expiry].filter(Boolean).join('\n'),
-    html: `<p>${escapeHtml(intro)}</p>${by ? `<p>${escapeHtml(by)}</p>` : ''}<p><a href="${escapeHtml(href)}">${escapeHtml(c.accept)}</a></p><p>${escapeHtml(expiry)}</p>`,
-  }
+    before: by ? [intro, by] : [intro],
+    action: { href, label: c.accept, text: c.acceptLink(href) },
+    after: [expiry],
+  })
 }

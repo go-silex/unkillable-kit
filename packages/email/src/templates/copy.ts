@@ -1,7 +1,6 @@
 import { scrubHeaderLine } from '../scrub'
 
 export type EmailLocale = 'fr' | 'en'
-export type EmailTemplateOptions = { locale: EmailLocale; productName: string }
 
 // Dynamic text is flattened before it is inserted into either body or subject.
 export const templateValue = scrubHeaderLine
@@ -19,6 +18,8 @@ export function getTemplateCopy(locale: EmailLocale): Copy {
 }
 
 type Copy = {
+  support: string
+  linkLine: (label: string, value: string) => string
   inviteSubject: (org: string, product: string) => string
   inviteIntro: (org: string, product: string) => string
   invitedBy: (inviter: string) => string
@@ -52,6 +53,8 @@ type Copy = {
 
 export const copy: Record<EmailLocale, Copy> = {
   en: {
+    support: 'Support',
+    linkLine: (label, value) => `${label}: ${value}`,
     inviteSubject: (org, product) => `Invitation to ${org} — ${product}`,
     inviteIntro: (org, product) => `You have been invited to join ${org} on ${product}.`,
     invitedBy: (inviter) => `Invited by: ${inviter}`,
@@ -84,6 +87,8 @@ export const copy: Record<EmailLocale, Copy> = {
     ignoreWelcome: 'If you did not expect this email, ignore it.',
   },
   fr: {
+    support: 'Assistance',
+    linkLine: (label, value) => `${label} : ${value}`,
     inviteSubject: (org, product) => `Invitation à rejoindre ${org} — ${product}`,
     inviteIntro: (org, product) => `Vous avez été invité à rejoindre ${org} sur ${product}.`,
     invitedBy: (inviter) => `Invitation envoyée par : ${inviter}`,

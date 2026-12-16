@@ -1,4 +1,4 @@
-import type { EmailPort } from '@kit/email'
+import { createEmailPresentation, type EmailPort } from '@kit/email'
 import { describe, expect, expectTypeOf, it, vi } from 'vitest'
 import {
   type AuthEmailConfig,
@@ -27,6 +27,8 @@ function recordingPort(): { port: AuthEmailPort; sent: Parameters<AuthEmailPort[
     },
   }
 }
+
+const presentation = createEmailPresentation(undefined, { supportEmail: 'help@example.test' })
 
 describe('auth email wiring', () => {
   it('AuthEmailPort is EmailPort', () => {
@@ -62,6 +64,29 @@ describe('auth email wiring', () => {
     const msg = sent[0] as { subject: string; text: string }
     expect(msg.subject.toLowerCase()).toMatch(/reset|password/)
     expect(msg.text).toContain('reset-password')
+  })
+
+  it.each([
+    { sendMail: sendMagicLinkMail, url: LOOPBACK },
+    { sendMail: sendResetPasswordMail, url: RESET },
+  ])('uses the configured presentation in the default template', async ({ sendMail, url }) => {
+    const { port, sent } = recordingPort()
+    await sendMail(port, {
+      email: 'recipient@example.test',
+      emailConfig: { ...emailConfig, presentation },
+      url,
+      allowedOrigins: [],
+      allowLoopbackHttp: true,
+    })
+    expect(sent).toHaveLength(1)
+    expect(sent[0]).toMatchObject({
+      to: 'recipient@example.test',
+      text: expect.stringContaining('help@example.test'),
+      html: expect.stringContaining('help@example.test'),
+    })
+    expect(sent[0]?.text).toContain(url)
+    expect(sent[0]?.html).toContain(url)
+    expect(sent[0]).not.toHaveProperty('purpose')
   })
 
   it('propagates port.send failure on magic-link and reset', async () => {
@@ -247,7 +272,7 @@ describe('custom auth email rendering', () => {
         email: to,
         url,
         allowedOrigins: ['http://localhost:8787'],
-        emailConfig: { ...emailConfig, render },
+        emailConfig: { ...emailConfig, render, presentation },
       })
 
       expect(render.mock.calls).toEqual([
