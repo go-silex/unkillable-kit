@@ -3,7 +3,7 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { localCoverageSelection } from './root-gate-local-selection'
+import { type LocalCoverageSelection, localCoverageSelection } from './root-gate-local-selection'
 
 const root = mkdtempSync(join(tmpdir(), 'local-selection-'))
 const git = (...args: string[]) =>
@@ -20,8 +20,12 @@ const zeros = '0'.repeat(40)
 const head = () => git('rev-parse', 'HEAD')
 const record = (ref = 'refs/heads/feature', old = zeros, sha = head()) =>
   `refs/heads/feature ${sha} ${ref} ${old}`
-const select = (updates = record(), apps = ['apps/product']) =>
+const selectResult = (updates = record(), apps = ['apps/product']) =>
   localCoverageSelection(root, 'origin', updates, apps)
+const fullReason = (result: LocalCoverageSelection): string | undefined =>
+  result.kind === 'full' ? result.reason : undefined
+const select = (updates = record(), apps = ['apps/product']) =>
+  fullReason(selectResult(updates, apps))
 function commit(message: string) {
   git('add', '--all')
   git('commit', '-qm', message)
@@ -76,7 +80,7 @@ try {
   assert.ok(select(record('refs/heads/feature', zeros, base)))
   assert.ok(select(record(), []))
   assert.ok(select(record(), ['apps/missing']))
-  assert.ok(localCoverageSelection(root, 'missing', record(), ['apps/product']))
+  assert.ok(fullReason(localCoverageSelection(root, 'missing', record(), ['apps/product'])))
   for (const path of [
     'package.json',
     'bun.lock',
@@ -199,7 +203,7 @@ try {
 
   // Dash-prefixed remote name must fail closed without passing an option to Git
   assert.equal(
-    localCoverageSelection(root, '--mirror', record(), ['apps/product']),
+    fullReason(localCoverageSelection(root, '--mirror', record(), ['apps/product'])),
     'invalid remote name',
   )
 
@@ -254,10 +258,13 @@ try {
     sput('apps/product/source.ts', 'export const a = 2\n')
     const shead = scommit('product edit')
     const srecord = `refs/heads/feat ${shead} refs/heads/feat ${'0'.repeat(40)}`
-    assert.equal(localCoverageSelection(spaceWork, 'origin', srecord, ['apps/product']), undefined)
+    assert.deepEqual(localCoverageSelection(spaceWork, 'origin', srecord, ['apps/product']), {
+      kind: 'product',
+      workspaces: ['apps/product'],
+    })
     writeFileSync(join(spaceGit, 'info', 'grafts'), `${shead} ${sbase}\n`)
     assert.match(
-      localCoverageSelection(spaceWork, 'origin', srecord, ['apps/product'])!,
+      fullReason(localCoverageSelection(spaceWork, 'origin', srecord, ['apps/product']))!,
       /grafted repository/,
     )
   } finally {
@@ -310,7 +317,7 @@ try {
       const nhead = ncommit('product edit')
       const nrecord = `refs/heads/feat ${nhead} refs/heads/feat ${'0'.repeat(40)}`
       assert.match(
-        localCoverageSelection(nonUtf8Work, 'origin', nrecord, ['apps/product'])!,
+        fullReason(localCoverageSelection(nonUtf8Work, 'origin', nrecord, ['apps/product']))!,
         /cannot prove selection/,
       )
     } finally {
@@ -370,17 +377,254 @@ try {
       const rrecord = `refs/heads/feat ${rhead} refs/heads/feat ${'0'.repeat(40)}`
       rgit('symbolic-ref', 'refs/remotes/origin/staging', 'refs/remotes/origin/dangling')
       assert.match(
-        localCoverageSelection(reftableRoot, 'origin', rrecord, ['apps/product'])!,
+        fullReason(localCoverageSelection(reftableRoot, 'origin', rrecord, ['apps/product']))!,
         /unreadable staging tracking ref/,
       )
       rgit('symbolic-ref', '-d', 'refs/remotes/origin/staging')
-      assert.equal(
-        localCoverageSelection(reftableRoot, 'origin', rrecord, ['apps/product']),
-        undefined,
-      )
+      assert.deepEqual(localCoverageSelection(reftableRoot, 'origin', rrecord, ['apps/product']), {
+        kind: 'product',
+        workspaces: ['apps/product'],
+      })
     }
   } finally {
     rmSync(reftableRoot, { recursive: true, force: true })
+  }
+
+  // Multi-App Product narrowing: touched App + transitive reverse dependents, fail-closed fallbacks
+  const multiRoot = mkdtempSync(join(tmpdir(), 'local-selection-multi-'))
+  try {
+    const mgit = (...args: string[]) =>
+      execFileSync('git', args, {
+        cwd: multiRoot,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+      }).trim()
+    const mput = (path: string, value: string) => {
+      mkdirSync(dirname(join(multiRoot, path)), { recursive: true })
+      writeFileSync(join(multiRoot, path), value)
+    }
+    const mcommit = (msg: string) => {
+      mgit('add', '-A')
+      mgit('commit', '-qm', msg)
+      return mgit('rev-parse', 'HEAD')
+    }
+    const mapps = [
+      'apps/product-web',
+      'apps/product-api',
+      'apps/product-shared',
+      'apps/product-leaf',
+      'apps/product-bridge',
+    ]
+    const mselect = (old = zeros, sha = mgit('rev-parse', 'HEAD'), apps = mapps) =>
+      localCoverageSelection(
+        multiRoot,
+        'origin',
+        `refs/heads/feat ${sha} refs/heads/feat ${old}`,
+        apps,
+      )
+
+    mgit('init', '-q', '-b', 'main')
+    mgit('config', 'user.name', 'Test')
+    mgit('config', 'user.email', 'test@example.com')
+    mput(
+      'config/kit/zero-edit-zones.json',
+      JSON.stringify({
+        protected_prefixes: ['apps/example/'],
+        omittable_apps: [],
+        exceptions_file: 'config/product/zero-edit-exceptions.json',
+      }),
+    )
+    mput('config/product/zero-edit-exceptions.json', JSON.stringify({ version: 1, exceptions: [] }))
+    mput('config/product/inheritance.json', JSON.stringify({ upstreamCommit: 'a'.repeat(40) }))
+    mput('apps/product-shared/package.json', JSON.stringify({ name: '@p/shared' }))
+    mput(
+      'apps/product-api/package.json',
+      JSON.stringify({
+        name: '@p/api',
+        dependencies: {
+          '@p/shared': 'workspace:*',
+          '@vendor/sdk': 'file:../../config/product/vendor/sdk.tgz',
+        },
+      }),
+    )
+    mput(
+      'apps/product-web/package.json',
+      JSON.stringify({
+        name: '@p/web',
+        dependencies: { 'shared-alias': 'workspace:@p/shared@*' },
+      }),
+    )
+    mput(
+      'apps/product-bridge/package.json',
+      JSON.stringify({
+        name: '@p/bridge',
+        devDependencies: { 'api-local': 'file:../product-api' },
+      }),
+    )
+    mput(
+      'apps/product-leaf/package.json',
+      JSON.stringify({
+        name: '@p/leaf',
+        peerDependencies: { 'bridge-npm': 'npm:@p/bridge@^1.0.0' },
+      }),
+    )
+    for (const app of mapps) mput(`${app}/src/index.ts`, 'export const v = 1\n')
+    const mbase = mcommit('multi base')
+    mgit('update-ref', 'refs/remotes/origin/main', mbase)
+
+    // 1. Pure web edit selects ONLY product-web (vendor file: dep on api causes no false positive)
+    mgit('switch', '-qc', 'web-only', mbase)
+    mput('apps/product-web/src/index.ts', 'export const v = 2\n')
+    const webHead = mcommit('web edit')
+    assert.deepEqual(mselect(zeros, webHead), {
+      kind: 'product',
+      workspaces: ['apps/product-web'],
+    })
+
+    // 2. Pure api edit pulls direct file: dependent (bridge) and transitive npm: dependent (leaf), skips web & shared
+    mgit('switch', '-qc', 'api-only', mbase)
+    mput('apps/product-api/src/index.ts', 'export const v = 2\n')
+    const apiHead = mcommit('api edit')
+    assert.deepEqual(mselect(zeros, apiHead), {
+      kind: 'product',
+      workspaces: ['apps/product-api', 'apps/product-leaf', 'apps/product-bridge'],
+    })
+
+    // 3. Shared edit pulls ALL 5 apps via workspace:* + workspace:@pkg@* + transitive file:/npm:, preserving caller order
+    mgit('switch', '-qc', 'shared-only', mbase)
+    mput('apps/product-shared/src/index.ts', 'export const v = 2\n')
+    const sharedHead = mcommit('shared edit')
+    assert.deepEqual(mselect(zeros, sharedHead), {
+      kind: 'product',
+      workspaces: mapps,
+    })
+
+    // 4. Force-push old..head union includes reverted app even if main..head only touches web
+    mgit('switch', '-q', 'web-only')
+    const forceResult = mselect(apiHead, webHead)
+    assert.deepEqual(forceResult, {
+      kind: 'product',
+      workspaces: [
+        'apps/product-web',
+        'apps/product-api',
+        'apps/product-leaf',
+        'apps/product-bridge',
+      ],
+    })
+
+    // 5. Non-App Product path falls back to ALL Product Apps (still excluding Kit)
+    mgit('switch', '-qc', 'docs-product', webHead)
+    mput('docs/product/guide.md', 'Product guide\n')
+    const docsHead = mcommit('product docs')
+    const docsResult = mselect(zeros, docsHead)
+    assert.equal(docsResult.kind, 'product')
+    if (docsResult.kind === 'product') {
+      assert.deepEqual(docsResult.workspaces, mapps)
+      assert.match(docsResult.fallbackReason ?? '', /non-App Product path/)
+    }
+
+    // 6. Product App package.json edit falls back to ALL Product Apps
+    mgit('switch', '-qc', 'manifest-edit', mbase)
+    mput('apps/product-web/package.json', JSON.stringify({ name: '@p/web', version: '1.0.1' }))
+    const manifestHead = mcommit('web manifest edit')
+    const manifestResult = mselect(zeros, manifestHead)
+    assert.equal(manifestResult.kind, 'product')
+    if (manifestResult.kind === 'product') {
+      assert.deepEqual(manifestResult.workspaces, mapps)
+      assert.match(manifestResult.fallbackReason ?? '', /Product App manifest changed/)
+    }
+
+    // 7. Ambiguous absolute local specifier fails closed to ALL Product Apps
+    mgit('switch', '-qc', 'ambiguous-spec', mbase)
+    mput(
+      'apps/product-leaf/package.json',
+      JSON.stringify({ name: '@p/leaf', dependencies: { ext: 'file:/abs/path' } }),
+    )
+    const ambBase = mcommit('ambiguous base')
+    mgit('update-ref', 'refs/remotes/origin/main', ambBase)
+    mput('apps/product-web/src/index.ts', 'export const v = 3\n')
+    const ambHead = mcommit('web edit under ambiguous spec')
+    const ambResult = mselect(zeros, ambHead)
+    assert.equal(ambResult.kind, 'product')
+    if (ambResult.kind === 'product') {
+      assert.deepEqual(ambResult.workspaces, mapps)
+      assert.match(ambResult.fallbackReason ?? '', /ambiguous path dependency/)
+    }
+
+    // 8. Duplicate Product App package name fails closed to ALL Product Apps
+    mgit('switch', '-qc', 'dup-name', mbase)
+    mput('apps/product-leaf/package.json', JSON.stringify({ name: '@p/web' }))
+    const dupBase = mcommit('duplicate name base')
+    mgit('update-ref', 'refs/remotes/origin/main', dupBase)
+    mput('apps/product-web/src/index.ts', 'export const v = 4\n')
+    const dupHead = mcommit('web edit under dup name')
+    const dupResult = mselect(zeros, dupHead)
+    assert.equal(dupResult.kind, 'product')
+    if (dupResult.kind === 'product') {
+      assert.deepEqual(dupResult.workspaces, mapps)
+      assert.match(dupResult.fallbackReason ?? '', /duplicate Product App package name/)
+    }
+
+    // 9. workspace:<pkg>@* alias, file: subpath, and package.json imports cross-App references
+    mgit('switch', '-qc', 'alias-base', mbase)
+    mput('apps/product-web/package.json', JSON.stringify({ name: '@p/web' }))
+    mput(
+      'apps/product-leaf/package.json',
+      JSON.stringify({
+        name: '@p/leaf',
+        dependencies: { 'ws-alias': 'workspace:@p/shared@*' },
+        imports: { '#web/*': '@p/web/*' },
+      }),
+    )
+    mput(
+      'apps/product-api/package.json',
+      JSON.stringify({
+        name: '@p/api',
+        dependencies: { 'sub-ref': 'file:../product-shared/dist' },
+      }),
+    )
+    const aliasBase = mcommit('alias, subpath, and imports base')
+    mgit('update-ref', 'refs/remotes/origin/main', aliasBase)
+    mgit('switch', '-qc', 'alias-web', aliasBase)
+    mput('apps/product-web/src/index.ts', 'export const v = 5\n')
+    const importHead = mcommit('web edit pulls leaf via imports')
+    assert.deepEqual(mselect(zeros, importHead), {
+      kind: 'product',
+      workspaces: ['apps/product-web', 'apps/product-leaf'],
+    })
+    mgit('switch', '-qc', 'alias-shared', aliasBase)
+    mput('apps/product-shared/src/index.ts', 'export const s = 3\n')
+    const subpathHead = mcommit(
+      'shared edit pulls api/bridge via subpath and leaf via workspace alias',
+    )
+    assert.deepEqual(mselect(zeros, subpathHead), {
+      kind: 'product',
+      workspaces: [
+        'apps/product-api',
+        'apps/product-shared',
+        'apps/product-leaf',
+        'apps/product-bridge',
+      ],
+    })
+
+    // 10. Root package.json overrides targeting a Product App fail closed to all Product Apps
+    mgit('switch', '-qc', 'root-override', mbase)
+    mput(
+      'package.json',
+      JSON.stringify({ name: '@p/root', overrides: { '@p/shared': 'workspace:*' } }),
+    )
+    const overrideBase = mcommit('root override base')
+    mgit('update-ref', 'refs/remotes/origin/main', overrideBase)
+    mput('apps/product-api/src/index.ts', 'export const a = 3\n')
+    const overrideHead = mcommit('api edit under root override')
+    const overrideResult = mselect(zeros, overrideHead)
+    assert.equal(overrideResult.kind, 'product')
+    if (overrideResult.kind === 'product') {
+      assert.deepEqual(overrideResult.workspaces, mapps)
+      assert.match(overrideResult.fallbackReason ?? '', /root overrides references Product App/)
+    }
+  } finally {
+    rmSync(multiRoot, { recursive: true, force: true })
   }
 
   console.log('root-gate-local-selection: OK')

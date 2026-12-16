@@ -3,7 +3,12 @@ import { lstatSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { productOwnedPath } from './root-gate-ci-context'
 import { kitAppPrefixes } from './root-gate-enrollment'
+import { selectTouchedProductApps } from './root-gate-local-apps'
 import { exceptionsFile, headProductApps, localKeepsFullSelection } from './root-gate-local-tree'
+
+export type LocalCoverageSelection =
+  | { kind: 'full'; reason: string }
+  | { kind: 'product'; workspaces: string[]; fallbackReason?: string }
 
 function git(root: string, ...args: string[]): string {
   return execFileSync('git', ['--no-replace-objects', ...args], {
@@ -177,22 +182,25 @@ function checkRanges(
   head: string,
   apps: string[],
   exceptions: string,
-): string | undefined {
+): { kind: 'full'; reason: string } | { kind: 'paths'; paths: Set<string> } {
   const kit = kitAppPrefixes(root)
+  const collected = new Set<string>()
   for (const base of bases) {
     if (localKeepsFullSelection(root, base, head))
-      return 'Kit upgrade or symlink in comparison tree'
+      return { kind: 'full', reason: 'Kit upgrade or symlink in comparison tree' }
     const paths = localCommittedPaths(root, base, head)
-    if (!paths.length) return 'empty committed diff'
+    if (!paths.length) return { kind: 'full', reason: 'empty committed diff' }
     for (const path of paths) {
       if (
         path === exceptions ||
         path === 'config/product/inheritance.json' ||
         !productOwnedPath(path, kit, (workspace) => apps.includes(workspace))
       )
-        return `non-Product path: ${path}`
+        return { kind: 'full', reason: `non-Product path: ${path}` }
+      collected.add(path)
     }
   }
+  return { kind: 'paths', paths: collected }
 }
 function cleanRepoReason(root: string): string | undefined {
   if (git(root, 'rev-parse', '--is-shallow-repository').trim() !== 'false')
@@ -233,28 +241,37 @@ export function localCoverageSelection(
   remote: string,
   updates: string,
   apps: string[],
-): string | undefined {
+): LocalCoverageSelection {
   try {
-    if (!/^[A-Za-z0-9_][A-Za-z0-9._-]*$/.test(remote)) return 'invalid remote name'
-    if (!apps.length) return 'no Product Apps'
+    if (!/^[A-Za-z0-9_][A-Za-z0-9._-]*$/.test(remote))
+      return { kind: 'full', reason: 'invalid remote name' }
+    if (!apps.length) return { kind: 'full', reason: 'no Product Apps' }
     const repoReason = cleanRepoReason(root)
-    if (repoReason) return repoReason
+    if (repoReason) return { kind: 'full', reason: repoReason }
     const head = commit(root, 'HEAD')
     const committed = headProductApps(root, head)
     if (
       apps.length !== committed.length ||
       [...apps].sort().some((app, index) => app !== committed[index])
     )
-      return 'Product Apps differ from HEAD'
+      return { kind: 'full', reason: 'Product Apps differ from HEAD' }
     const exceptions = exceptionsFile(root, head)
-    return checkRanges(
+    const rangeResult = checkRanges(
       root,
       [...localBases(root, remote, head), ...oldBases(root, updates, head)],
       head,
       committed,
       exceptions,
     )
+    if (rangeResult.kind === 'full') return rangeResult
+    const scope = selectTouchedProductApps(root, head, apps, rangeResult.paths)
+    if (scope.kind === 'all')
+      return { kind: 'product', workspaces: [...apps], fallbackReason: scope.reason }
+    return { kind: 'product', workspaces: scope.workspaces }
   } catch (error) {
-    return `cannot prove selection: ${error instanceof Error ? error.message.split('\n')[0] : String(error)}`
+    return {
+      kind: 'full',
+      reason: `cannot prove selection: ${error instanceof Error ? error.message.split('\n')[0] : String(error)}`,
+    }
   }
 }

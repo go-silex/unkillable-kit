@@ -69,8 +69,8 @@ coverage. Core runs on one VM and checks Product App discovery and enrollment; t
 `--coverage-plan` and `--coverage-parts-plan` validate the full bar, then cover the selection.
 Only PRs narrowed by ADR-0024 D4 omit Kit workspaces; Product workspaces always run.
 Kit pushes, dispatch and ordinary local runs keep the full bar; Product push plans validate without running.
-Local Product pre-push can select all Product Apps at full floors under [ADR-0024 D7](../architecture/adr/0024-root-single-quality-gate.md#d7--local-pre-push-product-coverage-narrowing).
-This trusts local Git refs and transport; uncertainty runs the full bar. Hosted CI remains authoritative.
+Local Product pre-push covers touched Apps and dependents (else all Product Apps) at full floors
+([ADR-0024 D7](../architecture/adr/0024-root-single-quality-gate.md#d7--local-pre-push-product-coverage-narrowing)); uncertainty runs the full bar. Hosted CI stays authoritative.
 
 Unpartitioned Kit workspaces and Product Apps share ~90 s coverage groups; unmeasured
 Product Apps default to 30 s. Each runs native Vitest sequentially with its isolation, floors and

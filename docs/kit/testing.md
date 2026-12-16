@@ -89,7 +89,8 @@ check this repository's checkout only: the submodule commits that a recursive pu
 not validated by these lanes, before or after this skip. Git pushes them from the submodule
 repository, which runs its own hooks if it has any installed.
 
-Product pre-push may narrow coverage to all enrolled Product Apps under
+Product pre-push may narrow coverage to touched enrolled Product Apps and their manifest
+dependents (or all enrolled Product Apps on fallback) under
 [ADR-0024 D7](architecture/adr/0024-root-single-quality-gate.md#d7--local-pre-push-product-coverage-narrowing).
 This local optimization trusts the workstation's Git refs and transport; hosted CI and
 merge-on-green remain the authoritative merge guardrail.
