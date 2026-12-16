@@ -1314,6 +1314,7 @@ describe('hosted consent', () => {
 
   it.each([
     { logoPath: 'https://other.example/logo.svg' },
+    { logoPath: '/assets/logo@2x.svg' },
     { backdropPath: '/assets/document.html' },
     { accentColor: 'red' },
   ])('rejects invalid branding at construction: %o', (brand) => {
@@ -1324,7 +1325,10 @@ describe('hosted consent', () => {
 
   it('snapshots Product identity, keeping its name as text independently of the logo', async () => {
     const kv = new MemoryKv()
-    const document = { displayName: 'Example <Studio>', assets: { logo: '/brand/identity.svg' } }
+    const document = {
+      displayName: 'Example <Studio>',
+      assets: { logo: '/brand/identity@2x.svg' },
+    }
     const hosted = worker({
       identityPort: port(DEMO),
       consentPresentation: { visualIdentity: { document }, locale: 'auto' },
@@ -1341,7 +1345,7 @@ describe('hosted consent', () => {
     )
     expect(html).toMatch(/<html\s+lang="fr"/)
     expect(html).toContain('>Example &lt;Studio&gt;</p>')
-    expect(html).toContain('src="/brand/identity.svg" alt=""')
+    expect(html).toContain('src="/brand/identity@2x.svg" alt=""')
     expect(html).toContain('>Autoriser</button>')
     expect(html).toContain('>Refuser</button>')
     expect(html).not.toContain('Changed Studio')

@@ -10,12 +10,24 @@ export type ResolvedConsentPresentation = Omit<ConsentPresentation, 'brand' | 'v
   readonly identityStyle?: string
 }
 
-const IMAGE_PATH = /^\/(?:[\w-]+(?:\.[\w-]+)*\/)*[\w-]+(?:\.[\w-]+)*\.(?:svg|png|jpe?g|webp|avif)$/i
+const LEGACY_PATH = /^\/(?:[\w-]+(?:\.[\w-]+)*\/)*[\w-]+(?:\.[\w-]+)*$/
+const IMAGE_EXTENSION = /\.(?:svg|png|jpe?g|webp|avif)$/i
 
-function imagePath(path: string | undefined, key: string): string | undefined {
+function legacyImagePath(path: string | undefined, key: 'logoPath' | 'backdropPath') {
   if (path === undefined) return
-  if (typeof path !== 'string' || !IMAGE_PATH.test(path)) {
-    throw new TypeError(`consentPresentation.${key} must be a root-relative image path`)
+  if (typeof path !== 'string' || !LEGACY_PATH.test(path) || !IMAGE_EXTENSION.test(path)) {
+    throw new TypeError(`consentPresentation.brand.${key} must be a root-relative image path`)
+  }
+  return path
+}
+
+/** The identity resolver validates path segments; consent requires a same-origin image URL. */
+function identityLogoPath(path: string | undefined) {
+  if (path === undefined) return
+  if (!path.startsWith('/') || !IMAGE_EXTENSION.test(path)) {
+    throw new TypeError(
+      'consentPresentation.visualIdentity.assets.logo must be a root-relative image path',
+    )
   }
   return path
 }
@@ -24,8 +36,8 @@ function snapshotBrand(brand: ConsentBrand): NonNullable<ResolvedConsentPresenta
   if (!brand || typeof brand !== 'object' || Array.isArray(brand)) {
     throw new TypeError('consentPresentation.brand must be an object')
   }
-  const logoPath = imagePath(brand.logoPath, 'brand.logoPath')
-  const backdropPath = imagePath(brand.backdropPath, 'brand.backdropPath')
+  const logoPath = legacyImagePath(brand.logoPath, 'logoPath')
+  const backdropPath = legacyImagePath(brand.backdropPath, 'backdropPath')
   const { accentColor, serifHeading } = brand
   let buttonInk: 'black' | 'white' | undefined
   if (accentColor !== undefined) {
@@ -63,8 +75,7 @@ export function snapshotPresentation(
   const identityName =
     identity?.provenance.displayName === 'neutral' ? undefined : identity?.displayName
   const serviceName = value.serviceName ?? identityName
-  const logoPath =
-    legacyBrand?.logoPath ?? imagePath(identity?.assets.logo, 'visualIdentity.assets.logo')
+  const logoPath = legacyBrand?.logoPath ?? identityLogoPath(identity?.assets.logo)
   const brand = logoPath ? { ...legacyBrand, logoPath } : legacyBrand
   if (logoPath && (typeof serviceName !== 'string' || !serviceName.trim())) {
     throw new TypeError('consentPresentation.serviceName is required when a brand logo is set')
