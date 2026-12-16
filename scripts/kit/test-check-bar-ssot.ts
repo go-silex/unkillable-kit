@@ -719,6 +719,7 @@ sleep "\${FIXTURE_SCAN_HOLD:-0}"
       `pre-push: processor count 12: both lanes at once\npre-push: CPU split: validate:full 8, validate:tooling 4\n${fullBlock}${toolingBlock}${summary(0, 0)}`,
     )
   })
+  assertOutput(push('actions', true, { GITHUB_ACTIONS: 'true' }), fullBlock)
   const skipped = push('skipped', true, { FIXTURE_SELECT: '3' })
   assert.ok(existsSync(join(meet, 'full')) && !existsSync(join(meet, 'tooling')), skipped)
   assert.ok(!existsSync(join(meet, 'full.cpus')), skipped)

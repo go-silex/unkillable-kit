@@ -68,11 +68,11 @@ coverage. Core runs on one VM and checks Product App discovery and enrollment; t
 `--coverage-plan` and `--coverage-parts-plan` validate the full bar, then cover the selection.
 Only PRs narrowed by ADR-0024 D4 omit Kit workspaces; Product workspaces always run.
 Kit pushes, dispatch and ordinary local runs keep the full bar; Product push plans validate without running.
-Product pre-push validates the full bar and runs all Product Apps at full floors only for
-Product-owned changes since the closest comparable main or staging merge base and each old SHA.
-Main pushes use main; divergent bases use both. Shallow history, uncertainty, exceptions, symlinks,
-upgrades, root or Kit changes and empty diffs retain the full bar. Other Root tasks run; this
-selection is not a CI receipt.
+Local Product feature pre-push, including shells with `CI=true`, validates the full bar and can
+run only Product Apps at full floors after verifying trunks, updates and Product-only diffs.
+Trunk pushes, divergent Kit changes, uncertainty, exceptions, symlinks, upgrades and empty diffs
+keep full coverage. GitHub Actions pre-push runs the full bar; other Root tasks still run. Local
+selection is no CI receipt.
 
 Unpartitioned Kit workspaces and Product Apps share ~90 s coverage groups; unmeasured
 Product Apps default to 30 s. Each runs native Vitest sequentially with its isolation, floors and

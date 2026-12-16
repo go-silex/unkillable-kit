@@ -20,9 +20,9 @@ if (argv[0] === 'run') {
   assert.ok(name === 'full' || name === 'tooling', argv.join(' '))
   const head = Bun.spawnSync(['git', 'rev-parse', 'HEAD']).stdout.toString().trimEnd()
   const updates = 'refs/heads/main ' + head + ' refs/heads/' + env.FIXTURE_REF + ' ' + '0'.repeat(40)
-  assert.deepEqual(argv, name === 'full'
+  assert.deepEqual(argv, name === 'full' && env.GITHUB_ACTIONS !== 'true'
     ? ['run', 'validate:full', '--', '--local-pre-push', env.PUSH_URL, Buffer.from(updates).toString('base64')]
-    : ['run', 'validate:tooling'])
+    : ['run', 'validate:' + name])
   const other = name === 'full' ? 'tooling' : 'full'
   console.log('fixture ' + name + ' lane starts')
   mark(name)

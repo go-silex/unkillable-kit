@@ -51,7 +51,7 @@ function runLane(
   affinity: LaneAffinity | null = null,
 ) {
   const local =
-    lane === 'validate:full'
+    lane === 'validate:full' && process.env.GITHUB_ACTIONS !== 'true'
       ? [
           '--',
           '--local-pre-push',

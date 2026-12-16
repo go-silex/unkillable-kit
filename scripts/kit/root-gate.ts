@@ -427,10 +427,7 @@ try {
   const local = options.includes('--local-pre-push')
   if (
     local &&
-    (process.env.GITHUB_ACTIONS === 'true' ||
-      current.name !== 'validate:full' ||
-      options.length !== 3 ||
-      options[0] !== '--local-pre-push')
+    (current.name !== 'validate:full' || options.length !== 3 || options[0] !== '--local-pre-push')
   )
     fail('invalid or ambiguous local pre-push options')
   const validatesCore =
@@ -472,18 +469,21 @@ try {
       for (const workspace of coveragePartitions().keys())
         if (!bar.includes(workspace)) fail(`partition outside coverage bar: ${workspace}`)
       let reason: string | undefined
-      if (resolveTreeIdentity({ root, env: gateEnv() }).mode !== 'product') reason = 'Kit mode'
+      if (process.env.GITHUB_ACTIONS === 'true') reason = 'GitHub Actions'
+      else if (resolveTreeIdentity({ root, env: gateEnv() }).mode !== 'product') reason = 'Kit mode'
       else {
         const encoded = options[2]
         if (!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(encoded))
           reason = 'invalid push updates'
-        else
-          reason = localCoverageSelection(
+        else {
+          const selected = localCoverageSelection(
             root,
             options[1],
             Buffer.from(encoded, 'base64').toString('utf8'),
             productApps,
           )
+          if (!selected.narrow) reason = selected.reason
+        }
       }
       if (reason)
         console.log(`root-gate: local pre-push coverage: full bar (${commandInert(reason)})`)

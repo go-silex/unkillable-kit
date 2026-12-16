@@ -368,6 +368,23 @@ function inertJoinDiagnostics() {
 }
 
 function refuseCoverageListing() {
+  withFixture('bun run task.ts test:coverage', (fixture, env) => {
+    writeFileSync(
+      join(fixture, 'scripts/kit/test-coverage.ts'),
+      "if (process.env.COVERAGE_LIST_ONLY === '1') console.log('apps/example-api')\n",
+    )
+    const result = command(fixture, env, process.execPath, [
+      'run',
+      'validate:full',
+      '--',
+      '--local-pre-push',
+      'origin',
+      '',
+    ])
+    requireSuccess(result)
+    assert.match(result.stdout, /local pre-push coverage: full bar \(GitHub Actions\)/)
+    assert.match(readFileSync(join(fixture, 'effects.txt'), 'utf8'), /test:coverage/)
+  })
   const coverageScript = `bun ${gateFlags.join(' ')} run '${join(kitScripts, 'test-coverage.ts')}'`
   const failures: string[] = []
   const flags = [

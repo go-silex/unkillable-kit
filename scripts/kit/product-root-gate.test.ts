@@ -234,7 +234,6 @@ export default { test: {
     omittable_apps: [...new Set(['example-api', ...zones.omittable_apps])],
   })
   const inherited = commit('Bare Kit')
-  failed(gate('--local-pre-push', 'origin', ''), /invalid or ambiguous local pre-push/)
   failed(
     gate('--local-pre-push', 'origin', '', '--coverage-plan'),
     /invalid or ambiguous local pre-push/,
@@ -644,10 +643,12 @@ export default { test: {
 
 // A real local Product gate keeps core work but executes coverage only for the Product App.
 const localRoot = mkdtempSync(join(tmpdir(), 'product-local-gate-'))
+const localRemote = mkdtempSync(join(tmpdir(), 'product-local-remote-'))
 try {
   const { workspace, source, put, json, commit, bun, gate, git, env } = setup(localRoot)
   delete env.GITHUB_ACTIONS
-  git('remote', 'add', 'origin', 'https://github.com/example/product.git')
+  git('init', '-q', '--bare', localRemote)
+  git('remote', 'add', 'origin', localRemote)
   checked(bun('install', '--lockfile-only', '--offline'))
   const kit = commit('Kit baseline')
   json('config/product/inheritance.json', { upstreamCommit: kit })
@@ -671,13 +672,20 @@ test('value', () => expect(value).toBe(1))
   )
   checked(bun('install', '--lockfile-only', '--offline'))
   const baseline = commit('Product baseline')
+  git('--git-dir', localRemote, 'fetch', '-q', localRoot, baseline)
+  git('--git-dir', localRemote, 'update-ref', 'refs/heads/main', baseline)
   git('update-ref', 'refs/remotes/origin/main', baseline)
   put(`${app}/src/extra.txt`, 'Product change\n')
-  const result = checked(gate('--local-pre-push', 'origin', ''))
+  const feature = commit('Product feature')
+  const updates = `refs/heads/feat-x ${feature} refs/heads/feat-x ${'0'.repeat(40)}`
+  const result = checked(
+    gate('--local-pre-push', 'origin', Buffer.from(updates).toString('base64')),
+  )
   assert.match(result, /local pre-push coverage: Product workspaces only/)
   assert.match(result, /root-gate: running typecheck/)
   assert.match(result, /coverage: product-fixture \(apps\/product-fixture\)/)
   assert.doesNotMatch(result, /coverage: example-api \(apps\/example-api\)/)
 } finally {
   rmSync(localRoot, { recursive: true, force: true })
+  rmSync(localRemote, { recursive: true, force: true })
 }
