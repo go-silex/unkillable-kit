@@ -457,7 +457,6 @@ describe('PlatformGate', () => {
     )
     expect(screen.queryByText('bo-child')).toBeNull()
     expect(navigate).toHaveBeenCalledWith({ to: '/app' })
-    // Default locale FR — pin catalog title (see messages/fr.ts forbiddenPlatform)
     expect(screen.getByText('Accès back-office refusé')).toBeTruthy()
   })
 })

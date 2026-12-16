@@ -14,9 +14,42 @@ From `@kit/ui`, import `ThemeProvider`, `useTheme`, and `Theme`. Wrap the App wi
 `<ThemeProvider storageKey="kit.theme">` using an App-owned key. `useTheme()` returns `theme`
 (`light`, `dark`, `system`), `setTheme`, and the resolved theme. The provider toggles root
 `.dark` and tracks system changes in `system` mode. Invalid or inaccessible storage uses
-`system`, which resolves to `light` without a system preference.
+`system`, which resolves to `defaultColorMode` (light by default) without a system preference.
 
 The Example App’s `public/theme-boot.js` uses `kit.theme` before React mounts; match the provider’s key and theme rules.
+
+## Standalone display preferences
+
+`@kit/ui/display-preferences` returns `{ theme, colorMode, locale }` without loading React,
+styles, a session or a database. Supply the Product’s supported catalog keys, default locale
+and optional default color mode. The explicit `system` choice ignores an earlier fixed color
+mode: it uses the system appearance if available, then the Product’s default. An absent or
+unsupported locale uses the first supported browser language, then the Product’s default.
+
+- **Browser document:** call `readBrowserDisplayPreferences(policy, storageKeys)` with the
+  same `theme` and `locale` keys as the App when they share an origin. Omit the keys when
+  storage is not shared. This is a snapshot; call it again if the document needs to react to
+  changes. Unavailable storage does not prevent reading browser preferences.
+- **HTTP document:** call `resolveRequestDisplayPreferences(request, policy)`. A fresh
+  request can use `Accept-Language` and, when supplied, `Sec-CH-Prefers-Color-Scheme`.
+  Without an appearance hint it resolves to the configured default. A document with both
+  mode styles can use `prefers-color-scheme` when `theme` is `system`, including browsers
+  that never send the hint.
+- **Optional HTTP sharing:** create `createDisplayPreferenceCookies({ namespace, locales })`
+  in both the App and the renderer with the same Product-owned namespace and catalog keys.
+  Connect `onThemeChange={cookies.setTheme}` on `ThemeProvider` and
+  `onLocaleChange: cookies.setLocale` in `createReactI18n`. Pass `cookies` as the third
+  argument to `resolveRequestDisplayPreferences`. Only new explicit selections publish to
+  the two HTTPS host-only cookies; existing browser storage and automatic selections are not
+  sent to the server. Use the same HTTPS origin. Cookies are scoped to a host, not a port:
+  use separate hostnames for isolated deployments. Disable shared caching for responses
+  rendered with request preferences. Treat all choices as untrusted display hints, not identity
+  or authorization. The Kit Apps do not enable this transport by default.
+
+Use the resolved color mode to choose Visual Identity tokens; keep copy in the renderer’s
+catalog. For flat catalogs, `composeDisplayMessages` from `@kit/i18n` applies only opted-in
+keys and inherits the rest. The renderer owns the editable key list; keep required protocol
+wording out of it.
 
 ## Typed visual identity
 

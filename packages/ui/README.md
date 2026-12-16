@@ -9,6 +9,7 @@ Reusable React components and styling; it does not own application-specific scre
 - `@kit/ui/globals.css`: alias for `@kit/ui/styles.css`.
 - `@kit/ui/base.css`: the same shared styles without Geist; defaults to the system font stack.
 - `@kit/ui/visual-identity`: typed build-time resolver and standalone CSS projection. This entry point imports no React or styles.
+- `@kit/ui/display-preferences`: resolve color mode and locale in browser and HTTP documents without React; see [standalone display preferences](../../docs/kit/ui-kit.md#standalone-display-preferences).
 
 ## Composition
 

@@ -52,6 +52,9 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 - Build callers can opt into a [pinned local Skin](scripts/kit/skin/README.md), inspect missing
   bindings before publishing, and remove the Skin to restore neutral presentation
   (go-silex/unkillable-kit#793).
+- Web Apps use a supported browser language when there is no valid saved locale.
+  Standalone documents can resolve the same display choices without sign-in, with
+  optional HTTPS cookie sharing on the App host (go-silex/unkillable-kit#796).
 
 ## unkillable-kit/v0.36.0 — 2026-12-15
 

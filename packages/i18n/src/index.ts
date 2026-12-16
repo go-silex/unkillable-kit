@@ -31,6 +31,57 @@ export function resolveLocale<L extends string>(
   return isLocale(locales, value) ? value : defaultLocale
 }
 
+/** An exact stored locale wins; browser tags then match their registered parents in order. */
+export function resolveDisplayLocale<L extends string>(
+  locales: readonly L[],
+  defaultLocale: L,
+  explicit: string | null | undefined,
+  browserLanguages: readonly string[] = [],
+): L {
+  if (isLocale(locales, explicit)) return explicit
+
+  for (const language of browserLanguages) {
+    let candidate = language.toLowerCase()
+    while (candidate) {
+      const match = locales.find((locale) => locale.toLowerCase() === candidate)
+      if (match !== undefined) return match
+      const separator = candidate.lastIndexOf('-')
+      if (separator < 0) break
+      candidate = candidate.slice(0, separator)
+    }
+  }
+  return defaultLocale
+}
+
+/** Compose a flat catalog using only explicitly editable, existing string keys. */
+export function composeDisplayMessages<C extends Record<string, string>>(
+  base: C,
+  editableKeys: readonly (keyof C & string)[],
+  overrides: unknown,
+): { [K in keyof C]: string } {
+  const result: { [K in keyof C]: string } = { ...base }
+  if (overrides === null || typeof overrides !== 'object') return result
+
+  for (const key of editableKeys) {
+    if (
+      Object.hasOwn(base, key) &&
+      typeof base[key] === 'string' &&
+      Object.hasOwn(overrides, key)
+    ) {
+      const value = (overrides as Record<string, unknown>)[key]
+      if (typeof value === 'string') {
+        Object.defineProperty(result, key, {
+          value,
+          enumerable: true,
+          configurable: true,
+          writable: true,
+        })
+      }
+    }
+  }
+  return result
+}
+
 /** False when the app registers a single catalog — UI must hide the switcher. */
 export function hasLocaleSwitcher<L extends string>(locales: readonly L[]): boolean {
   return locales.length > 1
