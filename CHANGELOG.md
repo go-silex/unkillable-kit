@@ -4,6 +4,8 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+## unkillable-kit/v0.37.3 — 2026-12-16
+
 ### Forge
 
 - New `@kit/forge` package: `createForgeDirectoryClient` calls the seven unkill-forge Directory
