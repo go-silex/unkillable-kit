@@ -2455,6 +2455,20 @@ function partTimeoutMargin() {
     )
     assert.doesNotMatch(advise(count, files), /Raise the declared count|already reaches/)
   }
+  // With fewer files than the smallest accepted count, no declaration fits: remove it.
+  for (const [count, files] of [
+    [8, 1],
+    [2, 1],
+    [2, 0],
+  ] as const) {
+    assert.match(
+      advise(count, files),
+      new RegExp(
+        `fewer test files \\(${files}\\) than the minimum of 2 parts: remove this App's line from config/product/coverage-partitions\\.txt to return it to unpartitioned coverage\\.$`,
+      ),
+    )
+    assert.doesNotMatch(advise(count, files), /Raise the declared count|Lower|already reaches/)
+  }
   // The threshold follows the timeout the job runs under.
   assert.equal(warn(270_000, undefined, '6'), undefined)
   assert.match(
