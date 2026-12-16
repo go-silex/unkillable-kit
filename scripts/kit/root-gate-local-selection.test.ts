@@ -29,8 +29,8 @@ const zeros = '0'.repeat(40)
 const head = () => git('rev-parse', 'HEAD')
 const record = (destination = 'refs/heads/feature', local = head(), old = zeros) =>
   `refs/heads/feature ${local} ${destination} ${old}`
-const select = (updates = record()) =>
-  localCoverageSelection(root, 'origin', updates, ['apps/product'])
+const select = (updates = record(), apps = ['apps/product']) =>
+  localCoverageSelection(root, 'origin', updates, apps)
 try {
   git('init', '-q')
   git('init', '-q', '--bare', remote)
@@ -76,12 +76,25 @@ try {
   git('commit', '-qm', 'scratch file without manifest')
   put('apps/scratch/package.json', '{}')
   assert.deepEqual(select(), { narrow: false, reason: 'dirty or untracked working tree' })
+  writeFileSync(join(root, '.git/info/exclude'), 'apps/scratch/package.json\n')
+  assert.deepEqual(select(record(), ['apps/product', 'apps/scratch']), {
+    narrow: false,
+    reason: 'Product Apps differ from HEAD',
+  })
   rmSync(join(root, 'apps/scratch/package.json'))
   put('apps/product/source.ts', 'staged Product change')
   git('add', 'apps/product/source.ts')
   assert.deepEqual(select(), { narrow: false, reason: 'dirty or untracked working tree' })
   git('commit', '-qm', 'staged Product change')
   git('switch', '-q', originalBranch)
+  git('update-index', '--skip-worktree', 'apps/product/source.ts')
+  put('apps/product/source.ts', 'hidden edit')
+  assert.deepEqual(select(), { narrow: false, reason: 'hidden index modification' })
+  git('update-index', '--no-skip-worktree', 'apps/product/source.ts')
+  git('checkout', '--', 'apps/product/source.ts')
+  git('update-index', '--assume-unchanged', 'apps/product/source.ts')
+  assert.deepEqual(select(), { narrow: false, reason: 'hidden index modification' })
+  git('update-index', '--no-assume-unchanged', 'apps/product/source.ts')
   for (const ref of ['refs/heads/main', 'refs/heads/staging', 'refs/tags/v1'])
     assert.deepEqual(select(record(ref)), {
       narrow: false,
@@ -152,6 +165,14 @@ try {
   git('config', '--unset', `url.${pushRemote}.pushInsteadOf`)
   git('config', '--unset', `url.${remote}.insteadOf`)
   git('remote', 'set-url', 'origin', remote)
+  git('config', `url.${remote} .insteadOf`, remote)
+  const rewritten = execFileSync('git', ['ls-remote', '--get-url', remote], {
+    cwd: root,
+    encoding: 'utf8',
+  })
+  assert.equal(rewritten, `${remote} \n`)
+  assert.deepEqual(select(), { narrow: false, reason: 'push URL rewrites on fetch' })
+  git('config', '--unset', `url.${remote} .insteadOf`)
   advertise('main', base)
 
   // Reuse real Git for the fixture while substituting a GitHub URL and gh response.
@@ -177,11 +198,23 @@ fi
 exec "$FIXTURE_GIT" "$@"
 `,
   )
-  writeFileSync(join(bin, 'gh'), '#!/bin/sh\nprintf "%s" "$FIXTURE_PR_JSON"\n')
+  writeFileSync(
+    join(bin, 'gh'),
+    `#!/bin/sh
+[ "$1" = api ] && [ "$2" = --hostname ] && [ "$3" = github.com ] || exit 1
+[ -z "\${GH_HOST+x}" ] && [ -z "\${GH_ENTERPRISE_TOKEN+x}" ] || exit 1
+[ "$FIXTURE_REJECT_GH" != 1 ] || exit 1
+printf "%s" "$FIXTURE_PR_JSON"
+`,
+  )
   chmodSync(join(bin, 'git'), 0o755)
   chmodSync(join(bin, 'gh'), 0o755)
   const previousPath = process.env.PATH
+  const previousGhHost = process.env.GH_HOST
+  const previousGhToken = process.env.GH_ENTERPRISE_TOKEN
   Object.assign(process.env, {
+    GH_HOST: 'ghe.example.test',
+    GH_ENTERPRISE_TOKEN: 'test-token',
     PATH: `${bin}:${previousPath}`,
     FIXTURE_GIT: realGit,
     FIXTURE_REMOTE: remote,
@@ -196,6 +229,9 @@ exec "$FIXTURE_GIT" "$@"
   assert.equal(select(update).narrow, false)
   process.env.FIXTURE_PR_JSON = JSON.stringify([pr])
   assert.deepEqual(select(update), { narrow: true })
+  process.env.FIXTURE_REJECT_GH = '1'
+  assert.equal(select(update).narrow, false)
+  delete process.env.FIXTURE_REJECT_GH
   for (const bad of [
     [],
     [{ ...pr, head: { ...pr.head, sha: base } }],
@@ -212,6 +248,10 @@ exec "$FIXTURE_GIT" "$@"
   process.env.FIXTURE_PR_JSON = JSON.stringify([pr, pr])
   assert.equal(select(update).narrow, false)
   process.env.PATH = previousPath
+  if (previousGhHost === undefined) delete process.env.GH_HOST
+  else process.env.GH_HOST = previousGhHost
+  if (previousGhToken === undefined) delete process.env.GH_ENTERPRISE_TOKEN
+  else process.env.GH_ENTERPRISE_TOKEN = previousGhToken
   delete process.env.FIXTURE_GITHUB
   delete process.env.FIXTURE_GIT
   delete process.env.FIXTURE_REMOTE

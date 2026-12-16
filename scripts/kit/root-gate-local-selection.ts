@@ -1,14 +1,7 @@
 import { execFileSync, spawnSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
-import {
-  committedPaths,
-  hasAppManifestAt,
-  hasSymlink,
-  kitUpgraded,
-  productOwnedPath,
-} from './root-gate-ci-context'
+import { committedPaths, hasSymlink, kitUpgraded, productOwnedPath } from './root-gate-ci-context'
 import { kitAppPrefixes } from './root-gate-enrollment'
+import { exceptionsFile, headProductApps } from './root-gate-local-tree'
 
 type Selection = { narrow: true } | { narrow: false; reason: string }
 type Push = { old: string; destination: string }
@@ -49,10 +42,12 @@ function pushRecords(root: string, updates: string, head: string): Push[] {
 }
 function verifiedPushUrl(root: string, remote: string): string {
   if (!/^[A-Za-z0-9._-]+$/.test(remote)) throw new Error('invalid remote name')
-  const urls = git(root, 'remote', 'get-url', '--push', '--all', remote).trim().split('\n')
+  const urls = git(root, 'remote', 'get-url', '--push', '--all', remote)
+    .replace(/\r?\n$/, '')
+    .split('\n')
   if (urls.length !== 1 || !urls[0]) throw new Error('ambiguous push URL')
   const pushUrl = urls[0]
-  if (git(root, 'ls-remote', '--get-url', pushUrl).trim() !== pushUrl)
+  if (git(root, 'ls-remote', '--get-url', pushUrl).replace(/\r?\n$/, '') !== pushUrl)
     throw new Error('push URL rewrites on fetch')
   return pushUrl
 }
@@ -104,6 +99,9 @@ function provesStagingPullRequests(
   if (!match) return false
   const repository = match[1]
   const owner = repository.split('/')[0]
+  const env = { ...process.env }
+  delete env.GH_HOST
+  delete env.GH_ENTERPRISE_TOKEN
   try {
     return records.every(({ old, destination }) => {
       if (old === zero) return false
@@ -115,6 +113,8 @@ function provesStagingPullRequests(
           'gh',
           [
             'api',
+            '--hostname',
+            'github.com',
             '--method',
             'GET',
             `repos/${repository}/pulls`,
@@ -125,7 +125,7 @@ function provesStagingPullRequests(
             '-f',
             'per_page=100',
           ],
-          { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
+          { cwd: root, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
         ),
       )
       if (!Array.isArray(prs) || prs.length !== 1) return false
@@ -144,52 +144,27 @@ function provesStagingPullRequests(
   }
 }
 function pathReason(
-  root: string,
   path: string,
   exceptions: string,
   apps: string[],
-  base: string,
   kit: Set<string>,
 ): string | undefined {
   if (path === exceptions || path === 'config/product/inheritance.json')
     return `protected Product configuration: ${path}`
-  if (
-    !productOwnedPath(
-      path,
-      kit,
-      (workspace) => apps.includes(workspace) || hasAppManifestAt(root, base, workspace),
-    )
-  )
+  if (!productOwnedPath(path, kit, (workspace) => apps.includes(workspace)))
     return `non-Product path: ${path}`
 }
-function firstPathReason(
-  root: string,
-  paths: string[],
-  exceptions: string,
-  apps: string[],
-  base: string,
-  kit: Set<string>,
-) {
+function firstPathReason(paths: string[], exceptions: string, apps: string[], kit: Set<string>) {
   for (const path of paths) {
-    const reason = pathReason(root, path, exceptions, apps, base, kit)
+    const reason = pathReason(path, exceptions, apps, kit)
     if (reason) return reason
   }
-}
-function exceptionsFile(root: string): string {
-  const zones = JSON.parse(readFileSync(join(root, 'config/kit/zero-edit-zones.json'), 'utf8'))
-  const path = zones.exceptions_file
-  if (path !== 'config/product/zero-edit-exceptions.json')
-    throw new Error('invalid exceptions file')
-  const data = JSON.parse(readFileSync(join(root, path), 'utf8'))
-  if (data.version !== 1 || !Array.isArray(data.exceptions) || data.exceptions.length)
-    throw new Error('zero-edit exceptions present or invalid')
-  return path
 }
 function checkMerge(
   root: string,
   trunk: string,
   head: string,
-  checkPaths: (base: string, paths: string[]) => string | undefined,
+  checkPaths: (paths: string[]) => string | undefined,
 ): string | undefined {
   let tree: string
   try {
@@ -201,7 +176,7 @@ function checkMerge(
   if (hasSymlink(root, tree)) return 'symlink in merge tree'
   const paths = committedPaths(root, trunk, tree)
   if (!paths.length) return 'empty merge diff'
-  return checkPaths(trunk, paths)
+  return checkPaths(paths)
 }
 function checkTrunk(
   root: string,
@@ -240,14 +215,13 @@ function comparePaths(
   const records = pushRecords(root, updates, head)
   const { pushUrl, trunks } = advertisedTrunks(root, remote)
   const kit = kitAppPrefixes(root)
-  const checkPaths = (base: string, paths: string[]) =>
-    firstPathReason(root, paths, exceptions, apps, base, kit)
+  const checkPaths = (paths: string[]) => firstPathReason(paths, exceptions, apps, kit)
   const check = (base: string): string | undefined => {
     if (hasSymlink(root, base) || hasSymlink(root, head)) return 'symlink in comparison tree'
     if (kitUpgraded(root, base, head)) return 'Kit upgrade in comparison tree'
     const committed = committedPaths(root, base, head)
     if (!committed.length) return 'empty committed push diff'
-    return checkPaths(base, committed)
+    return checkPaths(committed)
   }
   const [main, staging] = trunks
   const mainReason = checkTrunk(root, main, head, check)
@@ -276,17 +250,29 @@ export function localCoverageSelection(
     if (!apps.length) return { narrow: false, reason: 'no Product Apps' }
     if (git(root, 'rev-parse', '--is-shallow-repository').trim() !== 'false')
       return { narrow: false, reason: 'shallow repository' }
+    if (
+      git(root, 'ls-files', '-v', '-z')
+        .split('\0')
+        .some((entry) => /^[Sa-z]/.test(entry))
+    )
+      return { narrow: false, reason: 'hidden index modification' }
     if (git(root, 'status', '--porcelain=v1', '-z', '--untracked-files=all'))
       return { narrow: false, reason: 'dirty or untracked working tree' }
-    const exceptions = exceptionsFile(root)
     const head = commit(root, 'HEAD')
+    const committedApps = headProductApps(root, head)
+    if (
+      apps.length !== committedApps.length ||
+      [...apps].sort().some((app, index) => app !== committedApps[index])
+    )
+      return { narrow: false, reason: 'Product Apps differ from HEAD' }
+    const exceptions = exceptionsFile(root, head)
     if (
       git(root, 'ls-files', '--stage', '-z')
         .split('\0')
         .some((entry) => entry.startsWith('120000 '))
     )
       return { narrow: false, reason: 'symlink in index' }
-    const reason = comparePaths(root, remote, updates, apps, exceptions, head)
+    const reason = comparePaths(root, remote, updates, committedApps, exceptions, head)
     return reason ? { narrow: false, reason } : { narrow: true }
   } catch (error) {
     return {
