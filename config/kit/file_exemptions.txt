@@ -52,7 +52,7 @@ scripts/kit/test-tsconfig-orphans.ts  # 696 lines — scripts over default; spli
 scripts/kit/root-gate.ts  # 694 lines — scripts over default; split when practical
 scripts/kit/test-actions-pin.ts  # 626 lines — scripts over default; split when practical
 scripts/kit/test-lefthook-deletes.ts  # 617 lines — scripts over default; split when practical
-scripts/kit/lib/kit-apps.ts  # 592 lines — scripts over default; split when practical
+scripts/kit/lib/kit-apps.ts  # 593 lines — scripts over default; split when practical
 scripts/kit/test-hermetic-git.ts  # 601 lines — scripts over default; split when practical
 scripts/kit/merge-gate-cli.ts  # 590 lines — scripts over default; split when practical
 scripts/kit/test-stack-contract.ts  # 503 lines — scripts over default; split when practical

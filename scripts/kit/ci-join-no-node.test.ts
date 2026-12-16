@@ -853,7 +853,7 @@ function declareReplacementPartition(singleton: boolean, commit: (name: string) 
     for (const lines of [
       ['apps/example-web 2'],
       [`${productApp} 1`],
-      [`${productApp} 7`],
+      [`${productApp} 9`],
       [`${productApp} 2 extra`],
       [`${productApp} 2`, 'apps/example-web 2'],
     ]) {
@@ -865,7 +865,7 @@ function declareReplacementPartition(singleton: boolean, commit: (name: string) 
         ),
       )
     }
-    for (const count of [2, 4, 5, 6]) {
+    for (const count of [2, 4, 5, 6, 8]) {
       write(partitions, `${productApp} ${count}\n`)
       const vars = { GITHUB_SHA: commit(`Product partitions into ${count}`) }
       const result = runRoot(vars, '--coverage-parts-plan')

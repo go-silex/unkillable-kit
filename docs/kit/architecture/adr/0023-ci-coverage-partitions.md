@@ -3,7 +3,7 @@ title: 'ADR-0023 — CI coverage partitions for heavy Apps'
 status: proposed
 normative: false
 date: 2026-11-14
-amended: 2026-12-12
+amended: 2026-12-16
 axial: false
 related:
   - docs/kit/architecture/adr/0001-primary-axis-packages-compose-apps.md
@@ -19,6 +19,7 @@ supersedes_notes: >
   2026-12-11: Packed unpartitioned Product Apps with Kit workspaces and made partition selection optional, with isolated hosted self-proof.
   2026-12-11: Allow five or six parts for a Product App and spell out the Product PR job budget (go-silex/unkillable-kit#633).
   2026-12-12: A part warns when it ends less than 25 % under its job timeout; the warning changes no outcome (go-silex/unkillable-kit#684).
+  2026-12-16: Allow seven or eight parts for a Product App, cap the warning's advice at the accepted count and separate total from peak runnable jobs (go-silex/unkillable-kit#831).
 summary: 'CI coverage partitions for heavy Apps; full floors apply at merge'
 ---
 
@@ -37,11 +38,11 @@ Hosted runs vary with the VM and the queue, and the cause of slow legs is not id
 
 ### D1 — Partition declarations
 
-A partition declaration `apps/<name> <N>` asks CI to run that App's coverage as `N` parts, with `N` from 2 to 6.
+A partition declaration `apps/<name> <N>` asks CI to run that App's coverage as `N` parts, with `N` from 2 to 8.
 Kit declarations live in the `COVERAGE_PARTITIONS` array of `scripts/kit/test-coverage.ts`.
 Product declarations live in the Product-owned `config/product/coverage-partitions.txt`: one declaration per line, `#` comments allowed.
 The coverage runner validates them whenever it resolves the discovered Coverage bar, including in local `validate:full`.
-A malformed line, a workspace outside `apps/*`, a count outside 2 to 6, a duplicate (also across Kit and Product), a workspace outside the discovered Coverage bar or a Product line that names a Kit App fails.
+A malformed line, a workspace outside `apps/*`, a count outside 2 to 8, a duplicate (also across Kit and Product), a workspace outside the discovered Coverage bar or a Product line that names a Kit App fails.
 
 A Product declaration names a Product App only, as [ADR-0024](./0024-root-single-quality-gate.md) D2 defines it: a pull request that [ADR-0024](./0024-root-single-quality-gate.md) D4 narrows omits Kit-owned workspaces from coverage, so a Product file must not change a Kit workspace's tier or partitions.
 A line of `config/product/coverage-partitions.txt` that meets every other condition above is refused when it names a Kit App.
@@ -88,6 +89,7 @@ A successful part writes one blob and the exclusive-create manifest `part-<index
 The manifest holds `version`, `kind`, `workspace`, `index`, `count`, the CI identity, `vitestVersion`, `blobSha256`, `exitCode` and `complete`.
 A failed part writes no manifest and uploads nothing.
 A part that ends past 75 % of its job timeout also emits one warning annotation asking for a higher count or recalibrated weights; it changes no exit status, RAW evidence or merge.
+The count it suggests never exceeds 8 or the discovered test files. At that ceiling it asks instead for recalibrated weights or faster, shorter or split slow test files, without removing tests or weakening isolation; a part refused for declaring more parts than files gives no repair advice and refers to the discovery error.
 
 This RAW evidence never authorizes and never enters the receipts directory.
 It is uploaded as `coverage-raw-<run>-<attempt>-<workspace__>-<index>-of-<count>`, which the join's `root-coverage-<run>-<attempt>-*` receipt pattern cannot match, and is retained for one day.
@@ -190,15 +192,27 @@ Fixture evidence in `scripts/kit/test-coverage-order.ts`, `scripts/kit/root-gate
   job per ordinary coverage group, `N + 1` per selected declaration, and 0 or 4 Tooling
   jobs. Add the separate Product CI, Secret scan and PR Title jobs (one each with the
   standard Product workflow). With the entire bar in three ordinary groups and two
-  partitioned Apps, one at six parts and the other at three, an ordinary PR without
-  Tooling counts `3 + 3 + (6 + 1) + (3 + 1) + 0 + 3 = 20` jobs (19 at five parts).
+  partitioned Apps, one at `N` parts and the other at three, an ordinary PR without
+  Tooling counts `3 + 3 + (N + 1) + (3 + 1) + 0 + 3` **total jobs**: 19, 20, 21 and 22
+  at five, six, seven and eight parts.
+  Not all of them are runnable at once: the plan runs first, each merge waits for its
+  own parts and the join waits for every producer. After the plan, at most Core, the
+  ordinary groups, every part and the three separate jobs are runnable together, the
+  **peak runnable jobs** `1 + 3 + N + 3 + 3`: 15, 16, 17 and 18 at five to eight parts.
   That fits the [GitHub Free limit](https://docs.github.com/en/actions/reference/limits#job-concurrency-limits-for-github-hosted-runners)
   of 20 concurrent standard jobs; the limit is shared across the organization and varies
-  by plan. Selecting all four Tooling jobs, as on a Kit inheritance PR, brings the same
-  six-part graph to 24 jobs. The Product planner reports its Root count without
-  rejecting the PR: DAG dependencies limit how many jobs are runnable at once, and
+  by plan. Selecting all four Tooling jobs, as on a Kit inheritance PR, adds four to
+  both: at eight parts 26 total and 22 peak runnable jobs, so up to two runnable jobs
+  can queue. The Product planner reports its Root total without rejecting the PR;
   runnable jobs above available capacity queue. Queue time counts toward the 300-second
   budget. Recount for a different Coverage bar or additional Product workflows.
+- **Seven and eight parts:** each part above six adds one job to the total and to the
+  peak runnable jobs; the App keeps one merge. Each added part repeats checkout, setup,
+  frozen install and RAW upload around a smaller shard, so it adds capacity against the
+  five-minute part timeout, not a guaranteed shorter DAG, and fixed per-job costs stay
+  a separate concern (go-silex/unkillable-kit#223). A Product adopts such a count only
+  with its own native equality and hosted run proofs below; the Kit changes no Product
+  declaration.
 - **Minutes:** [GitHub bills](https://docs.github.com/en/billing/concepts/product-billing/github-actions) no compute for standard GitHub-hosted runners in public repositories, so in the public Kit the extra jobs cost queue time and concurrency, not billed minutes.
   In a private repository each extra job draws its runtime, rounded up per job to a whole minute, from the plan's included Actions usage.
   A private Product pays for the parts and merges of any declared Kit workspaces it selects on full coverage events, as well as for its own declarations. Light Product pushes do not execute coverage partitions.

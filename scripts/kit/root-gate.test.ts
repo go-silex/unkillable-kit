@@ -26,7 +26,8 @@ import { resolveTreeIdentity } from './resolve-tree-identity.ts'
 import { weightsFromBlobs } from './root-gate-coverage-measure.ts'
 import { DEFAULT_WEIGHT, weightedParts } from './root-gate-coverage-weights.ts'
 import { joinShards } from './root-gate-join'
-import { partMarginWarning, stageParts } from './root-gate-parts'
+import { partMarginWarning } from './root-gate-part-margin'
+import { stageParts } from './root-gate-parts'
 import { gateEnv, gateFlags, recipeTasks, rootGateLaunch } from './root-gate-recipe'
 import {
   joinTooling,
@@ -2409,8 +2410,54 @@ function partTimeoutMargin() {
   assert.equal(warn(225_999), undefined)
   assert.equal(
     warn(226_000),
-    "::warning title=Coverage part timeout margin::apps/example-api coverage part 2/3 ran 226 s since the part job's first step, over the 225 s threshold (75 %25 of its 5-minute timeout). Raise the declared count in config/product/coverage-partitions.txt (up to 6) or recalibrate config/product/coverage-file-weights.json.",
+    "::warning title=Coverage part timeout margin::apps/example-api coverage part 2/3 ran 226 s since the part job's first step, over the 225 s threshold (75 %25 of its 5-minute timeout). Raise the declared count in config/product/coverage-partitions.txt (up to 8) or recalibrate config/product/coverage-file-weights.json.",
   )
+  // The advice never asks for a count the declaration or the discovered files cannot accept.
+  const advise = (count: number, files?: number) =>
+    partMarginWarning(
+      { COVERAGE_PART_STARTED_AT: `${start}`, COVERAGE_PART_TIMEOUT_MINUTES: '5' },
+      start * 1000 + 226_000,
+      'apps/example-api',
+      1,
+      count,
+      files,
+    ) ?? ''
+  const atCeiling =
+    /already reaches (.+): recalibrate config\/product\/coverage-file-weights\.json, or shorten or split the slowest test files and their setup without removing tests or weakening isolation\.$/
+  for (const [count, files, ceiling] of [
+    [6, 20, 8],
+    [7, 20, 8],
+    [7, undefined, 8],
+    [4, 6, 6],
+  ] as const) {
+    assert.match(advise(count, files), new RegExp(`\\(up to ${ceiling}\\) or recalibrate`))
+    assert.doesNotMatch(advise(count, files), atCeiling)
+  }
+  for (const [count, files, reached] of [
+    [8, 20, 'the maximum of 8'],
+    [8, 8, 'the maximum of 8'],
+    [8, undefined, 'the maximum of 8'],
+    [4, 4, 'one part per discovered test file (4)'],
+  ] as const) {
+    assert.equal(advise(count, files).match(atCeiling)?.[1], reached, `${count}/${files}`)
+    assert.doesNotMatch(advise(count, files), /Raise the declared count/)
+  }
+  // A part refused for declaring more parts than files gets no repair advice, only the refusal.
+  for (const [count, files] of [
+    [7, 6],
+    [8, 2],
+    [8, 1],
+    [2, 1],
+    [2, 0],
+  ] as const) {
+    assert.match(
+      advise(count, files),
+      new RegExp(
+        `Coverage refused this declaration for its discovered test files \\(${files}\\): see the discovery error\\.$`,
+      ),
+    )
+    assert.doesNotMatch(advise(count, files), /Raise|Lower|remove|at most|already reaches/)
+  }
   // The threshold follows the timeout the job runs under.
   assert.equal(warn(270_000, undefined, '6'), undefined)
   assert.match(
@@ -2465,18 +2512,18 @@ function partialRerunRaw() {
     runnerHash: 'e'.repeat(64),
   })
   const name = (attempt: string, index: number) =>
-    `coverage-raw-4242-${attempt}-apps__example-api-${index}-of-6`
+    `coverage-raw-4242-${attempt}-apps__example-api-${index}-of-8`
   // Writes one part's blob and manifest; extra fields replace the manifest's.
   function part(dir: string, attempt: string, index: number, extra = {}) {
     mkdirSync(dir, { recursive: true })
-    const blob = join(dir, `blob-${index}-6.json`)
+    const blob = join(dir, `blob-${index}-8.json`)
     writeFileSync(blob, JSON.stringify({ part: index }))
     const manifest = {
       version: 1,
       kind: 'coverage-part',
       workspace,
       index,
-      count: 6,
+      count: 8,
       ...identity(attempt),
       vitestVersion,
       blobSha256: createHash('sha256').update(readFileSync(blob)).digest('hex'),
@@ -2484,10 +2531,10 @@ function partialRerunRaw() {
       complete: true,
       ...extra,
     }
-    writeFileSync(join(dir, `part-${index}-6.json`), JSON.stringify(manifest))
+    writeFileSync(join(dir, `part-${index}-8.json`), JSON.stringify(manifest))
   }
   const stage = (raw: string, attempt: string) =>
-    stageParts(root, workspace, 6, raw, identity(attempt), mkdtempSync(join(base, 'stage-')))
+    stageParts(root, workspace, 8, raw, identity(attempt), mkdtempSync(join(base, 'stage-')))
   const hint =
     /Attempt 2 accepts only its own evidence, never an earlier attempt's, so a rerun of only the failed jobs cannot pass: if it was one, use "Re-run all jobs" on the same SHA/
   function refused(raw: string, attempt: string, refusal: RegExp, partial: boolean, label: string) {
@@ -2503,8 +2550,8 @@ function partialRerunRaw() {
     )
   }
   try {
-    // The reported case: five parts passed on attempt 1, attempt 2 re-ran part 4 alone, and its
-    // single artifact downloads flat.
+    // The reported case: the other parts passed on attempt 1, attempt 2 re-ran part 4 alone, and
+    // its single artifact downloads flat. The maximum count of eight parts exercises every index.
     const flat = join(base, 'flat')
     part(flat, '2', 4)
     const mismatch = /^raw artifact inventory mismatch/
@@ -2516,8 +2563,8 @@ function partialRerunRaw() {
     refused(two, '1', mismatch, false, 'a missing part on a first attempt')
     // A complete later attempt merges; an earlier attempt's or an extra part stays refused.
     const full = join(base, 'full')
-    for (let index = 1; index <= 6; index++) part(join(full, name('2', index)), '2', index)
-    assert.equal(stage(full, '2').length, 6, 'complete later attempt')
+    for (let index = 1; index <= 8; index++) part(join(full, name('2', index)), '2', index)
+    assert.equal(stage(full, '2').length, 8, 'complete later attempt')
     part(join(full, name('1', 3)), '1', 3)
     refused(full, '2', mismatch, false, 'earlier attempt beside a complete one')
     rmSync(join(full, name('1', 3)), { recursive: true })
