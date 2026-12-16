@@ -55,11 +55,11 @@ Record runner, cache and exit status. Distinguish cold task/transform caches fro
 
 See the [shared Vitest worker policy](../testing.md) for CI defaults and Product adoption.
 
-The Bun coverage plan checks inheritance and zero-edit with full Git history before install or
-matrix expansion. All producers depend on it; coverage uses Node. Final `ci` requires plan
-success and relevant receipts. Product CI and Secret scan remain independent and blocking.
+Before install, the Bun plan checks inheritance and zero-edit against full Git history.
+All producers depend on it; coverage uses Node. Final `ci` requires the plan and receipts.
+Product CI and Secret scan remain independent and blocking.
 
-`test:dogfood-zero-edit` exercises canonical Product Dependabot configuration and Bun inheritance preflight. Ownership fixtures reject protected Product manifest edits and noncanonical/disabled configurations; dependency-admission fixtures check immutable Product identity, protected manifests and whole-lock supply-chain policy. These fixtures do not prove hosted Bun updater diffs, App-only shared-lock regeneration or runner savings.
+`test:dogfood-zero-edit` exercises Product Dependabot configuration and Bun inheritance preflight. Ownership fixtures reject protected manifest edits and noncanonical/disabled configs; dependency-admission checks immutable Product identity, protected manifests and whole-lock supply-chain policy. These fixtures do not prove hosted Bun updater diffs, App-only shared-lock regeneration or runner savings.
 
 Root alone owns lint, typecheck, Knip, license, file-length, folder-size, import boundaries and
 coverage. Core runs on one VM and checks Product App discovery and enrollment; the
@@ -68,10 +68,11 @@ coverage. Core runs on one VM and checks Product App discovery and enrollment; t
 `--coverage-plan` and `--coverage-parts-plan` validate the full bar, then cover the selection.
 Only PRs narrowed by ADR-0024 D4 omit Kit workspaces; Product workspaces always run.
 Kit pushes, dispatch and ordinary local runs keep the full bar; Product push plans validate without running.
-Local Product pre-push checks the full bar; only Product Apps may run, at full floors.
-Requires clean tree, stable Git config and verified non-fork GitHub target, updates and diffs.
+Local Product pre-push validates the full bar; only Product Apps may run, at full floors.
+Linux `/proc` verifies Git's in-flight destination; non-Linux or outside a hook: full coverage.
+Requires clean tree, non-fork GitHub target and verified updates and diffs.
 Staging-only needs a proven PR. Trunk pushes, symlinks, replace refs, exceptions, empty diffs
-and uncertainty keep full coverage. Actions keeps the full bar. Other tasks run. Not a CI receipt.
+and uncertainty keep full coverage. Actions: full bar; other tasks run. No CI receipt.
 
 Unpartitioned Kit workspaces and Product Apps share ~90 s coverage groups; unmeasured
 Product Apps default to 30 s. Each runs native Vitest sequentially with its isolation, floors and

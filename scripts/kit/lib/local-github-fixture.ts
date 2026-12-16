@@ -11,14 +11,14 @@ export function localGitHubFixture(bin: string, remote: string): NodeJS.ProcessE
 prefix=
 if [ "$1" = --no-replace-objects ]; then prefix=--no-replace-objects; shift; fi
 if [ "$FIXTURE_GITHUB" = 1 ] && [ "$1" = remote ] && [ "$2" = get-url ]; then
-  echo https://github.com/fixture/product.git
+  echo "\${FIXTURE_URL:-https://github.com/fixture/product.git}"
   exit
 fi
-if [ "$FIXTURE_GITHUB" = 1 ] && [ "$1" = ls-remote ] && [ "$2" = --get-url ] && [ "$3" = https://github.com/fixture/product.git ]; then
+if [ "$FIXTURE_GITHUB" = 1 ] && [ "$1" = ls-remote ] && [ "$2" = --get-url ] && [ "$3" = "\${FIXTURE_URL:-https://github.com/fixture/product.git}" ]; then
   echo "$3"
   exit
 fi
-if [ "$FIXTURE_GITHUB" = 1 ] && [ "$1" = ls-remote ] && [ "$3" = https://github.com/fixture/product.git ]; then
+if [ "$FIXTURE_GITHUB" = 1 ] && [ "$1" = ls-remote ] && [ "$3" = "\${FIXTURE_URL:-https://github.com/fixture/product.git}" ]; then
   shift 3
   exec "$FIXTURE_GIT" \${prefix:+"$prefix"} ls-remote --heads "$FIXTURE_REMOTE" "$@"
 fi

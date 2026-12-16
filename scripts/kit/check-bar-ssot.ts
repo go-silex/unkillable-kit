@@ -135,7 +135,7 @@ import {
 const gateCli = ['--no-env-file', '--config=config/kit/bunfig.gates.toml', '--no-install']
 let pushUpdates = ''; function runLane(bun, lane, fd = output, affinity = null) {
   const remote = process.argv[2] ?? ''
-  const local = lane === 'validate:full' && process.env.GITHUB_ACTIONS !== 'true' && process.env.KIT_LOCAL_PUSH_DEST_CLEAN === '1' && /^[A-Za-z0-9._-]+$/.test(remote) && Buffer.byteLength(remote, 'utf8') <= 256 && Buffer.byteLength(pushUpdates, 'utf8') <= 1024 && pushUpdates.split('\\n').filter(Boolean).length <= 1
+  const local = lane === 'validate:full' && process.env.GITHUB_ACTIONS !== 'true' && /^[A-Za-z0-9._-]+$/.test(remote) && Buffer.byteLength(remote, 'utf8') <= 256 && Buffer.byteLength(pushUpdates, 'utf8') <= 1024 && pushUpdates.split('\\n').filter(Boolean).length <= 1
     ? ['--', '--local-pre-push', remote, Buffer.from(pushUpdates).toString('base64')]
     : []
   const argv = [...(affinity?.prefix ?? []), bun, 'run', lane, ...local]

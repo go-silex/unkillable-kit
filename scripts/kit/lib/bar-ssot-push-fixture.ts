@@ -13,8 +13,6 @@ const env = process.env
 const argv = process.argv.slice(2)
 const script = argv[3]
 if (script === 'scripts/kit/pre-push-validate.ts' || script === 'scripts/kit/deny-upstream-push.ts') {
-  if (script === 'scripts/kit/pre-push-validate.ts' && env.FIXTURE_DEST_CLEAN !== undefined)
-    assert.equal(env.KIT_LOCAL_PUSH_DEST_CLEAN, env.FIXTURE_DEST_CLEAN)
   const child = Bun.spawn([env.REAL_BUN, ...argv], { stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' })
   process.exit(await child.exited)
 }
@@ -23,7 +21,6 @@ const selecting = env.FIXTURE_SELECT ?? '0'
 const mark = (name) => writeFileSync(join(env.MEET, name), '')
 const marked = (name) => existsSync(join(env.MEET, name))
 if (argv[0] === 'run') {
-  assert.equal(env.KIT_LOCAL_PUSH_DEST_CLEAN, undefined, 'destination proof leaked into lane environment')
   const name = argv[1].slice('validate:'.length)
   assert.ok(name === 'full' || name === 'tooling', argv.join(' '))
   const head = Bun.spawnSync(['git', 'rev-parse', 'HEAD']).stdout.toString().trimEnd()
@@ -71,7 +68,6 @@ if (argv[0] === '-e') {
 }
 assert.deepEqual(argv, ['--no-env-file', '--config=config/kit/bunfig.gates.toml', '--no-install',
   'scripts/kit/select-tooling.ts', '--pre-push', 'origin'])
-if (env.FIXTURE_DEST_CLEAN !== undefined) assert.equal(env.KIT_LOCAL_PUSH_DEST_CLEAN, env.FIXTURE_DEST_CLEAN)
 const head = Bun.spawnSync(['git', 'rev-parse', 'HEAD']).stdout.toString().trimEnd()
 const refs = env.FIXTURE_REFS ? Array.from({length: Number(env.FIXTURE_REFS)}, (_, i) => 'bulk-' + i) : [env.FIXTURE_REF]
 assert.equal(await Bun.stdin.text(), refs.map(ref => 'refs/heads/main ' + head + ' refs/heads/' + ref + ' ' + '0'.repeat(40)).join('\n') + '\n')
@@ -149,8 +145,7 @@ export function checkDirectPushHooks({
           ...env,
           FIXTURE_REF: 'temp-output',
           FIXTURE_PROCESSORS: processors,
-          KIT_LOCAL_PUSH_DEST_CLEAN: '0',
-          FIXTURE_NO_LOCAL: '1',
+          FIXTURE_NO_LOCAL: '0',
         },
         stdin: `refs/heads/main ${head} refs/heads/temp-output ${'0'.repeat(40)}\n`,
       },
@@ -213,19 +208,16 @@ export function checkDestinationProof({
     const result = run('git', ['remote', 'set-url', 'origin', url], { cwd: probe, env })
     assert.equal(result.code, 0, result.stderr)
   }
-  const check = (remote: string, clean: boolean, override: NodeJS.ProcessEnv = {}) => {
+  const check = (remote: string, direct: boolean, trace = false) => {
     rmSync(meet, { recursive: true, force: true })
     mkdirSync(meet)
     writeFileSync(join(meet, 'scanned'), '')
     if (remote !== 'origin') writeFileSync(join(meet, 'selected'), '')
-    const result = run('bash', [wrapper, remote], {
+    const result = run('bash', [...(trace ? ['-x'] : []), wrapper, remote], {
       cwd: probe,
       env: {
         ...env,
-        ...override,
-        KIT_LOCAL_PUSH_DEST_CLEAN: '1',
-        FIXTURE_DEST_CLEAN: clean ? '1' : '0',
-        FIXTURE_NO_LOCAL: clean ? '0' : '1',
+        FIXTURE_NO_LOCAL: direct ? '1' : '0',
         FIXTURE_REF: 'proof',
         FIXTURE_PROCESSORS: '7',
       },
@@ -235,17 +227,9 @@ export function checkDestinationProof({
     assert.ok(!`${result.stdout}${result.stderr}`.includes('user:secret'))
     assert.ok(existsSync(join(meet, 'full.ended')) && existsSync(join(meet, 'tooling.ended')))
   }
-  check('origin', true)
-  check('origin', false, {
-    GIT_CONFIG_PARAMETERS: "'remote.origin.pushurl'='https://github.com/fork/product.git'",
-  })
-  check('origin', false, {
-    GIT_CONFIG_COUNT: '1',
-    GIT_CONFIG_KEY_0: 'remote.origin.pushurl',
-    GIT_CONFIG_VALUE_0: 'https://github.com/fork/product.git',
-  })
-  check(secretUrl, false)
-  config(secretUrl)
   check('origin', false)
+  check(secretUrl, true)
+  config(secretUrl)
+  check('origin', false, true)
   config(pushUrl)
 }

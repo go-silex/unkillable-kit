@@ -404,11 +404,6 @@ function matrix() {
   )
   mutateHook('local coverage receives push updates', 'pushUpdates = updates', "pushUpdates = ''")
   mutateHook('local coverage receives the remote', "process.argv[2] ?? ''", "'origin'")
-  mutateHook(
-    'local coverage requires destination proof',
-    "process.env.KIT_LOCAL_PUSH_DEST_CLEAN === '1'",
-    'true',
-  )
   mutateHook('local coverage flag cannot be dropped', "'--local-pre-push'", "'--plan'")
   mutateHook('shared launcher resolves without running lanes', spawnLane, 'Promise.resolve(0)')
   mutateHook(

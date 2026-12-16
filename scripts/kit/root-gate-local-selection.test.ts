@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { localGitHubFixture } from './lib/local-github-fixture'
+import { testInFlightGitDestination } from './lib/local-process-fixture'
 import { localCoverageSelection } from './root-gate-local-selection'
 
 const temp = mkdtempSync(join(tmpdir(), 'local-selection-'))
@@ -31,8 +32,15 @@ const head = () => git('rev-parse', 'HEAD')
 const record = (destination = 'refs/heads/feature', local = head(), old = zeros) =>
   `refs/heads/feature ${local} ${destination} ${old}`
 const github = 'https://github.com/fixture/product.git'
-const select = (updates = record(), apps = ['apps/product']) =>
-  localCoverageSelection(root, 'origin', updates, apps)
+const select = (updates = record(), apps = ['apps/product'], destination?: string | null) =>
+  localCoverageSelection(root, 'origin', updates, apps, () =>
+    destination === undefined
+      ? execFileSync('git', ['remote', 'get-url', '--push', 'origin'], {
+          cwd: root,
+          encoding: 'utf8',
+        }).replace(/\n$/, '')
+      : destination,
+  )
 try {
   git('init', '-q')
   git('init', '-q', '--bare', remote)
@@ -78,6 +86,12 @@ try {
   rmSync(join(root, 'packages/core/untracked.ts'))
   rmSync(join(root, 'apps/product/untracked.ts'))
   assert.deepEqual(select(), { narrow: true })
+  assert.equal(select(undefined, undefined, null).narrow, false)
+  assert.equal(select(undefined, undefined, 'https://github.com/fork/product.git').narrow, false)
+  testInFlightGitDestination(root, remote, temp)
+  process.env.FIXTURE_URL = 'git@github.com:fixture/product.git'
+  assert.deepEqual(select(), { narrow: true })
+  delete process.env.FIXTURE_URL
   const validRepo = process.env.FIXTURE_REPO_JSON!
   process.env.FIXTURE_REPO_JSON = JSON.stringify({ ...JSON.parse(validRepo), fork: true })
   assert.deepEqual(select(), {

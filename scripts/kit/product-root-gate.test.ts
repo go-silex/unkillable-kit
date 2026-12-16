@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { type SpawnSyncReturns, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
+  chmodSync,
   copyFileSync,
   cpSync,
   existsSync,
@@ -647,7 +648,7 @@ const localRoot = mkdtempSync(join(tmpdir(), 'product-local-gate-'))
 const localRemote = mkdtempSync(join(tmpdir(), 'product-local-remote-'))
 const localBin = mkdtempSync(join(tmpdir(), 'product-local-bin-'))
 try {
-  const { workspace, source, put, json, commit, bun, gate, git, env } = setup(localRoot)
+  const { workspace, source, put, json, commit, bun, git, env } = setup(localRoot)
   delete env.GITHUB_ACTIONS
   git('init', '-q', '--bare', localRemote)
   git('remote', 'add', 'origin', localRemote)
@@ -679,15 +680,36 @@ test('value', () => expect(value).toBe(1))
   git('--git-dir', localRemote, 'update-ref', 'refs/heads/main', baseline)
   git('update-ref', 'refs/remotes/origin/main', baseline)
   put(`${app}/src/extra.txt`, 'Product change\n')
-  const feature = commit('Product feature')
-  const updates = `refs/heads/feat-x ${feature} refs/heads/feat-x ${'0'.repeat(40)}`
-  const result = checked(
-    gate('--local-pre-push', 'origin', Buffer.from(updates).toString('base64')),
-  )
-  assert.match(result, /local pre-push coverage: Product workspaces only/)
-  assert.match(result, /root-gate: running typecheck/)
-  assert.match(result, /coverage: product-fixture \(apps\/product-fixture\)/)
-  assert.doesNotMatch(result, /coverage: example-api \(apps\/example-api\)/)
+  commit('Product feature')
+  if (process.platform === 'linux') {
+    const sshUrl = 'git@github.com:fixture/product.git'
+    env.FIXTURE_URL = sshUrl
+    const ssh = join(localBin, 'ssh-fixture')
+    writeFileSync(
+      ssh,
+      '#!/bin/sh\n[ "$1" = -G ] && exit 0\nexec git-receive-pack "$FIXTURE_REMOTE"\n',
+    )
+    chmodSync(ssh, 0o755)
+    env.GIT_SSH_COMMAND = ssh
+    git('remote', 'set-url', 'origin', sshUrl)
+    const hook = join(localRoot, '.git/hooks/pre-push')
+    writeFileSync(
+      hook,
+      `#!/bin/sh\nupdates=$(base64 -w0)\n${JSON.stringify(process.execPath)} run validate:full -- --local-pre-push "$1" "$updates"\nresult=$?\nexit "$result"\n`,
+    )
+    chmodSync(hook, 0o755)
+    const pushed = spawnSync('git', ['push', 'origin', 'HEAD:refs/heads/feat-x'], {
+      cwd: localRoot,
+      env,
+      encoding: 'utf8',
+    })
+    assert.equal(pushed.status, 0, `${pushed.stdout}\n${pushed.stderr}`)
+    const result = `${pushed.stdout}\n${pushed.stderr}`
+    assert.match(result, /local pre-push coverage: Product workspaces only/)
+    assert.match(result, /root-gate: running typecheck/)
+    assert.match(result, /coverage: product-fixture \(apps\/product-fixture\)/)
+    assert.doesNotMatch(result, /coverage: example-api \(apps\/example-api\)/)
+  }
 } finally {
   rmSync(localRoot, { recursive: true, force: true })
   rmSync(localRemote, { recursive: true, force: true })

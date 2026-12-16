@@ -34,17 +34,14 @@ type LaneAffinity = { prefix: string[]; processors: number }
 let pushUpdates = ''
 
 function laneEnv(affinity: LaneAffinity | null) {
-  const env = { ...process.env }
-  delete env.KIT_LOCAL_PUSH_DEST_CLEAN
   const requested = process.env.VITEST_MAX_WORKERS
-  if (!(affinity && requested)) return env
+  if (!(affinity && requested)) return
   // Vitest applies this override after resolving its affinity-aware default. Keep a
   // smaller override, but if needed reserve a CPU for the runner as the default does.
   const ceiling = affinity.processors - 1
   if (Number.parseInt(requested, 0) > ceiling) {
-    env.VITEST_MAX_WORKERS = String(ceiling)
+    return { ...process.env, VITEST_MAX_WORKERS: String(ceiling) }
   }
-  return env
 }
 
 function runLane(
@@ -57,7 +54,6 @@ function runLane(
   const local =
     lane === 'validate:full' &&
     process.env.GITHUB_ACTIONS !== 'true' &&
-    process.env.KIT_LOCAL_PUSH_DEST_CLEAN === '1' &&
     /^[A-Za-z0-9._-]+$/.test(remote) &&
     Buffer.byteLength(remote, 'utf8') <= 256 &&
     Buffer.byteLength(pushUpdates, 'utf8') <= 1024 &&

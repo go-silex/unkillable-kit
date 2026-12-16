@@ -2,6 +2,7 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { committedPaths, hasSymlink, kitUpgraded, productOwnedPath } from './root-gate-ci-context'
 import { kitAppPrefixes } from './root-gate-enrollment'
 import { githubApi, verifiedRepository } from './root-gate-local-github'
+import { readGitPrePushDestination, verifiedPushUrl } from './root-gate-local-process'
 import { exceptionsFile, headProductApps } from './root-gate-local-tree'
 
 type Selection = { narrow: true } | { narrow: false; reason: string }
@@ -44,23 +45,12 @@ function pushRecords(root: string, updates: string, head: string): Push[] {
     return { old, destination: remoteRef }
   })
 }
-function verifiedPushUrl(root: string, remote: string): string {
-  if (!/^[A-Za-z0-9._-]+$/.test(remote)) throw new Error('invalid remote name')
-  const urls = git(root, 'remote', 'get-url', '--push', '--all', remote)
-    .replace(/\n$/, '')
-    .split('\n')
-  if (urls.length !== 1 || !urls[0] || /[\r\n\0]/.test(urls[0]))
-    throw new Error('ambiguous push URL')
-  const pushUrl = urls[0]
-  const lookup = git(root, 'ls-remote', '--get-url', pushUrl).replace(/\n$/, '')
-  if (/[\r\n\0]/.test(lookup) || lookup !== pushUrl) throw new Error('push URL rewrites on fetch')
-  return pushUrl
-}
 function advertisedTrunks(
   root: string,
   remote: string,
+  readDestination: (remote: string) => string | null,
 ): { pushUrl: string; repository: string; trunks: string[] } {
-  const pushUrl = verifiedPushUrl(root, remote)
+  const pushUrl = verifiedPushUrl(root, remote, readDestination)
   const repository = verifiedRepository(root, pushUrl)
   let lines: string[]
   try {
@@ -212,11 +202,12 @@ function comparePaths(
   remote: string,
   updates: string,
   apps: string[],
+  readDestination: (remote: string) => string | null,
   exceptions: string,
   head: string,
 ): string | undefined {
   const records = pushRecords(root, updates, head)
-  const { pushUrl, repository, trunks } = advertisedTrunks(root, remote)
+  const { pushUrl, repository, trunks } = advertisedTrunks(root, remote, readDestination)
   const kit = kitAppPrefixes(root)
   const checkPaths = (paths: string[]) => firstPathReason(paths, exceptions, apps, kit)
   const check = (base: string): string | undefined => {
@@ -248,6 +239,7 @@ export function localCoverageSelection(
   remote: string,
   updates: string,
   apps: string[],
+  readDestination: (remote: string) => string | null = readGitPrePushDestination,
 ): Selection {
   try {
     if (git(root, 'for-each-ref', 'refs/replace/'))
@@ -277,7 +269,15 @@ export function localCoverageSelection(
         .some((entry) => entry.startsWith('120000 '))
     )
       return { narrow: false, reason: 'symlink in index' }
-    const reason = comparePaths(root, remote, updates, committedApps, exceptions, head)
+    const reason = comparePaths(
+      root,
+      remote,
+      updates,
+      committedApps,
+      readDestination,
+      exceptions,
+      head,
+    )
     return reason ? { narrow: false, reason } : { narrow: true }
   } catch (error) {
     return {
