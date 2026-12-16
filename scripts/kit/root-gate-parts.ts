@@ -20,6 +20,7 @@ import { productPartitionLocation } from './lib/kit-apps.ts'
 import { requireInventory } from './lib/root-gate-receipt.ts'
 import { commandInert } from './lib/workflow-log.ts'
 import { kitAppPrefixes } from './root-gate-enrollment'
+import { partMarginWarning } from './root-gate-part-margin'
 import { gateEnv, gateFlags } from './root-gate-recipe'
 
 const digest = (path: string) => createHash('sha256').update(readFileSync(path)).digest('hex')
@@ -57,30 +58,6 @@ export function partitionProof(workspace: string, runnerHash: string) {
   }
 }
 
-/**
- * The warning of a part that ends less than 25 % under its job timeout (go-silex/unkillable-kit#684).
- * The part job passes its first step's epoch second and the timeout it runs under; a missing or
- * malformed value, or a start after now or more than the timeout ago, cannot be this live job's,
- * so there is nothing to compare. Whole seconds; at exactly 75 % there is no warning.
- */
-export function partMarginWarning(
-  env: Record<string, string | undefined>,
-  now: number,
-  workspace: string,
-  index: number,
-  count: number,
-): string | undefined {
-  const started = env.COVERAGE_PART_STARTED_AT ?? ''
-  const timeout = env.COVERAGE_PART_TIMEOUT_MINUTES ?? ''
-  if (!(/^[1-9]\d{0,11}$/.test(started) && /^[1-9]\d{0,3}$/.test(timeout))) return undefined
-  const elapsed = Math.floor(now / 1000) - Number(started)
-  const threshold = Number(timeout) * 45 // 75 % of the timeout, in seconds
-  if (elapsed <= threshold || elapsed > Number(timeout) * 60) return undefined
-  const message = `${workspace} coverage part ${index}/${count} ran ${elapsed} s since the part job's first step, over the ${threshold} s threshold (75 % of its ${timeout}-minute timeout). Raise the declared count in config/product/coverage-partitions.txt (up to 6) or recalibrate config/product/coverage-file-weights.json.`
-  // Workflow-command data escaping keeps `%` and line breaks literal in the annotation.
-  return `::warning title=Coverage part timeout margin::${message.replaceAll('%', '%25').replaceAll('\r', '%0D').replaceAll('\n', '%0A')}`
-}
-
 /** The margin warning reports, whatever the part's outcome, and changes none of it. */
 export function runPart(
   root: string,
@@ -90,11 +67,30 @@ export function runPart(
   raw: string,
   bound: Identity,
 ) {
+  let files: number | undefined
   try {
+    files = discoverParts(root, workspace, count)
     executePart(root, workspace, index, count, raw, bound)
   } finally {
-    const warning = partMarginWarning(process.env, Date.now(), workspace, index, count)
+    const warning = partMarginWarning(process.env, Date.now(), workspace, index, count, files)
     if (warning) console.log(warning)
+  }
+}
+
+/** The discovered test file count, refusing a declaration with more parts than files. */
+function discoverParts(root: string, workspace: string, count: number): number {
+  const stage = mkdtempSync(join(tmpdir(), 'kit-coverage-list-'))
+  try {
+    const discovered = listTestFiles(join(root, workspace), stage).length
+    if (count > discovered) {
+      const location = productPartitionLocation(root, workspace)
+      fail(
+        `${location ? `${location}: ` : ''}${workspace} declares ${count} coverage parts but Vitest discovered ${discovered} test files`,
+      )
+    }
+    return discovered
+  } finally {
+    rmSync(stage, { recursive: true, force: true })
   }
 }
 
@@ -106,19 +102,6 @@ function executePart(
   raw: string,
   bound: Identity,
 ) {
-  const stage = mkdtempSync(join(tmpdir(), 'kit-coverage-list-'))
-  try {
-    const discovered = listTestFiles(join(root, workspace), stage).length
-    if (count > discovered) {
-      const location = productPartitionLocation(root, workspace)
-      fail(
-        `${location ? `${location}: ` : ''}${workspace} declares ${count} coverage parts but Vitest discovered ${discovered} test files`,
-      )
-    }
-  } finally {
-    rmSync(stage, { recursive: true, force: true })
-  }
-
   const dir = resolve(raw)
   mkdirSync(dir, { recursive: false })
   const blob = join(dir, `blob-${index}-${count}.json`)

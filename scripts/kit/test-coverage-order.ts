@@ -216,10 +216,13 @@ function run(): void {
   put(tree, orderFile, 'high apps/acme-api')
   put(tree, partitionsFile, 'apps/acme-api 3')
   check(tree, 'Product partitions only', 0, 'apps/acme-api 3', undefined, partsOnly)
+  put(tree, partitionsFile, 'apps/acme-api 8')
+  check(tree, 'Product partitions at the maximum', 0, 'apps/acme-api 8', undefined, partsOnly)
   for (const declaration of [
     'apps/acme-api',
     'apps/acme-api 1',
-    'apps/acme-api 7',
+    'apps/acme-api 9',
+    'apps/acme-api 10',
     'packages/auth 2',
     'apps/missing 2',
     'apps/example-api 2',
