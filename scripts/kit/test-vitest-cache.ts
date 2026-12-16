@@ -175,6 +175,42 @@ try {
     const next = fixture.test('dep-a')
     assert.equal(next.code, 0, next.stdout)
   })
+
+  suite.test(
+    'ciMaxWorkers uses 100% only on GitHub Actions and turbo tracks GITHUB_ACTIONS',
+    () => {
+      const workerModule = join(kitRoot, 'packages/config/vitest-workers.mts')
+      for (const [ci, actions, expected] of [
+        ['', '', 'undefined'],
+        ['true', '', 'undefined'],
+        ['true', 'false', 'undefined'],
+        ['', 'true', '100%'],
+        ['true', 'true', '100%'],
+      ] as const) {
+        const probeEnv: NodeJS.ProcessEnv = { ...env }
+        if (ci) probeEnv.CI = ci
+        if (actions) probeEnv.GITHUB_ACTIONS = actions
+        const probe = run(
+          process.execPath,
+          [
+            '--no-env-file',
+            '-e',
+            `import { ciMaxWorkers } from ${JSON.stringify(workerModule)}; console.log(String(ciMaxWorkers))`,
+          ],
+          { cwd: kitRoot, env: probeEnv },
+        )
+        assert.equal(probe.code, 0, probe.stderr || probe.stdout)
+        assert.equal(probe.stdout.trim(), expected)
+      }
+      const turbo = Bun.JSONC.parse(readFileSync(join(kitRoot, 'turbo.jsonc'), 'utf8')) as {
+        tasks?: { test?: { env?: string[] } }
+      }
+      assert.ok(
+        turbo.tasks?.test?.env?.includes('GITHUB_ACTIONS'),
+        'turbo.jsonc tasks.test.env must include GITHUB_ACTIONS',
+      )
+    },
+  )
 } finally {
   rmSync(tmp, { recursive: true, force: true })
 }
