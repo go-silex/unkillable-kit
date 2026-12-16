@@ -90,6 +90,16 @@ describe('display preference cookies', () => {
     expect(cookies.read('__Host-example-app-theme=dark; __Host-example-app-theme=dark')).toEqual({})
   })
 
+  it('keeps exact cookie names distinct despite whitespace-like characters', () => {
+    const cookies = createCookies()
+    expect(cookies.read('\u00a0__Host-example-app-theme=dark')).toEqual({})
+    expect(
+      cookies.read(
+        '__Host-example-app-theme=light; \u00a0__Host-example-app-theme=dark; \t__Host-example-app-locale=en',
+      ),
+    ).toEqual({ theme: 'light', locale: 'en' })
+  })
+
   it('rejects unsafe configuration and snapshots the supported locales', () => {
     for (const namespace of ['', 'bad;name', 'bad name', 'A', '-app', 'a'.repeat(65)]) {
       expect(() => createDisplayPreferenceCookies({ namespace, locales: ['en'] })).toThrow()
