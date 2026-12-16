@@ -3,7 +3,7 @@
   "version": "0.0.1",
   "private": true,
   "license": "MIT",
-  "description": "Typed server-side client for the unkill-forge Directory Sync HTTP API: strict response validation, typed errors and bounded retries.",
+  "description": "Typed server-side client for the unkill-forge Directory Sync HTTP API, with idempotent directory reconciliation and best-effort incremental sync.",
   "type": "module",
   "exports": {
     ".": {

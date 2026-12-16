@@ -1,7 +1,7 @@
 import { ForgeRequestError } from './errors'
 
 export const tokenPattern = /^[A-Za-z0-9._~+/-]+=*$/
-const externalTypePattern = /^[a-z0-9][a-z0-9_-]{0,31}$/
+export const externalTypePattern = /^[a-z0-9][a-z0-9_-]{0,31}$/
 const loneSurrogate = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/
 const loopbackHosts: Record<string, true> = { localhost: true, '127.0.0.1': true, '[::1]': true }
 

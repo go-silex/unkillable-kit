@@ -2,7 +2,7 @@
 
 Server-side client for the [unkill-forge](https://github.com/go-silex/unkill-forge) Directory Sync API: provision members, groups and memberships of one directory source. The HTTP contract is unkill-forge ADR-0001 § 3 (`docs/adr/0001-directory-sync-and-group-bindings.md`).
 
-The package has no Product domain. It does not reconcile a directory, choose what to push or schedule anything; the App owns that.
+The package has no Product domain. The App projects its own data into a snapshot of members and groups and decides when to sync; the package diffs and writes it.
 
 ## Create a client
 
@@ -48,6 +48,67 @@ The client throws a `TypeError` for invalid options. It sends `Authorization` on
 - Writes set the requested state. Omitting `email` clears the stored email. A replacement sends the whole set (up to 5,000 entries); `[]` clears it, and successive calls replace rather than append.
 - Each path key is percent-encoded separately. The client refuses before sending a subject or external ID that Forge would refuse (empty, too long, NUL, ill-formed Unicode, `.` or `..`) and an invalid external type.
 - Every response is validated against the documented shape with strict Zod objects. An undocumented field or value fails with a `ForgeTransportError` `invalid_response`.
+
+## Reconcile a directory
+
+```ts
+import { reconcileForgeDirectory } from '@kit/forge'
+
+const report = await reconcileForgeDirectory(forge, snapshot, {
+  dryRun: false,
+  externalTypes: ['unit'], // optional: the group types this snapshot owns
+  onError: (error, operation) => log.warn('forge sync failed', { error, operation }),
+})
+```
+
+A snapshot lists every active member and group of the source, nothing else:
+
+- `members`: `{ subject, name, email?, affiliation }`, each subject once.
+- `groups`: `{ externalType, externalId, name, kind?, affiliation, slugHint?, members }`, each key once. `members` is a flat set of snapshot subjects of the group's affiliation; the App resolves any hierarchy first. Duplicates collapse; at most 5,000 subjects.
+
+The snapshot is validated before any request: an invalid one throws a `TypeError` naming the path, never the value. The run then reads every member, group and needed member set, diffs, and sends only the writes that change something, in this order:
+
+1. Create, update or reactivate members, so that member sets can name them.
+2. Create, update (name, `kind`) or reactivate groups. `slugHint` is sent only on creation.
+3. Replace the member sets that differ. A reactivated group comes back empty.
+4. Archive active groups absent from the snapshot. With `externalTypes`, only groups of those types; every snapshot group must use one of them.
+5. Remove active members absent from the snapshot. Pending and removed members are left alone.
+
+| Report field        | Content                                                                     |
+| ------------------- | --------------------------------------------------------------------------- |
+| `planned`           | Every write of the diff, in order, as `{ change, operation }`.              |
+| `applied`           | The writes Forge accepted. Empty on a dry run.                              |
+| `members`, `groups` | Subjects and group keys by change: planned on a dry run, applied otherwise. |
+| `warnings`          | `409 last_admin_protected`: Forge kept the last active admin.               |
+| `errors`            | Every other failed write, with its `code`.                                  |
+| `counts`            | Number of planned and applied writes, warnings and errors.                  |
+
+- `dryRun: true` sends no write and returns the same `planned` a real run would send.
+- A run right after a successful one sends no write.
+- A failed write is recorded, passed to `onError`, and the run continues; the next run retries whatever still differs. A protected admin is retried on each run until the snapshot keeps them or another admin exists.
+- A failed read throws before any write: an interrupted inventory never drives archiving or removal.
+- Writes are sequential; schedule full runs from a cron, not from a request.
+
+## Incremental sync
+
+Push a single change right after the App's own mutation, and keep the periodic reconcile to repair whatever a push missed. These helpers never throw or reject: they resolve `true` when Forge accepted every write and report each failure, including invalid input, to `onError`.
+
+| Helper                                                            | Writes                                                                                                   |
+| ----------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `syncMemberChange(forge, { ...member, status })`                  | `PUT /members/:subject` with `active` or `removed`.                                                      |
+| `syncGroupChange(forge, { ...group, status })`                    | `active`: the group, then its member set (skipped if the group write fails). `archived`: the group only. |
+| `syncGroupMembers(forge, { externalType, externalId }, subjects)` | The group's whole member set.                                                                            |
+
+`runForgeSyncBestEffort(waitUntil, task, onError)` starts `task` after the current turn, hands its settled promise to `waitUntil` and reports any throw or rejection to `onError`. A handler that throws or rejects is ignored.
+
+```ts
+await saveUnit(unit) // the App's own mutation
+runForgeSyncBestEffort(
+  (promise) => ctx.waitUntil(promise),
+  () => syncGroupChange(forge, { ...projectUnit(unit), status: 'active' }, { onError }),
+  onError,
+)
+```
 
 ## Errors
 
