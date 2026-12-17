@@ -94,6 +94,23 @@ dropped. `listOtelEvents(db, { orgId, traceId })` returns the Organization's rec
 that trace, for example `kit.exception` records next to `getOtelTrace`. No schema change: the
 lookup reads `attributes_json`.
 
+## Attribute truncation
+
+`attributes_json` is capped by `maxAttributesBytes` (default 16 KiB; resource attributes, repeated
+on every row, to 2 KiB of it). When a log record's attributes do not fit, the receiver keeps, in
+order and each only if it fits with those already kept:
+
+1. the attributes Kit queries select and count log records by: `deployment.environment.name`,
+   `kit.fingerprint` and `kit.runtime` (scheduled application alerts read them), from the record
+   or, when the record lacks one, its resource. On the resource they are outside its 2 KiB share,
+   so only the row cap decides;
+2. the trace link, `trace_id` then `span_id`;
+3. `"_truncated": true`, then the smallest other attributes that still fit.
+
+The trace link never takes the room of a query attribute, so a traced `kit.exception` stays
+selected by the alert query. A query attribute larger than the cap on its own is dropped. Metric
+data points keep the smallest attributes first.
+
 ## Request limits
 
 Both formats use the same body, batch and privacy limits. An oversized received or decompressed
