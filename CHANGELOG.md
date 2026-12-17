@@ -7,9 +7,9 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 ### Production alerts
 
 - `compareReleases` compares error rates and latency for one Organization, service and environment
-  across a release change, from versioned aggregates or a server-recorded rollout. Sparse, partial,
-  mixed-version or contradictory evidence never counts as a regression or a clean result. Opt-in:
-  the existing evaluator and Worker are unchanged
+  across a release change, from versioned aggregates or a server-recorded release transition.
+  Sparse, partial, mixed-version or contradictory evidence never counts as a regression or a clean
+  result. Opt-in: the existing evaluator and Worker are unchanged
   ([release regression comparison](docs/kit/observability.md#release-regression-comparison),
   go-silex/unkillable-kit#839).
 

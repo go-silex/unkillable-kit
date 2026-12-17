@@ -11,8 +11,8 @@ export type ReleaseWindow = { start: string; end: string }
 /**
  * One aggregate bucket. `null` means the measurement was not collected, never zero.
  * `coverage` is the fraction of the bucket's telemetry that was observed (0–1).
- * `releases` lists the versions the server attributed to the bucket's invocations;
- * omit it for unversioned aggregates.
+ * `releases` lists the versions the server attributed to the bucket's invocations, empty
+ * only for a bucket without invocations; omit it for unversioned aggregates.
  */
 export type ReleaseSample = ReleaseScope &
   ReleaseWindow & {
@@ -25,10 +25,10 @@ export type ReleaseSample = ReleaseScope &
   }
 
 /**
- * A server-recorded rollout: traffic can be mixed from `startedAt` until `completedAt`,
- * after which only `release` serves until the next rollout starts.
+ * A server-recorded release transition: `from` serves until `startedAt`, traffic can be mixed
+ * until `completedAt`, then `to` serves until the next transition starts.
  */
-export type ReleaseDeployment = { release: string; startedAt: string; completedAt: string }
+export type ReleaseDeployment = { from: string; to: string; startedAt: string; completedAt: string }
 
 export type ChangeThreshold = { absolute: number; relative: number }
 
@@ -64,7 +64,8 @@ export type ReleaseComparisonInput = {
   baseline: ReleaseWindow & { release: string }
   candidate: ReleaseWindow & { release: string }
   samples: readonly ReleaseSample[]
-  /** Server-recorded rollouts for this service and environment; omit only for versioned samples. */
+  /** Server-recorded transitions covering both windows for this service and environment;
+   * omit only for versioned samples. */
   deployments?: readonly ReleaseDeployment[]
   thresholds?: RegressionThresholdsInput
 }
@@ -106,6 +107,7 @@ export type ReleaseInvalidReason =
   | 'contradictory-deployments'
   | 'window-outside-release'
   | 'non-adjacent-releases'
+  | 'release-mismatch'
 
 export type ReleaseComparison =
   | { status: 'invalid'; reason: ReleaseInvalidReason }

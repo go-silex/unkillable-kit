@@ -342,15 +342,19 @@ already trusts for one Organization, service and environment:
   zero. A failed execution need not return a 5xx and a 5xx is never added to the failures, so the
   two rates are judged independently. A bucket with no invocations has a `null` wall time.
 - **Releases:** a baseline window served only by one release and a later, non-overlapping candidate
-  window served only by another. Attribution comes from server-recorded rollouts
-  (`startedAt`/`completedAt`, adjacent in the record) or from samples the server tagged with exactly
-  one release. A window that touches a rollout, a sample that crosses a window edge or carries
-  another release, overlapping samples, samples from another scope, and inconsistent counts make the
-  result `invalid` with a typed reason. Timing alone never identifies a release.
+  window served only by another. Attribution comes from the server's record of release transitions
+  (`from`, `to`, `startedAt`, `completedAt`), in which exactly one transition, from the baseline to
+  the candidate release, lies between the windows. Alternatively, every bucket with invocations is
+  tagged with exactly one release (an empty list marks a bucket without invocations). A window that
+  touches a transition, an inconsistent transition record, a sample that crosses a window edge or
+  carries another release, overlapping samples, samples from another scope, and inconsistent counts
+  make the result `invalid` with a typed reason. Timing alone never identifies a release.
 - **Thresholds:** `minInvocations` (500) and `minCoverage` (0.9) apply per window and measurement.
-  A measurement regresses only when the candidate exceeds the baseline by both the absolute and the
-  relative threshold: 1 point and 50% for each error rate, 100 ms and 25% for mean wall time.
-  `regressionThresholds` fills omitted values and rejects invalid ones.
+  A measurement regresses only when the candidate is worse than the baseline by at least both the
+  absolute and the relative threshold: 1 point and 50% for each error rate, 100 ms and 25% for mean
+  wall time. `regressionThresholds` fills omitted values and rejects invalid ones. Coverage is
+  weighted by elapsed time: 90% coverage means 90% of the window was observed, not necessarily 90%
+  of its requests.
 
 Rates and latency are weighted by invocations, so quiet buckets cannot dominate. Each of the three
 measurements is `regressed`, `stable`, `improved` or `insufficient` (with `volume` or `coverage`) and
@@ -366,7 +370,7 @@ causation: traffic mix, a dependency, a configuration change or a data migration
 rollout produce the same signal. Confirm the cause before acting on it. A `clean` result covers only
 these three averages over the compared windows; it does not exclude tail latency, a single failing
 route, errors that are neither 5xx nor failed executions, or effects that appear later. The
-comparison accepts at most 2,000 samples and 100 rollouts. Package tests exercise synthetic time
+comparison accepts at most 2,000 samples and 100 transitions. Package tests exercise synthetic time
 series only; no live dataset is qualified.
 
 ## Product options (env-guarded — not shipped by the kit)

@@ -16,10 +16,19 @@ const MINUTE = 60_000
 const BUCKET = 10 * MINUTE
 const scope = { orgId: 'org-fixture-1', service: 'example-api', environment: 'production' }
 const deployments = [
-  { release: 'v1.0.0', startedAt: '2026-03-01T00:00:00Z', completedAt: '2026-03-01T00:05:00Z' },
-  { release: 'v1.1.0', startedAt: '2026-03-10T12:00:00Z', completedAt: '2026-03-10T12:10:00Z' },
+  {
+    from: 'v1.0.0',
+    to: 'v1.1.0',
+    startedAt: '2026-03-10T12:00:00Z',
+    completedAt: '2026-03-10T12:10:00Z',
+  },
   // Rollback to the previous release.
-  { release: 'v1.0.0', startedAt: '2026-03-10T14:00:00Z', completedAt: '2026-03-10T14:05:00Z' },
+  {
+    from: 'v1.1.0',
+    to: 'v1.0.0',
+    startedAt: '2026-03-10T14:00:00Z',
+    completedAt: '2026-03-10T14:05:00Z',
+  },
 ]
 const baseline = { release: 'v1.0.0', start: '2026-03-10T10:00:00Z', end: '2026-03-10T12:00:00Z' }
 const candidate = { release: 'v1.1.0', start: '2026-03-10T12:10:00Z', end: '2026-03-10T14:00:00Z' }
@@ -167,6 +176,21 @@ describe('compareReleases', () => {
     assert.deepEqual(flat.change, { absolute: 0, relative: null })
   })
 
+  test('a change equal to both thresholds regresses', () => {
+    // 2% → 3% is exactly +1 point and +50%; 400 → 500 ms is exactly +100 ms and +25%.
+    const result = compare({
+      samples: [
+        ...series(baseline, () => ({ http5xx: 20, failures: 20, wallMs: 400 })),
+        ...series(candidate, () => ({ http5xx: 30, failures: 30, wallMs: 500 })),
+      ],
+    })
+    assert.deepEqual(result.status === 'regression' && result.regressed, [
+      'http5xxRate',
+      'failureRate',
+      'meanWallMs',
+    ])
+  })
+
   test('a rollback compares the rolled-back release with the restored one', () => {
     const rolledBack = { release: 'v1.1.0', start: candidate.start, end: candidate.end }
     const restored = {
@@ -273,6 +297,25 @@ describe('compareReleases', () => {
       ...series(candidate, () => ({ releases: ['v1.1.0'], http5xx: 40 })),
     ]
     const result = compare({ deployments: undefined, samples })
+    // A fully observed quiet bucket carries no release and keeps the attribution.
+    const quiet = [
+      ...samples,
+      ...series({ start: '2026-03-10T14:00:00Z', end: '2026-03-10T14:10:00Z' }, () => ({
+        invocations: 0,
+        http5xx: 0,
+        failures: 0,
+        wallMs: null,
+        releases: [],
+      })),
+    ]
+    assert.equal(
+      compare({
+        deployments: undefined,
+        candidate: { ...candidate, end: '2026-03-10T14:10:00Z' },
+        samples: quiet,
+      }).status,
+      'regression',
+    )
     assert.equal(result.status, 'regression')
     // Unversioned aggregates need a server-recorded deployment boundary.
     assert.deepEqual(compare({ deployments: undefined }), {
@@ -307,14 +350,17 @@ describe('compareReleases', () => {
       'window-outside-release',
     ],
     [
-      'a window before any recorded deployment',
-      { baseline: { ...baseline, start: '2026-02-28T22:00:00Z', end: '2026-02-28T23:00:00Z' } },
-      'window-outside-release',
+      'windows with no recorded transition between them',
+      {
+        baseline: { ...baseline, end: '2026-03-10T11:00:00Z' },
+        candidate: { ...candidate, start: '2026-03-10T11:00:00Z', end: '2026-03-10T12:00:00Z' },
+      },
+      'unidentified-release',
     ],
     [
       'a release the deployment record contradicts',
       { candidate: { ...candidate, release: 'v2.0.0' } },
-      'mixed-version',
+      'release-mismatch',
     ],
     [
       'overlapping rollouts',
@@ -322,7 +368,8 @@ describe('compareReleases', () => {
         deployments: [
           ...deployments,
           {
-            release: 'v1.2.0',
+            from: 'v1.0.0',
+            to: 'v1.2.0',
             startedAt: '2026-03-10T14:02:00Z',
             completedAt: '2026-03-10T14:20:00Z',
           },
@@ -331,8 +378,28 @@ describe('compareReleases', () => {
       'contradictory-deployments',
     ],
     [
+      'a broken transition chain',
+      {
+        deployments: [
+          ...deployments,
+          {
+            from: 'v1.1.0',
+            to: 'v1.2.0',
+            startedAt: '2026-03-10T16:00:00Z',
+            completedAt: '2026-03-10T16:05:00Z',
+          },
+        ],
+      },
+      'contradictory-deployments',
+    ],
+    [
       'a malformed instant',
       { baseline: { ...baseline, end: '2026-03-10 12:00' } },
+      'invalid-window',
+    ],
+    [
+      'an impossible calendar date',
+      { baseline: { ...baseline, start: '2026-02-30T10:00:00Z' } },
       'invalid-window',
     ],
     ['an empty window', { baseline: { ...baseline, end: baseline.start } }, 'invalid-window'],
@@ -353,9 +420,18 @@ describe('compareReleases', () => {
 
   test('rejects a comparison across an intermediate release', () => {
     const skipped = [
-      deployments[0],
-      { release: 'v1.0.5', startedAt: '2026-03-10T12:00:00Z', completedAt: '2026-03-10T12:05:00Z' },
-      { release: 'v1.1.0', startedAt: '2026-03-10T12:06:00Z', completedAt: '2026-03-10T12:10:00Z' },
+      {
+        from: 'v1.0.0',
+        to: 'v1.0.5',
+        startedAt: '2026-03-10T12:00:00Z',
+        completedAt: '2026-03-10T12:05:00Z',
+      },
+      {
+        from: 'v1.0.5',
+        to: 'v1.1.0',
+        startedAt: '2026-03-10T12:06:00Z',
+        completedAt: '2026-03-10T12:10:00Z',
+      },
     ]
     assert.deepEqual(compare({ deployments: skipped }), {
       status: 'invalid',
@@ -386,6 +462,7 @@ describe('compareReleases', () => {
       [[...base, ...after, { ...after[0], orgId: 'org-fixture-2' }], 'scope-mismatch'],
       [[...base, ...after, { ...after[0], environment: 'staging' }], 'scope-mismatch'],
       [[...base, { ...after[0], releases: ['v1.0.0'] }, ...after.slice(1)], 'mixed-version'],
+      [[...base, { ...after[0], releases: [] }, ...after.slice(1)], 'contradictory-sample'],
     ]
     for (const [samples, reason] of cases)
       assert.deepEqual(compare({ samples }), { status: 'invalid', reason }, reason)

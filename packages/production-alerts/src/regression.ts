@@ -34,7 +34,12 @@ function identifier(value: unknown): string {
 
 function instant(value: unknown): number {
   const time = typeof value === 'string' && UTC_INSTANT.test(value) ? Date.parse(value) : Number.NaN
-  if (!Number.isFinite(time)) throw new Invalid('invalid-window')
+  // Date.parse rolls impossible dates such as February 30 over to another day.
+  if (
+    !Number.isFinite(time) ||
+    new Date(time).toISOString().slice(0, 19) !== (value as string).slice(0, 19)
+  )
+    throw new Invalid('invalid-window')
   return time
 }
 
@@ -79,11 +84,15 @@ function bucket(sample: ReleaseSample, scope: ReleaseScope): Bucket {
     coverage <= 1 &&
     (coverage > 0 || invocations === 0)
   if (!consistent) throw new Invalid('contradictory-sample')
-  if (releases !== undefined) {
-    if (!Array.isArray(releases) || releases.length === 0) throw new Invalid('contradictory-sample')
-    for (const release of releases) identifier(release)
-  }
+  if (releases !== undefined) checkReleaseTags(releases, invocations)
   return { start, end, invocations, http5xx, failures, wallMs, coverage, releases }
+}
+
+/** Only a bucket without invocations can have no release. */
+function checkReleaseTags(releases: readonly string[], invocations: number): void {
+  if (!Array.isArray(releases) || (releases.length === 0 && invocations > 0))
+    throw new Invalid('contradictory-sample')
+  for (const release of releases) identifier(release)
 }
 
 /** Buckets wholly inside `window`, ordered; partial or duplicate coverage is invalid. */
@@ -93,7 +102,7 @@ function windowBuckets(buckets: readonly Bucket[], window: Interval, release: st
     if (item.end <= window.start || item.start >= window.end) continue
     if (item.start < window.start || item.end > window.end)
       throw new Invalid('sample-crosses-window')
-    if (item.releases && (item.releases.length !== 1 || item.releases[0] !== release))
+    if (item.releases?.length && (item.releases.length !== 1 || item.releases[0] !== release))
       throw new Invalid('mixed-version')
     inside.push(item)
   }
@@ -104,35 +113,57 @@ function windowBuckets(buckets: readonly Bucket[], window: Interval, release: st
   return inside
 }
 
-type Rollout = { release: string; startedAt: number; completedAt: number }
+type Transition = { from: string; to: string; startedAt: number; completedAt: number }
 
-function rollouts(deployments: readonly ReleaseDeployment[]): Rollout[] {
+/** Ordered transitions; each must start after the previous one completes, from its release. */
+function transitions(deployments: readonly ReleaseDeployment[]): Transition[] {
   if (deployments.length > MAX_RELEASE_DEPLOYMENTS) throw new Invalid('too-many-deployments')
   const ordered = deployments
     .map((deployment) => ({
-      release: identifier(deployment.release),
+      from: identifier(deployment.from),
+      to: identifier(deployment.to),
       startedAt: instant(deployment.startedAt),
       completedAt: instant(deployment.completedAt),
     }))
     .sort((a, b) => a.startedAt - b.startedAt)
-  for (const [index, rollout] of ordered.entries()) {
+  for (const [index, transition] of ordered.entries()) {
     const next = ordered[index + 1]
-    if (rollout.completedAt < rollout.startedAt || (next && next.startedAt < rollout.completedAt))
+    if (
+      transition.completedAt < transition.startedAt ||
+      (next && (next.startedAt < transition.completedAt || next.from !== transition.to))
+    )
       throw new Invalid('contradictory-deployments')
   }
   return ordered
 }
 
-/** Index of the rollout that alone served `release` for the whole window. */
-function servingRollout(ordered: readonly Rollout[], window: Interval, release: string): number {
-  // Rollouts are ordered and disjoint, so completion times are ordered too.
-  let index = -1
-  while (index + 1 < ordered.length && ordered[index + 1].completedAt <= window.start) index++
-  const next = ordered[index + 1]
-  if (index < 0 || (next && next.startedAt < window.end))
-    throw new Invalid('window-outside-release')
-  if (ordered[index].release !== release) throw new Invalid('mixed-version')
-  return index
+/**
+ * Requires a consistent transition record in which neither window touches a transition and
+ * exactly one transition, from the baseline to the candidate release, separates them.
+ */
+function checkTransition(
+  deployments: readonly ReleaseDeployment[],
+  windows: readonly [Interval, Interval],
+  releases: { baseline: string; candidate: string },
+): void {
+  const [baseline, candidate] = windows
+  let between: Transition | undefined
+  for (const transition of transitions(deployments)) {
+    if (windows.some((w) => transition.startedAt < w.end && transition.completedAt > w.start))
+      throw new Invalid('window-outside-release')
+    if (transition.startedAt >= baseline.end && transition.completedAt <= candidate.start) {
+      if (between) throw new Invalid('non-adjacent-releases')
+      between = transition
+    }
+  }
+  if (!between) throw new Invalid('unidentified-release')
+  if (between.from !== releases.baseline || between.to !== releases.candidate)
+    throw new Invalid('release-mismatch')
+}
+
+/** Rates derived from integer counts carry rounding error: a change equal to a threshold meets it. */
+function meets(change: number, threshold: number): boolean {
+  return change >= threshold - 1e-9 * Math.max(1, threshold)
 }
 
 function evidence(
@@ -185,8 +216,8 @@ function compareMeasurement(
   const relative = baseline.value === 0 ? null : absolute / baseline.value
   const limit = thresholds[measurement]
   const exceeds = (sign: 1 | -1) =>
-    sign * absolute >= limit.absolute &&
-    (relative === null ? sign === 1 : sign * relative >= limit.relative)
+    meets(sign * absolute, limit.absolute) &&
+    (relative === null ? sign === 1 : meets(sign * relative, limit.relative))
   const outcome = exceeds(1) ? 'regressed' : exceeds(-1) ? 'improved' : 'stable'
   return { ...result, outcome, insufficient: null, change: { absolute, relative } }
 }
@@ -221,10 +252,7 @@ export function compareReleases(input: ReleaseComparisonInput): ReleaseCompariso
     const baselineBuckets = windowBuckets(buckets, baselineWindow, releases.baseline)
     const candidateBuckets = windowBuckets(buckets, candidateWindow, releases.candidate)
     if (input.deployments) {
-      const ordered = rollouts(input.deployments)
-      const before = servingRollout(ordered, baselineWindow, releases.baseline)
-      const after = servingRollout(ordered, candidateWindow, releases.candidate)
-      if (after !== before + 1) throw new Invalid('non-adjacent-releases')
+      checkTransition(input.deployments, [baselineWindow, candidateWindow], releases)
     } else if (
       [...baselineBuckets, ...candidateBuckets].some((item) => item.releases === undefined)
     ) {
