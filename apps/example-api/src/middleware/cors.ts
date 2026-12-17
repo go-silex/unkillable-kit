@@ -8,7 +8,15 @@ export const corsMiddleware = cors({
     return list.includes(origin) ? origin : null
   },
   credentials: true,
-  allowHeaders: ['Content-Type', 'Authorization', 'x-request-id', 'X-Org-Id', 'X-Impersonation-Id'],
+  // `traceparent` carries only random ids; the API validates it and decides sampling itself.
+  allowHeaders: [
+    'Content-Type',
+    'Authorization',
+    'x-request-id',
+    'X-Org-Id',
+    'X-Impersonation-Id',
+    'traceparent',
+  ],
   // SPA must be able to read Retry-After on 429 (credentials + expose).
   exposeHeaders: ['x-request-id', 'Retry-After'],
 })

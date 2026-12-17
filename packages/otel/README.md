@@ -57,6 +57,14 @@ Send span times as decimal strings, as OTLP exporters do. A quoted time written 
 is rejected with its span; a bare JSON number, exponent included, keeps only double precision, so
 its fraction is truncated and two times within its rounding step compare as equal.
 
+## Trace links on log records
+
+A log record's OTLP `traceId` and `spanId` (hex in JSON, bytes in protobuf) are stored as the
+`trace_id` and `span_id` attributes when they are well formed and non-zero; other values are
+dropped. `listOtelEvents(db, { orgId, traceId })` returns the Organization's records linked to
+that trace, for example `kit.exception` records next to `getOtelTrace`. No schema change: the
+lookup reads `attributes_json`.
+
 ## Request limits
 
 Both formats use the same body, batch and privacy limits. An oversized received or decompressed

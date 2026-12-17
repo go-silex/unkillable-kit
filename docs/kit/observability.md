@@ -58,6 +58,12 @@ relay accepts reports only from signed-in, non-impersonating sessions; relayed b
 use the API's version, because the server does not trust a version claimed by the browser;
 limits are per isolate, not global.
 
+## Request tracing
+
+Opt-in request traces correlate a browser request, its Worker handler and its explicit database
+and outbound calls under one W3C trace id, linked to captured exceptions. Contract, cost
+controls, activation and known limits: [request tracing](request-tracing.md).
+
 ## Starter Worker configuration
 
 [`apps/starter-api/wrangler.toml`](../../apps/starter-api/wrangler.toml) has only the top-level environment. It enables observability, Workers Logs and Workers traces explicitly, and sets `redact_query_string = true`.

@@ -15,7 +15,7 @@ it('classifies the ALL registrations that do not have their own route budget', (
   // Hono uses ALL for middleware too. Compare multiplicities so an added handler
   // cannot hide behind an existing middleware registration with the same path.
   expect(Object.fromEntries(registrations)).toEqual({
-    '/*': 6,
+    '/*': 7,
     '/api/admin/audit-events': 1,
     '/api/admin/audit-events/*': 1,
     '/api/admin/users': 1,
@@ -38,6 +38,7 @@ it('classifies the ALL registrations that do not have their own route budget', (
     '/api/notes': 1,
     '/api/notes/*': 1,
     '/api/observability/exceptions': 1,
+    '/api/observability/spans': 1,
     '/api/tasks': 2,
     '/api/tasks/*': 2,
     '/api/uploads': 1,

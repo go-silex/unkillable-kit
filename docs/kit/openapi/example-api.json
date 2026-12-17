@@ -13843,6 +13843,92 @@
           }
         }
       }
+    },
+    "/api/observability/spans": {
+      "post": {
+        "tags": [
+          "observability"
+        ],
+        "summary": "Relay browser request spans (404 unless trace export is configured)",
+        "description": "JSON body `{ \"spans\": [{ \"traceId\", \"spanId\", \"method\", \"status\", \"durationMs\", \"ageMs\" }] }`: 1–10 spans, at most 2048 bytes. Ids are W3C hex ids, `method` a known HTTP method, `status` an HTTP status or 0, times whole milliseconds. Any other field rejects the request. The server decides sampling and attributes service, version, environment and time; unsampled spans are accepted and discarded.",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Accepted; export continues after the response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExceptionReportsAccepted"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed — `details.fieldErrors` carries per-field messages",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid session / API key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not permitted (role, module, or org scope)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not visible to this org",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Body larger than 2048 bytes",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited — `Retry-After` is set in seconds",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "webhooks": {}

@@ -16,6 +16,9 @@ See [start a product](../../docs/kit/playbooks/start-product.md#architecture-def
 - Built with `VITE_OBSERVABILITY_CAPTURE=true`, `src/lib/observability.ts` captures unhandled
   errors and rejections, and the route error page reports its error with location
   `web.route-error`, through the API relay ([exception capture](../../docs/kit/observability.md#exception-capture)).
+- Built with `VITE_OBSERVABILITY_TRACING=true`, `src/lib/tracing.ts` passes a browser tracer as
+  the API client's `trace` option: API calls carry `traceparent` and their spans go to the API span relay
+  ([request tracing](../../docs/kit/request-tracing.md)). The global `fetch` is untouched.
 - This example is a deployable application, not a library.
 
 Deleting an item retains the confirmation and item on failure, with error feedback. On success,

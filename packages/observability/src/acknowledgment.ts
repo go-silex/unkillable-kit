@@ -3,16 +3,20 @@ import { readBoundedText } from './intake'
 
 const EXPORT_RESPONSE_MAX_BYTES = 16_384
 
+const count = z
+  .union([z.number().int().nonnegative(), z.string().regex(/^\d+$/).transform(Number)])
+  .optional()
+
 /**
- * OTLP/HTTP JSON `ExportLogsServiceResponse`. Unknown fields are tolerated for forward
- * compatibility; int64 counts may be numbers or decimal strings, and an omitted count is 0.
+ * OTLP/HTTP JSON `ExportLogsServiceResponse` and `ExportTraceServiceResponse`. Unknown fields are
+ * tolerated for forward compatibility; int64 counts may be numbers or decimal strings, and an
+ * omitted count is 0.
  */
 const exportResponseSchema = z.object({
   partialSuccess: z
     .object({
-      rejectedLogRecords: z
-        .union([z.number().int().nonnegative(), z.string().regex(/^\d+$/).transform(Number)])
-        .optional(),
+      rejectedLogRecords: count,
+      rejectedSpans: count,
       errorMessage: z.string().optional(),
     })
     .nullish(),
@@ -26,6 +30,7 @@ const exportResponseSchema = z.object({
  */
 export async function acknowledgment(
   response: Response,
+  rejected: 'rejectedLogRecords' | 'rejectedSpans' = 'rejectedLogRecords',
 ): Promise<'export_failed' | 'export_rejected' | null> {
   if (!response.ok) {
     await response.body?.cancel().catch(() => undefined)
@@ -46,5 +51,5 @@ export async function acknowledgment(
     return 'export_failed'
   }
   if (!parsed.success) return 'export_failed'
-  return (parsed.data.partialSuccess?.rejectedLogRecords ?? 0) > 0 ? 'export_rejected' : null
+  return (parsed.data.partialSuccess?.[rejected] ?? 0) > 0 ? 'export_rejected' : null
 }

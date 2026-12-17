@@ -116,8 +116,17 @@ const workerStringEnvSchema = z.object({
   OBSERVABILITY_OTLP_LOGS_ENDPOINT: z.string().optional(),
   /** Server-only `otlp_` ingest key for that endpoint. Never sent to the browser. */
   OBSERVABILITY_OTLP_KEY: z.string().optional(),
-  /** When `true` and export is configured, the session-guarded browser relay accepts reports. */
+  /** When `true` and export is configured, the session-guarded browser relays accept data. */
   OBSERVABILITY_BROWSER_INTAKE: z.string().optional(),
+  /**
+   * OTLP/HTTP JSON traces URL ending in `/v1/traces` (HTTPS, or loopback HTTP locally). Set with
+   * OBSERVABILITY_OTLP_KEY to record request traces; unset: no tracing. Not a secret.
+   */
+  OBSERVABILITY_OTLP_TRACES_ENDPOINT: z.string().optional(),
+  /** Share of traces recorded, `0` to `1`; default `0.1`. Not a secret. */
+  OBSERVABILITY_TRACE_SAMPLE_RATIO: z.string().optional(),
+  /** Comma-separated origins that receive `traceparent` on traced outbound calls. */
+  OBSERVABILITY_TRACE_PROPAGATE_ORIGINS: z.string().optional(),
   /**
    * Server-side JSON for the opt-in scheduled application alerts (docs/kit/observability.md
    * § Scheduled application alerts). Unset: the evaluation does nothing. Not a secret.

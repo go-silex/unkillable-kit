@@ -36,6 +36,7 @@ This index locates the authoritative home for each rule and the operational guid
 - [Product consumer contract](./product-consumer-contract.md) — zero-edit upstream, fetch-only remotes and product/kit ownership.
 - [`@kit/ui` surface](./ui-kit.md) — owned UI package boundary and component contract.
 - [Observability](./observability.md) — logging, redaction, traces, and [production alerts](./observability.md#production-alerts) (Worker delivery and manual GitHub qualification).
+- [Request tracing](./request-tracing.md) — opt-in browser, Worker, database and outbound spans linked to exceptions: propagation rules, cost controls, activation.
 - [Environment model](./environments.md) — local, staging and production isolation contract.
 - [Kit schema sync](./kit-schema-sync.md) — product D1 composition rules aligned with ADR-0008.
 - [Debt tracking](./debt-tracking.md) — suppression marker policy and its executable gate.

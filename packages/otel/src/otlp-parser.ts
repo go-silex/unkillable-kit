@@ -21,6 +21,7 @@ import {
   type OtlpKeyValueInput,
   sanitizeAttributes,
 } from './sanitize'
+import { spanIdOrNull, traceIdOrNull } from './trace-ids'
 import {
   DEFAULT_MAX_ATTRIBUTES_BYTES,
   DEFAULT_MAX_BATCH_RECORDS,
@@ -95,12 +96,17 @@ export function resourceContext(
   }
 }
 
-/** Row attributes: sanitized record attributes over the resource's shared fragments, byte-capped. */
+/**
+ * Row attributes: sanitized record attributes over the resource's shared fragments, byte-capped.
+ * `structural` members are already validated by the caller, override same-named attributes and
+ * are kept first when the cap truncates.
+ */
 export function rowAttributesJson(
   recordAttrs: Record<string, unknown>,
   resource: ResourceContext,
   options: ParseOtlpOptions,
   limits: ParseLimits,
+  structural: Record<string, string> = {},
 ): string {
   const sanitized = sanitizeAttributes(recordAttrs, {
     captureContent: options.captureContent,
@@ -109,7 +115,19 @@ export function rowAttributesJson(
   return composeAttributesJson(
     [resource.fragments, toAttributeFragments(sanitized)],
     limits.maxAttrBytes,
+    toAttributeFragments(structural),
   )
+}
+
+/**
+ * The record's validated OTLP trace context as `trace_id` and `span_id` attributes, which
+ * `listOtelEvents({ traceId })` reads. Malformed or zero ids are not kept.
+ */
+function traceLinkAttributes(rec: OtlpLogRecord): Record<string, string> {
+  const traceId = traceIdOrNull(rec.traceId)
+  if (!traceId) return {}
+  const spanId = spanIdOrNull(rec.spanId)
+  return spanId ? { trace_id: traceId, span_id: spanId } : { trace_id: traceId }
 }
 
 export function firstString(
@@ -237,7 +255,13 @@ function toEventRow(
     errorType: firstString([recAttrs], ['error_type', 'error.type'], 256),
     errorMessage: firstString([recAttrs], ['error', 'error.message', 'error_message'], 2048),
     bodyText: resolveBodyText(rec, eventName, options.captureContent),
-    attributesJson: rowAttributesJson(recAttrs, resource, options, limits),
+    attributesJson: rowAttributesJson(
+      recAttrs,
+      resource,
+      options,
+      limits,
+      traceLinkAttributes(rec),
+    ),
   }
 }
 

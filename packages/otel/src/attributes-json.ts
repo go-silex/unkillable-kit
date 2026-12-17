@@ -58,25 +58,33 @@ export function toAttributeFragments(
 
 /**
  * Join fragment groups into one JSON object of at most `maxBytes` UTF-8 bytes. Later groups
- * override earlier keys. When the members do not fit, the largest are dropped and
- * `"_truncated":true` is added; a cap too small for that marker yields `{}`.
+ * override earlier keys, and `reserved` members override them all. When the members do not
+ * fit, `reserved` members are kept first, then `"_truncated":true` and the smallest others
+ * that still fit; a cap too small for the marker keeps only the reserved members that fit.
  */
 export function composeAttributesJson(
   groups: readonly (readonly AttributeFragment[])[],
   maxBytes = DEFAULT_MAX_ATTRIBUTES_BYTES,
+  reserved: readonly AttributeFragment[] = [],
 ): string {
   const merged = new Map<string, AttributeFragment>()
   for (const group of groups) {
     for (const fragment of group) merged.set(fragment.key, fragment)
   }
+  for (const fragment of reserved) merged.set(fragment.key, fragment)
   const members = [...merged.values()]
   const total = members.reduce((sum, fragment) => sum + fragment.bytes + 1, 1)
   if (total <= maxBytes) return `{${members.map((fragment) => fragment.json).join(',')}}`
 
-  let size = 2 + TRUNCATED_MEMBER.length
-  if (size > maxBytes) return '{}'
   merged.delete(TRUNCATED_KEY)
-  const kept: string[] = []
+  for (const fragment of reserved) merged.delete(fragment.key)
+  const fitting = fittingReserved(reserved, maxBytes)
+  const kept = fitting.map((fragment) => fragment.json)
+  // Sizes are exact: braces, members and one comma between consecutive members. Reserved
+  // members outrank the marker; with the marker last, every other member is followed by a comma.
+  let size = fitting.reduce((sum, fragment) => sum + fragment.bytes + 1, 2)
+  size += TRUNCATED_MEMBER.length
+  if (size > maxBytes) return `{${kept.join(',')}}`
   for (const fragment of [...merged.values()].sort((a, b) => a.bytes - b.bytes)) {
     if (size + fragment.bytes + 1 > maxBytes) break
     kept.push(fragment.json)
@@ -84,6 +92,22 @@ export function composeAttributesJson(
   }
   kept.push(TRUNCATED_MEMBER)
   return `{${kept.join(',')}}`
+}
+
+/** The reserved members, in order, that fit together in an object of `maxBytes`. */
+function fittingReserved(
+  reserved: readonly AttributeFragment[],
+  maxBytes: number,
+): AttributeFragment[] {
+  const kept: AttributeFragment[] = []
+  let size = 2
+  for (const fragment of reserved) {
+    const cost = fragment.bytes + (kept.length > 0 ? 1 : 0)
+    if (fragment.key === TRUNCATED_KEY || size + cost > maxBytes) continue
+    kept.push(fragment)
+    size += cost
+  }
+  return kept
 }
 
 /** Serialize attributes to a valid JSON object guaranteed to stay within `maxBytes`. */

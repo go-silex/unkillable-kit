@@ -1,4 +1,5 @@
 import type { ApiErrorBody, ErrorCodeName, FieldErrors, ValidationDetails } from '@kit/types'
+import { type ApiRequestTracer, endSpan, startSpan } from './trace'
 
 /** An HTTP response outside the 2xx range, including non-Kit responses. */
 export class HttpError extends Error {
@@ -60,10 +61,19 @@ export function fieldErrorsFirstMessages(
   return out
 }
 
+export type { ApiRequestSpan, ApiRequestTracer, ApiTracedRequest } from './trace'
+
 export type ApiClientOptions = {
   baseUrl?: string
+  /**
+   * Traces each call. The client then removes any caller `traceparent`, resolves a relative
+   * URL once against `document.baseURI` and sends that absolute URL, sends calls without an
+   * explicit `redirect` (outside `no-cors`) as `redirect: 'error'` so trace context never
+   * follows a redirect, and sets the tracer's `traceparent` only when `start` returns a span.
+   */
+  trace?: ApiRequestTracer
   /** Default `'include'` for cookie sessions. */
-  credentials?: RequestCredentials
+  credentials?: 'omit' | 'same-origin' | 'include'
   fetch?: typeof fetch
   defaultHeaders?: HeadersInit
   /** Called once on every HTTP 401 before rejection. Callback failures do not replace the HTTP error. */
@@ -171,11 +181,18 @@ export function createApiClient(opts: ApiClientOptions = {}): { apiFetch: ApiFet
       headers.set('content-type', 'application/json')
     }
 
-    const res = await fetchFn(`${baseUrl}${path}`, {
-      ...fetchInit,
-      credentials,
-      headers,
-    })
+    const request = { ...fetchInit, credentials, headers }
+    const { url, span } = opts.trace
+      ? startSpan(opts.trace, `${baseUrl}${path}`, request, headers)
+      : { url: `${baseUrl}${path}`, span: null }
+    let res: Response
+    try {
+      res = await fetchFn(url, request)
+    } catch (error) {
+      endSpan(span, { error })
+      throw error
+    }
+    endSpan(span, { status: res.status })
     if (!res.ok) return rejectHttpResponse(res, opts.onUnauthorized)
     return parseOkBody(parseResponseBody(await res.text()), parse)
   }

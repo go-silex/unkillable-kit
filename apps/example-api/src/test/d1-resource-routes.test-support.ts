@@ -41,6 +41,13 @@ export async function measureResources(record: Set<string>) {
     body: { reports: [{ errorType: 'TypeError' }] },
     status: 404,
   })
+  // Same for the span relay: no table read, 404 while trace export is unconfigured.
+  await probe('POST /api/observability/spans', 1, {
+    body: {
+      spans: [{ traceId: 'a'.repeat(32), spanId: 'b'.repeat(16), method: 'GET', status: 200 }],
+    },
+    status: 404,
+  })
   await probe('GET /api/changelog/media/:key', 1, {
     path: `/api/changelog/media/${'a'.repeat(64)}.png`,
     status: 404, // The shipped demo has no stored illustrations.

@@ -9,6 +9,7 @@ import {
 } from '@kit/api-client'
 import type { ErrorCodeName } from '@kit/types'
 import type { Messages } from '../messages/fr'
+import { requestTracer } from './tracing'
 
 export { ApiError, apiErrorFieldErrors, fieldErrorsFirstMessages, HttpError }
 
@@ -108,7 +109,11 @@ export async function apiFetch<T>(
   const headers = new Headers(init?.headers)
   headers.set('X-Impersonation-Id', impersonationId)
   try {
-    const result = await kitApiFetch<T>(path, { ...init, headers }, { baseUrl: API_BASE })
+    const result = await kitApiFetch<T>(
+      path,
+      { ...init, headers },
+      { baseUrl: API_BASE, trace: requestTracer() },
+    )
     if (generation !== principalGeneration) throw new StalePrincipalError()
     return result
   } catch (error) {
