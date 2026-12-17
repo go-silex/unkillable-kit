@@ -1,4 +1,10 @@
 import { index, integer, real, sqliteTable, text, unique } from 'drizzle-orm/sqlite-core'
+import {
+  OTEL_HTTP_METHODS,
+  OTEL_OPERATION_CATEGORIES,
+  OTEL_SPAN_KINDS,
+  OTEL_SPAN_STATUS_CODES,
+} from './trace-types'
 import { OTEL_AGGREGATION_TEMPORALITIES, OTEL_METRIC_TYPES } from './types'
 
 /** Applied by the opt-in catalog module `otel` (`packages/db/kit-schema/0035_otel.sql`). */
@@ -112,7 +118,41 @@ export const otelDrizzleSchema = {
   otelMetrics,
 }
 
+/** Applied by the opt-in catalog module `otel_traces` (`packages/db/kit-schema/0041_otel_traces.sql`). */
+export const otelSpans = sqliteTable(
+  'otel_spans',
+  {
+    id: text('id').notNull().primaryKey(),
+    orgId: text('org_id').notNull(),
+    traceId: text('trace_id').notNull(),
+    spanId: text('span_id').notNull(),
+    parentSpanId: text('parent_span_id'),
+    startTimeUs: integer('start_time_us').notNull(),
+    endTimeUs: integer('end_time_us').notNull(),
+    receivedAt: integer('received_at').notNull(),
+    kind: text('kind', { enum: OTEL_SPAN_KINDS }).notNull(),
+    statusCode: text('status_code', { enum: OTEL_SPAN_STATUS_CODES }).notNull(),
+    serviceName: text('service_name'),
+    serviceVersion: text('service_version'),
+    deploymentEnvironment: text('deployment_environment'),
+    operationCategory: text('operation_category', { enum: OTEL_OPERATION_CATEGORIES }),
+    httpMethod: text('http_method', { enum: OTEL_HTTP_METHODS }),
+    httpStatusCode: integer('http_status_code'),
+  },
+  (t) => [
+    unique('otel_spans_id_org_unique').on(t.id, t.orgId),
+    unique('otel_spans_org_trace_span_unique').on(t.orgId, t.traceId, t.spanId),
+    index('idx_otel_spans_org_trace_start').on(t.orgId, t.traceId, t.startTimeUs),
+    index('idx_otel_spans_org_start').on(t.orgId, t.startTimeUs, t.id),
+    index('idx_otel_spans_org_received').on(t.orgId, t.receivedAt),
+  ],
+)
+
+/** Compose with `otelDrizzleSchema` once the `otel_traces` set is applied. */
+export const otelTracesDrizzleSchema = { otelSpans }
+
 export type OtelOrgSettingsRow = typeof otelOrgSettings.$inferSelect
 export type OtelIngestKeyRow = typeof otelIngestKeys.$inferSelect
 export type OtelEventRow = typeof otelEvents.$inferSelect
 export type OtelMetricRow = typeof otelMetrics.$inferSelect
+export type OtelSpanRow = typeof otelSpans.$inferSelect

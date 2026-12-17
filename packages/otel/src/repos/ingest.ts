@@ -1,7 +1,7 @@
 import { baOrganization } from '@kit/auth/schema'
 import type { KitD1Database } from '@kit/db'
 import { getTableColumns, type SQL, sql } from 'drizzle-orm'
-import { otelEvents, otelIngestKeys, otelMetrics } from '../drizzle-schema'
+import { otelEvents, otelIngestKeys, otelMetrics, type otelSpans } from '../drizzle-schema'
 import type { AuthenticatedIngestKey, NewOtelEventRow, NewOtelMetricRow } from '../types'
 import { runChangesBatch } from './d1-batch'
 
@@ -11,15 +11,15 @@ import { runChangesBatch } from './d1-batch'
  */
 const MAX_JSON_CHUNK_CHARS = 600_000
 
-type TelemetryTable = typeof otelEvents | typeof otelMetrics
+type TelemetryTable = typeof otelEvents | typeof otelMetrics | typeof otelSpans
 
-interface JsonProjection {
+export interface JsonProjection {
   columns: SQL
   values: SQL
 }
 
 /** Column list and `json_extract` projection for every column except `org_id` (bound from the key). */
-function jsonProjection(table: TelemetryTable): JsonProjection {
+export function jsonProjection(table: TelemetryTable): JsonProjection {
   const columns = Object.entries(getTableColumns(table)).filter(([field]) => field !== 'orgId')
   return {
     columns: sql.raw(columns.map(([, column]) => `"${column.name}"`).join(', ')),
@@ -30,7 +30,7 @@ function jsonProjection(table: TelemetryTable): JsonProjection {
 const EVENTS_PROJECTION = jsonProjection(otelEvents)
 const METRICS_PROJECTION = jsonProjection(otelMetrics)
 
-function jsonChunks(rows: readonly object[]): string[] {
+export function jsonChunks(rows: readonly object[]): string[] {
   const chunks: string[] = []
   let parts: string[] = []
   let size = 2
@@ -48,6 +48,14 @@ function jsonChunks(rows: readonly object[]): string[] {
   return chunks
 }
 
+/** True while the ingest key is unrevoked and its Organization active. */
+export function keyAdmitted(key: AuthenticatedIngestKey): SQL {
+  return sql`EXISTS (SELECT 1 FROM ${otelIngestKeys}
+    INNER JOIN ${baOrganization} ON ${baOrganization.id} = ${otelIngestKeys.orgId}
+    WHERE ${otelIngestKeys.id} = ${key.keyId} AND ${otelIngestKeys.orgId} = ${key.orgId}
+      AND ${otelIngestKeys.revokedAt} IS NULL AND ${baOrganization.status} = 'active')`
+}
+
 /**
  * Insert every chunk in one D1 batch (one transaction). Each statement re-checks that the
  * ingest key is unrevoked and its Organization active, so a revocation or suspension during
@@ -63,10 +71,7 @@ async function insertRows(
   const statements = jsonChunks(rows).map(
     (json) => sql`INSERT INTO ${table} ("org_id", ${projection.columns})
       SELECT ${key.orgId}, ${projection.values} FROM json_each(${json})
-      WHERE EXISTS (SELECT 1 FROM ${otelIngestKeys}
-        INNER JOIN ${baOrganization} ON ${baOrganization.id} = ${otelIngestKeys.orgId}
-        WHERE ${otelIngestKeys.id} = ${key.keyId} AND ${otelIngestKeys.orgId} = ${key.orgId}
-          AND ${otelIngestKeys.revokedAt} IS NULL AND ${baOrganization.status} = 'active')`,
+      WHERE ${keyAdmitted(key)}`,
   )
   if (statements.length === 0) return 0
   const changes = await runChangesBatch(d1, statements)

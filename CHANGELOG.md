@@ -21,6 +21,15 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   ([release regression comparison](docs/kit/observability.md#release-regression-comparison),
   go-silex/unkillable-kit#839).
 
+### Telemetry
+
+- `@kit/otel` can receive OTLP/HTTP traces on `/v1/traces`, in JSON or protobuf, identity or
+  gzip, once a Product passes `traces: true` and syncs the new opt-in `otel_traces` schema set
+  (`0041_otel_traces.sql`). Each span keeps its ids, timing, kind, status, service, release,
+  environment and operation family, never its name, status message, URL, query text or
+  attributes. `getOtelTrace`, `listOtelSpans` and `purgeExpiredTraces` read and expire spans per
+  Organization. Products that do not opt in see no change (go-silex/unkillable-kit#838).
+
 ### Tooling
 
 - Product builds can use a [DESIGN.md](docs/kit/playbooks/design-document.md) as the editable
