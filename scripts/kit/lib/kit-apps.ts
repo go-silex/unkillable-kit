@@ -17,12 +17,13 @@ const COVERAGE_ORDER_FILE = 'config/product/coverage-order.txt'
 const PARTITIONS_FILE = 'config/product/coverage-partitions.txt'
 export const EXAMPLE_API_APP = 'example-api'
 
-/** A coverage partition line `apps/<name> <2-6>` (ADR-0023 D1); Coverage and the loader share it. */
+export const PARTITION_COUNTS = { min: 2, max: 8 } as const
+/** Partition line `apps/<name> <2-8>` (ADR-0023 D1); Coverage, loader and part advice share it. */
 export function partitionShape(workspace: string, count: string): boolean {
   return (
     /^apps\/[A-Za-z0-9._-]+$/.test(workspace) &&
     !/\/\.{1,2}$/.test(workspace) &&
-    /^[2-6]$/.test(count)
+    new RegExp(`^[${PARTITION_COUNTS.min}-${PARTITION_COUNTS.max}]$`).test(count)
   )
 }
 
@@ -516,7 +517,7 @@ function validateOmissionPartitions(
       !apps.some((name) => isUnderKitApp(workspace, name))
     if (!own)
       refuse(
-        `${EXAMPLE_API_APP}: omitted, but ${PARTITIONS_FILE}:${index + 1} is not a partition of a Product App (\`apps/<name> <2-6>\`, outside the Kit Apps) (ADR-0027 D5)`,
+        `${EXAMPLE_API_APP}: omitted, but ${PARTITIONS_FILE}:${index + 1} is not a partition of a Product App (\`apps/<name> <2-8>\`, outside the Kit Apps) (ADR-0027 D5)`,
       )
     if (
       !(

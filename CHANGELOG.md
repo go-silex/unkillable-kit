@@ -4,6 +4,34 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+## unkillable-kit/v0.37.3 — 2026-12-16
+
+### Forge
+
+- New `@kit/forge` package: `createForgeDirectoryClient` calls the seven unkill-forge Directory
+  Sync endpoints for one directory source, with paged and walked reads, strict response
+  validation, typed errors and bounded retries of network failures and `5xx`. Products that do
+  not sync a Forge directory see no change (go-silex/unkillable-kit#788).
+- `reconcileForgeDirectory` converges a Forge directory source to an App's snapshot of active
+  members and groups, with a dry run, archiving scoped to owned external types and a report of
+  planned, applied and failed writes; a run right after a successful one sends no write.
+  `syncMemberChange`, `syncGroupChange`, `syncGroupMembers` and `runForgeSyncBestEffort` push
+  one change after a mutation and report failures without throwing
+  (go-silex/unkillable-kit#789).
+
+## unkillable-kit/v0.37.2 — 2026-12-16
+
+### CI
+
+- Product Apps can declare seven or eight coverage parts after inheriting the Kit. Each part
+  above six adds one CI job, so this adds capacity, not a guaranteed faster run. Timeouts,
+  runner class, coverage floors and the merge proof stay unchanged. Prove coverage equality
+  and hosted duration in the Product before adopting the declaration
+  (go-silex/unkillable-kit#831).
+- A coverage part's timeout warning no longer suggests a count above 8 or above the App's
+  discovered test files; at that ceiling it points to weights and slow test files instead
+  (go-silex/unkillable-kit#831).
+
 ### Example App
 
 - The admin catalog previews consent, local authorization errors and transactional email from

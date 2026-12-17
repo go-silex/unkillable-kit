@@ -75,9 +75,9 @@ Local Product pre-push covers touched Apps and dependents (else all Product Apps
 Unpartitioned Kit workspaces and Product Apps share ~90 s coverage groups; unmeasured
 Product Apps default to 30 s. Each runs native Vitest sequentially with its isolation, floors and
 workers. Each selected partitioned App gets weighted or natively sharded parts, merge and
-receipt. Keep each part 25 % under its timeout; past 75 % it warns but keeps its result:
-raise the count (up to 6) or recalibrate weights. Timing excludes job setup, upload and cleanup
-(seconds). Local monolithic coverage is the reference
+receipt. Keep each part 25 % under its timeout; past 75 % it warns, same result: raise
+the count (up to 8, one per test file) or recalibrate weights. Timing excludes setup, upload
+and cleanup. Local monolithic coverage is the reference
 ([ADR-0023](../architecture/adr/0023-ci-coverage-partitions.md)).
 
 Each workspace emits a receipt; a failed member turns the group red without stopping later ones. Before the next run clears `coverage/`, its report moves to a workspace-qualified path; receipts and reports stay separate.

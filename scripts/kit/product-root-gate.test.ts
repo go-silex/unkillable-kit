@@ -10,6 +10,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from 'node:fs'
@@ -468,7 +469,7 @@ test('second fixture value', () => expect(value).toBe(2))
   }
 
   // The actual Product loader and both planners share the declaration bounds.
-  for (const count of [2, 4, 5, 6]) {
+  for (const count of [2, 4, 5, 6, 7, 8]) {
     put('config/product/coverage-partitions.txt', `${app} ${count}\n`)
     const groups = JSON.parse(checked(gate('--coverage-plan'))) as { workspaces: string[] }[]
     assert.ok(groups.every(({ workspaces }) => !workspaces.includes(app)))
@@ -481,25 +482,26 @@ test('second fixture value', () => expect(value).toBe(2))
       },
     ])
   }
-  for (const count of [1, 7]) {
+  for (const count of [1, 9]) {
     put('config/product/coverage-partitions.txt', `${app} ${count}\n`)
     for (const flag of ['--coverage-plan', '--coverage-parts-plan'])
       failed(gate(flag), new RegExp(`invalid, duplicate, or stale partition: ${app} ${count}`))
   }
 
-  // One selected Product PR runs six real Vitest parts and joins their native merge with Core.
-  put('config/product/coverage-partitions.txt', `${app} 6\n`)
-  commit('Partition Product six ways')
-  mergePullRequest('six-part-coverage', () => {
-    for (let index = 3; index <= 6; index++)
+  // One selected Product PR runs eight real Vitest parts, the maximum, and joins their native
+  // merge with Core. Every added file holds two tests, so a lost or doubled file changes counts.
+  put('config/product/coverage-partitions.txt', `${app} 8\n`)
+  commit('Partition Product eight ways')
+  mergePullRequest('eight-part-coverage', () => {
+    for (let index = 3; index <= 8; index++)
       put(
         `${app}/src/part-${index}.test.ts`,
-        `import { expect, test } from 'vitest'\nimport { value } from './value'\ntest('fixture ${index}', () => expect(value).toBe(2))\n`,
+        `import { expect, test } from 'vitest'\nimport { value } from './value'\ntest('fixture ${index}', () => expect(value).toBe(2))\ntest('fixture ${index} again', () => expect(value + ${index}).toBe(${index + 2}))\n`,
       )
   })
   assert.deepEqual(JSON.parse(checked(gate('--coverage-plan'))), [])
   assert.deepEqual(JSON.parse(checked(gate('--coverage-parts-plan'))), [
-    { id: 'apps__product-fixture', workspace: app, count: 6, indices: [1, 2, 3, 4, 5, 6] },
+    { id: 'apps__product-fixture', workspace: app, count: 8, indices: [1, 2, 3, 4, 5, 6, 7, 8] },
   ])
   checked(core())
   checked(
@@ -510,46 +512,136 @@ test('second fixture value', () => expect(value).toBe(2))
     }),
   )
   const monolithic = JSON.parse(readFileSync(join(fixtureRoot, summaryFile), 'utf8'))
-  const raw = join(fixtureRoot, 'raw')
-  mkdirSync(raw)
-  try {
-    const directories = Array.from({ length: 6 }, (_, index) =>
-      join(raw, `coverage-raw-12345-1-apps__product-fixture-${index + 1}-of-6`),
-    )
-    for (const [index, dir] of directories.entries())
-      checked(gate('--ci-coverage-part', app, `${index + 1}/6`, '--raw', dir))
-    const weights = weightsFromBlobs(app, directories)
-    assert.deepEqual(Object.keys(weights).sort(), [
-      'src/another.test.ts',
-      'src/part-3.test.ts',
-      'src/part-4.test.ts',
-      'src/part-5.test.ts',
-      'src/part-6.test.ts',
-      'src/value.test.ts',
-    ])
-    checked(gate('--ci-coverage-merge', app, '--raw', raw, '--receipt', coverageReceipt))
-    assert.deepEqual(JSON.parse(readFileSync(join(fixtureRoot, summaryFile), 'utf8')), monolithic)
-    const receipt = JSON.parse(readFileSync(coverageReceipt, 'utf8'))
-    assert.equal(receipt.complete, true)
-    assert.deepEqual(receipt.partition, {
-      count: 6,
-      blobs: directories.map((dir, index) =>
-        createHash('sha256')
-          .update(readFileSync(join(dir, `blob-${index + 1}-6.json`)))
-          .digest('hex'),
+  // Native Vitest reports, monolithic and merged from the part blobs, give the test inventory.
+  const testReport = (name: string, ...args: string[]) => {
+    const output = join(fixtureRoot, `${name}.json`)
+    checked(
+      spawnSync(
+        'bunx',
+        ['vitest', 'run', ...args, '--reporter=json', `--outputFile.json=${output}`],
+        {
+          cwd: join(fixtureRoot, app),
+          env,
+          encoding: 'utf8',
+        },
       ),
-    })
-    assert.match(
-      checked(joinReceipts('skipped', 'success')),
-      /full Root passed by current-run join/,
     )
-  } finally {
-    rmSync(raw, { recursive: true, force: true })
+    const report = JSON.parse(readFileSync(output, 'utf8'))
+    rmSync(output)
+    return {
+      total: report.numTotalTests,
+      passed: report.numPassedTests,
+      tests: report.testResults
+        .flatMap((file: { assertionResults: { fullName: string }[] }) =>
+          file.assertionResults.map(({ fullName }) => fullName),
+        )
+        .sort(),
+    }
   }
-  rmSync(coverageReceipt)
+  const nativeTests = testReport('monolithic-tests')
+  assert.equal(nativeTests.total, 14)
+  const raw = join(fixtureRoot, 'raw')
+  const aside = join(fixtureRoot, 'raw-aside')
+  const blobs = join(fixtureRoot, 'raw-blobs')
+  // Seven and eight parts each run, measure, merge and join; the eight-part run, the maximum,
+  // also proves that incomplete or mismatched evidence cannot pass.
+  for (const count of [7, 8]) {
+    put('config/product/coverage-partitions.txt', `${app} ${count}\n`)
+    mkdirSync(raw)
+    mkdirSync(blobs)
+    try {
+      const directories = Array.from({ length: count }, (_, index) =>
+        join(raw, `coverage-raw-12345-1-apps__product-fixture-${index + 1}-of-${count}`),
+      )
+      for (const [index, dir] of directories.entries()) {
+        const part = `${index + 1}-${count}`
+        checked(gate('--ci-coverage-part', app, `${index + 1}/${count}`, '--raw', dir))
+        copyFileSync(join(dir, `blob-${part}.json`), join(blobs, `blob-${index + 1}.json`))
+      }
+      // The discovered inventory appears exactly once across the parts.
+      const weights = weightsFromBlobs(app, directories)
+      assert.deepEqual(Object.keys(weights).sort(), [
+        'src/another.test.ts',
+        'src/part-3.test.ts',
+        'src/part-4.test.ts',
+        'src/part-5.test.ts',
+        'src/part-6.test.ts',
+        'src/part-7.test.ts',
+        'src/part-8.test.ts',
+        'src/value.test.ts',
+      ])
+      assert.deepEqual(testReport(`merged-tests-${count}`, `--merge-reports=${blobs}`), nativeTests)
+
+      if (count === 8) {
+        assert.throws(() => weightsFromBlobs(app, directories.slice(0, 7)), /incomplete part set/)
+        assert.throws(
+          () => weightsFromBlobs(app, [...directories, directories[0]]),
+          /duplicate part/,
+        )
+        // Missing or extra RAW evidence writes no receipt.
+        renameSync(directories[7], aside)
+        failed(
+          gate('--ci-coverage-merge', app, '--raw', raw, '--receipt', coverageReceipt),
+          /raw artifact inventory mismatch/,
+        )
+        renameSync(aside, directories[7])
+        const stale = join(raw, 'coverage-raw-12345-1-apps__product-fixture-1-of-7')
+        cpSync(directories[0], stale, { recursive: true })
+        failed(
+          gate('--ci-coverage-merge', app, '--raw', raw, '--receipt', coverageReceipt),
+          /raw artifact inventory mismatch/,
+        )
+        rmSync(stale, { recursive: true })
+        assert.equal(existsSync(coverageReceipt), false)
+      }
+
+      rmSync(join(fixtureRoot, summaryFile))
+      checked(gate('--ci-coverage-merge', app, '--raw', raw, '--receipt', coverageReceipt))
+      assert.deepEqual(JSON.parse(readFileSync(join(fixtureRoot, summaryFile), 'utf8')), monolithic)
+      const receiptText = readFileSync(coverageReceipt, 'utf8')
+      const receipt = JSON.parse(receiptText)
+      assert.equal(receipt.complete, true)
+      const digests = directories.map((dir, index) =>
+        createHash('sha256')
+          .update(readFileSync(join(dir, `blob-${index + 1}-${count}.json`)))
+          .digest('hex'),
+      )
+      assert.deepEqual(receipt.partition, { count, blobs: digests })
+      assert.match(
+        checked(joinReceipts('skipped', 'success')),
+        /full Root passed by current-run join/,
+      )
+
+      if (count === 8) {
+        // The join takes only one complete receipt carrying the declared count and every digest.
+        for (const partition of [
+          { count: 7, blobs: digests.slice(0, 7) },
+          { count: 8, blobs: digests.slice(0, 7) },
+          { count: 8, blobs: [...digests, digests[0]] },
+        ]) {
+          writeFileSync(coverageReceipt, `${JSON.stringify({ ...receipt, partition })}\n`)
+          failed(joinReceipts('skipped', 'success'), /coverage receipt partition mode mismatch/)
+        }
+        writeFileSync(coverageReceipt, receiptText)
+        for (const result of ['cancelled', 'failure', 'skipped'])
+          failed(
+            joinReceipts('skipped', result),
+            new RegExp(`coverage partitions producer did not succeed: ${result}`),
+          )
+        rmSync(coverageReceipt)
+        failed(
+          joinReceipts('skipped', 'success'),
+          /coverage receipts missing.*apps\/product-fixture/,
+        )
+      }
+    } finally {
+      for (const dir of [raw, aside, blobs]) rmSync(dir, { recursive: true, force: true })
+      rmSync(coverageReceipt, { force: true })
+    }
+  }
 
   // Each real part rejects a declaration larger than Vitest's discovered file count.
-  const removedTests = [4, 5, 6].map((index) => {
+  const removedTests = [6, 7, 8].map((index) => {
     const path = `${app}/src/part-${index}.test.ts`
     const text = readFileSync(join(fixtureRoot, path), 'utf8')
     rmSync(join(fixtureRoot, path))
@@ -557,26 +649,37 @@ test('second fixture value', () => expect(value).toBe(2))
   })
   const boundaryRaw = join(fixtureRoot, 'boundary-raw')
   try {
-    for (const [offset, count] of [4, 5, 6].entries()) {
+    for (const [offset, count] of [6, 7, 8].entries()) {
       put('config/product/coverage-partitions.txt', `# partition boundary\n${app} ${count}\n`)
+      // A refused part late in its job warns toward the count discovery accepts, never higher.
+      env.COVERAGE_PART_STARTED_AT = `${Math.floor(Date.now() / 1000) - 230}`
+      env.COVERAGE_PART_TIMEOUT_MINUTES = '5'
+      const refused = gate('--ci-coverage-part', app, `1/${count}`, '--raw', boundaryRaw)
+      delete env.COVERAGE_PART_STARTED_AT
+      delete env.COVERAGE_PART_TIMEOUT_MINUTES
       failed(
-        gate('--ci-coverage-part', app, `1/${count}`, '--raw', boundaryRaw),
+        refused,
         new RegExp(
           `config/product/coverage-partitions\\.txt:2: ${app} declares ${count} coverage parts but Vitest discovered ${count - 1} test files`,
         ),
       )
+      assert.match(
+        refused.stdout,
+        new RegExp(`refused this declaration for its discovered test files \\(${count - 1}\\)`),
+      )
+      assert.doesNotMatch(refused.stdout, /Raise the declared count|Lower the declared count/)
       assert.equal(existsSync(boundaryRaw), false)
       assert.equal(existsSync(coverageReceipt), false)
       put(removedTests[offset].path, removedTests[offset].text)
     }
 
-    // Seven discovered files are accepted for six parts, including a real blob.
-    const extraTest = `${app}/src/part-7.test.ts`
+    // Nine discovered files are accepted for eight parts, including a real blob.
+    const extraTest = `${app}/src/part-9.test.ts`
     put(extraTest, removedTests[2].text)
     try {
-      checked(gate('--ci-coverage-part', app, '1/6', '--raw', boundaryRaw))
-      assert.equal(existsSync(join(boundaryRaw, 'blob-1-6.json')), true)
-      assert.equal(existsSync(join(boundaryRaw, 'part-1-6.json')), true)
+      checked(gate('--ci-coverage-part', app, '1/8', '--raw', boundaryRaw))
+      assert.equal(existsSync(join(boundaryRaw, 'blob-1-8.json')), true)
+      assert.equal(existsSync(join(boundaryRaw, 'part-1-8.json')), true)
     } finally {
       rmSync(join(fixtureRoot, extraTest))
     }
