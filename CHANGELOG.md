@@ -18,6 +18,13 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   `traceparent` goes only to approved origins. `@kit/otel` keeps log records' trace links and
   `listOtelEvents` filters on `traceId`. Nothing changes until configured
   ([request tracing](docs/kit/observability.md#request-tracing), go-silex/unkillable-kit#843).
+- `@kit/observability/diagnose` offers an opt-in, advisory diagnosis of one grouped
+  `kit.exception` incident through `@kit/infer`: a likely cause, a confidence, a verification
+  step and, only when the group fingerprint confirms it, a code location from a server-owned
+  allowlist. The model picks closed values; the Kit words the hypothesis and the step. It sends no source, stack, message or user data, requires a non-logging profile,
+  bounds calls and tokens, and never acts on the answer. Nothing calls it by default
+  ([incident diagnosis](docs/kit/observability.md#incident-diagnosis-opt-in),
+  go-silex/unkillable-kit#842).
 
 ### Production alerts
 
@@ -27,6 +34,13 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   result. Opt-in: the existing evaluator and Worker are unchanged
   ([release regression comparison](docs/kit/observability.md#release-regression-comparison),
   go-silex/unkillable-kit#839).
+- `@kit/production-alerts` exports an opt-in incident policy: `advanceIncidents` groups
+  application errors per Organization, service, environment and signal or exception
+  fingerprint, and returns one `opened`, `recovered` or `reopened` notification per episode
+  instead of one per occurrence or overlapping window. Missing data and windows without traffic
+  never count as recovery. The scheduled Worker and the CLI do not use it yet, so their
+  behaviour is unchanged ([incident grouping](docs/kit/observability.md#incident-grouping-policy-opt-in),
+  go-silex/unkillable-kit#840).
 
 ### Telemetry
 

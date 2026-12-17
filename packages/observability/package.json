@@ -3,7 +3,7 @@
   "version": "0.0.1",
   "private": true,
   "license": "MIT",
-  "description": "Privacy-safe exception capture and request tracing: browser listeners, restricted relays and bounded OTLP/HTTP JSON log and trace exporters.",
+  "description": "Privacy-safe exception capture and request tracing: browser listeners, restricted relays, bounded OTLP/HTTP JSON log and trace exporters and an optional advisory incident diagnosis.",
   "type": "module",
   "exports": {
     ".": {
@@ -30,6 +30,11 @@
       "types": "./src/server-trace.ts",
       "import": "./src/server-trace.ts",
       "default": "./src/server-trace.ts"
+    },
+    "./diagnose": {
+      "types": "./src/diagnose.ts",
+      "import": "./src/diagnose.ts",
+      "default": "./src/diagnose.ts"
     }
   },
   "scripts": {
@@ -39,9 +44,11 @@
     "build": "echo ok"
   },
   "dependencies": {
-    "zod": "^4.6.7"
+    "zod": "^4.6.7",
+    "@kit/infer": "workspace:*"
   },
   "devDependencies": {
-    "vitest": "^5.1.2"
+    "vitest": "^5.1.2",
+    "@kit/production-alerts": "workspace:*"
   }
 }

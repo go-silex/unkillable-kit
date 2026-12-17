@@ -478,9 +478,11 @@
       "name": "@kit/observability",
       "version": "0.0.1",
       "dependencies": {
+        "@kit/infer": "workspace:*",
         "zod": "^4.6.7",
       },
       "devDependencies": {
+        "@kit/production-alerts": "workspace:*",
         "vitest": "^5.1.2",
       },
     },
