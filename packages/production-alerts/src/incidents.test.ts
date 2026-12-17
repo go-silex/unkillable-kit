@@ -12,7 +12,7 @@ import type { IncidentBook, IncidentStep, MeasuredWindow } from './incident-type
 import { advanceIncidents, EMPTY_INCIDENT_BOOK } from './incidents'
 
 const BASE = Date.parse('2026-03-10T12:00:00.000Z')
-const NOW = '2026-03-12T00:00:00.000Z'
+const NOW = '2026-03-11T12:00:00.000Z' // minute 1440
 const at = (minutes: number) => new Date(BASE + minutes * 60_000).toISOString()
 const scopeA = { orgId: 'org_a', service: 'example-api', environment: 'production' }
 const scopeB = { orgId: 'org_b', service: 'example-api', environment: 'production' }
@@ -272,10 +272,10 @@ test('reordered overlapping windows count the same occurrences once', () => {
 
 test('a recurrence reopens once with a new episode; a late older breach does not', () => {
   const { book, steps, kinds } = run([
-    failing(0, 20),
+    failing(10, 20),
     healthy(20, 40),
     healthy(40, 60),
-    failing(5, 25), // late window starting before the confirmed recovery
+    failing(0, 15), // late window already followed by confirmed recovery
     failing(90, 110),
     failing(90, 110),
   ])
@@ -289,7 +289,7 @@ test('a recurrence reopens once with a new episode; a late older breach does not
   ])
   const ids = steps.flatMap((step) => step.transitions.map((t) => t.id))
   assert.equal(new Set(ids).size, ids.length)
-  assert.equal(ids[2], `org_a|example-api|production|http5xx@${at(0)}/2/reopened`)
+  assert.equal(ids[2], `org_a|example-api|production|http5xx@${at(10)}/2/reopened`)
   assert.equal(book.incidents[0].episode, 2)
   assert.equal(book.incidents[0].openedAt, at(90))
 })
@@ -426,11 +426,83 @@ test('conflicting measurements of one scope are both ignored', () => {
 
 test('stale windows are ignored and old resolved incidents are pruned', () => {
   const { book } = run([failing(0, 20), healthy(20, 40), healthy(40, 60)])
-  const later = advanceIncidents(book, healthy(60 * 25, 60 * 25 + 20), policy, NOW)
+  const later = advanceIncidents(book, healthy(60 * 24, 60 * 24 + 20), policy, at(60 * 25))
   assert.deepEqual(later.book.incidents, [])
-  const stale = advanceIncidents(later.book, failing(0, 20), policy, NOW)
+  const stale = advanceIncidents(later.book, failing(0, 60), policy, at(60 * 25))
   assert.equal(stale.report.stale, true)
   assert.equal(stale.book, later.book)
+})
+
+test('a broad late breach after recovery reopens and is not masked by a narrower one', () => {
+  const { kinds, book } = run([failing(0, 10), healthy(10, 40), failing(5, 60), failing(50, 60)])
+  assert.deepEqual(kinds, [['http5xx:opened'], ['http5xx:recovered'], ['http5xx:reopened'], []])
+  assert.equal(book.incidents[0].status, 'open')
+})
+
+test('time measured without traffic is cut from overlapping healthy windows', () => {
+  const idle = window(25, 35, [scope({ invocations: 0 })])
+  const { kinds, book } = run([failing(0, 10), healthy(10, 30), idle, healthy(30, 50)])
+  assert.deepEqual(kinds, [['http5xx:opened'], [], [], []])
+  const resumed = run([healthy(50, 70)], book)
+  assert.deepEqual(resumed.kinds, [['http5xx:recovered']])
+  assert.equal(resumed.book.incidents[0].recoveryStartedAt, at(35))
+})
+
+test('a healthy window replayed after a late breach emits nothing new', () => {
+  const { kinds, book } = run([
+    failing(0, 10),
+    healthy(10, 40),
+    healthy(60, 90),
+    failing(45, 55), // late, already followed by 30 healthy minutes
+    healthy(60, 90),
+  ])
+  assert.deepEqual(kinds, [['http5xx:opened'], ['http5xx:recovered'], [], [], []])
+  assert.equal(book.incidents[0].status, 'resolved')
+})
+
+test('a later window of one scope never ages out or drops counts of another scope', () => {
+  const rules = readIncidentPolicy({ maxLatenessMs: 60 * 60_000, maxWindowMs: 60 * 60_000 })
+  const scopes = [scope({ invocations: 10 })]
+  const windowA = window(20, 40, scopes, [occurrence(21), occurrence(22)])
+  const windowB = window(80, 90, [scope({ invocations: 10, http5xx: 9 }, { scope: scopeB })])
+  const alone = advanceIncidents(EMPTY_INCIDENT_BOOK, windowA, rules, at(90))
+  const afterB = advanceIncidents(
+    advanceIncidents(EMPTY_INCIDENT_BOOK, windowB, rules, at(90)).book,
+    windowA,
+    rules,
+    at(90),
+  )
+  const exceptionOf = (book: IncidentBook) =>
+    book.incidents.find((incident) => incident.scope.orgId === 'org_a')?.exceptions
+  assert.equal(exceptionOf(alone.book)?.count, 2)
+  assert.deepEqual(exceptionOf(afterB.book), exceptionOf(alone.book))
+})
+
+test('report rows stay bounded: below-threshold fingerprints are summed per scope', () => {
+  const exceptions = Array.from({ length: 51 }, (_, index) =>
+    occurrence(1, { fingerprint: index.toString(16).padStart(32, '0') }),
+  )
+  const { report } = advanceIncidents(
+    EMPTY_INCIDENT_BOOK,
+    window(0, 20, [scope({ invocations: 100 })], exceptions),
+    policy,
+    NOW,
+  )
+  assert.deepEqual(
+    report.evidence.map((e) => e.signal),
+    ['failures', 'http5xx'],
+  )
+  assert.deepEqual(report.untracked, [{ scope: scopeA, groups: 51, occurrences: 51 }])
+})
+
+test('policies never share mutable rules', () => {
+  const first = readIncidentPolicy()
+  first.http5xx.count = 1
+  first.exceptions.minOccurrences = 9
+  assert.equal(first.failures.count, 5)
+  assert.equal(readIncidentPolicy().http5xx.count, 5)
+  assert.equal(readIncidentPolicy().exceptions.minOccurrences, 2)
+  assert.ok(Object.isFrozen(DEFAULT_INCIDENT_POLICY.http5xx))
 })
 
 test('windows are validated against now and the maximum length', () => {

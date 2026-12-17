@@ -121,6 +121,71 @@ function recordBreach(incident: Work, window: Interval, evidence: SignalEvidence
     }
 }
 
+/**
+ * The first stretch of healthy windows, minus any time measured without traffic, that starts
+ * at or after `from` and lasts `recoveryMs`.
+ */
+function confirmedRecovery(incident: Work, from: number, policy: IncidentPolicy) {
+  for (const range of incident.healthy)
+    for (const part of uncovered(range, incident.idle, Number.NEGATIVE_INFINITY))
+      if (part.start >= from && part.end - part.start >= policy.recoveryMs) return part
+}
+
+/** Health measured before or across the newest breach no longer counts towards recovery. */
+function moveLastBreach(incident: Work, end: number): void {
+  const lastBreach = Math.max(Date.parse(incident.lastBreachAt), end)
+  incident.lastBreachAt = iso(lastBreach)
+  incident.healthy = incident.healthy.filter((range) => range.start >= lastBreach)
+}
+
+function applyBreach(
+  incident: Work,
+  window: Interval,
+  evidence: SignalEvidence,
+  horizon: number,
+  policy: IncidentPolicy,
+): IncidentTransition | undefined {
+  // A duplicate or already covered breach window carries no new failure.
+  if (!uncovered(window, incident.breaches, horizon).length) return undefined
+  recordBreach(incident, window, evidence)
+  if (incident.status === 'open') {
+    moveLastBreach(incident, window.end)
+    return transition(incident, 'continued', window, evidence)
+  }
+  // A late window already followed by confirmed recovery is history, not a recurrence.
+  if (confirmedRecovery(incident, window.end, policy)) return undefined
+  incident.status = 'open'
+  incident.episode++
+  incident.openedAt = iso(window.start)
+  incident.recoveryStartedAt = null
+  incident.resolvedAt = null
+  moveLastBreach(incident, window.end)
+  return transition(incident, 'reopened', window, evidence)
+}
+
+function applyHealth(
+  incident: Work,
+  window: Interval,
+  evidence: SignalEvidence,
+  policy: IncidentPolicy,
+): IncidentTransition | undefined {
+  const lastBreach = Date.parse(incident.lastBreachAt)
+  // Time measured without traffic is cut from any health that overlaps it.
+  if (evidence.status === 'no-traffic')
+    incident.idle = fillSmallestGaps(union(incident.idle, window))
+  // Only healthy windows wholly after the last breach count towards recovery. Dropping the
+  // oldest health evidence can delay a recovery, never invent one.
+  else if (evidence.status === 'healthy' && window.start >= lastBreach)
+    incident.healthy = union(incident.healthy, window).slice(-MAX_RANGES)
+  else return undefined
+  const confirmed = incident.status === 'open' && confirmedRecovery(incident, lastBreach, policy)
+  if (!confirmed) return undefined
+  incident.status = 'resolved'
+  incident.recoveryStartedAt = iso(confirmed.start)
+  incident.resolvedAt = iso(confirmed.end)
+  return transition(incident, 'recovered', window, evidence)
+}
+
 export function apply(
   incident: Work,
   candidate: Candidate,
@@ -133,58 +198,16 @@ export function apply(
   if (evidence.status === 'missing' && !candidate.group) return undefined
   count(incident, candidate, measurement, window, horizon, policy)
   if (window.end > Date.parse(incident.lastEvidenceAt)) incident.lastEvidenceAt = iso(window.end)
-
-  if (evidence.status === 'breach') {
-    // A duplicate or already covered breach window carries no new failure.
-    if (!uncovered(window, incident.breaches, horizon).length) return undefined
-    recordBreach(incident, window, evidence)
-    if (incident.status === 'resolved') {
-      // A late window that started before the confirmed recovery cannot reopen it.
-      if (window.start < Date.parse(incident.recoveryStartedAt ?? incident.lastBreachAt))
-        return undefined
-      incident.status = 'open'
-      incident.episode++
-      incident.openedAt = iso(window.start)
-      incident.lastBreachAt = iso(window.end)
-      incident.recoveryStartedAt = null
-      incident.resolvedAt = null
-      incident.healthy = []
-      return transition(incident, 'reopened', window, evidence)
-    }
-    const lastBreach = Math.max(Date.parse(incident.lastBreachAt), window.end)
-    incident.lastBreachAt = iso(lastBreach)
-    // Health measured before or across the newest breach no longer counts towards recovery.
-    incident.healthy = incident.healthy.filter((range) => range.start >= lastBreach)
-    return transition(incident, 'continued', window, evidence)
-  }
-
-  // Only complete, healthy windows wholly after the last breach count towards recovery.
-  if (
-    evidence.status !== 'healthy' ||
-    incident.status !== 'open' ||
-    window.start < Date.parse(incident.lastBreachAt)
-  )
-    return undefined
-  // Dropping the oldest health evidence can delay a recovery, never invent one.
-  incident.healthy = union(incident.healthy, window).slice(-MAX_RANGES)
-  const confirmed = incident.healthy.find((range) => range.end - range.start >= policy.recoveryMs)
-  if (!confirmed) return undefined
-  incident.status = 'resolved'
-  incident.recoveryStartedAt = iso(confirmed.start)
-  incident.resolvedAt = iso(confirmed.end)
-  incident.healthy = []
-  return transition(incident, 'recovered', window, evidence)
+  return evidence.status === 'breach'
+    ? applyBreach(incident, window, evidence, horizon, policy)
+    : applyHealth(incident, window, evidence, policy)
 }
 
-export function open(
-  candidate: Candidate,
-  window: Interval,
-  horizon: number,
-  policy: IncidentPolicy,
-): Work {
+/** A new incident counts every occurrence of its opening window: nothing was applied before. */
+export function open(candidate: Candidate, window: Interval, policy: IncidentPolicy): Work {
   const id = `${candidate.key}@${iso(window.start)}`
   const at = iso(window.start)
-  const items = (candidate.group?.items ?? []).filter((item) => item.time >= horizon)
+  const items = candidate.group?.items ?? []
   return {
     id,
     key: candidate.key,
@@ -209,6 +232,7 @@ export function open(
       candidate.signal === 'exception' ? (summarize(items, policy.maxReleases) ?? null) : null,
     breaches: [{ ...window }],
     healthy: [],
+    idle: [],
     counted: candidate.signal === 'exception' ? [{ ...window }] : [],
   }
 }

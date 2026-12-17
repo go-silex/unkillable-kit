@@ -61,12 +61,16 @@ export type SignalEvidence = {
 
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
-const DEFAULT_RULE: RateRule = { count: 5, rateBps: 500, minInvocations: 20 }
+const DEFAULT_RULE: Readonly<RateRule> = Object.freeze({
+  count: 5,
+  rateBps: 500,
+  minInvocations: 20,
+})
 
 export const DEFAULT_INCIDENT_POLICY: Readonly<IncidentPolicy> = Object.freeze({
   http5xx: DEFAULT_RULE,
   failures: DEFAULT_RULE,
-  exceptions: { minOccurrences: 2 },
+  exceptions: Object.freeze({ minOccurrences: 2 }),
   recoveryMs: 30 * MINUTE,
   maxLatenessMs: 24 * HOUR,
   maxWindowMs: 6 * HOUR,
@@ -100,7 +104,8 @@ function fields(value: unknown, keys: readonly string[], key: string): Record<st
 }
 
 function readRule(value: unknown, key: string): RateRule {
-  if (value === undefined) return DEFAULT_RULE
+  // Each signal gets its own copy, so changing one rule never changes the other.
+  if (value === undefined) return { ...DEFAULT_RULE }
   const rule = fields(value, ['count', 'rateBps', 'minInvocations'], key)
   const count = rule.count === null ? null : integer(rule.count, 0, 1, 1e9, `${key}.count`) || null
   const rateBps =
@@ -125,7 +130,7 @@ export function readIncidentPolicy(value: unknown = {}): IncidentPolicy {
   const input = fields(value, POLICY_KEYS, 'policy')
   const exceptions =
     input.exceptions === undefined
-      ? DEFAULT_INCIDENT_POLICY.exceptions
+      ? { ...DEFAULT_INCIDENT_POLICY.exceptions }
       : {
           minOccurrences: integer(
             fields(input.exceptions, ['minOccurrences'], 'exceptions').minOccurrences,
@@ -200,13 +205,13 @@ export function evaluateSeries(
     return { status: 'missing', count: null, invocations: null }
   const count = series[signal]
   const { invocations } = series
-  // A rate is only defined on complete data with enough invocations; integer math keeps edges exact.
+  // A rate is only defined on complete data with enough invocations; BigInt keeps edges exact.
   const rateBps = rule.rateBps ?? 0
   const rated = series.coverage === 'complete' && rateBps > 0 && invocations >= rule.minInvocations
   let status: EvidenceStatus = 'healthy'
   if (
     (rule.count !== null && count >= rule.count) ||
-    (rated && count * 10_000 >= rateBps * invocations)
+    (rated && BigInt(count) * 10_000n >= BigInt(rateBps) * BigInt(invocations))
   )
     status = 'breach'
   else if (series.coverage === 'partial') status = 'partial'

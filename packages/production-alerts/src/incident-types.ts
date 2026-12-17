@@ -36,11 +36,14 @@ export type Incident = {
   exceptions: ExceptionEvidence | null
   /** Bounded, merged ranges used to skip duplicates and to count each occurrence once. */
   breaches: TimeRange[]
+  /** Healthy windows that started after the last breach. */
   healthy: TimeRange[]
+  /** Time measured without traffic, which never counts towards recovery. */
+  idle: TimeRange[]
   counted: TimeRange[]
 }
 
-export type IncidentBook = { version: 1; latestEnd: string | null; incidents: Incident[] }
+export type IncidentBook = { version: 1; incidents: Incident[] }
 
 /** Half-open UTC window `[start, end)` with every measured scope and its exception records. */
 export type MeasuredWindow = {
@@ -82,11 +85,16 @@ export type IncidentOverflow = {
   droppedOccurrences: number
 }
 
+/** Exception groups below the recurrence threshold that have no incident. */
+export type UntrackedExceptions = { scope: IncidentScope; groups: number; occurrences: number }
+
 export type IncidentReport = {
-  /** The window ended before the lateness horizon and was ignored. */
+  /** The window ended `maxLatenessMs` or more before `now` and was ignored. */
   stale: boolean
+  /** Counters of each measured scope, and the evidence of every incident after the step. */
   evidence: KeyedEvidence[]
   overflow: IncidentOverflow[]
+  untracked: UntrackedExceptions[]
   rejectedScopes: number
   rejectedOccurrences: number
 }
@@ -97,9 +105,10 @@ export type IncidentStep = {
   report: IncidentReport
 }
 
-export type Work = Omit<Incident, 'breaches' | 'healthy' | 'counted'> & {
+export type Work = Omit<Incident, 'breaches' | 'healthy' | 'idle' | 'counted'> & {
   breaches: Interval[]
   healthy: Interval[]
+  idle: Interval[]
   counted: Interval[]
 }
 

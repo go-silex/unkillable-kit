@@ -4,8 +4,6 @@ import {
   compare,
   type IncidentScope,
   type Interval,
-  instant,
-  iso,
   scopeKey,
 } from './incident-groups'
 import {
@@ -19,7 +17,6 @@ import {
 import { apply, fromRanges, open, toRanges, transition } from './incident-transitions'
 import type {
   Candidate,
-  Incident,
   IncidentBook,
   IncidentOverflow,
   IncidentReport,
@@ -27,6 +24,7 @@ import type {
   IncidentStep,
   IncidentTransition,
   MeasuredWindow,
+  UntrackedExceptions,
   Work,
 } from './incident-types'
 
@@ -37,7 +35,6 @@ import type {
 
 export const EMPTY_INCIDENT_BOOK: Readonly<IncidentBook> = Object.freeze({
   version: 1,
-  latestEnd: null,
   incidents: [],
 })
 
@@ -65,7 +62,7 @@ function readMeasurements(
 function collectCandidates(
   measurements: Map<string, ScopeMeasurement>,
   groups: Map<string, CollectedGroup>,
-  incidents: readonly Incident[],
+  incidents: Iterable<Work>,
   policy: IncidentPolicy,
 ): Candidate[] {
   const candidates = new Map<string, Candidate>()
@@ -94,7 +91,6 @@ function admit(
   openings: readonly Candidate[],
   incidents: Map<string, Work>,
   window: Interval,
-  horizon: number,
   policy: IncidentPolicy,
 ): { opened: IncidentTransition[]; overflow: IncidentOverflow[] } {
   const perScope = new Map<string, number>()
@@ -119,7 +115,7 @@ function admit(
     const scope = scopeKey(candidate.scope)
     const used = perScope.get(scope) ?? 0
     if (incidents.size < policy.maxIncidents && used < policy.maxIncidentsPerScope) {
-      const incident = open(candidate, window, horizon, policy)
+      const incident = open(candidate, window, policy)
       incidents.set(candidate.key, incident)
       perScope.set(scope, used + 1)
       opened.push(transition(incident, 'opened', window, candidate.evidence))
@@ -138,10 +134,34 @@ function admit(
   return { opened, overflow }
 }
 
+/** Rows for measured counters and incidents; other exception groups are summed per scope. */
+function summarizeEvidence(
+  candidates: readonly Candidate[],
+  measurements: Map<string, ScopeMeasurement>,
+  incidents: Map<string, Work>,
+  report: IncidentReport,
+): void {
+  const untracked = new Map<string, UntrackedExceptions>()
+  for (const candidate of candidates) {
+    const { key, scope, signal, fingerprint, evidence, group } = candidate
+    const scoped = scopeKey(scope)
+    if (incidents.has(key) || (signal !== 'exception' && measurements.has(scoped)))
+      report.evidence.push({ ...evidence, key, scope, signal, fingerprint })
+    else if (signal === 'exception' && evidence.status !== 'breach') {
+      const entry = untracked.get(scoped) ?? { scope, groups: 0, occurrences: 0 }
+      entry.groups++
+      entry.occurrences += group?.items.length ?? 0
+      untracked.set(scoped, entry)
+    }
+  }
+  report.untracked = [...untracked.values()]
+}
+
 /**
  * Applies one measured window to the book. The input book is not modified. Applying the same
  * window again, or a window already covered by earlier ones, returns no transition and counts
  * nothing twice. Silence, missing coverage and windows without traffic never resolve an incident.
+ * The lateness horizon comes from `now`, so one scope's windows never age out another's.
  */
 export function advanceIncidents(
   previous: IncidentBook,
@@ -150,16 +170,16 @@ export function advanceIncidents(
   now: string,
 ): IncidentStep {
   const bounds = windowBounds(window, now, policy)
-  const latest = instant(previous.latestEnd)
   const report: IncidentReport = {
     stale: false,
     evidence: [],
     overflow: [],
+    untracked: [],
     rejectedScopes: 0,
     rejectedOccurrences: 0,
   }
   // Everything before the horizon reads as already applied.
-  const horizon = (latest ?? Number.NEGATIVE_INFINITY) - policy.maxLatenessMs
+  const horizon = Date.parse(now) - policy.maxLatenessMs
   if (bounds.end <= horizon) {
     report.stale = true
     return { book: previous, transitions: [], report }
@@ -168,55 +188,50 @@ export function advanceIncidents(
   const { groups, rejected } = collectOccurrences(window.exceptions, bounds)
   report.rejectedOccurrences = rejected
 
-  const incidents = new Map<string, Work>(
-    previous.incidents.map((incident) => [
-      incident.key,
-      {
+  const incidents = new Map<string, Work>()
+  // Resolved incidents older than the horizon are forgotten.
+  for (const incident of previous.incidents)
+    if (incident.status === 'open' || Date.parse(incident.resolvedAt ?? '') > horizon)
+      incidents.set(incident.key, {
         ...incident,
         breaches: toRanges(incident.breaches),
         healthy: toRanges(incident.healthy),
+        idle: toRanges(incident.idle),
         counted: toRanges(incident.counted),
-      },
-    ]),
-  )
+      })
+  const candidates = collectCandidates(measurements, groups, incidents.values(), policy)
   const transitions: IncidentTransition[] = []
   const openings: Candidate[] = []
-  for (const candidate of collectCandidates(measurements, groups, previous.incidents, policy)) {
-    const { key, scope, signal, fingerprint, evidence } = candidate
-    report.evidence.push({ ...evidence, key, scope, signal, fingerprint })
-    const incident = incidents.get(key)
-    const measurement = measurements.get(scopeKey(scope))
+  for (const candidate of candidates) {
+    const incident = incidents.get(candidate.key)
+    const measurement = measurements.get(scopeKey(candidate.scope))
     const step = incident && apply(incident, candidate, measurement, bounds, horizon, policy)
     if (step) transitions.push(step)
-    else if (!incident && evidence.status === 'breach') openings.push(candidate)
+    else if (!incident && candidate.evidence.status === 'breach') openings.push(candidate)
   }
-
-  const nextLatest = Math.max(latest ?? bounds.end, bounds.end)
-  const nextHorizon = nextLatest - policy.maxLatenessMs
-  for (const [key, incident] of incidents)
-    if (incident.status === 'resolved' && Date.parse(incident.resolvedAt ?? '') <= nextHorizon)
-      incidents.delete(key)
-  const { opened, overflow } = admit(openings, incidents, bounds, horizon, policy)
+  const { opened, overflow } = admit(openings, incidents, bounds, policy)
   report.overflow = overflow
+  summarizeEvidence(candidates, measurements, incidents, report)
   return {
-    book: toBook(incidents, nextLatest, nextHorizon),
+    book: toBook(incidents, horizon),
     transitions: [...transitions, ...opened].sort((a, b) => compare(a.key, b.key)),
     report,
   }
 }
 
-/** Serializes the book; everything before the horizon reads as applied, so it is dropped. */
-function toBook(incidents: Map<string, Work>, latest: number, horizon: number): IncidentBook {
+/** Serializes the book; ranges before the horizon read as applied, so they are dropped. */
+function toBook(incidents: Map<string, Work>, horizon: number): IncidentBook {
+  const recent = (ranges: Interval[]) => fromRanges(ranges.filter((range) => range.end > horizon))
   return {
     version: 1,
-    latestEnd: iso(latest),
     incidents: [...incidents.values()]
       .sort((a, b) => compare(a.key, b.key))
       .map((incident) => ({
         ...incident,
-        breaches: fromRanges(incident.breaches.filter((range) => range.end > horizon)),
-        healthy: fromRanges(incident.healthy),
-        counted: fromRanges(incident.counted.filter((range) => range.end > horizon)),
+        breaches: recent(incident.breaches),
+        healthy: recent(incident.healthy),
+        idle: recent(incident.idle),
+        counted: recent(incident.counted),
       })),
   }
 }

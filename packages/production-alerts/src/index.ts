@@ -35,6 +35,7 @@ export type {
   MeasuredWindow,
   TimeRange,
   TransitionKind,
+  UntrackedExceptions,
 } from './incident-types'
 export { advanceIncidents, EMPTY_INCIDENT_BOOK } from './incidents'
 
