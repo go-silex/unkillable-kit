@@ -229,6 +229,12 @@
       "file": "0040_instruction_selection.sql",
       "set": "instructions",
       "kitSha256": "2958bdf159bd0d2e58cf3bc828b2d44ab1eac79646f7a97a3f166126487e1252"
+    },
+    {
+      "id": "otel_traces",
+      "file": "0041_otel_traces.sql",
+      "set": "otel_traces",
+      "kitSha256": "66e7f6509c59cb298996e7c847137a00357c27bc850386c9ebcd7aee1e35c579"
     }
   ]
 }

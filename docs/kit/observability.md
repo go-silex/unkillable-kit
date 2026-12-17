@@ -12,6 +12,52 @@ The factory requests propagation and converts non-API handler exceptions to an e
 
 This protects only this factory's Better Auth logger and HTTP handler paths. It does not sanitize direct `auth.api` callers, other App or library sinks, HTTP response bodies, Cloudflare serialization or independently constructed Better Auth instances; each remains its owner's responsibility.
 
+## Exception capture
+
+[`@kit/observability`](../../packages/observability/README.md) is opt-in. It does not replace
+structured logs or Workers Logs: it adds one `kit.exception` OTLP/HTTP JSON log record per
+handled server exception or browser error, for a telemetry backend such as a `@kit/otel` ingest.
+Without configuration nothing is captured, no listener does work and no request leaves the
+Worker.
+
+Each record carries the resource `service.name` and `service.version`, then
+`deployment.environment.name`, `error.type`, `kit.runtime` (`browser` or `server`),
+`kit.fingerprint` (32 lowercase hex), `success=false` and, optionally, `kit.location`.
+`error.type` comes from a closed taxonomy of built-in error constructors plus `NonError` and
+`Opaque`. `kit.location` is a code identifier the server approves, never a path. The
+fingerprint covers service, runtime, error type and location only, so it stays stable across
+requests and deployments. Records never contain an error message, stack, URL, query, header,
+body or user, session or Organization identifier.
+
+The browser never holds an ingestion key. It posts `{ errorType, location? }` batches to a relay
+route on its own API, behind the browser session and the origin guard. The server rejects any
+other field, caps the body at 2,048 bytes and 10 reports, and attributes service, version,
+environment, time and fingerprint itself. Per isolate, the exporter accepts 60 server and 60
+browser records per minute, runs at most 4 exports at once with a 3-second timeout, and drops
+anything beyond that. A record counts as delivered only on a confirmed acknowledgment. Failed or
+unconfirmed exports, and records the receiver rejects through `partialSuccess`, are logged as a
+fixed `exception_report_dropped` event and never reported as exceptions. A
+failure of the relay request itself is not reported either.
+
+### Enable it in the Example Apps
+
+1. Issue an `otlp_` ingest key in the Organization that receives Kit telemetry, as described in
+   the [`@kit/otel` adoption steps](../../packages/otel/README.md#adoption).
+2. On `example-api`, set `OBSERVABILITY_OTLP_LOGS_ENDPOINT` (the full URL ending in `/v1/logs`,
+   HTTPS) and the `OBSERVABILITY_OTLP_KEY` secret. Handled `5xx` responses are then exported,
+   including the scrubbed `5xx` that Better Auth answers after handling its own exception
+   (`Opaque`, location `api.auth`). Setting only one of the two, a key that is not an `otlp_`
+   ingest key, or an endpoint without the `/v1/logs` path logs `exception_export_config_invalid`
+   and exports nothing.
+3. For browser errors, also set `OBSERVABILITY_BROWSER_INTAKE=true` on `example-api` and build
+   `example-web` with `VITE_OBSERVABILITY_CAPTURE=true`. The relay answers `404` until both API
+   settings are present, and the browser then stops sending for that page.
+
+Responses, request IDs and browser default error handling are unchanged. Known limits: the
+relay accepts reports only from signed-in, non-impersonating sessions; relayed browser records
+use the API's version, because the server does not trust a version claimed by the browser;
+limits are per isolate, not global.
+
 ## Starter Worker configuration
 
 [`apps/starter-api/wrangler.toml`](../../apps/starter-api/wrangler.toml) has only the top-level environment. It enables observability, Workers Logs and Workers traces explicitly, and sets `redact_query_string = true`.
@@ -423,6 +469,51 @@ the evaluator and scheduled heartbeat against controlled provider responses, and
 policy against synthetic windows. `bun run kit:outer-proof`
 exercises a separate synthetic Product App with all Kit Apps absent. None of these proofs
 qualifies a live account, dataset, Cron schedule, Slack destination or external channel.
+
+### Release regression comparison
+
+`compareReleases` from `@kit/production-alerts` is an opt-in, pure comparison that tells whether a
+release change coincides with worse error rates or latency. Nothing calls it by default: the Worker,
+its thresholds, Slack posts and incident handling are unchanged. A caller supplies aggregates it
+already trusts for one Organization, service and environment:
+
+- **Samples:** half-open UTC buckets with invocations, HTTP 5xx, failed executions and mean wall
+  time, plus the observed `coverage` fraction (0–1). `null` means not collected; it is never read as
+  zero. A failed execution need not return a 5xx and a 5xx is never added to the failures, so the
+  two rates are judged independently. A bucket with no invocations has a `null` wall time.
+- **Releases:** a baseline window served only by one release and a later, non-overlapping candidate
+  window served only by another. Attribution comes from the server's record of release transitions
+  (`from`, `to`, `startedAt`, `completedAt`), in which exactly one transition, from the baseline to
+  the candidate release, lies between the windows. Alternatively, every bucket with invocations is
+  tagged with exactly one release (an empty list marks a bucket without invocations). A window that
+  touches a transition, an inconsistent transition record, a sample that crosses a window edge or
+  carries another release, overlapping samples, samples from another scope, and inconsistent counts
+  make the result `invalid` with a typed reason. Timing alone never identifies a release.
+- **Thresholds:** `minInvocations` (500) and `minCoverage` (0.9) apply per window and measurement.
+  A measurement regresses only when the candidate is worse than the baseline by at least both the
+  absolute and the relative threshold: 1 point and 50% for each error rate, 100 ms and 25% for mean
+  wall time. `regressionThresholds` fills omitted values and rejects invalid ones. Decisions use
+  exact decimal arithmetic on each number as written, so a change equal to a threshold meets it
+  whatever the number of buckets; reported values and changes are rounded numbers. Coverage is
+  weighted by elapsed time: 90% coverage means 90% of the window was observed, not necessarily 90%
+  of its requests.
+
+Rates and latency are weighted by invocations, so quiet buckets cannot dominate. Each of the three
+measurements is `regressed`, `stable`, `improved` or `insufficient` (with `volume` or `coverage`) and
+reports both releases' invocations, coverage and value, and the change. A zero baseline has no
+relative change; it regresses on the absolute threshold alone and cannot improve. The overall
+`status` is `regression` when any measurement regressed, `clean` only when all three had enough
+evidence and none regressed, and `inconclusive` otherwise. A rollback is the same comparison with
+the restored release as candidate: an `improved` measurement on thin or partial evidence remains
+`inconclusive`, never a clean recovery.
+
+A `regression` is technical evidence for incident evaluation, not a diagnosis. Correlation is not
+causation: traffic mix, a dependency, a configuration change or a data migration landing near the
+rollout produce the same signal. Confirm the cause before acting on it. A `clean` result covers only
+these three averages over the compared windows; it does not exclude tail latency, a single failing
+route, errors that are neither 5xx nor failed executions, or effects that appear later. The
+comparison accepts at most 2,000 samples and 100 transitions. Package tests exercise synthetic time
+series only; no live dataset is qualified.
 
 ## Product options (env-guarded — not shipped by the kit)
 

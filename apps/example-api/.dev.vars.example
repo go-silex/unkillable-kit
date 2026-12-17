@@ -47,3 +47,9 @@ FLOW_ALLOWED_MODELS=kit-infer
 # NOTIFICATIONS_RETENTION_DAYS=90
 # NOTIFICATION_DELIVERIES_RETENTION_DAYS=30
 PRESIGN_MODE=mock
+# Exception export (@kit/observability). Unset = nothing captured or exported. Both values together.
+# Local end-to-end: point at a local @kit/otel ingest and use a fixture otlp_ key, never a real one.
+# OBSERVABILITY_OTLP_LOGS_ENDPOINT=http://127.0.0.1:8787/v1/logs
+# OBSERVABILITY_OTLP_KEY=replace-me
+# Session-guarded browser relay for the Example Web App (also set VITE_OBSERVABILITY_CAPTURE=true there).
+# OBSERVABILITY_BROWSER_INTAKE=true

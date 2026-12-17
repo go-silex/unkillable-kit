@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { getManifest, type SchemaFixtures, sqlNames } from './kit-schema-self-test'
 import type { SelfTestSuite } from './self-test'
 
-/** Opt-in sets appended to a fresh default (`core,audit`) Product: `oidc_provider`, `login_addresses`, `instructions`. */
+/** Opt-in sets appended to a fresh default (`core,audit`) Product: `oidc_provider`, `login_addresses`, `instructions`, `otel_traces`. */
 export function testOptInSets(
   suite: SelfTestSuite,
   fx: SchemaFixtures,
@@ -76,6 +76,33 @@ export function testOptInSets(
         n: 0,
       })
       inventory(instructions, defaultSeed, 'core,audit,instructions')
+    } finally {
+      db.close()
+    }
+  })
+
+  const traces = copy(defaultApp, 'case2-otel-traces')
+  suite.test('2t OTel trace spans omitted without opt-in', () => {
+    seed(traces, '--modules', 'core,audit,otel')
+    assert.ok(getManifest(traces).modules.otel?.productFile)
+    assert.equal(getManifest(traces).modules.otel_traces, undefined)
+  })
+  suite.test('2t otel_traces opt-in appends only the span table after otel', () => {
+    const db = new Database(':memory:')
+    try {
+      const applied = sqlNames(join(traces, 'migrations'))
+      for (const file of applied) db.exec(readFileSync(join(traces, 'migrations', file), 'utf8'))
+      seed(traces, '--modules', 'core,audit,otel,otel_traces')
+      const added = sqlNames(join(traces, 'migrations')).filter((file) => !applied.includes(file))
+      assert.equal(added.length, 1)
+      const { modules } = getManifest(traces)
+      assert.equal(modules.otel_traces?.productFile, join('migrations', added[0]!))
+      assert.ok(
+        modules.otel?.productFile && modules.otel.productFile < join('migrations', added[0]!),
+      )
+      db.exec(readFileSync(join(traces, 'migrations', added[0]!), 'utf8'))
+      assert.deepEqual(db.query('SELECT count(*) AS n FROM otel_spans').get(), { n: 0 })
+      inventory(traces, defaultSeed, 'core,audit,otel,otel_traces')
     } finally {
       db.close()
     }

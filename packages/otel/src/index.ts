@@ -21,6 +21,12 @@ export {
   parseUnixNanoToMs,
 } from './otlp-parser'
 export {
+  otlpTracesRequestSchema,
+  type ParsedOtlpTraces,
+  type ParseOtlpTracesOptions,
+  parseOtlpTracesRequest,
+} from './otlp-traces'
+export {
   cleanBoundedString,
   decodeOtlpAttributes,
   isSensitiveAttributeKey,
@@ -31,6 +37,26 @@ export {
   sanitizeAttributes,
   unwrapOtlpAnyValue,
 } from './sanitize'
+export {
+  DEFAULT_TRACE_SPANS,
+  type GetOtelTraceQuery,
+  type ListOtelSpansQuery,
+  MAX_TRACE_SPANS,
+  type NewOtelSpanRow,
+  OTEL_HTTP_METHODS,
+  OTEL_OPERATION_CATEGORIES,
+  OTEL_SPAN_KINDS,
+  OTEL_SPAN_STATUS_CODES,
+  type OtelHttpMethod,
+  type OtelOperationCategory,
+  type OtelSpanKind,
+  type OtelSpanRecord,
+  type OtelSpanStatusCode,
+  type OtelSpansPage,
+  type OtelTrace,
+  type OtelTracesPurgeResult,
+  type OtlpTracesResponse,
+} from './trace-types'
 export {
   type AuthenticatedIngestKey,
   type CreatedOtelIngestKey,

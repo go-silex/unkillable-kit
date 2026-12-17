@@ -4,8 +4,22 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+### Observability
+
+- New opt-in `@kit/observability` package exports handled server exceptions and browser errors
+  as `kit.exception` OTLP/HTTP JSON logs with a closed error type, a stable fingerprint and no
+  message, stack, URL or user data. Browsers report through a session-guarded relay and never
+  hold an ingestion key. The Example Apps capture nothing until configured; Products see no
+  change (go-silex/unkillable-kit#841).
+
 ### Production alerts
 
+- `compareReleases` compares error rates and latency for one Organization, service and environment
+  across a release change, from versioned aggregates or a server-recorded release transition.
+  Sparse, partial, mixed-version or contradictory evidence never counts as a regression or a clean
+  result. Opt-in: the existing evaluator and Worker are unchanged
+  ([release regression comparison](docs/kit/observability.md#release-regression-comparison),
+  go-silex/unkillable-kit#839).
 - `@kit/production-alerts` exports an opt-in incident policy: `advanceIncidents` groups
   application errors per Organization, service, environment and signal or exception
   fingerprint, and returns one `opened`, `recovered` or `reopened` notification per episode
@@ -13,6 +27,15 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   never count as recovery. The scheduled Worker and the CLI do not use it yet, so their
   behaviour is unchanged ([incident grouping](docs/kit/observability.md#incident-grouping-policy-opt-in),
   go-silex/unkillable-kit#840).
+
+### Telemetry
+
+- `@kit/otel` can receive OTLP/HTTP traces on `/v1/traces`, in JSON or protobuf, identity or
+  gzip, once a Product passes `traces: true` and syncs the new opt-in `otel_traces` schema set
+  (`0041_otel_traces.sql`). Each span keeps its ids, timing, kind, status, service, release,
+  environment and operation family, never its name, status message, URL, query text or
+  attributes. `getOtelTrace`, `listOtelSpans` and `purgeExpiredTraces` read and expire spans per
+  Organization. Products that do not opt in see no change (go-silex/unkillable-kit#838).
 
 ### Tooling
 

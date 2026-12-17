@@ -108,6 +108,16 @@ const workerStringEnvSchema = z.object({
   SLACK_KEY_PREVIOUS_ID: z.string().optional(),
   /** Previous AES-256-GCM key, standard base64, 32 bytes. */
   SLACK_KEY_PREVIOUS: z.string().optional(),
+  /**
+   * OTLP/HTTP JSON logs URL ending in `/v1/logs` for `kit.exception` records (HTTPS, or
+   * loopback HTTP locally).
+   * Unset together with OBSERVABILITY_OTLP_KEY: no export. Not a secret.
+   */
+  OBSERVABILITY_OTLP_LOGS_ENDPOINT: z.string().optional(),
+  /** Server-only `otlp_` ingest key for that endpoint. Never sent to the browser. */
+  OBSERVABILITY_OTLP_KEY: z.string().optional(),
+  /** When `true` and export is configured, the session-guarded browser relay accepts reports. */
+  OBSERVABILITY_BROWSER_INTAKE: z.string().optional(),
 })
 
 export type WorkerStringEnv = z.infer<typeof workerStringEnvSchema>

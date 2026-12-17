@@ -19,6 +19,7 @@
     "@kit/changelog": "workspace:*",
     "@kit/flows": "workspace:*",
     "@kit/i18n": "workspace:*",
+    "@kit/observability": "workspace:*",
     "@kit/types": "workspace:*",
     "@kit/ui": "workspace:*",
     "@tanstack/markdown": "^1.2.1",

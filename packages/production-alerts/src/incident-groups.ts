@@ -22,7 +22,7 @@ export type ExceptionOccurrence = IncidentScope & {
   release: string
 }
 
-export type ReleaseEvidence = {
+export type ExceptionRelease = {
   release: string
   count: number
   firstObservedAt: string
@@ -37,7 +37,7 @@ export type ExceptionEvidence = {
   errorTypes: string[]
   runtimes: Runtime[]
   /** Ordered by first observation; the earliest releases and the newest one are kept. */
-  releases: ReleaseEvidence[]
+  releases: ExceptionRelease[]
   /** True when other error types or releases were seen but not kept. */
   truncated: boolean
 }
@@ -156,7 +156,7 @@ export function summarize(
   let last = Number.NEGATIVE_INFINITY
   const errorTypes = new Set<string>()
   const runtimes = new Set<Runtime>()
-  const releases = new Map<string, ReleaseEvidence>()
+  const releases = new Map<string, ExceptionRelease>()
   for (const item of items) {
     first = Math.min(first, item.time)
     last = Math.max(last, item.time)
@@ -191,7 +191,7 @@ export function mergeEvidence(
   maxReleases: number,
 ): ExceptionEvidence | undefined {
   if (!(previous && next)) return previous ?? next
-  const releases = new Map<string, ReleaseEvidence>()
+  const releases = new Map<string, ExceptionRelease>()
   for (const release of [...previous.releases, ...next.releases]) addRelease(releases, release)
   return bound(
     {
@@ -208,7 +208,7 @@ export function mergeEvidence(
   )
 }
 
-function addRelease(releases: Map<string, ReleaseEvidence>, add: ReleaseEvidence): void {
+function addRelease(releases: Map<string, ExceptionRelease>, add: ExceptionRelease): void {
   const kept = releases.get(add.release)
   if (!kept) {
     releases.set(add.release, { ...add })
