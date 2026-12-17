@@ -67,6 +67,12 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   source of Visual Identity tokens and export a portable snapshot. An invalid Document applies
   nothing and names the failing path (go-silex/unkillable-kit#792).
 
+### Dependencies
+
+- Update Lefthook to 2.3.3 so Git hook arguments containing spaces or quotes stay intact
+  (go-silex/unkillable-kit#351). Refresh Biome, Knip, TanStack Markdown and React Hotkeys,
+  Lucide React, React DayPicker, FastMCP and Cloudflare Workers types.
+
 ## unkillable-kit/v0.37.3 — 2026-12-16
 
 ### Forge
