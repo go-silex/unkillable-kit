@@ -43,21 +43,10 @@ export type Incident = {
   floor: string | null
 }
 
-/** One applied window: its evidence status and whether its exception records were counted. */
+/** One applied window: its evidence status and whether it counted exception occurrences. */
 export type AppliedWindow = TimeRange & { status: EvidenceStatus; counted: boolean }
 
-/** An evicted incident's key: its windows starting before `floor` never open an incident again. */
-export type ReplayTombstone = { key: string; scope: IncidentScope; floor: string }
-
-/** Fallback when tombstones overflow: the same rule for every key of one scope. */
-export type ScopeFloor = { scope: IncidentScope; floor: string }
-
-export type IncidentBook = {
-  version: 1
-  incidents: Incident[]
-  tombstones: ReplayTombstone[]
-  scopeFloors: ScopeFloor[]
-}
+export type IncidentBook = { version: 1; incidents: Incident[] }
 
 /** Half-open UTC window `[start, end)` with every measured scope and its exception records. */
 export type MeasuredWindow = {
@@ -92,13 +81,31 @@ export type KeyedEvidence = SignalEvidence & {
   fingerprint: string | null
 }
 
+export type IncidentLimit =
+  | 'maxIncidents'
+  | 'maxIncidentsPerScope'
+  | 'maxRetainedIncidents'
+  | 'maxRetainedPerScope'
+
+/** Openings and reopenings refused in one scope during one step. */
 export type IncidentOverflow = {
   scope: IncidentScope
-  /** Breaching keys that could not open an incident because of the limits. */
+  /** Breaching keys without an incident that could not open one. */
   droppedIncidents: number
+  /** Recurrences of resolved incidents that could not reopen; the incident stays resolved. */
+  droppedReopenings: number
+  /** Occurrences of the dropped exception keys. */
   droppedOccurrences: number
-  /** Breaches refused because they start before the floor left by an evicted incident. */
-  refusedReplays: number
+  /** Every limit that refused at least one of them. */
+  limits: IncidentLimit[]
+}
+
+/** Book usage after the step; a scope without incidents has no row and uses nothing. */
+export type IncidentCapacity = {
+  open: number
+  retained: number
+  limits: Record<IncidentLimit, number>
+  scopes: { scope: IncidentScope; open: number; retained: number }[]
 }
 
 /** Exception groups below the recurrence threshold that have no incident. */
@@ -110,6 +117,8 @@ export type IncidentReport = {
   /** Counters of each measured scope, and the evidence of every incident after the step. */
   evidence: KeyedEvidence[]
   overflow: IncidentOverflow[]
+  /** Usage against the limits after the step; a stale window changes nothing. */
+  capacity: IncidentCapacity
   untracked: UntrackedExceptions[]
   rejectedScopes: number
   rejectedOccurrences: number
@@ -122,6 +131,9 @@ export type IncidentStep = {
 }
 
 export type Applied = Interval & { status: EvidenceStatus; counted: boolean }
+
+/** Result of applying a window to a known incident; `recurred` must pass admission to reopen. */
+export type Outcome = IncidentTransition | 'recurred' | undefined
 
 export type Work = Omit<Incident, 'windows' | 'floor'> & {
   windows: Applied[]

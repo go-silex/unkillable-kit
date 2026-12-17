@@ -1,10 +1,9 @@
-import { loadBook, type Memory, replayFloor, retire, toBook } from './incident-book'
+import { admit, capacity, loadBook, type Opening, toBook } from './incident-book'
 import {
   type CollectedGroup,
   collectOccurrences,
   compare,
   type IncidentScope,
-  type Interval,
   scopeKey,
 } from './incident-groups'
 import {
@@ -15,11 +14,10 @@ import {
   validMeasurement,
   windowBounds,
 } from './incident-policy'
-import { apply, open, transition } from './incident-transitions'
+import { apply } from './incident-transitions'
 import type {
   Candidate,
   IncidentBook,
-  IncidentOverflow,
   IncidentReport,
   IncidentSignal,
   IncidentStep,
@@ -37,14 +35,12 @@ import type {
 export const EMPTY_INCIDENT_BOOK: Readonly<IncidentBook> = Object.freeze({
   version: 1,
   incidents: [],
-  tombstones: [],
-  scopeFloors: [],
 })
 
 /** Valid measurements by scope; duplicated scopes prove nothing and are dropped entirely. */
 function readMeasurements(
   scopes: readonly ScopeMeasurement[],
-  report: IncidentReport,
+  report: Pick<IncidentReport, 'rejectedScopes'>,
 ): Map<string, ScopeMeasurement> {
   const measurements = new Map<string, ScopeMeasurement>()
   const duplicated = new Set<string>()
@@ -89,81 +85,12 @@ function collectCandidates(
   return [...candidates.values()].sort((a, b) => compare(a.key, b.key))
 }
 
-function recordOverflow(
-  dropped: Map<string, IncidentOverflow>,
-  candidate: Candidate,
-  refused: boolean,
-): void {
-  const scope = scopeKey(candidate.scope)
-  const overflow = dropped.get(scope) ?? {
-    scope: candidate.scope,
-    droppedIncidents: 0,
-    droppedOccurrences: 0,
-    refusedReplays: 0,
-  }
-  if (refused) overflow.refusedReplays++
-  else {
-    overflow.droppedIncidents++
-    overflow.droppedOccurrences += candidate.group?.items.length ?? 0
-  }
-  dropped.set(scope, overflow)
-}
-
-/**
- * Opens incidents round-robin across scopes, most frequent first. Only open incidents take a
- * slot; a breach starting before an evicted incident's floor is refused and reported instead.
- */
-function admit(
-  openings: readonly Candidate[],
-  memory: Memory,
-  window: Interval,
-  policy: IncidentPolicy,
-): { opened: IncidentTransition[]; overflow: IncidentOverflow[] } {
-  const { incidents } = memory
-  const perScope = new Map<string, number>()
-  let total = 0
-  for (const incident of incidents.values())
-    if (incident.status === 'open') {
-      const scope = scopeKey(incident.scope)
-      perScope.set(scope, (perScope.get(scope) ?? 0) + 1)
-      total++
-    }
-  const queues = new Map<string, Candidate[]>()
-  for (const candidate of openings) {
-    const scope = scopeKey(candidate.scope)
-    queues.set(scope, [...(queues.get(scope) ?? []), candidate])
-  }
-  for (const list of queues.values())
-    list.sort((a, b) => (b.evidence.count ?? 0) - (a.evidence.count ?? 0) || compare(a.key, b.key))
-  const ordered = [...queues.entries()].sort(([a], [b]) => compare(a, b))
-  const ranked = ordered.flatMap(([, list]) => list.map((candidate, rank) => ({ candidate, rank })))
-  ranked.sort((a, b) => a.rank - b.rank)
-
-  const opened: IncidentTransition[] = []
-  const dropped = new Map<string, IncidentOverflow>()
-  for (const { candidate } of ranked) {
-    const scope = scopeKey(candidate.scope)
-    const used = perScope.get(scope) ?? 0
-    const floor = replayFloor(memory, candidate.key, candidate.scope)
-    const refused = window.start < floor
-    if (!refused && total < policy.maxIncidents && used < policy.maxIncidentsPerScope) {
-      const incident = open(candidate, window, floor, policy)
-      incidents.set(candidate.key, incident)
-      perScope.set(scope, used + 1)
-      total++
-      opened.push(transition(incident, 'opened', window, candidate.evidence))
-    } else recordOverflow(dropped, candidate, refused)
-  }
-  const overflow = ordered.flatMap(([scope]) => dropped.get(scope) ?? [])
-  return { opened, overflow }
-}
-
 /** Rows for measured counters and incidents; other exception groups are summed per scope. */
 function summarizeEvidence(
   candidates: readonly Candidate[],
   measurements: Map<string, ScopeMeasurement>,
   incidents: Map<string, Work>,
-  report: IncidentReport,
+  report: Pick<IncidentReport, 'evidence' | 'untracked'>,
 ): void {
   const untracked = new Map<string, UntrackedExceptions>()
   for (const candidate of candidates) {
@@ -194,7 +121,9 @@ export function advanceIncidents(
   now: string,
 ): IncidentStep {
   const bounds = windowBounds(window, now, policy)
-  const report: IncidentReport = {
+  const horizon = Date.parse(now) - policy.maxLatenessMs
+  const incidents = loadBook(previous, horizon)
+  const report: Omit<IncidentReport, 'capacity'> = {
     stale: false,
     evidence: [],
     overflow: [],
@@ -203,34 +132,33 @@ export function advanceIncidents(
     rejectedOccurrences: 0,
   }
   // Windows starting before the horizon may overlap evidence already dropped: never apply them.
-  const horizon = Date.parse(now) - policy.maxLatenessMs
   if (bounds.start < horizon) {
-    report.stale = true
-    return { book: previous, transitions: [], report }
+    const usage = capacity(incidents, policy)
+    return { book: previous, transitions: [], report: { ...report, stale: true, capacity: usage } }
   }
   const measurements = readMeasurements(window.scopes, report)
   const { groups, rejected } = collectOccurrences(window.exceptions, bounds)
   report.rejectedOccurrences = rejected
 
-  const memory = loadBook(previous, horizon)
-  const { incidents } = memory
   const candidates = collectCandidates(measurements, groups, incidents.values(), policy)
   const transitions: IncidentTransition[] = []
-  const openings: Candidate[] = []
+  const openings: Opening[] = []
   for (const candidate of candidates) {
     const incident = incidents.get(candidate.key)
-    const measurement = measurements.get(scopeKey(candidate.scope))
-    const step = incident && apply(incident, candidate, measurement, bounds, policy)
-    if (step) transitions.push(step)
-    else if (!incident && candidate.evidence.status === 'breach') openings.push(candidate)
+    if (!incident) {
+      if (candidate.evidence.status === 'breach') openings.push({ candidate })
+      continue
+    }
+    const outcome = apply(incident, candidate, bounds, policy)
+    if (outcome === 'recurred') openings.push({ candidate, incident })
+    else if (outcome) transitions.push(outcome)
   }
-  const { opened, overflow } = admit(openings, memory, bounds, policy)
+  const { opened, overflow } = admit(openings, incidents, bounds, horizon, policy)
   report.overflow = overflow
-  retire(memory, policy)
   summarizeEvidence(candidates, measurements, incidents, report)
   return {
-    book: toBook(memory),
+    book: toBook(incidents, horizon),
     transitions: [...transitions, ...opened].sort((a, b) => compare(a.key, b.key)),
-    report,
+    report: { ...report, capacity: capacity(incidents, policy) },
   }
 }

@@ -16,11 +16,15 @@ export type IncidentPolicy = {
   exceptions: { minOccurrences: number }
   /** Contiguous healthy coverage after the last breach that confirms recovery. */
   recoveryMs: number
-  /** Windows starting this long or longer before `now` are stale and ignored. */
+  /** Windows starting more than this long before `now` are stale and ignored. */
   maxLatenessMs: number
   maxWindowMs: number
+  /** Open incidents, in total and per scope. */
   maxIncidents: number
   maxIncidentsPerScope: number
+  /** Incidents kept in the book (open, or resolved while a window can be replayed). */
+  maxRetainedIncidents: number
+  maxRetainedPerScope: number
   maxReleases: number
 }
 
@@ -76,6 +80,8 @@ export const DEFAULT_INCIDENT_POLICY: Readonly<IncidentPolicy> = Object.freeze({
   maxWindowMs: 6 * HOUR,
   maxIncidents: 500,
   maxIncidentsPerScope: 50,
+  maxRetainedIncidents: 2000,
+  maxRetainedPerScope: 200,
   maxReleases: 5,
 })
 
@@ -86,6 +92,8 @@ const LIMITS = {
   maxWindowMs: [MINUTE, 24 * HOUR],
   maxIncidents: [1, 10_000],
   maxIncidentsPerScope: [1, 1_000],
+  maxRetainedIncidents: [1, 100_000],
+  maxRetainedPerScope: [1, 10_000],
   maxReleases: [2, 20],
 } as const
 
@@ -151,6 +159,8 @@ export function readIncidentPolicy(value: unknown = {}): IncidentPolicy {
     maxWindowMs: limit('maxWindowMs'),
     maxIncidents: limit('maxIncidents'),
     maxIncidentsPerScope: limit('maxIncidentsPerScope'),
+    maxRetainedIncidents: limit('maxRetainedIncidents'),
+    maxRetainedPerScope: limit('maxRetainedPerScope'),
     maxReleases: limit('maxReleases'),
   }
   // Recovery evidence must still be replayable: a full recovery period plus the window it starts in.
@@ -160,6 +170,17 @@ export function readIncidentPolicy(value: unknown = {}): IncidentPolicy {
     )
   if (policy.maxIncidentsPerScope > policy.maxIncidents)
     throw new ConfigError('incidents.maxIncidentsPerScope must not exceed incidents.maxIncidents')
+  if (policy.maxRetainedPerScope > policy.maxRetainedIncidents)
+    throw new ConfigError(
+      'incidents.maxRetainedPerScope must not exceed incidents.maxRetainedIncidents',
+    )
+  // Every open incident is retained.
+  if (policy.maxRetainedIncidents < policy.maxIncidents)
+    throw new ConfigError('incidents.maxRetainedIncidents must be at least incidents.maxIncidents')
+  if (policy.maxRetainedPerScope < policy.maxIncidentsPerScope)
+    throw new ConfigError(
+      'incidents.maxRetainedPerScope must be at least incidents.maxIncidentsPerScope',
+    )
   return policy
 }
 

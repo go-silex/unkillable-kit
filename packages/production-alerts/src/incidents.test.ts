@@ -556,6 +556,9 @@ test('policy validation rejects unknown keys, empty rules and inconsistent limit
     { maxLatenessMs: 60_000, maxWindowMs: 120_000 },
     { maxLatenessMs: 20 * 60_000, maxWindowMs: 10 * 60_000, recoveryMs: 30 * 60_000 },
     { maxIncidents: 2, maxIncidentsPerScope: 3 },
+    { maxRetainedIncidents: 100 },
+    { maxRetainedPerScope: 10 },
+    { maxIncidents: 300, maxRetainedIncidents: 300, maxRetainedPerScope: 400 },
     [],
   ])
     assert.throws(() => readIncidentPolicy(input), ConfigError)
@@ -706,53 +709,110 @@ test('a recovered incident frees its slot for a new breach', () => {
   assert.deepEqual(kinds, [['http5xx:opened'], ['http5xx:recovered'], [], ['http5xx:opened']])
 })
 
-test('an evicted incident never notifies twice and never masks another breach', () => {
-  const { book, kinds } = run(
-    [failing(0, 10), healthy(10, 40), breachIn(40, 50, scopeB), healthyIn(50, 80, scopeB)],
+test('a recurrence at capacity is refused, reported, and reopens once capacity returns', () => {
+  const both = (start: number, end: number) =>
+    window(start, end, [scope({ invocations: 100, http5xx: 10, failures: 10 })])
+  const { book, kinds, steps } = run(
+    [
+      failing(0, 10),
+      healthy(10, 40),
+      breachIn(40, 50, scopeA, 'failures'),
+      both(50, 60),
+      healthy(60, 90),
+      failing(90, 95),
+    ],
     EMPTY_INCIDENT_BOOK,
     single,
   )
   assert.deepEqual(kinds, [
     ['http5xx:opened'],
     ['http5xx:recovered'],
-    ['http5xx:opened'],
-    ['http5xx:recovered'],
-  ])
-  assert.deepEqual(book.tombstones, [
-    { key: 'org_a|example-api|production|http5xx', scope: scopeA, floor: at(40) },
-  ])
-  const replay = run([failing(0, 10)], book, single)
-  assert.deepEqual(replay.kinds, [[]])
-  assert.deepEqual(replay.steps[0].report.overflow, [
-    { scope: scopeA, droppedIncidents: 0, droppedOccurrences: 0, refusedReplays: 1 },
-  ])
-  assert.deepEqual(run([breachIn(0, 10, scopeA, 'failures')], book, single).kinds, [
     ['failures:opened'],
+    ['failures:continued'],
+    ['failures:recovered'],
+    ['http5xx:reopened'],
   ])
-  assert.deepEqual(run([failing(45, 55)], book, single).kinds, [['http5xx:opened']])
-  const expired = run([healthyIn(45, 55, scopeB)], book, single, at(40 + 1440))
-  assert.deepEqual(expired.book.tombstones, [])
+  assert.deepEqual(steps[3].report.overflow, [
+    {
+      scope: scopeA,
+      droppedIncidents: 0,
+      droppedReopenings: 1,
+      droppedOccurrences: 0,
+      limits: ['maxIncidents', 'maxIncidentsPerScope'],
+    },
+  ])
+  assert.deepEqual(steps[3].report.capacity.scopes, [{ scope: scopeA, open: 1, retained: 2 }])
+  assert.deepEqual(steps[4].report.capacity.scopes, [{ scope: scopeA, open: 0, retained: 2 }])
+  assert.deepEqual(run([failing(0, 10)], book, single).kinds, [[]])
 })
 
-test('overflowing tombstones fall back to a floor for their own scope only', () => {
-  const { book } = run(
+test('retained incidents bound the book; a full book refuses openings until windows expire', () => {
+  const tiny = readIncidentPolicy({
+    maxIncidents: 1,
+    maxIncidentsPerScope: 1,
+    maxRetainedIncidents: 2,
+    maxRetainedPerScope: 1,
+  })
+  const { book, steps } = run(
     [
       failing(0, 10),
       healthy(10, 40),
       breachIn(40, 50, scopeB),
       healthyIn(50, 80, scopeB),
+      breachIn(80, 90, scopeC),
       breachIn(80, 90, scopeA, 'failures'),
-      healthyIn(90, 120, scopeA),
     ],
     EMPTY_INCIDENT_BOOK,
-    single,
+    tiny,
   )
-  assert.deepEqual(book.scopeFloors, [{ scope: scopeA, floor: at(40) }])
+  assert.equal(book.incidents.length, 2)
   assert.deepEqual(
-    book.tombstones.map((tombstone) => tombstone.key),
-    ['org_b|example-api|production|http5xx'],
+    steps.slice(4).map((step) => step.report.overflow.map((o) => [o.scope.orgId, o.limits])),
+    [
+      [['org_c', ['maxRetainedIncidents']]],
+      [['org_a', ['maxRetainedIncidents', 'maxRetainedPerScope']]],
+    ],
   )
-  const replays = run([failing(0, 10), breachIn(40, 50, scopeB)], book, single)
-  assert.deepEqual(replays.kinds, [[], []])
-  assert.deepEqual(run([breachIn(0, 10, scopeC)], book, single).kinds, [['http5xx:opened']])
+  assert.deepEqual(steps[5].report.capacity, {
+    open: 0,
+    retained: 2,
+    limits: {
+      maxIncidents: 1,
+      maxIncidentsPerScope: 1,
+      maxRetainedIncidents: 2,
+      maxRetainedPerScope: 1,
+    },
+    scopes: [
+      { scope: scopeA, open: 0, retained: 1 },
+      { scope: scopeB, open: 0, retained: 1 },
+    ],
+  })
+  assert.deepEqual(run([failing(0, 10)], book, tiny).kinds, [[]])
+  // Once the first incident's breach can no longer be replayed, its place is free again.
+  const later = run([breachIn(1440, 1450, scopeC)], book, tiny, at(1450))
+  assert.deepEqual(later.kinds, [['http5xx:opened']])
+  assert.deepEqual(
+    later.book.incidents.map((incident) => incident.scope.orgId),
+    ['org_b', 'org_c'],
+  )
+})
+
+test('a resolved incident keeps its counted occurrences until they can no longer be replayed', () => {
+  const scopes = [scope({ invocations: 10 })]
+  const first = run(
+    [window(0, 5, scopes, [occurrence(1), occurrence(2)]), window(5, 35, scopes, [occurrence(25)])],
+    EMPTY_INCIDENT_BOOK,
+    hourLate,
+    at(35),
+  )
+  assert.deepEqual(first.kinds, [['exception:opened'], ['exception:recovered']])
+  const delayed = run(
+    [window(20, 40, scopes, [occurrence(25), occurrence(37)])],
+    first.book,
+    hourLate,
+    at(65),
+  )
+  assert.deepEqual(delayed.kinds, [['exception:reopened']])
+  assert.equal(delayed.book.incidents.length, 1)
+  assert.equal(delayed.book.incidents[0].exceptions?.count, 4)
 })

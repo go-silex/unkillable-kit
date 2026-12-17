@@ -367,7 +367,8 @@ const step = advanceIncidents(EMPTY_INCIDENT_BOOK, window, policy, now.toISOStri
   restarts the wait.
 - **Reopening:** a new breach window on a resolved incident reopens it and increments its
   episode, unless the healthy windows already applied confirm a full recovery period after
-  that breach ends. Such a late window updates the counts only.
+  that breach ends. Such a late window updates the counts only. A reopening is admitted like
+  a new incident and needs a free open slot.
 - **Replays:** each incident keeps the windows applied to it while they can be replayed. A
   window with the same start and end, or a breach window inside applied ones, returns no
   transition and counts nothing twice, in any order. A window starting more than
@@ -376,15 +377,17 @@ const step = advanceIncidents(EMPTY_INCIDENT_BOOK, window, policy, now.toISOStri
   The horizon depends only on `now`, so one scope's windows never age out another's.
   `maxLatenessMs` must cover `recoveryMs` plus `maxWindowMs`, so recovery evidence is never
   dropped before it confirms.
-- **Retention:** a resolved incident is kept while one of its breach windows can be replayed,
-  and at most `maxIncidents` of them. The oldest recovery is evicted first and leaves a
-  tombstone in `book.tombstones`: a breach of that key starting before the end of its last
-  window opens nothing and is counted in `report.overflow` as `refusedReplays`. At most
-  `maxIncidents` tombstones are kept; the oldest folds into a floor for its own scope in
-  `book.scopeFloors`, never another scope's. Both expire at the lateness horizon.
+- **Retention:** a resolved incident is kept while one of its breach windows, or a window that
+  counted exception occurrences, can be replayed. It is never evicted earlier, so a replay is
+  always recognised and an occurrence is never counted twice.
 - **Limits:** at most `maxIncidents` (500) open incidents and `maxIncidentsPerScope` (50) per
-  scope; resolved incidents take no slot. New incidents are admitted round-robin across scopes,
-  most frequent first; the rest appear in `report.overflow` with their occurrence counts.
+  scope; at most `maxRetainedIncidents` (2000) incidents in the book and `maxRetainedPerScope`
+  (200) per scope, open or resolved. A new incident needs all four; a reopening already holds
+  its place and needs an open slot. Openings and reopenings are admitted round-robin across
+  scopes, most frequent first. Each refused one appears in `report.overflow` for its scope,
+  with `droppedIncidents`, `droppedReopenings`, `droppedOccurrences` and the `limits` that
+  refused it. `report.capacity` gives usage after every step, in total and per scope with
+  incidents, beside the limits, so a caller can tell saturation from restored capacity.
   `report.evidence` lists the counters of each measured scope and every incident; other
   fingerprints are summed per scope in `report.untracked`. `groupExceptions` applies the same
   partitioning to one window with a per-scope group limit.
@@ -398,10 +401,11 @@ Known limits of the policy:
   lateness. Beyond that, the oldest are dropped and the incident's `floor` rises past them:
   later windows starting before the floor are ignored for that incident.
 - An open incident stays open while its data is missing; `lastEvidenceAt` shows how long. A
-  resolved incident is removed once none of its breach windows can be replayed; a late breach
-  after that opens a new incident even if a recovery already followed it.
-- After an eviction, a real but late breach of the evicted key that starts before its
-  tombstone floor is refused rather than notified; `refusedReplays` reports it per scope.
+  resolved incident is removed once none of its breach or counted windows can be replayed; a
+  late breach after that opens a new incident even if a recovery already followed it.
+- A full book refuses new incidents, reported in `report.overflow`, until retained windows age
+  out at the lateness horizon. A refused reopening leaves its incident resolved; the breach
+  window is kept, so only a later breach window can reopen it.
 - Recovery is decided on the windows applied so far. Regular overlapping windows leave each
   window's own minutes covered by no other window, so a missing window blocks recovery until
   it arrives. With irregular, broader windows, a no-traffic window that arrives after recovery

@@ -1,10 +1,11 @@
 import { type Interval, iso, mergeEvidence, summarize } from './incident-groups'
-import type { IncidentPolicy, ScopeMeasurement, SignalEvidence } from './incident-policy'
+import type { IncidentPolicy, SignalEvidence } from './incident-policy'
 import type {
   Applied,
   AppliedWindow,
   Candidate,
   IncidentTransition,
+  Outcome,
   TransitionKind,
   Work,
 } from './incident-types'
@@ -94,17 +95,18 @@ export function transition(
   }
 }
 
-/** Counts occurrences of the window that no earlier window of this incident counted. */
+/**
+ * Counts occurrences of the window that no earlier window of this incident counted; true when it
+ * counted any, so only windows holding counted occurrences keep a resolved incident.
+ */
 function count(
   incident: Work,
   candidate: Candidate,
-  measurement: ScopeMeasurement | undefined,
   window: Interval,
   policy: IncidentPolicy,
 ): boolean {
-  if (incident.signal !== 'exception') return false
   const items = candidate.group?.items ?? []
-  if (!items.length && (measurement?.exceptions ?? 'missing') === 'missing') return false
+  if (incident.signal !== 'exception' || !items.length) return false
   const fresh = uncovered(
     window,
     union(incident.windows, (applied) => applied.counted),
@@ -116,7 +118,7 @@ function count(
   )
   incident.exceptions =
     mergeEvidence(incident.exceptions ?? undefined, added, policy.maxReleases) ?? null
-  return true
+  return added !== undefined
 }
 
 function recordBreach(incident: Work, window: Interval, evidence: SignalEvidence): void {
@@ -150,15 +152,23 @@ function applyBreach(
   evidence: SignalEvidence,
   covered: boolean,
   policy: IncidentPolicy,
-): IncidentTransition | undefined {
+): Outcome {
   // A window inside already applied breach windows carries no new failure.
   if (covered) return undefined
   recordBreach(incident, window, evidence)
-  const reopen = incident.status === 'resolved'
+  const resolved = incident.status === 'resolved'
   // A late window already followed by confirmed recovery is history, not a recurrence.
-  if (reopen && confirmedRecovery(incident, window.end, policy)) return undefined
+  if (resolved && confirmedRecovery(incident, window.end, policy)) return undefined
   incident.lastBreachAt = iso(Math.max(Date.parse(incident.lastBreachAt), window.end))
-  if (!reopen) return transition(incident, 'continued', window, evidence)
+  return resolved ? 'recurred' : transition(incident, 'continued', window, evidence)
+}
+
+/** Starts a new episode of a resolved incident; admission decides whether it may. */
+export function reopen(
+  incident: Work,
+  window: Interval,
+  evidence: SignalEvidence,
+): IncidentTransition {
   incident.status = 'open'
   incident.episode++
   incident.openedAt = iso(window.start)
@@ -186,10 +196,9 @@ function applyHealth(
 export function apply(
   incident: Work,
   candidate: Candidate,
-  measurement: ScopeMeasurement | undefined,
   window: Interval,
   policy: IncidentPolicy,
-): IncidentTransition | undefined {
+): Outcome {
   const { evidence } = candidate
   if (evidence.status === 'missing' && !candidate.group) return undefined
   if (window.start < incident.floor) return undefined
@@ -205,7 +214,7 @@ export function apply(
     (incident.signal !== 'exception' || within((applied) => applied.counted))
   )
     return undefined
-  const counted = count(incident, candidate, measurement, window, policy)
+  const counted = count(incident, candidate, window, policy)
   remember(incident, { ...window, status: evidence.status, counted })
   if (window.end > Date.parse(incident.lastEvidenceAt)) incident.lastEvidenceAt = iso(window.end)
   return evidence.status === 'breach'
