@@ -34,6 +34,8 @@ export type {
   IncidentTransition,
   KeyedEvidence,
   MeasuredWindow,
+  ReplayTombstone,
+  ScopeFloor,
   TimeRange,
   TransitionKind,
   UntrackedExceptions,

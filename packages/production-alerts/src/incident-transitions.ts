@@ -37,13 +37,6 @@ export function fromApplied(windows: readonly Applied[]): AppliedWindow[] {
   }))
 }
 
-/** Drops windows that can no longer be replayed; false when nothing about the incident remains. */
-export function prune(incident: Work, horizon: number): boolean {
-  incident.floor = Math.max(incident.floor, horizon)
-  incident.windows = incident.windows.filter((window) => window.end > incident.floor)
-  return incident.status === 'open' || incident.windows.length > 0
-}
-
 /** Sorted union of the windows that match; touching windows merge. */
 function union(windows: readonly Applied[], keep: (window: Applied) => boolean): Interval[] {
   const merged: Interval[] = []
@@ -224,7 +217,7 @@ export function apply(
 export function open(
   candidate: Candidate,
   window: Interval,
-  horizon: number,
+  floor: number,
   policy: IncidentPolicy,
 ): Work {
   const id = `${candidate.key}@${iso(window.start)}`
@@ -253,6 +246,6 @@ export function open(
     },
     exceptions: exception ? (summarize(items, policy.maxReleases) ?? null) : null,
     windows: [{ ...window, status: 'breach', counted: exception }],
-    floor: horizon,
+    floor,
   }
 }

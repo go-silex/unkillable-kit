@@ -370,16 +370,24 @@ const step = advanceIncidents(EMPTY_INCIDENT_BOOK, window, policy, now.toISOStri
   that breach ends. Such a late window updates the counts only.
 - **Replays:** each incident keeps the windows applied to it while they can be replayed. A
   window with the same start and end, or a breach window inside applied ones, returns no
-  transition and counts nothing twice, in any order. A window starting `maxLatenessMs`
-  (default 24 hours) or more before `now` is reported as stale, and windows ending before that
-  horizon are dropped, so every applied window sees all evidence that overlaps it. The horizon
-  depends only on `now`, so one scope's windows never age out another's.
-- **Limits:** at most `maxIncidents` (500) incidents and `maxIncidentsPerScope` (50) per
-  scope. New incidents are admitted round-robin across scopes, most frequent first; the rest
-  appear in `report.overflow` with their occurrence counts. `report.evidence` lists the
-  counters of each measured scope and every incident; other fingerprints are summed per scope
-  in `report.untracked`. `groupExceptions` applies the same partitioning to one window with a
-  per-scope group limit.
+  transition and counts nothing twice, in any order. A window starting more than
+  `maxLatenessMs` (default 24 hours) before `now` is reported as stale, and windows ending
+  before that horizon are dropped, so every applied window sees all evidence that overlaps it.
+  The horizon depends only on `now`, so one scope's windows never age out another's.
+  `maxLatenessMs` must cover `recoveryMs` plus `maxWindowMs`, so recovery evidence is never
+  dropped before it confirms.
+- **Retention:** a resolved incident is kept while one of its breach windows can be replayed,
+  and at most `maxIncidents` of them. The oldest recovery is evicted first and leaves a
+  tombstone in `book.tombstones`: a breach of that key starting before the end of its last
+  window opens nothing and is counted in `report.overflow` as `refusedReplays`. At most
+  `maxIncidents` tombstones are kept; the oldest folds into a floor for its own scope in
+  `book.scopeFloors`, never another scope's. Both expire at the lateness horizon.
+- **Limits:** at most `maxIncidents` (500) open incidents and `maxIncidentsPerScope` (50) per
+  scope; resolved incidents take no slot. New incidents are admitted round-robin across scopes,
+  most frequent first; the rest appear in `report.overflow` with their occurrence counts.
+  `report.evidence` lists the counters of each measured scope and every incident; other
+  fingerprints are summed per scope in `report.untracked`. `groupExceptions` applies the same
+  partitioning to one window with a per-scope group limit.
 
 Known limits of the policy:
 
@@ -390,8 +398,10 @@ Known limits of the policy:
   lateness. Beyond that, the oldest are dropped and the incident's `floor` rises past them:
   later windows starting before the floor are ignored for that incident.
 - An open incident stays open while its data is missing; `lastEvidenceAt` shows how long. A
-  resolved incident is removed once none of its windows can be replayed, so a later breach
-  opens a new incident.
+  resolved incident is removed once none of its breach windows can be replayed; a late breach
+  after that opens a new incident even if a recovery already followed it.
+- After an eviction, a real but late breach of the evicted key that starts before its
+  tombstone floor is refused rather than notified; `refusedReplays` reports it per scope.
 - Recovery is decided on the windows applied so far. Regular overlapping windows leave each
   window's own minutes covered by no other window, so a missing window blocks recovery until
   it arrives. With irregular, broader windows, a no-traffic window that arrives after recovery

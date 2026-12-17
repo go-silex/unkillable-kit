@@ -46,7 +46,18 @@ export type Incident = {
 /** One applied window: its evidence status and whether its exception records were counted. */
 export type AppliedWindow = TimeRange & { status: EvidenceStatus; counted: boolean }
 
-export type IncidentBook = { version: 1; incidents: Incident[] }
+/** An evicted incident's key: its windows starting before `floor` never open an incident again. */
+export type ReplayTombstone = { key: string; scope: IncidentScope; floor: string }
+
+/** Fallback when tombstones overflow: the same rule for every key of one scope. */
+export type ScopeFloor = { scope: IncidentScope; floor: string }
+
+export type IncidentBook = {
+  version: 1
+  incidents: Incident[]
+  tombstones: ReplayTombstone[]
+  scopeFloors: ScopeFloor[]
+}
 
 /** Half-open UTC window `[start, end)` with every measured scope and its exception records. */
 export type MeasuredWindow = {
@@ -86,13 +97,15 @@ export type IncidentOverflow = {
   /** Breaching keys that could not open an incident because of the limits. */
   droppedIncidents: number
   droppedOccurrences: number
+  /** Breaches refused because they start before the floor left by an evicted incident. */
+  refusedReplays: number
 }
 
 /** Exception groups below the recurrence threshold that have no incident. */
 export type UntrackedExceptions = { scope: IncidentScope; groups: number; occurrences: number }
 
 export type IncidentReport = {
-  /** The window ended `maxLatenessMs` or more before `now` and was ignored. */
+  /** The window started more than `maxLatenessMs` before `now` and was ignored. */
   stale: boolean
   /** Counters of each measured scope, and the evidence of every incident after the step. */
   evidence: KeyedEvidence[]

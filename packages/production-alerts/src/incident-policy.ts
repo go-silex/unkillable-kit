@@ -153,8 +153,11 @@ export function readIncidentPolicy(value: unknown = {}): IncidentPolicy {
     maxIncidentsPerScope: limit('maxIncidentsPerScope'),
     maxReleases: limit('maxReleases'),
   }
-  if (policy.maxLatenessMs < policy.maxWindowMs)
-    throw new ConfigError('incidents.maxLatenessMs must be at least incidents.maxWindowMs')
+  // Recovery evidence must still be replayable: a full recovery period plus the window it starts in.
+  if (policy.maxLatenessMs < policy.recoveryMs + policy.maxWindowMs)
+    throw new ConfigError(
+      'incidents.maxLatenessMs must be at least incidents.recoveryMs + incidents.maxWindowMs',
+    )
   if (policy.maxIncidentsPerScope > policy.maxIncidents)
     throw new ConfigError('incidents.maxIncidentsPerScope must not exceed incidents.maxIncidents')
   return policy

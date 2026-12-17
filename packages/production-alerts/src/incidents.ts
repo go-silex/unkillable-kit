@@ -1,10 +1,10 @@
+import { loadBook, type Memory, replayFloor, retire, toBook } from './incident-book'
 import {
   type CollectedGroup,
   collectOccurrences,
   compare,
   type IncidentScope,
   type Interval,
-  iso,
   scopeKey,
 } from './incident-groups'
 import {
@@ -15,7 +15,7 @@ import {
   validMeasurement,
   windowBounds,
 } from './incident-policy'
-import { apply, fromApplied, open, prune, toApplied, transition } from './incident-transitions'
+import { apply, open, transition } from './incident-transitions'
 import type {
   Candidate,
   IncidentBook,
@@ -37,6 +37,8 @@ import type {
 export const EMPTY_INCIDENT_BOOK: Readonly<IncidentBook> = Object.freeze({
   version: 1,
   incidents: [],
+  tombstones: [],
+  scopeFloors: [],
 })
 
 /** Valid measurements by scope; duplicated scopes prove nothing and are dropped entirely. */
@@ -87,19 +89,45 @@ function collectCandidates(
   return [...candidates.values()].sort((a, b) => compare(a.key, b.key))
 }
 
-/** Opens incidents round-robin across scopes, most frequent first, within both limits. */
+function recordOverflow(
+  dropped: Map<string, IncidentOverflow>,
+  candidate: Candidate,
+  refused: boolean,
+): void {
+  const scope = scopeKey(candidate.scope)
+  const overflow = dropped.get(scope) ?? {
+    scope: candidate.scope,
+    droppedIncidents: 0,
+    droppedOccurrences: 0,
+    refusedReplays: 0,
+  }
+  if (refused) overflow.refusedReplays++
+  else {
+    overflow.droppedIncidents++
+    overflow.droppedOccurrences += candidate.group?.items.length ?? 0
+  }
+  dropped.set(scope, overflow)
+}
+
+/**
+ * Opens incidents round-robin across scopes, most frequent first. Only open incidents take a
+ * slot; a breach starting before an evicted incident's floor is refused and reported instead.
+ */
 function admit(
   openings: readonly Candidate[],
-  incidents: Map<string, Work>,
+  memory: Memory,
   window: Interval,
-  horizon: number,
   policy: IncidentPolicy,
 ): { opened: IncidentTransition[]; overflow: IncidentOverflow[] } {
+  const { incidents } = memory
   const perScope = new Map<string, number>()
-  for (const incident of incidents.values()) {
-    const scope = scopeKey(incident.scope)
-    perScope.set(scope, (perScope.get(scope) ?? 0) + 1)
-  }
+  let total = 0
+  for (const incident of incidents.values())
+    if (incident.status === 'open') {
+      const scope = scopeKey(incident.scope)
+      perScope.set(scope, (perScope.get(scope) ?? 0) + 1)
+      total++
+    }
   const queues = new Map<string, Candidate[]>()
   for (const candidate of openings) {
     const scope = scopeKey(candidate.scope)
@@ -116,21 +144,15 @@ function admit(
   for (const { candidate } of ranked) {
     const scope = scopeKey(candidate.scope)
     const used = perScope.get(scope) ?? 0
-    if (incidents.size < policy.maxIncidents && used < policy.maxIncidentsPerScope) {
-      const incident = open(candidate, window, horizon, policy)
+    const floor = replayFloor(memory, candidate.key, candidate.scope)
+    const refused = window.start < floor
+    if (!refused && total < policy.maxIncidents && used < policy.maxIncidentsPerScope) {
+      const incident = open(candidate, window, floor, policy)
       incidents.set(candidate.key, incident)
       perScope.set(scope, used + 1)
+      total++
       opened.push(transition(incident, 'opened', window, candidate.evidence))
-      continue
-    }
-    const overflow = dropped.get(scope) ?? {
-      scope: candidate.scope,
-      droppedIncidents: 0,
-      droppedOccurrences: 0,
-    }
-    overflow.droppedIncidents++
-    overflow.droppedOccurrences += candidate.group?.items.length ?? 0
-    dropped.set(scope, overflow)
+    } else recordOverflow(dropped, candidate, refused)
   }
   const overflow = ordered.flatMap(([scope]) => dropped.get(scope) ?? [])
   return { opened, overflow }
@@ -190,16 +212,8 @@ export function advanceIncidents(
   const { groups, rejected } = collectOccurrences(window.exceptions, bounds)
   report.rejectedOccurrences = rejected
 
-  const incidents = new Map<string, Work>()
-  for (const incident of previous.incidents) {
-    const work: Work = {
-      ...incident,
-      windows: toApplied(incident.windows),
-      floor: Date.parse(incident.floor ?? '') || horizon,
-    }
-    // A resolved incident whose windows can no longer be replayed is forgotten.
-    if (prune(work, horizon)) incidents.set(incident.key, work)
-  }
+  const memory = loadBook(previous, horizon)
+  const { incidents } = memory
   const candidates = collectCandidates(measurements, groups, incidents.values(), policy)
   const transitions: IncidentTransition[] = []
   const openings: Candidate[] = []
@@ -210,26 +224,13 @@ export function advanceIncidents(
     if (step) transitions.push(step)
     else if (!incident && candidate.evidence.status === 'breach') openings.push(candidate)
   }
-  const { opened, overflow } = admit(openings, incidents, bounds, horizon, policy)
+  const { opened, overflow } = admit(openings, memory, bounds, policy)
   report.overflow = overflow
+  retire(memory, policy)
   summarizeEvidence(candidates, measurements, incidents, report)
   return {
-    book: toBook(incidents, horizon),
+    book: toBook(memory),
     transitions: [...transitions, ...opened].sort((a, b) => compare(a.key, b.key)),
     report,
-  }
-}
-
-/** Serializes the book; a floor at or before the horizon adds nothing, so it is omitted. */
-function toBook(incidents: Map<string, Work>, horizon: number): IncidentBook {
-  return {
-    version: 1,
-    incidents: [...incidents.values()]
-      .sort((a, b) => compare(a.key, b.key))
-      .map((incident) => ({
-        ...incident,
-        windows: fromApplied(incident.windows),
-        floor: incident.floor > horizon ? iso(incident.floor) : null,
-      })),
   }
 }
