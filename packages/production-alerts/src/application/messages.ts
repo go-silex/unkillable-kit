@@ -7,7 +7,7 @@ import type { ApplicationTarget } from './config'
  * service, environment, fingerprint, error type, runtime, release), counts and UTC times. No
  * telemetry text (message, stack, URL, path, user data) is ever read, so none can appear.
  */
-export const MAX_TRANSITION_LINES = 10
+const MAX_TRANSITION_LINES = 10
 
 const KIND = {
   opened: '🔴 Ouvert',

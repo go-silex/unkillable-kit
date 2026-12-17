@@ -11,7 +11,7 @@ export type SlackOutcome = 'confirmed' | 'refused' | 'ambiguous'
 
 export type SlackDestination = { token: string; channel: string }
 
-export const SLACK_TIMEOUT_MS = 8_000
+const SLACK_TIMEOUT_MS = 8_000
 
 /** Posts one plain-text message to a Slack channel; never throws and never retries. */
 export async function postSlackMessage(

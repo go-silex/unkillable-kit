@@ -8,8 +8,8 @@ import type { AlertsD1Database } from './telemetry'
 /** Fictitious scopes and labels only; no real Organization, service or channel. */
 export const ORG_A = 'org-fixture-a'
 export const ORG_B = 'org-fixture-b'
-export const SERVICE = 'atelier-api'
-export const ENV = 'staging'
+const SERVICE = 'atelier-api'
+const ENV = 'staging'
 export const T0 = Date.parse('2026-12-01T10:00:00.000Z')
 export const FP = ['a'.repeat(32), 'b'.repeat(32), 'c'.repeat(32)]
 /** A random value per run: the synthetic Slack never checks it. */

@@ -25,7 +25,6 @@
   "devDependencies": {
     "vitest": "^5.1.2",
     "@kit/db": "workspace:*",
-    "@kit/otel": "workspace:*",
     "better-sqlite3": "^13.2.0",
     "@types/better-sqlite3": "^9.6.0"
   }

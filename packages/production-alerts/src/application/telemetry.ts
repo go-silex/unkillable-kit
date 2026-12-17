@@ -4,7 +4,7 @@ import type { ReleaseSample } from '../regression-types'
 import { type ApplicationTarget, WINDOW_MS } from './config'
 
 /** The part of a D1 binding this module uses. */
-export type AlertsD1Statement = {
+type AlertsD1Statement = {
   bind(...values: unknown[]): AlertsD1Statement
   first<T = unknown>(): Promise<T | null>
   run(): Promise<unknown>
@@ -31,7 +31,7 @@ const RELEASE = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/
 const FINGERPRINT = /^[0-9a-f]{32}$/
 const ERROR_TYPE = /^[A-Za-z_$][A-Za-z0-9_$.]{0,63}$/
 /** Five metrics per window over the longest lookback (2 × 180 minutes), plus duplicates. */
-export const MAX_POINTS = 5 * 72 * 2
+const MAX_POINTS = 5 * 72 * 2
 
 const POINTS_SQL = `SELECT metric_name AS name, metric_type AS type, temporality, value, start_at,
     recorded_at, service_version AS release
