@@ -58,6 +58,67 @@ relay accepts reports only from signed-in, non-impersonating sessions; relayed b
 use the API's version, because the server does not trust a version claimed by the browser;
 limits are per isolate, not global.
 
+## Request tracing
+
+`@kit/observability` also records request traces, opt-in and next to exception capture. A
+traced browser request, its server handler and the handler's database and outbound calls share
+one W3C trace id; the receiving [`@kit/otel`](../../packages/otel/README.md#traces-opt-in)
+stores each span with its parent, times, kind and status. Exceptions captured during a recorded
+request carry its trace and span ids, and `listOtelEvents(db, { orgId, traceId })` finds them.
+A trace id is a lookup aid within one Organization's telemetry, never an authorization.
+
+Nothing is patched. The server calls `createTracer(...).startRequest(request)` and wraps work in
+`trace.db(run)` and `trace.fetch(input, init)`; results and exceptions pass through unchanged.
+The browser passes `createBrowserTracer(...).fetch` to its API client only.
+
+- **Identity and sampling stay on the server.** An incoming `traceparent` is parsed strictly
+  (version, length, lowercase hex, non-zero ids); anything else starts a fresh trace with random
+  ids. The sender's sampled flag is ignored: the server samples from the trace id with its
+  configured ratio, so the API and its browser relay agree without shared state. Service,
+  version, environment and span times come from server configuration and the server clock.
+- **Propagation only to approved origins.** `trace.fetch` adds `traceparent` only for origins in
+  `propagateTo`. Redirects are followed by hand: a hop to another origin loses `traceparent`,
+  and a cross-origin hop loses `authorization`, as the Fetch standard requires. No `tracestate`
+  or baggage is read or written.
+- **Spans hold no content.** Fixed names, kind, status, times, HTTP method and status code, and
+  `db.system.name`. Never a URL, route, query, SQL text, header, payload or error message.
+  Browser spans reach the API relay as `{ traceId, spanId, method, status, durationMs, ageMs }`;
+  the relay rejects any other field and never holds or returns the ingest key.
+
+### Cost controls
+
+| Control                                    | Default                | Effect                                                      |
+| ------------------------------------------ | ---------------------- | ----------------------------------------------------------- |
+| `sampleRatio`                              | `0.1` in `example-api` | Share of traces recorded; unsampled traffic exports nothing |
+| `maxSpansPerTrace`                         | 32                     | Extra child operations run untraced                         |
+| `spansPerMinute` / `browserSpansPerMinute` | 600 / 120 per isolate  | Batches beyond are dropped                                  |
+| `maxExportBytes`                           | 64 KiB                 | Larger batches are dropped                                  |
+| `timeoutMs` / `maxInFlight`                | 3 s / 4                | Export time and concurrency per isolate                     |
+| Browser `maxSpansPerPage`                  | 50                     | Spans relayed per page lifetime; `404` stops, `429` pauses  |
+
+Each dropped batch calls `onDrop` with a fixed reason (`example-api` logs
+`trace_export_dropped`); export failures never change the response or become exceptions.
+Every recorded span is one `otel_spans` row until retention purges it.
+
+### Enable tracing in the Example Apps
+
+1. Enable exception export first ([above](#enable-it-in-the-example-apps)). The receiving
+   `@kit/otel` must accept traces: mount it with `traces: true` and apply the `otel_traces` set.
+2. On `example-api`, set `OBSERVABILITY_OTLP_TRACES_ENDPOINT` (the full URL ending in
+   `/v1/traces`). The ingest key is shared with exception export. Optionally set
+   `OBSERVABILITY_TRACE_SAMPLE_RATIO` (`0` to `1`, default `0.1`) and
+   `OBSERVABILITY_TRACE_PROPAGATE_ORIGINS` (comma-separated origins). An invalid value logs
+   `trace_export_config_invalid` and traces nothing.
+3. For browser spans, keep `OBSERVABILITY_BROWSER_INTAKE=true` and build `example-web` with
+   `VITE_OBSERVABILITY_TRACING=true`. The API's CORS policy allows the `traceparent` header.
+
+Known limits: limits are per isolate; a browser-chosen trace id can collide with another
+request's trace in the same Organization, which a lookup then shows together; browsers follow
+redirects themselves, so a browser `traceparent` (random ids the browser generated) can reach a
+redirect target of the API; a followed server redirect returns a response whose `redirected` is
+`false` and whose `url` is the last hop; a client attribute named `trace_id` on a record without
+OTLP trace context is matched by the lookup like the server-written link.
+
 ## Starter Worker configuration
 
 [`apps/starter-api/wrangler.toml`](../../apps/starter-api/wrangler.toml) has only the top-level environment. It enables observability, Workers Logs and Workers traces explicitly, and sets `redact_query_string = true`.

@@ -3,6 +3,7 @@ import { applySecurityHeaders, originGuard, securityHeaders } from '@kit/auth/ho
 import { AppError, toApiErrorBody } from '@kit/core'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import { defaultHook, securitySchemes } from './lib/openapi'
+import { requestTracing } from './lib/tracing'
 import { authorization } from './middleware/authorization'
 import { withBetterAuth } from './middleware/better-auth'
 import { corsMiddleware } from './middleware/cors'
@@ -45,6 +46,7 @@ export function createApp() {
 
   authorization.middleware(app, () => {
     app.use('*', requestIdMiddleware)
+    app.use('*', requestTracing)
     app.use('*', securityHeaders)
     app.use('*', corsMiddleware)
     app.use('*', originGuard)

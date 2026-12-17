@@ -66,8 +66,9 @@ const inputs = {
                   str('tool_parameters', '{"command":"echo synthetic","api_key":"PLACEHOLDER"}'),
                   ...attributes,
                 ],
-                traceId: 'AAECAwQFBgcICQoLDA0ODw==',
-                spanId: 'AAECAwQFBgc=',
+                // OTLP/JSON encodes trace context as hex; the binary fixture carries the same bytes.
+                traceId: '000102030405060708090a0b0c0d0e0f',
+                spanId: '0001020304050607',
               },
             ],
           },

@@ -2,11 +2,14 @@ import type { ApiKeyScope, PlatformRole } from '@kit/auth'
 import type { KitBetterAuth } from '@kit/auth/factory'
 import type { SessionIdentity } from '@kit/auth/hono'
 import { newRequestId } from '@kit/core'
+import type { RequestTrace } from '@kit/observability/server-trace'
 import type { MiddlewareHandler } from 'hono'
 import type { KitDb } from '../lib/db-type'
 
 export type AppVariables = {
   requestId: string
+  /** Set by `requestTracing` when trace export is configured: child spans and trace links. */
+  trace?: RequestTrace
   subject?: string
   authMethod?: 'session' | 'api_key'
   /** Set by withDb middleware (Drizzle D1). */

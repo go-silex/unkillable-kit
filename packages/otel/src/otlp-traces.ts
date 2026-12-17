@@ -6,6 +6,7 @@ import {
   type SpanAnyValueInput,
   type SpanKeyValueInput,
 } from './otlp-trace-schemas'
+import { spanIdOrNull, traceIdOrNull } from './trace-ids'
 import {
   type NewOtelSpanRow,
   OTEL_HTTP_METHODS,
@@ -34,9 +35,6 @@ export interface ParsedOtlpTraces {
   rejectedCount: number
 }
 
-const TRACE_ID_RE = /^[0-9a-f]{32}$/
-const SPAN_ID_RE = /^[0-9a-f]{16}$/
-const ZERO_ID_RE = /^0+$/
 const TECHNICAL_TOKEN_RE = /^[A-Za-z0-9][A-Za-z0-9._+-]*$/
 const SDK_DEFAULT_SERVICE_RE = /^unknown_service:[A-Za-z0-9._+-]+$/
 /** Longest quoted integer spelling decoded; longer strings are dropped without scanning. */
@@ -68,13 +66,6 @@ const READ_KEYS = new Set([
   ...HTTP_STATUS_KEYS,
 ])
 const KNOWN_HTTP_METHODS: ReadonlySet<string> = new Set(OTEL_HTTP_METHODS)
-
-/** A non-zero lowercase hex identifier; null when absent, malformed or all zeros. */
-function hexId(raw: string | null | undefined, pattern: RegExp): string | null {
-  if (typeof raw !== 'string') return null
-  const id = raw.toLowerCase()
-  return pattern.test(id) && !ZERO_ID_RE.test(id) ? id : null
-}
 
 /** OTLP nanoseconds; null when absent, zero, malformed or beyond safe epoch microseconds. */
 function unixNano(raw: string | number | null | undefined): bigint | null {
@@ -203,11 +194,11 @@ function toSpanRow(
   resource: ResourceFields,
   options: ParseOtlpTracesOptions,
 ): NewOtelSpanRow | null {
-  const traceId = hexId(span.traceId, TRACE_ID_RE)
-  const spanId = hexId(span.spanId, SPAN_ID_RE)
+  const traceId = traceIdOrNull(span.traceId)
+  const spanId = spanIdOrNull(span.spanId)
   // An empty parent marks a root span; any other parent must be a valid id other than the span's.
   const root = !span.parentSpanId
-  const parentSpanId = root ? null : hexId(span.parentSpanId, SPAN_ID_RE)
+  const parentSpanId = root ? null : spanIdOrNull(span.parentSpanId)
   const hasValidParent = root || (parentSpanId !== null && parentSpanId !== spanId)
   // Nanoseconds are compared before projection, so a reversal inside one microsecond is caught.
   const startNs = unixNano(span.startTimeUnixNano)

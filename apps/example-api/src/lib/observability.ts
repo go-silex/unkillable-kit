@@ -17,7 +17,7 @@ export const EXCEPTION_RELAY_PATH = '/api/observability/exceptions'
 
 let cached: { signature: string; reporter: ExceptionReporter | null } | undefined
 
-function serviceVersion(env: Env): string {
+export function serviceVersion(env: Env): string {
   return env.CF_VERSION_METADATA?.tag || env.CF_VERSION_METADATA?.id || 'unversioned'
 }
 
@@ -73,11 +73,15 @@ export function afterResponse(c: Context, delivery: Promise<void>): void {
 export function reportServerException(c: Context<AppEnv>, error: unknown): void {
   if (c.req.path === EXCEPTION_RELAY_PATH) return
   const reporter = exceptionReporter(c.env)
-  if (reporter) afterResponse(c, reporter.capture(error))
+  // Linked to the request's server span when it is recorded; otherwise exported unlinked.
+  if (reporter) afterResponse(c, reporter.capture(error, { trace: c.get('trace')?.context }))
 }
 
 /** Report a 5xx that Better Auth produced after handling the exception internally. */
 export function reportAuthFailure(c: Context<AppEnv>): void {
   const reporter = exceptionReporter(c.env)
-  if (reporter) afterResponse(c, reporter.captureOpaque({ location: 'api.auth' }))
+  if (reporter) {
+    const trace = c.get('trace')?.context
+    afterResponse(c, reporter.captureOpaque({ location: 'api.auth', trace }))
+  }
 }

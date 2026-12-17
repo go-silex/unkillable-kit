@@ -15,10 +15,28 @@ import {
   type Runtime,
 } from './index'
 import { parseBrowserIntake } from './intake'
+import {
+  assertAttribution,
+  CREDENTIAL_RE,
+  LABEL_RE,
+  minuteBudget,
+  type ServiceAttribution,
+  stringAttribute,
+  validEndpoint,
+} from './otlp-export'
+import { isSpanId, isTraceId, type SpanContext } from './trace-context'
 
-export interface ServiceAttribution {
-  serviceName: string
-  serviceVersion: string
+export type { ServiceAttribution } from './otlp-export'
+export type { SpanContext } from './trace-context'
+
+/** Options of one server capture. */
+export interface CaptureOptions {
+  location?: string
+  /**
+   * The recorded span the exception happened in, from `@kit/observability/server-trace`. The
+   * record then carries its trace and span ids; malformed ids are ignored.
+   */
+  trace?: SpanContext | null
 }
 
 export type ExceptionDropReason =
@@ -70,12 +88,12 @@ export type BrowserRelayResult =
 
 export interface ExceptionReporter {
   /** Report a handled server exception. Resolves once delivered or dropped; never rejects. */
-  capture(error: unknown, options?: { location?: string }): Promise<void>
+  capture(error: unknown, options?: CaptureOptions): Promise<void>
   /**
    * Report a server failure whose exception a library handled without exposing it, such as a
    * 5xx response produced inside an authentication library. Recorded as `Opaque`.
    */
-  captureOpaque(options?: { location?: string }): Promise<void>
+  captureOpaque(options?: CaptureOptions): Promise<void>
   /**
    * Validate and relay one browser batch. Call it only behind the App's session and origin
    * guards. `accepted` carries the export promise for `waitUntil`; it never rejects.
@@ -86,52 +104,21 @@ export interface ExceptionReporter {
 interface ExceptionReport {
   errorType: ErrorType
   location: string | null
+  trace?: SpanContext
 }
 
-const SERVICE_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
-const LABEL_RE = /^[\x21-\x7e]{1,128}$/
-const CREDENTIAL_RE = /^[\x21-\x7e]{16,256}$/
-const LOOPBACK_HOSTS: Record<string, true> = { localhost: true, '127.0.0.1': true, '[::1]': true }
 const SEVERITY_ERROR = 17
-const WINDOW_MS = 60_000
 
-function assertAttribution(value: ServiceAttribution): void {
-  if (!(SERVICE_NAME_RE.test(value.serviceName) && LABEL_RE.test(value.serviceVersion))) {
-    throw new TypeError('Invalid service attribution')
-  }
-}
-
-function validEndpoint(raw: string): boolean {
-  if (!URL.canParse(raw)) return false
-  const url = new URL(raw)
-  if (url.username || url.password || url.hash || !url.pathname.endsWith('/v1/logs')) return false
-  return (
-    url.protocol === 'https:' || (url.protocol === 'http:' && LOOPBACK_HOSTS[url.hostname] === true)
-  )
-}
-
-/** Fixed one-minute window shared by the isolate. */
-function minuteBudget(limit: number, now: () => number): (count: number) => boolean {
-  let start = Number.NEGATIVE_INFINITY
-  let used = 0
-  return (count) => {
-    const t = now()
-    if (t - start >= WINDOW_MS) {
-      start = t
-      used = 0
-    }
-    if (used + count > limit) return false
-    used += count
-    return true
-  }
-}
-
-function stringAttribute(key: string, value: string) {
-  return { key, value: { stringValue: value } }
+/** The trace link of a server capture, kept only when both ids are well formed. */
+function traceLink(trace: SpanContext | null | undefined): SpanContext | undefined {
+  return trace && isTraceId(trace.traceId) && isSpanId(trace.spanId)
+    ? { traceId: trace.traceId, spanId: trace.spanId }
+    : undefined
 }
 
 export function createExceptionReporter(options: ExceptionReporterOptions): ExceptionReporter {
-  if (!validEndpoint(options.endpoint)) throw new TypeError('Invalid OTLP logs endpoint')
+  if (!validEndpoint(options.endpoint, '/v1/logs'))
+    throw new TypeError('Invalid OTLP logs endpoint')
   if (!CREDENTIAL_RE.test(options.ingestKey)) throw new TypeError('Invalid OTLP ingest key')
   if (!LABEL_RE.test(options.environment)) throw new TypeError('Invalid environment name')
   assertAttribution(options.service)
@@ -189,14 +176,21 @@ export function createExceptionReporter(options: ExceptionReporterOptions): Exce
       severityNumber: SEVERITY_ERROR,
       severityText: 'ERROR',
       eventName: EXCEPTION_EVENT_NAME,
+      ...report.trace,
       attributes,
     }
   }
 
-  async function captureServer(errorType: ErrorType, location: unknown): Promise<void> {
+  async function captureServer(errorType: ErrorType, captureOptions?: CaptureOptions) {
     if (!serverBudget(1)) return drop('rate_limited')
     if (!reserve()) return
-    await deliver(service, 'server', [{ errorType, location: approved(serverLocations, location) }])
+    const report: ExceptionReport = {
+      errorType,
+      location: approved(serverLocations, captureOptions?.location),
+    }
+    const trace = traceLink(captureOptions?.trace)
+    if (trace) report.trace = trace
+    await deliver(service, 'server', [report])
   }
 
   /** Reserve one export slot synchronously; `deliver` releases it. */
@@ -249,11 +243,11 @@ export function createExceptionReporter(options: ExceptionReporterOptions): Exce
 
   return {
     capture(error, captureOptions) {
-      return captureServer(classifyError(error), captureOptions?.location)
+      return captureServer(classifyError(error), captureOptions)
     },
 
     captureOpaque(captureOptions) {
-      return captureServer('Opaque', captureOptions?.location)
+      return captureServer('Opaque', captureOptions)
     },
 
     async relayBrowserReports(request) {

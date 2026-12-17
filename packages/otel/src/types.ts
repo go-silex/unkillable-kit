@@ -133,6 +133,11 @@ export interface ListOtelEventsQuery {
   userEmail?: string
   sessionId?: string
   success?: boolean
+  /**
+   * Records linked to this trace (32 hex characters) through their OTLP `traceId`, stored as the
+   * `trace_id` attribute. A lookup aid, never an authorization: results stay scoped to `orgId`.
+   */
+  traceId?: string
   limit?: number
   cursor?: string
 }

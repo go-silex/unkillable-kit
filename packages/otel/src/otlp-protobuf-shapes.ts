@@ -70,8 +70,8 @@ const logRecord: Shape = {
   6: repeated(() => keyValue, 'attributes'),
   7: field('uint'),
   8: field('fixed32'),
-  9: field('bytes'),
-  10: field('bytes'),
+  9: field('hex', 'traceId'),
+  10: field('hex', 'spanId'),
   11: field('fixed64', 'observedTimeUnixNano'),
   12: field('string', 'eventName'),
 }

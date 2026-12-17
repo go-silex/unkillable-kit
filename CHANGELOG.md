@@ -11,6 +11,13 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   message, stack, URL or user data. Browsers report through a session-guarded relay and never
   hold an ingestion key. The Example Apps capture nothing until configured; Products see no
   change (go-silex/unkillable-kit#841).
+- Opt-in request tracing: `@kit/observability/server-trace` and `/browser-trace` correlate a
+  browser request, its Worker handler and explicit database and outbound child spans under one
+  W3C trace id, export them as bounded OTLP/HTTP JSON traces and link captured exceptions to
+  their span. Incoming context is validated, sampling and attribution stay on the server and
+  `traceparent` goes only to approved origins. `@kit/otel` keeps log records' trace links and
+  `listOtelEvents` filters on `traceId`. Nothing changes until configured
+  ([request tracing](docs/kit/observability.md#request-tracing), go-silex/unkillable-kit#843).
 
 ### Production alerts
 

@@ -95,6 +95,52 @@ describe('createExceptionReporter capture', () => {
     expect(JSON.stringify(first!.body)).not.toContain(FIXTURE)
   })
 
+  it('links the record to a well formed trace without exporting anything else', async () => {
+    const { reporter, sent } = harness()
+    const trace = { traceId: '4bf92f3577b34da6a3ce929d0e0e4736', spanId: '00f067aa0ba902b7' }
+    await reporter.capture(new TypeError(FIXTURE), { trace })
+    const { log, attributes } = record(sent[0]!)
+    expect(log).toMatchObject(trace)
+    expect(attributes).not.toHaveProperty('traceId')
+    expect(JSON.stringify(sent[0]!.body)).not.toContain(FIXTURE)
+  })
+
+  it.each([
+    [
+      'uppercase trace id',
+      { traceId: '4BF92F3577B34DA6A3CE929D0E0E4736', spanId: '00f067aa0ba902b7' },
+    ],
+    ['zero span id', { traceId: '4bf92f3577b34da6a3ce929d0e0e4736', spanId: '0'.repeat(16) }],
+    ['zero trace id', { traceId: '0'.repeat(32), spanId: '00f067aa0ba902b7' }],
+    ['short trace id', { traceId: '4bf92f35', spanId: '00f067aa0ba902b7' }],
+    [
+      'non hex span id',
+      { traceId: '4bf92f3577b34da6a3ce929d0e0e4736', spanId: 'zzzzzzzzzzzzzzzz' },
+    ],
+    ['null', null],
+  ])('ignores a malformed trace link: %s', async (_name, trace) => {
+    const { reporter, sent } = harness()
+    await reporter.capture(new TypeError('x'), { trace })
+    const { log } = record(sent[0]!)
+    expect(log).not.toHaveProperty('traceId')
+    expect(log).not.toHaveProperty('spanId')
+  })
+
+  it('keeps the record shape unchanged without a trace option', async () => {
+    const { reporter, sent } = harness()
+    await reporter.capture(new TypeError('x'), { location: 'api.auth' })
+    expect(Object.keys(record(sent[0]!).log).sort()).toEqual(
+      [
+        'attributes',
+        'eventName',
+        'observedTimeUnixNano',
+        'severityNumber',
+        'severityText',
+        'timeUnixNano',
+      ].sort(),
+    )
+  })
+
   it('keeps the fingerprint across requests, versions and environments', async () => {
     const a = harness()
     const b = harness({

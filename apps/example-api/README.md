@@ -19,6 +19,10 @@ See [start a product](../../docs/kit/playbooks/start-product.md#architecture-def
 - With `OBSERVABILITY_OTLP_LOGS_ENDPOINT` and `OBSERVABILITY_OTLP_KEY` set, `onError` and the
   Better Auth mount export handled `5xx` failures, and `POST /api/observability/exceptions` relays browser reports when
   `OBSERVABILITY_BROWSER_INTAKE=true` ([exception capture](../../docs/kit/observability.md#exception-capture)).
+- With `OBSERVABILITY_OTLP_TRACES_ENDPOINT` also set, `requestTracing` records a server span per
+  request (`c.get('trace')` for `db` and `fetch` child spans), links exported exceptions to it, and
+  `POST /api/observability/spans` relays browser request spans when the browser relay is on
+  ([request tracing](../../docs/kit/observability.md#request-tracing)).
 - Example consumer: `apps/example-web`.
 - `Health`, the named [private liveness entrypoint](../starter-api/README.md#private-liveness),
   uses `@kit/health` to report `example-api` and `ENVIRONMENT` without calling Hono.

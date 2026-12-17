@@ -5,14 +5,18 @@ import { createRouter, RouterProvider } from '@tanstack/react-router'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { identity } from './identity/identity'
+import { API_BASE } from './lib/api'
 import { configureImpersonation } from './lib/impersonation'
 import { LocaleProvider } from './lib/locale'
 import { installExceptionCapture } from './lib/observability'
 import { createAppQueryClient } from './lib/query-client'
+import { installRequestTracing } from './lib/tracing'
 import { routeTree } from './routeTree'
 
 // Before rendering, so startup errors are captured too. No-op unless opted in.
 installExceptionCapture()
+// API calls only; no global fetch patch. No-op unless opted in.
+installRequestTracing(API_BASE)
 
 const queryClient = createAppQueryClient()
 

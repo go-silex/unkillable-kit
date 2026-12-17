@@ -17,6 +17,7 @@ import {
   otelOrgSettings,
   type otelSpans,
 } from '../drizzle-schema'
+import { traceIdOrNull } from '../trace-ids'
 import {
   DEFAULT_PURGE_LIMIT,
   DEFAULT_RETENTION_DAYS,
@@ -83,15 +84,9 @@ function decodeTimeIdCursor(cursor: string, idPattern: RegExp): { ts: number; id
   return { ts, id }
 }
 
-/** List normalized OTLP events for one Organization with ADR-0010 cursor pagination. */
-export async function listOtelEvents(
-  d1: KitD1Database,
-  query: ListOtelEventsQuery,
-): Promise<OtelEventsPage> {
-  const orgId = assertOrgId(query.orgId)
-  const limit = clampListLimit(query.limit)
-
-  const predicates: SQL[] = [eq(otelEvents.orgId, orgId)]
+/** Field filters of an event listing, after the Organization predicate. */
+function eventFilters(query: ListOtelEventsQuery): SQL[] {
+  const predicates: SQL[] = []
   if (query.fromMs !== undefined)
     predicates.push(gte(otelEvents.observedAt, Math.trunc(query.fromMs)))
   if (query.toMs !== undefined) predicates.push(lte(otelEvents.observedAt, Math.trunc(query.toMs)))
@@ -102,7 +97,23 @@ export async function listOtelEvents(
   if (query.userEmail) predicates.push(eq(otelEvents.userEmail, query.userEmail))
   if (query.sessionId) predicates.push(eq(otelEvents.sessionId, query.sessionId))
   if (query.success !== undefined) predicates.push(eq(otelEvents.success, query.success ? 1 : 0))
+  if (query.traceId !== undefined) {
+    const traceId = traceIdOrNull(query.traceId)
+    if (!traceId) throw AppError.validation('Invalid trace id')
+    predicates.push(sql`json_extract(${otelEvents.attributesJson}, '$.trace_id') = ${traceId}`)
+  }
+  return predicates
+}
 
+/** List normalized OTLP events for one Organization with ADR-0010 cursor pagination. */
+export async function listOtelEvents(
+  d1: KitD1Database,
+  query: ListOtelEventsQuery,
+): Promise<OtelEventsPage> {
+  const orgId = assertOrgId(query.orgId)
+  const limit = clampListLimit(query.limit)
+
+  const predicates: SQL[] = [eq(otelEvents.orgId, orgId), ...eventFilters(query)]
   if (query.cursor) {
     const { ts, id } = decodeTimeIdCursor(query.cursor, EVENT_ID_RE)
     const cursorCond = or(

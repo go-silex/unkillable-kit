@@ -3,7 +3,7 @@
   "version": "0.0.1",
   "private": true,
   "license": "MIT",
-  "description": "Privacy-safe exception capture: browser listeners, a restricted relay and a bounded OTLP/HTTP JSON log exporter.",
+  "description": "Privacy-safe exception capture and request tracing: browser listeners, restricted relays and bounded OTLP/HTTP JSON log and trace exporters.",
   "type": "module",
   "exports": {
     ".": {
@@ -16,10 +16,20 @@
       "import": "./src/browser.ts",
       "default": "./src/browser.ts"
     },
+    "./browser-trace": {
+      "types": "./src/browser-trace.ts",
+      "import": "./src/browser-trace.ts",
+      "default": "./src/browser-trace.ts"
+    },
     "./server": {
       "types": "./src/server.ts",
       "import": "./src/server.ts",
       "default": "./src/server.ts"
+    },
+    "./server-trace": {
+      "types": "./src/server-trace.ts",
+      "import": "./src/server-trace.ts",
+      "default": "./src/server-trace.ts"
     }
   },
   "scripts": {

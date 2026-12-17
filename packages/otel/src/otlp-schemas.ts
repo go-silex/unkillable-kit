@@ -30,6 +30,9 @@ const logRecordSchema = z.object({
   observedTimeUnixNano: int64Schema,
   eventName: z.string().nullish(),
   severityText: z.string().nullish(),
+  /** OTLP/JSON trace context: lowercase hex, validated by the normalizer. */
+  traceId: z.string().nullish(),
+  spanId: z.string().nullish(),
   body: anyValueSchema.nullish(),
   attributes: attributesSchema,
 })

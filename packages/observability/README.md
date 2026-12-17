@@ -17,6 +17,15 @@ private content. Contract and configuration: [observability](../../docs/kit/obse
   the exception, and `relayBrowserReports(request)` for the relay route. These promises never
   reject; pass the delivery to `waitUntil`. Invalid configuration, including an endpoint whose
   path does not end in `/v1/logs`, throws a `TypeError` whose message never contains the key.
+- `@kit/observability/server-trace`: `createTracer(options)` returns `startRequest(request)`,
+  whose trace offers `db(run)`, `fetch(input, init)` and `end({ status })` (never rejects; pass it
+  to `waitUntil`), plus `relayBrowserSpans(request)` for the span relay. `traceparent` is
+  validated, sampling is decided by the server and propagation is limited to `propagateTo`
+  origins. `capture(error, { trace })` links an exception to the recorded span.
+- `@kit/observability/browser-trace`: `createBrowserTracer({ send, propagateTo })` returns a
+  `fetch` wrapper for the App's API client plus `flush` and `teardown`.
+
+Contract, cost controls and activation: [request tracing](../../docs/kit/observability.md#request-tracing).
 
 ## Composition
 
