@@ -32,12 +32,8 @@ function union(ranges: readonly Interval[], add: Interval): Interval[] {
   return merged
 }
 
-/** Parts of `window` not covered by `ranges` and not before `horizon`. */
-export function uncovered(
-  window: Interval,
-  ranges: readonly Interval[],
-  horizon: number,
-): Interval[] {
+/** Parts of `window` that `ranges` do not cover and that start at or after `horizon`. */
+function uncovered(window: Interval, ranges: readonly Interval[], horizon: number): Interval[] {
   const parts: Interval[] = []
   let cursor = Math.max(window.start, horizon)
   for (const range of ranges) {

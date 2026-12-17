@@ -61,7 +61,7 @@ export type ExceptionGrouping = {
 
 export type Interval = { start: number; end: number }
 
-export const MAX_ERROR_TYPES = 4
+const MAX_ERROR_TYPES = 4
 
 const ORG_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/
@@ -280,7 +280,7 @@ export function groupExceptions(
   return result
 }
 
-export function positive(value: number, name: string): void {
+function positive(value: number, name: string): void {
   if (!Number.isSafeInteger(value) || value < 1)
     throw new RangeError(`${name} must be a positive integer`)
 }

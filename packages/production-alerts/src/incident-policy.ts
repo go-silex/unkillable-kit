@@ -156,7 +156,7 @@ export function readIncidentPolicy(value: unknown = {}): IncidentPolicy {
 }
 
 /** Returns valid counters, or `undefined` for malformed or inconsistent ones. */
-export function validSeries(value: unknown): SeriesMeasurement | undefined {
+function validSeries(value: unknown): SeriesMeasurement | undefined {
   const series = record(value)
   if (series?.coverage === 'missing') return { coverage: 'missing' }
   if (series?.coverage !== 'complete' && series?.coverage !== 'partial') return undefined
