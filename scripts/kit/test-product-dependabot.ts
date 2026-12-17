@@ -320,36 +320,25 @@ await lifecycleFixtures(
         }
       })
     })
+    const names = [
+      '@_000407/singlish.js',
+      '@kit-dev/lint',
+      'JSONStream',
+      'at-most',
+      'hono',
+      'less',
+      'literal-only',
+      'more',
+      'omitted-only',
+      'optional',
+      'peer',
+      'shared',
+    ]
+    const ignoreRules = names.map((name) => ({
+      'dependency-name': name,
+      'update-types': ['major', 'minor', 'patch'].map((type) => `version-update:semver-${type}`),
+    }))
     suite.test('ignores cover registry names from Kit workspaces only', () => {
-      const generated = readFileSync(join(repo, config), 'utf8')
-      const ignore = generated.split('\n    ignore:\n')[1]
-      const names = [
-        '@_000407/singlish.js',
-        '@kit-dev/lint',
-        'JSONStream',
-        'at-most',
-        'hono',
-        'less',
-        'literal-only',
-        'more',
-        'omitted-only',
-        'optional',
-        'peer',
-        'shared',
-      ]
-      assert.equal(
-        ignore,
-        names
-          .map(
-            (name) => `      - dependency-name: "${name}"
-        update-types:
-          - version-update:semver-major
-          - version-update:semver-minor
-          - version-update:semver-patch
-`,
-          )
-          .join(''),
-      )
       const untracked = 'apps/example-web/untracked/package.json'
       write(untracked, '{"dependencies":{"untracked-only":"4.0.0"}}\n')
       assert.deepEqual(kitRegistryDependencyNames(repo, policy, base), names)
@@ -669,11 +658,22 @@ await lifecycleFixtures(
       },
     )
     suite.test('new staged Product app invalidates old scan until canonical regeneration', () => {
-      write('apps/product-web/package.json', '{}\n')
+      write('apps/product-web/package.json', '{"dependencies":{"product-only":"2","shared":"1"}}\n')
       git('add', 'apps/product-web/package.json')
       fail(check())
       pass(generate())
       pass(check())
+      const { updates } = Bun.YAML.parse(readFileSync(join(repo, config), 'utf8')) as {
+        updates: { groups: object; [key: string]: unknown }[]
+      }
+      assert.equal(updates.length, 1)
+      const [update] = updates
+      assert.equal(update['package-ecosystem'], 'bun')
+      // A singular directory or "/" would expose the root manifest (ADR-0009 D3).
+      assert.equal('directory' in update, false)
+      assert.deepEqual(update.directories, ['/apps/product-api', '/apps/product-web'])
+      assert.deepEqual(Object.keys(update.groups), ['bun-dependencies', 'better-auth', 'vitest'])
+      assert.deepEqual(update.ignore, ignoreRules)
     })
     suite.test('exact protected_files entry stays unscanned but allows Product edits', () => {
       const path = 'apps/exact-listed/package.json'
