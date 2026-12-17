@@ -8,20 +8,22 @@ text; it does not fetch files, resolve prose links, infer values with AI, or imp
 
 ## Mapping
 
-Use YAML in initial `---` front matter, fenced `yaml` blocks that start in column 0, or both.
-Each top-level key belongs to one block only. A fence indented by one to three spaces, such as
-an example in a list item or a block quote, is prose; move a token block to column 0. Fenced
-examples inside another fence or inside a raw HTML block (CommonMark's seven kinds, including
-comments and `<pre>`) are not tokens either. Use `{path.to.token}` for local YAML references,
+Use YAML in initial `---` front matter, fenced `yaml` or `yml` blocks at the top level of the
+Markdown document, or both. Each top-level key belongs to one block only. Bun's built-in
+CommonMark parser decides the top level: a fence inside a list item, a block quote, a raw HTML
+block (including comments and `<pre>`) or another fence is prose. An unclosed fence runs to the
+end of the document, like any CommonMark fence. Use `{path.to.token}` for local YAML references,
 not interpolation. A reference names one exact dotted path to a value: nested and literal
 dotted keys that spell the same path are the same token, so defining both is a duplicate. A
 group is never a value, even when a value has the same path; there is no lookup by similar
 name. Prose gives guidance only.
 
 Values follow the pinned model's types: `colors` hold CSS colors, `rounded` px, em or rem
-dimensions, `spacing` dimensions or numbers, and each typography property its own type. A
-reference must reach a value of the type its position expects, so a spacing dimension cannot
-stand in for a color. Components can reference whole typography tokens from `typography`.
+dimensions, `spacing` dimensions or numbers (a quoted number such as `'1.5'` counts), and each
+typography property its own type. Entries directly under `typography` are tokens or groups,
+whatever their name. A reference must reach a value of the type its position expects, so a
+spacing dimension cannot stand in for a color. Components can reference whole typography
+tokens from `typography`.
 Component properties match by their whole key: `icon.padding` is reported, not read as
 `padding`.
 

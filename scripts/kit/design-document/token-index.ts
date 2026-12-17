@@ -97,6 +97,8 @@ export function fontFamilies(value: unknown, path: string): string[] {
 }
 
 const isNumber = (value: unknown) => typeof value === 'number' && Number.isFinite(value)
+// The pinned model reads a quoted unitless number like a YAML number.
+const numeric = /^\d*\.?\d+$/
 type Literal = TokenKind | 'other' | undefined
 
 // Type of a literal at each position, or undefined when the literal does not fit it.
@@ -107,7 +109,7 @@ const literals: Readonly<Record<Expected, (value: unknown) => Literal>> = {
   'dimension-or-number': (value) =>
     typeof value === 'string' && dimension.test(value)
       ? 'dimension'
-      : isNumber(value)
+      : isNumber(value) || (typeof value === 'string' && numeric.test(value))
         ? 'number'
         : undefined,
   'font-weight': (value) =>
@@ -180,10 +182,16 @@ function addTypography(index: MutableIndex, path: string[], node: TokenMap) {
   }
 }
 
-// Like the pinned classifier: a typography entry holding any recognized property is a token,
-// and a token never holds a mapping; otherwise an entry of mappings is a group of entries.
+// Like the pinned classifier, below the section root: an entry holding any recognized property
+// is a token, and a token never holds a mapping; otherwise an entry of mappings is a group.
 function walkTypography(index: MutableIndex, node: unknown, path: string[]) {
   const address = path.join('.')
+  if (path.length === 1) {
+    addGroup(index, path)
+    for (const [key, child] of Object.entries(tokenMap(node, address)))
+      walkTypography(index, child, [...path, key])
+    return
+  }
   if (!isTokenMap(node) || Object.keys(node).length === 0)
     invalid(address, 'expected a typography token or group')
   const entries = Object.entries(node)

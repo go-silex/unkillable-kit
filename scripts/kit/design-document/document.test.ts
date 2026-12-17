@@ -79,19 +79,34 @@ check('C2: raw HTML examples are prose, and later YAML still applies', () => {
   assert.equal(build(revised).identity.tokens.spacing.unit, 0.375)
 })
 
-check('C2: indented and list-item fences are prose; only column-0 yaml fences are tokens', () => {
+check('C2: yaml fences inside lists and quotes are prose; root fences are tokens', () => {
   const example = '```yaml\nspacing: { base: 1rem }\n```'
   const indent = (spaces: string) => example.replaceAll(/^/gm, spaces)
   const examples = [
     `- Example:\n\n${indent('  ')}`,
     `1. Example:\n${indent('   ')}`,
+    `- \`\`\`yaml\n  spacing: { base: 1rem }\n  \`\`\``,
     `> ${example.replaceAll('\n', '\n> ')}`,
-    indent(' '),
-    indent('   '),
+    `- Item\n  > ${example.replaceAll('\n', '\n  > ')}`,
   ]
   for (const prose of examples) {
     const revised = build(source.replace('## Typography', `${prose}\n\n## Typography`))
     assert.equal(revised.css, build(source).css, prose)
+  }
+  // CommonMark keeps a fence indented by up to three spaces at the document root.
+  for (const spaces of [' ', '   ']) {
+    assert.equal(build(`${front('')}\n${indent(spaces)}\n`).identity.tokens.spacing.unit, 1)
+  }
+})
+
+check('C1: a root yaml fence right after a list item that holds HTML or a fence applies', () => {
+  const yaml = '```yaml\nspacing: { base: 0.5rem }\n```\n'
+  for (const list of [
+    '- Example\n  <div>Preview</div>\n',
+    '- ```md\n  Example\n  ```\n',
+    '- <!-- note\n  still a comment -->\n',
+  ]) {
+    assert.equal(build(`${front('')}\n${list}${yaml}`).identity.tokens.spacing.unit, 0.5, list)
   }
 })
 
@@ -164,6 +179,24 @@ typography:
     ['components: { a: { typography: bold } }', /components\.a\.typography: expected a typography/],
   ] as const
   for (const [yaml, message] of invalid) assert.throws(() => build(front(yaml)), message)
+})
+
+check('C1/C2: pinned-model values that Kit does not project import with diagnostics', () => {
+  const { imported, identity } = build(
+    front(`
+spacing: { base: 0.5rem, columns: '12' }
+typography:
+  fontSize:
+    body: { fontSize: 16px, lineHeight: '1.5' }
+  sans: { fontFamily: Field Sans, lineHeight: '{spacing.columns}' }`),
+  )
+  assert.equal(identity.tokens.spacing.unit, 0.5)
+  assert.deepEqual(identity.tokens.typography.sans, ['Field Sans'])
+  assert.deepEqual(imported.diagnostics.map(({ path }) => path).sort(), [
+    'spacing.columns',
+    'typography.fontSize.body',
+    'typography.sans.lineHeight',
+  ])
 })
 
 check('C2: a recognized typography property carrying a mapping fails at its path', () => {
@@ -348,7 +381,11 @@ check('C2: ambiguous declarations and invalid references fail before generating 
     ['colors: { light: { primary: "oklch(0.5 0.1 40)" } }', /colors\.light\.primary: .*#rrggbb/],
     ['spacing: { base: 12px }', /spacing\.base: .*rem/],
     ['components: { a-hover: { padding: "4px 8px" } }', /a-hover\.padding: .*dimension/],
-    ['typography: { sans: { body: { fontFamily: A } }, size: 12px }', /typography: mixes/],
+    [
+      'typography: { sans: { body: { fontFamily: A } }, size: 12px }',
+      /typography\.size: expected a typography token or group/,
+    ],
+    ['typography: { body: { fontFamily: A, size: { sm: 1 } } }', /typography\.body: mixes/],
     ['colors: { primary: "{colors.accent}", accent: "{colors.primary}" }', /reference cycle/],
     [
       'components: { action-hover: { borderColor: "{colors.missing}" } }',
@@ -377,7 +414,11 @@ check('C2: ambiguous declarations and invalid references fail before generating 
   )
   assert.throws(() => build('---\nname: Open\n'), /Unclosed YAML front matter/)
   assert.throws(() => build('---\ncolors: { primary: "#123456" }\n---\n'), /name: required/)
-  assert.throws(() => build('## Colors\n```yaml\ncolors: {}\n'), /Unclosed YAML block/)
+  // CommonMark runs an unclosed fence to the end, so following prose becomes invalid YAML.
+  assert.throws(
+    () => build('## Colors\n```yaml\nname: Open\n\n## Next\nSome prose.\n'),
+    /YAML block 1: invalid YAML/,
+  )
   assert.throws(() => build('```yaml\nname: One\n---\nname: Two\n```\n'), /invalid YAML/)
   assert.throws(
     () => build(front('colors: { light: { muted: "#eeeeee", muted-foreground: "#dddddd" } }')),
