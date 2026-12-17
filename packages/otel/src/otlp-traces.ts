@@ -42,7 +42,9 @@ const SDK_DEFAULT_SERVICE_RE = /^unknown_service:[A-Za-z0-9._+-]+$/
 /** Longest quoted integer spelling decoded; longer strings are dropped without scanning. */
 const MAX_INTEGER_SPELLING = 32
 /** A ProtoJSON number spelling: no whitespace; digit runs separated by `.` or the exponent mark. */
-const PROTOJSON_NUMBER_RE = /^(-?)(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d{1,3}))?$/
+const PROTOJSON_NUMBER_RE = /^(-?)(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/
+/** Largest power of ten a safe integer can carry. */
+const MAX_SAFE_SCALE = 15
 const MAX_SAFE_BIGINT = BigInt(Number.MAX_SAFE_INTEGER)
 
 /** Operation families, in precedence order, keyed by the attribute that marks each one. */
@@ -126,8 +128,9 @@ function httpMethod(attrs: Map<string, SpanAnyValueInput>): OtelHttpMethod | nul
 
 /**
  * A ProtoJSON integer: a safe-integer JSON number, or a bounded whitespace-free numeric string
- * (fraction and exponent allowed) whose exact decimal value is integral, as protobuf would decode
- * it; null for any other spelling. Strings are evaluated with exact integers, never doubles.
+ * (fraction and exponent of any width) whose exact value is a safe integer, as protobuf would
+ * decode it; null for any other spelling. Strings are decided by their normalized value
+ * (significant digits and power of ten), never by doubles or by how they are padded.
  */
 function protoJsonInteger(raw: string | number | null | undefined): number | null {
   if (typeof raw === 'number') return Number.isSafeInteger(raw) ? raw : null
@@ -135,18 +138,15 @@ function protoJsonInteger(raw: string | number | null | undefined): number | nul
   const match = PROTOJSON_NUMBER_RE.exec(raw)
   if (!match) return null
   const [, sign = '', whole = '', fraction = '', exponent = '0'] = match
-  const scale = Number(exponent) - fraction.length
-  // A non-zero mantissa scaled past the safe range cannot be a stored value.
-  if (scale > 16) return null
-  const mantissa = BigInt(whole + fraction)
-  const value =
-    scale >= 0 ? mantissa * 10n ** BigInt(scale) : exactQuotient(mantissa, 10n ** BigInt(-scale))
-  if (value === null || value > MAX_SAFE_BIGINT) return null
+  const digits = (whole + fraction).replace(/^0+/, '')
+  if (digits === '') return 0
+  const significant = digits.replace(/0+$/, '')
+  // Power of ten applied to the significant digits; negative means a non-zero fraction.
+  const scale = Number(exponent) - fraction.length + (digits.length - significant.length)
+  if (scale < 0 || scale > MAX_SAFE_SCALE) return null
+  const value = BigInt(significant) * 10n ** BigInt(scale)
+  if (value > MAX_SAFE_BIGINT) return null
   return Number(sign === '-' ? -value : value)
-}
-
-function exactQuotient(dividend: bigint, divisor: bigint): bigint | null {
-  return dividend % divisor === 0n ? dividend / divisor : null
 }
 
 function httpStatusCode(attrs: Map<string, SpanAnyValueInput>): number | null {

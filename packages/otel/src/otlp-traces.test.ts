@@ -193,6 +193,47 @@ describe('OTLP trace normalization', () => {
     })
   })
 
+  it('decodes quoted HTTP statuses by exact value, whatever the padding', () => {
+    const spelled = (code: number) => {
+      const digits = String(code)
+      const lead = digits[0] ?? ''
+      return [
+        `00${digits}`,
+        `${digits}.000`,
+        `${digits}e0000`,
+        `${digits}e-0`,
+        `${lead}.${digits.slice(1)}e+0002`,
+        `${digits}00e-0002`,
+        `0.${digits}e3`,
+        `${digits}000000e-000006`,
+      ]
+    }
+    const cases = [100, 404, 503, 599].flatMap((code) =>
+      spelled(code).map((text) => [text, code] as const),
+    )
+    const { spans } = parse(
+      cases.map(([text], index) => ({
+        ...SPAN,
+        spanId: (index + 1).toString(16).padStart(16, '0'),
+        attributes: [{ key: 'http.response.status_code', value: { intValue: text } }],
+      })),
+    )
+    expect(spans.map((span) => span.httpStatusCode)).toEqual(cases.map(([, code]) => code))
+    // A quoted zero is a present value: like protobuf, it hides the legacy key and stores nothing.
+    const zeroes = ['-0e17', '0e999999', '0.000', '-0']
+    const legacy = parse(
+      zeroes.map((zero, index) => ({
+        ...SPAN,
+        spanId: (index + 1).toString(16).padStart(16, '0'),
+        attributes: [
+          { key: 'http.response.status_code', value: { intValue: zero } },
+          { key: 'http.status_code', value: { intValue: '503' } },
+        ],
+      })),
+    )
+    expect(legacy.spans.map((span) => span.httpStatusCode)).toEqual(zeroes.map(() => null))
+  })
+
   it('rejects malformed JSON envelopes', () => {
     for (const payload of [
       { resourceSpans: 'nope' },
