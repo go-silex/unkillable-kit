@@ -48,6 +48,7 @@
         "@kit/i18n": "workspace:*",
         "@kit/infer": "workspace:*",
         "@kit/notifications": "workspace:*",
+        "@kit/observability": "workspace:*",
         "@kit/otel": "workspace:*",
         "@kit/slack": "workspace:*",
         "@kit/storage": "workspace:*",
@@ -77,6 +78,7 @@
         "@kit/changelog": "workspace:*",
         "@kit/flows": "workspace:*",
         "@kit/i18n": "workspace:*",
+        "@kit/observability": "workspace:*",
         "@kit/types": "workspace:*",
         "@kit/ui": "workspace:*",
         "@tanstack/markdown": "^1.2.1",
@@ -469,6 +471,16 @@
       "devDependencies": {
         "@types/better-sqlite3": "^9.6.0",
         "better-sqlite3": "^13.2.0",
+        "vitest": "^5.1.2",
+      },
+    },
+    "packages/observability": {
+      "name": "@kit/observability",
+      "version": "0.0.1",
+      "dependencies": {
+        "zod": "^4.6.7",
+      },
+      "devDependencies": {
         "vitest": "^5.1.2",
       },
     },
@@ -972,6 +984,8 @@
     "@kit/mcp-example": ["@kit/mcp-example@workspace:apps/mcp-example"],
 
     "@kit/notifications": ["@kit/notifications@workspace:packages/notifications"],
+
+    "@kit/observability": ["@kit/observability@workspace:packages/observability"],
 
     "@kit/otel": ["@kit/otel@workspace:packages/otel"],
 

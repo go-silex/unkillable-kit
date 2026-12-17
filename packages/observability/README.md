@@ -1,0 +1,36 @@
+# `@kit/observability`
+
+Opt-in exception capture that exports `kit.exception` OTLP/HTTP JSON log records without
+private content. Contract and configuration: [observability](../../docs/kit/observability.md#exception-capture).
+
+## Subpaths
+
+- `@kit/observability`: browser-safe core. `ERROR_TYPES` and `classifyError` (closed taxonomy,
+  `instanceof` only), `isLocationId`, `exceptionFingerprint` and the relay's wire limits.
+- `@kit/observability/browser`: `installBrowserCapture({ send })` listens for `error`,
+  `unhandledrejection` and `pagehide` without calling `preventDefault`, and returns
+  `{ report, flush, teardown }`. A second call for the same target returns the active handle.
+  The App's `send` posts each batch to its relay route and returns the HTTP status; a `404`
+  stops capture for the page and a `429` pauses it.
+- `@kit/observability/server`: `createExceptionReporter(options)` returns `capture(error)` for
+  handled server exceptions and `relayBrowserReports(request)` for the relay route. Both promises
+  never reject; pass the delivery to `waitUntil`. Invalid configuration throws a `TypeError`
+  whose message never contains the key.
+
+## Composition
+
+```ts
+const reporter = createExceptionReporter({
+  endpoint: 'https://telemetry.example.com/v1/logs',
+  ingestKey: env.OBSERVABILITY_OTLP_KEY,
+  environment: 'production',
+  service: { serviceName: 'example-api', serviceVersion: versionTag },
+  browser: { serviceName: 'example-web', serviceVersion: versionTag },
+  locations: ['web.route-error'],
+})
+```
+
+Mount the relay only behind the browser session and origin guards; the reporter does not
+authenticate. [`example-api`](../../apps/example-api/src/lib/observability.ts) and
+[`example-web`](../../apps/example-web/src/lib/observability.ts) are the reference call sites.
+The package has no runtime dependency on `@kit/otel`; any OTLP/HTTP JSON logs endpoint works.

@@ -12,6 +12,47 @@ The factory requests propagation and converts non-API handler exceptions to an e
 
 This protects only this factory's Better Auth logger and HTTP handler paths. It does not sanitize direct `auth.api` callers, other App or library sinks, HTTP response bodies, Cloudflare serialization or independently constructed Better Auth instances; each remains its owner's responsibility.
 
+## Exception capture
+
+[`@kit/observability`](../../packages/observability/README.md) is opt-in. It does not replace
+structured logs or Workers Logs: it adds one `kit.exception` OTLP/HTTP JSON log record per
+handled server exception or browser error, for a telemetry backend such as a `@kit/otel` ingest.
+Without configuration nothing is captured, no listener does work and no request leaves the
+Worker.
+
+Each record carries the resource `service.name` and `service.version`, then
+`deployment.environment.name`, `error.type`, `kit.runtime` (`browser` or `server`),
+`kit.fingerprint` (32 lowercase hex), `success=false` and, optionally, `kit.location`.
+`error.type` comes from a closed taxonomy of built-in error constructors plus `NonError` and
+`Opaque`. `kit.location` is a code identifier the server approves, never a path. The
+fingerprint covers service, runtime, error type and location only, so it stays stable across
+requests and deployments. Records never contain an error message, stack, URL, query, header,
+body or user, session or Organization identifier.
+
+The browser never holds an ingestion key. It posts `{ errorType, location? }` batches to a relay
+route on its own API, behind the browser session and the origin guard. The server rejects any
+other field, caps the body at 2,048 bytes and 10 reports, and attributes service, version,
+environment, time and fingerprint itself. Per isolate, the exporter accepts 60 server and 60
+browser records per minute, runs at most 4 exports at once with a 3-second timeout, and drops
+anything beyond that. Failed exports are logged as a fixed `exception_report_dropped` event and
+never reported as exceptions.
+
+### Enable it in the Example Apps
+
+1. Issue an `otlp_` ingest key in the Organization that receives Kit telemetry, as described in
+   the [`@kit/otel` adoption steps](../../packages/otel/README.md#adoption).
+2. On `example-api`, set `OBSERVABILITY_OTLP_LOGS_ENDPOINT` (the `/v1/logs` URL, HTTPS) and the
+   `OBSERVABILITY_OTLP_KEY` secret. Handled `5xx` responses are then exported. Setting only one
+   of the two, or an invalid value, logs `exception_export_config_invalid` and exports nothing.
+3. For browser errors, also set `OBSERVABILITY_BROWSER_INTAKE=true` on `example-api` and build
+   `example-web` with `VITE_OBSERVABILITY_CAPTURE=true`. The relay answers `404` until both API
+   settings are present, and the browser then stops sending for that page.
+
+Responses, request IDs and browser default error handling are unchanged. Known limits: the
+relay accepts reports only from signed-in, non-impersonating sessions; relayed browser records
+use the API's version, because the server does not trust a version claimed by the browser;
+limits are per isolate, not global.
+
 ## Starter Worker configuration
 
 [`apps/starter-api/wrangler.toml`](../../apps/starter-api/wrangler.toml) has only the top-level environment. It enables observability, Workers Logs and Workers traces explicitly, and sets `redact_query_string = true`.

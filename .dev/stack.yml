@@ -49,6 +49,7 @@ shared:
   comments: packages/comments
   notifications: packages/notifications
   otel: packages/otel
+  observability: packages/observability
 build:
   orchestrator: turbo
   formatter: biome
