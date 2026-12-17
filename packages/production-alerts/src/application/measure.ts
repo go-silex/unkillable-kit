@@ -53,10 +53,10 @@ function attribution(byRelease: ByRelease) {
 function groupPoints(telemetry: TargetTelemetry, end: number) {
   const byRelease: ByRelease = new Map()
   let conflict = false
-  let unnamed = false
+  const invalid = new Set<string | null>()
   for (const point of telemetry.points) {
     if (point.end !== end) continue
-    if (!point.named) unnamed = true
+    if (!point.named) invalid.add(point.release)
     let values = byRelease.get(point.key)
     if (!values) {
       values = new Map()
@@ -67,7 +67,7 @@ function groupPoints(telemetry: TargetTelemetry, end: number) {
     if (previous !== undefined && previous !== point.value) conflict = true
     values.set(point.release, point.value)
   }
-  return { byRelease, conflict, unnamed }
+  return { byRelease, conflict, invalid }
 }
 
 /**
@@ -83,7 +83,7 @@ function groupPoints(telemetry: TargetTelemetry, end: number) {
  * bounds of attributable errors and never exceed the invocations.
  */
 function windowEvidence(telemetry: TargetTelemetry, end: number) {
-  const { byRelease, conflict, unnamed } = groupPoints(telemetry, end)
+  const { byRelease, conflict, invalid } = groupPoints(telemetry, end)
   const { contradictory, attributed } = attribution(byRelease)
   const coverageValues = byRelease.get('coverage')
   const coverage = coverageValues ? Math.min(...coverageValues.values()) : undefined
@@ -99,11 +99,11 @@ function windowEvidence(telemetry: TargetTelemetry, end: number) {
     http5xx !== undefined &&
     failures !== undefined &&
     attributed &&
-    !unnamed &&
+    invalid.size === 0 &&
     !cut
   )
     state = 'complete'
-  return { state, byRelease, coverage, invocations, http5xx, failures, unnamed }
+  return { state, byRelease, conflict, invalid, coverage, invocations, http5xx, failures }
 }
 
 /**
@@ -136,43 +136,57 @@ export function measureWindow(
 }
 
 /**
- * One observed window for the release comparison. `releases` lists the releases that served
- * traffic (none for a quiet window), or is `null` when one of them is unnamed or not a token, so
- * no release change can be told across it. Only `comparable` (complete) windows enter the
- * comparison; the others still mark release changes.
+ * Which releases a window shows:
+ * - `unknown`: nothing was measured (no invocation point and no error), duplicates conflict, or a
+ *   release with traffic or errors has no `service.version` or a non-token one;
+ * - otherwise the sorted releases with positive invocations, HTTP 5xx or failures, so a release
+ *   seen only through its errors still counts. A measured window without traffic lists none.
  */
-export type ObservedWindow = {
-  releases: string[] | null
-  comparable: boolean
-  sample: ReleaseSample
-}
+type Membership = readonly string[] | 'unknown'
 
 /**
- * The release comparison observation of one window, or `undefined` when the window reported no
- * invocations. Releases come from the points' `service.version`, never from logs.
+ * One observed window for the release comparison. Every window marks release changes through its
+ * membership; only `sample` of a complete window with known membership enters the comparison.
  */
+export type ObservedWindow = { membership: Membership; sample?: ReleaseSample }
+
+function membershipOf(evidence: ReturnType<typeof windowEvidence>): Membership {
+  const { byRelease, conflict, invalid } = evidence
+  if (conflict) return 'unknown'
+  const members = new Set<string | null>()
+  for (const key of ['invocations', 'http5xx', 'failures'] as const)
+    for (const [release, count] of byRelease.get(key) ?? []) if (count > 0) members.add(release)
+  if (members.size === 0 && !byRelease.has('invocations')) return 'unknown'
+  const named: string[] = []
+  for (const release of members) {
+    if (release === null || invalid.has(release)) return 'unknown'
+    named.push(release)
+  }
+  return named.sort()
+}
+
+/** The release comparison observation of one window. Releases come from metric points only. */
 export function releaseSample(
   target: ApplicationTarget,
   telemetry: TargetTelemetry,
   end: number,
-): ObservedWindow | undefined {
+): ObservedWindow {
   const evidence = windowEvidence(telemetry, end)
+  const membership = membershipOf(evidence)
   const { byRelease, invocations } = evidence
-  const served = byRelease.get('invocations')
-  if (!served || invocations === undefined) return undefined
-  const active = [...served].filter(([, count]) => count > 0)
-  const named = !evidence.unnamed && active.every(([release]) => release !== null)
-  const releases = named ? active.map(([release]) => release as string) : null
+  if (membership === 'unknown' || evidence.state !== 'complete' || invocations === undefined)
+    return { membership }
   const wall = byRelease.get('wallMs')
   // A release without its own wall time leaves the window's mean unknown, never zero.
-  const weighted = active.reduce(
-    (total, [release, count]) => total + (wall?.get(release) ?? Number.NaN) * count,
+  const weighted = membership.reduce(
+    (total, release) =>
+      total +
+      (wall?.get(release) ?? Number.NaN) * (byRelease.get('invocations')?.get(release) ?? 0),
     0,
   )
   const wallMs = invocations > 0 && !Number.isNaN(weighted) ? weighted / invocations : null
   return {
-    releases,
-    comparable: evidence.state === 'complete' && releases !== null,
+    membership,
     sample: {
       orgId: target.orgId,
       service: target.service,
@@ -184,7 +198,7 @@ export function releaseSample(
       failures: evidence.failures ?? null,
       wallMs,
       coverage: evidence.coverage ?? 0,
-      releases: releases ?? [],
+      releases: [...membership],
     },
   }
 }

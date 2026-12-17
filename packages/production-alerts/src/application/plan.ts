@@ -148,8 +148,7 @@ function planRegression(
 ): Planned | undefined {
   const samples: ObservedWindow[] = []
   for (let end = range.from + WINDOW_MS; end <= range.to; end += WINDOW_MS) {
-    const sample = releaseSample(target, telemetry, end)
-    if (sample) samples.push(sample)
+    samples.push(releaseSample(target, telemetry, end))
   }
   const windows = releaseWindows(samples, range.lengthMs)
   if (!windows) return undefined

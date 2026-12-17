@@ -10,32 +10,46 @@ export type ReleaseWindows = {
   full: boolean
 }
 
+const within = (window: ObservedWindow, allowed: readonly string[]) =>
+  window.membership !== 'unknown' && window.membership.every((release) => allowed.includes(release))
+
 /**
- * A window without traffic lists no release and is served by any; a window with an unknown
- * release is served by none, so it always ends a run.
+ * Walks back from `start` over windows whose known membership fits `allowed`, passing unknown
+ * windows only when the zone continues past them. Returns the index of the first known window
+ * that does not fit (-1 at the start of the series) and whether unknown windows separate it from
+ * the zone, which makes the transition ambiguous.
  */
-function serves(window: ObservedWindow, release: string): boolean {
-  return window.releases?.every((item) => item === release) === true
+function zoneStart(
+  windows: readonly ObservedWindow[],
+  start: number,
+  allowed: (window: ObservedWindow) => boolean,
+) {
+  let gap = false
+  for (let index = start; index >= 0; index--) {
+    const window = windows[index]!
+    if (window.membership === 'unknown') gap = true
+    else if (allowed(window)) gap = false
+    else return { stop: index, gap }
+  }
+  return { stop: -1, gap }
 }
 
 /**
- * Collects the comparable samples of consecutive windows served only by `release`, from `start`
- * in direction `step`, while they span at most `lengthMs`; then drops windows without traffic at
- * both ends. A window that is not comparable still belongs to the run but adds no sample.
+ * Comparable samples of `windows[from..to]` (inclusive, in time order) spanning at most
+ * `lengthMs` from the end nearest the change (`step` 1: from `from` on; -1: from `to` back),
+ * without windows without traffic at either end.
  */
 function collect(
-  samples: readonly ObservedWindow[],
-  start: number,
+  windows: readonly ObservedWindow[],
+  range: { from: number; to: number },
   step: 1 | -1,
-  release: string,
   lengthMs: number,
 ): ReleaseSample[] {
   const picked: ReleaseSample[] = []
-  for (let index = start; index >= 0 && index < samples.length; index += step) {
-    const window = samples[index]!
-    if (!serves(window, release)) break
-    if (!window.comparable) continue
-    const { sample } = window
+  const first = step === 1 ? range.from : range.to
+  for (let index = first; index >= range.from && index <= range.to; index += step) {
+    const sample = windows[index]!.sample
+    if (!sample) continue
     const span =
       step === 1
         ? Date.parse(sample.end) - Date.parse((picked[0] ?? sample).start)
@@ -44,7 +58,7 @@ function collect(
     if (step === 1) picked.push(sample)
     else picked.unshift(sample)
   }
-  return picked
+  return trimQuiet(picked)
 }
 
 /** Windows without traffic at either end add nothing to a comparison window. */
@@ -57,34 +71,74 @@ function trimQuiet(samples: ReleaseSample[]): ReleaseSample[] {
 }
 
 /**
- * Picks the latest release change in time-ordered windows, comparable or not, so a release seen
- * only in partial windows still marks its change: the candidate is the earliest
- * `lengthMs` served only by the newest release after the change, the baseline the latest
- * `lengthMs` served only by the previous release before it. Windows served by both releases
- * belong to neither. `undefined` when the windows show no change, or when the change crosses a
- * window whose releases are unknown.
+ * The latest release change as three zones read back from the newest window: the candidate
+ * (only `to`), an optional overlap (only `from` and `to`, with `to` present), and the baseline
+ * (only `from`). Windows without traffic belong to the zone around them. The predecessor must be
+ * unique, and no unknown window may separate two zones; otherwise, or without a change, there is
+ * no comparison. Membership is a sorted set, so the result never depends on row order.
+ */
+function transition(windows: readonly ObservedWindow[]) {
+  // The newest window with traffic; trailing unknown or quiet windows say nothing yet.
+  let latest = windows.length - 1
+  const empty = (window: ObservedWindow) =>
+    window.membership === 'unknown' || window.membership.length === 0
+  while (latest >= 0 && empty(windows[latest]!)) latest--
+  const newest = windows[latest]?.membership
+  if (newest === undefined || newest === 'unknown' || newest.length !== 1) return
+  const to = newest[0]!
+  const candidate = zoneStart(windows, latest, (window) => within(window, [to]))
+  if (candidate.stop < 0 || candidate.gap) return
+  const changed = windows[candidate.stop]!.membership as readonly string[]
+  const others = changed.filter((release) => release !== to)
+  if (others.length !== 1) return
+  const from = others[0]!
+  let baselineEnd = candidate.stop
+  if (changed.includes(to)) {
+    const overlap = zoneStart(
+      windows,
+      candidate.stop,
+      (window) =>
+        within(window, [from, to]) &&
+        (window.membership.includes(to) || window.membership.length === 0),
+    )
+    const head = windows[overlap.stop]?.membership
+    if (overlap.gap || head === undefined || head === 'unknown' || head.join() !== from) return
+    baselineEnd = overlap.stop
+  }
+  const baseline = zoneStart(windows, baselineEnd, (window) => within(window, [from]))
+  return {
+    from,
+    to,
+    candidateFrom: candidate.stop + 1,
+    baselineEnd,
+    baselineFrom: baseline.stop + 1,
+  }
+}
+
+/**
+ * Picks the latest release change in time-ordered windows (see `transition`): the candidate is
+ * the earliest `lengthMs` of comparable windows after the change, the baseline the latest
+ * `lengthMs` before it. Overlap windows belong to neither.
  */
 export function releaseWindows(
-  samples: readonly ObservedWindow[],
+  windows: readonly ObservedWindow[],
   lengthMs: number,
 ): ReleaseWindows | undefined {
-  const lastIndex = (match: (window: ObservedWindow) => boolean) => {
-    for (let index = samples.length - 1; index >= 0; index--)
-      if (match(samples[index]!)) return index
-    return -1
-  }
-  const latest = lastIndex((sample) => sample.releases?.length === 1)
-  if (latest < 0) return undefined
-  const to = samples[latest]!.releases![0]!
-  const boundary = lastIndex((sample) => !serves(sample, to))
-  if (boundary < 0) return undefined
-  const changed = samples[boundary]!.releases
-  if (changed === null) return undefined
-  const from = changed.find((release) => release !== to)!
-  const baselineEnd = changed.length === 1 ? boundary : boundary - 1
-  const candidate = trimQuiet(collect(samples, boundary + 1, 1, to, lengthMs))
-  const baseline = trimQuiet(collect(samples, baselineEnd, -1, from, lengthMs))
+  const change = transition(windows)
+  if (!change) return undefined
+  const candidate = collect(
+    windows,
+    { from: change.candidateFrom, to: windows.length - 1 },
+    1,
+    lengthMs,
+  )
+  const baseline = collect(
+    windows,
+    { from: change.baselineFrom, to: change.baselineEnd },
+    -1,
+    lengthMs,
+  )
   if (!(candidate.length && baseline.length)) return undefined
   const candidateMs = Date.parse(candidate.at(-1)!.end) - Date.parse(candidate[0]!.start)
-  return { from, to, baseline, candidate, full: candidateMs >= lengthMs }
+  return { from: change.from, to: change.to, baseline, candidate, full: candidateMs >= lengthMs }
 }
