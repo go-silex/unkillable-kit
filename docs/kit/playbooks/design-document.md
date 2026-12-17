@@ -8,13 +8,22 @@ text; it does not fetch files, resolve prose links, infer values with AI, or imp
 
 ## Mapping
 
-Use YAML in initial `---` front matter, top-level fenced `yaml` blocks, or both. Each top-level
-key belongs to one block only. Fenced examples inside another fence, a Markdown block comment,
-or a raw HTML text block such as `<pre>` are not tokens. Use `{path.to.token}` for local YAML
-references, not interpolation. A reference names one exact dotted path to a value: nested and
-literal dotted keys that spell the same path are the same token, so defining both is a
-duplicate. A group is never a value, even when a value has the same path; there is no lookup
-by similar name. Components can reference whole typography tokens. Prose gives guidance only.
+Use YAML in initial `---` front matter, fenced `yaml` blocks that start in column 0, or both.
+Each top-level key belongs to one block only. A fence indented by one to three spaces, such as
+an example in a list item or a block quote, is prose; move a token block to column 0. Fenced
+examples inside another fence or inside a raw HTML block (CommonMark's seven kinds, including
+comments and `<pre>`) are not tokens either. Use `{path.to.token}` for local YAML references,
+not interpolation. A reference names one exact dotted path to a value: nested and literal
+dotted keys that spell the same path are the same token, so defining both is a duplicate. A
+group is never a value, even when a value has the same path; there is no lookup by similar
+name. Prose gives guidance only.
+
+Values follow the pinned model's types: `colors` hold CSS colors, `rounded` px, em or rem
+dimensions, `spacing` dimensions or numbers, and each typography property its own type. A
+reference must reach a value of the type its position expects, so a spacing dimension cannot
+stand in for a color. Components can reference whole typography tokens from `typography`.
+Component properties match by their whole key: `icon.padding` is reported, not read as
+`padding`.
 
 | Standard field                                     | Kit mapping                                                                                                                                                                                                                                                                                     |
 | -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -25,13 +34,15 @@ by similar name. Components can reference whole typography tokens. Prose gives g
 | `spacing.base` (or `spacing.unit`); `rounded.base` | Kit spacing unit and base radius. Use nonnegative `rem` lengths; the adapter does not assume a root font size or interpret unitless values as lengths.                                                                                                                                          |
 | `components.<variant>.<property>`                  | Use separate keys for variants such as `button-primary-hover`. The adapter resolves opaque hex `backgroundColor`/`textColor` and single nonnegative `px`, `em` or `rem` values for `rounded`, `padding`, `size`, `height`, and `width`. The Product binds each variant to its own selectors.    |
 
-Import is all or nothing. A missing `name`, a missing, malformed, group or cyclic reference,
-duplicate YAML keys, merge keys, duplicate or flat/grouped colliding token paths, competing
-definitions of one role, or a projected value the Kit cannot use stops import with an error
-naming the path. Nothing is projected, the source file is not written, and the caller keeps
-its last valid identity. Optional standard fields can be omitted; the lower Kit layers supply
-them. Valid standard fields without a Kit mapping produce path-specific diagnostics and do not
-block import. The resolver still owns precedence, provenance and mode contrast checks.
+Import is all or nothing. A missing `name`, a missing, malformed, group, cyclic or mistyped
+reference, a value of the wrong type for its section or property (an empty font family
+included), a typography property holding a mapping, duplicate YAML keys, merge keys,
+duplicate or flat/grouped colliding token paths, competing definitions of one role, or a
+projected value the Kit cannot use stops import with an error naming the path. Nothing is
+projected, the source file is not written, and the caller keeps its last valid identity.
+Optional standard fields can be omitted; the lower Kit layers supply them. Valid standard
+fields without a Kit mapping produce path-specific diagnostics and do not block import. The
+resolver still owns precedence, provenance and mode contrast checks.
 
 ## Compose in a Product build
 

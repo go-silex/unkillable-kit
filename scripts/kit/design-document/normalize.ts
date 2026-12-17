@@ -5,6 +5,9 @@ import {
 } from '../../../packages/ui/src/visual-identity'
 import { isTokenMap } from './parse'
 import {
+  checkLiteral,
+  type Expected,
+  fontFamilies,
   indexTokens,
   resolveToken,
   type TokenIndex,
@@ -90,7 +93,7 @@ function normalizeColors(
     const previous = claimed.get(`${scope}.${role}`)
     if (previous) invalid(path, `ambiguous Kit role ${role}; already defined by ${previous}`)
     claimed.set(`${scope}.${role}`, path)
-    const color = resolveToken(index, raw, path)
+    const color = resolveToken(index, raw, path, 'color')
     if (typeof color !== 'string' || !hex.test(color))
       invalid(path, `Kit color role ${role} accepts only opaque #rrggbb, got ${String(color)}`)
     scopes[scope][role] = color
@@ -117,12 +120,7 @@ function normalizeTypography(
   }
   if (!Object.hasOwn(sans, 'fontFamily')) return
   const path = 'typography.sans.fontFamily'
-  const fontFamily = resolveToken(index, sans.fontFamily, path)
-  if (typeof fontFamily !== 'string' || !fontFamily.trim())
-    invalid(path, 'expected a font family string')
-  return fontFamily
-    .split(',')
-    .map((family) => family.trim().replace(/^(?:"([^"]*)"|'([^']*)')$/, '$1$2'))
+  return fontFamilies(resolveToken(index, sans.fontFamily, path, 'string'), path)
 }
 
 function normalizeScale(
@@ -142,7 +140,7 @@ function normalizeScale(
   }
   const path = selected[0]
   if (!path) return
-  const value = resolveToken(index, index.values.get(path), path)
+  const value = resolveToken(index, index.values.get(path), path, index.expected.get(path)!)
   if (typeof value !== 'string' || !remLength.test(value))
     invalid(path, `use an explicit nonnegative rem length, got ${String(value)}`)
   const rem = Number(value.slice(0, -3))
@@ -150,11 +148,15 @@ function normalizeScale(
   return rem
 }
 
-function componentStyle(index: TokenIndex, path: string, raw: unknown) {
-  const property = path.split('.').at(-1) as keyof typeof componentProperties
-  const value = resolveToken(index, raw, path, { composite: true })
-  if (!Object.hasOwn(componentProperties, property)) return
-  const kind = componentProperties[property]
+// The whole property key selects the rule: a dotted key such as icon.padding is not padding.
+function componentStyle(index: TokenIndex, path: string, property: string, raw: unknown) {
+  const kind = Object.hasOwn(componentProperties, property)
+    ? componentProperties[property as keyof typeof componentProperties]
+    : undefined
+  const expected: Expected = kind ?? (property === 'typography' ? 'typography' : 'any')
+  checkLiteral(expected, raw, path)
+  const value = resolveToken(index, raw, path, expected)
+  if (!kind) return
   if (typeof value === 'string' && (kind === 'color' ? hex : dimension).test(value)) return value
   invalid(
     path,
@@ -177,7 +179,7 @@ function normalizeComponents(
     for (const [property, raw] of variant) {
       const path = `components.${name}.${property}`
       if (isTokenMap(raw)) invalid(path, 'expected a token value, not a group')
-      const value = componentStyle(index, path, raw)
+      const value = componentStyle(index, path, property, raw)
       if (value !== undefined) styles.push([property, value])
       else
         unsupported(

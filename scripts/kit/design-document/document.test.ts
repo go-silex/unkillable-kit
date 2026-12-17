@@ -48,7 +48,7 @@ check('C1: front matter plus interleaved tokens drive real CSS and a hover rule'
 
 check('C1: a plain fenced document inherits natively without a Product manifest', () => {
   const imported = importDesignDocument(
-    '## Layout\n\n  ```yaml\n  name: Plain\n  spacing: { unit: 0.5rem }\n  ```\n',
+    '## Layout\n\n```yaml\nname: Plain\nspacing: { unit: 0.5rem }\n```\n',
   )
   const skin = { tokens: { spacing: { unit: 0.25 }, radii: { base: 0.25 } } }
   const identity = resolveVisualIdentity({ skin, document: imported.layer })
@@ -77,6 +77,133 @@ check('C2: raw HTML examples are prose, and later YAML still applies', () => {
   const revised = source.replace('## Typography', `${example}\n\n## Typography`)
   assert.equal(build(revised).css, build(source).css)
   assert.equal(build(revised).identity.tokens.spacing.unit, 0.375)
+})
+
+check('C2: indented and list-item fences are prose; only column-0 yaml fences are tokens', () => {
+  const example = '```yaml\nspacing: { base: 1rem }\n```'
+  const indent = (spaces: string) => example.replaceAll(/^/gm, spaces)
+  const examples = [
+    `- Example:\n\n${indent('  ')}`,
+    `1. Example:\n${indent('   ')}`,
+    `> ${example.replaceAll('\n', '\n> ')}`,
+    indent(' '),
+    indent('   '),
+  ]
+  for (const prose of examples) {
+    const revised = build(source.replace('## Typography', `${prose}\n\n## Typography`))
+    assert.equal(revised.css, build(source).css, prose)
+  }
+})
+
+check('C2: the seven CommonMark HTML block types are prose until their own end', () => {
+  const example = '```yaml\nspacing: { base: 1rem }\n```'
+  const blocks = [
+    `<textarea>\n${example}\n</textarea>`,
+    `<!--\n${example}\n-->`,
+    `<?example\n${example}\n?>`,
+    `<!EXAMPLE\n${example}\n>`,
+    `<![CDATA[\n${example}\n]]>`,
+    `<div class="example">\n${example}\n</div>`,
+    `<x-example data-kind="yaml">\n${example}\n</x-example>`,
+  ]
+  const after = '\n\n```yaml\nspacing: { base: 0.5rem }\n```\n'
+  for (const block of blocks) {
+    const { identity } = build(`${front('')}\nIntro.\n\n${block}${after}`)
+    assert.equal(identity.tokens.spacing.unit, 0.5, block)
+  }
+  // A lone tag cannot interrupt a paragraph, so the following fence is top-level YAML.
+  const lazy = build(`${front('')}\nIntro\n<x-example>\n${example}\n`)
+  assert.equal(lazy.identity.tokens.spacing.unit, 1)
+})
+
+check('C2: each section types its values and every reference target', () => {
+  const valid = build(
+    front(`
+colors: { brand: cornflowerblue, line: 'rgb(0 0 0 / 50%)', tone: '#123456' }
+spacing: { base: 0.5rem, gap: '{spacing.base}', columns: 12, span: '{spacing.columns}' }
+rounded: { md: -0.25em }
+typography:
+  body: { fontSize: '{spacing.gap}', lineHeight: '{spacing.span}', fontWeight: '600', letterSpacing: -0.02em }`),
+  )
+  assert.equal(valid.identity.tokens.spacing.unit, 0.5)
+  const invalid = [
+    ['colors: { primary: 12px }', /colors\.primary: expected a CSS color, got 12px/],
+    ['colors: { brand: { tone: notacolor } }', /colors\.brand\.tone: expected a CSS color/],
+    ['rounded: { base: "#123456" }', /rounded\.base: expected a px, em or rem dimension,/],
+    ['spacing: { gutter: wide }', /spacing\.gutter: expected a px, em or rem dimension or a/],
+    [
+      'colors: { primary: "{spacing.gap}" }\nspacing: { gap: 12px }',
+      /colors\.primary: \{spacing\.gap\} resolves to spacing\.gap, a dimension value; expected a CSS color/,
+    ],
+    [
+      'spacing: { gap: "{colors.brand}" }\ncolors: { brand: "#123456" }',
+      /spacing\.gap: .* a color value; expected a px, em or rem dimension or a number/,
+    ],
+    [
+      'rounded: { md: "{spacing.columns}" }\nspacing: { columns: 12 }',
+      /rounded\.md: .* a number value; expected a px, em or rem dimension$/,
+    ],
+    [
+      'typography: { body: { fontSize: "{colors.brand}" } }\ncolors: { brand: "#123456" }',
+      /typography\.body\.fontSize: .* a color value; expected a px/,
+    ],
+    [
+      'typography: { body: { fontFamily: "{colors.brand}" } }\ncolors: { brand: "#123456" }',
+      /typography\.body\.fontFamily: .* expected a string/,
+    ],
+    ['typography: { body: { fontWeight: bold } }', /body\.fontWeight: expected a numeric font/],
+    ['typography: { body: { lineHeight: tall } }', /body\.lineHeight: expected a px, em or rem/],
+    [
+      'components: { a-hover: { padding: "{colors.brand}" } }\ncolors: { brand: "#123456" }',
+      /components\.a-hover\.padding: .* a color value; expected a px/,
+    ],
+    [
+      'components: { a: { typography: "{colors.brand}" } }\ncolors: { brand: "#123456" }',
+      /components\.a\.typography: .* expected a typography token reference/,
+    ],
+    ['components: { a: { typography: bold } }', /components\.a\.typography: expected a typography/],
+  ] as const
+  for (const [yaml, message] of invalid) assert.throws(() => build(front(yaml)), message)
+})
+
+check('C2: a recognized typography property carrying a mapping fails at its path', () => {
+  for (const [yaml, path] of [
+    ['typography: { sans: { fontFamily: { primary: A } } }', 'typography.sans.fontFamily'],
+    ['typography: { sm: { body: { fontSize: { mobile: 12px } } } }', 'typography.sm.body.fontSize'],
+  ] as const) {
+    const message = new RegExp(
+      `${path.replaceAll('.', '\\.')}: a typography property takes a value`,
+    )
+    assert.throws(() => build(front(yaml)), message)
+  }
+})
+
+check('C2: dotted component property keys are reported by full key, not their last segment', () => {
+  const { imported } = build(
+    front(`
+colors: { tone: 'oklch(0.5 0.1 40)' }
+components:
+  button-primary-hover:
+    icon.backgroundColor: '{colors.tone}'
+    icon.padding: auto
+    padding: 2px`),
+  )
+  assert.deepEqual(imported.components, { 'button-primary-hover': { padding: '2px' } })
+  assert.deepEqual(imported.diagnostics.map(({ path }) => path).sort(), [
+    'colors.tone',
+    'components.button-primary-hover.icon.backgroundColor',
+    'components.button-primary-hover.icon.padding',
+  ])
+})
+
+check('C2: an empty font family fails at the Document path before a layer exists', () => {
+  for (const [yaml, path] of [
+    ['typography: { sans: { fontFamily: "Field Sans, " } }', /typography\.sans\.fontFamily: empty/],
+    ['typography: { body: { fontFamily: "A,,B" } }', /typography\.body\.fontFamily: empty/],
+    ['typography: { sans: { fontFamily: "A, \'\'" } }', /typography\.sans\.fontFamily: empty/],
+  ] as const) {
+    assert.throws(() => build(front(yaml)), path)
+  }
 })
 
 check('C2: unprojected standard fields are reported while valid projections apply', () => {
