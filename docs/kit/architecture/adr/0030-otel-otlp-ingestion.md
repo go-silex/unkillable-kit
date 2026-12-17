@@ -120,7 +120,9 @@ OTLP ingestion authenticates with dedicated per-Organization keys stored in `ote
 - Individual attribute strings are truncated to a strict character cap (default 2,048 chars).
   `attributes_json` is bounded (default 16 KiB; resource attributes, repeated on every row, to
   2 KiB) by dropping the largest attributes first and adding `"_truncated": true`, so it stays
-  valid JSON.
+  valid JSON. Log records keep first, in order and each only if it fits, the attributes Kit
+  queries filter and count on (`deployment.environment.name`, `kit.fingerprint`, `kit.runtime`),
+  then the `trace_id` and `span_id` trace link, so the link never displaces them.
 - `purgeExpiredTelemetry` deletes rows whose `received_at` precedes each Organization's configured
   retention cutoff, for one Organization or for every Organization that has issued an ingest key.
   Each call deletes at most `limit` rows per table (default 5,000) and returns `hasMore`, so a Cron

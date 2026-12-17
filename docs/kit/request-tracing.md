@@ -82,6 +82,5 @@ downstream work starts its own trace, and the browser records no span for them; 
 `example-web` API call that is redirected fails instead of being followed; a client attribute
 named `trace_id` on a record without OTLP trace context is matched by the lookup like the
 server-written link; with a receiver `maxAttributesBytes` of a few hundred bytes (default
-16 KiB), a traced exception keeps its trace link first and can lose
-`deployment.environment.name`, which scheduled application alerts filter on
-(go-silex/unkillable-kit#853).
+16 KiB), a traced exception keeps the attributes scheduled application alerts read first and can
+lose its trace link ([attribute truncation](../../packages/otel/README.md#attribute-truncation)).
