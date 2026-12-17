@@ -17,7 +17,7 @@ import {
   newTraceId,
   TRACEPARENT_HEADER,
 } from './trace-context'
-import { mayCarryTraceparent, setTraceparent } from './trace-propagation'
+import { mayCarryTraceparent } from './trace-propagation'
 
 export { TRACEPARENT_HEADER } from './trace-context'
 
@@ -31,7 +31,8 @@ export interface BrowserTracerOptions {
   /**
    * Origins that receive `traceparent`, e.g. the API origin. Only requests whose caller sets
    * `redirect: 'manual'` or `'error'` are traced, so the browser can never follow a redirect
-   * with the header; every other request is fetched unchanged.
+   * with the header. Every other request, and every request while paused, capped or torn
+   * down, is sent untraced and without any caller `traceparent`.
    */
   propagateTo: readonly string[]
   /** Underlying transport. Defaults to `globalThis.fetch`. */
@@ -55,7 +56,7 @@ export interface BrowserTracer {
   fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response>
   /** Send queued spans now; never rejects. */
   flush(): Promise<void>
-  /** Stop recording and drop queued spans. Later calls to `fetch` pass through untraced. */
+  /** Stop recording and drop queued spans. Later calls to `fetch` are sent untraced. */
   teardown(): void
 }
 
@@ -166,14 +167,22 @@ export function createBrowserTracer(options: BrowserTracerOptions): BrowserTrace
 
   return {
     async fetch(input, init) {
-      if (!recording()) return transport(input, init)
-      // Built once, as `fetch` would (document base URL, referrer policy, redirect mode):
-      // the policy reads the request that is sent.
-      const request = new Request(input, init)
-      if (!mayCarryTraceparent(request, origins)) return transport(request)
+      // Built as `fetch` would (document base URL, referrer policy, redirect mode), so the
+      // policy reads the request that is sent. The tracer owns traceparent on every call: a
+      // caller's value never leaves through it, traced or not.
+      let request: Request
+      try {
+        request = new Request(input, init)
+      } catch {
+        return transport(input, init)
+      }
+      if (!(recording() && mayCarryTraceparent(request, undefined, origins))) {
+        request.headers.delete(TRACEPARENT_HEADER)
+        return transport(request)
+      }
       const traceId = newTraceId()
       const spanId = newSpanId()
-      setTraceparent(request, formatTraceparent({ traceId, spanId }, false))
+      request.headers.set(TRACEPARENT_HEADER, formatTraceparent({ traceId, spanId }, false))
       // A `no-cors` request keeps only safelisted headers: nothing to correlate.
       if (!request.headers.has(TRACEPARENT_HEADER)) return transport(request)
       const method = httpMethod(request.method)

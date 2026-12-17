@@ -78,14 +78,17 @@ The browser passes `createBrowserTracer(...).fetch` to its API client only.
   without shared state, and a caller cannot choose a trace id that forces or avoids recording.
   Service, version, environment and span times come from server configuration and the server
   clock.
-- **Propagation only to approved origins.** `trace.fetch` builds the `Request` that `fetch`
-  would from its arguments, decides on that request and sends it. It owns `traceparent`: it
-  removes a caller's value and sets its own only for an origin in `propagateTo` when the
-  request's redirect mode is `manual` (or `error` where the runtime supports it), so the runtime
-  can never follow a redirect with it. The tracer never follows redirects itself; a
+- **Propagation only to approved origins.** `trace.fetch` passes the caller's own arguments to
+  `fetch`, inside its client span, so the runtime builds the request with every option kept
+  (body, `cf`, `encodeResponseBody`); only `traceparent` changes. It removes a caller's value
+  and sets its own only for an origin in `propagateTo` when the redirect mode is `manual` (or
+  `error` where the runtime supports it), so the runtime can never follow a redirect with it.
+  An invalid URL reaches `fetch`, which rejects as usual; the span records the error. A
   redirect-following request still gets a client span, without `traceparent`. The browser
-  tracer applies the same rule and traces only such requests; `example-web`'s API client sends
-  its calls with `redirect: 'error'`. No `tracestate` or baggage is read or written.
+  tracer applies the same rule and traces only such requests; every other request, and every
+  request while paused, capped or torn down, is sent untraced without any caller
+  `traceparent`. `example-web`'s API client sends its calls with `redirect: 'error'`. No
+  `tracestate` or baggage is read or written.
 - **Spans hold no content.** Fixed names, kind, status, times, HTTP method and status code, and
   `db.system.name`. Never a URL, route, query, SQL text, header, payload or error message.
   Browser spans reach the API relay as `{ traceId, spanId, method, status, durationMs, ageMs }`;

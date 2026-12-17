@@ -128,7 +128,15 @@ describe('createBrowserTracer fetch', () => {
     expect(await sent(calls[0]).text()).toBe('b')
   })
 
-  it('leaves a redirect-following request untraced, keeping its method, body and headers', async () => {
+  it('leaves arguments the Request constructor rejects to fetch, as given', async () => {
+    const { tracer, calls } = harness()
+    const init = { ...NO_FOLLOW, headers: [['bad header', 'x']] } as RequestInit
+    await tracer.fetch(`${API}/x`, init).catch(() => undefined)
+    expect(calls[0]!.input).toBe(`${API}/x`)
+    expect(calls[0]!.init).toBe(init)
+  })
+
+  it('sends a redirect-following request untraced, without a caller traceparent', async () => {
     const { tracer, calls, batches } = harness()
     await tracer.fetch(`${API}/items`, {
       method: 'POST',
@@ -139,7 +147,7 @@ describe('createBrowserTracer fetch', () => {
     await tracer.flush()
     expect(sent(calls[0]).method).toBe('POST')
     expect(await sent(calls[0]).text()).toBe('b')
-    expect(headersOf(calls[0]).get('traceparent')).toBe(MARKER)
+    expect(headersOf(calls[0]).has('traceparent')).toBe(false)
     expect(headersOf(calls[0]).get('x-extra')).toBe(MARKER)
     expect(sent(calls[1]).redirect).toBe('follow')
     expect(headersOf(calls[1]).has('traceparent')).toBe(false)
@@ -185,7 +193,7 @@ describe('createBrowserTracer fetch', () => {
   it('passes other origins through unchanged without a span', async () => {
     const { tracer, calls, batches } = harness()
     await tracer.fetch('https://other.example.test/x', {
-      headers: { 'x-extra': MARKER },
+      headers: { 'x-extra': MARKER, traceparent: MARKER },
       ...NO_FOLLOW,
     })
     await tracer.flush()
@@ -270,7 +278,7 @@ describe('createBrowserTracer relay control', () => {
     const { tracer, send, calls, advance } = harness({ sendStatus: 429, pauseMs: 5000 })
     await tracer.fetch(`${API}/a`, NO_FOLLOW)
     await tracer.flush()
-    await tracer.fetch(`${API}/b`, NO_FOLLOW)
+    await tracer.fetch(`${API}/b`, { ...NO_FOLLOW, headers: { traceparent: MARKER } })
     expect(headersOf(calls[1]).has('traceparent')).toBe(false)
     await tracer.flush()
     expect(send).toHaveBeenCalledTimes(1)
@@ -310,9 +318,12 @@ describe('createBrowserTracer relay control', () => {
 
   it('stops recording after maxSpansPerPage', async () => {
     const { tracer, calls, spans } = harness({ maxSpansPerPage: 2 })
-    for (let i = 0; i < 4; i += 1) await tracer.fetch(`${API}/x`, NO_FOLLOW)
+    for (let i = 0; i < 4; i += 1) {
+      await tracer.fetch(`${API}/x`, { ...NO_FOLLOW, headers: { traceparent: MARKER } })
+    }
     await tracer.flush()
     expect(spans()).toHaveLength(2)
+    expect(headersOf(calls[0]).get('traceparent')).not.toBe(MARKER)
     expect(calls.map((call) => headersOf(call).has('traceparent'))).toEqual([
       true,
       true,
@@ -339,7 +350,7 @@ describe('createBrowserTracer relay control', () => {
     expect(target.removeEventListener).toHaveBeenCalledTimes(1)
     expect(listeners.has('pagehide')).toBe(false)
     await tracer.flush()
-    await tracer.fetch(`${API}/y`, NO_FOLLOW)
+    await tracer.fetch(`${API}/y`, { ...NO_FOLLOW, headers: { traceparent: MARKER } })
     await tracer.flush()
     expect(send).not.toHaveBeenCalled()
     expect(headersOf(calls[1]).has('traceparent')).toBe(false)

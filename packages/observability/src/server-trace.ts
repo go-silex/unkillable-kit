@@ -32,7 +32,7 @@ import {
   TraceExporter,
 } from './trace-export'
 import { type ResolvedOptions, resolveOptions, type TracerOptions } from './trace-options'
-import { mayCarryTraceparent, setTraceparent } from './trace-propagation'
+import { mayCarryTraceparent, requestMethod, withTraceparent } from './trace-propagation'
 import { keyedSampler } from './trace-sampling'
 
 export type { ServiceAttribution } from './otlp-export'
@@ -49,10 +49,10 @@ export interface RequestTrace {
   /** Run a database operation as a child span. Its result and exception are returned unchanged. */
   db<T>(run: () => Promise<T>): Promise<T>
   /**
-   * `fetch` as a child span; the request is otherwise sent as `fetch` would build it. It owns
-   * `traceparent`: a caller's value is removed, and the tracer's is set only for an approved
-   * origin when the request's redirect mode is `manual` (or `error` where the runtime supports
-   * it), so no redirect can carry it elsewhere.
+   * `fetch` as a child span. The runtime builds the request from the caller's arguments, with
+   * every option kept; only `traceparent` changes. A caller's value is removed, and the
+   * tracer's is set only for an approved origin when the redirect mode is `manual` (or `error`
+   * where the runtime supports it), so no redirect can carry it elsewhere.
    */
   fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response>
   /** End the server span and export the trace. Never rejects; pass it to `waitUntil`. */
@@ -163,10 +163,8 @@ class ServerRequestTrace implements RequestTrace {
     return this.child('db', (result) => ({ attributes, error: 'error' in result }), run)
   }
 
-  async fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
-    // Built once, as `fetch` would: the policy reads the request that is sent.
-    const request = new Request(input, init)
-    const method = httpMethod(request.method)
+  fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+    const method = requestMethod(input, init)
     const { fetch: fetchImpl, origins } = this.exporter.options
     return this.child<Response>(
       'http.client',
@@ -174,13 +172,12 @@ class ServerRequestTrace implements RequestTrace {
         const status = 'value' in result ? result.value.status : 0
         return { attributes: httpAttributes(method, status), error: status === 0 || status >= 400 }
       },
-      (span) => {
-        const traced = mayCarryTraceparent(request, origins)
-        setTraceparent(
-          request,
-          traced ? formatTraceparent(span ?? this.serverSpan, this.sampled) : null,
-        )
-        return fetchImpl(request)
+      async (span) => {
+        // The runtime builds the request from the caller's arguments; only traceparent changes.
+        const value = mayCarryTraceparent(input, init, origins)
+          ? formatTraceparent(span ?? this.serverSpan, this.sampled)
+          : null
+        return fetchImpl(...withTraceparent(input, init, value))
       },
     )
   }

@@ -58,7 +58,7 @@ function parseExport(init: RequestInit): Exported {
 }
 
 async function readHop(input: RequestInfo | URL, init?: RequestInit): Promise<Hop> {
-  if (!(input instanceof Request)) {
+  if (!(input instanceof Request) && !URL.canParse(String(input))) {
     return {
       url: String(input),
       method: init?.method ?? 'GET',
@@ -319,10 +319,15 @@ describe('trace.fetch propagation', () => {
     const trace = await tracer.startRequest(incoming())
     const form = new FormData()
     form.append('file', new Blob(['chunk']), 'fixture.txt')
-    await trace.fetch(`${API}/upload`, { method: 'POST', body: form })
+    const init = { method: 'POST', body: form }
+    await trace.fetch(`${API}/upload`, init)
     await trace.fetch(`${API}/page`)
     await trace.end({ status: 200 })
     expect(fetchImpl).toHaveBeenCalledTimes(3)
+    expect(fetchImpl.mock.calls[0]).toEqual([`${API}/upload`, init])
+    expect(fetchImpl.mock.calls[0]![1]).toBe(init)
+    expect(fetchImpl.mock.calls[1]![0]).toBe(`${API}/page`)
+    expect(fetchImpl.mock.calls[1]![1]).toBeUndefined()
     const boundary = hops[0]!.headers.get('content-type')?.split('boundary=')[1]
     expect(boundary).toBeTruthy()
     expect(hops[0]!.body).toContain(`--${boundary}`)
@@ -380,25 +385,76 @@ describe('trace.fetch redirect modes', () => {
     expect(hops[0]!.headers.get('traceparent')).toMatch(/^00-[0-9a-f]{32}-[0-9a-f]{16}-01$/)
   })
 
-  it('sends the request it checked, so the redirect mode and URL cannot differ', async () => {
+  it('passes the caller arguments with only traceparent changed, keeping every other option', async () => {
     const failure = new TypeError('redirect refused')
     const { tracer, fetchImpl } = harness({}, { respond: () => Promise.reject(failure) })
     const trace = await tracer.startRequest(incoming())
-    // An options object whose redirect mode comes from its prototype, as RequestInit allows.
-    const init = Object.create({ redirect: 'error' }) as RequestInit
+    const body = new FormData()
+    body.append('file', new Blob(['chunk']), 'fixture.txt')
+    // Worker-only options and a redirect mode from the prototype, as RequestInit allows.
+    const init = Object.assign(Object.create({ redirect: 'error' }), {
+      method: 'POST',
+      body,
+      headers: { 'x-keep': 'yes', traceparent: INCOMING },
+      cf: { cacheTtl: 5 },
+      encodeResponseBody: 'manual',
+    }) as RequestInit & { cf: unknown; encodeResponseBody: string }
     await expect(trace.fetch(`${API}/start`, init)).rejects.toBe(failure)
-    const [sent, extra] = fetchImpl.mock.calls[0]!
-    expect(extra).toBeUndefined()
-    expect(sent).toBeInstanceOf(Request)
-    expect((sent as Request).redirect).toBe('error')
-    expect((sent as Request).headers.get('traceparent')).toMatch(/^00-[0-9a-f]{32}-/)
+    const [sentInput, sentInit] = fetchImpl.mock.calls[0]! as [string, typeof init]
+    expect(sentInput).toBe(`${API}/start`)
+    expect(sentInit.redirect).toBe('error')
+    expect(sentInit.method).toBe('POST')
+    expect(sentInit.body).toBe(body)
+    expect(sentInit.cf).toEqual({ cacheTtl: 5 })
+    expect(sentInit.encodeResponseBody).toBe('manual')
+    const headers = new Headers(sentInit.headers)
+    expect(headers.get('x-keep')).toBe('yes')
+    expect(headers.get('traceparent')).not.toBe(INCOMING)
+    expect(headers.get('traceparent')).toMatch(/^00-[0-9a-f]{32}-[0-9a-f]{16}-01$/)
+    expect(init.headers).toEqual({ 'x-keep': 'yes', traceparent: INCOMING })
   })
 
-  it('rejects like fetch for an invalid URL without calling the transport', async () => {
+  it('keeps a Request input as the object sent, overriding only its headers', async () => {
+    const { tracer, fetchImpl, hops } = harness()
+    const trace = await tracer.startRequest(incoming())
+    const request = new Request(`${API}/submit`, {
+      method: 'PUT',
+      body: '{"fixture":3}',
+      redirect: 'manual',
+      headers: { 'content-type': 'application/json' },
+    })
+    await trace.fetch(request)
+    expect(fetchImpl.mock.calls[0]![0]).toBe(request)
+    expect(hops[0]!.body).toBe('{"fixture":3}')
+    expect(hops[0]!.headers.get('content-type')).toBe('application/json')
+    expect(hops[0]!.headers.has('traceparent')).toBe(true)
+  })
+
+  it('leaves invalid headers to fetch, passing the caller arguments as given', async () => {
     const { tracer, fetchImpl } = harness()
     const trace = await tracer.startRequest(incoming())
-    await expect(trace.fetch('not a url')).rejects.toBeInstanceOf(TypeError)
-    expect(fetchImpl).not.toHaveBeenCalled()
+    const init = { redirect: 'manual', headers: [['bad header', 'x']] } as RequestInit
+    await expect(trace.fetch(`${API}/x`, init)).rejects.toThrow(/bad header/)
+    expect(fetchImpl.mock.calls[0]![1]).toBe(init)
+  })
+
+  it('leaves an invalid URL to fetch, rethrowing its rejection and recording an error span', async () => {
+    const failure = new TypeError('Invalid URL')
+    const { tracer, fetchImpl, exports } = harness(
+      {},
+      {
+        respond: (hop) => {
+          if (hop.url === 'not a url') throw failure
+          return new Response('ok')
+        },
+      },
+    )
+    const trace = await tracer.startRequest(incoming())
+    await expect(trace.fetch('not a url', { redirect: 'manual' })).rejects.toBe(failure)
+    expect(fetchImpl.mock.calls[0]).toEqual(['not a url', { redirect: 'manual' }])
+    await trace.end({ status: 200 })
+    const client = exports[0]!.spans.find((span) => span.name === 'http.client')!
+    expect(client.status.code).toBe(2)
   })
 })
 
