@@ -4,7 +4,7 @@ import { isTokenMap } from './parse'
 type TokenMap = Record<string, unknown>
 
 /** Type of a literal token value in the pinned format's model. */
-export type TokenKind = 'color' | 'dimension' | 'number' | 'typography' | 'motion'
+type TokenKind = 'color' | 'dimension' | 'number' | 'typography' | 'motion'
 
 /** Type a value position expects; a reference there must resolve to a matching token. */
 export type Expected =
@@ -44,7 +44,7 @@ const scalarSections = {
   spacing: 'dimension-or-number',
   rounded: 'dimension',
 } as const
-export const typographyProperties: Readonly<Record<string, Expected>> = {
+const typographyProperties: Readonly<Record<string, Expected>> = {
   fontFamily: 'string',
   fontSize: 'dimension',
   fontWeight: 'font-weight',
