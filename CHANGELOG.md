@@ -20,6 +20,13 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   result. Opt-in: the existing evaluator and Worker are unchanged
   ([release regression comparison](docs/kit/observability.md#release-regression-comparison),
   go-silex/unkillable-kit#839).
+- `@kit/production-alerts` exports an opt-in incident policy: `advanceIncidents` groups
+  application errors per Organization, service, environment and signal or exception
+  fingerprint, and returns one `opened`, `recovered` or `reopened` notification per episode
+  instead of one per occurrence or overlapping window. Missing data and windows without traffic
+  never count as recovery. The scheduled Worker and the CLI do not use it yet, so their
+  behaviour is unchanged ([incident grouping](docs/kit/observability.md#incident-grouping-policy-opt-in),
+  go-silex/unkillable-kit#840).
 
 ### Telemetry
 
