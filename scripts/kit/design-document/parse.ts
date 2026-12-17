@@ -50,18 +50,31 @@ function frontMatterEnd(lines: string[], tokens: TokenMap): number {
 // The Markdown parser replaces NUL with U+FFFD, so a NUL-delimited marker never comes from text.
 const marker = '\0'
 const dropped = () => ''
+const yamlOpener = /^([ ]*)(.*?(?:`{3,}|~{3,})[ \t]*)(yaml|yml)(?=[ \t]|$)/
+const lineTag = /^(?:yaml|yml)-L(\d+)$/
 
 /**
- * Top-level fenced yaml blocks in CommonMark order. Bun's parser decides block structure and
- * renders children before their container, so a container callback drops every block it holds:
- * only markers of blocks at the document root survive. Other blocks and inline text are prose.
+ * Top-level fenced yaml blocks in CommonMark order, read from the source lines. Bun's parser
+ * decides block structure and renders children before their container, so a container callback
+ * drops every block it holds: only markers of blocks at the document root survive. The rendered
+ * text normalizes code whitespace (leading tabs become spaces), so it only locates a block: each
+ * yaml info word carries its source line, and the YAML is the source lines it spans.
  */
-function topLevelYaml(body: string): string[] {
+function topLevelYaml(lines: readonly string[], start: number): string[] {
+  const body = lines
+    .slice(start)
+    .map((line, offset) => line.replace(yamlOpener, `$1$2$3-L${start + offset}`))
+    .join('\n')
   const blocks: string[] = []
   const rendered = Bun.markdown.render(body, {
     code(children, meta) {
-      if (meta?.language !== 'yaml' && meta?.language !== 'yml') return ''
-      blocks.push(children)
+      const opener = Number(lineTag.exec(meta?.language ?? '')?.[1] ?? Number.NaN)
+      if (Number.isNaN(opener)) return ''
+      const count = children.split('\n').length - 1
+      // CommonMark removes up to the opening fence's indentation from each content line.
+      const indent = new RegExp(`^ {0,${/^ */.exec(lines[opener] ?? '')?.[0].length ?? 0}}`)
+      const source = lines.slice(opener + 1, opener + 1 + count)
+      blocks.push(source.map((line) => line.replace(indent, '')).join('\n'))
       return `${marker}${blocks.length - 1}${marker}`
     },
     list: dropped,
@@ -82,8 +95,7 @@ function topLevelYaml(body: string): string[] {
 export function parseDesignTokens(source: string): TokenMap {
   const lines = source.split(/\r?\n/)
   const tokens: TokenMap = Object.create(null)
-  const body = lines.slice(frontMatterEnd(lines, tokens)).join('\n')
-  topLevelYaml(body).forEach((block, index) => {
+  topLevelYaml(lines, frontMatterEnd(lines, tokens)).forEach((block, index) => {
     mergeBlock(tokens, block, `YAML block ${index + 1}`)
   })
   return tokens

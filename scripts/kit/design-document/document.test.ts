@@ -99,6 +99,20 @@ check('C2: yaml fences inside lists and quotes are prose; root fences are tokens
   }
 })
 
+check('C2: root yaml is read exactly as written, tabs included', () => {
+  const tabbed = '```yaml\nname: Tabs\ndescription: |-\n  First line\n  \tIndented line\n```\n'
+  const imported = importDesignDocument(tabbed)
+  assert.equal(imported.description, 'First line\n\tIndented line')
+  const exported = exportDesignDocument(resolveVisualIdentity(), imported)
+  assert.equal(importDesignDocument(exported.text).description, imported.description)
+  const indented = '  ```yaml\n  name: Indented\n  description: "a\tb"\n  ```\n'
+  assert.equal(importDesignDocument(indented).description, 'a\tb')
+  assert.throws(
+    () => importDesignDocument('```yaml\nname: Tabs\nspacing:\n\tbase: 0.5rem\n```\n'),
+    /YAML block 1: invalid YAML/,
+  )
+})
+
 check('C1: a root yaml fence right after a list item that holds HTML or a fence applies', () => {
   const yaml = '```yaml\nspacing: { base: 0.5rem }\n```\n'
   for (const list of [
