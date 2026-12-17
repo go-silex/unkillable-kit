@@ -2,9 +2,9 @@ import { type IncidentScope, iso, scopeKey } from '../incident-groups'
 import type { Incident, IncidentBook, IncidentReport, IncidentTransition } from '../incident-types'
 import { advanceIncidents } from '../incidents'
 import { compareReleases } from '../regression'
-import type { RegressionThresholds, ReleaseSample } from '../regression-types'
+import type { RegressionThresholds } from '../regression-types'
 import { type ApplicationAlertsConfig, type ApplicationTarget, WINDOW_MS } from './config'
-import { measureWindow, releaseSample } from './measure'
+import { measureWindow, type ObservedWindow, releaseSample } from './measure'
 import { renderDegraded, renderIncidents, renderRegression, renderRestored } from './messages'
 import { releaseWindows } from './regression-windows'
 import type { Planned, ScopeState, StoredState } from './store'
@@ -146,7 +146,7 @@ function planRegression(
   state: ScopeState,
   range: { from: number; to: number; lengthMs: number; thresholds: RegressionThresholds },
 ): Planned | undefined {
-  const samples: ReleaseSample[] = []
+  const samples: ObservedWindow[] = []
   for (let end = range.from + WINDOW_MS; end <= range.to; end += WINDOW_MS) {
     const sample = releaseSample(target, telemetry, end)
     if (sample) samples.push(sample)

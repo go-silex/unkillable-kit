@@ -541,8 +541,12 @@ and `deployment.environment.name`:
   different values for the same metric, window and release make the window missing, and so do
   more errors than invocations for a release. Every release with invocations must report its own
   `http_5xx` and `failures` points, and coverage either per release or without a release, and no
-  release may report errors without invocations; otherwise the window is `partial`. Incidents and
-  release comparisons use this same verdict, and a comparison uses complete windows only.
+  release may report errors without invocations, and every `service.version` must be absent or a
+  release token; otherwise the window is `partial`. Releases are told apart by their exact label
+  and never merged. Error counts include only releases that reported their own invocations, so
+  partial counts are lower bounds. Incidents and release comparisons use this same verdict: a
+  comparison measures complete windows only, but every window with traffic marks release
+  changes, and a change across a window with an unnamed or non-token release is not compared.
 
 A window without coverage or invocations, or with coverage `0`, is a coverage gap (`missing`),
 never zero traffic. Coverage `1` with `0` invocations is no traffic. Coverage below `1` or a

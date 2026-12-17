@@ -65,8 +65,11 @@ type EventRow = {
   runtime: unknown
 }
 
-/** One accepted metric point; `release` is the resource `service.version`, if it is a token. */
-type Point = { key: MetricKey; end: number; value: number; release: string | null }
+/**
+ * One accepted metric point. `release` is the raw resource `service.version`, kept distinct per
+ * label so releases never merge; `named` tells whether it is absent or a renderable token.
+ */
+type Point = { key: MetricKey; end: number; value: number; release: string | null; named: boolean }
 
 export type TargetTelemetry = {
   points: Point[]
@@ -166,8 +169,8 @@ function acceptPoint(row: PointRow): Point | undefined {
       Number.isSafeInteger(value)
     : row.type === 'gauge' && (key !== 'coverage' || value <= 1)
   if (!shaped) return undefined
-  const release = row.release !== null && RELEASE.test(row.release) ? row.release : null
-  return { key, end, value, release }
+  const { release } = row
+  return { key, end, value, release, named: release === null || RELEASE.test(release) }
 }
 
 function acceptOccurrence(

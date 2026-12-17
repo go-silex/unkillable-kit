@@ -219,6 +219,48 @@ describe('scheduled application alerts: evidence', () => {
     expect(s.texts.filter((text) => text.includes('✅ Rétabli'))).toHaveLength(1)
   })
 
+  it('compares the latest release change even when it was seen only in partial windows', async () => {
+    const db = createDb()
+    const s = slack()
+    const settings = config({ regression: {} })
+    for (let index = 1; index <= 12; index++)
+      await points(db, ORG_A, at(index), { invocations: 1000, release: '1.0.0' })
+    // 1.1.0 fails 8 % but never reports its failures counter: partial, never compared.
+    for (let index = 13; index <= 24; index++) {
+      await metric(db, ORG_A, 'invocations', at(index), 1000, '1.1.0', true)
+      await metric(db, ORG_A, 'coverage', at(index), 1, '1.1.0', false)
+      await metric(db, ORG_A, 'http_5xx', at(index), 80, '1.1.0', true)
+    }
+    for (let index = 25; index <= 36; index++)
+      await points(db, ORG_A, at(index), { invocations: 1000, http5xx: 50, release: '1.2.0' })
+    for (let index = 1; index <= 36; index++)
+      await tick(db, at(index), s.fetch, { config: settings })
+    expect(s.texts.filter((text) => text.includes('📉'))).toEqual([])
+  })
+
+  it('keeps attributable errors of a partial window when another release has none', async () => {
+    const db = createDb()
+    const s = slack()
+    await points(db, ORG_A, at(1), { invocations: 5, http5xx: 5, release: '1.0.0' })
+    await metric(db, ORG_A, 'http_5xx', at(1), 1, '1.1.0', true)
+    await tick(db, at(1), s.fetch)
+    expect(s.texts.some((text) => text.includes('🔴'))).toBe(true)
+  })
+
+  it('never lets distinct invalid release labels borrow each other’s counters', async () => {
+    const db = createDb()
+    const s = slack()
+    await points(db, ORG_A, at(1), { http5xx: 10 })
+    for (let index = 2; index <= 10; index++) {
+      await metric(db, ORG_A, 'invocations', at(index), 100, 'bad label/one', true)
+      await metric(db, ORG_A, 'coverage', at(index), 1, 'bad label/one', false)
+      await metric(db, ORG_A, 'http_5xx', at(index), 0, 'bad label/two', true)
+      await metric(db, ORG_A, 'failures', at(index), 0, 'bad label/two', true)
+    }
+    for (let index = 1; index <= 10; index++) await tick(db, at(index), s.fetch)
+    expect(s.texts.filter((text) => text.includes('✅ Rétabli'))).toEqual([])
+  })
+
   it('keeps comparing a release after an early clean window', async () => {
     const db = createDb()
     const s = slack()

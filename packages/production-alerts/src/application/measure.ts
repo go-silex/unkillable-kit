@@ -6,6 +6,20 @@ import type { MetricKey, TargetTelemetry } from './telemetry'
 type ByRelease = Map<MetricKey, Map<string | null, number>>
 
 /**
+ * Error counts attributed to the releases that reported their own invocations, so each count is
+ * bounded by the traffic it belongs to; `undefined` when no such release reported the counter.
+ */
+function attributedSum(byRelease: ByRelease, key: 'http5xx' | 'failures') {
+  const counts = byRelease.get(key)
+  let total: number | undefined
+  for (const [release] of byRelease.get('invocations') ?? []) {
+    const count = counts?.get(release)
+    if (count !== undefined) total = (total ?? 0) + count
+  }
+  return total
+}
+
+/**
  * Whether a release reports more errors than its invocations (`contradictory`), and whether every
  * error count belongs to a release with invocations and every serving release has its own
  * counters and coverage (`attributed`).
@@ -35,19 +49,14 @@ function attribution(byRelease: ByRelease) {
   return { contradictory, attributed }
 }
 
-/**
- * The single validity verdict of one window, shared by incident measurement and release samples.
- * - `missing`: no coverage, coverage 0, no invocations, contradictory duplicates, or a release
- *   reporting more errors than invocations.
- * - `complete`: full coverage, and every release that served traffic reports its own counters and
- *   coverage (its own or one without a release), within the read limit.
- * - `partial` otherwise: counts are lower bounds.
- */
-function windowEvidence(telemetry: TargetTelemetry, end: number) {
+/** Values of one window per metric and raw release label; `conflict` marks contradictory duplicates. */
+function groupPoints(telemetry: TargetTelemetry, end: number) {
   const byRelease: ByRelease = new Map()
   let conflict = false
+  let unnamed = false
   for (const point of telemetry.points) {
     if (point.end !== end) continue
+    if (!point.named) unnamed = true
     let values = byRelease.get(point.key)
     if (!values) {
       values = new Map()
@@ -58,23 +67,43 @@ function windowEvidence(telemetry: TargetTelemetry, end: number) {
     if (previous !== undefined && previous !== point.value) conflict = true
     values.set(point.release, point.value)
   }
-  const sum = (key: MetricKey) => {
-    const values = byRelease.get(key)
-    return values ? [...values.values()].reduce((a, b) => a + b, 0) : undefined
-  }
+  return { byRelease, conflict, unnamed }
+}
+
+/**
+ * The single evidence of one window, per release, shared by incident measurement and release
+ * samples. Releases are distinct per raw `service.version` label and never merge.
+ * - `missing`: no coverage, coverage 0, no invocations, contradictory duplicates, or a release
+ *   reporting more errors than its invocations.
+ * - `complete`: full coverage; every release that served traffic reports its own counters and
+ *   coverage (its own or one without a release); no error count lacks its release's invocations;
+ *   every label is absent or a token; within the read limit.
+ * - `partial` otherwise.
+ * Error counts only include releases with their own invocations, so partial counts are lower
+ * bounds of attributable errors and never exceed the invocations.
+ */
+function windowEvidence(telemetry: TargetTelemetry, end: number) {
+  const { byRelease, conflict, unnamed } = groupPoints(telemetry, end)
   const { contradictory, attributed } = attribution(byRelease)
   const coverageValues = byRelease.get('coverage')
   const coverage = coverageValues ? Math.min(...coverageValues.values()) : undefined
-  const invocations = sum('invocations')
-  const http5xx = sum('http5xx')
-  const failures = sum('failures')
+  const served = byRelease.get('invocations')
+  const invocations = served ? [...served.values()].reduce((a, b) => a + b, 0) : undefined
+  const http5xx = attributedSum(byRelease, 'http5xx')
+  const failures = attributedSum(byRelease, 'failures')
   const cut = telemetry.pointsUntil !== null && end >= telemetry.pointsUntil
   let state: Coverage | 'missing' = 'partial'
-  if (conflict || contradictory || !coverage || coverage <= 0 || invocations === undefined)
-    state = 'missing'
-  else if (coverage >= 1 && http5xx !== undefined && failures !== undefined && attributed && !cut)
+  if (conflict || contradictory || !coverage || invocations === undefined) state = 'missing'
+  else if (
+    coverage >= 1 &&
+    http5xx !== undefined &&
+    failures !== undefined &&
+    attributed &&
+    !unnamed &&
+    !cut
+  )
     state = 'complete'
-  return { state, byRelease, coverage, invocations, http5xx, failures }
+  return { state, byRelease, coverage, invocations, http5xx, failures, unnamed }
 }
 
 /**
@@ -89,12 +118,10 @@ export function measureWindow(
 ): ScopeMeasurement {
   const eventsCut = telemetry.occurrencesUntil !== null && end > telemetry.occurrencesUntil
   const evidence = windowEvidence(telemetry, end)
-  const { invocations = 0, http5xx, failures } = evidence
+  const { invocations = 0, http5xx = 0, failures = 0 } = evidence
   let series: SeriesMeasurement
   if (evidence.state === 'missing') series = { coverage: 'missing' }
-  else if (evidence.state === 'complete')
-    series = { coverage: 'complete', invocations, http5xx: http5xx ?? 0, failures: failures ?? 0 }
-  else series = { coverage: 'partial', invocations, http5xx: http5xx ?? 0, failures: failures ?? 0 }
+  else series = { coverage: evidence.state, invocations, http5xx, failures }
   const exceptions: Coverage =
     series.coverage === 'complete' && target.exceptions === 'complete' && !eventsCut
       ? 'complete'
@@ -109,25 +136,33 @@ export function measureWindow(
 }
 
 /**
- * Release comparison sample of one window, or `undefined` when it was not measured. Releases
- * come from the points' `service.version`, never from logs; a window served by several releases
- * lists them all.
+ * One observed window for the release comparison. `releases` lists the releases that served
+ * traffic (none for a quiet window), or is `null` when one of them is unnamed or not a token, so
+ * no release change can be told across it. Only `comparable` (complete) windows enter the
+ * comparison; the others still mark release changes.
+ */
+export type ObservedWindow = {
+  releases: string[] | null
+  comparable: boolean
+  sample: ReleaseSample
+}
+
+/**
+ * The release comparison observation of one window, or `undefined` when the window reported no
+ * invocations. Releases come from the points' `service.version`, never from logs.
  */
 export function releaseSample(
   target: ApplicationTarget,
   telemetry: TargetTelemetry,
   end: number,
-): ReleaseSample | undefined {
-  // Only complete windows: each served release reported its own counters, so none is pooled in.
+): ObservedWindow | undefined {
   const evidence = windowEvidence(telemetry, end)
-  const { byRelease, coverage, invocations } = evidence
+  const { byRelease, invocations } = evidence
   const served = byRelease.get('invocations')
-  if (evidence.state !== 'complete' || !served || invocations === undefined || !coverage)
-    return undefined
+  if (!served || invocations === undefined) return undefined
   const active = [...served].filter(([, count]) => count > 0)
-  // Every served release must be known: an unversioned point cannot be attributed.
-  if (active.some(([release]) => release === null)) return undefined
-  const releases = active.map(([release]) => release as string)
+  const named = !evidence.unnamed && active.every(([release]) => release !== null)
+  const releases = named ? active.map(([release]) => release as string) : null
   const wall = byRelease.get('wallMs')
   // A release without its own wall time leaves the window's mean unknown, never zero.
   const weighted = active.reduce(
@@ -136,16 +171,20 @@ export function releaseSample(
   )
   const wallMs = invocations > 0 && !Number.isNaN(weighted) ? weighted / invocations : null
   return {
-    orgId: target.orgId,
-    service: target.service,
-    environment: target.environment,
-    start: new Date(end - WINDOW_MS).toISOString(),
-    end: new Date(end).toISOString(),
-    invocations,
-    http5xx: evidence.http5xx ?? null,
-    failures: evidence.failures ?? null,
-    wallMs,
-    coverage,
     releases,
+    comparable: evidence.state === 'complete' && releases !== null,
+    sample: {
+      orgId: target.orgId,
+      service: target.service,
+      environment: target.environment,
+      start: new Date(end - WINDOW_MS).toISOString(),
+      end: new Date(end).toISOString(),
+      invocations,
+      http5xx: evidence.http5xx ?? null,
+      failures: evidence.failures ?? null,
+      wallMs,
+      coverage: evidence.coverage ?? 0,
+      releases: releases ?? [],
+    },
   }
 }
