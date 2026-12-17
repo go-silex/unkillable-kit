@@ -113,6 +113,28 @@ check('C2: root yaml is read exactly as written, tabs included', () => {
   )
 })
 
+check('C2: root yaml keeps trailing line breaks and accepts any CommonMark line ending', () => {
+  for (const [kept, expected] of [
+    ['```yaml\nname: Kept\ndescription: |+\n  A\n\n```\n', 'A\n\n'],
+    ['---\nname: Kept\ndescription: |+\n  A\n\n---\n', 'A\n\n'],
+    ['```yaml\nname: Kept\ndescription: |+\n  A\n\n', 'A\n\n'],
+  ]) {
+    assert.equal(importDesignDocument(kept).description, expected, kept)
+  }
+  for (const ending of ['\r', '\r\n']) {
+    const document = `---${ending}name: Ends${ending}---${ending}\`\`\`yaml${ending}spacing: { base: 0.5rem }${ending}\`\`\`${ending}`
+    assert.equal(build(document).identity.tokens.spacing.unit, 0.5, JSON.stringify(ending))
+  }
+})
+
+check('C2: an info word that looks like an internal tag is prose', () => {
+  for (const word of ['yaml-L3', 'yaml-kit-line-3', 'yml-kit-line-x4']) {
+    const example = `\`\`\`${word}\nspacing: { base: 0.5rem }\n\`\`\``
+    const revised = build(source.replace('## Typography', `${example}\n\n## Typography`))
+    assert.equal(revised.css, build(source).css, word)
+  }
+})
+
 check('C1: a root yaml fence right after a list item that holds HTML or a fence applies', () => {
   const yaml = '```yaml\nspacing: { base: 0.5rem }\n```\n'
   for (const list of [
