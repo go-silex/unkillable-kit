@@ -67,9 +67,11 @@ stores each span with its parent, times, kind and status. Exceptions captured du
 request carry its trace and span ids, and `listOtelEvents(db, { orgId, traceId })` finds them.
 A trace id is a lookup aid within one Organization's telemetry, never an authorization.
 
-Nothing is patched. The server awaits `createTracer(...).startRequest(request)` and wraps work in
-`trace.db(run)` and `trace.fetch(input, init)`; results and exceptions pass through unchanged.
-The browser passes `createBrowserTracer(...).fetch` to its API client only.
+Nothing is patched and `fetch` is never wrapped: only Kit-owned call sites are instrumented.
+The server awaits `createTracer(...).startRequest(request)` and wraps work in `trace.db(run)`
+and `trace.fetch(url, init)`; results and exceptions pass through unchanged. In the browser,
+`createApiClient({ trace: createBrowserTracer(...) })` from `@kit/api-client` traces API client
+calls. Other `fetch` calls are not traced and get no trace context.
 
 - **Identity and sampling stay on the server.** An incoming `traceparent` is parsed strictly
   (version, length, lowercase hex, non-zero ids); anything else starts a fresh trace with random
@@ -78,16 +80,17 @@ The browser passes `createBrowserTracer(...).fetch` to its API client only.
   without shared state, and a caller cannot choose a trace id that forces or avoids recording.
   Service, version, environment and span times come from server configuration and the server
   clock.
-- **Propagation only to approved origins.** `trace.fetch` passes the caller's own arguments to
-  `fetch`, inside its client span, so the runtime builds the request with every option kept
-  (body, `cf`, `encodeResponseBody`); only `traceparent` changes. It removes a caller's value
-  and sets its own only for an origin in `propagateTo` when the redirect mode is `manual` (or
-  `error` where the runtime supports it), so the runtime can never follow a redirect with it.
-  An invalid URL reaches `fetch`, which rejects as usual; the span records the error. A
-  redirect-following request still gets a client span, without `traceparent`. The browser
-  tracer applies the same rule and traces only such requests; every other request, and every
-  request while paused, capped or torn down, is sent untraced without any caller
-  `traceparent`. `example-web`'s API client sends its calls with `redirect: 'error'`. No
+- **Propagation only to approved origins.** `trace.fetch` is an instrumented call, not a
+  `fetch` substitute. It takes an absolute URL and `{ method, headers, body, signal }` (a
+  string-record of headers; a body other than a stream), reads each field once inside its
+  client span and sends `fetch(url, { method, headers, body, signal, redirect: 'manual' })`. A
+  redirect is returned to the handler, never followed. A caller's `traceparent` is dropped; the
+  tracer's is set only for an origin in `propagateTo`. An invalid URL, header or option rejects
+  and the span records the error. Use plain `fetch` for any other request; it is not traced.
+  With the `trace` option, `@kit/api-client` removes any caller `traceparent` from every call,
+  sends calls without an explicit `redirect` as `redirect: 'error'`, and sets the browser
+  tracer's `traceparent` only when its `start` accepts the call: an approved origin, redirect
+  `manual` or `error`, outside `no-cors`, and not paused, capped or torn down. No
   `tracestate` or baggage is read or written.
 - **Spans hold no content.** Fixed names, kind, status, times, HTTP method and status code, and
   `db.system.name`. Never a URL, route, query, SQL text, header, payload or error message.
@@ -126,8 +129,9 @@ Known limits: limits are per isolate; browser spans are client-reported, so a si
 can relay made-up spans for trace ids their own browser holds, and a trace id chosen to match
 another request's trace in the same Organization shows both in a lookup; a relayed browser span
 is placed on the server clock at the relay's arrival, so it starts later by the relay's one-way
-network delay; requests that follow redirects carry no trace context, so their downstream work
-starts its own trace, and the browser records no span for them; with tracing on, an
+network delay; API client calls that follow redirects carry no trace context, so their
+downstream work starts its own trace, and the browser records no span for them; only
+`@kit/api-client` calls and `trace.fetch` calls are traced; with tracing on, an
 `example-web` API call that is redirected fails instead of being followed; a client attribute
 named `trace_id` on a record without OTLP trace context is matched by the lookup like the
 server-written link.

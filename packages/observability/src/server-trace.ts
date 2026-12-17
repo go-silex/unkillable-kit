@@ -11,6 +11,7 @@
 import { minuteBudget, stringAttribute } from './otlp-export'
 import {
   formatTraceparent,
+  type HttpMethod,
   httpMethod,
   type IncomingContext,
   newSpanId,
@@ -32,7 +33,7 @@ import {
   TraceExporter,
 } from './trace-export'
 import { type ResolvedOptions, resolveOptions, type TracerOptions } from './trace-options'
-import { mayCarryTraceparent, requestMethod, withTraceparent } from './trace-propagation'
+import { isApprovedDestination } from './trace-propagation'
 import { keyedSampler } from './trace-sampling'
 
 export type { ServiceAttribution } from './otlp-export'
@@ -43,18 +44,28 @@ export type { TracerOptions } from './trace-options'
 
 export type RequestOutcome = { status: number } | { error: unknown }
 
+/** The request shape `trace.fetch` instruments. Streams are excluded: they need `duplex`. */
+export interface TracedFetchInit {
+  method?: string
+  headers?: Readonly<Record<string, string>>
+  body?: Exclude<BodyInit, ReadableStream> | null
+  signal?: AbortSignal | null
+}
+
 export interface RequestTrace {
   /** The server span when this request is recorded; null when it is not sampled. */
   readonly context: SpanContext | null
   /** Run a database operation as a child span. Its result and exception are returned unchanged. */
   db<T>(run: () => Promise<T>): Promise<T>
   /**
-   * `fetch` as a child span. The runtime builds the request from the caller's arguments, with
-   * every option kept; only `traceparent` changes. A caller's value is removed, and the
-   * tracer's is set only for an approved origin when the redirect mode is `manual` (or `error`
-   * where the runtime supports it), so no redirect can carry it elsewhere.
+   * An instrumented outbound call, not a `fetch` substitute: it accepts only an absolute URL
+   * and {@link TracedFetchInit}, reads each field once and sends
+   * `fetch(url, { method, headers, body, signal, redirect: 'manual' })` as a child span. A
+   * redirect is returned to the caller, never followed, so trace context cannot reach another
+   * origin. A caller's `traceparent` is dropped; the tracer's is set only for an approved
+   * origin. Use plain `fetch` for any other request shape; it is not traced.
    */
-  fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response>
+  fetch(url: string, init?: TracedFetchInit): Promise<Response>
   /** End the server span and export the trace. Never rejects; pass it to `waitUntil`. */
   end(outcome: RequestOutcome): Promise<void>
 }
@@ -163,9 +174,9 @@ class ServerRequestTrace implements RequestTrace {
     return this.child('db', (result) => ({ attributes, error: 'error' in result }), run)
   }
 
-  fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
-    const method = requestMethod(input, init)
+  fetch(url: string, init?: TracedFetchInit): Promise<Response> {
     const { fetch: fetchImpl, origins } = this.exporter.options
+    let method: HttpMethod = '_OTHER'
     return this.child<Response>(
       'http.client',
       (result) => {
@@ -173,11 +184,15 @@ class ServerRequestTrace implements RequestTrace {
         return { attributes: httpAttributes(method, status), error: status === 0 || status >= 400 }
       },
       async (span) => {
-        // The runtime builds the request from the caller's arguments; only traceparent changes.
-        const value = mayCarryTraceparent(input, init, origins)
-          ? formatTraceparent(span ?? this.serverSpan, this.sampled)
-          : null
-        return fetchImpl(...withTraceparent(input, init, value))
+        // Each field is read once; the request sent is exactly the one checked.
+        const { method: rawMethod, headers: rawHeaders, body, signal } = init ?? {}
+        method = httpMethod(rawMethod ?? 'GET')
+        const headers = new Headers(rawHeaders)
+        headers.delete(TRACEPARENT_HEADER)
+        if (isApprovedDestination(url, origins)) {
+          headers.set(TRACEPARENT_HEADER, formatTraceparent(span ?? this.serverSpan, this.sampled))
+        }
+        return fetchImpl(url, { method: rawMethod, headers, body, signal, redirect: 'manual' })
       },
     )
   }

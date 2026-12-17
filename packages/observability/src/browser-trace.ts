@@ -1,7 +1,8 @@
 /**
- * Browser tracing entry: an explicit `fetch` wrapper for the App's own API client. It traces a
- * request to an approved origin whose caller disables redirect following, adds a fresh
- * `traceparent` to it, times it and relays
+ * Browser tracing entry: instrumentation for Kit-owned request builders such as the
+ * `@kit/api-client` `trace` option. It does not wrap `fetch`. `start` describes one request
+ * the caller is about to build; for an approved origin whose redirect mode is `manual` or
+ * `error` it returns a fresh `traceparent` and an `end` callback, and relays
  * `{ traceId, spanId, method, status, durationMs, ageMs }` batches to the App's span relay.
  * It never patches the global `fetch`, never reads URLs, headers or bodies into a span, sends no
  * baggage and holds no ingestion key. The server decides sampling and attribution.
@@ -15,28 +16,43 @@ import {
   MAX_BROWSER_SPAN_DURATION_MS,
   newSpanId,
   newTraceId,
-  TRACEPARENT_HEADER,
 } from './trace-context'
-import { mayCarryTraceparent } from './trace-propagation'
+import { isApprovedDestination } from './trace-propagation'
 
 export { TRACEPARENT_HEADER } from './trace-context'
+
+/** The request a Kit-owned builder is about to send, as it will send it. */
+export interface TracedRequest {
+  url: string
+  method: string
+  /** `RequestRedirect`, kept as a string so Worker and DOM typings agree. */
+  redirect: string
+  /** `RequestMode`, or undefined for the default. */
+  mode: string | undefined
+}
+
+/** One traced request: the header value to set, and the callback that records its outcome. */
+export interface TracedRequestSpan {
+  readonly traceparent: string
+  /** Record the response status, or a rejection. Later calls are ignored. */
+  end(outcome: { status: number } | { error: unknown }): void
+}
 
 export interface BrowserTracerOptions {
   /**
    * Posts one JSON batch to the App's span relay and resolves with the HTTP status. It must not
-   * go through the traced `fetch` and should abort on `signal`. A rejection counts as a failed
-   * delivery.
+   * be traced and should abort on `signal`. A rejection counts as a failed delivery.
    */
   send: (body: string, signal: AbortSignal) => Promise<number>
   /**
-   * Origins that receive `traceparent`, e.g. the API origin. Only requests whose caller sets
-   * `redirect: 'manual'` or `'error'` are traced, so the browser can never follow a redirect
-   * with the header. Every other request, and every request while paused, capped or torn
-   * down, is sent untraced and without any caller `traceparent`.
+   * Origins that receive `traceparent`, e.g. the API origin. Only a request whose redirect
+   * mode is `manual` or `error`, outside `no-cors`, is traced, so the browser can never follow
+   * a redirect with the header. `start` returns null for any other request and while paused,
+   * capped or torn down; the caller then sends no `traceparent`.
    */
   propagateTo: readonly string[]
-  /** Underlying transport. Defaults to `globalThis.fetch`. */
-  fetch?: typeof fetch
+  /** Base for relative request URLs. Defaults to `document.baseURI`. */
+  baseUrl?: string
   /** Delay before a queued batch is sent. Default 2000 ms. */
   flushDelayMs?: number
   /** Spans relayed per page lifetime. Default 50. */
@@ -52,11 +68,11 @@ export interface BrowserTracerOptions {
 }
 
 export interface BrowserTracer {
-  /** `fetch` with a request span. The response and any rejection are returned unchanged. */
-  fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response>
+  /** Start a span for `request`, or return null when it must not carry trace context. */
+  start(request: TracedRequest): TracedRequestSpan | null
   /** Send queued spans now; never rejects. */
   flush(): Promise<void>
-  /** Stop recording and drop queued spans. Later calls to `fetch` are sent untraced. */
+  /** Stop recording and drop queued spans. Later calls to `start` return null. */
   teardown(): void
 }
 
@@ -65,8 +81,9 @@ interface QueuedSpan extends Omit<BrowserSpan, 'ageMs'> {
 }
 
 export function createBrowserTracer(options: BrowserTracerOptions): BrowserTracer {
-  const transport = options.fetch ?? ((input, init) => globalThis.fetch(input, init))
   const now = options.now ?? (() => performance.now())
+  const baseUrl =
+    options.baseUrl ?? (globalThis as { document?: { baseURI?: string } }).document?.baseURI
   const target = options.target ?? (globalThis as unknown as EventTarget)
   const flushDelayMs = options.flushDelayMs ?? 2000
   const maxPerPage = options.maxSpansPerPage ?? 50
@@ -166,43 +183,30 @@ export function createBrowserTracer(options: BrowserTracerOptions): BrowserTrace
   target.addEventListener('pagehide', onPageHide)
 
   return {
-    async fetch(input, init) {
-      // Built as `fetch` would (document base URL, referrer policy, redirect mode), so the
-      // policy reads the request that is sent. The tracer owns traceparent on every call: a
-      // caller's value never leaves through it, traced or not.
-      let request: Request
-      try {
-        request = new Request(input, init)
-      } catch {
-        return transport(input, init)
-      }
-      if (!(recording() && mayCarryTraceparent(request, undefined, origins))) {
-        request.headers.delete(TRACEPARENT_HEADER)
-        return transport(request)
-      }
+    start({ url, method, redirect, mode }) {
+      // Only `manual` and `error` never forward the request to another URL. A `no-cors`
+      // request keeps only safelisted headers: nothing to correlate.
+      const following = redirect !== 'manual' && redirect !== 'error'
+      if (!recording() || following || mode === 'no-cors') return null
+      if (!isApprovedDestination(url, origins, baseUrl)) return null
       const traceId = newTraceId()
       const spanId = newSpanId()
-      request.headers.set(TRACEPARENT_HEADER, formatTraceparent({ traceId, spanId }, false))
-      // A `no-cors` request keeps only safelisted headers: nothing to correlate.
-      if (!request.headers.has(TRACEPARENT_HEADER)) return transport(request)
-      const method = httpMethod(request.method)
-      const start = now()
-      const finish = (status: number) => {
-        const endedAt = now()
-        const durationMs = Math.round(endedAt - start)
-        if (durationMs >= 0 && durationMs <= MAX_BROWSER_SPAN_DURATION_MS) {
-          enqueue({ traceId, spanId, method, status, durationMs, endedAt })
-        }
+      const spanMethod = httpMethod(method)
+      const startedAt = now()
+      let ended = false
+      return {
+        traceparent: formatTraceparent({ traceId, spanId }, false),
+        end(outcome) {
+          if (ended) return
+          ended = true
+          const status = 'status' in outcome ? outcome.status : 0
+          const endedAt = now()
+          const durationMs = Math.round(endedAt - startedAt)
+          if (durationMs >= 0 && durationMs <= MAX_BROWSER_SPAN_DURATION_MS) {
+            enqueue({ traceId, spanId, method: spanMethod, status, durationMs, endedAt })
+          }
+        },
       }
-      let response: Response
-      try {
-        response = await transport(request)
-      } catch (error) {
-        finish(0)
-        throw error
-      }
-      finish(response.status)
-      return response
     },
     flush,
     teardown() {

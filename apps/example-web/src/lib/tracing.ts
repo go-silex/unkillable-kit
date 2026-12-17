@@ -5,7 +5,7 @@ const SPAN_RELAY_PATH = '/api/observability/spans'
 
 let tracer: BrowserTracer | null = null
 
-/** The relay call itself is never traced. */
+/** The relay call itself is never traced: it uses plain `fetch`. */
 async function sendSpans(apiBase: string, body: string, signal: AbortSignal): Promise<number> {
   const response = await fetch(`${apiBase}${SPAN_RELAY_PATH}`, {
     method: 'POST',
@@ -19,8 +19,8 @@ async function sendSpans(apiBase: string, body: string, signal: AbortSignal): Pr
 }
 
 /**
- * Opt-in: traces API calls only when `VITE_OBSERVABILITY_TRACING` is `true`. Only the API origin
- * receives `traceparent`; spans carry ids, method, status and durations, never a URL.
+ * Opt-in: traces API client calls only when `VITE_OBSERVABILITY_TRACING` is `true`. Only the API
+ * origin receives `traceparent`; spans carry ids, method, status and durations, never a URL.
  */
 export function installRequestTracing(
   apiBase: string,
@@ -36,12 +36,10 @@ export function installRequestTracing(
 }
 
 /**
- * The traced transport for the API client, or undefined while tracing is off. API calls are
+ * The API client's `trace` option, or undefined while tracing is off. With it, API calls are
  * sent with `redirect: 'error'` so `traceparent` can never follow a redirect: the Example API
  * answers its JSON routes directly, and a redirect fails loudly instead of leaking the header.
  */
-export function tracedFetch(): typeof fetch | undefined {
-  const traced = tracer?.fetch
-  if (!traced) return undefined
-  return (input, init) => traced(input, { ...init, redirect: init?.redirect ?? 'error' })
+export function requestTracer(): BrowserTracer | undefined {
+  return tracer ?? undefined
 }

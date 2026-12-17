@@ -48,6 +48,14 @@ try {
 - **Migrating consumers:** use `instanceof HttpError` for behavior based on HTTP status (session handling, retries, routing). For upstream-specific handling, match `HttpError.upstreamCode` against expected codes. Narrow to `ApiError` for Kit envelope fields (`code`, `requestId`, validation details). Use `HttpError` for `onUnauthorized` parameter annotations.
 - `apiErrorToMessage` uses a catalog entry or the kit envelope message for `ApiError`; a generic `HttpError` uses its safe status message. Other `Error` messages may be returned as-is: use an application-owned fallback rather than displaying untrusted network or parser errors directly.
 
+## Request tracing (opt-in)
+
+`trace` takes a request tracer such as `createBrowserTracer` from
+`@kit/observability/browser-trace` ([request tracing](../../docs/kit/observability.md#request-tracing)).
+With it, every call drops any caller `traceparent`, calls without an explicit `redirect` are sent
+with `redirect: 'error'`, and the tracer's `traceparent` is set only when its `start` accepts the
+call; the response status or rejection ends the span. Without `trace`, calls are unchanged.
+
 ## `/api/me` wire contract
 
 `meResponseSchema` / `createOrgResponseSchema` (+ `parseMe`, `MeResponse`, `MeOrg`,

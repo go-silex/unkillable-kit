@@ -9,7 +9,7 @@ import {
 } from '@kit/api-client'
 import type { ErrorCodeName } from '@kit/types'
 import type { Messages } from '../messages/fr'
-import { tracedFetch } from './tracing'
+import { requestTracer } from './tracing'
 
 export { ApiError, apiErrorFieldErrors, fieldErrorsFirstMessages, HttpError }
 
@@ -112,7 +112,7 @@ export async function apiFetch<T>(
     const result = await kitApiFetch<T>(
       path,
       { ...init, headers },
-      { baseUrl: API_BASE, fetch: tracedFetch() },
+      { baseUrl: API_BASE, trace: requestTracer() },
     )
     if (generation !== principalGeneration) throw new StalePrincipalError()
     return result

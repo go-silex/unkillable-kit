@@ -1,3 +1,4 @@
+import { ApiError, createApiClient } from '@kit/api-client'
 import type { KitD1Database } from '@kit/db'
 import { createBrowserTracer } from '@kit/observability/browser-trace'
 import { createOtelIngestApp } from '@kit/otel/hono'
@@ -79,7 +80,6 @@ function tracedApp() {
     )
     const upstream = await trace.fetch(`${UPSTREAM}/unavailable?token=${FIXTURE}`, {
       headers: { 'x-fixture': FIXTURE },
-      redirect: 'manual',
     })
     await trace.fetch(`${OTHER}/elsewhere`)
     return c.json({ answer: row?.answer, upstream: upstream.status })
@@ -89,10 +89,8 @@ function tracedApp() {
     return c.json({ unreachable: true })
   })
   app.get('/hop', async (c) => {
-    const trace = c.get('trace')!
-    const followed = await trace.fetch(`${UPSTREAM}/hop`)
-    const manual = await trace.fetch(`${UPSTREAM}/hop`, { redirect: 'manual' })
-    return c.json({ followed: followed.status, manual: manual.status })
+    const hop = await c.get('trace')!.fetch(`${UPSTREAM}/hop`)
+    return c.json({ status: hop.status })
   })
   return app
 }
@@ -110,8 +108,6 @@ describe('request tracing round trip', () => {
 
     const browser = createBrowserTracer({
       propagateTo: ['http://api.example.test'],
-      fetch: async (input, init) =>
-        app.request(input instanceof Request ? input : String(input), init, configured),
       send: async (body) =>
         (
           await api.request(
@@ -127,14 +123,16 @@ describe('request tracing round trip', () => {
       target: new EventTarget(),
     })
 
-    // Application results are unchanged by tracing.
-    // The API client disables redirect following, so the browser may carry trace context.
-    const ok = await browser.fetch('http://api.example.test/work', { redirect: 'error' })
-    expect(ok.status).toBe(200)
-    expect(await ok.json()).toEqual({ answer: 7, upstream: 503 })
-    const failed = await browser.fetch('http://api.example.test/fail', { redirect: 'error' })
-    expect(failed.status).toBe(500)
-    expect(await failed.json()).toMatchObject({ error: { code: 'INTERNAL_ERROR' } })
+    // The Kit API client is the instrumented browser call site; its results are unchanged.
+    const { apiFetch } = createApiClient({
+      baseUrl: 'http://api.example.test',
+      fetch: (async (input, init) => app.request(String(input), init, configured)) as typeof fetch,
+      trace: browser,
+    })
+    expect(await apiFetch('/work')).toEqual({ answer: 7, upstream: 503 })
+    const failed = await apiFetch('/fail').catch((error: unknown) => error)
+    expect(failed).toBeInstanceOf(ApiError)
+    expect(failed).toMatchObject({ status: 500, code: 'INTERNAL_ERROR' })
     await browser.flush()
 
     // Only the approved origin received trace context.
@@ -236,15 +234,15 @@ describe('request tracing round trip', () => {
     expect(fetch.mock.calls.some(([url]) => String(url).startsWith(OTLP))).toBe(false)
   })
 
-  it('sends trace context only where no redirect can carry it elsewhere', async () => {
+  it('returns an upstream redirect to the handler instead of following it with trace context', async () => {
     const { env } = await createSeededDemoApi({ seed: { notes: true, environment: 'test' } })
-    const { configured, outbound } = await withLocalTelemetry(env)
+    const { configured, outbound, fetch } = await withLocalTelemetry(env)
     const res = await tracedApp().request('/hop', {}, configured)
-    expect(await res.json()).toEqual({ followed: 302, manual: 302 })
-    const [followed, manual] = outbound
-    expect(followed!.headers.get('traceparent')).toBeNull()
-    expect(manual!.headers.get('traceparent')).toMatch(SERVER_TRACE_RE)
-    expect(outbound).toHaveLength(2)
+    expect(await res.json()).toEqual({ status: 302 })
+    expect(outbound).toHaveLength(1)
+    expect(outbound[0]!.headers.get('traceparent')).toMatch(SERVER_TRACE_RE)
+    const hop = fetch.mock.calls.find(([url]) => String(url) === `${UPSTREAM}/hop`)!
+    expect(hop[1]?.redirect).toBe('manual')
   })
 
   it('keeps the response when the trace receiver fails', async () => {
