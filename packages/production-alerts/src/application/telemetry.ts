@@ -2,7 +2,7 @@ import type { ExceptionOccurrence, Runtime } from '../incident-groups'
 import { type ApplicationTarget, WINDOW_MS } from './config'
 
 /** The part of a D1 binding this module uses. */
-type AlertsD1Statement = {
+export type AlertsD1Statement = {
   bind(...values: unknown[]): AlertsD1Statement
   first<T = unknown>(): Promise<T | null>
   run(): Promise<unknown>
@@ -40,12 +40,14 @@ const POINTS_SQL = `SELECT metric_name AS name, metric_type AS type, temporality
   ORDER BY recorded_at, id LIMIT ?`
 
 /**
- * Receiver loss markers (`otel_metric_losses`) of the target's metrics, or of every scope of its
- * Organization, overlapping the read range.
+ * Receiver loss markers (`otel_metric_losses`) of the target's metrics, of every scope of its
+ * Organization, or of every Organization (times before the set was applied), overlapping the
+ * read range.
  */
 const LOSSES_SQL = `SELECT first_at, last_at
   FROM otel_metric_losses
-  WHERE org_id = ? AND ((service_name = ? AND environment = ? AND metric_name IN (?, ?, ?, ?, ?))
+  WHERE org_id IN (?, '')
+    AND ((service_name = ? AND environment = ? AND metric_name IN (?, ?, ?, ?, ?))
       OR (service_name = '' AND environment = '' AND metric_name = ''))
     AND last_at > ? AND first_at <= ?
   ORDER BY first_at LIMIT ?`
@@ -117,9 +119,10 @@ function rows<T>(result: unknown): T[] {
 }
 
 /**
- * Reads one target's points for `(metricsFrom, to]` and its `kit.exception` records for
- * `[exceptionsFrom, to)`. Both reads are bound to the target's Organization, service and
- * environment and capped.
+ * Reads one target's points and loss markers for `(metricsFrom, to]` and its `kit.exception`
+ * records for `[exceptionsFrom, to)`. Every read is bound to the target's Organization, service
+ * and environment and capped. One D1 batch runs them as one transaction, so stored points are
+ * never read without the markers the receiver committed with them.
  */
 export async function readTargetTelemetry(
   db: AlertsD1Database,
@@ -127,7 +130,8 @@ export async function readTargetTelemetry(
   range: { metricsFrom: number; exceptionsFrom: number; to: number },
   maxOccurrences: number,
 ): Promise<TargetTelemetry> {
-  const [pointResult, lossResult, eventResult] = await Promise.all([
+  if (!db.batch) throw new Error('Application alerts need a D1 binding with batch')
+  const [pointResult, lossResult, eventResult] = (await db.batch([
     db
       .prepare(POINTS_SQL)
       .bind(
@@ -138,8 +142,7 @@ export async function readTargetTelemetry(
         target.service,
         target.environment,
         MAX_POINTS + 1,
-      )
-      .all(),
+      ),
     db
       .prepare(LOSSES_SQL)
       .bind(
@@ -150,8 +153,7 @@ export async function readTargetTelemetry(
         range.metricsFrom,
         range.to,
         MAX_POINTS + 1,
-      )
-      .all(),
+      ),
     db
       .prepare(EVENTS_SQL)
       .bind(
@@ -161,9 +163,8 @@ export async function readTargetTelemetry(
         target.service,
         target.environment,
         maxOccurrences + 1,
-      )
-      .all(),
-  ])
+      ),
+  ])) as unknown[]
   const pointRows = rows<PointRow>(pointResult)
   const lossRows = rows<LossRow>(lossResult)
   const eventRows = rows<EventRow>(eventResult)

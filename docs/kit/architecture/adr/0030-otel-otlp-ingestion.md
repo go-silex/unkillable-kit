@@ -185,8 +185,8 @@ OTLP ingestion authenticates with dedicated per-Organization keys stored in `ote
   reader cannot tell a period it holds every point of from one that lost points. When the opt-in
   set `otel_metric_losses` (`0043_otel_metric_losses.sql`, requires `otel`) is applied, the
   receiver records where points were lost, never what they held: one `otel_metric_losses` row per
-  Organization, service (`service.name`), environment (`deployment.environment.name`, the
-  point's own attribute over the resource one, as in `attributes_json`), metric name and
+  Organization, service (`service.name`), environment (`deployment.environment.name` as the
+  point's `attributes_json` would have stored it, after the same merge and byte caps), metric name and
   5-minute bucket (aligned on the Unix epoch) of the lost points' first time, with the first and
   last lost times, a saturating count and the latest `received_at`. A point's time is the one its
   row would have had. A point without a service or an environment, which no scoped reader can
@@ -202,10 +202,15 @@ OTLP ingestion authenticates with dedicated per-Organization keys stored in `ote
   request rejects points, then remembers a positive answer per database. Deployments without the
   set ingest exactly as before. `purgeExpiredMetricLosses` applies the D4 retention to markers
   by their latest `received_at`.
+- Losses before the set is applied were never recorded. The migration therefore writes one
+  permanent row with empty Organization, service, environment and metric whose times run from
+  0 to the migration time: every earlier period of every Organization counts as possibly lost.
+  The purge never removes it.
 - Readers scoped to an Organization, service and environment treat a period overlapping a
-  marker of that scope, or of every scope of the Organization, as incompletely stored. The
-  scheduled application alerts ([observability](../../observability.md#scheduled-application-alerts-opt-in))
-  do so.
+  marker of that scope, of every scope of the Organization or of the empty Organization as
+  incompletely stored, and read markers and points in one D1 batch (one transaction) so that
+  they never see points without the markers committed with them. The scheduled application
+  alerts ([observability](../../observability.md#scheduled-application-alerts-opt-in)) do so.
 
 ## Alternatives rejected
 

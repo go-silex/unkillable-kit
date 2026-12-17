@@ -33,8 +33,15 @@ export function config(extra: Record<string, unknown> = {}) {
   })
 }
 
-export function createDb(): AlertsD1Database {
-  return createMigratedSqliteD1(new Database(':memory:'), onTestFinished).d1
+/**
+ * A migrated database. The `otel_metric_losses` migration marks every earlier time as possibly
+ * lost; by default its row is removed, as for a set applied before the synthetic history.
+ */
+export function createDb(options: { appliedNow?: boolean } = {}): AlertsD1Database {
+  const sqlite = new Database(':memory:')
+  const { d1 } = createMigratedSqliteD1(sqlite, onTestFinished)
+  if (!options.appliedNow) sqlite.exec("DELETE FROM otel_metric_losses WHERE org_id = ''")
+  return d1
 }
 
 let sequence = 0

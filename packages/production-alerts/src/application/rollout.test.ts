@@ -10,7 +10,7 @@ import {
   slack,
   tick,
 } from './application.fixture'
-import type { AlertsD1Database } from './telemetry'
+import type { AlertsD1Database, AlertsD1Statement } from './telemetry'
 
 const SETTINGS = config({ regression: {} })
 const A = '1.0.0'
@@ -18,6 +18,44 @@ const B = '1.1.0'
 const C = '1.2.0'
 
 type Window = (db: AlertsD1Database, end: number) => Promise<void>
+
+type WrappedStatement = AlertsD1Statement & { inner: AlertsD1Statement }
+
+/**
+ * A binding on which `ingest` commits once, either just before the first batch or while a
+ * separate read of stored points is in flight, after reads started next to it.
+ */
+function ingestDuringPointRead(
+  db: AlertsD1Database,
+  ingest: () => Promise<void>,
+): AlertsD1Database {
+  let pending = true
+  const land = async () => {
+    if (!pending) return
+    pending = false
+    await ingest()
+  }
+  const wrap = (sql: string, statement: AlertsD1Statement): WrappedStatement => ({
+    inner: statement,
+    bind: (...values) => wrap(sql, statement.bind(...values)),
+    first: () => statement.first(),
+    run: () => statement.run(),
+    all: async () => {
+      if (sql.includes('FROM otel_metrics\n')) {
+        await Promise.resolve()
+        await land()
+      }
+      return statement.all()
+    },
+  })
+  return {
+    prepare: (sql) => wrap(sql, db.prepare(sql)),
+    batch: async (statements) => {
+      await land()
+      return db.batch!(statements.map((statement) => (statement as WrappedStatement).inner))
+    },
+  }
+}
 
 const healthy =
   (release: string): Window =>
@@ -219,6 +257,39 @@ describe('scheduled application alerts: release transitions', () => {
     }
     expect(await outcome(720)).toHaveLength(1)
     expect(await outcome(721)).toEqual([])
+  })
+
+  it('never compares windows from before the loss markers were recorded', async () => {
+    // The `otel_metric_losses` migration ran after this synthetic history: its losses are unknown.
+    const outcome = async (appliedNow: boolean) => {
+      const db = createDb({ appliedNow })
+      const s = slack()
+      for (let index = 1; index <= 12; index++) await healthy(A)(db, at(index))
+      for (let index = 13; index <= 24; index++) await failing(C)(db, at(index))
+      await tick(db, at(24), s.fetch, { config: SETTINGS })
+      return s.texts.filter((text) => text.includes('📉'))
+    }
+    expect(await outcome(false)).toHaveLength(1)
+    expect(await outcome(true)).toEqual([])
+  })
+
+  it('reads points and loss markers from one snapshot while an ingest commits', async () => {
+    // Window 13 arrives in one ingest batch while the tick reads: release A's points with a
+    // marker for release B's dropped points, or (witness) A's points alone.
+    const outcome = async (lost: boolean) => {
+      const db = createDb()
+      const s = slack()
+      for (let index = 1; index <= 12; index++) await healthy(A)(db, at(index))
+      for (let index = 14; index <= 25; index++) await failing(C)(db, at(index))
+      const ingest = async () => {
+        await healthy(A)(db, at(13))
+        if (lost) await loss(db, ORG_A, at(13) - 1)
+      }
+      await tick(ingestDuringPointRead(db, ingest), at(25), s.fetch, { config: SETTINGS })
+      return s.texts.filter((text) => text.includes('📉'))
+    }
+    expect(await outcome(false)).toHaveLength(1)
+    expect(await outcome(true)).toEqual([])
   })
 
   it('draws no conclusion across conflicting duplicates or missing data', async () => {

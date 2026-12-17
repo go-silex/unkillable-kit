@@ -76,8 +76,12 @@ A marker holds the Organization, service, `deployment.environment.name`, metric 
 5-minute bucket of its first lost time, the first and last lost times and a count; never a
 value. A request writes at most 32 markers: past 31 scopes, the others fold into one marker with
 empty service, environment and metric that covers every scope of the Organization, and close
-times merge. A lost point without a service or an environment is not recorded. Read markers of a
-scope, and those of every scope, with `first_at <= to AND last_at > from`.
+times merge. The environment is the one the point's stored `attributes_json` would have kept; a
+lost point without a service or an environment is not recorded. The migration also writes one
+permanent row with an empty Organization covering every time before it, since earlier losses
+are unknown. Read the markers of a scope, of every scope of its Organization and of the empty
+Organization with `first_at <= to AND last_at > from`, in the same D1 batch as the points so
+both come from one snapshot.
 
 ## Trace links on log records
 

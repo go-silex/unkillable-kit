@@ -23,7 +23,7 @@ import {
   parseTemporality,
   parseUnixNanoToMs,
 } from './otlp-schemas'
-import { boundStoredText, decodeOtlpAttributes, sanitizeAttributes } from './sanitize'
+import { boundStoredText, decodeOtlpAttributes } from './sanitize'
 import type { NewOtelMetricRow, OtelAggregationTemporality, OtelMetricType } from './types'
 
 export { otlpMetricsRequestSchema } from './otlp-schemas'
@@ -149,27 +149,10 @@ function* metricsOf(
   for (const sm of scopes ?? []) yield* sm.metrics ?? []
 }
 
-/** Sanitized environment of each resource with a lost point, read once per resource. */
-const resourceEnvironments = new WeakMap<ResourceContext, string | null>()
-
-/** The sanitized environment attribute of `attrs`: undefined when absent, null when not a string. */
-function environmentOf(
-  attrs: Record<string, unknown>,
-  options: ParseOtlpOptions,
-  limits: ParseLimits,
-): string | null | undefined {
-  const sanitized = sanitizeAttributes(attrs, {
-    captureContent: options.captureContent,
-    maxStringChars: limits.maxString,
-  })
-  if (!(METRIC_LOSS_ENVIRONMENT_KEY in sanitized)) return undefined
-  const environment = sanitized[METRIC_LOSS_ENVIRONMENT_KEY]
-  return typeof environment === 'string' ? environment : null
-}
-
 /**
- * Record a rejected point under the scope and time its row would have had: the point's own
- * environment attribute overrides the resource's, as in `attributes_json`.
+ * Record a rejected point under the scope and time its row would have had. The environment is
+ * read from the `attributes_json` the row would have stored, after the same merge and byte caps,
+ * so the marker matches exactly the readers the row would have matched.
  */
 function recordLoss(
   metric: OtlpMetric,
@@ -179,18 +162,19 @@ function recordLoss(
   limits: ParseLimits,
   losses: MetricLossCollector,
 ): void {
-  let environment = mp.point.attributes?.length
-    ? environmentOf(decodeOtlpAttributes(mp.point.attributes, limits.maxString), options, limits)
-    : undefined
-  if (environment === undefined) {
-    environment = resourceEnvironments.get(resource)
-    if (environment === undefined) {
-      environment = environmentOf(resource.attrs, options, limits) ?? null
-      resourceEnvironments.set(resource, environment)
-    }
-  }
+  const dpAttrs = decodeOtlpAttributes(mp.point.attributes, limits.maxString)
+  const stored = JSON.parse(rowAttributesJson(dpAttrs, resource, options, limits)) as Record<
+    string,
+    unknown
+  >
+  const environment = stored[METRIC_LOSS_ENVIRONMENT_KEY]
   const time = parseUnixNanoToMs(mp.point.timeUnixNano) ?? options.receivedAt
-  losses.add(resource.serviceName, environment, boundStoredText(metric.name, 256), time)
+  losses.add(
+    resource.serviceName,
+    typeof environment === 'string' ? environment : null,
+    boundStoredText(metric.name, 256),
+    time,
+  )
 }
 
 /** Append a metric's usable points to `rows` and return how many points it rejected. */

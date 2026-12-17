@@ -68,7 +68,8 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   unchanged (go-silex/unkillable-kit#852).
 - Scheduled application alerts read these markers: a window whose points the ingest partly
   rejected is partial, so a catch-up batch that stores one release and drops another never
-  feeds a release comparison or a monitoring recovery. Adopters sync `otel_metric_losses` with
+  feeds a release comparison or a monitoring recovery. Windows from before the set was applied
+  count as possibly lost. Adopters sync `otel_metric_losses` with
   `application_alerts`; the evaluation fails without it (go-silex/unkillable-kit#852).
 
 ### Tooling

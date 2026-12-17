@@ -20,13 +20,14 @@ const T0 = Date.UTC(2026, 11, 11, 14, 0, 0)
 const W = METRIC_LOSS_BUCKET_MS
 const DAY = 86_400_000
 const METRIC = 'cloudflare.worker.coverage'
+/** Markers written by the receiver, without the migration's row for every Organization. */
 const LOSSES_SQL = `SELECT org_id, service_name, environment, metric_name, bucket_start, first_at,
-    last_at, rejected_points, received_at FROM otel_metric_losses
+    last_at, rejected_points, received_at FROM otel_metric_losses WHERE org_id <> ''
   ORDER BY org_id, service_name, environment, metric_name, bucket_start`
 
 type Kv = { key: string; value: { stringValue: string } | { intValue: string } }
 type Point = { at: number; value?: number; env?: string | number }
-type Resource = { service?: string; release?: string; env?: string; points: Point[] }
+type Resource = { service?: string; release?: string; env?: string; extra?: Kv[]; points: Point[] }
 type LossRow = {
   org_id: string
   service_name: string
@@ -47,6 +48,7 @@ function resourceAttributes(resource: Resource): Kv[] {
     ...(resource.service ? [str('service.name', resource.service)] : []),
     ...(resource.release ? [str('service.version', resource.release)] : []),
     ...(resource.env ? [str('deployment.environment.name', resource.env)] : []),
+    ...(resource.extra ?? []),
   ]
 }
 
@@ -284,6 +286,20 @@ describe('metric loss markers (otel_metric_losses)', () => {
     expect(await losses()).toEqual([{ ...marker(T0, T0 + 1, T0 + 1), environment: 'production' }])
   })
 
+  it('scopes a lost point by the environment its stored attributes would have kept', async () => {
+    const { d1, post, losses } = await createTestEnv(undefined, 1)
+    // Smaller resource attributes fill the resource budget, so the environment is not stored.
+    const extra = Array.from({ length: 64 }, (_, index) =>
+      str(`x${String(index).padStart(2, '0')}`, 'a'.repeat(26)),
+    )
+    await post([
+      { service: 'atelier-api', env: 'staging', extra, points: [{ at: T0 }, { at: T0 + 1 }] },
+    ])
+    const [kept] = (await listOtelMetrics(d1, { orgId: ORG_A })).items
+    expect(kept!.attributes).not.toHaveProperty(['deployment.environment.name'])
+    expect(await losses()).toEqual([])
+  })
+
   it('records losses only for the key Organization and only while the key is admitted', async () => {
     const { d1, post, losses } = await createTestEnv()
     await post(ROLLOUT, { org: ORG_B })
@@ -348,8 +364,16 @@ describe('metric loss markers (otel_metric_losses)', () => {
     }
     expect((await listOtelMetrics(d1, { orgId: ORG_A })).items).toHaveLength(4)
 
+    const applied = Date.now()
     sqlite.exec(readKitSchemaSql('0043_otel_metric_losses.sql'))
     expect((await post(ROLLOUT)).status).toBe(200)
     expect(await losses()).toHaveLength(2)
+    // Losses before the migration are unknown: every earlier time of every Organization is marked.
+    const before = sqlite
+      .prepare("SELECT first_at, last_at FROM otel_metric_losses WHERE org_id = ''")
+      .all() as { first_at: number; last_at: number }[]
+    expect(before).toHaveLength(1)
+    expect(before[0]!.first_at).toBe(0)
+    expect(before[0]!.last_at).toBeGreaterThanOrEqual(applied)
   })
 })

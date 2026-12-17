@@ -652,7 +652,10 @@ and `deployment.environment.name`:
   a window in which the ingest rejected points of one of these five metrics for the target, or
   points of any scope of its Organization, is `partial` and counts as cut by the read limit,
   since its lost points may belong to any release. A catch-up batch over the receiver cap that
-  stores one release and drops another therefore never feeds a comparison or a recovery.
+  stores one release and drops another therefore never feeds a comparison or a recovery. So
+  does a window from before the set was applied, whose losses are unknown: for up to twice
+  `regressionWindowMinutes` after adoption, no comparison reaches back across it. Markers and
+  points are read in one D1 batch, from one snapshot.
 
 A window without coverage or invocations, or with coverage `0`, is a coverage gap (`missing`),
 never zero traffic. Coverage `1` with `0` invocations is no traffic. Coverage below `1` or a
