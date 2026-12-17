@@ -1,7 +1,20 @@
 import { normalizeOtlpMetrics, type ParsedOtlpMetrics } from './otlp-metrics'
 import { normalizeOtlpLogs, type ParsedOtlpLogs, type ParseOtlpOptions } from './otlp-parser'
-import { type Field, logs, metric, metrics, type Scalar, type Shape } from './otlp-protobuf-shapes'
-import type { OtlpLogsRequest, OtlpMetricsRequest } from './otlp-schemas'
+import {
+  type Field,
+  logs,
+  metric,
+  metrics,
+  type Scalar,
+  type Shape,
+  traces,
+} from './otlp-protobuf-shapes'
+import type { OtlpLogsRequest, OtlpMetricsRequest, OtlpTracesRequest } from './otlp-schemas'
+import {
+  normalizeOtlpTraces,
+  type ParsedOtlpTraces,
+  type ParseOtlpTracesOptions,
+} from './otlp-traces'
 import { InvalidProtobufError, MAX_PROTOBUF_DEPTH, ProtobufReader, WireType } from './protobuf-wire'
 
 interface Message {
@@ -19,6 +32,7 @@ const scalarWire: Readonly<Record<Scalar, WireType>> = {
   double: WireType.Fixed64,
   fixed32: WireType.Fixed32,
   bytes: WireType.LengthDelimited,
+  hex: WireType.LengthDelimited,
   packed64: WireType.Fixed64,
   packedVarint: WireType.Varint,
 }
@@ -30,6 +44,13 @@ function base64(bytes: Uint8Array): string {
   for (let i = 0; i < bytes.length; i += chunkSize) {
     encoded += btoa(String.fromCharCode(...bytes.subarray(i, i + chunkSize)))
   }
+  return encoded
+}
+
+/** OTLP/JSON encodes trace and span ids as hex, not base64. */
+function hex(bytes: Uint8Array): string {
+  let encoded = ''
+  for (const byte of bytes) encoded += byte.toString(16).padStart(2, '0')
   return encoded
 }
 
@@ -61,6 +82,8 @@ function readScalar(r: ProtobufReader, end: number, tag: number, type: Scalar, r
   switch (type) {
     case 'bytes':
       return base64(r.bytes(end))
+    case 'hex':
+      return hex(r.bytes(end))
     case 'bool':
       return r.varint(end) !== 0n
     case 'int64':
@@ -168,4 +191,11 @@ export function parseProtobufMetricsRequest(
   options: ParseOtlpOptions,
 ): ParsedOtlpMetrics {
   return normalizeOtlpMetrics(decode(bytes, metrics) as OtlpMetricsRequest, options)
+}
+
+export function parseProtobufTracesRequest(
+  bytes: Uint8Array | null,
+  options: ParseOtlpTracesOptions,
+): ParsedOtlpTraces {
+  return normalizeOtlpTraces(decode(bytes, traces) as OtlpTracesRequest, options)
 }

@@ -1,0 +1,157 @@
+import { describe, expect, it } from 'vitest'
+import { str } from './otel.fixture'
+import { parseProtobufTracesRequest } from './otlp-protobuf'
+import { parseOtlpTracesRequest } from './otlp-traces'
+import {
+  CHILD_SPAN_ID,
+  ROOT_SPAN_ID,
+  TRACE_ID,
+  tracesJson,
+  tracesProtobufBytes,
+} from './otlp-traces.fixture'
+
+const RECEIVED = Date.UTC(2026, 11, 11, 14, 0, 0)
+const OPTIONS = { orgId: 'org-a', receivedAt: RECEIVED }
+const SPAN = {
+  traceId: TRACE_ID,
+  spanId: ROOT_SPAN_ID,
+  startTimeUnixNano: '1765454400000000000',
+  endTimeUnixNano: '1765454400000001000',
+}
+
+function parse(spans: unknown[], options: { maxBatchRecords?: number } = {}) {
+  return parseOtlpTracesRequest(
+    { resourceSpans: [{ scopeSpans: [{ spans }] }] },
+    {
+      ...OPTIONS,
+      ...options,
+    },
+  )
+}
+
+const expectedRows = [
+  {
+    orgId: 'org-a',
+    traceId: TRACE_ID,
+    spanId: ROOT_SPAN_ID,
+    parentSpanId: null,
+    startTimeUs: 1_765_454_400_123_456,
+    endTimeUs: 1_765_454_400_223_456,
+    receivedAt: RECEIVED,
+    kind: 'server',
+    statusCode: 'error',
+    serviceName: 'checkout',
+    serviceVersion: '1.2.3',
+    deploymentEnvironment: 'staging',
+    operationCategory: 'http',
+    httpMethod: 'GET',
+    httpStatusCode: 503,
+  },
+  {
+    orgId: 'org-a',
+    traceId: TRACE_ID,
+    spanId: CHILD_SPAN_ID,
+    parentSpanId: ROOT_SPAN_ID,
+    startTimeUs: 1_765_454_400_130_000,
+    endTimeUs: 1_765_454_400_130_000,
+    receivedAt: RECEIVED,
+    kind: 'client',
+    statusCode: 'unset',
+    serviceName: 'checkout',
+    serviceVersion: '1.2.3',
+    deploymentEnvironment: 'staging',
+    operationCategory: 'db',
+    httpMethod: null,
+    httpStatusCode: null,
+  },
+]
+
+describe('OTLP trace normalization', () => {
+  it('projects JSON and upstream protobuf spans to the same structural rows', () => {
+    for (const parsed of [
+      parseOtlpTracesRequest(tracesJson, OPTIONS),
+      parseProtobufTracesRequest(tracesProtobufBytes(), OPTIONS),
+    ]) {
+      expect(parsed.rejectedCount).toBe(2)
+      expect(parsed.spans.map(({ id, ...row }) => row)).toEqual(expectedRows)
+      for (const row of parsed.spans) expect(row.id).toMatch(/^sp_[0-9a-f-]{36}$/)
+      // Span names, status messages, URLs, query text, attributes and events never reach a row.
+      const stored = JSON.stringify(parsed.spans)
+      for (const text of ['users/42', 'PLACEHOLDER', 'private', 'secret_table', 'example.test']) {
+        expect(stored).not.toContain(text)
+      }
+    }
+  })
+
+  it('accepts empty exports and JSON enum names, normalizing uppercase hex ids', () => {
+    expect(parseOtlpTracesRequest({}, OPTIONS)).toEqual({ spans: [], rejectedCount: 0 })
+    expect(parseProtobufTracesRequest(null, OPTIONS)).toEqual({ spans: [], rejectedCount: 0 })
+    const { spans } = parse([
+      {
+        ...SPAN,
+        traceId: TRACE_ID.toUpperCase(),
+        parentSpanId: '',
+        kind: 'SPAN_KIND_PRODUCER',
+        status: { code: 'STATUS_CODE_OK' },
+        attributes: [str('messaging.system', 'kafka'), str('http.method', 'BREW')],
+      },
+    ])
+    expect(spans[0]).toMatchObject({
+      traceId: TRACE_ID,
+      parentSpanId: null,
+      kind: 'producer',
+      statusCode: 'ok',
+      operationCategory: 'http',
+      httpMethod: '_OTHER',
+    })
+  })
+
+  it('rejects spans that would describe a misleading trace', () => {
+    const invalid = [
+      { ...SPAN, traceId: undefined },
+      { ...SPAN, traceId: '0'.repeat(32) },
+      { ...SPAN, traceId: TRACE_ID.slice(2) },
+      { ...SPAN, traceId: `${TRACE_ID.slice(1)}g` },
+      { ...SPAN, spanId: '0'.repeat(16) },
+      { ...SPAN, spanId: `${ROOT_SPAN_ID}00` },
+      { ...SPAN, parentSpanId: '0'.repeat(16) },
+      { ...SPAN, parentSpanId: 'xyz' },
+      { ...SPAN, parentSpanId: ROOT_SPAN_ID },
+      { ...SPAN, startTimeUnixNano: undefined },
+      { ...SPAN, startTimeUnixNano: '0' },
+      { ...SPAN, endTimeUnixNano: '-5' },
+      { ...SPAN, endTimeUnixNano: '1765454399999999999' },
+      { ...SPAN, endTimeUnixNano: '99999999999999999999' },
+      { ...SPAN, kind: 6 },
+      { ...SPAN, kind: 'SERVER' },
+      { ...SPAN, status: { code: 3 } },
+      { ...SPAN, status: { code: -1 } },
+    ]
+    expect(parse(invalid)).toEqual({ spans: [], rejectedCount: invalid.length })
+  })
+
+  it('keeps only bounded HTTP status codes and caps the batch', () => {
+    const attrs = (code: unknown) => [
+      { key: 'http.response.status_code', value: { intValue: code } },
+    ]
+    const { spans } = parse([
+      { ...SPAN, attributes: attrs(99) },
+      { ...SPAN, spanId: CHILD_SPAN_ID, attributes: attrs('600') },
+    ])
+    expect(spans.map((span) => span.httpStatusCode)).toEqual([null, null])
+    expect(parse([SPAN, SPAN, { ...SPAN, kind: 9 }], { maxBatchRecords: 1 })).toMatchObject({
+      spans: [{ spanId: ROOT_SPAN_ID }],
+      rejectedCount: 2,
+    })
+  })
+
+  it('rejects malformed JSON envelopes', () => {
+    for (const payload of [
+      { resourceSpans: 'nope' },
+      { resourceSpans: [{ scopeSpans: [{ spans: [{ traceId: 7 }] }] }] },
+      { resourceSpans: [{ scopeSpans: [{ spans: [{ kind: true }] }] }] },
+    ]) {
+      expect(() => parseOtlpTracesRequest(payload, OPTIONS)).toThrow()
+    }
+  })
+})

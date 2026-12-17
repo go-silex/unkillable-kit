@@ -15,6 +15,7 @@ import {
   otelIngestKeys,
   otelMetrics,
   otelOrgSettings,
+  type otelSpans,
 } from '../drizzle-schema'
 import {
   DEFAULT_PURGE_LIMIT,
@@ -160,8 +161,8 @@ export async function listOtelMetrics(
 }
 
 /** Delete at most `limit` rows received before each in-scope Organization's retention cutoff. */
-function purgeStatement(
-  table: typeof otelEvents | typeof otelMetrics,
+export function purgeStatement(
+  table: typeof otelEvents | typeof otelMetrics | typeof otelSpans,
   orgScope: SQL,
   nowMs: number,
   limit: number,
@@ -176,6 +177,19 @@ function purgeStatement(
     LIMIT ${limit})`
 }
 
+/** Organization scope, clock and bounded row limit shared by the retention purges. */
+export function purgeScope(input: OtelPurgeQuery): { orgScope: SQL; nowMs: number; limit: number } {
+  const orgScope =
+    input.orgId === undefined
+      ? sql`(SELECT DISTINCT org_id FROM ${otelIngestKeys})`
+      : sql`(SELECT ${assertOrgId(input.orgId)} AS org_id)`
+  return {
+    orgScope,
+    nowMs: Math.trunc(input.nowMs ?? Date.now()),
+    limit: Math.min(MAX_PURGE_LIMIT, Math.max(1, Math.trunc(input.limit ?? DEFAULT_PURGE_LIMIT))),
+  }
+}
+
 /**
  * Purge expired events and metrics in one bounded transaction, using each Organization's
  * retention window. With `orgId`, only that Organization; otherwise every Organization that has
@@ -185,16 +199,7 @@ export async function purgeExpiredTelemetry(
   d1: KitD1Database,
   input: OtelPurgeQuery = {},
 ): Promise<OtelPurgeResult> {
-  const orgScope =
-    input.orgId === undefined
-      ? sql`(SELECT DISTINCT org_id FROM ${otelIngestKeys})`
-      : sql`(SELECT ${assertOrgId(input.orgId)} AS org_id)`
-  const nowMs = Math.trunc(input.nowMs ?? Date.now())
-  const limit = Math.min(
-    MAX_PURGE_LIMIT,
-    Math.max(1, Math.trunc(input.limit ?? DEFAULT_PURGE_LIMIT)),
-  )
-
+  const { orgScope, nowMs, limit } = purgeScope(input)
   const [deletedEvents = 0, deletedMetrics = 0] = await runChangesBatch(d1, [
     purgeStatement(otelEvents, orgScope, nowMs, limit),
     purgeStatement(otelMetrics, orgScope, nowMs, limit),

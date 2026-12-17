@@ -9,6 +9,7 @@ export type Scalar =
   | 'double'
   | 'fixed32'
   | 'bytes'
+  | 'hex'
   | 'packed64'
   | 'packedVarint'
 export type Shape = Readonly<Partial<Record<number, Field>>>
@@ -24,7 +25,7 @@ const field = (type: ValueType, key?: string): Field => ({ type, key })
 const repeated = (type: () => Shape, key: string): Field => ({ type, key, many: true })
 const choice = (type: ValueType, key?: string): Field => ({ type, key, choice: true })
 
-// OTLP v1.12 logs/metrics field numbers. Unnamed fields are validated but never retained.
+// OTLP v1.12 logs/metrics/trace field numbers. Unnamed fields are validated but never retained.
 // https://github.com/open-telemetry/opentelemetry-proto/tree/v1.12.0/opentelemetry/proto
 const anyValue: Shape = {
   1: choice('string', 'stringValue'),
@@ -153,7 +154,43 @@ export const metric: Shape = {
   12: field(() => keyValue),
 }
 
-function envelope(signal: 'Logs' | 'Metrics', record: string, shape: Shape): Shape {
+const status: Shape = { 2: field('string'), 3: field('enum', 'code') }
+const spanEvent: Shape = {
+  1: field('fixed64'),
+  2: field('string'),
+  3: field(() => keyValue),
+  4: field('uint'),
+}
+const spanLink: Shape = {
+  1: field('bytes'),
+  2: field('bytes'),
+  3: field('string'),
+  4: field(() => keyValue),
+  5: field('uint'),
+  6: field('fixed32'),
+}
+// Span names (5), trace state, events, links and the status message are validated, never kept.
+const span: Shape = {
+  1: field('hex', 'traceId'),
+  2: field('hex', 'spanId'),
+  3: field('string'),
+  4: field('hex', 'parentSpanId'),
+  5: field('string'),
+  6: field('enum', 'kind'),
+  7: field('fixed64', 'startTimeUnixNano'),
+  8: field('fixed64', 'endTimeUnixNano'),
+  9: repeated(() => keyValue, 'attributes'),
+  10: field('uint'),
+  11: field(() => spanEvent),
+  12: field('uint'),
+  13: field(() => spanLink),
+  14: field('uint'),
+  15: field(() => status, 'status'),
+  16: field('fixed32'),
+  17: field('string'),
+}
+
+function envelope(signal: 'Logs' | 'Metrics' | 'Spans', record: string, shape: Shape): Shape {
   const scoped: Shape = {
     1: field(() => scope),
     2: repeated(() => shape, record),
@@ -168,3 +205,4 @@ function envelope(signal: 'Logs' | 'Metrics', record: string, shape: Shape): Sha
 }
 export const logs = envelope('Logs', 'logRecords', logRecord)
 export const metrics = envelope('Metrics', 'metrics', metric)
+export const traces = envelope('Spans', 'spans', span)

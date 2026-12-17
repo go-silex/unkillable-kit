@@ -5,9 +5,9 @@ Multi-tenant OpenTelemetry ingestion (OTLP/HTTP JSON and binary protobuf), write
 ## Subpaths
 
 - `@kit/otel`: types, `otlp_` ingest key helpers, OTLP/HTTP JSON parsers, and attribute sanitizers.
-- `@kit/otel/schema`: `otelDrizzleSchema` matching opt-in catalog set `otel` (`0035_otel.sql`).
-- `@kit/otel/repos`: organization-scoped D1 repositories for key lifecycle, org settings, atomic ingestion, cursor-paginated listing, summary aggregations, and bounded retention purge.
-- `@kit/otel/hono`: `createOtelIngestApp` mountable Hono app (`POST /v1/logs`, `POST /v1/metrics`).
+- `@kit/otel/schema`: `otelDrizzleSchema` matching opt-in catalog set `otel` (`0035_otel.sql`), and `otelTracesDrizzleSchema` matching set `otel_traces` (`0041_otel_traces.sql`).
+- `@kit/otel/repos`: organization-scoped D1 repositories for key lifecycle, org settings, atomic ingestion, cursor-paginated listing, trace lookup, summary aggregations, and bounded retention purge.
+- `@kit/otel/hono`: `createOtelIngestApp` mountable Hono app (`POST /v1/logs`, `POST /v1/metrics`, and `POST /v1/traces` on opt-in).
 
 ## Adoption
 
@@ -28,6 +28,27 @@ bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install \
    The endpoints accept `application/json` and `application/x-protobuf` with identity or gzip
    encoding. Responses use the request format. gRPC is not accepted.
 5. Schedule retention: call `purgeExpiredTelemetry(db, { nowMs })` from a Cron trigger and repeat while the result has `hasMore: true`.
+6. Optional traces: see [Traces (opt-in)](#traces-opt-in).
+
+## Traces (opt-in)
+
+Traces stay off until a Product opts in; existing log and metric consumers need no change.
+
+1. Sync `--modules core,audit,otel,otel_traces` and compose `otelTracesDrizzleSchema`.
+2. Mount with `createOtelIngestApp({ getDb, traces: true })`. Without `traces`, `/v1/traces`
+   answers 404 and nothing reads `otel_spans`.
+3. Read with `getOtelTrace(db, { orgId, traceId })` (at most 1,000 spans, ordered by start, with
+   `truncated`) or `listOtelSpans` (cursor pages, filters on service, environment, status and
+   root spans).
+4. Schedule `purgeExpiredTraces(db, { nowMs })` next to `purgeExpiredTelemetry` and repeat while
+   `hasMore` is true. It uses the same per-Organization retention.
+
+Each span keeps its ids, microsecond start and end, kind, status code, service, release
+(`service.version`), environment, operation family, HTTP method and HTTP status code. Span names,
+status messages, URLs, query text, other attributes, events and links are never stored. Spans
+with missing, malformed or zero ids, a self parent, missing times, a start after the end or an
+unknown kind or status are rejected through `partialSuccess.rejectedSpans`. A retried span is
+stored once.
 
 ## Request limits
 

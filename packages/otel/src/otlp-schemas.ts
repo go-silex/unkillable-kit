@@ -114,6 +114,35 @@ export const otlpMetricsRequestSchema = z.object({
 
 export type OtlpMetricsRequest = z.infer<typeof otlpMetricsRequestSchema>
 
+const enumSchema = z.union([z.number(), z.string()]).nullish()
+
+/** Only structural span fields are read; names, messages, events and links are ignored. */
+const spanSchema = z.object({
+  traceId: z.string().nullish(),
+  spanId: z.string().nullish(),
+  parentSpanId: z.string().nullish(),
+  kind: enumSchema,
+  startTimeUnixNano: int64Schema,
+  endTimeUnixNano: int64Schema,
+  attributes: attributesSchema,
+  status: z.object({ code: enumSchema }).nullish(),
+})
+
+export type OtlpSpan = z.infer<typeof spanSchema>
+
+export const otlpTracesRequestSchema = z.object({
+  resourceSpans: z
+    .array(
+      z.object({
+        resource: resourceSchema,
+        scopeSpans: z.array(z.object({ spans: z.array(spanSchema).nullish() })).nullish(),
+      }),
+    )
+    .nullish(),
+})
+
+export type OtlpTracesRequest = z.infer<typeof otlpTracesRequestSchema>
+
 /**
  * Convert an OTLP nanosecond timestamp (string or number) to epoch ms. Returns null when absent,
  * zero (OTLP "unknown"), malformed or out of the safe range.
