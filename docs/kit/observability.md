@@ -330,6 +330,45 @@ the evaluator and scheduled heartbeat against controlled provider responses. `bu
 exercises a separate synthetic Product App with all Kit Apps absent. None of these proofs
 qualifies a live account, dataset, Cron schedule, Slack destination or external channel.
 
+### Release regression comparison
+
+`compareReleases` from `@kit/production-alerts` is an opt-in, pure comparison that tells whether a
+release change coincides with worse error rates or latency. Nothing calls it by default: the Worker,
+its thresholds, Slack posts and incident handling are unchanged. A caller supplies aggregates it
+already trusts for one Organization, service and environment:
+
+- **Samples:** half-open UTC buckets with invocations, HTTP 5xx, failed executions and mean wall
+  time, plus the observed `coverage` fraction (0–1). `null` means not collected; it is never read as
+  zero. A failed execution need not return a 5xx and a 5xx is never added to the failures, so the
+  two rates are judged independently. A bucket with no invocations has a `null` wall time.
+- **Releases:** a baseline window served only by one release and a later, non-overlapping candidate
+  window served only by another. Attribution comes from server-recorded rollouts
+  (`startedAt`/`completedAt`, adjacent in the record) or from samples the server tagged with exactly
+  one release. A window that touches a rollout, a sample that crosses a window edge or carries
+  another release, overlapping samples, samples from another scope, and inconsistent counts make the
+  result `invalid` with a typed reason. Timing alone never identifies a release.
+- **Thresholds:** `minInvocations` (500) and `minCoverage` (0.9) apply per window and measurement.
+  A measurement regresses only when the candidate exceeds the baseline by both the absolute and the
+  relative threshold: 1 point and 50% for each error rate, 100 ms and 25% for mean wall time.
+  `regressionThresholds` fills omitted values and rejects invalid ones.
+
+Rates and latency are weighted by invocations, so quiet buckets cannot dominate. Each of the three
+measurements is `regressed`, `stable`, `improved` or `insufficient` (with `volume` or `coverage`) and
+reports both releases' invocations, coverage and value, and the change. A zero baseline has no
+relative change; it regresses on the absolute threshold alone and cannot improve. The overall
+`status` is `regression` when any measurement regressed, `clean` only when all three had enough
+evidence and none regressed, and `inconclusive` otherwise. A rollback is the same comparison with
+the restored release as candidate: an `improved` measurement on thin or partial evidence remains
+`inconclusive`, never a clean recovery.
+
+A `regression` is technical evidence for incident evaluation, not a diagnosis. Correlation is not
+causation: traffic mix, a dependency, a configuration change or a data migration landing near the
+rollout produce the same signal. Confirm the cause before acting on it. A `clean` result covers only
+these three averages over the compared windows; it does not exclude tail latency, a single failing
+route, errors that are neither 5xx nor failed executions, or effects that appear later. The
+comparison accepts at most 2,000 samples and 100 rollouts. Package tests exercise synthetic time
+series only; no live dataset is qualified.
+
 ## Product options (env-guarded — not shipped by the kit)
 
 Status `option produit` in [`stack.md`](./standards/stack.md) § I: the kit ships no SDK, dependency or wiring for these.

@@ -65,3 +65,24 @@ export async function scheduled(
   }
   await postHeartbeat(url, deadline)
 }
+
+export { compareReleases } from './regression'
+export {
+  type ChangeThreshold,
+  DEFAULT_REGRESSION_THRESHOLDS,
+  MAX_RELEASE_DEPLOYMENTS,
+  MAX_RELEASE_SAMPLES,
+  type RegressionThresholds,
+  type RegressionThresholdsInput,
+  type ReleaseComparison,
+  type ReleaseComparisonInput,
+  type ReleaseDeployment,
+  type ReleaseEvidence,
+  type ReleaseInvalidReason,
+  type ReleaseMeasurement,
+  type ReleaseMeasurementResult,
+  type ReleaseSample,
+  type ReleaseScope,
+  type ReleaseWindow,
+  regressionThresholds,
+} from './regression-types'
