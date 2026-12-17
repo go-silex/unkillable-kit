@@ -1,6 +1,7 @@
 // Pure comparison of one service's telemetry before and after a release change.
 // Correlation only: a result never establishes that the release caused the change.
 
+import { add, decimal, type ExactRatio, exceedsExactly, times, ZERO } from './regression-exact'
 import {
   MAX_RELEASE_DEPLOYMENTS,
   MAX_RELEASE_SAMPLES,
@@ -161,47 +162,49 @@ function checkTransition(
     throw new Invalid('release-mismatch')
 }
 
-/**
- * A change equal to a threshold meets it. Dividing counts and subtracting values rounds by a few
- * units in the last place of the largest operand (`scale`); only that error is forgiven.
- */
-function meets(change: number, threshold: number, scale: number): boolean {
-  return change >= threshold - 4 * Number.EPSILON * Math.max(scale, threshold)
+/** Reported values are floating-point; `exact` carries the same totals for threshold decisions. */
+type Side = { evidence: ReleaseEvidence; exact: ExactRatio }
+
+function bucketValue(item: Bucket, measurement: ReleaseMeasurement): number | null {
+  if (measurement === 'http5xxRate') return item.http5xx
+  if (measurement === 'failureRate') return item.failures
+  return item.invocations === 0 ? 0 : item.wallMs
 }
 
 function evidence(
   buckets: readonly Bucket[],
   window: Interval,
   measurement: ReleaseMeasurement,
-): ReleaseEvidence {
+): Side {
   const totals = { invocations: 0, observedMs: 0, numerator: 0 }
+  const exact: ExactRatio = { numerator: ZERO, invocations: 0n }
   for (const item of buckets) {
-    const value =
-      measurement === 'http5xxRate'
-        ? item.http5xx
-        : measurement === 'failureRate'
-          ? item.failures
-          : item.invocations === 0
-            ? 0
-            : item.wallMs
+    const value = bucketValue(item, measurement)
     if (value === null) continue
+    const weight = measurement === 'meanWallMs' ? item.invocations : 1
     totals.invocations += item.invocations
     totals.observedMs += (item.end - item.start) * item.coverage
-    totals.numerator += measurement === 'meanWallMs' ? value * item.invocations : value
+    totals.numerator += value * weight
+    exact.numerator = add(exact.numerator, times(decimal(value), BigInt(weight)))
+    exact.invocations += BigInt(item.invocations)
   }
   return {
-    invocations: totals.invocations,
-    coverage: totals.observedMs / (window.end - window.start),
-    value: totals.invocations > 0 ? totals.numerator / totals.invocations : null,
+    evidence: {
+      invocations: totals.invocations,
+      coverage: totals.observedMs / (window.end - window.start),
+      value: totals.invocations > 0 ? totals.numerator / totals.invocations : null,
+    },
+    exact,
   }
 }
 
 function compareMeasurement(
   measurement: ReleaseMeasurement,
-  baseline: ReleaseEvidence,
-  candidate: ReleaseEvidence,
+  before: Side,
+  after: Side,
   thresholds: RegressionThresholds,
 ): ReleaseMeasurementResult {
+  const [baseline, candidate] = [before.evidence, after.evidence]
   const result = { measurement, baseline, candidate }
   const insufficient = [baseline, candidate].some((side) => side.coverage < thresholds.minCoverage)
     ? 'coverage'
@@ -218,12 +221,11 @@ function compareMeasurement(
   const absolute = candidate.value - baseline.value
   const relative = baseline.value === 0 ? null : absolute / baseline.value
   const limit = thresholds[measurement]
-  const scale = Math.max(Math.abs(baseline.value), Math.abs(candidate.value))
-  const relativeScale = scale / Math.abs(baseline.value)
-  const exceeds = (sign: 1 | -1) =>
-    meets(sign * absolute, limit.absolute, scale) &&
-    (relative === null ? sign === 1 : meets(sign * relative, limit.relative, relativeScale))
-  const outcome = exceeds(1) ? 'regressed' : exceeds(-1) ? 'improved' : 'stable'
+  const outcome = exceedsExactly(before.exact, after.exact, limit, 1)
+    ? 'regressed'
+    : exceedsExactly(before.exact, after.exact, limit, -1)
+      ? 'improved'
+      : 'stable'
   return { ...result, outcome, insufficient: null, change: { absolute, relative } }
 }
 

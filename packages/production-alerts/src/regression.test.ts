@@ -191,6 +191,39 @@ describe('compareReleases', () => {
     ])
   })
 
+  test('an exact latency threshold holds however many buckets are summed', () => {
+    // 128 buckets per window; the candidate mean is exactly 500 ms (+100 ms, +25%).
+    const pattern = [500.2, 500.2, 499.6]
+    const wide = (window: { start: string; end: string }, wallMs: (index: number) => number) =>
+      Array.from({ length: 128 }, (_, index) => ({
+        ...scope,
+        start: new Date(Date.parse(window.start) + index * MINUTE).toISOString(),
+        end: new Date(Date.parse(window.start) + (index + 1) * MINUTE).toISOString(),
+        invocations: 512,
+        http5xx: 0,
+        failures: 0,
+        wallMs: wallMs(index),
+        coverage: 1,
+        releases: [window === wideBaseline ? 'v1.0.0' : 'v1.1.0'],
+      }))
+    const wideBaseline = { start: '2026-03-10T09:00:00Z', end: '2026-03-10T11:08:00Z' }
+    const wideCandidate = { start: '2026-03-10T12:10:00Z', end: '2026-03-10T14:18:00Z' }
+    const input = (candidateMs: (index: number) => number) =>
+      compareReleases({
+        scope,
+        baseline: { ...wideBaseline, release: 'v1.0.0' },
+        candidate: { ...wideCandidate, release: 'v1.1.0' },
+        samples: [...wide(wideBaseline, () => 400), ...wide(wideCandidate, candidateMs)],
+      })
+    const exact = input((index) => (index < 68 ? 500 : pattern[(index - 68) % 3]))
+    assert.equal(measured(exact).meanWallMs.outcome, 'regressed')
+    // One bucket 0.1 ms faster puts the mean just under +100 ms.
+    const under = input((index) =>
+      index === 0 ? 499.9 : index < 68 ? 500 : pattern[(index - 68) % 3],
+    )
+    assert.equal(measured(under).meanWallMs.outcome, 'stable')
+  })
+
   test('a change just below the absolute threshold does not regress or improve', () => {
     // 100/10,002 → 200/10,001 per bucket rises by 0.0099999998: under +1 point, over +50%.
     const lower = (): Point => ({ invocations: 10_002, http5xx: 100 })

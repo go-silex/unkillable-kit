@@ -352,7 +352,9 @@ already trusts for one Organization, service and environment:
 - **Thresholds:** `minInvocations` (500) and `minCoverage` (0.9) apply per window and measurement.
   A measurement regresses only when the candidate is worse than the baseline by at least both the
   absolute and the relative threshold: 1 point and 50% for each error rate, 100 ms and 25% for mean
-  wall time. `regressionThresholds` fills omitted values and rejects invalid ones. Coverage is
+  wall time. `regressionThresholds` fills omitted values and rejects invalid ones. Decisions use
+  exact decimal arithmetic on each number as written, so a change equal to a threshold meets it
+  whatever the number of buckets; reported values and changes are rounded numbers. Coverage is
   weighted by elapsed time: 90% coverage means 90% of the window was observed, not necessarily 90%
   of its requests.
 
