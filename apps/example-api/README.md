@@ -22,7 +22,7 @@ See [start a product](../../docs/kit/playbooks/start-product.md#architecture-def
 - With `OBSERVABILITY_OTLP_TRACES_ENDPOINT` also set, `requestTracing` records a server span per
   request (`c.get('trace')` for `db` and `fetch` child spans), links exported exceptions to it, and
   `POST /api/observability/spans` relays browser request spans when the browser relay is on
-  ([request tracing](../../docs/kit/observability.md#request-tracing)).
+  ([request tracing](../../docs/kit/request-tracing.md)).
 - Example consumer: `apps/example-web`.
 - `Health`, the named [private liveness entrypoint](../starter-api/README.md#private-liveness),
   uses `@kit/health` to report `example-api` and `ENVIRONMENT` without calling Hono.

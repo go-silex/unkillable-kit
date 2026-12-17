@@ -32,7 +32,7 @@ private content. Contract and configuration: [observability](../../docs/kit/obse
   `start(request)`, `flush` and `teardown`; pass it as the `@kit/api-client` `trace` option. It
   never wraps `fetch`.
 
-Contract, cost controls and activation: [request tracing](../../docs/kit/observability.md#request-tracing).
+Contract, cost controls and activation: [request tracing](../../docs/kit/request-tracing.md).
 
 ## Composition
 

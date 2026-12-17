@@ -51,7 +51,7 @@ try {
 ## Request tracing (opt-in)
 
 `trace` takes a request tracer such as `createBrowserTracer` from
-`@kit/observability/browser-trace` ([request tracing](../../docs/kit/observability.md#request-tracing)).
+`@kit/observability/browser-trace` ([request tracing](../../docs/kit/request-tracing.md)).
 With it, every call drops any caller `traceparent`, the URL is parsed once against
 `document.baseURI` and sent as that serialized URL (one that does not parse is sent as given,
 untraced and without the redirect default), calls without an explicit `redirect` (outside

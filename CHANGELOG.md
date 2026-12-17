@@ -19,7 +19,7 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   Kit-owned calls are traced: `trace.fetch` on the server and the new `@kit/api-client` `trace`
   option in the browser; `fetch` is never wrapped. `@kit/otel` keeps log records' trace links and
   `listOtelEvents` filters on `traceId`. Nothing changes until configured
-  ([request tracing](docs/kit/observability.md#request-tracing), go-silex/unkillable-kit#843).
+  ([request tracing](docs/kit/request-tracing.md), go-silex/unkillable-kit#843).
 - `@kit/observability/diagnose` offers an opt-in, advisory diagnosis of one grouped
   `kit.exception` incident through `@kit/infer`: a likely cause, a confidence, a verification
   step and, only when the group fingerprint confirms it, a code location from a server-owned
