@@ -37,7 +37,7 @@ const attribute = (key: string, value: string) => ({ key, value: { stringValue: 
 const nanos = (ms: number) => String(BigInt(ms) * 1_000_000n)
 
 /** The five aggregate points of one window, as a producer exports them over OTLP. */
-function windowMetrics(end: number, http5xx: number) {
+function windowMetrics(end: number, http5xx: number, release = 'unversioned') {
   const start = end - WINDOW_MS
   const sum = (name: string, value: number) => ({
     name: `cloudflare.worker.${name}`,
@@ -59,7 +59,7 @@ function windowMetrics(end: number, http5xx: number) {
         resource: {
           attributes: [
             attribute('service.name', 'example-api'),
-            attribute('service.version', 'unversioned'),
+            attribute('service.version', release),
             attribute('deployment.environment.name', 'test'),
           ],
         },
@@ -79,11 +79,25 @@ function windowMetrics(end: number, http5xx: number) {
   }
 }
 
+const [A, B, C] = ['1.0.0', '1.1.0', '1.2.0']
+
+/**
+ * Exports of window `index` in a rollout from A to failing C: window 13 shows A alone, A and B
+ * in two requests, or A and B in one batch whose B half overflows a 5-point cap.
+ */
+function rolloutExports(middle: 'alone' | 'stored' | 'dropped', index: number, end: number) {
+  if (index !== 13) return [index < 13 ? windowMetrics(end, 0, A) : windowMetrics(end, 20, C)]
+  const [a, b] = [windowMetrics(end, 0, A), windowMetrics(end, 0, B)]
+  if (middle === 'alone') return [a]
+  if (middle === 'stored') return [a, b]
+  return [{ resourceMetrics: [...a.resourceMetrics, ...b.resourceMetrics] }]
+}
+
 describe('scheduled application alerts on example-api', () => {
   it('turns a captured server error into one alert while probes stay healthy, then a recovery', async () => {
     vi.useFakeTimers({ toFake: ['Date'], now: T0 + 60_000 })
     const { app, env } = await createSeededDemoApi({ seed: { notes: true, environment: 'test' } })
-    const d1 = env.DB as unknown as KitD1Database
+    const d1 = env.DB as KitD1Database
     const { plaintextKey } = await createOtelIngestKey(d1, { orgId: ORG, name: 'alerts', nowMs: 1 })
     const ingest = createOtelIngestApp({ getDb: () => d1 })
     const texts: string[] = []
@@ -145,6 +159,56 @@ describe('scheduled application alerts on example-api', () => {
     }
     expect(texts).toHaveLength(2)
     expect(texts[1]).toContain('✅ Rétabli : `TypeError`')
+  })
+
+  it('never compares releases across a window whose other release the receiver dropped', async () => {
+    const config = JSON.stringify({ ...JSON.parse(CONFIG), regression: {} })
+    const outcome = async (middle: 'alone' | 'stored' | 'dropped') => {
+      const { env } = await createSeededDemoApi({ seed: { notes: true, environment: 'test' } })
+      const d1 = env.DB as KitD1Database
+      const { plaintextKey } = await createOtelIngestKey(d1, { orgId: ORG, name: 'k', nowMs: 1 })
+      // The cap holds exactly one release's window, as a catch-up batch overflows it.
+      const ingest = createOtelIngestApp({ getDb: () => d1, maxBatchRecords: 5 })
+      const texts: string[] = []
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+          texts.push(JSON.parse(String(init?.body)).text)
+          return Response.json({ ok: true })
+        }),
+      )
+      const configured = {
+        ...env,
+        APPLICATION_ALERTS_CONFIG: config,
+        APPLICATION_ALERTS_SLACK_TOKEN: crypto.randomUUID(),
+        APPLICATION_ALERTS_SLACK_CHANNEL: 'C0FIXTURE01',
+      }
+      const send = (body: unknown) =>
+        ingest.request(`${INGEST}/v1/metrics`, {
+          method: 'POST',
+          headers: { authorization: `Bearer ${plaintextKey}`, 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+        })
+      for (let index = 1; index <= 25; index++) {
+        const end = T0 + index * WINDOW_MS
+        for (const body of rolloutExports(middle, index, end)) {
+          expect((await send(body)).status).toBe(200)
+        }
+        await scheduledApplicationAlerts({ scheduledTime: end + 2 * 60_000 }, d1, configured)
+      }
+      // The dropped half leaves one marker per metric of window 13, no value.
+      const markers = await d1
+        .prepare('SELECT COUNT(*) AS n FROM otel_metric_losses')
+        .first<{ n: number }>()
+      expect(markers?.n).toBe(middle === 'dropped' ? 5 : 0)
+      return texts.filter((text) => text.includes('📉'))
+    }
+
+    const witness = await outcome('alone')
+    expect(witness).toHaveLength(1)
+    expect(witness[0]).toContain(`\`${A}\` → \`${C}\``)
+    expect(await outcome('stored')).toEqual([])
+    expect(await outcome('dropped')).toEqual([])
   })
 
   it('does nothing without configuration', async () => {

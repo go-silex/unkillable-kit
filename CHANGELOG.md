@@ -64,6 +64,19 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   environment and operation family, never its name, status message, URL, query text or
   attributes. `getOtelTrace`, `listOtelSpans` and `purgeExpiredTraces` read and expire spans per
   Organization. Products that do not opt in see no change (go-silex/unkillable-kit#838).
+- `@kit/otel` records where it rejected metric points (past the batch cap or without a usable
+  value) once a Product applies the new opt-in `otel_metric_losses` schema set
+  (`0043_otel_metric_losses.sql`): at most 32 markers per request, per Organization, service,
+  environment, metric and 5-minute bucket, never a value, written in the same transaction as the
+  accepted points. `purgeExpiredMetricLosses` expires them. Without the set, stored data and
+  responses are unchanged (go-silex/unkillable-kit#852).
+- Scheduled application alerts read these markers: a window whose points the ingest partly
+  rejected is partial, so a catch-up batch that stores one release and drops another never
+  feeds a release comparison or a monitoring recovery. The set also marks each stored point
+  with whether its receiver recorded its losses; windows up to an hour after the latest point
+  stored without (history, a rollback, an older version still serving) count as possibly lost.
+  Adopters sync `otel_metric_losses` with `application_alerts`; the evaluation fails without it
+  (go-silex/unkillable-kit#852).
 
 ### Tooling
 

@@ -181,6 +181,52 @@ OTLP ingestion authenticates with dedicated per-Organization keys stored in `ote
   with a `truncated` flag. `listOtelSpans` lists spans with ADR-0010 pagination on
   `(start_time_us, id)`. `purgeExpiredTraces` applies the D4 retention window and limit to spans.
 
+### D7 — Opt-in metric loss markers
+
+- A rejected metric data point (past the batch cap, without a usable value) leaves no row, so a
+  reader cannot tell a period it holds every point of from one that lost points. When the opt-in
+  set `otel_metric_losses` (`0043_otel_metric_losses.sql`, requires `otel`) is applied, the
+  receiver records where points were lost, never what they held: one `otel_metric_losses` row per
+  Organization, service (`service.name`), environment (`deployment.environment.name` as the
+  point's `attributes_json` would have stored it, after the same merge and byte caps), metric name and
+  5-minute bucket (aligned on the Unix epoch) of the lost points' first time, with the first and
+  last lost times, a saturating count and the latest `received_at`. A point's time is the one its
+  row would have had. A point without a service or an environment, which no scoped reader can
+  match, is not recorded.
+- Writes are bounded per request, never per lost point: at most 32 rows. Past 31 scopes, the
+  remaining ones fold into one marker with empty service, environment and metric, which stands
+  for every scope of the Organization; each scope then merges its buckets across the smallest
+  gaps. A merged marker may cover times without loss, never the reverse. Repeated losses upsert
+  into the same row per scope and bucket.
+- Markers commit in the same D1 batch as the accepted points, bound to the key's Organization and
+  re-checking key admission. The OTLP response and its `partialSuccess` count are unchanged.
+- The receiver writes markers only when the table exists: it checks `sqlite_master` (below),
+  then remembers a positive answer per database. Deployments without the set store and answer
+  exactly as before, with at most that one read per 5 minutes per isolate and one per request
+  that rejects points. `purgeExpiredMetricLosses` applies the D4 retention to markers by their
+  latest `received_at`.
+- Whether a write recorded its losses is stored with its points, not as a time: a receiver that
+  does not write markers (before the set, a D1 migration applied before the Worker deploy, a
+  code-only rollback, an older version still serving) may drop points unmarked at any time.
+  The set adds `otel_metrics.loss_tracked`, default `0`. The receiver writes `1` only in the
+  same batch as the markers of every point that request rejected (none when it rejected none).
+  Existing rows and every other writer keep `0`, so they fail closed. A partial index on
+  `(org_id, received_at) WHERE loss_tracked = 0` finds an Organization's latest such receipt.
+  Until the receiver sees the set it re-checks on every request that rejects points and at most
+  once per bucket otherwise, writing `0` meanwhile.
+- Readers scoped to an Organization, service and environment treat a period overlapping a
+  marker of that scope or of every scope of the Organization as incompletely stored, and so is
+  every period up to one hour and one bucket after the Organization's latest untracked receipt:
+  such a request may have dropped points of any service, stamped up to its receipt plus the
+  exporter clock tolerance (one hour). Exporter times are client data, so they never extend
+  that period for other scopes; a window holding an untracked point of the reader's own scope
+  is incomplete whatever its time. They read markers, that receipt and the points in one D1 batch
+  (one transaction) so that they never see points without the markers committed with them. The
+  scheduled application alerts
+  ([observability](../../observability.md#scheduled-application-alerts-opt-in)) do so. An older
+  receiver's request that stores no point at all, or drops every point of a window stamped more
+  than one hour after its receipt, leaves no trace.
+
 ## Alternatives rejected
 
 | Alternative                                                    | Why rejected                                                                                                                  |

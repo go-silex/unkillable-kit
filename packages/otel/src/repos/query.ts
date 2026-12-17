@@ -13,6 +13,7 @@ import {
   otelDrizzleSchema,
   otelEvents,
   otelIngestKeys,
+  otelMetricLosses,
   otelMetrics,
   otelOrgSettings,
   type otelSpans,
@@ -26,6 +27,7 @@ import {
   MAX_PURGE_LIMIT,
   type OtelEventRecord,
   type OtelEventsPage,
+  type OtelMetricLossesPurgeResult,
   type OtelMetricRecord,
   type OtelMetricsPage,
   type OtelPurgeQuery,
@@ -173,7 +175,7 @@ export async function listOtelMetrics(
 
 /** Delete at most `limit` rows received before each in-scope Organization's retention cutoff. */
 export function purgeStatement(
-  table: typeof otelEvents | typeof otelMetrics | typeof otelSpans,
+  table: typeof otelEvents | typeof otelMetrics | typeof otelSpans | typeof otelMetricLosses,
   orgScope: SQL,
   nowMs: number,
   limit: number,
@@ -220,4 +222,19 @@ export async function purgeExpiredTelemetry(
     deletedMetrics,
     hasMore: deletedEvents >= limit || deletedMetrics >= limit,
   }
+}
+
+/**
+ * Purge metric loss markers last updated before each Organization's retention cutoff, at most
+ * `limit` per call. Requires the `otel_metric_losses` set; scope as `purgeExpiredTelemetry`.
+ */
+export async function purgeExpiredMetricLosses(
+  d1: KitD1Database,
+  input: OtelPurgeQuery = {},
+): Promise<OtelMetricLossesPurgeResult> {
+  const { orgScope, nowMs, limit } = purgeScope(input)
+  const [deletedLosses = 0] = await runChangesBatch(d1, [
+    purgeStatement(otelMetricLosses, orgScope, nowMs, limit),
+  ])
+  return { deletedLosses, hasMore: deletedLosses >= limit }
 }

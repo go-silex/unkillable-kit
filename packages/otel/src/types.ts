@@ -232,6 +232,12 @@ export interface OtelPurgeResult {
   hasMore: boolean
 }
 
+export interface OtelMetricLossesPurgeResult {
+  deletedLosses: number
+  /** True when `limit` rows were deleted; call again to continue. */
+  hasMore: boolean
+}
+
 export interface OtlpStatusResponse {
   code: number
   message: string

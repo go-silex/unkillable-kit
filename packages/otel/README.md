@@ -5,7 +5,7 @@ Multi-tenant OpenTelemetry ingestion (OTLP/HTTP JSON and binary protobuf), write
 ## Subpaths
 
 - `@kit/otel`: types, `otlp_` ingest key helpers, OTLP/HTTP JSON parsers, and attribute sanitizers.
-- `@kit/otel/schema`: `otelDrizzleSchema` matching opt-in catalog set `otel` (`0035_otel.sql`), and `otelTracesDrizzleSchema` matching set `otel_traces` (`0041_otel_traces.sql`).
+- `@kit/otel/schema`: `otelDrizzleSchema` matching opt-in catalog set `otel` (`0035_otel.sql`), `otelTracesDrizzleSchema` matching set `otel_traces` (`0041_otel_traces.sql`), and `otelMetricLossesDrizzleSchema` matching set `otel_metric_losses` (`0043_otel_metric_losses.sql`).
 - `@kit/otel/repos`: organization-scoped D1 repositories for key lifecycle, org settings, atomic ingestion, cursor-paginated listing, trace lookup, summary aggregations, and bounded retention purge.
 - `@kit/otel/hono`: `createOtelIngestApp` mountable Hono app (`POST /v1/logs`, `POST /v1/metrics`, and `POST /v1/traces` on opt-in).
 
@@ -29,6 +29,7 @@ bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install \
    encoding. Responses use the request format. gRPC is not accepted.
 5. Schedule retention: call `purgeExpiredTelemetry(db, { nowMs })` from a Cron trigger and repeat while the result has `hasMore: true`.
 6. Optional traces: see [Traces (opt-in)](#traces-opt-in).
+7. Optional loss markers: see [Metric loss markers (opt-in)](#metric-loss-markers-opt-in).
 
 ## Traces (opt-in)
 
@@ -56,6 +57,36 @@ kind or status are rejected through `partialSuccess.rejectedSpans`. A retried sp
 Send span times as decimal strings, as OTLP exporters do. A quoted time written with an exponent
 is rejected with its span; a bare JSON number, exponent included, keeps only double precision, so
 its fraction is truncated and two times within its rounding step compare as equal.
+
+## Metric loss markers (opt-in)
+
+Metric points rejected by the batch cap or without a usable value leave no row. With the
+`otel_metric_losses` set applied, the ingest also records where they were lost, so a reader can
+tell a period it holds every point of from one that lost points
+([ADR-0030 D7](../../docs/kit/architecture/adr/0030-otel-otlp-ingestion.md#d7--opt-in-metric-loss-markers)).
+
+1. Sync `--modules core,audit,otel,otel_metric_losses`, apply the synced migration, and compose
+   `otelMetricLossesDrizzleSchema` if you query it with Drizzle. No code change: the ingest
+   detects the table and then writes markers in the same transaction as the accepted points.
+   Without the set, storage and responses are unchanged.
+2. Schedule `purgeExpiredMetricLosses(db, { nowMs })` next to `purgeExpiredTelemetry` and repeat
+   while `hasMore` is true. It uses the same per-Organization retention.
+
+A marker holds the Organization, service, `deployment.environment.name`, metric name, the
+5-minute bucket of its first lost time, the first and last lost times and a count; never a
+value. A request writes at most 32 markers: past 31 scopes, the others fold into one marker with
+empty service, environment and metric that covers every scope of the Organization, and close
+times merge. The environment is the one the point's stored `attributes_json` would have kept; a
+lost point without a service or an environment is not recorded. The set also adds
+`otel_metrics.loss_tracked`: this receiver stores its points with `1`, in the same transaction
+as their request's markers; existing rows and writers that do not record losses (an earlier
+version, a rollback, `insertOtelMetrics` without `losses`) keep `0`. Until it sees the set, the
+receiver checks for it at most once per 5 minutes, and on every request that rejects points.
+Read the markers of a scope and of every scope of its Organization with
+`first_at <= to AND last_at > from`, and the Organization's latest untracked receipt with
+`max(received_at) … WHERE org_id = ? AND loss_tracked = 0`, in the same D1 batch as the points;
+treat every time up to your exporter clock tolerance and one bucket after it, and every window
+holding an untracked point of the scope, as possibly lost.
 
 ## Trace links on log records
 

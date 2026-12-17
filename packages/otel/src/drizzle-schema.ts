@@ -1,4 +1,12 @@
-import { index, integer, real, sqliteTable, text, unique } from 'drizzle-orm/sqlite-core'
+import {
+  index,
+  integer,
+  primaryKey,
+  real,
+  sqliteTable,
+  text,
+  unique,
+} from 'drizzle-orm/sqlite-core'
 import {
   OTEL_HTTP_METHODS,
   OTEL_OPERATION_CATEGORIES,
@@ -151,8 +159,47 @@ export const otelSpans = sqliteTable(
 /** Compose with `otelDrizzleSchema` once the `otel_traces` set is applied. */
 export const otelTracesDrizzleSchema = { otelSpans }
 
+/**
+ * Applied by the opt-in catalog module `otel_metric_losses`
+ * (`packages/db/kit-schema/0043_otel_metric_losses.sql`). Empty service, environment and metric
+ * together stand for every scope of the Organization. The set also adds
+ * `otel_metrics.loss_tracked` (and its partial index), which `otelMetrics` does not declare so
+ * that it stays valid without the set: the receiver writes it in SQL, alerts read it in SQL.
+ */
+export const otelMetricLosses = sqliteTable(
+  'otel_metric_losses',
+  {
+    orgId: text('org_id').notNull(),
+    serviceName: text('service_name').notNull(),
+    environment: text('environment').notNull(),
+    metricName: text('metric_name').notNull(),
+    bucketStart: integer('bucket_start').notNull(),
+    firstAt: integer('first_at').notNull(),
+    lastAt: integer('last_at').notNull(),
+    rejectedPoints: integer('rejected_points').notNull(),
+    receivedAt: integer('received_at').notNull(),
+  },
+  (t) => [
+    primaryKey({
+      columns: [t.orgId, t.serviceName, t.environment, t.metricName, t.bucketStart],
+    }),
+    index('idx_otel_metric_losses_scope_last').on(
+      t.orgId,
+      t.serviceName,
+      t.environment,
+      t.metricName,
+      t.lastAt,
+    ),
+    index('idx_otel_metric_losses_org_received').on(t.orgId, t.receivedAt),
+  ],
+)
+
+/** Compose with `otelDrizzleSchema` once the `otel_metric_losses` set is applied. */
+export const otelMetricLossesDrizzleSchema = { otelMetricLosses }
+
 export type OtelOrgSettingsRow = typeof otelOrgSettings.$inferSelect
 export type OtelIngestKeyRow = typeof otelIngestKeys.$inferSelect
 export type OtelEventRow = typeof otelEvents.$inferSelect
 export type OtelMetricRow = typeof otelMetrics.$inferSelect
 export type OtelSpanRow = typeof otelSpans.$inferSelect
+export type OtelMetricLossRow = typeof otelMetricLosses.$inferSelect

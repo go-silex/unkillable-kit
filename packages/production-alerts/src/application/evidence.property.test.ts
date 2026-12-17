@@ -5,6 +5,7 @@ import {
   createDb,
   exception,
   FP,
+  loss,
   metric,
   ORG_A,
   ORG_B,
@@ -70,8 +71,12 @@ const failing =
   (db, end) =>
     points(db, ORG_A, end, { invocations: 1000, http5xx: 50, release })
 
-/** Pieces of evidence that B served; a gauge counter is stored but rejected by the evaluator. */
+/**
+ * Pieces of evidence that B served; a gauge counter is stored but rejected by the evaluator, and
+ * a receiver loss marker stands for B points the receiver rejected.
+ */
 const B_SIGNALS: readonly Write[] = [
+  (db, end) => loss(db, ORG_A, end),
   (db, end) => metric(db, ORG_A, 'invocations', end, 500, B, true),
   (db, end) => metric(db, ORG_A, 'http_5xx', end, 20, B, true),
   (db, end) => metric(db, ORG_A, 'failures', end, 5, B, true),
@@ -87,6 +92,7 @@ const NEIGHBOURS: readonly Write[] = [healthy(A), healthy(C), async () => {}]
 
 /** Ways a window without traffic can be incompletely measured. */
 const QUIET_GAPS: readonly Write[] = [
+  (db, end) => loss(db, ORG_A, end - 1, end - 1, { metric: 'cloudflare.worker.coverage' }),
   (db, end) => metric(db, ORG_A, 'coverage', end, 2, A, false),
   (db, end) => metric(db, ORG_A, 'invocations', end, 0, A, false),
   (db, end) => metric(db, ORG_A, 'coverage', end, 1, D, false),
@@ -96,6 +102,7 @@ const QUIET_GAPS: readonly Write[] = [
 
 /** Ways a window with traffic can be incompletely measured. */
 const TRAFFIC_GAPS: readonly Write[] = [
+  (db, end) => loss(db, ORG_A, end - 2 * 60_000),
   (db, end) => exception(db, ORG_A, end - 60_000, FP[2]!, 'preview build'),
   (db, end) => metric(db, ORG_A, 'coverage', end, 2, A, false),
   (db, end) => metric(db, ORG_A, 'invocations', end, 10, A, false),
@@ -115,6 +122,8 @@ async function regressions(sequence: readonly Write[]) {
 }
 
 const repeat = (write: Write, count: number) => Array.from({ length: count }, () => write)
+const WINDOW = 5 * 60_000
+const METRIC_WALL = 'cloudflare.worker.wall_ms'
 
 describe('scheduled application alerts: evidence properties', () => {
   it('never compares across a release still seen after points are removed or rejected', async () => {
@@ -139,6 +148,35 @@ describe('scheduled application alerts: evidence properties', () => {
         const control = await regressions(sequence(healthy(early === 0 ? A : C)))
         expect(control.filter((text) => text.includes(A_TO_C))).toHaveLength(1)
       }
+    }
+  })
+
+  it('lets only a loss marker of the target, or of its whole Organization, block a comparison', async () => {
+    const sequence = (middle: Write) => [
+      ...repeat(healthy(A), 12),
+      middle,
+      ...repeat(failing(C), 12),
+    ]
+    const marked = (write: Write): Write => all([healthy(A), write])
+    const unrelated: readonly Write[] = [
+      (db, end) => loss(db, ORG_B, end),
+      (db, end) => loss(db, ORG_B, end, end, null),
+      (db, end) => loss(db, ORG_A, end, end, { service: 'comptoir-api' }),
+      (db, end) => loss(db, ORG_A, end, end, { environment: 'production' }),
+      (db, end) => loss(db, ORG_A, end, end, { metric: 'app.queue.depth' }),
+    ]
+    for (const write of unrelated) {
+      const texts = await regressions(sequence(marked(write)))
+      expect(texts.filter((text) => text.includes(A_TO_C))).toHaveLength(1)
+    }
+    const blocking: readonly Write[] = [
+      (db, end) => loss(db, ORG_A, end),
+      (db, end) => loss(db, ORG_A, end - WINDOW + 1),
+      (db, end) => loss(db, ORG_A, end - 3 * WINDOW, end + 3 * WINDOW, { metric: METRIC_WALL }),
+      (db, end) => loss(db, ORG_A, end, end, null),
+    ]
+    for (const write of blocking) {
+      expect(await regressions(sequence(marked(write)))).toEqual([])
     }
   })
 

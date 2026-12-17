@@ -2,7 +2,7 @@ import type { ExceptionOccurrence, Runtime } from '../incident-groups'
 import { type ApplicationTarget, WINDOW_MS } from './config'
 
 /** The part of a D1 binding this module uses. */
-type AlertsD1Statement = {
+export type AlertsD1Statement = {
   bind(...values: unknown[]): AlertsD1Statement
   first<T = unknown>(): Promise<T | null>
   run(): Promise<unknown>
@@ -32,12 +32,31 @@ const ERROR_TYPE = /^[A-Za-z_$][A-Za-z0-9_$.]{0,63}$/
 const MAX_POINTS = 5 * 72 * 2
 
 const POINTS_SQL = `SELECT metric_name AS name, metric_type AS type, temporality, value, start_at,
-    recorded_at, service_version AS release
+    recorded_at, service_version AS release, loss_tracked
   FROM otel_metrics
   WHERE org_id = ? AND metric_name IN (?, ?, ?, ?, ?)
     AND recorded_at > ? AND recorded_at <= ? AND service_name = ?
     AND json_extract(attributes_json, '$."deployment.environment.name"') = ?
   ORDER BY recorded_at, id LIMIT ?`
+
+/** Loss markers (`otel_metric_losses`) of the target's metrics or its whole Organization. */
+const LOSSES_SQL = `SELECT first_at, last_at
+  FROM otel_metric_losses
+  WHERE org_id = ?
+    AND ((service_name = ? AND environment = ? AND metric_name IN (?, ?, ?, ?, ?))
+      OR (service_name = '' AND environment = '' AND metric_name = ''))
+    AND last_at > ? AND first_at <= ?
+  ORDER BY first_at LIMIT ?`
+
+/**
+ * The Organization's latest receipt by a receiver that does not record losses (before the set,
+ * rollback, older version): it may have dropped points of any service. One partial-index seek.
+ */
+const UNTRACKED_SQL = `SELECT max(received_at) AS received_at
+  FROM otel_metrics WHERE org_id = ? AND loss_tracked = 0`
+
+/** How far ahead of the receiver an exporter clock may run; beyond, see the known limits. */
+const EXPORTER_CLOCK_TOLERANCE_MS = 60 * 60_000
 
 const EVENTS_SQL = `SELECT observed_at, service_version AS release, error_type,
     json_extract(attributes_json, '$."kit.fingerprint"') AS fingerprint,
@@ -56,7 +75,10 @@ type PointRow = {
   start_at: number | null
   recorded_at: number
   release: string | null
+  loss_tracked: number
 }
+type LossRow = { first_at: number; last_at: number }
+type UntrackedRow = { received_at: number | null }
 type EventRow = {
   observed_at: number
   release: string | null
@@ -80,8 +102,16 @@ type RejectedPoint = { end: number | null; release: string | undefined; signal: 
 
 export type TargetTelemetry = {
   points: Point[]
-  /** Set when the point read was truncated: windows ending at or after it are incomplete. */
+  /**
+   * Set when the point or loss read was truncated: windows ending at or after it are incomplete.
+   */
   pointsUntil: number | null
+  /**
+   * Ends of the windows, as inclusive ranges, in which the receiver rejected points of the target
+   * (or of every scope of its Organization), or may have without a marker (every window up to
+   * one bucket after an untracked write): their stored points may not be all of them.
+   */
+  lostWindows: { from: number; to: number }[]
   occurrences: ExceptionOccurrence[]
   /** Set when the record read was truncated: windows ending after it are incomplete. */
   occurrencesUntil: number | null
@@ -98,9 +128,11 @@ function rows<T>(result: unknown): T[] {
 }
 
 /**
- * Reads one target's points for `(metricsFrom, to]` and its `kit.exception` records for
- * `[exceptionsFrom, to)`. Both reads are bound to the target's Organization, service and
- * environment and capped.
+ * Reads one target's points and loss markers for `(metricsFrom, to]` and its `kit.exception`
+ * records for `[exceptionsFrom, to)`. Every read is bound to the target's Organization, service
+ * and environment and capped, except the Organization's latest untracked write. One D1 batch runs
+ * them as one transaction, so stored points are never read without the markers the receiver
+ * committed with them, nor without the untracked writes committed before.
  */
 export async function readTargetTelemetry(
   db: AlertsD1Database,
@@ -108,7 +140,8 @@ export async function readTargetTelemetry(
   range: { metricsFrom: number; exceptionsFrom: number; to: number },
   maxOccurrences: number,
 ): Promise<TargetTelemetry> {
-  const [pointResult, eventResult] = await Promise.all([
+  if (!db.batch) throw new Error('Application alerts need a D1 binding with batch')
+  const [pointResult, lossResult, untrackedResult, eventResult] = (await db.batch([
     db
       .prepare(POINTS_SQL)
       .bind(
@@ -119,8 +152,19 @@ export async function readTargetTelemetry(
         target.service,
         target.environment,
         MAX_POINTS + 1,
-      )
-      .all(),
+      ),
+    db
+      .prepare(LOSSES_SQL)
+      .bind(
+        target.orgId,
+        target.service,
+        target.environment,
+        ...Object.values(METRICS),
+        range.metricsFrom,
+        range.to,
+        MAX_POINTS + 1,
+      ),
+    db.prepare(UNTRACKED_SQL).bind(target.orgId),
     db
       .prepare(EVENTS_SQL)
       .bind(
@@ -130,15 +174,24 @@ export async function readTargetTelemetry(
         target.service,
         target.environment,
         maxOccurrences + 1,
-      )
-      .all(),
-  ])
+      ),
+  ])) as unknown[]
   const pointRows = rows<PointRow>(pointResult)
+  const lossRows = rows<LossRow>(lossResult)
   const eventRows = rows<EventRow>(eventResult)
+  const untrackedAt = rows<UntrackedRow>(untrackedResult)[0]?.received_at ?? null
   const pointsTruncated = pointRows.length > MAX_POINTS
+  const lossesTruncated = lossRows.length > MAX_POINTS
   const eventsTruncated = eventRows.length > maxOccurrences
   if (pointsTruncated) pointRows.length = MAX_POINTS
+  if (lossesTruncated) lossRows.length = MAX_POINTS
   if (eventsTruncated) eventRows.length = maxOccurrences
+  // Unread markers start at or after the last read one, so only windows ending there or later
+  // can hold them.
+  const until = [
+    pointsTruncated ? pointRows.at(-1)?.recorded_at : undefined,
+    lossesTruncated ? lossRows.at(-1)?.first_at : undefined,
+  ].filter((time): time is number => time !== undefined)
 
   const points: Point[] = []
   const rejectedPoints: RejectedPoint[] = []
@@ -150,12 +203,28 @@ export async function readTargetTelemetry(
   const { occurrences, rejectedAt } = acceptOccurrences(eventRows, target)
   return {
     points,
-    pointsUntil: pointsTruncated ? (pointRows.at(-1)?.recorded_at ?? null) : null,
+    pointsUntil: until.length > 0 ? Math.min(...until) : null,
+    lostWindows: lostWindows(lossRows, pointRows, untrackedAt),
     occurrences,
     occurrencesUntil: eventsTruncated ? (eventRows.at(-1)?.observed_at ?? null) : null,
     rejectedPoints,
     rejectedAt,
   }
+}
+
+/**
+ * Windows whose stored points may not be all: a marker's; every one up to the clock tolerance
+ * and a bucket after the latest untracked receipt; each holding an untracked target point.
+ */
+function lostWindows(losses: LossRow[], points: PointRow[], untrackedAt: number | null) {
+  const lost = losses.map((row) => ({ from: windowEnd(row.first_at), to: windowEnd(row.last_at) }))
+  if (untrackedAt !== null) {
+    const to = windowEnd(untrackedAt + EXPORTER_CLOCK_TOLERANCE_MS + WINDOW_MS)
+    lost.push({ from: Number.NEGATIVE_INFINITY, to })
+  }
+  const untracked = new Set(points.filter((row) => !row.loss_tracked).map((row) => row.recorded_at))
+  for (const time of untracked) lost.push({ from: windowEnd(time), to: windowEnd(time) })
+  return lost
 }
 
 /**
@@ -182,11 +251,16 @@ function acceptPoint(row: PointRow): Point | undefined {
   return { key, end, value, release, named: release === null || RELEASE.test(release) }
 }
 
+/** End of the window `(end - 5 min, end]` holding a point recorded at `time`. */
+function windowEnd(time: number): number {
+  return Math.ceil(time / WINDOW_MS) * WINDOW_MS
+}
+
 function rejectedPoint(row: PointRow): RejectedPoint {
   const { recorded_at: time, value, release } = row
   const counter = COUNTERS.includes(METRIC_KEYS[row.name] as MetricKey)
   return {
-    end: Number.isSafeInteger(time) ? Math.ceil(time / WINDOW_MS) * WINDOW_MS : null,
+    end: Number.isSafeInteger(time) ? windowEnd(time) : null,
     release: release !== null && RELEASE.test(release) ? release : undefined,
     signal: counter && typeof value === 'number' && value > 0,
   }

@@ -1,6 +1,17 @@
 import { describe, expect, it } from 'vitest'
-import { at, config, createDb, metric, ORG_A, points, slack, tick } from './application.fixture'
-import type { AlertsD1Database } from './telemetry'
+import {
+  at,
+  config,
+  createDb,
+  loss,
+  metric,
+  ORG_A,
+  ORG_B,
+  points,
+  slack,
+  tick,
+} from './application.fixture'
+import type { AlertsD1Database, AlertsD1Statement } from './telemetry'
 
 const SETTINGS = config({ regression: {} })
 const A = '1.0.0'
@@ -8,6 +19,44 @@ const B = '1.1.0'
 const C = '1.2.0'
 
 type Window = (db: AlertsD1Database, end: number) => Promise<void>
+
+type WrappedStatement = AlertsD1Statement & { inner: AlertsD1Statement }
+
+/**
+ * A binding on which `ingest` commits once, either just before the first batch or while a
+ * separate read of stored points is in flight, after reads started next to it.
+ */
+function ingestDuringPointRead(
+  db: AlertsD1Database,
+  ingest: () => Promise<void>,
+): AlertsD1Database {
+  let pending = true
+  const land = async () => {
+    if (!pending) return
+    pending = false
+    await ingest()
+  }
+  const wrap = (sql: string, statement: AlertsD1Statement): WrappedStatement => ({
+    inner: statement,
+    bind: (...values) => wrap(sql, statement.bind(...values)),
+    first: () => statement.first(),
+    run: () => statement.run(),
+    all: async () => {
+      if (sql.includes('FROM otel_metrics\n')) {
+        await Promise.resolve()
+        await land()
+      }
+      return statement.all()
+    },
+  })
+  return {
+    prepare: (sql) => wrap(sql, db.prepare(sql)),
+    batch: async (statements) => {
+      await land()
+      return db.batch!(statements.map((statement) => (statement as WrappedStatement).inner))
+    },
+  }
+}
 
 const healthy =
   (release: string): Window =>
@@ -192,6 +241,99 @@ describe('scheduled application alerts: release transitions', () => {
     expect(await outcome(true, true)).toEqual([])
     expect(await outcome(true, false)).toEqual([])
     expect(await outcome(false, false)).toHaveLength(1)
+  })
+
+  it('never compares past loss markers cut by the read limit', async () => {
+    // Markers of old buckets reaching into the first window; past the limit, unread ones could
+    // cover any later window.
+    const outcome = async (markers: number) => {
+      const db = createDb()
+      const s = slack()
+      for (let index = 1; index <= 12; index++) await healthy(A)(db, at(index))
+      for (let index = 13; index <= 24; index++) await failing(C)(db, at(index))
+      for (let marker = 0; marker < markers; marker++)
+        await loss(db, ORG_A, at(-marker), at(1) - 60_000, null)
+      await tick(db, at(24), s.fetch, { config: SETTINGS })
+      return s.texts.filter((text) => text.includes('📉'))
+    }
+    expect(await outcome(720)).toHaveLength(1)
+    expect(await outcome(721)).toEqual([])
+  })
+
+  it('never compares windows a receiver without loss tracking may have cut', async () => {
+    // Release A's window 13, then an untracked write (earlier receiver version: before the
+    // set, rollback, old version still serving) that may have dropped points unmarked.
+    // `window13` writes release A's window 13 (else C's), received at `receivedAt`; `extra`
+    // writes one more point.
+    const outcome = async (window13: boolean | undefined, extra?: Window, receivedAt?: number) => {
+      const db = createDb()
+      const s = slack()
+      for (let index = 1; index <= 12; index++) await healthy(A)(db, at(index))
+      if (window13 === undefined) await failing(C)(db, at(13))
+      else await points(db, ORG_A, at(13), { release: A, tracked: window13, receivedAt })
+      for (let index = 14; index <= 24; index++) await failing(C)(db, at(index))
+      await extra?.(db, at(13))
+      await tick(db, at(24), s.fetch, { config: SETTINGS })
+      return s.texts.filter((text) => text.includes('📉'))
+    }
+    type OldWrite = {
+      org?: string
+      service?: string
+      shift?: number
+      receivedAt?: number
+      tracked?: boolean
+    }
+    const oldWrite =
+      (options: OldWrite): Window =>
+      (db, end) =>
+        metric(db, options.org ?? ORG_A, 'invocations', end + (options.shift ?? 0), 1, A, true, {
+          service: options.service ?? 'autre-api',
+          tracked: options.tracked ?? false,
+          receivedAt: options.receivedAt,
+        })
+    expect(await outcome(undefined)).toHaveLength(1)
+    // A window stored whole by the old receiver between tracked ones (rollback, then redeploy);
+    // the same window from a tracked receiver is compared.
+    expect(await outcome(true)).toHaveLength(1)
+    expect(await outcome(false)).toEqual([])
+    // The same window stamped ahead of its receipt by an exporter clock 15 minutes fast.
+    expect(await outcome(true, undefined, at(10))).toHaveLength(1)
+    expect(await outcome(false, undefined, at(10))).toEqual([])
+    // One old write 3 minutes into a tracked window, by another service of the Organization.
+    expect(await outcome(undefined, oldWrite({ shift: -120_000, tracked: true }))).toHaveLength(1)
+    expect(await outcome(undefined, oldWrite({ shift: -120_000 }))).toEqual([])
+    // An old request at window 10 that stored older points of another service may have dropped
+    // window 13 entirely (exporter clock ahead): cut within the clock tolerance.
+    expect(await outcome(true, oldWrite({ shift: at(10) - at(13), tracked: true }))).toHaveLength(1)
+    expect(await outcome(true, oldWrite({ shift: at(10) - at(13) }))).toEqual([])
+    // Stamped beyond the tolerance, the target's own untracked window is still cut.
+    expect(await outcome(true, undefined, at(-30))).toHaveLength(1)
+    expect(await outcome(false, undefined, at(-30))).toEqual([])
+    // Another service's old point stamped a day ahead cuts only its own scope's windows.
+    const ahead = oldWrite({ shift: 288 * (at(1) - at(0)), receivedAt: at(-30) })
+    expect(await outcome(undefined, ahead)).toHaveLength(1)
+    // Old writes before the compared windows, or of another Organization, cut nothing.
+    expect(await outcome(undefined, oldWrite({ shift: at(-30) - at(13) }))).toHaveLength(1)
+    expect(await outcome(undefined, oldWrite({ org: ORG_B }))).toHaveLength(1)
+  })
+
+  it('reads points and loss markers from one snapshot while an ingest commits', async () => {
+    // Window 13 arrives in one ingest batch while the tick reads: release A's points with a
+    // marker for release B's dropped points, or (witness) A's points alone.
+    const outcome = async (lost: boolean) => {
+      const db = createDb()
+      const s = slack()
+      for (let index = 1; index <= 12; index++) await healthy(A)(db, at(index))
+      for (let index = 14; index <= 25; index++) await failing(C)(db, at(index))
+      const ingest = async () => {
+        await healthy(A)(db, at(13))
+        if (lost) await loss(db, ORG_A, at(13) - 1)
+      }
+      await tick(ingestDuringPointRead(db, ingest), at(25), s.fetch, { config: SETTINGS })
+      return s.texts.filter((text) => text.includes('📉'))
+    }
+    expect(await outcome(false)).toHaveLength(1)
+    expect(await outcome(true)).toEqual([])
   })
 
   it('draws no conclusion across conflicting duplicates or missing data', async () => {

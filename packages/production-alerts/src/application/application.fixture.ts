@@ -33,8 +33,10 @@ export function config(extra: Record<string, unknown> = {}) {
   })
 }
 
+/** A migrated database. */
 export function createDb(): AlertsD1Database {
-  return createMigratedSqliteD1(new Database(':memory:'), onTestFinished).d1
+  const { d1 } = createMigratedSqliteD1(new Database(':memory:'), onTestFinished)
+  return d1
 }
 
 let sequence = 0
@@ -47,27 +49,57 @@ export async function metric(
   value: number,
   release: string,
   delta: boolean,
+  options: { tracked?: boolean; service?: string; receivedAt?: number } = {},
 ) {
   await db
     .prepare(
       `INSERT INTO otel_metrics (id, org_id, recorded_at, start_at, received_at, service_name,
-         service_version, metric_name, metric_type, temporality, value, attributes_json)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         service_version, metric_name, metric_type, temporality, value, attributes_json,
+         loss_tracked)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .bind(
       `m${++sequence}`,
       orgId,
       end,
       delta ? end - WINDOW_MS : null,
-      end,
-      SERVICE,
+      options.receivedAt ?? end,
+      options.service ?? SERVICE,
       release,
       `cloudflare.worker.${name}`,
       delta ? 'sum' : 'gauge',
       delta ? 'delta' : null,
       value,
       JSON.stringify({ 'deployment.environment.name': ENV }),
+      options.tracked === false ? 0 : 1,
     )
+    .run()
+}
+
+/**
+ * Writes a receiver loss marker as `@kit/otel` does when it rejects points recorded from `first`
+ * to `last`; `scope` defaults to the fixture service, environment and invocations metric, and
+ * `null` writes the marker for every scope of the Organization.
+ */
+export async function loss(
+  db: AlertsD1Database,
+  orgId: string,
+  first: number,
+  last = first,
+  scope: { service?: string; environment?: string; metric?: string } | null = {},
+) {
+  const service = scope ? (scope.service ?? SERVICE) : ''
+  const environment = scope ? (scope.environment ?? ENV) : ''
+  const metric = scope ? (scope.metric ?? 'cloudflare.worker.invocations') : ''
+  await db
+    .prepare(
+      `INSERT INTO otel_metric_losses (org_id, service_name, environment, metric_name, bucket_start,
+         first_at, last_at, rejected_points, received_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)
+       ON CONFLICT (org_id, service_name, environment, metric_name, bucket_start) DO UPDATE SET
+         first_at = min(first_at, excluded.first_at), last_at = max(last_at, excluded.last_at)`,
+    )
+    .bind(orgId, service, environment, metric, first - (first % WINDOW_MS), first, last, last)
     .run()
 }
 
@@ -78,6 +110,10 @@ export type WindowValues = {
   failures?: number
   wallMs?: number
   release?: string
+  /** False for points stored by a receiver that does not record its losses. */
+  tracked?: boolean
+  /** Receipt time; defaults to `end`. */
+  receivedAt?: number
 }
 
 /** Writes the five points of one 5-minute window ending at `end`. */
@@ -88,11 +124,12 @@ export async function points(
   values: WindowValues = {},
 ) {
   const release = values.release ?? '1.0.0'
-  await metric(db, orgId, 'coverage', end, values.coverage ?? 1, release, false)
-  await metric(db, orgId, 'invocations', end, values.invocations ?? 100, release, true)
-  await metric(db, orgId, 'http_5xx', end, values.http5xx ?? 0, release, true)
-  await metric(db, orgId, 'failures', end, values.failures ?? 0, release, true)
-  await metric(db, orgId, 'wall_ms', end, values.wallMs ?? 40, release, false)
+  const options = { tracked: values.tracked, receivedAt: values.receivedAt }
+  await metric(db, orgId, 'coverage', end, values.coverage ?? 1, release, false, options)
+  await metric(db, orgId, 'invocations', end, values.invocations ?? 100, release, true, options)
+  await metric(db, orgId, 'http_5xx', end, values.http5xx ?? 0, release, true, options)
+  await metric(db, orgId, 'failures', end, values.failures ?? 0, release, true, options)
+  await metric(db, orgId, 'wall_ms', end, values.wallMs ?? 40, release, false, options)
 }
 
 /** Writes one `kit.exception` record as the OTLP ingest stores it. */

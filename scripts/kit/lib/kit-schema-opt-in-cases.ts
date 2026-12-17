@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { getManifest, type SchemaFixtures, sqlNames } from './kit-schema-self-test'
 import type { SelfTestSuite } from './self-test'
 
-/** Opt-in sets appended to a fresh default (`core,audit`) Product: `oidc_provider`, `login_addresses`, `instructions`, `otel_traces`. */
+/** Opt-in sets appended to a fresh default (`core,audit`) Product: `oidc_provider`, `login_addresses`, `instructions`, `otel_traces`, `otel_metric_losses`. */
 export function testOptInSets(
   suite: SelfTestSuite,
   fx: SchemaFixtures,
@@ -103,6 +103,34 @@ export function testOptInSets(
       db.exec(readFileSync(join(traces, 'migrations', added[0]!), 'utf8'))
       assert.deepEqual(db.query('SELECT count(*) AS n FROM otel_spans').get(), { n: 0 })
       inventory(traces, defaultSeed, 'core,audit,otel,otel_traces')
+    } finally {
+      db.close()
+    }
+  })
+
+  const losses = copy(defaultApp, 'case2-otel-metric-losses')
+  suite.test('2m otel_metric_losses opt-in appends only the loss table after otel', () => {
+    const db = new Database(':memory:')
+    try {
+      seed(losses, '--modules', 'core,audit,otel')
+      assert.equal(getManifest(losses).modules.otel_metric_losses, undefined)
+      const applied = sqlNames(join(losses, 'migrations'))
+      for (const file of applied) db.exec(readFileSync(join(losses, 'migrations', file), 'utf8'))
+      seed(losses, '--modules', 'core,audit,otel,otel_metric_losses')
+      const added = sqlNames(join(losses, 'migrations')).filter((file) => !applied.includes(file))
+      assert.equal(added.length, 1)
+      const { modules } = getManifest(losses)
+      assert.equal(modules.otel_metric_losses?.productFile, join('migrations', added[0]!))
+      db.exec(readFileSync(join(losses, 'migrations', added[0]!), 'utf8'))
+      assert.deepEqual(db.query('SELECT count(*) AS n FROM otel_metric_losses').get(), { n: 0 })
+      // Plus the provenance column on the `otel` set's points.
+      assert.deepEqual(
+        db
+          .query("SELECT dflt_value FROM pragma_table_info('otel_metrics') WHERE name = ?")
+          .get('loss_tracked'),
+        { dflt_value: '0' },
+      )
+      inventory(losses, defaultSeed, 'core,audit,otel,otel_metric_losses')
     } finally {
       db.close()
     }
