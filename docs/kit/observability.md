@@ -470,6 +470,79 @@ policy against synthetic windows. `bun run kit:outer-proof`
 exercises a separate synthetic Product App with all Kit Apps absent. None of these proofs
 qualifies a live account, dataset, Cron schedule, Slack destination or external channel.
 
+### Incident diagnosis (opt-in)
+
+`@kit/observability/diagnose` suggests a likely cause and, when the evidence supports it, a
+code location for one grouped `kit.exception` incident. It is server-only, advisory and off by
+default: nothing calls it, no Product configuration enables it, and no model, gateway or
+credential is provisioned. It calls [`@kit/infer`](../../packages/infer/README.md) once per
+diagnosis ([ADR-0029](architecture/adr/0029-inference-connector-ai-gateway.md)).
+
+```ts
+import { createIncidentDiagnoser } from '@kit/observability/diagnose'
+
+const diagnoser = createIncidentDiagnoser({
+  binding: env.AI,
+  infer: { gatewayId: 'kit-gateway', profiles: [{ name: 'diagnose', collectLog: false }] },
+  profile: 'diagnose',
+  maxOutputTokens: 300,
+  maxCalls: 20,
+  maxTotalTokens: 50_000,
+  sources: [
+    {
+      orgId,
+      service: 'example-api',
+      environment: 'production',
+      release: versionTag,
+      candidates: [{ location: 'api.auth', runtime: 'server' }],
+    },
+  ],
+})
+// Deliver step.transitions first; the diagnosis never sits on the notification path.
+const { scope, fingerprint, exceptions } = incident
+if (fingerprint && exceptions) {
+  ctx.waitUntil(diagnoser.diagnose({ scope, fingerprint, ...exceptions }))
+}
+```
+
+- **Input:** an `ExceptionGroup` from `groupExceptions`, or an exception incident's scope,
+  fingerprint and `exceptions` evidence. Only declared fields are read and revalidated; any
+  other property is ignored. A malformed or empty group, or a release it did not see, returns
+  `no-evidence` without a call.
+- **Evidence:** one Organization, service, environment and release (the newest kept release by
+  default, or `{ release }`). The prompt carries the service, environment, release, counts,
+  first and last observation, error types, runtimes and truncation flag. It never carries the
+  Organization id, the fingerprint, a message, a stack, source code, a path, user data or
+  free-form telemetry, and the caller cannot add instructions.
+- **Locations:** `sources` is the server-owned allowlist of `kit.location` identifiers per
+  Organization, service, environment and release. A candidate is offered only when the group
+  fingerprint recomputes from it, its runtime and one of the group's error types; otherwise the
+  model receives no candidate. The answer's location must be one of the offered candidates.
+  Browser records carry the version the API attributes, never one the browser claims, so list
+  browser candidates under the browser service and the API's release.
+- **Profile and bounds:** the profile must be configured with `collectLog: false`; any other
+  profile is refused when the diagnoser is created. Each diagnoser makes at most `maxCalls`
+  calls and spends at most `maxTotalTokens` reported tokens. Each call sends `maxOutputTokens`
+  as `max_tokens` and reserves the prompt length, a framing margin and that cap before calling;
+  a refused reservation returns `budget-refused` (`local`) without a call. A failed call keeps
+  its reservation charged. The connector never retries.
+- **Output:** one JSON object with `hypothesis`, `confidence` (`low`, `medium`, `high`),
+  `verification` and `location`. Texts are plain, at most 280 characters, without slashes,
+  backslashes, backticks, markup, braces, pipes or `$`, so no path, URL, command or template
+  passes. Anything else, or reported tokens above the reservation, returns `rejected`. A valid
+  answer returns `diagnosed` with `advisory: true`; nothing is executed, fetched or applied.
+- **Failures:** HTTP 429 returns `budget-refused` (`gateway`); other connector failures return
+  `unavailable` with the `InferError` code. `diagnose` never rejects and logs nothing.
+
+Known limits: bounds are per diagnoser, not global; the gateway route owns the global budget.
+A hypothesis is a starting point to verify, not a finding. Renderers must show texts as plain
+text and must not linkify them.
+
+**Proof:** `packages/observability/src/diagnose.test.ts` runs real `groupExceptions` and
+`advanceIncidents` output through the actual `@kit/infer` connector against a local synthetic
+binding: opt-out, local and gateway budget refusal, no evidence, malformed output, upstream
+failure and a valid answer. No model, gateway or live credential is involved.
+
 ### Release regression comparison
 
 `compareReleases` from `@kit/production-alerts` is an opt-in, pure comparison that tells whether a

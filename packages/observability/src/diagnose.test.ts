@@ -1,0 +1,460 @@
+import type { InferenceBinding, InferenceRunInputs, InferenceRunOptions } from '@kit/infer'
+import {
+  advanceIncidents,
+  EMPTY_INCIDENT_BOOK,
+  type ExceptionGroup,
+  type ExceptionOccurrence,
+  groupExceptions,
+  readIncidentPolicy,
+} from '@kit/production-alerts'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  createIncidentDiagnoser,
+  type DiagnosableGroup,
+  type IncidentDiagnosisOptions,
+} from './diagnose'
+import { exceptionFingerprint } from './index'
+
+// Synthetic values only: no real Organization, release, gateway or model.
+const SCOPE = { orgId: 'org-a', service: 'example-api', environment: 'production' }
+const RELEASE = 'v1.4.2'
+const START = '2026-01-01T00:00:00.000Z'
+const END = '2026-01-01T00:05:00.000Z'
+
+type Call = { model: string; inputs: InferenceRunInputs; options: InferenceRunOptions }
+
+/** Local synthetic Workers AI binding: records each call and answers like the gateway. */
+function localBinding(
+  answer: () => Response | Promise<Response>,
+): InferenceBinding & { calls: Call[] } {
+  const calls: Call[] = []
+  return {
+    calls,
+    run: async (model, inputs, options) => {
+      calls.push({ model, inputs, options })
+      return answer()
+    },
+  }
+}
+
+function chat(content: string, tokens = 120): Response {
+  return new Response(
+    JSON.stringify({ choices: [{ message: { content } }], usage: { total_tokens: tokens } }),
+    { status: 200 },
+  )
+}
+
+const VALID = {
+  hypothesis: 'The auth handler meets an undefined value introduced in this release.',
+  confidence: 'medium',
+  verification: 'Compare TypeError counts at api.auth before and after the release change.',
+  location: 'api.auth',
+}
+
+function options(
+  binding: InferenceBinding,
+  overrides: Partial<IncidentDiagnosisOptions> = {},
+): IncidentDiagnosisOptions {
+  return {
+    binding,
+    infer: {
+      gatewayId: 'gateway-test',
+      profiles: [
+        { name: 'diagnose', collectLog: false },
+        { name: 'logged', collectLog: true },
+      ],
+    },
+    profile: 'diagnose',
+    maxOutputTokens: 300,
+    maxCalls: 5,
+    maxTotalTokens: 20_000,
+    sources: [
+      {
+        ...SCOPE,
+        release: RELEASE,
+        candidates: [
+          { location: 'api.auth', runtime: 'server' },
+          { location: 'api.tasks', runtime: 'server' },
+        ],
+      },
+    ],
+    ...overrides,
+  }
+}
+
+async function occurrence(
+  minute: number,
+  overrides: Partial<ExceptionOccurrence> = {},
+): Promise<ExceptionOccurrence> {
+  const fingerprint = await exceptionFingerprint({
+    serviceName: SCOPE.service,
+    runtime: 'server',
+    errorType: 'TypeError',
+    location: 'api.auth',
+  })
+  return {
+    ...SCOPE,
+    observedAt: new Date(Date.parse(START) + minute * 60_000).toISOString(),
+    fingerprint,
+    errorType: 'TypeError',
+    runtime: 'server',
+    release: RELEASE,
+    ...overrides,
+  }
+}
+
+/** A real `kit.exception` group from `@kit/production-alerts`. */
+async function realGroup(): Promise<ExceptionGroup> {
+  const occurrences = await Promise.all([0, 1, 2].map((minute) => occurrence(minute)))
+  const { groups } = groupExceptions(
+    occurrences,
+    { start: START, end: END },
+    {
+      maxGroupsPerScope: 10,
+      maxReleases: 4,
+    },
+  )
+  expect(groups).toHaveLength(1)
+  return groups[0]!
+}
+
+let consoleSpies: ReturnType<typeof vi.spyOn>[] = []
+beforeEach(() => {
+  consoleSpies = (['log', 'info', 'warn', 'error', 'debug'] as const).map((method) =>
+    vi.spyOn(console, method).mockImplementation(() => undefined),
+  )
+})
+afterEach(() => {
+  // Nothing about the prompt, the answer or the evidence is logged.
+  for (const spy of consoleSpies) {
+    expect(spy).not.toHaveBeenCalled()
+    spy.mockRestore()
+  }
+})
+
+describe('createIncidentDiagnoser', () => {
+  it('is disabled without options and calls nothing (opt-out)', async () => {
+    const outcome = await createIncidentDiagnoser(undefined).diagnose(await realGroup())
+    expect(outcome).toEqual({ status: 'disabled' })
+  })
+
+  it('diagnoses a real group through @kit/infer with the non-logging profile and bounds', async () => {
+    const binding = localBinding(() => chat(JSON.stringify(VALID)))
+    const outcome = await createIncidentDiagnoser(options(binding)).diagnose(await realGroup())
+    expect(outcome).toEqual({
+      status: 'diagnosed',
+      advisory: true,
+      release: RELEASE,
+      diagnosis: {
+        hypothesis: VALID.hypothesis,
+        confidence: 'medium',
+        verification: VALID.verification,
+        location: { location: 'api.auth', runtime: 'server' },
+      },
+      tokens: 120,
+    })
+    expect(binding.calls).toHaveLength(1)
+    const [call] = binding.calls
+    expect(call!.model).toBe('dynamic/diagnose')
+    expect(call!.options).toEqual({
+      gateway: { id: 'gateway-test', collectLog: false },
+      returnRawResponse: true,
+    })
+    expect(call!.inputs.max_tokens).toBe(300)
+    const prompt = call!.inputs.messages[0]!.content
+    const evidence = JSON.parse(prompt.slice(prompt.indexOf('evidence: ') + 10))
+    // Only the fingerprint-confirmed candidate is offered; no Organization id or fingerprint.
+    expect(evidence).toEqual({
+      service: 'example-api',
+      environment: 'production',
+      release: RELEASE,
+      releaseOccurrences: 3,
+      releaseFirstObservedAt: START,
+      releaseLastObservedAt: '2026-01-01T00:02:00.000Z',
+      groupOccurrences: 3,
+      errorTypes: ['TypeError'],
+      runtimes: ['server'],
+      truncated: false,
+      candidates: [{ location: 'api.auth', runtime: 'server' }],
+    })
+    expect(prompt).not.toContain('org-a')
+  })
+
+  it('reaches diagnosis from an opened incident without delaying its notification', async () => {
+    const occurrences = await Promise.all([0, 1].map((minute) => occurrence(minute)))
+    const step = advanceIncidents(
+      EMPTY_INCIDENT_BOOK,
+      {
+        start: START,
+        end: END,
+        scopes: [
+          {
+            ...SCOPE,
+            series: { coverage: 'complete', invocations: 100, http5xx: 0, failures: 0 },
+            exceptions: 'complete',
+          },
+        ],
+        exceptions: occurrences,
+      },
+      readIncidentPolicy({}),
+      END,
+    )
+    const opened = step.transitions.find((t) => t.kind === 'opened' && t.signal === 'exception')
+    const incident = step.book.incidents.find((i) => i.id === opened?.incidentId)
+    expect(incident?.exceptions).not.toBeNull()
+
+    // Executor form: the shared tsconfig lib predates `Promise.withResolvers`.
+    let reply: (response: Response) => void = () => undefined
+    const answered = new Promise<Response>((resolve) => {
+      reply = resolve
+    })
+    const binding = localBinding(() => answered)
+    const delivered: string[] = []
+    // Notification first, synchronously; the diagnosis runs beside it (for example `waitUntil`).
+    delivered.push(opened!.id)
+    const pending = createIncidentDiagnoser(options(binding)).diagnose({
+      scope: incident!.scope,
+      fingerprint: incident!.fingerprint!,
+      ...incident!.exceptions!,
+    })
+    expect(delivered).toEqual([opened!.id])
+    await vi.waitFor(() => expect(binding.calls).toHaveLength(1))
+    reply(chat(JSON.stringify({ ...VALID, location: null })))
+    expect(await pending).toMatchObject({ status: 'diagnosed', diagnosis: { location: null } })
+  })
+
+  it('refuses locally once the call or token bound is spent, without a call', async () => {
+    const group = await realGroup()
+    const binding = localBinding(() => chat(JSON.stringify(VALID)))
+    const once = createIncidentDiagnoser(options(binding, { maxCalls: 1 }))
+    expect((await once.diagnose(group)).status).toBe('diagnosed')
+    expect(await once.diagnose(group)).toEqual({ status: 'budget-refused', by: 'local' })
+    const small = createIncidentDiagnoser(options(binding, { maxTotalTokens: 400 }))
+    expect(await small.diagnose(group)).toEqual({ status: 'budget-refused', by: 'local' })
+    expect(binding.calls).toHaveLength(1)
+  })
+
+  it('reports a gateway budget refusal (429)', async () => {
+    const binding = localBinding(() => new Response('{}', { status: 429 }))
+    const outcome = await createIncidentDiagnoser(options(binding)).diagnose(await realGroup())
+    expect(outcome).toEqual({ status: 'budget-refused', by: 'gateway' })
+  })
+
+  it('keeps a failed call charged so failures cannot exceed the call bound', async () => {
+    const binding = localBinding(() => new Response('{}', { status: 502 }))
+    const diagnoser = createIncidentDiagnoser(options(binding, { maxCalls: 2 }))
+    const group = await realGroup()
+    expect(await diagnoser.diagnose(group)).toEqual({
+      status: 'unavailable',
+      code: 'GATEWAY_EXHAUSTED',
+    })
+    expect(await diagnoser.diagnose(group)).toMatchObject({ status: 'unavailable' })
+    expect(await diagnoser.diagnose(group)).toEqual({ status: 'budget-refused', by: 'local' })
+    expect(binding.calls).toHaveLength(2)
+  })
+
+  it('maps a thrown upstream timeout to unavailable', async () => {
+    const binding = localBinding(() => {
+      throw new DOMException('late', 'TimeoutError')
+    })
+    const outcome = await createIncidentDiagnoser(options(binding)).diagnose(await realGroup())
+    expect(outcome).toEqual({ status: 'unavailable', code: 'TIMEOUT' })
+  })
+
+  it('rejects a connector-malformed answer as unavailable', async () => {
+    const binding = localBinding(() => new Response('not json', { status: 200 }))
+    const outcome = await createIncidentDiagnoser(options(binding)).diagnose(await realGroup())
+    expect(outcome).toEqual({ status: 'unavailable', code: 'MALFORMED_ANSWER' })
+  })
+
+  it('rejects an answer whose reported tokens exceed the reservation', async () => {
+    const binding = localBinding(() => chat(JSON.stringify(VALID), 50_000))
+    const diagnoser = createIncidentDiagnoser(options(binding, { maxTotalTokens: 51_000 }))
+    const group = await realGroup()
+    expect(await diagnoser.diagnose(group)).toEqual({ status: 'rejected', reason: 'token-ceiling' })
+    // The real spend is charged: the next call no longer fits.
+    expect(await diagnoser.diagnose(group)).toEqual({ status: 'budget-refused', by: 'local' })
+  })
+
+  it.each([
+    ['prose around the object', `Sure: ${JSON.stringify(VALID)}`],
+    ['a fenced block', `\`\`\`json\n${JSON.stringify(VALID)}\n\`\`\``],
+    ['an extra field', JSON.stringify({ ...VALID, action: 'rollback' })],
+    ['a missing field', JSON.stringify({ ...VALID, verification: undefined })],
+    ['an unknown confidence', JSON.stringify({ ...VALID, confidence: 'certain' })],
+    ['an invented location', JSON.stringify({ ...VALID, location: 'api.billing' })],
+    [
+      'an allowlisted but unconfirmed location',
+      JSON.stringify({ ...VALID, location: 'api.tasks' }),
+    ],
+    ['a path', JSON.stringify({ ...VALID, hypothesis: 'Check src/auth.ts near the guard.' })],
+    ['a link', JSON.stringify({ ...VALID, verification: 'Open https://example.test docs' })],
+    ['a www link', JSON.stringify({ ...VALID, verification: 'See www.example.test for it' })],
+    ['a command', JSON.stringify({ ...VALID, verification: 'Run `wrangler rollback` now' })],
+    ['a shell expansion', JSON.stringify({ ...VALID, verification: 'Run $(rollback) now' })],
+    ['too long a text', JSON.stringify({ ...VALID, hypothesis: 'a'.repeat(281) })],
+    ['an array', JSON.stringify([VALID])],
+  ])('rejects malformed output: %s', async (_name, text) => {
+    const binding = localBinding(() => chat(text))
+    const outcome = await createIncidentDiagnoser(options(binding)).diagnose(await realGroup())
+    expect(outcome).toEqual({ status: 'rejected', reason: 'malformed-output' })
+  })
+})
+
+describe('evidence scope', () => {
+  async function promptFor(group: DiagnosableGroup, release?: string) {
+    const binding = localBinding(() => chat(JSON.stringify({ ...VALID, location: null })))
+    const outcome = await createIncidentDiagnoser(options(binding)).diagnose(group, { release })
+    return { outcome, prompt: binding.calls[0]?.inputs.messages[0]?.content }
+  }
+
+  it.each<[string, (group: ExceptionGroup) => unknown]>([
+    ['an empty group', (group) => ({ ...group, count: 0 })],
+    ['no release', (group) => ({ ...group, releases: [] })],
+    [
+      'a malformed Organization id',
+      (group) => ({ ...group, scope: { ...group.scope, orgId: 'a b' } }),
+    ],
+    ['a malformed fingerprint', (group) => ({ ...group, fingerprint: 'ZZ' })],
+    ['a free-text error type', (group) => ({ ...group, errorTypes: ['Error: user@example.test'] })],
+    ['an unknown runtime', (group) => ({ ...group, runtimes: ['edge'] })],
+    [
+      'a non-canonical timestamp',
+      (group) => ({
+        ...group,
+        releases: [{ ...group.releases[0]!, firstObservedAt: '2026-01-01' }],
+      }),
+    ],
+    ['no group at all', () => null],
+  ])('returns no-evidence without a call for %s', async (_name, change) => {
+    const { outcome, prompt } = await promptFor(change(await realGroup()) as DiagnosableGroup)
+    expect(outcome).toEqual({ status: 'no-evidence' })
+    expect(prompt).toBeUndefined()
+  })
+
+  it('returns no-evidence for a release the group did not see or a malformed one', async () => {
+    const group = await realGroup()
+    expect((await promptFor(group, 'v9.9.9')).outcome).toEqual({ status: 'no-evidence' })
+    expect((await promptFor(group, 'v1 2')).outcome).toEqual({ status: 'no-evidence' })
+  })
+
+  it('never offers candidates of another Organization, environment or release', async () => {
+    const group = await realGroup()
+    for (const scope of [
+      { ...group.scope, orgId: 'org-b' },
+      { ...group.scope, environment: 'staging' },
+    ]) {
+      const { prompt } = await promptFor({ ...group, scope })
+      expect(prompt).toContain('"candidates":[]')
+    }
+    const twoReleases = {
+      ...group,
+      count: 4,
+      releases: [
+        ...group.releases,
+        { release: 'v1.5.0', count: 1, firstObservedAt: END, lastObservedAt: END },
+      ],
+    }
+    const { prompt } = await promptFor(twoReleases)
+    expect(prompt).toContain('"release":"v1.5.0"')
+    expect(prompt).toContain('"candidates":[]')
+    expect((await promptFor(twoReleases, RELEASE)).prompt).toContain('"location":"api.auth"')
+  })
+
+  it('reads only declared fields, so extra group content never reaches the prompt', async () => {
+    const group = { ...(await realGroup()), stack: 'at secret (src/a.ts:1)', user: 'u@x.test' }
+    const { prompt } = await promptFor(group)
+    expect(prompt).not.toMatch(/secret|src\/a\.ts|u@x\.test/)
+  })
+})
+
+describe('configuration', () => {
+  const binding = localBinding(() => chat('{}'))
+  it.each<[string, Partial<IncidentDiagnosisOptions>]>([
+    ['a logging profile', { profile: 'logged' }],
+    ['an unknown profile', { profile: 'other' }],
+    ['a bad gateway id', { infer: { gatewayId: 'a/b', profiles: [] } }],
+    ['no binding', { binding: undefined as unknown as InferenceBinding }],
+    ['a zero call bound', { maxCalls: 0 }],
+    ['too many calls', { maxCalls: 101 }],
+    ['a fractional token cap', { maxOutputTokens: 1.5 }],
+    ['too large a token cap', { maxOutputTokens: 1025 }],
+    ['no token budget', { maxTotalTokens: 0 }],
+    ['sources that are not a list', { sources: {} as never }],
+    [
+      'a path as a location',
+      {
+        sources: [
+          { ...SCOPE, release: RELEASE, candidates: [{ location: 'src/a.ts', runtime: 'server' }] },
+        ],
+      },
+    ],
+    [
+      'an unknown runtime',
+      {
+        sources: [
+          {
+            ...SCOPE,
+            release: RELEASE,
+            candidates: [{ location: 'api.auth', runtime: 'edge' as never }],
+          },
+        ],
+      },
+    ],
+    [
+      'a duplicated candidate',
+      {
+        sources: [
+          {
+            ...SCOPE,
+            release: RELEASE,
+            candidates: [
+              { location: 'api.auth', runtime: 'server' },
+              { location: 'api.auth', runtime: 'server' },
+            ],
+          },
+        ],
+      },
+    ],
+    ['a malformed release', { sources: [{ ...SCOPE, release: 'v 1', candidates: [] }] }],
+    [
+      'a duplicated entry',
+      {
+        sources: [
+          { ...SCOPE, release: RELEASE, candidates: [] },
+          { ...SCOPE, release: RELEASE, candidates: [] },
+        ],
+      },
+    ],
+  ])('throws a TypeError for %s', (_name, overrides) => {
+    expect(() => createIncidentDiagnoser(options(binding, overrides))).toThrow(TypeError)
+  })
+
+  it('names no configured value in its errors', () => {
+    expect(() =>
+      createIncidentDiagnoser(
+        options(binding, {
+          infer: { gatewayId: 'gateway-test', profiles: [] },
+          profile: 'diagnose',
+        }),
+      ),
+    ).toThrow(/^diagnosis profile is not configured$/)
+  })
+
+  it('uses a frozen copy of the configuration', async () => {
+    const sources = [
+      {
+        ...SCOPE,
+        release: RELEASE,
+        candidates: [{ location: 'api.auth', runtime: 'server' as const }],
+      },
+    ]
+    const infer = { gatewayId: 'gateway-test', profiles: [{ name: 'diagnose', collectLog: false }] }
+    const local = localBinding(() => chat(JSON.stringify(VALID)))
+    const diagnoser = createIncidentDiagnoser(options(local, { infer, sources }))
+    sources[0]!.candidates[0]!.location = 'api.tasks'
+    infer.profiles[0]!.collectLog = true
+    expect((await diagnoser.diagnose(await realGroup())).status).toBe('diagnosed')
+    expect(local.calls[0]!.options.gateway.collectLog).toBe(false)
+  })
+})

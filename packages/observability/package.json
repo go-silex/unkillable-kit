@@ -3,7 +3,7 @@
   "version": "0.0.1",
   "private": true,
   "license": "MIT",
-  "description": "Privacy-safe exception capture: browser listeners, a restricted relay and a bounded OTLP/HTTP JSON log exporter.",
+  "description": "Privacy-safe exception capture: browser listeners, a restricted relay, a bounded OTLP/HTTP JSON log exporter and an optional advisory incident diagnosis.",
   "type": "module",
   "exports": {
     ".": {
@@ -20,6 +20,11 @@
       "types": "./src/server.ts",
       "import": "./src/server.ts",
       "default": "./src/server.ts"
+    },
+    "./diagnose": {
+      "types": "./src/diagnose.ts",
+      "import": "./src/diagnose.ts",
+      "default": "./src/diagnose.ts"
     }
   },
   "scripts": {
@@ -29,9 +34,11 @@
     "build": "echo ok"
   },
   "dependencies": {
-    "zod": "^4.6.7"
+    "zod": "^4.6.7",
+    "@kit/infer": "workspace:*"
   },
   "devDependencies": {
-    "vitest": "^5.1.2"
+    "vitest": "^5.1.2",
+    "@kit/production-alerts": "workspace:*"
   }
 }
