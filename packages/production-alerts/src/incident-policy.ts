@@ -16,7 +16,7 @@ export type IncidentPolicy = {
   exceptions: { minOccurrences: number }
   /** Contiguous healthy coverage after the last breach that confirms recovery. */
   recoveryMs: number
-  /** Windows ending this long before the latest applied end are stale and ignored. */
+  /** Windows starting this long or longer before `now` are stale and ignored. */
   maxLatenessMs: number
   maxWindowMs: number
   maxIncidents: number

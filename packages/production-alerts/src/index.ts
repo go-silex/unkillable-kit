@@ -24,6 +24,7 @@ export {
   type SignalEvidence,
 } from './incident-policy'
 export type {
+  AppliedWindow,
   Incident,
   IncidentBook,
   IncidentOverflow,

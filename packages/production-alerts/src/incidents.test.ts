@@ -69,10 +69,15 @@ function window(
   return { start: at(start), end: at(end), scopes, exceptions }
 }
 
-function run(windows: MeasuredWindow[], book: IncidentBook = EMPTY_INCIDENT_BOOK, rules = policy) {
+function run(
+  windows: MeasuredWindow[],
+  book: IncidentBook = EMPTY_INCIDENT_BOOK,
+  rules = policy,
+  now = NOW,
+) {
   const steps: IncidentStep[] = []
   for (const measured of windows) {
-    const step = advanceIncidents(book, measured, rules, NOW)
+    const step = advanceIncidents(book, measured, rules, now)
     steps.push(step)
     book = step.book
   }
@@ -149,7 +154,12 @@ test('silence, missing coverage, no traffic, low traffic and partial data never 
     'healthy',
   ])
   assert.equal(book.incidents[0].status, 'open')
-  assert.deepEqual(book.incidents[0].healthy, [{ start: at(200), end: at(220) }])
+  assert.deepEqual(book.incidents[0].windows.at(-1), {
+    start: at(200),
+    end: at(220),
+    status: 'healthy',
+    counted: false,
+  })
 })
 
 test('a gap in healthy coverage restarts the recovery period', () => {
@@ -463,7 +473,7 @@ test('a healthy window replayed after a late breach emits nothing new', () => {
 test('a later window of one scope never ages out or drops counts of another scope', () => {
   const rules = readIncidentPolicy({ maxLatenessMs: 60 * 60_000, maxWindowMs: 60 * 60_000 })
   const scopes = [scope({ invocations: 10 })]
-  const windowA = window(20, 40, scopes, [occurrence(21), occurrence(22)])
+  const windowA = window(30, 50, scopes, [occurrence(31), occurrence(32)])
   const windowB = window(80, 90, [scope({ invocations: 10, http5xx: 9 }, { scope: scopeB })])
   const alone = advanceIncidents(EMPTY_INCIDENT_BOOK, windowA, rules, at(90))
   const afterB = advanceIncidents(
@@ -584,22 +594,76 @@ test('groupExceptions aggregates per scope and fingerprint with bounded groups a
   assert.deepEqual(grouping.overflow, [{ scope: scopeA, droppedGroups: 1, droppedOccurrences: 1 }])
 })
 
-test('intermittent failures beyond the range limit are never counted twice on replay', () => {
-  const windows = Array.from({ length: 140 }, (_, index) =>
+test('intermittent failures beyond the window limit are never counted twice on replay', () => {
+  const windows = Array.from({ length: 300 }, (_, index) =>
     window(
-      index * 10,
-      index * 10 + 5,
+      index * 4,
+      index * 4 + 2,
       [scope({ invocations: 100, http5xx: 10 })],
-      [occurrence(index * 10 + 1), occurrence(index * 10 + 2)],
+      [occurrence(index * 4), occurrence(index * 4 + 1)],
     ),
   )
   const first = run(windows)
   const http = first.book.incidents.find((incident) => incident.signal === 'http5xx')
   const exception = first.book.incidents.find((incident) => incident.signal === 'exception')
-  assert.equal(http?.breachWindows, 140)
-  assert.equal(exception?.exceptions?.count, 280)
-  assert.ok((exception?.counted.length ?? 0) <= 128)
+  assert.equal(http?.breachWindows, 300)
+  assert.equal(exception?.exceptions?.count, 600)
+  assert.equal(exception?.windows.length, 288)
+  assert.equal(exception?.floor, at(11 * 4 + 2))
   const replay = run(windows, first.book)
   assert.deepEqual(replay.kinds.flat(), [])
   assert.deepEqual(replay.book, first.book)
+})
+
+const hourLate = readIncidentPolicy({ maxLatenessMs: 60 * 60_000, maxWindowMs: 60 * 60_000 })
+
+test('dropping old quiet evidence never lets a replayed healthy window recover', () => {
+  const quiet = window(20, 30, [scope({ invocations: 0 })])
+  const first = run([failing(0, 10), quiet, healthy(10, 45)], EMPTY_INCIDENT_BOOK, hourLate, at(60))
+  assert.deepEqual(first.kinds, [['http5xx:opened'], [], []])
+  const other = window(80, 90, [scope({ invocations: 10 }, { scope: scopeB })])
+  const later = run([other, healthy(10, 45)], first.book, hourLate, at(90))
+  assert.deepEqual(later.kinds, [[], []])
+  assert.equal(later.steps[1].report.stale, true)
+  assert.equal(later.book.incidents[0].status, 'open')
+})
+
+test('adjacent healthy windows still prove recovery after a late rate breach', () => {
+  const lateRate = window(5, 25, [scope({ invocations: 40, http5xx: 4 })])
+  const { kinds, book } = run([
+    failing(0, 10),
+    window(10, 40, [scope({ invocations: 140, http5xx: 4 })]),
+    healthy(40, 70),
+    lateRate,
+    healthy(40, 70),
+  ])
+  assert.deepEqual(kinds, [['http5xx:opened'], ['http5xx:recovered'], [], [], []])
+  assert.equal(book.incidents[0].status, 'resolved')
+})
+
+test('a resolved incident is kept while its windows can still be replayed', () => {
+  const first = run([failing(0, 10), healthy(10, 40)], EMPTY_INCIDENT_BOOK, hourLate, at(60))
+  const second = run([healthy(60, 90), failing(45, 55)], first.book, hourLate, at(90))
+  assert.deepEqual(second.kinds, [[], []])
+  const replay = run([failing(45, 55)], second.book, hourLate, at(100))
+  assert.deepEqual(replay.kinds, [[]])
+  assert.equal(replay.book.incidents.length, 1)
+})
+
+test('overlapping exception windows count the same in either order near the horizon', () => {
+  const scopes = [scope({ invocations: 10 })]
+  const early = window(
+    30,
+    50,
+    scopes,
+    [31, 32, 41, 42].map((minute) => occurrence(minute)),
+  )
+  const late = window(40, 60, scopes, [occurrence(41), occurrence(42)])
+  const forward = run([early, late], EMPTY_INCIDENT_BOOK, hourLate, at(90))
+  const backward = run([late, early], EMPTY_INCIDENT_BOOK, hourLate, at(90))
+  const evidence = (book: IncidentBook) => book.incidents[0].exceptions
+  assert.equal(evidence(forward.book)?.count, 4)
+  const straddling = window(20, 40, scopes, [occurrence(21)])
+  assert.equal(run([straddling], forward.book, hourLate, at(90)).steps[0].report.stale, true)
+  assert.deepEqual(evidence(backward.book), evidence(forward.book))
 })

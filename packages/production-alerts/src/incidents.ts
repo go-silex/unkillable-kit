@@ -4,6 +4,7 @@ import {
   compare,
   type IncidentScope,
   type Interval,
+  iso,
   scopeKey,
 } from './incident-groups'
 import {
@@ -14,7 +15,7 @@ import {
   validMeasurement,
   windowBounds,
 } from './incident-policy'
-import { apply, fromRanges, open, toRanges, transition } from './incident-transitions'
+import { apply, fromApplied, open, prune, toApplied, transition } from './incident-transitions'
 import type {
   Candidate,
   IncidentBook,
@@ -91,6 +92,7 @@ function admit(
   openings: readonly Candidate[],
   incidents: Map<string, Work>,
   window: Interval,
+  horizon: number,
   policy: IncidentPolicy,
 ): { opened: IncidentTransition[]; overflow: IncidentOverflow[] } {
   const perScope = new Map<string, number>()
@@ -115,7 +117,7 @@ function admit(
     const scope = scopeKey(candidate.scope)
     const used = perScope.get(scope) ?? 0
     if (incidents.size < policy.maxIncidents && used < policy.maxIncidentsPerScope) {
-      const incident = open(candidate, window, policy)
+      const incident = open(candidate, window, horizon, policy)
       incidents.set(candidate.key, incident)
       perScope.set(scope, used + 1)
       opened.push(transition(incident, 'opened', window, candidate.evidence))
@@ -178,9 +180,9 @@ export function advanceIncidents(
     rejectedScopes: 0,
     rejectedOccurrences: 0,
   }
-  // Everything before the horizon reads as already applied.
+  // Windows starting before the horizon may overlap evidence already dropped: never apply them.
   const horizon = Date.parse(now) - policy.maxLatenessMs
-  if (bounds.end <= horizon) {
+  if (bounds.start < horizon) {
     report.stale = true
     return { book: previous, transitions: [], report }
   }
@@ -189,27 +191,26 @@ export function advanceIncidents(
   report.rejectedOccurrences = rejected
 
   const incidents = new Map<string, Work>()
-  // Resolved incidents older than the horizon are forgotten.
-  for (const incident of previous.incidents)
-    if (incident.status === 'open' || Date.parse(incident.resolvedAt ?? '') > horizon)
-      incidents.set(incident.key, {
-        ...incident,
-        breaches: toRanges(incident.breaches),
-        healthy: toRanges(incident.healthy),
-        idle: toRanges(incident.idle),
-        counted: toRanges(incident.counted),
-      })
+  for (const incident of previous.incidents) {
+    const work: Work = {
+      ...incident,
+      windows: toApplied(incident.windows),
+      floor: Date.parse(incident.floor ?? '') || horizon,
+    }
+    // A resolved incident whose windows can no longer be replayed is forgotten.
+    if (prune(work, horizon)) incidents.set(incident.key, work)
+  }
   const candidates = collectCandidates(measurements, groups, incidents.values(), policy)
   const transitions: IncidentTransition[] = []
   const openings: Candidate[] = []
   for (const candidate of candidates) {
     const incident = incidents.get(candidate.key)
     const measurement = measurements.get(scopeKey(candidate.scope))
-    const step = incident && apply(incident, candidate, measurement, bounds, horizon, policy)
+    const step = incident && apply(incident, candidate, measurement, bounds, policy)
     if (step) transitions.push(step)
     else if (!incident && candidate.evidence.status === 'breach') openings.push(candidate)
   }
-  const { opened, overflow } = admit(openings, incidents, bounds, policy)
+  const { opened, overflow } = admit(openings, incidents, bounds, horizon, policy)
   report.overflow = overflow
   summarizeEvidence(candidates, measurements, incidents, report)
   return {
@@ -219,19 +220,16 @@ export function advanceIncidents(
   }
 }
 
-/** Serializes the book; ranges before the horizon read as applied, so they are dropped. */
+/** Serializes the book; a floor at or before the horizon adds nothing, so it is omitted. */
 function toBook(incidents: Map<string, Work>, horizon: number): IncidentBook {
-  const recent = (ranges: Interval[]) => fromRanges(ranges.filter((range) => range.end > horizon))
   return {
     version: 1,
     incidents: [...incidents.values()]
       .sort((a, b) => compare(a.key, b.key))
       .map((incident) => ({
         ...incident,
-        breaches: recent(incident.breaches),
-        healthy: recent(incident.healthy),
-        idle: recent(incident.idle),
-        counted: recent(incident.counted),
+        windows: fromApplied(incident.windows),
+        floor: incident.floor > horizon ? iso(incident.floor) : null,
       })),
   }
 }

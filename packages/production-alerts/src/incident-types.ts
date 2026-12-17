@@ -5,7 +5,7 @@ import type {
   IncidentScope,
   Interval,
 } from './incident-groups'
-import type { ScopeMeasurement, SignalEvidence } from './incident-policy'
+import type { EvidenceStatus, ScopeMeasurement, SignalEvidence } from './incident-policy'
 
 export type IncidentSignal = 'http5xx' | 'failures' | 'exception'
 export type TimeRange = { start: string; end: string }
@@ -34,14 +34,17 @@ export type Incident = {
   peak: { count: number; invocations: number | null; window: TimeRange }
   /** Occurrences counted once each over every applied window (exception incidents only). */
   exceptions: ExceptionEvidence | null
-  /** Bounded, merged ranges used to skip duplicates and to count each occurrence once. */
-  breaches: TimeRange[]
-  /** Healthy windows that started after the last breach. */
-  healthy: TimeRange[]
-  /** Time measured without traffic, which never counts towards recovery. */
-  idle: TimeRange[]
-  counted: TimeRange[]
+  /**
+   * Windows applied to this incident that may still be replayed, oldest first. They skip
+   * duplicates, count each occurrence once and decide recovery.
+   */
+  windows: AppliedWindow[]
+  /** Windows starting before this instant are ignored; raised when old windows are dropped. */
+  floor: string | null
 }
+
+/** One applied window: its evidence status and whether its exception records were counted. */
+export type AppliedWindow = TimeRange & { status: EvidenceStatus; counted: boolean }
 
 export type IncidentBook = { version: 1; incidents: Incident[] }
 
@@ -105,11 +108,11 @@ export type IncidentStep = {
   report: IncidentReport
 }
 
-export type Work = Omit<Incident, 'breaches' | 'healthy' | 'idle' | 'counted'> & {
-  breaches: Interval[]
-  healthy: Interval[]
-  idle: Interval[]
-  counted: Interval[]
+export type Applied = Interval & { status: EvidenceStatus; counted: boolean }
+
+export type Work = Omit<Incident, 'windows' | 'floor'> & {
+  windows: Applied[]
+  floor: number
 }
 
 export type Candidate = {

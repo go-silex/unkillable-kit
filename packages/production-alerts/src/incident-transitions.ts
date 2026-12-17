@@ -1,41 +1,64 @@
 import { type Interval, iso, mergeEvidence, summarize } from './incident-groups'
 import type { IncidentPolicy, ScopeMeasurement, SignalEvidence } from './incident-policy'
 import type {
+  Applied,
+  AppliedWindow,
   Candidate,
   IncidentTransition,
-  TimeRange,
   TransitionKind,
   Work,
 } from './incident-types'
 
-/** Applies one signal's evidence for one window to one incident; ranges keep it idempotent. */
+/**
+ * Applies one signal's evidence for one window to one incident. Each incident keeps the windows
+ * applied to it that can still be replayed, so duplicates are recognised exactly. A window is
+ * admitted only if it starts at or after the incident's threshold, and windows ending at or
+ * before that threshold are dropped: every admitted window sees all evidence that overlaps it.
+ */
 
-/** Enough for one disjoint window every 15 minutes over the default 24-hour lateness. */
-const MAX_RANGES = 128
+/** Enough for one window every 5 minutes over the default 24-hour lateness. */
+const MAX_WINDOWS = 288
 
-export function toRanges(ranges: readonly TimeRange[]): Interval[] {
-  return ranges.map((range) => ({ start: Date.parse(range.start), end: Date.parse(range.end) }))
+export function toApplied(windows: readonly AppliedWindow[]): Applied[] {
+  return windows.map(({ start, end, status, counted }) => ({
+    start: Date.parse(start),
+    end: Date.parse(end),
+    status,
+    counted,
+  }))
 }
 
-export function fromRanges(ranges: readonly Interval[]): TimeRange[] {
-  return ranges.map((range) => ({ start: iso(range.start), end: iso(range.end) }))
+export function fromApplied(windows: readonly Applied[]): AppliedWindow[] {
+  return windows.map(({ start, end, status, counted }) => ({
+    start: iso(start),
+    end: iso(end),
+    status,
+    counted,
+  }))
 }
 
-/** Sorted union; touching ranges merge. */
-function union(ranges: readonly Interval[], add: Interval): Interval[] {
+/** Drops windows that can no longer be replayed; false when nothing about the incident remains. */
+export function prune(incident: Work, horizon: number): boolean {
+  incident.floor = Math.max(incident.floor, horizon)
+  incident.windows = incident.windows.filter((window) => window.end > incident.floor)
+  return incident.status === 'open' || incident.windows.length > 0
+}
+
+/** Sorted union of the windows that match; touching windows merge. */
+function union(windows: readonly Applied[], keep: (window: Applied) => boolean): Interval[] {
   const merged: Interval[] = []
-  for (const range of [...ranges, add].sort((a, b) => a.start - b.start)) {
+  for (const { start, end } of windows.filter(keep).sort((a, b) => a.start - b.start)) {
     const last = merged[merged.length - 1]
-    if (last && range.start <= last.end) last.end = Math.max(last.end, range.end)
-    else merged.push({ ...range })
+    if (last && start <= last.end) last.end = Math.max(last.end, end)
+    else merged.push({ start, end })
   }
   return merged
 }
 
-/** Parts of `window` that `ranges` do not cover and that start at or after `horizon`. */
-function uncovered(window: Interval, ranges: readonly Interval[], horizon: number): Interval[] {
+/** Parts of `window` that `ranges` do not cover and that start at or after `from`. */
+function uncovered(window: Interval, ranges: readonly Interval[], from: number): Interval[] {
   const parts: Interval[] = []
-  let cursor = Math.max(window.start, horizon)
+  let cursor = Math.max(window.start, from)
   for (const range of ranges) {
     if (range.end <= cursor) continue
     if (range.start >= window.end) break
@@ -46,21 +69,13 @@ function uncovered(window: Interval, ranges: readonly Interval[], horizon: numbe
   return parts
 }
 
-/**
- * Fills the smallest gaps: a filled gap reads as already applied, so a late window inside it
- * is skipped (counted too little) rather than counted twice.
- */
-function fillSmallestGaps(ranges: Interval[]): Interval[] {
-  const merged = ranges.map((range) => ({ ...range }))
-  while (merged.length > MAX_RANGES) {
-    let at = 1
-    for (let index = 2; index < merged.length; index++)
-      if (merged[index].start - merged[index - 1].end < merged[at].start - merged[at - 1].end)
-        at = index
-    merged[at - 1].end = merged[at].end
-    merged.splice(at, 1)
-  }
-  return merged
+/** Keeps the newest windows; the floor rises past the dropped ones so none is applied again. */
+function remember(incident: Work, window: Applied): void {
+  incident.windows.push(window)
+  incident.windows.sort((a, b) => a.end - b.end || a.start - b.start)
+  const dropped = incident.windows.splice(0, Math.max(0, incident.windows.length - MAX_WINDOWS))
+  for (const old of dropped) incident.floor = Math.max(incident.floor, old.end)
+  incident.windows = incident.windows.filter((kept) => kept.end > incident.floor)
 }
 
 export function transition(
@@ -92,25 +107,27 @@ function count(
   candidate: Candidate,
   measurement: ScopeMeasurement | undefined,
   window: Interval,
-  horizon: number,
   policy: IncidentPolicy,
-): void {
-  if (incident.signal !== 'exception') return
+): boolean {
+  if (incident.signal !== 'exception') return false
   const items = candidate.group?.items ?? []
-  if (!items.length && (measurement?.exceptions ?? 'missing') === 'missing') return
-  const fresh = uncovered(window, incident.counted, horizon)
+  if (!items.length && (measurement?.exceptions ?? 'missing') === 'missing') return false
+  const fresh = uncovered(
+    window,
+    union(incident.windows, (applied) => applied.counted),
+    window.start,
+  )
   const added = summarize(
     items.filter((item) => fresh.some((part) => item.time >= part.start && item.time < part.end)),
     policy.maxReleases,
   )
   incident.exceptions =
     mergeEvidence(incident.exceptions ?? undefined, added, policy.maxReleases) ?? null
-  incident.counted = fillSmallestGaps(union(incident.counted, window))
+  return true
 }
 
 function recordBreach(incident: Work, window: Interval, evidence: SignalEvidence): void {
   incident.breachWindows++
-  incident.breaches = fillSmallestGaps(union(incident.breaches, window))
   incident.firstBreachAt = iso(Math.min(Date.parse(incident.firstBreachAt), window.start))
   const peak = evidence.count ?? 0
   if (peak > incident.peak.count)
@@ -122,44 +139,38 @@ function recordBreach(incident: Work, window: Interval, evidence: SignalEvidence
 }
 
 /**
- * The first stretch of healthy windows, minus any time measured without traffic, that starts
- * at or after `from` and lasts `recoveryMs`.
+ * The first stretch, starting at or after `from`, covered by healthy windows that start at or
+ * after `from`, minus time measured without traffic or in breach, that lasts `recoveryMs`.
+ * Evidence before the floor is gone, so only time after it counts.
  */
 function confirmedRecovery(incident: Work, from: number, policy: IncidentPolicy) {
-  for (const range of incident.healthy)
-    for (const part of uncovered(range, incident.idle, Number.NEGATIVE_INFINITY))
-      if (part.start >= from && part.end - part.start >= policy.recoveryMs) return part
-}
-
-/** Health measured before or across the newest breach no longer counts towards recovery. */
-function moveLastBreach(incident: Work, end: number): void {
-  const lastBreach = Math.max(Date.parse(incident.lastBreachAt), end)
-  incident.lastBreachAt = iso(lastBreach)
-  incident.healthy = incident.healthy.filter((range) => range.start >= lastBreach)
+  const cuts = union(incident.windows, (w) => w.status === 'no-traffic' || w.status === 'breach')
+  const healthy = union(incident.windows, (w) => w.status === 'healthy' && w.start >= from)
+  for (const range of healthy)
+    for (const part of uncovered(range, cuts, incident.floor))
+      if (part.end - part.start >= policy.recoveryMs) return part
 }
 
 function applyBreach(
   incident: Work,
   window: Interval,
   evidence: SignalEvidence,
-  horizon: number,
+  covered: boolean,
   policy: IncidentPolicy,
 ): IncidentTransition | undefined {
-  // A duplicate or already covered breach window carries no new failure.
-  if (!uncovered(window, incident.breaches, horizon).length) return undefined
+  // A window inside already applied breach windows carries no new failure.
+  if (covered) return undefined
   recordBreach(incident, window, evidence)
-  if (incident.status === 'open') {
-    moveLastBreach(incident, window.end)
-    return transition(incident, 'continued', window, evidence)
-  }
+  const reopen = incident.status === 'resolved'
   // A late window already followed by confirmed recovery is history, not a recurrence.
-  if (confirmedRecovery(incident, window.end, policy)) return undefined
+  if (reopen && confirmedRecovery(incident, window.end, policy)) return undefined
+  incident.lastBreachAt = iso(Math.max(Date.parse(incident.lastBreachAt), window.end))
+  if (!reopen) return transition(incident, 'continued', window, evidence)
   incident.status = 'open'
   incident.episode++
   incident.openedAt = iso(window.start)
   incident.recoveryStartedAt = null
   incident.resolvedAt = null
-  moveLastBreach(incident, window.end)
   return transition(incident, 'reopened', window, evidence)
 }
 
@@ -169,16 +180,8 @@ function applyHealth(
   evidence: SignalEvidence,
   policy: IncidentPolicy,
 ): IncidentTransition | undefined {
-  const lastBreach = Date.parse(incident.lastBreachAt)
-  // Time measured without traffic is cut from any health that overlaps it.
-  if (evidence.status === 'no-traffic')
-    incident.idle = fillSmallestGaps(union(incident.idle, window))
-  // Only healthy windows wholly after the last breach count towards recovery. Dropping the
-  // oldest health evidence can delay a recovery, never invent one.
-  else if (evidence.status === 'healthy' && window.start >= lastBreach)
-    incident.healthy = union(incident.healthy, window).slice(-MAX_RANGES)
-  else return undefined
-  const confirmed = incident.status === 'open' && confirmedRecovery(incident, lastBreach, policy)
+  if (incident.status !== 'open' || evidence.status !== 'healthy') return undefined
+  const confirmed = confirmedRecovery(incident, Date.parse(incident.lastBreachAt), policy)
   if (!confirmed) return undefined
   incident.status = 'resolved'
   incident.recoveryStartedAt = iso(confirmed.start)
@@ -186,28 +189,48 @@ function applyHealth(
   return transition(incident, 'recovered', window, evidence)
 }
 
+/** Applies the window once; a window already applied, or before the floor, changes nothing. */
 export function apply(
   incident: Work,
   candidate: Candidate,
   measurement: ScopeMeasurement | undefined,
   window: Interval,
-  horizon: number,
   policy: IncidentPolicy,
 ): IncidentTransition | undefined {
   const { evidence } = candidate
   if (evidence.status === 'missing' && !candidate.group) return undefined
-  count(incident, candidate, measurement, window, horizon, policy)
+  if (window.start < incident.floor) return undefined
+  if (incident.windows.some((w) => w.start === window.start && w.end === window.end))
+    return undefined
+  const within = (status: (applied: Applied) => boolean) =>
+    !uncovered(window, union(incident.windows, status), window.start).length
+  const covered = within((applied) => applied.status === 'breach')
+  // A breach window inside applied ones, with nothing left to count, adds no evidence.
+  if (
+    covered &&
+    evidence.status === 'breach' &&
+    (incident.signal !== 'exception' || within((applied) => applied.counted))
+  )
+    return undefined
+  const counted = count(incident, candidate, measurement, window, policy)
+  remember(incident, { ...window, status: evidence.status, counted })
   if (window.end > Date.parse(incident.lastEvidenceAt)) incident.lastEvidenceAt = iso(window.end)
   return evidence.status === 'breach'
-    ? applyBreach(incident, window, evidence, horizon, policy)
+    ? applyBreach(incident, window, evidence, covered, policy)
     : applyHealth(incident, window, evidence, policy)
 }
 
 /** A new incident counts every occurrence of its opening window: nothing was applied before. */
-export function open(candidate: Candidate, window: Interval, policy: IncidentPolicy): Work {
+export function open(
+  candidate: Candidate,
+  window: Interval,
+  horizon: number,
+  policy: IncidentPolicy,
+): Work {
   const id = `${candidate.key}@${iso(window.start)}`
   const at = iso(window.start)
   const items = candidate.group?.items ?? []
+  const exception = candidate.signal === 'exception'
   return {
     id,
     key: candidate.key,
@@ -228,11 +251,8 @@ export function open(candidate: Candidate, window: Interval, policy: IncidentPol
       invocations: candidate.evidence.invocations,
       window: { start: at, end: iso(window.end) },
     },
-    exceptions:
-      candidate.signal === 'exception' ? (summarize(items, policy.maxReleases) ?? null) : null,
-    breaches: [{ ...window }],
-    healthy: [],
-    idle: [],
-    counted: candidate.signal === 'exception' ? [{ ...window }] : [],
+    exceptions: exception ? (summarize(items, policy.maxReleases) ?? null) : null,
+    windows: [{ ...window, status: 'breach', counted: exception }],
+    floor: horizon,
   }
 }

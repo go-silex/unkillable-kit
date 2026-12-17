@@ -362,15 +362,18 @@ const step = advanceIncidents(EMPTY_INCIDENT_BOOK, window, policy, now.toISOStri
 - **Transitions:** `opened`, `continued`, `recovered` and `reopened`. `continued` updates state
   and has `notify: false`; the others notify once per episode, with a stable `id`. Recovery
   needs `recoveryMs` (default 30 minutes) of contiguous time covered by healthy windows that
-  start after the last breach ends. Time measured without traffic is cut from that coverage;
-  missing and partial windows add nothing. A gap or a quiet period therefore restarts the wait.
+  start after the last breach ends. Time measured without traffic or in breach is cut from
+  that coverage; missing and partial windows add nothing. A gap or a quiet period therefore
+  restarts the wait.
 - **Reopening:** a new breach window on a resolved incident reopens it and increments its
   episode, unless the healthy windows already applied confirm a full recovery period after
   that breach ends. Such a late window updates the counts only.
-- **Replays:** a duplicate window, or one already covered by applied windows, returns no
-  transition and counts nothing twice, in any order. A window ending `maxLatenessMs` (default
-  24 hours) or more before `now` is reported as stale. The horizon depends only on `now`, so
-  one scope's windows never age out another's.
+- **Replays:** each incident keeps the windows applied to it while they can be replayed. A
+  window with the same start and end, or a breach window inside applied ones, returns no
+  transition and counts nothing twice, in any order. A window starting `maxLatenessMs`
+  (default 24 hours) or more before `now` is reported as stale, and windows ending before that
+  horizon are dropped, so every applied window sees all evidence that overlaps it. The horizon
+  depends only on `now`, so one scope's windows never age out another's.
 - **Limits:** at most `maxIncidents` (500) incidents and `maxIncidentsPerScope` (50) per
   scope. New incidents are admitted round-robin across scopes, most frequent first; the rest
   appear in `report.overflow` with their occurrence counts. `report.evidence` lists the
@@ -383,11 +386,12 @@ Known limits of the policy:
 - The first window applied to a time range wins. A partial window followed by a complete one
   for the same range is skipped for that range: counts can be low and recovery later, never
   doubled or earlier.
-- Each incident keeps at most 128 applied ranges. Beyond that, the smallest gaps between them
-  read as applied, so a late window inside such a gap is not counted.
-- An open incident stays open while its data is missing; `lastEvidenceAt` shows how long.
-  Resolved incidents are removed once their recovery is older than `maxLatenessMs` before
-  `now`, so a later breach opens a new incident.
+- Each incident keeps at most 288 applied windows, one every 5 minutes over the default
+  lateness. Beyond that, the oldest are dropped and the incident's `floor` rises past them:
+  later windows starting before the floor are ignored for that incident.
+- An open incident stays open while its data is missing; `lastEvidenceAt` shows how long. A
+  resolved incident is removed once none of its windows can be replayed, so a later breach
+  opens a new incident.
 - Recovery is decided on the windows applied so far. Regular overlapping windows leave each
   window's own minutes covered by no other window, so a missing window blocks recovery until
   it arrives. With irregular, broader windows, a no-traffic window that arrives after recovery
