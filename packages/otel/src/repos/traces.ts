@@ -12,10 +12,10 @@ import {
   type OtelTrace,
   type OtelTracesPurgeResult,
 } from '../trace-types'
-import type { AuthenticatedIngestKey, OtelPurgeQuery } from '../types'
+import type { OtelPurgeQuery } from '../types'
 import { runBatch, runChangesBatch } from './d1-batch'
 import { jsonChunks, jsonProjection, keyAdmitted } from './ingest'
-import { assertOrgId } from './keys'
+import { assertOrgId, type MatchedOtelIngestKey, otelIngestKeyUsageStatement } from './keys'
 import { purgeScope, purgeStatement } from './query'
 
 const SPANS_PROJECTION = jsonProjection(otelSpans)
@@ -24,17 +24,18 @@ const ZERO_TRACE_ID = '0'.repeat(32)
 const SPAN_ROW_ID_RE = /^sp_[0-9a-f-]{36}$/
 
 /**
- * Atomically store normalized spans for the authenticated key's Organization, in one D1 batch.
- * A span already stored for the same Organization, trace and span id (an exporter retry) is kept
- * once. Returns false, storing nothing, when the key was revoked or its Organization suspended
- * before the write.
+ * Atomically store normalized spans for the authenticated key's Organization, in one D1 batch
+ * that also records the key's throttled use. A span already stored for the same Organization,
+ * trace and span id (an exporter retry) is kept once. Returns false, writing nothing (spans or
+ * key usage), when the key was revoked or its Organization suspended before the write, even when
+ * no span was accepted.
  */
 export async function insertOtelSpans(
   d1: KitD1Database,
-  key: AuthenticatedIngestKey,
+  key: MatchedOtelIngestKey,
   rows: readonly NewOtelSpanRow[],
+  receivedAt: number,
 ): Promise<boolean> {
-  if (rows.length === 0) return true
   const admitted = keyAdmitted(key)
   const inserts = jsonChunks(rows).map(
     (json) => sql`INSERT INTO ${otelSpans} ("org_id", ${SPANS_PROJECTION.columns})
@@ -43,7 +44,12 @@ export async function insertOtelSpans(
       ON CONFLICT DO NOTHING`,
   )
   // The admission read shares the inserts' transaction, so it sees the state they were guarded by.
-  const [admission] = await runBatch(d1, [sql`SELECT ${admitted} AS admitted`, ...inserts])
+  const usage = otelIngestKeyUsageStatement(key, receivedAt, admitted)
+  const [admission] = await runBatch(d1, [
+    sql`SELECT ${admitted} AS admitted`,
+    ...inserts,
+    ...(usage ? [usage] : []),
+  ])
   const row = admission?.results[0] as { admitted?: unknown } | undefined
   return row?.admitted === 1
 }

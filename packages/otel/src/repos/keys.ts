@@ -1,7 +1,7 @@
 import { baOrganization } from '@kit/auth/schema'
 import { AppError } from '@kit/core'
 import { createDb, type KitD1Database } from '@kit/db'
-import { and, desc, eq, isNull, lte, or } from 'drizzle-orm'
+import { and, desc, eq, isNull, lte, or, type SQL, sql } from 'drizzle-orm'
 import { otelDrizzleSchema, otelIngestKeys, otelOrgSettings } from '../drizzle-schema'
 import {
   generateOtelIngestKey,
@@ -20,6 +20,7 @@ import {
   type OtelIngestKeyRecord,
   type OtelOrgSettings,
 } from '../types'
+import { runBatch } from './d1-batch'
 
 const LAST_USED_THROTTLE_MS = 60_000
 
@@ -146,29 +147,38 @@ export async function findOtelIngestKey(
   return null
 }
 
+/**
+ * The throttled `last_used_at` update for a matched key, or null inside the throttle window.
+ * `guard` adds a predicate, such as the write admission a batch shares.
+ */
+export function otelIngestKeyUsageStatement(
+  key: MatchedOtelIngestKey,
+  nowMs: number,
+  guard?: SQL,
+): SQL | null {
+  const ts = Math.trunc(nowMs)
+  if (key.lastUsedAt !== null && ts - key.lastUsedAt < LAST_USED_THROTTLE_MS) return null
+  // The predicate re-checks the throttle so concurrent requests write at most once per window.
+  const where = and(
+    eq(otelIngestKeys.id, key.keyId),
+    eq(otelIngestKeys.orgId, key.orgId),
+    isNull(otelIngestKeys.revokedAt),
+    or(
+      isNull(otelIngestKeys.lastUsedAt),
+      lte(otelIngestKeys.lastUsedAt, ts - LAST_USED_THROTTLE_MS),
+    ),
+    guard,
+  )
+  return sql`UPDATE ${otelIngestKeys} SET ${sql.identifier(otelIngestKeys.lastUsedAt.name)} = ${ts} WHERE ${where}`
+}
+
 export async function recordOtelIngestKeyUsage(
   d1: KitD1Database,
   key: MatchedOtelIngestKey,
   nowMs: number,
 ): Promise<void> {
-  const ts = Math.trunc(nowMs)
-  if (key.lastUsedAt !== null && ts - key.lastUsedAt < LAST_USED_THROTTLE_MS) return
-
-  // The predicate re-checks the throttle so concurrent requests write at most once per window.
-  await createDb(d1, otelDrizzleSchema)
-    .update(otelIngestKeys)
-    .set({ lastUsedAt: ts })
-    .where(
-      and(
-        eq(otelIngestKeys.id, key.keyId),
-        eq(otelIngestKeys.orgId, key.orgId),
-        isNull(otelIngestKeys.revokedAt),
-        or(
-          isNull(otelIngestKeys.lastUsedAt),
-          lte(otelIngestKeys.lastUsedAt, ts - LAST_USED_THROTTLE_MS),
-        ),
-      ),
-    )
+  const statement = otelIngestKeyUsageStatement(key, nowMs)
+  if (statement) await runBatch(d1, [statement])
 }
 
 /** Verify an active Organization's `otlp_` credential and record its use. */

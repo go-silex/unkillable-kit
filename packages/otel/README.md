@@ -34,7 +34,9 @@ bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install \
 
 Traces stay off until a Product opts in; existing log and metric consumers need no change.
 
-1. Sync `--modules core,audit,otel,otel_traces` and compose `otelTracesDrizzleSchema`.
+1. Sync `--modules core,audit,otel,otel_traces`, apply the synced migration, and compose
+   `otelTracesDrizzleSchema`. Enabling traces before the migration is applied answers 500 and
+   writes nothing.
 2. Mount with `createOtelIngestApp({ getDb, traces: true })`. Without `traces`, `/v1/traces`
    answers 404 and nothing reads `otel_spans`.
 3. Read with `getOtelTrace(db, { orgId, traceId })` (at most 1,000 spans, ordered by start, with
@@ -44,7 +46,8 @@ Traces stay off until a Product opts in; existing log and metric consumers need 
    `hasMore` is true. It uses the same per-Organization retention.
 
 Each span keeps its ids, microsecond start and end, kind, status code, service, release
-(`service.version`), environment, operation family, HTTP method and HTTP status code. Span names,
+(`service.version`) and environment when each is a plain technical token (letters, digits, `.`,
+`_`, `@`, `+`, `-`; anything else is stored as unknown), operation family, HTTP method and HTTP status code. Span names,
 status messages, URLs, query text, other attributes, events and links are never stored. Spans
 with missing, malformed or zero ids, a self parent, missing times, a start after the end or an
 unknown kind or status are rejected through `partialSuccess.rejectedSpans`. A retried span is

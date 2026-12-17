@@ -4,8 +4,9 @@ import {
   type OtlpTracesRequest,
   otlpTracesRequestSchema,
   parseInt64,
+  type SpanAnyValueInput,
+  type SpanKeyValueInput,
 } from './otlp-schemas'
-import type { OtlpAnyValueInput, OtlpKeyValueInput } from './sanitize'
 import {
   type NewOtelSpanRow,
   OTEL_HTTP_METHODS,
@@ -37,6 +38,7 @@ export interface ParsedOtlpTraces {
 const TRACE_ID_RE = /^[0-9a-f]{32}$/
 const SPAN_ID_RE = /^[0-9a-f]{16}$/
 const ZERO_ID_RE = /^0+$/
+const TECHNICAL_TOKEN_RE = /^[A-Za-z0-9][A-Za-z0-9._@+-]*$/
 const MAX_SAFE_US = BigInt(Number.MAX_SAFE_INTEGER)
 
 /** Operation families, in precedence order, keyed by the attribute that marks each one. */
@@ -68,13 +70,14 @@ function hexId(raw: string | null | undefined, pattern: RegExp): string | null {
   return pattern.test(id) && !ZERO_ID_RE.test(id) ? id : null
 }
 
-/** OTLP nanoseconds to epoch microseconds; null when absent, zero, malformed or unsafe. */
-function unixNanoToUs(raw: string | number | null | undefined): number | null {
+/** OTLP nanoseconds; null when absent, zero, malformed or beyond safe epoch microseconds. */
+function unixNano(raw: string | number | null | undefined): bigint | null {
   if (raw === null || raw === undefined) return null
   const str = typeof raw === 'number' ? Math.trunc(raw).toString() : raw.trim()
   if (str.length > 20 || !/^\d+$/.test(str)) return null
-  const us = BigInt(str) / 1000n
-  return us > 0n && us <= MAX_SAFE_US ? Number(us) : null
+  const ns = BigInt(str)
+  const us = ns / 1000n
+  return us > 0n && us <= MAX_SAFE_US ? ns : null
 }
 
 /** A proto3 enum by number or JSON name; absent is the zero value, unknown values are null. */
@@ -93,21 +96,21 @@ function enumValue<T extends string>(
 
 /** First value of each structural key read by the projection; other attributes are skipped. */
 function readAttributes(
-  attributes: readonly OtlpKeyValueInput[] | null | undefined,
-): Map<string, OtlpAnyValueInput> {
-  const values = new Map<string, OtlpAnyValueInput>()
+  attributes: readonly SpanKeyValueInput[] | null | undefined,
+): Map<string, SpanAnyValueInput> {
+  const values = new Map<string, SpanAnyValueInput>()
   for (const { key, value } of attributes ?? []) {
     if (value && READ_KEYS.has(key) && !values.has(key)) values.set(key, value)
   }
   return values
 }
 
-function operationCategory(attrs: Map<string, OtlpAnyValueInput>): OtelOperationCategory | null {
+function operationCategory(attrs: Map<string, SpanAnyValueInput>): OtelOperationCategory | null {
   for (const [key, category] of CATEGORY_KEYS) if (attrs.has(key)) return category
   return null
 }
 
-function httpMethod(attrs: Map<string, OtlpAnyValueInput>): OtelHttpMethod | null {
+function httpMethod(attrs: Map<string, SpanAnyValueInput>): OtelHttpMethod | null {
   for (const key of HTTP_METHOD_KEYS) {
     const method = attrs.get(key)?.stringValue
     if (typeof method === 'string') {
@@ -117,7 +120,7 @@ function httpMethod(attrs: Map<string, OtlpAnyValueInput>): OtelHttpMethod | nul
   return null
 }
 
-function httpStatusCode(attrs: Map<string, OtlpAnyValueInput>): number | null {
+function httpStatusCode(attrs: Map<string, SpanAnyValueInput>): number | null {
   for (const key of HTTP_STATUS_KEYS) {
     const code = parseInt64(attrs.get(key)?.intValue)
     if (code !== null) return code >= 100 && code <= 599 ? code : null
@@ -131,12 +134,17 @@ interface ResourceFields {
   deploymentEnvironment: string | null
 }
 
-function resourceFields(attributes: readonly OtlpKeyValueInput[] | null | undefined) {
+/**
+ * A resource value kept only when it is a plain technical token (no spaces, URL, path or query
+ * separators) that fits unredacted; anything else is stored as unknown.
+ */
+function resourceFields(attributes: readonly SpanKeyValueInput[] | null | undefined) {
   const first = (keys: string[], maxChars: number) => {
     for (const key of keys) {
       const value = attributes?.find((attr) => attr.key === key)?.value?.stringValue
-      const stored = asString(value, maxChars)
-      if (stored) return stored
+      if (typeof value === 'string' && asString(value, maxChars) === value) {
+        return TECHNICAL_TOKEN_RE.test(value) ? value : null
+      }
     }
     return null
   }
@@ -159,15 +167,16 @@ function toSpanRow(
   const root = !span.parentSpanId
   const parentSpanId = root ? null : hexId(span.parentSpanId, SPAN_ID_RE)
   const hasValidParent = root || (parentSpanId !== null && parentSpanId !== spanId)
-  const startTimeUs = unixNanoToUs(span.startTimeUnixNano)
-  const endTimeUs = unixNanoToUs(span.endTimeUnixNano)
+  // Nanoseconds are compared before projection, so a reversal inside one microsecond is caught.
+  const startNs = unixNano(span.startTimeUnixNano)
+  const endNs = unixNano(span.endTimeUnixNano)
   const kind = enumValue(span.kind, OTEL_SPAN_KINDS, 'SPAN_KIND_')
   const statusCode = enumValue(span.status?.code, OTEL_SPAN_STATUS_CODES, 'STATUS_CODE_')
   if (
     !(traceId && spanId && hasValidParent) ||
-    startTimeUs === null ||
-    endTimeUs === null ||
-    endTimeUs < startTimeUs ||
+    startNs === null ||
+    endNs === null ||
+    endNs < startNs ||
     !kind ||
     !statusCode
   ) {
@@ -180,8 +189,8 @@ function toSpanRow(
     traceId,
     spanId,
     parentSpanId,
-    startTimeUs,
-    endTimeUs,
+    startTimeUs: Number(startNs / 1000n),
+    endTimeUs: Number(endNs / 1000n),
     receivedAt: options.receivedAt,
     kind,
     statusCode,

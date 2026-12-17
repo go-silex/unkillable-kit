@@ -121,6 +121,7 @@ describe('OTLP trace normalization', () => {
       { ...SPAN, startTimeUnixNano: '0' },
       { ...SPAN, endTimeUnixNano: '-5' },
       { ...SPAN, endTimeUnixNano: '1765454399999999999' },
+      { ...SPAN, startTimeUnixNano: '1765454400000000900', endTimeUnixNano: '1765454400000000100' },
       { ...SPAN, endTimeUnixNano: '99999999999999999999' },
       { ...SPAN, kind: 6 },
       { ...SPAN, kind: 'SERVER' },
@@ -150,8 +151,45 @@ describe('OTLP trace normalization', () => {
       { resourceSpans: 'nope' },
       { resourceSpans: [{ scopeSpans: [{ spans: [{ traceId: 7 }] }] }] },
       { resourceSpans: [{ scopeSpans: [{ spans: [{ kind: true }] }] }] },
+      { resourceSpans: [{ scopeSpans: [{ spans: [{ ...SPAN, events: 'invalid' }] }] }] },
+      { resourceSpans: [{ scopeSpans: [{ spans: [{ ...SPAN, links: [{ traceId: 1 }] }] }] }] },
+      { resourceSpans: [{ scopeSpans: [{ spans: [{ ...SPAN, status: { message: 5 } }] }] }] },
+      { resourceSpans: [{ scopeSpans: [{ scope: { name: 5 }, spans: [SPAN] }] }] },
     ]) {
       expect(() => parseOtlpTracesRequest(payload, OPTIONS)).toThrow()
     }
+  })
+
+  it('keeps resource values only as technical tokens and accepts ProtoJSON doubles', () => {
+    const resource = (service: string, version: string, environment: string) => ({
+      attributes: [
+        { key: 'service.name', value: { stringValue: service } },
+        { key: 'service.version', value: { stringValue: version } },
+        { key: 'deployment.environment.name', value: { stringValue: environment } },
+        { key: 'sample.ratio', value: { doubleValue: 'NaN' } },
+      ],
+    })
+    const span = {
+      ...SPAN,
+      attributes: [{ key: 'measure', value: { doubleValue: 'Infinity' } }],
+      events: [{ timeUnixNano: '1765454400000000500', name: 'retry' }],
+    }
+    const project = (service: string, version: string, environment: string) =>
+      parseOtlpTracesRequest(
+        {
+          resourceSpans: [
+            { resource: resource(service, version, environment), scopeSpans: [{ spans: [span] }] },
+          ],
+        },
+        OPTIONS,
+      ).spans[0]
+    expect(project('checkout-api', '1.4.2+build.7', 'production')).toMatchObject({
+      serviceName: 'checkout-api',
+      serviceVersion: '1.4.2+build.7',
+      deploymentEnvironment: 'production',
+    })
+    expect(
+      project('https://checkout.example.test/api?region=eu', 'release notes', 'prod/eu?x=1'),
+    ).toMatchObject({ serviceName: null, serviceVersion: null, deploymentEnvironment: null })
   })
 })

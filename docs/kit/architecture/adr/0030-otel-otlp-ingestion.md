@@ -157,18 +157,21 @@ OTLP ingestion authenticates with dedicated per-Organization keys stored in `ote
 - `otel_spans` stores a structural projection only: trace, span and optional parent ids
   (lowercase hex), start and end times in epoch microseconds, kind, status code, resource
   `service.name`, `service.version` (the release) and `deployment.environment.name` (or legacy
-  `deployment.environment`), an operation family inferred from semantic-convention attribute keys
+  `deployment.environment`) when each is a plain technical token (letters, digits, `.`, `_`, `@`,
+  `+`, `-`; otherwise unknown), an operation family inferred from semantic-convention attribute keys
   (`http`, `rpc`, `db`, `messaging`, `gen_ai`, `faas`), a known HTTP method or `_OTHER`, and an
   HTTP status code between 100 and 599. Span names, status messages, URLs, query text, other
   attributes, events and links are decoded for validation and never stored; content capture
   does not change this.
 - A span is rejected and counted in `partialSuccess.rejectedSpans` when its trace or span id is
   missing, malformed or all zeros, its parent id is malformed, all zeros or its own id, a time is
-  missing or zero, its start follows its end, or its kind or status code is unknown. Spans past the batch cap
+  missing or zero, its start follows its end (compared in nanoseconds), or its kind or status code is unknown. Spans past the batch cap
   are rejected the same way. The database checks repeat these bounds.
 - A span is unique per Organization, trace and span id; an exporter retry stores it once. The
-  write batch reads key admission in the same transaction as its inserts and answers 401,
-  storing nothing, when the key was revoked or its Organization suspended meanwhile.
+  write batch reads key admission and records the key's throttled use in the same transaction as
+  its inserts, and answers 401, writing nothing, when the key was revoked or its Organization
+  suspended meanwhile, even when every span was rejected. A failed or malformed request leaves
+  key usage unchanged.
 - `getOtelTrace` returns one Organization's spans of a trace ordered by start time, at most 1,000
   with a `truncated` flag. `listOtelSpans` lists spans with ADR-0010 pagination on
   `(start_time_us, id)`. `purgeExpiredTraces` applies the D4 retention window and limit to spans.

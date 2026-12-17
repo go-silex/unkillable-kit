@@ -141,10 +141,11 @@ async function storeMetrics(
 /** Store parsed spans; null when the key lost admission before the write (nothing stored). */
 async function storeTraces(
   db: KitD1Database,
-  key: AuthenticatedIngestKey,
+  key: MatchedOtelIngestKey,
   parsed: ParsedOtlpTraces,
+  receivedAt: number,
 ): Promise<OtlpTracesResponse | null> {
-  if (!(await insertOtelSpans(db, key, parsed.spans))) return null
+  if (!(await insertOtelSpans(db, key, parsed.spans, receivedAt))) return null
   if (parsed.rejectedCount === 0) return {}
   return {
     partialSuccess: {
@@ -183,12 +184,18 @@ async function storeSignal(
   options: ParseOtlpOptions & { maxBatchRecords: number },
 ): Promise<ExportResponse | null> {
   const parsed = parseSignal(signal, payload, options)
+  // Spans record key usage inside their admitted write batch.
+  if ('spans' in parsed) return storeTraces(db, key, parsed, options.receivedAt)
   // A malformed or oversized protobuf request must not write even key usage.
   if (payload.protobuf) await recordOtelIngestKeyUsage(db, key, options.receivedAt)
-  if ('spans' in parsed) return storeTraces(db, key, parsed)
   return 'events' in parsed
     ? storeLogs(db, key, parsed, options.maxBatchRecords)
     : storeMetrics(db, key, parsed)
+}
+
+/** JSON logs and metrics record key usage on authentication; spans record it with their write. */
+function recordsUsageOnAuth(signal: Signal, protobuf: boolean): boolean {
+  return !protobuf && signal !== 'traces'
 }
 
 /** Spans never store content, so traces skip the Organization settings read. */
@@ -222,7 +229,7 @@ export function createOtelIngestApp<TEnv extends Record<string, unknown> = Recor
       const receivedAt = Math.trunc(now())
       const key = token ? await findOtelIngestKey(db, token) : null
       if (!key) return statusResponse(c, protobuf, 401, GRPC_UNAUTHENTICATED, 'Unauthorized')
-      if (!protobuf) await recordOtelIngestKeyUsage(db, key, receivedAt)
+      if (recordsUsageOnAuth(signal, protobuf)) await recordOtelIngestKeyUsage(db, key, receivedAt)
       if (!protobuf && mime !== 'application/json') {
         return statusResponse(
           c,

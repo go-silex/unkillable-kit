@@ -165,13 +165,19 @@ describe('POST /v1/traces', () => {
     expect(await spanIds('org-c')).toEqual([])
   })
 
-  it('answers 401 and stores nothing when admission is lost during the upload', async () => {
+  it('answers 401 and writes nothing when admission is lost during the upload', async () => {
     let keyId = ''
     const revokeKey = (db: KitD1Database) => revokeOtelIngestKey(db, { orgId: ORG_A, keyId })
     const suspendOrg = (db: KitD1Database) =>
       db.prepare("UPDATE organization SET status = 'suspended' WHERE id = ?").bind(ORG_A).run()
+    const allRejected = spansRequest([{ ...ROOT_SPAN, traceId: '0'.repeat(32) }])
+    const bodies: [BodyInit, string][] = [
+      [JSON.stringify(tracesJson), JSON_TYPE],
+      [tracesProtobufBytes(), PROTOBUF_TYPE],
+      [allRejected, JSON_TYPE],
+    ]
     for (const loseAdmission of [revokeKey, suspendOrg]) {
-      for (const type of [JSON_TYPE, PROTOBUF_TYPE]) {
+      for (const [body, type] of bodies) {
         const { d1, post } = await createTestEnv({
           wrap: (db) => ({
             ...db,
@@ -182,21 +188,27 @@ describe('POST /v1/traces', () => {
           }),
         })
         keyId = (await listOtelIngestKeys(d1, ORG_A))[0]?.id ?? ''
-        const body = type === JSON_TYPE ? JSON.stringify(tracesJson) : tracesProtobufBytes()
         const res = await post(body, { type })
         expect(res.status).toBe(401)
         expect((await listOtelSpans(d1, { orgId: ORG_A })).items).toEqual([])
+        expect((await listOtelIngestKeys(d1, ORG_A))[0]?.lastUsedAt).toBeNull()
       }
     }
   })
 
-  it('stores nothing and answers 500 when storage fails mid-write', async () => {
+  it('writes neither spans nor key usage when storage fails mid-write', async () => {
     const { d1, post } = await createTestEnv()
     await d1.prepare(FAIL_CHILD_INSERT).run()
     const res = await post(JSON.stringify(tracesJson))
     expect(res.status).toBe(500)
     expect(await res.json()).toEqual({ code: 13, message: 'Failed to store OTLP traces' })
     expect((await listOtelSpans(d1, { orgId: ORG_A })).items).toEqual([])
+    expect((await listOtelIngestKeys(d1, ORG_A))[0]?.lastUsedAt).toBeNull()
+    expect((await post('{', { type: JSON_TYPE })).status).toBe(400)
+    expect((await listOtelIngestKeys(d1, ORG_A))[0]?.lastUsedAt).toBeNull()
+    await d1.prepare('DROP TRIGGER fail_child').run()
+    expect((await post(JSON.stringify(tracesJson))).status).toBe(200)
+    expect((await listOtelIngestKeys(d1, ORG_A))[0]?.lastUsedAt).toBe(T0)
   })
 })
 
