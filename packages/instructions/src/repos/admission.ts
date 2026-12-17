@@ -33,8 +33,7 @@ export type AdmitInstructionPinOutcome = {
 }
 
 export type AdmitInstructionPinResult =
-  | AdmitInstructionPinOutcome
-  | InstructionRefusal<'default-version-conflict'>
+  AdmitInstructionPinOutcome | InstructionRefusal<'default-version-conflict'>
 
 export type ResolveInstructionPinInput = {
   readonly scope: InstructionScope

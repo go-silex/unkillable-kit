@@ -5,10 +5,7 @@ import { postSlackMessage, type SlackDestination, type SlackOutcome } from '../s
 import type { AlertsD1Database } from './telemetry'
 
 export type DeliveryKind =
-  | 'incidents'
-  | 'regression'
-  | 'monitoring-degraded'
-  | 'monitoring-restored'
+  'incidents' | 'regression' | 'monitoring-degraded' | 'monitoring-restored'
 
 /** Per-scope state kept beside the incident book; it never uses an incident slot. */
 export type ScopeState = {
@@ -127,8 +124,7 @@ export type Commit = {
 }
 
 export type CommitResult =
-  | { committed: false }
-  | { committed: true; writer: string; inserted: boolean[]; stranded: number }
+  { committed: false } | { committed: true; writer: string; inserted: boolean[]; stranded: number }
 
 /**
  * Writes the next state and one `sending` receipt per planned message in one D1 batch. Every

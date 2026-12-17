@@ -20,12 +20,7 @@ export function roleAtLeast(have: string, need: OrgRoleKey): boolean {
 }
 
 export type OrgCapability =
-  | 'read'
-  | 'write'
-  | 'manage_members'
-  | 'manage_modules'
-  | 'manage_notifications'
-  | 'delete_org'
+  'read' | 'write' | 'manage_members' | 'manage_modules' | 'manage_notifications' | 'delete_org'
 
 const CAPABILITY_MIN: Record<OrgCapability, OrgRoleKey> = {
   read: 'reader',

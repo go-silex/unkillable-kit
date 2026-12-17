@@ -1,11 +1,7 @@
 import type { TaskStage } from './schema'
 
 export type StageIssueCode =
-  | 'EMPTY_BOARD'
-  | 'NO_DEFAULT'
-  | 'MULTIPLE_DEFAULTS'
-  | 'STAGE_NOT_ON_BOARD'
-  | 'ORG_MISMATCH'
+  'EMPTY_BOARD' | 'NO_DEFAULT' | 'MULTIPLE_DEFAULTS' | 'STAGE_NOT_ON_BOARD' | 'ORG_MISMATCH'
 
 export type StageIssue = {
   code: StageIssueCode

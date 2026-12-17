@@ -453,10 +453,7 @@ type JudgeCtx = {
 }
 
 type JudgeResult =
-  | { kind: 'break' }
-  | { kind: 'grandfathered' }
-  | { kind: 'kit-copy' }
-  | { kind: 'judged' }
+  { kind: 'break' } | { kind: 'grandfathered' } | { kind: 'kit-copy' } | { kind: 'judged' }
 
 /** `evidence` is the register path: the file itself, or for the Kit SQL source the journal copy. */
 function pinVerdict(

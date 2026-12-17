@@ -21,8 +21,7 @@ export type CommandSource = {
 )
 
 type SourceResult =
-  | { state: 'loading' | 'error' }
-  | { state: 'ready'; commands: readonly Command[] }
+  { state: 'loading' | 'error' } | { state: 'ready'; commands: readonly Command[] }
 
 const loading = { state: 'loading' } as const
 

@@ -18,8 +18,7 @@ export type NewPlanVersion = {
 }
 
 export type InsertPlanVersionResult =
-  | { ok: true; inserted: boolean }
-  | { ok: false; reason: 'conflict' }
+  { ok: true; inserted: boolean } | { ok: false; reason: 'conflict' }
 
 const VERSION_UIDX = new Set(['org_id', 'plan_key', 'version'])
 

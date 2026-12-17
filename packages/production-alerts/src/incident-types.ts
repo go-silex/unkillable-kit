@@ -88,10 +88,7 @@ export type KeyedEvidence = SignalEvidence & {
 }
 
 export type IncidentLimit =
-  | 'maxIncidents'
-  | 'maxIncidentsPerScope'
-  | 'maxRetainedIncidents'
-  | 'maxRetainedPerScope'
+  'maxIncidents' | 'maxIncidentsPerScope' | 'maxRetainedIncidents' | 'maxRetainedPerScope'
 
 /** Openings and reopenings refused in one scope during one step. */
 export type IncidentOverflow = {

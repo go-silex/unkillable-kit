@@ -35,14 +35,10 @@ export type MintGrantInput = {
 }
 
 export type MintDenyCode =
-  | 'ORG_ID_REQUIRED'
-  | 'MODULE_NOT_EFFECTIVE'
-  | 'MODULE_ACCESS_DENIED'
-  | 'GRANT_INVALID'
+  'ORG_ID_REQUIRED' | 'MODULE_NOT_EFFECTIVE' | 'MODULE_ACCESS_DENIED' | 'GRANT_INVALID'
 
 export type MintGrantResult =
-  | { ok: true; grant: CapabilityGrant }
-  | { ok: false; code: MintDenyCode; message: string }
+  { ok: true; grant: CapabilityGrant } | { ok: false; code: MintDenyCode; message: string }
 
 /**
  * Mint a grant from caller-resolved org module policy. Pure; fail-closed.

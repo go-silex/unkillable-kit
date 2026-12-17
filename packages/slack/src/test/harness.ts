@@ -49,8 +49,7 @@ export type Call = Readonly<{
 
 /** A Slack answer: a JSON body (status 200 unless set), or a thrown network failure. */
 export type Answer =
-  | Readonly<{ status?: number; body?: unknown; headers?: Record<string, string> }>
-  | 'network'
+  Readonly<{ status?: number; body?: unknown; headers?: Record<string, string> }> | 'network'
 
 /** A handler may hold its answer back (a pending promise) to pause the call mid-flight. */
 type Handler = (call: Call) => Answer | Promise<Answer>

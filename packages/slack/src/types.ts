@@ -46,8 +46,7 @@ export type SlackSessionActor = Readonly<{
 }>
 export type SlackAuthorizationPurpose = 'installation' | 'user_link'
 export type SlackCallback =
-  | Readonly<{ state: string; code: string }>
-  | Readonly<{ state: string; error: string }>
+  Readonly<{ state: string; code: string }> | Readonly<{ state: string; error: string }>
 export type SlackInstallationStatusReason =
   | 'auth_indeterminate'
   | 'revocation_requested'

@@ -41,8 +41,7 @@ const PROTOBUF_CONTENT_TYPE = 'application/x-protobuf'
 type Signal = 'logs' | 'metrics' | 'traces'
 type ExportResponse = OtlpLogsResponse | OtlpMetricsResponse | OtlpTracesResponse
 type IngestPayload =
-  | { protobuf: true; body: Uint8Array | null }
-  | { protobuf: false; body: unknown }
+  { protobuf: true; body: Uint8Array | null } | { protobuf: false; body: unknown }
 
 export interface CreateOtelIngestAppOptions<
   TEnv extends Record<string, unknown> = Record<string, unknown>,

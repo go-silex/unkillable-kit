@@ -15,5 +15,4 @@ export const deliveryOutcomeSchema = z.strictObject({
 
 export type DeliveryOutcome = Readonly<z.infer<typeof deliveryOutcomeSchema>>
 export type DeliveryAttemptResult =
-  | DeliveryOutcome
-  | Extract<ChannelResult, { status: 'retryable' }>
+  DeliveryOutcome | Extract<ChannelResult, { status: 'retryable' }>

@@ -3,10 +3,7 @@ import type { ReceiptBundle, TaskReceipt } from './receipts'
 import type { RunnerView } from './runner-view'
 
 export type InterpretStuckCode =
-  | 'CYCLE'
-  | 'UNKNOWN_TASK_EDGE'
-  | 'DAG_STUCK'
-  | 'WAITING_NOT_SUPPORTED'
+  'CYCLE' | 'UNKNOWN_TASK_EDGE' | 'DAG_STUCK' | 'WAITING_NOT_SUPPORTED'
 
 export type InterpretRollup = 'running' | 'succeeded' | 'failed'
 

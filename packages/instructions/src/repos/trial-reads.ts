@@ -14,8 +14,7 @@ export type ReadInstructionTrialInput = {
 }
 
 export type ReadInstructionTrialResult =
-  | { readonly ok: true; readonly trial: InstructionTrial }
-  | InstructionRefusal<'trial-not-found'>
+  { readonly ok: true; readonly trial: InstructionTrial } | InstructionRefusal<'trial-not-found'>
 
 export type ListInstructionTrialsInput = {
   readonly scope: InstructionScope

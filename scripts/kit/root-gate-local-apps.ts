@@ -11,8 +11,7 @@ const PATH_PROTOCOLS = ['file:', 'link:', 'portal:'] as const
 type AppIndex = { byName: Map<string, string>; appSet: Set<string> }
 
 export type ProductAppSelection =
-  | { kind: 'subset'; workspaces: string[] }
-  | { kind: 'all'; reason: string }
+  { kind: 'subset'; workspaces: string[] } | { kind: 'all'; reason: string }
 
 function appForPath(path: string, appSet: Set<string>): string | undefined {
   const parts = path.split('/')

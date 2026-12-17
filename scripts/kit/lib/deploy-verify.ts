@@ -31,8 +31,7 @@ type DeployVerifyConfig = {
 }
 
 export type ConfigResult =
-  | { ok: true; config: DeployVerifyConfig }
-  | { ok: false; errors: string[] }
+  { ok: true; config: DeployVerifyConfig } | { ok: false; errors: string[] }
 
 export type Observation =
   | { kind: 'tag'; tag: string | null }

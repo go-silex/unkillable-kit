@@ -18,8 +18,7 @@ export type SmtpSendInput = {
 }
 
 export type SmtpSendResult =
-  | { ok: true; transport: 'smtp' }
-  | { ok: false; transport: 'smtp'; error: string }
+  { ok: true; transport: 'smtp' } | { ok: false; transport: 'smtp'; error: string }
 
 export type SmtpSocket = {
   writable: WritableStream
