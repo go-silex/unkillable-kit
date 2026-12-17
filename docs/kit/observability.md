@@ -538,9 +538,11 @@ and `deployment.environment.name`:
   `cloudflare.worker.failures` that start at the window start, and gauges
   `cloudflare.worker.coverage` (observed fraction, 0–1) and `cloudflare.worker.wall_ms` (mean wall
   time). Other shapes are ignored. Points of several releases in one window are added; two
-  different values for the same metric, window and release make the window missing. Every
-  release with invocations must report its own `http_5xx` and `failures` points, and coverage
-  either per release or without a release; otherwise the window is `partial`.
+  different values for the same metric, window and release make the window missing, and so do
+  more errors than invocations for a release. Every release with invocations must report its own
+  `http_5xx` and `failures` points, and coverage either per release or without a release, and no
+  release may report errors without invocations; otherwise the window is `partial`. Incidents and
+  release comparisons use this same verdict, and a comparison uses complete windows only.
 
 A window without coverage or invocations, or with coverage `0`, is a coverage gap (`missing`),
 never zero traffic. Coverage `1` with `0` invocations is no traffic. Coverage below `1` or a
@@ -584,7 +586,9 @@ incidents per scope and at most 5 releases per incident. The book-wide limits de
 per-scope limits times the number of targets and may not be lower, so one Organization's
 incidents never take another's capacity. The configuration is refused when the retained book at
 the lateness horizon could exceed the state row budget, or when the lateness is not at least two
-windows longer than `ingestionDelayMinutes`. Omit `regression` to disable release comparison.
+windows longer than `ingestionDelayMinutes`. Lowering limits on an evaluator whose stored book
+no longer fits them fails every tick with that explanation until the limits are restored or a
+new `evaluator` name is used. Omit `regression` to disable release comparison.
 `application` and `environmentLabel` are display labels from this configuration: letters,
 digits, spaces and `.` `'` `(` `)` `-` only, so no Slack markup, mention or link can appear.
 Set `APPLICATION_ALERTS_SLACK_TOKEN` (secret) and `APPLICATION_ALERTS_SLACK_CHANNEL` (`C…` or

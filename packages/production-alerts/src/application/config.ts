@@ -126,12 +126,12 @@ function readTarget(value: unknown, index: number): ApplicationTarget {
 function readPolicy(value: unknown, targets: number): IncidentPolicy {
   const input = value === undefined ? {} : record(value)
   if (!input || Array.isArray(value)) throw new ConfigError('incidents must be an object')
-  const scoped = readIncidentPolicy({ ...POLICY_DEFAULTS, ...input })
+  const perScope = { ...POLICY_DEFAULTS, ...input }
+  // Invalid per-scope values make the defaults invalid too; the policy reader reports them.
   const policy = readIncidentPolicy({
-    maxIncidents: targets * scoped.maxIncidentsPerScope,
-    maxRetainedIncidents: targets * scoped.maxRetainedPerScope,
-    ...POLICY_DEFAULTS,
-    ...input,
+    maxIncidents: targets * Number(perScope.maxIncidentsPerScope),
+    maxRetainedIncidents: targets * Number(perScope.maxRetainedPerScope),
+    ...perScope,
   })
   if (policy.maxWindowMs !== WINDOW_MS)
     throw new ConfigError(`incidents.maxWindowMs must be ${WINDOW_MS}`)

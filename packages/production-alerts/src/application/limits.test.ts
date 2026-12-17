@@ -57,6 +57,25 @@ describe('scheduled application alerts: capacity and isolation', () => {
     ).toThrow(ConfigError)
   })
 
+  it('refuses a stored book that exceeds lowered limits instead of sharing slots', async () => {
+    const db = createDb()
+    const s = slack()
+    await points(db, ORG_A, at(1))
+    await burst(db, ORG_A, at(1))
+    await tick(db, at(1), s.fetch, { config: config({ incidents: { maxIncidentsPerScope: 3 } }) })
+    expect(s.texts[0]).toContain('🔴 Ouvert')
+    await points(db, ORG_A, at(2))
+    await expect(
+      tick(db, at(2), s.fetch, { config: config({ incidents: ONE_SLOT }) }),
+    ).rejects.toThrow(ConfigError)
+    expect(s.texts).toHaveLength(1)
+    expect(
+      readApplicationAlertsConfig(
+        config({ targets: [target(ORG_A, 'A', 'b')], incidents: { maxRetainedIncidents: 100 } }),
+      ).policy.maxIncidents,
+    ).toBe(10)
+  })
+
   it('warns again for a target removed and re-added, and frees its slots meanwhile', async () => {
     const db = createDb()
     const s = slack()
@@ -176,6 +195,28 @@ describe('scheduled application alerts: evidence', () => {
       await tick(db, at(index), s.fetch)
     }
     expect(s.texts.some((text) => text.includes('✅ Rétabli'))).toBe(false)
+  })
+
+  it('never recovers or compares on counters above invocations or borrowed from a release', async () => {
+    const db = createDb()
+    const s = slack()
+    const settings = config({ regression: {} })
+    await points(db, ORG_A, at(1), { http5xx: 10 })
+    for (let index = 2; index <= 12; index++)
+      await points(db, ORG_A, at(index), { invocations: 1000, release: '1.0.0' })
+    for (let index = 13; index <= 24; index++) {
+      // The candidate reports no errors of its own; the old release reports errors only.
+      await points(db, ORG_A, at(index), { invocations: 1000, release: '1.1.0' })
+      await metric(db, ORG_A, 'http_5xx', at(index), 100, '1.0.0', true)
+    }
+    for (let index = 25; index <= 32; index++)
+      await points(db, ORG_A, at(index), { invocations: 100, failures: 101 })
+    await tick(db, at(1), s.fetch, { config: settings })
+    for (let index = 2; index <= 32; index++)
+      await tick(db, at(index), s.fetch, { config: settings })
+    expect(s.texts.filter((text) => text.includes('📉'))).toEqual([])
+    // Recovered once on the valid windows; the contradictory ones never count as evidence.
+    expect(s.texts.filter((text) => text.includes('✅ Rétabli'))).toHaveLength(1)
   })
 
   it('keeps comparing a release after an early clean window', async () => {

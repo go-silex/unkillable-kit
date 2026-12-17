@@ -1,5 +1,6 @@
-import { requiredEnv } from '../config'
+import { ConfigError, requiredEnv } from '../config'
 import { type IncidentScope, iso, scopeKey } from '../incident-groups'
+import type { Incident, IncidentBook } from '../incident-types'
 import type { SlackDestination } from '../slack'
 import { type ApplicationAlertsConfig, readApplicationAlertsConfig, WINDOW_MS } from './config'
 import { evaluateWindows, planTargets, scopeOf } from './plan'
@@ -78,13 +79,7 @@ export async function runApplicationAlerts(
       ),
     ),
   )
-  // A removed target is no longer measured: its incidents could never recover and would keep
-  // their slots, so they leave the book with it.
-  const configured = new Set(config.targets.map(scopeKey))
-  const book = {
-    ...state.book,
-    incidents: state.book.incidents.filter((incident) => configured.has(scopeKey(incident.scope))),
-  }
+  const book = admitBook(config, state.book)
   const evaluation = evaluateWindows(config, telemetry, book, { from, to: closedEnd, now })
   result.windows = evaluation.windows
   result.skippedWindows += evaluation.stale
@@ -142,6 +137,34 @@ export async function runApplicationAlerts(
   if (committed.stranded)
     result.errors.push(`${committed.stranded} earlier deliveries are ambiguous`)
   return result
+}
+
+/**
+ * The stored book under the current configuration. A removed target is no longer measured: its
+ * incidents could never recover and would keep their slots, so they leave the book with it. The
+ * rest must fit the current limits, per scope and in total; otherwise lowered limits would let one
+ * scope keep another's capacity and the book outgrow its row. Nothing is truncated: the tick fails.
+ */
+function admitBook(config: ApplicationAlertsConfig, stored: IncidentBook): IncidentBook {
+  const configured = new Set(config.targets.map(scopeKey))
+  const incidents = stored.incidents.filter((incident) => configured.has(scopeKey(incident.scope)))
+  const { policy } = config
+  const open = incidents.filter((incident) => incident.status === 'open')
+  const perScope = (list: readonly Incident[], key: string) =>
+    list.filter((incident) => scopeKey(incident.scope) === key).length
+  const fits =
+    open.length <= policy.maxIncidents &&
+    incidents.length <= policy.maxRetainedIncidents &&
+    [...configured].every(
+      (key) =>
+        perScope(open, key) <= policy.maxIncidentsPerScope &&
+        perScope(incidents, key) <= policy.maxRetainedPerScope,
+    )
+  if (!fits)
+    throw new ConfigError(
+      'The stored incident book exceeds the configured incident limits: restore the previous limits or use a new evaluator name',
+    )
+  return { ...stored, incidents }
 }
 
 /**

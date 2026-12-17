@@ -66,7 +66,7 @@ type EventRow = {
 }
 
 /** One accepted metric point; `release` is the resource `service.version`, if it is a token. */
-export type Point = { key: MetricKey; end: number; value: number; release: string | null }
+type Point = { key: MetricKey; end: number; value: number; release: string | null }
 
 export type TargetTelemetry = {
   points: Point[]
