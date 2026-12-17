@@ -136,8 +136,8 @@ describe('request tracing round trip', () => {
     await browser.flush()
 
     // Only the approved origin received trace context.
-    const upstream = outbound.find((call) => call.url.startsWith(UPSTREAM))!
-    const other = outbound.find((call) => call.url.startsWith(OTHER))!
+    const upstream = outbound.find((call) => new URL(call.url).origin === UPSTREAM)!
+    const other = outbound.find((call) => new URL(call.url).origin === OTHER)!
     expect(other.headers.get('traceparent')).toBeNull()
     const [, traceId, outboundSpanId, flag] = SERVER_TRACE_RE.exec(
       upstream.headers.get('traceparent') ?? '',

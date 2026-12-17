@@ -81,4 +81,7 @@ downstream work starts its own trace, and the browser records no span for them; 
 `@kit/api-client` calls and `trace.fetch` calls are traced; with tracing on, an
 `example-web` API call that is redirected fails instead of being followed; a client attribute
 named `trace_id` on a record without OTLP trace context is matched by the lookup like the
-server-written link.
+server-written link; with a receiver `maxAttributesBytes` of a few hundred bytes (default
+16 KiB), a traced exception keeps its trace link first and can lose
+`deployment.environment.name`, which scheduled application alerts filter on
+(go-silex/unkillable-kit#853).
