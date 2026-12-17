@@ -46,10 +46,9 @@ export interface DiagnosisEvidence {
   releaseOccurrences: number
   releaseFirstObservedAt: string
   releaseLastObservedAt: string
-  groupOccurrences: number
+  /** Constant for one fingerprint: it covers the runtime and the error type. */
   errorTypes: string[]
   runtimes: Runtime[]
-  truncated: boolean
   /** Allowlisted locations from which the group fingerprint recomputes. */
   candidates: SourceCandidate[]
 }
@@ -126,7 +125,7 @@ export async function collectEvidence(
 ): Promise<DiagnosisEvidence | undefined> {
   const valid = readGroup(group)
   if (!valid) return undefined
-  const { scope, count, errorTypes, runtimes, releases, truncated } = valid
+  const { scope, count, errorTypes, runtimes, releases } = valid
   const seen = readRelease(releases, release ?? releases[releases.length - 1]?.release, count)
   if (!seen) return undefined
   const allowed = sources.get(sourcesKey(scope, seen.release))?.candidates ?? []
@@ -143,10 +142,8 @@ export async function collectEvidence(
     releaseOccurrences: seen.count,
     releaseFirstObservedAt: seen.firstObservedAt,
     releaseLastObservedAt: seen.lastObservedAt,
-    groupOccurrences: count,
     errorTypes: [...new Set(errorTypes)].sort(),
     runtimes: [...new Set(runtimes)].sort(),
-    truncated,
     candidates,
   }
 }

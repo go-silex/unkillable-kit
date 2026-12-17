@@ -29,6 +29,8 @@ export {
   type Diagnosis,
   type DiagnosisConfidence,
   MAX_DIAGNOSIS_TEXT_CHARS,
+  VERIFICATION_CHECKS,
+  type VerificationCheck,
 } from './diagnose-answer'
 export {
   type DiagnosableGroup,

@@ -47,7 +47,7 @@ function chat(content: string, tokens = 120): Response {
 const VALID = {
   hypothesis: 'The auth handler meets an undefined value introduced in this release.',
   confidence: 'medium',
-  verification: 'Compare TypeError counts at api.auth before and after the release change.',
+  check: 'inspect-location',
   location: 'api.auth',
 }
 
@@ -148,7 +148,10 @@ describe('createIncidentDiagnoser', () => {
       diagnosis: {
         hypothesis: VALID.hypothesis,
         confidence: 'medium',
-        verification: VALID.verification,
+        verification: {
+          check: 'inspect-location',
+          step: 'Review the code identified by api.auth (server) in v1.4.2 for a path that can raise TypeError.',
+        },
         location: { location: 'api.auth', runtime: 'server' },
       },
       tokens: 120,
@@ -171,10 +174,8 @@ describe('createIncidentDiagnoser', () => {
       releaseOccurrences: 3,
       releaseFirstObservedAt: START,
       releaseLastObservedAt: '2026-01-01T00:02:00.000Z',
-      groupOccurrences: 3,
       errorTypes: ['TypeError'],
       runtimes: ['server'],
-      truncated: false,
       candidates: [{ location: 'api.auth', runtime: 'server' }],
     })
     expect(prompt).not.toContain('org-a')
@@ -219,7 +220,7 @@ describe('createIncidentDiagnoser', () => {
     })
     expect(delivered).toEqual([opened!.id])
     await vi.waitFor(() => expect(binding.calls).toHaveLength(1))
-    reply(chat(JSON.stringify({ ...VALID, location: null })))
+    reply(chat(JSON.stringify({ ...VALID, check: 'compare-releases', location: null })))
     expect(await pending).toMatchObject({ status: 'diagnosed', diagnosis: { location: null } })
   })
 
@@ -277,21 +278,49 @@ describe('createIncidentDiagnoser', () => {
   })
 
   it.each([
+    [
+      'compare-releases',
+      "Compare this incident's TypeError occurrences in example-api v1.4.2 with the release deployed before it.",
+    ],
+    [
+      'correlate-rollout',
+      'Check whether the first occurrence at 2026-01-01T00:00:00.000Z follows the rollout of example-api v1.4.2 to production.',
+    ],
+    [
+      'reproduce-error-type',
+      'Reproduce a TypeError on the server runtime of example-api v1.4.2 outside production.',
+    ],
+  ])('words the %s check itself from evidence tokens', async (check, step) => {
+    const hypothesis = 'A change in v1.4.2 near api.auth raises TypeError on 1.5 percent of calls.'
+    const binding = localBinding(() => chat(JSON.stringify({ ...VALID, hypothesis, check })))
+    const outcome = await createIncidentDiagnoser(options(binding)).diagnose(await realGroup())
+    expect(outcome).toMatchObject({
+      status: 'diagnosed',
+      diagnosis: { hypothesis, verification: { check, step } },
+    })
+  })
+
+  it.each([
     ['prose around the object', `Sure: ${JSON.stringify(VALID)}`],
     ['a fenced block', `\`\`\`json\n${JSON.stringify(VALID)}\n\`\`\``],
     ['an extra field', JSON.stringify({ ...VALID, action: 'rollback' })],
-    ['a missing field', JSON.stringify({ ...VALID, verification: undefined })],
+    ['a missing field', JSON.stringify({ ...VALID, check: undefined })],
+    ['free verification text', JSON.stringify({ ...VALID, verification: 'Run git status' })],
+    ['an unknown check', JSON.stringify({ ...VALID, check: 'rollback-release' })],
     ['an unknown confidence', JSON.stringify({ ...VALID, confidence: 'certain' })],
     ['an invented location', JSON.stringify({ ...VALID, location: 'api.billing' })],
     [
       'an allowlisted but unconfirmed location',
       JSON.stringify({ ...VALID, location: 'api.tasks' }),
     ],
+    ['a location check without a location', JSON.stringify({ ...VALID, location: null })],
     ['a path', JSON.stringify({ ...VALID, hypothesis: 'Check src/auth.ts near the guard.' })],
-    ['a link', JSON.stringify({ ...VALID, verification: 'Open https://example.test docs' })],
-    ['a www link', JSON.stringify({ ...VALID, verification: 'See www.example.test for it' })],
-    ['a command', JSON.stringify({ ...VALID, verification: 'Run `wrangler rollback` now' })],
-    ['a shell expansion', JSON.stringify({ ...VALID, verification: 'Run $(rollback) now' })],
+    ['a file name', JSON.stringify({ ...VALID, hypothesis: 'The guard in auth.ts throws.' })],
+    ['a link', JSON.stringify({ ...VALID, hypothesis: 'See https://example.test docs' })],
+    ['a slashless link', JSON.stringify({ ...VALID, hypothesis: 'See https:example.test now' })],
+    ['a bare host', JSON.stringify({ ...VALID, hypothesis: 'The call to example.test fails.' })],
+    ['a command', JSON.stringify({ ...VALID, hypothesis: 'Run `wrangler rollback` now' })],
+    ['a shell expansion', JSON.stringify({ ...VALID, hypothesis: 'Run $(rollback) now' })],
     ['too long a text', JSON.stringify({ ...VALID, hypothesis: 'a'.repeat(281) })],
     ['an array', JSON.stringify([VALID])],
   ])('rejects malformed output: %s', async (_name, text) => {
@@ -303,7 +332,9 @@ describe('createIncidentDiagnoser', () => {
 
 describe('evidence scope', () => {
   async function promptFor(group: DiagnosableGroup, release?: string) {
-    const binding = localBinding(() => chat(JSON.stringify({ ...VALID, location: null })))
+    const binding = localBinding(() =>
+      chat(JSON.stringify({ ...VALID, check: 'correlate-rollout', location: null })),
+    )
     const outcome = await createIncidentDiagnoser(options(binding)).diagnose(group, { release })
     return { outcome, prompt: binding.calls[0]?.inputs.messages[0]?.content }
   }
@@ -357,6 +388,9 @@ describe('evidence scope', () => {
     }
     const { prompt } = await promptFor(twoReleases)
     expect(prompt).toContain('"release":"v1.5.0"')
+    // Only the selected release's counts: no group total from which another release follows.
+    expect(prompt).toContain('"releaseOccurrences":1,')
+    expect(prompt).not.toMatch(/"(groupOccurrences|truncated|count)"|:4[,}]/)
     expect(prompt).toContain('"candidates":[]')
     expect((await promptFor(twoReleases, RELEASE)).prompt).toContain('"location":"api.auth"')
   })

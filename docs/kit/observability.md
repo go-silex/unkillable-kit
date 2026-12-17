@@ -511,8 +511,8 @@ if (fingerprint && exceptions) {
   `no-evidence` without a call.
 - **Evidence:** one Organization, service, environment and release (the newest kept release by
   default, or `{ release }`). The prompt carries the service, environment, release, counts,
-  first and last observation, error types, runtimes and truncation flag. It never carries the
-  Organization id, the fingerprint, a message, a stack, source code, a path, user data or
+  first and last observation of that release only, the error type and the runtime (both fixed
+  by the fingerprint). It never carries group-wide totals, the Organization id, the fingerprint, a message, a stack, source code, a path, user data or
   free-form telemetry, and the caller cannot add instructions.
 - **Locations:** `sources` is the server-owned allowlist of `kit.location` identifiers per
   Organization, service, environment and release. A candidate is offered only when the group
@@ -527,14 +527,20 @@ if (fingerprint && exceptions) {
   a refused reservation returns `budget-refused` (`local`) without a call. A failed call keeps
   its reservation charged. The connector never retries.
 - **Output:** one JSON object with `hypothesis`, `confidence` (`low`, `medium`, `high`),
-  `verification` and `location`. Texts are plain, at most 280 characters, without slashes,
-  backslashes, backticks, markup, braces, pipes or `$`, so no path, URL, command or template
-  passes. Anything else, or reported tokens above the reservation, returns `rejected`. A valid
-  answer returns `diagnosed` with `advisory: true`; nothing is executed, fetched or applied.
+  `check` and `location`. The hypothesis is one plain sentence of at most 280 characters,
+  without slashes, backslashes, backticks, markup, braces, pipes, `$` or a `scheme:` prefix,
+  and every dotted token in it must be an evidence value or a number, so no path, file name,
+  host, link or command template passes. `check` is one of `compare-releases`,
+  `correlate-rollout`, `inspect-location` (only with a location) and `reproduce-error-type`;
+  the server writes the verification step itself from evidence tokens. Anything else, or
+  reported tokens above the reservation, returns `rejected`. A valid answer returns
+  `diagnosed` with `advisory: true`; nothing is executed, fetched or applied.
 - **Failures:** HTTP 429 returns `budget-refused` (`gateway`); other connector failures return
   `unavailable` with the `InferError` code. `diagnose` never rejects and logs nothing.
 
 Known limits: bounds are per diagnoser, not global; the gateway route owns the global budget.
+The token reservation relies on the route honouring `max_tokens`: a route that ignores it can
+overspend one call, which is charged, rejected, and refuses later calls.
 A hypothesis is a starting point to verify, not a finding. Renderers must show texts as plain
 text and must not linkify them.
 
