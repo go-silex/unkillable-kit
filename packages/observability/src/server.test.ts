@@ -166,6 +166,11 @@ describe('createExceptionReporter capture', () => {
       '"text"',
       JSON.stringify({ partialSuccess: 'x' }),
       JSON.stringify({ partialSuccess: { rejectedLogRecords: 'many' } }),
+      '[]',
+      JSON.stringify({ partialSuccess: [] }),
+      JSON.stringify({ partialSuccess: { rejectedLogRecords: false } }),
+      JSON.stringify({ partialSuccess: { rejectedLogRecords: -1 } }),
+      JSON.stringify({ partialSuccess: { errorMessage: 7 } }),
       `{"pad":"${'x'.repeat(20_000)}"}`,
       broken,
     ]) {

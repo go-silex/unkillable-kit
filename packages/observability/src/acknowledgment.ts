@@ -1,11 +1,28 @@
+import * as z from 'zod'
 import { readBoundedText } from './intake'
 
 const EXPORT_RESPONSE_MAX_BYTES = 16_384
 
 /**
+ * OTLP/HTTP JSON `ExportLogsServiceResponse`. Unknown fields are tolerated for forward
+ * compatibility; int64 counts may be numbers or decimal strings, and an omitted count is 0.
+ */
+const exportResponseSchema = z.object({
+  partialSuccess: z
+    .object({
+      rejectedLogRecords: z
+        .union([z.number().int().nonnegative(), z.string().regex(/^\d+$/).transform(Number)])
+        .optional(),
+      errorMessage: z.string().optional(),
+    })
+    .nullish(),
+})
+
+/**
  * Classify one OTLP export response. Delivered (`null`) only on a confirmed acknowledgment: a 2xx
- * whose body is empty, or is read in full under the cap as a JSON object reporting no rejected
- * record. Anything else is a drop: a stalled, truncated or unreadable body included.
+ * whose body is empty, or is read in full under the cap and matches the OTLP response schema
+ * with no rejected record. Anything else is a drop: stalled, truncated, unreadable or
+ * malformed bodies included.
  */
 export async function acknowledgment(
   response: Response,
@@ -22,17 +39,12 @@ export async function acknowledgment(
   }
   if (text === null) return 'export_failed'
   if (text.trim() === '') return null
-  let body: unknown
+  let parsed: ReturnType<typeof exportResponseSchema.safeParse>
   try {
-    body = JSON.parse(text)
+    parsed = exportResponseSchema.safeParse(JSON.parse(text))
   } catch {
     return 'export_failed'
   }
-  if (body === null || typeof body !== 'object') return 'export_failed'
-  const partial = (body as { partialSuccess?: unknown }).partialSuccess
-  if (partial === undefined || partial === null) return null
-  if (typeof partial !== 'object') return 'export_failed'
-  const rejected = Number((partial as { rejectedLogRecords?: unknown }).rejectedLogRecords ?? 0)
-  if (!Number.isFinite(rejected)) return 'export_failed'
-  return rejected > 0 ? 'export_rejected' : null
+  if (!parsed.success) return 'export_failed'
+  return (parsed.data.partialSuccess?.rejectedLogRecords ?? 0) > 0 ? 'export_rejected' : null
 }
