@@ -107,7 +107,7 @@ describe('request tracing round trip', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {})
 
     const browser = createBrowserTracer({
-      propagateTo: ['http://api.example.test'],
+      propagateTo: ['https://api.example.test'],
       send: async (body) =>
         (
           await api.request(
@@ -125,7 +125,7 @@ describe('request tracing round trip', () => {
 
     // The Kit API client is the instrumented browser call site; its results are unchanged.
     const { apiFetch } = createApiClient({
-      baseUrl: 'http://api.example.test',
+      baseUrl: 'https://api.example.test',
       fetch: (async (input, init) => app.request(String(input), init, configured)) as typeof fetch,
       trace: browser,
     })

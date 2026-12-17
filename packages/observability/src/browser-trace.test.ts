@@ -27,12 +27,14 @@ function harness(
   let clock = 1000
   const batches: string[] = []
   const signals: AbortSignal[] = []
-  const send = vi.fn(async (body: string, signal: AbortSignal) => {
-    batches.push(body)
-    signals.push(signal)
-    const status = options.sendStatus ?? 204
-    return typeof status === 'function' ? status() : status
-  })
+  const send = vi.fn(
+    async (body: string, signal: AbortSignal, _context: { unloading: boolean }) => {
+      batches.push(body)
+      signals.push(signal)
+      const status = options.sendStatus ?? 204
+      return typeof status === 'function' ? status() : status
+    },
+  )
   const listeners = new Map<string, () => void>()
   const target = {
     addEventListener: vi.fn((type: string, listener: () => void) => listeners.set(type, listener)),
@@ -271,14 +273,31 @@ describe('createBrowserTracer relay control', () => {
     expect(started).toEqual([true, true, false, false])
   })
 
-  it('sends queued spans on pagehide', async () => {
+  it('sends queued spans on pagehide, marked as unloading only there', async () => {
     const { call, listeners, send, tracer } = harness()
     call()
-    expect(send).not.toHaveBeenCalled()
-    listeners.get('pagehide')!()
-    expect(send).toHaveBeenCalledTimes(1)
     await tracer.flush()
+    expect(send.mock.calls[0]![2]).toEqual({ unloading: false })
+    call()
     expect(send).toHaveBeenCalledTimes(1)
+    listeners.get('pagehide')!()
+    expect(send).toHaveBeenCalledTimes(2)
+    expect(send.mock.calls[1]![2]).toEqual({ unloading: true })
+    await tracer.flush()
+    expect(send).toHaveBeenCalledTimes(2)
+  })
+
+  it('ignores non-HTTPS propagation origins, so an upgraded request never carries trace context', () => {
+    const tracer = createBrowserTracer({
+      send: async () => 204,
+      propagateTo: ['http://api.example.test', 'https://api.example.test/path', API],
+      target: new EventTarget(),
+    })
+    const start = (url: string) =>
+      tracer.start({ url, method: 'GET', redirect: 'error', mode: undefined })
+    expect(start('http://api.example.test/x')).toBeNull()
+    expect(start(`${API}/x`)).not.toBeNull()
+    tracer.teardown()
   })
 
   it('teardown drops the queue, removes the listener and starts nothing afterwards', async () => {

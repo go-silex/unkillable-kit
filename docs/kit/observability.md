@@ -88,12 +88,15 @@ calls. Other `fetch` calls are not traced and get no trace context.
   tracer's is set only for an origin in `propagateTo`. An invalid URL, header or option rejects
   and the span records the error. Use plain `fetch` for any other request; it is not traced.
   With the `trace` option, `@kit/api-client` removes any caller `traceparent` from every call,
-  resolves a relative URL once against `document.baseURI` and sends that absolute URL, sends
-  calls without an explicit `redirect` (outside `no-cors`) as `redirect: 'error'`, and sets the
-  browser tracer's `traceparent` only when its `start` accepts that URL: an absolute URL on an
-  approved origin, redirect `manual` or `error`, outside `no-cors`, and not paused, capped or
-  torn down. A tracer that throws never changes the call. No `tracestate` or baggage is read or
-  written.
+  parses the URL once against `document.baseURI` and sends that serialized URL, sends calls
+  without an explicit `redirect` (outside `no-cors`) as `redirect: 'error'`, and sets the
+  browser tracer's `traceparent` only when its `start` accepts that URL: an HTTPS URL on an
+  approved HTTPS origin, redirect `manual` or `error`, outside `no-cors`, and not paused, capped
+  or torn down. The browser tracer ignores non-HTTPS `propagateTo` entries, so a browser upgrade
+  of an `http` request never carries trace context; an `http` API, such as local development,
+  is not traced. A tracer that throws, or returns an unusable header value, never changes the
+  call: it is sent untraced. The relay uses `keepalive` only for the flush on page hide. No
+  `tracestate` or baggage is read or written.
 - **Spans hold no content.** Fixed names, kind, status, times, HTTP method and status code, and
   `db.system.name`. Never a URL, route, query, SQL text, header, payload or error message.
   Browser spans reach the API relay as `{ traceId, spanId, method, status, durationMs, ageMs }`;

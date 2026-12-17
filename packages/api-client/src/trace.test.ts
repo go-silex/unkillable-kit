@@ -50,6 +50,36 @@ describe('createApiClient trace option', () => {
     expect(new Headers(sent().headers).has('traceparent')).toBe(false)
   })
 
+  it('checks and sends the document-resolved URL for same-scheme references without authority', async () => {
+    vi.stubGlobal('document', { baseURI: 'https://app.example.test/app/' })
+    for (const [input, resolved] of [
+      ['https:api.example.test/items', 'https://app.example.test/app/api.example.test/items'],
+      ['https:/api.example.test/items', 'https://app.example.test/api.example.test/items'],
+    ] as const) {
+      const { apiFetch, start, sentUrl } = client(null, undefined, { baseUrl: '' })
+      await apiFetch(input)
+      expect(start.mock.calls[0]![0].url).toBe(resolved)
+      expect(sentUrl()).toBe(resolved)
+    }
+  })
+
+  it('sends the call untraced when the span traceparent cannot be read or set', async () => {
+    const throwing = {
+      end: vi.fn(),
+      get traceparent(): string {
+        throw new Error('tracer')
+      },
+    }
+    for (const span of [throwing, { traceparent: 'bad\nvalue', end: vi.fn() }]) {
+      const { apiFetch, sent } = client(span)
+      await expect(apiFetch('/items', { headers: { traceparent: CALLER } })).resolves.toEqual({
+        ok: true,
+      })
+      expect(new Headers(sent().headers).has('traceparent')).toBe(false)
+      expect(span.end).not.toHaveBeenCalled()
+    }
+  })
+
   it('leaves the redirect mode of a no-cors call unset', async () => {
     const { apiFetch, start, sent } = client(null)
     await apiFetch('/items', { mode: 'no-cors', method: 'POST' })

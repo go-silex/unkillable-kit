@@ -43,9 +43,10 @@ export interface BrowserTracerOptions {
    * Posts one JSON batch to the App's span relay and resolves with the HTTP status. It must not
    * be traced and should abort on `signal`. A rejection counts as a failed delivery.
    */
-  send: (body: string, signal: AbortSignal) => Promise<number>
+  send: (body: string, signal: AbortSignal, context: { unloading: boolean }) => Promise<number>
   /**
-   * Origins that receive `traceparent`, e.g. the API origin. Only a request to an absolute URL
+   * HTTPS origins that receive `traceparent`, e.g. the API origin; other entries are ignored, so
+   * a browser upgrade of an `http` URL can never carry it elsewhere. Only a request to an absolute URL
    * whose redirect mode is `manual` or `error`, outside `no-cors`, is traced, so the browser
    * can never follow a redirect with the header. `start` returns null for any other request
    * (relative URLs included: the caller resolves and sends the URL it passes) and while
@@ -79,6 +80,23 @@ interface QueuedSpan extends Omit<BrowserSpan, 'ageMs'> {
   endedAt: number
 }
 
+function parse(url: string): URL | null {
+  try {
+    return new URL(url)
+  } catch {
+    return null
+  }
+}
+
+function isHttpsUrl(url: string): boolean {
+  return parse(url)?.protocol === 'https:'
+}
+
+function isHttpsOrigin(origin: string): boolean {
+  const url = parse(origin)
+  return url?.protocol === 'https:' && url.origin === origin
+}
+
 export function createBrowserTracer(options: BrowserTracerOptions): BrowserTracer {
   const now = options.now ?? (() => performance.now())
   const target = options.target ?? (globalThis as unknown as EventTarget)
@@ -86,7 +104,7 @@ export function createBrowserTracer(options: BrowserTracerOptions): BrowserTrace
   const maxPerPage = options.maxSpansPerPage ?? 50
   const pauseMs = options.pauseMs ?? 60_000
   const sendTimeoutMs = options.sendTimeoutMs ?? 10_000
-  const origins = new Set(options.propagateTo)
+  const origins = new Set(options.propagateTo.filter(isHttpsOrigin))
 
   let queue: QueuedSpan[] = []
   let recorded = 0
@@ -99,7 +117,7 @@ export function createBrowserTracer(options: BrowserTracerOptions): BrowserTrace
     return state === 'active' && now() >= pausedUntil && recorded < maxPerPage
   }
 
-  async function sendWithDeadline(body: string): Promise<number> {
+  async function sendWithDeadline(body: string, unloading: boolean): Promise<number> {
     const controller = new AbortController()
     let timer: ReturnType<typeof setTimeout> | undefined
     const deadline = new Promise<number>((resolve) => {
@@ -108,7 +126,7 @@ export function createBrowserTracer(options: BrowserTracerOptions): BrowserTrace
         resolve(0)
       }, sendTimeoutMs)
     })
-    const sending = options.send(body, controller.signal)
+    const sending = options.send(body, controller.signal, { unloading })
     sending.catch(() => undefined)
     try {
       return await Promise.race([sending, deadline])
@@ -127,7 +145,7 @@ export function createBrowserTracer(options: BrowserTracerOptions): BrowserTrace
     }, flushDelayMs)
   }
 
-  async function sendBatch(batch: QueuedSpan[]): Promise<void> {
+  async function sendBatch(batch: QueuedSpan[], unloading = false): Promise<void> {
     const t = now()
     const spans: BrowserSpan[] = []
     for (const { endedAt, ...span } of batch) {
@@ -137,7 +155,7 @@ export function createBrowserTracer(options: BrowserTracerOptions): BrowserTrace
     if (spans.length === 0) return
     let status = 0
     try {
-      status = await sendWithDeadline(JSON.stringify({ spans }))
+      status = await sendWithDeadline(JSON.stringify({ spans }), unloading)
     } catch {
       // A failed delivery drops this batch.
     }
@@ -171,7 +189,7 @@ export function createBrowserTracer(options: BrowserTracerOptions): BrowserTrace
       clearTimeout(timer)
       timer = undefined
       while (queue.length > 0 && state === 'active') {
-        void sendBatch(queue.splice(0, BROWSER_SPANS_MAX))
+        void sendBatch(queue.splice(0, BROWSER_SPANS_MAX), true)
       }
     } catch {
       // Tracing must never become a source of errors.
@@ -185,7 +203,7 @@ export function createBrowserTracer(options: BrowserTracerOptions): BrowserTrace
       // request keeps only safelisted headers: nothing to correlate.
       const following = redirect !== 'manual' && redirect !== 'error'
       if (!recording() || following || mode === 'no-cors') return null
-      if (!isApprovedDestination(url, origins)) return null
+      if (!(isHttpsUrl(url) && isApprovedDestination(url, origins))) return null
       const traceId = newTraceId()
       const spanId = newSpanId()
       const spanMethod = httpMethod(method)

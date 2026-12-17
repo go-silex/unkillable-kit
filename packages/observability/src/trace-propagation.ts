@@ -19,5 +19,9 @@ export function approvedOrigins(origins: readonly string[]): ReadonlySet<string>
 
 /** Whether the absolute `url` belongs to an approved origin; a relative URL never does. */
 export function isApprovedDestination(url: string, origins: ReadonlySet<string>): boolean {
-  return URL.canParse(url) && origins.has(new URL(url).origin)
+  try {
+    return origins.has(new URL(url).origin)
+  } catch {
+    return false
+  }
 }

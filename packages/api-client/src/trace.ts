@@ -24,17 +24,31 @@ export type ApiRequestTracer = {
 
 const TRACEPARENT = 'traceparent'
 
-/** `url` as `fetch` resolves it: absolute as given, else against the current document base. */
+/**
+ * `url` parsed as `fetch` parses it, against the current document base, serialized: the client
+ * sends exactly this string, so the URL checked is the URL sent.
+ */
 function resolveUrl(url: string): string | null {
-  if (URL.canParse(url)) return url
   const base = (globalThis as { document?: { baseURI?: string } }).document?.baseURI
-  return URL.canParse(url, base) ? new URL(url, base).href : null
+  try {
+    return new URL(url, base).href
+  } catch {
+    return null
+  }
 }
 
-function startSafely(tracer: ApiRequestTracer, request: ApiTracedRequest): ApiRequestSpan | null {
+/** Every tracer touchpoint, including the header value, fails closed: the call goes untraced. */
+function startSafely(
+  tracer: ApiRequestTracer,
+  request: ApiTracedRequest,
+  headers: Headers,
+): ApiRequestSpan | null {
   try {
-    return tracer.start(request)
+    const span = tracer.start(request)
+    if (span) headers.set(TRACEPARENT, span.traceparent)
+    return span
   } catch {
+    headers.delete(TRACEPARENT)
     return null
   }
 }
@@ -64,12 +78,15 @@ export function startSpan(
   const absolute = resolveUrl(url)
   if (absolute === null) return { url, span: null }
   if (request.mode !== 'no-cors') request.redirect ??= 'error'
-  const span = startSafely(tracer, {
-    url: absolute,
-    method: request.method ?? 'GET',
-    redirect: request.redirect ?? 'follow',
-    mode: request.mode,
-  })
-  if (span) headers.set(TRACEPARENT, span.traceparent)
+  const span = startSafely(
+    tracer,
+    {
+      url: absolute,
+      method: request.method ?? 'GET',
+      redirect: request.redirect ?? 'follow',
+      mode: request.mode,
+    },
+    headers,
+  )
   return { url: absolute, span }
 }
