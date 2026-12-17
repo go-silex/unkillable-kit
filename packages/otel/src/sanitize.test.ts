@@ -240,4 +240,22 @@ describe('bounded attributes JSON', () => {
       }
     }
   })
+
+  it('keeps first members ahead of reserved ones, which never displace them, within any cap', () => {
+    const first = ['env', 'fp', 'absent']
+    const reserved = toAttributeFragments({ trace_id: 't'.repeat(32), span_id: 's'.repeat(16) })
+    const resource = toAttributeFragments({ env: 'é'.repeat(9), z: 1 })
+    const record = toAttributeFragments({ fp: 'f'.repeat(32), a: 1, b: 'x'.repeat(40) })
+    const bytes = (json: string) => new TextEncoder().encode(json).byteLength
+    const firstKept = (json: string) => first.filter((key) => key in JSON.parse(json))
+    for (let cap = 2; cap <= 260; cap += 1) {
+      const json = composeAttributesJson([resource, record], cap, reserved, first)
+      expect(bytes(json)).toBeLessThanOrEqual(cap)
+      const withoutReserved = composeAttributesJson([resource, record], cap, [], first)
+      expect(firstKept(json)).toEqual(firstKept(withoutReserved))
+      if (bytes('{"env":"ééééééééé"}') <= cap) expect(JSON.parse(json).env).toBe('é'.repeat(9))
+    }
+    const tight = toAttributeFragments({ a: 1, env: 'prod', b: 2, c: 3 }, 20, first)
+    expect(tight.map((fragment) => fragment.key)).toEqual(['env', 'a'])
+  })
 })

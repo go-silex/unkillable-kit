@@ -28,13 +28,27 @@ function utf8ByteLength(text: string): number {
   return bytes
 }
 
+/** Removes the members named in `keys` from `members` and returns them in `keys` order. */
+function takeKeys(members: Map<string, AttributeFragment>, keys: readonly string[]) {
+  const taken: AttributeFragment[] = []
+  for (const key of keys) {
+    const fragment = members.get(key)
+    if (!fragment) continue
+    taken.push(fragment)
+    members.delete(key)
+  }
+  return taken
+}
+
 /**
- * Serialize each attribute once. With a budget, keep the smallest members that fit so a shared
- * group (resource attributes) costs at most `budgetBytes` in every row that repeats it.
+ * Serialize each attribute once. With a budget, keep the `keepFirst` members that fit, in order,
+ * then the smallest others that fit, so a shared group (resource attributes) costs at most
+ * `budgetBytes` in every row that repeats it.
  */
 export function toAttributeFragments(
   attrs: Record<string, unknown>,
   budgetBytes = Number.POSITIVE_INFINITY,
+  keepFirst: readonly string[] = [],
 ): AttributeFragment[] {
   const fragments: AttributeFragment[] = []
   let total = 0
@@ -45,10 +59,15 @@ export function toAttributeFragments(
     total += bytes + 1
   }
   if (total <= budgetBytes) return fragments
-  fragments.sort((a, b) => a.bytes - b.bytes)
+  const others = new Map(fragments.map((fragment) => [fragment.key, fragment]))
   const kept: AttributeFragment[] = []
   let size = 0
-  for (const fragment of fragments) {
+  for (const fragment of takeKeys(others, keepFirst)) {
+    if (size + fragment.bytes + 1 > budgetBytes) continue
+    kept.push(fragment)
+    size += fragment.bytes + 1
+  }
+  for (const fragment of [...others.values()].sort((a, b) => a.bytes - b.bytes)) {
     if (size + fragment.bytes + 1 > budgetBytes) break
     kept.push(fragment)
     size += fragment.bytes + 1
@@ -59,13 +78,16 @@ export function toAttributeFragments(
 /**
  * Join fragment groups into one JSON object of at most `maxBytes` UTF-8 bytes. Later groups
  * override earlier keys, and `reserved` members override them all. When the members do not
- * fit, `reserved` members are kept first, then `"_truncated":true` and the smallest others
- * that still fit; a cap too small for the marker keeps only the reserved members that fit.
+ * fit, the members named in `keepFirst` are kept first, in order, then the `reserved` members,
+ * each one only if it fits with those already kept; then `"_truncated":true` and the smallest
+ * others that still fit. A cap too small for the marker keeps only those first members. A
+ * `reserved` member therefore never displaces a `keepFirst` one.
  */
 export function composeAttributesJson(
   groups: readonly (readonly AttributeFragment[])[],
   maxBytes = DEFAULT_MAX_ATTRIBUTES_BYTES,
   reserved: readonly AttributeFragment[] = [],
+  keepFirst: readonly string[] = [],
 ): string {
   const merged = new Map<string, AttributeFragment>()
   for (const group of groups) {
@@ -78,10 +100,10 @@ export function composeAttributesJson(
 
   merged.delete(TRUNCATED_KEY)
   for (const fragment of reserved) merged.delete(fragment.key)
-  const fitting = fittingReserved(reserved, maxBytes)
+  const fitting = fittingInOrder([...takeKeys(merged, keepFirst), ...reserved], maxBytes)
   const kept = fitting.map((fragment) => fragment.json)
-  // Sizes are exact: braces, members and one comma between consecutive members. Reserved
-  // members outrank the marker; with the marker last, every other member is followed by a comma.
+  // Sizes are exact: braces, members and one comma between consecutive members. First members
+  // outrank the marker; with the marker last, every other member is followed by a comma.
   let size = fitting.reduce((sum, fragment) => sum + fragment.bytes + 1, 2)
   size += TRUNCATED_MEMBER.length
   if (size > maxBytes) return `{${kept.join(',')}}`
@@ -94,14 +116,14 @@ export function composeAttributesJson(
   return `{${kept.join(',')}}`
 }
 
-/** The reserved members, in order, that fit together in an object of `maxBytes`. */
-function fittingReserved(
-  reserved: readonly AttributeFragment[],
+/** The `first` members, in order, that fit together in an object of `maxBytes`. */
+function fittingInOrder(
+  first: readonly AttributeFragment[],
   maxBytes: number,
 ): AttributeFragment[] {
   const kept: AttributeFragment[] = []
   let size = 2
-  for (const fragment of reserved) {
+  for (const fragment of first) {
     const cost = fragment.bytes + (kept.length > 0 ? 1 : 0)
     if (fragment.key === TRUNCATED_KEY || size + cost > maxBytes) continue
     kept.push(fragment)

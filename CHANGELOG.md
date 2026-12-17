@@ -20,6 +20,10 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   option in the browser; `fetch` is never wrapped. `@kit/otel` keeps log records' trace links and
   `listOtelEvents` filters on `traceId`. Nothing changes until configured
   ([request tracing](docs/kit/request-tracing.md), go-silex/unkillable-kit#843).
+- `@kit/otel` keeps a log record's `deployment.environment.name`, `kit.fingerprint` and
+  `kit.runtime` ahead of its trace link when `maxAttributesBytes` truncates `attributes_json`, so a
+  traced `kit.exception` stays counted by scheduled application alerts under a small cap
+  (go-silex/unkillable-kit#853).
 - `@kit/observability/diagnose` offers an opt-in, advisory diagnosis of one grouped
   `kit.exception` incident through `@kit/infer`: a likely cause, a confidence, a verification
   step and, only when the group fingerprint confirms it, a code location from a server-owned

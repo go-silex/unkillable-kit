@@ -61,6 +61,8 @@ export interface ResourceContext {
 
 /** Each row repeats its resource attributes, so they get a small fixed share of the row cap. */
 const RESOURCE_ATTRIBUTES_BUDGET_BYTES = 2048
+/** Attributes application alerts select and count log records by; kept first on truncation. */
+const LOG_QUERY_KEYS = ['deployment.environment.name', 'kit.fingerprint', 'kit.runtime']
 const EVENT_NAME_RE = /^[A-Za-z0-9._:/-]+$/
 const TRACING_DEFAULT_EVENT_NAME_RE = /^event [^\r\n]+\.rs:[0-9]+$/
 const MAX_BODY_TEXT_CHARS = 4096
@@ -79,6 +81,7 @@ export function resourceContext(
   attributes: readonly OtlpKeyValueInput[] | null | undefined,
   options: ParseOtlpOptions,
   limits: ParseLimits,
+  keepFirst: readonly string[] = [],
 ): ResourceContext {
   const attrs = decodeOtlpAttributes(attributes, limits.maxString)
   const sanitized = sanitizeAttributes(attrs, {
@@ -90,6 +93,7 @@ export function resourceContext(
     fragments: toAttributeFragments(
       sanitized,
       Math.min(RESOURCE_ATTRIBUTES_BUDGET_BYTES, limits.maxAttrBytes),
+      keepFirst,
     ),
     serviceName: asString(attrs['service.name'], 256),
     serviceVersion: asString(attrs['service.version'], 128),
@@ -98,15 +102,15 @@ export function resourceContext(
 
 /**
  * Row attributes: sanitized record attributes over the resource's shared fragments, byte-capped.
- * `structural` members are already validated by the caller, override same-named attributes and
- * are kept first when the cap truncates.
+ * Validated `structural` members override same-named attributes. On truncation, `keepFirst`
+ * attributes are kept first, then `structural` members.
  */
 export function rowAttributesJson(
   recordAttrs: Record<string, unknown>,
   resource: ResourceContext,
   options: ParseOtlpOptions,
   limits: ParseLimits,
-  structural: Record<string, string> = {},
+  priority: { structural?: Record<string, string>; keepFirst?: readonly string[] } = {},
 ): string {
   const sanitized = sanitizeAttributes(recordAttrs, {
     captureContent: options.captureContent,
@@ -115,7 +119,8 @@ export function rowAttributesJson(
   return composeAttributesJson(
     [resource.fragments, toAttributeFragments(sanitized)],
     limits.maxAttrBytes,
-    toAttributeFragments(structural),
+    toAttributeFragments(priority.structural ?? {}),
+    priority.keepFirst,
   )
 }
 
@@ -255,13 +260,10 @@ function toEventRow(
     errorType: firstString([recAttrs], ['error_type', 'error.type'], 256),
     errorMessage: firstString([recAttrs], ['error', 'error.message', 'error_message'], 2048),
     bodyText: resolveBodyText(rec, eventName, options.captureContent),
-    attributesJson: rowAttributesJson(
-      recAttrs,
-      resource,
-      options,
-      limits,
-      traceLinkAttributes(rec),
-    ),
+    attributesJson: rowAttributesJson(recAttrs, resource, options, limits, {
+      structural: traceLinkAttributes(rec),
+      keepFirst: LOG_QUERY_KEYS,
+    }),
   }
 }
 
@@ -287,7 +289,7 @@ export function normalizeOtlpLogs(
           rejectedCount += 1
           continue
         }
-        resource ??= resourceContext(rl.resource?.attributes, options, limits)
+        resource ??= resourceContext(rl.resource?.attributes, options, limits, LOG_QUERY_KEYS)
         events.push(toEventRow(rec, resource, options, limits))
       }
     }
