@@ -1,8 +1,8 @@
 /**
  * The fixed diagnosis prompt and the strict validation of the model's answer. The prompt holds
- * only server text and validated evidence tokens. The answer must be one JSON object: a plain
- * hypothesis, a confidence, one check from a closed list that the server words itself, and a
- * location only from the evidence.
+ * only server text and validated evidence tokens. The answer holds closed values only: a cause,
+ * a confidence, a check and a location from the evidence. The server words the hypothesis and
+ * the verification step itself, so no model-written text reaches the caller.
  */
 import * as z from 'zod'
 import type { DiagnosisEvidence, SourceCandidate } from './diagnose-evidence'
@@ -11,7 +11,19 @@ export const DIAGNOSIS_CONFIDENCES = ['low', 'medium', 'high'] as const
 
 export type DiagnosisConfidence = (typeof DIAGNOSIS_CONFIDENCES)[number]
 
-/** Manual checks the model may choose; the server writes each step from evidence tokens. */
+/** Likely causes the model may choose; the server words each hypothesis from evidence tokens. */
+export const DIAGNOSIS_CAUSES = [
+  'browser-compatibility',
+  'configuration',
+  'dependency-failure',
+  'release-change',
+  'resource-limit',
+  'unexpected-input',
+] as const
+
+export type DiagnosisCause = (typeof DIAGNOSIS_CAUSES)[number]
+
+/** Manual checks the model may choose; the server words each step from evidence tokens. */
 export const VERIFICATION_CHECKS = [
   'compare-releases',
   'correlate-rollout',
@@ -21,48 +33,33 @@ export const VERIFICATION_CHECKS = [
 
 export type VerificationCheck = (typeof VERIFICATION_CHECKS)[number]
 
-/** Longest accepted hypothesis, in characters. */
-export const MAX_DIAGNOSIS_TEXT_CHARS = 280
-
-/** Advisory only: nothing in it is executed, fetched or applied. */
+/** Advisory only: nothing in it is executed, fetched or applied, and no text comes from the model. */
 export interface Diagnosis {
-  hypothesis: string
+  hypothesis: { cause: DiagnosisCause; statement: string }
   confidence: DiagnosisConfidence
-  /** `step` is server text built only from validated evidence tokens. */
   verification: { check: VerificationCheck; step: string }
   /** A supplied candidate whose fingerprint matches the group, or `null`. */
   location: SourceCandidate | null
 }
 
+const quoted = (values: readonly string[]) => values.map((value) => `"${value}"`).join('|')
+
 const INSTRUCTIONS = [
   'You assist an operator investigating a grouped application exception.',
   'The evidence below is technical metadata only. It holds no message, stack, source or user data.',
   'Reply with exactly one JSON object and nothing else:',
-  `{"hypothesis": string, "confidence": ${DIAGNOSIS_CONFIDENCES.map((c) => `"${c}"`).join('|')}, "check": ${VERIFICATION_CHECKS.map((c) => `"${c}"`).join('|')}, "location": string|null}.`,
-  `hypothesis: one likely cause, one plain sentence of at most ${MAX_DIAGNOSIS_TEXT_CHARS} characters.`,
+  `{"cause": ${quoted(DIAGNOSIS_CAUSES)}, "confidence": ${quoted(DIAGNOSIS_CONFIDENCES)}, "check": ${quoted(VERIFICATION_CHECKS)}, "location": string|null}.`,
+  'cause: the most likely cause; "browser-compatibility" needs the browser runtime.',
   'check: the manual check that best confirms or refutes it; "inspect-location" needs a location.',
-  'location: one "location" value from evidence.candidates when it supports the hypothesis, otherwise null.',
-  'Do not write paths, URLs, host names, commands, code or remediation steps.',
+  'location: one "location" value from evidence.candidates when it supports the cause, otherwise null.',
 ].join('\n')
 
 export function diagnosisPrompt(evidence: DiagnosisEvidence): string {
   return `${INSTRUCTIONS}\nevidence: ${JSON.stringify(evidence)}`
 }
 
-/**
- * Letters, digits, spaces and sentence punctuation. Slashes, backslashes, backticks, angle
- * brackets, braces, brackets, pipes, `$`, `&`, `@` and control characters are refused, so no
- * path, URL, markup, template or shell command can pass.
- */
-const PLAIN_TEXT = /^[\p{L}\p{N} .,:;'"()?!%+=_#-]+$/u
-/** A scheme followed by anything but a space, such as `https:host` or `mailto:x`. */
-const SCHEME = /[A-Za-z][A-Za-z0-9+.-]*:[^\s]/
-/** A dotted token: a host, a file name or an identifier. */
-const DOTTED = /[\p{L}\p{N}_-]+(?:\.[\p{L}\p{N}_-]+)+/gu
-const NUMBER = /^\d+(?:\.\d+)+$/
-
 const answer = z.strictObject({
-  hypothesis: z.string().trim().min(1).max(MAX_DIAGNOSIS_TEXT_CHARS).regex(PLAIN_TEXT),
+  cause: z.enum(DIAGNOSIS_CAUSES),
   confidence: z.enum(DIAGNOSIS_CONFIDENCES),
   check: z.enum(VERIFICATION_CHECKS),
   location: z.string().nullable(),
@@ -78,8 +75,7 @@ export function parseDiagnosis(raw: string, evidence: DiagnosisEvidence): Diagno
   }
   const parsed = answer.safeParse(value)
   if (!parsed.success) return undefined
-  const { hypothesis, confidence, check, location } = parsed.data
-  if (SCHEME.test(hypothesis) || !dottedTokensKnown(hypothesis, evidence)) return undefined
+  const { cause, confidence, check, location } = parsed.data
   let supported: SourceCandidate | null = null
   if (location !== null) {
     // The fingerprint covers the runtime, so at most one candidate carries a location.
@@ -88,27 +84,37 @@ export function parseDiagnosis(raw: string, evidence: DiagnosisEvidence): Diagno
     supported = { ...match }
   }
   if (check === 'inspect-location' && !supported) return undefined
+  if (cause === 'browser-compatibility' && !evidence.runtimes.includes('browser')) return undefined
   return {
-    hypothesis,
+    hypothesis: { cause, statement: statement(cause, evidence, supported) },
     confidence,
     verification: { check, step: verificationStep(check, evidence, supported) },
     location: supported,
   }
 }
 
-/** Every dotted token names an evidence value or is a number: no invented host, file or id. */
-function dottedTokensKnown(text: string, evidence: DiagnosisEvidence): boolean {
-  const known = new Set<string>([
-    evidence.service,
-    evidence.environment,
-    evidence.release,
-    ...evidence.errorTypes,
-    ...evidence.candidates.map((candidate) => candidate.location),
-  ])
-  for (const [token] of text.matchAll(DOTTED)) {
-    if (!(known.has(token) || NUMBER.test(token))) return false
+function statement(
+  cause: DiagnosisCause,
+  evidence: DiagnosisEvidence,
+  location: SourceCandidate | null,
+): string {
+  const types = evidence.errorTypes.join(' or ')
+  const where = location ? ` at ${location.location}` : ''
+  const release = `${evidence.service} ${evidence.release}`
+  switch (cause) {
+    case 'browser-compatibility':
+      return `A browser feature that ${release} relies on${where} is missing for some clients, raising ${types}.`
+    case 'configuration':
+      return `The configuration of ${evidence.service} in ${evidence.environment} differs from what ${evidence.release} expects${where}, raising ${types}.`
+    case 'dependency-failure':
+      return `A dependency that ${release} calls${where} fails, and the failure surfaces as ${types}.`
+    case 'release-change':
+      return `A change shipped in ${release} raises ${types}${where}.`
+    case 'resource-limit':
+      return `A ${evidence.runtimes.join(' or ')} runtime limit is reached in ${release}${where}, surfacing as ${types}.`
+    case 'unexpected-input':
+      return `Input that ${release} does not expect reaches the failing code${where} and raises ${types}.`
   }
-  return true
 }
 
 function verificationStep(

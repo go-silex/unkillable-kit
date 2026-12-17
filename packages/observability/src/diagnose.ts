@@ -25,10 +25,11 @@ import {
 } from './diagnose-evidence'
 
 export {
+  DIAGNOSIS_CAUSES,
   DIAGNOSIS_CONFIDENCES,
   type Diagnosis,
+  type DiagnosisCause,
   type DiagnosisConfidence,
-  MAX_DIAGNOSIS_TEXT_CHARS,
   VERIFICATION_CHECKS,
   type VerificationCheck,
 } from './diagnose-answer'

@@ -526,23 +526,23 @@ if (fingerprint && exceptions) {
   as `max_tokens` and reserves the prompt length, a framing margin and that cap before calling;
   a refused reservation returns `budget-refused` (`local`) without a call. A failed call keeps
   its reservation charged. The connector never retries.
-- **Output:** one JSON object with `hypothesis`, `confidence` (`low`, `medium`, `high`),
-  `check` and `location`. The hypothesis is one plain sentence of at most 280 characters,
-  without slashes, backslashes, backticks, markup, braces, pipes, `$` or a `scheme:` prefix,
-  and every dotted token in it must be an evidence value or a number, so no path, file name,
-  host, link or command template passes. `check` is one of `compare-releases`,
-  `correlate-rollout`, `inspect-location` (only with a location) and `reproduce-error-type`;
-  the server writes the verification step itself from evidence tokens. Anything else, or
-  reported tokens above the reservation, returns `rejected`. A valid answer returns
-  `diagnosed` with `advisory: true`; nothing is executed, fetched or applied.
+- **Output:** the model answers one JSON object of closed values only: `cause`
+  (`browser-compatibility` for a browser group only, `configuration`, `dependency-failure`,
+  `release-change`, `resource-limit`, `unexpected-input`), `confidence` (`low`, `medium`,
+  `high`), `check` (`compare-releases`, `correlate-rollout`, `inspect-location` with a location
+  only, `reproduce-error-type`) and `location`. The server words the hypothesis statement and
+  the verification step itself from evidence tokens, so no model-written text, path, link or
+  command reaches the caller. Anything else, or reported tokens above the reservation, returns
+  `rejected`. A valid answer returns `diagnosed` with `advisory: true`; nothing is executed,
+  fetched or applied.
 - **Failures:** HTTP 429 returns `budget-refused` (`gateway`); other connector failures return
   `unavailable` with the `InferError` code. `diagnose` never rejects and logs nothing.
 
 Known limits: bounds are per diagnoser, not global; the gateway route owns the global budget.
 The token reservation relies on the route honouring `max_tokens`: a route that ignores it can
 overspend one call, which is charged, rejected, and refuses later calls.
-A hypothesis is a starting point to verify, not a finding. Renderers must show texts as plain
-text and must not linkify them.
+A hypothesis is a generic starting point to verify, not a finding: the model only picks a cause
+from a closed list.
 
 **Proof:** `packages/observability/src/diagnose.test.ts` runs real `groupExceptions` and
 `advanceIncidents` output through the actual `@kit/infer` connector against a local synthetic

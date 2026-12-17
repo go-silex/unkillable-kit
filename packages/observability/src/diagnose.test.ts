@@ -45,7 +45,7 @@ function chat(content: string, tokens = 120): Response {
 }
 
 const VALID = {
-  hypothesis: 'The auth handler meets an undefined value introduced in this release.',
+  cause: 'release-change',
   confidence: 'medium',
   check: 'inspect-location',
   location: 'api.auth',
@@ -146,7 +146,10 @@ describe('createIncidentDiagnoser', () => {
       advisory: true,
       release: RELEASE,
       diagnosis: {
-        hypothesis: VALID.hypothesis,
+        hypothesis: {
+          cause: 'release-change',
+          statement: 'A change shipped in example-api v1.4.2 raises TypeError at api.auth.',
+        },
         confidence: 'medium',
         verification: {
           check: 'inspect-location',
@@ -291,13 +294,94 @@ describe('createIncidentDiagnoser', () => {
       'Reproduce a TypeError on the server runtime of example-api v1.4.2 outside production.',
     ],
   ])('words the %s check itself from evidence tokens', async (check, step) => {
-    const hypothesis = 'A change in v1.4.2 near api.auth raises TypeError on 1.5 percent of calls.'
-    const binding = localBinding(() => chat(JSON.stringify({ ...VALID, hypothesis, check })))
+    const binding = localBinding(() => chat(JSON.stringify({ ...VALID, check, location: null })))
     const outcome = await createIncidentDiagnoser(options(binding)).diagnose(await realGroup())
     expect(outcome).toMatchObject({
       status: 'diagnosed',
-      diagnosis: { hypothesis, verification: { check, step } },
+      diagnosis: { verification: { check, step } },
     })
+  })
+
+  it.each([
+    [
+      'configuration',
+      'The configuration of example-api in production differs from what v1.4.2 expects at api.auth, raising TypeError.',
+    ],
+    [
+      'dependency-failure',
+      'A dependency that example-api v1.4.2 calls at api.auth fails, and the failure surfaces as TypeError.',
+    ],
+    [
+      'resource-limit',
+      'A server runtime limit is reached in example-api v1.4.2 at api.auth, surfacing as TypeError.',
+    ],
+    [
+      'unexpected-input',
+      'Input that example-api v1.4.2 does not expect reaches the failing code at api.auth and raises TypeError.',
+    ],
+  ])('words the %s hypothesis itself from evidence tokens', async (cause, statement) => {
+    const binding = localBinding(() => chat(JSON.stringify({ ...VALID, cause })))
+    const outcome = await createIncidentDiagnoser(options(binding)).diagnose(await realGroup())
+    expect(outcome).toMatchObject({
+      status: 'diagnosed',
+      diagnosis: { hypothesis: { cause, statement } },
+    })
+  })
+
+  it('words a browser-compatibility hypothesis for a browser group only', async () => {
+    const fingerprint = await exceptionFingerprint({
+      serviceName: 'example-web',
+      runtime: 'browser',
+      errorType: 'TypeError',
+      location: 'web.route-error',
+    })
+    const occurrences = await Promise.all(
+      [0, 1].map((minute) =>
+        occurrence(minute, { service: 'example-web', runtime: 'browser', fingerprint }),
+      ),
+    )
+    const [group] = groupExceptions(
+      occurrences,
+      { start: START, end: END },
+      {
+        maxGroupsPerScope: 10,
+        maxReleases: 4,
+      },
+    ).groups
+    const answer = JSON.stringify({
+      ...VALID,
+      cause: 'browser-compatibility',
+      check: 'reproduce-error-type',
+      location: null,
+    })
+    const outcome = await createIncidentDiagnoser(
+      options(
+        localBinding(() => chat(answer)),
+        {
+          sources: [
+            {
+              ...SCOPE,
+              service: 'example-web',
+              release: RELEASE,
+              candidates: [{ location: 'web.route-error', runtime: 'browser' }],
+            },
+          ],
+        },
+      ),
+    ).diagnose(group!)
+    expect(outcome).toMatchObject({
+      status: 'diagnosed',
+      diagnosis: {
+        hypothesis: {
+          statement:
+            'A browser feature that example-web v1.4.2 relies on is missing for some clients, raising TypeError.',
+        },
+      },
+    })
+    const server = await createIncidentDiagnoser(
+      options(localBinding(() => chat(answer))),
+    ).diagnose(await realGroup())
+    expect(server).toEqual({ status: 'rejected', reason: 'malformed-output' })
   })
 
   it.each([
@@ -305,7 +389,9 @@ describe('createIncidentDiagnoser', () => {
     ['a fenced block', `\`\`\`json\n${JSON.stringify(VALID)}\n\`\`\``],
     ['an extra field', JSON.stringify({ ...VALID, action: 'rollback' })],
     ['a missing field', JSON.stringify({ ...VALID, check: undefined })],
-    ['free verification text', JSON.stringify({ ...VALID, verification: 'Run git status' })],
+    ['free hypothesis text', JSON.stringify({ ...VALID, hypothesis: 'Run git status.' })],
+    ['free verification text', JSON.stringify({ ...VALID, verification: 'Open 10.0.0.1' })],
+    ['an unknown cause', JSON.stringify({ ...VALID, cause: 'see https://example.test' })],
     ['an unknown check', JSON.stringify({ ...VALID, check: 'rollback-release' })],
     ['an unknown confidence', JSON.stringify({ ...VALID, confidence: 'certain' })],
     ['an invented location', JSON.stringify({ ...VALID, location: 'api.billing' })],
@@ -313,15 +399,8 @@ describe('createIncidentDiagnoser', () => {
       'an allowlisted but unconfirmed location',
       JSON.stringify({ ...VALID, location: 'api.tasks' }),
     ],
+    ['a path as a location', JSON.stringify({ ...VALID, location: 'src/auth.ts' })],
     ['a location check without a location', JSON.stringify({ ...VALID, location: null })],
-    ['a path', JSON.stringify({ ...VALID, hypothesis: 'Check src/auth.ts near the guard.' })],
-    ['a file name', JSON.stringify({ ...VALID, hypothesis: 'The guard in auth.ts throws.' })],
-    ['a link', JSON.stringify({ ...VALID, hypothesis: 'See https://example.test docs' })],
-    ['a slashless link', JSON.stringify({ ...VALID, hypothesis: 'See https:example.test now' })],
-    ['a bare host', JSON.stringify({ ...VALID, hypothesis: 'The call to example.test fails.' })],
-    ['a command', JSON.stringify({ ...VALID, hypothesis: 'Run `wrangler rollback` now' })],
-    ['a shell expansion', JSON.stringify({ ...VALID, hypothesis: 'Run $(rollback) now' })],
-    ['too long a text', JSON.stringify({ ...VALID, hypothesis: 'a'.repeat(281) })],
     ['an array', JSON.stringify([VALID])],
   ])('rejects malformed output: %s', async (_name, text) => {
     const binding = localBinding(() => chat(text))

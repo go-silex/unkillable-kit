@@ -14,7 +14,7 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 - `@kit/observability/diagnose` offers an opt-in, advisory diagnosis of one grouped
   `kit.exception` incident through `@kit/infer`: a likely cause, a confidence, a verification
   step and, only when the group fingerprint confirms it, a code location from a server-owned
-  allowlist. It sends no source, stack, message or user data, requires a non-logging profile,
+  allowlist. The model picks closed values; the Kit words the hypothesis and the step. It sends no source, stack, message or user data, requires a non-logging profile,
   bounds calls and tokens, and never acts on the answer. Nothing calls it by default
   ([incident diagnosis](docs/kit/observability.md#incident-diagnosis-opt-in),
   go-silex/unkillable-kit#842).
