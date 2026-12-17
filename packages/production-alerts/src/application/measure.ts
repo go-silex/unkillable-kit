@@ -102,8 +102,8 @@ function totals(byRelease: ByRelease) {
  * - `missing`: no coverage, coverage 0, no invocations, contradictory duplicates, a release
  *   reporting more errors than its invocations, or totals beyond the safe-integer range.
  * - `measured`: not missing, full coverage, every release `covered` (see `attribution`), no
- *   traffic or errors under a non-token label, no rejected point in the window, within the read
- *   limit.
+ *   traffic or errors under a non-token label, no point of the window rejected by the evaluator
+ *   or by the receiver, within the read limit.
  * - `complete`: measured, and every release with traffic reports its own counters.
  * - `partial` otherwise.
  * `seen` lists the token releases with traffic or errors on any accepted or rejected point,
@@ -121,7 +121,10 @@ function windowEvidence(telemetry: TargetTelemetry, end: number) {
   const coverageValues = byRelease.get('coverage')
   const coverage = coverageValues ? Math.min(...coverageValues.values()) : undefined
   const { invocations, http5xx, failures, unsafe } = totals(byRelease)
-  const cut = telemetry.pointsUntil !== null && end >= telemetry.pointsUntil
+  // Points cut by the read limit or rejected by the receiver: the window may hold any release.
+  const cut =
+    (telemetry.pointsUntil !== null && end >= telemetry.pointsUntil) ||
+    telemetry.lostWindows.some((lost) => end >= lost.from && end <= lost.to)
   const missing = conflict || contradictory || unsafe || !coverage || invocations === undefined
   const measured = !missing && coverage >= 1 && covered && !unnamed && rejected.length === 0 && !cut
   let state: Coverage | 'missing' = 'partial'
@@ -178,13 +181,13 @@ export function measureWindow(
  *   window is incomplete, so a foreign release always ends a zone;
  * - `exact`: `seen` is every release of a measured window (see `windowEvidence`); a window
  *   without a release is quiet only when exact.
- * - `unread`: rows of the window were not read, so `seen` bounds nothing.
+ * - `unread`: rows of the window were not read or not stored, so `seen` bounds nothing.
  * Only `sample` of a complete, exact window enters the comparison.
  */
 export type ObservedWindow = {
   seen: readonly string[]
   exact: boolean
-  /** Rows of this window lay beyond the read limit: it may show any release. */
+  /** Rows of this window lay beyond the read limit or were rejected by the receiver. */
   unread: boolean
   sample?: ReleaseSample
 }

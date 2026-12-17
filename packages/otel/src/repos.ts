@@ -1,4 +1,4 @@
-export { insertOtelEvents, insertOtelMetrics } from './repos/ingest'
+export { hasOtelMetricLosses, insertOtelEvents, insertOtelMetrics } from './repos/ingest'
 export {
   authenticateOtelIngestKey,
   type CreateOtelIngestKeyInput,
@@ -9,7 +9,12 @@ export {
   type UpsertOtelOrgSettingsInput,
   upsertOtelOrgSettings,
 } from './repos/keys'
-export { listOtelEvents, listOtelMetrics, purgeExpiredTelemetry } from './repos/query'
+export {
+  listOtelEvents,
+  listOtelMetrics,
+  purgeExpiredMetricLosses,
+  purgeExpiredTelemetry,
+} from './repos/query'
 export { getOtelSummary } from './repos/summary'
 export {
   getOtelTrace,

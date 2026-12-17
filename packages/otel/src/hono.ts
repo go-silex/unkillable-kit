@@ -13,7 +13,7 @@ import {
 import { encodeProtobufExportResponse, encodeProtobufStatus } from './otlp-protobuf-response'
 import { type ParsedOtlpTraces, parseOtlpTracesRequest } from './otlp-traces'
 import { InvalidProtobufError } from './protobuf-wire'
-import { insertOtelEvents, insertOtelMetrics } from './repos/ingest'
+import { hasOtelMetricLosses, insertOtelEvents, insertOtelMetrics } from './repos/ingest'
 import {
   findOtelIngestKey,
   getOtelOrgSettings,
@@ -120,13 +120,22 @@ async function storeLogs(
   }
 }
 
-/** Store parsed metric points; null when the key lost admission before the write (nothing stored). */
+/**
+ * Store parsed metric points, with the markers of rejected points when the `otel_metric_losses`
+ * set is applied; null when the key lost admission before the write (nothing stored).
+ */
 async function storeMetrics(
   db: KitD1Database,
   key: AuthenticatedIngestKey,
   parsed: ParsedOtlpMetrics,
+  receivedAt: number,
+  lossesApplied: (db: KitD1Database) => Promise<boolean>,
 ): Promise<OtlpMetricsResponse | null> {
-  const stored = await insertOtelMetrics(db, key, parsed.metrics)
+  const losses =
+    parsed.losses.length > 0 && (await lossesApplied(db))
+      ? { markers: parsed.losses, receivedAt }
+      : undefined
+  const stored = await insertOtelMetrics(db, key, parsed.metrics, losses)
   if (stored === 0 && parsed.metrics.length > 0) return null
   if (parsed.rejectedCount === 0) return {}
   return {
@@ -182,6 +191,7 @@ async function storeSignal(
   signal: Signal,
   payload: IngestPayload,
   options: ParseOtlpOptions & { maxBatchRecords: number },
+  lossesApplied: (db: KitD1Database) => Promise<boolean>,
 ): Promise<ExportResponse | null> {
   const parsed = parseSignal(signal, payload, options)
   // Spans record key usage inside their admitted write batch.
@@ -190,7 +200,7 @@ async function storeSignal(
   if (payload.protobuf) await recordOtelIngestKeyUsage(db, key, options.receivedAt)
   return 'events' in parsed
     ? storeLogs(db, key, parsed, options.maxBatchRecords)
-    : storeMetrics(db, key, parsed)
+    : storeMetrics(db, key, parsed, options.receivedAt, lossesApplied)
 }
 
 /** JSON logs and metrics record key usage on authentication; spans record it with their write. */
@@ -219,6 +229,14 @@ export function createOtelIngestApp<TEnv extends Record<string, unknown> = Recor
     maxAttributesBytes: options.maxAttributesBytes ?? DEFAULT_MAX_ATTRIBUTES_BYTES,
   }
   const now = options.now ?? (() => Date.now())
+  // Checked per database once a request rejects metric points, until the set is seen applied.
+  const lossesSeen = new WeakSet<KitD1Database>()
+  const lossesApplied = async (db: KitD1Database) => {
+    if (lossesSeen.has(db)) return true
+    if (!(await hasOtelMetricLosses(db))) return false
+    lossesSeen.add(db)
+    return true
+  }
 
   async function ingest(c: Context<{ Bindings: TEnv }>, signal: Signal): Promise<Response> {
     const mime = c.req.header('content-type')?.split(';', 1)[0]?.trim().toLowerCase()
@@ -244,7 +262,7 @@ export function createOtelIngestApp<TEnv extends Record<string, unknown> = Recor
         : { protobuf: false, body: await readBoundedJson(c.req.raw, maxBodyBytes) }
       const captureContent = await readCaptureContent(db, signal, key.orgId)
       const parseOptions = { orgId: key.orgId, receivedAt, captureContent, ...limits }
-      const body = await storeSignal(db, key, signal, payload, parseOptions)
+      const body = await storeSignal(db, key, signal, payload, parseOptions, lossesApplied)
       return body === null
         ? statusResponse(c, protobuf, 401, GRPC_UNAUTHENTICATED, 'Unauthorized')
         : ingestResponse(c, protobuf, body)

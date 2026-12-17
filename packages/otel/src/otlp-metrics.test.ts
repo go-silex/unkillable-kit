@@ -133,6 +133,10 @@ describe('OTLP/HTTP JSON metrics parser', () => {
 
     expect(metrics.map((m) => m.value)).toEqual([1, 2])
     expect(rejectedCount).toBe(6)
-    expect(parseOtlpMetricsRequest({}, options)).toEqual({ metrics: [], rejectedCount: 0 })
+    expect(parseOtlpMetricsRequest({}, options)).toEqual({
+      metrics: [],
+      rejectedCount: 0,
+      losses: [],
+    })
   })
 })

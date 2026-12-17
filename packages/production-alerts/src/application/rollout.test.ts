@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest'
-import { at, config, createDb, metric, ORG_A, points, slack, tick } from './application.fixture'
+import {
+  at,
+  config,
+  createDb,
+  loss,
+  metric,
+  ORG_A,
+  points,
+  slack,
+  tick,
+} from './application.fixture'
 import type { AlertsD1Database } from './telemetry'
 
 const SETTINGS = config({ regression: {} })
@@ -192,6 +202,23 @@ describe('scheduled application alerts: release transitions', () => {
     expect(await outcome(true, true)).toEqual([])
     expect(await outcome(true, false)).toEqual([])
     expect(await outcome(false, false)).toHaveLength(1)
+  })
+
+  it('never compares past loss markers cut by the read limit', async () => {
+    // Markers of old buckets reaching into the first window; past the limit, unread ones could
+    // cover any later window.
+    const outcome = async (markers: number) => {
+      const db = createDb()
+      const s = slack()
+      for (let index = 1; index <= 12; index++) await healthy(A)(db, at(index))
+      for (let index = 13; index <= 24; index++) await failing(C)(db, at(index))
+      for (let marker = 0; marker < markers; marker++)
+        await loss(db, ORG_A, at(-marker), at(1) - 60_000, null)
+      await tick(db, at(24), s.fetch, { config: SETTINGS })
+      return s.texts.filter((text) => text.includes('📉'))
+    }
+    expect(await outcome(720)).toHaveLength(1)
+    expect(await outcome(721)).toEqual([])
   })
 
   it('draws no conclusion across conflicting duplicates or missing data', async () => {

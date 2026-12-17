@@ -638,14 +638,21 @@ and `deployment.environment.name`:
   state. The seen releases are exact only for a fully covered window where every release
   reports its invocations and coverage, without rejected points or traffic under a missing or
   non-token `service.version`; only an exact window without a seen release is quiet. A window
-  showing a release foreign to a zone, or cut by the read limit, always ends it. The latest
+  showing a release foreign to a zone, or cut by the read limit or by receiver losses, always
+  ends it. The latest
   change is read back from the newest window: the candidate (only the new release), an optional
   overlap of several windows (only the previous and new releases), then the baseline (only the
   previous release). Only complete windows of the candidate and baseline are compared. Without
   a unique previous release, with an inexact window between two zones, or with a window cut by
-  the read limit after the candidate, nothing is compared; a quiet window names no release, so
-  it never bridges an inexact one. Incident and saturation alerts never depend on this
-  comparison.
+  the read limit or by receiver losses after the candidate, nothing is compared; a quiet window
+  names no release, so it never bridges an inexact one. Incident and saturation alerts never
+  depend on this comparison.
+- Receiver loss markers (`otel_metric_losses`,
+  [ADR-0030 D7](architecture/adr/0030-otel-otlp-ingestion.md#d7--opt-in-metric-loss-markers)):
+  a window in which the ingest rejected points of one of these five metrics for the target, or
+  points of any scope of its Organization, is `partial` and counts as cut by the read limit,
+  since its lost points may belong to any release. A catch-up batch over the receiver cap that
+  stores one release and drops another therefore never feeds a comparison or a recovery.
 
 A window without coverage or invocations, or with coverage `0`, is a coverage gap (`missing`),
 never zero traffic. Coverage `1` with `0` invocations is no traffic. Coverage below `1` or a
@@ -702,10 +709,12 @@ is the Cron event's `scheduledTime`; each tick evaluates the closed windows sinc
 one, at most `maxCatchUpWindows`, never one past the lateness horizon.
 
 **Migration.** Sync the opt-in `application_alerts` schema set (`0042_application_alerts.sql`)
-with `--modules core,audit,otel,application_alerts` and apply it before setting the
-configuration. It adds `application_alert_state` (one row per evaluator) and
+with `--modules core,audit,otel,otel_metric_losses,application_alerts` and apply it before
+setting the configuration. It adds `application_alert_state` (one row per evaluator) and
 `application_alert_deliveries` (one receipt per message). The evaluation also needs the `otel`
-set it reads.
+set and the `otel_metric_losses` set (`0043_otel_metric_losses.sql`) it reads: without the
+latter every tick fails. With it applied, the `@kit/otel` ingest on the same database records its
+losses without a code change; schedule `purgeExpiredMetricLosses` next to `purgeExpiredTelemetry`.
 
 **Messages** (French) name the application and environment labels, the Organization, service and
 environment tokens, counts, UTC windows and, for exceptions, the fingerprint, error types,
@@ -751,11 +760,12 @@ being skipped. A refused or ambiguous delivery fails the Cron invocation with a 
 read `application_alert_deliveries` and decide by hand. Delivery is at most once per receipt, not
 exactly once.
 
-**Costs and limits.** At most 10 targets. Per evaluating tick: two state statements, two bounded
-reads per target (at most 720 points; `maxOccurrencesPerWindow` × windows records), one batch and
-one update per message, with at most three messages per target (incidents, monitoring,
-regression). That is at most 3 + 5 × targets D1 queries and 3 × targets Slack calls: 53 and 30
-for 10 targets. The per-invocation D1 query limit is shared with the other work of the same Cron:
+**Costs and limits.** At most 10 targets. Per evaluating tick: two state statements, three bounded
+reads per target (at most 720 points, 720 loss markers and `maxOccurrencesPerWindow` × windows
+records; markers past the limit make every later window incomplete), one batch and one update
+per message, with at most three messages per target (incidents, monitoring, regression). That is
+at most 3 + 6 × targets D1 queries and 3 × targets Slack calls: 63 and 30 for 10 targets. The
+per-invocation D1 query limit is shared with the other work of the same Cron:
 `example-api` runs notification maintenance first, so the alerts fail before maintenance does.
 Workers Free allows 50 queries, which maintenance alone approaches with about 24 Organizations;
 run the evaluation on Workers Paid. A tick without a new window makes two queries. The state row
@@ -778,9 +788,12 @@ points, records and Slack: alert and recovery, dry run, duplicate and concurrent
 ambiguous and stranded sends, missing, zero-coverage and partial telemetry, separate
 Organizations and their capacity, degraded monitoring (exact warning, persistence, recovery,
 recurrence, skipped windows, partial exceptions, removed targets, independent scopes), burst
-digests within the receipt limit and release regressions. An `example-api` test captures a
-synthetic server error through `@kit/observability` and the `@kit/otel` ingest while `/health`
-answers `200`, then alerts and recovers. No live account, Cron or Slack channel is qualified.
+digests within the receipt limit, release regressions and receiver loss markers (scope,
+Organization-wide marker, read limit). An `example-api` test captures a synthetic server error
+through `@kit/observability` and the `@kit/otel` ingest while `/health` answers `200`, then
+alerts and recovers; another drops a second release's window at the ingest cap and compares
+nothing, while the same sequence without it reports the regression. No live account, Cron or
+Slack channel is qualified.
 
 ## Product options (env-guarded — not shipped by the kit)
 

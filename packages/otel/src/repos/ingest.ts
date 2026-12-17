@@ -1,7 +1,14 @@
 import { baOrganization } from '@kit/auth/schema'
 import type { KitD1Database } from '@kit/db'
 import { getTableColumns, type SQL, sql } from 'drizzle-orm'
-import { otelEvents, otelIngestKeys, otelMetrics, type otelSpans } from '../drizzle-schema'
+import {
+  otelEvents,
+  otelIngestKeys,
+  otelMetricLosses,
+  otelMetrics,
+  type otelSpans,
+} from '../drizzle-schema'
+import type { OtelMetricLoss } from '../metric-losses'
 import type { AuthenticatedIngestKey, NewOtelEventRow, NewOtelMetricRow } from '../types'
 import { runChangesBatch } from './d1-batch'
 
@@ -67,15 +74,42 @@ async function insertRows(
   projection: JsonProjection,
   key: AuthenticatedIngestKey,
   rows: readonly object[],
+  extra: readonly SQL[] = [],
 ): Promise<number> {
   const statements = jsonChunks(rows).map(
     (json) => sql`INSERT INTO ${table} ("org_id", ${projection.columns})
       SELECT ${key.orgId}, ${projection.values} FROM json_each(${json})
       WHERE ${keyAdmitted(key)}`,
   )
-  if (statements.length === 0) return 0
-  const changes = await runChangesBatch(d1, statements)
-  return changes.reduce((sum, count) => sum + count, 0)
+  if (statements.length + extra.length === 0) return 0
+  const changes = await runChangesBatch(d1, [...statements, ...extra])
+  return changes.slice(0, statements.length).reduce((sum, count) => sum + count, 0)
+}
+
+/**
+ * Merge loss markers into `otel_metric_losses`, one row per scope and bucket: the range widens,
+ * the count adds up (saturating) and `received_at` keeps the latest receipt. Bound to the key's
+ * Organization and admission like the points.
+ */
+function upsertLosses(
+  key: AuthenticatedIngestKey,
+  losses: readonly OtelMetricLoss[],
+  receivedAt: number,
+): SQL {
+  const t = otelMetricLosses
+  return sql`INSERT INTO ${t} (org_id, service_name, environment, metric_name, bucket_start,
+      first_at, last_at, rejected_points, received_at)
+    SELECT ${key.orgId}, json_extract(value, '$.serviceName'), json_extract(value, '$.environment'),
+      json_extract(value, '$.metricName'), json_extract(value, '$.bucketStart'),
+      json_extract(value, '$.firstAt'), json_extract(value, '$.lastAt'),
+      json_extract(value, '$.rejectedPoints'), ${receivedAt}
+    FROM json_each(${JSON.stringify(losses)})
+    WHERE ${keyAdmitted(key)}
+    ON CONFLICT (org_id, service_name, environment, metric_name, bucket_start) DO UPDATE SET
+      first_at = min(first_at, excluded.first_at),
+      last_at = max(last_at, excluded.last_at),
+      rejected_points = min(rejected_points + excluded.rejected_points, 9007199254740991),
+      received_at = max(received_at, excluded.received_at)`
 }
 
 /**
@@ -90,11 +124,26 @@ export function insertOtelEvents(
   return insertRows(d1, otelEvents, EVENTS_PROJECTION, key, rows)
 }
 
-/** Atomically store normalized OTLP metric points; same revocation contract as events. */
+/**
+ * Atomically store normalized OTLP metric points; same revocation contract as events. With
+ * `losses`, which requires the `otel_metric_losses` set, the markers of the request's rejected
+ * points commit in the same transaction. Returns the stored point count.
+ */
 export function insertOtelMetrics(
   d1: KitD1Database,
   key: AuthenticatedIngestKey,
   rows: readonly NewOtelMetricRow[],
+  losses?: { markers: readonly OtelMetricLoss[]; receivedAt: number },
 ): Promise<number> {
-  return insertRows(d1, otelMetrics, METRICS_PROJECTION, key, rows)
+  const extra = losses?.markers.length ? [upsertLosses(key, losses.markers, losses.receivedAt)] : []
+  return insertRows(d1, otelMetrics, METRICS_PROJECTION, key, rows, extra)
+}
+
+/** Whether the `otel_metric_losses` set is applied to this database. */
+export async function hasOtelMetricLosses(d1: KitD1Database): Promise<boolean> {
+  const row = await d1
+    .prepare("SELECT 1 AS present FROM sqlite_master WHERE type = 'table' AND name = ?")
+    .bind('otel_metric_losses')
+    .first<{ present: number }>()
+  return row !== null
 }

@@ -71,6 +71,33 @@ export async function metric(
     .run()
 }
 
+/**
+ * Writes a receiver loss marker as `@kit/otel` does when it rejects points recorded from `first`
+ * to `last`; `scope` defaults to the fixture service, environment and invocations metric, and
+ * `null` writes the marker for every scope of the Organization.
+ */
+export async function loss(
+  db: AlertsD1Database,
+  orgId: string,
+  first: number,
+  last = first,
+  scope: { service?: string; environment?: string; metric?: string } | null = {},
+) {
+  const service = scope ? (scope.service ?? SERVICE) : ''
+  const environment = scope ? (scope.environment ?? ENV) : ''
+  const metric = scope ? (scope.metric ?? 'cloudflare.worker.invocations') : ''
+  await db
+    .prepare(
+      `INSERT INTO otel_metric_losses (org_id, service_name, environment, metric_name, bucket_start,
+         first_at, last_at, rejected_points, received_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)
+       ON CONFLICT (org_id, service_name, environment, metric_name, bucket_start) DO UPDATE SET
+         first_at = min(first_at, excluded.first_at), last_at = max(last_at, excluded.last_at)`,
+    )
+    .bind(orgId, service, environment, metric, first - (first % WINDOW_MS), first, last, last)
+    .run()
+}
+
 export type WindowValues = {
   coverage?: number
   invocations?: number

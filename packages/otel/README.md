@@ -5,7 +5,7 @@ Multi-tenant OpenTelemetry ingestion (OTLP/HTTP JSON and binary protobuf), write
 ## Subpaths
 
 - `@kit/otel`: types, `otlp_` ingest key helpers, OTLP/HTTP JSON parsers, and attribute sanitizers.
-- `@kit/otel/schema`: `otelDrizzleSchema` matching opt-in catalog set `otel` (`0035_otel.sql`), and `otelTracesDrizzleSchema` matching set `otel_traces` (`0041_otel_traces.sql`).
+- `@kit/otel/schema`: `otelDrizzleSchema` matching opt-in catalog set `otel` (`0035_otel.sql`), `otelTracesDrizzleSchema` matching set `otel_traces` (`0041_otel_traces.sql`), and `otelMetricLossesDrizzleSchema` matching set `otel_metric_losses` (`0043_otel_metric_losses.sql`).
 - `@kit/otel/repos`: organization-scoped D1 repositories for key lifecycle, org settings, atomic ingestion, cursor-paginated listing, trace lookup, summary aggregations, and bounded retention purge.
 - `@kit/otel/hono`: `createOtelIngestApp` mountable Hono app (`POST /v1/logs`, `POST /v1/metrics`, and `POST /v1/traces` on opt-in).
 
@@ -29,6 +29,7 @@ bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install \
    encoding. Responses use the request format. gRPC is not accepted.
 5. Schedule retention: call `purgeExpiredTelemetry(db, { nowMs })` from a Cron trigger and repeat while the result has `hasMore: true`.
 6. Optional traces: see [Traces (opt-in)](#traces-opt-in).
+7. Optional loss markers: see [Metric loss markers (opt-in)](#metric-loss-markers-opt-in).
 
 ## Traces (opt-in)
 
@@ -56,6 +57,27 @@ kind or status are rejected through `partialSuccess.rejectedSpans`. A retried sp
 Send span times as decimal strings, as OTLP exporters do. A quoted time written with an exponent
 is rejected with its span; a bare JSON number, exponent included, keeps only double precision, so
 its fraction is truncated and two times within its rounding step compare as equal.
+
+## Metric loss markers (opt-in)
+
+Metric points rejected by the batch cap or without a usable value leave no row. With the
+`otel_metric_losses` set applied, the ingest also records where they were lost, so a reader can
+tell a period it holds every point of from one that lost points
+([ADR-0030 D7](../../docs/kit/architecture/adr/0030-otel-otlp-ingestion.md#d7--opt-in-metric-loss-markers)).
+
+1. Sync `--modules core,audit,otel,otel_metric_losses`, apply the synced migration, and compose
+   `otelMetricLossesDrizzleSchema` if you query it with Drizzle. No code change: once a request
+   rejects points, the ingest checks that the table exists and then writes markers in the same
+   transaction as the accepted points. Without the set, ingestion is unchanged.
+2. Schedule `purgeExpiredMetricLosses(db, { nowMs })` next to `purgeExpiredTelemetry` and repeat
+   while `hasMore` is true. It uses the same per-Organization retention.
+
+A marker holds the Organization, service, `deployment.environment.name`, metric name, the
+5-minute bucket of its first lost time, the first and last lost times and a count; never a
+value. A request writes at most 32 markers: past 31 scopes, the others fold into one marker with
+empty service, environment and metric that covers every scope of the Organization, and close
+times merge. A lost point without a service or an environment is not recorded. Read markers of a
+scope, and those of every scope, with `first_at <= to AND last_at > from`.
 
 ## Trace links on log records
 

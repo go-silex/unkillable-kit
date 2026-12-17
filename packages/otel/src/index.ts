@@ -9,6 +9,12 @@ export {
   verifyOtelIngestKey,
 } from './keys'
 export {
+  MAX_METRIC_LOSS_MARKERS,
+  METRIC_LOSS_BUCKET_MS,
+  METRIC_LOSS_ENVIRONMENT_KEY,
+  type OtelMetricLoss,
+} from './metric-losses'
+export {
   otlpMetricsRequestSchema,
   type ParsedOtlpMetrics,
   parseOtlpMetricsRequest,
@@ -79,6 +85,7 @@ export {
   type OtelEventRecord,
   type OtelEventsPage,
   type OtelIngestKeyRecord,
+  type OtelMetricLossesPurgeResult,
   type OtelMetricRecord,
   type OtelMetricsPage,
   type OtelMetricType,

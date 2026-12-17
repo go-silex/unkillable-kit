@@ -39,6 +39,17 @@ const POINTS_SQL = `SELECT metric_name AS name, metric_type AS type, temporality
     AND json_extract(attributes_json, '$."deployment.environment.name"') = ?
   ORDER BY recorded_at, id LIMIT ?`
 
+/**
+ * Receiver loss markers (`otel_metric_losses`) of the target's metrics, or of every scope of its
+ * Organization, overlapping the read range.
+ */
+const LOSSES_SQL = `SELECT first_at, last_at
+  FROM otel_metric_losses
+  WHERE org_id = ? AND ((service_name = ? AND environment = ? AND metric_name IN (?, ?, ?, ?, ?))
+      OR (service_name = '' AND environment = '' AND metric_name = ''))
+    AND last_at > ? AND first_at <= ?
+  ORDER BY first_at LIMIT ?`
+
 const EVENTS_SQL = `SELECT observed_at, service_version AS release, error_type,
     json_extract(attributes_json, '$."kit.fingerprint"') AS fingerprint,
     json_extract(attributes_json, '$."kit.runtime"') AS runtime
@@ -57,6 +68,7 @@ type PointRow = {
   recorded_at: number
   release: string | null
 }
+type LossRow = { first_at: number; last_at: number }
 type EventRow = {
   observed_at: number
   release: string | null
@@ -80,8 +92,15 @@ type RejectedPoint = { end: number | null; release: string | undefined; signal: 
 
 export type TargetTelemetry = {
   points: Point[]
-  /** Set when the point read was truncated: windows ending at or after it are incomplete. */
+  /**
+   * Set when the point or loss read was truncated: windows ending at or after it are incomplete.
+   */
   pointsUntil: number | null
+  /**
+   * Ends of the windows, as inclusive ranges, in which the receiver rejected points of the target
+   * (or of every scope of its Organization): their stored points are not all of them.
+   */
+  lostWindows: { from: number; to: number }[]
   occurrences: ExceptionOccurrence[]
   /** Set when the record read was truncated: windows ending after it are incomplete. */
   occurrencesUntil: number | null
@@ -108,7 +127,7 @@ export async function readTargetTelemetry(
   range: { metricsFrom: number; exceptionsFrom: number; to: number },
   maxOccurrences: number,
 ): Promise<TargetTelemetry> {
-  const [pointResult, eventResult] = await Promise.all([
+  const [pointResult, lossResult, eventResult] = await Promise.all([
     db
       .prepare(POINTS_SQL)
       .bind(
@@ -118,6 +137,18 @@ export async function readTargetTelemetry(
         range.to,
         target.service,
         target.environment,
+        MAX_POINTS + 1,
+      )
+      .all(),
+    db
+      .prepare(LOSSES_SQL)
+      .bind(
+        target.orgId,
+        target.service,
+        target.environment,
+        ...Object.values(METRICS),
+        range.metricsFrom,
+        range.to,
         MAX_POINTS + 1,
       )
       .all(),
@@ -134,11 +165,20 @@ export async function readTargetTelemetry(
       .all(),
   ])
   const pointRows = rows<PointRow>(pointResult)
+  const lossRows = rows<LossRow>(lossResult)
   const eventRows = rows<EventRow>(eventResult)
   const pointsTruncated = pointRows.length > MAX_POINTS
+  const lossesTruncated = lossRows.length > MAX_POINTS
   const eventsTruncated = eventRows.length > maxOccurrences
   if (pointsTruncated) pointRows.length = MAX_POINTS
+  if (lossesTruncated) lossRows.length = MAX_POINTS
   if (eventsTruncated) eventRows.length = maxOccurrences
+  // Unread markers start at or after the last read one, so only windows ending there or later
+  // can hold them.
+  const until = [
+    pointsTruncated ? pointRows.at(-1)?.recorded_at : undefined,
+    lossesTruncated ? lossRows.at(-1)?.first_at : undefined,
+  ].filter((time): time is number => time !== undefined)
 
   const points: Point[] = []
   const rejectedPoints: RejectedPoint[] = []
@@ -150,7 +190,11 @@ export async function readTargetTelemetry(
   const { occurrences, rejectedAt } = acceptOccurrences(eventRows, target)
   return {
     points,
-    pointsUntil: pointsTruncated ? (pointRows.at(-1)?.recorded_at ?? null) : null,
+    pointsUntil: until.length > 0 ? Math.min(...until) : null,
+    lostWindows: lossRows.map((row) => ({
+      from: windowEnd(row.first_at),
+      to: windowEnd(row.last_at),
+    })),
     occurrences,
     occurrencesUntil: eventsTruncated ? (eventRows.at(-1)?.observed_at ?? null) : null,
     rejectedPoints,
@@ -182,11 +226,16 @@ function acceptPoint(row: PointRow): Point | undefined {
   return { key, end, value, release, named: release === null || RELEASE.test(release) }
 }
 
+/** End of the window `(end - 5 min, end]` holding a point recorded at `time`. */
+function windowEnd(time: number): number {
+  return Math.ceil(time / WINDOW_MS) * WINDOW_MS
+}
+
 function rejectedPoint(row: PointRow): RejectedPoint {
   const { recorded_at: time, value, release } = row
   const counter = COUNTERS.includes(METRIC_KEYS[row.name] as MetricKey)
   return {
-    end: Number.isSafeInteger(time) ? Math.ceil(time / WINDOW_MS) * WINDOW_MS : null,
+    end: Number.isSafeInteger(time) ? windowEnd(time) : null,
     release: release !== null && RELEASE.test(release) ? release : undefined,
     signal: counter && typeof value === 'number' && value > 0,
   }

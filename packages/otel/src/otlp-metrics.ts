@@ -1,4 +1,9 @@
 import {
+  METRIC_LOSS_ENVIRONMENT_KEY,
+  MetricLossCollector,
+  type OtelMetricLoss,
+} from './metric-losses'
+import {
   firstString,
   type ParseLimits,
   type ParseOtlpOptions,
@@ -18,7 +23,7 @@ import {
   parseTemporality,
   parseUnixNanoToMs,
 } from './otlp-schemas'
-import { boundStoredText, decodeOtlpAttributes } from './sanitize'
+import { boundStoredText, decodeOtlpAttributes, sanitizeAttributes } from './sanitize'
 import type { NewOtelMetricRow, OtelAggregationTemporality, OtelMetricType } from './types'
 
 export { otlpMetricsRequestSchema } from './otlp-schemas'
@@ -27,6 +32,8 @@ export interface ParsedOtlpMetrics {
   metrics: NewOtelMetricRow[]
   /** Data points not stored: invalid values, unsupported metric data, or over the batch cap. */
   rejectedCount: number
+  /** Bounded markers of the rejected data points' scopes and times (ADR-0030 D7). */
+  losses: OtelMetricLoss[]
 }
 
 /** One data point; `value` and `pointCount` both null means the point carries no usable number. */
@@ -142,6 +149,50 @@ function* metricsOf(
   for (const sm of scopes ?? []) yield* sm.metrics ?? []
 }
 
+/** Sanitized environment of each resource with a lost point, read once per resource. */
+const resourceEnvironments = new WeakMap<ResourceContext, string | null>()
+
+/** The sanitized environment attribute of `attrs`: undefined when absent, null when not a string. */
+function environmentOf(
+  attrs: Record<string, unknown>,
+  options: ParseOtlpOptions,
+  limits: ParseLimits,
+): string | null | undefined {
+  const sanitized = sanitizeAttributes(attrs, {
+    captureContent: options.captureContent,
+    maxStringChars: limits.maxString,
+  })
+  if (!(METRIC_LOSS_ENVIRONMENT_KEY in sanitized)) return undefined
+  const environment = sanitized[METRIC_LOSS_ENVIRONMENT_KEY]
+  return typeof environment === 'string' ? environment : null
+}
+
+/**
+ * Record a rejected point under the scope and time its row would have had: the point's own
+ * environment attribute overrides the resource's, as in `attributes_json`.
+ */
+function recordLoss(
+  metric: OtlpMetric,
+  mp: MetricPoint,
+  resource: ResourceContext,
+  options: ParseOtlpOptions,
+  limits: ParseLimits,
+  losses: MetricLossCollector,
+): void {
+  let environment = mp.point.attributes?.length
+    ? environmentOf(decodeOtlpAttributes(mp.point.attributes, limits.maxString), options, limits)
+    : undefined
+  if (environment === undefined) {
+    environment = resourceEnvironments.get(resource)
+    if (environment === undefined) {
+      environment = environmentOf(resource.attrs, options, limits) ?? null
+      resourceEnvironments.set(resource, environment)
+    }
+  }
+  const time = parseUnixNanoToMs(mp.point.timeUnixNano) ?? options.receivedAt
+  losses.add(resource.serviceName, environment, boundStoredText(metric.name, 256), time)
+}
+
 /** Append a metric's usable points to `rows` and return how many points it rejected. */
 function appendMetricRows(
   metric: OtlpMetric,
@@ -149,6 +200,7 @@ function appendMetricRows(
   options: ParseOtlpOptions,
   limits: ParseLimits,
   rows: NewOtelMetricRow[],
+  losses: MetricLossCollector,
 ): number {
   let rejected = hasKnownData(metric) ? 0 : 1
   for (const points of [sumAndGaugePoints(metric), distributionPoints(metric)]) {
@@ -158,6 +210,7 @@ function appendMetricRows(
         rows.push(toMetricRow(metric, point, resource, options, limits))
       } else {
         rejected += 1
+        recordLoss(metric, point, resource, options, limits, losses)
       }
     }
   }
@@ -179,12 +232,13 @@ export function normalizeOtlpMetrics(
 ): ParsedOtlpMetrics {
   const limits = resolveLimits(options)
   const metrics: NewOtelMetricRow[] = []
+  const losses = new MetricLossCollector()
   let rejectedCount = 0
   for (const rm of parsed.resourceMetrics ?? []) {
     const resource = resourceContext(rm.resource?.attributes, options, limits)
     for (const metric of metricsOf(rm.scopeMetrics)) {
-      rejectedCount += appendMetricRows(metric, resource, options, limits, metrics)
+      rejectedCount += appendMetricRows(metric, resource, options, limits, metrics, losses)
     }
   }
-  return { metrics, rejectedCount }
+  return { metrics, rejectedCount, losses: losses.markers() }
 }
