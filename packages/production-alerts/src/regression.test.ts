@@ -191,6 +191,26 @@ describe('compareReleases', () => {
     ])
   })
 
+  test('a change just below the absolute threshold does not regress or improve', () => {
+    // 100/10,002 → 200/10,001 per bucket rises by 0.0099999998: under +1 point, over +50%.
+    const lower = (): Point => ({ invocations: 10_002, http5xx: 100 })
+    const higher = (): Point => ({ invocations: 10_001, http5xx: 200 })
+    const rising = compare({ samples: [...series(baseline, lower), ...series(candidate, higher)] })
+    assert.equal(rising.status, 'clean')
+    assert.equal(measured(rising).http5xxRate.outcome, 'stable')
+    const falling = compareReleases({
+      scope,
+      deployments,
+      baseline: { ...candidate, release: 'v1.1.0' },
+      candidate: { release: 'v1.0.0', start: '2026-03-10T14:10:00Z', end: '2026-03-10T16:10:00Z' },
+      samples: [
+        ...series(candidate, higher),
+        ...series({ start: '2026-03-10T14:10:00Z', end: '2026-03-10T16:10:00Z' }, lower),
+      ],
+    })
+    assert.equal(measured(falling).http5xxRate.outcome, 'stable')
+  })
+
   test('a rollback compares the rolled-back release with the restored one', () => {
     const rolledBack = { release: 'v1.1.0', start: candidate.start, end: candidate.end }
     const restored = {

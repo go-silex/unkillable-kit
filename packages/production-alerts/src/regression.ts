@@ -161,9 +161,12 @@ function checkTransition(
     throw new Invalid('release-mismatch')
 }
 
-/** Rates derived from integer counts carry rounding error: a change equal to a threshold meets it. */
-function meets(change: number, threshold: number): boolean {
-  return change >= threshold - 1e-9 * Math.max(1, threshold)
+/**
+ * A change equal to a threshold meets it. Dividing counts and subtracting values rounds by a few
+ * units in the last place of the largest operand (`scale`); only that error is forgiven.
+ */
+function meets(change: number, threshold: number, scale: number): boolean {
+  return change >= threshold - 4 * Number.EPSILON * Math.max(scale, threshold)
 }
 
 function evidence(
@@ -215,9 +218,11 @@ function compareMeasurement(
   const absolute = candidate.value - baseline.value
   const relative = baseline.value === 0 ? null : absolute / baseline.value
   const limit = thresholds[measurement]
+  const scale = Math.max(Math.abs(baseline.value), Math.abs(candidate.value))
+  const relativeScale = scale / Math.abs(baseline.value)
   const exceeds = (sign: 1 | -1) =>
-    meets(sign * absolute, limit.absolute) &&
-    (relative === null ? sign === 1 : meets(sign * relative, limit.relative))
+    meets(sign * absolute, limit.absolute, scale) &&
+    (relative === null ? sign === 1 : meets(sign * relative, limit.relative, relativeScale))
   const outcome = exceeds(1) ? 'regressed' : exceeds(-1) ? 'improved' : 'stable'
   return { ...result, outcome, insufficient: null, change: { absolute, relative } }
 }
