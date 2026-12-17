@@ -377,9 +377,13 @@ const step = advanceIncidents(EMPTY_INCIDENT_BOOK, window, policy, now.toISOStri
   The horizon depends only on `now`, so one scope's windows never age out another's.
   `maxLatenessMs` must cover `recoveryMs` plus `maxWindowMs`, so recovery evidence is never
   dropped before it confirms.
-- **Retention:** a resolved incident is kept while one of its breach windows, or a window that
-  counted exception occurrences, can be replayed. It is never evicted earlier, so a replay is
-  always recognised and an occurrence is never counted twice.
+- **Retention:** a resolved incident is kept until the lateness horizon passes `replayUntil`,
+  the end of its latest breach window or window that counted exception occurrences, even
+  when the window limit has already dropped that window. Any window overlapping that evidence
+  then starts before the horizon and is stale, so a replay is always recognised and an
+  occurrence is never counted twice. Healthy windows alone keep nothing. `now` must not
+  decrease between steps on the same book. On a stale window the book is returned unchanged;
+  `report.capacity` already leaves out incidents the horizon has expired.
 - **Limits:** at most `maxIncidents` (500) open incidents and `maxIncidentsPerScope` (50) per
   scope; at most `maxRetainedIncidents` (2000) incidents in the book and `maxRetainedPerScope`
   (200) per scope, open or resolved. A new incident needs all four; a reopening already holds
@@ -401,8 +405,8 @@ Known limits of the policy:
   lateness. Beyond that, the oldest are dropped and the incident's `floor` rises past them:
   later windows starting before the floor are ignored for that incident.
 - An open incident stays open while its data is missing; `lastEvidenceAt` shows how long. A
-  resolved incident is removed once none of its breach or counted windows can be replayed; a
-  late breach after that opens a new incident even if a recovery already followed it.
+  resolved incident is removed once the horizon passes its `replayUntil`; a late breach after
+  that opens a new incident even if a recovery already followed it.
 - A full book refuses new incidents, reported in `report.overflow`, until retained windows age
   out at the lateness horizon. A refused reopening leaves its incident resolved; the breach
   window is kept, so only a later breach window can reopen it.

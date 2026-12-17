@@ -12,31 +12,28 @@ import type {
 } from './incident-types'
 
 /**
- * The book keeps every incident while one of its windows can still be replayed, so a replay is
- * always recognised. It never evicts: when a limit is reached, the opening or reopening is
- * refused and reported instead, and the limits bound the book.
+ * The book keeps every incident while a window overlapping its breach or counted evidence can
+ * still be applied, so a replay is always recognised. It never evicts: when a limit is reached,
+ * the opening or reopening is refused and reported instead, and the limits bound the book.
  */
 
-/** Drops windows that can no longer be replayed; true while the incident must be kept. */
-function prune(incident: Work, horizon: number): boolean {
-  incident.floor = Math.max(incident.floor, horizon)
-  incident.windows = incident.windows.filter((window) => window.end > incident.floor)
-  // Healthy windows that counted nothing cannot open or count anything on replay.
-  return (
-    incident.status === 'open' ||
-    incident.windows.some((window) => window.status === 'breach' || window.counted)
-  )
-}
-
+/**
+ * Keeps open incidents, and resolved ones until the horizon passes `replayUntil`. The stored
+ * windows decide neither: the window limit may already have dropped evidence, and healthy
+ * windows alone can neither open nor count anything on replay.
+ */
 export function loadBook(previous: IncidentBook, horizon: number): Map<string, Work> {
   const incidents = new Map<string, Work>()
   for (const incident of previous.incidents) {
-    const work: Work = {
+    const replayUntil = Date.parse(incident.replayUntil)
+    if (incident.status === 'resolved' && replayUntil <= horizon) continue
+    const floor = Math.max(Date.parse(incident.floor ?? '') || horizon, horizon)
+    incidents.set(incident.key, {
       ...incident,
-      windows: toApplied(incident.windows),
-      floor: Date.parse(incident.floor ?? '') || horizon,
-    }
-    if (prune(work, horizon)) incidents.set(work.key, work)
+      windows: toApplied(incident.windows).filter((window) => window.end > floor),
+      floor,
+      replayUntil,
+    })
   }
   return incidents
 }
@@ -51,6 +48,7 @@ export function toBook(incidents: Map<string, Work>, horizon: number): IncidentB
         ...incident,
         windows: fromApplied(incident.windows),
         floor: incident.floor > horizon ? iso(incident.floor) : null,
+        replayUntil: iso(incident.replayUntil),
       })),
   }
 }

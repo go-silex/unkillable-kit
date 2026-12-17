@@ -112,7 +112,9 @@ function summarizeEvidence(
  * Applies one measured window to the book. The input book is not modified. Applying the same
  * window again, or a window already covered by earlier ones, returns no transition and counts
  * nothing twice. Silence, missing coverage and windows without traffic never resolve an incident.
- * The lateness horizon comes from `now`, so one scope's windows never age out another's.
+ * The lateness horizon comes from `now`, so one scope's windows never age out another's. `now`
+ * must not decrease between steps on the same book: forgotten evidence is protected only by
+ * the horizon.
  */
 export function advanceIncidents(
   previous: IncidentBook,

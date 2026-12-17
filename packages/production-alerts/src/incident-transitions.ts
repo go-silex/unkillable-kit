@@ -63,8 +63,13 @@ function uncovered(window: Interval, ranges: readonly Interval[], from: number):
   return parts
 }
 
-/** Keeps the newest windows; the floor rises past the dropped ones so none is applied again. */
+/**
+ * Keeps the newest windows; the floor rises past the dropped ones so none is applied again.
+ * `replayUntil` records breach and counted evidence before any of it can be dropped.
+ */
 function remember(incident: Work, window: Applied): void {
+  if (window.status === 'breach' || window.counted)
+    incident.replayUntil = Math.max(incident.replayUntil, window.end)
   incident.windows.push(window)
   incident.windows.sort((a, b) => a.end - b.end || a.start - b.start)
   const dropped = incident.windows.splice(0, Math.max(0, incident.windows.length - MAX_WINDOWS))
@@ -256,5 +261,6 @@ export function open(
     exceptions: exception ? (summarize(items, policy.maxReleases) ?? null) : null,
     windows: [{ ...window, status: 'breach', counted: exception }],
     floor,
+    replayUntil: window.end,
   }
 }

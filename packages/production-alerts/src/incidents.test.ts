@@ -816,3 +816,94 @@ test('a resolved incident keeps its counted occurrences until they can no longer
   assert.equal(delayed.book.incidents.length, 1)
   assert.equal(delayed.book.incidents[0].exceptions?.count, 4)
 })
+
+/** Applies each window when it ends, as a regular poller would. */
+function live(windows: MeasuredWindow[], book: IncidentBook = EMPTY_INCIDENT_BOOK) {
+  const steps = windows.map((measured) => {
+    const step = advanceIncidents(book, measured, policy, measured.end)
+    book = step.book
+    return step
+  })
+  return {
+    book,
+    steps,
+    kinds: steps.map((step) => step.transitions.map((t) => `${t.signal}:${t.kind}`)),
+  }
+}
+const measured = [scope({ invocations: 10 })]
+const polls = (
+  from: number,
+  count: number,
+  items = (_start: number) => [] as ExceptionOccurrence[],
+) =>
+  Array.from({ length: count }, (_, i) =>
+    window(from + 4 * i, from + 4 * (i + 1), measured, items(from + 4 * i)),
+  )
+/** A step at `minute` that touches only another scope, to observe the book at that time. */
+const observe = (book: IncidentBook, minute: number) =>
+  advanceIncidents(book, healthyIn(minute - 4, minute, scopeB), policy, at(minute))
+
+test('a replay below a floor raised by the window limit never notifies or counts twice', () => {
+  const { book } = live([window(0, 4, measured, [occurrence(2), occurrence(3)]), ...polls(4, 288)])
+  assert.equal(book.incidents[0].status, 'resolved')
+  assert.equal(book.incidents[0].floor, at(4))
+  assert.equal(book.incidents[0].replayUntil, at(4))
+  const replay = advanceIncidents(
+    book,
+    window(1, 5, measured, [occurrence(2), occurrence(3)]),
+    policy,
+    at(1156),
+  )
+  assert.deepEqual(replay.transitions, [])
+  assert.equal(replay.book.incidents.length, 1)
+  assert.equal(replay.book.incidents[0].exceptions?.count, 2)
+  // A real recurrence after the truncation still reopens the same incident.
+  const recurrence = live(
+    [window(1156, 1160, measured, [occurrence(1157), occurrence(1158)])],
+    book,
+  )
+  assert.deepEqual(recurrence.kinds, [['exception:reopened']])
+})
+
+test('evidence leaves the book exactly at the horizon; a breach starting there opens', () => {
+  const { book } = live([window(0, 4, measured, [occurrence(2), occurrence(3)]), ...polls(4, 288)])
+  assert.equal(observe(book, 1443).book.incidents.length, 1)
+  const expired = observe(book, 1444)
+  assert.deepEqual(expired.book.incidents, [])
+  assert.equal(expired.report.capacity.retained, 0)
+  const breach = (start: number) =>
+    advanceIncidents(
+      book,
+      window(start, start + 6, measured, [occurrence(start + 1), occurrence(start + 2)]),
+      policy,
+      at(1444),
+    )
+  assert.equal(breach(3).report.stale, true)
+  const fresh = breach(4)
+  assert.deepEqual(
+    fresh.transitions.map((t) => [t.kind, t.incidentId]),
+    [['opened', `${book.incidents[0].key}@${at(4)}`]],
+  )
+  assert.equal(fresh.book.incidents[0].exceptions?.count, 2)
+})
+
+test('healthy polls alone never keep a resolved incident in the book', () => {
+  const { book, steps } = live([
+    failing(0, 10),
+    ...Array.from({ length: 400 }, (_, i) => healthy(10 + 4 * i, 14 + 4 * i)),
+  ])
+  assert.equal(steps[1 + 358].book.incidents.length, 1) // now = minute 1446, horizon 6
+  assert.equal(steps[1 + 359].book.incidents.length, 0) // now = minute 1450, horizon 10
+  assert.deepEqual(book.incidents, [])
+})
+
+test('occurrences below the threshold keep a resolved incident until they expire', () => {
+  const { book, kinds } = live([
+    window(0, 4, measured, [occurrence(2), occurrence(3)]),
+    ...polls(4, 10, (start) => [occurrence(start + 1)]),
+  ])
+  assert.ok(kinds.flat().includes('exception:recovered'))
+  assert.equal(book.incidents[0].replayUntil, at(44))
+  assert.equal(observe(book, 44 + 1439).book.incidents.length, 1)
+  assert.equal(observe(book, 44 + 1440).book.incidents.length, 0)
+})

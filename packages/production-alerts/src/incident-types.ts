@@ -41,6 +41,12 @@ export type Incident = {
   windows: AppliedWindow[]
   /** Windows starting before this instant are ignored; raised when old windows are dropped. */
   floor: string | null
+  /**
+   * End of the latest breach window, or window that counted occurrences, ever applied, including
+   * windows dropped since. A resolved incident is kept until the lateness horizon passes it: any
+   * window overlapping that evidence then starts before the horizon and is stale.
+   */
+  replayUntil: string
 }
 
 /** One applied window: its evidence status and whether it counted exception occurrences. */
@@ -117,7 +123,10 @@ export type IncidentReport = {
   /** Counters of each measured scope, and the evidence of every incident after the step. */
   evidence: KeyedEvidence[]
   overflow: IncidentOverflow[]
-  /** Usage against the limits after the step; a stale window changes nothing. */
+  /**
+   * Usage against the limits after the step. On a stale window the book is returned unchanged,
+   * but usage already leaves out incidents the horizon has expired.
+   */
   capacity: IncidentCapacity
   untracked: UntrackedExceptions[]
   rejectedScopes: number
@@ -135,9 +144,10 @@ export type Applied = Interval & { status: EvidenceStatus; counted: boolean }
 /** Result of applying a window to a known incident; `recurred` must pass admission to reopen. */
 export type Outcome = IncidentTransition | 'recurred' | undefined
 
-export type Work = Omit<Incident, 'windows' | 'floor'> & {
+export type Work = Omit<Incident, 'windows' | 'floor' | 'replayUntil'> & {
   windows: Applied[]
   floor: number
+  replayUntil: number
 }
 
 export type Candidate = {
