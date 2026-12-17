@@ -91,6 +91,42 @@ describe('scheduled application alerts: release transitions', () => {
     expect(regressions).toHaveLength(1)
   })
 
+  it('never lets a quiet window bridge an unknown one', async () => {
+    const quiet: Window = (db, end) => points(db, ORG_A, end, { invocations: 0, release: A })
+    const unnamed: Window = (db, end) =>
+      points(db, ORG_A, end, { invocations: 1000, release: 'preview build' })
+    const conflicting: Window = async (db, end) => {
+      await metric(db, ORG_A, 'invocations', end, 1000, B, true)
+      await metric(db, ORG_A, 'invocations', end, 0, B, true)
+    }
+    const missing: Window = async () => {}
+    for (const unknown of [conflicting, missing, unnamed]) {
+      expect(
+        await run([
+          [healthy(A), 12],
+          [quiet, 1],
+          [unknown, 1],
+          [failing(C), 12],
+        ]),
+      ).toEqual([])
+      expect(
+        await run([
+          [healthy(A), 12],
+          [unknown, 1],
+          [quiet, 1],
+          [failing(C), 12],
+        ]),
+      ).toEqual([])
+    }
+    expect(
+      await run([
+        [healthy(A), 12],
+        [quiet, 2],
+        [failing(C), 12],
+      ]),
+    ).toHaveLength(1)
+  })
+
   it('draws no conclusion across conflicting duplicates or missing data', async () => {
     const conflicting: Window = async (db, end) => {
       await metric(db, ORG_A, 'invocations', end, 1000, B, true)

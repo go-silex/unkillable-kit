@@ -552,7 +552,8 @@ and `deployment.environment.name`:
   window: the candidate (only the new release), an optional overlap of several windows (only the
   previous and new releases), then the baseline (only the previous release). Only complete
   windows of the candidate and baseline are compared. Without a unique previous release, or
-  with an unknown window between two zones, nothing is compared. Incident and saturation alerts
+  with an unknown window between two zones, nothing is compared; a quiet window names no release,
+  so it never bridges an unknown one. Incident and saturation alerts
   never depend on this comparison.
 
 A window without coverage or invocations, or with coverage `0`, is a coverage gap (`missing`),

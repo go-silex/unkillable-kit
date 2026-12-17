@@ -17,7 +17,8 @@ const within = (window: ObservedWindow, allowed: readonly string[]) =>
  * Walks back from `start` over windows whose known membership fits `allowed`, passing unknown
  * windows only when the zone continues past them. Returns the index of the first known window
  * that does not fit (-1 at the start of the series) and whether unknown windows separate it from
- * the zone, which makes the transition ambiguous.
+ * the zone, which makes the transition ambiguous. Only a window naming a release of the zone
+ * proves that the zone continues past an unknown one: a quiet window names none.
  */
 function zoneStart(
   windows: readonly ObservedWindow[],
@@ -28,8 +29,8 @@ function zoneStart(
   for (let index = start; index >= 0; index--) {
     const window = windows[index]!
     if (window.membership === 'unknown') gap = true
-    else if (allowed(window)) gap = false
-    else return { stop: index, gap }
+    else if (!allowed(window)) return { stop: index, gap }
+    else if (window.membership.length > 0) gap = false
   }
   return { stop: -1, gap }
 }
