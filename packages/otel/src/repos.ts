@@ -1,4 +1,9 @@
-export { hasOtelMetricLosses, insertOtelEvents, insertOtelMetrics } from './repos/ingest'
+export {
+  hasOtelMetricLosses,
+  insertOtelEvents,
+  insertOtelMetrics,
+  startOtelMetricLossTracking,
+} from './repos/ingest'
 export {
   authenticateOtelIngestKey,
   type CreateOtelIngestKeyInput,

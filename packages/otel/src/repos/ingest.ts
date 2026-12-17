@@ -139,6 +139,23 @@ export function insertOtelMetrics(
   return insertRows(d1, otelMetrics, METRICS_PROJECTION, key, rows, extra)
 }
 
+/**
+ * Start loss tracking: close the row the `otel_metric_losses` migration left open (every time of
+ * every Organization possibly lost) at `untilMs`, never extending an earlier close. Call it from
+ * a receiver that writes markers, before its first write.
+ */
+export async function startOtelMetricLossTracking(
+  d1: KitD1Database,
+  untilMs: number,
+): Promise<void> {
+  await d1
+    .prepare(
+      "UPDATE otel_metric_losses SET last_at = ? WHERE org_id = '' AND service_name = '' AND bucket_start = 0 AND last_at > ?",
+    )
+    .bind(untilMs, untilMs)
+    .run()
+}
+
 /** Whether the `otel_metric_losses` set is applied to this database. */
 export async function hasOtelMetricLosses(d1: KitD1Database): Promise<boolean> {
   const row = await d1

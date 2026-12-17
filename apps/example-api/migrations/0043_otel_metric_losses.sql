@@ -21,7 +21,8 @@ CREATE TABLE otel_metric_losses (
 CREATE INDEX idx_otel_metric_losses_scope_last ON otel_metric_losses (org_id, service_name, environment, metric_name, last_at);
 CREATE INDEX idx_otel_metric_losses_org_received ON otel_metric_losses (org_id, received_at);
 
--- Losses before this migration were never recorded: one permanent row marks every earlier time
--- of every Organization as possibly lost (rounded up to the next second).
+-- Losses are recorded only once a receiver that writes these markers serves the database, which
+-- may come after this migration. Until then one permanent row marks every time of every
+-- Organization as possibly lost; that receiver closes it at its first request.
 INSERT INTO otel_metric_losses (org_id, service_name, environment, metric_name, bucket_start, first_at, last_at, rejected_points, received_at)
-VALUES ('', '', '', '', 0, 0, (unixepoch() + 1) * 1000, 1, (unixepoch() + 1) * 1000);
+VALUES ('', '', '', '', 0, 0, 9007199254740991, 1, unixepoch() * 1000);

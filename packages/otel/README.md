@@ -66,9 +66,9 @@ tell a period it holds every point of from one that lost points
 ([ADR-0030 D7](../../docs/kit/architecture/adr/0030-otel-otlp-ingestion.md#d7--opt-in-metric-loss-markers)).
 
 1. Sync `--modules core,audit,otel,otel_metric_losses`, apply the synced migration, and compose
-   `otelMetricLossesDrizzleSchema` if you query it with Drizzle. No code change: once a request
-   rejects points, the ingest checks that the table exists and then writes markers in the same
-   transaction as the accepted points. Without the set, ingestion is unchanged.
+   `otelMetricLossesDrizzleSchema` if you query it with Drizzle. No code change: the ingest
+   detects the table and then writes markers in the same transaction as the accepted points.
+   Without the set, storage and responses are unchanged.
 2. Schedule `purgeExpiredMetricLosses(db, { nowMs })` next to `purgeExpiredTelemetry` and repeat
    while `hasMore` is true. It uses the same per-Organization retention.
 
@@ -78,10 +78,13 @@ value. A request writes at most 32 markers: past 31 scopes, the others fold into
 empty service, environment and metric that covers every scope of the Organization, and close
 times merge. The environment is the one the point's stored `attributes_json` would have kept; a
 lost point without a service or an environment is not recorded. The migration also writes one
-permanent row with an empty Organization covering every time before it, since earlier losses
-are unknown. Read the markers of a scope, of every scope of its Organization and of the empty
-Organization with `first_at <= to AND last_at > from`, in the same D1 batch as the points so
-both come from one snapshot.
+permanent row with an empty Organization that marks every time as possibly lost until this
+receiver serves: its first request that sees the set closes the row one bucket later
+(`startOtelMetricLossTracking`; call it yourself before writing markers from another receiver).
+Until it sees the set, the receiver checks for it at most once per 5 minutes, and on every
+request that rejects points. Read the markers of a scope, of every scope of its Organization and
+of the empty Organization with `first_at <= to AND last_at > from`, in the same D1 batch as the
+points so both come from one snapshot.
 
 ## Trace links on log records
 

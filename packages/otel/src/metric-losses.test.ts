@@ -143,13 +143,17 @@ function protobufRequest(resources: Resource[]): Uint8Array<ArrayBuffer> {
   return new Uint8Array(bytes)
 }
 
-async function createTestEnv(d1?: KitD1Database, maxBatchRecords = 2) {
+/** The migration's row for every Organization: its times are those of possibly unrecorded losses. */
+const BOUNDARY_SQL = "SELECT first_at, last_at FROM otel_metric_losses WHERE org_id = ''"
+const OPEN = Number.MAX_SAFE_INTEGER
+
+async function createTestEnv(d1?: KitD1Database, maxBatchRecords = 2, nowMs = T0) {
   const db = d1 ?? (await createOtelTestDb())
   const app = createOtelIngestApp({
     getDb: () => db,
     maxBodyBytes: 512 * 1024,
     maxBatchRecords,
-    now: () => T0,
+    now: () => nowMs,
   })
   const keys: Record<string, string> = {}
   for (const orgId of [ORG_A, ORG_B]) {
@@ -213,6 +217,21 @@ describe('metric loss markers (otel_metric_losses)', () => {
         marker(T0 + W, T0 + W + 1, T0 + W + 1),
       ])
     }
+  })
+
+  it('starts loss tracking at the first request the marker-capable receiver serves', async () => {
+    const d1 = await createOtelTestDb()
+    const boundary = async () => (await d1.prepare(BOUNDARY_SQL).all()) as { results?: unknown[] }
+    // Applied before any marker-capable receiver: every time is possibly lost.
+    expect((await boundary()).results).toEqual([{ first_at: 0, last_at: OPEN }])
+    const first = await createTestEnv(d1, 500)
+    expect((await first.post(ROLLOUT)).status).toBe(200)
+    // Closed one bucket after that request, even without a loss, for in-flight older requests.
+    expect((await boundary()).results).toEqual([{ first_at: 0, last_at: T0 + W }])
+    // Another isolate later never extends it.
+    const later = await createTestEnv(d1, 500, T0 + 3 * W)
+    expect((await later.post(ROLLOUT)).status).toBe(200)
+    expect((await boundary()).results).toEqual([{ first_at: 0, last_at: T0 + W }])
   })
 
   it('writes nothing without a rejected point', async () => {
@@ -364,16 +383,11 @@ describe('metric loss markers (otel_metric_losses)', () => {
     }
     expect((await listOtelMetrics(d1, { orgId: ORG_A })).items).toHaveLength(4)
 
-    const applied = Date.now()
     sqlite.exec(readKitSchemaSql('0043_otel_metric_losses.sql'))
+    expect(sqlite.prepare(BOUNDARY_SQL).all()).toEqual([{ first_at: 0, last_at: OPEN }])
     expect((await post(ROLLOUT)).status).toBe(200)
     expect(await losses()).toHaveLength(2)
-    // Losses before the migration are unknown: every earlier time of every Organization is marked.
-    const before = sqlite
-      .prepare("SELECT first_at, last_at FROM otel_metric_losses WHERE org_id = ''")
-      .all() as { first_at: number; last_at: number }[]
-    expect(before).toHaveLength(1)
-    expect(before[0]!.first_at).toBe(0)
-    expect(before[0]!.last_at).toBeGreaterThanOrEqual(applied)
+    // The serving receiver detected the set on a lossy request and started tracking then.
+    expect(sqlite.prepare(BOUNDARY_SQL).all()).toEqual([{ first_at: 0, last_at: T0 + W }])
   })
 })

@@ -41,8 +41,8 @@ const POINTS_SQL = `SELECT metric_name AS name, metric_type AS type, temporality
 
 /**
  * Receiver loss markers (`otel_metric_losses`) of the target's metrics, of every scope of its
- * Organization, or of every Organization (times before the set was applied), overlapping the
- * read range.
+ * Organization, or of every Organization (times before a marker-capable receiver served),
+ * overlapping the read range.
  */
 const LOSSES_SQL = `SELECT first_at, last_at
   FROM otel_metric_losses

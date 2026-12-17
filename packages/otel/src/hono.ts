@@ -3,6 +3,7 @@ import { type Context, Hono } from 'hono'
 import { ZodError } from 'zod'
 import { RequestBodyError, readBoundedBody, readBoundedJson } from './http-body'
 import { parseOtelBearer } from './keys'
+import { type LossesApplied, trackLosses } from './loss-tracking'
 import { type ParsedOtlpMetrics, parseOtlpMetricsRequest } from './otlp-metrics'
 import { type ParsedOtlpLogs, type ParseOtlpOptions, parseOtlpLogsRequest } from './otlp-parser'
 import {
@@ -13,7 +14,7 @@ import {
 import { encodeProtobufExportResponse, encodeProtobufStatus } from './otlp-protobuf-response'
 import { type ParsedOtlpTraces, parseOtlpTracesRequest } from './otlp-traces'
 import { InvalidProtobufError } from './protobuf-wire'
-import { hasOtelMetricLosses, insertOtelEvents, insertOtelMetrics } from './repos/ingest'
+import { insertOtelEvents, insertOtelMetrics } from './repos/ingest'
 import {
   findOtelIngestKey,
   getOtelOrgSettings,
@@ -129,10 +130,11 @@ async function storeMetrics(
   key: AuthenticatedIngestKey,
   parsed: ParsedOtlpMetrics,
   receivedAt: number,
-  lossesApplied: (db: KitD1Database) => Promise<boolean>,
+  lossesApplied: LossesApplied,
 ): Promise<OtlpMetricsResponse | null> {
+  const lossy = parsed.losses.length > 0
   const losses =
-    parsed.losses.length > 0 && (await lossesApplied(db))
+    (await lossesApplied(db, receivedAt, lossy)) && lossy
       ? { markers: parsed.losses, receivedAt }
       : undefined
   const stored = await insertOtelMetrics(db, key, parsed.metrics, losses)
@@ -191,7 +193,7 @@ async function storeSignal(
   signal: Signal,
   payload: IngestPayload,
   options: ParseOtlpOptions & { maxBatchRecords: number },
-  lossesApplied: (db: KitD1Database) => Promise<boolean>,
+  lossesApplied: LossesApplied,
 ): Promise<ExportResponse | null> {
   const parsed = parseSignal(signal, payload, options)
   // Spans record key usage inside their admitted write batch.
@@ -229,14 +231,7 @@ export function createOtelIngestApp<TEnv extends Record<string, unknown> = Recor
     maxAttributesBytes: options.maxAttributesBytes ?? DEFAULT_MAX_ATTRIBUTES_BYTES,
   }
   const now = options.now ?? (() => Date.now())
-  // Checked per database once a request rejects metric points, until the set is seen applied.
-  const lossesSeen = new WeakSet<KitD1Database>()
-  const lossesApplied = async (db: KitD1Database) => {
-    if (lossesSeen.has(db)) return true
-    if (!(await hasOtelMetricLosses(db))) return false
-    lossesSeen.add(db)
-    return true
-  }
+  const lossesApplied = trackLosses()
 
   async function ingest(c: Context<{ Bindings: TEnv }>, signal: Signal): Promise<Response> {
     const mime = c.req.header('content-type')?.split(';', 1)[0]?.trim().toLowerCase()

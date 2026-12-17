@@ -259,18 +259,20 @@ describe('scheduled application alerts: release transitions', () => {
     expect(await outcome(721)).toEqual([])
   })
 
-  it('never compares windows from before the loss markers were recorded', async () => {
-    // The `otel_metric_losses` migration ran after this synthetic history: its losses are unknown.
-    const outcome = async (appliedNow: boolean) => {
-      const db = createDb({ appliedNow })
+  it('never compares windows before a marker-capable receiver served the database', async () => {
+    // Until then the receiver may have dropped points without a marker.
+    const outcome = async (trackedFrom?: number | 'never') => {
+      const db = createDb({ trackedFrom })
       const s = slack()
       for (let index = 1; index <= 12; index++) await healthy(A)(db, at(index))
       for (let index = 13; index <= 24; index++) await failing(C)(db, at(index))
       await tick(db, at(24), s.fetch, { config: SETTINGS })
       return s.texts.filter((text) => text.includes('📉'))
     }
-    expect(await outcome(false)).toHaveLength(1)
-    expect(await outcome(true)).toEqual([])
+    expect(await outcome()).toHaveLength(1)
+    expect(await outcome('never')).toEqual([])
+    expect(await outcome(at(1))).toHaveLength(1)
+    expect(await outcome(at(13))).toEqual([])
   })
 
   it('reads points and loss markers from one snapshot while an ingest commits', async () => {

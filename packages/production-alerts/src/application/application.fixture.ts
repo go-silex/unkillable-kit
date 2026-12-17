@@ -34,13 +34,19 @@ export function config(extra: Record<string, unknown> = {}) {
 }
 
 /**
- * A migrated database. The `otel_metric_losses` migration marks every earlier time as possibly
- * lost; by default its row is removed, as for a set applied before the synthetic history.
+ * A migrated database. The `otel_metric_losses` migration marks every time as possibly lost
+ * until a marker-capable receiver closes that row at `trackedFrom`; by default the row is
+ * removed, as for a receiver serving since before the synthetic history.
  */
-export function createDb(options: { appliedNow?: boolean } = {}): AlertsD1Database {
+export function createDb(options: { trackedFrom?: number | 'never' } = {}): AlertsD1Database {
   const sqlite = new Database(':memory:')
   const { d1 } = createMigratedSqliteD1(sqlite, onTestFinished)
-  if (!options.appliedNow) sqlite.exec("DELETE FROM otel_metric_losses WHERE org_id = ''")
+  if (options.trackedFrom === undefined)
+    sqlite.exec("DELETE FROM otel_metric_losses WHERE org_id = ''")
+  else if (options.trackedFrom !== 'never')
+    sqlite
+      .prepare("UPDATE otel_metric_losses SET last_at = ? WHERE org_id = ''")
+      .run(options.trackedFrom)
   return d1
 }
 

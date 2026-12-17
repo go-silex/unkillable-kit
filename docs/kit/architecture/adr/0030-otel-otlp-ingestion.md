@@ -198,14 +198,21 @@ OTLP ingestion authenticates with dedicated per-Organization keys stored in `ote
   into the same row per scope and bucket.
 - Markers commit in the same D1 batch as the accepted points, bound to the key's Organization and
   re-checking key admission. The OTLP response and its `partialSuccess` count are unchanged.
-- The receiver writes markers only when the table exists: it checks `sqlite_master` once a
-  request rejects points, then remembers a positive answer per database. Deployments without the
-  set ingest exactly as before. `purgeExpiredMetricLosses` applies the D4 retention to markers
-  by their latest `received_at`.
-- Losses before the set is applied were never recorded. The migration therefore writes one
-  permanent row with empty Organization, service, environment and metric whose times run from
-  0 to the migration time: every earlier period of every Organization counts as possibly lost.
-  The purge never removes it.
+- The receiver writes markers only when the table exists: it checks `sqlite_master` (below),
+  then remembers a positive answer per database. Deployments without the set store and answer
+  exactly as before, with at most that one read per 5 minutes per isolate and one per request
+  that rejects points. `purgeExpiredMetricLosses` applies the D4 retention to markers by their
+  latest `received_at`.
+- Losses are recorded only once a receiver that writes markers serves the database; D1
+  migrations run before the Worker deploy, so the previous receiver may still drop points
+  unmarked on the new schema. The migration therefore writes one permanent row with empty
+  Organization, service, environment and metric, open from 0 to the largest safe integer: every
+  time of every Organization counts as possibly lost. A marker-capable receiver closes it
+  (`startOtelMetricLossTracking`) the first time it sees the set, one bucket after that request
+  so requests the previous version still finishes stay covered, and never extends an earlier
+  close. Until it sees the set, it re-checks on every request that rejects points and at most
+  once per bucket otherwise. The purge never removes the row. A gradual deployment that keeps
+  the previous version serving a share of traffic longer than one bucket is not covered.
 - Readers scoped to an Organization, service and environment treat a period overlapping a
   marker of that scope, of every scope of the Organization or of the empty Organization as
   incompletely stored, and read markers and points in one D1 batch (one transaction) so that
