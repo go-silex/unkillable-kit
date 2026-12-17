@@ -17,6 +17,11 @@ private content. Contract and configuration: [observability](../../docs/kit/obse
   the exception, and `relayBrowserReports(request)` for the relay route. These promises never
   reject; pass the delivery to `waitUntil`. Invalid configuration, including an endpoint whose
   path does not end in `/v1/logs`, throws a `TypeError` whose message never contains the key.
+- `@kit/observability/diagnose`: server-only, opt-in. `createIncidentDiagnoser(options)`
+  returns `diagnose(group)`, an advisory hypothesis for one grouped `kit.exception` incident
+  through `@kit/infer`, bounded in calls and tokens, with a location only from a server-owned,
+  fingerprint-confirmed allowlist. `createIncidentDiagnoser(undefined)` is disabled. Contract:
+  [incident diagnosis](../../docs/kit/observability.md#incident-diagnosis-opt-in).
 
 ## Composition
 
@@ -36,3 +41,4 @@ Mount the relay only behind the browser session and origin guards; the reporter 
 authenticate. [`example-api`](../../apps/example-api/src/lib/observability.ts) and
 [`example-web`](../../apps/example-web/src/lib/observability.ts) are the reference call sites.
 The package has no runtime dependency on `@kit/otel`; any OTLP/HTTP JSON logs endpoint works.
+Only the `diagnose` subpath imports `@kit/infer`; the browser and capture subpaths do not.

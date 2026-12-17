@@ -11,6 +11,13 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   message, stack, URL or user data. Browsers report through a session-guarded relay and never
   hold an ingestion key. The Example Apps capture nothing until configured; Products see no
   change (go-silex/unkillable-kit#841).
+- `@kit/observability/diagnose` offers an opt-in, advisory diagnosis of one grouped
+  `kit.exception` incident through `@kit/infer`: a likely cause, a confidence, a verification
+  step and, only when the group fingerprint confirms it, a code location from a server-owned
+  allowlist. The model picks closed values; the Kit words the hypothesis and the step. It sends no source, stack, message or user data, requires a non-logging profile,
+  bounds calls and tokens, and never acts on the answer. Nothing calls it by default
+  ([incident diagnosis](docs/kit/observability.md#incident-diagnosis-opt-in),
+  go-silex/unkillable-kit#842).
 
 ### Production alerts
 
