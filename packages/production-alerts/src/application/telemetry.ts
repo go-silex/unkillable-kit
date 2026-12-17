@@ -71,6 +71,13 @@ type EventRow = {
  */
 type Point = { key: MetricKey; end: number; value: number; release: string | null; named: boolean }
 
+/**
+ * A stored metric point the evaluator rejected. `end` is the window it falls in (`null` when its
+ * time is unusable, which affects every window); `release` is its token `service.version`, if
+ * any; `signal` tells whether it is a positive counter value, so its release was seen serving.
+ */
+type RejectedPoint = { end: number | null; release: string | undefined; signal: boolean }
+
 export type TargetTelemetry = {
   points: Point[]
   /** Set when the point read was truncated: windows ending at or after it are incomplete. */
@@ -78,7 +85,7 @@ export type TargetTelemetry = {
   occurrences: ExceptionOccurrence[]
   /** Set when the record read was truncated: windows ending after it are incomplete. */
   occurrencesUntil: number | null
-  rejectedPoints: number
+  rejectedPoints: RejectedPoint[]
   /**
    * Times of rejected `kit.exception` records; `null` when the time itself is unusable, which
    * leaves every window's exceptions incomplete.
@@ -134,9 +141,11 @@ export async function readTargetTelemetry(
   if (eventsTruncated) eventRows.length = maxOccurrences
 
   const points: Point[] = []
+  const rejectedPoints: RejectedPoint[] = []
   for (const row of pointRows) {
     const point = acceptPoint(row)
     if (point) points.push(point)
+    else rejectedPoints.push(rejectedPoint(row))
   }
   const { occurrences, rejectedAt } = acceptOccurrences(eventRows, target)
   return {
@@ -144,7 +153,7 @@ export async function readTargetTelemetry(
     pointsUntil: pointsTruncated ? (pointRows.at(-1)?.recorded_at ?? null) : null,
     occurrences,
     occurrencesUntil: eventsTruncated ? (eventRows.at(-1)?.observed_at ?? null) : null,
-    rejectedPoints: pointRows.length - points.length,
+    rejectedPoints,
     rejectedAt,
   }
 }
@@ -171,6 +180,16 @@ function acceptPoint(row: PointRow): Point | undefined {
   if (!shaped) return undefined
   const { release } = row
   return { key, end, value, release, named: release === null || RELEASE.test(release) }
+}
+
+function rejectedPoint(row: PointRow): RejectedPoint {
+  const { recorded_at: time, value, release } = row
+  const counter = COUNTERS.includes(METRIC_KEYS[row.name] as MetricKey)
+  return {
+    end: Number.isSafeInteger(time) ? Math.ceil(time / WINDOW_MS) * WINDOW_MS : null,
+    release: release !== null && RELEASE.test(release) ? release : undefined,
+    signal: counter && typeof value === 'number' && value > 0,
+  }
 }
 
 function acceptOccurrences(eventRows: EventRow[], target: ApplicationTarget) {

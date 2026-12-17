@@ -537,26 +537,28 @@ and `deployment.environment.name`:
   end: delta sums `cloudflare.worker.invocations`, `cloudflare.worker.http_5xx` and
   `cloudflare.worker.failures` that start at the window start, and gauges
   `cloudflare.worker.coverage` (observed fraction, 0–1) and `cloudflare.worker.wall_ms` (mean wall
-  time). Other shapes are ignored. Points of several releases in one window are added; two
-  different values for the same metric, window and release make the window missing, and so do
-  more errors than invocations for a release and totals beyond the safe-integer range. Every
+  time). Points of other shapes are rejected and make their window `partial`; a rejected
+  positive counter still shows its release. Points of several releases in one window are added;
+  two different values for the same metric, window and release make the window missing, and so
+  do more errors than invocations for a release and totals beyond the safe-integer range. Every
   release with any point (except a coverage point without a release) must report its own
-  invocations and coverage, either per release or without a release; with positive invocations it
-  must also report its own `http_5xx` and `failures` points; every release with traffic or errors
-  must have no `service.version` or a release token; otherwise the window is `partial`, and a
-  release seen without its invocations makes its releases unknown. Releases are told apart by
-  their exact label and never merged. Error counts include only releases that reported their own
-  invocations, so partial counts are lower bounds. Incidents and release comparisons use this
-  same verdict.
-  A release belongs to a window when it reports positive invocations, HTTP 5xx or failures, so
-  a release seen only through its errors still counts. A `missing` window, or one where such a
-  release has no token `service.version`, has unknown releases; only a complete window without
-  traffic is quiet. The latest change is read back from the newest window: the candidate (only
-  the new release), an optional overlap of several windows (only the previous and new
-  releases), then the baseline (only the previous release).
-  Only complete windows of the candidate and baseline are compared. Without a unique previous
-  release, or with an unknown window between two zones, nothing is compared; a quiet window
-  names no release, so it never bridges an unknown one. Incident and saturation alerts
+  invocations and coverage, either per release or without a release; with positive invocations
+  it must also report its own `http_5xx` and `failures` points; every release with traffic or
+  errors must have no `service.version` or a release token; otherwise the window is `partial`.
+  Releases are told apart by their exact label and never merged. Error counts include only
+  releases that reported their own invocations, so partial counts are lower bounds. Incidents
+  and release comparisons use this same verdict.
+  A release is seen in a window when any of its points, accepted or rejected, carries positive
+  invocations, HTTP 5xx or failures; a seen release is never dropped, whatever the window's
+  state. The seen releases are exact only for a fully covered window where every release
+  reports its invocations and coverage, without rejected points or traffic under a missing or
+  non-token `service.version`; only an exact window without a seen release is quiet. A window
+  showing a release foreign to a zone always ends it. The latest change is read back from the
+  newest window: the candidate (only the new release), an optional overlap of several windows
+  (only the previous and new releases), then the baseline (only the previous release). Only
+  complete windows of the candidate and baseline are compared. Without a unique previous
+  release, or with an inexact window between two zones, nothing is compared; a quiet window
+  names no release, so it never bridges an inexact one. Incident and saturation alerts
   never depend on this comparison.
 
 A window without coverage or invocations, or with coverage `0`, is a coverage gap (`missing`),

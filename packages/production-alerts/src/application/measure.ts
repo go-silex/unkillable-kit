@@ -18,10 +18,10 @@ function attributedSum(byRelease: ByRelease, key: 'http5xx' | 'failures') {
 }
 
 /**
- * Whether a release reports more errors than its invocations (`contradictory`), and whether every
- * release seen in the window is accounted for (`attributed`): any release with a point, except
- * the shared coverage without a release, reports its own invocations and coverage (its own or the
- * shared one), and its counters when it had traffic.
+ * Whether a release reports more errors than its invocations (`contradictory`); whether every
+ * release with a point, except the shared coverage without a release, reports its own
+ * invocations and coverage, its own or the shared one (`covered`); and whether each one with
+ * traffic also reports its own counters (`attributed`).
  */
 function attribution(byRelease: ByRelease) {
   const own = (key: MetricKey, release: string | null) => byRelease.get(key)?.get(release)
@@ -29,33 +29,40 @@ function attribution(byRelease: ByRelease) {
     ([release, count]) =>
       (own('http5xx', release) ?? 0) > count || (own('failures', release) ?? 0) > count,
   )
-  const seen = new Set<string | null>()
+  const releases = new Set<string | null>()
   for (const [key, values] of byRelease)
     for (const release of values.keys())
-      if (key !== 'coverage' || release !== null) seen.add(release)
-  // A release seen without its invocations may have served unmeasured traffic.
-  const unaccounted = [...seen].some((release) => own('invocations', release) === undefined)
+      if (key !== 'coverage' || release !== null) releases.add(release)
+  const covered = [...releases].every(
+    (release) =>
+      own('invocations', release) !== undefined &&
+      (own('coverage', release) ?? own('coverage', null)) !== undefined,
+  )
   const attributed =
-    !unaccounted &&
-    [...seen].every((release) => {
-      const count = own('invocations', release) ?? 0
-      return (
-        (own('coverage', release) ?? own('coverage', null)) !== undefined &&
-        (count === 0 ||
-          (own('http5xx', release) !== undefined && own('failures', release) !== undefined))
-      )
-    })
-  return { contradictory, unaccounted, attributed }
+    covered &&
+    [...releases].every(
+      (release) =>
+        own('invocations', release) === 0 ||
+        (own('http5xx', release) !== undefined && own('failures', release) !== undefined),
+    )
+  return { contradictory, covered, attributed }
 }
 
-/** Values of one window per metric and raw release label; `conflict` marks contradictory duplicates. */
+const SIGNALS: Record<string, true> = { invocations: true, http5xx: true, failures: true }
+
+/**
+ * Values of one window per metric and raw release label; `conflict` marks contradictory
+ * duplicates. `seen` keeps every token release with a positive counter on any point, duplicates
+ * included, so evidence of a release is never lost; `unnamed` and `anonymous` mark traffic or
+ * errors under a non-token label or without a label.
+ */
 function groupPoints(telemetry: TargetTelemetry, end: number) {
   const byRelease: ByRelease = new Map()
-  let conflict = false
-  const invalid = new Set<string | null>()
+  const seen = new Set<string>()
+  const flags = { conflict: false, unnamed: false, anonymous: false }
   for (const point of telemetry.points) {
     if (point.end !== end) continue
-    if (!point.named) invalid.add(point.release)
+    if (SIGNALS[point.key] && point.value > 0) noteSignal(point, seen, flags)
     let values = byRelease.get(point.key)
     if (!values) {
       values = new Map()
@@ -63,17 +70,30 @@ function groupPoints(telemetry: TargetTelemetry, end: number) {
     }
     const previous = values.get(point.release)
     // A retried export can store the same point twice; different values cannot both be right.
-    if (previous !== undefined && previous !== point.value) conflict = true
+    if (previous !== undefined && previous !== point.value) flags.conflict = true
     values.set(point.release, point.value)
   }
-  return { byRelease, conflict, invalid }
+  return { byRelease, seen, ...flags }
 }
 
-/** Whether a release reported positive invocations, HTTP 5xx or failures in the window. */
-function signalled(byRelease: ByRelease, release: string | null): boolean {
-  return (['invocations', 'http5xx', 'failures'] as const).some(
-    (key) => (byRelease.get(key)?.get(release) ?? 0) > 0,
-  )
+function noteSignal(
+  point: TargetTelemetry['points'][number],
+  seen: Set<string>,
+  flags: { unnamed: boolean; anonymous: boolean },
+) {
+  if (point.release === null) flags.anonymous = true
+  else if (!point.named) flags.unnamed = true
+  else seen.add(point.release)
+}
+
+/** Totals of one window; `unsafe` when safe points add up past the safe-integer range. */
+function totals(byRelease: ByRelease) {
+  const served = byRelease.get('invocations')
+  const invocations = served ? [...served.values()].reduce((a, b) => a + b, 0) : undefined
+  const http5xx = attributedSum(byRelease, 'http5xx')
+  const failures = attributedSum(byRelease, 'failures')
+  const unsafe = ![invocations ?? 0, http5xx, failures].every(Number.isSafeInteger)
+  return { invocations, http5xx, failures, unsafe }
 }
 
 /**
@@ -81,36 +101,37 @@ function signalled(byRelease: ByRelease, release: string | null): boolean {
  * samples. Releases are distinct per raw `service.version` label and never merge.
  * - `missing`: no coverage, coverage 0, no invocations, contradictory duplicates, a release
  *   reporting more errors than its invocations, or totals beyond the safe-integer range.
- * - `complete`: full coverage; every release seen in the window is accounted for (see
- *   `attribution`); every release with traffic or errors has a token label or none; within the
- *   read limit.
+ * - `measured`: not missing, full coverage, every release `covered` (see `attribution`), no
+ *   traffic or errors under a non-token label, no rejected point in the window, within the read
+ *   limit.
+ * - `complete`: measured, and every release with traffic reports its own counters.
  * - `partial` otherwise.
+ * `seen` lists the token releases with traffic or errors on any accepted or rejected point,
+ * whatever the state; `exact` tells that they are all the releases of a measured window.
  * Error counts only include releases with their own invocations, so partial counts are lower
  * bounds of attributable errors and never exceed the invocations.
  */
 function windowEvidence(telemetry: TargetTelemetry, end: number) {
-  const { byRelease, conflict, invalid } = groupPoints(telemetry, end)
-  // A non-token label matters only where it carries traffic or errors that must be named.
-  const unnamed = [...invalid].some((release) => signalled(byRelease, release))
-  const { contradictory, unaccounted, attributed } = attribution(byRelease)
+  const { byRelease, seen, conflict, unnamed, anonymous } = groupPoints(telemetry, end)
+  const rejected = telemetry.rejectedPoints.filter(
+    (point) => point.end === null || point.end === end,
+  )
+  for (const point of rejected) if (point.signal && point.release) seen.add(point.release)
+  const { contradictory, covered, attributed } = attribution(byRelease)
   const coverageValues = byRelease.get('coverage')
   const coverage = coverageValues ? Math.min(...coverageValues.values()) : undefined
-  const served = byRelease.get('invocations')
-  const invocations = served ? [...served.values()].reduce((a, b) => a + b, 0) : undefined
-  const http5xx = attributedSum(byRelease, 'http5xx')
-  const failures = attributedSum(byRelease, 'failures')
+  const { invocations, http5xx, failures, unsafe } = totals(byRelease)
   const cut = telemetry.pointsUntil !== null && end >= telemetry.pointsUntil
-  // Safe points can still add up past the range the incident policy accepts.
-  const unsafe = ![invocations ?? 0, http5xx, failures].every(Number.isSafeInteger)
+  const missing = conflict || contradictory || unsafe || !coverage || invocations === undefined
+  const measured = !missing && coverage >= 1 && covered && !unnamed && rejected.length === 0 && !cut
   let state: Coverage | 'missing' = 'partial'
-  if (conflict || contradictory || unsafe || !coverage || invocations === undefined)
-    state = 'missing'
-  else if (coverage >= 1 && attributed && !unnamed && !cut) state = 'complete'
+  if (missing) state = 'missing'
+  else if (measured && attributed) state = 'complete'
   return {
     state,
     byRelease,
-    unaccounted,
-    invalid,
+    seen: [...seen].sort(),
+    exact: measured && !anonymous,
     coverage,
     invocations,
     http5xx,
@@ -151,38 +172,14 @@ export function measureWindow(
 }
 
 /**
- * Which releases a window shows:
- * - `unknown`: the window is `missing` (no or zero coverage, no invocations, conflicting
- *   duplicates, more errors than invocations, unsafe totals), a release is seen without its
- *   invocations, or a release with traffic or errors has no `service.version` or a non-token one;
- * - otherwise the sorted releases with positive invocations, HTTP 5xx or failures, so a release
- *   seen only through its errors still counts. Only a complete window without traffic lists none;
- *   any other window without a release is unknown.
+ * One observed window for the release comparison:
+ * - `seen`: the sorted token releases with traffic or errors, never dropped, even when the
+ *   window is incomplete, so a foreign release always ends a zone;
+ * - `exact`: `seen` is every release of a measured window (see `windowEvidence`); a window
+ *   without a release is quiet only when exact.
+ * Only `sample` of a complete, exact window enters the comparison.
  */
-type Membership = readonly string[] | 'unknown'
-
-/**
- * One observed window for the release comparison. Every window marks release changes through its
- * membership; only `sample` of a complete window with known membership enters the comparison.
- */
-export type ObservedWindow = { membership: Membership; sample?: ReleaseSample }
-
-function membershipOf(evidence: ReturnType<typeof windowEvidence>): Membership {
-  // The shared verdict decides what was measured: a missing window is never quiet.
-  if (evidence.state === 'missing' || evidence.unaccounted) return 'unknown'
-  const { byRelease, invalid } = evidence
-  const members = new Set<string | null>()
-  for (const values of byRelease.values())
-    for (const release of values.keys()) if (signalled(byRelease, release)) members.add(release)
-  // Quiet is a positive claim: only a fully measured window shows no traffic.
-  if (members.size === 0 && evidence.state !== 'complete') return 'unknown'
-  const named: string[] = []
-  for (const release of members) {
-    if (release === null || invalid.has(release)) return 'unknown'
-    named.push(release)
-  }
-  return named.sort()
-}
+export type ObservedWindow = { seen: readonly string[]; exact: boolean; sample?: ReleaseSample }
 
 /** The release comparison observation of one window. Releases come from metric points only. */
 export function releaseSample(
@@ -191,13 +188,11 @@ export function releaseSample(
   end: number,
 ): ObservedWindow {
   const evidence = windowEvidence(telemetry, end)
-  const membership = membershipOf(evidence)
-  const { byRelease, invocations } = evidence
-  if (membership === 'unknown' || evidence.state !== 'complete' || invocations === undefined)
-    return { membership }
+  const { byRelease, invocations, seen, exact } = evidence
+  if (!exact || evidence.state !== 'complete' || invocations === undefined) return { seen, exact }
   const wall = byRelease.get('wallMs')
   // A release without its own wall time leaves the window's mean unknown, never zero.
-  const weighted = membership.reduce(
+  const weighted = seen.reduce(
     (total, release) =>
       total +
       (wall?.get(release) ?? Number.NaN) * (byRelease.get('invocations')?.get(release) ?? 0),
@@ -205,7 +200,8 @@ export function releaseSample(
   )
   const wallMs = invocations > 0 && !Number.isNaN(weighted) ? weighted / invocations : null
   return {
-    membership,
+    seen,
+    exact,
     sample: {
       orgId: target.orgId,
       service: target.service,
@@ -217,7 +213,7 @@ export function releaseSample(
       failures: evidence.failures,
       wallMs,
       coverage: evidence.coverage ?? 0,
-      releases: [...membership],
+      releases: [...seen],
     },
   }
 }

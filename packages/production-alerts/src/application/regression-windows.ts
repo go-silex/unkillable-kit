@@ -10,27 +10,30 @@ export type ReleaseWindows = {
   full: boolean
 }
 
-const within = (window: ObservedWindow, allowed: readonly string[]) =>
-  window.membership !== 'unknown' && window.membership.every((release) => allowed.includes(release))
+const subset = (releases: readonly string[], allowed: readonly string[]) =>
+  releases.every((release) => allowed.includes(release))
 
 /**
- * Walks back from `start` over windows whose known membership fits `allowed`, passing unknown
- * windows only when the zone continues past them. Returns the index of the first known window
- * that does not fit (-1 at the start of the series) and whether unknown windows separate it from
- * the zone, which makes the transition ambiguous. Only a window naming a release of the zone
- * proves that the zone continues past an unknown one: a quiet window names none.
+ * Walks back from `start` over the windows of a zone of `releases`. An exact window ends the
+ * zone unless it `fits`; an inexact one ends it, ambiguously, when it shows a release outside
+ * the zone, and is otherwise passed as a gap. Returns the index of the window that ends the zone
+ * (-1 at the start of the series) and whether a gap separates it from the zone, which makes the
+ * transition ambiguous. Only an exact window naming a release of the zone proves that the zone
+ * continues past a gap: a quiet window names none.
  */
 function zoneStart(
   windows: readonly ObservedWindow[],
   start: number,
-  allowed: (window: ObservedWindow) => boolean,
+  releases: readonly string[],
+  fits: (seen: readonly string[]) => boolean = (seen) => subset(seen, releases),
 ) {
   let gap = false
   for (let index = start; index >= 0; index--) {
-    const window = windows[index]!
-    if (window.membership === 'unknown') gap = true
-    else if (!allowed(window)) return { stop: index, gap }
-    else if (window.membership.length > 0) gap = false
+    const { seen, exact } = windows[index]!
+    if (!subset(seen, releases)) return { stop: index, gap: gap || !exact }
+    if (!exact) gap = true
+    else if (!fits(seen)) return { stop: index, gap }
+    else if (seen.length > 0) gap = false
   }
   return { stop: -1, gap }
 }
@@ -75,21 +78,21 @@ function trimQuiet(samples: ReleaseSample[]): ReleaseSample[] {
  * The latest release change as three zones read back from the newest window: the candidate
  * (only `to`), an optional overlap (only `from` and `to`, with `to` present), and the baseline
  * (only `from`). Windows without traffic belong to the zone around them. The predecessor must be
- * unique, and no unknown window may separate two zones; otherwise, or without a change, there is
- * no comparison. Membership is a sorted set, so the result never depends on row order.
+ * unique, no inexact window may separate two zones, and no window may show a release foreign to
+ * its zone; otherwise, or without a change, there is no comparison. Seen releases are a sorted
+ * set, so the result never depends on row order.
  */
 function transition(windows: readonly ObservedWindow[]) {
-  // The newest window with traffic; trailing unknown or quiet windows say nothing yet.
+  // The newest exact window with traffic; later windows may only show its release so far.
   let latest = windows.length - 1
-  const empty = (window: ObservedWindow) =>
-    window.membership === 'unknown' || window.membership.length === 0
-  while (latest >= 0 && empty(windows[latest]!)) latest--
-  const newest = windows[latest]?.membership
-  if (newest === undefined || newest === 'unknown' || newest.length !== 1) return
+  while (latest >= 0 && !(windows[latest]!.exact && windows[latest]!.seen.length > 0)) latest--
+  const newest = windows[latest]?.seen
+  if (newest?.length !== 1) return
   const to = newest[0]!
-  const candidate = zoneStart(windows, latest, (window) => within(window, [to]))
+  if (windows.slice(latest + 1).some((window) => !subset(window.seen, [to]))) return
+  const candidate = zoneStart(windows, latest, [to])
   if (candidate.stop < 0 || candidate.gap) return
-  const changed = windows[candidate.stop]!.membership as readonly string[]
+  const changed = windows[candidate.stop]!.seen
   const others = changed.filter((release) => release !== to)
   if (others.length !== 1) return
   const from = others[0]!
@@ -98,15 +101,14 @@ function transition(windows: readonly ObservedWindow[]) {
     const overlap = zoneStart(
       windows,
       candidate.stop,
-      (window) =>
-        within(window, [from, to]) &&
-        (window.membership.includes(to) || window.membership.length === 0),
+      [from, to],
+      (seen) => seen.includes(to) || seen.length === 0,
     )
-    const head = windows[overlap.stop]?.membership
-    if (overlap.gap || head === undefined || head === 'unknown' || head.join() !== from) return
+    const head = windows[overlap.stop]
+    if (overlap.gap || !head?.exact || head.seen.join() !== from) return
     baselineEnd = overlap.stop
   }
-  const baseline = zoneStart(windows, baselineEnd, (window) => within(window, [from]))
+  const baseline = zoneStart(windows, baselineEnd, [from])
   return {
     from,
     to,
