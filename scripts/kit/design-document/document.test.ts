@@ -118,6 +118,15 @@ check('C2: root yaml keeps trailing line breaks and accepts any CommonMark line 
     ['```yaml\nname: Kept\ndescription: |+\n  A\n\n```\n', 'A\n\n'],
     ['---\nname: Kept\ndescription: |+\n  A\n\n---\n', 'A\n\n'],
     ['```yaml\nname: Kept\ndescription: |+\n  A\n\n', 'A\n\n'],
+    ['```yaml\nname: Kept\ndescription: Last line', 'Last line'],
+    [
+      '  ~~~yaml\n  name: Kept\n  description: "First\u2028  Second"\n  ~~~\n',
+      'First\u2028  Second',
+    ],
+    [
+      '  ```yaml\n  name: Kept\n  description: "First\u2029  Second"\n  ```\n',
+      'First\u2029  Second',
+    ],
   ]) {
     assert.equal(importDesignDocument(kept).description, expected, kept)
   }

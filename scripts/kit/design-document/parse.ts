@@ -39,28 +39,28 @@ function mergeBlock(tokens: TokenMap, source: string, context: string) {
   }
 }
 
-/** Source lines split like CommonMark (CRLF, LF or a bare CR), with each line's start offset. */
+/** Source lines split like CommonMark (CRLF, LF or a bare CR): the only line-break definition. */
 class SourceLines {
-  readonly lines: string[] = []
-  readonly starts: number[] = []
+  readonly lines: string[]
 
   constructor(readonly source: string) {
-    const lineEnd = /\r\n|\r|\n/g
-    let start = 0
-    for (const match of source.matchAll(lineEnd)) {
-      this.lines.push(source.slice(start, match.index))
-      this.starts.push(start)
-      start = match.index + match[0].length
-    }
-    this.lines.push(source.slice(start))
-    this.starts.push(start)
+    this.lines = source.split(/\r\n|\r|\n/)
   }
 
-  /** Exact text of lines [from, to), line breaks included; YAML reads every break as LF. */
-  text(from: number, to: number): string {
-    return this.source
-      .slice(this.starts[from] ?? this.source.length, this.starts[to] ?? this.source.length)
-      .replaceAll(/\r\n?/g, '\n')
+  /**
+   * Exact text of lines [from, to), each without up to `indent` leading spaces, as CommonMark
+   * removes a fence's indentation. A line keeps its break, read as LF, only if the source had one.
+   */
+  text(from: number, to: number, indent = 0): string {
+    const last = this.lines.length - 1
+    let text = ''
+    for (let index = from; index < Math.min(to, last + 1); index++) {
+      const line = this.lines[index] ?? ''
+      let start = 0
+      while (start < indent && line[start] === ' ') start++
+      text += line.slice(start) + (index < last ? '\n' : '')
+    }
+    return text
   }
 }
 
@@ -117,10 +117,8 @@ function topLevelYaml(source: SourceLines, start: number): string[] {
         return yaml ? `${marker}${unlocated}${marker}` : ''
       }
       const first = opener + 1
-      const content = source.text(first, first + children.split('\n').length - 1)
-      // CommonMark removes up to the opening fence's indentation from each content line.
       const indent = /^ */.exec(source.lines[opener] ?? '')?.[0].length ?? 0
-      blocks.push(content.replaceAll(new RegExp(`^ {0,${indent}}`, 'gm'), ''))
+      blocks.push(source.text(first, first + children.split('\n').length - 1, indent))
       return `${marker}${blocks.length - 1}${marker}`
     },
     list: dropped,
