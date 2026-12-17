@@ -127,6 +127,24 @@ describe('scheduled application alerts: release transitions', () => {
     ).toHaveLength(1)
   })
 
+  it('never reads a coverage gap without traffic as quiet', async () => {
+    const uncovered: Window = async (db, end) => {
+      await metric(db, ORG_A, 'invocations', end, 0, A, true)
+      await metric(db, ORG_A, 'http_5xx', end, 0, A, true)
+      await metric(db, ORG_A, 'failures', end, 0, A, true)
+    }
+    const unobserved: Window = (db, end) =>
+      points(db, ORG_A, end, { invocations: 0, coverage: 0, release: A })
+    for (const gap of [uncovered, unobserved])
+      expect(
+        await run([
+          [healthy(A), 12],
+          [gap, 1],
+          [failing(C), 12],
+        ]),
+      ).toEqual([])
+  })
+
   it('draws no conclusion across conflicting duplicates or missing data', async () => {
     const conflicting: Window = async (db, end) => {
       await metric(db, ORG_A, 'invocations', end, 1000, B, true)

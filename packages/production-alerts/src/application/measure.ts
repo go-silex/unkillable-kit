@@ -137,8 +137,9 @@ export function measureWindow(
 
 /**
  * Which releases a window shows:
- * - `unknown`: nothing was measured (no invocation point and no error), duplicates conflict, or a
- *   release with traffic or errors has no `service.version` or a non-token one;
+ * - `unknown`: the window is `missing` (no or zero coverage, no invocations, conflicting
+ *   duplicates, more errors than invocations), or a release with traffic or errors has no
+ *   `service.version` or a non-token one;
  * - otherwise the sorted releases with positive invocations, HTTP 5xx or failures, so a release
  *   seen only through its errors still counts. A measured window without traffic lists none.
  */
@@ -151,12 +152,12 @@ type Membership = readonly string[] | 'unknown'
 export type ObservedWindow = { membership: Membership; sample?: ReleaseSample }
 
 function membershipOf(evidence: ReturnType<typeof windowEvidence>): Membership {
-  const { byRelease, conflict, invalid } = evidence
-  if (conflict) return 'unknown'
+  // The shared verdict decides what was measured: a missing window is never quiet.
+  if (evidence.state === 'missing') return 'unknown'
+  const { byRelease, invalid } = evidence
   const members = new Set<string | null>()
   for (const key of ['invocations', 'http5xx', 'failures'] as const)
     for (const [release, count] of byRelease.get(key) ?? []) if (count > 0) members.add(release)
-  if (members.size === 0 && !byRelease.has('invocations')) return 'unknown'
   const named: string[] = []
   for (const release of members) {
     if (release === null || invalid.has(release)) return 'unknown'

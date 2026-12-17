@@ -546,9 +546,9 @@ and `deployment.environment.name`:
   and never merged. Error counts include only releases that reported their own invocations, so
   partial counts are lower bounds. Incidents and release comparisons use this same verdict.
   A release belongs to a window when it reports positive invocations, HTTP 5xx or failures, so
-  a release seen only through its errors still counts. A window with no point, conflicting
-  duplicates, or such a release without a token `service.version` has unknown releases; a
-  measured window without traffic is quiet. The latest change is read back from the newest
+  a release seen only through its errors still counts. A `missing` window, or one where such a
+  release has no token `service.version`, has unknown releases; only a measured window without
+  traffic (coverage above `0`) is quiet. The latest change is read back from the newest
   window: the candidate (only the new release), an optional overlap of several windows (only the
   previous and new releases), then the baseline (only the previous release). Only complete
   windows of the candidate and baseline are compared. Without a unique previous release, or
