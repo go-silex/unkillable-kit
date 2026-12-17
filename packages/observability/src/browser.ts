@@ -91,6 +91,8 @@ export function installBrowserCapture(options: BrowserCaptureOptions): BrowserCa
       } catch {
         // A failed delivery drops this batch; it is never reported as an exception.
       }
+      // A result that arrives after teardown must not touch a closed handle.
+      if (state !== 'active') return
       if (status === 404) {
         // The relay is not configured on this deployment: stop for this page.
         state = 'disabled'
@@ -127,7 +129,21 @@ export function installBrowserCapture(options: BrowserCaptureOptions): BrowserCa
     })
   const onRejection = (event: Event) =>
     guarded(() => enqueue(classifyError((event as PromiseRejectionEvent).reason), undefined))
-  const onPageHide = () => guarded(() => void flush())
+  /**
+   * The page is leaving: start every queued batch now instead of waiting for a pending send,
+   * so the App's keepalive transport can carry them past unload. Results are ignored.
+   */
+  function sendQueuedNow(): void {
+    clearTimeout(timer)
+    timer = undefined
+    while (queue.length > 0 && state === 'active') {
+      const body = JSON.stringify({ reports: queue.splice(0, BROWSER_INTAKE_MAX_REPORTS) })
+      guarded(() => {
+        options.send(body).catch(() => undefined)
+      })
+    }
+  }
+  const onPageHide = () => guarded(sendQueuedNow)
 
   target.addEventListener('error', onError)
   target.addEventListener('unhandledrejection', onRejection)
@@ -146,7 +162,7 @@ export function installBrowserCapture(options: BrowserCaptureOptions): BrowserCa
       clearTimeout(timer)
       timer = undefined
       queue = []
-      installed.delete(target)
+      if (installed.get(target) === capture) installed.delete(target)
     },
   }
   installed.set(target, capture)

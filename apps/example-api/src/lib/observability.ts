@@ -1,5 +1,6 @@
 import { createLogger } from '@kit/core'
 import { createExceptionReporter, type ExceptionReporter } from '@kit/observability/server'
+import { hasOtelIngestKeyFormat } from '@kit/otel'
 import type { Context } from 'hono'
 import type { Env } from '../env'
 import type { AppEnv } from '../types'
@@ -8,7 +9,11 @@ import { environmentName } from './session-env'
 const log = createLogger({ service: 'example-api' })
 
 /** Code locations the Example Web App may attach to explicit reports. */
-const APPROVED_EXCEPTION_LOCATIONS = ['web.route-error'] as const
+const BROWSER_LOCATIONS = ['web.route-error'] as const
+/** Server call sites that report without an exception object. */
+const SERVER_LOCATIONS = ['api.auth'] as const
+
+export const EXCEPTION_RELAY_PATH = '/api/observability/exceptions'
 
 let cached: { signature: string; reporter: ExceptionReporter | null } | undefined
 
@@ -32,13 +37,16 @@ export function exceptionReporter(env: Env | undefined): ExceptionReporter | nul
   if (cached?.signature === signature) return cached.reporter
   let reporter: ExceptionReporter | null = null
   try {
+    // Only a dedicated write-only `@kit/otel` key; an `sk_` API key never leaves the Worker.
+    if (!hasOtelIngestKeyFormat(ingestKey)) throw new TypeError('Invalid OTLP ingest key')
     reporter = createExceptionReporter({
       endpoint,
       ingestKey,
       environment,
       service: { serviceName: 'example-api', serviceVersion: version },
       browser: browser ? { serviceName: 'example-web', serviceVersion: version } : undefined,
-      locations: APPROVED_EXCEPTION_LOCATIONS,
+      browserLocations: BROWSER_LOCATIONS,
+      serverLocations: SERVER_LOCATIONS,
       onDrop: (reason) => log.warn('exception_report_dropped', { reason }),
     })
   } catch {
@@ -58,8 +66,18 @@ export function afterResponse(c: Context, delivery: Promise<void>): void {
   }
 }
 
-/** Report a handled server exception when export is configured. */
+/**
+ * Report a handled server exception when export is configured. A failure of the relay request
+ * itself is not reported, so telemetry traffic never produces telemetry.
+ */
 export function reportServerException(c: Context<AppEnv>, error: unknown): void {
+  if (c.req.path === EXCEPTION_RELAY_PATH) return
   const reporter = exceptionReporter(c.env)
   if (reporter) afterResponse(c, reporter.capture(error))
+}
+
+/** Report a 5xx that Better Auth produced after handling the exception internally. */
+export function reportAuthFailure(c: Context<AppEnv>): void {
+  const reporter = exceptionReporter(c.env)
+  if (reporter) afterResponse(c, reporter.captureOpaque({ location: 'api.auth' }))
 }

@@ -36,7 +36,8 @@ function harness(overrides: Partial<ExceptionReporterOptions> = {}, respond = ()
     environment: 'test',
     service: { serviceName: 'example-api', serviceVersion: 'v1' },
     browser: { serviceName: 'example-web', serviceVersion: 'v1' },
-    locations: ['web.route-error'],
+    browserLocations: ['web.route-error'],
+    serverLocations: ['api.auth'],
     fetch: fetch as typeof globalThis.fetch,
     now: () => 1_700_000_000_000,
     onDrop,
@@ -109,12 +110,45 @@ describe('createExceptionReporter capture', () => {
     expect(record(a.sent[2]!).attributes['kit.fingerprint']).not.toBe(prints[0])
   })
 
-  it('keeps approved locations only', async () => {
+  it('keeps approved server locations only', async () => {
     const { reporter, sent } = harness()
+    await reporter.capture(new Error('x'), { location: 'api.auth' })
     await reporter.capture(new Error('x'), { location: 'web.route-error' })
-    await reporter.capture(new Error('x'), { location: 'web.other' })
-    expect(record(sent[0]!).attributes['kit.location']).toBe('web.route-error')
+    expect(record(sent[0]!).attributes['kit.location']).toBe('api.auth')
     expect(record(sent[1]!).attributes).not.toHaveProperty('kit.location')
+  })
+
+  it('reports a library-handled failure as Opaque', async () => {
+    const { reporter, sent } = harness()
+    await reporter.captureOpaque({ location: 'api.auth' })
+    await reporter.captureOpaque()
+    const first = record(sent[0]!)
+    expect(first.attributes['error.type']).toBe('Opaque')
+    expect(first.attributes['kit.runtime']).toBe('server')
+    expect(first.attributes['kit.location']).toBe('api.auth')
+    expect(record(sent[1]!).attributes).not.toHaveProperty('kit.location')
+  })
+
+  it('counts records the receiver rejects in a successful response', async () => {
+    const answer = (body: string | null) =>
+      harness({
+        fetch: (async () => new Response(body, { status: 200 })) as typeof globalThis.fetch,
+      })
+    const partial = answer(JSON.stringify({ partialSuccess: { rejectedLogRecords: 1 } }))
+    await partial.reporter.capture(new Error('x'))
+    expect(partial.onDrop).toHaveBeenCalledWith('export_rejected')
+    for (const body of [
+      '{}',
+      JSON.stringify({ partialSuccess: {} }),
+      JSON.stringify({ partialSuccess: null }),
+      'not json',
+      null,
+      `{"pad":"${'x'.repeat(5000)}"}`,
+    ]) {
+      const accepted = answer(body)
+      await accepted.reporter.capture(new Error('x'))
+      expect(accepted.onDrop).not.toHaveBeenCalled()
+    }
   })
 
   it('drops server records beyond the per-minute budget, then recovers', async () => {
@@ -203,13 +237,15 @@ describe('createExceptionReporter configuration', () => {
       { endpoint: Object.assign(new URL(ENDPOINT), { username: 'fixture' }).href },
     ],
     ['endpoint fragment', { endpoint: `${ENDPOINT}#x` }],
+    ['endpoint without the logs path', { endpoint: 'https://telemetry.example.test/' }],
     ['unparsable endpoint', { endpoint: 'not a url' }],
     ['short key', { ingestKey: 'short' }],
     ['key with spaces', { ingestKey: 'otlp_fixture key with spaces' }],
     ['environment', { environment: '' }],
     ['service name', { service: { serviceName: 'example api', serviceVersion: 'v1' } }],
     ['browser version', { browser: { serviceName: 'example-web', serviceVersion: '' } }],
-    ['location', { locations: ['/api/tasks'] }],
+    ['browser location', { browserLocations: ['/api/tasks'] }],
+    ['server location', { serverLocations: ['api auth'] }],
   ])('rejects an invalid %s without echoing the key', (_name, override) => {
     let message = ''
     try {

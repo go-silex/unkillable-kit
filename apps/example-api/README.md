@@ -16,8 +16,8 @@ See [start a product](../../docs/kit/playbooks/start-product.md#architecture-def
 - Kit dependencies: `@kit/api-client`, `@kit/auth`, `@kit/comments`, `@kit/core`, `@kit/db`, `@kit/email`,
   `@kit/flows`, `@kit/i18n`, `@kit/infer`, `@kit/notifications`, `@kit/observability`, `@kit/storage`, `@kit/tasks`, `@kit/types`.
   Live `infer` uses `@kit/infer` (`gatewayInferPort`); profile names are the granted model ids. Driver tests keep `inferMock`.
-- With `OBSERVABILITY_OTLP_LOGS_ENDPOINT` and `OBSERVABILITY_OTLP_KEY` set, `onError` exports
-  handled `5xx` exceptions, and `POST /api/observability/exceptions` relays browser reports when
+- With `OBSERVABILITY_OTLP_LOGS_ENDPOINT` and `OBSERVABILITY_OTLP_KEY` set, `onError` and the
+  Better Auth mount export handled `5xx` failures, and `POST /api/observability/exceptions` relays browser reports when
   `OBSERVABILITY_BROWSER_INTAKE=true` ([exception capture](../../docs/kit/observability.md#exception-capture)).
 - Example consumer: `apps/example-web`.
 - `Health`, the named [private liveness entrypoint](../starter-api/README.md#private-liveness),

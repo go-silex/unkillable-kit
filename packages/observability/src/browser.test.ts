@@ -160,9 +160,65 @@ describe('installBrowserCapture', () => {
     const capture = installBrowserCapture({ send, target })
     capture.report(new Error('x'))
     target.dispatchEvent(new Event('pagehide'))
-    await capture.flush()
+    expect(send).toHaveBeenCalledTimes(1)
+    target.dispatchEvent(new Event('pagehide'))
     expect(send).toHaveBeenCalledTimes(1)
     capture.teardown()
+  })
+
+  it('starts queued batches on pagehide while an earlier send is pending', () => {
+    const bodies: SentBody[] = []
+    const send = vi.fn((body: string) => {
+      bodies.push(JSON.parse(body))
+      return new Promise<number>(() => {})
+    })
+    const target = new EventTarget()
+    const capture = installBrowserCapture({ send, target })
+    capture.report(new Error('x'))
+    void capture.flush()
+    capture.report(new TypeError('x'))
+    target.dispatchEvent(new Event('pagehide'))
+    expect(bodies).toEqual([
+      { reports: [{ errorType: 'Error' }] },
+      { reports: [{ errorType: 'TypeError' }] },
+    ])
+    capture.teardown()
+  })
+
+  it('swallows a synchronous send failure on pagehide', () => {
+    const target = new EventTarget()
+    const capture = installBrowserCapture({
+      send: () => {
+        throw new Error('transport')
+      },
+      target,
+    })
+    capture.report(new Error('x'))
+    expect(() => target.dispatchEvent(new Event('pagehide'))).not.toThrow()
+    capture.teardown()
+  })
+
+  it('ignores a late 404 after teardown and keeps the replacement registered', async () => {
+    const target = new EventTarget()
+    const add = vi.spyOn(target, 'addEventListener')
+    let answer!: (status: number) => void
+    const send = vi.fn(
+      () =>
+        new Promise<number>((resolve) => {
+          answer = resolve
+        }),
+    )
+    const first = installBrowserCapture({ send, target })
+    first.report(new Error('x'))
+    const pending = first.flush()
+    first.teardown()
+    const replacement = installBrowserCapture({ send: async () => 202, target })
+    answer(404)
+    await pending
+    first.teardown()
+    expect(installBrowserCapture({ send, target })).toBe(replacement)
+    expect(add).toHaveBeenCalledTimes(6)
+    replacement.teardown()
   })
 
   it('defaults to the global target', () => {

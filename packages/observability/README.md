@@ -13,9 +13,10 @@ private content. Contract and configuration: [observability](../../docs/kit/obse
   The App's `send` posts each batch to its relay route and returns the HTTP status; a `404`
   stops capture for the page and a `429` pauses it.
 - `@kit/observability/server`: `createExceptionReporter(options)` returns `capture(error)` for
-  handled server exceptions and `relayBrowserReports(request)` for the relay route. Both promises
-  never reject; pass the delivery to `waitUntil`. Invalid configuration throws a `TypeError`
-  whose message never contains the key.
+  handled server exceptions, `captureOpaque()` for a failure a library handled without exposing
+  the exception, and `relayBrowserReports(request)` for the relay route. These promises never
+  reject; pass the delivery to `waitUntil`. Invalid configuration, including an endpoint whose
+  path does not end in `/v1/logs`, throws a `TypeError` whose message never contains the key.
 
 ## Composition
 
@@ -26,7 +27,8 @@ const reporter = createExceptionReporter({
   environment: 'production',
   service: { serviceName: 'example-api', serviceVersion: versionTag },
   browser: { serviceName: 'example-web', serviceVersion: versionTag },
-  locations: ['web.route-error'],
+  browserLocations: ['web.route-error'],
+  serverLocations: ['api.auth'],
 })
 ```
 

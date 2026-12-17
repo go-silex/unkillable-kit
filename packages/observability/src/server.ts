@@ -12,17 +12,21 @@ import {
   isLocationId,
   type Runtime,
 } from './index'
-import { parseBrowserIntake } from './intake'
+import { parseBrowserIntake, readBoundedText } from './intake'
 
 export interface ServiceAttribution {
   serviceName: string
   serviceVersion: string
 }
 
-export type ExceptionDropReason = 'rate_limited' | 'overloaded' | 'export_failed'
+export type ExceptionDropReason =
+  | 'rate_limited'
+  | 'overloaded'
+  | 'export_failed'
+  | 'export_rejected'
 
 export interface ExceptionReporterOptions {
-  /** OTLP/HTTP JSON logs URL, e.g. `https://telemetry.example.com/v1/logs`. */
+  /** OTLP/HTTP JSON logs URL ending in `/v1/logs`, e.g. `https://telemetry.example.com/v1/logs`. */
   endpoint: string
   /** Server-only ingestion credential sent as a Bearer token. Never give it to a browser. */
   ingestKey: string
@@ -32,8 +36,10 @@ export interface ExceptionReporterOptions {
   service: ServiceAttribution
   /** Attribution of relayed browser reports. Absent: the relay answers `disabled`. */
   browser?: ServiceAttribution
-  /** Approved code location identifiers; any other location is dropped from the record. */
-  locations?: readonly string[]
+  /** Code locations a browser report may carry; any other location is dropped from the record. */
+  browserLocations?: readonly string[]
+  /** Code locations server captures may carry; any other location is dropped from the record. */
+  serverLocations?: readonly string[]
   fetch?: typeof fetch
   now?: () => number
   /** Per export request. Default 3000 ms. */
@@ -64,6 +70,11 @@ export interface ExceptionReporter {
   /** Report a handled server exception. Resolves once delivered or dropped; never rejects. */
   capture(error: unknown, options?: { location?: string }): Promise<void>
   /**
+   * Report a server failure whose exception a library handled without exposing it, such as a
+   * 5xx response produced inside an authentication library. Recorded as `Opaque`.
+   */
+  captureOpaque(options?: { location?: string }): Promise<void>
+  /**
    * Validate and relay one browser batch. Call it only behind the App's session and origin
    * guards. `accepted` carries the export promise for `waitUntil`; it never rejects.
    */
@@ -81,6 +92,7 @@ const CREDENTIAL_RE = /^[\x21-\x7e]{16,256}$/
 const LOOPBACK_HOSTS: Record<string, true> = { localhost: true, '127.0.0.1': true, '[::1]': true }
 const SEVERITY_ERROR = 17
 const WINDOW_MS = 60_000
+const EXPORT_RESPONSE_MAX_BYTES = 4096
 
 function assertAttribution(value: ServiceAttribution): void {
   if (!(SERVICE_NAME_RE.test(value.serviceName) && LABEL_RE.test(value.serviceVersion))) {
@@ -91,7 +103,7 @@ function assertAttribution(value: ServiceAttribution): void {
 function validEndpoint(raw: string): boolean {
   if (!URL.canParse(raw)) return false
   const url = new URL(raw)
-  if (url.username || url.password || url.hash) return false
+  if (url.username || url.password || url.hash || !url.pathname.endsWith('/v1/logs')) return false
   return (
     url.protocol === 'https:' || (url.protocol === 'http:' && LOOPBACK_HOSTS[url.hostname] === true)
   )
@@ -123,8 +135,9 @@ export function createExceptionReporter(options: ExceptionReporterOptions): Exce
   if (!LABEL_RE.test(options.environment)) throw new TypeError('Invalid environment name')
   assertAttribution(options.service)
   if (options.browser) assertAttribution(options.browser)
-  const locations = new Set(options.locations ?? [])
-  for (const location of locations) {
+  const browserLocations = new Set(options.browserLocations ?? [])
+  const serverLocations = new Set(options.serverLocations ?? [])
+  for (const location of [...browserLocations, ...serverLocations]) {
     if (!isLocationId(location)) throw new TypeError('Invalid code location identifier')
   }
 
@@ -145,8 +158,21 @@ export function createExceptionReporter(options: ExceptionReporterOptions): Exce
     }
   }
 
-  function approved(location: unknown): string | null {
-    return typeof location === 'string' && locations.has(location) ? location : null
+  function approved(allowed: ReadonlySet<string>, location: unknown): string | null {
+    return typeof location === 'string' && allowed.has(location) ? location : null
+  }
+
+  /** Records the receiver reported as rejected in an otherwise successful response. */
+  async function rejectedRecords(response: Response): Promise<number> {
+    try {
+      const text = await readBoundedText(response, EXPORT_RESPONSE_MAX_BYTES)
+      if (!text) return 0
+      const partial: unknown = JSON.parse(text)?.partialSuccess
+      if (partial === null || typeof partial !== 'object') return 0
+      return Number((partial as { rejectedLogRecords?: unknown }).rejectedLogRecords) || 0
+    } catch {
+      return 0
+    }
   }
 
   async function logRecord(
@@ -177,6 +203,12 @@ export function createExceptionReporter(options: ExceptionReporterOptions): Exce
       eventName: EXCEPTION_EVENT_NAME,
       attributes,
     }
+  }
+
+  async function captureServer(errorType: ErrorType, location: unknown): Promise<void> {
+    if (!serverBudget(1)) return drop('rate_limited')
+    if (!reserve()) return
+    await deliver(service, 'server', [{ errorType, location: approved(serverLocations, location) }])
   }
 
   /** Reserve one export slot synchronously; `deliver` releases it. */
@@ -218,8 +250,12 @@ export function createExceptionReporter(options: ExceptionReporterOptions): Exce
         redirect: 'manual',
         signal: AbortSignal.timeout(timeoutMs),
       })
-      await response.body?.cancel()
-      if (!response.ok) drop('export_failed')
+      if (!response.ok) {
+        await response.body?.cancel()
+        drop('export_failed')
+      } else if ((await rejectedRecords(response)) > 0) {
+        drop('export_rejected')
+      }
     } catch {
       drop('export_failed')
     } finally {
@@ -228,14 +264,12 @@ export function createExceptionReporter(options: ExceptionReporterOptions): Exce
   }
 
   return {
-    async capture(error, captureOptions) {
-      const report = {
-        errorType: classifyError(error),
-        location: approved(captureOptions?.location),
-      }
-      if (!serverBudget(1)) return drop('rate_limited')
-      if (!reserve()) return
-      await deliver(service, 'server', [report])
+    capture(error, captureOptions) {
+      return captureServer(classifyError(error), captureOptions?.location)
+    },
+
+    captureOpaque(captureOptions) {
+      return captureServer('Opaque', captureOptions?.location)
     },
 
     async relayBrowserReports(request) {
@@ -253,7 +287,7 @@ export function createExceptionReporter(options: ExceptionReporterOptions): Exce
       inFlight += 1
       const reports = parsed.reports.map((report) => ({
         errorType: report.errorType,
-        location: approved(report.location),
+        location: approved(browserLocations, report.location),
       }))
       return { outcome: 'accepted', delivery: deliver(browser, 'browser', reports) }
     },

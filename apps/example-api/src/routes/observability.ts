@@ -3,7 +3,7 @@ import { AppError } from '@kit/core'
 import { BROWSER_INTAKE_MAX_BYTES, BROWSER_INTAKE_MAX_REPORTS } from '@kit/observability'
 import { ErrorCode } from '@kit/types'
 import * as z from 'zod'
-import { afterResponse, exceptionReporter } from '../lib/observability'
+import { afterResponse, EXCEPTION_RELAY_PATH, exceptionReporter } from '../lib/observability'
 import {
   authErrorResponses,
   errorResponse,
@@ -23,11 +23,11 @@ export const observabilityRoutes = new OpenAPIHono<AppEnv>()
 
 // Browser sessions only: API keys are rejected, and the global origin guard requires an
 // allowlisted Origin for this cookie-authenticated mutation.
-observabilityRoutes.use('/api/observability/exceptions', requireSession)
+observabilityRoutes.use(EXCEPTION_RELAY_PATH, requireSession)
 
 const relayExceptions = createRoute({
   method: 'post',
-  path: '/api/observability/exceptions',
+  path: EXCEPTION_RELAY_PATH,
   tags: ['observability'],
   summary: 'Relay browser exception reports (404 unless exception export is configured)',
   // The body is read under a byte cap by `@kit/observability/server`, not by a route validator.

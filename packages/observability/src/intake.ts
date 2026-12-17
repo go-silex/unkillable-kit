@@ -24,10 +24,14 @@ const intakeSchema = z.strictObject({
     .max(BROWSER_INTAKE_MAX_REPORTS),
 })
 
-async function readBoundedText(request: Request, maxBytes: number): Promise<string | null> {
-  if (Number(request.headers.get('content-length')) > maxBytes) return null
-  if (!request.body) return ''
-  const reader = request.body.getReader()
+/** UTF-8 body of a request or response, or null past `maxBytes`. Throws on invalid UTF-8. */
+export async function readBoundedText(
+  message: Request | Response,
+  maxBytes: number,
+): Promise<string | null> {
+  if (Number(message.headers.get('content-length')) > maxBytes) return null
+  if (!message.body) return ''
+  const reader = message.body.getReader()
   const chunks: Uint8Array[] = []
   let total = 0
   while (true) {

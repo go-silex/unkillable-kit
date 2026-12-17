@@ -34,16 +34,20 @@ route on its own API, behind the browser session and the origin guard. The serve
 other field, caps the body at 2,048 bytes and 10 reports, and attributes service, version,
 environment, time and fingerprint itself. Per isolate, the exporter accepts 60 server and 60
 browser records per minute, runs at most 4 exports at once with a 3-second timeout, and drops
-anything beyond that. Failed exports are logged as a fixed `exception_report_dropped` event and
-never reported as exceptions.
+anything beyond that. Failed exports, and records the receiver rejects through `partialSuccess`,
+are logged as a fixed `exception_report_dropped` event and never reported as exceptions. A
+failure of the relay request itself is not reported either.
 
 ### Enable it in the Example Apps
 
 1. Issue an `otlp_` ingest key in the Organization that receives Kit telemetry, as described in
    the [`@kit/otel` adoption steps](../../packages/otel/README.md#adoption).
-2. On `example-api`, set `OBSERVABILITY_OTLP_LOGS_ENDPOINT` (the `/v1/logs` URL, HTTPS) and the
-   `OBSERVABILITY_OTLP_KEY` secret. Handled `5xx` responses are then exported. Setting only one
-   of the two, or an invalid value, logs `exception_export_config_invalid` and exports nothing.
+2. On `example-api`, set `OBSERVABILITY_OTLP_LOGS_ENDPOINT` (the full URL ending in `/v1/logs`,
+   HTTPS) and the `OBSERVABILITY_OTLP_KEY` secret. Handled `5xx` responses are then exported,
+   including the scrubbed `5xx` that Better Auth answers after handling its own exception
+   (`Opaque`, location `api.auth`). Setting only one of the two, a key that is not an `otlp_`
+   ingest key, or an endpoint without the `/v1/logs` path logs `exception_export_config_invalid`
+   and exports nothing.
 3. For browser errors, also set `OBSERVABILITY_BROWSER_INTAKE=true` on `example-api` and build
    `example-web` with `VITE_OBSERVABILITY_CAPTURE=true`. The relay answers `404` until both API
    settings are present, and the browser then stops sending for that page.

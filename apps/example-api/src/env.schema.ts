@@ -109,7 +109,8 @@ const workerStringEnvSchema = z.object({
   /** Previous AES-256-GCM key, standard base64, 32 bytes. */
   SLACK_KEY_PREVIOUS: z.string().optional(),
   /**
-   * OTLP/HTTP JSON logs URL for `kit.exception` records (HTTPS, or loopback HTTP locally).
+   * OTLP/HTTP JSON logs URL ending in `/v1/logs` for `kit.exception` records (HTTPS, or
+   * loopback HTTP locally).
    * Unset together with OBSERVABILITY_OTLP_KEY: no export. Not a secret.
    */
   OBSERVABILITY_OTLP_LOGS_ENDPOINT: z.string().optional(),

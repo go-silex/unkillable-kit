@@ -7,6 +7,7 @@ import { schema } from '../db/schema'
 import { onError } from '../middleware/error-handler'
 import { requestIdMiddleware } from '../middleware/request-id'
 import { DEMO_EMAIL } from '../seed/demo-data'
+import { TENANCY_PASSWORD } from '../seed/tenancy-data'
 import { mintApiKey } from '../services/auth'
 import type { AppEnv } from '../types'
 import { type ApiEnv, bearerHeaders, createSeededDemoApi, TEST_ORIGIN } from './api-fixture'
@@ -50,11 +51,13 @@ function failingApp() {
   const app = new Hono<AppEnv>()
   app.use('*', requestIdMiddleware)
   app.onError(onError)
-  app.get('/boom', () => {
+  const boom = () => {
     const error = new TypeError(FIXTURE)
     error.stack = FIXTURE
     throw error
-  })
+  }
+  app.get('/boom', boom)
+  app.post(RELAY, boom)
   return app
 }
 
@@ -130,19 +133,66 @@ describe('server exception capture', () => {
     expect(fetch).not.toHaveBeenCalled()
   })
 
-  it('fails closed on a partial configuration', async () => {
+  it.each([
+    ['a partial configuration', { OBSERVABILITY_OTLP_LOGS_ENDPOINT: LOGS_URL }],
+    [
+      'a Kit API key instead of an ingest key',
+      {
+        OBSERVABILITY_OTLP_LOGS_ENDPOINT: LOGS_URL,
+        OBSERVABILITY_OTLP_KEY: `sk_${'a'.repeat(48)}`,
+      },
+    ],
+    [
+      'a collector base URL',
+      {
+        OBSERVABILITY_OTLP_LOGS_ENDPOINT: 'http://127.0.0.1:8787/',
+        OBSERVABILITY_OTLP_KEY: `otlp_${'a'.repeat(48)}`,
+      },
+    ],
+  ])('fails closed on %s', async (_name, settings) => {
     const fetch = vi.fn()
     vi.stubGlobal('fetch', fetch)
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     vi.spyOn(console, 'error').mockImplementation(() => {})
-    const res = await failingApp().request(
-      '/boom',
-      {},
-      { ENVIRONMENT: 'test', OBSERVABILITY_OTLP_LOGS_ENDPOINT: LOGS_URL },
-    )
+    const res = await failingApp().request('/boom', {}, { ENVIRONMENT: 'test', ...settings })
     expect(res.status).toBe(500)
     expect(fetch).not.toHaveBeenCalled()
     expect(warn.mock.calls.flat().join(' ')).toContain('exception_export_config_invalid')
+  })
+
+  it('does not report a failure of the relay request itself', async () => {
+    const { env } = await createSeededDemoApi({ seed: { notes: true, environment: 'test' } })
+    const { configured, fetch } = await withLocalOtel(env, { OBSERVABILITY_BROWSER_INTAKE: 'true' })
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const res = await failingApp().request(RELAY, { method: 'POST' }, configured)
+    expect(res.status).toBe(500)
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it('reports a sign-in failure that Better Auth handled internally', async () => {
+    const { app, env } = await createSeededDemoApi({ seed: { notes: false, environment: 'test' } })
+    await env.DB.exec(
+      "CREATE TRIGGER reject_session_capture BEFORE INSERT ON \"session\" WHEN NEW.user_id = 'user_staff' BEGIN SELECT RAISE(ABORT, 'session_insert_rejected'); END;",
+    )
+    const { configured, events } = await withLocalOtel(env)
+    for (const method of ['log', 'warn', 'error'] as const) {
+      vi.spyOn(console, method).mockImplementation(() => {})
+    }
+    const res = await app.request(
+      '/api/auth/sign-in/email',
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', Origin: TEST_ORIGIN },
+        body: JSON.stringify({ email: 'staff@kit.local', password: TENANCY_PASSWORD }),
+      },
+      configured,
+    )
+    expect(res.status).toBe(500)
+    expect(res.headers.get('x-request-id')).toMatch(/^req_/)
+    await vi.waitFor(async () => expect(await events()).toHaveLength(1))
+    const [event] = await events()
+    expect(event).toMatchObject({ serviceName: 'example-api', errorType: 'Opaque', userId: null })
+    expect(event!.attributes).toMatchObject({ 'kit.runtime': 'server', 'kit.location': 'api.auth' })
   })
 })
 
