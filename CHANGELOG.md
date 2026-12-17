@@ -12,6 +12,15 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   hold an ingestion key. The Example Apps capture nothing until configured; Products see no
   change (go-silex/unkillable-kit#841).
 
+### Production alerts
+
+- `compareReleases` compares error rates and latency for one Organization, service and environment
+  across a release change, from versioned aggregates or a server-recorded release transition.
+  Sparse, partial, mixed-version or contradictory evidence never counts as a regression or a clean
+  result. Opt-in: the existing evaluator and Worker are unchanged
+  ([release regression comparison](docs/kit/observability.md#release-regression-comparison),
+  go-silex/unkillable-kit#839).
+
 ### Tooling
 
 - Product builds can use a [DESIGN.md](docs/kit/playbooks/design-document.md) as the editable
