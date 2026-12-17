@@ -73,6 +73,33 @@ function headersOf(call: { init?: RequestInit } | undefined): Headers {
   return new Headers(call?.init?.headers)
 }
 
+describe('createBrowserTracer defaults', () => {
+  it('sends queued spans after the flush delay through the global fetch', async () => {
+    vi.useFakeTimers()
+    const globalFetch = vi.fn(async () => new Response('ok', { status: 200 }))
+    vi.stubGlobal('fetch', globalFetch)
+    const send = vi.fn(async () => 204)
+    const target = { addEventListener: vi.fn(), removeEventListener: vi.fn() }
+    try {
+      const tracer = createBrowserTracer({
+        send,
+        propagateTo: [API],
+        target: target as unknown as EventTarget,
+        flushDelayMs: 500,
+      })
+      await tracer.fetch(`${API}/items`)
+      expect(globalFetch).toHaveBeenCalledOnce()
+      expect(send).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(500)
+      expect(send).toHaveBeenCalledOnce()
+      tracer.teardown()
+    } finally {
+      vi.unstubAllGlobals()
+      vi.useRealTimers()
+    }
+  })
+})
+
 describe('createBrowserTracer fetch', () => {
   it('adds an unsampled traceparent for an approved origin and keeps caller headers', async () => {
     const { tracer, calls } = harness()

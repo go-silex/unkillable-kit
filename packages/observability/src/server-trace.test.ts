@@ -317,6 +317,13 @@ describe('trace.fetch redirects', () => {
     (_hop, index) =>
       index === 0 ? new Response(null, { status, headers: { location } }) : new Response('done')
 
+  it('rejects a redirect to a non-http location like fetch does', async () => {
+    const { tracer, hops } = harness({}, { respond: redirect(302, 'ftp://files.example.test/x') })
+    const trace = tracer.startRequest(incoming())
+    await expect(trace.fetch(`${API}/start`)).rejects.toBeInstanceOf(TypeError)
+    expect(hops).toHaveLength(1)
+  })
+
   it('drops traceparent and authorization on a hop to a non-approved origin', async () => {
     const { tracer, hops } = harness(
       {},
@@ -579,6 +586,21 @@ describe('createTracer configuration', () => {
     service: { serviceName: 'example-api', serviceVersion: 'v1' },
     sampleRatio: 1,
   }
+
+  it('exports through the global fetch when no transport is given', async () => {
+    const globalFetch = vi.fn(async () => new Response('{}', { status: 200 }))
+    vi.stubGlobal('fetch', globalFetch)
+    try {
+      const tracer = createTracer(base)
+      await tracer.startRequest(incoming()).end({ status: 200 })
+      expect(globalFetch).toHaveBeenCalledWith(
+        ENDPOINT,
+        expect.objectContaining({ method: 'POST' }),
+      )
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
 
   it('accepts a loopback http endpoint and approved origin', () => {
     expect(() =>
