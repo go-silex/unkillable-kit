@@ -37,6 +37,7 @@ const COVERAGE_MEDIUM = [
   'packages/otel',
   'packages/changelog',
   'packages/health',
+  'packages/observability',
   'packages/forge',
   'packages/production-alerts',
   'apps/example-alerts',

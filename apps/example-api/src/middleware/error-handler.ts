@@ -5,6 +5,7 @@ import type { Context } from 'hono'
 import { HTTPException } from 'hono/http-exception'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import type { Env } from '../env'
+import { reportServerException } from '../lib/observability'
 import type { AppVariables } from './request-id'
 
 const rootLog = createLogger({ service: 'example-api' })
@@ -49,6 +50,8 @@ export function onError(err: Error, c: Context<{ Bindings: Env; Variables: AppVa
     code: body.error.code,
     status,
   })
+  // Internal faults only; the original error is classified by type, never serialized.
+  if (status >= 500) reportServerException(c, err)
   // Ensure security headers on thrown-error responses (middleware finally may not bind).
   applySecurityHeaders(c)
   if (status === 429) {

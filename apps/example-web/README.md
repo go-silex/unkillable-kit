@@ -12,7 +12,10 @@ See [start a product](../../docs/kit/playbooks/start-product.md#architecture-def
 
 ## Composition
 
-- Kit dependencies: `@kit/api-client`, `@kit/auth`, `@kit/flows`, `@kit/i18n`, `@kit/types`, `@kit/ui`.
+- Kit dependencies: `@kit/api-client`, `@kit/auth`, `@kit/flows`, `@kit/i18n`, `@kit/observability`, `@kit/types`, `@kit/ui`.
+- Built with `VITE_OBSERVABILITY_CAPTURE=true`, `src/lib/observability.ts` captures unhandled
+  errors and rejections, and the route error page reports its error with location
+  `web.route-error`, through the API relay ([exception capture](../../docs/kit/observability.md#exception-capture)).
 - This example is a deployable application, not a library.
 
 Deleting an item retains the confirmation and item on failure, with error feedback. On success,
