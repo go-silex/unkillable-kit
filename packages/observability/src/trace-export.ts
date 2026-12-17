@@ -155,15 +155,34 @@ export class TraceExporter<O extends ExportSettings = ExportSettings> {
         this.drop('too_large')
         return
       }
-      const response = await this.options.fetch(endpoint, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', authorization: `Bearer ${ingestKey}` },
-        body,
-        redirect: 'manual',
-        signal: AbortSignal.timeout(timeoutMs),
+      const controller = new AbortController()
+      const send = async () => {
+        const response = await this.options.fetch(endpoint, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', authorization: `Bearer ${ingestKey}` },
+          body,
+          redirect: 'manual',
+          signal: controller.signal,
+        })
+        return acknowledgment(response, 'rejectedSpans')
+      }
+      // The deadline holds even when a transport ignores the abort signal.
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const deadline = new Promise<'timeout'>((resolve) => {
+        timer = setTimeout(() => {
+          controller.abort()
+          resolve('timeout')
+        }, timeoutMs)
       })
-      const dropped = await acknowledgment(response, 'rejectedSpans')
-      if (dropped) this.drop(dropped)
+      const sending = send()
+      sending.catch(() => undefined)
+      try {
+        const dropped = await Promise.race([sending, deadline])
+        if (dropped === 'timeout') this.drop('export_failed')
+        else if (dropped) this.drop(dropped)
+      } finally {
+        clearTimeout(timer)
+      }
     } catch {
       this.drop('export_failed')
     } finally {

@@ -98,7 +98,8 @@ export function resourceContext(
 
 /**
  * Row attributes: sanitized record attributes over the resource's shared fragments, byte-capped.
- * `structural` members are already validated by the caller and override same-named attributes.
+ * `structural` members are already validated by the caller, override same-named attributes and
+ * are kept first when the cap truncates.
  */
 export function rowAttributesJson(
   recordAttrs: Record<string, unknown>,
@@ -112,8 +113,9 @@ export function rowAttributesJson(
     maxStringChars: limits.maxString,
   })
   return composeAttributesJson(
-    [resource.fragments, toAttributeFragments(sanitized), toAttributeFragments(structural)],
+    [resource.fragments, toAttributeFragments(sanitized)],
     limits.maxAttrBytes,
+    toAttributeFragments(structural),
   )
 }
 

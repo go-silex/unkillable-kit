@@ -84,7 +84,7 @@ export const requestTracing: MiddlewareHandler<AppEnv> = async (c, next) => {
   if (!tracer || c.req.path === SPAN_RELAY_PATH || c.req.path === EXCEPTION_RELAY_PATH) {
     return next()
   }
-  const trace = tracer.startRequest(c.req.raw)
+  const trace = await tracer.startRequest(c.req.raw)
   c.set('trace', trace)
   await next()
   afterResponse(c, trace.end({ status: c.res.status }))

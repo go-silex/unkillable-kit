@@ -39,12 +39,38 @@ function redirectsToGet(status: number, method: string): boolean {
 }
 
 /**
+ * Whether the request body can be sent again on a 307/308 hop, as `fetch` does for a buffered
+ * body. A stream, or a `Request` input carrying its own body, cannot: such requests are sent
+ * unchanged and without `traceparent`, so native redirect handling applies.
+ */
+export function replayableBody(input: RequestInfo | URL, init: RequestInit | undefined): boolean {
+  if (init?.body !== undefined && init.body !== null) return !(init.body instanceof ReadableStream)
+  return !(input instanceof Request && input.body !== null)
+}
+
+/** The same request without any `traceparent`; untouched when it carries none. */
+export function withoutTraceparent(
+  input: RequestInfo | URL,
+  init: RequestInit | undefined,
+): [RequestInfo | URL, RequestInit | undefined] {
+  const carried = new Headers(init?.headers ?? (input instanceof Request ? input.headers : {}))
+  if (!carried.has(TRACEPARENT_HEADER)) return [input, init]
+  carried.delete(TRACEPARENT_HEADER)
+  if (init?.headers !== undefined || !(input instanceof Request)) {
+    return [input, { ...init, headers: carried }]
+  }
+  return [new Request(input, { ...init, headers: carried }), undefined]
+}
+
+/**
  * The request a followed redirect sends next. `traceparent` survives only to an approved
- * origin, and `authorization` only within the same origin.
+ * origin, and `authorization` only within the same origin. A 307/308 hop resends the original
+ * buffered body.
  */
 function redirectRequest(
   current: Request,
-  replay: Request | null,
+  body: BodyInit | null,
+  cf: unknown,
   status: number,
   location: string,
   approved: (url: URL) => boolean,
@@ -57,48 +83,54 @@ function redirectRequest(
   const headers = new Headers(current.headers)
   if (!approved(target)) headers.delete(TRACEPARENT_HEADER)
   if (target.origin !== from.origin) headers.delete('authorization')
-  if (redirectsToGet(status, current.method)) {
-    for (const name of REQUEST_BODY_HEADERS) headers.delete(name)
-    return new Request(target, {
-      method: 'GET',
-      headers,
-      redirect: 'manual',
-      signal: current.signal,
-    })
-  }
-  const body = replay?.body ?? null
-  const init: RequestInit & { duplex?: 'half' } = {
-    method: current.method,
+  const toGet = redirectsToGet(status, current.method)
+  if (toGet) for (const name of REQUEST_BODY_HEADERS) headers.delete(name)
+  const init: RequestInit = {
+    method: toGet ? 'GET' : current.method,
     headers,
-    body,
     redirect: 'manual',
     signal: current.signal,
   }
-  if (body) init.duplex = 'half'
+  if (!toGet && body !== null) init.body = body
+  // Worker request options (`cf`) reach every hop, as with the native redirect.
+  if (cf != null) Reflect.set(init, 'cf', cf)
   return new Request(target, init)
 }
 
+/** The Worker `cf` options of the first request, if any. */
+function workerOptions(first: Request, init: RequestInit | undefined): unknown {
+  return Reflect.get(first, 'cf') ?? (init ? Reflect.get(init, 'cf') : undefined)
+}
+
 /**
- * Send `first` with `traceparent`. A `follow` request follows redirects by hand, at most 20 as
- * `fetch` does, so a hop to another origin never carries the trace header.
+ * Send a replayable request with `traceparent`. A `follow` request follows redirects by hand,
+ * at most 20 as `fetch` does, so a hop to an unapproved origin never carries the trace header.
+ * The final response reports `redirected` as `fetch` would.
  */
 export async function propagatingFetch(
   fetchImpl: typeof fetch,
-  first: Request,
+  input: RequestInfo | URL,
+  init: RequestInit | undefined,
   traceparent: string,
   approved: (url: URL) => boolean,
 ): Promise<Response> {
+  const first = new Request(input, init)
   const headers = new Headers(first.headers)
   headers.set(TRACEPARENT_HEADER, traceparent)
   if (first.redirect !== 'follow') return fetchImpl(new Request(first, { headers }))
+  const cf = workerOptions(first, init)
+  let body: BodyInit | null = init?.body ?? null
   let current = new Request(first, { headers, redirect: 'manual' })
   for (let hops = 0; ; hops += 1) {
-    const replay = current.body === null ? null : current.clone()
     const response = await fetchImpl(current)
     const location = response.headers.get('location')
-    if (!REDIRECT_STATUSES.has(response.status) || location === null) return response
+    if (!REDIRECT_STATUSES.has(response.status) || location === null) {
+      if (hops > 0) Object.defineProperty(response, 'redirected', { value: true })
+      return response
+    }
     await response.body?.cancel().catch(() => undefined)
     if (hops >= MAX_REDIRECTS) throw new TypeError('Too many redirects')
-    current = redirectRequest(current, replay, response.status, location, approved)
+    current = redirectRequest(current, body, cf, response.status, location, approved)
+    if (current.method === 'GET' || current.method === 'HEAD') body = null
   }
 }

@@ -8,9 +8,10 @@ const T0 = Date.UTC(2026, 11, 11, 14, 0, 0)
 const TRACE = '4bf92f3577b34da6a3ce929d0e0e4736'
 const SPAN = '00f067aa0ba902b7'
 
-async function createTestEnv() {
+async function createTestEnv(options: { maxAttributesBytes?: number } = {}) {
   const d1 = await createOtelTestDb()
   const app = createOtelIngestApp({
+    ...options,
     getDb: () => d1,
     maxBodyBytes: 8192,
     maxBatchRecords: 20,
@@ -83,6 +84,18 @@ describe('persisted trace link of log records', () => {
     expect((await listOtelEvents(d1, { orgId: ORG_A, traceId: TRACE })).items).toHaveLength(1)
     expect((await listOtelEvents(d1, { orgId: ORG_A, traceId: other })).items).toHaveLength(1)
     expect((await listOtelEvents(d1, { orgId: ORG_A })).items).toHaveLength(3)
+  })
+
+  it('keeps the trace link first when a tight attribute cap truncates the record', async () => {
+    const { d1, post, exception } = await createTestEnv({ maxAttributesBytes: 100 })
+    const res = await post(
+      ORG_A,
+      JSON.stringify(logsRequest([exception({ traceId: TRACE, spanId: SPAN })])),
+    )
+    expect(res.status).toBe(200)
+    const { items } = await listOtelEvents(d1, { orgId: ORG_A, traceId: TRACE })
+    expect(items).toHaveLength(1)
+    expect(items[0]!.attributes).toMatchObject({ trace_id: TRACE, span_id: SPAN, _truncated: true })
   })
 
   it('does not leak the trace across Organizations', async () => {

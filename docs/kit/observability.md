@@ -67,19 +67,26 @@ stores each span with its parent, times, kind and status. Exceptions captured du
 request carry its trace and span ids, and `listOtelEvents(db, { orgId, traceId })` finds them.
 A trace id is a lookup aid within one Organization's telemetry, never an authorization.
 
-Nothing is patched. The server calls `createTracer(...).startRequest(request)` and wraps work in
+Nothing is patched. The server awaits `createTracer(...).startRequest(request)` and wraps work in
 `trace.db(run)` and `trace.fetch(input, init)`; results and exceptions pass through unchanged.
 The browser passes `createBrowserTracer(...).fetch` to its API client only.
 
 - **Identity and sampling stay on the server.** An incoming `traceparent` is parsed strictly
   (version, length, lowercase hex, non-zero ids); anything else starts a fresh trace with random
-  ids. The sender's sampled flag is ignored: the server samples from the trace id with its
-  configured ratio, so the API and its browser relay agree without shared state. Service,
-  version, environment and span times come from server configuration and the server clock.
-- **Propagation only to approved origins.** `trace.fetch` adds `traceparent` only for origins in
-  `propagateTo`. Redirects are followed by hand: a hop to another origin loses `traceparent`,
-  and a cross-origin hop loses `authorization`, as the Fetch standard requires. No `tracestate`
-  or baggage is read or written.
+  ids. The sender's sampled flag is ignored: the server samples from an HMAC of the trace id
+  keyed by its ingest key, with its configured ratio. The API and its browser relay agree
+  without shared state, and a caller cannot choose a trace id that forces or avoids recording.
+  Service, version, environment and span times come from server configuration and the server
+  clock.
+- **Propagation only to approved origins.** `trace.fetch` owns `traceparent`: it removes a
+  caller's value and adds its own only for origins in `propagateTo`. Redirects are followed by
+  hand: a hop to an origin outside `propagateTo` loses `traceparent`, a cross-origin hop loses
+  `authorization`, and the response reports `redirected` as `fetch` does. A streamed body, or a
+  `Request` carrying its own body, cannot be resent on a 307/308, so such a request goes out
+  unchanged without `traceparent`. In the browser, a GET or HEAD is sent with
+  `redirect: 'manual'` and, on a redirect, sent again without `traceparent`; other methods carry
+  it only when the caller already sets `redirect: 'manual'` or `'error'`. No `tracestate` or
+  baggage is read or written.
 - **Spans hold no content.** Fixed names, kind, status, times, HTTP method and status code, and
   `db.system.name`. Never a URL, route, query, SQL text, header, payload or error message.
   Browser spans reach the API relay as `{ traceId, spanId, method, status, durationMs, ageMs }`;
@@ -95,6 +102,7 @@ The browser passes `createBrowserTracer(...).fetch` to its API client only.
 | `maxExportBytes`                           | 64 KiB                 | Larger batches are dropped                                  |
 | `timeoutMs` / `maxInFlight`                | 3 s / 4                | Export time and concurrency per isolate                     |
 | Browser `maxSpansPerPage`                  | 50                     | Spans relayed per page lifetime; `404` stops, `429` pauses  |
+| Browser `sendTimeoutMs`                    | 10 s                   | A relay request past it is aborted and its batch dropped    |
 
 Each dropped batch calls `onDrop` with a fixed reason (`example-api` logs
 `trace_export_dropped`); export failures never change the response or become exceptions.
@@ -112,12 +120,13 @@ Every recorded span is one `otel_spans` row until retention purges it.
 3. For browser spans, keep `OBSERVABILITY_BROWSER_INTAKE=true` and build `example-web` with
    `VITE_OBSERVABILITY_TRACING=true`. The API's CORS policy allows the `traceparent` header.
 
-Known limits: limits are per isolate; a browser-chosen trace id can collide with another
-request's trace in the same Organization, which a lookup then shows together; browsers follow
-redirects themselves, so a browser `traceparent` (random ids the browser generated) can reach a
-redirect target of the API; a followed server redirect returns a response whose `redirected` is
-`false` and whose `url` is the last hop; a client attribute named `trace_id` on a record without
-OTLP trace context is matched by the lookup like the server-written link.
+Known limits: limits are per isolate; browser spans are client-reported, so a signed-in user
+can relay made-up spans for trace ids their own browser holds, and a trace id chosen to match
+another request's trace in the same Organization shows both in a lookup; a relayed browser span
+is placed on the server clock at the relay's arrival, so it starts later by the relay's one-way
+network delay; a browser GET that is redirected is sent twice; untraced request methods produce
+no browser span; a client attribute named `trace_id` on a record without OTLP trace context is
+matched by the lookup like the server-written link.
 
 ## Starter Worker configuration
 

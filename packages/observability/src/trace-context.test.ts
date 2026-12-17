@@ -1,11 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import {
-  formatTraceparent,
-  newSpanId,
-  newTraceId,
-  parseTraceparent,
-  sampledByRatio,
-} from './trace-context'
+import { formatTraceparent, newSpanId, newTraceId, parseTraceparent } from './trace-context'
 
 const TRACE = '4bf92f3577b34da6a3ce929d0e0e4736'
 const SPAN = '00f067aa0ba902b7'
@@ -59,6 +53,7 @@ describe('parseTraceparent', () => {
     ['leading space', ` 00-${TRACE}-${SPAN}-01`],
     ['comma combined duplicates', `00-${TRACE}-${SPAN}-01, 00-${TRACE}-${SPAN}-01`],
     ['future version with bad suffix separator', `01-${TRACE}-${SPAN}-01x`],
+    ['comma combined future version', `01-${TRACE}-${SPAN}-01-ext, 00-${TRACE}-${SPAN}-01`],
   ])('rejects %s', (_name, value) => {
     expect(parseTraceparent(value as string | null | undefined)).toBeNull()
   })
@@ -74,26 +69,5 @@ describe('parseTraceparent', () => {
       `00-${TRACE}-${SPAN}-00`,
     )
     expect(parseTraceparent(header)).toEqual({ traceId: TRACE, parentSpanId: SPAN })
-  })
-})
-
-describe('sampledByRatio', () => {
-  const at = (low: number) => `${'a'.repeat(24)}${low.toString(16).padStart(8, '0')}`
-
-  it('never samples at 0 and always at 1', () => {
-    expect(sampledByRatio(at(0), 0)).toBe(false)
-    expect(sampledByRatio(at(0xffff_ffff), 1)).toBe(true)
-    expect(sampledByRatio(at(0), 1)).toBe(true)
-  })
-
-  it('compares the last 32 bits with the ratio threshold', () => {
-    expect(sampledByRatio(at(0x7fff_ffff), 0.5)).toBe(true)
-    expect(sampledByRatio(at(0x8000_0000), 0.5)).toBe(false)
-    expect(sampledByRatio(at(0), 0.0001)).toBe(true)
-  })
-
-  it('ignores the high bits so every instance decides alike', () => {
-    expect(sampledByRatio(`${'f'.repeat(24)}00000001`, 0.5)).toBe(true)
-    expect(sampledByRatio(`${'0'.repeat(24)}ffffff00`, 0.5)).toBe(false)
   })
 })

@@ -12,11 +12,11 @@ import { minuteBudget, stringAttribute } from './otlp-export'
 import {
   formatTraceparent,
   httpMethod,
+  type IncomingContext,
   newSpanId,
   newTraceId,
   parseTraceparent,
   type SpanContext,
-  sampledByRatio,
   TRACEPARENT_HEADER,
 } from './trace-context'
 import {
@@ -32,7 +32,14 @@ import {
   TraceExporter,
 } from './trace-export'
 import { type ResolvedOptions, resolveOptions, type TracerOptions } from './trace-options'
-import { propagatingFetch, requestMethod, requestUrl } from './trace-propagation'
+import {
+  propagatingFetch,
+  replayableBody,
+  requestMethod,
+  requestUrl,
+  withoutTraceparent,
+} from './trace-propagation'
+import { keyedSampler } from './trace-sampling'
 
 export type { ServiceAttribution } from './otlp-export'
 export type { SpanContext } from './trace-context'
@@ -48,8 +55,9 @@ export interface RequestTrace {
   /** Run a database operation as a child span. Its result and exception are returned unchanged. */
   db<T>(run: () => Promise<T>): Promise<T>
   /**
-   * `fetch` as a child span. `traceparent` is added only for an approved origin; a followed
-   * redirect to another origin drops it, and a cross-origin hop drops `authorization`.
+   * `fetch` as a child span. It owns `traceparent`: a caller's value is removed, and the
+   * tracer's is added only for an approved origin with a replayable body. A followed redirect
+   * to an unapproved origin drops it, and a cross-origin hop drops `authorization`.
    */
   fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response>
   /** End the server span and export the trace. Never rejects; pass it to `waitUntil`. */
@@ -70,7 +78,7 @@ export type BrowserSpanRelayResult =
 
 export interface Tracer {
   /** Start the server span of one request, continuing a valid incoming `traceparent`. */
-  startRequest(request: Request): RequestTrace
+  startRequest(request: Request): Promise<RequestTrace>
   /**
    * Validate and relay one browser span batch. Call it only behind the App's session and origin
    * guards. Unsampled spans are accepted and discarded, so the browser never learns sampling.
@@ -87,36 +95,41 @@ class ServerRequestTrace implements RequestTrace {
   private readonly parentSpanId: string | null
   private readonly sampled: boolean
   private readonly method: string
-  private readonly startMs: number
   private readonly children: OtlpSpan[] = []
+  /** Children admitted so far, finished or not: the span cap counts them at their start. */
+  private admitted = 0
   private ended = false
 
   constructor(
     private readonly exporter: TraceExporter<ResolvedOptions>,
     private readonly budget: (count: number) => boolean,
-    request: Request,
+    private readonly startMs: number,
+    method: string,
+    traceId: string,
+    incoming: IncomingContext | null,
+    sampled: boolean,
   ) {
-    const { sampleRatio, now } = exporter.options
-    const incoming = parseTraceparent(request.headers.get(TRACEPARENT_HEADER))
-    const traceId = incoming?.traceId ?? newTraceId()
     this.serverSpan = { traceId, spanId: newSpanId() }
     this.parentSpanId = incoming?.parentSpanId ?? null
-    this.sampled = sampledByRatio(traceId, sampleRatio)
-    this.context = this.sampled ? this.serverSpan : null
-    this.method = httpMethod(request.method)
-    this.startMs = now()
+    this.sampled = sampled
+    this.context = sampled ? this.serverSpan : null
+    this.method = httpMethod(method)
   }
 
-  /** Whether one more span fits; counts a drop otherwise. */
+  /** Whether the trace is still open; counts a late span otherwise. */
+  private open(): boolean {
+    if (this.ended) this.exporter.drop('late_span')
+    return !this.ended
+  }
+
+  /** Reserve one child slot under the span cap; counts a drop otherwise. */
   private admits(): boolean {
-    if (this.ended) {
-      this.exporter.drop('late_span')
-      return false
-    }
-    if (this.children.length + 1 >= this.exporter.options.maxSpansPerTrace) {
+    if (!this.open()) return false
+    if (this.admitted + 1 >= this.exporter.options.maxSpansPerTrace) {
       this.exporter.drop('span_limit')
       return false
     }
+    this.admitted += 1
     return true
   }
 
@@ -131,7 +144,7 @@ class ServerRequestTrace implements RequestTrace {
     const span: SpanContext = { traceId: this.serverSpan.traceId, spanId: newSpanId() }
     const start = now()
     const record = (result: ChildResult<T>) => {
-      if (!this.admits()) return
+      if (!this.open()) return
       const { attributes, error } = describe(result)
       this.children.push({
         traceId: span.traceId,
@@ -173,9 +186,12 @@ class ServerRequestTrace implements RequestTrace {
       },
       (span) => {
         const url = requestUrl(input)
-        if (!(url && approved(url))) return fetchImpl(input, init)
+        if (!(url && approved(url) && replayableBody(input, init))) {
+          const [plainInput, plainInit] = withoutTraceparent(input, init)
+          return fetchImpl(plainInput, plainInit)
+        }
         const traceparent = formatTraceparent(span ?? this.serverSpan, this.sampled)
-        return propagatingFetch(fetchImpl, new Request(input, init), traceparent, approved)
+        return propagatingFetch(fetchImpl, input, init, traceparent, approved)
       },
     )
   }
@@ -208,23 +224,40 @@ export function createTracer(options: TracerOptions): Tracer {
   const exporter = new TraceExporter(resolved)
   const serverBudget = minuteBudget(resolved.spansPerMinute, resolved.now)
   const browserBudget = minuteBudget(resolved.browserSpansPerMinute, resolved.now)
+  const sampler = keyedSampler(resolved.ingestKey, resolved.sampleRatio)
 
   return {
-    startRequest: (request) => new ServerRequestTrace(exporter, serverBudget, request),
+    async startRequest(request) {
+      const startMs = resolved.now()
+      const incoming = parseTraceparent(request.headers.get(TRACEPARENT_HEADER))
+      const traceId = incoming?.traceId ?? newTraceId()
+      const sampled = await sampler(traceId)
+      return new ServerRequestTrace(
+        exporter,
+        serverBudget,
+        startMs,
+        request.method,
+        traceId,
+        incoming,
+        sampled,
+      )
+    },
 
     async relayBrowserSpans(request) {
-      const { browser, sampleRatio, now } = resolved
+      const { browser, now } = resolved
       if (!browser) return { outcome: 'disabled' }
+      // Place spans by the relay's arrival, before parsing and sampling work.
+      const t = now()
       const parsed = await parseBrowserSpans(request)
       if (parsed.outcome !== 'parsed') return parsed
-      const sampled = parsed.spans.filter((span) => sampledByRatio(span.traceId, sampleRatio))
+      const decisions = await Promise.all(parsed.spans.map((span) => sampler(span.traceId)))
+      const sampled = parsed.spans.filter((_, index) => decisions[index])
       if (sampled.length === 0) return { outcome: 'accepted', delivery: Promise.resolve() }
       if (!browserBudget(sampled.length)) {
         exporter.drop('rate_limited')
         return { outcome: 'rate_limited' }
       }
       if (!exporter.reserve()) return { outcome: 'overloaded' }
-      const t = now()
       const spans = sampled.map((span) => browserOtlpSpan(span, t))
       return { outcome: 'accepted', delivery: exporter.deliver(browser, spans) }
     },

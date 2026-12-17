@@ -6,13 +6,14 @@ const SPAN_RELAY_PATH = '/api/observability/spans'
 let tracer: BrowserTracer | null = null
 
 /** The relay call itself is never traced. */
-async function sendSpans(apiBase: string, body: string): Promise<number> {
+async function sendSpans(apiBase: string, body: string, signal: AbortSignal): Promise<number> {
   const response = await fetch(`${apiBase}${SPAN_RELAY_PATH}`, {
     method: 'POST',
     credentials: 'include',
     keepalive: true,
     headers: { 'content-type': 'application/json' },
     body,
+    signal,
   })
   return response.status
 }
@@ -26,9 +27,9 @@ export function installRequestTracing(
   enabled = import.meta.env.VITE_OBSERVABILITY_TRACING === 'true',
 ): BrowserTracer | null {
   if (!enabled || tracer) return tracer
-  const apiOrigin = new URL(apiBase || '/', window.location.href).origin
+  const apiOrigin = new URL(apiBase || '/', document.baseURI).origin
   tracer = createBrowserTracer({
-    send: (body) => sendSpans(apiBase, body),
+    send: (body, signal) => sendSpans(apiBase, body, signal),
     propagateTo: [apiOrigin],
   })
   return tracer

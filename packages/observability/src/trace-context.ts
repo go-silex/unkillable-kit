@@ -1,6 +1,6 @@
 /**
  * W3C Trace Context (`traceparent`) primitives shared by the browser and server tracers: fresh
- * random identifiers, strict parsing of untrusted headers and the server's sampling decision.
+ * random identifiers and strict parsing of untrusted headers.
  * No baggage and no `tracestate` are read or written.
  */
 
@@ -64,6 +64,8 @@ export function isSpanId(value: unknown): value is string {
  */
 export function parseTraceparent(value: string | null | undefined): IncomingContext | null {
   if (typeof value !== 'string' || value.length > MAX_TRACEPARENT_CHARS) return null
+  // Repeated headers arrive comma-joined; no single valid value contains a comma.
+  if (value.includes(',')) return null
   const match = TRACEPARENT_RE.exec(value)
   if (!match) return null
   const [, version, traceId, parentSpanId, , rest] = match
@@ -119,14 +121,4 @@ export interface BrowserSpan {
   status: number
   durationMs: number
   ageMs: number
-}
-
-/**
- * Deterministic ratio sampling on the trace id's last 32 bits, so every server instance and the
- * browser relay reach the same decision for one trace without shared state.
- */
-export function sampledByRatio(traceId: string, ratio: number): boolean {
-  if (ratio <= 0) return false
-  if (ratio >= 1) return true
-  return Number.parseInt(traceId.slice(-8), 16) < Math.floor(ratio * 0x1_0000_0000)
 }
