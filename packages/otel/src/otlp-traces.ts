@@ -39,9 +39,11 @@ const SPAN_ID_RE = /^[0-9a-f]{16}$/
 const ZERO_ID_RE = /^0+$/
 const TECHNICAL_TOKEN_RE = /^[A-Za-z0-9][A-Za-z0-9._+-]*$/
 const SDK_DEFAULT_SERVICE_RE = /^unknown_service:[A-Za-z0-9._+-]+$/
-/** A ProtoJSON number spelling: no whitespace, optional fraction and exponent. */
-const PROTOJSON_NUMBER_RE = /^-?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/
-const MAX_SAFE_US = BigInt(Number.MAX_SAFE_INTEGER)
+/** Longest quoted integer spelling decoded; longer strings are dropped without scanning. */
+const MAX_INTEGER_SPELLING = 32
+/** A ProtoJSON number spelling: no whitespace; digit runs separated by `.` or the exponent mark. */
+const PROTOJSON_NUMBER_RE = /^(-?)(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d{1,3}))?$/
+const MAX_SAFE_BIGINT = BigInt(Number.MAX_SAFE_INTEGER)
 
 /** Operation families, in precedence order, keyed by the attribute that marks each one. */
 const CATEGORY_KEYS: readonly (readonly [string, OtelOperationCategory])[] = [
@@ -79,7 +81,7 @@ function unixNano(raw: string | number | null | undefined): bigint | null {
   if (str.length > 20 || !/^\d+$/.test(str)) return null
   const ns = BigInt(str)
   const us = ns / 1000n
-  return us > 0n && us <= MAX_SAFE_US ? ns : null
+  return us > 0n && us <= MAX_SAFE_BIGINT ? ns : null
 }
 
 /** A proto3 enum by number or JSON name; absent is the zero value, unknown values are null. */
@@ -123,17 +125,28 @@ function httpMethod(attrs: Map<string, SpanAnyValueInput>): OtelHttpMethod | nul
 }
 
 /**
- * A ProtoJSON integer: a JSON number or a whitespace-free numeric string (exponent allowed) with
- * an integral value, as protobuf would decode it; null for any other spelling.
+ * A ProtoJSON integer: a safe-integer JSON number, or a bounded whitespace-free numeric string
+ * (fraction and exponent allowed) whose exact decimal value is integral, as protobuf would decode
+ * it; null for any other spelling. Strings are evaluated with exact integers, never doubles.
  */
 function protoJsonInteger(raw: string | number | null | undefined): number | null {
+  if (typeof raw === 'number') return Number.isSafeInteger(raw) ? raw : null
+  if (typeof raw !== 'string' || raw.length > MAX_INTEGER_SPELLING) return null
+  const match = PROTOJSON_NUMBER_RE.exec(raw)
+  if (!match) return null
+  const [, sign = '', whole = '', fraction = '', exponent = '0'] = match
+  const scale = Number(exponent) - fraction.length
+  // A non-zero mantissa scaled past the safe range cannot be a stored value.
+  if (scale > 16) return null
+  const mantissa = BigInt(whole + fraction)
   const value =
-    typeof raw === 'number'
-      ? raw
-      : typeof raw === 'string' && PROTOJSON_NUMBER_RE.test(raw)
-        ? Number(raw)
-        : Number.NaN
-  return Number.isSafeInteger(value) ? value : null
+    scale >= 0 ? mantissa * 10n ** BigInt(scale) : exactQuotient(mantissa, 10n ** BigInt(-scale))
+  if (value === null || value > MAX_SAFE_BIGINT) return null
+  return Number(sign === '-' ? -value : value)
+}
+
+function exactQuotient(dividend: bigint, divisor: bigint): bigint | null {
+  return dividend % divisor === 0n ? dividend / divisor : null
 }
 
 function httpStatusCode(attrs: Map<string, SpanAnyValueInput>): number | null {

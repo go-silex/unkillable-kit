@@ -150,7 +150,22 @@ describe('OTLP trace normalization', () => {
     ])
     expect(spans.map((span) => span.httpStatusCode)).toEqual([null, null])
     // Legal ProtoJSON spellings decode like protobuf; other spellings are dropped, span kept.
-    const statuses = [503, '503', '5e2', '5.03E2', ' 200', '200 ', '0x1f4', '500.5', '', '1e400']
+    const statuses = [
+      503,
+      '503',
+      '5e2',
+      '5.03E2',
+      '5.00e2',
+      '50000e-2',
+      ' 200',
+      '200 ',
+      '0x1f4',
+      '500.5',
+      '',
+      '1e400',
+      '500.00000000000001',
+      503.5,
+    ]
     const decoded = parse(
       statuses.map((code, index) => ({
         ...SPAN,
@@ -163,13 +178,15 @@ describe('OTLP trace normalization', () => {
       503,
       500,
       503,
-      null,
-      null,
-      null,
-      null,
-      null,
-      null,
+      500,
+      500,
+      ...Array(8).fill(null),
     ])
+    // A long malformed status is dropped in bounded time, keeping the span.
+    const long = `${'1'.repeat(100_000)}x`
+    const started = performance.now()
+    expect(parse([{ ...SPAN, attributes: attrs(long) }]).spans[0]?.httpStatusCode).toBeNull()
+    expect(performance.now() - started).toBeLessThan(200)
     expect(parse([SPAN, SPAN, { ...SPAN, kind: 9 }], { maxBatchRecords: 1 })).toMatchObject({
       spans: [{ spanId: ROOT_SPAN_ID }],
       rejectedCount: 2,

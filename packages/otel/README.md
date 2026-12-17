@@ -53,9 +53,9 @@ messages, URLs, query text, other attributes, events and links are never stored.
 missing, malformed or zero ids, a self parent, missing times, a start after the end or an unknown
 kind or status are rejected through `partialSuccess.rejectedSpans`. A retried span is stored once.
 
-Send span times as decimal strings, as OTLP exporters do. A time written with an exponent is
-rejected with its span; a bare JSON number keeps only double precision, so its fraction is
-truncated and two times within its rounding step compare as equal.
+Send span times as decimal strings, as OTLP exporters do. A quoted time written with an exponent
+is rejected with its span; a bare JSON number, exponent included, keeps only double precision, so
+its fraction is truncated and two times within its rounding step compare as equal.
 
 ## Request limits
 

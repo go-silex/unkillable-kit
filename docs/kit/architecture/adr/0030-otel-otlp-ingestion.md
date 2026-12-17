@@ -168,8 +168,8 @@ OTLP ingestion authenticates with dedicated per-Organization keys stored in `ote
   missing, malformed or all zeros, its parent id is malformed, all zeros or its own id, a time is
   missing or zero, its start follows its end (compared in nanoseconds), or its kind or status
   code is unknown. Spans past the batch cap are rejected the same way. The database checks repeat
-  these bounds. Times are exact as decimal strings; a time with an exponent rejects its span, and
-  a bare JSON number keeps only double precision.
+  these bounds. Times are exact as decimal strings; a quoted time with an exponent rejects its
+  span, and a bare JSON number keeps only double precision.
 - A span is unique per Organization, trace and span id; an exporter retry stores it once. The
   write batch reads key admission and records the key's throttled use in the same transaction as
   its inserts, and answers 401, writing nothing, when the key was revoked or its Organization
