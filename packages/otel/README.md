@@ -48,11 +48,14 @@ Traces stay off until a Product opts in; existing log and metric consumers need 
 Each span keeps its ids, microsecond start and end, kind, status code, service, release
 (`service.version`) and environment when each is a plain technical token (letters, digits, `.`,
 `_`, `+`, `-`, plus the SDK default `unknown_service:<executable>` for the service; anything else
-is stored as unknown), operation family, HTTP method and
-HTTP status code. Span names, status messages, URLs, query text, other attributes, events and links are never stored. Spans
-with missing, malformed or zero ids, a self parent, missing times, a start after the end or an
-unknown kind or status are rejected through `partialSuccess.rejectedSpans`. A retried span is
-stored once.
+is stored as unknown), operation family, HTTP method and HTTP status code. Span names, status
+messages, URLs, query text, other attributes, events and links are never stored. Spans with
+missing, malformed or zero ids, a self parent, missing times, a start after the end or an unknown
+kind or status are rejected through `partialSuccess.rejectedSpans`. A retried span is stored once.
+
+Send span times as decimal strings, as OTLP exporters do. A time written with an exponent is
+rejected with its span; a bare JSON number keeps only double precision, so its fraction is
+truncated and two times within its rounding step compare as equal.
 
 ## Request limits
 

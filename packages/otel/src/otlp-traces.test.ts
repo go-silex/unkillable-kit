@@ -149,6 +149,27 @@ describe('OTLP trace normalization', () => {
       { ...SPAN, spanId: CHILD_SPAN_ID, attributes: attrs('600') },
     ])
     expect(spans.map((span) => span.httpStatusCode)).toEqual([null, null])
+    // Legal ProtoJSON spellings decode like protobuf; other spellings are dropped, span kept.
+    const statuses = [503, '503', '5e2', '5.03E2', ' 200', '200 ', '0x1f4', '500.5', '', '1e400']
+    const decoded = parse(
+      statuses.map((code, index) => ({
+        ...SPAN,
+        spanId: (index + 1).toString(16).padStart(16, '0'),
+        attributes: attrs(code),
+      })),
+    )
+    expect(decoded.spans.map((span) => span.httpStatusCode)).toEqual([
+      503,
+      503,
+      500,
+      503,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+    ])
     expect(parse([SPAN, SPAN, { ...SPAN, kind: 9 }], { maxBatchRecords: 1 })).toMatchObject({
       spans: [{ spanId: ROOT_SPAN_ID }],
       rejectedCount: 2,
@@ -232,5 +253,16 @@ describe('OTLP trace normalization', () => {
       project('mailto:ops@example.test', 'team@example.test', 'unknown_service:prod'),
     ).toMatchObject({ serviceName: null, serviceVersion: null, deploymentEnvironment: null })
     expect(project('unknown_service:', '1', 'staging')).toMatchObject({ serviceName: null })
+    for (const name of ['unknown_service:_worker', 'unknown_service:.hidden']) {
+      expect(project(name, '1', 'staging')).toMatchObject({ serviceName: name })
+    }
+    for (const name of [
+      'unknown_service:bin/sh',
+      'unknown_service:a b',
+      '_worker',
+      'unknown_service:x?y',
+    ]) {
+      expect(project(name, '1', 'staging')).toMatchObject({ serviceName: null })
+    }
   })
 })

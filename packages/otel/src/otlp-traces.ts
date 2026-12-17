@@ -1,4 +1,4 @@
-import { asString, parseInt64 } from './otlp-schemas'
+import { asString } from './otlp-schemas'
 import {
   type OtlpSpan,
   type OtlpTracesRequest,
@@ -38,7 +38,9 @@ const TRACE_ID_RE = /^[0-9a-f]{32}$/
 const SPAN_ID_RE = /^[0-9a-f]{16}$/
 const ZERO_ID_RE = /^0+$/
 const TECHNICAL_TOKEN_RE = /^[A-Za-z0-9][A-Za-z0-9._+-]*$/
-const SDK_DEFAULT_SERVICE_PREFIX = 'unknown_service:'
+const SDK_DEFAULT_SERVICE_RE = /^unknown_service:[A-Za-z0-9._+-]+$/
+/** A ProtoJSON number spelling: no whitespace, optional fraction and exponent. */
+const PROTOJSON_NUMBER_RE = /^-?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/
 const MAX_SAFE_US = BigInt(Number.MAX_SAFE_INTEGER)
 
 /** Operation families, in precedence order, keyed by the attribute that marks each one. */
@@ -120,9 +122,23 @@ function httpMethod(attrs: Map<string, SpanAnyValueInput>): OtelHttpMethod | nul
   return null
 }
 
+/**
+ * A ProtoJSON integer: a JSON number or a whitespace-free numeric string (exponent allowed) with
+ * an integral value, as protobuf would decode it; null for any other spelling.
+ */
+function protoJsonInteger(raw: string | number | null | undefined): number | null {
+  const value =
+    typeof raw === 'number'
+      ? raw
+      : typeof raw === 'string' && PROTOJSON_NUMBER_RE.test(raw)
+        ? Number(raw)
+        : Number.NaN
+  return Number.isSafeInteger(value) ? value : null
+}
+
 function httpStatusCode(attrs: Map<string, SpanAnyValueInput>): number | null {
   for (const key of HTTP_STATUS_KEYS) {
-    const code = parseInt64(attrs.get(key)?.intValue)
+    const code = protoJsonInteger(attrs.get(key)?.intValue)
     if (code !== null) return code >= 100 && code <= 599 ? code : null
   }
   return null
@@ -139,11 +155,12 @@ function isTechnicalToken(value: string): boolean {
   return TECHNICAL_TOKEN_RE.test(value)
 }
 
-/** A service name token, or the SDK default `unknown_service:<executable>` with a token suffix. */
+/**
+ * A service name token, or the SDK default `unknown_service:<executable>`, whose executable
+ * basename may start with `_` or `.`; never a path, URL or address.
+ */
 function isServiceName(value: string): boolean {
-  return value.startsWith(SDK_DEFAULT_SERVICE_PREFIX)
-    ? isTechnicalToken(value.slice(SDK_DEFAULT_SERVICE_PREFIX.length))
-    : isTechnicalToken(value)
+  return isTechnicalToken(value) || SDK_DEFAULT_SERVICE_RE.test(value)
 }
 
 /**
