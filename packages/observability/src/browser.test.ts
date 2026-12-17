@@ -185,6 +185,18 @@ describe('installBrowserCapture', () => {
     capture.teardown()
   })
 
+  it('honors a 404 answered to a pagehide send after the page is restored', async () => {
+    const { target, send } = setup([404])
+    const capture = installBrowserCapture({ send, target })
+    capture.report(new Error('x'))
+    target.dispatchEvent(new Event('pagehide'))
+    await vi.runAllTimersAsync()
+    capture.report(new TypeError('x'))
+    await capture.flush()
+    expect(send).toHaveBeenCalledTimes(1)
+    capture.teardown()
+  })
+
   it('swallows a synchronous send failure on pagehide', () => {
     const target = new EventTarget()
     const capture = installBrowserCapture({

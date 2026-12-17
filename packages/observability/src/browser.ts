@@ -82,25 +82,29 @@ export function installBrowserCapture(options: BrowserCaptureOptions): BrowserCa
     }, flushDelayMs)
   }
 
+  /** Every send goes through here so the relay's answer is honored on every path. */
+  async function sendBatch(batch: BrowserReport[]): Promise<void> {
+    let status = 0
+    try {
+      status = await options.send(JSON.stringify({ reports: batch }))
+    } catch {
+      // A failed delivery drops this batch; it is never reported as an exception.
+    }
+    // A result that arrives after teardown must not touch a closed handle.
+    if (state !== 'active') return
+    if (status === 404) {
+      // The relay is not configured on this deployment: stop for this page.
+      state = 'disabled'
+      queue = []
+    } else if (status === 429) {
+      pausedUntil = Date.now() + pauseMs
+      queue = []
+    }
+  }
+
   async function drain(): Promise<void> {
     while (queue.length > 0 && state === 'active') {
-      const batch = queue.splice(0, BROWSER_INTAKE_MAX_REPORTS)
-      let status = 0
-      try {
-        status = await options.send(JSON.stringify({ reports: batch }))
-      } catch {
-        // A failed delivery drops this batch; it is never reported as an exception.
-      }
-      // A result that arrives after teardown must not touch a closed handle.
-      if (state !== 'active') return
-      if (status === 404) {
-        // The relay is not configured on this deployment: stop for this page.
-        state = 'disabled'
-        queue = []
-      } else if (status === 429) {
-        pausedUntil = Date.now() + pauseMs
-        queue = []
-      }
+      await sendBatch(queue.splice(0, BROWSER_INTAKE_MAX_REPORTS))
     }
   }
 
@@ -131,16 +135,14 @@ export function installBrowserCapture(options: BrowserCaptureOptions): BrowserCa
     guarded(() => enqueue(classifyError((event as PromiseRejectionEvent).reason), undefined))
   /**
    * The page is leaving: start every queued batch now instead of waiting for a pending send,
-   * so the App's keepalive transport can carry them past unload. Results are ignored.
+   * so the App's keepalive transport can carry them past unload. A page restored from the
+   * back/forward cache still applies each answer.
    */
   function sendQueuedNow(): void {
     clearTimeout(timer)
     timer = undefined
     while (queue.length > 0 && state === 'active') {
-      const body = JSON.stringify({ reports: queue.splice(0, BROWSER_INTAKE_MAX_REPORTS) })
-      guarded(() => {
-        options.send(body).catch(() => undefined)
-      })
+      void sendBatch(queue.splice(0, BROWSER_INTAKE_MAX_REPORTS))
     }
   }
   const onPageHide = () => guarded(sendQueuedNow)

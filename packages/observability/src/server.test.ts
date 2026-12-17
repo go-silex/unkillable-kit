@@ -129,25 +129,47 @@ describe('createExceptionReporter capture', () => {
     expect(record(sent[1]!).attributes).not.toHaveProperty('kit.location')
   })
 
-  it('counts records the receiver rejects in a successful response', async () => {
-    const answer = (body: string | null) =>
+  it('counts a delivery only on a confirmed acknowledgment', async () => {
+    const answer = (body: BodyInit | null) =>
       harness({
         fetch: (async () => new Response(body, { status: 200 })) as typeof globalThis.fetch,
       })
-    const partial = answer(JSON.stringify({ partialSuccess: { rejectedLogRecords: 1 } }))
-    await partial.reporter.capture(new Error('x'))
-    expect(partial.onDrop).toHaveBeenCalledWith('export_rejected')
-    for (const body of [
+    const outcome = async (body: BodyInit | null) => {
+      const { reporter, onDrop } = answer(body)
+      await reporter.capture(new Error('x'))
+      return onDrop.mock.calls.map(([reason]) => reason)
+    }
+    expect(await outcome(JSON.stringify({ partialSuccess: { rejectedLogRecords: 1 } }))).toEqual([
+      'export_rejected',
+    ])
+    expect(await outcome(JSON.stringify({ partialSuccess: { rejectedLogRecords: '2' } }))).toEqual([
+      'export_rejected',
+    ])
+    for (const confirmed of [
       '{}',
+      ' ',
+      null,
       JSON.stringify({ partialSuccess: {} }),
       JSON.stringify({ partialSuccess: null }),
-      'not json',
-      null,
-      `{"pad":"${'x'.repeat(5000)}"}`,
+      JSON.stringify({ partialSuccess: { rejectedLogRecords: 0, errorMessage: 'ok' } }),
     ]) {
-      const accepted = answer(body)
-      await accepted.reporter.capture(new Error('x'))
-      expect(accepted.onDrop).not.toHaveBeenCalled()
+      expect(await outcome(confirmed)).toEqual([])
+    }
+    const broken = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('{'))
+        controller.error(new TypeError('connection reset'))
+      },
+    })
+    for (const unconfirmed of [
+      'not json',
+      '"text"',
+      JSON.stringify({ partialSuccess: 'x' }),
+      JSON.stringify({ partialSuccess: { rejectedLogRecords: 'many' } }),
+      `{"pad":"${'x'.repeat(20_000)}"}`,
+      broken,
+    ]) {
+      expect(await outcome(unconfirmed)).toEqual(['export_failed'])
     }
   })
 

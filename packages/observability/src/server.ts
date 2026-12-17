@@ -4,6 +4,8 @@
  * time, fingerprint), keeps only approved locations and bounds volume, bytes, concurrency and
  * export time. Export failures are counted through `onDrop` and never reported as exceptions.
  */
+
+import { acknowledgment } from './acknowledgment'
 import {
   classifyError,
   type ErrorType,
@@ -12,7 +14,7 @@ import {
   isLocationId,
   type Runtime,
 } from './index'
-import { parseBrowserIntake, readBoundedText } from './intake'
+import { parseBrowserIntake } from './intake'
 
 export interface ServiceAttribution {
   serviceName: string
@@ -92,7 +94,6 @@ const CREDENTIAL_RE = /^[\x21-\x7e]{16,256}$/
 const LOOPBACK_HOSTS: Record<string, true> = { localhost: true, '127.0.0.1': true, '[::1]': true }
 const SEVERITY_ERROR = 17
 const WINDOW_MS = 60_000
-const EXPORT_RESPONSE_MAX_BYTES = 4096
 
 function assertAttribution(value: ServiceAttribution): void {
   if (!(SERVICE_NAME_RE.test(value.serviceName) && LABEL_RE.test(value.serviceVersion))) {
@@ -160,19 +161,6 @@ export function createExceptionReporter(options: ExceptionReporterOptions): Exce
 
   function approved(allowed: ReadonlySet<string>, location: unknown): string | null {
     return typeof location === 'string' && allowed.has(location) ? location : null
-  }
-
-  /** Records the receiver reported as rejected in an otherwise successful response. */
-  async function rejectedRecords(response: Response): Promise<number> {
-    try {
-      const text = await readBoundedText(response, EXPORT_RESPONSE_MAX_BYTES)
-      if (!text) return 0
-      const partial: unknown = JSON.parse(text)?.partialSuccess
-      if (partial === null || typeof partial !== 'object') return 0
-      return Number((partial as { rejectedLogRecords?: unknown }).rejectedLogRecords) || 0
-    } catch {
-      return 0
-    }
   }
 
   async function logRecord(
@@ -250,12 +238,8 @@ export function createExceptionReporter(options: ExceptionReporterOptions): Exce
         redirect: 'manual',
         signal: AbortSignal.timeout(timeoutMs),
       })
-      if (!response.ok) {
-        await response.body?.cancel()
-        drop('export_failed')
-      } else if ((await rejectedRecords(response)) > 0) {
-        drop('export_rejected')
-      }
+      const dropped = await acknowledgment(response)
+      if (dropped) drop(dropped)
     } catch {
       drop('export_failed')
     } finally {

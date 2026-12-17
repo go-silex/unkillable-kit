@@ -34,8 +34,9 @@ route on its own API, behind the browser session and the origin guard. The serve
 other field, caps the body at 2,048 bytes and 10 reports, and attributes service, version,
 environment, time and fingerprint itself. Per isolate, the exporter accepts 60 server and 60
 browser records per minute, runs at most 4 exports at once with a 3-second timeout, and drops
-anything beyond that. Failed exports, and records the receiver rejects through `partialSuccess`,
-are logged as a fixed `exception_report_dropped` event and never reported as exceptions. A
+anything beyond that. A record counts as delivered only on a confirmed acknowledgment. Failed or
+unconfirmed exports, and records the receiver rejects through `partialSuccess`, are logged as a
+fixed `exception_report_dropped` event and never reported as exceptions. A
 failure of the relay request itself is not reported either.
 
 ### Enable it in the Example Apps
