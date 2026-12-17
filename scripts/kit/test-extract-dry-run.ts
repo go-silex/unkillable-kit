@@ -90,7 +90,10 @@ function repo(dir: string, origin = 'Roxabi/roxabi-boilerplate-cf', product = fa
   }
   for (const [app, imports] of [
     ['example-alerts', 'production-alerts'],
-    ['example-api', 'core auth db storage email flows tasks comments notifications slack otel'],
+    [
+      'example-api',
+      'core auth db storage email flows tasks comments notifications slack otel production-alerts',
+    ],
     ['example-web', 'ui types i18n api-client auth'],
     ['mcp-example', 'mcp'],
   ]) {

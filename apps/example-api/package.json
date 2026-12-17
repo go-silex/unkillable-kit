@@ -33,6 +33,7 @@
     "@kit/notifications": "workspace:*",
     "@kit/observability": "workspace:*",
     "@kit/otel": "workspace:*",
+    "@kit/production-alerts": "workspace:*",
     "@kit/slack": "workspace:*",
     "@kit/storage": "workspace:*",
     "@kit/tasks": "workspace:*",

@@ -1,0 +1,212 @@
+import { describe, expect, it } from 'vitest'
+import { at, config, createDb, metric, ORG_A, points, slack, tick } from './application.fixture'
+import type { AlertsD1Database } from './telemetry'
+
+const SETTINGS = config({ regression: {} })
+const A = '1.0.0'
+const B = '1.1.0'
+const C = '1.2.0'
+
+type Window = (db: AlertsD1Database, end: number) => Promise<void>
+
+const healthy =
+  (release: string): Window =>
+  (db, end) =>
+    points(db, ORG_A, end, { invocations: 1000, release })
+const failing =
+  (release: string): Window =>
+  (db, end) =>
+    points(db, ORG_A, end, { invocations: 1000, http5xx: 50, release })
+/** Both releases report complete points; `reversed` writes the rows in the other order. */
+const mixed =
+  (first: string, second: string): Window =>
+  async (db, end) => {
+    await points(db, ORG_A, end, { invocations: 500, release: first })
+    await points(db, ORG_A, end, { invocations: 500, release: second })
+  }
+
+/** Writes `count` windows of each kind in order, ticking after each one; returns the regressions. */
+async function run(sequence: ReadonlyArray<readonly [Window, number]>) {
+  const db = createDb()
+  const s = slack()
+  let index = 0
+  for (const [write, count] of sequence)
+    for (let n = 0; n < count; n++) {
+      index++
+      await write(db, at(index))
+      await tick(db, at(index), s.fetch, { config: SETTINGS })
+    }
+  return s.texts.filter((text) => text.includes('📉'))
+}
+
+describe('scheduled application alerts: release transitions', () => {
+  it('compares across a rollout spread over several mixed windows, in any row order', async () => {
+    for (const overlap of [mixed(A, B), mixed(B, A)]) {
+      const regressions = await run([
+        [healthy(A), 12],
+        [overlap, 2],
+        [failing(B), 12],
+      ])
+      expect(regressions).toHaveLength(1)
+      expect(regressions[0]).toContain(`\`${A}\` → \`${B}\``)
+    }
+  })
+
+  it('never skips a release seen only in partial windows or only through its errors', async () => {
+    const partial: Window = async (db, end) => {
+      await metric(db, ORG_A, 'invocations', end, 1000, B, true)
+      await metric(db, ORG_A, 'coverage', end, 1, B, false)
+      await metric(db, ORG_A, 'http_5xx', end, 80, B, true)
+    }
+    const errorsOnly: Window = async (db, end) => {
+      await healthy(A)(db, end)
+      await metric(db, ORG_A, 'http_5xx', end, 20, B, true)
+    }
+    const partialMix: Window = async (db, end) => {
+      await healthy(A)(db, end)
+      await partial(db, end)
+    }
+    for (const between of [partial, errorsOnly, partialMix])
+      expect(
+        await run([
+          [healthy(A), 12],
+          [between, 2],
+          [failing(C), 12],
+        ]),
+      ).toEqual([])
+  })
+
+  it('treats a measured window without traffic as quiet, whatever its label', async () => {
+    const quiet: Window = async (db, end) => {
+      await metric(db, ORG_A, 'coverage', end, 1, 'preview build', false)
+      await metric(db, ORG_A, 'invocations', end, 0, 'preview build', true)
+      await metric(db, ORG_A, 'http_5xx', end, 0, 'preview build', true)
+      await metric(db, ORG_A, 'failures', end, 0, 'preview build', true)
+    }
+    // Without traffic, error counters are not needed to call the window measured.
+    const idle: Window = async (db, end) => {
+      await metric(db, ORG_A, 'coverage', end, 1, A, false)
+      await metric(db, ORG_A, 'invocations', end, 0, A, true)
+    }
+    for (const between of [quiet, idle])
+      expect(
+        await run([
+          [healthy(A), 12],
+          [between, 1],
+          [failing(C), 12],
+        ]),
+      ).toHaveLength(1)
+  })
+
+  it('never ignores a release seen without its invocations', async () => {
+    const coverageOnly =
+      (base: Window): Window =>
+      async (db, end) => {
+        await base(db, end)
+        await metric(db, ORG_A, 'coverage', end, 1, B, false)
+      }
+    const idle: Window = (db, end) => points(db, ORG_A, end, { invocations: 0, release: A })
+    for (const between of [coverageOnly(idle), coverageOnly(healthy(A))])
+      expect(
+        await run([
+          [healthy(A), 12],
+          [between, 1],
+          [failing(C), 12],
+        ]),
+      ).toEqual([])
+  })
+
+  it('never lets a quiet window bridge an unknown one', async () => {
+    const quiet: Window = (db, end) => points(db, ORG_A, end, { invocations: 0, release: A })
+    const unnamed: Window = (db, end) =>
+      points(db, ORG_A, end, { invocations: 1000, release: 'preview build' })
+    const conflicting: Window = async (db, end) => {
+      await metric(db, ORG_A, 'invocations', end, 1000, B, true)
+      await metric(db, ORG_A, 'invocations', end, 0, B, true)
+    }
+    const missing: Window = async () => {}
+    for (const unknown of [conflicting, missing, unnamed]) {
+      expect(
+        await run([
+          [healthy(A), 12],
+          [quiet, 1],
+          [unknown, 1],
+          [failing(C), 12],
+        ]),
+      ).toEqual([])
+      expect(
+        await run([
+          [healthy(A), 12],
+          [unknown, 1],
+          [quiet, 1],
+          [failing(C), 12],
+        ]),
+      ).toEqual([])
+    }
+    expect(
+      await run([
+        [healthy(A), 12],
+        [quiet, 2],
+        [failing(C), 12],
+      ]),
+    ).toHaveLength(1)
+  })
+
+  it('never reads a coverage gap without traffic as quiet', async () => {
+    const uncovered: Window = async (db, end) => {
+      await metric(db, ORG_A, 'invocations', end, 0, A, true)
+      await metric(db, ORG_A, 'http_5xx', end, 0, A, true)
+      await metric(db, ORG_A, 'failures', end, 0, A, true)
+    }
+    const unobserved: Window = (db, end) =>
+      points(db, ORG_A, end, { invocations: 0, coverage: 0, release: A })
+    const borrowed: Window = async (db, end) => {
+      await uncovered(db, end)
+      await metric(db, ORG_A, 'coverage', end, 1, B, false)
+    }
+    const halfObserved: Window = (db, end) =>
+      points(db, ORG_A, end, { invocations: 0, coverage: 0.5, release: A })
+    for (const gap of [uncovered, unobserved, borrowed, halfObserved])
+      expect(
+        await run([
+          [healthy(A), 12],
+          [gap, 1],
+          [failing(C), 12],
+        ]),
+      ).toEqual([])
+  })
+
+  it('never compares past rows cut by the read limit', async () => {
+    // Retried exports fill the read limit before the newest window, where B also served.
+    const outcome = async (padded: boolean, withB: boolean) => {
+      const db = createDb()
+      const s = slack()
+      for (let index = 1; index <= 12; index++) await healthy(A)(db, at(index))
+      for (let index = 13; index <= 23; index++) await failing(C)(db, at(index))
+      for (let copy = 0; padded && copy < 121; copy++) await failing(C)(db, at(23))
+      await failing(C)(db, at(24))
+      if (withB) await metric(db, ORG_A, 'invocations', at(24), 500, B, true)
+      await tick(db, at(24), s.fetch, { config: SETTINGS })
+      return s.texts.filter((text) => text.includes('📉'))
+    }
+    expect(await outcome(true, true)).toEqual([])
+    expect(await outcome(true, false)).toEqual([])
+    expect(await outcome(false, false)).toHaveLength(1)
+  })
+
+  it('draws no conclusion across conflicting duplicates or missing data', async () => {
+    const conflicting: Window = async (db, end) => {
+      await metric(db, ORG_A, 'invocations', end, 1000, B, true)
+      await metric(db, ORG_A, 'invocations', end, 0, B, true)
+    }
+    const missing: Window = async () => {}
+    for (const between of [conflicting, missing])
+      expect(
+        await run([
+          [healthy(A), 12],
+          [between, 1],
+          [failing(C), 12],
+        ]),
+      ).toEqual([])
+  })
+})

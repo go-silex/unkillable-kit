@@ -2,6 +2,7 @@ import { WorkerEntrypoint } from 'cloudflare:workers'
 import { purgeExpiredRateLimits } from '@kit/auth/repos/rate-limit'
 import { createDb } from '@kit/db'
 import { privateHealthResponse } from '@kit/health'
+import { scheduledApplicationAlerts } from '@kit/production-alerts/application'
 import { createApp } from './app'
 import { schema } from './db/schema'
 import type { Env } from './env'
@@ -35,7 +36,14 @@ export default {
       // Retention of rate-limit rows (docs/kit/auth-abuse-response.md § Residual risks, Retention).
       await purgeExpiredRateLimits(createDb(env.DB, schema))
     } else if (controller.cron === '*/5 * * * *') {
-      await runNotificationMaintenance(env)
+      // Independent jobs: a failure of one neither skips nor hides the other. Maintenance runs
+      // first so the opt-in alerts never take its share of the invocation's D1 query limit.
+      const [maintenance] = await Promise.allSettled([runNotificationMaintenance(env)])
+      const [alerts] = await Promise.allSettled([
+        scheduledApplicationAlerts(controller, env.DB, env),
+      ])
+      if (maintenance.status === 'rejected') throw maintenance.reason
+      if (alerts.status === 'rejected') throw alerts.reason
     }
   },
 }

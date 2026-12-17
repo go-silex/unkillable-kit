@@ -373,9 +373,10 @@ The evaluator does not silently substitute this weaker signal.
 
 ### Incident grouping policy (opt-in)
 
-`@kit/production-alerts` also exports a pure incident policy for application errors. Nothing
-calls it yet: the scheduled Worker, the CLI and their Slack posts are unchanged, and no Product
-configuration enables it. A caller supplies the previous `IncidentBook` and one measured
+`@kit/production-alerts` also exports a pure incident policy for application errors. The
+provider alerts Worker, the CLI and their Slack posts do not use it; the opt-in
+[scheduled application alerts](#scheduled-application-alerts-opt-in) do, and no Product
+configuration enables them. A caller supplies the previous `IncidentBook` and one measured
 window; `advanceIncidents` returns the next book, the transitions and a report. Storing the
 book and delivering notifications stay with the caller.
 
@@ -593,6 +594,187 @@ these three averages over the compared windows; it does not exclude tail latency
 route, errors that are neither 5xx nor failed executions, or effects that appear later. The
 comparison accepts at most 2,000 samples and 100 transitions. Package tests exercise synthetic time
 series only; no live dataset is qualified.
+
+### Scheduled application alerts (opt-in)
+
+`@kit/production-alerts/application` composes the OTLP store, the incident policy and the
+release comparison into one Cron evaluation that posts to Slack. It alerts on application errors
+even when availability probes stay healthy, and never reads raw request logs. It is a separate
+subpath: the dedicated provider alerts Worker keeps no database binding, the same heartbeat and the
+same sparse CLI checkout ([ADR-0028](architecture/adr/0028-production-alerts-heartbeat.md)).
+Nothing runs by default. `example-api` calls `scheduledApplicationAlerts` on its existing
+`*/5 * * * *` Cron, which returns at once until `APPLICATION_ALERTS_CONFIG` is set; the Kit adds
+no target, schedule or Slack destination.
+
+**Inputs.** Each evaluation reads, per configured target and bound to its Organization, service
+and `deployment.environment.name`:
+
+- `kit.exception` log records with `success=false`: `kit.fingerprint`, `error.type`,
+  `kit.runtime` and `service.version`. Message, body and other attributes are never read. A
+  record with an invalid token is ignored, and its window's exceptions become partial.
+- OTLP metric points, one per metric per aligned 5-minute UTC window, timestamped at the window
+  end: delta sums `cloudflare.worker.invocations`, `cloudflare.worker.http_5xx` and
+  `cloudflare.worker.failures` that start at the window start, and gauges
+  `cloudflare.worker.coverage` (observed fraction, 0–1) and `cloudflare.worker.wall_ms` (mean wall
+  time). Points of other shapes are rejected and make their window `partial`; a rejected
+  positive counter still shows its release. Points of several releases in one window are added;
+  two different values for the same metric, window and release make the window missing, and so
+  do more errors than invocations for a release and totals beyond the safe-integer range. Every
+  release with any point (except a coverage point without a release) must report its own
+  invocations and coverage, either per release or without a release; with positive invocations
+  it must also report its own `http_5xx` and `failures` points; every release with traffic or
+  errors must have no `service.version` or a release token; otherwise the window is `partial`.
+  Releases are told apart by their exact label and never merged. Error counts include only
+  releases that reported their own invocations, so partial counts are lower bounds. Incidents
+  and release comparisons use this same verdict.
+  A release is seen in a window when any of its points, accepted or rejected, carries positive
+  invocations, HTTP 5xx or failures; a seen release is never dropped, whatever the window's
+  state. The seen releases are exact only for a fully covered window where every release
+  reports its invocations and coverage, without rejected points or traffic under a missing or
+  non-token `service.version`; only an exact window without a seen release is quiet. A window
+  showing a release foreign to a zone, or cut by the read limit, always ends it. The latest
+  change is read back from the newest window: the candidate (only the new release), an optional
+  overlap of several windows (only the previous and new releases), then the baseline (only the
+  previous release). Only complete windows of the candidate and baseline are compared. Without
+  a unique previous release, with an inexact window between two zones, or with a window cut by
+  the read limit after the candidate, nothing is compared; a quiet window names no release, so
+  it never bridges an inexact one. Incident and saturation alerts never depend on this
+  comparison.
+
+A window without coverage or invocations, or with coverage `0`, is a coverage gap (`missing`),
+never zero traffic. Coverage `1` with `0` invocations is no traffic. Coverage below `1` or a
+missing counter of a release with traffic is `partial`: counts are lower bounds that can open an
+incident but never prove health. Exceptions are complete only on complete series data, without
+a rejected `kit.exception` record in the window, for a target that declares its
+exception stream `complete` (the default); declare `partial` when an exporter can drop records.
+Release regression evidence uses the points' `service.version`, never logs: the latest release
+change within twice `regressionWindowMinutes` is compared with `compareReleases`, and a
+`regression` is posted once per release pair.
+
+**Configuration** (`APPLICATION_ALERTS_CONFIG`, server-side JSON, validated before any read):
+
+```json
+{
+  "evaluator": "example",
+  "targets": [
+    {
+      "orgId": "org_example",
+      "service": "example-api",
+      "environment": "staging",
+      "application": "Example App",
+      "environmentLabel": "staging",
+      "exceptions": "complete"
+    }
+  ],
+  "incidents": {
+    "http5xx": { "count": 5, "rateBps": 500, "minInvocations": 20 }
+  },
+  "regression": {},
+  "regressionWindowMinutes": 60,
+  "ingestionDelayMinutes": 2,
+  "maxCatchUpWindows": 12,
+  "maxOccurrencesPerWindow": 200,
+  "deliveryRetentionDays": 7
+}
+```
+
+`incidents` takes the [incident policy](#incident-grouping-policy-opt-in) fields with smaller
+defaults: 5-minute windows (fixed), 2 hours of lateness (at most 6), 10 open and 20 retained
+incidents per scope and at most 5 releases per incident. The book-wide limits default to the
+per-scope limits times the number of targets and may not be lower, so one Organization's
+incidents never take another's capacity. The configuration is refused when the retained book at
+the lateness horizon could exceed the state row budget, or when the lateness is not at least two
+windows longer than `ingestionDelayMinutes`. Lowering limits on an evaluator whose stored book
+no longer fits them fails every tick with that explanation until the limits are restored or a
+new `evaluator` name is used. Omit `regression` to disable release comparison.
+`application` and `environmentLabel` are display labels from this configuration: letters,
+digits, spaces and `.` `'` `(` `)` `-` only, so no Slack markup, mention or link can appear.
+Set `APPLICATION_ALERTS_SLACK_TOKEN` (secret) and `APPLICATION_ALERTS_SLACK_CHANNEL` (`C…` or
+`G…`); `APPLICATION_ALERTS_DRY_RUN=true` evaluates without writing or sending
+(`runApplicationAlerts` returns the rendered messages; the Cron handler discards them). The clock
+is the Cron event's `scheduledTime`; each tick evaluates the closed windows since the previous
+one, at most `maxCatchUpWindows`, never one past the lateness horizon.
+
+**Migration.** Sync the opt-in `application_alerts` schema set (`0042_application_alerts.sql`)
+with `--modules core,audit,otel,application_alerts` and apply it before setting the
+configuration. It adds `application_alert_state` (one row per evaluator) and
+`application_alert_deliveries` (one receipt per message). The evaluation also needs the `otel`
+set it reads.
+
+**Messages** (French) name the application and environment labels, the Organization, service and
+environment tokens, counts, UTC windows and, for exceptions, the fingerprint, error types,
+runtimes and releases; a regression lists the regressed measurements. Telemetry text never
+appears. Exporter tokens (error types, fingerprints, releases) are shown as inline code, so Slack
+formats none of them. One message per scope and tick groups its `opened`, `reopened` and
+`recovered` transitions: at most 10, 3 releases each, and at most 3,500 characters; the rest are
+counted.
+
+**Degraded monitoring.** When incident limits refuse an opening or a reopening in a scope
+(`report.overflow`), that scope's state, kept beside the book and not in an incident slot,
+posts once per episode:
+
+> ⚠️ Monitoring dégradé — limite d'incidents atteinte sur {application} {environnement}. Certaines
+> nouvelles erreurs ne génèrent plus d'alertes individuelles.
+
+While it lasts, individual alerts for new errors in that scope **can be missing**. One recovery
+message follows only after an evaluation whose windows were all complete for the scope, series
+and exceptions alike, with no refusal and with every open and retained limit (scope and total)
+below its maximum. Silence, gaps, partial data and skipped or stale windows never recover it, so a
+target that declares `exceptions: "partial"` stays degraded until it is reconfigured. A later
+refusal starts a new episode. Removing a target from the configuration drops its incidents and
+monitoring state; adding it back starts a new episode.
+
+**Single writer and delivery.** One state row per `evaluator` holds the incident book, the last
+`now` (which never decreases, even for a delayed tick) and the end of the last evaluated window.
+A tick commits the new state with a compare-and-set on its version and, in the same D1 batch,
+inserts one `sending` receipt per message, keyed by its transitions or episode. A concurrent tick
+loses the compare-and-set and writes and sends nothing; a duplicate tick finds no new window.
+Only then is each message posted once and its receipt marked:
+
+- `confirmed`: Slack answered `ok: true`;
+- `refused`: Slack answered without posting (`ok: false`, a redirect or another 4xx);
+- `ambiguous`: no definite answer (network error, timeout, 5xx, unreadable body, or `ok: false`
+  with `internal_error`, `fatal_error` or `service_unavailable`). The message may have been
+  posted.
+
+Nothing is retried or replayed: Cron is a trigger, not a durable owner
+([ADR-0018](architecture/adr/0018-durable-execution-ownership.md)). A receipt still `sending`
+20 minutes (wall clock) after it was reserved becomes `ambiguous`; an outcome its sender observes
+later still replaces that mark. A receipt that breaks a size check fails the whole tick instead of
+being skipped. A refused or ambiguous delivery fails the Cron invocation with a fixed message;
+read `application_alert_deliveries` and decide by hand. Delivery is at most once per receipt, not
+exactly once.
+
+**Costs and limits.** At most 10 targets. Per evaluating tick: two state statements, two bounded
+reads per target (at most 720 points; `maxOccurrencesPerWindow` × windows records), one batch and
+one update per message, with at most three messages per target (incidents, monitoring,
+regression). That is at most 3 + 5 × targets D1 queries and 3 × targets Slack calls: 53 and 30
+for 10 targets. The per-invocation D1 query limit is shared with the other work of the same Cron:
+`example-api` runs notification maintenance first, so the alerts fail before maintenance does.
+Workers Free allows 50 queries, which maintenance alone approaches with about 24 Organizations;
+run the evaluation on Workers Paid. A tick without a new window makes two queries. The state row
+is capped at 1.4 MB, which the configuration check enforces. Receipts of every evaluator older
+than `deliveryRetentionDays` are deleted, 200 per tick. Nothing is written per request. Reads use
+the `(org_id, event_name, observed_at)` and `(org_id, metric_name, recorded_at)` indexes, then
+filter service and environment, so rows read grow with the Organization's other services. Run the
+evaluation on exactly one Worker per database: two writers on one evaluator only alternate. The
+known limits of the [incident policy](#incident-grouping-policy-opt-in) apply; a tick delayed past
+the lateness horizon skips the windows it can no longer evaluate and reports them in
+`skippedWindows`.
+
+**Rollback.** Unset `APPLICATION_ALERTS_CONFIG`: the next tick does nothing. The tables can stay;
+setting the configuration again resumes from the stored state, or start fresh with a new
+`evaluator` name; the retired evaluator's receipts still age out. Dropping the tables needs a new
+Product migration; the Kit migration is never edited.
+
+**Proof.** Package tests run the evaluation on a migrated local SQLite database with synthetic
+points, records and Slack: alert and recovery, dry run, duplicate and concurrent ticks, refusal,
+ambiguous and stranded sends, missing, zero-coverage and partial telemetry, separate
+Organizations and their capacity, degraded monitoring (exact warning, persistence, recovery,
+recurrence, skipped windows, partial exceptions, removed targets, independent scopes), burst
+digests within the receipt limit and release regressions. An `example-api` test captures a
+synthetic server error through `@kit/observability` and the `@kit/otel` ingest while `/health`
+answers `200`, then alerts and recovers. No live account, Cron or Slack channel is qualified.
 
 ## Product options (env-guarded — not shipped by the kit)
 
