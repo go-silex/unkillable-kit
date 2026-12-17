@@ -157,8 +157,8 @@ OTLP ingestion authenticates with dedicated per-Organization keys stored in `ote
 - `otel_spans` stores a structural projection only: trace, span and optional parent ids
   (lowercase hex), start and end times in epoch microseconds, kind, status code, resource
   `service.name`, `service.version` (the release) and `deployment.environment.name` (or legacy
-  `deployment.environment`) when each is a plain technical token (letters, digits, `.`, `_`, `@`,
-  `+`, `-`; otherwise unknown), an operation family inferred from semantic-convention attribute keys
+  `deployment.environment`) when each is a plain technical token (letters, digits, `.`, `_`,
+  `@`, `:`, `+`, `-`; otherwise unknown), an operation family inferred from semantic-convention attribute keys
   (`http`, `rpc`, `db`, `messaging`, `gen_ai`, `faas`), a known HTTP method or `_OTHER`, and an
   HTTP status code between 100 and 599. Span names, status messages, URLs, query text, other
   attributes, events and links are decoded for validation and never stored; content capture

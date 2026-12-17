@@ -21,7 +21,7 @@ const keyValueSchema: z.ZodType<OtlpKeyValueInput> = z.object({
   value: anyValueSchema.nullish(),
 })
 
-const int64Schema = z.union([z.string(), z.number()]).nullish()
+export const int64Schema = z.union([z.string(), z.number()]).nullish()
 const attributesSchema = z.array(keyValueSchema).nullish()
 const resourceSchema = z.object({ attributes: attributesSchema }).nullish()
 
@@ -113,121 +113,6 @@ export const otlpMetricsRequestSchema = z.object({
 })
 
 export type OtlpMetricsRequest = z.infer<typeof otlpMetricsRequestSchema>
-
-const enumSchema = z.union([z.number(), z.string()]).nullish()
-
-/** ProtoJSON writes non-finite doubles as strings; trace attributes are validated, never stored. */
-export type SpanAnyValueInput = Omit<
-  OtlpAnyValueInput,
-  'doubleValue' | 'arrayValue' | 'kvlistValue'
-> & {
-  doubleValue?: number | 'NaN' | 'Infinity' | '-Infinity' | null
-  arrayValue?: { values?: SpanAnyValueInput[] | null } | null
-  kvlistValue?: { values?: SpanKeyValueInput[] | null } | null
-}
-
-export interface SpanKeyValueInput {
-  key: string
-  value?: SpanAnyValueInput | null
-}
-
-const spanAnyValueSchema: z.ZodType<SpanAnyValueInput> = z.lazy(() =>
-  z.object({
-    stringValue: z.string().nullish(),
-    boolValue: z.boolean().nullish(),
-    intValue: z.union([z.string(), z.number()]).nullish(),
-    doubleValue: z.union([z.number(), z.enum(['NaN', 'Infinity', '-Infinity'])]).nullish(),
-    bytesValue: z.string().nullish(),
-    arrayValue: z.object({ values: z.array(spanAnyValueSchema).nullish() }).nullish(),
-    kvlistValue: z.object({ values: z.array(spanKeyValueSchema).nullish() }).nullish(),
-  }),
-)
-
-const spanKeyValueSchema: z.ZodType<SpanKeyValueInput> = z.object({
-  key: z.string(),
-  value: spanAnyValueSchema.nullish(),
-})
-
-const spanAttributesSchema = z.array(spanKeyValueSchema).nullish()
-const countSchema = z.number().nullish()
-
-/**
- * Every known span field is type-checked like the binary decoder does; only structural fields
- * are read, and names, messages, events and links are dropped after validation.
- */
-const spanSchema = z.object({
-  traceId: z.string().nullish(),
-  spanId: z.string().nullish(),
-  traceState: z.string().nullish(),
-  parentSpanId: z.string().nullish(),
-  flags: countSchema,
-  name: z.string().nullish(),
-  kind: enumSchema,
-  startTimeUnixNano: int64Schema,
-  endTimeUnixNano: int64Schema,
-  attributes: spanAttributesSchema,
-  droppedAttributesCount: countSchema,
-  events: z
-    .array(
-      z.object({
-        timeUnixNano: int64Schema,
-        name: z.string().nullish(),
-        attributes: spanAttributesSchema,
-        droppedAttributesCount: countSchema,
-      }),
-    )
-    .nullish(),
-  droppedEventsCount: countSchema,
-  links: z
-    .array(
-      z.object({
-        traceId: z.string().nullish(),
-        spanId: z.string().nullish(),
-        traceState: z.string().nullish(),
-        attributes: spanAttributesSchema,
-        droppedAttributesCount: countSchema,
-        flags: countSchema,
-      }),
-    )
-    .nullish(),
-  droppedLinksCount: countSchema,
-  status: z.object({ message: z.string().nullish(), code: enumSchema }).nullish(),
-})
-
-export type OtlpSpan = z.infer<typeof spanSchema>
-
-const spanScopeSchema = z
-  .object({
-    name: z.string().nullish(),
-    version: z.string().nullish(),
-    attributes: spanAttributesSchema,
-    droppedAttributesCount: countSchema,
-  })
-  .nullish()
-
-export const otlpTracesRequestSchema = z.object({
-  resourceSpans: z
-    .array(
-      z.object({
-        resource: z
-          .object({ attributes: spanAttributesSchema, droppedAttributesCount: countSchema })
-          .nullish(),
-        scopeSpans: z
-          .array(
-            z.object({
-              scope: spanScopeSchema,
-              spans: z.array(spanSchema).nullish(),
-              schemaUrl: z.string().nullish(),
-            }),
-          )
-          .nullish(),
-        schemaUrl: z.string().nullish(),
-      }),
-    )
-    .nullish(),
-})
-
-export type OtlpTracesRequest = z.infer<typeof otlpTracesRequestSchema>
 
 /**
  * Convert an OTLP nanosecond timestamp (string or number) to epoch ms. Returns null when absent,

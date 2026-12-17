@@ -1,12 +1,11 @@
+import { asString, parseInt64 } from './otlp-schemas'
 import {
-  asString,
   type OtlpSpan,
   type OtlpTracesRequest,
   otlpTracesRequestSchema,
-  parseInt64,
   type SpanAnyValueInput,
   type SpanKeyValueInput,
-} from './otlp-schemas'
+} from './otlp-trace-schemas'
 import {
   type NewOtelSpanRow,
   OTEL_HTTP_METHODS,
@@ -17,7 +16,7 @@ import {
 } from './trace-types'
 import { DEFAULT_MAX_BATCH_RECORDS } from './types'
 
-export { otlpTracesRequestSchema } from './otlp-schemas'
+export { otlpTracesRequestSchema } from './otlp-trace-schemas'
 
 /** Traces have no content capture: no span text is ever stored. */
 export interface ParseOtlpTracesOptions {
@@ -38,7 +37,7 @@ export interface ParsedOtlpTraces {
 const TRACE_ID_RE = /^[0-9a-f]{32}$/
 const SPAN_ID_RE = /^[0-9a-f]{16}$/
 const ZERO_ID_RE = /^0+$/
-const TECHNICAL_TOKEN_RE = /^[A-Za-z0-9][A-Za-z0-9._@+-]*$/
+const TECHNICAL_TOKEN_RE = /^[A-Za-z0-9][A-Za-z0-9._@+:-]*$/
 const MAX_SAFE_US = BigInt(Number.MAX_SAFE_INTEGER)
 
 /** Operation families, in precedence order, keyed by the attribute that marks each one. */
@@ -135,8 +134,8 @@ interface ResourceFields {
 }
 
 /**
- * A resource value kept only when it is a plain technical token (no spaces, URL, path or query
- * separators) that fits unredacted; anything else is stored as unknown.
+ * A resource value kept only when it is a plain technical token that fits unredacted, such as the
+ * SDK default `unknown_service:bash`; spaces, path and query separators (so any URL) make it unknown.
  */
 function resourceFields(attributes: readonly SpanKeyValueInput[] | null | undefined) {
   const first = (keys: string[], maxChars: number) => {

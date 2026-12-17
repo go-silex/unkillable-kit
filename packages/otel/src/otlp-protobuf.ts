@@ -9,7 +9,8 @@ import {
   type Shape,
   traces,
 } from './otlp-protobuf-shapes'
-import type { OtlpLogsRequest, OtlpMetricsRequest, OtlpTracesRequest } from './otlp-schemas'
+import type { OtlpLogsRequest, OtlpMetricsRequest } from './otlp-schemas'
+import type { OtlpTracesRequest } from './otlp-trace-schemas'
 import {
   normalizeOtlpTraces,
   type ParsedOtlpTraces,

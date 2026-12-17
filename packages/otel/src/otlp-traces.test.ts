@@ -29,6 +29,15 @@ function parse(spans: unknown[], options: { maxBatchRecords?: number } = {}) {
   )
 }
 
+type Patch = (value: unknown) => Record<string, unknown>
+
+function parsePatched(patch: Patch, value: unknown) {
+  return parseOtlpTracesRequest(
+    { resourceSpans: [{ scopeSpans: [{ spans: [{ ...SPAN, ...patch(value) }] }] }] },
+    OPTIONS,
+  )
+}
+
 const expectedRows = [
   {
     orgId: 'org-a',
@@ -160,6 +169,46 @@ describe('OTLP trace normalization', () => {
     }
   })
 
+  it('accepts every ProtoJSON form of numeric trace fields and rejects other values', () => {
+    const uint32 = [
+      [1, '1', 4_294_967_295, '4294967295'],
+      [-1, 1.5, '-1', '1.5', 'x', '4294967296', true],
+    ]
+    const cases: [Patch, unknown[][]][] = [
+      [(value) => ({ flags: value }), uint32],
+      [(value) => ({ droppedAttributesCount: value }), uint32],
+      [(value) => ({ droppedEventsCount: value }), uint32],
+      [(value) => ({ droppedLinksCount: value }), uint32],
+      [(value) => ({ events: [{ timeUnixNano: '1', droppedAttributesCount: value }] }), uint32],
+      [(value) => ({ links: [{ traceId: TRACE_ID, spanId: ROOT_SPAN_ID, flags: value }] }), uint32],
+      [
+        (value) => ({ attributes: [{ key: 'm', value: { doubleValue: value } }] }),
+        [
+          [1.5, '1.5', '-2e3', 'NaN', 'Infinity', '-Infinity'],
+          ['nan', 'x', true],
+        ],
+      ],
+      [
+        (value) => ({ events: [{ timeUnixNano: value }] }),
+        [
+          [5, '5'],
+          [-5, '-5', 1.5, '1.5', 'x'],
+        ],
+      ],
+      [
+        (value) => ({ attributes: [{ key: 'n', value: { intValue: value } }] }),
+        [
+          [5, '5', '-5'],
+          [1.5, '1.5', 'x'],
+        ],
+      ],
+    ]
+    for (const [patch, [accepted = [], rejected = []]] of cases) {
+      for (const value of accepted) expect(parsePatched(patch, value).spans).toHaveLength(1)
+      for (const value of rejected) expect(() => parsePatched(patch, value)).toThrow()
+    }
+  })
+
   it('keeps resource values only as technical tokens and accepts ProtoJSON doubles', () => {
     const resource = (service: string, version: string, environment: string) => ({
       attributes: [
@@ -183,8 +232,8 @@ describe('OTLP trace normalization', () => {
         },
         OPTIONS,
       ).spans[0]
-    expect(project('checkout-api', '1.4.2+build.7', 'production')).toMatchObject({
-      serviceName: 'checkout-api',
+    expect(project('unknown_service:bash', '1.4.2+build.7', 'production')).toMatchObject({
+      serviceName: 'unknown_service:bash',
       serviceVersion: '1.4.2+build.7',
       deploymentEnvironment: 'production',
     })
