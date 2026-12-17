@@ -39,12 +39,13 @@ function attribution(byRelease: ByRelease) {
   )
   const attributed =
     !orphan &&
+    // Every reported release needs coverage, even without traffic: another release's coverage
+    // says nothing about it. Counters are required only where there was traffic.
     served.every(
       ([release, count]) =>
-        count === 0 ||
-        (own('http5xx', release) !== undefined &&
-          own('failures', release) !== undefined &&
-          (own('coverage', release) ?? own('coverage', null)) !== undefined),
+        (own('coverage', release) ?? own('coverage', null)) !== undefined &&
+        (count === 0 ||
+          (own('http5xx', release) !== undefined && own('failures', release) !== undefined)),
     )
   return { contradictory, attributed }
 }
@@ -70,6 +71,13 @@ function groupPoints(telemetry: TargetTelemetry, end: number) {
   return { byRelease, conflict, invalid }
 }
 
+/** Whether a release reported positive invocations, HTTP 5xx or failures in the window. */
+function signalled(byRelease: ByRelease, release: string | null): boolean {
+  return (['invocations', 'http5xx', 'failures'] as const).some(
+    (key) => (byRelease.get(key)?.get(release) ?? 0) > 0,
+  )
+}
+
 /**
  * The single evidence of one window, per release, shared by incident measurement and release
  * samples. Releases are distinct per raw `service.version` label and never merge.
@@ -77,13 +85,15 @@ function groupPoints(telemetry: TargetTelemetry, end: number) {
  *   reporting more errors than its invocations.
  * - `complete`: full coverage; every release that served traffic reports its own counters and
  *   coverage (its own or one without a release); no error count lacks its release's invocations;
- *   every label is absent or a token; within the read limit.
+ *   every release with traffic or errors has a token label or none; within the read limit.
  * - `partial` otherwise.
  * Error counts only include releases with their own invocations, so partial counts are lower
  * bounds of attributable errors and never exceed the invocations.
  */
 function windowEvidence(telemetry: TargetTelemetry, end: number) {
   const { byRelease, conflict, invalid } = groupPoints(telemetry, end)
+  // A non-token label matters only where it carries traffic or errors that must be named.
+  const unnamed = [...invalid].some((release) => signalled(byRelease, release))
   const { contradictory, attributed } = attribution(byRelease)
   const coverageValues = byRelease.get('coverage')
   const coverage = coverageValues ? Math.min(...coverageValues.values()) : undefined
@@ -99,7 +109,7 @@ function windowEvidence(telemetry: TargetTelemetry, end: number) {
     http5xx !== undefined &&
     failures !== undefined &&
     attributed &&
-    invalid.size === 0 &&
+    !unnamed &&
     !cut
   )
     state = 'complete'
@@ -141,7 +151,8 @@ export function measureWindow(
  *   duplicates, more errors than invocations), or a release with traffic or errors has no
  *   `service.version` or a non-token one;
  * - otherwise the sorted releases with positive invocations, HTTP 5xx or failures, so a release
- *   seen only through its errors still counts. A measured window without traffic lists none.
+ *   seen only through its errors still counts. Only a complete window without traffic lists none;
+ *   any other window without a release is unknown.
  */
 type Membership = readonly string[] | 'unknown'
 
@@ -156,8 +167,10 @@ function membershipOf(evidence: ReturnType<typeof windowEvidence>): Membership {
   if (evidence.state === 'missing') return 'unknown'
   const { byRelease, invalid } = evidence
   const members = new Set<string | null>()
-  for (const key of ['invocations', 'http5xx', 'failures'] as const)
-    for (const [release, count] of byRelease.get(key) ?? []) if (count > 0) members.add(release)
+  for (const values of byRelease.values())
+    for (const release of values.keys()) if (signalled(byRelease, release)) members.add(release)
+  // Quiet is a positive claim: only a fully measured window shows no traffic.
+  if (members.size === 0 && evidence.state !== 'complete') return 'unknown'
   const named: string[] = []
   for (const release of members) {
     if (release === null || invalid.has(release)) return 'unknown'

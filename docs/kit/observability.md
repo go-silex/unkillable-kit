@@ -547,13 +547,14 @@ and `deployment.environment.name`:
   partial counts are lower bounds. Incidents and release comparisons use this same verdict.
   A release belongs to a window when it reports positive invocations, HTTP 5xx or failures, so
   a release seen only through its errors still counts. A `missing` window, or one where such a
-  release has no token `service.version`, has unknown releases; only a measured window without
-  traffic (coverage above `0`) is quiet. The latest change is read back from the newest
-  window: the candidate (only the new release), an optional overlap of several windows (only the
-  previous and new releases), then the baseline (only the previous release). Only complete
-  windows of the candidate and baseline are compared. Without a unique previous release, or
-  with an unknown window between two zones, nothing is compared; a quiet window names no release,
-  so it never bridges an unknown one. Incident and saturation alerts
+  release has no token `service.version`, has unknown releases; only a complete window without
+  traffic is quiet, and every release reporting invocations, even zero, needs its own coverage
+  or one without a release for the window to be complete. The latest change is read back from
+  the newest window: the candidate (only the new release), an optional overlap of several
+  windows (only the previous and new releases), then the baseline (only the previous release).
+  Only complete windows of the candidate and baseline are compared. Without a unique previous
+  release, or with an unknown window between two zones, nothing is compared; a quiet window
+  names no release, so it never bridges an unknown one. Incident and saturation alerts
   never depend on this comparison.
 
 A window without coverage or invocations, or with coverage `0`, is a coverage gap (`missing`),

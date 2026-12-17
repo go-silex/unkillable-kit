@@ -135,7 +135,13 @@ describe('scheduled application alerts: release transitions', () => {
     }
     const unobserved: Window = (db, end) =>
       points(db, ORG_A, end, { invocations: 0, coverage: 0, release: A })
-    for (const gap of [uncovered, unobserved])
+    const borrowed: Window = async (db, end) => {
+      await uncovered(db, end)
+      await metric(db, ORG_A, 'coverage', end, 1, B, false)
+    }
+    const halfObserved: Window = (db, end) =>
+      points(db, ORG_A, end, { invocations: 0, coverage: 0.5, release: A })
+    for (const gap of [uncovered, unobserved, borrowed, halfObserved])
       expect(
         await run([
           [healthy(A), 12],
