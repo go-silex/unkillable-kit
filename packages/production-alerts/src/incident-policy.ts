@@ -49,12 +49,7 @@ export type ScopeMeasurement = IncidentScope & {
  * - `partial` / `missing`: incomplete or absent data, never evidence of health.
  */
 export type EvidenceStatus =
-  | 'breach'
-  | 'healthy'
-  | 'no-traffic'
-  | 'low-traffic'
-  | 'partial'
-  | 'missing'
+  'breach' | 'healthy' | 'no-traffic' | 'low-traffic' | 'partial' | 'missing'
 
 export type SignalEvidence = {
   status: EvidenceStatus

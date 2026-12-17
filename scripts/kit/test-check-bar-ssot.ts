@@ -643,7 +643,8 @@ sleep "\${FIXTURE_SCAN_HOLD:-0}"
       mergeOutput: true,
     })
     assert.equal(result.code === 0, accepted, result.stdout)
-    return result.stdout
+    // Lefthook indents script output. Check contiguous lane logs, not the runner's layout.
+    return result.stdout.replace(/^ +/gm, '')
   }
   const fullBlock = 'fixture full lane starts\nfixture full lane warns\nfixture full lane ran\n'
   const toolingBlock =

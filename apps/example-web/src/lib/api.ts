@@ -18,8 +18,7 @@ let principalGeneration = 0
 let impersonationId = 'none'
 
 type PrincipalOwnership =
-  | { kind: 'anonymous' | 'established' }
-  | { kind: 'transition'; blockBusiness: boolean }
+  { kind: 'anonymous' | 'established' } | { kind: 'transition'; blockBusiness: boolean }
 
 let ownership: PrincipalOwnership = { kind: 'anonymous' }
 

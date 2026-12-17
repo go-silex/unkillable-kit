@@ -60,8 +60,7 @@ export type Fallthrough<Env extends HostedMcpEnv> = (
  * `apiBaseUrl`, which the factory passes from the same request.
  */
 export type IdentitySource<Env extends HostedMcpEnv> =
-  | McpIdentityPort
-  | ((env: Env) => McpIdentityPort)
+  McpIdentityPort | ((env: Env) => McpIdentityPort)
 
 export function identityPortFor<Env extends HostedMcpEnv>(
   source: IdentitySource<Env>,

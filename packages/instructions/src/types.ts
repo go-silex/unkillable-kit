@@ -77,11 +77,7 @@ export const INSTRUCTION_TRIALS_PER_DAY = 5
 
 /** Why a charged trial failed. */
 export type InstructionTrialFailure =
-  | 'inference-failed'
-  | 'budget-refused'
-  | 'output-invalid'
-  | 'validator-error'
-  | 'ceiling-exceeded'
+  'inference-failed' | 'budget-refused' | 'output-invalid' | 'validator-error' | 'ceiling-exceeded'
 
 /** A stored trial: its charge and, once finished, its outcome. It never holds content. */
 export type InstructionTrial = {

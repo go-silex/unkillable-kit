@@ -29,8 +29,7 @@ export type SlackCredential =
   | Readonly<{ kind: 'client'; clientId: string; clientSecret: string }>
 
 export type SlackBody =
-  | Readonly<{ form: Readonly<Record<string, string>> }>
-  | Readonly<{ json: unknown }>
+  Readonly<{ form: Readonly<Record<string, string>> }> | Readonly<{ json: unknown }>
 
 export type SlackResponse =
   | Readonly<{ kind: 'ok'; body: Readonly<Record<string, unknown>> }>

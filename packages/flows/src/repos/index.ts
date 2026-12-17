@@ -141,8 +141,7 @@ export { claimRun, persistRunBundle } from './run-mutations'
 export type FlowRunApprovalRow = typeof flowRunApprovals.$inferSelect
 
 export type RecordRunApprovalResult =
-  | { ok: true }
-  | { ok: false; reason: 'not_found' | 'not_waiting' | 'conflict' }
+  { ok: true } | { ok: false; reason: 'not_found' | 'not_waiting' | 'conflict' }
 
 /**
  * One conditional insert. The run row must match org, be running, and the task

@@ -324,8 +324,7 @@ function mergeRange(base: string, head: string) {
 
 type RunSelection = { run: true; reason: string }
 type Selection =
-  | RunSelection
-  | { run: false; pathsChecked: number; push?: { updates: number; bases: number } }
+  RunSelection | { run: false; pathsChecked: number; push?: { updates: number; bases: number } }
 
 // A pre-push selection covers the branch of an open pull request (selectPush).
 function select(args: string[], prePush = false): Selection {

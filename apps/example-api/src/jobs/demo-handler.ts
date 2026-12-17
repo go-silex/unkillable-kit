@@ -1,7 +1,6 @@
 /** Demo job bodies — kit only (`demo.*`). Product job names stay out of the kit. */
 export type DemoJob =
-  | { type: 'demo.ping'; at: number; subject?: string }
-  | { type: 'demo.log'; message: string }
+  { type: 'demo.ping'; at: number; subject?: string } | { type: 'demo.log'; message: string }
 
 export type JobHandleResult = {
   ok: boolean

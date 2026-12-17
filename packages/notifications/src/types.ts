@@ -3,8 +3,7 @@ import type * as z from 'zod'
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json }
 export type SourceRef = Readonly<{ kind: string; id: string }>
 export type Selector =
-  | Readonly<{ kind: 'type' | 'category'; value: string }>
-  | Readonly<{ kind: 'all' }>
+  Readonly<{ kind: 'type' | 'category'; value: string }> | Readonly<{ kind: 'all' }>
 export type InboxContent = Readonly<{ title: string; body: string; href: string }>
 export type EmailContent = Readonly<{ subject: string; text: string; html?: string }>
 export type RenderInput<P, L extends string> = Readonly<{

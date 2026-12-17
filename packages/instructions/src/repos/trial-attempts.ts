@@ -12,8 +12,7 @@ import type { InstructionTrialFailure } from '../types'
 
 /** The App's verdict on one output; `null` when its validator threw or answered another shape. */
 export type AttemptVerdict<P> =
-  | { readonly valid: true; readonly preview: P }
-  | { readonly valid: false }
+  { readonly valid: true; readonly preview: P } | { readonly valid: false }
 
 /** What a trial's finish records, and the preview of a success. */
 export type TrialFinish<P> = { readonly attempts: number; readonly tokens: number } & (

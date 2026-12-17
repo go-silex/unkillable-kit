@@ -10,8 +10,7 @@ import { noRecoveryInFlight } from './recovery'
 import { loginAddress } from './schema'
 
 export type LoginAddressPromotionOutcome =
-  | { ok: true; address: string }
-  | { ok: false; reason: 'not-secondary' | 'recovery-in-progress' }
+  { ok: true; address: string } | { ok: false; reason: 'not-secondary' | 'recovery-in-progress' }
 
 /**
  * Promotes `address`, already normalized, to the primary of `userId` in one batch. The first

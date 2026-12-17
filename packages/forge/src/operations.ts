@@ -25,9 +25,7 @@ export interface ForgeGroupMembersOperation {
 
 /** One set-state write the sync sends to Forge. */
 export type ForgeSyncOperation =
-  | ForgeMemberOperation
-  | ForgeGroupOperation
-  | ForgeGroupMembersOperation
+  ForgeMemberOperation | ForgeGroupOperation | ForgeGroupMembersOperation
 
 /**
  * Receives each failure of a best-effort sync: the thrown error (usually a `ForgeError`) and the

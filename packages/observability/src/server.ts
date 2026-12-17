@@ -40,10 +40,7 @@ export interface CaptureOptions {
 }
 
 export type ExceptionDropReason =
-  | 'rate_limited'
-  | 'overloaded'
-  | 'export_failed'
-  | 'export_rejected'
+  'rate_limited' | 'overloaded' | 'export_failed' | 'export_rejected'
 
 export interface ExceptionReporterOptions {
   /** OTLP/HTTP JSON logs URL ending in `/v1/logs`, e.g. `https://telemetry.example.com/v1/logs`. */

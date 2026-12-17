@@ -46,8 +46,7 @@ export type AppendInstructionRevisionOutcome =
   | InstructionRefusal<'head-conflict'>
 
 export type AppendInstructionRevisionResult =
-  | AppendInstructionRevisionOutcome
-  | InstructionRefusal<'content-invalid'>
+  AppendInstructionRevisionOutcome | InstructionRefusal<'content-invalid'>
 
 const statementSchema = z.custom<KitD1Statement>(
   (value) => typeof value === 'object' && value !== null,
