@@ -49,7 +49,7 @@ export async function metric(
   value: number,
   release: string,
   delta: boolean,
-  options: { tracked?: boolean; service?: string } = {},
+  options: { tracked?: boolean; service?: string; receivedAt?: number } = {},
 ) {
   await db
     .prepare(
@@ -63,7 +63,7 @@ export async function metric(
       orgId,
       end,
       delta ? end - WINDOW_MS : null,
-      end,
+      options.receivedAt ?? end,
       options.service ?? SERVICE,
       release,
       `cloudflare.worker.${name}`,
@@ -112,9 +112,11 @@ export type WindowValues = {
   release?: string
   /** False for points stored by a receiver that does not record its losses. */
   tracked?: boolean
+  /** Receipt time; defaults to `end`. */
+  receivedAt?: number
 }
 
-/** Writes the five points of one 5-minute window ending at `end`, received at `end`. */
+/** Writes the five points of one 5-minute window ending at `end`. */
 export async function points(
   db: AlertsD1Database,
   orgId: string,
@@ -122,7 +124,7 @@ export async function points(
   values: WindowValues = {},
 ) {
   const release = values.release ?? '1.0.0'
-  const options = { tracked: values.tracked }
+  const options = { tracked: values.tracked, receivedAt: values.receivedAt }
   await metric(db, orgId, 'coverage', end, values.coverage ?? 1, release, false, options)
   await metric(db, orgId, 'invocations', end, values.invocations ?? 100, release, true, options)
   await metric(db, orgId, 'http_5xx', end, values.http5xx ?? 0, release, true, options)

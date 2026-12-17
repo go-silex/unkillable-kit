@@ -653,10 +653,11 @@ and `deployment.environment.name`:
   points of any scope of its Organization, is `partial` and counts as cut by the read limit,
   since its lost points may belong to any release. A catch-up batch over the receiver cap that
   stores one release and drops another therefore never feeds a comparison or a recovery. Nor
-  does any window up to one bucket after the Organization's latest point stored by a receiver
-  that does not record losses (history before the set, a rollback, an older version still
-  serving): for up to twice `regressionWindowMinutes` afterwards no comparison reaches back
-  across it. Markers, that write and points are read in one D1 batch, from one snapshot.
+  does any window up to one bucket after the latest receipt or time of a point of the
+  Organization stored by a receiver that does not record losses (history before the set, a
+  rollback, an older version still serving): for up to twice `regressionWindowMinutes`
+  afterwards no comparison reaches back across it. Markers, that time and points are read in
+  one D1 batch, from one snapshot.
 
 A window without coverage or invocations, or with coverage `0`, is a coverage gap (`missing`),
 never zero traffic. Coverage `1` with `0` invocations is no traffic. Coverage below `1` or a
@@ -764,12 +765,13 @@ being skipped. A refused or ambiguous delivery fails the Cron invocation with a 
 read `application_alert_deliveries` and decide by hand. Delivery is at most once per receipt, not
 exactly once.
 
-**Costs and limits.** At most 10 targets. Per evaluating tick: two state statements, four bounded
-reads per target (at most 720 points, 720 loss markers, the Organization's latest untracked write
-and `maxOccurrencesPerWindow` × windows records; markers past the limit make every later window
-incomplete), one batch and one update per message, with at most three messages per target
-(incidents, monitoring, regression). That is at most 3 + 7 × targets D1 queries and 3 × targets
-Slack calls: 73 and 30 for 10 targets. The
+**Costs and limits.** At most 10 targets. Per evaluating tick: two state statements, one batch of
+four bounded reads per target (at most 720 points, 720 loss markers, the Organization's latest
+untracked write and `maxOccurrencesPerWindow` × windows records; markers past the limit make
+every later window incomplete), one commit batch and one update per message, with at most three
+messages per target (incidents, monitoring, regression). A batch counts as one query against the
+[per-invocation limit](https://developers.cloudflare.com/d1/platform/limits/), so that is at
+most 3 + 4 × targets D1 queries and 3 × targets Slack calls: 43 and 30 for 10 targets. The
 per-invocation D1 query limit is shared with the other work of the same Cron:
 `example-api` runs notification maintenance first, so the alerts fail before maintenance does.
 Workers Free allows 50 queries, which maintenance alone approaches with about 24 Organizations;
@@ -777,7 +779,7 @@ run the evaluation on Workers Paid. A tick without a new window makes two querie
 is capped at 1.4 MB, which the configuration check enforces. Receipts of every evaluator older
 than `deliveryRetentionDays` are deleted, 200 per tick. Nothing is written per request. Reads use
 the `(org_id, event_name, observed_at)` and `(org_id, metric_name, recorded_at)` indexes and the
-partial `(org_id, received_at) WHERE loss_tracked = 0` index, then
+partial `(org_id, max(received_at, recorded_at)) WHERE loss_tracked = 0` index, then
 filter service and environment, so rows read grow with the Organization's other services. Run the
 evaluation on exactly one Worker per database: two writers on one evaluator only alternate. The
 known limits of the [incident policy](#incident-grouping-policy-opt-in) apply; a tick delayed past

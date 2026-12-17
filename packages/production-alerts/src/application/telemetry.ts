@@ -52,11 +52,12 @@ const LOSSES_SQL = `SELECT first_at, last_at
   ORDER BY first_at LIMIT ?`
 
 /**
- * Latest receipt of a point of the Organization written without loss tracking: by a receiver that
- * does not record losses (before the set, earlier version, rollback, concurrent old version).
- * That request may have dropped points of any service unmarked. One seek on the partial index.
+ * Latest receipt or point time of a point of the Organization written without loss tracking: by
+ * a receiver that does not record losses (before the set, earlier version, rollback, concurrent
+ * old version). That request may have dropped points of any service unmarked, up to its receipt
+ * or, for exporter clocks ahead, up to its stored points' times. One partial-index search.
  */
-const UNTRACKED_SQL = `SELECT max(received_at) AS received_at
+const UNTRACKED_SQL = `SELECT max(max(received_at, recorded_at)) AS until
   FROM otel_metrics WHERE org_id = ? AND loss_tracked = 0`
 
 const EVENTS_SQL = `SELECT observed_at, service_version AS release, error_type,
@@ -78,7 +79,7 @@ type PointRow = {
   release: string | null
 }
 type LossRow = { first_at: number; last_at: number }
-type UntrackedRow = { received_at: number | null }
+type UntrackedRow = { until: number | null }
 type EventRow = {
   observed_at: number
   release: string | null
@@ -179,7 +180,7 @@ export async function readTargetTelemetry(
   const pointRows = rows<PointRow>(pointResult)
   const lossRows = rows<LossRow>(lossResult)
   const eventRows = rows<EventRow>(eventResult)
-  const untrackedAt = rows<UntrackedRow>(untrackedResult)[0]?.received_at ?? null
+  const untrackedUntil = rows<UntrackedRow>(untrackedResult)[0]?.until ?? null
   const pointsTruncated = pointRows.length > MAX_POINTS
   const lossesTruncated = lossRows.length > MAX_POINTS
   const eventsTruncated = eventRows.length > maxOccurrences
@@ -206,9 +207,9 @@ export async function readTargetTelemetry(
     pointsUntil: until.length > 0 ? Math.min(...until) : null,
     lostWindows: [
       ...lossRows.map((row) => ({ from: windowEnd(row.first_at), to: windowEnd(row.last_at) })),
-      ...(untrackedAt === null
+      ...(untrackedUntil === null
         ? []
-        : [{ from: Number.NEGATIVE_INFINITY, to: windowEnd(untrackedAt + WINDOW_MS) }]),
+        : [{ from: Number.NEGATIVE_INFINITY, to: windowEnd(untrackedUntil + WINDOW_MS) }]),
     ],
     occurrences,
     occurrencesUntil: eventsTruncated ? (eventRows.at(-1)?.observed_at ?? null) : null,

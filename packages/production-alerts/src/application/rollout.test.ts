@@ -263,13 +263,14 @@ describe('scheduled application alerts: release transitions', () => {
   it('never compares windows a receiver without loss tracking may have cut', async () => {
     // Release A's window 13, then an untracked write (earlier receiver version: before the
     // set, rollback, old version still serving) that may have dropped points unmarked.
-    // `window13` writes release A's window 13 (else C's); `extra` writes one more point.
-    const outcome = async (window13: boolean | undefined, extra?: Window) => {
+    // `window13` writes release A's window 13 (else C's), received at `receivedAt`; `extra`
+    // writes one more point.
+    const outcome = async (window13: boolean | undefined, extra?: Window, receivedAt?: number) => {
       const db = createDb()
       const s = slack()
       for (let index = 1; index <= 12; index++) await healthy(A)(db, at(index))
       if (window13 === undefined) await failing(C)(db, at(13))
-      else await points(db, ORG_A, at(13), { release: A, tracked: window13 })
+      else await points(db, ORG_A, at(13), { release: A, tracked: window13, receivedAt })
       for (let index = 14; index <= 24; index++) await failing(C)(db, at(index))
       await extra?.(db, at(13))
       await tick(db, at(24), s.fetch, { config: SETTINGS })
@@ -287,6 +288,9 @@ describe('scheduled application alerts: release transitions', () => {
     // the same window from a tracked receiver is compared.
     expect(await outcome(true)).toHaveLength(1)
     expect(await outcome(false)).toEqual([])
+    // The same window stamped ahead of its receipt by an exporter clock 15 minutes fast.
+    expect(await outcome(true, undefined, at(10))).toHaveLength(1)
+    expect(await outcome(false, undefined, at(10))).toEqual([])
     // One old write 3 minutes into a tracked window, by another service of the Organization.
     expect(await outcome(undefined, oldWrite({ shift: -120_000, tracked: true }))).toHaveLength(1)
     expect(await outcome(undefined, oldWrite({ shift: -120_000 }))).toEqual([])
