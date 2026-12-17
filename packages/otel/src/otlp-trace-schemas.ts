@@ -1,5 +1,4 @@
 import * as z from 'zod'
-import { int64Schema } from './otlp-schemas'
 import type { OtlpAnyValueInput } from './sanitize'
 
 /** ProtoJSON writes non-finite doubles as strings; trace attributes are validated, never stored. */
@@ -18,42 +17,24 @@ export interface SpanKeyValueInput {
 }
 
 /**
- * ProtoJSON forms of each proto scalar type used by trace.proto
- * (https://protobuf.dev/programming-guides/json/): integers as a JSON number or a decimal string, doubles as a number, a numeric string or a non-finite
- * name, enums as a number or a name. Every trace JSON field is built from these.
+ * JSON kinds of trace fields. Numeric fields accept a number or a string, the two ProtoJSON
+ * spellings (https://protobuf.dev/programming-guides/json/): fields the projection reads (times,
+ * kind, status code, HTTP attributes) are checked span by span during normalization, and the
+ * other fields are dropped, so their exact numeric form can never reject a batch.
  */
-const MAX_UINT32 = 4_294_967_295
 const protoJson = {
   string: z.string().nullish(),
   bytes: z.string().nullish(),
   bool: z.boolean().nullish(),
-  int64: z.union([z.number().int(), z.string().regex(/^-?\d+$/)]).nullish(),
-  fixed64: z.union([z.number().int().min(0), z.string().regex(/^\d{1,20}$/)]).nullish(),
-  uint32: z
-    .union([
-      z.number().int().min(0).max(MAX_UINT32),
-      z
-        .string()
-        .regex(/^\d{1,10}$/)
-        .refine((value) => Number(value) <= MAX_UINT32),
-    ])
-    .nullish(),
-  double: z
-    .union([
-      z.number(),
-      z.enum(['NaN', 'Infinity', '-Infinity']),
-      z.string().regex(/^-?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/),
-    ])
-    .nullish(),
-  enum: z.union([z.number().int(), z.string()]).nullish(),
+  number: z.union([z.number(), z.string()]).nullish(),
 }
 
 const spanAnyValueSchema: z.ZodType<SpanAnyValueInput> = z.lazy(() =>
   z.object({
     stringValue: protoJson.string,
     boolValue: protoJson.bool,
-    intValue: protoJson.int64,
-    doubleValue: protoJson.double,
+    intValue: protoJson.number,
+    doubleValue: protoJson.number,
     bytesValue: protoJson.bytes,
     arrayValue: z.object({ values: z.array(spanAnyValueSchema).nullish() }).nullish(),
     kvlistValue: z.object({ values: z.array(spanKeyValueSchema).nullish() }).nullish(),
@@ -69,32 +50,31 @@ const spanAttributesSchema = z.array(spanKeyValueSchema).nullish()
 
 /**
  * Every known span field is type-checked like the binary decoder does; only structural fields
- * are read, and names, messages, events and links are dropped after validation. Span ids stay
- * plain strings and span times accept any int64 form so a bad value rejects only that span.
+ * are read, and names, messages, events and links are dropped after validation.
  */
 const spanSchema = z.object({
   traceId: protoJson.bytes,
   spanId: protoJson.bytes,
   traceState: protoJson.string,
   parentSpanId: protoJson.bytes,
-  flags: protoJson.uint32,
+  flags: protoJson.number,
   name: protoJson.string,
-  kind: protoJson.enum,
-  startTimeUnixNano: int64Schema,
-  endTimeUnixNano: int64Schema,
+  kind: protoJson.number,
+  startTimeUnixNano: protoJson.number,
+  endTimeUnixNano: protoJson.number,
   attributes: spanAttributesSchema,
-  droppedAttributesCount: protoJson.uint32,
+  droppedAttributesCount: protoJson.number,
   events: z
     .array(
       z.object({
-        timeUnixNano: protoJson.fixed64,
+        timeUnixNano: protoJson.number,
         name: protoJson.string,
         attributes: spanAttributesSchema,
-        droppedAttributesCount: protoJson.uint32,
+        droppedAttributesCount: protoJson.number,
       }),
     )
     .nullish(),
-  droppedEventsCount: protoJson.uint32,
+  droppedEventsCount: protoJson.number,
   links: z
     .array(
       z.object({
@@ -102,13 +82,13 @@ const spanSchema = z.object({
         spanId: protoJson.bytes,
         traceState: protoJson.string,
         attributes: spanAttributesSchema,
-        droppedAttributesCount: protoJson.uint32,
-        flags: protoJson.uint32,
+        droppedAttributesCount: protoJson.number,
+        flags: protoJson.number,
       }),
     )
     .nullish(),
-  droppedLinksCount: protoJson.uint32,
-  status: z.object({ message: protoJson.string, code: protoJson.enum }).nullish(),
+  droppedLinksCount: protoJson.number,
+  status: z.object({ message: protoJson.string, code: protoJson.number }).nullish(),
 })
 
 export type OtlpSpan = z.infer<typeof spanSchema>
@@ -118,7 +98,7 @@ const spanScopeSchema = z
     name: protoJson.string,
     version: protoJson.string,
     attributes: spanAttributesSchema,
-    droppedAttributesCount: protoJson.uint32,
+    droppedAttributesCount: protoJson.number,
   })
   .nullish()
 
@@ -127,7 +107,7 @@ export const otlpTracesRequestSchema = z.object({
     .array(
       z.object({
         resource: z
-          .object({ attributes: spanAttributesSchema, droppedAttributesCount: protoJson.uint32 })
+          .object({ attributes: spanAttributesSchema, droppedAttributesCount: protoJson.number })
           .nullish(),
         scopeSpans: z
           .array(

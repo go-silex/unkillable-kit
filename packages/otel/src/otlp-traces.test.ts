@@ -169,44 +169,32 @@ describe('OTLP trace normalization', () => {
     }
   })
 
-  it('accepts every ProtoJSON form of numeric trace fields and rejects other values', () => {
-    const uint32 = [
-      [1, '1', 4_294_967_295, '4294967295'],
-      [-1, 1.5, '-1', '1.5', 'x', '4294967296', true],
+  it('accepts every ProtoJSON spelling of numeric fields it drops, rejecting other JSON kinds', () => {
+    const legal = [1, '1', '1e2', 1.5, 4_294_967_296, 1_765_454_400_000_000_000, 'NaN', '-Infinity']
+    const patches: Patch[] = [
+      (value) => ({ flags: value }),
+      (value) => ({ droppedAttributesCount: value }),
+      (value) => ({ droppedEventsCount: value }),
+      (value) => ({ droppedLinksCount: value }),
+      (value) => ({ events: [{ timeUnixNano: value, droppedAttributesCount: value }] }),
+      (value) => ({ links: [{ traceId: TRACE_ID, spanId: ROOT_SPAN_ID, flags: value }] }),
+      (value) => ({ attributes: [{ key: 'm', value: { doubleValue: value } }] }),
+      (value) => ({ attributes: [{ key: 'n', value: { intValue: value } }] }),
     ]
-    const cases: [Patch, unknown[][]][] = [
-      [(value) => ({ flags: value }), uint32],
-      [(value) => ({ droppedAttributesCount: value }), uint32],
-      [(value) => ({ droppedEventsCount: value }), uint32],
-      [(value) => ({ droppedLinksCount: value }), uint32],
-      [(value) => ({ events: [{ timeUnixNano: '1', droppedAttributesCount: value }] }), uint32],
-      [(value) => ({ links: [{ traceId: TRACE_ID, spanId: ROOT_SPAN_ID, flags: value }] }), uint32],
-      [
-        (value) => ({ attributes: [{ key: 'm', value: { doubleValue: value } }] }),
-        [
-          [1.5, '1.5', '-2e3', 'NaN', 'Infinity', '-Infinity'],
-          ['nan', 'x', true],
-        ],
-      ],
-      [
-        (value) => ({ events: [{ timeUnixNano: value }] }),
-        [
-          [5, '5'],
-          [-5, '-5', 1.5, '1.5', 'x'],
-        ],
-      ],
-      [
-        (value) => ({ attributes: [{ key: 'n', value: { intValue: value } }] }),
-        [
-          [5, '5', '-5'],
-          [1.5, '1.5', 'x'],
-        ],
-      ],
-    ]
-    for (const [patch, [accepted = [], rejected = []]] of cases) {
-      for (const value of accepted) expect(parsePatched(patch, value).spans).toHaveLength(1)
-      for (const value of rejected) expect(() => parsePatched(patch, value)).toThrow()
+    for (const patch of patches) {
+      for (const value of legal) expect(parsePatched(patch, value).spans).toHaveLength(1)
+      for (const value of [true, {}, []]) expect(() => parsePatched(patch, value)).toThrow()
     }
+    // Bare nanosecond span times beyond 2^53 still project when they stay ordered.
+    expect(
+      parsePatched(
+        () => ({
+          startTimeUnixNano: 1_765_454_400_000_000_000,
+          endTimeUnixNano: 1_765_454_400_001_000_000,
+        }),
+        null,
+      ).spans,
+    ).toHaveLength(1)
   })
 
   it('keeps resource values only as technical tokens and accepts ProtoJSON doubles', () => {
@@ -240,5 +228,9 @@ describe('OTLP trace normalization', () => {
     expect(
       project('https://checkout.example.test/api?region=eu', 'release notes', 'prod/eu?x=1'),
     ).toMatchObject({ serviceName: null, serviceVersion: null, deploymentEnvironment: null })
+    expect(
+      project('mailto:ops@example.test', 'team@example.test', 'unknown_service:prod'),
+    ).toMatchObject({ serviceName: null, serviceVersion: null, deploymentEnvironment: null })
+    expect(project('unknown_service:', '1', 'staging')).toMatchObject({ serviceName: null })
   })
 })

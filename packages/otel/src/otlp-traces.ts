@@ -37,7 +37,8 @@ export interface ParsedOtlpTraces {
 const TRACE_ID_RE = /^[0-9a-f]{32}$/
 const SPAN_ID_RE = /^[0-9a-f]{16}$/
 const ZERO_ID_RE = /^0+$/
-const TECHNICAL_TOKEN_RE = /^[A-Za-z0-9][A-Za-z0-9._@+:-]*$/
+const TECHNICAL_TOKEN_RE = /^[A-Za-z0-9][A-Za-z0-9._+-]*$/
+const SDK_DEFAULT_SERVICE_PREFIX = 'unknown_service:'
 const MAX_SAFE_US = BigInt(Number.MAX_SAFE_INTEGER)
 
 /** Operation families, in precedence order, keyed by the attribute that marks each one. */
@@ -133,22 +134,34 @@ interface ResourceFields {
   deploymentEnvironment: string | null
 }
 
+/** A plain technical token: letters, digits, `.`, `_`, `+`, `-`; never a URL, path or address. */
+function isTechnicalToken(value: string): boolean {
+  return TECHNICAL_TOKEN_RE.test(value)
+}
+
+/** A service name token, or the SDK default `unknown_service:<executable>` with a token suffix. */
+function isServiceName(value: string): boolean {
+  return value.startsWith(SDK_DEFAULT_SERVICE_PREFIX)
+    ? isTechnicalToken(value.slice(SDK_DEFAULT_SERVICE_PREFIX.length))
+    : isTechnicalToken(value)
+}
+
 /**
- * A resource value kept only when it is a plain technical token that fits unredacted, such as the
- * SDK default `unknown_service:bash`; spaces, path and query separators (so any URL) make it unknown.
+ * A resource value kept only when it is a technical token that fits unredacted; anything else
+ * (spaces, separators, URLs, addresses) is stored as unknown.
  */
 function resourceFields(attributes: readonly SpanKeyValueInput[] | null | undefined) {
-  const first = (keys: string[], maxChars: number) => {
+  const first = (keys: string[], maxChars: number, accepts = isTechnicalToken) => {
     for (const key of keys) {
       const value = attributes?.find((attr) => attr.key === key)?.value?.stringValue
       if (typeof value === 'string' && asString(value, maxChars) === value) {
-        return TECHNICAL_TOKEN_RE.test(value) ? value : null
+        return accepts(value) ? value : null
       }
     }
     return null
   }
   return {
-    serviceName: first(['service.name'], 256),
+    serviceName: first(['service.name'], 256, isServiceName),
     serviceVersion: first(['service.version'], 128),
     deploymentEnvironment: first(['deployment.environment.name', 'deployment.environment'], 128),
   } satisfies ResourceFields

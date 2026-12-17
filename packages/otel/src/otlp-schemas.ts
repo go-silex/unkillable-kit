@@ -21,7 +21,7 @@ const keyValueSchema: z.ZodType<OtlpKeyValueInput> = z.object({
   value: anyValueSchema.nullish(),
 })
 
-export const int64Schema = z.union([z.string(), z.number()]).nullish()
+const int64Schema = z.union([z.string(), z.number()]).nullish()
 const attributesSchema = z.array(keyValueSchema).nullish()
 const resourceSchema = z.object({ attributes: attributesSchema }).nullish()
 

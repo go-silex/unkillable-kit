@@ -47,7 +47,8 @@ Traces stay off until a Product opts in; existing log and metric consumers need 
 
 Each span keeps its ids, microsecond start and end, kind, status code, service, release
 (`service.version`) and environment when each is a plain technical token (letters, digits, `.`,
-`_`, `@`, `:`, `+`, `-`; anything else is stored as unknown), operation family, HTTP method and
+`_`, `+`, `-`, plus the SDK default `unknown_service:<executable>` for the service; anything else
+is stored as unknown), operation family, HTTP method and
 HTTP status code. Span names, status messages, URLs, query text, other attributes, events and links are never stored. Spans
 with missing, malformed or zero ids, a self parent, missing times, a start after the end or an
 unknown kind or status are rejected through `partialSuccess.rejectedSpans`. A retried span is
