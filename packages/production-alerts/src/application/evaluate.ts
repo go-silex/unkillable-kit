@@ -78,7 +78,14 @@ export async function runApplicationAlerts(
       ),
     ),
   )
-  const evaluation = evaluateWindows(config, telemetry, state.book, { from, to: closedEnd, now })
+  // A removed target is no longer measured: its incidents could never recover and would keep
+  // their slots, so they leave the book with it.
+  const configured = new Set(config.targets.map(scopeKey))
+  const book = {
+    ...state.book,
+    incidents: state.book.incidents.filter((incident) => configured.has(scopeKey(incident.scope))),
+  }
+  const evaluation = evaluateWindows(config, telemetry, book, { from, to: closedEnd, now })
   result.windows = evaluation.windows
   result.skippedWindows += evaluation.stale
   if (skipped) for (const target of config.targets) evaluation.incomplete.add(scopeKey(target))

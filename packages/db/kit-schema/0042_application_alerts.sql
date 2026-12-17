@@ -21,7 +21,7 @@ CREATE TABLE application_alert_deliveries (
   org_id TEXT NOT NULL CHECK (typeof(org_id) = 'text' AND length(org_id) BETWEEN 1 AND 64),
   service TEXT NOT NULL CHECK (typeof(service) = 'text' AND length(service) BETWEEN 1 AND 63),
   environment TEXT NOT NULL CHECK (typeof(environment) = 'text' AND length(environment) BETWEEN 1 AND 63),
-  transition_ids TEXT NOT NULL CHECK (json_valid(transition_ids) AND json_type(transition_ids) = 'array' AND length(transition_ids) <= 32768),
+  transitions INTEGER NOT NULL CHECK (typeof(transitions) = 'integer' AND transitions BETWEEN 0 AND 100000),
   text TEXT NOT NULL CHECK (typeof(text) = 'text' AND length(text) BETWEEN 1 AND 4000),
   status TEXT NOT NULL CHECK (status IN ('sending', 'confirmed', 'refused', 'ambiguous')),
   writer TEXT NOT NULL CHECK (typeof(writer) = 'text' AND length(writer) BETWEEN 1 AND 64),
@@ -30,6 +30,6 @@ CREATE TABLE application_alert_deliveries (
   PRIMARY KEY (evaluator, id)
 );
 
-CREATE INDEX idx_application_alert_deliveries_created ON application_alert_deliveries (evaluator, created_at);
-CREATE INDEX idx_application_alert_deliveries_status ON application_alert_deliveries (evaluator, status, created_at);
+CREATE INDEX idx_application_alert_deliveries_created ON application_alert_deliveries (created_at);
+CREATE INDEX idx_application_alert_deliveries_status ON application_alert_deliveries (status, created_at);
 CREATE INDEX idx_application_alert_deliveries_org ON application_alert_deliveries (org_id, evaluator, created_at);

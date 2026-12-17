@@ -36,9 +36,10 @@ export default {
       // Retention of rate-limit rows (docs/kit/auth-abuse-response.md § Residual risks, Retention).
       await purgeExpiredRateLimits(createDb(env.DB, schema))
     } else if (controller.cron === '*/5 * * * *') {
-      // Independent jobs: a failure of one neither skips nor hides the other.
-      const [maintenance, alerts] = await Promise.allSettled([
-        runNotificationMaintenance(env),
+      // Independent jobs: a failure of one neither skips nor hides the other. Maintenance runs
+      // first so the opt-in alerts never take its share of the invocation's D1 query limit.
+      const [maintenance] = await Promise.allSettled([runNotificationMaintenance(env)])
+      const [alerts] = await Promise.allSettled([
         scheduledApplicationAlerts(controller, env.DB, env),
       ])
       if (maintenance.status === 'rejected') throw maintenance.reason

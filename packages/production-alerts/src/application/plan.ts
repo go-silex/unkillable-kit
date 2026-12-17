@@ -4,10 +4,11 @@ import { advanceIncidents } from '../incidents'
 import { compareReleases } from '../regression'
 import type { RegressionThresholds, ReleaseSample } from '../regression-types'
 import { type ApplicationAlertsConfig, type ApplicationTarget, WINDOW_MS } from './config'
+import { measureWindow, releaseSample } from './measure'
 import { renderDegraded, renderIncidents, renderRegression, renderRestored } from './messages'
 import { releaseWindows } from './regression-windows'
 import type { Planned, ScopeState, StoredState } from './store'
-import { measureWindow, releaseSample, type TargetTelemetry } from './telemetry'
+import type { TargetTelemetry } from './telemetry'
 
 /** What the closed windows of one tick changed. */
 export type Evaluation = {
@@ -47,8 +48,12 @@ export function evaluateWindows(
     const scopes = config.targets.map((target, index) => {
       const measurement = measureWindow(target, telemetry[index]!, end)
       const until = telemetry[index]!.occurrencesUntil
-      if (measurement.series.coverage !== 'complete' || (until !== null && end > until))
-        result.incomplete.add(scopeKey(target))
+      // Partial or truncated exceptions can hide refused groups: no evidence of normal capacity.
+      const complete =
+        measurement.series.coverage === 'complete' &&
+        measurement.exceptions === 'complete' &&
+        (until === null || end <= until)
+      if (!complete) result.incomplete.add(scopeKey(target))
       return measurement
     })
     const exceptions = telemetry.flatMap((item) =>
@@ -103,15 +108,16 @@ function planMonitoring(
     state.degraded = true
     state.episode++
     state.since = now
-    const id = `monitoring:${key}:${state.episode}:degraded`
+    // `now` never decreases for an evaluator, so a scope removed and re-added gets a new id.
+    const id = `monitoring:${key}:${now}:${state.episode}:degraded`
     return { ...base, id, kind: 'monitoring-degraded', text: renderDegraded(target) }
   }
   const { report } = evaluation
   if (!(state.degraded && report) || evaluation.incomplete.has(key)) return undefined
   if (!capacityNormal(report, key)) return undefined
+  const id = `monitoring:${key}:${state.since}:${state.episode}:restored`
   state.degraded = false
   state.since = null
-  const id = `monitoring:${key}:${state.episode}:restored`
   return { ...base, id, kind: 'monitoring-restored', text: renderRestored(target) }
 }
 
@@ -165,8 +171,12 @@ function planRegression(
     samples: [...windows.baseline, ...windows.candidate],
     thresholds: range.thresholds,
   })
-  const final = comparison.status === 'regression' || comparison.status === 'clean'
-  state.regression = { from: windows.from, to: windows.to, settled: final || windows.full }
+  // An early clean verdict is provisional: the candidate is compared again until full length.
+  state.regression = {
+    from: windows.from,
+    to: windows.to,
+    settled: comparison.status === 'regression' || windows.full,
+  }
   if (comparison.status !== 'regression') return undefined
   return {
     id: `regression:${scopeKey(scope)}:${windows.from}:${windows.to}`,

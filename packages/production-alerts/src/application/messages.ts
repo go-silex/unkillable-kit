@@ -6,8 +6,14 @@ import type { ApplicationTarget } from './config'
  * Every message is built from trusted configuration labels, validated tokens (Organization,
  * service, environment, fingerprint, error type, runtime, release), counts and UTC times. No
  * telemetry text (message, stack, URL, path, user data) is ever read, so none can appear.
+ * Exporter-supplied tokens (error types, fingerprints, releases) are shown as inline code: their
+ * patterns exclude backticks, so Slack applies no formatting to them.
  */
 const MAX_TRANSITION_LINES = 10
+/** Below the 4,000-character receipt limit; a digest stops adding transitions before it. */
+export const MAX_TEXT_LENGTH = 3_500
+/** Releases listed per exception incident; the rest are counted. */
+const MAX_RELEASES_SHOWN = 3
 
 const KIND = {
   opened: '🔴 Ouvert',
@@ -28,8 +34,12 @@ function scopeLine(target: ApplicationTarget): string {
 function signal(transition: IncidentTransition, incident: Incident | undefined): string {
   if (transition.signal === 'http5xx') return 'réponses HTTP 5xx'
   if (transition.signal === 'failures') return "échecs d'exécution"
-  const types = incident?.exceptions?.errorTypes.join(', ') || 'exception'
-  return `${types} (empreinte ${transition.fingerprint})`
+  const types = incident?.exceptions?.errorTypes.map(code).join(', ') || 'exception'
+  return `${types} (empreinte ${code(transition.fingerprint ?? '')})`
+}
+
+function code(token: string): string {
+  return `\`${token}\``
 }
 
 function counts(transition: IncidentTransition): string {
@@ -41,8 +51,11 @@ function counts(transition: IncidentTransition): string {
 function exceptionDetail(incident: Incident | undefined): string | undefined {
   const evidence = incident?.exceptions
   if (!evidence) return undefined
-  const releases = evidence.releases.map((item) => `${item.release} (${item.count})`).join(', ')
-  return `  ${evidence.count} occurrences ${evidence.runtimes.join('/')} du ${evidence.firstObservedAt} au ${evidence.lastObservedAt} · versions ${releases}${evidence.truncated ? ' …' : ''}`
+  const shown = evidence.releases.slice(0, MAX_RELEASES_SHOWN)
+  const releases = shown.map((item) => `${code(item.release)} (${item.count})`).join(', ')
+  const hidden = evidence.releases.length - shown.length
+  const more = hidden > 0 ? ` et ${hidden} autres` : ''
+  return `  ${evidence.count} occurrences ${evidence.runtimes.join('/')} du ${evidence.firstObservedAt} au ${evidence.lastObservedAt} · versions ${releases}${more}${evidence.truncated ? ' …' : ''}`
 }
 
 /** One message per scope and evaluation with its notifying transitions, oldest first. */
@@ -51,24 +64,19 @@ export function renderIncidents(
   transitions: readonly IncidentTransition[],
   incidents: ReadonlyMap<string, Incident>,
 ): string {
-  const lines = [
-    `*Incidents applicatifs — ${target.application} ${target.environmentLabel}*`,
-    scopeLine(target),
-  ]
+  let text = `*Incidents applicatifs — ${target.application} ${target.environmentLabel}*\n${scopeLine(target)}`
+  let shown = 0
   for (const transition of transitions.slice(0, MAX_TRANSITION_LINES)) {
     const incident = incidents.get(transition.incidentId)
     const episode = transition.episode > 1 ? ` (épisode ${transition.episode})` : ''
-    lines.push(
-      `• ${KIND[transition.kind]}${episode} : ${signal(transition, incident)} — ${counts(transition)} · fenêtre ${transition.window.start} → ${transition.window.end} (UTC)`,
-    )
-    if (transition.kind !== 'recovered') {
-      const detail = exceptionDetail(incident)
-      if (detail) lines.push(detail)
-    }
+    const detail = transition.kind === 'recovered' ? undefined : exceptionDetail(incident)
+    const entry = `\n• ${KIND[transition.kind]}${episode} : ${signal(transition, incident)} — ${counts(transition)} · fenêtre ${transition.window.start} → ${transition.window.end} (UTC)${detail ? `\n${detail}` : ''}`
+    if (shown > 0 && text.length + entry.length > MAX_TEXT_LENGTH) break
+    text += entry
+    shown++
   }
-  const more = transitions.length - MAX_TRANSITION_LINES
-  if (more > 0) lines.push(`… et ${more} autres transitions`)
-  return lines.join('\n')
+  const more = transitions.length - shown
+  return more > 0 ? `${text}\n… et ${more} autres transitions` : text
 }
 
 function percent(value: number | null, measurement: ReleaseMeasurement): string {
@@ -87,7 +95,7 @@ export function renderRegression(
   const lines = [
     `*📉 Régression après changement de version — ${target.application} ${target.environmentLabel}*`,
     scopeLine(target),
-    `Version ${releases.baseline} → ${releases.candidate} · référence ${windows.baseline.start} → ${windows.baseline.end} · comparée ${windows.candidate.start} → ${windows.candidate.end} (UTC)`,
+    `Version ${code(releases.baseline)} → ${code(releases.candidate)} · référence ${windows.baseline.start} → ${windows.baseline.end} · comparée ${windows.candidate.start} → ${windows.candidate.end} (UTC)`,
   ]
   for (const result of comparison.measurements) {
     if (result.outcome !== 'regressed') continue

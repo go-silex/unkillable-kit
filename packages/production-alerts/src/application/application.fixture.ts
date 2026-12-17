@@ -39,7 +39,7 @@ export function createDb(): AlertsD1Database {
 
 let sequence = 0
 
-async function metric(
+export async function metric(
   db: AlertsD1Database,
   orgId: string,
   name: string,
@@ -154,7 +154,7 @@ type Receipt = { id: string; kind: string; org_id: string; status: string; text:
 export async function receipts(db: AlertsD1Database): Promise<Receipt[]> {
   const result = (await db
     .prepare(
-      'SELECT id, kind, org_id, status, text FROM application_alert_deliveries ORDER BY created_at, id',
+      'SELECT id, kind, org_id, status, text FROM application_alert_deliveries ORDER BY rowid',
     )
     .all()) as { results: Receipt[] }
   return result.results

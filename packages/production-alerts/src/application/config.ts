@@ -38,17 +38,26 @@ const EVALUATOR = /^[a-z0-9][a-z0-9-]{0,47}$/
 /** Letters, digits, spaces and a few punctuation marks; no Slack markup, links or mentions. */
 const LABEL = /^[\p{L}\p{N}](?:[\p{L}\p{N} .'’()-]{0,62}[\p{L}\p{N}).])?$/u
 
-/** Policy defaults sized for one 5-minute window per tick and a single bounded state row. */
+/**
+ * Policy defaults sized for one 5-minute window per tick and a single bounded state row. The
+ * book-wide limits default to the per-scope limits times the number of targets.
+ */
 const POLICY_DEFAULTS = {
   maxWindowMs: WINDOW_MS,
   maxLatenessMs: 2 * HOUR,
-  maxIncidents: 100,
-  maxIncidentsPerScope: 25,
-  maxRetainedIncidents: 200,
-  maxRetainedPerScope: 50,
+  maxIncidentsPerScope: 10,
+  maxRetainedPerScope: 20,
+  maxReleases: 5,
 }
-/** Upper bounds that keep the stored book well under the D1 row limit. */
-const POLICY_CAPS = { maxLatenessMs: 6 * HOUR, maxRetainedIncidents: 300 }
+const POLICY_CAPS = { maxLatenessMs: 6 * HOUR, maxReleases: 5 }
+/**
+ * Serialized upper bounds of one incident without its windows (validated tokens of at most 64
+ * characters, 4 error types, 5 releases) and of one applied window; checked by a package test.
+ */
+export const INCIDENT_BYTES = 3_000
+export const APPLIED_WINDOW_BYTES = 120
+/** Under the 1.5 MB `book_json` CHECK, with room for the JSON envelope. */
+const BOOK_BUDGET_BYTES = 1_400_000
 
 const KEYS = [
   'evaluator',
@@ -110,17 +119,40 @@ function readTarget(value: unknown, index: number): ApplicationTarget {
   }
 }
 
-function readPolicy(value: unknown): IncidentPolicy {
+/**
+ * Book-wide limits must never bind before a scope's own limits, so one Organization's incidents
+ * cannot refuse another's; the retained book must fit its state row at the lateness horizon.
+ */
+function readPolicy(value: unknown, targets: number): IncidentPolicy {
   const input = value === undefined ? {} : record(value)
   if (!input || Array.isArray(value)) throw new ConfigError('incidents must be an object')
-  const policy = readIncidentPolicy({ ...POLICY_DEFAULTS, ...input })
+  const scoped = readIncidentPolicy({ ...POLICY_DEFAULTS, ...input })
+  const policy = readIncidentPolicy({
+    maxIncidents: targets * scoped.maxIncidentsPerScope,
+    maxRetainedIncidents: targets * scoped.maxRetainedPerScope,
+    ...POLICY_DEFAULTS,
+    ...input,
+  })
   if (policy.maxWindowMs !== WINDOW_MS)
     throw new ConfigError(`incidents.maxWindowMs must be ${WINDOW_MS}`)
   if (policy.maxLatenessMs > POLICY_CAPS.maxLatenessMs)
     throw new ConfigError(`incidents.maxLatenessMs must not exceed ${POLICY_CAPS.maxLatenessMs}`)
-  if (policy.maxRetainedIncidents > POLICY_CAPS.maxRetainedIncidents)
+  if (policy.maxReleases > POLICY_CAPS.maxReleases)
+    throw new ConfigError(`incidents.maxReleases must not exceed ${POLICY_CAPS.maxReleases}`)
+  if (
+    policy.maxIncidents < targets * policy.maxIncidentsPerScope ||
+    policy.maxRetainedIncidents < targets * policy.maxRetainedPerScope
+  )
     throw new ConfigError(
-      `incidents.maxRetainedIncidents must not exceed ${POLICY_CAPS.maxRetainedIncidents}`,
+      'incidents.maxIncidents and maxRetainedIncidents must cover every target at its per-scope limits',
+    )
+  const windows = policy.maxLatenessMs / WINDOW_MS + 2
+  if (
+    policy.maxRetainedIncidents * (INCIDENT_BYTES + windows * APPLIED_WINDOW_BYTES) >
+    BOOK_BUDGET_BYTES
+  )
+    throw new ConfigError(
+      'incidents.maxRetainedIncidents and maxLatenessMs exceed the stored incident book budget',
     )
   return policy
 }
@@ -156,10 +188,17 @@ export function readApplicationAlertsConfig(text: string): ApplicationAlertsConf
   const targets = input.targets.map(readTarget)
   if (new Set(targets.map(scopeKey)).size !== targets.length)
     throw new ConfigError('targets must not repeat an Organization, service and environment')
-  const policy = readPolicy(input.incidents)
+  const policy = readPolicy(input.incidents, targets.length)
   const maxCatchUpWindows = integer(input.maxCatchUpWindows, 12, 1, 36, 'maxCatchUpWindows')
   if (maxCatchUpWindows * WINDOW_MS > policy.maxLatenessMs)
     throw new ConfigError('maxCatchUpWindows must fit within incidents.maxLatenessMs')
+  const ingestionDelayMs =
+    integer(input.ingestionDelayMinutes, 2, 0, 30, 'ingestionDelayMinutes') * MINUTE
+  // A closed window must still start after the lateness horizon on every aligned tick.
+  if (policy.maxLatenessMs < ingestionDelayMs + 2 * WINDOW_MS)
+    throw new ConfigError(
+      'incidents.maxLatenessMs must exceed ingestionDelayMinutes by at least two windows',
+    )
   return {
     evaluator: input.evaluator,
     targets,
@@ -167,8 +206,7 @@ export function readApplicationAlertsConfig(text: string): ApplicationAlertsConf
     regression: readRegression(input.regression),
     regressionWindowMs:
       integer(input.regressionWindowMinutes, 60, 15, 180, 'regressionWindowMinutes') * MINUTE,
-    ingestionDelayMs:
-      integer(input.ingestionDelayMinutes, 2, 0, 30, 'ingestionDelayMinutes') * MINUTE,
+    ingestionDelayMs,
     maxCatchUpWindows,
     maxOccurrencesPerWindow: integer(
       input.maxOccurrencesPerWindow,

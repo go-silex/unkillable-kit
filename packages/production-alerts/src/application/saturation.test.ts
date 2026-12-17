@@ -154,7 +154,7 @@ describe('scheduled application alerts: release regression', () => {
     await run(at(24))
     const regressions = () => s.texts.filter((text) => text.includes('📉'))
     expect(regressions()).toHaveLength(1)
-    expect(regressions()[0]).toContain('Version 1.0.0 → 1.1.0')
+    expect(regressions()[0]).toContain('Version `1.0.0` → `1.1.0`')
     expect(regressions()[0]).toContain('taux de réponses HTTP 5xx : 0,00 % → 5,00 %')
     await points(db, ORG_A, at(25), { invocations: 1000, http5xx: 50, release: '1.1.0' })
     await run(at(25))

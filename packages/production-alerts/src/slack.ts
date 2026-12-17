@@ -47,6 +47,16 @@ export async function postSlackMessage(
   } catch {
     return 'ambiguous'
   }
-  const ok = record(body)?.ok
-  return ok === true ? 'confirmed' : ok === false ? 'refused' : 'ambiguous'
+  const reply = record(body)
+  if (reply?.ok === true) return 'confirmed'
+  // Slack documents that these errors can follow partial execution: the post may exist.
+  if (reply?.ok !== false || Object.hasOwn(UNCERTAIN_ERRORS, String(reply.error)))
+    return 'ambiguous'
+  return 'refused'
+}
+
+const UNCERTAIN_ERRORS: Record<string, true> = {
+  internal_error: true,
+  fatal_error: true,
+  service_unavailable: true,
 }

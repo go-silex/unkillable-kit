@@ -39,16 +39,16 @@ describe('scheduled application alerts: incidents and delivery', () => {
     ])
     expect(s.texts[0]).toContain('*Incidents applicatifs — Atelier Démo préproduction*')
     expect(s.texts[0]).toContain(`org ${ORG_A} · service atelier-api · env staging`)
-    expect(s.texts[0]).toContain(`🔴 Ouvert : TypeError (empreinte ${FP[0]})`)
+    expect(s.texts[0]).toContain(`🔴 Ouvert : \`TypeError\` (empreinte \`${FP[0]}\`)`)
     expect(s.texts[0]).toContain('2 sur 100 invocations')
-    expect(s.texts[0]).toContain('versions 1.0.0 (2)')
+    expect(s.texts[0]).toContain('versions `1.0.0` (2)')
 
     for (let index = 2; index <= 9; index++) {
       await points(db, ORG_A, at(index))
       await tick(db, at(index), s.fetch)
     }
     expect(s.texts).toHaveLength(2)
-    expect(s.texts[1]).toContain(`✅ Rétabli : TypeError (empreinte ${FP[0]})`)
+    expect(s.texts[1]).toContain(`✅ Rétabli : \`TypeError\` (empreinte \`${FP[0]}\`)`)
     expect((await receipts(db)).map((row) => row.status)).toEqual(['confirmed', 'confirmed'])
   })
 
@@ -116,13 +116,15 @@ describe('scheduled application alerts: incidents and delivery', () => {
     expect((await receipts(db))[0]!.status).toBe('ambiguous')
 
     // A sender that stopped after committing leaves `sending`: later ticks report it, never send it.
+    // Age is wall-clock time since the receipt was reserved, never the scheduled slot.
     await db.prepare("UPDATE application_alert_deliveries SET status = 'sending'").run()
-    for (let index = 2; index <= 6; index++) {
-      await points(db, ORG_A, at(index))
-      const later = await tick(db, at(index), s.fetch)
-      if (index < 6) expect(later.strandedDeliveries).toBe(0)
-      if (index === 6) expect(later.strandedDeliveries).toBe(1)
-    }
+    await points(db, ORG_A, at(2))
+    expect((await tick(db, at(2), s.fetch)).strandedDeliveries).toBe(0)
+    await db
+      .prepare('UPDATE application_alert_deliveries SET created_at = created_at - 1260000')
+      .run()
+    await points(db, ORG_A, at(3))
+    expect((await tick(db, at(3), s.fetch)).strandedDeliveries).toBe(1)
     expect(s.calls).toHaveBeenCalledTimes(1)
     expect((await receipts(db))[0]!.status).toBe('ambiguous')
   })

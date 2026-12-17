@@ -47,7 +47,10 @@ export type DeliveryResult = {
   text?: string
 }
 
-/** Longer than a Cron invocation may run, so a `sending` receipt this old has no live sender. */
+/**
+ * Longer than a Cron invocation may run, so a `sending` receipt reserved this long ago (wall
+ * clock, not the scheduled slot) has no live sender.
+ */
 const STRANDED_MS = 20 * 60_000
 const MAX_BOOK_BYTES = 1_400_000
 const RETENTION_BATCH = 200
@@ -61,20 +64,24 @@ const COMMIT_SQL = `UPDATE application_alert_state
   SET version = version + 1, writer = ?, now_ms = ?, evaluated_until = ?, book_json = ?,
     scopes_json = ?, updated_at = ?
   WHERE evaluator = ? AND version = ?`
+// Stranding and retention cover every evaluator, so a retired evaluator's receipts still age out.
 const STRANDED_SQL = `UPDATE application_alert_deliveries SET status = 'ambiguous', updated_at = ?
-  WHERE evaluator = ? AND status = 'sending' AND created_at < ?
+  WHERE status = 'sending' AND created_at < ?
     AND EXISTS (SELECT 1 FROM application_alert_state WHERE evaluator = ? AND writer = ?)`
 const RETENTION_SQL = `DELETE FROM application_alert_deliveries WHERE rowid IN (
     SELECT rowid FROM application_alert_deliveries
-    WHERE evaluator = ? AND created_at < ? AND status <> 'sending' LIMIT ?)
+    WHERE created_at < ? AND status <> 'sending' LIMIT ?)
   AND EXISTS (SELECT 1 FROM application_alert_state WHERE evaluator = ? AND writer = ?)`
-const RECEIPT_SQL = `INSERT OR IGNORE INTO application_alert_deliveries
-  (evaluator, id, kind, org_id, service, environment, transition_ids, text, status, writer,
+// Only an existing receipt id is skipped: a CHECK failure aborts the whole batch.
+const RECEIPT_SQL = `INSERT INTO application_alert_deliveries
+  (evaluator, id, kind, org_id, service, environment, transitions, text, status, writer,
     created_at, updated_at)
   SELECT ?, ?, ?, ?, ?, ?, ?, ?, 'sending', ?, ?, ?
-  WHERE EXISTS (SELECT 1 FROM application_alert_state WHERE evaluator = ? AND writer = ?)`
+  WHERE EXISTS (SELECT 1 FROM application_alert_state WHERE evaluator = ? AND writer = ?)
+  ON CONFLICT (evaluator, id) DO NOTHING`
+// The sender's observed outcome also replaces an `ambiguous` mark set while it was still waiting.
 const OUTCOME_SQL = `UPDATE application_alert_deliveries SET status = ?, updated_at = ?
-  WHERE evaluator = ? AND id = ? AND status = 'sending' AND writer = ?`
+  WHERE evaluator = ? AND id = ? AND status IN ('sending', 'ambiguous') AND writer = ?`
 
 type StateRow = {
   version: number
@@ -133,6 +140,7 @@ export async function commit(db: AlertsD1Database, input: Commit): Promise<Commi
   if (bookJson.length > MAX_BOOK_BYTES)
     throw new Error('Application alerts incident book exceeds its storage budget')
   const { evaluator, clock } = input
+  const wall = Date.now()
   const writer = crypto.randomUUID()
   const owned = [evaluator, writer]
   const statements = [
@@ -148,8 +156,8 @@ export async function commit(db: AlertsD1Database, input: Commit): Promise<Commi
         evaluator,
         input.version,
       ),
-    db.prepare(STRANDED_SQL).bind(clock, evaluator, clock - STRANDED_MS, ...owned),
-    db.prepare(RETENTION_SQL).bind(evaluator, clock - input.retentionMs, RETENTION_BATCH, ...owned),
+    db.prepare(STRANDED_SQL).bind(wall, wall - STRANDED_MS, ...owned),
+    db.prepare(RETENTION_SQL).bind(wall - input.retentionMs, RETENTION_BATCH, ...owned),
     ...input.planned.map((item) =>
       db
         .prepare(RECEIPT_SQL)
@@ -160,11 +168,11 @@ export async function commit(db: AlertsD1Database, input: Commit): Promise<Commi
           item.scope.orgId,
           item.scope.service,
           item.scope.environment,
-          JSON.stringify(item.transitionIds),
+          item.transitionIds.length,
           item.text,
           writer,
-          clock,
-          clock,
+          wall,
+          wall,
           ...owned,
         ),
     ),

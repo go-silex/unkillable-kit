@@ -240,7 +240,7 @@
       "id": "application_alerts",
       "file": "0042_application_alerts.sql",
       "set": "application_alerts",
-      "kitSha256": "01dc905a6d854a9d1b69a45346a4d90a7015783b143645eda74b90a708a1c2c1"
+      "kitSha256": "6cf8c2ecd1bd7303a164e65f8bf05ddcf8459e89dcce9389a7a50e147c6f8bf4"
     }
   ]
 }

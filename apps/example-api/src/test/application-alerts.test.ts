@@ -132,7 +132,7 @@ describe('scheduled application alerts on example-api', () => {
     await scheduledApplicationAlerts({ scheduledTime: T0 + WINDOW_MS + 2 * 60_000 }, d1, configured)
     expect(texts).toHaveLength(1)
     expect(texts[0]).toContain('*Incidents applicatifs — Exemple API test local*')
-    expect(texts[0]).toContain('🔴 Ouvert : TypeError (empreinte ')
+    expect(texts[0]).toContain('🔴 Ouvert : `TypeError` (empreinte `')
     expect(texts[0]).toContain('2 sur 200 invocations')
     expect(texts[0]).not.toContain('synthetic failure')
 
@@ -144,7 +144,7 @@ describe('scheduled application alerts on example-api', () => {
       await scheduledApplicationAlerts({ scheduledTime: end + 2 * 60_000 }, d1, configured)
     }
     expect(texts).toHaveLength(2)
-    expect(texts[1]).toContain('✅ Rétabli : TypeError')
+    expect(texts[1]).toContain('✅ Rétabli : `TypeError`')
   })
 
   it('does nothing without configuration', async () => {

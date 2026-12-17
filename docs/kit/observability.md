@@ -538,7 +538,9 @@ and `deployment.environment.name`:
   `cloudflare.worker.failures` that start at the window start, and gauges
   `cloudflare.worker.coverage` (observed fraction, 0–1) and `cloudflare.worker.wall_ms` (mean wall
   time). Other shapes are ignored. Points of several releases in one window are added; two
-  different values for the same metric, window and release make the window missing.
+  different values for the same metric, window and release make the window missing. Every
+  release with invocations must report its own `http_5xx` and `failures` points, and coverage
+  either per release or without a release; otherwise the window is `partial`.
 
 A window without coverage or invocations, or with coverage `0`, is a coverage gap (`missing`),
 never zero traffic. Coverage `1` with `0` invocations is no traffic. Coverage below `1` or a
@@ -577,15 +579,19 @@ change within twice `regressionWindowMinutes` is compared with `compareReleases`
 ```
 
 `incidents` takes the [incident policy](#incident-grouping-policy-opt-in) fields with smaller
-defaults: 5-minute windows (fixed), 2 hours of lateness (at most 6), 100 open incidents (25 per
-scope) and 200 retained (50 per scope, at most 300 in total). Omit `regression` to disable release
-comparison. `application` and `environmentLabel` are display labels from this configuration:
-letters, digits, spaces and `.` `'` `(` `)` `-` only, so no Slack markup, mention or link can
-appear. Set `APPLICATION_ALERTS_SLACK_TOKEN` (secret) and `APPLICATION_ALERTS_SLACK_CHANNEL`
-(`C…` or `G…`); `APPLICATION_ALERTS_DRY_RUN=true` evaluates and returns the rendered messages
-without writing or sending. The clock is the Cron event's `scheduledTime`; each tick evaluates the
-closed windows since the previous one, at most `maxCatchUpWindows`, never one past the lateness
-horizon.
+defaults: 5-minute windows (fixed), 2 hours of lateness (at most 6), 10 open and 20 retained
+incidents per scope and at most 5 releases per incident. The book-wide limits default to the
+per-scope limits times the number of targets and may not be lower, so one Organization's
+incidents never take another's capacity. The configuration is refused when the retained book at
+the lateness horizon could exceed the state row budget, or when the lateness is not at least two
+windows longer than `ingestionDelayMinutes`. Omit `regression` to disable release comparison.
+`application` and `environmentLabel` are display labels from this configuration: letters,
+digits, spaces and `.` `'` `(` `)` `-` only, so no Slack markup, mention or link can appear.
+Set `APPLICATION_ALERTS_SLACK_TOKEN` (secret) and `APPLICATION_ALERTS_SLACK_CHANNEL` (`C…` or
+`G…`); `APPLICATION_ALERTS_DRY_RUN=true` evaluates without writing or sending
+(`runApplicationAlerts` returns the rendered messages; the Cron handler discards them). The clock
+is the Cron event's `scheduledTime`; each tick evaluates the closed windows since the previous
+one, at most `maxCatchUpWindows`, never one past the lateness horizon.
 
 **Migration.** Sync the opt-in `application_alerts` schema set (`0042_application_alerts.sql`)
 with `--modules core,audit,otel,application_alerts` and apply it before setting the
@@ -596,8 +602,10 @@ set it reads.
 **Messages** (French) name the application and environment labels, the Organization, service and
 environment tokens, counts, UTC windows and, for exceptions, the fingerprint, error types,
 runtimes and releases; a regression lists the regressed measurements. Telemetry text never
-appears. One message per scope and tick groups its `opened`, `reopened` and `recovered`
-transitions (at most 10 lines).
+appears. Exporter tokens (error types, fingerprints, releases) are shown as inline code, so Slack
+formats none of them. One message per scope and tick groups its `opened`, `reopened` and
+`recovered` transitions: at most 10, 3 releases each, and at most 3,500 characters; the rest are
+counted.
 
 **Degraded monitoring.** When incident limits refuse an opening or a reopening in a scope
 (`report.overflow`), that scope's state, kept beside the book and not in an incident slot,
@@ -607,9 +615,12 @@ posts once per episode:
 > nouvelles erreurs ne génèrent plus d'alertes individuelles.
 
 While it lasts, individual alerts for new errors in that scope **can be missing**. One recovery
-message follows only after an evaluation whose windows were all complete for the scope, with no
-refusal and with every open and retained limit (scope and total) below its maximum. Silence, gaps,
-partial data and skipped or stale windows never recover it. A later refusal starts a new episode.
+message follows only after an evaluation whose windows were all complete for the scope, series
+and exceptions alike, with no refusal and with every open and retained limit (scope and total)
+below its maximum. Silence, gaps, partial data and skipped or stale windows never recover it, so a
+target that declares `exceptions: "partial"` stays degraded until it is reconfigured. A later
+refusal starts a new episode. Removing a target from the configuration drops its incidents and
+monitoring state; adding it back starts a new episode.
 
 **Single writer and delivery.** One state row per `evaluator` holds the incident book, the last
 `now` (which never decreases, even for a delayed tick) and the end of the last evaluated window.
@@ -620,26 +631,30 @@ Only then is each message posted once and its receipt marked:
 
 - `confirmed`: Slack answered `ok: true`;
 - `refused`: Slack answered without posting (`ok: false`, a redirect or another 4xx);
-- `ambiguous`: no definite answer (network error, timeout, 5xx, unreadable body). The message may
-  have been posted.
+- `ambiguous`: no definite answer (network error, timeout, 5xx, unreadable body, or `ok: false`
+  with `internal_error`, `fatal_error` or `service_unavailable`). The message may have been
+  posted.
 
 Nothing is retried or replayed: Cron is a trigger, not a durable owner
 ([ADR-0018](architecture/adr/0018-durable-execution-ownership.md)). A receipt still `sending`
-20 minutes later (its tick stopped after committing) becomes `ambiguous`. A refused or ambiguous
-delivery fails the Cron invocation with a fixed message; read `application_alert_deliveries` and
-decide by hand. Delivery is at most once per receipt, not exactly once.
+20 minutes (wall clock) after it was reserved becomes `ambiguous`; an outcome its sender observes
+later still replaces that mark. A receipt that breaks a size check fails the whole tick instead of
+being skipped. A refused or ambiguous delivery fails the Cron invocation with a fixed message;
+read `application_alert_deliveries` and decide by hand. Delivery is at most once per receipt, not
+exactly once.
 
 **Costs and limits.** At most 10 targets. Per evaluating tick: two state statements, two bounded
 reads per target (at most 720 points; `maxOccurrencesPerWindow` × windows records), one batch and
 one update per message, with at most three messages per target (incidents, monitoring,
 regression). That is at most 3 + 5 × targets D1 queries and 3 × targets Slack calls: 53 and 30
-for 10 targets. Workers Free allows 50 D1 queries per invocation, shared with the other work of
-the same Cron, so keep 9 targets or fewer there. A tick without a new window makes two queries.
-The state row is capped at 1.4 MB (the policy caps keep the book far below); a larger book fails
-the tick before writing. Receipts older than
-`deliveryRetentionDays` are deleted, 200 per tick. Nothing is written per request. Reads use the
-`(org_id, event_name, observed_at)` and `(org_id, metric_name, recorded_at)` indexes, then filter
-service and environment, so rows read grow with the Organization's other services. Run the
+for 10 targets. The per-invocation D1 query limit is shared with the other work of the same Cron:
+`example-api` runs notification maintenance first, so the alerts fail before maintenance does.
+Workers Free allows 50 queries, which maintenance alone approaches with about 24 Organizations;
+run the evaluation on Workers Paid. A tick without a new window makes two queries. The state row
+is capped at 1.4 MB, which the configuration check enforces. Receipts of every evaluator older
+than `deliveryRetentionDays` are deleted, 200 per tick. Nothing is written per request. Reads use
+the `(org_id, event_name, observed_at)` and `(org_id, metric_name, recorded_at)` indexes, then
+filter service and environment, so rows read grow with the Organization's other services. Run the
 evaluation on exactly one Worker per database: two writers on one evaluator only alternate. The
 known limits of the [incident policy](#incident-grouping-policy-opt-in) apply; a tick delayed past
 the lateness horizon skips the windows it can no longer evaluate and reports them in
@@ -647,14 +662,15 @@ the lateness horizon skips the windows it can no longer evaluate and reports the
 
 **Rollback.** Unset `APPLICATION_ALERTS_CONFIG`: the next tick does nothing. The tables can stay;
 setting the configuration again resumes from the stored state, or start fresh with a new
-`evaluator` name. Dropping the tables needs a new Product migration; the Kit migration is never
-edited.
+`evaluator` name; the retired evaluator's receipts still age out. Dropping the tables needs a new
+Product migration; the Kit migration is never edited.
 
 **Proof.** Package tests run the evaluation on a migrated local SQLite database with synthetic
 points, records and Slack: alert and recovery, dry run, duplicate and concurrent ticks, refusal,
 ambiguous and stranded sends, missing, zero-coverage and partial telemetry, separate
-Organizations, degraded monitoring (exact warning, persistence, recovery, recurrence, skipped
-windows, independent scopes) and a release regression. An `example-api` test captures a
+Organizations and their capacity, degraded monitoring (exact warning, persistence, recovery,
+recurrence, skipped windows, partial exceptions, removed targets, independent scopes), burst
+digests within the receipt limit and release regressions. An `example-api` test captures a
 synthetic server error through `@kit/observability` and the `@kit/otel` ingest while `/health`
 answers `200`, then alerts and recovers. No live account, Cron or Slack channel is qualified.
 
