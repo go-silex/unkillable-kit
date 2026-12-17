@@ -41,14 +41,15 @@ function takeKeys(members: Map<string, AttributeFragment>, keys: readonly string
 }
 
 /**
- * Serialize each attribute once. With a budget, keep the `keepFirst` members that fit, in order,
- * then the smallest others that fit, so a shared group (resource attributes) costs at most
- * `budgetBytes` in every row that repeats it.
+ * Serialize each attribute once. With a budget, keep the smallest members that fit so a shared
+ * group (resource attributes) costs at most `budgetBytes` in every row that repeats it. The
+ * `exempt` members are always kept and not counted: the row cap, applied once later attributes
+ * have overridden them, decides whether they stay.
  */
 export function toAttributeFragments(
   attrs: Record<string, unknown>,
   budgetBytes = Number.POSITIVE_INFINITY,
-  keepFirst: readonly string[] = [],
+  exempt: readonly string[] = [],
 ): AttributeFragment[] {
   const fragments: AttributeFragment[] = []
   let total = 0
@@ -60,13 +61,8 @@ export function toAttributeFragments(
   }
   if (total <= budgetBytes) return fragments
   const others = new Map(fragments.map((fragment) => [fragment.key, fragment]))
-  const kept: AttributeFragment[] = []
+  const kept = takeKeys(others, exempt)
   let size = 0
-  for (const fragment of takeKeys(others, keepFirst)) {
-    if (size + fragment.bytes + 1 > budgetBytes) continue
-    kept.push(fragment)
-    size += fragment.bytes + 1
-  }
   for (const fragment of [...others.values()].sort((a, b) => a.bytes - b.bytes)) {
     if (size + fragment.bytes + 1 > budgetBytes) break
     kept.push(fragment)

@@ -81,7 +81,7 @@ export function resourceContext(
   attributes: readonly OtlpKeyValueInput[] | null | undefined,
   options: ParseOtlpOptions,
   limits: ParseLimits,
-  keepFirst: readonly string[] = [],
+  exempt: readonly string[] = [],
 ): ResourceContext {
   const attrs = decodeOtlpAttributes(attributes, limits.maxString)
   const sanitized = sanitizeAttributes(attrs, {
@@ -93,7 +93,7 @@ export function resourceContext(
     fragments: toAttributeFragments(
       sanitized,
       Math.min(RESOURCE_ATTRIBUTES_BUDGET_BYTES, limits.maxAttrBytes),
-      keepFirst,
+      exempt,
     ),
     serviceName: asString(attrs['service.name'], 256),
     serviceVersion: asString(attrs['service.version'], 128),

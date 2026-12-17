@@ -73,7 +73,8 @@ order and each only if it fits with those already kept:
 
 1. the attributes Kit queries select and count log records by: `deployment.environment.name`,
    `kit.fingerprint` and `kit.runtime` (scheduled application alerts read them), from the record
-   or its resource;
+   or, when the record lacks one, its resource. On the resource they are outside its 2 KiB share,
+   so only the row cap decides;
 2. the trace link, `trace_id` then `span_id`;
 3. `"_truncated": true`, then the smallest other attributes that still fit.
 

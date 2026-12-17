@@ -23,27 +23,22 @@ const target = (orgId: string, environment = ENV) => ({
   exceptions: 'complete' as const,
 })
 
-/**
- * One traced `kit.exception` shaped like the `@kit/observability` reporter's, with the
- * environment on the record (the reporter) or on the resource only (OTel convention, next to
- * other small resource attributes that compete for the resource budget).
- */
-function tracedException(environmentOn: 'record' | 'resource') {
-  const environment = [str('deployment.environment.name', ENV)]
-  const resource = [str('service.name', SERVICE), str('service.version', '1.4.2')]
-  if (environmentOn === 'resource') {
-    resource.push(
-      ...environment,
-      str('host.arch', 'amd64'),
-      str('os.type', 'linux'),
-      str('telemetry.sdk.language', 'webjs'),
-      str('cloud.provider', 'cloudflare'),
-    )
-  }
+type Attribute = { key: string; value: { stringValue: string } | { boolValue: boolean } }
+const ENVIRONMENT = str('deployment.environment.name', ENV)
+const RUNTIME = str('kit.runtime', 'server')
+const FINGERPRINT = str('kit.fingerprint', FP[0]!)
+const ERROR = [str('error.type', 'TypeError'), { key: 'success', value: { boolValue: false } }]
+/** The record attributes of the `@kit/observability` reporter. */
+const REPORTER = [ENVIRONMENT, ...ERROR, RUNTIME, FINGERPRINT, str('kit.location', 'notes.create')]
+
+/** One traced `kit.exception` with these record attributes and extra resource attributes. */
+function tracedException(record: Attribute[], resource: Attribute[]) {
   return {
     resourceLogs: [
       {
-        resource: { attributes: resource },
+        resource: {
+          attributes: [str('service.name', SERVICE), str('service.version', '1.4.2'), ...resource],
+        },
         scopeLogs: [
           {
             logRecords: [
@@ -53,14 +48,7 @@ function tracedException(environmentOn: 'record' | 'resource') {
                 eventName: 'kit.exception',
                 traceId: TRACE,
                 spanId: SPAN,
-                attributes: [
-                  ...(environmentOn === 'record' ? environment : []),
-                  str('error.type', 'TypeError'),
-                  str('kit.runtime', 'server'),
-                  str('kit.fingerprint', FP[0]!),
-                  { key: 'success', value: { boolValue: false } },
-                  str('kit.location', 'notes.create'),
-                ],
+                attributes: record,
               },
             ],
           },
@@ -73,7 +61,8 @@ function tracedException(environmentOn: 'record' | 'resource') {
 /** Ingests one record for `ORG_A` through the OTLP receiver at a given attribute cap. */
 async function ingest(
   maxAttributesBytes: number | undefined,
-  environmentOn: 'record' | 'resource' = 'record',
+  record: Attribute[] = REPORTER,
+  resource: Attribute[] = [],
 ) {
   const db = createDb()
   const d1 = db as unknown as KitD1Database
@@ -94,7 +83,7 @@ async function ingest(
   const res = await app.request('/v1/logs', {
     method: 'POST',
     headers: { authorization: `Bearer ${plaintextKey}`, 'content-type': 'application/json' },
-    body: JSON.stringify(tracedException(environmentOn)),
+    body: JSON.stringify(tracedException(record, resource)),
   })
   expect(res.status).toBe(200)
   const row = await db
@@ -121,11 +110,39 @@ describe('traced kit.exception records under a small attribute cap', () => {
     expect(linked.items).toHaveLength(traced ? 1 : 0)
   })
 
-  it('keeps a resource-only environment through the resource budget', async () => {
-    const { db, stored } = await ingest(160, 'resource')
-    expect(JSON.parse(stored)).toMatchObject({ 'deployment.environment.name': ENV })
-    const { occurrences } = await readTargetTelemetry(db, target(ORG_A), RANGE, 10)
-    expect(occurrences).toHaveLength(1)
+  it.each([
+    [
+      'a resource-only environment next to other small resource attributes',
+      160,
+      [...ERROR, RUNTIME, FINGERPRINT],
+      [
+        ENVIRONMENT,
+        str('host.arch', 'amd64'),
+        str('os.type', 'linux'),
+        str('telemetry.sdk.language', 'webjs'),
+        str('cloud.provider', 'cloudflare'),
+      ],
+    ],
+    [
+      'a resource fingerprint next to a long resource environment the record overrides',
+      140,
+      [ENVIRONMENT, ...ERROR, RUNTIME],
+      [str('deployment.environment.name', 'e'.repeat(60)), FINGERPRINT],
+    ],
+    [
+      'a resource runtime next to a 2,000-character environment the record overrides',
+      undefined,
+      [ENVIRONMENT, ...ERROR, FINGERPRINT],
+      [str('deployment.environment.name', 'e'.repeat(2000)), RUNTIME],
+    ],
+  ])('counts a record with %s', async (_name, cap, record, resource) => {
+    const { db, stored } = await ingest(cap, record, resource)
+    if (cap) expect(new TextEncoder().encode(stored).byteLength).toBeLessThanOrEqual(cap)
+    const { occurrences, rejectedAt } = await readTargetTelemetry(db, target(ORG_A), RANGE, 10)
+    expect(rejectedAt).toEqual([])
+    expect(occurrences).toEqual([
+      expect.objectContaining({ fingerprint: FP[0], runtime: 'server', environment: ENV }),
+    ])
   })
 
   it('stays out of other Organizations and environments', async () => {

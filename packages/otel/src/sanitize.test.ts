@@ -255,7 +255,7 @@ describe('bounded attributes JSON', () => {
       expect(firstKept(json)).toEqual(firstKept(withoutReserved))
       if (bytes('{"env":"ééééééééé"}') <= cap) expect(JSON.parse(json).env).toBe('é'.repeat(9))
     }
-    const tight = toAttributeFragments({ a: 1, env: 'prod', b: 2, c: 3 }, 20, first)
-    expect(tight.map((fragment) => fragment.key)).toEqual(['env', 'a'])
+    const exempt = toAttributeFragments({ a: 1, env: 'é'.repeat(30), b: 2, c: 3 }, 13, first)
+    expect(exempt.map((fragment) => fragment.key)).toEqual(['env', 'a', 'b'])
   })
 })
