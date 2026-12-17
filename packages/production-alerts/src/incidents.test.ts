@@ -1,0 +1,533 @@
+/// <reference types="node" />
+import assert from 'node:assert/strict'
+import { test } from 'vitest'
+import { ConfigError } from './config'
+import { type ExceptionOccurrence, groupExceptions } from './incident-groups'
+import {
+  DEFAULT_INCIDENT_POLICY,
+  readIncidentPolicy,
+  type ScopeMeasurement,
+} from './incident-policy'
+import type { IncidentBook, IncidentStep, MeasuredWindow } from './incident-types'
+import { advanceIncidents, EMPTY_INCIDENT_BOOK } from './incidents'
+
+const BASE = Date.parse('2026-03-10T12:00:00.000Z')
+const NOW = '2026-03-12T00:00:00.000Z'
+const at = (minutes: number) => new Date(BASE + minutes * 60_000).toISOString()
+const scopeA = { orgId: 'org_a', service: 'example-api', environment: 'production' }
+const scopeB = { orgId: 'org_b', service: 'example-api', environment: 'production' }
+const FP1 = '0123456789abcdef0123456789abcdef'
+const FP2 = 'fedcba9876543210fedcba9876543210'
+const policy = readIncidentPolicy()
+
+type Counts = { invocations: number; http5xx?: number; failures?: number }
+
+function scope(
+  counts: Counts | 'missing',
+  options: {
+    scope?: typeof scopeA
+    coverage?: 'complete' | 'partial'
+    exceptions?: ScopeMeasurement['exceptions']
+  } = {},
+): ScopeMeasurement {
+  return {
+    ...(options.scope ?? scopeA),
+    series:
+      counts === 'missing'
+        ? { coverage: 'missing' }
+        : {
+            coverage: options.coverage ?? 'complete',
+            invocations: counts.invocations,
+            http5xx: counts.http5xx ?? 0,
+            failures: counts.failures ?? 0,
+          },
+    exceptions: options.exceptions ?? 'complete',
+  }
+}
+
+function occurrence(
+  minute: number,
+  overrides: Partial<ExceptionOccurrence> = {},
+): ExceptionOccurrence {
+  return {
+    ...scopeA,
+    observedAt: at(minute),
+    fingerprint: FP1,
+    errorType: 'TypeError',
+    runtime: 'server',
+    release: '1.4.0',
+    ...overrides,
+  }
+}
+
+function window(
+  start: number,
+  end: number,
+  scopes: ScopeMeasurement[],
+  exceptions: ExceptionOccurrence[] = [],
+): MeasuredWindow {
+  return { start: at(start), end: at(end), scopes, exceptions }
+}
+
+function run(windows: MeasuredWindow[], book: IncidentBook = EMPTY_INCIDENT_BOOK, rules = policy) {
+  const steps: IncidentStep[] = []
+  for (const measured of windows) {
+    const step = advanceIncidents(book, measured, rules, NOW)
+    steps.push(step)
+    book = step.book
+  }
+  return {
+    book,
+    steps,
+    kinds: steps.map((step) => step.transitions.map((t) => `${t.signal}:${t.kind}`)),
+  }
+}
+
+const healthy = (start: number, end: number) => window(start, end, [scope({ invocations: 100 })])
+const failing = (start: number, end: number) =>
+  window(start, end, [scope({ invocations: 100, http5xx: 10 })])
+
+test('opens once, continues silently and recovers after contiguous healthy coverage', () => {
+  const { book, kinds, steps } = run([
+    failing(0, 20),
+    failing(15, 35),
+    healthy(30, 50), // starts before the last breach ended: no recovery evidence
+    healthy(45, 65),
+    healthy(60, 80),
+  ])
+  assert.deepEqual(kinds, [
+    ['http5xx:opened'],
+    ['http5xx:continued'],
+    [],
+    [],
+    ['http5xx:recovered'],
+  ])
+  assert.deepEqual(
+    steps.flatMap((step) => step.transitions.map((t) => t.notify)),
+    [true, false, true],
+  )
+  const [incident] = book.incidents
+  assert.equal(incident.status, 'resolved')
+  assert.equal(incident.recoveryStartedAt, at(45))
+  assert.equal(incident.resolvedAt, at(80))
+  assert.equal(incident.breachWindows, 2)
+  assert.equal(incident.id, `org_a|example-api|production|http5xx@${at(0)}`)
+})
+
+test('a duplicate window is idempotent and returns the same book', () => {
+  const first = run([failing(0, 20), healthy(20, 40)])
+  const again = run([healthy(20, 40), failing(0, 20), failing(5, 15)], first.book)
+  assert.deepEqual(again.kinds, [[], [], []])
+  assert.deepEqual(again.book, first.book)
+})
+
+test('silence, missing coverage, no traffic, low traffic and partial data never resolve', () => {
+  const rateOnly = readIncidentPolicy({ http5xx: { rateBps: 500, minInvocations: 20 } })
+  const { book, steps } = run(
+    [
+      window(0, 20, [scope({ invocations: 100, http5xx: 10 })]),
+      window(20, 40, [scope('missing')]),
+      window(40, 60, []),
+      window(60, 80, [scope({ invocations: 0 })]),
+      window(80, 100, [scope({ invocations: 19 })]),
+      window(100, 120, [scope({ invocations: 500, http5xx: 1 }, { coverage: 'partial' })]),
+      window(200, 220, [scope({ invocations: 100 })]),
+    ],
+    EMPTY_INCIDENT_BOOK,
+    rateOnly,
+  )
+  const statuses = steps.map(
+    (step) => step.report.evidence.find((e) => e.signal === 'http5xx')?.status,
+  )
+  assert.deepEqual(statuses, [
+    'breach',
+    'missing',
+    'missing',
+    'no-traffic',
+    'low-traffic',
+    'partial',
+    'healthy',
+  ])
+  assert.equal(book.incidents[0].status, 'open')
+  assert.deepEqual(book.incidents[0].healthy, [{ start: at(200), end: at(220) }])
+})
+
+test('a gap in healthy coverage restarts the recovery period', () => {
+  const { book } = run([
+    failing(0, 20),
+    healthy(20, 45),
+    window(45, 50, [scope('missing')]),
+    healthy(50, 75),
+  ])
+  assert.equal(book.incidents[0].status, 'open')
+  const { book: recovered, kinds } = run([healthy(75, 80)], book)
+  assert.deepEqual(kinds, [['http5xx:recovered']])
+  assert.equal(recovered.incidents[0].recoveryStartedAt, at(50))
+})
+
+test('threshold edges: absolute counts, exact rates and the invocation floor', () => {
+  const rules = readIncidentPolicy({
+    http5xx: { count: 5, rateBps: 500, minInvocations: 20 },
+    failures: { rateBps: 1_000, minInvocations: 20 },
+  })
+  const evaluate = (counts: Counts, coverage: 'complete' | 'partial' = 'complete') => {
+    const report = advanceIncidents(
+      EMPTY_INCIDENT_BOOK,
+      window(0, 20, [scope(counts, { coverage })]),
+      rules,
+      NOW,
+    ).report
+    return report.evidence.map((e) => `${e.signal}:${e.status}`).join(' ')
+  }
+  assert.equal(evaluate({ invocations: 1_000, http5xx: 4 }), 'failures:healthy http5xx:healthy')
+  assert.equal(evaluate({ invocations: 1_000, http5xx: 5 }), 'failures:healthy http5xx:breach')
+  // 4/80 = exactly 5%, 3/80 just below.
+  assert.equal(evaluate({ invocations: 80, http5xx: 4 }), 'failures:healthy http5xx:breach')
+  assert.equal(evaluate({ invocations: 80, http5xx: 3 }), 'failures:healthy http5xx:healthy')
+  // 2/20 = 10% at the invocation floor; 19 invocations are below it.
+  assert.equal(evaluate({ invocations: 20, failures: 2 }), 'failures:breach http5xx:healthy')
+  assert.equal(
+    evaluate({ invocations: 19, failures: 19 }),
+    'failures:low-traffic http5xx:low-traffic',
+  )
+  // Sampled counts are lower bounds: a count can breach, a rate is never inferred.
+  assert.equal(
+    evaluate({ invocations: 10, http5xx: 5 }, 'partial'),
+    'failures:partial http5xx:breach',
+  )
+  assert.equal(
+    evaluate({ invocations: 40, failures: 39 }, 'partial'),
+    'failures:partial http5xx:partial',
+  )
+})
+
+test('HTTP 5xx and execution failures open separate incidents', () => {
+  const { kinds, book } = run([
+    window(0, 20, [scope({ invocations: 100, failures: 10 })]),
+    window(20, 40, [scope({ invocations: 100, http5xx: 10, failures: 10 })]),
+  ])
+  assert.deepEqual(kinds, [['failures:opened'], ['failures:continued', 'http5xx:opened']])
+  assert.deepEqual(
+    book.incidents.map((incident) => incident.signal),
+    ['failures', 'http5xx'],
+  )
+})
+
+test('a burst of one fingerprint opens one incident and counts each occurrence once', () => {
+  const burst = Array.from({ length: 1_000 }, (_, index) =>
+    occurrence(index % 30, { release: index < 600 ? '1.4.0' : '1.4.1' }),
+  )
+  const scopes = [scope({ invocations: 5_000 })]
+  const { book, kinds } = run([
+    window(
+      0,
+      20,
+      scopes,
+      burst.filter((o) => o.observedAt < at(20)),
+    ),
+    window(
+      10,
+      30,
+      scopes,
+      burst.filter((o) => o.observedAt >= at(10)),
+    ),
+    window(0, 30, scopes, burst),
+  ])
+  assert.deepEqual(kinds, [['exception:opened'], ['exception:continued'], []])
+  const [incident] = book.incidents
+  assert.equal(incident.exceptions?.count, 1_000)
+  assert.equal(incident.exceptions?.firstObservedAt, at(0))
+  assert.equal(incident.exceptions?.lastObservedAt, at(29))
+  assert.deepEqual(
+    incident.exceptions?.releases.map((r) => [r.release, r.count]),
+    [
+      ['1.4.0', 600],
+      ['1.4.1', 400],
+    ],
+  )
+})
+
+test('reordered overlapping windows count the same occurrences once', () => {
+  const all = [0, 4, 9, 14, 18, 22, 27, 33, 38].map((minute) => occurrence(minute))
+  const windows = [
+    [0, 20],
+    [15, 35],
+    [30, 50],
+    [10, 40],
+  ].map(([start, end]) =>
+    window(
+      start,
+      end,
+      [scope({ invocations: 50 })],
+      all.filter((o) => o.observedAt >= at(start) && o.observedAt < at(end)),
+    ),
+  )
+  const totals = [
+    windows,
+    [...windows].reverse(),
+    [windows[2], windows[0], windows[3], windows[1]],
+  ].map((order) => run(order).book.incidents[0].exceptions?.count)
+  assert.deepEqual(totals, [9, 9, 9])
+})
+
+test('a recurrence reopens once with a new episode; a late older breach does not', () => {
+  const { book, steps, kinds } = run([
+    failing(0, 20),
+    healthy(20, 40),
+    healthy(40, 60),
+    failing(5, 25), // late window starting before the confirmed recovery
+    failing(90, 110),
+    failing(90, 110),
+  ])
+  assert.deepEqual(kinds, [
+    ['http5xx:opened'],
+    [],
+    ['http5xx:recovered'],
+    [],
+    ['http5xx:reopened'],
+    [],
+  ])
+  const ids = steps.flatMap((step) => step.transitions.map((t) => t.id))
+  assert.equal(new Set(ids).size, ids.length)
+  assert.equal(ids[2], `org_a|example-api|production|http5xx@${at(0)}/2/reopened`)
+  assert.equal(book.incidents[0].episode, 2)
+  assert.equal(book.incidents[0].openedAt, at(90))
+})
+
+test('scopes stay separate: same fingerprint in two Organizations, one recovers alone', () => {
+  const both = (minute: number) => [occurrence(minute), occurrence(minute, { orgId: scopeB.orgId })]
+  const { book, kinds } = run([
+    window(
+      0,
+      20,
+      [scope({ invocations: 10 }), scope({ invocations: 10 }, { scope: scopeB })],
+      [...both(1), ...both(2)],
+    ),
+    window(
+      20,
+      40,
+      [scope({ invocations: 10 }), scope({ invocations: 10 }, { scope: scopeB })],
+      [occurrence(21, { orgId: scopeB.orgId }), occurrence(22, { orgId: scopeB.orgId })],
+    ),
+    window(
+      40,
+      60,
+      [scope({ invocations: 10 }), scope({ invocations: 10 }, { scope: scopeB })],
+      [occurrence(41, { orgId: scopeB.orgId }), occurrence(42, { orgId: scopeB.orgId })],
+    ),
+  ])
+  assert.deepEqual(kinds, [
+    ['exception:opened', 'exception:opened'],
+    ['exception:continued'],
+    ['exception:recovered', 'exception:continued'],
+  ])
+  assert.deepEqual(
+    book.incidents.map((incident) => [
+      incident.scope.orgId,
+      incident.status,
+      incident.exceptions?.count,
+    ]),
+    [
+      ['org_a', 'resolved', 2],
+      ['org_b', 'open', 6],
+    ],
+  )
+})
+
+test('exception health needs complete coverage and measured traffic in the same scope', () => {
+  const opened = run([
+    window(0, 20, [scope({ invocations: 10 })], [occurrence(1), occurrence(2)]),
+  ]).book
+  const status = (measured: ScopeMeasurement[]) =>
+    advanceIncidents(opened, window(20, 60, measured), policy, NOW).report.evidence.find(
+      (e) => e.signal === 'exception',
+    )?.status
+  assert.equal(status([]), 'missing')
+  assert.equal(status([scope({ invocations: 10 }, { exceptions: 'partial' })]), 'partial')
+  assert.equal(status([scope({ invocations: 10 }, { exceptions: 'missing' })]), 'missing')
+  assert.equal(status([scope({ invocations: 0 })]), 'no-traffic')
+  assert.equal(status([scope('missing')]), 'missing')
+  assert.equal(status([scope({ invocations: 10 }, { scope: scopeB })]), 'missing')
+  assert.equal(status([scope({ invocations: 10 })]), 'healthy')
+})
+
+test('cardinality is bounded per scope and in total, with overflow exposed', () => {
+  const rules = readIncidentPolicy({ maxIncidents: 3, maxIncidentsPerScope: 2 })
+  const fingerprints = ['a', 'b', 'c'].map((c) => c.repeat(32))
+  const exceptions = [scopeA, scopeB].flatMap((s) =>
+    fingerprints.flatMap((fingerprint, index) =>
+      Array.from({ length: 2 + index }, (_, i) => occurrence(i, { ...s, fingerprint })),
+    ),
+  )
+  const step = advanceIncidents(
+    EMPTY_INCIDENT_BOOK,
+    window(
+      0,
+      20,
+      [scope({ invocations: 10 }), scope({ invocations: 10 }, { scope: scopeB })],
+      exceptions,
+    ),
+    rules,
+    NOW,
+  )
+  // Round-robin by scope, most frequent first.
+  assert.deepEqual(
+    step.book.incidents.map((incident) => `${incident.scope.orgId}:${incident.fingerprint?.[0]}`),
+    ['org_a:b', 'org_a:c', 'org_b:c'],
+  )
+  assert.deepEqual(
+    step.report.overflow.map((o) => [o.scope.orgId, o.droppedIncidents, o.droppedOccurrences]),
+    [
+      ['org_a', 1, 2],
+      ['org_b', 2, 5],
+    ],
+  )
+})
+
+test('decisions keep only validated technical tokens', () => {
+  const step = advanceIncidents(
+    EMPTY_INCIDENT_BOOK,
+    window(
+      0,
+      20,
+      [scope({ invocations: 10 }), { ...scope({ invocations: 1 }), orgId: 'org a' }],
+      [
+        occurrence(1),
+        occurrence(2),
+        occurrence(3, { errorType: 'Error: user@example.test not found' }),
+        occurrence(4, { release: '1.0 (private build)' }),
+        occurrence(5, { fingerprint: 'ABC' }),
+        occurrence(6, { observedAt: '2026-03-10T12:06:00Z' }),
+        occurrence(25),
+      ],
+    ),
+    policy,
+    NOW,
+  )
+  assert.equal(step.report.rejectedOccurrences, 5)
+  assert.equal(step.report.rejectedScopes, 1)
+  assert.doesNotMatch(JSON.stringify(step), /example\.test|private build|org a/)
+})
+
+test('conflicting measurements of one scope are both ignored', () => {
+  const step = advanceIncidents(
+    EMPTY_INCIDENT_BOOK,
+    window(0, 20, [
+      scope({ invocations: 10, http5xx: 9 }),
+      scope({ invocations: 10 }),
+      scope({ invocations: 10 }),
+    ]),
+    policy,
+    NOW,
+  )
+  assert.equal(step.report.rejectedScopes, 3)
+  assert.deepEqual(step.transitions, [])
+})
+
+test('stale windows are ignored and old resolved incidents are pruned', () => {
+  const { book } = run([failing(0, 20), healthy(20, 40), healthy(40, 60)])
+  const later = advanceIncidents(book, healthy(60 * 25, 60 * 25 + 20), policy, NOW)
+  assert.deepEqual(later.book.incidents, [])
+  const stale = advanceIncidents(later.book, failing(0, 20), policy, NOW)
+  assert.equal(stale.report.stale, true)
+  assert.equal(stale.book, later.book)
+})
+
+test('windows are validated against now and the maximum length', () => {
+  assert.throws(
+    () => advanceIncidents(EMPTY_INCIDENT_BOOK, failing(20, 20), policy, NOW),
+    RangeError,
+  )
+  assert.throws(
+    () => advanceIncidents(EMPTY_INCIDENT_BOOK, failing(0, 7 * 60), policy, NOW),
+    RangeError,
+  )
+  assert.throws(
+    () => advanceIncidents(EMPTY_INCIDENT_BOOK, failing(0, 20), policy, at(10)),
+    RangeError,
+  )
+  assert.throws(
+    () =>
+      advanceIncidents(
+        EMPTY_INCIDENT_BOOK,
+        { ...failing(0, 20), start: '2026-03-10' },
+        policy,
+        NOW,
+      ),
+    RangeError,
+  )
+})
+
+test('policy validation rejects unknown keys, empty rules and inconsistent limits', () => {
+  assert.deepEqual(readIncidentPolicy(), DEFAULT_INCIDENT_POLICY)
+  assert.deepEqual(readIncidentPolicy({ failures: { count: 3 } }).failures, {
+    count: 3,
+    rateBps: null,
+    minInvocations: 20,
+  })
+  for (const input of [
+    { unknown: 1 },
+    { http5xx: { count: null } },
+    { http5xx: { rateBps: 10_001 } },
+    { exceptions: { minOccurrences: 0 } },
+    { maxWindowMs: 2 * 86_400_000 },
+    { maxLatenessMs: 60_000, maxWindowMs: 120_000 },
+    { maxIncidents: 2, maxIncidentsPerScope: 3 },
+    [],
+  ])
+    assert.throws(() => readIncidentPolicy(input), ConfigError)
+})
+
+test('groupExceptions aggregates per scope and fingerprint with bounded groups and releases', () => {
+  const occurrences = [
+    ...['1.0.0', '1.1.0', '1.2.0', '1.3.0'].map((release, index) => occurrence(index, { release })),
+    occurrence(5, { release: '1.0.0', runtime: 'browser', errorType: 'RangeError' }),
+    occurrence(6, { fingerprint: FP2 }),
+    occurrence(7, { orgId: scopeB.orgId }),
+  ]
+  const grouping = groupExceptions(
+    occurrences,
+    { start: at(0), end: at(20) },
+    { maxGroupsPerScope: 1, maxReleases: 3 },
+  )
+  assert.deepEqual(
+    grouping.groups.map((group) => [group.scope.orgId, group.fingerprint, group.count]),
+    [
+      ['org_a', FP1, 5],
+      ['org_b', FP1, 1],
+    ],
+  )
+  const [first] = grouping.groups
+  assert.deepEqual(first.errorTypes, ['RangeError', 'TypeError'])
+  assert.deepEqual(first.runtimes, ['browser', 'server'])
+  assert.deepEqual(
+    first.releases.map((r) => [r.release, r.count, r.firstObservedAt, r.lastObservedAt]),
+    [
+      ['1.0.0', 2, at(0), at(5)],
+      ['1.1.0', 1, at(1), at(1)],
+      ['1.3.0', 1, at(3), at(3)],
+    ],
+  )
+  assert.equal(first.truncated, true)
+  assert.deepEqual(grouping.overflow, [{ scope: scopeA, droppedGroups: 1, droppedOccurrences: 1 }])
+})
+
+test('intermittent failures beyond the range limit are never counted twice on replay', () => {
+  const windows = Array.from({ length: 140 }, (_, index) =>
+    window(
+      index * 10,
+      index * 10 + 5,
+      [scope({ invocations: 100, http5xx: 10 })],
+      [occurrence(index * 10 + 1), occurrence(index * 10 + 2)],
+    ),
+  )
+  const first = run(windows)
+  const http = first.book.incidents.find((incident) => incident.signal === 'http5xx')
+  const exception = first.book.incidents.find((incident) => incident.signal === 'exception')
+  assert.equal(http?.breachWindows, 140)
+  assert.equal(exception?.exceptions?.count, 280)
+  assert.ok((exception?.counted.length ?? 0) <= 128)
+  const replay = run(windows, first.book)
+  assert.deepEqual(replay.kinds.flat(), [])
+  assert.deepEqual(replay.book, first.book)
+})

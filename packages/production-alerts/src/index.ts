@@ -1,6 +1,43 @@
 import { ConfigError } from './config'
 import { runProductionAlerts } from './run'
 
+export {
+  type ExceptionEvidence,
+  type ExceptionGroup,
+  type ExceptionGrouping,
+  type ExceptionOccurrence,
+  groupExceptions,
+  type IncidentScope,
+  type ReleaseEvidence,
+  type Runtime,
+  type ScopeOverflow,
+} from './incident-groups'
+export {
+  type Coverage,
+  DEFAULT_INCIDENT_POLICY,
+  type EvidenceStatus,
+  type IncidentPolicy,
+  type RateRule,
+  readIncidentPolicy,
+  type ScopeMeasurement,
+  type SeriesMeasurement,
+  type SignalEvidence,
+} from './incident-policy'
+export type {
+  Incident,
+  IncidentBook,
+  IncidentOverflow,
+  IncidentReport,
+  IncidentSignal,
+  IncidentStep,
+  IncidentTransition,
+  KeyedEvidence,
+  MeasuredWindow,
+  TimeRange,
+  TransitionKind,
+} from './incident-types'
+export { advanceIncidents, EMPTY_INCIDENT_BOOK } from './incidents'
+
 const HEARTBEAT_GRACE_MS = 5 * 60_000
 
 export type ProductionAlertsEnv = {

@@ -325,8 +325,70 @@ The evaluator does not silently substitute this weaker signal.
   outliers, and an overload can precede the early-warning post. SQL duration is not time spent
   connecting to or waiting for D1. This monitor does not claim uptime or outage prevention.
 
+### Incident grouping policy (opt-in)
+
+`@kit/production-alerts` also exports a pure incident policy for application errors. Nothing
+calls it yet: the scheduled Worker, the CLI and their Slack posts are unchanged, and no Product
+configuration enables it. A caller supplies the previous `IncidentBook` and one measured
+window; `advanceIncidents` returns the next book, the transitions and a report. Storing the
+book and delivering notifications stay with the caller.
+
+```ts
+import { advanceIncidents, EMPTY_INCIDENT_BOOK, readIncidentPolicy } from '@kit/production-alerts'
+
+const policy = readIncidentPolicy({ http5xx: { count: 5, rateBps: 500, minInvocations: 20 } })
+const step = advanceIncidents(EMPTY_INCIDENT_BOOK, window, policy, now.toISOString())
+// Persist step.book; deliver step.transitions where notify is true, keyed by transition id.
+```
+
+- **Window:** a half-open UTC window, at most `maxWindowMs` long and ending no later than `now`,
+  with one `ScopeMeasurement` per Organization, service and environment and the window's
+  `kit.exception` occurrences. Counters are exact on `complete` data and lower bounds on
+  `partial` data; `missing` is never zero. HTTP 5xx and execution failures are both subsets
+  of invocations and may overlap.
+- **Incidents:** one per Organization, service, environment and signal: `http5xx`,
+  `failures` or one `kit.fingerprint`. An exception incident counts each occurrence once
+  across overlapping windows, with first and last observation, error types, runtimes and the
+  earliest and newest releases (`service.version`). Decisions carry only validated tokens,
+  counts and timestamps; invalid occurrences and measurements are dropped and counted.
+- **Rules:** a counter breaches at `count`, or at `rateBps` of invocations on complete data with
+  at least `minInvocations`. On partial data only the count can breach; a rate is never
+  inferred from sampled logs. A fingerprint recurs at `exceptions.minOccurrences` in one
+  window. Defaults: `5` responses or `500` basis points over at least `20` invocations for each
+  counter, and `2` occurrences.
+- **Evidence:** each signal reads `breach`, `healthy`, `no-traffic`, `low-traffic`, `partial`
+  or `missing`. Exception health needs complete exception coverage and measured invocations in
+  the same scope. Only `healthy` counts towards recovery.
+- **Transitions:** `opened`, `continued`, `recovered` and `reopened`. `continued` updates state
+  and has `notify: false`; the others notify once per episode, with a stable `id`. Recovery
+  needs `recoveryMs` (default 30 minutes) of contiguous healthy windows that start after the
+  last breach ends. A gap, missing data, partial data or no traffic restarts that wait. A
+  later breach window that starts at or after the confirmed recovery reopens the incident and
+  increments its episode; a late window that started before it updates the counts only.
+- **Replays:** a duplicate window, or one already covered by applied windows, returns no
+  transition and counts nothing twice, in any order. A window ending more than
+  `maxLatenessMs` (default 24 hours) before the latest applied end is reported as stale.
+- **Limits:** at most `maxIncidents` (500) incidents and `maxIncidentsPerScope` (50) per
+  scope. New incidents are admitted round-robin across scopes, most frequent first; the rest
+  appear in `report.overflow` with their occurrence counts. `groupExceptions` applies the same
+  partitioning to one window with a per-scope group limit.
+
+Known limits of the policy:
+
+- The first window applied to a time range wins. A partial window followed by a complete one
+  for the same range is skipped for that range: counts can be low and recovery later, never
+  doubled or earlier.
+- Each incident keeps at most 128 applied ranges. Beyond that, the smallest gaps between them
+  read as applied, so a late window inside such a gap is not counted.
+- An open incident stays open while its data is missing; `lastEvidenceAt` shows how long.
+  Resolved incidents are removed once their recovery is older than `maxLatenessMs`, so a later
+  breach opens a new incident.
+- Recurrence counts only received occurrences: a sampled exception stream can delay a breach
+  and never proves health.
+
 **Proof:** `bun run test:production-alerts` exercises the no-install CLI. Package tests cover
-the evaluator and scheduled heartbeat against controlled provider responses. `bun run kit:outer-proof`
+the evaluator and scheduled heartbeat against controlled provider responses, and the incident
+policy against synthetic windows. `bun run kit:outer-proof`
 exercises a separate synthetic Product App with all Kit Apps absent. None of these proofs
 qualifies a live account, dataset, Cron schedule, Slack destination or external channel.
 
