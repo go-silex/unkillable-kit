@@ -176,6 +176,24 @@ describe('scheduled application alerts: release transitions', () => {
       ).toEqual([])
   })
 
+  it('never compares past rows cut by the read limit', async () => {
+    // Retried exports fill the read limit before the newest window, where B also served.
+    const outcome = async (padded: boolean, withB: boolean) => {
+      const db = createDb()
+      const s = slack()
+      for (let index = 1; index <= 12; index++) await healthy(A)(db, at(index))
+      for (let index = 13; index <= 23; index++) await failing(C)(db, at(index))
+      for (let copy = 0; padded && copy < 121; copy++) await failing(C)(db, at(23))
+      await failing(C)(db, at(24))
+      if (withB) await metric(db, ORG_A, 'invocations', at(24), 500, B, true)
+      await tick(db, at(24), s.fetch, { config: SETTINGS })
+      return s.texts.filter((text) => text.includes('📉'))
+    }
+    expect(await outcome(true, true)).toEqual([])
+    expect(await outcome(true, false)).toEqual([])
+    expect(await outcome(false, false)).toHaveLength(1)
+  })
+
   it('draws no conclusion across conflicting duplicates or missing data', async () => {
     const conflicting: Window = async (db, end) => {
       await metric(db, ORG_A, 'invocations', end, 1000, B, true)

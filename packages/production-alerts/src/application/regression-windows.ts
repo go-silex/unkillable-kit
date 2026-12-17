@@ -16,7 +16,7 @@ const subset = (releases: readonly string[], allowed: readonly string[]) =>
 /**
  * Walks back from `start` over the windows of a zone of `releases`. An exact window ends the
  * zone unless it `fits`; an inexact one ends it, ambiguously, when it shows a release outside
- * the zone, and is otherwise passed as a gap. Returns the index of the window that ends the zone
+ * the zone or was not fully read, and is otherwise passed as a gap. Returns the index of the window that ends the zone
  * (-1 at the start of the series) and whether a gap separates it from the zone, which makes the
  * transition ambiguous. Only an exact window naming a release of the zone proves that the zone
  * continues past a gap: a quiet window names none.
@@ -29,8 +29,8 @@ function zoneStart(
 ) {
   let gap = false
   for (let index = start; index >= 0; index--) {
-    const { seen, exact } = windows[index]!
-    if (!subset(seen, releases)) return { stop: index, gap: gap || !exact }
+    const { seen, exact, unread } = windows[index]!
+    if (unread || !subset(seen, releases)) return { stop: index, gap: gap || !exact }
     if (!exact) gap = true
     else if (!fits(seen)) return { stop: index, gap }
     else if (seen.length > 0) gap = false
@@ -79,7 +79,7 @@ function trimQuiet(samples: ReleaseSample[]): ReleaseSample[] {
  * (only `to`), an optional overlap (only `from` and `to`, with `to` present), and the baseline
  * (only `from`). Windows without traffic belong to the zone around them. The predecessor must be
  * unique, no inexact window may separate two zones, and no window may show a release foreign to
- * its zone; otherwise, or without a change, there is no comparison. Seen releases are a sorted
+ * its zone or be cut by the read limit; otherwise, or without a change, there is no comparison. Seen releases are a sorted
  * set, so the result never depends on row order.
  */
 function transition(windows: readonly ObservedWindow[]) {
@@ -89,7 +89,8 @@ function transition(windows: readonly ObservedWindow[]) {
   const newest = windows[latest]?.seen
   if (newest?.length !== 1) return
   const to = newest[0]!
-  if (windows.slice(latest + 1).some((window) => !subset(window.seen, [to]))) return
+  const later = windows.slice(latest + 1)
+  if (later.some((window) => window.unread || !subset(window.seen, [to]))) return
   const candidate = zoneStart(windows, latest, [to])
   if (candidate.stop < 0 || candidate.gap) return
   const changed = windows[candidate.stop]!.seen

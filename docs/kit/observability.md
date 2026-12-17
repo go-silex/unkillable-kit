@@ -553,13 +553,14 @@ and `deployment.environment.name`:
   state. The seen releases are exact only for a fully covered window where every release
   reports its invocations and coverage, without rejected points or traffic under a missing or
   non-token `service.version`; only an exact window without a seen release is quiet. A window
-  showing a release foreign to a zone always ends it. The latest change is read back from the
-  newest window: the candidate (only the new release), an optional overlap of several windows
-  (only the previous and new releases), then the baseline (only the previous release). Only
-  complete windows of the candidate and baseline are compared. Without a unique previous
-  release, or with an inexact window between two zones, nothing is compared; a quiet window
-  names no release, so it never bridges an inexact one. Incident and saturation alerts
-  never depend on this comparison.
+  showing a release foreign to a zone, or cut by the read limit, always ends it. The latest
+  change is read back from the newest window: the candidate (only the new release), an optional
+  overlap of several windows (only the previous and new releases), then the baseline (only the
+  previous release). Only complete windows of the candidate and baseline are compared. Without
+  a unique previous release, with an inexact window between two zones, or with a window cut by
+  the read limit after the candidate, nothing is compared; a quiet window names no release, so
+  it never bridges an inexact one. Incident and saturation alerts never depend on this
+  comparison.
 
 A window without coverage or invocations, or with coverage `0`, is a coverage gap (`missing`),
 never zero traffic. Coverage `1` with `0` invocations is no traffic. Coverage below `1` or a

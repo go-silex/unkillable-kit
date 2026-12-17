@@ -103,12 +103,11 @@ const TRAFFIC_GAPS: readonly Write[] = [
   (db, end) => points(db, ORG_A, end, { invocations: Number.MAX_SAFE_INTEGER, release: D }),
 ]
 
-/** Runs the sequence, one tick per window; returns the regressions posted from window `since` on. */
-async function regressions(sequence: readonly Write[], since = 0) {
+/** Runs the sequence, one tick per window; returns the regressions posted. */
+async function regressions(sequence: readonly Write[]) {
   const db = createDb()
   const s = slack()
   for (const [index, write] of sequence.entries()) {
-    if (index === since) s.texts.length = 0
     await write(db, at(index + 1))
     await tick(db, at(index + 1), s.fetch, { config: REGRESSIONS })
   }
@@ -121,24 +120,25 @@ describe('scheduled application alerts: evidence properties', () => {
   it('never compares across a release still seen after points are removed or rejected', async () => {
     const { next, some } = random(844)
     for (let trial = 0; trial < 24; trial++) {
-      const between = all([
-        ...some(B_SIGNALS),
-        ...B_CONTEXT.filter(() => next() < 0.5),
-        NEIGHBOURS[Math.floor(next() * NEIGHBOURS.length)]!,
-      ])
-      // B shows up after A, or within the C run; any A window after B fails like C, so an A to C
-      // regression can only come from A windows older than B.
+      const neighbour = NEIGHBOURS[Math.floor(next() * NEIGHBOURS.length)]!
+      const between = all([...some(B_SIGNALS), ...B_CONTEXT.filter(() => next() < 0.5), neighbour])
+      // B shows up right after A, or after healthy C windows that leave A to C unsettled; any
+      // window after B fails, A ones included, so A to C can only be reported from A windows
+      // older than B. With a plain window instead, the same sequence reports A to C.
       const early = next() < 0.5 ? 0 : 1 + Math.floor(next() * 6)
       const late = early === 0 ? Math.floor(next() * 3) : 0
-      const sequence = [
+      const sequence = (middle: Write) => [
         ...repeat(healthy(A), 12),
-        ...repeat(failing(C), early),
-        between,
+        ...repeat(healthy(C), early),
+        middle,
         ...repeat(failing(A), late),
         ...repeat(failing(C), 12 - early),
       ]
-      const texts = await regressions(sequence, 12 + early)
-      expect(texts.filter((text) => text.includes(A_TO_C))).toEqual([])
+      expect((await regressions(sequence(between))).filter((t) => t.includes(A_TO_C))).toEqual([])
+      if (late === 0) {
+        const control = await regressions(sequence(healthy(early === 0 ? A : C)))
+        expect(control.filter((text) => text.includes(A_TO_C))).toHaveLength(1)
+      }
     }
   })
 

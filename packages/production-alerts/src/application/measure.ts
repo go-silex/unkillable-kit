@@ -132,6 +132,7 @@ function windowEvidence(telemetry: TargetTelemetry, end: number) {
     byRelease,
     seen: [...seen].sort(),
     exact: measured && !anonymous,
+    unread: cut,
     coverage,
     invocations,
     http5xx,
@@ -177,9 +178,16 @@ export function measureWindow(
  *   window is incomplete, so a foreign release always ends a zone;
  * - `exact`: `seen` is every release of a measured window (see `windowEvidence`); a window
  *   without a release is quiet only when exact.
+ * - `unread`: rows of the window were not read, so `seen` bounds nothing.
  * Only `sample` of a complete, exact window enters the comparison.
  */
-export type ObservedWindow = { seen: readonly string[]; exact: boolean; sample?: ReleaseSample }
+export type ObservedWindow = {
+  seen: readonly string[]
+  exact: boolean
+  /** Rows of this window lay beyond the read limit: it may show any release. */
+  unread: boolean
+  sample?: ReleaseSample
+}
 
 /** The release comparison observation of one window. Releases come from metric points only. */
 export function releaseSample(
@@ -188,8 +196,9 @@ export function releaseSample(
   end: number,
 ): ObservedWindow {
   const evidence = windowEvidence(telemetry, end)
-  const { byRelease, invocations, seen, exact } = evidence
-  if (!exact || evidence.state !== 'complete' || invocations === undefined) return { seen, exact }
+  const { byRelease, invocations, seen, exact, unread } = evidence
+  if (!exact || evidence.state !== 'complete' || invocations === undefined)
+    return { seen, exact, unread }
   const wall = byRelease.get('wallMs')
   // A release without its own wall time leaves the window's mean unknown, never zero.
   const weighted = seen.reduce(
@@ -202,6 +211,7 @@ export function releaseSample(
   return {
     seen,
     exact,
+    unread,
     sample: {
       orgId: target.orgId,
       service: target.service,
