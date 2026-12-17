@@ -764,18 +764,20 @@ being skipped. A refused or ambiguous delivery fails the Cron invocation with a 
 read `application_alert_deliveries` and decide by hand. Delivery is at most once per receipt, not
 exactly once.
 
-**Costs and limits.** At most 10 targets. Per evaluating tick: two state statements, three bounded
-reads per target (at most 720 points, 720 loss markers and `maxOccurrencesPerWindow` × windows
-records; markers past the limit make every later window incomplete), one batch and one update
-per message, with at most three messages per target (incidents, monitoring, regression). That is
-at most 3 + 6 × targets D1 queries and 3 × targets Slack calls: 63 and 30 for 10 targets. The
+**Costs and limits.** At most 10 targets. Per evaluating tick: two state statements, four bounded
+reads per target (at most 720 points, 720 loss markers, the Organization's latest untracked write
+and `maxOccurrencesPerWindow` × windows records; markers past the limit make every later window
+incomplete), one batch and one update per message, with at most three messages per target
+(incidents, monitoring, regression). That is at most 3 + 7 × targets D1 queries and 3 × targets
+Slack calls: 73 and 30 for 10 targets. The
 per-invocation D1 query limit is shared with the other work of the same Cron:
 `example-api` runs notification maintenance first, so the alerts fail before maintenance does.
 Workers Free allows 50 queries, which maintenance alone approaches with about 24 Organizations;
 run the evaluation on Workers Paid. A tick without a new window makes two queries. The state row
 is capped at 1.4 MB, which the configuration check enforces. Receipts of every evaluator older
 than `deliveryRetentionDays` are deleted, 200 per tick. Nothing is written per request. Reads use
-the `(org_id, event_name, observed_at)` and `(org_id, metric_name, recorded_at)` indexes, then
+the `(org_id, event_name, observed_at)` and `(org_id, metric_name, recorded_at)` indexes and the
+partial `(org_id, received_at) WHERE loss_tracked = 0` index, then
 filter service and environment, so rows read grow with the Organization's other services. Run the
 evaluation on exactly one Worker per database: two writers on one evaluator only alternate. The
 known limits of the [incident policy](#incident-grouping-policy-opt-in) apply; a tick delayed past
