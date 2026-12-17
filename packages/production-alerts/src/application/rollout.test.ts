@@ -276,12 +276,20 @@ describe('scheduled application alerts: release transitions', () => {
       await tick(db, at(24), s.fetch, { config: SETTINGS })
       return s.texts.filter((text) => text.includes('📉'))
     }
+    type OldWrite = {
+      org?: string
+      service?: string
+      shift?: number
+      receivedAt?: number
+      tracked?: boolean
+    }
     const oldWrite =
-      (options: { org?: string; service?: string; shift?: number; tracked?: boolean }): Window =>
+      (options: OldWrite): Window =>
       (db, end) =>
         metric(db, options.org ?? ORG_A, 'invocations', end + (options.shift ?? 0), 1, A, true, {
           service: options.service ?? 'autre-api',
           tracked: options.tracked ?? false,
+          receivedAt: options.receivedAt,
         })
     expect(await outcome(undefined)).toHaveLength(1)
     // A window stored whole by the old receiver between tracked ones (rollback, then redeploy);
@@ -294,6 +302,16 @@ describe('scheduled application alerts: release transitions', () => {
     // One old write 3 minutes into a tracked window, by another service of the Organization.
     expect(await outcome(undefined, oldWrite({ shift: -120_000, tracked: true }))).toHaveLength(1)
     expect(await outcome(undefined, oldWrite({ shift: -120_000 }))).toEqual([])
+    // An old request at window 10 that stored older points of another service may have dropped
+    // window 13 entirely (exporter clock ahead): cut within the clock tolerance.
+    expect(await outcome(true, oldWrite({ shift: at(10) - at(13), tracked: true }))).toHaveLength(1)
+    expect(await outcome(true, oldWrite({ shift: at(10) - at(13) }))).toEqual([])
+    // Stamped beyond the tolerance, the target's own untracked window is still cut.
+    expect(await outcome(true, undefined, at(-30))).toHaveLength(1)
+    expect(await outcome(false, undefined, at(-30))).toEqual([])
+    // Another service's old point stamped a day ahead cuts only its own scope's windows.
+    const ahead = oldWrite({ shift: 288 * (at(1) - at(0)), receivedAt: at(-30) })
+    expect(await outcome(undefined, ahead)).toHaveLength(1)
     // Old writes before the compared windows, or of another Organization, cut nothing.
     expect(await outcome(undefined, oldWrite({ shift: at(-30) - at(13) }))).toHaveLength(1)
     expect(await outcome(undefined, oldWrite({ org: ORG_B }))).toHaveLength(1)

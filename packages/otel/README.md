@@ -83,9 +83,10 @@ as their request's markers; existing rows and writers that do not record losses 
 version, a rollback, `insertOtelMetrics` without `losses`) keep `0`. Until it sees the set, the
 receiver checks for it at most once per 5 minutes, and on every request that rejects points.
 Read the markers of a scope and of every scope of its Organization with
-`first_at <= to AND last_at > from`, and the Organization's latest untracked receipt or point
-time with `max(max(received_at, recorded_at)) … WHERE org_id = ? AND loss_tracked = 0`, in the
-same D1 batch as the points; treat every time up to one bucket after it as possibly lost.
+`first_at <= to AND last_at > from`, and the Organization's latest untracked receipt with
+`max(received_at) … WHERE org_id = ? AND loss_tracked = 0`, in the same D1 batch as the points;
+treat every time up to your exporter clock tolerance and one bucket after it, and every window
+holding an untracked point of the scope, as possibly lost.
 
 ## Trace links on log records
 

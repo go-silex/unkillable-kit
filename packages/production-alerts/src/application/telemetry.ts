@@ -32,17 +32,14 @@ const ERROR_TYPE = /^[A-Za-z_$][A-Za-z0-9_$.]{0,63}$/
 const MAX_POINTS = 5 * 72 * 2
 
 const POINTS_SQL = `SELECT metric_name AS name, metric_type AS type, temporality, value, start_at,
-    recorded_at, service_version AS release
+    recorded_at, service_version AS release, loss_tracked
   FROM otel_metrics
   WHERE org_id = ? AND metric_name IN (?, ?, ?, ?, ?)
     AND recorded_at > ? AND recorded_at <= ? AND service_name = ?
     AND json_extract(attributes_json, '$."deployment.environment.name"') = ?
   ORDER BY recorded_at, id LIMIT ?`
 
-/**
- * Receiver loss markers (`otel_metric_losses`) of the target's metrics or of every scope of its
- * Organization, overlapping the read range.
- */
+/** Loss markers (`otel_metric_losses`) of the target's metrics or its whole Organization. */
 const LOSSES_SQL = `SELECT first_at, last_at
   FROM otel_metric_losses
   WHERE org_id = ?
@@ -52,13 +49,14 @@ const LOSSES_SQL = `SELECT first_at, last_at
   ORDER BY first_at LIMIT ?`
 
 /**
- * Latest receipt or point time of a point of the Organization written without loss tracking: by
- * a receiver that does not record losses (before the set, earlier version, rollback, concurrent
- * old version). That request may have dropped points of any service unmarked, up to its receipt
- * or, for exporter clocks ahead, up to its stored points' times. One partial-index search.
+ * The Organization's latest receipt by a receiver that does not record losses (before the set,
+ * rollback, older version): it may have dropped points of any service. One partial-index seek.
  */
-const UNTRACKED_SQL = `SELECT max(max(received_at, recorded_at)) AS until
+const UNTRACKED_SQL = `SELECT max(received_at) AS received_at
   FROM otel_metrics WHERE org_id = ? AND loss_tracked = 0`
+
+/** How far ahead of the receiver an exporter clock may run; beyond, see the known limits. */
+const EXPORTER_CLOCK_TOLERANCE_MS = 60 * 60_000
 
 const EVENTS_SQL = `SELECT observed_at, service_version AS release, error_type,
     json_extract(attributes_json, '$."kit.fingerprint"') AS fingerprint,
@@ -77,9 +75,10 @@ type PointRow = {
   start_at: number | null
   recorded_at: number
   release: string | null
+  loss_tracked: number
 }
 type LossRow = { first_at: number; last_at: number }
-type UntrackedRow = { until: number | null }
+type UntrackedRow = { received_at: number | null }
 type EventRow = {
   observed_at: number
   release: string | null
@@ -180,7 +179,7 @@ export async function readTargetTelemetry(
   const pointRows = rows<PointRow>(pointResult)
   const lossRows = rows<LossRow>(lossResult)
   const eventRows = rows<EventRow>(eventResult)
-  const untrackedUntil = rows<UntrackedRow>(untrackedResult)[0]?.until ?? null
+  const untrackedAt = rows<UntrackedRow>(untrackedResult)[0]?.received_at ?? null
   const pointsTruncated = pointRows.length > MAX_POINTS
   const lossesTruncated = lossRows.length > MAX_POINTS
   const eventsTruncated = eventRows.length > maxOccurrences
@@ -205,17 +204,27 @@ export async function readTargetTelemetry(
   return {
     points,
     pointsUntil: until.length > 0 ? Math.min(...until) : null,
-    lostWindows: [
-      ...lossRows.map((row) => ({ from: windowEnd(row.first_at), to: windowEnd(row.last_at) })),
-      ...(untrackedUntil === null
-        ? []
-        : [{ from: Number.NEGATIVE_INFINITY, to: windowEnd(untrackedUntil + WINDOW_MS) }]),
-    ],
+    lostWindows: lostWindows(lossRows, pointRows, untrackedAt),
     occurrences,
     occurrencesUntil: eventsTruncated ? (eventRows.at(-1)?.observed_at ?? null) : null,
     rejectedPoints,
     rejectedAt,
   }
+}
+
+/**
+ * Windows whose stored points may not be all: a marker's; every one up to the clock tolerance
+ * and a bucket after the latest untracked receipt; each holding an untracked target point.
+ */
+function lostWindows(losses: LossRow[], points: PointRow[], untrackedAt: number | null) {
+  const lost = losses.map((row) => ({ from: windowEnd(row.first_at), to: windowEnd(row.last_at) }))
+  if (untrackedAt !== null) {
+    const to = windowEnd(untrackedAt + EXPORTER_CLOCK_TOLERANCE_MS + WINDOW_MS)
+    lost.push({ from: Number.NEGATIVE_INFINITY, to })
+  }
+  const untracked = new Set(points.filter((row) => !row.loss_tracked).map((row) => row.recorded_at))
+  for (const time of untracked) lost.push({ from: windowEnd(time), to: windowEnd(time) })
+  return lost
 }
 
 /**

@@ -246,7 +246,7 @@
       "id": "otel_metric_losses",
       "file": "0043_otel_metric_losses.sql",
       "set": "otel_metric_losses",
-      "kitSha256": "48258213731284bf22b51504d84e965001b1418f22aac1bc7d98655b3fade472"
+      "kitSha256": "2ba6910ad87705a6fc020347f8ba4718d77a6f5bf45a6df15e98748742bf1d76"
     }
   ]
 }

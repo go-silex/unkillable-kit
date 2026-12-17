@@ -211,20 +211,21 @@ OTLP ingestion authenticates with dedicated per-Organization keys stored in `ote
   The set adds `otel_metrics.loss_tracked`, default `0`. The receiver writes `1` only in the
   same batch as the markers of every point that request rejected (none when it rejected none).
   Existing rows and every other writer keep `0`, so they fail closed. A partial index on
-  `(org_id, max(received_at, recorded_at)) WHERE loss_tracked = 0` finds the latest receipt or
-  point time of an Organization's such writes.
+  `(org_id, received_at) WHERE loss_tracked = 0` finds an Organization's latest such receipt.
   Until the receiver sees the set it re-checks on every request that rejects points and at most
   once per bucket otherwise, writing `0` meanwhile.
 - Readers scoped to an Organization, service and environment treat a period overlapping a
   marker of that scope or of every scope of the Organization as incompletely stored, and so is
-  every period up to one bucket after the latest receipt or point time of the Organization's
-  untracked writes: such a request may have dropped points of any service, up to its receipt or,
-  when the exporter clock runs ahead, near its stored points' times. They read markers, that
-  time and the points in one D1 batch (one transaction) so that they never see points without the
-  markers committed with them. The scheduled application alerts
+  every period up to one hour and one bucket after the Organization's latest untracked receipt:
+  such a request may have dropped points of any service, stamped up to its receipt plus the
+  exporter clock tolerance (one hour). Exporter times are client data, so they never extend
+  that period for other scopes; a window holding an untracked point of the reader's own scope
+  is incomplete whatever its time. They read markers, that receipt and the points in one D1 batch
+  (one transaction) so that they never see points without the markers committed with them. The
+  scheduled application alerts
   ([observability](../../observability.md#scheduled-application-alerts-opt-in)) do so. An older
-  receiver's request that stores no point at all, or drops points stamped more than one bucket
-  after both its receipt and every point it stored, leaves no trace.
+  receiver's request that stores no point at all, or drops every point of a window stamped more
+  than one hour after its receipt, leaves no trace.
 
 ## Alternatives rejected
 

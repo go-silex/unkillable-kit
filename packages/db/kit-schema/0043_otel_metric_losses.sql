@@ -23,7 +23,6 @@ CREATE INDEX idx_otel_metric_losses_org_received ON otel_metric_losses (org_id, 
 -- Provenance of each stored point: 1 when the receiver that wrote it committed the markers of
 -- that request's rejected points in the same transaction. Existing rows and rows written by a
 -- receiver that does not record losses (earlier version, rollback) keep 0: their requests may
--- have dropped points unmarked, received or stamped as late as their latest receipt or point
--- time, which the partial index finds per Organization.
+-- have dropped points unmarked. The partial index finds an Organization's latest such receipt.
 ALTER TABLE otel_metrics ADD COLUMN loss_tracked INTEGER NOT NULL DEFAULT 0 CHECK (loss_tracked IN (0, 1));
-CREATE INDEX idx_otel_metrics_untracked ON otel_metrics (org_id, max(received_at, recorded_at)) WHERE loss_tracked = 0;
+CREATE INDEX idx_otel_metrics_untracked ON otel_metrics (org_id, received_at) WHERE loss_tracked = 0;
