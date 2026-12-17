@@ -28,6 +28,7 @@ import { notificationDestinationRoutes } from './routes/notification-destination
 import { notificationsAdminRoutes } from './routes/notifications/admin'
 import { notificationsInboxRoutes } from './routes/notifications/inbox'
 import { notificationsUserRoutes } from './routes/notifications/user'
+import { observabilityRoutes } from './routes/observability'
 import { organizationRepresentationRoutes } from './routes/organization-representation'
 import { orgsRoutes } from './routes/orgs'
 import { representationJournalRoutes } from './routes/representation-journal'
@@ -84,6 +85,7 @@ export function createApp() {
   app.route('/', uploadsRoutes)
   app.route('/', jobsRoutes)
   app.route('/', demoRoutes)
+  app.route('/', observabilityRoutes)
 
   app.openAPIRegistry.registerComponent('securitySchemes', 'session', securitySchemes.session)
   app.openAPIRegistry.registerComponent('securitySchemes', 'apiKey', securitySchemes.apiKey)

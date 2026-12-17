@@ -27,6 +27,7 @@ const coverageSeconds: ReadonlyMap<string, number> = new Map([
   ['packages/infer', 1],
   ['packages/forge', 1],
   ['packages/health', 1],
+  ['packages/observability', 1],
   ['packages/production-alerts', 1],
   ['packages/storage', 1],
   ['packages/api-client', 1],

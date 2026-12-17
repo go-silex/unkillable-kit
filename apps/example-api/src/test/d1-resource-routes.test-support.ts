@@ -36,6 +36,11 @@ export async function measureResources(record: Set<string>) {
   )
   await measureDualResources(probe, 'session')
   await probe('GET /api/changelog', 1)
+  // The relay reads no table; export is unconfigured here, so it answers 404 after auth.
+  await probe('POST /api/observability/exceptions', 1, {
+    body: { reports: [{ errorType: 'TypeError' }] },
+    status: 404,
+  })
   await probe('GET /api/changelog/media/:key', 1, {
     path: `/api/changelog/media/${'a'.repeat(64)}.png`,
     status: 404, // The shipped demo has no stored illustrations.

@@ -7,8 +7,12 @@ import { createRoot } from 'react-dom/client'
 import { identity } from './identity/identity'
 import { configureImpersonation } from './lib/impersonation'
 import { LocaleProvider } from './lib/locale'
+import { installExceptionCapture } from './lib/observability'
 import { createAppQueryClient } from './lib/query-client'
 import { routeTree } from './routeTree'
+
+// Before rendering, so startup errors are captured too. No-op unless opted in.
+installExceptionCapture()
 
 const queryClient = createAppQueryClient()
 

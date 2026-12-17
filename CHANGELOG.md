@@ -4,6 +4,14 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+### Observability
+
+- New opt-in `@kit/observability` package exports handled server exceptions and browser errors
+  as `kit.exception` OTLP/HTTP JSON logs with a closed error type, a stable fingerprint and no
+  message, stack, URL or user data. Browsers report through a session-guarded relay and never
+  hold an ingestion key. The Example Apps capture nothing until configured; Products see no
+  change (go-silex/unkillable-kit#841).
+
 ### Production alerts
 
 - `compareReleases` compares error rates and latency for one Organization, service and environment
