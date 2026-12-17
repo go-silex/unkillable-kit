@@ -66,8 +66,9 @@ async function readHop(input: RequestInfo | URL, init?: RequestInit): Promise<Ho
       body: null,
     }
   }
-  const body = input.body ? await input.text() : null
-  return { url: input.url, method: input.method, headers: new Headers(input.headers), body }
+  const request = new Request(input, init)
+  const body = request.body ? await request.text() : null
+  return { url: request.url, method: request.method, headers: request.headers, body }
 }
 function harness(
   overrides: Partial<TracerOptions> = {},
@@ -251,7 +252,10 @@ describe('trace.fetch propagation', () => {
   it('sends traceparent to an approved origin with the client span id and the sampled flag', async () => {
     const { tracer, hops, exports } = harness()
     const trace = await tracer.startRequest(incoming(INCOMING))
-    const response = await trace.fetch(`${API}/upstream`, { headers: { 'x-extra': SECRET_HEADER } })
+    const response = await trace.fetch(`${API}/upstream`, {
+      headers: { 'x-extra': SECRET_HEADER },
+      redirect: 'error',
+    })
     expect(await response.text()).toBe('ok')
     await trace.end({ status: 200 })
     const client = exports[0]!.spans.find((span) => span.name === 'http.client')!
@@ -308,24 +312,27 @@ describe('trace.fetch propagation', () => {
     expect(hops[0]!.headers.get('x-keep')).toBe('yes')
   })
 
-  it('sends a streamed body unchanged and without traceparent, leaving redirects to fetch', async () => {
-    const { tracer, fetchImpl, hops } = harness(
-      {},
-      { respond: () => new Response(null, { status: 307, headers: { location: '/again' } }) },
-    )
+  it('sends a follow-mode request to an approved origin exactly as given, without traceparent', async () => {
+    const { tracer, fetchImpl, hops, exports } = harness()
     const trace = await tracer.startRequest(incoming())
-    const body = new ReadableStream({
-      start(controller) {
-        controller.enqueue(new TextEncoder().encode('chunk'))
-        controller.close()
-      },
-    })
-    const init = { method: 'POST', body, duplex: 'half' } as RequestInit
-    const response = await trace.fetch(`${API}/upload`, init)
-    expect(response.status).toBe(307)
-    expect(fetchImpl).toHaveBeenCalledWith(`${API}/upload`, init)
-    expect(hops).toHaveLength(1)
+    const form = new FormData()
+    form.append('file', new Blob(['chunk']), 'fixture.txt')
+    const init = { method: 'POST', body: form }
+    await trace.fetch(`${API}/upload`, init)
+    await trace.fetch(`${API}/page`)
+    await trace.end({ status: 200 })
+    expect(fetchImpl).toHaveBeenNthCalledWith(1, `${API}/upload`, init)
+    expect(fetchImpl).toHaveBeenNthCalledWith(2, `${API}/page`, undefined)
+    expect(hops.every((hop) => !hop.headers.has('traceparent'))).toBe(true)
+    expect(exports[0]!.spans.filter((span) => span.name === 'http.client')).toHaveLength(2)
+  })
+
+  it('removes a caller traceparent from a follow-mode request to an approved origin', async () => {
+    const { tracer, hops } = harness()
+    const trace = await tracer.startRequest(incoming())
+    await trace.fetch(`${API}/x`, { headers: { traceparent: INCOMING, 'x-keep': 'yes' } })
     expect(hops[0]!.headers.has('traceparent')).toBe(false)
+    expect(hops[0]!.headers.get('x-keep')).toBe('yes')
   })
 
   it('does not match origins by prefix, port or scheme', async () => {
@@ -341,110 +348,40 @@ describe('trace.fetch propagation', () => {
     const { tracer, hops, exports } = harness({ sampleRatio: 0 })
     const trace = await tracer.startRequest(incoming(INCOMING))
     expect(trace.context).toBeNull()
-    await trace.fetch(`${API}/upstream`)
+    await trace.fetch(`${API}/upstream`, { redirect: 'manual' })
     await trace.end({ status: 500 })
     expect(hops[0]!.headers.get('traceparent')).toMatch(new RegExp(`^00-${TRACE}-[0-9a-f]{16}-00$`))
     expect(exports).toHaveLength(0)
   })
 })
 
-describe('trace.fetch redirects', () => {
-  const redirect =
-    (status: number, location: string): Responder =>
-    (_hop, index) =>
-      index === 0 ? new Response(null, { status, headers: { location } }) : new Response('done')
+describe('trace.fetch redirect modes', () => {
+  const redirect = (): Response =>
+    new Response(null, { status: 307, headers: { location: 'https://other.example.test/x' } })
 
-  it('rejects a redirect to a non-http location like fetch does', async () => {
-    const { tracer, hops } = harness({}, { respond: redirect(302, 'ftp://files.example.test/x') })
+  it('returns a redirect untouched for redirect: manual, sending traceparent only to the first hop', async () => {
+    const { tracer, hops } = harness({}, { respond: redirect })
     const trace = await tracer.startRequest(incoming())
-    await expect(trace.fetch(`${API}/start`)).rejects.toBeInstanceOf(TypeError)
-    expect(hops).toHaveLength(1)
-  })
-
-  it('drops traceparent and authorization on a hop to a non-approved origin', async () => {
-    const { tracer, hops } = harness(
-      {},
-      { respond: redirect(302, 'https://other.example.test/landing') },
-    )
-    const trace = await tracer.startRequest(incoming())
-    const response = await trace.fetch(`${API}/start`, {
-      headers: { authorization: 'Bearer fixture-token', 'x-keep': 'yes' },
-    })
-    expect(await response.text()).toBe('done')
-    expect(hops).toHaveLength(2)
-    expect(hops[0]!.headers.has('traceparent')).toBe(true)
-    expect(hops[0]!.headers.get('authorization')).toBe('Bearer fixture-token')
-    expect(hops[1]!.url).toBe('https://other.example.test/landing')
-    expect(hops[1]!.headers.has('traceparent')).toBe(false)
-    expect(hops[1]!.headers.has('authorization')).toBe(false)
-    expect(hops[1]!.headers.get('x-keep')).toBe('yes')
-  })
-
-  it('keeps traceparent and authorization on a same-origin hop', async () => {
-    const { tracer, hops } = harness({}, { respond: redirect(302, '/landing') })
-    const trace = await tracer.startRequest(incoming())
-    await trace.fetch(`${API}/start`, { headers: { authorization: 'Bearer fixture-token' } })
-    expect(hops[1]!.url).toBe(`${API}/landing`)
-    expect(hops[1]!.headers.get('traceparent')).toBe(hops[0]!.headers.get('traceparent'))
-    expect(hops[1]!.headers.get('authorization')).toBe('Bearer fixture-token')
-  })
-
-  it('keeps traceparent on a hop to another approved origin but drops authorization', async () => {
-    const other = 'https://api2.example.test'
-    const { tracer, hops } = harness(
-      { propagateTo: [API, other] },
-      { respond: redirect(302, `${other}/landing`) },
-    )
-    await (await tracer.startRequest(incoming())).fetch(`${API}/start`, {
-      headers: { authorization: 'Bearer fixture-token' },
-    })
-    expect(hops[1]!.headers.has('traceparent')).toBe(true)
-    expect(hops[1]!.headers.has('authorization')).toBe(false)
-  })
-
-  it('turns a 303 POST into a GET without body or body headers', async () => {
-    const { tracer, hops } = harness({}, { respond: redirect(303, '/result') })
-    await (await tracer.startRequest(incoming())).fetch(`${API}/submit`, {
+    const request = new Request(`${API}/submit`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
       body: '{"fixture":1}',
-    })
-    expect(hops[0]!.body).toBe('{"fixture":1}')
-    expect(hops[1]!.method).toBe('GET')
-    expect(hops[1]!.body).toBeNull()
-    expect(hops[1]!.headers.has('content-type')).toBe(false)
-    expect(hops[1]!.headers.has('traceparent')).toBe(true)
-  })
-
-  it('replays the method and body on a 307', async () => {
-    const { tracer, hops } = harness({}, { respond: redirect(307, '/again') })
-    const response = await (await tracer.startRequest(incoming())).fetch(`${API}/submit`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: '{"fixture":2}',
-    })
-    expect(hops[1]!.method).toBe('POST')
-    expect(hops[1]!.body).toBe('{"fixture":2}')
-    expect(response.redirected).toBe(true)
-    expect(hops[1]!.headers.get('content-type')).toBe('application/json')
-  })
-
-  it('returns the redirect itself for redirect: manual and stops after 20 hops', async () => {
-    const manual = harness({}, { respond: redirect(302, '/next') })
-    const response = await (await manual.tracer.startRequest(incoming())).fetch(`${API}/start`, {
       redirect: 'manual',
+      headers: { 'content-type': 'application/json' },
     })
-    expect(response.status).toBe(302)
-    expect(manual.hops).toHaveLength(1)
+    const response = await trace.fetch(request)
+    expect(response.status).toBe(307)
+    expect(hops).toHaveLength(1)
+    expect(hops[0]!.body).toBe('{"fixture":1}')
+    expect(hops[0]!.headers.get('content-type')).toBe('application/json')
+    expect(hops[0]!.headers.get('traceparent')).toMatch(/^00-[0-9a-f]{32}-[0-9a-f]{16}-01$/)
+  })
 
-    const loop = harness(
-      {},
-      { respond: () => new Response(null, { status: 302, headers: { location: '/loop' } }) },
-    )
-    await expect((await loop.tracer.startRequest(incoming())).fetch(`${API}/loop`)).rejects.toThrow(
-      TypeError,
-    )
-    expect(loop.hops).toHaveLength(21)
+  it('passes the redirect mode to fetch so redirect: error still rejects', async () => {
+    const failure = new TypeError('redirect refused')
+    const { tracer, fetchImpl } = harness({}, { respond: () => Promise.reject(failure) })
+    const trace = await tracer.startRequest(incoming())
+    await expect(trace.fetch(`${API}/start`, { redirect: 'error' })).rejects.toBe(failure)
+    expect(fetchImpl.mock.calls[0]![1]).toMatchObject({ redirect: 'error' })
   })
 })
 
@@ -492,13 +429,15 @@ describe('limits and failure isolation', () => {
   it('counts concurrent children at their start and never propagates a dropped span id', async () => {
     const { tracer, exports, hops, onDrop } = harness({ maxSpansPerTrace: 3 })
     const trace = await tracer.startRequest(incoming())
-    await Promise.all([trace.fetch(`${API}/a`), trace.fetch(`${API}/b`), trace.fetch(`${API}/c`)])
+    const fetchNoRedirect = (path: string) => trace.fetch(`${API}${path}`, { redirect: 'error' })
+    await Promise.all([fetchNoRedirect('/a'), fetchNoRedirect('/b'), fetchNoRedirect('/c')])
     await trace.end({ status: 200 })
     const exported = new Set(exports[0]!.spans.map((span) => span.spanId))
     const propagated = hops
       .map((hop) => hop.headers.get('traceparent')?.split('-')[2])
       .filter((id) => id !== undefined)
     expect(exports[0]!.spans).toHaveLength(3)
+    expect(propagated).toHaveLength(3)
     expect(propagated.every((id) => exported.has(id) || id === trace.context?.spanId)).toBe(true)
     expect(onDrop).toHaveBeenCalledWith('span_limit')
   })
@@ -579,14 +518,24 @@ describe('limits and failure isolation', () => {
     expect(onDrop).toHaveBeenCalledWith('export_rejected')
   })
 
-  it('frees the export slot at timeoutMs even when the transport ignores the abort', async () => {
+  it('resolves at timeoutMs but holds the slot while a transport ignoring the abort is pending', async () => {
+    let settle = () => {}
     const stuck = harness({ timeoutMs: 20, maxInFlight: 1 })
-    stuck.fetchImpl.mockImplementationOnce(() => new Promise<Response>(() => {}))
+    stuck.fetchImpl.mockImplementationOnce(
+      () =>
+        new Promise<Response>((resolve) => {
+          settle = () => resolve(new Response('{}'))
+        }),
+    )
     await (await stuck.tracer.startRequest(incoming())).end({ status: 200 })
     expect(stuck.onDrop).toHaveBeenCalledWith('export_failed')
     await (await stuck.tracer.startRequest(incoming())).end({ status: 200 })
+    expect(stuck.onDrop).toHaveBeenCalledWith('overloaded')
+    expect(stuck.fetchImpl).toHaveBeenCalledTimes(1)
+    settle()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    await (await stuck.tracer.startRequest(incoming())).end({ status: 200 })
     expect(stuck.exports).toHaveLength(1)
-    expect(stuck.onDrop).not.toHaveBeenCalledWith('overloaded')
   })
 
   it('aborts a hanging export at timeoutMs', async () => {
@@ -868,5 +817,43 @@ describe('relayBrowserSpans', () => {
       outcome: 'rate_limited',
     })
     expect(onDrop).toHaveBeenCalledWith('rate_limited')
+  })
+
+  it('answers sampled and unsampled traces alike under quota and export overload', async () => {
+    let release = () => {}
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const { tracer, onDrop } = harness(
+      { sampleRatio: 0.5, browserSpansPerMinute: 6, maxInFlight: 1, now: () => 1_700_000_000_000 },
+      { exportResponse: () => gate.then(() => new Response('{}')) },
+    )
+    const ids = Array.from({ length: 40 }, (_, i) => (i + 1).toString(16).padStart(32, '0'))
+    const sampled: string[] = []
+    const unsampled: string[] = []
+    for (const id of ids) {
+      const trace = await tracer.startRequest(incoming(`00-${id}-${PARENT}-01`))
+      ;(trace.context ? sampled : unsampled).push(id)
+    }
+    const outcome = async (traceId: string) =>
+      (await tracer.relayBrowserSpans(relay({ spans: [wire({ traceId })] }))).outcome
+    // The first sampled batch takes the only export slot; the next one is dropped silently.
+    const first = await tracer.relayBrowserSpans(relay({ spans: [wire({ traceId: sampled[0] })] }))
+    expect(first.outcome).toBe('accepted')
+    expect(await outcome(sampled[1]!)).toBe('accepted')
+    expect(onDrop).toHaveBeenCalledWith('overloaded')
+    expect(await outcome(unsampled[0]!)).toBe('accepted')
+    expect(
+      await tracer.relayBrowserSpans(
+        relay({ spans: [wire({ traceId: unsampled[1] }), wire({ traceId: unsampled[2] })] }),
+      ),
+    ).toMatchObject({ outcome: 'accepted' })
+    expect(await outcome(unsampled[3]!)).toBe('accepted')
+    expect([await outcome(sampled[2]!), await outcome(unsampled[4]!)]).toEqual([
+      'rate_limited',
+      'rate_limited',
+    ])
+    release()
+    if (first.outcome === 'accepted') await first.delivery
   })
 })

@@ -215,4 +215,17 @@ describe('bounded attributes JSON', () => {
     const merged = composeAttributesJson([resource, toAttributeFragments({ team: 'dev' })], 1024)
     expect(JSON.parse(merged)).toEqual({ team: 'dev', emoji: '🙂' })
   })
+
+  it('keeps reserved members ahead of the truncation marker and within the cap', () => {
+    const reserved = toAttributeFragments({ id: 'r'.repeat(20) })
+    const others = [toAttributeFragments({ a: 1, b: 'x'.repeat(40) })]
+    for (const cap of [10, 29, 35, 47, 60, 200]) {
+      const json = composeAttributesJson(others, cap, reserved)
+      expect(new TextEncoder().encode(json).byteLength).toBeLessThanOrEqual(cap)
+      const parsed = JSON.parse(json)
+      if (cap >= 30) expect(parsed.id).toBe('r'.repeat(20))
+      if (parsed.a !== undefined && cap < 200) expect(parsed._truncated).toBe(true)
+    }
+    expect(JSON.parse(composeAttributesJson(others, 35, reserved))).toEqual({ id: 'r'.repeat(20) })
+  })
 })

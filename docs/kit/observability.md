@@ -79,14 +79,12 @@ The browser passes `createBrowserTracer(...).fetch` to its API client only.
   Service, version, environment and span times come from server configuration and the server
   clock.
 - **Propagation only to approved origins.** `trace.fetch` owns `traceparent`: it removes a
-  caller's value and adds its own only for origins in `propagateTo`. Redirects are followed by
-  hand: a hop to an origin outside `propagateTo` loses `traceparent`, a cross-origin hop loses
-  `authorization`, and the response reports `redirected` as `fetch` does. A streamed body, or a
-  `Request` carrying its own body, cannot be resent on a 307/308, so such a request goes out
-  unchanged without `traceparent`. In the browser, a GET or HEAD is sent with
-  `redirect: 'manual'` and, on a redirect, sent again without `traceparent`; other methods carry
-  it only when the caller already sets `redirect: 'manual'` or `'error'`. No `tracestate` or
-  baggage is read or written.
+  caller's value and adds its own only for an origin in `propagateTo` when the caller sets
+  `redirect: 'manual'` or `'error'`, so the runtime can never follow a redirect with it. The
+  tracer never follows redirects itself: every request is otherwise sent exactly as given, and
+  a redirect-following request still gets a client span, without `traceparent`. The browser
+  tracer applies the same rule and traces only such requests; `example-web`'s API client sends
+  its calls with `redirect: 'error'`. No `tracestate` or baggage is read or written.
 - **Spans hold no content.** Fixed names, kind, status, times, HTTP method and status code, and
   `db.system.name`. Never a URL, route, query, SQL text, header, payload or error message.
   Browser spans reach the API relay as `{ traceId, spanId, method, status, durationMs, ageMs }`;
@@ -94,15 +92,15 @@ The browser passes `createBrowserTracer(...).fetch` to its API client only.
 
 ### Cost controls
 
-| Control                                    | Default                | Effect                                                      |
-| ------------------------------------------ | ---------------------- | ----------------------------------------------------------- |
-| `sampleRatio`                              | `0.1` in `example-api` | Share of traces recorded; unsampled traffic exports nothing |
-| `maxSpansPerTrace`                         | 32                     | Extra child operations run untraced                         |
-| `spansPerMinute` / `browserSpansPerMinute` | 600 / 120 per isolate  | Batches beyond are dropped                                  |
-| `maxExportBytes`                           | 64 KiB                 | Larger batches are dropped                                  |
-| `timeoutMs` / `maxInFlight`                | 3 s / 4                | Export time and concurrency per isolate                     |
-| Browser `maxSpansPerPage`                  | 50                     | Spans relayed per page lifetime; `404` stops, `429` pauses  |
-| Browser `sendTimeoutMs`                    | 10 s                   | A relay request past it is aborted and its batch dropped    |
+| Control                                    | Default                | Effect                                                       |
+| ------------------------------------------ | ---------------------- | ------------------------------------------------------------ |
+| `sampleRatio`                              | `0.1` in `example-api` | Share of traces recorded; unsampled traffic exports nothing  |
+| `maxSpansPerTrace`                         | 32                     | Extra child operations run untraced                          |
+| `spansPerMinute` / `browserSpansPerMinute` | 600 / 120 per isolate  | Batches beyond are dropped; the relay counts all spans       |
+| `maxExportBytes`                           | 64 KiB                 | Larger batches are dropped                                   |
+| `timeoutMs` / `maxInFlight`                | 3 s / 4                | `end()` waits at most `timeoutMs`; a slot ends with its send |
+| Browser `maxSpansPerPage`                  | 50                     | Spans relayed per page lifetime; `404` stops, `429` pauses   |
+| Browser `sendTimeoutMs`                    | 10 s                   | A relay request past it is aborted and its batch dropped     |
 
 Each dropped batch calls `onDrop` with a fixed reason (`example-api` logs
 `trace_export_dropped`); export failures never change the response or become exceptions.
@@ -124,9 +122,11 @@ Known limits: limits are per isolate; browser spans are client-reported, so a si
 can relay made-up spans for trace ids their own browser holds, and a trace id chosen to match
 another request's trace in the same Organization shows both in a lookup; a relayed browser span
 is placed on the server clock at the relay's arrival, so it starts later by the relay's one-way
-network delay; a browser GET that is redirected is sent twice; untraced request methods produce
-no browser span; a client attribute named `trace_id` on a record without OTLP trace context is
-matched by the lookup like the server-written link.
+network delay; requests that follow redirects carry no trace context, so their downstream work
+starts its own trace, and the browser records no span for them; with tracing on, an
+`example-web` API call that is redirected fails instead of being followed; a client attribute
+named `trace_id` on a record without OTLP trace context is matched by the lookup like the
+server-written link.
 
 ## Starter Worker configuration
 

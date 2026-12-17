@@ -106,7 +106,6 @@ observabilityRoutes.openapi(relaySpans, async (c) => {
     case 'too_large':
       throw new AppError(ErrorCode.VALIDATION_ERROR, 'Span batch too large', 413)
     case 'rate_limited':
-    case 'overloaded':
       throw AppError.rateLimited('Too many spans', { retryAfterSeconds: 60 })
     case 'invalid':
     case 'unsupported_media_type':

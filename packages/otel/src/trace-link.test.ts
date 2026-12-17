@@ -98,6 +98,20 @@ describe('persisted trace link of log records', () => {
     expect(items[0]!.attributes).toMatchObject({ trace_id: TRACE, span_id: SPAN, _truncated: true })
   })
 
+  it.each([
+    [80, { trace_id: TRACE, span_id: SPAN }],
+    [64, { trace_id: TRACE }],
+  ])(
+    'keeps the ids that fit ahead of the truncation marker at a %i-byte cap',
+    async (cap, kept) => {
+      const { d1, post, exception } = await createTestEnv({ maxAttributesBytes: cap })
+      await post(ORG_A, JSON.stringify(logsRequest([exception({ traceId: TRACE, spanId: SPAN })])))
+      const { items } = await listOtelEvents(d1, { orgId: ORG_A, traceId: TRACE })
+      expect(items).toHaveLength(1)
+      expect(items[0]!.attributes).toEqual(kept)
+    },
+  )
+
   it('does not leak the trace across Organizations', async () => {
     const { d1, post, exception } = await createTestEnv()
     await post(ORG_A, JSON.stringify(logsRequest([exception({ traceId: TRACE, spanId: SPAN })])))

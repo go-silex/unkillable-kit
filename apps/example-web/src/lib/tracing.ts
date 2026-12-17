@@ -35,7 +35,13 @@ export function installRequestTracing(
   return tracer
 }
 
-/** The traced transport for the API client, or undefined while tracing is off. */
+/**
+ * The traced transport for the API client, or undefined while tracing is off. API calls are
+ * sent with `redirect: 'error'` so `traceparent` can never follow a redirect: the Example API
+ * answers its JSON routes directly, and a redirect fails loudly instead of leaking the header.
+ */
 export function tracedFetch(): typeof fetch | undefined {
-  return tracer?.fetch
+  const traced = tracer?.fetch
+  if (!traced) return undefined
+  return (input, init) => traced(input, { ...init, redirect: init?.redirect ?? 'error' })
 }

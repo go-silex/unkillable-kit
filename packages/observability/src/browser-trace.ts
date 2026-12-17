@@ -1,7 +1,7 @@
 /**
- * Browser tracing entry: an explicit `fetch` wrapper for the App's own API client. It adds a
- * fresh `traceparent` for approved origins only where no redirect can carry it elsewhere, times
- * the request and relays
+ * Browser tracing entry: an explicit `fetch` wrapper for the App's own API client. It traces a
+ * request to an approved origin whose caller disables redirect following, adds a fresh
+ * `traceparent` to it, times it and relays
  * `{ traceId, spanId, method, status, durationMs, ageMs }` batches to the App's span relay.
  * It never patches the global `fetch`, never reads URLs, headers or bodies into a span, sends no
  * baggage and holds no ingestion key. The server decides sampling and attribution.
@@ -10,13 +10,12 @@ import {
   BROWSER_SPANS_MAX,
   type BrowserSpan,
   formatTraceparent,
-  httpMethod,
   MAX_BROWSER_SPAN_AGE_MS,
   MAX_BROWSER_SPAN_DURATION_MS,
   newSpanId,
   newTraceId,
-  TRACEPARENT_HEADER,
 } from './trace-context'
+import { followsNoRedirect, requestMethod, requestUrl, traceHeaders } from './trace-propagation'
 
 export { TRACEPARENT_HEADER } from './trace-context'
 
@@ -28,11 +27,9 @@ export interface BrowserTracerOptions {
    */
   send: (body: string, signal: AbortSignal) => Promise<number>
   /**
-   * Origins that receive `traceparent`, e.g. the API origin. Others are fetched unchanged. A
-   * GET or HEAD request that may follow redirects is sent with `redirect: 'manual'`; on a
-   * redirect it is sent again unchanged, without `traceparent`, so the browser's own redirect
-   * handling never carries the header. Other methods receive it only when the caller already
-   * disables following (`redirect: 'manual'` or `'error'`).
+   * Origins that receive `traceparent`, e.g. the API origin. Only requests whose caller sets
+   * `redirect: 'manual'` or `'error'` are traced, so the browser can never follow a redirect
+   * with the header; every other request is fetched unchanged.
    */
   propagateTo: readonly string[]
   /** Underlying transport. Defaults to `globalThis.fetch`. */
@@ -98,22 +95,8 @@ export function createBrowserTracer(options: BrowserTracerOptions): BrowserTrace
   }
 
   function destinationApproved(input: RequestInfo | URL): boolean {
-    const raw = input instanceof Request ? input.url : String(input)
-    const base = baseUrl()
-    if (!URL.canParse(raw, base)) return false
-    return origins.has(new URL(raw, base).origin)
-  }
-
-  /**
-   * How `traceparent` may be sent: as is when the caller disables redirect following, with a
-   * manual redirect for a safe method that can be sent again, or not at all.
-   */
-  function propagation(
-    method: string,
-    redirect: RequestInit['redirect'],
-  ): 'direct' | 'manual' | null {
-    if (redirect !== 'follow') return 'direct'
-    return method === 'GET' || method === 'HEAD' ? 'manual' : null
+    const url = requestUrl(input, baseUrl())
+    return url !== null && origins.has(url.origin)
   }
 
   async function sendWithDeadline(body: string): Promise<number> {
@@ -196,30 +179,15 @@ export function createBrowserTracer(options: BrowserTracerOptions): BrowserTrace
   }
   target.addEventListener('pagehide', onPageHide)
 
-  /** Send with `traceparent`; a manual redirect is sent again unchanged, without it. */
-  async function sendTraced(
-    input: RequestInfo | URL,
-    init: RequestInit | undefined,
-    headers: Headers,
-    mode: 'direct' | 'manual',
-  ): Promise<Response> {
-    if (mode === 'direct') return transport(input, { ...init, headers })
-    const response = await transport(input, { ...init, headers, redirect: 'manual' })
-    // Worker typings omit `opaqueredirect`, which only browsers return.
-    return (response.type as string) === 'opaqueredirect' ? transport(input, init) : response
-  }
-
   return {
     async fetch(input, init) {
-      if (!(recording() && destinationApproved(input))) return transport(input, init)
-      const request = input instanceof Request ? input : null
-      const method = httpMethod(init?.method ?? request?.method)
-      const mode = propagation(method, init?.redirect ?? request?.redirect ?? 'follow')
-      if (mode === null) return transport(input, init)
+      if (!(recording() && followsNoRedirect(input, init) && destinationApproved(input))) {
+        return transport(input, init)
+      }
+      const method = requestMethod(input, init)
       const traceId = newTraceId()
       const spanId = newSpanId()
-      const headers = new Headers(init?.headers ?? request?.headers)
-      headers.set(TRACEPARENT_HEADER, formatTraceparent({ traceId, spanId }, false))
+      const headers = traceHeaders(input, init, formatTraceparent({ traceId, spanId }, false))
       const start = now()
       const finish = (status: number) => {
         const endedAt = now()
@@ -230,7 +198,7 @@ export function createBrowserTracer(options: BrowserTracerOptions): BrowserTrace
       }
       let response: Response
       try {
-        response = await sendTraced(input, init, headers, mode)
+        response = await transport(input, { ...init, headers })
       } catch (error) {
         finish(0)
         throw error

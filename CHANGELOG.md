@@ -15,7 +15,8 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   browser request, its Worker handler and explicit database and outbound child spans under one
   W3C trace id, export them as bounded OTLP/HTTP JSON traces and link captured exceptions to
   their span. Incoming context is validated, sampling and attribution stay on the server and
-  `traceparent` goes only to approved origins. `@kit/otel` keeps log records' trace links and
+  `traceparent` goes only to approved origins, on requests that do not follow redirects.
+  `@kit/otel` keeps log records' trace links and
   `listOtelEvents` filters on `traceId`. Nothing changes until configured
   ([request tracing](docs/kit/observability.md#request-tracing), go-silex/unkillable-kit#843).
 - `@kit/observability/diagnose` offers an opt-in, advisory diagnosis of one grouped

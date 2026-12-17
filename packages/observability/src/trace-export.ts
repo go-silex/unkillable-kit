@@ -139,9 +139,13 @@ export class TraceExporter<O extends ExportSettings = ExportSettings> {
     return true
   }
 
-  /** Export one batch in a reserved slot. Never rejects. */
+  /**
+   * Export one batch in a reserved slot. Never rejects and resolves by `timeoutMs`; the slot
+   * stays taken until the transport itself settles, so `maxInFlight` bounds real requests.
+   */
   async deliver(resource: ServiceAttribution, spans: readonly OtlpSpan[]): Promise<void> {
     const { endpoint, ingestKey, environment, maxExportBytes, timeoutMs } = this.options
+    let slotHeld = true
     try {
       const body = JSON.stringify({
         resourceSpans: [
@@ -175,7 +179,12 @@ export class TraceExporter<O extends ExportSettings = ExportSettings> {
         }, timeoutMs)
       })
       const sending = send()
-      sending.catch(() => undefined)
+      slotHeld = false
+      sending
+        .finally(() => {
+          this.inFlight -= 1
+        })
+        .catch(() => undefined)
       try {
         const dropped = await Promise.race([sending, deadline])
         if (dropped === 'timeout') this.drop('export_failed')
@@ -186,7 +195,7 @@ export class TraceExporter<O extends ExportSettings = ExportSettings> {
     } catch {
       this.drop('export_failed')
     } finally {
-      this.inFlight -= 1
+      if (slotHeld) this.inFlight -= 1
     }
   }
 }

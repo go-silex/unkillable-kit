@@ -79,6 +79,7 @@ function tracedApp() {
     )
     const upstream = await trace.fetch(`${UPSTREAM}/unavailable?token=${FIXTURE}`, {
       headers: { 'x-fixture': FIXTURE },
+      redirect: 'manual',
     })
     await trace.fetch(`${OTHER}/elsewhere`)
     return c.json({ answer: row?.answer, upstream: upstream.status })
@@ -88,10 +89,10 @@ function tracedApp() {
     return c.json({ unreachable: true })
   })
   app.get('/hop', async (c) => {
-    const response = await c.get('trace')!.fetch(`${UPSTREAM}/hop`, {
-      headers: { authorization: `Bearer ${FIXTURE}` },
-    })
-    return c.json({ status: response.status })
+    const trace = c.get('trace')!
+    const followed = await trace.fetch(`${UPSTREAM}/hop`)
+    const manual = await trace.fetch(`${UPSTREAM}/hop`, { redirect: 'manual' })
+    return c.json({ followed: followed.status, manual: manual.status })
   })
   return app
 }
@@ -126,10 +127,11 @@ describe('request tracing round trip', () => {
     })
 
     // Application results are unchanged by tracing.
-    const ok = await browser.fetch('http://api.example.test/work')
+    // The API client disables redirect following, so the browser may carry trace context.
+    const ok = await browser.fetch('http://api.example.test/work', { redirect: 'error' })
     expect(ok.status).toBe(200)
     expect(await ok.json()).toEqual({ answer: 7, upstream: 503 })
-    const failed = await browser.fetch('http://api.example.test/fail')
+    const failed = await browser.fetch('http://api.example.test/fail', { redirect: 'error' })
     expect(failed.status).toBe(500)
     expect(await failed.json()).toMatchObject({ error: { code: 'INTERNAL_ERROR' } })
     await browser.flush()
@@ -233,16 +235,15 @@ describe('request tracing round trip', () => {
     expect(fetch.mock.calls.some(([url]) => String(url).startsWith(OTLP))).toBe(false)
   })
 
-  it('drops trace context and credentials on a redirect to an unapproved origin', async () => {
+  it('sends trace context only where no redirect can carry it elsewhere', async () => {
     const { env } = await createSeededDemoApi({ seed: { notes: true, environment: 'test' } })
     const { configured, outbound } = await withLocalTelemetry(env)
     const res = await tracedApp().request('/hop', {}, configured)
-    expect(await res.json()).toEqual({ status: 200 })
-    const [first, second] = outbound
-    expect(first!.headers.get('traceparent')).toMatch(SERVER_TRACE_RE)
-    expect(second!.url).toBe(`${OTHER}/landing`)
-    expect(second!.headers.get('traceparent')).toBeNull()
-    expect(second!.headers.get('authorization')).toBeNull()
+    expect(await res.json()).toEqual({ followed: 302, manual: 302 })
+    const [followed, manual] = outbound
+    expect(followed!.headers.get('traceparent')).toBeNull()
+    expect(manual!.headers.get('traceparent')).toMatch(SERVER_TRACE_RE)
+    expect(outbound).toHaveLength(2)
   })
 
   it('keeps the response when the trace receiver fails', async () => {

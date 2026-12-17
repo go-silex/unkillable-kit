@@ -33,11 +33,11 @@ import {
 } from './trace-export'
 import { type ResolvedOptions, resolveOptions, type TracerOptions } from './trace-options'
 import {
-  propagatingFetch,
-  replayableBody,
+  carriesTraceparent,
+  followsNoRedirect,
   requestMethod,
   requestUrl,
-  withoutTraceparent,
+  traceHeaders,
 } from './trace-propagation'
 import { keyedSampler } from './trace-sampling'
 
@@ -55,9 +55,9 @@ export interface RequestTrace {
   /** Run a database operation as a child span. Its result and exception are returned unchanged. */
   db<T>(run: () => Promise<T>): Promise<T>
   /**
-   * `fetch` as a child span. It owns `traceparent`: a caller's value is removed, and the
-   * tracer's is added only for an approved origin with a replayable body. A followed redirect
-   * to an unapproved origin drops it, and a cross-origin hop drops `authorization`.
+   * `fetch` as a child span; the request is otherwise sent as given. It owns `traceparent`: a
+   * caller's value is removed, and the tracer's is added only for an approved origin when the
+   * caller sets `redirect: 'manual'` or `'error'`, so no redirect can carry it elsewhere.
    */
   fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response>
   /** End the server span and export the trace. Never rejects; pass it to `waitUntil`. */
@@ -67,13 +67,7 @@ export interface RequestTrace {
 export type BrowserSpanRelayResult =
   | { outcome: 'accepted'; delivery: Promise<void> }
   | {
-      outcome:
-        | 'disabled'
-        | 'unsupported_media_type'
-        | 'too_large'
-        | 'invalid'
-        | 'rate_limited'
-        | 'overloaded'
+      outcome: 'disabled' | 'unsupported_media_type' | 'too_large' | 'invalid' | 'rate_limited'
     }
 
 export interface Tracer {
@@ -177,7 +171,6 @@ class ServerRequestTrace implements RequestTrace {
   fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
     const method = requestMethod(input, init)
     const { fetch: fetchImpl, origins } = this.exporter.options
-    const approved = (url: URL) => origins.has(url.origin)
     return this.child<Response>(
       'http.client',
       (result) => {
@@ -186,12 +179,12 @@ class ServerRequestTrace implements RequestTrace {
       },
       (span) => {
         const url = requestUrl(input)
-        if (!(url && approved(url) && replayableBody(input, init))) {
-          const [plainInput, plainInit] = withoutTraceparent(input, init)
-          return fetchImpl(plainInput, plainInit)
+        if (url && origins.has(url.origin) && followsNoRedirect(input, init)) {
+          const traceparent = formatTraceparent(span ?? this.serverSpan, this.sampled)
+          return fetchImpl(input, { ...init, headers: traceHeaders(input, init, traceparent) })
         }
-        const traceparent = formatTraceparent(span ?? this.serverSpan, this.sampled)
-        return propagatingFetch(fetchImpl, input, init, traceparent, approved)
+        if (!carriesTraceparent(input, init)) return fetchImpl(input, init)
+        return fetchImpl(input, { ...init, headers: traceHeaders(input, init, null) })
       },
     )
   }
@@ -250,14 +243,17 @@ export function createTracer(options: TracerOptions): Tracer {
       const t = now()
       const parsed = await parseBrowserSpans(request)
       if (parsed.outcome !== 'parsed') return parsed
-      const decisions = await Promise.all(parsed.spans.map((span) => sampler(span.traceId)))
-      const sampled = parsed.spans.filter((_, index) => decisions[index])
-      if (sampled.length === 0) return { outcome: 'accepted', delivery: Promise.resolve() }
-      if (!browserBudget(sampled.length)) {
+      // The quota counts every received span and overload is silent, so the answer never
+      // reveals which trace ids the server samples.
+      if (!browserBudget(parsed.spans.length)) {
         exporter.drop('rate_limited')
         return { outcome: 'rate_limited' }
       }
-      if (!exporter.reserve()) return { outcome: 'overloaded' }
+      const decisions = await Promise.all(parsed.spans.map((span) => sampler(span.traceId)))
+      const sampled = parsed.spans.filter((_, index) => decisions[index])
+      if (sampled.length === 0 || !exporter.reserve()) {
+        return { outcome: 'accepted', delivery: Promise.resolve() }
+      }
       const spans = sampled.map((span) => browserOtlpSpan(span, t))
       return { outcome: 'accepted', delivery: exporter.deliver(browser, spans) }
     },
