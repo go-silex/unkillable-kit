@@ -37,6 +37,7 @@ it('classifies the ALL registrations that do not have their own route budget', (
     '/api/modules/*': 1,
     '/api/notes': 1,
     '/api/notes/*': 1,
+    '/api/observability/exceptions': 1,
     '/api/tasks': 2,
     '/api/tasks/*': 2,
     '/api/uploads': 1,
