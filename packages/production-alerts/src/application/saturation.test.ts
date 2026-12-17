@@ -139,6 +139,33 @@ describe('scheduled application alerts: degraded monitoring', () => {
     expect((await run(at(41))).degraded).toEqual([])
     expect(s.texts.filter((text) => text.startsWith('✅ Monitoring rétabli'))).toHaveLength(1)
   })
+
+  it('withholds monitoring recovery on dropped exception records or unsafe totals', async () => {
+    type Spoil = (db: AlertsD1Database, end: number) => Promise<unknown>
+    const none: Spoil = async () => {}
+    const dropped: Spoil = (db, end) => exception(db, ORG_A, end - 60_000, FP[1]!, 'preview build')
+    const unsafe: Spoil = (db, end) =>
+      points(db, ORG_A, end, { invocations: Number.MAX_SAFE_INTEGER, release: '2.0.0' })
+    for (const [spoil, recoveries] of [
+      [none, 1],
+      [dropped, 0],
+      [unsafe, 0],
+    ] as const) {
+      const db = createDb()
+      const s = slack()
+      await healthy(db, at(1))
+      await burst(db, ORG_A, at(1))
+      await tick(db, at(1), s.fetch, { config: SATURABLE })
+      for (let index = 2; index <= 30; index++) {
+        await healthy(db, at(index))
+        await spoil(db, at(index))
+        await tick(db, at(index), s.fetch, { config: SATURABLE })
+      }
+      expect(s.texts.filter((text) => text.startsWith('✅ Monitoring rétabli'))).toHaveLength(
+        recoveries,
+      )
+    }
+  })
 })
 
 describe('scheduled application alerts: release regression', () => {

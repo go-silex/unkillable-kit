@@ -83,12 +83,37 @@ describe('scheduled application alerts: release transitions', () => {
       await metric(db, ORG_A, 'http_5xx', end, 0, 'preview build', true)
       await metric(db, ORG_A, 'failures', end, 0, 'preview build', true)
     }
-    const regressions = await run([
-      [healthy(A), 12],
-      [quiet, 1],
-      [failing(C), 12],
-    ])
-    expect(regressions).toHaveLength(1)
+    // Without traffic, error counters are not needed to call the window measured.
+    const idle: Window = async (db, end) => {
+      await metric(db, ORG_A, 'coverage', end, 1, A, false)
+      await metric(db, ORG_A, 'invocations', end, 0, A, true)
+    }
+    for (const between of [quiet, idle])
+      expect(
+        await run([
+          [healthy(A), 12],
+          [between, 1],
+          [failing(C), 12],
+        ]),
+      ).toHaveLength(1)
+  })
+
+  it('never ignores a release seen without its invocations', async () => {
+    const coverageOnly =
+      (base: Window): Window =>
+      async (db, end) => {
+        await base(db, end)
+        await metric(db, ORG_A, 'coverage', end, 1, B, false)
+      }
+    const idle: Window = (db, end) => points(db, ORG_A, end, { invocations: 0, release: A })
+    for (const between of [coverageOnly(idle), coverageOnly(healthy(A))])
+      expect(
+        await run([
+          [healthy(A), 12],
+          [between, 1],
+          [failing(C), 12],
+        ]),
+      ).toEqual([])
   })
 
   it('never lets a quiet window bridge an unknown one', async () => {

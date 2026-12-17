@@ -79,7 +79,11 @@ export type TargetTelemetry = {
   /** Set when the record read was truncated: windows ending after it are incomplete. */
   occurrencesUntil: number | null
   rejectedPoints: number
-  rejectedOccurrences: number
+  /**
+   * Times of rejected `kit.exception` records; `null` when the time itself is unusable, which
+   * leaves every window's exceptions incomplete.
+   */
+  rejectedAt: (number | null)[]
 }
 
 function rows<T>(result: unknown): T[] {
@@ -134,18 +138,14 @@ export async function readTargetTelemetry(
     const point = acceptPoint(row)
     if (point) points.push(point)
   }
-  const occurrences: ExceptionOccurrence[] = []
-  for (const row of eventRows) {
-    const occurrence = acceptOccurrence(row, target)
-    if (occurrence) occurrences.push(occurrence)
-  }
+  const { occurrences, rejectedAt } = acceptOccurrences(eventRows, target)
   return {
     points,
     pointsUntil: pointsTruncated ? (pointRows.at(-1)?.recorded_at ?? null) : null,
     occurrences,
     occurrencesUntil: eventsTruncated ? (eventRows.at(-1)?.observed_at ?? null) : null,
     rejectedPoints: pointRows.length - points.length,
-    rejectedOccurrences: eventRows.length - occurrences.length,
+    rejectedAt,
   }
 }
 
@@ -171,6 +171,17 @@ function acceptPoint(row: PointRow): Point | undefined {
   if (!shaped) return undefined
   const { release } = row
   return { key, end, value, release, named: release === null || RELEASE.test(release) }
+}
+
+function acceptOccurrences(eventRows: EventRow[], target: ApplicationTarget) {
+  const occurrences: ExceptionOccurrence[] = []
+  const rejectedAt: (number | null)[] = []
+  for (const row of eventRows) {
+    const occurrence = acceptOccurrence(row, target)
+    if (occurrence) occurrences.push(occurrence)
+    else rejectedAt.push(Number.isSafeInteger(row.observed_at) ? row.observed_at : null)
+  }
+  return { occurrences, rejectedAt }
 }
 
 function acceptOccurrence(

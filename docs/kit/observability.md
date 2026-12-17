@@ -532,26 +532,28 @@ and `deployment.environment.name`:
 
 - `kit.exception` log records with `success=false`: `kit.fingerprint`, `error.type`,
   `kit.runtime` and `service.version`. Message, body and other attributes are never read. A
-  record with an invalid token is ignored.
+  record with an invalid token is ignored, and its window's exceptions become partial.
 - OTLP metric points, one per metric per aligned 5-minute UTC window, timestamped at the window
   end: delta sums `cloudflare.worker.invocations`, `cloudflare.worker.http_5xx` and
   `cloudflare.worker.failures` that start at the window start, and gauges
   `cloudflare.worker.coverage` (observed fraction, 0–1) and `cloudflare.worker.wall_ms` (mean wall
   time). Other shapes are ignored. Points of several releases in one window are added; two
   different values for the same metric, window and release make the window missing, and so do
-  more errors than invocations for a release. Every release with invocations must report its own
-  `http_5xx` and `failures` points, and coverage either per release or without a release, and no
-  release may report errors without invocations, and every `service.version` must be absent or a
-  release token; otherwise the window is `partial`. Releases are told apart by their exact label
-  and never merged. Error counts include only releases that reported their own invocations, so
-  partial counts are lower bounds. Incidents and release comparisons use this same verdict.
+  more errors than invocations for a release and totals beyond the safe-integer range. Every
+  release with any point (except a coverage point without a release) must report its own
+  invocations and coverage, either per release or without a release; with positive invocations it
+  must also report its own `http_5xx` and `failures` points; every release with traffic or errors
+  must have no `service.version` or a release token; otherwise the window is `partial`, and a
+  release seen without its invocations makes its releases unknown. Releases are told apart by
+  their exact label and never merged. Error counts include only releases that reported their own
+  invocations, so partial counts are lower bounds. Incidents and release comparisons use this
+  same verdict.
   A release belongs to a window when it reports positive invocations, HTTP 5xx or failures, so
   a release seen only through its errors still counts. A `missing` window, or one where such a
   release has no token `service.version`, has unknown releases; only a complete window without
-  traffic is quiet, and every release reporting invocations, even zero, needs its own coverage
-  or one without a release for the window to be complete. The latest change is read back from
-  the newest window: the candidate (only the new release), an optional overlap of several
-  windows (only the previous and new releases), then the baseline (only the previous release).
+  traffic is quiet. The latest change is read back from the newest window: the candidate (only
+  the new release), an optional overlap of several windows (only the previous and new
+  releases), then the baseline (only the previous release).
   Only complete windows of the candidate and baseline are compared. Without a unique previous
   release, or with an unknown window between two zones, nothing is compared; a quiet window
   names no release, so it never bridges an unknown one. Incident and saturation alerts
@@ -559,8 +561,9 @@ and `deployment.environment.name`:
 
 A window without coverage or invocations, or with coverage `0`, is a coverage gap (`missing`),
 never zero traffic. Coverage `1` with `0` invocations is no traffic. Coverage below `1` or a
-missing counter is `partial`: counts are lower bounds that can open an incident but never prove
-health. Exceptions are complete only on complete series data for a target that declares its
+missing counter of a release with traffic is `partial`: counts are lower bounds that can open an
+incident but never prove health. Exceptions are complete only on complete series data, without
+a rejected `kit.exception` record in the window, for a target that declares its
 exception stream `complete` (the default); declare `partial` when an exporter can drop records.
 Release regression evidence uses the points' `service.version`, never logs: the latest release
 change within twice `regressionWindowMinutes` is compared with `compareReleases`, and a

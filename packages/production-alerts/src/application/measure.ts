@@ -7,47 +7,45 @@ type ByRelease = Map<MetricKey, Map<string | null, number>>
 
 /**
  * Error counts attributed to the releases that reported their own invocations, so each count is
- * bounded by the traffic it belongs to; `undefined` when no such release reported the counter.
+ * bounded by the traffic it belongs to. A missing counter adds nothing: it is required, and the
+ * window is not complete without it, only where the release had traffic.
  */
 function attributedSum(byRelease: ByRelease, key: 'http5xx' | 'failures') {
   const counts = byRelease.get(key)
-  let total: number | undefined
-  for (const [release] of byRelease.get('invocations') ?? []) {
-    const count = counts?.get(release)
-    if (count !== undefined) total = (total ?? 0) + count
-  }
+  let total = 0
+  for (const [release] of byRelease.get('invocations') ?? []) total += counts?.get(release) ?? 0
   return total
 }
 
 /**
  * Whether a release reports more errors than its invocations (`contradictory`), and whether every
- * error count belongs to a release with invocations and every serving release has its own
- * counters and coverage (`attributed`).
+ * release seen in the window is accounted for (`attributed`): any release with a point, except
+ * the shared coverage without a release, reports its own invocations and coverage (its own or the
+ * shared one), and its counters when it had traffic.
  */
 function attribution(byRelease: ByRelease) {
   const own = (key: MetricKey, release: string | null) => byRelease.get(key)?.get(release)
-  const served = [...(byRelease.get('invocations') ?? [])]
-  const contradictory = served.some(
+  const contradictory = [...(byRelease.get('invocations') ?? [])].some(
     ([release, count]) =>
       (own('http5xx', release) ?? 0) > count || (own('failures', release) ?? 0) > count,
   )
-  // Errors of a release that reported no invocations cannot be attributed to any served release.
-  const orphan = (['http5xx', 'failures'] as const).some((key) =>
-    [...(byRelease.get(key) ?? [])].some(
-      ([release, count]) => count > 0 && own('invocations', release) === undefined,
-    ),
-  )
+  const seen = new Set<string | null>()
+  for (const [key, values] of byRelease)
+    for (const release of values.keys())
+      if (key !== 'coverage' || release !== null) seen.add(release)
+  // A release seen without its invocations may have served unmeasured traffic.
+  const unaccounted = [...seen].some((release) => own('invocations', release) === undefined)
   const attributed =
-    !orphan &&
-    // Every reported release needs coverage, even without traffic: another release's coverage
-    // says nothing about it. Counters are required only where there was traffic.
-    served.every(
-      ([release, count]) =>
+    !unaccounted &&
+    [...seen].every((release) => {
+      const count = own('invocations', release) ?? 0
+      return (
         (own('coverage', release) ?? own('coverage', null)) !== undefined &&
         (count === 0 ||
-          (own('http5xx', release) !== undefined && own('failures', release) !== undefined)),
-    )
-  return { contradictory, attributed }
+          (own('http5xx', release) !== undefined && own('failures', release) !== undefined))
+      )
+    })
+  return { contradictory, unaccounted, attributed }
 }
 
 /** Values of one window per metric and raw release label; `conflict` marks contradictory duplicates. */
@@ -81,11 +79,11 @@ function signalled(byRelease: ByRelease, release: string | null): boolean {
 /**
  * The single evidence of one window, per release, shared by incident measurement and release
  * samples. Releases are distinct per raw `service.version` label and never merge.
- * - `missing`: no coverage, coverage 0, no invocations, contradictory duplicates, or a release
- *   reporting more errors than its invocations.
- * - `complete`: full coverage; every release that served traffic reports its own counters and
- *   coverage (its own or one without a release); no error count lacks its release's invocations;
- *   every release with traffic or errors has a token label or none; within the read limit.
+ * - `missing`: no coverage, coverage 0, no invocations, contradictory duplicates, a release
+ *   reporting more errors than its invocations, or totals beyond the safe-integer range.
+ * - `complete`: full coverage; every release seen in the window is accounted for (see
+ *   `attribution`); every release with traffic or errors has a token label or none; within the
+ *   read limit.
  * - `partial` otherwise.
  * Error counts only include releases with their own invocations, so partial counts are lower
  * bounds of attributable errors and never exceed the invocations.
@@ -94,7 +92,7 @@ function windowEvidence(telemetry: TargetTelemetry, end: number) {
   const { byRelease, conflict, invalid } = groupPoints(telemetry, end)
   // A non-token label matters only where it carries traffic or errors that must be named.
   const unnamed = [...invalid].some((release) => signalled(byRelease, release))
-  const { contradictory, attributed } = attribution(byRelease)
+  const { contradictory, unaccounted, attributed } = attribution(byRelease)
   const coverageValues = byRelease.get('coverage')
   const coverage = coverageValues ? Math.min(...coverageValues.values()) : undefined
   const served = byRelease.get('invocations')
@@ -102,24 +100,28 @@ function windowEvidence(telemetry: TargetTelemetry, end: number) {
   const http5xx = attributedSum(byRelease, 'http5xx')
   const failures = attributedSum(byRelease, 'failures')
   const cut = telemetry.pointsUntil !== null && end >= telemetry.pointsUntil
+  // Safe points can still add up past the range the incident policy accepts.
+  const unsafe = ![invocations ?? 0, http5xx, failures].every(Number.isSafeInteger)
   let state: Coverage | 'missing' = 'partial'
-  if (conflict || contradictory || !coverage || invocations === undefined) state = 'missing'
-  else if (
-    coverage >= 1 &&
-    http5xx !== undefined &&
-    failures !== undefined &&
-    attributed &&
-    !unnamed &&
-    !cut
-  )
-    state = 'complete'
-  return { state, byRelease, conflict, invalid, coverage, invocations, http5xx, failures }
+  if (conflict || contradictory || unsafe || !coverage || invocations === undefined)
+    state = 'missing'
+  else if (coverage >= 1 && attributed && !unnamed && !cut) state = 'complete'
+  return {
+    state,
+    byRelease,
+    unaccounted,
+    invalid,
+    coverage,
+    invocations,
+    http5xx,
+    failures,
+  }
 }
 
 /**
  * Builds the measurement of one target for `[end - 5 min, end)` from its window evidence.
  * Exceptions are complete only on complete series data, for a target that declares its exception
- * stream complete.
+ * stream complete, when no `kit.exception` record of the window was rejected.
  */
 export function measureWindow(
   target: ApplicationTarget,
@@ -127,13 +129,16 @@ export function measureWindow(
   end: number,
 ): ScopeMeasurement {
   const eventsCut = telemetry.occurrencesUntil !== null && end > telemetry.occurrencesUntil
+  const dropped = telemetry.rejectedAt.some(
+    (time) => time === null || (time >= end - WINDOW_MS && time < end),
+  )
   const evidence = windowEvidence(telemetry, end)
-  const { invocations = 0, http5xx = 0, failures = 0 } = evidence
+  const { invocations = 0, http5xx, failures } = evidence
   let series: SeriesMeasurement
   if (evidence.state === 'missing') series = { coverage: 'missing' }
   else series = { coverage: evidence.state, invocations, http5xx, failures }
   const exceptions: Coverage =
-    series.coverage === 'complete' && target.exceptions === 'complete' && !eventsCut
+    series.coverage === 'complete' && target.exceptions === 'complete' && !eventsCut && !dropped
       ? 'complete'
       : 'partial'
   return {
@@ -148,8 +153,8 @@ export function measureWindow(
 /**
  * Which releases a window shows:
  * - `unknown`: the window is `missing` (no or zero coverage, no invocations, conflicting
- *   duplicates, more errors than invocations), or a release with traffic or errors has no
- *   `service.version` or a non-token one;
+ *   duplicates, more errors than invocations, unsafe totals), a release is seen without its
+ *   invocations, or a release with traffic or errors has no `service.version` or a non-token one;
  * - otherwise the sorted releases with positive invocations, HTTP 5xx or failures, so a release
  *   seen only through its errors still counts. Only a complete window without traffic lists none;
  *   any other window without a release is unknown.
@@ -164,7 +169,7 @@ export type ObservedWindow = { membership: Membership; sample?: ReleaseSample }
 
 function membershipOf(evidence: ReturnType<typeof windowEvidence>): Membership {
   // The shared verdict decides what was measured: a missing window is never quiet.
-  if (evidence.state === 'missing') return 'unknown'
+  if (evidence.state === 'missing' || evidence.unaccounted) return 'unknown'
   const { byRelease, invalid } = evidence
   const members = new Set<string | null>()
   for (const values of byRelease.values())
@@ -208,8 +213,8 @@ export function releaseSample(
       start: new Date(end - WINDOW_MS).toISOString(),
       end: new Date(end).toISOString(),
       invocations,
-      http5xx: evidence.http5xx ?? null,
-      failures: evidence.failures ?? null,
+      http5xx: evidence.http5xx,
+      failures: evidence.failures,
       wallMs,
       coverage: evidence.coverage ?? 0,
       releases: [...membership],
