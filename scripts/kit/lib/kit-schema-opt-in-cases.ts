@@ -122,10 +122,13 @@ export function testOptInSets(
       const { modules } = getManifest(losses)
       assert.equal(modules.otel_metric_losses?.productFile, join('migrations', added[0]!))
       db.exec(readFileSync(join(losses, 'migrations', added[0]!), 'utf8'))
-      // Only the row marking every time before the migration as possibly lost.
+      assert.deepEqual(db.query('SELECT count(*) AS n FROM otel_metric_losses').get(), { n: 0 })
+      // Plus the provenance column on the `otel` set's points.
       assert.deepEqual(
-        db.query('SELECT count(*) AS n, min(org_id) AS org FROM otel_metric_losses').get(),
-        { n: 1, org: '' },
+        db
+          .query("SELECT dflt_value FROM pragma_table_info('otel_metrics') WHERE name = ?")
+          .get('loss_tracked'),
+        { dflt_value: '0' },
       )
       inventory(losses, defaultSeed, 'core,audit,otel,otel_metric_losses')
     } finally {

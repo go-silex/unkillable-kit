@@ -2,7 +2,6 @@ export {
   hasOtelMetricLosses,
   insertOtelEvents,
   insertOtelMetrics,
-  startOtelMetricLossTracking,
 } from './repos/ingest'
 export {
   authenticateOtelIngestKey,

@@ -122,8 +122,8 @@ async function storeLogs(
 }
 
 /**
- * Store parsed metric points, with the markers of rejected points when the `otel_metric_losses`
- * set is applied; null when the key lost admission before the write (nothing stored).
+ * Store parsed metric points; once the `otel_metric_losses` set is applied, as tracked points
+ * with the markers of rejected ones. Null when the key lost admission before the write.
  */
 async function storeMetrics(
   db: KitD1Database,
@@ -133,10 +133,9 @@ async function storeMetrics(
   lossesApplied: LossesApplied,
 ): Promise<OtlpMetricsResponse | null> {
   const lossy = parsed.losses.length > 0
-  const losses =
-    (await lossesApplied(db, receivedAt, lossy)) && lossy
-      ? { markers: parsed.losses, receivedAt }
-      : undefined
+  const losses = (await lossesApplied(db, receivedAt, lossy))
+    ? { markers: parsed.losses, receivedAt }
+    : undefined
   const stored = await insertOtelMetrics(db, key, parsed.metrics, losses)
   if (stored === 0 && parsed.metrics.length > 0) return null
   if (parsed.rejectedCount === 0) return {}

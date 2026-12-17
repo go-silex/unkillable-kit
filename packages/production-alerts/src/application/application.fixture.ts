@@ -33,20 +33,9 @@ export function config(extra: Record<string, unknown> = {}) {
   })
 }
 
-/**
- * A migrated database. The `otel_metric_losses` migration marks every time as possibly lost
- * until a marker-capable receiver closes that row at `trackedFrom`; by default the row is
- * removed, as for a receiver serving since before the synthetic history.
- */
-export function createDb(options: { trackedFrom?: number | 'never' } = {}): AlertsD1Database {
-  const sqlite = new Database(':memory:')
-  const { d1 } = createMigratedSqliteD1(sqlite, onTestFinished)
-  if (options.trackedFrom === undefined)
-    sqlite.exec("DELETE FROM otel_metric_losses WHERE org_id = ''")
-  else if (options.trackedFrom !== 'never')
-    sqlite
-      .prepare("UPDATE otel_metric_losses SET last_at = ? WHERE org_id = ''")
-      .run(options.trackedFrom)
+/** A migrated database. */
+export function createDb(): AlertsD1Database {
+  const { d1 } = createMigratedSqliteD1(new Database(':memory:'), onTestFinished)
   return d1
 }
 
@@ -60,12 +49,14 @@ export async function metric(
   value: number,
   release: string,
   delta: boolean,
+  options: { tracked?: boolean; service?: string } = {},
 ) {
   await db
     .prepare(
       `INSERT INTO otel_metrics (id, org_id, recorded_at, start_at, received_at, service_name,
-         service_version, metric_name, metric_type, temporality, value, attributes_json)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         service_version, metric_name, metric_type, temporality, value, attributes_json,
+         loss_tracked)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .bind(
       `m${++sequence}`,
@@ -73,13 +64,14 @@ export async function metric(
       end,
       delta ? end - WINDOW_MS : null,
       end,
-      SERVICE,
+      options.service ?? SERVICE,
       release,
       `cloudflare.worker.${name}`,
       delta ? 'sum' : 'gauge',
       delta ? 'delta' : null,
       value,
       JSON.stringify({ 'deployment.environment.name': ENV }),
+      options.tracked === false ? 0 : 1,
     )
     .run()
 }
@@ -118,9 +110,11 @@ export type WindowValues = {
   failures?: number
   wallMs?: number
   release?: string
+  /** False for points stored by a receiver that does not record its losses. */
+  tracked?: boolean
 }
 
-/** Writes the five points of one 5-minute window ending at `end`. */
+/** Writes the five points of one 5-minute window ending at `end`, received at `end`. */
 export async function points(
   db: AlertsD1Database,
   orgId: string,
@@ -128,11 +122,12 @@ export async function points(
   values: WindowValues = {},
 ) {
   const release = values.release ?? '1.0.0'
-  await metric(db, orgId, 'coverage', end, values.coverage ?? 1, release, false)
-  await metric(db, orgId, 'invocations', end, values.invocations ?? 100, release, true)
-  await metric(db, orgId, 'http_5xx', end, values.http5xx ?? 0, release, true)
-  await metric(db, orgId, 'failures', end, values.failures ?? 0, release, true)
-  await metric(db, orgId, 'wall_ms', end, values.wallMs ?? 40, release, false)
+  const options = { tracked: values.tracked }
+  await metric(db, orgId, 'coverage', end, values.coverage ?? 1, release, false, options)
+  await metric(db, orgId, 'invocations', end, values.invocations ?? 100, release, true, options)
+  await metric(db, orgId, 'http_5xx', end, values.http5xx ?? 0, release, true, options)
+  await metric(db, orgId, 'failures', end, values.failures ?? 0, release, true, options)
+  await metric(db, orgId, 'wall_ms', end, values.wallMs ?? 40, release, false, options)
 }
 
 /** Writes one `kit.exception` record as the OTLP ingest stores it. */

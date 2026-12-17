@@ -93,21 +93,11 @@ function rolloutExports(middle: 'alone' | 'stored' | 'dropped', index: number, e
   return [{ resourceMetrics: [...a.resourceMetrics, ...b.resourceMetrics] }]
 }
 
-/**
- * The binding of a freshly migrated app. The `otel_metric_losses` migration marks every time
- * before it as possibly lost; the suite's synthetic history is older, so that row is removed.
- */
-async function historyDb(env: { DB: unknown }): Promise<KitD1Database> {
-  const d1 = env.DB as KitD1Database
-  await d1.prepare("DELETE FROM otel_metric_losses WHERE org_id = ''").run()
-  return d1
-}
-
 describe('scheduled application alerts on example-api', () => {
   it('turns a captured server error into one alert while probes stay healthy, then a recovery', async () => {
     vi.useFakeTimers({ toFake: ['Date'], now: T0 + 60_000 })
     const { app, env } = await createSeededDemoApi({ seed: { notes: true, environment: 'test' } })
-    const d1 = await historyDb(env)
+    const d1 = env.DB as KitD1Database
     const { plaintextKey } = await createOtelIngestKey(d1, { orgId: ORG, name: 'alerts', nowMs: 1 })
     const ingest = createOtelIngestApp({ getDb: () => d1 })
     const texts: string[] = []
@@ -175,7 +165,7 @@ describe('scheduled application alerts on example-api', () => {
     const config = JSON.stringify({ ...JSON.parse(CONFIG), regression: {} })
     const outcome = async (middle: 'alone' | 'stored' | 'dropped') => {
       const { env } = await createSeededDemoApi({ seed: { notes: true, environment: 'test' } })
-      const d1 = await historyDb(env)
+      const d1 = env.DB as KitD1Database
       const { plaintextKey } = await createOtelIngestKey(d1, { orgId: ORG, name: 'k', nowMs: 1 })
       // The cap holds exactly one release's window, as a catch-up batch overflows it.
       const ingest = createOtelIngestApp({ getDb: () => d1, maxBatchRecords: 5 })

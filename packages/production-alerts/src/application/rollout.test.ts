@@ -6,6 +6,7 @@ import {
   loss,
   metric,
   ORG_A,
+  ORG_B,
   points,
   slack,
   tick,
@@ -259,20 +260,39 @@ describe('scheduled application alerts: release transitions', () => {
     expect(await outcome(721)).toEqual([])
   })
 
-  it('never compares windows before a marker-capable receiver served the database', async () => {
-    // Until then the receiver may have dropped points without a marker.
-    const outcome = async (trackedFrom?: number | 'never') => {
-      const db = createDb({ trackedFrom })
+  it('never compares windows a receiver without loss tracking may have cut', async () => {
+    // Release A's window 13, then an untracked write (earlier receiver version: before the
+    // set, rollback, old version still serving) that may have dropped points unmarked.
+    // `window13` writes release A's window 13 (else C's); `extra` writes one more point.
+    const outcome = async (window13: boolean | undefined, extra?: Window) => {
+      const db = createDb()
       const s = slack()
       for (let index = 1; index <= 12; index++) await healthy(A)(db, at(index))
-      for (let index = 13; index <= 24; index++) await failing(C)(db, at(index))
+      if (window13 === undefined) await failing(C)(db, at(13))
+      else await points(db, ORG_A, at(13), { release: A, tracked: window13 })
+      for (let index = 14; index <= 24; index++) await failing(C)(db, at(index))
+      await extra?.(db, at(13))
       await tick(db, at(24), s.fetch, { config: SETTINGS })
       return s.texts.filter((text) => text.includes('📉'))
     }
-    expect(await outcome()).toHaveLength(1)
-    expect(await outcome('never')).toEqual([])
-    expect(await outcome(at(1))).toHaveLength(1)
-    expect(await outcome(at(13))).toEqual([])
+    const oldWrite =
+      (options: { org?: string; service?: string; shift?: number; tracked?: boolean }): Window =>
+      (db, end) =>
+        metric(db, options.org ?? ORG_A, 'invocations', end + (options.shift ?? 0), 1, A, true, {
+          service: options.service ?? 'autre-api',
+          tracked: options.tracked ?? false,
+        })
+    expect(await outcome(undefined)).toHaveLength(1)
+    // A window stored whole by the old receiver between tracked ones (rollback, then redeploy);
+    // the same window from a tracked receiver is compared.
+    expect(await outcome(true)).toHaveLength(1)
+    expect(await outcome(false)).toEqual([])
+    // One old write 3 minutes into a tracked window, by another service of the Organization.
+    expect(await outcome(undefined, oldWrite({ shift: -120_000, tracked: true }))).toHaveLength(1)
+    expect(await outcome(undefined, oldWrite({ shift: -120_000 }))).toEqual([])
+    // Old writes before the compared windows, or of another Organization, cut nothing.
+    expect(await outcome(undefined, oldWrite({ shift: at(-30) - at(13) }))).toHaveLength(1)
+    expect(await outcome(undefined, oldWrite({ org: ORG_B }))).toHaveLength(1)
   })
 
   it('reads points and loss markers from one snapshot while an ingest commits', async () => {

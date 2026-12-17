@@ -6,6 +6,7 @@ import { describe, expect, it, onTestFinished } from 'vitest'
 import { createOtelIngestApp } from './hono'
 import { MAX_METRIC_LOSS_MARKERS, METRIC_LOSS_BUCKET_MS } from './metric-losses'
 import { createOtelTestDb, ORG_A, ORG_B } from './otel.fixture'
+import { parseOtlpMetricsRequest } from './otlp-metrics'
 import {
   createOtelIngestKey,
   insertOtelMetrics,
@@ -20,10 +21,11 @@ const T0 = Date.UTC(2026, 11, 11, 14, 0, 0)
 const W = METRIC_LOSS_BUCKET_MS
 const DAY = 86_400_000
 const METRIC = 'cloudflare.worker.coverage'
-/** Markers written by the receiver, without the migration's row for every Organization. */
 const LOSSES_SQL = `SELECT org_id, service_name, environment, metric_name, bucket_start, first_at,
-    last_at, rejected_points, received_at FROM otel_metric_losses WHERE org_id <> ''
+    last_at, rejected_points, received_at FROM otel_metric_losses
   ORDER BY org_id, service_name, environment, metric_name, bucket_start`
+/** Provenance of stored points, in write order. */
+const TRACKED_SQL = 'SELECT loss_tracked FROM otel_metrics ORDER BY rowid'
 
 type Kv = { key: string; value: { stringValue: string } | { intValue: string } }
 type Point = { at: number; value?: number; env?: string | number }
@@ -143,9 +145,11 @@ function protobufRequest(resources: Resource[]): Uint8Array<ArrayBuffer> {
   return new Uint8Array(bytes)
 }
 
-/** The migration's row for every Organization: its times are those of possibly unrecorded losses. */
-const BOUNDARY_SQL = "SELECT first_at, last_at FROM otel_metric_losses WHERE org_id = ''"
-const OPEN = Number.MAX_SAFE_INTEGER
+type TrackedRow = { loss_tracked: number }
+const tracked = async (d1: KitD1Database) => {
+  const { results = [] } = (await d1.prepare(TRACKED_SQL).all()) as { results?: TrackedRow[] }
+  return results.map((row) => row.loss_tracked)
+}
 
 async function createTestEnv(d1?: KitD1Database, maxBatchRecords = 2, nowMs = T0) {
   const db = d1 ?? (await createOtelTestDb())
@@ -219,19 +223,23 @@ describe('metric loss markers (otel_metric_losses)', () => {
     }
   })
 
-  it('starts loss tracking at the first request the marker-capable receiver serves', async () => {
-    const d1 = await createOtelTestDb()
-    const boundary = async () => (await d1.prepare(BOUNDARY_SQL).all()) as { results?: unknown[] }
-    // Applied before any marker-capable receiver: every time is possibly lost.
-    expect((await boundary()).results).toEqual([{ first_at: 0, last_at: OPEN }])
-    const first = await createTestEnv(d1, 500)
-    expect((await first.post(ROLLOUT)).status).toBe(200)
-    // Closed one bucket after that request, even without a loss, for in-flight older requests.
-    expect((await boundary()).results).toEqual([{ first_at: 0, last_at: T0 + W }])
-    // Another isolate later never extends it.
-    const later = await createTestEnv(d1, 500, T0 + 3 * W)
-    expect((await later.post(ROLLOUT)).status).toBe(200)
-    expect((await boundary()).results).toEqual([{ first_at: 0, last_at: T0 + W }])
+  it('stores the points of a receiver recording its losses as tracked, others not', async () => {
+    const { d1, post } = await createTestEnv(undefined, 500)
+    // Lossless and lossy requests alike, in JSON and protobuf.
+    expect((await post(ROLLOUT)).status).toBe(200)
+    expect((await post(ROLLOUT, { protobuf: true })).status).toBe(200)
+    const capped = await createTestEnv(d1)
+    expect((await capped.post(ROLLOUT)).status).toBe(200)
+    expect(await tracked(d1)).toEqual(Array(10).fill(1))
+    // A writer that does not record losses (an earlier receiver) leaves its points untracked.
+    const key = await createOtelIngestKey(d1, { orgId: ORG_A, name: 'legacy', nowMs: T0 })
+    const { metrics } = parseOtlpMetricsRequest(JSON.parse(jsonRequest(ROLLOUT)), {
+      orgId: ORG_A,
+      receivedAt: T0,
+      captureContent: false,
+    })
+    await insertOtelMetrics(d1, { keyId: key.key.id, orgId: ORG_A }, metrics)
+    expect((await tracked(d1)).slice(10)).toEqual([0, 0, 0, 0])
   })
 
   it('writes nothing without a rejected point', async () => {
@@ -363,7 +371,7 @@ describe('metric loss markers (otel_metric_losses)', () => {
     })
   })
 
-  it('keeps ingestion unchanged before the set is applied, and marks losses once it is', async () => {
+  it('keeps ingestion unchanged before the set, which keeps history untracked', async () => {
     const sqlite = new Database(':memory:')
     onTestFinished(() => {
       sqlite.close()
@@ -383,11 +391,14 @@ describe('metric loss markers (otel_metric_losses)', () => {
     }
     expect((await listOtelMetrics(d1, { orgId: ORG_A })).items).toHaveLength(4)
 
+    // Applied to a non-empty history: earlier points stay untracked.
     sqlite.exec(readKitSchemaSql('0043_otel_metric_losses.sql'))
-    expect(sqlite.prepare(BOUNDARY_SQL).all()).toEqual([{ first_at: 0, last_at: OPEN }])
+    expect(await tracked(d1)).toEqual([0, 0, 0, 0])
+    // Not yet re-checked by a lossless request: still written untracked.
+    expect((await post([ROLLOUT[0]!])).status).toBe(200)
+    // A lossy request re-checks, then records its markers and tracked points.
     expect((await post(ROLLOUT)).status).toBe(200)
     expect(await losses()).toHaveLength(2)
-    // The serving receiver detected the set on a lossy request and started tracking then.
-    expect(sqlite.prepare(BOUNDARY_SQL).all()).toEqual([{ first_at: 0, last_at: T0 + W }])
+    expect(await tracked(d1)).toEqual([0, 0, 0, 0, 0, 0, 1, 1])
   })
 })

@@ -36,6 +36,11 @@ export function jsonProjection(table: TelemetryTable): JsonProjection {
 
 const EVENTS_PROJECTION = jsonProjection(otelEvents)
 const METRICS_PROJECTION = jsonProjection(otelMetrics)
+/** Rows of a receiver that records its losses; `loss_tracked` comes with the `otel_metric_losses` set. */
+const TRACKED_METRICS_PROJECTION: JsonProjection = {
+  columns: sql`${METRICS_PROJECTION.columns}, "loss_tracked"`,
+  values: sql`${METRICS_PROJECTION.values}, 1`,
+}
 
 export function jsonChunks(rows: readonly object[]): string[] {
   const chunks: string[] = []
@@ -126,8 +131,11 @@ export function insertOtelEvents(
 
 /**
  * Atomically store normalized OTLP metric points; same revocation contract as events. With
- * `losses`, which requires the `otel_metric_losses` set, the markers of the request's rejected
- * points commit in the same transaction. Returns the stored point count.
+ * `losses`, which requires the `otel_metric_losses` set, the request records its losses: the
+ * markers of every point it rejected (none when it rejected none) commit in the same transaction
+ * and the points are stored as `loss_tracked`. Without it they are not, so application alerts
+ * treat every window up to one bucket after their receipt as possibly lossy. Returns the stored
+ * point count.
  */
 export function insertOtelMetrics(
   d1: KitD1Database,
@@ -135,25 +143,9 @@ export function insertOtelMetrics(
   rows: readonly NewOtelMetricRow[],
   losses?: { markers: readonly OtelMetricLoss[]; receivedAt: number },
 ): Promise<number> {
-  const extra = losses?.markers.length ? [upsertLosses(key, losses.markers, losses.receivedAt)] : []
-  return insertRows(d1, otelMetrics, METRICS_PROJECTION, key, rows, extra)
-}
-
-/**
- * Start loss tracking: close the row the `otel_metric_losses` migration left open (every time of
- * every Organization possibly lost) at `untilMs`, never extending an earlier close. Call it from
- * a receiver that writes markers, before its first write.
- */
-export async function startOtelMetricLossTracking(
-  d1: KitD1Database,
-  untilMs: number,
-): Promise<void> {
-  await d1
-    .prepare(
-      "UPDATE otel_metric_losses SET last_at = ? WHERE org_id = '' AND service_name = '' AND bucket_start = 0 AND last_at > ?",
-    )
-    .bind(untilMs, untilMs)
-    .run()
+  if (!losses) return insertRows(d1, otelMetrics, METRICS_PROJECTION, key, rows)
+  const extra = losses.markers.length ? [upsertLosses(key, losses.markers, losses.receivedAt)] : []
+  return insertRows(d1, otelMetrics, TRACKED_METRICS_PROJECTION, key, rows, extra)
 }
 
 /** Whether the `otel_metric_losses` set is applied to this database. */

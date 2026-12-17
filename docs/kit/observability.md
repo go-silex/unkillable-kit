@@ -653,10 +653,10 @@ and `deployment.environment.name`:
   points of any scope of its Organization, is `partial` and counts as cut by the read limit,
   since its lost points may belong to any release. A catch-up batch over the receiver cap that
   stores one release and drops another therefore never feeds a comparison or a recovery. Nor
-  does a window from before the `@kit/otel` receiver that writes markers first served the
-  database, plus one bucket: until then, no comparison or recovery happens, and for up to twice
-  `regressionWindowMinutes` afterwards none reaches back across it. Markers and points are read
-  in one D1 batch, from one snapshot.
+  does any window up to one bucket after the Organization's latest point stored by a receiver
+  that does not record losses (history before the set, a rollback, an older version still
+  serving): for up to twice `regressionWindowMinutes` afterwards no comparison reaches back
+  across it. Markers, that write and points are read in one D1 batch, from one snapshot.
 
 A window without coverage or invocations, or with coverage `0`, is a coverage gap (`missing`),
 never zero traffic. Coverage `1` with `0` invocations is no traffic. Coverage below `1` or a

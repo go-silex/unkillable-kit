@@ -40,17 +40,24 @@ const POINTS_SQL = `SELECT metric_name AS name, metric_type AS type, temporality
   ORDER BY recorded_at, id LIMIT ?`
 
 /**
- * Receiver loss markers (`otel_metric_losses`) of the target's metrics, of every scope of its
- * Organization, or of every Organization (times before a marker-capable receiver served),
- * overlapping the read range.
+ * Receiver loss markers (`otel_metric_losses`) of the target's metrics or of every scope of its
+ * Organization, overlapping the read range.
  */
 const LOSSES_SQL = `SELECT first_at, last_at
   FROM otel_metric_losses
-  WHERE org_id IN (?, '')
+  WHERE org_id = ?
     AND ((service_name = ? AND environment = ? AND metric_name IN (?, ?, ?, ?, ?))
       OR (service_name = '' AND environment = '' AND metric_name = ''))
     AND last_at > ? AND first_at <= ?
   ORDER BY first_at LIMIT ?`
+
+/**
+ * Latest receipt of a point of the Organization written without loss tracking: by a receiver that
+ * does not record losses (before the set, earlier version, rollback, concurrent old version).
+ * That request may have dropped points of any service unmarked. One seek on the partial index.
+ */
+const UNTRACKED_SQL = `SELECT max(received_at) AS received_at
+  FROM otel_metrics WHERE org_id = ? AND loss_tracked = 0`
 
 const EVENTS_SQL = `SELECT observed_at, service_version AS release, error_type,
     json_extract(attributes_json, '$."kit.fingerprint"') AS fingerprint,
@@ -71,6 +78,7 @@ type PointRow = {
   release: string | null
 }
 type LossRow = { first_at: number; last_at: number }
+type UntrackedRow = { received_at: number | null }
 type EventRow = {
   observed_at: number
   release: string | null
@@ -100,7 +108,8 @@ export type TargetTelemetry = {
   pointsUntil: number | null
   /**
    * Ends of the windows, as inclusive ranges, in which the receiver rejected points of the target
-   * (or of every scope of its Organization): their stored points are not all of them.
+   * (or of every scope of its Organization), or may have without a marker (every window up to
+   * one bucket after an untracked write): their stored points may not be all of them.
    */
   lostWindows: { from: number; to: number }[]
   occurrences: ExceptionOccurrence[]
@@ -121,8 +130,9 @@ function rows<T>(result: unknown): T[] {
 /**
  * Reads one target's points and loss markers for `(metricsFrom, to]` and its `kit.exception`
  * records for `[exceptionsFrom, to)`. Every read is bound to the target's Organization, service
- * and environment and capped. One D1 batch runs them as one transaction, so stored points are
- * never read without the markers the receiver committed with them.
+ * and environment and capped, except the Organization's latest untracked write. One D1 batch runs
+ * them as one transaction, so stored points are never read without the markers the receiver
+ * committed with them, nor without the untracked writes committed before.
  */
 export async function readTargetTelemetry(
   db: AlertsD1Database,
@@ -131,7 +141,7 @@ export async function readTargetTelemetry(
   maxOccurrences: number,
 ): Promise<TargetTelemetry> {
   if (!db.batch) throw new Error('Application alerts need a D1 binding with batch')
-  const [pointResult, lossResult, eventResult] = (await db.batch([
+  const [pointResult, lossResult, untrackedResult, eventResult] = (await db.batch([
     db
       .prepare(POINTS_SQL)
       .bind(
@@ -154,6 +164,7 @@ export async function readTargetTelemetry(
         range.to,
         MAX_POINTS + 1,
       ),
+    db.prepare(UNTRACKED_SQL).bind(target.orgId),
     db
       .prepare(EVENTS_SQL)
       .bind(
@@ -168,6 +179,7 @@ export async function readTargetTelemetry(
   const pointRows = rows<PointRow>(pointResult)
   const lossRows = rows<LossRow>(lossResult)
   const eventRows = rows<EventRow>(eventResult)
+  const untrackedAt = rows<UntrackedRow>(untrackedResult)[0]?.received_at ?? null
   const pointsTruncated = pointRows.length > MAX_POINTS
   const lossesTruncated = lossRows.length > MAX_POINTS
   const eventsTruncated = eventRows.length > maxOccurrences
@@ -192,10 +204,12 @@ export async function readTargetTelemetry(
   return {
     points,
     pointsUntil: until.length > 0 ? Math.min(...until) : null,
-    lostWindows: lossRows.map((row) => ({
-      from: windowEnd(row.first_at),
-      to: windowEnd(row.last_at),
-    })),
+    lostWindows: [
+      ...lossRows.map((row) => ({ from: windowEnd(row.first_at), to: windowEnd(row.last_at) })),
+      ...(untrackedAt === null
+        ? []
+        : [{ from: Number.NEGATIVE_INFINITY, to: windowEnd(untrackedAt + WINDOW_MS) }]),
+    ],
     occurrences,
     occurrencesUntil: eventsTruncated ? (eventRows.at(-1)?.observed_at ?? null) : null,
     rejectedPoints,

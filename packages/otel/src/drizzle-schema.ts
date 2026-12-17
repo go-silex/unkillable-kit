@@ -162,8 +162,9 @@ export const otelTracesDrizzleSchema = { otelSpans }
 /**
  * Applied by the opt-in catalog module `otel_metric_losses`
  * (`packages/db/kit-schema/0043_otel_metric_losses.sql`). Empty service, environment and metric
- * together stand for every scope of the Organization; an empty Organization as well, written
- * once by the migration, for every Organization until a marker-capable receiver served.
+ * together stand for every scope of the Organization. The set also adds
+ * `otel_metrics.loss_tracked` (and its partial index), which `otelMetrics` does not declare so
+ * that it stays valid without the set: the receiver writes it in SQL, alerts read it in SQL.
  */
 export const otelMetricLosses = sqliteTable(
   'otel_metric_losses',

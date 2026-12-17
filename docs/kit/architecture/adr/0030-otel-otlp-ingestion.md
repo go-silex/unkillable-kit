@@ -205,21 +205,24 @@ OTLP ingestion authenticates with dedicated per-Organization keys stored in `ote
   exactly as before, with at most that one read per 5 minutes per isolate and one per request
   that rejects points. `purgeExpiredMetricLosses` applies the D4 retention to markers by their
   latest `received_at`.
-- Losses are recorded only once a receiver that writes markers serves the database; D1
-  migrations run before the Worker deploy, so the previous receiver may still drop points
-  unmarked on the new schema. The migration therefore writes one permanent row with empty
-  Organization, service, environment and metric, open from 0 to the largest safe integer: every
-  time of every Organization counts as possibly lost. A marker-capable receiver closes it
-  (`startOtelMetricLossTracking`) the first time it sees the set, one bucket after that request
-  so requests the previous version still finishes stay covered, and never extends an earlier
-  close. Until it sees the set, it re-checks on every request that rejects points and at most
-  once per bucket otherwise. The purge never removes the row. A gradual deployment that keeps
-  the previous version serving a share of traffic longer than one bucket is not covered.
+- Whether a write recorded its losses is stored with its points, not as a time: a receiver that
+  does not write markers (before the set, a D1 migration applied before the Worker deploy, a
+  code-only rollback, an older version still serving) may drop points unmarked at any time.
+  The set adds `otel_metrics.loss_tracked`, default `0`. The receiver writes `1` only in the
+  same batch as the markers of every point that request rejected (none when it rejected none).
+  Existing rows and every other writer keep `0`, so they fail closed. A partial index on
+  `(org_id, received_at) WHERE loss_tracked = 0` finds an Organization's latest such write.
+  Until the receiver sees the set it re-checks on every request that rejects points and at most
+  once per bucket otherwise, writing `0` meanwhile.
 - Readers scoped to an Organization, service and environment treat a period overlapping a
-  marker of that scope, of every scope of the Organization or of the empty Organization as
-  incompletely stored, and read markers and points in one D1 batch (one transaction) so that
-  they never see points without the markers committed with them. The scheduled application
-  alerts ([observability](../../observability.md#scheduled-application-alerts-opt-in)) do so.
+  marker of that scope or of every scope of the Organization as incompletely stored, and so is
+  every period up to one bucket after the Organization's latest untracked write, since that
+  request may have dropped points of any service and time. They read markers, that write and
+  the points in one D1 batch (one transaction) so that they never see points without the
+  markers committed with them. The scheduled application alerts
+  ([observability](../../observability.md#scheduled-application-alerts-opt-in)) do so. An older
+  receiver's request that stores no point at all, or drops points stamped more than one bucket
+  after its receipt, leaves no trace.
 
 ## Alternatives rejected
 
